@@ -4745,6 +4745,9 @@ final class BearyChromeViewController: UIViewController {
                 self?.gotoEntry(entryId: quoteId)
             }
         }
+        detail.onOpenTag = { [weak self] tag in
+            self?.presentTagPage(tag: tag)
+        }
         // C4：可见性变化按 id 定向同步各列表（广场/时间线/个人页 + 子页），
         // 不再整页重拉；落盘由本路直接 upsert（旧靠时间线重拉写透）。
         detail.onVisibilityChanged = { [weak self] updated in

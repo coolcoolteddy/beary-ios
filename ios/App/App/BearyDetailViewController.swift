@@ -53,6 +53,8 @@ final class BearyDetailViewController: UIViewController {
     var onAuthorTapped: ((Int) -> Void)?
     /// 引用卡点按 → 容器先关详情再走 gotoEntry（防 modal 叠 modal）。
     var onQuoteTapped: ((String) -> Void)?
+    /// 标签 chip 点按 → 容器走统一标签路由（presentTagPage 自成 modal）。
+    var onOpenTag: ((String) -> Void)?
     /// 可见性切换成功后：容器同步各列表（首页定向刷新 + 时间线重拉 + 我页重载）。
     var onVisibilityChanged: ((Entry) -> Void)?
     /// 点赞／收藏／回应变化后：容器同步首页行（timeline 侧沿用其 onInteractionChanged 口径）。
@@ -702,6 +704,36 @@ final class BearyDetailViewController: UIViewController {
         st.isHidden = true
         return st
     }()
+    /// 标签行（卡片同款：chip 高 28、圆角 14、surface2 底、13pt 字；
+    /// 无标签时整行隐藏、不占位）。落点 = 位置行之后、操作行之前，与卡片同序。
+    private lazy var detailTagsStack: UIStackView = {
+        let st = UIStackView()
+        st.translatesAutoresizingMaskIntoConstraints = false
+        st.axis = .horizontal
+        st.spacing = BearySpace.sm
+        st.alignment = .center
+        return st
+    }()
+    /// 标签行可视高度约束（28pt）：只在有标签时启用；无标签时停用，
+    /// 让 bodyStack 把隐藏的整行压为 0（与卡片同款口径）。
+    private lazy var detailTagsScrollViewHeightConstraint: NSLayoutConstraint = {
+        detailTagsScrollView.heightAnchor.constraint(equalToConstant: 28)
+    }()
+    private lazy var detailTagsScrollView: UIScrollView = {
+        let sv = UIScrollView()
+        sv.translatesAutoresizingMaskIntoConstraints = false
+        sv.showsHorizontalScrollIndicator = false
+        sv.isHidden = true
+        sv.addSubview(detailTagsStack)
+        NSLayoutConstraint.activate([
+            detailTagsStack.topAnchor.constraint(equalTo: sv.contentLayoutGuide.topAnchor),
+            detailTagsStack.bottomAnchor.constraint(equalTo: sv.contentLayoutGuide.bottomAnchor),
+            detailTagsStack.leadingAnchor.constraint(equalTo: sv.contentLayoutGuide.leadingAnchor),
+            detailTagsStack.trailingAnchor.constraint(equalTo: sv.contentLayoutGuide.trailingAnchor),
+            detailTagsStack.heightAnchor.constraint(equalToConstant: 28),
+        ])
+        return sv
+    }()
     private let quoteView = BearyQuoteCardView(frame: .zero)
     /// 操作行：首页 actionStack 同款（赞左、收藏紧邻赞右、分享钉右缘，
     /// 点赞—收藏间距 BearySpace.xxl（24，规范 §3）；无回应钮；分享非公开
@@ -1166,6 +1198,7 @@ final class BearyDetailViewController: UIViewController {
         buildImages()
         buildQuote()
         buildLocation()
+        buildTags()
         buildActionRow()
         buildEmoteRow()
         buildPlaceholderState()
@@ -1438,6 +1471,50 @@ final class BearyDetailViewController: UIViewController {
         let spacerWidth = detailLocationWeatherSpacer.widthAnchor.constraint(equalToConstant: 4)
         spacerWidth.priority = UILayoutPriority(999)
         spacerWidth.isActive = true
+    }
+
+    /// 详情标签行（卡片 refreshTagsRow 同款口径）：位置行之后、操作行之前；
+    /// 无标签（nil 或空组）时整行隐藏、不占位。
+    private func buildTags() {
+        bodyStack.addArrangedSubview(detailTagsScrollView)
+    }
+
+    /// 标签行刷新（卡片同款）：有标签时每枚 chip 显示“#标签”，点按走 onOpenTag。
+    private func renderTags() {
+        for view in detailTagsStack.arrangedSubviews {
+            detailTagsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        guard let tags = entry.tags, !tags.isEmpty else {
+            detailTagsScrollView.isHidden = true
+            detailTagsScrollViewHeightConstraint.isActive = false
+            bodyStack.setCustomSpacing(0, after: detailTagsScrollView)
+            return
+        }
+        let chipHeight: CGFloat = 28
+        for tag in tags {
+            let chip = UIButton(type: .system)
+            chip.translatesAutoresizingMaskIntoConstraints = false
+            chip.setTitle("#" + tag, for: .normal)
+            chip.titleLabel?.font = BearyDynamicType.secondaryFont()
+            chip.setTitleColor(BearyColors.ink, for: .normal)
+            chip.backgroundColor = BearyColors.surface2
+            chip.layer.cornerRadius = chipHeight / 2
+            chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow
+            chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
+            chip.addTarget(self, action: #selector(detailTagChipTapped(_:)), for: .touchUpInside)
+            chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
+            detailTagsStack.addArrangedSubview(chip)
+        }
+        detailTagsScrollView.isHidden = false
+        detailTagsScrollViewHeightConstraint.isActive = true
+        bodyStack.setCustomSpacing(14, after: detailTagsScrollView)
+    }
+
+    @objc private func detailTagChipTapped(_ sender: UIButton) {
+        guard let title = sender.title(for: .normal) else { return }
+        let tag = title.hasPrefix("#") ? String(title.dropFirst()) : title
+        onOpenTag?(tag)
     }
 
     private func buildActionRow() {
@@ -1953,6 +2030,7 @@ final class BearyDetailViewController: UIViewController {
 
         renderImages()
         renderLocation()
+        renderTags()
         renderQuote()
         refreshActionRow()
         renderEmotes()
