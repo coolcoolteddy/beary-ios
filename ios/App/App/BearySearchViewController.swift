@@ -86,6 +86,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 接管显隐，本回调不再补调。未接线时手势照常跟手、只露容器底色。
     var onEdgeSwipeUnderlyingVisibility: ((Bool) -> Void)?
 
+    /// 标签 chip 点按：容器接线（统一标签路由 presentTagPage，与卡片／时间线同路）。
+    var onOpenTag: ((String) -> Void)?
+
     /// 点用户行：传出整条 SearchUser，容器负责打开该用户主页。
     init(onOpenUser: @escaping (SearchUser) -> Void, onOpenEntry: @escaping (String) -> Void) {
         self.onOpenUserHandler = onOpenUser
@@ -3532,6 +3535,46 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             bodyRow.addArrangedSubview(thumbWrap)
         }
 
+        // 标签行（卡片同款：chip 高 28、圆角 14、surface2 底、13pt 字）：
+        // 有标签时拼在正文行之后（与卡片同序）；无标签时整行不拼、不占位。
+        // 行是每次重建的，不走复用复位。
+        let tags = entry.tags?.filter { !$0.isEmpty } ?? []
+        var tagsScrollView: UIScrollView?
+        if !tags.isEmpty {
+            let tagsStack = UIStackView()
+            tagsStack.translatesAutoresizingMaskIntoConstraints = false
+            tagsStack.axis = .horizontal
+            tagsStack.spacing = BearySpace.sm
+            tagsStack.alignment = .center
+            let chipHeight: CGFloat = 28
+            for tag in tags {
+                let chip = UIButton(type: .system)
+                chip.translatesAutoresizingMaskIntoConstraints = false
+                chip.setTitle("#" + tag, for: .normal)
+                chip.titleLabel?.font = BearyDynamicType.secondaryFont()
+                chip.setTitleColor(BearyColors.ink, for: .normal)
+                chip.backgroundColor = BearyColors.surface2
+                chip.layer.cornerRadius = chipHeight / 2
+                chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow
+                chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
+                chip.addTarget(self, action: #selector(searchTagChipTapped(_:)), for: .touchUpInside)
+                chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
+                tagsStack.addArrangedSubview(chip)
+            }
+            let scrollView = UIScrollView()
+            scrollView.translatesAutoresizingMaskIntoConstraints = false
+            scrollView.showsHorizontalScrollIndicator = false
+            scrollView.addSubview(tagsStack)
+            NSLayoutConstraint.activate([
+                tagsStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+                tagsStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+                tagsStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+                tagsStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+                tagsStack.heightAnchor.constraint(equalToConstant: chipHeight),
+            ])
+            tagsScrollView = scrollView
+        }
+
         let separator = UIView()
         separator.translatesAutoresizingMaskIntoConstraints = false
         separator.backgroundColor = BearyColors.line
@@ -3593,7 +3636,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             metaStack.addArrangedSubview(reportedLabel)
         }
 
-        let column = UIStackView(arrangedSubviews: [metaStack, titleLabel, bodyRow])
+        var columnViews: [UIView] = [metaStack, titleLabel, bodyRow]
+        if let tagsScrollView = tagsScrollView {
+            columnViews.append(tagsScrollView)
+        }
+        let column = UIStackView(arrangedSubviews: columnViews)
         column.translatesAutoresizingMaskIntoConstraints = false
         column.axis = .vertical
         column.spacing = 5
@@ -3602,6 +3649,10 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             // 无标题时不设，沿用栈间距 5（meta→正文不变）。
             column.setCustomSpacing(12, after: metaStack)
             column.setCustomSpacing(6, after: titleLabel)
+        }
+        if tagsScrollView != nil {
+            // 正文→标签 12（卡片位置行→标签行同款）。
+            column.setCustomSpacing(12, after: bodyRow)
         }
         row.addSubview(column)
         row.addSubview(separator)
@@ -3676,6 +3727,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         }
         if let imageCount = entry.images?.count, imageCount > 0 {
             entryA11yParts.append("\(imageCount) 张图片")
+        }
+        if !tags.isEmpty {
+            entryA11yParts.append(String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tags.joined(separator: "、")))
         }
         row.accessibilityLabel = entryA11yParts.joined(separator: "，")
         entryButtons.append(row)
@@ -4248,6 +4302,12 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 return
             }
         }
+    }
+
+    @objc private func searchTagChipTapped(_ sender: UIButton) {
+        guard let title = sender.title(for: .normal) else { return }
+        let tag = title.hasPrefix("#") ? String(title.dropFirst()) : title
+        onOpenTag?(tag)
     }
 
     // MARK: - 文本工具

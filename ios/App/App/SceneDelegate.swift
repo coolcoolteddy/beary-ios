@@ -3430,6 +3430,10 @@ final class BearyChromeViewController: UIViewController {
                 self.feedVC?.view.isHidden = true
             }
         }
+        // 搜索行标签 chip 点按走容器统一标签路由（与卡片／时间线／详情同路）。
+        vc.onOpenTag = { [weak self] tag in
+            self?.presentTagPage(tag: tag)
+        }
         addPageVC(vc, page: .search)
         searchVC = vc
         vc.applyHeaderTopInset(visible: false)
