@@ -1,16 +1,18 @@
 import UIKit
 
-// ===== 景深背景选择页（全屏滑动选择器，2026-11-23，Li 定）=====
+// ===== 景深背景选择页（底部弹窗，2026-11-30，Li 定）=====
 // 入口：本人页点封面带 → 选择框「图库／景深背景」→ 本页；他人页不进。
-// 全屏滑动：16 张全在里面（默认＋六地封面＋九个节日款），左右滑 1:1 跟手
-// 切换；圆点＋缩略图行辅助；每张用真的视图做实时预览，动画只在当前页开、
-// 滑走关（与个人页 header 同款省电口径）；页只留当前±1 在内存里，其余拆掉。
-// 拥有口径：Plus 拥有全部非默认款（含六张封面）；非 Plus 款显「Plus 专属」
-// 锁定态、预览照常看，点应用进 Plus 页（入口③）、不应用；默认档人人可回；
-// 当前档点应用直接关闭。节日款带「节日限定」标记。
-// 深色压暗与 header 同值（黑遮罩 0.35，封面行不压）；减动效沿用包内 freeze。
+// 底部 sheet（BearySystemSheet）：抓手下滑／点外面关闭，无 ×、无「取消」；
+// 高度贴内容。单张大预览卡＋缩略图行切换，左右滑 1:1 跟手；每张用真的视图
+// 做实时预览，动画只在当前卡开、滑走关（与个人页 header 同款省电口径）；
+// 页只留当前±1 在内存里，其余拆掉。卡上只放干净的主题图，不叠头像名字
+// （2026-11-30 Li 纠正；背景个人页自己的头像名字不动）。
+// 拥有口径：Plus 拥有全部非默认款（含六张封面）；非 Plus 款卡上挂「Plus 专属」
+// 角标、预览照常看，点 CTA 进 Plus 页（入口③）、不应用；默认档人人可回；
+// 当前档点 CTA 直接关闭。节日款带「节日限定」标记。
+// 深色压暗与 header 同值（黑遮罩 0.35，封面款不压）；减动效沿用包内 freeze。
 
-final class BearyDepthBackgroundViewController: UIViewController {
+final class BearyDepthBackgroundViewController: UIViewController, BearySystemSheetSizing {
 
     typealias Theme = BearyProfileViewController.FestivalTheme
 
@@ -21,10 +23,6 @@ final class BearyDepthBackgroundViewController: UIViewController {
     /// 点按回调带上选择页最新已知 Plus 态，供个人页应用时再次验证权限
     ///（第十一轮 04：只认个人页 profile.plus 会把刚到账的 Plus 挡在门外）。
     private let onPickValue: (Theme, Bool) -> Bool
-    /// 预览顶部的头像与名字（编辑资料页传来，画出来像个人页封面的样子）；
-    /// 没传就不叠这一层。
-    private let avatarImageValue: UIImage?
-    private let displayNameValue: String?
     /// 首次出现不拉 /me：值刚从个人页 profile.plus 传来；之后每次回前台再重读。
     private var hasAppearedOnce = false
     /// 审计四轮第 6 项：会员状态请求的代次——viewWillAppear 每次回前台都发
@@ -45,12 +43,12 @@ final class BearyDepthBackgroundViewController: UIViewController {
     private var lastPageWidth: CGFloat = 0
     private var thumbButtons: [UIButton] = []
     private var thumbPosterCache: [ProfileCoverTheme: UIImage] = [:]
+    /// CTA 皇冠图尺寸约束（只在锁定态挂图时激活；无图时不占位）。
+    private var crownImageSizeConstraints: [NSLayoutConstraint] = []
 
-    init(currentTheme: Theme, isPlus: Bool, avatarImage: UIImage? = nil, displayName: String? = nil, onPick: @escaping (Theme, Bool) -> Bool) {
+    init(currentTheme: Theme, isPlus: Bool, onPick: @escaping (Theme, Bool) -> Bool) {
         self.currentThemeValue = currentTheme
         self.isPlusValue = isPlus
-        self.avatarImageValue = avatarImage
-        self.displayNameValue = displayName
         self.onPickValue = onPick
         super.init(nibName: nil, bundle: nil)
         self.currentIndex = themesValue.firstIndex(of: currentTheme) ?? 0
@@ -60,34 +58,48 @@ final class BearyDepthBackgroundViewController: UIViewController {
         return nil
     }
 
-    private let topBarView = UIView()
+    // MARK: - 视图
 
-    private lazy var backButton: UIButton = {
-        let buttonValue = UIButton(type: .custom)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        buttonValue.tintColor = BearyColors.ink
-        buttonValue.accessibilityLabel = "返回"
-        buttonValue.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
+    private let contentScrollView: UIScrollView = {
+        let scrollValue = UIScrollView()
+        scrollValue.translatesAutoresizingMaskIntoConstraints = false
+        scrollValue.showsVerticalScrollIndicator = false
+        scrollValue.showsHorizontalScrollIndicator = false
+        scrollValue.contentInsetAdjustmentBehavior = .never
+        // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
+        scrollValue.delaysContentTouches = false
+        return scrollValue
+    }()
+
+    private let contentStack: UIStackView = {
+        let stackValue = UIStackView()
+        stackValue.translatesAutoresizingMaskIntoConstraints = false
+        stackValue.axis = .vertical
+        stackValue.spacing = BearySpace.md
+        stackValue.alignment = .fill
+        return stackValue
     }()
 
     private let titleLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
+        labelValue.font = BearyDynamicType.pageTitleFont()
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.ink
         labelValue.textAlignment = .center
-        labelValue.text = "景深背景"
+        labelValue.text = NSLocalizedString("depth_picker.title", comment: "")
         return labelValue
     }()
 
-    /// 内容列：仅 iPad 且宽 ≥821 时 600 居中，其余屏宽全宽（旧列表页同款口径）；
-    /// cap 只在宽屏激活，窄屏不收窄到 600。
-    private let columnView = UIView()
-    private var columnCapConstraint: NSLayoutConstraint?
+    /// 预览卡容器（圆角＋裁剪；卡本身不叠头像名字，只放干净的主题图）。
+    private let cardContainer: UIView = {
+        let viewValue = UIView()
+        viewValue.translatesAutoresizingMaskIntoConstraints = false
+        viewValue.clipsToBounds = true
+        viewValue.layer.cornerRadius = BearyCorners.single
+        viewValue.backgroundColor = BearyColors.surface2
+        return viewValue
+    }()
 
     private lazy var pagingScrollView: UIScrollView = {
         let scrollValue = UIScrollView()
@@ -96,48 +108,48 @@ final class BearyDepthBackgroundViewController: UIViewController {
         scrollValue.showsHorizontalScrollIndicator = false
         scrollValue.showsVerticalScrollIndicator = false
         scrollValue.contentInsetAdjustmentBehavior = .never
-        scrollValue.backgroundColor = BearyColors.bg
+        scrollValue.backgroundColor = BearyColors.surface2
         scrollValue.delegate = self
         scrollValue.clipsToBounds = true
         return scrollValue
     }()
 
-    /// 预览顶部的头像＋名字（不跟页走，固定叠在预览区左上角；不挡手势）。
-    private let headerOverlayView: UIView = {
+    /// 卡上「Plus 专属」角标（白底 pill＋锁＋橙字；只在锁定款出现）。
+    private let plusBadgeView: UIView = {
         let viewValue = UIView()
         viewValue.translatesAutoresizingMaskIntoConstraints = false
+        viewValue.backgroundColor = .white
         viewValue.isUserInteractionEnabled = false
         return viewValue
     }()
 
-    private let overlayAvatarImageView: UIImageView = {
+    private let plusBadgeStack: UIStackView = {
+        let stackValue = UIStackView()
+        stackValue.translatesAutoresizingMaskIntoConstraints = false
+        stackValue.axis = .horizontal
+        stackValue.spacing = BearySpace.xs
+        stackValue.alignment = .center
+        stackValue.isUserInteractionEnabled = false
+        return stackValue
+    }()
+
+    private let plusBadgeLockImageView: UIImageView = {
         let imageValue = UIImageView()
         imageValue.translatesAutoresizingMaskIntoConstraints = false
-        imageValue.contentMode = .scaleAspectFill
-        imageValue.clipsToBounds = true
-        imageValue.layer.cornerRadius = 20
-        imageValue.layer.borderWidth = 2
-        imageValue.layer.borderColor = UIColor.white.cgColor
+        imageValue.image = BearyIconImages.image(named: "icon_lock", pointSize: 12)
+        imageValue.tintColor = BearyColors.orange
+        imageValue.contentMode = .scaleAspectFit
         return imageValue
     }()
 
-    private let overlayNameLabel: UILabel = {
+    private let plusBadgeLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.pageTitleFont()
+        labelValue.font = BearyDynamicType.buttonSmallFont()
         labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = .white
-        labelValue.shadowColor = UIColor.black.withAlphaComponent(0.5)
-        labelValue.shadowOffset = CGSize(width: 0, height: 1)
+        labelValue.textColor = BearyColors.orange
+        labelValue.text = NSLocalizedString("depth_picker.plus_only", comment: "")
         return labelValue
-    }()
-
-    private let bottomStack: UIStackView = {
-        let stackValue = UIStackView()
-        stackValue.translatesAutoresizingMaskIntoConstraints = false
-        stackValue.axis = .vertical
-        stackValue.spacing = BearySpace.md
-        return stackValue
     }()
 
     private let nameRow: UIStackView = {
@@ -158,22 +170,16 @@ final class BearyDepthBackgroundViewController: UIViewController {
         return labelValue
     }()
 
-    private let stateLabel: UILabel = {
+    private let hintLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.buttonRegularFont()
+        labelValue.font = BearyDynamicType.secondaryFont()
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.gray
+        labelValue.textAlignment = .right
+        // 提示贴右：名字占剩余宽、过长时截断，提示不被挤走。
+        labelValue.setContentHuggingPriority(.required, for: .horizontal)
         return labelValue
-    }()
-
-    private let pageControl: UIPageControl = {
-        let controlValue = UIPageControl()
-        controlValue.translatesAutoresizingMaskIntoConstraints = false
-        controlValue.isUserInteractionEnabled = false
-        controlValue.currentPageIndicatorTintColor = BearyColors.orange
-        controlValue.pageIndicatorTintColor = BearyColors.gray
-        return controlValue
     }()
 
     private lazy var thumbnailScrollView: UIScrollView = {
@@ -197,112 +203,83 @@ final class BearyDepthBackgroundViewController: UIViewController {
     private lazy var applyButton: UIButton = {
         let buttonValue = UIButton(type: .custom)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.backgroundColor = BearyColors.orange
         buttonValue.layer.cornerRadius = BearyCorners.single
         buttonValue.titleLabel?.font = BearyDynamicType.buttonFont()
-        buttonValue.setTitleColor(.white, for: .normal)
+        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
         buttonValue.addTarget(self, action: #selector(applyButtonTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
         return buttonValue
     }()
 
-    private lazy var plusFooterLabel: UILabel = {
+    private let noteLabel: UILabel = {
         let labelValue = UILabel()
-        labelValue.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        labelValue.translatesAutoresizingMaskIntoConstraints = false
+        labelValue.font = BearyDynamicType.captionFont()
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.gray
         labelValue.textAlignment = .center
         labelValue.numberOfLines = 0
-        labelValue.text = "仅 Plus 会员可使用景深背景"
+        labelValue.text = NSLocalizedString("depth_picker.plus_note", comment: "")
         return labelValue
     }()
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
-        topBarView.translatesAutoresizingMaskIntoConstraints = false
-        topBarView.backgroundColor = BearyColors.bg
-        view.addSubview(topBarView)
-        topBarView.addSubview(backButton)
-        topBarView.addSubview(titleLabel)
-        columnView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(columnView)
-        columnView.addSubview(pagingScrollView)
-        columnView.addSubview(headerOverlayView)
-        headerOverlayView.addSubview(overlayAvatarImageView)
-        headerOverlayView.addSubview(overlayNameLabel)
-        if let image = avatarImageValue {
-            overlayAvatarImageView.image = image
-        }
-        overlayNameLabel.text = displayNameValue
-        headerOverlayView.isHidden = avatarImageValue == nil && (displayNameValue ?? "").isEmpty
-        columnView.addSubview(bottomStack)
+        view.addSubview(contentScrollView)
+        contentScrollView.addSubview(contentStack)
+        contentStack.addArrangedSubview(titleLabel)
+        contentStack.addArrangedSubview(cardContainer)
+        cardContainer.addSubview(pagingScrollView)
+        cardContainer.addSubview(plusBadgeView)
+        plusBadgeView.addSubview(plusBadgeStack)
+        plusBadgeStack.addArrangedSubview(plusBadgeLockImageView)
+        plusBadgeStack.addArrangedSubview(plusBadgeLabel)
         nameRow.addArrangedSubview(nameLabel)
-        nameRow.addArrangedSubview(stateLabel)
-        bottomStack.addArrangedSubview(nameRow)
-        bottomStack.addArrangedSubview(pageControl)
-        bottomStack.addArrangedSubview(thumbnailScrollView)
+        nameRow.addArrangedSubview(hintLabel)
+        contentStack.addArrangedSubview(nameRow)
+        contentStack.addArrangedSubview(thumbnailScrollView)
         thumbnailScrollView.addSubview(thumbnailStack)
-        bottomStack.addArrangedSubview(applyButton)
-        bottomStack.addArrangedSubview(plusFooterLabel)
-        pageControl.numberOfPages = themesValue.count
+        contentStack.addArrangedSubview(applyButton)
+        contentStack.addArrangedSubview(noteLabel)
+        contentStack.setCustomSpacing(BearySpace.lg, after: thumbnailScrollView)
         for (index, theme) in themesValue.enumerated() {
             let thumb = makeThumbnail(for: theme, index: index)
             thumbnailStack.addArrangedSubview(thumb)
             thumbButtons.append(thumb)
         }
-        // 内容列：centerX ＋ defaultHigh 的全宽撑满（只靠 centerX＋两侧
-        // 不等式列宽会跟着内容走，见 2026-11-02 居中列布局陷阱）；仅 iPad 且宽 ≥821 时
-        // cap 600 生效居中，其余 cap 关掉、不收窄。
-        let columnWidth = columnView.widthAnchor.constraint(equalTo: view.widthAnchor)
-        columnWidth.priority = .defaultHigh
-        let columnCap = columnView.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
-        columnCapConstraint = columnCap
+        // 内容列：宽 = 屏宽 − 32（BearySystemSheet 在宽屏时已把 sheet 宽压到 600，
+        // 故这里不再另设 600 上限）；顶留白给系统抓手（抓手区 10＋4，再空 12）。
+        let stackWidth = contentStack.widthAnchor.constraint(equalTo: contentScrollView.frameLayoutGuide.widthAnchor, constant: -BearySpace.lg * 2)
         NSLayoutConstraint.activate([
-            topBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            topBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            topBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topBarView.heightAnchor.constraint(equalToConstant: 44),
-            backButton.leadingAnchor.constraint(equalTo: topBarView.leadingAnchor, constant: 16),
-            backButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
-            titleLabel.centerXAnchor.constraint(equalTo: topBarView.centerXAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
-            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
-            titleLabel.trailingAnchor.constraint(equalTo: topBarView.trailingAnchor, constant: -52),
-            columnView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
-            columnView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            columnWidth,
-            columnCap,
-            columnView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor),
-            columnView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor),
-            columnView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-            pagingScrollView.topAnchor.constraint(equalTo: columnView.topAnchor),
-            pagingScrollView.leadingAnchor.constraint(equalTo: columnView.leadingAnchor),
-            pagingScrollView.trailingAnchor.constraint(equalTo: columnView.trailingAnchor),
-            pagingScrollView.bottomAnchor.constraint(equalTo: bottomStack.topAnchor, constant: -12),
-            headerOverlayView.topAnchor.constraint(equalTo: pagingScrollView.topAnchor, constant: 16),
-            headerOverlayView.leadingAnchor.constraint(equalTo: pagingScrollView.leadingAnchor, constant: 16),
-            headerOverlayView.trailingAnchor.constraint(lessThanOrEqualTo: pagingScrollView.trailingAnchor, constant: -16),
-            overlayAvatarImageView.topAnchor.constraint(equalTo: headerOverlayView.topAnchor),
-            overlayAvatarImageView.leadingAnchor.constraint(equalTo: headerOverlayView.leadingAnchor),
-            overlayAvatarImageView.widthAnchor.constraint(equalToConstant: 40),
-            overlayAvatarImageView.heightAnchor.constraint(equalToConstant: 40),
-            overlayAvatarImageView.bottomAnchor.constraint(equalTo: headerOverlayView.bottomAnchor),
-            overlayNameLabel.leadingAnchor.constraint(equalTo: overlayAvatarImageView.trailingAnchor, constant: 10),
-            overlayNameLabel.centerYAnchor.constraint(equalTo: overlayAvatarImageView.centerYAnchor),
-            overlayNameLabel.trailingAnchor.constraint(equalTo: headerOverlayView.trailingAnchor),
-            bottomStack.leadingAnchor.constraint(equalTo: columnView.leadingAnchor, constant: 16),
-            bottomStack.trailingAnchor.constraint(equalTo: columnView.trailingAnchor, constant: -16),
-            bottomStack.bottomAnchor.constraint(equalTo: columnView.bottomAnchor, constant: -8),
+            contentScrollView.topAnchor.constraint(equalTo: view.topAnchor),
+            contentScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            contentScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            contentScrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            contentStack.topAnchor.constraint(equalTo: contentScrollView.contentLayoutGuide.topAnchor, constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + BearySpace.md),
+            contentStack.centerXAnchor.constraint(equalTo: contentScrollView.frameLayoutGuide.centerXAnchor),
+            stackWidth,
+            contentStack.bottomAnchor.constraint(equalTo: contentScrollView.contentLayoutGuide.bottomAnchor),
+            pagingScrollView.topAnchor.constraint(equalTo: cardContainer.topAnchor),
+            pagingScrollView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor),
+            pagingScrollView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor),
+            pagingScrollView.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor),
+            // 预览卡比例与批准预览一致（370×178）。
+            pagingScrollView.heightAnchor.constraint(equalTo: pagingScrollView.widthAnchor, multiplier: 178.0 / 370.0),
+            plusBadgeView.topAnchor.constraint(equalTo: cardContainer.topAnchor, constant: BearySpace.md),
+            plusBadgeView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor, constant: -BearySpace.md),
+            plusBadgeView.heightAnchor.constraint(equalToConstant: 22),
+            plusBadgeStack.topAnchor.constraint(equalTo: plusBadgeView.topAnchor),
+            plusBadgeStack.leadingAnchor.constraint(equalTo: plusBadgeView.leadingAnchor, constant: BearySpace.sm),
+            plusBadgeStack.trailingAnchor.constraint(equalTo: plusBadgeView.trailingAnchor, constant: -BearySpace.sm),
+            plusBadgeStack.bottomAnchor.constraint(equalTo: plusBadgeView.bottomAnchor),
             thumbnailStack.topAnchor.constraint(equalTo: thumbnailScrollView.contentLayoutGuide.topAnchor),
             thumbnailStack.leadingAnchor.constraint(equalTo: thumbnailScrollView.contentLayoutGuide.leadingAnchor),
             thumbnailStack.trailingAnchor.constraint(equalTo: thumbnailScrollView.contentLayoutGuide.trailingAnchor),
             thumbnailStack.bottomAnchor.constraint(equalTo: thumbnailScrollView.contentLayoutGuide.bottomAnchor),
             thumbnailStack.heightAnchor.constraint(equalTo: thumbnailScrollView.frameLayoutGuide.heightAnchor),
             thumbnailScrollView.heightAnchor.constraint(equalToConstant: 44),
-            applyButton.heightAnchor.constraint(equalToConstant: 44),
+            applyButton.heightAnchor.constraint(equalToConstant: 52),
         ])
         // 进页预热：只解当前已应用主题（个人页封面已在用，多半已缓存）；
         // 其余页由滑动按需建页，不再十六张一次全幅解码
@@ -315,12 +292,12 @@ final class BearyDepthBackgroundViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // 仅 iPad 且宽 ≥821 才激活 600 上限（iPhone 横屏走全宽）。
-        let wantCap = BearyDesktop.isWide(view.bounds.width)
-        if let cap = columnCapConstraint, cap.isActive != wantCap {
-            cap.isActive = wantCap
-        }
         layoutPages()
+        // 角标 pill 半高圆角（height/2 表达式，不写字面量）。
+        if plusBadgeView.bounds.height > 0 {
+            plusBadgeView.layer.cornerRadius = plusBadgeView.bounds.height / 2
+        }
+        updatePreferredContentSize()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -328,6 +305,20 @@ final class BearyDepthBackgroundViewController: UIViewController {
         refreshPlusStatus()
         ensurePagesAroundCurrent()
         updatePageAnimations()
+    }
+
+    /// 按当前宽度算内容高，推给系统 sheet 当 detent 高；宽/字号档变化时跟帧补齐。
+    /// extraBottomInset 只在进场前（未进窗口、安全区为 0）用调用方的安全区补齐。
+    func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
+        let width = view.bounds.width > 0 ? view.bounds.width : 375
+        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
+        let contentHeight = contentStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
+        let height = contentHeight + BearySystemSheet.contentBottomPadding + view.safeAreaInsets.bottom + extraBottomInset
+        let preferred = CGSize(width: width, height: height)
+        if preferredContentSize != preferred {
+            preferredContentSize = preferred
+            BearySystemSheet.refreshDetentsIfNeeded(for: self)
+        }
     }
 
     /// 第十一轮 04：回前台重读会员资格——Plus 可能在外层 Plus 页→邀请页
@@ -353,16 +344,9 @@ final class BearyDepthBackgroundViewController: UIViewController {
                 if let userId = user?.id, let accountId, userId != accountId { return }
                 guard plus != self.isPlusValue else { return }
                 self.isPlusValue = plus
-                self.updatePlusFooter()
-                self.refreshVisibleLockStates()
+                self.updateChrome()
             }
         }
-    }
-
-    /// Plus 态变化时同步底栏提示：非 Plus 显示“仅 Plus 会员可使用景深背景”，
-    /// 已开通则去掉；与 viewDidLoad 初始态同口径。
-    private func updatePlusFooter() {
-        plusFooterLabel.isHidden = isPlusValue
     }
 
     /// 资格变化时只刷新当前页的状态文字与按钮：不重建预览视图、不重读图；
@@ -378,8 +362,12 @@ final class BearyDepthBackgroundViewController: UIViewController {
         }
     }
 
-    @objc private func backButtonTapped() {
-        dismiss(animated: BearyMotion.animated(true), completion: nil)
+    /// VoiceOver 双指 scrub（无障碍退出手势）：系统 sheet 下滑关闭同口径。
+    /// 本 Sheet 无未保存草稿与在途操作（点选即时回调 onPick、由调用方关闭），
+    /// 故无需另设“未保存/操作在途”门控。
+    override func accessibilityPerformEscape() -> Bool {
+        dismiss(animated: BearyMotion.animated(true))
+        return true
     }
 
     // MARK: - 分页
@@ -471,13 +459,14 @@ final class BearyDepthBackgroundViewController: UIViewController {
 
     // MARK: - 底部状态
 
-    /// 底部一行状态：当前档“已应用”、锁定档“Plus 专属”、节日款“节日限定”。
+    /// 名字右侧提示：当前档“已应用”、锁定档“预览可看 · 开通后应用”、
+    /// 节日款“节日限定”、其余不显示。
     private func stateForTheme(_ theme: Theme) -> (text: String?, color: UIColor) {
         if theme == currentThemeValue {
             return (NSLocalizedString("depth_picker.applied", comment: ""), BearyColors.gray)
         }
         if theme != .none && !isPlusValue {
-            return (NSLocalizedString("depth_picker.plus_only", comment: ""), BearyColors.ink)
+            return (NSLocalizedString("depth_picker.preview_hint", comment: ""), BearyColors.gray)
         }
         if theme.isFestivalTheme {
             return (NSLocalizedString("depth_picker.festival_limited", comment: ""), BearyColors.orange)
@@ -485,33 +474,29 @@ final class BearyDepthBackgroundViewController: UIViewController {
         return (nil, BearyColors.gray)
     }
 
-    /// 名字／圆点／缩略图选中态／应用按钮／底栏提示，一处刷新。
+    /// 当前主题是否锁定（非默认款且非 Plus）：卡上角标与 CTA 锁定态共用此判定。
+    private var isCurrentThemeLocked: Bool {
+        let theme = themesValue[currentIndex]
+        return theme != .none && !isPlusValue
+    }
+
+    /// 名字／提示／角标／缩略图选中态／CTA，一处刷新。
     private func updateChrome() {
         let theme = themesValue[currentIndex]
         nameLabel.text = theme.title
         let state = stateForTheme(theme)
-        stateLabel.text = state.text
-        stateLabel.textColor = state.color
-        pageControl.currentPage = currentIndex
+        hintLabel.text = state.text
+        hintLabel.textColor = state.color
+        plusBadgeView.isHidden = !isCurrentThemeLocked
         if theme == currentThemeValue {
-            // 已应用态：按钮只写动作、不写状态（B3），标题保持「应用这张封面」并禁用，状态只留底部状态行。
+            // 已应用态：按钮只写动作、不写状态（B3），标题保持「应用这张封面」并禁用，状态只留名字右侧提示。
             // .custom 禁用后不自动置灰：背景与标题色随 isEnabled 一起换成置灰值。
-            applyButton.setTitle(NSLocalizedString("depth_picker.apply_cover", comment: ""), for: .normal)
-            applyButton.isEnabled = false
-            applyButton.backgroundColor = BearyColors.disabledCTAButtonBackground
-            applyButton.setTitleColor(BearyColors.disabledCTAButtonText, for: .normal)
-        } else if theme != .none && !isPlusValue {
-            applyButton.setTitle(NSLocalizedString("depth_picker.plus_only", comment: ""), for: .normal)
-            applyButton.isEnabled = true
-            applyButton.backgroundColor = BearyColors.orange
-            applyButton.setTitleColor(.white, for: .normal)
+            setApplyButton(titleKey: "depth_picker.apply_cover", enabled: false, background: BearyColors.disabledCTAButtonBackground, titleColor: BearyColors.disabledCTAButtonText, bordered: false, crown: false)
+        } else if isCurrentThemeLocked {
+            setApplyButton(titleKey: "depth_picker.unlock_cta", enabled: true, background: .white, titleColor: BearyColors.ink, bordered: true, crown: true)
         } else {
-            applyButton.setTitle(NSLocalizedString("depth_picker.apply_cover", comment: ""), for: .normal)
-            applyButton.isEnabled = true
-            applyButton.backgroundColor = BearyColors.orange
-            applyButton.setTitleColor(.white, for: .normal)
+            setApplyButton(titleKey: "depth_picker.apply_cover", enabled: true, background: BearyColors.orange, titleColor: .white, bordered: false, crown: false)
         }
-        updatePlusFooter()
         for (index, button) in thumbButtons.enumerated() {
             let selected = index == currentIndex
             button.layer.borderWidth = selected ? 2 : 0
@@ -526,6 +511,35 @@ final class BearyDepthBackgroundViewController: UIViewController {
             let pageTheme = themesValue[index]
             let pageState = stateForTheme(pageTheme)
             page.accessibilityLabel = pageState.text.map { "\(pageTheme.title)，\($0)" } ?? pageTheme.title
+        }
+    }
+
+    /// CTA 四态一处配：标题（catalog key）、可用态、底色、字色、白底描边、皇冠图。
+    private func setApplyButton(titleKey: String, enabled: Bool, background: UIColor, titleColor: UIColor, bordered: Bool, crown: Bool) {
+        applyButton.setTitle(NSLocalizedString(titleKey, comment: ""), for: .normal)
+        applyButton.isEnabled = enabled
+        applyButton.backgroundColor = background
+        applyButton.setTitleColor(titleColor, for: .normal)
+        applyButton.layer.borderWidth = bordered ? 1.5 : 0
+        applyButton.layer.borderColor = BearyColors.ink.cgColor
+        if crown {
+            if applyButton.image(for: .normal) == nil {
+                applyButton.setImage(UIImage(named: "crown")?.withRenderingMode(.alwaysOriginal), for: .normal)
+            }
+            if crownImageSizeConstraints.isEmpty, let imageView = applyButton.imageView {
+                let width = imageView.widthAnchor.constraint(equalToConstant: 18)
+                let height = imageView.heightAnchor.constraint(equalToConstant: 18)
+                crownImageSizeConstraints = [width, height]
+                NSLayoutConstraint.activate(crownImageSizeConstraints)
+            }
+            NSLayoutConstraint.activate(crownImageSizeConstraints)
+            applyButton.imageEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: BearySpace.xs)
+            applyButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xs, bottom: 0, right: 0)
+        } else {
+            applyButton.setImage(nil, for: .normal)
+            NSLayoutConstraint.deactivate(crownImageSizeConstraints)
+            applyButton.imageEdgeInsets = .zero
+            applyButton.titleEdgeInsets = .zero
         }
     }
 
@@ -666,7 +680,7 @@ private extension BearyDepthBackgroundViewController.Theme {
     }
 }
 
-/// 全屏预览页：真视图实时预览（封面款走真的 ProfileCoverView，节日款走真的
+/// 预览页：真视图实时预览（封面款走真的 ProfileCoverView，节日款走真的
 /// BearyFestivalWallpaperView，默认档为纯底色占位）。预览创建失败时（缺资源）
 /// 退回纯底色占位，点按仍走个人页应用流程、失败由个人页 toast。
 private final class BearyDepthBackgroundPage: UIView {
@@ -743,7 +757,7 @@ private final class BearyDepthBackgroundPage: UIView {
         wallpaperView?.isAnimationEnabled = enabled
     }
 
-    /// 深色压暗与 header 同值（黑遮罩 0.35，浅色 0）；封面行不压（插画本身
+    /// 深色压暗与 header 同值（黑遮罩 0.35，浅色 0）；封面款不压（插画本身
     /// 已铺满，压暗会闷住夜班车那张的灯光）。
     func updateDim() {
         if theme.wallpaperTheme != nil {
