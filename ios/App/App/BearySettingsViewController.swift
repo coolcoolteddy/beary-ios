@@ -2049,9 +2049,12 @@ final class BearySettingsViewController: UIViewController {
         versionFooterWrap.addSubview(label)
         // 开发者模式入口（2026-11-08 新增）：版本号连点 5 次进入，平时完全看不见；
         // 手势挂在版本行 label 上（不挂整条 wrap，避免点隐私／协议链接也计入连点）。
+        // 上架合规审计 H3：仅 DEBUG 构建保留该入口，生产构建里彻底不存在。
+        #if DEBUG
         let devTap = UITapGestureRecognizer(target: self, action: #selector(versionFooterTapped))
         label.isUserInteractionEnabled = true
         label.addGestureRecognizer(devTap)
+        #endif
         let privacyButton = UIButton(type: .system)
         privacyButton.translatesAutoresizingMaskIntoConstraints = false
         privacyButton.setTitle("隐私政策", for: .normal)
@@ -3464,6 +3467,8 @@ final class BearySettingsViewController: UIViewController {
 
     // 开发者模式入口：版本号 2 秒窗内连点 5 次进入（并打开总开关）；
     // 已开启时连点只打开页面。平时设置页里没有任何入口行。
+    // 上架合规审计 H3：仅 DEBUG 构建保留该入口，生产构建里彻底不存在。
+    #if DEBUG
     private var versionTapCount = 0
     private var versionTapWindowStart: Date?
 
@@ -3483,6 +3488,7 @@ final class BearySettingsViewController: UIViewController {
         refreshDeveloperModeRow()
         openDeveloperModePage()
     }
+    #endif
 
     @objc private func openDeveloperModePage() {
         let vc = BearyDeveloperModeViewController()
