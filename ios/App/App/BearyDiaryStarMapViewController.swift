@@ -95,6 +95,8 @@ final class BearyDiaryStarMapViewController: UIViewController {
     private let statusLabel = StarMapStatusRetryLabel()
     private let sheetCard = UIView()
     private let sheetStack = UIStackView()
+    /// 底卡标题内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧。
+    private let sheetTitleGIFOverlay = BearyInlineGIFOverlay()
     /// 审计三轮第 2 项：连线列表虚拟化——只建可见行，初始封顶＋滑到底自动续出。
     /// 关联度 = 共享原因数（越多关系越强），同数按 id 排定、展示顺序稳定。
     private var edgeListEdges: [StarMapEdge] = []
@@ -345,6 +347,10 @@ final class BearyDiaryStarMapViewController: UIViewController {
         if listColumnCapConstraint?.isActive != wantColCap {
             listColumnCapConstraint?.isActive = wantColCap
         }
+        // 底卡标题 GIF：底卡收起即停播，跟帧只在可见时刷新。
+        let sheetVisible = sheetCard.isHidden == false
+        sheetTitleGIFOverlay.setVisible(sheetVisible)
+        if sheetVisible { sheetTitleGIFOverlay.update() }
     }
 
     @objc private func didTapClose() {
@@ -1353,6 +1359,9 @@ final class BearyDiaryStarMapViewController: UIViewController {
         let starTitleLabel = sheetTitleLabel(starTitle.isEmpty ? sheetDateString(entry) : starTitle)
         if !starTitle.isEmpty {
             starTitleLabel.attributedText = sheetEntryTitleAttributed(entry, font: starTitleLabel.font)
+            sheetTitleGIFOverlay.attach(to: starTitleLabel, gifKeys: entry.images ?? [])
+        } else {
+            sheetTitleGIFOverlay.clear()
         }
         sheetStack.addArrangedSubview(starTitleLabel)
         var meta = sheetDateString(entry)
