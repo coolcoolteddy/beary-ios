@@ -4085,24 +4085,51 @@ class BearyProfileViewController: UIViewController {
                         self.followInFlight = false
                         return
                     }
-                    // 失败回滚到最后确认态；401 与关注分支同款走登录入口
-                    // （onRequireLogin），登录后由用户重试取关，不弹失败 toast；
-                    // 其他失败仍走原拒绝动效＋失败 toast（回关／关注／取关按目标态分流）。
-                    self.followState = self.confirmedFollowState
-                    self.applyFollowButton()
+                    // 失败回滚到最后确认态；401 走登录入口（onRequireLogin），
+                    // 登录后由用户重试取关，不弹失败 toast；其他失败先复核
+                    // 再回滚（服务端已是目标态则静默保留成功态）。
                     if case .unauthorized = error {
+                        // 401 走登录门：回滚＋登录入口，不复核。
+                        self.followState = self.confirmedFollowState
+                        self.applyFollowButton()
                         self.onRequireLogin?()
                     } else {
-                        self.playFollowDenyShake()
-                        let message: String
-                        if target == .mutual {
-                            message = NSLocalizedString("follow.toast.followBackFailed", comment: "")
-                        } else if target == .following {
-                            message = NSLocalizedString("follow.toast.followFailed", comment: "")
-                        } else {
-                            message = NSLocalizedString("follow.toast.unfollowFailed", comment: "")
+                        // 回滚前复核一次：服务端若已是目标态（回包丢了／
+                        // 别处已写），静默保留成功态，不回滚、不提示；
+                        // 否则回滚＋原失败反馈。
+                        BearyRollbackRefetch.refetch(
+                            fetch: { completion in BearyAPI.shared.fetchFollowState(userId: authorId, completion: completion) },
+                            matches: { BearyFollowState(response: $0) == target }
+                        ) { [weak self] server in
+                            guard let self = self,
+                                  requestSeq == self.followActionSeq else { return }
+                            if server != nil {
+                                self.confirmedFollowState = target
+                                if let viewerId = self.viewerUserIdValue {
+                                    BearyFriends.BearyFollowStateCache.save(target, viewerId: viewerId, targetId: authorId)
+                                }
+                                // 成功侧的缓存清理／重拉照搬（不补成功 toast）：
+                                // .following 只有 toast，无需清理重拉。
+                                if target != .following {
+                                    BearyFriends.clearDiaryCachesAndNotify(userId: authorId)
+                                    self.reloadProfile()
+                                }
+                            } else {
+                                // 失败回滚到最后确认态（不是点按前的中间态），再走拒绝动效。
+                                self.followState = self.confirmedFollowState
+                                self.applyFollowButton()
+                                self.playFollowDenyShake()
+                                let message: String
+                                if target == .mutual {
+                                    message = NSLocalizedString("follow.toast.followBackFailed", comment: "")
+                                } else if target == .following {
+                                    message = NSLocalizedString("follow.toast.followFailed", comment: "")
+                                } else {
+                                    message = NSLocalizedString("follow.toast.unfollowFailed", comment: "")
+                                }
+                                BearyToast.show(in: self.view, message: message)
+                            }
                         }
-                        BearyToast.show(in: self.view, message: message)
                     }
                 }
                 // 结算即结束待定态——放在补发之前，补发会重新 begin，
@@ -10106,13 +10133,42 @@ class BearyProfileViewController: UIViewController {
                             // 401 对齐通用规则（数据同步审阅 c）：只回滚，不弹 toast、
                             // 不摇头——全局 onUnauthorized 已清态并走统一登录门。
                         } else {
-                            BearyToast.show(in: strongSelf.view, message: BearyDiaryPin.errorMessage(for: err, pinning: pinning))
-                            // reloadData 后布局未必已落定，下一 runloop 再取可见行摇头。
-                            DispatchQueue.main.async {
-                                guard let row = strongSelf.displayedEntries.firstIndex(where: { $0.id == entryId }),
-                                      let cell = strongSelf.tableView.cellForRow(at: IndexPath(row: row, section: 0)) as? BearyDiaryCardCell,
-                                      cell.cellEntryId == entryId else { return }
-                                cell.playPublishDenyShake()
+                            // 回滚前复核一次：服务端若已是目标态（回包丢了／别处
+                            // 已写），静默保留成功态，不回滚、不提示；否则回滚＋
+                            // 原失败反馈。
+                            BearyRollbackRefetch.refetch(
+                                fetch: { completion in BearyAPI.shared.fetchEntry(id: entryId, completion: completion) },
+                                matches: { $0.isPinned == pinning }
+                            ) { [weak strongSelf] server in
+                                guard let strongSelf = strongSelf,
+                                      SessionManager.shared.currentUser?.id == requestAccountId else { return }
+                                if let server = server {
+                                    var updated = optimistic
+                                    updated.pinned = server.isPinned ? 1 : 0
+                                    updated.pinnedAt = server.pinnedAt
+                                    if updated.isPinned {
+                                        strongSelf.clearOtherPinnedEntries(except: entryId)
+                                    }
+                                    strongSelf.updateEntryInAllTabs(entry: updated)
+                                    BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
+                                    strongSelf.tableView.reloadData()
+                                    // 复核成功即静默保留成功态（审阅 #6「不提示」）：
+                                    // 成功 toast 是正常回包路径的反馈，复核路径不补。
+                                } else {
+                                    strongSelf.updateEntryInAllTabs(entry: originalTarget)
+                                    if let prev = originalPrevious {
+                                        strongSelf.updateEntryInAllTabs(entry: prev)
+                                    }
+                                    strongSelf.tableView.reloadData()
+                                    BearyToast.show(in: strongSelf.view, message: BearyDiaryPin.errorMessage(for: err, pinning: pinning))
+                                    // reloadData 后布局未必已落定，下一 runloop 再取可见行摇头。
+                                    DispatchQueue.main.async {
+                                        guard let row = strongSelf.displayedEntries.firstIndex(where: { $0.id == entryId }),
+                                              let cell = strongSelf.tableView.cellForRow(at: IndexPath(row: row, section: 0)) as? BearyDiaryCardCell,
+                                              cell.cellEntryId == entryId else { return }
+                                        cell.playPublishDenyShake()
+                                    }
+                                }
                             }
                         }
                     }
