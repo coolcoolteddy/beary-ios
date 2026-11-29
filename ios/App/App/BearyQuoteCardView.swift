@@ -77,6 +77,10 @@ final class BearyQuoteCardView: UIView {
     // 52 批：lite 卡不带头像名（原 avatarContainer 已删）；引用规则简化
     // （2026-10-31）后“仅你可见”角标随混合态取消而下线，本视图不再有顶部名行。
 
+    /// 正文内联 GIF 覆盖层（卡片/详情/时间线同款）：[gif:] 记号只靠
+    /// inlineAttributedText 时只显首帧静图，本层按附件位置贴动画图。
+    private let contentGIFOverlay = BearyInlineGIFOverlay()
+
     private let contentLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
@@ -298,6 +302,15 @@ final class BearyQuoteCardView: UIView {
         // 输入未变时不写约束（原 0.5pt 门限保留在 refresh 内）。
         refreshThumbsWidth()
         refreshExpandButtonVisibility()
+        contentGIFOverlay.update()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // 离屏即停播（宿主 cell 复用离树时动画不空转）；入窗后刷新。
+        let visible = window != nil
+        contentGIFOverlay.setVisible(visible)
+        if visible { contentGIFOverlay.update() }
     }
 
     /// 审计-编辑器详情：3 行截断判定——全文实测高超过当前 3 行框高
@@ -575,6 +588,7 @@ final class BearyQuoteCardView: UIView {
         accessibilityLabel = nil
         contentLabel.attributedText = nil
         contentLabel.text = nil
+        contentGIFOverlay.clear()
         sourceButton.setTitle(nil, for: .normal)
         sourceButton.isHidden = true
         sourceButton.isEnabled = false
@@ -692,6 +706,7 @@ final class BearyQuoteCardView: UIView {
         setSourceRow(handle: authorHandle, dateMs: createdAt, tappable: sourceTappable, deleted: false, timeZone: sourceTimeZone)
         if content.isEmpty {
             contentLabel.isHidden = true
+            contentGIFOverlay.clear()
         } else {
             contentLabel.isHidden = false
             let paragraph = NSMutableParagraphStyle()
@@ -701,6 +716,8 @@ final class BearyQuoteCardView: UIView {
             // 正文里的 [mood:]/[gif:] 记号走卡片同款渲染（原先纯文本直显，
             // 记号原文会露出来）；行高/断行口径与原来一致。
             contentLabel.attributedText = BearyText.inlineAttributedText(from: content, font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: images)
+            // 内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
+            contentGIFOverlay.attach(to: contentLabel, gifKeys: images)
         }
         if keepExpanded {
             // 同引用重配：恢复展开态（行数与展开钮随之恢复，不等下一轮布局）。
