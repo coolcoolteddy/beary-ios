@@ -5901,13 +5901,27 @@ final class BearyNotificationDetailViewController: UIViewController, UITableView
     private func markVisibleItemsRead() {
         let unreadIds = items.compactMap { ($0.read ?? true) == false ? $0.id : nil }
         guard !unreadIds.isEmpty else { return }
-        for row in items.indices where (items[row].read ?? true) == false && items[row].id != nil {
-            items[row].read = true
-            let indexPath = IndexPath(row: row, section: 0)
+        // 按展示行换算回条目：组行占一行、成员多条，条目下标 ≠ 行号
+        //（此前直接拿条目下标当行号，组行存在时会对错行——组行 cell
+        // 拿不到清点、蓝点残留，也可能清到下一行的 cell）。
+        for rowIndex in displayRows.indices {
+            let row = displayRows[rowIndex]
+            let memberIndices = row.memberIndices ?? [row.representativeIndex]
+            var didMark = false
+            for index in memberIndices where index < items.count && (items[index].read ?? true) == false && items[index].id != nil {
+                items[index].read = true
+                didMark = true
+            }
+            guard didMark else { continue }
+            let indexPath = IndexPath(row: rowIndex, section: 0)
             guard let cell = tableView.cellForRow(at: indexPath) as? BearyNotificationCell else { continue }
-            let item = items[row]
-            let isSystemStyle = item.type == "system" || item.type == "letter"
-            cell.setReadAppearance(isUnread: false, isSystemStyle: isSystemStyle, highlight: false)
+            // 组行未读点与高亮看组内任一成员（与 applyLocalGroupRead 同口径）。
+            let members = memberIndices.compactMap { $0 < items.count ? items[$0] : nil }
+            let anyUnread = members.contains(where: { ($0.read ?? true) == false })
+            let anyHighlight = members.contains(where: { notifSource.highlightForDetail($0) })
+            let representative = items[row.representativeIndex]
+            let isSystemStyle = representative.type == "system" || representative.type == "letter"
+            cell.setReadAppearance(isUnread: anyUnread, isSystemStyle: isSystemStyle, highlight: anyHighlight)
         }
         notifSource.markItemsReadForDetail(ids: unreadIds)
     }
