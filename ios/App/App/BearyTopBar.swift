@@ -1,0 +1,90 @@
+import UIKit
+
+// ===== 全 App 共用顶栏（返回按钮统一第 1 支，2026-11-29 Li 定机械组＋离群组一起做）=====
+// 规格：icon_back 24pt、墨色、BearyHit44Button、44×44、左＝顶栏＋16、
+// 顶栏高 44、标题 17 bold 居中（固定高度容器版，超大字号截断到 20pt 防撑破）。
+// 只做返回＋标题，不做右侧按钮——需要右侧钮的页（如个人页的更多／分享）
+// 把自己的钮加进本栏，再补一条标题尾缘约束即可。
+// 顶锚点由调用方定：默认安全区顶；个人页容器态吸顶要贴 view.top 时传
+// .viewTop，或用 topConstraint(in:anchor:) 拿回约束自己在两锚点间开关。
+final class BearyTopBar: UIView {
+
+    /// 顶栏顶锚点：safeArea＝父 view 安全区顶（主流全屏 modal），
+    /// viewTop＝父 view 顶（个人页容器态吸顶、封面伸进状态栏）。
+    enum TopAnchor {
+        case safeArea
+        case viewTop
+    }
+
+    /// 默认顶栏高 44pt。
+    static let defaultHeight: CGFloat = 44
+
+    /// 返回钮：icon_back 24pt、墨色、44×44，点按走 onBack。
+    let backButton: BearyHit44Button
+
+    /// 标题：17 bold 居中，调用方事后改 text / isHidden 即可。
+    let titleLabel: UILabel
+
+    /// 本栏高约束：调用方改 constant 即可（如个人页 modal 44／容器态 0），不用另建。
+    let heightConstraint: NSLayoutConstraint
+
+    private var onBack: (() -> Void)?
+
+    /// - Parameters:
+    ///   - title: 标题文案（nil 即空标题，调用方事后给 titleLabel.text 赋值也行）。
+    ///   - height: 顶栏高，默认 44。
+    ///   - backgroundColor: 栏底色，默认 bg；个人页传 .clear（吸顶条已接管背景）。
+    ///   - onBack: 返回钮点按回调。
+    init(title: String? = nil, height: CGFloat = defaultHeight, backgroundColor: UIColor = BearyColors.bg, onBack: (() -> Void)? = nil) {
+        self.onBack = onBack
+        backButton = BearyHit44Button(type: .system)
+        backButton.translatesAutoresizingMaskIntoConstraints = false
+        backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
+        backButton.tintColor = BearyColors.ink
+        backButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
+        backButton.bearyAddPressFeedback()
+        titleLabel = UILabel()
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = BearyDynamicType.topBarTitleFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        titleLabel.textAlignment = .center
+        titleLabel.text = title
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        self.backgroundColor = backgroundColor
+        heightConstraint = heightAnchor.constraint(equalToConstant: height)
+        addSubview(backButton)
+        addSubview(titleLabel)
+        backButton.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
+        NSLayoutConstraint.activate([
+            heightConstraint,
+            backButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.lg),
+            backButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            backButton.widthAnchor.constraint(equalToConstant: 44),
+            backButton.heightAnchor.constraint(equalToConstant: 44),
+            titleLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: BearySpace.sm),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -BearySpace.lg),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// 返回一条顶锚约束（不激活）：调用方按需在 safeArea／viewTop 间二选一开关。
+    func topConstraint(in parent: UIView, anchor: TopAnchor) -> NSLayoutConstraint {
+        switch anchor {
+        case .safeArea:
+            return topAnchor.constraint(equalTo: parent.safeAreaLayoutGuide.topAnchor)
+        case .viewTop:
+            return topAnchor.constraint(equalTo: parent.topAnchor)
+        }
+    }
+
+    @objc private func backButtonTapped() {
+        onBack?()
+    }
+}
