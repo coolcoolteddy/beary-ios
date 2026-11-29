@@ -1282,19 +1282,20 @@ final class BearyImageLoader {
         }
     }
 
-    /// 账号隔离 4 号：切换账号桶。键变化后旧账号内存条目即不可达，
-    /// 此处再全清内存，避免旧图残留；旧账号磁盘目录保留（切回可复用），
-    /// 退出时的磁盘删除走 purgeAccount(_:)（SessionManager 退出/401 路径）。
+    /// 账号隔离 4 号：切换账号桶。内存键与磁盘目录均含账号维度，
+    /// 键一变旧账号条目即不可达（见 memoryKey），此处不再全清内存：
+    /// 切回原账号时内存仍热、头像即画，不再每次切号都从头加载；
+    /// 内存占用仍受 NSCache cost/count 上限约束。旧账号磁盘目录保留
+    ///（切回可复用），退出时的磁盘删除走 purgeAccount(_:)
+    ///（SessionManager 退出/401 路径，那里仍全清内存）。
     func setAccount(_ id: Int?) {
-        // 第七轮 #6：读-改-写在同一把锁内完成；cache.removeAllObjects()
-        // 放锁外（NSCache 本身线程安全，不拉长临界区）。
+        // 第七轮 #6：读-改-写在同一把锁内完成。
         accountLock.lock()
         let changed = _currentAccountId != id
         if changed { _currentAccountId = id }
         accountLock.unlock()
-        if changed {
-            cache.removeAllObjects()
-        }
+        // 缓存优先：不清内存——旧桶条目切号后即不可达（键含桶），
+        // 隔离仍由键保证；清掉只会让切回重走磁盘／网络。
     }
 
     /// 账号隔离 4 号：退出/会话失效时清掉该账号的全部缓存——内存全清
@@ -1625,7 +1626,10 @@ final class BearyImageLoader {
             switch result {
             case .success(let img):
                 completion(img)
-            case .failure:
+            case .failure(let err):
+                // 取消不是失败（切号／复用取消）：不回调，调用方保留现行态，
+                // 与旧口径（被取消的订阅者收不到回调）一致；nil 仍只代表真失败。
+                if case .cancelled = err { return }
                 completion(nil)
             }
         }
@@ -1657,6 +1661,27 @@ final class BearyImageLoader {
         let accountSnapshot = currentAccountId
         let key = memoryKey(for: url, downsampleToWidth: downsampleToWidth, bucket: accountSnapshot)
         return cachedMemoryEntry(forKey: key, bucket: accountSnapshot)?.image
+    }
+
+    /// 缓存优先：同步读当前桶内存／磁盘里最新的有效图（不走网络）。
+    /// 只读调用时当前账号桶：内存键与磁盘目录均含桶维度，绝不跨桶命中；
+    /// 过期（内存 expiresAt／磁盘 24 小时 TTL）或代次已变视为未命中。
+    /// 磁盘命中时按请求尺寸解码并回填内存（与异步磁盘支同口径），
+    /// 下次即走内存。主线程调用：头像等小图即时可画；大图同步解码
+    /// 有成本，bearySetImageWithBlurUp 只用它读 32px 小图（完整图
+    /// 只读内存，不同步解大图，见该方法注释）。
+    func cachedImageIncludingDisk(url: URL, downsampleToWidth: CGFloat? = nil) -> UIImage? {
+        // 与 loadDetailed 同口径：入口只读一次账号快照，键生成与
+        // 内存／磁盘读共用它，切号瞬间不读到新旧混杂值。
+        let accountSnapshot = currentAccountId
+        let key = memoryKey(for: url, downsampleToWidth: downsampleToWidth, bucket: accountSnapshot)
+        if let entry = cachedMemoryEntry(forKey: key, bucket: accountSnapshot) {
+            return entry.image
+        }
+        guard let disk = diskData(for: url, bucket: accountSnapshot),
+              let img = Self.decodedImage(data: disk.data, downsampleToWidth: downsampleToWidth) else { return nil }
+        storeMemory(img, forKey: key, bucket: accountSnapshot, generation: generation(for: accountSnapshot), expiresAt: disk.expiresAt)
+        return img
     }
 
     /// 审计三轮 23 项：在途合并表。键 = memoryKey（已含账号桶与下采样宽度，
@@ -1935,9 +1960,15 @@ final class BearyImageLoader {
         guard !liveSubs.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            guard self.currentAccountId == bucket else { return }
-            if let expiresAt = expiresAt, Date() >= expiresAt { return }
-            guard !self.isSuppressedByEviction(key: key, capturedGeneration: capturedGeneration) else { return }
+            // 缓存优先：守卫失败不再静默丢掉——给各订阅者一个取消终态，
+            // 调用方据此摘圈／清在途标记，不再永久转圈（见 bearySetImage）。
+            // 取消不是失败，调用方不得当成失败出重试 UI（见 BearyImageLoadError）。
+            guard self.currentAccountId == bucket,
+                  expiresAt.map({ Date() < $0 }) ?? true,
+                  !self.isSuppressedByEviction(key: key, capturedGeneration: capturedGeneration) else {
+                for sub in liveSubs { sub.completion(.failure(.cancelled)) }
+                return
+            }
             for sub in liveSubs { sub.completion(result) }
         }
     }
@@ -1990,9 +2021,14 @@ final class BearyImageLoader {
             let expiresAt = entry.expiresAt
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
+                // 缓存优先：守卫失败不再静默丢掉——给调用方一个取消终态，
+                // 调用方据此摘圈／清在途标记，不再永久转圈（见 bearySetImage）。
                 guard self.currentAccountId == bucket,
                       Date() < expiresAt,
-                      !self.isSuppressedByEviction(key: key, capturedGeneration: capturedGeneration) else { return }
+                      !self.isSuppressedByEviction(key: key, capturedGeneration: capturedGeneration) else {
+                    completion(.failure(.cancelled))
+                    return
+                }
                 completion(.success(img))
             }
             return nil
@@ -2379,6 +2415,7 @@ private var bearyImageRingKey: UInt8 = 0
 private var bearyImageFullLoadedKey: UInt8 = 0
 private var bearyImageRequestStartedAtKey: UInt8 = 0
 private var bearyImageShownKindKey: UInt8 = 0
+private var bearyImageLoadGenerationKey: UInt8 = 0
 
 /// 已显示图是缩略图还是完整图（审计跳动第 1 项）：只凭 image != nil
 /// 分不清“只有缩略图”与“完整图已到”，同图重配/重试会误判；由
@@ -2481,6 +2518,15 @@ extension UIImageView {
         set { objc_setAssociatedObject(self, &bearyImageShownKindKey, NSNumber(value: newValue.rawValue), .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
     }
 
+    /// 本 imageView 上发起的加载代次（缓存优先）：每次 bearySetImage /
+    /// bearySetImageWithBlurUp 起新加载时 +1；取消终态只在代次仍是
+    /// 本次加载时才摘圈／清在途标记——同 URL 重发后到的旧取消回调不得
+    /// 摘掉新加载的圈。
+    private var bearyImageLoadGeneration: Int {
+        get { (objc_getAssociatedObject(self, &bearyImageLoadGenerationKey) as? NSNumber)?.intValue ?? 0 }
+        set { objc_setAssociatedObject(self, &bearyImageLoadGenerationKey, NSNumber(value: newValue), .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    }
+
     func bearySetImage(url: URL?, placeholder: UIImage? = nil, downsampleToWidth: CGFloat? = nil, onSuccess: ((UIImage) -> Void)? = nil, onFailure: ((BearyImageLoadError) -> Void)? = nil) {
         // 同图重配：目标与当前一致时保留——在途请求继续跑，不取消；
         // 完整图或缩略图已显示，不重下；有占位图时同样保留（占位图
@@ -2497,26 +2543,45 @@ extension UIImageView {
         }
         bearyRemoveWebRingSpinner()
         objc_setAssociatedObject(self, &bearyImageURLKey, url, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        self.image = placeholder
-        bearyImageFullLoaded = false
-        bearyShownImageKind = .none
+        // 缓存优先：同桶内存／磁盘里已有最新图时先同步画出来，不从空白＋
+        // 转圈开始；仍走下面异步加载做后台刷新（命中内存即瞬时回包，不闪）。
+        // 无缓存时行为与旧版一致（占位图／转圈）。
+        let cachedImage = url.flatMap { BearyImageLoader.shared.cachedImageIncludingDisk(url: $0, downsampleToWidth: downsampleToWidth) }
+        if let cachedImage = cachedImage {
+            self.image = cachedImage
+            bearyImageFullLoaded = true
+            bearyShownImageKind = .full
+        } else {
+            self.image = placeholder
+            bearyImageFullLoaded = false
+            bearyShownImageKind = .none
+        }
         guard let url = url else {
             objc_setAssociatedObject(self, &bearyImageTaskKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             bearyImageRequestFinished()
             return
         }
-        if placeholder == nil {
+        if placeholder == nil && cachedImage == nil {
             bearyAttachWebRingSpinner()
         }
         let startedAt = Date()
         bearyImageRequestStarted()
+        let loadGeneration = bearyImageLoadGeneration + 1
+        bearyImageLoadGeneration = loadGeneration
         let task = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: downsampleToWidth) { [weak self] result in
             guard let self = self else { return }
             let current = objc_getAssociatedObject(self, &bearyImageURLKey) as? URL
             guard current == url else { return }
-            // 取消先 return：同 URL 重发时旧回调不得摘掉新任务的转圈。
-            // 被取消的回调不碰在途位（新请求已接管）。
-            if case .failure(let err) = result, case .cancelled = err { return }
+            // 取消是终态：交付被守卫丢掉（切号／过期／逐出）时，本次加载
+            // 仍是当前代次才摘圈、清在途标记，不当失败出重试 UI、不动已画的图；
+            // 代次已变（同 URL 重发）时旧回调不碰新加载的圈。
+            if case .failure(let err) = result, case .cancelled = err {
+                if loadGeneration == self.bearyImageLoadGeneration {
+                    self.bearyRemoveWebRingSpinner()
+                    self.bearyImageRequestFinished()
+                }
+                return
+            }
             self.bearyRemoveWebRingSpinner()
             self.bearyImageRequestFinished()
             switch result {
@@ -2578,11 +2643,40 @@ extension UIImageView {
         // bearySetImage 的圈，不动）。
         let startedAt = Date()
         bearyImageRequestStarted()
+        let loadGeneration = bearyImageLoadGeneration + 1
+        bearyImageLoadGeneration = loadGeneration
+        // 缓存优先：内存里已有完整图时直接画，不再走 32px 小图；
+        // 磁盘里有原始字节时先同步解 32px 小图当模糊占位（下采样解码，快），
+        // 再走下面完整图刷新。两路都未命中时走原有小图→原图链。
+        // 同步只解 32px 小图，不同步解大图——滚动列表里大图解码不上主线程。
+        if let full = BearyImageLoader.shared.cachedImage(url: url, downsampleToWidth: downsampleToWidth) {
+            self.image = full
+            self.bearyImageFullLoaded = true
+            self.bearyShownImageKind = .full
+            onSuccess?(full)
+            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, onSuccess: onSuccess, onFailure: onFailure)
+            return
+        }
+        if let tiny = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: 32) {
+            self.image = tiny
+            self.bearyShownImageKind = .thumbnail
+            onSuccess?(tiny)
+            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, onSuccess: onSuccess, onFailure: onFailure)
+            return
+        }
         let tinyTask = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: 32) { [weak self] result in
             guard let self = self else { return }
             let current = objc_getAssociatedObject(self, &bearyImageURLKey) as? URL
             guard current == url else { return }
-            if case .failure(let err) = result, case .cancelled = err { return }
+            // 取消是终态：交付被守卫丢掉（切号／过期／逐出）时，本次加载
+            // 仍是当前代次才清在途标记，不亮失败态、不动已画的图；
+            // 代次已变（同 URL 重发）时旧回调不碰新加载。
+            if case .failure(let err) = result, case .cancelled = err {
+                if loadGeneration == self.bearyImageLoadGeneration {
+                    self.bearyImageRequestFinished()
+                }
+                return
+            }
             if case .success(let tiny) = result {
                 self.image = tiny
                 self.bearyShownImageKind = .thumbnail
@@ -2591,17 +2685,25 @@ extension UIImageView {
                 // 原图到后 onSuccess 再按精确尺寸复核一次（差值 ≤0.5pt 时不动）。
                 onSuccess?(tiny)
             }
-            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, onSuccess: onSuccess, onFailure: onFailure)
+            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, onSuccess: onSuccess, onFailure: onFailure)
         }
         objc_setAssociatedObject(self, &bearyImageTaskKey, tinyTask, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    private func bearyLoadFullForBlurUp(url: URL, downsampleToWidth: CGFloat?, startedAt: Date, onSuccess: ((UIImage) -> Void)? = nil, onFailure: ((BearyImageLoadError) -> Void)? = nil) {
+    private func bearyLoadFullForBlurUp(url: URL, downsampleToWidth: CGFloat?, startedAt: Date, loadGeneration: Int, onSuccess: ((UIImage) -> Void)? = nil, onFailure: ((BearyImageLoadError) -> Void)? = nil) {
         let task = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: downsampleToWidth) { [weak self] result in
             guard let self = self else { return }
             let current = objc_getAssociatedObject(self, &bearyImageURLKey) as? URL
             guard current == url else { return }
-            if case .failure(let err) = result, case .cancelled = err { return }
+            // 取消是终态：交付被守卫丢掉（切号／过期／逐出）时，本次加载
+            // 仍是当前代次才清在途标记，不亮失败态、不动已画的图；
+            // 代次已变（同 URL 重发）时旧回调不碰新加载。
+            if case .failure(let err) = result, case .cancelled = err {
+                if loadGeneration == self.bearyImageLoadGeneration {
+                    self.bearyImageRequestFinished()
+                }
+                return
+            }
             self.bearyRemoveWebRingSpinner()
             self.bearyImageRequestFinished()
             switch result {

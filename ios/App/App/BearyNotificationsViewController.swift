@@ -3870,6 +3870,12 @@ final class BearyAvatarStackView: UIView {
         addSubview(nameLabel)
         var circle = Circle(container: container, nameLabel: nameLabel, task: nil)
         if let url = avatarURL {
+            // 缓存优先：同桶内存／磁盘里已有最新头像时先同步画出，不从首字母
+            // 占位开始；仍走下面异步加载做后台刷新。
+            if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: Self.avatarDiameter * UIScreen.main.scale) {
+                imageView.image = cached
+                fallbackLabel.isHidden = true
+            }
             let generation = loadGeneration
             circle.task = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: Self.avatarDiameter * UIScreen.main.scale) { [weak self, weak imageView, weak fallbackLabel] result in
                 guard let strongSelf = self, generation == strongSelf.loadGeneration else { return }
@@ -3878,7 +3884,9 @@ final class BearyAvatarStackView: UIView {
                 case .success(let image):
                     imageView.image = image
                     fallbackLabel.isHidden = true
-                case .failure:
+                case .failure(let err):
+                    // 取消不是失败（切号／复用取消）：保留现行态，已画出的缓存图不动。
+                    if case .cancelled = err { return }
                     // 失败留首字母占位、无重试钮。
                     imageView.image = nil
                     fallbackLabel.isHidden = false
@@ -4431,6 +4439,13 @@ class BearyNotificationCell: UITableViewCell {
         avatarFallbackLabel.isHidden = false
         avatarFallbackLabel.text = String(displayName.prefix(1)).uppercased()
         let generation = avatarLoadGeneration
+        // 缓存优先：同桶内存／磁盘里已有最新头像时先同步画出，不从首字母
+        // 占位开始；仍走下面异步加载做后台刷新。
+        if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: 42 * UIScreen.main.scale) {
+            avatarImageView.image = cached
+            avatarFallbackLabel.isHidden = true
+            avatarRetryButton.isHidden = true
+        }
         // 头像框 42pt：下采样到 42×scale 解码，不整图全解码进内存。
         avatarTask = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: 42 * UIScreen.main.scale) { [weak self] result in
             guard let strongSelf = self else { return }

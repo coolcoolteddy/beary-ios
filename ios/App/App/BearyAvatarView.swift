@@ -120,6 +120,14 @@ final class BearyAvatarView: UIView {
         fallbackLabel.isHidden = false
         fallbackLabel.text = String(name.prefix(1)).uppercased()
         currentURL = url
+        // 缓存优先：同桶内存／磁盘里已有最新头像时先同步画出，不从首字母
+        // 占位开始；仍走下面异步加载做后台刷新。
+        if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: 44 * UIScreen.main.scale) {
+            imageView.image = cached
+            imageView.isHidden = false
+            fallbackLabel.isHidden = true
+            retryButton.isHidden = true
+        }
         load(url: url, displayName: name)
     }
 
@@ -137,7 +145,9 @@ final class BearyAvatarView: UIView {
                     self.imageView.isHidden = false
                     self.fallbackLabel.isHidden = true
                     self.retryButton.isHidden = true
-                case .failure:
+                case .failure(let err):
+                    // 取消不是失败（切号／复用取消）：保留现行态，已画出的缓存图不动。
+                    if case .cancelled = err { return }
                     // 失败不再留空白圆圈：回首字母占位＋点按重试（好友/会话原口径）。
                     self.imageView.isHidden = true
                     self.fallbackLabel.isHidden = false
