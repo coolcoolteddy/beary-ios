@@ -477,6 +477,10 @@ final class BearyDetailViewController: UIViewController {
         lb.isHidden = true
         return lb
     }()
+    /// 视频日记播放区（第一媒体位，图片条之前）：封面＋播放钮＋时长角标，
+    /// 点按用系统播放器播签名 URL；无 video_key/video_url 时隐藏（见 renderVideo）。
+    private let videoPlayerView = BearyVideoPlayerView()
+
     /// 横向 216 图片条：首页 imagesScrollView + imagesStack 同款（间距 8、
     /// 高只由 imageHeightConstraint 驱动：216 有图 / 0 无图；9 只槽位复用）。
     private let imagesScrollView: UIScrollView = {
@@ -1027,6 +1031,9 @@ final class BearyDetailViewController: UIViewController {
         stopLimitedCountdownTimer()
         // 只在详情本身被 dismiss 时上报与回调（其上弹灯箱／picker 不触发）。
         guard isBeingDismissed else { return }
+        // 视频离页即停（其上弹系统播放器时本页 viewDidDisappear 不走本分支，
+        // isBeingDismissed 为 false，播放不受影响）。
+        videoPlayerView.stopPlayback()
         ephemeralExpiryTimer?.invalidate()
         ephemeralExpiryTimer = nil
         reportDwell()
@@ -1399,6 +1406,7 @@ final class BearyDetailViewController: UIViewController {
     }
 
     private func buildImages() {
+        bodyStack.addArrangedSubview(videoPlayerView)
         bodyStack.addArrangedSubview(imagesScrollView)
         bodyStack.addArrangedSubview(nineGridWrapView)
         imagesScrollView.addSubview(imagesStack)
@@ -1723,6 +1731,8 @@ final class BearyDetailViewController: UIViewController {
         // 两段相邻间距（图片→引用、引用→定位）各取 12（天气已并进定位行）；
         // 九宫格按钮在图片条与引用卡之间时，图片条→按钮、按钮→引用卡各取 12。
         bodyStack.setCustomSpacing(12, after: imagesScrollView)
+        // 视频→图片条 12（与图片条→定位行同款；视频隐藏时栈自动忽略该间距，不留空隙）。
+        bodyStack.setCustomSpacing(12, after: videoPlayerView)
         bodyStack.setCustomSpacing(12, after: nineGridWrapView)
         bodyStack.setCustomSpacing(12, after: quoteView)
         // 定位→操作行 14（ChatGPT 间距跟进，#904 为 10）。
@@ -2049,6 +2059,8 @@ final class BearyDetailViewController: UIViewController {
         bodyLabel.isHidden = (entry.content ?? "").isEmpty && (entry.mood ?? "").isEmpty
 
         renderImages()
+        // 视频日记：第一媒体位（图片条之前），见 renderVideo。
+        renderVideo()
         renderLocation()
         renderTags()
         renderQuote()
@@ -3271,6 +3283,28 @@ final class BearyDetailViewController: UIViewController {
     /// 宽按宽高比（0.55–2.22 倍高夹取，无尺寸老图默认 280）、无图高度压 0；
     /// 槽位复用（上限 9 张；超 9 张只显前 9 张，旧详情纵向无上限，见 PR 说明）。
     /// 条内走 thumb 图（首页同款），点图进灯箱仍按原图 key 打开。
+    /// 视频日记区（卡片 renderVideo 同款）：只在有 video_key 且有
+    /// video_url 时显示（否则与旧版一致，整区隐藏、不占位）；封面优先用
+    /// 服务端下发的 video_poster_url，没有时用 poster key 走现有图片
+    /// 加载器；长宽比取封面图实际尺寸，回落 16:9（见 BearyVideoPlayerView）。
+    private func renderVideo() {
+        guard let videoKey = entry.videoKey, !videoKey.isEmpty,
+              let videoURLString = entry.videoUrl, let videoURL = URL(string: videoURLString) else {
+            videoPlayerView.clear()
+            return
+        }
+        let posterURL: URL?
+        if let posterURLString = entry.videoPosterUrl, let url = URL(string: posterURLString) {
+            posterURL = url
+        } else if let posterKey = entry.videoPosterKey {
+            posterURL = BearyImageURLs.imageURL(key: posterKey, thumb: false)
+        } else {
+            posterURL = nil
+        }
+        let duration = entry.videoDuration.map { TimeInterval($0) }
+        videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration)
+    }
+
     private func renderImages() {
         resetImageStripPinch()
         // 内联图不进图条（与卡片同款：已插进正文/标题里播，再进图条

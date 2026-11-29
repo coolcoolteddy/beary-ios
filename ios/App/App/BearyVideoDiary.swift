@@ -1,0 +1,377 @@
+import UIKit
+import AVFoundation
+import AVKit
+
+// ===== 视频日记 App 端 =====
+// 口径（待 Li 定，见 PR 正文）：单段最长 60 秒，只收 HEVC/H.264 的
+// mov/mp4；上传前压缩到 720p H.264 mp4，首帧作封面；视频是 Plus 权益
+// （门走 BearyPlusGate.canUsePlusFeature，见编辑器调用点）。
+// 服务端契约：POST /beary/api/videos/upload {dataUrl, poster, duration, w, h}
+// 回 {key, url, poster_key, poster_url}；entries 读写 video 字段
+// （见 BearyAPI.EntryVideo）。服务端 diff 另备，本文件只做 App 端。
+
+/// 视频日记处理失败：调用方按 case 给 toast（文案 key 见
+/// composer.video.*，agent 拟、非 Li 定版）。
+enum BearyVideoDiaryError: Error {
+    /// 超过 60 秒。
+    case tooLong
+    /// 不是 HEVC/H.264 的 mov/mp4。
+    case unsupportedFormat
+    /// 无视频轨。
+    case noVideoTrack
+    /// 读不到源文件。
+    case readFailed
+    /// 压缩失败。
+    case compressFailed
+    /// 首帧封面取不到。
+    case posterFailed
+    /// 压缩产物落盘失败。
+    case saveFailed
+}
+
+/// 视频日记压缩结果：压缩后的 mp4 文件（tmp 目录，调用方负责落盘或删掉）
+/// ＋首帧封面 JPEG 数据＋时长与尺寸（上传 body 用）。
+struct BearyCompressedVideo {
+    let fileURL: URL
+    let duration: TimeInterval
+    let width: Int
+    let height: Int
+    let posterData: Data
+    let posterWidth: Int
+    let posterHeight: Int
+}
+
+enum BearyVideoDiary {
+    /// 单段最长 60 秒（待 Li 定）。
+    static let maxDuration: TimeInterval = 60
+    /// 封面 JPEG 长边上限（仿图片缩略图尺寸口径放宽到 1280，见 PR 正文）。
+    static let posterMaxSide: CGFloat = 1280
+    /// 压缩等待上限：720p 重编码通常数秒内完成，超时按失败处理。
+    static let exportTimeout: TimeInterval = 120
+
+    /// 时长文案：m:ss（角标与编辑器视频行共用）。
+    static func formattedDuration(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return "\(total / 60):\(String(format: "%02d", total % 60))"
+    }
+
+    /// 源文件时长（秒）：读不出或无视频轨时返回对应错误。
+    /// 回调在主线程。
+    static func duration(of url: URL, completion: @escaping (Result<TimeInterval, BearyVideoDiaryError>) -> Void) {
+        let asset = AVURLAsset(url: url)
+        asset.loadValuesAsynchronously(forKeys: ["duration", "tracks"]) {
+            var loadError: NSError?
+            guard asset.statusOfValue(forKey: "duration", error: &loadError) == .loaded,
+                  asset.statusOfValue(forKey: "tracks", error: &loadError) == .loaded else {
+                DispatchQueue.main.async { completion(.failure(.readFailed)) }
+                return
+            }
+            guard !asset.tracks(withMediaType: .video).isEmpty else {
+                DispatchQueue.main.async { completion(.failure(.noVideoTrack)) }
+                return
+            }
+            let seconds = CMTimeGetSeconds(asset.duration)
+            guard seconds.isFinite, seconds > 0 else {
+                DispatchQueue.main.async { completion(.failure(.readFailed)) }
+                return
+            }
+            DispatchQueue.main.async { completion(.success(seconds)) }
+        }
+    }
+
+    /// 压缩＋封面：源 mov/mp4 → 720p H.264 mp4（AVAssetExportPreset1280x720，
+    /// 长宽比保持在 720p 界内）＋ 0 秒帧封面 JPEG。
+    /// 位置元数据随压缩剥掉（只留非位置项，与 BearyLivePhoto
+    /// videoDataByStrippingLocation 同口径；重编码本身不带 GPS 轨，
+    /// 这里再把文件级位置项过滤掉，不把经纬度发上服务端）。
+    /// 超 60 秒／非 HEVC/H.264／无视频轨时直接失败，不静默截断或转码。
+    /// 回调在主线程；成功时 fileURL 在 tmp 目录，调用方须尽快落盘。
+    static func compressVideo(sourceURL: URL, completion: @escaping (Result<BearyCompressedVideo, BearyVideoDiaryError>) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let asset = AVURLAsset(url: sourceURL)
+            let loadSemaphore = DispatchSemaphore(value: 0)
+            asset.loadValuesAsynchronously(forKeys: ["duration", "tracks", "metadata"]) {
+                loadSemaphore.signal()
+            }
+            guard loadSemaphore.wait(timeout: .now() + BearyLivePhoto.livePhotoLoadTimeout) == .success else {
+                DispatchQueue.main.async { completion(.failure(.readFailed)) }
+                return
+            }
+            var loadError: NSError?
+            guard asset.statusOfValue(forKey: "duration", error: &loadError) == .loaded,
+                  asset.statusOfValue(forKey: "tracks", error: &loadError) == .loaded else {
+                DispatchQueue.main.async { completion(.failure(.readFailed)) }
+                return
+            }
+            let seconds = CMTimeGetSeconds(asset.duration)
+            guard seconds.isFinite, seconds > 0 else {
+                DispatchQueue.main.async { completion(.failure(.readFailed)) }
+                return
+            }
+            guard seconds <= maxDuration else {
+                DispatchQueue.main.async { completion(.failure(.tooLong)) }
+                return
+            }
+            guard let videoTrack = asset.tracks(withMediaType: .video).first else {
+                DispatchQueue.main.async { completion(.failure(.noVideoTrack)) }
+                return
+            }
+            guard isSupportedCodec(track: videoTrack) else {
+                DispatchQueue.main.async { completion(.failure(.unsupportedFormat)) }
+                return
+            }
+            guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720) else {
+                DispatchQueue.main.async { completion(.failure(.compressFailed)) }
+                return
+            }
+            let outputURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("beary-video-\(UUID().uuidString).mp4")
+            session.outputURL = outputURL
+            session.outputFileType = .mp4
+            // 剥位置元数据：只留非位置项（见 isLocationMetadataItem）。
+            if asset.statusOfValue(forKey: "metadata", error: &loadError) == .loaded {
+                session.metadata = asset.metadata.filter { !isLocationMetadataItem($0) }
+            }
+            let exportSemaphore = DispatchSemaphore(value: 0)
+            session.exportAsynchronously {
+                exportSemaphore.signal()
+            }
+            guard exportSemaphore.wait(timeout: .now() + exportTimeout) == .success,
+                  session.status == .completed else {
+                session.cancelExport()
+                try? FileManager.default.removeItem(at: outputURL)
+                DispatchQueue.main.async { completion(.failure(.compressFailed)) }
+                return
+            }
+            guard let size = videoDisplaySize(track: videoTrack), size.width > 0, size.height > 0,
+                  FileManager.default.fileExists(atPath: outputURL.path) else {
+                try? FileManager.default.removeItem(at: outputURL)
+                DispatchQueue.main.async { completion(.failure(.compressFailed)) }
+                return
+            }
+            guard let poster = posterImageData(for: outputURL) else {
+                try? FileManager.default.removeItem(at: outputURL)
+                DispatchQueue.main.async { completion(.failure(.posterFailed)) }
+                return
+            }
+            let result = BearyCompressedVideo(
+                fileURL: outputURL, duration: seconds,
+                width: Int(size.width.rounded()), height: Int(size.height.rounded()),
+                posterData: poster.data, posterWidth: poster.w, posterHeight: poster.h)
+            DispatchQueue.main.async { completion(.success(result)) }
+        }
+    }
+
+    /// 只收 HEVC/H.264：视频轨任一格式描述为 hvc1/hev1/avc1 即接受，
+    /// 其余编码（VP9/ProRes 等）拒收，不静默转码。
+    private static func isSupportedCodec(track: AVAssetTrack) -> Bool {
+        for description in track.formatDescriptions {
+            guard let desc = description as? CMFormatDescription else { continue }
+            let subtype = CMFormatDescriptionGetMediaSubType(desc)
+            if subtype == kCMVideoCodecType_HEVC || subtype == kCMVideoCodecType_H264 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 视频显示尺寸：naturalSize 经 preferredTransform 校正方向
+    /// （竖拍 naturalSize 是横的，须按 transform 换向）。
+    private static func videoDisplaySize(track: AVAssetTrack) -> CGSize? {
+        let size = track.naturalSize
+        guard size.width > 0, size.height > 0 else { return nil }
+        let transform = track.preferredTransform
+        let swapped = abs(transform.b) == 1 && abs(transform.c) == 1
+        return swapped ? CGSize(width: size.height, height: size.width) : size
+    }
+
+    /// 首帧封面：0 秒帧 → JPEG（长边不超过 posterMaxSide，与
+    /// BearyImagePrep.jpegData 同款编码口径）。
+    private static func posterImageData(for fileURL: URL) -> (data: Data, w: Int, h: Int)? {
+        let asset = AVURLAsset(url: fileURL)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        var actualTime = CMTime.zero
+        guard let cgImage = try? generator.copyCGImage(at: .zero, actualTime: &actualTime) else {
+            return nil
+        }
+        let image = UIImage(cgImage: cgImage)
+        return BearyImagePrep.jpegData(image, maxSide: posterMaxSide, quality: 0.85)
+    }
+
+    /// 位置元数据判定（与 BearyLivePhoto.isLocationMetadataItem 同口径，
+    /// 该函数是私有的，这里复述一份）：文件级 QuickTime 位置项
+    /// （ISO6709）与通用 location 键、旧式 udta ©xyz；其余元数据原样保留。
+    private static func isLocationMetadataItem(_ item: AVMetadataItem) -> Bool {
+        if let identifier = item.identifier?.rawValue,
+           identifier == AVMetadataIdentifier.quickTimeMetadataLocationISO6709.rawValue {
+            return true
+        }
+        if item.commonKey == .commonKeyLocation {
+            return true
+        }
+        if let key = item.key as? String {
+            if key == "©xyz" || key.lowercased().contains("location") {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+/// 视频日记播放区（卡片与详情页共用）：封面＋居中播放钮＋右下角
+/// 时长角标；点按用系统播放器 AVPlayerViewController 播签名 URL 流
+/// （自带音量控制即声音开关，不自研播放器 UI）。复用／离页时调
+/// stopPlayback() 停播。
+final class BearyVideoPlayerView: UIView {
+    private let posterImageView = UIImageView()
+    private let playButton = UIButton(type: .system)
+    private let durationBadge = UIView()
+    private let durationLabel = UILabel()
+    private var aspectConstraint: NSLayoutConstraint?
+    private var videoURL: URL?
+    private var player: AVPlayer?
+    private weak var presentedPlayerVC: AVPlayerViewController?
+
+    /// 封面加载后回调（长宽比已由本视图自行按实测图重算，调用方一般不用管）。
+    var onPosterLoaded: ((UIImage) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        clipsToBounds = true
+        layer.cornerRadius = BearyCorners.single
+        backgroundColor = BearyColors.surface2
+        posterImageView.translatesAutoresizingMaskIntoConstraints = false
+        posterImageView.contentMode = .scaleAspectFill
+        posterImageView.clipsToBounds = true
+        posterImageView.isAccessibilityElement = false
+        addSubview(posterImageView)
+        playButton.translatesAutoresizingMaskIntoConstraints = false
+        playButton.setImage(UIImage(systemName: "play.circle.fill"), for: .normal)
+        playButton.tintColor = .white
+        playButton.contentVerticalAlignment = .fill
+        playButton.contentHorizontalAlignment = .fill
+        playButton.accessibilityLabel = NSLocalizedString("video_diary.play", comment: "")
+        playButton.addTarget(self, action: #selector(didTapPlay), for: .touchUpInside)
+        addSubview(playButton)
+        durationBadge.translatesAutoresizingMaskIntoConstraints = false
+        durationBadge.backgroundColor = UIColor(white: 0, alpha: 0.55)
+        durationBadge.clipsToBounds = true
+        durationBadge.isHidden = true
+        durationLabel.translatesAutoresizingMaskIntoConstraints = false
+        durationLabel.font = BearyDynamicType.captionFont()
+        durationLabel.adjustsFontForContentSizeCategory = true
+        durationLabel.textColor = .white
+        durationLabel.isAccessibilityElement = false
+        durationBadge.addSubview(durationLabel)
+        addSubview(durationBadge)
+        let playSize = BearySpace.xxxl + BearySpace.md
+        NSLayoutConstraint.activate([
+            posterImageView.topAnchor.constraint(equalTo: topAnchor),
+            posterImageView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            posterImageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            posterImageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            playButton.centerXAnchor.constraint(equalTo: centerXAnchor),
+            playButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            playButton.widthAnchor.constraint(equalToConstant: playSize),
+            playButton.heightAnchor.constraint(equalToConstant: playSize),
+            durationBadge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.sm),
+            durationBadge.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.sm),
+            durationLabel.topAnchor.constraint(equalTo: durationBadge.topAnchor, constant: BearySpace.xs),
+            durationLabel.bottomAnchor.constraint(equalTo: durationBadge.bottomAnchor, constant: -BearySpace.xs),
+            durationLabel.leadingAnchor.constraint(equalTo: durationBadge.leadingAnchor, constant: BearySpace.sm),
+            durationLabel.trailingAnchor.constraint(equalTo: durationBadge.trailingAnchor, constant: -BearySpace.sm),
+        ])
+        setAspectRatio(BearyVideoPlayerView.defaultAspectRatio)
+        isAccessibilityElement = true
+        accessibilityLabel = NSLocalizedString("video_diary.play", comment: "")
+        // 默认隐藏：调用方 configure 时才显现；卡片复用／无视频时不占位。
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// 默认长宽比 16:9（封面图到之前先用它占位，见任务口径）。
+    static let defaultAspectRatio: CGFloat = 16.0 / 9.0
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        durationBadge.layer.cornerRadius = durationBadge.bounds.height / 2
+    }
+
+    /// 封面按实测图重算长宽比（竖图不被 16:9 压扁）；图未到之前保持默认比。
+    private func setAspectRatio(_ ratio: CGFloat) {
+        guard ratio > 0 else { return }
+        aspectConstraint?.isActive = false
+        let constraint = heightAnchor.constraint(equalTo: widthAnchor, multiplier: 1 / ratio)
+        constraint.priority = UILayoutPriority(999)
+        constraint.isActive = true
+        aspectConstraint = constraint
+    }
+
+    /// 配视频：posterURL 缺失时只留底色＋播放钮，不亮失败态；
+    /// videoURL 缺失时整区由调用方隐藏（本视图不自行决定显隐）。
+    func configure(posterURL: URL?, videoURL: URL?, duration: TimeInterval?) {
+        stopPlayback()
+        self.videoURL = videoURL
+        isHidden = false
+        if let duration = duration {
+            durationLabel.text = BearyVideoDiary.formattedDuration(duration)
+            durationBadge.isHidden = false
+            accessibilityValue = BearyVideoDiary.formattedDuration(duration)
+        } else {
+            durationBadge.isHidden = true
+            accessibilityValue = nil
+        }
+        setAspectRatio(Self.defaultAspectRatio)
+        posterImageView.bearySetImage(url: posterURL, placeholder: nil, onSuccess: { [weak self] image in
+            guard let self = self, image.size.width > 0, image.size.height > 0 else { return }
+            self.setAspectRatio(image.size.width / image.size.height)
+            self.onPosterLoaded?(image)
+        })
+    }
+
+    @objc private func didTapPlay() {
+        guard let url = videoURL else { return }
+        var responder: UIResponder? = self
+        while responder != nil, !(responder is UIViewController) {
+            responder = responder?.next
+        }
+        guard let viewController = responder as? UIViewController else { return }
+        stopPlayback()
+        let player = AVPlayer(url: url)
+        self.player = player
+        let playerVC = AVPlayerViewController()
+        playerVC.player = player
+        presentedPlayerVC = playerVC
+        viewController.present(playerVC, animated: true) {
+            player.play()
+        }
+    }
+
+    /// 停播：复用／离页时调；已弹出的系统播放器一并收起。
+    func stopPlayback() {
+        player?.pause()
+        player = nil
+        if let presented = presentedPlayerVC, presented.presentingViewController != nil {
+            presented.dismiss(animated: false)
+        }
+        presentedPlayerVC = nil
+    }
+
+    /// 复用清理：停播＋清封面＋回默认比，调用方再配新视频。
+    func clear() {
+        stopPlayback()
+        videoURL = nil
+        posterImageView.bearySetImage(url: nil)
+        durationBadge.isHidden = true
+        durationLabel.text = nil
+        setAspectRatio(Self.defaultAspectRatio)
+        isHidden = true
+    }
+}
