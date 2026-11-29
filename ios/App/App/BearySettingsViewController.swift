@@ -1081,6 +1081,11 @@ final class BearySettingsViewController: UIViewController {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         scrollView.delaysContentTouches = false
+        // 设置页底补画面（2026-11-29）：滚动容器贴边到底，不留安全区黑带——
+        // contentInsetAdjustmentBehavior = .never，否则系统会自动在底部补 34pt
+        // 安全区 inset，内容滚到底仍停在安全区顶、黑带还在。顶部不受影响：
+        // 容器顶接在顶栏底下，本就不在顶部安全区里。
+        scrollView.contentInsetAdjustmentBehavior = .never
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical
         contentStack.spacing = 20
@@ -1101,12 +1106,16 @@ final class BearySettingsViewController: UIViewController {
             scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            // 设置页底补画面（2026-11-29）：容器底接 superview 底（edge-to-edge），
+            // 内容可以滑到小横条下面；任何滚动位置卡片都铺到屏底边。
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             contentStack.topAnchor.constraint(equalTo: scrollView.topAnchor, constant: 12),
             contentStack.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor),
             contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: scrollView.leadingAnchor, constant: 16),
             contentStack.trailingAnchor.constraint(lessThanOrEqualTo: scrollView.trailingAnchor, constant: -16),
-            contentStack.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -20),
+            // 底内边距 12→0（2026-11-29 第二轮：Li 要全屏、底边一点空都不留）：
+            // 滚到底时脚注 wrap 底边落在 874pt 屏底边，链接行底边同样贴到 874pt。
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: 0),
         ])
         contentColumnWidth = contentStack.widthAnchor.constraint(equalToConstant: 0)
         contentColumnWidth?.isActive = true
@@ -2055,14 +2064,22 @@ final class BearySettingsViewController: UIViewController {
         linksRow.axis = .horizontal
         linksRow.spacing = 24
         linksRow.alignment = .center
+        // 底边贴屏底（2026-11-29 第二轮）：两链接左右分开、中间留空给小横条——
+        // 原居中一排总宽约 128pt，正好落在小横条（横向 134–268pt）下方，底边贴到
+        // 874pt 后小横条（861–866pt）会压住两行链接文字中间 5pt。改 equalSpacing
+        // 撑满 wrap 宽：隐私政策贴左 16、用户协议贴右 16，中间空出约 266pt，
+        // 小横条（134pt 宽）浮在空处，不盖任何文字。
+        linksRow.distribution = .equalSpacing
         versionFooterWrap.addSubview(linksRow)
         NSLayoutConstraint.activate([
             label.topAnchor.constraint(equalTo: versionFooterWrap.topAnchor, constant: 8),
             label.leadingAnchor.constraint(equalTo: versionFooterWrap.leadingAnchor),
             label.trailingAnchor.constraint(equalTo: versionFooterWrap.trailingAnchor),
             linksRow.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 8),
-            linksRow.centerXAnchor.constraint(equalTo: versionFooterWrap.centerXAnchor),
-            linksRow.bottomAnchor.constraint(equalTo: versionFooterWrap.bottomAnchor, constant: -16),
+            linksRow.leadingAnchor.constraint(equalTo: versionFooterWrap.leadingAnchor, constant: 16),
+            linksRow.trailingAnchor.constraint(equalTo: versionFooterWrap.trailingAnchor, constant: -16),
+            // 脚注 wrap 底内边距 8→0（2026-11-29 第二轮）：滚到底时链接行底边贴到 874pt 屏底边。
+            linksRow.bottomAnchor.constraint(equalTo: versionFooterWrap.bottomAnchor, constant: 0),
         ])
     }
 
