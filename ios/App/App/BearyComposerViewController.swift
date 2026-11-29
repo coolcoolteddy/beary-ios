@@ -2703,10 +2703,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         quotePanelRows.translatesAutoresizingMaskIntoConstraints = false
         quotePanelRows.axis = .vertical
         quotePanelRows.spacing = 0
-        // 112 v2 修正：列表栈是引用面板的同一面背板，跟面板一起走 surface1
-        //（2026-11-17 Li 定：写日记页弹窗底色走 surface1）；行底不再另铺灰块。
-        // 单改面板底会被列表栈的 bg 盖住，列表态看不出变化、有行又有失败态时还会上下拼色。
-        quotePanelRows.backgroundColor = BearyColors.surface1
+        // 列表栈与面板同一面背板：面板已搬进系统底 sheet（通顶底 sheet），
+        // sheet 按 2026-11-25 Li 定走无色液态玻璃（BearySystemSheet 铺的
+        // systemUltraThinMaterial）；列表栈与面板一律透明，整弹只露同一层玻璃，
+        // 不再各铺 surface1、与 sheet 顶区拼色。行底同理见 renderQuotePanelRows。
+        quotePanelRows.backgroundColor = .clear
         contentStack.addArrangedSubview(quotePanel)
         // 通顶底 sheet：记下面板在内容栈里的原位置，关闭时插回此处。
         quotePanelStackIndex = contentStack.arrangedSubviews.firstIndex(of: quotePanel) ?? 0
@@ -2744,11 +2745,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 审计 R9 A：面板不再让三态提示画在 0 高容器外——内容全部收进
         // 有高度的容器内，溢出直接裁掉。
         quotePanel.clipsToBounds = true
-        // 引用面板背板走 surface1（2026-11-17 Li 定：写日记页弹窗底色走 surface1；
-        // 与 composer-popups-surface1 那支同值，合入变基时再对。2026-10-29
-        // 第 26 项把背板改回 bg 的旧理由已作废：当时是内缩灰色容器才有方框感，
-        // 现在面板全幅展开，不再是内缩容器；tab 条仍为独立控制行、未动）。
-        quotePanel.backgroundColor = BearyColors.surface1
+        // 引用面板背板透明（2026-11-25 Li 定：底部弹窗走无色液态玻璃）：
+        // 面板已搬进系统底 sheet，底色由 BearySystemSheet 的无色玻璃背板提供；
+        // 2026-11-17 定的 surface1 是面板还在页内时的口径，搬进 sheet 后作废，
+        // 再铺实色会把玻璃盖住、与 sheet 顶区拼色。tab 条仍为独立控制行、未动。
+        quotePanel.backgroundColor = .clear
         quotePanel.isHidden = true
         // 面板关着（isHidden）时 16pt 间距照算，底部多一段空；藏起来归 0（同 refreshQuoteSection 口径）。
         contentStack.setCustomSpacing(quotePanel.isHidden ? 0 : 16, after: quotePanel)
@@ -3248,6 +3249,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 quotePanelRows.addArrangedSubview(old.button)
                 quotePanelRowEntries.append(entry)
                 quotePanelRowButtons.append(old.button)
+                // 复用行底色同步刷：建行时才设底色，复用不重建；底色口径改后
+                // （bg→透明）旧行须跟新口径走，否则黑底残留、与 sheet 拼色。
+                old.button.backgroundColor = isSelectedRow ? BearyColors.alpha(BearyColors.ink, 0.08) : .clear
                 continue
             }
             // 审计 P0-2：选择引用加卡片同款 viewer 门控——赞过/收藏 tab 里翻回私密的
@@ -3266,8 +3270,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 let lockedButton = UIButton(type: .custom)
                 lockedButton.translatesAutoresizingMaskIntoConstraints = false
                 lockedButton.isEnabled = false
-                // 112 v2：占位行底色同页面底色走，与可选行一致融为一体。
-                lockedButton.backgroundColor = BearyColors.bg
+                // 占位行底色透明：与可选行一致，整列表只露同一层 sheet 玻璃。
+                lockedButton.backgroundColor = .clear
                 let lockedLabel = UILabel()
                 lockedLabel.translatesAutoresizingMaskIntoConstraints = false
                 lockedLabel.font = UIFont.systemFont(ofSize: 15)
@@ -3298,10 +3302,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // 未选行仍走页面底色。
             let rowButton = UIButton(type: .custom)
             rowButton.translatesAutoresizingMaskIntoConstraints = false
-            // 112 v2：去掉每行外面的灰色方块感——行底色显式走页面底色
-            // BearyColors.bg（浅色白、深色跟页面底色黑），整列表只留行间细分割线；
-            // 作者、时间、正文、行内边距、分割线、点按选引用行为均不动。
-            rowButton.backgroundColor = isSelectedRow ? BearyColors.alpha(BearyColors.ink, 0.08) : BearyColors.bg
+            // 行底色透明：面板已在系统底 sheet 里，整列表只露同一层无色玻璃；
+            // 旧口径走页面底色 bg（深色 11,11,13 近纯黑）是面板还在页内时的写法，
+            // 搬进 sheet 后每行一块黑、与 sheet 顶区灰底拼色。选中行仍是 8% 墨色半透明，
+            // 在玻璃上照常显选中态。作者、时间、正文、行内边距、分割线、点按行为均不动。
+            rowButton.backgroundColor = isSelectedRow ? BearyColors.alpha(BearyColors.ink, 0.08) : .clear
             let authorName = entry.authorName ?? "用户"
             let avatarView = UIImageView()
             avatarView.translatesAutoresizingMaskIntoConstraints = false
