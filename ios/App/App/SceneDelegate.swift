@@ -342,6 +342,8 @@ final class BearyChromeViewController: UIViewController {
     private var tagPageEdgeDismiss: BearyEdgeDismissController?
     /// 反向跳转（2.5D 第 1 支）：时间线某天打开的星图 modal 的 EdgeDismiss 强持有。
     private var starMapEdgeDismiss: BearyEdgeDismissController?
+    /// 星图 Plus 门（2026-11-29 Li 定）：非 Plus 点星图入口打开的 Plus 页的 EdgeDismiss 强持有。
+    private var starMapPlusPageEdgeDismiss: BearyEdgeDismissController?
     /// 详情只读返回的定位上下文：只记来源列表＋该篇在打开时的视口内位置；
     /// 关闭时仅恢复来源列表，不再向各来源列表广播 scrollToRow(.middle)。
     /// 来源不明（深链/引用卡/通知等）时为 nil，关闭时什么都不做。
@@ -4416,10 +4418,17 @@ final class BearyChromeViewController: UIViewController {
     /// nav（与个人页 openStarMap 的 modal 路同款：系统导航栏＋EdgeDismiss
     /// 边缘右滑 dismiss），带 focusDate 进页即聚焦那天节点群并打开底卡；
     /// 点星／卡内篇名走 gotoEntryImmediately（source: .timeline），详情盖在
-    /// 星图之上、关闭后回到星图。未登录时走登录门，不进空星空。
+    /// 星图之上、关闭后回到星图。未登录时走登录门，不进空星空。星图整功能
+    /// 只给 Plus（2026-11-29 Li 定）：非 Plus 点入口进 Plus 页，不进星空页。
     private func presentStarMapForDay(date: Date, entries: [Entry]) {
         guard SessionManager.shared.isLoggedIn, let authorId = SessionManager.shared.currentUser?.id else {
             presentLoginGate()
+            return
+        }
+        // 星图整功能只给 Plus（2026-11-29 Li 定）：非 Plus 点时间线当日面板
+        // 「星图」入口进 Plus 页，不进星空页。
+        guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
+            presentPlusPageFromTopmost()
             return
         }
         let starVC = BearyDiaryStarMapViewController(
@@ -4438,6 +4447,22 @@ final class BearyChromeViewController: UIViewController {
         nav.transitioningDelegate = starEdgeDismiss
         self.starMapEdgeDismiss = starEdgeDismiss
         topmostViewController().present(nav, animated: BearyMotion.animated(true))
+    }
+
+    /// Plus 页入口：星图非 Plus 点按进 Plus 页。呈现口径与个人页 presentPlusPage
+    /// 同款（窄屏全屏＋左边缘右滑，宽屏默认呈现）；页内状态取真实 Plus。
+    private func presentPlusPageFromTopmost() {
+        let top = topmostViewController()
+        guard top.presentedViewController == nil else { return }
+        let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
+        if top.traitCollection.horizontalSizeClass == .compact {
+            page.modalPresentationStyle = .fullScreen
+            let edgeDismiss = BearyEdgeDismissController()
+            edgeDismiss.attach(to: page)
+            page.transitioningDelegate = edgeDismiss
+            starMapPlusPageEdgeDismiss = edgeDismiss
+        }
+        top.present(page, animated: BearyMotion.animated(true))
     }
 
     /// 标签页内点卡片进详情：先把本页记为详情返回锚点的来源（嵌套标签页
