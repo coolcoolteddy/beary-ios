@@ -113,6 +113,13 @@ enum BearyGIF {
         return UIImage(cgImage: cg)
     }
 
+    /// 首帧静态图压到解帧上限边长（共享解帧缓存用）：展示尺寸由附件
+    /// 字号定（正文 16pt 下约 30pt），200px 足够，不存全分辨率首帧。
+    static func firstFrameImageCapped(_ data: Data) -> UIImage? {
+        guard let first = firstFrameImage(data) else { return nil }
+        return downsampled(first, maxSide: maxDecodedSide) ?? first
+    }
+
     /// 解帧成 animated UIImage：帧压到 200px、最多 40 帧；延时取
     /// UnclampedDelayTime → DelayTime，<0.02 按 0.1 计；减动效只回首帧。
     /// 兼容旧调用：只取动画图时用它；要循环次数与单次时长时用 decodedImage。
@@ -356,6 +363,147 @@ enum BearyGIF {
     /// rand → 完整 key（在 entry.images 里按 rand 后缀找回）。
     static func fullKey(for randKey: String, in keys: [String]) -> String? {
         return keys.first { BearyGIF.randKey(from: $0) == randKey }
+    }
+}
+
+// MARK: - 全 App 共享 GIF 解帧缓存
+
+/// 同一份 GIF 字节全 App 只解一次：之前每个 BearyInlineGIFOverlay 各自
+/// 调 decodedImage/firstFrameImage、各自存三份字典，同一张 GIF 在 10 张
+/// 卡片里就解 10 次、存 10 份像素（最坏 40 帧×200×200×4 ≈ 6.1MB 一份）。
+/// 本缓存只换“解码”一层：各 overlay 仍各自持有解出的 UIImage 引用
+/// （animatedImages/firstFrames/loopInfo 不动），有限循环停末帧、流量
+/// 节省点播、减动效三套逻辑原样保留。
+///
+/// 缓存 key = 账号桶 | 本地逐出代次 | 数据 SHA-256 | 减动效标志：
+/// - 账号桶：BearyImageLoader.shared.currentAccountId（与 loader 同款桶，
+///   未登录走 guest 桶），切账号即换桶、不串图；
+/// - 逐出代次：本地代次，账号变化（.bearyUserDidChange，覆盖 loader 的
+///   setAccount 与退出/401 走的 purgeAccount）与内存警告时推进并清库；
+///   与 loader 的 generation 同款口径，但 loader 的代次是私有的、
+///   逐出（evictEntryImages/evictURLs/purgeAccount）又不发通知，本文件
+///   内读不到——逐出事件本身只由 10 分钟 TTL 兜底（见 entryTTL），
+///   不在此冒充已对齐；要把逐出做到零窗口，须在 BearyImageLoader 上加
+///   一个公开的代次读口或逐出通知，那是第二个文件的改动，本支不动；
+/// - 数据 SHA-256：解码是字节的纯函数，按内容寻址——同一张图换 key 也
+///   命中，不同字节绝不误命中；首帧同样按内容存；
+/// - 减动效标志：减动效下只回首帧，key 不区分会拿到错的帧。
+///
+/// 在途合并：查缓存与解码都在同一条串行队列上走，并发请求自然排队、
+/// 后到的直接命中缓存，不另起在途表（BearyEmotePlayer 的 inFlightParses
+/// 同款思路，串行队列即合并机制）。
+/// 首帧进缓存前已压到 200px（firstFrameImageCapped）；减动效下 decoded
+/// 的 image 也换成压过的首帧，不存全分辨率图。
+/// 条目只放内存（NSCache，像素预算 32MB），不落盘；解失败（坏数据）
+/// 不缓存，调用方按原口径重试。
+final class BearySharedGIFDecodeCache: NSObject {
+
+    static let shared = BearySharedGIFDecodeCache()
+
+    /// 条目在内存里最长存活 10 分钟：同屏多卡片的共享发生在秒级，10 分钟
+    /// 已覆盖来回滚动的复用；同时把 loader 逐出后残留窗口收进 10 分钟，
+    /// 远小于 loader 自身接受的 24 小时 TTL（BearyNativeCommon
+    /// evictEntryImages 注释：他人设备旧缓存受 24 小时 TTL 约束）。
+    private static let entryTTL: TimeInterval = 600
+    /// 解码像素预算 32MB（最坏一份约 6.1MB，约 5 张满帧 GIF；NSCache
+    /// 超预算自动逐出，正在播的视图自持引用、不受影响）。
+    private static let totalCostLimit = 32 * 1024 * 1024
+    private static let countLimit = 64
+
+    /// 解帧条目：decoded 为 nil 时是非 GIF 静态图（只有首帧）。
+    final class Entry: NSObject {
+        let decoded: BearyGIF.DecodedGIF?
+        let firstFrame: UIImage?
+        let storedAt: Date
+        init(decoded: BearyGIF.DecodedGIF?, firstFrame: UIImage?, storedAt: Date) {
+            self.decoded = decoded
+            self.firstFrame = firstFrame
+            self.storedAt = storedAt
+            super.init()
+        }
+    }
+
+    /// 串行解码队列（userInitiated）：查缓存与解码串行走，不占主线程。
+    private let decodeQueue = DispatchQueue(label: "com.beary.gif-shared-decode", qos: .userInitiated)
+    private let cache = NSCache<NSString, Entry>()
+    private let generationLock = NSLock()
+    private var generation: UInt64 = 0
+
+    private override init() {
+        super.init()
+        cache.totalCostLimit = Self.totalCostLimit
+        cache.countLimit = Self.countLimit
+        NotificationCenter.default.addObserver(self, selector: #selector(accountDidChange), name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(memoryWarning), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+    }
+
+    @objc private func accountDidChange() { invalidate() }
+
+    @objc private func memoryWarning() { invalidate() }
+
+    private func invalidate() {
+        generationLock.lock()
+        generation += 1
+        generationLock.unlock()
+        cache.removeAllObjects()
+    }
+
+    private func currentGeneration() -> UInt64 {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return generation
+    }
+
+    private static func cacheKey(bucket: Int?, generation: UInt64, sha256: String, reduceMotion: Bool) -> String {
+        let bucketName = bucket.map(String.init) ?? "guest"
+        return "\(bucketName)|\(generation)|\(sha256)|\(reduceMotion ? "rm1" : "rm0")"
+    }
+
+    /// 解帧结果的像素成本（按像素 ×4 字节计；动画槽里重复引用的同一帧
+    /// 只计一次，不复制像素）。
+    private static func cost(of entry: Entry) -> Int {
+        var seen = Set<ObjectIdentifier>()
+        var pixels = 0
+        func add(_ image: UIImage?) {
+            guard let image = image, let cg = image.cgImage else { return }
+            guard seen.insert(ObjectIdentifier(image)).inserted else { return }
+            pixels += cg.width * cg.height
+        }
+        if let decoded = entry.decoded {
+            for frame in decoded.image.images ?? [] { add(frame) }
+            add(decoded.image)
+        }
+        add(entry.firstFrame)
+        return pixels * 4
+    }
+
+    /// 取一份数据的解帧结果：命中直接回，未命中在串行队列上解一次再回。
+    /// completion 在解码队列（非主线程）上回调，调用方自行切主线程贴图。
+    func decoded(data: Data, bucket: Int?, completion: @escaping (Entry?) -> Void) {
+        decodeQueue.async { [weak self] in
+            guard let self = self else { return }
+            // 减动效标志在解码时刻读：与解出的内容同一时刻，不会出
+            // “key 是旧标志、内容是新标志”的错配。
+            let reduceMotion = UIAccessibility.isReduceMotionEnabled
+            let key = Self.cacheKey(bucket: bucket, generation: self.currentGeneration(), sha256: BearyGIF.sha256Hex(data), reduceMotion: reduceMotion) as NSString
+            if let entry = self.cache.object(forKey: key),
+               Date().timeIntervalSince(entry.storedAt) < Self.entryTTL {
+                completion(entry)
+                return
+            }
+            let firstFrame = BearyGIF.firstFrameImageCapped(data)
+            var decoded = BearyGIF.decodedImage(data)
+            if reduceMotion, let decodedValue = decoded, let first = firstFrame {
+                decoded = BearyGIF.DecodedGIF(image: first, loopCount: decodedValue.loopCount, duration: decodedValue.duration)
+            }
+            guard firstFrame != nil || decoded != nil else {
+                completion(nil)
+                return
+            }
+            let entry = Entry(decoded: decoded, firstFrame: firstFrame, storedAt: Date())
+            self.cache.setObject(entry, forKey: key, cost: Self.cost(of: entry))
+            completion(entry)
+        }
     }
 }
 
@@ -796,42 +944,46 @@ final class BearyInlineGIFOverlay: NSObject {
         guard let fullKey = BearyGIF.fullKey(for: randKey, in: gifKeys),
               let url = BearyImageURLs.imageURL(key: fullKey, thumb: false) else { return }
         loadingKeys.insert(randKey)
+        // 账号快照只读一次：整条加载链路用它做缓存桶（与 loader 入口同款）。
+        let bucket = BearyImageLoader.shared.currentAccountId
         BearyImageLoader.shared.loadImageData(url: url) { [weak self] result in
             guard let self = self else { return }
-            // 解帧放后台线程（最多 40 帧），解完切主线程贴图。
-            var decoded: BearyGIF.DecodedGIF?
-            var first: UIImage?
-            var failed = false
-            if case .success(let data) = result {
-                first = BearyGIF.firstFrameImage(data)
-                decoded = BearyGIF.decodedImage(data)
-            } else {
-                failed = true
-            }
-            DispatchQueue.main.async {
-                self.loadingKeys.remove(randKey)
-                if failed {
+            guard case .success(let data) = result else {
+                DispatchQueue.main.async {
+                    self.loadingKeys.remove(randKey)
                     // 加载失败记入 failedKeys：覆盖视图仍在（占位），下次 update、
                     // 回前台或调用方调 retryFailedGIFs() 时重载（第 25 轮 68）。
                     self.failedKeys.insert(randKey)
-                    return
                 }
-                self.failedKeys.remove(randKey)
-                if let first = first { self.firstFrames[randKey] = first }
-                if let decoded = decoded {
-                    self.animatedImages[randKey] = decoded.image
-                    self.loopInfo[randKey] = (decoded.loopCount, decoded.duration)
+                return
+            }
+            // 解帧走全 App 共享缓存（同一份字节只解一次；命中不重解，
+            // 并发请求在串行队列上排队、后到的直接命中）。解码在后台
+            // 队列上做（最多 40 帧），解完切主线程贴图；解失败不缓存，
+            // 下次 update 照原口径重试（不记 failedKeys）。
+            BearySharedGIFDecodeCache.shared.decoded(data: data, bucket: bucket) { [weak self] entry in
+                guard let self = self else { return }
+                DispatchQueue.main.async {
+                    self.loadingKeys.remove(randKey)
+                    self.failedKeys.remove(randKey)
+                    if let entry = entry {
+                        if let first = entry.firstFrame { self.firstFrames[randKey] = first }
+                        if let decoded = entry.decoded {
+                            self.animatedImages[randKey] = decoded.image
+                            self.loopInfo[randKey] = (decoded.loopCount, decoded.duration)
+                        }
+                    }
+                    for (id, view) in self.views {
+                        let rand = id.components(separatedBy: "#").first ?? ""
+                        guard rand == randKey else { continue }
+                        view.image = self.effectiveImage(for: rand)
+                    }
+                    self.rearmLoopStops()
+                    // textView 宿主：刚到站的图先按 effectiveImage 贴上，滚出屏
+                    // 的再由 updateVisibility 切回首帧（不加这句，离屏 GIF 会
+                    // 在后台一直播动画）。
+                    if self.textView != nil { self.updateVisibility() }
                 }
-                for (id, view) in self.views {
-                    let rand = id.components(separatedBy: "#").first ?? ""
-                    guard rand == randKey else { continue }
-                    view.image = self.effectiveImage(for: rand)
-                }
-                self.rearmLoopStops()
-                // textView 宿主：刚到站的图先按 effectiveImage 贴上，滚出屏
-                // 的再由 updateVisibility 切回首帧（不加这句，离屏 GIF 会
-                // 在后台一直播动画）。
-                if self.textView != nil { self.updateVisibility() }
             }
         }
     }
