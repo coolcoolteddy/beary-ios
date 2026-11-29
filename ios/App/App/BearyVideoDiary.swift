@@ -166,7 +166,7 @@ enum BearyVideoDiary {
     /// 其余编码（VP9/ProRes 等）拒收，不静默转码。
     private static func isSupportedCodec(track: AVAssetTrack) -> Bool {
         for description in track.formatDescriptions {
-            let desc = description
+            let desc = description as! CMFormatDescription
             let subtype = CMFormatDescriptionGetMediaSubType(desc)
             if subtype == kCMVideoCodecType_HEVC || subtype == kCMVideoCodecType_H264 {
                 return true
