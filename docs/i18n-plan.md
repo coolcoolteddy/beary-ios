@@ -99,8 +99,10 @@ App 跟随系统语言；设置页语言行留着；关键文案英文由 Li 定
   literal 同样失败，品牌词 beary／Plus 本身除外。
   不扫存量——队里排队 PR 不会因此变红；但排队 PR 若新增中文文案，
   合入本 PR 后 rebase 即触发检查，须改走 NSLocalizedString。
-- 豁免：注释、`dateFormat =` 格式串、`BearyI18nCatalogTests.swift`
-  （以中文原文作期望值断言，中文是测试数据本身）。
+- 豁免：注释、`dateFormat =` 格式串、`BearyI18nCatalogTests.swift` 与
+  `BearyCoreTests.swift`（中文是测试数据本身：前者以中文原文作期望值断言；
+  后者日记正文／标签名是中文分词与星图模型的测试输入，测试包内无 catalog，
+  改走 NSLocalizedString 会改掉测试输入）。
 
 ### 样板模块（本 PR 已做）
 

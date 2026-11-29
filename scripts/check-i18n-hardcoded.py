@@ -9,8 +9,10 @@
 - 注释里的中文不算；DateFormatter 的 dateFormat（如 "M月d日"）不算，
   那是格式串不是文案；BearyLocalizedDate.formatter 的 zhFormat: 参数同款，
   也是传给 DateFormatter 的格式串，不算；
-- 白名单文件：ios/App/BearyCoreTests/BearyI18nCatalogTests.swift——
-  它以中文原文作期望值断言，中文是测试数据本身。
+- 白名单文件：ios/App/BearyCoreTests/BearyI18nCatalogTests.swift 与
+  BearyCoreTests.swift——中文是测试数据本身（前者以中文原文作期望值断言；
+  后者日记正文／标签名是中文分词与星图模型的测试输入，测试 target 无宿主
+  App、catalog 不在测试包内，NSLocalizedString 解析不到值）。
 
 两项检查（同一行只报一处，中文优先）：
 1. 中文：新增行里 NSLocalizedString key 参数之外的中文字符串字面量即失败。
@@ -38,6 +40,10 @@ ASCII_LETTER = re.compile(r"[A-Za-z]")
 SWIFT_PATHS = ["ios/App/App/*.swift", "ios/App/BearyCoreTests/*.swift"]
 ALLOWLIST_FILES = {
     "ios/App/BearyCoreTests/BearyI18nCatalogTests.swift",
+    # BearyCoreTests.swift：日记正文／标签名是中文分词与星图模型的测试数据
+    # 本身（测试 target 无宿主 App、catalog 不在测试包内，NSLocalizedString
+    # 在测试里解析不到 catalog 值，改走 catalog 会改掉测试输入）。
+    "ios/App/BearyCoreTests/BearyCoreTests.swift",
 }
 
 # 品牌词 allowlist：字面量本身（去空白、不分大小写）就是品牌词时放行。

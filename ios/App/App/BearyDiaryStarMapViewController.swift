@@ -772,6 +772,7 @@ final class BearyDiaryStarMapViewController: UIViewController {
             switch kind {
             case .place: button.tag = 1
             case .word: button.tag = 2
+            case .tag: button.tag = 3 // .tag 暂无筛选药丸，仅为穷尽 switch。
             case .none: button.tag = 0
             }
             filterStack.addArrangedSubview(button)
@@ -841,7 +842,7 @@ final class BearyDiaryStarMapViewController: UIViewController {
 
     /// L3：图例入口——原常驻顶部的长图例文本改点按弹说明。
     @objc private func didTapLegend() {
-        BearyConfirmSheet.show(from: self, title: "图例", message: "暖黄星是置顶或关联最多的日记，青蓝点是标签，淡紫星是普通日记；星越大字越多。连线表示同地点、同词或同标签。点星进详情，点线看原因，点标签进标签页。", actions: [
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("starmap.legend.title", comment: ""), message: NSLocalizedString("starmap.legend.message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: "知道了", style: .default),
         ])
     }
@@ -1684,7 +1685,7 @@ final class BearyDiaryStarMapViewController: UIViewController {
         case .word:
             return "同词：\(reason.tokens.prefix(3).joined(separator: "、"))"
         case .tag:
-            return "同标签：\(reason.detail)"
+            return String(format: NSLocalizedString("starmap.reason.tag", comment: ""), reason.detail)
         }
     }
 
@@ -2590,8 +2591,8 @@ private final class StarMapSkyView: UIView {
             let center = point(for: (x: node.x, y: node.y), in: bounds)
             let hit = max(24, node.radius + 10)
             let element = StarMapStarAccessibilityElement(accessibilityContainer: self)
-            element.accessibilityLabel = "标签 #\(node.name)，\(node.count) 篇日记"
-            element.accessibilityHint = "双击查看该标签的日记"
+            element.accessibilityLabel = String(format: NSLocalizedString("starmap.tag_node.accessibility_label", comment: ""), node.name, node.count)
+            element.accessibilityHint = NSLocalizedString("starmap.tag_node.accessibility_hint", comment: "")
             element.accessibilityTraits = [.button]
             element.accessibilityFrameInContainerSpace = CGRect(x: center.x - hit, y: center.y - hit, width: hit * 2, height: hit * 2)
             element.onActivate = { [weak self] in
@@ -2674,7 +2675,7 @@ private final class StarMapSkyView: UIView {
         case .word:
             return "同词：\(reason.tokens.prefix(3).joined(separator: "、"))"
         case .tag:
-            return "同标签：\(reason.detail)"
+            return String(format: NSLocalizedString("starmap.reason.tag", comment: ""), reason.detail)
         }
     }
 
