@@ -93,6 +93,8 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     private let onOpenHandler: (BearyDraft) -> Void
     private var drafts: [BearyDraft] = []
     private var cardEntries: [(button: UIButton, draftValue: BearyDraft)] = []
+    /// 卡片标题/摘要内联 GIF 覆盖层（卡片同款）：按卡片登记，重渲染时一并清理。
+    private var cardGIFOverlays: [ObjectIdentifier: [BearyInlineGIFOverlay]] = [:]
     /// 草稿卡左滑跟手拖动：当前正在被手指拖动的卡片（同一时刻只可能有一张在拖）；
     /// 新卡开始拖时，上一张若还停在偏移处先瞬间复位，避免两张同偏（复用回收站口径）。
     private var draftDraggingCard: UIButton?
@@ -298,6 +300,8 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         super.viewDidLayoutSubviews()
         updateBottomSpacer()
         updatePreferredContentSize()
+        // 卡片标题/摘要 GIF 跟帧刷新（卡宽落位后算附件矩形，签名未变时内部短路）。
+        for overlays in cardGIFOverlays.values { for overlay in overlays { overlay.update() } }
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -699,6 +703,9 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
             listStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
+        // 重渲染丢弃全部旧卡：覆盖层一并清理，防旧图层残留。
+        for overlays in cardGIFOverlays.values { for overlay in overlays { overlay.clear() } }
+        cardGIFOverlays.removeAll()
         cardEntries = []
         deleteEntries.removeAll()
         lostEntries.removeAll()
@@ -869,6 +876,15 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         summaryStyle.lineBreakMode = .byTruncatingTail
         summaryLabel.attributedText = BearyText.inlineAttributedText(from: summary, font: summaryLabel.font, color: BearyColors.ink, paragraphStyle: summaryStyle, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: draftValue.images.compactMap { $0.serverKey })
         inner.addArrangedSubview(summaryLabel)
+        // 标题/摘要内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
+        let cardImageKeys = draftValue.images.compactMap { $0.serverKey }
+        let titleGIFOverlay = BearyInlineGIFOverlay()
+        if !titleText.isEmpty {
+            titleGIFOverlay.attach(to: titleLabel, gifKeys: cardImageKeys)
+        }
+        let summaryGIFOverlay = BearyInlineGIFOverlay()
+        summaryGIFOverlay.attach(to: summaryLabel, gifKeys: cardImageKeys)
+        cardGIFOverlays[ObjectIdentifier(card)] = [titleGIFOverlay, summaryGIFOverlay]
 
         // 审计第 2 项：meta 区改流式布局 + 状态独立成行。顺序与原来一致：
         // 字数 → 写给 chip → 心情 chip → “忽略丢失图片”钮 → 正在写（流式区内自然换行），
