@@ -14,6 +14,7 @@ enum BearyRoute: Equatable {
     case search
     case trash
     case editor
+    case plus
     case entry(String)
     case userByHandle(String)
     case userById(Int)
@@ -24,6 +25,12 @@ enum BearyRoute: Equatable {
         // 此处只补解析：beary://d/<id> 与 https://teddyhn.com/beary/d/<id>
         // 同一条链路进详情；其余 beary:// 形态一律拒收。
         if url.scheme == "beary" {
+            // 小组件深链：beary://editor 进编辑器、beary://plus 进 Plus 页、
+            // beary://timeline 回时间线；其余 beary:// 形态一律拒收（与
+            // 第三轮②收窄同口径，未知 host 不放行）。
+            if url.host == "editor" { return .editor }
+            if url.host == "plus" { return .plus }
+            if url.host == "timeline" { return .timeline }
             guard url.host == "d" else { return nil }
             var id = url.path
             while id.hasPrefix("/") { id.removeFirst() }
@@ -77,6 +84,7 @@ enum BearyRoute: Equatable {
         // 故按任务条件删值而非改指 /beary/editor；测试只断言
         // entry/handle/id 三支的 webURL，本支改 nil 不影响测试。
         case .editor: return nil
+        case .plus: return nil
         case .entry(let id): return URL(string: "https://teddyhn.com/beary/d/\(id)")
         case .userByHandle(let handle): return URL(string: "https://teddyhn.com/beary/@\(handle)")
         case .userById(let id): return URL(string: "https://teddyhn.com/beary/u/\(id)")

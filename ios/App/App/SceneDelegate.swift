@@ -25,6 +25,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyPushNotifications.shared.registerIfAuthorized()
         // 离线 outbox（审阅 #3）：冷启动起连接监控，离线→在线自动补发排队意图。
         BearyOfflineOutbox.start()
+        // 主屏幕小组件：冷启动起订阅同步完成通知，快照写盘只走这三处刷新点
+        // （另两处：回前台 sceneDidBecomeActive、/me 回包 onUserChanged）。
+        BearyWidgetSnapshotWriter.startObserving()
         // 临时诊断（81 包，定根因后删除）：冷启动先记一行 launch，供下次启动判断上次是否卡在打开流程。
         DiagFile.mark("launch")
         // 反馈日志：生命周期只记固定事件名（不含任何用户内容）。
@@ -132,6 +135,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     // 反馈日志：前后台切换只记固定事件名（不含任何用户内容）。
     func sceneDidBecomeActive(_ scene: UIScene) {
         BearyAppLog.event("app foreground")
+        // 主屏幕小组件：回前台重算快照（登录／切号／买 Plus／写完日记回来都经此刷新）。
+        BearyWidgetSnapshotWriter.refresh()
         // 远程推送（2026-11-25，私信）：回前台时补注册（用户在引导页／首篇提示里
         // 刚授权后即生效）并补报 token（登录态在前台变化后也经此补齐）。
         BearyPushNotifications.shared.registerIfAuthorized()
@@ -327,6 +332,8 @@ final class BearyChromeViewController: UIViewController {
     /// 每页一个，呈现时新建；关闭后由下次同页呈现覆盖，不主动清）。
     private var settingsEdgeDismiss: BearyEdgeDismissController?
     private var trashEdgeDismiss: BearyEdgeDismissController?
+    /// Plus 页 modal 的 EdgeDismiss 强持有（小组件锁态点按经 beary://plus 进页，同款）。
+    private var plusPageEdgeDismiss: BearyEdgeDismissController?
     private var editProfileEdgeDismiss: BearyEdgeDismissController?
     private var userProfileEdgeDismiss: BearyEdgeDismissController?
     /// 通知详情页 modal 的 EdgeDismiss 强持有（transitioningDelegate 弱引用，
@@ -676,6 +683,7 @@ final class BearyChromeViewController: UIViewController {
             if self.isSelfUser(userId: userId, handle: nil) { self.pendingUserTarget = nil; self.showPage(.me) }
             else { self.pendingUserTarget = .id(userId); self.showPage(.user) }
         case .trash: self.presentTrash()
+        case .plus: self.presentPlusPage()
         }
     })
     // 状态栏：批一跟随系统深浅（原桥的 setStatusBarStyle 由 preferredStatusBarStyle 接管；
@@ -1461,6 +1469,9 @@ final class BearyChromeViewController: UIViewController {
         // 登录态：从共享 cookie 恢复（已登录用户不用重登）；变化时刷新顶栏登录钮 / 头像。
         SessionManager.shared.onUserChanged = { [weak self] user in
             self?.applyLoginState(user)
+            // 主屏幕小组件：/me 回包即身份／Plus 态确认，重算快照（登录／切号／买 Plus
+            // 成功后服务端回包都经此刷新；id 未变时只刷新快照，不触发换号分支）。
+            BearyWidgetSnapshotWriter.refresh()
             // 远程推送（2026-11-25，私信）：登录／切号后把本机 token 上报到新账号名下。
             // 必重报（2026-11-28 登记失步修）：服务端删行后旧标记仍以为已上报，
             // 这里无条件再报一次，不只靠 token 变化触发。
@@ -4299,6 +4310,19 @@ final class BearyChromeViewController: UIViewController {
     }
 
     /// 回收站：全屏 modal，关闭钮由 TrashVC 自带（onClose 设置后才显示）。
+    /// Plus 页（设置页 presentPlusPage 同款呈现：窄屏全屏＋左缘右滑、宽屏默认呈现）。
+    private func presentPlusPage() {
+        let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
+        if traitCollection.horizontalSizeClass == .compact {
+            page.modalPresentationStyle = .fullScreen
+            let edgeDismiss = BearyEdgeDismissController()
+            edgeDismiss.attach(to: page)
+            page.transitioningDelegate = edgeDismiss
+            plusPageEdgeDismiss = edgeDismiss
+        }
+        present(page, animated: BearyMotion.animated(true))
+    }
+
     private func presentTrash() {
         // 游客模式（只读）：回收站不对游客开放，深链到此一律走登录弹窗。
         if SessionManager.shared.isGuestMode {
