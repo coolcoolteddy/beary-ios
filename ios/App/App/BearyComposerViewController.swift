@@ -2197,6 +2197,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         recipientChipView.backgroundColor = BearyColors.surface2
         recipientChipView.layer.cornerRadius = 15
         recipientChipView.layer.masksToBounds = true
+        // 胶囊只取内容宽（搜索 pill #1869 同款 bug）：recipientLine 是 .fill
+        // 横栈、行内只有这一枚 chip，无贴紧度时剩余宽度全被胶囊吸走、拉满整行。
+        recipientChipView.setContentHuggingPriority(.required, for: .horizontal)
+        recipientChipView.setContentCompressionResistancePriority(.required, for: .horizontal)
         recipientChipAvatar.contentMode = .scaleAspectFill
         recipientChipAvatar.clipsToBounds = true
         recipientChipAvatar.layer.cornerRadius = 11
@@ -2271,6 +2275,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 } else {
                     name = "用户"
                 }
+                // handle 自带 @（如 @user11）：显示前去掉开头的 @ 再由胶囊补一个，
+                // 否则成 @@；fallback 首字母同理（否则显示 "@"）。只改显示，不动服务端数据。
+                let shownName = name.hasPrefix("@") ? String(name.dropFirst()) : name
                 recipientChipView.isHidden = false
                 if let avatarPath = user.avatarUrl, let url = BearyImageURLs.avatarURL(avatarPath) {
                     recipientChipAvatar.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 22 * UIScreen.main.scale)
@@ -2279,16 +2286,18 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 } else {
                     recipientChipAvatar.isHidden = true
                     recipientChipFallback.isHidden = false
-                    recipientChipFallback.text = String(name.prefix(1)).uppercased()
+                    recipientChipFallback.text = String(shownName.prefix(1)).uppercased()
                 }
-                recipientChipName.text = "@" + name
+                recipientChipName.text = "@" + shownName
                 recipientClearButton.isHidden = false
             } else if let name = lockedRecipientName {
+                // 同上：locked 名也可能带 @，显示前去掉再补一个。
+                let shownName = name.hasPrefix("@") ? String(name.dropFirst()) : name
                 recipientChipView.isHidden = false
                 recipientChipAvatar.isHidden = true
                 recipientChipFallback.isHidden = false
-                recipientChipFallback.text = String(name.prefix(1)).uppercased()
-                recipientChipName.text = "@" + name
+                recipientChipFallback.text = String(shownName.prefix(1)).uppercased()
+                recipientChipName.text = "@" + shownName
                 recipientClearButton.isHidden = false
             } else {
                 recipientChipView.isHidden = true
@@ -2305,6 +2314,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             } else {
                 name = "用户"
             }
+            // 同上：handle 自带 @，显示前去掉再补一个，否则成 @@。
+            let shownName = name.hasPrefix("@") ? String(name.dropFirst()) : name
             recipientChipView.isHidden = false
             if let avatarPath = user.avatarUrl, let url = BearyImageURLs.avatarURL(avatarPath) {
                 recipientChipAvatar.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 22 * UIScreen.main.scale)
@@ -2313,9 +2324,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             } else {
                 recipientChipAvatar.isHidden = true
                 recipientChipFallback.isHidden = false
-                recipientChipFallback.text = String(name.prefix(1)).uppercased()
+                recipientChipFallback.text = String(shownName.prefix(1)).uppercased()
             }
-            recipientChipName.text = "@" + name
+            recipientChipName.text = "@" + shownName
             recipientClearButton.isHidden = false
         } else {
             recipientChipView.isHidden = true
