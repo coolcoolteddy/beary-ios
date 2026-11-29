@@ -957,6 +957,11 @@ final class BearyBlindBoxFlowViewController: UIViewController {
             setStep(.placeholder("对方撤回了交换，这篇日记不再显示。"))
             return
         }
+        if body.receivedExpired == true {
+            // Li 2026-11-29 定：到期占位共用引用卡的已设为私密文案，不另写新文案。
+            setStep(.placeholder(BearyQuoteGate.placeholderText(publishedAt: nil, locked: false).main))
+            return
+        }
         if let exchangeId = body.exchangeId, body.used == true {
             self.exchangeId = exchangeId
             refreshExchangeDetail(id: exchangeId, silent: false)
@@ -1318,6 +1323,11 @@ final class BearyBlindBoxFlowViewController: UIViewController {
                         self.setStep(.placeholder("对方撤回了交换，这篇日记不再显示。"))
                         return
                     }
+                    if body.receivedExpired == true {
+                        self.exchangeHidden = true
+                        self.setStep(.placeholder(BearyQuoteGate.placeholderText(publishedAt: nil, locked: false).main))
+                        return
+                    }
                     if let bodyExchangeId = body.exchangeId, bodyExchangeId.isEmpty == false, bodyExchangeId != id {
                         if silent {
                             return
@@ -1520,6 +1530,11 @@ final class BearyBlindBoxFlowViewController: UIViewController {
                     if body.receivedWithdrawn == true {
                         self.exchangeHidden = true
                         self.setStep(.placeholder("对方撤回了交换，这篇日记不再显示。"))
+                        return
+                    }
+                    if body.receivedExpired == true {
+                        self.exchangeHidden = true
+                        self.setStep(.placeholder(BearyQuoteGate.placeholderText(publishedAt: nil, locked: false).main))
                         return
                     }
                     if let exchangeId = body.exchangeId {
