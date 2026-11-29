@@ -648,6 +648,8 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
     private let eyebrowLabel = UILabel()
     private let titleLabel = UILabel()
     private let metaLabel = UILabel()
+    /// 今日推荐卡标题内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧。
+    private let titleGIFOverlay = BearyInlineGIFOverlay()
     private let bodyButton = BearyHit44Button(type: .custom)
     private let textStack = UIStackView()
 
@@ -758,6 +760,7 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        titleGIFOverlay.clear()
         eyebrowLabel.isHidden = false
         metaLabel.isHidden = false
         titleLabel.isHidden = false
@@ -766,7 +769,22 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
         onSelect = nil
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        titleGIFOverlay.update()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // 离屏即停播（复用离树时动画不空转）；入窗后刷新。
+        let visible = window != nil
+        titleGIFOverlay.setVisible(visible)
+        if visible { titleGIFOverlay.update() }
+    }
+
     func configure(item: BearyPlazaCarouselItem) {
+        // 非推荐卡不带 GIF：先清掉复用残留，只在 .featured 里重接。
+        titleGIFOverlay.clear()
         switch item {
         case .featured(let entry):
             textStack.isHidden = false
@@ -774,6 +792,7 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
             eyebrowLabel.isHidden = false
             eyebrowLabel.text = "今日推荐"
             titleLabel.attributedText = BearyPlazaCarouselText.displayTitleAttributed(for: entry, font: titleLabel.font, dark: traitCollection.userInterfaceStyle == .dark)
+            titleGIFOverlay.attach(to: titleLabel, gifKeys: entry.images ?? [])
             metaLabel.text = BearyPlazaCarouselText.metaText(for: entry)
             bodyButton.accessibilityLabel = "今日推荐：\(BearyPlazaCarouselText.displayTitle(for: entry))"
         case .historyToday(let payload):
