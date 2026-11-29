@@ -1524,6 +1524,12 @@ class BearyProfileViewController: UIViewController {
     private let thisDayMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
     private let thisDayTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
     private let thisDayBodyLabel = BearyProfilePersonalModulesCard.bodyLabel()
+    /// 那年今日/随机一篇卡片标题/正文内联 GIF 覆盖层（卡片同款）：
+    /// 无本层时 [gif:] 只显首帧静图。
+    private let thisDayTitleGIFOverlay = BearyInlineGIFOverlay()
+    private let thisDayBodyGIFOverlay = BearyInlineGIFOverlay()
+    private let randomTitleGIFOverlay = BearyInlineGIFOverlay()
+    private let randomBodyGIFOverlay = BearyInlineGIFOverlay()
     private let thisDayContentStack: UIStackView = {
         let stackValue = UIStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
@@ -2438,6 +2444,11 @@ class BearyProfileViewController: UIViewController {
             pullView.frame.size.width = tableView.bounds.width
         }
         layoutModuleDrawerChrome()
+        // 那年今日/随机一篇卡片 GIF 跟帧刷新（卡宽落位后算附件矩形）。
+        thisDayTitleGIFOverlay.update()
+        thisDayBodyGIFOverlay.update()
+        randomTitleGIFOverlay.update()
+        randomBodyGIFOverlay.update()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -2488,6 +2499,8 @@ class BearyProfileViewController: UIViewController {
         updateFestivalWallpaperVisibility()
         updateProfileCoverVisibility()
         updateLimitedExpiryTimer()
+        // 回页恢复卡片 GIF 播放（容器切页不触发 appearance 回调，走本钩子）。
+        setCardGIFOverlaysVisible(true)
     }
 
     /// 审计四轮增量 07：切 tab 离页钩子，与 pageDidReturn 对称——容器在
@@ -2499,6 +2512,22 @@ class BearyProfileViewController: UIViewController {
         updateProfileCoverVisibility()
         updateFestivalWallpaperVisibility()
         stopLimitedExpiryTimer()
+        // 离页停卡片 GIF 播放（与 pageDidReturn 对称）。
+        setCardGIFOverlaysVisible(false)
+    }
+
+    /// 那年今日/随机一篇卡片 GIF 可见开关（pageDidReturn/Leave 共用）。
+    private func setCardGIFOverlaysVisible(_ visible: Bool) {
+        thisDayTitleGIFOverlay.setVisible(visible)
+        thisDayBodyGIFOverlay.setVisible(visible)
+        randomTitleGIFOverlay.setVisible(visible)
+        randomBodyGIFOverlay.setVisible(visible)
+        if visible {
+            thisDayTitleGIFOverlay.update()
+            thisDayBodyGIFOverlay.update()
+            randomTitleGIFOverlay.update()
+            randomBodyGIFOverlay.update()
+        }
     }
 
     /// 顶栏透度批（容器调用，见 SceneDelegate.applyHeaderTopInsets）：主滚动视图即 tableView。
@@ -5604,9 +5633,15 @@ class BearyProfileViewController: UIViewController {
         let thisDayTitle = (main.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         thisDayTitleLabel.attributedText = thisDayTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: thisDayTitle, font: thisDayTitleLabel.font, color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: main.images)
         thisDayTitleLabel.isHidden = thisDayTitle.isEmpty
+        if thisDayTitle.isEmpty {
+            thisDayTitleGIFOverlay.clear()
+        } else {
+            thisDayTitleGIFOverlay.attach(to: thisDayTitleLabel, gifKeys: main.images ?? [])
+        }
         let body = personalExcerptAttributed(entry: main, limit: 120, font: thisDayBodyLabel.font)
         thisDayBodyLabel.attributedText = body
         thisDayBodyLabel.isHidden = body.length == 0
+        thisDayBodyGIFOverlay.attach(to: thisDayBodyLabel, gifKeys: main.images ?? [])
         // 展开态按年列出：有记录的年份先标年份、其下再列当年篇；无记录的
         // 年份单行说明——语料到齐标「这一年没有」，未到齐标「尚未检查完」。
         // 单篇单年且无其他往年时不展开（与旧口径同：无可展开内容不露钮）。
@@ -6693,9 +6728,15 @@ class BearyProfileViewController: UIViewController {
         let randomTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         randomTitleLabel.attributedText = randomTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: randomTitle, font: randomTitleLabel.font, color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         randomTitleLabel.isHidden = randomTitle.isEmpty
+        if randomTitle.isEmpty {
+            randomTitleGIFOverlay.clear()
+        } else {
+            randomTitleGIFOverlay.attach(to: randomTitleLabel, gifKeys: entry.images ?? [])
+        }
         let body = personalExcerptAttributed(entry: entry, limit: 120, font: randomBodyLabel.font)
         randomBodyLabel.attributedText = body
         randomBodyLabel.isHidden = body.length == 0
+        randomBodyGIFOverlay.attach(to: randomBodyLabel, gifKeys: entry.images ?? [])
     }
 
     private func renderRandom(visible: [Entry]) {
