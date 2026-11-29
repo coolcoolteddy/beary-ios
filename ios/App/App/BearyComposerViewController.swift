@@ -855,7 +855,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private let titleLabel = UILabel()
     /// 限时态副标题：新建＋限时档时显在主标题下方，文案「24 小时后自动私密」；
     /// 小字弱色（captionFont 12 regular、BearyColors.gray），其余态隐藏。
-    /// 顶栏高 60 不动，两行塞进现有高度（主标题上移量见 titleLabelCenterYConstraint）。
+    /// 顶栏高 44（与共享件同高；限时两行塞进现有高度，主标题上移量见 titleLabelCenterYConstraint）。
     private let limitedSubtitleLabel = UILabel()
     /// 顶栏主标题垂直居中约束：限时态上移 9pt 给副标题留位，其余态回 0。
     private var titleLabelCenterYConstraint: NSLayoutConstraint?
@@ -1509,8 +1509,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBarLeadingConstraint!,
             topBarTrailingConstraint!,
-            // v6：顶栏高 60，发布钮 36 居中后底部到分界线净留白 12（见 buildTopBar）。
-            topBar.heightAnchor.constraint(equalToConstant: 60),
+            // v6：顶栏高 44，发布钮 36 居中后底部到分界线净留白 4（见 buildTopBar）。
+            topBar.heightAnchor.constraint(equalToConstant: 44),
             // 任务2：准备发布行——工具栏正上方固定行（无内容时高 0、不占位），
             // 2026-11-22 纵向位置修：此前锚顶栏下方、滚动区顶锚它，正文非空行一出现
             // 即把整块内容顶下 42pt（标题上方空出一大段，134 实测）；改到底部后
@@ -1582,9 +1582,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// L9 已确认：iPad 640 宽不在 preferredContentSize 里定——呈现层 BearyCenteredModal 的
     /// frameOfPresentedViewInContainerView 已写死 min(640, 容器宽 - 80) 居中，preferredContentSize
     /// 只被呈现层取高（宽由呈现层框定）；故本文件不另在呈现层定宽，宽口径以呈现层为准。
-    /// Sheet 高跟随内容：preferredContentSize.height = 顶栏 60（v6）+ 内容栈 fitting 高。
+    /// Sheet 高跟随内容：preferredContentSize.height = 顶栏 44 + 内容栈 fitting 高。
     /// 呈现层（SceneDelegate 的底 sheet / 居中卡片，本文件不动它）把 preferred 当整页高、
-    /// 再与 88%/80% 封顶取小，故只给栈高会少 60（v6 顶栏高）、短内容仍需内滚 60；顶栏必须计入。
+    /// 再与 88%/80% 封顶取小，故只给栈高会少 44（顶栏高）、短内容仍需内滚 44；顶栏必须计入。
     /// 量取口径：contentStack.systemLayoutSizeFitting（给定当前宽、纵向压缩），
     /// 栈内隐藏的 arranged 子项自动塌掉，正文/已选 Chip 行/图片/状态行/
     /// 引用（lite 卡）/引用面板各区当前可见高度全计入；栈边距由 fitting 自带。
@@ -1624,7 +1624,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let mentionTopHeight = mentionTopRow.isHidden ? 0 : Self.mentionTopRowHeight
         // 任务2：准备发布行同样不在内容栈里：出现时 sheet 高另加它。
         let publishVisibilityHeight = publishVisibilityRow.isHidden ? 0 : (publishVisibilityRowHeightConstraint?.constant ?? 0)
-        let total = fitted.height + 60 + toolbarHeight + mentionTopHeight + publishVisibilityHeight
+        let total = fitted.height + 44 + toolbarHeight + mentionTopHeight + publishVisibilityHeight
         guard abs(preferredContentSize.height - total) > 0.5 else {
             return
         }
@@ -1666,8 +1666,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
-        // v6-2：标题靠左对齐、紧贴叉叉右侧 8pt，不再居中（v3 左右钮之间居中口径已推翻，不实施）。
-        titleLabel.textAlignment = .left
+        // 返回按钮统一（第 3 组）：标题居中——钉顶栏中心线（defaultHigh，见下方
+        // 约束注释：新建态右组宽、撞上时左移避让），左右各留 8pt 不等式不与
+        // 左右钮重叠；窄屏先截断标题，抗压 749 不动。
+        titleLabel.textAlignment = .center
         // L10：标题允许截断（单行尾部省略），不与左右钮重叠见下方不等式。
         titleLabel.numberOfLines = 1
         titleLabel.lineBreakMode = .byTruncatingTail
@@ -1679,12 +1681,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 全数保全；常态宽度够用时标题完整显示，布局语义不变。
         titleLabel.setContentCompressionResistancePriority(UILayoutPriority(749), for: .horizontal)
         // 限时态副标题：只在新建＋限时档时显（见 refreshTopTitle），小字弱色、
-        // 左缘与主标题齐平；默认隐藏，不占布局（无底锚，隐藏即不影响顶栏高）。
+        // 与主标题同居中；默认隐藏，不占布局（无底锚，隐藏即不影响顶栏高）。
         limitedSubtitleLabel.text = "24 小时后自动私密"
         limitedSubtitleLabel.font = BearyDynamicType.captionFont()
         limitedSubtitleLabel.adjustsFontForContentSizeCategory = true
         limitedSubtitleLabel.textColor = BearyColors.gray
-        limitedSubtitleLabel.textAlignment = .left
+        limitedSubtitleLabel.textAlignment = .center
         limitedSubtitleLabel.numberOfLines = 1
         limitedSubtitleLabel.lineBreakMode = .byTruncatingTail
         limitedSubtitleLabel.isHidden = true
@@ -1700,7 +1702,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 宽度重算读 live 边距（refreshPublishButtonWidth），spinner 前沿同步 12 → 10，见下。
         publishButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
         publishButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 0)
-        // v6-4：发布钮高 44 → 36、pill 圆角随高取半 18；顶栏高 60 居中后底部到分界线净留白 12。其余样式与行为不动。
+        // v6-4：发布钮高 44 → 36、pill 圆角随高取半 18；顶栏高 44 居中后底部到分界线净留白 4。其余样式与行为不动。
         publishButton.layer.cornerRadius = BearyCorners.single
         publishButton.layer.masksToBounds = true
         publishButton.addTarget(self, action: #selector(didTapPublish), for: .touchUpInside)
@@ -1758,17 +1760,29 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let titleCenterY = titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor)
         titleCenterY.isActive = true
         titleLabelCenterYConstraint = titleCenterY
+        // 返回按钮统一（第 3 组）：标题按顶栏中心线居中，左右不等式防重叠、
+        // 窄屏先截断标题；副标题与主标题同居中。
+        // 几何注：新建态右组（草稿 44＋可见性 44＋发布约 100，含间距约 204）
+        // 远宽于左侧返回钮 44，标题真居中会压住草稿钮；故居中约束只取
+        // defaultHigh——能居中时居中（编辑态无可见性钮，完全居中），撞上时
+        // 左移避让、不重叠、不断约束；两侧不等式仍为 required。
+        // （本文件不用 withPriority：那是新手引导页的 private 扩展。）
+        let titleCenterX = titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
+        titleCenterX.priority = .defaultHigh
+        let subtitleCenterX = limitedSubtitleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
+        subtitleCenterX.priority = .defaultHigh
         NSLayoutConstraint.activate([
             cancelButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 16),
             cancelButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             cancelButton.widthAnchor.constraint(equalToConstant: 44),
             cancelButton.heightAnchor.constraint(equalToConstant: 44),
-            // v6-2：标题靠左——左侧钉死叉叉右侧 8pt，右侧仍离草稿钮 8pt 不等式，窄屏先截断标题。
-            titleLabel.leadingAnchor.constraint(equalTo: cancelButton.trailingAnchor, constant: 8),
+            titleCenterX,
+            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: cancelButton.trailingAnchor, constant: 8),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: draftPillButton.leadingAnchor, constant: -8),
-            // 限时态副标题：左缘与主标题齐平、钉在主标题下方 2pt，右缘同主标题；
+            // 限时态副标题：与主标题同居中、钉在主标题下方 2pt，右缘同主标题；
             // 隐藏时无底锚，不撑顶栏高。
-            limitedSubtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            subtitleCenterX,
+            limitedSubtitleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: cancelButton.trailingAnchor, constant: 8),
             limitedSubtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
             limitedSubtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: draftPillButton.leadingAnchor, constant: -8),
             // 顶栏右上角三钮间距（样式规格定版）：钮间 gap 统一 8（草稿—可见性、可见性—发布、
@@ -2151,7 +2165,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             let containerHeight = view.window?.bounds.height ?? UIScreen.main.bounds.height
             let windowWidth = view.window?.bounds.width ?? UIScreen.main.bounds.width
             let sheetCap = containerHeight * (windowWidth >= 821 ? 0.80 : 0.88)
-            let cap = sheetCap - 60 - toolbarHeight - othersHeight - currentKeyboardHeight
+            let cap = sheetCap - 44 - toolbarHeight - othersHeight - currentKeyboardHeight
             target = min(max(contentHeight, 140), max(140, cap))
         }
         guard abs(heightConstraint.constant - target) > 0.5 else { return }
@@ -3031,7 +3045,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     /// 顶栏标题随可见性走：新建＋限时态时变两行——主标题「限时日记」上移、
     /// 下方小字副标题「24 小时后自动私密」；切回其他档或编辑模式时恢复单行
-    /// 「新日记」／「编辑日记」。顶栏高 60 不变，两行塞进现有高度。
+    /// 「新日记」／「编辑日记」。顶栏高 44，两行塞进现有高度。
     /// 调用点：refreshVisibilityButton 末尾（一切改旗标的路径都经它：
     /// 菜单选档、草稿恢复、清空重开）。
     private func refreshTopTitle() {

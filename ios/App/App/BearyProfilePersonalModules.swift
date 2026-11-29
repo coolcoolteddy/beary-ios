@@ -1020,14 +1020,16 @@ final class BearyYearReviewViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
-        let closeButton = UIButton(type: .system)
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
-        closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = "关闭"
-        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        closeButton.bearyAddPressFeedback()
-        view.addSubview(closeButton)
+        // 返回按钮统一（第 3 组）：全屏页左上角左箭头——此前是右上角叉叉，
+        // 现改 icon_back 24pt 墨色、44×44、左＝安全区＋16、顶＝安全区顶。
+        let backButton = UIButton(type: .system)
+        backButton.translatesAutoresizingMaskIntoConstraints = false
+        backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
+        backButton.tintColor = BearyColors.ink
+        backButton.accessibilityLabel = NSLocalizedString("year_review.back", comment: "")
+        backButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        backButton.bearyAddPressFeedback()
+        view.addSubview(backButton)
 
         view.addSubview(contentScrollView)
         let stack = UIStackView()
@@ -1041,10 +1043,10 @@ final class BearyYearReviewViewController: UIViewController {
         yearHeaderStack.addArrangedSubview(titleLabel)
         yearHeaderStack.addArrangedSubview(pickerRow)
         NSLayoutConstraint.activate([
-            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            closeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            closeButton.widthAnchor.constraint(equalToConstant: 44),
-            closeButton.heightAnchor.constraint(equalToConstant: 44),
+            backButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            backButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            backButton.widthAnchor.constraint(equalToConstant: 44),
+            backButton.heightAnchor.constraint(equalToConstant: 44),
             yearHeaderStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 56),
             yearHeaderStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
             yearHeaderStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
