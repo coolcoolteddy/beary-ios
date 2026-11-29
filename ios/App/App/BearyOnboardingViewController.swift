@@ -571,6 +571,10 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private func makeCapsule(demo: OnboardingVisibilityDemo) -> (pill: OnboardingPillView, iconView: UIImageView, label: UILabel) {
         let pill = OnboardingPillView()
         pill.translatesAutoresizingMaskIntoConstraints = false
+        // 贴紧度 required（搜索 pill #1869 同款）：演示卡顶行是默认 .fill，
+        // spacer 与胶囊贴紧度并列 250 时剩余宽度被两者均分，1px 描边框被
+        // 拉成宽矩形；胶囊贴紧后剩余宽度全进 spacer，只取内容宽。
+        pill.setContentHuggingPriority(.required, for: .horizontal)
         pill.layer.borderWidth = 1
         pill.layer.bearyDynamicBorderColor = BearyColors.alpha(demo.pillColor, 0.45)
         let inner = UIStackView()
