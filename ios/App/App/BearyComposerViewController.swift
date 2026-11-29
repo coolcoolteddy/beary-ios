@@ -4210,7 +4210,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                   let posterData = BearyDraftImageStore.diaryVideoData(for: posterFile, accountId: accountId),
                   !mp4Data.isEmpty, !posterData.isEmpty else {
                 DispatchQueue.main.async {
-                    guard let self = self, let item = item else { return }
                     self.markVideoFailed(item)
                     self.saveDraftNow()
                     self.updatePublishState()
