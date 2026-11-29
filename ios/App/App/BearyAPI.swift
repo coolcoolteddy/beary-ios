@@ -2116,6 +2116,16 @@ final class BearyAPI {
         var replyFromMe: Bool? = nil
         var replySenderName: String? = nil
         var replyBody: String? = nil
+        // 私信发图（2026-11-29，人人可用，不走 Plus 门）：history 下发的
+        // 图片 key／宽高／签名链接（image_url／thumb_url 24 小时过期，
+        // App 只把 key 当永久值；气泡缩略图优先走 thumb_url，失败时回落
+        // key 直链，见 BearyDMMessageCell）。无图时五字段全 nil；旧行／
+        // 旧服务端无此键，默认值 nil 解码不受影响。
+        var imageKey: String? = nil
+        var imageW: Int? = nil
+        var imageH: Int? = nil
+        var imageUrl: String? = nil
+        var thumbUrl: String? = nil
     }
 
     struct DMHistoryResponse: Decodable {
@@ -2124,16 +2134,23 @@ final class BearyAPI {
         var resolvedMessages: [DMMessage] { messages ?? items ?? [] }
     }
 
-    /// 发私信：POST /beary/api/friends/dm/send {user_id, body, client_message_id?, reply_to?}。正文去空后
+    /// 发私信：POST /beary/api/friends/dm/send {user_id, body, client_message_id?, reply_to?, image_key?, image_w?, image_h?}。正文去空后
     /// 非空且 ≤2000 字（App 先拦一道，后端再校验）；档位不允许/拉黑 403、游客 401。
     /// 审计第 26 轮第 5 项：clientMessageId 传本地待发的 localKey（UUID），服务端存下并
     /// 在 history 里透传回 client_message_id，供聊天页按 ID 精确认领；重发沿用同一 ID。
     /// 左滑回复（2026-11-26 Li 定）：replyTo 传被回复消息的服务端 id；服务端校验它
     /// 确是这两人之间的消息（乱填回 400）；旧服务端忽略本字段（只丢引用，消息照发）。
-    func sendDM(userId: Int, body: String, clientMessageId: String? = nil, replyTo: Int? = nil, completion: @escaping (Result<FriendOkResponse, APIError>) -> Void) {
+    /// 私信发图（2026-11-29）：imageKey 传已上传的图片 key（宽高须为正整数）；
+    /// 图片消息的 body 可为空串（有 image_key 即放行）；无图时三字段全不传。
+    func sendDM(userId: Int, body: String, clientMessageId: String? = nil, replyTo: Int? = nil, imageKey: String? = nil, imageW: Int? = nil, imageH: Int? = nil, completion: @escaping (Result<FriendOkResponse, APIError>) -> Void) {
         var payload: [String: Any] = ["user_id": userId, "body": body]
         if let clientMessageId, !clientMessageId.isEmpty { payload["client_message_id"] = clientMessageId }
         if let replyTo { payload["reply_to"] = replyTo }
+        if let imageKey, !imageKey.isEmpty {
+            payload["image_key"] = imageKey
+            if let imageW { payload["image_w"] = imageW }
+            if let imageH { payload["image_h"] = imageH }
+        }
         request("/beary/api/friends/dm/send", method: "POST", jsonBody: payload, completion: completion)
     }
 
