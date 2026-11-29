@@ -1,0 +1,287 @@
+import UIKit
+
+// ===== 全部 11 项权益（Plus 页展开态，卡片宫格）=====
+// A 方向重做（2026-11-29，按修正预览 B2 一比一）：三组不变（写日记 4 项、
+// 封面与外观 3 项、回顾与保障 4 项），每组下面是两列卡片；每张卡片图标＋名＋
+// 一句说明（说明文案见预览 B2；规范里有定版的按定版——私信长期保存那句是
+// Li 2026-11-25 定版，星图那句是 Li 2026-11-29 定版；其余 9 句是 agent／
+// dsh 拟稿，非 Li 定版，见 PR 正文）。只列已上的 11 项（九宫格、标签不限量、
+// 编辑快照 30 天、快照四项没上，不列）；星图列“整个星图”。
+// 卡片样式照 dsh 原版 screen_expand("card")：surface1 底、圆角 12、内边距 12、
+// 图标 22＋名 14 半粗在上行、说明 11 灰在下行；组头组名 14 加粗＋“N 项”13 灰。
+
+final class BearyPlusBenefitsViewController: UIViewController {
+
+    private struct BenefitItem {
+        let icon: String
+        let nameKey: String
+        let descKey: String
+    }
+
+    private struct BenefitGroup {
+        let nameKey: String
+        let items: [BenefitItem]
+    }
+
+    private let groups: [BenefitGroup] = [
+        BenefitGroup(nameKey: "plus.benefits.group.diary", items: [
+            BenefitItem(icon: "icon_upload", nameKey: "plus.benefit.upload", descKey: "plus.benefit.upload_desc"),
+            BenefitItem(icon: "icon_edit", nameKey: "plus.benefit.edit", descKey: "plus.benefit.edit_desc"),
+            BenefitItem(icon: "icon_pin", nameKey: "plus.benefit.pin", descKey: "plus.benefit.pin_desc"),
+            BenefitItem(icon: "icon_eye_off", nameKey: "plus.benefit.privacy_shield", descKey: "plus.benefit.privacy_shield_desc"),
+        ]),
+        BenefitGroup(nameKey: "plus.benefits.group.cover", items: [
+            BenefitItem(icon: "icon_image", nameKey: "plus.benefit.image", descKey: "plus.benefit.image_desc"),
+            BenefitItem(icon: "icon_calendar", nameKey: "plus.benefit.calendar", descKey: "plus.benefit.calendar_desc"),
+            BenefitItem(icon: "icon_star", nameKey: "plus.benefit.star", descKey: "plus.benefit.star_desc"),
+        ]),
+        BenefitGroup(nameKey: "plus.benefits.group.review", items: [
+            BenefitItem(icon: "icon_chart", nameKey: "plus.benefit.chart", descKey: "plus.benefit.chart_desc"),
+            BenefitItem(icon: "icon_mail", nameKey: "plus.benefit.mail", descKey: "plus.benefit.mail_desc"),
+            BenefitItem(icon: "icon_sparkles", nameKey: "plus.benefit.sparkles", descKey: "plus.benefit.sparkles_desc"),
+            BenefitItem(icon: "icon_trash", nameKey: "plus.benefit.trash", descKey: "plus.benefit.trash_desc"),
+        ]),
+    ]
+
+    private let topBarView = UIView()
+
+    private lazy var backButton: UIButton = {
+        let buttonValue = UIButton(type: .custom)
+        buttonValue.translatesAutoresizingMaskIntoConstraints = false
+        buttonValue.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
+        buttonValue.tintColor = BearyColors.ink
+        buttonValue.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
+        buttonValue.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
+        buttonValue.bearyAddPressFeedback()
+        return buttonValue
+    }()
+
+    private let titleLabel: UILabel = {
+        let labelValue = UILabel()
+        labelValue.translatesAutoresizingMaskIntoConstraints = false
+        labelValue.font = BearyDynamicType.topBarTitleFont()
+        labelValue.adjustsFontForContentSizeCategory = true
+        labelValue.textColor = BearyColors.ink
+        labelValue.textAlignment = .center
+        labelValue.text = NSLocalizedString("plus.benefits.all", comment: "")
+        return labelValue
+    }()
+
+    private let scrollView: UIScrollView = {
+        let scrollValue = UIScrollView()
+        scrollValue.translatesAutoresizingMaskIntoConstraints = false
+        scrollValue.delaysContentTouches = false
+        return scrollValue
+    }()
+
+    private let contentStack: UIStackView = {
+        let stackValue = UIStackView()
+        stackValue.translatesAutoresizingMaskIntoConstraints = false
+        stackValue.axis = .vertical
+        stackValue.spacing = 0
+        stackValue.alignment = .fill
+        return stackValue
+    }()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BearyColors.bg
+        topBarView.translatesAutoresizingMaskIntoConstraints = false
+        topBarView.backgroundColor = BearyColors.bg
+        view.addSubview(topBarView)
+        topBarView.addSubview(backButton)
+        topBarView.addSubview(titleLabel)
+        view.addSubview(scrollView)
+        scrollView.addSubview(contentStack)
+
+        for group in groups {
+            contentStack.addArrangedSubview(groupHeader(group: group))
+            contentStack.addArrangedSubview(groupGrid(group: group))
+        }
+        let bottomSpacer = UIView()
+        bottomSpacer.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            bottomSpacer.heightAnchor.constraint(equalToConstant: BearySpace.xxxl),
+        ])
+        contentStack.addArrangedSubview(bottomSpacer)
+
+        NSLayoutConstraint.activate([
+            topBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            topBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topBarView.heightAnchor.constraint(equalToConstant: 44),
+            backButton.leadingAnchor.constraint(equalTo: topBarView.leadingAnchor, constant: 16),
+            backButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
+            backButton.widthAnchor.constraint(equalToConstant: 44),
+            backButton.heightAnchor.constraint(equalToConstant: 44),
+            titleLabel.centerXAnchor.constraint(equalTo: topBarView.centerXAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
+            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: topBarView.trailingAnchor, constant: -52),
+            scrollView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            contentNarrowLeading,
+            contentNarrowTrailing,
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            contentNarrowWidth,
+        ])
+    }
+
+    // MARK: - 内容列（Plus 页同款两分支互斥）
+    /// 宽 ≤820：全宽；宽 ≥821：600 居中。两组只激活一组，
+    /// 切换在 viewDidLayoutSubviews 里整组开关，状态不变不开关，避免布局循环。
+    private lazy var contentNarrowLeading: NSLayoutConstraint = contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor)
+    private lazy var contentNarrowTrailing: NSLayoutConstraint = contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor)
+    private lazy var contentNarrowWidth: NSLayoutConstraint = contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor)
+    private lazy var contentWideWidth: NSLayoutConstraint = contentStack.widthAnchor.constraint(equalToConstant: 600)
+    private lazy var contentWideCenterX: NSLayoutConstraint = contentStack.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor)
+    private var contentIsWide = false
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // 仅 iPad 且宽 ≥821 用 600 居中，其余用全宽；切换时重算一次。
+        let wantWide = BearyDesktop.isWide(view.bounds.width)
+        if wantWide != contentIsWide {
+            contentIsWide = wantWide
+            contentNarrowLeading.isActive = !wantWide
+            contentNarrowTrailing.isActive = !wantWide
+            contentNarrowWidth.isActive = !wantWide
+            contentWideWidth.isActive = wantWide
+            contentWideCenterX.isActive = wantWide
+        }
+    }
+
+    // MARK: - 组头与卡片宫格
+
+    /// 组头：组名 14 加粗＋“N 项”13 灰（左右 16、顶 18、底 8）。
+    private func groupHeader(group: BenefitGroup) -> UIView {
+        let header = UIView()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        let nameLabel = UILabel()
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.font = BearyDynamicType.sectionTitleFont()
+        nameLabel.adjustsFontForContentSizeCategory = true
+        nameLabel.textColor = BearyColors.ink
+        nameLabel.text = NSLocalizedString(group.nameKey, comment: "")
+        let countLabel = UILabel()
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        countLabel.font = BearyDynamicType.secondaryFont()
+        countLabel.adjustsFontForContentSizeCategory = true
+        countLabel.textColor = BearyColors.gray
+        countLabel.text = String(format: NSLocalizedString("plus.benefits.group_count", comment: ""), group.items.count)
+        header.addSubview(nameLabel)
+        header.addSubview(countLabel)
+        NSLayoutConstraint.activate([
+            nameLabel.topAnchor.constraint(equalTo: header.topAnchor, constant: 18),
+            nameLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: BearySpace.lg),
+            nameLabel.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -BearySpace.sm),
+            countLabel.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
+            countLabel.leadingAnchor.constraint(equalTo: nameLabel.trailingAnchor, constant: BearySpace.sm),
+            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -BearySpace.lg),
+        ])
+        return header
+    }
+
+    /// 两列卡片宫格：每行两张，奇数组最后一行只留左卡（右位留空）。
+    private func groupGrid(group: BenefitGroup) -> UIView {
+        let wrap = UIView()
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        let grid = UIStackView()
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        grid.axis = .vertical
+        grid.spacing = BearySpace.sm
+        grid.alignment = .fill
+        var index = 0
+        while index < group.items.count {
+            let row = UIStackView()
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.axis = .horizontal
+            row.spacing = BearySpace.sm
+            row.alignment = .fill
+            row.distribution = .fillEqually
+            row.addArrangedSubview(benefitCard(item: group.items[index]))
+            if index + 1 < group.items.count {
+                row.addArrangedSubview(benefitCard(item: group.items[index + 1]))
+            } else {
+                // 奇数最后一行：右位留空卡，保持左卡宽度与上行一致。
+                let spacer = UIView()
+                spacer.translatesAutoresizingMaskIntoConstraints = false
+                spacer.backgroundColor = .clear
+                row.addArrangedSubview(spacer)
+            }
+            grid.addArrangedSubview(row)
+            index += 2
+        }
+        wrap.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: wrap.topAnchor),
+            grid.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: BearySpace.lg),
+            grid.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -BearySpace.lg),
+            grid.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+        ])
+        return wrap
+    }
+
+    /// 单张卡：surface1 底、圆角 12、内边距 12；图标 22＋名 14 半粗在上行、
+    /// 说明 11 灰在下行（说明可换行）。
+    private func benefitCard(item: BenefitItem) -> UIView {
+        let card = UIView()
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.backgroundColor = BearyColors.surface1
+        card.layer.cornerRadius = BearyCorners.single
+        card.clipsToBounds = true
+        let row = UIStackView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.sm
+        row.alignment = .top
+        let iconView = UIImageView(image: BearyIconImages.image(named: item.icon, pointSize: 22))
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.tintColor = BearyColors.ink
+        iconView.contentMode = .scaleAspectFit
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 22),
+            iconView.heightAnchor.constraint(equalToConstant: 22),
+        ])
+        let textColumn = UIStackView()
+        textColumn.translatesAutoresizingMaskIntoConstraints = false
+        textColumn.axis = .vertical
+        textColumn.spacing = 0
+        textColumn.alignment = .fill
+        let nameLabel = UILabel()
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.font = BearyDynamicType.buttonCompactFont()
+        nameLabel.adjustsFontForContentSizeCategory = true
+        nameLabel.textColor = BearyColors.ink
+        nameLabel.numberOfLines = 0
+        nameLabel.text = NSLocalizedString(item.nameKey, comment: "")
+        let descLabel = UILabel()
+        descLabel.translatesAutoresizingMaskIntoConstraints = false
+        descLabel.font = BearyDynamicType.plusNoteFont()
+        descLabel.adjustsFontForContentSizeCategory = true
+        descLabel.textColor = BearyColors.gray
+        descLabel.numberOfLines = 0
+        descLabel.text = NSLocalizedString(item.descKey, comment: "")
+        textColumn.addArrangedSubview(nameLabel)
+        textColumn.addArrangedSubview(descLabel)
+        row.addArrangedSubview(iconView)
+        row.addArrangedSubview(textColumn)
+        card.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.md),
+            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
+            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.md),
+            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.md),
+        ])
+        return card
+    }
+
+    // MARK: - 动作
+
+    @objc private func backButtonTapped() {
+        dismiss(animated: BearyMotion.animated(true), completion: nil)
+    }
+}

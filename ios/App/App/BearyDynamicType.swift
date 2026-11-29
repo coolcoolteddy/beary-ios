@@ -193,4 +193,25 @@ extension BearyDynamicType {
     static func unreadBadgeFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .bold))
     }
+
+    // MARK: - Plus 会员页（A 方向重做，2026-11-29）
+    /// 语义：Plus hero 标题（“开通 Plus，日记写得更尽兴”）。定版值：20 bold，scaled。
+    static func plusHeroTitleFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 20, weight: .bold))
+    }
+
+    /// 语义：套餐卡主价（¥12 / ¥48 / ¥148）。定版值：22 bold，scaled。
+    static func plusPlanPriceFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 22, weight: .bold))
+    }
+
+    /// 语义：Plus 页小字说明（套餐副行、卡下说明、展开卡说明）。定版值：11 regular，scaled。
+    static func plusNoteFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .regular))
+    }
+
+    /// 语义：“最划算”胶囊。定版值：10 semibold，scaled。
+    static func plusTagFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 10, weight: .semibold))
+    }
 }
