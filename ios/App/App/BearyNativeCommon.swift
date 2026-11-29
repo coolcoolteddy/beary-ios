@@ -3740,12 +3740,21 @@ enum BearyEmoteOrder {
 struct UploadResponse: Decodable {
     var key: String?
     /// 实况视频 key（服务端 live_key；仅附带 videoDataUrl 的实况上传才有）。
-    var liveKey: String?
-    /// GIF 上传时库已满 100（服务端 library_full；图本身已上传，只是不进库）。
+    var liveKey: String?    /// GIF 上传时库已满 100（服务端 library_full；图本身已上传，只是不进库）。
     var libraryFull: Bool?
     /// 自定义表情上传去重命中（服务端 duplicate：true；指纹已在库里，
     /// 直接回了原来那个 key，没再存一份；客户端据此 toast“已经添加过了”）。
     var duplicate: Bool?
+}
+
+/// 视频日记上传回包（POST /beary/api/videos/upload；key 解码走
+/// convertFromSnakeCase：poster_key/poster_url 直解）：url/poster_url
+/// 为约 24 小时有效的签名链接。
+struct VideoUploadResponse: Decodable {
+    var key: String?
+    var url: String?
+    var posterKey: String?
+    var posterUrl: String?
 }
 
 /// 个人 GIF 库列表回包（GET /beary/api/gif-library）。
@@ -3818,6 +3827,20 @@ extension BearyAPI {
         return request("/beary/api/images/upload", method: "POST", jsonBody: body, uploadProgress: uploadProgress, completion: completion)
     }
 
+    /// 视频日记上传：POST /beary/api/videos/upload，body 与图片上传同款
+    /// JSON dataUrl 思路——dataUrl 为 data:video/mp4;base64,...（或
+    /// data:video/quicktime;base64,...），poster 为首帧 JPEG dataUrl
+    /// （≤2MB），duration 秒数（≤60），w/h 为视频宽高。
+    /// 成功返回 {key, url, poster_key, poster_url}（url/poster_url 为
+    /// 约 24 小时有效的签名链接）；失败：400 校验错、403 not_plus、
+    /// 409 不可用、503 服务端错。返回在途任务，供编辑器取消上传用
+    /// （调用方不用时可忽略返回值；上传本身仍不重试，见 request 注释）。
+    @discardableResult
+    func uploadVideo(dataUrl: String, poster: String, duration: Int, width: Int, height: Int, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<VideoUploadResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        let body: [String: Any] = ["dataUrl": dataUrl, "poster": poster, "duration": duration, "w": width, "h": height]
+        return request("/beary/api/videos/upload", method: "POST", jsonBody: body, uploadProgress: uploadProgress, completion: completion)
+    }
+
     /// 个人 GIF 库：GET /beary/api/gif-library，返回本人库 key 列表（最新在前，上限 100）。
     func gifLibraryList(completion: @escaping (Result<GIFLibraryListResponse, APIError>) -> Void) {
         request("/beary/api/gif-library", completion: completion)
@@ -3847,7 +3870,7 @@ extension BearyAPI {
     /// 成功 201 返回 {id, publish_at, edit_deadline}；失败码：content required / content too long /
     /// invalid image ownership / image unavailable(409) / create_gap / create_day_limit /
     /// create_ip_limit(429) / create_dup。
-    func publishEntry(content: String, images: [String], mood: String?, weather: String? = nil, quoteId: String? = nil, published: Int? = nil, mentionedUserId: Int? = nil, title: String? = nil, ephemeral: Int? = nil, clientReq: String, locationName: String? = nil, locationDistrict: String? = nil, locationLatitude: Double? = nil, locationLongitude: Double? = nil, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, temperature: Int? = nil, liveVideos: [String: String]? = nil, visibility: String? = nil, tags: [String]? = nil, date: String? = nil, timeZoneName: String? = nil, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<CreateResponse, APIError>) -> Void) {
+    func publishEntry(content: String, images: [String], mood: String?, weather: String? = nil, quoteId: String? = nil, published: Int? = nil, mentionedUserId: Int? = nil, title: String? = nil, ephemeral: Int? = nil, clientReq: String, locationName: String? = nil, locationDistrict: String? = nil, locationLatitude: Double? = nil, locationLongitude: Double? = nil, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, temperature: Int? = nil, liveVideos: [String: String]? = nil, visibility: String? = nil, tags: [String]? = nil, date: String? = nil, timeZoneName: String? = nil, video: EntryVideo? = nil, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<CreateResponse, APIError>) -> Void) {
         var body: [String: Any] = ["content": content, "images": images, "client_req": clientReq]
         // 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识；
         // nil=省略不传（无记录的旧草稿），服务端回落 Asia/Shanghai。编辑不改时区，故 updateEntry 不发本键。
@@ -3855,6 +3878,11 @@ extension BearyAPI {
         // 实况：非空才发 live_videos（无实况的新建与旧版 body 一字相同）；
         // 空映射不发（新建无旧态可清，编辑清实况走 updateEntry 的显式空映射）。
         if let live = liveVideos, !live.isEmpty { body["live_videos"] = live }
+        // 视频日记：非 nil 才发 video 键（无视频的新建与旧版 body 一字相同）；
+        // nil=省略不传，服务端按无视频创建。
+        if let video = video {
+            body["video"] = ["key": video.key, "poster_key": video.posterKey, "duration": video.duration]
+        }
         // 标题透传，nil=省略不传；非 nil 原样传。新建调用方传 preservedTitle
         //（全新日记为 nil、按无标题创建；续写旧草稿时为旧标题原样带回）；
         // 编辑 PUT 不再发显式空串清标题（标题行已去掉、标题不可改），见 updateEntry。
@@ -3908,12 +3936,19 @@ extension BearyAPI {
     /// 服务端收到后只换图片 key、不改 updated_at，刚发布的日记不凭空多出「编辑于」；
     /// 旧服务端不认识该字段会直接忽略、按老行为 bump 时间。编辑器保存是真编辑，
     /// 绝不传本标记，修改时间照常更新。
-    func updateEntry(id: String, content: String, images: [String], mood: String?, weather: String?, quoteId: String?, title: String? = nil, mentionedUserId: Int? = nil, clearMentioned: Bool = false, locationName: String? = nil, locationDistrict: String? = nil, clearLocationName: Bool = false, clearLocationDistrict: Bool = false, locationLatitude: Double? = nil, locationLongitude: Double? = nil, clearLocationCoords: Bool = false, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, clearLocationDetail: Bool = false, temperature: Int? = nil, liveVideos: [String: String]? = nil, tags: [String]? = nil, baselineUpdatedAt: Int? = nil, force: Bool = false, silentImageSwap: Bool = false, completion: @escaping (Result<Void, APIError>) -> Void) {
+    func updateEntry(id: String, content: String, images: [String], mood: String?, weather: String?, quoteId: String?, title: String? = nil, mentionedUserId: Int? = nil, clearMentioned: Bool = false, locationName: String? = nil, locationDistrict: String? = nil, clearLocationName: Bool = false, clearLocationDistrict: Bool = false, locationLatitude: Double? = nil, locationLongitude: Double? = nil, clearLocationCoords: Bool = false, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, clearLocationDetail: Bool = false, temperature: Int? = nil, liveVideos: [String: String]? = nil, tags: [String]? = nil, baselineUpdatedAt: Int? = nil, force: Bool = false, silentImageSwap: Bool = false, video: EntryVideo? = nil, clearVideo: Bool = false, completion: @escaping (Result<Void, APIError>) -> Void) {
         let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         var body: [String: Any] = ["content": content, "images": images]
         // 实况：调用方算清后才传——非空发映射；显式空映射 = 清掉原实况（删图/
         // 裁剪丢实况后用）；nil = 省略（纯静态编辑与旧版 body 一字相同）。
         if let live = liveVideos { body["live_videos"] = live }
+        // 视频日记三态（与 liveVideos 同款口径）：非 nil 发对象（设置/替换）；
+        // clearVideo 发显式 null（清除）；都无则省略、服务端保留原值。
+        if let video = video {
+            body["video"] = ["key": video.key, "poster_key": video.posterKey, "duration": video.duration]
+        } else if clearVideo {
+            body["video"] = NSNull()
+        }
         // 批 E：编辑位置——未动时各值皆空、服务端保留原值；改选时调用方把各键都算清楚
         // （有值发值、无值发显式 null），不出现“只改名不改区、旧区残留”的半更新。
         // 清除整行时各 clear 皆真。经纬度随文本一起发／一起清，不单独改。

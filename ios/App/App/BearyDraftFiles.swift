@@ -67,6 +67,25 @@ struct BearyDraftImageItem: Codable {
     var originalOversize: Bool = false
 }
 
+/// 视频日记草稿项（单段，最长 60 秒）：localFile = 待传的压缩 mp4
+/// 本地文件名（<uuid>.mp4，见 BearyDraftImageStore.saveDiaryVideo）；
+/// posterFile = 首帧封面 JPEG 本地文件名（<uuid>_poster.jpg）；
+/// serverKey/posterKey = 已上传后的服务端 key；duration 秒数；
+/// state 与图片项同款三态（pending=待传、uploaded=已传、failed=失败，
+/// 杀 App 后重读一律按 pending 续传）。老草稿缺本键按 nil 解码，不用迁移。
+struct BearyDraftVideoItem: Codable {
+    var localFile: String? = nil
+    var serverKey: String? = nil
+    var posterKey: String? = nil
+    var posterFile: String? = nil
+    var duration: Int? = nil
+    /// 视频宽高（像素；续传时上传 body 用；老草稿缺键时按 nil 解码，
+    /// 恢复时以封面图像素尺寸回落）。
+    var width: Int? = nil
+    var height: Int? = nil
+    var state: BearyDraftImageState = .pending
+}
+
 extension BearyDraft {
     /// 清单 19：草稿卡字数 = 编辑器圆环口径（committedTextCount），两处口径
     /// 以编辑器为准：拼音组词串（marked text）不计、首尾空白照计（不 trim；
@@ -87,6 +106,8 @@ struct BearyDraft: Codable {
     var title: String? = nil
     var mood: String?
     var images: [BearyDraftImageItem]
+    /// 视频日记草稿项（单段；老草稿缺本键时按 nil 解码，即无视频）。
+    var video: BearyDraftVideoItem? = nil
     var clientReq: String
     var updatedAt: TimeInterval
     var weather: String?
@@ -151,6 +172,9 @@ struct BearyDraft: Codable {
             return true
         }
         if let name = recipientName, !name.isEmpty {
+            return true
+        }
+        if video != nil {
             return true
         }
         return !images.isEmpty
@@ -270,6 +294,50 @@ enum BearyDraftImageStore {
     static func deleteVideo(_ name: String, accountId: Int?) {
         guard let url = fileURL(for: name, accountId: accountId) else { return }
         try? FileManager.default.removeItem(at: url)
+    }
+
+    /// 视频日记压缩产物落盘：mp4 与首帧封面 JPEG 一起落盘（原子写；
+    /// 任一失败返回 nil，调用方按无本地文件降级，不静默谎称已存）。
+    /// 文件名同 stem：<uuid>.mp4 与 <uuid>_poster.jpg（与图片对的
+    /// <uuid>.jpg / <uuid>_t.jpg 同款派生口径）。
+    static func saveDiaryVideo(data: Data, posterData: Data, forAccount accountId: Int?) -> (videoFile: String, posterFile: String)? {
+        let stem = UUID().uuidString
+        let videoFile = stem + ".mp4"
+        let posterFile = stem + "_poster.jpg"
+        guard let videoURL = fileURL(for: videoFile, accountId: accountId),
+              let posterURL = fileURL(for: posterFile, accountId: accountId) else { return nil }
+        do {
+            try data.write(to: videoURL, options: .atomic)
+            try posterData.write(to: posterURL, options: .atomic)
+            return (videoFile, posterFile)
+        } catch {
+            try? FileManager.default.removeItem(at: videoURL)
+            try? FileManager.default.removeItem(at: posterURL)
+            return nil
+        }
+    }
+
+    /// 读回落盘的视频日记 mp4（空文件按缺失计，调用方按“视频已丢”处理）。
+    static func diaryVideoData(for name: String, accountId: Int?) -> Data? {
+        guard let url = fileURL(for: name, accountId: accountId),
+              let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        return data
+    }
+
+    /// 读回落盘的视频日记封面图（恢复视频行预览用）。
+    static func diaryVideoPosterImage(for name: String, accountId: Int?) -> UIImage? {
+        return image(for: name, accountId: accountId)
+    }
+
+    /// 删视频日记本地文件（mp4 与封面 JPEG 一起删；已上传项的服务端
+    /// key 不动，孤 key 残留与图片同款已知可接受项）。
+    static func deleteDiaryVideo(videoFile: String?, posterFile: String?, accountId: Int?) {
+        if let videoFile = videoFile {
+            delete(videoFile, accountId: accountId)
+        }
+        if let posterFile = posterFile {
+            delete(posterFile, accountId: accountId)
+        }
     }
 
     /// 原图文件名由静图文件名派生：<uuid>.jpg → <uuid>.orig（同 stem，
@@ -1547,6 +1615,16 @@ enum BearyDraftStore {
             if let excluded = excludingDraftId, draft.draftId == excluded { continue }
             for img in draft.images {
                 if let name = img.localFile {
+                    referenced.insert(name)
+                }
+            }
+            // 视频日记：待传 mp4 与封面 JPEG 同款保留，否则 sweep 会把
+            // 有主的视频文件当无主删掉（只留图片引用不够）。
+            if let video = draft.video {
+                if let name = video.localFile {
+                    referenced.insert(name)
+                }
+                if let name = video.posterFile {
                     referenced.insert(name)
                 }
             }

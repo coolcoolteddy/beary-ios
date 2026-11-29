@@ -1195,6 +1195,10 @@ class BearyDiaryCardCell: UITableViewCell {
 
     private let quoteView = BearyQuoteCardView()
 
+    /// 视频日记播放区（第一媒体位，图片条之前）：封面＋播放钮＋时长角标，
+    /// 点按用系统播放器播签名 URL；无 video_key/video_url 时隐藏（见 renderVideo）。
+    private let videoPlayerView = BearyVideoPlayerView()
+
     private let imagesScrollView: UIScrollView = {
         let sv = UIScrollView()
         sv.translatesAutoresizingMaskIntoConstraints = false
@@ -1379,7 +1383,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 不再缩进到昵称位置；顶缘取头像底与头行底较大者 + 间距（见 setupConstraints）。
     private lazy var bodyStack: BearyPassThroughStackView = {
         quoteView.translatesAutoresizingMaskIntoConstraints = false
-        let st = BearyPassThroughStackView(arrangedSubviews: [entryTitleLabel, contentLabel, foldButton, imagesScrollView, nineGridWrapView, quoteView, locationStack, tagsScrollView, actionStack, guestLoginPromptButton, emoteFlowView])
+        let st = BearyPassThroughStackView(arrangedSubviews: [entryTitleLabel, contentLabel, foldButton, videoPlayerView, imagesScrollView, nineGridWrapView, quoteView, locationStack, tagsScrollView, actionStack, guestLoginPromptButton, emoteFlowView])
         // 清单 18：中间栈透传回应行扩后热区（只认 emoteFlowView 内钮，其他行不动）。
         st.passThroughRoot = emoteFlowView
         st.translatesAutoresizingMaskIntoConstraints = false
@@ -2070,6 +2074,8 @@ class BearyDiaryCardCell: UITableViewCell {
         separatorView.isHidden = false
         // 皇冠动效复用时停播，防串位到下一行。
         crownView.stop()
+        // 视频复用时停播并清封面，防串位到下一行。
+        videoPlayerView.clear()
         onImageTapped = nil
         onQuoteSelected = nil
         onInteractionChanged = nil
@@ -2397,6 +2403,8 @@ class BearyDiaryCardCell: UITableViewCell {
             bodyStack.setCustomSpacing(foldButton.isHidden ? 14 : 6, after: contentLabel)
         }
         bodyStack.setCustomSpacing(14, after: foldButton)
+        // 视频→图片条 12（与图片条→定位行同款；视频隐藏时 stack 自动忽略该间距，不留空隙）。
+        bodyStack.setCustomSpacing(12, after: videoPlayerView)
         // 图片→定位 12（ChatGPT 间距跟进）：图片条与定位行中间隔着引用卡，
         // 两段相邻间距（图片→引用、引用→定位）各取 12（天气已并进定位行）；
         // 九宫格按钮在图片条与引用卡之间时，图片条→按钮、按钮→引用卡各取 12。
@@ -2632,6 +2640,8 @@ class BearyDiaryCardCell: UITableViewCell {
 
         // F5：图片条 216 高、按宽高比定宽、圆角 12、间距 8、横向滚动（94 包槽位复用）。
         renderImages(keys: entry.images ?? [], dims: entry.imgDims, liveVideos: entry.liveVideos)
+        // 视频日记：第一媒体位（图片条之前），见 renderVideo。
+        renderVideo(entry: entry)
         // 批 E：位置行（图片条之后、操作行之前）。
         refreshLocationRow(entry: entry)
         // 标签完整版（2026-11-18）：标签行（位置行之后、操作行之前）。
@@ -2860,6 +2870,28 @@ class BearyDiaryCardCell: UITableViewCell {
             }
             setLiveOverlay(index: retryIndex, staticKey: nil, liveKey: nil)
         }
+    }
+
+    /// 视频日记区：只在有 video_key 且有 video_url 时显示（否则与旧版一致，
+    /// 整区隐藏、不占位）；封面优先用服务端下发的 video_poster_url，
+    /// 没有时用 poster key 走现有图片加载器；长宽比取封面图实际尺寸，
+    /// 回落 16:9（见 BearyVideoPlayerView）。
+    private func renderVideo(entry: Entry) {
+        guard let videoKey = entry.videoKey, !videoKey.isEmpty,
+              let videoURLString = entry.videoUrl, let videoURL = URL(string: videoURLString) else {
+            videoPlayerView.clear()
+            return
+        }
+        let posterURL: URL?
+        if let posterURLString = entry.videoPosterUrl, let url = URL(string: posterURLString) {
+            posterURL = url
+        } else if let posterKey = entry.videoPosterKey {
+            posterURL = BearyImageURLs.imageURL(key: posterKey, thumb: false)
+        } else {
+            posterURL = nil
+        }
+        let duration = entry.videoDuration.map { TimeInterval($0) }
+        videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration)
     }
 
     /// 实况覆盖层开关：有 liveKey 时配覆盖层并给槽位挂长按手势（只挂实况槽，

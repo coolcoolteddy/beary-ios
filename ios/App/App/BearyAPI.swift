@@ -139,6 +139,16 @@ func bearyDeletedAuthorDisplayName(_ raw: String?) -> String? {
     raw == "已注销用户" ? "用户已注销" : raw
 }
 
+/// 视频日记新建／编辑载荷（Codable，convertFromSnakeCase 直解）：
+/// key = 服务端视频 key，posterKey = 首帧封面图片 key，
+/// duration = 秒数（≤60）。新建非 nil 才发 video 键；编辑三态见
+/// BearyAPI.updateEntry（非 nil 发对象、clearVideo 发显式 null、都无则省略）。
+struct EntryVideo: Codable {
+    var key: String
+    var posterKey: String
+    var duration: Int
+}
+
 struct Entry: Codable {
     var id: String?
     var authorId: Int?
@@ -158,6 +168,15 @@ struct Entry: Codable {
     /// 视频 key（视频 key = 静态图 key + "_live"）；nil/空 = 旧纯静态图，按无
     /// 实况处理。无实况的图不出现在映射里。
     var liveVideos: [String: String]?
+    /// 视频日记（服务端 video_key / video_poster_key / video_duration /
+    /// video_url / video_poster_url，convertFromSnakeCase 直解）：单段最长
+    /// 60 秒的视频日记，nil = 无视频；poster 是图片 key，封面走现有图片
+    /// 加载器；video_url 是约 24 小时有效的签名链接。
+    var videoKey: String?
+    var videoPosterKey: String?
+    var videoDuration: Int?
+    var videoUrl: String?
+    var videoPosterUrl: String?
     var imgDims: [String: [Int]]?
     var mood: String?
     /// 日记标签（2026-11-18 标签完整版）：服务端 beary_entry_tags 关联表下发，

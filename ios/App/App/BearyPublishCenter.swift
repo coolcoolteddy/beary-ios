@@ -56,6 +56,15 @@ struct PublishSnapshot {
     /// 不再从当前 imageItems 现场组装——写盘窗口内新增/删除的图片
     /// 不得混进本次发布；成功后删图仍只用上方的 imageLocalFiles。
     let images: [BearyPublishImage]
+    /// 视频日记（点按时刻已上传完的视频才有值；上传中/失败的视频由
+    /// 编辑器发布门拦截，不进快照——视频不走发布中心后台上传，
+    /// 见 didTapPublish 的视频门）。须是 var：let 带默认值不进成员逐项
+    /// 构造器（见 BearyPublishJob.sourceAlreadyPublished 同款注释），
+    /// 写 let 会让编辑器快照构造点报 extra argument。
+    var video: EntryVideo? = nil
+    /// 视频日记本地文件名（压缩 mp4 与封面 JPEG；成功后随草稿一起清，
+    /// 见 succeed；须是 var，见上方 video 同款说明）。
+    var videoLocalFiles: [String] = []
 }
 
 /// 交接给发布中心的图片（按编辑器图片条顺序）：已有服务端 key 的
@@ -606,6 +615,7 @@ final class BearyPublishCenter {
             tags: snapshot.tags,
             date: snapshot.date,
             timeZoneName: snapshot.tzName,
+            video: snapshot.video,
             uploadProgress: progressHandler
         ) { [weak self, weak runningJob] result in
             DispatchQueue.main.async {
@@ -651,6 +661,18 @@ final class BearyPublishCenter {
         } else {
             // 无草稿记录：只有未落盘的本地图，直接清掉。
             BearyDraftImageStore.deletePairsIfUnreferencedAsync(snapshot.imageLocalFiles, excludingDraftId: nil, forAccount: snapshot.accountId)
+        }
+        // 视频日记本地文件：草稿已删、服务端已有 key，压缩 mp4 与封面
+        // JPEG 直接清掉（走 ioQueue，不堵主线程；文件名只属本篇草稿，
+        // 不走引用核对——删记录在先，无其他篇会引用同一对文件）。
+        if !snapshot.videoLocalFiles.isEmpty {
+            let videoFiles = snapshot.videoLocalFiles
+            let videoAccountId = snapshot.accountId
+            BearyDraftStore.ioQueue.async {
+                for name in videoFiles {
+                    BearyDraftImageStore.delete(name, accountId: videoAccountId)
+                }
+            }
         }
         BearyHaptics.publishSuccess()
         BearySoundPlayer.play(.publishSuccess)

@@ -276,7 +276,7 @@ private final class BearyComposerToolButton: BearyHit44Button {
     }
 }
 
-final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIGestureRecognizerDelegate {
+final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
 
     // MARK: - 公开接口
 
@@ -786,7 +786,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             draftId: currentDraftId,
             accountId: currentAccountIdForPublish(),
             imageLocalFiles: imageItems.compactMap { $0.localFile },
-            images: imageItems.map { BearyPublishImage(localFile: $0.localFile, serverKey: $0.key, liveVideoKey: $0.liveVideoKey, liveVideoFile: $0.liveVideoFile, liveVideoData: $0.liveVideoData, uploadMode: $0.uploadMode, originalFile: $0.originalFile) })
+            images: imageItems.map { BearyPublishImage(localFile: $0.localFile, serverKey: $0.key, liveVideoKey: $0.liveVideoKey, liveVideoFile: $0.liveVideoFile, liveVideoData: $0.liveVideoData, uploadMode: $0.uploadMode, originalFile: $0.originalFile) },
+            // 视频日记：点按时刻已上传完的视频才进快照（上传中／失败已被
+            // didTapPublish 的视频门拦住，到不了这里）；本地文件随成功清理。
+            video: uploadedVideo(),
+            videoLocalFiles: videoLocalFiles())
     }
     private var didAutoFocus = false
     // 标题行已去掉：进页拉回旗标与 ensureTitleRowVisibleOnEntry 已整段删除
@@ -815,6 +819,17 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private var imageItems: [ComposerImageItem] = [] {
         didSet { editorEditVersion += 1 }
     }
+    /// 视频日记（单段，最长 60 秒）：nil=无视频；非 nil 即视频行在位。
+    /// 上传走编辑器即时上传（仿图片 startUpload/uploadPrepared 的
+    /// 令牌代次门控，见 startVideoUpload）；发布时上传中/失败的视频
+    /// 拦截发布（见 didTapPublish），不进发布中心后台上传。
+    private var videoItem: ComposerVideoItem?
+    /// 编辑态用户已移除原篇视频（setupEditContent 二次回填时不再把原视频加回来）。
+    private var editVideoRemoved = false
+    /// 视频行容器（contentStack 内、图片条之后）：无视频时隐藏、不占位。
+    private let videoRowView = UIStackView()
+    /// 视频相册选择器在途标记（picker 回调分流用，与 gifPickerActive 同款）。
+    private var videoPickerActive = false
     /// 上传画质（2026-11-29 Li 定）：一次选图（一个 picker 回调）内新选
     /// 的图先只显示本地图、不上传，准备全部 settled 后按设置里的上传画质
     /// 定方式再传；原图档的 Plus 门在起传时把关（见 startUpload）。
@@ -1044,6 +1059,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 行高仍由子项固有高撑着、会把工具行顶下去；隐藏时钉 0、显示时停用。
     private var draftStatusBannerHeightConstraint: NSLayoutConstraint?
     private let imageToolButton = BearyComposerToolButton(type: .system)
+    /// 视频日记钮：工具栏左组第 2 位（图片右边，见 buildToolbarRow）；
+    /// 单段最长 60 秒，Plus 权益（非 Plus 点按进 Plus 页）。
+    private let videoToolButton = BearyComposerToolButton(type: .system)
     /// 批 E 定位钮：工具栏左组第 2 位（图片右边、表情之前，预览 v2 定版；v1 的心情/天气并列位置已作废）。
     private let locationToolButton = BearyComposerToolButton(type: .system)
     private let emoteToolButton = BearyComposerToolButton(type: .system)
@@ -1202,6 +1220,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 109：内容栈首项为新标题输入区（见 buildHeadlineField），其下为正文。
         buildTextArea()
         buildImageRow()
+        buildVideoRow()
         buildImageUndoBar()
         buildToolbarRow()
         buildStatusRow()
@@ -3853,6 +3872,515 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         contentStack.setCustomSpacing(imageScrollView.isHidden ? 0 : 4, after: imageScrollView)
     }
 
+    // MARK: - 视频日记（单段，最长 60 秒，Plus 权益）
+
+    /// 视频行：图片条之后、内容栈内（无视频时隐藏、不占位）。
+    /// 行内：封面缩略图＋时长＋状态文案＋重试／移除；上传中亮转圈，
+    /// 失败亮红字重试（仿图片条失败态）。
+    private func buildVideoRow() {
+        videoRowView.axis = .horizontal
+        videoRowView.spacing = BearySpace.sm
+        videoRowView.alignment = .center
+        videoRowView.translatesAutoresizingMaskIntoConstraints = false
+        videoRowView.isHidden = true
+        contentStack.addArrangedSubview(videoRowView)
+    }
+
+    /// 视频行显隐：有视频项才显示；行高由内容撑起，不另钉高约束。
+    private func refreshVideoRowVisibility() {
+        let shouldShow = videoItem != nil
+        guard videoRowView.isHidden == shouldShow else { return }
+        videoRowView.isHidden = !shouldShow
+        updateTextViewHeight()
+        updatePreferredContentSize()
+    }
+
+    /// 视频钮：先过 Plus 门（非 Plus 进 Plus 页，走 BearyPlusGate 唯一
+    /// 入口），再出 action sheet「拍摄／从相册选择」。单段口径：已有
+    /// 视频时不再接第二段（toast 说明，不静默替换）。
+    @objc private func didTapAddVideo() {
+        if isPublishing {
+            showToast(message: NSLocalizedString(isEditMode ? "composer.video.save_in_progress" : "composer.video.publish_in_progress", comment: ""))
+            return
+        }
+        if videoItem != nil {
+            showToast(message: NSLocalizedString("composer.video.only_one", comment: ""))
+            return
+        }
+        if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            presentPlusPage()
+            return
+        }
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("composer.video.shoot", comment: ""), style: .default) { [weak self] _ in
+            self?.presentVideoCameraPicker()
+        })
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("composer.video.choose", comment: ""), style: .default) { [weak self] _ in
+            self?.presentVideoLibraryPicker()
+        })
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = videoToolButton
+            popover.sourceRect = videoToolButton.bounds
+        }
+        present(sheet, animated: BearyMotion.animated(true))
+    }
+
+    /// 拍摄：系统拍摄器（sourceType .camera，mediaTypes 只收 mov，
+    /// videoMaximumDuration=60、videoQuality .typeMedium）。
+    /// 麦克风权限见 Info.plist NSMicrophoneUsageDescription（有声视频拍摄用）。
+    private func presentVideoCameraPicker() {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            showToast(message: NSLocalizedString("composer.video.no_camera", comment: ""))
+            return
+        }
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.mediaTypes = [UTType.movie.identifier]
+        picker.videoMaximumDuration = BearyVideoDiary.maxDuration
+        picker.videoQuality = .typeMedium
+        picker.allowsEditing = false
+        picker.delegate = self
+        present(picker, animated: BearyMotion.animated(true))
+    }
+
+    /// 相册：PHPicker 只收视频、单选（仿 didTapAddImage 的 picker 分流，
+    /// 回调走 videoPickerActive 分支）。
+    private func presentVideoLibraryPicker() {
+        var config = PHPickerConfiguration()
+        config.selectionLimit = 1
+        config.filter = .videos
+        config.selection = .ordered
+        videoPickerActive = true
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: BearyMotion.animated(true))
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        picker.dismiss(animated: BearyMotion.animated(true))
+        guard let url = info[.mediaURL] as? URL else { return }
+        handleVideoFile(url: url)
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: BearyMotion.animated(true))
+    }
+
+    /// 相册视频回调：loadFileRepresentation 取文件（给的是临时文件，
+    /// 先拷一份到自有 tmp 再处理，防回调后被清）。
+    private func handleVideoPickerResults(picker: PHPickerViewController, results: [PHPickerResult]) {
+        picker.dismiss(animated: BearyMotion.animated(true))
+        guard let result = results.first else { return }
+        let provider = result.itemProvider
+        guard provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) else {
+            showToast(message: NSLocalizedString("composer.video.unsupported_format", comment: ""))
+            return
+        }
+        provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { [weak self] url, error in
+            guard let self = self else { return }
+            guard let url = url, error == nil else {
+                DispatchQueue.main.async {
+                    self.showToast(message: NSLocalizedString("composer.video.read_failed", comment: ""))
+                }
+                return
+            }
+            let tmpURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("beary-video-pick-\(UUID().uuidString).mov")
+            do {
+                try FileManager.default.copyItem(at: url, to: tmpURL)
+            } catch {
+                DispatchQueue.main.async {
+                    self.showToast(message: NSLocalizedString("composer.video.read_failed", comment: ""))
+                }
+                return
+            }
+            DispatchQueue.main.async { self.handleVideoFile(url: tmpURL) }
+        }
+    }
+
+    /// 接一段视频文件：压缩到 720p H.264 mp4＋首帧封面（后台做，主线程
+    /// 只收结果）；超 60 秒／非 HEVC/H.264／无视频轨等失败直接 toast，
+    /// 不静默截断或转码。源 tmp 文件处理完即删。
+    private func handleVideoFile(url: URL) {
+        guard videoItem == nil else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        BearyVideoDiary.compressVideo(sourceURL: url) { [weak self] result in
+            guard let self = self else {
+                try? FileManager.default.removeItem(at: url)
+                return
+            }
+            defer { try? FileManager.default.removeItem(at: url) }
+            switch result {
+            case .failure(let error):
+                self.showToast(message: self.videoErrorMessage(error))
+            case .success(let compressed):
+                self.finishPickedVideo(compressed: compressed)
+            }
+        }
+    }
+
+    /// 压缩产物落盘（草稿图片目录，见 BearyDraftImageStore.saveDiaryVideo）
+    /// 后建视频项、起上传；落盘失败按保存失败处理。
+    private func finishPickedVideo(compressed: BearyCompressedVideo) {
+        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        guard let mp4Data = try? Data(contentsOf: compressed.fileURL), !mp4Data.isEmpty,
+              let saved = BearyDraftImageStore.saveDiaryVideo(data: mp4Data, posterData: compressed.posterData, forAccount: accountId),
+              let posterImage = UIImage(data: compressed.posterData) else {
+            try? FileManager.default.removeItem(at: compressed.fileURL)
+            showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
+            return
+        }
+        try? FileManager.default.removeItem(at: compressed.fileURL)
+        let item = createVideoItem(
+            duration: Int(compressed.duration.rounded()), width: compressed.width, height: compressed.height,
+            posterImage: posterImage, localFile: saved.videoFile, posterFile: saved.posterFile,
+            serverKey: nil, posterKey: nil, uploading: true, failed: false)
+        setVideoItem(item)
+        startVideoUpload(for: item)
+        scheduleDraftSave()
+        updatePublishState()
+    }
+
+    /// 视频错误 → toast 文案（key 见 composer.video.*，agent 拟、非 Li 定版）。
+    private func videoErrorMessage(_ error: BearyVideoDiaryError) -> String {
+        switch error {
+        case .tooLong:
+            return NSLocalizedString("composer.video.too_long", comment: "")
+        case .unsupportedFormat:
+            return NSLocalizedString("composer.video.unsupported_format", comment: "")
+        case .noVideoTrack:
+            return NSLocalizedString("composer.video.no_video_track", comment: "")
+        case .compressFailed:
+            return NSLocalizedString("composer.video.compress_failed", comment: "")
+        case .posterFailed:
+            return NSLocalizedString("composer.video.poster_failed", comment: "")
+        case .readFailed:
+            return NSLocalizedString("composer.video.read_failed", comment: "")
+        case .saveFailed:
+            return NSLocalizedString("composer.video.save_failed", comment: "")
+        }
+    }
+
+    /// 建视频项并把行视图装进 videoRowView（封面 96×54＋时长／状态两行
+    /// 文案＋转圈＋重试／移除；封面为竖视频时 scaleAspectFill 裁切显示）。
+    private func createVideoItem(duration: Int, width: Int, height: Int, posterImage: UIImage?, localFile: String?, posterFile: String?, serverKey: String?, posterKey: String?, uploading: Bool, failed: Bool) -> ComposerVideoItem {
+        let posterView = UIImageView()
+        posterView.translatesAutoresizingMaskIntoConstraints = false
+        posterView.contentMode = .scaleAspectFill
+        posterView.clipsToBounds = true
+        posterView.layer.cornerRadius = BearyCorners.single
+        posterView.backgroundColor = BearyColors.surface2
+        posterView.image = posterImage
+        posterView.isAccessibilityElement = true
+        posterView.accessibilityLabel = NSLocalizedString("composer.video.poster", comment: "")
+        let durationLabel = UILabel()
+        durationLabel.translatesAutoresizingMaskIntoConstraints = false
+        durationLabel.font = BearyDynamicType.secondaryFont()
+        durationLabel.adjustsFontForContentSizeCategory = true
+        durationLabel.textColor = BearyColors.ink
+        durationLabel.text = BearyVideoDiary.formattedDuration(TimeInterval(duration))
+        let statusLabel = UILabel()
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.font = BearyDynamicType.captionFont()
+        statusLabel.adjustsFontForContentSizeCategory = true
+        statusLabel.textColor = BearyColors.gray
+        statusLabel.isHidden = true
+        let spinner = UIActivityIndicatorView(style: .medium)
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.hidesWhenStopped = true
+        let retryButton = BearyHit44Button(type: .system)
+        retryButton.translatesAutoresizingMaskIntoConstraints = false
+        retryButton.setTitle(NSLocalizedString("composer.video.retry", comment: ""), for: .normal)
+        retryButton.setTitleColor(BearyColors.ink, for: .normal)
+        retryButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        retryButton.accessibilityLabel = NSLocalizedString("composer.video.retry", comment: "")
+        retryButton.addTarget(self, action: #selector(didTapVideoRetry), for: .touchUpInside)
+        retryButton.bearyAddPressFeedback()
+        retryButton.isHidden = true
+        let removeButton = BearyHit44Button(type: .system)
+        removeButton.translatesAutoresizingMaskIntoConstraints = false
+        removeButton.setTitle(NSLocalizedString("composer.video.remove", comment: ""), for: .normal)
+        removeButton.setTitleColor(BearyColors.ink, for: .normal)
+        removeButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        removeButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        removeButton.accessibilityLabel = NSLocalizedString("composer.video.remove", comment: "")
+        removeButton.addTarget(self, action: #selector(didTapVideoRemove), for: .touchUpInside)
+        removeButton.bearyAddPressFeedback()
+        let textStack = UIStackView(arrangedSubviews: [durationLabel, statusLabel])
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        textStack.axis = .vertical
+        textStack.spacing = BearySpace.xs
+        textStack.alignment = .leading
+        let item = ComposerVideoItem(
+            duration: duration, width: width, height: height,
+            localFile: localFile, posterFile: posterFile,
+            serverKey: serverKey, posterKey: posterKey,
+            uploading: uploading, failed: failed,
+            posterView: posterView, durationLabel: durationLabel, statusLabel: statusLabel,
+            spinner: spinner, retryButton: retryButton, removeButton: removeButton,
+            textStack: textStack)
+        NSLayoutConstraint.activate([
+            posterView.widthAnchor.constraint(equalToConstant: BearyImageStrip.height * 4 / 9),
+            posterView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height / 4),
+        ])
+        return item
+    }
+
+    /// 换视频项：旧行视图撤下、新行视图装进 videoRowView；nil 即整行隐藏。
+    private func setVideoItem(_ item: ComposerVideoItem?) {
+        for view in videoRowView.arrangedSubviews {
+            videoRowView.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        videoItem = item
+        editorEditVersion += 1
+        if let item = item {
+            videoRowView.addArrangedSubview(item.posterView)
+            videoRowView.addArrangedSubview(item.textStack)
+            videoRowView.addArrangedSubview(item.spinner)
+            videoRowView.addArrangedSubview(item.retryButton)
+            videoRowView.addArrangedSubview(item.removeButton)
+            if item.uploading {
+                markVideoUploading(item)
+            } else if item.failed {
+                markVideoFailed(item)
+            } else {
+                markVideoUploaded(item)
+            }
+        }
+        refreshVideoRowVisibility()
+    }
+
+    /// 删视频：取消在途上传、删本地 mp4 与封面、行撤下、重存草稿。
+    /// 服务端孤 key 残留与图片同款已知可接受项，不调服务端删。
+    private func removeVideoItem() {
+        guard let item = videoItem else { return }
+        // 编辑态移除即记下（setupEditContent 二次回填不再加回原视频）。
+        if isEditMode {
+            editVideoRemoved = true
+        }
+        cancelVideoUpload(for: item)
+        BearyDraftImageStore.deleteDiaryVideo(videoFile: item.localFile, posterFile: item.posterFile, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+        setVideoItem(nil)
+        scheduleDraftSave()
+        updatePublishState()
+    }
+
+    @objc private func didTapVideoRemove() {
+        removeVideoItem()
+    }
+
+    /// 视频重试：本地文件还在即重传；文件不在（已被清掉）即移除该项。
+    @objc private func didTapVideoRetry() {
+        guard let item = videoItem else { return }
+        guard item.localFile != nil else {
+            removeVideoItem()
+            return
+        }
+        startVideoUpload(for: item)
+    }
+
+    /// 视频上传令牌（仿 issueUploadToken）：代次 +1 并绑定当前鉴权账号，
+    /// 读盘＋base64 期间删视频作废令牌后不起传。
+    private func issueVideoUploadToken(for item: ComposerVideoItem) -> (generation: Int, accountId: Int?) {
+        let accountId = BearyAPI.shared.authAccountId
+        uploadStateLock.lock()
+        defer { uploadStateLock.unlock() }
+        item.uploadGeneration += 1
+        item.uploadAccountId = accountId
+        return (item.uploadGeneration, accountId)
+    }
+
+    /// 视频上传：读盘＋base64 走 imagePrepQueue（与图片上传同款后台队列），
+    /// 起传门控与回包认领仿 uploadPrepared（令牌代次＋发起账号双校验；
+    /// 删视频／切号后过期回包一律丢弃，不回写 key）。
+    private func startVideoUpload(for item: ComposerVideoItem) {
+        let token = issueVideoUploadToken(for: item)
+        let accountId = token.accountId
+        markVideoUploading(item)
+        updatePublishState()
+        imagePrepQueue.async { [weak self, weak item] in
+            guard let self = self, let item = item else { return }
+            guard let localFile = item.localFile, let posterFile = item.posterFile,
+                  let mp4Data = BearyDraftImageStore.diaryVideoData(for: localFile, accountId: accountId),
+                  let posterData = BearyDraftImageStore.diaryVideoData(for: posterFile, accountId: accountId),
+                  !mp4Data.isEmpty, !posterData.isEmpty else {
+                DispatchQueue.main.async {
+                    self.markVideoFailed(item)
+                    self.saveDraftNow()
+                    self.updatePublishState()
+                }
+                return
+            }
+            let dataUrl = BearyImagePrep.dataURL(mp4Data, mimeType: "video/mp4")
+            let posterUrl = BearyImagePrep.dataURL(posterData)
+            self.uploadStateLock.lock()
+            guard token.generation == item.uploadGeneration,
+                  token.accountId == nil || BearyAPI.shared.authAccountId == token.accountId else {
+                self.uploadStateLock.unlock()
+                if token.generation == item.uploadGeneration {
+                    DispatchQueue.main.async {
+                        self.markVideoFailed(item)
+                        self.saveDraftNow()
+                        self.updatePublishState()
+                    }
+                }
+                return
+            }
+            let uploadGeneration = token.generation
+            item.uploadTask = BearyAPI.shared.uploadVideo(dataUrl: dataUrl, poster: posterUrl, duration: item.duration, width: item.width, height: item.height) { [weak self, weak item] result in
+                DispatchQueue.main.async {
+                    guard let self = self, let item = item else { return }
+                    guard self.videoItem === item, uploadGeneration == item.uploadGeneration else { return }
+                    self.uploadStateLock.lock()
+                    item.uploadTask = nil
+                    self.uploadStateLock.unlock()
+                    switch result {
+                    case .success(let resp):
+                        if let key = resp.key, let posterKey = resp.posterKey {
+                            item.serverKey = key
+                            item.posterKey = posterKey
+                            self.markVideoUploaded(item)
+                            self.scheduleDraftSave()
+                            self.updatePublishState()
+                        } else {
+                            self.markVideoFailed(item)
+                            self.saveDraftNow()
+                            self.updatePublishState()
+                        }
+                    case .failure:
+                        self.markVideoFailed(item)
+                        self.saveDraftNow()
+                        self.updatePublishState()
+                    }
+                }
+            }
+            self.uploadStateLock.unlock()
+        }
+    }
+
+    /// 取消在途视频上传：cancel 任务＋代次 +1（迟到回包由代次守卫丢弃）
+    /// ＋清任务句柄与发起账号（与 cancelUpload 同款口径）。
+    private func cancelVideoUpload(for item: ComposerVideoItem) {
+        uploadStateLock.lock()
+        defer { uploadStateLock.unlock() }
+        item.uploadTask?.cancel()
+        item.uploadTask = nil
+        item.uploadGeneration += 1
+        item.uploadAccountId = nil
+    }
+
+    private func markVideoUploading(_ item: ComposerVideoItem) {
+        item.uploading = true
+        item.failed = false
+        item.statusLabel.text = NSLocalizedString("composer.video.uploading", comment: "")
+        item.statusLabel.isHidden = false
+        item.spinner.startAnimating()
+        item.retryButton.isHidden = true
+    }
+
+    private func markVideoUploaded(_ item: ComposerVideoItem) {
+        item.uploading = false
+        item.failed = false
+        item.statusLabel.text = nil
+        item.statusLabel.isHidden = true
+        item.spinner.stopAnimating()
+        item.retryButton.isHidden = true
+    }
+
+    private func markVideoFailed(_ item: ComposerVideoItem) {
+        item.uploading = false
+        item.failed = true
+        item.statusLabel.text = NSLocalizedString("composer.video.upload_failed", comment: "")
+        item.statusLabel.isHidden = false
+        item.spinner.stopAnimating()
+        item.retryButton.isHidden = false
+    }
+
+    /// 发布门（仿 hasFailedImage 口径）：有失败视频时拦截不发。
+    private func hasFailedVideo() -> Bool {
+        return videoItem?.failed == true
+    }
+
+    /// 发布门：视频上传中时拦截不发（视频不走发布中心后台上传，
+    /// 须等传完再发；图片上传中仍可发、由发布中心后台续传）。
+    private func hasVideoUploading() -> Bool {
+        return videoItem?.uploading == true
+    }
+
+    /// 已上传完的视频载荷（供新建快照／编辑 PUT）；上传中／失败／无视频
+    /// 时为 nil（调用方按无视频处理，发布门已先拦住上传中／失败态）。
+    private func uploadedVideo() -> EntryVideo? {
+        guard let item = videoItem, !item.failed, !item.uploading,
+              let key = item.serverKey, let posterKey = item.posterKey else { return nil }
+        return EntryVideo(key: key, posterKey: posterKey, duration: item.duration)
+    }
+
+    /// 视频本地文件名（发布成功后随草稿一起清，见 PublishSnapshot.videoLocalFiles）。
+    private func videoLocalFiles() -> [String] {
+        guard let item = videoItem else { return [] }
+        return [item.localFile, item.posterFile].compactMap { $0 }
+    }
+
+    /// 草稿视频恢复：有 serverKey 即已传、有 localFile 即待传（恢复后
+    /// 自动续传）；本地文件不在时按失败态留行，点重试可重选，不静默丢视频。
+    /// 封面不在时：已上传项凭服务端 poster_key 走远程封面；待传项无封面
+    /// 即丢（本地文件已不在，无法续传）。
+    private func restoreVideoItem(from draftVideo: BearyDraftVideoItem, accountId: Int?) {
+        // 旧项先取消在途上传（其回包由 videoItem 身份守卫丢弃，不回写新项）。
+        if let old = videoItem {
+            cancelVideoUpload(for: old)
+        }
+        guard let duration = draftVideo.duration else { return }
+        let posterImage: UIImage?
+        if let posterFile = draftVideo.posterFile {
+            posterImage = BearyDraftImageStore.diaryVideoPosterImage(for: posterFile, accountId: accountId)
+        } else {
+            posterImage = nil
+        }
+        guard let posterImage = posterImage else {
+            if draftVideo.serverKey != nil, let posterKey = draftVideo.posterKey {
+                let item = createVideoItem(duration: duration, width: draftVideo.width ?? 0, height: draftVideo.height ?? 0, posterImage: nil, localFile: nil, posterFile: nil, serverKey: draftVideo.serverKey, posterKey: posterKey, uploading: false, failed: false)
+                setVideoItem(item)
+                if let url = BearyImageURLs.imageURL(key: posterKey, thumb: false) {
+                    item.posterView.bearySetImage(url: url, placeholder: nil)
+                }
+            }
+            return
+        }
+        let width = draftVideo.width ?? posterImage.cgImage?.width ?? 0
+        let height = draftVideo.height ?? posterImage.cgImage?.height ?? 0
+        let item = createVideoItem(duration: duration, width: width, height: height, posterImage: posterImage, localFile: draftVideo.localFile, posterFile: draftVideo.posterFile, serverKey: draftVideo.serverKey, posterKey: draftVideo.posterKey, uploading: false, failed: false)
+        setVideoItem(item)
+        if draftVideo.serverKey != nil {
+            markVideoUploaded(item)
+        } else if draftVideo.state == .failed || draftVideo.localFile == nil {
+            markVideoFailed(item)
+        } else {
+            startVideoUpload(for: item)
+        }
+    }
+
+    /// 编辑回填视频：原篇有 video_key 即建已上传项（封面走服务端
+    /// poster_url／poster_key 远程图）；无视频时不行（调用方先清旧项）。
+    private func fillVideoItemFromEntry(_ entry: Entry) {
+        guard let key = entry.videoKey, let posterKey = entry.videoPosterKey,
+              let duration = entry.videoDuration else { return }
+        let item = createVideoItem(duration: duration, width: 0, height: 0, posterImage: nil, localFile: nil, posterFile: nil, serverKey: key, posterKey: posterKey, uploading: false, failed: false)
+        setVideoItem(item)
+        let posterURL: URL?
+        if let urlString = entry.videoPosterUrl, let url = URL(string: urlString) {
+            posterURL = url
+        } else {
+            posterURL = BearyImageURLs.imageURL(key: posterKey, thumb: false)
+        }
+        item.posterView.bearySetImage(url: posterURL, placeholder: nil)
+    }
+
     /// 图片条显隐：有图才显示（网页 img-preview 空时 display:none）。
     /// 第二轮增量审计第 6 项：96 必需高随显隐启停——隐藏时停用，否则隐藏的
     /// arranged 子项仍被自身必需高撑住、与 stack 的隐藏折叠冲突（UISV-hiding）。
@@ -3903,7 +4431,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolbarSeparator.backgroundColor = BearyColors.line
         let toolRow = UIStackView()
         toolRow.axis = .horizontal
-        // 第 7 轮属实项 4：六个工具钮均为 24 视觉 + BearyHit44Button（每侧向外扩 10 至 44 热区），
+        // 第 7 轮属实项 4：七个工具钮均为 24 视觉 + BearyHit44Button（每侧向外扩 10 至 44 热区），
         // 工具间中心距须 ≥44 才零重叠。原间距 16 → 中心距 24+16=40、重叠 44+44−40=4pt，
         // 重叠带按 hitTest 顺序归后一个钮。现间距 20 → 中心距 24+20=44、重叠 44+44−44=0。
         // 只动本行间距：视觉仍 24、Hit44 定义不动、不改全局样式 token、不收进菜单。
@@ -3919,7 +4447,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         imageToolButton.tintColor = BearyColors.ink
         imageToolButton.addTarget(self, action: #selector(didTapAddImage), for: .touchUpInside)
         imageToolButton.bearyAddPressFeedback()
-        // 左组顺序：图片 → 引用 → 定位 → @ → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；天气钮已删，天气自动显示在底部元信息行）。
+        // 视频日记：图片钮后第 2 位（icon_video 在官方手绘包内已有），
+        // 与图片钮同款 24pt＋Hit44＋按压反馈；点按先过 Plus 门（见 didTapAddVideo）。
+        videoToolButton.setImage(BearyIconImages.image(named: "icon_video", pointSize: 24), for: .normal)
+        videoToolButton.accessibilityLabel = NSLocalizedString("composer.video.add", comment: "")
+        videoToolButton.tintColor = BearyColors.ink
+        videoToolButton.addTarget(self, action: #selector(didTapAddVideo), for: .touchUpInside)
+        videoToolButton.bearyAddPressFeedback()
+        // 左组顺序：图片 → 视频 → 引用 → 定位 → @ → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；天气钮已删，天气自动显示在底部元信息行）。
         locationToolButton.setImage(BearyLocationIcon.image(pointSize: 24), for: .normal)
         locationToolButton.accessibilityLabel = "添加位置"
         locationToolButton.tintColor = BearyColors.ink
@@ -3948,7 +4483,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
         toolbarSeparator.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
-        for button in [imageToolButton, quoteToolButton, locationToolButton, recipientToolButton, tagToolButton, emoteToolButton] {
+        for button in [imageToolButton, videoToolButton, quoteToolButton, locationToolButton, recipientToolButton, tagToolButton, emoteToolButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             button.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -3994,6 +4529,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolbarContainer.addSubview(draftStatusBanner)
         toolbarContainer.addSubview(toolRow)
         toolRow.addArrangedSubview(imageToolButton)
+        toolRow.addArrangedSubview(videoToolButton)
         toolRow.addArrangedSubview(quoteToolButton)
         toolRow.addArrangedSubview(locationToolButton)
         toolRow.addArrangedSubview(recipientToolButton)
@@ -5103,8 +5639,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private func setToolbarToolRowSpacing(_ spacing: CGFloat, in toolRow: UIStackView) {
         if toolRow.spacing != spacing { toolRow.spacing = spacing }
         let cap = max(0, spacing / 2)
-        // 热区 cap 只给除末钮外的 5 个钮：末钮右侧是字数圆环（不可点），左侧邻钮已 cap，两边都不叠。
-        for button in [imageToolButton, quoteToolButton, locationToolButton, recipientToolButton, tagToolButton] {
+        // 热区 cap 只给除末钮外的 6 个钮：末钮右侧是字数圆环（不可点），左侧邻钮已 cap，两边都不叠。
+        for button in [imageToolButton, videoToolButton, quoteToolButton, locationToolButton, recipientToolButton, tagToolButton] {
             button.maxSideExpansion = cap
         }
     }
@@ -5561,7 +6097,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 切到另一账号时冻结（editOriginFrozen，第三轮审计第 5 项），切回原账号即解冻。
         // 编辑态脏门（2026-11-18 Li 定）：内容与原文一致时保存钮置灰不可点，
         // 任一改动即恢复可点；新建态不受此门限制。
-        let uploadGate = isEditMode && hasUploadingImage()
+        let uploadGate = isEditMode && (hasUploadingImage() || hasVideoUploading())
         let editDirty = !isEditMode || isEditDirtyVsOriginal()
         publishButton.isEnabled = !isPublishing && !isClosing && !isDraftExitSaving && !uploadGate && !editQuoteFetchFailed && !editQuoteFetchInFlight && !editOriginFrozen && !trimmedContent().isEmpty && editDirty
         refreshPublishAppearance()
@@ -5620,6 +6156,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         locationMetaButton.isEnabled = !frozen
         imageUndoButton.isEnabled = !frozen
         imageToolButton.isEnabled = !frozen
+        videoToolButton.isEnabled = !frozen
+        videoItem?.removeButton.isEnabled = !frozen
+        videoItem?.retryButton.isEnabled = !frozen
         for item in imageItems {
             item.removeButton.isEnabled = !frozen
             item.container.isUserInteractionEnabled = !frozen
@@ -6647,6 +7186,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 或常规图照片口径），不走下面照片/实况路。
         if gifPickerActive {
             handleGIFPickerResults(picker: picker, results: results)
+            return
+        }
+        // 视频日记分流：视频钮弹的相册只收视频，走 handleVideoPickerResults，
+        // 不走下面照片/实况路。
+        if videoPickerActive {
+            videoPickerActive = false
+            handleVideoPickerResults(picker: picker, results: results)
             return
         }
         picker.dismiss(animated: BearyMotion.animated(true))
@@ -7734,6 +8280,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 item.imageView.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 84 * UIScreen.main.scale)
             }
         }
+        // 编辑回填视频：原篇有 video_key 即建已上传项；用户已移除时
+        // 不再加回（editVideoRemoved），重复回填也不多建一项。
+        if !editVideoRemoved, videoItem == nil {
+            fillVideoItemFromEntry(entry)
+        }
         refreshImageStripVisibility()
         updateTextViewHeight()
         // 扫一遍同款（4c）：补拉单篇后的第二次回填是 viewDidLoad 之后唯一的正文
@@ -8150,7 +8701,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 本地文件”的图；连本地文件都没有的内存项仍不进草稿。
         var hasRealContent = !trimmedContent().isEmpty
             || selectedWeather != nil || selectedRecipient != nil || selectedQuote != nil
-            || selectedLocation != nil || !headlineText.isEmpty
+            || selectedLocation != nil || !headlineText.isEmpty || videoItem != nil
         if !hasRealContent {
             for item in imageItems {
                 if item.key != nil || item.localFile != nil {
@@ -8210,6 +8761,23 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         for key in referencedGifKeys() {
             images.append(BearyDraftImageItem(localFile: nil, serverKey: key, state: .uploaded))
         }
+        // 视频日记随草稿走（见 BearyDraft.video）：已上传项带 serverKey／
+        // posterKey；待传项带 localFile／posterFile／duration／宽高，
+        // 恢复时按 state 续传／重试；失败态原样带回。
+        let draftVideo: BearyDraftVideoItem?
+        if let item = videoItem {
+            let videoState: BearyDraftImageState
+            if item.serverKey != nil {
+                videoState = .uploaded
+            } else if item.failed {
+                videoState = .failed
+            } else {
+                videoState = .pending
+            }
+            draftVideo = BearyDraftVideoItem(localFile: item.localFile, serverKey: item.serverKey, posterKey: item.posterKey, posterFile: item.posterFile, duration: item.duration, width: item.width, height: item.height, state: videoState)
+        } else {
+            draftVideo = nil
+        }
         // @ 展示名口径与 refreshRecipientRow 一致（展示名 / @handle / “用户”兜底），
         // 只为恢复 chip 显示；发布仍以 mentioned_user_id 为准。
         var recipientNameValue: String?
@@ -8232,6 +8800,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             title: headlineForCreate,
             mood: selectedMood,
             images: images,
+            video: draftVideo,
             clientReq: req,
             updatedAt: Date().timeIntervalSince1970,
             weather: selectedWeather,
@@ -8423,6 +8992,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 self.refreshMetaRow()
                 // 草稿无已存天气时自动取当地天气（见 autoFillWeatherIfNeeded；有已存天气不重取）。
                 self.autoFillWeatherIfNeeded()
+                // 视频日记恢复（有 serverKey 即已传、有 localFile 即待传，
+                // 见 restoreVideoItem；无视频的草稿不建项）。
+                if let draftVideo = draft.video {
+                    self.restoreVideoItem(from: draftVideo, accountId: restoreAccountId)
+                }
                 for img in draft.images {
                     // 内联图不进图片条（只进 inlineGifKeys，见上）。
                     guard img.serverKey.map({ BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }) != true else { continue }
@@ -8644,6 +9218,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private func clearDraftAndFiles(notifyOnDeleteFailure: Bool = true) {
         // 本地文件名先快照：删库是异步的，回调时 imageItems 可能已被重置。
         let localNames = imageItems.compactMap { $0.localFile }
+        // 视频本地文件（mp4＋封面）随丢弃一起清：文件名是本篇专属 UUID，
+        // 不会被其他草稿引用；发布成功不走这里（PublishCenter.succeed 清）。
+        let discardVideoFile = videoItem?.localFile
+        let discardVideoPosterFile = videoItem?.posterFile
+        let discardVideoAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
         let draftIdValue = currentDraftId
         // 归属账号先捕获再清绑定：删记录与删图须删打开时绑定账号的桶（清绑定后 composerOriginAccountId 已是 nil）。
         let clearAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
@@ -8664,6 +9243,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 if deleted {
                     // P2-11：记录已确认删除，删图走 ioQueue（删前再核对引用），不在主线程同步删。
                     BearyDraftImageStore.deletePairsIfUnreferencedAsync(localNames, excludingDraftId: nil, forAccount: clearAccountId)
+                    BearyDraftStore.ioQueue.async {
+                        BearyDraftImageStore.deleteDiaryVideo(videoFile: discardVideoFile, posterFile: discardVideoPosterFile, accountId: discardVideoAccountId)
+                    }
                 } else if notifyOnDeleteFailure {
                     self.showToast(message: "草稿删除失败，草稿仍在草稿箱，图片已保留")
                 }
@@ -8672,6 +9254,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         } else {
             // 无草稿记录：只有未落盘的本地图，同样走后台队列清掉。
             BearyDraftImageStore.deletePairsIfUnreferencedAsync(localNames, excludingDraftId: nil, forAccount: clearAccountId)
+            BearyDraftStore.ioQueue.async {
+                BearyDraftImageStore.deleteDiaryVideo(videoFile: discardVideoFile, posterFile: discardVideoPosterFile, accountId: discardVideoAccountId)
+            }
             refreshDraftPillWidth()
         }
     }
@@ -8979,6 +9564,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         selectedLocation = boxLocation.isEmpty ? nil : boxLocation
         refreshMetaRow()
         setQuotePanelOpen(false)
+        // 视频日记恢复（草稿箱切篇：旧项已由上方的 removeAllImageViews 清掉，
+        // 见 restoreVideoItem；无视频的草稿不建项）。
+        if let draftVideo = draft.video {
+            restoreVideoItem(from: draftVideo, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+        }
         for img in draft.images {
             // 内联图不进图片条（只进 inlineGifKeys，见上）。
             guard img.serverKey.map({ BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }) != true else { continue }
@@ -9063,6 +9653,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         imageItems = []
         refreshImageStripVisibility()
+        // 视频同款：切篇／重置时行撤下、在途上传取消（不删本地文件——
+        // 文件仍属旧篇草稿记录，sweep 按引用保留，见 referencedLocalFiles）。
+        if let item = videoItem {
+            cancelVideoUpload(for: item)
+        }
+        setVideoItem(nil)
     }
 
     // MARK: - 编辑检查点（审计四轮增量 09）
@@ -9089,6 +9685,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         if uploadedImageKeys() != (entry.images ?? []) { return true }
         if imageItems.contains(where: { $0.key == nil && $0.localFile != nil }) { return true }
         if uploadedLiveVideos() != (entry.liveVideos ?? [:]) { return true }
+        // 视频：已上传 key 与原篇 video_key 比对；上传中／失败／未上传的
+        // 视频行本身即改动（保存门已拦住上传中态，这里只判脏）。
+        if uploadedVideo()?.key != entry.videoKey { return true }
+        if videoItem != nil && uploadedVideo() == nil { return true }
         if selectedTags != originalTags { return true }
         // 引用：补拉在途/失败时 lockedQuote 尚未回填（nil），此时不判脏——
         // 否则打开即误判改过，退出会误弹丢弃提示；重试成功回填后即恢复准确。
@@ -9748,6 +10348,16 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             showToast(message: "有图片上传失败，点失败的图重试或移除后再发布")
             return
         }
+        // 视频日记发布门（仿失败图口径）：视频上传中／失败时拦截不发
+        //（视频不走发布中心后台上传，须等传完再发；失败点视频行重试或移除后再发布）。
+        if hasVideoUploading() {
+            showToast(message: NSLocalizedString("composer.video.uploading_block_publish", comment: ""))
+            return
+        }
+        if hasFailedVideo() {
+            showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
+            return
+        }
         // B1：实况视频已丢的图拦截不发（与失败图同口径）：视频不在了还发，
         // 等于把用户明确选中的实况静默降级为静态图；须重新选择后再发布。
         if hasLiveVideoMissingImage() {
@@ -10055,7 +10665,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let editLiveVideos: [String: String]? = uploadedLiveVideos().isEmpty
             ? ((editingEntry?.liveVideos?.isEmpty == false) ? [:] : nil)
             : uploadedLiveVideos()
-                BearyAPI.shared.updateEntry(id: entryId, content: trimmed, images: uploadedImageKeys(), mood: selectedMood, weather: selectedWeather, quoteId: lockedQuote?.entryId, title: headlineText, mentionedUserId: updateMentionedId, clearMentioned: updateClearMentioned, locationName: locationChanged ? selectedLocation?.name : nil, locationDistrict: locationChanged ? selectedLocation?.district : nil, clearLocationName: locationChanged && selectedLocation?.name == nil, clearLocationDistrict: locationChanged && selectedLocation?.district == nil, locationLatitude: locationChanged ? selectedLocation?.latitude : nil, locationLongitude: locationChanged ? selectedLocation?.longitude : nil, clearLocationCoords: locationChanged && selectedLocation?.latitude == nil, locationCountry: locationChanged ? selectedLocation?.country : nil, locationRegion: locationChanged ? selectedLocation?.region : nil, locationCity: locationChanged ? selectedLocation?.city : nil, locationStreet: locationChanged ? selectedLocation?.street : nil, clearLocationDetail: locationChanged, temperature: selectedTemperature, liveVideos: editLiveVideos, tags: tagsChanged ? selectedTags : nil, baselineUpdatedAt: editBaselineUpdatedAt, force: force) { [weak self] result in
+        // 编辑视频三态：新视频已上传完即发对象（设置/替换）；行已移除且
+        // 原篇有视频时发显式 null 清掉；原篇本就无视频且行无视频时省略
+        //（纯静态编辑 body 不变，与 liveVideos 同款口径）。
+        let editVideo: EntryVideo? = uploadedVideo()
+        let editClearVideo: Bool = editVideo == nil && editingEntry?.videoKey != nil && videoItem == nil
+                BearyAPI.shared.updateEntry(id: entryId, content: trimmed, images: uploadedImageKeys(), mood: selectedMood, weather: selectedWeather, quoteId: lockedQuote?.entryId, title: headlineText, mentionedUserId: updateMentionedId, clearMentioned: updateClearMentioned, locationName: locationChanged ? selectedLocation?.name : nil, locationDistrict: locationChanged ? selectedLocation?.district : nil, clearLocationName: locationChanged && selectedLocation?.name == nil, clearLocationDistrict: locationChanged && selectedLocation?.district == nil, locationLatitude: locationChanged ? selectedLocation?.latitude : nil, locationLongitude: locationChanged ? selectedLocation?.longitude : nil, clearLocationCoords: locationChanged && selectedLocation?.latitude == nil, locationCountry: locationChanged ? selectedLocation?.country : nil, locationRegion: locationChanged ? selectedLocation?.region : nil, locationCity: locationChanged ? selectedLocation?.city : nil, locationStreet: locationChanged ? selectedLocation?.street : nil, clearLocationDetail: locationChanged, temperature: selectedTemperature, liveVideos: editLiveVideos, tags: tagsChanged ? selectedTags : nil, baselineUpdatedAt: editBaselineUpdatedAt, force: force, video: editVideo, clearVideo: editClearVideo) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isPublishing = false
@@ -10548,6 +11163,53 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 }
 
 // MARK: - 图片条单项（class，便于上传回调按身份认领，不受数组顺序变化影响）
+
+/// 视频日记编辑器项（单段）：serverKey/posterKey = 已上传后的服务端
+/// key；localFile/posterFile = 待传的压缩 mp4 与封面 JPEG 本地文件名
+/// （草稿图片目录，见 BearyDraftImageStore.saveDiaryVideo）；duration 秒数、
+/// width/height 像素（上传 body 用）；uploading/failed 与图片项同款；
+/// 上传代次＋在途任务＋发起账号仿 ComposerImageItem 的令牌门控
+/// （见 startVideoUpload/cancelVideoUpload）。
+private final class ComposerVideoItem {
+    var serverKey: String?
+    var posterKey: String?
+    var duration: Int
+    var width: Int
+    var height: Int
+    var localFile: String?
+    var posterFile: String?
+    var uploading: Bool
+    var failed: Bool
+    var uploadGeneration = 0
+    var uploadAccountId: Int?
+    var uploadTask: URLSessionTask?
+    let posterView: UIImageView
+    let durationLabel: UILabel
+    let statusLabel: UILabel
+    let spinner: UIActivityIndicatorView
+    let retryButton: UIButton
+    let removeButton: UIButton
+    let textStack: UIStackView
+
+    init(duration: Int, width: Int, height: Int, localFile: String?, posterFile: String?, serverKey: String?, posterKey: String?, uploading: Bool, failed: Bool, posterView: UIImageView, durationLabel: UILabel, statusLabel: UILabel, spinner: UIActivityIndicatorView, retryButton: UIButton, removeButton: UIButton, textStack: UIStackView) {
+        self.duration = duration
+        self.width = width
+        self.height = height
+        self.localFile = localFile
+        self.posterFile = posterFile
+        self.serverKey = serverKey
+        self.posterKey = posterKey
+        self.uploading = uploading
+        self.failed = failed
+        self.posterView = posterView
+        self.durationLabel = durationLabel
+        self.statusLabel = statusLabel
+        self.spinner = spinner
+        self.retryButton = retryButton
+        self.removeButton = removeButton
+        self.textStack = textStack
+    }
+}
 
 private final class ComposerImageItem {
     var key: String?
