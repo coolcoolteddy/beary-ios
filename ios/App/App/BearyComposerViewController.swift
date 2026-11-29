@@ -1325,6 +1325,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // GIF 覆盖层：宽变（旋转/分屏/居中列切换）后附件位置重算。
         bodyGIFOverlay.update()
         headlineGIFOverlay.update()
+        // 引用面板行正文 GIF 跟帧刷新（行宽落位后算附件矩形，签名未变时内部短路）。
+        for overlay in quotePanelRowGIFOverlays.values { overlay.update() }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -3463,8 +3465,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // 2026-11-14 引用行表情修：此前纯文本 NSAttributedString 不解析
             // [mood:xxx] 记号，行里直接露出原文；改走卡片／详情同款共享解析器
             // BearyText.inlineAttributedText，记号转回小熊表情（节日款走 Lottie
-            // 静态帧，GIF 记号按本篇 images 找回 key、只显首帧占位，与卡片一致）。
+            // 静态帧，GIF 记号按本篇 images 找回 key、首帧占位由覆盖层播动画）。
             contentLabel.attributedText = BearyText.inlineAttributedText(from: entry.content ?? "", font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: panelParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+            // 引用行正文内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
+            let quoteRowGIFOverlay = BearyInlineGIFOverlay()
+            quoteRowGIFOverlay.attach(to: contentLabel, gifKeys: entry.images ?? [])
+            quotePanelRowGIFOverlays[ObjectIdentifier(rowButton)] = quoteRowGIFOverlay
             let separator = UIView()
             separator.translatesAutoresizingMaskIntoConstraints = false
             separator.backgroundColor = BearyColors.line
@@ -3607,6 +3613,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             quotePanelRows.removeArrangedSubview(oldButton)
             oldButton.removeFromSuperview()
             clearQuoteWeatherEmotes(in: oldButton)
+            quotePanelRowGIFOverlays[ObjectIdentifier(oldButton)]?.clear()
+            quotePanelRowGIFOverlays[ObjectIdentifier(oldButton)] = nil
         }
         // M6：行入场错峰淡入＋8pt 上滑（减动效跳过；审计 P2-24：只播新 key 行——换 tab
         // 重建时已播过的行不重播，错峰序号按本轮新行动，不按绝对行号）。
@@ -3705,6 +3713,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 面板行与日记的并行映射（行按钮按顺序与 entries 对应，渲染时同步重建）。
     private var quotePanelRowEntries: [Entry] = []
     private var quotePanelRowButtons: [UIButton] = []
+    /// 引用面板行正文内联 GIF 覆盖层（卡片同款）：按行按钮登记，行摘掉时清理。
+    private var quotePanelRowGIFOverlays: [ObjectIdentifier: BearyInlineGIFOverlay] = [:]
     /// 审计 P2-24：引用面板已播入场行的键集（搜索页 lastResultRowKeys 同口径）——
     /// 换 tab 重建时只播新 key 行，已播行不重播；面板每次打开时清空（见 setQuotePanelOpen）。
     private var quotePanelAnimatedRowKeys: Set<String> = []
