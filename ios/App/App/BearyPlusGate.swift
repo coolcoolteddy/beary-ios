@@ -1,8 +1,8 @@
 import Foundation
 
-/// Plus 统一控制门（2026-11-24 Li 定，已写进日记规范 v29；2026-11-29
-/// 上架合规审计 C5 按渠道区分，Li 定）：
-/// 商店版走真实 Plus 判断，测试版（TF）继续免费——不一刀切全局关门。
+/// Plus 统一控制门（2026-11-24 Li 定，已写进日记规范 v29）：
+/// 测试版与商店版都走真实 Plus 判断（2026-11-30 Li 定，TF 测内购
+/// 走服务端 24 小时测试有效期，取代 2026-11-29 C5 的 TF 免费口径）。
 /// 全 App 5 个 Plus 功能门（九宫格、原图上传、景深背景、编辑时限、许愿墙发起）
 /// 一律调 `canUsePlusFeature` 判断，各调用方不用动。
 ///
@@ -13,10 +13,10 @@ import Foundation
 /// plus_until 本身已是 max 后的有效值，plusFree 是限免期是否在期内的
 /// 布尔值，并进来与服务端同口径。）
 ///
-/// TF 本地 Plus（2026-11-26 Li 定）：测试版上买 Plus 只在本地生效；购买
-/// 完成仍发一次 plus-verify 只记账（服务端先记账、沙盒非白名单不发权益），
-/// 记账成败不影响本地 Plus。正式版只认服务端。本地标记见 `isLocalTestFlightPlus`，只在
-/// 测试版构建里读到真值，正式版永远读 false，带不进商店包。
+/// TF 测内购（2026-11-30 Li 定）：测试版购买／恢复／续订与正式版同走
+/// 服务端验单；服务端对沙盒非白名单购买发 24 小时测试权益（到点自动
+/// 收回，含永久档）。旧的 TF 本地 Plus 标记（beary_plus_local_testflight）
+/// 已删除——本地标记永不过期，会架空 24 小时窗口。
 ///
 /// 展示逻辑不走这扇门：个人页／日记卡作者／ID 卡皇冠、设置页 Plus 入口、Plus 页
 /// 本身继续读真实 plus（见 `isRealPlus`），统一门全开时皇冠也不跟着亮。
@@ -27,19 +27,6 @@ enum BearyPlusGate {
     /// （beta／缺失）即测试版（TF）。商店版打包时把该值改成 "appstore"。
     static var isTestFlight: Bool {
         (Bundle.main.object(forInfoDictionaryKey: "BearyDistributionChannel") as? String) != "appstore"
-    }
-
-    /// TF 本地 Plus 标记（UserDefaults 键；只在本机生效，不动服务端）。
-    /// getter 只在测试版返回真值——正式版永远读 false，TF 时的本地标记
-    /// 绝不会带进商店包；setter 只由 TF 购买／恢复／续订路径调用。
-    private static let localTestFlightPlusKey = "beary_plus_local_testflight"
-
-    static var isLocalTestFlightPlus: Bool {
-        isTestFlight && UserDefaults.standard.bool(forKey: localTestFlightPlusKey)
-    }
-
-    static func setLocalTestFlightPlus(_ value: Bool) {
-        UserDefaults.standard.set(value, forKey: localTestFlightPlusKey)
     }
 
     /// 真实 Plus（三态）：true 已确认是 Plus；false 已确认不是；
@@ -58,17 +45,13 @@ enum BearyPlusGate {
 
     /// 展示用真实 Plus（皇冠等）：未确认按 false 计；开发者模式覆盖仍走
     /// BearyDeveloperMode.effectivePlus，与旧口径一致。
-    /// TF 构建上本地 Plus 标记也算开通（只在 TF 生效——正式版里
-    /// isLocalTestFlightPlus 恒为 false，本地标记带不进商店包）。
     static func isRealPlus(user: MeUser?) -> Bool {
-        if isLocalTestFlightPlus { return true }
         return BearyDeveloperMode.effectivePlus(realPlusState(user: user) ?? false)
     }
 
-    /// 功能门唯一入口：按渠道分流（2026-11-29 上架合规审计 C5，Li 定）——
-    /// 测试版继续免费，商店版走真实 Plus 判断。
+    /// 功能门唯一入口：测试版与商店版都走真实 Plus 判断（2026-11-30 Li 定，
+    /// TF 测内购用服务端 24 小时测试有效期）。
     static func canUsePlusFeature(user: MeUser?) -> Bool {
-        if isTestFlight { return true }
         return isRealPlus(user: user)
     }
 }

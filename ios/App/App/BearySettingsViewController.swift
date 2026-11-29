@@ -152,16 +152,6 @@ extension BearyAPI {
         request("/api/account/plus-verify", method: "POST", jsonBody: ["jws": jws], completion: completion)
     }
 
-    /// POST /api/account/plus-verify（TF 只记账，2026-11-26）：
-    /// 与 verifyPlusPurchase 同接口同 body，唯一区别是 401 只返回
-    /// .unauthorized、绝不触发全局 onUnauthorized（suppressUnauthorized）——
-    /// 记账是 fire-and-forget 的后台调用，会话过期也不能因此把用户踢下线。
-    /// 调用方直接丢弃结果：ok:true（白名单发了权益也不认，只认本地标记）、
-    /// ok:false sandbox_not_allowed、网络失败，一律不影响购买流程。
-    func recordTestFlightPlusPurchase(jws: String, completion: @escaping (Result<BearyPlusVerifyResponse, APIError>) -> Void) {
-        request("/api/account/plus-verify", method: "POST", jsonBody: ["jws": jws], suppressUnauthorized: true, completion: completion)
-    }
-
     /// DELETE /api/account/sessions/others（退出当前设备之外的全部会话；当前会话服务端必保留）。
     func revokeOtherSessions(completion: @escaping (Result<BearyAccountOkResponse, APIError>) -> Void) {
         request("/api/account/sessions/others", method: "DELETE", completion: completion)
@@ -3652,8 +3642,6 @@ final class BearySettingsViewController: UIViewController {
     /// Plus 页入口②：设置页 Plus 组首行点按进 Plus 展示页。状态与入口行尾同源
     /// （plusDetail 已到时用永久／有效期判定，未到时退回 /me 的 plus）。
     private var isPlusMember: Bool {
-        // TF 本地 Plus（2026-11-26 Li 定）：测试版上本地买过 Plus 也算开通；
-        // 正式版里 isLocalTestFlightPlus 恒为 false，不影响服务端口径。
         let base: Bool
         if let detail = plusDetail {
             let now = Int(Date().timeIntervalSince1970 * 1000)
@@ -3661,7 +3649,7 @@ final class BearySettingsViewController: UIViewController {
         } else {
             base = BearyDeveloperMode.effectivePlus(SessionManager.shared.currentUser?.plus == true)
         }
-        return base || BearyPlusGate.isLocalTestFlightPlus
+        return base
     }
 
     @objc private func openPlusPage() {
