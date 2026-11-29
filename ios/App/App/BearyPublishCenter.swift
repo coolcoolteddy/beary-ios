@@ -670,7 +670,7 @@ final class BearyPublishCenter {
             let videoAccountId = snapshot.accountId
             BearyDraftStore.ioQueue.async {
                 for name in videoFiles {
-                    BearyDraftImageStore.delete(name, forAccount: videoAccountId)
+                    BearyDraftImageStore.delete(name, accountId: videoAccountId)
                 }
             }
         }
