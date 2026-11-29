@@ -26,6 +26,8 @@ private final class BlindBoxPoolRowView: UIView {
     var onTap: (() -> Void)?
 
     private let mainLabel = UILabel()
+    /// 入池行主行内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧。
+    private let mainGIFOverlay = BearyInlineGIFOverlay()
     private let subLabel = UILabel()
     private let pillLabel = UILabel()
     private let checkView = UIImageView()
@@ -134,6 +136,7 @@ private final class BlindBoxPoolRowView: UIView {
                 }
             }
         }
+        mainGIFOverlay.attach(to: mainLabel, gifKeys: entry.images ?? [])
         let dateText = BlindBoxDate.displayString(ms: entry.publishedAt ?? entry.createdAt, timeZone: entry.diaryTimeZone)
         let eligibility = BlindBoxPool.eligibility(for: entry)
         switch eligibility {
@@ -169,6 +172,19 @@ private final class BlindBoxPoolRowView: UIView {
         checkView.isHidden = !selected
         layer.bearyDynamicBorderColor = selected ? BearyColors.ink : BearyColors.line
         layer.borderWidth = selected ? 2 : 0
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        mainGIFOverlay.update()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // 离屏即停播（池列表滚动离树时动画不空转）；入窗后刷新。
+        let visible = window != nil
+        mainGIFOverlay.setVisible(visible)
+        if visible { mainGIFOverlay.update() }
     }
 }
 
@@ -213,6 +229,9 @@ final class BearyBlindBoxFlowViewController: UIViewController {
     private let receivedView = UIView()
     private let receivedPill = UILabel()
     private let receivedTitleLabel = UILabel()
+    /// 收到日记标题/正文内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧。
+    private let receivedTitleGIFOverlay = BearyInlineGIFOverlay()
+    private let receivedContentGIFOverlay = BearyInlineGIFOverlay()
     private let receivedDateLabel = UILabel()
     private let receivedContentLabel = UILabel()
     private let imagesStack = UIStackView()
@@ -318,6 +337,14 @@ final class BearyBlindBoxFlowViewController: UIViewController {
         let wantCap = BearyDesktop.isWide(view.bounds.width)
         for cap in colCapConstraints where cap.isActive != wantCap {
             cap.isActive = wantCap
+        }
+        // 收到日记在收到步骤才可见：离步即停播，跟帧只在可见时刷新。
+        let receivedVisible = receivedView.isHidden == false
+        receivedTitleGIFOverlay.setVisible(receivedVisible)
+        receivedContentGIFOverlay.setVisible(receivedVisible)
+        if receivedVisible {
+            receivedTitleGIFOverlay.update()
+            receivedContentGIFOverlay.update()
         }
     }
 
@@ -1324,6 +1351,11 @@ final class BearyBlindBoxFlowViewController: UIViewController {
         receivedEmotes = received.emotes ?? []
         let title = (received.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         receivedTitleLabel.attributedText = title.isEmpty ? nil : BearyText.inlineAttributedText(from: title, font: receivedTitleLabel.font, color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: received.images)
+        if title.isEmpty {
+            receivedTitleGIFOverlay.clear()
+        } else {
+            receivedTitleGIFOverlay.attach(to: receivedTitleLabel, gifKeys: received.images ?? [])
+        }
         receivedTitleLabel.isHidden = title.isEmpty
         receivedDateLabel.text = BlindBoxDate.displayString(ms: received.publishedAt, timeZone: received.diaryTimeZone)
         receivedDateLabel.isHidden = receivedDateLabel.text?.isEmpty != false
@@ -1340,7 +1372,10 @@ final class BearyBlindBoxFlowViewController: UIViewController {
     private func renderReceivedContent() {
         let content = received?.content ?? ""
         let font = receivedContentLabel.font ?? BearyDynamicType.diaryBodyFont()
-        receivedContentLabel.attributedText = BearyText.inlineAttributedText(from: content, font: font, color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark)
+        // 正文此前没传 gifImageKeys，[gif:] 记号直接露出原文；按标题同款
+        // 传 images 找回 key（只显首帧占位），再由覆盖层播动画。
+        receivedContentLabel.attributedText = BearyText.inlineAttributedText(from: content, font: font, color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: received?.images ?? [])
+        receivedContentGIFOverlay.attach(to: receivedContentLabel, gifKeys: received?.images ?? [])
     }
 
     private func renderReceivedImages(keys: [String]) {
