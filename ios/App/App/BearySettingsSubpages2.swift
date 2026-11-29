@@ -164,6 +164,8 @@ func bearySettingsOptionContent(title: String, isSelected: Bool) -> UIStackView 
 final class BearyThemeSettingsViewController: BearySettingsSubpageViewController {
     init() { super.init(title: "主题") }
 
+    private var plusPageEdgeDismiss: BearyEdgeDismissController?
+
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func viewDidLoad() {
@@ -185,6 +187,8 @@ final class BearyThemeSettingsViewController: BearySettingsSubpageViewController
             rows.append(bearySettingsTappableRow(content: bearySettingsOptionContent(title: "深色模式", isSelected: mode == "dark"), button: optionButton(action: #selector(darkTapped))))
         }
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
+        let iconRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.app_icon.title", comment: ""), detail: BearyAppIcon.current.title), button: optionButton(action: #selector(appIconRowTapped)))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [iconRow]))
     }
 
     private func optionButton(action: Selector) -> UIButton {
@@ -212,6 +216,89 @@ final class BearyThemeSettingsViewController: BearySettingsSubpageViewController
     @objc private func darkTapped() {
         BearyTheme.apply(mode: "dark", window: view.window)
         render()
+    }
+
+    @objc private func appIconRowTapped() {
+        guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
+            presentPlusPage()
+            return
+        }
+        guard UIApplication.shared.supportsAlternateIcons else {
+            BearyToast.show(in: view, message: NSLocalizedString("settings.app_icon.unsupported", comment: ""))
+            return
+        }
+        let current = BearyAppIcon.current
+        let actions: [BearyConfirmSheet.Action] = BearyAppIcon.allCases.map { icon in
+            BearyConfirmSheet.Action(title: icon.title, style: .default, handler: { [weak self] in
+                BearyAppIcon.apply(icon) { [weak self] error in
+                    DispatchQueue.main.async {
+                        guard let self = self else { return }
+                        if error != nil {
+                            BearyToast.show(in: self.view, message: NSLocalizedString("settings.app_icon.failed", comment: ""))
+                        } else {
+                            self.render()
+                        }
+                    }
+                }
+            }, isSelected: icon == current)
+        }
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.app_icon.title", comment: ""), message: NSLocalizedString("settings.app_icon.choose_message", comment: ""), actions: actions)
+    }
+
+    /// Plus 页（数据用量子页 presentPlusPage 同款呈现：窄屏全屏＋左缘右滑、宽屏默认呈现）。
+    private func presentPlusPage() {
+        guard presentedViewController == nil else { return }
+        let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
+        if traitCollection.horizontalSizeClass == .compact {
+            page.modalPresentationStyle = .fullScreen
+            let edgeDismiss = BearyEdgeDismissController()
+            edgeDismiss.attach(to: page)
+            page.transitioningDelegate = edgeDismiss
+            plusPageEdgeDismiss = edgeDismiss
+        }
+        present(page, animated: BearyMotion.animated(true))
+    }
+}
+
+// MARK: - App 图标选项
+
+/// 可选 App 图标：默认＋3 款官方底色变体（墨色／橙色／奶油）。
+/// 线条是官方 AppIcon 原画、只换了底色；图标在 Info.plist 的
+/// CFBundleAlternateIcons 里声明、图在 Assets.xcassets 的 AppIcon-* set 里。
+/// 切换走 UIApplication.setAlternateIconName，即时生效。
+private enum BearyAppIcon: CaseIterable {
+    case `default`
+    case ink
+    case orange
+    case cream
+
+    /// setAlternateIconName 的名字；默认传 nil 回到主图标。
+    var alternateName: String? {
+        switch self {
+        case .default: return nil
+        case .ink: return "Ink"
+        case .orange: return "Orange"
+        case .cream: return "Cream"
+        }
+    }
+
+    var titleKey: String {
+        switch self {
+        case .default: return "settings.app_icon.default"
+        case .ink: return "settings.app_icon.ink"
+        case .orange: return "settings.app_icon.orange"
+        case .cream: return "settings.app_icon.cream"
+        }
+    }
+
+    var title: String { NSLocalizedString(titleKey, comment: "") }
+
+    static var current: BearyAppIcon {
+        allCases.first(where: { $0.alternateName == UIApplication.shared.alternateIconName }) ?? .default
+    }
+
+    static func apply(_ icon: BearyAppIcon, completion: @escaping (Error?) -> Void) {
+        UIApplication.shared.setAlternateIconName(icon.alternateName, completionHandler: completion)
     }
 }
 
