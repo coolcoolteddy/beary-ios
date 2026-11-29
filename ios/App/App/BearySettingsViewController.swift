@@ -1881,7 +1881,8 @@ final class BearySettingsViewController: UIViewController {
 
     /// 2026-11-19 七组版：账号卡（切换账号卡并进账号操作卡，合成一张）。
     /// 上面是账号列表行（accountRowsStack，refreshAccountSwitchSection 重建），
-    /// 下面退出登录＋账号更多折叠（导出数据、注销账户）。未登录 / 加载失败
+    /// 下面账号更多折叠（导出数据、注销账户）；退出登录移出卡片，放在账号更多
+    /// 下方独立一块，说明文字紧跟其下（2026-11-29 Li 定）。未登录 / 加载失败
     /// 时整卡隐藏；注销行另按 is_admin 隐藏，连同其前分隔线一并藏。
     private func buildAccountActionSection() {
         accountActionWrap.translatesAutoresizingMaskIntoConstraints = false
@@ -1910,9 +1911,12 @@ final class BearySettingsViewController: UIViewController {
         deleteRowButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         deleteRowButton.titleLabel?.adjustsFontForContentSizeCategory = true
         deleteRowButton.addTarget(self, action: #selector(deleteButtonTapped), for: .touchUpInside)
+        // 退出登录独立块（2026-11-29 Li 定：移出账号卡，放账号更多下方；
+        // 位置约束见本函数末尾，按钮样式与宽度不动）。
         let logoutRow = UIView()
         logoutRow.translatesAutoresizingMaskIntoConstraints = false
         logoutRow.addSubview(logoutStandaloneButton)
+        accountActionWrap.addSubview(logoutRow)
         NSLayoutConstraint.activate([
             logoutStandaloneButton.topAnchor.constraint(equalTo: logoutRow.topAnchor),
             logoutStandaloneButton.centerXAnchor.constraint(equalTo: logoutRow.centerXAnchor),
@@ -1935,7 +1939,7 @@ final class BearySettingsViewController: UIViewController {
             deleteSpinner.leadingAnchor.constraint(equalTo: deleteRowButton.trailingAnchor, constant: 8),
             deleteSpinner.centerYAnchor.constraint(equalTo: deleteRowButton.centerYAnchor),
         ])
-        let group = makeGroupCard(title: "账号", rows: [accountRowsContainer, logoutRow])
+        let group = makeGroupCard(title: NSLocalizedString("settings.account.title", comment: ""), rows: [accountRowsContainer])
         group.card.translatesAutoresizingMaskIntoConstraints = false
         accountActionWrap.addSubview(group.card)
         // C2：导出我的数据行（视觉与行为不动；exportRowButton 的
@@ -2009,7 +2013,10 @@ final class BearySettingsViewController: UIViewController {
             accountDisclosureValue.card.topAnchor.constraint(equalTo: group.card.bottomAnchor, constant: 20),
             accountDisclosureValue.card.leadingAnchor.constraint(equalTo: accountActionWrap.leadingAnchor),
             accountDisclosureValue.card.trailingAnchor.constraint(equalTo: accountActionWrap.trailingAnchor),
-            logoutFootnote.topAnchor.constraint(equalTo: accountDisclosureValue.card.bottomAnchor, constant: 8),
+            logoutRow.topAnchor.constraint(equalTo: accountDisclosureValue.card.bottomAnchor, constant: 20),
+            logoutRow.leadingAnchor.constraint(equalTo: accountActionWrap.leadingAnchor),
+            logoutRow.trailingAnchor.constraint(equalTo: accountActionWrap.trailingAnchor),
+            logoutFootnote.topAnchor.constraint(equalTo: logoutRow.bottomAnchor, constant: 8),
             logoutFootnote.leadingAnchor.constraint(equalTo: accountActionWrap.leadingAnchor, constant: 16),
             logoutFootnote.trailingAnchor.constraint(equalTo: accountActionWrap.trailingAnchor, constant: -16),
             logoutFootnote.bottomAnchor.constraint(equalTo: accountActionWrap.bottomAnchor),
