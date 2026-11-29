@@ -2247,9 +2247,9 @@ private final class StarMapSkyView: UIView {
         statsPill.isHidden = diaries == 0
         guard diaries > 0 else { return }
         let units = [
-            NSLocalizedString("starmap.stats.diaries", comment: "星图统计行：篇日记"),
-            NSLocalizedString("starmap.stats.tags", comment: "星图统计行：个标签"),
-            NSLocalizedString("starmap.stats.edges", comment: "星图统计行：条连线"),
+            NSLocalizedString("starmap.stats.diaries", comment: ""),
+            NSLocalizedString("starmap.stats.tags", comment: ""),
+            NSLocalizedString("starmap.stats.edges", comment: ""),
         ]
         let counts = [diaries, tags, edges]
         for (index, label) in statsSegmentLabels.enumerated() {
@@ -2267,7 +2267,7 @@ private final class StarMapSkyView: UIView {
             label.attributedText = text
         }
         // 读屏整行一句话（见 syncAccessibilityElements 追加的元素）。
-        statsPill.accessibilityLabel = "\(diaries) \(units[0])，\(tags) \(units[1])，\(edges) \(units[2])"
+        statsPill.accessibilityLabel = String(format: NSLocalizedString("starmap.stats.accessibility", comment: ""), diaries, units[0], tags, units[1], edges, units[2])
     }
 
     private func setupStatsPill() {
