@@ -1000,6 +1000,36 @@ final class BearyTimelineCell: UITableViewCell {
         st.isHidden = true
         return st
     }()
+    /// 标签行（卡片同款：chip 高 28、圆角 14、surface2 底、13pt 字；
+    /// 无标签时整行隐藏、不占位）。落点 = 位置行之后、足行之前，与卡片同序。
+    private lazy var timelineTagsStack: UIStackView = {
+        let st = UIStackView()
+        st.translatesAutoresizingMaskIntoConstraints = false
+        st.axis = .horizontal
+        st.spacing = BearySpace.sm
+        st.alignment = .center
+        return st
+    }()
+    /// 标签行可视高度约束（28pt）：只在有标签时启用；无标签时停用，
+    /// 让 cardStack 把隐藏的整行压为 0（与卡片同款口径）。
+    private lazy var timelineTagsScrollViewHeightConstraint: NSLayoutConstraint = {
+        timelineTagsScrollView.heightAnchor.constraint(equalToConstant: 28)
+    }()
+    private lazy var timelineTagsScrollView: UIScrollView = {
+        let sv = UIScrollView()
+        sv.translatesAutoresizingMaskIntoConstraints = false
+        sv.showsHorizontalScrollIndicator = false
+        sv.isHidden = true
+        sv.addSubview(timelineTagsStack)
+        NSLayoutConstraint.activate([
+            timelineTagsStack.topAnchor.constraint(equalTo: sv.contentLayoutGuide.topAnchor),
+            timelineTagsStack.bottomAnchor.constraint(equalTo: sv.contentLayoutGuide.bottomAnchor),
+            timelineTagsStack.leadingAnchor.constraint(equalTo: sv.contentLayoutGuide.leadingAnchor),
+            timelineTagsStack.trailingAnchor.constraint(equalTo: sv.contentLayoutGuide.trailingAnchor),
+            timelineTagsStack.heightAnchor.constraint(equalToConstant: 28),
+        ])
+        return sv
+    }()
     private let footStack = UIStackView()
     private var thumbsHeightConstraint: NSLayoutConstraint?
     private weak var cardStackReference: UIStackView?
@@ -1084,6 +1114,8 @@ final class BearyTimelineCell: UITableViewCell {
     // 可见性切换走菜单“修改权限”，删除走菜单“删除”，回调与原按钮同一路）。
     private let moreButton = BearyHit44Button(type: .custom)
     var onMoreEntry: ((Entry, UIView) -> Void)?
+    /// 标签 chip 点按：容器接线（统一标签路由 presentTagPage）。
+    var onTagTapped: ((String) -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -1220,7 +1252,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 批 E 补漏：位置行落点 = 图片条 → 引用卡 → 位置行 → 足行（操作行一带），与卡片
         // “图片条之后、操作行之前”同序；图片条后的动态间距（configure 内按有图
         // 9 / 无图 0）现为图片条→引用卡间距，位置行隐藏时栈自动塌掉不留空行。
-        let cardStack = UIStackView(arrangedSubviews: [metaStack, titleLabel, contentLabel, thumbsScrollView, nineGridWrapView, quoteCard, timelineLocationStack, footStack])
+        let cardStack = UIStackView(arrangedSubviews: [metaStack, titleLabel, contentLabel, thumbsScrollView, nineGridWrapView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
         cardStack.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.spacing = 0
@@ -1436,6 +1468,7 @@ final class BearyTimelineCell: UITableViewCell {
         onDeleteEntry = nil
         onQuoteEntry = nil
         onMoreEntry = nil
+        onTagTapped = nil
         onTapImages = nil
         onNineGridTapped = nil
         nineGridHideToken += 1
@@ -1457,6 +1490,13 @@ final class BearyTimelineCell: UITableViewCell {
         // 批 E 补漏：位置行复用复位，防上一行位置串到下一行无定位日记（#252 口径保留）。
         timelineLocationStack.isHidden = true
         timelineLocationLabel.text = nil
+        // 标签行复用复位，防上一行标签串到下一行无标签日记（与位置行同款口径）。
+        timelineTagsScrollView.isHidden = true
+        timelineTagsScrollViewHeightConstraint.isActive = false
+        for view in timelineTagsStack.arrangedSubviews {
+            timelineTagsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
         // 对称分割线式复位：内容列回页面底 bg、无实线边（限时态只走虚线层）；
         // 分割线是静态约束 + 动态线色，无需复位。
         cardView.backgroundColor = BearyColors.bg
@@ -1505,6 +1545,45 @@ final class BearyTimelineCell: UITableViewCell {
             guard let self = self, let resolved = resolved, self.currentEntry?.id == entryId else { return }
             self.timelineLocationLabel.text = resolved
         }
+    }
+
+    /// 标签行刷新（卡片 refreshTagsRow 同款口径）：无标签（nil 或空组）时
+    /// 整行隐藏、不占位；有标签时每枚 chip 显示“#标签”，点按走 onTagTapped。
+    private func refreshTagsRow(entry: Entry) {
+        for view in timelineTagsStack.arrangedSubviews {
+            timelineTagsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        guard let tags = entry.tags, !tags.isEmpty else {
+            timelineTagsScrollView.isHidden = true
+            timelineTagsScrollViewHeightConstraint.isActive = false
+            cardStackReference?.setCustomSpacing(0, after: timelineTagsScrollView)
+            return
+        }
+        let chipHeight: CGFloat = 28
+        for tag in tags {
+            let chip = UIButton(type: .system)
+            chip.translatesAutoresizingMaskIntoConstraints = false
+            chip.setTitle("#" + tag, for: .normal)
+            chip.titleLabel?.font = BearyDynamicType.secondaryFont()
+            chip.setTitleColor(BearyColors.ink, for: .normal)
+            chip.backgroundColor = BearyColors.surface2
+            chip.layer.cornerRadius = chipHeight / 2
+            chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow
+            chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
+            chip.addTarget(self, action: #selector(timelineTagChipTapped(_:)), for: .touchUpInside)
+            chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
+            timelineTagsStack.addArrangedSubview(chip)
+        }
+        timelineTagsScrollView.isHidden = false
+        timelineTagsScrollViewHeightConstraint.isActive = true
+        cardStackReference?.setCustomSpacing(14, after: timelineTagsScrollView)
+    }
+
+    @objc private func timelineTagChipTapped(_ sender: UIButton) {
+        guard let title = sender.title(for: .normal) else { return }
+        let tag = title.hasPrefix("#") ? String(title.dropFirst()) : title
+        onTagTapped?(tag)
     }
 
     /// 图片条捏合拼图（#429 卡片/详情同款口径，时间线 cell 此前根本没有捏合，
@@ -1892,6 +1971,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 与首页/个人页卡片、详情同一函数，时间线本只列本人日记，故实效为
         // 私密精确、公开精确 + 橙色提示两态，他人态由 display 兜底）。
         refreshTimelineLocationRow(entry: entry)
+        refreshTagsRow(entry: entry)
         footStack.isHidden = true
         // 与 metaStack 在 configure 开头先清后加一致：foot 行只靠
         // prepareForReuse 清理时，configure 重跑会把足行与 spacer 叠加。
@@ -2092,6 +2172,8 @@ class BearyTimelineViewController: UIViewController {
     var onCompose: (() -> Void)?
     /// 当日/全部列表行点按，传整条 Entry（容器接线：打开详情）。
     var onOpenEntry: ((Entry) -> Void)?
+    /// 标签 chip 点按（容器接线：统一标签路由 presentTagPage）。
+    var onOpenTag: ((String) -> Void)?
     /// 未登录：首拉 401 时调用一次（另附“请先登录”空态内的“去登录”按钮可再次触发）。
     var onRequireLogin: (() -> Void)?
     /// TL-3 私密行编辑/删除/引用卡点按（容器接线，未接线时点按无动作）：
@@ -6859,6 +6941,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         cell.onEditEntry = onEditEntry
         cell.onDeleteEntry = onDeleteEntry
         cell.onQuoteEntry = onQuoteEntry
+        cell.onTagTapped = { [weak self] tag in self?.onOpenTag?(tag) }
         cell.onMoreEntry = { [weak self] entry, _ in self?.presentTimelineMoreMenu(entry: entry) }
         // N7：复用独立文件内的查看器，全屏模态弹出（已弹出时不叠加、减动效直显）。
         let viewerEntry = sections[indexPath.section].entries[indexPath.row]

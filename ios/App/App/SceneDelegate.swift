@@ -3341,6 +3341,10 @@ final class BearyChromeViewController: UIViewController {
         vc.onQuoteEntry = { [weak self] quoteId in
             self?.gotoEntry(entryId: quoteId)
         }
+        // 标签 chip 点按走容器统一标签路由（见 presentTagPage）。
+        vc.onOpenTag = { [weak self] tag in
+            self?.presentTagPage(tag: tag)
+        }
         vc.onInteractionChanged = { [weak self] changedId, likeCount, liked, bookmarked, emotes in
             self?.feedVC?.applyInteraction(entryId: changedId, likeCount: likeCount, likedByMe: liked, bookmarkedByMe: bookmarked, emotes: emotes)
         }
