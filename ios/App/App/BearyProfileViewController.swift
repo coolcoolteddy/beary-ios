@@ -444,6 +444,10 @@ class BearyProfileViewController: UIViewController {
     private var randomWalkSwapEntryId: String?
     /// 那年今日同年多篇展开态（默认收起）。
     private var thisDayExpanded = false
+    /// 那年今日展开列表行内联 GIF 覆盖层：按 entry id 登记；section
+    /// 每次重建时整批 clear（见 renderThisDayWithEntries），行被摘掉
+    /// 不留 overlay、不漏播。
+    private var thisDayRowGIFOverlays: [String: BearyInlineGIFOverlay] = [:]
     /// 那年今日展开钮收起态文案（按年展开：「展开各年 N 篇」/「查看各年」；
     /// 展开栈里既有年份小标题又有篇行，行数 ≠ 篇数，收起文案须由渲染时记下、
     /// 不再由 thisDayExpandTapped 现算）。
@@ -2421,6 +2425,7 @@ class BearyProfileViewController: UIViewController {
         }
         updateDynamicLayerColors()
         updateStickyHeaderLayout()
+        refreshThisDayRowGIFs()
         if pullView.frame.width != tableView.bounds.width {
             pullView.frame.size.width = tableView.bounds.width
         }
@@ -5498,6 +5503,15 @@ class BearyProfileViewController: UIViewController {
         onOpenEntry?(entry)
     }
 
+    /// 那年今日展开列表行内联 GIF 布局后刷新：建行时行宽为 0、attach
+    /// 内部 update 直接短路；展开只改显隐不重建行，故每次布局落位后
+    /// 在此逐行 update 贴图（签名未变时内部短路，不重算；无 GIF 的行
+    /// 是空操作；栈收起时行宽为 0，update 内部清掉、不贴图）。
+    private func refreshThisDayRowGIFs() {
+        guard !thisDayRowGIFOverlays.isEmpty else { return }
+        for overlay in thisDayRowGIFOverlays.values { overlay.update() }
+    }
+
     private func renderThisDay(visible: [Entry]) {
         // 日记时区（2026-11-21 v20 §二）：“今天”按查看设备时区，条目月日按各篇自身时区。
         renderThisDayWithEntries(visible: visible, today: Date(), calendar: BearyBeijingDay.deviceCalendar)
@@ -5553,6 +5567,10 @@ class BearyProfileViewController: UIViewController {
             thisDayExpandStack.removeArrangedSubview(arrangedView)
             arrangedView.removeFromSuperview()
         }
+        // 内联 GIF：展开栈重建时旧行连同 overlay 一起清掉（停播、摘图层），
+        // 登记清空；新行建行时再登记。
+        for overlay in thisDayRowGIFOverlays.values { overlay.clear() }
+        thisDayRowGIFOverlays = [:]
         thisDayExpandStack.isHidden = true
         thisDayExpandButton.isHidden = true
         guard let history = history, let main = history.entries.first else {
@@ -5645,6 +5663,16 @@ class BearyProfileViewController: UIViewController {
                     rowButton.accessibilityIdentifier = entryId
                     rowButton.addTarget(self, action: #selector(thisDayEntryTapped(_:)), for: .touchUpInside)
                     rowButton.bearyAddPressFeedback()
+                    // 内联 GIF 覆盖层：标题里的 [gif:] 只靠它逐帧播，不接
+                    // 就只剩首帧静态图；接在 titleLabel 上（不是 button
+                    // 本身）。建行时行宽为 0，attach 内部 update 直接短路，
+                    // 布局落位后由 refreshThisDayRowGIFs 再刷一次。个人页
+                    // 无加表情上下文，长按回调传 nil（空操作）。
+                    if let titleLabel = rowButton.titleLabel {
+                        let gifOverlay = BearyInlineGIFOverlay()
+                        gifOverlay.attach(to: titleLabel, gifKeys: entry.images ?? [])
+                        thisDayRowGIFOverlays[entryId] = gifOverlay
+                    }
                     thisDayExpandStack.addArrangedSubview(rowButton)
                     NSLayoutConstraint.activate([
                         rowButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
