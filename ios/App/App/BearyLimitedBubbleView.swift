@@ -1,14 +1,17 @@
 import UIKit
 
-// ===== 限时日记虚线气泡（2026-11-19 预览定版）=====
+// ===== 限时日记虚线气泡（2026-11-19 预览定版；2026-11-29 Li 定改版）=====
 // 预览 Space xian-shi-ri-ji-yang-shi-yu-lan 的最终样式值（以源码为准）：
-// 气泡圆角矩形 22、2pt 虚线边、内边距上下 20／左右 26；左上角 12×12 旋转 45°
-// 尖尖（top -5、left 12，上／左两条虚线边、尖角微圆 3，尖角朝上对着左上方头像）；
+// 气泡圆角矩形 22、2pt 虚线边、内边距上下 12／左右 26；不带尖角（2026-11-29
+// Li 定去掉左上角尖尖，气泡就是干净的虚线框）；
 // 四档：充裕（>6 小时）灰 #8f8f8c、临近（1–6 小时）暖黄 #e8b34b、
 // 紧急（<1 小时）橙 #ff7a45（＋1.6s 呼吸微光）、已到期虚线 #55554f＋整体 0.55 淡出；
 // 气泡底深 #1d1d1f／浅 #f4f4f2。
+// 外框跟着内容自动变（2026-11-29 Li 定）：调用方把气泡放进贴边容器里，
+// 气泡宽度贴着内容走（短文本收窄、多行撑满到卡宽、大表情只包着表情），
+// 高度随内容长；本视图自身只按 bounds 重画边框。
 // 本视图是卡片与详情页共用的气泡容器：调用方把标题／正文 label 按顺序放进
-// textStack，视图按自身 bounds 重画边框与尖尖，不依赖调用方的布局时机。
+// textStack，视图按自身 bounds 重画边框，不依赖调用方的布局时机。
 // 注意：容器保持默认可交互——正文里的内联 GIF 覆盖层挂在 label 自身下面
 // （长按手势在覆盖层上），容器关交互会连带掐掉长按；容器本身无手势，
 // 不拦卡片行选与滚动。
@@ -17,8 +20,9 @@ final class BearyLimitedBubbleView: UIView {
     /// 四档态与 BearyEphemeral.CountdownState 同型（调用方直接传倒计时档位）。
     typealias State = BearyEphemeral.CountdownState
 
-    /// 内边距（预览值）：上下 20、左右 26。
-    static let verticalPadding: CGFloat = 20
+    /// 内边距：上下 12、左右 26（2026-11-29 Li 定：上下由 20 收至 12，
+    /// 正文不再偏下；左右 26 不动）。
+    static let verticalPadding: CGFloat = 12
     static let horizontalPadding: CGFloat = 26
     /// 圆角（预览值）与描边宽（预览值 2pt）。
     static let cornerRadius: CGFloat = 22
@@ -42,24 +46,8 @@ final class BearyLimitedBubbleView: UIView {
     }()
 
     private let borderLayer = CAShapeLayer()
-    private let tailFillLayer = CAShapeLayer()
-    private let tailStrokeLayer = CAShapeLayer()
     private let glowLayer = CAShapeLayer()
     private var state: State = .calm
-
-    /// 尖尖几何（预览值）：12×12 方块，左上角 top -5、left 12，旋转 45°。
-    /// 旋转后菱形中心 (18, 1)，四顶点：上 (18, -7.49)、右 (26.49, 1)、
-    /// 下 (18, 9.49)、左 (9.51, 1)；尖角即上顶点，朝上对着左上方头像。
-    private enum Tail {
-        static let size: CGFloat = 12
-        static let left: CGFloat = 12
-        static let top: CGFloat = -5
-        static var center: CGPoint { CGPoint(x: left + size / 2, y: top + size / 2) }
-        static var tip: CGPoint { CGPoint(x: center.x, y: center.y - size / sqrt(2)) }
-        static var right: CGPoint { CGPoint(x: center.x + size / sqrt(2), y: center.y) }
-        static var bottom: CGPoint { CGPoint(x: center.x, y: center.y + size / sqrt(2)) }
-        static var leftVertex: CGPoint { CGPoint(x: center.x - size / sqrt(2), y: center.y) }
-    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -69,15 +57,6 @@ final class BearyLimitedBubbleView: UIView {
         borderLayer.lineDashPattern = [8, 5]
         borderLayer.strokeColor = BearyColors.limitedCalmDash.cgColor
         layer.addSublayer(borderLayer)
-        tailFillLayer.fillColor = BearyColors.limitedBubbleBg.cgColor
-        layer.addSublayer(tailFillLayer)
-        tailStrokeLayer.fillColor = UIColor.clear.cgColor
-        tailStrokeLayer.lineWidth = Self.borderWidth
-        tailStrokeLayer.lineDashPattern = [4, 3]
-        tailStrokeLayer.lineJoin = .round
-        tailStrokeLayer.lineCap = .round
-        tailStrokeLayer.strokeColor = BearyColors.limitedCalmDash.cgColor
-        layer.addSublayer(tailStrokeLayer)
         glowLayer.fillColor = UIColor.clear.cgColor
         glowLayer.lineWidth = 5
         glowLayer.strokeColor = BearyColors.limitedUrgent.cgColor
@@ -108,8 +87,6 @@ final class BearyLimitedBubbleView: UIView {
         }
         borderLayer.strokeColor = dashColor.cgColor
         borderLayer.lineDashPattern = state == .expired ? nil : [8, 5]
-        tailStrokeLayer.strokeColor = dashColor.cgColor
-        tailStrokeLayer.lineDashPattern = state == .expired ? nil : [4, 3]
         alpha = state == .expired ? 0.55 : 1.0
         updateGlow()
         setNeedsLayout()
@@ -122,10 +99,6 @@ final class BearyLimitedBubbleView: UIView {
             roundedRect: bounds.insetBy(dx: Self.borderWidth / 2, dy: Self.borderWidth / 2),
             cornerRadius: Self.cornerRadius
         ).cgPath
-        tailFillLayer.frame = bounds
-        tailFillLayer.path = diamondPath().cgPath
-        tailStrokeLayer.frame = bounds
-        tailStrokeLayer.path = tailUpperEdgesPath().cgPath
         glowLayer.frame = bounds
         glowLayer.path = UIBezierPath(
             roundedRect: bounds.insetBy(dx: -2.5, dy: -2.5),
@@ -137,38 +110,6 @@ final class BearyLimitedBubbleView: UIView {
         super.traitCollectionDidChange(previousTraitCollection)
         // 气泡底是深浅自适应色：CGColor 快照须在主题切换时重刷（虚线色是固定值，不用刷）。
         borderLayer.fillColor = BearyColors.limitedBubbleBg.cgColor
-        tailFillLayer.fillColor = BearyColors.limitedBubbleBg.cgColor
-    }
-
-    /// 尖尖菱形全路径（填充用气泡底色，盖住其下那段虚线边，与预览 ::before 同理）。
-    private func diamondPath() -> UIBezierPath {
-        let path = UIBezierPath()
-        path.move(to: Tail.tip)
-        path.addLine(to: Tail.right)
-        path.addLine(to: Tail.bottom)
-        path.addLine(to: Tail.leftVertex)
-        path.close()
-        return path
-    }
-
-    /// 尖尖上半两条虚线边（左顶点→尖角→右顶点；尖角处 3pt 微圆，预览值）。
-    private func tailUpperEdgesPath() -> UIBezierPath {
-        let path = UIBezierPath()
-        // 尖角微圆：两边在距尖角 3pt 处收进圆角控制点（预览 border-top-left-radius:3）。
-        let tipRound: CGFloat = 3
-        let leftApproach = CGPoint(
-            x: Tail.tip.x - tipRound * 0.7,
-            y: Tail.tip.y + tipRound * 0.7
-        )
-        let rightApproach = CGPoint(
-            x: Tail.tip.x + tipRound * 0.7,
-            y: Tail.tip.y + tipRound * 0.7
-        )
-        path.move(to: Tail.leftVertex)
-        path.addLine(to: leftApproach)
-        path.addQuadCurve(to: rightApproach, controlPoint: Tail.tip)
-        path.addLine(to: Tail.right)
-        return path
     }
 
     /// 紧急档呼吸微光（预览 1.6s 呼吸环）：减动效下不播、不留光。

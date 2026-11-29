@@ -926,10 +926,29 @@ final class BearyTimelineCell: UITableViewCell {
         st.isHidden = true
         return st
     }()
-    /// 限时虚线边框（BearyDashedBorderView：首页同款 1.5pt dashed、line 色、
-    /// 圆角 16；由约束钉在 cardView 上内缩 8/6，自身布局时按 bounds 重画，
-    /// 引用卡进栈后框高自动跟上，不再停留在不含引用的旧矩形上）。
-    private let ephemeralBorderView = BearyDashedBorderView()
+    /// 限时虚线气泡（与广场卡同套，2026-11-19 预览定版；2026-11-29 Li 定改版）：
+    /// 包住标题＋正文；仅限时篇（存活或已到期）显，平时隐藏，不影响普通卡；
+    /// 限时态下标题／正文 label 移进气泡内文字栈，刚刚行留在气泡外。
+    private let limitedBubbleView = BearyLimitedBubbleView()
+    /// 气泡外框（2026-11-29 Li 定：外框跟着内容自动变）：卡片栈是 .fill 对齐，
+    /// 气泡直接进栈会被拉满卡宽；改走包一层容器——容器撑满栈宽，气泡在容器内
+    /// 左贴边、右缘 ≤ 容器右缘，宽度贴着内容走（短文本收窄、多行撑满到卡宽、
+    /// 大表情只包着表情），高度随内容长。气泡常驻容器内，只随容器进出卡片栈。
+    private lazy var limitedBubbleWrapView: UIView = {
+        let wrap = UIView()
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        limitedBubbleView.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(limitedBubbleView)
+        NSLayoutConstraint.activate([
+            limitedBubbleView.topAnchor.constraint(equalTo: wrap.topAnchor),
+            limitedBubbleView.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+            limitedBubbleView.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+            limitedBubbleView.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor),
+        ])
+        return wrap
+    }()
+    /// 气泡是否已接管标题／正文（移入移出须幂等，复用与 configure 都可能重复调）。
+    private var limitedBubbleActive = false
     private let metaStack = UIStackView()
     private let timeLabel = UILabel()
     /// 可见性图标（2026-10-29 改版：公开＝地球、私密＝锁；
@@ -1128,21 +1147,10 @@ final class BearyTimelineCell: UITableViewCell {
         // 无圆角，底色即页面底（bg），行间分隔只靠底缘的 dividerView 横线
         // （线宽 0.5pt、线色 BearyColors.line 动态色，浅 #dbdbdb／深 #3a3a40，
         // 深浅切换自动跟随，无需手动重刷）。
-        // 限时虚线边框视图（ephemeralBorderView）是独立语义指示，不动。
         cardView.backgroundColor = BearyColors.bg
         cardView.layer.borderWidth = 0
         cardView.layer.cornerRadius = 0
         cardView.layer.masksToBounds = true
-        // 限时虚线边框视图（插 cardView 最底层、不挡内容；存活期显）。
-        ephemeralBorderView.translatesAutoresizingMaskIntoConstraints = false
-        ephemeralBorderView.isHidden = true
-        cardView.insertSubview(ephemeralBorderView, at: 0)
-        NSLayoutConstraint.activate([
-            ephemeralBorderView.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 6),
-            ephemeralBorderView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 8),
-            ephemeralBorderView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -8),
-            ephemeralBorderView.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -6),
-        ])
 
         // 8-3：meta 时间（正文类）走 scaledFont + adjusts。
         timeLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
@@ -1352,8 +1360,6 @@ final class BearyTimelineCell: UITableViewCell {
         if let moodRow = metaMoodRow, moodRow.isHidden != narrow {
             moodRow.isHidden = narrow
         }
-        // 限时虚线边框不再在此手工重画 path：BearyDashedBorderView 自身按
-        // 约束后的 cardView bounds 重画，引用卡进栈后框高自动跟上。
     }
 
     override func didMoveToWindow() {
@@ -1393,7 +1399,7 @@ final class BearyTimelineCell: UITableViewCell {
         super.traitCollectionDidChange(previousTraitCollection)
         // 对称分割线式：内容列底色与分割线均走动态色（bg / line），
         // 深浅切换自动跟随，无外框 chrome 可刷。
-        // 限时虚线描边色由 BearyDashedBorderView 自身在 trait 变化时重刷。
+        // 限时气泡描边色与底色由 BearyLimitedBubbleView 自身在 trait 变化时重刷。
         timelineLineView.backgroundColor = BearyColors.line
         dotRingView.backgroundColor = BearyColors.line
         // C1：圆点边框按当前有效态重设（公开橙、存活限时紫、仅好友墨、私密蓝），
@@ -1487,6 +1493,10 @@ final class BearyTimelineCell: UITableViewCell {
         currentEntry = nil
         titleLabel.text = nil
         titleLabel.isHidden = true
+        // 限时气泡复位：正文移回卡片栈、气泡容器藏起，防上一行限时态串到下一行。
+        moveTextOutOfLimitedBubble()
+        limitedBubbleView.isHidden = true
+        limitedBubbleWrapView.isHidden = true
         // 批 E 补漏：位置行复用复位，防上一行位置串到下一行无定位日记（#252 口径保留）。
         timelineLocationStack.isHidden = true
         timelineLocationLabel.text = nil
@@ -1497,7 +1507,7 @@ final class BearyTimelineCell: UITableViewCell {
             timelineTagsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        // 对称分割线式复位：内容列回页面底 bg、无实线边（限时态只走虚线层）；
+        // 对称分割线式复位：内容列回页面底 bg、无实线边（限时态只走虚线气泡）；
         // 分割线是静态约束 + 动态线色，无需复位。
         cardView.backgroundColor = BearyColors.bg
         cardView.layer.borderWidth = 0
@@ -1695,6 +1705,37 @@ final class BearyTimelineCell: UITableViewCell {
     /// configure 来源行）；自绘 timelineSourceTitle / applyTimelinePlaceholder
     /// 一并删除，不再另维护一套。
 
+    /// 标题／正文移进气泡内文字栈（幂等）：气泡容器是卡片栈第二个 arrangedSubview
+    /// （meta 行之后）；标题→正文 6 走气泡内栈间距；移出时按原顺序插回卡片栈第 1、2 位。
+    private func moveTextIntoLimitedBubble() {
+        guard !limitedBubbleActive else { return }
+        limitedBubbleActive = true
+        cardStackReference?.removeArrangedSubview(titleLabel)
+        titleLabel.removeFromSuperview()
+        cardStackReference?.removeArrangedSubview(contentLabel)
+        contentLabel.removeFromSuperview()
+        limitedBubbleView.textStack.addArrangedSubview(titleLabel)
+        limitedBubbleView.textStack.addArrangedSubview(contentLabel)
+        if limitedBubbleWrapView.superview == nil {
+            cardStackReference?.insertArrangedSubview(limitedBubbleWrapView, at: 1)
+        }
+        limitedBubbleWrapView.isHidden = false
+        limitedBubbleView.isHidden = false
+    }
+
+    private func moveTextOutOfLimitedBubble() {
+        guard limitedBubbleActive else { return }
+        limitedBubbleActive = false
+        limitedBubbleView.textStack.removeArrangedSubview(titleLabel)
+        titleLabel.removeFromSuperview()
+        limitedBubbleView.textStack.removeArrangedSubview(contentLabel)
+        contentLabel.removeFromSuperview()
+        cardStackReference?.removeArrangedSubview(limitedBubbleWrapView)
+        limitedBubbleWrapView.removeFromSuperview()
+        cardStackReference?.insertArrangedSubview(contentLabel, at: 2)
+        cardStackReference?.insertArrangedSubview(titleLabel, at: 1)
+    }
+
     func configure(entry: Entry) {
         stopWeatherLottie()
         weatherIconView = nil
@@ -1722,7 +1763,7 @@ final class BearyTimelineCell: UITableViewCell {
             // 109：限时存活期只换图标为官方 icon_limited（熊头 + 虚线环，
             // 与顶栏限时态同款，#272 误删后本支从 2bb7df9^ 原样恢复；
             // 纠正：不要 icon_clock；尺寸/灰色与公开/私密同款）；
-            // 圆点仍走公开橙边（存活限时走紫边）、虚线框与倒计时行一字不动；到期后 isLive 为假、
+            // 圆点仍走公开橙边（存活限时走紫边）、限时气泡与倒计时行一字不动；到期后 isLive 为假、
             // isEffectivelyPublic 回私密，走下方锁分支，图标自动回锁。
             pillIconView.image = BearyIconImages.image(named: BearyEphemeral.isLive(entry) ? "icon_limited" : "icon_globe", pointSize: 14)
             pillIconView.tintColor = BearyColors.timelineIconGray
@@ -1766,7 +1807,7 @@ final class BearyTimelineCell: UITableViewCell {
             dotRingView.isHidden = true
         }
         metaStack.addArrangedSubview(pillIconView)
-        // 限时存活期：meta 行追加灰字倒计时（只留这一行，不另加标签）+ 卡片改虚线边框；
+        // 限时存活期：meta 行追加灰字倒计时（只留这一行，不另加标签）；
         // 到期或非限时按普通卡（pill/dot 已按有效态走私密分支）。
         if BearyEphemeral.isLive(entry), let until = entry.ephemeralUntil {
             ephemeralLabel.text = BearyEphemeral.remainingText(until: until)
@@ -1775,10 +1816,20 @@ final class BearyTimelineCell: UITableViewCell {
         } else {
             ephemeralRow.isHidden = true
         }
-        let ephemeralLive = BearyEphemeral.isLive(entry)
-        // 对称分割线式：内容列无实线边；虚线层仍按存活期显隐（限时篇只留虚线框）。
+        // 限时气泡（与广场卡同套，2026-11-29 Li 定）：限时篇（存活或已到期）
+        // 标题＋正文包虚线气泡，刚刚行留在气泡外；其余按普通卡。
+        if entry.ephemeralUntil != nil, let until = entry.ephemeralUntil {
+            moveTextIntoLimitedBubble()
+            limitedBubbleView.apply(state: BearyEphemeral.countdownState(until: until))
+            limitedBubbleView.isHidden = false
+            limitedBubbleWrapView.isHidden = false
+        } else {
+            moveTextOutOfLimitedBubble()
+            limitedBubbleView.isHidden = true
+            limitedBubbleWrapView.isHidden = true
+        }
+        // 对称分割线式：内容列无实线边。
         cardView.layer.borderWidth = 0
-        ephemeralBorderView.isHidden = !ephemeralLive
         // I3：天气用 icon_wx_* 图标、心情用 14px BearyEmoteView（播 Lottie 循环，
         // 与 Feed/主页心情位静态首帧不同，时间线卡片心情是动的；减动效下只显完成帧）。
         if let weatherKey = entry.weather, let weatherName = BearyText.weatherNames[weatherKey] {
@@ -1855,7 +1906,13 @@ final class BearyTimelineCell: UITableViewCell {
         titleLabel.isHidden = trimmedTitle.isEmpty
         // 标题隐藏时其后间距置 0，正文直接贴头行间距（卡片／详情同款口径；
         // UIStackView 会把 setCustomSpacing 的值算在隐藏行之后，不归零会多 6pt）。
-        cardStackReference?.setCustomSpacing(trimmedTitle.isEmpty ? 0 : 6, after: titleLabel)
+        // 限时态下标题／正文在气泡内栈里，标题→正文 6 走气泡内栈，卡片栈只认
+        // 气泡后间距 14（与正文→下行同值）。
+        if limitedBubbleActive {
+            cardStackReference?.setCustomSpacing(14, after: limitedBubbleWrapView)
+        } else {
+            cardStackReference?.setCustomSpacing(trimmedTitle.isEmpty ? 0 : 6, after: titleLabel)
+        }
         contentLabel.attributedText = BearyText.inlineAttributedText(from: body, font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         // TL-3 引用卡（C4 起复用公共 BearyQuoteCardView，不再自绘）：
         // 引用日记在时间线里必须有痕迹，卡内附 42px 引用缩略图行，无图不占位。
@@ -3943,7 +4000,7 @@ class BearyTimelineViewController: UIViewController {
     }
 
     /// 审计-时间线：限时到期复核（时间线页内版，详情页 Timer＋前台复核口径）：
-    /// tick 到达 ephemeralUntil 时，对可见行重算有效态并原地刷新——pill/虚线框/图标由 cell.configure 按有效态重绘；
+    /// tick 到达 ephemeralUntil 时，对可见行重算有效态并原地刷新——pill/限时气泡/图标由 cell.configure 按有效态重绘；
     /// 当日面板行走分区重载（面板头后缀同步翻转），时间线行走单行重载；不整表重载、不改存储态 isPublic；
     /// 其他列表页（Feed/搜索/个人页/星图/地图列表）的到期复核由权限组统筹，本支不碰。
     private func sweepEphemeralExpiry() {
@@ -6779,7 +6836,7 @@ class BearyTimelineViewController: UIViewController {
     /// 改动的日缓存同步写落盘；引用缓存清掉该篇（旧引用卡不按旧可见性渲染）。
     private func applyVisibilityLocally(entryId: String, isPublic: Bool, publishedAt: Int?, visibility: String? = nil, ephemeralUntil: Int? = nil) {
         // 审计 2026-11-02 第十节：成功回写 visibility 与 ephemeralUntil；
-        // 手动翻转清限时标记（服务端同口径），否则本地仍画虚线边框——
+        // 手动翻转清限时标记（服务端同口径），否则本地仍画限时气泡——
         // 回包显式带回新的 ephemeralUntil 时以回包为准；回滚路径传回原值。
         // （行签名与 patchedEntries 的 visibility/ephemeralUntil 补齐归时间线组，
         // 本函数只保证三副本的可见性字段同步写回。）

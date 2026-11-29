@@ -4864,7 +4864,8 @@ enum BearyEphemeral {
         if ms < 6 * 3_600_000 { return .near }
         return .calm
     }
-    /// 四档倒计时文字色：充裕浅 #73736E／深 #8e8e8a、临近暖黄、紧急橙、到期浅 #6d6d68／深 #8e8e8a（G6 对比度修复，2026-11-21）。
+    /// 四档倒计时文字色：充裕走 gray（与未选中点赞／收藏图标同亮度，2026-11-29
+    /// Li 定）、临近暖黄、紧急橙、到期浅 #6d6d68／深 #8e8e8a（G6 对比度修复，2026-11-21）。
     static func countdownColor(for state: CountdownState) -> UIColor {
         switch state {
         case .calm: return BearyColors.limitedCalmCountdown
@@ -4888,10 +4889,10 @@ enum BearyEphemeral {
         if minutes == 0 { return "还剩\(hours)小时" }
         return "还剩\(hours)小时\(minutes)分"
     }
-    /// 限时卡正文字号（预览口径）：短句（≤30 字）19pt、长文 16.5pt；非限时 16pt。
+    /// 限时卡正文字号与普通卡一致：16pt（2026-11-29 Li 定；短句 19／长文 16.5
+    /// 已作废）。调用方签名不动（卡片／详情／行高估算共用），参数仅作占位。
     static func bodyFontSize(content: String?, limited: Bool) -> CGFloat {
-        guard limited else { return 16 }
-        return (content ?? "").count <= 30 ? 19 : 16.5
+        return 16
     }
 }
 
