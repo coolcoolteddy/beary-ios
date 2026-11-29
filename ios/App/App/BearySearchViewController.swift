@@ -3542,7 +3542,22 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             // 审计 2026-11-02 第十节：我的组按三档标 pill——存活限时篇标“限时”
             // （紫字＋紫 13% 底，G6 对比度修复），仅好友标“仅好友”，其余标“私密”。
             metaStack.addArrangedSubview(dateLabel)
-            metaStack.addArrangedSubview(makePrivatePill(friendsOnly: entry.isFriendsOnly, ephemeralLive: BearyEphemeral.isLive(entry), isPublic: entry.isPublic == true))
+            // pill 不直接进栈：plain UIView 无内在尺寸，栈按贴紧度分宽——贴紧
+            // 已是 required，加载态（键盘弹着＋本地先到横幅还在）仍有拉满实证，
+            // 触发条件静态未定位（工厂、优先级、内容宽、同 builder 均已核对无异常，
+            // 详见 PR 正文）；改由容器承接栈宽，pill 只钉容器左沿、宽由自身内部
+            // 约束（图标＋文字）定，栈再怎么分宽也拉不到它。定版态 pill 本就贴合
+            // 文字，外观不变；容器吸掉剩余宽度，日期 label 不再承接。
+            let pillWrap = UIView()
+            pillWrap.translatesAutoresizingMaskIntoConstraints = false
+            let pill = makePrivatePill(friendsOnly: entry.isFriendsOnly, ephemeralLive: BearyEphemeral.isLive(entry), isPublic: entry.isPublic == true)
+            pillWrap.addSubview(pill)
+            NSLayoutConstraint.activate([
+                pill.leadingAnchor.constraint(equalTo: pillWrap.leadingAnchor),
+                pill.topAnchor.constraint(equalTo: pillWrap.topAnchor),
+                pill.bottomAnchor.constraint(equalTo: pillWrap.bottomAnchor),
+            ])
+            metaStack.addArrangedSubview(pillWrap)
         } else {
             let authorLabel = BearyRoundedMarkLabel()
             authorLabel.translatesAutoresizingMaskIntoConstraints = false
