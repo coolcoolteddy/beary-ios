@@ -77,6 +77,13 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
     }
 
+    /// 语义：顶栏标题（固定高度容器版）。定版值：17 bold，scaled 后截断到 20pt
+    /// （与 pageTitleFont 同值，差别只在固定 44 高容器内超大字号不撑破顶栏；
+    /// 取自个人页顶栏原 cappedFont 调用点，供 BearyTopBar 用）。
+    static func topBarTitleFont() -> UIFont {
+        cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
+    }
+
     /// 语义：次要文本。沿用值：13 regular，scaled。
     static func secondaryFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 13))

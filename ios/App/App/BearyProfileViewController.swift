@@ -1264,38 +1264,17 @@ class BearyProfileViewController: UIViewController {
 
     // MARK: - 页内顶栏（仅 modal 态显示；容器页态由容器顶栏承担，见 updateTopBarVisibility）
 
-    private let topBarView: UIView = {
-        let viewValue = UIView()
-        viewValue.translatesAutoresizingMaskIntoConstraints = false
-        // 顶栏透明：吸顶条已接管背景（modal 与本人页同套），顶栏只留按钮；静止态底色见 view.backgroundColor。
-        viewValue.backgroundColor = .clear
-        viewValue.isHidden = true
-        return viewValue
-    }()
-
-    private lazy var topBackButton: UIButton = {
-        let buttonValue = UIButton(type: .system)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        // I7：返回改图标钮（网页 pfBack 用 beary-back；icon_back 由该 symbol 渲染）。
-        // F20：个人主页自有顶栏（本文件内，非 SceneDelegate）——返回 19 → 24。
-        buttonValue.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        buttonValue.tintColor = BearyColors.ink
-        buttonValue.accessibilityLabel = "返回"
-        buttonValue.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
-
-    private let topNameLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        // F20：顶栏名 16/700 → 17/800；C8：modal 顶栏固定 44pt，字号上限 20pt 防撑破。
-        labelValue.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.ink
-        labelValue.textAlignment = .center
-        labelValue.text = "—"
-        return labelValue
+    /// 页内顶栏（仅 modal 态显示；容器页态由容器顶栏承担，见 updateTopBarVisibility）。
+    /// 共用件 BearyTopBar：返回＋标题走共享件；更多／分享是本页自有右侧钮，
+    /// 仍由本页加进栏里（见 buildTopBar）。栏底色 .clear：吸顶条已接管背景，
+    /// 顶栏只留按钮；静止态底色见 view.backgroundColor。
+    private lazy var topBarView: BearyTopBar = {
+        let bar = BearyTopBar(title: "—", backgroundColor: .clear, onBack: { [weak self] in
+            self?.backButtonTapped()
+        })
+        // 初始隐藏：updateTopBarVisibility 在 viewWillAppear 里按 modal 与否再定显隐。
+        bar.isHidden = true
+        return bar
     }()
 
     private lazy var topShareButton: UIButton = {
@@ -2241,11 +2220,13 @@ class BearyProfileViewController: UIViewController {
         tabsTopConstraint.constant = 16
     }
     private lazy var wallHeightConstraint: NSLayoutConstraint = wallContainer.heightAnchor.constraint(equalToConstant: 0)
-    private lazy var topBarHeightConstraint: NSLayoutConstraint = topBarView.heightAnchor.constraint(equalToConstant: 0)
+    /// 共用顶栏 BearyTopBar 自带的高约束（默认 44；容器态置 0，见 updateTopBarVisibility）。
+    private lazy var topBarHeightConstraint: NSLayoutConstraint = topBarView.heightConstraint
     /// 顶栏顶锚二选一（2026-10-29 封面伸进状态栏）：容器态（tab 页）表顶改
     /// view.top，封面顶到屏幕顶；modal 态 44 顶栏仍须在安全区下方，锚点不动。
-    private lazy var topBarTopToSafeAreaConstraint: NSLayoutConstraint = topBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
-    private lazy var topBarTopToViewConstraint: NSLayoutConstraint = topBarView.topAnchor.constraint(equalTo: view.topAnchor)
+    /// 约束由 BearyTopBar.topConstraint(in:anchor:) 拿回，开关逻辑不变。
+    private lazy var topBarTopToSafeAreaConstraint: NSLayoutConstraint = topBarView.topConstraint(in: view, anchor: .safeArea)
+    private lazy var topBarTopToViewConstraint: NSLayoutConstraint = topBarView.topConstraint(in: view, anchor: .viewTop)
     /// updateTopBarVisibility 定的当前顶栏形态（modal 与否），供 viewDidLayoutSubviews
     /// 算无封面头像顶距；默认容器态。
     private var isModalTopBar = false
@@ -2593,7 +2574,7 @@ class BearyProfileViewController: UIViewController {
             headerShareToGearConstraint.isActive = false
             headerShareToHeaderConstraint.isActive = true
             // 顶栏名隐藏：名字改由吸顶名接管（被 header 遮住后才滑入），顶栏只留按钮。
-            topNameLabel.isHidden = true
+            topBarView.titleLabel.isHidden = true
         } else {
             headerShareToGearConstraint.isActive = false
             headerShareToHeaderConstraint.isActive = false
@@ -3218,8 +3199,8 @@ class BearyProfileViewController: UIViewController {
 
     private func buildTopBar() {
         view.addSubview(topBarView)
-        topBarView.addSubview(topBackButton)
-        topBarView.addSubview(topNameLabel)
+        // 返回钮＋标题在 BearyTopBar 内部已建好并布好约束；本页只加右侧
+        // 更多／分享钮，并把标题尾缘收到更多钮左侧（栏内默认尾缘是栏右 −16）。
         topBarView.addSubview(topMoreButton)
         topBarView.addSubview(topShareButton)
         NSLayoutConstraint.activate([
@@ -3227,15 +3208,8 @@ class BearyProfileViewController: UIViewController {
             topBarLeadingConstraint,
             topBarTrailingConstraint,
             topBarHeightConstraint,
-            topBackButton.leadingAnchor.constraint(equalTo: topBarView.leadingAnchor, constant: BearySpace.lg),
-            topBackButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
-            topBackButton.widthAnchor.constraint(equalToConstant: 44),
-            topBackButton.heightAnchor.constraint(equalToConstant: 44),
-            topNameLabel.centerXAnchor.constraint(equalTo: topBarView.centerXAnchor),
-            topNameLabel.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
-            topNameLabel.leadingAnchor.constraint(greaterThanOrEqualTo: topBackButton.trailingAnchor, constant: 8),
-            topNameLabel.trailingAnchor.constraint(lessThanOrEqualTo: topMoreButton.leadingAnchor, constant: -8),
-            topMoreButton.trailingAnchor.constraint(equalTo: topShareButton.leadingAnchor, constant: -8),
+            topBarView.titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: topMoreButton.leadingAnchor, constant: -BearySpace.sm),
+            topMoreButton.trailingAnchor.constraint(equalTo: topShareButton.leadingAnchor, constant: -BearySpace.sm),
             topMoreButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
             topMoreButton.widthAnchor.constraint(equalToConstant: 44),
             topMoreButton.heightAnchor.constraint(equalToConstant: 44),
@@ -4594,7 +4568,7 @@ class BearyProfileViewController: UIViewController {
         // 皇冠按 plus 显示（见 updateCrownDisplay：本人页非 Plus 时改显未点亮态、不再隐藏）。
         updateCrownDisplay()
         updateNameTrailingLimit()
-        topNameLabel.text = displayNameValue
+        topBarView.titleLabel.text = displayNameValue
 
         // 32 注销口径：已注销用户不显回应墙（墙是其日记的互动汇总，随列表一并隐藏）；
         // 走空墙同款收拢（隐藏容器＋高度约束激活），间距链由 updateHeaderSpacing 归零。
@@ -10483,7 +10457,7 @@ class BearyProfileViewController: UIViewController {
         }
         actions.append(BearyConfirmSheet.Action(title: "拉黑", style: .destructive) { [weak self] in
             guard let strongSelf = self else { return }
-            BearyBlockFlow.block(from: strongSelf, userId: targetUserId, userName: strongSelf.topNameLabel.text) { [weak self] success in
+            BearyBlockFlow.block(from: strongSelf, userId: targetUserId, userName: strongSelf.topBarView.titleLabel.text) { [weak self] success in
                 guard success, let strongSelf = self else { return }
                 // 拉黑后私信钮立即隐藏（容器离页时无所谓，未接线留页时也不能留入口）。
                 strongSelf.dmCan = false
