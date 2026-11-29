@@ -3416,6 +3416,16 @@ final class BearyChromeViewController: UIViewController {
         // 收尾接线：搜索返回回首页（S4 返回行）。
         // 好友第一期（关注/回关模型）：搜索行回关直接调 follow 接口，不再经通知页。
         vc.onBack = { [weak self] in self?.showPage(.home) }
+        // 左边缘右滑返回：手势开拖时亮出首页作底层画面（滑开处露首页而非空底），
+        // 取消时藏回；完成走 onBack → showPage(.home) 接管显隐。
+        vc.onEdgeSwipeUnderlyingVisibility = { [weak self] reveal in
+            guard let self = self else { return }
+            if reveal {
+                self.feedVC?.view.isHidden = false
+            } else if self.currentPage == .search {
+                self.feedVC?.view.isHidden = true
+            }
+        }
         addPageVC(vc, page: .search)
         searchVC = vc
         vc.applyHeaderTopInset(visible: false)

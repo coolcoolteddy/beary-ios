@@ -81,6 +81,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 点返回行：容器负责关闭本页（接线由总协调收尾，本页只留回调）。
     var onBack: (() -> Void)?
 
+    /// 左边缘右滑返回时底层画面显隐：容器在手势开始时亮出首页（滑开的区域
+    /// 露出首页而非空底），取消时再藏回；完成时走 onBack → showPage(.home)
+    /// 接管显隐，本回调不再补调。未接线时手势照常跟手、只露容器底色。
+    var onEdgeSwipeUnderlyingVisibility: ((Bool) -> Void)?
+
     /// 点用户行：传出整条 SearchUser，容器负责打开该用户主页。
     init(onOpenUser: @escaping (SearchUser) -> Void, onOpenEntry: @escaping (String) -> Void) {
         self.onOpenUserHandler = onOpenUser
@@ -348,6 +353,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         buildViews()
         buildConstraints()
         showInitialState()
+        setupEdgeSwipeBack()
         // 审计 P2-20：搜索页监听拉黑/举报即时清行并清 quoteCache。
         NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidBlockUser, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleReportedEntryNotification(_:)), name: .bearyDidReportEntry, object: nil)
@@ -732,6 +738,70 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         onBack?()
     }
 
+    // MARK: - 左边缘右滑返回
+
+    /// 左边缘右滑返回（BearyEdgeDismiss 同口径）：搜索页是容器页、不是
+    /// push/present 出来的，系统侧滑手势接不到这里，返回只靠左上角 "<" 钮。
+    /// 本手势只补这一条路：从左边缘右滑 → 视图 1:1 跟手右移；滑过 35% 宽
+    /// 或右滑速度 >800 → 松手完成返回（走 onBack 原路回首页）；没滑够 →
+    /// 松手弹簧回位取消。键盘弹着时开拖即收键盘（键盘在独立窗口里不会跟
+    /// 视图走，原生返回手势同款是键盘随页收起）；行点按是点按不是滑动，
+    /// 与本手势不冲突；滚动区竖滑不受影响（边缘手势只认从左边缘起的手势）。
+    private var edgeSwipeActive = false
+
+    private func setupEdgeSwipeBack() {
+        let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipeBack(_:)))
+        pan.edges = .left
+        view.addGestureRecognizer(pan)
+    }
+
+    @objc private func handleEdgeSwipeBack(_ pan: UIScreenEdgePanGestureRecognizer) {
+        let width = view.bounds.width
+        guard width > 0 else { return }
+        switch pan.state {
+        case .began:
+            edgeSwipeActive = true
+            // 开拖即收键盘：取消时不重弹（原生同款），点搜索框再弹。
+            view.endEditing(true)
+            onEdgeSwipeUnderlyingVisibility?(true)
+        case .changed:
+            guard edgeSwipeActive else { return }
+            let tx = max(0, pan.translation(in: view).x)
+            view.transform = CGAffineTransform(translationX: tx, y: 0)
+        case .ended:
+            guard edgeSwipeActive else { return }
+            edgeSwipeActive = false
+            let tx = max(0, pan.translation(in: view).x)
+            let velocityX = pan.velocity(in: view).x
+            if tx > width * 0.35 || velocityX > 800 {
+                // 完成：先把视图滑出屏外（与容器 0.26s 交叉淡入同速），同步
+                // 走 onBack 原路切首页；切页回调里视图会被隐藏，动画结束
+                // 后把 transform 复位，下次进搜索页仍在原位。
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut], animations: {
+                    self.view.transform = CGAffineTransform(translationX: width, y: 0)
+                }) { _ in
+                    self.view.transform = .identity
+                }
+                onBack?()
+            } else {
+                // 没滑够：弹簧回位取消，底层首页藏回。
+                onEdgeSwipeUnderlyingVisibility?(false)
+                UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+                    self.view.transform = .identity
+                })
+            }
+        case .cancelled, .failed:
+            guard edgeSwipeActive else { return }
+            edgeSwipeActive = false
+            onEdgeSwipeUnderlyingVisibility?(false)
+            UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+                self.view.transform = .identity
+            })
+        default:
+            break
+        }
+    }
+
 
     /// U4：仅首次出现聚焦输入框；从详情返回时不再重弹键盘。
     private var searchFieldFocusedOnce = false
@@ -833,6 +903,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 偏移漂移时才动，±1pt 内不动；无结果时不做任何事、不重搜。
     /// 容器 showPage 在切回搜索页时调（与个人页 pageDidReturn 同口径）。
     func pageDidReturn() {
+        // 左滑返回收尾兜底：完成分支在切页后复位 transform；若快速反向切回
+        // 时复位尚未跑到，进页即复位（此时淡入刚起、视图仍不可见，不闪）。
+        if view.transform != .identity {
+            view.transform = .identity
+        }
         guard showingResults, let savedY = savedResultsOffsetY else { return }
         startLimitedExpiryTimer()
         scrollView.layoutIfNeeded()
