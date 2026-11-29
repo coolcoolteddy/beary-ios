@@ -11951,11 +11951,17 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
     /// 为即时数据源进星空页，星空页内再游标拉全量；点星/点线卡内篇名走本页
     /// 既有的 onOpenEntry（容器接详情），本页不内置跳转。主页信息未加载出 id
     /// 时 toast，不进空星空。112 起仅本人页可进（他人页入口行已去除，
-    /// 函数内亦有门控）。
+    /// 函数内亦有门控）。星图整功能只给 Plus（2026-11-29 Li 定）：非 Plus
+    /// 点入口进 Plus 页，不进星空页；入口行本身留着可见。
     @objc private func openStarMap() {
         // 远程开关（2026-11-19）：starmap 关掉时入口仍可见，点按只 toast、不跳转。
         if BearyForceUpdateCenter.shared.isFeatureDisabled(.starmap) {
             BearyToast.show(in: view, message: NSLocalizedString("common.feature_maintenance", comment: ""))
+            return
+        }
+        // 星图整功能只给 Plus（2026-11-29 Li 定）：非 Plus 点入口进 Plus 页，不进星空页。
+        if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            presentPlusPage()
             return
         }
         // 112 他人页口径：星图入口行已从他人页脚部去除，此处再守一道，
