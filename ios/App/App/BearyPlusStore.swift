@@ -8,13 +8,11 @@ import StoreKit
 // POST /api/account/plus-verify 服务端校验（验 JWS 签名＋发权益）→
 // 校验通过才 finish 交易。校验失败／网络异常时不 finish，交易留在
 // 未完成队列里，下次启动由 Transaction.updates 重投递再验，不丢单。
-// TF 本地 Plus（2026-11-26 Li 定）：测试版购买／恢复／续订成功后只写
-// 本地标记（BearyPlusGate.isLocalTestFlightPlus），权益只在本地生效；
-// 购买完成时仍发一次 plus-verify 只记账（服务端先记账、沙盒非白名单
-// 不发权益），记账成败不影响本地 Plus；正式版仍走服务端验单。
+// TF 测内购（2026-11-30 Li 定，取代 2026-11-26 的 TF 本地 Plus）：
+// 测试版购买／恢复／续订与正式版同走服务端验单；服务端对沙盒非白名单
+// 购买发 24 小时测试权益（到点自动收回，含永久档），验单通过后刷新 /me，门即开。
 // 服务端验单实现见 ~/workspace/plus-iap-server-diff/（只备 diff，不部署）。
-// 本文件只负责购买与验单接线，不动 BearyPlusGate 统一门
-// （渠道分流：测试版继续免费、商店版走真实 Plus），不碰其他 Plus 逻辑。
+// 本文件只负责购买与验单接线，不动 BearyPlusGate 统一门，不碰其他 Plus 逻辑。
 // 对外一律 completion-handler 口径（与 BearyAPI 同款），内部用 Task 桥接
 // StoreKit 2 的 async 接口；回调一律回主线程。
 // 注意：模拟器／未签名环境拉不到商品（products 为空），属 StoreKit 环境
@@ -155,23 +153,6 @@ final class BearyPlusStore {
             await MainActor.run { completion(.failure(.revoked)) }
             return
         }
-        // TF 本地 Plus（2026-11-26 Li 定）：测试版买 Plus 只写本地标记、
-        // 权益只在本地生效；正式版才走下面服务端验单。本地标记只在
-        // TF 构建生效（见 BearyPlusGate）。购买完成仍发一次 plus-verify
-        // 只记账（服务端先记账、沙盒非白名单回 sandbox_not_allowed 也不
-        // 发权益）：记账 fire-and-forget，结果直接丢弃，成败都不影响
-        // 本地 Plus 与 finish。
-        if BearyPlusGate.isTestFlight {
-            BearyPlusGate.setLocalTestFlightPlus(true)
-            recordTestFlightPurchase(jws: jws)
-            await transaction.finish()
-            let response = BearyPlusVerifyResponse(
-                ok: true, plus: true, plusUntil: nil,
-                permanent: transaction.productID == BearyPlusProduct.lifetime.productID,
-                productId: transaction.productID, alreadyVerified: nil, error: nil)
-            await MainActor.run { completion(.success(response)) }
-            return
-        }
         let outcome = await verify(jws: jws, retryOnce: true)
         switch outcome {
         case .granted(let response):
@@ -215,13 +196,6 @@ final class BearyPlusStore {
                     await transaction.finish()
                     continue
                 }
-                // TF 本地 Plus：恢复只写本地标记，不发服务端（只记购买完成那一笔）。
-                if BearyPlusGate.isTestFlight {
-                    BearyPlusGate.setLocalTestFlightPlus(true)
-                    restored += 1
-                    await transaction.finish()
-                    continue
-                }
                 switch await verify(jws: jws, retryOnce: false) {
                 case .granted:
                     restored += 1
@@ -257,12 +231,6 @@ final class BearyPlusStore {
                     await transaction.finish()
                     continue
                 }
-                // TF 本地 Plus：续订／重投递只写本地标记，不发服务端。
-                if BearyPlusGate.isTestFlight {
-                    BearyPlusGate.setLocalTestFlightPlus(true)
-                    await transaction.finish()
-                    continue
-                }
                 switch await self.verify(jws: jws, retryOnce: false) {
                 case .granted:
                     await transaction.finish()
@@ -285,15 +253,6 @@ final class BearyPlusStore {
         case rejected
         case notLoggedIn
         case retryable(APIError)
-    }
-
-    /// TF 只记账（2026-11-26）：购买完成后把 JWS 发给 plus-verify，服务端
-    /// 只记账（含 purchase_date 等字段），沙盒非白名单不发权益。
-    /// fire-and-forget：结果直接丢弃，不重试（记账失败就丢了，不堵购买
-    /// 流程）；401 也只返回、不触发全局 onUnauthorized（见
-    /// BearyAPI.recordTestFlightPlusPurchase），记账调用绝不能把用户踢下线。
-    private func recordTestFlightPurchase(jws: String) {
-        BearyAPI.shared.recordTestFlightPlusPurchase(jws: jws) { _ in }
     }
 
     /// 调 POST /api/account/plus-verify（body {jws}）。
