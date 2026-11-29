@@ -150,7 +150,8 @@ struct EntryVideo: Codable {
 }
 
 struct Entry: Codable {
-    var id: String?    var authorId: Int?
+    var id: String?
+    var authorId: Int?
     var authorName: String?
     var authorAvatar: String?
     var authorCover: String?
