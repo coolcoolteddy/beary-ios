@@ -137,6 +137,10 @@ final class BearyMineSearchIndex {
         // sqlite3_reset 不清绑定，循环内只需重绑 offset。
         let offsetParam = shortQuery ? 4 : 3
         var results: [Entry] = []
+        // 搜索去重（issue 7）：FTS5 表对 entry_id 无唯一约束，索引行重复时
+        // 同一篇会多次命中；结果集按 id 去重（首个为准），重复命中不占
+        // offset 名额、不进结果，翻页 offset 只计有效去重命中。
+        var seenIds = Set<String>()
         var skipped = 0
         var ftsOffset = 0
         while results.count < pageSize {
@@ -177,11 +181,14 @@ final class BearyMineSearchIndex {
             // 后面的有效匹配。
             for id in pageIds {
                 if let entry = pageById[id], !BearyEphemeral.isExpired(entry) {
+                    // 搜索去重（issue 7）：同一 id 在索引里出现多次时只收一次。
+                    if seenIds.contains(id) { continue }
                     // 翻页 offset 只计有效命中：先跳过前面 offset 条，再收一页。
                     if skipped < offset {
                         skipped += 1
                         continue
                     }
+                    seenIds.insert(id)
                     results.append(entry)
                     if results.count >= pageSize { break }
                 }
