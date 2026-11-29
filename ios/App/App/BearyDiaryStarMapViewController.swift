@@ -2268,8 +2268,8 @@ private final class StarMapSkyView: UIView {
             collapseCapsule.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
             collapseCapsule.heightAnchor.constraint(equalToConstant: capsuleHeight),
         ])
-        collapseButton.setTitle(NSLocalizedString("starmap.collapse", comment: "星图收起胶囊：收起"), for: .normal)
-        expandButton.setTitle(NSLocalizedString("starmap.expand_all", comment: "星图收起胶囊：全展开"), for: .normal)
+        collapseButton.setTitle(NSLocalizedString("starmap.collapse", comment: ""), for: .normal)
+        expandButton.setTitle(NSLocalizedString("starmap.expand_all", comment: ""), for: .normal)
         for button in [collapseButton, expandButton] {
             button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.bearyAddPressFeedback()
@@ -2278,8 +2278,8 @@ private final class StarMapSkyView: UIView {
         }
         collapseButton.addTarget(self, action: #selector(didTapCollapse), for: .touchUpInside)
         expandButton.addTarget(self, action: #selector(didTapExpand), for: .touchUpInside)
-        collapseButton.accessibilityHint = NSLocalizedString("starmap.collapse_hint", comment: "星图收起胶囊：收起提示")
-        expandButton.accessibilityHint = NSLocalizedString("starmap.expand_all_hint", comment: "星图收起胶囊：全展开提示")
+        collapseButton.accessibilityHint = NSLocalizedString("starmap.collapse_hint", comment: "")
+        expandButton.accessibilityHint = NSLocalizedString("starmap.expand_all_hint", comment: "")
         updateCollapseCapsule()
     }
 
@@ -2689,21 +2689,6 @@ private final class StarMapSkyView: UIView {
             element.accessibilityFrameInContainerSpace = CGRect(x: center.x - hit, y: center.y - hit, width: hit * 2, height: hit * 2)
             element.onActivate = { [weak self] in
                 self?.onStarTap?(entry)
-            }
-            elements.append(element)
-        }
-        // 标签节点（2.5D 第 2 支）：每节点一个 button，label 为“标签 #名，N 篇日记”，
-        // 激活走现有标签聚合页路径（经 onTagTap 回调，与点按同一条 openTagPage）。
-        for node in tagNodes {
-            let center = point(for: (x: node.x, y: node.y), in: bounds)
-            let hit = max(24, node.radius + 10)
-            let element = StarMapStarAccessibilityElement(accessibilityContainer: self)
-            element.accessibilityLabel = "标签 #\(node.name)，\(node.count) 篇日记"
-            element.accessibilityHint = "双击查看该标签的日记"
-            element.accessibilityTraits = [.button]
-            element.accessibilityFrameInContainerSpace = CGRect(x: center.x - hit, y: center.y - hit, width: hit * 2, height: hit * 2)
-            element.onActivate = { [weak self] in
-                self?.onTagTap?(node.name)
             }
             elements.append(element)
         }
