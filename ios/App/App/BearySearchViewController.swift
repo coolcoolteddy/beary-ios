@@ -266,6 +266,14 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     private var rowEntryIds: [String] = []
     /// 5-20：行身份 -> 视图映射（同批动画按 key 查表，不按下标配对）。
     private var entryRowById: [String: UIButton] = [:]
+    /// 搜索行内联 GIF 覆盖层登记（卡片同款，标题＋正文各一）：建行时登记，
+    /// 行摘掉时剪掉（见 clearResultRows／pruneDetachedEntryGIFRows）；
+    /// 可见性由 updateVisibleEntryGIFs 按滚动视口驱动（见该函数）。
+    private var entryGIFRows: [BearySearchEntryGIFRow] = []
+    /// 内联 GIF 滚动节流——上次重测可见行时的 contentOffset.y；滚动回调
+    /// 只在偏移移动超过一行（followReorderMinScrollDelta）后才重测，
+    /// 停稳时强制重测一次（见 scrollViewDidEndDragging／Decelerating）。
+    private var lastGIFVisibleRefreshOffsetY: CGFloat?
     private var userRowByKey: [String: UIButton] = [:]
     /// 审计三轮 06：行内容签名（与 entryRowById / userRowByKey 同步维护，
     /// clearResultRows 时一并清空）——同关键词重渲复用旧行前先比对签名。
@@ -689,6 +697,15 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
            shouldReorderFollowStatesForScroll(offsetY: scrollView.contentOffset.y) {
             requestFollowStatesForVisibleRows()
         }
+        // 内联 GIF 可见性：滚动露出新行时开播、滚出时停播；偏移不足一行
+        // 不重测（与关注态重排同口径 72pt）；停稳时见下方两个回调强制重测。
+        if !entryGIFRows.isEmpty {
+            let offsetY = scrollView.contentOffset.y
+            if lastGIFVisibleRefreshOffsetY == nil || abs(offsetY - (lastGIFVisibleRefreshOffsetY ?? 0)) >= followReorderMinScrollDelta {
+                lastGIFVisibleRefreshOffsetY = offsetY
+                updateVisibleEntryGIFs()
+            }
+        }
         // 加载三件套·加载更多：滑到离底部一屏时预加载下一页（复用现有
         // loadMore，三组各按本组游标发请求；loading/失败/无更多时守卫拦住）。
         if showingResults, !isLoadingMore, !loadMoreFailed,
@@ -713,12 +730,22 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         if !decelerate, !followStatePendingIds.isEmpty {
             requestFollowStatesForVisibleRows()
         }
+        // 内联 GIF：停稳时强制重测一次，停稳态可见行开播、离屏行停播。
+        if !entryGIFRows.isEmpty {
+            lastGIFVisibleRefreshOffsetY = scrollView.contentOffset.y
+            updateVisibleEntryGIFs()
+        }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         // r11-11：减速停稳时强制重排一次，停稳态队列与改前一致。
         if !followStatePendingIds.isEmpty {
             requestFollowStatesForVisibleRows()
+        }
+        // 内联 GIF：停稳时强制重测一次，停稳态可见行开播、离屏行停播。
+        if !entryGIFRows.isEmpty {
+            lastGIFVisibleRefreshOffsetY = scrollView.contentOffset.y
+            updateVisibleEntryGIFs()
         }
     }
 
@@ -843,6 +870,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             }
         }
         startLimitedExpiryTimer()
+        // 内联 GIF：详情返回时按视口重开（盖住时已全部停播）。
+        refreshVisibleEntryGIFs()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -870,6 +899,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 审计 26-21：停框内圈与状态区转圈（旧回包被序号守卫丢弃，不会收尾）。
         stopSearchSpinnersForLeave()
         stopLimitedExpiryTimer()
+        // 内联 GIF：详情盖住本页时全部停播，回来由 viewDidAppear 重开。
+        stopAllEntryGIFs()
     }
 
     /// 切页生命周期 7 号（最小化）：容器切页只改 isHidden，本回调不触发，
@@ -896,6 +927,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 审计 26-21：停框内圈与状态区转圈（旧回包被序号守卫丢弃，不会收尾）。
         stopSearchSpinnersForLeave()
         stopLimitedExpiryTimer()
+        // 内联 GIF：切 tab 离页时全部停播，回来由 pageDidReturn 按视口重开。
+        stopAllEntryGIFs()
     }
 
     /// T3：切回结果页——搜索词（searchField.text）与结果行离页时原样保留，
@@ -908,6 +941,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         if view.transform != .identity {
             view.transform = .identity
         }
+        // 内联 GIF：回页时按视口重开（离页时已全部停播）。
+        refreshVisibleEntryGIFs()
         guard showingResults, let savedY = savedResultsOffsetY else { return }
         startLimitedExpiryTimer()
         scrollView.layoutIfNeeded()
@@ -2546,6 +2581,13 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         rowEntryIds = []
         entryRowById = [:]
         userRowByKey = [:]
+        // 内联 GIF：结果区失效时覆盖层整批清掉（停播、摘图层），登记清空。
+        for holder in entryGIFRows {
+            holder.body.clear()
+            holder.title.clear()
+        }
+        entryGIFRows = []
+        lastGIFVisibleRefreshOffsetY = nil
         // 审计三轮 06：内容签名与行映射同步清空。
         entryRowContentSignatures = [:]
         userRowContentSignatures = [:]
@@ -2740,6 +2782,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         animateResultRows(query: query)
         // S5：渲染完成、行帧已定，可见行（+下一屏）的关注状态优先请求。
         requestFollowStatesForVisibleRows()
+        // 内联 GIF：布局落位后按视口贴图＋开播（行宽此时已定）。
+        refreshVisibleEntryGIFs()
         // sweep32-2：尾行由 updateSearchFooter 按翻页态算（有下一批即亮“加载更多”）。
         updateSearchFooter()
     }
@@ -2919,6 +2963,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 userRowByKey[key] = row
             }
         }
+        // 内联 GIF：复用重渲后剪掉已离栈的行（覆盖层清掉、登记摘掉）。
+        pruneDetachedEntryGIFRows()
     }
 
     /// 第七轮 01＋02：搜索保位锚点——首个可见结果行的稳定 key
@@ -3062,6 +3108,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         }
         // S5：新行帧已定，可见行（+下一屏）的关注状态优先请求。
         requestFollowStatesForVisibleRows()
+        // 内联 GIF：新行布局落位后按视口贴图＋开播。
+        refreshVisibleEntryGIFs()
     }
 
     /// 把一组新行插到指定分区的末尾（分区头之后、下个分区头之前）；
@@ -3560,6 +3608,24 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         constraints.append(row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44))
         NSLayoutConstraint.activate(constraints)
 
+        // 内联 GIF 覆盖层（卡片／详情／时间线同款）：[gif:] 动图只靠它逐帧
+        // 换附件播，不接就只剩首帧静态图；标题＋正文各配一个。建行时只登记
+        // （此时行宽为 0、内部 update 直接短路），布局落位后由
+        // refreshVisibleEntryGIFs 按视口逐行贴图＋开关；长按与卡片同款，
+        // 弹“添加表情”。行摘掉时随 entryGIFRows 剪掉（见 prune）。
+        let gifHolder = BearySearchEntryGIFRow(row: row)
+        entryGIFRows.append(gifHolder)
+        gifHolder.body.attach(to: contentLabel, gifKeys: entry.images ?? [], onLongPressGIF: { [weak self] rand in
+            guard let self = self,
+                  let fullKey = BearyGIF.fullKey(for: rand, in: entry.images ?? []) else { return }
+            BearyGIFAddPresenter.presentAddGIF(from: self.view, fullKey: fullKey)
+        })
+        gifHolder.title.attach(to: titleLabel, gifKeys: entry.images ?? [], onLongPressGIF: { [weak self] rand in
+            guard let self = self,
+                  let fullKey = BearyGIF.fullKey(for: rand, in: entry.images ?? []) else { return }
+            BearyGIFAddPresenter.presentAddGIF(from: self.view, fullKey: fullKey)
+        })
+
         entryRowById[entryId] = row
         // 审计三轮 06：记下本行内容签名，供同关键词重渲比对复用。
         entryRowContentSignatures[entryId] = entryRowContentSignature(entry: entry, isMineGroup: isMineGroup)
@@ -3825,6 +3891,60 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 的重排同样记，之后滚动不足一行不再重复测量）。
         lastFollowReorderOffsetY = scrollView.contentOffset.y
         pumpFollowStateQueue()
+    }
+
+    // MARK: - 搜索行内联 GIF（卡片同款）
+
+    /// 内联 GIF 可见性全量刷新：布局落位后贴图＋按视口开关。渲染完成、
+    /// 回页、详情返回时调（行宽此时已定，update 才能算出附件矩形）。
+    private func refreshVisibleEntryGIFs() {
+        guard !entryGIFRows.isEmpty else { return }
+        scrollView.layoutIfNeeded()
+        updateVisibleEntryGIFs()
+    }
+
+    /// 内联 GIF 可见性轻量刷新（滚动时调，不触发布局）：视口内的行
+    /// update 贴图＋开播（update 按文本／宽度签名短路，未变不重算；
+    /// 离屏行的 GIF 不加载、不解帧），滚出视口的行停在首帧。
+    /// 只播可见行、离开即停，不让搜索长列表一直烧电。
+    private func updateVisibleEntryGIFs() {
+        guard !entryGIFRows.isEmpty else { return }
+        let visible = scrollView.bounds
+        for holder in entryGIFRows {
+            guard let row = holder.row, row.superview != nil else { continue }
+            let isVisible = visible.intersects(row.convert(row.bounds, to: scrollView))
+            if isVisible {
+                holder.body.update()
+                holder.title.update()
+                holder.body.setVisible(true)
+                holder.title.setVisible(true)
+            } else {
+                holder.body.setVisible(false)
+                holder.title.setVisible(false)
+            }
+        }
+    }
+
+    /// 全部停播（切 tab／详情盖住时调）：覆盖层切首帧，回来由
+    /// refreshVisibleEntryGIFs 按视口重开。
+    private func stopAllEntryGIFs() {
+        for holder in entryGIFRows {
+            holder.body.setVisible(false)
+            holder.title.setVisible(false)
+        }
+    }
+
+    /// 复用重渲后剪掉已离栈的行：覆盖层清掉（停播、摘图层），登记摘掉；
+    /// 复用命中的行保留，覆盖层随行继续用。
+    private func pruneDetachedEntryGIFRows() {
+        entryGIFRows.removeAll { holder in
+            guard let row = holder.row, row.superview != nil else {
+                holder.body.clear()
+                holder.title.clear()
+                return true
+            }
+            return false
+        }
     }
 
     private func refreshFollowButtons() {
@@ -4217,6 +4337,19 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 // 同款；按钮无背景无描边，图标色取动态 BearyColors.ink，故深浅切换无需重刷。
 // 状态口径：加载中与成功态沿用现有行为（空白图 / 落图，重试图标隐藏）；
 // 仅失败态亮重试图标，点它重新走 load()（先藏图标回到加载态），成功后图标消失。
+/// 搜索行内联 GIF 覆盖层持有者（卡片同款，标题＋正文各一）：行弱引用，
+/// 行离栈／释放后由 pruneDetachedEntryGIFRows 剪掉。
+private final class BearySearchEntryGIFRow {
+
+    weak var row: UIButton?
+    let body = BearyInlineGIFOverlay()
+    let title = BearyInlineGIFOverlay()
+
+    init(row: UIButton) {
+        self.row = row
+    }
+}
+
 // 代际守卫（消息页 avatarLoadGeneration 同款）：每次 load() 代际 +1，失败回调
 // 凭捕获的代际与当前代际比对，不一致一律丢弃——行重建（本页每次渲染整体重建
 // 结果区，旧行连同 holder 一起被 clearResultRows 丢弃）、换图、重试后，
