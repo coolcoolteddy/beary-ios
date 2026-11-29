@@ -25,8 +25,12 @@ final class BearyTopBar: UIView {
     /// 标题：17 bold 居中，调用方事后改 text / isHidden 即可。
     let titleLabel: UILabel
 
+    /// 本栏高：init 参数存下来，供 heightConstraint 懒初始化用。
+    private let barHeight: CGFloat
+
     /// 本栏高约束：调用方改 constant 即可（如个人页 modal 44／容器态 0），不用另建。
-    let heightConstraint: NSLayoutConstraint
+    /// 懒初始化——高约束要挂 heightAnchor，须等 super.init 之后才能建。
+    private(set) lazy var heightConstraint: NSLayoutConstraint = heightAnchor.constraint(equalToConstant: barHeight)
 
     private var onBack: (() -> Void)?
 
@@ -36,6 +40,7 @@ final class BearyTopBar: UIView {
     ///   - backgroundColor: 栏底色，默认 bg；个人页传 .clear（吸顶条已接管背景）。
     ///   - onBack: 返回钮点按回调。
     init(title: String? = nil, height: CGFloat = defaultHeight, backgroundColor: UIColor = BearyColors.bg, onBack: (() -> Void)? = nil) {
+        self.barHeight = height
         self.onBack = onBack
         backButton = BearyHit44Button(type: .system)
         backButton.translatesAutoresizingMaskIntoConstraints = false
@@ -53,7 +58,6 @@ final class BearyTopBar: UIView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         self.backgroundColor = backgroundColor
-        heightConstraint = heightAnchor.constraint(equalToConstant: height)
         addSubview(backButton)
         addSubview(titleLabel)
         backButton.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
