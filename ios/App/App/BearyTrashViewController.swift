@@ -74,6 +74,8 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     private var restoreEntries = BearyRowButtonLookup<TrashItem>(id: \.entryIdentifier)
     private var purgeEntries = BearyRowButtonLookup<TrashItem>(id: \.entryIdentifier)
     private var rowViewsByIdentifier: [String: UIView] = [:]
+    /// 行摘要内联 GIF 覆盖层（卡片同款）：按行视图登记，行移除时一并清理。
+    private var rowGIFOverlays: [ObjectIdentifier: BearyInlineGIFOverlay] = [:]
     /// A8：meta 行标签——复用行靠它找到 metaLabel 重算日期/天数（本文件内无其他 tag 使用）。
     private static let trashMetaLabelTag = 9917
     /// 真跟手左滑：当前正在被手指拖动的行（同一时刻只可能有一行在拖）；
@@ -158,6 +160,8 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         super.viewDidLayoutSubviews()
         // 列宽由 bounds 直接派生（见 updateColumnWidth）；值不变时不写，避免布局循环。
         updateColumnWidth()
+        // 行摘要 GIF 跟帧刷新（行宽落位后算附件矩形，签名未变时内部短路）。
+        for overlay in rowGIFOverlays.values { overlay.update() }
     }
 
     /// 列宽直派：仅 iPad 且宽 ≥821 取 600 居中、其余取全宽减 32（两侧各 16），与旧口径一致。
@@ -884,6 +888,8 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         for arranged in listStack.arrangedSubviews where registeredViews.contains(ObjectIdentifier(arranged)) == false {
             listStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
+            rowGIFOverlays[ObjectIdentifier(arranged)]?.clear()
+            rowGIFOverlays[ObjectIdentifier(arranged)] = nil
         }
         // 未登记行只有无 identifier 的行：其按钮登记随行重建一并清掉，避免每刷攒一笔已离场按钮。
         restoreEntries.removeAll { $0.entryIdentifier.isEmpty }
@@ -893,6 +899,8 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
             if let rowView = rowViewsByIdentifier[identifier] {
                 listStack.removeArrangedSubview(rowView)
                 rowView.removeFromSuperview()
+                rowGIFOverlays[ObjectIdentifier(rowView)]?.clear()
+                rowGIFOverlays[ObjectIdentifier(rowView)] = nil
             }
             rowViewsByIdentifier[identifier] = nil
             restoreEntries.removeAll(id: identifier)
@@ -1009,6 +1017,10 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         summaryStyle.lineHeightMultiple = 1.6
         summaryStyle.lineBreakMode = .byCharWrapping
         summaryLabel.attributedText = BearyText.inlineAttributedText(from: trashSummary(trashValue), font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: summaryStyle, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: trashValue.imageKeys)
+        // 摘要内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
+        let gifOverlay = BearyInlineGIFOverlay()
+        gifOverlay.attach(to: summaryLabel, gifKeys: trashValue.imageKeys ?? [])
+        rowGIFOverlays[ObjectIdentifier(rowView)] = gifOverlay
 
         let metaLabel = UILabel()
         metaLabel.numberOfLines = 0
