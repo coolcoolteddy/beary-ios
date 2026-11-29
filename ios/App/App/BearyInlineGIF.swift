@@ -9,8 +9,9 @@ import UniformTypeIdentifiers
 // images 数组走（发布/更新/GC 共用照片口径）；旧客户端看不到图时只显示
 // 记号原文，不崩。记号名仍叫 gif，常规图片（JPEG/PNG）也走同一记号；
 // 只有 .gif 才播动画，非 gif 只显首帧静态图。卡片/详情/时间线用覆盖层
-// 播动画（UILabel 不能直接播附件动画）；编辑器里只显首帧静态图（与心情
-// 附件同款静态口径，动画在卡片/详情/时间线里播）。减动效下一律首帧静态图；
+// 播动画（UILabel 不能直接播附件动画）；编辑器正文/标题是 UITextView，
+// 附件同样只画首帧，动画走同一覆盖层的 UITextView 宿主版（覆盖视图不收
+// 触摸、不拦点按与选区）。减动效下一律首帧静态图；
 // 覆盖层监听减动效变化，已显示的 GIF 在开关打开后立即切静帧、关闭后恢复
 // 动画（第 25 轮 7）。
 // 服务端口径（见 ~/workspace/beary-gif-upload-server.diff）：GIF 解码后
@@ -374,6 +375,10 @@ enum BearyGIF {
 final class BearyInlineGIFOverlay: NSObject {
 
     private weak var label: UILabel?
+    /// 编辑器宿主（UITextView）：与 label 二选一；textView 的覆盖视图
+    /// 不收触摸（点按／选区／滚动全落到 textView 本身），不挂长按／
+    /// 点按手势、不设读屏入口（读屏走 textView 自身）。
+    private weak var textView: UITextView?
     private var gifKeys: [String] = []
     private var views: [String: UIImageView] = [:]
     private var animatedImages: [String: UIImage] = [:]
@@ -416,13 +421,15 @@ final class BearyInlineGIFOverlay: NSObject {
     }
 
     /// 按当前减动效/可见/流量节省状态重刷全部覆盖视图的图；有限循环 GIF 在此
-    /// （重）新计时，播完停在末帧。
+    /// （重）新计时，播完停在末帧。textView 宿主末尾再按可见区刷每张图的
+    /// 播／停（滚出屏的仍切首帧）。
     private func refreshViewImages() {
         for (id, view) in views {
             let rand = id.components(separatedBy: "#").first ?? ""
             view.image = effectiveImage(for: rand)
         }
         rearmLoopStops()
+        if textView != nil { updateVisibility() }
     }
 
     /// 有限循环 GIF：播完（单次时长 × 次数）后停在末帧；无限循环/减动效/
@@ -460,6 +467,24 @@ final class BearyInlineGIFOverlay: NSObject {
         label.isUserInteractionEnabled = true
         if self.label !== label || self.gifKeys != gifKeys {
             self.label = label
+            self.textView = nil
+            self.gifKeys = gifKeys
+            lastSignature = ""
+            lastWidth = 0
+        }
+        update()
+    }
+
+    /// 绑 UITextView（编辑器正文／标题）+ 本篇 images 里的 key；调后即按
+    /// 当前 attributedText 贴图。打字／删字／重建后重复调（同一 textView +
+    /// 同一批 key 时不重置签名，update 内部按文本／宽度签名短路）。
+    /// 与 label 版不同：不改 textView 的交互（它本身收触摸），覆盖视图
+    /// 不收触摸、不挂手势，点按／选区／滚动全落到 textView 本身。
+    func attach(to textView: UITextView, gifKeys: [String], onLongPressGIF: ((String) -> Void)? = nil) {
+        self.onLongPressGIF = onLongPressGIF
+        if self.textView !== textView || self.gifKeys != gifKeys {
+            self.label = nil
+            self.textView = textView
             self.gifKeys = gifKeys
             lastSignature = ""
             lastWidth = 0
@@ -503,7 +528,12 @@ final class BearyInlineGIFOverlay: NSObject {
     }
 
     /// 宽或文本变化时重算矩形（label 布局落位后调；无 GIF 附件时直接返回）。
+    /// textView 宿主走 updateTextView（矩形用 textView 自身 layoutManager 算）。
     func update() {
+        if let textView = textView {
+            updateTextView(textView)
+            return
+        }
         guard let label = label, let attributed = label.attributedText, attributed.length > 0,
               label.bounds.width > 0 else {
             clear()
@@ -553,6 +583,78 @@ final class BearyInlineGIFOverlay: NSObject {
         }
     }
 
+    /// UITextView 宿主版 update：矩形用 textView 自身 layoutManager 算
+    /// （内容坐标，覆盖视图是 textView 的子视图、随内容一起滚，滚动时
+    /// 不用重算位置）；打字只动附件位置时签名变化即重算；签名不变时
+    /// 只重试失败的 GIF。末尾按可见区刷每张图的播／停。
+    private func updateTextView(_ textView: UITextView) {
+        guard let attributed = textView.attributedText, attributed.length > 0,
+              textView.bounds.width > 0 else {
+            clear()
+            return
+        }
+        let signature = layoutSignature(textView: textView, attributed: attributed)
+        if signature == lastSignature {
+            // 签名不变时不再重算矩形，但之前失败的 GIF 要重载（第 25 轮 68
+            // 同款）；可见性仍要刷（滚动可能刚把某张 GIF 带进／带出屏）。
+            retryFailedGIFs()
+            updateVisibility()
+            return
+        }
+        lastSignature = signature
+        lastWidth = textView.bounds.width
+        let rects = attachmentRects(textView: textView, attributed: attributed)
+        var seen: Set<String> = []
+        for item in rects {
+            let (id, rand, rect) = item
+            seen.insert(id)
+            if let view = views[id] {
+                if view.frame != rect { view.frame = rect }
+                continue
+            }
+            let view = UIImageView()
+            view.contentMode = .scaleAspectFit
+            view.clipsToBounds = true
+            // 编辑器里覆盖视图不收触摸：点按落点、选区、滚动全走 textView；
+            // 不挂长按／点按手势，不设读屏入口（读屏走 textView 自身）。
+            view.isUserInteractionEnabled = false
+            view.frame = rect
+            view.image = effectiveImage(for: rand)
+            textView.addSubview(view)
+            views[id] = view
+            loadGIF(randKey: rand)
+        }
+        for (id, view) in views where seen.contains(id) == false {
+            view.removeFromSuperview()
+            views.removeValue(forKey: id)
+        }
+        updateVisibility()
+    }
+
+    /// UITextView 宿主版逐张可见性：每张覆盖视图按自身矩形是否落在当前
+    /// 可见区（含 80pt 预留边）切动画／首帧；滚动时调用方调这里即可，
+    /// 矩形是内容坐标、不用重算。label 宿主不用（整 label 一起显隐）。
+    /// 同图重复赋值会让 UIImageView 从头播，滚动每 tick 都赋值即反复
+    /// 重播、看着像卡住，故只在目标图变了时才赋值（sameImage 判同一实例）。
+    func updateVisibility() {
+        guard let textView = textView else { return }
+        let visibleRect = CGRect(origin: textView.contentOffset, size: textView.bounds.size).insetBy(dx: 0, dy: -80)
+        for (id, view) in views {
+            let rand = id.components(separatedBy: "#").first ?? ""
+            let onScreen = visibleRect.intersects(view.frame)
+            let want: UIImage? = onScreen ? effectiveImage(for: rand) : firstFrames[rand]
+            if !sameImage(view.image, want) { view.image = want }
+        }
+    }
+
+    private func sameImage(_ a: UIImage?, _ b: UIImage?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): return true
+        case (let x?, let y?): return x === y
+        default: return false
+        }
+    }
+
     /// 布局缓存签名（第 25 轮 67）：除旧口径的文本 hash、行数、宽度外，
     /// 再含 label 字体、全文段落行高参数与各 GIF 附件尺寸；任一变化都
     /// 作废缓存、重算矩形。
@@ -562,6 +664,31 @@ final class BearyInlineGIFOverlay: NSObject {
         parts.append("\(label.numberOfLines)")
         parts.append("\(label.bounds.width)")
         parts.append("\(label.font.fontName)-\(label.font.pointSize)")
+        var paraParts: [String] = []
+        attributed.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: attributed.length), options: []) { value, _, _ in
+            guard let style = value as? NSParagraphStyle else { return }
+            let p = "\(style.lineSpacing)/\(style.minimumLineHeight)/\(style.maximumLineHeight)/\(style.lineHeightMultiple)"
+            if !paraParts.contains(p) { paraParts.append(p) }
+        }
+        parts.append(paraParts.joined(separator: ","))
+        var attachParts: [String] = []
+        attributed.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributed.length), options: []) { value, _, _ in
+            guard let attachment = value as? NSTextAttachment else { return }
+            let s = "\(attachment.bounds.size.width)x\(attachment.bounds.size.height)"
+            if !attachParts.contains(s) { attachParts.append(s) }
+        }
+        parts.append(attachParts.joined(separator: ","))
+        return parts.joined(separator: "#")
+    }
+
+    /// UITextView 宿主版布局签名：文本 hash、视图宽、textView 字体、
+    /// 全文段落行高参数与各 GIF 附件尺寸；任一变化都作废缓存、重算矩形。
+    /// 附件尺寸本身随生效字号变（字号 ×1.875），故字号不用另进签名。
+    private func layoutSignature(textView: UITextView, attributed: NSAttributedString) -> String {
+        var parts: [String] = []
+        parts.append("\(attributed.string.hashValue)")
+        parts.append("\(textView.bounds.width)")
+        if let font = textView.font { parts.append("\(font.fontName)-\(font.pointSize)") }
         var paraParts: [String] = []
         attributed.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: attributed.length), options: []) { value, _, _ in
             guard let style = value as? NSParagraphStyle else { return }
@@ -642,6 +769,28 @@ final class BearyInlineGIFOverlay: NSObject {
         return out
     }
 
+    /// 用 textView 自身 layoutManager 算 GIF 附件矩形（textView 坐标系
+    /// = 容器坐标 + textContainerInset）；id = rand + 字符位置。
+    /// glyphRange／boundingRect 会按需排版该段，不另建 NSTextStorage、
+    /// 不全量 ensureLayout。只认 [gif:] 附件（inlineGifKeyAttribute），
+    /// [mood:] 熊脸是静态 PNG、不贴覆盖层。
+    private func attachmentRects(textView: UITextView, attributed: NSAttributedString) -> [(id: String, rand: String, rect: CGRect)] {
+        let layout = textView.layoutManager
+        let container = textView.textContainer
+        let inset = textView.textContainerInset
+        var out: [(String, String, CGRect)] = []
+        attributed.enumerateAttribute(BearyText.inlineGifKeyAttribute, in: NSRange(location: 0, length: attributed.length), options: []) { value, range, _ in
+            guard let rand = value as? String, !rand.isEmpty else { return }
+            let glyphRange = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            guard glyphRange.location != NSNotFound, glyphRange.length > 0 else { return }
+            var rect = layout.boundingRect(forGlyphRange: glyphRange, in: container)
+            rect = rect.offsetBy(dx: inset.left, dy: inset.top)
+            guard rect.width > 0, rect.height > 0 else { return }
+            out.append(("\(rand)#\(range.location)", rand, rect))
+        }
+        return out
+    }
+
     private func loadGIF(randKey: String) {
         guard loadingKeys.contains(randKey) == false, animatedImages[randKey] == nil else { return }
         guard let fullKey = BearyGIF.fullKey(for: randKey, in: gifKeys),
@@ -679,6 +828,10 @@ final class BearyInlineGIFOverlay: NSObject {
                     view.image = self.effectiveImage(for: rand)
                 }
                 self.rearmLoopStops()
+                // textView 宿主：刚到站的图先按 effectiveImage 贴上，滚出屏
+                // 的再由 updateVisibility 切回首帧（不加这句，离屏 GIF 会
+                // 在后台一直播动画）。
+                if self.textView != nil { self.updateVisibility() }
             }
         }
     }

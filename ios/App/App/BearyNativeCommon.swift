@@ -3241,7 +3241,7 @@ enum BearyText {
     }
     /// 记号 → GIF 附件：尺寸与心情同款（字号 1.875 倍、descender 基线）；
     /// image 是首帧（有缓存首帧时用它，否则 surface2 圆角占位）；动画不走
-    /// 附件——编辑器只显首帧静态图，卡片/详情/时间线走覆盖层播。
+    /// 附件——卡片/详情/时间线与编辑器正文/标题都走覆盖层播动画。
     static func inlineGIFAttachment(randKey: String, font: UIFont, firstFrame: UIImage? = nil) -> NSAttributedString? {
         guard inlineGIFToken(for: randKey) != nil else { return nil }
         let emoteSize = font.pointSize * 1.875
