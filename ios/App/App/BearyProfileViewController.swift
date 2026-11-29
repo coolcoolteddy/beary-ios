@@ -4042,10 +4042,12 @@ class BearyProfileViewController: UIViewController {
     /// 时不发，只把按钮刷回已确认态。
     private func requestFollow(target: BearyFollowState, authorId: Int, requestSeq: Int) {
         followInFlight = true
+        BearyPendingVisual.begin(for: followButton)
         let completion: (Result<BearyAPI.FriendOkResponse, APIError>) -> Void = { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 guard requestSeq == self.followActionSeq else {
+                    BearyPendingVisual.end(for: self.followButton)
                     self.followInFlight = false
                     self.drainPendingFollow()
                     return
@@ -4079,6 +4081,7 @@ class BearyProfileViewController: UIViewController {
                             BearyOfflineOutbox.enqueueFollow(userId: authorId, target: target)
                         }
                         BearyToast.show(in: self.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
+                        BearyPendingVisual.end(for: self.followButton)
                         self.followInFlight = false
                         return
                     }
@@ -4102,6 +4105,9 @@ class BearyProfileViewController: UIViewController {
                         BearyToast.show(in: self.view, message: message)
                     }
                 }
+                // 结算即结束待定态——放在补发之前，补发会重新 begin，
+                // 不被本次的 end 取消。
+                BearyPendingVisual.end(for: self.followButton)
                 self.followInFlight = false
                 self.drainPendingFollow()
             }

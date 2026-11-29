@@ -4016,12 +4016,16 @@ class BearyDiaryCardCell: UITableViewCell {
     private func submitLike(entryId: String, targetLiked: Bool) {
         likeInFlight = true
         let reqSeq = likeState.beginRequest()
+        // 超 800ms 未确认才给轻量待定态（图标变淡）；800ms 内回包则延迟
+        // 根本没触发过，点按瞬间仍是最终态。
+        BearyPendingVisual.begin(for: likeButton)
         BearyAPI.shared.toggleLike(id: entryId, liked: targetLiked) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 // 代次守卫：复用换条或已有更新点按时，过期回包直接丢弃；
                 // 复用换条时同时清在途标记——新条的点按不再被旧条的在途态拦住。
                 guard strongSelf.cellEntryId == entryId, strongSelf.likeState.isCurrent(reqSeq) else {
+                    BearyPendingVisual.end(for: strongSelf.likeButton)
                     strongSelf.likeInFlight = false
                     strongSelf.drainPendingLike()
                     return
@@ -4053,6 +4057,8 @@ class BearyDiaryCardCell: UITableViewCell {
                             BearyOfflineOutbox.enqueueLike(entryId: entryId, liked: targetLiked)
                         }
                         strongSelf.showOfflineQueuedToast()
+                        // 结算即结束待定态（意图已落盘排队，本次请求不再补发）。
+                        BearyPendingVisual.end(for: strongSelf.likeButton)
                         strongSelf.likeInFlight = false
                         return
                     } else {
@@ -4071,6 +4077,9 @@ class BearyDiaryCardCell: UITableViewCell {
                         }
                     }
                 }
+                // 结算即结束待定态——放在补发之前，补发会重新 begin，
+                // 不被本次的 end 取消。
+                BearyPendingVisual.end(for: strongSelf.likeButton)
                 strongSelf.likeInFlight = false
                 strongSelf.drainPendingLike()
             }
@@ -4146,12 +4155,14 @@ class BearyDiaryCardCell: UITableViewCell {
     private func submitBookmark(entryId: String, target: Bool) {
         bookmarkInFlight = true
         let reqSeq = bookmarkState.beginRequest()
+        BearyPendingVisual.begin(for: bookmarkButton)
         BearyAPI.shared.toggleBookmark(id: entryId) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 // 代次守卫：复用换条或已有更新点按时，过期回包直接丢弃；
                 // 复用换条时同时清在途标记——新条的点按不再被旧条的在途态拦住。
                 guard strongSelf.cellEntryId == entryId, strongSelf.bookmarkState.isCurrent(reqSeq) else {
+                    BearyPendingVisual.end(for: strongSelf.bookmarkButton)
                     strongSelf.bookmarkInFlight = false
                     strongSelf.drainPendingBookmark()
                     return
@@ -4177,6 +4188,8 @@ class BearyDiaryCardCell: UITableViewCell {
                             BearyOfflineOutbox.enqueueBookmark(entryId: entryId, bookmarked: target)
                         }
                         strongSelf.showOfflineQueuedToast()
+                        // 结算即结束待定态（意图已落盘排队，本次请求不再补发）。
+                        BearyPendingVisual.end(for: strongSelf.bookmarkButton)
                         strongSelf.bookmarkInFlight = false
                         return
                     } else {
@@ -4194,6 +4207,9 @@ class BearyDiaryCardCell: UITableViewCell {
                         }
                     }
                 }
+                // 结算即结束待定态——放在补发之前，补发会重新 begin，
+                // 不被本次的 end 取消。
+                BearyPendingVisual.end(for: strongSelf.bookmarkButton)
                 strongSelf.bookmarkInFlight = false
                 strongSelf.drainPendingBookmark()
             }

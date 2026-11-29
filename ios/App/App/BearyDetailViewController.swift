@@ -3040,11 +3040,13 @@ final class BearyDetailViewController: UIViewController {
     /// 时不发，只把按钮刷回已确认态。
     private func requestFollow(target: BearyFollowState, authorId: Int, requestSeq: Int) {
         followInFlight = true
+        BearyPendingVisual.begin(for: followButton)
         let completion: (Result<BearyAPI.FriendOkResponse, APIError>) -> Void = { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 guard requestSeq == self.followActionSeq,
                       authorId == self.entry.authorId else {
+                    BearyPendingVisual.end(for: self.followButton)
                     self.followInFlight = false
                     self.drainPendingFollow()
                     return
@@ -3072,6 +3074,7 @@ final class BearyDetailViewController: UIViewController {
                             BearyOfflineOutbox.enqueueFollow(userId: authorId, target: target)
                         }
                         BearyToast.show(in: self.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
+                        BearyPendingVisual.end(for: self.followButton)
                         self.followInFlight = false
                         return
                     }
@@ -3095,6 +3098,9 @@ final class BearyDetailViewController: UIViewController {
                         BearyToast.show(in: self.view, message: message)
                     }
                 }
+                // 结算即结束待定态——放在补发之前，补发会重新 begin，
+                // 不被本次的 end 取消。
+                BearyPendingVisual.end(for: self.followButton)
                 self.followInFlight = false
                 self.drainPendingFollow()
             }
@@ -4186,11 +4192,15 @@ final class BearyDetailViewController: UIViewController {
         }
         let reqSeq = likeState.beginRequest()
         likeInFlight = true
+        BearyPendingVisual.begin(for: likeButton)
         BearyAPI.shared.toggleLike(id: entryId, liked: targetLiked) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 // 代次守卫：已有更新点按时，过期回包直接丢弃。
-                guard self.likeState.isCurrent(reqSeq) else { return }
+                guard self.likeState.isCurrent(reqSeq) else {
+                    BearyPendingVisual.end(for: self.likeButton)
+                    return
+                }
                 self.likeState.markConfirmed(reqSeq)
                 BearyIconMotion.animateIconScale(on: self.likeButton, to: 1)
                 switch result {
@@ -4216,6 +4226,8 @@ final class BearyDetailViewController: UIViewController {
                             BearyOfflineOutbox.enqueueLike(entryId: entryId, liked: targetLiked)
                         }
                         BearyToast.show(in: self.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
+                        // 结算即结束待定态（意图已落盘排队，本次请求不再补发）。
+                        BearyPendingVisual.end(for: self.likeButton)
                         self.likeInFlight = false
                         return
                     } else {
@@ -4234,6 +4246,9 @@ final class BearyDetailViewController: UIViewController {
                         }
                     }
                 }
+                // 结算即结束待定态——放在补发之前，补发会重新 begin，
+                // 不被本次的 end 取消。
+                BearyPendingVisual.end(for: self.likeButton)
                 self.likeInFlight = false
                 if let pending = self.pendingLikeTarget {
                     self.pendingLikeTarget = nil
@@ -4299,11 +4314,13 @@ final class BearyDetailViewController: UIViewController {
     private func submitBookmark(entryId: String, target: Bool) {
         bookmarkInFlight = true
         let reqSeq = bookmarkState.beginRequest()
+        BearyPendingVisual.begin(for: bookmarkButton)
         BearyAPI.shared.toggleBookmark(id: entryId) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 // 代次守卫：已有更新点按时，过期回包直接丢弃。
                 guard self.bookmarkState.isCurrent(reqSeq) else {
+                    BearyPendingVisual.end(for: self.bookmarkButton)
                     self.bookmarkInFlight = false
                     self.drainPendingBookmark()
                     return
@@ -4328,6 +4345,8 @@ final class BearyDetailViewController: UIViewController {
                             BearyOfflineOutbox.enqueueBookmark(entryId: entryId, bookmarked: target)
                         }
                         BearyToast.show(in: self.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
+                        // 结算即结束待定态（意图已落盘排队，本次请求不再补发）。
+                        BearyPendingVisual.end(for: self.bookmarkButton)
                         self.bookmarkInFlight = false
                         return
                     } else {
@@ -4344,6 +4363,9 @@ final class BearyDetailViewController: UIViewController {
                         }
                     }
                 }
+                // 结算即结束待定态——放在补发之前，补发会重新 begin，
+                // 不被本次的 end 取消。
+                BearyPendingVisual.end(for: self.bookmarkButton)
                 self.bookmarkInFlight = false
                 self.drainPendingBookmark()
             }
