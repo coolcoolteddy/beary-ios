@@ -1183,9 +1183,6 @@ class BearyEditProfileViewController: UIViewController {
         presentImagePicker()
     }
 
-    /// 景深背景新页的 EdgeDismiss 强持有（仅窄屏全屏路用，见 presentDepthBackgroundPicker）。
-    private var depthPickerEdgeDismiss: BearyEdgeDismissController?
-
     /// 封面来源选择框（个人页 2026-11-06 改令后挪到本页，个人页旧款同款
     /// 底部弹窗）：图库走既有换封面流程（选图／裁剪／
     /// 上传链路不变，见 coverTapped）；景深背景进新页选主题。
@@ -1202,34 +1199,20 @@ class BearyEditProfileViewController: UIViewController {
 
     /// 景深背景新页：当前主题与 Plus 态传过去，点按回本页应用（门控／失败
     /// 由 handleDepthThemePicked 弹 toast）；应用成功新页自行关闭。
-    /// 呈现口径与个人页旧款同款（窄屏全屏＋左边缘右滑，宽屏默认呈现）。
+    /// 底部 sheet（BearySystemSheet，2026-11-30 弹窗版）：抓手下滑／点外面
+    /// 关闭，无 ×、无「取消」；预览卡上不叠头像名字（Li 纠正，2026-11-30）。
     private func presentDepthBackgroundPicker() {
         // 进选择页前按共享会话重读一次 Plus 态：本页打开期间刚到账的 Plus
         //（邀请绑定后 refreshMe 已写回 currentUser）不等下次进页即生效。
         fetchedPlus = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
-        // 预览顶部叠头像＋名字（画出来像个人页封面的样子）；昵称取当前输入，
-        // 为空时回落到进页时的初值。
-        let pickerDisplayName = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let picker = BearyDepthBackgroundViewController(
             currentTheme: storedFestivalTheme(),
             isPlus: fetchedPlus,
-            avatarImage: avatarImageView.image,
-            displayName: pickerDisplayName.isEmpty ? initialDisplayName : pickerDisplayName,
             onPick: { [weak self] theme, isPlus in
                 guard let strongSelf = self else { return false }
                 return strongSelf.handleDepthThemePicked(theme, isPlus: isPlus)
             })
-        // 全站返回手势补齐：窄屏（iPhone）时本页是自动全屏，没有左边缘
-        // 滑，改走 EdgeDismiss；宽屏（iPad）时本页是居中 sheet，自带下滑
-        // 关闭，不改呈现方式、不接 EdgeDismiss（免得 slide 动画盖掉 sheet）。
-        if traitCollection.horizontalSizeClass == .compact {
-            picker.modalPresentationStyle = .fullScreen
-            let depthPickerEdgeDismiss = BearyEdgeDismissController()
-            depthPickerEdgeDismiss.attach(to: picker)
-            picker.transitioningDelegate = depthPickerEdgeDismiss
-            self.depthPickerEdgeDismiss = depthPickerEdgeDismiss
-        }
-        present(picker, animated: BearyMotion.animated(true))
+        BearySystemSheet.present(picker, from: self)
     }
 
     /// 景深背景应用（个人页旧款 handleFestivalThemePicked 同款口径）：
