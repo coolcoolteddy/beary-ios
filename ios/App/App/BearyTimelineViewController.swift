@@ -7037,13 +7037,13 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             label.setContentCompressionResistancePriority(.init(749), for: .horizontal)
             let starButton = UIButton(type: .system)
             starButton.translatesAutoresizingMaskIntoConstraints = false
-            starButton.setTitle("星图", for: .normal)
+            starButton.setTitle(NSLocalizedString("timeline.starmap.button", comment: ""), for: .normal)
             starButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
             starButton.titleLabel?.adjustsFontForContentSizeCategory = true
             starButton.setTitleColor(BearyColors.orange, for: .normal)
             starButton.addTarget(self, action: #selector(didTapDayPanelStarMap), for: .touchUpInside)
             starButton.bearyAddPressFeedback()
-            starButton.accessibilityLabel = "在星图中查看这一天的日记"
+            starButton.accessibilityLabel = NSLocalizedString("timeline.starmap.accessibility", comment: "")
             holder.addSubview(starButton)
             NSLayoutConstraint.activate([
                 label.topAnchor.constraint(equalTo: holder.topAnchor, constant: 16),

@@ -1285,8 +1285,8 @@ final class BearyDiaryStarMapViewController: UIViewController {
         overlapEntryIds = entries.compactMap { $0.id }
         let dateText = sheetDateString(entries[0])
         overlapSheetTitle = dateText.isEmpty
-            ? "\(entries.count) 篇日记"
-            : "\(dateText) · \(entries.count) 篇"
+            ? String(format: NSLocalizedString("starmap.focus_day.count", comment: ""), entries.count)
+            : String(format: NSLocalizedString("starmap.focus_day.date_count", comment: ""), dateText, entries.count)
         skyView.setSelected(starId: nil, edgeId: nil)
         sheetCard.isHidden = false
         rebuildSheet(title: overlapSheetTitle ?? "", rows: entries)
@@ -1342,11 +1342,11 @@ final class BearyDiaryStarMapViewController: UIViewController {
             overlapEntryIds = ids.filter { model.entryById[$0] != nil }
             if overlapSheetTitle != nil, let first = rows.first {
                 let dateText = sheetDateString(first)
-                let title = dateText.isEmpty ? "\(rows.count) 篇日记" : "\(dateText) · \(rows.count) 篇"
+                let title = dateText.isEmpty ? String(format: NSLocalizedString("starmap.focus_day.count", comment: ""), rows.count) : String(format: NSLocalizedString("starmap.focus_day.date_count", comment: ""), dateText, rows.count)
                 overlapSheetTitle = title
                 rebuildSheet(title: title, rows: rows)
             } else {
-                rebuildSheet(title: "这里有 \(rows.count) 颗星重叠", rows: rows)
+                rebuildSheet(title: String(format: NSLocalizedString("starmap.overlap.count", comment: ""), rows.count), rows: rows)
             }
         }
     }
