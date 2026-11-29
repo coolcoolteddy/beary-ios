@@ -1607,7 +1607,18 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                     if seq != self.searchSeq { return }
                     self.searchMineLocalHasMore = page.count == 20
                     self.searchMineLocalOffset += page.count
-                    self.searchLocalMineEntries.append(contentsOf: page)
+                    // 搜索去重（issue 7）：累计集只追加新 id——原样 append 会把
+                    // 翻页重叠／页内重复的 id 攒进 searchLocalMineEntries，
+                    // 下次本地兜底渲染（不走 mergedMine）即成重复行。
+                    // ftsMineEntryIds 即累计集的 id 集，页内重复也一并挡掉。
+                    var freshLocalIds = self.ftsMineEntryIds
+                    let newLocalEntries = page.filter { entry in
+                        guard let id = entry.id else { return true }
+                        guard !freshLocalIds.contains(id) else { return false }
+                        freshLocalIds.insert(id)
+                        return true
+                    }
+                    self.searchLocalMineEntries.append(contentsOf: newLocalEntries)
                     var fresh: [Entry] = []
                     for entry in page {
                         guard let entryId = entry.id else { continue }
@@ -2669,6 +2680,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 补缺 P3-40：我的组只取确认为私密篇（is_public == false）；缺失字段（nil）不进私密组
         //（服务端对 mine 下发 is_public，未下发时不按私密误标；原 != true 把缺失也划进私密组）。
         var mineEntries: [Entry] = []
+        // 搜索去重（issue 7）：本地先到／断网兜底那路把 searchLocalMineEntries
+        // 原样送来，不走 mergedMine；FTS 首批含重复 id 时全量重建会给同一篇
+        // 建多行（截图同篇连出 8 行）。此处按 id 去重（首个为准），
+        // 与 mergedMine／syncResultRowsReuse／appendResultRows 同口径。
+        var seenMineIds = Set<String>()
         if let mine = data.mine {
             for entry in mine {
                 // 审计 2026-11-02 第十节：我的组按三档收——私密与仅好友照旧，
@@ -2678,6 +2694,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 // 离线搜索第 3 项：本地 FTS 命中的本人日记（含已公开篇）同样
                 // 收，见 isMineSearchEntry。
                 if isMineSearchEntry(entry) {
+                    if let id = entry.id, seenMineIds.contains(id) { continue }
+                    if let id = entry.id { seenMineIds.insert(id) }
                     mineEntries.append(entry)
                 }
             }
@@ -2851,7 +2869,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 reusedEntryIds.insert(entryId)
                 mineRows.append(row)
                 mineRowIds.append(entryId)
-            } else if let entryId = entry.id, let row = makeEntryRow(entry: entry, query: query, isMineGroup: true) {
+            } else if let entryId = entry.id, reusedEntryIds.contains(entryId) == false, let row = makeEntryRow(entry: entry, query: query, isMineGroup: true) {
                 reusedEntryIds.insert(entryId)
                 mineRows.append(row)
                 mineRowIds.append(entryId)
@@ -2866,7 +2884,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 reusedEntryIds.insert(entryId)
                 publicRows.append(row)
                 publicRowIds.append(entryId)
-            } else if let entryId = entry.id, let row = makeEntryRow(entry: entry, query: query, isMineGroup: false) {
+            } else if let entryId = entry.id, reusedEntryIds.contains(entryId) == false, let row = makeEntryRow(entry: entry, query: query, isMineGroup: false) {
                 reusedEntryIds.insert(entryId)
                 publicRows.append(row)
                 publicRowIds.append(entryId)
