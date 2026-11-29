@@ -822,6 +822,8 @@ final class BearyPublishCenter {
                     }
                 }
                 let liveArg: [String: String]? = newLive.isEmpty ? nil : newLive
+                // 静默换图：后台自动换原图只换图片 key、不改 updated_at，刚发布的日记
+                // 不凭空多出「编辑于」；编辑器保存是真编辑、不走本路。
                 BearyAPI.shared.updateEntry(
                     id: entryId, content: snapshot.content, images: newKeys,
                     mood: snapshot.mood, weather: snapshot.weather, quoteId: snapshot.quoteId,
@@ -830,7 +832,8 @@ final class BearyPublishCenter {
                     locationLatitude: snapshot.locationLatitude, locationLongitude: snapshot.locationLongitude,
                     locationCountry: snapshot.locationCountry, locationRegion: snapshot.locationRegion,
                     locationCity: snapshot.locationCity, locationStreet: snapshot.locationStreet,
-                    temperature: snapshot.temperature, liveVideos: liveArg, tags: snapshot.tags
+                    temperature: snapshot.temperature, liveVideos: liveArg, tags: snapshot.tags,
+                    silentImageSwap: true
                 ) { _ in }
             }
         }
