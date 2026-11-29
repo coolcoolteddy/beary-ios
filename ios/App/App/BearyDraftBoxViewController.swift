@@ -169,6 +169,8 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     private let undoWrap = UIView()
     private let undoBar = UIView()
     private let undoLabel = UILabel()
+    /// 撤销条内联 GIF 覆盖层：单笔文案里的 [gif:] 附件只显首帧，靠它播动画。
+    private let undoGIFOverlay = BearyInlineGIFOverlay()
     private let undoButton = BearyHit44Button(type: .custom)
     private let listWrap = UIView()
     private let listStack = UIStackView()
@@ -1553,6 +1555,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     /// 不与手势抢动画）。
     private func hideUndoAnimated() {
         guard !undoWrap.isHidden else { return }
+        undoGIFOverlay.clear()
         if UIAccessibility.isReduceMotionEnabled {
             undoWrap.isHidden = true
             undoWrap.alpha = 1
@@ -1964,7 +1967,16 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
                 result.append(NSAttributedString(string: "”", attributes: [.font: undoLabel.font, .foregroundColor: BearyColors.ink]))
             }
             undoLabel.attributedText = result
+            // 附件只显首帧：覆盖层按文案里的 [gif:] 贴动画图；撤销条里
+            // 没有加表情的上下文，长按不弹。无 GIF 时 attach 是空操作。
+            undoGIFOverlay.attach(
+                to: undoLabel,
+                gifKeys: only.draft.images.compactMap { $0.serverKey },
+                onLongPressGIF: nil
+            )
         } else {
+            // 多笔是纯文本：上一笔的覆盖图若还在，先摘掉，别残留在条上。
+            undoGIFOverlay.clear()
             undoLabel.text = "\(pendingUndos.count) 份草稿已删除"
         }
         if undoWrap.isHidden {
