@@ -985,6 +985,11 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
             retryButton.contentEdgeInsets = UIEdgeInsets(top: 2.5, left: 9, bottom: 2.5, right: 9)
             retryButton.accessibilityLabel = draftValue.sourcePublished ? "只重试新篇，不再公开原日记" : "重试发布这篇草稿"
             retryButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+            // 贴紧度 required（搜索 pill #1869 同款）：statusRow 是默认 .fill，
+            // spacer 与钮贴紧度并列 250 时剩余宽度会被两者均分，pill 被拉宽；
+            // 钮贴紧后剩余宽度全进 spacer，pill 只取内容宽。状态文案抗压仍
+            // 是 defaultHigh（可截断），与本行不冲突。
+            retryButton.setContentHuggingPriority(.required, for: .horizontal)
             retryButton.addTarget(self, action: #selector(retryPublishTapped(_:)), for: .touchUpInside)
             retryButton.bearyAddPressFeedback()
             retryButton.translatesAutoresizingMaskIntoConstraints = false
