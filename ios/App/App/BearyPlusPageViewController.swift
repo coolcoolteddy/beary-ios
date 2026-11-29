@@ -3,14 +3,20 @@ import UIKit
 
 // ===== Plus 开通页（StoreKit 2 内购已接通）=====
 // 口径（2026-11-25 Li 定现在做）：三档套餐（包月／包年／永久）→
-// 点“继续”走系统支付 → 服务端 POST /api/account/plus-verify 验单
+// 点 CTA 走系统支付 → 服务端 POST /api/account/plus-verify 验单
 // 通过才解锁（BearyPlusStore）。价格与周期取自 StoreKit 商品、显示在页上，
 // 订阅档另有一句自动续费说明（2026-11-29 上架合规 H5，覆盖“价格只在系统
 // 支付页出现”旧口径；Li 定审核要求优先、按审计修）。
-// 套餐切换按预览 v32 定版：英文胶囊（Monthly/Yearly/Lifetime）＋下方
-// 三小点，点胶囊或左右滑切换；解锁动效同 v32（皇冠轻跳＋星星飘散＋呼吸光晕）。
-// 权益区四行文案不动（规范同步等 Li 开口）；“免费得 Plus”行与“去邀请”
-// 入口保留。页底一行小字法律链接（2026-11-27 1.0 审核合规：订阅页须有
+// A 方向重做（2026-11-29，按修正预览一比一）：皇冠 hero＋三张套餐卡并排
+// （点卡选中、黑框；包年卡顶“最划算”胶囊）＋灰底权益卡（6 项＋“全部 11 项
+// 权益”入口，进卡片宫格展开页）＋免费得 Plus／来源明细（折叠行，就地展开）
+// ＋包月用户专属“升级到包年”行；页底黑色 CTA＋跟套餐变的价格行＋单行链接
+// （恢复购买 · 使用条款 · 隐私政策）。展开态只列已上的 11 项（九宫格、标签
+// 不限量、编辑快照 30 天、快照四项没上，不列）；星图列“整个星图”。
+// 价格一律取自 StoreKit，不写死售价；永久档“限时价”只拿常规价 ¥198
+// （2026-11-24 Li 定）作对照，卖价仍取 StoreKit。
+// 解锁动效同 v32（皇冠轻跳＋星星飘散＋呼吸光晕）。
+// 页底一行小字法律链接（2026-11-27 1.0 审核合规：订阅页须有
 // EULA 与隐私政策入口）；Plus 会员服务协议
 // 正文未定：全仓无《Plus 会员服务协议》正文，绝不现编正文。
 // 状态由调用方传入（/me 的 plus），购买成功后本页内翻转为已开通。
@@ -81,7 +87,7 @@ final class BearyPlusPageViewController: UIViewController {
     private let statusLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .semibold))
+        labelValue.font = BearyDynamicType.plusHeroTitleFont()
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.ink
         labelValue.textAlignment = .center
@@ -136,14 +142,16 @@ final class BearyPlusPageViewController: UIViewController {
         scrollView.addSubview(contentStack)
 
         buildHero()
-        buildPlanSwitcher()
-        buildBenefitList()
+        buildPlanCards()
+        buildBenefitSection()
         buildInviteRow()
         buildGrantsSection()
+        buildUpgradeRow()
         buildFoot()
         preloadProducts()
-        updatePriceLabel()
-        updateSubscriptionNotes()
+        updatePlanCards()
+        updatePriceNote()
+        refreshCurrentSubscription()
 
         NSLayoutConstraint.activate([
             topBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
@@ -206,12 +214,9 @@ final class BearyPlusPageViewController: UIViewController {
             contentWideWidth.isActive = wantWide
             contentWideCenterX.isActive = wantWide
         }
-        // 套餐胶囊／小点半高圆角（height/2 公式，lint 放行写法）。
-        for pill in planPills {
-            pill.layer.cornerRadius = pill.bounds.height / 2
-        }
-        for dot in planDots {
-            dot.layer.cornerRadius = dot.bounds.height / 2
+        // “最划算”胶囊半高圆角（height/2 公式，lint 放行写法）。
+        if let tag = bestValueTag {
+            tag.layer.cornerRadius = tag.bounds.height / 2
         }
     }
 
@@ -223,23 +228,30 @@ final class BearyPlusPageViewController: UIViewController {
         hero.addSubview(crownView)
         hero.addSubview(statusLabel)
         hero.addSubview(subLabel)
-        statusLabel.text = statusText()
+        statusLabel.text = heroTitleText()
         NSLayoutConstraint.activate([
-            crownView.topAnchor.constraint(equalTo: hero.topAnchor, constant: 20),
+            crownView.topAnchor.constraint(equalTo: hero.topAnchor, constant: 6),
             crownView.centerXAnchor.constraint(equalTo: hero.centerXAnchor),
-            crownView.widthAnchor.constraint(equalToConstant: 36),
-            crownView.heightAnchor.constraint(equalToConstant: 36),
+            crownView.widthAnchor.constraint(equalToConstant: 52),
+            crownView.heightAnchor.constraint(equalToConstant: 52),
             statusLabel.topAnchor.constraint(equalTo: crownView.bottomAnchor, constant: 10),
             statusLabel.centerXAnchor.constraint(equalTo: hero.centerXAnchor),
             statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: hero.leadingAnchor, constant: 16),
             statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: hero.trailingAnchor, constant: -16),
-            subLabel.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 8),
+            subLabel.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 4),
             subLabel.centerXAnchor.constraint(equalTo: hero.centerXAnchor),
             subLabel.leadingAnchor.constraint(equalTo: hero.leadingAnchor, constant: 16),
             subLabel.trailingAnchor.constraint(equalTo: hero.trailingAnchor, constant: -16),
             subLabel.bottomAnchor.constraint(equalTo: hero.bottomAnchor, constant: -8),
         ])
         contentStack.addArrangedSubview(hero)
+    }
+
+    /// Hero 标题：未开通是“开通 Plus，日记写得更尽兴”，已开通是“已开通”。
+    private func heroTitleText() -> String {
+        isPlusValue
+            ? NSLocalizedString("plus.status.subscribed", comment: "")
+            : NSLocalizedString("plus.hero.title", comment: "")
     }
 
     private func hairline() -> UIView {
@@ -252,62 +264,282 @@ final class BearyPlusPageViewController: UIViewController {
         return line
     }
 
-    private func benefitRow(title: String, desc: String?, isLast: Bool) -> UIView {
-        let content = UIView()
-        content.translatesAutoresizingMaskIntoConstraints = false
-        let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 20))
-        check.translatesAutoresizingMaskIntoConstraints = false
-        check.tintColor = BearyColors.deepGreenText
-        check.contentMode = .scaleAspectFit
-        content.addSubview(check)
-        let titleLabelValue = UILabel()
-        titleLabelValue.translatesAutoresizingMaskIntoConstraints = false
-        titleLabelValue.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .bold))
-        titleLabelValue.adjustsFontForContentSizeCategory = true
-        titleLabelValue.textColor = BearyColors.ink
-        titleLabelValue.numberOfLines = 0
-        titleLabelValue.text = title
-        content.addSubview(titleLabelValue)
-        let descLabel = UILabel()
-        descLabel.translatesAutoresizingMaskIntoConstraints = false
-        descLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
-        descLabel.adjustsFontForContentSizeCategory = true
-        descLabel.textColor = BearyColors.gray
-        descLabel.numberOfLines = 0
-        var constraints: [NSLayoutConstraint] = [
-            check.topAnchor.constraint(equalTo: content.topAnchor),
-            check.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            check.widthAnchor.constraint(equalToConstant: 20),
-            check.heightAnchor.constraint(equalToConstant: 20),
-            titleLabelValue.topAnchor.constraint(equalTo: content.topAnchor),
-            titleLabelValue.leadingAnchor.constraint(equalTo: check.trailingAnchor, constant: 12),
-            titleLabelValue.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-        ]
-        if let desc = desc {
-            descLabel.text = desc
-            content.addSubview(descLabel)
-            constraints.append(contentsOf: [
-                descLabel.topAnchor.constraint(equalTo: titleLabelValue.bottomAnchor, constant: 4),
-                descLabel.leadingAnchor.constraint(equalTo: titleLabelValue.leadingAnchor),
-                descLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-                descLabel.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            ])
-        } else {
-            constraints.append(titleLabelValue.bottomAnchor.constraint(equalTo: content.bottomAnchor))
+    // MARK: - 套餐卡（A 方向：三张并排，点卡选中）
+
+    /// 默认选中包年（修正预览定版）。
+    private var selectedPlan: BearyPlusProduct = .yearly
+    private var plansWrap: UIView?
+    private var planCardButtons: [BearyPlusProduct: UIButton] = [:]
+    private var planCardPriceLabels: [BearyPlusProduct: UILabel] = [:]
+    private var planCardSubLabels: [BearyPlusProduct: UILabel] = [:]
+    private var bestValueTag: UIButton?
+    /// 永久档定版常规价（2026-11-24 Li 定 ¥198）：只作“限时价”对照——取到的
+    /// 价低于它时副行才显“限时价 · 原价 ¥198”；卖价一律取自 StoreKit，不写死。
+    private static let regularLifetimePrice: Decimal = 198
+
+    private func buildPlanCards() {
+        // 已开通不选套餐；未开通才显套餐卡。
+        guard !isPlusValue else { return }
+        let wrap = UIView()
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        let cardStack = UIStackView()
+        cardStack.translatesAutoresizingMaskIntoConstraints = false
+        cardStack.axis = .horizontal
+        cardStack.spacing = BearySpace.sm
+        cardStack.alignment = .fill
+        cardStack.distribution = .fillEqually
+        for plan in BearyPlusProduct.allCases {
+            let card = makePlanCard(for: plan)
+            planCardButtons[plan] = card
+            cardStack.addArrangedSubview(card)
         }
-        NSLayoutConstraint.activate(constraints)
-        return plusRowWrap(content: content, isLast: isLast)
+        let noteLabel = UILabel()
+        noteLabel.translatesAutoresizingMaskIntoConstraints = false
+        noteLabel.font = BearyDynamicType.plusNoteFont()
+        noteLabel.adjustsFontForContentSizeCategory = true
+        noteLabel.textColor = BearyColors.gray
+        noteLabel.textAlignment = .center
+        noteLabel.numberOfLines = 0
+        noteLabel.text = NSLocalizedString("plus.plans.renew_note", comment: "")
+        wrap.addSubview(cardStack)
+        wrap.addSubview(noteLabel)
+        NSLayoutConstraint.activate([
+            cardStack.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 18),
+            cardStack.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: BearySpace.lg),
+            cardStack.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -BearySpace.lg),
+            noteLabel.topAnchor.constraint(equalTo: cardStack.bottomAnchor, constant: 10),
+            noteLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: BearySpace.lg),
+            noteLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -BearySpace.lg),
+            noteLabel.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+        ])
+        plansWrap = wrap
+        contentStack.addArrangedSubview(wrap)
     }
 
-    private func buildBenefitList() {
+    private func planNameKey(_ plan: BearyPlusProduct) -> String {
+        switch plan {
+        case .monthly: return "plus.plan.monthly"
+        case .yearly: return "plus.plan.yearly"
+        case .lifetime: return "plus.plan.lifetime"
+        }
+    }
+
+    private func makePlanCard(for plan: BearyPlusProduct) -> UIButton {
+        let card = UIButton(type: .custom)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.layer.borderWidth = 1
+        card.layer.borderColor = BearyColors.line.cgColor
+        card.layer.cornerRadius = BearyCorners.single
+        card.backgroundColor = .clear
+        card.addTarget(self, action: #selector(planCardTapped(_:)), for: .touchUpInside)
+        card.bearyAddPressFeedback()
+
+        let nameLabel = UILabel()
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.font = BearyDynamicType.secondaryFont()
+        nameLabel.adjustsFontForContentSizeCategory = true
+        nameLabel.textColor = BearyColors.gray
+        nameLabel.textAlignment = .center
+        nameLabel.text = NSLocalizedString(planNameKey(plan), comment: "")
+        let priceLabel = UILabel()
+        priceLabel.translatesAutoresizingMaskIntoConstraints = false
+        priceLabel.textColor = BearyColors.ink
+        priceLabel.textAlignment = .center
+        priceLabel.numberOfLines = 1
+        priceLabel.adjustsFontForContentSizeCategory = true
+        let subLabel = UILabel()
+        subLabel.translatesAutoresizingMaskIntoConstraints = false
+        subLabel.font = BearyDynamicType.plusNoteFont()
+        subLabel.adjustsFontForContentSizeCategory = true
+        subLabel.textColor = BearyColors.gray
+        subLabel.textAlignment = .center
+        subLabel.numberOfLines = 0
+        // 选中态变色只动副行；名与价行定高不被拉伸，多余高度由副行吃掉。
+        nameLabel.setContentHuggingPriority(.required, for: .vertical)
+        priceLabel.setContentHuggingPriority(.required, for: .vertical)
+        let stack = UIStackView(arrangedSubviews: [nameLabel, priceLabel, subLabel])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.spacing = 0
+        stack.alignment = .center
+        stack.isUserInteractionEnabled = false
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 13),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.xs),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.xs),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -11),
+        ])
+        planCardPriceLabels[plan] = priceLabel
+        planCardSubLabels[plan] = subLabel
+        if plan == .yearly {
+            // “最划算”胶囊固定在包年卡上：橙底黑字，骑在卡顶边框上。
+            let tag = UIButton(type: .custom)
+            tag.translatesAutoresizingMaskIntoConstraints = false
+            tag.isUserInteractionEnabled = false
+            tag.setTitle(NSLocalizedString("plus.plan.best_value", comment: ""), for: .normal)
+            tag.setTitleColor(.black, for: .normal)
+            tag.titleLabel?.font = BearyDynamicType.plusTagFont()
+            tag.titleLabel?.adjustsFontForContentSizeCategory = true
+            tag.backgroundColor = BearyColors.orange
+            tag.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.sm, bottom: 0, right: BearySpace.sm)
+            card.addSubview(tag)
+            NSLayoutConstraint.activate([
+                tag.centerXAnchor.constraint(equalTo: card.centerXAnchor),
+                tag.topAnchor.constraint(equalTo: card.topAnchor, constant: -9),
+                tag.heightAnchor.constraint(equalToConstant: 18),
+            ])
+            bestValueTag = tag
+        }
+        return card
+    }
+
+    @objc private func planCardTapped(_ sender: UIButton) {
+        guard let plan = planCardButtons.first(where: { $0.value == sender })?.key else { return }
+        selectPlan(plan)
+    }
+
+    private func selectPlan(_ plan: BearyPlusProduct) {
+        guard plan != selectedPlan else { return }
+        selectedPlan = plan
+        applyPlanCardSelection()
+        updatePriceNote()
+    }
+
+    /// 选中卡黑框＋副行深橙，其余卡细线＋副行灰；永久档限时副行重建一次
+    /// （删除线那段不带颜色，走 label 当前色）。
+    private func applyPlanCardSelection() {
+        for plan in BearyPlusProduct.allCases {
+            guard let card = planCardButtons[plan], let subLabel = planCardSubLabels[plan] else { continue }
+            let selected = plan == selectedPlan
+            card.layer.borderColor = selected ? BearyColors.ink.cgColor : BearyColors.line.cgColor
+            card.layer.borderWidth = selected ? 1.5 : 1
+            if plan == .lifetime, let product = BearyPlusStore.shared.product(for: .lifetime) {
+                updateLifetimeSub(product: product)
+            } else {
+                subLabel.textColor = selected ? BearyColors.deepOrangeText : BearyColors.gray
+            }
+        }
+    }
+
+    /// 套餐价行（主价＋小字后缀）：主价 22 加粗墨色，后缀 12 灰
+    /// （“/月”“/年”“ 首年”）；主价不带颜色属性，走 label 的墨色。
+    private func planPriceAttributed(main: String, suffix: String) -> NSAttributedString {
+        let attributed = NSMutableAttributedString(string: main, attributes: [.font: BearyDynamicType.plusPlanPriceFont()])
+        if !suffix.isEmpty {
+            attributed.append(NSAttributedString(string: suffix, attributes: [.font: BearyDynamicType.captionFont(), .foregroundColor: BearyColors.gray]))
+        }
+        return attributed
+    }
+
+    /// 包年月均价（年价／12，保留 1 位小数、去 “.0”：¥48 → ¥4，¥68 → ¥5.7）；
+    /// 货币符号取自 StoreKit 本地化价格串（滤掉数字、空格与千分位／小数点），不写死 ¥。
+    private static func monthlyEquivalentText(price: Decimal, displayPrice: String) -> String {
+        let monthly = (price as NSDecimalNumber).doubleValue / 12
+        let rounded = (monthly * 10).rounded() / 10
+        let symbol = displayPrice.filter { !$0.isNumber && $0 != "." && $0 != "," && $0 != " " }
+        if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+            return "\(symbol)\(Int(rounded))"
+        }
+        return "\(symbol)\(String(format: "%.1f", rounded))"
+    }
+
+    /// 包年副行：有 intro offer（早鸟首年）时“≈月均/月，之后年价/年”，
+    /// 无 intro 时只有“≈月均/月”。
+    private func yearlySubText(product: Product) -> String {
+        let equiv = Self.monthlyEquivalentText(price: product.price, displayPrice: product.displayPrice)
+        if product.subscription?.introductoryOffer != nil {
+            return String(format: NSLocalizedString("plus.plan.yearly_sub_intro", comment: ""), equiv, product.displayPrice)
+        }
+        return String(format: NSLocalizedString("plus.plan.monthly_equiv", comment: ""), equiv)
+    }
+
+    /// 永久副行：取到的价低于常规价时“限时价 · 原价 <价>”（价带删除线），
+    /// 否则“一次买断”；颜色不写进属性串里，走 label 当前色（选中深橙／未选灰）。
+    private func updateLifetimeSub(product: Product) {
+        guard let subLabel = planCardSubLabels[.lifetime] else { return }
+        let selected = selectedPlan == .lifetime
+        if product.price < Self.regularLifetimePrice {
+            let text = String(format: NSLocalizedString("plus.plan.lifetime_limited", comment: ""), product.displayPrice)
+            let attributed = NSMutableAttributedString(string: text, attributes: [.font: BearyDynamicType.plusNoteFont()])
+            if let range = text.range(of: product.displayPrice) {
+                attributed.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(range, in: text))
+            }
+            subLabel.attributedText = attributed
+        } else {
+            subLabel.attributedText = nil
+            subLabel.text = NSLocalizedString("plus.plan.one_time", comment: "")
+        }
+        subLabel.textColor = selected ? BearyColors.deepOrangeText : BearyColors.gray
+    }
+
+    /// 三张卡的价格＋副行（取自 StoreKit 商品，商品未拉到时留空、不写死价格）。
+    private func updatePlanCards() {
+        guard !planCardButtons.isEmpty else { return }
+        for plan in BearyPlusProduct.allCases {
+            guard let priceLabel = planCardPriceLabels[plan], let subLabel = planCardSubLabels[plan] else { continue }
+            guard let product = BearyPlusStore.shared.product(for: plan) else {
+                priceLabel.attributedText = nil
+                subLabel.text = nil
+                continue
+            }
+            switch plan {
+            case .monthly:
+                priceLabel.attributedText = planPriceAttributed(main: product.displayPrice, suffix: NSLocalizedString("plus.plan.per_month", comment: ""))
+                subLabel.text = NSLocalizedString("plus.plan.auto_renew", comment: "")
+            case .yearly:
+                if let intro = product.subscription?.introductoryOffer {
+                    priceLabel.attributedText = planPriceAttributed(main: intro.displayPrice, suffix: " " + NSLocalizedString("plus.plan.first_year", comment: ""))
+                } else {
+                    priceLabel.attributedText = planPriceAttributed(main: product.displayPrice, suffix: NSLocalizedString("plus.plan.per_year", comment: ""))
+                }
+                subLabel.text = yearlySubText(product: product)
+            case .lifetime:
+                priceLabel.attributedText = planPriceAttributed(main: product.displayPrice, suffix: "")
+                updateLifetimeSub(product: product)
+            }
+        }
+        applyPlanCardSelection()
+    }
+
+    /// CTA 下的价格行（A 方向）：跟选中套餐变；已开通只留取消提示；
+    /// 商品未拉到时先留取消提示（与旧版初始态一致）。
+    private func updatePriceNote() {
+        let cancelNote = NSLocalizedString("plus.cancel_note", comment: "")
+        guard !isPlusValue, let product = BearyPlusStore.shared.product(for: selectedPlan) else {
+            priceNoteLabel.text = cancelNote
+            return
+        }
+        let planName = NSLocalizedString(planNameKey(selectedPlan), comment: "")
+        switch selectedPlan {
+        case .monthly:
+            let price = planName + " " + product.displayPrice
+            priceNoteLabel.text = String(format: NSLocalizedString("plus.cta.note_renew", comment: ""), price)
+        case .yearly:
+            if let intro = product.subscription?.introductoryOffer {
+                let price = planName + NSLocalizedString("plus.plan.first_year", comment: "") + " " + intro.displayPrice
+                priceNoteLabel.text = String(format: NSLocalizedString("plus.cta.note_renew", comment: ""), price)
+            } else {
+                let price = planName + " " + product.displayPrice
+                priceNoteLabel.text = String(format: NSLocalizedString("plus.cta.note_renew", comment: ""), price)
+            }
+        case .lifetime:
+            let price = planName + " " + product.displayPrice
+            priceNoteLabel.text = String(format: NSLocalizedString("plus.cta.note_one_time", comment: ""), price)
+        }
+    }
+
+    // MARK: - 权益卡（A 方向：灰底卡 3×2＋“全部 11 项权益”入口）
+
+    private func buildBenefitSection() {
         let sectionWrap = UIView()
         sectionWrap.translatesAutoresizingMaskIntoConstraints = false
         let sectionLabel = UILabel()
         sectionLabel.translatesAutoresizingMaskIntoConstraints = false
-        sectionLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        sectionLabel.font = BearyDynamicType.secondaryFont()
         sectionLabel.adjustsFontForContentSizeCategory = true
         sectionLabel.textColor = BearyColors.gray
-        sectionLabel.text = "权益"
+        sectionLabel.text = NSLocalizedString("plus.benefits.section", comment: "")
         sectionWrap.addSubview(sectionLabel)
         NSLayoutConstraint.activate([
             sectionLabel.topAnchor.constraint(equalTo: sectionWrap.topAnchor, constant: 20),
@@ -316,10 +548,169 @@ final class BearyPlusPageViewController: UIViewController {
             sectionLabel.bottomAnchor.constraint(equalTo: sectionWrap.bottomAnchor, constant: -8),
         ])
         contentStack.addArrangedSubview(sectionWrap)
-        contentStack.addArrangedSubview(benefitRow(title: "九宫格版式", desc: "单篇 9 张照片以九宫格呈现", isLast: false))
-        contentStack.addArrangedSubview(benefitRow(title: "节日墙纸", desc: "万圣节、春节等节日限定款，领到后永久收藏", isLast: false))
-        contentStack.addArrangedSubview(benefitRow(title: "景深背景", desc: "中国、美国、日本、德国、加拿大、韩国六国封面，跟着手机倾斜动", isLast: false))
-        contentStack.addArrangedSubview(benefitRow(title: "未来节日款优先", desc: nil, isLast: true))
+
+        // 灰底权益卡：3×2 图标＋名，下接“全部 11 项权益”入口行。
+        let card = UIStackView()
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.axis = .vertical
+        card.spacing = 0
+        card.alignment = .fill
+        card.backgroundColor = BearyColors.surface1
+        card.layer.cornerRadius = BearyCorners.single
+        card.clipsToBounds = true
+
+        let gridContainer = UIView()
+        gridContainer.translatesAutoresizingMaskIntoConstraints = false
+        let grid = UIStackView()
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        grid.axis = .vertical
+        grid.spacing = BearySpace.md
+        grid.alignment = .fill
+        let firstRowItems: [(icon: String, nameKey: String)] = [
+            ("icon_upload", "plus.benefit.upload"),
+            ("icon_edit", "plus.benefit.edit"),
+            ("icon_pin", "plus.benefit.pin"),
+        ]
+        let secondRowItems: [(icon: String, nameKey: String)] = [
+            ("icon_image", "plus.benefit.image"),
+            ("icon_calendar", "plus.benefit.calendar"),
+            ("icon_star", "plus.benefit.star"),
+        ]
+        grid.addArrangedSubview(benefitGridRow(items: firstRowItems))
+        grid.addArrangedSubview(benefitGridRow(items: secondRowItems))
+        gridContainer.addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.topAnchor.constraint(equalTo: gridContainer.topAnchor, constant: 14),
+            grid.leadingAnchor.constraint(equalTo: gridContainer.leadingAnchor, constant: BearySpace.sm),
+            grid.trailingAnchor.constraint(equalTo: gridContainer.trailingAnchor, constant: -BearySpace.sm),
+            grid.bottomAnchor.constraint(equalTo: gridContainer.bottomAnchor, constant: -BearySpace.md),
+        ])
+        card.addArrangedSubview(gridContainer)
+        card.addArrangedSubview(hairline())
+        card.addArrangedSubview(benefitsEntryRow())
+
+        let cardWrap = UIView()
+        cardWrap.translatesAutoresizingMaskIntoConstraints = false
+        cardWrap.addSubview(card)
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: cardWrap.topAnchor),
+            card.leadingAnchor.constraint(equalTo: cardWrap.leadingAnchor, constant: BearySpace.lg),
+            card.trailingAnchor.constraint(equalTo: cardWrap.trailingAnchor, constant: -BearySpace.lg),
+            card.bottomAnchor.constraint(equalTo: cardWrap.bottomAnchor),
+        ])
+        contentStack.addArrangedSubview(cardWrap)
+    }
+
+    private func benefitGridRow(items: [(icon: String, nameKey: String)]) -> UIStackView {
+        let row = UIStackView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.sm
+        row.alignment = .fill
+        row.distribution = .fillEqually
+        for item in items {
+            row.addArrangedSubview(benefitGridItem(icon: item.icon, nameKey: item.nameKey))
+        }
+        return row
+    }
+
+    private func benefitGridItem(icon: String, nameKey: String) -> UIView {
+        let item = UIStackView()
+        item.translatesAutoresizingMaskIntoConstraints = false
+        item.axis = .vertical
+        item.spacing = BearySpace.xs
+        item.alignment = .center
+        let iconView = UIImageView(image: BearyIconImages.image(named: icon, pointSize: 24))
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.tintColor = BearyColors.ink
+        iconView.contentMode = .scaleAspectFit
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 24),
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        let nameLabel = UILabel()
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.font = BearyDynamicType.captionFont()
+        nameLabel.adjustsFontForContentSizeCategory = true
+        nameLabel.textColor = BearyColors.ink
+        nameLabel.textAlignment = .center
+        nameLabel.numberOfLines = 0
+        nameLabel.text = NSLocalizedString(nameKey, comment: "")
+        item.addArrangedSubview(iconView)
+        item.addArrangedSubview(nameLabel)
+        return item
+    }
+
+    private func benefitsEntryRow() -> UIView {
+        let content = UIView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let row = UIStackView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.sm
+        row.alignment = .center
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = BearyDynamicType.buttonCompactFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.ink
+        label.text = NSLocalizedString("plus.benefits.all", comment: "")
+        let spacer = UIView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        chevron.tintColor = BearyColors.ink
+        chevron.contentMode = .scaleAspectFit
+        NSLayoutConstraint.activate([
+            chevron.widthAnchor.constraint(equalToConstant: 16),
+            chevron.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        row.addArrangedSubview(label)
+        row.addArrangedSubview(spacer)
+        row.addArrangedSubview(chevron)
+        content.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: content.topAnchor, constant: BearySpace.md),
+            row.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: BearySpace.lg),
+            row.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -BearySpace.lg),
+            row.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -BearySpace.md),
+        ])
+        let button = UIButton(type: .custom)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: #selector(benefitsEntryTapped), for: .touchUpInside)
+        button.bearyAddPressFeedback()
+        return tappableRow(content: content, button: button)
+    }
+
+    /// 可点行（设置页 makeSettingsTappableRow 同款）：内容视图＋覆盖整行的
+    /// 透明按钮，行级按压反馈挂在外层。
+    private func tappableRow(content: UIView, button: UIButton) -> UIView {
+        let wrap = UIView()
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(content)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(button)
+        wrap.bearyAddRowPressFeedback()
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: wrap.topAnchor),
+            content.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+            button.topAnchor.constraint(equalTo: wrap.topAnchor),
+            button.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+            button.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+        ])
+        return wrap
+    }
+
+    @objc private func benefitsEntryTapped() {
+        guard presentedViewController == nil else { return }
+        let vc = BearyPlusBenefitsViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        present(vc, animated: BearyMotion.animated(true))
     }
 
     private func buildInviteRow() {
@@ -342,7 +733,7 @@ final class BearyPlusPageViewController: UIViewController {
         titleLabelValue.adjustsFontForContentSizeCategory = true
         titleLabelValue.textColor = BearyColors.ink
         titleLabelValue.numberOfLines = 0
-        titleLabelValue.text = "免费得 Plus"
+        titleLabelValue.text = NSLocalizedString("plus.invite.title", comment: "")
         row.addSubview(titleLabelValue)
         let descLabel = UILabel()
         descLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -350,7 +741,7 @@ final class BearyPlusPageViewController: UIViewController {
         descLabel.adjustsFontForContentSizeCategory = true
         descLabel.textColor = BearyColors.gray
         descLabel.numberOfLines = 0
-        descLabel.text = "好友绑定邀请码后，双方各得 30 天 Plus"
+        descLabel.text = NSLocalizedString("plus.invite.desc", comment: "")
         row.addSubview(descLabel)
         let inviteButton = UIButton(type: .custom)
         inviteButton.translatesAutoresizingMaskIntoConstraints = false
@@ -385,18 +776,19 @@ final class BearyPlusPageViewController: UIViewController {
         contentStack.addArrangedSubview(row)
     }
 
-    // MARK: - 来源明细（2026-11-19 七组版：Plus 页内来源明细）
+    // MARK: - 来源明细（A 方向：折叠摘要行＋就地展开，2026-11-19 七组版）
     /// 内测限免、专属会员、其他发放记录统一列出；行格式与
     /// 原来源明细页同款（当前状态／专属会员／内测限免行 +
     /// 来源名 15 墨 + 「日期 · +N 天」13 灰、空态「暂无发放记录」、
     /// 失败态「加载失败」+ 重试）。数据优先接设置页同一份在途结果（A2），
-    /// 未拉到时本页自己拉一次。
+    /// 未拉到时本页自己拉一次。默认只显摘要行，点按就地展开明细。
     private let grantsSectionView = UIView()
     private var grantsStack: UIStackView?
     private var plusDetail: BearyPlusDetailResponse?
     private var grantsLoadFailed = false
     private var isRetryingGrants = false
     private var grantsRetryGeneration = 0
+    private var isGrantsDetailExpanded = false
 
     private func buildGrantsSection() {
         grantsSectionView.translatesAutoresizingMaskIntoConstraints = false
@@ -489,29 +881,81 @@ final class BearyPlusPageViewController: UIViewController {
         return "已结束 · " + BearyAccountText.dateString(ms: freeUntil) + " 到期"
     }
 
+    /// 摘要行右文案：加载中／加载失败／已加载（状态 · 记录数）。
+    private func grantsSummaryText() -> String {
+        if plusDetail == nil && !grantsLoadFailed {
+            return NSLocalizedString("plus.grants.loading", comment: "")
+        }
+        if grantsLoadFailed {
+            return NSLocalizedString("plus.grants.failed", comment: "")
+        }
+        guard let detail = plusDetail else {
+            return NSLocalizedString("plus.grants.loading", comment: "")
+        }
+        let status = Self.grantsStatusText(detail: detail)
+        let grants = detail.grants ?? []
+        let records = grants.isEmpty
+            ? NSLocalizedString("plus.grants.empty", comment: "")
+            : String(format: NSLocalizedString("plus.grants.count", comment: ""), grants.count)
+        return status + " · " + records
+    }
+
     private func renderGrantsSection() {
         guard let stack = grantsStack else { return }
         for view in stack.arrangedSubviews {
             stack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        // 区头（与“权益”区头同款：13 灰、顶 20、左右 16、底 -8）。
-        let headerWrap = UIView()
-        headerWrap.translatesAutoresizingMaskIntoConstraints = false
-        let headerLabel = UILabel()
-        headerLabel.translatesAutoresizingMaskIntoConstraints = false
-        headerLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
-        headerLabel.adjustsFontForContentSizeCategory = true
-        headerLabel.textColor = BearyColors.gray
-        headerLabel.text = "来源明细"
-        headerWrap.addSubview(headerLabel)
+        // 摘要行（默认折叠）：左“来源明细”，右状态＋记录数＋右箭头；
+        // 展开时箭头朝下。点按展开／收起明细，失败态点按即重试。
+        let content = UIView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let row = UIStackView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .center
+        let titleLabel = UILabel()
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = BearyDynamicType.smallBodyFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        titleLabel.numberOfLines = 0
+        titleLabel.text = NSLocalizedString("plus.grants.title", comment: "")
+        titleLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let summaryLabel = UILabel()
+        summaryLabel.translatesAutoresizingMaskIntoConstraints = false
+        summaryLabel.font = BearyDynamicType.secondaryFont()
+        summaryLabel.adjustsFontForContentSizeCategory = true
+        summaryLabel.textColor = BearyColors.gray
+        summaryLabel.textAlignment = .right
+        summaryLabel.numberOfLines = 0
+        summaryLabel.text = grantsSummaryText()
+        let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 14))
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        chevron.tintColor = BearyColors.gray
+        chevron.contentMode = .scaleAspectFit
+        chevron.transform = isGrantsDetailExpanded ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
         NSLayoutConstraint.activate([
-            headerLabel.topAnchor.constraint(equalTo: headerWrap.topAnchor, constant: 20),
-            headerLabel.leadingAnchor.constraint(equalTo: headerWrap.leadingAnchor, constant: 16),
-            headerLabel.trailingAnchor.constraint(equalTo: headerWrap.trailingAnchor, constant: -16),
-            headerLabel.bottomAnchor.constraint(equalTo: headerWrap.bottomAnchor, constant: -8),
+            chevron.widthAnchor.constraint(equalToConstant: 14),
+            chevron.heightAnchor.constraint(equalToConstant: 14),
         ])
-        stack.addArrangedSubview(headerWrap)
+        row.addArrangedSubview(titleLabel)
+        row.addArrangedSubview(summaryLabel)
+        row.addArrangedSubview(chevron)
+        content.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: content.topAnchor),
+            row.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            row.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        ])
+        let button = UIButton(type: .custom)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: #selector(grantsSummaryTapped), for: .touchUpInside)
+        button.bearyAddPressFeedback()
+        stack.addArrangedSubview(plusRowWrap(content: tappableRow(content: content, button: button), isLast: !isGrantsDetailExpanded))
+        guard isGrantsDetailExpanded else { return }
         if plusDetail == nil && !grantsLoadFailed {
             // 拉取进行中：先显加载行，不闪空态（回包后重绘）。
             let spinner = BearyRefreshIconView()
@@ -644,6 +1088,16 @@ final class BearyPlusPageViewController: UIViewController {
         return row
     }
 
+    @objc private func grantsSummaryTapped() {
+        // 加载失败时点按即重试（与失败行重试按钮同款逻辑）；否则展开／收起明细。
+        if grantsLoadFailed {
+            grantsRetryTapped()
+            return
+        }
+        isGrantsDetailExpanded.toggle()
+        renderGrantsSection()
+    }
+
     @objc private func grantsRetryTapped() {
         // 109：同会员来源明细页——在途重试直接忽略，先 render 加载态，
         // 回包后恢复。
@@ -671,6 +1125,128 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
+    // MARK: - 升级入口（只对包月订阅用户显示）
+
+    private var upgradeRowView: UIView?
+    private var upgradePriceLabel: UILabel?
+    private var currentSubscriptionPlan: BearyPlusProduct?
+
+    private func buildUpgradeRow() {
+        let content = UIView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let row = UIStackView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .center
+        let titleLabel = UILabel()
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = BearyDynamicType.cardTitleFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        titleLabel.numberOfLines = 0
+        titleLabel.text = NSLocalizedString("plus.upgrade.title", comment: "")
+        titleLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let priceLabel = UILabel()
+        priceLabel.translatesAutoresizingMaskIntoConstraints = false
+        priceLabel.font = BearyDynamicType.smallSemiboldFont()
+        priceLabel.adjustsFontForContentSizeCategory = true
+        priceLabel.textColor = BearyColors.ink
+        priceLabel.textAlignment = .right
+        priceLabel.numberOfLines = 0
+        let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 14))
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        chevron.tintColor = BearyColors.ink
+        chevron.contentMode = .scaleAspectFit
+        NSLayoutConstraint.activate([
+            chevron.widthAnchor.constraint(equalToConstant: 14),
+            chevron.heightAnchor.constraint(equalToConstant: 14),
+        ])
+        row.addArrangedSubview(titleLabel)
+        row.addArrangedSubview(priceLabel)
+        row.addArrangedSubview(chevron)
+        content.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: content.topAnchor),
+            row.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            row.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        ])
+        let button = UIButton(type: .custom)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: #selector(upgradeTapped), for: .touchUpInside)
+        button.bearyAddPressFeedback()
+        let rowView = plusRowWrap(content: tappableRow(content: content, button: button), isLast: true)
+        rowView.isHidden = true
+        upgradePriceLabel = priceLabel
+        upgradeRowView = rowView
+        contentStack.addArrangedSubview(rowView)
+    }
+
+    private func renderUpgradeRow() {
+        guard let rowView = upgradeRowView else { return }
+        // 只对当前包月订阅用户显示；点按直接买包年（走现有购买流程）。
+        let isMonthly = currentSubscriptionPlan == .monthly
+        rowView.isHidden = !isMonthly
+        guard isMonthly, let priceLabel = upgradePriceLabel else { return }
+        if let product = BearyPlusStore.shared.product(for: .yearly) {
+            if let intro = product.subscription?.introductoryOffer {
+                priceLabel.text = String(format: NSLocalizedString("plus.upgrade.first_year", comment: ""), intro.displayPrice)
+            } else {
+                priceLabel.text = String(format: NSLocalizedString("plus.upgrade.per_year", comment: ""), product.displayPrice)
+            }
+        }
+    }
+
+    /// 当前订阅档（Transaction.currentEntitlements）：包月才显升级行；
+    /// 包年／永久／无交易（免费期、邀请赠送）不显。包月与包年同时在期时
+    /// 以包年为准（已升级的用户不该再看到升级行）。
+    private func refreshCurrentSubscription() {
+        Task { [weak self] in
+            var plans: [BearyPlusProduct] = []
+            for await result in Transaction.currentEntitlements {
+                guard case .verified(let transaction) = result else { continue }
+                if let plan = BearyPlusProduct.allCases.first(where: { $0.productID == transaction.productID }), plan != .lifetime {
+                    plans.append(plan)
+                }
+            }
+            let found: BearyPlusProduct? = plans.contains(.yearly) ? .yearly : plans.first
+            await MainActor.run { [weak self] in
+                self?.currentSubscriptionPlan = found
+                self?.renderUpgradeRow()
+            }
+        }
+    }
+
+    @objc private func upgradeTapped() {
+        // 包月升包年：直接买包年商品（与 CTA 同款购买流程；苹果规则下
+        // 现有包月用户换档拿不到 intro offer，实际扣费以系统支付页为准，
+        // 待服务端 promo offer 签名接上）。
+        guard !isPurchasing, currentSubscriptionPlan == .monthly else { return }
+        guard let product = BearyPlusStore.shared.product(for: .yearly) else {
+            // 商品还没拉到：先拉一次，拉到再买；拉不到给明确反馈，不静默。
+            isPurchasing = true
+            applyMainButtonState()
+            BearyPlusStore.shared.loadProducts { [weak self] result in
+                guard let self = self else { return }
+                self.isPurchasing = false
+                self.applyMainButtonState()
+                switch result {
+                case .success(let products):
+                    if let product = products.first(where: { $0.id == BearyPlusProduct.yearly.productID }) {
+                        self.startPurchase(product)
+                    } else {
+                        self.showPurchaseToast(key: "plus.purchase.products_unavailable")
+                    }
+                case .failure:
+                    self.showPurchaseToast(key: "plus.purchase.products_unavailable")
+                }
+            }
+            return
+        }
+        startPurchase(product)
+    }
+
     private func buildFoot() {
         // 吸底占位：内容不足一屏时撑开，把按钮沉底；内容超一屏时压为 0、跟内容走。
         let spacer = UIView()
@@ -679,54 +1255,39 @@ final class BearyPlusPageViewController: UIViewController {
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         contentStack.addArrangedSubview(spacer)
 
-        // 页尾 CTA：未开通是购买入口“继续”（点后进系统支付页）；
-        // 已开通按 v32 定版置灰“已开通 ✓”（不可点）。页底一行小字法律
-        // 链接（2026-11-27 1.0 审核合规），两段各自可点；取消提示下订阅档
-        // 另有一句自动续费说明（2026-11-29 H5，见 updateSubscriptionNotes）。
+        // 页尾 CTA：未开通是购买入口“开通 Plus”（点后进系统支付页）；
+        // 已开通按 v32 定版置灰“已开通 ✓”（不可点）。CTA 下是跟套餐变的
+        // 价格行；再下一行是恢复购买 · 使用条款 · 隐私政策（同一行，
+        // 恢复隐藏时首个分隔符一并隐藏）；页尾顶有细线。
         let foot = UIView()
         foot.translatesAutoresizingMaskIntoConstraints = false
+        let topLine = hairline()
+        foot.addSubview(topLine)
         foot.addSubview(mainButton)
         foot.addSubview(priceNoteLabel)
-        foot.addSubview(restoreButton)
         foot.addSubview(legalLinksRow)
         applyMainButtonState()
         NSLayoutConstraint.activate([
-            mainButton.topAnchor.constraint(equalTo: foot.topAnchor, constant: 24),
+            topLine.topAnchor.constraint(equalTo: foot.topAnchor),
+            topLine.leadingAnchor.constraint(equalTo: foot.leadingAnchor),
+            topLine.trailingAnchor.constraint(equalTo: foot.trailingAnchor),
+            mainButton.topAnchor.constraint(equalTo: foot.topAnchor, constant: 12),
             mainButton.leadingAnchor.constraint(equalTo: foot.leadingAnchor, constant: 16),
             mainButton.trailingAnchor.constraint(equalTo: foot.trailingAnchor, constant: -16),
-            mainButton.heightAnchor.constraint(equalToConstant: 44),
-            priceNoteLabel.topAnchor.constraint(equalTo: mainButton.bottomAnchor, constant: 12),
+            mainButton.heightAnchor.constraint(equalToConstant: 48),
+            priceNoteLabel.topAnchor.constraint(equalTo: mainButton.bottomAnchor, constant: 10),
             priceNoteLabel.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
             priceNoteLabel.leadingAnchor.constraint(greaterThanOrEqualTo: foot.leadingAnchor, constant: 16),
-            priceNoteLabel.trailingAnchor.constraint(lessThanOrEqualTo: foot.trailingAnchor, constant: -16),
-            restoreButton.topAnchor.constraint(equalTo: priceNoteLabel.bottomAnchor, constant: 12),
-            restoreButton.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
-            legalLinksRow.topAnchor.constraint(equalTo: restoreButton.bottomAnchor, constant: 12),
+            priceNoteLabel.trailingAnchor.constraint(equalTo: foot.trailingAnchor, constant: -16),
+            legalLinksRow.topAnchor.constraint(equalTo: priceNoteLabel.bottomAnchor, constant: 8),
             legalLinksRow.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
-            legalLinksRow.bottomAnchor.constraint(equalTo: foot.bottomAnchor, constant: -32),
+            legalLinksRow.bottomAnchor.constraint(equalTo: foot.bottomAnchor, constant: -30),
         ])
         contentStack.addArrangedSubview(foot)
     }
 
     // MARK: - 内购（StoreKit 2，2026-11-25）
 
-    /// 套餐切换（v32 定版）：三档英文胶囊＋下方三小点，点胶囊或左右滑切换。
-    private var selectedPlan: BearyPlusProduct = .monthly
-    private var planPills: [UIButton] = []
-    private var planDots: [UIView] = []
-    /// 选中套餐的价格＋周期（2026-11-29 H5）：取自 StoreKit 商品本地化价格
-    /// 与订阅周期；商品未拉到时留空，不写死价格（见 updatePriceLabel）。
-    private lazy var priceLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.smallSemiboldFont()
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.ink
-        labelValue.textAlignment = .center
-        labelValue.numberOfLines = 0
-        return labelValue
-    }()
-    private var planSwitcherView: UIView?
     private var isPurchasing = false
     private var isRestoring = false
     private var unlockGlowView: UIView?
@@ -737,15 +1298,36 @@ final class BearyPlusPageViewController: UIViewController {
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setTitle(NSLocalizedString("plus.restore", comment: ""), for: .normal)
         buttonValue.setTitleColor(BearyColors.gray, for: .normal)
-        buttonValue.titleLabel?.font = BearyDynamicType.buttonSmallFont()
+        buttonValue.titleLabel?.font = BearyDynamicType.captionFont()
         buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
         buttonValue.addTarget(self, action: #selector(restoreButtonTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
         return buttonValue
     }()
 
-    /// 页底法律链接行（2026-11-27 1.0 审核合规）：小字灰链，两段各自可点；
+    private let restoreSeparator: UILabel = {
+        let separator = UILabel()
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        separator.font = BearyDynamicType.captionFont()
+        separator.adjustsFontForContentSizeCategory = true
+        separator.textColor = BearyColors.gray
+        separator.text = "·"
+        return separator
+    }()
+
+    private let legalSeparator: UILabel = {
+        let separator = UILabel()
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        separator.font = BearyDynamicType.captionFont()
+        separator.adjustsFontForContentSizeCategory = true
+        separator.textColor = BearyColors.gray
+        separator.text = "·"
+        return separator
+    }()
+
+    /// 页底法律链接行（2026-11-27 1.0 审核合规）：小字灰链，三段各自可点；
     /// 使用条款→苹果标准 EULA（外跳 Safari），隐私政策→设置页同款原生法律页。
+    /// 恢复购买与两段法律链接在同一行；已开通时恢复与首个分隔符一并隐藏。
     private lazy var legalTermsButton: UIButton = {
         let buttonValue = UIButton(type: .system)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
@@ -771,25 +1353,13 @@ final class BearyPlusPageViewController: UIViewController {
     }()
 
     private lazy var legalLinksRow: UIStackView = {
-        let separator = UILabel()
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        separator.font = BearyDynamicType.captionFont()
-        separator.adjustsFontForContentSizeCategory = true
-        separator.textColor = BearyColors.gray
-        separator.text = "·"
-        let row = UIStackView(arrangedSubviews: [legalTermsButton, separator, legalPrivacyButton])
+        let row = UIStackView(arrangedSubviews: [restoreButton, restoreSeparator, legalTermsButton, legalSeparator, legalPrivacyButton])
         row.translatesAutoresizingMaskIntoConstraints = false
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = BearySpace.sm
         return row
     }()
-
-    private func statusText() -> String {
-        isPlusValue
-            ? NSLocalizedString("plus.status.subscribed", comment: "")
-            : NSLocalizedString("plus.status.not_subscribed", comment: "")
-    }
 
     private func applyMainButtonState() {
         if isPlusValue {
@@ -798,175 +1368,23 @@ final class BearyPlusPageViewController: UIViewController {
             mainButton.backgroundColor = BearyColors.disabledCTAButtonBackground
             mainButton.isEnabled = false
         } else {
-            mainButton.setTitle(NSLocalizedString("plus.cta.continue", comment: ""), for: .normal)
+            mainButton.setTitle(NSLocalizedString("plus.cta.subscribe", comment: ""), for: .normal)
             mainButton.setTitleColor(BearyColors.bg, for: .normal)
             mainButton.backgroundColor = BearyColors.ink
             mainButton.isEnabled = !isPurchasing
         }
         restoreButton.isHidden = isPlusValue
+        restoreSeparator.isHidden = isPlusValue
     }
 
-    private func buildPlanSwitcher() {
-        // 已开通不选套餐；未开通才显切换器。
-        guard !isPlusValue else { return }
-        let wrap = UIView()
-        wrap.translatesAutoresizingMaskIntoConstraints = false
-        let pillStack = UIStackView()
-        pillStack.translatesAutoresizingMaskIntoConstraints = false
-        pillStack.axis = .horizontal
-        pillStack.spacing = BearySpace.sm
-        pillStack.alignment = .center
-        pillStack.distribution = .fill
-        for plan in BearyPlusProduct.allCases {
-            let pill = UIButton(type: .custom)
-            pill.translatesAutoresizingMaskIntoConstraints = false
-            pill.setTitle(NSLocalizedString(plan.tierTitleKey, comment: ""), for: .normal)
-            pill.titleLabel?.font = BearyDynamicType.smallSemiboldFont()
-            pill.titleLabel?.adjustsFontForContentSizeCategory = true
-            pill.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
-            pill.layer.borderWidth = 1
-            pill.clipsToBounds = true
-            pill.addTarget(self, action: #selector(planPillTapped(_:)), for: .touchUpInside)
-            pill.bearyAddPressFeedback()
-            pill.heightAnchor.constraint(equalToConstant: 32).isActive = true
-            planPills.append(pill)
-            pillStack.addArrangedSubview(pill)
-        }
-        let dotStack = UIStackView()
-        dotStack.translatesAutoresizingMaskIntoConstraints = false
-        dotStack.axis = .horizontal
-        dotStack.spacing = BearySpace.xs
-        dotStack.alignment = .center
-        for _ in BearyPlusProduct.allCases {
-            let dot = UIView()
-            dot.translatesAutoresizingMaskIntoConstraints = false
-            dot.backgroundColor = BearyColors.line
-            dot.widthAnchor.constraint(equalToConstant: 5).isActive = true
-            dot.heightAnchor.constraint(equalToConstant: 5).isActive = true
-            planDots.append(dot)
-            dotStack.addArrangedSubview(dot)
-        }
-        // v32：皇冠区左右滑切套餐（循环）。
-        let swipeLeft = UISwipeGestureRecognizer(target: self, action: #selector(planSwiped(_:)))
-        swipeLeft.direction = .left
-        wrap.addGestureRecognizer(swipeLeft)
-        let swipeRight = UISwipeGestureRecognizer(target: self, action: #selector(planSwiped(_:)))
-        swipeRight.direction = .right
-        wrap.addGestureRecognizer(swipeRight)
-        wrap.addSubview(pillStack)
-        wrap.addSubview(dotStack)
-        wrap.addSubview(priceLabel)
-        NSLayoutConstraint.activate([
-            pillStack.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 16),
-            pillStack.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
-            dotStack.topAnchor.constraint(equalTo: pillStack.bottomAnchor, constant: 10),
-            dotStack.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
-            priceLabel.topAnchor.constraint(equalTo: dotStack.bottomAnchor, constant: BearySpace.sm),
-            priceLabel.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
-            priceLabel.leadingAnchor.constraint(greaterThanOrEqualTo: wrap.leadingAnchor, constant: BearySpace.lg),
-            priceLabel.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor, constant: -BearySpace.lg),
-            priceLabel.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -BearySpace.sm),
-        ])
-        planSwitcherView = wrap
-        contentStack.addArrangedSubview(wrap)
-        applyPlanSelection(animated: false)
-    }
-
-    private func applyPlanSelection(animated: Bool) {
-        let update = { [weak self] in
-            guard let self = self else { return }
-            for (index, plan) in BearyPlusProduct.allCases.enumerated() {
-                let selected = plan == self.selectedPlan
-                let pill = self.planPills[index]
-                pill.backgroundColor = selected ? BearyColors.ink : .clear
-                pill.setTitleColor(selected ? BearyColors.bg : BearyColors.gray, for: .normal)
-                pill.layer.borderColor = selected ? BearyColors.ink.cgColor : BearyColors.line.cgColor
-                self.planDots[index].backgroundColor = selected ? BearyColors.orange : BearyColors.line
-            }
-        }
-        if animated {
-            UIView.animate(withDuration: BearyMotion.micro, animations: update)
-        } else {
-            update()
-        }
-    }
-
-    @objc private func planPillTapped(_ sender: UIButton) {
-        guard let index = planPills.firstIndex(of: sender) else { return }
-        selectPlan(BearyPlusProduct.allCases[index])
-    }
-
-    @objc private func planSwiped(_ gesture: UISwipeGestureRecognizer) {
-        let plans = BearyPlusProduct.allCases
-        guard let current = plans.firstIndex(of: selectedPlan) else { return }
-        let step = gesture.direction == .left ? 1 : -1
-        let next = (current + step + plans.count) % plans.count
-        selectPlan(plans[next])
-    }
-
-    private func selectPlan(_ plan: BearyPlusProduct) {
-        guard plan != selectedPlan else { return }
-        selectedPlan = plan
-        applyPlanSelection(animated: true)
-        updatePriceLabel()
-        updateSubscriptionNotes()
-    }
-
-    /// 进页先拉商品，点“继续”时大概率已就绪；拉不到购买时再拉一次。
-    /// 拉到后刷新价格行（H5，复用本页已有的商品加载路径，不另起一套）。
+    /// 进页先拉商品，点 CTA／升级行时大概率已就绪；拉不到购买时再拉一次。
+    /// 拉到后刷新套餐卡价格、CTA 价格行与升级行价格（复用本页已有的商品
+    /// 加载路径，不另起一套）。
     private func preloadProducts() {
         BearyPlusStore.shared.loadProducts { [weak self] _ in
-            self?.updatePriceLabel()
-        }
-    }
-
-    /// 选中套餐的价格＋周期（H5）：本地化价格取自 StoreKit 商品（displayPrice），
-    /// 周期取自商品订阅周期；永久档无订阅周期、显示一次性买断价。
-    /// 商品未拉到时留空，不写死价格。
-    private func updatePriceLabel() {
-        guard let product = BearyPlusStore.shared.product(for: selectedPlan) else {
-            priceLabel.text = nil
-            return
-        }
-        if let period = product.subscription?.subscriptionPeriod {
-            let periodText = Self.subscriptionPeriodText(period)
-            priceLabel.text = String(format: NSLocalizedString("plus.price.per_period", comment: ""), product.displayPrice, periodText)
-        } else {
-            priceLabel.text = String(format: NSLocalizedString("plus.price.one_time", comment: ""), product.displayPrice)
-        }
-    }
-
-    /// 订阅周期文案：现售商品均为 1 个单位（1 个月／1 年），只写单位词；
-    /// 多单位时带数字（防以后加新品时只显单位词）。
-    private static func subscriptionPeriodText(_ period: Product.SubscriptionPeriod) -> String {
-        let unitKey: String
-        switch period.unit {
-        case .day:
-            unitKey = "plus.period.day"
-        case .week:
-            unitKey = "plus.period.week"
-        case .month:
-            unitKey = "plus.period.month"
-        case .year:
-            unitKey = "plus.period.year"
-        @unknown default:
-            unitKey = "plus.period.month"
-        }
-        let unit = NSLocalizedString(unitKey, comment: "")
-        if period.value == 1 {
-            return unit
-        }
-        return "\(period.value) \(unit)"
-    }
-
-    /// 取消提示＋自动续费说明（H5）：订阅档在取消提示下另起一行写自动续费，
-    /// 永久档不续费、只留取消提示；已开通只留取消提示。
-    private func updateSubscriptionNotes() {
-        let cancelNote = NSLocalizedString("plus.cancel_note", comment: "")
-        if isPlusValue || selectedPlan == .lifetime {
-            priceNoteLabel.text = cancelNote
-        } else {
-            priceNoteLabel.text = cancelNote + "\n" + NSLocalizedString("plus.auto_renew_note", comment: "")
+            self?.updatePlanCards()
+            self?.updatePriceNote()
+            self?.renderUpgradeRow()
         }
     }
 
@@ -1072,10 +1490,12 @@ final class BearyPlusPageViewController: UIViewController {
 
     private func applyPurchasedState() {
         isPlusValue = true
-        statusLabel.text = statusText()
-        planSwitcherView?.isHidden = true
+        statusLabel.text = heroTitleText()
+        plansWrap?.isHidden = true
         applyMainButtonState()
-        updateSubscriptionNotes()
+        updatePriceNote()
+        // 刚买的包月用户随即看到升级行；刚升包年的随即藏起。
+        refreshCurrentSubscription()
         // 来源明细重拉：新发放的内购记录（包月订阅／包年订阅／永久买断）随之出现。
         loadGrantsSection()
         playUnlockAnimation()
