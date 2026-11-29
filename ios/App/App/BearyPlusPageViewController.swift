@@ -4,12 +4,14 @@ import UIKit
 // ===== Plus 开通页（StoreKit 2 内购已接通）=====
 // 口径（2026-11-25 Li 定现在做）：三档套餐（包月／包年／永久）→
 // 点“继续”走系统支付 → 服务端 POST /api/account/plus-verify 验单
-// 通过才解锁（BearyPlusStore）。价格只在系统支付页出现，页上不写价格。
+// 通过才解锁（BearyPlusStore）。价格与周期取自 StoreKit 商品、显示在页上，
+// 订阅档另有一句自动续费说明（2026-11-29 上架合规 H5，覆盖“价格只在系统
+// 支付页出现”旧口径；Li 定审核要求优先、按审计修）。
 // 套餐切换按预览 v32 定版：英文胶囊（Monthly/Yearly/Lifetime）＋下方
 // 三小点，点胶囊或左右滑切换；解锁动效同 v32（皇冠轻跳＋星星飘散＋呼吸光晕）。
 // 权益区四行文案不动（规范同步等 Li 开口）；“免费得 Plus”行与“去邀请”
 // 入口保留。页底一行小字法律链接（2026-11-27 1.0 审核合规：订阅页须有
-// EULA 与隐私政策入口，只加链接、不加订阅说明话术）；Plus 会员服务协议
+// EULA 与隐私政策入口）；Plus 会员服务协议
 // 正文未定：全仓无《Plus 会员服务协议》正文，绝不现编正文。
 // 状态由调用方传入（/me 的 plus），购买成功后本页内翻转为已开通。
 
@@ -117,6 +119,7 @@ final class BearyPlusPageViewController: UIViewController {
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.gray
         labelValue.textAlignment = .center
+        labelValue.numberOfLines = 0
         labelValue.text = NSLocalizedString("plus.cancel_note", comment: "")
         return labelValue
     }()
@@ -139,6 +142,8 @@ final class BearyPlusPageViewController: UIViewController {
         buildGrantsSection()
         buildFoot()
         preloadProducts()
+        updatePriceLabel()
+        updateSubscriptionNotes()
 
         NSLayoutConstraint.activate([
             topBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
@@ -676,7 +681,8 @@ final class BearyPlusPageViewController: UIViewController {
 
         // 页尾 CTA：未开通是购买入口“继续”（点后进系统支付页）；
         // 已开通按 v32 定版置灰“已开通 ✓”（不可点）。页底一行小字法律
-        // 链接（2026-11-27 1.0 审核合规），两段各自可点；不加订阅说明话术。
+        // 链接（2026-11-27 1.0 审核合规），两段各自可点；取消提示下订阅档
+        // 另有一句自动续费说明（2026-11-29 H5，见 updateSubscriptionNotes）。
         let foot = UIView()
         foot.translatesAutoresizingMaskIntoConstraints = false
         foot.addSubview(mainButton)
@@ -708,6 +714,18 @@ final class BearyPlusPageViewController: UIViewController {
     private var selectedPlan: BearyPlusProduct = .monthly
     private var planPills: [UIButton] = []
     private var planDots: [UIView] = []
+    /// 选中套餐的价格＋周期（2026-11-29 H5）：取自 StoreKit 商品本地化价格
+    /// 与订阅周期；商品未拉到时留空，不写死价格（见 updatePriceLabel）。
+    private lazy var priceLabel: UILabel = {
+        let labelValue = UILabel()
+        labelValue.translatesAutoresizingMaskIntoConstraints = false
+        labelValue.font = BearyDynamicType.smallSemiboldFont()
+        labelValue.adjustsFontForContentSizeCategory = true
+        labelValue.textColor = BearyColors.ink
+        labelValue.textAlignment = .center
+        labelValue.numberOfLines = 0
+        return labelValue
+    }()
     private var planSwitcherView: UIView?
     private var isPurchasing = false
     private var isRestoring = false
@@ -837,12 +855,17 @@ final class BearyPlusPageViewController: UIViewController {
         wrap.addGestureRecognizer(swipeRight)
         wrap.addSubview(pillStack)
         wrap.addSubview(dotStack)
+        wrap.addSubview(priceLabel)
         NSLayoutConstraint.activate([
             pillStack.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 16),
             pillStack.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
             dotStack.topAnchor.constraint(equalTo: pillStack.bottomAnchor, constant: 10),
             dotStack.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
-            dotStack.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -8),
+            priceLabel.topAnchor.constraint(equalTo: dotStack.bottomAnchor, constant: BearySpace.sm),
+            priceLabel.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
+            priceLabel.leadingAnchor.constraint(greaterThanOrEqualTo: wrap.leadingAnchor, constant: BearySpace.lg),
+            priceLabel.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor, constant: -BearySpace.lg),
+            priceLabel.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -BearySpace.sm),
         ])
         planSwitcherView = wrap
         contentStack.addArrangedSubview(wrap)
@@ -885,11 +908,66 @@ final class BearyPlusPageViewController: UIViewController {
         guard plan != selectedPlan else { return }
         selectedPlan = plan
         applyPlanSelection(animated: true)
+        updatePriceLabel()
+        updateSubscriptionNotes()
     }
 
     /// 进页先拉商品，点“继续”时大概率已就绪；拉不到购买时再拉一次。
+    /// 拉到后刷新价格行（H5，复用本页已有的商品加载路径，不另起一套）。
     private func preloadProducts() {
-        BearyPlusStore.shared.loadProducts { _ in }
+        BearyPlusStore.shared.loadProducts { [weak self] _ in
+            self?.updatePriceLabel()
+        }
+    }
+
+    /// 选中套餐的价格＋周期（H5）：本地化价格取自 StoreKit 商品（displayPrice），
+    /// 周期取自商品订阅周期；永久档无订阅周期、显示一次性买断价。
+    /// 商品未拉到时留空，不写死价格。
+    private func updatePriceLabel() {
+        guard let product = BearyPlusStore.shared.product(for: selectedPlan) else {
+            priceLabel.text = nil
+            return
+        }
+        if let period = product.subscription?.subscriptionPeriod {
+            let periodText = Self.subscriptionPeriodText(period)
+            priceLabel.text = String(format: NSLocalizedString("plus.price.per_period", comment: ""), product.displayPrice, periodText)
+        } else {
+            priceLabel.text = String(format: NSLocalizedString("plus.price.one_time", comment: ""), product.displayPrice)
+        }
+    }
+
+    /// 订阅周期文案：现售商品均为 1 个单位（1 个月／1 年），只写单位词；
+    /// 多单位时带数字（防以后加新品时只显单位词）。
+    private static func subscriptionPeriodText(_ period: Product.SubscriptionPeriod) -> String {
+        let unitKey: String
+        switch period.unit {
+        case .day:
+            unitKey = "plus.period.day"
+        case .week:
+            unitKey = "plus.period.week"
+        case .month:
+            unitKey = "plus.period.month"
+        case .year:
+            unitKey = "plus.period.year"
+        @unknown default:
+            unitKey = "plus.period.month"
+        }
+        let unit = NSLocalizedString(unitKey, comment: "")
+        if period.value == 1 {
+            return unit
+        }
+        return "\(period.value) \(unit)"
+    }
+
+    /// 取消提示＋自动续费说明（H5）：订阅档在取消提示下另起一行写自动续费，
+    /// 永久档不续费、只留取消提示；已开通只留取消提示。
+    private func updateSubscriptionNotes() {
+        let cancelNote = NSLocalizedString("plus.cancel_note", comment: "")
+        if isPlusValue || selectedPlan == .lifetime {
+            priceNoteLabel.text = cancelNote
+        } else {
+            priceNoteLabel.text = cancelNote + "\n" + NSLocalizedString("plus.auto_renew_note", comment: "")
+        }
     }
 
     @objc private func purchaseButtonTapped() {
@@ -997,6 +1075,7 @@ final class BearyPlusPageViewController: UIViewController {
         statusLabel.text = statusText()
         planSwitcherView?.isHidden = true
         applyMainButtonState()
+        updateSubscriptionNotes()
         // 来源明细重拉：新发放的内购记录（包月订阅／包年订阅／永久买断）随之出现。
         loadGrantsSection()
         playUnlockAnimation()
