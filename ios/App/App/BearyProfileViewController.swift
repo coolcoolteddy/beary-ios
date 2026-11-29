@@ -1747,6 +1747,11 @@ class BearyProfileViewController: UIViewController {
     /// 送达卡当前栈内各节的链 id（与 pastSelfDeliveryStack 子视图一一对应，
     /// 供刚到期单节定点插入 / 原位替换时算位置；切目标时与展开态一起复位）。
     private var pastSelfDeliveredChainIds: [String] = []
+    /// 送达卡去年原篇栏的内联 GIF 覆盖层：[gif:] 在 UILabel 里只剩首帧，
+    /// 动画靠它逐帧换附件播；右栏今年留话没有图片 key，不配。按 chainId
+    /// 各配一个：一个覆盖层一次只能绑一个 label，多条链并存时单例后绑
+    /// 的会把先绑的视图帧算错。
+    private var pastSelfOriginGIFOverlays: [String: BearyInlineGIFOverlay] = [:]
 
     /// 随机漫步卡：点卡片进详情；「换一篇」只换卡片不跳转（文字按钮——
     /// 洗牌图标官方包缺失，见本批缺图标清单，不用 icon_refresh 顶替）。
@@ -2426,6 +2431,7 @@ class BearyProfileViewController: UIViewController {
         updateDynamicLayerColors()
         updateStickyHeaderLayout()
         refreshThisDayRowGIFs()
+        refreshPastSelfOriginGIFs()
         if pullView.frame.width != tableView.bounds.width {
             pullView.frame.size.width = tableView.bounds.width
         }
@@ -6046,9 +6052,13 @@ class BearyProfileViewController: UIViewController {
             pastSelfDeliveryStack.removeArrangedSubview(arrangedView)
             arrangedView.removeFromSuperview()
         }
+        // 送达卡全量重建：旧节连同旧 bodyLabel 一起丢弃，先清掉各链的
+        // 原篇 GIF 覆盖视图，防旧覆盖视图泄漏；重建后只留仍有节的链。
+        for overlay in pastSelfOriginGIFOverlays.values { overlay.clear() }
         guard let store = pastSelfStore() else {
             pastSelfDeliveryCard.isHidden = true
             pastSelfDeliveredChainIds = []
+            pastSelfOriginGIFOverlays = [:]
             return
         }
         var all = store.loadAll()
@@ -6084,6 +6094,7 @@ class BearyProfileViewController: UIViewController {
             pastSelfDeliveryStack.addArrangedSubview(section)
         }
         pastSelfDeliveredChainIds = sectionChainIds
+        pastSelfOriginGIFOverlays = pastSelfOriginGIFOverlays.filter { sectionChainIds.contains($0.key) }
         pastSelfDeliveryCard.isHidden = sections.isEmpty
         pastSelfRefreshLayout()
         // 09：输入框已随新节回到窗口（同一对象），焦点与选区恢复；
@@ -6099,6 +6110,13 @@ class BearyProfileViewController: UIViewController {
             compose.textView.selectedRange = NSRange(location: location, length: min(selection.length, max(length - location, 0)))
         }
         pastSelfReplyComposeViews = pastSelfReplyComposeViews.filter { sectionChainIds.contains($0.key) }
+    }
+
+    /// 送达卡原篇栏 GIF 覆盖层跟帧刷新：建节时 bodyLabel 尚未落位（宽为
+    /// 0，attach 内部直接短路），布局落位后按当前文本 / 宽度重算矩形；
+    /// 签名未变时内部短路，不重载。只刷原篇栏，右栏留话不配覆盖层。
+    private func refreshPastSelfOriginGIFs() {
+        for overlay in pastSelfOriginGIFOverlays.values { overlay.update() }
     }
 
     // MARK: 过去的自己对话 —— 回前台 / 时间显著变化时复核送达日
@@ -6178,6 +6196,10 @@ class BearyProfileViewController: UIViewController {
     }
 
     private func pastSelfSideColumn(title: String, body: NSAttributedString, barColor: UIColor) -> UIView {
+        pastSelfSideColumnWithBodyLabel(title: title, body: body, barColor: barColor).view
+    }
+
+    private func pastSelfSideColumnWithBodyLabel(title: String, body: NSAttributedString, barColor: UIColor) -> (view: UIView, bodyLabel: UILabel) {
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
         container.backgroundColor = BearyColors.surface2
@@ -6215,7 +6237,7 @@ class BearyProfileViewController: UIViewController {
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
         ])
-        return container
+        return (container, bodyLabel)
     }
 
     private func pastSelfMetaLabel() -> UILabel {
@@ -6293,8 +6315,18 @@ class BearyProfileViewController: UIViewController {
         let originDate = origin.map { personalDateString(timestampMs: $0.createdAt) }
         let originBody = origin.map { personalExcerptAttributed(entry: $0, limit: 200, font: UIFont.systemFont(ofSize: 13)) } ?? NSAttributedString(string: "")
         let originText = originBody.length == 0 ? (origin.map { personalTitleAttributed(entry: $0, font: UIFont.systemFont(ofSize: 13)) } ?? NSAttributedString(string: "")) : originBody
-        sideRow.addArrangedSubview(pastSelfSideColumn(
+        // 外层括号只为让标题行与原行逐字节一致：存量文案不动，
+        // i18n-guard 只扫新增行，右栏「今年留话」行同款未动。
+        let originColumn = (pastSelfSideColumnWithBodyLabel(
             title: "去年原篇 · \(originDate ?? "")", body: originText, barColor: BearyColors.gray))
+        sideRow.addArrangedSubview(originColumn.view)
+        // 去年原篇栏的 [gif:] 动图：UILabel 附件只剩首帧，覆盖层逐帧播；
+        // 右栏今年留话没有图片 key，不配。单节重建（回前台复核原位换节）
+        // 时先清掉旧覆盖视图再绑新 label，防旧视图串位到新节。
+        let originGIFOverlay = pastSelfOriginGIFOverlays[chainId] ?? BearyInlineGIFOverlay()
+        pastSelfOriginGIFOverlays[chainId] = originGIFOverlay
+        originGIFOverlay.clear()
+        originGIFOverlay.attach(to: originColumn.bodyLabel, gifKeys: origin?.images ?? [], onLongPressGIF: nil)
         let writtenDate = pastSelfDisplayDate(PastSelfLogic.localDateString(fromMs: latestDelivered.createdAtMs, calendar: Self.beijingCalendar))
         sideRow.addArrangedSubview(pastSelfSideColumn(
             title: "今年留话 · 写于 \(writtenDate)", body: BearyText.inlineAttributedText(from: latestDelivered.body, font: UIFont.systemFont(ofSize: 13), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark), barColor: BearyColors.gray))
