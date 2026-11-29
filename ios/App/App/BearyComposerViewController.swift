@@ -574,9 +574,23 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private var inlineMoodRefreshPending = false
     /// 内联 GIF：已插进正文/标题的完整 key（插入顺序；发布时与 images 合并
     /// 成 entry.images，见 uploadedImageKeys）。首帧缓存供编辑器回填时
-    /// 贴静态图（编辑器里 GIF 只显首帧，不播动画）。
+    /// 贴静态图；动画由下面两 overlay 贴在正文/标题上播（编辑器主文本
+    /// 的 NSTextAttachment 只画首帧）。
     private var inlineGifKeys: [String] = []
     private var gifFirstFrames: [String: UIImage] = [:]
+    /// 编辑器 GIF 覆盖层：正文／标题各一，宿主是 UITextView（与卡片
+    /// UILabel 宿主同款 overlay，附件矩形用 textView 自身 layoutManager 算；
+    /// 覆盖视图不收触摸，点按／选区／滚动全走 textView）。attach 时按
+    /// 宿主＋key 签名短路，重复调不重建。
+    private var bodyGIFOverlay = BearyInlineGIFOverlay()
+    private var headlineGIFOverlay = BearyInlineGIFOverlay()
+
+    /// 正文／标题 GIF 覆盖层刷新：打字、回填、换字号、布局落位后调；
+    /// 附件矩形变化时重算、删记号时清掉覆盖视图、滚出屏的切首帧。
+    private func refreshEditorGIFOverlays() {
+        bodyGIFOverlay.attach(to: textView, gifKeys: inlineGifKeys)
+        headlineGIFOverlay.attach(to: headlineField, gifKeys: inlineGifKeys)
+    }
     /// 相册 GIF 选择器在途标记：picker 回调到时凭它分流进 GIF 路
     /// （见 picker 代理开头的 gifPickerActive 判断）；置位放在 present
     /// 前一刻、回调里复位，present 未发生时不残留。
@@ -875,8 +889,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private let headlineWrap = UIView()
     /// 标题输入：单行 UITextView（UITextField 放不下图片附件；熊脸图必须
     /// 直接显示在标题里，故换成能放附件的 UITextView，再以单行口径约束：
-    /// 不换行、横向滚动、高度钉死一行，视觉与原单行框一致）。
-    private let headlineField = UITextView()
+    /// 不换行、横向滚动、高度钉死一行，视觉与原单行框一致）。用 TextKit 1
+    /// 容器创建（与正文 textView 同款）：GIF 覆盖层要走 layoutManager 算
+    /// 附件矩形，默认 TextKit 2 的 layoutManager 不可用；单行横向滚动
+    /// 行为与 TextKit 1 无差别。
+    private let headlineField = UITextView(frame: .zero, textContainer: NSTextContainer())
     private let headlinePlaceholderLabel = UILabel()
     private let headlineClearButton = UIButton(type: .system)
     /// 审计三轮第 2 项：清除钮 44pt 透明命中容器——视觉钮仍 22pt 不动，
@@ -1305,6 +1322,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 0.5pt 防抖门限，高度不变不赋值，不会与布局轮次成环）。
         updateTextViewHeight()
         updatePreferredContentSize()
+        // GIF 覆盖层：宽变（旋转/分屏/居中列切换）后附件位置重算。
+        bodyGIFOverlay.update()
+        headlineGIFOverlay.update()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -1320,6 +1340,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         if isEditMode {
             refreshStatusRowVisibility()
         }
+        // GIF 覆盖层：页面回来时恢复播（viewWillDisappear 暂停过才有效）。
+        bodyGIFOverlay.setVisible(true)
+        headlineGIFOverlay.setVisible(true)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1328,6 +1351,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 被选图/草稿箱等 modal 盖住时 isBeingDismissed 为 false，不换、不动编辑态布局。
         if isBeingDismissed {
             reanchorToolbarForDismiss()
+            // GIF 覆盖层：页面真走时停播（被 modal 盖住时不停）。
+            bodyGIFOverlay.setVisible(false)
+            headlineGIFOverlay.setVisible(false)
         }
         // draftTimer 是 0.4s 一次性防抖，到点自释，不在这里失效（否则会丢
         // 一笔待保存的草稿）；deinit 仍保留作兜底。
@@ -1940,6 +1966,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         headlineField.attributedText = BearyText.inlineAttributedText(from: text, font: headlineFont, color: BearyColors.ink, paragraphStyle: nil, dark: headlineIsDark, gifImageKeys: inlineGifKeys, gifFirstFrames: gifFirstFrames)
         headlineField.typingAttributes = [.font: headlineFont, .foregroundColor: BearyColors.ink]
         refreshHeadlineChrome()
+        // 回填／清空后标题 GIF 覆盖层同步（附件重建过，位置要重算）。
+        refreshEditorGIFOverlays()
     }
 
     /// 扫查组（#433，适配 #421 后的 attributed 标题模型）：标题长度按
@@ -1964,6 +1992,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
     private func headlineDidChange() {
+        // GIF 覆盖层先刷新：标题打字走 textViewDidChange 的 headline 分支
+        // 进来、清标题等程序化路径直接调这里，附件位置与覆盖视图同步。
+        refreshEditorGIFOverlays()
         // 审计第 26 项：标题变化（打字、清标题、图片插入、粘贴改写均走这里）
         // 递增编辑版本，使在途的异步草稿恢复不再覆盖已填的标题。
         editorEditVersion += 1
@@ -5165,6 +5196,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             headlineDidChange()
             return
         }
+        // GIF 覆盖层先刷新：打字移位／删记号时附件位置与覆盖视图同步，
+        // 放 S10 高度早退前面（高度不变早退的那一拍也要跟位置）。
+        refreshEditorGIFOverlays()
         // 审计第 26 项：正文变化递增编辑版本（标题分支已由 headlineDidChange 递增）。
         editorEditVersion += 1
         updateCountLabel()
@@ -5182,6 +5216,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 高度先定，fitting 再按新高算 sheet 高。
         updateTextViewHeight()
         updatePreferredContentSize()
+    }
+
+    /// 正文滚动：GIF 覆盖层只刷可见性（在屏播／出屏停首帧）；附件矩形是
+    /// 内容坐标、覆盖视图随内容一起滚，滚动不用重算位置。外层 scrollView
+    /// 也会进本回调，只认正文 textView（`===` 守卫）。
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === textView else { return }
+        bodyGIFOverlay.updateVisibility()
     }
 
     /// 已落字正文：全文去掉拼音组合串（marked range）后的部分。只作快照读取，
@@ -5327,6 +5369,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         textView.font = font
         textView.typingAttributes = [.font: font, .foregroundColor: BearyColors.ink, .paragraphStyle: bodyParagraphStyle()]
         textView.layoutIfNeeded()
+        // 仅表情放大态换字号后附件重建过，GIF 覆盖层位置要重算。
+        refreshEditorGIFOverlays()
     }
 
     /// 正文回填统一入口：记号转回熊脸附件（与标题 setHeadlineText 同款中间层），
@@ -5346,6 +5390,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         textView.attributedText = BearyText.inlineAttributedText(from: text, font: font, color: BearyColors.ink, paragraphStyle: bodyParagraphStyle(), dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: inlineGifKeys, gifFirstFrames: gifFirstFrames)
         textView.typingAttributes = [.font: font, .foregroundColor: BearyColors.ink, .paragraphStyle: bodyParagraphStyle()]
         updateCountLabel()
+        // 回填后正文 GIF 覆盖层同步（附件重建过，位置要重算）。
+        refreshEditorGIFOverlays()
     }
 
     /// 深浅切换时重建内联熊脸的深浅变体：先转记号再转回图，光标按可见格复位
