@@ -9062,6 +9062,13 @@ class BearyProfileViewController: UIViewController {
                 if photoIndex < wall.count {
                     let imageKey = wall[photoIndex].imageKey
                     if let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) {
+                        // 缓存优先：同桶内存／磁盘里已有最新缩略图时先同步画出，
+                        // 仍走下面异步加载做后台刷新。
+                        if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: cellSide * UIScreen.main.scale) {
+                            photoButton.setImage(cached, for: .normal)
+                            photoButton.setTitle(nil, for: .normal)
+                            photosWallFailedKeys.remove(imageKey)
+                        }
                         // 第三轮第 7 项：加载失败不再只剩底色——格内显“重试”文案，
                         // 点按只重拉该格（见 photosWallButtonTapped 失败分支）。
                         BearyImageLoader.shared.load(url: url, downsampleToWidth: cellSide * UIScreen.main.scale) { [weak self, weak photoButton] imageValue in
@@ -9069,7 +9076,9 @@ class BearyProfileViewController: UIViewController {
                                 photoButton?.setImage(imageValue, for: .normal)
                                 photoButton?.setTitle(nil, for: .normal)
                                 self?.photosWallFailedKeys.remove(imageKey)
-                            } else {
+                            } else if photoButton?.image(for: .normal) == nil {
+                                // 刷新失败只在无图时亮重试：已画出缓存图的不再
+                                // 被一次刷新失败打回重试态（取消不回调，见 load）。
                                 photoButton?.setTitle("重试", for: .normal)
                                 self?.photosWallFailedKeys.insert(imageKey)
                             }
@@ -9177,12 +9186,21 @@ class BearyProfileViewController: UIViewController {
             if photosWallFailedKeys.contains(imageKey),
                let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) {
                 let side = sender.bounds.width > 0 ? sender.bounds.width : 100
+                // 缓存优先：同桶内存／磁盘里已有最新缩略图时先同步画出，
+                // 仍走下面异步加载做后台刷新。
+                if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: side * UIScreen.main.scale) {
+                    sender.setImage(cached, for: .normal)
+                    sender.setTitle(nil, for: .normal)
+                    photosWallFailedKeys.remove(imageKey)
+                }
                 BearyImageLoader.shared.load(url: url, downsampleToWidth: side * UIScreen.main.scale) { [weak self, weak sender] imageValue in
                     if let imageValue = imageValue {
                         sender?.setImage(imageValue, for: .normal)
                         sender?.setTitle(nil, for: .normal)
                         self?.photosWallFailedKeys.remove(imageKey)
-                    } else {
+                    } else if sender?.image(for: .normal) == nil {
+                        // 刷新失败只在无图时亮重试：已画出缓存图的不再
+                        // 被一次刷新失败打回重试态（取消不回调，见 load）。
                         sender?.setTitle("重试", for: .normal)
                     }
                 }
