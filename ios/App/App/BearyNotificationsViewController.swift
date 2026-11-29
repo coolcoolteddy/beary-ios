@@ -5627,24 +5627,8 @@ final class BearyNotificationDetailViewController: UIViewController, UITableView
         rebuildDisplayRows()
         view.backgroundColor = BearyColors.bg
 
-        let topBar = UIView()
-        topBar.translatesAutoresizingMaskIntoConstraints = false
+        let topBar = BearyTopBar(title: card.title) { [weak self] in self?.backTapped() }
         view.addSubview(topBar)
-        let backButton = UIButton(type: .system)
-        backButton.translatesAutoresizingMaskIntoConstraints = false
-        backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        backButton.tintColor = BearyColors.ink
-        backButton.accessibilityLabel = "返回"
-        backButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
-        backButton.bearyAddPressFeedback()
-        topBar.addSubview(backButton)
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.text = card.title
-        topBar.addSubview(titleLabel)
 
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.backgroundColor = BearyColors.bg
@@ -5663,15 +5647,6 @@ final class BearyNotificationDetailViewController: UIViewController, UITableView
             topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            topBar.heightAnchor.constraint(equalToConstant: 44),
-            backButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
-            titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
             tableView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
