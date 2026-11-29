@@ -13,8 +13,8 @@ import StoreKit
 // 购买完成时仍发一次 plus-verify 只记账（服务端先记账、沙盒非白名单
 // 不发权益），记账成败不影响本地 Plus；正式版仍走服务端验单。
 // 服务端验单实现见 ~/workspace/plus-iap-server-diff/（只备 diff，不部署）。
-// 本文件只负责购买与验单接线，不动 BearyPlusGate 统一门的总闸
-// （isOpenForAll=true 免费期行为不变），不碰其他 Plus 逻辑。
+// 本文件只负责购买与验单接线，不动 BearyPlusGate 统一门
+// （渠道分流：测试版继续免费、商店版走真实 Plus），不碰其他 Plus 逻辑。
 // 对外一律 completion-handler 口径（与 BearyAPI 同款），内部用 Task 桥接
 // StoreKit 2 的 async 接口；回调一律回主线程。
 // 注意：模拟器／未签名环境拉不到商品（products 为空），属 StoreKit 环境
