@@ -786,7 +786,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             } else {
                 // 没滑够：弹簧回位取消，底层首页藏回。
                 onEdgeSwipeUnderlyingVisibility?(false)
-                UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
                     self.view.transform = .identity
                 })
             }
@@ -794,7 +794,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             guard edgeSwipeActive else { return }
             edgeSwipeActive = false
             onEdgeSwipeUnderlyingVisibility?(false)
-            UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
                 self.view.transform = .identity
             })
         default:
