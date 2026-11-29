@@ -97,11 +97,12 @@ enum BearyColors {
     static var limitedUrgent: UIColor { UIColor(red: 224.0/255.0, green: 90.0/255.0, blue: 30.0/255.0, alpha: 1) }
     static var limitedExpiredDash: UIColor { UIColor(red: 85.0/255.0, green: 85.0/255.0, blue: 79.0/255.0, alpha: 1) }
     /// 限时倒计时文字色（G6 对比度修复，2026-11-21；倒计时在操作行，底为页面底
-    /// 白／#0B0B0D，不是气泡底）：充裕浅 #73736E（白底约 4.77:1；旧 #8E8E8A
-    /// 仅 3.29:1）、深 #8E8E8A（黑底约 5.98:1）；到期浅 #6D6D68（白底约
-    /// 5.20:1）、深 #8E8E8A（黑底约 5.98:1；旧 #6D6D68 深色仅 3.78:1）。
-    /// 临近／紧急与虚线同色（未动：浅色 1.91:1／2.59:1 未达标，见 NOTES 待定）。
-    static var limitedCalmCountdown: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 142.0/255.0, green: 142.0/255.0, blue: 138.0/255.0, alpha: 1) : UIColor(red: 115.0/255.0, green: 115.0/255.0, blue: 110.0/255.0, alpha: 1) } }
+    /// 白／#0B0B0D，不是气泡底）：充裕态与未选中点赞／收藏图标同一个亮度，
+    /// 直接走 gray（2026-11-29 Li 定：此前浅 #73736E／深 #8E8E8A 比操作
+    /// 图标暗）；到期浅 #6D6D68（白底约 5.20:1）、深 #8E8E8A（黑底约 5.98:1；
+    /// 旧 #6D6D68 深色仅 3.78:1）。临近／紧急与虚线同色（未动：浅色 1.91:1／
+    /// 2.59:1 未达标，见 NOTES 待定）。
+    static var limitedCalmCountdown: UIColor { BearyColors.gray }
     static var limitedExpiredCountdown: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 142.0/255.0, green: 142.0/255.0, blue: 138.0/255.0, alpha: 1) : UIColor(red: 109.0/255.0, green: 109.0/255.0, blue: 104.0/255.0, alpha: 1) } }
     /// 限时气泡底（预览值）：深 #1d1d1f／浅 #f4f4f2。
     static var limitedBubbleBg: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 29.0/255.0, green: 29.0/255.0, blue: 31.0/255.0, alpha: 1) : UIColor(red: 244.0/255.0, green: 244.0/255.0, blue: 242.0/255.0, alpha: 1) } }

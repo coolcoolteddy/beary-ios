@@ -1309,9 +1309,11 @@ class BearyDiaryCardCell: UITableViewCell {
 
     private lazy var actionStack: BearyActionStackView = {
         // 收藏挪到点赞右边当邻居：点赞留左，收藏紧邻其右，分享仍钉右缘。
-        // 顺序 [点赞， 收藏， spacer， 分享， 占位 spacer]；中部 spacer（最低
-        // hugging / 最低抗压）吸掉全部剩余宽度，分享位置一字不动。两模式共用
-        // 同一 actionStack（广场 .feed / 个人页 .profile 均走此栈），改一处
+        // 顺序 [点赞， 收藏， 倒计时图标， 倒计时， spacer， 分享， 占位 spacer]：
+        // 限时倒计时（图标＋文字）贴在收藏右边（2026-11-29 Li 定，此前贴点赞右边）；
+        // 非限时篇倒计时两项隐藏，顺序退回 [点赞， 收藏， spacer， 分享， 占位 spacer]。
+        // 中部 spacer（最低 hugging / 最低抗压）吸掉全部剩余宽度，分享位置一字不动。
+        // 两模式共用同一 actionStack（广场 .feed / 个人页 .profile 均走此栈），改一处
         // 即全覆盖，无分叉面。
         // 点赞—收藏间距单独 BearySpace.xxl（24，规范 §3）：栈 spacing 仍 16，
         // 落在收藏—spacer 与 spacer—分享之间，被 spacer 宽度吸收。24 不是
@@ -1323,7 +1325,7 @@ class BearyDiaryCardCell: UITableViewCell {
         let actionSpacer = UIView()
         actionSpacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
         actionSpacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
-        let st = BearyActionStackView(arrangedSubviews: [likeButton, limitedCountdownIconView, limitedCountdownLabel, bookmarkButton, actionSpacer, shareButton, shareSlotSpacer])
+        let st = BearyActionStackView(arrangedSubviews: [likeButton, bookmarkButton, limitedCountdownIconView, limitedCountdownLabel, actionSpacer, shareButton, shareSlotSpacer])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         st.spacing = 16
@@ -1400,10 +1402,27 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 限时虚线气泡（2026-11-19 预览定版）：包住标题＋正文；仅限时篇（存活或已到期）显。
     /// 平时隐藏，不影响普通卡；限时态下标题／正文 label 移进气泡内文字栈。
     private let limitedBubbleView = BearyLimitedBubbleView()
+    /// 气泡外框（2026-11-29 Li 定：外框跟着内容自动变）：正文栈是 .fill 对齐，
+    /// 气泡直接进栈会被拉满卡宽；改走包一层容器——容器撑满栈宽，气泡在容器内
+    /// 左贴边、右缘 ≤ 容器右缘，宽度贴着内容走（短文本收窄、多行撑满到卡宽、
+    /// 大表情只包着表情），高度随内容长。气泡常驻容器内，只随容器进出正文栈。
+    private lazy var limitedBubbleWrapView: UIView = {
+        let wrap = UIView()
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        limitedBubbleView.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(limitedBubbleView)
+        NSLayoutConstraint.activate([
+            limitedBubbleView.topAnchor.constraint(equalTo: wrap.topAnchor),
+            limitedBubbleView.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+            limitedBubbleView.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+            limitedBubbleView.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor),
+        ])
+        return wrap
+    }()
     /// 气泡是否已接管标题／正文（移入移出须幂等，复用与 configure 都可能重复调）。
     private var limitedBubbleActive = false
 
-    /// 限时倒计时（操作行第一行，紧贴点赞右边；15 semibold，颜色跟随四档状态；
+    /// 限时倒计时（操作行第一行，紧贴收藏右边；15 semibold，颜色跟随四档状态；
     /// 仅限时篇显，<1 小时每秒跳一次）。
     private let limitedCountdownLabel: UILabel = {
         let l = UILabel()
@@ -2029,6 +2048,7 @@ class BearyDiaryCardCell: UITableViewCell {
         stopLimitedCountdownTimer()
         moveTextOutOfLimitedBubble()
         limitedBubbleView.isHidden = true
+        limitedBubbleWrapView.isHidden = true
         limitedCountdownLabel.isHidden = true
         limitedCountdownLabel.text = nil
         limitedCountdownIconView.isHidden = true
@@ -2359,8 +2379,8 @@ class BearyDiaryCardCell: UITableViewCell {
         headerStack.setCustomSpacing(pinRow.isHidden ? 0 : 10, after: pinRow)
         headerStack.setCustomSpacing(recipientRow.isHidden ? 0 : 4, after: recipientRow)
         // 正文紧贴用户名下方：头行→正文栈间距取规范标题→正文档 6（原 16 有标题／
-        // 14 无标题，见规范 §3；该槽位改动须走规范同步）。限时卡取 12：
-        // 气泡尖尖高出气泡顶 7.5pt，6pt 间距会被头像底缘压住，12pt 才留足空隙。
+        // 14 无标题，见规范 §3；该槽位改动须走规范同步）。限时卡取 12（预览口径，
+        // 气泡与头行留足空隙；尖尖已去掉，不再按尖尖算）。
         // 头像底约束停用——#1184 后正文栈左缘在名字列（头像右 +12）、头像列下方
         // 无文字，头像底不再是正文顶的下限；正文顶即头行底 + 间距。
         let headerBodyGap: CGFloat = limitedBubbleActive ? 12 : 6
@@ -2371,7 +2391,7 @@ class BearyDiaryCardCell: UITableViewCell {
         // 限时态下标题／正文在气泡内栈里，该间距走气泡内栈（固定 6），正文栈只认气泡后间距。
         // 正文→下行 14（折叠隐藏时）／6（折叠钮显时，正文→展开全文仍为 6），不动。
         if limitedBubbleActive {
-            bodyStack.setCustomSpacing(foldButton.isHidden ? 14 : 6, after: limitedBubbleView)
+            bodyStack.setCustomSpacing(foldButton.isHidden ? 14 : 6, after: limitedBubbleWrapView)
         } else {
             bodyStack.setCustomSpacing(entryTitleLabel.isHidden ? 0 : 6, after: entryTitleLabel)
             bodyStack.setCustomSpacing(foldButton.isHidden ? 14 : 6, after: contentLabel)
@@ -3583,8 +3603,9 @@ class BearyDiaryCardCell: UITableViewCell {
     func refreshPublishRow() {
         refreshMoreRow()
     }
-    /// 限时卡渲染（2026-11-19 预览定版）：限时篇（存活或已到期）正文包虚线气泡、
-    /// 倒计时贴点赞右边、作者行挂“限时”／“私密”pill；其余一律按普通卡。
+    /// 限时卡渲染（2026-11-19 预览定版；2026-11-29 Li 定改版）：限时篇（存活或
+    /// 已到期）正文包虚线气泡、倒计时贴收藏右边、作者行只挂到期“私密”pill
+    /// （存活期不再挂“限时”pill）；其余一律按普通卡。
     /// 2026-10-31 107 真机报：首页限时篇下方没有分割线。旧口径是存活期
     /// “底线藏（边框代之）”，即 separatorView.isHidden = live，导致限时篇
     /// 下方与下一篇之间无实线。修法：首页模式（.feed）存活期底线也显，
@@ -3593,10 +3614,11 @@ class BearyDiaryCardCell: UITableViewCell {
     private func refreshEphemeralState(entry: Entry) {
         let hasEphemeral = entry.ephemeralUntil != nil
         let live = BearyEphemeral.isLive(entry)
-        // pill：限时篇才显（存活“限时”深紫／到期“私密”深蓝）；其余不显。
-        if hasEphemeral {
+        // pill：只有到期的限时篇才显“私密”（深蓝实线边）；存活期不再挂“限时”
+        // pill（2026-11-29 Li 定），其余不显。
+        if hasEphemeral, !live {
             limitedPillView.isHidden = false
-            limitedPillView.configure(text: live ? "限时" : "私密", expired: !live)
+            limitedPillView.configure(text: NSLocalizedString("visibility.private", comment: ""), expired: true)
         } else {
             limitedPillView.isHidden = true
         }
@@ -3606,24 +3628,29 @@ class BearyDiaryCardCell: UITableViewCell {
             let state = BearyEphemeral.countdownState(until: until)
             limitedBubbleView.apply(state: state)
             limitedBubbleView.isHidden = false
+            limitedBubbleWrapView.isHidden = false
             limitedCountdownIconView.isHidden = false
             limitedCountdownIconView.tintColor = BearyEphemeral.countdownColor(for: state)
             limitedCountdownLabel.isHidden = false
             limitedCountdownLabel.text = BearyEphemeral.countdownText(until: until)
             limitedCountdownLabel.textColor = BearyEphemeral.countdownColor(for: state)
             limitedCountdownState = state
-            // 点赞—图标贴紧 6、图标—倒计时 4、倒计时—收藏留 24（热区不交，同原口径算法）。
-            actionStack.setCustomSpacing(6, after: likeButton)
+            // 收藏—图标贴紧 6、图标—倒计时 4、倒计时—spacer 留 24（热区不交，同原口径算法）。
+            actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
+            actionStack.setCustomSpacing(6, after: bookmarkButton)
             actionStack.setCustomSpacing(BearySpace.xxl, after: limitedCountdownLabel)
             if live { startLimitedCountdownTimer() } else { stopLimitedCountdownTimer() }
         } else {
             moveTextOutOfLimitedBubble()
             limitedBubbleView.isHidden = true
+            limitedBubbleWrapView.isHidden = true
             limitedCountdownIconView.isHidden = true
             limitedCountdownLabel.isHidden = true
             limitedCountdownLabel.text = nil
             limitedCountdownState = nil
             actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
+            // 限时态改过的收藏后间距复位：倒计时藏起后，收藏—spacer 回默认 16。
+            actionStack.setCustomSpacing(BearySpace.lg, after: bookmarkButton)
             stopLimitedCountdownTimer()
         }
         // 个人页最后一篇后接“更多日记”行时底线整段塌掉（高 0 并隐藏），
@@ -3633,7 +3660,7 @@ class BearyDiaryCardCell: UITableViewCell {
         setNeedsLayout()
     }
 
-    /// 标题／正文移进气泡内文字栈（幂等）：气泡是正文栈首个 arrangedSubview，
+    /// 标题／正文移进气泡内文字栈（幂等）：气泡容器是正文栈首个 arrangedSubview，
     /// 标题→正文 6 走气泡内栈间距；移出时按原顺序插回正文栈首两位。
     private func moveTextIntoLimitedBubble() {
         guard !limitedBubbleActive else { return }
@@ -3644,9 +3671,10 @@ class BearyDiaryCardCell: UITableViewCell {
         contentLabel.removeFromSuperview()
         limitedBubbleView.textStack.addArrangedSubview(entryTitleLabel)
         limitedBubbleView.textStack.addArrangedSubview(contentLabel)
-        if limitedBubbleView.superview == nil {
-            bodyStack.insertArrangedSubview(limitedBubbleView, at: 0)
+        if limitedBubbleWrapView.superview == nil {
+            bodyStack.insertArrangedSubview(limitedBubbleWrapView, at: 0)
         }
+        limitedBubbleWrapView.isHidden = false
         limitedBubbleView.isHidden = false
     }
 
@@ -3657,13 +3685,13 @@ class BearyDiaryCardCell: UITableViewCell {
         entryTitleLabel.removeFromSuperview()
         limitedBubbleView.textStack.removeArrangedSubview(contentLabel)
         contentLabel.removeFromSuperview()
-        bodyStack.removeArrangedSubview(limitedBubbleView)
-        limitedBubbleView.removeFromSuperview()
+        bodyStack.removeArrangedSubview(limitedBubbleWrapView)
+        limitedBubbleWrapView.removeFromSuperview()
         bodyStack.insertArrangedSubview(contentLabel, at: 1)
         bodyStack.insertArrangedSubview(entryTitleLabel, at: 0)
     }
 
-    /// 限时卡正文字号（预览口径）：短句 19pt、长文 16.5pt；非限时 16pt。
+    /// 限时卡正文字号与普通卡一致：16pt（2026-11-29 Li 定；短句 19／长文 16.5 已作废）。
     /// 仅表情放大（2026-11-18 Li 定）叠加其上：1–3 个纯表情时基准字号 ×2，
     /// 显示与量算都走此处，行高倍数 1.6 跟字号走。
     private var currentBodyFontSize: CGFloat {
@@ -5029,7 +5057,7 @@ extension BearyDiaryCardCell {
     static func estimatedCardHeight(for entry: Entry, mode: BearyDiaryCardMode, expanded: Bool, firstRow: Bool, tableWidth: CGFloat) -> CGFloat {
         let contentWidth = max(0, tableWidth - 84)
         let text = entry.content ?? ""
-        // 限时正文字号（短句 19／长文 16.5）与仅表情放大（×2）叠加，
+        // 限时正文字号与普通卡一致（16pt）与仅表情放大（×2）叠加，
         // 与显示（currentBodyFontSize 同口径）同字号量。
         let hasEphemeral = entry.ephemeralUntil != nil
         var bodyFont = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: BearyEphemeral.bodyFontSize(content: text, limited: hasEphemeral)))
