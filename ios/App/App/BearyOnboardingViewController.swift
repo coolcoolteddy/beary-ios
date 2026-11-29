@@ -313,7 +313,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private func buildChrome() {
         // 顶栏：返回（第 2 页起才可用，第 1 页占位透明，圆点保持居中）＋ 四圆点 ＋ 跳过。
         backButton.translatesAutoresizingMaskIntoConstraints = false
-        backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 32), for: .normal)
+        backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         backButton.tintColor = BearyColors.ink
         backButton.accessibilityLabel = "返回上一页"
         backButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
@@ -437,9 +437,9 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         NSLayoutConstraint.activate([
             topWrap.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
             topWrap.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            topWrap.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 22).withPriority(.defaultHigh),
-            topWrap.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -22).withPriority(.defaultHigh),
-            topWrap.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -44).withPriority(.defaultHigh),
+            topWrap.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16).withPriority(.defaultHigh),
+            topWrap.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16).withPriority(.defaultHigh),
+            topWrap.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -32).withPriority(.defaultHigh),
             topStack.topAnchor.constraint(equalTo: topWrap.topAnchor),
             topStack.leadingAnchor.constraint(equalTo: topWrap.leadingAnchor),
             topStack.trailingAnchor.constraint(equalTo: topWrap.trailingAnchor),

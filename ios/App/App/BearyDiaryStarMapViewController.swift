@@ -275,19 +275,21 @@ final class BearyDiaryStarMapViewController: UIViewController {
         buildLayout()
         // push 路悬浮返回钮：push 进他人主页 modal 导航栈那路，该栈隐藏
         // 了系统导航栏，既无系统返回钮、也无自定义顶栏，只有边缘手势；
-        // 补一个左上角悬浮左箭头钮（夜空深底，图标用夜空主文字浅色，不加
-        // 底圈），点按 pop 回上一页。根页路（新起导航栈）走上方
-        // navigationItem，不进本分支。
+        // 补一个左上角悬浮左箭头钮（与地图推入路同款：32 圆钮 surface2 底、
+        // icon_back 18pt 墨色），点按 pop 回上一页。根页路（新起导航栈）走
+        // 上方 navigationItem，不进本分支。
         if navigationController?.viewControllers.count ?? 0 > 1 {
             let pushedBackButton = BearyHit44Button(type: .system)
             pushedBackButton.translatesAutoresizingMaskIntoConstraints = false
-            if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 24) {
+            if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 18) {
                 pushedBackButton.setImage(backImage, for: .normal)
             } else {
                 pushedBackButton.setTitle("返回", for: .normal)
-                pushedBackButton.setTitleColor(BearyStarMapNight.primaryText, for: .normal)
+                pushedBackButton.setTitleColor(BearyColors.ink, for: .normal)
             }
-            pushedBackButton.tintColor = BearyStarMapNight.primaryText
+            pushedBackButton.tintColor = BearyColors.ink
+            pushedBackButton.backgroundColor = BearyColors.surface2
+            pushedBackButton.layer.cornerRadius = 16 // beary-lint: allow（悬浮钮半高圆角，地图推入路同款）
             pushedBackButton.accessibilityLabel = "返回"
             pushedBackButton.addTarget(self, action: #selector(didTapPushedBack), for: .touchUpInside)
             pushedBackButton.bearyAddPressFeedback()
@@ -295,8 +297,8 @@ final class BearyDiaryStarMapViewController: UIViewController {
             NSLayoutConstraint.activate([
                 pushedBackButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
                 pushedBackButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-                pushedBackButton.widthAnchor.constraint(equalToConstant: 44),
-                pushedBackButton.heightAnchor.constraint(equalToConstant: 44),
+                pushedBackButton.widthAnchor.constraint(equalToConstant: 32),
+                pushedBackButton.heightAnchor.constraint(equalToConstant: 32),
             ])
         }
         skyView.onStarTap = { [weak self] entry in self?.didTapStar(entry) }
