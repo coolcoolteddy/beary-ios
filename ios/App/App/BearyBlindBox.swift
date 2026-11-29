@@ -170,6 +170,9 @@ struct BlindBoxStateBody: Decodable {
     var myEntryId: String?
     var myWithdrawn: Bool?
     var receivedWithdrawn: Bool?
+    /// 收到篇已过期：服务端收到篇过期时 received 为 null 并置本旗，与 receivedWithdrawn 区分
+    ///（撤回与过期占位文案不同；过期占位共用引用卡的已设为私密文案，见流程页）。
+    var receivedExpired: Bool?
     var received: BlindBoxReceivedEntry?
 }
 
