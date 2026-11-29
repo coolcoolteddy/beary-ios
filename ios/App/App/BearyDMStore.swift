@@ -48,6 +48,14 @@ enum BearyDMStore {
         // 已读回执（2026-11-29 Li 定）：history 下发的 read 透传本地，聊天页
         // 状态标（双勾）重进页仍能画；旧文件无此键，默认值 nil 解码不受影响。
         var read: Bool? = nil
+        // 私信发图（2026-11-29）：图片 key／宽高／签名链接。签名链接 24 小时
+        // 过期，只当缓存值——每次拉 history 服务端行都会刷新；旧文件无此键，
+        // 默认值 nil 解码不受影响。
+        var imageKey: String? = nil
+        var imageW: Int? = nil
+        var imageH: Int? = nil
+        var imageUrl: String? = nil
+        var thumbUrl: String? = nil
     }
 
     struct StoredConversation: Codable, Equatable {
@@ -328,7 +336,7 @@ enum BearyDMStore {
     private static func dmMessages(from stored: [StoredMessage]) -> [BearyAPI.DMMessage] {
         stored.compactMap { m -> BearyAPI.DMMessage? in
             guard let id = m.id, let senderId = m.senderId else { return nil }
-            return BearyAPI.DMMessage(id: id, senderId: senderId, body: m.body ?? "", createdAt: m.createdAt, clientMessageId: m.clientMessageId, read: m.read, replyTo: m.replyTo, replyFromMe: m.replyFromMe, replySenderName: m.replySenderName, replyBody: m.replyBody)
+            return BearyAPI.DMMessage(id: id, senderId: senderId, body: m.body ?? "", createdAt: m.createdAt, clientMessageId: m.clientMessageId, read: m.read, replyTo: m.replyTo, replyFromMe: m.replyFromMe, replySenderName: m.replySenderName, replyBody: m.replyBody, imageKey: m.imageKey, imageW: m.imageW, imageH: m.imageH, imageUrl: m.imageUrl, thumbUrl: m.thumbUrl)
         }.sorted { ($0.id ?? 0) < ($1.id ?? 0) }
     }
 
@@ -352,7 +360,7 @@ enum BearyDMStore {
             }
             let (base, corrupt) = cachedAll(accountId: accountId)
             let fresh = dmMessages(from: messages.map {
-                StoredMessage(id: $0.id, senderId: $0.senderId, body: $0.body, createdAt: $0.createdAt, clientMessageId: $0.clientMessageId, replyTo: $0.replyTo, replyFromMe: $0.replyFromMe, replySenderName: $0.replySenderName, replyBody: $0.replyBody, read: $0.read)
+                StoredMessage(id: $0.id, senderId: $0.senderId, body: $0.body, createdAt: $0.createdAt, clientMessageId: $0.clientMessageId, replyTo: $0.replyTo, replyFromMe: $0.replyFromMe, replySenderName: $0.replySenderName, replyBody: $0.replyBody, read: $0.read, imageKey: $0.imageKey, imageW: $0.imageW, imageH: $0.imageH, imageUrl: $0.imageUrl, thumbUrl: $0.thumbUrl)
             })
             if corrupt {
                 DispatchQueue.main.async { completion?(.corrupt(fresh)) }
@@ -428,7 +436,17 @@ enum BearyDMStore {
         all.values.compactMap { conv -> LocalConversation? in
             guard let peerId = conv.peer.id, let last = conv.messages.last else { return nil }
             let peer = BearyAPI.FriendUser(id: peerId, displayName: conv.peer.displayName, handle: conv.peer.handle, avatarUrl: conv.peer.avatarUrl, createdAt: nil)
-            return LocalConversation(peer: peer, lastBody: last.body, lastAt: last.createdAt)
+            // 私信发图：仅本地有的会话、末条是纯图片时末条文案给“图片”
+            //（服务端会话列表同款口径，见 dm/send 的通知行与 conversations 末条）。
+            let lastBody: String?
+            if let body = last.body, !body.isEmpty {
+                lastBody = body
+            } else if last.imageKey != nil {
+                lastBody = NSLocalizedString("dm.image.label", comment: "")
+            } else {
+                lastBody = last.body
+            }
+            return LocalConversation(peer: peer, lastBody: lastBody, lastAt: last.createdAt)
         }
     }
 
@@ -496,6 +514,12 @@ enum BearyDMStore {
         var replyFromMe: Bool? = nil
         var replySenderName: String? = nil
         var replyBody: String? = nil
+        // 私信发图（2026-11-29）：已上传图片的 key 与宽高（上传完成才填；
+        // 失败重发凭它不再重传；重启恢复的待发行凭 key 直链显图）。
+        // 旧待发文件无此键，默认值 nil 解码不受影响。
+        var imageKey: String? = nil
+        var imageW: Int? = nil
+        var imageH: Int? = nil
     }
 
     private static func pendingFileURL(forAccount accountId: Int?) -> URL? {
@@ -578,7 +602,7 @@ enum BearyDMStore {
             switch loadPendingList(accountId: accountId) {
             case .loaded(let pendings):
                 for p in pendings where p.peerId == peerId {
-                    candidates.append(BearyAPI.DMMessage(id: nil, senderId: accountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey, replyTo: p.replyTo, replyFromMe: p.replyFromMe, replySenderName: p.replySenderName, replyBody: p.replyBody))
+                    candidates.append(BearyAPI.DMMessage(id: nil, senderId: accountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey, replyTo: p.replyTo, replyFromMe: p.replyFromMe, replySenderName: p.replySenderName, replyBody: p.replyBody, imageKey: p.imageKey, imageW: p.imageW, imageH: p.imageH))
                 }
             case .missing, .corrupt:
                 break
@@ -726,7 +750,7 @@ enum BearyDMStoreCore {
         for m in conv.messages { if let id = m.id { byId[id] = m } }
         for m in messages {
             guard let id = m.id, let senderId = m.senderId else { continue }
-            byId[id] = BearyDMStore.StoredMessage(id: id, senderId: senderId, body: m.body ?? "", createdAt: m.createdAt, clientMessageId: m.clientMessageId, replyTo: m.replyTo, replyFromMe: m.replyFromMe, replySenderName: m.replySenderName, replyBody: m.replyBody, read: m.read)
+            byId[id] = BearyDMStore.StoredMessage(id: id, senderId: senderId, body: m.body ?? "", createdAt: m.createdAt, clientMessageId: m.clientMessageId, replyTo: m.replyTo, replyFromMe: m.replyFromMe, replySenderName: m.replySenderName, replyBody: m.replyBody, read: m.read, imageKey: m.imageKey, imageW: m.imageW, imageH: m.imageH, imageUrl: m.imageUrl, thumbUrl: m.thumbUrl)
         }
         conv.messages = byId.values.sorted { ($0.id ?? 0) < ($1.id ?? 0) }
         store["\(peerId)"] = conv

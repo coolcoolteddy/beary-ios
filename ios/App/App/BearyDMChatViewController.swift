@@ -1,9 +1,12 @@
 import UIKit
 import Network
+import PhotosUI
+import UniformTypeIdentifiers
 
 // MARK: - 私信：会话页（聊天页，modal 全屏）
 //
-// 四档开放、纯文字：无图片按钮、无引用、无群聊、无撤回/编辑。
+// 四档开放：文字＋图片（输入条左侧加号选图，人人可用，不走 Plus 门）；
+// 左滑回复、无群聊、无撤回/编辑。
 // 档位由对方设置决定；无权限时页顶横幅提示并禁用输入（见 dmNotAllowed）。
 // 标已读只在用户实际看到最新消息时：进页首拉到底、回到底部、点按“新消息”
 // pill 跳到底、或手动滚到底后才调 dm/read；读旧消息时回包带了新到的对方
@@ -45,7 +48,7 @@ private final class OlderLoadingHitView: UIView {
     }
 }
 
-final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UITableViewDataSource, UITextViewDelegate, UITextFieldDelegate {
+final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UITableViewDataSource, UITextViewDelegate, UITextFieldDelegate, PHPickerViewControllerDelegate {
 
     /// 对方（id 必填；容器只在 id 存在时建页）。
     let peer: BearyAPI.FriendUser
@@ -116,6 +119,32 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     private let inputTextView = UITextView()
     // 审计：发送钮视觉高 32 不变，热区用 Hit44 扩到 44（读“全部已读”钮同款口径）。
     private let sendButton = BearyHit44Button(type: .system)
+    /// 私信发图（2026-11-29 Li 定，人人可用，不走 Plus 门）：输入条左侧
+    /// 加号（官方 icon_plus），点按选一张图；先乐观落行（本地图即显），
+    /// 后台按日记图片约束上传（HEIC/JPEG、5MB 以内，超了压成 1600px JPEG），
+    /// 拿到 key 再调 dm/send 带 image_key。加号布局常数见底部静态值。
+    private let plusButton = BearyHit44Button(type: .system)
+    /// 加号显隐门控（未回 3 条限制，2026-11-29 Li 定方案 2）：互关始终
+    /// 显示；非互关时对方没回之前不显示，对方一回就实时恢复（带出现动效）。
+    /// 现行基底里未回限制是零命中，由本支自带实现（见 updatePlusButtonVisibility）。
+    private var isMutual: Bool? = nil
+    /// 加号当前是否显示（约束换挡与多行窄宽的口径，见 updatePlusButtonVisibility）。
+    private var plusButtonShown = true
+    private var inputBoxLeadingWithPlusConstraint: NSLayoutConstraint?
+    private var inputBoxLeadingNoPlusConstraint: NSLayoutConstraint?
+    /// 待发图片行的本地图（localKey → UIImage）：只活在内存里——服务端行
+    /// 认领后即丢；重启恢复的待发凭已上传的 key 走直链加载。
+    private var pendingLocalImages: [String: UIImage] = [:]
+    /// 图片上传在途（localKey 集）：同图上传中不再重复起传。
+    private var imageUploadingKeys = Set<String>()
+    /// 加号布局：左距 8 ＋ 钮 32 ＋ 间隙 8 ＝ 输入框左距 48（加号显示时）；
+    /// 加号隐藏时输入框左距 16。多行判定的窄宽按同一口径算。
+    private static let plusButtonLeading: CGFloat = 8
+    private static let plusButtonSide: CGFloat = 32
+    private static let plusButtonGap: CGFloat = 8
+    private static let inputBoxLeadingHidden: CGFloat = 16
+    /// 原图上限（日记上传同款：只放 HEIC/JPEG、5MB 以内，超了自动压）。
+    private static let maxOriginalImageBytes = 5 * 1024 * 1024
     private let newMessagePill = BearyHit44Button(type: .system)
     // U5：加载失败态（空消息时）复用 BearyStateView 的动作入口（重试钮），
     // 与 #685 的 firstLoadStateView（仅 loading 形态）分开，不动它。
@@ -308,7 +337,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         firstLoadStateView.isHidden = true
         view.addSubview(firstLoadStateView)
 
-        // 输入条：纯文字，无图片按钮；发送钮墨色 pill，空输入时禁用。
+        // 输入条：左侧加号（私信发图，人人可用）＋输入框盒子＋发送钮；
+        // 发送钮墨色 pill，空输入时禁用。
         inputBar.translatesAutoresizingMaskIntoConstraints = false
         inputBar.backgroundColor = BearyColors.bg
         view.addSubview(inputBar)
@@ -357,6 +387,16 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         sendButton.isEnabled = false
         sendButton.alpha = 0.6
         inputBar.addSubview(sendButton)
+        // 私信发图加号：32pt 钮身＋24pt 官方 icon_plus，热区由 BearyHit44Button
+        // 扩到 44；默认显示（fail-open：互关状态未查到前不藏按钮，查到非互关
+        // 且对方未回时才藏，见 updatePlusButtonVisibility）。
+        plusButton.translatesAutoresizingMaskIntoConstraints = false
+        plusButton.setImage(BearyIconImages.image(named: "icon_plus", pointSize: 24), for: .normal)
+        plusButton.tintColor = BearyColors.ink
+        plusButton.accessibilityLabel = NSLocalizedString("dm.image.add_photo", comment: "")
+        plusButton.addTarget(self, action: #selector(plusButtonTapped), for: .touchUpInside)
+        plusButton.bearyAddPressFeedback()
+        inputBar.addSubview(plusButton)
         // 左滑回复引用条（2026-11-26 Li 定，2026-11-27 改版合进输入框）：
         // 平时高 0 不占位，回复态展开；名字＋原文第一行＋× 取消，点 × 只关条、不动键盘。
         // 卡片内嵌在输入框盒子内：四边留 8pt、圆角 16（预览 v11 定版，与 DM 发送钮同值）、
@@ -602,8 +642,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             // 输入框盒子：顶／底各留 9pt；横向安全区：竖屏 safeArea 左右为 0、与原 16 内距一致；
             // 横屏时输入框不再贴圆角/刘海边缘。inputBar 本身仍铺满宽度（背景与顶线不变），
             // 只让盒子与发送钮的横向边界让出安全区。盒子内：引用卡片在上、输入框在下。
+            // 盒子左距走加号换挡约束（显示时接加号右 8、隐藏时接安全区左 16，见下）。
             inputBoxView.topAnchor.constraint(equalTo: inputBar.topAnchor, constant: 9),
-            inputBoxView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
             inputBoxView.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor, constant: -9),
             // 输入框高度走 inputTextViewHeightConstraint（空态一行、上限五行，见 updateInputTextViewHeight）；
             // 旧的 36~160 区间约束不给确定高度，空态会被布局落到高处，故不再保留。
@@ -624,6 +664,19 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         inputBoxTrailingWideConstraint?.isActive = false
         sendButtonTopConstraint = sendButton.topAnchor.constraint(equalTo: inputBoxView.bottomAnchor, constant: 8)
         sendButtonTopConstraint?.isActive = false
+        // 加号换挡用约束（见 updatePlusButtonVisibility）：显示时盒子左接加号右 8，
+        // 隐藏时盒子左接安全区左 16。加号锚在输入条左下（与发送钮同底），多行时
+        // 与沉到底部的发送钮同行分列左右，不与盒子重叠。初始显示。
+        inputBoxLeadingWithPlusConstraint = inputBoxView.leadingAnchor.constraint(equalTo: plusButton.trailingAnchor, constant: Self.plusButtonGap)
+        inputBoxLeadingWithPlusConstraint?.isActive = true
+        inputBoxLeadingNoPlusConstraint = inputBoxView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Self.inputBoxLeadingHidden)
+        inputBoxLeadingNoPlusConstraint?.isActive = false
+        NSLayoutConstraint.activate([
+            plusButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Self.plusButtonLeading),
+            plusButton.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor, constant: -9),
+            plusButton.widthAnchor.constraint(equalToConstant: Self.plusButtonSide),
+            plusButton.heightAnchor.constraint(equalToConstant: Self.plusButtonSide),
+        ])
 
         // 会话内搜索栏（默认收起、高 0 不占位）：搜索框＋取消＋提示行。
         // 提示行明说只搜本机已有消息；结果表盖在聊天列表上方，输入条不动。
@@ -783,6 +836,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                     let delta = self.tableView.contentSize.height - restoreOldHeight
                     self.tableView.contentOffset = CGPoint(x: 0, y: restoreOffsetY + delta)
                 }
+                // 本地恢复里可能已有对方发来的消息：加号门控按最新消息尾串重算。
+                self.updatePlusButtonVisibility(animated: false)
             }
             // 审计四轮增量 12：恢复上次未落盘的待发——按存储状态如实回显
             //（不自动重发；服务端已有该行时 loadLatest 认领即清掉）。
@@ -793,7 +848,11 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                 let existingKeys = Set(self.messages.compactMap { $0.localKey })
                 var restored: [BearyAPI.DMMessage] = []
                 for p in pendings where !existingKeys.contains(p.localKey) {
-                    restored.append(BearyAPI.DMMessage(id: nil, senderId: self.storeAccountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey, replyTo: p.replyTo, replyFromMe: p.replyFromMe, replySenderName: p.replySenderName, replyBody: p.replyBody))
+                    // 私信发图：正文为空且无 key 的待发（上传中途被杀，图不在
+                    // 本地、服务端也没有 key）无内容可显、无法重传，跳过不恢复；
+                    // 有 key 的凭 key 直链显图（本地图只活在内存里，重启即丢）。
+                    guard !p.body.isEmpty || p.imageKey != nil else { continue }
+                    restored.append(BearyAPI.DMMessage(id: nil, senderId: self.storeAccountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey, replyTo: p.replyTo, replyFromMe: p.replyFromMe, replySenderName: p.replySenderName, replyBody: p.replyBody, imageKey: p.imageKey, imageW: p.imageW, imageH: p.imageH))
                     // 第 17 轮：失败态如实恢复——明确失败的回失败集（保留 alert 重试入口），
                     // 发送中（结果未知）的降为未确认，未确认的保持未确认。
                     switch p.status {
@@ -829,6 +888,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                 }
                 // 锚点行不在新表里（首个可见行是无 id 的待发行）时不另行平移：
                 // 待发只拼在末尾，原有行位置不变，contentOffset 不动即保留锚点。
+                self.updatePlusButtonVisibility(animated: false)
             }
         }
         // 新一轮 01：回前台刷新可见行的时间标签（相对时间分钟边界外，前台恢复即刷新）。
@@ -838,6 +898,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
         loadLatest()
         checkDMPermission()
+        checkFollowStateForPlusButton()
         ensureNetworkMonitor()
         startPolling()
     }
@@ -1236,9 +1297,10 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         let barWidth = inputBar.bounds.width
         let buttonWidth = sendButton.bounds.width
         guard barWidth > 0, buttonWidth > 0, let font = inputTextView.font else { return }
-        // 窄宽＝栏宽 − 安全区 − 左 16 − 间隙 8 − 发送钮 − 右 16。
-        let safeWidth = barWidth - view.safeAreaInsets.left - view.safeAreaInsets.right
-        let narrowWidth = safeWidth - 16 - 8 - buttonWidth - 16
+        // 窄宽＝栏宽 − 安全区 − 输入框左距（加号显示时 48、隐藏时 16）
+        // − 间隙 8 − 发送钮 − 右 16。
+        let leadingInset: CGFloat = plusButtonShown ? (Self.plusButtonLeading + Self.plusButtonSide + Self.plusButtonGap) : Self.inputBoxLeadingHidden
+        let narrowWidth = barWidth - view.safeAreaInsets.left - view.safeAreaInsets.right - leadingInset - 8 - buttonWidth - 16
         guard narrowWidth > 0 else { return }
         let insets = inputTextView.textContainerInset.top + inputTextView.textContainerInset.bottom
         let minHeight = max(36, font.lineHeight + insets)
@@ -1442,6 +1504,9 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                 // 无 ID 旧消息回退：带 ID 的服务端行只认自己的待发，不走正文＋窗口。
                 guard messages[i].clientMessageId == nil,
                       messages[i].body == temp.body,
+                      // 私信发图：空正文的图片待发只认同 key 的服务端行，
+                      // 否则同窗内两张纯图会串位。
+                      temp.imageKey == nil || messages[i].imageKey == temp.imageKey,
                       (messages[i].createdAt ?? 0) >= (temp.createdAt ?? 0) - Self.claimWindowBeforeMs,
                       (messages[i].createdAt ?? 0) <= (temp.createdAt ?? 0) + Self.claimWindowAfterMs else { return false }
                 return true
@@ -1450,6 +1515,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                 failedSendKeys.remove(key)
                 unconfirmedSendKeys.remove(key)
                 claimedKeys.append(key)
+                // 认领成功：本地图不再需要（服务端行凭 key 直链显图）。
+                pendingLocalImages.removeValue(forKey: key)
                 // 认领成功：服务端行继承待发的已播标记，免得 willDisplay 再淡入一次。
                 if let serverId = messages[idx].id {
                     fadedRowKeys.insert("msg-\(serverId)")
@@ -1482,6 +1549,11 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
               !retryingKeys.contains(key),
               SessionManager.shared.isLoggedIn else { return }
         guard ensureIdentityCurrent() else { return }
+        // 私信发图重发：图片待发以空正文标识，走图片重发（文本重发不动）。
+        if temp.body?.isEmpty == true {
+            retryImageSend(key: key, temp: temp)
+            return
+        }
         retryingKeys.insert(key)
         failedSendKeys.remove(key)
         // 第 18 轮⑨：重发锚定本次发送时间——认领窗口按待发 createdAt 算，
@@ -1699,6 +1771,373 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         }
     }
 
+    // MARK: - 私信发图（2026-11-29，人人可用，不走 Plus 门）
+
+    /// 未回限制的加号显隐门控（本支自带实现，现行基底里未回限制是零命中）：
+    /// 进页查一次互关态（失败不挡路，fail-open 显示加号）；对方回没回按
+    /// 消息尾串实时判定——会话里有没有对方发来的消息。互关始终显示；
+    /// 非互关时对方没回之前隐藏，对方一回实时恢复。输入框无语音按钮，
+    /// 故门控只管加号。显隐切换时输入框左距约束同步换挡、加号带出现／
+    /// 消失动效（淡入＋轻微放大，减动效直切终态）；切换后重算输入框高度
+    ///（窄宽变了，多行判定同步跟上）。
+    private func checkFollowStateForPlusButton() {
+        guard let userId = peer.id, SessionManager.shared.isLoggedIn else { return }
+        guard ensureIdentityCurrent() else { return }
+        let requestAccountId = SessionManager.shared.currentUser?.id
+        let requestEpoch = BearyAPI.shared.authEpoch
+        BearyAPI.shared.fetchFollowState(userId: userId) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard self.isRequestCurrent(accountId: requestAccountId, epoch: requestEpoch) else { return }
+                if case .success(let state) = result {
+                    self.isMutual = state.mutual
+                    self.updatePlusButtonVisibility(animated: true)
+                }
+            }
+        }
+    }
+
+    /// 加号显隐唯一入口：互关未知／互关／对方已回时显示；非互关且对方
+    /// 未回时隐藏。无变化时不做事（不重复播动效、不重复改约束）。
+    private func updatePlusButtonVisibility(animated: Bool) {
+        let hasIncoming = messages.contains { $0.senderId != nil && $0.senderId != storeAccountId }
+        let shouldShow = isMutual != false || hasIncoming
+        guard shouldShow != plusButtonShown else { return }
+        plusButtonShown = shouldShow
+        inputBoxLeadingWithPlusConstraint?.isActive = shouldShow
+        inputBoxLeadingNoPlusConstraint?.isActive = !shouldShow
+        let animate = animated && BearyMotion.animated(true)
+        if shouldShow {
+            plusButton.isHidden = false
+            plusButton.alpha = animate ? 0 : 1
+            plusButton.transform = animate ? CGAffineTransform(scaleX: 0.6, y: 0.6) : .identity
+            if animate {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+                    self.plusButton.alpha = 1
+                    self.plusButton.transform = .identity
+                    self.view.layoutIfNeeded()
+                }, completion: nil)
+            } else {
+                view.layoutIfNeeded()
+            }
+        } else {
+            if animate {
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.allowUserInteraction], animations: {
+                    self.plusButton.alpha = 0
+                    self.plusButton.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
+                    self.view.layoutIfNeeded()
+                }, completion: { _ in
+                    self.plusButton.isHidden = true
+                })
+            } else {
+                plusButton.isHidden = true
+                view.layoutIfNeeded()
+            }
+        }
+        updateInputTextViewHeight()
+    }
+
+    @objc private func plusButtonTapped() {
+        guard !sessionClosed, !dmNotAllowed else { return }
+        guard SessionManager.shared.isLoggedIn else {
+            onRequireLogin?()
+            return
+        }
+        guard ensureIdentityCurrent() else { return }
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: BearyMotion.animated(true))
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: BearyMotion.animated(true))
+        guard let result = results.first else { return }
+        let provider = result.itemProvider
+        // 原图优先：取首个注册的图片类型读原始文件（编辑器 fetchOriginalFile
+        // 同款取法）；取不到时回落 UIImage 路（系统转码，仍能发）。
+        var typeIdentifier: String?
+        for identifier in provider.registeredTypeIdentifiers {
+            guard let type = UTType(identifier), type.conforms(to: .image) else { continue }
+            if typeIdentifier == nil || type != .image {
+                typeIdentifier = identifier
+                if type != .image { break }
+            }
+        }
+        if let typeIdentifier {
+            provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { [weak self] url, _ in
+                guard let self = self else { return }
+                if let url, let data = try? Data(contentsOf: url) {
+                    self.sendPickedImage(data: data)
+                } else {
+                    self.loadPickedImageFallback(provider: provider)
+                }
+            }
+        } else {
+            loadPickedImageFallback(provider: provider)
+        }
+    }
+
+    /// 选图回落：读不出原始文件时按 UIImage 解码再压 JPEG 发（仍走同一
+    /// startImageSend 入口，不另开上传路）。
+    private func loadPickedImageFallback(provider: NSItemProvider) {
+        guard provider.canLoadObject(ofClass: UIImage.self) else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                BearyToast.show(in: self.view, message: NSLocalizedString("dm.image.send_failed", comment: ""))
+            }
+            return
+        }
+        provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+            guard let self = self else { return }
+            guard let image = object as? UIImage,
+                  let jpeg = BearyImagePrep.jpegData(image, maxSide: 1600, quality: 0.92),
+                  let thumbData = BearyImagePrep.thumbData(image, maxSide: 480) else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    BearyToast.show(in: self.view, message: NSLocalizedString("dm.image.send_failed", comment: ""))
+                }
+                return
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.startImageSend(prepared: (data: jpeg.data, mimeType: "image/jpeg", width: jpeg.w, height: jpeg.h), image: image, thumbData: thumbData)
+            }
+        }
+    }
+
+    /// 私信发图预处理（日记图片约束同款，后台队列做，不卡主线程）：原图
+    /// ≤5MB 且格式在允许集（HEIC/JPEG/PNG/WebP）时发原图（先剥 GPS，
+    /// 剥失败回落压缩）；否则压成 1600px JPEG。缩略图一律客户端现压
+    ///（480px JPEG），与日记上传共用 BearyImagePrep。
+    private func sendPickedImage(data: Data) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            guard let image = UIImage(data: data) else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    BearyToast.show(in: self.view, message: NSLocalizedString("dm.image.send_failed", comment: ""))
+                }
+                return
+            }
+            let prepared: (data: Data, mimeType: String, width: Int, height: Int)?
+            if data.count <= Self.maxOriginalImageBytes,
+               let mime = BearyImagePrep.mimeType(of: data),
+               BearyImagePrep.originalUploadMimeTypes.contains(mime),
+               let stripped = BearyImagePrep.strippedGPSData(data),
+               let size = BearyImagePrep.pixelSize(of: stripped) {
+                prepared = (data: stripped, mimeType: mime, width: size.width, height: size.height)
+            } else if let jpeg = BearyImagePrep.jpegData(image, maxSide: 1600, quality: 0.92) {
+                prepared = (data: jpeg.data, mimeType: "image/jpeg", width: jpeg.w, height: jpeg.h)
+            } else {
+                prepared = nil
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                guard let prepared = prepared,
+                      let thumbData = BearyImagePrep.thumbData(image, maxSide: 480) else {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("dm.image.send_failed", comment: ""))
+                    return
+                }
+                self.startImageSend(prepared: prepared, image: image, thumbData: thumbData)
+            }
+        }
+    }
+
+    /// 图片发送（乐观）：先把本地图落行、待发落盘，再后台上传拿 key、
+    /// 最后调 dm/send 带 image_key。上传失败即失败态（alert 点按重发，
+    /// 重发时有 key 只重发消息、无 key 凭内存图重传）；超时／401／403
+    /// 走文本同款撤行口径。入场动效归 animateLastMineRow（与文本同款）。
+    private func startImageSend(prepared: (data: Data, mimeType: String, width: Int, height: Int), image: UIImage, thumbData: Data) {
+        guard let userId = peer.id, !sessionClosed, !dmNotAllowed else { return }
+        guard SessionManager.shared.isLoggedIn else {
+            onRequireLogin?()
+            return
+        }
+        guard ensureIdentityCurrent() else { return }
+        guard let myId = storeAccountId else {
+            onRequireLogin?()
+            return
+        }
+        let key = UUID().uuidString
+        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        let temp = BearyAPI.DMMessage(id: nil, senderId: myId, fromMe: true, body: "", createdAt: nowMs, localKey: key)
+        let pending = BearyDMStore.PendingSend(localKey: key, peerId: userId, body: "", createdAt: nowMs, status: .sending)
+        pendingLocalImages[key] = image
+        let submitAccountId = storeAccountId
+        let submitEpoch = BearyAPI.shared.authEpoch
+        BearyDMStore.savePending(pending, accountId: storeAccountId) { [weak self] saved in
+            guard let self = self else { return }
+            guard saved else {
+                self.pendingLocalImages.removeValue(forKey: key)
+                BearyToast.show(in: self.view, message: NSLocalizedString("dm.presend_save_failed", comment: ""))
+                return
+            }
+            guard self.isRequestCurrent(accountId: submitAccountId, epoch: submitEpoch) else { return }
+            self.messages.append(temp)
+            self.fadedRowKeys.insert("msg-pending-\(key)")
+            self.updateEmptyState()
+            self.tableView.reloadData()
+            self.scrollToBottomIfNeeded()
+            self.animateLastMineRow()
+            self.uploadImageForPending(key: key, prepared: prepared, thumbData: thumbData)
+        }
+    }
+
+    /// 图片上传＋发送：上传拿 key 后先把 key 写回待发行与待发记录
+    /// （重发／重启恢复凭它，不再重传），再调 dm/send。上传失败即
+    /// 失败态（alert 点按重发）；发送回包口径与文本 sendTapped 同款。
+    private func uploadImageForPending(key: String, prepared: (data: Data, mimeType: String, width: Int, height: Int), thumbData: Data) {
+        guard let userId = peer.id else { return }
+        guard !imageUploadingKeys.contains(key) else { return }
+        imageUploadingKeys.insert(key)
+        let dataUrl = BearyImagePrep.dataURL(prepared.data, mimeType: prepared.mimeType)
+        let thumbDataUrl = BearyImagePrep.dataURL(thumbData)
+        let requestAccountId = storeAccountId
+        let requestEpoch = BearyAPI.shared.authEpoch
+        BearyAPI.shared.uploadImage(dataUrl: dataUrl, width: prepared.width, height: prepared.height, thumbDataUrl: thumbDataUrl) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.imageUploadingKeys.remove(key)
+                guard self.isRequestCurrent(accountId: requestAccountId, epoch: requestEpoch) else { return }
+                switch result {
+                case .success(let resp):
+                    guard let imageKey = resp.key, !imageKey.isEmpty else {
+                        self.markImageSendFailed(key: key)
+                        return
+                    }
+                    if let row = self.messages.firstIndex(where: { $0.localKey == key }) {
+                        self.messages[row].imageKey = imageKey
+                        self.messages[row].imageW = prepared.width
+                        self.messages[row].imageH = prepared.height
+                    }
+                    if let temp = self.messages.first(where: { $0.localKey == key }) {
+                        let pending = BearyDMStore.PendingSend(localKey: key, peerId: userId, body: temp.body ?? "", createdAt: temp.createdAt ?? Int(Date().timeIntervalSince1970 * 1000), status: .sending, imageKey: imageKey, imageW: prepared.width, imageH: prepared.height)
+                        BearyDMStore.savePending(pending, accountId: self.storeAccountId)
+                    }
+                    self.reloadPendingRow(key: key)
+                    self.sendImageMessage(key: key, userId: userId, imageKey: imageKey, width: prepared.width, height: prepared.height)
+                case .failure:
+                    self.markImageSendFailed(key: key)
+                }
+            }
+        }
+    }
+
+    /// 图片消息发送：body 为空串，image_key／宽高随请求带给服务端
+    ///（旧服务端忽略图片字段，只丢图、消息照发——不同于文本的空串拦截，
+    /// 服务端新口径是有 image_key 即放行）。
+    private func sendImageMessage(key: String, userId: Int, imageKey: String, width: Int, height: Int) {
+        let requestAccountId = storeAccountId
+        let requestEpoch = BearyAPI.shared.authEpoch
+        BearyAPI.shared.sendDM(userId: userId, body: "", clientMessageId: key, imageKey: imageKey, imageW: width, imageH: height) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard self.isRequestCurrent(accountId: requestAccountId, epoch: requestEpoch) else { return }
+                self.handleImageSendResult(key: key, result: result)
+            }
+        }
+    }
+
+    /// 图片消息发送回包（与文本 sendTapped 同款口径）：成功靠重拉认领；
+    /// 401／档位 403／其他 403／超时走撤行，确认未送达走失败态。
+    private func handleImageSendResult(key: String, result: Result<BearyAPI.FriendOkResponse, APIError>) {
+        switch result {
+        case .success:
+            dmNotAllowed = false
+            updatePermBanner()
+            loadLatest()
+        case .failure(let error):
+            if case .unauthorized = error {
+                removePendingSend(key: key, restoreDraft: true)
+                onRequireLogin?()
+            } else if error.isDMNotAllowed {
+                removePendingSend(key: key, restoreDraft: true)
+                dmNotAllowed = true
+                updatePermBanner()
+            } else if error.isPermissionDenied {
+                removePendingSend(key: key, restoreDraft: true)
+                sessionClosed = true
+                inputTextView.isEditable = false
+                updateSendButton()
+                updateEmptyState()
+            } else if error.isTimeoutOrUnknownResult {
+                removePendingSend(key: key, restoreDraft: true)
+                BearyToast.show(in: view, message: NSLocalizedString("dm.send.unknown_result", comment: ""))
+            } else {
+                markImageSendFailed(key: key)
+            }
+        }
+    }
+
+    /// 图片发送失败态（上传失败／确认未送达）：行留原地、侧边出 alert
+    /// 图标点按重发（文本失败态同款），另 toast 一句。
+    private func markImageSendFailed(key: String) {
+        failedSendKeys.insert(key)
+        let accountId = storeAccountId
+        BearyDMStore.updatePendingStatus(localKey: key, status: .failed, accountId: accountId) { saved in
+            if !saved { BearyDMStore.updatePendingStatus(localKey: key, status: .failed, accountId: accountId) }
+        }
+        reloadPendingRow(key: key)
+        DispatchQueue.main.async { [weak self] in self?.shakeFailedRow(key: key) }
+        BearyToast.show(in: view, message: NSLocalizedString("dm.image.send_failed", comment: ""))
+    }
+
+    /// 图片待发重发（文本重发不动）：已有 key（上传已成、只发送失败）
+    /// 直接重发消息；无 key 时凭内存图重走上传＋发送；内存图也不在
+    ///（重启后恢复的失败待发）时撤行并明说——图已不在本地，无法重传。
+    private func retryImageSend(key: String, temp: BearyAPI.DMMessage) {
+        guard let userId = peer.id,
+              !sessionClosed, !dmNotAllowed,
+              !retryingKeys.contains(key),
+              SessionManager.shared.isLoggedIn else { return }
+        guard ensureIdentityCurrent() else { return }
+        retryingKeys.insert(key)
+        failedSendKeys.remove(key)
+        let retryMs = Int(Date().timeIntervalSince1970 * 1000)
+        if let row = messages.firstIndex(where: { $0.localKey == key }) {
+            messages[row].createdAt = retryMs
+        }
+        BearyDMStore.updatePendingCreatedAt(localKey: key, createdAt: retryMs, accountId: storeAccountId)
+        reloadPendingRow(key: key)
+        if let imageKey = temp.imageKey, !imageKey.isEmpty,
+           let width = temp.imageW, width > 0,
+           let height = temp.imageH, height > 0 {
+            // 已有 key：只重发消息。alert 在 reloadPendingRow 后已藏起，
+            // 在途不再能连点，故这里即清在途锁。
+            retryingKeys.remove(key)
+            sendImageMessage(key: key, userId: userId, imageKey: imageKey, width: width, height: height)
+            return
+        }
+        guard let image = pendingLocalImages[key] else {
+            retryingKeys.remove(key)
+            removePendingSend(key: key, restoreDraft: false)
+            BearyToast.show(in: view, message: NSLocalizedString("dm.image.not_available", comment: ""))
+            return
+        }
+        // 无 key：凭内存图重走上传（压缩路重编即可，原图字节已不在时走 JPEG）。
+        guard let jpeg = BearyImagePrep.jpegData(image, maxSide: 1600, quality: 0.92),
+              let thumbData = BearyImagePrep.thumbData(image, maxSide: 480) else {
+            retryingKeys.remove(key)
+            markImageSendFailed(key: key)
+            return
+        }
+        retryingKeys.remove(key)
+        uploadImageForPending(key: key, prepared: (data: jpeg.data, mimeType: "image/jpeg", width: jpeg.w, height: jpeg.h), thumbData: thumbData)
+    }
+
+    /// 图片灯箱：待发本地图走本地图模式；服务端行走 key 模式（灯箱内按
+    /// key 直链取全图，DM 双方可取）。originFrame 不传，走淡入兜底。
+    private func openImageViewer(for message: BearyAPI.DMMessage, localImage: UIImage?) {
+        if let localImage {
+            presentImageViewer(startIndex: 0, localImages: [localImage])
+        } else if let key = message.imageKey, !key.isEmpty {
+            presentImageViewer(imageKeys: [key], startIndex: 0)
+        }
+    }
+
     /// 最新页：服务端按 id 倒序下发，展示时反转为正序；成功后只在已到底部时清未读
     ///（读旧消息时回包不标已读，等用户点 pill 或手动滚到底再标，见 applyMerged 尾巴）。
     /// 根因补全：后端 history 只给 from_me、不给 sender_id，入库前须把
@@ -1818,6 +2257,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                         let pending = self.pendingTemps()
                         self.messages = merged
                         self.reconcilePendingSends(pending)
+                        // 新到的对方消息可能解除加号隐藏（对方一回即实时恢复）。
+                        self.updatePlusButtonVisibility(animated: true)
                         self.hasMoreOlder = history.resolvedMessages.count >= 30
                         self.loadFailed = false
                         self.firstLoadPending = false
@@ -2037,6 +2478,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                         let pending = self.pendingTemps()
                         self.messages = merged
                         self.messages += pending
+                        // 翻出的更早消息里可能有对方的首次回复：加号门控重算。
+                        self.updatePlusButtonVisibility(animated: false)
                         self.tableView.reloadData()
                         self.tableView.layoutIfNeeded()
                         // 第 17 轮 #8：翻旧加载标记持有到落盘＋界面更新完成——
@@ -2295,7 +2738,14 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             } else {
                 replyBarNameLabel.text = NSLocalizedString("dm.reply.peer_fallback", comment: "")
             }
-            replyBarBodyLabel.text = (message.body ?? "").components(separatedBy: .newlines).first ?? ""
+            replyBarBodyLabel.text = {
+                let firstLine = (message.body ?? "").components(separatedBy: .newlines).first ?? ""
+                // 纯图片被回复时引用条显“图片”，不留空行。
+                if firstLine.isEmpty, message.imageKey != nil {
+                    return NSLocalizedString("dm.image.label", comment: "")
+                }
+                return firstLine
+            }()
             replyBarHeight?.isActive = false
             replyBarMinHeight?.isActive = true
             replyCardTopConstraint?.constant = 8
@@ -2386,7 +2836,12 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         let tightTop = continuesTimestampGroup(at: indexPath.row)
         // 左滑回复：只有服务端行（有 id）能被回复；待发行无 id，不进回复态。
         let quoteName = quoteDisplayName(for: message)
-        cell.configure(message: message, isMine: isMine, showFail: showFail, showUnconfirmed: showUnconfirmed, showTime: showTime, tightTop: tightTop, quoteName: quoteName, status: status, onRetry: showFail ? { [weak self] in
+        // 私信发图：待发行的本地图（内存里）随行传给 cell；点图开灯箱
+        //（待发走本地图模式，服务端行走 key 模式）。
+        let localImage = message.localKey.flatMap { pendingLocalImages[$0] }
+        cell.configure(message: message, isMine: isMine, showFail: showFail, showUnconfirmed: showUnconfirmed, showTime: showTime, tightTop: tightTop, quoteName: quoteName, status: status, localImage: localImage, onImageTap: (message.imageKey == nil && localImage == nil) ? nil : { [weak self] in
+            self?.openImageViewer(for: message, localImage: localImage)
+        }, onRetry: showFail ? { [weak self] in
             guard let key = retryKey else { return }
             self?.retrySend(key: key)
         } : nil, onSwipeReply: message.id == nil ? nil : { [weak self] in
@@ -2622,6 +3077,26 @@ private final class BearyDMMessageCell: UITableViewCell {
     private let theirsTextLabel = UILabel()
     private let mineTimeLabel = UILabel()
     private let theirsTimeLabel = UILabel()
+    // 私信发图（2026-11-29）：图片视图进栈（引用块之下、文字气泡之上），
+    // 无图时隐藏、栈自动不占位；纯图片行把文字气泡一并藏起（见 configure）。
+    // 宽 240 封顶、按原图比例定高（上限 320，超高按 aspectFill 裁剪）；
+    // 圆角与文字气泡同 single，连发贴紧角走同一蒙版（见 updateBubbleMasks）。
+    private let mineImageView = UIImageView()
+    private let theirsImageView = UIImageView()
+    private var mineImageAspectConstraint: NSLayoutConstraint?
+    private var theirsImageAspectConstraint: NSLayoutConstraint?
+    private let mineImageMask = CAShapeLayer()
+    private let theirsImageMask = CAShapeLayer()
+    /// 图片宽／高上限（见上）。宽约束与高上限建一次常驻；宽高比约束按条重建
+    ///（multiplier 建后不可改），无图时停用。
+    private static let imageDisplayWidth: CGFloat = 240
+    private static let imageDisplayMaxHeight: CGFloat = 320
+    /// 在途缩略图加载（复用即取消，防错行串图）与当前加载的标识
+    ///（localKey／id ＋ imageKey，加载完成时核对）。
+    private var imageLoadTask: URLSessionDataTask?
+    private var imageLoadKey: String?
+    /// 图片点按（灯箱）回调，configure 时按本行有没有图给。
+    private var onImageTap: (() -> Void)?
     // 2026-11-04 乐观发送失败态：本人行气泡左侧 alert 图标（官方 icon_alert，
     // 红 tint）。热区 44×44（视觉 16pt 三角 alert），仅失败待发行显示，点按重发该条。
     // 2026-11-29 v3 预览：失败 alert 与其他状态标同位——气泡外左侧、底边与时间行对齐。
@@ -2748,6 +3223,29 @@ private final class BearyDMMessageCell: UITableViewCell {
             stack.addArrangedSubview(bubble)
             stack.addArrangedSubview(timeLabel)
             contentView.addSubview(stack)
+        }
+        // 私信发图图片视图：进栈顶（引用块随后插到 0 位，即引用块之下、
+        // 气泡之上）；宽 240 封顶、高上限 320、圆角 single；点按开灯箱、
+        // 左滑进回复态（与气泡同手势，见 handleSwipePan）。
+        for (stack, imageView, mask) in [(mineStack, mineImageView, mineImageMask), (theirsStack, theirsImageView, theirsImageMask)] as [(UIStackView, UIImageView, CAShapeLayer)] {
+            imageView.translatesAutoresizingMaskIntoConstraints = false
+            imageView.contentMode = .scaleAspectFill
+            imageView.clipsToBounds = true
+            imageView.layer.cornerRadius = BearyCorners.single
+            imageView.backgroundColor = BearyColors.surface2
+            imageView.isHidden = true
+            imageView.isUserInteractionEnabled = true
+            imageView.layer.mask = mask
+            let tap = UITapGestureRecognizer(target: self, action: #selector(imageTapped))
+            imageView.addGestureRecognizer(tap)
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handleSwipePan(_:)))
+            pan.delegate = self
+            imageView.addGestureRecognizer(pan)
+            stack.insertArrangedSubview(imageView, at: 0)
+            let width = imageView.widthAnchor.constraint(equalToConstant: Self.imageDisplayWidth)
+            width.priority = .defaultHigh
+            width.isActive = true
+            imageView.heightAnchor.constraint(lessThanOrEqualToConstant: Self.imageDisplayMaxHeight).isActive = true
         }
         // 连发圆角走蒙版（四角可各取不同半径，见 updateBubbleMasks）；
         // cornerRadius 仍保留作蒙版未生效前的底色。
@@ -2928,10 +3426,23 @@ private final class BearyDMMessageCell: UITableViewCell {
             mask.frame = bubble.bounds
             mask.path = Self.roundedRectPath(in: bubble.bounds, topLeft: radii.topLeft, topRight: radii.topRight, bottomLeft: radii.bottomLeft, bottomRight: radii.bottomRight).cgPath
         }
+        // 私信发图：图片视图与文字气泡同角（贴紧侧小圆角、其余 single）；
+        // 无图时不画（隐藏侧 bounds 为 0 即清掉）。
+        for (imageView, mask, isMine) in [(mineImageView, mineImageMask, true), (theirsImageView, theirsImageMask, false)] as [(UIImageView, CAShapeLayer, Bool)] {
+            guard !imageView.isHidden, imageView.bounds.width > 0, imageView.bounds.height > 0 else { mask.path = nil; continue }
+            let radii = bubbleCornerRadii(isMine: isMine, hasPrevious: bubbleHasPrevious, hasNext: bubbleHasNext)
+            mask.frame = imageView.bounds
+            mask.path = Self.roundedRectPath(in: imageView.bounds, topLeft: radii.topLeft, topRight: radii.topRight, bottomLeft: radii.bottomLeft, bottomRight: radii.bottomRight).cgPath
+        }
     }
 
     @objc private func failTapped() {
         onRetry?()
+    }
+
+    /// 私信发图：点图开灯箱（回调由 configure 按本行有没有图给）。
+    @objc private func imageTapped() {
+        onImageTap?()
     }
 
     // MARK: - 左滑回复手势
@@ -2948,7 +3459,15 @@ private final class BearyDMMessageCell: UITableViewCell {
 
     @objc private func handleSwipePan(_ pan: UIPanGestureRecognizer) {
         guard let bubble = pan.view else { return }
-        let stack = bubble === mineBubble ? mineStack : theirsStack
+        // 私信发图：图片视图上的左滑同样进回复态（与气泡同栈）。
+        let stack: UIStackView
+        if bubble === mineBubble || bubble === mineImageView {
+            stack = mineStack
+        } else if bubble === theirsBubble || bubble === theirsImageView {
+            stack = theirsStack
+        } else {
+            return
+        }
         switch pan.state {
         case .began:
             swipeAborted = false
@@ -3040,6 +3559,10 @@ private final class BearyDMMessageCell: UITableViewCell {
         // 失败 alert 与重发闭包不得串行（复用 cell 默认无 alert）。
         failButton.isHidden = true
         onRetry = nil
+        // 私信发图：文字气泡的显隐由 configure 按行定（纯图片行藏起），
+        // 复用不得把上一行的藏起带给下一行。
+        mineBubble.isHidden = false
+        theirsBubble.isHidden = false
         // 状态标不得串行（复用 cell 默认无状态标）。
         mineStatusView.isHidden = true
         statusSecondCheckHaloView.isHidden = true
@@ -3059,6 +3582,18 @@ private final class BearyDMMessageCell: UITableViewCell {
         mineQuoteBodyLabel.text = nil
         theirsQuoteNameLabel.text = nil
         theirsQuoteBodyLabel.text = nil
+        // 私信发图：复用即取消在途缩略图加载（防错行串图），图片与回调清掉；
+        // 宽高比约束由 configure 按新行重建，这里只停用、不删引用。
+        imageLoadTask?.cancel()
+        imageLoadTask = nil
+        imageLoadKey = nil
+        mineImageView.image = nil
+        theirsImageView.image = nil
+        mineImageView.isHidden = true
+        theirsImageView.isHidden = true
+        mineImageAspectConstraint?.isActive = false
+        theirsImageAspectConstraint?.isActive = false
+        onImageTap = nil
     }
 
     /// 气泡时间口径与通知行一致（相对时间：刚刚/X 分钟前/X 小时前/X 天前；2026-11-11 定版带空格，取代 2026-11-05 无空格口径）。
@@ -3090,7 +3625,7 @@ private final class BearyDMMessageCell: UITableViewCell {
         }
     }
 
-    func configure(message: BearyAPI.DMMessage, isMine: Bool, showFail: Bool = false, showUnconfirmed: Bool = false, showTime: Bool = true, tightTop: Bool = false, quoteName: String? = nil, status: DMStatus = .none, onRetry: (() -> Void)? = nil, onSwipeReply: (() -> Void)? = nil) {
+    func configure(message: BearyAPI.DMMessage, isMine: Bool, showFail: Bool = false, showUnconfirmed: Bool = false, showTime: Bool = true, tightTop: Bool = false, quoteName: String? = nil, status: DMStatus = .none, localImage: UIImage? = nil, onImageTap: (() -> Void)? = nil, onRetry: (() -> Void)? = nil, onSwipeReply: (() -> Void)? = nil) {
         mineStack.isHidden = !isMine
         theirsStack.isHidden = isMine
         // 私信时间分组（2026-11-18 Li 定）：非组尾行藏时间、底边贴紧下一气泡；
@@ -3161,6 +3696,49 @@ private final class BearyDMMessageCell: UITableViewCell {
             theirsQuoteBodyLabel.text = nil
         }
         let body = message.body ?? ""
+        // 私信发图：有图即显图片视图（引用块之下、文字气泡之上），无图藏起
+        // 不占位；纯图片行把文字气泡一并藏起（空文字仍占一行高）。
+        // 宽高比按服务端 image_w／image_h，缺失时按本地图尺寸、再按 4:3 兜底。
+        let hasImage = message.imageKey != nil || localImage != nil
+        let imageView = isMine ? mineImageView : theirsImageView
+        let otherImageView = isMine ? theirsImageView : mineImageView
+        otherImageView.isHidden = true
+        otherImageView.image = nil
+        (isMine ? mineBubble : theirsBubble).isHidden = hasImage && body.isEmpty
+        (isMine ? theirsBubble : mineBubble).isHidden = true
+        if hasImage {
+            imageView.isHidden = false
+            let ratio: CGFloat = {
+                if let w = message.imageW, w > 0, let h = message.imageH, h > 0 {
+                    return CGFloat(h) / CGFloat(w)
+                }
+                if let localImage, localImage.size.width > 0, localImage.size.height > 0 {
+                    return localImage.size.height / localImage.size.width
+                }
+                return 3.0 / 4.0
+            }()
+            if isMine {
+                mineImageAspectConstraint?.isActive = false
+                mineImageAspectConstraint = imageView.heightAnchor.constraint(equalTo: imageView.widthAnchor, multiplier: ratio)
+                mineImageAspectConstraint?.priority = .defaultHigh
+                mineImageAspectConstraint?.isActive = true
+            } else {
+                theirsImageAspectConstraint?.isActive = false
+                theirsImageAspectConstraint = imageView.heightAnchor.constraint(equalTo: imageView.widthAnchor, multiplier: ratio)
+                theirsImageAspectConstraint?.priority = .defaultHigh
+                theirsImageAspectConstraint?.isActive = true
+            }
+            loadImage(for: message, localImage: localImage, into: imageView)
+        } else {
+            imageView.isHidden = true
+            imageView.image = nil
+            if isMine {
+                mineImageAspectConstraint?.isActive = false
+            } else {
+                theirsImageAspectConstraint?.isActive = false
+            }
+        }
+        self.onImageTap = hasImage ? onImageTap : nil
         // 气泡时间口径与通知行一致（相对时间：刚刚/X 分钟前/X 小时前/X 天前；2026-11-11 定版带空格，取代 2026-11-05 无空格口径）。
         lastCreatedAtMs = message.createdAt
         isUnconfirmed = showUnconfirmed
@@ -3171,6 +3749,52 @@ private final class BearyDMMessageCell: UITableViewCell {
             theirsTextLabel.text = body
             theirsTimeLabel.text = formattedTimeText(ms: message.createdAt, showUnconfirmed: false)
         }
+    }
+
+    /// 图片加载：本地图（待发）直接显；否则先走 history 下发的签名缩略图
+    ///（24 小时有效，刚拉到即最新），失败（过期／未下发）时回落 key 直链
+    ///（服务端 DM 双方判定，签名过期也不影响）。加载按 localKey／id ＋
+    /// imageKey 核对，复用／换行时旧回包不写回。
+    private func loadImage(for message: BearyAPI.DMMessage, localImage: UIImage?, into imageView: UIImageView) {
+        imageLoadTask?.cancel()
+        imageLoadTask = nil
+        if let localImage {
+            imageView.image = localImage
+            imageLoadKey = nil
+            return
+        }
+        guard let key = message.imageKey, !key.isEmpty else {
+            imageView.image = nil
+            imageLoadKey = nil
+            return
+        }
+        let loadKey = (message.localKey ?? "") + "|" + (message.id.map(String.init) ?? "") + "|" + key
+        imageLoadKey = loadKey
+        let signedURL: URL? = {
+            guard let thumb = message.thumbUrl, !thumb.isEmpty else { return nil }
+            return URL(string: thumb)
+        }()
+        let keyURL = BearyImageURLs.imageURL(key: key, thumb: true)
+        let width = Self.imageDisplayWidth * UIScreen.main.scale
+        var load: ((URL?, URL?) -> Void)?
+        load = { [weak self] url, fallback in
+            guard let self = self else { return }
+            guard self.imageLoadKey == loadKey else { return }
+            guard let url = url else {
+                if let fallback = fallback { load?(fallback, nil) }
+                return
+            }
+            self.imageLoadTask = BearyImageLoader.shared.load(url: url, downsampleToWidth: width) { [weak self] img in
+                guard let self = self else { return }
+                guard self.imageLoadKey == loadKey else { return }
+                if let img = img {
+                    imageView.image = img
+                } else if let fallback = fallback {
+                    load?(fallback, nil)
+                }
+            }
+        }
+        load?(signedURL ?? keyURL, signedURL == nil ? nil : keyURL)
     }
 }
 

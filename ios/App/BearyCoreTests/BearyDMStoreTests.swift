@@ -87,6 +87,50 @@ final class BearyDMStoreTests: XCTestCase {
         XCTAssertEqual(merged["5"]?.peer.displayName, "对方")
     }
 
+    /// 私信发图（2026-11-29）：合并透传图片字段（key／宽高／签名链接），
+    /// 服务端行覆盖本地同 id 行时图片字段以服务端为准；旧文件无此键时
+    /// 默认 nil，不影响解码。
+    func testCoreMergePreservesImageFields() {
+        let imageMessage = BearyAPI.DMMessage(id: 7, senderId: 5, body: "", createdAt: 1793000000000,
+                                              imageKey: "5/1793000000000_ab12cd34.heic", imageW: 1200, imageH: 1600,
+                                              imageUrl: "https://teddyhn.com/beary/api/images/5/1793000000000_ab12cd34.heic?exp=1&sig=2",
+                                              thumbUrl: "https://teddyhn.com/beary/api/images/5/1793000000000_ab12cd34.heic_t?exp=1&sig=2")
+        let merged = BearyDMStoreCore.merge([:], peer: peer(id: 5), messages: [imageMessage])
+        let row = merged["5"]?.messages.first
+        XCTAssertEqual(row?.imageKey, "5/1793000000000_ab12cd34.heic")
+        XCTAssertEqual(row?.imageW, 1200)
+        XCTAssertEqual(row?.imageH, 1600)
+        XCTAssertEqual(row?.imageUrl, imageMessage.imageUrl)
+        XCTAssertEqual(row?.thumbUrl, imageMessage.thumbUrl)
+        // 编解码往返：图片字段落盘再读回不丢；旧文件（无图片键）仍能解出。
+        guard let data = BearyDMStoreCore.encode(merged),
+              case .loaded(let decoded) = BearyDMStoreCore.decode(data) else {
+            XCTFail()
+            return
+        }
+        XCTAssertEqual(decoded["5"]?.messages.first?.imageKey, "5/1793000000000_ab12cd34.heic")
+        let legacy = Data("{\"5\":{\"peer\":{\"id\":5},\"messages\":[{\"id\":1,\"senderId\":99,\"body\":\"legacy\",\"createdAt\":1793000000000}]}}".utf8)
+        if case .loaded(let legacyDecoded) = BearyDMStoreCore.decode(legacy) {
+            XCTAssertNil(legacyDecoded["5"]?.messages.first?.imageKey)
+        } else {
+            XCTFail()
+        }
+    }
+
+    /// 私信发图（2026-11-29）：待发图片字段（key／宽高）编解码往返不丢。
+    func testPendingImageFieldsRoundTrip() {
+        let pending = BearyDMStore.PendingSend(localKey: "pending-image-1", peerId: 5, body: "", createdAt: 1793000000000, status: .sending,
+                                               imageKey: "1/1793000000000_ab12cd34.jpg", imageW: 1600, imageH: 1200)
+        guard let data = BearyDMStoreCore.encodePendings([pending]),
+              let decoded = BearyDMStoreCore.decodePendings(data) else {
+            XCTFail()
+            return
+        }
+        XCTAssertEqual(decoded.first?.imageKey, "1/1793000000000_ab12cd34.jpg")
+        XCTAssertEqual(decoded.first?.imageW, 1600)
+        XCTAssertEqual(decoded.first?.imageH, 1200)
+    }
+
     // MARK: - 真实文件：损坏不覆盖
 
     func testCorruptFileIsNotOverwritten() {
