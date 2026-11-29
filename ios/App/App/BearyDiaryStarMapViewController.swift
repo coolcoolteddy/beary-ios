@@ -111,6 +111,11 @@ final class BearyDiaryStarMapViewController: UIViewController {
     private let sheetStack = UIStackView()
     /// 底卡标题内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧。
     private let sheetTitleGIFOverlay = BearyInlineGIFOverlay()
+    /// 星图底卡篇名行动画：[gif:] 只靠覆盖层逐帧换附件播（卡片／搜索同款），
+    /// 行按钮每次重建底卡都新建，旧覆盖层随底卡一起清掉（见 clearSheetEntryGIFOverlays），
+    /// 不留挂在已摘掉 titleLabel 上的旧视图；长按传 nil——星图没有加表情的上下文。
+    /// key 用按钮本身的 ObjectIdentifier——entry.id 是可选值，做不了字典 key。
+    private var sheetEntryGIFOverlays: [ObjectIdentifier: BearyInlineGIFOverlay] = [:]
     /// 审计三轮第 2 项：连线列表虚拟化——只建可见行，初始封顶＋滑到底自动续出。
     /// 关联度 = 共享原因数（越多关系越强），同数按 id 排定、展示顺序稳定。
     private var edgeListEdges: [StarMapEdge] = []
@@ -381,6 +386,9 @@ final class BearyDiaryStarMapViewController: UIViewController {
         let sheetVisible = sheetCard.isHidden == false
         sheetTitleGIFOverlay.setVisible(sheetVisible)
         if sheetVisible { sheetTitleGIFOverlay.update() }
+        // 篇名行动画：行宽落位后按文本／宽度签名贴图（未变时内部短路），
+        // 建行时宽为 0、attach 里的 update 直接跳过，只靠这里贴图。
+        for overlay in sheetEntryGIFOverlays.values { overlay.update() }
     }
 
     @objc private func didTapClose() {
@@ -1404,6 +1412,7 @@ final class BearyDiaryStarMapViewController: UIViewController {
     private func showDefaultSheet() {
         // L3：未选中时底卡不出现——默认底卡文案“点星进详情，点线看原因”
         // 与图例末句一字重复，随去掉底卡一并去掉。
+        clearSheetEntryGIFOverlays()
         sheetStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         sheetCard.isHidden = true
     }
@@ -1447,6 +1456,16 @@ final class BearyDiaryStarMapViewController: UIViewController {
             let titleAttributed = NSMutableAttributedString(attributedString: sheetEntryTitleAttributed(entry, font: buttonFont))
             titleAttributed.append(NSAttributedString(string: " · \(date)", attributes: [.font: buttonFont, .foregroundColor: BearyStarMapNight.primaryText]))
             button.setAttributedTitle(titleAttributed, for: .normal)
+            // 内联 GIF 覆盖层（卡片／搜索同款）：[gif:] 动图只靠它逐帧换附件播，
+            // 不接就只剩首帧静态图；接在 titleLabel 上（不是 button 本身），
+            // 覆盖视图带自己的手势，快速点按仍沿 responder chain 落到行按钮上，
+            // 长按传 nil——星图没有加表情的上下文。建行时行宽为 0，
+            // attach 里的 update 直接跳过，布局落位后由 viewDidLayoutSubviews 贴图。
+            if let titleLabel = button.titleLabel {
+                let overlay = BearyInlineGIFOverlay()
+                sheetEntryGIFOverlays[ObjectIdentifier(button)] = overlay
+                overlay.attach(to: titleLabel, gifKeys: entry.images ?? [], onLongPressGIF: nil)
+            }
         }
         button.accessibilityLabel = "打开日记：\(title)"
         button.addTarget(self, action: #selector(didTapSheetEntry(_:)), for: .touchUpInside)
@@ -1469,7 +1488,15 @@ final class BearyDiaryStarMapViewController: UIViewController {
         openEntry(entry)
     }
 
+    /// 底卡重建／切换时清掉篇名行覆盖层：行按钮随底卡一起摘掉，覆盖层
+    /// 的视图挂在已摘掉的 titleLabel 上，不 clear 会一直留在字典里漏掉。
+    private func clearSheetEntryGIFOverlays() {
+        for overlay in sheetEntryGIFOverlays.values { overlay.clear() }
+        sheetEntryGIFOverlays.removeAll()
+    }
+
     private func rebuildSheet(title: String, rows: [Entry]) {
+        clearSheetEntryGIFOverlays()
         sheetStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         sheetStack.addArrangedSubview(sheetTitleLabel(title))
         for entry in rows {
@@ -1490,6 +1517,7 @@ final class BearyDiaryStarMapViewController: UIViewController {
     private func showStarSheet(_ entry: Entry) {
         // L3：底卡默认隐藏，选中后由展示函数自己取消隐藏。
         sheetCard.isHidden = false
+        clearSheetEntryGIFOverlays()
         sheetStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         // 审计登录杂项：无标题篇底卡标题只显日期（与行按钮同口径）。
         let starTitle = sheetEntryTitle(entry)
@@ -1617,6 +1645,7 @@ final class BearyDiaryStarMapViewController: UIViewController {
 
     /// 连线列表内容重建（标题／空态／表 + 脚部 + 表高）：打开与刷新共用。
     private func rebuildEdgeListContent() {
+        clearSheetEntryGIFOverlays()
         sheetStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if edgeListEdges.isEmpty {
             edgeListTableView.tableFooterView = nil
