@@ -8563,8 +8563,18 @@ class BearyProfileViewController: UIViewController {
         bar.backgroundColor = BearyColors.bg
         bar.addSubview(drawerGrabberButton)
         bar.addSubview(upArrowButton)
+        bar.addSubview(moduleTopBarBorder)
         bar.interactiveViews = [drawerGrabberButton, upArrowButton]
         return bar
+    }()
+
+    /// 模块顶栏底边：0.5pt 分隔线（BearyColors.line，与 tabsBorder 同口径），
+    /// 卡片滑到顶栏下时有可见边缘，不再像被空气切掉一半。
+    private let moduleTopBarBorder: UIView = {
+        let line = UIView()
+        line.translatesAutoresizingMaskIntoConstraints = false
+        line.backgroundColor = BearyColors.line
+        return line
     }()
 
     /// 模块顶部抓手：整条可点（点按盖回）＋可拖（下滑盖回）。
@@ -8704,6 +8714,10 @@ class BearyProfileViewController: UIViewController {
             upArrowButton.topAnchor.constraint(equalTo: moduleTopBarView.topAnchor, constant: 20),
             upArrowButton.widthAnchor.constraint(equalToConstant: drawerArrowSize),
             upArrowButton.heightAnchor.constraint(equalToConstant: drawerArrowSize),
+            moduleTopBarBorder.leadingAnchor.constraint(equalTo: moduleTopBarView.leadingAnchor),
+            moduleTopBarBorder.trailingAnchor.constraint(equalTo: moduleTopBarView.trailingAnchor),
+            moduleTopBarBorder.bottomAnchor.constraint(equalTo: moduleTopBarView.bottomAnchor),
+            moduleTopBarBorder.heightAnchor.constraint(equalToConstant: 0.5),
             downArrowButton.centerXAnchor.constraint(equalTo: sealBandView.centerXAnchor),
             downArrowButton.centerYAnchor.constraint(equalTo: sealBandView.centerYAnchor),
             downArrowButton.widthAnchor.constraint(equalToConstant: drawerArrowSize),
@@ -8905,6 +8919,9 @@ class BearyProfileViewController: UIViewController {
     private func setDrawerOpen(_ open: Bool, animated: Bool, velocity: CGFloat = 0) {
         drawerIsOpen = open
         drawerTranslation = open ? -drawerOpenOffset : 0
+        // 打开抽屉先回顶：模块层滚过再关再开、或重建后上方卡片变高，
+        // 否则“那年今日”卡会停在顶栏边缘、标题露一半。
+        if open { moduleScrollView.setContentOffset(.zero, animated: false) }
         let animations = { [weak self] in
             guard let self = self else { return }
             self.applyDrawerTranslation()
