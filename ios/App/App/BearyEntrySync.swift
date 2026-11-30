@@ -983,8 +983,9 @@ final class BearyEntrySync {
 ///
 /// 取数顺序（同一请求键内）：
 ///   1. 内存短缓存：60 秒内同一账号同一 scope 的完整网络结果，直接复用；
-///   2. 按日存档：仅 timeline scope 且完整性门控通过（见 isArchiveComplete /
-///      loadAllEntries）时读盘；缺标记/损坏/总数对不上即回落网络；
+///   2. 按日存档：仅 timeline scope 时读盘；完整（完成标记＋篇数对上）
+///      即直接回；半截盘先把可读日当部分结果画出来、后台再拉网络补全，
+///      不整单丢弃；无标记／无可读日才回落网络；
 ///   3. 网络游标分页：limit 50、上限 10 页（与两页现行 cap 同值），在途的
 ///      同键请求挂到同一批回包上，不另发请求。
 /// 截断语义统一（落地前置）：两页此前各表一枝——星图 10 页满页置
@@ -1068,8 +1069,11 @@ final class BearySharedEntryLoader {
         return RequestKey(scopeKey: "\(scope.rawValue):\(authorPart)", viewerId: viewerId)
     }
 
-    /// 全量取数：内存 → 存档（仅 timeline + 完整门控）→ 网络（在途共用）。
-    /// completion 在主线程调一次；nil 表示首页面失败（无任何数据可展示）。
+    /// 全量取数：内存 → 存档（仅 timeline；完整直接回、半截先画再补）→ 网络（在途共用）。
+    /// completion 在主线程调；半截盘时先调一次部分结果（isPartial），网络终态
+    /// 再调一次，其余情形只调一次；nil 表示首页面失败（无任何数据可展示）。
+    /// 调用方须容忍两次回包、以终态为准（两页的 applySharedLoad 均已按此
+    /// 处理：部分结果先画、终态再替换）。
     func load(scope: BearyAPI.Scope, completion: @escaping (SharedEntryLoad?) -> Void) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in self?.load(scope: scope, completion: completion) }
@@ -1094,18 +1098,30 @@ final class BearySharedEntryLoader {
         }
         let loadId = UUID()
         inFlight[key] = InFlight(waiters: [waiter], loadId: loadId)
-        // 存档路：仅本人 timeline scope 且能确认完整时读盘；否则走网络。
+        // 存档路：仅本人 timeline scope 时读盘。完整存档直接回；半截盘
+        // （完成标记＋篇数对不上）不再整单丢弃——先把可读日画出来，
+        // 再走网络补全（缓存优先：先画缓存、后台再刷新）。无可读日才走网络。
         if case .timeline = scope, let uid = viewerId {
             archiveQueue.async { [weak self] in
-                let archived = BearyEntrySyncStore.loadAllEntries(accountId: uid)
+                let complete = BearyEntrySyncStore.loadAllEntries(accountId: uid)
+                let readable = complete ?? BearyEntrySyncStore.loadReadableEntries(accountId: uid)
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
-                    if let entries = archived {
+                    if let entries = complete {
                         let load = SharedEntryLoad(
                             entries: entries, isCapped: false, isPartial: false,
                             resumeBefore: nil, resumeBeforeId: nil, resumePage: 1, source: .archive
                         )
                         self.finish(key: key, load: load, cache: false, loadId: loadId)
+                    } else if let entries = readable {
+                        // 半截盘先画：只结算给在途等待者，不清在途表、不进
+                        // 内存短缓存，随后网络补全再结算一次终态。
+                        let partial = SharedEntryLoad(
+                            entries: entries, isCapped: false, isPartial: true,
+                            resumeBefore: nil, resumeBeforeId: nil, resumePage: 1, source: .archive
+                        )
+                        self.deliverKeepingFlight(key: key, load: partial, loadId: loadId)
+                        self.startNetwork(key: key, scope: scope, fromPage: nil, existing: [], seenIds: [], loadId: loadId)
                     } else {
                         self.startNetwork(key: key, scope: scope, fromPage: nil, existing: [], seenIds: [], loadId: loadId)
                     }
@@ -1262,6 +1278,17 @@ final class BearySharedEntryLoader {
         }
     }
 
+    /// 半截盘先画：把一次中间结果发给当前在途等待者（逐个校验账号与
+    /// 会话代次，同 deliver），但不清除在途表、不进内存短缓存——随后
+    /// 的网络终态仍由 finish 结算给同一批等待者。加载标识对不上
+    /// （在途表已被新加载或 invalidateAll 清掉）时直接丢弃。
+    private func deliverKeepingFlight(key: RequestKey, load: SharedEntryLoad, loadId: UUID) {
+        guard let flight = inFlight[key], flight.loadId == loadId else { return }
+        for waiter in flight.waiters {
+            deliver(waiter: waiter, load: load)
+        }
+    }
+
     /// 在途结算：发给全部等待者（逐个校验账号与会话代次），完整网络结果进内存短缓存。
     /// 先校验加载标识：旧加载的迟到回调（退出后重登同号、新请求已占同键）
     /// 不得结算新加载的等待者，也不得清掉新加载的在途表——直接丢弃。
@@ -1296,7 +1323,7 @@ extension BearySharedEntryLoader {
     /// 星图与地图 `fetchAllEntries` 的共用起步：代次＋游标复位＋共用加载＋代次守卫分发。
     /// 游标字段仍归各页持有——两页可同时在导航栈上，共享单例不能代持各页游标；
     /// 各页的成图／成表消费（`applySharedLoad`）与加载态各留自己的。
-    /// 语义与两处原代码逐行一致：`load` 的 completion 本已在主线程调一次，
+    /// 语义与两处原代码逐行一致：`load` 的 completion 本已在主线程调（半截盘时两次），
     /// 原代码仍包一层 `DispatchQueue.main.async`，这里照旧保留。
     static func startFreshLoad(
         scope: BearyAPI.Scope,

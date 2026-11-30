@@ -19,7 +19,7 @@ import Foundation
 /// 星图边的原因种类（过滤 chips 与原因文案共用）。
 /// tag = 日记–标签边（2.5D 第 2 支）：detail 为标签名，一端是日记 id、
 /// 一端是标签节点 id（"tag:" + 标签名），不进连线列表（见 VC listedEdges）。
-enum StarMapEdgeKind: String {
+enum StarMapEdgeKind: String, Codable {
     case place
     case word
     case tag
@@ -28,7 +28,7 @@ enum StarMapEdgeKind: String {
 /// 一条连线原因。detail 的含义按 kind 而定：place = 地点键，
 /// word = ""（共享词放 tokens）。展示层据此翻译成中文，纯逻辑层不绑
 /// BearyText（BearyNativeCommon 不进测试 target），避免测试 target 依赖膨胀。
-struct StarMapEdgeReason: Equatable {
+struct StarMapEdgeReason: Equatable, Codable {
     let kind: StarMapEdgeKind
     /// place 的键；word 时为空串。
     let detail: String
@@ -38,7 +38,7 @@ struct StarMapEdgeReason: Equatable {
 
 /// 节点分级（2.5D 第 2 支）：锚点（置顶＋连接数前 3）／标签节点／普通日记。
 /// 锚点仍是日记星（StarMapStar.kind），标签节点另建 StarMapTagNode。
-enum StarMapNodeKind: String {
+enum StarMapNodeKind: String, Codable {
     case anchor
     case tag
     case diary
@@ -46,7 +46,7 @@ enum StarMapNodeKind: String {
 
 /// 一颗星：位置是 0...1 归一化坐标（渲染层按 sky bounds + 边距换算成 pt，
 /// 同一篇在任何尺寸、任何分片里都落在同一相对位置，不随机飘）。
-struct StarMapStar {
+struct StarMapStar: Codable {
     let entry: Entry
     let x: Double
     let y: Double
@@ -62,7 +62,7 @@ struct StarMapStar {
 /// 一个标签节点（2.5D 第 2 支）：一标签一节点，位置取挂载篇的星位质心，
 /// 大小按挂载篇数（见 radius(forTagCount:)）。id 固定 "tag:" + 标签名，
 /// 与日记–标签边的端点、渲染层 pointsById 共用同一命名。
-struct StarMapTagNode {
+struct StarMapTagNode: Codable {
     let name: String
     let count: Int
     let x: Double
@@ -76,7 +76,7 @@ struct StarMapTagNode {
 /// 一条边：连接两篇（firstId < secondId 字典序，作稳定边 id 用），
 /// 或一篇日记与一个标签节点（tag 边：firstId < secondId 同样字典序，
 /// 一端是日记 id、一端是 "tag:" + 标签名）。
-struct StarMapEdge {
+struct StarMapEdge: Codable {
     let firstId: String
     let secondId: String
     let reasons: [StarMapEdgeReason]
@@ -87,7 +87,7 @@ struct StarMapEdge {
 /// 星空模型：stars 与 edges 只含过滤后的篇；entryById 供点星/点线后取详情用。
 /// tagNodes 是过滤后集合的标签节点（2.5D 第 2 支）；edges 含日记–日记边
 /// （地点／同词）与日记–标签边（tag 原因）。
-struct StarMapModel {
+struct StarMapModel: Codable {
     let stars: [StarMapStar]
     let edges: [StarMapEdge]
     let entryById: [String: Entry]
@@ -681,23 +681,28 @@ struct StarMapDiff {
     let changedEdgeIds: [String]
 }
 
-// MARK: - 建图结果内存缓存（r17 C5；纯逻辑，Foundation only，可进测试 target）
+// MARK: - 建图结果缓存（r17 C5；纯逻辑，Foundation only，可进测试 target）
 //
-// 只缓存近期访问过的范围（内存，不落盘）：
+// 内存＋落盘：
 // - 键 = 账号桶 + 作者 + 角色 + 分片 + 日记版本 + 算法版本；任一分量变了
 //   即 miss 重建。指纹不含天气、互动数等轻量字段，命中时 VC 按 id 从
 //   最新日记重绑 Entry（见 rebindCachedModelEntries），不直接用旧副本。
 //   切连线类型不走这里——
 //   didTapFilterPill 只改 edgeFilter 后调 applyModelToSky，在已有
 //   model.edges 上按 kind 过滤，模型本身不重建（见 VC）。
-// - 冷开落盘未做：是否值得落盘（存星点与边的 ID、关系类型）待真机实测
-//   建图耗时后再定；内存缓存已覆盖「本月 → 去年 → 本月」直接复用。
+// - 落盘（缓存优先第 16 条）：模型整存 JSON（键＋模型同文件，
+//   Application Support / beary_starmap_cache/，一键一文件、最近 4 个），
+//   冷开内存 miss 时读盘命中即直接成图，不等后台重建；写盘走后台队列，
+//   不卡主线程。文件名是「账号桶哈希-键哈希」（FNV-1a，String.hashValue
+//   跨启动不稳定，不能当文件名），读回时核对文件内原键，防哈希碰撞串键；
+//   逐出与 purge 的删盘是同步的（走 diskQueue.sync，与之前入队的写盘
+//   同序），删完才返回——随后 lookup 不会再从盘上复活已被清掉的模型。
 // - 退出 / 401 清理：SessionManager.purgeLocalSnapshotsForCurrentAccount
-//   调 purge(viewerBucket:) 按账号桶清掉该账号的全部槽位；切账号不走
-//   清理，旧桶保留、桶隔离防串号（与 BearyFeedCache 同口径）。
+//   调 purge(viewerBucket:) 按账号桶清掉该账号的全部槽位（内存＋落盘）；
+//   切账号不走清理，旧桶保留、桶隔离防串号（与 BearyFeedCache 同口径）。
 // - 容量：最近 4 个键，超了逐出最久未用；单模型 ≤ 500 星、边数有界，
 //   内存占用可控。读写只在主线程发生（VC recompute / 建图回包），
-//   仍加一把 NSLock，防以后有后台调用方。
+//   仍加一把 NSLock，防以后有后台调用方；落盘读写另走一条后台串行队列。
 enum BearyStarMapCache {
     static let maxEntries = 4
 
@@ -717,43 +722,156 @@ enum BearyStarMapCache {
         "\(account)|\(slice.cacheKey)|\(diaryVersion)|v\(algorithmVersion)"
     }
 
+    /// 落盘目录名（Application Support 下专属子目录，一键一文件）。
+    private static let diskDirectoryName = "beary_starmap_cache"
+    /// 落盘读写串行队列：写盘／清盘／修剪都在这里，不卡调用线程；
+    /// 读盘同步（冷开首帧即要），只在 lookup 的内存 miss 路径上走。
+    private static let diskQueue = DispatchQueue(label: "com.beary.starmap-cache-disk", qos: .utility)
+
+    /// 落盘记录：原键＋模型同文件，读回时核对原键（防文件名哈希碰撞串键）。
+    private struct DiskRecord: Codable {
+        var key: String
+        var model: StarMapModel
+    }
+
     static func lookup(key: String) -> StarMapModel? {
         lock.lock()
-        defer { lock.unlock() }
-        guard let model = memory[key] else { return nil }
+        if let model = memory[key] {
+            order.removeAll { $0 == key }
+            order.append(key)
+            lock.unlock()
+            return model
+        }
+        lock.unlock()
+        // 内存 miss 时读盘：命中即回填内存（仍受 4 键容量约束），下次
+        // 同键直接走内存；缺文件／解码失败／键对不上即 miss，不抛错。
+        guard let url = diskURL(forKey: key),
+              let data = try? Data(contentsOf: url),
+              let record = try? JSONDecoder().decode(DiskRecord.self, from: data),
+              record.key == key else { return nil }
+        lock.lock()
+        memory[key] = record.model
         order.removeAll { $0 == key }
         order.append(key)
-        return model
+        while order.count > maxEntries, let oldest = order.first {
+            order.removeFirst()
+            memory.removeValue(forKey: oldest)
+            deleteDiskFile(forKey: oldest)
+        }
+        lock.unlock()
+        return record.model
     }
 
     static func store(key: String, model: StarMapModel) {
         lock.lock()
-        defer { lock.unlock() }
         memory[key] = model
         order.removeAll { $0 == key }
         order.append(key)
         while order.count > maxEntries, let oldest = order.first {
             order.removeFirst()
             memory.removeValue(forKey: oldest)
+            deleteDiskFile(forKey: oldest)
+        }
+        lock.unlock()
+        // 落盘：后台写，不卡调用线程；同键覆盖。写完按修改时间只留
+        // 最近 4 个文件，多的删掉（与内存同容，盘不无限长）。
+        diskQueue.async {
+            guard let dir = diskDirectory(), let url = diskURL(forKey: key) else { return }
+            guard let data = try? JSONEncoder().encode(DiskRecord(key: key, model: model)) else { return }
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+            pruneDiskKeeping(count: maxEntries)
         }
     }
 
     /// 按账号桶清：键以 "\(viewerBucket)|" 开头（accountKey 的第一段），
-    /// 该查看者看过的所有作者星图一并清掉。
+    /// 该查看者看过的所有作者星图一并清掉（内存＋落盘）。
     static func purge(viewerBucket: String) {
-        lock.lock()
-        defer { lock.unlock() }
         let prefix = "\(viewerBucket)|"
+        lock.lock()
         for key in memory.keys where key.hasPrefix(prefix) {
             memory.removeValue(forKey: key)
         }
         order.removeAll { $0.hasPrefix(prefix) }
+        lock.unlock()
+        // 落盘同清：文件名带账号桶哈希前缀，按前缀删，不必逐文件解码；
+        // 同步删（走 diskQueue.sync），返回时盘上已无该账号文件——
+        // 随后 lookup 不会再从盘上复活刚清掉的模型。
+        diskQueue.sync {
+            guard let dir = diskDirectory(),
+                  let urls = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return }
+            let filePrefix = fileHash(viewerBucket) + "-"
+            for url in urls where url.lastPathComponent.hasPrefix(filePrefix) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
     }
 
     static func purgeAll() {
         lock.lock()
-        defer { lock.unlock() }
         memory.removeAll()
         order.removeAll()
+        lock.unlock()
+        // 同步删整个目录（与 purge 同款语义：返回时盘上已空）。
+        diskQueue.sync {
+            guard let dir = diskDirectory() else { return }
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+
+    // MARK: - 落盘辅助（只用 Foundation；不依赖 BearyNativeCommon 的 helper，
+    // 本文件同时编进测试 target）
+
+    private static func diskDirectory() -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        return base.appendingPathComponent(diskDirectoryName, isDirectory: true)
+    }
+
+    private static func diskURL(forKey key: String) -> URL? {
+        guard let dir = diskDirectory() else { return nil }
+        return dir.appendingPathComponent(fileName(forKey: key))
+    }
+
+    /// 键 → 文件名：「账号桶哈希-键哈希」（桶是键的第一段，accountKey 的
+    /// viewerBucket）。purge 按桶哈希前缀删文件，不必解码。
+    private static func fileName(forKey key: String) -> String {
+        let bucket = key.split(separator: "|", maxSplits: 1).first.map(String.init) ?? ""
+        return "\(fileHash(bucket))-\(fileHash(key)).json"
+    }
+
+    /// 稳定哈希（FNV-1a 64 位；String.hashValue 跨启动不稳定，不能当
+    /// 文件名）。只作文件名，碰撞由文件内原键核对兜底。
+    private static func fileHash(_ string: String) -> String {
+        var hash: UInt64 = 14695981039346656037
+        for byte in string.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        return String(format: "%016llx", hash)
+    }
+
+    /// 同步删盘上某键的文件（走 diskQueue.sync，与之前入队的写盘同序，
+    /// 删完才返回：随后 lookup 不会再从盘上复活它——逐出与 purge 的关键
+    /// 语义）。只在 diskQueue 之外调（store／lookup 的内存逐出路）；磁盘
+    /// 队列里跑的 pruneDiskKeeping 直接删文件，不走这里（防同队列死锁）。
+    private static func deleteDiskFile(forKey key: String) {
+        diskQueue.sync {
+            guard let url = diskURL(forKey: key) else { return }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// 盘上只留最近 count 个文件（按修改时间，旧的删掉）。
+    /// 只在 diskQueue 上调。枚举／读属性失败即跳过，不抛错。
+    private static func pruneDiskKeeping(count: Int) {
+        guard let dir = diskDirectory(),
+              let urls = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) else { return }
+        let dated = urls.compactMap { url -> (URL, Date)? in
+            guard let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { return nil }
+            return (url, date)
+        }.sorted { $0.1 > $1.1 }
+        for extra in dated.dropFirst(count) {
+            try? FileManager.default.removeItem(at: extra.0)
+        }
     }
 }
