@@ -5055,11 +5055,30 @@ extension BearyDiaryCardCell {
 
     /// 正文纯文本高度：与 attributedBody 同款字体 + 行高倍数，只量文字本身，
     /// 不含心情缀尾附件（附件只占末行尾部，可忽略）。
-    /// font 为 nil 时按 diaryBodyFont（16）量；时间线行（1.75 倍）不传，保持原口径。
+    /// font 为 nil 时按 diaryBodyFont（16）量；时间线行走下面 lineSpacing 口径变体（与 1.75 倍同值）。
     static func estimatedTextHeight(_ text: String, width: CGFloat, lineHeightMultiple: CGFloat, font: UIFont? = nil) -> CGFloat {
         guard !text.isEmpty, width > 0 else { return 0 }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = lineHeightMultiple
+        paragraph.lineBreakMode = .byCharWrapping
+        let attr = NSAttributedString(string: text, attributes: [
+            .font: font ?? BearyDynamicType.diaryBodyFont(),
+            .paragraphStyle: paragraph,
+        ])
+        return attr.boundingRect(
+            with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        ).height
+    }
+
+    /// 正文纯文本高度（lineSpacing 口径）：与上面 lineHeightMultiple 版同款，
+    /// 只把行高倍数换成行间距离，供时间线行高估算与 configure 内正文段落同口径
+    /// （行距 pitch 与 1.75 倍同值，首行顶不垫空白）。
+    static func estimatedTextHeight(_ text: String, width: CGFloat, lineSpacing: CGFloat, font: UIFont? = nil) -> CGFloat {
+        guard !text.isEmpty, width > 0 else { return 0 }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
         paragraph.lineBreakMode = .byCharWrapping
         let attr = NSAttributedString(string: text, attributes: [
             .font: font ?? BearyDynamicType.diaryBodyFont(),
