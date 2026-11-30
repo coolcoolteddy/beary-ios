@@ -7669,12 +7669,6 @@ class BearyProfileViewController: UIViewController {
         return tableView.rectForRow(at: IndexPath(row: row, section: 0)).origin.y - tableView.contentOffset.y
     }
 
-    /// 详情展开过渡的源行：行可见时返回 cell（供动画器快照 morph），
-    /// 行不在视野内时返回 nil（动画器走兜底，不碰滚动位置）。
-    func detailSourceView(for entryId: String) -> UIView? {
-        guard let row = displayedEntries.firstIndex(where: { $0.id == entryId }) else { return nil }
-        return tableView.cellForRow(at: IndexPath(row: row, section: 0))
-    }
 
     /// 照片墙来源的详情返回锚点：问照片页要该篇首张照片的视口位置；
     /// 照片页不在栈上时返回 nil（关闭时不恢复）。

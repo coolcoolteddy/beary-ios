@@ -585,6 +585,10 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
 /// 隐私：隐私遮罩、自动获取定位、定位地址精度、自动获取天气、
 /// 已拉黑用户、谁可以私信我。
 final class BearyPrivacySettingsViewController: BearySettingsSubpageViewController {
+    /// 子页（已拉黑用户页）的 EdgeDismiss 强持有（transitioningDelegate
+    /// 弱引用；全页视差过渡，2026-11-30 Li 定所有页都这样改，此前是
+    /// fadeRise、无左边缘右滑）。
+    private var subpageEdgeDismiss: BearyEdgeDismissController?
     /// 私信档位行文案落点（GET／POST 回包后刷新）。
     private var dmDetailLabel: UILabel?
     private var dmRowButton: UIButton?
@@ -678,7 +682,12 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
     @objc private func blockedRowTapped() {
         let vc = BearyBlockedUsersViewController()
         vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        // 全页视差过渡：此前是 fadeRise、无左边缘右滑；改走 EdgeDismiss
+        // （设置页 presentSettingsPage 同款集中口径）。
+        let subpageEdgeDismiss = BearyEdgeDismissController()
+        subpageEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = subpageEdgeDismiss
+        self.subpageEdgeDismiss = subpageEdgeDismiss
         present(vc, animated: BearyMotion.animated(true))
     }
 
@@ -831,6 +840,10 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
 /// 安全：邮箱验证码登录、登录设备、生物识别锁。
 /// Passkey 之后会在本页加一行（未开工），本支不预留假行。
 final class BearySecuritySettingsViewController: BearySettingsSubpageViewController {
+    /// 子页（登录设备页）的 EdgeDismiss 强持有（transitioningDelegate
+    /// 弱引用；全页视差过渡，2026-11-30 Li 定所有页都这样改，此前是
+    /// fadeRise、无左边缘右滑）。
+    private var subpageEdgeDismiss: BearyEdgeDismissController?
     /// 设置页注入：已拉到的设备数据（nil = 还没取到，子页接共享加载）。
     var sessions: [BearyAccountSession]?
     var sessionsFailed = false
@@ -952,7 +965,12 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
             sharedLoad: sessionsLoad)
         vc.onSessionsChanged = { [weak self] in self?.onSessionsChanged?() }
         vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        // 全页视差过渡：此前是 fadeRise、无左边缘右滑；改走 EdgeDismiss
+        // （设置页 presentSettingsPage 同款集中口径）。
+        let subpageEdgeDismiss = BearyEdgeDismissController()
+        subpageEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = subpageEdgeDismiss
+        self.subpageEdgeDismiss = subpageEdgeDismiss
         present(vc, animated: BearyMotion.animated(true))
     }
 
