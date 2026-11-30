@@ -210,6 +210,7 @@ final class BearyWelcomeViewController: UIViewController {
         appleButton.bearyAddPressFeedback()
         appleButton.accessibilityLabel = NSLocalizedString("login.welcome.apple", comment: "")
         let appleIcon = UIImageView(image: UIImage(systemName: "apple.logo"))
+        appleIcon.translatesAutoresizingMaskIntoConstraints = false
         appleIcon.tintColor = BearyColors.ink
         appleIcon.contentMode = .scaleAspectFit
         appleIcon.isUserInteractionEnabled = false
@@ -231,6 +232,7 @@ final class BearyWelcomeViewController: UIViewController {
         googleButton.bearyAddPressFeedback()
         googleButton.accessibilityLabel = NSLocalizedString("login.welcome.google", comment: "")
         let googleIcon = UIImageView(image: UIImage(named: "icon_google"))
+        googleIcon.translatesAutoresizingMaskIntoConstraints = false
         googleIcon.contentMode = .scaleAspectFit
         googleIcon.isUserInteractionEnabled = false
         googleButton.addSubview(googleIcon)
@@ -252,6 +254,7 @@ final class BearyWelcomeViewController: UIViewController {
         guestButton.bearyAddPressFeedback()
         guestButton.accessibilityLabel = NSLocalizedString("login.welcome.guest", comment: "")
         let guestIcon = UIImageView(image: BearyIconImages.image(named: "icon_user", pointSize: 24))
+        guestIcon.translatesAutoresizingMaskIntoConstraints = false
         guestIcon.tintColor = BearyColors.ink
         guestIcon.contentMode = .scaleAspectFit
         guestIcon.isUserInteractionEnabled = false
@@ -274,9 +277,13 @@ final class BearyWelcomeViewController: UIViewController {
         loginStack.setCustomSpacing(18, after: loginTitleLabel)
         loginStack.setCustomSpacing(BearySpace.lg, after: socialRow)
 
-        // C7：iPad 600 居中（反馈页同款，含 750 宽度等式防短内容压塌；600 上限只在宽屏激活，见 viewDidLayoutSubviews）。
-        let loginWidthEquality = loginStack.widthAnchor.constraint(equalTo: loginSection.widthAnchor, constant: -(BearySpace.lg * 2))
-        loginWidthEquality.priority = UILayoutPriority(750)
+        // C7：iPad 600 居中（反馈页同款；600 上限只在宽屏激活，见 viewDidLayoutSubviews）。
+        // 列宽用 999 等式销钉（不用 required：宽屏上 required 等式会与 required 的 600 上限打架；
+        // 999 在 iPhone 上仍稳胜内容固有宽，宽屏时上限优先、列宽 600 居中不变）。
+        let loginLeading = loginStack.leadingAnchor.constraint(equalTo: loginSection.leadingAnchor, constant: BearySpace.lg)
+        loginLeading.priority = UILayoutPriority(999)
+        let loginTrailing = loginStack.trailingAnchor.constraint(equalTo: loginSection.trailingAnchor, constant: -BearySpace.lg)
+        loginTrailing.priority = UILayoutPriority(999)
         loginWidthCap = loginStack.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
         loginWidthCap?.isActive = false
         NSLayoutConstraint.activate([
@@ -285,10 +292,9 @@ final class BearyWelcomeViewController: UIViewController {
             loginSection.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             loginStack.topAnchor.constraint(equalTo: loginSection.topAnchor, constant: 24),
             loginStack.centerXAnchor.constraint(equalTo: loginSection.centerXAnchor),
-            loginStack.leadingAnchor.constraint(greaterThanOrEqualTo: loginSection.leadingAnchor, constant: BearySpace.lg),
-            loginStack.trailingAnchor.constraint(lessThanOrEqualTo: loginSection.trailingAnchor, constant: -BearySpace.lg),
+            loginLeading,
+            loginTrailing,
             loginStack.bottomAnchor.constraint(equalTo: loginSection.safeAreaLayoutGuide.bottomAnchor, constant: -8),
-            loginWidthEquality,
         ])
     }
 
@@ -418,6 +424,7 @@ final class BearyWelcomeViewController: UIViewController {
         chevron.tintColor = .white
         chevron.contentMode = .scaleAspectFit
         chevron.isUserInteractionEnabled = false
+        chevron.translatesAutoresizingMaskIntoConstraints = false
         dragButton.addSubview(chevron)
         NSLayoutConstraint.activate([
             chevron.centerXAnchor.constraint(equalTo: dragButton.centerXAnchor),
