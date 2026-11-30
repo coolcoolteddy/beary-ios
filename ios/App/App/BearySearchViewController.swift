@@ -90,7 +90,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     var onOpenTag: ((String) -> Void)?
 
     /// 点用户行：传出整条 SearchUser，容器负责打开该用户主页。
-    init(onOpenUser: @escaping (SearchUser) -> Void, onOpenEntry: @escaping (String) -> Void) {
+    /// 点日记行：传出整条 Entry，容器即时开页（缓存优先，不再只传 id）。
+    init(onOpenUser: @escaping (SearchUser) -> Void, onOpenEntry: @escaping (Entry) -> Void) {
         self.onOpenUserHandler = onOpenUser
         self.onOpenEntryHandler = onOpenEntry
         super.init(nibName: nil, bundle: nil)
@@ -103,7 +104,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     // MARK: - 状态
 
     private let onOpenUserHandler: (SearchUser) -> Void
-    private let onOpenEntryHandler: (String) -> Void
+    private let onOpenEntryHandler: (Entry) -> Void
 
     private var searchTimer: Timer?
     /// F2：限时到期 live 复核（时间线 sweep 同款 1 秒 tick）——搜索结果内
@@ -4505,6 +4506,14 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         BearyIconMotion.playDenyShake(on: button, key: "bearySearchFollowDenyShake")
     }
 
+    /// 行点按取整条 Entry：公开组／我的组按 id 查（与 applyEditedEntry 同口径）；
+    /// 行已不在结果里时返回 nil（调用方不跳页）。
+    private func entryForRowId(_ entryId: String) -> Entry? {
+        guard let data = lastRenderedData else { return nil }
+        return data.entries?.first(where: { $0.id == entryId })
+            ?? data.mine?.first(where: { $0.id == entryId })
+    }
+
     @objc private func entryRowTapped(_ sender: UIButton) {
         for index in 0..<entryButtons.count {
             if index < rowEntryIds.count && entryButtons[index] == sender {
@@ -4513,8 +4522,13 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 if let last = lastNavigationAt, now.timeIntervalSince(last) < 0.8 { return }
                 lastNavigationAt = now
                 // iCity §12：搜索结果点按记 search_click（只记 id，不记查询词；失败静默）。
-                BearyAPI.shared.sendEvent(eventType: "search_click", targetId: rowEntryIds[index])
-                onOpenEntryHandler(rowEntryIds[index])
+                let entryId = rowEntryIds[index]
+                BearyAPI.shared.sendEvent(eventType: "search_click", targetId: entryId)
+                // 缓存优先：行里已有整条 Entry，直接传 Entry 即时开页，
+                // 不再只传 id 走 fetch-first；行已不在结果里时不跳页。
+                if let entry = entryForRowId(entryId) {
+                    onOpenEntryHandler(entry)
+                }
                 return
             }
         }
