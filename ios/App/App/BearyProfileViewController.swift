@@ -400,6 +400,9 @@ class BearyProfileViewController: UIViewController {
     /// R23-#2：磁盘快照加载代次——每次 loadProfileSnapshot 自增；切号时
     /// handleProfileUserChanged 再 +1，使在途旧快照回包失效。
     private var profileSnapshotGeneration = 0
+    /// 缓存优先：资料头是否已由网络回包确立。快照头只在网络资料未到时贴；
+    /// 网络回包后 applyProfile 用新资料重画，旧头不再覆盖。
+    private var profileFromNetwork = false
     /// 审计 r7 ⑤⑥收窄：观看者代次——切号（.bearyUserDidChange）时
     /// handleProfileUserChanged +1；在途的观看者相关请求（资料 / 列表 /
     /// 关注态 / 私信 can / 后台回填）回包先比代次，失配丢弃，不写回旧
@@ -4366,6 +4369,7 @@ class BearyProfileViewController: UIViewController {
             profileAutoRetryUsed = false
             profileNotFound = false
             profile = profileValue
+            profileFromNetwork = true
             movedToHandle = profileValue.movedTo
             // F14：改名信号页内提示一次（容器未接线，见 movedToHandle 注释）。
             if !isOwnProfile, let moved = profileValue.movedTo, !moved.isEmpty, lastMovedToastHandle != moved {
@@ -4378,6 +4382,10 @@ class BearyProfileViewController: UIViewController {
                 // 列表。关注态／私信态／标签列表／模块语料一律不拉；在途或
                 // 先到的标签数据一并清掉，不闪一下旧列表；举报／拉黑逻辑不动，
                 // 更多菜单保持原样。
+                // 注销态不留旧快照：目标注销后旧头/旧列表不得在下次进页复活。
+                if let bucket = profileCacheBucket() {
+                    BearyProfileCache.purge(bucket: bucket)
+                }
                 applyProfile()
                 applyMode()
                 followButtonContainer.isHidden = true
@@ -4396,6 +4404,14 @@ class BearyProfileViewController: UIViewController {
                 diaryEntries = []
             }
             applyProfile()
+            // 头快照：资料回包即写盘（名/handle/头像/封面/篇数/签名/皇冠/
+            // 回应墙），下次进页先画快照头、后台静默对齐；handle 目标此时
+            // id 已解析。
+            if let bucket = profileCacheBucket(),
+               let viewerId = SessionManager.shared.currentUser?.id,
+               let targetId = profileCacheTargetId() {
+                BearyProfileCache.saveHeader(bucket: bucket, accountId: viewerId, targetId: targetId, profile: profileValue)
+            }
             // handle 目标的本人页在资料解析后才确定是本人：此时再试一次快照
             // （viewDidLoad 时 isOwnProfile 仍为假，快照没贴上）。
             loadProfileSnapshot()
@@ -6834,12 +6850,22 @@ class BearyProfileViewController: UIViewController {
 
     // MARK: - 数据：标签列表
 
-    /// 本人三 tab 磁盘快照：冷启动先显旧列表、再静默刷新、失败保留旧内容
-    /// （与广场 BearyFeedCache 同口径）。只缓存本人页：他人页不读不写，
-    /// 桶按当前账号隔离；快照只补空槽，网络已回包的 tab 不用旧快照回写。
+    /// 个人页磁盘快照桶（与广场 BearyFeedCache 同口径）：本人页沿用
+    /// "\(uid)"（旧文件继续可用）；他人页按目标分桶 "\(uid)_t\(targetId)"，
+    /// 观看者与目标双隔离；快照只补空槽，网络已回包的 tab 不用旧快照回写。
+    /// handle 目标在资料解析前目标未知，先回本人桶，应用时凭目标核对丢弃。
     private func profileCacheBucket() -> String? {
         guard let uid = SessionManager.shared.currentUser?.id else { return nil }
+        if let targetId = profileCacheTargetId(), targetId != uid {
+            return "\(uid)_t\(targetId)"
+        }
         return "\(uid)"
+    }
+
+    /// 当前页目标用户 id（资料解析值优先，其次进页时给的 id；handle 目标
+    /// 在资料解析前为 nil）。
+    private func profileCacheTargetId() -> Int? {
+        profile?.profileIdValue ?? targetUserIdValue
     }
 
     private func loadProfileSnapshot() {
@@ -6859,16 +6885,21 @@ class BearyProfileViewController: UIViewController {
 
     private func applyProfileSnapshot(_ snap: BearyProfileCache.Snapshot, accountId: Int?, targetId: Int?, generation: Int) {
         // R23-#2：应用前核对——① 代次仍最新（切号/重发即失效）；② 快照
-        // 所属账号 == 发起时会话账号 == 当前会话账号；③ 快照所属账号 ==
+        // 所属账号 == 发起时会话账号 == 当前会话账号；③ 快照目标 ==
         // 发起时目标 id == 当前目标 id。旧文件无 accountId（nil）按不可信
-        // 丢弃，下次落盘即盖戳，冷启动多一次网络拉取而已。
+        // 丢弃，下次落盘即盖戳；旧文件无 targetId 时按旧口径只认本人页
+        // （目标 == 账号），冷启动多一次网络拉取而已。
         guard generation == profileSnapshotGeneration else { return }
         guard let snapAccountId = snap.accountId,
               snapAccountId == accountId,
-              snapAccountId == SessionManager.shared.currentUser?.id,
-              snapAccountId == targetId,
-              snapAccountId == (profile?.profileIdValue ?? targetUserIdValue) else { return }
-        guard isOwnProfile, !profileDeleted else { return }
+              snapAccountId == SessionManager.shared.currentUser?.id else { return }
+        let currentTargetId = profile?.profileIdValue ?? targetUserIdValue
+        let snapTargetId = snap.targetId ?? snapAccountId
+        guard let pageTargetId = targetId, pageTargetId == currentTargetId,
+              snapTargetId == pageTargetId else { return }
+        guard !profileDeleted else { return }
+        // 已注销快照不贴：目标注销后旧头/旧列表不得复活已注销页。
+        if let header = snap.header, header.isDeleted { return }
         var didApply = false
         if diaryEntries.isEmpty, !snap.diary.isEmpty {
             diaryEntries = snap.diary
@@ -6884,6 +6915,14 @@ class BearyProfileViewController: UIViewController {
         if savedEntries.isEmpty, !snap.saved.isEmpty {
             savedEntries = snap.saved
             savedHasMore = snap.savedHasMore
+            didApply = true
+        }
+        // 头快照：网络资料未到时先画上次的头（名/handle/头像/封面/篇数/
+        // 签名/皇冠/回应墙），网络回包后 applyProfile 用新资料重画。
+        if !profileFromNetwork, let header = snap.header, header.profileId == pageTargetId {
+            profile = header.asProfile()
+            applyProfile()
+            renderSignature()
             didApply = true
         }
         guard didApply else { return }
@@ -7440,9 +7479,13 @@ class BearyProfileViewController: UIViewController {
             if freshEntries.count < tabPageLimit {
                 setHasMore(hasMore: false)
             }
-            // 本人页快照：首屏成功回包即写盘（分页追加不写——快照只存首屏窗口）。
-            if !appending, isOwnProfile, let bucket = profileCacheBucket() {
-                BearyProfileCache.save(bucket: bucket, tab: requestTab, entries: freshEntries, hasMore: currentHasMore)
+            // 个人页快照（本人与他人同口径，按目标分桶）：首屏成功回包即写盘
+            // （分页追加不写——快照只存首屏窗口）；handle 目标在资料解析后
+            // 才有目标 id，未解析时不写盘。
+            if !appending, let bucket = profileCacheBucket(),
+               let viewerId = SessionManager.shared.currentUser?.id,
+               let targetId = profileCacheTargetId() {
+                BearyProfileCache.save(bucket: bucket, tab: requestTab, entries: freshEntries, hasMore: currentHasMore, accountId: viewerId, targetId: targetId)
             }
             // 80 包 A6-2：分页追加走 insertRows（与首页/时间线同口径），表行数对不上
             // 回落骨架淡出／reloadData（见 reloadAfterAppendFallback）；首屏仍走同款回落。
@@ -9821,17 +9864,19 @@ class BearyProfileViewController: UIViewController {
             profile = p
             setLabelTextFaded(publicCountLabel, p.diaryCount.map { "\($0)" } ?? "—")
         }
-        // 本人页快照同步写回（首屏成功回包即写盘同口径）：冷启动快照里的
-        // 旧字段不得复活；只写变了的 tab。
-        if isOwnProfile, let bucket = profileCacheBucket() {
+        // 个人页快照同步写回（首屏成功回包即写盘同口径，本人与他人同口径、
+        // 按目标分桶）：冷启动快照里的旧字段不得复活；只写变了的 tab。
+        if let bucket = profileCacheBucket(),
+           let viewerId = SessionManager.shared.currentUser?.id,
+           let targetId = profileCacheTargetId() {
             if diaryChanged {
-                BearyProfileCache.save(bucket: bucket, tab: .diary, entries: diaryEntries, hasMore: diaryHasMore)
+                BearyProfileCache.save(bucket: bucket, tab: .diary, entries: diaryEntries, hasMore: diaryHasMore, accountId: viewerId, targetId: targetId)
             }
             if likedChanged {
-                BearyProfileCache.save(bucket: bucket, tab: .liked, entries: likedEntries, hasMore: likedHasMore)
+                BearyProfileCache.save(bucket: bucket, tab: .liked, entries: likedEntries, hasMore: likedHasMore, accountId: viewerId, targetId: targetId)
             }
             if savedChanged {
-                BearyProfileCache.save(bucket: bucket, tab: .saved, entries: savedEntries, hasMore: savedHasMore)
+                BearyProfileCache.save(bucket: bucket, tab: .saved, entries: savedEntries, hasMore: savedHasMore, accountId: viewerId, targetId: targetId)
             }
         }
         // 图片/可见性变了时照片墙基础重算（模型层，视图未加载也安全；
@@ -12150,12 +12195,74 @@ enum BearyProfileCache {
         /// R23-#2：快照所属账号（落盘时按桶盖戳）。旧文件无此键时解码为
         /// nil，按不可信丢弃（见 applyProfileSnapshot）。
         var accountId: Int? = nil
+        /// 快照所属目标用户 id（本人页 == 账号；他人页为目标 id）。旧文件
+        /// 无此键时为 nil，按旧口径只认本人页（见 applyProfileSnapshot）。
+        var targetId: Int? = nil
+        /// 资料头快照（名/handle/头像/封面/篇数/签名/皇冠/回应墙），
+        /// 资料回包时写盘（见 saveHeader）；旧文件无此键时为 nil。
+        var header: Header? = nil
         var diary: [Entry]
         var liked: [Entry]
         var saved: [Entry]
         var diaryHasMore: Bool
         var likedHasMore: Bool
         var savedHasMore: Bool
+
+        /// 资料头快照体：只存 applyProfile / renderSignature /
+        /// updateCrownDisplay / applyWall 消费的字段（邮箱行、改名信号、
+        /// 拉黑标记不进快照，网络回包后才有）。
+        struct Header: Codable {
+            var profileId: Int
+            var displayName: String?
+            var handle: String?
+            var avatarUrl: String?
+            var coverUrl: String?
+            var createdAt: Int?
+            var diaryCount: Int?
+            var signature: String?
+            var plus: Bool?
+            var emotesReceived: [EmoteCount]?
+            /// 已注销标记：写盘时按 BearyUserProfile.isDeletedAccount 同口径
+            /// 存布尔值（不存“已注销用户”字面量，避免硬编码文案）；旧文件
+            /// 无此键时默认为 false。
+            var isDeleted: Bool = false
+
+            init(profileId: Int, profile: BearyUserProfile) {
+                self.profileId = profileId
+                self.displayName = profile.displayName
+                self.handle = profile.handle
+                self.avatarUrl = profile.avatarUrl
+                self.coverUrl = profile.coverUrl
+                self.createdAt = profile.createdAt
+                self.diaryCount = profile.diaryCount
+                self.signature = profile.signature
+                self.plus = profile.plus
+                self.emotesReceived = profile.emotesReceived
+                self.isDeleted = profile.isDeletedAccount
+            }
+
+            func asProfile() -> BearyUserProfile {
+                BearyUserProfile(
+                    profileIdValue: profileId,
+                    displayName: displayName,
+                    handle: handle,
+                    avatarUrl: avatarUrl,
+                    coverUrl: coverUrl,
+                    createdAt: createdAt,
+                    diaryCount: diaryCount,
+                    likesReceived: nil,
+                    emotesReceived: emotesReceived,
+                    emotesTotal: nil,
+                    plus: plus,
+                    plusFree: nil,
+                    movedFrom: nil,
+                    movedTo: nil,
+                    signature: signature,
+                    blockedByAuthor: nil,
+                    blockedByMe: nil
+                )
+            }
+        }
     }
 
     private static func fileURL(bucket: String) -> URL? {
@@ -12195,7 +12302,9 @@ enum BearyProfileCache {
     }
 
     /// 写单个 tab 槽：串行队列内读-改-写，跨 tab 写盘不互相冲掉。
-    static func save(bucket: String?, tab: BearyProfileViewController.ProfileTab, entries: [Entry], hasMore: Bool) {
+    /// accountId / targetId 未传时回落旧口径（桶为 "\(uid)" 时 Int(bucket)
+    /// 即账号与目标；他人分桶 "\(uid)_t\(targetId)" 须由调用方显式传）。
+    static func save(bucket: String?, tab: BearyProfileViewController.ProfileTab, entries: [Entry], hasMore: Bool, accountId: Int? = nil, targetId: Int? = nil) {
         guard let bucket = bucket, !bucket.isEmpty else { return }
         let capped = Array(entries.prefix(snapshotEntryLimit))
         let storedHasMore = hasMore || entries.count > snapshotEntryLimit
@@ -12213,9 +12322,10 @@ enum BearyProfileCache {
                 snap = Snapshot(savedAt: Date().timeIntervalSince1970, diary: [], liked: [], saved: [], diaryHasMore: false, likedHasMore: false, savedHasMore: false)
             }
             snap.savedAt = Date().timeIntervalSince1970
-            // R23-#2：落盘即按桶盖戳所属账号；桶恒为 "\(uid)"，非数字桶
-            // 盖 nil，快照随后按不可信丢弃（fail-closed）。
-            snap.accountId = Int(bucket)
+            // R23-#2：落盘即按桶盖戳所属账号与目标；未传参且桶非数字时
+            // 保留旧戳（新文件则为 nil，快照随后按不可信丢弃，fail-closed）。
+            if let accountId = accountId ?? Int(bucket) { snap.accountId = accountId }
+            if let targetId = targetId ?? Int(bucket) { snap.targetId = targetId }
             switch tab {
             case .diary: snap.diary = capped; snap.diaryHasMore = storedHasMore
             case .liked: snap.liked = capped; snap.likedHasMore = storedHasMore
@@ -12226,6 +12336,52 @@ enum BearyProfileCache {
             guard let data = try? encoder.encode(snap) else { return }
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// 写资料头槽：串行队列内读-改-写，只改 header / accountId /
+    /// targetId / savedAt，不动三个 tab 槽。
+    static func saveHeader(bucket: String?, accountId: Int, targetId: Int, profile: BearyUserProfile) {
+        guard let bucket = bucket, !bucket.isEmpty else { return }
+        let capturedGeneration = generation(for: bucket)
+        ioQueue.async {
+            guard capturedGeneration == generation(for: bucket) else { return }
+            guard let url = fileURL(bucket: bucket) else { return }
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            var snap: Snapshot
+            if let data = try? Data(contentsOf: url),
+               let decoded = try? decoder.decode(Snapshot.self, from: data) {
+                snap = decoded
+            } else {
+                snap = Snapshot(savedAt: Date().timeIntervalSince1970, diary: [], liked: [], saved: [], diaryHasMore: false, likedHasMore: false, savedHasMore: false)
+            }
+            snap.savedAt = Date().timeIntervalSince1970
+            snap.accountId = accountId
+            snap.targetId = targetId
+            snap.header = Snapshot.Header(profileId: targetId, profile: profile)
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            guard let data = try? encoder.encode(snap) else { return }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// 退出清理：删掉该观看者名下所有他人页分桶（"\(viewerId)_t*"），
+    /// 本人桶走既有 purge(bucket:)；在途读写凭代次失效，不重建已清文件。
+    static func purgeViewerBuckets(viewerId: Int) {
+        let prefix = "\(filePrefix)\(viewerId)_t"
+        generationLock.lock()
+        let knownBuckets = generations.keys.filter { $0.hasPrefix("\(viewerId)_t") }
+        generationLock.unlock()
+        for bucket in knownBuckets { bumpGeneration(for: bucket) }
+        ioQueue.async {
+            guard let base = FileManager.appSupportDirectory else { return }
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
+            for name in names where name.hasPrefix(prefix) && name.hasSuffix(".json") {
+                try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
+            }
         }
     }
 
