@@ -26,6 +26,9 @@ final class BearyTagEntriesViewController: UIViewController {
     private var hasMore = true
     private var loadFailed = false
     private var loadMoreFailed = false
+    /// 本标签首屏快照桶（账号＋标签分桶，不同标签互不串味；身份未确认
+    /// 时为 nil，不读写快照，走旧的全屏转圈首拉）。
+    private var tagCacheBucket: String?
     private let loadMoreFooterView = BearyLoadMoreFooterView()
 
     private let tableView = UITableView(frame: .zero, style: .plain)
@@ -74,6 +77,10 @@ final class BearyTagEntriesViewController: UIViewController {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     override func viewDidLoad() {
@@ -136,7 +143,9 @@ final class BearyTagEntriesViewController: UIViewController {
 
         loadMoreFooterView.onRetry = { [weak self] in self?.retryLoadMore() }
 
-        loadFirstPage()
+        NotificationCenter.default.addObserver(self, selector: #selector(handleTagUserChanged), name: .bearyUserDidChange, object: nil)
+
+        loadTagSnapshotOrRefresh()
     }
 
     override func viewDidLayoutSubviews() {
@@ -194,14 +203,70 @@ final class BearyTagEntriesViewController: UIViewController {
         BearyScrollAnchor.restoreDetailReturn(in: tableView, rowTop: tableView.rectForRow(at: IndexPath(row: row, section: 0)).origin.y, viewportOffset: viewportOffset)
     }
 
-    private func loadFirstPage() {
+    /// 缓存优先首屏：身份确认后先读本标签快照，有快照即先画、后台静默
+    /// 刷新；无快照或身份未确认时走旧的全屏转圈首拉。
+    private func loadTagSnapshotOrRefresh() {
+        guard let ownerBucket = BearyFeedCache.confirmedBucket() else {
+            loadFirstPage()
+            return
+        }
+        let bucket = BearyFeedCache.tagBucket(ownerBucket: ownerBucket, tag: tag)
+        tagCacheBucket = bucket
+        BearyFeedCache.load(bucket: bucket) { [weak self] snap in
+            guard let self = self, self.tagCacheBucket == bucket else { return }
+            if let snap = snap {
+                let head = BearyFeedCache.visibleHead(snap.entries)
+                if !head.isEmpty {
+                    self.entries = head
+                    self.hasMore = snap.hasMore
+                    self.loadFailed = false
+                    self.loadMoreFailed = false
+                    self.tableView.reloadData()
+                    self.refreshStateLabel()
+                    self.updateLoadMoreFooter()
+                    self.silentRefreshFirstPage()
+                    return
+                }
+            }
+            self.loadFirstPage()
+        }
+    }
+
+    /// 快照已画出后的后台静默刷新：不转圈、不清表，失败静默留快照。
+    private func silentRefreshFirstPage() {
+        guard !loading else { return }
+        loadFirstPage(silent: true)
+    }
+
+    /// 切号（SceneDelegate onUserChanged 在 id 真变时广播）：桶一换，内存
+    /// 列表立即换桶——新身份有快照即先画＋静默刷新，无快照则清表重拉；
+    /// 旧身份的行绝不留给新身份当占位（磁盘旧桶保留、切回可复用，
+    /// 与广场 handleFeedUserChanged 同口径）。
+    @objc private func handleTagUserChanged() {
+        guard isViewLoaded else { return }
+        let bucket = BearyFeedCache.tagBucket(ownerBucket: BearyFeedCache.bucket(userId: SessionManager.shared.currentUser?.id), tag: tag)
+        guard bucket != tagCacheBucket else { return }
+        tagCacheBucket = bucket
+        entries = []
+        hasMore = true
+        loadFailed = false
+        loadMoreFailed = false
+        tableView.reloadData()
+        refreshStateLabel()
+        updateLoadMoreFooter()
+        loadTagSnapshotOrRefresh()
+    }
+
+    private func loadFirstPage(silent: Bool = false) {
         guard !loading else { return }
         loading = true
         loadFailed = false
         loadMoreFailed = false
         updateLoadMoreFooter()
         stateLabel.isHidden = true
-        loadingIndicator.startAnimating()
+        if !silent {
+            loadingIndicator.startAnimating()
+        }
         BearyAPI.shared.fetchEntries(scope: .tag(tag), limit: Self.pageSize) { [weak self] result in
             // 回包在 URLSession 后台队列（非主线程）：脚部／reload／指示器
             // 都是 UIKit 调用，须先切回主线程（广场／个人页同款口径）。
@@ -215,11 +280,17 @@ final class BearyTagEntriesViewController: UIViewController {
                     let anchor = self.captureScrollAnchor()
                     self.entries = list.entries ?? []
                     self.hasMore = (list.entries ?? []).count >= Self.pageSize
+                    // 首拉成功即写盘：按标签分桶的快照只存首屏窗口
+                    // （save 内截断为 12 条并修正 hasMore），下次进页先画。
+                    BearyFeedCache.save(bucket: self.tagCacheBucket, entries: self.entries, hasMore: self.hasMore)
                     self.reloadDataPreservingScrollPosition(anchor: anchor)
                     self.refreshStateLabel()
                     self.updateLoadMoreFooter()
                 case .failure:
-                    self.loadFailed = true
+                    // 静默刷新失败留快照、不亮失败态；首拉失败才亮失败态。
+                    if !silent {
+                        self.loadFailed = true
+                    }
                     self.refreshStateLabel()
                     self.updateLoadMoreFooter()
                 }

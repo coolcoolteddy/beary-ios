@@ -3746,6 +3746,14 @@ enum BearyFeedCache {
         return bucket(userId: userId) + "-following"
     }
 
+    /// 标签页快照桶：账号桶＋标签分桶，不同标签互不串味。标签经百分号
+    /// 编码后拼进文件名（斜杠／空格等非法字符全部编码，% 本身也编码，
+    /// 故编码无碰撞）；中文等字母数字原样保留，文件名仍可读。
+    static func tagBucket(ownerBucket: String, tag: String) -> String {
+        let encoded = tag.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        return ownerBucket + "-tag-" + encoded
+    }
+
     /// 上次已知登录用户 id（仅作冷启动桶提示：/me 回包前 currentUser
     /// 仍为 nil 时，凭它先渲染该用户桶；/me 回包后换桶纠正）。
     static func lastKnownUserId() -> Int? {
@@ -3860,6 +3868,19 @@ enum BearyFeedCache {
         ioQueue.async {
             guard let url = fileURL(bucket: bucket) else { return }
             try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// 退出清理：删掉该账号名下全部标签快照桶（按文件名前缀枚举，
+    /// 再逐桶走 purge——代次屏障＋ioQueue 删文件，与单桶同口径）。
+    /// 切号不走这里，旧账号磁盘保留、仅由桶隔离，切回可复用。
+    static func purgeTagBuckets(userId: Int?) {
+        let prefix = filePrefix + bucket(userId: userId) + "-tag-"
+        guard let base = FileManager.appSupportDirectory else { return }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
+        for name in names where name.hasPrefix(prefix) && name.hasSuffix(".json") {
+            let bucketName = String(name.dropFirst(filePrefix.count).dropLast(".json".count))
+            purge(bucket: bucketName)
         }
     }
 }
