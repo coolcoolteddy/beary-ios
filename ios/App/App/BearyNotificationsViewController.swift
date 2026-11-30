@@ -4842,7 +4842,7 @@ class BearyNotificationCell: UITableViewCell {
             titleLabel.attributedText = title
         }
 
-        excerptLabel.attributedText = BearyNotificationCell.moodLineHeightText(item.excerpt ?? "", font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: mergedList ? 12 : 14)), color: BearyColors.gray, multiple: mergedList ? 1.0 : 1.5, dark: traitCollection.userInterfaceStyle == .dark)
+        excerptLabel.attributedText = BearyNotificationCell.moodLineHeightText(item.type == "follow" ? "" : (item.excerpt ?? ""), font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: mergedList ? 12 : 14)), color: BearyColors.gray, multiple: mergedList ? 1.0 : 1.5, dark: traitCollection.userInterfaceStyle == .dark)
         lastTimeMs = item.createdAt
         timeLabel.text = BearyNotificationCell.timeText(ms: item.createdAt)
     }
@@ -4939,7 +4939,7 @@ class BearyNotificationCell: UITableViewCell {
         title.addAttribute(.paragraphStyle, value: titleParagraph, range: NSRange(location: 0, length: title.length))
         titleLabel.attributedText = title
 
-        excerptLabel.attributedText = BearyNotificationCell.moodLineHeightText(representative.excerpt ?? "", font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14)), color: BearyColors.gray, dark: traitCollection.userInterfaceStyle == .dark)
+        excerptLabel.attributedText = BearyNotificationCell.moodLineHeightText(representative.type == "follow" ? "" : (representative.excerpt ?? ""), font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, dark: traitCollection.userInterfaceStyle == .dark)
         lastTimeMs = representative.createdAt
         timeLabel.text = BearyNotificationCell.timeText(ms: representative.createdAt)
     }
