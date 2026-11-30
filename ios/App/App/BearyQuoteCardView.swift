@@ -469,7 +469,7 @@ final class BearyQuoteCardView: UIView {
             return "引用自已删除的日记"
         }
         let handleText = (handle ?? "").isEmpty ? nil : "@\(handle!)"
-        let dateText = (dateMs ?? 0) > 0 ? (BearyVisibilityText.diaryTimeString(publishedAtMs: dateMs, timeZone: timeZone) ?? BearyDiaryCardCell.feedTimeString(ms: dateMs!, timeZone: timeZone)) : nil
+        let dateText = (dateMs ?? 0) > 0 ? (BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: dateMs, timeZone: timeZone) ?? BearyDiaryCardCell.feedTimeString(ms: dateMs!, timeZone: timeZone)) : nil
         if let handleText = handleText, let dateText = dateText {
             return "引用自 \(handleText) · \(dateText)"
         }

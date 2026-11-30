@@ -2680,13 +2680,13 @@ class BearyDiaryCardCell: UITableViewCell {
         self.isExpanded = isExpanded
         let authorNameValue = bearyDeletedAuthorDisplayName(entry.authorName) ?? NSLocalizedString("emote.posters.fallback_display_name", comment: "")
         nameLabel.text = authorNameValue
-        // 我的页时间走日记口径（与 feed 模式同款：有效公开取发布时间，否则取创建时间；
-        // 见 BearyVisibilityText.diaryTimeString）。
-        // 日记时区（2026-11-21 v20 §二）：7 天外绝对回落按篇时区显示。
-        if BearyEphemeral.isEffectivelyPublic(entry), let relative = BearyVisibilityText.diaryTimeString(publishedAtMs: entry.publishedAt, timeZone: entry.diaryTimeZone) {
-            timeLabel.text = relative
-        } else if let relative = BearyVisibilityText.diaryTimeString(publishedAtMs: entry.createdAt, timeZone: entry.diaryTimeZone) {
-            timeLabel.text = relative
+        // 我的页时间走绝对口径（2026-11-30 Li 定：广场外一律“/”绝对日期；
+        // 有效公开取发布时间，否则取创建时间；见 BearyVisibilityText.diaryAbsoluteTimeString）。
+        // 日记时区（2026-11-21 v20 §二）：绝对日期按篇时区显示。
+        if BearyEphemeral.isEffectivelyPublic(entry), let absolute = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: entry.publishedAt, timeZone: entry.diaryTimeZone) {
+            timeLabel.text = absolute
+        } else if let absolute = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: entry.createdAt, timeZone: entry.diaryTimeZone) {
+            timeLabel.text = absolute
         } else {
             timeLabel.text = nil
         }

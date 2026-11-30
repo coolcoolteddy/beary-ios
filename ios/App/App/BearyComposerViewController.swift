@@ -3842,12 +3842,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         return parts.joined(separator: "，")
     }
 
-    /// 面板行日期：7 天内相对时间、7 天外“/”绝对日期（见 BearyVisibilityText.diaryTimeString）。
+    /// 面板行日期（2026-11-30 Li 定，广场外一律绝对）：一律“/”绝对日期（见 BearyVisibilityText.diaryAbsoluteTimeString）。
     /// 2026-11-21 日期完全本地化：走共享 helper，跟 App 语言；兜底沿用
     /// 原来的“/”绝对日期（不带年时分）；时区按被引篇的日记时区显示。
     private func quoteRowDate(ms: Int, timeZone: TimeZone? = nil) -> String {
-        if let relative = BearyVisibilityText.diaryTimeString(publishedAtMs: ms, timeZone: timeZone) {
-            return relative
+        if let absolute = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: ms, timeZone: timeZone) {
+            return absolute
         }
         return BearyDiaryCardCell.feedTimeString(ms: ms, timeZone: timeZone)
     }

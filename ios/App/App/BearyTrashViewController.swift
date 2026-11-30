@@ -1732,23 +1732,13 @@ private enum TrashText {
         return NSAttributedString(string: text, attributes: attributes)
     }
 
-    /// [24] 小项 6：7 天内相对时间、7 天外“/”绝对日期（见 BearyVisibilityText.diaryTimeString；
-    /// ms 无效时回落下方的“/”绝对格式）。
-    /// 2026-11-25：日记创建日期走 diaryTimeString（设备时区兜底，日记时区由 #2094 接线）；
+    /// [24] 小项 6：日记创建日期一律“/”绝对日期（2026-11-30 Li 定，广场外一律绝对；
+    /// 同年 M/d、跨年 yyyy/M/d，按篇时区；见 BearyLocalizedDate.slashDateString）。
+    /// 2026-11-25：日记创建日期走 diaryTimeString；2026-11-30 改走 slashDateString 绝对日期；
     /// 删除日期（deletedLabel）仍走 G8 北京口径，不动。
     /// 日记时区（2026-11-21 v20 §二）：“写于”是日记时间，按原篇时区显示。
     static func createdLabel(ms: Int, timeZone: TimeZone? = nil) -> String {
-        // #32：共用函数 7 天外也返回绝对串（“/”绝对日期，设备时区、无跨年分支），
-        // 直接 early-return 会吞掉下方的跨年分支；只在 7 天内用它做相对显示，
-        // 7 天及以外落回下方的跨年分支（同年 M/d、跨年 yyyy/M/d，按篇时区）。
-        let diff = Date().timeIntervalSince1970 - TimeInterval(ms) / 1000.0
-        if diff < 7 * 24 * 3600, let relative = BearyVisibilityText.diaryTimeString(publishedAtMs: ms, timeZone: timeZone) {
-            return relative
-        }
         let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
-        // 跨年显示年份（规范 §12）：同年 "M/d"，跨年 "yyyy/M/d"；
-        // 年份判定走篇时区日历（与 diaryTimeString 同口径）。
-        // 2026-11-25：绝对日期改“/”格式（见 slashDateString）。
         return BearyLocalizedDate.slashDateString(from: date, timeZone: timeZone)
     }
 
