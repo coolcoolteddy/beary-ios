@@ -3602,6 +3602,71 @@ class BearyTimelineViewController: UIViewController {
         return true
     }
 
+    /// 发布成功刷新入口（供容器 onPublished 调用，替代直接调 reloadTimeline）：
+    /// 根因——reloadTimeline 先把 timelineEntries 清空再走网络首拉，updateChrome
+    /// 在“loading＋空表”时必挂骨架屏；发布成功后本地必有缓存，骨架屏是硬重载
+    /// 造出来的，不是没数据。本入口：① 先画本地缓存（无缓存的冷启动才回落
+    /// reloadTimeline，骨架屏只允许在那里出现）；② 单篇拉取刚发布的那篇、到后
+    /// 插到表顶并写回快照，新篇不靠首拉也进首屏；③ 静默首拉（since）随后对齐，
+    /// 凭 knownIds／现模型去重，不会重复出现。
+    func refreshAfterPublish(entryId: String) {
+        loadTimelineCachedOrRefresh()
+        guard !entryId.isEmpty else { return }
+        BearyAPI.shared.fetchEntry(id: entryId) { [weak self] result in
+            // 回调线程不固定，先回主线程再碰模型与表（upsertPublished 同款）。
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard case .success(let entry) = result else { return }
+                self.prependPublishedEntry(entry)
+            }
+        }
+    }
+
+    /// 刚发布单篇插顶（refreshAfterPublish 的单篇回包落地）：
+    /// 身份未确认时不渲染（账号隔离口径与 loadTimelineCachedOrRefresh 一致）；
+    /// 已在表里时不动，防与静默 since 回包重复；按 createdAt 倒序找位插入；
+    /// 当天条目同步进当日面板（buildSections 里当天条目只在面板里出现，不进
+    /// 时间线组，不同步面板就看不见）；计数 +1、快照写回；表更新复用首屏
+    /// diff（对不上即回落 reloadData，绝不带病插行）。
+    private func prependPublishedEntry(_ entry: Entry) {
+        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        guard BearyFeedCache.confirmedBucket() != nil else { return }
+        guard !timelineEntries.contains(where: { $0.id == entryId }) else { return }
+        let oldSections = currentSections()
+        let created = entry.createdAt ?? 0
+        let timelineIndex = timelineEntries.firstIndex(where: { ($0.createdAt ?? 0) <= created }) ?? timelineEntries.count
+        timelineEntries.insert(entry, at: timelineIndex)
+        if let selectedKey = selectedDayKey,
+           let entryDayKey = entry.createdAt.flatMap({ BearyBeijingDay.dayKey(ofMs: $0, tzName: entry.tzName) }),
+           entryDayKey == selectedKey,
+           !dayEntries.contains(where: { $0.id == entryId }) {
+            let dayIndex = dayEntries.firstIndex(where: { ($0.createdAt ?? 0) <= created }) ?? dayEntries.count
+            dayEntries.insert(entry, at: dayIndex)
+            if let cachedDay = dayEntriesCache[selectedKey] {
+                cacheDayEntries(key: selectedKey, entries: [entry] + cachedDay.filter { $0.id != entryId })
+            }
+        }
+        if var counts = countsValue {
+            counts.total = (counts.total ?? 0) + 1
+            if entry.isPublic == true {
+                counts.pub = (counts.pub ?? 0) + 1
+            } else {
+                counts.priv = (counts.priv ?? 0) + 1
+            }
+            countsValue = counts
+            updateCountsLabel()
+            refreshHeaderHeight()
+        }
+        if let uid = SessionManager.shared.currentUser?.id {
+            BearyTimelineCache.save(bucket: BearyFeedCache.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+        }
+        hasShownTimelineRows = true
+        if !applyFirstPageDiff(oldSections: oldSections) {
+            tableView.reloadData()
+        }
+        updateChrome()
+    }
+
     func refreshAfterDetailChange() {
         // 第 4 项删除后守卫：详情/回收站改动后，月份强制重拉到达时
         // 按日历计数复核选中日；2026-11-04 不跳日口径：空也不跳转/取消，
@@ -5076,9 +5141,14 @@ class BearyTimelineViewController: UIViewController {
                         )
                         return
                     }
+                    // 发布后插顶竞态：静默 since 请求发出后、回包前，refreshAfterPublish
+                    // 的单篇回包可能已把新篇插进模型；knownIds 是请求发出时拍的，不含它，
+                    // 服务端会把它再吐回来——此处凭当前模型二次去重，否则模型里出现重复行
+                    //（diff 的 newIndexById 守卫会回落 reloadData，但重复行本身已进模型）。
+                    let currentIds = Set(strongSelf.timelineEntries.compactMap { $0.id })
                     let newItems = fresh.filter { entry in
                         guard let entryId = entry.id else { return false }
-                        return !knownIds.contains(entryId)
+                        return !knownIds.contains(entryId) && !currentIds.contains(entryId)
                     }
                     if newItems.isEmpty {
                         // 无新条目：仍走全量 diff 口径对齐一次互动态等字段，
