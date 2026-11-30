@@ -269,6 +269,13 @@ final class BearyDetailViewController: UIViewController {
     /// 只在 recipientRow 藏时激活（见 updateDiaryStackSpacing）；
     /// @ 行显时停用、改走头行顶约束。
     private var authorRowTopConstraint: NSLayoutConstraint?
+    /// 作者行 lift 唯一写点的上次写入值（见 applyAuthorRowLift）；|新值 − 上次| ≤ 0.5pt
+    /// 不写约束，避免每布局一遍都改约束致闪动。
+    private var lastAppliedLift: CGFloat?
+    /// 首帧实测 lift 是否已算过；字体／文案变时复位，下一布局再按 titleLabel 实测帧算一次。
+    private var authorRowLiftMeasured = false
+    /// 上次算 lift 时的昵称＋字号来源（见 authorRowLiftSourceKey）；变了才重算。
+    private var lastAuthorRowLiftSourceKey: String?
     /// 正文栈顶：取头像底与头行底两者较大者 + 6（紧贴用户名下方，取规范标题→正文档 6；
     /// 原 16 有标题／14 无标题，见规范 §3；该槽位改动须走规范同步）；正文全宽，
     /// 头像底约束保留（正文必须 clearance 头像底）。
@@ -1076,10 +1083,11 @@ final class BearyDetailViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // 昵称墨顶贴头像顶（Li 2026-11-27 定）：updateDiaryStackSpacing 已按字号度量
-        // 上抬过一次，此处按实测帧再校准残差；残差 ≤0.5pt 不动，避免布局循环。
-        // 放宽度守卫之前：宽度不变时布局仍须校准，宽度守卫后的逻辑与此无关。
-        correctAuthorRowTopAlignment()
+        // 昵称墨顶贴头像顶（Li 2026-11-27 定）：lift 只一个写点（见 applyAuthorRowLift），
+        // 首帧布局完成后按 titleLabel 实测帧算一次，字体／文案变时再算一次；
+        // 不再逐帧校准——逐帧校准与公式值打架是闪动的根因。
+        // 放宽度守卫之前：宽度不变时布局仍须量一次，宽度守卫后的逻辑与此无关。
+        measureAuthorRowLiftIfNeeded()
         // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
         refreshGIFOverlays()
         // 详情重做：两分支互斥整组开关（状态不变不开关，避免布局循环）。
@@ -1646,27 +1654,53 @@ final class BearyDetailViewController: UIViewController {
     /// 高 == 名字钮高），名字钮顶比行顶低 (钮高 − ascender)，墨顶再低
     /// (ascender − capHeight)，合计低 (钮高 − capHeight)；整行上抬该量，
     /// 墨顶即贴头像顶。由钮 intrinsic 高与字号度量算，跟随动态字号；
-    /// 残差由 correctAuthorRowTopAlignment 按实测帧再校准。
+    /// 只作初值：首帧布局完成后按 titleLabel 实测帧再算一次（见
+    /// measureAuthorRowLiftIfNeeded），之后不再回写公式值。
     private func authorRowTopLift() -> CGFloat {
         let nameFont = nameButton.titleLabel?.font ?? BearyDynamicType.cardTitleFont()
         return max(0, nameButton.intrinsicContentSize.height - nameFont.capHeight)
     }
 
-    /// 作者行顶对齐残差校准：按实测帧量名字墨顶与头像顶的差，补足
-    /// authorRowTopLift() 的度量残差。只在 @ 行藏、作者行顶约束激活时做；
-    /// 头行顶与作者行顶两条约束同量移动；残差 ≤0.5pt 不动，避免布局循环。
-    private func correctAuthorRowTopAlignment() {
+    /// 作者行 lift 唯一入口：同时置 authorRowTopConstraint 与 headerStackTopConstraint，
+    /// 防两处漂移。|lift − 上次写入| ≤ 0.5pt 时不写约束——后台刷新落袋不再把 lift
+    /// 重置回公式值、再等下一布局推回去，昵称不下跳、不上跳。
+    private func applyAuthorRowLift(_ lift: CGFloat) {
+        if let last = lastAppliedLift, abs(lift - last) <= 0.5 { return }
+        authorRowTopConstraint?.constant = -lift
+        headerStackTopConstraint?.constant = 16 - lift
+        lastAppliedLift = lift
+    }
+
+    /// 决定 lift 是否重算的来源：昵称文字＋标题字号；变了才重算。
+    private func authorRowLiftSourceKey() -> String {
+        let nameFont = nameButton.titleLabel?.font ?? BearyDynamicType.cardTitleFont()
+        return "\(nameButton.title(for: .normal) ?? "")|\(nameFont.fontName)|\(nameFont.pointSize)"
+    }
+
+    /// 首帧布局完成后按 titleLabel 实测帧算一次 lift。旧逐帧校准按 nameButton 框顶
+    /// 度量，但 nameButton 是 UIButton、处在以 crownWrapView（纯 UIView、基线即底边）
+    /// 定基线的栈里，按钮框顶 ≠ 标题文字顶，度量有偏、叠加约一个 capHeight；
+    /// 此处改量 titleLabel 框顶：墨顶 = label 框顶 + (ascender − capHeight)，
+    /// 与头像顶的差补进当前 lift。只算一次（authorRowLiftMeasured）；
+    /// 字体／文案变时由 updateDiaryStackSpacing 或此处核来源 key 复位再算一次；
+    /// 残差 ≤0.5pt 不写约束，避免布局循环。
+    private func measureAuthorRowLiftIfNeeded() {
+        if authorRowLiftSourceKey() != lastAuthorRowLiftSourceKey {
+            authorRowLiftMeasured = false
+        }
+        guard !authorRowLiftMeasured else { return }
         guard recipientRow.isHidden, authorRowTopConstraint?.isActive == true else { return }
         guard nameButton.bounds.width > 0, avatarButton.bounds.width > 0 else { return }
         let nameFont = nameButton.titleLabel?.font ?? BearyDynamicType.cardTitleFont()
-        let nameButtonTop = nameButton.convert(CGPoint.zero, to: contentColumnView).y
-        let capTop = nameButtonTop + (nameFont.ascender - nameFont.capHeight)
+        let titleTop = nameButton.titleLabel?.convert(CGPoint.zero, to: contentColumnView).y
+            ?? nameButton.convert(CGPoint.zero, to: contentColumnView).y
+        let capTop = titleTop + (nameFont.ascender - nameFont.capHeight)
         let residual = capTop - avatarButton.frame.minY
+        authorRowLiftMeasured = true
+        lastAuthorRowLiftSourceKey = authorRowLiftSourceKey()
         guard abs(residual) > 0.5 else { return }
         let currentLift = -(authorRowTopConstraint?.constant ?? 0)
-        let newLift = currentLift + residual
-        authorRowTopConstraint?.constant = -newLift
-        headerStackTopConstraint?.constant = 16 - newLift
+        applyAuthorRowLift(currentLift + residual)
     }
 
     /// 首页 updateDiaryStackSpacing 同款对照表（详情无折叠钮，故正文后恒取 14）：
@@ -1694,8 +1728,9 @@ final class BearyDetailViewController: UIViewController {
         // 行内名字墨顶比行顶低数 pt 是字体 leading＋皇冠容器基线（与卡片同款几何）：
         // 136 实测墨顶比头像顶低约 10.7pt——行框顶钉头像顶只是框对齐，墨顶仍低。
         // 2026-11-27 Li 定：昵称墨顶贴头像圆顶边，整行上抬 authorRowTopLift() 的量
-        // （头行顶与作者行顶两条约束同量移动，保持一致不冲突）；残差由
-        // viewDidLayoutSubviews 按实测帧再校准。
+        // （头行顶与作者行顶两条约束同量移动，保持一致不冲突）；公式值只作初值，
+        // 首帧布局完成后按 titleLabel 实测帧再算一次（见 measureAuthorRowLiftIfNeeded），
+        // 之后不再回写公式值——回写即闪动（见 applyAuthorRowLift）。
         if recipientRow.isHidden {
             if recipientRow.superview != nil {
                 headerStack.removeArrangedSubview(recipientRow)
@@ -1703,9 +1738,16 @@ final class BearyDetailViewController: UIViewController {
             }
             headerStackTopConstraint?.isActive = true
             authorRowTopConstraint?.isActive = true
-            let lift = authorRowTopLift()
-            headerStackTopConstraint?.constant = 16 - lift
-            authorRowTopConstraint?.constant = -lift
+            // lift 只一个写点（见 applyAuthorRowLift）：昵称＋字号没变、且 lift 已在位时
+            // 沿用已实测的值，不再回写公式值——回写即先下跳约 10pt、下一布局再上推，
+            // 是闪动的根因；变了（或 @ 行刚藏回、lift 不在位）才先上公式初值，
+            // 下一布局按 titleLabel 实测帧再算一次。
+            let sourceKey = authorRowLiftSourceKey()
+            if sourceKey != lastAuthorRowLiftSourceKey || lastAppliedLift == nil {
+                lastAuthorRowLiftSourceKey = sourceKey
+                authorRowLiftMeasured = false
+                applyAuthorRowLift(authorRowTopLift())
+            }
         } else {
             if recipientRow.superview == nil {
                 headerStack.insertArrangedSubview(recipientRow, at: 0)
@@ -1714,6 +1756,9 @@ final class BearyDetailViewController: UIViewController {
             authorRowTopConstraint?.isActive = false
             headerStackTopConstraint?.isActive = true
             headerStackTopConstraint?.constant = 17
+            // @ 行显时 lift 不在位：藏回时须重写两条约束的常量，复位写入标记
+            // （实测标记由藏回分支按来源 key 复位）。
+            lastAppliedLift = nil
         }
         headerStack.setCustomSpacing(4, after: authorRow)
         // 正文紧贴用户名下方：头行→正文栈间距取规范标题→正文档 6（原 16 有标题／
