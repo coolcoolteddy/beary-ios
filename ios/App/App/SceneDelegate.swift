@@ -3431,10 +3431,11 @@ final class BearyChromeViewController: UIViewController {
             } else if let handle = user.handle, !handle.isEmpty {
                 self?.presentUserProfile(handle: handle)
             }
-        }, onOpenEntry: { [weak self] entryId in
-            // 搜索进详情同样记返回锚点（关键词＋行 id＋视口偏移），
+        }, onOpenEntry: { [weak self] entry in
+            // 搜索行手头已有整条 Entry，直接即时开页、后台补齐（缓存优先，
+            // 与卡片入口同款）；返回锚点照旧记（关键词＋行 id＋视口偏移），
             // 关闭时回原行原位，见 presentDetail / restoreDetailReturnPosition。
-            self?.gotoEntry(entryId: entryId, source: .search)
+            self?.gotoEntryImmediately(entry: entry, source: .search)
         })
         // 收尾接线：搜索返回回首页（S4 返回行）。
         // 好友第一期（关注/回关模型）：搜索行回关直接调 follow 接口，不再经通知页。
@@ -4592,8 +4593,10 @@ final class BearyChromeViewController: UIViewController {
     /// 后台可见性门（与 routeFetchedEntry 同口径）：回包为私密非作者时切详情
     /// 私密占位（不带标题/封面/时间/作者名）；公开但定不出作者时保持卡片页
     /// （不比旧“不存在”toast 更差，且不丢用户刚点开的内容）。
-    /// id-only 入口（搜索/消息/深链/引用卡）无卡片数据，仍走 fetch-first 的
-    /// gotoEntry(entryId:) 不变；旧 fetch-first 的 gotoEntry(entry:) 已随本项退役。
+    /// id-only 入口（消息/深链/引用卡）无卡片数据，走缓存优先的
+    /// gotoEntry(entryId:)（有快照先开页、无快照才 fetch-first）；搜索结果行
+    /// 手头已有整条 Entry，直接走本函数；旧 fetch-first 的 gotoEntry(entry:)
+    /// 已随本项退役。
     private func gotoEntryImmediately(entry: Entry, skipSupplement: Bool = false, source: DetailReturnSource? = nil) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         // R22-A1：发起时固定账号、会话代次与日记 ID，回包逐一复核。
@@ -4646,13 +4649,31 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// 只有 id 时（搜索/消息/深链/引用卡）：先拉单篇，再走同一可见性门；
-    /// 拉不到（已删/无权）时 toast，不跳页。
+    /// 只有 id 时（消息/深链/引用卡等无整条 Entry 的入口）：先读磁盘快照，
+    /// 有快照即走 gotoEntryImmediately 同款链路先开页、后台补齐；无快照才
+    /// 走 fetch-first（先拉单篇，再走同一可见性门；拉不到时 toast，不跳页）。
+    /// 快照读盘回调已在主线程（见 BearyDetailCache.load），命中时不弹「正在打开…」。
     private func gotoEntry(entryId: String, source: DetailReturnSource? = nil) {
         guard !entryId.isEmpty else { return }
-        showToast(message: "正在打开…")
         // R22-A1：发起时固定账号、会话代次、日记 ID 与快照桶，回包逐一复核。
         let request = captureDetailFetchRequest(entryId: entryId)
+        // 缓存优先：磁盘快照先开页、后台补齐；无快照才 fetch-first。
+        BearyDetailCache.load(bucket: request.bucket, entryId: entryId) { [weak self] snap in
+            guard let self = self else { return }
+            // R22-A1：读盘回包展示前同样复核会话——慢网切号后旧桶快照不得进新账号页面。
+            guard self.isStillSameDetailSession(request) else { return }
+            if let cached = snap?.entry, cached.id == entryId {
+                self.gotoEntryImmediately(entry: cached, source: source)
+                return
+            }
+            self.fetchFirstEntry(entryId: entryId, request: request, source: source)
+        }
+    }
+
+    /// fetch-first 兜底（无快照时）：先拉单篇，再走同一可见性门；
+    /// 拉不到（已删/无权）时 toast，不跳页；网络失败时再试一次快照。
+    private func fetchFirstEntry(entryId: String, request: DetailFetchRequest, source: DetailReturnSource? = nil) {
+        showToast(message: NSLocalizedString("common.opening", comment: ""))
         BearyAPI.shared.fetchEntry(id: entryId) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -4721,7 +4742,7 @@ final class BearyChromeViewController: UIViewController {
             return
         }
         if fetched.isFriendsOnly, let authorId = fetched.authorId, SessionManager.shared.isLoggedIn {
-            showToast(message: "正在打开…")
+            showToast(message: NSLocalizedString("common.opening", comment: ""))
             BearyAPI.shared.fetchFollowState(userId: authorId) { [weak self] stateResult in
                 DispatchQueue.main.async {
                     guard let self = self else { return }
