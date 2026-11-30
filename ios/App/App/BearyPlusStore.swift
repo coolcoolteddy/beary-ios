@@ -4,6 +4,9 @@ import StoreKit
 // ===== Plus 内购（StoreKit 2，2026-11-25 Li 定现在做）=====
 // 三件商品（App Store Connect 已建好、CREATED，随 1.0 重提一起交）：
 // 包月 plus1mon ¥12、包年 plus1year ¥68、永久 plus_lifetime ¥198。
+// 早鸟免费永久 plus_lifetime_free（2026-11-30 Li 定：0 元走内购，
+// 非消耗型 $0.00）：不占套餐卡位，只走同一套拉取／购买／验单流程；
+// 无日期逻辑——ASC 下架后 StoreKit 不再返回，入口自然消失。
 // 购买流程：系统支付 → 取 VerificationResult.jwsRepresentation →
 // POST /api/account/plus-verify 服务端校验（验 JWS 签名＋发权益）→
 // 校验通过才 finish 交易。校验失败／网络异常时不 finish，交易留在
@@ -74,6 +77,14 @@ final class BearyPlusStore {
         BearyPlusProduct.allCases.map { $0.productID }
     }
 
+    /// 早鸟免费永久商品 ID（见文件头注释）。
+    static let freeLifetimeProductID = "plus_lifetime_free"
+
+    /// 拉取用的全部商品 ID（三档付费＋早鸟免费永久）。
+    static var allProductIDs: [String] {
+        productIDs + [freeLifetimeProductID]
+    }
+
     /// 拉到过的商品缓存（key：productID）；购买前未拉到会先拉一次。
     private var cachedProducts: [String: Product] = [:]
     private var isObservingTransactions = false
@@ -82,12 +93,12 @@ final class BearyPlusStore {
 
     // MARK: - 商品
 
-    /// 拉三件商品；失败或空结果都按 productsUnavailable 回（调用方 toast＋重试）。
+    /// 拉商品（三档付费＋早鸟免费永久）；失败或空结果都按 productsUnavailable 回（调用方 toast＋重试）。
     func loadProducts(completion: @escaping (Result<[Product], BearyPlusStoreError>) -> Void) {
         Task {
             do {
-                let products = try await Product.products(for: Self.productIDs)
-                let found = products.filter { Self.productIDs.contains($0.id) }
+                let products = try await Product.products(for: Self.allProductIDs)
+                let found = products.filter { Self.allProductIDs.contains($0.id) }
                 guard !found.isEmpty else {
                     await MainActor.run { completion(.failure(.productsUnavailable)) }
                     return
@@ -105,6 +116,11 @@ final class BearyPlusStore {
 
     func product(for plan: BearyPlusProduct) -> Product? {
         cachedProducts[plan.productID]
+    }
+
+    /// 早鸟免费永久商品（StoreKit 未返回时为 nil，入口不显示）。
+    func freeLifetimeProduct() -> Product? {
+        cachedProducts[Self.freeLifetimeProductID]
     }
 
     // MARK: - 购买
@@ -142,8 +158,8 @@ final class BearyPlusStore {
             await MainActor.run { completion(.failure(.verificationFailed)) }
             return
         }
-        guard Self.productIDs.contains(transaction.productID) else {
-            // 不是本 App 的三件商品：不动它（不 finish，留给归属方处理）。
+        guard Self.allProductIDs.contains(transaction.productID) else {
+            // 不是本 App 的商品：不动它（不 finish，留给归属方处理）。
             await MainActor.run { completion(.failure(.verificationFailed)) }
             return
         }
@@ -191,7 +207,7 @@ final class BearyPlusStore {
                 // JWS 在外层 VerificationResult 上（见 handleVerifiedPurchase 注释）。
                 let jws = result.jwsRepresentation
                 guard case .verified(let transaction) = result else { continue }
-                guard Self.productIDs.contains(transaction.productID) else { continue }
+                guard Self.allProductIDs.contains(transaction.productID) else { continue }
                 if transaction.revocationDate != nil {
                     await transaction.finish()
                     continue
@@ -226,7 +242,7 @@ final class BearyPlusStore {
                 // JWS 在外层 VerificationResult 上（见 handleVerifiedPurchase 注释）。
                 let jws = result.jwsRepresentation
                 guard case .verified(let transaction) = result else { continue }
-                guard Self.productIDs.contains(transaction.productID) else { continue }
+                guard Self.allProductIDs.contains(transaction.productID) else { continue }
                 if transaction.revocationDate != nil {
                     await transaction.finish()
                     continue

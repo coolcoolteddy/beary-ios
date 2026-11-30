@@ -11,7 +11,9 @@ import UIKit
 // （点卡选中、黑框；包年卡顶“最划算”胶囊）＋灰底权益卡（6 项＋“全部 11 项
 // 权益”入口，进卡片宫格展开页）＋免费得 Plus／来源明细（折叠行，就地展开）
 // ＋包月用户专属“升级到包年”行；页底黑色 CTA＋跟套餐变的价格行＋单行链接
-// （恢复购买 · 使用条款 · 隐私政策）。展开态只列已上的 11 项（九宫格、标签
+// （恢复购买 · 使用条款 · 隐私政策）。早鸟免费永久行（2026-11-30 Li 定
+// 0 元走内购）：套餐卡下“免费领取”按钮，StoreKit 返回 plus_lifetime_free
+// 才显示，下架后自然消失；点按走同款购买＋验单流程，不显示 $0.00。展开态只列已上的 11 项（九宫格、标签
 // 不限量、编辑快照 30 天、快照四项没上，不列）；星图列“整个星图”。
 // 价格一律取自 StoreKit，不写死售价；永久档“限时价”只拿常规价 ¥198
 // （2026-11-24 Li 定）作对照，卖价仍取 StoreKit。
@@ -143,6 +145,7 @@ final class BearyPlusPageViewController: UIViewController {
 
         buildHero()
         buildPlanCards()
+        buildFreeLifetimeRow()
         // 权益清单服务端刷新落地时重建权益区（有缓存先画缓存、后台再刷新）。
         NotificationCenter.default.addObserver(self, selector: #selector(benefitsConfigDidUpdate), name: BearyPlusBenefitsStore.didUpdateNotification, object: nil)
         // 权益区锚点：权益全隐藏时首次不建区，刷新回来后按此位插回。
@@ -535,6 +538,77 @@ final class BearyPlusPageViewController: UIViewController {
             let price = planName + " " + product.displayPrice
             priceNoteLabel.text = String(format: NSLocalizedString("plus.cta.note_one_time", comment: ""), price)
         }
+    }
+
+    // MARK: - 免费永久（早鸟 0 元内购，2026-11-30）
+
+    /// 套餐卡下的“免费领取”行：不占套餐卡位、不改三档行为；商品在售
+    /// 才显（ASC 下架后 StoreKit 不返回，行自动消失，不写日期逻辑）。
+    private var freeLifetimeWrap: UIView?
+    private var freeLifetimeButton: UIButton?
+
+    private func buildFreeLifetimeRow() {
+        // 已开通不领；未开通才建行，商品未拉到时先藏着、拉到才显。
+        guard !isPlusValue else { return }
+        let wrap = UIView()
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        let button = UIButton(type: .custom)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.setTitle(NSLocalizedString("plus.free_lifetime.claim", comment: ""), for: .normal)
+        button.setTitleColor(BearyColors.ink, for: .normal)
+        button.titleLabel?.font = BearyDynamicType.buttonFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.layer.borderWidth = 1
+        button.layer.borderColor = BearyColors.line.cgColor
+        button.layer.cornerRadius = BearyCorners.single
+        button.backgroundColor = .clear
+        button.addTarget(self, action: #selector(freeLifetimeButtonTapped), for: .touchUpInside)
+        button.bearyAddPressFeedback()
+        wrap.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.md),
+            button.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: BearySpace.lg),
+            button.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -BearySpace.lg),
+            button.heightAnchor.constraint(equalToConstant: 48),
+            button.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+        ])
+        wrap.isHidden = true
+        freeLifetimeWrap = wrap
+        freeLifetimeButton = button
+        contentStack.addArrangedSubview(wrap)
+    }
+
+    private func updateFreeLifetimeRow() {
+        guard let wrap = freeLifetimeWrap else { return }
+        wrap.isHidden = isPlusValue || BearyPlusStore.shared.freeLifetimeProduct() == nil
+    }
+
+    /// 点按即走同款购买流程（系统支付 → 服务端验单 → 通过解锁）；
+    /// 商品还没拉到时先拉一次，拉不到给明确反馈，不静默。
+    @objc private func freeLifetimeButtonTapped() {
+        guard !isPurchasing, !isPlusValue else { return }
+        guard let product = BearyPlusStore.shared.freeLifetimeProduct() else {
+            isPurchasing = true
+            applyMainButtonState()
+            BearyPlusStore.shared.loadProducts { [weak self] result in
+                guard let self = self else { return }
+                self.isPurchasing = false
+                self.applyMainButtonState()
+                self.updateFreeLifetimeRow()
+                switch result {
+                case .success(let products):
+                    if let product = products.first(where: { $0.id == BearyPlusStore.freeLifetimeProductID }) {
+                        self.startPurchase(product)
+                    } else {
+                        self.showPurchaseToast(key: "plus.purchase.products_unavailable")
+                    }
+                case .failure:
+                    self.showPurchaseToast(key: "plus.purchase.products_unavailable")
+                }
+            }
+            return
+        }
+        startPurchase(product)
     }
 
     // MARK: - 权益卡（A 方向：灰底卡 3×2＋“全部 11 项权益”入口）
@@ -1407,6 +1481,7 @@ final class BearyPlusPageViewController: UIViewController {
         }
         restoreButton.isHidden = isPlusValue
         restoreSeparator.isHidden = isPlusValue
+        freeLifetimeButton?.isEnabled = !isPurchasing
     }
 
     /// 进页先拉商品，点 CTA／升级行时大概率已就绪；拉不到购买时再拉一次。
@@ -1416,6 +1491,7 @@ final class BearyPlusPageViewController: UIViewController {
         BearyPlusStore.shared.loadProducts { [weak self] _ in
             self?.updatePlanCards()
             self?.updatePriceNote()
+            self?.updateFreeLifetimeRow()
             self?.renderUpgradeRow()
         }
     }
@@ -1524,6 +1600,7 @@ final class BearyPlusPageViewController: UIViewController {
         isPlusValue = true
         statusLabel.text = heroTitleText()
         plansWrap?.isHidden = true
+        freeLifetimeWrap?.isHidden = true
         applyMainButtonState()
         updatePriceNote()
         // 刚买的包月用户随即看到升级行；刚升包年的随即藏起。
