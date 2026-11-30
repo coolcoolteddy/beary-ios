@@ -1779,3 +1779,88 @@ final class BearyLoginPasswordResponseTests: XCTestCase {
         XCTAssertEqual(resp.message, "Incorrect email or password")
     }
 }
+
+// ===== 照片墙拟合探针（2026-11-30，137 剩余第 5 项，诊断用）=====
+// 个人页照片墙第二行被横切 22pt：实测拟合高约 272pt，应得约 302pt。
+// 本探针只复现 makePhotosFooterView 的布局（同约束、同拟合调用），
+// 不碰真 VC、不走网络、不读缓存，判拟合本身在宽 402 下算得对不对：
+//   - 拟合 ≈302 → 拟合无罪，根因在运行时状态（拟合时宽度过期／缓存旧视图／
+//     moduleScrollView 框），本探针判不出二者之分，须再探；
+//   - 拟合 ≈272 → 拟合本身在宽 402 下就压掉了 30pt，根因在布局代码。
+// 另在宽 356/360 下各拟合一次，核对 272 ⟺ 宽 356–360 的算术链。
+// 注意：标题字号直接写 16pt bold（真代码走 BearyDynamicType.scaledFont，
+// 默认档与 16pt 同高；判别差 30pt，字号档差不影响结论）。
+final class BearyProfilePhotosFitProbeTests: XCTestCase {
+    /// 复现 makePhotosFooterView 的容器：标题行＋两行三格，宽 width、格边 cellSide。
+    private func makePhotosContainer(width: CGFloat, cellSide: CGFloat) -> UIView {
+        let container = UIView()
+        let titleLabel = UILabel()
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = UIFont.systemFont(ofSize: 16, weight: .bold) // beary-lint: allow（探针复现真布局的 16pt，真代码同值）
+        titleLabel.text = "照片"
+        let moreButton = UIButton(type: .custom)
+        moreButton.translatesAutoresizingMaskIntoConstraints = false
+        moreButton.setTitle("更多", for: .normal)
+        moreButton.titleLabel?.font = UIFont.systemFont(ofSize: 14) // beary-lint: allow（探针复现真布局的 14pt，真代码同值）
+        container.addSubview(titleLabel)
+        container.addSubview(moreButton)
+        var gridRows: [UIStackView] = []
+        for _ in 0..<2 {
+            let rowStack = UIStackView()
+            rowStack.translatesAutoresizingMaskIntoConstraints = false
+            rowStack.axis = .horizontal
+            rowStack.spacing = 8 // beary-lint: allow（探针复现真布局的行内间距 8，真代码同值）
+            rowStack.distribution = .fill
+            for _ in 0..<3 {
+                let cell = UIButton(type: .custom)
+                cell.translatesAutoresizingMaskIntoConstraints = false
+                NSLayoutConstraint.activate([
+                    cell.widthAnchor.constraint(equalToConstant: cellSide),
+                    cell.heightAnchor.constraint(equalToConstant: cellSide),
+                ])
+                rowStack.addArrangedSubview(cell)
+            }
+            gridRows.append(rowStack)
+            container.addSubview(rowStack)
+        }
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: container.topAnchor, constant: 24),
+            titleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            moreButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            moreButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
+            gridRows[0].topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
+            gridRows[0].leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            gridRows[1].topAnchor.constraint(equalTo: gridRows[0].bottomAnchor, constant: 8),
+            gridRows[1].leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            gridRows[1].bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
+        ])
+        container.frame = CGRect(x: 0, y: 0, width: width, height: 0)
+        return container
+    }
+
+    private func fittedHeight(width: CGFloat, cellSide: CGFloat) -> CGFloat {
+        let container = makePhotosContainer(width: width, cellSide: cellSide)
+        let fitted = container.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        return fitted.height
+    }
+
+    func testPhotosFitAt402() {
+        // 格边 = floor((402-56)/3) = 115（bearyGridSide 同款算术）。
+        let height = fittedHeight(width: 402, cellSide: 115)
+        print("探针：宽 402／格 115，拟合高 = \(height)（应得约 302，实测约 272）")
+        XCTAssertEqual(height, 302, accuracy: 10, "拟合高应约 302；若得约 272，拟合本身在宽 402 下就压掉了 30pt")
+    }
+
+    func testPhotosFitAtNarrowWidths() {
+        // 核对 272 ⟺ 宽 356–360 的算术链：格边 floor((W-56)/3)。
+        for width in [356.0, 360.0] {
+            let cellSide = floor((width - 56) / 3)
+            let height = fittedHeight(width: width, cellSide: cellSide)
+            print("探针：宽 \(width)／格 \(cellSide)，拟合高 = \(height)")
+        }
+    }
+}
