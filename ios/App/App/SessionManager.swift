@@ -516,6 +516,8 @@ final class SessionManager {
         // 审计-性能：通知页分键缓存同样在退出时清掉该账号槽位。
         BearyNotificationsViewController.purgeAccount(id)
         BearyProfileCache.purge(bucket: "\(id)")
+        // 他人页分桶（"\(id)_t*"）退出时同清，不留旧观看者的他人页快照。
+        BearyProfileCache.purgeViewerBuckets(viewerId: id)
         // r17-C7：个人页统计卡快照同样在退出时清掉该账号槽位。
         BearyProfileStatsCache.purge(bucket: "\(id)")
         // r17-C9：心愿墙首屏快照同样在退出时清掉该账号槽位。
