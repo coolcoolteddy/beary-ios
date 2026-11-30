@@ -6978,6 +6978,7 @@ class BearyProfileViewController: UIViewController {
         lastBeijingDateRendered = snap.beijingDate
         renderStatsFromSnapshot(snap)
         renderYearFromSnapshot(snap)
+        renderHeatmapFromSnapshot(snap)
         // 那年今天只在快照日期仍是今天（北京时间）时才贴；跨日后不贴旧日，等新语料。
         if snap.beijingDate == Self.beijingDateString(from: Date()) {
             renderThisDayFromSnapshot(snap)
@@ -6999,6 +7000,17 @@ class BearyProfileViewController: UIViewController {
         }
         refreshFooter()
         fadeInViewIfAppearing(modulesContainer, wasHidden: modulesWasHidden)
+    }
+
+    /// 快照渲染热力图：按日计数直接画；无计数（旧快照／无 dated 篇）时藏卡，
+    /// 与 renderHeatmap(visible:) 空语料口径一致；新语料到齐后重画。
+    private func renderHeatmapFromSnapshot(_ snap: BearyProfileStatsCache.Snapshot) {
+        guard !snap.dayCounts.isEmpty else {
+            heatmapView.isHidden = true
+            return
+        }
+        heatmapView.isHidden = false
+        heatmapView.configure(dayCounts: snap.dayCounts, earliestMs: snap.earliestMs)
     }
 
     /// 快照渲染统计数字（不含词汇指纹：词行须等新语料重算，快照不带词表，先藏，不留旧年词）。
@@ -7078,7 +7090,9 @@ class BearyProfileViewController: UIViewController {
             topWeatherKey: stats.topWeatherKey,
             yearCounts: yearCounts,
             thisDayYear: history?.year,
-            thisDayEntries: history?.entries ?? []
+            thisDayEntries: history?.entries ?? [],
+            dayCounts: BearyHeatmapView.allDayCounts(from: visible),
+            earliestMs: visible.compactMap({ $0.createdAt }).min()
         )
         BearyProfileStatsCache.save(bucket: bucket, snapshot: snap)
     }
@@ -12450,6 +12464,10 @@ enum BearyProfileStatsCache {
         var thisDayYear: Int?
         /// 那年今日条目（最近一年，createdAt 降序；带 ID 与正文）。
         var thisDayEntries: [Entry]
+        /// 热力图：按北京日计数（键与 BearyHeatmapView.counts 同款 dayKey）
+        /// 与最早一篇时间戳；旧文件无此键时为空，热力图按旧口径不画。
+        var dayCounts: [String: Int] = [:]
+        var earliestMs: Int? = nil
     }
 
     private static func fileURL(bucket: String) -> URL? {
