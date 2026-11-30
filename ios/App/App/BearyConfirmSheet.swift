@@ -175,6 +175,14 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             switch action.style {
             case .default:
                 button = BearyButton(style: .primaryPill(.ink))
+                // 弹窗选项钮与玻璃底撞色：surface2 浅 #EAEAEA／深 #24242A，
+                // 系统超薄材质底实测浅约 #E5E5E5，对比仅约 1.05:1，钮框看不见。
+                // 补 1pt 描边：ink 25%（投票未选中态同款口径），实效浅约 #ACACAC／
+                // 深约 #525254，边界对比约 1.8:1／2.2:1；line 色仅约 1.10:1／1.51:1，
+                // 不够。动态边框走 bearyDynamicBorderColor，深浅切换自动重解；
+                // primaryPill 的 refreshChrome 为空，不会被刷回。
+                button.layer.borderWidth = 1
+                button.layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.ink, 0.25)
             case .destructive:
                 button = BearyButton(style: .destructiveOutline(.regular))
             case .cancel:
