@@ -89,6 +89,10 @@ final class BearyWelcomeViewController: UIViewController {
     private static let snapDuration: TimeInterval = 0.8
     /// 漂移卡片（外包 wrap＋内卡 card 成对；取数／重建后版本＋1，驱动动画重起）。
     private var driftCards: [(wrap: UIView, card: UIView)] = []
+    /// 漂移卡片 wrap 的定位约束（与 driftCards 一一对应，随重建一起清空；
+    /// wrap 身上零约束时手写 frame 不是布局输入，下一轮引擎按约束重解会把 wrap 顶回左缘、
+    /// 轨道值整体失效，故位置与尺寸全走约束）。
+    private var driftCardConstraints: [(leading: NSLayoutConstraint, width: NSLayoutConstraint, height: NSLayoutConstraint)] = []
     private var driftVersion = 0
     private var driftActiveVersion: Int?
     private var driftActiveSize: CGSize = .zero
@@ -725,6 +729,7 @@ final class BearyWelcomeViewController: UIViewController {
     private func rebuildDriftCards(entries: [Entry]?) {
         driftCards.forEach { $0.wrap.removeFromSuperview() }
         driftCards = []
+        driftCardConstraints = []
         driftVersion += 1
         for (index, _) in Self.driftLanes.enumerated() {
             let card: UIView
@@ -733,16 +738,24 @@ final class BearyWelcomeViewController: UIViewController {
             } else {
                 card = makePlaceholderCard()
             }
-            let wrap = driftCardWrap(card: card)
-            driftZone.addSubview(wrap)
-            driftCards.append((wrap: wrap, card: card))
+            let built = driftCardWrap(card: card)
+            driftZone.addSubview(built.wrap)
+            // wrap 与 driftZone 的约束须在入树后再激活（激活前两者无共同祖先）。
+            NSLayoutConstraint.activate([
+                built.wrap.topAnchor.constraint(equalTo: driftZone.topAnchor),
+                built.leading, built.width, built.height,
+            ])
+            driftCards.append((wrap: built.wrap, card: card))
+            driftCardConstraints.append((leading: built.leading, width: built.width, height: built.height))
         }
         driftActiveVersion = nil
         view.setNeedsLayout()
     }
 
     /// 漂移卡片外包（圆角＋阴影画在外包上；卡片本身裁剪内容，阴影不被裁掉）。
-    private func driftCardWrap(card: UIView) -> UIView {
+    /// 同时建 wrap 自身的定位约束（leading／width／height，初值 0，由 layoutDriftCards 填值；
+    /// top 恒为 0，漂移靠 transform.translation.y，故不留句柄）。
+    private func driftCardWrap(card: UIView) -> (wrap: UIView, leading: NSLayoutConstraint, width: NSLayoutConstraint, height: NSLayoutConstraint) {
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
         wrap.backgroundColor = .clear
@@ -759,14 +772,19 @@ final class BearyWelcomeViewController: UIViewController {
             card.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
             card.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
         ])
-        return wrap
+        let leading = wrap.leadingAnchor.constraint(equalTo: driftZone.leadingAnchor)
+        let width = wrap.widthAnchor.constraint(equalToConstant: 0)
+        let height = wrap.heightAnchor.constraint(equalToConstant: 0)
+        return (wrap: wrap, leading: leading, width: width, height: height)
     }
 
-    /// 按当前卡宽布漂移卡片帧（轨道按 402 宽等比缩放、居中；宽屏不拉散）。
+    /// 按当前卡宽布漂移卡片（轨道按 402 宽等比缩放、居中；宽屏不拉散）。
     /// 卡高随内容走：按轨道宽量卡片的适配高（宽窄屏文字换行不同，高也不同）。
+    /// 位置与尺寸只改约束常量——手写 wrap.frame 不是布局输入，会被下一轮布局重解顶掉。
     private func layoutDriftCards() {
         let zoneSize = driftZone.bounds.size
-        guard zoneSize.width > 0, driftCards.count == Self.driftLanes.count else { return }
+        guard zoneSize.width > 0, driftCards.count == Self.driftLanes.count,
+              driftCardConstraints.count == Self.driftLanes.count else { return }
         let scale = min(1, zoneSize.width / 402)
         for (index, item) in driftCards.enumerated() {
             let lane = Self.driftLanes[index]
@@ -777,8 +795,13 @@ final class BearyWelcomeViewController: UIViewController {
                 withHorizontalFittingPriority: .required,
                 verticalFittingPriority: .fittingSizeLevel
             )
-            item.wrap.frame = CGRect(x: centerX - width / 2, y: 0, width: width, height: fitting.height)
+            let constraints = driftCardConstraints[index]
+            constraints.leading.constant = centerX - width / 2
+            constraints.width.constant = width
+            constraints.height.constant = fitting.height
         }
+        // 同步解出 wrap 帧：紧接着的 startDriftIfNeeded 要读 wrap.frame.height 算漂移终点。
+        driftZone.layoutIfNeeded()
     }
 
     /// 启动漂移（卡片内容或漂移区尺寸变了才重起；动画按预览速度匀速循环，
