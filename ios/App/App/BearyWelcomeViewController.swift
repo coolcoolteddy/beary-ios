@@ -441,8 +441,8 @@ final class BearyWelcomeViewController: UIViewController {
             bottomStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -26),
             bottomStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -24),
         ])
-        // 淡出渐变从贴底组顶上方 60 起（盖住组的上半截淡出区）。
-        bottomFadeView.topAnchor.constraint(equalTo: bottomStack.topAnchor, constant: -60).isActive = true
+        // 淡出渐变从贴底组顶起（只在 logo 区上方淡出；-60 会让不透明区从 logo 上方约 29pt 处就开始，吃掉漂移卡底部的日期）。
+        bottomFadeView.topAnchor.constraint(equalTo: bottomStack.topAnchor).isActive = true
     }
 
     // MARK: - 取消钮
