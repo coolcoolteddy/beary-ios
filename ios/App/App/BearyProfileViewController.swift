@@ -2354,6 +2354,34 @@ class BearyProfileViewController: UIViewController {
             return
         }
         applyMode()
+        // 本人页冷启动：会话里已有名字/@/头像/加入日/皇冠，先同步画头；
+        // 封面/篇数/签名等快照头或网络资料到了再补。handle 目标在资料解析
+        // 前无法确认是本人，不画。
+        if profile == nil, targetHandleValue == nil,
+           let me = SessionManager.shared.currentUser,
+           let myId = me.id, myId == targetUserIdValue, myId == viewerUserIdValue {
+            profile = BearyUserProfile(
+                profileIdValue: myId,
+                displayName: me.displayName,
+                handle: me.handle,
+                avatarUrl: me.avatar,
+                coverUrl: nil,
+                createdAt: me.createdAt,
+                diaryCount: nil,
+                likesReceived: nil,
+                emotesReceived: nil,
+                emotesTotal: nil,
+                plus: me.plus,
+                plusFree: me.plusFree,
+                movedFrom: nil,
+                movedTo: nil,
+                signature: nil,
+                blockedByAuthor: nil,
+                blockedByMe: nil
+            )
+            applyProfile()
+            renderSignature()
+        }
         // 首帧提速：关注态／can 不等资料头，先并行发；有缓存先画、无缓存放骨架。
         prepareFollowButtonsEarly()
         loadProfile()
