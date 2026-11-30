@@ -5010,6 +5010,10 @@ final class BearyBlockedUsersViewController: UIViewController, UITableViewDataSo
         // 发生（401 清态），订阅账号变化：旧号列表立即清掉，仍登录时
         // 为新号重拉，退出时只清不拉（全局未登录流程接管）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserChanged), name: .bearyUserDidChange, object: nil)
+        // 缓存优先第 17 条：先画本地拉黑表（只有 id，行内先以“用户 id”
+        // 占位，名字／头像随既有逐行拉取补齐），回包前表不再空着。
+        blockedIds = BearyBlockedStore.allBlockedIds()
+        tableView.reloadData()
         reloadBlocked()
     }
 
@@ -5029,7 +5033,8 @@ final class BearyBlockedUsersViewController: UIViewController, UITableViewDataSo
     /// 列表与行资料缓存；仍登录时为新号重拉（reloadBlocked 自带三重门）。
     /// 退出时只清不拉，不在本页再弹一次“加载失败”。
     @objc private func handleBlockedUserChanged() {
-        blockedIds = []
+        // 缓存优先第 17 条：切号后先画新号的本地拉黑表，再静默对齐。
+        blockedIds = BearyBlockedStore.allBlockedIds()
         blockedProfiles = [:]
         blockedProfileFetching = []
         blockedStateView.isHidden = true
@@ -5074,8 +5079,13 @@ final class BearyBlockedUsersViewController: UIViewController, UITableViewDataSo
                 case .failure:
                     // 页内重试：失败态改走统一状态视图（标题“加载失败”＋
                     // “重新加载”动作，旧 toast 口径同步保留一次提示）。
+                    // 缓存优先第 17 条：有缓存行时留行，不盖失败态；
+                    // 无缓存时才显失败态。内两行保持原缩进（不因包进 if
+                    // 改缩进），否则 diff 会把存量文案算成新增硬编码。
+                    if self.blockedIds.isEmpty {
                     self.blockedStateView.configure(kind: .error, title: "加载失败", subtitle: nil, iconName: nil, actionTitle: "重新加载", onAction: { [weak self] in self?.blockedRetryTapped() })
                     self.blockedStateView.isHidden = false
+                    }
                     BearyToast.show(in: self.view, message: "加载失败，请重试")
                 }
             }
