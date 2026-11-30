@@ -192,6 +192,18 @@ final class BearyHeatmapView: UIView {
         return Calendar.current.firstWeekday
     }
 
+    /// 全量按北京日计数（不设窗口）：供统计卡快照存按日计数，渲染时再按
+    /// 窗口过滤；键与 counts(from:) 同款 dayKey。
+    static func allDayCounts(from entries: [Entry]) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for entry in entries {
+            guard let createdAt = entry.createdAt,
+                  let key = BearyBeijingDay.dayKey(ofMs: createdAt) else { continue }
+            counts[key, default: 0] += 1
+        }
+        return counts
+    }
+
     /// 窗口内可见日记按北京日计数（createdAt 缺失的篇跳过，与 BearyEntrySyncStore.groupByDay 同口径）。
     /// 窗口外的篇先按北京日序号（纯算术，不建 Date/Calendar）滤掉，不换算日期、不入表。
     static func counts(from entries: [Entry], windowStartNumber: Int, windowEndNumber: Int) -> [String: Int] {
@@ -232,6 +244,12 @@ final class BearyHeatmapView: UIView {
     ///（不足向前补到 12 周），最多 27 周。首列是完整一周（即使其中几天在
     /// 账号首篇之前，也画 surface2 空格，不截掉）。
     func configure(entries: [Entry]) {
+        configure(dayCounts: Self.allDayCounts(from: entries), earliestMs: entries.compactMap({ $0.createdAt }).min())
+    }
+
+    /// 快照渲染：按日计数与最早一篇时间戳直接画；窗口算法与 entries 路
+    /// 同款（只查窗口内格子的 key，窗口外的计数不画）。
+    func configure(dayCounts: [String: Int], earliestMs: Int?) {
         guard let today = BearyBeijingDay.todayComponents(),
               let todayNumber = BearyBeijingDay.todayNumber(),
               let weekStart = BearyBeijingDay.weekStartOf(year: today.year, month: today.month, day: today.day, firstWeekday: Self.regionFirstWeekday()),
@@ -239,7 +257,7 @@ final class BearyHeatmapView: UIView {
         // 最早有数据的那一周：最早一篇的北京日所在周的周首日；无 dated 篇时
         // 回落到 12 周窗口。
         var visibleWeeks = Self.minWeeks
-        if let earliestMs = entries.compactMap({ $0.createdAt }).min(),
+        if let earliestMs = earliestMs,
            let earliest = BearyBeijingDay.components(ofMs: earliestMs),
            let earliestWeekStart = BearyBeijingDay.weekStartOf(year: earliest.year, month: earliest.month, day: earliest.day, firstWeekday: Self.regionFirstWeekday()),
            let earliestWeekStartNumber = BearyBeijingDay.dayNumber(year: earliestWeekStart.0, month: earliestWeekStart.1, day: earliestWeekStart.2) {
@@ -247,10 +265,7 @@ final class BearyHeatmapView: UIView {
             visibleWeeks = min(Self.weeks, max(Self.minWeeks, spanWeeks))
         }
         self.visibleWeeks = visibleWeeks
-        guard let windowStart = BearyBeijingDay.shifted(year: weekStart.0, month: weekStart.1, day: weekStart.2, byDays: -(visibleWeeks - 1) * Self.daysPerWeek),
-              let windowStartNumber = BearyBeijingDay.dayNumber(year: windowStart.0, month: windowStart.1, day: windowStart.2) else { return }
-        // 只算窗口内（visibleWeeks 周 × 7 天）：窗口外的篇不换算日期、不入表。
-        let counts = Self.counts(from: entries, windowStartNumber: windowStartNumber, windowEndNumber: todayNumber)
+        guard let windowStart = BearyBeijingDay.shifted(year: weekStart.0, month: weekStart.1, day: weekStart.2, byDays: -(visibleWeeks - 1) * Self.daysPerWeek) else { return }
         for col in 0..<Self.weeks {
             for row in 0..<Self.daysPerWeek {
                 let index = col * Self.daysPerWeek + row
@@ -271,7 +286,7 @@ final class BearyHeatmapView: UIView {
                 }
                 button.isHidden = false
                 let key = BearyBeijingDay.dayKey(year: cell.0, month: cell.1, day: cell.2)
-                let count = counts[key] ?? 0
+                let count = dayCounts[key] ?? 0
                 button.backgroundColor = Self.color(forLevel: Self.level(forCount: count))
                 button.accessibilityLabel = "\(cell.1)月\(cell.2)日，\(count == 0 ? "无日记" : "\(count)篇日记")"
                 buttonDayKeys[index] = key
