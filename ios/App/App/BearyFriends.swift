@@ -164,3 +164,78 @@ enum BearyFriends {
         NotificationCenter.default.post(name: .bearyFriendsChanged, object: nil, userInfo: userInfo)
     }
 }
+
+// MARK: - 好友列表磁盘快照（与 BearyFeedCache 同口径，不新增文件）
+///
+/// 好友列表磁盘快照（缓存优先第 6 条，BearyDMConversationsCache 同款口径）：
+/// 按账号分桶；进页先画快照、再静默刷新，load() 成功即写盘；失败保留旧内容。
+/// 快照只解决“首帧无内容可画”的闪「加载中」，永不代替实时取数。
+/// 退出时由 SessionManager.purgeLocalSnapshots 同口径清桶（切号不走那里，
+/// 旧号磁盘保留、仅由桶隔离，切回可复用）。
+enum BearyFriendsListCache {
+    private static let filePrefix = "beary_friends_list_cache_"
+
+    struct Snapshot: Codable {
+        var savedAt: TimeInterval
+        var friends: [BearyAPI.FriendUser]
+    }
+
+    private static func fileURL(bucket: String) -> URL? {
+        guard let base = FileManager.appSupportDirectory else { return nil }
+        return base.appendingPathComponent("\(filePrefix)\(bucket).json")
+    }
+
+    private static let ioQueue = DispatchQueue(label: "beary.friendsListCache.io", qos: .utility)
+
+    private static let generationLock = NSLock()
+    private static var generations: [String: UInt64] = [:]
+
+    private static func generation(for bucket: String) -> UInt64 {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return generations[bucket] ?? 0
+    }
+
+    private static func bumpGeneration(for bucket: String) {
+        generationLock.lock()
+        generations[bucket, default: 0] += 1
+        generationLock.unlock()
+    }
+
+    static func load(bucket: String, completion: @escaping (Snapshot?) -> Void) {
+        let capturedGeneration = generation(for: bucket)
+        ioQueue.async {
+            var snap: Snapshot?
+            if let url = fileURL(bucket: bucket), let data = try? Data(contentsOf: url) {
+                let decoder = JSONDecoder()
+                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                snap = try? decoder.decode(Snapshot.self, from: data)
+            }
+            let result = capturedGeneration == generation(for: bucket) ? snap : nil
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    static func save(bucket: String?, friends: [BearyAPI.FriendUser]) {
+        guard let bucket = bucket, !bucket.isEmpty else { return }
+        let capturedGeneration = generation(for: bucket)
+        ioQueue.async {
+            guard capturedGeneration == generation(for: bucket) else { return }
+            guard let url = fileURL(bucket: bucket) else { return }
+            let snap = Snapshot(savedAt: Date().timeIntervalSince1970, friends: friends)
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            guard let data = try? encoder.encode(snap) else { return }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    static func purge(bucket: String) {
+        bumpGeneration(for: bucket)
+        ioQueue.async {
+            guard let url = fileURL(bucket: bucket) else { return }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+}
