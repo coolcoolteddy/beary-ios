@@ -1327,6 +1327,8 @@ class BearyDiaryCardCell: UITableViewCell {
         // 24-10-10 = 4pt 间隙、严格不交。点赞有数时框更宽、外扩更小、间隙
         // 更大，最坏情况即 0 赞图标-only。视觉尺寸不动：收藏仍 21 视觉、
         // 24 框，行尾右沿仍钉在右列右缘；分享隐藏时占位 spacer 仍占分享槽位。
+        // 操作行三处间距（点赞—收藏、收藏—图标、图标—倒计时）一律 xxl
+        //（2026-11-30 Li 定均分），图标与倒计时文字不再贴紧。
         let actionSpacer = UIView()
         actionSpacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
         actionSpacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
@@ -1335,7 +1337,7 @@ class BearyDiaryCardCell: UITableViewCell {
         st.axis = .horizontal
         st.spacing = 16
         st.setCustomSpacing(BearySpace.xxl, after: likeButton)
-        st.setCustomSpacing(BearySpace.xs, after: limitedCountdownIconView)
+        st.setCustomSpacing(BearySpace.xxl, after: limitedCountdownIconView)
         st.setCustomSpacing(BearySpace.xxl, after: limitedCountdownLabel)
         st.alignment = .center
         return st
@@ -3680,9 +3682,12 @@ class BearyDiaryCardCell: UITableViewCell {
             limitedCountdownLabel.text = BearyEphemeral.countdownText(until: until)
             limitedCountdownLabel.textColor = BearyEphemeral.countdownColor(for: state)
             limitedCountdownState = state
-            // 收藏—图标贴紧 6、图标—倒计时 4、倒计时—spacer 留 24（热区不交，同原口径算法）。
+            // 操作行三处间距均分（2026-11-30 Li 定）：点赞—收藏、收藏—图标、
+            // 图标—倒计时一律 BearySpace.xxl（24）；倒计时—spacer 仍留 24
+            //（热区不交，同原口径算法）。
             actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
-            actionStack.setCustomSpacing(6, after: bookmarkButton)
+            actionStack.setCustomSpacing(BearySpace.xxl, after: bookmarkButton)
+            actionStack.setCustomSpacing(BearySpace.xxl, after: limitedCountdownIconView)
             actionStack.setCustomSpacing(BearySpace.xxl, after: limitedCountdownLabel)
             if live { startLimitedCountdownTimer() } else { stopLimitedCountdownTimer() }
         } else {

@@ -1609,7 +1609,8 @@ final class BearyDetailViewController: UIViewController {
         // 点赞—收藏间距 BearySpace.xxl（24，规范 §3）：两钮框
         // 均为 24，BearyHit44Button 各向外扩 10，24 间距留 4pt 热区间隙、
         // 严格不交（详情栈是普通 UIStackView、没有卡片的 hitTest 兜底，
-        // 更不能用 16）；其余间距仍栈 spacing 16，被 spacer 吸收。
+        // 更不能用 16）；限时行三处间距一律 xxl（2026-11-30 Li 定均分），
+        // 其余间距仍栈 spacing 16，被 spacer 吸收。
         let actionSpacer = UIView()
         actionSpacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
         actionSpacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
@@ -1621,7 +1622,7 @@ final class BearyDetailViewController: UIViewController {
         actionStack.addArrangedSubview(shareButton)
         actionStack.addArrangedSubview(shareSlotSpacer)
         actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
-        actionStack.setCustomSpacing(BearySpace.xs, after: limitedCountdownIconView)
+        actionStack.setCustomSpacing(BearySpace.xxl, after: limitedCountdownIconView)
         actionStack.setCustomSpacing(BearySpace.xxl, after: limitedCountdownLabel)
         bodyStack.addArrangedSubview(actionStack)
 
@@ -2760,9 +2761,12 @@ final class BearyDetailViewController: UIViewController {
             limitedCountdownLabel.text = BearyEphemeral.countdownText(until: until)
             limitedCountdownLabel.textColor = BearyEphemeral.countdownColor(for: state)
             limitedCountdownState = state
-            // 收藏—图标贴紧 6、图标—倒计时 4、倒计时—spacer 留 24（热区不交，同原口径算法）。
+            // 操作行三处间距均分（2026-11-30 Li 定）：点赞—收藏、收藏—图标、
+            // 图标—倒计时一律 BearySpace.xxl（24）；倒计时—spacer 仍留 24
+            //（热区不交，同原口径算法）。
             actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
-            actionStack.setCustomSpacing(6, after: bookmarkButton)
+            actionStack.setCustomSpacing(BearySpace.xxl, after: bookmarkButton)
+            actionStack.setCustomSpacing(BearySpace.xxl, after: limitedCountdownIconView)
             actionStack.setCustomSpacing(BearySpace.xxl, after: limitedCountdownLabel)
             if live { startLimitedCountdownTimer() } else { stopLimitedCountdownTimer() }
         } else {
