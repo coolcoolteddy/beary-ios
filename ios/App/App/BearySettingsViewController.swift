@@ -53,7 +53,7 @@ import UIKit
 
 // MARK: - 账户接口响应模型（BearyAPI 的 decoder 用 convertFromSnakeCase，只写 camelCase 名）
 
-struct BearyAccountSession: Decodable {
+struct BearyAccountSession: Codable {
     var sessionIdValue: String?
     var isCurrent: Bool?
     var createdAt: Int?
@@ -79,7 +79,7 @@ struct BearyAccountSession: Decodable {
     }
 }
 
-struct BearyAccountSessionsResponse: Decodable {
+struct BearyAccountSessionsResponse: Codable {
     var ok: Bool?
     var sessions: [BearyAccountSession]?
     var activeCount: Int?
@@ -93,6 +93,33 @@ extension BearyAccountSessionsResponse {
             return String(format: NSLocalizedString("settings.devices.count_active", comment: ""), active)
         }
         return String(format: NSLocalizedString("settings.devices.count", comment: ""), (sessions ?? []).count)
+    }
+}
+
+/// 登录设备快照（缓存优先第 19 条）：/sessions 成功回包即按账号落盘
+/// （UserDefaults 存整份回包 JSON，sessions＋activeCount 一起存）；
+/// 冷开进设备页先画快照、后台再静默刷新。键按账号分桶
+/// （beary.accountSessionsSnapshot.<uid>），读只读当前账号的桶；
+/// 切号／退出时屏上旧数据由既有 handleUserChangedForAccountSwitch
+/// 清掉（只清展示，不删别号快照，与 BearyBlockedStore 各桶落盘互不
+/// 干扰同口径）；登出后重登同一账号仍可复用本号快照。
+enum BearyAccountSessionsSnapshot {
+    private static let baseKey = "beary.accountSessionsSnapshot"
+
+    private static func key(for accountId: Int) -> String {
+        return baseKey + "." + String(accountId)
+    }
+
+    static func save(_ resp: BearyAccountSessionsResponse, accountId: Int?) {
+        guard let accountId = accountId,
+              let data = try? JSONEncoder().encode(resp) else { return }
+        UserDefaults.standard.set(data, forKey: key(for: accountId))
+    }
+
+    static func load(accountId: Int? = BearyAPI.shared.authAccountId) -> BearyAccountSessionsResponse? {
+        guard let accountId = accountId,
+              let data = UserDefaults.standard.data(forKey: key(for: accountId)) else { return nil }
+        return try? JSONDecoder().decode(BearyAccountSessionsResponse.self, from: data)
     }
 }
 
@@ -1318,9 +1345,23 @@ final class BearySettingsViewController: UIViewController {
     /// 退出其他设备成功后经 onSessionsChanged 调 loadSessions(force:) 重拉。
     @objc private func openSecuritySettingsPage() {
         let vc = BearySecuritySettingsViewController()
-        vc.sessions = accountSessions
-        vc.sessionsFailed = sessionsLoadFailed
-        vc.sessionsCountText = deviceCountLabel.text
+        // 缓存优先第 19 条：本轮还没拉到时先画快照（sessions＋计数文案），
+        // 再由安全页的共享加载静默刷新；有快照行时失败态也不盖行。
+        var sessionsForSecurity = accountSessions
+        var countTextForSecurity = deviceCountLabel.text
+        var failedForSecurity = sessionsLoadFailed
+        if sessionsForSecurity.isEmpty, let snapshot = BearyAccountSessionsSnapshot.load() {
+            sessionsForSecurity = snapshot.sessions ?? []
+            if countTextForSecurity == nil {
+                countTextForSecurity = snapshot.deviceCountText
+            }
+            if !sessionsForSecurity.isEmpty {
+                failedForSecurity = false
+            }
+        }
+        vc.sessions = sessionsForSecurity
+        vc.sessionsFailed = failedForSecurity
+        vc.sessionsCountText = countTextForSecurity
         vc.sessionsLoad = accountSessionsLoad
         vc.onSessionsChanged = { [weak self] in self?.loadSessions(force: true) }
         vc.modalPresentationStyle = .fullScreen
@@ -2436,6 +2477,8 @@ final class BearySettingsViewController: UIViewController {
                 let list = resp.sessions ?? []
                 self.accountSessions = list
                 self.auxDataAccountId = requestAccountId
+                // 缓存优先第 19 条：成功回包即落盘快照，供下次冷开先画。
+                BearyAccountSessionsSnapshot.save(resp, accountId: requestAccountId)
                 self.sessionsLoadFailed = false
                 // 全修 4-4（二选一取“计数文案标活跃、列表不过滤”）：/api/account/sessions
                 // 下发 activeCount（与 sessions 全量分开的字段，过期行以 expired 另标灰化），
