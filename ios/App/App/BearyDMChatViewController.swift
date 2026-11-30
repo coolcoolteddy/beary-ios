@@ -656,6 +656,13 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             // V6：发送钮改最小高度 32——常规字号视觉仍 32，大字号下字高超 32 时钮随内容长高不截字。
             sendButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
         ])
+        // 发送钮定宽，输入框吃余量：三段链此前无任何显式宽度约束，发送钮吃掉全部余量
+        // （实测 240pt，内在宽仅约 60pt：标题“发送”14pt semibold 约 28pt＋左右各 16 内距），
+        // 输入框被钉在占位符下限约 85pt。≥60＋required hugging 可随超大字号长高、不截字。
+        sendButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 60).isActive = true
+        sendButton.setContentHuggingPriority(.required, for: .horizontal)
+        sendButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        inputBoxView.setContentHuggingPriority(.defaultLow, for: .horizontal)
         // 多行模式切换用约束（见 updateInputBarMultilineMode）：单行时盒子右接发送钮；
         // 多行时盒子占满整行、发送钮沉到盒子下方。初始单行。
         inputBoxTrailingNarrowConstraint = inputBoxView.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8)
@@ -1307,7 +1314,9 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     /// 与当前模式无关，切换不往复；只在变化时改约束。
     private func updateInputBarMultilineMode() {
         let barWidth = inputBar.bounds.width
-        let buttonWidth = sendButton.bounds.width
+        // 发送钮定宽 60（与约束段最小宽一致）：不再读 sendButton.bounds.width，
+        // 该宽度此前已被错分（实测 240pt），读它等于自我印证。
+        let buttonWidth: CGFloat = 60
         guard barWidth > 0, buttonWidth > 0, let font = inputTextView.font else { return }
         // 窄宽＝栏宽 − 安全区 − 输入框左距（加号显示时 48、隐藏时 16）
         // − 间隙 8 − 发送钮 − 右 16。
