@@ -882,6 +882,14 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         // 故查看器页宽即 view.bounds.width；为 0 时回退 UIScreen.main.bounds.width。
         // 下采样宽度 = 页宽 × 屏幕 scale；缩放/滑动行为不变。
         let pageWidth = view.bounds.width > 0 ? view.bounds.width : UIScreen.main.bounds.width
+        // 缓存优先第 13 条：首张无传入缩略图时，磁盘已缓存的全图先同步画出来，
+        // 不转圈等异步回包；未命中时走现有转圈口径。只改首张这条路，相邻槽／
+        // 翻页／放大升级／预取不动；随后 load() 照常跑，回包即同一张图。
+        if currentIndex == initialIndex, imageView.image == nil,
+           let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: pageWidth * UIScreen.main.scale) {
+            imageView.image = cached
+            displayedImageKey = key
+        }
         BearyImageLoader.shared.load(url: url, downsampleToWidth: pageWidth * UIScreen.main.scale) { [weak self] img in
             guard let self = self else { return }
             if self.loadingKey != key || generation != self.imageLoadGeneration {
