@@ -348,18 +348,38 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         // 输入条：左侧加号（私信发图，人人可用）＋输入框盒子＋发送钮；
         // 发送钮墨色 pill，空输入时禁用。
         inputBar.translatesAutoresizingMaskIntoConstraints = false
-        inputBar.backgroundColor = BearyColors.bg
+        // 输入条底改系统液态玻璃（2026-11-30 Li 定，跟 Muse 输入栏一样）：
+        // 条本身透明、顶线去掉，玻璃落整条（底栏衬底口径）与输入框盒子两处；
+        // 列表从条底伸上来，消息从玻璃后方透出来。布局、圆角、内边距、
+        // 键盘跟随、发送钮、加号显隐一律不动。
+        inputBar.backgroundColor = .clear
         view.addSubview(inputBar)
-        let topLine = UIView()
-        topLine.translatesAutoresizingMaskIntoConstraints = false
-        topLine.backgroundColor = BearyColors.line
-        inputBar.addSubview(topLine)
-        // 输入框盒子（预览 v11 的胶囊输入框）：surface2 底＋single 圆角，
+        let inputBarGlassView = BearyGlass.effectView(tint: BearyGlass.neutralTint)
+        inputBarGlassView.translatesAutoresizingMaskIntoConstraints = false
+        inputBar.addSubview(inputBarGlassView)
+        NSLayoutConstraint.activate([
+            inputBarGlassView.topAnchor.constraint(equalTo: inputBar.topAnchor),
+            inputBarGlassView.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor),
+            inputBarGlassView.leadingAnchor.constraint(equalTo: inputBar.leadingAnchor),
+            inputBarGlassView.trailingAnchor.constraint(equalTo: inputBar.trailingAnchor),
+        ])
+        // 输入框盒子（预览 v11 的胶囊输入框）：系统玻璃底（BearyGlass 中性配方，
+        // iOS 26+ 为 UIGlassEffect、低版本降级系统毛玻璃）＋single 圆角，
         // 内装引用卡片（上）与输入框（下）；圆角由盒子提供，输入框本身透明无圆角。
+        // 玻璃钉满盒子、随盒子多行长高；盒子 clipsToBounds 裁出圆角。
         inputBoxView.translatesAutoresizingMaskIntoConstraints = false
-        inputBoxView.backgroundColor = BearyColors.surface2
+        inputBoxView.backgroundColor = .clear
         inputBoxView.layer.cornerRadius = BearyCorners.single
         inputBoxView.clipsToBounds = true
+        let inputBoxGlassView = BearyGlass.effectView(tint: BearyGlass.neutralTint)
+        inputBoxGlassView.translatesAutoresizingMaskIntoConstraints = false
+        inputBoxView.addSubview(inputBoxGlassView)
+        NSLayoutConstraint.activate([
+            inputBoxGlassView.topAnchor.constraint(equalTo: inputBoxView.topAnchor),
+            inputBoxGlassView.bottomAnchor.constraint(equalTo: inputBoxView.bottomAnchor),
+            inputBoxGlassView.leadingAnchor.constraint(equalTo: inputBoxView.leadingAnchor),
+            inputBoxGlassView.trailingAnchor.constraint(equalTo: inputBoxView.trailingAnchor),
+        ])
         inputBar.addSubview(inputBoxView)
         inputTextView.translatesAutoresizingMaskIntoConstraints = false
         inputTextView.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15))
@@ -626,7 +646,10 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             tableView.topAnchor.constraint(equalTo: permBannerView.bottomAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: inputBar.topAnchor),
+            // 玻璃输入条（2026-11-30）：列表伸到条底、从玻璃后方透出来；
+            // 底部预留走 contentInset.bottom（见 updateNewMessagePillLayout），
+            // 末条消息仍能滚到条上方；键盘升起时条贴键盘顶、列表底边同在键盘顶。
+            tableView.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor),
             emptyLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 32),
@@ -638,12 +661,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             firstLoadStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
             inputBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             inputBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topLine.topAnchor.constraint(equalTo: inputBar.topAnchor),
-            topLine.leadingAnchor.constraint(equalTo: inputBar.leadingAnchor),
-            topLine.trailingAnchor.constraint(equalTo: inputBar.trailingAnchor),
-            topLine.heightAnchor.constraint(equalToConstant: 0.5),
             // 输入框盒子：顶／底各留 9pt；横向安全区：竖屏 safeArea 左右为 0、与原 16 内距一致；
-            // 横屏时输入框不再贴圆角/刘海边缘。inputBar 本身仍铺满宽度（背景与顶线不变），
+            // 横屏时输入框不再贴圆角/刘海边缘。inputBar 本身仍铺满宽度（背景已改透明、顶线已去掉），
             // 只让盒子与发送钮的横向边界让出安全区。盒子内：引用卡片在上、输入框在下。
             // 盒子左距走加号换挡约束（显示时接加号右 8、隐藏时接安全区左 16，见下）。
             inputBoxView.topAnchor.constraint(equalTo: inputBar.topAnchor, constant: 9),
@@ -1272,6 +1291,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         }
         updateInputTextViewHeight()
         updateBottomPinSpacer()
+        updateNewMessagePillLayout()
     }
 
     /// 输入框高度跟内容走：空态一行，随输入长高，到五行封顶后框内滚动（isScrollEnabled 已开）。
@@ -1408,7 +1428,9 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         if newMessagePillBottomConstraint?.constant != newConstant {
             newMessagePillBottomConstraint?.constant = newConstant
         }
-        let reserved: CGFloat = pillVisible ? (-newConstant + 32) : 0
+        // 玻璃输入条（2026-11-30）：列表伸到条底，底部预留先垫条高、
+        // 再加 pill 所占高度；条高随输入框多行变化，刷新点见 viewDidLayoutSubviews。
+        let reserved: CGFloat = inputBar.bounds.height + (pillVisible ? (-newConstant + 32) : 0)
         if tableView.contentInset.bottom != reserved {
             tableView.contentInset.bottom = reserved
             tableView.scrollIndicatorInsets.bottom = reserved
