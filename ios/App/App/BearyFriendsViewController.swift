@@ -208,6 +208,7 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
         NotificationCenter.default.addObserver(self, selector: #selector(friendsChanged), name: .bearyFriendsChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(userBlocked(_:)), name: .bearyDidBlockUser, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(userChanged), name: .bearyUserDidChange, object: nil)
+        loadFriendsSnapshot()
         load()
     }
 
@@ -439,6 +440,31 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
         }
     }
 
+    /// 好友列表磁盘快照：进页先画旧列表、再静默刷新、失败保留旧内容
+    /// （BearyDMConversationsCache 同口径）。只补空槽，网络已回包时不用旧快照回写。
+    private func loadFriendsSnapshot() {
+        guard let uid = SessionManager.shared.currentUser?.id else { return }
+        // 切号即变，旧号在途快照回包时凭此丢弃（只比账号不够——
+        // 切走又切回同一账号时 uid 相同，代次仍能拦住旧列表）。
+        let requestEpoch = BearyAPI.shared.authEpoch
+        BearyFriendsListCache.load(bucket: "\(uid)") { [weak self] snap in
+            guard let self = self, let snap = snap, !snap.friends.isEmpty else { return }
+            // 回填门禁：账号须与请求时一致；本轮网络已回包
+            //（firstLoadPending 已清）时不用旧快照回写——否则旧快照会
+            // 覆盖网络返回的空结果；已有内容时不回写。
+            guard SessionManager.shared.currentUser?.id == uid else { return }
+            guard requestEpoch == BearyAPI.shared.authEpoch else { return }
+            guard self.firstLoadPending else { return }
+            guard self.friends.isEmpty else { return }
+            self.friends = snap.friends
+            // 快照已显内容：加载态是独立居中覆盖层，须当场藏掉，
+            // 否则列表已出、转圈仍盖在上面等网络回包。
+            self.firstLoadStateView.isHidden = true
+            self.updateTitleAndEmptyState()
+            self.tableView.reloadData()
+        }
+    }
+
     private func load() {
         guard SessionManager.shared.isLoggedIn else {
             endCustomPullRefresh()
@@ -495,6 +521,10 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
                 switch result {
                 case .success(let list):
                     self.friends = list.resolvedFriends
+                    // 好友列表快照：成功回包即写盘（按账号分桶），进页先画旧列表。
+                    if let uid = SessionManager.shared.currentUser?.id {
+                        BearyFriendsListCache.save(bucket: "\(uid)", friends: self.friends)
+                    }
                     self.loadFailed = false
                 case .failure:
                     // 失败不拿半截列表渲染（防把“未拉到”画成“没有好友”）。

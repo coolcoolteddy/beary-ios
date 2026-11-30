@@ -521,6 +521,7 @@ final class SessionManager {
         // r17-C6：本人相册首屏照片索引快照同样在退出时清掉该账号槽位。
         BearyProfilePhotosCache.purge(bucket: "\(id)")
         BearyDMConversationsCache.purge(bucket: "\(id)")
+        BearyFriendsListCache.purge(bucket: "\(id)")
         BearyDetailCache.purge(bucket: "\(id)")
         BearyEntrySyncStore.purgeAccount(accountId: id)
         BearyTrashSyncStore.purgeAccount(accountId: id)
