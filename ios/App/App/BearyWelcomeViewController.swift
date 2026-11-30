@@ -44,11 +44,14 @@ final class BearyWelcomeViewController: UIViewController {
 
     /// 欢迎卡片（全屏，top 约束随拖动上滑；底圆角 30＋阴影，预览 v3）。
     private let cardView = UIView()
-    /// 漂移区（铺满整卡，裁剪；广场公开日记在里面纵向漂移，预览 v3）。
+    /// 漂移区（顶留 48 禁区、其余铺满整卡，裁剪；广场公开日记在里面纵向漂移，预览 v3）。
     private let driftZone = UIView()
     /// 底部淡出渐变（漂移卡片在 logo 区上方淡出，预览 welcome-content 的渐变）。
     private let bottomFadeView = UIView()
     private var bottomFadeLayer: CAGradientLayer?
+    /// 顶部淡出渐变（漂移卡片在禁区线下方淡出，不在禁区线处硬切；与底部渐变上下颠倒）。
+    private let topFadeView = UIView()
+    private var topFadeLayer: CAGradientLayer?
     /// 贴底内容组：wordmark＋标语＋拖钮＋抓手（预览 welcome-content，贴底 24）。
     private let bottomStack = UIStackView()
     private let logoImageView = UIImageView()
@@ -138,6 +141,7 @@ final class BearyWelcomeViewController: UIViewController {
         dragGradientLayer?.frame = dragButton.bounds
         dragGradientLayer?.cornerRadius = dragButton.bounds.height / 2
         bottomFadeLayer?.frame = bottomFadeView.bounds
+        topFadeLayer?.frame = topFadeView.bounds
     }
 
     // MARK: - 登录区
@@ -305,18 +309,41 @@ final class BearyWelcomeViewController: UIViewController {
             cardView.heightAnchor.constraint(equalTo: view.heightAnchor),
         ])
 
-        // 广场日记纵向漂移区（铺满整卡，裁剪；预览 float-zone）。
+        // 广场日记纵向漂移区（顶留 48 禁区避开取消钮，其余铺满整卡，裁剪；预览 float-zone）。
         driftZone.translatesAutoresizingMaskIntoConstraints = false
         driftZone.clipsToBounds = true
         cardView.addSubview(driftZone)
         NSLayoutConstraint.activate([
-            driftZone.topAnchor.constraint(equalTo: cardView.topAnchor),
+            driftZone.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 48),
             driftZone.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
             driftZone.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
             driftZone.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
         ])
         // 取数回来前先放六张柔和占位卡，页面不空。
         rebuildDriftCards(entries: nil)
+
+        // 顶部淡出渐变（漂移卡片在禁区线下方淡出；与底部渐变上下颠倒，
+        // 约 60 高、顶部实色、底部 12% 淡出到透明）。
+        topFadeView.translatesAutoresizingMaskIntoConstraints = false
+        topFadeView.isUserInteractionEnabled = false
+        cardView.addSubview(topFadeView)
+        let topFade = CAGradientLayer()
+        topFade.colors = [
+            BearyColors.bg.withAlphaComponent(1).cgColor,
+            BearyColors.bg.withAlphaComponent(1).cgColor,
+            BearyColors.bg.withAlphaComponent(0).cgColor,
+        ]
+        topFade.locations = [0, 0.88, 1]
+        topFade.startPoint = CGPoint(x: 0.5, y: 0)
+        topFade.endPoint = CGPoint(x: 0.5, y: 1)
+        topFadeView.layer.addSublayer(topFade)
+        topFadeLayer = topFade
+        NSLayoutConstraint.activate([
+            topFadeView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
+            topFadeView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
+            topFadeView.topAnchor.constraint(equalTo: driftZone.topAnchor),
+            topFadeView.heightAnchor.constraint(equalToConstant: 60),
+        ])
 
         // 底部淡出渐变（漂移卡片在 logo 区上方淡出；预览 welcome-content 的渐变，
         // 底部 88% 实色、顶部 12% 淡出；top 约束在 bottomStack 建好后补，见本方法末尾）。
