@@ -7813,6 +7813,8 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
     private let chipsScrollView = UIScrollView()
     private let chipsStack = UIStackView()
     private let toolRow = UIStackView()
+    /// 速写器竖栈（buildUI 里存下，供 setToolRowVisible 插回／移出工具行）。
+    private var composerStack: UIStackView?
     private let publishButton = UIButton(type: .system)
     private var textViewHeightConstraint: NSLayoutConstraint?
     private var lastTextViewWidth: CGFloat = 0
@@ -7925,9 +7927,11 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
 
         // 工具行默认收起，聚焦时展开（6 钮：图片、定位、表情、标签、@、引用；
         // 图标复用编辑器同款；发布钮在行末）。
+        // 间距收至 4pt：6 个 44pt 钮保住 44pt 触摸热区的前提下，
+        // 下限 6×44 + 7×4 = 292，＋发布钮约 60 = 352 < 370（表头可用宽），显示态也不再撑断表头 leading。
         toolRow.translatesAutoresizingMaskIntoConstraints = false
         toolRow.axis = .horizontal
-        toolRow.spacing = BearySpace.xl
+        toolRow.spacing = BearySpace.xs
         toolRow.alignment = .center
         toolRow.addArrangedSubview(makeToolButton(iconName: "icon_image", label: NSLocalizedString("timeline.composer.add_image", comment: ""), action: #selector(didTapImageTool)))
         toolRow.addArrangedSubview(makeToolButton(locationIcon: true, label: NSLocalizedString("timeline.composer.add_location", comment: ""), action: #selector(didTapLocationTool)))
@@ -7951,7 +7955,9 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
         NSLayoutConstraint.activate([
             publishButton.heightAnchor.constraint(equalToConstant: publishButtonHeight),
         ])
-        toolRow.isHidden = true
+        // 工具行默认收起：buildUI 末尾走 setToolRowVisible(false) 彻底移出栈，
+        // 只靠 isHidden 不够——6 个 44pt 钮的显式宽约束仍活在求解器里，
+        // 会把表头栈撑到约 404pt、断掉 leading（顶栏左切）。
         updatePublishButton()
 
         let stack = UIStackView(arrangedSubviews: [dateLabel, boxView, chipsScrollView, toolRow])
@@ -7967,6 +7973,23 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
         ])
         updateDateLabel()
         updatePlaceholder()
+        composerStack = stack
+        setToolRowVisible(false)
+    }
+
+    /// 工具行显隐：藏起时彻底移出求解器（removeArrangedSubview + removeFromSuperview），
+    /// 只靠 isHidden 不够——钮的显式 44pt 宽约束仍活着，会把表头栈撑到约 404pt、断掉 leading。
+    /// 显示时插回原位（dateLabel / boxView / chipsScrollView 之后，index 3）。
+    private func setToolRowVisible(_ visible: Bool) {
+        guard let stack = composerStack else { return }
+        if visible {
+            if toolRow.superview == nil {
+                stack.insertArrangedSubview(toolRow, at: 3)
+            }
+        } else {
+            stack.removeArrangedSubview(toolRow)
+            toolRow.removeFromSuperview()
+        }
     }
 
     private func makeToolButton(iconName: String, label: String, action: Selector) -> UIButton {
@@ -8129,7 +8152,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
         selectedQuote = nil
         isPublishing = false
         textView.resignFirstResponder()
-        toolRow.isHidden = true
+        setToolRowVisible(false)
         focusedBackgroundView.alpha = 0
         rebuildChips()
         updatePlaceholder()
@@ -8151,7 +8174,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
 
     func textViewDidBeginEditing(_ textView: UITextView) {
         composerFocused = true
-        toolRow.isHidden = false
+        setToolRowVisible(true)
         UIView.animate(withDuration: BearyMotion.micro, animations: {
             self.focusedBackgroundView.alpha = 1
         })
@@ -8165,7 +8188,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
         if textView.text.isEmpty && imageItems.isEmpty && gifKeys.isEmpty
             && selectedLocation == nil && selectedTags.isEmpty
             && mentionedUser == nil && selectedQuote == nil {
-            toolRow.isHidden = true
+            setToolRowVisible(false)
         }
         UIView.animate(withDuration: BearyMotion.micro, animations: {
             self.focusedBackgroundView.alpha = 0
