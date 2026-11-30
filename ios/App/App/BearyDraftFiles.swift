@@ -648,6 +648,14 @@ enum BearyDraftStore {
         return raw
     }
 
+    /// 缓存优先 18：同步试读内存缓存（草稿箱进页先画缓存用）——只读已确认
+    /// 的快照并重跑 sortedNormalized，不碰磁盘解码、不改读取代次与部分
+    /// 恢复记录；未命中返回 nil，调用方再走后台读盘对齐。
+    static func cachedDrafts(forAccount accountId: Int?) -> [BearyDraft]? {
+        guard let raw = cachedRawDrafts(forAccount: accountId) else { return nil }
+        return sortedNormalized(raw, forAccount: accountId)
+    }
+
     /// 回填缓存：只有自本次读开始版本未变时才存（其间有写提交则丢弃本次结果，
     /// 下次读重新解码，不拿旧数据冒充新版本）。
     private static func storeCachedRawDrafts(_ drafts: [BearyDraft], forAccount accountId: Int?, readVersion: UInt64) {
