@@ -143,6 +143,10 @@ final class BearyPlusPageViewController: UIViewController {
 
         buildHero()
         buildPlanCards()
+        // 权益清单服务端刷新落地时重建权益区（有缓存先画缓存、后台再刷新）。
+        NotificationCenter.default.addObserver(self, selector: #selector(benefitsConfigDidUpdate), name: BearyPlusBenefitsStore.didUpdateNotification, object: nil)
+        // 权益区锚点：权益全隐藏时首次不建区，刷新回来后按此位插回。
+        benefitSectionAnchorView = contentStack.arrangedSubviews.last
         buildBenefitSection()
         buildInviteRow()
         buildGrantsSection()
@@ -179,6 +183,10 @@ final class BearyPlusPageViewController: UIViewController {
             // 内容超一屏时栈自然伸长、整页可滚。
             contentStack.heightAnchor.constraint(greaterThanOrEqualTo: scrollView.frameLayoutGuide.heightAnchor),
         ])
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self, name: BearyPlusBenefitsStore.didUpdateNotification, object: nil)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -531,7 +539,28 @@ final class BearyPlusPageViewController: UIViewController {
 
     // MARK: - 权益卡（A 方向：灰底卡 3×2＋“全部 11 项权益”入口）
 
-    private func buildBenefitSection() {
+    /// 权益区两块视图（标题行＋灰底卡）：服务端刷新时按原位重建用。
+    private var benefitSectionViews: [UIView] = []
+    /// 权益区锚点（权益卡上方最后一块视图）：权益全隐藏时首次不建区，刷新回来后插到它后面。
+    private weak var benefitSectionAnchorView: UIView?
+
+    @objc private func benefitsConfigDidUpdate() {
+        guard isViewLoaded else { return }
+        rebuildBenefitSection()
+    }
+
+    private func rebuildBenefitSection() {
+        let index = benefitSectionViews.first.flatMap { contentStack.arrangedSubviews.firstIndex(of: $0) }
+            ?? benefitSectionAnchorView.flatMap { contentStack.arrangedSubviews.firstIndex(of: $0) }.map { $0 + 1 }
+        for view in benefitSectionViews {
+            contentStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        benefitSectionViews.removeAll()
+        buildBenefitSection(insertIndex: index)
+    }
+
+    private func buildBenefitSection(insertIndex: Int? = nil) {
         let sectionWrap = UIView()
         sectionWrap.translatesAutoresizingMaskIntoConstraints = false
         let sectionLabel = UILabel()
@@ -547,9 +576,7 @@ final class BearyPlusPageViewController: UIViewController {
             sectionLabel.trailingAnchor.constraint(equalTo: sectionWrap.trailingAnchor, constant: -16),
             sectionLabel.bottomAnchor.constraint(equalTo: sectionWrap.bottomAnchor, constant: -8),
         ])
-        contentStack.addArrangedSubview(sectionWrap)
-
-        // 灰底权益卡：3×2 图标＋名，下接“全部 11 项权益”入口行。
+        // 灰底权益卡：3×2 图标＋名，下接“全部 N 项权益”入口行（服务端可配）。
         let card = UIStackView()
         card.translatesAutoresizingMaskIntoConstraints = false
         card.axis = .vertical
@@ -566,18 +593,15 @@ final class BearyPlusPageViewController: UIViewController {
         grid.axis = .vertical
         grid.spacing = BearySpace.md
         grid.alignment = .fill
-        let firstRowItems: [(icon: String, nameKey: String)] = [
-            ("icon_upload", "plus.benefit.upload"),
-            ("icon_edit", "plus.benefit.edit"),
-            ("icon_pin", "plus.benefit.pin"),
-        ]
-        let secondRowItems: [(icon: String, nameKey: String)] = [
-            ("icon_image", "plus.benefit.image"),
-            ("icon_calendar", "plus.benefit.calendar"),
-            ("icon_star", "plus.benefit.star"),
-        ]
+        // 取可见权益前 6 条；不足 6 条有几条画几条，全隐藏时整区不建。
+        let visibleBenefits = Array(BearyPlusBenefitsStore.shared.visibleBenefits.prefix(6))
+        guard !visibleBenefits.isEmpty else { return }
+        let firstRowItems = Array(visibleBenefits.prefix(3)).map { (icon: $0.icon, name: $0.title) }
+        let secondRowItems = Array(visibleBenefits.dropFirst(3).prefix(3)).map { (icon: $0.icon, name: $0.title) }
         grid.addArrangedSubview(benefitGridRow(items: firstRowItems))
-        grid.addArrangedSubview(benefitGridRow(items: secondRowItems))
+        if !secondRowItems.isEmpty {
+            grid.addArrangedSubview(benefitGridRow(items: secondRowItems))
+        }
         gridContainer.addSubview(grid)
         NSLayoutConstraint.activate([
             grid.topAnchor.constraint(equalTo: gridContainer.topAnchor, constant: 14),
@@ -598,10 +622,17 @@ final class BearyPlusPageViewController: UIViewController {
             card.trailingAnchor.constraint(equalTo: cardWrap.trailingAnchor, constant: -BearySpace.lg),
             card.bottomAnchor.constraint(equalTo: cardWrap.bottomAnchor),
         ])
-        contentStack.addArrangedSubview(cardWrap)
+        if let insertIndex {
+            contentStack.insertArrangedSubview(sectionWrap, at: insertIndex)
+            contentStack.insertArrangedSubview(cardWrap, at: insertIndex + 1)
+        } else {
+            contentStack.addArrangedSubview(sectionWrap)
+            contentStack.addArrangedSubview(cardWrap)
+        }
+        benefitSectionViews = [sectionWrap, cardWrap]
     }
 
-    private func benefitGridRow(items: [(icon: String, nameKey: String)]) -> UIStackView {
+    private func benefitGridRow(items: [(icon: String, name: String)]) -> UIStackView {
         let row = UIStackView()
         row.translatesAutoresizingMaskIntoConstraints = false
         row.axis = .horizontal
@@ -609,18 +640,19 @@ final class BearyPlusPageViewController: UIViewController {
         row.alignment = .fill
         row.distribution = .fillEqually
         for item in items {
-            row.addArrangedSubview(benefitGridItem(icon: item.icon, nameKey: item.nameKey))
+            row.addArrangedSubview(benefitGridItem(icon: item.icon, name: item.name))
         }
         return row
     }
 
-    private func benefitGridItem(icon: String, nameKey: String) -> UIView {
+    private func benefitGridItem(icon: String, name: String) -> UIView {
         let item = UIStackView()
         item.translatesAutoresizingMaskIntoConstraints = false
         item.axis = .vertical
         item.spacing = BearySpace.xs
         item.alignment = .center
-        let iconView = UIImageView(image: BearyIconImages.image(named: icon, pointSize: 24))
+        // 图标取不到（admin 填错名）时退到 icon_star，不留空位。
+        let iconView = UIImageView(image: BearyIconImages.image(named: icon, pointSize: 24) ?? BearyIconImages.image(named: "icon_star", pointSize: 24))
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.tintColor = BearyColors.ink
         iconView.contentMode = .scaleAspectFit
@@ -635,7 +667,7 @@ final class BearyPlusPageViewController: UIViewController {
         nameLabel.textColor = BearyColors.ink
         nameLabel.textAlignment = .center
         nameLabel.numberOfLines = 0
-        nameLabel.text = NSLocalizedString(nameKey, comment: "")
+        nameLabel.text = name
         item.addArrangedSubview(iconView)
         item.addArrangedSubview(nameLabel)
         return item
@@ -654,7 +686,7 @@ final class BearyPlusPageViewController: UIViewController {
         label.font = BearyDynamicType.buttonCompactFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
-        label.text = NSLocalizedString("plus.benefits.all", comment: "")
+        label.text = String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count)
         let spacer = UIView()
         spacer.translatesAutoresizingMaskIntoConstraints = false
         let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
