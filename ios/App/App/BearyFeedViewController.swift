@@ -478,7 +478,7 @@ class BearyFeedViewController: UIViewController {
             updateOverlayState()
         } else if wantFollowing {
             // B1：正在关注段首次进段先读本段磁盘快照（只含有效公开篇），
-            // 有内容即先显再静默刷新；快照为空/未覆盖整页时保持加载态，
+            // 有内容即先显再静默刷新；无快照回包时才清表进加载态，
             // 等网络结果再判断空态（见 loadFollowingSnapshotOrRefresh）。
             loadFollowingSnapshotOrRefresh()
         } else {
@@ -513,8 +513,10 @@ class BearyFeedViewController: UIViewController {
 
     /// 正在关注段首次进段：先读本段磁盘快照（只含有效公开篇），有内容即
     /// 先显再静默刷新（仅好友篇由网络实时补齐、viewer 字段随之纠正）；
-    /// 快照为空/未覆盖整页（hasMore）时保持加载态（转圈、不判空态），
-    /// 等网络结果再判断空态。调用点须在段翻转之后、live 已清表。
+    /// 快照为空/无快照时才清表进加载态（转圈、不判空态），等网络结果
+    /// 再判断空态。读盘回包前不清表、不转圈（同广场首屏
+    /// loadCachedFeedOrRefresh 口径）：出段旧行先留着当占位，快照
+    /// 回包即画上，不闪空表转圈。调用点须在段翻转之后。
     private func loadFollowingSnapshotOrRefresh() {
         guard let bucket = followingCacheBucket else {
             refreshAllBypassInFlight = true
@@ -523,18 +525,8 @@ class BearyFeedViewController: UIViewController {
         }
         let generation = revalidateGeneration
         let ownerKey = feedCacheOwnerKey
-        // 读盘前即置加载态：快照回包前不判空态、不闪空态文案。
-        plazaRaw = []
-        plazaNextPageBefore = nil
-        plazaNextPageBeforeId = nil
-        firstPageIds = []
-        plazaHasMore = true
-        plazaReachedEnd = false
-        plazaError = false
-        plazaLoading = true
-        tableView.reloadData()
-        centralSpinner.startSpinning()
-        updateOverlayState()
+        // 缓存优先：读盘回包前不清表、不转圈，出段旧行先留着当占位；
+        // 无快照回包时才在下面清表进加载态，不闪空态文案。
         BearyFeedCache.load(bucket: bucket) { [weak self] snap in
             guard let strongSelf = self,
                   generation == strongSelf.revalidateGeneration,
@@ -577,7 +569,18 @@ class BearyFeedViewController: UIViewController {
                     return
                 }
             }
-            // 快照为空/无快照：保持加载态走网络首拉，结果到后才判空态。
+            // 快照为空/无快照：此时才清表进加载态走网络首拉，结果到后才判空态。
+            strongSelf.plazaRaw = []
+            strongSelf.plazaNextPageBefore = nil
+            strongSelf.plazaNextPageBeforeId = nil
+            strongSelf.firstPageIds = []
+            strongSelf.plazaHasMore = true
+            strongSelf.plazaReachedEnd = false
+            strongSelf.plazaError = false
+            strongSelf.plazaLoading = true
+            strongSelf.tableView.reloadData()
+            strongSelf.centralSpinner.startSpinning()
+            strongSelf.updateOverlayState()
             strongSelf.refreshAllBypassInFlight = true
             strongSelf.refreshAll()
         }
