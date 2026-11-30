@@ -26,6 +26,10 @@ import UIKit
 final class BearyPlusPageViewController: UIViewController {
 
     private var isPlusValue: Bool
+    /// 子页（Plus 权益明细／法律文字）的 EdgeDismiss 强持有
+    /// （transitioningDelegate 弱引用；全页视差过渡，2026-11-30 Li 定
+    /// 所有页都这样改，此前两处是 fadeRise、无左边缘右滑）。
+    private var subpageEdgeDismiss: BearyEdgeDismissController?
     /// A2：设置页的 Plus 共享加载结果（同会话在途结果共用）；为 nil 时
     /// 本页自己拉一次（防御性兜底，设置页现行必传）。
     private var sharedLoad: BearySharedLoad<BearyPlusDetailResponse>?
@@ -815,7 +819,11 @@ final class BearyPlusPageViewController: UIViewController {
         guard presentedViewController == nil else { return }
         let vc = BearyPlusBenefitsViewController()
         vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        // 全页视差过渡：此前是 fadeRise、无左边缘右滑；改走 EdgeDismiss。
+        let subpageEdgeDismiss = BearyEdgeDismissController()
+        subpageEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = subpageEdgeDismiss
+        self.subpageEdgeDismiss = subpageEdgeDismiss
         present(vc, animated: BearyMotion.animated(true))
     }
 
@@ -1587,7 +1595,12 @@ final class BearyPlusPageViewController: UIViewController {
     @objc private func legalPrivacyTapped() {
         let vc = BearyLegalTextViewController(pageTitle: NSLocalizedString("plus.legal_privacy", comment: ""), pageText: BearyLegalServerText.displayText(for: .privacy), pageVersion: BearyLegalServerText.cachedUpdatedAt(for: .privacy))
         vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        // 全页视差过渡：此前是 fadeRise、无左边缘右滑；改走 EdgeDismiss
+        // （欢迎页法律文字页同款）。
+        let subpageEdgeDismiss = BearyEdgeDismissController()
+        subpageEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = subpageEdgeDismiss
+        self.subpageEdgeDismiss = subpageEdgeDismiss
         present(vc, animated: BearyMotion.animated(true))
         BearyLegalServerText.refresh(doc: .privacy) { [weak vc] text in
             guard let text = text, let vc = vc, vc.isViewLoaded else { return }

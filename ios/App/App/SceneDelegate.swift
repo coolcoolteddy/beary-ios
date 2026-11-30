@@ -339,12 +339,12 @@ final class BearyChromeViewController: UIViewController {
     /// 通知详情页 modal 的 EdgeDismiss 强持有（transitioningDelegate 弱引用，
     /// 不持有则手势与动画代理失效，见 presentNotificationDetail）。
     private var notificationDetailEdgeDismiss: BearyEdgeDismissController?
-    /// 当前打开的通知列表页（弱持有，供详情展开过渡找源行；关页后即释放）。
-    private weak var activeNotificationDetailVC: BearyNotificationDetailViewController?
     /// 信件整页 modal 的 EdgeDismiss 强持有（同口径，见 presentLetterPage）。
     private var letterEdgeDismiss: BearyEdgeDismissController?
     /// 日记详情页 modal 的 EdgeDismiss 强持有（见 presentDetail）。
     private var detailEdgeDismiss: BearyEdgeDismissController?
+    /// 注册后资料页 modal 的 EdgeDismiss 强持有（见 presentProfileSetupAfterRegistration）。
+    private var profileSetupEdgeDismiss: BearyEdgeDismissController?
     /// 标签聚合页 modal 的 EdgeDismiss 强持有（见 presentTagPage）。
     private var tagPageEdgeDismiss: BearyEdgeDismissController?
     /// 反向跳转（2.5D 第 1 支）：时间线某天打开的星图 modal 的 EdgeDismiss 强持有。
@@ -4286,6 +4286,13 @@ final class BearyChromeViewController: UIViewController {
         guard presentedViewController == nil else { return }
         let vc = BearyProfileSetupViewController()
         vc.modalPresentationStyle = .fullScreen
+        // 全页视差过渡（2026-11-30 Li 定所有页都这样改）：与详情页同款
+        // EdgeDismiss（进从右滑入、后页左移约 11%＋暗约 4.5%，右滑返回
+        // 跟手、过半完成）；此前是系统默认上滑、无左边缘右滑。
+        let profileSetupEdgeDismiss = BearyEdgeDismissController()
+        profileSetupEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = profileSetupEdgeDismiss
+        self.profileSetupEdgeDismiss = profileSetupEdgeDismiss
         vc.onFinished = { [weak self, weak vc] in
             guard let strongSelf = self else { return }
             Self.markProfileSetupSeen(userId: userId)
@@ -4535,11 +4542,10 @@ final class BearyChromeViewController: UIViewController {
     /// 见 notificationDetailEdgeDismiss 属性）。
     private func presentNotificationDetail(_ vc: BearyNotificationDetailViewController) {
         self.notificationDetailEdgeDismiss = presentFullscreenNav(root: vc, from: topmostViewController()).edgeDismiss
-        self.activeNotificationDetailVC = vc
     }
 
     /// 系统通知／信件整页阅读：与 presentNotificationDetail 同口径
-    /// （全屏 nav＋EdgeDismiss，正常推入，不用展开过渡）。
+    /// （全屏 nav＋EdgeDismiss，正常推入）。
     private func presentLetterPage(_ vc: BearyLetterViewController) {
         self.letterEdgeDismiss = presentFullscreenNav(root: vc, from: topmostViewController()).edgeDismiss
     }
@@ -4807,17 +4813,14 @@ final class BearyChromeViewController: UIViewController {
         let detail = BearyDetailViewController(entry: entry)
         detail.modalPresentationStyle = .fullScreen
         // 全站返回手势补齐：详情此前只有 fadeRise、没有左边缘右滑；改走
-        // EdgeDismiss（slide 右滑入 + 跟手 dismiss；详情关闭无副作用，onDismissed
+        // EdgeDismiss（视差右滑入 + 跟手 dismiss；详情关闭无副作用，onDismissed
         // 由 viewDidDisappear 的 isBeingDismissed 分支照常触发）。
         let detailEdgeDismiss = BearyEdgeDismissController()
         detailEdgeDismiss.attach(to: detail)
-        // 详情展开过渡（2026-11-18 Li 定）：开场从源行快照 morph 长成整页、
-        // 关场缩回源行（关场时重问提供者、现量现用）；无源行时动画器走兜底。
-        let entryIdForTransition = entry.id
-        detailEdgeDismiss.expandSourceProvider = { [weak self] in
-            guard let self = self, let entryId = entryIdForTransition else { return nil }
-            return self.detailExpandSourceView(for: entryId, source: source)
-        }
+        // 全页视差过渡（2026-11-30 Li 定，Threads 同款；22:27 再定所有页
+        // 都这样改）：进页前页从右滑入、后页跟着往左挪约 11% 屏宽并暗约
+        // 4.5%；右滑返回跟手、过半完成。视差现为全部全屏 modal 的默认
+        // 过渡，不再按页开开关。
         detail.transitioningDelegate = detailEdgeDismiss
         self.detailEdgeDismiss = detailEdgeDismiss
         // 审计 7-6：来源列表在第一次被露出前预恢复锚点——边缘拖动开拖插底层
@@ -4907,33 +4910,6 @@ final class BearyChromeViewController: UIViewController {
         applyDetailReturnPosition(context)
     }
 
-    /// 详情展开过渡的源行视图（2026-11-18 Li 定）：只返回当前真正在屏上的行。
-    /// 各列表的 detailSourceView 只在行可见时返回 cell（滚出视野即 nil），
-    /// 动画器还会再验祖先显隐与矩形。有明确来源列表时先问它；通知／搜索／
-    /// 深链无 source 时先问通知列表页（在前台时它盖着消息页，同篇行以后者为准），
-    /// 再问消息页与通知页，最后回落三列表——行不在视野内时自然返回 nil，
-    /// 动画器走淡入淡出兜底。列表滚动位置全程不动。
-    private func detailExpandSourceView(for entryId: String, source: DetailReturnSource?) -> UIView? {
-        switch source {
-        case .feed:
-            return feedVC?.detailSourceView(for: entryId)
-        case .timeline:
-            return timelineVC?.detailSourceView(for: entryId)
-        case .profile:
-            return profileVC?.detailSourceView(for: entryId)
-        case .tag, .search, .photos, .none:
-            // 标签聚合页／搜索页／照片墙没有 detailSourceView：落到下方回落链，
-            // 问不到即 nil、动画器走淡入淡出兜底（照片墙那篇在个人页列表里，
-            // 回落链末尾的 profileVC 能问到）。
-            break
-        }
-        if let view = activeNotificationDetailVC?.detailSourceView(for: entryId) { return view }
-        if let view = messagesVC?.detailSourceView(for: entryId) { return view }
-        if let view = notifVC?.detailSourceView(for: entryId) { return view }
-        if let view = feedVC?.detailSourceView(for: entryId) { return view }
-        if let view = timelineVC?.detailSourceView(for: entryId) { return view }
-        return profileVC?.detailSourceView(for: entryId)
-    }
 
     /// 详情只读返回：只把来源列表里该篇放回打开时的视口位置；上下文已消费
     /// （一次有效）、id 对不上、或该篇已不在列表里时什么都不做——其余列表

@@ -3068,7 +3068,7 @@ final class BearyNotificationsViewController: UIViewController {
     /// 系统信整页阅读（2026-11-19 Li 定：居中弹窗改整页读）：容器接了
     /// onSystemNotificationSelected 则先交容器，未接时本页就地开整页
     /// （title/body；标题含“成就/徽章”换 popper 图）。打开走正常推入
-    /// （SceneDelegate.presentLetterPage），不用展开过渡。
+    /// （SceneDelegate.presentLetterPage）。
     private func presentSystemLetter(for item: NotificationItem) {
         if let handler = onSystemNotificationSelected {
             handler(item)
@@ -3252,18 +3252,6 @@ extension BearyNotificationsViewController: UITableViewDataSource, UITableViewDe
         return cell
     }
 
-    /// 详情展开过渡的源行：带该 entryId 的通知行可见时返回 cell
-    /// （供动画器快照 morph）；行不在视野内时返回 nil（动画器走兜底）。
-    /// displayRows 是展示行（itemIndex 指回 items），卡片折叠行不带 entryId，
-    /// 自然不在此列。
-    func detailSourceView(for entryId: String) -> UIView? {
-        for (rowIndex, row) in displayRows.enumerated() {
-            guard let itemIndex = row.itemIndex, itemIndex < items.count else { continue }
-            guard items[itemIndex].entryId == entryId else { continue }
-            return tableView.cellForRow(at: IndexPath(row: rowIndex, section: 0))
-        }
-        return nil
-    }
 
     func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
         if indexPath.row == displayRows.count {
@@ -3372,7 +3360,7 @@ extension BearyNotificationsViewController: UITableViewDataSource, UITableViewDe
 //
 // 顶栏只有左上角返回（标题在内容区衬线大标题）；正文整页可上下滑到底；
 // 无“知道了”按钮。打开走正常推入（SceneDelegate.presentLetterPage：
-// 全屏 nav＋EdgeDismiss），不用展开过渡／morph 动画。
+// 全屏 nav＋EdgeDismiss）。
 // 内容口径与旧 BearyLetterModal 一致：图标（徽章信礼花／信封动画／
 // 其余静态图标）＋标题＋来源·时间＋正文（1.9 行高、心情渲染）＋
 // 可选引用块（1.75 行高）＋有去向时“查看这篇日记”入口。
@@ -5799,18 +5787,6 @@ final class BearyNotificationDetailViewController: UIViewController, UITableView
         }
     }
 
-    /// 详情展开过渡的源行：带该 entryId 的通知行可见时返回 cell
-    /// （供动画器快照 morph）；行不在视野内时返回 nil（动画器走兜底）。
-    func detailSourceView(for entryId: String) -> UIView? {
-        // 组员在组内时返回组行 cell（组行即该 entry 的可见行）。
-        guard let row = displayRows.firstIndex(where: { displayRow in
-            if let memberIndices = displayRow.memberIndices {
-                return memberIndices.contains(where: { $0 < items.count && items[$0].entryId == entryId })
-            }
-            return items[displayRow.representativeIndex].entryId == entryId
-        }) else { return nil }
-        return tableView.cellForRow(at: IndexPath(row: row, section: 0))
-    }
 
     // MARK: - Table
 
