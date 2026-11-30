@@ -12,9 +12,11 @@ import UniformTypeIdentifiers
 // pill 跳到底、或手动滚到底后才调 dm/read；读旧消息时回包带了新到的对方
 // 消息只出 pill、不标已读，未读一直留到用户真正看到那条消息。
 // 对方发来新消息时沿用现有列表刷新口径（下拉刷新 + 重进），不另搭长连接、不搭推送。
-// 已读回执（2026-11-29 Li 定，v3 预览）：本人最后一条行外左侧画状态标——
-// 时钟=发送中／未确认，单勾=已送达，双勾=对方已读，失败画 alert 点按重发；
-// 状态标底边与时间行底边对齐；对方行不画。已读靠 60 秒轮询刷新，不新加实时通道。
+// 已读回执（2026-11-29 Li 定，v3 预览；2026-11-30 Li 定：每条本人行都画，
+// 覆盖「只画最后一条」）：本人行外左侧画状态标——时钟=发送中／未确认，
+// 单勾=已送达，双勾=对方已读，失败画 alert 点按重发；状态标底边与时间行
+// 底边对齐（非组尾行无时间行，贴气泡底）；对方行不画。已读靠 60 秒轮询
+// 刷新，不新加实时通道。时间行不再写「· 未确认」（时钟图标即表达该状态）。
 // 档位不允许时 history/send 回 403 dm_not_allowed：页顶横幅提示并禁用输入；
 // 拉黑 403 仍走原“会话已关闭”路径，不泄露拉黑方向。
 // 乐观发送（2026-11-04 Li 定，取代旧“服务端确认后重拉再落行”口径）：
@@ -171,7 +173,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     /// 回调时清除（失败 alert 隐藏不等于底层有锁）。
     private var retryingKeys = Set<String>()
     /// 未确认待发（401/403/超时撤行后留下的记录，或重启后恢复的待发）：行留在列表里、
-    /// 时间旁标“未确认”，无重发入口（免重复发出），长按可复制正文核对。
+    /// 时间旁画时钟图标（2026-11-30：时间行不再写“· 未确认”），无重发入口
+    ///（免重复发出），长按可复制正文核对。
     private var unconfirmedSendKeys = Set<String>()
     /// 本地库损坏提示只弹一次（损坏时原文件已保留备份，不再被覆盖）。
     private var didShowCorruptStoreToast = false
@@ -1665,7 +1668,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     }
 
     /// 撤掉一条待发行（401/403/超时未知口径）：行留在记录里、记为未确认态
-    /// （无重发入口，免得重复发出；时间旁标“未确认”，长按可复制正文核对）；
+    /// （无重发入口，免得重复发出；时间旁画时钟图标，长按可复制正文核对）；
     /// 正文能回填输入框时回填（用户已打新字时不覆盖，记录仍留在会话里）。
     private func removePendingSend(key: String, restoreDraft: Bool) {
         guard let message = messages.first(where: { $0.localKey == key }) else { return }
@@ -2874,23 +2877,19 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         let showFail = isMine && message.localKey.map { failedSendKeys.contains($0) } == true
         let showUnconfirmed = isMine && message.localKey.map { unconfirmedSendKeys.contains($0) } == true
         let retryKey = message.localKey
-        // 状态标（2026-11-29 Li 定，v3 预览）：只画在本人最后一条；失败行永远画
-        //（走左侧 failButton 的 alert，不经状态标）。对方行不画。已读靠 history
-        // 的 read 字段（60 秒轮询刷新），不新加实时通道。
-        let isLastOwnRow = messages.lastIndex(where: { $0.senderId != nil && $0.senderId == storeAccountId }) == indexPath.row
+        // 状态标（2026-11-29 Li 定，v3 预览；2026-11-30 Li 定：每条本人行都画，
+        // 覆盖「只画最后一条」）：失败行永远画（走左侧 failButton 的 alert，
+        // 不经状态标）。对方行不画。已读靠 history 的 read 字段（60 秒轮询刷新），
+        // 不新加实时通道。
         let status: BearyDMMessageCell.DMStatus
         if !isMine || showFail {
             status = .none
-        } else if isLastOwnRow {
-            if showUnconfirmed || message.id == nil {
-                status = .sending
-            } else if message.read == true {
-                status = .read
-            } else {
-                status = .sent
-            }
+        } else if showUnconfirmed || message.id == nil {
+            status = .sending
+        } else if message.read == true {
+            status = .read
         } else {
-            status = .none
+            status = .sent
         }
         // 私信时间分组（2026-11-18 Li 定）：组内时间只在组尾出现一次，组内气泡贴紧。
         let showTime = isTimestampGroupTail(at: indexPath.row, showFail: showFail, showUnconfirmed: showUnconfirmed)
@@ -3213,10 +3212,11 @@ private final class BearyDMMessageCell: UITableViewCell {
     // 2026-11-29 v3 预览：失败 alert 与其他状态标同位——气泡外左侧、底边与时间行对齐。
     private let failButton = UIButton(type: .system)
     private var onRetry: (() -> Void)?
-    // 私信状态标（2026-11-29 Li 定，v3 预览）：只画在本人最后一条（失败行例外，
-    // 走 failButton 的 alert）。时钟=发送中／未确认，单勾=已送达，双勾=对方已读；
-    // 对方行不画。图标一律官方包（icon_clock／icon_check），单色灰，已读不换色；
-    // 位置在气泡外左侧、底边与时间行底边对齐（与 failButton 同位）。
+    // 私信状态标（2026-11-29 Li 定，v3 预览；2026-11-30 Li 定：每条本人行都画，
+    // 覆盖「只画最后一条」；失败行例外，走 failButton 的 alert）。时钟=发送中／
+    // 未确认，单勾=已送达，双勾=对方已读；对方行不画。图标一律官方包
+    //（icon_clock／icon_check），单色灰，已读不换色；位置在气泡外左侧、底边与
+    // 时间行底边对齐（与 failButton 同位；非组尾行无时间行，贴气泡底）。
     private let mineStatusView = UIView()
     private let statusIconView: UIImageView = {
         let v = UIImageView()
@@ -3274,8 +3274,6 @@ private final class BearyDMMessageCell: UITableViewCell {
     private var swipeAborted = false
     /// 新一轮 01：本行消息的创建时间（毫秒），供页面分钟边界刷新时重算时间标签。
     private var lastCreatedAtMs: Int?
-    /// 第三轮审计 1：本行是否待确认（仅本人行），供分钟刷新时保留「未确认」后缀。
-    private var isUnconfirmed = false
     /// 私信时间分组（2026-11-18 Li 定）：组内气泡贴紧，改边距只改这四个约束。
     private var mineTopConstraint: NSLayoutConstraint!
     /// 气泡连发圆角（预览 v11）：与前后同发件人消息的贴紧关系，由 configure 按时间分组传入；
@@ -3290,8 +3288,9 @@ private final class BearyDMMessageCell: UITableViewCell {
     private var mineWidthCap: NSLayoutConstraint!
     private var theirsWidthCap: NSLayoutConstraint!
 
-    /// 私信状态标（2026-11-29 Li 定）：只画在本人最后一条（失败行走 failButton，
-    /// 不经这里）；对方行一律 .none。sending 含发送中与未确认（视觉合并）。
+    /// 私信状态标（2026-11-29 Li 定；2026-11-30 Li 定：每条本人行都画，覆盖
+    /// 「只画最后一条」；失败行走 failButton，不经这里）；对方行一律 .none。
+    /// sending 含发送中与未确认（视觉合并）。
     enum DMStatus {
         case none, sending, sent, read
     }
@@ -3644,7 +3643,6 @@ private final class BearyDMMessageCell: UITableViewCell {
         mineImageView.cornerRadii = resetRadii
         theirsImageView.cornerRadii = resetRadii
         lastCreatedAtMs = nil
-        isUnconfirmed = false
         // 失败 alert 与重发闭包不得串行（复用 cell 默认无 alert）。
         failButton.isHidden = true
         onRetry = nil
@@ -3697,16 +3695,16 @@ private final class BearyDMMessageCell: UITableViewCell {
         return BearyVisibilityText.publishedRelativeString(publishedAtMs: msValue) ?? ""
     }
 
-    /// 第三轮审计 1：相对时间 + 未确认后缀的统一组合（建行与分钟刷新共用）。
-    private func formattedTimeText(ms: Int?, showUnconfirmed: Bool) -> String {
-        let timeText = Self.relativeTimeText(ms: ms)
-        return showUnconfirmed ? timeText + " · 未确认" : timeText
+    /// 相对时间（建行与分钟刷新共用；2026-11-30 Li 定：「· 未确认」后缀已删，
+    /// 时钟图标即表达未确认，时间行只留相对时间）。
+    private func formattedTimeText(ms: Int?) -> String {
+        return Self.relativeTimeText(ms: ms)
     }
 
     /// 新一轮 01：只刷新本行的时间标签（页面分钟边界定时器调），不触正文/动效。
     func refreshTimeLabel() {
         guard let ms = lastCreatedAtMs else { return }
-        let text = formattedTimeText(ms: ms, showUnconfirmed: isUnconfirmed)
+        let text = formattedTimeText(ms: ms)
         if mineStack.isHidden {
             theirsTimeLabel.text = text
         } else {
@@ -3743,8 +3741,9 @@ private final class BearyDMMessageCell: UITableViewCell {
         // 审计四轮 11：失败态变化时同步更新无障碍说明（复用 cell 不得串行）。
         failButton.accessibilityLabel = (isMine && showFail) ? NSLocalizedString("dm.send_failed_retry_a11y", comment: "") : nil
         self.onRetry = onRetry
-        // 状态标（2026-11-29 Li 定，v3 预览）：只画在本人行、气泡外左侧，
-        // 底边与时间行底边对齐；失败行走左侧 failButton，这里不重复画；对方行不画。
+        // 状态标（2026-11-29 Li 定，v3 预览；2026-11-30 Li 定：每条本人行都画）：
+        // 本人行、气泡外左侧，底边与时间行底边对齐（非组尾行无时间行，贴气泡底）；
+        // 失败行走左侧 failButton，这里不重复画；对方行不画。
         // 时钟=发送中／未确认，单勾=已送达，双勾=对方已读（第二勾重叠＋背景色晕镂空）。
         let showStatus = isMine && status != .none
         mineStatusView.isHidden = !showStatus
@@ -3836,13 +3835,12 @@ private final class BearyDMMessageCell: UITableViewCell {
         self.onImageTap = hasImage ? onImageTap : nil
         // 气泡时间口径与通知行一致（相对时间：刚刚/X 分钟前/X 小时前/X 天前；2026-11-11 定版带空格，取代 2026-11-05 无空格口径）。
         lastCreatedAtMs = message.createdAt
-        isUnconfirmed = showUnconfirmed
         if isMine {
             mineTextLabel.text = body
-            mineTimeLabel.text = formattedTimeText(ms: message.createdAt, showUnconfirmed: showUnconfirmed)
+            mineTimeLabel.text = formattedTimeText(ms: message.createdAt)
         } else {
             theirsTextLabel.text = body
-            theirsTimeLabel.text = formattedTimeText(ms: message.createdAt, showUnconfirmed: false)
+            theirsTimeLabel.text = formattedTimeText(ms: message.createdAt)
         }
     }
 
