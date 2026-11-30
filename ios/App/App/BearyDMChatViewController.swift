@@ -94,6 +94,11 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     // 只在“首次请求且尚无本地/旧消息”时出现；有旧消息时保留内容后台刷新。
     private let firstLoadStateView = BearyStateView()
     private var firstLoadPending = true
+    /// 缓存优先第 8 条：本地读盘是否已回包。BearyDMStore.messages 走
+    /// ioQueue.async＋回主线程，必定晚于 viewDidLoad 末尾同步调的
+    /// loadLatest()；首屏加载态须等它回包后再断言，否则本地有消息
+    /// 也会先闪一下“加载中…”再被盖住。
+    private var localMessagesLoaded = false
     /// 新一轮 01：相对时间分钟边界刷新定时器（页面统一持有，不进 Cell）。
     private var relativeTimeTimer: Timer?
     /// 60 秒轮询（通知页 pollTimer 同款口径）：聊天页打开时对方发来的新消息
@@ -790,7 +795,15 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                 guard !self.isClosingForIdentityChange,
                       self.isRequestCurrent(accountId: loadAccountId, epoch: loadEpoch) else { return }
                 self.showCorruptStoreToastIfNeeded()
-                guard !local.isEmpty else { return }
+                self.localMessagesLoaded = true
+                guard !local.isEmpty else {
+                    // 本地确实无消息：首屏加载态现在才断言——若最新页
+                    // 请求在途（viewDidLoad 同步调的 loadLatest），按
+                    // 原口径立起；请求没在途（未登录/被排队吞掉等）不立，
+                    // 免得无请求在跑却一直转圈。
+                    if self.latestLoading { self.showFirstLoadStateIfNeeded() }
+                    return
+                }
                 // 只补尚无记录的服务端行；在途待发留在末尾不动。
                 let existingIds = Set(self.messages.compactMap { $0.id })
                 let missing = local.filter { m in !(m.id.map { existingIds.contains($0) } ?? false) }
@@ -870,6 +883,10 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                     return rect.origin.y - self.tableView.contentOffset.y
                 }()
                 self.messages += restored
+                // 待发也是本地内容：已上表即结束首屏加载态，与上面
+                // 本地历史恢复同口径，不等网络回包。
+                self.firstLoadPending = false
+                self.firstLoadStateView.isHidden = true
                 self.updateEmptyState()
                 self.tableView.reloadData()
                 self.tableView.layoutIfNeeded()
@@ -2149,6 +2166,19 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         }
     }
 
+    /// 首屏加载态断言：只在本地读盘回包后（localMessagesLoaded）才按
+    /// “首次请求且尚无消息”立起。viewDidLoad 里 loadLatest() 与本地
+    /// 读盘同起：读盘异步回包晚于同步的 loadLatest()，不等回包就断言，
+    /// 本地有消息也会先闪一下加载态再被盖住。
+    private func showFirstLoadStateIfNeeded() {
+        guard firstLoadPending && localMessagesLoaded && messages.isEmpty && !isCustomPullRefreshing else { return }
+        emptyLabel.isHidden = true
+        emptyStateView.isHidden = true
+        firstLoadStateView.configure(kind: .loading, title: NSLocalizedString("dm.chat.loading", comment: ""), subtitle: nil, iconName: nil, actionTitle: nil)
+        firstLoadStateView.isHidden = false
+        loadFailedStateView.isHidden = true
+    }
+
     private func loadLatest() {
         guard let userId = peer.id else { return }
         guard SessionManager.shared.isLoggedIn else {
@@ -2179,13 +2209,9 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         // 审计第 19 项：首次无本地消息才显加载态；有本地消息时先显旧消息、
         // 后台刷新（不遮内容）。下拉刷新自带转圈时不叠加；发送成功后的重拉
         // 此时 firstLoadPending 已为 false，同样不遮内容（#668 回显口径不动）。
-        if firstLoadPending && messages.isEmpty && !isCustomPullRefreshing {
-            emptyLabel.isHidden = true
-            emptyStateView.isHidden = true
-            firstLoadStateView.configure(kind: .loading, title: "加载中…", subtitle: nil, iconName: nil, actionTitle: nil)
-            firstLoadStateView.isHidden = false
-            loadFailedStateView.isHidden = true
-        }
+        // 缓存优先第 8 条：断言等本地读盘回包后再做（见 showFirstLoadStateIfNeeded），
+        // 本地有消息时不再先闪一下加载态。
+        showFirstLoadStateIfNeeded()
         // A6：位置只在回包时复查——请求在途期间用户可能滑离底部，
         // 发请求前拍的旧值不能再决定是否滚到底。锚点与底部态都在回包当刻、
         // 应用新消息之前一次性拍定（见 applyMerged 开头）；新消息计数以请求前
