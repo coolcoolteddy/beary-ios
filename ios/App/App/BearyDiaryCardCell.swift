@@ -1445,6 +1445,10 @@ class BearyDiaryCardCell: UITableViewCell {
 
     /// 限时倒计时前的小熊脸（2026-11-19 Li 定补）：官方 icon_limited（熊头＋虚线环，
     /// 与限时档同款），24×24 模板图，tint 跟随倒计时四档颜色；仅限时篇显。
+    /// 光学对齐（2026-11-30 实测）：资产墨量偏上——耳与眼在中心线上方、下半只剩细虚线弧，
+    /// 视觉中心比点赞／收藏高约 1pt；栈是 .center 对齐、框都是 24，约束层面已对齐，
+    /// 改数值修不了。只把渲染下移 1pt（不改布局、不改间距）；下移后虚线环外框
+    /// 与爱心外框上下沿恰好重合（均为 13–64px @3x）。
     private let limitedCountdownIconView: UIImageView = {
         let v = UIImageView(image: BearyIconImages.image(named: "icon_limited", pointSize: 24))
         v.translatesAutoresizingMaskIntoConstraints = false
@@ -1453,6 +1457,7 @@ class BearyDiaryCardCell: UITableViewCell {
         v.isHidden = true
         v.widthAnchor.constraint(equalToConstant: 24).isActive = true
         v.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        v.transform = CGAffineTransform(translationX: 0, y: 1)
         v.setContentHuggingPriority(.required, for: .horizontal)
         v.setContentCompressionResistancePriority(.required, for: .horizontal)
         return v
