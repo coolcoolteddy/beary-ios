@@ -329,7 +329,9 @@ enum BearySheetDrag {
 
 /// 玻璃适用范围 Token（视觉清单第 12 项）：系统材质（UIGlassEffect /
 /// systemMaterial 降级）只允许在栏与菜单区域使用——顶栏、底栏衬底、顶栏内
-/// 登录 pill、菜单卡（bearyMenuGlassView）——以及底部弹窗（Li 2026-11-25 新定：
+/// 登录 pill、菜单卡（bearyMenuGlassView）、私信聊天页输入条＋输入框盒子
+/// （Li 2026-11-30 定：跟 Muse 输入栏一样的系统液态玻璃；条整条玻璃、
+/// 盒子另落一块玻璃，列表从条底伸上来透出来）——以及底部弹窗（Li 2026-11-25 新定：
 /// 底部弹窗要不带颜色的液态玻璃效果，覆盖本条对弹窗的限制；2026-11-27 修：
 /// 弹窗背板改走 .systemUltraThinMaterial（无色、无亮面），盖住系统液态玻璃
 /// 自带的颜色与上下亮边，见 BearySystemSheet.installGlassBackdrop）。
