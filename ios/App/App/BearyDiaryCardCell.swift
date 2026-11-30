@@ -2240,20 +2240,24 @@ class BearyDiaryCardCell: UITableViewCell {
         return BearyLocalizedDate.slashDateString(from: date, timeZone: timeZone)
     }
 
-    /// F2：正文 16pt（首页）、行高 1.6（段落样式实现，非默认行高）。
+    /// F2：正文 16pt（首页）、行距 lineHeight×0.6（段落样式实现，非默认行高；行 pitch 与 1.6 倍同值）。
     /// 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2，
-    /// 显示与量算（折叠判断、行高估算）都走 currentBodyFontSize，行高倍数 1.6 跟字号走。
+    /// 显示与量算（折叠判断、行高估算）都走 currentBodyFontSize，行间距（lineHeight×0.6）跟字号走。
     private func attributedBody(_ text: String, fontSize: CGFloat) -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = 1.6
-        // P3-3：富文本段落样式会覆盖 label 的 lineBreakMode，此处同步按字符断行（字号行高不动）。
-        paragraph.lineBreakMode = .byCharWrapping
         // C8 + R8 卡片内部分：正文字号一律走 scaledFont（两模式统一
         // diaryBodyFont 16，默认档点数不变）；contentLabel 侧
         // 已置 adjustsFontForContentSizeCategory，但富文本字号不随它自动重解，
         // 由 trait handler 在字号档变化时重建（审计第 27 项；离屏卡下次
         // configure 同样按新档重解）；装饰性小字不动。
         let bodyFont = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: fontSize))
+        let paragraph = NSMutableParagraphStyle()
+        // lineSpacing 代替 lineHeightMultiple：行 pitch 与 1.6 倍同值
+        // （16pt 行高 19.2pt＋11.5pt 行距＝30.7pt），但只加行间距离、
+        // 不垫首行顶——倍数会把首行字形顶下去约 15pt，是作者行到正文
+        // 空一截的根因；纯表情 ×2 时 bodyFont 已含放大，行距跟着走。
+        paragraph.lineSpacing = bodyFont.lineHeight * 0.6
+        // P3-3：富文本段落样式会覆盖 label 的 lineBreakMode，此处同步按字符断行（字号行高不动）。
+        paragraph.lineBreakMode = .byCharWrapping
         // 内联心情：正文里的记号转回熊脸附件（与编辑器同一中间层），
         // 附件字号跟随正文字号；旧心情缀尾仍由 bodyWithTrailingMood 另 append。
         // 内联 GIF 同款：记号按 entry.images 解析，动画走覆盖层播（见 refreshGIFOverlays）。
@@ -2921,7 +2925,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// F5：只按行判定折叠——实测行数：≤6 行摘按钮（网页 pruneFolds 同口径；
     /// 网页 .txt-fold 10.5em ÷ 1.6 行高 ≈ 6 行）。展示审计 G4-07：
     /// 旧 300 字前置门槛已去掉，短文超 6 行也折叠（规范：超 6 行折叠＋展开全文）。
-    /// 行高取实测（16pt × 1.6 段落样式），不硬编码 24，避免字体度量偏差。
+    /// 行高取实测（16pt、行距 lineHeight×0.6 段落样式），不硬编码 24，避免字体度量偏差。
     private func measuredFoldOverflow(contentWidth: CGFloat) -> Bool {
         let fullText = currentEntry?.content ?? ""
         if fullText.isEmpty || contentWidth <= 0 { return false }
@@ -2940,7 +2944,11 @@ class BearyDiaryCardCell: UITableViewCell {
             context: nil
         ).height
         if singleHeight <= 0 { return false }
-        let lines = Int(ceil(fullHeight / singleHeight - 0.01))
+        // lineSpacing 口径：行间距离只加在行与行之间，单行高不含间距；
+        // 直接 full/single 会把 (n−1) 份间距算进行数（6 行量成 9 行），
+        // 须按 (full + spacing) / (single + spacing) 计（与 estimatedCardHeight 同口径）。
+        let spacing = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize)).lineHeight * 0.6
+        let lines = Int(ceil((fullHeight + spacing) / (singleHeight + spacing) - 0.01))
         let overflow = lines > 6
         if foldOverflowCache.count > 200 { foldOverflowCache.removeAll() }
         foldOverflowCache[foldCacheKey] = overflow
@@ -3730,7 +3738,7 @@ class BearyDiaryCardCell: UITableViewCell {
 
     /// 限时卡正文字号与普通卡一致：16pt（2026-11-29 Li 定；短句 19／长文 16.5 已作废）。
     /// 仅表情放大（2026-11-18 Li 定）叠加其上：1–3 个纯表情时基准字号 ×2，
-    /// 显示与量算都走此处，行高倍数 1.6 跟字号走。
+    /// 显示与量算都走此处，行间距（lineHeight×0.6）跟字号走。
     private var currentBodyFontSize: CGFloat {
         guard let entry = currentEntry else { return 16 }
         let base = BearyEphemeral.bodyFontSize(content: entry.content, limited: entry.ephemeralUntil != nil)
@@ -5047,7 +5055,7 @@ extension BearyDiaryCardCell {
 // 估算与真实差近 200pt，表在滚动中逐行量出真实高度时 contentSize 不断
 // 修正，滚动指示条跳变、reload 后滚动位置漂移。
 // 本估算只复刻布局里决定高度的量，不碰真实行高计算：正文用与
-// measuredFoldOverflow 同款 boundingRect（diaryBodyFont 16 + 行高倍数），
+// measuredFoldOverflow 同款 boundingRect（diaryBodyFont 16 + 行间距口径），
 // 其余按约束与 updateDiaryStackSpacing 的对照表逐项累加。引用卡/回应行等
 // 可变行取固定近似值，估算允许几十 pt 的误差，目标是把误差从 200pt 级
 // 降下来，不是逐像素复刻。
@@ -5107,8 +5115,26 @@ extension BearyDiaryCardCell {
         ).height
     }
 
+    /// 单行高（lineSpacing 口径）：与上面 lineHeightMultiple 版同款，
+    /// 只把行高倍数换成行间距离，供 estimatedCardHeight 与显示同口径
+    /// （单行不含行间距离，行 pitch 与 1.6 倍同值，首行顶不垫空白）。
+    static func estimatedSingleLineHeight(lineSpacing: CGFloat, font: UIFont? = nil) -> CGFloat {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
+        paragraph.lineBreakMode = .byCharWrapping
+        let attr = NSAttributedString(string: "X", attributes: [
+            .font: font ?? BearyDynamicType.diaryBodyFont(),
+            .paragraphStyle: paragraph,
+        ])
+        return attr.boundingRect(
+            with: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        ).height
+    }
+
     /// 卡片行高估算（首页/个人页共用）。正文列宽按约束取：左 68
-    /// （16 边距 + 头像 40 + 12 间距）、右 16；行高倍数 1.6 与卡片一致。
+    /// （16 边距 + 头像 40 + 12 间距）、右 16；行距与卡片一致（lineSpacing 口径）。
     /// 限时卡正文在气泡内（边距 32＋气泡左右内边距 52＝84），列宽同值，不用另算。
     static func estimatedCardHeight(for entry: Entry, mode: BearyDiaryCardMode, expanded: Bool, firstRow: Bool, tableWidth: CGFloat) -> CGFloat {
         let contentWidth = max(0, tableWidth - 84)
@@ -5118,16 +5144,21 @@ extension BearyDiaryCardCell {
         let hasEphemeral = entry.ephemeralUntil != nil
         var bodyFont = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: BearyEphemeral.bodyFontSize(content: text, limited: hasEphemeral)))
         if BearyText.isEmojiOnlyBodyText(text) { bodyFont = bodyFont.withSize(bodyFont.pointSize * BearyText.emojiOnlyFontScale) }
-        let fullHeight = estimatedTextHeight(text, width: contentWidth, lineHeightMultiple: 1.6, font: bodyFont)
-        let singleHeight = estimatedSingleLineHeight(lineHeightMultiple: 1.6, font: bodyFont)
-        let lines = singleHeight > 0 ? Int(ceil(fullHeight / singleHeight - 0.01)) : 0
+        // 行距与显示同口径：lineSpacing = bodyFont.lineHeight × 0.6，行 pitch 与 1.6 倍同值。
+        let lineSpacing = bodyFont.lineHeight * 0.6
+        let fullHeight = estimatedTextHeight(text, width: contentWidth, lineSpacing: lineSpacing, font: bodyFont)
+        let singleHeight = estimatedSingleLineHeight(lineSpacing: lineSpacing, font: bodyFont)
+        // lineSpacing 口径：单行高不含间距，行数须按 (full + spacing) / (single + spacing) 计；
+        // 直接 full/single 会把 (n−1) 份间距算进行数（6 行量成 9 行）。
+        // 空正文 fullHeight 为 0 时行数记 0（旧公式同值）。
+        let lines = singleHeight > 0 && fullHeight > 0 ? Int(ceil((fullHeight + lineSpacing) / (singleHeight + lineSpacing) - 0.01)) : 0
         // 与 measuredFoldOverflow 同口径：只按行数判定折叠（展示审计 G4-07，
         // 300 字前置门槛已去掉，短文超 6 行也折叠）。
         let overflow = lines > 6
         var textHeight = fullHeight
         // 只有心情缀尾、无正文时占一行（bodyWithTrailingMood 仍会缀一个附件）。
         if text.isEmpty, (entry.mood ?? "").isEmpty == false { textHeight = singleHeight }
-        if overflow && !expanded { textHeight = CGFloat(6) * singleHeight }
+        if overflow && !expanded { textHeight = CGFloat(6) * singleHeight + CGFloat(5) * lineSpacing }  // 6 行显示高 = 6 × 单行高 + 5 份行间距离（lineSpacing 口径，单行不含间距）
 
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && !BearyGIF.isInlineImageKey($0, content: text, title: entry.title ?? "") }
         let hasImages = !imageKeys.isEmpty
