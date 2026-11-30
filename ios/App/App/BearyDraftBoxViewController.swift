@@ -196,11 +196,22 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         view.layer.masksToBounds = true
         buildViews()
         buildConstraints()
-        // 弹窗审计 E1-19（未覆盖的一半）：数据未到先呈现面板框架 + 加载图标，
+        // 弹窗审计 E1-19（未覆盖的一半）：无缓存时数据未到先呈现面板框架 + 加载图标，
         // 不等首轮 loadDrafts。副文案在数据到达前先藏起（无卡片可点时提示会误导），
         // renderDrafts 按实际态（列表/空态/失败态）再决定显隐；加载占位由 renderDrafts
         // 清空 listStack 时一并摘掉。
-        showLoadingState()
+        // 缓存优先 18（Li 2026-11-29 定：有缓存先画缓存、后台再刷新，加载中
+        // 不留白转圈）：先同步试读内存缓存，命中即直接画表、不立加载态，
+        // 后台读盘只做对齐；无缓存时才进加载态、等读盘回包。
+        if let cached = BearyDraftStore.cachedDrafts(forAccount: BearyDraftStore.currentAccountId) {
+            drafts = cached
+            renderDrafts()
+            draftsInitialLoaded = true
+            updatePreferredContentSize()
+            tryPlayEntrance()
+        } else {
+            showLoadingState()
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(handleDraftBoxUserChanged), name: .bearyUserDidChange, object: nil)
         loadDrafts { [weak self] in
             self?.hideLoadingState()
