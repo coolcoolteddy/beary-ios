@@ -926,10 +926,20 @@ final class BearyBlindBoxFlowViewController: UIViewController {
         }
         // 新一轮载入：此前交换的举报 / 撤回占位不带到新交换。
         exchangeHidden = false
-        setStep(.loading)
-        // 第八轮审计 03/04：发起时拍下账号与北京时间日期键；回包先校验，
-        // 任一失配（切号或跨日）即丢弃旧结果、重新为当前账号/新一天拉一次，
-        // 不写旧桶、不路由旧状态。
+        // 缓存优先：盘上已有当日镜像先按它路由（已换过→详情静默拉、
+        // 没换过→直接进选篇态），不再转圈等 /today；/today 改后台
+        // 静默对齐（见 refreshTodayInBackground），分歧时才重路由。
+        // 无镜像时镜像体全是默认值（未换过），与服务端“未换过”同路由。
+        routeFromToday(BlindBoxState.shared.todayBodyFromMirror())
+        refreshTodayInBackground()
+    }
+
+    /// 后台静默对齐 /today：成功即以服务端为准写镜像，分歧时重路由；
+    /// 失败留着缓存画出的界面，不报错、不清零。
+    /// 第八轮审计 03/04：发起时拍下账号与北京时间日期键，回包先校验，
+    /// 任一失配（切号或跨日）即丢弃旧结果、为当前账号/新一天重查，
+    /// 不写旧桶、不路由旧状态。
+    private func refreshTodayInBackground() {
         let identity = BlindBoxRequestIdentity.capture()
         // A2：再拍一份快照（账号 + 会话代次 + 北京日期）：代次变化也作废重查
         //（identity 只看账号与日期）。
@@ -948,11 +958,50 @@ final class BearyBlindBoxFlowViewController: UIViewController {
                         self.loadInitial()
                         return
                     }
-                    self.routeFromToday(body)
-                case .failure(let error):
-                    self.setStep(.error(self.todayErrorText(error)))
+                    self.alignWithToday(body)
+                case .failure:
+                    return
                 }
             }
+        }
+    }
+
+    /// /today 静默对齐后，仅当服务端状态与当前路由分歧时才重路由；
+    /// 一致时不动已画出的界面（缓存先画的收到页 / 选篇列表都不重起）。
+    private func alignWithToday(_ body: BlindBoxStateBody) {
+        // 终态（任一方撤回 / 收到篇过期 / 我撤回）以服务端为准：重路由只切
+        // 占位、不发网络；先置 exchangeHidden，防在途详情回包把占位倒退回正文。
+        if body.myWithdrawn == true || body.receivedWithdrawn == true || body.receivedExpired == true {
+            exchangeHidden = true
+            routeFromToday(body)
+            return
+        }
+        if let exchangeId = body.exchangeId, body.used == true {
+            // 新交换（id 变了）才重路由；同一交换不动已画出的收到页，
+            // 详情静默刷新已在跑（loadInitial 路由时已触发）。
+            if exchangeId != self.exchangeId {
+                routeFromToday(body)
+            }
+            return
+        }
+        if body.used == true {
+            // 已换过但无交换 id：正在选篇 / 加载时改已换占位；其余态不动。
+            if case .pool = step {
+                routeFromToday(body)
+                return
+            }
+            if case .loading = step {
+                routeFromToday(body)
+                return
+            }
+            return
+        }
+        // 未换过：只静默补入池 id，不重起选篇列表；提示行与开盒区显隐
+        // 走现成口径（updatePoolHint + setStep(.pool)）刷新，不写死文案。
+        if case .pool = step, let pooled = body.pooledEntryId, pooled.isEmpty == false, pooled != pooledEntryId {
+            pooledEntryId = pooled
+            updatePoolHint()
+            setStep(.pool)
         }
     }
 
@@ -1305,6 +1354,18 @@ final class BearyBlindBoxFlowViewController: UIViewController {
     }
 
     private func refreshExchangeDetail(id: String, silent: Bool) {
+        var silent = silent
+        // 缓存优先：上次收到条目还在，先画出来，本次只静默对齐，不转圈、
+        // 不报错；已在收到页时不重播进场过渡。
+        if exchangeHidden == false, exchangeId == id,
+           let cached = BlindBoxState.shared.cachedReceivedEntry(forExchangeId: id) {
+            if case .received = step {
+                // 已在显示，不重画。
+            } else {
+                showReceived(cached, forExchangeId: id)
+            }
+            silent = true
+        }
         if silent == false {
             // r17-m4：只有交换 ID、还没拿到正文时，先写「已换到，正在加载」
             //（setStep(.loading) 消费这行文案；静默校验不显示加载态，不动）。
@@ -1390,6 +1451,8 @@ final class BearyBlindBoxFlowViewController: UIViewController {
     private func showReceived(_ received: BlindBoxReceivedEntry, forExchangeId exchangeId: String) {
         // 渲染前最后一次校验：交换已变、或已举报 / 撤回占位，不渲染、不翻页。
         guard exchangeId == self.exchangeId, exchangeHidden == false else { return }
+        // 收到条目落盘：下次进页先画缓存、再静默刷新，不转圈等网。
+        BlindBoxState.shared.saveReceivedEntry(received, forExchangeId: exchangeId)
         self.received = received
         receivedEmotes = received.emotes ?? []
         let title = (received.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1505,6 +1568,7 @@ final class BearyBlindBoxFlowViewController: UIViewController {
                 switch result {
                 case .success(let resp):
                     self.pooledEntryId = resp.pooledEntryId ?? entryId
+                    BlindBoxState.shared.setPooledEntryId(self.pooledEntryId, forAccountId: accountId)
                     self.openHintLabel.text = "已放进池子，可以开盒了。"
                     // 第十轮审计文案 f：状态行已说明成功，不再弹同文 Toast；
                     // Toast 文案本身是 §12 定版，一字不动。
