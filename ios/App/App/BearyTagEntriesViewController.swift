@@ -30,6 +30,9 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 时为 nil，不读写快照，走旧的全屏转圈首拉）。
     private var tagCacheBucket: String?
     private let loadMoreFooterView = BearyLoadMoreFooterView()
+    /// 脚部位置重挂守卫（标签页第 9 项）：每轮数据状态只重挂一次，防布局轮次成环；
+    /// updateLoadMoreFooter 重算脚部状态时清零、给新状态一次机会。
+    private var footerPositionRemountAttempted = false
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
@@ -156,24 +159,21 @@ final class BearyTagEntriesViewController: UIViewController {
         if tagColCapConstraint?.isActive != wantColCap {
             tagColCapConstraint?.isActive = wantColCap
         }
+        verifyLoadMoreFooterPosition()
     }
 
-    /// 系统导航栏显隐：星图 push 路的导航栈留着系统栏（见 BearyDiaryStarMapViewController.openTagPage），
-    /// 本页自有顶栏会与系统栏上下叠出两套 header；进页藏栏、出页按原样还原。
-    /// modal 路（SceneDelegate.presentTagPage）栏本来就藏着，藏栏是空操作。
-    private var navBarWasHidden: Bool?
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        navBarWasHidden = navigationController?.isNavigationBarHidden
-        navigationController?.setNavigationBarHidden(true, animated: animated)
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        if let wasHidden = navBarWasHidden {
-            navigationController?.setNavigationBarHidden(wasHidden, animated: animated)
-        }
+    /// 翻页脚部位置自检（标签页第 9 项）：脚部须贴在内容底（contentSize 高 − 脚高）；
+    /// 若它盖住了行区（如挂在了内容顶附近），摘下重挂一次、令表按当前内容重算位置。
+    /// 每轮数据状态只重挂一次——重挂后仍对不上也不再动手、不成环。
+    private func verifyLoadMoreFooterPosition() {
+        guard let footer = tableView.tableFooterView, !entries.isEmpty else { return }
+        guard footer.frame.height > 0, tableView.contentSize.height > 0 else { return }
+        let expectedTop = tableView.contentSize.height - footer.frame.height
+        guard abs(footer.frame.minY - expectedTop) > 1 else { return }
+        guard !footerPositionRemountAttempted else { return }
+        footerPositionRemountAttempted = true
+        tableView.tableFooterView = nil
+        tableView.tableFooterView = loadMoreFooterView
     }
 
     private func buildTopBar() {
@@ -361,6 +361,8 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 到底“没有更多了”、失败可点重试。首屏加载／空列表时不挂脚部。
     /// 只改翻页失败展示，不动翻页触发逻辑（willDisplay 倒数第 3 行预取）与数据。
     private func updateLoadMoreFooter() {
+        // 脚部状态重算 = 新一轮数据状态，位置重挂守卫清零。
+        footerPositionRemountAttempted = false
         let state: BearyLoadMoreFooterView.State = {
             if entries.isEmpty { return .hidden }
             if loading { return .loading }
