@@ -148,7 +148,7 @@ enum BlindBoxIcons {
 // MARK: - 模型（匿名收到篇故意不含作者字段，见文件头匿名铁律）
 
 /// 匿名收到的日记：只有内容侧字段；作者字段不存在——服务端误发也直接丢弃。
-struct BlindBoxReceivedEntry: Decodable {
+struct BlindBoxReceivedEntry: Codable {
     var entryId: String?
     var title: String?
     var content: String?
@@ -343,6 +343,100 @@ final class BlindBoxState {
         return defaults.bool(forKey: myWithdrawnKey())
     }
 
+    /// 收到篇已过期（服务端 /today 或详情回包置旗）：与两撤回旗同款进镜像，
+    /// 供进页缓存路由直接判占位，不先画出已过期的旧正文再纠正。
+    var receivedExpired: Bool {
+        noteBucketChangeIfNeeded()
+        return defaults.bool(forKey: receivedExpiredKey())
+    }
+
+    private func receivedExpiredKey() -> String { return bucketPrefix() + ".receivedExpired" }
+
+    /// 已入池日记 id（服务端 /today 或入池回包置）：与交换镜像同款进桶，
+    /// 供进页缓存路由直接判开盒区显隐，不等后台 /today 才恢复。
+    var pooledEntryIdForToday: String? {
+        noteBucketChangeIfNeeded()
+        return defaults.string(forKey: pooledEntryKey())
+    }
+
+    private func pooledEntryKey() -> String { return bucketPrefix() + ".pooledEntryId" }
+
+    /// 入池成功记本地镜像：显式账号版（回包归属按发起账号，不读当前用户）。
+    func setPooledEntryId(_ entryId: String?, forAccountId accountId: Int) {
+        let prefix = bucketPrefix(forAccountId: accountId)
+        if let entryId = entryId, entryId.isEmpty == false {
+            defaults.set(entryId, forKey: prefix + ".pooledEntryId")
+        } else {
+            defaults.removeObject(forKey: prefix + ".pooledEntryId")
+        }
+        notifyBlindBoxChangeIfCurrent(prefix: prefix)
+    }
+
+    /// 上次收到条目（按 exchangeId 存）：详情无本地缓存时进页只能转圈等网；
+    /// 先画缓存、再静默刷新。存本日桶（账号＋北京日期），值内嵌 exchangeId，
+    /// 读时核对 id，不符即视为无缓存。
+    private struct CachedBlindBoxReceived: Codable {
+        var exchangeId: String
+        var entry: BlindBoxReceivedEntry
+    }
+
+    private func receivedEntryKey() -> String { return bucketPrefix() + ".receivedEntry" }
+
+    func cachedReceivedEntry(forExchangeId exchangeId: String) -> BlindBoxReceivedEntry? {
+        guard let data = defaults.data(forKey: receivedEntryKey()),
+              let cached = try? JSONDecoder().decode(CachedBlindBoxReceived.self, from: data),
+              cached.exchangeId == exchangeId else { return nil }
+        return cached.entry
+    }
+
+    func saveReceivedEntry(_ entry: BlindBoxReceivedEntry, forExchangeId exchangeId: String) {
+        saveReceivedEntry(entry, forExchangeId: exchangeId, prefix: bucketPrefix())
+    }
+
+    func saveReceivedEntry(_ entry: BlindBoxReceivedEntry, forExchangeId exchangeId: String, forAccountId accountId: Int) {
+        saveReceivedEntry(entry, forExchangeId: exchangeId, prefix: bucketPrefix(forAccountId: accountId))
+    }
+
+    private func saveReceivedEntry(_ entry: BlindBoxReceivedEntry, forExchangeId exchangeId: String, prefix: String) {
+        guard let data = try? JSONEncoder().encode(CachedBlindBoxReceived(exchangeId: exchangeId, entry: entry)) else { return }
+        defaults.set(data, forKey: prefix + ".receivedEntry")
+    }
+
+    func clearCachedReceivedEntry(forExchangeId exchangeId: String) {
+        clearCachedReceivedEntry(forExchangeId: exchangeId, prefix: bucketPrefix())
+    }
+
+    func clearCachedReceivedEntry(forExchangeId exchangeId: String, forAccountId accountId: Int) {
+        clearCachedReceivedEntry(forExchangeId: exchangeId, prefix: bucketPrefix(forAccountId: accountId))
+    }
+
+    private func clearCachedReceivedEntry(forExchangeId exchangeId: String, prefix: String) {
+        guard let data = defaults.data(forKey: prefix + ".receivedEntry"),
+              let cached = try? JSONDecoder().decode(CachedBlindBoxReceived.self, from: data),
+              cached.exchangeId == exchangeId else { return }
+        defaults.removeObject(forKey: prefix + ".receivedEntry")
+    }
+
+    private func clearCachedReceivedEntry(prefix: String) {
+        defaults.removeObject(forKey: prefix + ".receivedEntry")
+    }
+
+    /// 当日镜像拼成 /today 同款状态体，供进页缓存优先路由（routeFromToday
+    /// 原样消费，不另写一套路由）：未拉过网时全是默认值（未换过），与
+    /// 服务端“未换过”同路由——选篇态；后台 /today 随后静默对齐纠正。
+    func todayBodyFromMirror() -> BlindBoxStateBody {
+        return BlindBoxStateBody(
+            used: usedToday,
+            exchangeId: exchangeIdForToday,
+            pooledEntryId: pooledEntryIdForToday,
+            myEntryId: nil,
+            myWithdrawn: myWithdrawn,
+            receivedWithdrawn: receivedWithdrawn,
+            receivedExpired: receivedExpired,
+            received: nil
+        )
+    }
+
     func countText() -> String {
         return usedToday ? NSLocalizedString("blindbox.count.done", comment: "") : NSLocalizedString("blindbox.count.remaining", comment: "")
     }
@@ -377,6 +471,13 @@ final class BlindBoxState {
         defaults.set(exchangeId, forKey: prefix + ".exchangeId")
         defaults.set(body.receivedWithdrawn == true, forKey: prefix + ".receivedWithdrawn")
         defaults.set(body.myWithdrawn == true, forKey: prefix + ".myWithdrawn")
+        defaults.set(body.receivedExpired == true, forKey: prefix + ".receivedExpired")
+        defaults.set((body.pooledEntryId?.isEmpty == false) ? body.pooledEntryId : nil, forKey: prefix + ".pooledEntryId")
+        // 终态（任一方撤回 / 收到篇过期）时上次收到条目即失效，清掉，
+        // 不让下次进页先画出已作废的旧正文。
+        if body.myWithdrawn == true || body.receivedWithdrawn == true || body.receivedExpired == true {
+            clearCachedReceivedEntry(prefix: prefix)
+        }
     }
 
     /// 只有写进的桶仍是当前账号的桶时，才走桶变化通知与状态变化通知
@@ -406,6 +507,9 @@ final class BlindBoxState {
         defaults.set(exchangeId, forKey: prefix + ".exchangeId")
         defaults.set(false, forKey: prefix + ".receivedWithdrawn")
         defaults.set(false, forKey: prefix + ".myWithdrawn")
+        defaults.set(false, forKey: prefix + ".receivedExpired")
+        clearCachedReceivedEntry(prefix: prefix)
+        defaults.removeObject(forKey: prefix + ".pooledEntryId")
         notifyBlindBoxChangeIfCurrent(prefix: prefix)
     }
 
@@ -415,6 +519,9 @@ final class BlindBoxState {
         defaults.set(exchangeId, forKey: prefix + ".exchangeId")
         defaults.set(false, forKey: prefix + ".receivedWithdrawn")
         defaults.set(false, forKey: prefix + ".myWithdrawn")
+        defaults.set(false, forKey: prefix + ".receivedExpired")
+        clearCachedReceivedEntry(prefix: prefix)
+        defaults.removeObject(forKey: prefix + ".pooledEntryId")
         notifyBlindBoxChangeIfCurrent(prefix: prefix)
     }
 
@@ -422,12 +529,14 @@ final class BlindBoxState {
     func markMyWithdrawn(forAccountId accountId: Int) {
         let prefix = bucketPrefix(forAccountId: accountId)
         defaults.set(true, forKey: prefix + ".myWithdrawn")
+        clearCachedReceivedEntry(prefix: prefix)
         notifyBlindBoxChangeIfCurrent(prefix: prefix)
     }
 
     func markMyWithdrawn() {
         let prefix = bucketPrefix()
         defaults.set(true, forKey: prefix + ".myWithdrawn")
+        clearCachedReceivedEntry(prefix: prefix)
         notifyBlindBoxChangeIfCurrent(prefix: prefix)
     }
 
@@ -435,12 +544,14 @@ final class BlindBoxState {
     func markReceivedWithdrawn(forAccountId accountId: Int) {
         let prefix = bucketPrefix(forAccountId: accountId)
         defaults.set(true, forKey: prefix + ".receivedWithdrawn")
+        clearCachedReceivedEntry(prefix: prefix)
         notifyBlindBoxChangeIfCurrent(prefix: prefix)
     }
 
     func markReceivedWithdrawn() {
         let prefix = bucketPrefix()
         defaults.set(true, forKey: prefix + ".receivedWithdrawn")
+        clearCachedReceivedEntry(prefix: prefix)
         notifyBlindBoxChangeIfCurrent(prefix: prefix)
     }
 
