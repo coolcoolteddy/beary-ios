@@ -3672,6 +3672,14 @@ class BearyTimelineViewController: UIViewController {
         // 按日历计数复核选中日；2026-11-04 不跳日口径：空也不跳转/取消，
         // 只清挂起、走正常空态，不只靠当日面板变空。
         pendingFixSelCheck = true
+        // 缓存优先第 14 项：内存空表时不直走全量首拉挂骨架屏，先走
+        // loadTimelineCachedOrRefresh（有快照先落表再静默对齐，无快照
+        // 走 reloadTimeline 全量路径；日历/当日由该入口延后放行）。
+        // 空表无行可比互动变化，跳过 interactionSnapshot。
+        if timelineEntries.isEmpty {
+            loadTimelineCachedOrRefresh()
+            return
+        }
         let before = interactionSnapshot()
         loadTimelineFirstPage { [weak self] in
             guard let strongSelf = self else { return }
