@@ -1268,6 +1268,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             pullView.frame.size.width = tableView.bounds.width
         }
         updateInputTextViewHeight()
+        updateBottomPinSpacer()
     }
 
     /// 输入框高度跟内容走：空态一行，随输入长高，到五行封顶后框内滚动（isScrollEnabled 已开）。
@@ -1447,9 +1448,33 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         sendButton.alpha = sendButton.isEnabled ? 1 : 0.6
     }
 
+    /// 短会话贴底：内容矮于表高时 scrollToRow 滚不动（offset 被夹在顶），
+    /// 表从顶排、底部留空。表头垫一块间隔条把全表往下顶，末行落到输入栏上方。
+    /// 注意不用表尾：plain 表未翻转，表尾在末行之下、只填空白，推不动行；
+    /// 表头在首行之上，垫高即把行往下顶——同公式、改放表头才真顶起末行。
+    /// 不用 contentInset.top 补偿——那是下拉刷新的地盘，会与
+    /// begin/endCustomPullRefresh 抢同一字段。
+    /// 补后 contentSize≈表高，isNearBottom 的算式仍成立（offset 0 即判到底）；
+    /// 翻旧锚点按 rectForRow 算：短内容时前插行、表头同量缩，行位置不动；
+    /// 内容长于表时表头为 0，锚点逻辑与原来完全一致。
+    /// contentSize 含表头自身高度，算间隔先减掉它，否则两次调用会来回翻转。
+    private func updateBottomPinSpacer() {
+        tableView.layoutIfNeeded()
+        let rowsHeight = tableView.contentSize.height - (tableView.tableHeaderView?.bounds.height ?? 0)
+        let gap = tableView.bounds.height - rowsHeight - tableView.adjustedContentInset.bottom
+        let height = messages.isEmpty ? 0 : max(0, gap)
+        if let header = tableView.tableHeaderView, header.bounds.height == height {
+            return
+        }
+        let spacer = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: height))
+        spacer.backgroundColor = .clear
+        tableView.tableHeaderView = spacer
+    }
+
     private func scrollToBottomIfNeeded() {
         guard !messages.isEmpty else { return }
         tableView.layoutIfNeeded()
+        updateBottomPinSpacer()
         let path = IndexPath(row: messages.count - 1, section: 0)
         tableView.scrollToRow(at: path, at: .bottom, animated: false)
     }
@@ -2189,13 +2214,19 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     }
 
     private func loadLatest() {
-        guard let userId = peer.id else { return }
+        guard let userId = peer.id else {
+            endCustomPullRefresh()
+            return
+        }
         guard SessionManager.shared.isLoggedIn else {
             endCustomPullRefresh()
             onRequireLogin?()
             return
         }
-        guard ensureIdentityCurrent() else { return }
+        guard ensureIdentityCurrent() else {
+            endCustomPullRefresh()
+            return
+        }
         // 分开加载态：翻旧在途时下拉刷新不再被共用锁静默吞掉——排队，
         // 刷新控件保持转圈（可见反馈），翻旧结束即跑这次刷新；
         // 翻旧在途蕴含 hasMoreOlder（loadOlder 守卫），无更早消息时翻旧根本跑不起来，
