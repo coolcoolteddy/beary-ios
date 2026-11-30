@@ -907,8 +907,17 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 不换行、横向滚动、高度钉死一行，视觉与原单行框一致）。用 TextKit 1
     /// 容器创建（与正文 textView 同款）：GIF 覆盖层要走 layoutManager 算
     /// 附件矩形，默认 TextKit 2 的 layoutManager 不可用；单行横向滚动
-    /// 行为与 TextKit 1 无差别。
-    private let headlineField = UITextView(frame: .zero, textContainer: NSTextContainer())
+    /// 行为与 TextKit 1 无差别。显式建栈：裸 NSTextContainer() 无
+    /// layoutManager，iOS 27.3 上 UITextView 隐式接 TextKit 1 栈时断言
+    /// 崩溃（137 实证：点“+”即崩，见 init 内属性初始化）。
+    private let headlineField: UITextView = {
+        let textStorage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        textStorage.addLayoutManager(layoutManager)
+        let textContainer = NSTextContainer(size: .zero)
+        layoutManager.addTextContainer(textContainer)
+        return UITextView(frame: .zero, textContainer: textContainer)
+    }()
     private let headlinePlaceholderLabel = UILabel()
     private let headlineClearButton = UIButton(type: .system)
     /// 审计三轮第 2 项：清除钮 44pt 透明命中容器——视觉钮仍 22pt 不动，
