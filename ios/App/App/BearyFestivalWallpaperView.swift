@@ -307,7 +307,7 @@ public final class BearyFestivalWallpaperView: UIView {
 
     private func spring(_ id: String, _ t: Double, _ x: Double, _ y: Double, _ still: Bool) -> Pose {
         let sway = still ? 0 : sin(2 * .pi * t) * 0.038 + sin(4 * .pi * t) * 0.013
-        let swing = sway + 0.21 * x
+        let swing = sway - 0.21 * x
         let topX = -sin(swing) * 109
         let topY = cos(swing) * 109 - 109
         let warmth = clamp(0.52 + 0.36 * x - 0.24 * y)
@@ -319,7 +319,7 @@ public final class BearyFestivalWallpaperView: UIView {
             p.y = topY + y * 7
             p.alpha = id == "amber" ? glow * (0.36 + 0.64 * warmth) : glow * (0.87 - 0.60 * warmth)
         case "lanternShadow":
-            p.x = topX * 0.56 - x * 23
+            p.x = topX * 0.56 + x * 23
             p.y = topY - y * 10
             p.alpha = 0.58 + 0.19 * y
         case "cord":
