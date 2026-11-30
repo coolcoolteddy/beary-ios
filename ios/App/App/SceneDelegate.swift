@@ -3115,7 +3115,9 @@ final class BearyChromeViewController: UIViewController {
                 guard let self = self else { return }
                 switch result {
                 case .success:
-                    self.timelineVC?.reloadTimeline()
+                    // 缓存优先第 15 条：撤销恢复先画快照再静默对齐，
+                    // 无快照时该方法内部回落 reloadTimeline，行为不变。
+                    self.timelineVC?.loadTimelineCachedOrRefresh()
                     self.feedVC?.refreshAll()
                     self.profileVC?.reloadProfile()
                 case .failure:
