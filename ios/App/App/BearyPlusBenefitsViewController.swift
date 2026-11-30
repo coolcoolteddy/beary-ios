@@ -14,8 +14,8 @@ final class BearyPlusBenefitsViewController: UIViewController {
 
     private struct BenefitItem {
         let icon: String
-        let nameKey: String
-        let descKey: String
+        let name: String
+        let desc: String
     }
 
     private struct BenefitGroup {
@@ -23,25 +23,14 @@ final class BearyPlusBenefitsViewController: UIViewController {
         let items: [BenefitItem]
     }
 
-    private let groups: [BenefitGroup] = [
-        BenefitGroup(nameKey: "plus.benefits.group.diary", items: [
-            BenefitItem(icon: "icon_upload", nameKey: "plus.benefit.upload", descKey: "plus.benefit.upload_desc"),
-            BenefitItem(icon: "icon_edit", nameKey: "plus.benefit.edit", descKey: "plus.benefit.edit_desc"),
-            BenefitItem(icon: "icon_pin", nameKey: "plus.benefit.pin", descKey: "plus.benefit.pin_desc"),
-            BenefitItem(icon: "icon_eye_off", nameKey: "plus.benefit.privacy_shield", descKey: "plus.benefit.privacy_shield_desc"),
-        ]),
-        BenefitGroup(nameKey: "plus.benefits.group.cover", items: [
-            BenefitItem(icon: "icon_image", nameKey: "plus.benefit.image", descKey: "plus.benefit.image_desc"),
-            BenefitItem(icon: "icon_calendar", nameKey: "plus.benefit.calendar", descKey: "plus.benefit.calendar_desc"),
-            BenefitItem(icon: "icon_star", nameKey: "plus.benefit.star", descKey: "plus.benefit.star_desc"),
-        ]),
-        BenefitGroup(nameKey: "plus.benefits.group.review", items: [
-            BenefitItem(icon: "icon_chart", nameKey: "plus.benefit.chart", descKey: "plus.benefit.chart_desc"),
-            BenefitItem(icon: "icon_mail", nameKey: "plus.benefit.mail", descKey: "plus.benefit.mail_desc"),
-            BenefitItem(icon: "icon_sparkles", nameKey: "plus.benefit.sparkles", descKey: "plus.benefit.sparkles_desc"),
-            BenefitItem(icon: "icon_trash", nameKey: "plus.benefit.trash", descKey: "plus.benefit.trash_desc"),
-        ]),
-    ]
+    /// 展开页分组：读服务端配置（store 内置默认兜底）；组名仍走本地化，组内项是服务端文案。
+    private var groups: [BenefitGroup] {
+        BearyPlusBenefitsStore.shared.groupedBenefits.map { entry in
+            BenefitGroup(nameKey: entry.group.nameKey, items: entry.items.map {
+                BenefitItem(icon: $0.icon, name: $0.title, desc: $0.desc)
+            })
+        }
+    }
 
     private let topBarView = UIView()
 
@@ -238,7 +227,8 @@ final class BearyPlusBenefitsViewController: UIViewController {
         row.axis = .horizontal
         row.spacing = BearySpace.sm
         row.alignment = .top
-        let iconView = UIImageView(image: BearyIconImages.image(named: item.icon, pointSize: 22))
+        // 图标取不到（admin 填错名）时退到 icon_star，不留空位。
+        let iconView = UIImageView(image: BearyIconImages.image(named: item.icon, pointSize: 22) ?? BearyIconImages.image(named: "icon_star", pointSize: 22))
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.tintColor = BearyColors.ink
         iconView.contentMode = .scaleAspectFit
@@ -257,14 +247,14 @@ final class BearyPlusBenefitsViewController: UIViewController {
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.textColor = BearyColors.ink
         nameLabel.numberOfLines = 0
-        nameLabel.text = NSLocalizedString(item.nameKey, comment: "")
+        nameLabel.text = item.name
         let descLabel = UILabel()
         descLabel.translatesAutoresizingMaskIntoConstraints = false
         descLabel.font = BearyDynamicType.plusNoteFont()
         descLabel.adjustsFontForContentSizeCategory = true
         descLabel.textColor = BearyColors.gray
         descLabel.numberOfLines = 0
-        descLabel.text = NSLocalizedString(item.descKey, comment: "")
+        descLabel.text = item.desc
         textColumn.addArrangedSubview(nameLabel)
         textColumn.addArrangedSubview(descLabel)
         row.addArrangedSubview(iconView)
