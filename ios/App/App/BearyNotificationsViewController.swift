@@ -272,14 +272,22 @@ final class BearyNotificationsViewController: UIViewController {
     private let skeletonRowCount = 3
     /// 首拉骨架是否在屏——与 .loading 同条件（首拉在途、无旧数据、尚未显示过一页）；
     /// 有旧数据／缓存秒显时不出骨架，保留内容后台刷新。
+    /// 缓存优先第 9 条：磁盘快照未回包时不断言骨架——内存 miss 时快照在
+    /// ioQueue 上异步回包，同步断言会先闪 3 行骨架再被快照换掉；等旗期间
+    /// 行数回 0、态容器只剩背景色（与页底色同色，见 stateContainer），
+    /// 快照回包（有无快照、贴上与否都算）后清旗、重算再断言。
     private var showingSkeleton: Bool {
-        visibleState == .loading
+        visibleState == .loading && !isAwaitingNotificationSnapshot
     }
     private var hasDisplayedPage = false
     /// 审计四轮增量 02：通知快照回填代次——切号／401 清场即 +1，在途旧号
     /// 快照回包凭此丢弃（只比账号不够——切走又切回同一账号时 uid 相同，
     /// 代次仍能拦住旧快照；与 #918 私信页 snapshotGeneration 同口径）。
     private var snapshotGeneration: UInt64 = 0
+    /// 缓存优先第 9 条：首屏骨架等磁盘快照回包后再断言——内存 miss 时
+    /// loadNotificationSnapshot 发起即立旗，磁盘回调（主线程）回包即清旗；
+    /// 只在单次首屏快照往返内有效，不碰翻页与后续刷新。
+    private var isAwaitingNotificationSnapshot = false
     private var hasSuccessfulLoad = false
     /// 第 7 轮 #2：当前已显示页所属账号——applyCachedNotificationPage
     /// 与整页成功加载时落袋；saveNotificationCache 只凭它写盘，
@@ -778,8 +786,21 @@ final class BearyNotificationsViewController: UIViewController {
         // 第 7 轮 #2：另捕获鉴权代际——磁盘 IO 在后台队列，回包时
         // authEpoch 已变说明其间登录态变迁过，旧快照直接丢弃。
         let requestEpoch = BearyAPI.shared.authEpoch
+        // 缓存优先第 9 条：发起即立等旗，首屏骨架等本次磁盘回包后再断言。
+        isAwaitingNotificationSnapshot = true
         BearyNotificationCache.load(bucket: "\(uid)") { [weak self] snap in
-            guard let self = self, let snap = snap, !snap.items.isEmpty else { return }
+            guard let self = self else { return }
+            // 缓存优先第 9 条：快照回包即清等旗（有无快照、贴上与否都算），
+            // 再重算首屏可见态——无快照时骨架才在此刻断言；有快照已由
+            // applyCachedNotificationPage 铺上旧列表，骨架不再闪。
+            defer {
+                self.isAwaitingNotificationSnapshot = false
+                self.refreshVisibleState()
+                if self.showingSkeleton {
+                    self.tableView.reloadData()
+                }
+            }
+            guard let snap = snap, !snap.items.isEmpty else { return }
             // 回填三重门禁：账号须与请求时一致；页面代次须未变；尚未显示过页——
             // 否则旧快照会贴到新账号界面上（handleUserChanged 复位 hasDisplayedPage
             // 后，单凭该旗拦不住在途旧快照）。
