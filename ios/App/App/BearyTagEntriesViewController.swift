@@ -158,6 +158,24 @@ final class BearyTagEntriesViewController: UIViewController {
         }
     }
 
+    /// 系统导航栏显隐：星图 push 路的导航栈留着系统栏（见 BearyDiaryStarMapViewController.openTagPage），
+    /// 本页自有顶栏会与系统栏上下叠出两套 header；进页藏栏、出页按原样还原。
+    /// modal 路（SceneDelegate.presentTagPage）栏本来就藏着，藏栏是空操作。
+    private var navBarWasHidden: Bool?
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navBarWasHidden = navigationController?.isNavigationBarHidden
+        navigationController?.setNavigationBarHidden(true, animated: animated)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if let wasHidden = navBarWasHidden {
+            navigationController?.setNavigationBarHidden(wasHidden, animated: animated)
+        }
+    }
+
     private func buildTopBar() {
         view.addSubview(topBarView)
         topBarView.addSubview(topBackButton)
