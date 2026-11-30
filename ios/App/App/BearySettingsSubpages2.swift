@@ -863,7 +863,10 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                     self.sessionsFailed = false
                     self.sessionsCountText = resp.deviceCountText
                 case .failure:
-                    self.sessionsFailed = true
+                    // 缓存优先第 19 条：已有快照行时刷新失败留行，不置失败态。
+                    if (self.sessions ?? []).isEmpty {
+                        self.sessionsFailed = true
+                    }
                 }
                 self.render()
             }
@@ -935,8 +938,15 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
     }
 
     @objc private func devicesRowTapped() {
+        // 缓存优先第 19 条：[] 有两种意思——“已确认是空”与“还没拉到”。
+        // 还没拉到时传 nil，让设备页接共享加载等回包，别先画“暂无登录设备”。
+        let sessionsForDevices: [BearyAccountSession]? = {
+            if let list = sessions, !list.isEmpty { return list }
+            if sessionsFailed { return sessions }
+            return nil
+        }()
         let vc = BearyDevicesViewController(
-            sessions: sessions,
+            sessions: sessionsForDevices,
             failed: sessionsFailed,
             countText: sessionsCountText,
             sharedLoad: sessionsLoad)
