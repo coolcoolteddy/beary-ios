@@ -3097,12 +3097,64 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
 
 // MARK: - 消息 Cell（左右气泡 + 时间；无自绘图形）
 
+/// 气泡蒙版跟随自身布局（fix/dm-bubble-stale-mask）：蒙版由视图自己的
+/// layoutSubviews 按当前 bounds 重建，不再由 cell 集中刷新——configure 只改
+/// cornerRadii，复用／原地刷新后 bounds 变宽也不留旧窄蒙版切文字。
+private final class BearyBubbleView: UIView {
+    private let maskLayer = CAShapeLayer()
+    var cornerRadii: (topLeft: CGFloat, topRight: CGFloat, bottomLeft: CGFloat, bottomRight: CGFloat) = (BearyCorners.single, BearyCorners.single, BearyCorners.single, BearyCorners.single) {
+        didSet { setNeedsLayout() }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.mask = maskLayer
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        layer.mask = maskLayer
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { maskLayer.path = nil; return }
+        maskLayer.frame = bounds
+        maskLayer.path = BearyDMMessageCell.roundedRectPath(in: bounds, topLeft: cornerRadii.topLeft, topRight: cornerRadii.topRight, bottomLeft: cornerRadii.bottomLeft, bottomRight: cornerRadii.bottomRight).cgPath
+    }
+}
+
+/// 私信发图同法：图片视图与文字气泡是同一蒙版过期问题，蒙版同样由自身布局重建。
+private final class BearyMaskedImageView: UIImageView {
+    private let maskLayer = CAShapeLayer()
+    var cornerRadii: (topLeft: CGFloat, topRight: CGFloat, bottomLeft: CGFloat, bottomRight: CGFloat) = (BearyCorners.single, BearyCorners.single, BearyCorners.single, BearyCorners.single) {
+        didSet { setNeedsLayout() }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.mask = maskLayer
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        layer.mask = maskLayer
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { maskLayer.path = nil; return }
+        maskLayer.frame = bounds
+        maskLayer.path = BearyDMMessageCell.roundedRectPath(in: bounds, topLeft: cornerRadii.topLeft, topRight: cornerRadii.topRight, bottomLeft: cornerRadii.bottomLeft, bottomRight: cornerRadii.bottomRight).cgPath
+    }
+}
+
 private final class BearyDMMessageCell: UITableViewCell {
 
     private let mineStack = UIStackView()
     private let theirsStack = UIStackView()
-    private let mineBubble = UIView()
-    private let theirsBubble = UIView()
+    private let mineBubble = BearyBubbleView()
+    private let theirsBubble = BearyBubbleView()
     private let mineTextLabel = UILabel()
     private let theirsTextLabel = UILabel()
     private let mineTimeLabel = UILabel()
@@ -3110,13 +3162,11 @@ private final class BearyDMMessageCell: UITableViewCell {
     // 私信发图（2026-11-29）：图片视图进栈（引用块之下、文字气泡之上），
     // 无图时隐藏、栈自动不占位；纯图片行把文字气泡一并藏起（见 configure）。
     // 宽 240 封顶、按原图比例定高（上限 320，超高按 aspectFill 裁剪）；
-    // 圆角与文字气泡同 single，连发贴紧角走同一蒙版（见 updateBubbleMasks）。
-    private let mineImageView = UIImageView()
-    private let theirsImageView = UIImageView()
+    // 圆角与文字气泡同 single，连发贴紧角走同一蒙版（见 BearyMaskedImageView）。
+    private let mineImageView = BearyMaskedImageView(frame: .zero)
+    private let theirsImageView = BearyMaskedImageView(frame: .zero)
     private var mineImageAspectConstraint: NSLayoutConstraint?
     private var theirsImageAspectConstraint: NSLayoutConstraint?
-    private let mineImageMask = CAShapeLayer()
-    private let theirsImageMask = CAShapeLayer()
     /// 图片宽／高上限（见上）。宽约束与高上限建一次常驻；宽高比约束按条重建
     ///（multiplier 建后不可改），无图时停用。
     private static let imageDisplayWidth: CGFloat = 240
@@ -3198,11 +3248,9 @@ private final class BearyDMMessageCell: UITableViewCell {
     /// 私信时间分组（2026-11-18 Li 定）：组内气泡贴紧，改边距只改这四个约束。
     private var mineTopConstraint: NSLayoutConstraint!
     /// 气泡连发圆角（预览 v11）：与前后同发件人消息的贴紧关系，由 configure 按时间分组传入；
-    /// layoutSubviews 时按它给气泡蒙版换角（见 updateBubbleMasks）。
+    /// configure 按它给气泡换角（见 BearyBubbleView）。
     private var bubbleHasPrevious = false
     private var bubbleHasNext = false
-    private let mineBubbleMask = CAShapeLayer()
-    private let theirsBubbleMask = CAShapeLayer()
     private var mineBottomConstraint: NSLayoutConstraint!
     private var theirsTopConstraint: NSLayoutConstraint!
     private var theirsBottomConstraint: NSLayoutConstraint!
@@ -3257,7 +3305,7 @@ private final class BearyDMMessageCell: UITableViewCell {
         // 私信发图图片视图：进栈顶（引用块随后插到 0 位，即引用块之下、
         // 气泡之上）；宽 240 封顶、高上限 320、圆角 single；点按开灯箱、
         // 左滑进回复态（与气泡同手势，见 handleSwipePan）。
-        for (stack, imageView, mask) in [(mineStack, mineImageView, mineImageMask), (theirsStack, theirsImageView, theirsImageMask)] as [(UIStackView, UIImageView, CAShapeLayer)] {
+        for (stack, imageView) in [(mineStack, mineImageView), (theirsStack, theirsImageView)] as [(UIStackView, UIImageView)] {
             imageView.translatesAutoresizingMaskIntoConstraints = false
             imageView.contentMode = .scaleAspectFill
             imageView.clipsToBounds = true
@@ -3265,7 +3313,6 @@ private final class BearyDMMessageCell: UITableViewCell {
             imageView.backgroundColor = BearyColors.surface2
             imageView.isHidden = true
             imageView.isUserInteractionEnabled = true
-            imageView.layer.mask = mask
             let tap = UITapGestureRecognizer(target: self, action: #selector(imageTapped))
             imageView.addGestureRecognizer(tap)
             let pan = UIPanGestureRecognizer(target: self, action: #selector(handleSwipePan(_:)))
@@ -3277,10 +3324,8 @@ private final class BearyDMMessageCell: UITableViewCell {
             width.isActive = true
             imageView.heightAnchor.constraint(lessThanOrEqualToConstant: Self.imageDisplayMaxHeight).isActive = true
         }
-        // 连发圆角走蒙版（四角可各取不同半径，见 updateBubbleMasks）；
+        // 连发圆角走蒙版（四角可各取不同半径，见 BearyBubbleView）；
         // cornerRadius 仍保留作蒙版未生效前的底色。
-        mineBubble.layer.mask = mineBubbleMask
-        theirsBubble.layer.mask = theirsBubbleMask
         mineTopConstraint = mineStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6)
         mineBottomConstraint = mineStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6)
         theirsTopConstraint = theirsStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6)
@@ -3405,13 +3450,12 @@ private final class BearyDMMessageCell: UITableViewCell {
             mineWidthCap.isActive = wide
             theirsWidthCap.isActive = wide
         }
-        updateBubbleMasks()
     }
 
     /// 四角可各取不同圆角的圆角矩形路径（气泡连发用；layer.maskedCorners
     /// 只支持单一半径，做不出“贴紧侧小圆角、其余侧 single”的组合）。
     /// 半径各自夹到边长一半以内；零尺寸返回空路径。
-    private static func roundedRectPath(in rect: CGRect, topLeft: CGFloat, topRight: CGFloat, bottomLeft: CGFloat, bottomRight: CGFloat) -> UIBezierPath {
+    fileprivate static func roundedRectPath(in rect: CGRect, topLeft: CGFloat, topRight: CGFloat, bottomLeft: CGFloat, bottomRight: CGFloat) -> UIBezierPath {
         let maxRadius = min(rect.width, rect.height) / 2
         let tl = min(max(topLeft, 0), maxRadius)
         let tr = min(max(topRight, 0), maxRadius)
@@ -3445,25 +3489,6 @@ private final class BearyDMMessageCell: UITableViewCell {
         if hasPrevious && hasNext { return (small, big, small, big) }
         if hasPrevious { return (small, big, big, big) }
         return (big, big, small, big)
-    }
-
-    /// 按当前连发位置给两侧气泡换蒙版；bounds 未定（复用初态）时先清掉，
-    /// 待 layoutSubviews 拿到实尺寸再补。隐藏侧的气泡一并算，无额外开销。
-    private func updateBubbleMasks() {
-        for (bubble, mask, isMine) in [(mineBubble, mineBubbleMask, true), (theirsBubble, theirsBubbleMask, false)] as [(UIView, CAShapeLayer, Bool)] {
-            guard bubble.bounds.width > 0, bubble.bounds.height > 0 else { mask.path = nil; continue }
-            let radii = bubbleCornerRadii(isMine: isMine, hasPrevious: bubbleHasPrevious, hasNext: bubbleHasNext)
-            mask.frame = bubble.bounds
-            mask.path = Self.roundedRectPath(in: bubble.bounds, topLeft: radii.topLeft, topRight: radii.topRight, bottomLeft: radii.bottomLeft, bottomRight: radii.bottomRight).cgPath
-        }
-        // 私信发图：图片视图与文字气泡同角（贴紧侧小圆角、其余 single）；
-        // 无图时不画（隐藏侧 bounds 为 0 即清掉）。
-        for (imageView, mask, isMine) in [(mineImageView, mineImageMask, true), (theirsImageView, theirsImageMask, false)] as [(UIImageView, CAShapeLayer, Bool)] {
-            guard !imageView.isHidden, imageView.bounds.width > 0, imageView.bounds.height > 0 else { mask.path = nil; continue }
-            let radii = bubbleCornerRadii(isMine: isMine, hasPrevious: bubbleHasPrevious, hasNext: bubbleHasNext)
-            mask.frame = imageView.bounds
-            mask.path = Self.roundedRectPath(in: imageView.bounds, topLeft: radii.topLeft, topRight: radii.topRight, bottomLeft: radii.bottomLeft, bottomRight: radii.bottomRight).cgPath
-        }
     }
 
     @objc private func failTapped() {
@@ -3579,11 +3604,14 @@ private final class BearyDMMessageCell: UITableViewCell {
         mineBottomConstraint.constant = -6
         theirsTopConstraint.constant = 6
         theirsBottomConstraint.constant = -6
-        // 气泡连发圆角：复用不得把上一行的贴紧蒙版带给下一行。
+        // 气泡连发圆角：复用不得把上一行的贴紧角带给下一行。
         bubbleHasPrevious = false
         bubbleHasNext = false
-        mineBubbleMask.path = nil
-        theirsBubbleMask.path = nil
+        let resetRadii = (BearyCorners.single, BearyCorners.single, BearyCorners.single, BearyCorners.single)
+        mineBubble.cornerRadii = resetRadii
+        theirsBubble.cornerRadii = resetRadii
+        mineImageView.cornerRadii = resetRadii
+        theirsImageView.cornerRadii = resetRadii
         lastCreatedAtMs = nil
         isUnconfirmed = false
         // 失败 alert 与重发闭包不得串行（复用 cell 默认无 alert）。
@@ -3673,6 +3701,12 @@ private final class BearyDMMessageCell: UITableViewCell {
         // showTime＝组尾即无下一条），与时间显示同一口径，不另算分组。
         bubbleHasPrevious = tightTop
         bubbleHasNext = !showTime
+        // 蒙版跟随自身布局：这里只换角，蒙版由 BearyBubbleView／
+        // BearyMaskedImageView 各自的 layoutSubviews 按新 bounds 重建。
+        mineBubble.cornerRadii = bubbleCornerRadii(isMine: true, hasPrevious: bubbleHasPrevious, hasNext: bubbleHasNext)
+        theirsBubble.cornerRadii = bubbleCornerRadii(isMine: false, hasPrevious: bubbleHasPrevious, hasNext: bubbleHasNext)
+        mineImageView.cornerRadii = mineBubble.cornerRadii
+        theirsImageView.cornerRadii = theirsBubble.cornerRadii
         // 失败 alert 只挂本人行；对方行、成功行一律不画。
         failButton.isHidden = !(isMine && showFail)
         // 审计四轮 11：失败态变化时同步更新无障碍说明（复用 cell 不得串行）。
