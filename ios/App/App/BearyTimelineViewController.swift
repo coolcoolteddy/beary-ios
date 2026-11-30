@@ -1265,7 +1265,10 @@ final class BearyTimelineCell: UITableViewCell {
         cardStack.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.spacing = 0
-        cardStack.setCustomSpacing(12, after: metaStack)
+        // 时间行→正文 0：28pt 高的时间行已把 13pt 时间字垂直居中，时间字下方
+        // 自带约 9pt 留白，这 9pt 即充当 meta→正文间距；再加 12pt 栈间距是
+        // 时间行→正文空白三段之一。
+        cardStack.setCustomSpacing(0, after: metaStack)
         // 标题→正文 6（2026-11-05 ChatGPT 间距跟进，与卡片/详情一致，#904 为 4）。
         cardStack.setCustomSpacing(6, after: titleLabel)
         cardStack.setCustomSpacing(14, after: contentLabel)
@@ -1735,6 +1738,11 @@ final class BearyTimelineCell: UITableViewCell {
         limitedBubbleWrapView.removeFromSuperview()
         cardStackReference?.insertArrangedSubview(contentLabel, at: 2)
         cardStackReference?.insertArrangedSubview(titleLabel, at: 1)
+        // #2890 回归：UIStackView 移除 arrangedSubview 时丢掉它的 custom spacing，
+        // 重插不恢复；configure 只重补标题后间距，从不重补正文后 14pt，任何曾显示
+        // 过限时篇的 cell 复用为普通篇后正文下方永久少 14pt（18pt 而非约 32pt）。
+        // 放函数内一次覆盖 prepareForReuse 与 configure 两路调用点。
+        cardStackReference?.setCustomSpacing(14, after: contentLabel)
     }
 
     func configure(entry: Entry) {
@@ -1897,8 +1905,11 @@ final class BearyTimelineCell: UITableViewCell {
         // 8-13 保留 1.75（不统一 1.6）：网页版时间线正文 .tl-text 即
         // 16.5px/1.75（worker.js 前端快照 :435，2026-10-27 版，与本行
         // 16.5/1.75 同值；首页卡片 1.6 是另一口径，不混用）。
+        // lineSpacing 代替 lineHeightMultiple：行距 pitch 与 1.75 倍同值
+        // （19.1＋14.3＝33.4pt），但只加行间距离、不垫首行顶——
+        // lineHeightMultiple 会在首行顶上垫约 17pt，是时间行→正文空白三段之一。
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = 1.75
+        paragraph.lineSpacing = BearyDynamicType.diaryBodyFont().lineHeight * 0.75
         paragraph.lineBreakMode = .byCharWrapping
         let body = entry.content ?? ""
         // 审计 P2-12：标题行（卡片同款，空标题不占位；stack 里隐藏行不占高）。
@@ -7062,13 +7073,13 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         return sections[section].entries.count
     }
 
-    /// 时间线行高估算（正文行高倍数 1.75、不折叠，与卡片 1.6/6 行封顶不同口径，
-    /// 见 configure 内 8-13 注释）。正文列宽按约束取：内容列左 36 + 栈左右各 16，
+    /// 时间线行高估算（正文行距与 1.75 倍同值、lineSpacing 口径，不折叠，与卡片
+    /// 1.6/6 行封顶不同口径，见 configure 内 8-13 注释）。正文列宽按约束取：内容列左 36 + 栈左右各 16，
     /// 右 16，共 84。引用卡/足行等可变行取固定近似值，允许几十 pt 误差。
     private func estimatedTimelineRowHeight(for entry: Entry, tableWidth: CGFloat) -> CGFloat {
         let contentWidth = max(0, tableWidth - 84)
         let text = entry.content ?? ""
-        let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineHeightMultiple: 1.75)
+        let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.diaryBodyFont().lineHeight * 0.75)
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && !BearyGIF.isInlineImageKey($0, content: text, title: entry.title ?? "") }
         let hasImages = !imageKeys.isEmpty
         let hasTitle = !(entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
