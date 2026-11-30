@@ -8,7 +8,7 @@
 // 列内（2026-11-05 日记布局统一，与卡片同一套）：头像 40 + 间距 12 + 头行
 // （@ 行 12 粗体橙 + 13 图标在作者行上方；作者行名 16.5 粗体、皇冠 19
 // 带 drop-shadow、垫片吸宽、时间 13 灰、天气 15 灰、心情 13 灰 + 20 熊图，按文字
-// 基线对齐）；头行之下是全宽正文栈：标题 16.5 粗体（放开换行）→正文 16/1.6，
+// 基线对齐）；头行之下是全宽正文栈：标题 16.5 粗体（放开换行）→正文 16（行距 lineHeight×0.6），
 // 标题与正文同左缘、同宽，左右与内容列齐平，不再缩进到昵称位置。
 // 引用卡（BearyQuoteCardView，viewer 实时判定）；横向 216 图片条（间距 8、圆角 12、
 // 宽按宽高比 0.55–2.22 倍高夹取、无尺寸默认 280、无图高 0）；操作行赞左、收藏紧邻赞右、分享钉右缘
@@ -2104,7 +2104,7 @@ final class BearyDetailViewController: UIViewController {
         titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         titleLabel.isHidden = trimmedTitle.isEmpty
 
-        // 正文 16pt（diaryBodyFont 即 scaled 16），行高 1.6（首页卡片口径）。
+        // 正文 16pt（diaryBodyFont 即 scaled 16），行距 lineHeight×0.6（首页卡片口径）。
         // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2（见 detailBodyAttributedText）。
         // 限时篇与普通卡同字号：16pt（见 BearyEphemeral.bodyFontSize；短句 19／长文 16.5 已作废）。
         // 旧心情改位：心情缀正文末尾（见 detailBodyAttributedText）。
@@ -2132,11 +2132,11 @@ final class BearyDetailViewController: UIViewController {
     /// 深浅变体按当前 trait 取，主题切换时由 trait handler 重建正文。
     private func detailBodyAttributedText(_ content: String, moodKey: String?, fontSize: CGFloat = 16) -> NSAttributedString {
         // 正文仅表情放大：1–3 个表情（含 [mood:]/[gif:] 记号）时字号 ×2（与写日记页 #1964、卡片同口径）；
-        // 行高倍数 1.6 跟字号走；心情缀尾附件按生效字号 ×1.875。
+        // 行间距 font.lineHeight × 0.6 跟字号走（行 pitch 与 1.6 倍同值，首行顶不垫空白）；心情缀尾附件按生效字号 ×1.875。
         // 限时篇字号由调用方按 BearyEphemeral.bodyFontSize 传入（与普通卡一致，16pt）。
         let font = BearyText.effectiveBodyFont(BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: fontSize)), for: content)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = 1.6
+        paragraph.lineSpacing = font.lineHeight * 0.6
         paragraph.lineBreakMode = .byCharWrapping
         // 内联心情：正文里的记号先转回熊脸附件（与编辑器同一中间层）。
         // 内联 GIF 同款：记号按 entry.images 解析，动画走覆盖层播（见 refreshGIFOverlays）。
