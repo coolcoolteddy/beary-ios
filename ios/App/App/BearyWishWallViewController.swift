@@ -312,7 +312,7 @@ private final class WishRowView: UIView {
         detailLabel.text = newDetail
         detailLabel.isHidden = newDetail.isEmpty
         let author = item.authorName ?? NSLocalizedString("emote.posters.fallback_display_name", comment: "")
-        let time = item.createdAt.map { BearyVisibilityText.diaryTimeString(publishedAtMs: $0) ?? BearyDiaryCardCell.feedTimeString(ms: $0) } ?? ""
+        let time = item.createdAt.map { BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: $0) ?? BearyDiaryCardCell.feedTimeString(ms: $0) } ?? ""
         // 乐观更新·许愿发起：临时行尚未落库，没有可信时间，meta 行显示“发送中”。
         metaLabel.text = isPending ? "\(author) · \(NSLocalizedString("wish.create.sending", comment: ""))" : (time.isEmpty ? author : "\(author) · \(time)")
         let up = item.upCount ?? 0

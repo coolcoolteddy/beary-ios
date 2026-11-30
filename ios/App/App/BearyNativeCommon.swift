@@ -5131,6 +5131,7 @@ enum BearyVisibilityText {
     /// 显示，见 BearyLocalizedDate.slashDateTimeString）。时区：传入日记时区，
     /// nil = 设备时区（日记时区由 #2094 接线，在此之前按设备时区显示，不再写死北京）。
     /// 相对时间部分与 publishedRelativeString 同口径；#2108 的昨天／前天口径落地后同步改这里。
+    /// 2026-11-30 Li 定：本函数只供广场用；广场外日记时间一律绝对，见 diaryAbsoluteTimeString。
     static func diaryTimeString(publishedAtMs: Int?, timeZone: TimeZone? = nil) -> String? {
         guard let ms = publishedAtMs, ms > 0 else { return nil }
         let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
@@ -5139,6 +5140,18 @@ enum BearyVisibilityText {
         if diff < 3600 { return BearyLocalizedDate.diaryMinutesString(Int(diff / 60)) }
         if diff < 24 * 3600 { return BearyLocalizedDate.diaryHoursString(Int(diff / 3600)) }
         if diff < 7 * 24 * 3600 { return BearyLocalizedDate.diaryDaysString(Int(diff / (24 * 3600))) }
+        return BearyLocalizedDate.slashDateString(from: date, timeZone: timeZone)
+    }
+
+    /// 广场外日记时间（2026-11-30 Li 定，覆盖 11-25「时间线 7 天内相对时间」）：
+    /// 一律“/”绝对日期（同年只写月日、跨年带年，月日顺序跟地区走），不带时分
+    /// （时分只在详情页显示，见 BearyLocalizedDate.slashDateTimeString）。
+    /// 适用：时间线、个人页、搜索、引用、盲盒、地图、回收站、许愿墙、
+    /// 写日记页引用面板；广场仍走 diaryTimeString（相对时间）。
+    /// 时区：传入日记时区，nil = 设备时区。
+    static func diaryAbsoluteTimeString(publishedAtMs: Int?, timeZone: TimeZone? = nil) -> String? {
+        guard let ms = publishedAtMs, ms > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
         return BearyLocalizedDate.slashDateString(from: date, timeZone: timeZone)
     }
 }

@@ -73,13 +73,13 @@ enum BlindBoxDate {
         return Int(start.timeIntervalSince1970 * 1000)
     }
 
-    /// 卡片日期：7 天内相对时间、7 天外“/”绝对日期（见 BearyVisibilityText.diaryTimeString）。
+    /// 卡片日期（2026-11-30 Li 定，广场外一律绝对）：一律“/”绝对日期（见 BearyVisibilityText.diaryAbsoluteTimeString）。
     /// 日记时区（2026-11-21 v20 §二）：按被抽篇时区显示；nil = 设备时区。
     /// 入池当日边界 todayStartMs 不动（仍按北京 00:00，见 item 11）。
     static func displayString(ms: Int?, timeZone: TimeZone? = nil) -> String {
         guard let ms = ms, ms > 0 else { return "" }
-        if let relative = BearyVisibilityText.diaryTimeString(publishedAtMs: ms, timeZone: timeZone) {
-            return relative
+        if let absolute = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: ms, timeZone: timeZone) {
+            return absolute
         }
         // 2026-11-21 日期完全本地化：走共享 helper，跟 App 语言；兜底沿用
         // 原来的“/”绝对日期与既有时区（原来没写时区，跟设备走）。

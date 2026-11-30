@@ -4617,11 +4617,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         return parts.joined(separator: " ")
     }
 
-    /// 搜索结果日记行日期：7 天内相对时间、7 天外“/”绝对日期（同年只写月日，
-    /// 跨年带年；月日顺序跟地区走），不带时分。见 BearyVisibilityText.diaryTimeString。
-    /// 日记时区（2026-11-21 v20 §二）：绝对回落按篇时区显示。
+    /// 搜索结果日记行日期（2026-11-30 Li 定，广场外一律绝对）：一律“/”绝对日期（同年只写月日，
+    /// 跨年带年；月日顺序跟地区走），不带时分。见 BearyVisibilityText.diaryAbsoluteTimeString。
+    /// 日记时区（2026-11-21 v20 §二）：绝对日期按篇时区显示。
     private func searchDateString(ms: Int, timeZone: TimeZone) -> String {
-        BearyVisibilityText.diaryTimeString(publishedAtMs: ms, timeZone: timeZone) ?? BearyDiaryCardCell.feedTimeString(ms: ms, timeZone: timeZone)
+        BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: ms, timeZone: timeZone) ?? BearyDiaryCardCell.feedTimeString(ms: ms, timeZone: timeZone)
     }
 
     /// 网页用户行名字回退口径：display_name || ('@' + handle) || 'beary 用户'。

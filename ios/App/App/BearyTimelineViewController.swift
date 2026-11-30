@@ -1756,10 +1756,10 @@ final class BearyTimelineCell: UITableViewCell {
             arranged.removeFromSuperview()
         }
         if let createdMs = entry.createdAt {
-            // 日记时间（2026-11-25 Li 定）：7 天内相对、7 天外“/”绝对日期，不带时分
-            // （时分只在详情页显示）；见 BearyVisibilityText.diaryTimeString。
+            // 日记时间（2026-11-30 Li 定，覆盖 11-25「7 天内相对」）：一律“/”绝对日期，不带时分
+            // （时分只在详情页显示）；见 BearyVisibilityText.diaryAbsoluteTimeString。
             // 时间线按日分组，meta 行以时间开头（13 号灰字）。
-            timeLabel.text = BearyVisibilityText.diaryTimeString(publishedAtMs: createdMs, timeZone: entry.diaryTimeZone) ?? BearyDiaryCardCell.feedTimeString(ms: createdMs, timeZone: entry.diaryTimeZone)
+            timeLabel.text = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: createdMs, timeZone: entry.diaryTimeZone) ?? BearyDiaryCardCell.feedTimeString(ms: createdMs, timeZone: entry.diaryTimeZone)
         } else {
             timeLabel.text = ""
         }
