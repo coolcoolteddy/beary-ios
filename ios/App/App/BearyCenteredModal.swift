@@ -77,7 +77,7 @@ private final class BearyCenteredPresentationController: UIPresentationControlle
     /// 卡片外框：圆角 20，无边框（2026-11-07 微明度定版：分层改明度阶，1px line 边框已去掉）。
     private func applyCardChrome() {
         guard let presentedView = presentedView else { return }
-        presentedView.layer.cornerRadius = BearySheetChrome.topCornerRadius
+        presentedView.layer.cornerRadius = 20
         presentedView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         presentedView.layer.borderWidth = 0
         presentedView.clipsToBounds = true
