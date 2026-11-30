@@ -5,7 +5,8 @@ import UIKit
 // 气泡圆角矩形 22、2pt 虚线边、内边距上下 12／左右 26；不带尖角（2026-11-29
 // Li 定去掉左上角尖尖，气泡就是干净的虚线框）；
 // 四档：充裕（>6 小时）灰 #8f8f8c、临近（1–6 小时）暖黄 #e8b34b、
-// 紧急（<1 小时）橙 #ff7a45（＋1.6s 呼吸微光）、已到期虚线 #55554f＋整体 0.55 淡出；
+// 紧急（<1 小时）橙 #ff7a45（＋1.6s 呼吸微光）、已到期去框（2026-11-30 Li 定，
+// 外框与内边距全去、内容按普通私密日记显示）＋整体 0.55 淡出；
 // 气泡底深 #1d1d1f／浅 #f4f4f2。
 // 外框跟着内容自动变（2026-11-29 Li 定）：调用方把气泡放进贴边容器里，
 // 气泡宽度贴着内容走（短文本收窄、多行撑满到卡宽、大表情只包着表情），
@@ -75,7 +76,10 @@ final class BearyLimitedBubbleView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// 按四档状态刷描边色／虚线实线／淡出／微光；到期为实线边＋整体 0.55。
+    /// 按四档状态刷描边色／虚线／淡出／微光；存活三档描边＋内边距正常，
+    /// 到期（2026-11-30 Li 定去框）：外框整个藏起（描边＋底色同属 borderLayer，
+    /// 藏一层即全去）、文字栈内边距归零，内容按普通私密日记显示；整体 0.55
+    /// 淡出与仅作者可见不动。复用切回存活态时描边与内边距如数恢复。
     func apply(state: State) {
         self.state = state
         let dashColor: UIColor
@@ -85,14 +89,30 @@ final class BearyLimitedBubbleView: UIView {
         case .urgent: dashColor = BearyColors.limitedUrgent
         case .expired: dashColor = BearyColors.limitedExpiredDash
         }
-        borderLayer.strokeColor = dashColor.cgColor
-        borderLayer.lineDashPattern = state == .expired ? nil : [8, 5]
-        alpha = state == .expired ? 0.55 : 1.0
+        if state == .expired {
+            borderLayer.isHidden = true
+            textStack.layoutMargins = .zero
+            alpha = 0.55
+        } else {
+            borderLayer.isHidden = false
+            textStack.layoutMargins = UIEdgeInsets(
+                top: Self.verticalPadding, left: Self.horizontalPadding,
+                bottom: Self.verticalPadding, right: Self.horizontalPadding
+            )
+            borderLayer.strokeColor = dashColor.cgColor
+            borderLayer.lineDashPattern = [8, 5]
+            alpha = 1.0
+        }
         updateGlow()
         setNeedsLayout()
     }
 
     override func layoutSubviews() {
+        // 空行不占高（2026-11-30）：标题 label 若只剩不可见字符却未隐藏，
+        // 会在栈顶占一行高＋6 间距，正文整体下沉约半行（实测详情页低约 15pt）；
+        // 布局前把无可见内容的 label 藏起，文字即垂直居中。只藏不显，
+        // 调用方每次 configure 都会重设显隐。
+        collapseEmptyLabels()
         super.layoutSubviews()
         borderLayer.frame = bounds
         borderLayer.path = UIBezierPath(
@@ -104,6 +124,33 @@ final class BearyLimitedBubbleView: UIView {
             roundedRect: bounds.insetBy(dx: -2.5, dy: -2.5),
             cornerRadius: Self.cornerRadius + 2.5
         ).cgPath
+    }
+
+    /// 气泡内文字栈只接标题／正文两个 label：无可见内容（空串／空白／零宽字符，
+    /// 且无图片附件）的 label 藏起，不占行高与栈间距；有内容的不动。
+    private func collapseEmptyLabels() {
+        for view in textStack.arrangedSubviews {
+            guard let label = view as? UILabel, !label.isHidden else { continue }
+            if !labelHasVisibleContent(label) { label.isHidden = true }
+        }
+    }
+
+    /// label 是否有可见内容：附件（心情／GIF）算可见；纯文字去空白与零宽字符后
+    /// 仍有字符算可见；其余（空串／空白／零宽字符）算无内容。
+    private func labelHasVisibleContent(_ label: UILabel) -> Bool {
+        let invisible = CharacterSet.whitespacesAndNewlines
+            .union(CharacterSet(charactersIn: "\u{200B}\u{FEFF}"))
+        if let attributed = label.attributedText, attributed.length > 0 {
+            var visible = false
+            attributed.enumerateAttributes(in: NSRange(location: 0, length: attributed.length), options: []) { attrs, range, stop in
+                if attrs[.attachment] != nil { visible = true; stop.pointee = true; return }
+                let run = (attributed.string as NSString).substring(with: range)
+                if !run.trimmingCharacters(in: invisible).isEmpty { visible = true; stop.pointee = true }
+            }
+            return visible
+        }
+        guard let text = label.text else { return false }
+        return !text.trimmingCharacters(in: invisible).isEmpty
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
