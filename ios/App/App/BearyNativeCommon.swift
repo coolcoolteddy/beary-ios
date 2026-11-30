@@ -5349,6 +5349,13 @@ enum BearyBlockedStore {
         return cached?.contains(userId) ?? false
     }
 
+    /// 缓存优先第 17 条：列出当前账号本地拉黑表的全部 id（排过序，
+    /// 行序稳定）；已拉黑用户页进页先画这份本地表、再静默对齐服务端。
+    static func allBlockedIds() -> [Int] {
+        ensureLoaded()
+        return (cached ?? []).sorted()
+    }
+
     /// 共享拉黑作者判定（2026-11-22：详情／搜索／SceneDelegate 三处逐字相同实现合一处）。
     /// 口径一字不改：游客不承接拉黑表、无作者 id 不命中、作者本人永不命中；其余查拉黑表。
     static func isBlockedAuthor(userId: Int?) -> Bool {
