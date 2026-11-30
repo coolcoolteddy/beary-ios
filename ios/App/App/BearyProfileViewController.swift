@@ -5860,11 +5860,11 @@ class BearyProfileViewController: UIViewController {
             }
         case .due:
             pastSelfDueNoteLabel.isHidden = false
-            pastSelfDueNoteLabel.text = "对话已送达，见上方「去年的对话」"
+            pastSelfDueNoteLabel.text = NSLocalizedString("pastself.due.note", comment: "")
         case .answered(let waiting, _):
             pastSelfDueNoteLabel.isHidden = false
             // r25-48：同上，未同步时标明仅保存在本机；年份词走 main 的 pastSelfYearWord。
-            pastSelfDueNoteLabel.text = "已回一句 · \(pastSelfYearWord(for: waiting.deliverOn)) \(pastSelfDisplayMonthDay(waiting.deliverOn))再见" + (waiting.localOnly ? "（仅保存在本机，等待同步）" : "") + "，见上方「去年的对话」"
+            pastSelfDueNoteLabel.text = String(format: NSLocalizedString("pastself.answered.note_format", comment: ""), pastSelfYearWord(for: waiting.deliverOn), pastSelfDisplayMonthDay(waiting.deliverOn)) + (waiting.localOnly ? NSLocalizedString("pastself.answered.local_only", comment: "") : "")
         }
         pastSelfRefreshLayout()
     }
@@ -6345,7 +6345,7 @@ class BearyProfileViewController: UIViewController {
         if isAnswered, let waiting = waiting {
             let answeredNote = pastSelfMetaLabel()
             // r25-48：同上，未同步时标明仅保存在本机；年份词走 main 的 pastSelfYearWord。
-            answeredNote.text = "已回一句 · \(pastSelfYearWord(for: waiting.deliverOn)) \(pastSelfDisplayMonthDay(waiting.deliverOn))再见" + (waiting.localOnly ? "（仅保存在本机，等待同步）" : "")
+            answeredNote.text = String(format: NSLocalizedString("pastself.answered.note_format", comment: ""), pastSelfYearWord(for: waiting.deliverOn), pastSelfDisplayMonthDay(waiting.deliverOn)) + (waiting.localOnly ? NSLocalizedString("pastself.answered.local_only", comment: "") : "")
             section.addArrangedSubview(answeredNote)
         } else if pastSelfReplyingChainId == chainId {
             // 09：按 chainId 复用输入框——服务端回包重建各节时不再新建
