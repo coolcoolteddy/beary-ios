@@ -54,6 +54,10 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
     // 后台刷新，下拉刷新自带转圈时不叠加）。骨架行数与广场／地图同款 3 行。
     private let skeletonRowCount = 3
     private var firstLoadPending = true
+    /// 首屏骨架门：磁盘快照未回包前不断言骨架。viewDidLoad 里快照是异步读盘、
+    /// load() 是同步走，骨架若不等快照，有快照时也会先闪一下骨架再换成旧会话。
+    /// 快照回包（有／无内容都算）后置 true；未登录时无快照可等，直接置 true。
+    private var snapshotResolved = false
     /// 快照回填代次：切号即变，旧号在途快照回包凭此丢弃。
     private var snapshotGeneration: UInt64 = 0
     /// 新一轮 01：相对时间分钟边界刷新定时器（页面统一持有，不进 Cell）。
@@ -425,8 +429,10 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
     /// 第十轮 #20：骨架行是否在屏——首次请求未落定、尚无会话、已登录、
     /// 且不在下拉刷新中（下拉刷新自带转圈，不叠加骨架；未登录时走登录门，
     /// 不出骨架）。快照回填出内容后 conversations 非空，骨架即退。
+    /// 首屏骨架门：磁盘快照未回包前不断言（见 snapshotResolved）——
+    /// 有快照时不闪一下骨架，无快照时快照回包后再出骨架。
     private var showingSkeleton: Bool {
-        firstLoadPending && conversations.isEmpty
+        snapshotResolved && firstLoadPending && conversations.isEmpty
             && SessionManager.shared.isLoggedIn
             && !isCustomPullRefreshing
     }
@@ -636,7 +642,11 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
     /// 会话列表磁盘快照：冷启动先显旧会话、再静默刷新、失败保留旧内容
     /// （与广场 BearyFeedCache 同口径）。只补空槽，网络已回包时不用旧快照回写。
     private func loadConversationsSnapshot() {
-        guard let uid = SessionManager.shared.currentUser?.id else { return }
+        guard let uid = SessionManager.shared.currentUser?.id else {
+            // 未登录：无快照可等，骨架门直接放行（load() 未登录即走登录门，不出骨架）。
+            snapshotResolved = true
+            return
+        }
         // 回填代次：切号即变，旧号在途快照回包时凭此丢弃（只比账号不够——
         // 切走又切回同一账号时 uid 相同，代次仍能拦住旧会话）。
         let generation = snapshotGeneration
@@ -644,7 +654,16 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
         // authEpoch 已变说明其间登录态变迁过，旧快照直接丢弃。
         let requestEpoch = BearyAPI.shared.authEpoch
         BearyDMConversationsCache.load(bucket: "\(uid)") { [weak self] snap in
-            guard let self = self, let snap = snap, !snap.conversations.isEmpty else { return }
+            guard let self = self else { return }
+            // 首屏骨架门：快照回包（有／无内容都算）即放行；有内容时合并完成
+            // 直接填旧会话、不闪骨架，无内容时才断言骨架。
+            self.snapshotResolved = true
+            guard let snap = snap, !snap.conversations.isEmpty else {
+                if self.showingSkeleton {
+                    self.tableView.reloadData()
+                }
+                return
+            }
             // 回填三重门禁：账号须与请求时一致；页面代次须未变；
             // 本轮网络已回包（firstLoadPending 已清）时不用旧快照回写——
             // 否则旧快照会覆盖网络返回的空结果。
