@@ -448,22 +448,41 @@ enum BearyOneShotLocationResult {
     case unavailable
 }
 
-/// 天气钮专用一次定位：复用地点气泡同款权限流程（未决定→请求授权，已允许→
-/// requestLocation，拒绝/受限→直接回落），不持续定位、不缓存坐标、不碰日记。
+/// 天气钮／选地点共用的一次定位：复用地点气泡同款权限流程（未决定→请求授权，
+/// 已允许→持续取位置，拒绝/受限→直接回落），不持续定位、不缓存坐标、不碰日记。
 /// 完成回调恰好一次：成功、拒绝、失败、定位阶段超时（10 秒）任一先到即结算；
 /// 实例靠静态表自持到结算，调用方无需持有。
+/// 取位置策略（2026-11-30 定位慢／不准修）：
+/// - 精度只要百米级（desiredAccuracy = hundredMeters）：日记只要区级＋3 公里内
+///   附近地点＋天气，GPS 级精度没必要；默认 best 会让冷启动／室内等足 10 秒。
+/// - 流式取位置（startUpdatingLocation）＋逐个验 fix：只认新鲜（30 秒内）且
+///   误差合格的位置；先到的缓存旧位置／几公里粗位置不再直接当结果用。
+/// - 新鲜且 ≤200 米即结算（常见 1–3 秒内）；系统已有新鲜位置时直接用，不等新 fix。
+/// - 10 秒超时仍有可用位置（新鲜且 ≤1000 米）时按该位置结算，不再一律判失败。
+/// - 大致位置权限下系统只给公里级位置，等不到 200 米：首个新鲜位置即结算，
+///   不烧满 10 秒；这是用户选的精度上限，不是 bug。
+/// - 瞬时 kCLErrorLocationUnknown 不再直接判失败（冷启动常见，先有错后有位置，
+///   见 #1671），等超时再结算；拒绝才立即结算 .denied。
 /// R22 #11：授权等待与定位等待分阶段计时——等用户答权限框时不计时，授权通过
-/// 后发出 requestLocation 时才启动 10 秒定位超时；弹窗里停留再久，同意后本次
+/// 后发出定位请求时才启动 10 秒定位超时；弹窗里停留再久，同意后本次
 /// 仍走 GPS，不直接回落 IP。拒绝/受限仍立即结算 .denied。
 final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
     private static var active = [BearyOneShotLocation]()
     private static let timeout: TimeInterval = 10
+    /// 结算门槛：新鲜且误差 ≤200 米即够用（区级＋附近 POI＋天气都够）。
+    private static let goodAccuracy: CLLocationDistance = 200
+    /// 超时兜底门槛：新鲜且误差 ≤1000 米仍可用，粗于此不作位置结果。
+    private static let fallbackAccuracy: CLLocationDistance = 1000
+    /// 位置新鲜度：超过 30 秒的位置视为缓存旧位置，不直接当当前位置。
+    private static let maxAge: TimeInterval = 30
 
     private let manager = CLLocationManager()
     private var completion: ((BearyOneShotLocationResult) -> Void)?
     private var finished = false
-    /// R22 #11：定位阶段是否已启动（requestLocation + 超时计时只做一次）。
+    /// R22 #11：定位阶段是否已启动（定位请求 + 超时计时只做一次）。
     private var locationPhaseStarted = false
+    /// 本次见过的最好位置（新鲜且误差最小）；超时兜底用。
+    private var bestLocation: CLLocation?
 
     static func request(completion: @escaping (BearyOneShotLocationResult) -> Void) {
         let req = BearyOneShotLocation(completion: completion)
@@ -492,14 +511,38 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    /// 定位阶段：发出 requestLocation，并从此刻起 10 秒无结果即按失败结算，
-    /// 调用方走 IP 回落。只启动一次（授权回调可能多次触发）。
+    /// 定位阶段：百米精度＋流式取位置，并从此刻起 10 秒无合格结果即按
+    /// 最好位置／失败结算。只启动一次（授权回调可能多次触发）。
     private func beginLocationPhase() {
         guard !locationPhaseStarted else { return }
         locationPhaseStarted = true
-        manager.requestLocation()
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        // 快路：系统已有新鲜且够准的位置时直接用，不等新 fix。
+        if let cached = manager.location, Self.isUsable(cached, accuracyLimit: Self.goodAccuracy) {
+            finish(with: .coordinate(latitude: cached.coordinate.latitude, longitude: cached.coordinate.longitude))
+            return
+        }
+        manager.startUpdatingLocation()
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.timeout) { [weak self] in
-            self?.finish(with: .unavailable)
+            self?.finishByTimeout()
+        }
+    }
+
+    /// fix 是否可用：误差有效（≥0）＋新鲜（30 秒内）＋误差在门槛内。
+    private static func isUsable(_ location: CLLocation, accuracyLimit: CLLocationDistance) -> Bool {
+        guard location.horizontalAccuracy >= 0 else { return false }
+        let age = -location.timestamp.timeIntervalSinceNow
+        guard age <= maxAge else { return false }
+        return location.horizontalAccuracy <= accuracyLimit
+    }
+
+    /// 超时结算：有可用兜底位置（新鲜且 ≤1000 米）即按它结算，否则判失败。
+    private func finishByTimeout() {
+        guard !finished else { return }
+        if let best = bestLocation, Self.isUsable(best, accuracyLimit: Self.fallbackAccuracy) {
+            finish(with: .coordinate(latitude: best.coordinate.latitude, longitude: best.coordinate.longitude))
+        } else {
+            finish(with: .unavailable)
         }
     }
 
@@ -526,11 +569,35 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard !finished, let coord = locations.last?.coordinate else { return }
-        finish(with: .coordinate(latitude: coord.latitude, longitude: coord.longitude))
+        guard !finished else { return }
+        for location in locations {
+            // 误差无效／过期缓存先跳过（旧位置可能在几公里外，不能当当前位置）。
+            guard location.horizontalAccuracy >= 0,
+                  -location.timestamp.timeIntervalSinceNow <= Self.maxAge else { continue }
+            // 留一份最好的，超时兜底用。
+            if let best = bestLocation {
+                if location.horizontalAccuracy < best.horizontalAccuracy { bestLocation = location }
+            } else {
+                bestLocation = location
+            }
+            // 大致位置权限下系统只给公里级位置：首个新鲜位置即结算，不等更好位置。
+            if manager.accuracyAuthorization == .reducedAccuracy {
+                finish(with: .coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
+                return
+            }
+            if location.horizontalAccuracy <= Self.goodAccuracy {
+                finish(with: .coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
+                return
+            }
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        finish(with: .unavailable)
+        guard !finished else { return }
+        // 拒绝即结算；冷启动瞬时 kCLErrorLocationUnknown 不判失败，等超时结算
+        // （见 #1671：先报错后出位置是常见形态）。
+        if let clError = error as? CLError, clError.code == .denied {
+            finish(with: .denied)
+        }
     }
 }
