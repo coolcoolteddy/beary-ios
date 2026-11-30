@@ -5015,7 +5015,9 @@ final class BearyChromeViewController: UIViewController {
             // 列表刷新与落盘：新旧发布都做（新篇已落盘，列表须更新；pill
             // 已显示「已发布」，此处不再另弹提示）。
             self.timelineVC?.invalidateStatsLine()
-            self.timelineVC?.reloadTimeline()
+            // 发布成功不硬重载：reloadTimeline 先清表再走网络，落时间线必闪骨架屏；
+            // refreshAfterPublish 先画本地缓存、单篇插顶新篇，远端只在后台静默对齐。
+            self.timelineVC?.refreshAfterPublish(entryId: entryId)
             self.feedVC?.refreshAll()
             // 发布成功落盘：单篇拉取后 upsert 到该北京日文件（失败静默，
             // 下次同步/切日刷新纠正）；内存日缓存由切日静默刷新接管，不在此处碰。
