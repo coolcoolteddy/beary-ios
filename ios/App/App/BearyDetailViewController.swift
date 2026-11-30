@@ -2150,6 +2150,23 @@ final class BearyDetailViewController: UIViewController {
         recipientRow.isUserInteractionEnabled = tappable
     }
 
+    /// 详情页日记时间（2026-11-25 Li 定，相对时间范围含详情页）：
+    /// 7 天内相对时间＋时刻（如“6 小时 10:12”，时刻用 BearyLocalizedDate.timeString，
+    /// 英文跟系统 12/24 小时制）；7 天外“/”绝对日期＋时刻（slashDateTimeString，
+    /// 如“11/25 14:20”）。相对／绝对判定与时间线共用的 diaryTimeString 同口径
+    /// （7×24 小时秒数差）。组合格式（相对＋空格＋时刻）是按规范字面做的推断：
+    /// 规范只说“时分只在详情页显示”，未明说分隔符与组合格式，待定版复核。
+    private func detailDiaryTimeString(publishedAtMs: Int?, timeZone: TimeZone?) -> String? {
+        guard let ms = publishedAtMs, ms > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let diff = Date().timeIntervalSince1970 - TimeInterval(ms) / 1000.0
+        if diff < 7 * 24 * 3600 {
+            guard let relative = BearyVisibilityText.diaryTimeString(publishedAtMs: ms, timeZone: timeZone) else { return nil }
+            return "\(relative) \(BearyLocalizedDate.timeString(from: date, timeZone: timeZone))"
+        }
+        return BearyLocalizedDate.slashDateTimeString(from: date, timeZone: timeZone)
+    }
+
     private func renderHeaderMeta() {
         // 32 注销口径：作者已注销时显“用户已注销”，头像首字母同步为“用”。
         let authorNameValue = bearyDeletedAuthorDisplayName(entry.authorName) ?? NSLocalizedString("emote.posters.fallback_display_name", comment: "")
@@ -2157,13 +2174,16 @@ final class BearyDetailViewController: UIViewController {
         avatarInitialLabel.text = String(authorNameValue.prefix(1)).uppercased()
         if let createdAt = entry.createdAt {
             // 冲突清单第 4 条：公开内容显示「编辑于 X」（编辑过才显；私密不显）。
-            // 详情页时间（2026-11-25 Li 定）：日期＋时刻（11/25 14:20；英文跟系统
-            // 12/24 小时制），见 BearyLocalizedDate.slashDateTimeString；时分只在详情页显示。
+            // 详情页时间（2026-11-25 Li 定）：7 天内相对时间＋时刻（如“6 小时 10:12”，
+            // 时分只在详情页显示），7 天外“/”绝对日期＋时刻（11/25 14:20；英文跟系统
+            // 12/24 小时制）；相对／绝对判定走时间线共用的 diaryTimeString，见
+            // detailDiaryTimeString。
             // 日记时区（2026-11-21 v20 §二）：创建时间与编辑时间均按本篇时区显示。
-            let createdText = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0), timeZone: entry.diaryTimeZone)
+            let createdText = detailDiaryTimeString(publishedAtMs: createdAt, timeZone: entry.diaryTimeZone)
             if BearyEphemeral.isEffectivelyPublic(entry),
-               let updatedAt = entry.updatedAt, updatedAt > createdAt {
-                let editedText = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(updatedAt) / 1000.0), timeZone: entry.diaryTimeZone)
+               let updatedAt = entry.updatedAt, updatedAt > createdAt,
+               let createdText = createdText,
+               let editedText = detailDiaryTimeString(publishedAtMs: updatedAt, timeZone: entry.diaryTimeZone) {
                 timeLabel.text = "\(createdText) · 编辑于 \(editedText)"
             } else {
                 timeLabel.text = createdText
