@@ -6914,6 +6914,12 @@ class BearyProfileViewController: UIViewController {
         if !profileFromNetwork, let header = snap.header, header.profileId == pageTargetId {
             profile = header.asProfile()
             applyProfile()
+            // 快照调序（2026-12-01 截图测试 r21 抓到的闪退）：
+            // 上面已把数据源 0 → N 行，先 reloadData 同步表行数，再
+            // renderSignature（经 layoutHeaderForced 走 begin/endUpdates），
+            // 否则 endUpdates 时表里还是 0 行、数据源已是 N 行，UIKit 抛
+            // Invalid_Number_Of_Rows_In_Section 直接 abort。
+            tableView.reloadData()
             renderSignature()
             didApply = true
         }
