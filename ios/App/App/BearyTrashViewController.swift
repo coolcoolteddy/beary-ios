@@ -291,7 +291,7 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
         // Li 2026-11-23 定（第三批第 48 题）：页顶说明行删掉，保留期（30 天）
         // 信息改写进空态副文案，不常驻页顶。
-        emptyStateView.configure(kind: .empty, title: "回收站是空的", subtitle: "删除的日记在这里保留 30 天，到期自动彻底删除。", iconName: "icon_trash", actionTitle: nil)
+        emptyStateView.configure(kind: .empty, title: NSLocalizedString("trash.empty.title", comment: ""), subtitle: NSLocalizedString("trash.empty.retention_subtitle", comment: ""), iconName: "icon_trash", actionTitle: nil)
         emptyStateView.isHidden = true
 
         failureWrap.axis = .vertical
