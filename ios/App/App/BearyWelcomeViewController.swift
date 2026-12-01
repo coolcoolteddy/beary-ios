@@ -268,9 +268,6 @@ final class BearyWelcomeViewController: UIViewController {
         ])
         googleButton.addTarget(self, action: #selector(googleButtonTapped), for: .touchUpInside)
         socialRow.addArrangedSubview(googleButton)
-        // 三个钮统一样式：等宽胶囊、均匀间距（游客不再是单独的圆钮）。
-        appleButton.widthAnchor.constraint(equalTo: googleButton.widthAnchor).isActive = true
-        googleButton.widthAnchor.constraint(equalTo: guestButton.widthAnchor).isActive = true
 
         // 游客：手绘包 icon_user（官方图标，不自绘）。
         guestButton.translatesAutoresizingMaskIntoConstraints = false
@@ -292,6 +289,9 @@ final class BearyWelcomeViewController: UIViewController {
         ])
         guestButton.addTarget(self, action: #selector(guestButtonTapped), for: .touchUpInside)
         socialRow.addArrangedSubview(guestButton)
+        // 三个钮统一样式：等宽胶囊、均匀间距（游客不再是单独的圆钮）。
+        appleButton.widthAnchor.constraint(equalTo: googleButton.widthAnchor).isActive = true
+        googleButton.widthAnchor.constraint(equalTo: guestButton.widthAnchor).isActive = true
 
         configureLegalLine()
         loginStack.addArrangedSubview(legalLabel)
