@@ -28,6 +28,10 @@ final class BearyWelcomeViewController: UIViewController {
     var onGuestMode: (() -> Void)?
     var loggedInIsNew = false
 
+    /// 左边缘右滑返回控制器强持有（transitioningDelegate 弱引用，present 期间
+    /// 必须活着；由 BearyLoginSheet.make() 接线，见该文件）。
+    var edgeDismissController: BearyEdgeDismissController?
+
     // MARK: - 视图
 
     /// 登录区（卡片之下，卡片上滑后露出）。
