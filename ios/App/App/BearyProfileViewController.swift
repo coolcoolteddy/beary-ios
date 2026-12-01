@@ -2288,6 +2288,7 @@ class BearyProfileViewController: UIViewController {
         tableView.tableHeaderView = headerView
         buildStickyHeader()
         buildModuleDrawer()
+        buildModulePeek()
         view.bringSubviewToFront(topBarView)
         // iCity：举报/拉黑广播——本页同步清掉对应条目（拉黑本页作者时离页由 onBlockedUser 容器接线）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleReportedEntryNotification(_:)), name: .bearyDidReportEntry, object: nil)
@@ -2367,9 +2368,11 @@ class BearyProfileViewController: UIViewController {
     /// 只写 bottom 两处，top 的更新逻辑（applyHeaderTopInset／下拉刷新基线）
     /// 一律不动。变化守卫防布局轮次成环。
     private func updateTableViewBottomInset() {
-        // 封底带已删（2026-11-30 Li 定）：底部内边距只按底栏＋FAB 口径，
-        // 不再加 84；他人页行为与改前一致。
-        let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
+        // 模块抽屉·开口（2026-11-30 Li 定，须合在 #2948 删封底带之后）：
+        // 封底带已删，不再加 84；收起时日记层抬起、底部留开口条，日记内容
+        // 末行只留 16pt 呼吸位就贴到开口条顶。FAB 只在首页／时间线显示，
+        // 个人页没有，16pt 不用给 FAB 留位置；他人页行为与改前一致。
+        let bottom: CGFloat = drawerAvailable ? drawerPeekContentGap : BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
         if tableView.contentInset.bottom != bottom {
             tableView.contentInset.bottom = bottom
         }
@@ -2431,6 +2434,7 @@ class BearyProfileViewController: UIViewController {
             pullView.frame.size.width = tableView.bounds.width
         }
         layoutModuleDrawerChrome()
+        updateModulePeekLayout()
         // 那年今日/随机一篇卡片 GIF 跟帧刷新（卡宽落位后算附件矩形）。
         thisDayTitleGIFOverlay.update()
         thisDayBodyGIFOverlay.update()
@@ -8586,16 +8590,23 @@ class BearyProfileViewController: UIViewController {
         let total = drawerTranslation + drawerLiftOffset
         tableView.transform = CGAffineTransform(translationX: 0, y: total)
         if drawerTranslation < 0 {
-            let progress = drawerOpenOffset > 0 ? min(abs(drawerTranslation) / drawerOpenOffset, 1) : 0
+            // 吸顶按打开进度淡出：进度从收起位移（开口条）起算，收起时进度 0、
+            // 吸顶不动；拉开到全开时进度 1、吸顶淡没。收起位移本身不计进度，
+            // 否则收起态吸顶会被抬起量无故压暗约 14%。
+            let progress = drawerOpenOffset > drawerPeekRestHeight ? min((abs(drawerTranslation) - drawerPeekRestHeight) / (drawerOpenOffset - drawerPeekRestHeight), 1) : 0
             stickyHeaderView.alpha = drawerStickyAlphaBeforeDrag * (1 - progress)
             stickyHeaderView.isHidden = stickyHeaderView.alpha == 0
         }
+        // 模块层跟日记底边走、开口箭头跟位移走（见 updateModulePeekShift／updatePeekArrow）。
+        updateModulePeekShift()
+        updatePeekArrow()
     }
 
     /// 打开／收起抽屉（弹簧吸附；减动效时直接落位）。
     private func setDrawerOpen(_ open: Bool, animated: Bool, velocity: CGFloat = 0) {
         drawerIsOpen = open
-        drawerTranslation = open ? -drawerOpenOffset : 0
+        // 收起位移不是 0：收起时日记层抬起 drawerPeekRestHeight，底部留开口条。
+        drawerTranslation = open ? -drawerOpenOffset : -drawerPeekRestHeight
         // 打开抽屉先回顶：模块层滚过再关再开、或重建后上方卡片变高，
         // 否则“那年今日”卡会停在顶栏边缘、标题露一半。
         if open { moduleScrollView.setContentOffset(.zero, animated: false) }
@@ -8608,9 +8619,15 @@ class BearyProfileViewController: UIViewController {
             if open {
                 self.stickyHeaderView.alpha = 0
                 self.stickyHeaderView.isHidden = true
+                self.moduleScrollView.isScrollEnabled = true
             } else {
                 self.updateStickyHeaderLayout()
                 self.updateProfileCoverScroll(offsetY: self.tableView.contentOffset.y, topBaseline: -self.tableView.contentInset.top)
+                // 关抽屉后模块列表回顶、停滚：开口条须露出首张卡顶边（offset 若停
+                // 在滚过的位置，开口里露的是中断面）；收起后模块层藏在日记层之后，
+                // 这里复位不可见。打开时本就回顶（见上），只开滚动。
+                self.moduleScrollView.setContentOffset(.zero, animated: false)
+                self.moduleScrollView.isScrollEnabled = false
             }
         }
         if animated, !UIAccessibility.isReduceMotionEnabled {
@@ -8647,7 +8664,7 @@ class BearyProfileViewController: UIViewController {
             tableView.isScrollEnabled = false
         case .changed:
             let dy = pan.translation(in: view).y
-            drawerTranslation = min(max(drawerPanStartTranslation + dy, -drawerOpenOffset), 0)
+            drawerTranslation = min(max(drawerPanStartTranslation + dy, -drawerOpenOffset), -drawerPeekRestHeight)
             applyDrawerTranslation()
         case .ended, .cancelled:
             tableView.isScrollEnabled = true
@@ -8668,7 +8685,7 @@ class BearyProfileViewController: UIViewController {
             moduleScrollView.isScrollEnabled = false
         case .changed:
             let dy = pan.translation(in: view).y
-            drawerTranslation = min(max(drawerPanStartTranslation + dy, -drawerOpenOffset), 0)
+            drawerTranslation = min(max(drawerPanStartTranslation + dy, -drawerOpenOffset), -drawerPeekRestHeight)
             applyDrawerTranslation()
         case .ended, .cancelled, .failed:
             moduleScrollView.isScrollEnabled = true
@@ -8701,7 +8718,7 @@ class BearyProfileViewController: UIViewController {
     }
 
     private func runDrawerLiftHint() {
-        guard drawerAvailable, !drawerLiftShown, !drawerIsOpen, drawerTranslation == 0,
+        guard drawerAvailable, !drawerLiftShown, !drawerIsOpen, drawerTranslation == -drawerPeekRestHeight,
               tableView.contentOffset.y <= 0, !UIAccessibility.isReduceMotionEnabled else { return }
         drawerLiftShown = true
         drawerLiftAnimating = true
@@ -8727,6 +8744,167 @@ class BearyProfileViewController: UIViewController {
             drawerLiftAnimating = false
             drawerLiftOffset = 0
             applyDrawerTranslation()
+        }
+    }
+
+    // ===== 模块区底部开口（2026-11-30 Li 定）=====
+    // 平时日记层收起时抬起一点，底部留一条开口露出模块区顶边（首张卡顶边，
+    // 顶角圆角 38pt 见 #2966）；用户在开口处上拉，模块层跟手上移、带阻尼，
+    // 墨色向上箭头渐显；拉过 80pt 或甩速过 800pt/s 松手即直接打开。
+    // 依赖：须合在 #2948（删封底带／模块顶栏）之后——开口条顶就是封底带原来
+    // 的位置，封底带还在时开口会被带子盖住；底部留白 16pt 也是按删带子后算的。
+
+    /// 开口条高：平时露出的模块区顶边高度（看得见是个口子，又不喧宾夺主）。
+    private let drawerPeekStripHeight: CGFloat = 28
+    /// 开口上拉松手即开的拉动阈值（按阻尼后的实际位移算；手指约拉 117pt 到）。
+    private let drawerPeekOpenPullThreshold: CGFloat = 80
+    /// 开口上拉甩开的速度阈值（不管拉了多远，甩过即开）。
+    private let drawerPeekOpenFlingVelocity: CGFloat = 800
+    /// 收起态日记内容末行到开口条顶的呼吸位（16pt；FAB 只在首页／时间线
+    /// 显示，个人页没有，不用给 FAB 留位置）。
+    private let drawerPeekContentGap: CGFloat = 16
+    /// 底栏顶到屏幕底的距离（底栏 58 高、底边在安全区底 −6，即顶在安全区底 +64，
+    /// 封底带同口径）：开口条顶 = 屏底 − 64 − 安全区底 − 条高。
+    private let drawerPeekTabBarZone: CGFloat = 64
+
+    /// 收起态日记层抬起量 = 底栏区（64＋安全区底）＋开口条高；收起位移即 −该值。
+    /// iPhone 17 Pro：64＋34＋28＝126pt；开口条顶在屏底上 126pt 处，条高 28pt。
+    private var drawerPeekRestHeight: CGFloat {
+        drawerPeekTabBarZone + view.safeAreaInsets.bottom + drawerPeekStripHeight
+    }
+
+    /// 是否正在开口处上拉（只在开口手势 .began～.ended 间为真；箭头只在这时显现）。
+    private var peekPulling = false
+
+    /// 开口里的墨色向上箭头：指示，不是按钮（不加点击、不加橙色、不加渐变底）。
+    private lazy var peekArrowImageView: UIImageView = {
+        let imageView = UIImageView(image: BearyIconImages.image(named: "icon_chevron_up", pointSize: 22))
+        imageView.tintColor = BearyColors.ink
+        imageView.contentMode = .scaleAspectFit
+        imageView.isUserInteractionEnabled = false
+        imageView.isAccessibilityElement = false
+        imageView.alpha = 0
+        return imageView
+    }()
+
+    /// 开口处上拉打开（只认收起态、模块层上的触摸；与模块列表 pan 共存，
+    /// 收起时列表滚动已关，不抢手势——见 setDrawerOpen 完成回调）。
+    private lazy var drawerPeekPan: UIPanGestureRecognizer = {
+        UIPanGestureRecognizer(target: self, action: #selector(drawerPeekPanChanged(_:)))
+    }()
+
+    /// 开口搭建（viewDidLoad 里在 buildModuleDrawer 之后调）：箭头挂主视图
+    /// （不进模块滚动内容，免得随模块列表滚走），开口手势挂模块层。
+    private func buildModulePeek() {
+        view.addSubview(peekArrowImageView)
+        peekArrowImageView.frame = CGRect(x: 0, y: 0, width: 22, height: 22)
+        drawerPeekPan.delegate = self
+        moduleScrollView.addGestureRecognizer(drawerPeekPan)
+        moduleScrollView.isScrollEnabled = false
+    }
+
+    /// 开口布局（viewDidLayoutSubviews 里在 layoutModuleDrawerChrome 之后调）：
+    /// 收起位移随屏高／安全区重锚（初次布局与旋转／分屏后，开口条仍贴底栏顶）。
+    private func updateModulePeekLayout() {
+        guard drawerAvailable else {
+            moduleScrollView.transform = .identity
+            peekArrowImageView.alpha = 0
+            return
+        }
+        // 收起态重锚：初次布局与旋转后，收起位移按当前屏高／安全区重算；
+        // 拖动中与打开态不动，免得打断手势／动画。
+        let anyDrawerPanActive = drawerPeekPan.state == .began || drawerPeekPan.state == .changed
+            || drawerOpenPan.state == .began || drawerOpenPan.state == .changed
+            || moduleClosePan.state == .began || moduleClosePan.state == .changed
+        if !drawerIsOpen, !anyDrawerPanActive, drawerTranslation != -drawerPeekRestHeight {
+            drawerTranslation = -drawerPeekRestHeight
+            applyDrawerTranslation()
+        }
+        updateModulePeekShift()
+        updatePeekArrow()
+    }
+
+    /// 模块层跟移：收起时模块顶边（首张卡顶边）贴日记层底边，开口条里正好
+    /// 露出首张卡顶边；拉开过程中顶边跟日记底边走，到自然位置后停住，
+    /// 此后日记独自滑走。自然顶 = 模块层顶（顶栏底边）＋顶内边距
+    /// （关抽屉时模块 offset 已回 0，见 setDrawerOpen 完成回调）。
+    private func updateModulePeekShift() {
+        guard drawerAvailable, isViewLoaded, view.bounds.height > 0, topBarView.frame.height > 0 else {
+            moduleScrollView.transform = .identity
+            return
+        }
+        let total = drawerTranslation + drawerLiftOffset
+        let naturalTop = topBarView.frame.maxY + moduleScrollView.contentInset.top
+        let shift = max(view.bounds.height + total - naturalTop, 0)
+        moduleScrollView.transform = CGAffineTransform(translationX: 0, y: shift)
+    }
+
+    /// 开口上拉阻尼（iOS 常规 rubber-band：拉得越远，单位行程换来的位移越小；
+    /// 亏空上限 60pt，长拖仍能一程拉满。公式：damped = travel − 60·(1 − e^(−travel/120))，
+    /// 起手斜率 0.5，行程越大斜率越近 1；80pt 位移约需 117pt 手指行程）。
+    private func peekDampedTravel(_ travel: CGFloat) -> CGFloat {
+        guard travel > 0 else { return 0 }
+        let deficit = 60 * (1 - exp(-Double(travel) / 120))
+        return travel - CGFloat(deficit)
+    }
+
+    /// 开口箭头落位与显隐：平时藏在开口条里（alpha 0）；上拉时箭头贴日记层
+    /// 底边、水平居中，透明度随拉动距离 0→80pt 从 0 渐到 1；不拉时不动 alpha
+    /// （松手淡出由 fadePeekArrowOut 管，避免与拖动动画打架）。
+    private func updatePeekArrow() {
+        guard drawerAvailable, view.bounds.height > 0 else {
+            peekArrowImageView.alpha = 0
+            return
+        }
+        let total = drawerTranslation + drawerLiftOffset
+        peekArrowImageView.center = CGPoint(
+            x: tableView.frame.midX,
+            y: view.bounds.height + total + drawerPeekStripHeight / 2
+        )
+        guard peekPulling else { return }
+        let pulled = abs(drawerTranslation) - drawerPeekRestHeight
+        peekArrowImageView.alpha = min(max(pulled / drawerPeekOpenPullThreshold, 0), 1)
+    }
+
+    /// 松手后箭头淡出（减动效时直接藏）。
+    private func fadePeekArrowOut() {
+        guard peekArrowImageView.alpha > 0 else { return }
+        if UIAccessibility.isReduceMotionEnabled {
+            peekArrowImageView.alpha = 0
+        } else {
+            UIView.animate(withDuration: BearyMotion.normal) {
+                self.peekArrowImageView.alpha = 0
+            }
+        }
+    }
+
+    /// 开口处上拉：跟手＋阻尼（见 peekDampedTravel），箭头随拉动渐显；
+    /// 松手按拉动距离／甩速吸附（80pt 或 800pt/s 即开，其余弹回开口位置）。
+    @objc private func drawerPeekPanChanged(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+            cancelDrawerLiftHint()
+            drawerPanStartTranslation = drawerTranslation
+            drawerStickyAlphaBeforeDrag = stickyHeaderView.alpha
+            peekPulling = true
+            moduleScrollView.isScrollEnabled = false
+        case .changed:
+            let travel = max(-pan.translation(in: view).y, 0)
+            let damped = peekDampedTravel(travel)
+            drawerTranslation = min(max(drawerPanStartTranslation - damped, -drawerOpenOffset), -drawerPeekRestHeight)
+            applyDrawerTranslation()
+        case .ended, .cancelled:
+            let velocity = pan.velocity(in: view).y
+            let pulled = abs(drawerTranslation) - drawerPeekRestHeight
+            peekPulling = false
+            let shouldOpen = pulled > drawerPeekOpenPullThreshold || velocity < -drawerPeekOpenFlingVelocity
+            setDrawerOpen(shouldOpen, animated: true, velocity: velocity)
+            fadePeekArrowOut()
+        case .failed:
+            peekPulling = false
+            fadePeekArrowOut()
+        default:
+            break
         }
     }
 
@@ -10954,7 +11132,14 @@ extension BearyProfileViewController: UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === moduleClosePan {
             // 抽屉内滚到顶再下滑才关：列表未到顶时不接管，滚动照常。
-            return moduleScrollView.contentOffset.y <= 0
+            // 只认打开态（收起时开口处上拉走 drawerPeekPan，不抢）。
+            return drawerIsOpen && moduleScrollView.contentOffset.y <= 0
+        }
+        if gestureRecognizer === drawerPeekPan {
+            // 开口处上拉才开：收起态才接管（打开态不认）；下滑不接管。
+            // 不要求日记滑到底——触摸落在开口条上（模块层），抢不到日记滚动；
+            // 收起时模块列表滚动已关（见 setDrawerOpen 完成回调），不与列表 pan 抢。
+            return drawerAvailable && !drawerIsOpen && drawerPeekPan.velocity(in: view).y < 0
         }
         if gestureRecognizer === drawerOpenPan {
             // 日记滑到底后继续上拉才开：未到底、下滑、抽屉已开时不接管，滚动照常。
