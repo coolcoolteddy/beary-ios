@@ -3775,6 +3775,36 @@ struct VideoUploadResponse: Decodable {
     var posterKey: String?
     var posterUrl: String?
 }
+
+/// 视频原图分片上传 init 回包（POST /beary/api/videos/upload-init，
+/// 已上线 2026-12-01）：upload_id 为本次上传会话 id（约 250 字符，
+/// 作 query 参数时须经 URLComponents 编码）；key/poster_key 为合成后
+/// 的 R2 key；url/poster_url 为签名链接。服务端不回 part_size，单片
+/// 大小由客户端按 BearyVideoDiary.originalPartBytes（5MB）定。
+struct VideoUploadInitResponse: Decodable {
+    var uploadId: String?
+    var key: String?
+    var url: String?
+    var posterKey: String?
+    var posterUrl: String?
+}
+
+/// 视频原图分片上传 part 回包（POST /beary/api/videos/upload-part，
+/// 已上线 2026-12-01）：body 为一片原始字节，服务端回
+/// {part_number, etag, size}；etag 须随草稿持久化，complete 时原样交回。
+struct VideoUploadPartResponse: Decodable {
+    var partNumber: Int?
+    var etag: String?
+    var size: Int?
+}
+
+/// 视频原图分片上传 abort 回包（POST /beary/api/videos/upload-abort，
+/// 已上线 2026-12-01）：{ok, aborted}；会话已不存在时回
+/// {ok: true, aborted: false}（幂等）。
+struct VideoUploadAbortResponse: Decodable {
+    var ok: Bool?
+    var aborted: Bool?
+}
 /// 单图一次上传尝试（编辑器 `uploadPrepared` 与发布中心 `uploadOne` 共用）：
 /// 备三件套 dataURL → 调 `uploadImage` → 校验回包。
 /// 校验口径（两处原先逐字一致）：key 缺失按失败；附带实况视频时 liveKey 缺失／
@@ -3903,6 +3933,50 @@ extension BearyAPI {
     func uploadVideo(dataUrl: String, poster: String, duration: Int, width: Int, height: Int, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<VideoUploadResponse, APIError>) -> Void) -> URLSessionDataTask? {
         let body: [String: Any] = ["dataUrl": dataUrl, "poster": poster, "duration": duration, "w": width, "h": height]
         return request("/beary/api/videos/upload", method: "POST", jsonBody: body, uploadProgress: uploadProgress, completion: completion)
+    }
+
+    /// 视频原图分片上传 init：POST /beary/api/videos/upload-init，body
+    /// {ext, size, duration, w, h, poster}（poster 为首帧 JPEG dataUrl，
+    /// ≤2MB；ext 为 "mp4"/"mov"；size 1..100MB；duration ≤60）。
+    /// 回 {upload_id, key, url, poster_key, poster_url}；服务端不回
+    /// part_size，单片大小由客户端按 originalPartBytes 定。
+    /// 403 not_plus／400 校验错／413 封面超限；404 即接口未部署
+    /// （见 BearyVideoChunkedUpload）。
+    @discardableResult
+    func uploadVideoInit(duration: Int, width: Int, height: Int, size: Int, ext: String, poster: String, completion: @escaping (Result<VideoUploadInitResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        let body: [String: Any] = ["ext": ext, "size": size, "duration": duration, "w": width, "h": height, "poster": poster]
+        return request("/beary/api/videos/upload-init", method: "POST", jsonBody: body, timeout: BearyVideoDiary.partTimeout, completion: completion)
+    }
+
+    /// 视频原图分片上传 part：POST /beary/api/videos/upload-part
+    /// ?upload_id=..&part=N，body 为一片原始字节（不是 base64 JSON；
+    /// App 用 5MB 一片，服务端单片封顶 10MB、除最后一片外不得小于
+    /// 5MiB）。回 {part_number, etag, size}；片上传按 (upload_id, part)
+    /// 幂等，重发同片号覆盖；part 从 1 开始编号。
+    @discardableResult
+    func uploadVideoPart(uploadId: String, part: Int, data: Data, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<VideoUploadPartResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        return request("/beary/api/videos/upload-part", query: ["upload_id": uploadId, "part": "\(part)"], method: "POST", rawBody: data, contentType: "application/octet-stream", timeout: BearyVideoDiary.partTimeout, uploadProgress: uploadProgress, completion: completion)
+    }
+
+    /// 视频原图分片上传 complete：POST /beary/api/videos/upload-complete，
+    /// body {upload_id, parts: [{part_number, etag}]}——etag 须与服务端
+    /// 已存记录逐片一致（否则 400 part mismatch）、总字节须等于申报
+    /// size（否则 400 incomplete upload）、除最后一片外每片 ≥5MiB
+    /// （否则 400 part too small）。回 {key, url, poster_key,
+    /// poster_url, size}（与 VideoUploadResponse 同形）。
+    @discardableResult
+    func uploadVideoComplete(uploadId: String, parts: [(partNumber: Int, etag: String)], completion: @escaping (Result<VideoUploadResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        let body: [String: Any] = ["upload_id": uploadId, "parts": parts.map { ["part_number": $0.partNumber, "etag": $0.etag] }]
+        return request("/beary/api/videos/upload-complete", method: "POST", jsonBody: body, timeout: BearyVideoDiary.partTimeout, completion: completion)
+    }
+
+    /// 视频原图分片上传 abort：POST /beary/api/videos/upload-abort，
+    /// body {upload_id}。回 {ok, aborted}；会话已不存在时
+    /// {ok: true, aborted: false}（幂等）。调用方 fire-and-forget
+    /// （删视频／换片时清服务端残留会话，失败不重试）。
+    @discardableResult
+    func uploadVideoAbort(uploadId: String, completion: @escaping (Result<VideoUploadAbortResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        return request("/beary/api/videos/upload-abort", method: "POST", jsonBody: ["upload_id": uploadId], completion: completion)
     }
 
     /// 个人 GIF 库：GET /beary/api/gif-library，返回本人库 key 列表（最新在前，上限 100）。

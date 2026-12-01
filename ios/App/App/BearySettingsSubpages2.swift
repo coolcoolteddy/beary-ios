@@ -469,8 +469,8 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
 // MARK: - 数据用量页
 
 /// 数据用量：顶部一句说明，流量节省程序开关默认关，高画质图片行，
-/// 上传画质行，自动播放实况开关。beary 没有视频功能，高画质视频／自动播放视频／
-/// 1080p 视频上传／离线视频／网页存储一律不放。
+/// 上传画质行（照片与视频共用一档，原图仅 Plus），自动播放实况开关。
+/// 高画质视频／自动播放视频／1080p 视频上传／离线视频／网页存储一律不放。
 final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewController {
     init() { super.init(title: "数据用量") }
 
