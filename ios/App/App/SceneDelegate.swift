@@ -2255,6 +2255,8 @@ final class BearyChromeViewController: UIViewController {
         }
         for index in 0..<4 {
             let overlay = UIImageView(image: segmentIcon(named: tabFilledIcons[index], officialFallback: tabFilledIcons[index]))
+            // 填色跟主题：浅色黑、深色白（BearyColors.ink 为动态色，换主题自动跟）。
+            overlay.tintColor = BearyColors.ink
             overlay.isUserInteractionEnabled = false
             overlay.isAccessibilityElement = false
             overlay.translatesAutoresizingMaskIntoConstraints = false
