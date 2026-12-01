@@ -762,6 +762,10 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 贴 cell 底），故 #360 后截图里仍可见一条粗线。仅个人页容器在
     /// configure 前置 true；其余行、首页模式一律不动；复用时复位。
     var suppressBottomSeparator = false
+    /// 本人个人页可见性图标开关（2026-11-30 Li 定）：仅个人页容器在 configure
+    /// 前按 isOwnProfile 置 true；其余行、首页／时间线／搜索／详情模式一律
+    /// false，不画图标；复用时复位。
+    var profileShowsVisibilityIcon = false
     private var separatorHeightConstraint: NSLayoutConstraint?
     private var headerStackTopConstraint: NSLayoutConstraint?
     private var avatarTopConstraint: NSLayoutConstraint?
@@ -1090,7 +1094,7 @@ class BearyDiaryCardCell: UITableViewCell {
     private lazy var titleStack: UIStackView = {
         // 2026-11-25 Li 定：时间贴昵称／皇冠右侧（垫片挪到时间组之后吸掉剩余
         // 宽度），不再钉右缘；间距仍统一 6。
-        let st = UIStackView(arrangedSubviews: [nameLabel, crownWrapView, timeLabel, limitedPillView, moodStack, titleSpacerLabel])
+        let st = UIStackView(arrangedSubviews: [nameLabel, crownWrapView, timeLabel, visibilityIconView, limitedPillView, moodStack, titleSpacerLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         // 姓名→皇冠间距 6（2026-11-05 ChatGPT 间距跟进；徽章已下线摘掉，
@@ -1460,6 +1464,23 @@ class BearyDiaryCardCell: UITableViewCell {
         v.widthAnchor.constraint(equalToConstant: 24).isActive = true
         v.heightAnchor.constraint(equalToConstant: 24).isActive = true
         v.transform = CGAffineTransform(translationX: 0, y: 1)
+        v.setContentHuggingPriority(.required, for: .horizontal)
+        v.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return v
+    }()
+
+    /// 本人个人页可见性图标（2026-11-30 Li 定）：只在本人看自己的个人页时显，
+    /// 非公开档才画——私密 icon_lock／仅好友 icon_friends_lock／存活限时 icon_clock
+    ///（限时不用 icon_limited：倒计时行已有 24pt 同款熊脸标，再挂一个是重复标）；
+    /// 公开不画，到期转私密的限时篇已有“私密”pill，不再重复标。13×13 灰，跟时间同色。
+    private let visibilityIconView: UIImageView = {
+        let v = UIImageView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.contentMode = .scaleAspectFit
+        v.tintColor = BearyColors.gray
+        v.isHidden = true
+        v.widthAnchor.constraint(equalToConstant: 13).isActive = true
+        v.heightAnchor.constraint(equalToConstant: 13).isActive = true
         v.setContentHuggingPriority(.required, for: .horizontal)
         v.setContentCompressionResistancePriority(.required, for: .horizontal)
         return v
@@ -2051,6 +2072,7 @@ class BearyDiaryCardCell: UITableViewCell {
         transform = .identity
         profileFirstRow = false
         suppressBottomSeparator = false
+        profileShowsVisibilityIcon = false
         separatorHeightConstraint?.constant = 0.5
         avatarTopConstraint?.constant = 14
         // 限时态复位：气泡／倒计时／pill 藏起、定时器停、正文移回正文栈，防残留到下一行。
@@ -2063,6 +2085,8 @@ class BearyDiaryCardCell: UITableViewCell {
         limitedCountdownIconView.isHidden = true
         limitedPillView.isHidden = true
         limitedCountdownState = nil
+        // 可见性图标复位，防上一行非公开标串位到下一行。
+        visibilityIconView.isHidden = true
         // 置顶标识行复位，防上一行置顶串位到下一行。
         pinRow.isHidden = true
         // 批 E：位置行复位，防上一行位置串位到下一行。
@@ -3707,7 +3731,31 @@ class BearyDiaryCardCell: UITableViewCell {
         // 其余行沿用旧口径（首页存活期限时篇也显底线；个人页存活期限时篇藏底线但高仍 0.5）。
         separatorView.isHidden = ((cardMode == .feed) ? false : live) || suppressBottomSeparator
         separatorHeightConstraint?.constant = suppressBottomSeparator ? 0 : 0.5
+        refreshVisibilityIcon(entry: entry)
         setNeedsLayout()
+    }
+
+    /// 本人个人页可见性图标（2026-11-30 Li 定）：只在 profileShowsVisibilityIcon
+    ///（个人页容器按 isOwnProfile 置）时画；公开不画，到期转私密的限时篇已有
+    /// “私密”pill、不再重复标。挂在 refreshEphemeralState 末尾：configure 两路
+    /// 与倒计时档位跃迁都走这里，限时到期时图标随整组重算自动撤下。
+    private func refreshVisibilityIcon(entry: Entry) {
+        guard profileShowsVisibilityIcon else { visibilityIconView.isHidden = true; return }
+        if entry.ephemeralUntil != nil, BearyEphemeral.isLive(entry) {
+            visibilityIconView.image = BearyFeedIconCache.image(named: "icon_clock", pointSize: 13)
+            visibilityIconView.isHidden = false
+        } else if entry.isFriendsOnly {
+            visibilityIconView.image = BearyFeedIconCache.image(named: "icon_friends_lock", pointSize: 13)
+            visibilityIconView.isHidden = false
+        } else if entry.ephemeralUntil != nil {
+            // 已到期限时篇：按私密算，但“私密”pill 已在作者行标出，不再重复标图标。
+            visibilityIconView.isHidden = true
+        } else if !BearyEphemeral.isEffectivelyPublic(entry) {
+            visibilityIconView.image = BearyFeedIconCache.image(named: "icon_lock", pointSize: 13)
+            visibilityIconView.isHidden = false
+        } else {
+            visibilityIconView.isHidden = true
+        }
     }
 
     /// 标题／正文移进气泡内文字栈（幂等）：气泡容器是正文栈首个 arrangedSubview，
