@@ -83,8 +83,8 @@ final class BearyWelcomeViewController: UIViewController {
     private static let driftSpeed: CGFloat = 1160.0 / 26.0
     /// 漂移卡片圆角（预览 .card 14）。
     private static let driftCardRadius: CGFloat = 14
-    /// 卡片底圆角（预览 .welcome-card 底 30）。
-    private static let cardBottomRadius: CGFloat = 30
+    /// 卡片底圆角（登录卡顶边交界处与弹窗／模块区同口径 38；原预览 .welcome-card 底 30）。
+    private static let cardBottomRadius: CGFloat = 38
     /// 吸附时长（预览收起过渡 .8s）。
     private static let snapDuration: TimeInterval = 0.8
     /// 漂移卡片（外包 wrap＋内卡 card 成对；取数／重建后版本＋1，驱动动画重起）。
@@ -303,7 +303,7 @@ final class BearyWelcomeViewController: UIViewController {
     private func buildCard() {
         cardView.translatesAutoresizingMaskIntoConstraints = false
         cardView.backgroundColor = BearyColors.bg
-        // 底圆角 30＋阴影（预览 .welcome-card；只圆底角，阴影随卡片走）。
+        // 底圆角 38＋阴影（登录卡顶边交界处与弹窗／模块区同口径；只圆底角，阴影随卡片走）。
         cardView.layer.cornerRadius = Self.cardBottomRadius
         cardView.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         cardView.layer.shadowColor = UIColor.black.cgColor
@@ -322,6 +322,9 @@ final class BearyWelcomeViewController: UIViewController {
         // 广场日记纵向漂移区（顶留 48 禁区避开取消钮，其余铺满整卡，裁剪；预览 float-zone）。
         driftZone.translatesAutoresizingMaskIntoConstraints = false
         driftZone.clipsToBounds = true
+        // 与卡片同口径底圆角：漂移卡片不裁剪会画进圆角切口，只圆底角。
+        driftZone.layer.cornerRadius = Self.cardBottomRadius
+        driftZone.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         cardView.addSubview(driftZone)
         NSLayoutConstraint.activate([
             driftZone.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 48),
@@ -359,6 +362,11 @@ final class BearyWelcomeViewController: UIViewController {
         // 底部 88% 实色、顶部 12% 淡出；top 约束在 bottomStack 建好后补，见本方法末尾）。
         bottomFadeView.translatesAutoresizingMaskIntoConstraints = false
         bottomFadeView.isUserInteractionEnabled = false
+        // 与卡片同口径底圆角＋裁剪：渐变层不裁剪会把白底画进圆角切口，
+        // 交界处看起来就是直角（截图实测边界全宽平直）；只圆底角。
+        bottomFadeView.layer.cornerRadius = Self.cardBottomRadius
+        bottomFadeView.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        bottomFadeView.clipsToBounds = true
         cardView.addSubview(bottomFadeView)
         let fade = CAGradientLayer()
         fade.colors = [
