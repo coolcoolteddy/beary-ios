@@ -5,8 +5,8 @@ import CryptoKit
 /// 登录改版（2026-11-26 Li 定，Luma 式，预览 v3）：欢迎页＋底部登录卡。
 ///
 /// 全屏容器：上方是一张可上滑的欢迎卡片（广场公开日记横向从右往左漂移＋beary 横版
-/// logo＋「日子值得记得」标语＋底部橙色拖钮＋抓手），卡片下方是登录区（「把日子
-/// 留在这里。」＋邮箱登录黑钮＋Apple／Google／游客三枚等宽胶囊＋法律行）。
+/// logo＋底部橙色拖钮＋抓手），卡片下方是登录区（「把日子留在这里。」＋邮箱登录黑钮
+/// ＋Apple／Google／Passkey 三枚等宽胶囊＋「以游客身份继续」小字链接＋法律行）。
 /// 飘卡是真实日记卡的小尺寸形态（头像＋昵称＋日期＋正文＋配图，操作行整行不要、
 /// 不可点），轨道纵向位置随机；卡片可以经过左上角取消钮下方（钮浮在上面）。
 /// 卡片与登录区靠微明度区分（卡片白 bg、登录区 surface1，预览 v3 实测）。
@@ -17,8 +17,8 @@ import CryptoKit
 /// 容器契约与旧 BearyLoginViewController 相同：onLoggedIn／onCancelled／
 /// onGuestMode 三个回调＋loggedInIsNew 标志，本页不自己 dismiss。
 /// 邮箱登录走 BearyEmailLoginViewController（单独一页，本页 present）；
-/// Apple 登录在本页直做；Google 登录尚未实现（#2061 排队尾），按钮先给
-/// 「即将推出」提示；手机号登录不做（Li 定）。
+/// Apple 登录与 Passkey 登录在本页直做（Passkey 走平台验证器）；Google 登录尚未实现
+/// （#2061 排队尾），按钮先给「即将推出」提示；手机号登录不做（Li 定）。
 final class BearyWelcomeViewController: UIViewController {
 
     // MARK: - 容器契约
@@ -38,7 +38,9 @@ final class BearyWelcomeViewController: UIViewController {
     private let socialRow = UIStackView()
     private let appleButton = BearyHit44Button()
     private let googleButton = BearyHit44Button()
-    private let guestButton = BearyHit44Button()
+    private let passkeyButton = BearyHit44Button()
+    /// 游客入口：三枚胶囊下面的小字链接（2026-12-01 Li 定：右下角改 Passkey 后游客挪到这里）。
+    private let guestLinkButton = UIButton(type: .custom)
     private let legalLabel = UITextView()
     private let grabberButton = UIButton()
     /// 取消钮（仅已有登录会话时显示，见 buildCancelButton）。
@@ -58,10 +60,10 @@ final class BearyWelcomeViewController: UIViewController {
     /// 固定在屏顶、不跟卡走，见 buildScreenTopFade）。
     private let screenTopFadeView = UIView()
     private var screenTopFadeLayer: CAGradientLayer?
-    /// 贴底内容组：wordmark＋标语＋拖钮＋抓手（预览 welcome-content，贴底 24）。
+    /// 贴底内容组：wordmark＋拖钮＋抓手（预览 welcome-content，贴底 24；
+    /// 2026-12-01 Li 定去掉「日子值得记得」大标题标语）。
     private let bottomStack = UIStackView()
     private let logoImageView = UIImageView()
-    private let sloganLabel = UILabel()
     private let dragButton = BearyHit44Button()
     private var dragGradientLayer: CAGradientLayer?
 
@@ -118,6 +120,13 @@ final class BearyWelcomeViewController: UIViewController {
     private var driftActiveVersion: Int?
     private var driftActiveSize: CGSize = .zero
 
+    // MARK: - Passkey 登录状态
+
+    private var isPasskeySigningIn = false
+    private var passkeyLoginTask: URLSessionDataTask?
+    /// 注销冷静期暂存的断言（确认后带 confirm_cancel=true 再调一次，与 Apple 同款）。
+    private var pendingPasskeyAssertion: PasskeyLoginAssertion?
+
     // MARK: - Apple 登录状态（旧 BearyLoginViewController 原样搬来）
 
     private var isAppleSigningIn = false
@@ -160,7 +169,7 @@ final class BearyWelcomeViewController: UIViewController {
         layoutDriftCards()
         startDriftIfNeeded()
         // 半高药丸圆角（lint 口径：写 height/2 表达式，不写字面量）。
-        for pill in [emailButton, appleButton, googleButton, guestButton, dragButton] {
+        for pill in [emailButton, appleButton, googleButton, passkeyButton, dragButton] {
             pill.layer.cornerRadius = pill.bounds.height / 2
         }
         grabberButton.layer.cornerRadius = grabberButton.bounds.height / 2
@@ -269,34 +278,43 @@ final class BearyWelcomeViewController: UIViewController {
         googleButton.addTarget(self, action: #selector(googleButtonTapped), for: .touchUpInside)
         socialRow.addArrangedSubview(googleButton)
 
-        // 游客：手绘包 icon_user（官方图标，不自绘）。
-        guestButton.translatesAutoresizingMaskIntoConstraints = false
-        guestButton.backgroundColor = BearyColors.surface2
-        guestButton.bearyAddPressFeedback()
-        guestButton.accessibilityLabel = NSLocalizedString("login.welcome.guest", comment: "")
-        let guestIcon = UIImageView(image: BearyIconImages.image(named: "icon_user", pointSize: 24))
-        guestIcon.translatesAutoresizingMaskIntoConstraints = false
-        guestIcon.tintColor = BearyColors.ink
-        guestIcon.contentMode = .scaleAspectFit
-        guestIcon.isUserInteractionEnabled = false
-        guestButton.addSubview(guestIcon)
+        // Passkey：手绘包 icon_key（官方图标，不自绘；2026-12-01 Li 定右下角改 Passkey）。
+        passkeyButton.translatesAutoresizingMaskIntoConstraints = false
+        passkeyButton.backgroundColor = BearyColors.surface2
+        passkeyButton.bearyAddPressFeedback()
+        passkeyButton.accessibilityLabel = NSLocalizedString("login.welcome.passkey", comment: "")
+        let passkeyIcon = UIImageView(image: BearyIconImages.image(named: "icon_key", pointSize: 24))
+        passkeyIcon.translatesAutoresizingMaskIntoConstraints = false
+        passkeyIcon.tintColor = BearyColors.ink
+        passkeyIcon.contentMode = .scaleAspectFit
+        passkeyIcon.isUserInteractionEnabled = false
+        passkeyButton.addSubview(passkeyIcon)
         NSLayoutConstraint.activate([
-            guestIcon.centerXAnchor.constraint(equalTo: guestButton.centerXAnchor),
-            guestIcon.centerYAnchor.constraint(equalTo: guestButton.centerYAnchor),
-            guestIcon.widthAnchor.constraint(equalToConstant: 24),
-            guestIcon.heightAnchor.constraint(equalToConstant: 24),
-            guestButton.heightAnchor.constraint(equalToConstant: 58),
+            passkeyIcon.centerXAnchor.constraint(equalTo: passkeyButton.centerXAnchor),
+            passkeyIcon.centerYAnchor.constraint(equalTo: passkeyButton.centerYAnchor),
+            passkeyIcon.widthAnchor.constraint(equalToConstant: 24),
+            passkeyIcon.heightAnchor.constraint(equalToConstant: 24),
+            passkeyButton.heightAnchor.constraint(equalToConstant: 58),
         ])
-        guestButton.addTarget(self, action: #selector(guestButtonTapped), for: .touchUpInside)
-        socialRow.addArrangedSubview(guestButton)
-        // 三个钮统一样式：等宽胶囊、均匀间距（游客不再是单独的圆钮）。
+        passkeyButton.addTarget(self, action: #selector(passkeyButtonTapped), for: .touchUpInside)
+        socialRow.addArrangedSubview(passkeyButton)
+        // 三个钮统一样式：等宽胶囊、均匀间距（Passkey 与 Apple／Google 同款）。
         appleButton.widthAnchor.constraint(equalTo: googleButton.widthAnchor).isActive = true
-        googleButton.widthAnchor.constraint(equalTo: guestButton.widthAnchor).isActive = true
+        googleButton.widthAnchor.constraint(equalTo: passkeyButton.widthAnchor).isActive = true
+
+        // 游客入口：三枚胶囊下面的小字链接（点按即游客态，与旧游客钮同一回调）。
+        guestLinkButton.translatesAutoresizingMaskIntoConstraints = false
+        guestLinkButton.setTitle(NSLocalizedString("login.welcome.guest_continue", comment: ""), for: .normal)
+        guestLinkButton.setTitleColor(BearyColors.gray, for: .normal)
+        guestLinkButton.titleLabel?.font = BearyDynamicType.captionFont()
+        guestLinkButton.accessibilityLabel = NSLocalizedString("login.welcome.guest_continue", comment: "")
+        guestLinkButton.addTarget(self, action: #selector(guestButtonTapped), for: .touchUpInside)
+        loginStack.addArrangedSubview(guestLinkButton)
 
         configureLegalLine()
         loginStack.addArrangedSubview(legalLabel)
 
-        // 标语到邮箱钮 24、图标行到法律行 20（纵向节奏拉开）。
+        // 标语到邮箱钮 24、图标行到游客链接 20、链接到法律行 20（纵向节奏拉开）。
         loginStack.setCustomSpacing(BearySpace.xxl, after: loginTitleLabel)
         loginStack.setCustomSpacing(BearySpace.xl, after: socialRow)
 
@@ -387,26 +405,12 @@ final class BearyWelcomeViewController: UIViewController {
             bottomFadeView.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
         ])
 
-        // logo＋标语：贴底一组的头两项（预览 welcome-content；wordmark 宽 92 高约 33）。
+        // logo：贴底一组的头一项（2026-12-01 Li 定去掉大标题标语；
+        // wordmark 宽 92 高约 33；标语去掉后 logo 随贴底组下移，大致落到原来标题块的位置）。
         logoImageView.translatesAutoresizingMaskIntoConstraints = false
         logoImageView.image = UIImage(named: "LogoHorizontal")
         logoImageView.contentMode = .scaleAspectFit
         logoImageView.accessibilityLabel = "beary"
-        sloganLabel.translatesAutoresizingMaskIntoConstraints = false
-        sloganLabel.textAlignment = .center
-        sloganLabel.numberOfLines = 0
-        let sloganPrefix = NSLocalizedString("login.welcome.slogan_prefix", comment: "")
-        let sloganHighlight = NSLocalizedString("login.welcome.slogan_highlight", comment: "")
-        let slogan = NSMutableAttributedString(string: sloganPrefix, attributes: [
-            .font: BearyDynamicType.welcomeDisplayFont(),
-            .foregroundColor: BearyColors.ink,
-        ])
-        slogan.append(NSAttributedString(string: sloganHighlight, attributes: [
-            .font: BearyDynamicType.welcomeDisplayFont(),
-            // 标语高亮（预览 v3 em #F97316）。
-            .foregroundColor: UIColor(red: 249.0/255.0, green: 115.0/255.0, blue: 22.0/255.0, alpha: 1),
-        ]))
-        sloganLabel.attributedText = slogan
 
         // 橙色渐变拖钮（手绘包 icon_chevron_down，白字；预览 v3：52px、
         // #FF8A00→#FF5E3A 135° 对角渐变＋0 6px 18px rgba(255,94,58,.35) 阴影）。
@@ -473,16 +477,15 @@ final class BearyWelcomeViewController: UIViewController {
         grabberTap.require(toFail: grabberPan)
         grabberButton.addGestureRecognizer(grabberTap)
 
-        // 贴底一组：wordmark（12）标语（20）拖钮（20）抓手，贴底 24（预览 welcome-content）。
+        // 贴底一组：wordmark（20）拖钮（20）抓手，贴底 24（预览 welcome-content；
+        // 2026-12-01 去掉标语后 logo 与拖钮间距改 xl，logo 大致落到原来标题块的位置）。
         bottomStack.translatesAutoresizingMaskIntoConstraints = false
         bottomStack.axis = .vertical
         bottomStack.alignment = .center
         bottomStack.addArrangedSubview(logoImageView)
-        bottomStack.addArrangedSubview(sloganLabel)
         bottomStack.addArrangedSubview(dragButton)
         bottomStack.addArrangedSubview(grabberButton)
-        bottomStack.setCustomSpacing(BearySpace.md, after: logoImageView)
-        bottomStack.setCustomSpacing(BearySpace.xl, after: sloganLabel)
+        bottomStack.setCustomSpacing(BearySpace.xl, after: logoImageView)
         bottomStack.setCustomSpacing(BearySpace.xl, after: dragButton)
         cardView.addSubview(bottomStack)
         NSLayoutConstraint.activate([
@@ -531,8 +534,8 @@ final class BearyWelcomeViewController: UIViewController {
     // MARK: - 取消钮
 
     /// 取消钮（2026-11-28：有账号时点「添加账号」进登录页无处可退——欢迎页
-    /// 没有关闭入口，唯一出口是游客钮（点了即游客态）。仅已有登录会话时
-    /// 显示（添加账号／过期重登入口），未登录直登不加（游客钮即那里的出口）。
+    /// 没有关闭入口，唯一出口是游客链接（点了即游客态）。仅已有登录会话时
+    /// 显示（添加账号／过期重登入口），未登录直登不加（游客链接即那里的出口）。
     /// 样式走现成关闭圆钮（surface2 底 32 圆钮＋icon_close，与全站关闭口径一致，
     /// 热区由父类扩到 44）；点按走容器 onCancelled（守卫恢复＋dismiss，调用点已接好）。
     /// 挂在容器 view 上（不在卡片里）：卡片上滑后钮仍在左上角，不随卡片移走。
@@ -1011,6 +1014,123 @@ final class BearyWelcomeViewController: UIViewController {
         onGuestMode?()
     }
 
+    // MARK: - Passkey 登录（平台验证器，RP teddyhn.com；服务端 2026-12-01 已上线）
+
+    /// Passkey 登录入口：先取 login-options（可发现凭证），再弹系统验证框。
+    /// 用户取消静默；其他失败走 toast，不闪退、不卡住。
+    @objc private func passkeyButtonTapped() {
+        guard !isPasskeySigningIn else { return }
+        isPasskeySigningIn = true
+        passkeyButton.isEnabled = false
+        passkeyLoginTask = BearyAPI.shared.passkeyLoginOptions(email: nil) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                switch result {
+                case .success(let resp):
+                    guard let options = resp.options,
+                          let challenge = options.challenge.flatMap({ Data(base64URLEncoded: $0) }) else {
+                        strongSelf.finishPasskeySignIn()
+                        strongSelf.showPasskeyError(NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+                        return
+                    }
+                    strongSelf.presentPasskeyAssertion(challenge: challenge, allowCredentials: options.allowCredentials ?? [])
+                case .failure(.cancelled):
+                    strongSelf.finishPasskeySignIn()
+                case .failure(.server(let message, _)):
+                    strongSelf.finishPasskeySignIn()
+                    strongSelf.showPasskeyError(message)
+                case .failure(.network):
+                    strongSelf.finishPasskeySignIn()
+                    strongSelf.showPasskeyError(NSLocalizedString("login.welcome.network_error", comment: ""))
+                case .failure:
+                    strongSelf.finishPasskeySignIn()
+                    strongSelf.showPasskeyError(NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+                }
+            }
+        }
+    }
+
+    /// 系统验证框：可发现凭证登录（allowCredentials 为空时弹账号选择器）。
+    private func presentPasskeyAssertion(challenge: Data, allowCredentials: [PasskeyCredentialDescriptor]) {
+        let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: "teddyhn.com")
+        let request = provider.createCredentialAssertionRequest(challenge: challenge)
+        let descriptors = allowCredentials.compactMap { item -> ASAuthorizationPlatformPublicKeyCredentialDescriptor? in
+            guard let id = item.id, let data = Data(base64URLEncoded: id) else { return nil }
+            return ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: data)
+        }
+        if !descriptors.isEmpty {
+            request.allowedCredentials = descriptors
+        }
+        let controller = ASAuthorizationController(authorizationRequests: [request])
+        controller.delegate = self
+        controller.presentationContextProvider = self
+        controller.performRequests()
+    }
+
+    /// 断言回包发给服务端验签；成功走 onLoggedIn?(nil)＋loginChime（与 Apple 同款）。
+    private func passkeyLogin(assertion: PasskeyLoginAssertion, confirmCancel: Bool) {
+        passkeyLoginTask = BearyAPI.shared.passkeyLogin(assertion: assertion, dev: deviceSignals(), confirmCancel: confirmCancel) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                strongSelf.passkeyLoginTask = nil
+                switch result {
+                case .success(let resp):
+                    if resp.pendingDelete == true {
+                        if confirmCancel {
+                            strongSelf.finishPasskeySignIn()
+                            strongSelf.showPasskeyError(NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+                        } else {
+                            strongSelf.pendingPasskeyAssertion = assertion
+                            strongSelf.presentPasskeyPendingDeleteConfirm(deleteAt: resp.deleteAt)
+                        }
+                    } else if resp.ok == true {
+                        UserDefaults.standard.removeObject(forKey: "bearyPendingDeleteAt")
+                        strongSelf.pendingPasskeyAssertion = nil
+                        strongSelf.loggedInIsNew = resp.isNew ?? false
+                        BearySoundPlayer.play(.loginChime)
+                        strongSelf.finishPasskeySignIn()
+                        strongSelf.onLoggedIn?(nil)
+                    } else {
+                        strongSelf.finishPasskeySignIn()
+                        strongSelf.showPasskeyError(resp.message ?? resp.error ?? NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+                    }
+                case .failure(.cancelled):
+                    strongSelf.finishPasskeySignIn()
+                case .failure(.server(let message, _)):
+                    strongSelf.finishPasskeySignIn()
+                    strongSelf.showPasskeyError(message)
+                case .failure(.network):
+                    strongSelf.finishPasskeySignIn()
+                    strongSelf.showPasskeyError(NSLocalizedString("login.welcome.network_error", comment: ""))
+                case .failure:
+                    strongSelf.finishPasskeySignIn()
+                    strongSelf.showPasskeyError(NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+                }
+            }
+        }
+    }
+
+    private func finishPasskeySignIn() {
+        isPasskeySigningIn = false
+        passkeyButton.isEnabled = true
+    }
+
+    private func showPasskeyError(_ message: String) {
+        BearyHaptics.rejectionWarning()
+        BearyToast.show(in: view, message: message)
+    }
+
+    /// Passkey 登录的注销冷静期确认：文案与 Apple 登录同款，确认后用存下的断言再调一次。
+    private func presentPasskeyPendingDeleteConfirm(deleteAt: Int?) {
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("login.welcome.pending_delete_title", comment: ""), message: pendingDeleteMessage(deleteAt: deleteAt), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("login.welcome.pending_delete_cancel", comment: ""), style: .cancel),
+            BearyConfirmSheet.Action(title: NSLocalizedString("login.welcome.pending_delete_continue", comment: ""), style: .default) { [weak self] in
+                guard let strongSelf = self, let assertion = strongSelf.pendingPasskeyAssertion else { return }
+                strongSelf.passkeyLogin(assertion: assertion, confirmCancel: true)
+            },
+        ])
+    }
+
     // MARK: - 法律行（旧 BearyLoginViewController 原样搬来，文案顺序按本页定版）
 
     /// 文案「继续即代表你同意《用户协议》和《隐私政策》」，两个协议名是
@@ -1259,6 +1379,26 @@ extension BearyWelcomeViewController: UITextViewDelegate {
 
 extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
     func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+        // Passkey 断言：平台验证器回包，组装后发给服务端验签。
+        if let assertion = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialAssertion {
+            guard let authenticatorData = assertion.rawAuthenticatorData,
+                  let signature = assertion.signature else {
+                finishPasskeySignIn()
+                showPasskeyError(NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+                return
+            }
+            let clientDataJSON = assertion.rawClientDataJSON
+            let loginAssertion = PasskeyLoginAssertion(
+                id: assertion.credentialID.base64URLEncodedString(),
+                rawId: assertion.credentialID.base64URLEncodedString(),
+                authenticatorData: authenticatorData.base64URLEncodedString(),
+                clientDataJSON: clientDataJSON.base64URLEncodedString(),
+                signature: signature.base64URLEncodedString(),
+                userHandle: assertion.userID?.base64URLEncodedString()
+            )
+            passkeyLogin(assertion: loginAssertion, confirmCancel: false)
+            return
+        }
         guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
               let tokenData = credential.identityToken,
               let identityToken = String(data: tokenData, encoding: .utf8),
@@ -1277,6 +1417,13 @@ extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        // Passkey 在途时：用户取消静默，其他失败走 toast；Apple 状态不动。
+        if isPasskeySigningIn {
+            finishPasskeySignIn()
+            if (error as? ASAuthorizationError)?.code == .canceled { return }
+            showPasskeyError(NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+            return
+        }
         isAppleSigningIn = false
         appleButton.isEnabled = true
         // 用户在系统授权框里点了取消：静默，不弹失败提示。

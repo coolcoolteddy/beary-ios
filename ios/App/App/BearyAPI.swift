@@ -483,6 +483,149 @@ struct VerifyResponse: Decodable {
     var referral: VerifyReferral?
 }
 
+/// Passkey 登录断言（客户端组装后发给 passkeyLogin；字段一律 base64url）。
+struct PasskeyLoginAssertion {
+    var id: String
+    var rawId: String
+    var authenticatorData: String
+    var clientDataJSON: String
+    var signature: String
+    var userHandle: String?
+}
+
+/// Passkey 注册凭证（客户端组装后发给 passkeyRegister；字段一律 base64url）。
+struct PasskeyRegistration {
+    var id: String
+    var rawId: String
+    var attestationObject: String
+    var clientDataJSON: String
+    var transports: [String]
+}
+
+/// Passkey 登录 options 回包（POST /api/account/passkey/login-options）。
+/// challenge 与凭证 id 一律 base64url，调用方先解成 Data 再喂给平台验证器。
+struct PasskeyLoginOptionsResponse: Decodable {
+    var ok: Bool?
+    var options: PasskeyLoginOptions?
+    var error: String?
+    var message: String?
+}
+
+struct PasskeyLoginOptions: Decodable {
+    var rpId: String?
+    var challenge: String?
+    var timeout: Int?
+    var allowCredentials: [PasskeyCredentialDescriptor]?
+    var userVerification: String?
+}
+
+struct PasskeyCredentialDescriptor: Decodable {
+    var type: String?
+    var id: String?
+    var transports: [String]?
+}
+
+/// Passkey 注册 options 回包（POST /api/account/passkey/register-options）。
+struct PasskeyRegisterOptionsResponse: Decodable {
+    var ok: Bool?
+    var options: PasskeyRegisterOptions?
+    var error: String?
+    var message: String?
+}
+
+struct PasskeyRegisterOptions: Decodable {
+    var rp: PasskeyRP?
+    var user: PasskeyUser?
+    var challenge: String?
+    var pubKeyCredParams: [PasskeyPubKeyCredParam]?
+    var timeout: Int?
+    var attestation: String?
+    var authenticatorSelection: PasskeyAuthenticatorSelection?
+    var excludeCredentials: [PasskeyCredentialDescriptor]?
+}
+
+struct PasskeyRP: Decodable {
+    var id: String?
+    var name: String?
+}
+
+struct PasskeyUser: Decodable {
+    var id: String?
+    var name: String?
+    var displayName: String?
+}
+
+struct PasskeyPubKeyCredParam: Decodable {
+    var type: String?
+    var alg: Int?
+}
+
+struct PasskeyAuthenticatorSelection: Decodable {
+    var authenticatorAttachment: String?
+    var residentKey: String?
+    var requireResidentKey: Bool?
+    var userVerification: String?
+}
+
+/// Passkey 注册回包（POST /api/account/passkey/register）。
+struct PasskeyRegisterResponse: Decodable {
+    var ok: Bool?
+    var credential: PasskeyCredentialInfo?
+    var error: String?
+    var message: String?
+}
+
+struct PasskeyCredentialInfo: Decodable {
+    var id: String?
+    var name: String?
+    var createdAt: Int?
+}
+
+/// Passkey 列表回包（GET /api/account/passkey/list）。
+struct PasskeyListResponse: Decodable {
+    var ok: Bool?
+    var credentials: [PasskeyCredentialItem]?
+    var error: String?
+    var message: String?
+}
+
+struct PasskeyCredentialItem: Decodable {
+    var id: String?
+    var name: String?
+    var createdAt: Int?
+    var lastUsedAt: Int?
+}
+
+/// Passkey 删除回包（POST /api/account/passkey/delete）。
+struct PasskeyDeleteResponse: Decodable {
+    var ok: Bool?
+    var error: String?
+    var message: String?
+}
+
+/// base64url 编解码（服务端 Passkey 字段一律 base64url 无填充；Foundation
+/// 只有标准 base64，`+`/`/` 与填充须手动换掉／补齐）。欢迎页与设置页
+/// 两处调用方共用，放 BearyAPI.swift（全仓此前无 base64url 工具）。
+extension Data {
+    init?(base64URLEncoded string: String) {
+        var base64 = string
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let padding = base64.count % 4
+        if padding > 0 {
+            base64 += String(repeating: "=", count: 4 - padding)
+        }
+        self.init(base64Encoded: base64)
+    }
+
+    func base64URLEncodedString() -> String {
+        base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}
+
 /// 回收站页（服务端 GET /beary/api/trash：{items, has_more}）。
 /// TrashItem / TrashPage 的唯一定义在本文件；BearyTrashViewController 只调方法，
 /// 不再自带同名模型（TR-3 收尾已去重）。
@@ -1850,6 +1993,204 @@ final class BearyAPI {
                 if resp.pendingDelete == true { completion(.success(resp)); return }
                 if resp.ok == true { completion(.success(resp)); return }
                 let message = resp.message ?? resp.error ?? "Apple 登录失败"
+                completion(.failure(.server(message, nil)))
+                return
+            }
+            if !(200...299).contains(status) {
+                completion(.failure(.http(status, self.errorSnippet(from: data))))
+                return
+            }
+            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
+        }
+    }
+
+    // MARK: - Passkey（WebAuthn，RP teddyhn.com；服务端 2026-12-01 已上线）
+
+    /// Passkey 登录 options：POST /api/account/passkey/login-options {}。
+    /// 免登录；不传 email 走可发现凭证（allowCredentials 为空，系统弹账号选择器）。
+    /// 与 Apple 登录同款：不走通用 mapStatus、不触发 onUnauthorized。
+    @discardableResult
+    func passkeyLoginOptions(email: String?, completion: @escaping (Result<PasskeyLoginOptionsResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        var body: [String: Any] = [:]
+        if let email = email, !email.isEmpty { body["email"] = email }
+        return perform("/api/account/passkey/login-options", method: "POST", jsonBody: body) { [weak self] data, status, error in
+            guard let self = self else { return }
+            if let e = error as NSError?, e.code == NSURLErrorCancelled {
+                completion(.failure(.cancelled))
+                return
+            }
+            if let e = error {
+                completion(.failure(.network(e)))
+                return
+            }
+            if let data = data, let resp = try? self.decoder.decode(PasskeyLoginOptionsResponse.self, from: data) {
+                if resp.ok == true { completion(.success(resp)); return }
+                let message = resp.message ?? resp.error ?? NSLocalizedString("login.welcome.passkey_failed", comment: "")
+                completion(.failure(.server(message, nil)))
+                return
+            }
+            if !(200...299).contains(status) {
+                completion(.failure(.http(status, self.errorSnippet(from: data))))
+                return
+            }
+            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
+        }
+    }
+
+    /// Passkey 登录：POST /api/account/passkey/login {id, rawId, type, response, dev?, confirm_cancel?}。
+    /// 成功沿用 VerifyResponse 解码（含 pending_delete 冷静期）；服务端 Set-Cookie
+    /// 下发 teddy_session，与验码／Apple 登录同一套会话（共享 URLSession 自动存 cookie）。
+    @discardableResult
+    func passkeyLogin(assertion: PasskeyLoginAssertion, dev: [String: Any]?, confirmCancel: Bool, completion: @escaping (Result<VerifyResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        var response: [String: Any] = [
+            "authenticatorData": assertion.authenticatorData,
+            "clientDataJSON": assertion.clientDataJSON,
+            "signature": assertion.signature,
+        ]
+        if let userHandle = assertion.userHandle { response["userHandle"] = userHandle }
+        var body: [String: Any] = [
+            "id": assertion.id,
+            "rawId": assertion.rawId,
+            "type": "public-key",
+            "response": response,
+        ]
+        if let dev = dev, !dev.isEmpty { body["dev"] = dev }
+        if confirmCancel { body["confirm_cancel"] = true }
+        return perform("/api/account/passkey/login", method: "POST", jsonBody: body) { [weak self] data, status, error in
+            guard let self = self else { return }
+            if let e = error as NSError?, e.code == NSURLErrorCancelled {
+                completion(.failure(.cancelled))
+                return
+            }
+            if let e = error {
+                completion(.failure(.network(e)))
+                return
+            }
+            if let data = data, let resp = try? self.decoder.decode(VerifyResponse.self, from: data) {
+                if resp.pendingDelete == true { completion(.success(resp)); return }
+                if resp.ok == true { completion(.success(resp)); return }
+                let message = resp.message ?? resp.error ?? NSLocalizedString("login.welcome.passkey_failed", comment: "")
+                completion(.failure(.server(message, nil)))
+                return
+            }
+            if !(200...299).contains(status) {
+                completion(.failure(.http(status, self.errorSnippet(from: data))))
+                return
+            }
+            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
+        }
+    }
+
+    /// Passkey 注册 options：POST /api/account/passkey/register-options {}（需登录）。
+    @discardableResult
+    func passkeyRegisterOptions(completion: @escaping (Result<PasskeyRegisterOptionsResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        return perform("/api/account/passkey/register-options", method: "POST", jsonBody: [:]) { [weak self] data, status, error in
+            guard let self = self else { return }
+            if let e = error as NSError?, e.code == NSURLErrorCancelled {
+                completion(.failure(.cancelled))
+                return
+            }
+            if let e = error {
+                completion(.failure(.network(e)))
+                return
+            }
+            if let data = data, let resp = try? self.decoder.decode(PasskeyRegisterOptionsResponse.self, from: data) {
+                if resp.ok == true { completion(.success(resp)); return }
+                let message = resp.message ?? resp.error ?? NSLocalizedString("settings.security.passkey_add_failed", comment: "")
+                completion(.failure(.server(message, nil)))
+                return
+            }
+            if !(200...299).contains(status) {
+                completion(.failure(.http(status, self.errorSnippet(from: data))))
+                return
+            }
+            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
+        }
+    }
+
+    /// Passkey 注册：POST /api/account/passkey/register {id, rawId, type, response, name?, dev?}。
+    /// name 不传时服务端用设备型号当名字；attestation 固定 none（平台验证器默认即 none）。
+    @discardableResult
+    func passkeyRegister(registration: PasskeyRegistration, name: String?, dev: [String: Any]?, completion: @escaping (Result<PasskeyRegisterResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        var body: [String: Any] = [
+            "id": registration.id,
+            "rawId": registration.rawId,
+            "type": "public-key",
+            "response": [
+                "attestationObject": registration.attestationObject,
+                "clientDataJSON": registration.clientDataJSON,
+                "transports": registration.transports,
+            ],
+        ]
+        if let name = name, !name.isEmpty { body["name"] = name }
+        if let dev = dev, !dev.isEmpty { body["dev"] = dev }
+        return perform("/api/account/passkey/register", method: "POST", jsonBody: body) { [weak self] data, status, error in
+            guard let self = self else { return }
+            if let e = error as NSError?, e.code == NSURLErrorCancelled {
+                completion(.failure(.cancelled))
+                return
+            }
+            if let e = error {
+                completion(.failure(.network(e)))
+                return
+            }
+            if let data = data, let resp = try? self.decoder.decode(PasskeyRegisterResponse.self, from: data) {
+                if resp.ok == true { completion(.success(resp)); return }
+                let message = resp.message ?? resp.error ?? NSLocalizedString("settings.security.passkey_add_failed", comment: "")
+                completion(.failure(.server(message, nil)))
+                return
+            }
+            if !(200...299).contains(status) {
+                completion(.failure(.http(status, self.errorSnippet(from: data))))
+                return
+            }
+            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
+        }
+    }
+
+    /// Passkey 列表：GET /api/account/passkey/list（需登录）。
+    @discardableResult
+    func passkeyList(completion: @escaping (Result<PasskeyListResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        return perform("/api/account/passkey/list", method: "GET") { [weak self] data, status, error in
+            guard let self = self else { return }
+            if let e = error as NSError?, e.code == NSURLErrorCancelled {
+                completion(.failure(.cancelled))
+                return
+            }
+            if let e = error {
+                completion(.failure(.network(e)))
+                return
+            }
+            if let data = data, let resp = try? self.decoder.decode(PasskeyListResponse.self, from: data) {
+                if resp.ok == true { completion(.success(resp)); return }
+                let message = resp.message ?? resp.error ?? NSLocalizedString("settings.security.passkey_list_failed", comment: "")
+                completion(.failure(.server(message, nil)))
+                return
+            }
+            if !(200...299).contains(status) {
+                completion(.failure(.http(status, self.errorSnippet(from: data))))
+                return
+            }
+            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
+        }
+    }
+
+    /// Passkey 删除：POST /api/account/passkey/delete {credential_id}（需登录；不存在也回 ok）。
+    @discardableResult
+    func passkeyDelete(credentialId: String, completion: @escaping (Result<PasskeyDeleteResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        return perform("/api/account/passkey/delete", method: "POST", jsonBody: ["credential_id": credentialId]) { [weak self] data, status, error in
+            guard let self = self else { return }
+            if let e = error as NSError?, e.code == NSURLErrorCancelled {
+                completion(.failure(.cancelled))
+                return
+            }
+            if let e = error {
+                completion(.failure(.network(e)))
+                return
+            }
+            if let data = data, let resp = try? self.decoder.decode(PasskeyDeleteResponse.self, from: data) {
+                if resp.ok == true { completion(.success(resp)); return }
+                let message = resp.message ?? resp.error ?? NSLocalizedString("settings.security.passkey_delete_failed", comment: "")
                 completion(.failure(.server(message, nil)))
                 return
             }
