@@ -1382,12 +1382,12 @@ extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
         // Passkey 断言：平台验证器回包，组装后发给服务端验签。
         if let assertion = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialAssertion {
             guard let authenticatorData = assertion.rawAuthenticatorData,
-                  let clientDataJSON = assertion.rawClientDataJSON,
                   let signature = assertion.signature else {
                 finishPasskeySignIn()
                 showPasskeyError(NSLocalizedString("login.welcome.passkey_failed", comment: ""))
                 return
             }
+            let clientDataJSON = assertion.rawClientDataJSON
             let loginAssertion = PasskeyLoginAssertion(
                 id: assertion.credentialID.base64URLEncodedString(),
                 rawId: assertion.credentialID.base64URLEncodedString(),
