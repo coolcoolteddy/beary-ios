@@ -343,20 +343,18 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
         buttonStack.spacing = BearySpace.sm
-        let updateButton = BearyButton(style: .primaryPill(.ink))
-        updateButton.translatesAutoresizingMaskIntoConstraints = false
-        updateButton.setTitle(NSLocalizedString("force_update.update_now", comment: ""), for: .normal)
-        updateButton.addTarget(self, action: #selector(updateTapped), for: .touchUpInside)
-        updateButton.bearyAddPressFeedback()
-        buttonStack.addArrangedSubview(updateButton)
-        updateButton.heightAnchor.constraint(equalToConstant: updateButton.style.height).isActive = true
-        let laterButton = BearyButton(style: .secondaryOutline(.regular))
-        laterButton.translatesAutoresizingMaskIntoConstraints = false
-        laterButton.setTitle(NSLocalizedString("force_update.later", comment: ""), for: .normal)
-        laterButton.addTarget(self, action: #selector(laterTapped), for: .touchUpInside)
-        laterButton.bearyAddPressFeedback()
-        buttonStack.addArrangedSubview(laterButton)
-        laterButton.heightAnchor.constraint(equalToConstant: laterButton.style.height).isActive = true
+        // 两行操作进一张分组卡（2026-11-30 Li 定）：立即更新在上、稍后在下，
+        // 行间 1px 分隔线；字色都走 ink（稍后是取消等价项、垫底即可）。
+        let card = BearySheetCardView()
+        let updateRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("force_update.update_now", comment: ""), textColor: BearyColors.ink, isSelected: false, isEnabled: true)
+        updateRow.addTarget(self, action: #selector(updateTapped), for: .touchUpInside)
+        updateRow.bearyAddPressFeedback()
+        card.addRow(updateRow, height: BearyButtonStyle.primaryPill(.ink).height)
+        let laterRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("force_update.later", comment: ""), textColor: BearyColors.ink, isSelected: false, isEnabled: true)
+        laterRow.addTarget(self, action: #selector(laterTapped), for: .touchUpInside)
+        laterRow.bearyAddPressFeedback()
+        card.addRow(laterRow, height: BearyButtonStyle.primaryPill(.ink).height)
+        buttonStack.addArrangedSubview(card)
         view.addSubview(buttonStack)
 
         NSLayoutConstraint.activate([

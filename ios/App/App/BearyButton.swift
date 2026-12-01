@@ -228,6 +228,20 @@ class BearyButton: BearyHit44Button {
         }
     }
 
+    /// 底部弹窗里的单独主按钮（Threads 式分组口径，2026-11-30 Li 定）：
+    /// surface2 底＋1pt ink 25% 描边。弹窗底是实色 surface3（浅 #F5F5F5），
+    /// surface2 浅 #EAEAEA 与之仅约 1.10:1、无描边时钮框看不出来；描边
+    /// 实效浅约 #ACACAC／深约 #525254，边界约 1.78:1／2.22:1。
+    /// 只用于弹窗里的单独主按钮（确认弹窗单操作、输入弹窗确定、公告知道了）；
+    /// 卡片里的行不走这里（卡片自带描边）。primaryPill 分支的 refreshChrome
+    /// 是空操作，描边不会被刷回；深浅切换走 bearyDynamicBorderColor 集中重刷。
+    static func sheetPrimary() -> BearyButton {
+        let button = BearyButton(style: .primaryPill(.ink))
+        button.layer.borderWidth = 1
+        button.layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.ink, 0.25)
+        return button
+    }
+
     /// 深浅切换重刷：CALayer borderColor 赋值时固化，不重赋即停留在旧主题色。
     /// 背景/字色是 UIColor 动态色，系统自动跟随，无需重赋；destructiveText 45% 边框由 bearyDynamicBorderColor 集中重刷，重赋同值无害。
     /// 投票钮例外：边框须按投票态重赋，否则会被下面 secondaryOutline 分支刷回 line 色。

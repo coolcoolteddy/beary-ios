@@ -80,7 +80,6 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let buttonStack = UIStackView()
-    private var toggleRow: UIStackView?
 
     /// 非取消在上、取消垫底（iOS 动作表口径；原 alert 的按钮文案与顺序语义不变）。
     private var orderedActions: [BearyConfirmSheet.Action] {
@@ -132,6 +131,8 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         }
 
         // 显式勾选项（调用方传 toggle 时才出现）：标题＋说明＋系统开关，默认不勾。
+        // 开关行与选项组不同类，单独一张卡（2026-11-30 Li 定分组口径）。
+        var toggleCard: BearySheetCardView?
         if let toggle = sheetToggle {
             let toggleTitleLabel = UILabel()
             toggleTitleLabel.text = toggle.title
@@ -157,38 +158,46 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             toggleSwitch.addTarget(self, action: #selector(toggleValueChanged(_:)), for: .valueChanged)
             let row = UIStackView(arrangedSubviews: [toggleTextStack, toggleSwitch])
             row.axis = .horizontal
-            row.spacing = 12
+            row.spacing = BearySpace.md
             row.alignment = .center
-            row.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(row)
-            toggleRow = row
+            // 卡内留白：上下 12、左右 16（内容不贴卡边）。
+            row.isLayoutMarginsRelativeArrangement = true
+            row.layoutMargins = UIEdgeInsets(top: BearySpace.md, left: BearySpace.lg, bottom: BearySpace.md, right: BearySpace.lg)
+            let card = BearySheetCardView()
+            card.addRow(row)
+            toggleCard = card
         }
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
-        buttonStack.spacing = 8
+        buttonStack.spacing = BearySpace.lg
         // 栈比内容高时多余高度只拉大间距，不拉长按钮：默认 .fill 会把多余高度
         // 全塞给最后一个按钮（破坏性按钮常垫底，136 上实测被拉到约 74pt，应为 44pt）。
         buttonStack.distribution = .equalSpacing
-        for (index, action) in orderedActions.enumerated() {
+        if let toggleCard {
+            buttonStack.addArrangedSubview(toggleCard)
+        }
+        // 操作钮（2026-11-30 Li 定：底部弹窗分组卡片口径）：
+        // 只有一个操作时保持单独主按钮（Threads 式「完成」口径，sheetPrimary
+        // 带 1pt ink 25% 描边）；两个及以上时全部进一张分组卡，原顺序、原样式
+        // 区分（default／取消 ink 字、destructive 红字、选中行加粗＋右侧 ✓ 图标，
+        // 取消仍垫底）。
+        if orderedActions.count == 1, let only = orderedActions.first {
             let button: BearyButton
-            switch action.style {
+            switch only.style {
             case .default:
-                button = BearyButton(style: .primaryPill(.ink))
+                button = BearyButton.sheetPrimary()
             case .destructive:
                 button = BearyButton(style: .destructiveOutline(.regular))
             case .cancel:
                 button = BearyButton(style: .secondaryOutline(.regular))
             }
             button.translatesAutoresizingMaskIntoConstraints = false
-            button.setTitle(action.title, for: .normal)
-            button.tag = index
-            button.isEnabled = action.isEnabled
-            // r21-A13：选中态走官方 icon_check 图标（15pt，tint 即按钮字色，
-            // 与草稿“已保存”状态组同口径）＋标题加粗，不再把“✓”拼进文案；
-            // 资产缺失时只留加粗标题，选中态仍可辨（BearyCalloutPicker 同款
-            // “半粗体＋左侧官方 icon_check”口径）。
-            if action.isSelected {
+            button.setTitle(only.title, for: .normal)
+            button.tag = 0
+            button.isEnabled = only.isEnabled
+            // 选中态口径同原循环分支：官方 icon_check（15pt）＋标题加粗。
+            if only.isSelected {
                 button.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .bold))
                 button.accessibilityTraits.insert(.selected)
                 if let check = BearyIconImages.image(named: "icon_check", pointSize: 15) {
@@ -197,14 +206,23 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                     button.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 0)
                 }
             }
-            // BearyButton 是 .custom 类型、只配了 .normal 态底色/字色，isEnabled=false
-            // 本身看不出置灰；禁用项另降 alpha（站内同款 0.4，见 BearyDiaryCardCell），
-            // 让置灰在视觉上成立。BearyButton 本身不动。
-            button.alpha = action.isEnabled ? 1.0 : 0.4
+            // 禁用项另降 alpha（站内同款 0.4），见原循环分支注释。
+            button.alpha = only.isEnabled ? 1.0 : 0.4
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
             button.bearyAddPressFeedback()
             buttonStack.addArrangedSubview(button)
             button.heightAnchor.constraint(equalToConstant: button.style.height).isActive = true
+        } else {
+            let card = BearySheetCardView()
+            for (index, action) in orderedActions.enumerated() {
+                let textColor: UIColor = action.style == .destructive ? BearyColors.destructiveText : BearyColors.ink
+                let row = BearySheetCardView.makeActionRow(title: action.title, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled)
+                row.tag = index
+                row.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
+                row.bearyAddPressFeedback()
+                card.addRow(row, height: BearyButtonStyle.primaryPill(.ink).height)
+            }
+            buttonStack.addArrangedSubview(card)
         }
         view.addSubview(buttonStack)
 
@@ -227,16 +245,9 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                 messageLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             ])
         }
-        // 按钮组顶缘：有勾选行时贴勾选行，否则贴说明（无说明贴标题；标题空时贴顶距）。
-        let aboveButtons: UIView? = toggleRow ?? (hasMessage ? messageLabel : (hasTitle ? titleLabel : nil))
-        if let row = toggleRow {
-            let aboveToggle: UIView? = hasMessage ? messageLabel : (hasTitle ? titleLabel : nil)
-            NSLayoutConstraint.activate([
-                row.topAnchor.constraint(equalTo: aboveToggle?.bottomAnchor ?? view.topAnchor, constant: aboveToggle == nil ? topInset : 16),
-                row.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-                row.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            ])
-        }
+        // 按钮组顶缘：贴说明（无说明贴标题；标题空时贴顶距）。勾选行已进卡、
+        // 随按钮组走，不再单独锚点。
+        let aboveButtons: UIView? = hasMessage ? messageLabel : (hasTitle ? titleLabel : nil)
         NSLayoutConstraint.activate([
             buttonStack.topAnchor.constraint(equalTo: aboveButtons?.bottomAnchor ?? view.topAnchor, constant: aboveButtons == nil ? topInset : 16),
         ])

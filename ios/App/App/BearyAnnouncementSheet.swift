@@ -68,7 +68,9 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
         buttonStack.spacing = 8
-        let button = BearyButton(style: .primaryPill(.ink))
+        // 单个「知道了」是底部单独主按钮（sheetPrimary，带 1pt ink 25% 描边），
+        // 不进卡（2026-11-30 Li 定分组口径）。
+        let button = BearyButton.sheetPrimary()
         button.translatesAutoresizingMaskIntoConstraints = false
         button.setTitle("知道了", for: .normal)
         button.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
