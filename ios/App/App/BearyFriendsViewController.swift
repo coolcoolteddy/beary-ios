@@ -21,6 +21,12 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
     /// 返回钮点按：只在从消息页打开时显，容器接线回消息页。
     var onBackToMessages: (() -> Void)?
 
+    /// 左边缘右滑返回时底层画面显隐：容器在手势开始时亮出消息页（滑开的区域
+    /// 露出消息页而非空底），取消时再藏回；完成时走 onBackToMessages →
+    /// showPage(.messages) 接管显隐，本回调不再补调。未接线时手势照常跟手、
+    /// 只露容器底色（搜索页同款）。
+    var onEdgeSwipeUnderlyingVisibility: ((Bool) -> Void)?
+
     private let tableView = UITableView(frame: .zero, style: .plain)
     /// 自定义下拉指示器图标（32pt 官方刷新图标、灰色；平时 alpha 0，
     /// 下拉时淡入＋跟随旋转，刷新中常亮连续旋转）。
@@ -83,6 +89,7 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
+        setupEdgeSwipeBack()
 
         let topBar = UIView()
         topBar.translatesAutoresizingMaskIntoConstraints = false
@@ -246,6 +253,78 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
 
     @objc private func backTapped() {
         onBackToMessages?()
+    }
+
+    // MARK: - 左边缘右滑返回（搜索页同款：容器页非 push/present，系统侧滑接不到）
+
+    /// 容器切回本页时复位：完成分支在切页后复位 transform；若快速反向切回
+    /// 时复位尚未跑到，进页即复位（此时淡入刚起、视图仍不可见，不闪）。
+    /// 容器 showPage 在切入好友页时调（搜索页 pageDidReturn 同口径）。
+    func pageDidReturn() {
+        if view.transform != .identity {
+            view.transform = .identity
+        }
+    }
+
+    private var edgeSwipeActive = false
+
+    private func setupEdgeSwipeBack() {
+        let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipeBack(_:)))
+        pan.edges = .left
+        view.addGestureRecognizer(pan)
+    }
+
+    /// 左边缘右滑返回：从左边缘右滑 → 视图 1:1 跟手右移；滑过 35% 宽或右滑
+    /// 速度 >800 → 松手完成返回（走 onBackToMessages 原路回消息页）；没滑够 →
+    /// 松手弹簧回位取消。位移取在 superview 不动坐标系里量（130 号 bug 同款：
+    /// 取在被拖动的 view 自身坐标系里只有一半位移，阈值实际要拖 70% 宽）。
+    /// 行点按是点按不是滑动，与本手势不冲突；表竖滑不受影响（边缘手势只认
+    /// 从左边缘起的手势）。
+    @objc private func handleEdgeSwipeBack(_ pan: UIScreenEdgePanGestureRecognizer) {
+        let width = view.bounds.width
+        guard width > 0 else { return }
+        // 不动的坐标系：容器 view（superview）；取不到时退回 view（旧口径）。
+        let referenceView = view.superview ?? view
+        switch pan.state {
+        case .began:
+            edgeSwipeActive = true
+            onEdgeSwipeUnderlyingVisibility?(true)
+        case .changed:
+            guard edgeSwipeActive else { return }
+            let tx = max(0, pan.translation(in: referenceView).x)
+            view.transform = CGAffineTransform(translationX: tx, y: 0)
+        case .ended:
+            guard edgeSwipeActive else { return }
+            edgeSwipeActive = false
+            let tx = max(0, pan.translation(in: referenceView).x)
+            let velocityX = pan.velocity(in: referenceView).x
+            if tx > width * 0.35 || velocityX > 800 {
+                // 完成：先把视图滑出屏外（与容器 0.26s 交叉淡入同速），同步
+                // 走 onBackToMessages 原路切消息页；切页回调里视图会被隐藏，
+                // 动画结束后把 transform 复位，下次进好友页仍在原位。
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut], animations: {
+                    self.view.transform = CGAffineTransform(translationX: width, y: 0)
+                }) { _ in
+                    self.view.transform = .identity
+                }
+                onBackToMessages?()
+            } else {
+                // 没滑够：弹簧回位取消，底层消息页藏回。
+                onEdgeSwipeUnderlyingVisibility?(false)
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+                    self.view.transform = .identity
+                })
+            }
+        case .cancelled, .failed:
+            guard edgeSwipeActive else { return }
+            edgeSwipeActive = false
+            onEdgeSwipeUnderlyingVisibility?(false)
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+                self.view.transform = .identity
+            })
+        default:
+            break
+        }
     }
 
     /// 同 tab 重拍口径（容器 showPage 用）：回顶 + 刷新入口。
