@@ -3765,6 +3765,7 @@ final class BearyAvatarStackView: UIView {
     private struct Circle {
         let container: UIView
         let nameLabel: UILabel
+        let leadingConstraint: NSLayoutConstraint
         var task: URLSessionDataTask?
     }
 
@@ -3867,6 +3868,24 @@ final class BearyAvatarStackView: UIView {
         return label
     }
 
+    /// 圆与名字的约束定位（头像圆与 +N 圆共用）：圆 42×42、顶对齐，leading
+    /// 由 layoutCircles 按 pitch 改；名字宽 50 居中于圆心、顶贴圆底 4pt。
+    /// 圆与名字不再手写 frame——无约束视图会在布局遍被归零、再被圆的
+    /// clipsToBounds 裁没（分组行头像只剩占位、不见圆的根因）。
+    private func constrainCircle(_ container: UIView, nameLabel: UILabel) -> NSLayoutConstraint {
+        let leadingConstraint = container.leadingAnchor.constraint(equalTo: leadingAnchor)
+        NSLayoutConstraint.activate([
+            leadingConstraint,
+            container.widthAnchor.constraint(equalToConstant: Self.avatarDiameter),
+            container.heightAnchor.constraint(equalToConstant: Self.avatarDiameter),
+            container.topAnchor.constraint(equalTo: topAnchor),
+            nameLabel.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            nameLabel.topAnchor.constraint(equalTo: container.bottomAnchor, constant: 4),
+            nameLabel.widthAnchor.constraint(equalToConstant: 50),
+        ])
+        return leadingConstraint
+    }
+
     private func makeAvatarCircle(name: String, avatarURL: URL?) -> Circle {
         let container = makeCircleContainer()
         let imageView = UIImageView()
@@ -3897,7 +3916,8 @@ final class BearyAvatarStackView: UIView {
         let nameLabel = makeNameLabel(text: displayName)
         addSubview(container)
         addSubview(nameLabel)
-        var circle = Circle(container: container, nameLabel: nameLabel, task: nil)
+        let leadingConstraint = constrainCircle(container, nameLabel: nameLabel)
+        var circle = Circle(container: container, nameLabel: nameLabel, leadingConstraint: leadingConstraint, task: nil)
         if let url = avatarURL {
             // 缓存优先：同桶内存／磁盘里已有最新头像时先同步画出，不从首字母
             // 占位开始；仍走下面异步加载做后台刷新。
@@ -3943,7 +3963,7 @@ final class BearyAvatarStackView: UIView {
         let nameLabel = makeNameLabel(text: "")
         addSubview(container)
         addSubview(nameLabel)
-        return Circle(container: container, nameLabel: nameLabel, task: nil)
+        return Circle(container: container, nameLabel: nameLabel, leadingConstraint: constrainCircle(container, nameLabel: nameLabel), task: nil)
     }
 
     private func circleCenterX(at index: Int, expanded: Bool) -> CGFloat {
@@ -3954,14 +3974,13 @@ final class BearyAvatarStackView: UIView {
     private func layoutCircles(animated: Bool) {
         let animate = animated && BearyMotion.animated(true)
         for (index, circle) in circles.enumerated() {
-            let centerX = circleCenterX(at: index, expanded: isExpanded)
-            let containerFrame = CGRect(x: centerX - Self.avatarDiameter / 2, y: 0, width: Self.avatarDiameter, height: Self.avatarDiameter)
-            // 名字宽 50 居中于圆心，超长截断；头像下方 4pt 间隙，高取缩放后实际行高。
-            let nameFrame = CGRect(x: centerX - 25, y: Self.avatarDiameter + 4, width: 50, height: Self.nameHeight)
+            // 只改 leading 常量（index × pitch）与名字 alpha：圆与名字已有
+            // 约束，布局遍不再归零；frame 不再手写。名字高走 label 自身行高。
+            let leading = circleCenterX(at: index, expanded: isExpanded) - Self.avatarDiameter / 2
             let apply = {
-                circle.container.frame = containerFrame
-                circle.nameLabel.frame = nameFrame
+                circle.leadingConstraint.constant = leading
                 circle.nameLabel.alpha = self.isExpanded ? 1 : 0
+                self.layoutIfNeeded()
             }
             if animate {
                 // 散开从左往右、收回从右往左：收回时倒序延时。
