@@ -422,20 +422,33 @@ final class BearyChromeViewController: UIViewController {
     private var bottomBlurView: UIVisualEffectView?
     /// 渐进模糊垫（规范 §6，统一 12pt 带）：仅保留底栏上沿带；本体布局／尺寸一字不动。
     private var bottomFadePad: BearyProgressiveBlurView?
-    /// 底栏填色跟滑块（Li 2026-11-28 定）：填色段跟着玻璃滑块实时位置走，不再跟
-    /// selectedSegmentIndex 瞬间跳——滑块滑到哪段，哪段填色；滑走了变回描边。
-    /// 手指按着拖时填色跟手指（trackingXChanged 上报的实时 x）；点按／程序化切换时
-    /// 滑块约 0.26s（BearyMotion.normal）滑过去，displayLink 把滑块中心插值到目标段中心，过段中点时换填色。
-    /// 滑块位置不用私有视图探测：分段器四段等宽（apportionsSegmentWidthsByContent=false，
-    /// 栏宽 288 恒定），段中心可直接由段号算出；连续点按从当前位置重开插值，不跳回起点。
-    /// capsuleFillSegment 为当前显示填色的段（nil = 四段全描边，对应 noSegment）；
-    /// 落稳后与 selectedSegmentIndex 一致，与旧终态相同。读屏 .selected 仍以
-    /// selectedSegmentIndex 为准，不跟滑块走（见 BottomSegmentAccessibilityElement）。
-    private var capsuleFillSegment: Int? = 0
-    private var capsuleAnimFrom: Int = 0
+    /// 底栏填色跟滑块实时裁剪（Li 2026-11-28 定按段跟滑块，2026-11-30 22:20 再定
+    /// 按滑块边缘实时裁剪）：每段图标画两层——下面描边版（分段器自身常驻）、上面
+    /// 填色版（bottomFillOverlays 覆盖层），填色层挂遮罩，只露出滑块内的部分；
+    /// 图标一半在滑块内一半在外时只有那一半填色。滑块位置不用私有视图探测：
+    /// 分段器四段等宽（apportionsSegmentWidthsByContent=false，栏宽 288 恒定），
+    /// 段中心可直接由段号算出；滑块中心在段中心之间插值（点按／程序化切换约
+    /// 0.26s、BearyMotion.normal，余弦缓动），手指拖动时直接取手指 x；连续点按
+    /// 从当前位置重开插值，不跳回起点。滑块半宽 capsuleHalfWidth 由 Li 22:20
+    /// 截图实测：玻璃边缘宽约 93pt（iPhone 17 Pro 3x 截图，滑块停在首页与消息
+    /// 之间时左缘 x≈420px、右缘 x≈699px），段宽 72pt，故每侧比段多出约 10.5pt。
+    /// capsuleSliderX 为当前滑块中心 x（分段器坐标，nil = 无滑块／四段全描边，
+    /// 对应 noSegment）；落稳后与 selectedSegmentIndex 的段中心一致。读屏
+    /// .selected 仍以 selectedSegmentIndex 为准，不跟滑块走（见
+    /// BottomSegmentAccessibilityElement）。
+    private var capsuleSliderX: CGFloat? = 36
+    private var capsuleAnimFromX: CGFloat = 36
     private var capsuleAnimTo: Int = 0
     private var capsuleAnimStart: CFTimeInterval = 0
     private var capsuleDisplayLink: CADisplayLink?
+    /// 底栏四段填色覆盖层（index = 段号）：填色版图标，24×24，挂在分段器名下、
+    /// 盖在各段描边图标正上方（与角标同款挂法，随栏同显隐、同位移，不拦截触摸）；
+    /// 每层挂一个矩形遮罩，遮罩框 = 滑块矩形与该段图标框的交集，随滑块实时更新。
+    /// 遮罩只裁横向：滑块高约 62pt、图标高 24pt，滑块纵向全盖图标，图标带内滑块
+    /// 边缘近乎竖直（实测图标带内左缘 x 420→423、右缘 697→699，变化 <1pt）。
+    private var bottomFillOverlays: [UIImageView] = []
+    /// 系统玻璃滑块半宽（见上，实测 93pt / 2）。系统指示器几何若变，只改这一处。
+    private let capsuleHalfWidth: CGFloat = 46.5
     /// 底栏四段图标名（描边版／填色版一一对应，顺序：时间线、首页、消息、我的）。
     /// 填色版是线条本身颜色的黑色剪影 template 图（tint 跟随主题：浅色黑、深色白），
     /// 外轮廓与描边版一致（首页门洞留空、我的身体涂满；时间线是折线加圆点、
@@ -1054,7 +1067,7 @@ final class BearyChromeViewController: UIViewController {
         seg.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(seg)
         bottomSegmented = seg
-        updateBottomSegmentIcons()
+        setupBottomFillOverlays()
         seg.alpha = 0
         seg.isUserInteractionEnabled = false
         NSLayoutConstraint.activate([
@@ -2217,56 +2230,122 @@ final class BearyChromeViewController: UIViewController {
     /// 52 批：hidden=false 时底栏分段器与 FAB 恢复，header 只在首页恢复（他页恒收起）；hidden=true 时 header 高度塌掉 + 底栏藏起。
     func setChromeHidden(_ hidden: Bool, animated: Bool) { setBarsVisible(!hidden, animated: animated) }
 
-    /// 底栏选中填色（Li 2026-11-22 定，2026-11-28 改：填色跟滑块实时位置）：
-    /// capsuleFillSegment 段显填色图、其余段显描边图；nil 时四段全描边（noSegment）。
-    /// 点按切换（valueChanged）、手指触下（touchDown）、程序化同步（updateTabSelection）
-    /// 三路都调这里；实际换段的时机由滑块动画／手指拖动决定（见 animateCapsuleFill／
-    /// bottomSegmentTrackingChanged），这里只按当前填色段画图；选中底色、尺寸、
-    /// 位置与回顶／刷新手势一律不动。
-    private func updateBottomSegmentIcons() {
+    /// 底栏填色覆盖层搭建（只在 buildChrome 调一次）：四段常驻描边图，填色版另挂
+    /// 四层覆盖（见 bottomFillOverlays），遮罩初始按当前滑块位置算；角标随后才建，
+    /// 天然压在覆盖层之上（updateMessagesTabBadge 显出时还会再提层）。搭建后不再
+    /// 调 setImage，内部重排不会再把段图标画到角标之上（旧提层逻辑随换图一起撤掉）。
+    private func setupBottomFillOverlays() {
         guard let seg = bottomSegmented else { return }
-        let filled = capsuleFillSegment
         for index in 0..<4 {
-            if index == filled {
-                seg.setImage(segmentIcon(named: tabFilledIcons[index], officialFallback: tabFilledIcons[index]), forSegmentAt: index)
-            } else {
-                let pair = tabOutlineIcons[index]
-                seg.setImage(segmentIcon(named: pair.0, officialFallback: pair.1), forSegmentAt: index)
-            }
+            let pair = tabOutlineIcons[index]
+            seg.setImage(segmentIcon(named: pair.0, officialFallback: pair.1), forSegmentAt: index)
         }
-        // 数字角标须压在消息段图标右上角：setImage 会让分段器内部重排段视图、
-        // 把段图标画到角标之上（Li 2026-11-27 21:07 截图实测：气泡盖住了角标“4”左下角）；
-        // 每次换图后把角标提回最上层。
-        if let badge = messagesBadgeLabel {
-            seg.bringSubviewToFront(badge)
+        for index in 0..<4 {
+            let overlay = UIImageView(image: segmentIcon(named: tabFilledIcons[index], officialFallback: tabFilledIcons[index]))
+            overlay.isUserInteractionEnabled = false
+            overlay.isAccessibilityElement = false
+            overlay.translatesAutoresizingMaskIntoConstraints = false
+            seg.addSubview(overlay)
+            NSLayoutConstraint.activate([
+                overlay.widthAnchor.constraint(equalToConstant: 24),
+                overlay.heightAnchor.constraint(equalToConstant: 24),
+                overlay.centerXAnchor.constraint(equalTo: seg.leadingAnchor, constant: (CGFloat(index) + 0.5) * 72),
+                overlay.centerYAnchor.constraint(equalTo: seg.centerYAnchor),
+            ])
+            let mask = CALayer()
+            mask.backgroundColor = UIColor.black.cgColor
+            overlay.layer.mask = mask
+            bottomFillOverlays.append(overlay)
         }
+        updateBottomFillMasks()
     }
 
-    /// 滑块滑动时让填色跟滑块走：从当前填色段向目标段插值，滑块中心过段中点时换填色。
+    /// 底栏选中填色（Li 2026-11-22 定，2026-11-28 改跟滑块实时位置，2026-11-30
+    /// 再改按滑块边缘实时裁剪）：四段描边图常驻，填色靠覆盖层＋遮罩（见
+    /// bottomFillOverlays）；每帧按 capsuleSliderX 重算各段遮罩框：滑块矩形与
+    /// 该段图标框的交集。点按切换（valueChanged）、手指拖动
+    /// （bottomSegmentTrackingChanged）、程序化同步（updateTabSelection）三路
+    /// 都调这里；遮罩改走 CATransaction 关隐式动画，否则 mask.frame 每帧带 0.25s
+    /// 默认动画、填色边缘会拖在滑块后面。选中底色、尺寸、位置与回顶／刷新手势
+    /// 一律不动。
+    private func updateBottomFillMasks() {
+        guard let seg = bottomSegmented, seg.bounds.width > 0 else { return }
+        guard bottomFillOverlays.count == 4 else { return }
+        let segmentWidth = seg.bounds.width / 4
+        let pillRect: CGRect?
+        if let sliderX = capsuleSliderX {
+            pillRect = CGRect(x: sliderX - capsuleHalfWidth, y: 0, width: capsuleHalfWidth * 2, height: seg.bounds.height)
+        } else {
+            pillRect = nil
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, overlay) in bottomFillOverlays.enumerated() {
+            let iconFrame = CGRect(
+                x: (CGFloat(index) + 0.5) * segmentWidth - 12,
+                y: (seg.bounds.height - 24) / 2,
+                width: 24, height: 24
+            )
+            if overlay.layer.mask == nil {
+                let mask = CALayer()
+                mask.backgroundColor = UIColor.black.cgColor
+                overlay.layer.mask = mask
+            }
+            guard let pill = pillRect else {
+                overlay.isHidden = true
+                continue
+            }
+            let visible = pill.intersection(iconFrame)
+            guard !visible.isNull, visible.width > 0 else {
+                overlay.isHidden = true
+                continue
+            }
+            overlay.isHidden = false
+            overlay.layer.mask?.frame = overlay.convert(visible, from: seg)
+        }
+        CATransaction.commit()
+    }
+
+    /// 滑块滑动时让填色跟滑块走：滑块中心从当前位置向目标段中心插值，遮罩每帧
+    /// 跟滑块中心重算（见 updateBottomFillMasks），填色边缘即滑块边缘。
     /// 点按／程序化切换都走这里；减动效或栏未布局时直接落到目标段（无滑动，填色也无延迟）。
-    /// 连续点按会从滑块当前位置重开插值，不会跳回起点；to 为 nil 时四段全描边（noSegment）。
-    private func animateCapsuleFill(from: Int?, to: Int?) {
+    /// 连续点按会从滑块当前位置重开插值，不会跳回起点；to 为 nil 时滑块消失、
+    /// 四段全描边（noSegment）。
+    private func animateCapsuleFill(to: Int?) {
         capsuleDisplayLink?.invalidate()
         capsuleDisplayLink = nil
         guard let to = to else {
-            capsuleFillSegment = nil
-            updateBottomSegmentIcons()
+            capsuleSliderX = nil
+            updateBottomFillMasks()
             return
         }
-        let fromSegment = from ?? to
         guard let seg = bottomSegmented, seg.bounds.width > 0,
-              fromSegment != to,
               !UIAccessibility.isReduceMotionEnabled else {
-            capsuleFillSegment = to
-            updateBottomSegmentIcons()
+            // 注意：guard else 里 seg 不在作用域内（Swift 规则），须重绑一次。
+            if let seg = bottomSegmented {
+                capsuleSliderX = segmentCenterX(to, in: seg)
+            }
+            updateBottomFillMasks()
             return
         }
-        capsuleAnimFrom = fromSegment
+        let toX = segmentCenterX(to, in: seg)
+        let fromX = capsuleSliderX ?? toX
+        guard fromX != toX else {
+            capsuleSliderX = toX
+            updateBottomFillMasks()
+            return
+        }
+        capsuleAnimFromX = fromX
         capsuleAnimTo = to
         capsuleAnimStart = CACurrentMediaTime()
         let link = CADisplayLink(target: self, selector: #selector(capsuleFillDisplayLinkTick(_:)))
         link.add(to: .main, forMode: .common)
         capsuleDisplayLink = link
+    }
+
+    /// 第 index 段的段中心 x（分段器坐标；四段等宽，栏宽 288 恒定）。
+    private func segmentCenterX(_ index: Int, in seg: UISegmentedControl) -> CGFloat {
+        (CGFloat(index) + 0.5) * (seg.bounds.width / 4)
     }
 
     @objc private func capsuleFillDisplayLinkTick(_ link: CADisplayLink) {
@@ -2275,51 +2354,41 @@ final class BearyChromeViewController: UIViewController {
             capsuleDisplayLink = nil
             return
         }
-        // 滑块滑动走 BearyMotion.normal（0.26s，与系统分段器指示器动画同量级）；
-        // easeInOut 对称，段中点 crossing 在半程，与缓动曲线无关。
+        // 滑块滑动走 BearyMotion.normal（0.26s，与系统分段器指示器动画同量级，
+        // 余弦 easeInOut）；每帧按插值出的滑块中心重算遮罩，填色边缘与滑块边缘
+        // 同步移动。系统指示器本身不可探测（不碰私有视图），中心位置沿用 11-28
+        // 支的模型（段中心间插值），与系统动画同量级。
         let duration: CFTimeInterval = BearyMotion.normal
         let progress = min(1, max(0, (CACurrentMediaTime() - capsuleAnimStart) / duration))
         let eased = 0.5 - 0.5 * cos(.pi * progress)
-        let segmentWidth = seg.bounds.width / 4
-        let fromX = (CGFloat(capsuleAnimFrom) + 0.5) * segmentWidth
-        let toX = (CGFloat(capsuleAnimTo) + 0.5) * segmentWidth
-        let x = fromX + (toX - fromX) * CGFloat(eased)
-        let current = min(3, max(0, Int(x / segmentWidth)))
-        if current != capsuleFillSegment {
-            capsuleFillSegment = current
-            updateBottomSegmentIcons()
-        }
+        let toX = segmentCenterX(capsuleAnimTo, in: seg)
+        let x = capsuleAnimFromX + (toX - capsuleAnimFromX) * CGFloat(eased)
+        capsuleSliderX = x
+        updateBottomFillMasks()
         if progress >= 1 {
             link.invalidate()
             capsuleDisplayLink = nil
-            if capsuleFillSegment != capsuleAnimTo {
-                capsuleFillSegment = capsuleAnimTo
-                updateBottomSegmentIcons()
-            }
+            capsuleSliderX = toX
+            updateBottomFillMasks()
         }
     }
 
-    /// 手指在底栏上拖动时填色跟手指走：滑块跟手指，手指过段中点即换填色；
-    /// 手指离开后滑块回到已选段（valueChanged 已发时跟新选段；取消时跟旧选段）。
+    /// 手指在底栏上拖动时填色跟手指走：滑块中心即手指 x，遮罩每帧重算，填色
+    /// 边缘贴着滑块边缘扫过图标；手指离开后滑块滑回已选段（valueChanged 已发时
+    /// 跟新选段；取消时跟旧选段）。
     private func bottomSegmentTrackingChanged(_ x: CGFloat?) {
         guard let seg = bottomSegmented, seg.bounds.width > 0 else { return }
         guard let x = x else {
             let committed: Int? = seg.selectedSegmentIndex == UISegmentedControl.noSegment ? nil : seg.selectedSegmentIndex
             // 若已有向同一目标的滑动在跑，不重开（valueChanged 刚发的滑动即此情形）。
             if capsuleDisplayLink != nil && capsuleAnimTo == (committed ?? -1) { return }
-            if capsuleFillSegment != committed {
-                animateCapsuleFill(from: capsuleFillSegment, to: committed)
-            }
+            animateCapsuleFill(to: committed)
             return
         }
         capsuleDisplayLink?.invalidate()
         capsuleDisplayLink = nil
-        let clamped = min(max(x, 0), seg.bounds.width)
-        let current = min(3, max(0, Int(clamped / (seg.bounds.width / 4))))
-        if current != capsuleFillSegment {
-            capsuleFillSegment = current
-            updateBottomSegmentIcons()
-        }
+        capsuleSliderX = min(max(x, 0), seg.bounds.width)
+        updateBottomFillMasks()
     }
 
     /// 底栏选中态：分段器选段与 currentPage 双向同步。当前页不是 tab（搜索 /
@@ -2339,7 +2408,7 @@ final class BearyChromeViewController: UIViewController {
         }
         if seg.selectedSegmentIndex != index {
             seg.selectedSegmentIndex = index
-            animateCapsuleFill(from: capsuleFillSegment, to: index == UISegmentedControl.noSegment ? nil : index)
+            animateCapsuleFill(to: index == UISegmentedControl.noSegment ? nil : index)
         }
     }
 
@@ -2395,6 +2464,9 @@ final class BearyChromeViewController: UIViewController {
         }
         // 开发者模式横幅：安全区顶变了（旋转/分屏），位置跟变。
         updateDevBannerPosition()
+        // 底栏填色遮罩：首次布局后分段器 bounds 才有宽（搭建时为 0，遮罩算不出），
+        // 旋转／分屏改 bounds 时段中心也变；此处每布局一次重算，是无害 no-op。
+        updateBottomFillMasks()
         // 顶栏透度批：安全区顶变了，Feed/时间线的属性内边距（含安全区顶）必须跟变；
         // 各页收敛到各自恒定态（首页显示态、他页收起态），与当前选中页无关；
         // 各页 helper 自带“值不变跳过”，故此处全量重发是无害 no-op（消息页下拉刷新中被守卫挡下，见其 helper）。
@@ -2449,7 +2521,7 @@ final class BearyChromeViewController: UIViewController {
     /// home 走 showPage、其余走 navigator.goTab，与旧钮行为完全一致。
     @objc private func bottomSegmentChanged() {
         let selected = bottomSegmented.selectedSegmentIndex
-        animateCapsuleFill(from: capsuleFillSegment, to: selected == UISegmentedControl.noSegment ? nil : selected)
+        animateCapsuleFill(to: selected == UISegmentedControl.noSegment ? nil : selected)
         switch selected {
         case 0: didTapTimeline()
         case 1: didTapHome()
