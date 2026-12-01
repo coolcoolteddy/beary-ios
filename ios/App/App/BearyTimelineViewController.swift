@@ -1,5 +1,4 @@
 import UIKit
-import PhotosUI
 
 // ===== beary 原生时间线页（含写作日历卡）=====
 // 对照源（以 worker.js 为准，网页版 beary.html 与设计稿 layout_rest.html 为形态对照）：
@@ -7807,9 +7806,9 @@ struct BearyInlineComposerDraft {
 
 /// 写一笔速写器：写选中那天的日记（今天 nil 日期走旧口径，过去某天带 date）。
 /// 放在时间线表头底部（日历卡下方）；编辑器页不动。
-/// 工具复用编辑器同款签名（图片 PHPicker／定位／表情／标签／@／引用）；
-/// 自定义表情上传不做（toast 指去写日记页）；粘贴图片拦截同 #2090 口径。
-final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewControllerDelegate {
+/// 轻量化（2026-11-30）：只留输入框＋发布钮，不带工具；要发图、定位、
+/// 表情、标签的去完整编辑器里做；粘贴图片拦截同 #2090 口径，toast 指去写日记页。
+final class BearyInlineComposerView: UIView, UITextViewDelegate {
 
     weak var presenter: UIViewController?
     var onPublish: ((BearyInlineComposerDraft) -> Void)?
@@ -7818,7 +7817,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
     var onRequireLogin: (() -> Void)?
     var onToast: ((String) -> Void)?
 
-    static let maxImages = 9
     /// 正文长到约 120pt 后内部滚动（与编辑器同口径的上限感）。
     private static let maxTextHeight: CGFloat = 120
     private static let minTextHeight: CGFloat = 48
@@ -7944,20 +7942,13 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
         ])
         chipsScrollView.isHidden = true
 
-        // 工具行默认收起，聚焦时展开（6 钮：图片、定位、表情、标签、@、引用；
-        // 图标复用编辑器同款；发布钮在行末）。
-        // 间距收至 4pt：6 个 44pt 钮保住 44pt 触摸热区的前提下，
-        // 下限 6×44 + 7×4 = 292，＋发布钮约 60 = 352 < 370（表头可用宽），显示态也不再撑断表头 leading。
+        // 轻量化（2026-11-30）：发布行默认收起，聚焦时展开；只剩发布钮，
+        // 右对齐。旧根因：6 个 44pt 固定宽工具钮＋20pt 间距＋发布钮约需
+        // 470pt，远超行宽 370pt，发布钮被压到 0 宽、看不见。
         toolRow.translatesAutoresizingMaskIntoConstraints = false
         toolRow.axis = .horizontal
         toolRow.spacing = BearySpace.xs
         toolRow.alignment = .center
-        toolRow.addArrangedSubview(makeToolButton(iconName: "icon_image", label: NSLocalizedString("timeline.composer.add_image", comment: ""), action: #selector(didTapImageTool)))
-        toolRow.addArrangedSubview(makeToolButton(locationIcon: true, label: NSLocalizedString("timeline.composer.add_location", comment: ""), action: #selector(didTapLocationTool)))
-        toolRow.addArrangedSubview(makeToolButton(iconName: "icon_mood", label: NSLocalizedString("timeline.composer.add_emote", comment: ""), action: #selector(didTapEmoteTool)))
-        toolRow.addArrangedSubview(makeTagToolButton())
-        toolRow.addArrangedSubview(makeToolButton(iconName: "icon_at", label: NSLocalizedString("timeline.composer.mention", comment: ""), action: #selector(didTapRecipientTool)))
-        toolRow.addArrangedSubview(makeToolButton(iconName: "icon_quote", label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool)))
         let spacer = UIView()
         spacer.translatesAutoresizingMaskIntoConstraints = false
         toolRow.addArrangedSubview(spacer)
@@ -8011,51 +8002,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
         }
     }
 
-    private func makeToolButton(iconName: String, label: String, action: Selector) -> UIButton {
-        let button = UIButton(type: .system)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.setImage(BearyIconImages.image(named: iconName, pointSize: 24), for: .normal)
-        button.tintColor = BearyColors.ink
-        button.accessibilityLabel = label
-        button.addTarget(self, action: action, for: .touchUpInside)
-        button.bearyAddPressFeedback()
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 44),
-            button.heightAnchor.constraint(equalToConstant: 44),
-        ])
-        return button
-    }
-
-    private func makeToolButton(locationIcon: Bool, label: String, action: Selector) -> UIButton {
-        let button = UIButton(type: .system)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.setImage(BearyLocationIcon.image(pointSize: 24), for: .normal)
-        button.tintColor = BearyColors.ink
-        button.accessibilityLabel = label
-        button.addTarget(self, action: action, for: .touchUpInside)
-        button.bearyAddPressFeedback()
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 44),
-            button.heightAnchor.constraint(equalToConstant: 44),
-        ])
-        return button
-    }
-
-    private func makeTagToolButton() -> UIButton {
-        let button = UIButton(type: .system)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.setTitle("#", for: .normal)
-        button.titleLabel?.font = UIFont.systemFont(ofSize: 20, weight: .bold) // beary-lint: allow
-        button.setTitleColor(BearyColors.ink, for: .normal)
-        button.accessibilityLabel = NSLocalizedString("timeline.composer.add_tag", comment: "")
-        button.addTarget(self, action: #selector(didTapTagTool), for: .touchUpInside)
-        button.bearyAddPressFeedback()
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 44),
-            button.heightAnchor.constraint(equalToConstant: 44),
-        ])
-        return button
-    }
 
     // MARK: - 选中日同步（VC 调）
 
@@ -8203,7 +8149,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
 
     func textViewDidEndEditing(_ textView: UITextView) {
         composerFocused = false
-        // 内容全空时工具行收起；有内容时留着（用户点发布不用再聚焦）。
+        // 内容全空时发布行收起；有内容时留着（用户点发布不用再聚焦）。
         if textView.text.isEmpty && imageItems.isEmpty && gifKeys.isEmpty
             && selectedLocation == nil && selectedTags.isEmpty
             && mentionedUser == nil && selectedQuote == nil {
@@ -8250,132 +8196,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
         textView.insertText(text)
     }
 
-    // MARK: - 工具行
-
-    private var remainingImageSlots: Int {
-        max(Self.maxImages - imageItems.count - gifKeys.count, 0)
-    }
-
-    @objc private func didTapImageTool() {
-        // 9 图上限：照片条＋已插 GIF 合计满 9 即拦（编辑器同口径）。
-        if remainingImageSlots <= 0 {
-            onToast?(NSLocalizedString("timeline.toast.max_images", comment: ""))
-            return
-        }
-        var config = PHPickerConfiguration()
-        // 内联版只接静态图（不接实况视频）。
-        config.filter = .images
-        config.selectionLimit = remainingImageSlots
-        config.selection = .ordered
-        let picker = PHPickerViewController(configuration: config)
-        picker.delegate = self
-        presenter?.present(picker, animated: BearyMotion.animated(true))
-    }
-
-    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        picker.dismiss(animated: BearyMotion.animated(true))
-        for result in results {
-            if imageItems.count + gifKeys.count >= Self.maxImages { break }
-            let provider = result.itemProvider
-            guard provider.canLoadObject(ofClass: UIImage.self) else { continue }
-            provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
-                guard let self = self, let image = object as? UIImage else { return }
-                DispatchQueue.main.async {
-                    self.addPickedImage(image)
-                }
-            }
-        }
-    }
-
-    private func addPickedImage(_ image: UIImage) {
-        guard imageItems.count + gifKeys.count < Self.maxImages else {
-            onToast?(NSLocalizedString("timeline.toast.max_images", comment: ""))
-            return
-        }
-        // 落盘口径同编辑器：长边 1600、q0.92 原图＋480 缩略图，账号版落盘。
-        guard let jpeg = BearyImagePrep.jpegData(image),
-              let thumb = BearyImagePrep.thumbData(image),
-              let localFile = BearyDraftImageStore.save(
-                fullData: jpeg.data, thumbData: thumb,
-                forAccount: SessionManager.shared.currentUser?.id ?? BearyDraftStore.currentAccountId) else {
-            onToast?(NSLocalizedString("timeline.toast.image_save_failed", comment: ""))
-            return
-        }
-        imageItems.append((localFile: localFile, image: image))
-        rebuildChips()
-        updatePublishButton()
-        onHeightChanged?()
-    }
-
-    @objc private func didTapLocationTool() {
-        guard let presenter = presenter else { return }
-        BearyLocationPicker.show(from: presenter, currentLocation: selectedLocation) { [weak self] location in
-            self?.selectedLocation = location
-            self?.rebuildChips()
-            self?.onHeightChanged?()
-        } onClear: { [weak self] in
-            self?.selectedLocation = nil
-            self?.rebuildChips()
-            self?.onHeightChanged?()
-        }
-    }
-
-    @objc private func didTapEmoteTool() {
-        guard let presenter = presenter else { return }
-        BearyMoodPickerSheet.show(from: presenter, gifKeys: BearyGIFLibrary.cachedKeys()) { [weak self] key in
-            guard let self = self else { return }
-            // 已插 GIF 也占 1 张（照片条＋已插 GIF 合计满 9 即拦，编辑器同口径）。
-            if self.imageItems.count + self.gifKeys.count >= Self.maxImages {
-                self.onToast?(NSLocalizedString("timeline.toast.max_images", comment: ""))
-                return
-            }
-            if !self.gifKeys.contains(key) {
-                self.gifKeys.append(key)
-            }
-            self.insertTextAtCursor("[gif:\(key)] ")
-            self.updatePublishButton()
-        } onUploadGIF: { [weak self] in
-            // 自定义表情上传不做：请去写日记页（见 PR 说明）。
-            self?.onToast?(NSLocalizedString("timeline.toast.custom_emote_composer_only", comment: ""))
-        }
-    }
-
-    @objc private func didTapTagTool() {
-        guard let presenter = presenter else { return }
-        BearyTagPicker.show(from: presenter, selected: selectedTags) { [weak self] tags in
-            self?.selectedTags = tags
-            self?.rebuildChips()
-            self?.onHeightChanged?()
-        }
-    }
-
-    @objc private func didTapRecipientTool() {
-        guard let presenter = presenter else { return }
-        let picker = BearyRecipientPickerViewController()
-        picker.onPick = { [weak self] user in
-            guard let self = self else { return }
-            self.mentionedUser = user
-            if let handle = user.handle, !handle.isEmpty {
-                self.insertTextAtCursor("@\(handle) ")
-            }
-            self.rebuildChips()
-            self.onHeightChanged?()
-        }
-        presenter.present(picker, animated: BearyMotion.animated(true))
-    }
-
-    @objc private func didTapQuoteTool() {
-        guard let presenter = presenter else { return }
-        let picker = BearyInlineQuotePickerViewController()
-        picker.onPick = { [weak self] entry in
-            self?.selectedQuote = entry
-            self?.rebuildChips()
-            self?.onHeightChanged?()
-        }
-        let nav = UINavigationController(rootViewController: picker)
-        nav.modalPresentationStyle = .pageSheet
-        presenter.present(nav, animated: BearyMotion.animated(true))
-    }
 
     // MARK: - chips 行
 
@@ -8492,80 +8312,3 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate, PHPickerViewCon
     }
 }
 
-// MARK: - 写一笔引用选择器（v14 改版轻量版）
-
-/// 最近 50 篇（scope=timeline），行显示标题/正文片段＋日期；pageSheet＋取消钮。
-/// 编辑器的 BearyQuoteSheetViewController 深嵌编辑器，不可复用。
-final class BearyInlineQuotePickerViewController: UITableViewController {
-
-    var onPick: ((Entry) -> Void)?
-    private var entries: [Entry] = []
-    private var loadFailed = false
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = NSLocalizedString("timeline.composer.quote", comment: "")
-        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(didTapCancel))
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
-        BearyAPI.shared.fetchEntries(scope: .timeline, limit: 50) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                switch result {
-                case .success(let list):
-                    self.entries = list.entries ?? []
-                    self.loadFailed = false
-                case .failure:
-                    self.entries = []
-                    self.loadFailed = true
-                }
-                self.tableView.reloadData()
-            }
-        }
-    }
-
-    @objc private func didTapCancel() {
-        dismiss(animated: true)
-    }
-
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        loadFailed ? 1 : entries.count
-    }
-
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
-        var config = cell.defaultContentConfiguration()
-        if loadFailed {
-            config.text = NSLocalizedString("timeline.load_failed_retry", comment: "")
-            config.secondaryText = nil
-            cell.contentConfiguration = config
-            return cell
-        }
-        let entry = entries[indexPath.row]
-        let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !title.isEmpty {
-            config.text = title
-        } else {
-            let snippet = (entry.content ?? "")
-                .replacingOccurrences(of: "\n", with: " ")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            config.text = snippet.isEmpty ? NSLocalizedString("timeline.snippet.empty", comment: "") : String(snippet.prefix(40))
-        }
-        if let createdMs = entry.createdAt,
-           let comps = BearyBeijingDay.components(ofMs: createdMs) {
-            config.secondaryText = String(format: NSLocalizedString("timeline.date.month_day", comment: ""), comps.month, comps.day)
-        } else {
-            config.secondaryText = nil
-        }
-        cell.contentConfiguration = config
-        return cell
-    }
-
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        guard !loadFailed, indexPath.row < entries.count else { return }
-        let entry = entries[indexPath.row]
-        dismiss(animated: true) { [weak self] in
-            self?.onPick?(entry)
-        }
-    }
-}
