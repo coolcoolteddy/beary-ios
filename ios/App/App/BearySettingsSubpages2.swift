@@ -626,7 +626,7 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         let precisionButton = UIButton(type: .custom)
         precisionButton.accessibilityLabel = "定位地址精度"
         precisionButton.addTarget(self, action: #selector(precisionRowTapped), for: .touchUpInside)
-        let precisionRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: "定位地址精度", detail: BearyLocationPrecision.current.title), button: precisionButton)
+        let precisionRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.location_precision.title", comment: ""), detail: BearyLocationPrecision.current.title), button: precisionButton)
         let (autoWeatherRow, _) = bearySettingsSwitchContent(title: "自动获取天气", detail: "写日记时自动获取当地天气", isOn: BearyAutoFetch.isWeatherEnabled, target: self, action: #selector(autoWeatherSwitchChanged(_:)))
         let blockedButton = UIButton(type: .custom)
         blockedButton.accessibilityLabel = "已拉黑用户"
@@ -701,7 +701,7 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
                 self?.render()
             }, isSelected: precision == current)
         }
-        BearyConfirmSheet.show(from: self, title: "定位地址精度", message: "国外按当地同级对应；精度由后端截断存储与展示，不只是本机显示", actions: actions)
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.location_precision.title", comment: ""), message: NSLocalizedString("settings.location_precision.message", comment: ""), actions: actions)
     }
 
     /// 进页时从服务端同步一次精度（跨设备改过时以服务端为准；失败不报错、不覆盖本地）。

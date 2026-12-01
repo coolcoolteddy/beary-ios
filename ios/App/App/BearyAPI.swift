@@ -2248,8 +2248,8 @@ final class BearyAPI {
         request("/beary/api/friends/dm/can", query: ["user_id": "\(userId)"], completion: completion)
     }
 
-    /// 定位地址精度（2026-11-19 七组版）：GET/POST /beary/api/account/location-precision
-    /// → {precision}；precision 为七档字符串（earth/region/country/city/district/street/detail）。
+    /// 定位地址精度（2026-12-01 六档）：GET/POST /beary/api/account/location-precision
+    /// → {precision}；precision 为六档字符串（region/country/city/district/street/detail）。
     /// 服务端 diff 在 ~/workspace/settings-reorg-server-diff/，只备不部署——后端未部署前
     /// GET 404，调用方按默认区县（district）处理；POST 失败时本地档位照常生效，下次进页再同步。
     struct LocationPrecisionResponse: Decodable {
