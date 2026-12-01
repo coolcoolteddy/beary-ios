@@ -1894,7 +1894,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         searchIconView.isHidden = busy
         boxRingView.isHidden = !busy
         if busy {
-            BearyIconMotion.startSpin(on: boxRingView, duration: 0.9, key: "bearyBoxSpin")
+            BearyIconMotion.startSpin(on: boxRingView, duration: BearyIconMotion.officialSpinDuration, key: "bearyBoxSpin")
         } else {
             BearyIconMotion.stopSpin(on: boxRingView, key: "bearyBoxSpin")
         }
@@ -1922,7 +1922,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         stateIconView.isHidden = loading
         stateRingView.isHidden = !loading
         if loading {
-            BearyIconMotion.startSpin(on: stateRingView, duration: 1, key: "bearyStateSpin")
+            BearyIconMotion.startSpin(on: stateRingView, duration: BearyIconMotion.spinDuration, key: "bearyStateSpin")
         } else {
             BearyIconMotion.stopSpin(on: stateRingView, key: "bearyStateSpin")
         }
