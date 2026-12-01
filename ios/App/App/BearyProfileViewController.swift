@@ -11184,6 +11184,9 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
         // 非末行不设此标志，卡片间分割线不动。
         // 置于 configure 之前：configure 末尾 refreshEphemeralState 即按此标志算底线显隐与高度。
         cellValue.suppressBottomSeparator = indexPath.row == displayedEntries.count - 1
+        // 本人个人页可见性图标（2026-11-30 Li 定）：只在本人看自己的个人页时
+        // 给非公开档卡片画图标；他人页一律不画。
+        cellValue.profileShowsVisibilityIcon = isOwnProfile
         cellValue.configure(
             entry: entryValue,
             isExpanded: expandedEntryIds.contains(entryId),
