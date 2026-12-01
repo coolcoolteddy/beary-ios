@@ -4,9 +4,11 @@ import CryptoKit
 
 /// 登录改版（2026-11-26 Li 定，Luma 式，预览 v3）：欢迎页＋底部登录卡。
 ///
-/// 全屏容器：上方是一张可上滑的欢迎卡片（广场公开日记纵向漂移＋beary 横版
+/// 全屏容器：上方是一张可上滑的欢迎卡片（广场公开日记横向从右往左漂移＋beary 横版
 /// logo＋「日子值得记得」标语＋底部橙色拖钮＋抓手），卡片下方是登录区（「把日子
-/// 留在这里。」＋邮箱登录黑钮＋Apple／Google 胶囊＋游客圆钮＋法律行）。
+/// 留在这里。」＋邮箱登录黑钮＋Apple／Google／游客三枚等宽胶囊＋法律行）。
+/// 飘卡是真实日记卡的小尺寸形态（头像＋昵称＋日期＋正文＋配图，操作行整行不要、
+/// 不可点），轨道纵向位置随机；卡片可以经过左上角取消钮下方（钮浮在上面）。
 /// 卡片与登录区靠微明度区分（卡片白 bg、登录区 surface1，预览 v3 实测）。
 /// 拖钮按住拖动时卡片跟手 1:1 上滑，松开后吸附到最近一端（全开／全收），
 /// 吸附 0.8s cubic-bezier(.22,.9,.3,1)、带甩动速度；收起后拖钮淡出、抓手淡入，
@@ -44,14 +46,13 @@ final class BearyWelcomeViewController: UIViewController {
 
     /// 欢迎卡片（全屏，top 约束随拖动上滑；底圆角 30＋阴影，预览 v3）。
     private let cardView = UIView()
-    /// 漂移区（顶留 48 禁区、其余铺满整卡，裁剪；广场公开日记在里面纵向漂移，预览 v3）。
+    /// 漂移区（铺满整卡，裁剪；广场公开日记在里面横向从右往左漂移）。
+    /// #2928 的顶部 48 禁区已拆掉（Li 2026-11-30 定：卡片可以经过取消钮下方，
+    /// 钮浮在上面、卡片从下面飘过是正常的，不用绕开）。
     private let driftZone = UIView()
     /// 底部淡出渐变（漂移卡片在 logo 区上方淡出，预览 welcome-content 的渐变）。
     private let bottomFadeView = UIView()
     private var bottomFadeLayer: CAGradientLayer?
-    /// 顶部淡出渐变（漂移卡片在禁区线下方淡出，不在禁区线处硬切；与底部渐变上下颠倒）。
-    private let topFadeView = UIView()
-    private var topFadeLayer: CAGradientLayer?
     /// 贴底内容组：wordmark＋标语＋拖钮＋抓手（预览 welcome-content，贴底 24）。
     private let bottomStack = UIStackView()
     private let logoImageView = UIImageView()
@@ -72,17 +73,32 @@ final class BearyWelcomeViewController: UIViewController {
     private var maxLift: CGFloat = 0
     private var panStartLift: CGFloat = 0
 
-    // MARK: - 漂移（预览 v3：6 张卡纵向漂移，26s 匀速）
+    // MARK: - 漂移（6 张卡横向从右往左匀速漂移，轨道纵向位置随机）
 
-    /// 漂移轨道（x／宽／相位秒，预览 CSS .c1–.c6 原值，视口 402 宽）。
-    private static let driftLanes: [(x: CGFloat, width: CGFloat, phase: CGFloat)] = [
-        (12, 126, 2), (148, 120, 7), (268, 132, 12),
-        (66, 122, 17), (212, 128, 22), (8, 124, 4.5),
-    ]
-    /// 漂移速度（预览：900→−260 共 1160pt 用 26s，约 44.6pt/s）。
+    /// 漂移轨道：每张卡一条横向轨道（纵向位置分数 0...1、卡宽、相位分数、
+    /// 速度系数），建卡时随机生成一次、之后复用（旋转只重算点位，不重抽位置）。
+    private struct DriftTrack {
+        var yFraction: CGFloat
+        var width: CGFloat
+        var phaseFraction: CGFloat
+        var speedFactor: CGFloat
+    }
+    private var driftTracks: [DriftTrack] = []
+    /// 轨道数（与广场取数上限一致）。
+    private static let driftTrackCount = 6
+    /// 漂移速度（纵向旧值：900→−260 共 1160pt 用 26s，约 44.6pt/s；横向沿用同一速度）。
     private static let driftSpeed: CGFloat = 1160.0 / 26.0
     /// 漂移卡片圆角（预览 .card 14）。
     private static let driftCardRadius: CGFloat = 14
+    /// 飘卡头像边（真实日记卡作者行的小尺寸版）。
+    private static let driftAvatarSize: CGFloat = 24
+    /// 飘卡配图高（真实日记卡正文在上、图在下）。
+    private static let driftPhotoHeight: CGFloat = 64
+    /// 飘卡配图圆角。
+    private static let driftPhotoRadius: CGFloat = 8
+    /// 飘卡宽（随机在区间内取，太窄放不下作者行）。
+    private static let driftCardMinWidth: CGFloat = 148
+    private static let driftCardMaxWidth: CGFloat = 176
     /// 卡片底圆角（登录卡顶边交界处与弹窗／模块区同口径 38；原预览 .welcome-card 底 30）。
     private static let cardBottomRadius: CGFloat = 38
     /// 吸附时长（预览收起过渡 .8s）。
@@ -92,7 +108,7 @@ final class BearyWelcomeViewController: UIViewController {
     /// 漂移卡片 wrap 的定位约束（与 driftCards 一一对应，随重建一起清空；
     /// wrap 身上零约束时手写 frame 不是布局输入，下一轮引擎按约束重解会把 wrap 顶回左缘、
     /// 轨道值整体失效，故位置与尺寸全走约束）。
-    private var driftCardConstraints: [(leading: NSLayoutConstraint, width: NSLayoutConstraint, height: NSLayoutConstraint)] = []
+    private var driftCardConstraints: [(leading: NSLayoutConstraint, top: NSLayoutConstraint, width: NSLayoutConstraint, height: NSLayoutConstraint)] = []
     private var driftVersion = 0
     private var driftActiveVersion: Int?
     private var driftActiveSize: CGSize = .zero
@@ -145,7 +161,6 @@ final class BearyWelcomeViewController: UIViewController {
         dragGradientLayer?.frame = dragButton.bounds
         dragGradientLayer?.cornerRadius = dragButton.bounds.height / 2
         bottomFadeLayer?.frame = bottomFadeView.bounds
-        topFadeLayer?.frame = topFadeView.bounds
     }
 
     // MARK: - 登录区
@@ -158,7 +173,8 @@ final class BearyWelcomeViewController: UIViewController {
         loginStack.translatesAutoresizingMaskIntoConstraints = false
         loginStack.axis = .vertical
         loginStack.alignment = .fill
-        loginStack.spacing = BearySpace.md
+        // 纵向节奏拉开（Li 2026-11-30：四个登录钮别挤在一起）：列内基准间距 xl。
+        loginStack.spacing = BearySpace.xl
         loginSection.addSubview(loginStack)
 
         loginTitleLabel.text = NSLocalizedString("login.welcome.login_title", comment: "")
@@ -193,7 +209,7 @@ final class BearyWelcomeViewController: UIViewController {
         emailButton.addTarget(self, action: #selector(emailButtonTapped), for: .touchUpInside)
         loginStack.addArrangedSubview(emailButton)
 
-        // Apple／Google 胶囊＋游客圆钮：一行，两个胶囊等宽、游客圆钮定宽。
+        // Apple／Google／游客：一行三枚等宽胶囊，图标 24 居中。
         socialRow.translatesAutoresizingMaskIntoConstraints = false
         socialRow.axis = .horizontal
         socialRow.alignment = .fill
@@ -245,8 +261,9 @@ final class BearyWelcomeViewController: UIViewController {
         ])
         googleButton.addTarget(self, action: #selector(googleButtonTapped), for: .touchUpInside)
         socialRow.addArrangedSubview(googleButton)
-        // 两个胶囊等宽（只靠 stack 的 .fill 分配不确定，显式钉死）。
+        // 三个钮统一样式：等宽胶囊、均匀间距（游客不再是单独的圆钮）。
         appleButton.widthAnchor.constraint(equalTo: googleButton.widthAnchor).isActive = true
+        googleButton.widthAnchor.constraint(equalTo: guestButton.widthAnchor).isActive = true
 
         // 游客：手绘包 icon_user（官方图标，不自绘）。
         guestButton.translatesAutoresizingMaskIntoConstraints = false
@@ -265,7 +282,6 @@ final class BearyWelcomeViewController: UIViewController {
             guestIcon.widthAnchor.constraint(equalToConstant: 24),
             guestIcon.heightAnchor.constraint(equalToConstant: 24),
             guestButton.heightAnchor.constraint(equalToConstant: 58),
-            guestButton.widthAnchor.constraint(equalToConstant: 58),
         ])
         guestButton.addTarget(self, action: #selector(guestButtonTapped), for: .touchUpInside)
         socialRow.addArrangedSubview(guestButton)
@@ -273,9 +289,9 @@ final class BearyWelcomeViewController: UIViewController {
         configureLegalLine()
         loginStack.addArrangedSubview(legalLabel)
 
-        // 预览 v3：tagline 到邮箱钮 18。
-        loginStack.setCustomSpacing(18, after: loginTitleLabel)
-        loginStack.setCustomSpacing(BearySpace.lg, after: socialRow)
+        // 标语到邮箱钮 24、图标行到法律行 20（纵向节奏拉开）。
+        loginStack.setCustomSpacing(BearySpace.xxl, after: loginTitleLabel)
+        loginStack.setCustomSpacing(BearySpace.xl, after: socialRow)
 
         // C7：iPad 600 居中（反馈页同款；600 上限只在宽屏激活，见 viewDidLayoutSubviews）。
         // 列宽用 999 等式销钉（不用 required：宽屏上 required 等式会与 required 的 600 上限打架；
@@ -295,6 +311,7 @@ final class BearyWelcomeViewController: UIViewController {
             loginLeading,
             loginTrailing,
             loginStack.bottomAnchor.constraint(equalTo: loginSection.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+
         ])
     }
 
@@ -319,7 +336,8 @@ final class BearyWelcomeViewController: UIViewController {
             cardView.heightAnchor.constraint(equalTo: view.heightAnchor),
         ])
 
-        // 广场日记纵向漂移区（顶留 48 禁区避开取消钮，其余铺满整卡，裁剪；预览 float-zone）。
+        // 广场日记横向漂移区（铺满整卡，裁剪；预览 float-zone）。
+        // #2928 的顶部 48 禁区已拆掉（见 driftZone 声明处注释）。
         driftZone.translatesAutoresizingMaskIntoConstraints = false
         driftZone.clipsToBounds = true
         // 与卡片同口径底圆角：漂移卡片不裁剪会画进圆角切口，只圆底角。
@@ -327,36 +345,13 @@ final class BearyWelcomeViewController: UIViewController {
         driftZone.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         cardView.addSubview(driftZone)
         NSLayoutConstraint.activate([
-            driftZone.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 48),
+            driftZone.topAnchor.constraint(equalTo: cardView.topAnchor),
             driftZone.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
             driftZone.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
             driftZone.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
         ])
         // 取数回来前先放六张柔和占位卡，页面不空。
         rebuildDriftCards(entries: nil)
-
-        // 顶部淡出渐变（漂移卡片在禁区线下方淡出；与底部渐变上下颠倒，
-        // 约 60 高、顶部实色、底部 12% 淡出到透明）。
-        topFadeView.translatesAutoresizingMaskIntoConstraints = false
-        topFadeView.isUserInteractionEnabled = false
-        cardView.addSubview(topFadeView)
-        let topFade = CAGradientLayer()
-        topFade.colors = [
-            BearyColors.bg.withAlphaComponent(1).cgColor,
-            BearyColors.bg.withAlphaComponent(1).cgColor,
-            BearyColors.bg.withAlphaComponent(0).cgColor,
-        ]
-        topFade.locations = [0, 0.88, 1]
-        topFade.startPoint = CGPoint(x: 0.5, y: 0)
-        topFade.endPoint = CGPoint(x: 0.5, y: 1)
-        topFadeView.layer.addSublayer(topFade)
-        topFadeLayer = topFade
-        NSLayoutConstraint.activate([
-            topFadeView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
-            topFadeView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
-            topFadeView.topAnchor.constraint(equalTo: driftZone.topAnchor),
-            topFadeView.heightAnchor.constraint(equalToConstant: 60),
-        ])
 
         // 底部淡出渐变（漂移卡片在 logo 区上方淡出；预览 welcome-content 的渐变，
         // 底部 88% 实色、顶部 12% 淡出；top 约束在 bottomStack 建好后补，见本方法末尾）。
@@ -428,11 +423,16 @@ final class BearyWelcomeViewController: UIViewController {
         dragButton.layer.shadowOpacity = 0.35
         dragButton.layer.shadowRadius = 18
         dragButton.layer.shadowOffset = CGSize(width: 0, height: 6)
+        // 下箭头：icon_chevron_down（白字下箭头，不是勾）。根因：本 image view
+        // 漏了 translatesAutoresizingMaskIntoConstraints = false，居中约束被
+        // autoresizing 约束顶掉，箭头钉在钮左上角、一半露在圆圈外；补上即居中。
+        // 圆钮本身位置不动（贴底组：贴底 24＋抓手 5＋间距 xl＋钮高 52，圆心约 799pt，
+        // 与预览 v3 一致）。
         let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_down", pointSize: 22))
+        chevron.translatesAutoresizingMaskIntoConstraints = false
         chevron.tintColor = .white
         chevron.contentMode = .scaleAspectFit
         chevron.isUserInteractionEnabled = false
-        chevron.translatesAutoresizingMaskIntoConstraints = false
         dragButton.addSubview(chevron)
         NSLayoutConstraint.activate([
             chevron.centerXAnchor.constraint(equalTo: dragButton.centerXAnchor),
@@ -519,22 +519,53 @@ final class BearyWelcomeViewController: UIViewController {
 
     // MARK: - 广场日记卡片
 
-    /// 柔和底色卡（纯文字日记用）：四档柔和底色轮换，深浅各一套。
-    private static let textCardTints: [(light: UIColor, dark: UIColor)] = [
-        (UIColor(red: 1.0, green: 0.957, blue: 0.898, alpha: 1), UIColor(red: 0.165, green: 0.129, blue: 0.094, alpha: 1)),
-        (UIColor(red: 0.929, green: 0.957, blue: 1.0, alpha: 1), UIColor(red: 0.102, green: 0.133, blue: 0.188, alpha: 1)),
-        (UIColor(red: 0.957, green: 0.937, blue: 1.0, alpha: 1), UIColor(red: 0.133, green: 0.118, blue: 0.188, alpha: 1)),
-        (UIColor(red: 0.918, green: 0.969, blue: 0.937, alpha: 1), UIColor(red: 0.106, green: 0.149, blue: 0.125, alpha: 1)),
-    ]
-
-    /// 占位卡（取数前）：柔和底色，固定高 150；宽由漂移轨道定。
+    /// 占位卡（取数前）：与飘卡同结构（头像圆＋三条灰线），页面不空。
     private func makePlaceholderCard() -> UIView {
         let card = UIView()
         card.translatesAutoresizingMaskIntoConstraints = false
-        card.backgroundColor = BearyColors.surface1
+        card.backgroundColor = BearyColors.bg
         card.layer.cornerRadius = Self.driftCardRadius
         card.clipsToBounds = true
-        card.heightAnchor.constraint(equalToConstant: 150).isActive = true
+        let avatarDot = UIView()
+        avatarDot.translatesAutoresizingMaskIntoConstraints = false
+        avatarDot.backgroundColor = BearyColors.surface2
+        avatarDot.layer.cornerRadius = Self.driftAvatarSize / 2
+        avatarDot.clipsToBounds = true
+        card.addSubview(avatarDot)
+        let nameBar = UIView()
+        nameBar.translatesAutoresizingMaskIntoConstraints = false
+        nameBar.backgroundColor = BearyColors.surface2
+        nameBar.layer.cornerRadius = BearySpace.xs / 2
+        card.addSubview(nameBar)
+        let lineOne = UIView()
+        lineOne.translatesAutoresizingMaskIntoConstraints = false
+        lineOne.backgroundColor = BearyColors.surface2
+        lineOne.layer.cornerRadius = BearySpace.xs / 2
+        card.addSubview(lineOne)
+        let lineTwo = UIView()
+        lineTwo.translatesAutoresizingMaskIntoConstraints = false
+        lineTwo.backgroundColor = BearyColors.surface2
+        lineTwo.layer.cornerRadius = BearySpace.xs / 2
+        card.addSubview(lineTwo)
+        NSLayoutConstraint.activate([
+            avatarDot.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.md),
+            avatarDot.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
+            avatarDot.widthAnchor.constraint(equalToConstant: Self.driftAvatarSize),
+            avatarDot.heightAnchor.constraint(equalToConstant: Self.driftAvatarSize),
+            nameBar.centerYAnchor.constraint(equalTo: avatarDot.centerYAnchor),
+            nameBar.leadingAnchor.constraint(equalTo: avatarDot.trailingAnchor, constant: BearySpace.sm),
+            nameBar.widthAnchor.constraint(equalToConstant: 72),
+            nameBar.heightAnchor.constraint(equalToConstant: BearySpace.xs),
+            lineOne.topAnchor.constraint(equalTo: avatarDot.bottomAnchor, constant: BearySpace.sm),
+            lineOne.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
+            lineOne.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.md),
+            lineOne.heightAnchor.constraint(equalToConstant: BearySpace.xs),
+            lineTwo.topAnchor.constraint(equalTo: lineOne.bottomAnchor, constant: BearySpace.sm),
+            lineTwo.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
+            lineTwo.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.xl),
+            lineTwo.heightAnchor.constraint(equalToConstant: BearySpace.xs),
+            lineTwo.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.md),
+        ])
         return card
     }
 
@@ -551,92 +582,133 @@ final class BearyWelcomeViewController: UIViewController {
         }
     }
 
-    /// 日记卡片（漂移用）：有图上图下文（配图高 78，预览 .ph），纯文字用柔和底色卡；
-    /// 高度随内容走（不写死宽高，宽由漂移轨道定），底部都带 M月d日（按日记自身时区）。
-    private func makeDiaryCard(entry: Entry, tintIndex: Int) -> UIView {
+    /// 日记卡片（漂移用）：真实日记卡 BearyDiaryCardCell 的小尺寸形态——
+    /// 作者行（头像＋昵称＋日期）＋正文＋配图（有图才有，正文在上、图在下）；
+    /// 操作行整行不要（点赞／收藏／限时／···／分享全不要），飘卡不可点。
+    /// 高度随内容走（不写死宽高，宽由漂移轨道定）。
+    private func makeDiaryCard(entry: Entry) -> UIView {
         let card = UIView()
         card.translatesAutoresizingMaskIntoConstraints = false
+        card.backgroundColor = BearyColors.bg
         card.layer.cornerRadius = Self.driftCardRadius
         card.clipsToBounds = true
         card.isUserInteractionEnabled = false
-        let dateText = diaryDateText(entry: entry)
+
+        let authorName: String
+        if let rawName = bearyDeletedAuthorDisplayName(entry.authorName), !rawName.isEmpty {
+            authorName = rawName
+        } else {
+            authorName = NSLocalizedString("emote.posters.fallback_display_name", comment: "")
+        }
+
+        // 作者行（真实卡片的作者行结构：头像＋昵称＋日期）。
+        let authorRow = UIStackView()
+        authorRow.translatesAutoresizingMaskIntoConstraints = false
+        authorRow.axis = .horizontal
+        authorRow.alignment = .center
+        authorRow.spacing = BearySpace.sm
+        card.addSubview(authorRow)
+
+        let avatarContainer = UIView()
+        avatarContainer.translatesAutoresizingMaskIntoConstraints = false
+        avatarContainer.backgroundColor = BearyColors.surface2
+        avatarContainer.layer.cornerRadius = Self.driftAvatarSize / 2
+        avatarContainer.clipsToBounds = true
+        authorRow.addArrangedSubview(avatarContainer)
+        NSLayoutConstraint.activate([
+            avatarContainer.widthAnchor.constraint(equalToConstant: Self.driftAvatarSize),
+            avatarContainer.heightAnchor.constraint(equalToConstant: Self.driftAvatarSize),
+        ])
+        let avatarImageView = UIImageView()
+        avatarImageView.translatesAutoresizingMaskIntoConstraints = false
+        avatarImageView.contentMode = .scaleAspectFill
+        avatarImageView.clipsToBounds = true
+        avatarContainer.addSubview(avatarImageView)
+        NSLayoutConstraint.activate([
+            avatarImageView.topAnchor.constraint(equalTo: avatarContainer.topAnchor),
+            avatarImageView.leadingAnchor.constraint(equalTo: avatarContainer.leadingAnchor),
+            avatarImageView.trailingAnchor.constraint(equalTo: avatarContainer.trailingAnchor),
+            avatarImageView.bottomAnchor.constraint(equalTo: avatarContainer.bottomAnchor),
+        ])
+        let avatarInitialLabel = UILabel()
+        avatarInitialLabel.translatesAutoresizingMaskIntoConstraints = false
+        avatarInitialLabel.font = BearyDynamicType.smallSemiboldFont()
+        avatarInitialLabel.textColor = BearyColors.ink
+        avatarInitialLabel.textAlignment = .center
+        avatarContainer.addSubview(avatarInitialLabel)
+        NSLayoutConstraint.activate([
+            avatarInitialLabel.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
+            avatarInitialLabel.centerYAnchor.constraint(equalTo: avatarContainer.centerYAnchor),
+        ])
+        if let avatarKey = entry.authorAvatar, !avatarKey.isEmpty,
+           let avatarURL = BearyImageURLs.avatarURL(avatarKey) {
+            avatarInitialLabel.isHidden = true
+            BearyImageLoader.shared.load(url: avatarURL, downsampleToWidth: Self.driftAvatarSize * UIScreen.main.scale) { [weak avatarImageView] image in
+                DispatchQueue.main.async { avatarImageView?.image = image }
+            }
+        } else {
+            avatarInitialLabel.isHidden = false
+            avatarInitialLabel.text = String(authorName.prefix(1)).uppercased()
+        }
+
+        let nameLabel = UILabel()
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.text = authorName
+        nameLabel.font = BearyDynamicType.smallSemiboldFont()
+        nameLabel.textColor = BearyColors.ink
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        authorRow.addArrangedSubview(nameLabel)
+
+        if let dateText = diaryDateText(entry: entry) {
+            let dateLabel = UILabel()
+            dateLabel.translatesAutoresizingMaskIntoConstraints = false
+            dateLabel.text = dateText
+            dateLabel.font = BearyDynamicType.captionFont()
+            dateLabel.textColor = BearyColors.gray
+            dateLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+            authorRow.addArrangedSubview(dateLabel)
+        }
+
+        // 正文（真实卡片的正文区；[mood:]/[gif:] 记号去掉、只留文字）。
+        let textLabel = UILabel()
+        textLabel.translatesAutoresizingMaskIntoConstraints = false
+        textLabel.text = Self.plainDiaryText(entry.content ?? "")
+        textLabel.font = BearyDynamicType.smallBodyFont()
+        textLabel.textColor = BearyColors.ink
+        textLabel.numberOfLines = 3
+        card.addSubview(textLabel)
+
+        NSLayoutConstraint.activate([
+            authorRow.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.md),
+            authorRow.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
+            authorRow.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.md),
+            textLabel.topAnchor.constraint(equalTo: authorRow.bottomAnchor, constant: BearySpace.sm),
+            textLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
+            textLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.md),
+        ])
+
+        // 配图（有图才有；真实卡片正文在上、图在下）。
         if let key = entry.images?.first, !key.isEmpty {
-            card.backgroundColor = BearyColors.bg
             let imageView = UIImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false
             imageView.contentMode = .scaleAspectFill
             imageView.clipsToBounds = true
+            imageView.layer.cornerRadius = Self.driftPhotoRadius
             card.addSubview(imageView)
             NSLayoutConstraint.activate([
-                imageView.topAnchor.constraint(equalTo: card.topAnchor),
-                imageView.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-                imageView.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-                imageView.heightAnchor.constraint(equalToConstant: 78),
+                imageView.topAnchor.constraint(equalTo: textLabel.bottomAnchor, constant: BearySpace.sm),
+                imageView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
+                imageView.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.md),
+                imageView.heightAnchor.constraint(equalToConstant: Self.driftPhotoHeight),
+                imageView.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.md),
             ])
             if let url = BearyImageURLs.imageURL(key: key, thumb: true) {
                 BearyImageLoader.shared.load(url: url, downsampleToWidth: 300) { [weak imageView] image in
                     DispatchQueue.main.async { imageView?.image = image }
                 }
             }
-            let textLabel = UILabel()
-            textLabel.translatesAutoresizingMaskIntoConstraints = false
-            textLabel.text = Self.plainDiaryText(entry.content ?? "")
-            textLabel.font = BearyDynamicType.captionFont()
-            textLabel.textColor = BearyColors.ink
-            textLabel.numberOfLines = 3
-            card.addSubview(textLabel)
-            NSLayoutConstraint.activate([
-                textLabel.topAnchor.constraint(equalTo: imageView.bottomAnchor, constant: 9),
-                textLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 11),
-                textLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -11),
-            ])
-            if let dateText = dateText {
-                let dateLabel = UILabel()
-                dateLabel.translatesAutoresizingMaskIntoConstraints = false
-                dateLabel.text = dateText
-                dateLabel.font = BearyDynamicType.captionFont()
-                dateLabel.textColor = BearyColors.gray
-                card.addSubview(dateLabel)
-                NSLayoutConstraint.activate([
-                    dateLabel.topAnchor.constraint(equalTo: textLabel.bottomAnchor, constant: 5),
-                    dateLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 11),
-                    dateLabel.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
-                ])
-            } else {
-                textLabel.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10).isActive = true
-            }
         } else {
-            let tint = Self.textCardTints[tintIndex % Self.textCardTints.count]
-            card.backgroundColor = UIColor { trait in
-                trait.userInterfaceStyle == .dark ? tint.dark : tint.light
-            }
-            let textLabel = UILabel()
-            textLabel.translatesAutoresizingMaskIntoConstraints = false
-            textLabel.text = Self.plainDiaryText(entry.content ?? "")
-            textLabel.font = BearyDynamicType.smallBodyFont()
-            textLabel.textColor = BearyColors.ink
-            textLabel.numberOfLines = 4
-            card.addSubview(textLabel)
-            NSLayoutConstraint.activate([
-                textLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
-                textLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-                textLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            ])
-            if let dateText = dateText {
-                let dateLabel = UILabel()
-                dateLabel.translatesAutoresizingMaskIntoConstraints = false
-                dateLabel.text = dateText
-                dateLabel.font = BearyDynamicType.captionFont()
-                dateLabel.textColor = BearyColors.gray
-                card.addSubview(dateLabel)
-                NSLayoutConstraint.activate([
-                    dateLabel.topAnchor.constraint(equalTo: textLabel.bottomAnchor, constant: 8),
-                    dateLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-                    dateLabel.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-                ])
-            } else {
-                textLabel.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12).isActive = true
-            }
+            textLabel.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.md).isActive = true
         }
         return card
     }
@@ -647,15 +719,16 @@ final class BearyWelcomeViewController: UIViewController {
         return BearyLocalizedDate.monthDayString(from: date, timeZone: entry.diaryTimeZone)
     }
 
-    /// 去掉 [mood:]/[gif:] 记号、取第一行非空文字（卡片只显首行大意）。
+    /// 去掉 [mood:]/[gif:] 记号、取前三行非空文字（飘卡正文最多三行）。
     private static func plainDiaryText(_ content: String) -> String {
         var text = content
         for pattern in ["\\[mood:[^\\]]*\\]", "\\[gif:[^\\]]*\\]"] {
             text = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
         }
-        let firstLine = text.components(separatedBy: .newlines)
-            .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? ""
-        return firstLine.trimmingCharacters(in: .whitespaces)
+        let lines = text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return Array(lines.prefix(3)).joined(separator: "\n")
     }
 
     // MARK: - 卡片拖动
@@ -738,18 +811,22 @@ final class BearyWelcomeViewController: UIViewController {
         snapCard(to: 0)
     }
 
-    // MARK: - 漂移（预览 v3：6 张卡三列纵向匀速漂移）
+    // MARK: - 漂移（6 张卡横向从右往左匀速漂移）
 
     /// 重建漂移卡片（entries 为 nil＝占位卡）；只建视图，布帧与启动动画在 viewDidLayoutSubviews 里做。
+    /// 轨道只在首次生成（取数前后复用同一组随机位置，卡片不因取数跳轨道）。
     private func rebuildDriftCards(entries: [Entry]?) {
         driftCards.forEach { $0.wrap.removeFromSuperview() }
         driftCards = []
         driftCardConstraints = []
         driftVersion += 1
-        for (index, _) in Self.driftLanes.enumerated() {
+        if driftTracks.isEmpty {
+            driftTracks = Self.makeDriftTracks()
+        }
+        for (index, _) in driftTracks.enumerated() {
             let card: UIView
             if let entries = entries, index < entries.count {
-                card = makeDiaryCard(entry: entries[index], tintIndex: index)
+                card = makeDiaryCard(entry: entries[index])
             } else {
                 card = makePlaceholderCard()
             }
@@ -757,20 +834,39 @@ final class BearyWelcomeViewController: UIViewController {
             driftZone.addSubview(built.wrap)
             // wrap 与 driftZone 的约束须在入树后再激活（激活前两者无共同祖先）。
             NSLayoutConstraint.activate([
-                built.wrap.topAnchor.constraint(equalTo: driftZone.topAnchor),
-                built.leading, built.width, built.height,
+                built.leading, built.top, built.width, built.height,
             ])
             driftCards.append((wrap: built.wrap, card: card))
-            driftCardConstraints.append((leading: built.leading, width: built.width, height: built.height))
+            driftCardConstraints.append((leading: built.leading, top: built.top, width: built.width, height: built.height))
         }
         driftActiveVersion = nil
         view.setNeedsLayout()
     }
 
+    /// 随机生成横向轨道：纵向位置分数排好序、两两至少隔开 0.1（约 60pt，
+    /// 卡片不全挤在一条路上）；卡宽、相位、速度系数各随机。
+    private static func makeDriftTracks() -> [DriftTrack] {
+        var fractions: [CGFloat] = []
+        while fractions.count < driftTrackCount {
+            let candidate = CGFloat.random(in: 0...1)
+            guard fractions.allSatisfy({ abs($0 - candidate) >= 0.1 }) else { continue }
+            fractions.append(candidate)
+        }
+        fractions.sort()
+        return fractions.map { fraction in
+            DriftTrack(
+                yFraction: fraction,
+                width: CGFloat.random(in: driftCardMinWidth...driftCardMaxWidth),
+                phaseFraction: CGFloat.random(in: 0..<1),
+                speedFactor: CGFloat.random(in: 0.85...1.2)
+            )
+        }
+    }
+
     /// 漂移卡片外包（圆角＋阴影画在外包上；卡片本身裁剪内容，阴影不被裁掉）。
-    /// 同时建 wrap 自身的定位约束（leading／width／height，初值 0，由 layoutDriftCards 填值；
-    /// top 恒为 0，漂移靠 transform.translation.y，故不留句柄）。
-    private func driftCardWrap(card: UIView) -> (wrap: UIView, leading: NSLayoutConstraint, width: NSLayoutConstraint, height: NSLayoutConstraint) {
+    /// 同时建 wrap 自身的定位约束（leading／top／width／height，初值 0，由 layoutDriftCards 填值；
+    /// 横向漂移靠 transform.translation.x，纵向位置由轨道分数定 top 常量）。
+    private func driftCardWrap(card: UIView) -> (wrap: UIView, leading: NSLayoutConstraint, top: NSLayoutConstraint, width: NSLayoutConstraint, height: NSLayoutConstraint) {
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
         wrap.backgroundColor = .clear
@@ -788,30 +884,36 @@ final class BearyWelcomeViewController: UIViewController {
             card.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
         ])
         let leading = wrap.leadingAnchor.constraint(equalTo: driftZone.leadingAnchor)
+        let top = wrap.topAnchor.constraint(equalTo: driftZone.topAnchor)
         let width = wrap.widthAnchor.constraint(equalToConstant: 0)
         let height = wrap.heightAnchor.constraint(equalToConstant: 0)
-        return (wrap: wrap, leading: leading, width: width, height: height)
+        return (wrap: wrap, leading: leading, top: top, width: width, height: height)
     }
 
-    /// 按当前卡宽布漂移卡片（轨道按 402 宽等比缩放、居中；宽屏不拉散）。
+    /// 按当前卡宽布漂移卡片（卡宽按 402 宽等比缩放；宽屏不拉散）。
     /// 卡高随内容走：按轨道宽量卡片的适配高（宽窄屏文字换行不同，高也不同）。
     /// 位置与尺寸只改约束常量——手写 wrap.frame 不是布局输入，会被下一轮布局重解顶掉。
+    /// 纵向位置由轨道分数定：轨道带从漂移区顶到贴底组顶（卡片不压 logo 区），
+    /// 分数在带内按卡高换算成顶边（卡片再高也不出带）。
     private func layoutDriftCards() {
         let zoneSize = driftZone.bounds.size
-        guard zoneSize.width > 0, driftCards.count == Self.driftLanes.count,
-              driftCardConstraints.count == Self.driftLanes.count else { return }
+        guard zoneSize.width > 0, driftCards.count == driftTracks.count,
+              driftCardConstraints.count == driftTracks.count else { return }
         let scale = min(1, zoneSize.width / 402)
+        let bandBottom = bottomStack.frame.minY > 0 ? bottomStack.frame.minY : zoneSize.height
         for (index, item) in driftCards.enumerated() {
-            let lane = Self.driftLanes[index]
-            let width = lane.width * scale
-            let centerX = zoneSize.width / 2 + (lane.x + lane.width / 2 - 201) * scale
+            let track = driftTracks[index]
+            let width = track.width * scale
             let fitting = item.card.systemLayoutSizeFitting(
                 CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
                 withHorizontalFittingPriority: .required,
                 verticalFittingPriority: .fittingSizeLevel
             )
+            let bandHeight = max(0, bandBottom - fitting.height)
+            let y = track.yFraction * bandHeight
             let constraints = driftCardConstraints[index]
-            constraints.leading.constant = centerX - width / 2
+            constraints.leading.constant = 0
+            constraints.top.constant = y
             constraints.width.constant = width
             constraints.height.constant = fitting.height
         }
@@ -820,24 +922,25 @@ final class BearyWelcomeViewController: UIViewController {
     }
 
     /// 启动漂移（卡片内容或漂移区尺寸变了才重起；动画按预览速度匀速循环，
-    /// 负相位＝动画已跑了几秒，卡片一开始就错开在不同高度）。
+    /// 负相位＝动画已跑了一段，卡片一开始就错开在不同横向位置；每张卡速度
+    /// 系数不同，邻轨卡片相遇只是短暂经过、不一直叠着）。
     private func startDriftIfNeeded() {
         let zoneSize = driftZone.bounds.size
         guard zoneSize.width > 0, zoneSize.height > 0, !driftCards.isEmpty else { return }
         if driftActiveVersion == driftVersion, driftActiveSize == zoneSize { return }
         driftActiveVersion = driftVersion
         driftActiveSize = zoneSize
-        let fromY = zoneSize.height + 26
+        let fromX = zoneSize.width + 26
         for (index, item) in driftCards.enumerated() {
-            let lane = Self.driftLanes[index]
-            let toY = -(item.wrap.frame.height + 40)
-            let duration = CFTimeInterval((fromY - toY) / Self.driftSpeed)
-            let anim = CABasicAnimation(keyPath: "transform.translation.y")
-            anim.fromValue = fromY
-            anim.toValue = toY
+            let track = driftTracks[index]
+            let toX = -(item.wrap.frame.width + 40)
+            let duration = CFTimeInterval((fromX - toX) / (Self.driftSpeed * track.speedFactor))
+            let anim = CABasicAnimation(keyPath: "transform.translation.x")
+            anim.fromValue = fromX
+            anim.toValue = toX
             anim.duration = duration
             anim.repeatCount = .infinity
-            anim.beginTime = CACurrentMediaTime() - CFTimeInterval(lane.phase)
+            anim.beginTime = CACurrentMediaTime() - CFTimeInterval(track.phaseFraction) * duration
             anim.fillMode = .both
             anim.isRemovedOnCompletion = false
             item.wrap.layer.removeAnimation(forKey: "drift")
