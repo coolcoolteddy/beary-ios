@@ -99,12 +99,8 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     private let contentWrap = UIView()
     private let contentStack = UIStackView()
     private let headerRow = UIStackView()
-    // noteRow is a property (not a buildViews local) so renderStateViews can
-    // change the spacing after it for the empty state (see B-G14 below).
-    private let noteRow = UIStackView()
     private let titleLabel = UILabel()
     private let closeButton = BearyHit44Button(type: .custom)
-    private let noteLabel = UILabel()
     private let listStack = UIStackView()
     /// 首屏骨架（无缓存桶网络首拉时出；有缓存先读本地秒显、再静默重拉，不出骨架）。
     /// 回收站是 stack 列表、无 tableView，BearySkeletonCell（UITableViewCell）
@@ -279,44 +275,6 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
 
-        noteLabel.font = BearyDynamicType.captionFont()
-        noteLabel.adjustsFontForContentSizeCategory = true
-        noteLabel.textColor = BearyColors.gray
-        noteLabel.numberOfLines = 0
-        noteLabel.attributedText = TrashText.lineSpaced(
-            text: "删除的日记在这里保留 30 天，到期自动彻底删除。",
-            font: BearyDynamicType.captionFont(),
-            lineHeightMultiple: 1.6,
-            color: BearyColors.gray
-        )
-        // I12：说明行前加 13px 时钟图标（beary.html 官方 beary-clock symbol，
-        // 已按 icon_* 管线渲染为 icon_clock 资产；取不到时只留文字，不自拼字形）。
-        // (noteRow is now a property; configured here as before.)
-        noteRow.axis = .horizontal
-        noteRow.spacing = 4
-        noteRow.alignment = .top
-        noteRow.isLayoutMarginsRelativeArrangement = true
-        noteRow.layoutMargins = .zero
-        if let clockImage = BearyIconImages.image(named: "icon_clock", pointSize: 13) {
-            let clockView = UIImageView(image: clockImage)
-            clockView.translatesAutoresizingMaskIntoConstraints = false
-            clockView.tintColor = BearyColors.gray
-            clockView.contentMode = .scaleAspectFit
-            // 光学居中：12.5pt×1.6 行框内字墨中心在行顶下约 16.5pt（10/28 截图实测），
-            // 13pt 图标半高 6.5，故图标顶 = 行顶 + 10；图标不进 stack 布局
-            //（stack .top 会把它顶到行顶，即截图里高出 10pt 的样子），改普通子视图
-            // + 显式约束，label 经 layoutMargins 左让 17（图标 13 + 间距 4）。
-            noteRow.addSubview(clockView)
-            NSLayoutConstraint.activate([
-                clockView.leadingAnchor.constraint(equalTo: noteRow.leadingAnchor),
-                clockView.topAnchor.constraint(equalTo: noteRow.topAnchor, constant: 10),
-                clockView.widthAnchor.constraint(equalToConstant: 13),
-                clockView.heightAnchor.constraint(equalToConstant: 13),
-            ])
-            noteRow.layoutMargins = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: 0)
-        }
-        noteRow.addArrangedSubview(noteLabel)
-
         listStack.axis = .vertical
         listStack.spacing = 10
         listStack.translatesAutoresizingMaskIntoConstraints = false
@@ -331,7 +289,9 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
             skeletonStack.addArrangedSubview(BearyTrashSkeletonRowView(frame: .zero))
         }
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-        emptyStateView.configure(kind: .empty, title: "回收站是空的", subtitle: nil, iconName: "icon_trash", actionTitle: nil)
+        // Li 2026-11-23 定（第三批第 48 题）：页顶说明行删掉，保留期（30 天）
+        // 信息改写进空态副文案，不常驻页顶。
+        emptyStateView.configure(kind: .empty, title: "回收站是空的", subtitle: "删除的日记在这里保留 30 天，到期自动彻底删除。", iconName: "icon_trash", actionTitle: nil)
         emptyStateView.isHidden = true
 
         failureWrap.axis = .vertical
@@ -396,7 +356,6 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         headerRow.addArrangedSubview(titleLabel)
         headerRow.addArrangedSubview(headerSpacer)
         contentStack.addArrangedSubview(headerRow)
-        contentStack.addArrangedSubview(noteRow)
         contentStack.addArrangedSubview(listStack)
         contentStack.addArrangedSubview(skeletonStack)
         emptyTopSpacer.backgroundColor = .clear
@@ -411,7 +370,6 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         contentStack.addArrangedSubview(loadMoreRetryWrap)
         failureWrap.addArrangedSubview(failureStateView)
         contentStack.setCustomSpacing(6, after: headerRow)
-        contentStack.setCustomSpacing(4, after: noteRow)
         contentStack.setCustomSpacing(10, after: listStack)
     }
 
@@ -859,10 +817,9 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         }
         emptyStateView.isHidden = hasItems || trashLoading || trashFirstLoadFailed || trashLoginEmpty || trashStaleEmpty
         emptyTopSpacer.isHidden = emptyStateView.isHidden
-        // B-G14: in empty state the 4pt spacing after noteRow would stack on top
-        // of the 40pt pad (44 total), so empty state uses 0 there and the pad
-        // alone gives exactly 40; non-empty state restores 4.
-        contentStack.setCustomSpacing(emptyStateView.isHidden ? 4 : 0, after: noteRow)
+        // B-G14（页顶说明行已删，Li 2026-11-23 定）：空态下 headerRow 后的 6pt
+        // 间距会叠在 40pt 垫上（46pt），故空态用 0、只剩垫的 40pt；非空态恢复 6。
+        contentStack.setCustomSpacing(emptyStateView.isHidden ? 6 : 0, after: headerRow)
         // 失败态复用 failureWrap：首拉失败仍是「加载失败」；旧空缓存未确认
         // 时同一位置显示「暂时无法确认回收站内容」，重试同走 retryTapped。
         // configure 可重调（同样式不重建按钮），此处按当前失败旗取值。
