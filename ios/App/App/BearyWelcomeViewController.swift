@@ -504,8 +504,7 @@ final class BearyWelcomeViewController: UIViewController {
     /// 挂在 VC 的 view 上（不要挂 cardView 下，抬起时会跟着卡上移错位），压在
     /// cardView 之上、取消钮之下（buildCancelButton 后建，钮仍在最上层）；
     /// 不拦截触摸（卡片拖动手势在 cardView 上）。
-    /// 与第 3 项的区顶淡出互补：那处在区顶、跟着卡走，处理未抬起态下卡片经过
-    /// 取消钮的问题；本处固定在屏顶，处理抬起态下卡片从屏顶生切的问题。
+    /// 本处固定在屏顶，处理抬起态下卡片从屏顶生切的问题。
     private func buildScreenTopFade() {
         screenTopFadeView.translatesAutoresizingMaskIntoConstraints = false
         screenTopFadeView.isUserInteractionEnabled = false
