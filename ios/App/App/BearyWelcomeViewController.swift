@@ -32,6 +32,11 @@ final class BearyWelcomeViewController: UIViewController {
     /// 必须活着；由 BearyLoginSheet.make() 接线，见该文件）。
     var edgeDismissController: BearyEdgeDismissController?
 
+    /// 邮箱登录页的 EdgeDismiss 强持有（见 emailButtonTapped；邮箱页由本页
+    /// 直 present，只此一处。transitioningDelegate 弱引用，present 期间
+    /// 必须活着）。
+    private var emailLoginEdgeDismiss: BearyEdgeDismissController?
+
     // MARK: - 视图
 
     /// 登录区（卡片之下，卡片上滑后露出）。
@@ -997,6 +1002,18 @@ final class BearyWelcomeViewController: UIViewController {
     @objc private func emailButtonTapped() {
         let vc = BearyEmailLoginViewController()
         vc.modalPresentationStyle = .fullScreen
+        // 全站返回手势补齐：邮箱登录页此前只有右上 × 关闭钮、没有左边缘右滑；
+        // 改走 EdgeDismiss（slide 右滑入 + 跟手 dismiss；关闭即 onCancelled
+        // 原路 dismiss，无副作用）。开拖即收键盘（键盘在独立窗口里不会跟
+        // 视图走，原生返回手势同款是键盘随页收起）。
+        let emailLoginEdgeDismiss = BearyEdgeDismissController()
+        emailLoginEdgeDismiss.shouldAllowInteractiveDismiss = { [weak vc] in
+            vc?.view.endEditing(true)
+            return true
+        }
+        emailLoginEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = emailLoginEdgeDismiss
+        self.emailLoginEdgeDismiss = emailLoginEdgeDismiss
         vc.onLoggedIn = { [weak self] text in
             guard let strongSelf = self else { return }
             strongSelf.loggedInIsNew = vc.loggedInIsNew
