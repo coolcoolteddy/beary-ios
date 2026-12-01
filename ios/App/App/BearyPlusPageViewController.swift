@@ -957,6 +957,15 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
+    /// 设置页 fillPlusDetail 同款状态文案。
+    private static func grantsStatusText(detail: BearyPlusDetailResponse) -> String {
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        if detail.permanent == true { return "Plus 会员 · 永久" }
+        if let effective = detail.effectiveUntil, effective > now {
+            return "Plus 会员 · 至 " + BearyAccountText.dateString(ms: effective)
+        }
+        return "普通用户"
+    }
 
     /// 来源明细页同款专属会员文案。
     private static func grantsPersonalText(detail: BearyPlusDetailResponse) -> String {
