@@ -380,6 +380,9 @@ final class BearyChromeViewController: UIViewController {
     /// 编辑器取消要先存草稿/清临时文件，不能由手势直接 dismiss，故本页只用
     /// 边缘滑过阈值后走 didTapCancel 的完成模式，见 BearyEdgeDismiss）。
     private var composerEdgeDismiss: BearyEdgeDismissController?
+    /// 开发者模式页 modal 的 EdgeDismiss 强持有（见 devBannerEnterTapped；
+    /// dev banner 入口直 present，不走 presentSettingsPage）。
+    private var developerModeEdgeDismiss: BearyEdgeDismissController?
     /// 22(b) Plan A：顶栏高恒为安全区顶 + 60，显隐不再塌高（收起态只上移 +
     /// 淡出，见 setHeaderVisible）；页顶约束恒为 view.top，但常量为 -12：
     /// 液态玻璃顶边自带高光恰落在屏幕顶边即用户报的那条白线，顶边推出屏外
@@ -1309,7 +1312,14 @@ final class BearyChromeViewController: UIViewController {
     @objc private func devBannerEnterTapped() {
         let vc = BearyDeveloperModeViewController()
         vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = fadeRiseTransitionDelegate
+        // 全站返回手势补齐：dev banner 入口直 present、全屏 + fadeRise，
+        // 没有左边缘右滑；改走 EdgeDismiss（slide 右滑入 + 跟手 dismiss；
+        // 关闭即原路 dismiss）。对照：设置页内入口走 presentSettingsPage，
+        // 已有手势。
+        let developerModeEdgeDismiss = BearyEdgeDismissController()
+        developerModeEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = developerModeEdgeDismiss
+        self.developerModeEdgeDismiss = developerModeEdgeDismiss
         present(vc, animated: true)
     }
 
