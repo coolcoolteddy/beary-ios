@@ -2991,6 +2991,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             entry.isPublic == true ? "public" : "",
             BearyEphemeral.isLive(entry) ? "live" : "",
             reported ? "reported" : "",
+            // 标签行：标签变化即判为变化，否则同内容签名的行复用会保留旧标签。
+            (entry.tags ?? []).joined(separator: ","),
         ].joined(separator: "\u{1F}")
     }
 
