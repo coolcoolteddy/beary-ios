@@ -1103,7 +1103,6 @@ final class BearyPlusPageViewController: UIViewController {
             stack.addArrangedSubview(plusRowWrap(content: failedStack, isLast: true))
         } else if let detail = plusDetail {
             var contents: [UIView] = []
-            contents.append(grantsStatusContent(title: "当前状态", detail: Self.grantsStatusText(detail: detail)))
             contents.append(grantsStatusContent(title: "专属会员", detail: Self.grantsPersonalText(detail: detail)))
             if (detail.freeUntil ?? 0) > 0 {
                 contents.append(grantsStatusContent(title: "内测限免", detail: Self.grantsFreeText(detail: detail)))
