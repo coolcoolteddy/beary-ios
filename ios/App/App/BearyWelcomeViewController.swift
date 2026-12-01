@@ -53,6 +53,11 @@ final class BearyWelcomeViewController: UIViewController {
     /// 底部淡出渐变（漂移卡片在 logo 区上方淡出，预览 welcome-content 的渐变）。
     private let bottomFadeView = UIView()
     private var bottomFadeLayer: CAGradientLayer?
+    /// 屏顶淡出渐变（第 19 项：漂移终点把卡推出区外、顶部只有硬裁剪没有淡出，
+    /// 抬起态下卡片从屏顶生切、只剩日期残边；与底部淡出同款渐变，方向相反；
+    /// 固定在屏顶、不跟卡走，见 buildScreenTopFade）。
+    private let screenTopFadeView = UIView()
+    private var screenTopFadeLayer: CAGradientLayer?
     /// 贴底内容组：wordmark＋标语＋拖钮＋抓手（预览 welcome-content，贴底 24）。
     private let bottomStack = UIStackView()
     private let logoImageView = UIImageView()
@@ -130,6 +135,7 @@ final class BearyWelcomeViewController: UIViewController {
         buildLoginSection()
         buildCard()
         buildCancelButton()
+        buildScreenTopFade()
         fetchPlazaEntries()
     }
 
@@ -161,6 +167,7 @@ final class BearyWelcomeViewController: UIViewController {
         dragGradientLayer?.frame = dragButton.bounds
         dragGradientLayer?.cornerRadius = dragButton.bounds.height / 2
         bottomFadeLayer?.frame = bottomFadeView.bounds
+        screenTopFadeLayer?.frame = screenTopFadeView.bounds
     }
 
     // MARK: - 登录区
@@ -489,6 +496,37 @@ final class BearyWelcomeViewController: UIViewController {
         ])
         // 淡出渐变从贴底组顶起（只在 logo 区上方淡出；-60 会让不透明区从 logo 上方约 29pt 处就开始，吃掉漂移卡底部的日期）。
         bottomFadeView.topAnchor.constraint(equalTo: bottomStack.topAnchor).isActive = true
+    }
+
+    /// 屏顶淡出渐变（第 19 项：漂移终点把卡推出区外、顶部只有硬裁剪没有淡出，
+    /// 抬起态下卡片从屏顶生切、只剩日期残边；与底部淡出同款渐变，方向相反——
+    /// 顶部实色、底部 12% 淡出，卡片在屏顶约 80pt 内化掉）。
+    /// 挂在 VC 的 view 上（不要挂 cardView 下，抬起时会跟着卡上移错位），压在
+    /// cardView 之上、取消钮之下（buildCancelButton 后建，钮仍在最上层）；
+    /// 不拦截触摸（卡片拖动手势在 cardView 上）。
+    /// 与第 3 项的区顶淡出互补：那处在区顶、跟着卡走，处理未抬起态下卡片经过
+    /// 取消钮的问题；本处固定在屏顶，处理抬起态下卡片从屏顶生切的问题。
+    private func buildScreenTopFade() {
+        screenTopFadeView.translatesAutoresizingMaskIntoConstraints = false
+        screenTopFadeView.isUserInteractionEnabled = false
+        view.addSubview(screenTopFadeView)
+        let fade = CAGradientLayer()
+        fade.colors = [
+            BearyColors.bg.withAlphaComponent(1).cgColor,
+            BearyColors.bg.withAlphaComponent(1).cgColor,
+            BearyColors.bg.withAlphaComponent(0).cgColor,
+        ]
+        fade.locations = [0, 0.88, 1]
+        fade.startPoint = CGPoint(x: 0.5, y: 0)
+        fade.endPoint = CGPoint(x: 0.5, y: 1)
+        screenTopFadeView.layer.addSublayer(fade)
+        screenTopFadeLayer = fade
+        NSLayoutConstraint.activate([
+            screenTopFadeView.topAnchor.constraint(equalTo: view.topAnchor),
+            screenTopFadeView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            screenTopFadeView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            screenTopFadeView.heightAnchor.constraint(equalToConstant: 80),
+        ])
     }
 
     // MARK: - 取消钮
