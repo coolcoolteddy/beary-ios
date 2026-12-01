@@ -885,10 +885,14 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                 let existingKeys = Set(self.messages.compactMap { $0.localKey })
                 var restored: [BearyAPI.DMMessage] = []
                 for p in pendings where !existingKeys.contains(p.localKey) {
-                    // 私信发图：正文为空且无 key 的待发（上传中途被杀，图不在
-                    // 本地、服务端也没有 key）无内容可显、无法重传，跳过不恢复；
-                    // 有 key 的凭 key 直链显图（本地图只活在内存里，重启即丢）。
-                    guard !p.body.isEmpty || p.imageKey != nil else { continue }
+                    // 私信发图：正文为空且无 key 的待发（上传中途被杀）凭落盘
+                    // 字节恢复——盘上有图即回显本地图、可重传；盘上也没有
+                    // （本修之前的旧待发）才跳过；有 key 的凭 key 直链显图。
+                    if p.body.isEmpty && p.imageKey == nil {
+                        guard let data = BearyDMStore.pendingImageData(localKey: p.localKey),
+                              let image = UIImage(data: data) else { continue }
+                        self.pendingLocalImages[p.localKey] = image
+                    }
                     restored.append(BearyAPI.DMMessage(id: nil, senderId: self.storeAccountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey, replyTo: p.replyTo, replyFromMe: p.replyFromMe, replySenderName: p.replySenderName, replyBody: p.replyBody, imageKey: p.imageKey, imageW: p.imageW, imageH: p.imageH))
                     // 第 17 轮：失败态如实恢复——明确失败的回失败集（保留 alert 重试入口），
                     // 发送中（结果未知）的降为未确认，未确认的保持未确认。
@@ -1041,7 +1045,15 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                 let existingKeys = Set(temps.compactMap { $0.localKey })
                 var restoredPendings: [BearyAPI.DMMessage] = []
                 for p in pendings where !existingKeys.contains(p.localKey) {
-                    restoredPendings.append(BearyAPI.DMMessage(id: nil, senderId: self.storeAccountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey))
+                    // 私信发图：无 key 的图片待发凭落盘字节恢复本地图（同首屏
+                    // 恢复口径）；盘上也没有（本修之前的旧待发）才跳过该行；
+                    // 引用与图片字段一并带上，别只剩正文。
+                    if p.body.isEmpty && p.imageKey == nil {
+                        guard let data = BearyDMStore.pendingImageData(localKey: p.localKey),
+                              let image = UIImage(data: data) else { continue }
+                        self.pendingLocalImages[p.localKey] = image
+                    }
+                    restoredPendings.append(BearyAPI.DMMessage(id: nil, senderId: self.storeAccountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey, replyTo: p.replyTo, replyFromMe: p.replyFromMe, replySenderName: p.replySenderName, replyBody: p.replyBody, imageKey: p.imageKey, imageW: p.imageW, imageH: p.imageH))
                 }
                 self.messages = byId.values.sorted { ($0.id ?? 0) < ($1.id ?? 0) } + temps + restoredPendings
                 self.tableView.reloadData()
@@ -1575,9 +1587,12 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                 // 无 ID 旧消息回退：带 ID 的服务端行只认自己的待发，不走正文＋窗口。
                 guard messages[i].clientMessageId == nil,
                       messages[i].body == temp.body,
-                      // 私信发图：空正文的图片待发只认同 key 的服务端行，
-                      // 否则同窗内两张纯图会串位。
-                      temp.imageKey == nil || messages[i].imageKey == temp.imageKey,
+                      // 私信发图：空正文的图片待发只认同 key 的服务端行；
+                      // 无 key 的图片待发（上传没成）绝不能凭空正文＋窗口
+                      // 认领任意一张服务端图——旧写法里 temp.imageKey == nil
+                      // 恒真，等于没校验 key，同窗内误认领会把待发连同落盘
+                      // 记录一起清掉（修“再发一条后旧图没了”）。
+                      temp.body?.isEmpty == false || messages[i].imageKey == temp.imageKey,
                       (messages[i].createdAt ?? 0) >= (temp.createdAt ?? 0) - Self.claimWindowBeforeMs,
                       (messages[i].createdAt ?? 0) <= (temp.createdAt ?? 0) + Self.claimWindowAfterMs else { return false }
                 return true
@@ -2037,12 +2052,16 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         let temp = BearyAPI.DMMessage(id: nil, senderId: myId, fromMe: true, body: "", createdAt: nowMs, localKey: key)
         let pending = BearyDMStore.PendingSend(localKey: key, peerId: userId, body: "", createdAt: nowMs, status: .sending)
         pendingLocalImages[key] = image
+        // 待发图片字节落盘：上传失败／退出重进／重启后凭盘上字节回显与
+        // 重传，不再只活在内存里（修“发不出去的图片退出再进就没了”）。
+        BearyDMStore.savePendingImageData(localKey: key, data: prepared.data)
         let submitAccountId = storeAccountId
         let submitEpoch = BearyAPI.shared.authEpoch
         BearyDMStore.savePending(pending, accountId: storeAccountId) { [weak self] saved in
             guard let self = self else { return }
             guard saved else {
                 self.pendingLocalImages.removeValue(forKey: key)
+                BearyDMStore.removePendingImageData(localKey: key)
                 BearyToast.show(in: self.view, message: NSLocalizedString("dm.presend_save_failed", comment: ""))
                 return
             }
@@ -2182,13 +2201,20 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             sendImageMessage(key: key, userId: userId, imageKey: imageKey, width: width, height: height)
             return
         }
+        // 无 key：凭内存图重走上传（压缩路重编即可，原图字节已不在时走 JPEG）。
+        // 内存图不在（重启后恢复的行）取落盘字节；两处都没有（本修之前的
+        // 旧待发）才撤行明说。
+        if pendingLocalImages[key] == nil,
+           let data = BearyDMStore.pendingImageData(localKey: key),
+           let diskImage = UIImage(data: data) {
+            pendingLocalImages[key] = diskImage
+        }
         guard let image = pendingLocalImages[key] else {
             retryingKeys.remove(key)
             removePendingSend(key: key, restoreDraft: false)
             BearyToast.show(in: view, message: NSLocalizedString("dm.image.not_available", comment: ""))
             return
         }
-        // 无 key：凭内存图重走上传（压缩路重编即可，原图字节已不在时走 JPEG）。
         guard let jpeg = BearyImagePrep.jpegData(image, maxSide: 1600, quality: 0.92),
               let thumbData = BearyImagePrep.thumbData(image, maxSide: 480) else {
             retryingKeys.remove(key)

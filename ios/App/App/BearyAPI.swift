@@ -1204,6 +1204,8 @@ final class BearyAPI {
         jsonBody: [String: Any]? = nil,
         suppressUnauthorized: Bool = false,
         timeout: TimeInterval? = nil,
+        maxRetries: Int? = nil,
+        retryUnknownResult: Bool = true,
         payloadDecoder: JSONDecoder? = nil,
         uploadProgress: ((Int64, Int64) -> Void)? = nil,
         completion: @escaping (Result<T, APIError>) -> Void
@@ -1231,6 +1233,10 @@ final class BearyAPI {
         // 重试（1s→2s→4s，封顶 4s）；GET 统一重试 1 次、仅网络错误
         // （读请求幂等，5xx 不重试，避免把服务端压力放大一倍）；上传
         // （POST /beary/api/images/upload）只加超时、不重试（重发会重复落图）。
+        // 私信发送（POST /beary/api/friends/dm/send）静默重试 1 次、只走
+        // 明确未达服务端的网络错误（retryUnknownResult=false 时超时／断连
+        // 不重试：结果未知，服务端无 client_message_id 去重，重发会重复
+        // 落消息）。maxRetries 非空时覆盖本表（只给 sendDM 用）。
         // 返回值是首发任务，重试任务不经返回值返回（发布流程不中途取消
         // 在途请求）；epoch 沿用首发值，账户已切换时重试回包的 401 同样
         // 被 epoch 守卫压住，不踢新号。
@@ -1241,11 +1247,12 @@ final class BearyAPI {
         // payloadDecoder 仅改成功体解码器（默认全局 decoder）；错误体与
         // mapStatus 仍走全局 decoder，不受本参数影响。
         let isPublish = (method == "POST" && path == "/beary/api/entries")
-        let retriesLeft = isPublish ? BearyRetryPolicy.publishMaxRetries : (method == "GET" ? BearyRetryPolicy.readMaxRetries : BearyRetryPolicy.uploadMaxRetries)
+        let retriesLeft = maxRetries ?? (isPublish ? BearyRetryPolicy.publishMaxRetries : (method == "GET" ? BearyRetryPolicy.readMaxRetries : BearyRetryPolicy.uploadMaxRetries))
         return requestAttempt(path, query: query, method: method, jsonBody: jsonBody,
                               suppressUnauthorized: suppressUnauthorized, timeout: timeout,
                               epoch: epoch, accountId: accountId,
                               retriesLeft: retriesLeft, retryBackoff: isPublish, retryDelay: 0,
+                              retryUnknownResult: retryUnknownResult,
                               payloadDecoder: payloadDecoder,
                               uploadProgress: uploadProgress,
                               completion: completion)
@@ -1263,6 +1270,7 @@ final class BearyAPI {
         retriesLeft: Int,
         retryBackoff: Bool,
         retryDelay: TimeInterval,
+        retryUnknownResult: Bool = true,
         payloadDecoder: JSONDecoder?,
         uploadProgress: ((Int64, Int64) -> Void)? = nil,
         completion: @escaping (Result<T, APIError>) -> Void
@@ -1277,7 +1285,9 @@ final class BearyAPI {
                 if retryBackoff {
                     retryable = Self.isTransientPublishError(apiErr)
                 } else if case .network = apiErr {
-                    retryable = true
+                    // 结果未知（超时／断连）默认也重试；调用方传
+                    // retryUnknownResult=false 时不重试（可能已落库，重发会重复）。
+                    retryable = retryUnknownResult || !apiErr.isTimeoutOrUnknownResult
                 } else {
                     retryable = false
                 }
@@ -1298,6 +1308,7 @@ final class BearyAPI {
                                                     suppressUnauthorized: suppressUnauthorized, timeout: timeout,
                                                     epoch: epoch, accountId: accountId,
                                                     retriesLeft: retriesLeft - 1, retryBackoff: retryBackoff, retryDelay: nextDelay,
+                                                    retryUnknownResult: retryUnknownResult,
                                                     payloadDecoder: payloadDecoder, uploadProgress: uploadProgress, completion: completion)
                         }
                         if nextDelay > 0 {
@@ -2154,7 +2165,10 @@ final class BearyAPI {
             if let imageW { payload["image_w"] = imageW }
             if let imageH { payload["image_h"] = imageH }
         }
-        request("/beary/api/friends/dm/send", method: "POST", jsonBody: payload, completion: completion)
+        // 私信发送静默重试 1 次（2026-11-22 定“失败静默自动重试一次”）：
+        // 只重试明确未达服务端的网络错误；超时／断连结果未知、不重试
+        // （服务端无 client_message_id 去重，重发会重复落消息）。
+        request("/beary/api/friends/dm/send", method: "POST", jsonBody: payload, maxRetries: 1, retryUnknownResult: false, completion: completion)
     }
 
     /// 会话列表：GET /beary/api/friends/dm/conversations（全部有往来的对方，
