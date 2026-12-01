@@ -90,7 +90,7 @@ final class BearyTagEntriesViewController: UIViewController {
         super.viewDidLoad()
         title = "#" + tag
         topTitleLabel.text = "#" + tag
-        view.backgroundColor = BearyColors.surface1
+        view.backgroundColor = BearyColors.bg
 
         buildTopBar()
 
