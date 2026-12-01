@@ -2521,12 +2521,6 @@ class BearyTimelineViewController: UIViewController {
 
     private var dayEntries: [Entry] = [] { didSet { cachedSections = nil } }
     private var dayState = LoadState.idle
-    /// v14 改版：空日占位判定——选中日非空、已加载、该天无条目时，当日面板
-    /// 出一枚纯文字占位行「这天没有日记」（不走整表背景空态，时间线其余组不动）。
-    private var isDayPanelEmpty: Bool {
-        guard let key = selectedDayKey, !key.isEmpty else { return false }
-        return dayEntries.isEmpty && dayState == .loaded
-    }
     private var dayKeyForLoad: String?
     /// 按日请求递增序号：快速切日 A→B→A 时，切回 A 的新请求会把 dayKeyForLoad
     /// 置回 A，旧 A 回包只验日期反而能通过；序号让旧回包一律作废（账号、
@@ -2754,13 +2748,58 @@ class BearyTimelineViewController: UIViewController {
     /// 字号变化时在 traitCollectionDidChange 里随新字号重算。
     private var countsLabelMinHeightConstraint: NSLayoutConstraint?
     private let calendarCard = BearyCalendarCardView()
-    /// 写一笔速写器（v14 改版，表头底部）：写选中那天的日记。
+    /// 写一笔速写器（v14 改版）：写选中那天的日记；2026-12-01 改版后
+    /// 不再挂在表头，改为当日面板第 0 行（分组标题正下方）。
     private let inlineComposer = BearyInlineComposerView()
-    /// 写一笔速写器是否聚焦（键盘处理与表头高度重算用）。
+    /// 写一笔速写器是否聚焦（键盘处理与写一笔行高度重算用）。
     private var inlineComposerFocused = false
-    /// 表头筛选行——只放筛子钮（当前可见范围：全部／公开／私密／限时／
-    /// 仅好友）；日期只在当日面板组头出现，见 dayPanelTitleParts。
-    private var headerStack: UIStackView?
+    /// 写一笔行显隐（2026-12-01 Li 定：游客态隐藏写日记入口）：
+    /// 与 updateInlineComposerVisibility 同步；行号换算一律走本组 helper。
+    private var composerRowVisible = true
+    /// 当日面板第 0 组的写一笔行数（显示 1、隐藏 0）；其余组恒为 0。
+    private var composerRowCount: Int { composerRowVisible ? 1 : 0 }
+    /// 是否写一笔行：第 0 组（当日面板）的第 0 行，且行未被游客态隐藏。
+    private func isComposerRow(_ indexPath: IndexPath) -> Bool {
+        indexPath.section == 0 && selectedDayKey != nil && composerRowVisible && indexPath.row == 0
+    }
+    /// 条目序号 → 表行号：第 0 组行号 = 序号 + 写一笔行（若有）；其余组行号即序号。
+    private func tableRow(forEntryRow row: Int, section: Int) -> Int {
+        section == 0 && selectedDayKey != nil ? row + composerRowCount : row
+    }
+    private func tableIndexPath(forEntryRow row: Int, section: Int) -> IndexPath {
+        IndexPath(row: tableRow(forEntryRow: row, section: section), section: section)
+    }
+    /// 表行号 → 条目序号：第 0 组减去写一笔行；写一笔行本身返回 nil。
+    private func entryRow(forTableRow row: Int, section: Int) -> Int? {
+        if section == 0 && selectedDayKey != nil {
+            let entryRow = row - composerRowCount
+            return entryRow >= 0 ? entryRow : nil
+        }
+        return row
+    }
+    /// 第 0 组期望行数（条目数 + 写一笔行）；其余组即条目数。供 diff／删行
+    /// 的“表已渲染行数与旧快照一致”校验用。
+    private func expectedRowCount(for section: Int, entriesCount: Int) -> Int {
+        section == 0 && selectedDayKey != nil ? entriesCount + composerRowCount : entriesCount
+    }
+    /// 写一笔行宿主 cell：单例（不走 dequeue）——速写器是唯一实例，
+    /// 若随 cell 复用反复移出/挂回，聚焦时移出 superview 会丢第一响应；
+    /// 固定宿主后 reloadData 只复用同一 cell，输入态不受表重载影响。
+    private lazy var composerHostCell: UITableViewCell = {
+        let cell = UITableViewCell(style: .default, reuseIdentifier: "BearyComposerCell")
+        cell.selectionStyle = .none
+        cell.backgroundColor = .clear
+        cell.contentView.backgroundColor = .clear
+        inlineComposer.translatesAutoresizingMaskIntoConstraints = false
+        cell.contentView.addSubview(inlineComposer)
+        NSLayoutConstraint.activate([
+            inlineComposer.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 12),
+            inlineComposer.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 16),
+            inlineComposer.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
+            inlineComposer.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -12),
+        ])
+        return cell
+    }()
     private var lastHeaderWidth: CGFloat = 0
 
     // MARK: - 生命周期
@@ -2979,7 +3018,7 @@ class BearyTimelineViewController: UIViewController {
         var flatIndexByPath: [IndexPath: Int] = [:]
         for (section, sec) in sections.enumerated() {
             for (row, entry) in sec.entries.enumerated() {
-                flatIndexByPath[IndexPath(row: row, section: section)] = flat.count
+                flatIndexByPath[tableIndexPath(forEntryRow: row, section: section)] = flat.count
                 flat.append(entry)
             }
         }
@@ -3005,8 +3044,8 @@ class BearyTimelineViewController: UIViewController {
     // MARK: - 写一笔键盘处理（v14 改版）
 
     /// 键盘升起：底部内边距顶起键盘高（减安全区底），速写器聚焦时把
-    /// 表头滚入可见区（表头在 tableHeaderView 内，scrollRectToVisible
-    /// 对表头区域用 contentOffset 直设更稳）；只在速写器聚焦时顶，
+    /// 写一笔行滚入可见区（速写器在当日面板首行，frame 经 convert
+    /// 换算到表坐标后用 contentOffset 直设）；只在速写器聚焦时顶，
     /// 其他输入源（如搜索）不抢。
     @objc private func handleKeyboardWillShow(_ note: Notification) {
         guard inlineComposerFocused,
@@ -3020,7 +3059,7 @@ class BearyTimelineViewController: UIViewController {
             self.tableView.contentInset.bottom = bottomInset
             self.tableView.scrollIndicatorInsets.bottom = bottomInset
         }, completion: nil)
-        // 速写器在表头底部：键盘升起后把它滚到键盘上方可见区。
+        // 速写器在当日面板首行：键盘升起后把它滚到键盘上方可见区。
         let composerFrame = inlineComposer.convert(inlineComposer.bounds, to: tableView)
         let visibleBottom = tableView.bounds.height - bottomInset
         if composerFrame.maxY > visibleBottom {
@@ -3059,13 +3098,12 @@ class BearyTimelineViewController: UIViewController {
         inlineComposer.updateDay(selectedDayKey: key, hasEntries: !dayEntries.isEmpty, isFuture: isFuture)
     }
 
-    /// 写一笔速写器显隐（2026-12-01 Li 定：游客态隐藏写日记入口）。
+    /// 写一笔行显隐（2026-12-01 Li 定：游客态隐藏写日记入口）。
     /// 口径与容器 FAB 一致（isComposeEntryAllowedByLoginState 的同款判断，
     /// 本文件不直接读容器）：显式游客恒藏；被动未登录（401／退出）在身份
     /// 确认后藏；冷启动首个 /me 未回包前不断定，保持旧态防闪烁。
-    /// 速写器是表头栈的末个 arranged 子视图，isHidden 后栈自动收起；
-    /// 日历卡后的 12pt 间距同步归零，免得表头底部多一段空白；高度走
-    /// refreshHeaderHeight 重算（表宽为 0 时延后到布局就绪）。
+    /// 写一笔行在当日面板第 0 组占 1 行，显隐即增/删该行：分区已建起时
+    /// 重载第 0 组；分区尚未建起（未选日）时只改标志，后续建分区即按新态行数渲染。
     private func updateInlineComposerVisibility() {
         let hidden: Bool
         if SessionManager.shared.isGuestMode {
@@ -3075,10 +3113,20 @@ class BearyTimelineViewController: UIViewController {
         } else {
             hidden = SessionManager.shared.identityResolved
         }
-        guard inlineComposer.isHidden != hidden else { return }
-        inlineComposer.isHidden = hidden
-        headerStack?.setCustomSpacing(hidden ? 0 : 12, after: calendarCard)
-        refreshHeaderHeight()
+        let shouldShow = !hidden
+        guard shouldShow != composerRowVisible else { return }
+        composerRowVisible = shouldShow
+        guard selectedDayKey != nil, tableView.numberOfSections > 0 else { return }
+        tableView.reloadSections(IndexSet(integer: 0), with: .none)
+    }
+
+    /// 写一笔行高度重算：速写器内容变高（多行文字／发布行展开）时，
+    /// 以 begin/endUpdates 重算自动行高（旧口径 refreshHeaderHeight
+    /// 随速写器移出表头而废止）。
+    private func refreshComposerRowHeight() {
+        guard composerRowVisible, selectedDayKey != nil, tableView.numberOfSections > 0 else { return }
+        tableView.beginUpdates()
+        tableView.endUpdates()
     }
 
     /// 账号变化（登录／退出／切号）时重算速写器显隐（见 updateInlineComposerVisibility）。
@@ -3570,9 +3618,9 @@ class BearyTimelineViewController: UIViewController {
                 // P0-1：只删行（见方法头注释）——旧 1 行 → 新 0 行，与
                 // 数据源的空面板分区一致；completion 的 reloadSections(0)
                 // 因此仍在界内，可重建含计数的面板头。
-                rowDeletes.append(IndexPath(row: occ.row, section: occ.section))
+                rowDeletes.append(tableIndexPath(forEntryRow: occ.row, section: occ.section))
             } else if occ.section < newSections.count && newSections[occ.section].dayKey == oldKey && !newSections[occ.section].entries.isEmpty {
-                rowDeletes.append(IndexPath(row: occ.row, section: occ.section))
+                rowDeletes.append(tableIndexPath(forEntryRow: occ.row, section: occ.section))
             } else {
                 sectionDeletes.insert(occ.section)
             }
@@ -3604,7 +3652,7 @@ class BearyTimelineViewController: UIViewController {
         let renderedMatchesOld: Bool = {
             guard tableView.numberOfSections == oldSections.count else { return false }
             for section in 0..<oldSections.count {
-                guard tableView.numberOfRows(inSection: section) == oldSections[section].entries.count else { return false }
+                guard tableView.numberOfRows(inSection: section) == expectedRowCount(for: section, entriesCount: oldSections[section].entries.count) else { return false }
             }
             return true
         }()
@@ -3873,7 +3921,7 @@ class BearyTimelineViewController: UIViewController {
         let sections = currentSections()
         for sectionIndex in sections.indices {
             for rowIndex in sections[sectionIndex].entries.indices where sections[sectionIndex].entries[rowIndex].id == entryId {
-                if let cell = tableView.cellForRow(at: IndexPath(row: rowIndex, section: sectionIndex)) as? BearyTimelineCell {
+                if let cell = tableView.cellForRow(at: tableIndexPath(forEntryRow: rowIndex, section: sectionIndex)) as? BearyTimelineCell {
                     cell.configure(entry: sections[sectionIndex].entries[rowIndex])
                 }
             }
@@ -3921,7 +3969,7 @@ class BearyTimelineViewController: UIViewController {
         let sections = currentSections()
         for sectionIndex in sections.indices {
             for rowIndex in sections[sectionIndex].entries.indices where sections[sectionIndex].entries[rowIndex].id == entryId {
-                if let cell = tableView.cellForRow(at: IndexPath(row: rowIndex, section: sectionIndex)) as? BearyTimelineCell {
+                if let cell = tableView.cellForRow(at: tableIndexPath(forEntryRow: rowIndex, section: sectionIndex)) as? BearyTimelineCell {
                     cell.configure(entry: sections[sectionIndex].entries[rowIndex])
                 }
             }
@@ -4624,7 +4672,7 @@ class BearyTimelineViewController: UIViewController {
             self?.didTapStats()
         }
 
-        // 写一笔速写器（表头底部）：写选中那天的日记，见 BearyInlineComposerView；
+        // 写一笔速写器：写选中那天的日记，见 BearyInlineComposerView；
         // 发布回调走 publishInlineComposer。
         inlineComposer.translatesAutoresizingMaskIntoConstraints = false
         inlineComposer.presenter = self
@@ -4632,14 +4680,13 @@ class BearyTimelineViewController: UIViewController {
             self?.showTimelineToast(message: message)
         }
         inlineComposer.onHeightChanged = { [weak self] in
-            self?.refreshHeaderHeight()
+            self?.refreshComposerRowHeight()
         }
         inlineComposer.onPublish = { [weak self] snapshot in
             self?.publishInlineComposer(snapshot)
         }
         inlineComposer.onFocusChanged = { [weak self] focused in
             self?.inlineComposerFocused = focused
-            self?.refreshHeaderHeight()
         }
         inlineComposer.onRequireLogin = { [weak self] in
             self?.onRequireLogin?()
@@ -4647,16 +4694,15 @@ class BearyTimelineViewController: UIViewController {
 
         // 表头顺序（v14 改版）：标题与回收站 → 合并统计行（共 X 篇／
         // 私密／公开／连续天数／本月，本月计数只在统计行留）→ 日历
-        // → 写一笔速写器 → 日记；≥821pt 居中列 / ≤820pt 全宽列与左右
-        // 各 16 边距一律不动（见下方约束与 SceneDelegate 宽度口径）。
-        let stack = UIStackView(arrangedSubviews: [titleRow, countsLabel, calendarCard, inlineComposer])
+        // → 日记；写一笔速写器 2026-12-01 改版后不再挂表头，改为当日
+        // 面板第 0 行（分组标题正下方）。≥821pt 居中列 / ≤820pt 全宽列
+        // 与左右各 16 边距一律不动（见下方约束与 SceneDelegate 宽度口径）。
+        let stack = UIStackView(arrangedSubviews: [titleRow, countsLabel, calendarCard])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = 0
         stack.setCustomSpacing(4, after: titleRow)
         stack.setCustomSpacing(2, after: countsLabel)
-        stack.setCustomSpacing(12, after: calendarCard)
-        headerStack = stack
         headerContainer.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: 14),
@@ -5334,7 +5380,7 @@ class BearyTimelineViewController: UIViewController {
         // 故能反映 reloadData/批更新后的表状态。
         guard tableView.numberOfSections == oldSections.count else { return false }
         for section in 0..<oldSections.count {
-            guard tableView.numberOfRows(inSection: section) == oldSections[section].entries.count else { return false }
+            guard tableView.numberOfRows(inSection: section) == expectedRowCount(for: section, entriesCount: oldSections[section].entries.count) else { return false }
         }
         let newSections = currentSections()
         guard newSections.count == oldSections.count else { return false }
@@ -5359,16 +5405,16 @@ class BearyTimelineViewController: UIViewController {
             }
             for (entryId, oldRow) in oldIndexById {
                 if newIndexById[entryId] == nil {
-                    deletes.append(IndexPath(row: oldRow, section: section))
+                    deletes.append(tableIndexPath(forEntryRow: oldRow, section: section))
                 }
             }
             for (entryId, newRow) in newIndexById {
                 if let oldRow = oldIndexById[entryId] {
                     if entrySignature(oldRows[oldRow]) != entrySignature(newRows[newRow]) {
-                        reloads.append(IndexPath(row: oldRow, section: section))
+                        reloads.append(tableIndexPath(forEntryRow: oldRow, section: section))
                     }
                 } else {
-                    inserts.append(IndexPath(row: newRow, section: section))
+                    inserts.append(tableIndexPath(forEntryRow: newRow, section: section))
                 }
             }
         }
@@ -5510,7 +5556,7 @@ class BearyTimelineViewController: UIViewController {
                 guard oldRows[row].id != nil, oldRows[row].id == newRows[row].id else { return nil }
             }
             for row in oldRows.count..<newRows.count {
-                let ip = IndexPath(row: row, section: section)
+                let ip = tableIndexPath(forEntryRow: row, section: section)
                 rows.append(ip)
                 stagger.append(ip)
             }
@@ -5519,7 +5565,7 @@ class BearyTimelineViewController: UIViewController {
         for section in oldSections.count..<newSections.count {
             sections.insert(section)
             for row in 0..<newSections[section].entries.count {
-                stagger.append(IndexPath(row: row, section: section))
+                stagger.append(tableIndexPath(forEntryRow: row, section: section))
             }
         }
         return (rows, sections, stagger)
@@ -6098,7 +6144,7 @@ class BearyTimelineViewController: UIViewController {
         updateChrome()
         refreshHeaderHeight()
         if reduceMotion == false {
-            daySwitchStagger = Dictionary(uniqueKeysWithValues: entries.indices.map { (IndexPath(row: $0, section: 0), $0) })
+            daySwitchStagger = Dictionary(uniqueKeysWithValues: entries.indices.map { (tableIndexPath(forEntryRow: $0, section: 0), $0) })
             daySwitchGeneration = staggerGeneration
             daySwitchTitleFade = true
         }
@@ -6309,7 +6355,7 @@ class BearyTimelineViewController: UIViewController {
         for (sectionIndex, section) in sections.enumerated() {
             guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
             tableView.layoutIfNeeded()
-            return tableView.rectForRow(at: IndexPath(row: row, section: sectionIndex)).origin.y - tableView.contentOffset.y
+            return tableView.rectForRow(at: tableIndexPath(forEntryRow: row, section: sectionIndex)).origin.y - tableView.contentOffset.y
         }
         return nil
     }
@@ -6321,7 +6367,7 @@ class BearyTimelineViewController: UIViewController {
         for (sectionIndex, section) in sections.enumerated() {
             guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
             tableView.layoutIfNeeded()
-            BearyScrollAnchor.restoreDetailReturn(in: tableView, rowTop: tableView.rectForRow(at: IndexPath(row: row, section: sectionIndex)).origin.y, viewportOffset: viewportOffset)
+            BearyScrollAnchor.restoreDetailReturn(in: tableView, rowTop: tableView.rectForRow(at: tableIndexPath(forEntryRow: row, section: sectionIndex)).origin.y, viewportOffset: viewportOffset)
             return
         }
     }
@@ -6330,7 +6376,7 @@ class BearyTimelineViewController: UIViewController {
     private func scrollToEntryRow(section: Int, row: Int, entryId: String) {
         let sections = currentSections()
         guard section < sections.count, row < sections[section].entries.count else { return }
-        let path = IndexPath(row: row, section: section)
+        let path = tableIndexPath(forEntryRow: row, section: section)
         let animated = UIAccessibility.isReduceMotionEnabled == false
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -6514,7 +6560,7 @@ class BearyTimelineViewController: UIViewController {
                     // 全权交给 willDisplay（与首屏 insertRows .none 同口径，
                     // 避免 .automatic 淡入与错峰叠播）；分区数守卫仍在，
                     // 守卫失败回落整表重载并清错峰队列（防旧队列日后重播）。
-                    strongSelf.daySwitchStagger = Dictionary(uniqueKeysWithValues: strongSelf.dayEntries.indices.map { (IndexPath(row: $0, section: 0), $0) })
+                    strongSelf.daySwitchStagger = Dictionary(uniqueKeysWithValues: strongSelf.dayEntries.indices.map { (strongSelf.tableIndexPath(forEntryRow: $0, section: 0), $0) })
                     strongSelf.daySwitchGeneration = strongSelf.staggerGeneration
                     strongSelf.tableView.reloadSections(IndexSet(integer: 0), with: .none)
                 } else if clear == false && strongSelf.tableView.window != nil && strongSelf.selectedDayKey != nil
@@ -7052,7 +7098,7 @@ class BearyTimelineViewController: UIViewController {
         let sections = currentSections()
         for (sectionIndex, section) in sections.enumerated() {
             guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
-            let path = IndexPath(row: row, section: sectionIndex)
+            let path = tableIndexPath(forEntryRow: row, section: sectionIndex)
             if tableView.indexPathsForVisibleRows?.contains(path) == true {
                 tableView.reloadRows(at: [path], with: .none)
             }
@@ -7065,7 +7111,7 @@ class BearyTimelineViewController: UIViewController {
         let sections = currentSections()
         for (sectionIndex, section) in sections.enumerated() {
             guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
-            let path = IndexPath(row: row, section: sectionIndex)
+            let path = tableIndexPath(forEntryRow: row, section: sectionIndex)
             guard let cell = tableView.cellForRow(at: path) as? BearyTimelineCell else { return }
             cell.playPublishDenyShake()
             return
@@ -7146,8 +7192,9 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         let sections = currentSections()
         guard section < sections.count else { return 0 }
-        // v14 改版：空日占位行——当日面板无条目且已加载时出 1 行纯文字占位。
-        if section == 0, isDayPanelEmpty { return 1 }
+        // 2026-12-01 改版：当日面板首行是写一笔行（分组标题正下方），
+        // 选中日为空时它代替「这天没有日记」占位行；游客态隐藏时无此行。
+        if section == 0, selectedDayKey != nil { return sections[section].entries.count + composerRowCount }
         return sections[section].entries.count
     }
 
@@ -7192,55 +7239,39 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     }
 
     func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
-        // v14 改版：空日占位行固定 44pt。
-        if indexPath.section == 0, isDayPanelEmpty { return 44 }
+        // 写一笔行：估算 84pt（输入框 48 + 上下各 12 + 间距），自动行高随后按实际纠正。
+        if isComposerRow(indexPath) { return 84 }
         // 固定 estimatedRowHeight 180 与真实行高（纯文字约 170、有图 400+）差近
         // 200pt，滚动中 contentSize 不断修正会漂移；按模型逐行估算。
         let sections = currentSections()
-        guard indexPath.section < sections.count, indexPath.row < sections[indexPath.section].entries.count else { return 180 }
-        return estimatedTimelineRowHeight(for: sections[indexPath.section].entries[indexPath.row], tableWidth: estimationTableWidth(using: tableView))
+        guard indexPath.section < sections.count,
+              let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
+              entryRow < sections[indexPath.section].entries.count else { return 180 }
+        return estimatedTimelineRowHeight(for: sections[indexPath.section].entries[entryRow], tableWidth: estimationTableWidth(using: tableView))
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        // v14 改版：空日占位行——纯文字「这天没有日记」，15pt 灰，leading 36
-        // 与正文列对齐，上下各 12（行高 44）；不是日记卡，不挂任何操作。
-        if indexPath.section == 0, isDayPanelEmpty, indexPath.row == 0 {
-            let reuseId = "BearyEmptyDayCell"
-            let cell = tableView.dequeueReusableCell(withIdentifier: reuseId) ?? UITableViewCell(style: .default, reuseIdentifier: reuseId)
-            cell.selectionStyle = .none
-            cell.backgroundColor = .clear
-            cell.contentView.backgroundColor = .clear
-            // 复用 cell 先清旧文案（同一 identifier 只此一处用，仍防残留）。
-            for subview in cell.contentView.subviews {
-                subview.removeFromSuperview()
-            }
-            let label = UILabel()
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.text = NSLocalizedString("timeline.empty_day", comment: "")
-            label.font = BearyDynamicType.smallBodyFont()
-            label.adjustsFontForContentSizeCategory = true
-            label.textColor = BearyColors.gray
-            cell.contentView.addSubview(label)
-            NSLayoutConstraint.activate([
-                label.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 36),
-                label.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 12),
-                label.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -12),
-            ])
-            return cell
+        // 2026-12-01 改版：写一笔行——当日面板第 0 行（分组标题正下方）；
+        // 选中日为空时它代替「这天没有日记」占位行（占位行已删），
+        // 有日记时它在标题下方、日记条目上方。
+        if isComposerRow(indexPath) {
+            return composerHostCell
         }
         let sections = currentSections()
-        guard indexPath.section < sections.count, indexPath.row < sections[indexPath.section].entries.count else {
+        guard indexPath.section < sections.count,
+              let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
+              entryRow < sections[indexPath.section].entries.count else {
             return UITableViewCell()
         }
         guard let cell = tableView.dequeueReusableCell(withIdentifier: BearyTimelineCell.reuseIdentifier, for: indexPath) as? BearyTimelineCell else {
             return UITableViewCell()
         }
-        cell.configure(entry: sections[indexPath.section].entries[indexPath.row])
+        cell.configure(entry: sections[indexPath.section].entries[entryRow])
         // 第 14 项 B + 2026-10-31 同日竖线不断：首行 top 0、末行 bottom -8、
         // 中间行 0/0——同日各篇的线在 cell 交界处相接、连续贯通。
         cell.setTimelineLineEdges(
-            isFirstInDay: indexPath.row == 0,
-            isLastInDay: indexPath.row == sections[indexPath.section].entries.count - 1
+            isFirstInDay: entryRow == 0,
+            isLastInDay: entryRow == sections[indexPath.section].entries.count - 1
         )
         cell.onEditEntry = onEditEntry
         cell.onDeleteEntry = onDeleteEntry
@@ -7343,12 +7374,16 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
 
     func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
         let sections = currentSections()
-        guard indexPath.section < sections.count, indexPath.row < sections[indexPath.section].entries.count else { return }
+        guard indexPath.section < sections.count,
+              let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
+              entryRow < sections[indexPath.section].entries.count else { return }
         guard let cell = tableView.cellForRow(at: indexPath) else { return }
         BearyIconMotion.rowPressDown(on: cell.contentView)
     }
 
     func tableView(_ tableView: UITableView, didUnhighlightRowAt indexPath: IndexPath) {
+        // 写一笔行不参与按压动效。
+        guard !isComposerRow(indexPath) else { return }
         guard let cell = tableView.cellForRow(at: indexPath) else { return }
         BearyIconMotion.rowPressUp(on: cell.contentView)
     }
@@ -7356,11 +7391,13 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: false)
         let sections = currentSections()
-        guard indexPath.section < sections.count, indexPath.row < sections[indexPath.section].entries.count else { return }
+        guard indexPath.section < sections.count,
+              let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
+              entryRow < sections[indexPath.section].entries.count else { return }
         let now = Date()
         if let last = lastNavigationAt, now.timeIntervalSince(last) < 0.8 { return }
         lastNavigationAt = now
-        onOpenEntry?(sections[indexPath.section].entries[indexPath.row])
+        onOpenEntry?(sections[indexPath.section].entries[entryRow])
     }
 
     /// 左滑只剩删除（公开／私密均可，容器确认流程不变）。
@@ -7368,8 +7405,10 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     /// 见 leadingSwipeActionsConfigurationForRowAt。
     func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         let sections = currentSections()
-        guard indexPath.section < sections.count, indexPath.row < sections[indexPath.section].entries.count else { return nil }
-        let entry = sections[indexPath.section].entries[indexPath.row]
+        guard indexPath.section < sections.count,
+              let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
+              entryRow < sections[indexPath.section].entries.count else { return nil }
+        let entry = sections[indexPath.section].entries[entryRow]
         let delete = UIContextualAction(style: .destructive, title: "删除") { [weak self] _, _, completion in
             self?.onDeleteEntry?(entry)
             completion(true)
@@ -7381,11 +7420,13 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     /// leading 动作加回来；触发后只复用 onEditEntry（SceneDelegate 的
     /// presentComposerForEdit，含登录门与非 Plus 超 1 小时门），不另写逻辑。
     /// 只认自己的日记（与 ••• 菜单编辑入口同一作者口径），别人的卡片右滑
-    /// 无动作；空日占位行同样返回 nil。
+    /// 无动作；写一笔行同样返回 nil。
     func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         let sections = currentSections()
-        guard indexPath.section < sections.count, indexPath.row < sections[indexPath.section].entries.count else { return nil }
-        let entry = sections[indexPath.section].entries[indexPath.row]
+        guard indexPath.section < sections.count,
+              let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
+              entryRow < sections[indexPath.section].entries.count else { return nil }
+        let entry = sections[indexPath.section].entries[entryRow]
         let viewerId = SessionManager.shared.currentUser?.id
         guard entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return nil }
         let edit = UIContextualAction(style: .normal, title: NSLocalizedString("common.edit", comment: "")) { [weak self] _, _, completion in
@@ -7413,11 +7454,13 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         // 放在错峰逻辑之前、且不早退，保证每行都触发）。
         do {
             let sections = currentSections()
-            if indexPath.section < sections.count, indexPath.row < sections[indexPath.section].entries.count {
+            if indexPath.section < sections.count,
+               let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
+               entryRow < sections[indexPath.section].entries.count {
                 var upcoming: [Entry] = []
                 let sectionEntries = sections[indexPath.section].entries
-                if indexPath.row + 1 < sectionEntries.count {
-                    upcoming.append(sectionEntries[indexPath.row + 1])
+                if entryRow + 1 < sectionEntries.count {
+                    upcoming.append(sectionEntries[entryRow + 1])
                 }
                 if indexPath.section + 1 < sections.count, let first = sections[indexPath.section + 1].entries.first {
                     upcoming.append(first)
@@ -7871,7 +7914,7 @@ struct BearyInlineComposerDraft {
 }
 
 /// 写一笔速写器：写选中那天的日记（今天 nil 日期走旧口径，过去某天带 date）。
-/// 放在时间线表头底部（日历卡下方）；编辑器页不动。
+/// 2026-12-01 改版后放在当日面板第 0 行（分组标题正下方）；编辑器页不动。
 /// 轻量化（2026-11-30）：只留输入框＋发布钮，不带工具；要发图、定位、
 /// 表情、标签的去完整编辑器里做；粘贴图片拦截同 #2090 口径，toast 指去写日记页。
 final class BearyInlineComposerView: UIView, UITextViewDelegate {
@@ -7887,7 +7930,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     private static let maxTextHeight: CGFloat = 120
     private static let minTextHeight: CGFloat = 48
 
-    private let dateLabel = UILabel()
     private let boxView = UIView()
     private let focusedBackgroundView = UIView()
     private let dashedBorderView = BearyDashedBorderView()
@@ -7939,11 +7981,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     // MARK: - 搭建
 
     private func buildUI() {
-        dateLabel.translatesAutoresizingMaskIntoConstraints = false
-        dateLabel.font = BearyDynamicType.secondaryFont()
-        dateLabel.adjustsFontForContentSizeCategory = true
-        dateLabel.textColor = BearyColors.gray
-
         // 闲置态虚线框（现成 BearyDashedBorderView：1.5pt、[4,3]、圆角 16、line 色）；
         // 聚焦时切微明度底（surface 系），虚线框不动。
         focusedBackgroundView.translatesAutoresizingMaskIntoConstraints = false
@@ -8033,10 +8070,10 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
         ])
         // 工具行默认收起：buildUI 末尾走 setToolRowVisible(false) 彻底移出栈，
         // 只靠 isHidden 不够——6 个 44pt 钮的显式宽约束仍活在求解器里，
-        // 会把表头栈撑到约 404pt、断掉 leading（顶栏左切）。
+        // 会把速写器栈撑到约 404pt、断掉 leading（顶栏左切）。
         updatePublishButton()
 
-        let stack = UIStackView(arrangedSubviews: [dateLabel, boxView, chipsScrollView, toolRow])
+        let stack = UIStackView(arrangedSubviews: [boxView, chipsScrollView, toolRow])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = BearySpace.sm
@@ -8047,20 +8084,19 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        updateDateLabel()
         updatePlaceholder()
         composerStack = stack
         setToolRowVisible(false)
     }
 
     /// 工具行显隐：藏起时彻底移出求解器（removeArrangedSubview + removeFromSuperview），
-    /// 只靠 isHidden 不够——钮的显式 44pt 宽约束仍活着，会把表头栈撑到约 404pt、断掉 leading。
-    /// 显示时插回原位（dateLabel / boxView / chipsScrollView 之后，index 3）。
+    /// 只靠 isHidden 不够——钮的显式 44pt 宽约束仍活着，会把速写器栈撑到约 404pt、断掉 leading。
+    /// 显示时插回原位（boxView / chipsScrollView 之后，index 2）。
     private func setToolRowVisible(_ visible: Bool) {
         guard let stack = composerStack else { return }
         if visible {
             if toolRow.superview == nil {
-                stack.insertArrangedSubview(toolRow, at: 3)
+                stack.insertArrangedSubview(toolRow, at: 2)
             }
         } else {
             stack.removeArrangedSubview(toolRow)
@@ -8071,7 +8107,8 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
 
     // MARK: - 选中日同步（VC 调）
 
-    /// 选中日变化时同步日期行、提示语与可写态（未来日锁住写不了）。
+    /// 选中日变化时同步提示语与可写态（未来日锁住写不了）；日期行已删，
+    /// 日期只在当日面板组头出现。
     func updateDay(selectedDayKey: String?, hasEntries: Bool, isFuture: Bool) {
         self.selectedDayKey = selectedDayKey
         self.dayHasEntries = hasEntries
@@ -8080,7 +8117,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
         if isFuture {
             textView.resignFirstResponder()
         }
-        updateDateLabel()
         updatePlaceholder()
     }
 
@@ -8090,37 +8126,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
         guard parts.count == 3,
               let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
         return (year, month, day)
-    }
-
-    private func weekdayName(year: Int, month: Int, day: Int) -> String {
-        guard let date = BearyBeijingDay.date(year: year, month: month, day: day) else { return "" }
-        let weekday = BearyBeijingDay.calendar.component(.weekday, from: date)
-        let names = [NSLocalizedString("timeline.weekday.sun", comment: ""), NSLocalizedString("timeline.weekday.mon", comment: ""), NSLocalizedString("timeline.weekday.tue", comment: ""), NSLocalizedString("timeline.weekday.wed", comment: ""), NSLocalizedString("timeline.weekday.thu", comment: ""), NSLocalizedString("timeline.weekday.fri", comment: ""), NSLocalizedString("timeline.weekday.sat", comment: "")]
-        guard weekday >= 1, weekday <= 7 else { return "" }
-        return String(format: NSLocalizedString("timeline.date.weekday", comment: ""), names[weekday - 1])
-    }
-
-    /// 日期行：今天→“今天 · 11月21日 · 周五”；昨天→“昨天 · 11月20日 · 周四”；
-    /// 其他→“11月18日 · 周二”。中文硬编码（与 #2092 本地化支衔接）。
-    private func updateDateLabel() {
-        guard let day = parsedSelectedDay() else {
-            dateLabel.text = ""
-            return
-        }
-        let weekday = weekdayName(year: day.year, month: day.month, day: day.day)
-        let monthDay = String(format: NSLocalizedString("timeline.date.month_day", comment: ""), day.month, day.day)
-        if let today = BearyBeijingDay.todayComponents(),
-           today.year == day.year && today.month == day.month && today.day == day.day {
-            dateLabel.text = String(format: NSLocalizedString("timeline.date.today", comment: ""), monthDay, weekday)
-            return
-        }
-        if let today = BearyBeijingDay.todayComponents(),
-           let yesterday = BearyBeijingDay.shifted(year: today.year, month: today.month, day: today.day, byDays: -1),
-           yesterday.year == day.year && yesterday.month == day.month && yesterday.day == day.day {
-            dateLabel.text = String(format: NSLocalizedString("timeline.date.yesterday", comment: ""), monthDay, weekday)
-            return
-        }
-        dateLabel.text = String(format: NSLocalizedString("timeline.date.plain", comment: ""), monthDay, weekday)
     }
 
     /// 提示语随那天变：未来日锁住；那天已有日记提示再补一笔；今天没写
