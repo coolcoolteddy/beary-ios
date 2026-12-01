@@ -26,6 +26,10 @@ import CoreLocation
 // 列表：未选中时 main 区即地点列表（地点名＋篇数，含尚在编码中的组，
 // 编不出坐标的组仍留在原位、行内标“未能在地图上定位”）；点地点行与点地图标记
 // 进同一组日记（selectGroup），标题旁「所有地点」清除选中回列表。
+// 2026-12-01 改版：地图铺满整页，列表改底部弹窗
+// （DiaryMapListSheetViewController 承载 tableView＋状态行，走
+// BearySystemSheet）；空态只留状态行一句，列表不再另出一行空态卡片；
+// 无图钉时默认视野居中到用户当前城市，不停在整个亚洲。
 
 /// 地图大头针（P1-6）：同名不同区的两组展示名（key）可以相同，
 /// 大头针不能再凭 title 认组；groupId 存组 ID，查组一律按它。
@@ -44,9 +48,22 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     private let inlineRetryButton = BearyHit44Button(type: .system)
     private let statusStackView = UIStackView()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
-    /// 地图页列表 600 列上限约束（Feed 同款：宽 ≥821 才激活，开关在 viewDidLayoutSubviews）。
-    /// 只收列表，地图与状态行保持满宽；底 inset 仍走系统自动调整，不动。
-    private var mapListColCapConstraint: NSLayoutConstraint?
+    /// 日记列表底部弹窗（2026-12-01 地图改版）：列表与状态行从页内移进
+    /// 系统 sheet（BearySystemSheet：单 custom detent＝内容高、封顶 88%、
+    /// 圆角 38pt、抓手下滑／点外收起、无叉叉）；地图铺满整页。
+    /// sheet 只承载 tableView 与 statusStackView 两个现成视图，数据源与
+    /// 代理仍是本页，选中／返回恢复／重试逻辑一字不动。
+    private var listSheetViewController: DiaryMapListSheetViewController?
+    /// 地图上重开列表的入口（sheet 收起后才显，sheet 在时隐藏）。
+    private let listEntryButton = BearyHit44Button(type: .system)
+    /// 首帧自动弹出过列表 sheet（失败页在位时不弹，失败恢复后补弹）。
+    private var hasAutoPresentedListSheet = false
+    /// 进详情前 sheet 是否开着：开着则详情返回时重新弹出。
+    private var listSheetWasOpenBeforeDetail = false
+    /// 失败页亮起时收起过 sheet：下次取数成功后补弹回来。
+    private var listSheetDismissedForFailure = false
+    /// 无图钉时默认视野只居中一次（切账号时重置，见 clearMapDataForIdentityChange）。
+    private var didCenterOnUserLocation = false
     // 失败态走 BearyStateView（居中承载，标题＋常规描边重试钮，动作复用 didTapRetry；
     // 不作全屏约束——StateView 以内容定高，全屏约束会让栈内标题/按钮拉伸）。
     private let failureStateView = BearyStateView()
@@ -166,7 +183,8 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         statusStackView.spacing = 8
         statusStackView.addArrangedSubview(statusLabel)
         statusStackView.addArrangedSubview(inlineRetryButton)
-        view.addSubview(statusStackView)
+        // 列表与状态行改走底部弹窗：不在本页加视图，弹出 sheet 时由
+        // DiaryMapListSheetViewController 承载（见 viewDidLoad 末尾的约束）。
 
         tableView.translatesAutoresizingMaskIntoConstraints = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
@@ -176,52 +194,48 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "DiaryMapCell")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "DiaryMapGroupCell")
         tableView.register(BearySkeletonCell.self, forCellReuseIdentifier: BearySkeletonCell.reuseIdentifier)
-        view.addSubview(tableView)
+        // 同上：tableView 不加进本页，sheet 承载。
 
         failureStateView.translatesAutoresizingMaskIntoConstraints = false
         failureStateView.configure(kind: .error, title: NSLocalizedString("map.load_failed_retry", comment: ""), subtitle: nil, iconName: nil, actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.didTapRetry() })
         failureStateView.isHidden = true
         view.addSubview(failureStateView)
 
-        // 地图高度可压缩（原 320pt required 定高）：竖向链是地图→说明→列表→底边，
-        // 短窗口（如横屏）下 required 定高会把列表挤到只剩一两行。改成三级让位：
-        // 320 仍是偏好高度（750），空间够时不变；列表最低 120pt 为 required，
-        // 空间不足时先压地图、保住列表可见；地图下限 160pt 仅 749，低于列表最低，
-        // 极矮窗口下也让位于列表（地图可再压、不留空白页）。MKMapView 无固有高度，
-        // 故不靠压缩阻力，靠这组高度约束本身让位；顺序与地图功能一字不动。
-        let mapPreferredHeight = mapView.heightAnchor.constraint(equalToConstant: 320)
-        mapPreferredHeight.priority = .defaultHigh
-        let mapMinimumHeight = mapView.heightAnchor.constraint(greaterThanOrEqualToConstant: 160)
-        mapMinimumHeight.priority = UILayoutPriority(749)
-        let listMinimumHeight = tableView.heightAnchor.constraint(greaterThanOrEqualToConstant: 120)
-        // 列表 600 居中（Feed 同款）：宽 == 屏宽为偏好（750），600 上限只在
-        // iPad 宽 ≥821 时激活（开关在 viewDidLayoutSubviews）；≤820 与 iPhone
-        // 横屏仍走全宽。地图与状态行保持满宽，不动。
-        let mapListColWidth = tableView.widthAnchor.constraint(equalTo: view.widthAnchor)
-        mapListColWidth.priority = .defaultHigh
-        let mapListColCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
-        mapListColCapConstraint = mapListColCap
+        // 地图全屏（2026-12-01 改版）：地图铺满整页（顶栏只留返回钮＋
+        // 标题「日记地图」，导航栏本身不动）；列表与状态行改走底部弹窗，
+        // 不再占页内位置。tableView 与 statusStackView 仍在本页创建、
+        // 本页任数据源／代理，只是不再加进本页视图——弹出 sheet 时由
+        // DiaryMapListSheetViewController 承载。
         NSLayoutConstraint.activate([
-            mapView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            mapView.topAnchor.constraint(equalTo: view.topAnchor),
             mapView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             mapView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            mapPreferredHeight,
-            mapMinimumHeight,
-            listMinimumHeight,
-            statusStackView.topAnchor.constraint(equalTo: mapView.bottomAnchor, constant: 12),
-            statusStackView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            statusStackView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            tableView.topAnchor.constraint(equalTo: statusStackView.bottomAnchor, constant: 8),
-            tableView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor),
-            tableView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            mapListColWidth,
-            mapListColCap,
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            mapView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             failureStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             failureStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 32),
-            failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
+            failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.xxxl),
+            failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.xxxl),
+        ])
+
+        // 地图上重开列表的入口：sheet 收起后才显的胶囊钮（全圆角药丸、
+        // surface2 底、墨字），点按弹出列表 sheet；sheet 在时隐藏。
+        listEntryButton.translatesAutoresizingMaskIntoConstraints = false
+        listEntryButton.setTitle(NSLocalizedString("map.list", comment: ""), for: .normal)
+        listEntryButton.setTitleColor(BearyColors.ink, for: .normal)
+        listEntryButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
+        listEntryButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        listEntryButton.backgroundColor = BearyColors.surface2
+        listEntryButton.layer.cornerRadius = 999
+        listEntryButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xl, bottom: 0, right: BearySpace.xl)
+        listEntryButton.accessibilityLabel = NSLocalizedString("map.list", comment: "")
+        listEntryButton.addTarget(self, action: #selector(didTapListEntry), for: .touchUpInside)
+        listEntryButton.bearyAddPressFeedback()
+        listEntryButton.isHidden = true
+        view.addSubview(listEntryButton)
+        NSLayoutConstraint.activate([
+            listEntryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            listEntryButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
+            listEntryButton.heightAnchor.constraint(equalToConstant: 44),
         ])
 
         // push 路悬浮返回钮：push 进他人主页 modal 导航栈那路，该栈隐藏
@@ -260,13 +274,70 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         fetchAllEntries()
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        // 600 上限只在 iPad 且宽 ≥821 时激活，iPhone 横屏仍走全宽；
-        // 状态不变不开关，避免布局循环（Feed 同款）。
-        let wantColCap = BearyDesktop.isWide(view.bounds.width)
-        if mapListColCapConstraint?.isActive != wantColCap {
-            mapListColCapConstraint?.isActive = wantColCap
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // 列表 sheet 首帧自动弹出（改版前列表就在页内可见，改版后同款可见）；
+        // 失败页在位时不弹（失败页须看得见），恢复后由取数成功分支补弹。
+        if !hasAutoPresentedListSheet {
+            hasAutoPresentedListSheet = true
+            if failureStateView.isHidden {
+                presentListSheet()
+            } else {
+                listEntryButton.isHidden = false
+            }
+        } else if listSheetWasOpenBeforeDetail {
+            listSheetWasOpenBeforeDetail = false
+            presentListSheet()
+        }
+    }
+
+    /// 列表 sheet：复用同一实例（dismiss 后可再次 present；承载的
+    /// tableView／statusStackView 随 sheet 实例常驻，不用来回搬家）。
+    private func makeListSheetIfNeeded() -> DiaryMapListSheetViewController {
+        if let sheet = listSheetViewController { return sheet }
+        let sheet = DiaryMapListSheetViewController(tableView: tableView, statusStackView: statusStackView)
+        sheet.onDismiss = { [weak self] in self?.listSheetDidDismiss() }
+        listSheetViewController = sheet
+        return sheet
+    }
+
+    /// 弹出列表 sheet（已有 presented VC 或失败页在位时不动，不抢呈现）。
+    private func presentListSheet() {
+        guard presentedViewController == nil else { return }
+        guard failureStateView.isHidden else { return }
+        let sheet = makeListSheetIfNeeded()
+        BearySystemSheet.present(sheet, from: self)
+        listEntryButton.isHidden = true
+    }
+
+    /// 收起列表 sheet（未弹出时直接走 completion，不重复 dismiss）。
+    private func dismissListSheet(completion: (() -> Void)? = nil) {
+        guard let sheet = listSheetViewController, presentedViewController === sheet else {
+            completion?()
+            return
+        }
+        dismiss(animated: BearyMotion.animated(true), completion: completion)
+    }
+
+    /// sheet 被收起（下滑／点外／点篇进详情前）：地图上重开入口显出来。
+    private func listSheetDidDismiss() {
+        listEntryButton.isHidden = false
+    }
+
+    /// 地图上的列表入口：弹出列表 sheet。
+    @objc private func didTapListEntry() {
+        presentListSheet()
+    }
+
+    /// 列表内容变了（重算／回包／选中）后重算 sheet 高：custom detent
+    /// 按 preferredContentSize 取高，内容变了须同步刷新 detent；高度
+    /// 没变时不碰 detent，不反复触发 sheet 动画。
+    private func refreshListSheetSizing() {
+        guard let sheet = listSheetViewController, sheet.isViewLoaded else { return }
+        let oldHeight = sheet.preferredContentSize.height
+        sheet.updatePreferredContentSize(extraBottomInset: view.safeAreaInsets.bottom)
+        if sheet.preferredContentSize.height != oldHeight {
+            BearySystemSheet.refreshDetentsIfNeeded(for: sheet)
         }
     }
 
@@ -333,11 +404,13 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         groupDisplayNames.removeAll()
         selectedEntryDisplayLines.removeAll()
         didInitialGeocode = false
+        didCenterOnUserLocation = false
         failureStateView.isHidden = true
         inlineRetryButton.isHidden = true
         isLoadingEntries = true
         statusLabel.text = ""
         tableView.reloadData()
+        refreshListSheetSizing()
     }
 
     /// 取消当前轮地理编码并换代，返回新代次。重算与切账号入口共用。
@@ -371,6 +444,11 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     // 不再另做 alpha 手动淡入；隐藏时同样走组件淡出（此前为立即隐藏）。
     private func showFailureState() {
         failureStateView.isHidden = false
+        // 失败页须看得见：sheet 盖住地图中部时先收起它，取数成功后补弹。
+        if presentedViewController === listSheetViewController {
+            listSheetDismissedForFailure = true
+            dismiss(animated: BearyMotion.animated(true))
+        }
     }
 
     @objc private func didTapRetry() {
@@ -473,6 +551,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         isLoadingEntries = true
         statusLabel.text = ""
         tableView.reloadData()
+        refreshListSheetSizing()
     }
 
     private func fetchAllEntries() {
@@ -517,9 +596,10 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
                 inlineRetryButton.isHidden = true
                 showFailureState()
                 setStatusTextFaded("日记加载失败")
-                // 骨架已清旗，列表须重刷回“还没有带位置的日记”行（失败页在上层，
+                // 骨架已清旗，列表须重刷清掉骨架行（失败页在上层，
                 // 骨架行不可继续留在它后面）。
                 tableView.reloadData()
+                refreshListSheetSizing()
             } else {
                 fetchInterrupted = fetchResumeBefore != nil
                 setStatusTextFaded(NSLocalizedString("map.network_seems_slow_showing_loaded", comment: ""))
@@ -566,6 +646,11 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         inlineRetryButton.setTitle(fetchCapped ? "加载更多" : "重试", for: .normal)
         allEntries = fetchCollected
         regroupAndGeocode()
+        // 失败页收起过 sheet：取数成功后补弹回来（用户没手动收过时才有此旗）。
+        if listSheetDismissedForFailure {
+            listSheetDismissedForFailure = false
+            presentListSheet()
+        }
     }
 
     /// C4 详情往返只传变化：编辑/可见性变化按 id 原地更新，不重拉网络。
@@ -588,6 +673,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         guard locationChanged || (!viewerIsAuthor && visibilityChanged) else {
             patchEntryInGroups(entryId: entryId, updated: updated)
             tableView.reloadData()
+            refreshListSheetSizing()
             return
         }
         regroupAndGeocode()
@@ -706,6 +792,10 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             didInitialGeocode = false
             tableView.reloadData()
             restoreMapReturnContextIfNeeded()
+            refreshListSheetSizing()
+            // 无组时地图没有可围的图钉：默认视野居中到用户当前城市
+            // （只在用户没动过地图时做一次，见 centerOnUserLocationIfNeeded）。
+            centerOnUserLocationIfNeeded(referenceRegion: regionBeforeFirstGeocode)
             return
         }
         var status = "共 \(allEntries.filter { !DiaryLocation(entry: $0).isEmpty }.count) 篇带位置日记 · \(groups.count) 个地点"
@@ -747,6 +837,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         addLocatedAnnotations(cachedLocated)
         tableView.reloadData()
         restoreMapReturnContextIfNeeded()
+        refreshListSheetSizing()
         geocodePendingGroups(pending: pendingGroups, index: 0, located: cachedLocated, unlocated: [], generation: generation)
     }
 
@@ -999,6 +1090,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             // 编不出也即时进“未能在地图上定位”，不等整批编完。
             unlocatedGroups = nextUnlocated
             tableView.reloadData()
+            refreshListSheetSizing()
             geocodePendingGroups(pending: pending, index: pendingIndex + 1, located: located, unlocated: nextUnlocated, generation: generation)
             return
         }
@@ -1014,6 +1106,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
                     // 只有全部候选都无匹配时，才在候选穷尽分支进未定位列表。
                     self.transientFailedGroups.append(group)
                     self.tableView.reloadData()
+                    self.refreshListSheetSizing()
                     self.geocodePendingGroups(pending: pending, index: pendingIndex + 1, located: located, unlocated: unlocated, generation: generation)
                     return
                 }
@@ -1025,6 +1118,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
                     self.addLocatedAnnotations([(group, coordinate)])
                     self.unlocatedGroups = unlocated
                     self.tableView.reloadData()
+                    self.refreshListSheetSizing()
                     self.geocodePendingGroups(pending: pending, index: pendingIndex + 1, located: nextLocated, unlocated: unlocated, generation: generation)
                 } else {
                     self.geocodeGroupCandidates(
@@ -1136,29 +1230,60 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     /// 对全部已定位标记调一次 showAnnotations，而不是只看第一批编出的
     /// 地点（此前首批通常只有一个地点，视野只围着它）；首次整体调整
     /// 后不再动视角，保留「之后批次不再抢用户正在看的区域」的原意。
-    /// located 为空（整批都编不出）时不缩放、不立旗标，下次有定位结果
+    /// located 为空（整批都编不出）时不围图钉、改居中用户当前城市
+    /// （见 centerOnUserLocationIfNeeded），不立旗标，下次有定位结果
     /// 的新一轮再调。
     private func applyGeocodedGroups(located: [(group: BearyLocationMapGroup, coordinate: CLLocationCoordinate2D)], unlocated: [BearyLocationMapGroup]) {
         unlocatedGroups = unlocated
         removeLocatedAnnotations(notIn: Set(located.map { $0.group.id }))
         addLocatedAnnotations(located)
+        // 首次视野：有图钉围住全部图钉，无图钉居中用户当前城市——两种
+        // 都只在用户自本轮开始没动过地图时做一次。
+        let userMovedMap = regionBeforeFirstGeocode.map { !regionsEqual($0, mapView.region) } ?? false
         if !didInitialGeocode, !located.isEmpty {
             didInitialGeocode = true
             // 扫荡 130：只有用户自本轮开始没动过地图，才整体调整视野——
             // 串行编码要走一阵子（切账号后缓存清空、全组未命中时更久），
             // 期间用户拖动／缩放过，链尾再 showAnnotations 就是抢视角。
             // 旗标照样立（本次机会已过，之后批次不再抢区域）。
-            let userMovedMap = regionBeforeFirstGeocode.map { !regionsEqual($0, mapView.region) } ?? false
             if !userMovedMap {
                 let annotations = located.compactMap { locatedAnnotations[$0.group.id] }
                 if !annotations.isEmpty {
                     mapView.showAnnotations(annotations, animated: false)
                 }
             }
+        } else if !didInitialGeocode, located.isEmpty, !userMovedMap {
+            centerOnUserLocationIfNeeded(referenceRegion: regionBeforeFirstGeocode)
         }
         // 链尾消费快照（位于空也消费：下次有定位结果的新一轮重新取）。
         regionBeforeFirstGeocode = nil
         tableView.reloadData()
+        refreshListSheetSizing()
+    }
+
+    /// 无图钉时默认视野（2026-12-01 地图改版）：不要停在 MKMapView
+    /// 默认的整个亚洲视野，居中到用户当前城市（城市级跨度 5000 米，
+    /// 选地点页同款口径）。只在已授权定位时取一次当前位置，不新弹
+    /// 权限框（未决定／拒绝／受限时直接留默认视野）；回包时用户已动
+    /// 过地图、有图钉落下或页面已退出时都不抢视角；每个账号只做一次。
+    private func centerOnUserLocationIfNeeded(referenceRegion: MKCoordinateRegion?) {
+        guard !didCenterOnUserLocation else { return }
+        guard let referenceRegion else { return }
+        guard regionsEqual(referenceRegion, mapView.region) else { return }
+        guard CLLocationManager.authorizationStatus() == .authorizedWhenInUse
+            || CLLocationManager.authorizationStatus() == .authorizedAlways else { return }
+        didCenterOnUserLocation = true
+        let regionAtRequest = mapView.region
+        BearyOneShotLocation.request { [weak self] result in
+            guard let self = self, self.view.window != nil else { return }
+            guard case let .coordinate(latitude, longitude) = result else { return }
+            guard self.locatedAnnotations.isEmpty, !self.didInitialGeocode else { return }
+            guard self.regionsEqual(regionAtRequest, self.mapView.region) else { return }
+            let region = MKCoordinateRegion(
+                center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+                latitudinalMeters: 5000, longitudinalMeters: 5000)
+            self.mapView.setRegion(region, animated: false)
+        }
     }
 
     /// 两视野是否同一视野（中心与跨度都几乎相等）：MapKit 自身不改视野，
@@ -1191,7 +1316,10 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         selectedGroup = group
         selectedEntryDisplayLines.removeAll()
         tableView.reloadData()
-        // 列表在地图下方：选中后把列表顶到可见区，不用用户再往下翻找。
+        refreshListSheetSizing()
+        // 点图钉进组时列表可能收着：先弹出底部弹窗，再把列表顶到可见区。
+        presentListSheet()
+        // 选中后把列表顶到可见区，不用用户再往下翻找。
         if tableView.numberOfSections > 0, tableView.numberOfRows(inSection: 0) > 0 {
             tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: BearyMotion.animated(true))
         }
@@ -1211,6 +1339,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         clearMapReturnContext()
         selectedGroup = nil
         tableView.reloadData()
+        refreshListSheetSizing()
         if tableView.numberOfSections > 0, tableView.numberOfRows(inSection: 0) > 0 {
             tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: BearyMotion.animated(true))
         }
@@ -1275,8 +1404,9 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         if let selected = selectedGroup { return selected.entries.count }
         // 骨架态：无组时出骨架行，不留“还没有带位置的日记”假空态。
         if isLoadingEntries, groups.isEmpty { return skeletonRowCount }
-        // 未选中时 main 区是地点列表（每行一地点）；无组时只留一行提示。
-        if groups.isEmpty { return 1 }
+        // 未选中时 main 区是地点列表（每行一地点）；无组时 0 行——空态
+        // 只走状态行那一句（2026-12-01 改版：删掉与状态行重复的空态卡片）。
+        if groups.isEmpty { return 0 }
         return listedGroups.count
     }
 
@@ -1366,15 +1496,6 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         if isLoadingEntries, groups.isEmpty {
             return tableView.dequeueReusableCell(withIdentifier: BearySkeletonCell.reuseIdentifier, for: indexPath)
         }
-        if groups.isEmpty {
-            let cell = tableView.dequeueReusableCell(withIdentifier: "DiaryMapCell", for: indexPath)
-            var config = cell.defaultContentConfiguration()
-            config.text = "还没有带位置的日记"
-            config.secondaryText = nil
-            cell.contentConfiguration = config
-            cell.selectionStyle = .none
-            return cell
-        }
         // 未选中：地点列表行——地点名＋篇数，点行与点地图标记进同一组日记。
         // 编码失败的行留在原位，行内标出状态：暂时失败可点按重试，
         // 未定位仍可点进日记；行不搬组，异步回包不再推走下方内容。
@@ -1424,7 +1545,17 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             pendingMapReturnRestore = true
             // 新一次进入详情：旧恢复的异步补设（若有在途）随代次作废。
             returnRestoreGeneration += 1
-            onOpenEntry?(selected.entries[indexPath.row])
+            let entry = selected.entries[indexPath.row]
+            let openEntry = onOpenEntry
+            // 底部弹窗盖着导航栈：先收起 sheet 再进详情，否则详情会被
+            // 盖在 sheet 下面看不见；返回时 viewDidAppear 按
+            // listSheetWasOpenBeforeDetail 重新弹出。
+            if presentedViewController === listSheetViewController {
+                listSheetWasOpenBeforeDetail = true
+                dismissListSheet { openEntry?(entry) }
+            } else {
+                openEntry?(entry)
+            }
         } else {
             // 地点列表行：与点地图标记同一入口（selectGroup），进同一组日记。
             // 暂时失败的行点按重试整轮编码：缓存组仍即时成图，代次换代后
@@ -1437,5 +1568,96 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
                 selectGroup(group)
             }
         }
+    }
+}
+
+/// 日记列表底部弹窗（2026-12-01 地图改版）：只承载地图页现成的
+/// tableView 与 statusStackView，数据源／代理仍是地图页（BearyDiaryMapViewController），
+/// 选中／重试逻辑一字不动。走 BearySystemSheet：单 custom detent＝内容高、
+/// 封顶 88% 容器高、圆角 38pt、抓手下滑／点外收起、无叉叉。
+/// 布局：状态行顶 6、左右 16；列表在其下 8、左右贴边、底贴 sheet 底。
+/// 内容高变化后由地图页调 refreshListSheetSizing 重算 detent。
+final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetSizing {
+    private let tableView: UITableView
+    private let statusStackView: UIStackView
+    private var sheetConstraints: [NSLayoutConstraint] = []
+    /// sheet 被收起时的回调（下滑／点外／dismiss）：地图页据此把
+    /// 地图上的「日记列表」入口钮重新显出来。
+    var onDismiss: (() -> Void)?
+
+    init(tableView: UITableView, statusStackView: UIStackView) {
+        self.tableView = tableView
+        self.statusStackView = statusStackView
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BearyColors.bg
+        attachContentViews()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 同一 sheet 实例可多次 present：上次 dismiss 时两个视图已交回，
+        // viewDidLoad 不重跑，在这里按需重新挂载。
+        if tableView.superview == nil {
+            attachContentViews()
+        }
+    }
+
+    /// 把地图页的两个现成视图挂进 sheet 并布好约束（每次挂载新建约束，
+    /// 旧约束随上次 dismiss 一并撤掉，不复用）。
+    private func attachContentViews() {
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        statusStackView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(statusStackView)
+        view.addSubview(tableView)
+        sheetConstraints = [
+            statusStackView.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.listTopPadding),
+            statusStackView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            statusStackView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            tableView.topAnchor.constraint(equalTo: statusStackView.bottomAnchor, constant: BearySpace.sm),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ]
+        NSLayoutConstraint.activate(sheetConstraints)
+        updatePreferredContentSize(extraBottomInset: view.safeAreaInsets.bottom)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // 首帧后才有真实 contentSize：高度变了就同步一次 detent。
+        updatePreferredContentSize(extraBottomInset: view.safeAreaInsets.bottom)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // sheet 被收起：把两个视图交回地图页（它仍是数据源／代理，
+        // 下次弹出再由本 sheet 重新承载；视图不留野父视图）。
+        if isBeingDismissed || isMovingFromParent {
+            NSLayoutConstraint.deactivate(sheetConstraints)
+            sheetConstraints = []
+            tableView.removeFromSuperview()
+            statusStackView.removeFromSuperview()
+            onDismiss?()
+        }
+    }
+
+    /// 内容高＝状态行高＋8 间距＋列表内容高＋8 底边距＋安全区底边
+    /// （BearySystemSheet 单 detent 取 preferredContentSize 高，
+    /// 封顶 88% 容器高；tableView 自身不滚动，整张 sheet 按内容长）。
+    func updatePreferredContentSize(extraBottomInset: CGFloat) {
+        tableView.layoutIfNeeded()
+        let contentHeight = BearySheetChrome.listTopPadding
+            + statusStackView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height
+            + BearySpace.sm
+            + tableView.contentSize.height
+            + BearySheetChrome.listBottomPadding
+        preferredContentSize = CGSize(width: view.bounds.width, height: contentHeight + extraBottomInset)
     }
 }
