@@ -531,6 +531,49 @@ enum BearyDMStore {
         return base.appendingPathComponent("beary_dm_pending_\(accountId).json")
     }
 
+    // MARK: - 待发图片字节落盘（私信发不出去修）
+
+    /// 待发图片的字节文件（与待发记录同目录，按 localKey 命名；localKey
+    /// 是 UUID，只含字母数字与连字符，可直接作文件名）。
+    /// 以前图片字节只活在内存 pendingLocalImages 里：上传失败后退出会话
+    /// 再进、或重启 App，图即消失、重发报“图已不在本地”。此处把压好的
+    /// 原图（≤1600px JPEG）随待发一起落盘，恢复时凭它回显与重传；待发
+    /// 被认领／删除时同 key 的字节文件一起清掉。
+    private static func pendingImageFileURL(localKey: String) -> URL? {
+        guard let base = baseDirectory() else { return nil }
+        return base.appendingPathComponent("beary_dm_pending_image_\(localKey).jpg")
+    }
+
+    /// 待发图片字节写盘（ioQueue 异步、原子写；失败静默——本次发送仍凭
+    /// 内存图走，恢复时无盘上字节即按旧口径跳过该行）。
+    static func savePendingImageData(localKey: String, data: Data) {
+        ioQueue.async {
+            guard let url = pendingImageFileURL(localKey: localKey) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// 待发图片字节同步读盘（首屏恢复／重发时用；文件小、只读一次）。
+    /// 写盘在 ioQueue 上异步进行，原子写保证读到的不是写一半的数据。
+    static func pendingImageData(localKey: String) -> Data? {
+        guard let url = pendingImageFileURL(localKey: localKey),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return data
+    }
+
+    /// 待发图片字节删盘（认领／删待发时同 key 一起清；无文件即无事可做）。
+    static func removePendingImageData(localKey: String) {
+        ioQueue.async {
+            deletePendingImageFile(localKey: localKey)
+        }
+    }
+
+    /// 待发图片字节删盘（同步版，只在 ioQueue 内调用）。
+    private static func deletePendingImageFile(localKey: String) {
+        guard let url = pendingImageFileURL(localKey: localKey) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     /// 待发损坏登记（只在 ioQueue 内读写）：记下账号；原文件不动，复制一份 .bak。
     /// 同一轮损坏只备一份，免得每次读取都刷一个新备份。复制失败不记已备份
     /// （下次读重试），但损坏登记保留——写盘仍禁，防覆盖原文件。
@@ -702,6 +745,9 @@ enum BearyDMStore {
                     DispatchQueue.main.async { completion(true) }
                     return
                 }
+                // 认领／删除待发时同 key 的图片字节一起清（已落袋的行凭 key
+                // 直链显图，不再需要本地字节）。
+                deletePendingImageFile(localKey: localKey)
                 let saved = savePendingList(kept, accountId: accountId)
                 DispatchQueue.main.async { completion(saved) }
             }
