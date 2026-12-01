@@ -3007,6 +3007,10 @@ final class BearyChromeViewController: UIViewController {
             // T3：切回搜索结果页——搜索词与结果行离页时原样保留，这里只恢复
             // 离页时记下的阅读位置（个人页 pageDidReturn 同口径）。
             searchVC?.pageDidReturn()
+        } else if page == .notif {
+            // 左滑返回收尾兜底（搜索页 pageDidReturn 同口径）：快速反向切回时
+            // 完成分支的 transform 复位可能尚未跑到，进页即复位。
+            notifVC?.pageDidReturn()
         }
         // 淡入复加：主 tab 0.26s 交叉淡入、搜索页淡入、二级页（.user 等容器页）推入淡入，
         // 均走同一条 showPage 路径；只做透明度动画。减动效或首亮（无离场页）时直接显隐。
@@ -3156,6 +3160,19 @@ final class BearyChromeViewController: UIViewController {
             self?.presentDMChat(peer: peer)
         }
         vc.onOpenLetterPage = { [weak self] letterVC in self?.presentLetterPage(letterVC) }
+        // 左边缘右滑返回：主列表本无返回钮，本手势是独立页唯一的返回路；
+        // 返回目标取首页（本页唯一入口是深链，与搜索／他人页同口径）。
+        vc.onBack = { [weak self] in self?.showPage(.home) }
+        // 手势开拖时亮出首页作底层画面（滑开处露首页而非空底），取消时藏回；
+        // 完成走 onBack → showPage(.home) 接管显隐。
+        vc.onEdgeSwipeUnderlyingVisibility = { [weak self] reveal in
+            guard let self = self else { return }
+            if reveal {
+                self.feedVC?.view.isHidden = false
+            } else if self.currentPage == .notif {
+                self.feedVC?.view.isHidden = true
+            }
+        }
         addPageVC(vc, page: .notif)
         notifVC = vc
         vc.applyHeaderTopInset(visible: false)

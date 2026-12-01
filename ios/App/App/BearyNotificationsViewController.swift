@@ -84,6 +84,16 @@ final class BearyNotificationsViewController: UIViewController {
     /// 未登录时登录引导按钮的出口：交由容器弹登录页，本页不弹。
     var onRequireLogin: (() -> Void)?
 
+    /// 左边缘右滑返回：主列表本无返回钮、无 onBack；容器接线回首页（本页
+    /// 唯一入口是深链，返回目标取 App 主页，与搜索／他人页同口径）。
+    var onBack: (() -> Void)?
+
+    /// 左边缘右滑返回时底层画面显隐：容器在手势开始时亮出首页（滑开的区域
+    /// 露出首页而非空底），取消时再藏回；完成时走 onBack → showPage(.home)
+    /// 接管显隐，本回调不再补调。未接线时手势照常跟手、只露容器底色
+    /// （搜索页同款）。
+    var onEdgeSwipeUnderlyingVisibility: ((Bool) -> Void)?
+
     /// 点开一条带日记的通知：传 entry_id（非空字符串），容器跳详情页。
     var onEntrySelected: ((String) -> Void)?
 
@@ -602,6 +612,7 @@ final class BearyNotificationsViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
+        setupEdgeSwipeBack()
         view.addSubview(contentView)
         view.addSubview(stateContainer)
         // 顶栏随列表滚走：改作 tableHeaderView（frame 手动管理，见 viewDidLayoutSubviews）。
@@ -689,6 +700,76 @@ final class BearyNotificationsViewController: UIViewController {
         notifPageEntered = false
         stopPolling()
         saveNotificationCache()
+    }
+
+    // MARK: - 左边缘右滑返回（搜索页同款：容器页非 push/present，系统侧滑接不到）
+
+    /// 容器切回本页时复位：完成分支在切页后复位 transform；若快速反向切回
+    /// 时复位尚未跑到，进页即复位（此时淡入刚起、视图仍不可见，不闪）。
+    /// 容器 showPage 在切入通知页时调（搜索页 pageDidReturn 同口径）。
+    func pageDidReturn() {
+        if view.transform != .identity {
+            view.transform = .identity
+        }
+    }
+
+    private var edgeSwipeActive = false
+
+    private func setupEdgeSwipeBack() {
+        let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipeBack(_:)))
+        pan.edges = .left
+        view.addGestureRecognizer(pan)
+    }
+
+    /// 左边缘右滑返回：从左边缘右滑 → 视图 1:1 跟手右移；滑过 35% 宽或右滑
+    /// 速度 >800 → 松手完成返回（走 onBack 原路回首页）；没滑够 → 松手弹簧
+    /// 回位取消。位移取在 superview 不动坐标系里量（130 号 bug 同款）。
+    /// 主列表本无返回钮，本手势是独立页唯一的返回路（底栏切走除外）。
+    @objc private func handleEdgeSwipeBack(_ pan: UIScreenEdgePanGestureRecognizer) {
+        let width = view.bounds.width
+        guard width > 0 else { return }
+        // 不动的坐标系：容器 view（superview）；取不到时退回 view（旧口径）。
+        let referenceView = view.superview ?? view
+        switch pan.state {
+        case .began:
+            edgeSwipeActive = true
+            onEdgeSwipeUnderlyingVisibility?(true)
+        case .changed:
+            guard edgeSwipeActive else { return }
+            let tx = max(0, pan.translation(in: referenceView).x)
+            view.transform = CGAffineTransform(translationX: tx, y: 0)
+        case .ended:
+            guard edgeSwipeActive else { return }
+            edgeSwipeActive = false
+            let tx = max(0, pan.translation(in: referenceView).x)
+            let velocityX = pan.velocity(in: referenceView).x
+            if tx > width * 0.35 || velocityX > 800 {
+                // 完成：先把视图滑出屏外（与容器 0.26s 交叉淡入同速），同步
+                // 走 onBack 原路切首页；切页回调里视图会被隐藏，动画结束
+                // 后把 transform 复位，下次进通知页仍在原位。
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut], animations: {
+                    self.view.transform = CGAffineTransform(translationX: width, y: 0)
+                }) { _ in
+                    self.view.transform = .identity
+                }
+                onBack?()
+            } else {
+                // 没滑够：弹簧回位取消，底层首页藏回。
+                onEdgeSwipeUnderlyingVisibility?(false)
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+                    self.view.transform = .identity
+                })
+            }
+        case .cancelled, .failed:
+            guard edgeSwipeActive else { return }
+            edgeSwipeActive = false
+            onEdgeSwipeUnderlyingVisibility?(false)
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+                self.view.transform = .identity
+            })
+        default:
+            break
+        }
     }
 
     /// 审计-性能：容器切回消息页时显式恢复轮询（与 pageDidLeave 配对；
