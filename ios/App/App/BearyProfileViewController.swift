@@ -187,6 +187,13 @@ class BearyProfileViewController: UIViewController {
 
     /// 页内顶栏返回按钮点按：容器接线到关闭 / 返回。
     var onBack: (() -> Void)?
+
+    /// 左边缘右滑返回时底层画面显隐：容器在手势开始时亮出首页（滑开的区域
+    /// 露出首页而非空底），取消时再藏回；完成时走 onBack → showPage(.home)
+    /// 接管显隐，本回调不再补调。未接线时手势照常跟手、只露容器底色
+    /// （搜索页同款）。只在容器他人页（.user）接线：我页是 tab 根页、modal
+    /// 页已有 EdgeDismiss，均不走这里。
+    var onEdgeSwipeUnderlyingVisibility: ((Bool) -> Void)?
     /// 照片页 / 地图 modal 的 EdgeDismiss 强持有（transitioningDelegate
     /// 弱引用；两页均由本页直接 present/push 入口开出，见各开页函数）。
     private var profileSubpageEdgeDismiss: BearyEdgeDismissController?
@@ -2478,6 +2485,11 @@ class BearyProfileViewController: UIViewController {
     /// 容器在 showPage 切回 .me/.user 处显式调用——补 #220 的 tab 往返缺口：
     /// 切走时若封面正处下拉拉伸态，回页时强制回自然态，不留拉伸残影。
     func pageDidReturn() {
+        // 左滑返回收尾兜底：完成分支在切页后复位 transform；若快速反向切回
+        // 时复位尚未跑到，进页即复位（此时淡入刚起、视图仍不可见，不闪）。
+        if view.transform != .identity {
+            view.transform = .identity
+        }
         resetCoverStretch()
         view.layoutIfNeeded()
         // 切 tab 回页不触发滚动事件：按当前 offset 重算一次吸顶态（显隐／
@@ -2492,6 +2504,70 @@ class BearyProfileViewController: UIViewController {
         updateLimitedExpiryTimer()
         // 回页恢复卡片 GIF 播放（容器切页不触发 appearance 回调，走本钩子）。
         setCardGIFOverlaysVisible(true)
+    }
+
+    // MARK: - 左边缘右滑返回（搜索页同款：容器页非 push/present，系统侧滑接不到）
+
+    private var edgeSwipeActive = false
+
+    /// 容器他人页（.user）专用：容器在建页后显式调。不要放进 viewDidLoad——
+    /// 同类三个实例共用 viewDidLoad：我页（.me）是 tab 根页无上一页、modal
+    /// 页已有 EdgeDismiss，都不能接本手势。
+    func setupEdgeSwipeBack() {
+        let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgeSwipeBack(_:)))
+        pan.edges = .left
+        view.addGestureRecognizer(pan)
+    }
+
+    /// 左边缘右滑返回：从左边缘右滑 → 视图 1:1 跟手右移；滑过 35% 宽或右滑
+    /// 速度 >800 → 松手完成返回（走 onBack 原路回首页）；没滑够 → 松手弹簧
+    /// 回位取消。位移取在 superview 不动坐标系里量（130 号 bug 同款）。
+    /// 容器态顶栏本就隐藏、没有返回钮，本手势是容器态唯一的返回路。
+    @objc private func handleEdgeSwipeBack(_ pan: UIScreenEdgePanGestureRecognizer) {
+        let width = view.bounds.width
+        guard width > 0 else { return }
+        // 不动的坐标系：容器 view（superview）；取不到时退回 view（旧口径）。
+        let referenceView = view.superview ?? view
+        switch pan.state {
+        case .began:
+            edgeSwipeActive = true
+            onEdgeSwipeUnderlyingVisibility?(true)
+        case .changed:
+            guard edgeSwipeActive else { return }
+            let tx = max(0, pan.translation(in: referenceView).x)
+            view.transform = CGAffineTransform(translationX: tx, y: 0)
+        case .ended:
+            guard edgeSwipeActive else { return }
+            edgeSwipeActive = false
+            let tx = max(0, pan.translation(in: referenceView).x)
+            let velocityX = pan.velocity(in: referenceView).x
+            if tx > width * 0.35 || velocityX > 800 {
+                // 完成：先把视图滑出屏外（与容器 0.26s 交叉淡入同速），同步
+                // 走 onBack 原路切首页；切页回调里视图会被隐藏，动画结束
+                // 后把 transform 复位，下次进他人页仍在原位。
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut], animations: {
+                    self.view.transform = CGAffineTransform(translationX: width, y: 0)
+                }) { _ in
+                    self.view.transform = .identity
+                }
+                onBack?()
+            } else {
+                // 没滑够：弹簧回位取消，底层首页藏回。
+                onEdgeSwipeUnderlyingVisibility?(false)
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+                    self.view.transform = .identity
+                })
+            }
+        case .cancelled, .failed:
+            guard edgeSwipeActive else { return }
+            edgeSwipeActive = false
+            onEdgeSwipeUnderlyingVisibility?(false)
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+                self.view.transform = .identity
+            })
+        default:
+            break
+        }
     }
 
     /// 审计四轮增量 07：切 tab 离页钩子，与 pageDidReturn 对称——容器在
