@@ -187,19 +187,18 @@ class BearyProfileViewController: UIViewController {
 
     /// 页内顶栏返回按钮点按：容器接线到关闭 / 返回。
     var onBack: (() -> Void)?
-    /// 照片页 / 地图 / 星图 modal 的 EdgeDismiss 强持有（transitioningDelegate
-    /// 弱引用；三页均由本页直接 present/push 入口开出，见各开页函数）。
+    /// 照片页 / 地图 modal 的 EdgeDismiss 强持有（transitioningDelegate
+    /// 弱引用；两页均由本页直接 present/push 入口开出，见各开页函数）。
     private var profileSubpageEdgeDismiss: BearyEdgeDismissController?
-    /// C4：当前打开的地图/星图子页弱引用（openDiaryMap/openStarMap 内赋值，
+    /// C4：当前打开的地图子页弱引用（openDiaryMap 内赋值，
     /// pop 后自动置空）。详情编辑/删除/可见性变化由容器扇到本页
     /// applyEditedEntry/removeDeletedEntry 时，本页再按 id 转发给子页——
     /// 容器不持有子页。
     private weak var presentedMapVC: BearyDiaryMapViewController?
-    private weak var presentedStarVC: BearyDiaryStarMapViewController?
     /// C4：当前打开的全量照片页弱引用（morePhotosButtonTapped 内赋值，
     /// dismiss 后自动置空）。详情编辑/删除/可见性变化由容器扇到本页
     /// applyEditedEntry/removeDeletedEntry 时，本页再按 id 转发给照片页——
-    /// 容器不持有照片页（与地图/星图同款）。
+    /// 容器不持有照片页（与地图同款）。
     private weak var presentedPhotosVC: BearyProfilePhotosViewController?
     /// 景深背景新页的 EdgeDismiss 强持有（仅窄屏全屏路用，见 presentDepthBackgroundPicker）。
     private var depthPickerEdgeDismiss: BearyEdgeDismissController?
@@ -1908,51 +1907,6 @@ class BearyProfileViewController: UIViewController {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = "打开日记地图"
         button.addTarget(self, action: #selector(openDiaryMap), for: .touchUpInside)
-        button.bearyAddPressFeedback()
-        return button
-    }()
-
-    /// 日记星图入口行（2026-10-30）：排在日记地图行下一行，与地图行同几何
-    /// （左右各 20、高 48、12pt 间隔），112 起仅本人页有此行（他人页脚部
-    /// 只留照片区，见 refreshFooter）。
-    /// 图标：连线示意用新图标 constellation（imageset 名 "icon_constellation"）。
-    /// 行内子视图与内部约束在 refreshFooter 里首次落位时一次接好（与地图行同机制）。
-    private let starEntryRow: UIView = {
-        let viewValue = UIView()
-        viewValue.translatesAutoresizingMaskIntoConstraints = false
-        viewValue.backgroundColor = BearyColors.surface1
-        viewValue.layer.cornerRadius = 12
-        viewValue.layer.borderWidth = 0
-        viewValue.clipsToBounds = true
-        return viewValue
-    }()
-
-    private let starEntryIconView: UIImageView = {
-        let v = UIImageView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.image = BearyIconImages.image(named: "icon_constellation", pointSize: 20)
-        v.tintColor = BearyColors.ink
-        v.contentMode = .scaleAspectFit
-        return v
-    }()
-
-    private let starEntryLabel: UILabel = {
-        let lb = UILabel()
-        lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = UIFont.systemFont(ofSize: 15)
-        lb.textColor = BearyColors.ink
-        lb.text = "日记星图"
-        return lb
-    }()
-
-    private let starEntryChevronView: UIImageView =
-        BearyIconImageView.make(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
-
-    private lazy var starEntryButton: UIButton = {
-        let button = UIButton(type: .custom)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.accessibilityLabel = "打开日记星图"
-        button.addTarget(self, action: #selector(openStarMap), for: .touchUpInside)
         button.bearyAddPressFeedback()
         return button
     }()
@@ -5022,7 +4976,7 @@ class BearyProfileViewController: UIViewController {
 
     private func scheduleModulesRefresh(fromProfileResult: Bool = false) {
         // 112 他人页口径：日记下方模块全去（写作统计／那年今日／随机漫步／
-        // 地图／星图），故他人页不拉模块语料——作者 scope 分页请求一律不发；
+        // 地图），故他人页不拉模块语料——作者 scope 分页请求一律不发；
         // 本人页原样。handle 目标在 profile 解析后才定本人与否，解析完成
         // 的 handleProfileResult 会再调一次本函数，届时本人页照常拉取。
         guard isOwnProfile else { return }
@@ -6789,7 +6743,7 @@ class BearyProfileViewController: UIViewController {
     private func applyRandomEntryContent(_ entry: Entry) {
         var meta = personalDateString(timestampMs: entry.createdAt)
         if isOwnProfile {
-            // 可见性三档实标（与那年今日主卡、星图底卡同口径，不再用公开／私密二值）；
+            // 可见性三档实标（与那年今日主卡同口径，不再用公开／私密二值）；
             // 存活限时篇追加倒计时（与 #696 第 2 项同款）。
             meta += " · " + BearyVisibility.title(for: BearyVisibility.current(for: entry))
             if BearyEphemeral.isLive(entry), let until = entry.ephemeralUntil {
@@ -8137,9 +8091,6 @@ class BearyProfileViewController: UIViewController {
     /// 批 E 挪位：地图入口行内约束（图标/文案/箭头/热区）只激活一次；
     /// 行本身在 refreshFooter 里逐次重设 frame 并换进新脚部容器。
     private var mapEntryInternalConstraintsActivated = false
-    /// 日记星图入口行内约束只激活一次（与地图行同机制；图标/占位分支在首次
-    /// 落位时按 constellation 是否已注册定死，同一安装内资产状态不变）。
-    private var starEntryInternalConstraintsActivated = false
     /// 失败脚部重试钮弱引用：深浅切换时经 updateDynamicLayerColors 重刷边框
     /// （与 editButton/gearButton 同机制，单机制，不另起一套）。
     private weak var profileErrorRetryButton: UIButton?
@@ -8154,7 +8105,7 @@ class BearyProfileViewController: UIViewController {
         footerRebuildDirty = false
         // 跳动修复：脚部重建前记锚点——视口顶在内容里的位置、旧脚部顶、
         // 旧墙底（内容坐标）。墙长高后，视口顶若在旧墙底之下，说明用户
-        // 正在看墙下内容（地图/星图/状态行），重建后按墙底位移同量补
+        // 正在看墙下内容（地图/状态行），重建后按墙底位移同量补
         // contentOffset，入口行视觉不动；视口顶在墙上时不补。
         let anchorOffsetY = tableView.contentOffset.y
         let oldFooterView = tableView.tableFooterView
@@ -8211,16 +8162,14 @@ class BearyProfileViewController: UIViewController {
         // 可见性翻转（本人页私密/公开都算）不改变照片集合，删除/举报/拉黑
         // 走 reloadProfile 或通知处理里的 refreshFooter，自然同步。
         // 112 他人页口径：脚部只留照片区（本人页现行照片模块原样复用，
-        // 样式与交互一字不动）；模块组与地图／星图入口行在他人页不进脚部、
+        // 样式与交互一字不动）；模块组与地图入口行在他人页不进脚部、
         // 不占 12pt 间隙、不留脚部留白，状态脚部（如有）仍按原有规则接在
-        // 照片区下方。本人页顺序不变：模块组 → 照片区 → 地图行 → 星图行 → 好友行
+        // 照片区下方。本人页顺序不变：模块组 → 照片区 → 地图行 → 好友行
         // → 状态脚部。
         // 批 E（挪位后）：地图入口行进 tableFooterView，排在照片区下方、状态脚部上方，
         // 与 tab 切换无关——不是 tab 内容行（不占 diary/liked/saved 的行数），
         // 赞过/收藏 tab 的按钮与下划线一律不动。112 起仅本人页有此行。顺序：照片区（如有）→ 入口行
         // （12pt 间隔、左右各 20、高 48，与原 header 行同几何）→ 状态脚部（如有）。
-        // 日记星图行（2026-10-30）：同机制再接一行，排在地图行下一行、状态脚部
-        // 上方，112 起仅本人页有此行。
         // 无照片时入口行仍在脚部顶部，不因无图丢失；无照片且无状态时脚部只剩入口行（以上均为本人页；他人页无照片且无状态时脚部高为 0，不留空白大块）。
         // 113 照片墙：脚部每次重建前先看墙是否需要溢出页（墙满 6 张或到头即停），
         // 溢出页到达后经 refreshFooter 再建墙；首屏无图时墙先不出现、溢出页有图后出现。
@@ -8229,7 +8178,7 @@ class BearyProfileViewController: UIViewController {
         let footerWidth = headerWidthValue > 0 ? headerWidthValue : tableView.bounds.width
         let photosView = footerWidth > 0 ? makePhotosFooterView() : nil
         if footerWidth > 0 {
-            // 112：地图／星图入口行只在本人页装配；他人页行内子视图与约束
+            // 112：地图入口行只在本人页装配；他人页行内子视图与约束
             // 一律不接，行本身也不进脚部容器，零残留。
             if isOwnProfile, !mapEntryInternalConstraintsActivated {
                 mapEntryRow.addSubview(mapEntryIconView)
@@ -8254,37 +8203,10 @@ class BearyProfileViewController: UIViewController {
                 ])
                 mapEntryInternalConstraintsActivated = true
             }
-            if isOwnProfile, !starEntryInternalConstraintsActivated {
-                // 星图行：图标走地图行同款几何。
-                starEntryRow.addSubview(starEntryLabel)
-                starEntryRow.addSubview(starEntryChevronView)
-                starEntryRow.addSubview(starEntryButton)
-                starEntryRow.addSubview(starEntryIconView)
-                NSLayoutConstraint.activate([
-                    starEntryIconView.leadingAnchor.constraint(equalTo: starEntryRow.leadingAnchor, constant: 14),
-                    starEntryIconView.centerYAnchor.constraint(equalTo: starEntryRow.centerYAnchor),
-                    starEntryIconView.widthAnchor.constraint(equalToConstant: 20),
-                    starEntryIconView.heightAnchor.constraint(equalToConstant: 20),
-                    starEntryLabel.leadingAnchor.constraint(equalTo: starEntryIconView.trailingAnchor, constant: 10),
-                ])
-                NSLayoutConstraint.activate([
-                    starEntryLabel.centerYAnchor.constraint(equalTo: starEntryRow.centerYAnchor),
-                    starEntryChevronView.trailingAnchor.constraint(equalTo: starEntryRow.trailingAnchor, constant: -14),
-                    starEntryChevronView.centerYAnchor.constraint(equalTo: starEntryRow.centerYAnchor),
-                    starEntryChevronView.widthAnchor.constraint(equalToConstant: 16),
-                    starEntryChevronView.heightAnchor.constraint(equalToConstant: 16),
-                    starEntryButton.topAnchor.constraint(equalTo: starEntryRow.topAnchor),
-                    starEntryButton.leadingAnchor.constraint(equalTo: starEntryRow.leadingAnchor),
-                    starEntryButton.trailingAnchor.constraint(equalTo: starEntryRow.trailingAnchor),
-                    starEntryButton.bottomAnchor.constraint(equalTo: starEntryRow.bottomAnchor),
-                ])
-                starEntryInternalConstraintsActivated = true
-            }
             // 脚部用 frame 落位（与照片区/状态脚部同机制）：行自身走 frame，
             // 行内子视图仍走上面一次激活的约束（按行 bounds 排布）。
             mapEntryRow.translatesAutoresizingMaskIntoConstraints = true
-            starEntryRow.translatesAutoresizingMaskIntoConstraints = true
-            // 模块抽屉：本人页时模块组／照片区／地图／星图行改装进模块层，
+            // 模块抽屉：本人页时模块组／照片区／地图行改装进模块层，
             // 脚部只留状态脚部；他人页与抽屉不可用时走原脚部路径一字不动。
             if drawerAvailable {
                 layoutModuleLayer(photosView: photosView, footerWidth: footerWidth)
@@ -8356,14 +8278,7 @@ class BearyProfileViewController: UIViewController {
                 mapEntryRow.frame = CGRect(x: 20, y: totalHeight + 12, width: max(footerWidth - 40, 0), height: 48)
                 container.addSubview(mapEntryRow)
                 totalHeight += 12 + 48
-                // 星图行：地图行下一行（12pt 间隔、同宽同高），再接状态脚部。
                 // （好友行已作废：好友列表改走底栏第四段，不再进个人页模块区。）
-                // 远程开关：starmap 关掉时不建星图行（入口隐藏）；点按拦截仍在 openStarMap 兜底。
-                if !BearyForceUpdateCenter.shared.isFeatureDisabled(.starmap) {
-                    starEntryRow.frame = CGRect(x: 20, y: totalHeight + 12, width: max(footerWidth - 40, 0), height: 48)
-                    container.addSubview(starEntryRow)
-                    totalHeight += 12 + 48
-                }
             }
             if let stateValue = stateView {
                 let stateHeight = footerFittingHeight(view: stateValue, width: footerWidth)
@@ -8518,7 +8433,7 @@ class BearyProfileViewController: UIViewController {
     }
 
     /// 模块层：与日记层同框、插在日记层之下；内容是模块内容视图
-    /// （模块组／照片区／地图／星图行），由 layoutModuleLayer 装配。
+    /// （模块组／照片区／地图行），由 layoutModuleLayer 装配。
     private lazy var moduleScrollView: UIScrollView = {
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -8603,9 +8518,9 @@ class BearyProfileViewController: UIViewController {
     }
 
     /// 模块抽屉·模块层装配（refreshFooter 在抽屉可用时调）：
-    /// 本人页的模块组／照片区／地图／星图行改装进模块层，与脚部同几何
+    /// 本人页的模块组／照片区／地图行改装进模块层，与脚部同几何
     /// （模块宽、16 间隔、入口行 12＋48、状态脚部不进模块层）；
-    /// 地图／星图行内约束已由 refreshFooter 在本轮先行激活。
+    /// 地图行内约束已由 refreshFooter 在本轮先行激活。
     private func layoutModuleLayer(photosView: UIView?, footerWidth: CGFloat) {
         guard drawerAvailable, footerWidth > 0 else { return }
         // 模块约束先关掉再重建（与脚部同款，免得残留）。
@@ -8646,11 +8561,6 @@ class BearyProfileViewController: UIViewController {
         mapEntryRow.frame = CGRect(x: 20, y: totalHeight + 12, width: max(footerWidth - 40, 0), height: 48)
         moduleContentView.addSubview(mapEntryRow)
         totalHeight += 12 + 48
-        if !BearyForceUpdateCenter.shared.isFeatureDisabled(.starmap) {
-            starEntryRow.frame = CGRect(x: 20, y: totalHeight + 12, width: max(footerWidth - 40, 0), height: 48)
-            moduleContentView.addSubview(starEntryRow)
-            totalHeight += 12 + 48
-        }
         moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
         moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)
     }
@@ -9609,7 +9519,7 @@ class BearyProfileViewController: UIViewController {
     /// loadProfile + loadTab 整页重拉（旧 reloadProfile）。diary/liked/
     /// saved/照片溢出/模块语料五处模型同改；展示行只刷受影响的一行，
     /// 滚动位置不动；公开 ↔ 非公开翻转时“公开日记”计数 ±1 并同步写回
-    /// 本人页快照；图片/可见性变了时照片墙基础重算；地图/星图子页在
+    /// 本人页快照；图片/可见性变了时照片墙基础重算；地图子页在
     /// 栈上时按 id 转发。只读返回不调本方法。
     func applyEditedEntry(_ entry: Entry) {
         guard let entryId = entry.id else { return }
@@ -9663,7 +9573,6 @@ class BearyProfileViewController: UIViewController {
         guard diaryChanged || likedChanged || savedChanged else {
             // 本页模型里没有本篇（只在溢出集/语料里）：仍转发子页，不动界面。
             presentedMapVC?.applyEditedEntry(entry)
-            presentedStarVC?.applyEditedEntry(entry)
             presentedPhotosVC?.applyEditedEntry(entry)
             return
         }
@@ -9704,7 +9613,6 @@ class BearyProfileViewController: UIViewController {
         }
         // 子页转发（在栈上才有，pop 后弱引用已空）。
         presentedMapVC?.applyEditedEntry(entry)
-        presentedStarVC?.applyEditedEntry(entry)
         presentedPhotosVC?.applyEditedEntry(entry)
         guard isViewLoaded else { return }
         if photoWallBaseChanged {
@@ -9732,7 +9640,6 @@ class BearyProfileViewController: UIViewController {
         let modulesIndex: Int?
         let diaryCountDecremented: Bool
         let mapRemoval: BearyDiaryMapViewController.MapDeleteRemoval?
-        let starRemoval: BearyDiaryStarMapViewController.StarMapDeleteRemoval?
         let photosRemoval: BearyProfilePhotosViewController.PhotosDeleteRemoval?
     }
 
@@ -9758,7 +9665,6 @@ class BearyProfileViewController: UIViewController {
             setLabelTextFaded(publicCountLabel, p.diaryCount.map { "\($0)" } ?? "—")
         }
         let mapRemoval = presentedMapVC?.removeDeletedEntry(entryId: entryId)
-        let starRemoval = presentedStarVC?.removeDeletedEntry(entryId: entryId)
         let photosRemoval = presentedPhotosVC?.removeDeletedEntry(entryId: entryId)
         diaryEntries.removeAll { $0.id == entryId }
         likedEntries.removeAll { $0.id == entryId }
@@ -9768,10 +9674,10 @@ class BearyProfileViewController: UIViewController {
         photoOverflowEntries.removeAll { $0.id == entryId }
         modulesCorpus.removeAll { $0.id == entryId }
         guard isViewLoaded else {
-            return ProfileDeleteRemoval(diaryIndex: diaryIndex, likedIndex: likedIndex, savedIndex: savedIndex, photoOverflowIndex: photoOverflowIndex, modulesIndex: modulesIndex, diaryCountDecremented: diaryCountDecremented, mapRemoval: mapRemoval, starRemoval: starRemoval, photosRemoval: photosRemoval)
+            return ProfileDeleteRemoval(diaryIndex: diaryIndex, likedIndex: likedIndex, savedIndex: savedIndex, photoOverflowIndex: photoOverflowIndex, modulesIndex: modulesIndex, diaryCountDecremented: diaryCountDecremented, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
         }
         tableView.reloadData()
-        return ProfileDeleteRemoval(diaryIndex: diaryIndex, likedIndex: likedIndex, savedIndex: savedIndex, photoOverflowIndex: photoOverflowIndex, modulesIndex: modulesIndex, diaryCountDecremented: diaryCountDecremented, mapRemoval: mapRemoval, starRemoval: starRemoval, photosRemoval: photosRemoval)
+        return ProfileDeleteRemoval(diaryIndex: diaryIndex, likedIndex: likedIndex, savedIndex: savedIndex, photoOverflowIndex: photoOverflowIndex, modulesIndex: modulesIndex, diaryCountDecremented: diaryCountDecremented, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
     }
 
     /// 乐观删除失败回滚（本批 ①）：按原位插回各表（已在时不动，防重复恢复），
@@ -9800,9 +9706,6 @@ class BearyProfileViewController: UIViewController {
         }
         if let mapRemoval = removal.mapRemoval {
             presentedMapVC?.restoreDeletedEntry(entry, removal: mapRemoval)
-        }
-        if let starRemoval = removal.starRemoval {
-            presentedStarVC?.restoreDeletedEntry(entry, removal: starRemoval)
         }
         if let photosRemoval = removal.photosRemoval {
             presentedPhotosVC?.restoreDeletedEntry(entry, removal: photosRemoval)
@@ -11796,48 +11699,6 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
             // 全站返回手势补齐：tab 个人页无导航栈时新起导航栈当根页，此前
             // 没有左边缘返回；改走 EdgeDismiss（与他人主页 modal 同款）。
             self.profileSubpageEdgeDismiss = presentFullscreenNav(root: mapVC, from: self, hidesNavigationBar: false).edgeDismiss
-        }
-    }
-
-    /// 日记星图入口（2026-10-30）：与 openDiaryMap 同约定——以 diaryEntries
-    /// 为即时数据源进星空页，星空页内再游标拉全量；点星/点线卡内篇名走本页
-    /// 既有的 onOpenEntry（容器接详情），本页不内置跳转。主页信息未加载出 id
-    /// 时 toast，不进空星空。112 起仅本人页可进（他人页入口行已去除，
-    /// 函数内亦有门控）。星图整功能只给 Plus（2026-11-29 Li 定）：非 Plus
-    /// 点入口进 Plus 页，不进星空页；入口行本身留着可见。
-    @objc private func openStarMap() {
-        // 远程开关（2026-11-19）：starmap 关掉时入口仍可见，点按只 toast、不跳转。
-        if BearyForceUpdateCenter.shared.isFeatureDisabled(.starmap) {
-            BearyToast.show(in: view, message: NSLocalizedString("common.feature_maintenance", comment: ""))
-            return
-        }
-        // 星图整功能只给 Plus（2026-11-29 Li 定）：非 Plus 点入口进 Plus 页，不进星空页。
-        if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            presentPlusPage()
-            return
-        }
-        // 112 他人页口径：星图入口行已从他人页脚部去除，此处再守一道，
-        // 他人页不进星图页；本人页原样。
-        guard isOwnProfile else { return }
-        guard let profileId = profile?.profileIdValue ?? targetUserIdValue else {
-            BearyToast.show(in: view, message: "主页信息还在加载，请稍后再试")
-            return
-        }
-        let starVC = BearyDiaryStarMapViewController(
-            authorId: profileId,
-            viewerIsAuthor: isOwnProfile,
-            initialEntries: diaryEntries,
-            onOpenEntry: { [weak self] entry in self?.onOpenEntry?(entry) }
-        )
-        // C4：记下子页，详情编辑/删除/可见性变化扇到本页时再按 id 转发。
-        presentedStarVC = starVC
-        if let nav = navigationController {
-            // 已在导航栈内时 push 自带系统左边缘返回手势，不另接 EdgeDismiss。
-            nav.pushViewController(starVC, animated: BearyMotion.animated(true))
-        } else {
-            // 全站返回手势补齐：tab 个人页无导航栈时新起导航栈当根页，此前
-            // 没有左边缘返回；改走 EdgeDismiss（与他人主页 modal 同款）。
-            self.profileSubpageEdgeDismiss = presentFullscreenNav(root: starVC, from: self, hidesNavigationBar: false).edgeDismiss
         }
     }
 

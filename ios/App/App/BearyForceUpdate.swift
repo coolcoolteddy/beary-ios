@@ -25,7 +25,6 @@ struct BearyAppConfig: Decodable {
 enum BearyDisabledFeature: String {
     case blindbox
     case wishwall
-    case starmap
     case publish
     case dm
     case invite

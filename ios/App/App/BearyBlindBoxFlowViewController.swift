@@ -267,7 +267,7 @@ final class BearyBlindBoxFlowViewController: UIViewController {
     /// 即停（常见账号 1~2 页收尾），否则续拉到 40 页（2000 篇）或服务端短页为止。
     private static let poolMaxPages = 40
     private static let poolEligibleTarget = 20
-    /// 审计登录杂项：入池分页代次 / 收集集 / 去重集（照搬星图页游标分页口径）。
+    /// 审计登录杂项：入池分页代次 / 收集集 / 去重集（游标分页口径）。
     private var poolLoadGeneration = 0
     private var poolCollected: [Entry] = []
     private var poolSeenIds = Set<String>()
@@ -1047,7 +1047,7 @@ final class BearyBlindBoxFlowViewController: UIViewController {
     private func loadPoolEntries() {
         // B1：候选列表先从本人日记存档（时间线缓存，本账号桶）生成小索引、
         // 立即渲染；存档缺数据（无快照 / 还有更多页）时再补页，不再每次都
-        // 从第 1 页全量拉起。网络补页仍照搬星图页游标分页（before / beforeId、
+        // 从第 1 页全量拉起。网络补页仍用游标分页（before / beforeId、
         // 去重、代次门控）；行内仍按入池资格显 pill（公开 / 私密 /
         // 今日公开），选中时再按资格过滤（见 renderPoolRows onTap）。
         // R22 #10：网络补页不再 10 页（500 篇）即停——前 500 篇含私密、仅好友、
@@ -1147,7 +1147,7 @@ final class BearyBlindBoxFlowViewController: UIViewController {
         poolLoadMoreFooterView.isHidden = footerState == .hidden
     }
 
-    /// 选篇提示文案（第八轮审计 02）：基础文案不变；触顶时追加星图同款明示
+    /// 选篇提示文案（第八轮审计 02）：基础文案不变；触顶时追加明示
     /// “篇数较多，仅展示最近拉取的 N 篇”（续拉后总数会变，用实际已加载数，
     /// 不写死 500）；中断时追加部分数据提醒。失败分支的“开盒后今日计数变为
     /// 1/1”后缀保留（只在中断态出现）。

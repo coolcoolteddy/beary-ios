@@ -143,7 +143,7 @@ enum BearyBeijingDay {
     }
 
     /// 每周首日按 locale 取（#2092 日期本地化同口径）：时区仍是北京
-    /// （GMT+8），只换每周首日；周一起始的 mondayOf 不动（星图仍用周一）。
+    /// （GMT+8），只换每周首日；周一起始的 mondayOf 不动。
     /// 异常值回落周一（2）。
     static var localeFirstWeekday: Int {
         let fw = Calendar.current.firstWeekday

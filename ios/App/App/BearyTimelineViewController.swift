@@ -2301,9 +2301,6 @@ class BearyTimelineViewController: UIViewController {
     var onOpenEntry: ((Entry) -> Void)?
     /// 标签 chip 点按（容器接线：统一标签路由 presentTagPage）。
     var onOpenTag: ((String) -> Void)?
-    /// 反向跳转（2.5D 第 1 支）：当日面板头「星图」入口——传选中那天的日期
-    /// 与当日篇（容器接线：打开星图并聚焦这一天）；未接线时点按无动作。
-    var onOpenStarMapForDay: ((Date, [Entry]) -> Void)?
     /// 未登录：首拉 401 时调用一次（另附“请先登录”空态内的“去登录”按钮可再次触发）。
     var onRequireLogin: (() -> Void)?
     /// TL-3 私密行编辑/删除/引用卡点按（容器接线，未接线时点按无动作）：
@@ -4145,7 +4142,7 @@ class BearyTimelineViewController: UIViewController {
     /// 审计-时间线：限时到期复核（时间线页内版，详情页 Timer＋前台复核口径）：
     /// tick 到达 ephemeralUntil 时，对可见行重算有效态并原地刷新——pill/限时气泡/图标由 cell.configure 按有效态重绘；
     /// 当日面板行走分区重载（面板头后缀同步翻转），时间线行走单行重载；不整表重载、不改存储态 isPublic；
-    /// 其他列表页（Feed/搜索/个人页/星图/地图列表）的到期复核由权限组统筹，本支不碰。
+    /// 其他列表页（Feed/搜索/个人页/地图列表）的到期复核由权限组统筹，本支不碰。
     /// F7 夜巡：行翻了、数没翻——表头“公开 X · 私密 Y”与当月圆点仍按过期前算，故 sweep
     /// 命中过期时同步调本地计数（见 applyExpiredEphemeralCounts），只动客户端缓存口径。
     private func sweepEphemeralExpiry() {
@@ -7102,17 +7099,6 @@ class BearyTimelineViewController: UIViewController {
         fetchDayEntries(key: key, clear: false)
     }
 
-    /// 反向跳转（2.5D 第 1 支）：当日面板头「星图」入口——选中日 key
-    /// （yyyy-MM-dd，北京时间日）解析为日期，连同当日篇一起交给容器；
-    /// 当日无篇或解析失败时不动作。容器未接线时同样无动作。
-    @objc private func didTapDayPanelStarMap() {
-        guard let key = selectedDayKey, !dayEntries.isEmpty else { return }
-        let parts = key.split(separator: "-")
-        guard parts.count == 3,
-              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
-              let date = Calendar.current.date(from: DateComponents(year: year, month: month, day: day)) else { return }
-        onOpenStarMapForDay?(date, dayEntries)
-    }
 
 }
 
@@ -7298,29 +7284,6 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
                 retryButton.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 8),
                 retryButton.centerYAnchor.constraint(equalTo: label.centerYAnchor),
                 retryButton.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -16),
-                bottomView.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: bottomConstant),
-            ])
-        } else if isDayPanel, !dayEntries.isEmpty {
-            // 反向跳转（2.5D 第 1 支）：当日面板头日期旁出「星图」入口——
-            // 点按打开星图并聚焦这一天；当日无篇时不出现（无可聚焦的节点群）。
-            label.setContentCompressionResistancePriority(.init(749), for: .horizontal)
-            let starButton = UIButton(type: .system)
-            starButton.translatesAutoresizingMaskIntoConstraints = false
-            starButton.setTitle(NSLocalizedString("timeline.starmap.button", comment: ""), for: .normal)
-            starButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
-            starButton.titleLabel?.adjustsFontForContentSizeCategory = true
-            starButton.setTitleColor(BearyColors.orange, for: .normal)
-            starButton.addTarget(self, action: #selector(didTapDayPanelStarMap), for: .touchUpInside)
-            starButton.bearyAddPressFeedback()
-            starButton.accessibilityLabel = NSLocalizedString("timeline.starmap.accessibility", comment: "")
-            holder.addSubview(starButton)
-            NSLayoutConstraint.activate([
-                label.topAnchor.constraint(equalTo: holder.topAnchor, constant: 16),
-                label.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: leading),
-                label.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -16),
-                starButton.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 8),
-                starButton.centerYAnchor.constraint(equalTo: label.centerYAnchor),
-                starButton.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -16),
                 bottomView.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: bottomConstant),
             ])
         } else {

@@ -347,10 +347,6 @@ final class BearyChromeViewController: UIViewController {
     private var profileSetupEdgeDismiss: BearyEdgeDismissController?
     /// 标签聚合页 modal 的 EdgeDismiss 强持有（见 presentTagPage）。
     private var tagPageEdgeDismiss: BearyEdgeDismissController?
-    /// 反向跳转（2.5D 第 1 支）：时间线某天打开的星图 modal 的 EdgeDismiss 强持有。
-    private var starMapEdgeDismiss: BearyEdgeDismissController?
-    /// 星图 Plus 门（2026-11-29 Li 定）：非 Plus 点星图入口打开的 Plus 页的 EdgeDismiss 强持有。
-    private var starMapPlusPageEdgeDismiss: BearyEdgeDismissController?
     /// 详情只读返回的定位上下文：只记来源列表＋该篇在打开时的视口内位置；
     /// 关闭时仅恢复来源列表，不再向各来源列表广播 scrollToRow(.middle)。
     /// 来源不明（深链/引用卡/通知等）时为 nil，关闭时什么都不做。
@@ -3351,7 +3347,7 @@ final class BearyChromeViewController: UIViewController {
         }
         self.feedVC?.refreshAll()
         // C4：个人页不再整页重拉——removeDeletedEntry 已按 id 摘篇、
-        // 调公开计数、转发地图/星图子页并刷表；广场 refreshAll
+        // 调公开计数、转发地图子页并刷表；广场 refreshAll
         // 保留（广场不在 C4 范围，其分页态仍靠重拉对齐）。
         // 本地通知：删篇可能影响今晚提醒（删了当天唯一一篇）与限时到期提醒。
         BearyLocalNotifications.shared.refreshAll(force: true)
@@ -3419,10 +3415,6 @@ final class BearyChromeViewController: UIViewController {
         vc.onCompose = { [weak self] in self?.presentComposer() }
         vc.onOpenEntry = { [weak self] entry in
             self?.gotoEntryImmediately(entry: entry, source: .timeline)
-        }
-        // 反向跳转（2.5D 第 1 支）：当日面板头「星图」入口——打开星图并聚焦这一天。
-        vc.onOpenStarMapForDay = { [weak self] date, entries in
-            self?.presentStarMapForDay(date: date, entries: entries)
         }
         // 收尾接线：编辑（无详情宿主）、删除（网页确认流程）、引用定位、互动同步首页。
         vc.onEditEntry = { [weak self] entry in
@@ -4518,57 +4510,6 @@ final class BearyChromeViewController: UIViewController {
             nav?.dismiss(animated: BearyMotion.animated(true))
         }
         self.tagPageEdgeDismiss = tagEdgeDismiss
-    }
-
-    /// 反向跳转（2.5D 第 1 支）：时间线某天 → 星图——星图自成一个全屏 modal
-    /// nav（与个人页 openStarMap 的 modal 路同款：系统导航栏＋EdgeDismiss
-    /// 边缘右滑 dismiss），带 focusDate 进页即聚焦那天节点群并打开底卡；
-    /// 点星／卡内篇名走 gotoEntryImmediately（source: .timeline），详情盖在
-    /// 星图之上、关闭后回到星图。未登录时走登录门，不进空星空。星图整功能
-    /// 只给 Plus（2026-11-29 Li 定）：非 Plus 点入口进 Plus 页，不进星空页。
-    private func presentStarMapForDay(date: Date, entries: [Entry]) {
-        guard SessionManager.shared.isLoggedIn, let authorId = SessionManager.shared.currentUser?.id else {
-            presentLoginGate()
-            return
-        }
-        // 星图整功能只给 Plus（2026-11-29 Li 定）：非 Plus 点时间线当日面板
-        // 「星图」入口进 Plus 页，不进星空页。
-        guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
-            presentPlusPageFromTopmost()
-            return
-        }
-        let starVC = BearyDiaryStarMapViewController(
-            authorId: authorId,
-            viewerIsAuthor: true,
-            initialEntries: entries,
-            focusDate: date,
-            onOpenEntry: { [weak self] entry in
-                self?.gotoEntryImmediately(entry: entry, source: .timeline)
-            }
-        )
-        let nav = UINavigationController(rootViewController: starVC)
-        nav.modalPresentationStyle = .fullScreen
-        let starEdgeDismiss = BearyEdgeDismissController()
-        starEdgeDismiss.attach(to: nav)
-        nav.transitioningDelegate = starEdgeDismiss
-        self.starMapEdgeDismiss = starEdgeDismiss
-        topmostViewController().present(nav, animated: BearyMotion.animated(true))
-    }
-
-    /// Plus 页入口：星图非 Plus 点按进 Plus 页。呈现口径与个人页 presentPlusPage
-    /// 同款（窄屏全屏＋左边缘右滑，宽屏默认呈现）；页内状态取真实 Plus。
-    private func presentPlusPageFromTopmost() {
-        let top = topmostViewController()
-        guard top.presentedViewController == nil else { return }
-        let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
-        if top.traitCollection.horizontalSizeClass == .compact {
-            page.modalPresentationStyle = .fullScreen
-            let edgeDismiss = BearyEdgeDismissController()
-            edgeDismiss.attach(to: page)
-            page.transitioningDelegate = edgeDismiss
-            starMapPlusPageEdgeDismiss = edgeDismiss
-        }
-        top.present(page, animated: BearyMotion.animated(true))
     }
 
     /// 标签页内点卡片进详情：先把本页记为详情返回锚点的来源（嵌套标签页

@@ -39,7 +39,7 @@ enum BearyPlusBenefitGroup: String, CaseIterable {
         switch id {
         case "upload", "edit", "pin", "privacy_shield", "grid", "tags":
             return .diary
-        case "image", "calendar", "star":
+        case "image", "calendar":
             return .cover
         default:
             return .review
@@ -47,7 +47,7 @@ enum BearyPlusBenefitGroup: String, CaseIterable {
     }
 }
 
-/// Plus 权益清单 store：内置 17 项默认；启动读缓存、后台拉服务端刷新。
+/// Plus 权益清单 store：内置 16 项默认；启动读缓存、后台拉服务端刷新。
 final class BearyPlusBenefitsStore {
     static let shared = BearyPlusBenefitsStore()
     /// 服务端刷新落地后发；Plus 页重建权益区。
@@ -137,7 +137,7 @@ private struct PlusBenefitsResponse: Decodable {
 }
 
 extension BearyPlusBenefitsStore {
-    /// 内置默认＝现行 15 项＋两项新的（支持Beary持续发展文案是 agent 拟稿、非 Li 定版；优先内测文案 Li 2026-11-30 定版）。
+    /// 内置默认＝现行 14 项＋两项新的（支持Beary持续发展文案是 agent 拟稿、非 Li 定版；优先内测文案 Li 2026-11-30 定版）。
     /// 文案走 xcstrings（与现行 Plus 页同一批 key；新增 6 项的 12 个 key 随本支进 catalog），
     /// 顺序与图标与现行 Plus 页一致；后 4 项默认隐藏，admin 打开才显示。
     static let defaultBenefits: [PlusBenefit] = [
@@ -147,7 +147,6 @@ extension BearyPlusBenefitsStore {
         PlusBenefit(id: "privacy_shield", title: NSLocalizedString("plus.benefit.privacy_shield", comment: ""), desc: NSLocalizedString("plus.benefit.privacy_shield_desc", comment: ""), icon: "icon_eye_off", order: 4, visible: true),
         PlusBenefit(id: "image", title: NSLocalizedString("plus.benefit.image", comment: ""), desc: NSLocalizedString("plus.benefit.image_desc", comment: ""), icon: "icon_image", order: 5, visible: true),
         PlusBenefit(id: "calendar", title: NSLocalizedString("plus.benefit.calendar", comment: ""), desc: NSLocalizedString("plus.benefit.calendar_desc", comment: ""), icon: "icon_calendar", order: 6, visible: true),
-        PlusBenefit(id: "star", title: NSLocalizedString("plus.benefit.star", comment: ""), desc: NSLocalizedString("plus.benefit.star_desc", comment: ""), icon: "icon_star", order: 7, visible: true),
         PlusBenefit(id: "chart", title: NSLocalizedString("plus.benefit.chart", comment: ""), desc: NSLocalizedString("plus.benefit.chart_desc", comment: ""), icon: "icon_chart", order: 8, visible: true),
         PlusBenefit(id: "mail", title: NSLocalizedString("plus.benefit.mail", comment: ""), desc: NSLocalizedString("plus.benefit.mail_desc", comment: ""), icon: "icon_mail", order: 9, visible: true),
         PlusBenefit(id: "sparkles", title: NSLocalizedString("plus.benefit.sparkles", comment: ""), desc: NSLocalizedString("plus.benefit.sparkles_desc", comment: ""), icon: "icon_sparkles", order: 10, visible: true),
