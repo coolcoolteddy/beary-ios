@@ -893,7 +893,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     ///   隐藏、不占位），本支不改其样式；编辑器输入框 17 粗体、占位灰字
     ///   “给这篇日记起个标题”，空 = 无标题。
     /// - 空态：字段留空即无标题；卡片/详情空标题不占位、不显“日记”占位；
-    ///   列表行（那年今日/对话原篇、地图列表、星图 sheet）的“无标题又无
+    ///   列表行（那年今日/对话原篇、地图列表）的“无标题又无
     ///   正文显日记”回退一并去掉，改为空串（只剩日期/副文案可读）。
     /// - 数据口径：只复用现行数据字段（Entry.title、BearyDraft.title、
     ///   publish/update API 的 title 参数），不复用旧前端代码；编辑时限按

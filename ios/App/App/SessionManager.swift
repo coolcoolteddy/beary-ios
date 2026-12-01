@@ -506,8 +506,6 @@ final class SessionManager {
         // 在此递增即两路全覆盖；按账号分桶，定向清 A 不影响 B。
         BearyEntrySync.shared.bumpPurgeGeneration(forAccountId: id)
         BearyFeedCache.purge(bucket: "\(id)")
-        // r17 C5：星图建图内存缓存按账号桶清（该账号看过的所有作者星图）。
-        BearyStarMapCache.purge(viewerBucket: "\(id)")
         // B1：正在关注段快照是独立桶，退出时同清，不留旧身份行。
         BearyFeedCache.purge(bucket: BearyFeedCache.followingBucket(userId: id))
         // 标签页按标签分桶的快照是独立桶，退出时同清，不留旧身份行。
@@ -531,7 +529,7 @@ final class SessionManager {
         BearyTrashSyncStore.purgeAccount(accountId: id)
         // r17-C1：月历快照同口径清该账号的桶（只清当前账号，其他账号不动）。
         BearyCalendarSnapshotStore.purge(accountId: id)
-        // C3：地图/星图共用入口的内存短缓存与在途表只活内存，退出时同口径清掉；
+        // C3：地图共用入口的内存短缓存与在途表只活内存，退出时同口径清掉；
         // 盘上按日存档走上面的 BearyEntrySyncStore.purgeAccount。
         BearySharedEntryLoader.shared.invalidateAll()
     }

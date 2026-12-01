@@ -507,7 +507,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
 // EdgeDismiss（attach＋transitioningDelegate）＋present。调用方须把返回的
 // edgeDismiss 存进强持有属性（transitioningDelegate 弱引用，不持有则手势与
 // 动画代理失效）；nav 由调用方按需取用（如标签页的 onBack／shouldAllow 门）。
-// hidesNavigationBar 默认 true；Profile 地图／星图两处原就不藏栏，传 false，
+// hidesNavigationBar 默认 true；Profile 地图原就不藏栏，传 false，
 // 此时连赋值都不做（isNavigationBarHidden 默认即 false），行为与原来逐字一致。
 @discardableResult
 func presentFullscreenNav(

@@ -13,7 +13,7 @@ import CoreLocation
 // 永不写盘、不进日记行、不进任何持久化缓存——与“经纬度不持久化”一致。
 // 代价（方案 A 已定取舍）：本人地图也只能做到文本级聚合点，不是 POI 米级精确打点；
 // 文本歧义/离线时点位可能漂移，编不到的组在原行标“未能在地图上定位”，仍可点进日记。
-// 同步（C3）：本页不轮询、不另建地图缓存——全量日记走地图/星图共用入口
+// 同步（C3）：本页不轮询、不另建地图缓存——全量日记走地图共用入口
 // （BearySharedEntryLoader：内存短缓存 → 按日存档 → 网络，同一账号
 // 同一 scope 的在途请求共用一批回包；存档完整直接回、半截盘先画可读日、后台再拉网络补全）；
 // 取数回来只重算聚合，展示范围（地点组）仍归本页；截断时状态行明示。
@@ -67,7 +67,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     private var returnTableOffset: CGPoint?
     private var returnGroupEntryIds: [String]?
     private var pendingMapReturnRestore = false
-    /// 跳动审计第八轮第 1 项：返回恢复的代次——星图同款。下一轮异步
+    /// 跳动审计第八轮第 1 项：返回恢复的代次。下一轮异步
     /// 补设偏移前对代次；用户已选新组／开始拖动／切账号／进了新一次
     /// 详情时代次已变，过期补设直接丢弃，不覆盖新的位置。
     private var returnRestoreGeneration = 0
@@ -438,7 +438,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     private var fetchResumeBeforeId: String?
     private var fetchResumePage: Int = 1
     private var fetchInterrupted: Bool = false
-    /// 是否触及分页上限（审计新一轮 03，星图同款口径；C3 与星图统一口径）：
+    /// 是否触及分页上限（审计新一轮 03；C3 统一口径）：
     /// 本批 10 页已满、末页仍满页，后面可能还有——状态行须明示部分数据，
     /// 不能把截断后的 500 篇当总数报；为 true 时状态行旁留“加载更多”入口供按需续拉。
     private var fetchCapped: Bool = false
@@ -492,7 +492,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         inlineRetryButton.isHidden = true
         // C3：全量取数走共用入口（内存 → 完整存档 → 网络，在途共用）；
         // 本页只消费结果（成表/部分成表/失败态），分页与截断口径归加载器。
-        // 起步（代次＋游标复位＋共用加载＋代次守卫分发）与星图共用
+        // 起步（代次＋游标复位＋共用加载＋代次守卫分发）
         // BearySharedEntryLoader.startFreshLoad。
         BearySharedEntryLoader.startFreshLoad(
             scope: entriesScope,
@@ -659,7 +659,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
 
     /// 拉取 scope（清单第 7 项，Li 拍板）：本人走 timeline scope（服务端按
     /// session.id 过滤，私密 + 公开 + 投递中全含），他人仍走 author scope；
-    /// 后端 author scope 不动。本人星图/地图与个人页日记 tab（author scope）
+    /// 后端 author scope 不动。本人地图与个人页日记 tab（author scope）
     /// 因此数据口径分裂，拍板接受。timeline 与 author 同为 created_at DESC
     /// 游标，分页（before=createdAt + before_id=id）一字不动；切账号后
     /// viewerIsAuthor 已先更新，fetchAllEntries 自动按新身份选 scope。
@@ -710,9 +710,8 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         }
         var status = "共 \(allEntries.filter { !DiaryLocation(entry: $0).isEmpty }.count) 篇带位置日记 · \(groups.count) 个地点"
         if fetchCapped {
-            // 触顶明示（审计新一轮 03，星图同款口径）：“篇数较多，仅展示最近拉取的
-            // 500 篇”——续拉后总数会变，故用实际已加载数，不写死 500；500 篇时与
-            // 星图文案一字相同。
+            // 触顶明示（审计新一轮 03）：“篇数较多，仅展示最近拉取的
+            // 500 篇”——续拉后总数会变，故用实际已加载数，不写死 500。
             status += " · 篇数较多，仅展示最近拉取的 \(allEntries.count) 篇"
         }
         statusLabel.text = status

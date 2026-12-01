@@ -126,8 +126,14 @@ struct Quote: Codable {
     var diaryTimeZone: TimeZone { BearyBeijingDay.timeZone(tzName: tzName) }
 
     /// 引用有效公开态：公开且未过期；仅好友/私密/过期一律 false（fail-closed）。
-    /// 公式唯一来源见 BearyStarMap.isEffectivelyPublic(quote:nowMs:)。
-    var isEffectivelyPublic: Bool { BearyStarMap.isEffectivelyPublic(quote: self) }
+    /// 与 Entry 版同公式（isPublic 且限时未过期）；此处直接实现，不走
+    /// BearyEphemeral——BearyNativeCommon 不进测试 target，本文件双 target 编译。
+    var isEffectivelyPublic: Bool {
+        guard isPublic == true else { return false }
+        if let until = ephemeralUntil,
+           until <= Int(Date().timeIntervalSince1970 * 1000) { return false }
+        return true
+    }
 }
 
 /// 全量同步落盘用：Entry 加 Encodable（只补编码能力，不改字段语义；

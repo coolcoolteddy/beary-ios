@@ -2780,7 +2780,7 @@ enum BearyLocalizedDate {
     static var gmt8: TimeZone {
         TimeZone(secondsFromGMT: 8 * 3600) ?? .current
     }
-    /// 既有写死时区（星图底卡／照片页原来用的 Asia/Shanghai，与 GMT+8 同值）。
+    /// 既有写死时区（照片页原来用的 Asia/Shanghai，与 GMT+8 同值）。
     static var shanghai: TimeZone {
         TimeZone(identifier: "Asia/Shanghai") ?? gmt8
     }
@@ -4924,13 +4924,19 @@ enum BearyEphemeral {
         let now = nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Int(Date().timeIntervalSince1970 * 1000)
         return until <= now
     }
-    /// 有效公开＝isPublic 且限时未过期。公式唯一来源是 BearyStarMap.isEffectivelyPublic
-    ///（带 nowMs 的纯函数，App 与 BearyCoreTests 双 target 可编）；此处只按 isExpired
-    /// 同口径解析 now（开发者预览强制过期／假时刻）再委托，不再手写第二份公式。
+    /// 有效公开＝isPublic 且限时未过期。本函数是 Entry 版公式的唯一来源
+    ///（纯函数；now 按 isExpired 同口径解析：开发者预览强制过期／假时刻）。
+    /// Quote 版直接写在 BearyAPI.swift（该文件双 target 编译，见该处注释）。
     static func isEffectivelyPublic(_ entry: Entry) -> Bool {
         if entry.ephemeralUntil != nil && BearyDevPreviewState.forceLimitedExpired { return false }
-        return BearyStarMap.isEffectivelyPublic(entry, nowMs: BearyDevPreviewState.fakeNowMs() ?? Int(Date().timeIntervalSince1970 * 1000))
+        guard entry.isPublic == true else { return false }
+        if let until = entry.ephemeralUntil {
+            let now = BearyDevPreviewState.fakeNowMs() ?? Int(Date().timeIntervalSince1970 * 1000)
+            if until <= now { return false }
+        }
+        return true
     }
+
     /// 存活期倒计时灰字（只留这一行，不另加“限时日记”小标签）。
     static func remainingText(until: Int, nowMs: Int? = nil) -> String {
         let ms = until - (nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Int(Date().timeIntervalSince1970 * 1000))
@@ -5062,7 +5068,7 @@ enum BearyVisibility {
     /// 唯独存活限时篇点“公开”不是同档——它是转普通永久公开的入口
     /// （手动翻转恒清限时标记，见各调用方的 perform；限时到期自动转
     /// 私密的逻辑本身不动）。current(for:) 仍把存活限时篇算作公开，
-    /// 其余读路径（星图/地图/个人页文案）不受本例外影响。
+    /// 其余读路径（地图/个人页文案）不受本例外影响。
     static func isNoChange(target: String, for entry: Entry) -> Bool {
         guard target == current(for: entry) else { return false }
         if target == "public" && BearyEphemeral.isLive(entry) { return false }

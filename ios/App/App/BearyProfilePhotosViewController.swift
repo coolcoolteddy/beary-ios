@@ -80,7 +80,7 @@ final class BearyProfilePhotosViewController: UIViewController {
         var items: [BearyProfilePhotoItem]
     }
 
-    /// 月份标题格式（与星图 sheetDateYearFormatter 同款“yyyy年M月”口径，
+    /// 月份标题格式（“yyyy年M月”口径，
     /// 只取年月）；主线程使用，与 BearyAPI timeFormatter 同款做法。
     /// 2026-11-21 日期完全本地化：走共享 helper，跟 App 语言；时区沿用
     /// 既有行为（原来没写时区，跟设备走）；中文输出与改前一致。
