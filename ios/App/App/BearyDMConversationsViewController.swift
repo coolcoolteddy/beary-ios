@@ -227,6 +227,9 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
         // 审计四轮增量 10：拉黑后列表连重拉都不会触发——订阅拉黑广播，
         // 到达时当场把该对方从可见列表撤掉（本地记录不动，解除后恢复显示）。
         NotificationCenter.default.addObserver(self, selector: #selector(blockedUserChanged), name: .bearyDidBlockUser, object: nil)
+        // 本地优先（2026-11-30 Li 定）：聊天页发消息后即发本通知——只做
+        // 本地合并刷新，不走网络；后台同步回来再由 60 秒轮询纠正。
+        NotificationCenter.default.addObserver(self, selector: #selector(dmMessageSent), name: .bearyDMMessageSent, object: nil)
         // 新一轮 01：回前台刷新可见行的时间标签（相对时间分钟边界外，前台恢复即刷新）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleForegroundForRelativeTime), name: UIApplication.willEnterForegroundNotification, object: nil)
         loadConversationsSnapshot()
@@ -246,6 +249,8 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
         startRelativeTimeTimer()
         startPolling()
         refreshVisibleTimeLabels()
+        // 回消息页时也从本地先画：发出去的消息（含未确认）不等轮询即显。
+        refreshConversationsFromLocal()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -274,6 +279,8 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
     /// 回调不触发，容器 showPage 在进页时显式调本钩子恢复轮询。
     func pageDidEnter() {
         startPolling()
+        // 回消息页时也从本地先画（与 viewWillAppear 同口径）。
+        refreshConversationsFromLocal()
     }
 
     /// 容器切页离页钩子（与通知页 pageDidLeave 同口径）：停轮询。
@@ -597,6 +604,27 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
         updateEmptyState()
         tableView.reloadData()
         notifyDMConversationsMergeChanged()
+    }
+
+    /// 本地优先：聊天页发消息的广播到达即本地刷新——发出去的消息
+    /// （含未确认）立刻出现在会话行，不等 60 秒轮询。
+    @objc private func dmMessageSent() {
+        refreshConversationsFromLocal()
+    }
+
+    /// 只做本地合并刷新（不走网络）：以当前列表为服务端基底，叠加本地库
+    /// 与待发（见 BearyDMStore.mergedConversations 异步版）；加载在途时
+    /// 跳过——在途那次合并完成时同样会读到本地新数据，不重复刷。
+    private func refreshConversationsFromLocal() {
+        guard SessionManager.shared.isLoggedIn, !loading else { return }
+        let uid = SessionManager.shared.currentUser?.id
+        BearyDMStore.mergedConversations(server: conversations, accountId: uid, isBlocked: blockedFilter(for: uid)) { [weak self] merged in
+            guard let self = self, SessionManager.shared.currentUser?.id == uid else { return }
+            let anchor = self.captureVisibleConversationAnchor()
+            let previousSignature = Self.conversationsSignature(self.conversations)
+            self.conversations = merged
+            self.finishConversationsLoad(anchor: anchor, previousSignature: previousSignature)
+        }
     }
 
     @objc private func userChanged() {

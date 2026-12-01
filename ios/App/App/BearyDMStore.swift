@@ -1,5 +1,12 @@
 import Foundation
 
+extension Notification.Name {
+    /// 私信本地优先（2026-11-30 Li 定）：聊天页把刚发出去的消息写进待发文件后
+    /// 即发（无 object）——消息页会话列表接到后只做本地合并刷新，不走网络；
+    /// 后台同步回来再由 60 秒轮询纠正。
+    static let bearyDMMessageSent = Notification.Name("bearyDMMessageSent")
+}
+
 // MARK: - 私信本地持久化（四档开放配套）
 //
 // 服务端消息只保留 7 天，本地不设过期：删 App 才丢。文件按账号分存，
@@ -450,8 +457,9 @@ enum BearyDMStore {
         }
     }
 
-    /// 会话列表合并：服务端为准（对方信息与未读数都取服务端），仅本地有的对方追加，
+    /// 会话列表合并：对方信息与未读数取服务端，仅本地有的对方追加，
     /// 统一按最后消息时间倒序。服务端未读数不由本地推断（本地行不置未读）。
+    /// 同对方本地末条更新时以本地为准（见纯合并注释，本地优先口径）。
     /// 审计四轮增量 10：显示层过滤已拉黑的对方（本地记录不动，解除后下次合并即恢复）。
     /// 拉黑判断由调用方以闭包传入——BearyDMStore 不直接引用 SessionManager /
     /// BearyBlockedStore（测试 target 不编那两个文件，直接引用会让 test job 编译失败）；
@@ -461,6 +469,7 @@ enum BearyDMStore {
     }
 
     /// 会话列表合并（异步）：本地部分取自内存索引，不读盘；结果回主线程。
+    /// 待发（发送中／未确认／失败）也参与合并：刚发出去的消息立刻进会话行。
     /// 拉黑过滤与同步版同口径（isBlocked 由调用方传入）。
     static func mergedConversations(server: [BearyAPI.DMConversation], accountId: Int?, isBlocked: ((Int) -> Bool)? = nil, completion: @escaping ([BearyAPI.DMConversation]) -> Void) {
         guard let accountId = accountId else {
@@ -469,25 +478,68 @@ enum BearyDMStore {
         }
         ioQueue.async {
             let local = localConversations(from: cachedAll(accountId: accountId).all)
-            let result = mergedConversations(server: server, local: local, isBlocked: isBlocked)
-            DispatchQueue.main.async { completion(result) }
+            var result = mergedConversations(server: server, local: local, isBlocked: isBlocked)
+            // 待发是自己刚发出去、还没进主库的消息：比行里旧末条新时即覆盖
+            // 该行末条＋时间。损坏时按空处理（原文件不动，见 loadPendingList），
+            // 不阻塞合并。
+            if case .loaded(let pendings) = loadPendingList(accountId: accountId) {
+                result = applyPendingSends(pendings, to: result)
+            }
+            let merged = result
+            DispatchQueue.main.async { completion(merged) }
         }
     }
 
-    /// 纯合并（无 IO）：服务端为准（对方信息与未读数都取服务端），仅本地有的对方追加，
+    /// 纯合并（无 IO）：对方信息与未读数取服务端，仅本地有的对方追加，
     /// 统一按最后消息时间倒序。服务端未读数不由本地推断（本地行不置未读）。
+    /// 本地优先（2026-11-30 Li 定）：同对方的本地末条比服务端末条新时
+    /// （刚发出去、服务端列表还没刷到），以本地的末条文案＋时间覆盖行里
+    /// 的旧值；服务端末条更新时下次合并即由服务端值纠正回来。
     private static func mergedConversations(server: [BearyAPI.DMConversation], local: [LocalConversation], isBlocked: ((Int) -> Bool)? = nil) -> [BearyAPI.DMConversation] {
         var byPeer: [Int: BearyAPI.DMConversation] = [:]
         for c in server { if let pid = c.peer?.id { byPeer[pid] = c } }
         for local in local {
-            guard let pid = local.peer.id, byPeer[pid] == nil else { continue }
-            byPeer[pid] = BearyAPI.DMConversation(peer: local.peer, lastBody: local.lastBody, lastAt: local.lastAt, unreadCount: nil)
+            guard let pid = local.peer.id else { continue }
+            if var existing = byPeer[pid] {
+                if (local.lastAt ?? 0) > (existing.lastAt ?? 0) {
+                    existing.lastBody = local.lastBody
+                    existing.lastAt = local.lastAt
+                    byPeer[pid] = existing
+                }
+            } else {
+                byPeer[pid] = BearyAPI.DMConversation(peer: local.peer, lastBody: local.lastBody, lastAt: local.lastAt, unreadCount: nil)
+            }
         }
         let visible = byPeer.values.filter { conv in
             guard let pid = conv.peer?.id, let isBlocked = isBlocked else { return true }
             return !isBlocked(pid)
         }
         return visible.sorted { ($0.lastAt ?? 0) > ($1.lastAt ?? 0) }
+    }
+
+    /// 待发覆盖（纯函数）：按对方分组取每方最新一条待发；比行里末条新时
+    /// 覆盖末条文案＋时间（对方信息与未读数不动），覆盖后按末条时间重排。
+    /// 无行可盖的待发不建行——对方信息不在待发文件里，没法凭空拼一行；
+    /// 该对方的首条消息仍等服务端列表回包后出现。
+    private static func applyPendingSends(_ pendings: [PendingSend], to conversations: [BearyAPI.DMConversation]) -> [BearyAPI.DMConversation] {
+        var latestByPeer: [Int: PendingSend] = [:]
+        for p in pendings {
+            if let prev = latestByPeer[p.peerId], prev.createdAt >= p.createdAt { continue }
+            latestByPeer[p.peerId] = p
+        }
+        guard !latestByPeer.isEmpty else { return conversations }
+        let updated = conversations.map { conv -> BearyAPI.DMConversation in
+            guard let pid = conv.peer?.id, let p = latestByPeer[pid], p.createdAt > (conv.lastAt ?? 0) else { return conv }
+            var row = conv
+            if !p.body.isEmpty {
+                row.lastBody = p.body
+            } else if p.imageKey != nil {
+                row.lastBody = NSLocalizedString("dm.image.label", comment: "")
+            }
+            row.lastAt = p.createdAt
+            return row
+        }
+        return updated.sorted { ($0.lastAt ?? 0) > ($1.lastAt ?? 0) }
     }
 
     // MARK: - 待发送消息（审计四轮增量 12）
