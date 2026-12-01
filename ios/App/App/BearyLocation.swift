@@ -10,14 +10,12 @@ import CoreLocation
 //   逆地理编码失败／离线回退显示原存地名；无经纬度的旧日记只显示原存地名，不动。
 // - 地图渲染时优先用存量经纬度直接落钉；无坐标的旧日记仍按文本现场地理编码
 //   （见 BearyDiaryMapViewController，缓存只在内存、随页销毁）。
-// - 展示层实时脱敏（2026-11-19 七组版，定位地址精度七档）：
-//   服务端按作者精度截断存储与展示（细于精度的文本不入库、列表/详情/搜索
-//   下发时再截断一次）；非作者与作者本人看自己的公开篇看到的文案一致——
-//   截断后的最细地域文本（精确名不进公开行）；非公开篇作者本人按自己的
-//   精度封顶（默认区县；地球档不显示位置行）。公开翻回私密，精确位置
-//   立即恢复（因为脱敏不在写库时做，翻转无需回写）。
-// - 作者本人看自己的公开篇也只渲染截断后的地域文本（与他人所见文案一致，
-//   不再另附“公开后他人仅见区级”提示行，2026-11-10 Li 定）。
+// - 展示口径（2026-12-01 Li 定重做，定位地址精度六档）：精度只在写日记
+//   取定位时限制，服务端写时按作者精度截断入库；展示一律按入库值原样
+//   显示，不再按精度二次截断。作者本人看自己的日记原样显示；他人视角
+//   仍按服务端脱敏（精确经纬度不外泄，精确名仅当区级非空才示）。
+// - 作者本人看自己的公开篇也原样显示（2026-12-01 重做覆盖了 2026-11-10
+//   “与他人视角一致”那条；“不另附提示行”不变）。
 // - 他人视角 fail-closed：只有精确名、没有地域文本时，他人行直接不显示位置行，
 //   绝不把精确名当地域文本兜底露出。
 
@@ -85,11 +83,10 @@ enum BearyLocationDisplay {
     }
 
     /// 卡片/详情/时间线/地图列表共用的位置行文案。
-    /// 返回 nil = 不显示位置行（无位置、或他人视角下只有精确名无地域文本、
-    /// 或作者本人看自己的公开篇但无地域文本）。
-    /// 口径（2026-11-19 七组版，定位地址精度）：非作者与作者本人看自己的公开篇
-    /// 看到的文案一致——服务端按作者精度截断后的最细地域文本（精确名不进公开行）；
-    /// 非公开篇作者本人按自己的精度封顶（默认区县；地球档不显示位置行）。
+    /// 返回 nil = 不显示位置行（无位置、或他人视角下只有精确名无地域文本）。
+    /// 口径（2026-12-01 Li 定重做）：展示一律按入库值原样显示，不再按精度
+    /// 封顶——作者本人看自己的日记原样（精确名也显示）；他人看入库的最细
+    /// 地域文本（精确名不进他人行，服务端已按此脱敏）。
     static func display(entry: Entry) -> String? {
         return display(
             location: DiaryLocation(entry: entry),
@@ -100,19 +97,13 @@ enum BearyLocationDisplay {
 
     static func display(location: DiaryLocation, isPublic: Bool, viewerIsAuthor: Bool) -> String? {
         if location.isEmpty { return nil }
-        if !viewerIsAuthor {
-            // 非作者：显示服务端按作者精度截断后的最细地域文本（细→粗：街道／区县／
-            // 城市／地区／国家）；精确名不进他人行（与旧口径一致）。
-            return location.street ?? location.district ?? location.city ?? location.region ?? location.country
+        if viewerIsAuthor {
+            // 作者本人：入库值原样，最细字段优先（精确名也在内）。
+            return location.name ?? location.street ?? location.district ?? location.city ?? location.region ?? location.country
         }
-        if isPublic {
-            // 作者本人看自己的公开篇：与他人视角一致——按自己的精度封顶后的最细地域文本
-            // （逆地理编码路径也经此封顶，不会绕过服务端的截断）。
-            return BearyLocationPrecision.current.areaText(for: location)
-        }
-        // 作者本人看自己的非公开篇（私密／仅好友／限时）：按自己的定位地址精度
-        // 封顶（默认区县，与公开口径一致；地球档不显示位置行；缺字段向粗回退）。
-        return BearyLocationPrecision.current.displayText(for: location)
+        // 非作者：入库的最细地域文本（细→粗：街道／区县／城市／地区／国家）；
+        // 精确名不进他人行（与旧口径一致）。
+        return location.street ?? location.district ?? location.city ?? location.region ?? location.country
     }
 
     /// 区级文本派生（逆地理编码/搜索 placemark 共用）：
@@ -250,7 +241,7 @@ enum BearyLocationDisplayNames {
                 }
                 let name = placemark.name
                 let district = BearyLocationDisplay.district(from: placemark)
-                // 精度分级字段随同一份 placemark 一起取（显示层按精度封顶时用，
+                // 精度分级字段随同一份 placemark 一起取（显示按入库值原样，
                 // 缺字段向粗回退；与发布时存库的四字段同口径）。
                 let resolved = DiaryLocation(name: name, district: district, latitude: lat, longitude: lng,
                                              country: placemark.country, region: placemark.administrativeArea,

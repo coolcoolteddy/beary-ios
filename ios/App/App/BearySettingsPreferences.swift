@@ -152,13 +152,11 @@ enum BearyAutoFetch {
     }
 }
 
-/// 定位地址精度（隐私页，七档，默认区县，与现行“公开只显示到区级”一致）。
+/// 定位地址精度（隐私页，六档，默认区县）。
 /// 档位按精度级别叫，国外按当地同级对应（区县档国外对应郡/区，街道档对应街名）。
-/// 精度要真生效：后端按精度截断存储/展示的地址（见服务端 diff），App 显示层
-/// 对作者本人非公开篇同样按精度封顶（见 BearyLocationDisplay）。
+/// 精度只在写日记取定位时限制：后端写时按精度截断存储；展示一律按
+/// 入库值原样显示，不再按精度封顶（2026-12-01 Li 定，见服务端 diff）。
 enum BearyLocationPrecision: String, CaseIterable {
-    /// 地球：不显示任何位置。
-    case earth = "earth"
     /// 地区/大洲：只显示大区一级（省/州）。
     case region = "region"
     /// 国家：只显示国家。
@@ -175,21 +173,23 @@ enum BearyLocationPrecision: String, CaseIterable {
     static let key = "beary_location_precision"
 
     static var current: BearyLocationPrecision {
-        guard let raw = UserDefaults.standard.string(forKey: key),
-              let value = BearyLocationPrecision(rawValue: raw) else { return .district }
+        guard let raw = UserDefaults.standard.string(forKey: key) else { return .district }
+        // 旧地球档已删（2026-12-01）：本地还存着 earth 时就近按最粗的地区/大洲算，
+        // 与服务端 earth→region 迁移一致。
+        if raw == "earth" { return .region }
+        guard let value = BearyLocationPrecision(rawValue: raw) else { return .district }
         return value
     }
 
     static func setCurrent(_ value: BearyLocationPrecision) {
         UserDefaults.standard.set(value.rawValue, forKey: key)
-        // 精度偏好须同步到服务端（后端按它截断存储/展示）；
+        // 精度偏好须同步到服务端（后端写时按它截断存储）；
         // 离线/失败时只记本地，下次进隐私页重发（见隐私子页）。
         BearyAPI.shared.saveLocationPrecision(value.rawValue) { _ in }
     }
 
     var title: String {
         switch self {
-        case .earth: return "地球"
         case .region: return "地区/大洲"
         case .country: return "国家"
         case .city: return "城市"
@@ -199,60 +199,18 @@ enum BearyLocationPrecision: String, CaseIterable {
         }
     }
 
-    /// 精度级别（越小越粗）：比较用。地球 0 … 详细地址 6。
+    /// 精度级别（越小越粗）：比较用。地区/大洲 0 … 详细地址 5。
     var level: Int {
         switch self {
-        case .earth: return 0
-        case .region: return 1
-        case .country: return 2
-        case .city: return 3
-        case .district: return 4
-        case .street: return 5
-        case .detail: return 6
+        case .region: return 0
+        case .country: return 1
+        case .city: return 2
+        case .district: return 3
+        case .street: return 4
+        case .detail: return 5
         }
     }
 
-    /// 该档位下作者本人非公开篇能看到的最细文本（App 显示层封顶用；
-    /// 服务端对他人与列表做同款截断，见服务端 diff）。
-    /// country/region/city/street 取发布时随地点一起存的 placemark 字段，
-    /// 缺字段时向粗回退（绝不拿精确名凑数）。
-    func displayText(for location: DiaryLocation) -> String? {
-        switch self {
-        case .earth:
-            return nil
-        case .region:
-            return location.region ?? location.country
-        case .country:
-            return location.country
-        case .city:
-            return location.city ?? location.region ?? location.country
-        case .district:
-            return location.district
-        case .street:
-            return location.street ?? location.district
-        case .detail:
-            return location.name ?? location.district
-        }
-    }
-
-    /// 该档位下公开篇的位置行文本（作者本人看自己的公开篇与他人视角一致）：
-    /// 精度封顶后的最细地域文本，精确名不进公开行；地球档不显示。
-    func areaText(for location: DiaryLocation) -> String? {
-        switch self {
-        case .earth:
-            return nil
-        case .region:
-            return location.region ?? location.country
-        case .country:
-            return location.country
-        case .city:
-            return location.city ?? location.region ?? location.country
-        case .district:
-            return location.district
-        case .street, .detail:
-            return location.street ?? location.district
-        }
-    }
 }
 
 /// 主题（通用 → 主题子页）：跟随系统（默认开）＋浅色/深色。
