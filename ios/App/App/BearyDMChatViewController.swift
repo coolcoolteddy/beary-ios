@@ -1651,6 +1651,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         }
         BearyDMStore.updatePendingCreatedAt(localKey: key, createdAt: retryMs, accountId: storeAccountId)
         reloadPendingRow(key: key)
+        // 本地优先：重发改了待发时间，通知消息页会话列表刷新本地行。
+        NotificationCenter.default.post(name: .bearyDMMessageSent, object: nil)
         let requestAccountId = SessionManager.shared.currentUser?.id
         let requestEpoch = BearyAPI.shared.authEpoch
         // 审计第 26 轮第 5 项：重发沿用首次发送的 localKey 作客户端消息 ID，
@@ -2067,6 +2069,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             }
             guard self.isRequestCurrent(accountId: submitAccountId, epoch: submitEpoch) else { return }
             self.messages.append(temp)
+            // 本地优先：待发已落盘，通知消息页会话列表立刻刷新本地行（不走网络）。
+            NotificationCenter.default.post(name: .bearyDMMessageSent, object: nil)
             self.fadedRowKeys.insert("msg-pending-\(key)")
             self.updateEmptyState()
             self.tableView.reloadData()
@@ -2192,6 +2196,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         }
         BearyDMStore.updatePendingCreatedAt(localKey: key, createdAt: retryMs, accountId: storeAccountId)
         reloadPendingRow(key: key)
+        // 本地优先：重发改了待发时间，通知消息页会话列表刷新本地行。
+        NotificationCenter.default.post(name: .bearyDMMessageSent, object: nil)
         if let imageKey = temp.imageKey, !imageKey.isEmpty,
            let width = temp.imageW, width > 0,
            let height = temp.imageH, height > 0 {
@@ -2736,6 +2742,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                 return
             }
             self.messages.append(temp)
+            // 本地优先：待发已落盘，通知消息页会话列表立刻刷新本地行（不走网络）。
+            NotificationCenter.default.post(name: .bearyDMMessageSent, object: nil)
             // 入场动效归 animateLastMineRow——先记已播，免得 willDisplay
             // 的通用淡入与上浮动画抢 alpha。
             self.fadedRowKeys.insert("msg-pending-\(key)")

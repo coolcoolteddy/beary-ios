@@ -643,4 +643,92 @@ final class BearyDMStoreTests: XCTestCase {
         }
         waitForExpectations(timeout: 30)
     }
+
+    // MARK: - 本地优先（2026-11-30 Li 定）：刚发出去的消息立刻进会话行
+
+    func testLocalNewerMessageOverridesServerPreview() {
+        let accountId = 9006
+        // 本地末条比服务端末条新：行里显示本地的文案＋时间，未读数仍取服务端。
+        _ = saveMessages(accountId: accountId, peer: 5, messages: [
+            BearyAPI.DMMessage(id: 10, senderId: 99, body: "just-sent", createdAt: 1793000000000)
+        ])
+        let server = [BearyAPI.DMConversation(peer: peer(id: 5), lastBody: "old-body", lastAt: 1792000000000, unreadCount: 0)]
+        let merged = BearyDMStore.mergedConversations(server: server, accountId: accountId)
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.lastBody, "just-sent")
+        XCTAssertEqual(merged.first?.lastAt, 1793000000000)
+        XCTAssertEqual(merged.first?.unreadCount, 0)
+    }
+
+    func testServerNewerMessageKeepsServerPreview() {
+        let accountId = 9007
+        // 服务端末条更新：本地旧末条不得盖掉对方新来的消息。
+        _ = saveMessages(accountId: accountId, peer: 5, messages: [
+            BearyAPI.DMMessage(id: 10, senderId: 99, body: "local-old", createdAt: 1793000000000)
+        ])
+        let server = [BearyAPI.DMConversation(peer: peer(id: 5), lastBody: "peer-new", lastAt: 1794000000000, unreadCount: 2)]
+        let merged = BearyDMStore.mergedConversations(server: server, accountId: accountId)
+        XCTAssertEqual(merged.first?.lastBody, "peer-new")
+        XCTAssertEqual(merged.first?.lastAt, 1794000000000)
+        XCTAssertEqual(merged.first?.unreadCount, 2)
+    }
+
+    func testPendingSendOverridesServerPreview() {
+        let accountId = 9008
+        // 待发（发送中）还没进主库：行里立刻显示待发文案＋时间。
+        let pending = BearyDMStore.PendingSend(localKey: "k1", peerId: 5, body: "unconfirmed-body", createdAt: 1793000000000, status: .sending)
+        let saveExp = expectation(description: "savePending")
+        BearyDMStore.savePending(pending, accountId: accountId) { _ in saveExp.fulfill() }
+        waitForExpectations(timeout: 30)
+        let server = [BearyAPI.DMConversation(peer: peer(id: 5), lastBody: "old-body", lastAt: 1792000000000, unreadCount: 0)]
+        let exp = expectation(description: "merged")
+        var merged: [BearyAPI.DMConversation] = []
+        BearyDMStore.mergedConversations(server: server, accountId: accountId) { result in
+            merged = result
+            exp.fulfill()
+        }
+        waitForExpectations(timeout: 30)
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.lastBody, "unconfirmed-body")
+        XCTAssertEqual(merged.first?.lastAt, 1793000000000)
+    }
+
+    func testPendingSendDoesNotCreateRowForUnknownPeer() {
+        let accountId = 9009
+        // 待发文件里没有对方信息：无行可盖的待发不凭空建行，等服务端列表回包。
+        let pending = BearyDMStore.PendingSend(localKey: "k1", peerId: 5, body: "first-body", createdAt: 1793000000000, status: .sending)
+        let saveExp = expectation(description: "savePending")
+        BearyDMStore.savePending(pending, accountId: accountId) { _ in saveExp.fulfill() }
+        waitForExpectations(timeout: 30)
+        let exp = expectation(description: "merged")
+        var merged: [BearyAPI.DMConversation] = []
+        BearyDMStore.mergedConversations(server: [], accountId: accountId) { result in
+            merged = result
+            exp.fulfill()
+        }
+        waitForExpectations(timeout: 30)
+        XCTAssertTrue(merged.isEmpty)
+    }
+
+    func testPendingSendReordersConversationToTop() {
+        let accountId = 9010
+        // 待发把 B 行顶到最前：覆盖后按末条时间重排，不只是改文案。
+        let pending = BearyDMStore.PendingSend(localKey: "k1", peerId: 6, body: "just-sent", createdAt: 1793000000000, status: .sending)
+        let saveExp = expectation(description: "savePending")
+        BearyDMStore.savePending(pending, accountId: accountId) { _ in saveExp.fulfill() }
+        waitForExpectations(timeout: 30)
+        let server = [
+            BearyAPI.DMConversation(peer: peer(id: 5), lastBody: "peer-a-body", lastAt: 1792500000000, unreadCount: 0),
+            BearyAPI.DMConversation(peer: peer(id: 6), lastBody: "peer-b-old", lastAt: 1792000000000, unreadCount: 0)
+        ]
+        let exp = expectation(description: "merged")
+        var merged: [BearyAPI.DMConversation] = []
+        BearyDMStore.mergedConversations(server: server, accountId: accountId) { result in
+            merged = result
+            exp.fulfill()
+        }
+        waitForExpectations(timeout: 30)
+        XCTAssertEqual(merged.map { $0.peer?.id ?? -1 }, [6, 5])
+        XCTAssertEqual(merged.first?.lastBody, "just-sent")
+    }
 }
