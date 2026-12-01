@@ -486,6 +486,8 @@ final class BearyChromeViewController: UIViewController {
     private var fabPressedState = false
     private var loginButton: UIButton!
     private var giftButton: UIButton!
+    /// 顶栏搜索钮（buildChrome 内建；游客态隐藏，见 applyLoginState）。
+    private var searchButton: UIButton!
     /// 顶栏右侧操作组（登录／礼物／搜索，间距 8）：礼物藏时 UIStackView 仍保留其两侧
     /// 各 8pt 间距，登录→搜索会变成 16pt；syncActionsStackSpacing 在礼物显隐翻转时
     /// 把登录后的间距改 0（0＋8＝8）、显时恢复 8。
@@ -917,6 +919,7 @@ final class BearyChromeViewController: UIViewController {
         loginButton = login
         let search = makeTopIconButton(imageName: "IconSearch", officialFallback: "icon_search", tint: ink, action: #selector(didTapSearch))
         search.accessibilityLabel = "搜索"
+        searchButton = search
         let gift = makeTopIconButton(imageName: "IconGift", officialFallback: "icon_gift", tint: bearyOrange, action: #selector(didTapGift))
         gift.accessibilityLabel = "邀请"
         giftButton = gift
@@ -1597,6 +1600,10 @@ final class BearyChromeViewController: UIViewController {
                     if let nt = self.notifVC, nt.isViewLoaded { nt.refresh() }
                     if let feed = self.feedVC, feed.isViewLoaded { feed.refreshFeed() }
                 }
+                // 游客态隐藏写入口（2026-12-01 Li 定）：退出翻转不切页，FAB 不会
+                // 随切页重算——登录翻转分支已有显式恢复，此处对称地重算一次栏显隐，
+                // 使 FAB 按新登录态藏起；顶栏搜索钮已由上方的 applyLoginState 藏起。
+                setBarsVisible(true, animated: BearyMotion.animated(true))
             }
         }
         // G10 + F7：容器接线 SessionManager.onUnauthorized——401 后 toast“请先登录”，
@@ -2094,6 +2101,16 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
+    /// 写入口（FAB）是否对当前登录态开放（2026-12-01 Li 定：游客态隐藏写日记入口）。
+    /// 显式游客恒关；被动未登录（401／退出）在身份确认后关；冷启动首个 /me
+    /// 未回包前不断定（identityResolved 为 false 时保持旧态），防已登录用户
+    /// 启动瞬间 FAB 先藏后显闪烁——与 applyLoginState 的 authUnknown 守卫同口径。
+    private var isComposeEntryAllowedByLoginState: Bool {
+        if SessionManager.shared.isGuestMode { return false }
+        if SessionManager.shared.isLoggedIn { return true }
+        return !SessionManager.shared.identityResolved
+    }
+
     /// 栏显隐：动画可中断、可交互，reduced-motion 下直接设终值（与原栏动画同口径）。
     private func setBarsVisible(_ visible: Bool, animated: Bool) {
         // 52 批：header 高度走 setHeaderVisible——首页才显示、他页恒收起（各页 setChromeHidden(false)
@@ -2114,7 +2131,7 @@ final class BearyChromeViewController: UIViewController {
         // setBarsVisible(true) 先藏 FAB，随后 showPage(.home) 末尾的恢复
         // 调用即按首页重算为可见，首帧不留残态。
         // 远程开关：publish 关掉时 FAB 隐藏（写新入口关闭）；点按拦截仍在 presentComposer 兜底。
-        let fabVisible = visible && (currentPage == .home || currentPage == .timeline) && !SessionManager.shared.isGuestMode && !BearyForceUpdateCenter.shared.isFeatureDisabled(.publish)
+        let fabVisible = visible && (currentPage == .home || currentPage == .timeline) && isComposeEntryAllowedByLoginState && !BearyForceUpdateCenter.shared.isFeatureDisabled(.publish)
         let applyBars = {
             if let seg = self.bottomSegmented {
                 seg.alpha = visible ? 1 : 0
@@ -2411,12 +2428,15 @@ final class BearyChromeViewController: UIViewController {
     /// 登录态 → 顶栏：已登录显礼物钮、藏登录钮；未登录反之（消息入口只剩底栏消息段）。
     /// M21：显隐走 alpha 动画（setTopButtonVisible，减动效直设终值）。
     private func applyLoginState(_ user: MeUser?) {
-        // 游客模式（只读）：顶栏只留登录（搜索是“看”的延伸，游客开放故保留；
-        // 礼物隐藏，FAB 由 setBarsVisible 的游客分支隐藏）。
+        // 游客模式（只读）：顶栏只留登录；搜索与礼物隐藏（2026-12-01 Li 定：
+        // 游客态隐藏搜索入口——此前“搜索是‘看’的延伸、游客开放”的口径作废，
+        // 搜索页本身不动，服务端另对匿名回 401 兜底；FAB 由 setBarsVisible
+        // 的游客分支隐藏）。
         // 放 authUnknown 守卫之前：游客态不依赖 /me 结果。
         if SessionManager.shared.isGuestMode {
             setTopButtonVisible(loginButton, visible: true)
             setTopButtonVisible(giftButton, visible: false)
+            setTopButtonVisible(searchButton, visible: false)
             // 审计 P0-1：游客不承接任何账号的拉黑表（防上个账号的表漏到游客身份）。
             BearyBlockedStore.clear()
             return
@@ -2431,6 +2451,9 @@ final class BearyChromeViewController: UIViewController {
         if let user = user { referralEnabled = user.referral?.enabled ?? false }
         // 远程开关：invite 关掉时礼物钮隐藏（邀请入口关闭）；点按拦截仍在 presentInvite 兜底。
         setTopButtonVisible(giftButton, visible: user != nil && referralEnabled && !Self.isHomeInvitePromptDismissed && !BearyForceUpdateCenter.shared.isFeatureDisabled(.invite))
+        // 搜索入口只对登录用户显示（2026-12-01 Li 定）：被动未登录（401／退出）
+        // 同样隐藏；authUnknown 守卫在上方已拦住未证实游客，冷启动不闪隐。
+        setTopButtonVisible(searchButton, visible: user != nil)
         if user == nil {
             referralEnabled = false
             // 审计 P0-1：退出后清拉黑缓存（防漏到下个账号；下次登录时 refresh 重拉）。
@@ -3925,11 +3948,11 @@ final class BearyChromeViewController: UIViewController {
     /// 锚点是 layout 位置，不受藏栏 transform 影响——栏藏起时锚点仍在栏将
     /// 回到的位置上，pill 永远悬在栏上方 12pt，不会像旧的一次性安全区常数
     /// 那样在栏藏起回落 -32 时落进底栏带里（底栏顶在安全区底之上 64pt）。
-    /// FAB 只在首页/时间线且非游客时才参与（与 setBarsVisible 的 fabVisible
+    /// FAB 只在首页/时间线且登录态开放时才参与（与 setBarsVisible 的 fabVisible
     /// 结构口径一致，不含瞬时藏栏态）；其余页锚底栏顶沿。底栏/FAB 均未建好
     /// 时返回 nil，调用方回落旧的安全区常数。
     func publishPillObstructionTopAnchor() -> NSLayoutYAxisAnchor? {
-        let fabStructural = (currentPage == .home || currentPage == .timeline) && !SessionManager.shared.isGuestMode
+        let fabStructural = (currentPage == .home || currentPage == .timeline) && isComposeEntryAllowedByLoginState
         if fabStructural, let fab = fabContainerView {
             return fab.topAnchor
         }

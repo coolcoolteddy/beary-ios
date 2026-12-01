@@ -2824,6 +2824,8 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleForegroundEphemeralCheck(_:)), name: UIApplication.willEnterForegroundNotification, object: nil)
         // 发布后补拉待办变迁（第三批体验检查第 1 项）：选中日有待办入队/落盘时刷新当日面板（表头“同步中”）。
         NotificationCenter.default.addObserver(self, selector: #selector(handlePendingRefetchChanged(_:)), name: .bearyPendingRefetchDidChange, object: nil)
+        // 账号变化时重算写一笔速写器显隐（2026-12-01 Li 定：游客态隐藏写日记入口）。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
         // G15 toast 已委托 B 批统一 BearyToast（见 showTimelineToast），
         // 此处不再建常驻 toast 容器。
         // v14 改版：写一笔键盘处理——聚焦时底部内边距顶起键盘高、把速写器
@@ -2898,6 +2900,8 @@ class BearyTimelineViewController: UIViewController {
         // 回页时复位，保证图标回到满尺寸）。
         trashButton.imageView?.transform = .identity
         startCountdownTimer()
+        // 游客态隐藏写一笔速写器（2026-12-01 Li 定）：回页时按当前登录态重算。
+        updateInlineComposerVisibility()
         // 回到本页时栏恢复可见（不带动画，避免进页先闪一下栏）。
         // setChromeHidden 由容器 lane 在 SceneDelegate.swift 提供，本文件只调用。
         // 下滑藏栏已拆除（第 11 项）：底栏分段器与 FAB 常驻，不再按滚动方向藏栏。
@@ -2995,6 +2999,7 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
     }
 
     // MARK: - 写一笔键盘处理（v14 改版）
@@ -3052,6 +3057,33 @@ class BearyTimelineViewController: UIViewController {
             }
         }
         inlineComposer.updateDay(selectedDayKey: key, hasEntries: !dayEntries.isEmpty, isFuture: isFuture)
+    }
+
+    /// 写一笔速写器显隐（2026-12-01 Li 定：游客态隐藏写日记入口）。
+    /// 口径与容器 FAB 一致（isComposeEntryAllowedByLoginState 的同款判断，
+    /// 本文件不直接读容器）：显式游客恒藏；被动未登录（401／退出）在身份
+    /// 确认后藏；冷启动首个 /me 未回包前不断定，保持旧态防闪烁。
+    /// 速写器是表头栈的末个 arranged 子视图，isHidden 后栈自动收起；
+    /// 日历卡后的 12pt 间距同步归零，免得表头底部多一段空白；高度走
+    /// refreshHeaderHeight 重算（表宽为 0 时延后到布局就绪）。
+    private func updateInlineComposerVisibility() {
+        let hidden: Bool
+        if SessionManager.shared.isGuestMode {
+            hidden = true
+        } else if SessionManager.shared.isLoggedIn {
+            hidden = false
+        } else {
+            hidden = SessionManager.shared.identityResolved
+        }
+        guard inlineComposer.isHidden != hidden else { return }
+        inlineComposer.isHidden = hidden
+        headerStack?.setCustomSpacing(hidden ? 0 : 12, after: calendarCard)
+        refreshHeaderHeight()
+    }
+
+    /// 账号变化（登录／退出／切号）时重算速写器显隐（见 updateInlineComposerVisibility）。
+    @objc private func handleUserChanged() {
+        updateInlineComposerVisibility()
     }
 
     /// 写一笔发布：快照字段顺序照抄编辑器 makePublishSnapshot；date 只在
@@ -4633,6 +4665,8 @@ class BearyTimelineViewController: UIViewController {
             stack.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
         ])
         tableView.tableHeaderView = headerContainer
+        // 游客态隐藏写一笔速写器（2026-12-01 Li 定）：表头初建即按当前登录态算一次。
+        updateInlineComposerVisibility()
     }
 
     /// 表头高度待重算：refreshHeaderHeight 在表宽为 0 时置位，
