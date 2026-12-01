@@ -27,12 +27,29 @@ enum BearyVideoDiaryError: Error {
     case posterFailed
     /// 压缩产物落盘失败。
     case saveFailed
+    /// 原图直通失败（无损拷源文件失败；调用方回落 720p 压缩路）。
+    case prepareFailed
 }
 
 /// 视频日记压缩结果：压缩后的 mp4 文件（tmp 目录，调用方负责落盘或删掉）
 /// ＋首帧封面 JPEG 数据＋时长与尺寸（上传 body 用）。
 struct BearyCompressedVideo {
     let fileURL: URL
+    let duration: TimeInterval
+    let width: Int
+    let height: Int
+    let posterData: Data
+    let posterWidth: Int
+    let posterHeight: Int
+}
+
+/// 视频原图直通结果：无损直通后的 mov/mp4 文件（tmp 目录，调用方负责落盘
+/// 或删掉）＋首帧封面 JPEG 数据＋时长、尺寸与文件字节数（上传 body 用）。
+struct BearyOriginalVideo {
+    let fileURL: URL
+    let mimeType: String
+    let fileExtension: String
+    let fileSize: Int
     let duration: TimeInterval
     let width: Int
     let height: Int
@@ -48,6 +65,18 @@ enum BearyVideoDiary {
     static let posterMaxSide: CGFloat = 1280
     /// 压缩等待上限：720p 重编码通常数秒内完成，超时按失败处理。
     static let exportTimeout: TimeInterval = 120
+    /// 原图单段上限 100MB（Li 2026-11-30 23:50 定，先按 100MB 上线，用户
+    /// 有需求再走许愿墙提）：1080p 30 帧整段 60 秒能原图，1080p 60 帧刚好
+    /// 卡线、超了回落，4K 基本回落 720p 压缩路。改数只改这一行＋文案一行。
+    static let maxOriginalBytes = 100 * 1024 * 1024
+    /// 分片上传单片字节数：5MB（服务端口径：除最后一片外每片不得小于
+    /// 5MiB、单片封顶 10MB；part 以原始字节发，单请求 5MB，
+    /// 远小于 Worker 100MB 请求体上限）。
+    static let originalPartBytes = 5 * 1024 * 1024
+    /// 单片失败重试次数（仅网络错；404/400/413 不重试）。
+    static let maxPartAttempts = 3
+    /// 单片请求超时（弱网下 5MB 片也可能传数十秒）。
+    static let partTimeout: TimeInterval = 300
 
     /// 时长文案：m:ss（角标与编辑器视频行共用）。
     static func formattedDuration(_ seconds: TimeInterval) -> String {
@@ -162,6 +191,98 @@ enum BearyVideoDiary {
         }
     }
 
+    /// 原图直通＋封面：源 mov/mp4 → 无损直通（AVAssetExportPresetPassthrough，
+    /// 只重封装、不重编码，HEVC 的杜比视界／HLG 增益信息原样保留）＋ 0 秒帧
+    /// 封面 JPEG。位置元数据用 compressVideo 同款过滤（只留非位置项）；
+    /// 时长／编码校验与 compressVideo 同款口径，超 60 秒／非 HEVC/H.264／
+    /// 无视频轨直接失败，不静默截断或转码；直通本身失败返回 .prepareFailed，
+    /// 调用方回落 720p。回调在主线程；成功时 fileURL 在 tmp 目录，调用方
+    /// 须尽快落盘。
+    static func prepareOriginal(sourceURL: URL, completion: @escaping (Result<BearyOriginalVideo, BearyVideoDiaryError>) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let asset = AVURLAsset(url: sourceURL)
+            let loadSemaphore = DispatchSemaphore(value: 0)
+            asset.loadValuesAsynchronously(forKeys: ["duration", "tracks", "metadata"]) {
+                loadSemaphore.signal()
+            }
+            guard loadSemaphore.wait(timeout: .now() + BearyLivePhoto.livePhotoLoadTimeout) == .success else {
+                DispatchQueue.main.async { completion(.failure(.readFailed)) }
+                return
+            }
+            var loadError: NSError?
+            guard asset.statusOfValue(forKey: "duration", error: &loadError) == .loaded,
+                  asset.statusOfValue(forKey: "tracks", error: &loadError) == .loaded else {
+                DispatchQueue.main.async { completion(.failure(.readFailed)) }
+                return
+            }
+            let seconds = CMTimeGetSeconds(asset.duration)
+            guard seconds.isFinite, seconds > 0 else {
+                DispatchQueue.main.async { completion(.failure(.readFailed)) }
+                return
+            }
+            guard seconds <= maxDuration else {
+                DispatchQueue.main.async { completion(.failure(.tooLong)) }
+                return
+            }
+            guard let videoTrack = asset.tracks(withMediaType: .video).first else {
+                DispatchQueue.main.async { completion(.failure(.noVideoTrack)) }
+                return
+            }
+            guard isSupportedCodec(track: videoTrack) else {
+                DispatchQueue.main.async { completion(.failure(.unsupportedFormat)) }
+                return
+            }
+            guard let size = videoDisplaySize(track: videoTrack), size.width > 0, size.height > 0 else {
+                DispatchQueue.main.async { completion(.failure(.prepareFailed)) }
+                return
+            }
+            // 直通输出类型跟源文件走（.mov → .mov，.mp4 → .mp4），扩展名与
+            // 上传 mime（video/quicktime / video/mp4）保持一致。
+            let ext = sourceURL.pathExtension.lowercased() == "mp4" ? "mp4" : "mov"
+            let outputType: AVFileType = ext == "mp4" ? .mp4 : .mov
+            guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
+                DispatchQueue.main.async { completion(.failure(.prepareFailed)) }
+                return
+            }
+            let outputURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("beary-video-orig-\(UUID().uuidString).\(ext)")
+            session.outputURL = outputURL
+            session.outputFileType = outputType
+            // 剥位置元数据：只留非位置项（见 isLocationMetadataItem）。
+            if asset.statusOfValue(forKey: "metadata", error: &loadError) == .loaded {
+                session.metadata = asset.metadata.filter { !isLocationMetadataItem($0) }
+            }
+            let exportSemaphore = DispatchSemaphore(value: 0)
+            session.exportAsynchronously {
+                exportSemaphore.signal()
+            }
+            guard exportSemaphore.wait(timeout: .now() + exportTimeout) == .success,
+                  session.status == .completed,
+                  FileManager.default.fileExists(atPath: outputURL.path) else {
+                session.cancelExport()
+                try? FileManager.default.removeItem(at: outputURL)
+                DispatchQueue.main.async { completion(.failure(.prepareFailed)) }
+                return
+            }
+            guard let fileSize = (try? FileManager.default.attributesOfItem(atPath: outputURL.path)[.size] as? Int), fileSize > 0 else {
+                try? FileManager.default.removeItem(at: outputURL)
+                DispatchQueue.main.async { completion(.failure(.prepareFailed)) }
+                return
+            }
+            guard let poster = posterImageData(for: outputURL) else {
+                try? FileManager.default.removeItem(at: outputURL)
+                DispatchQueue.main.async { completion(.failure(.posterFailed)) }
+                return
+            }
+            let result = BearyOriginalVideo(
+                fileURL: outputURL, mimeType: ext == "mp4" ? "video/mp4" : "video/quicktime",
+                fileExtension: ext, fileSize: fileSize, duration: seconds,
+                width: Int(size.width.rounded()), height: Int(size.height.rounded()),
+                posterData: poster.data, posterWidth: poster.w, posterHeight: poster.h)
+            DispatchQueue.main.async { completion(.success(result)) }
+        }
+    }
+
     /// 只收 HEVC/H.264：视频轨任一格式描述为 hvc1/hev1/avc1 即接受，
     /// 其余编码（VP9/ProRes 等）拒收，不静默转码。
     private static func isSupportedCodec(track: AVAssetTrack) -> Bool {
@@ -218,6 +339,291 @@ enum BearyVideoDiary {
             }
         }
         return false
+    }
+}
+
+/// 视频原图分片上传（Plus 专属，单段上限 100MB）：
+/// 单次 POST 走不通——服务端 /beary/api/videos/upload 只收解码后 ≤50MB，
+/// Worker 请求体上限 100MB，100MB 的 base64 JSON（约 133MB）两处全超；
+/// 故分片传：init 建上传会话 → 每片 5MB 原始字节顺序传（单片失败重试
+/// 3 次，仅网络错）→ complete 合成。片上传按 (uploadId, part) 幂等，
+/// part 从 1 开始编号，重发同片覆盖；每片回包的 etag 随草稿持久化，
+/// complete 时原样交回；杀 App 后凭草稿里存的 uploadId／nextPartIndex／
+/// etag 续传，不用从头来。
+/// 服务端协议（已上线 2026-12-01 00:25，主代理端到端亲验，见
+/// ~/workspace/tmp-checks/video-direct-upload/e2e_multipart.py）：
+/// POST /beary/api/videos/upload-init {ext, size, duration, w, h,
+/// poster} → {upload_id, key, url, poster_key, poster_url}（不回
+/// part_size，单片大小由客户端 originalPartBytes 定）；POST
+/// /beary/api/videos/upload-part?upload_id=..&part=N（body 一片原始
+/// 字节）→ {part_number, etag, size}；POST
+/// /beary/api/videos/upload-complete {upload_id, parts: [{part_number,
+/// etag}]} → {key, url, poster_key, poster_url, size}；POST
+/// /beary/api/videos/upload-abort {upload_id} → {ok, aborted}。
+/// init/part/complete 任一回 404 即会话不存在（或接口未部署），报
+/// .unavailable，调用方按失败态留行重试，不静默降级 720p；
+/// 404 时续传态同时清掉（死会话无法续传，重试即建新会话）。
+enum BearyVideoChunkedUpload {
+    /// 续传态（草稿里持久化，见 BearyDraftVideoItem）：uploadId 为空
+    /// 即未建会话；nextPartIndex 是下一片序号（已确认的片不用重发）；
+    /// etags 是已确认片的 etag（key=服务端片号，从 1 开始），complete
+    /// 时原样交回——杀 App 续传时 etag 不能丢，否则 complete 会
+    /// 400 part mismatch。
+    struct ResumeState {
+        var uploadId: String?
+        var nextPartIndex: Int = 0
+        var partSize: Int = 0
+        var totalParts: Int = 0
+        var etags: [Int: String] = [:]
+    }
+
+    struct Success {
+        let key: String
+        let posterKey: String
+    }
+
+    enum Failure: Error {
+        /// 分片会话不存在（init/part/complete 回 404：接口未部署，
+        /// 或会话已过期／已 abort）。
+        case unavailable
+        case network(APIError)
+        case missingKey
+        case cancelled
+        case fileMissing
+    }
+
+    /// 取消服务端分片会话（fire-and-forget）：删视频／换片时清掉服务端
+    /// 残留的 multipart 与封面对象；会话已不存在时服务端回
+    /// {ok: true, aborted: false}，无害。失败不重试、不回传结果。
+    static func abort(uploadId: String) {
+        _ = BearyAPI.shared.uploadVideoAbort(uploadId: uploadId) { _ in }
+    }
+
+    /// 分片上传：fileURL 为本地原图文件（按片流式读，不整文件进内存）；
+    /// posterData 为首帧封面 JPEG（init 时一起发，≤2MB）。
+    /// progress／onResumeState／onTask 在后台队列回调；onResumeState 在
+    /// 每次建会话／确认一片后回调（调用方持久化到草稿）；onTask 在每片
+    /// 起传时回调在途任务（调用方存句柄做取消）；completion 在主线程。
+    /// isCancelled 由调用方每片前检查（代次门控）。
+    static func upload(
+        fileURL: URL, mimeType: String, duration: Int, width: Int, height: Int,
+        fileSize: Int, posterData: Data, resume: ResumeState,
+        progress: @escaping (_ sentBytes: Int64, _ totalBytes: Int64) -> Void,
+        onResumeState: @escaping (_ state: ResumeState) -> Void,
+        onTask: @escaping (_ task: URLSessionTask?) -> Void,
+        isCancelled: @escaping () -> Bool,
+        completion: @escaping (Result<Success, Failure>) -> Void
+    ) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let finish: (Result<Success, Failure>) -> Void = { result in
+                DispatchQueue.main.async { completion(result) }
+            }
+            guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+                finish(.failure(.fileMissing))
+                return
+            }
+            defer { try? handle.close() }
+            var state = resume
+            // 未建会话：先 init（poster 随 init 发）；已建会话直接续传。
+            // ext 由 mimeType 反推（mimeType 源自 BearyOriginalVideo：
+            // ext == "mp4" ? "video/mp4" : "video/quicktime"，一一对应）。
+            if state.uploadId == nil {
+                guard !isCancelled() else {
+                    finish(.failure(.cancelled))
+                    return
+                }
+                let ext = mimeType == "video/mp4" ? "mp4" : "mov"
+                let posterUrl = BearyImagePrep.dataURL(posterData)
+                let initSemaphore = DispatchSemaphore(value: 0)
+                var initResult: Result<VideoUploadInitResponse, APIError>?
+                let initTask = BearyAPI.shared.uploadVideoInit(
+                    duration: duration, width: width, height: height, size: fileSize,
+                    ext: ext, poster: posterUrl) { result in
+                    initResult = result
+                    initSemaphore.signal()
+                }
+                onTask(initTask)
+                _ = initSemaphore.wait(timeout: .now() + BearyVideoDiary.partTimeout)
+                onTask(nil)
+                guard !isCancelled() else {
+                    finish(.failure(.cancelled))
+                    return
+                }
+                switch initResult {
+                case .success(let resp):
+                    guard let uploadId = resp.uploadId, !uploadId.isEmpty else {
+                        finish(.failure(.missingKey))
+                        return
+                    }
+                    // 服务端不回 part_size：单片大小由客户端 originalPartBytes
+                    // 定（5MB，符合服务端“除最后一片外 ≥5MiB、单片 ≤10MB”口径）。
+                    state.uploadId = uploadId
+                    state.partSize = BearyVideoDiary.originalPartBytes
+                    state.totalParts = (fileSize + state.partSize - 1) / state.partSize
+                    state.nextPartIndex = 0
+                    state.etags = [:]
+                    onResumeState(state)
+                case .failure(let error):
+                    if case .http(404, _) = error {
+                        finish(.failure(.unavailable))
+                    } else {
+                        finish(.failure(.network(error)))
+                    }
+                    return
+                case .none:
+                    finish(.failure(.network(.network(URLError(.timedOut)))))
+                    return
+                }
+            }
+            guard let uploadId = state.uploadId, state.partSize > 0, state.totalParts > 0 else {
+                finish(.failure(.missingKey))
+                return
+            }
+            let total = Int64(fileSize)
+            // 顺序传片：每片确认后才发下一片，续传态即时回调。
+            // 服务端片号从 1 开始（本地 index 从 0 开始，part = index + 1）；
+            // 每片回包的 etag 存进续传态，随草稿持久化，complete 时交回。
+            while state.nextPartIndex < state.totalParts {
+                guard !isCancelled() else {
+                    finish(.failure(.cancelled))
+                    return
+                }
+                let index = state.nextPartIndex
+                let partNumber = index + 1
+                let offset = index * state.partSize
+                let length = min(state.partSize, fileSize - offset)
+                guard length > 0,
+                      let chunk = try? readChunk(handle: handle, offset: offset, length: length) else {
+                    finish(.failure(.fileMissing))
+                    return
+                }
+                var partOK = false
+                var partEtag: String?
+                var fatalError: Failure?
+                var clearResumeOnFail = false
+                for _ in 0..<BearyVideoDiary.maxPartAttempts {
+                    guard !isCancelled() else { break }
+                    let partSemaphore = DispatchSemaphore(value: 0)
+                    var partResult: Result<VideoUploadPartResponse, APIError>?
+                    let partTask = BearyAPI.shared.uploadVideoPart(
+                        uploadId: uploadId, part: partNumber, data: chunk,
+                        uploadProgress: { sent, _ in
+                            let base = Int64(index * state.partSize)
+                            progress(min(total, base + sent), total)
+                        }) { result in
+                        partResult = result
+                        partSemaphore.signal()
+                    }
+                    onTask(partTask)
+                    _ = partSemaphore.wait(timeout: .now() + BearyVideoDiary.partTimeout)
+                    onTask(nil)
+                    switch partResult {
+                    case .success(let resp):
+                        if let etag = resp.etag, !etag.isEmpty {
+                            partEtag = etag
+                            partOK = true
+                        } else {
+                            // 回包缺 etag 是服务端异常，按网络错重试。
+                            Thread.sleep(forTimeInterval: 1)
+                        }
+                    case .failure(let error):
+                        if case .http(404, _) = error {
+                            // 会话已死（过期／已 abort）：续传态清掉，
+                            // 重试即建新会话；本次按 unavailable 失败。
+                            fatalError = .unavailable
+                            clearResumeOnFail = true
+                        } else if case .http(400, _) = error {
+                            // 片校验错（片号／大小／首片容器不符），
+                            // 重发同片也一样错，不重试。
+                            fatalError = .network(error)
+                        } else if case .http(413, _) = error {
+                            fatalError = .network(error)
+                        } else {
+                            // 网络错才重试；同一片重试前等 1 秒。
+                            Thread.sleep(forTimeInterval: 1)
+                        }
+                    case .none:
+                        Thread.sleep(forTimeInterval: 1)
+                    }
+                    if partOK || fatalError != nil { break }
+                }
+                guard !isCancelled() else {
+                    finish(.failure(.cancelled))
+                    return
+                }
+                if let fatalError = fatalError {
+                    if clearResumeOnFail {
+                        onResumeState(ResumeState())
+                    }
+                    finish(.failure(fatalError))
+                    return
+                }
+                guard partOK, let etag = partEtag else {
+                    finish(.failure(.network(.network(URLError(.timedOut)))))
+                    return
+                }
+                state.etags[partNumber] = etag
+                state.nextPartIndex += 1
+                onResumeState(state)
+                progress(min(total, Int64(state.nextPartIndex * state.partSize)), total)
+            }
+            // 全片确认后合成：把每片的 etag 按片号交回服务端逐片核对。
+            guard !isCancelled() else {
+                finish(.failure(.cancelled))
+                return
+            }
+            let parts = state.etags.sorted(by: { $0.key < $1.key })
+                .map { (partNumber: $0.key, etag: $0.value) }
+            guard parts.count == state.totalParts else {
+                finish(.failure(.missingKey))
+                return
+            }
+            let completeSemaphore = DispatchSemaphore(value: 0)
+            var completeResult: Result<VideoUploadResponse, APIError>?
+            let completeTask = BearyAPI.shared.uploadVideoComplete(uploadId: uploadId, parts: parts) { result in
+                completeResult = result
+                completeSemaphore.signal()
+            }
+            onTask(completeTask)
+            _ = completeSemaphore.wait(timeout: .now() + BearyVideoDiary.partTimeout)
+            onTask(nil)
+            guard !isCancelled() else {
+                finish(.failure(.cancelled))
+                return
+            }
+            switch completeResult {
+            case .success(let resp):
+                guard let key = resp.key, let posterKey = resp.posterKey else {
+                    finish(.failure(.missingKey))
+                    return
+                }
+                finish(.success(Success(key: key, posterKey: posterKey)))
+            case .failure(let error):
+                if case .http(404, _) = error {
+                    // 会话已死：续传态清掉，重试即建新会话。
+                    onResumeState(ResumeState())
+                    finish(.failure(.unavailable))
+                } else if case .http(400, _) = error {
+                    // etag 对不上／字节不全／片太小：同态重试也一样错，
+                    // 续传态清掉，重试即建新会话从头传。
+                    onResumeState(ResumeState())
+                    finish(.failure(.network(error)))
+                } else {
+                    finish(.failure(.network(error)))
+                }
+            case .none:
+                finish(.failure(.network(.network(URLError(.timedOut)))))
+            }
+        }
+    }
+
+    /// 按片流式读盘：seek 到片首、只读本片字节（不整文件进内存）。
+    private static func readChunk(handle: FileHandle, offset: Int, length: Int) throws -> Data {
+        try handle.seek(toOffset: UInt64(offset))
+        guard let data = try handle.read(upToCount: length), data.count == length else {
+            throw NSError(domain: "BearyVideoChunkedUpload", code: -1)
+        }
+        return data
     }
 }
 

@@ -69,6 +69,8 @@ struct BearyDraftImageItem: Codable {
 
 /// 视频日记草稿项（单段，最长 60 秒）：localFile = 待传的压缩 mp4
 /// 本地文件名（<uuid>.mp4，见 BearyDraftImageStore.saveDiaryVideo）；
+/// 原图路 localFile = 待传的原图 mov/mp4 本地文件名
+/// （<uuid>.mov/.mp4，见 saveDiaryVideoOriginalFile），isOriginal 区分；
 /// posterFile = 首帧封面 JPEG 本地文件名（<uuid>_poster.jpg）；
 /// serverKey/posterKey = 已上传后的服务端 key；duration 秒数；
 /// state 与图片项同款三态（pending=待传、uploaded=已传、failed=失败，
@@ -84,6 +86,25 @@ struct BearyDraftVideoItem: Codable {
     var width: Int? = nil
     var height: Int? = nil
     var state: BearyDraftImageState = .pending
+    /// 原图标记（true=原图直通文件，false=720p 压缩 mp4；老草稿缺键按 false）。
+    var isOriginal: Bool = false
+    /// 分片上传会话 id（原图续传用；nil=未建会话）。
+    var uploadId: String? = nil
+    /// 下一片序号（已确认的片不用重发；杀 App 后从这里续传）。
+    var nextPartIndex: Int = 0
+    /// 单片字节数（客户端按 originalPartBytes 定，5MB；续传时沿用，
+    /// 服务端 init 不回 part_size）。
+    var partSize: Int = 0
+    /// 总片数（init 时算出；续传时沿用）。
+    var totalParts: Int = 0
+    /// 已确认片的 etag（key=服务端片号，从 1 开始；complete 时原样交回；
+    /// 杀 App 续传时 etag 不能丢，否则 complete 会 400 part mismatch；
+    /// 老草稿缺键时按 [:] 解码）。
+    var partEtags: [Int: String] = [:]
+    /// 原图文件字节数（100MB 上限判定与进度用）。
+    var fileSize: Int? = nil
+    /// 原图 mime（video/quicktime / video/mp4；续传时上传 body 用）。
+    var mimeType: String? = nil
 }
 
 extension BearyDraft {
@@ -315,6 +336,38 @@ enum BearyDraftImageStore {
             try? FileManager.default.removeItem(at: posterURL)
             return nil
         }
+    }
+
+    /// 视频原图直通产物落盘：源文件整文件拷进草稿目录（不读进内存、不转码，
+    /// HDR 原样保留）＋首帧封面 JPEG 一起落盘（原子写；任一失败返回 nil，
+    /// 调用方按无本地文件降级，不静默谎称已存）。
+    /// 文件名同 stem：<uuid>.<mov|mp4> 与 <uuid>_poster.jpg。
+    static func saveDiaryVideoOriginalFile(sourceURL: URL, posterData: Data, fileExtension: String, forAccount accountId: Int?) -> (videoFile: String, posterFile: String)? {
+        let stem = UUID().uuidString
+        let ext = fileExtension.lowercased() == "mp4" ? "mp4" : "mov"
+        let videoFile = stem + "." + ext
+        let posterFile = stem + "_poster.jpg"
+        guard let videoURL = fileURL(for: videoFile, accountId: accountId),
+              let posterURL = fileURL(for: posterFile, accountId: accountId) else { return nil }
+        do {
+            if FileManager.default.fileExists(atPath: videoURL.path) {
+                try FileManager.default.removeItem(at: videoURL)
+            }
+            try FileManager.default.copyItem(at: sourceURL, to: videoURL)
+            try posterData.write(to: posterURL, options: .atomic)
+            return (videoFile, posterFile)
+        } catch {
+            try? FileManager.default.removeItem(at: videoURL)
+            try? FileManager.default.removeItem(at: posterURL)
+            return nil
+        }
+    }
+
+    /// 视频日记本地文件 URL（分片上传按片流式读盘用；文件不存在返 nil）。
+    static func diaryVideoFileURL(for name: String, accountId: Int?) -> URL? {
+        guard let url = fileURL(for: name, accountId: accountId),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
     }
 
     /// 读回落盘的视频日记 mp4（空文件按缺失计，调用方按“视频已丢”处理）。

@@ -864,12 +864,16 @@ final class BearyAPI {
             || path.hasSuffix("/visibility") || path.hasSuffix("/pin") || path.hasSuffix("/unpin")
     }
 
-    // 原始请求：只负责发请求，不做业务映射
+    // 原始请求：只负责发请求，不做业务映射。
+    // rawBody 非空时按原始字节发（Content-Type 默认 application/octet-stream），
+    // 供分片上传等二进制 body 用；与 jsonBody 二选一，rawBody 优先。
     private func perform(
         _ path: String,
         query: [String: String] = [:],
         method: String = "GET",
         jsonBody: [String: Any]? = nil,
+        rawBody: Data? = nil,
+        contentType: String? = nil,
         timeout: TimeInterval? = nil,
         onUploadProgress: ((Int64, Int64) -> Void)? = nil,
         completion: @escaping (Data?, Int, Error?) -> Void
@@ -889,7 +893,10 @@ final class BearyAPI {
             req.timeoutInterval = t
         }
         req.setValue("https://teddyhn.com", forHTTPHeaderField: "Origin")
-        if let body = jsonBody {
+        if let rawBody = rawBody {
+            req.setValue(contentType ?? "application/octet-stream", forHTTPHeaderField: "Content-Type")
+            req.httpBody = rawBody
+        } else if let body = jsonBody {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         }
@@ -1208,6 +1215,8 @@ final class BearyAPI {
         query: [String: String] = [:],
         method: String = "GET",
         jsonBody: [String: Any]? = nil,
+        rawBody: Data? = nil,
+        contentType: String? = nil,
         suppressUnauthorized: Bool = false,
         timeout: TimeInterval? = nil,
         maxRetries: Int? = nil,
@@ -1255,6 +1264,7 @@ final class BearyAPI {
         let isPublish = (method == "POST" && path == "/beary/api/entries")
         let retriesLeft = maxRetries ?? (isPublish ? BearyRetryPolicy.publishMaxRetries : (method == "GET" ? BearyRetryPolicy.readMaxRetries : BearyRetryPolicy.uploadMaxRetries))
         return requestAttempt(path, query: query, method: method, jsonBody: jsonBody,
+                              rawBody: rawBody, contentType: contentType,
                               suppressUnauthorized: suppressUnauthorized, timeout: timeout,
                               epoch: epoch, accountId: accountId,
                               retriesLeft: retriesLeft, retryBackoff: isPublish, retryDelay: 0,
@@ -1269,6 +1279,8 @@ final class BearyAPI {
         query: [String: String],
         method: String,
         jsonBody: [String: Any]?,
+        rawBody: Data? = nil,
+        contentType: String? = nil,
         suppressUnauthorized: Bool,
         timeout: TimeInterval?,
         epoch: Int,
@@ -1281,7 +1293,7 @@ final class BearyAPI {
         uploadProgress: ((Int64, Int64) -> Void)? = nil,
         completion: @escaping (Result<T, APIError>) -> Void
     ) -> URLSessionDataTask? {
-        return perform(path, query: query, method: method, jsonBody: jsonBody, timeout: timeout, onUploadProgress: uploadProgress) { [weak self] data, status, error in
+        return perform(path, query: query, method: method, jsonBody: jsonBody, rawBody: rawBody, contentType: contentType, timeout: timeout, onUploadProgress: uploadProgress) { [weak self] data, status, error in
             guard let self = self else { return }
             if let apiErr = self.mapStatus(status, data: data, error: error, suppressUnauthorized: suppressUnauthorized, epoch: epoch) {
                 // 审计-性能：重试条件按通道分流——发布走网络错误、5xx
@@ -1311,6 +1323,7 @@ final class BearyAPI {
                                 return
                             }
                             _ = self.requestAttempt(path, query: query, method: method, jsonBody: jsonBody,
+                                                    rawBody: rawBody, contentType: contentType,
                                                     suppressUnauthorized: suppressUnauthorized, timeout: timeout,
                                                     epoch: epoch, accountId: accountId,
                                                     retriesLeft: retriesLeft - 1, retryBackoff: retryBackoff, retryDelay: nextDelay,

@@ -55,9 +55,10 @@ enum BearyHiResImagePolicy: String {
     }
 }
 
-/// 上传画质（数据用量页）：新图按此档定上传方式。原图仅 Plus——起传时
+/// 上传画质（数据用量页）：新图与新视频按此档定上传方式。原图仅 Plus——起传时
 /// 由 BearyPlusGate 把关，非 Plus 静默按压缩走，不改本值；单张原图超
-/// 5MB 仍自动按压缩上传。只存本地，不同步服务端；默认压缩。
+/// 5MB 仍自动按压缩上传，单段原图视频超 100MB 仍自动按 720p 压缩上传。
+/// 只存本地，不同步服务端；默认压缩。
 enum BearyUploadQuality: String {
     case original = "original"
     case compressed = "compressed"
