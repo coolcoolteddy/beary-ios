@@ -492,7 +492,9 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
                 guard let self = self else { return }
                 self.loading = false
                 self.endCustomPullRefresh()
-                self.firstLoadStateView.isHidden = true
+                // 加载态不在此藏：丢弃的旧回包不渲染任何状态，提前藏掉会
+                // 留下“无行、无加载、无空态”的全空白；只在下面真正渲染
+                // 本次回包（或真切号分支渲染空态）时才藏。
                 // 切号后到达的旧回包直接丢弃（账号 ID + 代次双重校验；
                 // A→B→A 时账号 ID 再次相等，代次不等仍丢弃）；若新号重拉挂起，补发一次。
                 if SessionManager.shared.currentUser?.id != requestUid
@@ -512,12 +514,14 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
                         // 真切号／已退出：恢复与当前登录态一致的空态与
                         // 标题，不留空白页（此前直接 return，加载态已藏、
                         // 空态仍藏、friends 仍空，页上只剩标题）。
+                        self.firstLoadStateView.isHidden = true
                         self.updateTitleAndEmptyState()
                         self.tableView.reloadData()
                     }
                     return
                 }
                 self.firstLoadPending = false
+                self.firstLoadStateView.isHidden = true
                 switch result {
                 case .success(let list):
                     self.friends = list.resolvedFriends
@@ -635,13 +639,15 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
             return
         }
         // 序号取当前可见行中的位置（未计入时退回行号），与广场 stagger 同口径。
-        cell.alpha = 0
+        // 好友页 1 人零行复发：入场不再从 alpha 0 起播——行以不透明态
+        // 起步，只做 6pt 上滑＋错峰延迟；终态与原来一致，动画中途被
+        // 打断也不再留不可见行。
+        cell.alpha = 1
         cell.transform = CGAffineTransform(translationX: 0, y: 6)
         let visible = (tableView.indexPathsForVisibleRows ?? []).sorted()
         let order = visible.firstIndex(of: indexPath) ?? indexPath.row
         let delay = min(Double(order) * 0.03, 0.24)
         UIView.animate(withDuration: BearyMotion.normal, delay: delay, options: [.curveEaseOut, .allowUserInteraction], animations: {
-            cell.alpha = 1
             cell.transform = .identity
         })
     }
