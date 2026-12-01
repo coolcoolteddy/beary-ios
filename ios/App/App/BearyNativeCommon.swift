@@ -1581,6 +1581,12 @@ final class BearyImageLoader {
     /// 最长边 + 方向变换 + 立即缓存），不再直接返回懒解码的 UIImage(data:)——
     /// 否则回主线程首次渲染时仍会在主线程解压整图；属性读不到时回退旧行为。
     private static func decodedImage(data: Data, downsampleToWidth: CGFloat?) -> UIImage? {
+        // HDR 原图：ImageIO 缩略图 CGImage 带不上增益图，屏上永远 SDR；
+        // 带增益图的数据改走 UIImage(data:) + preparingThumbnail（WWDC 2023 正路），
+        // 屏上才真亮起来。SDR 数据 helper 返 nil，走下面旧路，一字不动。
+        if let hdr = BearyHDRGainMap.decodedImage(data: data, downsampleToWidth: downsampleToWidth) {
+            return hdr
+        }
         if let width = downsampleToWidth {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
             let options: [CFString: Any] = [
@@ -2519,6 +2525,10 @@ extension UIImageView {
     }
 
     func bearySetImage(url: URL?, placeholder: UIImage? = nil, downsampleToWidth: CGFloat? = nil, onSuccess: ((UIImage) -> Void)? = nil, onFailure: ((BearyImageLoadError) -> Void)? = nil) {
+        // HDR 上屏：iOS 17+ 的 UIImageView 默认按 SDR 渲染，须显式开 .high 才亮起来；
+        // 非 HDR 内容开 .high 与不开视觉一致（WWDC 2023），故不按图 gating，全量开。
+        // iOS 16 无此属性，带增益图的图自动按 HDR 渲染，不用管。
+        if #available(iOS 17.0, *) { preferredImageDynamicRange = .high }
         // 同图重配：目标与当前一致时保留——在途请求继续跑，不取消；
         // 完整图或缩略图已显示，不重下；有占位图时同样保留（占位图
         // 本身就是可见内容）。只有 URL 变了、或上次已失败（无在途
@@ -2602,6 +2612,8 @@ extension UIImageView {
     /// 容器尺寸由调用方预先固定（卡片图片条 216 高、宽按宽高比预留），
     /// 本方法不改布局、不跳动；小图失败不挡原图加载。
     func bearySetImageWithBlurUp(url: URL?, downsampleToWidth: CGFloat? = nil, onSuccess: ((UIImage) -> Void)? = nil, onFailure: ((BearyImageLoadError) -> Void)? = nil, forceRetry: Bool = false) {
+        // HDR 上屏：与 bearySetImage 同口径（iOS 17+ 开 .high，SDR 不受影响）。
+        if #available(iOS 17.0, *) { preferredImageDynamicRange = .high }
         // 同图重配：目标与当前一致时保留——在途请求（小图或完整图）
         // 继续跑，不取消、不清 nil；完整图已显示，不重下。
         // 只有 URL 变了、或上次两路都已失败（无在途请求、无显示图）
@@ -4221,20 +4233,17 @@ enum BearyImagePrep {
 
     /// 原图剥 GPS（只删定位，保留其他元数据；无 GPS 原样返回；剥失败返 nil）。
     /// 口径同 #1426 实况视频（只删位置项、失败绝不发带 GPS 的原始字节）：
-    /// 用 CGImageDestination 拷源图数据、不重编码像素，只删 GPS 字典。
+    /// 注意：旧实现用 AddImageFromSource 拷源数据、不重编码像素，但它会把源图
+    /// 元数据原样合并进来，只删 key 删不掉 GPS（测试实证：剥完 GPS 字典原样还在）；
+    /// 新实现改走先解码再 AddImage，只删 GPS 字典，其余元数据原样保留，增益图显式加回去。
+    /// 代价是像素重编码（仅有 GPS 的图走这条路，无 GPS 原样返回），质量取 1.0。
     /// HEIC 剥不了 GPS 时返 nil——调用方回落压缩，绝不发带定位的原图。
     static func strippedGPSData(_ data: Data) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        guard let type = CGImageSourceGetType(source) else { return nil }
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
-        guard properties[kCGImagePropertyGPSDictionary] != nil else { return data }
-        var mutableProperties = properties
-        mutableProperties.removeValue(forKey: kCGImagePropertyGPSDictionary)
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, type, 1, nil) else { return nil }
-        CGImageDestinationAddImageFromSource(destination, source, 0, mutableProperties as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return output as Data
+        // 实现见 BearyHDRGainMap.stripGPS：旧实现在这里既丢增益图
+        // （AddImageFromSource 默认不带它），又没真删掉 GPS；
+        // 新实现解码再写盘、增益图显式加回去，其余口径（只删 GPS、无 GPS 原样返回、
+        // 剥失败返 nil）一字不动。
+        BearyHDRGainMap.stripGPS(data)
     }
 }
 

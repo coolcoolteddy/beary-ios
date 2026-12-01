@@ -280,6 +280,12 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         neighborImageView.translatesAutoresizingMaskIntoConstraints = false
         neighborImageView.isHidden = true
         view.addSubview(neighborImageView)
+        // HDR 上屏（与 bearySetImage 同口径）：iOS 17+ 须显式开 .high，灯箱大图才真亮起来；
+        // SDR 内容开 .high 与不开视觉一致（WWDC 2023）。
+        if #available(iOS 17.0, *) {
+            imageView.preferredImageDynamicRange = .high
+            neighborImageView.preferredImageDynamicRange = .high
+        }
         // 实况覆盖层：与 imageView 同框、随 applyTransform 同步缩放平移；
         // 平时隐藏（原静态图可见），实况就绪后显现，长按播实况。
         let liveOverlay = BearyLivePhotoView(contentMode: .aspectFit)
