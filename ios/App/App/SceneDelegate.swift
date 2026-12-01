@@ -2966,6 +2966,9 @@ final class BearyChromeViewController: UIViewController {
             // 底栏直点、重拍都不经过这里改旗标，根页保持无返回钮。
             friendsVC?.setOpenedFromMessages(friendsOpenedFromMessages)
             friendsOpenedFromMessages = false
+            // 左滑返回收尾兜底（搜索页 pageDidReturn 同口径）：快速反向切回时
+            // 完成分支的 transform 复位可能尚未跑到，进页即复位。
+            friendsVC?.pageDidReturn()
         }
         incomingView.isHidden = false
         // 入场页接管时机不变：切换开始即恢复交互。快速反向切页时，入场页可能
@@ -3567,6 +3570,16 @@ final class BearyChromeViewController: UIViewController {
             }
         }
         vc.onBackToMessages = { [weak self] in self?.showPage(.messages) }
+        // 左边缘右滑返回：手势开拖时亮出消息页作底层画面（滑开处露消息页而非空底），
+        // 取消时藏回；完成走 onBackToMessages → showPage(.messages) 接管显隐。
+        vc.onEdgeSwipeUnderlyingVisibility = { [weak self] reveal in
+            guard let self = self else { return }
+            if reveal {
+                self.messagesVC?.view.isHidden = false
+            } else if self.currentPage == .friends {
+                self.messagesVC?.view.isHidden = true
+            }
+        }
         addPageVC(vc, page: .friends)
         friendsVC = vc
         vc.applyHeaderTopInset(visible: false)
