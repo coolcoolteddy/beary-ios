@@ -1112,7 +1112,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         }
     }
 
-    /// 系统验证框：平台验证器创建凭证（已绑凭证走 excludeCredentials，不重复建）。
+    /// 系统验证框：平台验证器创建凭证（已绑凭证走 excludeCredentials，iOS 17.4+ 才有）。
     private func presentPasskeyRegistration(challenge: Data, name: String, userId: Data, excludeCredentials: [PasskeyCredentialDescriptor]) {
         let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: "teddyhn.com")
         let request = provider.createCredentialRegistrationRequest(challenge: challenge, name: name, userID: userId)
@@ -1120,7 +1120,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
             guard let id = item.id, let data = Data(base64URLEncoded: id) else { return nil }
             return ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: data)
         }
-        if !descriptors.isEmpty {
+        if !descriptors.isEmpty, #available(iOS 17.4, *) {
             request.excludedCredentials = descriptors
         }
         let controller = ASAuthorizationController(authorizationRequests: [request])
@@ -1168,12 +1168,12 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
 extension BearySecuritySettingsViewController: ASAuthorizationControllerDelegate {
     func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
         guard let credential = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration,
-              let attestationObject = credential.rawAttestationObject,
-              let clientDataJSON = credential.rawClientDataJSON else {
+              let attestationObject = credential.rawAttestationObject else {
             isRegisteringPasskey = false
             BearyToast.show(in: view, message: NSLocalizedString("settings.security.passkey_add_failed", comment: ""))
             return
         }
+        let clientDataJSON = credential.rawClientDataJSON
         let registration = PasskeyRegistration(
             id: credential.credentialID.base64URLEncodedString(),
             rawId: credential.credentialID.base64URLEncodedString(),
