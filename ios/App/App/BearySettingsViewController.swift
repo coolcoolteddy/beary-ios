@@ -2143,8 +2143,8 @@ final class BearySettingsViewController: UIViewController {
     /// 放后台跑；设备侧退出即最终态，服务端会话自行过期，想回来就重登。
     /// 后台 POST 的成败不改本地结论、不弹提示。
     @objc private func logoutButtonTapped() {
-        BearyConfirmSheet.show(from: self, title: "退出登录", message: "退出登录后，已同步的日记与回收站缓存会从本设备清除；未发布的草稿仍保留，登录同一账号后可继续编辑。", actions: [
-            BearyConfirmSheet.Action(title: "退出登录", style: .destructive) { [weak self] in
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.logout_confirm_title", comment: ""), message: NSLocalizedString("settings.logout_confirm_message", comment: ""), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.logout_confirm_title", comment: ""), style: .destructive) { [weak self] in
                 guard let self = self else { return }
                 // 第七轮审计 03：登出回包账号绑定——发起时捕获账号 ID＋authEpoch，
                 // 回包先校验；已切号时只定向清发起账号，不碰当前号、不清 cookie、
@@ -2185,7 +2185,7 @@ final class BearySettingsViewController: UIViewController {
                     self.onClose?()
                 }
             },
-            BearyConfirmSheet.Action(title: "取消", style: .cancel, handler: nil),
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: nil),
         ])
     }
 
