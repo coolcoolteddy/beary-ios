@@ -6890,10 +6890,12 @@ class BearyTimelineViewController: UIViewController {
         for visibleCell in tableView.visibleCells {
             guard let timelineCell = visibleCell as? BearyTimelineCell else { continue }
             guard let indexPath = tableView.indexPath(for: timelineCell) else { continue }
-            guard indexPath.section < sections.count, indexPath.row < sections[indexPath.section].entries.count else { continue }
+            guard indexPath.section < sections.count,
+                  let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
+                  entryRow < sections[indexPath.section].entries.count else { continue }
             timelineCell.setTimelineLineEdges(
-                isFirstInDay: indexPath.row == 0,
-                isLastInDay: indexPath.row == sections[indexPath.section].entries.count - 1
+                isFirstInDay: entryRow == 0,
+                isLastInDay: entryRow == sections[indexPath.section].entries.count - 1
             )
         }
         // 追加项二：数据重载后重算悬浮头（滚动事件未必触发时仍跟随）。
@@ -7279,7 +7281,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         cell.onTagTapped = { [weak self] tag in self?.onOpenTag?(tag) }
         cell.onMoreEntry = { [weak self] entry, _ in self?.presentTimelineMoreMenu(entry: entry) }
         // N7：复用独立文件内的查看器，全屏模态弹出（已弹出时不叠加、减动效直显）。
-        let viewerEntry = sections[indexPath.section].entries[indexPath.row]
+        let viewerEntry = sections[indexPath.section].entries[entryRow]
         cell.onTapImages = { [weak self] keys, index, originFrame, thumbnail in
             guard let self = self, self.presentedViewController == nil else { return }
             self.presentImageViewer(imageKeys: keys, liveVideos: viewerEntry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame)
