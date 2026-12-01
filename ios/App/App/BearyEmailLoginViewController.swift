@@ -450,7 +450,9 @@ final class BearyEmailLoginViewController: UIViewController {
             title = NSLocalizedString("login.email.login", comment: "")
             enabled = !normalizedEmail().isEmpty && !(passwordField.text ?? "").isEmpty && !isPasswordLoggingIn
         } else if step == .code {
-            title = NSLocalizedString("login.email.login", comment: "")
+            // 验证码步是新用户注册路：按钮不说「登录」，走新 key「继续」；
+            // 密码模式仍是回头用户登录，沿用 login.email.login。
+            title = NSLocalizedString("login.email.continue", comment: "")
             enabled = !(codeField.text ?? "").isEmpty && !isVerifying
         } else {
             title = NSLocalizedString("login.email.next", comment: "")
