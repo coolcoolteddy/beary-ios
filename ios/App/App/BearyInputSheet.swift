@@ -122,23 +122,24 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
-        buttonStack.spacing = 8
-        let confirmButton = BearyButton(style: .primaryPill(.ink))
+        buttonStack.spacing = BearySpace.lg
+        // 清除行与确定钮不同类：清除进一张单行 destructive 卡，放在确定钮上方；
+        // 确定钮是底部单独主按钮（sheetPrimary，带 1pt ink 25% 描边）。
+        if onClear != nil {
+            let clearCard = BearySheetCardView()
+            let clearRow = BearySheetCardView.makeActionRow(title: NSLocalizedString("common.clear", comment: ""), textColor: BearyColors.destructiveText, isSelected: false, isEnabled: true)
+            clearRow.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
+            clearRow.bearyAddPressFeedback()
+            clearCard.addRow(clearRow, height: BearyButtonStyle.primaryPill(.ink).height)
+            buttonStack.addArrangedSubview(clearCard)
+        }
+        let confirmButton = BearyButton.sheetPrimary()
         confirmButton.translatesAutoresizingMaskIntoConstraints = false
         confirmButton.setTitle("确定", for: .normal)
         confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
         buttonStack.addArrangedSubview(confirmButton)
         confirmButton.heightAnchor.constraint(equalToConstant: confirmButton.style.height).isActive = true
-        if onClear != nil {
-            let clearButton = BearyButton(style: .destructiveOutline(.regular))
-            clearButton.translatesAutoresizingMaskIntoConstraints = false
-            clearButton.setTitle("清除", for: .normal)
-            clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
-            clearButton.bearyAddPressFeedback()
-            buttonStack.addArrangedSubview(clearButton)
-            clearButton.heightAnchor.constraint(equalToConstant: clearButton.style.height).isActive = true
-        }
         view.addSubview(buttonStack)
 
         // 滚动区底边贴按钮组顶边（999：横屏小屏键盘顶过低、按钮组本身已超出

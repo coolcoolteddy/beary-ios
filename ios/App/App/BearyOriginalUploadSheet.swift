@@ -113,13 +113,17 @@ final class BearyOriginalUploadSheetViewController: UIViewController, BearySyste
         originalButton.addTarget(self, action: #selector(originalTapped), for: .touchUpInside)
         originalButton.bearyAddPressFeedback()
         originalButton.accessibilityLabel = model.isPlus ? "原图，共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes))，\(model.count) 张照片" : "原图，仅 Plus 会员，共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes))，\(model.count) 张照片"
-        view.addSubview(originalButton)
 
         configureOptionButton(compressedButton, title: "压缩", subtitle: "约 \(BearyOriginalUploadSheet.formattedSize(model.compressedBytes)) · \(model.count) 张照片", showsCrown: false)
         compressedButton.addTarget(self, action: #selector(compressedTapped), for: .touchUpInside)
         compressedButton.bearyAddPressFeedback()
         compressedButton.accessibilityLabel = "压缩，约 \(BearyOriginalUploadSheet.formattedSize(model.compressedBytes))，\(model.count) 张照片"
-        view.addSubview(compressedButton)
+
+        // 两个 64pt 选项行合成一张分组卡（行间 1px 分隔线，取代原先 12 间距）。
+        let optionsCard = BearySheetCardView()
+        optionsCard.addRow(originalButton)
+        optionsCard.addRow(compressedButton)
+        view.addSubview(optionsCard)
 
         footnoteLabel.text = model.oversizeCount > 0 ? "其中 \(model.oversizeCount) 张原图超过 5MB，改用压缩上传" : nil
         footnoteLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 12))
@@ -136,26 +140,22 @@ final class BearyOriginalUploadSheetViewController: UIViewController, BearySyste
             titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + 14),
             titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             titleLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            originalButton.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
-            originalButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            originalButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            optionsCard.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.md),
+            optionsCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            optionsCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             originalButton.heightAnchor.constraint(equalToConstant: 64),
-            compressedButton.topAnchor.constraint(equalTo: originalButton.bottomAnchor, constant: 12),
-            compressedButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            compressedButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             compressedButton.heightAnchor.constraint(equalToConstant: 64),
-            footnoteLabel.topAnchor.constraint(equalTo: compressedButton.bottomAnchor, constant: 12),
+            footnoteLabel.topAnchor.constraint(equalTo: optionsCard.bottomAnchor, constant: BearySpace.md),
             footnoteLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             footnoteLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
         ])
     }
 
-    /// 选项行：surface2 底＋12 圆角；左列标题 15 半粗＋副文案 12 灰；非 Plus
-    /// 的原图行右端挂皇冠（与个人页皇冠同款资产），点按后走 Plus 提示。
+    /// 选项行（2026-11-30 Li 定分组口径）：行本身透明、卡片供底与描边；
+    /// 左列标题 15 半粗＋副文案 12 灰；非 Plus 的原图行右端挂皇冠（与个人页
+    /// 皇冠同款资产），点按后走 Plus 提示。
     private func configureOptionButton(_ button: UIButton, title: String, subtitle: String, showsCrown: Bool) {
-        button.backgroundColor = BearyColors.surface2
-        button.layer.cornerRadius = 12
-        button.clipsToBounds = true
+        button.backgroundColor = .clear
         button.translatesAutoresizingMaskIntoConstraints = false
         let titleLabel = UILabel()
         titleLabel.text = title
@@ -228,7 +228,7 @@ final class BearyOriginalUploadSheetViewController: UIViewController, BearySyste
     }
 
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高；宽/字号档变化时跟帧补齐。
-    /// 高 = 顶留白＋标题＋两行（64＋12＋64）＋脚注（有则 12＋文案高）＋底部留白。
+    /// 高 = 顶留白＋标题＋分组卡两行（64＋1px 分隔线＋64）＋脚注（有则 12＋文案高）＋底部留白。
     /// extraBottomInset 只在进场前（未进窗口、安全区为 0）用调用方的安全区补齐。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         let width = view.bounds.width > 0 ? view.bounds.width : 375
@@ -237,7 +237,7 @@ final class BearyOriginalUploadSheetViewController: UIViewController, BearySyste
         let bottomPad = safeBottom + BearySheetChrome.listBottomPadding
         let titleHeight = titleLabel.intrinsicContentSize.height
         let topHeight = BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + 14 + titleHeight + 12
-        var contentHeight: CGFloat = 64 + 12 + 64
+        var contentHeight: CGFloat = 64 + (1.0 / UIScreen.main.scale) + 64
         if !footnoteLabel.isHidden {
             let footnoteHeight = footnoteLabel.sizeThatFits(CGSize(width: max(width - 40, 0), height: CGFloat.greatestFiniteMagnitude)).height
             contentHeight += 12 + footnoteHeight

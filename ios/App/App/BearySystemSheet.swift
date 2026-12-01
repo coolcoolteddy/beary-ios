@@ -13,8 +13,9 @@ import UIKit
 // BearySheetKeyboardAvoidance 做（只跟停靠键盘，浮动/分屏不动，旧口径）；
 // 登录页自带 inset 处理，不动。
 // 系统 sheet 做不到旧容器那套，迁移带来的变化（见 PR 正文）：背后页面不再
-// 缩 0.92（只压暗）；面板底色透明、走系统液态玻璃（2026-11-25 Li 定），
-// 2026-11-27 起再铺一层无色超薄材质背板盖住系统玻璃的颜色与上下亮边；
+// 缩 0.92（只压暗）；面板底色实色 surface3、不透底（2026-11-30 Li 定，
+// 作废 2026-11-25 无色液态玻璃口径——玻璃本身半透、透出背后内容；无色
+// 超薄材质背板已删。顶栏／底栏／登录弹窗的玻璃不动，只改底部弹窗）；
 // 出现/消失走系统弹簧，不再是 0.38s/damping 0.7 定制弹簧；iPad 宽屏 600
 // iPad 宽屏 600 居中靠 widthFollowsPreferredContentSizeWhenEdgeAttached 保证。
 // 部署目标 iOS 16.0。
@@ -40,8 +41,9 @@ enum BearySystemSheet {
     /// dismissable=false 时：isModalInPresentation=true（禁下滑关闭）、不挂点外关闭手势、
     /// 抓手隐藏——供强制更新这类不可关闭的 sheet 用；其余 sheet 一律默认 true。
     static func present(_ sheet: UIViewController, from presenter: UIViewController, dismissable: Bool = true, completion: (() -> Void)? = nil) {
-        // 面板透明：系统 sheet 自带液态玻璃底，实色会盖住它（2026-11-25 Li 定）。
-        sheet.view.backgroundColor = .clear
+        // 面板实色不透底（2026-11-30 Li 定，作废 11-25 无色液态玻璃口径）：
+        // 玻璃半透、透出背后内容；改走实色 surface3（浅 #F5F5F5／深 #18181C）。
+        sheet.view.backgroundColor = BearyColors.surface3
         sheet.loadViewIfNeeded()
         let presenterWidth = presenter.view.bounds.width
         let sheetWidth: CGFloat = presenterWidth >= 821 ? min(600, presenterWidth - 32) : presenterWidth
@@ -70,12 +72,12 @@ enum BearySystemSheet {
     /// 调用方须先 loadViewIfNeeded＋layoutIfNeeded 算好 preferredContentSize，
     /// 再调本方法（登录页 make() 内即此顺序）。
     static func configure(_ sheet: UIViewController, dismissable: Bool = true) {
-        // 面板透明：系统 sheet 自带液态玻璃底，实色会盖住它（2026-11-25 Li 定）。
-        sheet.view.backgroundColor = .clear
+        // 面板实色不透底（2026-11-30 Li 定，作废 11-25 无色液态玻璃口径）：
+        // 玻璃半透、透出背后内容；改走实色 surface3（浅 #F5F5F5／深 #18181C）。
+        // 无色超薄材质背板已删（installGlassBackdrop 随之删除）；各 sheet VC
+        // 自己的 view.backgroundColor = .clear 先跑、本方法后跑，以这里为准。
+        sheet.view.backgroundColor = BearyColors.surface3
         sheet.modalPresentationStyle = .pageSheet
-        // 无色背板（2026-11-27 修）：iOS 26+ 系统液态玻璃自带颜色与上下亮边，
-        // 在内容最底层铺一层无色无亮面的超薄材质盖住它，见 installGlassBackdrop。
-        installGlassBackdrop(for: sheet)
         guard let spc = sheet.sheetPresentationController else { return }
         spc.prefersGrabberVisible = dismissable
         spc.preferredCornerRadius = BearySheetChrome.topCornerRadius
@@ -106,44 +108,6 @@ enum BearySystemSheet {
             let maxHeight = context.maximumDetentValue * maxHeightRatio
             guard contentHeight > 0 else { return maxHeight * 0.5 }
             return min(contentHeight, maxHeight)
-        }
-    }
-
-    /// 底 sheet 无色背板（2026-11-27 修，Li 反馈三问题之二／三）：
-    /// iOS 26+ 系统 sheet 的液态玻璃底自带颜色（折射背后内容）与上下亮边
-    /// （玻璃高光，深色下整片泛白，见 BearyProgressiveBlur 的 iOS 27 实机注释）；
-    /// 在内容最底层铺一层 .systemUltraThinMaterial（随深浅自适应、无 tint、
-    /// 无亮面，垫片同款已验证口径），把系统玻璃的亮边与颜色盖住，仍保留透
-    /// 明模糊的玻璃感。26 以下无液态玻璃、不铺（旧材质底无此问题）。
-    /// 只铺一次（configure 会被 present 与登录 make 两路调，重复调不重复铺）。
-    private static func installGlassBackdrop(for sheet: UIViewController) {
-        if #available(iOS 26.0, *) {
-            guard let view = sheet.view else { return }
-            guard !view.subviews.contains(where: { $0 is BearySheetGlassBackdrop }) else { return }
-            let backdrop = BearySheetGlassBackdrop()
-            backdrop.translatesAutoresizingMaskIntoConstraints = false
-            view.insertSubview(backdrop, at: 0)
-            NSLayoutConstraint.activate([
-                backdrop.topAnchor.constraint(equalTo: view.topAnchor),
-                backdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                backdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                backdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            ])
-        }
-    }
-
-    /// 背板本体：超薄材质＋圆角与 sheet 同值＋不拦截触摸。
-    /// 用独立子类只为防重入判重（按类型查），无其他行为。
-    private final class BearySheetGlassBackdrop: UIVisualEffectView {
-        init() {
-            super.init(effect: UIBlurEffect(style: .systemUltraThinMaterial))
-            isUserInteractionEnabled = false
-            layer.cornerRadius = BearySheetChrome.topCornerRadius
-            clipsToBounds = true
-        }
-
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
         }
     }
 
@@ -253,5 +217,113 @@ final class BearySheetKeyboardAvoidance {
             self?.onKeyboardTopChange(keyboardTop)
             self?.view?.layoutIfNeeded()
         }
+    }
+}
+
+/// 底部弹窗里的分组卡片（Threads 式分组，2026-11-30 Li 定）：
+/// 同类操作／选项合成一张圆角卡，行间细分隔线；卡底 sheetCard、1pt ink 25%
+/// 描边、圆角 single（12）。放本文件里：底部 sheet 的共用基础设施已在此，
+/// 不另开文件（新文件须在工程里逐 target 注册）。
+/// 卡片边界主要靠描边＋圆角剪影＋16pt 边距认出：浅色卡白对弹窗底 surface3
+/// #F5F5F5 仅约 1.09:1、深色 surface2 对 #18181C 约 1.13:1，底色差本身
+/// 不够；描边实效浅约 #B8B8B8／深约 #4F4F51，边界约 1.78:1／2.22:1。
+final class BearySheetCardView: UIView {
+
+    private let stackView = UIStackView()
+    private var rowCount = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = BearyColors.sheetCard
+        layer.cornerRadius = BearyCorners.single
+        layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.ink, 0.25)
+        layer.borderWidth = 1
+        clipsToBounds = true
+        stackView.translatesAutoresizingMaskIntoConstraints = false
+        stackView.axis = .vertical
+        stackView.spacing = 0
+        addSubview(stackView)
+        NSLayoutConstraint.activate([
+            stackView.topAnchor.constraint(equalTo: topAnchor),
+            stackView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stackView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// 往卡里加一行。首行不加分隔线，其后每行先在行顶挂一条 1px 分隔线
+    ///（line 色、左缩 16、右缘贴卡边）；分隔线是行视图的子视图——直接
+    /// 放进 stack 会与 stack 的 cross-axis 约束冲突。
+    /// height 传 nil 时行高走内容自高（如开关行靠上下内边距撑开）。
+    func addRow(_ row: UIView, height: CGFloat? = nil) {
+        row.translatesAutoresizingMaskIntoConstraints = false
+        if rowCount > 0 {
+            let separator = UIView()
+            separator.translatesAutoresizingMaskIntoConstraints = false
+            separator.backgroundColor = BearyColors.line
+            row.addSubview(separator)
+            NSLayoutConstraint.activate([
+                separator.topAnchor.constraint(equalTo: row.topAnchor),
+                separator.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
+                separator.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+                separator.heightAnchor.constraint(equalToConstant: 1.0 / UIScreen.main.scale),
+            ])
+        }
+        stackView.addArrangedSubview(row)
+        if let height {
+            row.heightAnchor.constraint(equalToConstant: height).isActive = true
+        }
+        rowCount += 1
+    }
+
+    /// 分组卡片里的单行操作行（44pt、标题 16 semibold）：确认弹窗的操作钮、
+    /// 输入弹窗的清除行、软更新弹窗的两行共用。样式只分字色：default／取消
+    /// 走 ink，destructive 走 destructiveText 红字；选中行右侧官方
+    /// icon_check（15pt，现行选中口径，不用文字 ✓）＋ .selected trait；
+    /// 标题一律 buttonFont（16 semibold，无 16 bold 语义入口，不另立）。
+    /// 不挂回调：调用方按原有方式 addTarget（确认弹窗用 sender.tag 索引
+    /// actions，流程不动）。
+    static func makeActionRow(title: String, textColor: UIColor, isSelected: Bool, isEnabled: Bool) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.accessibilityLabel = title
+        button.isEnabled = isEnabled
+        button.alpha = isEnabled ? 1.0 : 0.4
+        if isSelected { button.accessibilityTraits.insert(.selected) }
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.text = title
+        label.font = BearyDynamicType.buttonFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = textColor
+        button.addSubview(label)
+        var constraints: [NSLayoutConstraint] = [
+            label.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 16),
+            label.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+        ]
+        if isSelected, let checkImage = BearyIconImages.image(named: "icon_check", pointSize: 15) {
+            let checkView = UIImageView(image: checkImage)
+            checkView.translatesAutoresizingMaskIntoConstraints = false
+            checkView.contentMode = .scaleAspectFit
+            checkView.tintColor = textColor
+            checkView.isUserInteractionEnabled = false
+            button.addSubview(checkView)
+            constraints.append(contentsOf: [
+                checkView.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -16),
+                checkView.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+                checkView.widthAnchor.constraint(equalToConstant: 15),
+                checkView.heightAnchor.constraint(equalToConstant: 15),
+                label.trailingAnchor.constraint(lessThanOrEqualTo: checkView.leadingAnchor, constant: -8),
+            ])
+        } else {
+            constraints.append(label.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -16))
+        }
+        NSLayoutConstraint.activate(constraints)
+        return button
     }
 }
