@@ -8409,13 +8409,8 @@ class BearyProfileViewController: UIViewController {
     /// 露出底下的模块层；两态、无多档停靠。
     /// 上下两条带子已删（2026-11-30 Li 定：带子不该存在）：没有封底带、
     /// 没有模块顶栏；打开是日记滑到底后继续上拉，盖回是模块滚到顶再下滑。
-    /// 首次进个人页日记层轻抬 14pt 又落回一次（持久化标记），是进模块区
-    /// 的唯一提示；均尊重减动效。
+    /// 进模块区的提示是底部开口（2026-12-01 Li 定：首次进页轻抬已删）。
     /// 他人页无模块，抽屉不可用，脚部走原路径一字不动。
-
-    private let drawerLiftAmount: CGFloat = 14
-    private let drawerLiftDelay: TimeInterval = 0.9
-    private let drawerLiftShownDefaultsKey = "bearyProfileModuleDrawerLiftShown"
 
     /// 抽屉可用条件：本人页且未注销（游客／他人页无模块，脚部走原路径）。
     private var drawerAvailable: Bool {
@@ -8430,18 +8425,9 @@ class BearyProfileViewController: UIViewController {
     private var drawerIsOpen = false
     /// 当前抽屉位移：0 = 收起，-openOffset = 打开（拖动与吸附的目标值）。
     private var drawerTranslation: CGFloat = 0
-    /// 首次进页轻抬的临时偏移（0 或 -14），与抽屉位移叠加，不进状态机。
-    private var drawerLiftOffset: CGFloat = 0
-    private var drawerLiftAnimating = false
-    private var drawerLiftWorkItem: DispatchWorkItem?
     private var drawerPanStartTranslation: CGFloat = 0
     /// 拖动开始前吸顶的 alpha（打开时按进度淡出；收起后由滚动回调重算）。
     private var drawerStickyAlphaBeforeDrag: CGFloat = 0
-
-    private var drawerLiftShown: Bool {
-        get { UserDefaults.standard.bool(forKey: drawerLiftShownDefaultsKey) }
-        set { UserDefaults.standard.set(newValue, forKey: drawerLiftShownDefaultsKey) }
-    }
 
     /// 模块层：与日记层同框、插在日记层之下；内容是模块内容视图
     /// （模块组／照片区／地图行），由 layoutModuleLayer 装配。
@@ -8520,7 +8506,6 @@ class BearyProfileViewController: UIViewController {
         if !drawerAvailable, drawerIsOpen {
             drawerIsOpen = false
             drawerTranslation = 0
-            drawerLiftOffset = 0
             applyDrawerTranslation()
             updateStickyHeaderLayout()
             updateProfileCoverScroll(offsetY: tableView.contentOffset.y, topBaseline: -tableView.contentInset.top)
@@ -8587,7 +8572,7 @@ class BearyProfileViewController: UIViewController {
     /// 抽屉位移落位：日记层平移；吸顶按打开进度淡出
     /// （收起时不动，收起完成回调里由滚动回调重算）。
     private func applyDrawerTranslation() {
-        let total = drawerTranslation + drawerLiftOffset
+        let total = drawerTranslation
         tableView.transform = CGAffineTransform(translationX: 0, y: total)
         if drawerTranslation < 0 {
             // 吸顶按打开进度淡出：进度从收起位移（开口条）起算，收起时进度 0、
@@ -8658,7 +8643,6 @@ class BearyProfileViewController: UIViewController {
     @objc private func drawerOpenPanChanged(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
-            cancelDrawerLiftHint()
             drawerPanStartTranslation = drawerTranslation
             drawerStickyAlphaBeforeDrag = stickyHeaderView.alpha
             tableView.isScrollEnabled = false
@@ -8680,7 +8664,6 @@ class BearyProfileViewController: UIViewController {
     @objc private func drawerClosePanChanged(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
-            cancelDrawerLiftHint()
             drawerPanStartTranslation = drawerTranslation
             moduleScrollView.isScrollEnabled = false
         case .changed:
@@ -8692,58 +8675,6 @@ class BearyProfileViewController: UIViewController {
             drawerDragEnded(velocity: pan.velocity(in: view).y)
         default:
             break
-        }
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        scheduleDrawerLiftHintIfNeeded()
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        cancelDrawerLiftHint()
-    }
-
-    /// 首次进个人页：0.9 秒后日记层轻抬 14pt 又落回，只做一次；
-    /// 先动手（滚动／拖动／离页）即取消；减动效不跑。
-    private func scheduleDrawerLiftHintIfNeeded() {
-        guard drawerAvailable, !drawerLiftShown, !UIAccessibility.isReduceMotionEnabled else { return }
-        cancelDrawerLiftHint()
-        let work = DispatchWorkItem { [weak self] in
-            self?.runDrawerLiftHint()
-        }
-        drawerLiftWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + drawerLiftDelay, execute: work)
-    }
-
-    private func runDrawerLiftHint() {
-        guard drawerAvailable, !drawerLiftShown, !drawerIsOpen, drawerTranslation == -drawerPeekRestHeight,
-              tableView.contentOffset.y <= 0, !UIAccessibility.isReduceMotionEnabled else { return }
-        drawerLiftShown = true
-        drawerLiftAnimating = true
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseInOut], animations: {
-            self.drawerLiftOffset = -self.drawerLiftAmount
-            self.applyDrawerTranslation()
-        }, completion: { [weak self] _ in
-            guard let self = self, self.drawerLiftAnimating else { return }
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseInOut], animations: {
-                self.drawerLiftOffset = 0
-                self.applyDrawerTranslation()
-            }, completion: { [weak self] _ in
-                self?.drawerLiftAnimating = false
-            })
-        })
-    }
-
-    /// 取消首次进页轻抬（待跑的延时与进行中的抬起都取消，落回原位）。
-    private func cancelDrawerLiftHint() {
-        drawerLiftWorkItem?.cancel()
-        drawerLiftWorkItem = nil
-        if drawerLiftAnimating {
-            drawerLiftAnimating = false
-            drawerLiftOffset = 0
-            applyDrawerTranslation()
         }
     }
 
@@ -8833,7 +8764,7 @@ class BearyProfileViewController: UIViewController {
             moduleScrollView.transform = .identity
             return
         }
-        let total = drawerTranslation + drawerLiftOffset
+        let total = drawerTranslation
         let naturalTop = topBarView.frame.maxY + moduleScrollView.contentInset.top
         let shift = max(view.bounds.height + total - naturalTop, 0)
         moduleScrollView.transform = CGAffineTransform(translationX: 0, y: shift)
@@ -8856,7 +8787,7 @@ class BearyProfileViewController: UIViewController {
             peekArrowImageView.alpha = 0
             return
         }
-        let total = drawerTranslation + drawerLiftOffset
+        let total = drawerTranslation
         peekArrowImageView.center = CGPoint(
             x: tableView.frame.midX,
             y: view.bounds.height + total + drawerPeekStripHeight / 2
@@ -8883,7 +8814,6 @@ class BearyProfileViewController: UIViewController {
     @objc private func drawerPeekPanChanged(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
-            cancelDrawerLiftHint()
             drawerPanStartTranslation = drawerTranslation
             drawerStickyAlphaBeforeDrag = stickyHeaderView.alpha
             peekPulling = true
@@ -11935,8 +11865,6 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
     /// 下拉拉伸本身的 bounds 驱动重画不受影响，仍跟手。
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
-        // 模块抽屉：先动手即取消首次进页轻抬。
-        cancelDrawerLiftHint()
         profileCoverScrolling = true
         updateFestivalWallpaperVisibility()
         updateProfileCoverVisibility()
