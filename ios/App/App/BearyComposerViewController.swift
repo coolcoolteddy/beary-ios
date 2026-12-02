@@ -4871,16 +4871,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     // MARK: - C1 选择条与已选 Chip 行（替代旧附加选项栏）
 
-    /// 工具栏钮：再点已展开的条即收起，点另一条直接切换；引用面板打开时不切换。
-    private func setToolStrip(_ strip: ToolStrip?) {
-        if quotePanelOpen {
-            showToast(message: "请先关闭引用面板")
-            return
-        }
-        activeToolStrip = (activeToolStrip == strip) ? nil : strip
-        refreshToolStrip()
-    }
-
     /// Chip 行点按：只打开对应条（不做收起切换，Chip 本身就是“已选”指示）。
     private func openToolStrip(_ strip: ToolStrip) {
         if quotePanelOpen { return }
@@ -5473,7 +5463,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     @objc private func didTapRecipientTool() {
         // A2：工具栏 @ 直连选人面板，跳过 @ 选择条（选择条仍由正文下方 @ chip
         // 打开，供已选态清除/重选；@ 提醒无按篇开关）。
-        // 引用面板打开时工具栏本身已藏，此处不再走 setToolStrip 的面板守卫。
+        // 引用面板打开时工具栏本身已藏，此处不再另做面板守卫。
         didTapPickRecipient()
     }
 
