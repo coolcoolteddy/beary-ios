@@ -504,6 +504,8 @@ final class BearyNotificationsViewController: UIViewController {
     private lazy var stateIconView: UIImageView = {
         let iconView = UIImageView()
         iconView.translatesAutoresizingMaskIntoConstraints = false
+        // 展示审计 G6-T1：空态静态信封图标（动态信封退役，见 applyVisibleState）。
+        iconView.image = BearyIconImages.image(named: "icon_mail", pointSize: 36)
         iconView.tintColor = BearyColors.gray
         iconView.contentMode = .scaleAspectFit
         return iconView
@@ -3071,10 +3073,12 @@ final class BearyNotificationsViewController: UIViewController {
         case .empty:
             centralSpinner.stopSpinning()
             errorStateView.isHidden = true
-            stateIconView.isHidden = true
-            // 网页 .empty svg.nb 是 40x40（其余空态数值已对上，不动）；空态用 NB.mail 动态信封。
-            stateMailView.isHidden = false
-            stateMailView.start()
+            // 展示审计 G6-T1：空态改静态信封图标（动态信封弱化；消息页空态
+            // 本就是静态 BearyStateView，此处与之统一）；动态信封视图保留
+            // 在层级里但不再启动（其余态仍隐藏并停动画）。
+            stateIconView.isHidden = false
+            stateMailView.isHidden = true
+            stateMailView.stop()
             stateTitleLabel.isHidden = false
             stateTitleLabel.text = "还没有消息"
             stateSubtitleLabel.isHidden = false
@@ -4617,33 +4621,35 @@ class BearyNotificationCell: UITableViewCell {
     }
 
     /// C-G10：已读态直接改 class——只动高亮与未读点，不重载行。
-    /// 普通行未读底蓝 7%、sys 行蓝 9%（与 configure 同口径）；highlight
+    /// 普通行未读底蓝 3%、sys 行蓝 4%（与 configure 同口径）；highlight
     /// 由调用方按 seen 水印算（未读但已 seen 时高亮灭、点仍亮）。
     func setReadAppearance(isUnread: Bool, isSystemStyle: Bool, highlight: Bool) {
-        applyUnreadHighlight(highlight: highlight, blueAlpha: isSystemStyle ? 0.09 : 0.07, nested: !nestedLineView.isHidden)
+        // 展示审计 G6-H7：未读 wash 浓度下调（sys 9%→4%、普通 7%→3%），蓝点保留。
+        applyUnreadHighlight(highlight: highlight, blueAlpha: isSystemStyle ? 0.04 : 0.03, nested: !nestedLineView.isHidden)
         unreadDotView.isHidden = !isUnread
     }
 
-    /// 卡面类别色（第十轮 #13／#15）：系统卡一律橙底＋深橙图标（已读也不退，
-    /// 橙色类别标记不动；浅色图标走 deepOrangeText）；互动卡未读时蓝底＋蓝图标，
-    /// 已读退回灰底＋墨图标，蓝色只剩未读点／未读背景承担。
+    /// 卡面类别色（第十轮 #13／#15）：系统卡一律灰底＋墨图标（已读也不退；
+    /// 展示审计 G6-H8：橙底橙图标退役）；互动卡未读时灰底＋墨图标（G6-N2：
+    /// 蓝底蓝图标退役），蓝色只剩未读点／未读背景／wash 承担。
     private func applyCardCategoryColors(isSystem: Bool, anyUnread: Bool) {
         if isSystem {
-            avatarImageView.backgroundColor = BearyColors.alpha(BearyColors.orange, 0.14)
-            avatarIconView.tintColor = BearyColors.deepOrangeText
+            // 展示审计 G6-H8：系统信头像橙改墨／灰（橙色只留未读点／角标／wash）。
+            avatarImageView.backgroundColor = BearyColors.alpha(BearyColors.gray, 0.12)
+            avatarIconView.tintColor = BearyColors.ink
         } else if anyUnread {
-            avatarImageView.backgroundColor = BearyColors.alpha(BearyColors.blue, 0.12)
-            avatarIconView.tintColor = BearyColors.blue
+            avatarImageView.backgroundColor = BearyColors.alpha(BearyColors.gray, 0.12)
+            avatarIconView.tintColor = BearyColors.ink
         } else {
             avatarImageView.backgroundColor = BearyColors.alpha(BearyColors.gray, 0.12)
             avatarIconView.tintColor = BearyColors.ink
         }
     }
 
-    /// C-G10：卡面已读态直接改 class——未读底一律蓝 9%；highlight 同上。
+    /// C-G10：卡面已读态直接改 class——未读底一律蓝 4%；highlight 同上。
     /// 类别色同步重算（就地标已读也要把互动卡蓝图标／蓝底退回墨／灰，见上）。
     func setCardReadAppearance(anyUnread: Bool, highlight: Bool, isSystem: Bool) {
-        applyUnreadHighlight(highlight: highlight, blueAlpha: 0.09, nested: false)
+        applyUnreadHighlight(highlight: highlight, blueAlpha: 0.04, nested: false)
         unreadDotView.isHidden = !anyUnread
         applyCardCategoryColors(isSystem: isSystem, anyUnread: anyUnread)
     }
@@ -4683,7 +4689,7 @@ class BearyNotificationCell: UITableViewCell {
     }
 
     /// 折叠卡卡面：系统卡橙 14% 底 + mail 图，互动卡未读蓝 12% 底 + heart 图、
-    /// 已读灰底＋墨图标（第十轮 #15）；未读底一律蓝 9%（网页 .nt-item.sys.unread，
+    /// 已读灰底＋墨图标（第十轮 #15）；未读底一律蓝 4%（网页 .nt-item.sys.unread，
     /// 互动卡同样带 sys 类）。
     /// - Parameter mergedList: 合并消息页与通知详情页时 true：分隔线缩进 16、
     ///   标题/摘要不用 1.5 倍行高、头像垂直居中、标题／摘要间距 5（与私信行一致），
@@ -4696,7 +4702,7 @@ class BearyNotificationCell: UITableViewCell {
         avatarRetryURL = nil
         avatarRetryActorName = ""
         avatarRetryButton.isHidden = true
-        applyUnreadHighlight(highlight: highlight, blueAlpha: 0.09, nested: false)
+        applyUnreadHighlight(highlight: highlight, blueAlpha: 0.04, nested: false)
         unreadDotView.isHidden = !anyUnread
         applyCardCategoryColors(isSystem: isSystem, anyUnread: anyUnread)
         popperView.stop()
@@ -4829,9 +4835,9 @@ class BearyNotificationCell: UITableViewCell {
         chevronView.isHidden = true
         applyBodyStackTrailing()
 
-        // 未读底：普通行蓝 7%、sys 行（含信件行）蓝 9%（网页 .nt-item.unread / .sys.unread）。
+        // 未读底：普通行蓝 3%、sys 行（含信件行）蓝 4%（网页 .nt-item.unread / .sys.unread）。
         // 高亮走 unreadBgView（嵌套行从竖线右侧起），点只看未读。
-        applyUnreadHighlight(highlight: highlight, blueAlpha: isSystemStyle ? 0.09 : 0.07, nested: nested)
+        applyUnreadHighlight(highlight: highlight, blueAlpha: isSystemStyle ? 0.04 : 0.03, nested: nested)
         unreadDotView.isHidden = !isUnread
 
         if isSystemStyle {
@@ -4843,10 +4849,9 @@ class BearyNotificationCell: UITableViewCell {
             avatarRetryButton.isHidden = true
             // system 行标题含“成就/徽章”时用 popper（礼花）图，否则 mail 图；
             // letter 行恒为 mail 图（网页 ntOne 两分支同口径）。
-            // 第十轮 #13：系统图标浅色走 deepOrangeText（#C2410C，淡橙底上约 5.18:1；
-            // 原 orange 亮橙仅约 2.20:1），深色与 orange 同值不变；底仍保留淡橙 14%。
-            avatarImageView.backgroundColor = BearyColors.alpha(BearyColors.orange, 0.14)
-            avatarIconView.tintColor = BearyColors.deepOrangeText
+            // 展示审计 G6-H8：系统图标改墨／灰底（原 deepOrangeText 淡橙底口径退役）。
+            avatarImageView.backgroundColor = BearyColors.alpha(BearyColors.gray, 0.12)
+            avatarIconView.tintColor = BearyColors.ink
             // C-G2：同上，空串标题回退（网页 || 语义）。
             let rawTitle = item.title ?? ""
             let titleText = rawTitle.isEmpty ? (itemType == "letter" ? "消息" : "通知") : rawTitle
@@ -4975,7 +4980,7 @@ class BearyNotificationCell: UITableViewCell {
         applyBodyStackTrailing()
 
         let anyUnread = members.contains(where: { ($0.read ?? true) == false })
-        applyUnreadHighlight(highlight: highlight, blueAlpha: 0.07, nested: nested)
+        applyUnreadHighlight(highlight: highlight, blueAlpha: 0.03, nested: nested)
         unreadDotView.isHidden = !anyUnread
 
         // 头像组：≤4 人全显示，超 4 人前 3 个头像＋第 4 个圆“+数字”。
