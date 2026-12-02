@@ -91,7 +91,12 @@ enum BearyDMStore {
     // 同步入口（会话列表合并）经 syncOnIO，队列内重入直接执行不死锁。
     private static let ioQueueKey = DispatchSpecificKey<Void>()
     private static let ioQueue: DispatchQueue = {
-        let queue = DispatchQueue(label: "beary.dmStore.io", qos: .utility)
+        // 完成回调挂用户可见状态（发送态／会话列表新鲜度），主线程同步入口
+        // 也等这条队列：.utility 在机器忙时会被饿死几十秒——2026-11-30 主线
+        // CI 上 5000 条 save 的回调 30 秒没到、测试超时，同机 2000 条 save
+        // 随后 0.07 秒完成，排除性能回归。编码＋写盘本身短、又全在后台，
+        // 提级不挡主线程，只让它在忙时也能排上队。
+        let queue = DispatchQueue(label: "beary.dmStore.io", qos: .userInitiated)
         queue.setSpecific(key: ioQueueKey, value: ())
         return queue
     }()

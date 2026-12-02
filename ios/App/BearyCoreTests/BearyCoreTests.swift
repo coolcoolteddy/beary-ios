@@ -736,6 +736,13 @@ final class BearyAccountLoadStalenessTests: XCTestCase {
 final class BearyDMStoreBackgroundTests: XCTestCase {
     private var accountId: Int = 0
 
+    /// 后台完成等待上限：回调从私信串行队列来，耗时随机器负载走（2026-11-30
+    /// 主线 CI 上 5000 条 save 的回调 30 秒没到；同机 2000 条 save 随后 0.07 秒
+    /// 完成，不是性能回归）。本类断的是入队耗时（0.5 秒，调用线程上量）与往返
+    /// 完整，不是完成耗时；上限放宽到 120 秒，只防真卡死，不拿机器抖动当失败。
+    /// 120 秒按实测卡顿（约 35–45 秒）留了约 3 倍余量。
+    private static let completionTimeout: TimeInterval = 120
+
     override func setUp() {
         super.setUp()
         accountId = Int.random(in: 1_000_000...9_999_999)
@@ -764,7 +771,7 @@ final class BearyDMStoreBackgroundTests: XCTestCase {
             saved = result
             exp.fulfill()
         }
-        wait(for: [exp], timeout: 30)
+        wait(for: [exp], timeout: Self.completionTimeout)
         return saved
     }
 
@@ -775,7 +782,7 @@ final class BearyDMStoreBackgroundTests: XCTestCase {
             loaded = result
             exp.fulfill()
         }
-        wait(for: [exp], timeout: 30)
+        wait(for: [exp], timeout: Self.completionTimeout)
         return loaded
     }
 
@@ -810,7 +817,7 @@ final class BearyDMStoreBackgroundTests: XCTestCase {
         let enqueueElapsed = CFAbsoluteTimeGetCurrent() - start
         XCTAssertFalse(completed, "saveMessages 回调不得同步触发：整库编码写盘必须已离队到后台")
         XCTAssertLessThan(enqueueElapsed, 0.5, "2000 条入队只应是微秒级：调用线程不得做整库编码写盘")
-        wait(for: [exp], timeout: 30)
+        wait(for: [exp], timeout: Self.completionTimeout)
         XCTAssertTrue(completed)
         XCTAssertEqual(load(peerId: 13).count, 2000)
     }
@@ -830,7 +837,7 @@ final class BearyDMStoreBackgroundTests: XCTestCase {
                 }
             }
         }
-        wait(for: [exp], timeout: 30)
+        wait(for: [exp], timeout: Self.completionTimeout)
         XCTAssertEqual(load(peerId: 14).map { $0.id ?? -1 }, Array(1...100))
         for i in 5..<10 {
             XCTAssertEqual(load(peerId: 100 + i).count, 20)
@@ -852,7 +859,7 @@ final class BearyDMStoreBackgroundTests: XCTestCase {
             }
             let enqueueElapsed = CFAbsoluteTimeGetCurrent() - start
             XCTAssertLessThan(enqueueElapsed, 0.5, "本地文件 \(count) 条时调用线程仍只应入队")
-            wait(for: [exp], timeout: 30)
+            wait(for: [exp], timeout: Self.completionTimeout)
             XCTAssertEqual(loaded.count, count)
         }
     }
@@ -868,7 +875,7 @@ final class BearyDMStoreBackgroundTests: XCTestCase {
             merged = result
             exp.fulfill()
         }
-        wait(for: [exp], timeout: 30)
+        wait(for: [exp], timeout: Self.completionTimeout)
         XCTAssertEqual(merged.map { $0.peer?.id ?? -1 }, [18, 17])
         XCTAssertEqual(merged.first?.unreadCount, 3)
         XCTAssertNil(merged.last?.unreadCount)
@@ -887,7 +894,7 @@ final class BearyDMStoreBackgroundTests: XCTestCase {
             XCTAssertTrue(result.isEmpty)
             exp2.fulfill()
         }
-        wait(for: [exp1, exp2], timeout: 30)
+        wait(for: [exp1, exp2], timeout: Self.completionTimeout)
     }
 }
 
