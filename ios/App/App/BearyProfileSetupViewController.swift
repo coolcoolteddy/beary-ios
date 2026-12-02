@@ -116,7 +116,6 @@ final class BearyProfileSetupViewController: UIViewController {
             checkIcon.heightAnchor.constraint(equalToConstant: 24),
         ])
         checkButton.addTarget(self, action: #selector(checkButtonTapped), for: .touchUpInside)
-        view.addSubview(checkButton)
         NSLayoutConstraint.activate([
             checkButton.topAnchor.constraint(equalTo: view.topAnchor, constant: 60),
             checkButton.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor),
@@ -127,6 +126,7 @@ final class BearyProfileSetupViewController: UIViewController {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.keyboardDismissMode = .interactive
         view.addSubview(scrollView)
+        view.addSubview(checkButton)
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical
         contentStack.alignment = .fill
