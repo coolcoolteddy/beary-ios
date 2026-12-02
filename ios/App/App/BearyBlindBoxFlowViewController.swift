@@ -1834,7 +1834,7 @@ final class BearyBlindBoxFlowViewController: UIViewController {
     @objc private func emoteAddTapped() {
         guard let exchangeId = exchangeId, reactBusy == false, withdrawBusy == false else { return }
         if presentedViewController != nil { return }
-        // 选择器本身只出熊脸（BearyEmoteKeys.bearFaces），与小熊回应墙同口径。
+        // 选择器本身只出熊脸（BearyEmoteKeys.bearMoodKeysActive），与小熊回应墙同口径。
         let sheet = BearyEmotePickerSheetViewController()
         // 第 19 轮审计 B4：点选不在 Sheet 里播回应音，改由下方成功分支播一次。
         sheet.playsPickSound = false
