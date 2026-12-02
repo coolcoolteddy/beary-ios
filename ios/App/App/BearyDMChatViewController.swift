@@ -1,4 +1,5 @@
 import UIKit
+import AVFoundation
 import Network
 
 // MARK: - 私信：会话页（聊天页，modal 全屏）
@@ -144,6 +145,57 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     private var pendingLocalImages: [String: UIImage] = [:]
     /// 图片上传在途（localKey 集）：同图上传中不再重复起传。
     private var imageUploadingKeys = Set<String>()
+    /// 私信语音（2026-12-02 Li 定做）：输入条右侧麦克风（与发送钮同槽互换，
+    /// 见 updateMicButtonVisibility），按住录音、松开发送、上滑取消；
+    /// 未回之前与加号同门控（对方没回不显示，见 updatePlusButtonVisibility）。
+    private let micButton = BearyHit44Button(type: .system)
+    /// 麦克风布局：钮 32（视觉）＋右距 16，与发送钮同槽（同 trailing、
+    /// 同 centerY，见 setupInputBar）；输入框右距仍锚发送钮，不随互换跳动。
+    private static let micButtonSide: CGFloat = 32
+    private static let micButtonTrailing: CGFloat = 16
+    /// 录音条（录音中盖住整条输入栏）：红点＋计时＋实时波形＋× 取消；
+    /// 上滑超阈值即待取消态（提示变“松开取消”）。
+    private let recordBar = UIView()
+    private let recordDotView = UIView()
+    private let recordTimerLabel = UILabel()
+    private let recordWaveformView = BearyVoiceWaveformView()
+    private let recordHintLabel = UILabel()
+    private let recordCancelButton = BearyHit44Button(type: .system)
+    /// 录音态：录音器／落盘地址／开始时刻／0.1s 计时器／实时音量采样／
+    /// 上滑待取消／手指仍按住（权限回包时复核）／按下时手指纵坐标。
+    private var voiceRecorder: AVAudioRecorder?
+    private var voiceRecordURL: URL?
+    private var voiceRecordStartDate: Date?
+    private var voiceRecordTimer: Timer?
+    private var voiceLiveSamples: [CGFloat] = []
+    private var voiceCancelArmed = false
+    private var voicePressActive = false
+    private var voicePressStartY: CGFloat = 0
+    private var voiceRecordDotOn = true
+    /// 语音上传在途（localKey 集）：同条上传中不再重复起传（与图片同口径）。
+    private var voiceUploadingKeys = Set<String>()
+    /// 待发语音行的本地音频地址（localKey → 录音文件 URL）：服务端行认领后即丢；
+    /// 重启恢复的待发凭落盘字节（见 BearyDMStore.pendingAudioData）。
+    private var pendingLocalAudio: [String: URL] = [:]
+    /// 语音播放：当前播放器／在播消息键／0.1s 进度计时器／波形采样内存缓存
+    ///（audioKey 或 localKey → 48 点峰值；下载音频另有磁盘缓存，见 voiceAudioCacheURL）。
+    private var voicePlayer: AVAudioPlayer?
+    private var voicePlayingKey: String?
+    private var voicePlaybackTimer: Timer?
+    private var voiceSamplesCache: [String: [CGFloat]] = [:]
+    private var voiceInterruptionObserver: NSObjectProtocol?
+    /// 录音常量：最长 60 秒（到点自动发）、最短 1 秒（不足作废）、
+    /// 上滑取消阈值 60pt、波形显示点数 48、首次录音提示只弹一次、
+    /// 计时器 0.1s 一拍、长按 0.15s 起录、按住可滑 200pt。
+    private static let voiceMaxSeconds: TimeInterval = 60
+    private static let voiceMinSeconds: TimeInterval = 1
+    private static let voiceCancelSlideUp: CGFloat = 60
+    private static let voiceWaveformBarCount = 48
+    private static let voiceMeterInterval: TimeInterval = 0.1
+    private static let voicePressDuration: TimeInterval = 0.15
+    private static let voicePressMovement: CGFloat = 200
+    private static let voiceHintShownDefaultsKey = "beary_dm_voice_hint_shown"
+    private static let voicePlaceholderSamples: [CGFloat] = Array(repeating: 0.4, count: 24)
     /// 加号布局：左距 8 ＋ 钮 32 ＋ 间隙 8 ＝ 输入框左距 48（加号显示时）；
     /// 加号隐藏时输入框左距 16。多行判定的窄宽按同一口径算。
     private static let plusButtonLeading: CGFloat = 8
@@ -438,6 +490,54 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         plusButton.addTarget(self, action: #selector(plusButtonTapped), for: .touchUpInside)
         plusButton.bearyAddPressFeedback()
         inputBar.addSubview(plusButton)
+        // 私信语音（2026-12-02）：麦克风与发送钮同槽互换（没打字显麦克风，
+        // 一打字变发送钮，见 updateSendButton；未回门控与加号同款，见
+        // updatePlusButtonVisibility）。按住录音（长按手势，见 voiceMicLongPressed）。
+        micButton.translatesAutoresizingMaskIntoConstraints = false
+        micButton.setImage(BearyIconImages.image(named: "icon_mic", pointSize: 24), for: .normal)
+        micButton.tintColor = BearyColors.ink
+        micButton.accessibilityLabel = NSLocalizedString("dm.voice.mic_a11y", comment: "")
+        micButton.bearyAddPressFeedback()
+        micButton.isHidden = true
+        let micLongPress = UILongPressGestureRecognizer(target: self, action: #selector(voiceMicLongPressed(_:)))
+        micLongPress.minimumPressDuration = Self.voicePressDuration
+        micLongPress.allowableMovement = Self.voicePressMovement
+        micButton.addGestureRecognizer(micLongPress)
+        inputBar.addSubview(micButton)
+        // 录音条：平时隐藏，录音中盖住整条输入栏（红点＋计时＋实时波形＋
+        // 提示＋× 取消）；提示平时“松开手指，发送语音 · 上滑取消”，
+        // 上滑超阈值变“松开取消”。
+        recordBar.translatesAutoresizingMaskIntoConstraints = false
+        recordBar.backgroundColor = BearyColors.surface2
+        recordBar.isHidden = true
+        inputBar.addSubview(recordBar)
+        recordDotView.translatesAutoresizingMaskIntoConstraints = false
+        recordDotView.backgroundColor = BearyColors.red
+        recordDotView.layer.cornerRadius = 999
+        recordBar.addSubview(recordDotView)
+        recordTimerLabel.translatesAutoresizingMaskIntoConstraints = false
+        recordTimerLabel.font = BearyDynamicType.secondaryFont()
+        recordTimerLabel.adjustsFontForContentSizeCategory = true
+        recordTimerLabel.textColor = BearyColors.ink
+        recordTimerLabel.text = "0:00"
+        recordBar.addSubview(recordTimerLabel)
+        recordWaveformView.translatesAutoresizingMaskIntoConstraints = false
+        recordWaveformView.playedColor = BearyColors.ink
+        recordWaveformView.unplayedColor = BearyColors.ink
+        recordBar.addSubview(recordWaveformView)
+        recordHintLabel.translatesAutoresizingMaskIntoConstraints = false
+        recordHintLabel.font = BearyDynamicType.captionFont()
+        recordHintLabel.adjustsFontForContentSizeCategory = true
+        recordHintLabel.textColor = BearyColors.gray
+        recordHintLabel.text = NSLocalizedString("dm.voice.recording_hint", comment: "")
+        recordHintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        recordBar.addSubview(recordHintLabel)
+        recordCancelButton.translatesAutoresizingMaskIntoConstraints = false
+        recordCancelButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
+        recordCancelButton.tintColor = BearyColors.ink
+        recordCancelButton.addTarget(self, action: #selector(voiceRecordCancelTapped), for: .touchUpInside)
+        recordCancelButton.bearyAddPressFeedback()
+        recordBar.addSubview(recordCancelButton)
         // 左滑回复引用条（2026-11-26 Li 定，2026-11-27 改版合进输入框）：
         // 平时高 0 不占位，回复态展开；名字＋原文第一行＋× 取消，点 × 只关条、不动键盘。
         // 卡片内嵌在输入框盒子内：四边留 8pt、圆角 16（预览 v11 定版，与 DM 发送钮同值）、
@@ -724,6 +824,37 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             plusButton.widthAnchor.constraint(equalToConstant: Self.plusButtonSide),
             plusButton.heightAnchor.constraint(equalToConstant: Self.plusButtonSide),
         ])
+        // 麦克风与发送钮同槽：同 trailing、同 centerY（多行沉底时同沉），
+        // 互换只改显隐、不改布局（见 updateSendButton）。
+        // 录音条盖满输入栏：红点＋计时在左、波形居中、提示＋× 在右；
+        // 波形至少 40pt 宽，窄屏时提示先截断（压缩抗性已调低）。
+        NSLayoutConstraint.activate([
+            micButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -Self.micButtonTrailing),
+            micButton.centerYAnchor.constraint(equalTo: sendButton.centerYAnchor),
+            micButton.widthAnchor.constraint(equalToConstant: Self.micButtonSide),
+            micButton.heightAnchor.constraint(equalToConstant: Self.micButtonSide),
+            recordBar.topAnchor.constraint(equalTo: inputBar.topAnchor),
+            recordBar.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor),
+            recordBar.leadingAnchor.constraint(equalTo: inputBar.leadingAnchor),
+            recordBar.trailingAnchor.constraint(equalTo: inputBar.trailingAnchor),
+            recordDotView.widthAnchor.constraint(equalToConstant: 12),
+            recordDotView.heightAnchor.constraint(equalToConstant: 12),
+            recordDotView.leadingAnchor.constraint(equalTo: recordBar.leadingAnchor, constant: 16),
+            recordDotView.centerYAnchor.constraint(equalTo: recordBar.centerYAnchor),
+            recordTimerLabel.leadingAnchor.constraint(equalTo: recordDotView.trailingAnchor, constant: 8),
+            recordTimerLabel.centerYAnchor.constraint(equalTo: recordBar.centerYAnchor),
+            recordWaveformView.leadingAnchor.constraint(equalTo: recordTimerLabel.trailingAnchor, constant: 8),
+            recordWaveformView.centerYAnchor.constraint(equalTo: recordBar.centerYAnchor),
+            recordWaveformView.heightAnchor.constraint(equalToConstant: 28),
+            recordWaveformView.widthAnchor.constraint(greaterThanOrEqualToConstant: 40),
+            recordHintLabel.leadingAnchor.constraint(equalTo: recordWaveformView.trailingAnchor, constant: 8),
+            recordHintLabel.centerYAnchor.constraint(equalTo: recordBar.centerYAnchor),
+            recordHintLabel.trailingAnchor.constraint(equalTo: recordCancelButton.leadingAnchor, constant: -8),
+            recordCancelButton.trailingAnchor.constraint(equalTo: recordBar.trailingAnchor, constant: -8),
+            recordCancelButton.centerYAnchor.constraint(equalTo: recordBar.centerYAnchor),
+            recordCancelButton.widthAnchor.constraint(equalToConstant: 44),
+            recordCancelButton.heightAnchor.constraint(equalToConstant: 44),
+        ])
 
         // 会话内搜索栏（默认收起、高 0 不占位）：搜索框＋取消＋提示行。
         // 提示行明说只搜本机已有消息；结果表盖在聊天列表上方，输入条不动。
@@ -906,12 +1037,21 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                     // 私信发图：正文为空且无 key 的待发（上传中途被杀）凭落盘
                     // 字节恢复——盘上有图即回显本地图、可重传；盘上也没有
                     // （本修之前的旧待发）才跳过；有 key 的凭 key 直链显图。
-                    if p.body.isEmpty && p.imageKey == nil {
+                    if p.body.isEmpty && p.imageKey == nil && p.audioDuration == nil {
                         guard let data = BearyDMStore.pendingImageData(localKey: p.localKey),
                               let image = UIImage(data: data) else { continue }
                         self.pendingLocalImages[p.localKey] = image
                     }
-                    restored.append(BearyAPI.DMMessage(id: nil, senderId: self.storeAccountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey, replyTo: p.replyTo, replyFromMe: p.replyFromMe, replySenderName: p.replySenderName, replyBody: p.replyBody, imageKey: p.imageKey, imageW: p.imageW, imageH: p.imageH))
+                    // 私信语音：正文为空且无图、有秒数的待发是语音行——盘上有
+                    // 音频即回显波形、可重传；盘上也没有（本修之前的旧待发）
+                    // 才跳过；有 key 的凭 key 下载播放。
+                    if p.body.isEmpty && p.imageKey == nil && p.audioDuration != nil {
+                        guard let data = BearyDMStore.pendingAudioData(localKey: p.localKey) else { continue }
+                        let url = FileManager.default.temporaryDirectory.appendingPathComponent("beary_dm_pending_audio_\(p.localKey).m4a")
+                        try? data.write(to: url, options: .atomic)
+                        self.pendingLocalAudio[p.localKey] = url
+                    }
+                    restored.append(BearyAPI.DMMessage(id: nil, senderId: self.storeAccountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey, replyTo: p.replyTo, replyFromMe: p.replyFromMe, replySenderName: p.replySenderName, replyBody: p.replyBody, imageKey: p.imageKey, imageW: p.imageW, imageH: p.imageH, audioKey: p.audioKey, audioDuration: p.audioDuration))
                     // 第 17 轮：失败态如实恢复——明确失败的回失败集（保留 alert 重试入口），
                     // 发送中（结果未知）的降为未确认，未确认的保持未确认。
                     switch p.status {
@@ -971,6 +1111,13 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         pollTimer?.invalidate()
         networkMonitor?.cancel()
         olderAutoRetryWorkItem?.cancel()
+        voiceRecordTimer?.invalidate()
+        voicePlaybackTimer?.invalidate()
+        voiceRecorder?.stop()
+        voicePlayer?.stop()
+        if let observer = voiceInterruptionObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -1066,12 +1213,19 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                     // 私信发图：无 key 的图片待发凭落盘字节恢复本地图（同首屏
                     // 恢复口径）；盘上也没有（本修之前的旧待发）才跳过该行；
                     // 引用与图片字段一并带上，别只剩正文。
-                    if p.body.isEmpty && p.imageKey == nil {
+                    if p.body.isEmpty && p.imageKey == nil && p.audioDuration == nil {
                         guard let data = BearyDMStore.pendingImageData(localKey: p.localKey),
                               let image = UIImage(data: data) else { continue }
                         self.pendingLocalImages[p.localKey] = image
                     }
-                    restoredPendings.append(BearyAPI.DMMessage(id: nil, senderId: self.storeAccountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey, replyTo: p.replyTo, replyFromMe: p.replyFromMe, replySenderName: p.replySenderName, replyBody: p.replyBody, imageKey: p.imageKey, imageW: p.imageW, imageH: p.imageH))
+                    // 私信语音：同首屏恢复口径（见上）。
+                    if p.body.isEmpty && p.imageKey == nil && p.audioDuration != nil {
+                        guard let data = BearyDMStore.pendingAudioData(localKey: p.localKey) else { continue }
+                        let url = FileManager.default.temporaryDirectory.appendingPathComponent("beary_dm_pending_audio_\(p.localKey).m4a")
+                        try? data.write(to: url, options: .atomic)
+                        self.pendingLocalAudio[p.localKey] = url
+                    }
+                    restoredPendings.append(BearyAPI.DMMessage(id: nil, senderId: self.storeAccountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey, replyTo: p.replyTo, replyFromMe: p.replyFromMe, replySenderName: p.replySenderName, replyBody: p.replyBody, imageKey: p.imageKey, imageW: p.imageW, imageH: p.imageH, audioKey: p.audioKey, audioDuration: p.audioDuration))
                 }
                 self.messages = byId.values.sorted { ($0.id ?? 0) < ($1.id ?? 0) } + temps + restoredPendings
                 self.tableView.reloadData()
@@ -1121,6 +1275,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         super.viewWillDisappear(animated)
         stopRelativeTimeTimer()
         stopPolling()
+        stopVoicePlayback()
+        discardVoiceRecording()
     }
 
     /// 新一轮 01：相对时间只由页面统一刷新——首拍对齐下一分钟边界，之后每 60 秒
@@ -1513,6 +1669,17 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         // 盖落盘阶段，确认后即放开，多条在途请求各自认领自己的待发行。
         sendButton.isEnabled = hasText && !sessionClosed && !dmNotAllowed && !isPersistingSend
         sendButton.alpha = sendButton.isEnabled ? 1 : 0.6
+        updateMicButtonVisibility()
+    }
+
+    /// 麦克风／发送钮同槽互换（预览 syncSend）：没打字显麦克风、一打字变
+    /// 发送钮；未回门控与加号同款（对方没回之前麦克风也不显示）。
+    /// 输入框右距锚发送钮不变，互换不改布局、不跳动；会话关闭／档位不允许
+    /// 时仍显禁用的发送钮（旧口径），麦克风不显示。
+    private func updateMicButtonVisibility() {
+        let hasText = !inputTextView.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        sendButton.isHidden = !hasText && !sessionClosed && !dmNotAllowed
+        micButton.isHidden = hasText || !plusButtonShown || sessionClosed || dmNotAllowed
     }
 
     /// 短会话贴底：内容矮于表高时 scrollToRow 滚不动（offset 被夹在顶），
@@ -1622,7 +1789,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                       // 认领任意一张服务端图——旧写法里 temp.imageKey == nil
                       // 恒真，等于没校验 key，同窗内误认领会把待发连同落盘
                       // 记录一起清掉（修“再发一条后旧图没了”）。
-                      temp.body?.isEmpty == false || messages[i].imageKey == temp.imageKey,
+                      temp.body?.isEmpty == false || (messages[i].imageKey == temp.imageKey && messages[i].audioKey == temp.audioKey),
                       (messages[i].createdAt ?? 0) >= (temp.createdAt ?? 0) - Self.claimWindowBeforeMs,
                       (messages[i].createdAt ?? 0) <= (temp.createdAt ?? 0) + Self.claimWindowAfterMs else { return false }
                 return true
@@ -1633,6 +1800,12 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                 claimedKeys.append(key)
                 // 认领成功：本地图不再需要（服务端行凭 key 直链显图）。
                 pendingLocalImages.removeValue(forKey: key)
+                // 认领成功：本地音频不再需要（服务端行凭 key 下载播放）；
+                // 待发录音临时文件与波形采样缓存一并清掉。
+                if let audioURL = pendingLocalAudio.removeValue(forKey: key) {
+                    try? FileManager.default.removeItem(at: audioURL)
+                }
+                voiceSamplesCache.removeValue(forKey: key)
                 // 认领成功：服务端行继承待发的已播标记，免得 willDisplay 再淡入一次。
                 if let serverId = messages[idx].id {
                     fadedRowKeys.insert("msg-\(serverId)")
@@ -1665,6 +1838,11 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
               !retryingKeys.contains(key),
               SessionManager.shared.isLoggedIn else { return }
         guard ensureIdentityCurrent() else { return }
+        // 私信语音重发：语音待发以空正文＋秒数标识，走语音重发（文本重发不动）。
+        if temp.body?.isEmpty == true, temp.audioDuration != nil {
+            retryVoiceSend(key: key, temp: temp)
+            return
+        }
         // 私信发图重发：图片待发以空正文标识，走图片重发（文本重发不动）。
         if temp.body?.isEmpty == true {
             retryImageSend(key: key, temp: temp)
@@ -1952,7 +2130,600 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                 view.layoutIfNeeded()
             }
         }
+        updateMicButtonVisibility()
         updateInputTextViewHeight()
+    }
+
+    // MARK: - 私信语音录音（2026-12-02）
+
+    /// 麦克风长按手势：按下即尝试录音（权限按需申请，见 startVoiceRecordingIfPermitted）；
+    /// 手指上滑超阈值即待取消态，松手按待取消与否决定发送或作废。
+    @objc private func voiceMicLongPressed(_ gesture: UILongPressGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            guard !sessionClosed, !dmNotAllowed else { return }
+            guard SessionManager.shared.isLoggedIn else {
+                onRequireLogin?()
+                return
+            }
+            guard ensureIdentityCurrent() else { return }
+            voicePressActive = true
+            voiceCancelArmed = false
+            voicePressStartY = gesture.location(in: view).y
+            startVoiceRecordingIfPermitted()
+        case .changed:
+            guard voiceRecorder != nil else { return }
+            let dy = gesture.location(in: view).y - voicePressStartY
+            let armed = dy < -Self.voiceCancelSlideUp
+            guard armed != voiceCancelArmed else { return }
+            voiceCancelArmed = armed
+            recordHintLabel.text = NSLocalizedString(armed ? "dm.voice.cancel_hint" : "dm.voice.recording_hint", comment: "")
+            recordHintLabel.textColor = armed ? BearyColors.red : BearyColors.gray
+        case .ended:
+            voicePressActive = false
+            guard voiceRecorder != nil else { return }
+            if voiceCancelArmed {
+                discardVoiceRecording()
+            } else {
+                finishVoiceRecording()
+            }
+        case .cancelled, .failed:
+            voicePressActive = false
+            discardVoiceRecording()
+        default:
+            break
+        }
+    }
+
+    /// 录音权限：第一次按住麦克风时才申请；被拒给一句大白话提示，
+    /// 不弹系统 alert 之外的东西（走 BearyToast）。
+    private func startVoiceRecordingIfPermitted() {
+        switch AVAudioSession.sharedInstance().recordPermission {
+        case .granted:
+            startVoiceRecording()
+        case .denied:
+            BearyToast.show(in: view, message: NSLocalizedString("dm.voice.mic_denied", comment: ""))
+        case .undetermined:
+            AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    guard granted else {
+                        BearyToast.show(in: self.view, message: NSLocalizedString("dm.voice.mic_denied", comment: ""))
+                        return
+                    }
+                    // 权限框里手指可能已松开：只在仍按住时才开始录。
+                    guard self.voicePressActive else { return }
+                    self.startVoiceRecording()
+                }
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    /// 开始录音：AAC/m4a 单声道 44.1kHz；录音时收键盘、输入框文字不动
+    ///（录音只在空输入时能开始）；在播语音先停掉；首次录音 toast 一次提示。
+    private func startVoiceRecording() {
+        guard voiceRecorder == nil else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+        } catch {
+            BearyToast.show(in: view, message: NSLocalizedString("dm.voice.mic_denied", comment: ""))
+            return
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("beary_dm_voice_\(UUID().uuidString).m4a")
+        let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 44100,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
+        ]
+        guard let recorder = try? AVAudioRecorder(url: url, settings: settings) else {
+            BearyToast.show(in: view, message: NSLocalizedString("dm.voice.mic_denied", comment: ""))
+            return
+        }
+        recorder.isMeteringEnabled = true
+        guard recorder.record() else {
+            BearyToast.show(in: view, message: NSLocalizedString("dm.voice.mic_denied", comment: ""))
+            return
+        }
+        stopVoicePlayback()
+        inputTextView.resignFirstResponder()
+        voiceRecorder = recorder
+        voiceRecordURL = url
+        voiceRecordStartDate = Date()
+        voiceLiveSamples = []
+        voiceCancelArmed = false
+        voiceRecordDotOn = true
+        recordDotView.backgroundColor = BearyColors.red
+        recordDotView.alpha = 1
+        recordHintLabel.text = NSLocalizedString("dm.voice.recording_hint", comment: "")
+        recordHintLabel.textColor = BearyColors.gray
+        recordTimerLabel.text = "0:00"
+        recordWaveformView.samples = []
+        recordWaveformView.progress = 1
+        inputBar.bringSubviewToFront(recordBar)
+        recordBar.isHidden = false
+        ensureVoiceInterruptionObserver()
+        voiceRecordTimer?.invalidate()
+        voiceRecordTimer = Timer.scheduledTimer(withTimeInterval: Self.voiceMeterInterval, repeats: true) { [weak self] _ in
+            self?.voiceRecordTick()
+        }
+        if !UserDefaults.standard.bool(forKey: Self.voiceHintShownDefaultsKey) {
+            UserDefaults.standard.set(true, forKey: Self.voiceHintShownDefaultsKey)
+            BearyToast.show(in: view, message: NSLocalizedString("dm.voice.recording_hint", comment: ""))
+        }
+    }
+
+    /// 录音计时（0.1s 一拍）：计时＋红点闪烁＋实时音量采样画波形；
+    /// 60 秒到自动发送。
+    private func voiceRecordTick() {
+        guard let recorder = voiceRecorder, let start = voiceRecordStartDate else { return }
+        let elapsed = Date().timeIntervalSince(start)
+        recordTimerLabel.text = BearyVoiceSamples.durationText(seconds: Int(elapsed))
+        voiceRecordDotOn.toggle()
+        recordDotView.alpha = voiceRecordDotOn ? 1 : 0.35
+        recorder.updateMeters()
+        let level = BearyVoiceSamples.level(fromPower: recorder.averagePower(forChannel: 0))
+        voiceLiveSamples.append(level)
+        if voiceLiveSamples.count > Self.voiceWaveformBarCount * 4 {
+            voiceLiveSamples.removeFirst(voiceLiveSamples.count - Self.voiceWaveformBarCount * 4)
+        }
+        recordWaveformView.samples = voiceLiveSamples
+        if elapsed >= Self.voiceMaxSeconds {
+            finishVoiceRecording()
+        }
+    }
+
+    /// 松手发送：不足 1 秒作废＋toast；否则落盘待发、走上传＋发送链。
+    private func finishVoiceRecording() {
+        guard let recorder = voiceRecorder, let url = voiceRecordURL, let start = voiceRecordStartDate else {
+            discardVoiceRecording()
+            return
+        }
+        let elapsed = Date().timeIntervalSince(start)
+        let samples = voiceLiveSamples
+        recorder.stop()
+        teardownVoiceRecording()
+        guard elapsed >= Self.voiceMinSeconds else {
+            try? FileManager.default.removeItem(at: url)
+            BearyToast.show(in: view, message: NSLocalizedString("dm.voice.too_short", comment: ""))
+            return
+        }
+        guard let data = try? Data(contentsOf: url) else { return }
+        try? FileManager.default.removeItem(at: url)
+        startVoiceSend(audioData: data, duration: Int(elapsed), samples: samples)
+    }
+
+    /// 作废录音：停录、删临时文件、收录音条（来电打断／× 取消／上滑取消同款）。
+    /// 没录过音即无事可做（离页时也走这里，不动音频会话）。
+    private func discardVoiceRecording() {
+        guard voiceRecorder != nil || voiceRecordURL != nil else { return }
+        if let recorder = voiceRecorder { recorder.stop() }
+        if let url = voiceRecordURL { try? FileManager.default.removeItem(at: url) }
+        teardownVoiceRecording()
+    }
+
+    private func teardownVoiceRecording() {
+        voiceRecordTimer?.invalidate()
+        voiceRecordTimer = nil
+        voiceRecorder = nil
+        voiceRecordURL = nil
+        voiceRecordStartDate = nil
+        voiceLiveSamples = []
+        voiceCancelArmed = false
+        recordBar.isHidden = true
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+            try session.setActive(false, options: .notifyOthersOnDeactivation)
+        } catch { }
+    }
+
+    /// 录音条 × 取消：手指可能仍按着麦克风，顺手把按住旗也清掉，
+    /// 免得权限回包晚到时又起一段新录音。
+    @objc private func voiceRecordCancelTapped() {
+        voicePressActive = false
+        discardVoiceRecording()
+    }
+
+    // MARK: - 私信语音发送（2026-12-02）
+
+    /// 语音发送：录音结束即乐观落行（本地音频即显波形），后台上传音频、
+    /// 拿到 key 再调 dm/send 带 audio_key。录音文件落盘（见
+    /// BearyDMStore.savePendingAudioData），失败／重启后凭盘上字节重传。
+    /// 语音不带引用：录音时引用条被录音条盖住，语音本身不挂 reply_to，
+    /// 录音前的回复态原样保留，录完仍可继续回那条。
+    private func startVoiceSend(audioData: Data, duration: Int, samples: [CGFloat]) {
+        guard let userId = peer.id, !sessionClosed, !dmNotAllowed else { return }
+        guard SessionManager.shared.isLoggedIn else {
+            onRequireLogin?()
+            return
+        }
+        guard ensureIdentityCurrent() else { return }
+        guard let myId = storeAccountId else {
+            onRequireLogin?()
+            return
+        }
+        let key = UUID().uuidString
+        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        let temp = BearyAPI.DMMessage(id: nil, senderId: myId, fromMe: true, body: "", createdAt: nowMs, localKey: key, audioDuration: duration)
+        let pending = BearyDMStore.PendingSend(localKey: key, peerId: userId, body: "", createdAt: nowMs, status: .sending, audioDuration: duration)
+        let recordURL = FileManager.default.temporaryDirectory.appendingPathComponent("beary_dm_pending_audio_\(key).m4a")
+        try? audioData.write(to: recordURL, options: .atomic)
+        pendingLocalAudio[key] = recordURL
+        voiceSamplesCache[key] = samples
+        BearyDMStore.savePendingAudioData(localKey: key, data: audioData)
+        let submitAccountId = storeAccountId
+        let submitEpoch = BearyAPI.shared.authEpoch
+        BearyDMStore.savePending(pending, accountId: storeAccountId) { [weak self] saved in
+            guard let self = self else { return }
+            guard saved else {
+                self.pendingLocalAudio.removeValue(forKey: key)
+                self.voiceSamplesCache.removeValue(forKey: key)
+                BearyDMStore.removePendingAudioData(localKey: key)
+                BearyToast.show(in: self.view, message: NSLocalizedString("dm.presend_save_failed", comment: ""))
+                return
+            }
+            guard self.isRequestCurrent(accountId: submitAccountId, epoch: submitEpoch) else { return }
+            self.messages.append(temp)
+            // 本地优先：待发已落盘，通知消息页会话列表立刻刷新本地行（不走网络）。
+            NotificationCenter.default.post(name: .bearyDMMessageSent, object: nil)
+            self.fadedRowKeys.insert("msg-pending-\(key)")
+            self.updateEmptyState()
+            self.tableView.reloadData()
+            self.scrollToBottomIfNeeded()
+            self.animateLastMineRow()
+            self.uploadAudioForPending(key: key, audioData: audioData, duration: duration)
+        }
+    }
+
+    /// 语音上传＋发送：上传拿 key 后先把 key 写回待发行与待发记录
+    /// （重发／重启恢复凭它，不再重传），再调 dm/send。上传失败即
+    /// 失败态（alert 点按重发）；发送回包口径与图片 sendImageMessage 同款。
+    private func uploadAudioForPending(key: String, audioData: Data, duration: Int) {
+        guard let userId = peer.id else { return }
+        guard !voiceUploadingKeys.contains(key) else { return }
+        voiceUploadingKeys.insert(key)
+        let dataUrl = "data:audio/mp4;base64," + audioData.base64EncodedString()
+        let requestAccountId = storeAccountId
+        let requestEpoch = BearyAPI.shared.authEpoch
+        BearyAPI.shared.uploadDMAudio(dataUrl: dataUrl, duration: duration) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.voiceUploadingKeys.remove(key)
+                guard self.isRequestCurrent(accountId: requestAccountId, epoch: requestEpoch) else { return }
+                switch result {
+                case .success(let resp):
+                    guard let audioKey = resp.key, !audioKey.isEmpty else {
+                        self.markVoiceSendFailed(key: key)
+                        return
+                    }
+                    if let row = self.messages.firstIndex(where: { $0.localKey == key }) {
+                        self.messages[row].audioKey = audioKey
+                    }
+                    if let temp = self.messages.first(where: { $0.localKey == key }) {
+                        let pending = BearyDMStore.PendingSend(localKey: key, peerId: userId, body: temp.body ?? "", createdAt: temp.createdAt ?? Int(Date().timeIntervalSince1970 * 1000), status: .sending, audioKey: audioKey, audioDuration: duration)
+                        BearyDMStore.savePending(pending, accountId: self.storeAccountId)
+                    }
+                    self.reloadPendingRow(key: key)
+                    self.sendVoiceMessage(key: key, userId: userId, audioKey: audioKey, duration: duration)
+                case .failure:
+                    self.markVoiceSendFailed(key: key)
+                }
+            }
+        }
+    }
+
+    /// 语音消息发送：body 为空串，audio_key／秒数随请求带给服务端。
+    private func sendVoiceMessage(key: String, userId: Int, audioKey: String, duration: Int) {
+        let requestAccountId = storeAccountId
+        let requestEpoch = BearyAPI.shared.authEpoch
+        BearyAPI.shared.sendDM(userId: userId, body: "", clientMessageId: key, audioKey: audioKey, audioDuration: duration) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard self.isRequestCurrent(accountId: requestAccountId, epoch: requestEpoch) else { return }
+                self.handleVoiceSendResult(key: key, result: result)
+            }
+        }
+    }
+
+    /// 语音消息发送回包（与图片 handleImageSendResult 同款口径）：成功靠
+    /// 重拉认领；401／档位 403／其他 403／超时走撤行，确认未送达走失败态。
+    private func handleVoiceSendResult(key: String, result: Result<BearyAPI.FriendOkResponse, APIError>) {
+        switch result {
+        case .success:
+            dmNotAllowed = false
+            updatePermBanner()
+            loadLatest()
+        case .failure(let error):
+            if case .unauthorized = error {
+                removePendingSend(key: key, restoreDraft: true)
+                onRequireLogin?()
+            } else if error.isDMNotAllowed {
+                removePendingSend(key: key, restoreDraft: true)
+                dmNotAllowed = true
+                updatePermBanner()
+            } else if error.isPermissionDenied {
+                removePendingSend(key: key, restoreDraft: true)
+                sessionClosed = true
+                inputTextView.isEditable = false
+                updateSendButton()
+                updateEmptyState()
+            } else if error.isTimeoutOrUnknownResult {
+                removePendingSend(key: key, restoreDraft: true)
+                BearyToast.show(in: view, message: NSLocalizedString("dm.send.unknown_result", comment: ""))
+            } else {
+                markVoiceSendFailed(key: key)
+            }
+        }
+    }
+
+    /// 语音发送失败态（上传失败／确认未送达）：行留原地、侧边出 alert
+    /// 图标点按重发（文本失败态同款），另 toast 一句。
+    private func markVoiceSendFailed(key: String) {
+        failedSendKeys.insert(key)
+        let accountId = storeAccountId
+        BearyDMStore.updatePendingStatus(localKey: key, status: .failed, accountId: accountId) { saved in
+            if !saved { BearyDMStore.updatePendingStatus(localKey: key, status: .failed, accountId: accountId) }
+        }
+        reloadPendingRow(key: key)
+        DispatchQueue.main.async { [weak self] in self?.shakeFailedRow(key: key) }
+        BearyToast.show(in: view, message: NSLocalizedString("dm.voice.send_failed", comment: ""))
+    }
+
+    /// 语音待发重发（文本重发不动）：已有 key（上传已成、只发送失败）
+    /// 直接重发消息；无 key 时凭落盘音频重走上传＋发送；落盘音频也不在
+    ///（本修之前的旧待发）时撤行并明说——音频已不在本地，无法重传。
+    private func retryVoiceSend(key: String, temp: BearyAPI.DMMessage) {
+        guard let userId = peer.id,
+              !sessionClosed, !dmNotAllowed,
+              !retryingKeys.contains(key),
+              SessionManager.shared.isLoggedIn else { return }
+        guard ensureIdentityCurrent() else { return }
+        retryingKeys.insert(key)
+        failedSendKeys.remove(key)
+        let retryMs = Int(Date().timeIntervalSince1970 * 1000)
+        if let row = messages.firstIndex(where: { $0.localKey == key }) {
+            messages[row].createdAt = retryMs
+        }
+        BearyDMStore.updatePendingCreatedAt(localKey: key, createdAt: retryMs, accountId: storeAccountId)
+        reloadPendingRow(key: key)
+        // 本地优先：重发改了待发时间，通知消息页会话列表刷新本地行。
+        NotificationCenter.default.post(name: .bearyDMMessageSent, object: nil)
+        let duration = temp.audioDuration ?? 0
+        if let audioKey = temp.audioKey, !audioKey.isEmpty, duration > 0 {
+            // 已有 key：只重发消息。alert 在 reloadPendingRow 后已藏起，
+            // 在途不再能连点，故这里即清在途锁（与图片重发同款）。
+            retryingKeys.remove(key)
+            sendVoiceMessage(key: key, userId: userId, audioKey: audioKey, duration: duration)
+            return
+        }
+        // 无 key：凭内存音频重走上传（落盘字节在即用它）。
+        // 内存音频不在（重启后恢复的行）取落盘字节；两处都没有（本修之前的
+        // 旧待发）才撤行明说。
+        var audioData: Data?
+        if let url = pendingLocalAudio[key], let data = try? Data(contentsOf: url) {
+            audioData = data
+        } else if let data = BearyDMStore.pendingAudioData(localKey: key) {
+            audioData = data
+        }
+        guard let data = audioData, duration > 0 else {
+            retryingKeys.remove(key)
+            removePendingSend(key: key, restoreDraft: false)
+            BearyToast.show(in: view, message: NSLocalizedString("dm.voice.audio_not_available", comment: ""))
+            return
+        }
+        retryingKeys.remove(key)
+        uploadAudioForPending(key: key, audioData: data, duration: duration)
+    }
+
+    // MARK: - 私信语音播放（2026-12-02）
+
+    /// 在播消息键：待发行用 localKey、服务端行用 id（两者不会同时缺失）。
+    private func voiceKey(for message: BearyAPI.DMMessage) -> String {
+        if let key = message.localKey { return key }
+        if let id = message.id { return "id-\(id)" }
+        return "noid-\(message.createdAt ?? 0)"
+    }
+
+    /// 当前播放进度（0...1）：无在播播放器即 0。
+    private func voicePlaybackProgress() -> CGFloat {
+        guard let player = voicePlayer, player.duration > 0 else { return 0 }
+        return CGFloat(max(0, min(1, player.currentTime / player.duration)))
+    }
+
+    /// 点按语音气泡播／停：同一时间只播一条；点在播那条即停。
+    private func toggleVoicePlayback(for message: BearyAPI.DMMessage) {
+        let key = voiceKey(for: message)
+        if voicePlayingKey == key {
+            stopVoicePlayback()
+            return
+        }
+        stopVoicePlayback()
+        // 待发行走本地音频（录音文件／落盘字节）。
+        if let localKey = message.localKey, let url = pendingLocalAudio[localKey],
+           let data = try? Data(contentsOf: url) {
+            playVoiceData(data, key: key)
+            return
+        }
+        if let localKey = message.localKey, let data = BearyDMStore.pendingAudioData(localKey: localKey) {
+            playVoiceData(data, key: key)
+            return
+        }
+        // 服务端行：磁盘缓存命中直接播，否则凭签名链接下载（24 小时有效）。
+        if let audioKey = message.audioKey,
+           let cacheURL = voiceAudioCacheURL(forKey: audioKey),
+           let data = try? Data(contentsOf: cacheURL) {
+            playVoiceData(data, key: key)
+            return
+        }
+        guard let urlString = message.audioUrl, !urlString.isEmpty else { return }
+        voicePlayingKey = key
+        refreshVoicePlaybackCell()
+        BearyAPI.shared.downloadDMAudio(urlString: urlString) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                // 下载期间切了条／离页即丢弃，不出声。
+                guard self.voicePlayingKey == key else { return }
+                switch result {
+                case .success(let data):
+                    self.cacheVoiceAudioData(data, forKey: message.audioKey ?? key)
+                    self.playVoiceData(data, key: key)
+                case .failure:
+                    self.voicePlayingKey = nil
+                    self.refreshVoicePlaybackCell()
+                    BearyToast.show(in: self.view, message: NSLocalizedString("dm.voice.load_failed", comment: ""))
+                }
+            }
+        }
+    }
+
+    private func playVoiceData(_ data: Data, key: String) {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [.duckOthers])
+            try session.setActive(true)
+        } catch {
+            BearyToast.show(in: view, message: NSLocalizedString("dm.voice.play_failed", comment: ""))
+            return
+        }
+        guard let player = try? AVAudioPlayer(data: data) else {
+            BearyToast.show(in: view, message: NSLocalizedString("dm.voice.play_failed", comment: ""))
+            return
+        }
+        voicePlayer = player
+        voicePlayingKey = key
+        player.prepareToPlay()
+        player.play()
+        ensureVoiceInterruptionObserver()
+        voicePlaybackTimer?.invalidate()
+        voicePlaybackTimer = Timer.scheduledTimer(withTimeInterval: Self.voiceMeterInterval, repeats: true) { [weak self] _ in
+            self?.voicePlaybackTick()
+        }
+        refreshVoicePlaybackCell()
+    }
+
+    /// 播放计时（0.1s 一拍）：只刷新在播行的进度；播完即停（不靠 delegate，
+    /// 免得再给页面加协议）。
+    private func voicePlaybackTick() {
+        guard let player = voicePlayer else { return }
+        if !player.isPlaying {
+            stopVoicePlayback()
+            return
+        }
+        refreshVoicePlaybackCell()
+    }
+
+    private func stopVoicePlayback() {
+        voicePlaybackTimer?.invalidate()
+        voicePlaybackTimer = nil
+        voicePlayer?.stop()
+        voicePlayer = nil
+        voicePlayingKey = nil
+        refreshVoicePlaybackCell()
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+            try session.setActive(false, options: .notifyOthersOnDeactivation)
+        } catch { }
+    }
+
+    /// 刷新在播行的语音 UI（只动可见 cell，不 reloadRows、不动滚动位置）。
+    private func refreshVoicePlaybackCell() {
+        for cell in tableView.visibleCells {
+            guard let voiceCell = cell as? BearyDMMessageCell else { continue }
+            voiceCell.refreshVoicePlaybackState(playingKey: voicePlayingKey, progress: voicePlaybackProgress())
+        }
+    }
+
+    /// 来电／系统打断：播放与录音都停（录音作废，见 discardVoiceRecording）。
+    private func ensureVoiceInterruptionObserver() {
+        guard voiceInterruptionObserver == nil else { return }
+        voiceInterruptionObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self = self else { return }
+            guard let value = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: value) else { return }
+            if type == .began {
+                self.stopVoicePlayback()
+                self.discardVoiceRecording()
+            }
+        }
+    }
+
+    /// 下载音频的磁盘缓存（Caches/beary_dm_audio/<key>.m4a，key 里的 / 换成 _）。
+    private func voiceAudioCacheURL(forKey key: String) -> URL? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = caches.appendingPathComponent("beary_dm_audio", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let safe = key.replacingOccurrences(of: "/", with: "_")
+        return dir.appendingPathComponent(safe + ".m4a")
+    }
+
+    private func cacheVoiceAudioData(_ data: Data, forKey key: String) {
+        guard let url = voiceAudioCacheURL(forKey: key) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// 语音波形采样：待发行用录音时采的音量（内存缓存）或落盘音频现算；
+    /// 服务端行用下载音频现算（下载即进磁盘缓存）。解析在后台做，回主线程
+    /// 刷新本行；解析失败给一组平顶占位条，气泡不留空。
+    private func voiceSamplesForRow(_ message: BearyAPI.DMMessage, completion: @escaping ([CGFloat]) -> Void) {
+        let cacheKey = message.audioKey ?? message.localKey ?? ""
+        if !cacheKey.isEmpty, let cached = voiceSamplesCache[cacheKey] {
+            completion(cached)
+            return
+        }
+        if let localKey = message.localKey, let url = pendingLocalAudio[localKey] {
+            resolveVoiceSamples(fromFile: url, cacheKey: cacheKey, completion: completion)
+            return
+        }
+        if let localKey = message.localKey, let data = BearyDMStore.pendingAudioData(localKey: localKey) {
+            if let url = voiceAudioCacheURL(forKey: localKey) {
+                try? data.write(to: url, options: .atomic)
+                resolveVoiceSamples(fromFile: url, cacheKey: cacheKey, completion: completion)
+                return
+            }
+        }
+        if let audioKey = message.audioKey,
+           let cacheURL = voiceAudioCacheURL(forKey: audioKey),
+           FileManager.default.fileExists(atPath: cacheURL.path) {
+            resolveVoiceSamples(fromFile: cacheURL, cacheKey: cacheKey, completion: completion)
+            return
+        }
+        guard let urlString = message.audioUrl, !urlString.isEmpty else {
+            completion(Self.voicePlaceholderSamples)
+            return
+        }
+        BearyAPI.shared.downloadDMAudio(urlString: urlString) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success(let data):
+                self.cacheVoiceAudioData(data, forKey: message.audioKey ?? cacheKey)
+                if let url = self.voiceAudioCacheURL(forKey: message.audioKey ?? cacheKey) {
+                    self.resolveVoiceSamples(fromFile: url, cacheKey: cacheKey, completion: completion)
+                } else {
+                    DispatchQueue.main.async { completion(Self.voicePlaceholderSamples) }
+                }
+            case .failure:
+                DispatchQueue.main.async { completion(Self.voicePlaceholderSamples) }
+            }
+        }
+    }
+
+    private func resolveVoiceSamples(fromFile url: URL, cacheKey: String, completion: @escaping ([CGFloat]) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let samples = BearyVoiceSamples.peaks(from: url, count: Self.voiceWaveformBarCount)
+            let final = samples.isEmpty ? Self.voicePlaceholderSamples : samples
+            DispatchQueue.main.async {
+                if !cacheKey.isEmpty {
+                    self?.voiceSamplesCache[cacheKey] = final
+                }
+                completion(final)
+            }
+        }
     }
 
     @objc private func plusButtonTapped() {
@@ -2850,6 +3621,10 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                 if firstLine.isEmpty, message.imageKey != nil {
                     return NSLocalizedString("dm.image.label", comment: "")
                 }
+                // 纯语音被回复时引用条显“语音”，不留空行。
+                if firstLine.isEmpty, message.audioDuration != nil {
+                    return NSLocalizedString("dm.voice.label", comment: "")
+                }
                 return firstLine
             }()
             replyBarHeight?.isActive = false
@@ -2941,6 +3716,12 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         // 私信发图：待发行的本地图（内存里）随行传给 cell；点图开灯箱
         //（待发走本地图模式，服务端行走 key 模式）。
         let localImage = message.localKey.flatMap { pendingLocalImages[$0] }
+        // 私信语音：气泡内播／停与进度（同一时间只播一条，见 toggleVoicePlayback）；
+        // 波形采样按行解析（见 voiceSamplesForRow），解析完成即刷新本行。
+        let voiceKey = self.voiceKey(for: message)
+        let voicePlaying = voicePlayingKey == voiceKey
+        let voiceProgress = voicePlaying ? voicePlaybackProgress() : 0
+        let hasVoiceRow = message.audioKey != nil || message.audioDuration != nil
         cell.configure(message: message, isMine: isMine, showFail: showFail, showUnconfirmed: showUnconfirmed, showTime: showTime, tightTop: tightTop, quoteName: quoteName, status: status, localImage: localImage, onImageTap: (message.imageKey == nil && localImage == nil) ? nil : { [weak self] in
             self?.openImageViewer(for: message, localImage: localImage)
         }, onRetry: showFail ? { [weak self] in
@@ -2948,7 +3729,19 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             self?.retrySend(key: key)
         } : nil, onSwipeReply: message.id == nil ? nil : { [weak self] in
             self?.beginReply(to: message)
-        })
+        }, voicePlaying: voicePlaying, voiceProgress: voiceProgress, onVoiceTap: hasVoiceRow ? { [weak self] in
+            self?.toggleVoicePlayback(for: message)
+        } : nil)
+        if hasVoiceRow {
+            let cacheKey = message.audioKey ?? message.localKey ?? ""
+            cell.setVoiceSamples(voiceSamplesCache[cacheKey] ?? Self.voicePlaceholderSamples)
+            voiceSamplesForRow(message) { [weak self] resolved in
+                guard let self = self else { return }
+                guard let row = self.messages.firstIndex(where: { self.voiceKey(for: $0) == voiceKey }),
+                      let visibleCell = self.tableView.cellForRow(at: IndexPath(row: row, section: 0)) as? BearyDMMessageCell else { return }
+                visibleCell.setVoiceSamples(resolved)
+            }
+        }
         return cell
     }
 
@@ -3239,6 +4032,18 @@ private final class BearyDMMessageCell: UITableViewCell {
     private let theirsImageView = BearyMaskedImageView(frame: .zero)
     private var mineImageAspectConstraint: NSLayoutConstraint?
     private var theirsImageAspectConstraint: NSLayoutConstraint?
+    // 私信语音（2026-12-02）：气泡内置语音行（播放钮＋波形＋时长），有语音
+    // 才显、无语音藏起；文字标签与语音行互斥（见 configure）。
+    private let mineVoiceView = UIView()
+    private let theirsVoiceView = UIView()
+    private let mineVoicePlayButton = UIButton(type: .system)
+    private let theirsVoicePlayButton = UIButton(type: .system)
+    private let mineVoiceWaveformView = BearyVoiceWaveformView()
+    private let theirsVoiceWaveformView = BearyVoiceWaveformView()
+    private let mineVoiceDurationLabel = UILabel()
+    private let theirsVoiceDurationLabel = UILabel()
+    private var voiceMessageKey: String?
+    private var onVoiceTap: (() -> Void)?
     /// 图片宽／高上限（见上）。宽约束与高上限建一次常驻；宽高比约束按条重建
     ///（multiplier 建后不可改），无图时停用。
     private static let imageDisplayWidth: CGFloat = 240
@@ -3373,6 +4178,56 @@ private final class BearyDMMessageCell: UITableViewCell {
             stack.addArrangedSubview(bubble)
             stack.addArrangedSubview(timeLabel)
             contentView.addSubview(stack)
+        }
+        // 语音行进气泡：播放钮（30 圆）＋波形＋时长；点按整行播／停
+        //（播放钮本身不接手势，只作视觉，见 voiceViewTapped）。
+        for (bubble, voiceView, playButton, waveformView, durationLabel, isMine) in [
+            (mineBubble, mineVoiceView, mineVoicePlayButton, mineVoiceWaveformView, mineVoiceDurationLabel, true),
+            (theirsBubble, theirsVoiceView, theirsVoicePlayButton, theirsVoiceWaveformView, theirsVoiceDurationLabel, false),
+        ] as [(BearyBubbleView, UIView, UIButton, BearyVoiceWaveformView, UILabel, Bool)] {
+            voiceView.translatesAutoresizingMaskIntoConstraints = false
+            voiceView.isHidden = true
+            voiceView.backgroundColor = .clear
+            voiceView.isAccessibilityElement = true
+            voiceView.accessibilityLabel = NSLocalizedString("dm.voice.play_a11y", comment: "")
+            voiceView.accessibilityTraits = .button
+            playButton.translatesAutoresizingMaskIntoConstraints = false
+            playButton.backgroundColor = isMine ? BearyColors.bg.withAlphaComponent(0.16) : BearyColors.ink.withAlphaComponent(0.08)
+            playButton.layer.cornerRadius = 999
+            playButton.tintColor = isMine ? BearyColors.bg : BearyColors.ink
+            playButton.isUserInteractionEnabled = false
+            playButton.setImage(BearyIconImages.image(named: "icon_play", pointSize: 16), for: .normal)
+            waveformView.translatesAutoresizingMaskIntoConstraints = false
+            waveformView.playedColor = isMine ? BearyColors.bg : BearyColors.ink
+            waveformView.unplayedColor = isMine ? BearyColors.bg.withAlphaComponent(0.4) : BearyColors.ink.withAlphaComponent(0.35)
+            durationLabel.translatesAutoresizingMaskIntoConstraints = false
+            durationLabel.font = BearyDynamicType.captionFont()
+            durationLabel.adjustsFontForContentSizeCategory = true
+            durationLabel.textColor = isMine ? BearyColors.bg : BearyColors.ink
+            voiceView.addSubview(playButton)
+            voiceView.addSubview(waveformView)
+            voiceView.addSubview(durationLabel)
+            let tap = UITapGestureRecognizer(target: self, action: #selector(voiceViewTapped))
+            voiceView.addGestureRecognizer(tap)
+            bubble.addSubview(voiceView)
+            NSLayoutConstraint.activate([
+                voiceView.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 6),
+                voiceView.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 8),
+                voiceView.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -8),
+                voiceView.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -6),
+                voiceView.heightAnchor.constraint(equalToConstant: 36),
+                voiceView.widthAnchor.constraint(equalToConstant: 176),
+                playButton.leadingAnchor.constraint(equalTo: voiceView.leadingAnchor),
+                playButton.centerYAnchor.constraint(equalTo: voiceView.centerYAnchor),
+                playButton.widthAnchor.constraint(equalToConstant: 30),
+                playButton.heightAnchor.constraint(equalToConstant: 30),
+                waveformView.leadingAnchor.constraint(equalTo: playButton.trailingAnchor, constant: 8),
+                waveformView.centerYAnchor.constraint(equalTo: voiceView.centerYAnchor),
+                waveformView.heightAnchor.constraint(equalToConstant: 28),
+                durationLabel.leadingAnchor.constraint(equalTo: waveformView.trailingAnchor, constant: 8),
+                durationLabel.trailingAnchor.constraint(equalTo: voiceView.trailingAnchor),
+                durationLabel.centerYAnchor.constraint(equalTo: voiceView.centerYAnchor),
+            ])
         }
         // 私信发图图片视图：进栈顶（引用块随后插到 0 位，即引用块之下、
         // 气泡之上）；宽 240 封顶、高上限 320、圆角 single；点按开灯箱、
@@ -3754,7 +4609,7 @@ private final class BearyDMMessageCell: UITableViewCell {
         }
     }
 
-    func configure(message: BearyAPI.DMMessage, isMine: Bool, showFail: Bool = false, showUnconfirmed: Bool = false, showTime: Bool = true, tightTop: Bool = false, quoteName: String? = nil, status: DMStatus = .none, localImage: UIImage? = nil, onImageTap: (() -> Void)? = nil, onRetry: (() -> Void)? = nil, onSwipeReply: (() -> Void)? = nil) {
+    func configure(message: BearyAPI.DMMessage, isMine: Bool, showFail: Bool = false, showUnconfirmed: Bool = false, showTime: Bool = true, tightTop: Bool = false, quoteName: String? = nil, status: DMStatus = .none, localImage: UIImage? = nil, onImageTap: (() -> Void)? = nil, onRetry: (() -> Void)? = nil, onSwipeReply: (() -> Void)? = nil, voicePlaying: Bool = false, voiceProgress: CGFloat = 0, onVoiceTap: (() -> Void)? = nil) {
         mineStack.isHidden = !isMine
         theirsStack.isHidden = isMine
         // 私信时间分组（2026-11-18 Li 定）：非组尾行藏时间、底边贴紧下一气泡；
@@ -3875,6 +4730,25 @@ private final class BearyDMMessageCell: UITableViewCell {
             }
         }
         self.onImageTap = hasImage ? onImageTap : nil
+        // 私信语音：有语音即显气泡内置语音行、藏文字标签（空文字仍占一行高，
+        // 故文字标签须显式藏起）；无语音藏起语音行、走原文字路。
+        // 复用 cell 不得把上一行的语音带给下一行（无语音时两项全藏）。
+        let hasVoice = message.audioKey != nil || message.audioDuration != nil
+        let voiceView = isMine ? mineVoiceView : theirsVoiceView
+        let otherVoiceView = isMine ? theirsVoiceView : mineVoiceView
+        otherVoiceView.isHidden = true
+        voiceView.isHidden = !hasVoice
+        (isMine ? mineTextLabel : theirsTextLabel).isHidden = hasVoice
+        if hasVoice {
+            let durationLabel = isMine ? mineVoiceDurationLabel : theirsVoiceDurationLabel
+            durationLabel.text = BearyVoiceSamples.durationText(seconds: message.audioDuration ?? 0)
+            self.voiceMessageKey = message.localKey ?? (message.id.map { "id-\($0)" })
+            self.onVoiceTap = onVoiceTap
+            setVoicePlaying(voicePlaying, progress: voiceProgress)
+        } else {
+            self.voiceMessageKey = nil
+            self.onVoiceTap = nil
+        }
         // 气泡时间口径与通知行一致（相对时间：刚刚/X 分钟前/X 小时前/X 天前；2026-11-11 定版带空格，取代 2026-11-05 无空格口径）。
         lastCreatedAtMs = message.createdAt
         if isMine {
@@ -3884,6 +4758,35 @@ private final class BearyDMMessageCell: UITableViewCell {
             theirsTextLabel.text = body
             theirsTimeLabel.text = formattedTimeText(ms: message.createdAt)
         }
+    }
+
+    /// 语音播放态：播放钮在播／停图标互换、波形按进度着色（见 BearyVoiceWaveformView）。
+    func setVoicePlaying(_ playing: Bool, progress: CGFloat) {
+        let isMine = !mineStack.isHidden
+        let playButton = isMine ? mineVoicePlayButton : theirsVoicePlayButton
+        let waveformView = isMine ? mineVoiceWaveformView : theirsVoiceWaveformView
+        playButton.setImage(BearyIconImages.image(named: playing ? "icon_pause" : "icon_play", pointSize: 16), for: .normal)
+        waveformView.progress = progress
+    }
+
+    /// 语音波形采样（解析完成即刷新本行；复用时旧采样不串行，见 configure）。
+    func setVoiceSamples(_ samples: [CGFloat]) {
+        mineVoiceWaveformView.samples = samples
+        theirsVoiceWaveformView.samples = samples
+    }
+
+    /// 在播行刷新：是本行即按在播态更新图标与进度，否则复位为停态、进度 0。
+    func refreshVoicePlaybackState(playingKey: String?, progress: CGFloat) {
+        guard voiceMessageKey != nil else { return }
+        if voiceMessageKey == playingKey {
+            setVoicePlaying(true, progress: progress)
+        } else {
+            setVoicePlaying(false, progress: 0)
+        }
+    }
+
+    @objc private func voiceViewTapped() {
+        onVoiceTap?()
     }
 
     /// 图片加载：本地图（待发）直接显；否则先走 history 下发的签名缩略图
@@ -3987,5 +4890,71 @@ private final class BearyDMChatSearchResultCell: UITableViewCell {
             titleLabel.text = sender
         }
         snippetLabel.text = BearyDMStoreCore.searchSnippet(body: message.body ?? "", query: query)
+    }
+}
+
+/// 语音波形条（2026-12-02）：按采样画竖条，播过部分与未播部分两色；
+/// 采样多于能画的条数时按桶取峰值（录音 60 秒约 600 个点也照画）。
+private final class BearyVoiceWaveformView: UIView {
+    var samples: [CGFloat] = [] { didSet { setNeedsDisplay() } }
+    var progress: CGFloat = 0 { didSet { setNeedsDisplay() } }
+    var playedColor: UIColor = .label
+    var unplayedColor: UIColor = .label
+    private static let barWidth: CGFloat = 3
+    private static let barGap: CGFloat = 2
+
+    override func draw(_ rect: CGRect) {
+        guard !samples.isEmpty, rect.width > 0, rect.height > 0 else { return }
+        let step = Self.barWidth + Self.barGap
+        let count = max(1, Int(rect.width / step))
+        let bucket = max(1, samples.count / count)
+        for i in 0..<count {
+            let start = i * bucket
+            guard start < samples.count else { break }
+            let end = min(samples.count, start + bucket)
+            var peak: CGFloat = 0
+            for j in start..<end { peak = max(peak, samples[j]) }
+            let height = max(2, peak * rect.height)
+            let bar = UIBezierPath(roundedRect: CGRect(x: CGFloat(i) * step, y: (rect.height - height) / 2, width: Self.barWidth, height: height), cornerRadius: Self.barWidth / 2)
+            (CGFloat(i) / CGFloat(count) <= progress ? playedColor : unplayedColor).setFill()
+            bar.fill()
+        }
+    }
+}
+
+/// 语音采样（2026-12-02）：音频文件读峰值（每桶取最大绝对值，放大 1.6 倍
+/// 免得小声录音画成一条线）；录音电平 dB 转 0...1。
+private enum BearyVoiceSamples {
+    static func durationText(seconds: Int) -> String {
+        "\(seconds / 60):\(String(format: "%02d", seconds % 60))"
+    }
+
+    static func level(fromPower power: Float) -> CGFloat {
+        if power <= -160 { return 0.05 }
+        let value = pow(10, power / 20)
+        return CGFloat(max(0.05, min(1, value)))
+    }
+
+    static func peaks(from url: URL, count: Int) -> [CGFloat] {
+        guard let file = try? AVAudioFile(forReading: url) else { return [] }
+        let format = file.processingFormat
+        guard format.channelCount > 0, file.length > 0 else { return [] }
+        let frameCount = AVAudioFrameCount(file.length)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else { return [] }
+        do { try file.read(into: buffer) } catch { return [] }
+        guard let channel = buffer.floatChannelData?[0] else { return [] }
+        let total = Int(buffer.frameLength)
+        guard total > 0 else { return [] }
+        var out: [CGFloat] = []
+        let perBucket = max(1, total / count)
+        for i in 0..<count {
+            let start = i * perBucket
+            guard start < total else { break }
+            let end = min(total, start + perBucket)
+            var peak: Float = 0
+            for j in start..<end { peak = max(peak, abs(channel[j])) }
+            out.append(CGFloat(min(1, peak * 1.6)))
+        }
+        return out
     }
 }
