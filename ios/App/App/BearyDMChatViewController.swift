@@ -1,7 +1,5 @@
 import UIKit
 import Network
-import PhotosUI
-import UniformTypeIdentifiers
 
 // MARK: - 私信：会话页（聊天页，modal 全屏）
 //
@@ -50,7 +48,7 @@ private final class OlderLoadingHitView: UIView {
     }
 }
 
-final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UITableViewDataSource, UITextViewDelegate, UITextFieldDelegate, PHPickerViewControllerDelegate {
+final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UITableViewDataSource, UITextViewDelegate, UITextFieldDelegate {
 
     /// 对方（id 必填；容器只在 id 存在时建页）。
     let peer: BearyAPI.FriendUser
@@ -1964,68 +1962,24 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             return
         }
         guard ensureIdentityCurrent() else { return }
-        var config = PHPickerConfiguration()
-        config.filter = .images
-        config.selectionLimit = 1
-        let picker = PHPickerViewController(configuration: config)
-        picker.delegate = self
-        present(picker, animated: BearyMotion.animated(true))
+        // 图片选择器：左上角相机画面＋最近照片网格（预览 v11）；选图／拍照
+        // 都走现有发图入口，不另开上传路。
+        BearyDMPhotoPicker.show(from: self, onPickImageData: { [weak self] data in
+            self?.sendPickedImage(data: data)
+        }, onPickImage: { [weak self] image in
+            self?.sendPickedUIImage(image)
+        })
     }
 
-    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        picker.dismiss(animated: BearyMotion.animated(true))
-        guard let result = results.first else { return }
-        let provider = result.itemProvider
-        // 原图优先：取首个注册的图片类型读原始文件（编辑器 fetchOriginalFile
-        // 同款取法）；取不到时回落 UIImage 路（系统转码，仍能发）。
-        var typeIdentifier: String?
-        for identifier in provider.registeredTypeIdentifiers {
-            guard let type = UTType(identifier), type.conforms(to: .image) else { continue }
-            if typeIdentifier == nil || type != .image {
-                typeIdentifier = identifier
-                if type != .image { break }
-            }
-        }
-        if let typeIdentifier {
-            provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { [weak self] url, _ in
-                guard let self = self else { return }
-                if let url, let data = try? Data(contentsOf: url) {
-                    self.sendPickedImage(data: data)
-                } else {
-                    self.loadPickedImageFallback(provider: provider)
-                }
-            }
-        } else {
-            loadPickedImageFallback(provider: provider)
-        }
-    }
-
-    /// 选图回落：读不出原始文件时按 UIImage 解码再压 JPEG 发（仍走同一
+    /// 拍到的图发送：按 UIImage 压 1600px JPEG 发（仍走同一
     /// startImageSend 入口，不另开上传路）。
-    private func loadPickedImageFallback(provider: NSItemProvider) {
-        guard provider.canLoadObject(ofClass: UIImage.self) else {
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                BearyToast.show(in: self.view, message: NSLocalizedString("dm.image.send_failed", comment: ""))
-            }
+    private func sendPickedUIImage(_ image: UIImage) {
+        guard let jpeg = BearyImagePrep.jpegData(image, maxSide: 1600, quality: 0.92),
+              let thumbData = BearyImagePrep.thumbData(image, maxSide: 480) else {
+            BearyToast.show(in: view, message: NSLocalizedString("dm.image.send_failed", comment: ""))
             return
         }
-        provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
-            guard let self = self else { return }
-            guard let image = object as? UIImage,
-                  let jpeg = BearyImagePrep.jpegData(image, maxSide: 1600, quality: 0.92),
-                  let thumbData = BearyImagePrep.thumbData(image, maxSide: 480) else {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self else { return }
-                    BearyToast.show(in: self.view, message: NSLocalizedString("dm.image.send_failed", comment: ""))
-                }
-                return
-            }
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                self.startImageSend(prepared: (data: jpeg.data, mimeType: "image/jpeg", width: jpeg.w, height: jpeg.h), image: image, thumbData: thumbData)
-            }
-        }
+        startImageSend(prepared: (data: jpeg.data, mimeType: "image/jpeg", width: jpeg.w, height: jpeg.h), image: image, thumbData: thumbData)
     }
 
     /// 私信发图预处理（日记图片约束同款，后台队列做，不卡主线程）：原图
