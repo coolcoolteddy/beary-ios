@@ -3450,7 +3450,6 @@ class BearyTimelineViewController: UIViewController {
             // 只重置瞬时标记，不动模型与状态。
             timelinePageFailed = false
             timelineUnauthorized = false
-            loginNotified = false
         } else {
             timelineEntries = []
             timelineHasMore = false
