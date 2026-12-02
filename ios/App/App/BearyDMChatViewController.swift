@@ -4194,11 +4194,11 @@ private final class BearyDMMessageCell: UITableViewCell {
             bubble.translatesAutoresizingMaskIntoConstraints = false
             bubble.layer.cornerRadius = BearyCorners.single
             bubble.clipsToBounds = true
-            bubble.backgroundColor = isMine ? BearyColors.ink : BearyColors.surface2
+            bubble.backgroundColor = isMine ? BearyColors.blue : BearyColors.surface2
             textLabel.translatesAutoresizingMaskIntoConstraints = false
             textLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15))
             textLabel.adjustsFontForContentSizeCategory = true
-            textLabel.textColor = isMine ? BearyColors.bg : BearyColors.ink
+            textLabel.textColor = isMine ? .white : BearyColors.ink
             textLabel.numberOfLines = 0
             timeLabel.translatesAutoresizingMaskIntoConstraints = false
             timeLabel.font = BearyDynamicType.captionFont()
@@ -4323,7 +4323,8 @@ private final class BearyDMMessageCell: UITableViewCell {
             failButton.trailingAnchor.constraint(equalTo: mineStack.leadingAnchor, constant: -8),
             failButton.centerYAnchor.constraint(equalTo: mineTimeLabel.bottomAnchor, constant: -8),
         ])
-        // 状态标（时钟／单勾／双勾）：16pt，气泡外左侧 8pt，底边与时间行底边对齐；
+        // 状态标（时钟／单勾／双勾）：16pt，气泡外左侧 8pt，垂直居中对齐气泡中心
+        // （2026-12-02 Li 定，覆盖 2026-11-29 底部跟时间对齐）；
         // 双勾时第二勾与第一勾重叠 6pt（宽 22pt），平时宽 16pt。
         mineStatusView.translatesAutoresizingMaskIntoConstraints = false
         mineStatusView.isHidden = true
@@ -4337,7 +4338,7 @@ private final class BearyDMMessageCell: UITableViewCell {
             mineStatusWidthConstraint,
             mineStatusView.heightAnchor.constraint(equalToConstant: 16),
             mineStatusView.trailingAnchor.constraint(equalTo: mineStack.leadingAnchor, constant: -8),
-            mineStatusView.bottomAnchor.constraint(equalTo: mineTimeLabel.bottomAnchor),
+            mineStatusView.centerYAnchor.constraint(equalTo: mineBubble.centerYAnchor),
             statusIconView.widthAnchor.constraint(equalToConstant: 16),
             statusIconView.heightAnchor.constraint(equalToConstant: 16),
             statusIconView.leadingAnchor.constraint(equalTo: mineStatusView.leadingAnchor),
@@ -4674,8 +4675,9 @@ private final class BearyDMMessageCell: UITableViewCell {
         // 审计四轮 11：失败态变化时同步更新无障碍说明（复用 cell 不得串行）。
         failButton.accessibilityLabel = (isMine && showFail) ? NSLocalizedString("dm.send_failed_retry_a11y", comment: "") : nil
         self.onRetry = onRetry
-        // 状态标（2026-11-29 Li 定，v3 预览；2026-11-30 Li 定：每条本人行都画）：
-        // 本人行、气泡外左侧，底边与时间行底边对齐（非组尾行无时间行，贴气泡底）；
+        // 状态标（2026-11-29 Li 定，v3 预览；2026-11-30 Li 定：每条本人行都画；
+        // 2026-12-02 Li 定：垂直居中对齐气泡中心，覆盖底部跟时间对齐）：
+        // 本人行、气泡外左侧，垂直居中；
         // 失败行走左侧 failButton，这里不重复画；对方行不画。
         // 时钟=发送中／未确认，单勾=已送达，双勾=对方已读（第二勾重叠＋背景色晕镂空）。
         let showStatus = isMine && status != .none
