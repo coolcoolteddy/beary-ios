@@ -1120,7 +1120,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private let imageUndoBar = UIView()
     private let imageUndoLabel = UILabel()
     private let imageUndoButton = BearyHit44Button(type: .system)
-    // 状态行：编辑倒计时 + 草稿状态 + 字数圆环
+    // 状态行：草稿状态 + 字数圆环
     private let statusRow = UIStackView()
     /// 窄屏 5 项之 4：状态行内的弹性 spacer（无内容、无高度，只占剩余宽）——
     /// refreshStatusRowVisibility 判“有无实际内容”时须排除它，否则 spacer 永真、
@@ -5569,7 +5569,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         openToolStrip(.recipient)
     }
 
-    // MARK: - 状态行（编辑倒计时 + 草稿状态；字数圆环已移入工具栏右端）
+    // MARK: - 状态行（草稿状态；字数圆环已移入工具栏右端）
 
     private func buildStatusRow() {
         // P2-12：工具栏内联状态行同缺陷一并改——captionFont（12 regular scaled，
@@ -5605,7 +5605,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         contentStack.addArrangedSubview(statusRow)
         statusRow.addArrangedSubview(statusRowSpacer)
         // v6-6：草稿保存文案组已挪到工具栏右端（buildToolbarRow），不再进状态行；
-        // 状态行只留编辑倒计时。组内图标／文案／级别逻辑（updateDraftStatusLabel）一字不动。
+        // 状态行不再有常驻内容。组内图标／文案／级别逻辑（updateDraftStatusLabel）一字不动。
         // C1：字数圆环已移入工具栏左图标组 charGroupStack（数字已隐藏，只留圆环），
         // 圆环尺寸与形层仍在此处创建（视图归属不影响形层）。
         NSLayoutConstraint.activate([
@@ -5615,7 +5615,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             charRingView.heightAnchor.constraint(equalToConstant: 18),
         ])
         // 窄屏 5 项之 4：最低高约束单独存引用——无内容隐藏整行时停用它，
-        // 有内容（编辑倒计时）时恢复；不存引用就无法在隐藏态停用，空行塌不掉。
+        // 有内容时恢复；不存引用就无法在隐藏态停用，空行塌不掉。
         let statusRowMinHeight = statusRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 18)
         statusRowMinHeight.isActive = true
         statusRowMinHeightConstraint = statusRowMinHeight
@@ -5643,8 +5643,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         refreshStatusRowVisibility()
     }
 
-    /// 窄屏 5 项之 4：状态行显隐的唯一口径。状态行当前唯一常驻内容是
-    /// 编辑倒计时（草稿组已移工具栏、字数圆环已移工具栏左组），故“有内容”
+    /// 窄屏 5 项之 4：状态行显隐的唯一口径。状态行当前无常驻内容
+    /// （编辑倒计时已删，草稿组已移工具栏、字数圆环已移工具栏左组），故“有内容”
     /// ＝除弹性 spacer 外有可见 arranged 子项；以后若有新内容进本行，
     /// 本判据自动覆盖，不必再为新项另写显隐。
     /// 无内容：整行隐藏＋最低高约束停用＋后间距清零，三处缺一都会残留空白。
@@ -5664,7 +5664,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
     /// 草稿状态文案跟随保存级别：2 草稿已保存 / 1 文字已保存，图片未保存 / 0 失败红字。
-    /// 编辑模式不显示（网页编辑态同款：状态行只留倒计时与字数）。
+    /// 编辑模式不显示（网页编辑态同款：状态行只留字数）。
     /// animated 为真时，图标与文字在原位淡变 0.18s——只在最新一版落盘
     /// 的回包里传真，平时调用不重播。
     private func updateDraftStatusLabel(animated: Bool = false) {
