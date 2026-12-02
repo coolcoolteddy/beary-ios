@@ -120,9 +120,11 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     // 新行首次出现透明度过渡的已播记账（按消息 id 键，已有行更新不重播）。
     private var fadedRowKeys = Set<String>()
     private let inputBar = UIView()
-    /// 输入框盒子（预览 v11 的胶囊输入框）：surface2 底＋single 圆角，
+    /// 输入框盒子（预览 v11 的胶囊输入框）：玻璃底＋半圆胶囊，
     /// 内装引用卡片（上）与输入框（下）；发送钮在盒子外。
     private let inputBoxView = UIView()
+    /// 胶囊描边 overlay：只画 1pt line 边框，盖在盒子玻璃之上（见 setup 处注释）。
+    private let inputBoxBorderView = UIView()
     private let inputTextView = UITextView()
     // 审计：发送钮视觉高 32 不变，热区用 Hit44 扩到 44（读“全部已读”钮同款口径）。
     private let sendButton = BearyHit44Button(type: .system)
@@ -364,12 +366,12 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             inputBarGlassView.trailingAnchor.constraint(equalTo: inputBar.trailingAnchor),
         ])
         // 输入框盒子（预览 v11 的胶囊输入框）：系统玻璃底（BearyGlass 中性配方，
-        // iOS 26+ 为 UIGlassEffect、低版本降级系统毛玻璃）＋single 圆角，
+        // iOS 26+ 为 UIGlassEffect、低版本降级系统毛玻璃）＋半圆胶囊，
         // 内装引用卡片（上）与输入框（下）；圆角由盒子提供，输入框本身透明无圆角。
         // 玻璃钉满盒子、随盒子多行长高；盒子 clipsToBounds 裁出圆角。
+        // 胶囊半径 = 盒子高的一半，见 updateInputBoxCapsule（布局后重算）。
         inputBoxView.translatesAutoresizingMaskIntoConstraints = false
         inputBoxView.backgroundColor = .clear
-        inputBoxView.layer.cornerRadius = BearyCorners.single
         inputBoxView.clipsToBounds = true
         let inputBoxGlassView = BearyGlass.effectView(tint: BearyGlass.neutralTint)
         inputBoxGlassView.translatesAutoresizingMaskIntoConstraints = false
@@ -381,6 +383,24 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             inputBoxGlassView.trailingAnchor.constraint(equalTo: inputBoxView.trailingAnchor),
         ])
         inputBar.addSubview(inputBoxView)
+        // 胶囊描边：盒子与整条同块中性玻璃、边界隐身，1pt line 描边把
+        // 胶囊边框出来。描边须盖在玻璃之上——玻璃会盖住盒子自身的 layer 边框，
+        // 故单立一层只画边的 overlay（透明底、不接手势、不挡字：文本左右各留
+        // 10pt、引用卡左右各留 8pt，描边只在最边缘 1pt）。overlay 各边内收
+        // 0.5pt，让整条 1pt 描边都落在盒子内（盒子 clipsToBounds 会裁掉外沿半pt）。
+        // 圆角与盒子同值，见 updateInputBoxCapsule；色走动态边框入口，深浅切换自动重解。
+        inputBoxBorderView.translatesAutoresizingMaskIntoConstraints = false
+        inputBoxBorderView.backgroundColor = .clear
+        inputBoxBorderView.isUserInteractionEnabled = false
+        inputBoxBorderView.layer.borderWidth = 1
+        inputBoxBorderView.layer.bearyDynamicBorderColor = BearyColors.line
+        inputBoxView.addSubview(inputBoxBorderView)
+        NSLayoutConstraint.activate([
+            inputBoxBorderView.topAnchor.constraint(equalTo: inputBoxView.topAnchor, constant: 0.5),
+            inputBoxBorderView.bottomAnchor.constraint(equalTo: inputBoxView.bottomAnchor, constant: -0.5),
+            inputBoxBorderView.leadingAnchor.constraint(equalTo: inputBoxView.leadingAnchor, constant: 0.5),
+            inputBoxBorderView.trailingAnchor.constraint(equalTo: inputBoxView.trailingAnchor, constant: -0.5),
+        ])
         inputTextView.translatesAutoresizingMaskIntoConstraints = false
         inputTextView.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15))
         inputTextView.adjustsFontForContentSizeCategory = true
@@ -1302,6 +1322,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             pullView.frame.size.width = tableView.bounds.width
         }
         updateInputTextViewHeight()
+        updateInputBoxCapsule()
         updateBottomPinSpacer()
         updateNewMessagePillLayout()
     }
@@ -1343,6 +1364,17 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             }
             // 不在底部时不碰 contentOffset：列表顶边不动，阅读位置自然保留。
         }, completion: nil)
+    }
+
+    /// 输入框真胶囊：圆角 = 盒子当前高度的一半。盒子高随输入多行／引用条
+    /// 展开变化，每次布局后重算（与 updateInputTextViewHeight 同一处，
+    /// 不另开回调）；描边 overlay 同圆角。单行高 36 → 半径 18，
+    /// 正好是预览 v11 胶囊的半圆。
+    private func updateInputBoxCapsule() {
+        guard inputBoxView.bounds.height > 0 else { return }
+        let radius = inputBoxView.bounds.height / 2
+        inputBoxView.layer.cornerRadius = radius
+        inputBoxBorderView.layer.cornerRadius = radius
     }
 
     /// 多行模式切换（预览 v11 长文多行）：窄宽下超过一行即输入框占满整行在上、
