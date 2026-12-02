@@ -3784,7 +3784,19 @@ final class BearyChromeViewController: UIViewController {
         // P1-10：容器 .user 页同样接线（.me 页与 modal 页已有），否则空态 CTA
         // 与本人按钮（写一篇/编辑资料/齿轮等）点按无反应。
         wireProfileVC(vc, modal: false)
+        // 左边缘右滑返回：容器态顶栏隐藏、没有返回钮，本手势是容器态唯一的
+        // 返回路。只给容器他人页接：我页（.me）是 tab 根页、modal 页已有
+        // EdgeDismiss，均不调 setupEdgeSwipeBack。
+        vc.onEdgeSwipeUnderlyingVisibility = { [weak self] reveal in
+            guard let self = self else { return }
+            if reveal {
+                self.feedVC?.view.isHidden = false
+            } else if self.currentPage == .user {
+                self.feedVC?.view.isHidden = true
+            }
+        }
         addPageVC(vc, page: .user)
+        vc.setupEdgeSwipeBack()
         userVC = vc
         userTargetKey = key
         vc.applyHeaderTopInset(visible: false)
