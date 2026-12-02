@@ -1167,7 +1167,7 @@ final class BearyTimelineCell: UITableViewCell {
     private let dotView = UIView()
     private var dotSizeConstraint: NSLayoutConstraint?
     private var dotRingSizeConstraint: NSLayoutConstraint?
-    private var dotTopConstraint: NSLayoutConstraint?
+    private var dotCenterYConstraint: NSLayoutConstraint?
     // TL-3 引用卡与私密操作行：C4 起复用公共 BearyQuoteCardView，
     // 自绘卡（标题 11.5 不缩放、正文限 2 行、每 configure 新建缩略图视图）已删。
     private let quoteCard = BearyQuoteCardView()
@@ -1345,7 +1345,7 @@ final class BearyTimelineCell: UITableViewCell {
         contentView.addSubview(dotView)
         dotSizeConstraint = dotView.widthAnchor.constraint(equalToConstant: 14)
         dotRingSizeConstraint = dotRingView.widthAnchor.constraint(equalToConstant: 17)
-        dotTopConstraint = dotView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12)
+        dotCenterYConstraint = dotView.centerYAnchor.constraint(equalTo: metaStack.centerYAnchor)
         timelineLineTopConstraint = timelineLineView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 0)
         timelineLineBottomConstraint = timelineLineView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8)
         NSLayoutConstraint.activate([
@@ -1356,7 +1356,7 @@ final class BearyTimelineCell: UITableViewCell {
             dotView.centerXAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
         ])
         // 可选约束逐条激活（不可直接放进 activate 数组，类型不匹配）。
-        dotTopConstraint?.isActive = true
+        dotCenterYConstraint?.isActive = true
         timelineLineTopConstraint?.isActive = true
         timelineLineBottomConstraint?.isActive = true
         dotSizeConstraint?.isActive = true
@@ -1838,7 +1838,6 @@ final class BearyTimelineCell: UITableViewCell {
             // 已公开橙边、存活限时紫边、私密蓝边（2026-10-28 Li 定，覆盖 #125 的已公开几何口径；限时紫 2026-11-21 Li 定，与日历圆点同口径）。
             dotSizeConstraint?.constant = 9
             dotRingSizeConstraint?.constant = 12
-            dotTopConstraint?.constant = 14.5
             dotView.backgroundColor = BearyColors.bg
             dotView.layer.borderWidth = 2.5
             dotView.layer.bearyDynamicBorderColor = BearyEphemeral.isLive(entry) ? BearyColors.limitedPurple : BearyColors.orange
@@ -1852,7 +1851,6 @@ final class BearyTimelineCell: UITableViewCell {
             pillIconView.tintColor = BearyColors.timelineIconGray
             dotSizeConstraint?.constant = 9
             dotRingSizeConstraint?.constant = 12
-            dotTopConstraint?.constant = 14.5
             dotView.backgroundColor = BearyColors.bg
             dotView.layer.borderWidth = 2.5
             dotView.layer.bearyDynamicBorderColor = BearyColors.ink
@@ -1866,7 +1864,6 @@ final class BearyTimelineCell: UITableViewCell {
             // 私密圆点即统一口径（9pt 空心 + 12pt 环，蓝边）；已公开只换边色为橙。
             dotSizeConstraint?.constant = 9
             dotRingSizeConstraint?.constant = 12
-            dotTopConstraint?.constant = 14.5
             dotView.backgroundColor = BearyColors.bg
             dotView.layer.borderWidth = 2.5
             dotView.layer.bearyDynamicBorderColor = BearyColors.blue
