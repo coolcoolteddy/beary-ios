@@ -2500,6 +2500,13 @@ final class BearyAPI {
         var imageH: Int? = nil
         var imageUrl: String? = nil
         var thumbUrl: String? = nil
+        // 私信语音（2026-12-02）：history 下发的音频 key／签名链接／秒数
+        // （audio_url 24 小时过期，App 只把 key 当永久值；播放时凭 key
+        // 找本地缓存，未命中再凭 audio_url 下载）。无语音时三字段全 nil；
+        // 旧行／旧服务端无此键，默认值 nil 解码不受影响。
+        var audioKey: String? = nil
+        var audioUrl: String? = nil
+        var audioDuration: Int? = nil
     }
 
     struct DMHistoryResponse: Decodable {
@@ -2516,7 +2523,7 @@ final class BearyAPI {
     /// 确是这两人之间的消息（乱填回 400）；旧服务端忽略本字段（只丢引用，消息照发）。
     /// 私信发图（2026-11-29）：imageKey 传已上传的图片 key（宽高须为正整数）；
     /// 图片消息的 body 可为空串（有 image_key 即放行）；无图时三字段全不传。
-    func sendDM(userId: Int, body: String, clientMessageId: String? = nil, replyTo: Int? = nil, imageKey: String? = nil, imageW: Int? = nil, imageH: Int? = nil, completion: @escaping (Result<FriendOkResponse, APIError>) -> Void) {
+    func sendDM(userId: Int, body: String, clientMessageId: String? = nil, replyTo: Int? = nil, imageKey: String? = nil, imageW: Int? = nil, imageH: Int? = nil, audioKey: String? = nil, audioDuration: Int? = nil, completion: @escaping (Result<FriendOkResponse, APIError>) -> Void) {
         var payload: [String: Any] = ["user_id": userId, "body": body]
         if let clientMessageId, !clientMessageId.isEmpty { payload["client_message_id"] = clientMessageId }
         if let replyTo { payload["reply_to"] = replyTo }
@@ -2525,10 +2532,64 @@ final class BearyAPI {
             if let imageW { payload["image_w"] = imageW }
             if let imageH { payload["image_h"] = imageH }
         }
+        // 私信语音（2026-12-02）：audioKey 传已上传的音频 key（秒数 1..60）；
+        // 语音消息的 body 可为空串（有 audio_key 即放行，与图片同口径）；
+        // 无语音时两字段全不传。
+        if let audioKey, !audioKey.isEmpty {
+            payload["audio_key"] = audioKey
+            if let audioDuration { payload["audio_duration"] = audioDuration }
+        }
         // 私信发送静默重试 1 次（2026-11-22 定“失败静默自动重试一次”）：
         // 只重试明确未达服务端的网络错误；超时／断连结果未知、不重试
         // （服务端无 client_message_id 去重，重发会重复落消息）。
         request("/beary/api/friends/dm/send", method: "POST", jsonBody: payload, maxRetries: 1, retryUnknownResult: false, completion: completion)
+    }
+
+    /// 语音消息上传回包：POST /beary/api/dm/audio/upload → {key, url, duration}。
+    struct DMAudioUploadResponse: Decodable {
+        var key: String?
+        var url: String?
+        var duration: Int?
+    }
+
+    /// 语音消息上传：POST /beary/api/dm/audio/upload，body {dataUrl, duration}——
+    /// dataUrl 为 data:audio/mp4;base64,...（AAC/m4a，≤2MB），duration 秒数
+    /// （1..60）。成功返回 {key, url, duration}（url 为约 24 小时有效的签名链接）。
+    /// 失败：400 校验错、413 超限、503 服务端错。上传不重试（重发会重复落音频，
+    /// 见 request 注释）；超时走上传档（与图片上传同款）。
+    @discardableResult
+    func uploadDMAudio(dataUrl: String, duration: Int, completion: @escaping (Result<DMAudioUploadResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        let body: [String: Any] = ["dataUrl": dataUrl, "duration": duration]
+        return request("/beary/api/dm/audio/upload", method: "POST", jsonBody: body, completion: completion)
+    }
+
+    /// 语音消息下载：GET 签名链接（history 下发的 audio_url，相对路径＋
+    /// exp/sig 参数）。走共享 cookie 会话（服务端验签后再核会话与收发方），
+    /// 回原始音频字节（不解码）。失败：401 未登录、404 链接过期或无权。
+    @discardableResult
+    func downloadDMAudio(urlString: String, completion: @escaping (Result<Data, APIError>) -> Void) -> URLSessionDataTask? {
+        guard let url = URL(string: urlString, relativeTo: Self.baseURL)?.absoluteURL,
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            completion(.failure(.network(URLError(.badURL))))
+            return nil
+        }
+        var query: [String: String] = [:]
+        comps.queryItems?.forEach { if let value = $0.value { query[$0.name] = value } }
+        return perform(comps.path, query: query) { data, status, error in
+            if let error = error {
+                completion(.failure(.network(error)))
+                return
+            }
+            guard status == 200, let data = data else {
+                if status == 401 {
+                    completion(.failure(.unauthorized))
+                } else {
+                    completion(.failure(.http(status, nil)))
+                }
+                return
+            }
+            completion(.success(data))
+        }
     }
 
     /// 会话列表：GET /beary/api/friends/dm/conversations（全部有往来的对方，

@@ -63,6 +63,12 @@ enum BearyDMStore {
         var imageH: Int? = nil
         var imageUrl: String? = nil
         var thumbUrl: String? = nil
+        // 私信语音（2026-12-02）：音频 key／秒数／签名链接。签名链接 24 小时
+        // 过期，只当缓存值——每次拉 history 服务端行都会刷新；旧文件无此键，
+        // 默认值 nil 解码不受影响。
+        var audioKey: String? = nil
+        var audioDuration: Int? = nil
+        var audioUrl: String? = nil
     }
 
     struct StoredConversation: Codable, Equatable {
@@ -348,7 +354,7 @@ enum BearyDMStore {
     private static func dmMessages(from stored: [StoredMessage]) -> [BearyAPI.DMMessage] {
         stored.compactMap { m -> BearyAPI.DMMessage? in
             guard let id = m.id, let senderId = m.senderId else { return nil }
-            return BearyAPI.DMMessage(id: id, senderId: senderId, body: m.body ?? "", createdAt: m.createdAt, clientMessageId: m.clientMessageId, read: m.read, replyTo: m.replyTo, replyFromMe: m.replyFromMe, replySenderName: m.replySenderName, replyBody: m.replyBody, imageKey: m.imageKey, imageW: m.imageW, imageH: m.imageH, imageUrl: m.imageUrl, thumbUrl: m.thumbUrl)
+            return BearyAPI.DMMessage(id: id, senderId: senderId, body: m.body ?? "", createdAt: m.createdAt, clientMessageId: m.clientMessageId, read: m.read, replyTo: m.replyTo, replyFromMe: m.replyFromMe, replySenderName: m.replySenderName, replyBody: m.replyBody, imageKey: m.imageKey, imageW: m.imageW, imageH: m.imageH, imageUrl: m.imageUrl, thumbUrl: m.thumbUrl, audioKey: m.audioKey, audioUrl: m.audioUrl, audioDuration: m.audioDuration)
         }.sorted { ($0.id ?? 0) < ($1.id ?? 0) }
     }
 
@@ -372,7 +378,7 @@ enum BearyDMStore {
             }
             let (base, corrupt) = cachedAll(accountId: accountId)
             let fresh = dmMessages(from: messages.map {
-                StoredMessage(id: $0.id, senderId: $0.senderId, body: $0.body, createdAt: $0.createdAt, clientMessageId: $0.clientMessageId, replyTo: $0.replyTo, replyFromMe: $0.replyFromMe, replySenderName: $0.replySenderName, replyBody: $0.replyBody, read: $0.read, imageKey: $0.imageKey, imageW: $0.imageW, imageH: $0.imageH, imageUrl: $0.imageUrl, thumbUrl: $0.thumbUrl)
+                StoredMessage(id: $0.id, senderId: $0.senderId, body: $0.body, createdAt: $0.createdAt, clientMessageId: $0.clientMessageId, replyTo: $0.replyTo, replyFromMe: $0.replyFromMe, replySenderName: $0.replySenderName, replyBody: $0.replyBody, read: $0.read, imageKey: $0.imageKey, imageW: $0.imageW, imageH: $0.imageH, imageUrl: $0.imageUrl, thumbUrl: $0.thumbUrl, audioKey: $0.audioKey, audioDuration: $0.audioDuration, audioUrl: $0.audioUrl)
             })
             if corrupt {
                 DispatchQueue.main.async { completion?(.corrupt(fresh)) }
@@ -455,6 +461,8 @@ enum BearyDMStore {
                 lastBody = body
             } else if last.imageKey != nil {
                 lastBody = NSLocalizedString("dm.image.label", comment: "")
+            } else if last.audioDuration != nil {
+                lastBody = NSLocalizedString("dm.voice.label", comment: "")
             } else {
                 lastBody = last.body
             }
@@ -540,6 +548,8 @@ enum BearyDMStore {
                 row.lastBody = p.body
             } else if p.imageKey != nil {
                 row.lastBody = NSLocalizedString("dm.image.label", comment: "")
+            } else if p.audioDuration != nil {
+                row.lastBody = NSLocalizedString("dm.voice.label", comment: "")
             }
             row.lastAt = p.createdAt
             return row
@@ -577,6 +587,11 @@ enum BearyDMStore {
         var imageKey: String? = nil
         var imageW: Int? = nil
         var imageH: Int? = nil
+        // 私信语音（2026-12-02）：已上传音频的 key 与秒数（上传完成才填；
+        // 失败重发凭它不再重传；重启恢复的待发行凭 key 直链播放）。
+        // 旧待发文件无此键，默认值 nil 解码不受影响。
+        var audioKey: String? = nil
+        var audioDuration: Int? = nil
     }
 
     private static func pendingFileURL(forAccount accountId: Int?) -> URL? {
@@ -628,6 +643,45 @@ enum BearyDMStore {
     /// 待发图片字节删盘（同步版，只在 ioQueue 内调用）。
     private static func deletePendingImageFile(localKey: String) {
         guard let url = pendingImageFileURL(localKey: localKey) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    // MARK: - 待发语音字节落盘（与图片同口径）
+
+    /// 待发语音的字节文件（与待发记录同目录，按 localKey 命名；localKey
+    /// 是 UUID，只含字母数字与连字符，可直接作文件名）。录音一结束即落盘：
+    /// 上传失败／退出重进／重启后凭盘上字节回显与重传。
+    private static func pendingAudioFileURL(localKey: String) -> URL? {
+        guard let base = baseDirectory() else { return nil }
+        return base.appendingPathComponent("beary_dm_pending_audio_\(localKey).m4a")
+    }
+
+    /// 待发语音字节写盘（ioQueue 异步、原子写；失败静默——本次发送仍凭
+    /// 内存音频走，恢复时无盘上字节即按旧口径跳过该行）。
+    static func savePendingAudioData(localKey: String, data: Data) {
+        ioQueue.async {
+            guard let url = pendingAudioFileURL(localKey: localKey) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// 待发语音字节同步读盘（首屏恢复／重发时用；文件小、只读一次）。
+    static func pendingAudioData(localKey: String) -> Data? {
+        guard let url = pendingAudioFileURL(localKey: localKey),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return data
+    }
+
+    /// 待发语音字节删盘（认领／删待发时同 key 一起清；无文件即无事可做）。
+    static func removePendingAudioData(localKey: String) {
+        ioQueue.async {
+            deletePendingAudioFile(localKey: localKey)
+        }
+    }
+
+    /// 待发语音字节删盘（同步版，只在 ioQueue 内调用）。
+    private static func deletePendingAudioFile(localKey: String) {
+        guard let url = pendingAudioFileURL(localKey: localKey) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 
@@ -702,7 +756,7 @@ enum BearyDMStore {
             switch loadPendingList(accountId: accountId) {
             case .loaded(let pendings):
                 for p in pendings where p.peerId == peerId {
-                    candidates.append(BearyAPI.DMMessage(id: nil, senderId: accountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey, replyTo: p.replyTo, replyFromMe: p.replyFromMe, replySenderName: p.replySenderName, replyBody: p.replyBody, imageKey: p.imageKey, imageW: p.imageW, imageH: p.imageH))
+                    candidates.append(BearyAPI.DMMessage(id: nil, senderId: accountId, fromMe: true, body: p.body, createdAt: p.createdAt, localKey: p.localKey, replyTo: p.replyTo, replyFromMe: p.replyFromMe, replySenderName: p.replySenderName, replyBody: p.replyBody, imageKey: p.imageKey, imageW: p.imageW, imageH: p.imageH, audioKey: p.audioKey, audioDuration: p.audioDuration))
                 }
             case .missing, .corrupt:
                 break
@@ -805,6 +859,9 @@ enum BearyDMStore {
                 // 认领／删除待发时同 key 的图片字节一起清（已落袋的行凭 key
                 // 直链显图，不再需要本地字节）。
                 deletePendingImageFile(localKey: localKey)
+                // 私信语音同款：认领／删除时同 key 的语音字节一起清（已落袋
+                // 的行凭 key 下载播放，不再需要本地字节）。
+                deletePendingAudioFile(localKey: localKey)
                 let saved = savePendingList(kept, accountId: accountId)
                 DispatchQueue.main.async { completion(saved) }
             }
@@ -853,7 +910,7 @@ enum BearyDMStoreCore {
         for m in conv.messages { if let id = m.id { byId[id] = m } }
         for m in messages {
             guard let id = m.id, let senderId = m.senderId else { continue }
-            byId[id] = BearyDMStore.StoredMessage(id: id, senderId: senderId, body: m.body ?? "", createdAt: m.createdAt, clientMessageId: m.clientMessageId, replyTo: m.replyTo, replyFromMe: m.replyFromMe, replySenderName: m.replySenderName, replyBody: m.replyBody, read: m.read, imageKey: m.imageKey, imageW: m.imageW, imageH: m.imageH, imageUrl: m.imageUrl, thumbUrl: m.thumbUrl)
+            byId[id] = BearyDMStore.StoredMessage(id: id, senderId: senderId, body: m.body ?? "", createdAt: m.createdAt, clientMessageId: m.clientMessageId, replyTo: m.replyTo, replyFromMe: m.replyFromMe, replySenderName: m.replySenderName, replyBody: m.replyBody, read: m.read, imageKey: m.imageKey, imageW: m.imageW, imageH: m.imageH, imageUrl: m.imageUrl, thumbUrl: m.thumbUrl, audioKey: m.audioKey, audioDuration: m.audioDuration, audioUrl: m.audioUrl)
         }
         conv.messages = byId.values.sorted { ($0.id ?? 0) < ($1.id ?? 0) }
         store["\(peerId)"] = conv
