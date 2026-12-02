@@ -5945,7 +5945,6 @@ class BearyProfileViewController: UIViewController {
                 BearyToast.show(in: view, message: "留话暂时读不出来，旧的还留着，等恢复后再写")
                 return
             }
-            BearyToast.show(in: view, message: "这篇已留过话，明年见")
             pastSelfComposingThisDay = false
             renderPastSelf(visible: pastSelfVisibleEntries())
             return
@@ -6478,7 +6477,6 @@ class BearyProfileViewController: UIViewController {
                 BearyToast.show(in: view, message: "留话暂时读不出来，旧的还留着，等恢复后再写")
                 return
             }
-            BearyToast.show(in: view, message: "这串已留过话，明年见")
             pastSelfReplyingChainId = nil
             pastSelfReplyDrafts[chainId] = nil
             renderPastSelf(visible: pastSelfVisibleEntries())
@@ -6579,7 +6577,6 @@ class BearyProfileViewController: UIViewController {
                             // r25-49：同上，补发撤回也须等服务端确认才报“已撤回”。
                             strongSelf.pastSelfPushRevoke(serverRow.id) { [weak self] in
                                 guard let strongSelf = self, strongSelf.isOwnProfile else { return }
-                                BearyToast.show(in: strongSelf.view, message: "已撤回")
                             }
                             if awaitingConfirmation, strongSelf.isOwnProfile {
                                 BearyToast.show(in: strongSelf.view, message: "已在本机撤回，等待同步")
@@ -6639,7 +6636,6 @@ class BearyProfileViewController: UIViewController {
                     store.markRevokeSynced(id: id)
                     onConfirmed?()
                     if strongSelf.pastSelfPendingRevokeLocalIds.remove(id) != nil, strongSelf.isOwnProfile {
-                        BearyToast.show(in: strongSelf.view, message: "已撤回")
                     }
                 case .failure:
                     // 撤回未获确认：本地撤回仍保留，下次同步再补推；本会话
@@ -10092,7 +10088,6 @@ class BearyProfileViewController: UIViewController {
                     strongSelf.updateEntryInAllTabs(entry: updated)
                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
                     strongSelf.tableView.reloadData()
-                    BearyToast.show(in: strongSelf.view, message: pinning ? "已置顶" : "已取消置顶")
                 case .failure(let err):
                     if case .network = err {
                         // 在途中断网：意图落盘排队，不回滚，先行态保留；
