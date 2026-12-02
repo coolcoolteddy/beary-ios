@@ -3965,10 +3965,25 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
 /// 气泡蒙版跟随自身布局（fix/dm-bubble-stale-mask）：蒙版由视图自己的
 /// layoutSubviews 按当前 bounds 重建，不再由 cell 集中刷新——configure 只改
 /// cornerRadii，复用／原地刷新后 bounds 变宽也不留旧窄蒙版切文字。
+/// fix/dm-bubble-corners：只靠 layoutSubviews 同步蒙版不可靠——角一变只靠
+/// setNeedsLayout 排一遍布局，而那遍可能在 bounds 仍为零时跑（零尺寸 guard
+/// 再把 path 清掉），之后又没有一遍带实尺寸的 layoutSubviews 在渲染前重跑；
+/// 实测 14 个小角全是 12pt fallback（截图测试 r25）。改为在每个输入变化点
+/// 都同步重建：角变了立即重建、尺寸变了立即重建，layoutSubviews 只当兜底；
+/// 零尺寸时不碰旧 path，不清掉已建好的蒙版。
 private final class BearyBubbleView: UIView {
     private let maskLayer = CAShapeLayer()
     var cornerRadii: (topLeft: CGFloat, topRight: CGFloat, bottomLeft: CGFloat, bottomRight: CGFloat) = (BearyCorners.single, BearyCorners.single, BearyCorners.single, BearyCorners.single) {
-        didSet { setNeedsLayout() }
+        didSet { setNeedsLayout(); updateMask() }
+    }
+
+    /// 尺寸一变就同步重建蒙版，不等布局遍——栈按 Auto Layout 摆 frame 时
+    /// bounds 照样走这个 setter，蒙版跟得上每一次尺寸变化。
+    override var bounds: CGRect {
+        didSet {
+            guard bounds.size != oldValue.size else { return }
+            updateMask()
+        }
     }
 
     override init(frame: CGRect) {
@@ -3983,17 +3998,33 @@ private final class BearyBubbleView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard bounds.width > 0, bounds.height > 0 else { maskLayer.path = nil; return }
+        updateMask()
+    }
+
+    /// 按当前角＋当前尺寸重建蒙版；零尺寸时不碰旧 path——零尺寸的一遍不能
+    /// 把已建好的蒙版清掉（清掉后未必有下一遍在渲染前重建）。
+    private func updateMask() {
+        guard bounds.width > 0, bounds.height > 0 else { return }
         maskLayer.frame = bounds
         maskLayer.path = BearyDMMessageCell.roundedRectPath(in: bounds, topLeft: cornerRadii.topLeft, topRight: cornerRadii.topRight, bottomLeft: cornerRadii.bottomLeft, bottomRight: cornerRadii.bottomRight).cgPath
     }
 }
 
 /// 私信发图同法：图片视图与文字气泡是同一蒙版过期问题，蒙版同样由自身布局重建。
+/// fix/dm-bubble-corners：与 BearyBubbleView 同款修法（见上），角变／尺寸变
+/// 时立即重建，零尺寸不碰旧 path。
 private final class BearyMaskedImageView: UIImageView {
     private let maskLayer = CAShapeLayer()
     var cornerRadii: (topLeft: CGFloat, topRight: CGFloat, bottomLeft: CGFloat, bottomRight: CGFloat) = (BearyCorners.single, BearyCorners.single, BearyCorners.single, BearyCorners.single) {
-        didSet { setNeedsLayout() }
+        didSet { setNeedsLayout(); updateMask() }
+    }
+
+    /// 尺寸一变就同步重建蒙版，不等布局遍（同 BearyBubbleView）。
+    override var bounds: CGRect {
+        didSet {
+            guard bounds.size != oldValue.size else { return }
+            updateMask()
+        }
     }
 
     override init(frame: CGRect) {
@@ -4008,7 +4039,12 @@ private final class BearyMaskedImageView: UIImageView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard bounds.width > 0, bounds.height > 0 else { maskLayer.path = nil; return }
+        updateMask()
+    }
+
+    /// 按当前角＋当前尺寸重建蒙版；零尺寸时不碰旧 path（同 BearyBubbleView）。
+    private func updateMask() {
+        guard bounds.width > 0, bounds.height > 0 else { return }
         maskLayer.frame = bounds
         maskLayer.path = BearyDMMessageCell.roundedRectPath(in: bounds, topLeft: cornerRadii.topLeft, topRight: cornerRadii.topRight, bottomLeft: cornerRadii.bottomLeft, bottomRight: cornerRadii.bottomRight).cgPath
     }
@@ -4627,8 +4663,8 @@ private final class BearyDMMessageCell: UITableViewCell {
         // showTime＝组尾即无下一条），与时间显示同一口径，不另算分组。
         bubbleHasPrevious = tightTop
         bubbleHasNext = !showTime
-        // 蒙版跟随自身布局：这里只换角，蒙版由 BearyBubbleView／
-        // BearyMaskedImageView 各自的 layoutSubviews 按新 bounds 重建。
+        // 蒙版跟随自身：这里只换角，BearyBubbleView／BearyMaskedImageView
+        // 在角变／尺寸变时立即重建蒙版（layoutSubviews 只当兜底）。
         mineBubble.cornerRadii = bubbleCornerRadii(isMine: true, hasPrevious: bubbleHasPrevious, hasNext: bubbleHasNext)
         theirsBubble.cornerRadii = bubbleCornerRadii(isMine: false, hasPrevious: bubbleHasPrevious, hasNext: bubbleHasNext)
         mineImageView.cornerRadii = mineBubble.cornerRadii
