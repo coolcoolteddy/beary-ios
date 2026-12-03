@@ -583,27 +583,29 @@ class BearyEditProfileViewController: UIViewController {
     /// meFetchFailed；thenCopy 时拿到 handle/id 即补复制，否则按
     /// “未登录”或“加载失败”分别提示，不静默。
     private func refreshLinkRowFromMe(thenCopy: Bool = false) {
-        BearyAPI.shared.fetchMe { [weak self] result in
+        // 取态收口：走 SessionManager.refreshPlusStatus（在途合并，/me 回包
+        // 同时写回 currentUser；此前直调 BearyAPI.fetchMe 不写 currentUser，
+        // fetchedPlus 与共享态是两份值）。未取到时按旧口径记 meFetchFailed。
+        SessionManager.shared.refreshPlusStatus { [weak self] isPlus, user in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
-                switch result {
-                case .success(let user):
-                    strongSelf.meFetchFailed = false
-                    strongSelf.fetchedUserId = user?.id
-                    strongSelf.fetchedPlus = BearyPlusGate.canUsePlusFeature(user: user)
-                    strongSelf.updateLinkRow()
-                    strongSelf.fetchInitialSignature()
-                    if thenCopy {
-                        if !strongSelf.effectiveHandle.isEmpty || strongSelf.fetchedUserId != nil {
-                            strongSelf.copyLinkButtonTapped()
-                        } else {
-                            strongSelf.presentSimpleAlert(message: "请先登录")
-                        }
-                    }
-                case .failure:
+                guard let isPlus = isPlus else {
                     strongSelf.meFetchFailed = true
                     if thenCopy {
                         strongSelf.presentSimpleAlert(message: "加载失败，请重试")
+                    }
+                    return
+                }
+                strongSelf.meFetchFailed = false
+                strongSelf.fetchedUserId = user?.id
+                strongSelf.fetchedPlus = isPlus
+                strongSelf.updateLinkRow()
+                strongSelf.fetchInitialSignature()
+                if thenCopy {
+                    if !strongSelf.effectiveHandle.isEmpty || strongSelf.fetchedUserId != nil {
+                        strongSelf.copyLinkButtonTapped()
+                    } else {
+                        strongSelf.presentSimpleAlert(message: NSLocalizedString("common.login_first", comment: ""))
                     }
                 }
             }
@@ -1226,7 +1228,7 @@ class BearyEditProfileViewController: UIViewController {
         // 默认档人人可回，非 Plus 选节日档只提示。
         let plus = isPlus ?? fetchedPlus
         if option != .none, !plus {
-            BearyToast.show(in: view, message: "仅 Plus 会员可使用景深背景")
+            BearyPlusGate.deny(in: view, message: BearyPlusGate.depthBackgroundMessage)
             return false
         }
         UserDefaults.standard.set(option.rawValue, forKey: festivalThemeDefaultsKey)

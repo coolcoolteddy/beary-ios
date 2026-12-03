@@ -1,5 +1,12 @@
 import Foundation
 
+extension Notification.Name {
+    /// Plus 态翻转广播；userInfo["isPlus"] 为新值。refreshPlusStatus 在
+    /// /me 回包派生值与旧值不同时发；各页按需订阅（本批三页仍按各自
+    /// 出现／加载时机刷新，见 NOTES）。
+    static let bearyPlusStatusChanged = Notification.Name("bearyPlusStatusChanged")
+}
+
 // ===== 会话管理（第一阶段；批一删网页同步）=====
 // 原生侧独占 teddy_session（Domain=.teddyhn.com，30 天，HttpOnly），走共享 HTTPCookieStorage：
 // 批一之前网页登录/退出还要与 WK 同步 cookie，批一 App 不再含网页视图，同步函数整段删掉，
@@ -33,6 +40,11 @@ final class SessionManager {
         }
     }
     var isLoggedIn: Bool { currentUser != nil }
+    /// Plus 态唯一真值：走统一门 BearyPlusGate.isRealPlus（Li 2026-11-30 定版
+    /// 真实 Plus 口径：plus／plusFree／plusUntil 三字段派生，含 TF 24 小时
+    /// 测试权益；开发者覆盖仍走 effectivePlus）。全仓 Plus 判定都应读这里，
+    /// 不再各处拼 effectivePlus(currentUser?.plus == true)。
+    var isPlus: Bool { BearyPlusGate.isRealPlus(user: currentUser) }
     /// 游客模式（只读）：用户在登录页点“先逛逛”进入的无账号浏览态，只能看公开日记。
     /// 持久化在 UserDefaults（bearyGuestMode）：重开 App 恢复游客态，FAB 继续隐藏；
     /// 登录成功与显式退出时清零（登录用户正常显示 FAB）。退出后重进游客走 enterGuestMode
@@ -256,6 +268,41 @@ final class SessionManager {
         meWaiters = mePendingWaiters
         mePendingWaiters = []
         startMeRequest()
+    }
+
+    /// 两页取态收口（Plus 状态判定共享入口）：走已有 refreshMe
+    ///（在途合并，不另发 /me），回包按统一门 BearyPlusGate 真实 Plus 口径派生
+    /// isPlus（plus／plusFree／plusUntil 三字段，Li 2026-11-30 定版）；值翻转时
+    /// 广播 bearyPlusStatusChanged（userInfo["isPlus"] 为新值）。
+    /// - effectivePlus 为 nil = 本次未取到（失败／取消／已登录但三字段未确认），
+    ///   调用方按各自守卫处理：景深页保留旧值（fail-open），编辑资料页按旧口径
+    ///   记 meFetchFailed。
+    /// - user 原样透传：编辑资料页取 id；未登录（user 为 nil）时按非 Plus 计
+    ///   （completion(false, nil)），与旧口径一致。
+    func refreshPlusStatus(completion: @escaping (_ effectivePlus: Bool?, _ user: MeUser?) -> Void) {
+        let previous = isPlus
+        refreshMe { [weak self] result in
+            guard let self else { completion(nil, nil); return }
+            switch result {
+            case .success(let user):
+                // 真实 Plus 口径走统一门；未登录（user 为 nil）按非 Plus 计；
+                // 已登录但三字段都缺（未确认）按未取到计，调用方保留旧值。
+                guard let user else {
+                    completion(false, nil)
+                    return
+                }
+                guard let plus = BearyPlusGate.realPlusState(user: user) else {
+                    completion(nil, user)
+                    return
+                }
+                if plus != previous {
+                    NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": plus])
+                }
+                completion(plus, user)
+            case .failure:
+                completion(nil, nil)
+            }
+        }
     }
 
     /// refreshMe 回包的主线程应用体（原回调本体原样挪入，只补
