@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Plus 统一控制门（2026-11-24 Li 定，已写进日记规范 v29）：
 /// 测试版与商店版都走真实 Plus 判断（2026-11-30 Li 定，TF 测内购
@@ -53,5 +54,29 @@ enum BearyPlusGate {
     /// TF 测内购用服务端 24 小时测试有效期）。
     static func canUsePlusFeature(user: MeUser?) -> Bool {
         return isRealPlus(user: user)
+    }
+
+    /// Plus 门收口：三处"仅 Plus…"文案集中于此；拒绝反馈（拒绝震动＋toast）与
+    /// 服务端 not_plus 回包的 toast 共用。查态本身走统一门 canUsePlusFeature／
+    /// SessionManager.isPlus（同口径）。未收成一句话 requirePlus 的原因：
+    /// 九宫格拒绝含摇头＋拒绝音（自有 playDenyShake，与 helper 的震动重复不得
+    /// 叠加），编辑资料页景深门控是两档值（选择页 fresh 值优先、fetchedPlus
+    /// 兜底），故各门保留自己的查态，只共用文案与拒绝反馈。
+    /// 仅 Plus 会员可使用九宫格版式
+    static let nineGridMessage = NSLocalizedString("plus_gate.nine_grid_message", comment: "")
+    /// 仅 Plus 会员可使用景深背景
+    static let depthBackgroundMessage = NSLocalizedString("plus_gate.depth_background_message", comment: "")
+    /// 仅 Plus 会员可发起许愿
+    static let wishMessage = NSLocalizedString("wish.create.not_plus", comment: "")
+
+    /// 拒绝反馈（调用方已判过态时用）：拒绝震动＋toast。
+    static func deny(in view: UIView, message: String) {
+        BearyHaptics.rejectionWarning()
+        BearyToast.show(in: view, message: message)
+    }
+
+    /// 服务端 not_plus 回包：只 toast，不震动。
+    static func showServerNotPlusToast(in view: UIView, message: String) {
+        BearyToast.show(in: view, message: message)
     }
 }
