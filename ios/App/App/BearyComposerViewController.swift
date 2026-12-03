@@ -6485,7 +6485,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // 回旧 key + duplicate，不再存一份（只表情路传，照片不传）。
             let fingerprint = BearyGIF.sha256Hex(payload.data)
             let dataUrl = "data:image/gif;base64,\(payload.data.base64EncodedString())"
-            let thumbDataUrl = thumbData.map { "data:image/jpeg;base64,\($0.base64EncodedString())" }
+            let thumbDataUrl = thumbData.map { BearyImagePrep.dataURL($0) }
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 BearyAPI.shared.uploadImage(dataUrl: dataUrl, width: payload.w, height: payload.h, thumbDataUrl: thumbDataUrl, fingerprint: fingerprint) { [weak self] result in
@@ -6555,8 +6555,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             }
             // 去重指纹：对压完后的 JPEG 文件算 SHA-256（只表情路传，照片不传）。
             let fingerprint = BearyGIF.sha256Hex(full.data)
-            let dataUrl = "data:image/jpeg;base64,\(full.data.base64EncodedString())"
-            let thumbDataUrl = "data:image/jpeg;base64,\(thumbData.base64EncodedString())"
+            let dataUrl = BearyImagePrep.dataURL(full.data)
+            let thumbDataUrl = BearyImagePrep.dataURL(thumbData)
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 BearyAPI.shared.uploadImage(dataUrl: dataUrl, width: full.w, height: full.h, thumbDataUrl: thumbDataUrl, fingerprint: fingerprint) { [weak self] result in
