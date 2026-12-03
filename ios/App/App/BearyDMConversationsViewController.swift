@@ -1039,7 +1039,7 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "dmConversationCell", for: indexPath) as! BearyDMConversationCell
+        let cell = tableView.dequeueReusableCell(ofType: BearyDMConversationCell.self, withIdentifier: "dmConversationCell", for: indexPath)
         cell.configure(conversation: conversations[indexPath.row])
         return cell
     }

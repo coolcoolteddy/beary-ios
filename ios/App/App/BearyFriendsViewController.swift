@@ -685,7 +685,7 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "friendCell", for: indexPath) as! BearyFriendCell
+        let cell = tableView.dequeueReusableCell(ofType: BearyFriendCell.self, withIdentifier: "friendCell", for: indexPath)
         let user = friends[indexPath.row]
         // 复用 cell 永不以不可见态起步：willDisplay 的入场淡入从
         // alpha 0 起播，prepareForReuse 从不复位 alpha/transform，
