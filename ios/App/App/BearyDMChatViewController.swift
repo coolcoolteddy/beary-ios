@@ -209,6 +209,9 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     // 与 #685 的 firstLoadStateView（仅 loading 形态）分开，不动它。
     private let loadFailedStateView = BearyStateView()
     private let placeholderLabel = BearyPlaceholderLabel.make(text: NSLocalizedString("dm.input.placeholder", comment: ""))
+    /// 消息字数上限（扫查第 6 遍第 5 条收口）：与日记正文／许愿详情共用
+    /// BearyCharLimit plumbing，各留自己的上限值。
+    private static let messageLimit = BearyCharLimit(2000)
     private let countLabel = UILabel()
     // 左滑回复（2026-11-26 Li 定）：回复态的目标消息（有值即正在回复），
     // 输入框上方引用条（名字＋原文第一行＋× 取消）；平时高 0 不占位。
@@ -1572,7 +1575,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         // 服务端先 trim 再判长，显示计数同样按 trim 后算（首尾空白不占数）。
         let count = inputTextView.text.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
         countLabel.isHidden = count < 1800
-        countLabel.text = "\(count)/2000"
+        countLabel.text = Self.messageLimit.countText(for: count)
         // 字数提示显隐变化时 pill 位置/预留随之变（两者共存即 pill 上移）。
         updateNewMessagePillLayout()
     }
@@ -3446,8 +3449,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         guard let userId = peer.id, !sessionClosed, !dmNotAllowed else { return }
         let body = inputTextView.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
-        guard body.utf16.count <= 2000 else {
-            BearyToast.show(in: view, message: "消息最多 2000 字")
+        guard !Self.messageLimit.isOverLimit(body) else {
+            BearyToast.show(in: view, message: String(format: NSLocalizedString("dm.message_over_limit", comment: ""), Self.messageLimit.value))
             return
         }
         guard SessionManager.shared.isLoggedIn else {
