@@ -1049,9 +1049,10 @@ final class BearyChromeViewController: UIViewController {
         seg.addTarget(self, action: #selector(bottomSegmentChanged), for: .valueChanged)
         // 填色跟滑块：手指拖动时分段器实时上报 x，填色跟着手指／滑块走（见 bottomSegmentTrackingChanged）。
         seg.trackingXChanged = { [weak self] x in self?.bottomSegmentTrackingChanged(x) }
-        let retap = UITapGestureRecognizer(target: self, action: #selector(bottomSegmentTapped(_:)))
-        retap.cancelsTouchesInView = false
-        seg.addGestureRecognizer(retap)
+        // 重拍：点已选段不发 valueChanged，故走分段器自身的 begin/endTracking
+        //（BearyHit44SegmentedControl.onRetapCurrentSegment）；此前挂在分段器上的
+        // UITapGestureRecognizer + .touchDown 快照在真机上从不触发，见该类注释。
+        seg.onRetapCurrentSegment = { [weak self] index in self?.retapBottomSegment(index) }
         seg.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(seg)
         bottomSegmented = seg
@@ -2579,31 +2580,14 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// 底栏重拍：UISegmentedControl 点已选段不发 valueChanged，故另加手势补重拍。
-    /// 手势 cancelsTouchesInView=false，不吞控件自身的 valueChanged。
-    /// 重拍判定只认“点到的段对照当前页”：手势先于 valueChanged 触发（UIKit 先把触摸
-    /// 交给手势识别器分析，再交给控件），手势触发时 currentPage 仍是点按前的页；
-    /// 点到当前页的段 → 走 didTap* 的重拍分支（回顶／刷新）；点到别的段 → 直接返回，
-    /// 切页只由随后触发的 valueChanged 处理一次。
-    /// 不再用 touchDown 快照：UISegmentedControl 只发 valueChanged、从不发 touchDown，
-    /// 快照恒为初值 -1，旧判定恒失败、重拍自始至终没生效（Li 2026-11-28 真机实证）。
-    /// 好友列表页（.friends）归属消息段：点消息段时按消息页对照，走 showPage(.messages)
-    /// 的切页／重拍口径，与旧行为一致。
-    @objc private func bottomSegmentTapped(_ gesture: UITapGestureRecognizer) {
-        guard let seg = bottomSegmented, seg.bounds.width > 0 else { return }
-        let segmentWidth = seg.bounds.width / 4
-        let tapped = min(3, max(0, Int(gesture.location(in: seg).x / segmentWidth)))
-        let tappedPage: ContainerPage
-        switch tapped {
-        case 0: tappedPage = .timeline
-        case 1: tappedPage = .home
-        case 2: tappedPage = .messages
-        case 3: tappedPage = .me
-        default: return
-        }
-        let effectiveCurrentPage: ContainerPage? = currentPage == .friends ? .messages : currentPage
-        guard tappedPage == effectiveCurrentPage else { return }
-        switch tapped {
+    /// 底栏重拍：点已选段（valueChanged 不发）回顶／刷新，入口见
+    /// BearyHit44SegmentedControl.onRetapCurrentSegment；切段时不触发，
+    /// 切换只由 valueChanged 处理一次。重拍路径与旧钮完全一致
+    ///（didTap* → showPage/goTab 的重拍分支：回顶再刷新）。
+    private func retapBottomSegment(_ index: Int) {
+        // W6：重拍（点已选段）补 .light；切段时本分支不触发，不与上条重叠。
+        BearyHaptics.press()
+        switch index {
         case 0: didTapTimeline()
         case 1: didTapHome()
         case 2: didTapMessages()
