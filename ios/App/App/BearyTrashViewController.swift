@@ -1738,7 +1738,7 @@ private enum TrashText {
     /// 删除日期（deletedLabel）仍走 G8 北京口径，不动。
     /// 日记时区（2026-11-21 v20 §二）：“写于”是日记时间，按原篇时区显示。
     static func createdLabel(ms: Int, timeZone: TimeZone? = nil) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let date = Date(millisecondsSince1970: ms)
         return BearyLocalizedDate.slashDateString(from: date, timeZone: timeZone)
     }
 
@@ -1748,7 +1748,7 @@ private enum TrashText {
     /// 2026-11-21 日期完全本地化：今天／昨天词与日期跟 App 语言（见 BearyLocalizedDate），
     /// 时区沿用既有 GMT+8；中文输出与改前一致。
     static func deletedLabel(ms: Int) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let date = Date(millisecondsSince1970: ms)
         let calendar = BearyBeijingDay.calendar
         if calendar.isDateInToday(date) {
             return BearyLocalizedDate.todayWord(timeZone: BearyLocalizedDate.gmt8) + " " + BearyLocalizedDate.timeString(from: date, timeZone: BearyLocalizedDate.gmt8)

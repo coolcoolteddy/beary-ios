@@ -2243,7 +2243,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 跨年带年，月日顺序跟地区走），不带时分；时区默认设备时区（日记时区由 #2094 接线）。
     /// 共用绝对时间回落（diaryTimeString 无效 ms 时的兜底）。
     static func feedTimeString(ms: Int, timeZone: TimeZone? = nil) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let date = Date(millisecondsSince1970: ms)
         return BearyLocalizedDate.slashDateString(from: date, timeZone: timeZone)
     }
 
