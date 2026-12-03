@@ -388,7 +388,8 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
             headerWrap.bottomAnchor.constraint(equalTo: fixedHeaderView.bottomAnchor),
         ])
 
-        subLabel.font = UIFont.systemFont(ofSize: 12)
+        subLabel.font = BearyDynamicType.captionFont()
+        subLabel.adjustsFontForContentSizeCategory = true
         subLabel.textColor = BearyColors.gray
         subLabel.textAlignment = .center
         subLabel.numberOfLines = 0
@@ -429,13 +430,13 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         undoBar.layer.masksToBounds = true
         undoBar.translatesAutoresizingMaskIntoConstraints = false
         undoLabel.text = "草稿已删除"
-        undoLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        undoLabel.font = BearyDynamicType.secondaryFont()
         undoLabel.adjustsFontForContentSizeCategory = true
         undoLabel.textColor = BearyColors.ink
         undoLabel.translatesAutoresizingMaskIntoConstraints = false
         undoButton.setTitle("撤销", for: .normal)
         undoButton.setTitleColor(BearyColors.ink, for: .normal)
-        undoButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold))
+        undoButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         undoButton.titleLabel?.adjustsFontForContentSizeCategory = true
         undoButton.translatesAutoresizingMaskIntoConstraints = false
         undoButton.addTarget(self, action: #selector(undoDeleteTapped), for: .touchUpInside)
@@ -930,7 +931,8 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         if let current = currentDraftId, current == draftValue.draftId {
             let writingLabel = UILabel()
             writingLabel.text = "正在写"
-            writingLabel.font = UIFont.systemFont(ofSize: 12)
+            writingLabel.font = BearyDynamicType.captionFont()
+            writingLabel.adjustsFontForContentSizeCategory = true
             writingLabel.textColor = BearyColors.gray
             writingLabel.translatesAutoresizingMaskIntoConstraints = false
             metaFlow.addSubview(writingLabel)
