@@ -591,13 +591,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// GIF 上传在途标记：一次只传一张，传完才接下一张（上传中再点上传入口
     /// 直接 toast，不并行）。
     private var gifUploadInFlight = false
-    /// 自定义心情图上传发起时的草稿篇 id（#49）：finishGIFUpload /
-    /// finishImageUpload 发起时记下 currentDraftId，回包成功时只认发起那篇；
-    /// 空白未落盘篇发起时先落一个新 id 再记（makePublishSnapshot 同款口径），
-    /// 否则回包守卫无 id 可比、切篇后回包仍会插进当前篇。回包成功时先拍下
-    /// 本次发起 id 再清掉——清完再比恒为 nil，守卫即失效（旧写法即此 bug）。
-    /// 切篇后回包仍进自定义库/首帧缓存，只不插进当前篇正文。
-    private var gifUploadDraftId: String?
     /// B2：关闭进行中守卫——didTapCancel（取消钮）与边缘关闭共用同一入口，
     /// 快速连点只接一次关闭流程；在途关闭再次点按直接忽略（返回 false，
     /// 边缘手势把视图滑回原位）。成功关闭时随编辑器一起消失，不复位；
@@ -6329,7 +6322,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         refreshPublishButtonWidth()
     }
 
-    // MARK: - 内联图片（自定义心情图：自定义选择器里上传/点选，插进正文或标题；
+    // MARK: - 内联图片（自定义心情图：自定义选择器里点选插进正文或标题、上传只进库；
     // GIF 与常规图同一 [gif:] 记号，常规图只显首帧静态）
 
     /// “自定义”组点选：key 已是完整 key（服务端回的 image key），直接插
@@ -6453,13 +6446,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             return
         }
         gifUploadInFlight = true
-        // #49：空白未落盘篇 currentDraftId 为 nil 时先落一个新 id 再记发起篇，
-        // 否则回包守卫无 id 可比；新 id 只作本次上传的身份，不落盘。
-        if currentDraftId == nil {
-            currentDraftId = BearyDraftStore.newDraftId()
-            clearedCurrentDraftId = nil
-        }
-        gifUploadDraftId = currentDraftId
         imagePrepQueue.async { [weak self] in
             guard BearyGIF.isGIFData(data), let info = BearyGIF.info(data), info.w > 0, info.h > 0, info.frames > 0 else {
                 DispatchQueue.main.async { [weak self] in
@@ -6506,10 +6492,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                     DispatchQueue.main.async {
                         guard let self = self else { return }
                         self.gifUploadInFlight = false
-                        // #49：先拍下本次发起篇 id 再清掉——清完再比恒为 nil，
-                        // 旧写法下守卫恒真、切篇后回包照插不误。
-                        let startedDraftId = self.gifUploadDraftId
-                        self.gifUploadDraftId = nil
                         switch result {
                         case .success(let response):
                             guard let key = response.key, let rand = BearyGIF.randKey(from: key) else {
@@ -6523,12 +6505,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                                 self.showToast(message: NSLocalizedString("composer.custom_emoji.already_added", comment: ""))
                             }
                             self.gifFirstFrames[rand] = firstFrame
-                            // #49：回包只认发起那篇——切篇后回包仍进库（服务端 GIF
-                            // 上传自动进库）与首帧缓存，只不插进当前篇正文。
-                            // 发起时已落 id，startedDraftId 恒非空；nil 只作防御，不插。
-                            if let startedDraftId = startedDraftId, self.currentDraftId == startedDraftId {
-                                self.insertGIFAttachmentAtCursor(key: key, randKey: rand)
-                            }
                         case .failure(let error):
                             if case .server(let code, _) = error, code == "gif too large" {
                                 self.showToast(message: "GIF 不能超过 1MB")
@@ -6546,9 +6522,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// （最长边 240px、q0.85，见 BearyGIF.emojiMaxSide，不再用照片口径
     /// 1600／0.92）、data:image/jpeg;base64、5MB 上限（服务端非 GIF
     /// 上限同值；压完几乎不可能超）；成功后显式调库接口进库（服务端
-    /// 只对 GIF 上传自动进库，部署前 add 会 400、静默忽略、不阻断插入）；
-    /// 去重命中（服务端 duplicate）时 toast「已经添加过了」、不再调 add，
-    /// 照插旧 key。失败 toast 用图片口径。线程口径与 finishGIFUpload
+    /// 只对 GIF 上传自动进库，部署前 add 会 400、静默忽略）；
+    /// 去重命中（服务端 duplicate）时 toast「已经添加过了」、不再调 add。
+    /// 失败 toast 用图片口径。线程口径与 finishGIFUpload
     /// 同款（编码在 imagePrepQueue，主线程只更新界面）。
     private func finishImageUpload(image: UIImage) {
         guard gifUploadInFlight == false else {
@@ -6556,13 +6532,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             return
         }
         gifUploadInFlight = true
-        // #49：空白未落盘篇 currentDraftId 为 nil 时先落一个新 id 再记发起篇，
-        // 否则回包守卫无 id 可比；新 id 只作本次上传的身份，不落盘。
-        if currentDraftId == nil {
-            currentDraftId = BearyDraftStore.newDraftId()
-            clearedCurrentDraftId = nil
-        }
-        gifUploadDraftId = currentDraftId
         imagePrepQueue.async { [weak self] in
             guard let self = self else { return }
             guard let full = BearyImagePrep.jpegData(image, maxSide: BearyGIF.emojiMaxSide, quality: BearyGIF.emojiJPEGQuality),
@@ -6594,10 +6563,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                     DispatchQueue.main.async {
                         guard let self = self else { return }
                         self.gifUploadInFlight = false
-                        // #49：先拍下本次发起篇 id 再清掉——清完再比恒为 nil，
-                        // 旧写法下守卫恒真、切篇后回包照插不误。
-                        let startedDraftId = self.gifUploadDraftId
-                        self.gifUploadDraftId = nil
                         switch result {
                         case .success(let response):
                             guard let key = response.key, let rand = BearyGIF.randKey(from: key) else {
@@ -6606,20 +6571,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                             }
                             if response.duplicate == true {
                                 // 指纹已在库里：服务端直接回了旧 key，不再存一份；
-                                // 行已存在，不再调 add，toast 后照插旧 key。
+                                // 行已存在，不再调 add，toast 后不插旧 key。
                                 self.showToast(message: NSLocalizedString("composer.custom_emoji.already_added", comment: ""))
                             } else {
                                 // 非 GIF 上传服务端不自动进库：显式调 add；部署前 400
-                                // 静默忽略——图照插进正文，只是不进自定义库。
+                                // 静默忽略——图只进自定义库，不插进正文。
                                 BearyGIFLibrary.add(key: key, fingerprint: fingerprint) { _ in }
                             }
                             self.gifFirstFrames[rand] = firstFrame
-                            // #49：回包只认发起那篇——切篇后回包仍进自定义库
-                            // 与首帧缓存，只不插进当前篇正文。
-                            // 发起时已落 id，startedDraftId 恒非空；nil 只作防御，不插。
-                            if let startedDraftId = startedDraftId, self.currentDraftId == startedDraftId {
-                                self.insertGIFAttachmentAtCursor(key: key, randKey: rand)
-                            }
                         case .failure(let error):
                             if case .server(let code, _) = error, code == "too large" {
                                 self.showToast(message: "图片太大，请换一张")
@@ -9592,8 +9551,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         refreshVisibilityButton()
         setQuotePanelOpen(false)
         removeAllImageViews()
-        // 内联 GIF 随篇清掉（首帧缓存同清；上传在途的 GIF 回包后只进库
-        // 不再插进新篇，见 finishGIFUpload/finishImageUpload 的发起草稿比对）。
+        // 内联 GIF 随篇清掉（首帧缓存同清；上传在途的 GIF 回包后只进库，不插进正文）。
         inlineGifKeys = []
         gifFirstFrames = [:]
         // 只清视图与槽位，不碰存储：删篇由调用方决定（丢弃路径先调 clearDraftAndFiles
