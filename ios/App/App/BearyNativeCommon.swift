@@ -4108,7 +4108,7 @@ extension BearyAPI {
     /// 成功 201 返回 {id, publish_at, edit_deadline}；失败码：content required / content too long /
     /// invalid image ownership / image unavailable(409) / create_gap / create_day_limit /
     /// create_ip_limit(429) / create_dup。
-    func publishEntry(content: String, images: [String], mood: String?, weather: String? = nil, quoteId: String? = nil, published: Int? = nil, mentionedUserId: Int? = nil, title: String? = nil, ephemeral: Int? = nil, clientReq: String, locationName: String? = nil, locationDistrict: String? = nil, locationLatitude: Double? = nil, locationLongitude: Double? = nil, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, temperature: Int? = nil, liveVideos: [String: String]? = nil, visibility: String? = nil, tags: [String]? = nil, date: String? = nil, timeZoneName: String? = nil, video: EntryVideo? = nil, publishQuote: Bool = false, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<CreateResponse, APIError>) -> Void) {
+    func publishEntry(content: String, images: [String], weather: String? = nil, quoteId: String? = nil, published: Int? = nil, mentionedUserId: Int? = nil, title: String? = nil, ephemeral: Int? = nil, clientReq: String, locationName: String? = nil, locationDistrict: String? = nil, locationLatitude: Double? = nil, locationLongitude: Double? = nil, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, temperature: Int? = nil, liveVideos: [String: String]? = nil, visibility: String? = nil, tags: [String]? = nil, date: String? = nil, timeZoneName: String? = nil, video: EntryVideo? = nil, publishQuote: Bool = false, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<CreateResponse, APIError>) -> Void) {
         var body: [String: Any] = ["content": content, "images": images, "client_req": clientReq]
         // 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识；
         // nil=省略不传（无记录的旧草稿），服务端回落 Asia/Shanghai。编辑不改时区，故 updateEntry 不发本键。
@@ -4125,7 +4125,6 @@ extension BearyAPI {
         //（全新日记为 nil、按无标题创建；续写旧草稿时为旧标题原样带回）；
         // 编辑 PUT 不再发显式空串清标题（标题行已去掉、标题不可改），见 updateEntry。
         if let t = title { body["title"] = t }
-        if let m = mood { body["mood"] = m }
         if let w = weather { body["weather"] = w }
         // 天气气温：后端 temperature_c 字段未上线前服务端忽略本键，App 端先行透传（与位置字段同款先行口径）；
         // 字段上线后即持久化，卡片/编辑回填凭 Entry.temperatureC 读回。气温只在有天气类型时发。
@@ -4178,7 +4177,7 @@ extension BearyAPI {
     /// 服务端收到后只换图片 key、不改 updated_at，刚发布的日记不凭空多出「编辑于」；
     /// 旧服务端不认识该字段会直接忽略、按老行为 bump 时间。编辑器保存是真编辑，
     /// 绝不传本标记，修改时间照常更新。
-    func updateEntry(id: String, content: String, images: [String], mood: String?, weather: String?, quoteId: String?, title: String? = nil, mentionedUserId: Int? = nil, clearMentioned: Bool = false, locationName: String? = nil, locationDistrict: String? = nil, clearLocationName: Bool = false, clearLocationDistrict: Bool = false, locationLatitude: Double? = nil, locationLongitude: Double? = nil, clearLocationCoords: Bool = false, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, clearLocationDetail: Bool = false, temperature: Int? = nil, liveVideos: [String: String]? = nil, tags: [String]? = nil, baselineUpdatedAt: Int? = nil, force: Bool = false, silentImageSwap: Bool = false, video: EntryVideo? = nil, clearVideo: Bool = false, completion: @escaping (Result<Void, APIError>) -> Void) {
+    func updateEntry(id: String, content: String, images: [String], weather: String?, quoteId: String?, title: String? = nil, mentionedUserId: Int? = nil, clearMentioned: Bool = false, locationName: String? = nil, locationDistrict: String? = nil, clearLocationName: Bool = false, clearLocationDistrict: Bool = false, locationLatitude: Double? = nil, locationLongitude: Double? = nil, clearLocationCoords: Bool = false, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, clearLocationDetail: Bool = false, temperature: Int? = nil, liveVideos: [String: String]? = nil, tags: [String]? = nil, baselineUpdatedAt: Int? = nil, force: Bool = false, silentImageSwap: Bool = false, video: EntryVideo? = nil, clearVideo: Bool = false, completion: @escaping (Result<Void, APIError>) -> Void) {
         let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         var body: [String: Any] = ["content": content, "images": images]
         // 实况：调用方算清后才传——非空发映射；显式空映射 = 清掉原实况（删图/
@@ -4208,7 +4207,6 @@ extension BearyAPI {
         // 编辑调用方只传 preservedTitle（旧标题原样、无标题为 nil 即省略），不再发
         // 显式空串清标题；旧 R1“清空发空串清为 NULL”口径随标题行作废。新建不走本函数。
         if let t = title { body["title"] = t }
-        if let m = mood { body["mood"] = m }
         if let w = weather { body["weather"] = w }
         // 气温清除须显式发 null：只「有值才发」时，用户在编辑器里清掉气温
         // （步进器「清除」/输入框留空）后 PUT 省略本键，服务端保留旧值，
