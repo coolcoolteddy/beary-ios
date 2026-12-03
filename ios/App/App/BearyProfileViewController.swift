@@ -10726,8 +10726,8 @@ class BearyProfileViewController: UIViewController {
         emoteSeqById[entryId] = tapSeq
         // 重贴退场中的同只时，先按“已摘下”算有效态再 +1，否则计数会多 +1；
         // 其他退场中的回应不动，等各自动画完成时再离行。
-        let optimisticBase = restagingSameKey ? emoteDelta(base, key: key, added: false) : base
-        let optimistic = emoteDelta(optimisticBase, key: key, added: added)
+        let optimisticBase = restagingSameKey ? BearyEmoteOrder.delta(base, key: key, added: false) : base
+        let optimistic = BearyEmoteOrder.delta(optimisticBase, key: key, added: added)
         if added == false {
             // 摘下：可见行先播退场动画再离行；无可见行直接走提交。
             // 动画期间行内仍是摘下前的值（与卡片同款），新点按按有效态算。
@@ -10742,7 +10742,7 @@ class BearyProfileViewController: UIViewController {
                     // 不动其他在途／退场中的增量；页签模型不动，成功对齐时才改。
                     if var latest = strongSelf.latestConfirmedEntry(entryId) {
                         let base = strongSelf.currentEmoteList(entryId: entryId, fallback: latest.emotes ?? [])
-                        latest.emotes = strongSelf.emoteDelta(base, key: key, added: false)
+                        latest.emotes = BearyEmoteOrder.delta(base, key: key, added: false)
                         strongSelf.syncVisibleCell(entry: latest, interactionDisabled: false, animatedEmoteLayout: true)
                     }
                     strongSelf.submitCellEmote(entryId: entryId, key: key, added: false)
@@ -10765,36 +10765,6 @@ class BearyProfileViewController: UIViewController {
             }
         }
         submitCellEmote(entryId: entryId, key: key, added: added)
-    }
-
-    /// 先行增量（与 cell 内 emoteDelta 同款口径）：贴上 +1/mine，摘下 −1（到 0 消失）。
-    private func emoteDelta(_ list: [EmoteCount], key: String, added: Bool) -> [EmoteCount] {
-        var out: [EmoteCount] = []
-        var found = false
-        for var item in list {
-            guard let itemKey = item.emote, !itemKey.isEmpty else { continue }
-            if itemKey == key {
-                found = true
-                if added {
-                    item.count = (item.count ?? 0) + 1
-                    item.mine = true
-                    out.append(item)
-                } else {
-                    let next = (item.count ?? 0) - 1
-                    if next > 0 {
-                        item.count = next
-                        item.mine = false
-                        out.append(item)
-                    }
-                }
-            } else {
-                out.append(item)
-            }
-        }
-        if added && found == false {
-            out.append(EmoteCount(emote: key, count: 1, mine: true))
-        }
-        return out
     }
 
     /// 可见行查找（不改模型、不重绘）：供摘下先行动画用。
@@ -10882,7 +10852,7 @@ class BearyProfileViewController: UIViewController {
                             strongSelf.syncVisibleCell(entry: updated)
                         } else if var updated = strongSelf.latestConfirmedEntry(entryId) {
                             // 回包无 emotes：本次写请求已成功，按已知目标态对齐确认态。
-                            updated.emotes = strongSelf.emoteDelta(updated.emotes ?? [], key: key, added: added)
+                            updated.emotes = BearyEmoteOrder.delta(updated.emotes ?? [], key: key, added: added)
                             strongSelf.updateEntryInAllTabs(entry: updated)
                             strongSelf.notifyInteraction(entry: updated)
                             strongSelf.syncVisibleCell(entry: updated)
@@ -10934,7 +10904,7 @@ class BearyProfileViewController: UIViewController {
             if reapplyFromConfirmed, var latest = latestConfirmedEntry(entryId) {
                 // 先行态已在点按时给过；但成功对齐可能已把它刷回服务端值，
                 // 这里按确认态重算一次再发，不重播动效与音效。
-                latest.emotes = emoteDelta(latest.emotes ?? [], key: first.key, added: first.added)
+                latest.emotes = BearyEmoteOrder.delta(latest.emotes ?? [], key: first.key, added: first.added)
                 syncVisibleCell(entry: latest, interactionDisabled: false, animatedEmoteLayout: true)
             }
             // 过期回包：可见行里的先行态仍是最新点按的，不重算，只补发。
