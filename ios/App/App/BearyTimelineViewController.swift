@@ -2084,7 +2084,7 @@ final class BearyTimelineCell: UITableViewCell {
             // likedByMe 被忽略；本人日记自点赞同样计入，不得特殊处理成空心。
             // 纯展示不动：仍无互动入口，只改颜色态。
             let liked = entry.likedByMe ?? false
-            footItems.append(footItem(iconName: liked ? "icon_heart_fill" : "icon_heart", text: "\(likeCount)", accessibilityName: NSLocalizedString("timeline.foot.like", comment: ""), highlighted: liked))
+            footItems.append(footItem(iconName: liked ? "icon_heart_fill" : "icon_heart", text: "\(likeCount)", accessibilityName: NSLocalizedString("timeline.foot.like_a11y", comment: ""), highlighted: liked))
         }
         var emoteTotal = 0
         for emote in entry.emotes ?? [] {
@@ -2095,11 +2095,11 @@ final class BearyTimelineCell: UITableViewCell {
             // 无手臂、无抱抱动作、无道具），不再用 hug 拥抱表情，避免被误读为
             // “N 个抱抱”。走足项同款 footItem：14pt 图＋13pt 灰字、间距 4，
             // 模板渲染＋灰 tint，深浅模式自动跟走，无需深色变体重刷。
-            footItems.append(footItem(iconName: "icon_mood", text: "\(emoteTotal)", accessibilityName: NSLocalizedString("timeline.foot.emote", comment: "")))
+            footItems.append(footItem(iconName: "icon_mood", text: "\(emoteTotal)", accessibilityName: NSLocalizedString("timeline.foot.emote_a11y", comment: "")))
         }
         let bookmarkCount = entry.bookmarkCount ?? 0
         if bookmarkCount > 0 {
-            footItems.append(footItem(iconName: "icon_bookmark", text: "\(bookmarkCount)", accessibilityName: NSLocalizedString("timeline.foot.bookmark", comment: "")))
+            footItems.append(footItem(iconName: "icon_bookmark", text: "\(bookmarkCount)", accessibilityName: NSLocalizedString("timeline.foot.bookmark_a11y", comment: "")))
         }
         if !footItems.isEmpty {
             for item in footItems {
