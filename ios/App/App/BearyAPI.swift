@@ -211,9 +211,6 @@ struct Entry: Codable {
     var quote: Quote?
     var createdAt: Int?
     var publishAt: Int?
-    /// 旧 B 方案公开倒计时截止（iCity 已废弃：服务端不再写 pending，字段仅保留解码兼容，
-    /// 不得再用于任何 UI 或门控判断；可见性唯一事实来源是 isPublic + publishedAt）。
-    var publishPendingUntil: Int?
     var editDeadline: Int?
     /// 冲突清单第 4 条：最后一次编辑时刻（毫秒，后端 updated_at；未编辑过为 nil）。
     /// 公开内容凭它显示「编辑于 X」；卡片不加「已修订」标记。
