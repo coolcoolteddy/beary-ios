@@ -1017,7 +1017,14 @@ final class BearyWelcomeViewController: UIViewController {
         vc.onLoggedIn = { [weak self] text in
             guard let strongSelf = self else { return }
             strongSelf.loggedInIsNew = vc.loggedInIsNew
-            strongSelf.onLoggedIn?(text)
+            // 邮箱页是欢迎页 present 出来的：容器对欢迎页直接 dismiss 只会
+            // 关掉邮箱页这一层——UIKit 的 dismiss 关的是被自己 present 的那
+            // 层，欢迎页本身收不掉，demo 登录后就停在登录页。登录成功先让
+            // 邮箱页自己收掉（无动画），收掉后再把 onLoggedIn 交给容器，
+            // 容器关欢迎页时上面已无遮盖，整条链路一次收干净。
+            vc.dismiss(animated: false) {
+                strongSelf.onLoggedIn?(text)
+            }
         }
         vc.onCancelled = { [weak vc] in
             vc?.dismiss(animated: BearyMotion.animated(true))
