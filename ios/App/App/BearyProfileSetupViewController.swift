@@ -3,7 +3,7 @@ import PhotosUI
 
 /// 资料页（登录改版 2026-11-26，Luma 式欢迎页的第三页；登录完新注册用户进）：
 /// 头像（可点换，带＋角标）＋「完善你的个人资料」＋「向别人介绍一下你自己。」＋
-/// 姓名框＋简介框＋右上黑圆勾。城市和生日不在这里问（只在编辑资料里填）。
+/// 姓名框＋简介框＋右上「保存」文字钮（编辑资料页同款）。城市和生日不在这里问（只在编辑资料里填）。
 ///
 /// 保存走 PUT /api/account/profile（名字／头像 dataURL／简介，与编辑资料页
 /// 同款字段；简介服务端现行 PUT 分支不持久化——与编辑资料页同款已知缺口，
@@ -23,7 +23,10 @@ final class BearyProfileSetupViewController: UIViewController {
     /// C7（完整复查）：821 断点——仅 iPad 且宽 ≥821 时内容列 600 居中（反馈页同款）；600 上限只在宽屏激活。
     private var contentWidthCap: NSLayoutConstraint?
     private var profileColumnIsWide = false
-    private let checkButton = BearyHit44Button()
+    private let saveButton = BearyHit44Button()
+    /// 保存进行态圈转指示（编辑资料页 BearyEditProfileViewController.savingSpinner 同款：
+    /// 贴在保存钮左侧钮外空隙，不占钮内 44 宽，故标题恒为“保存”，不再改“保存中…”而被裁字）。
+    private let savingSpinner = BearyRefreshIconView()
 
     private let avatarWrap = UIView()
     private let avatarImageView = UIImageView()
@@ -54,8 +57,6 @@ final class BearyProfileSetupViewController: UIViewController {
     private var pendingAvatarDataURL: String?
     private var initialDisplayName = ""
     private var initialBio = ""
-    /// 当前头像区是否正在显示占位笑脸（深浅切换时只刷新占位，不动真头像）。
-    private var isShowingAvatarPlaceholder = false
 
     override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
         nameContainer = BearyInputContainer(content: nameField)
@@ -90,7 +91,6 @@ final class BearyProfileSetupViewController: UIViewController {
         }
         avatarImageView.layer.cornerRadius = avatarImageView.bounds.height / 2
         avatarBadge.layer.cornerRadius = avatarBadge.bounds.height / 2
-        checkButton.layer.cornerRadius = checkButton.bounds.height / 2
         avatarGradientLayer?.frame = avatarWrap.bounds
         avatarGradientLayer?.cornerRadius = avatarWrap.bounds.height / 2
         avatarGradientLayer?.masksToBounds = true
@@ -99,34 +99,39 @@ final class BearyProfileSetupViewController: UIViewController {
     // MARK: - 布局
 
     private func buildLayout() {
-        // 右上黑圆勾（手绘包 icon_check，白字）：保存并进 App。
-        checkButton.translatesAutoresizingMaskIntoConstraints = false
-        checkButton.backgroundColor = BearyColors.ink
-        checkButton.bearyAddPressFeedback()
-        checkButton.accessibilityLabel = NSLocalizedString("login.profile.save", comment: "")
-        let checkIcon = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 24))
-        checkIcon.tintColor = BearyColors.bg
-        checkIcon.contentMode = .scaleAspectFit
-        checkIcon.isUserInteractionEnabled = false
-        checkButton.addSubview(checkIcon)
+        // 右上「保存」文字钮（编辑资料页 BearyEditProfileViewController.saveButton 同款：
+        // 15pt 粗体、ink 字色、44 宽；标题走既有 key login.profile.save，不新增文案）。
+        saveButton.translatesAutoresizingMaskIntoConstraints = false
+        saveButton.setTitle(NSLocalizedString("login.profile.save", comment: ""), for: .normal)
+        saveButton.setTitleColor(BearyColors.ink, for: .normal)
+        // 15pt 粗体走语义入口 smallActionFont（定版值 15 bold scaled，与编辑资料页
+        // saveButton 的 scaledFont(for: systemFont(15, bold)) 渲染一致）。
+        saveButton.titleLabel?.font = BearyDynamicType.smallActionFont()
+        saveButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        saveButton.bearyAddPressFeedback()
+        saveButton.accessibilityLabel = NSLocalizedString("login.profile.save", comment: "")
+        saveButton.addTarget(self, action: #selector(saveButtonTapped), for: .touchUpInside)
         NSLayoutConstraint.activate([
-            checkIcon.centerXAnchor.constraint(equalTo: checkButton.centerXAnchor),
-            checkIcon.centerYAnchor.constraint(equalTo: checkButton.centerYAnchor),
-            checkIcon.widthAnchor.constraint(equalToConstant: 24),
-            checkIcon.heightAnchor.constraint(equalToConstant: 24),
+            saveButton.topAnchor.constraint(equalTo: view.topAnchor, constant: 60),
+            saveButton.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor),
+            saveButton.widthAnchor.constraint(equalToConstant: 44),
+            saveButton.heightAnchor.constraint(equalToConstant: 44),
         ])
-        checkButton.addTarget(self, action: #selector(checkButtonTapped), for: .touchUpInside)
+        // 保存进行态圈转（编辑资料页同款 icon_refresh，贴在钮左侧钮外空隙）。
+        savingSpinner.image = BearyIconImages.image(named: "icon_refresh", pointSize: 32)
+        savingSpinner.isHidden = true
+        saveButton.addSubview(savingSpinner)
         NSLayoutConstraint.activate([
-            checkButton.topAnchor.constraint(equalTo: view.topAnchor, constant: 60),
-            checkButton.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor),
-            checkButton.widthAnchor.constraint(equalToConstant: 54),
-            checkButton.heightAnchor.constraint(equalToConstant: 54),
+            savingSpinner.widthAnchor.constraint(equalToConstant: 20),
+            savingSpinner.heightAnchor.constraint(equalToConstant: 20),
+            savingSpinner.centerYAnchor.constraint(equalTo: saveButton.centerYAnchor),
+            savingSpinner.centerXAnchor.constraint(equalTo: saveButton.leadingAnchor, constant: -12),
         ])
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.keyboardDismissMode = .interactive
         view.addSubview(scrollView)
-        view.addSubview(checkButton)
+        view.addSubview(saveButton)
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical
         contentStack.alignment = .fill
@@ -151,7 +156,7 @@ final class BearyProfileSetupViewController: UIViewController {
         ])
 
         // 头像（可点换）：圆图＋右下＋角标（手绘包 icon_plus，白字）。
-        // 未设头像时显官方表情资产 happy 小熊脸（不是手绘图标，是表情）。
+        // 未设头像时头像区空着（只留淡紫渐变底，不放表情占位）。
         avatarWrap.translatesAutoresizingMaskIntoConstraints = false
         avatarImageView.translatesAutoresizingMaskIntoConstraints = false
         avatarImageView.contentMode = .scaleAspectFill
@@ -310,12 +315,11 @@ final class BearyProfileSetupViewController: UIViewController {
 
     /// 初值：名字取 /me 的 displayName（新注册多半已有服务端默认名）；
     /// 头像取 /me 的 avatar（dataURL 直接解码，否则走头像 URL）；
-    /// 没有头像时显官方表情 happy 小熊脸。简介 /me 不下发，留空。
+    /// 没有头像时头像区空着。简介 /me 不下发，留空。
     private func prefillFromCurrentUser() {
         let user = SessionManager.shared.currentUser
         initialDisplayName = (user?.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         nameField.text = initialDisplayName
-        updateAvatarPlaceholder()
         guard let avatarPath = user?.avatar, !avatarPath.isEmpty else { return }
         if avatarPath.hasPrefix("data:"),
            let commaIndex = avatarPath.firstIndex(of: ","),
@@ -323,14 +327,12 @@ final class BearyProfileSetupViewController: UIViewController {
            let avatarImage = UIImage(data: avatarData) {
             // /me 下发的 avatar 本就是 data:image;base64（账户 Worker 直接存 dataURL），
             // BearyImageURLs.avatarURL 遇 data: 会返回 nil，故这里直接解码显示。
-            isShowingAvatarPlaceholder = false
             avatarImageView.contentMode = .scaleAspectFill
             avatarImageView.image = avatarImage
         } else if let avatarURLValue = BearyImageURLs.avatarURL(avatarPath) {
             BearyImageLoader.shared.load(url: avatarURLValue, downsampleToWidth: 192) { [weak self] image in
                 DispatchQueue.main.async {
                     guard let strongSelf = self, let image = image else { return }
-                    strongSelf.isShowingAvatarPlaceholder = false
                     strongSelf.avatarImageView.contentMode = .scaleAspectFill
                     strongSelf.avatarImageView.image = image
                 }
@@ -338,25 +340,9 @@ final class BearyProfileSetupViewController: UIViewController {
         }
     }
 
-    /// 头像占位：显官方表情 happy 小熊脸（深浅跟随）。
-    private func updateAvatarPlaceholder() {
-        let dark = traitCollection.userInterfaceStyle == .dark
-        guard let placeholder = BearyEmoteImages.image(for: "happy", dark: dark) else { return }
-        isShowingAvatarPlaceholder = true
-        avatarImageView.contentMode = .scaleAspectFit
-        avatarImageView.image = placeholder
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        // 深浅切换时只刷新占位笑脸，已换真实头像的不动。
-        guard isShowingAvatarPlaceholder else { return }
-        updateAvatarPlaceholder()
-    }
-
     // MARK: - 保存
 
-    @objc private func checkButtonTapped() {
+    @objc private func saveButtonTapped() {
         guard !isSaving else { return }
         let nameValue = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !nameValue.isEmpty && nameValue.utf16.count > 30 {
@@ -396,12 +382,14 @@ final class BearyProfileSetupViewController: UIViewController {
             return
         }
         isSaving = true
-        checkButton.isEnabled = false
+        saveButton.isEnabled = false
+        savingSpinner.startSpinning()
         BearyAPI.shared.request("/api/account/profile", method: "PUT", jsonBody: body) { [weak self] (result: Result<BearyProfileSetupResponse, APIError>) in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 strongSelf.isSaving = false
-                strongSelf.checkButton.isEnabled = true
+                strongSelf.saveButton.isEnabled = true
+                strongSelf.savingSpinner.stopSpinning()
                 switch result {
                 case .success:
                     // 存完重拉 /me（新名字／头像进会话），再进 App。
@@ -570,7 +558,6 @@ extension BearyProfileSetupViewController: PHPickerViewControllerDelegate {
             }
             strongSelf.pendingAvatarDataURL = dataURL
             strongSelf.avatarChanged = true
-            strongSelf.isShowingAvatarPlaceholder = false
             strongSelf.avatarImageView.contentMode = .scaleAspectFill
             strongSelf.avatarImageView.image = image
         }
