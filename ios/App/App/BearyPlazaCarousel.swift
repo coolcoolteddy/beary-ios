@@ -319,23 +319,6 @@ enum BearyPlazaCarouselItem {
 }
 
 enum BearyPlazaCarouselText {
-    /// 标题：服务端标题优先，无标题取正文首行（截 30 字），都没有给中性占位。
-    static func displayTitle(for entry: Entry) -> String {
-        if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
-            return title
-        }
-        if let content = entry.content {
-            for line in content.components(separatedBy: .newlines) {
-                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    // 截断口落在记号中间时去掉半截记号，不留原文残段。
-                    return BearyInlineToken.stripTrailingPartial(String(trimmed.prefix(30)))
-                }
-            }
-        }
-        return "一篇日记"
-    }
-
     /// 标题的 attributed 版（今日推荐卡）：先全文渲染再取前 30 字——
     /// 记号已是单个附件格，不会在记号中间截断。标题原样全量渲染（卡片
     /// 单行尾部截断）；无标题取正文首行；都没有给中性占位。
@@ -795,7 +778,7 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
             titleLabel.attributedText = BearyPlazaCarouselText.displayTitleAttributed(for: entry, font: titleLabel.font, dark: traitCollection.userInterfaceStyle == .dark)
             titleGIFOverlay.attach(to: titleLabel, gifKeys: entry.images ?? [])
             metaLabel.text = BearyPlazaCarouselText.metaText(for: entry)
-            bodyButton.accessibilityLabel = "今日推荐：\(BearyPlazaCarouselText.displayTitle(for: entry))"
+            bodyButton.accessibilityLabel = String(format: NSLocalizedString("plaza.featured.a11y", comment: ""), BearyEntryTitle.displayTitle(for: entry, maxLength: 30, skipEmptyLines: true))
         case .historyToday(let payload):
             if let payload = payload, let event = payload.displayEvents.first {
                 // 防御：展示层已把有事件的 payload 拆成 historyTodayEvent，

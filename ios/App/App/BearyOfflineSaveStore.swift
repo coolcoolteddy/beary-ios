@@ -52,8 +52,12 @@ struct BearyOfflineSaveManifest: Codable {
 enum BearyOfflineSaveStore {
     static let directoryPrefix = "beary_offline_save"
 
-    /// 展示用标题：标题非空即用标题，否则取正文首行（≤24 字），再无即“无标题日记”。
-    /// 只做列表行标识，不改卡片/详情“空标题不占位”的口径。
+    /// Display title for the offline-saved list row: non-empty title as-is,
+    /// else first content line truncated to 24 chars (a token cut mid-way is
+    /// stripped, no partial token left); falls back to the localized untitled
+    /// string. Same contract the store had before the shared-title extraction;
+    /// kept here (not delegated) because the test target does not compile
+    /// BearyNativeCommon.swift, where the shared BearyEntryTitle lives.
     static func displayTitle(for entry: Entry) -> String {
         if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             return title
@@ -61,10 +65,9 @@ enum BearyOfflineSaveStore {
         if let content = entry.content?.trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty {
             let firstLine = content.components(separatedBy: .newlines).first ?? content
             let trimmed = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            // 截断口落在记号中间时去掉半截记号，不留原文残段。
             if !trimmed.isEmpty { return BearyInlineToken.stripTrailingPartial(String(trimmed.prefix(24))) }
         }
-        return "无标题日记"
+        return NSLocalizedString("entry.untitled", comment: "")
     }
 
     static func accountDir(accountId: Int) -> URL? {
