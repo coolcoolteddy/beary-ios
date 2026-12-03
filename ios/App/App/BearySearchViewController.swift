@@ -111,7 +111,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 限时篇到期即撤行；renderResults 本就按有效态过滤两组，此处只在
     /// 有篇刚过期时触发一次重渲（同关键词重渲复用行节点、不动滚动位）。
     private var limitedExpiryTimer: Timer?
-    private var lastNavigationAt: Date?
+    private var navigationThrottle = TapThrottle()
     /// 顶栏透度批：容器最后一次发来的栏态（本页属性内边距不含安全区顶，见 applyHeaderTopInset）。
     private var headerTopInsetVisible = false
     private var searchFieldToBoxTrailing: NSLayoutConstraint?
@@ -4034,9 +4034,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                     return
                 }
                 // 导航节流 0.8s（与日记行共用导航时钟），防连点叠页。
-                let now = Date()
-                if let last = lastNavigationAt, now.timeIntervalSince(last) < 0.8 { return }
-                lastNavigationAt = now
+                guard navigationThrottle.tryFire(interval: 0.8) else { return }
                 // 点开结果行才记最终用词：本次搜索词即 lastQuery。
                 recordRecentSearch(lastQuery)
                 onOpenUserHandler(user)
@@ -4525,9 +4523,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         for index in 0..<entryButtons.count {
             if index < rowEntryIds.count && entryButtons[index] == sender {
                 // 导航节流 0.8s（广场同款），防连点叠页。
-                let now = Date()
-                if let last = lastNavigationAt, now.timeIntervalSince(last) < 0.8 { return }
-                lastNavigationAt = now
+                guard navigationThrottle.tryFire(interval: 0.8) else { return }
                 // iCity §12：搜索结果点按记 search_click（只记 id，不记查询词；失败静默）。
                 let entryId = rowEntryIds[index]
                 BearyAPI.shared.sendEvent(eventType: "search_click", targetId: entryId)
