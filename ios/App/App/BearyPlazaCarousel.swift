@@ -665,7 +665,7 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
         titleLabel.lineBreakMode = .byTruncatingTail
 
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
-        metaLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 12))
+        metaLabel.font = BearyDynamicType.captionFont()
         metaLabel.adjustsFontForContentSizeCategory = true
         metaLabel.textColor = BearyColors.gray
         metaLabel.numberOfLines = 1

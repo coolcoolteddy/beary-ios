@@ -173,7 +173,7 @@ final class BearyMessagesViewController: UIViewController {
         staleBanner.isHidden = true
         view.addSubview(staleBanner)
         staleLabel.translatesAutoresizingMaskIntoConstraints = false
-        staleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        staleLabel.font = BearyDynamicType.secondaryFont()
         staleLabel.adjustsFontForContentSizeCategory = true
         staleLabel.textColor = BearyColors.gray
         staleLabel.text = NSLocalizedString("messages.unread_may_not_be_latest", comment: "")

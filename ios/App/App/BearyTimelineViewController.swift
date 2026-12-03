@@ -510,7 +510,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         todayButton.translatesAutoresizingMaskIntoConstraints = false
         todayButton.backgroundColor = BearyColors.surface2
         todayButton.layer.cornerRadius = todayButtonHeight / 2
-        todayButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 12))
+        todayButton.titleLabel?.font = BearyDynamicType.smallBoldFont()
         todayButton.titleLabel?.adjustsFontForContentSizeCategory = true
         todayButton.setTitleColor(BearyColors.ink, for: .normal)
         todayButton.setTitle(NSLocalizedString("timeline.today_button", comment: ""), for: .normal)
@@ -596,7 +596,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         // R15-L1：失败行挂在网格下方（卡内最后一行），默认隐藏、不占位；
         // 显隐只由 setLoadFailed 改，render 的格子签名不管它。
         calendarFailedLabel.translatesAutoresizingMaskIntoConstraints = false
-        calendarFailedLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        calendarFailedLabel.font = BearyDynamicType.secondaryFont()
         calendarFailedLabel.adjustsFontForContentSizeCategory = true
         calendarFailedLabel.textColor = BearyColors.gray
         calendarFailedLabel.text = "日历加载失败"
@@ -970,7 +970,8 @@ final class BearyTimelineCell: UITableViewCell {
     private let ephemeralLabel: UILabel = {
         let l = UILabel()
         l.translatesAutoresizingMaskIntoConstraints = false
-        l.font = UIFont.systemFont(ofSize: 12)
+        l.font = BearyDynamicType.captionFont()
+        l.adjustsFontForContentSizeCategory = true
         l.textColor = BearyColors.gray
         l.isHidden = true
         return l
@@ -1053,7 +1054,7 @@ final class BearyTimelineCell: UITableViewCell {
     private let timelineLocationLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        lb.font = BearyDynamicType.secondaryFont()
         lb.adjustsFontForContentSizeCategory = true
         lb.textColor = BearyColors.gray
         lb.numberOfLines = 1
@@ -1117,7 +1118,7 @@ final class BearyTimelineCell: UITableViewCell {
     private lazy var nineGridButton: UIButton = {
         let btn = BearyHit44Button(type: .system)
         btn.translatesAutoresizingMaskIntoConstraints = false
-        btn.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
+        btn.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         btn.titleLabel?.adjustsFontForContentSizeCategory = true
         btn.setTitle("九宫格", for: .normal)
         btn.setTitleColor(BearyColors.ink, for: .normal)
@@ -1210,7 +1211,7 @@ final class BearyTimelineCell: UITableViewCell {
         cardView.layer.masksToBounds = true
 
         // 8-3：meta 时间（正文类）走 scaledFont + adjusts。
-        timeLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        timeLabel.font = BearyDynamicType.secondaryFont()
         timeLabel.adjustsFontForContentSizeCategory = true
         timeLabel.textColor = BearyColors.gray
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1226,7 +1227,7 @@ final class BearyTimelineCell: UITableViewCell {
         ])
 
         // 8-3：天气/心情（正文类）走 scaledFont + adjusts。
-        weatherLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        weatherLabel.font = BearyDynamicType.secondaryFont()
         weatherLabel.adjustsFontForContentSizeCategory = true
         weatherLabel.textColor = BearyColors.gray
         // 2026-10-28 Li 定：天气文字一律单行（多行换行会把两字词挤成竖排）；空间不足时由写给（单行截断）承接挤压，时间与 pill 不动。
@@ -1235,7 +1236,7 @@ final class BearyTimelineCell: UITableViewCell {
         weatherLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         // 112 视觉扫查：同行时间/天气均已走 scaledFont（见上方 8-3），@ 行此前独漏；
         // 默认档仍为 12 粗体，仅跟随系统字号，170 上限与单行截断口径不动。
-        recipientLabel.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 12))
+        recipientLabel.font = BearyDynamicType.smallBoldFont()
         recipientLabel.adjustsFontForContentSizeCategory = true
         recipientLabel.textColor = BearyColors.ink
         // B-G12 (web .tl-to): max-width 170 + single-line ellipsis, never wrap.
@@ -2203,7 +2204,7 @@ final class BearyTimelineCell: UITableViewCell {
         if let text = text {
             let label = UILabel()
             label.isAccessibilityElement = false
-            label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+            label.font = BearyDynamicType.secondaryFont()
             label.adjustsFontForContentSizeCategory = true
             label.textColor = highlighted ? BearyColors.likeRed : BearyColors.gray
             label.text = text
@@ -2789,7 +2790,7 @@ class BearyTimelineViewController: UIViewController {
         refreshFailedBanner.addSubview(refreshFailedLabel)
         refreshFailedRetryButton.translatesAutoresizingMaskIntoConstraints = false
         refreshFailedRetryButton.setTitle("重试", for: .normal)
-        refreshFailedRetryButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold))
+        refreshFailedRetryButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         refreshFailedRetryButton.titleLabel?.adjustsFontForContentSizeCategory = true
         refreshFailedRetryButton.setTitleColor(BearyColors.ink, for: .normal)
         refreshFailedRetryButton.accessibilityLabel = "重试"
