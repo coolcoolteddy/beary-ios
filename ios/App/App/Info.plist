@@ -32,9 +32,21 @@
 				<string>beary</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.teddyhn.beary.google-sign-in</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.1076835135417-1kgsdb1927gt4vt0k35j8l3thigf0mos</string>
+			</array>
+		</dict>
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>GIDClientID</key>
+	<string>1076835135417-1kgsdb1927gt4vt0k35j8l3thigf0mos.apps.googleusercontent.com</string>
+	<key>GIDServerClientID</key>
+	<string>1076835135417-gkrfs1m3i7hbqdjmef2jslsttjih3dbj.apps.googleusercontent.com</string>
 	<key>BearyDistributionChannel</key>
 	<string>beta</string>
 	<key>LSRequiresIPhoneOS</key>
