@@ -5090,6 +5090,12 @@ final class BearyChromeViewController: UIViewController {
                 BearyEntrySync.shared.upsertPublished(entryId: entryId, accountId: uid) {
                     BearyLocalNotifications.shared.refreshAll(force: true)
                 }
+                // 本地通知：服务端已确认落库，发布成功即撤当晚提醒，不等本地补拉；
+                // 补拉落盘成功时再撤一次、落盘完成即重算校正全量排程，闭合补拉竞态。
+                // 日 key 取本地日，与每晚提醒标识同口径。
+                if let dayKey = BearyBeijingDay.dayKey(ofMs: Int(Date().timeIntervalSince1970 * 1000), tzName: TimeZone.current.identifier) {
+                    BearyLocalNotifications.shared.cancelDailyReminder(forDayKey: dayKey, accountId: uid)
+                }
             }
             // 只有最新一次发布、且顶层无其他 modal 时，才退场并切时间线；
             // 否则用户已在用后来打开的页面（下一篇编辑器、详情页等），
