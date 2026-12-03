@@ -933,6 +933,7 @@ final class BearyDetailViewController: UIViewController {
         DiagFile.mark("detail.rendered id=\(entry.id ?? "?")")
         // 审计 P2-20：详情页监听拉黑/举报——页内命中时转占位（不得继续出全文）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidBlockUser, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidReportUser, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleReportedEntryNotification(_:)), name: .bearyDidReportEntry, object: nil)
         // 审计三轮第二批 9：回前台复核限时到期（后台期间定时器不触发时补位）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleForegroundEphemeralCheck(_:)), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -952,6 +953,7 @@ final class BearyDetailViewController: UIViewController {
         ephemeralExpiryTimer?.invalidate()
         ephemeralExpiryTimer = nil
         NotificationCenter.default.removeObserver(self, name: .bearyDidBlockUser, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .bearyDidReportUser, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyDidReportEntry, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyFriendsChanged, object: nil)
