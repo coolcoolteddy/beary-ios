@@ -101,7 +101,7 @@ final class BearyOfflineSaveManager {
                 return
             }
             let keys = entry.images ?? []
-            let title = BearyOfflineSaveStore.displayTitle(for: entry)
+            let title = BearyEntryTitle.displayTitle(for: entry, maxLength: 24, skipEmptyLines: false)
             // A2：单篇保存的两次清单写（pending 与 finalize 各一次 upsert）
             // 并作一批：其间只改内存缓存，finalize 结算后一次落盘。
             // 批量时外层 saveAllOwnEntries 另开一批，整批 N 篇只落盘一次。
@@ -191,7 +191,7 @@ final class BearyOfflineSaveManager {
         let previous = BearyOfflineSaveStore.record(accountId: accountId, entryId: entryId)
         let record = BearyOfflineSaveRecord(
             entryId: entryId,
-            title: BearyOfflineSaveStore.displayTitle(for: entry),
+            title: BearyEntryTitle.displayTitle(for: entry, maxLength: 24, skipEmptyLines: false),
             createdAtMs: entry.createdAt,
             savedAt: previous?.savedAt ?? Date().timeIntervalSince1970,
             imageCount: keys.count,
