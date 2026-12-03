@@ -3151,7 +3151,7 @@ enum BearyText {
         timeString(ms: ms, timeZone: .current)
     }
     static func timeString(ms: Int, timeZone: TimeZone) -> String {
-        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let date = Date(millisecondsSince1970: ms)
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = timeZone
         if cal.isDateInToday(date) {
@@ -5391,7 +5391,7 @@ enum BearyVisibilityText {
     /// 2026-11-30 Li 定：本函数只供广场用；广场外日记时间一律绝对，见 diaryAbsoluteTimeString。
     static func diaryTimeString(publishedAtMs: Int?, timeZone: TimeZone? = nil) -> String? {
         guard let ms = publishedAtMs, ms > 0 else { return nil }
-        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let date = Date(millisecondsSince1970: ms)
         let diff = Date().timeIntervalSince1970 - TimeInterval(ms) / 1000.0
         if diff < 60 { return BearyLocalizedDate.justNowString(date: date) }
         if diff < 3600 { return BearyLocalizedDate.diaryMinutesString(Int(diff / 60)) }
