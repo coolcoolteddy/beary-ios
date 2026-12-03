@@ -17,7 +17,7 @@ import CryptoKit
 /// 容器契约与旧 BearyLoginViewController 相同：onLoggedIn／onCancelled／
 /// onGuestMode 三个回调＋loggedInIsNew 标志，本页不自己 dismiss。
 /// 邮箱登录走 BearyEmailLoginViewController（单独一页，本页 present）；
-/// Apple 登录与 Passkey 登录在本页直做（Passkey 走平台验证器）；Google 登录尚未实现
+/// Apple／Google／Passkey 登录都在本页直做（Passkey 走平台验证器；Google 走 GoogleSignIn SDK＋服务端验签）
 /// （#2061 排队尾），按钮先给「即将推出」提示；手机号登录不做（Li 定）。
 final class BearyWelcomeViewController: UIViewController {
 
@@ -143,6 +143,12 @@ final class BearyWelcomeViewController: UIViewController {
     private var appleLoginTask: URLSessionDataTask?
     private var pendingAppleCredential: (token: String, nonce: String, fullName: String?, email: String?)?
     private var legalTextEdgeDismiss: BearyEdgeDismissController?
+
+    // MARK: - Google 登录状态（#2061：接线自旧登录页移植，按钮已在本页）
+
+    private var isGoogleSigningIn = false
+    private var googleLoginTask: URLSessionDataTask?
+    private var pendingGoogleCredential: (idToken: String, fullName: String?)?
 
     // MARK: - 生命周期
 
@@ -1033,9 +1039,97 @@ final class BearyWelcomeViewController: UIViewController {
     }
 
     @objc private func googleButtonTapped() {
-        // Google 登录未实现（#2061 排队尾，服务端 diff 也未部署）：
-        // 先给「即将推出」提示，不做假登录。
-        BearyToast.show(in: view, message: NSLocalizedString("login.welcome.google_coming_soon", comment: ""))
+        guard !isGoogleSigningIn else { return }
+        guard BearyGoogleSignIn.isConfigured else {
+            BearyToast.show(in: view, message: NSLocalizedString("login.welcome.google_coming_soon", comment: ""))
+            return
+        }
+        isGoogleSigningIn = true
+        googleButton.isEnabled = false
+        BearyGoogleSignIn.signIn(from: self) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                switch result {
+                case .success(let token):
+                    strongSelf.googleLogin(idToken: token.idToken, fullName: token.fullName, confirmCancel: false)
+                case .failure(.cancelled):
+                    strongSelf.isGoogleSigningIn = false
+                    strongSelf.googleButton.isEnabled = true
+                case .failure(.notConfigured):
+                    strongSelf.isGoogleSigningIn = false
+                    strongSelf.googleButton.isEnabled = true
+                    BearyToast.show(in: strongSelf.view, message: NSLocalizedString("login.welcome.google_coming_soon", comment: ""))
+                case .failure(.failed):
+                    strongSelf.isGoogleSigningIn = false
+                    strongSelf.googleButton.isEnabled = true
+                    strongSelf.showGoogleError(NSLocalizedString("login.welcome.google_failed", comment: ""))
+                }
+            }
+        }
+    }
+
+    /// Google 登录服务端请求：与 Apple 登录同一套会话／响应处理；成功走 onLoggedIn?(nil)＋loginChime，
+    /// 注销冷静期复用确认流程（确认后用存下的凭证再调一次，confirm_cancel=true）。
+    /// 失败走 toast（本页无输入框，无字段级错误可标）。
+    private func googleLogin(idToken: String, fullName: String?, confirmCancel: Bool) {
+        googleLoginTask = BearyAPI.shared.loginWithGoogle(
+            idToken: idToken,
+            fullName: fullName,
+            dev: deviceSignals(),
+            confirmCancel: confirmCancel
+        ) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                strongSelf.googleLoginTask = nil
+                strongSelf.isGoogleSigningIn = false
+                strongSelf.googleButton.isEnabled = true
+                switch result {
+                case .success(let resp):
+                    if resp.pendingDelete == true {
+                        if confirmCancel {
+                            strongSelf.showGoogleError(NSLocalizedString("login.welcome.google_failed", comment: ""))
+                        } else {
+                            strongSelf.pendingGoogleCredential = (idToken: idToken, fullName: fullName)
+                            strongSelf.presentGooglePendingDeleteConfirm(deleteAt: resp.deleteAt)
+                        }
+                    } else if resp.ok == true {
+                        UserDefaults.standard.removeObject(forKey: "bearyPendingDeleteAt")
+                        strongSelf.pendingGoogleCredential = nil
+                        strongSelf.loggedInIsNew = resp.isNew ?? false
+                        BearySoundPlayer.play(.loginChime)
+                        strongSelf.onLoggedIn?(nil)
+                    } else {
+                        strongSelf.showGoogleError(resp.message ?? resp.error ?? NSLocalizedString("login.welcome.google_failed", comment: ""))
+                    }
+                case .failure(.cancelled):
+                    break
+                case .failure(.server(let message, _)):
+                    strongSelf.showGoogleError(message)
+                case .failure(.network):
+                    strongSelf.showGoogleError(NSLocalizedString("login.welcome.network_error", comment: ""))
+                case .failure:
+                    strongSelf.showGoogleError(NSLocalizedString("login.welcome.google_failed", comment: ""))
+                }
+            }
+        }
+    }
+
+    private func showGoogleError(_ message: String) {
+        BearyHaptics.rejectionWarning()
+        BearyToast.show(in: view, message: message)
+    }
+
+    /// Google 登录的注销冷静期确认：文案与 Apple 登录同款，确认后用存下的凭证再调一次 googleLogin（confirm_cancel=true）。
+    private func presentGooglePendingDeleteConfirm(deleteAt: Int?) {
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("login.welcome.pending_delete_title", comment: ""), message: pendingDeleteMessage(deleteAt: deleteAt), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("login.welcome.pending_delete_cancel", comment: ""), style: .cancel),
+            BearyConfirmSheet.Action(title: NSLocalizedString("login.welcome.pending_delete_continue", comment: ""), style: .default) { [weak self] in
+                guard let strongSelf = self, let cred = strongSelf.pendingGoogleCredential else { return }
+                strongSelf.isGoogleSigningIn = true
+                strongSelf.googleButton.isEnabled = false
+                strongSelf.googleLogin(idToken: cred.idToken, fullName: cred.fullName, confirmCancel: true)
+            },
+        ])
     }
 
     @objc private func guestButtonTapped() {
