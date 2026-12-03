@@ -1686,7 +1686,7 @@ final class BearySettingsViewController: UIViewController {
         // 导出按钮置灰但账号行照常可点，导出链中途切号会让 profile 与
         // entries 分属两个账号。导出中点切换行直接提示、不启动切换。
         guard !isExporting else {
-            showToast("正在导出，请稍后再切换账号")
+            showToast(message: NSLocalizedString("settings.account_switch.exporting", comment: ""))
             return
         }
         if SessionManager.shared.currentUser?.id == accountIdValue {
@@ -1696,7 +1696,7 @@ final class BearySettingsViewController: UIViewController {
         // 不许切号，否则注销成功回调会清当时当前账号（见 confirmDeleteAccount）。
         // 放在同号早退之后：点自己当前行不是切换，不应弹提示。
         guard !isDeleting else {
-            showToast("正在注销，请稍后再切换账号")
+            showToast(message: NSLocalizedString("settings.account_switch.deleting", comment: ""))
             return
         }
         // 第四轮审计 39：同号移除在途时不许切过去——移除已发出目标号
@@ -1704,7 +1704,7 @@ final class BearySettingsViewController: UIViewController {
         // 的会话提交成功（见 SessionManager.removeAccount 注释）。
         // 不同号的移除不阻塞。
         guard removingAccountId != accountIdValue else {
-            showToast("正在移除该账号，请稍后再切换")
+            showToast(message: NSLocalizedString("settings.account_switch.removing", comment: ""))
             return
         }
         // 2026-11-28 切换过期修法：已标记过期的行不再直走重登。标记只
@@ -1746,12 +1746,12 @@ final class BearySettingsViewController: UIViewController {
                 // 时 kicked 是别处退出、banned 是封禁，其余按过期。
                 self.expiredSwitchUserIds.insert(accountIdValue)
                 self.refreshAccountSwitchSection()
-                self.showToast(self.expiredSwitchToastText(reason: reason, message: message))
+                self.showToast(message: self.expiredSwitchToastText(reason: reason, message: message))
                 self.openLoginForAccountSwitch()
             case .network:
-                self.showToast(NSLocalizedString("common.network_unstable", comment: ""))
+                self.showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
             case .failed, .unavailable:
-                self.showToast("切换失败，请稍后再试")
+                self.showToast(message: NSLocalizedString("settings.account_switch.failed", comment: ""))
             }
         }
     }
@@ -1830,7 +1830,7 @@ final class BearySettingsViewController: UIViewController {
         // 通过即提交，确认后发出的移除登出会把刚切好的会话撤掉。
         // 不同号的切换不阻塞。
         guard switchingAccountId != accountIdValue else {
-            showToast("正在切换到该账号，请稍后再移除")
+            showToast(message: NSLocalizedString("settings.account_remove.switching", comment: ""))
             return
         }
         let isCurrent = SessionManager.shared.currentUser?.id == accountIdValue
@@ -1843,7 +1843,7 @@ final class BearySettingsViewController: UIViewController {
                 // 第四轮审计 39：确认前复核——弹窗期间同号切换可能已启动，
                 // 此时发出的移除登出会撤掉刚切好的会话，直接拒绝、不发请求。
                 guard self.switchingAccountId != accountIdValue else {
-                    self.showToast("正在切换到该账号，请稍后再移除")
+                    self.showToast(message: NSLocalizedString("settings.account_remove.switching", comment: ""))
                     return
                 }
                 self.isRemovingAccount = true
@@ -1900,14 +1900,14 @@ final class BearySettingsViewController: UIViewController {
                     case .removedServerLogoutFailed:
                         // 服务端登出失败：设备侧移除已是最终态，行不复活；
                         // 乐观态保留（防下次刷新把行带回来），只给轻提示。
-                        self.showToast(NSLocalizedString("common.network_unstable", comment: ""))
+                        self.showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
                     case .localDeleteFailed, .failed:
                         // 本地删除本身失败／竞态作废：什么都没删，回滚乐观 UI。
                         self.optimisticallyRemovedAccountIds.remove(accountIdValue)
                         self.optimisticCurrentAccountId = nil
                         self.optimisticLoggedOutFired = false
                         self.refreshAccountSwitchSection()
-                        self.showToast(NSLocalizedString("account.remove.failed", comment: ""))
+                        self.showToast(message: NSLocalizedString("account.remove.failed", comment: ""))
                     }
                 }
             },
@@ -2564,7 +2564,7 @@ final class BearySettingsViewController: UIViewController {
                     // 网页口径：提示后 1.2 秒回首页；原生等价为提示后走 onAccountDeleted（容器清态并关闭本页）。
                     // 审计 P2：1.2 秒窗口内 isDeleting 保持 true，直至 onAccountDeleted 执行后才复位，
                     // 防止窗口内重复点注销。
-                    self.showToast("已提交注销申请，7 天后正式注销")
+                    self.showToast(message: NSLocalizedString("settings.account_delete.submitted", comment: ""))
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                         guard let self = self else { return }
                         // 1.2 秒窗口内又切了号：同上，放弃清理，只复位。
@@ -2588,10 +2588,10 @@ final class BearySettingsViewController: UIViewController {
                     }
                     if case .cancelled = error { return }
                     if case .server(let code, _) = error, code == "admin_cannot_delete" {
-                        self.showToast(NSLocalizedString("account.delete.admin_cannot_delete", comment: ""))
+                        self.showToast(message: NSLocalizedString("account.delete.admin_cannot_delete", comment: ""))
                         return
                     }
-                    self.showToast("注销失败，请重试")
+                    self.showToast(message: NSLocalizedString("settings.account_delete.failed", comment: ""))
                 }
             }
         }
@@ -2626,7 +2626,7 @@ final class BearySettingsViewController: UIViewController {
         isExporting = false
         exportRowButton.isEnabled = true
         setExportProgress(nil)
-        showToast("账号已切换，导出已取消")
+        showToast(message: NSLocalizedString("settings.export.cancelled_account_switched", comment: ""))
     }
 
     @objc private func exportButtonTapped() {
@@ -2647,7 +2647,7 @@ final class BearySettingsViewController: UIViewController {
         let startEpoch = BearyAPI.shared.authEpoch
         isExporting = true
         exportRowButton.isEnabled = false
-        showToast("正在导出…")
+        showToast(message: NSLocalizedString("settings.export.exporting", comment: ""))
         setExportProgress("正在导出…")
         BearyAPI.shared.fetchMeWithToken(token) { [weak self] result in
             guard let self = self else { return }
@@ -2677,7 +2677,7 @@ final class BearySettingsViewController: UIViewController {
         isExporting = false
         exportRowButton.isEnabled = true
         setExportProgress(nil)
-        showToast("导出失败，请重试")
+        showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
     }
 
     /// 2026-10-29（P2-13）：导出进度提示——串行四阶段在行副文案上轮换，结束（失败/触顶确认前）复原；
@@ -2740,14 +2740,14 @@ final class BearySettingsViewController: UIViewController {
                 self.isExporting = false
                 self.exportRowButton.isEnabled = true
                 self.setExportProgress(nil)
-                self.showToast(NSLocalizedString("settings.export.failed_retry", comment: ""))
+                self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
                 return
             }
             if exportFailedReason != nil {
                 self.isExporting = false
                 self.exportRowButton.isEnabled = true
                 self.setExportProgress(nil)
-                self.showToast(NSLocalizedString("settings.export.failed_retry", comment: ""))
+                self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
                 return
             }
             // 触顶：分享前先弹明确标注，用户点“继续分享”才拼文件、出分享面板；
@@ -2918,7 +2918,7 @@ final class BearySettingsViewController: UIViewController {
                     self.isExporting = false
                     self.exportRowButton.isEnabled = true
                     self.setExportProgress(nil)
-                    self.showToast(NSLocalizedString("settings.export.failed_retry", comment: ""))
+                    self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
                 }
                 return
             }
@@ -2948,7 +2948,7 @@ final class BearySettingsViewController: UIViewController {
                     self.isExporting = false
                     self.exportRowButton.isEnabled = true
                     self.setExportProgress(nil)
-                    self.showToast(NSLocalizedString("settings.export.failed_retry", comment: ""))
+                    self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
                 }
                 return
             }
@@ -3191,15 +3191,6 @@ final class BearySettingsViewController: UIViewController {
         }
         dict["is_private"] = isPrivate
         return dict
-    }
-
-    // MARK: - 轻提示：委托统一 BearyToast。旧 Timer 重置语义由统一
-    // 组件“新 toast 先清旧 toast”承接。设置页是全屏模态，盖住 Chrome，
-    // 落点由组件回落安全区 -32；展示时长由旧 1.6s 统一为 2.0s，
-    // 调用签名与文案、触发时机不变。
-
-    private func showToast(_ text: String) {
-        BearyToast.show(in: view, message: text)
     }
 
     // MARK: - 设置页新增三区（2026-10-26，第二阶段）
@@ -3471,7 +3462,7 @@ final class BearySettingsViewController: UIViewController {
                 }
             } else {
                 sender.isOn = !desired
-                self.showToast("验证未通过，设置未更改")
+                self.showToast(message: NSLocalizedString("settings.applock.verify_failed", comment: ""))
             }
         }
     }
@@ -3673,7 +3664,7 @@ final class BearySettingsViewController: UIViewController {
     @objc private func openWishWallPage() {
         // 远程开关（2026-11-19）：wishwall 关掉时入口仍可见，点按只 toast、不跳转。
         if BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
-            showToast(NSLocalizedString("common.feature_maintenance", comment: ""))
+            showToast(message: NSLocalizedString("common.feature_maintenance", comment: ""))
             return
         }
         let vc = BearyWishWallViewController()
