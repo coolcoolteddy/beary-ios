@@ -49,7 +49,7 @@ final class BearyDecodingTests: XCTestCase {
         let json = """
         {"id":"b_test1","author_id":27,"author_name":"乐乐","author_avatar":"/beary/api/users/27/avatar?v=3",
         "author_cover":null,"author_plus":1,"content":"今天写的第一篇",
-        "images":["img1.jpg"],"img_dims":{"img1.jpg":[1200,900]},"mood":"love","weather":"sunny",
+        "images":["img1.jpg"],"img_dims":{"img1.jpg":[1200,900]},"weather":"sunny",
         "quote_id":null,"quote":null,"created_at":1761000000000,"publish_at":1761604800000,
         "edit_deadline":1761000900000,"is_public":true,"is_locked":true,"is_mine":false,
         "like_count":5,"liked_by_me":true,"bookmarked_by_me":false,"recipient_id":null,
@@ -75,7 +75,6 @@ final class BearyDecodingTests: XCTestCase {
         let e = try bearyDecoder().decode(Entry.self, from: Data(json.utf8))
         XCTAssertEqual(e.id, "b_s1")
         XCTAssertEqual(e.likeCount, 3)
-        XCTAssertNil(e.mood)
         XCTAssertNil(e.publishAt)
     }
 
@@ -231,6 +230,7 @@ final class BearyLocationDecodingTests: XCTestCase {
         XCTAssertNil(e.locationDistrict)
     }
 }
+
 
 // ===== 与过去的自己对话：日期 / 串状态 / 可见性 / 存储（纯逻辑；UI 在 ProfileVC）=====
 final class BearyPastSelfTests: XCTestCase {

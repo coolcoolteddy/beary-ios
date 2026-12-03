@@ -95,11 +95,11 @@ enum BearyProfilePersonalLogic {
     }
 
     static func writingStats(entries: [Entry], now: Date, calendar: Calendar) -> WritingStats {
+
         let total = entries.count
         let totalChars = entries.reduce(0) { $0 + ($1.content ?? "").count }
         // 2 小时桶。
         var slotCounts = [Int: Int](minimumCapacity: 12)
-        var moodCounts: [String: Int] = [:]
         var weatherCounts: [String: Int] = [:]
         var writtenDays = Set<Date>()
         for entry in entries {
@@ -107,7 +107,6 @@ enum BearyProfilePersonalLogic {
             let date = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000)
             let hour = calendar.component(.hour, from: date)
             slotCounts[(hour / 2) * 2, default: 0] += 1
-            if let mood = entry.mood, !mood.isEmpty { moodCounts[mood, default: 0] += 1 }
             if let weather = entry.weather, !weather.isEmpty { weatherCounts[weather, default: 0] += 1 }
             if let dayStart = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) {
                 writtenDays.insert(dayStart)
@@ -135,7 +134,9 @@ enum BearyProfilePersonalLogic {
             totalChars: totalChars,
             bestSlotStartHour: bestSlot,
             currentStreakDays: currentStreak(from: now, writtenDays: writtenDays, calendar: calendar),
-            topMoodKey: topKey(moodCounts),
+            // 2026-11-21 entry.mood 字段删除：最常心情的数据源没了，恒为 nil，
+            // 调用方按无心情处理（心情行隐藏）；统计行本身是否彻底移除由主代理定。
+            topMoodKey: nil,
             topWeatherKey: topKey(weatherCounts)
         )
     }
@@ -540,7 +541,6 @@ enum BearyProfilePersonalLogic {
             hasher.combine(entry.id)
             hasher.combine(entry.createdAt)
             hasher.combine(entry.content)
-            hasher.combine(entry.mood)
             hasher.combine(entry.weather)
             hasher.combine(entry.isPublic)
             hasher.combine(entry.visibility)
