@@ -498,7 +498,9 @@ final class BearyTagEntriesViewController: UIViewController {
         }
         cell.onShareRequested = { [weak self] _ in
             guard let self = self else { return }
-            let sheet = UIActivityViewController(activityItems: [entry.content ?? ""], applicationActivities: nil)
+            // 全文分享也剥记号：收到方不看 [mood:]/[gif:] 原文；末尾手打残段一并去掉。
+            let shareText = BearyText.stripTrailingPartialInlineToken(BearyText.plainTextWithoutInlineTokens(entry.content ?? ""))
+            let sheet = UIActivityViewController(activityItems: [shareText], applicationActivities: nil)
             // 标签页此前未设 iPad popover 锚点，iPad 上弹分享面板会崩溃；
             // 锚点取触发分享的 cell，不可见时退回本页中心零尺寸 rect。
             if let index = self.entries.firstIndex(where: { $0.id == entry.id }),
