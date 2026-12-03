@@ -3689,7 +3689,7 @@ final class BearyDetailViewController: UIViewController {
         let readOnlyEmotes = isAuthor
         // 批 B：只显示熊脸（小熊回应墙同款 BearyEmoteKeys.bearFaceKeys 过滤，
         // 仅显示层过滤、服务端模型不动）；空 key 不建 chip；同 key 只留首个
-        // （模型侧 merged／emoteDelta 已按 key 去重，防重复 key 建出双 chip）。
+        // （模型侧 merged／BearyEmoteOrder.delta 已按 key 去重，防重复 key 建出双 chip）。
         var seenKeys = Set<String>()
         var list: [EmoteCount] = []
         for item in (entry.emotes ?? []).sorted(by: { ($0.count ?? 0) > ($1.count ?? 0) }) {
@@ -3916,35 +3916,6 @@ final class BearyDetailViewController: UIViewController {
         view.setNeedsLayout()
     }
 
-    private func emoteDelta(_ list: [EmoteCount], key: String, added: Bool) -> [EmoteCount] {
-        var out: [EmoteCount] = []
-        var found = false
-        for var item in list {
-            guard let itemKey = item.emote, !itemKey.isEmpty else { continue }
-            if itemKey == key {
-                found = true
-                if added {
-                    item.count = (item.count ?? 0) + 1
-                    item.mine = true
-                    out.append(item)
-                } else {
-                    let next = (item.count ?? 0) - 1
-                    if next > 0 {
-                        item.count = next
-                        item.mine = false
-                        out.append(item)
-                    }
-                }
-            } else {
-                out.append(item)
-            }
-        }
-        if added && !found {
-            out.append(EmoteCount(emote: key, count: 1, mine: true))
-        }
-        return out
-    }
-
     /// 选回应（chip 点按取下／picker 选定贴上共用）：先行增量 → POST → 成功对齐服务端值，
     /// 失败回滚＋拒绝动效；未登录走登录提示（先行态复原），非公开弹“公开后才能回应”。
     /// 点赞串行同款：写请求一次只发一个，在途点按只记最新意图，回包后按最新意图补发。
@@ -3962,7 +3933,7 @@ final class BearyDetailViewController: UIViewController {
         }
         let mine = (entry.emotes ?? []).first(where: { $0.emote == key })?.mine ?? false
         let added = !mine
-        let optimistic = emoteDelta(entry.emotes ?? [], key: key, added: added)
+        let optimistic = BearyEmoteOrder.delta(entry.emotes ?? [], key: key, added: added)
         entry.emotes = optimistic
         renderEmotes()
         refreshActionRow()
@@ -4026,7 +3997,7 @@ final class BearyDetailViewController: UIViewController {
                     if pending.added != confirmedMine {
                         // 按最新意图补发：先行反馈已在点按时给过，这里只同步
                         // 字段与计数，不重播动效与音效。
-                        self.entry.emotes = self.emoteDelta(self.confirmedEmotes, key: pending.key, added: pending.added)
+                        self.entry.emotes = BearyEmoteOrder.delta(self.confirmedEmotes, key: pending.key, added: pending.added)
                         self.renderEmotes()
                         self.refreshActionRow()
                         self.submitEmote(entryId: entryId, key: pending.key)
