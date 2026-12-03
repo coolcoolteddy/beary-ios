@@ -6,6 +6,23 @@ public enum ProfileCoverTheme: String, CaseIterable {
     case china, usa, japan, germany, canada, korea, qixi, christmas, newyear, easter, lantern, midautumn, muertos
 }
 
+extension ProfileCoverTheme {
+    /// 横向画布偏移（art 单位，正值＝整幅构图向左移，右侧主体进框）。
+    /// 只给烤进图集的主体在右缘外的主题：中秋月亮在图集右缘（art-x 980–1137，
+    /// 个人页只露三分之一）移 120；七夕小喜鹊在右缘外（帧 813–953，屏上只剩
+    /// 左缘一小条）移 175；复活节金蛋右缘出框约 7pt（帧 801–851）移 40。
+    /// 其余主题为 0。偏移同时作用于底图（canvasRectToView）与叠加层（drawOverlay
+    /// 的 ctx 变换、canvasPointToView），两边对齐、动态物不脱离背景。
+    var canvasShiftX: CGFloat {
+        switch self {
+        case .midautumn: return 120
+        case .qixi: return 175
+        case .easter: return 40
+        default: return 0
+        }
+    }
+}
+
 public final class ProfileCoverView: UIView {
     public let theme: ProfileCoverTheme
 
@@ -387,8 +404,10 @@ public final class ProfileCoverView: UIView {
         ctx.scaleBy(x: fit, y: fit)
         // 海报与分层帧共用同一套构图：1.037 倍缩放＋扩边（零倾斜时的 padded），
         // 底图解码回填后切帧不再跳位。分层首帧未淡入完时，海报留在下层衬着。
+        // 画布偏移（theme.canvasShiftX）：右缘外的主体（中秋月亮／七夕小喜鹊／
+        // 复活节金蛋）靠它进框，与底图 canvasRectToView、canvasPointToView 同值。
         ctx.scaleBy(x: 1.037, y: 1.037)
-        ctx.translateBy(x: -size.width / 2, y: -size.height / 2)
+        ctx.translateBy(x: -size.width / 2 - theme.canvasShiftX, y: -size.height / 2)
         let zeroTiltPoster = canvas.insetBy(dx: -32, dy: -12)
         if layeredBlend < 1, let poster = art[theme.rawValue + "-poster"] {
             poster.draw(in: zeroTiltPoster)
@@ -473,7 +492,7 @@ public final class ProfileCoverView: UIView {
             let width = height * 158 / 375, angle = 0.052 * travel
             let hookX = 892 + nearX
             let center = CGPoint(x: hookX - sin(angle) * height / 2, y: 60 + vertical + cos(angle) * height / 2)
-            glow(ctx, center: CGPoint(x: 980 + midX + 34 * x, y: 307 + y * 3), rx: 43, ry: 5,
+            glow(ctx, center: CGPoint(x: 940 + midX + 34 * x, y: 307 + y * 3), rx: 43, ry: 5,
                  color: UIColor(red: 0.82, green: 0.96, blue: 0.95, alpha: 1), alpha: 0.18 + 0.30 * abs(x))
             bitmap("chime", in: ctx, center: center, width: width, height: height, angle: angle) {
                 guard self.egg > 0 else { return }
@@ -735,8 +754,11 @@ public final class ProfileCoverView: UIView {
     /// 孔明灯（sky-lantern.png，120×110）：三盏错开相位循环上飘（周期约
     /// 14 秒，底部淡入、顶部淡出）；上飘由 App 实现——ProfileCoverView
     /// 用 step() 的 dt 累一个 lanternPhase（进页／停播时复位），灯的位置
-    /// （x 280／480／760）与大小（宽 56）是我定的，想挪直接改这两个数。
+    /// （x 400／600／880）与大小（宽 56）是我定的，想挪直接改这两个数。
     /// D-8：原左灯 x 180 静止基本全在屏外，左移到 280。
+    /// 画布偏移补偿：中秋整幅构图左移 120（canvasShiftX，月亮进框），
+    /// 灯按 D-8 位置整体右挪 120——左灯 280→400，中灯 480→600，右灯 760→880，
+    /// 屏上位置与 D-8 一致。
     private func drawMidautumn(_ ctx: CGContext, depth: CGFloat, travel: CGFloat, vertical: CGFloat, padded: CGRect) {
         let scaleX = padded.width / 1024
         let scaleY = padded.height / 323
@@ -755,6 +777,7 @@ public final class ProfileCoverView: UIView {
         // 孔明灯：三盏错开相位循环上飘（周期 14 秒，从 y≈290 升到 y≈30）。
         // D-8：左灯 baseX 180 时静止基本全在屏外——左灯 180 → 280（中、右两盏不动）；
         // 左灯内容宽约 34.5 canvas pt，满幅左倾左缘到约 282，仍在窗内。
+        // 画布偏移 120：三盏整体右挪 120（400／600／880），屏上位置与 D-8 一致。
         let lanternWidth: CGFloat = 56
         let lanternHeight = lanternWidth * 110 / 120
         // C 批 T-6：三盏灯速度与大小各差 ±20%，不再机械同步（周期 14s → 约 16.5/14/11.9s）。
@@ -762,7 +785,7 @@ public final class ProfileCoverView: UIView {
         let lanternScales: [CGFloat] = [0.92, 1.0, 1.08]
         let period: CGFloat = 14
         let rise: CGFloat = 260
-        for (index, baseX) in [280, 480, 760].enumerated() {
+        for (index, baseX) in [400, 600, 880].enumerated() {
             let phase = (lanternPhase * lanternRates[index] / period + CGFloat(index) / 3).truncatingRemainder(dividingBy: 1)
             let fade = min(phase / 0.15, (1 - phase) / 0.15, 1)
             guard fade > 0 else { continue }
@@ -932,7 +955,9 @@ public final class ProfileCoverView: UIView {
         guard bounds.width > 0, bounds.height > 0 else { return .zero }
         let size = Self.artSize
         let k = max(bounds.width / size.width, bounds.height / size.height) * extraScale
-        return CGRect(x: bounds.midX + k * (rect.minX - size.width / 2),
+        // 画布偏移与 drawOverlay 的 ctx 变换同值（theme.canvasShiftX），底图与
+        // 叠加层对齐；poster 层也走这里，海报与分层帧不跳位。
+        return CGRect(x: bounds.midX + k * (rect.minX - theme.canvasShiftX - size.width / 2),
                       y: bounds.midY + k * (rect.minY - size.height / 2),
                       width: rect.width * k, height: rect.height * k)
     }
@@ -1047,7 +1072,8 @@ public final class ProfileCoverView: UIView {
     private func canvasPointToView(_ point: CGPoint) -> CGPoint {
         let k = coverCanvasScale
         let size = Self.artSize
-        return CGPoint(x: bounds.midX + k * (point.x - size.width / 2),
+        // 画布偏移与 drawOverlay 的 ctx 变换、canvasRectToView 同值。
+        return CGPoint(x: bounds.midX + k * (point.x - theme.canvasShiftX - size.width / 2),
                        y: bounds.midY + k * (point.y - size.height / 2))
     }
 
