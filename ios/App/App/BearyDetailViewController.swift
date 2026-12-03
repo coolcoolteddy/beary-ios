@@ -200,7 +200,7 @@ final class BearyDetailViewController: UIViewController {
     /// 写请求；在途点按只记最新意图，回包后按最新意图补发一次，抵消时不发。
     private var bookmarkInFlight = false
     private var pendingBookmarkTarget: Bool?
-    private var lastNavigationAt: Date?
+    private var navigationThrottle = TapThrottle()
     /// 回应快连点代次（2026-11-21 Li 定，点赞串行同款）：写请求一次只发一个，
     /// 在途点按只记最新意图，回包后按最新意图补发；失败回滚到最后确认态。
     private var emoteSeq = 0
@@ -4040,9 +4040,7 @@ final class BearyDetailViewController: UIViewController {
         // 本人名字不可点（自己主页走底栏“我的”）；他人作者行点按进作者主页。
         if isAuthor { return }
         guard let authorId = entry.authorId else { return }
-        let now = Date()
-        if let last = lastNavigationAt, now.timeIntervalSince(last) < 0.8 { return }
-        lastNavigationAt = now
+        guard navigationThrottle.tryFire(interval: 0.8) else { return }
         onAuthorTapped?(authorId)
     }
 
@@ -4051,9 +4049,7 @@ final class BearyDetailViewController: UIViewController {
     /// 导航节流只在此一处，返回是否真的发起了跳转。
     private func openMentionedUser() -> Bool {
         guard let mentionedId = entry.mentionedUserId, mentionedId > 0 else { return false }
-        let now = Date()
-        if let last = lastNavigationAt, now.timeIntervalSince(last) < 0.8 { return false }
-        lastNavigationAt = now
+        guard navigationThrottle.tryFire(interval: 0.8) else { return false }
         onAuthorTapped?(mentionedId)
         return true
     }
@@ -4701,9 +4697,7 @@ final class BearyDetailViewController: UIViewController {
         guard let quote = entry.quote, let quoteId = quote.id, !quoteId.isEmpty else { return }
         // gone/locked 卡不导航；其余一律经容器先校验可见性再放行（私密显占位）。
         if quote.gone == true || quote.locked == true { return }
-        let now = Date()
-        if let last = lastNavigationAt, now.timeIntervalSince(last) < 0.8 { return }
-        lastNavigationAt = now
+        guard navigationThrottle.tryFire(interval: 0.8) else { return }
         onQuoteTapped?(quoteId)
     }
 
