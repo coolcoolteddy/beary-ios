@@ -1110,15 +1110,14 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
     func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         guard indexPath.row < conversations.count,
               let peerId = conversations[indexPath.row].peer?.id else { return nil }
-        let delete = UIContextualAction(style: .destructive, title: "删除") { [weak self] _, _, done in
-            guard let self = self else { done(false); return }
-            done(true)
+        let delete = BearySwipeActions.delete(accessibilityLabel: NSLocalizedString("swipe_delete.conversation", comment: "")) { [weak self] in
+            guard let self = self else { return false }
             // 删前先二次确认：等左滑收起后再弹 sheet，免得在 swipe 进行中弹框。
             DispatchQueue.main.async {
                 self.confirmDeleteConversation(peerId: peerId, sourceView: tableView.cellForRow(at: indexPath) ?? tableView)
             }
+            return true
         }
-        delete.accessibilityLabel = "删除这个会话"
         return UISwipeActionsConfiguration(actions: [delete])
     }
 }
