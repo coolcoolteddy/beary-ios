@@ -166,9 +166,7 @@ final class BearyAnnouncementCenter {
         }
         let lastBuild = UserDefaults.standard.object(forKey: lastBuildKey) as? Int ?? current
         UserDefaults.standard.set(current, forKey: lastRunBuildKey)
-        // 强制更新 > 柔性提醒 > 公告：更新 UI 弹了就不再弹公告。
-        if BearyForceUpdateCenter.shared.tryPresentUpdate(from: presenter, announcements: list) { return }
-        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        let nowMs = Date.nowMs
         let shown = shownIds()
         let candidate = list.first { ann in
             guard !shown.contains(ann.id) else { return false }

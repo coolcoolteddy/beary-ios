@@ -131,7 +131,7 @@ struct Quote: Codable {
     var isEffectivelyPublic: Bool {
         guard isPublic == true else { return false }
         if let until = ephemeralUntil,
-           until <= Int(Date().timeIntervalSince1970 * 1000) { return false }
+           until <= Date.nowMs { return false }
         return true
     }
 }

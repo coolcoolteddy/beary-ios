@@ -5454,13 +5454,13 @@ enum BearyEphemeral {
         // 开发者模式：强制到期态只影响无显式 nowMs 的读路径；
         // 通知重算传显式真实 nowMs，不受假日与强制到期影响。
         if nowMs == nil && BearyDevPreviewState.forceLimitedExpired { return false }
-        let now = nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Int(Date().timeIntervalSince1970 * 1000)
+        let now = nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Date.nowMs
         return until > now
     }
     static func isExpired(_ entry: Entry, nowMs: Int? = nil) -> Bool {
         guard let until = entry.ephemeralUntil else { return false }
         if nowMs == nil && BearyDevPreviewState.forceLimitedExpired { return true }
-        let now = nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Int(Date().timeIntervalSince1970 * 1000)
+        let now = nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Date.nowMs
         return until <= now
     }
     /// 有效公开＝isPublic 且限时未过期。本函数是 Entry 版公式的唯一来源
@@ -5478,7 +5478,7 @@ enum BearyEphemeral {
 
     /// 存活期倒计时灰字（只留这一行，不另加“限时日记”小标签）。
     static func remainingText(until: Int, nowMs: Int? = nil) -> String {
-        let ms = until - (nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Int(Date().timeIntervalSince1970 * 1000))
+        let ms = until - (nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Date.nowMs)
         if ms < 3_600_000 { return "限时 · 还剩不到 1 小时" }
         let hours = (ms + 3_599_999) / 3_600_000
         return "限时 · 还剩 \(hours) 小时"
@@ -5490,7 +5490,7 @@ enum BearyEphemeral {
         case calm, near, urgent, expired
     }
     static func countdownState(until: Int, nowMs: Int? = nil) -> CountdownState {
-        let ms = until - (nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Int(Date().timeIntervalSince1970 * 1000))
+        let ms = until - (nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Date.nowMs)
         if ms <= 0 { return .expired }
         if ms < 3_600_000 { return .urgent }
         if ms < 6 * 3_600_000 { return .near }
@@ -5520,7 +5520,7 @@ enum BearyEphemeral {
     /// （向下取整，最少 1 分钟）；includeMinutesInHours=false 时 ≥1 小时
     /// 只出“还剩X小时”；expiredText 为过期文案（传 "" 即过期返回空串）。
     static func countdownText(until: Int, nowMs: Int? = nil, showSeconds: Bool, includeMinutesInHours: Bool, expiredText: String) -> String {
-        let ms = until - (nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Int(Date().timeIntervalSince1970 * 1000))
+        let ms = until - (nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Date.nowMs)
         if ms <= 0 { return expiredText }
         if ms < 3_600_000 {
             let minutes = ms / 60_000
