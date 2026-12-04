@@ -6747,3 +6747,20 @@ final class TapThrottle {
         return Date().timeIntervalSince(last) < interval
     }
 }
+
+// MARK: - 未登录加载拦截（DM 聊天／DM 会话列表／好友列表三处同形三联共用）
+
+extension UIViewController {
+
+    /// 加载前未登录拦截：停下拉刷新、调登录门。返回 true 表示已拦截，调用方直接 return。
+    /// 三处原先各写一份 guard 块（收下拉刷新＋onRequireLogin＋return），收成一处；
+    /// 收刷新走调用方传入的闭包（各页自定义下拉刷新收法不同，见 endCustomPullRefresh）。
+    func requireLoginOrEndRefreshing(endRefreshing: () -> Void, onRequireLogin: (() -> Void)?) -> Bool {
+        guard SessionManager.shared.isLoggedIn else {
+            endRefreshing()
+            onRequireLogin?()
+            return true
+        }
+        return false
+    }
+}

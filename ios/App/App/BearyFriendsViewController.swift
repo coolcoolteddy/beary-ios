@@ -545,11 +545,7 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
     }
 
     private func load() {
-        guard SessionManager.shared.isLoggedIn else {
-            endCustomPullRefresh()
-            onRequireLogin?()
-            return
-        }
+        if requireLoginOrEndRefreshing(endRefreshing: self.endCustomPullRefresh, onRequireLogin: onRequireLogin) { return }
         guard !loading else { return }
         loading = true
         loadFailed = false
