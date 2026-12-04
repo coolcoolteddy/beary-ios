@@ -4599,6 +4599,16 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     // 容器贴键盘上方、不在内容栈里，见 buildLayout；本函数只布容器内部，
     // 分隔线 + 工具行约束不变，工具行左右仍与内容栈边距同宽 16）
 
+    /// 工具栏图标钮五件套（图 → 无障碍名 → 墨色 → 点按 → 按压反馈），7 钮共用；
+    /// 图标由调用方按各自取图口径解好传入（定位钮走 BearyLocationIcon，其余走 BearyIconImages）。
+    private func configureToolButton(button: UIButton, icon: UIImage?, label: String, action: Selector) {
+        button.setImage(icon, for: .normal)
+        button.accessibilityLabel = label
+        button.tintColor = BearyColors.ink
+        button.addTarget(self, action: action, for: .touchUpInside)
+        button.bearyAddPressFeedback()
+    }
+
     private func buildToolbarRow() {
         toolbarSeparator.backgroundColor = BearyColors.line
         let toolRow = UIStackView()
@@ -4612,46 +4622,18 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // cap 随间距同步收，故不重现热区重叠。
         toolRow.spacing = 20
         toolRow.alignment = .center
-        imageToolButton.setImage(BearyIconImages.image(named: "icon_image", pointSize: 24), for: .normal)
         // P1-26：工具栏图标钮按功能命名（图标本身无文字，VoiceOver 否则无读法）。
-        imageToolButton.accessibilityLabel = "添加图片"
         // D-G7：网页 .icon-btn 默认墨色（editor-tools 的 .nb 灰规则不适用这三个钮），工具钮灰改墨。
-        imageToolButton.tintColor = BearyColors.ink
-        imageToolButton.addTarget(self, action: #selector(didTapAddImage), for: .touchUpInside)
-        imageToolButton.bearyAddPressFeedback()
+        configureToolButton(button: imageToolButton, icon: BearyIconImages.image(named: "icon_image", pointSize: 24), label: NSLocalizedString("timeline.composer.add_image", comment: ""), action: #selector(didTapAddImage))
         // 视频日记：图片钮后第 2 位（icon_video 在官方手绘包内已有），
         // 与图片钮同款 24pt＋Hit44＋按压反馈；点按先过 Plus 门（见 didTapAddVideo）。
-        videoToolButton.setImage(BearyIconImages.image(named: "icon_video", pointSize: 24), for: .normal)
-        videoToolButton.accessibilityLabel = NSLocalizedString("composer.video.add", comment: "")
-        videoToolButton.tintColor = BearyColors.ink
-        videoToolButton.addTarget(self, action: #selector(didTapAddVideo), for: .touchUpInside)
-        videoToolButton.bearyAddPressFeedback()
+        configureToolButton(button: videoToolButton, icon: BearyIconImages.image(named: "icon_video", pointSize: 24), label: NSLocalizedString("composer.video.add", comment: ""), action: #selector(didTapAddVideo))
         // 左组顺序：图片 → 视频 → 引用 → 定位 → @ → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；天气钮已删，天气自动显示在底部元信息行）。
-        locationToolButton.setImage(BearyLocationIcon.image(pointSize: 24), for: .normal)
-        locationToolButton.accessibilityLabel = "添加位置"
-        locationToolButton.tintColor = BearyColors.ink
-        locationToolButton.addTarget(self, action: #selector(didTapLocationTool), for: .touchUpInside)
-        locationToolButton.bearyAddPressFeedback()
-        emoteToolButton.setImage(BearyIconImages.image(named: "icon_mood", pointSize: 24), for: .normal)
-        emoteToolButton.accessibilityLabel = NSLocalizedString("emote_picker.composer_title", comment: "")
-        emoteToolButton.tintColor = BearyColors.ink
-        emoteToolButton.addTarget(self, action: #selector(didTapEmoteTool), for: .touchUpInside)
-        emoteToolButton.bearyAddPressFeedback()
-        recipientToolButton.setImage(BearyIconImages.image(named: "icon_at", pointSize: 24), for: .normal)
-        recipientToolButton.accessibilityLabel = "@ 谁"
-        recipientToolButton.tintColor = BearyColors.ink
-        recipientToolButton.addTarget(self, action: #selector(didTapRecipientTool), for: .touchUpInside)
-        recipientToolButton.bearyAddPressFeedback()
-        quoteToolButton.setImage(BearyIconImages.image(named: "icon_quote", pointSize: 24), for: .normal)
-        quoteToolButton.accessibilityLabel = "引用一篇日记"
-        quoteToolButton.tintColor = BearyColors.ink
-        quoteToolButton.addTarget(self, action: #selector(didTapQuoteTool), for: .touchUpInside)
-        quoteToolButton.bearyAddPressFeedback()
-        tagToolButton.setImage(BearyIconImages.image(named: "icon_tag", pointSize: 24), for: .normal)
-        tagToolButton.tintColor = BearyColors.ink
-        tagToolButton.accessibilityLabel = "添加标签"
-        tagToolButton.addTarget(self, action: #selector(didTapTagTool), for: .touchUpInside)
-        tagToolButton.bearyAddPressFeedback()
+        configureToolButton(button: locationToolButton, icon: BearyLocationIcon.image(pointSize: 24), label: NSLocalizedString("timeline.composer.add_location", comment: ""), action: #selector(didTapLocationTool))
+        configureToolButton(button: emoteToolButton, icon: BearyIconImages.image(named: "icon_mood", pointSize: 24), label: NSLocalizedString("emote_picker.composer_title", comment: ""), action: #selector(didTapEmoteTool))
+        configureToolButton(button: recipientToolButton, icon: BearyIconImages.image(named: "icon_at", pointSize: 24), label: NSLocalizedString("timeline.composer.mention", comment: ""), action: #selector(didTapRecipientTool))
+        configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
+        configureToolButton(button: tagToolButton, icon: BearyIconImages.image(named: "icon_tag", pointSize: 24), label: NSLocalizedString("timeline.composer.add_tag", comment: ""), action: #selector(didTapTagTool))
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
         toolbarSeparator.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
