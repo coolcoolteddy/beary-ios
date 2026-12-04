@@ -1,8 +1,9 @@
 import UIKit
 
 // ===== 广场顶部轮播（第一页是盲盒交换，其余页为精选与历史上的今天）=====
-// 卡片同宽（表宽 - 32），一次一张，可左右滑，4 秒自动换一张，
-// 下方小圆点可点切页；页面不可见时停表，手动滑动时不抢。
+// 卡片同宽（表宽 - 32），一次一张，可左右滑，4 秒自动换一张；
+// 卡片在 cell 里左右各留 16pt（宿主轮播满宽），相邻两卡滑动时中间有底色隔开、
+// 每张卡从屏幕边缘进出；页面不可见时停表，手动滑动时不抢。
 // 卡片主体点按：精选卡进那篇日记详情，历史卡进历史上的今天页，盲盒页进盲盒流程页；
 // 点按不切换下一条。盲盒页标题与计数走盲盒当日态（BlindBoxState），计数变化时
 // 宿主重建轮播（见 BearyFeedViewController.rebuildCarouselItems）。
@@ -316,6 +317,8 @@ enum BearyPlazaCarouselItem {
     case blindBox
     /// 公告页（服务端配置下发；取最新一条有效公告，无公告时不建页）。
     case announcement(BearyAnnouncement)
+    /// 许愿墙页（服务端配置下发；点按进许愿墙）。
+    case wishWall
 }
 
 enum BearyPlazaCarouselText {
@@ -391,7 +394,8 @@ final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollec
     // 卡高保持 76（Li 2026-11-23 定：轮播不加高）：历史上的今天拆成
     // 3 张独立卡，每张 1 个事件（日期＋事件＋评论），76 排得下；精选／盲盒卡不动。
     static let cardHeight: CGFloat = 76
-    static let preferredHeight: CGFloat = 100
+    /// 轮播总高＝卡高（小圆点已去掉，不再留 6＋18pt）。
+    static let preferredHeight: CGFloat = cardHeight
 
     /// 自动换页间隔（方案定 3–5 秒，取中间 4 秒）。
     private static let autoAdvanceInterval: TimeInterval = 4
@@ -400,6 +404,7 @@ final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollec
     var onSelectHistory: (() -> Void)?
     var onSelectBlindBox: (() -> Void)?
     var onSelectAnnouncement: ((BearyAnnouncement) -> Void)?
+    var onSelectWishWall: (() -> Void)?
 
     private var items: [BearyPlazaCarouselItem] = []
     private var pageVisible = false
@@ -427,29 +432,14 @@ final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollec
         return view
     }()
 
-    private let pageControl: UIPageControl = {
-        let control = UIPageControl()
-        control.translatesAutoresizingMaskIntoConstraints = false
-        // 小圆点可点切页（点哪颗去哪页）；自动轮播与左右滑不变。
-        control.hidesForSinglePage = true
-        control.pageIndicatorTintColor = BearyColors.alpha(BearyColors.gray, 0.4)
-        control.currentPageIndicatorTintColor = BearyColors.orange
-        return control
-    }()
-
     override init(frame: CGRect) {
         super.init(frame: frame)
         addSubview(collectionView)
-        addSubview(pageControl)
-        pageControl.addTarget(self, action: #selector(pageControlTapped), for: .valueChanged)
         NSLayoutConstraint.activate([
             collectionView.topAnchor.constraint(equalTo: topAnchor),
             collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: trailingAnchor),
             collectionView.heightAnchor.constraint(equalToConstant: BearyPlazaCarouselView.cardHeight),
-            pageControl.topAnchor.constraint(equalTo: collectionView.bottomAnchor, constant: 6),
-            pageControl.centerXAnchor.constraint(equalTo: centerXAnchor),
-            pageControl.heightAnchor.constraint(equalToConstant: 18),
         ])
     }
 
@@ -486,8 +476,6 @@ final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollec
             return
         }
         items = newItems
-        pageControl.numberOfPages = displayItems.count
-        pageControl.currentPage = 0
         collectionView.reloadData()
         collectionView.setContentOffset(.zero, animated: false)
         startAutoAdvanceIfNeeded()
@@ -522,6 +510,7 @@ final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollec
             case .historyTodayEvent(let payload, let index): return "h:\(payload.date):\(index)"
             case .blindBox: return "b:\(SessionManager.shared.isLoggedIn):\(BlindBoxState.shared.countText())"
             case .announcement(let ann): return "a:\(ann.id)"
+            case .wishWall: return "w:\(BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall))"
             }
         }.joined(separator: ",")
     }
@@ -556,16 +545,6 @@ final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollec
         guard pageVisible, !userDragging, displayItems.count > 1, window != nil else { return }
         let next = (currentPage() + 1) % displayItems.count
         collectionView.scrollToItem(at: IndexPath(item: next, section: 0), at: .centeredHorizontally, animated: BearyMotion.animated(true))
-        pageControl.currentPage = next
-    }
-
-    /// 点小圆点切页：停表、跳到该页、再起表（与手动滑动同一口径）。
-    @objc private func pageControlTapped() {
-        let page = pageControl.currentPage
-        guard page >= 0, page < displayItems.count else { return }
-        stopAutoAdvance()
-        collectionView.scrollToItem(at: IndexPath(item: page, section: 0), at: .centeredHorizontally, animated: BearyMotion.animated(true))
-        startAutoAdvanceIfNeeded()
     }
 
     private func currentPage() -> Int {
@@ -592,6 +571,7 @@ final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollec
             case .historyTodayEvent: self.onSelectHistory?()
             case .blindBox: self.onSelectBlindBox?()
             case .announcement(let ann): self.onSelectAnnouncement?(ann)
+            case .wishWall: self.onSelectWishWall?()
             }
         }
         return cell
@@ -607,19 +587,13 @@ final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollec
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate {
             userDragging = false
-            pageControl.currentPage = currentPage()
             startAutoAdvanceIfNeeded()
         }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         userDragging = false
-        pageControl.currentPage = currentPage()
         startAutoAdvanceIfNeeded()
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        pageControl.currentPage = currentPage()
     }
 }
 
@@ -628,6 +602,11 @@ final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollec
 final class BearyPlazaCarouselCell: UICollectionViewCell {
 
     var onSelect: (() -> Void)?
+
+    /// 卡片容器：cell 满宽，卡片在容器里左右各缩 16pt（卡宽＝cell 宽 − 32）；
+    /// 相邻两卡滑动时中间永远有底色隔开，静止时卡片左右各距屏边 16pt
+    /// （宿主轮播满宽，见 BearyFeedViewController.layoutFeedBlindBoxHeader）。
+    private let cardView = UIView()
 
     private let eyebrowLabel = UILabel()
     private let titleLabel = UILabel()
@@ -647,9 +626,12 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.backgroundColor = BearyColors.surface1
-        contentView.layer.cornerRadius = BearyCorners.single
-        contentView.clipsToBounds = true
+        contentView.backgroundColor = .clear
+        cardView.backgroundColor = BearyColors.surface1
+        cardView.layer.cornerRadius = BearyCorners.single
+        cardView.clipsToBounds = true
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(cardView)
 
         eyebrowLabel.translatesAutoresizingMaskIntoConstraints = false
         eyebrowLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .semibold))
@@ -677,7 +659,7 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
         textStack.addArrangedSubview(eyebrowLabel)
         textStack.addArrangedSubview(titleLabel)
         textStack.addArrangedSubview(metaLabel)
-        contentView.addSubview(textStack)
+        cardView.addSubview(textStack)
         textStack.isUserInteractionEnabled = false
 
         // 历史事件卡专用布局：左列竖排农历（逐字竖排栈，复用时重建）＋
@@ -715,26 +697,30 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
         historyContainer.addArrangedSubview(historyStack)
         historyContainer.isHidden = true
         historyContainer.isUserInteractionEnabled = false
-        contentView.addSubview(historyContainer)
+        cardView.addSubview(historyContainer)
 
         // 卡片主体点按（整张卡）。
         bodyButton.translatesAutoresizingMaskIntoConstraints = false
         bodyButton.addTarget(self, action: #selector(bodyTapped), for: .touchUpInside)
         bodyButton.bearyAddPressFeedback()
-        contentView.addSubview(bodyButton)
-        contentView.sendSubviewToBack(bodyButton)
+        cardView.addSubview(bodyButton)
+        cardView.sendSubviewToBack(bodyButton)
 
         NSLayoutConstraint.activate([
-            textStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
-            textStack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
-            historyContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
-            historyContainer.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            historyContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
-            bodyButton.topAnchor.constraint(equalTo: contentView.topAnchor),
-            bodyButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            bodyButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            bodyButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            cardView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
+            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.lg),
+            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            textStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
+            textStack.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            textStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
+            historyContainer.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
+            historyContainer.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
+            historyContainer.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
+            bodyButton.topAnchor.constraint(equalTo: cardView.topAnchor),
+            bodyButton.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
+            bodyButton.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
+            bodyButton.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
         ])
     }
 
@@ -814,6 +800,15 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
             titleLabel.text = ann.title
             metaLabel.text = BearyPlazaCarouselText.dateText(ms: ann.createdAt)
             bodyButton.accessibilityLabel = BearyPlazaCarouselText.announcementEyebrow() + "：" + ann.title
+        case .wishWall:
+            // 只有标题一行：眉标与副行都藏起，不留空行。
+            textStack.isHidden = false
+            historyContainer.isHidden = true
+            eyebrowLabel.isHidden = true
+            titleLabel.isHidden = false
+            titleLabel.text = NSLocalizedString("carousel.wishwall.title", comment: "")
+            metaLabel.isHidden = true
+            bodyButton.accessibilityLabel = titleLabel.text
         }
     }
 
