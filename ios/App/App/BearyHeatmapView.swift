@@ -1,36 +1,33 @@
 import UIKit
 
-/// 写作热力图模块：GitHub 式热力格子（预览 v5 定版）。
+/// 写作热力图模块：圆点阵（2026-12-04 Li 定：方格改圆点）。
 ///
 /// 布局：列 = 周（最左为窗口首周的周首日，最右为本周）、行 = 周首日起的 7 天
 ///（地区首日：跟随系统地区，语言行「中国大陆」固定周一）；
-/// 今天在最右列，未来的格子不画、不可点。颜色墨色五档（0 篇为空格，
-/// 1 / 2 / 3 / 4+ 篇逐档加深）；右上角月份名、左侧星期名、标题行右侧“少 → 多”
-/// 图例；模块内不写篇数/天数/连续天。
+/// 今天在最右列，未来的点不画、不可点。颜色墨色五档（0 篇为空点，
+/// 1 / 2 / 3 / 4+ 篇逐档加深）；月份名在点阵上方、标题行右侧“少 → 多”
+/// 图例（圆点）；模块内不写篇数/天数/连续天。
 /// 模块本身 surface1 底、无描边，与同页其他模块（写作统计等）统一。
 ///
 /// HorizonCalendar 核实结论（2026-11-06，见 PR 描述）：该库按月分块布局，
 /// 行高 = 列宽 × 纵横比（下限 0.5，见其 FrameProvider.daySize），27 周会排成
-/// 约 30 行、700pt+ 高的纵向日历，做不成 GitHub 横向长条，故本格用
+/// 约 30 行、700pt+ 高的纵向日历，做不成横向长条，故本格用
 /// UIKit 自画，不引入 HorizonCalendar 依赖。
 final class BearyHeatmapView: UIView {
 
-    /// 周数上限（列数）与每周天数（行数），GitHub 同款 27 × 7。
+    /// 周数上限（列数）与每周天数（行数），27 列 × 7 行。
     /// 实际列数见 visibleWeeks：只显示有数据的范围，最少 12 周（不足向前补），
     /// 最多 27 周（早于 27 周前的数据只看最近 27 周）。
     static let weeks = 27
     /// 窗口最少周数。
     static let minWeeks = 12
     static let daysPerWeek = 7
-    /// 格间距（横向与纵向同值）。
-    private static let gap: CGFloat = 3
-    /// 星期名列宽与格区间距。
-    private static let weekdayWidth: CGFloat = 28
-    private static let gridLeadingGap: CGFloat = 8
+    /// 圆点间距（横向与纵向同值）。
+    private static let gap: CGFloat = 4
     /// 月份名行高与格区间距。
     private static let monthRowHeight: CGFloat = 16
     private static let monthGridGap: CGFloat = 4
-    /// 图例方块边长。
+    /// 图例圆点边长。
     private static let legendSwatch: CGFloat = 10
 
     /// 点某天：传北京日 key（yyyy-MM-dd），容器接线到时间线该日。
@@ -49,14 +46,13 @@ final class BearyHeatmapView: UIView {
     private let gridArea = UIView()
     private var gridAreaHeightConstraint: NSLayoutConstraint?
     private var monthLabels: [UILabel] = []
-    private var weekdayLabels: [UILabel] = []
     private var dayButtons: [UIButton] = []
-    /// 与 dayButtons 一一对应：该格的北京日 key；未来格为空串（按钮隐藏、不可点）。
+    /// 与 dayButtons 一一对应：该点的北京日 key；未来格为空串（按钮隐藏、不可点）。
     private var buttonDayKeys: [String] = []
     /// 当前窗口实际列数（configure 按有数据的范围算出，最少 12、最多 27；
     /// layoutSubviews 与转子都按它排，setup 预建的 27 列是容量上限）。
     private var visibleWeeks = BearyHeatmapView.weeks
-    /// layoutSubviews 算出的格边长（点按最近中心命中时算 pitch 用）。
+    /// layoutSubviews 算出的圆点直径（点按最近中心命中时算 pitch 用）。
     private var gridCellSize: CGFloat = 0
 
     private let legendStack: UIStackView = {
@@ -99,29 +95,10 @@ final class BearyHeatmapView: UIView {
             gridArea.addSubview(label)
             monthLabels.append(label)
         }
-        // 星期名（周首日在首行）：顺序按地区首日排（v7 §五）；规范 §11 星期名
-        // 12 regular scaled（captionFont），框高取整行 pitch 使文字在行内居中；
-        // 大字号下星期名（28pt 宽框）可能溢出：允许缩到 0.8 倍兜底（与月份名
-        // 同款写法），星期列 28pt 宽不放宽。
-        // 星期名取系统本地化短名（已按地区首日排好行序，中文 ["周日"…"周六"]
-        // 与改前一致，英文为 Sun…Sat；不写死数组，i18n-guard 不拦系统符号）。
-        let weekdayNames = BearyLocalizedDate.orderedShortWeekdaySymbols
-        for row in 0..<Self.daysPerWeek {
-            let label = UILabel()
-            label.font = BearyDynamicType.captionFont()
-            label.adjustsFontForContentSizeCategory = true
-            label.adjustsFontSizeToFitWidth = true
-            label.minimumScaleFactor = 0.8
-            label.textColor = BearyColors.gray
-            label.text = weekdayNames[row]
-            gridArea.addSubview(label)
-            weekdayLabels.append(label)
-        }
-        // 189 个格按钮一次建好复用（27 列容量，窗口缩小时多余列藏起；小方块、圆角 2、无文字），逐次 configure 只改
-        // 颜色、显隐与无障碍文案，不重建视图。
+        // 189 个圆点按钮一次建好复用（27 列容量，窗口缩小时多余列藏起；圆形、无文字），逐次 configure 只改
+        // 颜色、显隐与无障碍文案，不重建视图。圆角在 layoutSubviews 里按直径一半算。
         for _ in 0..<(Self.weeks * Self.daysPerWeek) {
             let button = UIButton(type: .custom)
-            button.layer.cornerRadius = 2
             button.clipsToBounds = true
             button.addTarget(self, action: #selector(dayButtonTapped(_:)), for: .touchUpInside)
             button.isAccessibilityElement = true
@@ -130,8 +107,8 @@ final class BearyHeatmapView: UIView {
             buttonDayKeys.append("")
             gridArea.addSubview(button)
         }
-        // 点按按最近格子中心命中：格子只有约 8.6pt，手指点不准，落在格间
-        // 缝隙也算最近那格；手势只接网格上的轻点，按钮自身的
+        // 点按按最近圆点中心命中：圆点直径约 10pt，手指点不准，落在点间
+        // 缝隙也算最近那点；手势只接点阵上的轻点，按钮自身的
         // touchUpInside 留给 VoiceOver 激活（读屏点按不经过手势）。
         let gridTap = UITapGestureRecognizer(target: self, action: #selector(gridTapped(_:)))
         gridArea.addGestureRecognizer(gridTap)
@@ -140,7 +117,7 @@ final class BearyHeatmapView: UIView {
         for button in dayButtons {
             button.accessibilityCustomRotors = [weekRotor]
         }
-        // 图例：少 + 五档方块 + 多（标题行右侧）。
+        // 图例：少 + 五档圆点 + 多（标题行右侧）。
         let lessLabel = UILabel()
         lessLabel.font = BearyDynamicType.captionFont()
         lessLabel.adjustsFontForContentSizeCategory = true
@@ -151,7 +128,7 @@ final class BearyHeatmapView: UIView {
             let swatch = UIView()
             swatch.translatesAutoresizingMaskIntoConstraints = false
             swatch.backgroundColor = Self.color(forLevel: level)
-            swatch.layer.cornerRadius = 2
+            swatch.layer.cornerRadius = Self.legendSwatch / 2
             swatch.clipsToBounds = true
             NSLayoutConstraint.activate([
                 swatch.widthAnchor.constraint(equalToConstant: Self.legendSwatch),
@@ -218,7 +195,7 @@ final class BearyHeatmapView: UIView {
         return counts
     }
 
-    /// 墨色五档：0 篇为空格（surface2，与 surface1 卡底以微明度区分），1 / 2 / 3 / 4+ 篇逐档加深（墨色）。
+    /// 墨色五档：0 篇为空点（surface2，与 surface1 卡底以微明度区分），1 / 2 / 3 / 4+ 篇逐档加深（墨色）。
     static func color(forLevel level: Int) -> UIColor {
         switch level {
         case 0: return BearyColors.surface2
@@ -239,16 +216,16 @@ final class BearyHeatmapView: UIView {
         }
     }
 
-    /// 按可见日记重算每格颜色与文案；visible 为空时调用方直接藏卡，不调这里。
+    /// 按可见日记重算每点颜色与文案；visible 为空时调用方直接藏卡，不调这里。
     /// 窗口：终点仍为本周，起点取最早有数据的那一周；总周数不少于 12 周
     ///（不足向前补到 12 周），最多 27 周。首列是完整一周（即使其中几天在
-    /// 账号首篇之前，也画 surface2 空格，不截掉）。
+    /// 账号首篇之前，也画 surface2 空点，不截掉）。
     func configure(entries: [Entry]) {
         configure(dayCounts: Self.allDayCounts(from: entries), earliestMs: entries.compactMap({ $0.createdAt }).min())
     }
 
     /// 快照渲染：按日计数与最早一篇时间戳直接画；窗口算法与 entries 路
-    /// 同款（只查窗口内格子的 key，窗口外的计数不画）。
+    /// 同款（只查窗口内点的 key，窗口外的计数不画）。
     func configure(dayCounts: [String: Int], earliestMs: Int?) {
         guard let today = BearyBeijingDay.todayComponents(),
               let todayNumber = BearyBeijingDay.todayNumber(),
@@ -279,7 +256,7 @@ final class BearyHeatmapView: UIView {
                 guard let cell = BearyBeijingDay.shifted(year: windowStart.0, month: windowStart.1, day: windowStart.2, byDays: col * 7 + row),
                       let cellNumber = BearyBeijingDay.dayNumber(year: cell.0, month: cell.1, day: cell.2) else { continue }
                 if cellNumber > todayNumber {
-                    // 未来的格子不画、不可点。
+                    // 未来的点不画、不可点。
                     button.isHidden = true
                     buttonDayKeys[index] = ""
                     continue
@@ -301,7 +278,7 @@ final class BearyHeatmapView: UIView {
         super.layoutSubviews()
         let areaWidth = bounds.width - 28
         guard areaWidth > 0 else { return }
-        let gridWidth = areaWidth - Self.weekdayWidth - Self.gridLeadingGap
+        let gridWidth = areaWidth
         let cell = (gridWidth - CGFloat(visibleWeeks - 1) * Self.gap) / CGFloat(visibleWeeks)
         guard cell > 0 else { return }
         gridCellSize = cell
@@ -309,7 +286,7 @@ final class BearyHeatmapView: UIView {
         if gridAreaHeightConstraint?.constant != gridHeight {
             gridAreaHeightConstraint?.constant = gridHeight
         }
-        let gridX = Self.weekdayWidth + Self.gridLeadingGap
+        let gridX: CGFloat = 0
         let gridTop = Self.monthRowHeight + Self.monthGridGap
         guard let today = BearyBeijingDay.todayComponents(),
               let weekStart = BearyBeijingDay.weekStartOf(year: today.year, month: today.month, day: today.day, firstWeekday: Self.regionFirstWeekday()),
@@ -333,13 +310,13 @@ final class BearyHeatmapView: UIView {
         for i in monthLabelIndex..<monthLabels.count {
             monthLabels[i].isHidden = true
         }
-        // 星期名与格子：行高 = 格高，逐行对齐；星期名框高取整行 pitch，文字居中。
+        // 圆点：行高 = 点直径，逐行对齐；圆角取直径一半。
         for row in 0..<Self.daysPerWeek {
             let y = gridTop + CGFloat(row) * (cell + Self.gap)
-            weekdayLabels[row].frame = CGRect(x: 0, y: y, width: Self.weekdayWidth, height: cell + Self.gap)
             for col in 0..<visibleWeeks {
                 let button = dayButtons[col * Self.daysPerWeek + row]
                 button.frame = CGRect(x: gridX + CGFloat(col) * (cell + Self.gap), y: y, width: cell, height: cell)
+                button.layer.cornerRadius = cell / 2
             }
         }
     }
@@ -349,9 +326,9 @@ final class BearyHeatmapView: UIView {
         selectDay(at: index)
     }
 
-    /// 网格轻点：取离触点最近的可见格中心。阈值 0.75 个 pitch：网格内任意点
+    /// 点阵轻点：取离触点最近的可见圆点中心。阈值 0.75 个 pitch：点阵内任意点
     /// 到最近中心的距离上限是半条对角线（≈0.71 pitch），阈值刚好盖住整个
-    /// 网格、再带一点点 fat-finger 余量；点到星期名／月份名区的按压离各格
+    /// 点阵、再带一点点 fat-finger 余量；点到月份名区的按压离各点
     /// 中心都超过阈值，不触发。
     @objc private func gridTapped(_ gesture: UITapGestureRecognizer) {
         let point = gesture.location(in: gridArea)
