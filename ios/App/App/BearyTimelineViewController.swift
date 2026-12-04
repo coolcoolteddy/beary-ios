@@ -6712,7 +6712,8 @@ class BearyTimelineViewController: UIViewController {
         return BearyLocalizedDate.monthDayString(from: date, timeZone: BearyBeijingDay.timeZone(tzName: tzName))
     }
 
-    private func emptyView(title: String, subtitle: String, actionTitle: String?, action: (() -> Void)?, iconName: String = "icon_tray", kind: BearyStateKind = .empty) -> UIView {
+    /// 展示审计 G1-12／G1-13／G1-14：副标题可选（nil 即隐藏，见 BearyStateView.configure）。
+    private func emptyView(title: String, subtitle: String?, actionTitle: String?, action: (() -> Void)?, iconName: String = "icon_tray", kind: BearyStateKind = .empty) -> UIView {
         // 空／失败／登录态统一走 BearyStateView（54 圆图标＋15 粗标题＋12.5 副文案＋常规描边动作钮）；
         // 背景视图居中承载（此前 bespoke 栈顶距 40，统一后居中；动作闭包直通 onAction，不再经 emptyActionHandler 中转）。
         let container = UIView()
@@ -6764,7 +6765,7 @@ class BearyTimelineViewController: UIViewController {
                 }, iconName: "icon_calendar", kind: .login)
                 newBackgroundKind = "login"
             } else {
-                // W10：加载失败空态副标题为中性文案“加载失败，点按重试”。
+                // W10：加载失败空态副标题为中性文案“请重试”（G1-12：标题已说“加载失败”，副标题不再逐字重复）。
                 tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.load_failed_title", comment: ""), subtitle: NSLocalizedString("timeline.load_failed_retry", comment: ""), actionTitle: NSLocalizedString("common.retry", comment: ""), action: { [weak self] in
                     self?.reloadTimeline()
                 }, iconName: "icon_wifi_off", kind: .error)
@@ -6774,7 +6775,8 @@ class BearyTimelineViewController: UIViewController {
             // B-G9: web renderTimeline empty state uses beary-diary, not tray.
             // Q5：时间线空态加“写一篇”按钮（走 onCompose 回调，容器接线打开编辑器；
             // 回收站空态不在本文件，不动）。
-            tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.empty.title", comment: ""), subtitle: NSLocalizedString("timeline.empty.subtitle", comment: ""), actionTitle: NSLocalizedString("timeline.empty.action", comment: ""), action: { [weak self] in
+            // 展示审计 G1-14：删副标题，标题「把日子留在这里」＋「写一篇」按钮已够。
+            tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.empty.title", comment: ""), subtitle: nil, actionTitle: NSLocalizedString("timeline.empty.action", comment: ""), action: { [weak self] in
                 self?.onCompose?()
             }, iconName: "icon_diary")
             newBackgroundKind = "empty"
