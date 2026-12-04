@@ -5572,7 +5572,8 @@ class BearyProfileViewController: UIViewController {
         let availableYears = BearyProfilePersonalLogic.availableYears(entries: visible, isOwn: isOwnProfile, calendar: BearyBeijingDay.deviceCalendar)
         guard let resolvedYear = availableYears.contains(currentYear) ? currentYear : availableYears.first else { return false }
         guard presentedViewController == nil else { return false }
-        let sheet = BearyYearReviewViewController(year: resolvedYear, allEntries: visible, isOwn: isOwnProfile)
+        let sheet = BearyYearReviewFancyViewController(year: resolvedYear, allEntries: visible, isOwn: isOwnProfile)
+        sheet.onOpenEntry = { [weak self] entry in self?.onOpenEntry?(entry) }
         sheet.modalPresentationStyle = .pageSheet
         present(sheet, animated: BearyMotion.animated(true), completion: nil)
         return true
