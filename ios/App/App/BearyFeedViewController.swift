@@ -830,6 +830,16 @@ class BearyFeedViewController: UIViewController {
         plazaCarouselView.onSelectAnnouncement = { [weak self] ann in
             self?.presentAnnouncement(ann)
         }
+        plazaCarouselView.onSelectWishWall = { [weak self] in
+            guard let self = self else { return }
+            // 远程开关（2026-11-19）：wishwall 关掉时点按只 toast、不跳转；
+            // 与设置页 openWishWallPage 同口径（入口隐藏见 rebuildCarouselItems）。
+            if BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
+                BearyToast.show(in: self.view, message: NSLocalizedString("common.feature_maintenance", comment: ""))
+                return
+            }
+            self.presentWishWall()
+        }
         // 首帧先出盲盒页与历史卡；精选卡等广场首屏数据到了再补（见 rebuildCarouselItems）。
         // 远程开关：blindbox 关掉时首帧也不建盲盒页（入口隐藏）。
         plazaCarouselView.setItems(blindBoxFirstItems())
@@ -2662,7 +2672,7 @@ class BearyFeedViewController: UIViewController {
         }
     }
 
-    /// 广场表头布局（手动帧 + 高宽守卫赋值）：表头自上而下是轮播（卡片 + 小圆点）
+    /// 广场表头布局（手动帧 + 高宽守卫赋值）：表头自上而下是轮播（卡片）
     /// 与空态行；高或宽任一变化都重赋值表头——UITableView 不会因已赋值表头的
     /// frame 变化而自动跟宽，旧版只守高度时，首算的临时窄宽会一直沿用（“有时候框右侧被挤压”
     /// 的根因之一），宽变必须重赋值才跟上。
@@ -2672,10 +2682,12 @@ class BearyFeedViewController: UIViewController {
         if plazaCarouselView.superview !== blindBoxHeaderWrap {
             blindBoxHeaderWrap.addSubview(plazaCarouselView)
         }
-        // 表头自上而下：轮播（卡片 + 小圆点）→ 空态。
+        // 表头自上而下：轮播（卡片）→ 空态。
         // 先把容器宽定到当前表宽，再算总高。
         blindBoxHeaderWrap.frame.size.width = width
-        plazaCarouselView.frame = CGRect(x: 16, y: 8, width: width - 32, height: BearyPlazaCarouselView.preferredHeight)
+        // 轮播满宽：卡片在 cell 里左右各留 16pt，静止时卡片距屏边 16pt、
+        // 滑动时卡片从屏幕边缘进出（见 BearyPlazaCarouselCell.cardView）。
+        plazaCarouselView.frame = CGRect(x: 0, y: 8, width: width, height: BearyPlazaCarouselView.preferredHeight)
         if feedEmptyVisible {
             if emptyView.superview !== blindBoxHeaderWrap {
                 blindBoxHeaderWrap.addSubview(emptyView)
@@ -2751,8 +2763,18 @@ class BearyFeedViewController: UIViewController {
         BearyAnnouncementSheet.show(from: self, announcement: announcement)
     }
 
-    /// 轮播内容重建：广场段按服务端配置组装页面（盲盒 / 精选 / 历史上的今天 / 公告，
-    /// 顺序即配置顺序；服务端已按 enabled + 时间规则过滤）。
+    /// 许愿墙页（轮播许愿墙卡点按）：打开方式复用设置页 openWishWallPage
+    /// （全屏 modal + fadeRise）；停表口径与盲盒／历史同款。
+    private func presentWishWall() {
+        plazaCarouselView.setPageVisible(false)
+        let vc = BearyWishWallViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        present(vc, animated: BearyMotion.animated(true), completion: nil)
+    }
+
+    /// 轮播内容重建：广场段按服务端配置组装页面（盲盒 / 精选 / 历史上的今天 /
+    /// 公告 / 许愿墙，顺序即配置顺序；服务端已按 enabled + 时间规则过滤）。
     /// 正在关注段不走配置，仍是盲盒页与历史卡（#2499 定版）。
     /// 配置拉不到时用缓存或内置默认（见 BearyCarouselConfigLoader），轮播不空白。
     /// 内容不变时不重置滚动位（见 BearyPlazaCarouselView.setItems）。
@@ -2795,6 +2817,11 @@ class BearyFeedViewController: UIViewController {
                 case .announcement:
                     if let ann = BearyAnnouncementCenter.shared.latestAnnouncement() {
                         items.append(.announcement(ann))
+                    }
+                case .wishwall:
+                    // 远程开关：关掉时不建许愿墙页（入口隐藏）；点按拦截仍在 onSelectWishWall 兜底。
+                    if !BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
+                        items.append(.wishWall)
                     }
                 }
             }
