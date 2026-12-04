@@ -2610,6 +2610,14 @@ final class BearyNotificationsViewController: UIViewController {
             return
         }
         if itemType == "system" {
+            // 举报结论通知的标题是服务端下发的中文常量（REPORT_NOTIFY_TITLE），
+            // 点按应看处理结果那封信，不是进被举报的日记；已发出的行只有标题
+            // 这一个标记。key 的 en 值故意与中文相同：服务端永远发中文标题，
+            // 比对必须在任何语言下都命中中文原文，不能翻译。
+            if item.title == NSLocalizedString("notif.report_processed_title", comment: "") {
+                presentSystemLetter(for: item)
+                return
+            }
             if let entryIdValue = item.entryId, !entryIdValue.isEmpty {
                 // iCity：带 entry 的系统信（@ 提醒、强制转私密通知等）直接走深链，
                 // 容器校验可见性后再定位/占位，不再弹送达信模态、不展示 payload 正文。
