@@ -362,7 +362,8 @@ public final class ProfileCoverView: UIView {
         currentDepth = Self.softClamp(tilt.x + 0.16 * tilt.y)
         currentVertical = 3 * tilt.y
         updateBackdropLayers()
-        guard delta >= 0.002 else { return }
+        let timeDriven = theme == .midautumn || theme == .muertos
+        guard delta >= 0.002 || timeDriven else { return }
         overlayView.setNeedsDisplay()
     }
 
@@ -1014,6 +1015,9 @@ public final class ProfileCoverView: UIView {
 
     private func updateBackdropLayers() {
         guard bounds.width > 0, bounds.height > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         let size = Self.artSize
         let canvas = CGRect(origin: .zero, size: size)
         if backdrop == nil {
@@ -1083,6 +1087,9 @@ public final class ProfileCoverView: UIView {
     /// 那圈暖光晕本在两片光效层之下、灯之上，改后落到两片层之下——0.30 透明度的
     /// 柔光，肉眼不可见的差别。
     private func applyStagedOverlayPoses() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         var visible = Set<String>()
         let k = coverCanvasScale
         for pose in stagedOverlayPoses {
