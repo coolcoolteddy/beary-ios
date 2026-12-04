@@ -646,9 +646,8 @@ final class PastSelfIconView: UIView {
             accessibilityLabel = imagesetName
         } else {
             // 占位：资产未注册前只留虚线边框占位框，不挂文字、不伪装成正式图标。
-            layer.borderWidth = 1
+            layer.applyLineBorder()
             layer.cornerRadius = BearyCorners.single
-            layer.bearyDynamicBorderColor = BearyColors.line
             NSLayoutConstraint.activate([
                 heightAnchor.constraint(equalToConstant: 20),
             ])
