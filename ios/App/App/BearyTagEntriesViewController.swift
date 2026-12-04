@@ -360,7 +360,7 @@ final class BearyTagEntriesViewController: UIViewController {
     }
 
     /// 翻页脚部（首页同款 BearyLoadMoreFooterView）：加载中三点、
-    /// 到底“没有更多了”、失败可点重试。首屏加载／空列表时不挂脚部。
+    /// 失败可点重试；到底不挂脚部，只留日记。首屏加载／空列表时不挂脚部。
     /// 只改翻页失败展示，不动翻页触发逻辑（willDisplay 倒数第 3 行预取）与数据。
     private func updateLoadMoreFooter() {
         // 脚部状态重算 = 新一轮数据状态，位置重挂守卫清零。
@@ -369,7 +369,7 @@ final class BearyTagEntriesViewController: UIViewController {
             if entries.isEmpty { return .hidden }
             if loading { return .loading }
             if loadMoreFailed { return .failed }
-            if !hasMore { return .end }
+            if !hasMore { return .hidden }
             return .hidden
         }()
         loadMoreFooterView.setState(state)
