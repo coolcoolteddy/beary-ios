@@ -5819,7 +5819,7 @@ class BearyProfileViewController: UIViewController {
     }
 
     private func pastSelfNowMs() -> Int {
-        Int(Date().timeIntervalSince1970 * 1000)
+        Date.nowMs
     }
 
     /// 2026-11-21 日期完全本地化：中文沿用既有插值，非中文走共享 helper。
@@ -10170,7 +10170,7 @@ class BearyProfileViewController: UIViewController {
         let originalPrevious = previousPinnedId.flatMap { id in diaryEntries.first(where: { $0.id == id }) }
         var optimistic = entry
         optimistic.pinned = pinning ? 1 : 0
-        optimistic.pinnedAt = pinning ? Int(Date().timeIntervalSince1970 * 1000) : nil
+        optimistic.pinnedAt = pinning ? Date.nowMs : nil
         updateEntryInAllTabs(entry: optimistic)
         if let prev = originalPrevious {
             var cleared = prev

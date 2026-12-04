@@ -4154,7 +4154,7 @@ class BearyTimelineViewController: UIViewController {
     /// F7 夜巡：行翻了、数没翻——表头“公开 X · 私密 Y”与当月圆点仍按过期前算，故 sweep
     /// 命中过期时同步调本地计数（见 applyExpiredEphemeralCounts），只动客户端缓存口径。
     private func sweepEphemeralExpiry() {
-        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        let nowMs = Date.nowMs
         var expiredIds: [String] = []
         var expiredEntries: [Entry] = []
         for entry in timelineEntries + dayEntries {
