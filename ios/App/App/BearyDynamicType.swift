@@ -149,6 +149,18 @@ extension BearyDynamicType {
         scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 24, weight: .heavy)))
     }
 
+    /// 语义：年度回顾精美版统计大数字。定版值：28 semibold，scaled（v11 设计稿，
+    /// 2026-12-04 Li 定按 v11 做）。不复用 welcomeDisplayFont（28 bold、登录改版专用）。
+    static func yearReviewStatFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 28, weight: .semibold))
+    }
+
+    /// 语义：年度回顾精美版引用卡正文。定版值：18 衬线常规，scaled（v11 设计稿，
+    /// 2026-12-04 Li 定按 v11 做；衬线只走系统衬线栈，不另装字体）。
+    static func yearReviewQuoteFont() -> UIFont {
+        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 18)))
+    }
+
     /// 语义：登录改版展示标题（欢迎页标语／登录区标题／邮箱页标题／资料页标题）。
     /// 定版值：28 bold，scaled。登录改版（2026-11-26，预览 v3）新增，与预览里的大标题一致；
     /// 不复用 heroNameFont（24 heavy 衬线——衬线只留规范列出的 10 处展示标题，登录改版标题不在其中）。
