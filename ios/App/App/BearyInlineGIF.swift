@@ -117,7 +117,7 @@ enum BearyGIF {
     /// 字号定（正文 16pt 下约 30pt），200px 足够，不存全分辨率首帧。
     static func firstFrameImageCapped(_ data: Data) -> UIImage? {
         guard let first = firstFrameImage(data) else { return nil }
-        return downsampled(first, maxSide: maxDecodedSide) ?? first
+        return BearyImagePrep.resized(first, maxSide: maxDecodedSide)
     }
 
     /// 解帧成 animated UIImage：帧压到 200px、最多 40 帧；延时取
@@ -160,7 +160,7 @@ enum BearyGIF {
             for k in index..<end { delay += delayForFrame(source: source, index: k) }
             guard let cg = CGImageSourceCreateImageAtIndex(source, index, nil) else { continue }
             let raw = UIImage(cgImage: cg)
-            frames.append((downsampled(raw, maxSide: maxDecodedSide) ?? raw, delay))
+            frames.append((BearyImagePrep.resized(raw, maxSide: maxDecodedSide), delay))
         }
         guard !frames.isEmpty else { return nil }
         let totalDuration = frames.reduce(0) { $0 + $1.delay }
@@ -196,20 +196,6 @@ enum BearyGIF {
         let delay = (gifProps[kCGImagePropertyGIFUnclampedDelayTime] as? Double)
             ?? (gifProps[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
         return delay < 0.02 ? 0.1 : delay
-    }
-
-    /// 按像素缩到长边 maxSide（小图原样返回；format.scale = 1，不吃屏 scale）。
-    private static func downsampled(_ image: UIImage, maxSide: CGFloat) -> UIImage? {
-        guard let cg = image.cgImage else { return nil }
-        let longest = max(cg.width, cg.height)
-        guard longest > 0, CGFloat(longest) > maxSide else { return image }
-        let ratio = maxSide / CGFloat(longest)
-        let target = CGSize(width: max(1, round(CGFloat(cg.width) * ratio)),
-                            height: max(1, round(CGFloat(cg.height) * ratio)))
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let renderer = UIGraphicsImageRenderer(size: target, format: format)
-        return renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
     }
 
     /// GIF 帧版式（逐帧缩放合成用）：每帧在逻辑屏里的矩形 + 该帧播完后的
