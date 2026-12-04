@@ -1414,7 +1414,7 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         // 均缺失时用通用文案，时间线重拉为准，不猜原态。
         // 好友第一期：visibility=friends 时显“仅好友”文案（恢复回仅好友）。
         let restoredMessage: String
-        if resp.visibility == "friends" {
+        if BearyVisibility.isFriendsOnlyValue(resp.visibility) {
             restoredMessage = NSLocalizedString("trash.restored.friends_only", comment: "")
         } else if resp.published == 1 || resp.isPublic == true {
             restoredMessage = NSLocalizedString("trash.restored.public", comment: "")
