@@ -3039,11 +3039,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             endCustomPullRefresh()
             return
         }
-        guard SessionManager.shared.isLoggedIn else {
-            endCustomPullRefresh()
-            onRequireLogin?()
-            return
-        }
+        if requireLoginOrEndRefreshing(endRefreshing: self.endCustomPullRefresh, onRequireLogin: onRequireLogin) { return }
         guard ensureIdentityCurrent() else {
             endCustomPullRefresh()
             return

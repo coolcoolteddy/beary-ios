@@ -696,11 +696,7 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
     }
 
     private func load(isAutoRetry: Bool = false) {
-        guard SessionManager.shared.isLoggedIn else {
-            endCustomPullRefresh()
-            onRequireLogin?()
-            return
-        }
+        if requireLoginOrEndRefreshing(endRefreshing: self.endCustomPullRefresh, onRequireLogin: onRequireLogin) { return }
         guard !loading else { return }
         // 手动重拉开启新一轮：本次失败仍可自动重试一次；自动重试本身不重置，
         // 否则它的失败会再约一次、无限续杯。
