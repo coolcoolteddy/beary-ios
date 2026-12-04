@@ -4468,8 +4468,13 @@ final class BearyDetailViewController: UIViewController {
         let flipped = !currentlyBookmarked
         entry.bookmarkedByMe = flipped
         refreshActionRow()
-        BearyIconMotion.playBookmarkPop(on: bookmarkButton)
-        if flipped { BearyBurstParticles.burstStar(from: bookmarkButton) }
+        if flipped {
+            BearyIconMotion.playBookmarkPop(on: bookmarkButton)
+            BearyBurstParticles.burstStar(from: bookmarkButton)
+        } else {
+            // 取消收藏不弹不炸：只清上一轮还在飞的星星。
+            BearyBurstParticles.clear(from: bookmarkButton)
+        }
         // 收藏音随点按立即播（不等回包）；回包成功不再重播，失败只回滚、不补播。
         // 取消收藏用 deleteSwoosh（2026-11-14 Li 定，不与取消点赞共用 unlikeSoft）。
         BearySoundPlayer.play(flipped ? .bookmarkTick : .deleteSwoosh)

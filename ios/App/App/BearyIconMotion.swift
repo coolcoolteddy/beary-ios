@@ -32,7 +32,7 @@ enum BearyIconMotion {
         }
     }
 
-    /// 点赞反馈只保留官方爱心原图的短暂缩放：1 → 1.15 → 1，motion.micro 0.18s。
+    /// 点赞反馈只保留官方爱心原图的短暂缩放：1 → 1.18 → 1，motion.micro 0.18s。
     /// 只在点赞（填色）的那一刻播，与填色同起（调用方在点按确认时与填色
     /// 一起播，不再等服务端回包）；取消点赞不播。点亮色仍为点赞红
     /// BearyColors.likeRed（#ff3b30）。减动效不播。粒子炸开不在此播，
@@ -43,9 +43,9 @@ enum BearyIconMotion {
         guard let imageView = button.imageView else { return }
         // 先清上一轮缩放动画残留（快速连点不再多轮堆叠）。
         clearLikeBurst(on: button)
-        // 爱心先轻微放大再回弹（1 → 1.15 → 1，motion.micro 0.18s）。
+        // 爱心先轻微放大再回弹（1 → 1.18 → 1，motion.micro 0.18s）。
         let pop = CAKeyframeAnimation(keyPath: "transform.scale")
-        pop.values = [1, 1.15, 1]
+        pop.values = [1, 1.18, 1]
         pop.keyTimes = [0, 0.45, 1]
         pop.duration = BearyMotion.micro
         pop.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
@@ -53,7 +53,7 @@ enum BearyIconMotion {
     }
 
 
-    /// 收藏弹一下（视觉清单第 9 项：峰值由 1.3 收到 1.12、时长由 .28s 收到 .16s，
+    /// 收藏弹一下（视觉清单第 9 项：峰值由 1.3 收到 1.12、再收到 1.10、时长由 .28s 收到 .16s，
     /// 曲线与回弹终态不变，作用于图标本身）。星星炸开不在此播，由调用方
     /// 另调 BearyBurstParticles.burstStar（独立 overlay 层）。
     static func playBookmarkPop(on button: UIButton) {
@@ -61,7 +61,7 @@ enum BearyIconMotion {
         guard BearyMotion.animated(true) else { return }
         imageView.layer.removeAnimation(forKey: "bearyBmPop")
         let pop = CAKeyframeAnimation(keyPath: "transform.scale")
-        pop.values = [1, 1.12, 1]
+        pop.values = [1, 1.10, 1]
         pop.keyTimes = [0, 0.4, 1]
         pop.duration = BearyMotion.micro
         pop.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)

@@ -3,7 +3,8 @@ import UIKit
 /// 粒子炸开的独立 overlay 层：透明、不接手势、锚在触发按钮上。
 /// 粒子飞完自清；取消点赞／复用时由 BearyBurstParticles.clear(from:) 清掉。
 /// 与按压层（按钮 transform）与图标层（imageView.layer 的 pop）互不干扰：
-/// overlay 挂在按钮的 superview 上、按按钮 center 定位，按钮缩放不影响粒子。
+/// overlay 插在按钮下面、按按钮 center 定位，粒子从图标背后飞出来，
+/// 图标始终盖在最上面；按钮缩放不影响粒子。
 final class BearyBurstOverlayView: UIView {
     weak var anchorButton: UIButton?
 
@@ -17,12 +18,13 @@ final class BearyBurstOverlayView: UIView {
 }
 
 /// 点赞液体炸开／收藏炸星星的共用粒子 helper（卡片与详情共用，不各写一份）。
-/// 预览 v3 定版参数；无涟漪圈；只走 transform / opacity；减动效门控走 BearyMotion。
+/// 每次全随机：每颗方向全随机、每轮颗数／大小／飞距／时长都重新随机，
+/// 按一次换一个样子；无涟漪圈；只走 transform / opacity；减动效门控走 BearyMotion。
 enum BearyBurstParticles {
 
     private struct Style {
         let colors: [UIColor]
-        let count: Int
+        let countRange: ClosedRange<Int>
         let sizeMin: CGFloat
         let sizeMax: CGFloat
         let distMin: CGFloat
@@ -33,19 +35,21 @@ enum BearyBurstParticles {
         let stretch: CGFloat
     }
 
-    /// 点赞红液滴：7 滴、2–4pt、9–19pt、480–620ms、沿飞行方向拉伸 1.3、不旋转。
+    /// 点赞红液滴：每轮 6–9 滴、4–7pt、16–30pt、450–680ms、沿飞行方向拉伸 1.3、
+    /// 不旋转、末段下坠，像液体溅开。
     /// 颜色只用点按后填色本体（likeRed #ff3b30，单色），不配浅色渐变。
     private static let likeStyle = Style(
         colors: [BearyColors.likeRed],
-        count: 7, sizeMin: 2, sizeMax: 4, distMin: 9, distMax: 19,
-        durMin: 0.48, durMax: 0.62, spin: false, stretch: 1.3)
+        countRange: 6...9, sizeMin: 4, sizeMax: 7, distMin: 16, distMax: 30,
+        durMin: 0.45, durMax: 0.68, spin: false, stretch: 1.3)
 
-    /// 收藏星星：7 颗、2.5–4.5pt、10–21pt、500–660ms、带旋转。
+    /// 收藏星星：每轮 6–9 颗、2.5–4.5pt、10–18pt、500–720ms、旋转更明显、
+    /// 飞行中闪烁一次再淡出，像星星散开。
     /// 颜色只用点按后填色本体（收藏金 #FFCC00，单色），不配浅色渐变。
     private static let starStyle = Style(
         colors: [BearyColors.bookmarkGold],
-        count: 7, sizeMin: 2.5, sizeMax: 4.5, distMin: 10, distMax: 21,
-        durMin: 0.50, durMax: 0.66, spin: true, stretch: 1.0)
+        countRange: 6...9, sizeMin: 2.5, sizeMax: 4.5, distMin: 10, distMax: 18,
+        durMin: 0.50, durMax: 0.72, spin: true, stretch: 1.0)
 
     /// 点赞变红时炸（只在变红时调；取消点赞调 clear(from:)）。
     static func burstLike(from button: UIButton) {
@@ -75,11 +79,14 @@ enum BearyBurstParticles {
         let overlay = BearyBurstOverlayView(frame: CGRect(
             x: button.center.x - side / 2, y: button.center.y - side / 2, width: side, height: side))
         overlay.anchorButton = button
-        host.addSubview(overlay)
+        // 插到按钮下面：粒子从图标中心起飞、从图标背后飞出来。
+        host.insertSubview(overlay, belowSubview: button)
         let center = CGPoint(x: side / 2, y: side / 2)
-        var remaining = style.count
-        for index in 0..<style.count {
-            let angle = (CGFloat.pi * 2 * CGFloat(index) / CGFloat(style.count)) + CGFloat.random(in: -0.35...0.35)
+        // 每轮颗数也随机（6–9 颗），方向每颗全随机，不再等分排布。
+        let count = Int.random(in: style.countRange)
+        var remaining = count
+        for index in 0..<count {
+            let angle = CGFloat.random(in: 0..<(CGFloat.pi * 2))
             let dist = CGFloat.random(in: style.distMin...style.distMax)
             let dx = cos(angle) * dist
             let dy = sin(angle) * dist
@@ -97,9 +104,9 @@ enum BearyBurstParticles {
             particle.transform = CGAffineTransform(scaleX: 0.4, y: 0.4)
             overlay.addSubview(particle)
             // 液滴沿飞行方向拉伸（先缩放到拉伸态、再转到飞行角、最后平移）；
-            // 星星只转不拉伸。末段带 12pt 下坠（预览同款）。
-            let midRotation: CGFloat = star ? CGFloat.random(in: 0.7...2.1) : angle
-            let endRotation: CGFloat = star ? CGFloat.random(in: 2.1...3.84) : angle
+            // 星星只转不拉伸，转得比以前更明显。末段带 12pt 下坠（预览同款）。
+            let midRotation: CGFloat = star ? CGFloat.random(in: 1.2...3.0) : angle
+            let endRotation: CGFloat = star ? CGFloat.random(in: 3.0...5.5) : angle
             let midTransform = CGAffineTransform(translationX: dx * 0.7, y: dy * 0.7)
                 .rotated(by: midRotation)
                 .scaledBy(x: style.stretch, y: 1 / style.stretch)
@@ -110,6 +117,15 @@ enum BearyBurstParticles {
             UIView.animateKeyframes(withDuration: duration, delay: 0, options: .calculationModeLinear, animations: {
                 UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.55) {
                     particle.transform = midTransform
+                }
+                if star {
+                    // 星星飞行中闪烁一次（先暗后亮），末段再淡出。
+                    UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.30) {
+                        particle.alpha = 0.45
+                    }
+                    UIView.addKeyframe(withRelativeStartTime: 0.30, relativeDuration: 0.25) {
+                        particle.alpha = 1
+                    }
                 }
                 UIView.addKeyframe(withRelativeStartTime: 0.55, relativeDuration: 0.45) {
                     particle.transform = endTransform
