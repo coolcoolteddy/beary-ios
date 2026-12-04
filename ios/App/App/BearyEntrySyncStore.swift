@@ -33,10 +33,30 @@ struct BearySyncStateRecord: Codable {
 }
 
 enum BearySyncStateStore {
+    /// 复用 coder（B-P1-4）：JSONEncoder/Decoder 非线程安全；本 enum 静态入口的
+    /// 调用方分属主线程、com.beary.entry-sync 同步队列与单测，不 confin 单一队列，
+    /// 故共享实例以一把锁守住（锁只包住编解码调用本身，不跨 IO、不嵌套其他锁）。
+    /// 策略与原来一致：默认（不设 key 策略），状态文件落盘仍为驼峰键。
+    private static let coderLock = NSLock()
+    private static let sharedEncoder = JSONEncoder()
+    private static let sharedDecoder = JSONDecoder()
+
+    private static func encodeShared<T: Encodable>(_ value: T) -> Data? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return try? sharedEncoder.encode(value)
+    }
+
+    private static func decodeShared<T: Decodable>(_ type: T.Type, from data: Data) -> T? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return try? sharedDecoder.decode(type, from: data)
+    }
+
     static func save(stateURL: URL?, status: String, itemCount: Int) -> Bool {
         guard let url = stateURL else { return false }
         let state = BearySyncStateRecord(status: status, updatedAt: Date().timeIntervalSince1970, itemCount: itemCount)
-        guard let data = try? JSONEncoder().encode(state) else { return false }
+        guard let data = encodeShared(state) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -48,7 +68,7 @@ enum BearySyncStateStore {
 
     static func load(stateURL: URL?) -> BearySyncStateRecord? {
         guard let url = stateURL, let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(BearySyncStateRecord.self, from: data)
+        return decodeShared(BearySyncStateRecord.self, from: data)
     }
 }
 
@@ -56,6 +76,25 @@ enum BearySyncStateStore {
 /// 目录：Application Support / beary_entry_sync_<uid>/，文件 <YYYY-MM-DD>.json（Entry 数组）。
 enum BearyEntrySyncStore {
     static let directoryPrefix = "beary_entry_sync"
+
+    /// 复用 coder（B-P1-4）：plain（默认）共享实例——旧版落盘与单测 legacy JSON
+    /// 均为驼峰键，不可经 snake coder 重写（snake 口径已走 BearyJSON）；
+    /// 锁只包住编解码调用本身，不跨 IO。
+    private static let coderLock = NSLock()
+    private static let sharedPlainEncoder = JSONEncoder()
+    private static let sharedPlainDecoder = JSONDecoder()
+
+    private static func encodePlain<T: Encodable>(_ value: T) -> Data? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return try? sharedPlainEncoder.encode(value)
+    }
+
+    private static func decodePlain<T: Decodable>(_ type: T.Type, from data: Data) -> T? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return try? sharedPlainDecoder.decode(type, from: data)
+    }
 
     static func accountDir(accountId: Int) -> URL? {
         guard let base = FileManager.appSupportDirectory else { return nil }
@@ -354,7 +393,7 @@ enum BearyEntrySyncStore {
     static func loadCompletion(accountId: Int) -> EntrySyncCompletion? {
         guard let url = completionMarkerURL(accountId: accountId),
               let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(EntrySyncCompletion.self, from: data)
+        return decodePlain(EntrySyncCompletion.self, from: data)
     }
 
     /// 存档是否可确认为完整：标记存在且账号相符（篇数核对在 loadAllEntries 里做）。
@@ -375,7 +414,7 @@ enum BearyEntrySyncStore {
             entryCount: entryCount,
             syncedAtMs: Date.nowMs
         )
-        guard let data = try? JSONEncoder().encode(marker) else { return false }
+        guard let data = encodePlain(marker) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -399,7 +438,7 @@ enum BearyEntrySyncStore {
         marker.entryCount = max(0, marker.entryCount + delta)
         marker.syncedAtMs = Date.nowMs
         guard let url = completionMarkerURL(accountId: accountId),
-              let data = try? JSONEncoder().encode(marker) else { return }
+              let data = encodePlain(marker) else { return }
         do {
             try data.write(to: url, options: .atomic)
         } catch {
@@ -436,7 +475,7 @@ enum BearyEntrySyncStore {
     static func archiveRevision(accountId: Int) -> Int {
         guard let url = revisionMarkerURL(accountId: accountId),
               let data = try? Data(contentsOf: url),
-              let record = try? JSONDecoder().decode(ArchiveRevision.self, from: data) else { return 0 }
+              let record = decodePlain(ArchiveRevision.self, from: data) else { return 0 }
         return max(0, record.revision)
     }
 
@@ -449,7 +488,7 @@ enum BearyEntrySyncStore {
         defer { revisionLock.unlock() }
         let next = archiveRevision(accountId: accountId) + 1
         guard let url = revisionMarkerURL(accountId: accountId),
-              let data = try? JSONEncoder().encode(ArchiveRevision(revision: next)) else { return }
+              let data = encodePlain(ArchiveRevision(revision: next)) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         do {
             try data.write(to: url, options: .atomic)
@@ -684,7 +723,7 @@ enum BearyEntrySyncStore {
     static func loadDiaryProgress(accountId: Int) -> DiarySyncProgress? {
         guard let url = diaryProgressURL(accountId: accountId),
               let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(DiarySyncProgress.self, from: data)
+        return decodePlain(DiarySyncProgress.self, from: data)
     }
 
     /// 存日记分批进度（写失败返回 false；编排层只记日志、不因此失败同步——
@@ -692,7 +731,7 @@ enum BearyEntrySyncStore {
     @discardableResult
     static func saveDiaryProgress(accountId: Int, progress: DiarySyncProgress) -> Bool {
         guard let url = diaryProgressURL(accountId: accountId),
-              let data = try? JSONEncoder().encode(progress) else { return false }
+              let data = encodePlain(progress) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -738,7 +777,7 @@ enum BearyEntrySyncStore {
     static func loadPendingPublishRefetch(accountId: Int) -> [PendingPublishRefetch] {
         guard let url = publishRefetchURL(accountId: accountId),
               let data = try? Data(contentsOf: url),
-              let items = try? JSONDecoder().decode([PendingPublishRefetch].self, from: data) else { return [] }
+              let items = decodePlain([PendingPublishRefetch].self, from: data) else { return [] }
         return items
     }
 
@@ -746,7 +785,7 @@ enum BearyEntrySyncStore {
     @discardableResult
     static func savePendingPublishRefetch(accountId: Int, items: [PendingPublishRefetch]) -> Bool {
         guard let url = publishRefetchURL(accountId: accountId),
-              let data = try? JSONEncoder().encode(items) else { return false }
+              let data = encodePlain(items) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -832,6 +871,25 @@ enum BearyEntrySyncStore {
 /// 空数组文件是有意义的“已同步、回收站为空”，只有文件缺失/损坏才回网络；空了不删文件。
 enum BearyTrashSyncStore {
     static let directoryPrefix = "beary_trash_sync"
+
+    /// 复用 coder（B-P1-4）：plain（默认）共享实例——旧版落盘与单测 legacy JSON
+    /// 均为驼峰键，不可经 snake coder 重写（snake 口径已走 BearyJSON）；
+    /// 锁只包住编解码调用本身，不跨 IO。
+    private static let coderLock = NSLock()
+    private static let sharedPlainEncoder = JSONEncoder()
+    private static let sharedPlainDecoder = JSONDecoder()
+
+    private static func encodePlain<T: Encodable>(_ value: T) -> Data? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return try? sharedPlainEncoder.encode(value)
+    }
+
+    private static func decodePlain<T: Decodable>(_ type: T.Type, from data: Data) -> T? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return try? sharedPlainDecoder.decode(type, from: data)
+    }
 
     static func accountDir(accountId: Int) -> URL? {
         guard let base = FileManager.appSupportDirectory else { return nil }
@@ -1073,14 +1131,14 @@ enum BearyTrashSyncStore {
     static func loadTrashProgress(accountId: Int) -> TrashSyncProgress? {
         guard let url = trashProgressURL(accountId: accountId),
               let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(TrashSyncProgress.self, from: data)
+        return decodePlain(TrashSyncProgress.self, from: data)
     }
 
     /// 存回收站分批进度（写失败返回 false；编排层只记日志、不因此失败同步）。
     @discardableResult
     static func saveTrashProgress(accountId: Int, progress: TrashSyncProgress) -> Bool {
         guard let url = trashProgressURL(accountId: accountId),
-              let data = try? JSONEncoder().encode(progress) else { return false }
+              let data = encodePlain(progress) else { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
