@@ -117,6 +117,15 @@ class BearyFeedViewController: UIViewController {
     /// F2：限时到期 live 复核——广场/关注列表的 1 秒 tick（时间线 sweep
     /// 同款）；进页起表、离页停表，到期即摘行。
     private var limitedExpiryTimer: Timer?
+    /// 首页定时刷新（2026-12-04 Li 定）：前台每 60 秒 since 拉一次新日记；
+    /// 进页起表、离页／切后台停表，回来重开即拉一次；不做常驻后台任务。
+    private var homePollTimer: Timer?
+    /// 定时刷新间隔：60 秒，与私信 60 秒轮询同频。
+    private let homePollInterval: TimeInterval = 60
+    /// “在顶部”判定：相对位移 ≤600pt 即顶部，与后台 revalidate 的深处口径同值。
+    private let homeDeepScrollThreshold: CGFloat = 600
+    /// 新内容 pill 顶部约束：跟失败条同口径，顶栏显隐时在 applyHeaderTopInset 里重算。
+    private var newContentPillTopConstraint: NSLayoutConstraint?
     /// 切段缓存（Li 2026-11-02 定：切段直接显缓存，不重拉；刷新走下拉）：
     /// 每段各存一份内存列表与分页态；plazaRaw 与分页变量恒为“当前段”的
     /// live 镜像，切段时先把 live 写回出段槽、再把入段槽读回 live。
@@ -763,6 +772,10 @@ class BearyFeedViewController: UIViewController {
         refreshFailedBanner.addSubview(refreshFailedRetryButton)
         refreshFailedBannerTopConstraint = refreshFailedBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: (headerTopInsetVisible ? 108 : 0) + 8 + BearyDeveloperMode.shared.devBannerInset)
         refreshFailedBannerTopConstraint?.isActive = true
+        // 新内容 pill 改挂顶部（2026-12-04 Li 定：小提示在顶部）：跟失败条同口径，
+        // 顶栏显隐／失败条显隐时在 applyHeaderTopInset／setRefreshFailedBannerVisible 里重算。
+        newContentPillTopConstraint = newContentPill.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: (headerTopInsetVisible ? 108 : 0) + 8 + BearyDeveloperMode.shared.devBannerInset)
+        newContentPillTopConstraint?.isActive = true
         tableViewTopToViewTopConstraint = tableView.topAnchor.constraint(equalTo: view.topAnchor)
         tableViewTopToBannerConstraint = tableView.topAnchor.constraint(equalTo: refreshFailedBanner.bottomAnchor)
         tableViewTopToViewTopConstraint?.isActive = true
@@ -797,7 +810,6 @@ class BearyFeedViewController: UIViewController {
             centralSpinner.heightAnchor.constraint(equalToConstant: 32),
             spinnerTop,
             newContentPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            newContentPill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -92),
             previousPositionPill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             previousPositionPill.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -92),
         ])
@@ -811,6 +823,9 @@ class BearyFeedViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleFriendsChangedNotification(_:)), name: .bearyFriendsChanged, object: nil)
         // 开发者模式变化：假日记 / 字号（见 handleDevModeChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
+        // 首页定时刷新：切后台停表，回来重开即拉一次（见 handleAppWillEnterForeground）。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAppDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleAppWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         plazaCarouselView.onSelectFeatured = { [weak self] entry in
             self?.tryNavigateEntry(entry)
         }
@@ -855,6 +870,7 @@ class BearyFeedViewController: UIViewController {
 
     deinit {
         limitedExpiryTimer?.invalidate()
+        homePollTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -966,6 +982,7 @@ class BearyFeedViewController: UIViewController {
         }
         // else：modal 返回且登录态未变——直接回显缓存，不重拉、不重置滚动位。
         startLimitedExpiryTimer()
+        startHomePollTimer()
     }
 
     /// P1-5：与时间线 pageDidEnter 同款钩子——容器切页只改 isHidden、不触发
@@ -987,6 +1004,7 @@ class BearyFeedViewController: UIViewController {
     func pageDidLeave() {
         plazaCarouselView.setPageVisible(false)
         stopLimitedExpiryTimer()
+        stopHomePollTimer()
     }
 
     override func viewDidLayoutSubviews() {
@@ -1042,6 +1060,7 @@ class BearyFeedViewController: UIViewController {
         let safeTop = view.safeAreaInsets.top
         let top = safeTop + (visible ? 108 : 0) + 8 + BearyDeveloperMode.shared.devBannerInset
         refreshFailedBannerTopConstraint?.constant = (visible ? 108 : 0) + 8 + BearyDeveloperMode.shared.devBannerInset
+        updateNewContentPillTop()
         let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
         if tableView.contentInset.top != top || tableView.contentInset.bottom != bottom {
             tableView.contentInset.top = top
@@ -1501,7 +1520,6 @@ class BearyFeedViewController: UIViewController {
             loadPlazaFirstPage(diffMode: true)
             return
         }
-        let oldCount = plazaRaw.count
         let knownIds = Set(plazaRaw.compactMap { $0.id })
         plazaLoading = true
         plazaFirstPageInFlight = true
@@ -1552,32 +1570,8 @@ class BearyFeedViewController: UIViewController {
                         strongSelf.loadPlazaFirstPage(diffMode: true)
                         return
                     }
-                    strongSelf.plazaRaw = newItems + strongSelf.plazaRaw
-                    strongSelf.firstPageIds = strongSelf.plazaRaw.prefix(strongSelf.firstPageLimit).compactMap { $0.id }
-                    strongSelf.plazaLoading = false
-                    strongSelf.plazaFirstPageInFlight = false
-                    strongSelf.plazaFirstDone = true
-                    strongSelf.plazaError = false
-                    strongSelf.plazaShowingSnapshot = false
-                    strongSelf.setRefreshFailedBannerVisible(false)
-                    strongSelf.plazaHasGap = false
-                    strongSelf.plazaGapCursor = nil
-                    strongSelf.lastFeedLoadAt = Date()
-                    BearyTimelinePrefetch.maybePrefetch()
-                    // B1：段守卫写盘（同首拉守卫），仅好友篇不落盘。
-                    strongSelf.saveCurrentFeedHead(entries: strongSelf.plazaRaw, hasMore: strongSelf.plazaHasMore)
-                    strongSelf.rebuildCarouselItems()
-                    BearyLoadingUX.appendRowsIfConsistent(tableView: strongSelf.tableView, oldCount: oldCount, insert: {
-                        let indexPaths = (0..<newItems.count).map { IndexPath(row: $0, section: 0) }
-                        strongSelf.tableView.performBatchUpdates({
-                            strongSelf.tableView.insertRows(at: indexPaths, with: .none)
-                        })
-                    }, fallback: {
-                        strongSelf.tableView.reloadData()
-                    })
-                    strongSelf.finishFirstLoadIfNeeded()
-                    strongSelf.updateOverlayState()
-                    strongSelf.maybeEndRefreshing()
+                    // 前插走共用 helper（定时轮询／pill 点按同款；下拉 since 沿旧口径不补错峰）。
+                    strongSelf.prependNewEntries(newItems, staggerNewRows: false)
                 }
             }
         }
@@ -2371,12 +2365,20 @@ class BearyFeedViewController: UIViewController {
             strongSelf.lastFeedLoadAt = Date()
             let oldPlazaHead = strongSelf.plazaEntries().first?.id
             let headChanged = (newPlaza.first?.id != nil && newPlaza.first?.id != oldPlazaHead)
-            // 读到深处（相对位移 >600，即 y + contentInset.top，与滚动藏栏同口径）且头条变了：先挂 pill，点了才换（网页 showNewPill 同口径）；
+            // 读到深处（相对位移 >600，即 y + contentInset.top，与滚动藏栏同口径）且头条变了：只把真正的新篇挂 pill，点了才换上（网页 showNewPill 同口径）；
             // 否则静默 diff 换上（只动变了的行，不动滚动位）。
-            if headChanged && strongSelf.tableView.contentOffset.y + strongSelf.tableView.contentInset.top > 600 {
-                strongSelf.pendingPlaza = newPlaza
-                strongSelf.showNewContentPill()
-                return
+            if headChanged && !strongSelf.isNearFeedTop {
+                let knownIds = Set(strongSelf.plazaEntries().compactMap { $0.id })
+                let newItems = newPlaza.filter { entry in
+                    guard let entryId = entry.id else { return false }
+                    return !knownIds.contains(entryId)
+                }
+                if !newItems.isEmpty {
+                    strongSelf.pendingPlaza = newItems
+                    strongSelf.updateNewContentPillTitle()
+                    strongSelf.showNewContentPill()
+                    return
+                }
             }
             strongSelf.applyFirstPageDiff(newPlaza)
         }
@@ -2393,8 +2395,163 @@ class BearyFeedViewController: UIViewController {
         }
     }
 
+    /// 首页定时刷新起表（进页起表，见 handlePageEnter；已在跑不重复建）。
+    private func startHomePollTimer() {
+        guard homePollTimer == nil else { return }
+        let timer = Timer(timeInterval: homePollInterval, repeats: true) { [weak self] _ in
+            self?.pollHomeForNewEntries()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        homePollTimer = timer
+    }
+
+    private func stopHomePollTimer() {
+        homePollTimer?.invalidate()
+        homePollTimer = nil
+    }
+
+    /// 切后台停表；回来只在本页可见时重开并立即拉一次（切走的页不拉）。
+    @objc private func handleAppDidEnterBackground() {
+        stopHomePollTimer()
+    }
+
+    @objc private func handleAppWillEnterForeground() {
+        guard isViewLoaded, view.window != nil, !view.isHidden else { return }
+        startHomePollTimer()
+        pollHomeForNewEntries()
+    }
+
+    /// 是否在顶部：相对位移 ≤600pt，与后台 revalidate 的深处口径同值。
+    private var isNearFeedTop: Bool {
+        tableView.contentOffset.y + tableView.contentInset.top <= homeDeepScrollThreshold
+    }
+
+    /// 新内容 pill 顶距：跟失败条同口径（顶栏高 108 + 间隙 8）；失败条在显时
+    /// pill 再下移一条横幅高（44 横幅高 + 8 间隙），避免两者重叠。
+    private func updateNewContentPillTop() {
+        let base = (headerTopInsetVisible ? 108 : 0) + 8 + BearyDeveloperMode.shared.devBannerInset
+        let bannerOffset: CGFloat = refreshFailedBanner.isHidden ? 0 : 44 + 8
+        newContentPillTopConstraint?.constant = base + bannerOffset
+    }
+
+    /// pill 文案写条数（“3 条新日记”）；无待定内容时不调。
+    private func updateNewContentPillTitle() {
+        let count = pendingPlaza?.count ?? 0
+        guard count > 0 else { return }
+        let format = NSLocalizedString("feed.pill.new_entries", comment: "")
+        newContentPill.setTitle(String(format: format, count), for: .normal)
+    }
+
+    /// since 新篇前插（loadPlazaSince／定时轮询／pill 点按共用）：模型换头、
+    /// 只插新行、旧行不动、不动滚动位；staggerNewRows 时新行错峰淡入
+    ///（pill 点按与顶部直插走这路，下拉 since 沿旧口径不补错峰）。
+    private func prependNewEntries(_ newItems: [Entry], staggerNewRows: Bool) {
+        guard !newItems.isEmpty else { return }
+        let oldCount = plazaRaw.count
+        plazaRaw = newItems + plazaRaw
+        firstPageIds = plazaRaw.prefix(firstPageLimit).compactMap { $0.id }
+        plazaLoading = false
+        plazaFirstPageInFlight = false
+        plazaFirstDone = true
+        plazaError = false
+        plazaShowingSnapshot = false
+        setRefreshFailedBannerVisible(false)
+        plazaHasGap = false
+        plazaGapCursor = nil
+        lastFeedLoadAt = Date()
+        BearyTimelinePrefetch.maybePrefetch()
+        // B1：段守卫写盘（同首拉守卫），仅好友篇不落盘。
+        saveCurrentFeedHead(entries: plazaRaw, hasMore: plazaHasMore)
+        rebuildCarouselItems()
+        let indexPaths = (0..<newItems.count).map { IndexPath(row: $0, section: 0) }
+        BearyLoadingUX.appendRowsIfConsistent(tableView: tableView, oldCount: oldCount, insert: {
+            tableView.performBatchUpdates({
+                tableView.insertRows(at: indexPaths, with: .none)
+            }, completion: { [weak self] _ in
+                guard let self else { return }
+                if staggerNewRows, !self.isFirstLoad {
+                    self.staggerFadeCells(at: indexPaths, kind: .pagination)
+                }
+            })
+        }, fallback: {
+            tableView.reloadData()
+        })
+        finishFirstLoadIfNeeded()
+        updateOverlayState()
+        maybeEndRefreshing()
+    }
+
+    /// 定时刷新一拍：只拉比当前顶部更新的日记（since 游标，广场／关注段同走
+    /// feedScope）。静默失败（不亮失败条、不清旧列表，下一拍再试）；缺口
+    /// 不处理（留给下拉／重拉的缺口重试）。在顶部直接前插，读到深处先挂
+    /// pill、点了才换上。
+    private func pollHomeForNewEntries() {
+        guard isViewLoaded, view.window != nil, !view.isHidden,
+              UIApplication.shared.applicationState == .active,
+              !isFirstLoad, plazaFirstDone, !plazaLoading, !isRevalidating,
+              !isCustomPullRefreshing, !plazaHasGap else { return }
+        guard let head = plazaRaw.first else { return }
+        guard let cursor = feedSortKey(head), let headId = head.id, !headId.isEmpty else { return }
+        let generation = revalidateGeneration
+        let scopeRaw = feedScope.rawValue
+        let knownIds = Set(plazaRaw.compactMap { $0.id })
+        let pendingIds = Set((pendingPlaza ?? []).compactMap { $0.id })
+        plazaLoading = true
+        plazaFirstPageInFlight = true
+        BearyAPI.shared.fetchEntriesSince(
+            scope: feedScope, since: cursor, sinceId: headId,
+            sortKey: { [weak self] entry in
+                guard let self = self else { return nil }
+                return self.feedSortKey(entry)
+            }, knownIds: knownIds
+        ) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                // 代际／段变了的在途回包直接丢弃，plazaLoading 不复位（已归新请求所有）。
+                guard generation == strongSelf.revalidateGeneration, scopeRaw == strongSelf.feedScope.rawValue else {
+                    strongSelf.maybeEndRefreshing()
+                    return
+                }
+                switch result {
+                case .failure:
+                    strongSelf.plazaLoading = false
+                    strongSelf.plazaFirstPageInFlight = false
+                    strongSelf.maybeEndRefreshing()
+                case .success(let result):
+                    strongSelf.plazaLoading = false
+                    strongSelf.plazaFirstPageInFlight = false
+                    // 缺口不处理：游标与缺口态留给下拉／重拉，静默等下一拍。
+                    guard result.hasGap == false else {
+                        strongSelf.maybeEndRefreshing()
+                        return
+                    }
+                    let scopeFiltered = strongSelf.feedFollowingSegment ? result.entries : result.entries.filter { BearyEphemeral.isEffectivelyPublic($0) }
+                    let newItems = (strongSelf.feedFollowingSegment ? strongSelf.filteredFollowingEntries(scopeFiltered) : scopeFiltered).filter { entry in
+                        guard let entryId = entry.id else { return false }
+                        return !knownIds.contains(entryId) && !pendingIds.contains(entryId)
+                    }
+                    guard !newItems.isEmpty else {
+                        strongSelf.lastFeedLoadAt = Date()
+                        strongSelf.maybeEndRefreshing()
+                        return
+                    }
+                    strongSelf.lastFeedLoadAt = Date()
+                    if strongSelf.isNearFeedTop {
+                        strongSelf.prependNewEntries(newItems, staggerNewRows: true)
+                        return
+                    }
+                    strongSelf.pendingPlaza = (strongSelf.pendingPlaza ?? []) + newItems
+                    strongSelf.updateNewContentPillTitle()
+                    strongSelf.showNewContentPill()
+                    strongSelf.maybeEndRefreshing()
+                }
+            }
+        }
+    }
+
     /// M5：“有新内容”pill 出现/消失：0.26s 淡入 + 轻微上滑；减动效直设终值。
     private func showNewContentPill() {
+        updateNewContentPillTitle()
         // 新的待定内容取代了旧的返回锚点：旧“回到刚才的位置”入口即丢，
         // 下次点 pill 时重新记当前位置。
         clearPillReturnAnchor()
@@ -2437,7 +2594,7 @@ class BearyFeedViewController: UIViewController {
     }
 
     @objc private func newContentPillTapped() {
-        guard let newPlaza = pendingPlaza else {
+        guard let pending = pendingPlaza, !pending.isEmpty else {
             hideNewContentPill()
             return
         }
@@ -2445,12 +2602,10 @@ class BearyFeedViewController: UIViewController {
         capturePillReturnAnchor()
         pendingPlaza = nil
         hideNewContentPill()
-        // feedfast：pill 换上同样走 diff（只插/删/改变了的行，已有行不重建、
-        // 不重播动效；旧整表 crossDissolve 路径已随 applyRevalidated 删除），
-        // 再回顶。新行错峰淡入由 applyFirstPageDiff 内补位（kind .pagination）：
-        // 2026-11-11 定版（Li 按审计建议定：pill 点按也补错峰），撤回此前
-        // “内容立即就位比再播一遍入场更重要”的取舍。
-        applyFirstPageDiff(newPlaza)
+        // 待定内容只是新篇（非整页）：只插新行、已有行不重建、不重播动效，
+        // 再回顶。新行错峰淡入（kind .pagination；2026-11-11 定版：
+        // pill 点按也补错峰）。
+        prependNewEntries(pending, staggerNewRows: true)
         tableView.setContentOffset(CGPoint(x: 0, y: -tableView.contentInset.top), animated: false)
         if pillReturnAnchor != nil {
             showPreviousPositionPill()
@@ -2899,6 +3054,7 @@ class BearyFeedViewController: UIViewController {
         refreshFailedBanner.isHidden = !visible
         tableViewTopToViewTopConstraint?.isActive = !visible
         tableViewTopToBannerConstraint?.isActive = visible
+        updateNewContentPillTop()
     }
 
     @objc private func refreshFailedRetryTapped() {
