@@ -4,7 +4,7 @@ import UIKit
 ///
 /// 布局：列 = 周（最左为窗口首周的周首日，最右为本周）、行 = 周首日起的 7 天
 ///（地区首日：跟随系统地区，语言行「中国大陆」固定周一）；
-/// 今天在最右列，未来的格子不画、不可点。颜色橙色五档（0 篇为空格，
+/// 今天在最右列，未来的格子不画、不可点。颜色墨色五档（0 篇为空格，
 /// 1 / 2 / 3 / 4+ 篇逐档加深）；右上角月份名、左侧星期名、标题行右侧“少 → 多”
 /// 图例；模块内不写篇数/天数/连续天。
 /// 模块本身 surface1 底、无描边，与同页其他模块（写作统计等）统一。
@@ -218,14 +218,14 @@ final class BearyHeatmapView: UIView {
         return counts
     }
 
-    /// 橙色五档：0 篇为空格（surface2，与 surface1 卡底以微明度区分），1 / 2 / 3 / 4+ 篇逐档加深（品牌橙 #ff9500）。
+    /// 墨色五档：0 篇为空格（surface2，与 surface1 卡底以微明度区分），1 / 2 / 3 / 4+ 篇逐档加深（墨色）。
     static func color(forLevel level: Int) -> UIColor {
         switch level {
         case 0: return BearyColors.surface2
-        case 1: return BearyColors.alpha(BearyColors.orange, 0.3)
-        case 2: return BearyColors.alpha(BearyColors.orange, 0.55)
-        case 3: return BearyColors.alpha(BearyColors.orange, 0.8)
-        default: return BearyColors.orange
+        case 1: return BearyColors.alpha(BearyColors.ink, 0.3)
+        case 2: return BearyColors.alpha(BearyColors.ink, 0.55)
+        case 3: return BearyColors.alpha(BearyColors.ink, 0.8)
+        default: return BearyColors.ink
         }
     }
 
