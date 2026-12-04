@@ -299,7 +299,7 @@ final class BearyTagEntriesViewController: UIViewController {
                     // 整表更新前记下首个可见日记，reload 后按它恢复滚动位置。
                     let anchor = self.captureScrollAnchor()
                     self.entries = list.entries ?? []
-                    self.hasMore = (list.entries ?? []).count >= Self.pageSize
+                    self.hasMore = BearyPagination.hasMoreByPage(count: (list.entries ?? []).count, pageSize: Self.pageSize)
                     // 首拉成功即写盘：按标签分桶的快照只存首屏窗口
                     // （save 内截断为 12 条并修正 hasMore），下次进页先画。
                     BearyFeedCache.save(bucket: self.tagCacheBucket, entries: self.entries, hasMore: self.hasMore)
@@ -336,7 +336,7 @@ final class BearyTagEntriesViewController: UIViewController {
                     let anchor = self.captureScrollAnchor()
                     var seenIds = Set(self.entries.compactMap { $0.id })
                     let fresh = BearyCursorPageLoad.fresh(page, id: { $0.id }, seen: &seenIds)
-                    self.hasMore = page.count >= Self.pageSize
+                    self.hasMore = BearyPagination.hasMoreByPage(count: page.count, pageSize: Self.pageSize)
                     self.updateLoadMoreFooter()
                     guard !fresh.isEmpty else { return }
                     let startIndex = self.entries.count

@@ -7586,7 +7586,7 @@ class BearyProfileViewController: UIViewController {
                     photoOverflowFailed = false
                 }
             }
-            if freshEntries.count < tabPageLimit {
+            if !BearyPagination.hasMoreByPage(count: freshEntries.count, pageSize: tabPageLimit) {
                 setHasMore(hasMore: false)
             }
             // 个人页快照（本人与他人同口径，按目标分桶）：首屏成功回包即写盘
@@ -7980,7 +7980,7 @@ class BearyProfileViewController: UIViewController {
                     // 回填分流：没变不重载，变了只更受影响行——卡片不重配、
                     // 图片不重下，已显示内容不闪（见 reconcileEntries）。
                     let outcome = strongSelf.reconcileEntries(fresh: fresh)
-                    if fresh.count < strongSelf.tabPageLimit {
+                    if !BearyPagination.hasMoreByPage(count: fresh.count, pageSize: strongSelf.tabPageLimit) {
                         strongSelf.setHasMore(hasMore: false)
                     }
                     switch outcome {
