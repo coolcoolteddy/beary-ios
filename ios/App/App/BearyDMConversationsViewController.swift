@@ -668,12 +668,13 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
                 return
             }
             // 回填三重门禁：账号须与请求时一致；页面代次须未变；
-            // 本轮网络已回包（firstLoadPending 已清）时不用旧快照回写——
-            // 否则旧快照会覆盖网络返回的空结果。
+            // 本轮网络已成功回包（firstLoadPending 已清且未失败）时不用旧快照
+            // 回写——否则旧快照会覆盖网络返回的空结果。网络失败时（loadFailed）
+            // 旧快照是唯一数据来源，照常回写（离线先画缓存）。
             guard SessionManager.shared.currentUser?.id == uid else { return }
             guard generation == self.snapshotGeneration else { return }
             guard requestEpoch == BearyAPI.shared.authEpoch else { return }
-            guard self.firstLoadPending else { return }
+            guard self.firstLoadPending || self.loadFailed else { return }
             guard self.conversations.isEmpty else { return }
             // 第七轮 #4：本地会话并入只走后台队列（取内存索引、不读盘），
             // 结果回主线程再刷新；完成时把账号/代次/首拉态再验一次——
@@ -683,7 +684,7 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
                       SessionManager.shared.currentUser?.id == uid,
                       generation == self.snapshotGeneration,
                       requestEpoch == BearyAPI.shared.authEpoch,
-                      self.firstLoadPending,
+                      self.firstLoadPending || self.loadFailed,
                       self.conversations.isEmpty else { return }
                 self.conversations = merged
                 // 快照已显内容：reloadData 即把空表换成旧会话，不再
@@ -697,6 +698,10 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
 
     private func load(isAutoRetry: Bool = false) {
         if requireLoginOrEndRefreshing(endRefreshing: self.endCustomPullRefresh, onRequireLogin: onRequireLogin) { return }
+        // 截图测试种子：会话只画磁盘快照，不发网络——种子态离线必失败，失败条＋
+        // 自动重试会顶掉快照内容；快照回填（loadConversationsSnapshot）不受影响。
+        // 只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
+        if BearyScreenshotSeed.isSeedEnabled { return }
         guard !loading else { return }
         // 手动重拉开启新一轮：本次失败仍可自动重试一次；自动重试本身不重置，
         // 否则它的失败会再约一次、无限续杯。
@@ -769,6 +774,9 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
                         self.conversationsAutoRetryUsed = false
                     }
                 case .failure:
+                    // 网络失败即记 loadFailed（不等异步合并完成）：快照回包的
+                    // 门禁凭此放行旧快照，离线时先画缓存；成功支随后会把它清掉。
+                    self.loadFailed = true
                     // 服务端失败：本地 BearyDMStore 会话先显（仅本地有消息的对方），
                     // 与成功回包时的并入口径一致；快照里的旧会话也一并参与合并。
                     // 第七轮 #4：本地并入只走后台队列，结果回主线程再刷新。
@@ -869,6 +877,12 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
     /// 有变化时重载后按替换前记的锚点恢复可见会话的相对位置。
     private func finishConversationsLoad(anchor: DMConversationAnchor? = nil, previousSignature: String? = nil) {
         updateEmptyState()
+        // 截图测试诊断（种子模式才写，生产不动）：把会话数／加载态／
+        // 表与顶栏 frame 写进 view 的 identifier，失败层级里能直接看到
+        // 列表到底拿到几条、表有没有高度。
+        if ProcessInfo.processInfo.arguments.contains("-BearyScreenshotSeed") {
+            view.accessibilityIdentifier = "dmList convs=\(conversations.count) loading=\(loading) failed=\(loadFailed) firstPending=\(firstLoadPending) tableFrame=\(tableView.frame) topBarFrame=\(topBarView?.frame ?? .zero)"
+        }
         if let previousSignature = previousSignature,
            Self.conversationsSignature(conversations) == previousSignature {
             // 无变化：不重载，位置不动。

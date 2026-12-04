@@ -45,8 +45,19 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 顶栏玻璃底色兜底：窗口底色与容器 view 同为 BearyColors.bg（动态色，深浅自动跟随），
         // 避免顶栏玻璃透出未设底色的空窗口（见 viewDidLoad 注释，此为本轮灰顶栏的根因）。
         window?.backgroundColor = BearyColors.bg
+        // 截图测试种子准备（仅 -BearyScreenshotPage 启动参数在位时生效）：
+        // 必须在建窗／容器 viewDidLoad 之前立种子会话——各页首载在 viewDidLoad
+        // 里按 currentUser 定桶，种子晚到一步首载就按游客走了，之后 /me 成功
+        // 也不重载（见 BearyScreenshotSeed.prepareIfNeeded）；导航仍在建窗后
+        // 由 applyIfNeeded 负责。无参数时 prepareIfNeeded 直接返回，生产不动。
+        BearyScreenshotSeed.prepareIfNeeded()
         window?.rootViewController = BearyChromeViewController()
         window?.makeKeyAndVisible()
+        // 截图测试种子（仅 -BearyScreenshotPage 启动参数在位时生效）：
+        // 离线种子数据＋测试导航；无参数时生产行为一字不动。
+        if let chrome = window?.rootViewController as? BearyChromeViewController {
+            BearyScreenshotSeed.applyIfNeeded(chrome: chrome)
+        }
         // 在途删除续传（数据同步审阅 #7）：上次确认删除后被杀／断网未落定
         // 的，启动时重发 DELETE（404/409 算成功）；清理走 Chrome 的
         // cleanupResumedDelete（本方法是 SceneDelegate 的，清理 helper
@@ -387,6 +398,10 @@ final class BearyChromeViewController: UIViewController {
     /// 开发者模式页 modal 的 EdgeDismiss 强持有（见 devBannerEnterTapped；
     /// dev banner 入口直 present，不走 presentSettingsPage）。
     private var developerModeEdgeDismiss: BearyEdgeDismissController?
+    /// 截图测试（r6 全页截图）各页 modal 的 EdgeDismiss 强持有：盲盒／
+    /// 那年今日／Plus 权益／全量照片／地图／设置子页等没有现成持有位，
+    /// 统一放数组里，transitioningDelegate 弱引用才不断。
+    private var screenshotEdgeDismissHolders: [BearyEdgeDismissController] = []
     /// 22(b) Plan A：顶栏高恒为安全区顶 + 60，显隐不再塌高（收起态只上移 +
     /// 淡出，见 setHeaderVisible）；页顶约束恒为 view.top，但常量为 -12：
     /// 液态玻璃顶边自带高光恰落在屏幕顶边即用户报的那条白线，顶边推出屏外
@@ -2783,6 +2798,176 @@ final class BearyChromeViewController: UIViewController {
 
     /// 原生页切换：首页与新页均为常驻子 VC（hide/show 保留滚动位置）。
     /// 重拍当前 tab：首页先回顶再刷新（与网页 topThen 同口径），消息页回顶再刷新，时间线重拉。
+    /// 截图测试专用导航（仅 BearyScreenshotSeed 在 -BearyScreenshotPage 启动参数下调用）。
+    /// 生产代码不调它；各分支直接复用现有内部导航入口，不新增页面逻辑。
+    func screenshotNavigate(to page: BearyScreenshotPage, entry: Entry? = nil, peer: BearyAPI.FriendUser? = nil, tag: String? = nil) {
+        // 截图测试：启动 veil（Lottie 标语＋加载圈）盖住首帧，登录页的
+        // waitFor 可能在 veil 仍在时命中，导致截到闪屏而非目标页；种子
+        // 导航前直接清掉 veil（只在截图测试调本方法时生效，生产不动）。
+        removeLaunchVeil()
+        switch page {
+        case .timeline:
+            showPage(.timeline)
+        case .login:
+            // 未登录态：showPage(.timeline) 走登录门，1.2 秒后弹出欢迎页。
+            showPage(.timeline)
+        case .dmList:
+            showPage(.conversations)
+        case .dmChat:
+            if let peer = peer { presentDMChat(peer: peer) }
+        case .detail:
+            if let entry = entry { gotoEntryImmediately(entry: entry, skipSupplement: true) }
+        case .tag:
+            if let tag = tag { presentTagPage(tag: tag) }
+        case .profile:
+            showPage(.me)
+        case .home:
+            showPage(.home)
+        case .messages:
+            showPage(.messages)
+        case .notif:
+            showPage(.notif)
+        case .friends:
+            showPage(.friends)
+        case .search:
+            showPage(.search)
+        case .settings:
+            presentSettings()
+        case .plus:
+            presentPlusPage()
+        case .trash:
+            presentTrash()
+        case .composer:
+            presentComposer()
+        case .draftbox:
+            presentDraftBoxFromChrome()
+        case .editprofile:
+            presentEditProfile()
+        case .invite:
+            presentInvite()
+        case .userprofile:
+            presentUserProfile(userId: BearyScreenshotSeed.peerUserId)
+        case .onboarding:
+            presentOnboarding(mode: .replay)
+        case .blindbox:
+            // 盲盒开盒页：广场轮播同款 present（全屏＋EdgeDismiss），
+            // 离线无池子数据时走空态，不发包。
+            presentScreenshotSubpage(BearyBlindBoxFlowViewController())
+        case .historytoday:
+            presentScreenshotSubpage(BearyHistoryTodayViewController())
+        case .yearreview:
+            // 年度回顾：pageSheet（init 自带），种子篇当今年全量。
+            let year = Calendar.current.component(.year, from: Date())
+            BearySystemSheet.present(
+                BearyYearReviewViewController(year: year, allEntries: BearyScreenshotSeed.makeEntries(), isOwn: true),
+                from: self
+            )
+        case .map:
+            // 地图：presentFullscreenNav 同口径（本页无封面数据时空态）。
+            let mapVC = BearyDiaryMapViewController(
+                authorId: BearyScreenshotSeed.seedUserId,
+                viewerIsAuthor: true,
+                initialEntries: BearyScreenshotSeed.makeEntries(),
+                onOpenEntry: nil
+            )
+            let mapPresented = presentFullscreenNav(root: mapVC, from: topmostViewController(), hidesNavigationBar: false)
+            screenshotEdgeDismissHolders.append(mapPresented.edgeDismiss)
+        case .wishwall:
+            // 许愿墙：设置子页同款（全屏＋fadeRise），离线走空态。
+            let wishVC = BearyWishWallViewController()
+            wishVC.modalPresentationStyle = .fullScreen
+            wishVC.transitioningDelegate = fadeRiseTransitionDelegate
+            present(wishVC, animated: true)
+        case .feedback:
+            let feedbackVC = BearyFeedbackViewController()
+            feedbackVC.modalPresentationStyle = .fullScreen
+            feedbackVC.transitioningDelegate = fadeRiseTransitionDelegate
+            present(feedbackVC, animated: true)
+        case .plusbenefits:
+            presentScreenshotSubpage(BearyPlusBenefitsViewController())
+        case .snapshotlist:
+            // 快照列表：详情页 ••• 菜单同款（sheet，入口 entry 用详情那篇）。
+            BearySnapshotListViewController.show(
+                from: self,
+                entry: entry ?? BearyScreenshotSeed.makeDetailEntry(),
+                onRestoreSnapshotToEditor: nil
+            )
+        case .dmphotopicker:
+            // 私信相机选择器：聊天页 + 钮同款（sheet）；首次启动会弹
+            // 相册／相机授权，测试里用 UIInterruptionMonitor 点掉。
+            _ = BearyDMPhotoPicker.show(from: self, onPickImageData: { _ in }, onPickImage: { _ in })
+        case .profilephotos:
+            presentScreenshotSubpage(BearyProfilePhotosViewController(
+                authorIdValue: BearyScreenshotSeed.seedUserId,
+                isOwnProfileValue: true,
+                initialEntries: BearyScreenshotSeed.makeEntries(),
+                diaryHasMoreValue: false,
+                onOpenEntryValue: { _ in },
+                isMutualFriendValue: false,
+                isMutualFriendProvider: { false }
+            ))
+        case .profilesetup:
+            presentProfileSetupAfterRegistration()
+        case .letter:
+            // 系统信整页：通知列表同款（presentLetterPage，全屏 nav）。
+            let letterVC = BearyLetterViewController(
+                title: BearyScreenshotSeed.letterTitle,
+                body: BearyScreenshotSeed.letterBody,
+                iconName: "icon_mail",
+                quoteText: nil,
+                quoteMeta: nil,
+                goEntryId: nil,
+                sourceText: BearyScreenshotSeed.letterSource,
+                timeMs: BearyScreenshotSeed.nowMs()
+            )
+            presentLetterPage(letterVC)
+        case .tagpicker:
+            BearyTagPicker.show(from: self, selected: [], onConfirm: { _ in })
+        case .depthbg:
+            // 景深背景选择页：个人页封面带同款（sheet，默认主题、非 Plus）。
+            let depthPicker = BearyDepthBackgroundViewController(currentTheme: .none, isPlus: false, onPick: { _, _ in true })
+            BearySystemSheet.present(depthPicker, from: self)
+        case .devmode:
+            // 开发者模式页：dev banner 入口同款（全屏＋EdgeDismiss）。
+            let devVC = BearyDeveloperModeViewController()
+            devVC.modalPresentationStyle = .fullScreen
+            let devDismiss = BearyEdgeDismissController()
+            devDismiss.attach(to: devVC)
+            devVC.transitioningDelegate = devDismiss
+            self.developerModeEdgeDismiss = devDismiss
+            present(devVC, animated: true)
+        case .settingsDevices:
+            presentScreenshotSubpage(BearyDevicesViewController(sessions: nil, failed: false, countText: nil))
+        case .settingsOfflineSave:
+            presentScreenshotSubpage(BearyOfflineSaveViewController())
+        case .settingsTheme:
+            presentScreenshotSubpage(BearyThemeSettingsViewController())
+        case .settingsLanguage:
+            presentScreenshotSubpage(BearyLanguageSettingsViewController())
+        case .settingsStorage:
+            presentScreenshotSubpage(BearyStorageSettingsViewController())
+        case .settingsDataUsage:
+            presentScreenshotSubpage(BearyDataUsageSettingsViewController())
+        case .settingsPrivacy:
+            presentScreenshotSubpage(BearyPrivacySettingsViewController())
+        case .settingsSecurity:
+            presentScreenshotSubpage(BearySecuritySettingsViewController())
+        case .settingsNotif:
+            presentScreenshotSubpage(BearyNotificationSettingsViewController())
+        }
+    }
+
+    /// 截图测试专用：全屏 modal 子页（盲盒／那年今日／Plus 权益／全量照片／
+    /// 设置子页）统一用 EdgeDismiss present；生产代码不调它。
+    private func presentScreenshotSubpage(_ vc: UIViewController) {
+        vc.modalPresentationStyle = .fullScreen
+        let edgeDismiss = BearyEdgeDismissController()
+        edgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = edgeDismiss
+        screenshotEdgeDismissHolders.append(edgeDismiss)
+        present(vc, animated: true)
+    }
+
     private func showPage(_ page: ContainerPage) {
         // 游客模式（只读）：时间线/我页/铃铛消息页/好友段/消息页不对游客开放，点按一律走登录弹窗，
         // 不进页、不弹原登录页；首页/搜索/他人主页（.user）游客可看，直放行。
@@ -2958,6 +3143,9 @@ final class BearyChromeViewController: UIViewController {
         //（离页钩子在上方切离分支；其他页进页逻辑已有 showPage 各分支兜底）。
         if page == .timeline {
             timelineVC?.pageDidEnter()
+            // 截图测试种子：导航进时间线页时补发快照——首载可能在种子文件
+            // 落盘前读了空快照，导航时文件已落盘；只在启动参数下生效。
+            timelineVC?.screenshotSeedRetrySnapshotIfNeeded()
         }
         // A5 返页表情恢复（容器侧）：每页只留一个恢复入口，不双调。
         // 首页：只调 pageDidEnter（其内含 handlePageEnter + 可见行恢复）；
@@ -2971,6 +3159,11 @@ final class BearyChromeViewController: UIViewController {
             // 批 C（#220 补口）：容器切页只改 isHidden，viewWillAppear 不触发，
             // 封面下拉拉伸态须在这里显式复位（页内 pageDidReturn）。
             profileVC?.pageDidReturn()
+            // 截图测试种子：导航进个人页时补发快照——首载在建窗时读了
+            // 还没落盘的快照文件，容器切页又不触发 viewDidAppear，快照
+            // 一直贴不上；导航在种子文件等待之后，这里补发一次时文件
+            // 已落盘。只在启动参数下生效。
+            profileVC?.screenshotSeedRetrySnapshotIfNeeded()
         } else if page == .user {
             userVC?.resumeVisibleEmotes()
             userVC?.pageDidReturn()

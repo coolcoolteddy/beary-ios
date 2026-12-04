@@ -4369,6 +4369,10 @@ class BearyProfileViewController: UIViewController {
     }
 
     private func loadProfile() {
+        // 截图测试种子：只画资料快照，不发网络——种子态离线必失败，失败会弹
+        // 「资料刷新失败」toast；快照头已由 loadProfileSnapshot 贴上。
+        // 只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
+        if BearyScreenshotSeed.isSeedEnabled { return }
         // 提速代次：每轮资料加载 +1，供模块的本轮去重守卫用。
         profileLoadCycle += 1
         // 第三轮第 3 项：本轮次快照随请求走，资料回调先比轮次——旧轮回包
@@ -6947,8 +6951,35 @@ class BearyProfileViewController: UIViewController {
         profile?.profileIdValue ?? targetUserIdValue
     }
 
+    /// 截图测试种子：导航进个人页时补发快照（见 showPage 的 .me 分支）。
+    /// 容器切页只改 isHidden，不触发 viewDidAppear，首载读到的空快照
+    /// 不会自己重读；日记已有内容时不做事。只在启动参数下生效。
+    func screenshotSeedRetrySnapshotIfNeeded() {
+        guard BearyScreenshotSeed.isSeedEnabled, diaryEntries.isEmpty else {
+            publishProfileSeedTrace("retry:skip diary=\(diaryEntries.count)")
+            return
+        }
+        publishProfileSeedTrace("retry:fire")
+        loadProfileSnapshot()
+    }
+
+    /// 截图测试种子诊断（test07 抓因）：把快照加载／应用的结果写到本页根 view
+    /// 的 accessibilityIdentifier 上，测试的心跳轮询从层级里读（NSLog 进模拟器
+    /// 日志、CI 读不到；chrome 根 view 的 identifier 之前几轮层级里从没出现过
+    /// seed[，那条路不可靠）。只在种子模式调，生产不动；本页根 view 原本没有
+    /// identifier，不会盖掉别的。viewIfLoaded：view 还没建时只记静态串，不硬建。
+    private func publishProfileSeedTrace(_ trace: String) {
+        guard BearyScreenshotSeed.isSeedEnabled else { return }
+        BearyScreenshotSeed.profileSnapshotTrace = trace
+        viewIfLoaded?.accessibilityIdentifier = "profileSeed[\(trace)]"
+    }
+
     private func loadProfileSnapshot() {
-        guard let bucket = profileCacheBucket() else { return }
+        guard let bucket = profileCacheBucket() else {
+            // 种子诊断：无会话账号，连桶都拿不到，快照无从读。
+            publishProfileSeedTrace("load:bucket=nil user=-1")
+            return
+        }
         // R23-#2：发起时捕获会话账号、目标主页 id 与加载代次；快照本身
         // 亦带 accountId（落盘时按桶盖戳）。回包三核对缺一即丢弃，迟到
         // 的旧账号快照绝不占新账号的空槽（见 applyProfileSnapshot）。
@@ -6956,8 +6987,13 @@ class BearyProfileViewController: UIViewController {
         let targetId = profile?.profileIdValue ?? targetUserIdValue
         profileSnapshotGeneration += 1
         let generation = profileSnapshotGeneration
+        publishProfileSeedTrace("load#\(generation) acct=\(accountId ?? -1) tgt=\(targetId ?? -1)")
         BearyProfileCache.load(bucket: bucket) { [weak self] snap in
-            guard let self = self, let snap = snap else { return }
+            guard let self = self else { return }
+            guard let snap = snap else {
+                self.publishProfileSeedTrace("load#\(generation):snap=nil")
+                return
+            }
             self.applyProfileSnapshot(snap, accountId: accountId, targetId: targetId, generation: generation)
         }
     }
@@ -6968,17 +7004,32 @@ class BearyProfileViewController: UIViewController {
         // 发起时目标 id == 当前目标 id。旧文件无 accountId（nil）按不可信
         // 丢弃，下次落盘即盖戳；旧文件无 targetId 时按旧口径只认本人页
         // （目标 == 账号），冷启动多一次网络拉取而已。
-        guard generation == profileSnapshotGeneration else { return }
+        guard generation == profileSnapshotGeneration else {
+            publishProfileSeedTrace("apply#\(generation):rej=generation")
+            return
+        }
         guard let snapAccountId = snap.accountId,
               snapAccountId == accountId,
-              snapAccountId == SessionManager.shared.currentUser?.id else { return }
+              snapAccountId == SessionManager.shared.currentUser?.id else {
+            publishProfileSeedTrace("apply#\(generation):rej=account snap=\(snap.accountId ?? -1) call=\(accountId ?? -1) now=\(SessionManager.shared.currentUser?.id ?? -1)")
+            return
+        }
         let currentTargetId = profile?.profileIdValue ?? targetUserIdValue
         let snapTargetId = snap.targetId ?? snapAccountId
         guard let pageTargetId = targetId, pageTargetId == currentTargetId,
-              snapTargetId == pageTargetId else { return }
-        guard !profileDeleted else { return }
+              snapTargetId == pageTargetId else {
+            publishProfileSeedTrace("apply#\(generation):rej=target snap=\(snapTargetId) call=\(targetId ?? -1) now=\(currentTargetId ?? -1)")
+            return
+        }
+        guard !profileDeleted else {
+            publishProfileSeedTrace("apply#\(generation):rej=deleted")
+            return
+        }
         // 已注销快照不贴：目标注销后旧头/旧列表不得复活已注销页。
-        if let header = snap.header, header.isDeleted { return }
+        if let header = snap.header, header.isDeleted {
+            publishProfileSeedTrace("apply#\(generation):rej=headerDeleted")
+            return
+        }
         var didApply = false
         if diaryEntries.isEmpty, !snap.diary.isEmpty {
             diaryEntries = snap.diary
@@ -7010,7 +7061,11 @@ class BearyProfileViewController: UIViewController {
             renderSignature()
             didApply = true
         }
-        guard didApply else { return }
+        guard didApply else {
+            publishProfileSeedTrace("apply#\(generation):noop diary=\(snap.diary.count)")
+            return
+        }
+        publishProfileSeedTrace("apply#\(generation):ok diary=\(diaryEntries.count)")
         tableView.reloadData()
         refreshFooter()
     }
@@ -7218,6 +7273,14 @@ class BearyProfileViewController: UIViewController {
         if wasOwn, profile == nil {
             loadProfile()
         }
+        // 截图测试种子：会话立起后补一次快照——启动期 /me 回包触发的
+        // handleProfileUserChanged 会让 profileSnapshotGeneration +1，
+        // 使 viewDidLoad 时在途的快照回包失效；种子态 loadProfile 被
+        // 守卫拦住、handleProfileResult 不跑，没有第二条重试路，快照
+        // 永远贴不上。种子态这里补发一次（新代次），只在启动参数下生效。
+        if wasOwn, BearyScreenshotSeed.isSeedEnabled {
+            loadProfileSnapshot()
+        }
         // 审计 r7 ⑥：只修 modal 他人主页（!wasOwn）——旧 can 立即清掉，
         // 按钮先藏，不闪旧账号的结果；有新账号时按新会话重查（refreshDMCan
         // 内同样凭观看者代次守卫回包）；退出到游客（无新账号）只清不查。
@@ -7258,6 +7321,10 @@ class BearyProfileViewController: UIViewController {
     }
 
     private func loadTab(forceReload: Bool) {
+        // 截图测试种子：只画列表快照，不发网络——种子态离线必失败，失败态会
+        // 顶掉快照日记；快照已由 loadProfileSnapshot 贴上。
+        // 只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
+        if BearyScreenshotSeed.isSeedEnabled { return }
         // 32 注销口径：已注销用户不拉任何标签列表（在途回包由 handleTabResult 丢弃）。
         if profileDeleted { return }
         guard let scopeValue = scopeForTab(tab: currentTab) else { return }

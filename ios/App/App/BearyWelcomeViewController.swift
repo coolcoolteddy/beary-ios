@@ -154,6 +154,8 @@ final class BearyWelcomeViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // 截图测试定位用（生产无感，VoiceOver 不读 identifier）。
+        view.accessibilityIdentifier = "screenshot.login"
         // 微明度区分（预览 v3 实测）：卡片白 bg、登录区 surface1（浅 #F5F5F5≈#FAFAFA）。
         view.backgroundColor = BearyColors.surface1
         buildLoginSection()

@@ -780,6 +780,9 @@
 		CCECB1355AF6AB84F9668483 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */; };
 		2C888AE2C2115A6B18D05C7E /* BearyWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = D337B057B64881D42849F6C7 /* BearyWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D4152C0143B196EAD2128D27 /* BearyDiaryShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0611D58A9DC2D1FB1B26C0 /* BearyDiaryShare.swift */; };
+		CE7CE2050E8E4C70B1246883 /* BearyScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BA44B3676864BF6AEE3E8B0 /* BearyScreenshotTests.swift */; };
+		0FF5A36CD86F4AFFB4619A6F /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1184567EDCC8BB2976BDBED4 /* XCTest.framework */; };
+		4B0F3054D22947E89916186D /* BearyScreenshotSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = B216EE9BDA334917911284CB /* BearyScreenshotSeed.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -789,6 +792,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = A75694F49222660D62797F41;
 			remoteInfo = BearyWidget;
+		};
+		71052899A59F4E4E82CF978A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 504EC3031FED79650016851F;
+			remoteInfo = App;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -1562,6 +1572,9 @@
 		5A4E69B83441E8B29B21503B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D337B057B64881D42849F6C7 /* BearyWidget.appex */ = {isa = PBXFileReference; explicitFileType = "com.apple.product-type.app-extension"; includeInIndex = 0; path = BearyWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		2A0611D58A9DC2D1FB1B26C0 /* BearyDiaryShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryShare.swift; sourceTree = "<group>"; };
+		5A464AE9C1C1446DB2B594BF /* BearyScreenshotTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BearyScreenshotTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		8BA44B3676864BF6AEE3E8B0 /* BearyScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyScreenshotTests.swift; sourceTree = "<group>"; };
+		B216EE9BDA334917911284CB /* BearyScreenshotSeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyScreenshotSeed.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1588,6 +1601,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9B9F4520C3534C018FE56D36 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0FF5A36CD86F4AFFB4619A6F /* XCTest.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -1596,6 +1617,7 @@
 			children = (
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				D05045A39C0D4EB2ADE47183 /* BearyCoreTests */,
+				2324CDCBEB354EC6ABA3EDB5 /* BearyScreenshotTests */,
 				504EC3061FED79650016851F /* App */,
 				7DD0D03E0A4DA70AB22BADEC /* BearyWidget */,
 				504EC3051FED79650016851F /* Products */,
@@ -2348,6 +2370,7 @@
 				83F9E849A8524DB6B1B70A05 /* marigold-petal-3.png */,
 				6D27C7127DA84CBEA31FF651 /* marigold-petal-4.png */,
 				2A0611D58A9DC2D1FB1B26C0 /* BearyDiaryShare.swift */,
+				B216EE9BDA334917911284CB /* BearyScreenshotSeed.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -2379,6 +2402,14 @@
 				5A4E69B83441E8B29B21503B /* Assets.xcassets */,
 			);
 			path = BearyWidget;
+			sourceTree = "<group>";
+		};
+		2324CDCBEB354EC6ABA3EDB5 /* BearyScreenshotTests */ = {
+			isa = PBXGroup;
+			children = (
+				8BA44B3676864BF6AEE3E8B0 /* BearyScreenshotTests.swift */,
+			);
+			path = BearyScreenshotTests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -2441,6 +2472,23 @@
 			productReference = D337B057B64881D42849F6C7 /* BearyWidget.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		B004B5545C6B4789A85E4C98 /* BearyScreenshotTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C74D9E208EDD40DFAAE12814 /* Build configuration list for PBXNativeTarget "BearyScreenshotTests" */;
+			buildPhases = (
+				7BAF7A77C89049DE82B9B92B /* Sources */,
+				9B9F4520C3534C018FE56D36 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				CB2495F56FB64DCCADDD2981 /* PBXTargetDependency */,
+			);
+			name = BearyScreenshotTests;
+			productName = BearyScreenshotTests;
+			productReference = 5A464AE9C1C1446DB2B594BF /* BearyScreenshotTests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -2491,6 +2539,7 @@
 				A26E44BB065F29296E3F5F68 /* BearyCoreTests */,
 				504EC3031FED79650016851F /* App */,
 				A75694F49222660D62797F41 /* BearyWidget */,
+				B004B5545C6B4789A85E4C98 /* BearyScreenshotTests */,
 			);
 		};
 /* End PBXProject section */
@@ -3253,6 +3302,7 @@
 				A7C616D334ADF66F1A8EE3B9 /* BearyWidgetShared.swift in Sources */,
 				480399D8474BC82C1631441A /* BearyWidgetSnapshotWriter.swift in Sources */,
 				D4152C0143B196EAD2128D27 /* BearyDiaryShare.swift in Sources */,
+				4B0F3054D22947E89916186D /* BearyScreenshotSeed.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3304,6 +3354,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7BAF7A77C89049DE82B9B92B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CE7CE2050E8E4C70B1246883 /* BearyScreenshotTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -3311,6 +3369,11 @@
 			isa = PBXTargetDependency;
 			target = A75694F49222660D62797F41 /* BearyWidget */;
 			targetProxy = E726A8CB2C3EE130BBF299AE /* PBXContainerItemProxy */;
+		};
+		CB2495F56FB64DCCADDD2981 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 504EC3031FED79650016851F /* App */;
+			targetProxy = 71052899A59F4E4E82CF978A /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -3559,6 +3622,37 @@
 			};
 			name = Release;
 		};
+		F5BAFE36EE764E87B9C1F809 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.teddyhn.beary.screenshottests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = App;
+			};
+			name = Debug;
+		};
+		5C91F5E841714678890C3FB9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.teddyhn.beary.screenshottests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = App;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -3594,6 +3688,15 @@
 			buildConfigurations = (
 				B783AABC15DA7C7819E1597E /* Debug */,
 				9581F2B9C4841103CB41F578 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C74D9E208EDD40DFAAE12814 /* Build configuration list for PBXNativeTarget "BearyScreenshotTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F5BAFE36EE764E87B9C1F809 /* Debug */,
+				5C91F5E841714678890C3FB9 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
