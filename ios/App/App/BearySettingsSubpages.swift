@@ -908,7 +908,7 @@ final class BearyOfflineSaveViewController: BearySettingsSubpageViewController {
                 // 清除走 Manager 串行队列，批量保存进行中会排队，等本批结算完再删整桶。
                 BearyOfflineSaveManager.shared.removeAll() { [weak self] cleared in
                     guard let self = self else { return }
-                    BearyToast.show(in: self.view, message: cleared ? NSLocalizedString("offline_save.clear_all_success", comment: "") : NSLocalizedString("offline_save.clear_all_failed", comment: ""))
+                    if !cleared { BearyToast.show(in: self.view, message: NSLocalizedString("offline_save.clear_all_failed", comment: "")) }
                     self.loadOfflineSaveData()
                 }
             },
