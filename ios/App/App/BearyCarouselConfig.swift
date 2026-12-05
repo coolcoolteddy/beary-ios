@@ -4,7 +4,7 @@ import UIKit
 // GET /beary/api/carousel-config 下发页面清单，App 按清单组装轮播；
 // 服务端已按 enabled + 时间规则（上海星期）过滤，客户端只管渲染。
 // 拉取失败（离线/报错）用上次缓存的；第一次拉不到用内置默认
-// （盲盒 / 精选 3 篇 / 历史上的今天 / 许愿墙），轮播永不空白、不闪退。
+// （盲盒 / 精选 3 篇 / 许愿墙），轮播永不空白、不闪退。
 // 配置 5 分钟内不重复拉（管理端改完最迟 5 分钟生效，下次重建即取新值）。
 // 部署目标 iOS 15.0、Swift 5.0：只用闭包回调，不用 async/await。
 
@@ -13,7 +13,6 @@ struct BearyCarouselPageConfig: Codable {
     /// 页面类型。服务端发来未知类型时整行丢弃（旧版 App 不炸）。
     enum PageType: String, Codable {
         case featured
-        case history
         case blindbox
         case announcement
         case wishwall
@@ -101,12 +100,11 @@ private struct BearyCarouselConfigResponse: Decodable {
 }
 
 enum BearyCarouselConfigLoader {
-    /// 内置默认＝当前 App 行为：盲盒第一页、精选 3 篇、历史上的今天 1 页、
+    /// 内置默认＝当前 App 行为：盲盒第一页、精选 3 篇、
     /// 许愿墙 1 页（末尾）。
     static let defaultConfig = BearyCarouselConfig(pages: [
         BearyCarouselPageConfig(type: .blindbox, enabled: true, count: nil, days: nil),
         BearyCarouselPageConfig(type: .featured, enabled: true, count: 3, days: nil),
-        BearyCarouselPageConfig(type: .history, enabled: true, count: nil, days: nil),
         BearyCarouselPageConfig(type: .wishwall, enabled: true, count: nil, days: nil),
     ])
 
