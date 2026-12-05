@@ -394,7 +394,8 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         titleStack.setCustomSpacing(6, after: pageNumberLabel)
         titleStack.setCustomSpacing(9, after: titleLabel)
 
-        // 底部按钮区：墨色胶囊主钮 52 高＋仅第 4 页的次钮（42 高占位，平时透明）。
+        // 底部按钮区：墨色主钮 52 高（single 12，与 BearyButton 三款同口径，unslop 02／21／22）
+        // ＋仅第 4 页的次钮（42 高占位，平时透明）。
         actionsView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(actionsView)
         actionsStack.translatesAutoresizingMaskIntoConstraints = false
@@ -407,7 +408,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         primaryButton.setTitleColor(BearyColors.bg, for: .normal)
         primaryButton.setTitleColor(BearyColors.bg, for: .highlighted)
         primaryButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        primaryButton.layer.cornerRadius = 26
+        primaryButton.layer.cornerRadius = BearyCorners.single
         primaryButton.addTarget(self, action: #selector(primaryTapped), for: .touchUpInside)
         primaryButton.bearyAddPressFeedback()
         actionsStack.addArrangedSubview(primaryButton)
