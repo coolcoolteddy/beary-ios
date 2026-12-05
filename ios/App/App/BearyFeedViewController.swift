@@ -719,10 +719,8 @@ class BearyFeedViewController: UIViewController {
     private var feedBlindBoxHeaderHeight: CGFloat = 0
     private var feedBlindBoxHeaderWidth: CGFloat = 0
 
-    /// 广场顶部轮播（第一页是盲盒交换，其余页为精选与历史上的今天）。
+    /// 广场顶部轮播（第一页是盲盒交换，其余页按服务端配置组装）。
     private let plazaCarouselView = BearyPlazaCarouselView()
-    /// 历史页的 EdgeDismiss 强持有（transitioningDelegate 弱引用）。
-    private var plazaHistoryEdgeDismiss: BearyEdgeDismissController?
     private var feedEmptyVisible = false
 
     /// P2-1：600 列上限约束（宽 ≥821 才激活，开关在 viewDidLayoutSubviews）。
@@ -827,9 +825,6 @@ class BearyFeedViewController: UIViewController {
         plazaCarouselView.onSelectFeatured = { [weak self] entry in
             self?.tryNavigateEntry(entry)
         }
-        plazaCarouselView.onSelectHistory = { [weak self] in
-            self?.presentHistoryToday()
-        }
         plazaCarouselView.onSelectBlindBox = { [weak self] in
             guard let self = self else { return }
             // 远程开关（2026-11-19）：blindbox 关掉时入口仍可见，点按只 toast、不跳转；
@@ -853,14 +848,9 @@ class BearyFeedViewController: UIViewController {
             }
             self.presentWishWall()
         }
-        // 首帧先出盲盒页与历史卡；精选卡等广场首屏数据到了再补（见 rebuildCarouselItems）。
+        // 首帧先出盲盒页；精选卡等广场首屏数据到了再补（见 rebuildCarouselItems）。
         // 远程开关：blindbox 关掉时首帧也不建盲盒页（入口隐藏）。
         plazaCarouselView.setItems(blindBoxFirstItems())
-        // 历史上的今天：首帧即发起拉取（有缓存直接回包、无缓存发一次请求），
-        // 到了重建轮播；在途去重见 BearyHistoryTodayLoader。
-        BearyHistoryTodayLoader.load { [weak self] _ in
-            self?.rebuildCarouselItems()
-        }
         blindBoxHeaderWrap.addSubview(plazaCarouselView)
         layoutFeedBlindBoxHeader()
         loadCachedFeedOrRefresh()
@@ -1272,7 +1262,7 @@ class BearyFeedViewController: UIViewController {
     /// 独立时钟，不与看图共用：关灯箱后立即点行不再被看图的节流丢弃。
     private func tryNavigateEntry(_ entry: Entry) {
         // 进详情即盖住本页：停轮播自动换页（回来时 viewWillAppear/handlePageEnter 恢复）；
-        // 与 presentBlindBoxFlow / presentHistoryToday 的停表同口径。
+        // 与 presentBlindBoxFlow 的停表同口径。
         plazaCarouselView.setPageVisible(false)
         guard entryNavigationThrottle.tryFire(interval: 0.8) else { return }
         onEntrySelected?(entry)
@@ -2031,9 +2021,9 @@ class BearyFeedViewController: UIViewController {
         followingSegmentCache = FeedSegmentCache()
         plazaSegmentLoaded = false
         followingSegmentLoaded = false
-        // 身份已换：旧身份的精选卡立即撤下（只留盲盒页与历史卡），新身份数据到了再重建；
-        // 旧桶选中 id 绝不经换桶渲染（挑法缓存键本身也按身份分桶；历史卡是
-        // 公开静态内容，不按身份分桶）。远程开关：blindbox 关掉时不留盲盒页。
+        // 身份已换：旧身份的精选卡立即撤下（只留盲盒页），新身份数据到了再重建；
+        // 旧桶选中 id 绝不经换桶渲染（挑法缓存键本身也按身份分桶）。
+        // 远程开关：blindbox 关掉时不留盲盒页。
         plazaCarouselView.setItems(blindBoxFirstItems())
         // 审计-广场（跨身份缓存残留，高）：换桶同步清空引用缓存——旧身份
         // 拉到的引用正文绝不留给新身份/游客渲染；读盘回包是新桶内容，
@@ -2874,19 +2864,6 @@ class BearyFeedViewController: UIViewController {
         present(vc, animated: BearyMotion.animated(true), completion: nil)
     }
 
-    /// 历史上的今天页（全屏 modal + EdgeDismiss，盲盒流程页同款）。
-    /// 当天 3 条＋小熊评论；只展示，不拉日记、不写入口。
-    private func presentHistoryToday() {
-        plazaCarouselView.setPageVisible(false)
-        let vc = BearyHistoryTodayViewController()
-        vc.modalPresentationStyle = .fullScreen
-        let historyEdgeDismiss = BearyEdgeDismissController()
-        historyEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = historyEdgeDismiss
-        self.plazaHistoryEdgeDismiss = historyEdgeDismiss
-        present(vc, animated: BearyMotion.animated(true), completion: nil)
-    }
-
     /// 公告页（轮播公告卡点按）：打开公告底 sheet（与启动时公告弹窗同一入口）。
     private func presentAnnouncement(_ announcement: BearyAnnouncement) {
         plazaCarouselView.setPageVisible(false)
@@ -2894,7 +2871,7 @@ class BearyFeedViewController: UIViewController {
     }
 
     /// 许愿墙页（轮播许愿墙卡点按）：打开方式复用设置页 openWishWallPage
-    /// （全屏 modal + fadeRise）；停表口径与盲盒／历史同款。
+    /// （全屏 modal + fadeRise）；停表口径与盲盒同款。
     private func presentWishWall() {
         plazaCarouselView.setPageVisible(false)
         let vc = BearyWishWallViewController()
@@ -2903,9 +2880,9 @@ class BearyFeedViewController: UIViewController {
         present(vc, animated: BearyMotion.animated(true), completion: nil)
     }
 
-    /// 轮播内容重建：广场段按服务端配置组装页面（盲盒 / 精选 / 历史上的今天 /
+    /// 轮播内容重建：广场段按服务端配置组装页面（盲盒 / 精选 /
     /// 公告 / 许愿墙，顺序即配置顺序；服务端已按 enabled + 时间规则过滤）。
-    /// 正在关注段不走配置，仍是盲盒页与历史卡（#2499 定版）。
+    /// 正在关注段不走配置，仍只有盲盒页（#2499 定版）。
     /// 配置拉不到时用缓存或内置默认（见 BearyCarouselConfigLoader），轮播不空白。
     /// 内容不变时不重置滚动位（见 BearyPlazaCarouselView.setItems）。
     /// 远程开关：blindbox 关掉时首帧/关注流不含盲盒页（入口隐藏）；点按拦截仍在 onSelectBlindBox 兜底。
@@ -2914,19 +2891,12 @@ class BearyFeedViewController: UIViewController {
         if !BearyForceUpdateCenter.shared.isFeatureDisabled(.blindbox) {
             items.append(.blindBox)
         }
-        items.append(.historyToday(BearyHistoryTodayLoader.cached()))
         return items
     }
 
     private func rebuildCarouselItems() {
         if feedFollowingSegment {
-            let history = BearyHistoryTodayLoader.cached()
             plazaCarouselView.setItems(blindBoxFirstItems())
-            if history == nil {
-                BearyHistoryTodayLoader.load { [weak self] _ in
-                    self?.rebuildCarouselItems()
-                }
-            }
             return
         }
         BearyCarouselConfigLoader.load { [weak self] config in
@@ -2937,8 +2907,6 @@ class BearyFeedViewController: UIViewController {
                 case .featured:
                     let picks = BearyPlazaFeaturedPicker.pick(from: self.plazaRaw, count: page.count ?? BearyPlazaFeaturedPicker.pickCount)
                     items.append(contentsOf: picks.map { .featured($0) })
-                case .history:
-                    items.append(.historyToday(BearyHistoryTodayLoader.cached()))
                 case .blindbox:
                     // 远程开关：关掉时不建盲盒页（入口隐藏）。
                     if !BearyForceUpdateCenter.shared.isFeatureDisabled(.blindbox) {
@@ -2956,11 +2924,6 @@ class BearyFeedViewController: UIViewController {
                 }
             }
             self.plazaCarouselView.setItems(items)
-            if BearyHistoryTodayLoader.cached() == nil {
-                BearyHistoryTodayLoader.load { [weak self] _ in
-                    self?.rebuildCarouselItems()
-                }
-            }
             // 公告页在配置里、但公告列表还没拉到：补拉后重建。
             if config.pages.contains(where: { $0.type == .announcement }) && BearyAnnouncementCenter.shared.latestAnnouncement() == nil {
                 BearyAnnouncementCenter.shared.fetchList { [weak self] _ in

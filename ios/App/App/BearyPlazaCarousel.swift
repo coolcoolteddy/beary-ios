@@ -1,10 +1,10 @@
 import UIKit
 
-// ===== 广场顶部轮播（第一页是盲盒交换，其余页为精选与历史上的今天）=====
+// ===== 广场顶部轮播（第一页是盲盒交换，其余页按服务端配置组装）=====
 // 卡片同宽（表宽 - 32），一次一张，可左右滑，4 秒自动换一张；
 // 卡片在 cell 里左右各留 16pt（宿主轮播满宽），相邻两卡滑动时中间有底色隔开、
 // 每张卡从屏幕边缘进出；页面不可见时停表，手动滑动时不抢。
-// 卡片主体点按：精选卡进那篇日记详情，历史卡进历史上的今天页，盲盒页进盲盒流程页；
+// 卡片主体点按：精选卡进那篇日记详情，盲盒页进盲盒流程页；
 // 点按不切换下一条。盲盒页标题与计数走盲盒当日态（BlindBoxState），计数变化时
 // 宿主重建轮播（见 BearyFeedViewController.rebuildCarouselItems）。
 // 精选挑法（客户端就地实现，未新开后端接口）：复用广场首屏已加载数据
@@ -14,209 +14,8 @@ import UIKit
 // 精选只存“当日选中 id 顺序”在 UserDefaults，键按身份 + 当日分桶
 // （登录用 user id，未登录用 guest），登录态绝不读 guest 桶；切号即换桶，
 // 旧桶内容不再渲染；缓存里只有 id，不存正文——渲染永远取当前内存里的
-// 广场条目，id 对不上就地重挑，不把旧内容当新鲜的展示。历史上的今天是
-// 公开静态内容，不按身份缓存（当日一桶）；历史页列当天事件
-// （服务端给几条列几条；未部署新字段时用老 events 兜底），不拉日记、不写入口。
+// 广场条目，id 对不上就地重挑，不把旧内容当新鲜的展示。
 // 部署目标 iOS 15.0、Swift 5.0：只用闭包回调，不用 async/await，不用 if-let 简写。
-
-// MARK: - 历史上的今天（GET /api/history-today；每天 3 条＋小熊评论）
-
-/// 服务端回包：{ date: "yyyy-MM-dd", events: [3 条], comments: [3 条] }。
-/// comments 在兜底路径下可能缺省；events 为空或解码失败一律按未加载处理。
-/// 事件文案是陈述句（服务端已按“不超过 25 字”成句），直接展示、不再加工。
-/// 服务端新字段（历史上的今天改版）：农历、节日、带年份的事件明细、生日。
-/// 一律可选——老端点回包没有这些字段时照常解码，展示层用老 events 兜底，
-/// 绝不空白页。
-struct BearyHistoryTodayEventDetail: Codable {
-    var year: Int?
-    var text: String
-    var comment: String?
-}
-
-struct BearyHistoryTodayBirth: Codable {
-    var year: Int?
-    var name: String
-    var intro: String?
-}
-
-struct BearyHistoryToday: Codable {
-    var date: String
-    var events: [String]
-    var comments: [String]?
-
-    var lunar: String?
-    var lunarYear: String?
-    var festival: String?
-    var eventsDetail: [BearyHistoryTodayEventDetail]?
-    var births: [BearyHistoryTodayBirth]?
-
-    var firstEvent: String? { events.first }
-
-    /// 第 i 条事件的小熊评论（与 events 同下标；缺省、越界或空白回 nil）。
-    func comment(at index: Int) -> String? {
-        guard let comments = comments, index >= 0, index < comments.count else { return nil }
-        let text = comments[index].trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
-    }
-
-    /// 展示用事件行：新字段 eventsDetail 优先；缺省或全空时用老 events＋
-    /// 同下标评论合成，绝不空白页。
-    var displayEvents: [BearyHistoryTodayEventDetail] {
-        if let detail = eventsDetail {
-            let cleaned = detail.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            if !cleaned.isEmpty { return cleaned }
-        }
-        return events.enumerated().map { BearyHistoryTodayEventDetail(year: nil, text: $0.element, comment: comment(at: $0.offset)) }
-    }
-
-    /// 展示用生日：最多 4 人（服务端多给也只取前 4）。
-    var displayBirths: [BearyHistoryTodayBirth] {
-        return Array((births ?? []).prefix(4))
-    }
-
-    /// 农历日期（"十月十五"），空白当缺省。
-    var lunarDay: String? {
-        guard let lunar = lunar?.trimmingCharacters(in: .whitespacesAndNewlines), !lunar.isEmpty else { return nil }
-        return lunar
-    }
-
-    /// 农历年份（"丙午年"），空白当缺省。
-    var lunarYearText: String? {
-        guard let lunarYear = lunarYear?.trimmingCharacters(in: .whitespacesAndNewlines), !lunarYear.isEmpty else { return nil }
-        return lunarYear
-    }
-
-    /// 本地农历日期（"十月十七"）：服务端 lunar 字段未部署／缺省时的本地
-    /// 换算。月名／日名／干支表在 Localizable.xcstrings 里（逐字抄服务端
-    /// history-today.diff 的表；农历是中文历法数据、v1 不翻译，en 值与
-    /// zh 相同——与服务端 lunar 字段中文直出同口径）；苹果中国农历与服务
-    /// 端表同规则，已按服务端真值交叉核对（2026-11-25 十月十七／丙午年、
-    /// 2026-11-23 十月十五、2026-02-17 与 2025-01-29 正月初一）。
-    var localLunarDay: String? {
-        guard let lunar = Self.localLunarComponents(for: date) else { return nil }
-        let monthNames = Self.localizedTable(prefix: "historyToday.lunar.month", count: 12)
-        let dayNames = Self.localizedTable(prefix: "historyToday.lunar.day", count: 30)
-        guard lunar.month >= 1, lunar.month <= 12, lunar.day >= 1, lunar.day <= 30 else { return nil }
-        let leap = NSLocalizedString("historyToday.lunar.leap", comment: "")
-        return (lunar.isLeapMonth ? leap : "") + monthNames[lunar.month - 1] + dayNames[lunar.day - 1]
-    }
-
-    /// 本地农历年份（"丙午年"）：与服务端 ganzhiYear 同口径，
-    /// 干支 = GAN[(year-4)%10] + ZHI[(year-4)%12] + "年"。
-    var localLunarYearText: String? {
-        guard let lunar = Self.localLunarComponents(for: date) else { return nil }
-        let gan = Self.localizedTable(prefix: "historyToday.lunar.gan", count: 10)
-        let zhi = Self.localizedTable(prefix: "historyToday.lunar.zhi", count: 12)
-        let suffix = NSLocalizedString("historyToday.lunar.year_suffix", comment: "")
-        return gan[(lunar.year - 4) % 10] + zhi[(lunar.year - 4) % 12] + suffix
-    }
-
-    /// 按 key 前缀＋序号取一组 catalog 值（序号 1...count，对应 key 须在
-    /// Localizable.xcstrings 里逐条存在）。序号只拼 catalog key、不拼文案，
-    /// 运行时查得到表——与 i18n-plan 里禁插值 key 的情形（变量文案拼进
-    /// key、catalog 查不到）不同。
-    private static func localizedTable(prefix: String, count: Int) -> [String] {
-        (1...count).map { NSLocalizedString("\(prefix).\($0)", comment: "") }
-    }
-
-    /// 公历日期键（"yyyy-MM-dd"）转中国农历年月日。date 用 en_US_POSIX＋
-    /// UTC 解析、农历日历时区也钉 UTC，避免时区拨动日期（与 gregorianLine
-    /// 同款）。公历年份与农历年份超出 1900…2049 回 nil，与服务端表的
-    /// 范围口径一致（服务端：公历年份超范围或 1900-01-31 之前均回 null）。
-    private static func localLunarComponents(for dateKey: String) -> (year: Int, month: Int, day: Int, isLeapMonth: Bool)? {
-        let parts = dateKey.split(separator: "-")
-        guard parts.count == 3, let gregorianYear = Int(parts[0]), gregorianYear >= 1900, gregorianYear <= 2049 else { return nil }
-        let parser = DateFormatter()
-        parser.locale = Locale(identifier: "en_US_POSIX")
-        parser.timeZone = TimeZone(secondsFromGMT: 0)
-        parser.dateFormat = "yyyy-MM-dd"
-        guard let date = parser.date(from: dateKey) else { return nil }
-        var calendar = Calendar(identifier: .chinese)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? TimeZone.current
-        let components = calendar.dateComponents([.year, .month, .day], from: date)
-        guard let year = components.year, year >= 1900, year <= 2049,
-              let month = components.month, let day = components.day else { return nil }
-        return (year: year, month: month, day: day, isLeapMonth: components.isLeapMonth ?? false)
-    }
-
-    /// 节日，空白当缺省；没有就不显示节日行。
-    var festivalText: String? {
-        guard let festival = festival?.trimmingCharacters(in: .whitespacesAndNewlines), !festival.isEmpty else { return nil }
-        return festival
-    }
-
-    /// 当日日期文案（"11月18日"）。
-    var dateLabel: String {
-        return Self.dateLabel(for: date)
-    }
-
-    /// 日期键（"yyyy-MM-dd"）转日期文案；解析失败回退原串。
-    static func dateLabel(for dateKey: String) -> String {
-        let parts = dateKey.split(separator: "-")
-        guard parts.count == 3, let month = Int(parts[1]), let day = Int(parts[2]) else { return dateKey }
-        return "\(month)月\(day)日"
-    }
-}
-
-enum BearyHistoryTodayLoader {
-    /// 当日缓存（公开静态内容，不按身份分桶；键含日期，隔天自动失效）。
-    private static func cacheKey(for dateKey: String) -> String {
-        return "beary.historyToday.\(dateKey)"
-    }
-
-    /// 同步读当日缓存（date 对得上才认；旧日期残留直接丢弃）。
-    static func cached() -> BearyHistoryToday? {
-        let key = BlindBoxDate.todayKey()
-        guard let data = UserDefaults.standard.data(forKey: cacheKey(for: key)) else { return nil }
-        guard let payload = try? JSONDecoder().decode(BearyHistoryToday.self, from: data) else { return nil }
-        guard payload.date == key, !payload.events.isEmpty else { return nil }
-        return payload
-    }
-
-    private static func save(_ payload: BearyHistoryToday) {
-        guard let data = try? JSONEncoder().encode(payload) else { return }
-        UserDefaults.standard.set(data, forKey: cacheKey(for: payload.date))
-    }
-
-    /// 在途去重：多次调用只发一条请求，回包分发给所有等在途者。
-    /// 调用方在主线程调（回包数组的读写都在主线程）。
-    private static var inFlightCompletions: [(BearyHistoryToday?) -> Void]?
-
-    /// 拉取当日 3 条：缓存命中直接回包（不发请求）；未命中发 GET 请求，
-    /// 成功写缓存后回包；失败回 nil（调用方保留旧卡、不谎报）。
-    /// 回调一律主线程。
-    static func load(completion: @escaping (BearyHistoryToday?) -> Void) {
-        if let payload = cached() {
-            DispatchQueue.main.async { completion(payload) }
-            return
-        }
-        if inFlightCompletions != nil {
-            inFlightCompletions?.append(completion)
-            return
-        }
-        inFlightCompletions = [completion]
-        let finish: (BearyHistoryToday?) -> Void = { payload in
-            DispatchQueue.main.async {
-                let waiting = inFlightCompletions ?? []
-                inFlightCompletions = nil
-                waiting.forEach { $0(payload) }
-            }
-        }
-        _ = BearyAPI.shared.request("/api/history-today", suppressUnauthorized: true) { (result: Result<BearyHistoryToday, APIError>) in
-            switch result {
-            case .success(let payload):
-                guard !payload.events.isEmpty else {
-                    finish(nil)
-                    return
-                }
-                save(payload)
-                finish(payload)
-            case .failure:
-                finish(nil)
-            }
-        }
-    }
-}
 
 // MARK: - 精选挑法（复用广场首屏数据，不新开接口）
 
@@ -312,8 +111,6 @@ enum BearyPlazaFeaturedPicker {
 
 enum BearyPlazaCarouselItem {
     case featured(Entry)
-    case historyToday(BearyHistoryToday?)
-    case historyTodayEvent(payload: BearyHistoryToday, index: Int)
     case blindBox
     /// 公告页（服务端配置下发；取最新一条有效公告，无公告时不建页）。
     case announcement(BearyAnnouncement)
@@ -383,16 +180,13 @@ enum BearyPlazaCarouselText {
         return formatter
     }()
 
-    // 历史卡日期行已拆进事件卡（左列竖排农历＋右列公历小字），不再拼
-    // “公历 · 农历”单行；historyDateLine 随拆卡删掉。
 }
 
 // MARK: - 轮播视图
 
 final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIScrollViewDelegate {
 
-    // 卡高保持 76（Li 2026-11-23 定：轮播不加高）：历史上的今天拆成
-    // 3 张独立卡，每张 1 个事件（日期＋事件＋评论），76 排得下；精选／盲盒卡不动。
+    // 卡高保持 76（Li 2026-11-23 定：轮播不加高）。
     static let cardHeight: CGFloat = 76
     /// 轮播总高＝卡高（小圆点已去掉，不再留 6＋18pt）。
     static let preferredHeight: CGFloat = cardHeight
@@ -401,7 +195,6 @@ final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollec
     private static let autoAdvanceInterval: TimeInterval = 4
 
     var onSelectFeatured: ((Entry) -> Void)?
-    var onSelectHistory: (() -> Void)?
     var onSelectBlindBox: (() -> Void)?
     var onSelectAnnouncement: ((BearyAnnouncement) -> Void)?
     var onSelectWishWall: (() -> Void)?
@@ -481,33 +274,15 @@ final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollec
         startAutoAdvanceIfNeeded()
     }
 
-    /// 展示用 items：历史上的今天 1 个 payload 拆成 3 张独立卡（每张 1 个事件）；
-    /// 未加载或无事件时仍为 1 张加载卡。原始 items 不动，签名比对仍走原始 items。
+    /// 展示用 items：与原始 items 一致（签名比对仍走原始 items）。
     private var displayItems: [BearyPlazaCarouselItem] {
-        var expanded: [BearyPlazaCarouselItem] = []
-        for item in items {
-            switch item {
-            case .historyToday(let payload):
-                if let payload = payload, !payload.displayEvents.isEmpty {
-                    for index in payload.displayEvents.prefix(3).indices {
-                        expanded.append(.historyTodayEvent(payload: payload, index: index))
-                    }
-                } else {
-                    expanded.append(item)
-                }
-            default:
-                expanded.append(item)
-            }
-        }
-        return expanded
+        items
     }
 
     private func itemsSignature(_ list: [BearyPlazaCarouselItem]) -> String {
         return list.map { item in
             switch item {
             case .featured(let entry): return "f:\(entry.id ?? "")"
-            case .historyToday(let payload): return "h:\(payload?.date ?? ""):\(payload?.firstEvent ?? "")"
-            case .historyTodayEvent(let payload, let index): return "h:\(payload.date):\(index)"
             case .blindBox: return "b:\(SessionManager.shared.isLoggedIn):\(BlindBoxState.shared.countText())"
             case .announcement(let ann): return "a:\(ann.id)"
             case .wishWall: return "w:\(BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall))"
@@ -567,8 +342,6 @@ final class BearyPlazaCarouselView: UIView, UICollectionViewDataSource, UICollec
             guard let self = self else { return }
             switch item {
             case .featured(let entry): self.onSelectFeatured?(entry)
-            case .historyToday: self.onSelectHistory?()
-            case .historyTodayEvent: self.onSelectHistory?()
             case .blindBox: self.onSelectBlindBox?()
             case .announcement(let ann): self.onSelectAnnouncement?(ann)
             case .wishWall: self.onSelectWishWall?()
@@ -616,14 +389,6 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
     private let bodyButton = BearyHit44Button(type: .custom)
     private let textStack = UIStackView()
 
-    // 历史事件卡专用：左列竖排农历＋右列（公历小字／事件／评论），与 textStack 二选一。
-    private let historyContainer = UIStackView()
-    private let historyRailStack = UIStackView()
-    private let historyStack = UIStackView()
-    private let historyDateLabel = UILabel()
-    private let historyTitleLabel = UILabel()
-    private let historyCommentLabel = UILabel()
-
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.backgroundColor = .clear
@@ -662,43 +427,6 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
         cardView.addSubview(textStack)
         textStack.isUserInteractionEnabled = false
 
-        // 历史事件卡专用布局：左列竖排农历（逐字竖排栈，复用时重建）＋
-        // 右列三行（公历小字／年份＋标题／小熊评论）。默认隐藏，与 textStack 二选一。
-        historyRailStack.axis = .vertical
-        historyRailStack.alignment = .center
-        historyRailStack.spacing = 0
-        historyDateLabel.translatesAutoresizingMaskIntoConstraints = false
-        historyDateLabel.font = BearyDynamicType.captionFont()
-        historyDateLabel.adjustsFontForContentSizeCategory = true
-        historyDateLabel.textColor = BearyColors.gray
-        historyDateLabel.numberOfLines = 1
-        historyTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        historyTitleLabel.font = BearyDynamicType.smallSemiboldFont()
-        historyTitleLabel.adjustsFontForContentSizeCategory = true
-        historyTitleLabel.textColor = BearyColors.ink
-        historyTitleLabel.numberOfLines = 1
-        historyTitleLabel.lineBreakMode = .byTruncatingTail
-        historyCommentLabel.translatesAutoresizingMaskIntoConstraints = false
-        historyCommentLabel.font = BearyDynamicType.captionFont()
-        historyCommentLabel.adjustsFontForContentSizeCategory = true
-        historyCommentLabel.textColor = BearyColors.gray
-        historyCommentLabel.numberOfLines = 1
-        historyCommentLabel.lineBreakMode = .byTruncatingTail
-        historyStack.axis = .vertical
-        historyStack.spacing = 3 // beary-lint: allow
-        historyStack.addArrangedSubview(historyDateLabel)
-        historyStack.addArrangedSubview(historyTitleLabel)
-        historyStack.addArrangedSubview(historyCommentLabel)
-        historyContainer.axis = .horizontal
-        historyContainer.alignment = .center
-        historyContainer.spacing = BearySpace.sm
-        historyContainer.translatesAutoresizingMaskIntoConstraints = false
-        historyContainer.addArrangedSubview(historyRailStack)
-        historyContainer.addArrangedSubview(historyStack)
-        historyContainer.isHidden = true
-        historyContainer.isUserInteractionEnabled = false
-        cardView.addSubview(historyContainer)
-
         // 卡片主体点按（整张卡）。
         bodyButton.translatesAutoresizingMaskIntoConstraints = false
         bodyButton.addTarget(self, action: #selector(bodyTapped), for: .touchUpInside)
@@ -714,9 +442,6 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
             textStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
             textStack.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
             textStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
-            historyContainer.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 14),
-            historyContainer.centerYAnchor.constraint(equalTo: cardView.centerYAnchor),
-            historyContainer.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -14),
             bodyButton.topAnchor.constraint(equalTo: cardView.topAnchor),
             bodyButton.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
             bodyButton.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
@@ -735,7 +460,6 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
         metaLabel.isHidden = false
         titleLabel.isHidden = false
         textStack.isHidden = false
-        historyContainer.isHidden = true
         onSelect = nil
     }
 
@@ -758,35 +482,14 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
         switch item {
         case .featured(let entry):
             textStack.isHidden = false
-            historyContainer.isHidden = true
             eyebrowLabel.isHidden = false
             eyebrowLabel.text = "今日推荐"
             titleLabel.attributedText = BearyPlazaCarouselText.displayTitleAttributed(for: entry, font: titleLabel.font, dark: traitCollection.userInterfaceStyle == .dark)
             titleGIFOverlay.attach(to: titleLabel, gifKeys: entry.images ?? [])
             metaLabel.text = BearyPlazaCarouselText.metaText(for: entry)
             bodyButton.accessibilityLabel = String(format: NSLocalizedString("plaza.featured.a11y", comment: ""), BearyEntryTitle.displayTitle(for: entry, maxLength: 30, skipEmptyLines: true))
-        case .historyToday(let payload):
-            if let payload = payload, let event = payload.displayEvents.first {
-                // 防御：展示层已把有事件的 payload 拆成 historyTodayEvent，
-                // 正常走不到这里；万一走到，按首个事件卡渲染。
-                showHistoryEvent(payload: payload, event: event)
-            } else {
-                // 未加载：眉标给标题、副行明说正在加载，不编一条假事件；
-                // 标题行藏起，不留孤零零的日期。
-                textStack.isHidden = false
-                historyContainer.isHidden = true
-                eyebrowLabel.isHidden = false
-                eyebrowLabel.text = NSLocalizedString("historyToday.title", comment: "")
-                titleLabel.isHidden = true
-                metaLabel.isHidden = false
-                metaLabel.text = NSLocalizedString("historyToday.loading", comment: "")
-                bodyButton.accessibilityLabel = String(format: NSLocalizedString("historyToday.carousel_a11y", comment: ""), NSLocalizedString("historyToday.title", comment: ""), NSLocalizedString("historyToday.loading", comment: ""))
-            }
-        case .historyTodayEvent(let payload, let index):
-            showHistoryEvent(payload: payload, event: payload.displayEvents[index])
         case .blindBox:
             textStack.isHidden = false
-            historyContainer.isHidden = true
             // 盲盒页不用眉标行（标题本身就是“盲盒交换”）；副行是今日计数，
             // 已换完追加原小卡已换态文案，未登录追加登录提示。
             eyebrowLabel.isHidden = true
@@ -803,52 +506,12 @@ final class BearyPlazaCarouselCell: UICollectionViewCell {
         case .wishWall:
             // 只有标题一行：眉标与副行都藏起，不留空行。
             textStack.isHidden = false
-            historyContainer.isHidden = true
             eyebrowLabel.isHidden = true
             titleLabel.isHidden = false
             titleLabel.text = NSLocalizedString("carousel.wishwall.title", comment: "")
             metaLabel.isHidden = true
             bodyButton.accessibilityLabel = titleLabel.text
         }
-    }
-
-    /// 历史事件卡：左列竖排农历（缺省不显示竖列）＋右列公历小字／年份＋标题／小熊评论。
-    /// 竖列 11pt 粗体逐字排：农历最多 5 字约 66pt，塞得进 76 卡高；无农历时竖列隐藏、
-    /// 公历日期进右列首行。字号与行距只走语义入口，不动规范。
-    private func showHistoryEvent(payload: BearyHistoryToday, event: BearyHistoryTodayEventDetail) {
-        textStack.isHidden = true
-        historyContainer.isHidden = false
-        for view in historyRailStack.arrangedSubviews {
-            historyRailStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        if let lunarDay = payload.lunarDay {
-            for character in lunarDay {
-                let label = UILabel()
-                label.font = BearyDynamicType.liveBadgeFont()
-                label.adjustsFontForContentSizeCategory = true
-                label.textColor = BearyColors.ink
-                label.textAlignment = .center
-                label.text = String(character)
-                historyRailStack.addArrangedSubview(label)
-            }
-            historyRailStack.isHidden = false
-        } else {
-            historyRailStack.isHidden = true
-        }
-        historyDateLabel.text = NSLocalizedString("historyToday.title", comment: "")
-        if let year = event.year {
-            historyTitleLabel.text = String(format: NSLocalizedString("historyToday.carousel_title", comment: ""), year, event.text)
-        } else {
-            historyTitleLabel.text = event.text
-        }
-        if let comment = event.comment, !comment.isEmpty {
-            historyCommentLabel.text = comment
-            historyCommentLabel.isHidden = false
-        } else {
-            historyCommentLabel.isHidden = true
-        }
-        bodyButton.accessibilityLabel = String(format: NSLocalizedString("historyToday.carousel_a11y", comment: ""), NSLocalizedString("historyToday.title", comment: ""), historyTitleLabel.text ?? "")
     }
 
     @objc private func bodyTapped() {
