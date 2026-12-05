@@ -227,7 +227,7 @@ final class BearyLocalNotifications: NSObject {
                         // 只开刚答应的写作提醒一项；其余三项不动（默认关，设置里按需开）。
                         self.setEnabled(true, for: .dailyReminder)
                         self.requestAuthorizationIfNeeded {
-                            BearyToast.show(in: presenter.view, message: "通知权限未开启，去系统设置里打开才生效", actionTitle: "去设置") { [weak self] in
+                            BearyToast.show(in: presenter.view, message: NSLocalizedString("local_notifications.permission_denied_toast", comment: ""), actionTitle: NSLocalizedString("local_notifications.go_to_settings", comment: "")) { [weak self] in
                                 self?.openSystemSettings()
                             }
                         }
