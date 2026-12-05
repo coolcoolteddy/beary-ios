@@ -10250,7 +10250,7 @@ class BearyProfileViewController: UIViewController {
         guard !pinBusy else { return }
         if entry.isPinned {
             performPinToggle(entry: entry, pinning: false, previousPinnedId: nil)
-        } else if let oldId = BearyDiaryPin.existingPinnedId(excluding: entryId, in: diaryEntries) {
+        } else if !BearyPlusGate.hidePlusForLaunch, let oldId = BearyDiaryPin.existingPinnedId(excluding: entryId, in: diaryEntries) {
             BearyDiaryPin.confirmReplacement(from: self) { [weak self] confirmed in
                 guard confirmed else { return }
                 self?.performPinToggle(entry: entry, pinning: true, previousPinnedId: oldId)
@@ -11697,6 +11697,14 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
     /// 隐藏、不留空位（BearyCrownView 既定契约）。
     private func updateCrownDisplay() {
         guard let profileValue = profile else { return }
+        // 1.0 上线总开关：皇冠不显示（本人页未点亮态也不留）。
+        if BearyPlusGate.hidePlusForLaunch {
+            crownView.allowsAnimation = false
+            crownView.isHidden = true
+            crownView.alpha = 1
+            crownView.stop()
+            return
+        }
         let isPlus = BearyDeveloperMode.effectivePlus(profileValue.plus ?? false)
         if isPlus {
             crownView.allowsAnimation = true
@@ -11723,6 +11731,7 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
     /// Plus 页入口①：个人页皇冠点按进 Plus 页。呈现口径与景深背景新页同款
     /// （窄屏全屏＋左边缘右滑，宽屏默认呈现）；页内状态取当前 profile.plus。
     private func presentPlusPage() {
+        guard !BearyPlusGate.hidePlusForLaunch else { return }
         guard presentedViewController == nil else { return }
         let page = BearyPlusPageViewController(isPlus: BearyDeveloperMode.effectivePlus(profile?.plus == true))
         if traitCollection.horizontalSizeClass == .compact {

@@ -2625,7 +2625,7 @@ class BearyDiaryCardCell: UITableViewCell {
         // 无残留空位：crownView 是 titleStack 的 arrangedSubview，隐藏后 stack 自动
         // 将其尺寸压为 0，间距只算在可见项之间；19pt 宽约束是 999 优先级，不与压零冲突。
         nameLabel.text = authorNameValue
-        setCrownHidden((entry.authorPlus ?? 0) != 1 || !crownView.hasCrown)
+        setCrownHidden(BearyPlusGate.hidePlusForLaunch || (entry.authorPlus ?? 0) != 1 || !crownView.hasCrown)
 
         // F3：日记时间（2026-11-25 Li 定）：7 天内相对、7 天外“/”绝对日期，不带时分；
         // 见 BearyVisibilityText.diaryTimeString。广场卡有效公开且有 publishedAt 时
@@ -2862,7 +2862,7 @@ class BearyDiaryCardCell: UITableViewCell {
     private func rowCrownHiddenUpdate(entry: Entry) {
         // 个人主页原口径：authorPlus==0 即隐藏；合并后补 Feed 的资产缺失守卫
         // （资产缺失时不再留 19pt 空盒，资产在时行为一字不动）。
-        setCrownHidden((entry.authorPlus ?? 0) == 0 || !crownView.hasCrown)
+        setCrownHidden(BearyPlusGate.hidePlusForLaunch || (entry.authorPlus ?? 0) == 0 || !crownView.hasCrown)
     }
 
     // MARK: - 图片条（94 包槽位复用，两页同款；失败重试 Feed 口径）

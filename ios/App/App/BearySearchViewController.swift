@@ -3514,7 +3514,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 服务端未下发字段时不亮——防御写法，见 SearchUser.plus 注释）。
         let crownView = BearyCrownView()
         crownView.translatesAutoresizingMaskIntoConstraints = false
-        crownView.isHidden = !(user.plus == true)
+        crownView.isHidden = BearyPlusGate.hidePlusForLaunch || !(user.plus == true)
         let crownWrapView = UIView()
         crownWrapView.translatesAutoresizingMaskIntoConstraints = false
         crownWrapView.isHidden = crownView.isHidden

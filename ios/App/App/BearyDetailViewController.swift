@@ -2207,7 +2207,7 @@ final class BearyDetailViewController: UIViewController {
             setRecipientRowAccessibility(tappable: false)
         }
         // Plus 皇冠按 authorPlus 显示（徽章已下线摘掉，皇冠不受影响）。
-        setCrownHidden((entry.authorPlus ?? 0) != 1 || !crownView.hasCrown)
+        setCrownHidden(BearyPlusGate.hidePlusForLaunch || (entry.authorPlus ?? 0) != 1 || !crownView.hasCrown)
         renderWeatherTemp()
         moodStack.isHidden = true
         moodLabel.text = nil

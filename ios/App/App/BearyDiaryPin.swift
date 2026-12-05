@@ -5,6 +5,7 @@ import UIKit
 /// - 置顶／取消置顶入口只留个人页卡片 ⋯ 菜单：未置顶显“置顶”，已置顶显“取消置顶”，只对本人日记出现，点按即时生效（乐观更新）。
 /// - 置顶标识仅限个人页：时间线／详情／广场均不画图钉与“置顶”文字。
 /// - 最多 1 个：置顶新篇时旧篇自动取消；App 端替换先弹确认（见 confirmReplacement），取消时绝不调 pin 接口。
+///   1.0 上线总开关（BearyPlusGate.hidePlusForLaunch）开时按 Plus 档放开：不弹替换确认、最多 3 篇（服务端 pin_limit 兜底）。
 /// - 仅本人可置顶自己的日记（菜单行门禁＋服务端作者校验）。
 /// - 图标走官方 icon_pin（BearyFeedIconCache／BearyIconImages 同款缓存口径），不得自绘。
 /// - 本文件只放 App target（依赖 SessionManager／BearyToast 等 App 内类型，与 BearyFriends.swift 同例，不进测试 target）。

@@ -543,8 +543,12 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
 
     @objc private func uploadQualityRowTapped() {
         let current = BearyUploadQuality.current
+        // 1.0 上线总开关：原图人人可选，选项标题不带“（Plus）”。
+        let originalTitle = BearyPlusGate.hidePlusForLaunch
+            ? NSLocalizedString("settings.upload_quality.original", comment: "")
+            : NSLocalizedString("settings.upload_quality.original_plus", comment: "")
         let actions: [BearyConfirmSheet.Action] = [
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.upload_quality.original_plus", comment: ""), style: .default, handler: { [weak self] in
+            BearyConfirmSheet.Action(title: originalTitle, style: .default, handler: { [weak self] in
                 guard let self = self else { return }
                 guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
                     BearyToast.show(in: self.view, message: NSLocalizedString("settings.upload_quality.plus_required", comment: ""), actionTitle: NSLocalizedString("settings.upload_quality.learn_plus", comment: "")) { [weak self] in
@@ -565,6 +569,7 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
 
     /// Plus 页（编辑器 presentPlusPage 同款呈现：窄屏全屏＋左缘右滑、宽屏默认呈现）。
     private func presentPlusPage() {
+        guard !BearyPlusGate.hidePlusForLaunch else { return }
         guard presentedViewController == nil else { return }
         let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
         if traitCollection.horizontalSizeClass == .compact {

@@ -580,7 +580,7 @@ final class BearyWishWallViewController: UIViewController {
         createButton.addTarget(self, action: #selector(createTapped), for: .touchUpInside)
         refreshPlusGate()
         wishEmptyStateView.translatesAutoresizingMaskIntoConstraints = false
-        wishEmptyStateView.configure(kind: .empty, title: "还没有愿望", subtitle: "Plus 会员可以发起第一个", iconName: nil, actionTitle: nil)
+        wishEmptyStateView.configure(kind: .empty, title: "还没有愿望", subtitle: BearyPlusGate.hidePlusForLaunch ? nil : "Plus 会员可以发起第一个", iconName: nil, actionTitle: nil)
         wishEmptyStateView.isHidden = true
         // P2-18：失败态的文案与重试动作与旧口径一致（“加载失败”/“重试”），加载态只留转圈、不配文字；
         // 仅承载体换成 BearyStateView；空态走 wishEmptyStateView（见下），不进本视图。

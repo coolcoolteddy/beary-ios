@@ -23,6 +23,14 @@ import UIKit
 /// 本身继续读真实 plus（见 `isRealPlus`），统一门全开时皇冠也不跟着亮。
 enum BearyPlusGate {
 
+    /// 1.0 上线总开关（2026-12-05 Li 定）：藏 Plus 展示面、功能门强制全开。
+    /// 开（true）时：canUsePlusFeature 一律回 true（九宫格／原图上传／景深背景／
+    /// 编辑时限／许愿墙发起／视频日记／小组件锁态全放开）；各展示面（皇冠、设置 Plus
+    /// 入口、首页礼物钮、Plus 页入口、Plus 角标／文案、付费提示）另在调用处读本开关隐藏。
+    /// 恢复方法：Plus 上线时只改这一处为 false，展示面放回、门恢复真实 Plus 判断，
+    /// 不用重写功能逻辑。
+    static let hidePlusForLaunch = true
+
     /// 测试版判定：与 beta 徽标同款口径（SceneDelegate.shouldShowBetaBadge）——
     /// Info.plist 的 BearyDistributionChannel 为 "appstore" 即商店版，其余
     /// （beta／缺失）即测试版（TF）。商店版打包时把该值改成 "appstore"。
@@ -53,6 +61,7 @@ enum BearyPlusGate {
     /// 功能门唯一入口：测试版与商店版都走真实 Plus 判断（2026-11-30 Li 定，
     /// TF 测内购用服务端 24 小时测试有效期）。
     static func canUsePlusFeature(user: MeUser?) -> Bool {
+        if hidePlusForLaunch { return true }
         return isRealPlus(user: user)
     }
 
