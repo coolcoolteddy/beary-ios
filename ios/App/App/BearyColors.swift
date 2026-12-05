@@ -197,6 +197,8 @@ enum BearyColors {
 /// BearyPastSelf.swift 在 BearyCoreTests target 内用它，#790 修红（test 找不到 BearyCorners）。
 enum BearyCorners {
     static let single: CGFloat = 12
+    /// 小徽章圆角（Plus 页“最划算”胶囊）：6。
+    static let badge: CGFloat = 6
 }
 
 /// Application Support 目录共享入口（可复用扫查第七遍第 7 条）：
