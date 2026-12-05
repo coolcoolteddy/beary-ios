@@ -1611,7 +1611,7 @@ final class BearyChromeViewController: UIViewController {
             if self.currentPage == .notif || self.currentPage == .timeline || self.currentPage == .me || self.currentPage == .friends || self.currentPage == .conversations || self.currentPage == .messages {
                 self.showPage(.home)
             }
-            self.showToast(message: "请先登录")
+            self.showToast(message: BearyRepeatedCopy.loginRequired)
             let triggerPage = self.currentPage
             // 登录循环修：已有待触发的自动弹登录定时器时不再排队，避免多个 401
             // 各排一个定时器、关掉一个又弹一个。
@@ -1685,7 +1685,7 @@ final class BearyChromeViewController: UIViewController {
             } else if reason == "kicked" {
                 text = "已在其他设备退出，请重新登录"
             } else {
-                text = "登录已过期，请重新登录"
+                text = BearyRepeatedCopy.sessionExpiredRelogin
             }
             DispatchQueue.main.async { [weak self] in self?.showToast(message: text) }
         }
@@ -2704,7 +2704,7 @@ final class BearyChromeViewController: UIViewController {
     /// 否则取消本次自动弹登录。登录循环修：与 401 回调共用待触发标记，已有
     /// 定时器在排队时不再重复排队（toast 照常发，只不叠定时器）。
     private func showTabLoginGate() {
-        showToast(message: "请先登录")
+        showToast(message: BearyRepeatedCopy.loginRequired)
         let triggerPage = currentPage
         guard !autoLoginPromptPending else { return }
         autoLoginPromptPending = true
@@ -2828,7 +2828,7 @@ final class BearyChromeViewController: UIViewController {
                         } else if reason == "kicked" {
                             text = "已在其他设备退出，请重新登录"
                         } else {
-                            text = "登录已过期，请重新登录"
+                            text = BearyRepeatedCopy.sessionExpiredRelogin
                         }
                         DispatchQueue.main.async { [weak self] in self?.showToast(message: text) }
                     }

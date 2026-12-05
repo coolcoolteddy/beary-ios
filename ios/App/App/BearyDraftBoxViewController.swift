@@ -1558,7 +1558,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     @objc private func retryPublishTapped(_ sender: UIButton) {
         guard let draftValue = retryEntries.value(for: sender) else { return }
         if BearyPublishCenter.shared.isPublishing(draftId: draftValue.draftId) {
-            showDraftToast(message: "发布中…")
+            showDraftToast(message: BearyRepeatedCopy.publishing)
             return
         }
         // B-P0-3：重试判定走异步指纹读盘，结果经 completion 回主线程再分流。
@@ -1571,7 +1571,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
                     self?.dismissWithExitAnimation { }
                 }
             case .alreadyRunning:
-                self.showDraftToast(message: "发布中…")
+                self.showDraftToast(message: BearyRepeatedCopy.publishing)
             case .needsEditor:
                 self.exitWithUndoGuard(confirmTitle: "仍要继续") { [weak self] in
                     self?.dismissWithExitAnimation { [weak self] in
@@ -1600,7 +1600,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
                     BearyIconMotion.denyShake(on: cardView, key: "bearyDenyShake")
                 }
             }
-            showDraftToast(message: "发布中…")
+            showDraftToast(message: BearyRepeatedCopy.publishing)
             return
         }
         // G17：按 draftId 查找下标，不再依赖删除钮数组与草稿数组的下标对齐。
@@ -1656,7 +1656,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
                 if let deleteButton = strongSelf.deleteEntries.button(forID: draftValue.draftId) {
                     deleteButton.isEnabled = true
                 }
-                strongSelf.showDraftToast(message: "删除失败，请重试")
+                strongSelf.showDraftToast(message: BearyRepeatedCopy.deleteFailedRetry)
                 return
             }
             // 2026-11-14 点仍要关闭后已删草稿复活修：删盘成功即通知编辑器，

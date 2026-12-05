@@ -254,7 +254,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
                     self.refreshStarButton()
                     self.onStarChanged?(snapshotId, previousStarred)
                     self.starRequestInFlight = false
-                    BearyToast.show(in: self.view, message: "操作失败，请重试")
+                    BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
                 }
             }
         }

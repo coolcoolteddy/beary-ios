@@ -337,7 +337,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
             target = emoteCollectionView?.cellForItem(at: IndexPath(item: keyIndex + 1, section: 0)) ?? target
         }
         BearyIconMotion.playDenyShake(on: target, key: "bearyMoodPickerDeleteFailShake")
-        BearyToast.show(in: view, message: "删除失败，请重试")
+        BearyToast.show(in: view, message: BearyRepeatedCopy.deleteFailedRetry)
     }
     // MARK: - 网格
 
