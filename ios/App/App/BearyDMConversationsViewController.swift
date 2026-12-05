@@ -1117,28 +1117,25 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
     }
 
     /// 左滑删除二次确认（HIG W4）：会话含聊天记录、服务端只存 7 天，删后
-    /// 本侧记录无法恢复；先弹 action sheet，确认才走 deleteConversation
-    /// （乐观移除／失败插回／toast 原样），取消不做任何事。iPad 上以行
-    /// cell 为 popover 锚点，免得无锚点崩溃；消息页会话行共用本方法（见
-    /// BearyMessagesViewController 会话行左滑）。
+    /// 本侧记录无法恢复；先弹底部确认 sheet，确认才走 deleteConversation
+    /// （乐观移除／失败插回／toast 原样），取消不做任何事。标题／文案／回调
+    /// 与原 action sheet 一字不动，只换呈现容器（全站统一走 BearyConfirmSheet；
+    /// 底部 sheet 不用 popover 锚点，sourceView 参数仅为兼容调用方而保留）。
+    /// 消息页会话行共用本方法（见 BearyMessagesViewController 会话行左滑）。
     func confirmDeleteConversation(peerId: Int, sourceView: UIView) {
-        let sheet = UIAlertController(
+        BearyConfirmSheet.show(from: self,
             title: NSLocalizedString("dm.delete.confirm.title", comment: ""),
             message: NSLocalizedString("dm.delete.confirm.message", comment: ""),
-            preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(
-            title: NSLocalizedString("dm.delete.confirm.delete", comment: ""),
-            style: .destructive) { [weak self] _ in
-                self?.deleteConversation(peerId: peerId) { _ in }
-            })
-        sheet.addAction(UIAlertAction(
-            title: NSLocalizedString("dm.delete.confirm.cancel", comment: ""),
-            style: .cancel))
-        if let popover = sheet.popoverPresentationController {
-            popover.sourceView = sourceView
-            popover.sourceRect = sourceView.bounds
-        }
-        present(sheet, animated: BearyMotion.animated(true))
+            actions: [
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("dm.delete.confirm.delete", comment: ""),
+                    style: .destructive) { [weak self] in
+                        self?.deleteConversation(peerId: peerId) { _ in }
+                    },
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("dm.delete.confirm.cancel", comment: ""),
+                    style: .cancel),
+            ])
     }
 
     /// 左滑删除单个会话：只给「删除」一个红色动作（卡片本身不在本页）。
