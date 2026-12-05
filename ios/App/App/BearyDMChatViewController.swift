@@ -221,6 +221,10 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     /// BearyCharLimit plumbing，各留自己的上限值。
     private static let messageLimit = BearyCharLimit(2000)
     private let countLabel = UILabel()
+    /// 未回 3 条上限提示行（M19，2026-11-29 Li 定）：非互关且有未回己方消息时，
+    /// 输入框上方常驻同一句提示（与拦截 toast 同文案，走 dm.unreplied_limit）；
+    /// 对方一回／互关即隐藏。提示行浮在输入条上方、不占表高（见 updateUnrepliedHint）。
+    private let unrepliedHintLabel = UILabel()
     // 左滑回复（2026-11-26 Li 定）：回复态的目标消息（有值即正在回复），
     // 输入框上方引用条（名字＋原文第一行＋× 取消）；平时高 0 不占位。
     private var replyingTo: BearyAPI.DMMessage?
@@ -267,6 +271,18 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     /// 一次拖动的 engage 锚点：只锁一次，中途不再凭 offset/inset 阈值清掉。
     private var pullEngageTranslation: CGFloat?
     private var newMessagePillBottomConstraint: NSLayoutConstraint?
+    /// iPad 600 居中列（M11，全站同口径，见 BearyPlusBenefitsViewController）：
+    /// 宽 ≥821 时聊天列表＋输入条收成 600 居中列，≤820 全宽；两组只激活一组，
+    /// 切换在 viewDidLayoutSubviews 里整组开关，状态不变不开关，避免布局循环。
+    private var tableViewNarrowLeading: NSLayoutConstraint?
+    private var tableViewNarrowTrailing: NSLayoutConstraint?
+    private var tableViewWideWidth: NSLayoutConstraint?
+    private var tableViewWideCenterX: NSLayoutConstraint?
+    private var inputBarNarrowLeading: NSLayoutConstraint?
+    private var inputBarNarrowTrailing: NSLayoutConstraint?
+    private var inputBarWideWidth: NSLayoutConstraint?
+    private var inputBarWideCenterX: NSLayoutConstraint?
+    private var contentIsWide = false
     /// A6：未读新消息计数——用户读旧消息时回包新到的对方消息数累积于此，
     /// pill 文案即由此出（"N 条新消息"）；回到到底部/点按 pill 即清零。
     private var pendingNewMessageCount = 0
@@ -615,12 +631,25 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         NSLayoutConstraint.activate([
             // 计数与 pill 锚在输入条顶（引用条已合进输入框内，不再另占顶边）。
             countLabel.bottomAnchor.constraint(equalTo: inputBar.topAnchor, constant: -4),
-            countLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            countLabel.trailingAnchor.constraint(equalTo: inputBar.trailingAnchor, constant: -16),
             newMessagePill.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             newMessagePill.heightAnchor.constraint(equalToConstant: 32),
         ])
         newMessagePillBottomConstraint = newMessagePill.bottomAnchor.constraint(equalTo: inputBar.topAnchor, constant: -8)
         newMessagePillBottomConstraint?.isActive = true
+        // 未回提示行（M19）：与拦截 toast 同文案，浮在输入条上方、水平居中；
+        // 平时隐藏，显隐见 updateUnrepliedHint。
+        unrepliedHintLabel.translatesAutoresizingMaskIntoConstraints = false
+        unrepliedHintLabel.font = BearyDynamicType.secondaryFont()
+        unrepliedHintLabel.adjustsFontForContentSizeCategory = true
+        unrepliedHintLabel.textColor = BearyColors.gray
+        unrepliedHintLabel.text = NSLocalizedString("dm.unreplied_limit", comment: "")
+        unrepliedHintLabel.isHidden = true
+        view.addSubview(unrepliedHintLabel)
+        NSLayoutConstraint.activate([
+            unrepliedHintLabel.bottomAnchor.constraint(equalTo: inputBar.topAnchor, constant: -8),
+            unrepliedHintLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+        ])
         // 翻旧加载态浮标（见声明处注释）：悬在列表顶部，不占表高。
         olderLoadingView.translatesAutoresizingMaskIntoConstraints = false
         olderLoadingView.backgroundColor = BearyColors.ink
@@ -732,6 +761,20 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         // guide 高为 0，输入条留在底部不动；旧手算 constant（applyKeyboard）
         // 随旧帧、键盘帧与输入条相交门等手工口径一并废弃。
         inputBar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor).isActive = true
+        // iPad 600 居中列（M11）：窄／宽两组只激活一组，初始全宽；
+        // 切换见 viewDidLayoutSubviews。
+        tableViewNarrowLeading = tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor)
+        tableViewNarrowTrailing = tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        tableViewWideWidth = tableView.widthAnchor.constraint(equalToConstant: 600)
+        tableViewWideCenterX = tableView.centerXAnchor.constraint(equalTo: view.centerXAnchor)
+        inputBarNarrowLeading = inputBar.leadingAnchor.constraint(equalTo: view.leadingAnchor)
+        inputBarNarrowTrailing = inputBar.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        inputBarWideWidth = inputBar.widthAnchor.constraint(equalToConstant: 600)
+        inputBarWideCenterX = inputBar.centerXAnchor.constraint(equalTo: view.centerXAnchor)
+        tableViewNarrowLeading?.isActive = true
+        tableViewNarrowTrailing?.isActive = true
+        inputBarNarrowLeading?.isActive = true
+        inputBarNarrowTrailing?.isActive = true
         // 输入框初始一行高；后续由 updateInputTextViewHeight 按内容修正。
         inputTextViewHeightConstraint = inputTextView.heightAnchor.constraint(equalToConstant: 36)
         inputTextViewHeightConstraint?.isActive = true
@@ -747,8 +790,6 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             // 件内已有尾缘 ≤ 栏右 −16，本条收到搜索钮左侧、更紧，起作用的是本条。
             topBar.titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: searchButton.leadingAnchor, constant: -8),
             tableView.topAnchor.constraint(equalTo: permBannerView.bottomAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             // 玻璃输入条（2026-11-30）：列表伸到条底、从玻璃后方透出来；
             // 底部预留走 contentInset.bottom（见 updateNewMessagePillLayout），
             // 末条消息仍能滚到条上方；键盘升起时条贴键盘顶、列表底边同在键盘顶。
@@ -757,8 +798,6 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             emptyLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 32),
             emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
-            inputBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            inputBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             // 输入框盒子：顶／底各留 9pt；横向安全区：竖屏 safeArea 左右为 0、与原 16 内距一致；
             // 横屏时输入框不再贴圆角/刘海边缘。inputBar 本身仍铺满宽度（背景已改透明、顶线已去掉），
             // 只让盒子与发送钮的横向边界让出安全区。盒子内：引用卡片在上、输入框在下。
@@ -771,7 +810,9 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             inputTextView.leadingAnchor.constraint(equalTo: inputBoxView.leadingAnchor),
             inputTextView.trailingAnchor.constraint(equalTo: inputBoxView.trailingAnchor),
             inputTextView.bottomAnchor.constraint(equalTo: inputBoxView.bottomAnchor),
-            sendButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            // 输入条收窄时发送钮跟输入条走（锚输入条安全区；iPad 安全区横向为 0，
+            // 与原锚 view 安全区在全宽时等价，见 M11）。
+            sendButton.trailingAnchor.constraint(equalTo: inputBar.safeAreaLayoutGuide.trailingAnchor, constant: -16),
             sendButton.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor, constant: -9),
             // V6：发送钮改最小高度 32——常规字号视觉仍 32，大字号下字高超 32 时钮随内容长高不截字。
             sendButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
@@ -787,7 +828,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         // 多行时盒子占满整行、发送钮沉到盒子下方。初始单行。
         inputBoxTrailingNarrowConstraint = inputBoxView.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8)
         inputBoxTrailingNarrowConstraint?.isActive = true
-        inputBoxTrailingWideConstraint = inputBoxView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16)
+        inputBoxTrailingWideConstraint = inputBoxView.trailingAnchor.constraint(equalTo: inputBar.safeAreaLayoutGuide.trailingAnchor, constant: -16)
         inputBoxTrailingWideConstraint?.isActive = false
         sendButtonTopConstraint = sendButton.topAnchor.constraint(equalTo: inputBoxView.bottomAnchor, constant: 8)
         sendButtonTopConstraint?.isActive = false
@@ -796,10 +837,10 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         // 与沉到底部的发送钮同行分列左右，不与盒子重叠。初始显示。
         inputBoxLeadingWithPlusConstraint = inputBoxView.leadingAnchor.constraint(equalTo: plusButton.trailingAnchor, constant: Self.plusButtonGap)
         inputBoxLeadingWithPlusConstraint?.isActive = true
-        inputBoxLeadingNoPlusConstraint = inputBoxView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Self.inputBoxLeadingHidden)
+        inputBoxLeadingNoPlusConstraint = inputBoxView.leadingAnchor.constraint(equalTo: inputBar.safeAreaLayoutGuide.leadingAnchor, constant: Self.inputBoxLeadingHidden)
         inputBoxLeadingNoPlusConstraint?.isActive = false
         NSLayoutConstraint.activate([
-            plusButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Self.plusButtonLeading),
+            plusButton.leadingAnchor.constraint(equalTo: inputBar.safeAreaLayoutGuide.leadingAnchor, constant: Self.plusButtonLeading),
             plusButton.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor, constant: -9),
             plusButton.widthAnchor.constraint(equalToConstant: Self.plusButtonSide),
             plusButton.heightAnchor.constraint(equalToConstant: Self.plusButtonSide),
@@ -809,7 +850,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         // 录音条盖满输入栏：红点＋计时在左、波形居中、提示＋× 在右；
         // 波形至少 40pt 宽，窄屏时提示先截断（压缩抗性已调低）。
         NSLayoutConstraint.activate([
-            micButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -Self.micButtonTrailing),
+            micButton.trailingAnchor.constraint(equalTo: inputBar.safeAreaLayoutGuide.trailingAnchor, constant: -Self.micButtonTrailing),
             micButton.centerYAnchor.constraint(equalTo: sendButton.centerYAnchor),
             micButton.widthAnchor.constraint(equalToConstant: Self.micButtonSide),
             micButton.heightAnchor.constraint(equalToConstant: Self.micButtonSide),
@@ -1454,6 +1495,20 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // iPad 600 居中列（M11）：仅 iPad 且宽 ≥821 用 600 居中，其余用全宽；
+        // 切换时重算一次（PlusBenefits 同款口径）。
+        let wantWide = BearyDesktop.isWide(view.bounds.width)
+        if wantWide != contentIsWide {
+            contentIsWide = wantWide
+            tableViewNarrowLeading?.isActive = !wantWide
+            tableViewNarrowTrailing?.isActive = !wantWide
+            tableViewWideWidth?.isActive = wantWide
+            tableViewWideCenterX?.isActive = wantWide
+            inputBarNarrowLeading?.isActive = !wantWide
+            inputBarNarrowTrailing?.isActive = !wantWide
+            inputBarWideWidth?.isActive = wantWide
+            inputBarWideCenterX?.isActive = wantWide
+        }
         if tableView.bounds.width > 0 && pullView.frame.width != tableView.bounds.width {
             pullView.frame.size.width = tableView.bounds.width
         }
@@ -1609,8 +1664,10 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             newMessagePillBottomConstraint?.constant = newConstant
         }
         // 玻璃输入条（2026-11-30）：列表伸到条底，底部预留先垫条高、
-        // 再加 pill 所占高度；条高随输入框多行变化，刷新点见 viewDidLayoutSubviews。
-        let reserved: CGFloat = inputBar.bounds.height + (pillVisible ? (-newConstant + 32) : 0)
+        // 再加 pill 所占高度；未回提示行出现时同样预留其高度（行高＋与条的间距），
+        // 末条消息不被提示行盖住。条高随输入框多行变化，刷新点见 viewDidLayoutSubviews。
+        let hintReserved: CGFloat = unrepliedHintLabel.isHidden ? 0 : (unrepliedHintLabel.intrinsicContentSize.height + 8)
+        let reserved: CGFloat = inputBar.bounds.height + (pillVisible ? (-newConstant + 32) : 0) + hintReserved
         if tableView.contentInset.bottom != reserved {
             tableView.contentInset.bottom = reserved
             tableView.scrollIndicatorInsets.bottom = reserved
@@ -2086,6 +2143,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     /// 加号显隐唯一入口：互关未知／互关／对方已回时显示；非互关且对方
     /// 未回时隐藏。无变化时不做事（不重复播动效、不重复改约束）。
     private func updatePlusButtonVisibility(animated: Bool) {
+        // 未回提示行与加号门控共用同一刷新点（消息尾串一变即重算，见 updateUnrepliedHint）。
+        updateUnrepliedHint()
         let hasIncoming = messages.contains { $0.senderId != nil && $0.senderId != storeAccountId }
         let shouldShow = isMutual != false || hasIncoming
         guard shouldShow != plusButtonShown else { return }
@@ -2122,6 +2181,28 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         }
         updateMicButtonVisibility()
         updateInputTextViewHeight()
+    }
+
+    /// 未回己方条数（M19）：消息尾串里连续己方消息的条数；对方一回即归零。
+    /// 待发行（无服务端 id）同样计入——已乐观上表、占着未回名额。
+    /// 己方口径与本文件 cellForRow 一致（senderId == 本人 id）。
+    private func unrepliedOwnCount() -> Int {
+        var count = 0
+        for message in messages.reversed() {
+            guard message.senderId != nil && message.senderId == storeAccountId else { break }
+            count += 1
+        }
+        return count
+    }
+
+    /// 未回提示行显隐（M19，2026-11-29 Li 定）：只在非互关且有未回己方消息时
+    /// 显示（互关不受 3 条上限限制，不显示；对方一回、限制解除后消失）；
+    /// 显隐翻转时同步刷新列表底部预留，末条消息不被提示行盖住。
+    private func updateUnrepliedHint() {
+        let shouldShow = isMutual == false && unrepliedOwnCount() > 0
+        guard shouldShow != !unrepliedHintLabel.isHidden else { return }
+        unrepliedHintLabel.isHidden = !shouldShow
+        updateNewMessagePillLayout()
     }
 
     // MARK: - 私信语音录音（2026-12-02）
@@ -2367,6 +2448,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             self.tableView.reloadData()
             self.scrollToBottomIfNeeded()
             self.animateLastMineRow()
+            self.updateUnrepliedHint()
             self.uploadAudioForPending(key: key, audioData: audioData, duration: duration)
         }
     }
@@ -2824,6 +2906,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             self.tableView.reloadData()
             self.scrollToBottomIfNeeded()
             self.animateLastMineRow()
+            self.updateUnrepliedHint()
             self.uploadImageForPending(key: key, prepared: prepared, thumbData: thumbData)
         }
     }
@@ -3437,6 +3520,13 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             BearyToast.show(in: view, message: String(format: NSLocalizedString("dm.message_over_limit", comment: ""), Self.messageLimit.value))
             return
         }
+        // 未回 3 条上限（M19，2026-11-29 Li 定）：非互关时对方没回之前一个会话
+        // 最多发 3 条，第 4 条起拦截并讲清限制；互关不受此限制（isMutual 未确认时
+        // 不拦，与加号门控同款 fail-open）。
+        guard isMutual != false || unrepliedOwnCount() < 3 else {
+            BearyToast.show(in: view, message: NSLocalizedString("dm.unreplied_limit", comment: ""))
+            return
+        }
         guard SessionManager.shared.isLoggedIn else {
             onRequireLogin?()
             return
@@ -3513,6 +3603,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             self.tableView.reloadData()
             self.scrollToBottomIfNeeded()
             self.animateLastMineRow()
+            self.updateUnrepliedHint()
             // 回包仍用点击时捕获的账号 + 代次校验（落盘前已复查过一次，
             // 见 isRequestCurrent）。
             let requestAccountId = submitAccountId
@@ -3784,6 +3875,14 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         guard !body.isEmpty || isPeerMessage else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
             var children: [UIAction] = []
+            // 长按菜单加「回复」：走与左滑同一 beginReply 路径；只有服务端行
+            // （有 id）能被回复，待发行无 id，不进回复态（与左滑同口径）。
+            if message.id != nil {
+                let reply = UIAction(title: NSLocalizedString("dm.reply.action", comment: "")) { [weak self] _ in
+                    self?.beginReply(to: message)
+                }
+                children.append(reply)
+            }
             if !body.isEmpty {
                 let copy = UIAction(title: "复制") { [weak self] _ in
                     UIPasteboard.general.string = body
