@@ -6,7 +6,7 @@ import CryptoKit
 ///
 /// 全屏容器：上方是一张可上滑的欢迎卡片（广场公开日记横向从右往左漂移＋beary 横版
 /// logo＋底部橙色拖钮＋抓手），卡片下方是登录区（「把日子留在这里。」＋邮箱登录黑钮
-/// ＋Apple／Google／Passkey 三枚等宽胶囊＋「以游客身份继续」小字链接＋法律行）。
+/// ＋官方 Apple 钮（加宽）／Google／Passkey 两枚胶囊＋「以游客身份继续」小字链接＋法律行）。
 /// 飘卡是真实日记卡的小尺寸形态（头像＋昵称＋日期＋正文＋配图，操作行整行不要、
 /// 不可点），轨道纵向位置随机；卡片可以经过左上角取消钮下方（钮浮在上面）。
 /// 卡片与登录区靠微明度区分（卡片白 bg、登录区 surface1，预览 v3 实测）。
@@ -45,7 +45,9 @@ final class BearyWelcomeViewController: UIViewController {
     private let loginTitleLabel = UILabel()
     private let emailButton = BearyHit44Button()
     private let socialRow = UIStackView()
-    private let appleButton = BearyHit44Button()
+    /// Apple 登录钮（官方 ASAuthorizationAppleIDButton，见 installAppleButton）：
+    /// 样式随深浅模式重建（浅色黑／深色白），故用 var。
+    private var appleButton: ASAuthorizationAppleIDButton!
     private let googleButton = BearyHit44Button()
     private let passkeyButton = BearyHit44Button()
     /// 游客入口：三枚胶囊下面的小字链接（2026-12-01 Li 定：右下角改 Passkey 后游客挪到这里）。
@@ -183,10 +185,14 @@ final class BearyWelcomeViewController: UIViewController {
         }
         layoutDriftCards()
         startDriftIfNeeded()
-        // 半高药丸圆角（lint 口径：写 height/2 表达式，不写字面量）。
-        for pill in [emailButton, appleButton, googleButton, passkeyButton, dragButton] {
-            pill.layer.cornerRadius = pill.bounds.height / 2
+        // 登录钮 single 12（unslop 02／21／22，与 BearyButton 三款同口径）；
+        // Apple 钮的圆角走它自己的 cornerRadius 属性（installAppleButton 里设），不在这里改。
+        // 拖钮是 52 圆钮、抓手是 5 高细条，两者半高圆角是自身形态（lint 口径：
+        // 写 height/2 表达式，不写字面量），不动。
+        for button in [emailButton, googleButton, passkeyButton] {
+            button.layer.cornerRadius = BearyCorners.single
         }
+        dragButton.layer.cornerRadius = dragButton.bounds.height / 2
         grabberButton.layer.cornerRadius = grabberButton.bounds.height / 2
         dragGradientLayer?.frame = dragButton.bounds
         dragGradientLayer?.cornerRadius = dragButton.bounds.height / 2
@@ -240,7 +246,7 @@ final class BearyWelcomeViewController: UIViewController {
         emailButton.addTarget(self, action: #selector(emailButtonTapped), for: .touchUpInside)
         loginStack.addArrangedSubview(emailButton)
 
-        // Apple／Google／游客：一行三枚等宽胶囊，图标 24 居中。
+        // Apple 官方钮（加宽）＋Google／Passkey 两枚胶囊：一行三钮，图标 24 居中。
         socialRow.translatesAutoresizingMaskIntoConstraints = false
         socialRow.axis = .horizontal
         socialRow.alignment = .fill
@@ -248,29 +254,11 @@ final class BearyWelcomeViewController: UIViewController {
         socialRow.spacing = BearySpace.md
         loginStack.addArrangedSubview(socialRow)
 
-        // Apple：官方品牌资产（SF Symbol apple.logo，系统自带 Apple 标志，
-        // 不是手绘；品牌规范要求 logo＋文字或官方按钮，见本方法注释）。
-        // 预览 v3 定版为 logo-only 胶囊（Li 已点头），先按预览做；
-        // 若要改回官方 ASAuthorizationAppleIDButton（含文字），只换本钮。
-        appleButton.translatesAutoresizingMaskIntoConstraints = false
-        appleButton.backgroundColor = BearyColors.surface2
-        appleButton.bearyAddPressFeedback()
-        appleButton.accessibilityLabel = NSLocalizedString("login.welcome.apple", comment: "")
-        let appleIcon = UIImageView(image: UIImage(systemName: "apple.logo"))
-        appleIcon.translatesAutoresizingMaskIntoConstraints = false
-        appleIcon.tintColor = BearyColors.ink
-        appleIcon.contentMode = .scaleAspectFit
-        appleIcon.isUserInteractionEnabled = false
-        appleButton.addSubview(appleIcon)
-        NSLayoutConstraint.activate([
-            appleIcon.centerXAnchor.constraint(equalTo: appleButton.centerXAnchor),
-            appleIcon.centerYAnchor.constraint(equalTo: appleButton.centerYAnchor),
-            appleIcon.widthAnchor.constraint(equalToConstant: 24),
-            appleIcon.heightAnchor.constraint(equalToConstant: 24),
-            appleButton.heightAnchor.constraint(equalToConstant: 58),
-        ])
-        appleButton.addTarget(self, action: #selector(appleLoginTapped), for: .touchUpInside)
-        socialRow.addArrangedSubview(appleButton)
+        // Apple：官方 ASAuthorizationAppleIDButton（C1 拒审修，2026-12-05 Li 定改）——
+        // 自绘 logo-only 胶囊＋SF Symbol apple.logo、无文字、三枚等宽单枚约 111pt，
+        // 低于 HIG 140pt 下限；预览 v3 的 logo-only 定版随之作废。官方钮自带
+        // logo＋文字（按系统语言本地化），见 installAppleButton。
+        installAppleButton()
 
         // Google：官方品牌资产（Google「G」标志，官方 SVG 转 PNG，
         // 见 icon_google.imageset；不是手绘）。
@@ -313,11 +301,10 @@ final class BearyWelcomeViewController: UIViewController {
         ])
         passkeyButton.addTarget(self, action: #selector(passkeyButtonTapped), for: .touchUpInside)
         socialRow.addArrangedSubview(passkeyButton)
-        // 三个钮统一样式：等宽胶囊、均匀间距（Passkey 与 Apple／Google 同款）。
-        appleButton.widthAnchor.constraint(equalTo: googleButton.widthAnchor).isActive = true
+        // 两枚胶囊等宽（Google 与 Passkey 同款）；Apple 钮占行宽 44%，见 installAppleButton。
         googleButton.widthAnchor.constraint(equalTo: passkeyButton.widthAnchor).isActive = true
 
-        // 游客入口：三枚胶囊下面的小字链接（点按即游客态，与旧游客钮同一回调）。
+        // 游客入口：社交行下面的小字链接（点按即游客态，与旧游客钮同一回调）。
         guestLinkButton.translatesAutoresizingMaskIntoConstraints = false
         guestLinkButton.setTitle(NSLocalizedString("login.welcome.guest_continue", comment: ""), for: .normal)
         guestLinkButton.setTitleColor(BearyColors.gray, for: .normal)
@@ -355,6 +342,48 @@ final class BearyWelcomeViewController: UIViewController {
         ])
     }
 
+    /// Apple 登录钮（C1 拒审修，2026-12-05 Li 定改；预览 v3 的 logo-only 定版作废）：
+    /// 官方 ASAuthorizationAppleIDButton，自带 logo＋文字（按系统语言本地化）。
+    /// 样式随深浅模式走，与邮箱黑钮的 ink 同款——浅色黑、深色白（.black 在深色
+    /// surface1 #18181C 上几乎看不出钮界，故深色改 .white）；style 只在初始化时定，
+    /// 深浅切换时重建本钮（traitCollectionDidChange）。
+    /// 宽占社交行 44%（390 屏约 158pt、360 屏约 144pt，320 屏下限 140pt 兜底，
+    /// 恒 ≥ HIG 140pt 下限）；与 Google／Passkey 同高 58，prominence 不小于竞品钮。
+    /// 圆角 single 12（与登录钮同口径，走钮自己的 cornerRadius 属性，不走 layer）。
+    private func installAppleButton() {
+        if let old = appleButton {
+            old.removeFromSuperview()
+        }
+        let style: ASAuthorizationAppleIDButton.Style =
+            traitCollection.userInterfaceStyle == .dark ? .white : .black
+        let button = ASAuthorizationAppleIDButton(authorizationButtonType: .signIn, authorizationButtonStyle: style)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.cornerRadius = BearyCorners.single
+        // 官方钮自带一条 required 宽约束（2019 beta 遗留，见 q42 实录），先停掉
+        // 再加自己的，否则与 44% 约束打架；现行 iOS 上该约束一般已不存在，本循环只是防守。
+        for constraint in button.constraints where constraint.firstAttribute == .width {
+            constraint.isActive = false
+        }
+        button.addTarget(self, action: #selector(appleLoginTapped), for: .touchUpInside)
+        socialRow.insertArrangedSubview(button, at: 0)
+        let appleWidth = button.widthAnchor.constraint(equalTo: socialRow.widthAnchor, multiplier: 0.44)
+        appleWidth.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            appleWidth,
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 140),
+            button.heightAnchor.constraint(equalToConstant: 58),
+        ])
+        appleButton = button
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // 深浅切换时重建 Apple 钮（style 只在初始化时定）；未建钮时不做。
+        guard isViewLoaded, appleButton != nil,
+              traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
+        installAppleButton()
+    }
+
     // MARK: - 欢迎卡片
 
     private func buildCard() {
@@ -390,8 +419,8 @@ final class BearyWelcomeViewController: UIViewController {
             driftZone.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
             driftZone.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
         ])
-        // 取数回来前先放六张柔和占位卡，页面不空。
-        rebuildDriftCards(entries: nil)
+        // 漂移区初始留空（unslop 02／L-08：不放灰线占位卡；取到数后建真实日记卡，
+        // 拿不到数据时飘卡直接不出现）。
 
         // 底部淡出渐变（漂移卡片在 logo 区上方淡出；预览 welcome-content 的渐变，
         // 底部 88% 实色、顶部 12% 淡出；top 约束在 bottomStack 建好后补，见本方法末尾）。
@@ -420,8 +449,8 @@ final class BearyWelcomeViewController: UIViewController {
             bottomFadeView.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
         ])
 
-        // logo：贴底一组的头一项（2026-12-01 Li 定去掉大标题标语；
-        // wordmark 宽 92 高约 33；标语去掉后 logo 随贴底组下移，大致落到原来标题块的位置）。
+        // logo：贴底一组的第二项（unslop 02：logo 下移至拖钮下方，贴近登录区标语；
+        // wordmark 宽 92 高约 33；2026-12-01 Li 定去掉大标题标语）。
         logoImageView.translatesAutoresizingMaskIntoConstraints = false
         logoImageView.image = UIImage(named: "LogoHorizontal")
         logoImageView.contentMode = .scaleAspectFit
@@ -452,8 +481,9 @@ final class BearyWelcomeViewController: UIViewController {
         // 下箭头：icon_chevron_down（白字下箭头，不是勾）。根因：本 image view
         // 漏了 translatesAutoresizingMaskIntoConstraints = false，居中约束被
         // autoresizing 约束顶掉，箭头钉在钮左上角、一半露在圆圈外；补上即居中。
-        // 圆钮本身位置不动（贴底组：贴底 24＋抓手 5＋间距 xl＋钮高 52，圆心约 799pt，
-        // 与预览 v3 一致）。
+        // 圆钮位置（unslop 02 后：贴底组改拖钮在上、logo 在下，贴底改 0，
+        // 钮上移约 17pt；贴底 0＋抓手 5＋间距 sm＋logo 33＋间距 xl＋钮高 52，圆心约 782pt，
+        // 不再是预览 v3 的 799pt）。
         let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_down", pointSize: 22))
         chevron.translatesAutoresizingMaskIntoConstraints = false
         chevron.tintColor = .white
@@ -492,16 +522,18 @@ final class BearyWelcomeViewController: UIViewController {
         grabberTap.require(toFail: grabberPan)
         grabberButton.addGestureRecognizer(grabberTap)
 
-        // 贴底一组：wordmark（20）拖钮（20）抓手，贴底 24（预览 welcome-content；
-        // 2026-12-01 去掉标语后 logo 与拖钮间距改 xl，logo 大致落到原来标题块的位置）。
+        // 贴底一组：拖钮（20）wordmark（8）抓手，贴底 0（预览 welcome-content；
+        // unslop 02：logo 下移至拖钮下方、贴近登录区标语，logo 与标语间距约 45pt；
+        // 居中构图保留。抓手贴住卡片底边。2026-12-01 去掉标语后 logo 随贴底组下移，
+        // 大致落到原来标题块的位置）。
         bottomStack.translatesAutoresizingMaskIntoConstraints = false
         bottomStack.axis = .vertical
         bottomStack.alignment = .center
-        bottomStack.addArrangedSubview(logoImageView)
         bottomStack.addArrangedSubview(dragButton)
+        bottomStack.addArrangedSubview(logoImageView)
         bottomStack.addArrangedSubview(grabberButton)
-        bottomStack.setCustomSpacing(BearySpace.xl, after: logoImageView)
         bottomStack.setCustomSpacing(BearySpace.xl, after: dragButton)
+        bottomStack.setCustomSpacing(BearySpace.sm, after: logoImageView)
         cardView.addSubview(bottomStack)
         NSLayoutConstraint.activate([
             logoImageView.widthAnchor.constraint(equalToConstant: 92),
@@ -510,7 +542,7 @@ final class BearyWelcomeViewController: UIViewController {
             grabberButton.heightAnchor.constraint(equalToConstant: 5),
             bottomStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 26),
             bottomStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -26),
-            bottomStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -24),
+            bottomStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
         ])
         // 淡出渐变从贴底组顶起（只在 logo 区上方淡出；-60 会让不透明区从 logo 上方约 29pt 处就开始，吃掉漂移卡底部的日期）。
         bottomFadeView.topAnchor.constraint(equalTo: bottomStack.topAnchor).isActive = true
@@ -574,62 +606,13 @@ final class BearyWelcomeViewController: UIViewController {
 
     // MARK: - 广场日记卡片
 
-    /// 占位卡（取数前）：与飘卡同结构（头像圆＋三条灰线），页面不空。
-    private func makePlaceholderCard() -> UIView {
-        let card = UIView()
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.backgroundColor = BearyColors.bg
-        card.layer.cornerRadius = Self.driftCardRadius
-        card.clipsToBounds = true
-        let avatarDot = UIView()
-        avatarDot.translatesAutoresizingMaskIntoConstraints = false
-        avatarDot.backgroundColor = BearyColors.surface2
-        avatarDot.layer.cornerRadius = Self.driftAvatarSize / 2
-        avatarDot.clipsToBounds = true
-        card.addSubview(avatarDot)
-        let nameBar = UIView()
-        nameBar.translatesAutoresizingMaskIntoConstraints = false
-        nameBar.backgroundColor = BearyColors.surface2
-        nameBar.layer.cornerRadius = BearySpace.xs / 2
-        card.addSubview(nameBar)
-        let lineOne = UIView()
-        lineOne.translatesAutoresizingMaskIntoConstraints = false
-        lineOne.backgroundColor = BearyColors.surface2
-        lineOne.layer.cornerRadius = BearySpace.xs / 2
-        card.addSubview(lineOne)
-        let lineTwo = UIView()
-        lineTwo.translatesAutoresizingMaskIntoConstraints = false
-        lineTwo.backgroundColor = BearyColors.surface2
-        lineTwo.layer.cornerRadius = BearySpace.xs / 2
-        card.addSubview(lineTwo)
-        NSLayoutConstraint.activate([
-            avatarDot.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.md),
-            avatarDot.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
-            avatarDot.widthAnchor.constraint(equalToConstant: Self.driftAvatarSize),
-            avatarDot.heightAnchor.constraint(equalToConstant: Self.driftAvatarSize),
-            nameBar.centerYAnchor.constraint(equalTo: avatarDot.centerYAnchor),
-            nameBar.leadingAnchor.constraint(equalTo: avatarDot.trailingAnchor, constant: BearySpace.sm),
-            nameBar.widthAnchor.constraint(equalToConstant: 72),
-            nameBar.heightAnchor.constraint(equalToConstant: BearySpace.xs),
-            lineOne.topAnchor.constraint(equalTo: avatarDot.bottomAnchor, constant: BearySpace.sm),
-            lineOne.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
-            lineOne.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.md),
-            lineOne.heightAnchor.constraint(equalToConstant: BearySpace.xs),
-            lineTwo.topAnchor.constraint(equalTo: lineOne.bottomAnchor, constant: BearySpace.sm),
-            lineTwo.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
-            lineTwo.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.xl),
-            lineTwo.heightAnchor.constraint(equalToConstant: BearySpace.xs),
-            lineTwo.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.md),
-        ])
-        return card
-    }
-
     private func fetchPlazaEntries() {
         BearyAPI.shared.fetchEntries(scope: .plaza, limit: 6) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 guard case .success(let list) = result, let entries = list.entries, !entries.isEmpty else {
-                    // 取数失败／空：占位卡留着，欢迎页不因此坏掉。
+                    // 取数失败／空：飘卡直接不出现（unslop 02／L-08：不再用灰线占位卡），
+                    // 漂移区留空，欢迎页不因此坏掉。
                     return
                 }
                 strongSelf.rebuildDriftCards(entries: Array(entries.prefix(6)))
@@ -868,23 +851,19 @@ final class BearyWelcomeViewController: UIViewController {
 
     // MARK: - 漂移（6 张卡横向从右往左匀速漂移）
 
-    /// 重建漂移卡片（entries 为 nil＝占位卡）；只建视图，布帧与启动动画在 viewDidLayoutSubviews 里做。
-    /// 轨道只在首次生成（取数前后复用同一组随机位置，卡片不因取数跳轨道）。
-    private func rebuildDriftCards(entries: [Entry]?) {
+    /// 重建漂移卡片；只建视图，布帧与启动动画在 viewDidLayoutSubviews 里做。
+    /// 取到真实日记才建飘卡（unslop 02／L-08：没有灰线占位卡；取数失败／空时
+    /// 不调本方法，漂移区直接留空）。entries 不足 6 篇时只建实有篇数，
+    /// 轨道按实有篇数重抽（不拿占位卡凑数）。
+    private func rebuildDriftCards(entries: [Entry]) {
         driftCards.forEach { $0.wrap.removeFromSuperview() }
         driftCards = []
         driftCardConstraints = []
         driftVersion += 1
-        if driftTracks.isEmpty {
-            driftTracks = Self.makeDriftTracks()
-        }
-        for (index, _) in driftTracks.enumerated() {
-            let card: UIView
-            if let entries = entries, index < entries.count {
-                card = makeDiaryCard(entry: entries[index])
-            } else {
-                card = makePlaceholderCard()
-            }
+        let cards = Array(entries.prefix(Self.driftTrackCount))
+        driftTracks = Self.makeDriftTracks(count: cards.count)
+        for entry in cards {
+            let card = makeDiaryCard(entry: entry)
             let built = driftCardWrap(card: card)
             driftZone.addSubview(built.wrap)
             // wrap 与 driftZone 的约束须在入树后再激活（激活前两者无共同祖先）。
@@ -900,9 +879,10 @@ final class BearyWelcomeViewController: UIViewController {
 
     /// 随机生成横向轨道：纵向位置分数排好序、两两至少隔开 0.1（约 60pt，
     /// 卡片不全挤在一条路上）；卡宽、相位、速度系数各随机。
-    private static func makeDriftTracks() -> [DriftTrack] {
+    /// count 恒等于实有飘卡数（不足 6 篇时不凑数，见 rebuildDriftCards）。
+    private static func makeDriftTracks(count: Int) -> [DriftTrack] {
         var fractions: [CGFloat] = []
-        while fractions.count < driftTrackCount {
+        while fractions.count < count {
             let candidate = CGFloat.random(in: 0...1)
             guard fractions.allSatisfy({ abs($0 - candidate) >= 0.1 }) else { continue }
             fractions.append(candidate)
