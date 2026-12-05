@@ -1537,6 +1537,35 @@ class BearyProfileViewController: UIViewController {
         stackValue.spacing = 6
         return stackValue
     }()
+    /// 那年今日卡标签行（卡片 refreshTagsRow 同款）：横向滚动 chips，点按进
+    /// 标签聚合页；无标签时整行隐藏、不占位。注意：行放在卡片内容栈里、
+    /// 内容栈（带点按进详情手势）之外，chip 点按不触发进详情。
+    private lazy var thisDayTagsStack: UIStackView = {
+        let stackValue = UIStackView()
+        stackValue.translatesAutoresizingMaskIntoConstraints = false
+        stackValue.axis = .horizontal
+        stackValue.spacing = BearySpace.sm
+        stackValue.alignment = .center
+        return stackValue
+    }()
+    private lazy var thisDayTagsScrollView: UIScrollView = {
+        let scrollValue = UIScrollView()
+        scrollValue.translatesAutoresizingMaskIntoConstraints = false
+        scrollValue.showsHorizontalScrollIndicator = false
+        scrollValue.isHidden = true
+        scrollValue.addSubview(thisDayTagsStack)
+        NSLayoutConstraint.activate([
+            thisDayTagsStack.topAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.topAnchor),
+            thisDayTagsStack.bottomAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.bottomAnchor),
+            thisDayTagsStack.leadingAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.leadingAnchor),
+            thisDayTagsStack.trailingAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.trailingAnchor),
+            thisDayTagsStack.heightAnchor.constraint(equalToConstant: 28),
+        ])
+        return scrollValue
+    }()
+    private lazy var thisDayTagsHeightConstraint: NSLayoutConstraint = {
+        thisDayTagsScrollView.heightAnchor.constraint(equalToConstant: 28)
+    }()
     private lazy var thisDayExpandButton: UIButton = {
         let buttonValue = UIButton(type: .system)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
@@ -1782,6 +1811,34 @@ class BearyProfileViewController: UIViewController {
         stackValue.axis = .vertical
         stackValue.spacing = 6
         return stackValue
+    }()
+    /// 随机漫步卡标签行（那年今日卡同款）：横向滚动 chips，点按进标签聚合页；
+    /// 无标签时整行隐藏、不占位；行放在内容栈（带点按进详情手势）之外。
+    private lazy var randomTagsStack: UIStackView = {
+        let stackValue = UIStackView()
+        stackValue.translatesAutoresizingMaskIntoConstraints = false
+        stackValue.axis = .horizontal
+        stackValue.spacing = BearySpace.sm
+        stackValue.alignment = .center
+        return stackValue
+    }()
+    private lazy var randomTagsScrollView: UIScrollView = {
+        let scrollValue = UIScrollView()
+        scrollValue.translatesAutoresizingMaskIntoConstraints = false
+        scrollValue.showsHorizontalScrollIndicator = false
+        scrollValue.isHidden = true
+        scrollValue.addSubview(randomTagsStack)
+        NSLayoutConstraint.activate([
+            randomTagsStack.topAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.topAnchor),
+            randomTagsStack.bottomAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.bottomAnchor),
+            randomTagsStack.leadingAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.leadingAnchor),
+            randomTagsStack.trailingAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.trailingAnchor),
+            randomTagsStack.heightAnchor.constraint(equalToConstant: 28),
+        ])
+        return scrollValue
+    }()
+    private lazy var randomTagsHeightConstraint: NSLayoutConstraint = {
+        randomTagsScrollView.heightAnchor.constraint(equalToConstant: 28)
     }()
     private lazy var randomShuffleButton: UIButton = {
         let buttonValue = UIButton(type: .system)
@@ -4933,6 +4990,7 @@ class BearyProfileViewController: UIViewController {
         thisDayContentStack.addGestureRecognizer(thisDayTap)
         thisDayContentStack.bearyAddRowPressFeedback()
         thisDayCard.contentStack.addArrangedSubview(thisDayContentStack)
+        thisDayCard.contentStack.addArrangedSubview(thisDayTagsScrollView)
         thisDayCard.contentStack.addArrangedSubview(thisDayExpandButton)
         thisDayCard.contentStack.addArrangedSubview(thisDayExpandStack)
         // —— 过去的自己对话（卡内留话区；仅本人渲染，见 renderPastSelf）：
@@ -4979,6 +5037,7 @@ class BearyProfileViewController: UIViewController {
         randomContentStack.addGestureRecognizer(randomTap)
         randomContentStack.bearyAddRowPressFeedback()
         randomCard.contentStack.addArrangedSubview(randomContentStack)
+        randomCard.contentStack.addArrangedSubview(randomTagsScrollView)
         randomCard.contentStack.addArrangedSubview(randomShuffleButton)
         NSLayoutConstraint.activate([
             randomShuffleButton.heightAnchor.constraint(equalToConstant: 44),
@@ -5692,6 +5751,8 @@ class BearyProfileViewController: UIViewController {
             thisDayBodyLabel.textAlignment = .center
             thisDayBodyLabel.textColor = BearyColors.gray
             thisDayBodyLabel.text = "往年今天还没有日记。"
+            // 空态无主显篇：标签行藏起，不留旧篇标签。
+            refreshModuleTagsRow(scrollView: thisDayTagsScrollView, stack: thisDayTagsStack, heightConstraint: thisDayTagsHeightConstraint, tags: nil)
             // 语料到齐：展开态列出已检查过的往年，各标「这一年没有」。
             if !yearsToShow.isEmpty {
                 thisDayExpandCollapsedTitle = "查看各年"
@@ -5738,6 +5799,7 @@ class BearyProfileViewController: UIViewController {
         thisDayBodyLabel.attributedText = body
         thisDayBodyLabel.isHidden = body.length == 0
         thisDayBodyGIFOverlay.attach(to: thisDayBodyLabel, gifKeys: main.images ?? [])
+        refreshModuleTagsRow(scrollView: thisDayTagsScrollView, stack: thisDayTagsStack, heightConstraint: thisDayTagsHeightConstraint, tags: main.tags)
         // 展开态按年列出：有记录的年份先标年份、其下再列当年篇；无记录的
         // 年份单行说明——语料到齐标「这一年没有」，未到齐标「尚未检查完」。
         // 单篇单年且无其他往年时不展开（与旧口径同：无可展开内容不露钮）。
@@ -6841,6 +6903,43 @@ class BearyProfileViewController: UIViewController {
 
     /// 随机卡内容赋值（日期 / 标题 / 正文三行）：换篇过渡与直接渲染共用，
     /// 直接渲染（语料刷新、切号复位等）不走淡变，见 renderRandom。
+    /// 模块卡标签行（卡片 refreshTagsRow 同款）：清旧 chips 后按 tags 重建；
+    /// 无标签时隐藏整行并停用定高约束，不占位。chip 点按进标签聚合页。
+    private func refreshModuleTagsRow(scrollView: UIScrollView, stack: UIStackView, heightConstraint: NSLayoutConstraint, tags: [String]?) {
+        for view in stack.arrangedSubviews {
+            stack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        guard let tags = tags, !tags.isEmpty else {
+            scrollView.isHidden = true
+            heightConstraint.isActive = false
+            return
+        }
+        for tag in tags {
+            let chip = UIButton(type: .system)
+            chip.translatesAutoresizingMaskIntoConstraints = false
+            chip.setTitle("#" + tag, for: .normal)
+            chip.titleLabel?.font = BearyDynamicType.secondaryFont()
+            chip.setTitleColor(BearyColors.ink, for: .normal)
+            chip.backgroundColor = BearyColors.surface2
+            chip.layer.cornerRadius = 14 // beary-lint: allow —— 药丸圆角＝高一半（28/2），BearyCorners 例外档
+            chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow —— 与卡片标签 chip 同值（10pt 内边距），改 token 会与卡片不一致
+            chip.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            chip.addTarget(self, action: #selector(moduleTagChipTapped(_:)), for: .touchUpInside)
+            chip.accessibilityLabel = String(format: NSLocalizedString("diary_card.tag_chip_a11y", comment: ""), tag)
+            stack.addArrangedSubview(chip)
+        }
+        scrollView.isHidden = false
+        heightConstraint.isActive = true
+    }
+
+    /// 模块卡标签 chip 点按（卡片 tagChipTapped 同款）：去 “#” 后进标签聚合页。
+    @objc private func moduleTagChipTapped(_ sender: UIButton) {
+        guard let title = sender.title(for: .normal) else { return }
+        let tag = title.hasPrefix("#") ? String(title.dropFirst()) : title
+        openTagPage(tag)
+    }
+
     private func applyRandomEntryContent(_ entry: Entry) {
         var meta = personalDateString(timestampMs: entry.createdAt)
         if isOwnProfile {
@@ -6865,6 +6964,7 @@ class BearyProfileViewController: UIViewController {
         randomBodyLabel.attributedText = body
         randomBodyLabel.isHidden = body.length == 0
         randomBodyGIFOverlay.attach(to: randomBodyLabel, gifKeys: entry.images ?? [])
+        refreshModuleTagsRow(scrollView: randomTagsScrollView, stack: randomTagsStack, heightConstraint: randomTagsHeightConstraint, tags: entry.tags)
     }
 
     private func renderRandom(visible: [Entry]) {
