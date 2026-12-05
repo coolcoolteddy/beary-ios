@@ -111,12 +111,6 @@ final class BearyProfileSetupViewController: UIViewController {
         saveButton.bearyAddPressFeedback()
         saveButton.accessibilityLabel = NSLocalizedString("login.profile.save", comment: "")
         saveButton.addTarget(self, action: #selector(saveButtonTapped), for: .touchUpInside)
-        NSLayoutConstraint.activate([
-            saveButton.topAnchor.constraint(equalTo: view.topAnchor, constant: 60),
-            saveButton.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor),
-            saveButton.widthAnchor.constraint(equalToConstant: 44),
-            saveButton.heightAnchor.constraint(equalToConstant: 44),
-        ])
         // 保存进行态圈转（编辑资料页同款 icon_refresh，贴在钮左侧钮外空隙）。
         savingSpinner.image = BearyIconImages.image(named: "icon_refresh", pointSize: 32)
         savingSpinner.isHidden = true
@@ -137,6 +131,12 @@ final class BearyProfileSetupViewController: UIViewController {
         contentStack.alignment = .fill
         contentStack.spacing = BearySpace.md
         scrollView.addSubview(contentStack)
+        NSLayoutConstraint.activate([
+            saveButton.topAnchor.constraint(equalTo: view.topAnchor, constant: 60),
+            saveButton.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor),
+            saveButton.widthAnchor.constraint(equalToConstant: 44),
+            saveButton.heightAnchor.constraint(equalToConstant: 44),
+        ])
         // C7：iPad 600 居中（反馈页同款，含 750 宽度等式防短内容压塌；600 上限只在宽屏激活，见 viewDidLayoutSubviews）。
         let contentWidthEquality = contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -40)
         contentWidthEquality.priority = UILayoutPriority(750)
