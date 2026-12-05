@@ -45,8 +45,8 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
         ])
         return pull
     }()
-    // C5：空态/失败态走统一 BearyStateView（旧 emptyLabel 退役；文案与下拉重试不变，
-    // 失败态另加“重试”动作钮调同一 load()，下拉手势仍在）。
+    // C5：空态/失败态走统一 BearyStateView（旧 emptyLabel 退役；G7 副文案改
+    // 全站同一句，失败态“重试”动作钮调同一 load()，下拉手势仍在）。
     private let conversationStateView = BearyStateView()
     // 规范 §9（2026-11-17 Li 定，#1865／本支）：消息页不用骨架屏——
     // 私信会话列表首拉未落定先空着，有缓存先显缓存行；下拉刷新自带
@@ -90,6 +90,11 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
     /// 成功或手动重拉即清零；定时器只持 weak self，页面已走不发请求。
     private var conversationsAutoRetryWorkItem: DispatchWorkItem?
     private var conversationsAutoRetryUsed = false
+    /// 首拉看门狗（G7）：首拉请求迟迟不回包时，首拉门控会把失败态永久挡在
+    /// 空白页外（离线时 waitsForConnectivity 一直等，最长可达 300s 资源
+    /// 超时）；30 秒未落定即按失败呈现，迟到的回包仍走正常路径。
+    private var firstLoadWatchdogWorkItem: DispatchWorkItem?
+    private static let firstLoadWatchdogSeconds: TimeInterval = 30
     // 第 7 轮属实项 6：已有内容时刷新失败的非阻断提示条。只在
     // loadFailed && !conversations.isEmpty 时显（空列表仍走居中空态文案，
     // 不与本条重复）。失败条不占位、不挤压列表：表顶恒贴顶栏，显隐只淡入
@@ -619,6 +624,8 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
             loadFailed = false
             // 新号的首次加载重新走加载态（旧号加载态不得残留到新号）。
             firstLoadPending = true
+            firstLoadWatchdogWorkItem?.cancel()
+            firstLoadWatchdogWorkItem = nil
             updateEmptyState()
             tableView.reloadData()
             // 合并列表：清表即快照变化，容器先把旧号行撤掉再等新号首拉。
@@ -632,6 +639,8 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
             conversations = []
             loadFailed = false
             firstLoadPending = true
+            firstLoadWatchdogWorkItem?.cancel()
+            firstLoadWatchdogWorkItem = nil
             needsReloadAfterUserChange = false
             updateEmptyState()
             tableView.reloadData()
@@ -712,9 +721,22 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
         // A→B→A 快切后旧 A 请求回包的账号 ID 再次相等，会通过
         // 校验；authEpoch 每次切号单调 +1，旧回包凭代次丢弃。
         let requestEpoch = BearyAPI.shared.authEpoch
+        // G7 首拉看门狗：首拉未落定先空着（规范 §9），但空白不能无限等——
+        // 30 秒仍无回包即按失败呈现（失败态＋可见重试），迟到的回包仍走
+        // 正常路径；回包到达即取消（见下面 fetchDMConversations 回调）。
+        if firstLoadPending {
+            firstLoadWatchdogWorkItem?.cancel()
+            let watchdog = DispatchWorkItem { [weak self] in
+                self?.fireFirstLoadWatchdog(requestUid: requestUid, requestEpoch: requestEpoch)
+            }
+            firstLoadWatchdogWorkItem = watchdog
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.firstLoadWatchdogSeconds, execute: watchdog)
+        }
         BearyAPI.shared.fetchDMConversations { [weak self] result in
             guard let self = self else { return }
             DispatchQueue.main.async {
+                self.firstLoadWatchdogWorkItem?.cancel()
+                self.firstLoadWatchdogWorkItem = nil
                 // 第 18 轮 #18：刷新态（loading／下拉转圈）只在本地合并完成
                 // 后才清；网络回包时不清，否则合并在途期间再下拉会重复发请求。
                 // 切号后到达的旧回包直接丢弃（账号 ID + 代次双重校验；
@@ -854,6 +876,22 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: workItem)
     }
 
+    /// 首拉看门狗（G7）：首拉 30 秒未落定即按失败呈现——清首拉门控、
+    /// 置失败旗、停下拉转圈（使重试钮能真正发请求），再由
+    /// updateEmptyState 显失败态；迟到的回包仍走正常路径（成功换内容、
+    /// 失败重呈失败态＋约一次自动重试），不丢数据。账号／代次须与发起
+    /// 时一致，切号后旧看门狗不生效。
+    private func fireFirstLoadWatchdog(requestUid: Int?, requestEpoch: Int) {
+        guard firstLoadPending, conversations.isEmpty,
+              SessionManager.shared.isLoggedIn,
+              SessionManager.shared.currentUser?.id == requestUid,
+              BearyAPI.shared.authEpoch == requestEpoch else { return }
+        firstLoadPending = false
+        loadFailed = true
+        endConversationsRefresh()
+        updateEmptyState()
+    }
+
     /// 刷新态收尾（第 18 轮 #18）：只在本地合并完成后调——清 loading、
     /// 停下拉转圈；网络回包时不清，否则合并在途期间再下拉会重复发请求。
     /// 旧号合并回调早退时也要调，否则挂起的重拉会被 guard !loading 挡住。
@@ -882,19 +920,18 @@ final class BearyDMConversationsViewController: UIViewController, UITableViewDel
     }
 
     private func updateEmptyState() {
-        // 规范 §9：首拉未落定先空着，不下空／失败结论，空态只在首拉
-        // 落定后才按 conversations 判定。
-        if firstLoadPending && conversations.isEmpty {
+        // G7：已知失败优先于首拉门控——失败态不再被 firstLoadPending 挡住；
+        // 首拉未落定且未失败时才空着（规范 §9），不下空／失败结论。
+        if loadFailed && conversations.isEmpty {
+            // G7 失败态统一：副文案改全站同一句；动作钮与下拉刷新同入口
+            // load()，减动效时 BearyStateView 内部直设终值。
+            conversationStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.load_failed_subtitle", comment: ""), iconName: "icon_wifi_off", actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.load() })
+            conversationStateView.isHidden = false
+            setRefreshFailedBannerVisible(false)
+        } else if firstLoadPending && conversations.isEmpty {
             conversationStateView.isHidden = true
             setRefreshFailedBannerVisible(false)
             return
-        }
-        if loadFailed && conversations.isEmpty {
-            // 失败文案拆标题/副文案（旧“加载失败，下拉重试”两段原意不变），
-            // 动作钮与下拉刷新同入口 load()，减动效时 BearyStateView 内部直设终值。
-            conversationStateView.configure(kind: .error, title: "加载失败", subtitle: "下拉重试", iconName: nil, actionTitle: "重试", onAction: { [weak self] in self?.load() })
-            conversationStateView.isHidden = false
-            setRefreshFailedBannerVisible(false)
         } else if conversations.isEmpty && BearyDMStore.isStoreCorrupt(accountId: SessionManager.shared.currentUser?.id) {
             // 第十轮 V-Data：空态判断在主线程，只读 ioQueue 已登记的损坏态，
             // 不再同步读盘。首拉／快照合并都先走 ioQueue（cachedAll 登记损坏），

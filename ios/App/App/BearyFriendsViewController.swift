@@ -630,7 +630,8 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
         titleLabel.text = friends.isEmpty ? "好友" : "好友 · \(friends.count)人"
         if loadFailed && friends.isEmpty {
             // 审计 U3：失败态给重试钮（与消息页同款）：点按即重拉；下拉手势仍可用。
-            emptyStateView.configure(kind: .error, title: "加载失败", subtitle: "下拉重试", iconName: nil, actionTitle: "重试", onAction: { [weak self] in self?.refresh() })
+            // G7 失败态统一：副文案改全站同一句，不再写“下拉重试”。
+            emptyStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.load_failed_subtitle", comment: ""), iconName: "icon_wifi_off", actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.refresh() })
             emptyStateView.isHidden = false
             setRefreshFailedBannerVisible(false)
         } else if friends.isEmpty {
