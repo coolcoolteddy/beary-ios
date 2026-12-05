@@ -1166,7 +1166,7 @@ final class BearySettingsViewController: UIViewController {
         loginHintLabel.textColor = BearyColors.gray
         loginHintLabel.numberOfLines = 0
         loginHintLabel.textAlignment = .center
-        loginHintLabel.text = "请先登录"
+        loginHintLabel.text = BearyRepeatedCopy.loginRequired
         loginButton.setTitle("去登录", for: .normal)
         loginButton.setTitleColor(BearyColors.ink, for: .normal)
         loginButton.titleLabel?.font = BearyDynamicType.smallActionFont()
@@ -5114,7 +5114,7 @@ final class BearyBlockedUsersViewController: UIViewController, UITableViewDataSo
                     self.blockedStateView.configure(kind: .error, title: "加载失败", subtitle: nil, iconName: nil, actionTitle: "重新加载", onAction: { [weak self] in self?.blockedRetryTapped() })
                     self.blockedStateView.isHidden = false
                     }
-                    BearyToast.show(in: self.view, message: "加载失败，请重试")
+                    BearyToast.show(in: self.view, message: BearyRepeatedCopy.loadFailedRetry)
                 }
             }
         }

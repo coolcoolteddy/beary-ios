@@ -5414,7 +5414,7 @@ class BearyProfileViewController: UIViewController {
     /// 部分语料文案明示“未完整”，不冒充全量聚合。
     private func updateModulesRetryRow() {
         if modulesRetrying {
-            modulesRetryLabel.text = "加载中…"
+            modulesRetryLabel.text = BearyRepeatedCopy.loading
             modulesRetryButton.isEnabled = false
         } else if modulesCorpus.isEmpty {
             // r17-C7：有旧结果且刷新失败时标“显示的是上次的数据”，不清空；
@@ -8288,8 +8288,8 @@ class BearyProfileViewController: UIViewController {
     private var ownEmptyPlaceholderText: (title: String, subtitle: String) {
         switch currentTab {
         case .diary: return (NSLocalizedString("profile.empty.diary.title", comment: ""), NSLocalizedString("profile.empty.diary.subtitle", comment: ""))
-        case .liked: return ("还没有赞过的日记", "去广场逛逛吧")
-        case .saved: return ("还没有收藏的日记", "看到喜欢的日记，点书签存到这里，只有你能看到")
+        case .liked: return (BearyRepeatedCopy.emptyNoLikedEntries, NSLocalizedString("profile.empty.liked.subtitle", comment: ""))
+        case .saved: return (BearyRepeatedCopy.emptyNoSavedEntries, NSLocalizedString("profile.empty.saved.subtitle", comment: ""))
         }
     }
 
@@ -9360,8 +9360,8 @@ class BearyProfileViewController: UIViewController {
             graphicView = pencilView
         case .liked:
             // 网页 beary.html:2693 的 nb-static 口径：仅描边轮廓，无动画。
-            titleText = isOwnProfile ? "还没有赞过的日记" : "TA 还没有赞过的日记"
-            subtitleText = "去广场逛逛吧"
+            titleText = isOwnProfile ? BearyRepeatedCopy.emptyNoLikedEntries : NSLocalizedString("profile.empty.other_liked.title", comment: "")
+            subtitleText = NSLocalizedString("profile.empty.liked.subtitle", comment: "")
             let heartView = BearyHeartView()
             heartView.strokeColor = BearyColors.gray
             graphicView = heartView
@@ -9369,7 +9369,7 @@ class BearyProfileViewController: UIViewController {
             // 网页 beary.html:2692 的 nb-static 口径：仅描边轮廓，无动画。
             // Li 2026-11-23 定（第三批第 44 题）：副文案删掉——标题“还没有
             // 收藏的日记”已自解释；副文案是教学段落，按前端第一原则不堆说明文字。
-            titleText = "还没有收藏的日记"
+            titleText = BearyRepeatedCopy.emptyNoSavedEntries
             subtitleText = ""
             let bookmarkView = BearyBookmarkView()
             bookmarkView.strokeColor = BearyColors.gray
@@ -9530,7 +9530,7 @@ class BearyProfileViewController: UIViewController {
         stateView.translatesAutoresizingMaskIntoConstraints = false
         // 未登录引导态走统一 BearyStateView（无图标行，标题 + 动作钮；边框深浅切换
         // 由 StateView 兜底重刷，不再另起一套）。
-        stateView.configure(kind: .login, title: "请先登录", subtitle: nil, iconName: nil, actionTitle: "去登录", onAction: { [weak self] in
+        stateView.configure(kind: .login, title: BearyRepeatedCopy.loginRequired, subtitle: nil, iconName: nil, actionTitle: NSLocalizedString("common.login_action", comment: ""), onAction: { [weak self] in
             if let strongSelf = self {
                 strongSelf.loginButtonTapped()
             }
@@ -10418,7 +10418,7 @@ class BearyProfileViewController: UIViewController {
                                     strongSelf.performCellVisibilityToggle(entry: entry, targetVisibility: targetVisibility, publishTogetherSourceId: sourceId)
                                 case .failure:
                                     strongSelf.pubBusyIds.remove(entryId)
-                                    BearyToast.show(in: strongSelf.view, message: "原日记公开失败，请重试")
+                                    BearyToast.show(in: strongSelf.view, message: BearyRepeatedCopy.originalPublishFailedRetry)
                                 }
                             }
                         }
@@ -10508,8 +10508,8 @@ class BearyProfileViewController: UIViewController {
                         }
                     } else {
                         let message: String
-                        if case .server(let code, _) = err, code == "rate_limited" { message = "操作太频繁，请稍后再试" }
-                        else if case .http(let status, _) = err, status == 429 { message = "操作太频繁，请稍后再试" }
+                        if case .server(let code, _) = err, code == "rate_limited" { message = BearyRepeatedCopy.tooFrequentRetryLater }
+                        else if case .http(let status, _) = err, status == 429 { message = BearyRepeatedCopy.tooFrequentRetryLater }
                         else { message = "切换失败，请重试" }
                         BearyToast.show(in: strongSelf.view, message: message)
                     }
@@ -10977,7 +10977,7 @@ class BearyProfileViewController: UIViewController {
             // iCity：gone 直接按已删除提示；其余一律先 fetchEntry 校验服务端可见性再放行
             //（quoteCache 快路径已删——缓存可见性可能滞后于翻转）。
             if quoteValue.gone == true {
-                presentSimpleAlert(message: "引用的日记已删除")
+                presentSimpleAlert(message: BearyRepeatedCopy.quotedEntryDeleted)
                 return
             }
             guard let quoteId = quoteValue.id, !quoteId.isEmpty else { return }
@@ -11003,14 +11003,14 @@ class BearyProfileViewController: UIViewController {
                             strongSelf.presentSimpleAlert(message: fetched.isFriendsOnly ? "该日记仅好友可见" : "该日记已设为私密")
                         }
                     case .failure:
-                        strongSelf.presentSimpleAlert(message: "引用的日记已删除")
+                        strongSelf.presentSimpleAlert(message: BearyRepeatedCopy.quotedEntryDeleted)
                     }
                 }
             }
             return
         }
         if let quoteId = entry.quoteId, !quoteId.isEmpty {
-            presentSimpleAlert(message: "引用的日记已删除")
+            presentSimpleAlert(message: BearyRepeatedCopy.quotedEntryDeleted)
         }
     }
 }

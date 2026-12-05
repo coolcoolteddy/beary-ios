@@ -1364,7 +1364,7 @@ class BearyEditProfileViewController: UIViewController {
             ])
             return
         } else {
-            presentSimpleAlert(message: "请先登录")
+            presentSimpleAlert(message: BearyRepeatedCopy.loginRequired)
             return
         }
         BearyCopyFlash.flashCopied(on: copyLinkButton, originalTitle: NSLocalizedString("common.copy", comment: ""), announce: NSLocalizedString("editprofile.profile_link_copied", comment: ""))
@@ -1801,7 +1801,7 @@ class BearyEditProfileViewController: UIViewController {
         switch err {
         case .unauthorized:
             onRequireLogin?()
-            return "登录已过期，请重新登录"
+            return BearyRepeatedCopy.sessionExpiredRelogin
         case .server(let code, _):
             switch code {
             case "taken": return "这个用户名已被占用"
@@ -1818,7 +1818,7 @@ class BearyEditProfileViewController: UIViewController {
         switch err {
         case .unauthorized:
             onRequireLogin?()
-            return "登录已过期，请重新登录"
+            return BearyRepeatedCopy.sessionExpiredRelogin
         case .server(let code, _):
             switch code {
             case "name_taken": return "这个昵称已被使用"

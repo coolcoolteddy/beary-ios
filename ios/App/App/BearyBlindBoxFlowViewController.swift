@@ -1908,7 +1908,7 @@ final class BearyBlindBoxFlowViewController: UIViewController {
     private func todayErrorText(_ error: APIError) -> String {
         switch error {
         case .unauthorized, .authFailure:
-            return "登录已过期，请重新登录"
+            return BearyRepeatedCopy.sessionExpiredRelogin
         case .notFound:
             return BearyRepeatedCopy.blindBoxLoadFailed
         case .http(let code, _):
@@ -1961,7 +1961,7 @@ final class BearyBlindBoxFlowViewController: UIViewController {
     private func actionErrorText(_ error: APIError, fallback: String) -> String {
         switch error {
         case .unauthorized, .authFailure:
-            return "登录已过期，请重新登录"
+            return BearyRepeatedCopy.sessionExpiredRelogin
         case .notFound:
             return BearyRepeatedCopy.blindBoxLoadFailed
         case .server(let code, _):

@@ -92,7 +92,7 @@ enum BearyDiaryPin {
     static func errorMessage(for error: APIError, pinning: Bool) -> String {
         switch error {
         case .unauthorized:
-            return "请先登录"
+            return BearyRepeatedCopy.loginRequired
         case .notFound:
             return "日记不存在"
         case .http(let status, _) where status == 403:
@@ -100,13 +100,13 @@ enum BearyDiaryPin {
         case .http(let status, _) where status == 503:
             return "置顶功能暂不可用，请稍后再试"
         case .server(let code, _) where code == "rate_limited":
-            return "操作太频繁，请稍后再试"
+            return BearyRepeatedCopy.tooFrequentRetryLater
         case .server(let code, _) where code == "pin_limit":
             // pin_limit 只在置顶已满 3 篇时回（服务端 pinMax == 3，Plus 生效或免费期）；
             // 免费用户收不到此码，不另写一版。英文为 agent 译法，待 Li 纠正。
             return NSLocalizedString("diary_pin.limit_reached", comment: "")
         case .http(let status, _) where status == 429:
-            return "操作太频繁，请稍后再试"
+            return BearyRepeatedCopy.tooFrequentRetryLater
         default:
             return pinning ? "置顶失败，请重试" : "取消置顶失败，请重试"
         }

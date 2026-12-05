@@ -3766,19 +3766,6 @@ enum BearyEntryTitle {
     }
 }
 
-/// 第十轮审计 dsh II-7：三句重复短句抽常量（各 4 处），文案本身不动，只收一处定义。
-/// 变基注：第四句“编辑（已超 15 分钟不可编辑）”的四处菜单项已随 main 的编辑永久可改
-/// （15 分钟门控删除）消失，该常量不再收录。
-/// 注释里的同形短句（盲盒 flow :11/:1314/:1566）不是字面量引用，不动。
-enum BearyRepeatedCopy {
-    /// 盲盒今日已换过：占位＋Toast＋两处错误文案映射共 4 处。
-    static let blindBoxAlreadySwappedToday = "今日已换过 1 次，明天再来"
-    /// 盲盒加载失败：两处错误文案映射的默认分支＋404 分支共 4 处。
-    static let blindBoxLoadFailed = NSLocalizedString("blindbox.load_failed", comment: "")
-    /// 公开失败且原日记恢复失败：详情／广场／个人页／时间线四处 Toast 共 4 处。
-    static let publishFailedRestoreFailed = NSLocalizedString("publish.restore_failed_retry", comment: "")
-}
-
 /// 复制按钮「已复制」闪回：邀请码／诊断日志／主页链接三处共用。
 /// 口径：统一闪 1.5 秒后恢复原标题，三处都有 VoiceOver 播报。
 enum BearyCopyFlash {
