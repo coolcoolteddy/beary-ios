@@ -6,6 +6,8 @@ import UIKit
 // 结构（竖向居中栈）：图标圆（54 圈：橙 18% 底 + 1pt 25% 橙圈，选人 sheet 空态圆同款；
 // 无图标时整行隐藏）＋标题（15 粗体 ink）＋副文案（12 gray，多行居中）＋
 // 动作钮（BearyButton，默认 secondaryOutline 常规 44/12；调用方可传其他工厂样式）。
+// 失败态统一重试钮：图标 icon_refresh 15pt＋标题「重试」（configure 传 actionIconName，
+// 图标与间距见 applyActionIcon；不传则无图标，旧调用方不动）。
 // 加载态：图标圆内改转圈（官方 icon_refresh 20pt，2026-10-30 全 App 统一，
 // 不再用 UIActivityIndicatorView medium 圈）；加载时动作钮隐藏。
 // 边框重刷：动作钮边框是 CGColor，赋值时固化——traitCollectionDidChange 内重赋
@@ -33,6 +35,9 @@ final class BearyStateView: UIView {
     private var actionButton: BearyButton = BearyButton(style: .secondaryOutline(.regular))
     private var actionButtonStyle: BearyButtonStyle = .secondaryOutline(.regular)
     private var actionHeightConstraint: NSLayoutConstraint?
+    /// 动作钮图标在位时的最小宽下限（UIButton 固有宽不含 titleEdgeInsets，
+    /// 见 applyActionIcon；样式重建时随旧钮一起清掉）。
+    private var actionIconWidthConstraint: NSLayoutConstraint?
     private var actionHandler: (() -> Void)?
     private var visibilityGeneration = 0
     /// 目标显隐态（调用方最后一次要求的状态，与 super.isHidden 的实际值分开记，
@@ -176,7 +181,9 @@ final class BearyStateView: UIView {
     /// 一次配齐。kind 只决定加载转圈与否（loading 时图标换转圈、动作钮隐藏）；
     /// 其余行一律按参数有无显隐：iconName 为 nil 则图标圆整行隐藏，actionTitle 为 nil
     /// 则动作钮隐藏；actionStyle 变化时动作钮按新样式重建（工厂钮样式在 init 后不可换）。
-    func configure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), onAction: (() -> Void)? = nil) {
+    /// actionIconName：动作钮左侧图标（失败态统一重试钮传 "icon_refresh"，其余态不传；
+    /// 不传时动作钮无图标，旧调用方视觉一字不动）。
+    func configure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), actionIconName: String? = nil, onAction: (() -> Void)? = nil) {
         let isLoading = (kind == .loading)
         if let name = iconName, isLoading == false {
             iconCircle.isHidden = false
@@ -217,15 +224,47 @@ final class BearyStateView: UIView {
             }
             actionButton.isHidden = false
             self.actionHeightConstraint?.constant = actionStyle.height
+            self.applyActionIcon(name: actionIconName, title: actionTitle)
         } else {
             actionButton.isHidden = true
             self.actionHandler = nil
+            self.clearActionIcon()
         }
+    }
+
+    /// 动作钮图标（Feed 重试钮同款：icon_refresh 15pt、标题左留 6pt 间距）。
+    /// UIButton 固有宽不含 titleEdgeInsets：图标在位时另给最小宽下限
+    ///（图宽 + 6 间距 + 实测标题宽 + 左右内边距各 20），免标题被裁 6pt；
+    /// 下限约束只保底，大字号时标题仍可向外生长。
+    private func applyActionIcon(name: String?, title: String) {
+        self.clearActionIcon()
+        guard let name = name, let icon = BearyIconImages.image(named: name, pointSize: 15) else { return }
+        actionButton.setImage(icon, for: .normal)
+        // 图标与标题间距 6pt：Feed 重试钮同款固定光学间距，BearySpace 无 6pt 档
+        //（xs 4／sm 8），不改走 token，行尾 allow。
+        actionButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 0)  // beary-lint: allow
+        let titleFont = actionButton.titleLabel?.font ?? actionButtonStyle.titleFont
+        let titleWidth = ceil((title as NSString).size(withAttributes: [.font: titleFont]).width)
+        let minWidth = icon.size.width + 6 + titleWidth + 40
+        let constraint = actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: minWidth)
+        constraint.isActive = true
+        self.actionIconWidthConstraint = constraint
+    }
+
+    /// 清掉动作钮图标与随附的间距／最小宽约束（无图标态与样式重建前调）。
+    private func clearActionIcon() {
+        self.actionIconWidthConstraint?.isActive = false
+        self.actionIconWidthConstraint = nil
+        actionButton.setImage(nil, for: .normal)
+        actionButton.titleEdgeInsets = .zero
     }
 
     /// 工厂钮样式在 init 后不可换：样式变化时拆旧建新，约束/动作/按压反馈随新钮重挂。
     private func rebuildActionButton(style: BearyButtonStyle) {
         let wasHidden = actionButton.isHidden
+        // 图标最小宽约束挂在旧钮上：先清掉（图标本身由 configure 在新钮上重配）。
+        self.actionIconWidthConstraint?.isActive = false
+        self.actionIconWidthConstraint = nil
         stack.removeArrangedSubview(actionButton)
         actionButton.removeFromSuperview()
         self.actionHeightConstraint = nil
