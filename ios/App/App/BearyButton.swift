@@ -145,7 +145,8 @@ class BearyButton: BearyHit44Button {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.setTitle("重试", for: .normal)
         button.setTitleColor(BearyColors.ink, for: .normal)
-        button.titleLabel?.font = UIFont.systemFont(ofSize: 14, weight: .bold)
+        button.titleLabel?.font = BearyDynamicType.sectionTitleFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.contentHorizontalAlignment = .left
         return button
     }

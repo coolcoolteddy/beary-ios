@@ -868,7 +868,7 @@ final class BearyChromeViewController: UIViewController {
         // beta 徽标（2026-11-10 Li 定）：logo 紧右边小 pill，标明这是测试版（TF）；
         // 商店版由 shouldShowBetaBadge 读 plist 门控隐藏。底色 surface2＋1pt line 边框
         // （Li 2026-11-10 追加：边框必须可见）；边框走 bearyDynamicBorderColor，
-        // 深浅切换时自动重解动态色。字与登录 pill 同口径固定字号、不跟系统字号。
+        // 深浅切换时自动重解动态色。字与登录 pill 同口径走语义入口、跟随系统字号（L7/N4）。
         // 无点按动作；顶栏只在首页显示，徽标天然只出现在首页。
         let betaBadge = UIView()
         betaBadge.backgroundColor = BearyColors.surface2
@@ -879,8 +879,8 @@ final class BearyChromeViewController: UIViewController {
         betaBadge.translatesAutoresizingMaskIntoConstraints = false
         let betaLabel = UILabel()
         betaLabel.text = "beta"
-        betaLabel.font = .systemFont(ofSize: 11, weight: .semibold)
-        betaLabel.adjustsFontForContentSizeCategory = false
+        betaLabel.font = BearyDynamicType.badgeSemiboldFont()
+        betaLabel.adjustsFontForContentSizeCategory = true
         betaLabel.textColor = BearyColors.ink
         betaLabel.translatesAutoresizingMaskIntoConstraints = false
         betaBadge.addSubview(betaLabel)
@@ -897,9 +897,9 @@ final class BearyChromeViewController: UIViewController {
         let login = BearyGlassButton(type: .custom)
         login.glassTint = BearyColors.ink
         login.setTitle("登录", for: .normal)
-        // 网页登录 pill：14 semibold 固定字号，不跟随系统字号缩放。
-        login.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
-        login.titleLabel?.adjustsFontForContentSizeCategory = false
+        // 网页登录 pill：14 semibold，走 buttonCompactFont，跟随系统字号缩放（L7/N4）。
+        login.titleLabel?.font = BearyDynamicType.buttonCompactFont()
+        login.titleLabel?.adjustsFontForContentSizeCategory = true
         login.setTitleColor(BearyColors.bg, for: .normal)
         login.backgroundColor = .clear
         login.layer.cornerRadius = BearyCorners.single
@@ -1208,20 +1208,22 @@ final class BearyChromeViewController: UIViewController {
 
         let label = UILabel()
         label.text = "开发者模式已开启"
-        label.font = .systemFont(ofSize: 14, weight: .semibold)
+        label.font = BearyDynamicType.buttonCompactFont()
+        label.adjustsFontForContentSizeCategory = true
         label.textColor = .white
         label.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(label)
 
         let enterButton = UIButton(type: .system)
         enterButton.setTitle("进入", for: .normal)
-        enterButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        enterButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
+        enterButton.titleLabel?.adjustsFontForContentSizeCategory = true
         enterButton.setTitleColor(.white, for: .normal)
         enterButton.addTarget(self, action: #selector(devBannerEnterTapped), for: .touchUpInside)
         enterButton.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(enterButton)
 
-        let closeButton = UIButton(type: .system)
+        let closeButton = BearyHit44Button(type: .system)
         closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
         closeButton.tintColor = .white
         closeButton.accessibilityLabel = "关闭开发者模式"

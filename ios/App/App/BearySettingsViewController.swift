@@ -664,9 +664,10 @@ final class BearySettingsViewController: UIViewController {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         // P1-7：设置页正文 / 辅助 / 分组标题一律走动态字体入口（默认字号下
-        // 与原值一致，大字号档跟随系统缩放）；本工厂只产出上述三类文字，
-        // 故集中在此接 scaledFont + adjusts，不逐处重复。
-        label.font = BearyDynamicType.scaledFont(for: font)
+        // 与原值一致，大字号档跟随系统缩放）；本工厂只产出上述三类文字。
+        // code-d：调用方直接传 BearyDynamicType 语义入口（已缩放），本工厂
+        // 只接 adjusts，不再包 scaledFont，避免双倍缩放。
+        label.font = font
         label.adjustsFontForContentSizeCategory = true
         label.textColor = color
         label.numberOfLines = lines
@@ -678,7 +679,7 @@ final class BearySettingsViewController: UIViewController {
     /// F4：组标题改走网页 group-title 口径——12px 灰、放卡内（不再是卡外 14 粗体）。
     /// 字距 1px（网页 letter-spacing:1px）用 kern 复现。
     private func makeSectionTitle(_ text: String) -> UILabel {
-        let label = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray)
+        let label = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray)
         // P1-7：分组标题多行自适应——大字号下可换行，卡内标题包容器
         // 上下约束已定，行高随文字自动撑开，不钉固定高度。
         label.numberOfLines = 0
@@ -751,9 +752,7 @@ final class BearySettingsViewController: UIViewController {
     /// F8/F11：网页 row-text 两行式（标题 15 + 副文 12 灰，左对齐），用于
     /// 「邮箱验证码登录」「登录设备」两行（网页 account.html 安全组同款）。
     private func makeInfoRow(title: String, detailLabel: UILabel, iconName: String) -> UIView {
-        let titleLabelValue = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
-        // 视觉批：行标题归位 smallBodyFont（覆写，见 makeRow 的注释）。
-        titleLabelValue.font = BearyDynamicType.smallBodyFont()
+        let titleLabelValue = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         titleLabelValue.text = title
         // P1-7：两行式行的标题多行、辅助文案走动态字体（工厂标题已接入口，
         // 直建的 detail 在此接入口，不在工厂外重复缩放已缩放过的字）。
@@ -1075,7 +1074,7 @@ final class BearySettingsViewController: UIViewController {
         closeButton.addTarget(self, action: #selector(closeButtonTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
+        titleLabel.font = BearyDynamicType.pageTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
@@ -1158,7 +1157,7 @@ final class BearySettingsViewController: UIViewController {
         failureStateView.isHidden = true
 
         // P1-7：登录提示辅助文案走动态字体。
-        loginHintLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14))
+        loginHintLabel.font = BearyDynamicType.buttonRegularFont()
         loginHintLabel.adjustsFontForContentSizeCategory = true
         loginHintLabel.textColor = BearyColors.gray
         loginHintLabel.numberOfLines = 0
@@ -1238,7 +1237,7 @@ final class BearySettingsViewController: UIViewController {
     /// 专属会员行、Plus 更多折叠全删。
     private func buildPlusSection() {
         // P1-7：Plus 组行尾辅助文案走动态字体。
-        plusEntryLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14))
+        plusEntryLabel.font = BearyDynamicType.buttonRegularFont()
         plusEntryLabel.adjustsFontForContentSizeCategory = true
         plusEntryLabel.textColor = BearyColors.gray
         plusEntryLabel.numberOfLines = 0
@@ -1572,9 +1571,7 @@ final class BearySettingsViewController: UIViewController {
                 avatarInitialLabel?.isHidden = false
             })
         }
-        let nameLabel = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
-        // 视觉批：行标题归位 smallBodyFont（覆写，见 makeRow 的注释）。
-        nameLabel.font = BearyDynamicType.smallBodyFont()
+        let nameLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         nameLabel.text = model.title
         var detailText: String
         if let handle = model.handle, !handle.isEmpty {
@@ -1585,7 +1582,7 @@ final class BearySettingsViewController: UIViewController {
         if model.isExpired {
             detailText += " · 登录已过期"
         }
-        let detailLabel = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray, lines: 0)
+        let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         detailLabel.text = detailText
         let textStack = UIStackView(arrangedSubviews: [nameLabel, detailLabel])
         textStack.axis = .vertical
@@ -1621,7 +1618,7 @@ final class BearySettingsViewController: UIViewController {
         removeButton.setTitle("移除", for: .normal)
         removeButton.setTitleColor(BearyColors.gray, for: .normal)
         // 按钮普查：裸 13pt 改 scaledFont，跟随系统字号（账号行高足，最大档不裁剪）。
-        removeButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        removeButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         removeButton.titleLabel?.adjustsFontForContentSizeCategory = true
         removeButton.tag = model.userId
         removeButton.addTarget(self, action: #selector(removeAccountButtonTapped(_:)), for: .touchUpInside)
@@ -1645,11 +1642,9 @@ final class BearySettingsViewController: UIViewController {
     }
 
     private func makeAddAccountRow() -> UIView {
-        let titleLabel = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
-        // 视觉批：行标题归位 smallBodyFont（覆写，见 makeRow 的注释）。
-        titleLabel.font = BearyDynamicType.smallBodyFont()
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         titleLabel.text = "添加账号"
-        let detailLabel = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray, lines: 0)
+        let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         detailLabel.text = "登录另一个账号，当前账号保持登录"
         let textStack = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
         textStack.axis = .vertical
@@ -1968,12 +1963,10 @@ final class BearySettingsViewController: UIViewController {
         accountActionWrap.addSubview(group.card)
         // C2：导出我的数据行（视觉与行为不动；exportRowButton 的
         // isEnabled 仍由导出流程控制），承载在账号披露组内，与注销同组。
-        let exportTitle = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
-        // 视觉批：行标题归位 smallBodyFont（覆写，见 makeRow 的注释）。
-        exportTitle.font = BearyDynamicType.smallBodyFont()
+        let exportTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         exportTitle.text = "导出我的数据"
         exportTitle.numberOfLines = 0 // P1-7：行正文标题多行
-        let exportDetail = makeLabel(font: UIFont.systemFont(ofSize: 13), color: BearyColors.gray, lines: 0)
+        let exportDetail = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
         exportDetail.text = NSLocalizedString("settings.export_data_detail", comment: "")
         exportDetailLabel = exportDetail
         let exportStack = UIStackView(arrangedSubviews: [exportTitle, exportDetail])
@@ -2016,7 +2009,7 @@ final class BearySettingsViewController: UIViewController {
         let logoutFootnote = UILabel()
         logoutFootnote.translatesAutoresizingMaskIntoConstraints = false
         // P1-7：账号操作组脚注辅助文案走动态字体（已是 0 行）。
-        logoutFootnote.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        logoutFootnote.font = BearyDynamicType.secondaryFont()
         logoutFootnote.adjustsFontForContentSizeCategory = true
         logoutFootnote.textColor = BearyColors.gray
         logoutFootnote.numberOfLines = 0
@@ -2049,7 +2042,7 @@ final class BearySettingsViewController: UIViewController {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         // P1-7：页底版本脚注辅助文案走动态字体 + 多行（默认 1 行会截断大字号）。
-        label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        label.font = BearyDynamicType.secondaryFont()
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
         label.textColor = BearyColors.gray
@@ -2070,14 +2063,14 @@ final class BearySettingsViewController: UIViewController {
         privacyButton.translatesAutoresizingMaskIntoConstraints = false
         privacyButton.setTitle("隐私政策", for: .normal)
         privacyButton.setTitleColor(BearyColors.gray, for: .normal)
-        privacyButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        privacyButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         privacyButton.titleLabel?.adjustsFontForContentSizeCategory = true
         privacyButton.addTarget(self, action: #selector(openPrivacyText), for: .touchUpInside)
         let termsButton = UIButton(type: .system)
         termsButton.translatesAutoresizingMaskIntoConstraints = false
         termsButton.setTitle("用户协议", for: .normal)
         termsButton.setTitleColor(BearyColors.gray, for: .normal)
-        termsButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        termsButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         termsButton.titleLabel?.adjustsFontForContentSizeCategory = true
         termsButton.addTarget(self, action: #selector(openTermsText), for: .touchUpInside)
         let linksRow = UIStackView(arrangedSubviews: [privacyButton, termsButton])
@@ -3218,7 +3211,7 @@ final class BearySettingsViewController: UIViewController {
     private func buildGeneralSection() {
         // 语言行：点进语言子页（跟随系统、中国大陆、English 三档）。
         // 图标用官方包的 language（双文种字形）；地球 icon_globe 是公开可见性图标，一图两义，2026-11-19 Li 定改掉。
-        let languageDetail = makeLabel(font: UIFont.systemFont(ofSize: 13), color: BearyColors.gray)
+        let languageDetail = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         languageDetail.text = languageRowDetailText()
         languageDetailLabel = languageDetail
         let languageContent = makeRow(title: "语言", detailLabel: languageDetail, iconName: "icon_language", showChevron: true)
@@ -3505,7 +3498,7 @@ final class BearySettingsViewController: UIViewController {
         let wishButton = UIButton(type: .custom)
         wishButton.accessibilityLabel = "功能许愿墙"
         wishButton.addTarget(self, action: #selector(openWishWallPage), for: .touchUpInside)
-        let devDetail = makeLabel(font: UIFont.systemFont(ofSize: 13), color: BearyColors.gray)
+        let devDetail = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         devDetail.text = "已开启"
         let devContent = makeRow(title: "开发者模式", detailLabel: devDetail, iconName: "icon_sliders")
         let devButton = UIButton(type: .custom)
@@ -3524,7 +3517,7 @@ final class BearySettingsViewController: UIViewController {
         dataFeedbackWrap.addArrangedSubview(group.card)
         // 第二批体验检查第 6 项：离线保存独立组（与反馈组并列，不混进反馈组标题下）。
         // 行尾只显本账号占用（篇数 · 字节），逐篇状态与清除在子页里。
-        offlineSaveDetailLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        offlineSaveDetailLabel.font = BearyDynamicType.secondaryFont()
         offlineSaveDetailLabel.adjustsFontForContentSizeCategory = true
         offlineSaveDetailLabel.textColor = BearyColors.gray
         offlineSaveDetailLabel.numberOfLines = 0
@@ -3550,12 +3543,10 @@ final class BearySettingsViewController: UIViewController {
         }
         // D2：诊断日志开关行（复用消息角标开关行样式：标题 + 说明 + UISwitch；
         // 放在诊断日志查看行正上方，开关关闭时 DiagFile 不再写入，默认开）。
-        let diagSwitchTitle = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
-        // 视觉批：行标题归位 smallBodyFont（覆写，见 makeRow 的注释）。
-        diagSwitchTitle.font = BearyDynamicType.smallBodyFont()
+        let diagSwitchTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         diagSwitchTitle.text = "记录诊断日志"
         diagSwitchTitle.numberOfLines = 0 // P1-7：开关行正文标题多行
-        let diagSwitchDetail = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray, lines: 0)
+        let diagSwitchDetail = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         diagSwitchDetail.text = "关闭后不再写入日志文件"
         let diagSwitchTextStack = UIStackView(arrangedSubviews: [diagSwitchTitle, diagSwitchDetail])
         diagSwitchTextStack.axis = .vertical
@@ -3701,7 +3692,7 @@ final class BearyLegalTextViewController: UIViewController {
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
+        titleLabel.font = BearyDynamicType.pageTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
@@ -3723,7 +3714,7 @@ final class BearyLegalTextViewController: UIViewController {
         textView.text = pageText
         textView.textContainerInset = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
         versionLabel.translatesAutoresizingMaskIntoConstraints = false
-        versionLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        versionLabel.font = BearyDynamicType.secondaryFont()
         versionLabel.adjustsFontForContentSizeCategory = true
         versionLabel.textColor = BearyColors.gray
         versionLabel.numberOfLines = 0
@@ -3871,7 +3862,7 @@ private final class BearyDataStatusViewController: UIViewController {
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
+        titleLabel.font = BearyDynamicType.pageTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
@@ -4029,7 +4020,7 @@ private final class BearyDataStatusViewController: UIViewController {
         titleLabelValue.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         let detailLabel = UILabel()
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14))
+        detailLabel.font = BearyDynamicType.buttonRegularFont()
         detailLabel.adjustsFontForContentSizeCategory = true
         detailLabel.textColor = BearyColors.gray
         detailLabel.numberOfLines = 0
@@ -4718,7 +4709,7 @@ private final class BearyDiagnosticsViewController: UIViewController {
 
         let titleLabel = UILabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
+        titleLabel.font = BearyDynamicType.pageTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
@@ -4925,7 +4916,7 @@ final class BearyBlockedUsersViewController: UIViewController, UITableViewDataSo
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
+        titleLabel.font = BearyDynamicType.pageTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
@@ -5285,7 +5276,7 @@ private final class BearyBlockedUserCell: UITableViewCell {
         nameLabel.textColor = BearyColors.ink
         nameLabel.numberOfLines = 1
         handleLabel.translatesAutoresizingMaskIntoConstraints = false
-        handleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        handleLabel.font = BearyDynamicType.secondaryFont()
         handleLabel.adjustsFontForContentSizeCategory = true
         handleLabel.textColor = BearyColors.gray
         handleLabel.numberOfLines = 1

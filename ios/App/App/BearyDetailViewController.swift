@@ -300,7 +300,8 @@ final class BearyDetailViewController: UIViewController {
     private let avatarInitialLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = UIFont.boldSystemFont(ofSize: 16)
+        lb.font = BearyDynamicType.avatarInitialSmallFont()
+        lb.adjustsFontForContentSizeCategory = true
         lb.textColor = BearyColors.gray
         lb.textAlignment = .center
         return lb

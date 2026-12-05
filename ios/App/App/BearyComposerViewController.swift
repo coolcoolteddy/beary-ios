@@ -1673,7 +1673,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         titleLabel.text = isEditMode ? "编辑日记" : "新日记"
         // 审计-编辑器详情：顶栏标题走 Dynamic Type（正文标题输入框此前已
         // 走 scaledFont，此处补顶栏标题一处；窄屏压缩优先级 749 不动）。
-        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
+        titleLabel.font = BearyDynamicType.pageTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         // 返回按钮统一（第 3 组）：标题居中——钉顶栏中心线（defaultHigh，见下方

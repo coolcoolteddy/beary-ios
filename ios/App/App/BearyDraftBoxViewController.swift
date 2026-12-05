@@ -388,7 +388,8 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
             headerWrap.bottomAnchor.constraint(equalTo: fixedHeaderView.bottomAnchor),
         ])
 
-        subLabel.font = UIFont.systemFont(ofSize: 12)
+        subLabel.font = BearyDynamicType.captionFont()
+        subLabel.adjustsFontForContentSizeCategory = true
         subLabel.textColor = BearyColors.gray
         subLabel.textAlignment = .center
         subLabel.numberOfLines = 0
@@ -405,7 +406,8 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
 
         newButton.setTitle("新建日记", for: .normal)
         newButton.setTitleColor(BearyColors.gray, for: .normal)
-        newButton.titleLabel?.font = UIFont.systemFont(ofSize: 13)
+        newButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        newButton.titleLabel?.adjustsFontForContentSizeCategory = true
         newButton.tintColor = BearyColors.gray
         if let editImage = BearyIconImages.image(named: "icon_edit", pointSize: 13) {
             newButton.setImage(editImage, for: .normal)
@@ -918,7 +920,8 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
             // D-G13：网页 .df-chip.df-lost 为 faint 底 + 灰字 + 500 字重；
             // 原 App 红底红字 semibold 改齐。
             lostButton.setTitleColor(BearyColors.gray, for: .normal)
-            lostButton.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .medium)
+            lostButton.titleLabel?.font = BearyDynamicType.captionMediumFont()
+            lostButton.titleLabel?.adjustsFontForContentSizeCategory = true
             lostButton.backgroundColor = BearyColors.surface2
             lostButton.layer.cornerRadius = 999
             lostButton.layer.masksToBounds = true
@@ -934,7 +937,8 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         if let current = currentDraftId, current == draftValue.draftId {
             let writingLabel = UILabel()
             writingLabel.text = "正在写"
-            writingLabel.font = UIFont.systemFont(ofSize: 12)
+            writingLabel.font = BearyDynamicType.captionFont()
+            writingLabel.adjustsFontForContentSizeCategory = true
             writingLabel.textColor = BearyColors.gray
             writingLabel.translatesAutoresizingMaskIntoConstraints = false
             metaFlow.addSubview(writingLabel)
@@ -943,7 +947,8 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         let statusLabel = UILabel()
         // L7：状态文案必保全，不被长 chip 挤走。
         statusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        statusLabel.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        statusLabel.font = BearyDynamicType.captionSemiboldFont()
+        statusLabel.adjustsFontForContentSizeCategory = true
         statusLabel.text = saveStatusText(status)
         switch status {
         case .saved, .partial:
@@ -970,7 +975,8 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
             let retryButton = BearyHit44Button(type: .custom)
             retryButton.setTitle(draftValue.sourcePublished ? "只重试新篇" : "重试", for: .normal)
             retryButton.setTitleColor(BearyColors.ink, for: .normal)
-            retryButton.titleLabel?.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+            retryButton.titleLabel?.font = BearyDynamicType.captionSemiboldFont()
+            retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
             retryButton.backgroundColor = BearyColors.surface2
             retryButton.layer.cornerRadius = 999
             retryButton.layer.masksToBounds = true
@@ -1148,13 +1154,15 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         // 状态文案的 required 抗压缩不动。chip 整体 180 上限保留作兜底。
         let prefixLabel = UILabel()
         prefixLabel.text = "@"
-        prefixLabel.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        prefixLabel.font = BearyDynamicType.captionSemiboldFont()
+        prefixLabel.adjustsFontForContentSizeCategory = true
         prefixLabel.textColor = BearyColors.ink
         prefixLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         row.addArrangedSubview(prefixLabel)
         let label = UILabel()
         label.text = name
-        label.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        label.font = BearyDynamicType.captionSemiboldFont()
+        label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
         label.numberOfLines = 1
         label.lineBreakMode = .byTruncatingTail

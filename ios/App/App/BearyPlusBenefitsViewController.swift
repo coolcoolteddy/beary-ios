@@ -49,7 +49,7 @@ final class BearyPlusBenefitsViewController: UIViewController {
     private let titleLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.topBarTitleFont()
+        labelValue.font = BearyDynamicType.pageTitleFont()
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.ink
         labelValue.textAlignment = .center

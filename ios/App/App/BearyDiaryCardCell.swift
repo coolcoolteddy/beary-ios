@@ -869,7 +869,8 @@ class BearyDiaryCardCell: UITableViewCell {
     private let avatarInitialLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = UIFont.boldSystemFont(ofSize: 16)
+        lb.font = BearyDynamicType.avatarInitialSmallFont()
+        lb.adjustsFontForContentSizeCategory = true
         lb.textColor = BearyColors.gray
         lb.textAlignment = .center
         return lb
@@ -1384,7 +1385,8 @@ class BearyDiaryCardCell: UITableViewCell {
     private lazy var guestLoginPromptButton: UIButton = {
         let btn = BearyHit44Button(type: .system)
         btn.translatesAutoresizingMaskIntoConstraints = false
-        btn.titleLabel?.font = UIFont.systemFont(ofSize: 15)
+        btn.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        btn.titleLabel?.adjustsFontForContentSizeCategory = true
         btn.setTitle("登录后可点赞、回应、收藏 ›", for: .normal)
         btn.setTitleColor(BearyColors.gray, for: .normal)
         btn.setTitleColor(BearyColors.gray, for: .highlighted)
@@ -1541,7 +1543,8 @@ class BearyDiaryCardCell: UITableViewCell {
     private let pinLabel: UILabel = {
         let l = UILabel()
         l.translatesAutoresizingMaskIntoConstraints = false
-        l.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        l.font = BearyDynamicType.captionSemiboldFont()
+        l.adjustsFontForContentSizeCategory = true
         l.textColor = BearyColors.deepOrangeText
         l.text = "置顶"
         return l

@@ -543,8 +543,9 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         for offset in 0..<7 {
             let label = UILabel()
             label.text = weekdayNames[(firstWeekday - 1 + offset) % 7]
-            // 8-3 例外：星期单字属日历格装饰头，不缩放。
-            label.font = UIFont.systemFont(ofSize: 12)
+            // N2/M5：星期单字改走语义入口、跟随系统字号（8-3 例外已废止）。
+            label.font = BearyDynamicType.captionFont()
+            label.adjustsFontForContentSizeCategory = true
             label.textColor = BearyColors.gray
             label.textAlignment = .center
             weekdayRow.addArrangedSubview(label)
@@ -958,7 +959,8 @@ final class BearyTimelineCell: UITableViewCell {
     private let ephemeralLabel: UILabel = {
         let l = UILabel()
         l.translatesAutoresizingMaskIntoConstraints = false
-        l.font = UIFont.systemFont(ofSize: 12)
+        l.font = BearyDynamicType.captionFont()
+        l.adjustsFontForContentSizeCategory = true
         l.textColor = BearyColors.gray
         l.isHidden = true
         return l

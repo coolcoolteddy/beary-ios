@@ -20,7 +20,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        let note = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray, lines: 0)
+        let note = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         note.text = "以下全部只放内存预览，不写本地库、不上云；退出开发者模式即清掉。时间旅行只改显示，写操作一律走真实日期。Plus 权限开关除外：状态保存在本机，关掉即恢复真实状态。"
         contentStack.addArrangedSubview(note)
 
@@ -174,11 +174,11 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         textStack.axis = .vertical
         textStack.alignment = .leading
         textStack.spacing = 2
-        let titleLabel = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink, lines: 0)
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = title
         textStack.addArrangedSubview(titleLabel)
         if let detail = detail {
-            let detailLabel = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray, lines: 0)
+            let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
             detailLabel.text = detail
             textStack.addArrangedSubview(detailLabel)
         }
@@ -201,15 +201,15 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = 12
-        let titleLabel = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink, lines: 0)
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = title
         row.addArrangedSubview(titleLabel)
         let spacer = UIView()
         row.addArrangedSubview(spacer)
         let button = UIButton(type: .system)
         button.setTitle("发送", for: .normal)
-        button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
-        // H-02：通知测试行「发送」走 deepOrangeText（橙字白底仅 2.2:1）。
+        button.titleLabel?.font = BearyDynamicType.smallSemiboldFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.setTitleColor(BearyColors.deepOrangeText, for: .normal)
         button.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
         row.addArrangedSubview(button)
@@ -220,7 +220,8 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
     private func actionRow(title: String, onTap: @escaping () -> Void) -> UIView {
         let button = UIButton(type: .system)
         button.setTitle(title, for: .normal)
-        button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        button.titleLabel?.font = BearyDynamicType.smallSemiboldFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.setTitleColor(BearyColors.orange, for: .normal)
         button.contentHorizontalAlignment = .left
         button.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
@@ -232,7 +233,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         row.axis = .vertical
         row.alignment = .fill
         row.spacing = 8
-        let titleLabel = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink, lines: 0)
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = title
         row.addArrangedSubview(titleLabel)
         let segmented = UISegmentedControl(items: options)
@@ -251,7 +252,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = 12
-        let titleLabel = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink, lines: 0)
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
         titleLabel.text = "今天"
         row.addArrangedSubview(titleLabel)
         let spacer = UIView()

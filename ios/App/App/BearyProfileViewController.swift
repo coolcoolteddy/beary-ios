@@ -2116,7 +2116,8 @@ class BearyProfileViewController: UIViewController {
     private let stickyHeaderNameLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = UIFont.systemFont(ofSize: 17, weight: .bold)
+        labelValue.font = BearyDynamicType.pageTitleFont()
+        labelValue.adjustsFontForContentSizeCategory = true
         // header 用户名去发光（Li 2026-10-31）：发光阴影整删，不恢复；
         // 视觉清单第 6 项：字色固定 ink（动态色，跟随主题底色），不再按
         // 封面亮度取色（推翻 #508）；不另加底色块。

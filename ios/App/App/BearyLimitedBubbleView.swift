@@ -199,7 +199,8 @@ final class BearyLimitedPillView: UILabel {
         super.init(frame: frame)
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
-        font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        font = BearyDynamicType.secondarySemiboldFont()
+        adjustsFontForContentSizeCategory = true
         textColor = BearyColors.deepPurpleText
         numberOfLines = 1
         layer.cornerRadius = 999
