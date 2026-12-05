@@ -256,7 +256,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
 
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（柔性提醒 sheet 同款）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
+        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
         let size = view.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         let height = ceil(size.height) + extraBottomInset
@@ -377,7 +377,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
 
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（公告 sheet 同款）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
+        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
         let size = view.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         let height = ceil(size.height) + extraBottomInset

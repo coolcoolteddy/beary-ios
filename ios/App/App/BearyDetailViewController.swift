@@ -645,14 +645,14 @@ final class BearyDetailViewController: UIViewController {
             nineGridWrapView.isHidden = false
             nineGridWrapView.alpha = animated ? 0 : 1
             if animated {
-                UIView.animate(withDuration: 0.18) {
+                UIView.animate(withDuration: BearyMotion.micro) {
                     self.nineGridWrapView.alpha = 1
                 }
             }
         } else {
             if animated {
                 let token = nineGridHideToken
-                UIView.animate(withDuration: 0.18, animations: {
+                UIView.animate(withDuration: BearyMotion.micro, animations: {
                     self.nineGridWrapView.alpha = 0
                 }, completion: { _ in
                     guard token == self.nineGridHideToken else { return }
@@ -5079,7 +5079,7 @@ final class BearyEmotePostersViewController: UIViewController, BearySystemSheetS
     /// 按当前宽度算内容高，推给容器当 sheet 高；宽/字号档变化时跟帧补齐。
     /// extraBottomInset 只在进场前（未进窗口、安全区为 0）用调用方的安全区补齐。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
+        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
         let size = view.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         let height = ceil(size.height) + extraBottomInset

@@ -920,13 +920,16 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
     /// 按当前容器算内容高，推给系统 sheet 当 detent 高；宽/字号档变化时跟帧补齐。
     /// 通顶：高取容器高 - 安全区顶 - 8（旧通顶口径），系统 sheet 封顶 88% 后
     /// 落到 88% 容器高；面板内容在滚动区内纵向滚动。容器高取窗口高（已呈现时）、
-    /// 未呈现时取屏幕高——两个值在呈现前后都大于 88% 封顶，detent 不变，
+    /// 未呈现／未布局时暂不写、等布局跟进；窗口高与 view 高在呈现前后都大于 88% 封顶，detent 不变，
     /// 不会因用 view.bounds（即 detent 高本身）量高而逐轮收窄。
     /// extraBottomInset 在此不用：高度按顶锚算，不含安全区底边。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         _ = extraBottomInset
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
-        let containerHeight = view.window?.bounds.height ?? UIScreen.main.bounds.height
+        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
+        // 容器高取窗口高（已呈现时）；未呈现／未布局时暂不写，等布局跟进
+        // （旧回退取屏幕高只在进窗前有值，高度只影响 88% 封顶下的 detent）。
+        let containerHeight = view.window?.bounds.height ?? view.bounds.height
+        guard containerHeight > 0 else { return }
         let height = containerHeight - view.safeAreaInsets.top - 8
         let preferred = CGSize(width: width, height: height)
         if preferredContentSize != preferred {

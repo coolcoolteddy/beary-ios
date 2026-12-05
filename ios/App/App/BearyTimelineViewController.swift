@@ -1722,13 +1722,13 @@ final class BearyTimelineCell: UITableViewCell {
             if gesture.state == .ended && wasJoined != stripPinchJoined {
                 BearyHaptics.press()
             }
-            // 落点走拖拽收尾统一弹簧 0.30s／damping 0.7；减动效直接落终值，不播弹簧。
+            // 落点走拖拽收尾统一弹簧 normal 0.26s／damping 0.7；减动效直接落终值，不播弹簧。
             if UIAccessibility.isReduceMotionEnabled {
                 self.thumbsStack.spacing = self.stripPinchJoined ? 0 : 8
                 self.applyImageStripCornerRadius(progress: self.stripPinchJoined ? 1 : 0)
                 self.thumbsScrollView.layoutIfNeeded()
             } else {
-                UIView.animate(withDuration: 0.30, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [], animations: {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [], animations: {
                     self.thumbsStack.spacing = self.stripPinchJoined ? 0 : 8
                     self.applyImageStripCornerRadius(progress: self.stripPinchJoined ? 1 : 0)
                     self.thumbsScrollView.layoutIfNeeded()
@@ -1757,14 +1757,14 @@ final class BearyTimelineCell: UITableViewCell {
             nineGridWrapView.isHidden = false
             nineGridWrapView.alpha = animated ? 0 : 1
             if animated {
-                UIView.animate(withDuration: 0.18) {
+                UIView.animate(withDuration: BearyMotion.micro) {
                     self.nineGridWrapView.alpha = 1
                 }
             }
         } else {
             if animated {
                 let token = nineGridHideToken
-                UIView.animate(withDuration: 0.18, animations: {
+                UIView.animate(withDuration: BearyMotion.micro, animations: {
                     self.nineGridWrapView.alpha = 0
                 }, completion: { _ in
                     guard token == self.nineGridHideToken else { return }
@@ -7171,11 +7171,11 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         return height
     }
 
-    /// 估算用表宽：布局前 bounds 仍为 0 时按 view 宽、再按屏宽回落。
+    /// 估算用表宽：布局前 bounds 仍为 0 时按 view 宽、再按窗口宽／trait 默认列宽回落。
     private func estimationTableWidth(using tableView: UITableView) -> CGFloat {
         if tableView.bounds.width > 0 { return tableView.bounds.width }
         if view.bounds.width > 0 { return view.bounds.width }
-        return UIScreen.main.bounds.width
+        return bearyFallbackWidth(for: view)
     }
 
     func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {

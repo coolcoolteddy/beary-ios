@@ -113,7 +113,7 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
     /// 16 留白）＋按钮组高＋底边 8＋安全区底边分别相加；与改前总高一致，
     /// 封顶 0.88 仍由容器做，超高时正文在滚动区内纵向滚动、按钮组贴底不动。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
+        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
         let contentHeight = scrollContentView.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
         let buttonsHeight = buttonStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height

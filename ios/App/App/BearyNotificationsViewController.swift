@@ -1579,7 +1579,8 @@ final class BearyNotificationsViewController: UIViewController {
             }
             let delay = min(Double(animatedCount) * 0.03, 0.24)
             cell.alpha = 0
-            cell.transform = CGAffineTransform(translationX: 0, y: -24)
+            // 新行入场走全站单形：淡入＋上移 8pt（原自上方 -24pt 下落已收口）。
+            cell.transform = CGAffineTransform(translationX: 0, y: 8)
             let animator = UIViewPropertyAnimator(
                 duration: BearyMotion.normal,
                 timingParameters: BearyMotion.cardCurve

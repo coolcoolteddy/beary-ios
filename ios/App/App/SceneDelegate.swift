@@ -1741,7 +1741,7 @@ final class BearyChromeViewController: UIViewController {
         // 820→590×99.6（墨迹约 558×61、线宽约 3.0pt）；1180→850×143.3
         // （墨迹约 803×88、线宽约 4.4pt）。线宽由资产笔宽（10.5–11/2135）定，
         // 手机档线宽仍约 1.8pt——若仍嫌细，须改资产笔宽，尺寸档解决不了。
-        let baseWidth = view.bounds.width > 0 ? view.bounds.width : UIScreen.main.bounds.width
+        let baseWidth = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         let sloganWidth: CGFloat = baseWidth <= 500 ? max(baseWidth - 40, 260) : min(baseWidth * 0.72, 880)
         let sloganHeight = sloganWidth * 360 / 2135
         let dark = traitCollection.userInterfaceStyle == .dark
@@ -4062,11 +4062,11 @@ final class BearyChromeViewController: UIViewController {
                                 }
                             }()
                             if let pageView = logoutPageView {
-                                UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+                                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
                                     pageView.alpha = 0
                                     clearLogoutState()
                                 }) { _ in
-                                    UIView.animate(withDuration: 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+                                    UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
                                         pageView.alpha = 1
                                     })
                                 }
@@ -4182,7 +4182,8 @@ final class BearyChromeViewController: UIViewController {
         // 最终帧布局一次定帧，进场动画只剩淡入上移，卡片首帧即正常宽度；
         // 只布局不动数据（loadAll 照常由 viewDidLoad 触发）与过渡本身。
         vc.loadViewIfNeeded()
-        vc.view.frame = topmostViewController().view.window?.bounds ?? UIScreen.main.bounds
+        let topView = topmostViewController().view
+        vc.view.frame = topView?.window?.bounds ?? topView?.bounds ?? .zero
         vc.view.setNeedsLayout()
         vc.view.layoutIfNeeded()
         // G1：边缘返回（Li 批准的原生返回口径）：进出动画由 fadeRise 淡入上移

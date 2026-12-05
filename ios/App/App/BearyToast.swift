@@ -428,7 +428,7 @@ enum BearyPublishPill {
             pill.alpha = 1
         } else {
             pill.alpha = 0
-            UIView.animate(withDuration: 0.25) {
+            UIView.animate(withDuration: BearyMotion.normal) {
                 pill.alpha = 1
             }
         }
@@ -563,7 +563,7 @@ final class BearyPublishPillView: UIView {
             UIAccessibility.post(notification: .announcement, argument: "正在发布，已完成 \(milestone)%")
         }
         if animated, !UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: 0.25) {
+            UIView.animate(withDuration: BearyMotion.normal) {
                 self.layoutIfNeeded()
             }
         } else {
@@ -583,7 +583,7 @@ final class BearyPublishPillView: UIView {
             fillView.alpha = 0
             layoutIfNeeded()
         } else {
-            UIView.animate(withDuration: 0.25) {
+            UIView.animate(withDuration: BearyMotion.normal) {
                 self.trackView.alpha = 0
                 self.fillView.alpha = 0
                 self.layoutIfNeeded()
@@ -602,7 +602,7 @@ final class BearyPublishPillView: UIView {
             fillView.alpha = 0
             layoutIfNeeded()
         } else {
-            UIView.animate(withDuration: 0.25) {
+            UIView.animate(withDuration: BearyMotion.normal) {
                 self.trackView.alpha = 0
                 self.fillView.alpha = 0
                 self.layoutIfNeeded()
@@ -624,7 +624,7 @@ final class BearyPublishPillView: UIView {
         if UIAccessibility.isReduceMotionEnabled {
             removeFromSuperview()
         } else {
-            UIView.animate(withDuration: 0.25, animations: {
+            UIView.animate(withDuration: BearyMotion.normal, animations: {
                 self.alpha = 0
             }, completion: { _ in
                 self.removeFromSuperview()

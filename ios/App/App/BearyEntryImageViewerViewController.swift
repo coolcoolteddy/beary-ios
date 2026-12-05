@@ -885,9 +885,9 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
             return
         }
         // S10 灯箱下采样：imageView 约束为全屏宽（leading/trailing = view），
-        // 故查看器页宽即 view.bounds.width；为 0 时回退 UIScreen.main.bounds.width。
+        // 故查看器页宽即 view.bounds.width；为 0 时回退窗口宽／trait 默认列宽。
         // 下采样宽度 = 页宽 × 屏幕 scale；缩放/滑动行为不变。
-        let pageWidth = view.bounds.width > 0 ? view.bounds.width : UIScreen.main.bounds.width
+        let pageWidth = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         // 缓存优先第 13 条：首张无传入缩略图时，磁盘已缓存的全图先同步画出来，
         // 不转圈等异步回包；未命中时走现有转圈口径。只改首张这条路，相邻槽／
         // 翻页／放大升级／预取不动；随后 load() 照常跑，回包即同一张图。
@@ -1020,7 +1020,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     }
 
     private func pageWidthValue() -> CGFloat {
-        view.bounds.width > 0 ? view.bounds.width : UIScreen.main.bounds.width
+        view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
     }
 
     /// 审计 15 项第 8 项：放大后按需后台解码更高清版本。首屏继续用当前
@@ -1820,7 +1820,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
 /// 开场原位缩放动画器（Li 2026-11-18 定）：点开图片时从被点缩略图
 /// 在 window 下的矩形放大到满屏 aspectFit 位，与关场
 /// BearyImageViewerReturnAnimator 对称；无原处／无图／减动效时
-/// 走 0.25s 淡入兜底（旧 BearyImageViewerFadeAnimator 行为，本类取代它）。
+/// 走 normal 0.26s 淡入兜底（旧 BearyImageViewerFadeAnimator 行为，本类取代它）。
 ///
 /// 交接细节：真图在缩放全程藏起、只由 container 里的临时快照做主角，
 /// toView（底色遮罩＋chrome）同步淡入，背景随缩放渐暗；结束时临时图
@@ -1852,9 +1852,9 @@ private final class BearyImageViewerZoomAnimator: NSObject, UIViewControllerAnim
               toView.bounds.width > 0, toView.bounds.height > 0,
               let viewer = viewer,
               let zoom = viewer.presentZoomInfo() else {
-            // 兜底：减动效、无图、无原处——走 0.25s 淡入，与旧开场一致。
+            // 兜底：减动效、无图、无原处——走 normal 0.26s 淡入，与旧开场一致。
             toView.alpha = 0
-            UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseOut, animations: {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: .curveEaseOut, animations: {
                 toView.alpha = 1
             }, completion: { _ in
                 transitionContext.completeTransition(!transitionContext.transitionWasCancelled)

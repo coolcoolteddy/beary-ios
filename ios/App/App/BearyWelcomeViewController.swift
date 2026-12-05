@@ -1370,9 +1370,11 @@ final class BearyWelcomeViewController: UIViewController {
     }
 
     /// 设备信号（w／h／d／model，服务端登录建会话时存型号；与旧登录页同款）。
+    /// w／h 取本窗所在屏幕（多场景下即本 App 所在屏，全屏时与主屏同值），
+    /// 未进窗时取已布局的 view 宽高；d 取当前 trait 的 displayScale。
     private func deviceSignals() -> [String: Any] {
-        let bounds = UIScreen.main.bounds
-        return ["w": Int(bounds.width), "h": Int(bounds.height), "d": Double(UIScreen.main.scale), "model": BearyAPI.deviceModelName()]
+        let bounds = view.window?.windowScene?.screen.bounds ?? view.bounds
+        return ["w": Int(bounds.width), "h": Int(bounds.height), "d": Double(view.traitCollection.displayScale), "model": BearyAPI.deviceModelName()]
     }
 
     /// Apple 登录服务端请求：与验码同一套会话／响应处理；成功走 onLoggedIn?(nil)＋loginChime，

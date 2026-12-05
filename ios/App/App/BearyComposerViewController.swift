@@ -1610,8 +1610,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             fittingWidth = view.bounds.width
         } else {
             // S8：本分支 view.bounds 已知为 0，故不以它作中间回退；窗口宽为准，
-            // 未挂窗时回退屏宽。阈值 821 / 居中 640 不动。
-            let screenWidth = view.window?.bounds.width ?? UIScreen.main.bounds.width
+            // 未挂窗时回退 trait 默认列宽。阈值 821 / 居中 640 不动。
+            let screenWidth = view.window?.bounds.width ?? bearyFallbackWidth(for: view)
             fittingWidth = screenWidth >= 821 ? min(640, screenWidth - 80) : screenWidth
         }
         guard fittingWidth > 0 else { return }
@@ -2119,14 +2119,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private func updateTextViewHeight() {
         guard isViewLoaded, let heightConstraint = textViewHeightConstraint else { return }
         // 宽度：布局前 bounds 可能为 0，走 updatePreferredContentSize 同款窗口宽估算
-        // （未挂窗回退屏宽）；前两支已处理 textView/view 的实宽，本支 view 宽已知为 0。
+        // （未挂窗回退 trait 默认列宽）；前两支已处理 textView/view 的实宽，本支 view 宽已知为 0。
         let width: CGFloat
         if textView.bounds.width > 0 {
             width = textView.bounds.width
         } else if view.bounds.width > 0 {
             width = view.bounds.width
         } else {
-            let screenWidth = view.window?.bounds.width ?? UIScreen.main.bounds.width
+            let screenWidth = view.window?.bounds.width ?? bearyFallbackWidth(for: view)
             width = screenWidth >= 821 ? min(640, screenWidth - 80) : screenWidth
         }
         guard width > 0 else { return }
@@ -2170,8 +2170,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             target = max(140, availableHeight - othersHeight)
         } else {
             // 未布局时 bounds 为 0：回退旧封顶口径，布局落定后重算纠正。
-            let containerHeight = view.window?.bounds.height ?? UIScreen.main.bounds.height
-            let windowWidth = view.window?.bounds.width ?? UIScreen.main.bounds.width
+            let containerHeight = view.window?.bounds.height ?? view.bounds.height
+            let windowWidth = view.window?.bounds.width ?? bearyFallbackWidth(for: view)
             let sheetCap = containerHeight * (windowWidth >= 821 ? 0.80 : 0.88)
             let cap = sheetCap - 44 - toolbarHeight - othersHeight - currentKeyboardHeight
             target = min(max(contentHeight, 140), max(140, cap))

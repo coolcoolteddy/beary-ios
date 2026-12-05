@@ -306,7 +306,7 @@ final class BearyDMPhotoPickerViewController: UIViewController, UICollectionView
     /// 高 = 顶留白＋标题＋网格（不超 76% 容器高，预览 v11 口径）＋发送条＋底部留白；网格超高时内部滚动。
     /// extraBottomInset 只在进场前（未进窗口、安全区为 0）用调用方的安全区补齐。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
+        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         let maxHeight = max(0, containerHeight * 0.76)
         let safeBottom = view.safeAreaInsets.bottom > 0 ? view.safeAreaInsets.bottom : extraBottomInset
         let bottomPad = safeBottom + BearySystemSheet.contentBottomPadding
