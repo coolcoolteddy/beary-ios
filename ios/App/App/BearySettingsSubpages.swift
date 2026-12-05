@@ -867,7 +867,7 @@ final class BearyOfflineSaveViewController: BearySettingsSubpageViewController {
         // 移除走 Manager 串行队列（与批量保存的清单写盘串行），完成回主线程再刷新。
         BearyOfflineSaveManager.shared.remove(entryId: entryId) { [weak self] removed in
             guard let self = self else { return }
-            BearyToast.show(in: self.view, message: removed ? NSLocalizedString("offline_save.remove_success", comment: "") : NSLocalizedString("offline_save.remove_failed", comment: ""))
+            if !removed { BearyToast.show(in: self.view, message: NSLocalizedString("offline_save.remove_failed", comment: "")) }
             self.loadOfflineSaveData()
         }
     }
