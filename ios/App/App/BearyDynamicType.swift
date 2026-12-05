@@ -21,12 +21,25 @@ enum BearyDynamicType {
     /// 固定高度容器字号上限（C8 口径示例值 20pt）。
     static let fixedContainerMaxPointSize: CGFloat = 20
 
+    /// 加粗字体（系统“粗体文本”开启时）：给走本入口的字号加粗体 trait；
+    /// 已是粗体的字重不变；默认关闭时不影响任何现有显示。
+    /// 只依赖 UIKit（本文件双 target 共用，不引 App 内类型）。
+    static func boldedFont(for base: UIFont) -> UIFont {
+        guard UIAccessibility.isBoldTextEnabled else { return base }
+        let traits = base.fontDescriptor.symbolicTraits
+        guard !traits.contains(.traitBold) else { return base }
+        guard let descriptor = base.fontDescriptor.withSymbolicTraits(traits.union(.traitBold)) else { return base }
+        return UIFont(descriptor: descriptor, size: base.pointSize)
+    }
+
     static func scaledFont(for base: UIFont) -> UIFont {
+        // M1+M8 加粗字体：先按系统“粗体文本”加粗体 trait，再走缩放。
+        let boldBase = boldedFont(for: base)
         // 开发者模式大字号（仅内存倍率）：只放大走本入口的字号；
         // 裸 UIFont.systemFont 不受影响，固定容器仍走 cappedFont 截断。
         let scale = BearyDevPreviewState.fontScale
-        guard scale != 1.0 else { return UIFontMetrics.default.scaledFont(for: base) }
-        return UIFontMetrics.default.scaledFont(for: base.withSize(base.pointSize * CGFloat(scale)))
+        guard scale != 1.0 else { return UIFontMetrics.default.scaledFont(for: boldBase) }
+        return UIFontMetrics.default.scaledFont(for: boldBase.withSize(boldBase.pointSize * CGFloat(scale)))
     }
 
     /// 日记正文 16pt（Feed/Timeline/Search 渲染态卡片正文）。
@@ -41,11 +54,13 @@ enum BearyDynamicType {
 
     /// 固定高度容器用：先缩放、超上限则截断到上限（withSize 保留原字重）。
     static func cappedFont(for base: UIFont, maximumPointSize: CGFloat = fixedContainerMaxPointSize) -> UIFont {
+        // M1+M8 加粗字体：先按系统“粗体文本”加粗体 trait，再走缩放／截断。
+        let boldBase = boldedFont(for: base)
         let scale = BearyDevPreviewState.fontScale
-        let scaledBase = scale == 1.0 ? base : base.withSize(base.pointSize * CGFloat(scale))
+        let scaledBase = scale == 1.0 ? boldBase : boldBase.withSize(boldBase.pointSize * CGFloat(scale))
         let scaled = UIFontMetrics.default.scaledFont(for: scaledBase)
         guard scaled.pointSize > maximumPointSize else { return scaled }
-        return base.withSize(maximumPointSize)
+        return boldBase.withSize(maximumPointSize)
     }
 }
 

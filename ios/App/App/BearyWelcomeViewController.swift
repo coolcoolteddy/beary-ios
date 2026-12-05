@@ -130,6 +130,9 @@ final class BearyWelcomeViewController: UIViewController {
     private var driftVersion = 0
     private var driftActiveVersion: Int?
     private var driftActiveSize: CGSize = .zero
+    /// 漂移动画激活时的减弱动态状态（H7：与版本／尺寸一起做幂等守卫，
+    /// 减弱动态开关运行时翻转也能重起／定格，不被守卫拦住）。
+    private var driftActiveReduceMotion: Bool?
 
     // MARK: - Passkey 登录状态
 
@@ -959,16 +962,28 @@ final class BearyWelcomeViewController: UIViewController {
     /// 启动漂移（卡片内容或漂移区尺寸变了才重起；动画按预览速度匀速循环，
     /// 负相位＝动画已跑了一段，卡片一开始就错开在不同横向位置；每张卡速度
     /// 系数不同，邻轨卡片相遇只是短暂经过、不一直叠着）。
+    /// 减弱动态效果开启时不启动动画，卡片按相位静止在轨迹上（H7）。
     private func startDriftIfNeeded() {
         let zoneSize = driftZone.bounds.size
         guard zoneSize.width > 0, zoneSize.height > 0, !driftCards.isEmpty else { return }
-        if driftActiveVersion == driftVersion, driftActiveSize == zoneSize { return }
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        if driftActiveVersion == driftVersion, driftActiveSize == zoneSize, driftActiveReduceMotion == reduceMotion { return }
         driftActiveVersion = driftVersion
         driftActiveSize = zoneSize
+        driftActiveReduceMotion = reduceMotion
         let fromX = zoneSize.width + 26
         for (index, item) in driftCards.enumerated() {
             let track = driftTracks[index]
             let toX = -(item.wrap.frame.width + 40)
+            item.wrap.layer.removeAnimation(forKey: "drift")
+            if reduceMotion {
+                // H7：减弱动态效果开启时不启动无限漂移，卡片按相位定格在
+                // 漂移轨迹上的静态位置（与动画某一帧同款排布，不再位移）。
+                let frozenX = fromX - track.phaseFraction * (fromX - toX)
+                item.wrap.layer.transform = CATransform3DMakeTranslation(frozenX, 0, 0)
+                continue
+            }
+            item.wrap.layer.transform = CATransform3DIdentity
             let duration = CFTimeInterval((fromX - toX) / (Self.driftSpeed * track.speedFactor))
             let anim = CABasicAnimation(keyPath: "transform.translation.x")
             anim.fromValue = fromX
@@ -978,7 +993,6 @@ final class BearyWelcomeViewController: UIViewController {
             anim.beginTime = CACurrentMediaTime() - CFTimeInterval(track.phaseFraction) * duration
             anim.fillMode = .both
             anim.isRemovedOnCompletion = false
-            item.wrap.layer.removeAnimation(forKey: "drift")
             item.wrap.layer.add(anim, forKey: "drift")
         }
     }

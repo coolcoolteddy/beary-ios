@@ -734,6 +734,19 @@ final class BearyChromeViewController: UIViewController {
     /// iOS 26+ 分支的 tintColor 不是一层实色底，只给玻璃折射/高光着色，空底色上无白可透。
     /// 修复在 viewDidLoad / scene willConnectTo 补 bg 底色，tint 保持网页口径 52% 不动，勿再靠加 tint 掩盖。
     private func makeGlassView(tint: UIColor? = nil) -> UIVisualEffectView {
+        // M1+M8 减弱透明度：回退实色——有 tint 时取 tint 的不透明版
+        //（顶栏／底栏＝实色 bg＝surface0），无 tint 时取 surface1；
+        // UIVisualEffectView(effect: nil) 只剩 contentView 实色底，不再模糊。
+        if UIAccessibility.isReduceTransparencyEnabled {
+            let view = UIVisualEffectView(effect: nil)
+            if let tint = tint {
+                view.contentView.backgroundColor = UIColor { t in tint.resolvedColor(with: t).withAlphaComponent(1) }
+            } else {
+                view.contentView.backgroundColor = BearyColors.surface1
+            }
+            view.isUserInteractionEnabled = false
+            return view
+        }
         let view: UIVisualEffectView
         if #available(iOS 26.0, *) {
             let effect = UIGlassEffect()

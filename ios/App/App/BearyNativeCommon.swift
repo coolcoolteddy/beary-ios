@@ -511,6 +511,19 @@ enum BearySheetDrag {
 /// 不要把底部弹窗的玻璃“统一”回实色底，其余窗口/弹窗仍走实色底。
 enum BearyGlass {
     static func effectView(tint: UIColor? = nil) -> UIVisualEffectView {
+        // M1+M8 减弱透明度：回退实色——有 tint 时取 tint 的不透明版
+        //（栏＝实色 bg＝surface0；登录 pill＝实色 ink），无 tint 时取 surface1；
+        // UIVisualEffectView(effect: nil) 只剩 contentView 实色底，不再模糊。
+        if UIAccessibility.isReduceTransparencyEnabled {
+            let view = UIVisualEffectView(effect: nil)
+            if let tint = tint {
+                view.contentView.backgroundColor = UIColor { t in tint.resolvedColor(with: t).withAlphaComponent(1) }
+            } else {
+                view.contentView.backgroundColor = BearyColors.surface1
+            }
+            view.isUserInteractionEnabled = false
+            return view
+        }
         let view: UIVisualEffectView
         if #available(iOS 26.0, *) {
             let effect = UIGlassEffect()
