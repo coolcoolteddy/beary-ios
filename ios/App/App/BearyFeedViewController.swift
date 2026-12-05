@@ -38,6 +38,11 @@ class BearyFeedViewController: UIViewController {
 
     /// 未登录点赞/收藏时转发（详情页同款接线：SceneDelegate 可接登录占位）。
     var onRequireLogin: (() -> Void)?
+    /// 空态 CTA 接线（审查 G16，时间线 onCompose 同款）：广场「写一篇」与盲盒
+    /// 「去写一篇」走 onCompose 开编辑器；关注流「去发现值得关注的人」走
+    /// onDiscoverUsers 进搜索页（容器接线，见 SceneDelegate.ensureFeedVC）。
+    var onCompose: (() -> Void)?
+    var onDiscoverUsers: (() -> Void)?
     /// 盲盒流程页的 EdgeDismiss 强持有（transitioningDelegate 弱引用）。
     private var blindBoxEdgeDismiss: BearyEdgeDismissController?
 
@@ -403,12 +408,9 @@ class BearyFeedViewController: UIViewController {
     private var tableViewTopToViewTopConstraint: NSLayoutConstraint?
     private var tableViewTopToBannerConstraint: NSLayoutConstraint?
 
-    /// 空态（网页 .empty 口径）：图标 40×40 灰（NB.pencil 一次性描画）、标题 15 ink（图标→标题间距 8）、
-    /// 副文案 13 灰、容器 padding 26/20/8。广场空态用 pencil（网页 beary.html:2187 的 nb-once 口径）。
-    private weak var feedEmptyPencilView: BearyPencilView?
+    /// 空态（审查 G16 统一款）：手绘熊脸线图标 44pt 墨色＋一行标题＋CTA（BearyEmptyStateView）。
     /// 好友第一期：空态文案随段切换（广场/好友各一套，不共用广场文案撒谎）。
-    private weak var feedEmptyTitleLabel: UILabel?
-    private weak var feedEmptySubtitleLabel: UILabel?
+    private weak var feedEmptyStateView: BearyEmptyStateView?
 
     /// 首页顶栏切换钉顶栏（Li 2026-11-01 定）：切换控件归容器顶栏玻璃所有
     /// （SceneDelegate.homeSegmentControl，logo 行下方 8pt、高 32），随顶栏显隐
@@ -634,14 +636,9 @@ class BearyFeedViewController: UIViewController {
 
     private func updateEmptyCopyForSegment() {
         if feedFollowingSegment {
-            feedEmptyTitleLabel?.text = "还没有关注的日记"
-            // 展示审计 G1-15：删副标题，标题已自解释（底子只定标题）。
-            feedEmptySubtitleLabel?.text = nil
-            feedEmptySubtitleLabel?.isHidden = true
+            feedEmptyStateView?.configure(title: NSLocalizedString("feed.empty.following.title", comment: ""), actionTitle: NSLocalizedString("feed.empty.discover", comment: ""), onAction: { [weak self] in self?.onDiscoverUsers?() })
         } else {
-            feedEmptyTitleLabel?.text = BearyRepeatedCopy.emptyNoPublicEntries
-            feedEmptySubtitleLabel?.text = "写一篇并公开试试"
-            feedEmptySubtitleLabel?.isHidden = false
+            feedEmptyStateView?.configure(title: NSLocalizedString("feed.empty.plaza.title", comment: ""), subtitle: NSLocalizedString("timeline.empty.action", comment: ""), subtitleAction: { [weak self] in self?.onCompose?() })
         }
     }
 
@@ -675,41 +672,17 @@ class BearyFeedViewController: UIViewController {
     private lazy var emptyView: UIView = {
         let container = UIView()
         container.backgroundColor = BearyColors.bg
-        let pencilView = BearyPencilView()
-        pencilView.translatesAutoresizingMaskIntoConstraints = false
-        pencilView.strokeColor = BearyColors.gray
-        feedEmptyPencilView = pencilView
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = BearyRepeatedCopy.emptyNoPublicEntries
-        feedEmptyTitleLabel = titleLabel
-        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15))
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.textAlignment = .center
-        let subtitleLabel = UILabel()
-        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        subtitleLabel.text = "写一篇并公开试试"
-        feedEmptySubtitleLabel = subtitleLabel
-        subtitleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
-        subtitleLabel.adjustsFontForContentSizeCategory = true
-        subtitleLabel.textColor = BearyColors.gray
-        subtitleLabel.textAlignment = .center
-        subtitleLabel.numberOfLines = 0
-        let stack = UIStackView(arrangedSubviews: [pencilView, titleLabel, subtitleLabel])
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 8
-        container.addSubview(stack)
+        let stateView = BearyEmptyStateView()
+        stateView.translatesAutoresizingMaskIntoConstraints = false
+        feedEmptyStateView = stateView
+        container.addSubview(stateView)
         NSLayoutConstraint.activate([
-            pencilView.widthAnchor.constraint(equalToConstant: 40),
-            pencilView.heightAnchor.constraint(equalToConstant: 40),
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 24),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
+            stateView.topAnchor.constraint(equalTo: container.topAnchor, constant: 24),
+            stateView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            stateView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
+            stateView.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
         ])
+        updateEmptyCopyForSegment()
         return container
     }()
 
@@ -2781,7 +2754,6 @@ class BearyFeedViewController: UIViewController {
         if wasVisible == false {
             // 只在首次成为 header 时播一次（viewDidLayoutSubviews 会反复调布局函数，
             // 在那里播会陷入布局循环式重播；刷新时先 false 再 true，仍会经此分支重播）。
-            feedEmptyPencilView?.start()
             // 新规矩 (b)：空态首次出现淡入（已有空态不重播；减动效直显）。
             if !UIAccessibility.isReduceMotionEnabled {
                 emptyView.alpha = 0
@@ -2860,6 +2832,13 @@ class BearyFeedViewController: UIViewController {
     private func presentBlindBoxFlow() {
         plazaCarouselView.setPageVisible(false)
         let vc = BearyBlindBoxFlowViewController()
+        // 审查 G16：盲盒空态「去写一篇」——先退盲盒页，再开编辑器（编辑器由容器
+        // present，不在盲盒 modal 之上叠 present）。
+        vc.onCompose = { [weak self] in
+            self?.dismiss(animated: BearyMotion.animated(true)) {
+                self?.onCompose?()
+            }
+        }
         vc.modalPresentationStyle = .fullScreen
         // 全站返回手势补齐：盲盒页此前只有 fadeRise、没有左边缘右滑；改走 EdgeDismiss。
         let blindBoxEdgeDismiss = BearyEdgeDismissController()

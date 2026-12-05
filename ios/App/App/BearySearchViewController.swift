@@ -89,6 +89,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 标签 chip 点按：容器接线（统一标签路由 presentTagPage，与卡片／时间线同路）。
     var onOpenTag: ((String) -> Void)?
 
+    /// 空态 CTA「去写一篇」接线（审查 G16）：搜索无结果时开编辑器（容器接线，见 SceneDelegate.ensureSearchVC）。
+    var onCompose: (() -> Void)?
+
     /// 点用户行：传出整条 SearchUser，容器负责打开该用户主页。
     /// 点日记行：传出整条 Entry，容器即时开页（缓存优先，不再只传 id）。
     init(onOpenUser: @escaping (SearchUser) -> Void, onOpenEntry: @escaping (Entry) -> Void) {
@@ -355,6 +358,12 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     private let stateTitleLabel = UILabel()
     private let stateSubLabel = UILabel()
     private let retryButton = BearyButton.retryPage()
+    /// 空态（审查 G16 同款统一）：无结果时不用 54 圆＋放大镜，改 44pt 裸熊脸
+    /// icon_mood（墨色）＋「去写一篇」CTA；其余三态（初始／加载／失败）不动，
+    /// 仍走 stateCircle。
+    private let stateBearIconView = UIImageView()
+    private let emptyActionButton = BearyButton(style: .secondaryOutline(.regular))
+    private var emptyActionHandler: (() -> Void)?
     /// 8-6：搜索错误重试态改走统一 BearyStateView（标题“搜索失败”+ 副文案 +
     /// 紧凑描边重试钮，动作复用 retryTapped）；其余状态仍走 bespoke stateStack。
     /// errorStateView 放在 errorStateWrap 内（与 stateWrap 同槽位、互斥显隐）：
@@ -1170,6 +1179,13 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         stateTitleLabel.textAlignment = .center
         stateTitleLabel.numberOfLines = 0
         stateTitleLabel.lineBreakMode = .byCharWrapping
+        stateBearIconView.translatesAutoresizingMaskIntoConstraints = false
+        stateBearIconView.image = BearyIconImages.image(named: "icon_mood", pointSize: 44)
+        stateBearIconView.tintColor = BearyColors.ink
+        stateBearIconView.contentMode = .scaleAspectFit
+        stateBearIconView.isHidden = true
+        stateStack.addArrangedSubview(stateBearIconView)
+
         stateStack.addArrangedSubview(stateTitleLabel)
 
         stateSubLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -1190,6 +1206,15 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         retryButton.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
         retryButton.bearyAddPressFeedback()
         stateStack.addArrangedSubview(retryButton)
+
+        // 空态 CTA：常规描边钮（BearyStateView 同款口径，左右内边距 20 由调用方下）。
+        emptyActionButton.translatesAutoresizingMaskIntoConstraints = false
+        emptyActionButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20) // beary-lint: allow（BearyButton.retryPage 同款：左右内边距 20 由调用方下）
+        emptyActionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButton.retryPageStyle.height).isActive = true
+        emptyActionButton.addTarget(self, action: #selector(emptyActionTapped), for: .touchUpInside)
+        emptyActionButton.bearyAddPressFeedback()
+        emptyActionButton.isHidden = true
+        stateStack.addArrangedSubview(emptyActionButton)
 
         // 8-6：错误态 BearyStateView（wrap 与 stateWrap 同槽位、互斥显隐；
         // 内边距 28/20/20 与 bespoke stateStack 同口径，切换只在 showState /
@@ -1321,6 +1346,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             stateCircle.widthAnchor.constraint(equalToConstant: 54),
             stateCircle.heightAnchor.constraint(equalToConstant: 54),
 
+            stateBearIconView.widthAnchor.constraint(equalToConstant: 44),
+            stateBearIconView.heightAnchor.constraint(equalToConstant: 44),
+
             stateIconView.centerXAnchor.constraint(equalTo: stateCircle.centerXAnchor),
             stateIconView.centerYAnchor.constraint(equalTo: stateCircle.centerYAnchor),
             stateIconView.widthAnchor.constraint(equalToConstant: 25),
@@ -1354,6 +1382,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         searchFieldToClearLeading?.isActive = false
         // 标题与副文案间距：网页 .addr-state b margin-bottom 4；圆到底部文案间距 11。
         stateStack.setCustomSpacing(11, after: stateCircle)
+        stateStack.setCustomSpacing(BearySpace.md, after: stateBearIconView)
         stateStack.setCustomSpacing(4, after: stateTitleLabel)
         stateStack.setCustomSpacing(10, after: stateSubLabel)
     }
@@ -1943,7 +1972,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     // MARK: - 状态渲染（网页 srchStateHtml 四态口径）
 
-    private func showState(title: String?, sub: String?, showRetry: Bool, loading: Bool) {
+    private func showState(title: String?, sub: String?, showRetry: Bool, loading: Bool, emptyActionTitle: String? = nil, onEmptyAction: (() -> Void)? = nil) {
         // 8-6：非错误态一律藏起错误 wrap（stack arranged subview，隐藏即塌掉）。
         errorStateWrap.isHidden = true
         errorStateWrap.alpha = 1
@@ -1962,6 +1991,16 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         retryButton.isHidden = !showRetry
         stateIconView.isHidden = loading
         stateRingView.isHidden = !loading
+        // 空态（审查 G16）：CTA 在时藏起 54 圆＋放大镜，改亮 44pt 裸熊脸＋CTA；
+        // 其余态 CTA 恒藏、熊脸恒藏。
+        let isNoneState = emptyActionTitle != nil
+        stateCircle.isHidden = isNoneState
+        stateBearIconView.isHidden = !isNoneState
+        emptyActionButton.isHidden = !isNoneState
+        if let emptyActionTitle = emptyActionTitle {
+            emptyActionButton.setTitle(emptyActionTitle, for: .normal)
+        }
+        self.emptyActionHandler = onEmptyAction
         if loading {
             BearyIconMotion.startSpin(on: stateRingView, duration: 1, key: "bearyStateSpin")
         } else {
@@ -1976,6 +2015,10 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         } else {
             stateWrap.alpha = 1
         }
+    }
+
+    @objc private func emptyActionTapped() {
+        self.emptyActionHandler?()
     }
 
     private func showInitialState() {
@@ -2017,7 +2060,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         case .error:
             showFailedState()
         case .empty:
-            showState(title: "没有找到相关日记", sub: "换个词试试", showRetry: false, loading: false)
+            showState(title: NSLocalizedString("search.empty.no_results.title", comment: ""), sub: NSLocalizedString("search.empty.no_results.subtitle", comment: ""), showRetry: false, loading: false, emptyActionTitle: NSLocalizedString("search.empty.action", comment: ""), onEmptyAction: { [weak self] in self?.onCompose?() })
         case .loading:
             showLoadingState()
         }
@@ -2681,7 +2724,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     private func showNoneState(query: String) {
         // 网页 none 态：标题“没有找到「q」”+ 副文案“换个词试试”。
-        showState(title: "没有找到「" + query + "」", sub: "换个词试试", showRetry: false, loading: false)
+        // 审查 G16：搜索空态同款统一（熊脸＋标题＋「去写一篇」CTA，走 onCompose 开编辑器）。
+        showState(title: String(format: NSLocalizedString("search.empty.no_results_query.title", comment: ""), query), sub: NSLocalizedString("search.empty.no_results.subtitle", comment: ""), showRetry: false, loading: false, emptyActionTitle: NSLocalizedString("search.empty.action", comment: ""), onEmptyAction: { [weak self] in self?.onCompose?() })
     }
 
     // MARK: - 结果渲染

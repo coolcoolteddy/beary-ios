@@ -161,6 +161,9 @@ class BearyProfileViewController: UIViewController {
 
     /// 列表行点按：传整条 Entry，容器接线到详情页。
     var onOpenEntry: ((Entry) -> Void)?
+    /// 地图空态 CTA 接线（审查 G16）：地图页「写一篇带定位的日记」经本页转发到容器
+    /// presentComposer（本页自身不直接开编辑器，见 SceneDelegate.ensureProfileVC）。
+    var onCompose: (() -> Void)?
 
     /// 卡片标签点按：打开标签聚合页（容器接线，见 SceneDelegate.presentTagPage）。
     /// 第七轮审计 01：旧 openTagPage 自建标签页推在主页 modal nav 内，
@@ -11920,6 +11923,8 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
             initialEntries: diaryEntries,
             onOpenEntry: { [weak self] entry in self?.onOpenEntry?(entry) }
         )
+        // 审查 G16：地图空态 CTA 经本页 onCompose 转发到容器开编辑器。
+        mapVC.onCompose = { [weak self] in self?.onCompose?() }
         // C4：记下子页，详情编辑/删除/可见性变化扇到本页时再按 id 转发。
         presentedMapVC = mapVC
         if let nav = navigationController {

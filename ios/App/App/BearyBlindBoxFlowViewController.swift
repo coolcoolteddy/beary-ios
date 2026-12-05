@@ -51,8 +51,8 @@ private final class BlindBoxPoolRowView: UIView {
         pillLabel.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 12, weight: .semibold), maximumPointSize: 14)
         pillLabel.adjustsFontForContentSizeCategory = true
         pillLabel.textAlignment = .center
-        pillLabel.layer.cornerRadius = 9
-        pillLabel.clipsToBounds = true
+        // 审查 G16 unslop 23：状态改安静文字，pill 底去掉——只留文字颜色区分
+        //（公开深橙／私密蓝／仅好友墨），不再画底、不再留圆角裁剪。
         // 无障碍：胶囊横向不再钉死 48——字号有上限 14、18 高本来够用，
         // 纵向不动；横向改最小宽＋抗压 required，较长状态文案时胶囊随
         // 文案变宽（同行文案栈可换行让位），不再被截断。
@@ -137,28 +137,24 @@ private final class BlindBoxPoolRowView: UIView {
         case .eligible:
             pillLabel.text = "公开"
             pillLabel.textColor = BearyColors.deepOrangeText
-            pillLabel.backgroundColor = BearyColors.alpha(BearyColors.orange, 0.12)
             subLabel.text = dateText.isEmpty ? "旧公开日记" : dateText + " · 旧公开日记"
             alpha = 1
             tapButton.isEnabled = true
         case .privateEntry:
             pillLabel.text = "私密"
             pillLabel.textColor = BearyColors.blue
-            pillLabel.backgroundColor = BearyColors.alpha(BearyColors.blue, 0.12)
             subLabel.text = (dateText.isEmpty ? "" : dateText + " · ") + NSLocalizedString("blindbox.private_not_poolable", comment: "")
             alpha = 0.55
             tapButton.isEnabled = false
         case .friendsOnly:
             pillLabel.text = "仅好友"
             pillLabel.textColor = BearyColors.ink
-            pillLabel.backgroundColor = BearyColors.surface2
             subLabel.text = (dateText.isEmpty ? "" : dateText + " · ") + NSLocalizedString("blindbox.friends_only_not_poolable", comment: "")
             alpha = 0.55
             tapButton.isEnabled = false
         case .tooNew:
             pillLabel.text = "公开"
             pillLabel.textColor = BearyColors.deepOrangeText
-            pillLabel.backgroundColor = BearyColors.alpha(BearyColors.orange, 0.12)
             subLabel.text = (dateText.isEmpty ? "" : dateText + " · ") + NSLocalizedString("blindbox.too_new_poolable_tomorrow", comment: "")
             alpha = 0.55
             tapButton.isEnabled = false
@@ -207,6 +203,14 @@ final class BearyBlindBoxFlowViewController: UIViewController {
     private let loadingLabel = UILabel()
     private var loadingStatusText: String?
     private let receivedPillWrap = UIView()
+    /// 空态「去写一篇」接线（审查 G16）：由呈現方（Feed.presentBlindBoxFlow）接，
+    /// 先退盲盒页再开编辑器。
+    var onCompose: (() -> Void)?
+
+    /// 盲盒屏收尾（审查 G16 unslop 23）：列表末尾一行安静灰字「已放进 N 篇」，
+    /// 数字按当前列表实际篇数；空态时隐藏（空态自有标题＋CTA，不再多一行计数）。
+    private let poolCountLabel = UILabel()
+
     private let poolStack = UIStackView()
     private let poolButton = BearyButton.make(style: .primaryPill(.ink), title: NSLocalizedString("blindbox.put_in_button", comment: ""))
     /// 选篇分页脚部（广场同款 BearyLoadMoreFooterView 复用）：滑到底自动续拉，
@@ -500,6 +504,14 @@ final class BearyBlindBoxFlowViewController: UIViewController {
         poolLoadMoreFooterView.onRetry = { [weak self] in self?.resumePoolLoad() }
         poolLoadMoreFooterView.isHidden = true
 
+        poolCountLabel.translatesAutoresizingMaskIntoConstraints = false
+        poolCountLabel.font = BearyDynamicType.captionFont()
+        poolCountLabel.adjustsFontForContentSizeCategory = true
+        poolCountLabel.textColor = BearyColors.gray
+        poolCountLabel.textAlignment = .center
+        poolCountLabel.numberOfLines = 0
+        poolCountLabel.isHidden = true
+
         // 交换流程图标：icon_exchange（#229 已注册，不画在按钮标题里，只挂图标位）。
         let (exchangeIcon, exchangePlaceholder) = BlindBoxIcons.exchange(pointSize: 20)
         openButton.setImage(exchangeIcon, for: .normal)
@@ -561,6 +573,7 @@ final class BearyBlindBoxFlowViewController: UIViewController {
         contentStack.addArrangedSubview(spinnerWrap)
         contentStack.addArrangedSubview(poolStack)
         contentStack.addArrangedSubview(poolLoadMoreFooterView)
+        contentStack.addArrangedSubview(poolCountLabel)
         contentStack.addArrangedSubview(poolButton)
         contentStack.addArrangedSubview(openSection)
         contentStack.addArrangedSubview(receivedView)
@@ -754,6 +767,7 @@ final class BearyBlindBoxFlowViewController: UIViewController {
         poolStack.isHidden = true
         poolButton.isHidden = true
         poolLoadMoreFooterView.isHidden = true
+        poolCountLabel.isHidden = true
         poolLoadMoreFooterView.setState(.hidden)
         openSection.isHidden = !exitOpenSection
         receivedView.isHidden = true
@@ -793,6 +807,7 @@ final class BearyBlindBoxFlowViewController: UIViewController {
             // 选篇分页脚部按状态恢复（第八轮审计 02）：行点按也走 setStep(.pool)，
             // 显隐不能只在分页完成处管，否则一点行脚部就被藏起来。
             updatePoolLoadMoreFooter()
+            updatePoolCountLabel()
         case .received:
             receivedView.isHidden = false
             if exitOpenSection {
@@ -1131,6 +1146,16 @@ final class BearyBlindBoxFlowViewController: UIViewController {
         poolLoadMoreFooterView.isHidden = footerState == .hidden
     }
 
+    /// 收尾计数行：非空时显示「已放进 N 篇」（N＝当前列表实际篇数），空态时隐藏。
+    private func updatePoolCountLabel() {
+        guard !poolEntries.isEmpty else {
+            poolCountLabel.isHidden = true
+            return
+        }
+        poolCountLabel.text = String(format: NSLocalizedString("blindbox.pool_count", comment: ""), poolEntries.count)
+        poolCountLabel.isHidden = false
+    }
+
     /// 选篇提示文案（第八轮审计 02）：基础文案不变；触顶时追加明示
     /// “篇数较多，仅展示最近拉取的 N 篇”（续拉后总数会变，用实际已加载数，
     /// 不写死 500）；中断时追加部分数据提醒。中断态的基础文案为
@@ -1239,14 +1264,16 @@ final class BearyBlindBoxFlowViewController: UIViewController {
     private func renderPoolRows() {
         if poolEntries.isEmpty {
             // 空态：撤下栈上全部视图（复用映射与已播 key 不清——回填同一批日记时
-            // 仍复用旧行，已播行也不重播），再挂空态文案。
+            // 仍复用旧行，已播行也不重播），再挂统一空态（熊脸＋标题＋「去写一篇」）。
             for sub in poolStack.arrangedSubviews {
                 poolStack.removeArrangedSubview(sub)
                 sub.removeFromSuperview()
             }
-            let empty = label(NSLocalizedString("blindbox.empty_poolable", comment: ""), size: 14, weight: .regular, color: BearyColors.gray)
-            empty.textAlignment = .center
-            poolStack.addArrangedSubview(empty)
+            let emptyStateView = BearyEmptyStateView()
+            emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+            emptyStateView.configure(title: NSLocalizedString("blindbox.empty_poolable", comment: ""), actionTitle: NSLocalizedString("blindbox.empty.action", comment: ""), onAction: { [weak self] in self?.onCompose?() })
+            poolStack.addArrangedSubview(emptyStateView)
+            updatePoolCountLabel()
             return
         }
         // 审计 19 A9：按日记 ID 复用已有行——点选、补页不再全量重建；只有新 ID
@@ -1304,6 +1331,7 @@ final class BearyBlindBoxFlowViewController: UIViewController {
             }
             poolStack.insertArrangedSubview(row, at: index)
         }
+        updatePoolCountLabel()
         // 只给本轮新行做入场错峰（错峰序号按本轮新行排，不按绝对行号）。
         if UIAccessibility.isReduceMotionEnabled == false {
             for (animIndex, pair) in newRows.enumerated() {
