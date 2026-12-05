@@ -27,7 +27,14 @@ enum BearyColors {
     /// 浅 #C92A2A / 深 #FF6B61，白底／黑底对比均 ≥4.5:1。
     /// 只用于删除类与错误文字前景；描边走 BearyColors.alpha(destructiveText, 0.45)。
     /// 失败徽标／横幅底等非文字语义红仍走 red，点赞填色仍走 likeRed，不动。
-    static var destructiveText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 1.0, green: 107.0/255.0, blue: 97.0/255.0, alpha: 1) : UIColor(red: 201.0/255.0, green: 42.0/255.0, blue: 42.0/255.0, alpha: 1) } }
+    static var destructiveText: UIColor { UIColor { t in
+        // M1+M8 高对比：浅色钉死加深目标值 #C92A2A（与正常值相同，防日后改浅）；
+        // 深色 #FF6B61 黑底对比已达标，保持。
+        if t.accessibilityContrast == .high, t.userInterfaceStyle != .dark {
+            return UIColor(red: 201.0/255.0, green: 42.0/255.0, blue: 42.0/255.0, alpha: 1)
+        }
+        return t.userInterfaceStyle == .dark ? UIColor(red: 1.0, green: 107.0/255.0, blue: 97.0/255.0, alpha: 1) : UIColor(red: 201.0/255.0, green: 42.0/255.0, blue: 42.0/255.0, alpha: 1)
+    } }
     /// 点赞填色：亮红 #ff3b30（2026-10-29 Li 定，明显亮于语义红 #e5484d；仅点赞入口用——
     /// 删除按钮走 destructiveText，语义红仍走 red，收藏点亮走 bookmarkGold（2026-11-21 v12），不动）。
     /// 刻意不用 .systemRed：深色 systemRed 为 #FF453A，与本值 #FF3B30 不同（M2 审计：与网页同值，故留字面量）。
@@ -50,7 +57,14 @@ enum BearyColors {
     /// 只用于文字前景；图标/FAB/大号文字/描边仍走 orange，收藏选中走 bookmarkGold，不动。
     /// 唯一例外（第十轮 #13）：系统通知图标（19pt 信封，橙 14% 底）浅色对比仅
     /// 约 2.20:1，浅色改走本 token（深色与 orange 同值 #ff9500，不变）。
-    static var deepOrangeText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 1.0, green: 0.584, blue: 0.0, alpha: 1) : UIColor(red: 194.0/255.0, green: 65.0/255.0, blue: 12.0/255.0, alpha: 1) } }
+    static var deepOrangeText: UIColor { UIColor { t in
+        // M1+M8 高对比：浅色钉死加深目标值 #C2410C（与正常值相同，防日后改浅）；
+        // 深色 #ff9500 黑底对比已达标，保持。
+        if t.accessibilityContrast == .high, t.userInterfaceStyle != .dark {
+            return UIColor(red: 194.0/255.0, green: 65.0/255.0, blue: 12.0/255.0, alpha: 1)
+        }
+        return t.userInterfaceStyle == .dark ? UIColor(red: 1.0, green: 0.584, blue: 0.0, alpha: 1) : UIColor(red: 194.0/255.0, green: 65.0/255.0, blue: 12.0/255.0, alpha: 1)
+    } }
     /// 正文用深绿（同上）：浅 #166534 / 深 #34C759（系统绿亮值）。
     /// 浅色白底对比约 7.13:1、绿底 0.12 浅底对比约 6.42:1；深色黑底对比约 9.46:1。
     /// 只用于文字前景；语义绿填充 #2fbf71 底色不动。
@@ -114,8 +128,22 @@ enum BearyColors {
     /// 白底 15pt semibold ≥4.5:1；深色留原值，通过）；到期虚线深色改 #8E8E8A（M6）。
     /// 虚线与倒计时文字共用临近／紧急／到期三档 token，改一处两处同跟走。
     static var limitedCalmDash: UIColor { UIColor(red: 143.0/255.0, green: 143.0/255.0, blue: 140.0/255.0, alpha: 1) }
-    static var limitedNear: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 181.0/255.0, green: 127.0/255.0, blue: 30.0/255.0, alpha: 1) : UIColor(red: 138.0/255.0, green: 97.0/255.0, blue: 0.0, alpha: 1) } }
-    static var limitedUrgent: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 224.0/255.0, green: 90.0/255.0, blue: 30.0/255.0, alpha: 1) : UIColor(red: 194.0/255.0, green: 65.0/255.0, blue: 12.0/255.0, alpha: 1) } }
+    static var limitedNear: UIColor { UIColor { t in
+        // M1+M8 高对比：浅色取 G9/H1 加深目标值 #8A6100（正常浅色值已是该值，防日后改浅）；
+        // 深色 #B57F1E 深色底对比已达标，保持。
+        if t.accessibilityContrast == .high, t.userInterfaceStyle != .dark {
+            return UIColor(red: 138.0/255.0, green: 97.0/255.0, blue: 0, alpha: 1)
+        }
+        return t.userInterfaceStyle == .dark ? UIColor(red: 181.0/255.0, green: 127.0/255.0, blue: 30.0/255.0, alpha: 1) : UIColor(red: 138.0/255.0, green: 97.0/255.0, blue: 0.0, alpha: 1)
+    } }
+    static var limitedUrgent: UIColor { UIColor { t in
+        // M1+M8 高对比：浅色取 G9/H1 加深目标值 #C2410C（即 deepOrangeText；正常浅色值已是该值，防日后改浅）；
+        // 深色 #E05A1E 深色底对比已达标，保持。
+        if t.accessibilityContrast == .high, t.userInterfaceStyle != .dark {
+            return UIColor(red: 194.0/255.0, green: 65.0/255.0, blue: 12.0/255.0, alpha: 1)
+        }
+        return t.userInterfaceStyle == .dark ? UIColor(red: 224.0/255.0, green: 90.0/255.0, blue: 30.0/255.0, alpha: 1) : UIColor(red: 194.0/255.0, green: 65.0/255.0, blue: 12.0/255.0, alpha: 1)
+    } }
     static var limitedExpiredDash: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 142.0/255.0, green: 142.0/255.0, blue: 138.0/255.0, alpha: 1) : UIColor(red: 85.0/255.0, green: 85.0/255.0, blue: 79.0/255.0, alpha: 1) } }
     /// 限时倒计时文字色（G6 对比度修复，2026-11-21；倒计时在操作行，底为页面底
     /// 白／#0B0B0D，不是气泡底）：充裕态与未选中点赞／收藏图标同一个亮度，

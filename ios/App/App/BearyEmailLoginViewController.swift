@@ -45,10 +45,10 @@ final class BearyEmailLoginViewController: UIViewController {
     private let codeField = UITextField()
     private let codeStatusRow = UIStackView()
     private let codeStatusLabel = UILabel()
-    private let resendButton = UIButton()
+    private let resendButton = BearyHit44Button()
     private let codeErrorLabel = UILabel()
 
-    private let inviteDisclosureButton = UIButton()
+    private let inviteDisclosureButton = BearyHit44Button()
     private let inviteContainer: BearyInputContainer
     private let inviteField = UITextField()
     private let inviteErrorLabel = UILabel()
@@ -60,7 +60,7 @@ final class BearyEmailLoginViewController: UIViewController {
     private let actionButton = BearyHit44Button()
     /// E3：贴底主按钮的底部约束（预览 v3 底 44；键盘弹出时再上抬遮挡高度，收起时回 −44）。
     private var actionButtonBottomConstraint: NSLayoutConstraint?
-    private let changeEmailButton = UIButton()
+    private let changeEmailButton = BearyHit44Button()
     private let passwordToggleButton = UIButton()
     /// E3：栈底空白块（54 按钮＋44 底隙＋16 呼吸＝114），防小字行滚到固定按钮底下被盖住。
     private let bottomSpacerView = UIView()

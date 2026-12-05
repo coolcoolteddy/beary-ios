@@ -7906,7 +7906,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     private let toolRow = UIStackView()
     /// 速写器竖栈（buildUI 里存下，供 setToolRowVisible 插回／移出工具行）。
     private var composerStack: UIStackView?
-    private let publishButton = UIButton(type: .system)
+    private let publishButton = BearyHit44Button(type: .system)
     private var textViewHeightConstraint: NSLayoutConstraint?
     private var lastTextViewWidth: CGFloat = 0
 
