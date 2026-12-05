@@ -16,7 +16,7 @@ enum BearyServerErrorMessages {
             return NSLocalizedString("server_error.image_unavailable", comment: "")
         case "storage_quota_exceeded":
             // 存储已满（服务端 413）：上传被拦、重试必败，调用方须弹
-            // 提示、不静默；文案为草稿，待 Li 定稿（见 PR 说明）。
+            // 提示、不静默；文案为 Li 定版（2026-12-06 内测期口径）。
             return NSLocalizedString("server_error.storage_quota_exceeded", comment: "")
         default:
             return nil
