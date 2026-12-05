@@ -449,7 +449,6 @@ final class BearyNotificationsViewController: UIViewController {
         table.register(BearyNotificationSkeletonCell.self, forCellReuseIdentifier: BearyNotificationSkeletonCell.reuseIdentifier)
         table.delegate = self
         table.dataSource = self
-        pullTableView.addSubview(pullView)
         return table
     }()
 
@@ -620,6 +619,11 @@ final class BearyNotificationsViewController: UIViewController {
         headerView.translatesAutoresizingMaskIntoConstraints = true
         headerView.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: headerHeight)
         tableView.tableHeaderView = headerView
+        // 崩溃修复（.ips 3040D49C）：pullView 挂载须在 tableView 懒初始化完成之后。
+        // 闭包内经 pullTableView 挂载时 pullHostTableView 为 nil 会重入 tableView
+        // 懒初始化、无限递归；此处 tableView 已建好，pullTableView 按宿主／自身
+        // 口径解析，嵌入态挂宿主表、独立页挂自身表，语义不变。
+        pullTableView.addSubview(pullView)
         let contentWidth = contentView.widthAnchor.constraint(equalTo: view.widthAnchor, constant: 0)
         contentWidth.priority = UILayoutPriority(750)
         // 审计三轮第 14 项：600 上限改由 notifColCapConstraint 持有、按 821 断点开关
