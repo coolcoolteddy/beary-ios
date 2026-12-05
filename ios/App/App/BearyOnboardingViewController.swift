@@ -84,7 +84,7 @@ private enum OnboardingVisibilityDemo: Int, CaseIterable {
     var title: String {
         switch self {
         case .private: return "私密"
-        case .friendsOnly: return "仅好友"
+        case .friendsOnly: return NSLocalizedString("onboarding.visibility.friends_only_title", comment: "")
         case .public: return "公开"
         case .ephemeral: return "限时"
         }
@@ -94,7 +94,7 @@ private enum OnboardingVisibilityDemo: Int, CaseIterable {
     var subtitle: String {
         switch self {
         case .private: return "仅自己可见"
-        case .friendsOnly: return "仅互关好友可见"
+        case .friendsOnly: return NSLocalizedString("onboarding.visibility.friends_only_description", comment: "")
         case .public: return "所有人可见"
         case .ephemeral: return "公开 24 小时后自动转私密"
         }
