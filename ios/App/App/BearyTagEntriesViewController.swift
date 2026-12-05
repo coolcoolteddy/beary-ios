@@ -37,6 +37,9 @@ final class BearyTagEntriesViewController: UIViewController {
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let loadingIndicator = UIActivityIndicatorView(style: .large)
     private let stateLabel = UILabel()
+    /// 失败态走统一 BearyStateView（图标＋标题＋副文案＋带图标重试钮）：
+    /// 旧 stateLabel 只剩空态一句，失败不再挂手势纯文本。
+    private let tagStateView = BearyStateView()
 
     /// iPad 600 列上限约束（宽 ≥821 才激活，开关在 viewDidLayoutSubviews；Feed 同款）。
     private var tagColCapConstraint: NSLayoutConstraint?
@@ -90,11 +93,13 @@ final class BearyTagEntriesViewController: UIViewController {
         stateLabel.textAlignment = .center
         stateLabel.numberOfLines = 0
         stateLabel.isHidden = true
-        let retryTap = UITapGestureRecognizer(target: self, action: #selector(stateLabelTapped))
-        stateLabel.addGestureRecognizer(retryTap)
-        stateLabel.bearyAddRowPressFeedback()
-        stateLabel.isUserInteractionEnabled = true
         view.addSubview(stateLabel)
+
+        // 失败态：统一 BearyStateView（屏中居中，与 stateLabel 同位），
+        // 重试走组件内描边钮（自带 button trait），不再给 label 挂手势。
+        tagStateView.translatesAutoresizingMaskIntoConstraints = false
+        tagStateView.isHidden = true
+        view.addSubview(tagStateView)
 
         // iPad 600 列上限（Feed 同款）：宽 ≥821 时 600 居中，≤820 全宽；
         // 上限只在 ≥821 激活，开关在 viewDidLayoutSubviews。
@@ -118,6 +123,11 @@ final class BearyTagEntriesViewController: UIViewController {
             stateLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             stateLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.xl),
             stateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.xl),
+
+            tagStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            tagStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            tagStateView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.xl),
+            tagStateView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.xl),
         ])
 
         loadMoreFooterView.onRetry = { [weak self] in self?.retryLoadMore() }
@@ -249,6 +259,7 @@ final class BearyTagEntriesViewController: UIViewController {
         loadMoreFailed = false
         updateLoadMoreFooter()
         stateLabel.isHidden = true
+        tagStateView.isHidden = true
         if !silent {
             loadingIndicator.startAnimating()
         }
@@ -380,19 +391,18 @@ final class BearyTagEntriesViewController: UIViewController {
 
     private func refreshStateLabel() {
         if loadFailed && entries.isEmpty {
-            stateLabel.text = NSLocalizedString("common.load_failed", comment: "")
-            stateLabel.isHidden = false
+            // 失败态：统一 BearyStateView（图标＋标题＋全站同一句副文案＋
+            // 带图标重试钮）；空态仍走 stateLabel 一句，不进本视图。
+            tagStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.network_seems_slow", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.loadFirstPage() })
+            tagStateView.isHidden = false
+            stateLabel.isHidden = true
         } else if entries.isEmpty {
+            tagStateView.isHidden = true
             stateLabel.text = "这个标签下还没有日记"
             stateLabel.isHidden = false
         } else {
+            tagStateView.isHidden = true
             stateLabel.isHidden = true
-        }
-    }
-
-    @objc private func stateLabelTapped() {
-        if loadFailed && entries.isEmpty {
-            loadFirstPage()
         }
     }
 

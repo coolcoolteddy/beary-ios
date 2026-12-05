@@ -1040,20 +1040,21 @@ final class BearyPlusPageViewController: UIViewController {
             loadingRow.alignment = .center
             stack.addArrangedSubview(plusRowWrap(content: loadingRow, isLast: true))
         } else if grantsLoadFailed {
+            // 失败行：行值即「加载失败，点按重试」，整行可点按重拉（与摘要行
+            // 失败时点按重试同款逻辑，不再另挂一个行内重试钮）。
             let failedLabel = UILabel()
             failedLabel.translatesAutoresizingMaskIntoConstraints = false
             failedLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14))
             failedLabel.adjustsFontForContentSizeCategory = true
             failedLabel.textColor = BearyColors.gray
-            failedLabel.text = "加载失败"
-            let retryButton = BearyButton.retryInline()
-            retryButton.addTarget(self, action: #selector(grantsRetryTapped), for: .touchUpInside)
-            retryButton.bearyAddPressFeedback()
-            let failedStack = UIStackView(arrangedSubviews: [failedLabel, retryButton])
-            failedStack.axis = .vertical
-            failedStack.spacing = 8
-            failedStack.alignment = .leading
-            stack.addArrangedSubview(plusRowWrap(content: failedStack, isLast: true))
+            failedLabel.numberOfLines = 0
+            failedLabel.text = NSLocalizedString("plus.grants.failed", comment: "")
+            let button = UIButton(type: .custom)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.addTarget(self, action: #selector(grantsRetryTapped), for: .touchUpInside)
+            button.bearyAddPressFeedback()
+            button.accessibilityLabel = NSLocalizedString("plus.grants.failed", comment: "")
+            stack.addArrangedSubview(plusRowWrap(content: tappableRow(content: failedLabel, button: button), isLast: true))
         } else if let detail = plusDetail {
             var contents: [UIView] = []
             contents.append(grantsStatusContent(title: "专属会员", detail: Self.grantsPersonalText(detail: detail)))

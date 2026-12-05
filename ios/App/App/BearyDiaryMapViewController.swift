@@ -47,6 +47,11 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     private let statusLabel = UILabel()
     private let loadMoreFooterView = BearyLoadMoreFooterView()
     private let statusStackView = UIStackView()
+    /// sheet 内状态行重试钮（行内「重试」，BearyButton.retryInline）：
+    /// 页级失败页不在 sheet 内、脚部重试又沉在列表底——长列表被 sheet
+    /// 封顶 88% 截住时够不着脚部，故有内容取数失败时状态行旁常驻一个
+    /// 重试入口，点按走脚部同款 loadMoreEntries（从中断处续拉）。
+    private let statusRetryButton = BearyButton.retryInline()
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     /// 日记列表底部弹窗（2026-12-01 地图改版）：列表与状态行从页内移进
     /// 系统 sheet（BearySystemSheet：单 custom detent＝内容高、封顶 88%、
@@ -161,14 +166,21 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         // 留空时行高不塌，回包后计数行出现不顶列表。
         statusLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 16).isActive = true
         statusLabel.text = ""
-        // 状态行旁不再挂“加载更多／重试”按钮（已由列表底部脚部取代，广场／
-        // 时间线同款 BearyLoadMoreFooterView）：状态行只剩 statusLabel，
-        // UIStackView 单个子视图即满宽，约束数值不动。
+        // 状态行旁挂行内重试钮（sheet 内常驻入口）：列表底部脚部也有失败重试，
+        // 但 sheet 按内容高封顶 88%，长列表时脚部沉在底下够不着；有内容取数
+        // 失败时这里亮「重试」，点按走脚部同款 loadMoreEntries（见 updateMapFooter）。
         statusStackView.translatesAutoresizingMaskIntoConstraints = false
         statusStackView.axis = .horizontal
         statusStackView.alignment = .center
         statusStackView.spacing = 8
         statusStackView.addArrangedSubview(statusLabel)
+        statusRetryButton.translatesAutoresizingMaskIntoConstraints = false
+        statusRetryButton.addTarget(self, action: #selector(statusRetryTapped), for: .touchUpInside)
+        statusRetryButton.bearyAddPressFeedback()
+        statusRetryButton.isHidden = true
+        statusRetryButton.setContentHuggingPriority(.required, for: .horizontal)
+        statusRetryButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        statusStackView.addArrangedSubview(statusRetryButton)
         // 列表与状态行改走底部弹窗：不在本页加视图，弹出 sheet 时由
         // DiaryMapListSheetViewController 承载（见 viewDidLoad 末尾的约束）。
 
@@ -183,7 +195,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         // 同上：tableView 不加进本页，sheet 承载。
 
         failureStateView.translatesAutoresizingMaskIntoConstraints = false
-        failureStateView.configure(kind: .error, title: NSLocalizedString("map.load_failed_retry", comment: ""), subtitle: nil, iconName: nil, actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.didTapRetry() })
+        failureStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.network_seems_slow", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.didTapRetry() })
         failureStateView.isHidden = true
         view.addSubview(failureStateView)
 
@@ -443,6 +455,12 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         fetchAllEntries()
     }
 
+    /// sheet 内状态行重试：与列表底部脚部重试同款入口（从中断处续拉，
+    /// 不动地图视角与列表偏移；无游标的首页面失败时从头重拉）。
+    @objc private func statusRetryTapped() {
+        loadMoreEntries()
+    }
+
     /// 续拉入口（脚部重试与滑到底自动续拉共用，原状态行旁重试按钮
     /// 的三路逻辑一字不动）：只重拉数据，不动地图视角（不调
     /// setRegion/showAnnotations、不重置 didInitialGeocode）、不动列表偏移、
@@ -699,6 +717,8 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     /// loadMoreEntries）；完整取完且有内容亮“没有更多了”；首屏骨架期、
     /// 触顶待拉（滑到底才拉，拉起才亮点）、无数据时不挂脚部。
     private func updateMapFooter() {
+        // sheet 内状态行重试钮与脚部失败态同步显隐：有内容取数失败时才亮。
+        statusRetryButton.isHidden = !fetchFailedWithData
         let state: BearyLoadMoreFooterView.State = {
             if isLoadingEntries, groups.isEmpty { return .hidden }
             if isLoadingMore { return .loading }

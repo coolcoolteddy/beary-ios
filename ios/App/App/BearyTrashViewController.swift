@@ -115,13 +115,14 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     /// 没法直接复用；此处按真实回收站行结构拼骨架行，扫光走共享
     /// BearySkeletonShimmerView（私信／通知骨架行同款口径）。
     private let skeletonStack = UIStackView()
-    // 空态走 BearyStateView（与失败态 failureStateView 同为 contentStack 的 arranged subview）。
+    // 空态走 BearyStateView（contentStack 的 arranged subview）。
     private let emptyStateView = BearyStateView()
     // B-G14: trash empty-state 40pt top pad (web trashEmptyHtml padding-top:40).
     private let emptyTopSpacer = UIView()
-    private let failureWrap = UIStackView()
     // B 批示范接入：失败态改走统一 BearyStateView（错误重试态），失败文案与重试动作不变；
     // 空态已走 BearyStateView（本批）；登录态 loginWrap 不动；Feed/Profile 各页的接入留给卡片线。
+    // 失败块屏中居中：不进 contentStack（栈内位置随头行／列表走、不在屏中），
+    // 改直接挂 view、centerX／centerY 对齐（地图页失败页同款）。
     private let failureStateView = BearyStateView()
     /// 翻页加载脚部（广场同款 BearyLoadMoreFooterView）：翻页请求在途时亮
     /// 三个跳动点；失败仍走现有的 loadMoreRetryWrap 重试钮，不用脚部 failed 态；
@@ -341,14 +342,11 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         emptyStateView.configure(kind: .empty, title: "回收站是空的", subtitle: nil, iconName: "icon_trash", actionTitle: nil)
         emptyStateView.isHidden = true
 
-        failureWrap.axis = .vertical
-        failureWrap.alignment = .center
-        failureWrap.spacing = 12
-        failureWrap.isHidden = true
         // B 批示范：失败态由 BearyStateView 承载（标题“加载失败”+ 紧凑描边重试钮，
         // 动作复用 retryTapped；钮边框深浅重刷改由组件内 trait 处理，不再由本页重刷）。
+        // 失败态统一：图标＋全站同一句副文案＋带图标重试钮（重配见 renderStateViews）。
         failureStateView.translatesAutoresizingMaskIntoConstraints = false
-        failureStateView.configure(kind: .error, title: "加载失败", subtitle: nil, iconName: nil, actionTitle: "重试", onAction: { [weak self] in self?.retryTapped() })
+        failureStateView.configure(kind: .error, title: NSLocalizedString("trash.load_failed.title", comment: ""), subtitle: NSLocalizedString("common.network_seems_slow", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.retryTapped() })
 
         // 翻页脚部：广场同款三点加载态；失败仍走 loadMoreRetryWrap，
         // 不接脚部 onRetry。56 高与广场脚部同高；藏起时 stack 自动收起。
@@ -412,11 +410,17 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         emptyTopSpacer.isHidden = true
         contentStack.addArrangedSubview(emptyTopSpacer)
         contentStack.addArrangedSubview(emptyStateView)
-        contentStack.addArrangedSubview(failureWrap)
         contentStack.addArrangedSubview(loginWrap)
         contentStack.addArrangedSubview(loadMoreFooterView)
         contentStack.addArrangedSubview(loadMoreRetryWrap)
-        failureWrap.addArrangedSubview(failureStateView)
+        // 失败块屏中居中：直接挂 view（地图页失败页同款约束），不进 contentStack。
+        view.addSubview(failureStateView)
+        NSLayoutConstraint.activate([
+            failureStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            failureStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+        ])
         contentStack.setCustomSpacing(6, after: headerRow)
         contentStack.setCustomSpacing(4, after: noteRow)
         contentStack.setCustomSpacing(10, after: listStack)
@@ -893,7 +897,7 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     private func renderStateViews() {
         // 新规矩(b)：空/失败/登录态由隐藏变可见时淡入 0.25；列表行已有 stagger，不动。
         let emptyWasHidden = emptyStateView.isHidden
-        let failureWasHidden = failureWrap.isHidden
+        let failureWasHidden = failureStateView.isHidden
         let loginWasHidden = loginWrap.isHidden
         let hasItems = trashItems.isEmpty == false
         // 首屏骨架：只在网络首拉在途且尚无行时出；有缓存秒显／静默重拉不出。
@@ -908,18 +912,19 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         // of the 40pt pad (44 total), so empty state uses 0 there and the pad
         // alone gives exactly 40; non-empty state restores 4.
         contentStack.setCustomSpacing(emptyStateView.isHidden ? 4 : 0, after: noteRow)
-        // 失败态复用 failureWrap：首拉失败仍是「加载失败」；旧空缓存未确认
-        // 时同一位置显示「回收站内容暂时看不了」，重试同走 retryTapped。
+        // 失败态：首拉失败仍是「加载失败」；旧空缓存未确认时同一位置显示
+        // 「回收站内容暂时看不了」，重试同走 retryTapped。副文案全站同一句、
+        // 图标与带图标重试钮走统一失败态（标题／重试动作不变）。
         // configure 可重调（同样式不重建按钮），此处按当前失败旗取值。
         if trashFirstLoadFailed {
-            failureStateView.configure(kind: .error, title: NSLocalizedString("trash.load_failed.title", comment: ""), subtitle: nil, iconName: nil, actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.retryTapped() })
+            failureStateView.configure(kind: .error, title: NSLocalizedString("trash.load_failed.title", comment: ""), subtitle: NSLocalizedString("common.network_seems_slow", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.retryTapped() })
         } else if trashStaleEmpty {
-            failureStateView.configure(kind: .error, title: NSLocalizedString("trash.load_failed.unconfirmed", comment: ""), subtitle: nil, iconName: nil, actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.retryTapped() })
+            failureStateView.configure(kind: .error, title: NSLocalizedString("trash.load_failed.unconfirmed", comment: ""), subtitle: NSLocalizedString("common.network_seems_slow", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.retryTapped() })
         }
-        failureWrap.isHidden = (trashFirstLoadFailed == false && trashStaleEmpty == false) || trashLoginEmpty
+        failureStateView.isHidden = (trashFirstLoadFailed == false && trashStaleEmpty == false) || trashLoginEmpty
         loginWrap.isHidden = trashLoginEmpty == false
         if UIAccessibility.isReduceMotionEnabled == false {
-            for (view, wasHidden) in [(emptyStateView, emptyWasHidden), (failureWrap, failureWasHidden), (loginWrap, loginWasHidden)] {
+            for (view, wasHidden) in [(emptyStateView, emptyWasHidden), (failureStateView, failureWasHidden), (loginWrap, loginWasHidden)] {
                 if wasHidden && view.isHidden == false {
                     view.alpha = 0
                     UIView.animate(withDuration: BearyMotion.normal) {

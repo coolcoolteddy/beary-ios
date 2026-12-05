@@ -398,7 +398,7 @@ private final class WishRowView: UIView {
 final class BearyWishWallViewController: UIViewController {
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
-    private let createButton = BearyButton.make(style: .primaryPill(.ink), title: "发起许愿")
+    private let createButton = BearyButton.make(style: .primaryPill(.ink), title: NSLocalizedString("wish.create.page_name", comment: ""))
     private let wishEmptyStateView = BearyStateView()
     // P2-18：失败态迁入已有 BearyStateView（不新建组件）；空态走新增的
     // wishEmptyStateView（同样不传 iconName，不强迫空态套同一插图）。
@@ -1022,11 +1022,11 @@ final class BearyWishWallViewController: UIViewController {
                     // 失败态仍给重试入口（置于快照列表上方），不盖住已有行；无快照时走原有失败态。
                     if self.showingCachedWishes {
                         self.wishStaleLabel.isHidden = false
-                        self.wishStateView.configure(kind: .error, title: "加载失败", subtitle: nil, iconName: nil, actionTitle: "重试", onAction: { [weak self] in self?.retryTapped() })
+                        self.wishStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.network_seems_slow", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.retryTapped() })
                         self.showStateViewFaded()
                     } else {
                         // P2-18：失败态走 BearyStateView（“加载失败”+“重试”，动作复用 retryTapped）。
-                        self.wishStateView.configure(kind: .error, title: "加载失败", subtitle: nil, iconName: nil, actionTitle: "重试", onAction: { [weak self] in self?.retryTapped() })
+                        self.wishStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.network_seems_slow", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.retryTapped() })
                         self.showStateViewFaded()
                     }
                 }
