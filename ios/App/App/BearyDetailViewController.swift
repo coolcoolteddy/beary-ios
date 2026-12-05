@@ -1856,7 +1856,8 @@ final class BearyDetailViewController: UIViewController {
     /// 2026-11-05 Li 定（推翻 2026-10-29「失败清内容」）：后台补齐失败时
     /// 保留已显示的卡片旧内容，只给轻提示。
     /// 第 22 轮 C2：正文仍可读时，失败态留在详情头部（常驻横幅＋重试入口），
-    /// 不再只弹 toast；无可读内容（占位）时仍走 toast（无“上次的内容”可留）。
+    /// 不再只弹 toast；无可读内容（占位）时改页内 BearyStateView 错误态＋
+    /// 重试钮（G7 失败态统一，不再只弹 4 秒 toast）。
     /// 页内已因拉黑/举报转占位时不动（隐私占位优先于失败态）。
     /// B1：详情取数统一裁决——首开补拉与手动重试共用（与 routeFetchedEntry 同口径）。
     enum DetailFetchDecision {
@@ -1945,7 +1946,12 @@ final class BearyDetailViewController: UIViewController {
             showStaleBanner()
             return
         }
-        BearyToast.show(in: view, message: NSLocalizedString("detail.load_failed", comment: ""), actionTitle: NSLocalizedString("common.retry", comment: ""), action: { [weak self] in self?.retryFetchDetail() })
+        // G7 失败态统一：无内容可留时不再只弹 4 秒即消失的 toast，改页内
+        // BearyStateView 错误态＋重试钮（与各页失败态同一套）；占位视图
+        // 本就是屏中居中布局（见 buildPlaceholderState），与占位共用。
+        placeholderStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.load_failed_subtitle", comment: ""), iconName: "icon_wifi_off", actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.retryFetchDetail() })
+        setContentVisible(false)
+        placeholderStateView.isHidden = false
     }
 
     /// B1：回包/失败已明确本篇不可见（无权限/找不到）时撤下全文：

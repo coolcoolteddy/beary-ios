@@ -32,6 +32,8 @@ final class BearyHistoryTodayViewController: UIViewController {
     private let contentView = UIView()
     private let rootStack = UIStackView()
     private let stateLabel = UILabel()
+    /// G7 失败态：统一 BearyStateView 错误态＋可见重试钮（屏中居中）。
+    private let failureStateView = BearyStateView()
     private var contentCapConstraint: NSLayoutConstraint?
 
     override func viewDidLoad() {
@@ -73,15 +75,14 @@ final class BearyHistoryTodayViewController: UIViewController {
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(rootStack)
 
-        // 加载／失败态：整区可点，失败时点按重试（不谎报、不编假事件）。
+        // 加载态文案（居中灰字）；失败态另走 failureStateView（G7），
+        // 不再用无提示的整区点按手势当重试入口。
         stateLabel.translatesAutoresizingMaskIntoConstraints = false
         stateLabel.font = BearyDynamicType.secondaryFont()
         stateLabel.adjustsFontForContentSizeCategory = true
         stateLabel.textColor = BearyColors.gray
         stateLabel.textAlignment = .center
         stateLabel.numberOfLines = 0
-        stateLabel.isUserInteractionEnabled = true
-        stateLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(stateTapped)))
         view.addSubview(stateLabel)
 
         // 内容列：centerX ＋ defaultHigh 的屏宽减 32 撑满（只靠 centerX＋两侧
@@ -121,6 +122,17 @@ final class BearyHistoryTodayViewController: UIViewController {
             stateLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
+        // 失败态：统一 BearyStateView 错误态＋可见重试钮（G7），屏中居中。
+        failureStateView.translatesAutoresizingMaskIntoConstraints = false
+        failureStateView.isHidden = true
+        view.addSubview(failureStateView)
+        NSLayoutConstraint.activate([
+            failureStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            failureStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.xxl),
+            failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.xxl),
+        ])
+
         // 缓存命中直接渲染（轮播拉过即有，不闪加载态）；未命中才发请求。
         if let payload = BearyHistoryTodayLoader.cached() {
             loadState = .loaded(payload)
@@ -144,12 +156,6 @@ final class BearyHistoryTodayViewController: UIViewController {
         dismiss(animated: BearyMotion.animated(true), completion: nil)
     }
 
-    @objc private func stateTapped() {
-        if case .failed = loadState {
-            load()
-        }
-    }
-
     // MARK: - 加载（失败不谎报，给重试）
 
     private func load() {
@@ -163,7 +169,7 @@ final class BearyHistoryTodayViewController: UIViewController {
                 self.showContent()
             } else {
                 self.loadState = .failed
-                self.showState(text: NSLocalizedString("common.load_failed", comment: ""))
+                self.showFailure()
             }
         }
     }
@@ -171,12 +177,23 @@ final class BearyHistoryTodayViewController: UIViewController {
     private func showContent() {
         scrollView.isHidden = false
         stateLabel.isHidden = true
+        failureStateView.isHidden = true
     }
 
     private func showState(text: String) {
         scrollView.isHidden = true
         stateLabel.isHidden = false
+        failureStateView.isHidden = true
         stateLabel.text = text
+    }
+
+    /// 失败态：统一 BearyStateView 错误态（图标＋标题＋一行副文案＋
+    /// 带图标重试描边钮，屏中居中），重试即重拉。
+    private func showFailure() {
+        scrollView.isHidden = true
+        stateLabel.isHidden = true
+        failureStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.load_failed_subtitle", comment: ""), iconName: "icon_wifi_off", actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.load() })
+        failureStateView.isHidden = false
     }
 
     // MARK: - 渲染

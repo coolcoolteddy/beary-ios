@@ -205,6 +205,16 @@ final class BearyStateView: UIView {
                 self.rebuildActionButton(style: actionStyle)
             }
             actionButton.setTitle(actionTitle, for: .normal)
+            // G7 失败态统一：错误态的描边重试钮带统一刷新图标（官方
+            // icon_refresh；标题 16，图标取 16pt，图文间距 4pt，与全部已读
+            // 钮同款口径）；其余态／其余样式的动作钮不带图。
+            if kind == .error && actionStyle == BearyButton.retryPageStyle {
+                actionButton.setImage(BearyIconImages.image(named: "icon_refresh", pointSize: 16), for: .normal)
+                actionButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xs, bottom: 0, right: 0)
+            } else {
+                actionButton.setImage(nil, for: .normal)
+                actionButton.titleEdgeInsets = .zero
+            }
             actionButton.isHidden = false
             self.actionHeightConstraint?.constant = actionStyle.height
         } else {
