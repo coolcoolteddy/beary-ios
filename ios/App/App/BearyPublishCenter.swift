@@ -425,7 +425,7 @@ final class BearyPublishCenter {
                 if videoData == nil {
                     DispatchQueue.main.async {
                         // 实况视频已丢：与编辑器恢复态同口径，不静默降级为静态。
-                        self.fail(runningJob, message: self.partialFailureMessage("有实况视频已丢失，重新选择该图片后再发布", runningJob: runningJob))
+                        self.fail(runningJob, message: self.partialFailureMessage(NSLocalizedString("live_photo.video_missing_reselect", comment: ""), runningJob: runningJob))
                     }
                     return
                 }
