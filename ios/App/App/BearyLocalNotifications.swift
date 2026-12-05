@@ -196,9 +196,10 @@ final class BearyLocalNotifications: NSObject {
         }
     }
 
-    /// 门槛 4：写完第一篇日记后问一次。先弹自建说明卡，点了「开启写作提醒」
-    /// 只开每日 21:00 写作提醒这一项（其余三项仍关，留设置里按需开），再调系统框；
-    /// 点「暂时不用」四项全关，不再问。系统态已决定（已授权／已拒绝）或卡已弹过，
+    /// 门槛 4：写完第一篇日记后问一次。先弹自建说明卡，只留一个「继续」钮
+    /// （HIG：授权前置说明卡只能一个按钮）；点后只开每日 21:00 写作提醒这一项
+    /// （其余三项仍关，留设置里按需开），再调系统框；不另设「暂时不用」钮，
+    /// 不想开的在设置里关通知开关。系统态已决定（已授权／已拒绝）或卡已弹过，
     /// 均不再弹。说明卡先讲清五类提醒（各在设置里单独开关）；卡被已有弹窗挡住时
     /// 不记已展示，稍后重试。
     func promptAfterFirstEntryIfNeeded(from presenter: UIViewController) {
@@ -231,8 +232,7 @@ final class BearyLocalNotifications: NSObject {
                                 self?.openSystemSettings()
                             }
                         }
-                    },
-                    BearyConfirmSheet.Action(title: NSLocalizedString("local_notifications.first_entry_prompt.decline", comment: ""), style: .cancel) { }
+                    }
                 ])
                 // show() 在已有弹窗时直接返回：以实际弹出为准记状态。
                 if presenter.presentedViewController != nil {
