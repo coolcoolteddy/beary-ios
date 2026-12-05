@@ -1199,7 +1199,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        NSLog("[Diag] composer-viewDidLoad-enter")
+        BearyLog.debug(tag: "Diag", message: "composer-viewDidLoad-enter")
         // 编辑器页底改与首页（广场）同色：玻璃背板已撤，实色 bg 底（浅白／深纯黑）；
         // 顶栏／标题／正文／工具栏均为 clear，自动跟页底走；后续 build* 加的
         // 子视图自然在其上；呈现层文件不动，卡片内按钮点亮色与功能全不动。
@@ -1251,7 +1251,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         NotificationCenter.default.addObserver(self, selector: #selector(presentBackgroundFlushFailureIfNeeded), name: UIApplication.willEnterForegroundNotification, object: nil)
         // 第三轮审计第 5 项：编辑中切号立即冻结（见 handleEditOriginAccountChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleEditOriginAccountChanged), name: .bearyUserDidChange, object: nil)
-        NSLog("[Diag] composer-viewDidLoad-exit")
+        BearyLog.debug(tag: "Diag", message: "composer-viewDidLoad-exit")
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -1396,7 +1396,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         composerDidAppear = true
         maybePresentStoredQuotePrompt()
         maybePresentEditCheckpointPrompt()
-        NSLog("[Diag] composer-viewDidAppear")
+        BearyLog.debug(tag: "Diag", message: "composer-viewDidAppear")
         // 打开即聚焦正文：编辑器唯一目的就是写，首屏就绪后直接可打字；只做一次，
         // 从选图/弹窗回来不抢焦点；有草稿时光标置末尾，接着写。
         // 与草稿恢复/图片续传无冲突：恢复在 viewDidLoad 已完成，续传是后台任务。
@@ -5042,7 +5042,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             weatherChipButton.setTitle(weatherTitle, for: .normal)
             let icon = BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weather))", pointSize: 15)
             if icon == nil {
-                NSLog("[BearyComposer] selected weather chip icon missing key=%@", weather)
+                BearyLog.debug(tag: "BearyComposer", "selected weather chip icon missing key=%@", weather)
             }
             weatherChipButton.setImage(icon, for: .normal)
             weatherChipButton.tintColor = BearyColors.ink
@@ -11035,7 +11035,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
     @objc private func keyboardWillShow(_ notification: Notification) {
-        NSLog("[Diag] composer-keyboard-willShow")
+        BearyLog.debug(tag: "Diag", message: "composer-keyboard-willShow")
         applyKeyboard(notification, showing: true)
     }
 
