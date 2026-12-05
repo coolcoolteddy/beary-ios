@@ -1233,6 +1233,7 @@ class BearyFeedViewController: UIViewController {
     }
 
 
+
     /// E4：行点按导航节流——0.8 秒内重复点按直接丢弃，防详情叠页。
     /// 独立时钟，不与看图共用：关灯箱后立即点行不再被看图的节流丢弃。
     private func tryNavigateEntry(_ entry: Entry) {
@@ -3029,7 +3030,16 @@ class BearyFeedViewController: UIViewController {
         // F1：点图进本文件内图片查看器（带起始下标），不再进详情。
         cell.onImageTapped = { [weak self] index, originFrame, thumbnail in
             let keys = entry.images ?? []
-            self?.presentImageViewer(imageKeys: keys, liveVideos: entry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame)
+            self?.presentImageViewer(imageKeys: keys, liveVideos: entry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame) { viewer in
+                // 展示审计 G7-07：关场回当前图——按 entryId 实时取可见行卡片的槽位原处；
+                // 行已滚出视口或被复用时返回 nil、走淡出兜底。
+                viewer.dismissOriginProvider = { [weak self] index in
+                    guard let self = self, let entryId = entry.id,
+                          let path = self.indexPath(for: entryId),
+                          let cell = self.tableView.cellForRow(at: path) as? BearyDiaryCardCell else { return nil }
+                    return cell.imageSlotOrigin(at: index)
+                }
+            }
         }
         cell.onNineGridTapped = { [weak self] button in
             guard let strongSelf = self else { return }
