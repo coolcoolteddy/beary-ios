@@ -184,7 +184,7 @@ final class BearyThemeSettingsViewController: BearySettingsSubpageViewController
             view.removeFromSuperview()
         }
         let followOn = BearyTheme.mode == "system"
-        let (followRow, _) = bearySettingsSwitchContent(title: "跟随系统", detail: "跟随系统外观自动切换", isOn: followOn, target: self, action: #selector(followSwitchChanged(_:)))
+        let (followRow, _) = bearySettingsSwitchContent(title: "跟随系统", detail: nil, isOn: followOn, target: self, action: #selector(followSwitchChanged(_:)))
         var rows: [UIView] = [followRow]
         if !followOn {
             let mode = BearyTheme.mode
@@ -469,7 +469,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
 
 // MARK: - 数据用量页
 
-/// 数据用量：顶部一句说明，流量节省程序开关默认关，高画质图片行，
+/// 数据用量：流量节省程序开关默认关，高画质图片行，
 /// 上传画质行（照片与视频共用一档，原图仅 Plus），自动播放实况开关。
 /// 高画质视频／自动播放视频／1080p 视频上传／离线视频／网页存储一律不放。
 final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewController {
@@ -490,9 +490,6 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        let introLabel = makeLabel(font: UIFont.systemFont(ofSize: 13), color: BearyColors.gray, lines: 0)
-        introLabel.text = "流量节省程序开启后，图片只加载缩略图，点开大图才加载原图；GIF 只显示第一帧，点一下才动。"
-        contentStack.addArrangedSubview(introLabel)
         let saverOn = BearyDataSaver.isEnabled
         let (saverRow, _) = bearySettingsSwitchContent(title: "流量节省程序", detail: "启用后图片质量下降，实况照片不会自动播放", isOn: saverOn, target: self, action: #selector(saverSwitchChanged(_:)))
         let hiresDetail: String
@@ -1239,9 +1236,9 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        let items: [(kind: BearyLocalNotifications.Kind, title: String, detail: String)] = [
-            (.dailyReminder, BearyLocalNotifications.Kind.dailyReminder.title, NSLocalizedString("local_notifications.daily_reminder.detail", comment: "")),
-            (.limitedExpiry, "限时日记到期", "限时结束、转回私密时提醒"),
+        let items: [(kind: BearyLocalNotifications.Kind, title: String, detail: String?)] = [
+            (.dailyReminder, BearyLocalNotifications.Kind.dailyReminder.title, nil),
+            (.limitedExpiry, "限时日记到期", nil),
             (.pastDay, BearyLocalNotifications.Kind.pastDay.title, NSLocalizedString("local_notifications.past_day.detail", comment: "")),
             (.pastSelfDelivery, "留给明年的自己", "留言送达当天早上 9:00（北京时间）提醒"),
             (.dmUnread, BearyLocalNotifications.Kind.dmUnread.title, NSLocalizedString("local_notifications.dm_unread.detail", comment: "")),

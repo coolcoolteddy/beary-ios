@@ -24,8 +24,8 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         note.text = "以下全部只放内存预览，不写本地库、不上云；退出开发者模式即清掉。时间旅行只改显示，写操作一律走真实日期。Plus 权限开关除外：状态保存在本机，关掉即恢复真实状态。"
         contentStack.addArrangedSubview(note)
 
-        contentStack.addArrangedSubview(makeGroupCard(title: "开发者模式", rows: [
-            switchRow(title: "开发者模式", isOn: BearyDeveloperMode.shared.isEnabled) { [weak self] isOn in
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.master_switch.group", comment: ""), rows: [
+            switchRow(title: NSLocalizedString("devmode.master_switch.row", comment: ""), isOn: BearyDeveloperMode.shared.isEnabled) { [weak self] isOn in
                 guard let self = self else { return }
                 if isOn {
                     BearyDeveloperMode.shared.setEnabled(true, window: self.view.window)

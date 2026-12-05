@@ -1246,12 +1246,12 @@ final class BearySettingsViewController: UIViewController {
         plusEntryLabel.textColor = BearyColors.gray
         plusEntryLabel.numberOfLines = 0
         plusEntryLabel.textAlignment = .right
-        // Plus 页入口行：标题“Plus 会员”＋行尾状态（未开通／到期日／
+        // Plus 页入口行：标题“Plus”＋行尾状态（未开通／到期日／
         // 永久有效），点按进 Plus 展示页；到期日只留 Plus 组（全修 3-2）。
         let plusEntryTitle = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
         // 视觉批：行标题归位 smallBodyFont（覆写，见 makeRow 的注释）。
         plusEntryTitle.font = BearyDynamicType.smallBodyFont()
-        plusEntryTitle.text = "Plus 会员"
+        plusEntryTitle.text = "Plus"
         plusEntryTitle.numberOfLines = 0
         plusEntryTitle.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         let plusEntryContent = UIStackView(arrangedSubviews: [plusEntryTitle, makeRowSpacer(), plusEntryLabel, makeRowChevron()])

@@ -1080,10 +1080,10 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
     private func pageSubtitle(_ page: Int) -> String {
         switch page {
-        case 0: return "写下今天的事和心情。"
-        case 1: return "发布前，确认这篇日记的可见范围。"
+        case 0: return NSLocalizedString("onboarding.subtitle.page1", comment: "")
+        case 1: return NSLocalizedString("onboarding.subtitle.page2", comment: "")
         case 2: return "" // 第 3 页无副标题：与标题重复（2026-11-14 第 19 轮审计 B5 定版）。
-        default: return "想写什么，就写什么。"
+        default: return NSLocalizedString("onboarding.subtitle.page4", comment: "")
         }
     }
 

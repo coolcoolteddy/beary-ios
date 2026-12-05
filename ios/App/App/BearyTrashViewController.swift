@@ -288,8 +288,10 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         noteLabel.adjustsFontForContentSizeCategory = true
         noteLabel.textColor = BearyColors.gray
         noteLabel.numberOfLines = 0
+        // 保留期按 Plus 态取（Plus 90 天、非 Plus 30 天）。
+        let retentionDays = BearyDeveloperMode.effectivePlus(SessionManager.shared.currentUser?.plus == true) ? 90 : 30
         noteLabel.attributedText = TrashText.lineSpaced(
-            text: "删除的日记在这里保留 30 天，到期自动彻底删除。",
+            text: String(format: NSLocalizedString("trash.retention_note", comment: ""), "\(retentionDays)"),
             font: BearyDynamicType.captionFont(),
             lineHeightMultiple: 1.6,
             color: BearyColors.gray

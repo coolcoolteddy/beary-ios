@@ -404,8 +404,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private let titleTextStack = UIStackView()
     private let titleRow = UIStackView()
     private let todayButton = BearyHit44Button(type: .system)
-    private let gestureHintLabel = UILabel()
-    /// 当前视图模式（render 时更新；纵向拖拽的展开/收起、提示文案按它分流）。
+    /// 当前视图模式（render 时更新；纵向拖拽的展开/收起按它分流）。
     private(set) var currentMode: ViewMode = .week
     /// 纵向拖拽展开/收起的开始守卫（VC 注入：仅表在顶部时才允许，
     /// 否则该拖拽属于列表滚动；未注入时默认允许）。
@@ -554,22 +553,13 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         gridStack.translatesAutoresizingMaskIntoConstraints = false
         gridStack.axis = .vertical
 
-        // 手势提示（模式相关文案见 render）：周视图下拉展开、左右切周；
-        // 月视图上滑收起、左右切月。
-        gestureHintLabel.translatesAutoresizingMaskIntoConstraints = false
-        gestureHintLabel.font = BearyDynamicType.captionFont()
-        gestureHintLabel.adjustsFontForContentSizeCategory = true
-        gestureHintLabel.textColor = BearyColors.gray
-        gestureHintLabel.textAlignment = .center
-        gestureHintLabel.text = NSLocalizedString("timeline.hint.expand_week", comment: "")
-
-        let outer = UIStackView(arrangedSubviews: [titleRow, weekdayRow, gridStack, gestureHintLabel])
+        let outer = UIStackView(arrangedSubviews: [titleRow, weekdayRow, gridStack])
         outer.translatesAutoresizingMaskIntoConstraints = false
         outer.axis = .vertical
         outer.spacing = 0
         outer.setCustomSpacing(8, after: titleRow)
         outer.setCustomSpacing(BearySpace.sm, after: weekdayRow)
-        outer.setCustomSpacing(4, after: gridStack)
+        outer.setCustomSpacing(8, after: gridStack)
         addSubview(outer)
         NSLayoutConstraint.activate([
             outer.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.lg),
@@ -615,7 +605,6 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         calendarFailedRow.addArrangedSubview(UIView())
         calendarFailedRow.isHidden = true
         outer.addArrangedSubview(calendarFailedRow)
-        outer.setCustomSpacing(8, after: gestureHintLabel)
     }
 
     required init?(coder: NSCoder) {
@@ -721,8 +710,6 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     /// 口径：本周格子不加 .cal-in）。周视图下本参数无用。
     func render(days: [BearyCalendarDay], mode: ViewMode, weekKeys: Set<String> = []) {
         currentMode = mode
-        // 手势提示按模式换文案（周视图：下拉展开、左右切周；月视图：上滑收起、左右切月）。
-        gestureHintLabel.text = (mode == .week) ? NSLocalizedString("timeline.hint.expand_week", comment: "") : NSLocalizedString("timeline.hint.collapse_month", comment: "")
         // 审计-时间线：月份回包增量——格子签名不变时不重建网格行（复用格子不重播错峰）；
         // 签名含 key/跨月/未来/今天/选中/篇数/加载态/失败态，任一变化即重建。
         let daysSignature = "\(mode)|" + days.map { "\($0.key)|\($0.isOffMonth)|\($0.isFuture)|\($0.isToday)|\($0.isSelected)|\($0.published)|\($0.unpublished)|\($0.friends)|\($0.limited)|\($0.dataLoaded)|\($0.dataFailed)" }.joined(separator: ";")
@@ -6786,7 +6773,7 @@ class BearyTimelineViewController: UIViewController {
                 }, iconName: "icon_calendar", kind: .login)
                 newBackgroundKind = "login"
             } else {
-                // W10：加载失败空态副标题为中性文案“请重试”（G1-12：标题已说“加载失败”，副标题不再逐字重复）。
+                // W10：加载失败空态副标题为「检查网络连接后重试」（G1-12：标题已说“加载失败”，副标题不再逐字重复）。
                 tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.load_failed_title", comment: ""), subtitle: NSLocalizedString("timeline.load_failed_retry", comment: ""), actionTitle: NSLocalizedString("common.retry", comment: ""), action: { [weak self] in
                     self?.reloadTimeline()
                 }, iconName: "icon_wifi_off", kind: .error)

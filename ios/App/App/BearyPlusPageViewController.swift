@@ -276,24 +276,12 @@ final class BearyPlusPageViewController: UIViewController {
             planCardButtons[plan] = card
             cardStack.addArrangedSubview(card)
         }
-        let noteLabel = UILabel()
-        noteLabel.translatesAutoresizingMaskIntoConstraints = false
-        noteLabel.font = BearyDynamicType.plusNoteFont()
-        noteLabel.adjustsFontForContentSizeCategory = true
-        noteLabel.textColor = BearyColors.gray
-        noteLabel.textAlignment = .center
-        noteLabel.numberOfLines = 0
-        noteLabel.text = NSLocalizedString("plus.plans.renew_note", comment: "")
         wrap.addSubview(cardStack)
-        wrap.addSubview(noteLabel)
         NSLayoutConstraint.activate([
             cardStack.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 18),
             cardStack.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: BearySpace.lg),
             cardStack.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -BearySpace.lg),
-            noteLabel.topAnchor.constraint(equalTo: cardStack.bottomAnchor, constant: 10),
-            noteLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: BearySpace.lg),
-            noteLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -BearySpace.lg),
-            noteLabel.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+            cardStack.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
         ])
         plansWrap = wrap
         contentStack.addArrangedSubview(wrap)
@@ -415,16 +403,13 @@ final class BearyPlusPageViewController: UIViewController {
         return attributed
     }
 
-    /// 包年月均价（年价／12，保留 1 位小数、去 “.0”：¥48 → ¥4，¥68 → ¥5.7）；
+    /// 包年月均价（年价／12，保留 2 位小数：¥48 → ¥4.00，¥68 → ¥5.67）；
     /// 货币符号取自 StoreKit 本地化价格串（滤掉数字、空格与千分位／小数点），不写死 ¥。
     private static func monthlyEquivalentText(price: Decimal, displayPrice: String) -> String {
         let monthly = (price as NSDecimalNumber).doubleValue / 12
-        let rounded = (monthly * 10).rounded() / 10
+        let rounded = (monthly * 100).rounded() / 100
         let symbol = displayPrice.filter { !$0.isNumber && $0 != "." && $0 != "," && $0 != " " }
-        if rounded.truncatingRemainder(dividingBy: 1) == 0 {
-            return "\(symbol)\(Int(rounded))"
-        }
-        return "\(symbol)\(String(format: "%.1f", rounded))"
+        return "\(symbol)\(String(format: "%.2f", rounded))"
     }
 
     /// 包年副行：有 intro offer（早鸟首年）时“≈月均/月，之后年价/年”，
