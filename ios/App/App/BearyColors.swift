@@ -30,14 +30,16 @@ enum BearyColors {
     static var destructiveText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 1.0, green: 107.0/255.0, blue: 97.0/255.0, alpha: 1) : UIColor(red: 201.0/255.0, green: 42.0/255.0, blue: 42.0/255.0, alpha: 1) } }
     /// 点赞填色：亮红 #ff3b30（2026-10-29 Li 定，明显亮于语义红 #e5484d；仅点赞入口用——
     /// 删除按钮走 destructiveText，语义红仍走 red，收藏点亮走 bookmarkGold（2026-11-21 v12），不动）。
+    /// 刻意不用 .systemRed：深色 systemRed 为 #FF453A，与本值 #FF3B30 不同（M2 审计：与网页同值，故留字面量）。
     static var likeRed: UIColor { UIColor(red: 1.0, green: 59.0/255.0, blue: 48.0/255.0, alpha: 1) }
-    /// 已开通／禁用 CTA 置灰色（Plus 页已开通态与景深页禁用态共用，v32 定版：浅 #ECECEC 底＋#9A9A9A 字／深 #2C2C30 底＋#8E8E93 字）。
+    /// 已开通／禁用 CTA 置灰色（Plus 页已开通态与景深页禁用态共用，v32 定版：浅 #ECECEC 底＋#616161 字／深 #2C2C30 底＋#A1A1A6 字；2026-12-05 三套审查 L1：浅色 #9A9A9A 白底仅 2.38:1、深色 #8E8E93 仅 4.27:1，均未达 4.5:1）。
     static var disabledCTAButtonBackground: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 44.0/255.0, green: 44.0/255.0, blue: 48.0/255.0, alpha: 1) : UIColor(red: 236.0/255.0, green: 236.0/255.0, blue: 236.0/255.0, alpha: 1) } }
-    static var disabledCTAButtonText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 142.0/255.0, green: 142.0/255.0, blue: 147.0/255.0, alpha: 1) : UIColor(red: 154.0/255.0, green: 154.0/255.0, blue: 154.0/255.0, alpha: 1) } }
+    static var disabledCTAButtonText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 161.0/255.0, green: 161.0/255.0, blue: 166.0/255.0, alpha: 1) : UIColor(red: 97.0/255.0, green: 97.0/255.0, blue: 97.0/255.0, alpha: 1) } }
     /// 图片上的深色衬底：固定黑色半透明（与 ink 不同——深色下 ink 是近白，白字会看不清）。
     static var scrim: UIColor { UIColor(white: 0, alpha: 0.6) }
     /// 网页 --blue：浅 #007aff / 深 #0a84ff（深色 G 通道精确 132/255，勿再写 0.52）。
-    static var blue: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 10.0/255.0, green: 132.0/255.0, blue: 1.0, alpha: 1) : UIColor(red: 0.0, green: 0.478, blue: 1.0, alpha: 1) } }
+    /// 直接走 .systemBlue：两档解析值与网页 --blue 完全一致（M2 审计）。
+    static var blue: UIColor { .systemBlue }
     /// 语义绿：网页 --green #2fbf71，深浅同值。
     static var green: UIColor { UIColor(red: 47.0/255.0, green: 191.0/255.0, blue: 113.0/255.0, alpha: 1) }
     /// 正文用深橙（ChatGPT 审计第四类新 token）：浅 #C2410C / 深 #ff9500。
@@ -49,6 +51,8 @@ enum BearyColors {
     /// 正文用深绿（同上）：浅 #166534 / 深 #34C759（系统绿亮值）。
     /// 浅色白底对比约 7.13:1、绿底 0.12 浅底对比约 6.42:1；深色黑底对比约 9.46:1。
     /// 只用于文字前景；语义绿填充 #2fbf71 底色不动。
+    /// 刻意不用 .systemGreen：浅色 #166534 非系统值，深色 #34C759 是 systemGreen 的浅色值
+    ///（深色 systemGreen 为 #30D158），两档都与 .systemGreen 不等（M2 审计：与网页同值，故留字面量）。
     static var deepGreenText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 52.0/255.0, green: 199.0/255.0, blue: 89.0/255.0, alpha: 1) : UIColor(red: 22.0/255.0, green: 101.0/255.0, blue: 52.0/255.0, alpha: 1) } }
     /// 正文用深蓝（G6 对比度修复，2026-11-21）：浅 #0066CC / 深 #0A84FF。
     /// 浅色白底对比约 5.57:1、蓝 13% 底对比约 4.71:1；深色黑底对比约 5.39:1、
@@ -93,6 +97,9 @@ enum BearyColors {
     /// 对比偏弱，改走 BearyColors.gray（深色约 0.66 白）。时间文字仍走
     /// BearyColors.gray，不跟这个值走（此处只是深色与它同值）。
     static var timelineIconGray: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? BearyColors.gray.resolvedColor(with: t) : UIColor(red: 142.0/255.0, green: 142.0/255.0, blue: 147.0/255.0, alpha: 1) } }
+    /// 跨月日期文字（2026-12-05 三套审查 L-09）：浅 #666666（白底约 5.74:1）；
+    /// 深色 #A1A1A6（浅色值在深底上不足 4.5:1，故深色另取亮灰）。
+    static var timelineOffMonthText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 161.0/255.0, green: 161.0/255.0, blue: 166.0/255.0, alpha: 1) : UIColor(red: 102.0/255.0, green: 102.0/255.0, blue: 102.0/255.0, alpha: 1) } }
     /// 网页 --hov：浅 rgba(17,17,20,.06) / 深 rgba(244,244,248,.08)（悬停/按压底色）。
     static var hov: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 244.0/255.0, green: 244.0/255.0, blue: 248.0/255.0, alpha: 0.08) : UIColor(red: 17.0/255.0, green: 17.0/255.0, blue: 20.0/255.0, alpha: 0.06) } }
     /// 限时日记虚线气泡四档色（2026-11-19 预览定版，Space xian-shi-ri-ji-yang-shi-yu-lan
@@ -100,16 +107,19 @@ enum BearyColors {
     /// 充裕灰 #8f8f8c、临近暖黄 #b57f1e、紧急橙 #e05a1e、到期虚线 #55554f。
     /// 临近／紧急两档 2026-11-23 按 HIG 审计 W1 加深：白底对比度 ≥3:1
     ///（15pt semibold 大字门槛），色相保持暖黄／橙；深浅同值。
+    /// 2026-12-05 三套审查 H1/N1：临近／紧急浅色再加深（临近 #8A6100、紧急 #C2410C，
+    /// 白底 15pt semibold ≥4.5:1；深色留原值，通过）；到期虚线深色改 #8E8E8A（M6）。
+    /// 虚线与倒计时文字共用临近／紧急／到期三档 token，改一处两处同跟走。
     static var limitedCalmDash: UIColor { UIColor(red: 143.0/255.0, green: 143.0/255.0, blue: 140.0/255.0, alpha: 1) }
-    static var limitedNear: UIColor { UIColor(red: 181.0/255.0, green: 127.0/255.0, blue: 30.0/255.0, alpha: 1) }
-    static var limitedUrgent: UIColor { UIColor(red: 224.0/255.0, green: 90.0/255.0, blue: 30.0/255.0, alpha: 1) }
-    static var limitedExpiredDash: UIColor { UIColor(red: 85.0/255.0, green: 85.0/255.0, blue: 79.0/255.0, alpha: 1) }
+    static var limitedNear: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 181.0/255.0, green: 127.0/255.0, blue: 30.0/255.0, alpha: 1) : UIColor(red: 138.0/255.0, green: 97.0/255.0, blue: 0.0, alpha: 1) } }
+    static var limitedUrgent: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 224.0/255.0, green: 90.0/255.0, blue: 30.0/255.0, alpha: 1) : UIColor(red: 194.0/255.0, green: 65.0/255.0, blue: 12.0/255.0, alpha: 1) } }
+    static var limitedExpiredDash: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 142.0/255.0, green: 142.0/255.0, blue: 138.0/255.0, alpha: 1) : UIColor(red: 85.0/255.0, green: 85.0/255.0, blue: 79.0/255.0, alpha: 1) } }
     /// 限时倒计时文字色（G6 对比度修复，2026-11-21；倒计时在操作行，底为页面底
     /// 白／#0B0B0D，不是气泡底）：充裕态与未选中点赞／收藏图标同一个亮度，
     /// 直接走 gray（2026-11-29 Li 定：此前浅 #73736E／深 #8E8E8A 比操作
     /// 图标暗）；到期浅 #6D6D68（白底约 5.20:1）、深 #8E8E8A（黑底约 5.98:1；
-    /// 旧 #6D6D68 深色仅 3.78:1）。临近／紧急与虚线同色（未动：浅色 1.91:1／
-    /// 2.59:1 未达标，见 NOTES 待定）。
+    /// 旧 #6D6D68 深色仅 3.78:1）。临近／紧急与虚线同色（2026-12-05 三套审查
+    /// H1/N1：浅色临近改 #8A6100、紧急改 #C2410C，白底 15pt semibold ≥4.5:1；深色留原值）。
     static var limitedCalmCountdown: UIColor { BearyColors.gray }
     static var limitedExpiredCountdown: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 142.0/255.0, green: 142.0/255.0, blue: 138.0/255.0, alpha: 1) : UIColor(red: 109.0/255.0, green: 109.0/255.0, blue: 104.0/255.0, alpha: 1) } }
     /// 限时气泡底（预览值）：深 #1d1d1f／浅 #f4f4f2。

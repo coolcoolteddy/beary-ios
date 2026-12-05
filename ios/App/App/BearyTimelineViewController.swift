@@ -325,7 +325,8 @@ final class BearyCalendarDayButton: UIButton {
         // 背景，所以漏了这一处。修复：非选中分支一律显式 .clear（配合 init 的
         // isOpaque=false，才是真透明），选中分支保持墨底白字不变；几何标记不动。
         if day.isOffMonth {
-            numberLabel.textColor = BearyColors.line
+            // L-09：跨月日期提至 #666666（旧 line #DBDBDB 白底仅 1.38:1）。
+            numberLabel.textColor = BearyColors.timelineOffMonthText
             numberLabel.font = UIFont.systemFont(ofSize: 15)
             numberLabel.backgroundColor = .clear
         } else if day.isSelected {
@@ -334,7 +335,8 @@ final class BearyCalendarDayButton: UIButton {
             numberLabel.font = UIFont.boldSystemFont(ofSize: 15)
             numberLabel.backgroundColor = .clear
             numberLabel.layer.borderWidth = 1.5
-            numberLabel.layer.bearyDynamicBorderColor = BearyColors.orange
+            // H-02：选中环描边走 deepOrangeText（橙描边白底仅 2.2:1）。
+            numberLabel.layer.bearyDynamicBorderColor = BearyColors.deepOrangeText
         } else if day.isToday {
             // 今天（未选中）只橙字、不描边，与选中日的橙圈区分。
             numberLabel.textColor = BearyColors.deepOrangeText
@@ -1279,6 +1281,8 @@ final class BearyTimelineCell: UITableViewCell {
         contentLabel.textColor = BearyColors.ink
         contentLabel.numberOfLines = 0
         contentLabel.lineBreakMode = .byCharWrapping
+        // 2026-12-05 三套审查 L-02：标点避头尾——“。”等标点不再单独占一行成孤字（卡片同款）。
+        contentLabel.lineBreakStrategy = .pushOut
         contentLabel.attributedText = nil
 
         thumbsScrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -1963,6 +1967,8 @@ final class BearyTimelineCell: UITableViewCell {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = BearyDynamicType.diaryBodyFont().lineHeight * 0.75
         paragraph.lineBreakMode = .byCharWrapping
+        // 2026-12-05 三套审查 L-02：标点避头尾（卡片 attributedBody 同款）。
+        paragraph.lineBreakStrategy = .pushOut
         let body = entry.content ?? ""
         // 审计 P2-12：标题行（卡片同款，空标题不占位；stack 里隐藏行不占高）。
         let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

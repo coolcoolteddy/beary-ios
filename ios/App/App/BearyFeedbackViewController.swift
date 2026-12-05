@@ -276,7 +276,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     private static let recipient = "hi@teddyhn.com"
     /// GAP G-M2：一句讲一件事，措辞按 GAP 报告改写（原长句拆三行短句）。
     private static let sendHelpText = NSLocalizedString("feedback.send_help", comment: "")
-    private static let descriptionPlaceholder = "请描述遇到的问题：在哪个页面、做了什么操作、看到了什么…"
+    private static let descriptionPlaceholder = NSLocalizedString("feedback.description_placeholder", comment: "")
 
     /// 116 数据填入动效：状态文案变化时只淡入该 label 本身、徽标由
     /// 隐藏变可见时只淡入徽标本身（alpha 0→1、0.18s，不动 transform／
