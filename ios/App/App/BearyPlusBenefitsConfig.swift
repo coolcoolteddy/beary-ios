@@ -47,7 +47,7 @@ enum BearyPlusBenefitGroup: String, CaseIterable {
     }
 }
 
-/// Plus 权益清单 store：内置 16 项默认；启动读缓存、后台拉服务端刷新。
+/// Plus 权益清单 store：内置 17 项默认；启动读缓存、后台拉服务端刷新。
 final class BearyPlusBenefitsStore {
     static let shared = BearyPlusBenefitsStore()
     /// 服务端刷新落地后发；Plus 页重建权益区。
@@ -137,9 +137,11 @@ private struct PlusBenefitsResponse: Decodable {
 }
 
 extension BearyPlusBenefitsStore {
-    /// 内置默认＝现行 14 项＋两项新的（支持Beary持续发展文案是 agent 拟稿、非 Li 定版；优先内测文案 Li 2026-11-30 定版）。
-    /// 文案走 xcstrings（与现行 Plus 页同一批 key；新增 6 项的 12 个 key 随本支进 catalog），
-    /// 顺序与图标与现行 Plus 页一致；后 4 项默认隐藏，admin 打开才显示。
+    /// 内置默认＝服务端现行 17 项逐 id 对齐（order 7 服务端亦跳号，无该项；HDR 上传
+    /// 文案取服务端现行值）。支持Beary持续发展文案是 agent 拟稿、非 Li 定版；
+    /// 优先内测文案 Li 2026-11-30 定版。
+    /// 文案走 xcstrings（与现行 Plus 页同一批 key），顺序与图标与服务端一致；
+    /// 后 4 项默认隐藏，admin 打开才显示。
     static let defaultBenefits: [PlusBenefit] = [
         PlusBenefit(id: "upload", title: NSLocalizedString("plus.benefit.upload", comment: ""), desc: NSLocalizedString("plus.benefit.upload_desc", comment: ""), icon: "icon_upload", order: 1, visible: true),
         PlusBenefit(id: "edit", title: NSLocalizedString("plus.benefit.edit", comment: ""), desc: NSLocalizedString("plus.benefit.edit_desc", comment: ""), icon: "icon_edit", order: 2, visible: true),
@@ -157,5 +159,6 @@ extension BearyPlusBenefitsStore {
         PlusBenefit(id: "tags", title: NSLocalizedString("plus.benefit.tags", comment: ""), desc: NSLocalizedString("plus.benefit.tags_desc", comment: ""), icon: "icon_tag", order: 15, visible: false),
         PlusBenefit(id: "snapshot_retention", title: NSLocalizedString("plus.benefit.snapshot_retention", comment: ""), desc: NSLocalizedString("plus.benefit.snapshot_retention_desc", comment: ""), icon: "icon_history", order: 16, visible: false),
         PlusBenefit(id: "snapshot", title: NSLocalizedString("plus.benefit.snapshot", comment: ""), desc: NSLocalizedString("plus.benefit.snapshot_desc", comment: ""), icon: "icon_camera", order: 17, visible: false),
+        PlusBenefit(id: "hdr_upload", title: NSLocalizedString("plus.benefit.hdr_upload", comment: ""), desc: NSLocalizedString("plus.benefit.hdr_upload_desc", comment: ""), icon: "icon_sun", order: 18, visible: true),
     ]
 }
