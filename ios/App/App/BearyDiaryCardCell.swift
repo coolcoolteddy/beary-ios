@@ -5154,6 +5154,8 @@ extension BearyDiaryCardCell {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = lineHeightMultiple
         paragraph.lineBreakMode = .byCharWrapping
+        // L-02：与显示段落同口径（标点避头尾）。
+        paragraph.lineBreakStrategy = .pushOut
         let attr = NSAttributedString(string: text, attributes: [
             .font: font ?? BearyDynamicType.diaryBodyFont(),
             .paragraphStyle: paragraph,
@@ -5173,6 +5175,8 @@ extension BearyDiaryCardCell {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = lineSpacing
         paragraph.lineBreakMode = .byCharWrapping
+        // L-02：与显示段落同口径（标点避头尾）。
+        paragraph.lineBreakStrategy = .pushOut
         let attr = NSAttributedString(string: text, attributes: [
             .font: font ?? BearyDynamicType.diaryBodyFont(),
             .paragraphStyle: paragraph,
@@ -5189,6 +5193,8 @@ extension BearyDiaryCardCell {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = lineHeightMultiple
         paragraph.lineBreakMode = .byCharWrapping
+        // L-02：与显示段落同口径（标点避头尾）。
+        paragraph.lineBreakStrategy = .pushOut
         let attr = NSAttributedString(string: "X", attributes: [
             .font: font ?? BearyDynamicType.diaryBodyFont(),
             .paragraphStyle: paragraph,
@@ -5207,6 +5213,8 @@ extension BearyDiaryCardCell {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = lineSpacing
         paragraph.lineBreakMode = .byCharWrapping
+        // L-02：与显示段落同口径（标点避头尾）。
+        paragraph.lineBreakStrategy = .pushOut
         let attr = NSAttributedString(string: "X", attributes: [
             .font: font ?? BearyDynamicType.diaryBodyFont(),
             .paragraphStyle: paragraph,

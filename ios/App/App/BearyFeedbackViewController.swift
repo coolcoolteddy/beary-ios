@@ -452,11 +452,11 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         // 补缺 P3-34：绿勾走官方包 icon_check，不用“✓”文本。
         let badgeCheck = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 16))
         badgeCheck.translatesAutoresizingMaskIntoConstraints = false
-        // 绿底深浅同值，勾固定深墨 onBrand（不用 ink：深色下 ink 变近白，白勾/绿底仅约 2.38:1；黑勾约 8.8:1）。
+        // 绿底压暗 #1F9D63（unslop 28），深浅同值；勾固定深墨 onBrand（不用 ink：深色下 ink 变近白，白勾/绿底仅约 3.5:1；黑勾约 6.1:1）。
         badgeCheck.tintColor = BearyColors.onBrand
         badgeCheck.contentMode = .scaleAspectFit
         statusBadge.translatesAutoresizingMaskIntoConstraints = false
-        statusBadge.backgroundColor = BearyColors.green
+        statusBadge.backgroundColor = BearyColors.deepGreen
         statusBadge.layer.cornerRadius = 13
         statusBadge.clipsToBounds = true
         statusBadge.isHidden = true
