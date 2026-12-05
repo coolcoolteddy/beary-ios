@@ -132,31 +132,12 @@ class BearySettingsSubpageViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
-        let topBar = UIView()
-        topBar.translatesAutoresizingMaskIntoConstraints = false
-        // 109：子页壳关闭钮改 BearyHit44Button——视觉（15pt 墨字、无尺寸约束）
-        // 不变，仅 point(inside:) 把热区扩到 44pt；对照组设置主页/法律页/
-        // 诊断页/拉黑页关闭钮均为 BearyHit44Button，本壳此前是普通钮（约 30×18pt）。
-        // 全屏页左上角统一左箭头：此前是文字“关闭”，现改 icon_back 图标钮
-        // （左上角位置与 44pt 热区不动，行为仍是 closeTapped 关页）。
-        let closeButton = BearyHit44Button(type: .custom)
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.setTitle(nil, for: .normal)
-        closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = "返回"
-        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        closeButton.bearyAddPressFeedback()
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = pageTitle
-        // 32 清单第 13 项：子页顶栏标题/关闭走 cappedFont（上限 20，许愿墙/反馈顶栏同口径）。
-        titleLabel.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.textAlignment = .center
-        topBar.addSubview(closeButton)
-        topBar.addSubview(titleLabel)
+        // 共用件 BearyTopBar：子页壳顶栏走共享件（返回＋标题）；栏高 52–88
+        // 保持——件内 44 等式关掉，改走 BearySubpageTopBarHeight 区间（见下）。
+        let topBar = BearyTopBar(title: pageTitle, onBack: { [weak self] in
+            self?.closeTapped()
+        })
+        topBar.heightConstraint.isActive = false
         view.addSubview(topBar)
         topBarView = topBar
         contentScrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -178,14 +159,6 @@ class BearySettingsSubpageViewController: UIViewController {
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             subpageTopBarWidthConstraint!,
-            closeButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 16),
-            closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
-            closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
-            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
-            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
             contentScrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
             contentScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             contentScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),

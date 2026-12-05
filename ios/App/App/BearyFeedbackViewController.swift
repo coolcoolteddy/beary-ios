@@ -215,7 +215,6 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     private let subpageLayoutGuard = BearySubpageLayoutGuard()
     private var topBarView: UIView?
     /// 审计五轮第 1 项（R2）：821 断点——600 上限只在宽屏激活，窄屏靠 750 等式取全宽减 32。
-    private var topBarWidthCap: NSLayoutConstraint?
     private var contentWidthCap: NSLayoutConstraint?
     private var feedbackColumnIsWide = false
     private let statusLabel = UILabel()
@@ -357,14 +356,15 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // 审计五轮第 1 项（R2）：821 断点——仅 iPad 且宽 ≥821 时顶栏/内容列 600 居中，
+        // 审计五轮第 1 项（R2）：821 断点——仅 iPad 且宽 ≥821 时内容列 600 居中，
         // 其余（iPhone 横屏 932/852pt 也 ≥821）走全宽减 32；600 上限只在宽屏激活
         // （窄屏 750 等式已定宽，旧常驻上限会把 820 宽压成 600）。
+        // 顶栏已换共用件 BearyTopBar（全宽，见 buildChrome），不再跟内容列
+        // 一起居中收窄，返回钮左缘由屏左 32 变 16（预期效果）。
         // 状态不变不开关，避免布局循环（详情页同款）。
         let wide = BearyDesktop.isWide(view.bounds.width)
         if wide != feedbackColumnIsWide {
             feedbackColumnIsWide = wide
-            topBarWidthCap?.isActive = wide
             contentWidthCap?.isActive = wide
         }
         subpageLayoutGuard.applyIfNeeded(page: "反馈与改进", view: view, topView: topBarView, contentViews: [scrollView, contentStack], presentation: "fullScreen+fadeRise")
@@ -386,53 +386,22 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         }
     }
 
-    // MARK: - 顶栏（诊断页同款：52 高、左上文字关闭 15、标题 17 居中）
+    // MARK: - 顶栏（共用件 BearyTopBar：52–88 高、返回＋标题；全宽，
+    // 返回钮左缘屏左 16，原居中列顶栏是屏左 32）
 
     private func buildChrome() {
-        let closeButton = BearyHit44Button(type: .system)
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.setTitle(nil, for: .normal)
-        closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = "返回"
-        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        closeButton.bearyAddPressFeedback()
-
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.textAlignment = .center
-        titleLabel.text = "反馈与改进"
-
-        let topBar = UIView()
-        topBar.translatesAutoresizingMaskIntoConstraints = false
-        topBar.backgroundColor = BearyColors.bg
-        topBar.addSubview(closeButton)
-        topBar.addSubview(titleLabel)
+        // 共用件 BearyTopBar：栏高 52–88 保持——件内 44 等式关掉，
+        // 改走 BearySubpageTopBarHeight 区间（见下）。
+        let topBar = BearyTopBar(title: NSLocalizedString("feedback.title", comment: ""), onBack: { [weak self] in
+            self?.closeTapped()
+        })
+        topBar.heightConstraint.isActive = false
         view.addSubview(topBar)
         topBarView = topBar
-        // 审计五轮第 1 项（R2）：顶栏与内容列同宽居中（详情页同款：821 断点，≤820 全宽减 32，
-        // ≥821 时 600 居中；600 上限只在宽屏激活，见 viewDidLayoutSubviews）。
-        let topBarWidthEquality = topBar.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -32)
-        topBarWidthEquality.priority = UILayoutPriority(750)
-        topBarWidthCap = topBar.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
-        topBarWidthCap?.isActive = false
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            topBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
-            topBar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
-            topBarWidthEquality,
-            closeButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 16),
-            closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
-            closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
-            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
-            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
+            topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ] + BearySubpageTopBarHeight.constraints(for: topBar))
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false

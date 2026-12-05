@@ -43,33 +43,10 @@ final class BearyTagEntriesViewController: UIViewController {
 
     /// 自有顶栏（本页只进 SceneDelegate 的标签 modal nav，系统导航栏隐藏；
     /// 与个人页 modal 顶栏同款：44pt＋返回钮＋居中标题）。
-    private let topBarView: UIView = {
-        let viewValue = UIView()
-        viewValue.translatesAutoresizingMaskIntoConstraints = false
-        viewValue.backgroundColor = BearyColors.surface1
-        return viewValue
-    }()
-
-    private lazy var topBackButton: UIButton = {
-        let buttonValue = UIButton(type: .system)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        buttonValue.tintColor = BearyColors.ink
-        buttonValue.accessibilityLabel = "返回"
-        buttonValue.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
-
-    private let topTitleLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.ink
-        labelValue.textAlignment = .center
-        return labelValue
-    }()
+    /// 共用件 BearyTopBar：底色 surface1 保持（别页是 bg，见 2026-11-29 扫查）。
+    private lazy var topBarView: BearyTopBar = BearyTopBar(title: "#" + tag, backgroundColor: BearyColors.surface1, onBack: { [weak self] in
+        self?.backButtonTapped()
+    })
 
     private static let pageSize = 20
 
@@ -89,7 +66,6 @@ final class BearyTagEntriesViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "#" + tag
-        topTitleLabel.text = "#" + tag
         view.backgroundColor = BearyColors.bg
 
         buildTopBar()
@@ -178,23 +154,12 @@ final class BearyTagEntriesViewController: UIViewController {
 
     private func buildTopBar() {
         view.addSubview(topBarView)
-        topBarView.addSubview(topBackButton)
-        topBarView.addSubview(topTitleLabel)
+        // 返回钮＋标题在 BearyTopBar 内部已建好并布好约束；本页只钉外框
+        //（安全区顶＋左右满宽，高 44 由件内 heightConstraint 定）。
         NSLayoutConstraint.activate([
             topBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topBarView.heightAnchor.constraint(equalToConstant: 44),
-            topBackButton.leadingAnchor.constraint(equalTo: topBarView.leadingAnchor, constant: BearySpace.lg),
-            topBackButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
-            topBackButton.widthAnchor.constraint(equalToConstant: 44),
-            topBackButton.heightAnchor.constraint(equalToConstant: 44),
-            topTitleLabel.centerXAnchor.constraint(equalTo: topBarView.centerXAnchor),
-            topTitleLabel.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
-            topTitleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBarView.topAnchor, constant: 7),
-            topTitleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBarView.bottomAnchor, constant: -7),
-            topTitleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: topBackButton.trailingAnchor, constant: 8),
-            topTitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: topBarView.trailingAnchor, constant: -BearySpace.lg),
         ])
     }
 
