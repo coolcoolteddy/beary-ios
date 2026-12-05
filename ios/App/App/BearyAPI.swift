@@ -1020,6 +1020,23 @@ final class BearyAPI {
         onUploadProgress: ((Int64, Int64) -> Void)? = nil,
         completion: @escaping (Data?, Int, Error?) -> Void
     ) -> URLSessionDataTask? {
+        // 开发者模式网络模拟：断网时直调 perform 的请求同样直接失败、不发包——
+        // /me 等走 perform 的调用也要能被种子模式离线拦截（见 BearyScreenshotSeed）；
+        // serverError／slow 仍只在 request* 生效，验证码直调 perform 不在模拟内。
+        if BearyDevPreviewState.networkSimulation == .offline {
+            // 截图测试种子：/me 用种子用户直接回 200（不发包），使启动期 /me
+            // 走 refreshMe 成功分支立起会话、触发 onUserChanged、确认身份，
+            // 各页才读种子缓存；其余请求仍按离线失败。只在种子模式填了
+            // screenshotSeedMeJSON 时生效（见 BearyScreenshotSeed.seedAll）。
+            if path == "/api/account/me",
+               let json = BearyDevPreviewState.screenshotSeedMeJSON,
+               let data = json.data(using: .utf8) {
+                completion(data, 200, nil)
+                return nil
+            }
+            completion(nil, 0, URLError(.notConnectedToInternet))
+            return nil
+        }
         guard var url = URL(string: path, relativeTo: Self.baseURL)?.absoluteURL else {
             completion(nil, 0, nil)
             return nil
@@ -1086,6 +1103,13 @@ final class BearyAPI {
         timeout: TimeInterval? = nil,
         completion: @escaping (Data?, Int, Error?) -> Void
     ) -> URLSessionDataTask? {
+        // 开发者模式网络模拟：断网时直调 perform 的请求同样直接失败、不发包——
+        // /me 等走 perform 的调用也要能被种子模式离线拦截（见 BearyScreenshotSeed）；
+        // serverError／slow 仍只在 request* 生效，验证码直调 perform 不在模拟内。
+        if BearyDevPreviewState.networkSimulation == .offline {
+            completion(nil, 0, URLError(.notConnectedToInternet))
+            return nil
+        }
         guard var url = URL(string: path, relativeTo: Self.baseURL)?.absoluteURL else {
             completion(nil, 0, nil)
             return nil
@@ -1130,7 +1154,8 @@ final class BearyAPI {
         completion: @escaping (Result<T, APIError>) -> Void
     ) -> URLSessionDataTask? {
         // 开发者模式网络模拟（仅内存）：断网 / 500 直接失败、不发请求（绕开重试）；
-        // 弱网把最终回包延迟 2.5 秒再调。登录验证码直调 perform，不在模拟内。
+        // 弱网把最终回包延迟 2.5 秒再调。登录验证码直调 perform：offline 守卫在
+        // perform 内同样生效（种子模式 /me 不发包）；serverError／slow 只在这里生效。
         switch BearyDevPreviewState.networkSimulation {
         case .offline:
             completion(.failure(.network(URLError(.notConnectedToInternet))))
@@ -1370,7 +1395,8 @@ final class BearyAPI {
         let epoch = authEpoch
         let accountId = authAccountId
         // 开发者模式网络模拟（仅内存）：断网 / 500 直接失败、不发请求（绕开重试）；
-        // 弱网把最终回包延迟 2.5 秒再调。登录验证码直调 perform，不在模拟内。
+        // 弱网把最终回包延迟 2.5 秒再调。登录验证码直调 perform：offline 守卫在
+        // perform 内同样生效（种子模式 /me 不发包）；serverError／slow 只在这里生效。
         switch BearyDevPreviewState.networkSimulation {
         case .offline:
             completion(.failure(.network(URLError(.notConnectedToInternet))))
@@ -1508,7 +1534,8 @@ final class BearyAPI {
     ) -> URLSessionDataTask? {
         let epoch = authEpoch
         // 开发者模式网络模拟（仅内存）：断网 / 500 直接失败、不发请求；
-        // 弱网把最终回包延迟 2.5 秒再调。登录验证码直调 perform，不在模拟内。
+        // 弱网把最终回包延迟 2.5 秒再调。登录验证码直调 perform：offline 守卫在
+        // perform 内同样生效（种子模式 /me 不发包）；serverError／slow 只在这里生效。
         switch BearyDevPreviewState.networkSimulation {
         case .offline:
             completion(.failure(.network(URLError(.notConnectedToInternet))))

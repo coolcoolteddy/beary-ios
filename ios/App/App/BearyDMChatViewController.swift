@@ -3020,6 +3020,10 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     }
 
     private func loadLatest() {
+        // 截图测试种子：消息只读本地 store，不拉服务端历史——种子态离线必失败，
+        // 失败态会顶掉本地消息；本地消息由 viewDidLoad 的进页加载呈现，不受影响。
+        // 只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
+        if BearyScreenshotSeed.isSeedEnabled { return }
         guard let userId = peer.id else {
             endCustomPullRefresh()
             return
@@ -3276,6 +3280,9 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     }
 
     private func loadOlder(isAutoRetry: Bool = false) {
+        // 截图测试种子：不翻旧——种子只有 3 条本地消息，翻旧必发网络、离线必失败，
+        // 失败浮标会横在聊天顶部；只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
+        if BearyScreenshotSeed.isSeedEnabled { return }
         // 数据互斥仍保留单向旧口径：最新页在途时翻旧不并发（等下次滚动再触发），
         // 避免两路回包交错改表；反向（翻旧在途时下拉刷新）不再静默吞，见 loadLatest 的排队。
         guard let userId = peer.id, !olderLoading, !latestLoading, hasMoreOlder,

@@ -243,6 +243,9 @@ final class BearyTagEntriesViewController: UIViewController {
     }
 
     private func loadFirstPage(silent: Bool = false) {
+        // 截图测试种子：只画标签快照，不发首拉——种子态离线必失败，失败态会顶掉快照内容；
+        // 静默刷新与首拉都走这里，种子态一律跳过。只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
+        if BearyScreenshotSeed.isSeedEnabled { return }
         guard !loading else { return }
         loading = true
         loadFailed = false
