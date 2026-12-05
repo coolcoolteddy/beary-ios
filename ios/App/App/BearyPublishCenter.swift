@@ -1123,7 +1123,7 @@ final class BearyPublishCenter {
         if sourceAlreadyPublished {
             return NSLocalizedString("publish.partial_failure_account_changed", comment: "")
         }
-        return "账号已变化，本篇未发布。请回到原账号后再发布，或丢弃本篇重新开始。"
+        return NSLocalizedString("account.changed_publish", comment: "")
     }
 
     /// 部分成功失败文案：第 25 轮 13（收窄）：原日记已公开时，按 #2464 口径
