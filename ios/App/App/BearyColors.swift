@@ -42,6 +42,9 @@ enum BearyColors {
     static var blue: UIColor { .systemBlue }
     /// 语义绿：网页 --green #2fbf71，深浅同值。
     static var green: UIColor { UIColor(red: 47.0/255.0, green: 191.0/255.0, blue: 113.0/255.0, alpha: 1) }
+    /// 压暗语义绿填充：#1F9D63（unslop 28：反馈页亮绿 #2FBF71 是整屏唯一饱和色块，
+    /// 只改反馈页状态徽标；BearyColors.green 本身不动）。
+    static var deepGreen: UIColor { UIColor(red: 31.0/255.0, green: 157.0/255.0, blue: 99.0/255.0, alpha: 1) }
     /// 正文用深橙（ChatGPT 审计第四类新 token）：浅 #C2410C / 深 #ff9500。
     /// 浅色白底对比约 5.18:1、橙底 0.12 浅底对比约 4.69:1；深色黑底对比约 9.55:1。
     /// 只用于文字前景；图标/FAB/大号文字/描边仍走 orange，收藏选中走 bookmarkGold，不动。
