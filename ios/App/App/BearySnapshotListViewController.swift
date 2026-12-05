@@ -79,7 +79,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         descriptionLabel.adjustsFontForContentSizeCategory = true
         descriptionLabel.textColor = BearyColors.gray
         descriptionLabel.numberOfLines = 0
-        descriptionLabel.text = "日记内容丢失或异常时，可尝试通过快照找回。仅保留最近七天的文字版本，保存在云端，断网时无法查看，不含图片和附件。"
+        descriptionLabel.text = NSLocalizedString("snapshot_list.description", comment: "")
         view.addSubview(descriptionLabel)
 
         tableView.translatesAutoresizingMaskIntoConstraints = false

@@ -207,7 +207,6 @@ final class BearyBlindBoxFlowViewController: UIViewController {
     private let loadingLabel = UILabel()
     private var loadingStatusText: String?
     private let receivedPillWrap = UIView()
-    private let introLabel = UILabel()
     private let poolStack = UIStackView()
     private let poolButton = BearyButton.make(style: .primaryPill(.ink), title: NSLocalizedString("blindbox.put_in_button", comment: ""))
     /// 选篇分页脚部（广场同款 BearyLoadMoreFooterView 复用）：滑到底自动续拉，
@@ -489,13 +488,6 @@ final class BearyBlindBoxFlowViewController: UIViewController {
             spinnerWrapHeightConstraint!,
         ])
 
-        introLabel.translatesAutoresizingMaskIntoConstraints = false
-        introLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14))
-        introLabel.adjustsFontForContentSizeCategory = true
-        introLabel.textColor = BearyColors.gray
-        introLabel.numberOfLines = 0
-        introLabel.text = NSLocalizedString("blindbox.intro", comment: "")
-
         poolStack.axis = .vertical
         poolStack.spacing = 10
         poolStack.translatesAutoresizingMaskIntoConstraints = false
@@ -567,7 +559,6 @@ final class BearyBlindBoxFlowViewController: UIViewController {
         errorStateView.isHidden = true
 
         contentStack.addArrangedSubview(spinnerWrap)
-        contentStack.addArrangedSubview(introLabel)
         contentStack.addArrangedSubview(poolStack)
         contentStack.addArrangedSubview(poolLoadMoreFooterView)
         contentStack.addArrangedSubview(poolButton)
@@ -760,7 +751,6 @@ final class BearyBlindBoxFlowViewController: UIViewController {
         }
         spinnerWrap.isHidden = true
         spinner.stopSpinning()
-        introLabel.isHidden = true
         poolStack.isHidden = true
         poolButton.isHidden = true
         poolLoadMoreFooterView.isHidden = true
@@ -795,7 +785,6 @@ final class BearyBlindBoxFlowViewController: UIViewController {
         case .login:
             loginView.isHidden = false
         case .pool:
-            introLabel.isHidden = false
             poolStack.isHidden = false
             poolButton.isHidden = false
             openSection.isHidden = pooledEntryId == nil

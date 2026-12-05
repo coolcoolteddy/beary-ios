@@ -1397,7 +1397,7 @@ final class BearyWishCreateViewController: UIViewController, UITextViewDelegate 
     private let titleField = UITextField()
     private let detailView = UITextView()
     private let detailPlaceholder = UILabel()
-    private let submitButton = BearyButton.make(style: .primaryPill(.ink), title: "发布许愿")
+    private let submitButton = BearyButton.make(style: .primaryPill(.ink), title: NSLocalizedString("wish.create.page_name", comment: ""))
     // 30：长度提示（服务端：标题 1–100、详情 ≤2000）与字段级错误行。
     private let titleCountLabel = UILabel()
     private let detailCountLabel = UILabel()
