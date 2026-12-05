@@ -20,15 +20,18 @@ import UIKit
 /// 已删除——本地标记永不过期，会架空 24 小时窗口。
 ///
 /// 展示逻辑不走这扇门：个人页／日记卡作者／ID 卡皇冠、设置页 Plus 入口、Plus 页
-/// 本身继续读真实 plus（见 `isRealPlus`），统一门全开时皇冠也不跟着亮。
+/// 本身继续读真实 plus（见 `isRealPlus`），门按非 Plus 来时皇冠也不跟着亮。
 enum BearyPlusGate {
 
-    /// 1.0 上线总开关（2026-12-05 Li 定）：藏 Plus 展示面、功能门强制全开。
-    /// 开（true）时：canUsePlusFeature 一律回 true（九宫格／原图上传／景深背景／
-    /// 编辑时限／许愿墙发起／视频日记／小组件锁态全放开）；各展示面（皇冠、设置 Plus
-    /// 入口、首页礼物钮、Plus 页入口、Plus 角标／文案、付费提示）另在调用处读本开关隐藏。
-    /// 恢复方法：Plus 上线时只改这一处为 false，展示面放回、门恢复真实 Plus 判断，
-    /// 不用重写功能逻辑。
+    /// 1.0 上线总开关（2026-12-05 Li 定藏展示面；2026-12-06 Li 再改，覆盖
+    /// 2026-12-05 22:51 门强制全开：默认所有人按非 Plus 来）。
+    /// 开（true）时：canUsePlusFeature 一律回 false（九宫格／原图上传／景深背景／
+    /// 编辑时限／许愿墙发起／视频日记／小组件锁态全锁住）；被锁住的点按只弹
+    /// coming-soon toast（见 `requirePlus`），不进 Plus 页。各展示面（皇冠、
+    /// 设置 Plus 入口、首页礼物钮、Plus 页入口、Plus 角标／文案、付费提示）
+    /// 另在调用处读本开关隐藏。
+    /// 恢复方法：Plus 上线时只改这一处为 false，展示面放回、门恢复真实 Plus 判断；
+    /// 各调用点传入 `requirePlus` 的 fallback 自动生效，不用改调用点。
     static let hidePlusForLaunch = true
 
     /// 测试版判定：与 beta 徽标同款口径（SceneDelegate.shouldShowBetaBadge）——
@@ -59,18 +62,52 @@ enum BearyPlusGate {
     }
 
     /// 功能门唯一入口：测试版与商店版都走真实 Plus 判断（2026-11-30 Li 定，
-    /// TF 测内购用服务端 24 小时测试有效期）。
+    /// TF 测内购用服务端 24 小时测试有效期）。`hidePlusForLaunch` 开着时
+    /// 恒回 false（默认非 Plus，2026-12-06 Li 定）；未取到 /me（`user` 为
+    /// nil）时按非 Plus 计。
     static func canUsePlusFeature(user: MeUser?) -> Bool {
-        if hidePlusForLaunch { return true }
+        if hidePlusForLaunch { return false }
         return isRealPlus(user: user)
+    }
+
+    /// 被锁住的 Plus 功能点按反馈文案（2026-12-06 06:31 Li 定版）：
+    /// 「小熊正在准备这个功能」。全仓只有这一处写这句文案，各调用点
+    /// 一律走 `requirePlus`／`showComingSoon`，不要各自硬编码。
+    static let comingSoonMessage = "小熊正在准备这个功能"
+
+    /// 被锁住的 Plus 功能被点按时的统一反馈：只弹 toast，不进 Plus 页、
+    /// 不做其他事。仅供已在手边拿到门结果、没有 `MeUser` 可传的调用点
+    /// （原图上传弹窗）复用同一份文案；其余调用点一律走 `requirePlus`。
+    static func showComingSoon(in view: UIView) {
+        BearyToast.show(in: view, message: comingSoonMessage)
+    }
+
+    /// Plus 门统一入口（2026-12-06 Li 定）：返回 true 表示可用，调用方放行；
+    /// 返回 false 表示已锁住，调用方直接 return，不做其他事。
+    /// 被锁住时的反馈：`hidePlusForLaunch` 开着（1.0 上线藏 Plus 期）只弹
+    /// toast「小熊正在准备这个功能」；开关关闭后（Plus 已上线）走调用方
+    /// 传入的 `fallback`（进 Plus 页或原拒绝文案）。
+    /// 恢复方法：Plus 上线时只把 `hidePlusForLaunch` 改回 false，各调用点
+    /// 传入的 fallback 自动生效，不用改调用点。
+    /// 本函数只弹 toast、不震动：九宫格的拒绝震动留在各调用点的 fallback 里，
+    /// 不得与 helper 叠加（见下方“Plus 门收口”注释）。
+    @discardableResult
+    static func requirePlus(user: MeUser?, in view: UIView, fallback: () -> Void) -> Bool {
+        if canUsePlusFeature(user: user) { return true }
+        if hidePlusForLaunch {
+            BearyToast.show(in: view, message: comingSoonMessage)
+        } else {
+            fallback()
+        }
+        return false
     }
 
     /// Plus 门收口：三处"仅 Plus…"文案集中于此；拒绝反馈（拒绝震动＋toast）与
     /// 服务端 not_plus 回包的 toast 共用。查态本身走统一门 canUsePlusFeature／
-    /// SessionManager.isPlus（同口径）。未收成一句话 requirePlus 的原因：
-    /// 九宫格拒绝含摇头＋拒绝音（自有 playDenyShake，与 helper 的震动重复不得
-    /// 叠加），编辑资料页景深门控是两档值（选择页 fresh 值优先、fetchedPlus
-    /// 兜底），故各门保留自己的查态，只共用文案与拒绝反馈。
+    /// SessionManager.isPlus（同口径）。各门保留自己的查态、只共用文案与拒绝反馈
+    /// 的原因：九宫格拒绝含摇头＋拒绝音（自有 playDenyShake，与 helper 的震动
+    /// 重复不得叠加），编辑资料页景深门控是两档值（选择页 fresh 值优先、fetchedPlus
+    /// 兜底）；`requirePlus` 只做“放行判断＋coming-soon toast／fallback”，不包办震动。
     /// 仅 Plus 会员可使用九宫格版式
     static let nineGridMessage = NSLocalizedString("plus_gate.nine_grid_message", comment: "")
     /// 仅 Plus 会员可使用景深背景

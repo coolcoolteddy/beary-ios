@@ -506,12 +506,13 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
         let actions: [BearyConfirmSheet.Action] = [
             BearyConfirmSheet.Action(title: originalTitle, style: .default, handler: { [weak self] in
                 guard let self = self else { return }
-                guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
+                // 1.0 上线期默认非 Plus，点按只弹 coming-soon toast；
+                // Plus 上线后：非 Plus 点原图弹 Plus 提示、可点「了解 Plus」进 Plus 页。
+                guard BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: self.view, fallback: {
                     BearyToast.show(in: self.view, message: NSLocalizedString("settings.upload_quality.plus_required", comment: ""), actionTitle: NSLocalizedString("settings.upload_quality.learn_plus", comment: "")) { [weak self] in
                         self?.presentPlusPage()
                     }
-                    return
-                }
+                }) else { return }
                 BearyUploadQuality.setCurrent(.original)
                 self.render()
             }, isSelected: current == .original),

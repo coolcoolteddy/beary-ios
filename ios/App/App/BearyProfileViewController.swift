@@ -5639,6 +5639,14 @@ class BearyProfileViewController: UIViewController {
         let availableYears = BearyProfilePersonalLogic.availableYears(entries: visible, isOwn: isOwnProfile, calendar: BearyBeijingDay.deviceCalendar)
         guard let resolvedYear = availableYears.contains(currentYear) ? currentYear : availableYears.first else { return false }
         guard presentedViewController == nil else { return false }
+        // 精美版年报是 Plus 门（2026-11-26 Li 定）：1.0 上线期默认非 Plus，
+        // 点按只弹 coming-soon toast；Plus 上线后非 Plus 进最小版（基础数据人人可见）。
+        guard BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: view, fallback: { [weak self] in
+            guard let self = self else { return }
+            let basic = BearyYearReviewViewController(year: resolvedYear, allEntries: visible, isOwn: self.isOwnProfile)
+            basic.modalPresentationStyle = .pageSheet
+            self.present(basic, animated: BearyMotion.animated(true), completion: nil)
+        }) else { return false }
         let sheet = BearyYearReviewFancyViewController(year: resolvedYear, allEntries: visible, isOwn: isOwnProfile)
         sheet.onOpenEntry = { [weak self] entry in self?.onOpenEntry?(entry) }
         sheet.modalPresentationStyle = .pageSheet
@@ -10249,16 +10257,25 @@ class BearyProfileViewController: UIViewController {
 
     /// 菜单置顶入口：只对本人篇；已有另一置顶篇时先弹替换确认，取消则什么都不做、
     /// 不调接口、不改本地态；无旧置顶时直接置顶；已置顶篇点按即取消置顶（不弹确认）。
+    /// 1.0 上线期第二篇起点按只弹 coming-soon toast（见 BearyPlusGate.requirePlus）。
     private func handlePinToggle(entry: Entry) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         guard BearyDiaryPin.isOwn(entry) else { return }
         guard !pinBusy else { return }
         if entry.isPinned {
             performPinToggle(entry: entry, pinning: false, previousPinnedId: nil)
-        } else if !BearyPlusGate.hidePlusForLaunch, let oldId = BearyDiaryPin.existingPinnedId(excluding: entryId, in: diaryEntries) {
-            BearyDiaryPin.confirmReplacement(from: self) { [weak self] confirmed in
-                guard confirmed else { return }
-                self?.performPinToggle(entry: entry, pinning: true, previousPinnedId: oldId)
+        } else if let oldId = BearyDiaryPin.existingPinnedId(excluding: entryId, in: diaryEntries) {
+            // 第二篇起是 Plus 档。1.0 上线期默认非 Plus，点按只弹 coming-soon
+            // toast；Plus 上线后走原替换确认（真实 Plus／非 Plus 确认后服务端兜底）。
+            let confirmAndPin = { [weak self] in
+                guard let self = self else { return }
+                BearyDiaryPin.confirmReplacement(from: self) { [weak self] confirmed in
+                    guard confirmed else { return }
+                    self?.performPinToggle(entry: entry, pinning: true, previousPinnedId: oldId)
+                }
+            }
+            if BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: view, fallback: confirmAndPin) {
+                confirmAndPin()
             }
         } else {
             performPinToggle(entry: entry, pinning: true, previousPinnedId: nil)
