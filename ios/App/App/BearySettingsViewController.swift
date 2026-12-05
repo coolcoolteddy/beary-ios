@@ -5205,7 +5205,6 @@ final class BearyBlockedUsersViewController: UIViewController, UITableViewDataSo
                     BearyBlockedStore.removeBlocked(userId)
                     self.updateBlockedEmptyState()
                     self.tableView.reloadData()
-                    BearyToast.show(in: self.view, message: NSLocalizedString("settings.blocked.unblocked", comment: ""))
                 case .failure(let error):
                     if !retried, Self.isTransientUnblockError(error) {
                         self.sendUnblock(userId: userId, identity: identity, removedIndex: removedIndex, retried: true)
