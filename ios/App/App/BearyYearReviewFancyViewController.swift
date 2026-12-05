@@ -31,6 +31,16 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     /// 词汇指纹在途代次：每次 render / 切年即 +1；过期回调（旧年）到达时凭此丢弃。
     private var wordprintRequest = 0
+    /// 词汇指纹加载／失败占位（审查 G16 L13）：两节加载中先显「正在统计…」，不再直接
+    /// 隐藏；10 秒看门狗未到即判失败，显「未能统计」＋重试。wordprintAsync 是本地
+    /// 纯计算、无失败回调，超时是唯一可观测的失败信号。
+    private var wordprintWatchdog: DispatchWorkItem?
+    private var seasonsStatusRow: UIStackView?
+    private var seasonsStatusLabel: UILabel?
+    private var seasonsRetryButton: UIButton?
+    private var topWordsStatusRow: UIStackView?
+    private var topWordsStatusLabel: UILabel?
+    private var topWordsRetryButton: UIButton?
     private var mainWordprint: BearyProfilePersonalLogic.Wordprint?
     private var seasonWords: [Season: String] = [:]
     private var seasonWordsArrived = 0
@@ -64,16 +74,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
     // MARK: - 顶栏与滚动容器
 
     private let topBar = UIView()
-
-    private let backButton: BearyHit44Button = {
-        let button = BearyHit44Button(type: .system)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        button.tintColor = BearyColors.ink
-        button.accessibilityLabel = NSLocalizedString("year_review.back", comment: "")
-        button.bearyAddPressFeedback()
-        return button
-    }()
 
     private let titleLabel: UILabel = {
         let label = UILabel()
@@ -162,6 +162,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
         requestWordprint()
     }
 
+    // 审查 G16 L-06：顶栏不再自带返回钮——本页以 pageSheet 呈现，返回只剩
+    // sheet 自身下滑关闭一个入口（此前页内返回钮与 sheet 返回重复）。
     private func setupTopBar() {
         topBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topBar)
@@ -170,15 +172,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
             topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             topBar.heightAnchor.constraint(equalToConstant: 44),
-        ])
-
-        backButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
-        topBar.addSubview(backButton)
-        NSLayoutConstraint.activate([
-            backButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
         ])
 
         topBar.addSubview(titleLabel)
@@ -225,10 +218,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
     }
 
     // MARK: - 渲染
-
-    @objc private func backTapped() {
-        dismiss(animated: BearyMotion.animated(true), completion: nil)
-    }
 
     @objc private func prevYearTapped() {
         guard let index = availableYearValues.firstIndex(of: selectedYear), index + 1 < availableYearValues.count else { return }
@@ -299,22 +288,20 @@ final class BearyYearReviewFancyViewController: UIViewController {
         addSection(buildMonthsSection(data: data))
 
         // 四季节与常写词依赖词汇指纹：先占位藏起，到达后填内容再展开。
+        // 四季节与常写词依赖词汇指纹：先显「正在统计…」占位，到达后填内容；
+        // 本年无词时到达后整节藏起（见 updateWordSections），失败时显「未能统计」＋重试。
         let seasons = buildSeasonsSection()
         seasonsSpacer = spacer(height: 48)
         seasonsSection = seasons
         if addedSection { contentStack.addArrangedSubview(seasonsSpacer!) }
         contentStack.addArrangedSubview(seasons)
         addedSection = true
-        seasons.isHidden = true
-        seasonsSpacer?.isHidden = true
 
         let topWords = buildTopWordsSection()
         topWordsSpacer = spacer(height: 48)
         topWordsSection = topWords
         contentStack.addArrangedSubview(topWordsSpacer!)
         contentStack.addArrangedSubview(topWords)
-        topWords.isHidden = true
-        topWordsSpacer?.isHidden = true
 
         addSection(buildTagsSection(data: data))
         addSection(buildCitiesSection(data: data))
@@ -359,7 +346,12 @@ final class BearyYearReviewFancyViewController: UIViewController {
                         rowsStack.setCustomSpacing(30, after: rowsStack.arrangedSubviews[index - 1])
                     }
                 }
-                if !wordprint.items.isEmpty {
+                if wordprint.items.isEmpty {
+                    // 本年无词：整节藏起（与旧口径一致），不是失败。
+                    section.isHidden = true
+                    spacer.isHidden = true
+                } else {
+                    self.topWordsStatusRow?.isHidden = true
                     section.isHidden = false
                     spacer.isHidden = false
                 }
@@ -384,8 +376,12 @@ final class BearyYearReviewFancyViewController: UIViewController {
                     rowsStack.addArrangedSubview(column)
                 }
                 if hasWord {
+                    self.seasonsStatusRow?.isHidden = true
                     section.isHidden = false
                     spacer.isHidden = false
+                } else {
+                    section.isHidden = true
+                    spacer.isHidden = true
                 }
             }
             self.view.layoutIfNeeded()
@@ -395,13 +391,94 @@ final class BearyYearReviewFancyViewController: UIViewController {
         } else {
             apply()
         }
+        // 主指纹与四季词都到齐即取消看门狗（未到齐时看门狗继续计时）。
+        if seasonWordsArrived == Season.allCases.count {
+            wordprintWatchdog?.cancel()
+        }
+    }
+
+    /// 看门狗超时：未到的节改显「未能统计」＋重试（已到的节不动）。
+    private func showWordprintFailed() {
+        if mainWordprint == nil {
+            topWordsStatusLabel?.text = NSLocalizedString("year_review.fancy.wordprint_failed", comment: "")
+            topWordsRetryButton?.isHidden = false
+        }
+        if seasonWordsArrived < Season.allCases.count {
+            seasonsStatusLabel?.text = NSLocalizedString("year_review.fancy.wordprint_failed", comment: "")
+            seasonsRetryButton?.isHidden = false
+        }
+    }
+
+    /// 失败重试：清空旧行与旧结果、占位回到「正在统计…」，重算当年词汇指纹。
+    @objc private func retryWordprint() {
+        mainWordprint = nil
+        seasonWords = [:]
+        seasonWordsArrived = 0
+        if let rowsStack = topWordsRowsStack {
+            for arranged in rowsStack.arrangedSubviews {
+                rowsStack.removeArrangedSubview(arranged)
+                arranged.removeFromSuperview()
+            }
+        }
+        if let rowsStack = seasonsRowsStack {
+            for arranged in rowsStack.arrangedSubviews {
+                rowsStack.removeArrangedSubview(arranged)
+                arranged.removeFromSuperview()
+            }
+        }
+        topWordsStatusRow?.isHidden = false
+        topWordsStatusLabel?.text = NSLocalizedString("year_review.fancy.wordprint_loading", comment: "")
+        topWordsRetryButton?.isHidden = true
+        seasonsStatusRow?.isHidden = false
+        seasonsStatusLabel?.text = NSLocalizedString("year_review.fancy.wordprint_loading", comment: "")
+        seasonsRetryButton?.isHidden = true
+        requestWordprint()
+    }
+
+    /// 词汇指纹两节的加载／失败占位行：「正在统计…」灰字＋隐藏的「重试」文字钮。
+    /// 行本身常驻栈内，到达后整行藏起（不是删行，避免栈间距跳变）。
+    private func wordprintStatusRow(label: inout UILabel?, retryButton: inout UIButton?) -> UIStackView {
+        let statusLabel = UILabel()
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.font = BearyDynamicType.captionFont()
+        statusLabel.adjustsFontForContentSizeCategory = true
+        statusLabel.textColor = BearyColors.gray
+        statusLabel.text = NSLocalizedString("year_review.fancy.wordprint_loading", comment: "")
+        let retry = UIButton(type: .system)
+        retry.translatesAutoresizingMaskIntoConstraints = false
+        retry.titleLabel?.font = BearyDynamicType.buttonSmallFont()
+        retry.titleLabel?.adjustsFontForContentSizeCategory = true
+        retry.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
+        retry.setTitleColor(BearyColors.ink, for: .normal)
+        retry.addTarget(self, action: #selector(retryWordprint), for: .touchUpInside)
+        retry.bearyAddPressFeedback()
+        retry.isHidden = true
+        let row = UIStackView(arrangedSubviews: [statusLabel, retry])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .center
+        label = statusLabel
+        retryButton = retry
+        return row
     }
 
     // MARK: - 词汇指纹（后台算，主线程回填）
 
     private func requestWordprint() {
+        // 代次 +1：重试时作废上一轮在途回调（render 侧的 +1 另算，两处不冲突）。
+        wordprintRequest += 1
         let request = wordprintRequest
         let year = selectedYear
+        // 看门狗：10 秒未到齐即判失败（见属性注释）。
+        wordprintWatchdog?.cancel()
+        let watchdog = DispatchWorkItem { [weak self] in
+            guard let self = self, self.wordprintRequest == request, self.selectedYear == year else { return }
+            guard self.mainWordprint == nil || self.seasonWordsArrived < Season.allCases.count else { return }
+            self.showWordprintFailed()
+        }
+        wordprintWatchdog = watchdog
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: watchdog)
         let accountKey: String
         if let authorId = filteredEntries.compactMap({ $0.authorId }).first {
             accountKey = "author:\(authorId)"
@@ -809,11 +886,14 @@ final class BearyYearReviewFancyViewController: UIViewController {
         rowsStack.axis = .horizontal
         rowsStack.distribution = .fill
         seasonsRowsStack = rowsStack
+        let statusRow = wordprintStatusRow(label: &seasonsStatusLabel, retryButton: &seasonsRetryButton)
+        seasonsStatusRow = statusRow
 
-        let stack = UIStackView(arrangedSubviews: [title, rowsStack])
+        let stack = UIStackView(arrangedSubviews: [title, statusRow, rowsStack])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.setCustomSpacing(28, after: title)
+        stack.setCustomSpacing(BearySpace.md, after: statusRow)
         return stack
     }
 
@@ -852,11 +932,14 @@ final class BearyYearReviewFancyViewController: UIViewController {
         rowsStack.translatesAutoresizingMaskIntoConstraints = false
         rowsStack.axis = .vertical
         topWordsRowsStack = rowsStack
+        let statusRow = wordprintStatusRow(label: &topWordsStatusLabel, retryButton: &topWordsRetryButton)
+        topWordsStatusRow = statusRow
 
-        let stack = UIStackView(arrangedSubviews: [title, rowsStack])
+        let stack = UIStackView(arrangedSubviews: [title, statusRow, rowsStack])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.setCustomSpacing(28, after: title)
+        stack.setCustomSpacing(BearySpace.md, after: statusRow)
         return stack
     }
 

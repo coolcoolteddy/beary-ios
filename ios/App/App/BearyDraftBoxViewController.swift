@@ -730,9 +730,10 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         if drafts.isEmpty {
             subLabel.text = nil
             subWrap.isHidden = true
-            let emptyStateView = BearyStateView()
+            // 审查 G16：草稿箱空态同款统一（熊脸＋标题＋「去写一篇」，走「新建日记」同路）。
+            let emptyStateView = BearyEmptyStateView()
             emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-            emptyStateView.configure(kind: .empty, title: "还没有草稿", subtitle: "写下的内容会自动存在这里", iconName: nil, actionTitle: nil)
+            emptyStateView.configure(title: NSLocalizedString("draftbox.empty.title", comment: ""), subtitle: NSLocalizedString("draftbox.empty.subtitle", comment: ""), actionTitle: NSLocalizedString("draftbox.empty.action", comment: ""), onAction: { [weak self] in self?.newDraftTapped() })
             listStack.addArrangedSubview(emptyStateView)
         } else {
             subWrap.isHidden = false

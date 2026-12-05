@@ -42,6 +42,9 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     private var viewerIsAuthor: Bool
     private var viewerIdAtOpen: Int?
     var onOpenEntry: ((Entry) -> Void)?
+    /// 空态 CTA「写一篇带定位的日记」接线（审查 G16）：本人地图空态时开编辑器；
+    /// 由个人页 openDiaryMap 接到容器 presentComposer。
+    var onCompose: (() -> Void)?
 
     private let mapView = MKMapView()
     private let statusLabel = UILabel()
@@ -72,6 +75,24 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     // 失败态走 BearyStateView（居中承载，标题＋常规描边重试钮，动作复用 didTapRetry；
     // 不作全屏约束——StateView 以内容定高，全屏约束会让栈内标题/按钮拉伸）。
     private let failureStateView = BearyStateView()
+    /// 地图空态（审查 G16）：组为空且不在加载中时挂进 tableView.backgroundView
+    ///（统一空态：熊脸＋标题＋CTA）；容器居中承载（时间线 emptyView 同款）。
+    private lazy var mapEmptyBackgroundView: UIView = {
+        let container = UIView()
+        container.backgroundColor = BearyColors.bg
+        let stateView = BearyEmptyStateView()
+        stateView.translatesAutoresizingMaskIntoConstraints = false
+        mapEmptyStateView = stateView
+        container.addSubview(stateView)
+        NSLayoutConstraint.activate([
+            stateView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            stateView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            stateView.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 20),
+            stateView.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -20),
+        ])
+        return container
+    }()
+    private weak var mapEmptyStateView: BearyEmptyStateView?
 
     private var allEntries: [Entry] = []
     private var groups: [BearyLocationMapGroup] = []
@@ -883,6 +904,26 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     // 未缓存的组逐个编出即逐批补标记，编不出即逐个进“未能在地图上定位”。
     // 聚合规则、标记数据、编码查询词一律不动；只改成图时机与代次门控。
 
+    /// 地图空态显隐（审查 G16）：只在组为空且不在加载中时亮；标题按“有没有日记”分两句；
+    /// CTA 只在本人地图上出现（他人地图不引导写日记），点后走 onCompose 开编辑器。
+    /// 亮空态时状态行文案由空态标题承接，statusLabel 清空，不与空态标题重复。
+    private func updateMapEmptyState() {
+        guard groups.isEmpty, !isLoadingEntries else {
+            tableView.backgroundView = nil
+            if groups.isEmpty { statusLabel.text = "" }
+            return
+        }
+        statusLabel.text = ""
+        let title = NSLocalizedString(allEntries.isEmpty ? "map.empty.no_entries.title" : "map.empty.no_located.title", comment: "")
+        let emptyView = mapEmptyBackgroundView
+        if viewerIsAuthor {
+            mapEmptyStateView?.configure(title: title, actionTitle: NSLocalizedString("map.empty.action", comment: ""), onAction: { [weak self] in self?.onCompose?() })
+        } else {
+            mapEmptyStateView?.configure(title: title)
+        }
+        tableView.backgroundView = emptyView
+    }
+
     private func regroupAndGeocode() {
         // 扫荡 130：无在途快照时记下当前视野（取数驱动的重算已在
         // fetchAllEntries 记过，不覆盖——取数中途用户拖动才受保护）。
@@ -900,11 +941,9 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             selectedGroup = groups.first(where: { $0.id == selected.id })
         }
         if groups.isEmpty {
-            // 骨架态不写空态文案（取数中“还没有日记”是假空态），状态行留空。
-            if !isLoadingEntries {
-                statusLabel.text = (allEntries.isEmpty ? "还没有日记" : "还没有带位置的日记")
-                    + (fetchCapped ? " · " + String(format: NSLocalizedString("entries.recent_capped_count", comment: ""), allEntries.count) : "")
-            }
+            // 骨架态不写空态文案（取数中“还没有日记”是假空态），状态行留空；
+            // 取数完成仍为空时亮统一空态，状态行文案由空态标题承接。
+            updateMapEmptyState()
             // 只撤地点组标记。
             for annotation in locatedAnnotations.values {
                 mapView.removeAnnotation(annotation)
@@ -923,6 +962,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             centerOnUserLocationIfNeeded(referenceRegion: regionBeforeFirstGeocode)
             return
         }
+        tableView.backgroundView = nil
         var status = "共 \(allEntries.filter { !DiaryLocation(entry: $0).isEmpty }.count) 篇带位置日记 · \(groups.count) 个地点"
         if fetchCapped {
             // 触顶明示（审计新一轮 03）：“篇数较多，仅展示最近拉取的
@@ -1796,10 +1836,17 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
     /// 封顶 88% 容器高；tableView 自身不滚动，整张 sheet 按内容长）。
     func updatePreferredContentSize(extraBottomInset: CGFloat) {
         tableView.layoutIfNeeded()
+        var listHeight = tableView.contentSize.height
+        // 空态：0 行时 contentSize 为 0，backgroundView 的统一空态会被压到 0 高；
+        // 给空态留出固定展示高（熊脸 44＋标题＋CTA 约 150，上下留白后取 220），
+        // sheet 不塌成一条缝。
+        if tableView.backgroundView != nil {
+            listHeight = max(listHeight, 220)
+        }
         let contentHeight = BearySheetChrome.listTopPadding
             + statusStackView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height
             + BearySpace.sm
-            + tableView.contentSize.height
+            + listHeight
             + BearySheetChrome.listBottomPadding
         preferredContentSize = CGSize(width: view.bounds.width, height: contentHeight + extraBottomInset)
     }

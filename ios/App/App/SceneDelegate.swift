@@ -1888,25 +1888,28 @@ final class BearyChromeViewController: UIViewController {
         guard let animationView = launchVeilSloganAnimation, let animation = animationView.animation else {
             // Lottie 兜底静帧路径：107 修复——旧 0.4s 停留使静帧一闪而过，
             // 解析失败时用户只看到一闪的细线（且旧尺寸下本就极小），极易被
-            // 读成“没有动画”；改 1.2s 停留后走同一淡出揭开，静帧本身是可见
-            // 的标语而非一闪而过的残影。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            // 读成“没有动画”；审查 G16 L15 把停留由 1.2s 改 0.6s（＋0.38s
+            // 淡出揭开，总计约 0.98 秒 ≤1 秒），静帧本身仍是可见的标语而非一闪而过的残影。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 guard let self = self, let veil = self.launchVeilView else { return }
                 self.revealHomeWithLaunchVeil(veil: veil)
             }
             return
         }
-        // 107 修复：起播显式归零 + 1 倍速 + 从动画首帧播起（旧代码只传了
-        // fromFrame: 0，未显式复位 currentFrame/速度；任一残留态都会让
-        // 逐笔描出从中断帧开始或以非 1 倍速跑完，用户侧即“没看到描出”）。
-        // 另建起播相对兜底：动画时长 + 0.4s 淡出 + 1.0s 余量，到时 veil
+        // 审查 G16 L15：冷启动 veil 缩至 ≤1 秒——Lottie 以 5 倍速播（89 帧 @30fps
+        // 约 2.97 秒 → 约 0.59 秒）＋0.38 秒淡出揭开，总计约 0.97 秒；veil 本身
+        // 保留，点按跳过与减动效跳过（见本函数开头的减动效早退与 handleLaunchVeilTap）不动。
+        // 107 修复：起播显式归零 + 从动画首帧播起（旧代码只传了 fromFrame: 0，
+        // 未显式复位 currentFrame/速度；任一残留态都会让逐笔描出从中断帧开始或
+        // 以非提速跑完，用户侧即“没看到描出”）。
+        // 另建起播相对兜底：有效播完时长 + 0.4s 淡出 + 1.0s 余量，到时 veil
         // 仍在且未在揭开中才补揭开——完成回调丢失/渲染卡住时 veil 不会
         // 久留；正常播完则完成回调先揭开，兜底因 veil 已空/揭开中而 no-op。
         animationView.currentFrame = animation.startFrame
-        animationView.animationSpeed = 1
+        animationView.animationSpeed = 5
         let startFrame = animation.startFrame
         let endFrame = animation.endFrame
-        let playDuration = max((endFrame - startFrame) / CGFloat(animation.framerate), 0)
+        let playDuration = max((endFrame - startFrame) / CGFloat(animation.framerate) / animationView.animationSpeed, 0)
         animationView.play(fromFrame: startFrame, toFrame: endFrame, loopMode: .playOnce) { [weak self] _ in
             guard let self = self, let veil = self.launchVeilView else { return }
             self.revealHomeWithLaunchVeil(veil: veil)
@@ -2648,6 +2651,10 @@ final class BearyChromeViewController: UIViewController {
         f.onRequireLogin = { [weak self] in
             self?.presentLoginGate()
         }
+        // 审查 G16 空态 CTA 接线：广场「写一篇」／盲盒「去写一篇」开编辑器（时间线
+        // onCompose 同款），关注流「去发现值得关注的人」进搜索页。
+        f.onCompose = { [weak self] in self?.presentComposer() }
+        f.onDiscoverUsers = { [weak self] in self?.showPage(.search) }
         // 收尾接线：引用卡可点定位（F2）；赞过/收藏页签取消摘卡（F8）。
         f.onQuoteEntrySelected = { [weak self] quoteId in
             self?.gotoEntry(entryId: quoteId)
@@ -3479,6 +3486,8 @@ final class BearyChromeViewController: UIViewController {
             self?.gotoEntryImmediately(entry: entry, source: .photos)
         }
         vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
+        // 审查 G16：地图空态「写一篇带定位的日记」开编辑器（经个人页转发）。
+        vc.onCompose = { [weak self] in self?.presentComposer() }
         // 收尾接线：返回/退出/编辑资料/齿轮菜单/行内互动（P3/P11，见 wireProfileVC）。
         wireProfileVC(vc, modal: false)
         addPageVC(vc, page: .me)
@@ -3521,6 +3530,8 @@ final class BearyChromeViewController: UIViewController {
         // 收尾接线：搜索返回回首页（S4 返回行）。
         // 好友第一期（关注/回关模型）：搜索行回关直接调 follow 接口，不再经通知页。
         vc.onBack = { [weak self] in self?.showPage(.home) }
+        // 审查 G16：搜索空态「去写一篇」开编辑器。
+        vc.onCompose = { [weak self] in self?.presentComposer() }
         // 左边缘右滑返回：手势开拖时亮出首页作底层画面（滑开处露首页而非空底），
         // 取消时藏回；完成走 onBack → showPage(.home) 接管显隐。
         vc.onEdgeSwipeUnderlyingVisibility = { [weak self] reveal in

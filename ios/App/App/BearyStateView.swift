@@ -295,3 +295,121 @@ final class BearyStateView: UIView {
         }
     }
 }
+
+// ===== BearyEmptyStateView 统一空态视图（审查 G16）=====
+// 全站空态同一款：手绘熊脸线图标 icon_mood（44pt，墨色 tint）＋一行标题
+// （15 粗体 ink）＋可选副文案（13 灰）＋可选 CTA（常规描边钮）。
+// 与 BearyStateView 的区别：空态不用 54 灰圆＋25 图标，熊脸本身就是视觉，
+// 直接 44pt 裸图标；失败／加载／登录态仍走 BearyStateView，不动。
+// 副文案可点：subtitleAction 非空时副文案改走文字钮（广场「写一篇」同款），
+// 外观与副文案一致，只多一个按钮 trait。
+final class BearyEmptyStateView: UIView {
+
+    private let stack = UIStackView()
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+    private let subtitleLabel = UILabel()
+    private let subtitleButton = UIButton(type: .system)
+    private var actionButton: BearyButton = BearyButton(style: .secondaryOutline(.regular))
+    private var subtitleHandler: (() -> Void)?
+    private var actionHandler: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        build()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        build()
+    }
+
+    private func build() {
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = BearySpace.md
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        iconView.tintColor = BearyColors.ink
+        iconView.contentMode = .scaleAspectFit
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        if let bear = BearyIconImages.image(named: "icon_mood", pointSize: 44) {
+            iconView.image = bear
+        }
+
+        titleLabel.font = BearyDynamicType.smallActionFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
+        titleLabel.lineBreakMode = .byCharWrapping
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        subtitleLabel.font = BearyDynamicType.secondaryFont()
+        subtitleLabel.adjustsFontForContentSizeCategory = true
+        subtitleLabel.textColor = BearyColors.gray
+        subtitleLabel.textAlignment = .center
+        subtitleLabel.numberOfLines = 0
+        subtitleLabel.lineBreakMode = .byCharWrapping
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        subtitleButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        subtitleButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        subtitleButton.setTitleColor(BearyColors.gray, for: .normal)
+        subtitleButton.translatesAutoresizingMaskIntoConstraints = false
+        subtitleButton.addTarget(self, action: #selector(subtitleTapped), for: .touchUpInside)
+        subtitleButton.bearyAddPressFeedback()
+
+        actionButton.translatesAutoresizingMaskIntoConstraints = false
+        actionButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20) // beary-lint: allow（BearyButton.retryPage 同款：左右内边距 20 由调用方下）
+        actionButton.addTarget(self, action: #selector(actionTapped), for: .touchUpInside)
+        actionButton.bearyAddPressFeedback()
+
+        stack.addArrangedSubview(iconView)
+        stack.addArrangedSubview(titleLabel)
+        stack.addArrangedSubview(subtitleLabel)
+        stack.addArrangedSubview(subtitleButton)
+        stack.addArrangedSubview(actionButton)
+        stack.setCustomSpacing(BearySpace.sm, after: titleLabel)
+
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 44),
+            iconView.heightAnchor.constraint(equalToConstant: 44),
+            actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height),
+        ])
+    }
+
+    /// 一次配齐：标题必有；副文案与 CTA 按有无显隐；subtitleAction 非空时
+    /// 副文案本身可点（不另占一行 CTA）。
+    func configure(title: String, subtitle: String? = nil, subtitleAction: (() -> Void)? = nil, actionTitle: String? = nil, onAction: (() -> Void)? = nil) {
+        titleLabel.text = title
+        subtitleLabel.text = subtitle
+        subtitleLabel.isHidden = subtitle == nil || subtitleAction != nil
+        subtitleButton.isHidden = subtitleAction == nil
+        if let subtitle = subtitle, subtitleAction != nil {
+            subtitleButton.setTitle(subtitle, for: .normal)
+        }
+        self.subtitleHandler = subtitleAction
+        self.actionHandler = onAction
+        if let actionTitle = actionTitle {
+            actionButton.setTitle(actionTitle, for: .normal)
+            actionButton.isHidden = false
+        } else {
+            actionButton.isHidden = true
+            self.actionHandler = nil
+        }
+    }
+
+    @objc private func subtitleTapped() {
+        self.subtitleHandler?()
+    }
+
+    @objc private func actionTapped() {
+        self.actionHandler?()
+    }
+}
