@@ -114,7 +114,7 @@ final class BearyDepthBackgroundViewController: UIViewController, BearySystemShe
         return scrollValue
     }()
 
-    /// 卡上「Plus 专属」角标（白底 pill＋锁＋橙字；只在锁定款出现）。
+    /// 卡上「Plus 专属」角标（白底 pill＋锁＋深橙字；只在锁定款出现）。
     private let plusBadgeView: UIView = {
         let viewValue = UIView()
         viewValue.translatesAutoresizingMaskIntoConstraints = false
@@ -137,7 +137,8 @@ final class BearyDepthBackgroundViewController: UIViewController, BearySystemShe
         let imageValue = UIImageView()
         imageValue.translatesAutoresizingMaskIntoConstraints = false
         imageValue.image = BearyIconImages.image(named: "icon_lock", pointSize: 12)
-        imageValue.tintColor = BearyColors.orange
+        // H-02：Plus 专属角标锁标走 deepOrangeText（橙字白底仅 2.20:1）。
+        imageValue.tintColor = BearyColors.deepOrangeText
         imageValue.contentMode = .scaleAspectFit
         return imageValue
     }()
@@ -147,7 +148,8 @@ final class BearyDepthBackgroundViewController: UIViewController, BearySystemShe
         labelValue.translatesAutoresizingMaskIntoConstraints = false
         labelValue.font = BearyDynamicType.buttonSmallFont()
         labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.orange
+        // H-02：Plus 专属角标文字走 deepOrangeText（橙字白底仅 2.20:1）。
+        labelValue.textColor = BearyColors.deepOrangeText
         labelValue.text = NSLocalizedString("depth_picker.plus_only", comment: "")
         return labelValue
     }()

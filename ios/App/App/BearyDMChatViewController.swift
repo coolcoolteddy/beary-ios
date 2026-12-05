@@ -2148,7 +2148,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             guard armed != voiceCancelArmed else { return }
             voiceCancelArmed = armed
             recordHintLabel.text = NSLocalizedString(armed ? "dm.voice.cancel_hint" : "dm.voice.recording_hint", comment: "")
-            recordHintLabel.textColor = armed ? BearyColors.red : BearyColors.gray
+            // H5：armed 提示字走 destructiveText（语义红 #E5484D 白底仅 3.91:1）。
+            recordHintLabel.textColor = armed ? BearyColors.destructiveText : BearyColors.gray
         case .ended:
             voicePressActive = false
             guard voiceRecorder != nil else { return }

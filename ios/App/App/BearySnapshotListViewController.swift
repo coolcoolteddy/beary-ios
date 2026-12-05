@@ -66,8 +66,9 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         clearButton.setImage(BearyIconImages.image(named: "icon_trash", pointSize: 16), for: .normal)
         clearButton.setTitle("清空快照", for: .normal)
         clearButton.titleLabel?.font = BearyDynamicType.buttonFont()
-        clearButton.setTitleColor(BearyColors.orange, for: .normal)
-        clearButton.tintColor = BearyColors.orange
+        // H-02：清空是破坏性操作，走 destructiveText（橙字白底仅 2.02:1；离线页同类操作已用红色）。
+        clearButton.setTitleColor(BearyColors.destructiveText, for: .normal)
+        clearButton.tintColor = BearyColors.destructiveText
         clearButton.imageEdgeInsets = UIEdgeInsets(top: 0, left: -4, bottom: 0, right: 4)
         clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
         clearButton.bearyAddPressFeedback()

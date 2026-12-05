@@ -3799,9 +3799,15 @@ struct BookmarkResponse: Decodable {
 /// 详情／卡片／个人页／许愿墙此前各写一套，现共用同一小 helper；
 /// 各页的合并时机（详情整 Entry 合并 vs 卡片逐字段同步）各留自己的。
 /// 点赞计数的确认态用 `BearyLikeState`（liked＋count），投票用
-/// `BearyVoteState`（vote＋up＋down），单布尔（收藏）直接用 `Bool`。
+/// `BearyVoteState`（vote＋up＋down），收藏用 `BearyBookmarkState`
+///（bookmarked＋count；2026-12-05 三套审查 L-03 起收藏数随图标显示，须与点赞同款乐观计数）。
 struct BearyLikeState: Equatable {
     var liked: Bool
+    var count: Int
+}
+
+struct BearyBookmarkState: Equatable {
+    var bookmarked: Bool
     var count: Int
 }
 
@@ -5683,8 +5689,20 @@ enum BearyEphemeral {
     /// App 取现值（true／true／"已到期 · 转私密"），4 处调用点行为不变；
     /// 网页 ephLeftHtml 同口径收时传 false／false／""（网页行为不变：
     /// <1 小时“还剩X分钟”最少 1 分钟、≥1 小时只出小时、过期空串）。
+    /// 2026-12-05 三套审查 M12：档位只靠颜色区分时色弱用户分不出临近／紧急，
+    /// 文本前加档位词——临近「快到期，」／紧急「即将到期，」（countdown.near_prefix／
+    /// countdown.urgent_prefix，走 xcstrings）；充裕与到期档不加。只改 App 入口
+    /// wrapper，带参 plumbing（网页同口径收）不动。
     static func countdownText(until: Int, nowMs: Int? = nil) -> String {
-        countdownText(until: until, nowMs: nowMs, showSeconds: true, includeMinutesInHours: true, expiredText: NSLocalizedString("countdown.expired", comment: ""))
+        let base = countdownText(until: until, nowMs: nowMs, showSeconds: true, includeMinutesInHours: true, expiredText: NSLocalizedString("countdown.expired", comment: ""))
+        switch countdownState(until: until, nowMs: nowMs) {
+        case .near:
+            return NSLocalizedString("countdown.near_prefix", comment: "") + base
+        case .urgent:
+            return NSLocalizedString("countdown.urgent_prefix", comment: "") + base
+        case .calm, .expired:
+            return base
+        }
     }
     /// 带参数的倒计时文案：showSeconds=false 时 <1 小时只出“还剩X分钟”
     /// （向下取整，最少 1 分钟）；includeMinutesInHours=false 时 ≥1 小时

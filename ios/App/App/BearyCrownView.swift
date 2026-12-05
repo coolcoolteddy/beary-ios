@@ -5,7 +5,8 @@ import Lottie
 ///
 /// 动画源：LottieCrown/crown.json（浅色黑线）与 crown_dark.json（深色白线），
 /// 32×32、30fps、60 帧 2 秒循环；星光贴在皇冠旁边（close 版）。
-/// 宝石橙 #FF9500 已在 JSON 内着色，视图不做任何模板染色（tint 会吃掉宝石色）；
+/// 宝石橙 #C2410C 已在 JSON 内着色（2026-12-05 三套审查 L3：旧 #FF9500 浅色卡面仅 2.20:1），
+/// 视图不做任何模板染色（tint 会吃掉宝石色）；
 /// 回退静态图亦走 crown.imageset 原图渲染（不走 alwaysTemplate）。
 ///
 /// 未复用 BearyEmoteView 的原因：其减动效静态帧取循环段末帧（op-1），而皇冠

@@ -209,7 +209,8 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         let button = UIButton(type: .system)
         button.setTitle("发送", for: .normal)
         button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
-        button.setTitleColor(BearyColors.orange, for: .normal)
+        // H-02：通知测试行「发送」走 deepOrangeText（橙字白底仅 2.2:1）。
+        button.setTitleColor(BearyColors.deepOrangeText, for: .normal)
         button.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
         row.addArrangedSubview(button)
         return row

@@ -715,7 +715,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 最后服务端确认态（首页模式，共享协议，见 BearyNativeCommon.BearyConfirmedState）：
     /// configure 与服务端同步（syncInteraction）时刷新；最新请求失败时回滚到这里，不回滚到中间态。
     private var likeState = BearyConfirmedState(confirmed: BearyLikeState(liked: false, count: 0))
-    private var bookmarkState = BearyConfirmedState(confirmed: false)
+    private var bookmarkState = BearyConfirmedState(confirmed: BearyBookmarkState(bookmarked: false, count: 0))
     /// 点赞／收藏串行（数据同步审阅 #4，详情页 submitLike 同款）：一次只发
     /// 一个写请求；在途点按只记最新意图（带 entryId，复用换条后旧意图不补发），
     /// 回包后按最新意图补发一次，抵消时不发。
@@ -727,6 +727,8 @@ class BearyDiaryCardCell: UITableViewCell {
     private var likePressPreviewActive = false
     /// 点赞钮显式宽约束：见 updateLikeButton / applyLikeButtonState 的宽度算法。
     private var likeButtonWidthConstraint: NSLayoutConstraint?
+    /// 收藏钮显式宽约束（L-03）：见 updateBookmarkButton / applyProfileBookmarkState 的宽度算法。
+    private var bookmarkButtonWidthConstraint: NSLayoutConstraint?
     /// 折叠溢出判定缓存（首页模式 nil = 未测）：实测超 6 行才溢出（展示审计 G4-07，300 字门槛已去掉）。
     private var foldOverflow: Bool?
     /// 80 包 B12：折叠实测缓存（entryId + 宽度 + 字号 16 + 字号类别 + 字数 + 文本哈希），
@@ -1162,6 +1164,8 @@ class BearyDiaryCardCell: UITableViewCell {
         lb.numberOfLines = 0
         // P3-3：长串断行——超长无空格 token 按字符断行，不溢出；字号行高不动。
         lb.lineBreakMode = .byCharWrapping
+        // 2026-12-05 三套审查 L-02：标点避头尾——“。”等标点不再单独占一行成孤字。
+        lb.lineBreakStrategy = .pushOut
         return lb
     }()
 
@@ -1263,6 +1267,11 @@ class BearyDiaryCardCell: UITableViewCell {
     private lazy var bookmarkButton: UIButton = {
         let btn = BearyHit44Button(type: .system)
         btn.translatesAutoresizingMaskIntoConstraints = false
+        // L-03：收藏数同款标题（图标＋数字，点赞钮同款字号／边距）。
+        btn.titleLabel?.font = BearyDynamicType.tabularDigitsFont(ofSize: 14)
+        btn.titleLabel?.adjustsFontForContentSizeCategory = true
+        btn.contentEdgeInsets = UIEdgeInsets.zero
+        btn.titleEdgeInsets = likeButton.titleEdgeInsets
         btn.addTarget(self, action: #selector(bookmarkButtonTapped), for: .touchUpInside)
         // W6：原 iconTouchDown 只缩 .84，改通用按压（只缩放），点赞钮不动（已有 likePressDown）。
         btn.bearyAddPressFeedback()
@@ -1516,15 +1525,15 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 上次应用的倒计时档位：tick 只在档位跃迁时整组重算，其余只刷文字。
     private var limitedCountdownState: BearyEphemeral.CountdownState?
 
-    /// 置顶标识行（卡片最上方，仅个人页显示）：官方 icon_pin 15（模板图＋橙 tint，
-    /// BearyFeedIconCache 同款缓存口径）＋ 12 semibold 文案；文案色走 deepOrangeText
+    /// 置顶标识行（卡片最上方，仅个人页显示）：官方 icon_pin 15（模板图＋deepOrangeText tint，
+    /// 2026-12-05 三套审查 L5：橙 tint 白底仅 2.20:1；BearyFeedIconCache 同款缓存口径）＋ 12 semibold 文案；文案色走 deepOrangeText
     /// （文字前景 token，浅色为深橙 #C2410C、深色为预览橙 #ff9500）；非置顶整组隐藏，不留空行。
     /// 2026-11-03 Li 再纠正：置顶标识仅限个人页，广场不画（pinRow 按 cardMode 隐藏）。
     private let pinIconView: UIImageView = {
         let v = UIImageView()
         v.translatesAutoresizingMaskIntoConstraints = false
         v.image = BearyFeedIconCache.image(named: "icon_pin", pointSize: 15)
-        v.tintColor = BearyColors.orange
+        v.tintColor = BearyColors.deepOrangeText
         v.contentMode = .scaleAspectFit
         return v
     }()
@@ -1820,6 +1829,10 @@ class BearyDiaryCardCell: UITableViewCell {
         let likeWidth = likeButton.widthAnchor.constraint(equalToConstant: 24)
         likeWidth.isActive = true
         likeButtonWidthConstraint = likeWidth
+        // L-03：收藏钮显式宽约束（图标宽起步，有数时按数字重算，见 setBookmarkTitle）。
+        let bookmarkWidth = bookmarkButton.widthAnchor.constraint(equalToConstant: 24)
+        bookmarkWidth.isActive = true
+        bookmarkButtonWidthConstraint = bookmarkWidth
         let emoteHeight = emoteFlowView.heightAnchor.constraint(equalToConstant: 0)
         emoteRowHeightConstraint = emoteHeight
         let headerTop = headerStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 16)
@@ -1841,7 +1854,6 @@ class BearyDiaryCardCell: UITableViewCell {
         if cardMode == .profile {
             // 个人主页口径：点赞高 22、收藏/分享 21×21（原 required 约束）。
             extraConstraints.append(likeButton.heightAnchor.constraint(equalToConstant: 24))
-            extraConstraints.append(bookmarkButton.widthAnchor.constraint(equalToConstant: 24))
             extraConstraints.append(bookmarkButton.heightAnchor.constraint(equalToConstant: 24))
             extraConstraints.append(shareButton.widthAnchor.constraint(equalToConstant: 24))
             extraConstraints.append(shareButton.heightAnchor.constraint(equalToConstant: 24))
@@ -1858,7 +1870,6 @@ class BearyDiaryCardCell: UITableViewCell {
             // 原 2pt 内边距依赖删除（内边距 + 无约束曾使图标框随内容浮动）。
             // 标题行内可隐藏子视图的固定尺寸用 999 优先级，避免与 stack 的
             // 零尺寸约束冲突出警告。
-            extraConstraints.append(bookmarkButton.widthAnchor.constraint(equalToConstant: 24))
             extraConstraints.append(bookmarkButton.heightAnchor.constraint(equalToConstant: 24))
             extraConstraints.append(shareButton.widthAnchor.constraint(equalToConstant: 24))
             extraConstraints.append(shareButton.heightAnchor.constraint(equalToConstant: 24))
@@ -2172,7 +2183,7 @@ class BearyDiaryCardCell: UITableViewCell {
         titleGIFOverlay.clear()
         isExpanded = false
         likeState.reset(to: BearyLikeState(liked: false, count: 0))
-        bookmarkState.reset(to: false)
+        bookmarkState.reset(to: BearyBookmarkState(bookmarked: false, count: 0))
         likePressPreviewActive = false
         foldOverflow = nil
         foldApplies = false
@@ -2219,6 +2230,7 @@ class BearyDiaryCardCell: UITableViewCell {
         actionStack.isHidden = false
         emoteFlowView.isHidden = false
         likeButtonWidthConstraint?.constant = 24
+        bookmarkButtonWidthConstraint?.constant = 24
         likeButton.isEnabled = true
         bookmarkButton.isEnabled = true
         likeButton.imageView?.transform = .identity
@@ -2297,6 +2309,9 @@ class BearyDiaryCardCell: UITableViewCell {
         paragraph.lineSpacing = bodyFont.lineHeight * 0.6
         // P3-3：富文本段落样式会覆盖 label 的 lineBreakMode，此处同步按字符断行（字号行高不动）。
         paragraph.lineBreakMode = .byCharWrapping
+        // 2026-12-05 三套审查 L-02：标点避头尾——段落样式会覆盖 label 的
+        // lineBreakStrategy，此处同步置 .pushOut（label 侧同改，见 contentLabel）。
+        paragraph.lineBreakStrategy = .pushOut
         // 内联心情：正文里的记号转回熊脸附件（与编辑器同一中间层），
         // 附件字号跟随正文字号。
         // 内联 GIF 同款：记号按 entry.images 解析，动画走覆盖层播（见 refreshGIFOverlays）。
@@ -2576,7 +2591,7 @@ class BearyDiaryCardCell: UITableViewCell {
         }
         // 快连点确认态初值：configure 的 entry 来自服务端数据，即确认态。
         likeState.adopt(BearyLikeState(liked: entry.likedByMe ?? false, count: entry.likeCount ?? 0))
-        bookmarkState.adopt(entry.bookmarkedByMe ?? false)
+        bookmarkState.adopt(BearyBookmarkState(bookmarked: entry.bookmarkedByMe ?? false, count: entry.bookmarkCount ?? 0))
         if let entryIdValue = entry.id {
             isExpanded = BearyDiaryCardCell.expandedEntryIds.contains(entryIdValue)
         } else {
@@ -3553,6 +3568,27 @@ class BearyDiaryCardCell: UITableViewCell {
         }
     }
 
+    /// L-03：收藏数标题＋显式宽（setLikeTitle 同款：数字淡变 0.18s、宽同步走；
+    /// 0 仍走现行分支（setTitle(nil)＋宽只剩图标宽），语义不动。
+    private func setBookmarkTitle(_ title: String?, width: CGFloat) {
+        let oldWidth = bookmarkButtonWidthConstraint?.constant ?? width
+        bookmarkButtonWidthConstraint?.constant = width
+        guard bookmarkButton.title(for: .normal) != title,
+              !UIAccessibility.isReduceMotionEnabled,
+              bookmarkButton.window != nil else {
+            bookmarkButton.setTitle(title, for: .normal)
+            return
+        }
+        UIView.transition(with: bookmarkButton, duration: BearyMotion.localStateDuration, options: .transitionCrossDissolve, animations: {
+            self.bookmarkButton.setTitle(title, for: .normal)
+        })
+        if oldWidth != width, let stackView = bookmarkButton.superview {
+            UIView.animate(withDuration: BearyMotion.localStateDuration, animations: {
+                stackView.layoutIfNeeded()
+            })
+        }
+    }
+
     private func updateLikeButton() {
         let liked = currentEntry?.likedByMe ?? false
         let countValue = currentEntry?.likeCount ?? 0
@@ -3573,9 +3609,10 @@ class BearyDiaryCardCell: UITableViewCell {
         // 2026-10-29 100 包反馈第 6 项：卡片脚三钮未点亮统一为同一灰
         // （此前爱心未赞为墨色 ink、收藏/分享为灰，三钮色不一致；旧 fixall-cell
         // 8-9 的“未赞爱心墨色”网页口径就此作废，图标与计数同灰）。
-        // 点亮态爱心与计数同为点赞亮红（BearyColors.likeRed = #ff3b30）。
+        // 点亮态爱心为点赞亮红（BearyColors.likeRed = #ff3b30），计数走
+        // destructiveText #C92A2A（2026-12-05 三套审查 H4：亮红 14 regular 白底仅 3.55:1；爱心填色留 likeRed）。
         likeButton.tintColor = liked ? BearyColors.likeRed : BearyColors.gray
-        likeButton.setTitleColor(liked ? BearyColors.likeRed : BearyColors.gray, for: .normal)
+        likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .normal)
         likeButton.imageView?.transform = .identity
         refreshActionAccessibility()
     }
@@ -3585,7 +3622,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 2026-10-29 100 包反馈第 6 项：未赞态两模式统一——爱心与计数同灰
     /// （旧 fixall-cell 8-9 的未赞爱心墨色口径作废）。
     /// 2026-10-29 Li 定：赞为 0 时只隐藏数字（图标保留且仍可点按），宽度只剩图标宽。
-    /// 已赞态爱心与计数同为点赞亮红（BearyColors.likeRed = #ff3b30）。
+    /// 已赞态爱心为点赞亮红，计数走 destructiveText（H4 同款，见 updateLikeButton）。
     private func applyLikeButtonState(liked: Bool, count: Int) {
         let likedImageName = liked ? "icon_heart_fill" : "icon_heart"
         let likedImage = BearyFeedIconCache.image(named: likedImageName, pointSize: 24)
@@ -3599,15 +3636,27 @@ class BearyDiaryCardCell: UITableViewCell {
             setLikeTitle(titleText, width: imageWidth + 6 + titleWidth)
         }
         likeButton.tintColor = liked ? BearyColors.likeRed : BearyColors.gray
-        likeButton.setTitleColor(liked ? BearyColors.likeRed : BearyColors.gray, for: .normal)
+        likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .normal)
         likeButton.imageView?.transform = .identity
         refreshActionAccessibility()
     }
 
     private func applyProfileBookmarkState(bookmarked: Bool) {
         let bookmarkImageName = bookmarked ? "icon_bookmark_fill" : "icon_bookmark"
-        bookmarkButton.setImage(BearyFeedIconCache.image(named: bookmarkImageName, pointSize: 24), for: .normal)
+        let bookmarkImage = BearyFeedIconCache.image(named: bookmarkImageName, pointSize: 24) ?? BearyFeedIconCache.image(named: "icon_bookmark", pointSize: 24)
+        bookmarkButton.setImage(bookmarkImage, for: .normal)
         bookmarkButton.tintColor = bookmarked ? BearyColors.bookmarkGold : BearyColors.gray
+        bookmarkButton.setTitleColor(bookmarked ? BearyColors.bookmarkGold : BearyColors.gray, for: .normal)
+        // L-03：个人页卡片同款图标＋数字（0 隐藏数字、只留图标，点赞同款口径）。
+        let count = currentEntry?.bookmarkCount ?? 0
+        let imageWidth = bookmarkImage?.size.width ?? 24
+        if count <= 0 {
+            setBookmarkTitle(nil, width: imageWidth)
+        } else {
+            let titleText = "\(count)"
+            let titleWidth = ceil((titleText as NSString).size(withAttributes: [NSAttributedString.Key.font: bookmarkButton.titleLabel?.font ?? BearyDynamicType.tabularDigitsFont(ofSize: 14)]).width)
+            setBookmarkTitle(titleText, width: imageWidth + 6 + titleWidth)
+        }
         refreshActionAccessibility()
     }
 
@@ -3635,6 +3684,17 @@ class BearyDiaryCardCell: UITableViewCell {
         let bookmarkImage = BearyFeedIconCache.image(named: bookmarked ? "icon_bookmark_fill" : "icon_bookmark", pointSize: 24) ?? BearyFeedIconCache.image(named: "icon_bookmark", pointSize: 24)
         bookmarkButton.setImage(bookmarkImage, for: .normal)
         bookmarkButton.tintColor = bookmarked ? BearyColors.bookmarkGold : BearyColors.gray
+        bookmarkButton.setTitleColor(bookmarked ? BearyColors.bookmarkGold : BearyColors.gray, for: .normal)
+        // L-03：收藏数统一为图标＋数字（时间线同款；0 隐藏数字、只留图标，点赞同款口径）。
+        let bookmarkCount = currentEntry?.bookmarkCount ?? 0
+        let imageWidth = bookmarkImage?.size.width ?? 24
+        if bookmarkCount <= 0 {
+            setBookmarkTitle(nil, width: imageWidth)
+        } else {
+            let titleText = "\(bookmarkCount)"
+            let titleWidth = ceil((titleText as NSString).size(withAttributes: [NSAttributedString.Key.font: bookmarkButton.titleLabel?.font ?? BearyDynamicType.tabularDigitsFont(ofSize: 14)]).width)
+            setBookmarkTitle(titleText, width: imageWidth + 6 + titleWidth)
+        }
         refreshActionAccessibility()
     }
 
@@ -3886,7 +3946,7 @@ class BearyDiaryCardCell: UITableViewCell {
             likeState.adopt(BearyLikeState(liked: v, count: currentEntry?.likeCount ?? 0))
         }
         if let v = bookmarkedByMe {
-            bookmarkState.adopt(v)
+            bookmarkState.adopt(BearyBookmarkState(bookmarked: v, count: currentEntry?.bookmarkCount ?? 0))
         }
         var bookmarkChanged = false
         if let v = bookmarkedByMe, v != (currentEntry?.bookmarkedByMe ?? false) {
@@ -4045,7 +4105,7 @@ class BearyDiaryCardCell: UITableViewCell {
             if cellLikedByMe {
                 likeButton.setImage(BearyFeedIconCache.image(named: "icon_heart_fill", pointSize: 24), for: .normal)
                 likeButton.tintColor = BearyColors.likeRed
-                likeButton.setTitleColor(BearyColors.likeRed, for: .normal)
+                likeButton.setTitleColor(BearyColors.destructiveText, for: .normal)
             }
             likeButton.imageView?.transform = .identity
             return
@@ -4297,6 +4357,8 @@ class BearyDiaryCardCell: UITableViewCell {
         let currentlyBookmarked = currentEntry?.bookmarkedByMe ?? false
         let flipped = currentlyBookmarked == false
         currentEntry?.bookmarkedByMe = flipped
+        // L-03：收藏数点赞同款乐观计数（回包失败由确认态滚回，见 submitBookmark）。
+        currentEntry?.bookmarkCount = max(0, (currentEntry?.bookmarkCount ?? 0) + (flipped ? 1 : -1))
         updateBookmarkButton()
         if flipped {
             BearyIconMotion.playBookmarkPop(on: bookmarkButton)
@@ -4347,7 +4409,7 @@ class BearyDiaryCardCell: UITableViewCell {
                 case .success(let resp):
                     let newBookmarked = resp.bookmarked ?? target
                     strongSelf.currentEntry?.bookmarkedByMe = newBookmarked
-                    strongSelf.bookmarkState.confirm(reqSeq, value: newBookmarked)
+                    strongSelf.bookmarkState.confirm(reqSeq, value: BearyBookmarkState(bookmarked: newBookmarked, count: strongSelf.currentEntry?.bookmarkCount ?? 0))
                     strongSelf.updateBookmarkButton()
                     strongSelf.updateActionInteractivity()
                     strongSelf.onInteractionChanged?(entryId, nil, nil, newBookmarked)
@@ -4370,7 +4432,8 @@ class BearyDiaryCardCell: UITableViewCell {
                     } else {
                         if case .unauthorized = err {
                             // 401 走登录门：回滚＋登录入口，不复核。
-                            strongSelf.currentEntry?.bookmarkedByMe = strongSelf.bookmarkState.confirmed
+                            strongSelf.currentEntry?.bookmarkedByMe = strongSelf.bookmarkState.confirmed.bookmarked
+                            strongSelf.currentEntry?.bookmarkCount = strongSelf.bookmarkState.confirmed.count
                             strongSelf.updateBookmarkButton()
                             // 回滚到未填色：在飞的收藏微粒一并清掉。
                             BearyBurstParticles.clear(from: strongSelf.bookmarkButton)
@@ -4389,13 +4452,15 @@ class BearyDiaryCardCell: UITableViewCell {
                                       strongSelf.bookmarkState.isCurrent(reqSeq) else { return }
                                 if let server = server {
                                     strongSelf.currentEntry?.bookmarkedByMe = server.bookmarkedByMe ?? target
-                                    strongSelf.bookmarkState.confirm(reqSeq, value: strongSelf.currentEntry?.bookmarkedByMe ?? target)
+                                    strongSelf.currentEntry?.bookmarkCount = server.bookmarkCount ?? strongSelf.currentEntry?.bookmarkCount
+                                    strongSelf.bookmarkState.confirm(reqSeq, value: BearyBookmarkState(bookmarked: strongSelf.currentEntry?.bookmarkedByMe ?? target, count: strongSelf.currentEntry?.bookmarkCount ?? 0))
                                     strongSelf.updateBookmarkButton()
                                     strongSelf.updateActionInteractivity()
                                     strongSelf.onInteractionChanged?(entryId, nil, nil, strongSelf.currentEntry?.bookmarkedByMe)
                                 } else {
                                     // 失败回滚到最后服务端确认态，再走既有失败路径。
-                                    strongSelf.currentEntry?.bookmarkedByMe = strongSelf.bookmarkState.confirmed
+                                    strongSelf.currentEntry?.bookmarkedByMe = strongSelf.bookmarkState.confirmed.bookmarked
+                                    strongSelf.currentEntry?.bookmarkCount = strongSelf.bookmarkState.confirmed.count
                                     strongSelf.updateBookmarkButton()
                                     // 回滚到未填色：在飞的收藏微粒一并清掉。
                                     BearyBurstParticles.clear(from: strongSelf.bookmarkButton)
@@ -4426,10 +4491,11 @@ class BearyDiaryCardCell: UITableViewCell {
         }
         pendingBookmarkTarget = nil
         guard let entryId = cellEntryId, !entryId.isEmpty else { return }
-        if pending.target != bookmarkState.confirmed {
+        if pending.target != bookmarkState.confirmed.bookmarked {
             submitBookmark(entryId: entryId, target: pending.target)
         } else {
-            currentEntry?.bookmarkedByMe = bookmarkState.confirmed
+            currentEntry?.bookmarkedByMe = bookmarkState.confirmed.bookmarked
+            currentEntry?.bookmarkCount = bookmarkState.confirmed.count
             updateBookmarkButton()
         }
     }

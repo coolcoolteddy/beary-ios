@@ -191,9 +191,9 @@ final class BearyDetailViewController: UIViewController {
     /// 串行提交（第 18 轮审计）：写请求一次只发一个，在途点按只记最新意图，
     /// 回包后按最新意图补发，先前成功的回包不再被并行请求丢弃。
     /// 确认态快照＋代次（共享协议，见 BearyNativeCommon.BearyConfirmedState）：
-    /// 点赞 liked＋count、收藏单布尔；失败回滚到这里，不滚到中间态。
+    /// 点赞 liked＋count、收藏 bookmarked＋count（L-03 起收藏带数，同款乐观计数）；失败回滚到这里，不滚到中间态。
     private var likeState = BearyConfirmedState(confirmed: BearyLikeState(liked: false, count: 0))
-    private var bookmarkState = BearyConfirmedState(confirmed: false)
+    private var bookmarkState = BearyConfirmedState(confirmed: BearyBookmarkState(bookmarked: false, count: 0))
     private var likeInFlight = false
     private var pendingLikeTarget: Bool?
     /// 收藏串行（数据同步审阅 #4，点赞 submitLike 同款）：一次只发一个
@@ -763,6 +763,8 @@ final class BearyDetailViewController: UIViewController {
     /// 标题框只剩边距差，数字会被裁成左半弧（115 详情页 0 赞残影实证）；
     /// 故宽度一律显式算：图标宽（0 赞时）或图标宽 + 6 + 标题宽（有赞时）。
     private var likeButtonWidthConstraint: NSLayoutConstraint?
+    /// 收藏钮显式宽约束（L-03）：卡片同款，初始只图标宽，有数时按数字重算。
+    private var bookmarkButtonWidthConstraint: NSLayoutConstraint?
     private let bookmarkButton = BearyHit44Button(type: .custom)
     private let shareButton = BearyHit44Button(type: .custom)
     private lazy var shareSlotSpacer: UIView = {
@@ -862,7 +864,7 @@ final class BearyDetailViewController: UIViewController {
         self.entry = entry
         // 传入的 entry 来自服务端数据，即初始确认态。
         self.likeState = BearyConfirmedState(confirmed: BearyLikeState(liked: entry.likedByMe ?? false, count: entry.likeCount ?? 0))
-        self.bookmarkState = BearyConfirmedState(confirmed: entry.bookmarkedByMe ?? false)
+        self.bookmarkState = BearyConfirmedState(confirmed: BearyBookmarkState(bookmarked: entry.bookmarkedByMe ?? false, count: entry.bookmarkCount ?? 0))
         // R22-A1：落盘桶按进页时账号钉住（let 属性须在 super.init 前初始化）。
         self.snapshotBucket = BearyDetailCache.bucket()
         super.init(nibName: nil, bundle: nil)
@@ -1553,12 +1555,19 @@ final class BearyDetailViewController: UIViewController {
         likeButtonWidthConstraint = likeWidth
 
         // 批 B：收藏／分享均为纯图标（首页同款，收藏去中文标签）；尺寸 21。
+        // L-03：收藏补数字（图标＋数字，点赞同款字号／边距／显式宽）。
         bookmarkButton.translatesAutoresizingMaskIntoConstraints = false
         bookmarkButton.adjustsImageWhenHighlighted = false
+        bookmarkButton.titleLabel?.font = BearyDynamicType.tabularDigitsFont(ofSize: 14)
+        bookmarkButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        bookmarkButton.titleEdgeInsets = likeButton.titleEdgeInsets
         bookmarkButton.setImage(BearyFeedIconCache.image(named: "icon_bookmark", pointSize: 24), for: .normal)
         bookmarkButton.tintColor = BearyColors.gray
         bookmarkButton.addTarget(self, action: #selector(bookmarkTapped), for: .touchUpInside)
         bookmarkButton.bearyAddPressFeedback()
+        let bookmarkWidth = bookmarkButton.widthAnchor.constraint(equalToConstant: 24)
+        bookmarkWidth.isActive = true
+        bookmarkButtonWidthConstraint = bookmarkWidth
 
         shareButton.translatesAutoresizingMaskIntoConstraints = false
         shareButton.adjustsImageWhenHighlighted = false
@@ -1567,7 +1576,6 @@ final class BearyDetailViewController: UIViewController {
         shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
         shareButton.bearyAddPressFeedback()
         NSLayoutConstraint.activate([
-            bookmarkButton.widthAnchor.constraint(equalToConstant: 24),
             bookmarkButton.heightAnchor.constraint(equalToConstant: 24),
             shareButton.widthAnchor.constraint(equalToConstant: 24),
             shareButton.heightAnchor.constraint(equalToConstant: 24),
@@ -2452,7 +2460,7 @@ final class BearyDetailViewController: UIViewController {
             merged.bookmarkedByMe = old.bookmarkedByMe
             merged.bookmarkCount = old.bookmarkCount
         } else {
-            bookmarkState.adopt(merged.bookmarkedByMe ?? false)
+            bookmarkState.adopt(BearyBookmarkState(bookmarked: merged.bookmarkedByMe ?? false, count: merged.bookmarkCount ?? 0))
         }
         let emotesChangedDuringFetch = baseline.map { $0.emotesSignature != BearyEmoteOrder.signature(old.emotes) } ?? false
         if isEmoteBusy || emotesChangedDuringFetch {
@@ -3532,9 +3540,29 @@ final class BearyDetailViewController: UIViewController {
         }
     }
 
-    /// 点赞点亮走红色、收藏点亮走橙色，与现有先行反馈口径；数字只 setTitle，不重建行。
+    /// L-03：收藏数标题＋显式宽（setLikeTitle 同款；0 仍走 setTitle(nil)＋宽只剩图标宽）。
+    private func setBookmarkTitle(_ title: String?, width: CGFloat) {
+        let oldWidth = bookmarkButtonWidthConstraint?.constant ?? width
+        bookmarkButtonWidthConstraint?.constant = width
+        guard bookmarkButton.title(for: .normal) != title,
+              !UIAccessibility.isReduceMotionEnabled,
+              bookmarkButton.window != nil else {
+            bookmarkButton.setTitle(title, for: .normal)
+            return
+        }
+        UIView.transition(with: bookmarkButton, duration: BearyMotion.localStateDuration, options: .transitionCrossDissolve, animations: {
+            self.bookmarkButton.setTitle(title, for: .normal)
+        })
+        if oldWidth != width, let stackView = bookmarkButton.superview {
+            UIView.animate(withDuration: BearyMotion.localStateDuration, animations: {
+                stackView.layoutIfNeeded()
+            })
+        }
+    }
+
+    /// 点赞点亮走红色、收藏点亮走金色，与现有先行反馈口径；数字只 setTitle，不重建行。
     /// 批 B 操作行（首页同款）：赞左、收藏紧邻赞右、分享钉右缘，无回应钮；
-    /// 收藏纯图标（无中文标签）；赞数口径（2026-10-31 Li 纠正，取代旧“详情页
+    /// 收藏图标＋数字（无中文标签，L-03）；赞数口径（2026-10-31 Li 纠正，取代旧“详情页
     /// 0 赞恒显 0”例外）：0 赞时数字整段隐藏、只留爱心图标可点，与卡片
     /// 空数字位隐藏一致；有赞时显完整数字，宽度显式算（卡片同款）。
     private func refreshActionRow() {
@@ -3564,14 +3592,26 @@ final class BearyDetailViewController: UIViewController {
         }
         likeButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 0)
         likeButton.tintColor = liked ? BearyColors.likeRed : BearyColors.gray
-        likeButton.setTitleColor(liked ? BearyColors.likeRed : BearyColors.gray, for: .normal)
-        likeButton.setTitleColor(liked ? BearyColors.likeRed : BearyColors.gray, for: .highlighted)
+        // H4：已赞计数走 destructiveText #C92A2A（卡片同款；爱心填色留 likeRed）。
+        likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .normal)
+        likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .highlighted)
 
         let bookmarked = entry.bookmarkedByMe ?? false
+        let bookmarkCount = entry.bookmarkCount ?? 0
         let bookmarkImage = BearyFeedIconCache.image(named: bookmarked ? "icon_bookmark_fill" : "icon_bookmark", pointSize: 24)
             ?? BearyFeedIconCache.image(named: "icon_bookmark", pointSize: 24)
         bookmarkButton.setImage(bookmarkImage, for: .normal)
         bookmarkButton.tintColor = bookmarked ? BearyColors.bookmarkGold : BearyColors.gray
+        bookmarkButton.setTitleColor(bookmarked ? BearyColors.bookmarkGold : BearyColors.gray, for: .normal)
+        // L-03：收藏数统一为图标＋数字（时间线／卡片同款；0 隐藏数字、只留图标）。
+        let bookmarkImageWidth = bookmarkImage?.size.width ?? 24
+        if bookmarkCount <= 0 {
+            setBookmarkTitle(nil, width: bookmarkImageWidth)
+        } else {
+            let bookmarkTitleText = "\(bookmarkCount)"
+            let bookmarkTitleWidth = ceil((bookmarkTitleText as NSString).size(withAttributes: [NSAttributedString.Key.font: bookmarkButton.titleLabel?.font ?? BearyDynamicType.tabularDigitsFont(ofSize: 14)]).width)
+            setBookmarkTitle(bookmarkTitleText, width: bookmarkImageWidth + 6 + bookmarkTitleWidth)
+        }
         let labels = BearyActionAccessibility.labels(liked: liked, likeCount: likeCount, bookmarked: bookmarked)
         likeButton.accessibilityLabel = labels.like
         bookmarkButton.accessibilityLabel = labels.bookmark
@@ -4424,6 +4464,8 @@ final class BearyDetailViewController: UIViewController {
         let currentlyBookmarked = entry.bookmarkedByMe ?? false
         let flipped = !currentlyBookmarked
         entry.bookmarkedByMe = flipped
+        // L-03：收藏数点赞同款乐观计数（回包失败由确认态滚回，见 submitBookmark）。
+        entry.bookmarkCount = max(0, (entry.bookmarkCount ?? 0) + (flipped ? 1 : -1))
         refreshActionRow()
         if flipped {
             BearyIconMotion.playBookmarkPop(on: bookmarkButton)
@@ -4473,7 +4515,7 @@ final class BearyDetailViewController: UIViewController {
                 case .success(let resp):
                     let newBookmarked = resp.bookmarked ?? target
                     self.entry.bookmarkedByMe = newBookmarked
-                    self.bookmarkState.confirm(reqSeq, value: newBookmarked)
+                    self.bookmarkState.confirm(reqSeq, value: BearyBookmarkState(bookmarked: newBookmarked, count: self.entry.bookmarkCount ?? 0))
                     self.refreshActionRow()
                     self.onInteractionChanged?(entryId, nil, nil, newBookmarked, nil)
                 case .failure(let err):
@@ -4495,7 +4537,8 @@ final class BearyDetailViewController: UIViewController {
                     } else {
                         if case .unauthorized = err {
                             // 401 走登录门：回滚＋登录入口，不复核。
-                            self.entry.bookmarkedByMe = self.bookmarkState.confirmed
+                            self.entry.bookmarkedByMe = self.bookmarkState.confirmed.bookmarked
+                            self.entry.bookmarkCount = self.bookmarkState.confirmed.count
                             self.refreshActionRow()
                             // 回滚到未填色：在飞的收藏微粒一并清掉。
                             BearyBurstParticles.clear(from: self.bookmarkButton)
@@ -4511,12 +4554,14 @@ final class BearyDetailViewController: UIViewController {
                                 guard let self = self, self.bookmarkState.isCurrent(reqSeq) else { return }
                                 if let server = server {
                                     self.entry.bookmarkedByMe = server.bookmarkedByMe ?? target
-                                    self.bookmarkState.confirm(reqSeq, value: self.entry.bookmarkedByMe ?? target)
+                                    self.entry.bookmarkCount = server.bookmarkCount ?? self.entry.bookmarkCount
+                                    self.bookmarkState.confirm(reqSeq, value: BearyBookmarkState(bookmarked: self.entry.bookmarkedByMe ?? target, count: self.entry.bookmarkCount ?? 0))
                                     self.refreshActionRow()
                                     self.onInteractionChanged?(entryId, nil, nil, self.entry.bookmarkedByMe, nil)
                                 } else {
                                     // 失败回滚到最后服务端确认态。
-                                    self.entry.bookmarkedByMe = self.bookmarkState.confirmed
+                                    self.entry.bookmarkedByMe = self.bookmarkState.confirmed.bookmarked
+                                    self.entry.bookmarkCount = self.bookmarkState.confirmed.count
                                     self.refreshActionRow()
                                     // 回滚到未填色：在飞的收藏微粒一并清掉。
                                     BearyBurstParticles.clear(from: self.bookmarkButton)
@@ -4542,10 +4587,11 @@ final class BearyDetailViewController: UIViewController {
         guard let pending = pendingBookmarkTarget else { return }
         pendingBookmarkTarget = nil
         guard let entryId = entry.id, !entryId.isEmpty else { return }
-        if pending != bookmarkState.confirmed {
+        if pending != bookmarkState.confirmed.bookmarked {
             submitBookmark(entryId: entryId, target: pending)
         } else {
-            entry.bookmarkedByMe = bookmarkState.confirmed
+            entry.bookmarkedByMe = bookmarkState.confirmed.bookmarked
+            entry.bookmarkCount = bookmarkState.confirmed.count
             refreshActionRow()
         }
     }
