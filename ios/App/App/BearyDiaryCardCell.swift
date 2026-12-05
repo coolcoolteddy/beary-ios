@@ -1666,14 +1666,14 @@ class BearyDiaryCardCell: UITableViewCell {
             nineGridWrapView.isHidden = false
             nineGridWrapView.alpha = animated ? 0 : 1
             if animated {
-                UIView.animate(withDuration: 0.18) {
+                UIView.animate(withDuration: BearyMotion.micro) {
                     self.nineGridWrapView.alpha = 1
                 }
             }
         } else {
             if animated {
                 let token = nineGridHideToken
-                UIView.animate(withDuration: 0.18, animations: {
+                UIView.animate(withDuration: BearyMotion.micro, animations: {
                     self.nineGridWrapView.alpha = 0
                 }, completion: { _ in
                     guard token == self.nineGridHideToken else { return }
@@ -2479,7 +2479,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 正文列内容宽：左右各 16，共 32（2026-11-05 日记布局统一后标题/正文/
     /// 回应行一律全宽；旧右列宽屏宽 −84 已作废）。
     private func bodyColumnWidthEstimate() -> CGFloat {
-        let cellWidth = bounds.width > 0 ? bounds.width : UIScreen.main.bounds.width
+        let cellWidth = bounds.width > 0 ? bounds.width : bearyFallbackWidth(for: self)
         return max(0, cellWidth - 32)
     }
 

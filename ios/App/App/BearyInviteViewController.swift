@@ -137,9 +137,9 @@ final class BearyInviteViewController: UIViewController, BearySystemSheetSizing 
     /// 面板透明、走系统液态玻璃（2026-11-25 Li 定）；外形圆角由系统 sheet 定，
     /// 本方法只算高度不动面板。
     /// extraBottomInset 只在进场前（未进窗口、安全区为 0）用调用方的安全区补齐
-    /// （确认 sheet 同款）；首帧 view.bounds 仍为 0 时按屏宽估算。
+    /// （确认 sheet 同款）；首帧 view.bounds 仍为 0 时按窗口宽／trait 默认列宽估算。
     private func updatePreferredSheetHeight(extraBottomInset: CGFloat = 0) {
-        let baseWidth = view.bounds.width > 0 ? view.bounds.width : UIScreen.main.bounds.width
+        let baseWidth = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         let width = min(max(0, baseWidth - 44), 432)
         let fitting = stackView.systemLayoutSizeFitting(
             CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),

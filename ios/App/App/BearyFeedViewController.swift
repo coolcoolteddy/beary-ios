@@ -3491,13 +3491,13 @@ extension BearyFeedViewController: UITableViewDataSource, UITableViewDelegate, U
         return BearyDiaryCardCell.estimatedCardHeight(for: entry, mode: .feed, expanded: expanded, firstRow: false, tableWidth: estimationTableWidth(using: tableView))
     }
 
-    /// 估算用表宽：布局前 bounds 仍为 0 时按 view 宽、再按屏宽回落
+    /// 估算用表宽：布局前 bounds 仍为 0 时按 view 宽、再按窗口宽／trait 默认列宽回落
     /// （iPad 600 列上限只在布局后体现在 bounds 上，布局前回落值会偏大，
     /// 估算行数偏少，真实布局后自动修正，不影响可见行）。
     private func estimationTableWidth(using tableView: UITableView) -> CGFloat {
         if tableView.bounds.width > 0 { return tableView.bounds.width }
         if view.bounds.width > 0 { return view.bounds.width }
-        return UIScreen.main.bounds.width
+        return bearyFallbackWidth(for: view)
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {

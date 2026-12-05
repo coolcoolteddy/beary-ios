@@ -225,7 +225,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
             collection.setContentOffset(.zero, animated: false)
         }
         if animated, BearyMotion.animated(true) {
-            UIView.transition(with: collection, duration: 0.18, options: .transitionCrossDissolve, animations: apply)
+            UIView.transition(with: collection, duration: BearyMotion.micro, options: .transitionCrossDissolve, animations: apply)
         } else {
             apply()
         }
@@ -386,7 +386,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         // 内容超高封顶时由底 contentInset 兜底（末行可滚到胶囊上方）。
         let capsuleSpace: CGFloat = capsuleBar == nil ? 0 : BearyEmoteCapsuleBarView.reservedBottomInset
         let height = min(headerHeight + contentHeight + capsuleSpace + view.safeAreaInsets.bottom + extraBottomInset, maxSheetHeight)
-        let preferred = CGSize(width: view.bounds.width > 0 ? view.bounds.width : 375, height: height)
+        let preferred = CGSize(width: view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view), height: height)
         if preferredContentSize != preferred {
             preferredContentSize = preferred
             BearySystemSheet.refreshDetentsIfNeeded(for: self)

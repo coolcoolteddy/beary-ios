@@ -42,8 +42,8 @@ private enum OnboardingAnim {
     /// 入场错峰间隔；总入场 0.5 秒内（0.09 末位延迟 + 0.26 播长 = 0.35）。
     static let staggerStep: TimeInterval = 0.03
     static let entranceDuration: TimeInterval = BearyMotion.normal
-    /// 标题换页上浮淡入（预览口径）：0.3s。
-    static let titleChangeDuration: TimeInterval = 0.3
+    /// 标题换页上浮淡入（入场单形：淡入＋上移 8pt，走 normal 0.26s；原预览口径 0.3s 已收口）。
+    static let titleChangeDuration: TimeInterval = BearyMotion.normal
     /// 第 3 页回应钮点选 pop（预览口径）：0.5s。
     static let emotePopDuration: TimeInterval = 0.5
     /// 第 4 页盖章回弹（预览口径）：0.35s。
@@ -1142,7 +1142,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         primaryButton.setAttributedTitle(kernedText(text, font: font, color: BearyColors.bg, kern: 2.1), for: .normal)
     }
 
-    /// 标题区换页上浮淡入（预览口径，0.3s）。
+    /// 标题区换页上浮淡入（入场单形：淡入＋上移 8pt，走 normal 0.26s）。
     private func animateTitlePanel() {
         guard BearyMotion.animated(true) else { return }
         titlePanel.alpha = 0

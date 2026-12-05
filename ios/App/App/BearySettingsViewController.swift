@@ -3405,7 +3405,7 @@ final class BearySettingsViewController: UIViewController {
             settingsPageEdgeDismiss.attach(to: vc)
             vc.transitioningDelegate = settingsPageEdgeDismiss
             self.settingsPageEdgeDismiss = settingsPageEdgeDismiss
-            let preBounds = view.window?.bounds ?? UIScreen.main.bounds
+            let preBounds = view.window?.bounds ?? view.bounds
             vc.view.frame = preBounds
             vc.view.setNeedsLayout()
             vc.view.layoutIfNeeded()

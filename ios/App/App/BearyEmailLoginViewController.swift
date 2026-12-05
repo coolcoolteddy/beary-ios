@@ -830,8 +830,10 @@ final class BearyEmailLoginViewController: UIViewController {
     }
 
     private func deviceSignals() -> [String: Any] {
-        let bounds = UIScreen.main.bounds
-        return ["w": Int(bounds.width), "h": Int(bounds.height), "d": Double(UIScreen.main.scale), "model": BearyAPI.deviceModelName()]
+        // w／h 取本窗所在屏幕（多场景下即本 App 所在屏，全屏时与主屏同值），
+        // 未进窗时取已布局的 view 宽高；d 取当前 trait 的 displayScale。
+        let bounds = view.window?.windowScene?.screen.bounds ?? view.bounds
+        return ["w": Int(bounds.width), "h": Int(bounds.height), "d": Double(view.traitCollection.displayScale), "model": BearyAPI.deviceModelName()]
     }
 
     /// 字段级错误：只标对应框下方的红字＋红边，其余框清掉。

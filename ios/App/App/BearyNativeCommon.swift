@@ -60,10 +60,21 @@ enum BearyPagination {
 /// iPhone 横屏 932/852/844/926pt 也 ≥821，但仍走 iPhone 式全宽，不进 600 居中桌面态。
 /// 宽度阈值保留作 iPad 窄屏/分屏的补充条件。内容列各页共用此入口，不再各写宽判定。
 /// 注意：底 sheet／居中卡片等浮层仍各按 ≥821 限宽（iPhone 横屏限宽居中本来就合适），不走此入口。
+/// N7（2026-12-05）：不断点改走 horizontalSizeClass，保留现状——22 个调用文件只传
+/// view.bounds.width，改 size class 须把 traitCollection 穿过全部调用点；且分屏
+/// 影响为无：宽 ≥821 已排除 1/3 与 1/2 分屏及侧拉，唯一能过宽门槛的分屏是
+/// 13 寸 2/3（约 911pt），其 size class 为 regular，与现行判定结果一致。
 enum BearyDesktop {
     static func isWide(_ width: CGFloat) -> Bool {
         UIDevice.current.userInterfaceIdiom == .pad && width >= 821
     }
+}
+
+/// 未进窗口时的宽度回退（N12）：窗口宽优先；无窗口时按当前 trait 取默认列宽
+/// （regular 600／compact 375），不再读 UIScreen.main.bounds。
+func bearyFallbackWidth(for view: UIView) -> CGFloat {
+    if let windowWidth = view.window?.bounds.width, windowWidth > 0 { return windowWidth }
+    return view.traitCollection.horizontalSizeClass == .regular ? 600 : 375
 }
 
 /// 三列网格格边长（九宫格／照片墙／个人页照片脚部共用）：主宽为 0 时回退到备用宽，
@@ -123,6 +134,16 @@ enum BearyMotion {
     /// 淡入淡出、列表新行、日历切换、下拉刷新、拖拽收尾弹簧；screen 0.38s——
     /// 页面进出、sheet 出现／消失、启动揭开、下拉刷新进入／收回、拒绝摇头、
     /// 表情 chip-in。弹簧阻尼统一 0.7。
+    /// Pass 9 收口（2026-12-05）：三档之外不再新增时长；入场只保留一种——短淡入＋
+    /// 上移 6–12pt（BearyEntranceConfig：0.26s／8pt／步进 0.03／封顶 0.24）。
+    /// 仍在三档外的数值均为已定版例外，不收：按压按下 0.1s（Li 2026-11-21 定）、
+    /// 解锁皇冠 0.8s（v32 定版）、视差进页 0.35s（Threads 实测，Li 2026-11-30 定）、
+    /// 键盘跟随取系统通知时长、DM 命中行高亮 0.3s 进／0.6s 出（lint 放行 0.6）、
+    /// 粒子爆点随机 0.45–0.72s、骨架扫光 1.5s 与三点 0.45s 循环、切日定向滑入 ±24pt
+    /// （方向本身表意，改单向等于重设计）、随机卡换篇闪烁 0.09s（遮挡式换篇 blink，
+    /// 翻倍即改手感）、解锁星光 0.6s（v32 定版同款）、定位高亮回落 0.6s（lint 放行）。
+    /// 已收口：Toast／灯箱 0.25→normal、引导标题 0.3→normal、九宫格与交叉溶解
+    /// 0.18→micro、拖拽收尾弹簧 0.30→normal、退出闪烁 0.14→micro、新行入场 -24→+8。
     static let micro: TimeInterval = 0.18
     static let normal: TimeInterval = 0.26
     static let screen: TimeInterval = 0.38

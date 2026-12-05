@@ -1017,7 +1017,7 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         if UIAccessibility.isReduceMotionEnabled {
             metaLabel.text = newText
         } else {
-            UIView.transition(with: metaLabel, duration: 0.18, options: .transitionCrossDissolve, animations: {
+            UIView.transition(with: metaLabel, duration: BearyMotion.micro, options: .transitionCrossDissolve, animations: {
                 metaLabel.text = newText
             }, completion: nil)
         }
