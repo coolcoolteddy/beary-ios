@@ -1,12 +1,13 @@
 import UIKit
 
-// ===== 全部 10 项权益（Plus 页展开态，卡片宫格）=====
-// A 方向重做（2026-11-29，按修正预览 B2 一比一）：三组不变（写日记 4 项、
-// 封面与外观 2 项、回顾与保障 4 项），每组下面是两列卡片；每张卡片图标＋名＋
+// ===== 全部权益（Plus 页展开态，卡片宫格）=====
+// 标题是动态计数（全部 N 项权益，N＝可见权益数，随服务端配置变）。
+// A 方向重做（2026-11-29，按修正预览 B2 一比一）：三组（写日记／封面与外观／
+// 回顾与保障），每组下面是两列卡片；每张卡片图标＋名＋
 // 一句说明（说明文案见预览 B2；规范里有定版的按定版——私信长期保存那句是
-// Li 2026-11-25 定版；其余 9 句是 agent／
-// dsh 拟稿，非 Li 定版，见 PR 正文）。只列已上的 10 项（九宫格、标签不限量、
-// 编辑快照 30 天、快照四项没上，不列）。
+// Li 2026-11-25 定版；其余是 agent／
+// dsh 拟稿，非 Li 定版，见 PR 正文）。清单读服务端配置（store 内置默认 17 项
+// 兜底），隐藏项不列。
 // 卡片样式照 dsh 原版 screen_expand("card")：surface1 底、圆角 12、内边距 12、
 // 图标 22＋名 14 半粗在上行、说明 11 灰在下行；组头组名 14 加粗＋“N 项”13 灰。
 
@@ -52,7 +53,7 @@ final class BearyPlusBenefitsViewController: UIViewController {
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.ink
         labelValue.textAlignment = .center
-        labelValue.text = NSLocalizedString("plus.benefits.all", comment: "")
+        labelValue.text = String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count)
         return labelValue
     }()
 
