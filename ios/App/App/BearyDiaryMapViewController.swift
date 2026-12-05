@@ -1477,8 +1477,12 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         marker.glyphTintColor = BearyColors.onBrand
         if let group = group(for: annotation) {
             marker.glyphText = "\(group.count)"
+            // 展示审计 G12-L11：篇数只画在针体字形里，读屏只读地点名——label 拼入篇数。
+            let placeName = (annotation.title ?? nil) ?? group.key
+            marker.accessibilityLabel = String(format: NSLocalizedString("map.pin_a11y_format", comment: ""), placeName, group.count)
         } else {
             marker.glyphText = nil
+            marker.accessibilityLabel = nil
         }
         return marker
     }

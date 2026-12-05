@@ -13,6 +13,16 @@ import UIKit
 /// 行高 = 列宽 × 纵横比（下限 0.5，见其 FrameProvider.daySize），27 周会排成
 /// 约 30 行、700pt+ 高的纵向日历，做不成横向长条，故本格用
 /// UIKit 自画，不引入 HorizonCalendar 依赖。
+/// 点阵无障碍容器（展示审计 G12-M20）：整块点阵对外只暴露这一个无障碍元素；
+/// 双击打开当前周（转子所指周，未用转子时为本周）的第一天。
+private final class BearyHeatmapGridView: UIView {
+    var onActivate: (() -> Void)?
+    override func accessibilityActivate() -> Bool {
+        onActivate?()
+        return true
+    }
+}
+
 final class BearyHeatmapView: UIView {
 
     /// 周数上限（列数）与每周天数（行数），27 列 × 7 行。
@@ -43,7 +53,7 @@ final class BearyHeatmapView: UIView {
         return label
     }()
 
-    private let gridArea = UIView()
+    private let gridArea = BearyHeatmapGridView()
     private var gridAreaHeightConstraint: NSLayoutConstraint?
     private var monthLabels: [UILabel] = []
     private var dayButtons: [UIButton] = []
@@ -54,6 +64,16 @@ final class BearyHeatmapView: UIView {
     private var visibleWeeks = BearyHeatmapView.weeks
     /// layoutSubviews 算出的圆点直径（点按最近中心命中时算 pitch 用）。
     private var gridCellSize: CGFloat = 0
+    /// configure 记下的窗口起点（周首日）与当日，供转子周摘要与月份名复用。
+    private var lastWindowStart: (year: Int, month: Int, day: Int)?
+    private var lastWindowStartNumber: Int = 0
+    private var lastDayCounts: [String: Int] = [:]
+    private var lastTodayNumber: Int = 0
+    /// 转子当前所指周（列号）；未用转子时为 nil，摘要默认取本周（末列）。
+    private var rotorWeek: Int?
+    /// 读屏日期格式器（跟 App 语言；语言切换后 configure 重建）。
+    private var shortDateFormatter = BearyHeatmapView.makeDateFormatter(template: "MMMd")
+    private var monthFormatter = BearyHeatmapView.makeDateFormatter(template: "MMM")
 
     private let legendStack: UIStackView = {
         let stack = UIStackView()
@@ -101,23 +121,26 @@ final class BearyHeatmapView: UIView {
             let button = UIButton(type: .custom)
             button.clipsToBounds = true
             button.addTarget(self, action: #selector(dayButtonTapped(_:)), for: .touchUpInside)
-            button.isAccessibilityElement = true
-            button.accessibilityTraits = .button
+            // 展示审计 G12-M20：圆点按钮不进读屏——整块点阵只暴露 gridArea 一个
+            // 无障碍元素，读屏用户不用逐个滑过 189 个 10pt 格；按钮只接视觉点按。
+            button.isAccessibilityElement = false
             dayButtons.append(button)
             buttonDayKeys.append("")
             gridArea.addSubview(button)
         }
         // 点按按最近圆点中心命中：圆点直径约 10pt，手指点不准，落在点间
-        // 缝隙也算最近那点；手势只接点阵上的轻点，按钮自身的
-        // touchUpInside 留给 VoiceOver 激活（读屏点按不经过手势）。
+        // 缝隙也算最近那点；手势只接点阵上的轻点。读屏激活走 gridArea 的
+        // accessibilityActivate（打开当前周的第一天），不经过按钮。
         let gridTap = UITapGestureRecognizer(target: self, action: #selector(gridTapped(_:)))
         gridArea.addGestureRecognizer(gridTap)
-        // VoiceOver 按周浏览：转子“周”逐周跳到每周首日，不用逐个滑过 189 个格。
-        let weekRotor = makeWeekRotor()
-        for button in dayButtons {
-            button.accessibilityCustomRotors = [weekRotor]
-        }
-        // 图例：少 + 五档圆点 + 多（标题行右侧）。
+        // 展示审计 G12-M20：整块点阵对外只暴露一个无障碍元素（gridArea 本身），
+        // 按周跳转走自定义转子（见 makeWeekRotor），双击打开当前周的第一天。
+        gridArea.isAccessibilityElement = true
+        gridArea.accessibilityTraits = .button
+        gridArea.accessibilityLabel = NSLocalizedString("profile.heatmap.title", comment: "")
+        gridArea.accessibilityCustomRotors = [makeWeekRotor()]
+        gridArea.onActivate = { [weak self] in self?.openRotorWeekFirstDay() }
+        // 图例：少 + 五档圆点（下标 0／1／2／3／4+ 篇）+ 多（标题行右侧）。
         let lessLabel = UILabel()
         lessLabel.font = BearyDynamicType.captionFont()
         lessLabel.adjustsFontForContentSizeCategory = true
@@ -125,6 +148,11 @@ final class BearyHeatmapView: UIView {
         lessLabel.text = "少"
         legendStack.addArrangedSubview(lessLabel)
         for level in 0...4 {
+            let column = UIStackView()
+            column.translatesAutoresizingMaskIntoConstraints = false
+            column.axis = .vertical
+            column.alignment = .center
+            column.spacing = BearySpace.xs
             let swatch = UIView()
             swatch.translatesAutoresizingMaskIntoConstraints = false
             swatch.backgroundColor = Self.color(forLevel: level)
@@ -134,7 +162,15 @@ final class BearyHeatmapView: UIView {
                 swatch.widthAnchor.constraint(equalToConstant: Self.legendSwatch),
                 swatch.heightAnchor.constraint(equalToConstant: Self.legendSwatch),
             ])
-            legendStack.addArrangedSubview(swatch)
+            column.addArrangedSubview(swatch)
+            // 展示审计 G12-M21：五档只靠墨色透明度区分，图例下标每档篇数（4+ 档标 4+）。
+            let countLabel = UILabel()
+            countLabel.font = BearyDynamicType.captionFont()
+            countLabel.adjustsFontForContentSizeCategory = true
+            countLabel.textColor = BearyColors.gray
+            countLabel.text = level == 4 ? "4+" : "\(level)"
+            column.addArrangedSubview(countLabel)
+            legendStack.addArrangedSubview(column)
         }
         let moreLabel = UILabel()
         moreLabel.font = BearyDynamicType.captionFont()
@@ -167,6 +203,60 @@ final class BearyHeatmapView: UIView {
     private static func regionFirstWeekday() -> Int {
         if BearyAppLanguage.mode == .mainland { return 2 }
         return Calendar.current.firstWeekday
+    }
+
+    // MARK: - 读屏日期（展示审计 G12-L14）
+
+    /// 跟 App 语言的 locale：跟随系统时走系统 locale，强制中文／英文时走对应 locale。
+    private static func appLocale() -> Locale {
+        switch BearyAppLanguage.mode {
+        case .mainland: return Locale(identifier: "zh-Hans")
+        case .english: return Locale(identifier: "en")
+        case .system: return Locale.current
+        }
+    }
+
+    /// 模板按 locale 展开的日期格式器（MMMd：中文「12月25日」／英文「Dec 25」；
+    /// MMM：中文「12月」／英文「Dec」）。
+    private static func makeDateFormatter(template: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = appLocale()
+        if let format = DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: formatter.locale) {
+            formatter.dateFormat = format
+        } else {
+            formatter.dateStyle = .medium
+            formatter.timeStyle = .none
+        }
+        return formatter
+    }
+
+    /// 北京日（年／月／日）转 Date（正午，避开时区／夏令时边界），只供读屏日期格式化。
+    private static func noonDate(year: Int, month: Int, day: Int) -> Date? {
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        components.hour = 12
+        return Calendar(identifier: .gregorian).date(from: components)
+    }
+
+    /// 本地化短日期（中文「12月25日」／英文「Dec 25」）。
+    private func shortDateString(year: Int, month: Int, day: Int) -> String {
+        guard let date = Self.noonDate(year: year, month: month, day: day) else { return "\(month)/\(day)" }
+        return shortDateFormatter.string(from: date)
+    }
+
+    /// 本地化月份名（中文「12月」／英文「Dec」）。
+    private func monthString(year: Int, month: Int, day: Int) -> String {
+        guard let date = Self.noonDate(year: year, month: month, day: day) else { return "\(month)" }
+        return monthFormatter.string(from: date)
+    }
+
+    /// 某天篇数的读屏文案（中文「3篇日记」／「无日记」，英文同口径）。
+    private func countText(forCount count: Int) -> String {
+        count == 0
+            ? NSLocalizedString("profile.heatmap.no_entries", comment: "")
+            : String(format: NSLocalizedString("profile.heatmap.day_count_format", comment: ""), count)
     }
 
     /// 全量按北京日计数（不设窗口）：供统计卡快照存按日计数，渲染时再按
@@ -243,6 +333,15 @@ final class BearyHeatmapView: UIView {
         }
         self.visibleWeeks = visibleWeeks
         guard let windowStart = BearyBeijingDay.shifted(year: weekStart.0, month: weekStart.1, day: weekStart.2, byDays: -(visibleWeeks - 1) * Self.daysPerWeek) else { return }
+        // 展示审计 G12-M20／L14：记下窗口起点与当日，供转子周摘要与月份名复用；
+        // 语言切换后格式器重建（跟 App 语言），转子回到本周。
+        lastWindowStart = (windowStart.0, windowStart.1, windowStart.2)
+        lastWindowStartNumber = weekStartNumber - (visibleWeeks - 1) * Self.daysPerWeek
+        lastDayCounts = dayCounts
+        lastTodayNumber = todayNumber
+        rotorWeek = nil
+        shortDateFormatter = Self.makeDateFormatter(template: "MMMd")
+        monthFormatter = Self.makeDateFormatter(template: "MMM")
         for col in 0..<Self.weeks {
             for row in 0..<Self.daysPerWeek {
                 let index = col * Self.daysPerWeek + row
@@ -265,10 +364,15 @@ final class BearyHeatmapView: UIView {
                 let key = BearyBeijingDay.dayKey(year: cell.0, month: cell.1, day: cell.2)
                 let count = dayCounts[key] ?? 0
                 button.backgroundColor = Self.color(forLevel: Self.level(forCount: count))
-                button.accessibilityLabel = "\(cell.1)月\(cell.2)日，\(count == 0 ? "无日记" : "\(count)篇日记")"
+                // 展示审计 G12-L14：读屏文案跟 App 语言的 DateFormatter 生成，
+                // 英文语言下不再读中文月／日。
+                button.accessibilityLabel = String(
+                    format: NSLocalizedString("profile.heatmap.day_label_format", comment: ""),
+                    shortDateString(year: cell.0, month: cell.1, day: cell.2), countText(forCount: count))
                 buttonDayKeys[index] = key
             }
         }
+        updateGridAccessibilityLabel()
         setNeedsLayout()
     }
 
@@ -304,7 +408,8 @@ final class BearyHeatmapView: UIView {
             let label = monthLabels[monthLabelIndex]
             monthLabelIndex += 1
             label.isHidden = false
-            label.text = "\(cellDate.1)月"
+            // 展示审计 G12-L14：月份名跟 App 语言的 DateFormatter 生成。
+            label.text = monthString(year: cellDate.0, month: cellDate.1, day: cellDate.2)
             label.frame = CGRect(x: x, y: 0, width: 30, height: Self.monthRowHeight)
         }
         for i in monthLabelIndex..<monthLabels.count {
@@ -358,28 +463,60 @@ final class BearyHeatmapView: UIView {
         onSelectDay?(key)
     }
 
-    /// VoiceOver 转子“周”：双指旋转切到“周”后上下滑，逐周跳到每周首日。
+    /// VoiceOver 转子“周”：双指旋转切到“周”后上下滑，逐周跳到每周首日；
+    /// 焦点落在点阵容器（gridArea）上，读出该周的日期范围与篇数（见 weekSummary），
+    /// 不用逐个滑过 189 个格。
     private func makeWeekRotor() -> UIAccessibilityCustomRotor {
-        UIAccessibilityCustomRotor(name: "周") { [weak self] predicate in
+        UIAccessibilityCustomRotor(name: NSLocalizedString("profile.heatmap.week_rotor", comment: "")) { [weak self] predicate in
             guard let self else { return nil }
-            // 当前焦点所在周；转子刚打开尚无当前项时，按方向从一端起跳。
-            let currentWeek: Int
-            if let current = predicate.currentItem.targetElement as? UIButton,
-               let index = self.dayButtons.firstIndex(of: current) {
-                currentWeek = index / Self.daysPerWeek
-            } else {
-                currentWeek = predicate.searchDirection == .next ? -1 : self.visibleWeeks
-            }
+            // 当前所指周；转子刚打开尚无当前项时，按方向从一端起跳。
+            let currentWeek = rotorWeek ?? (predicate.searchDirection == .next ? -1 : visibleWeeks)
             let targetWeek: Int
             switch predicate.searchDirection {
             case .next: targetWeek = currentWeek + 1
             case .previous: targetWeek = currentWeek - 1
             @unknown default: return nil
             }
-            guard (0..<self.visibleWeeks).contains(targetWeek) else { return nil }
-            // 每周首日恒为过去或今天，一定可见、可达。
-            let target = self.dayButtons[targetWeek * Self.daysPerWeek]
-            return UIAccessibilityCustomRotorItemResult(targetElement: target, targetRange: nil)
+            guard (0..<visibleWeeks).contains(targetWeek) else { return nil }
+            rotorWeek = targetWeek
+            updateGridAccessibilityLabel()
+            return UIAccessibilityCustomRotorItemResult(targetElement: gridArea, targetRange: nil)
         }
+    }
+
+    /// 点阵容器的读屏文案：当前周（转子所指周，未用转子时为本周）的日期范围与篇数。
+    private func updateGridAccessibilityLabel() {
+        gridArea.accessibilityLabel = weekSummary(week: rotorWeek ?? (visibleWeeks - 1))
+    }
+
+    /// 某一周的读屏摘要（中文「第 3 周，12月1日至12月7日，5篇日记」，英文同口径）；
+    /// 周末超过今天的按今天截断。
+    private func weekSummary(week: Int) -> String {
+        guard let windowStart = lastWindowStart,
+              let start = BearyBeijingDay.shifted(year: windowStart.0, month: windowStart.1, day: windowStart.2, byDays: week * Self.daysPerWeek) else {
+            return NSLocalizedString("profile.heatmap.title", comment: "")
+        }
+        let weekStartNumber = lastWindowStartNumber + week * Self.daysPerWeek
+        let endOffset = max(0, min(Self.daysPerWeek - 1, lastTodayNumber - weekStartNumber))
+        let end = BearyBeijingDay.shifted(year: start.0, month: start.1, day: start.2, byDays: endOffset) ?? start
+        var total = 0
+        for offset in 0...endOffset {
+            guard let cell = BearyBeijingDay.shifted(year: start.0, month: start.1, day: start.2, byDays: offset) else { continue }
+            total += lastDayCounts[BearyBeijingDay.dayKey(year: cell.0, month: cell.1, day: cell.2)] ?? 0
+        }
+        return String(
+            format: NSLocalizedString("profile.heatmap.week_summary_format", comment: ""),
+            week + 1,
+            shortDateString(year: start.0, month: start.1, day: start.2),
+            shortDateString(year: end.0, month: end.1, day: end.2),
+            countText(forCount: total))
+    }
+
+    /// 读屏激活点阵：打开当前周（转子所指周，未用转子时为本周）的第一天。
+    private func openRotorWeekFirstDay() {
+        guard let windowStart = lastWindowStart else { return }
+        let week = rotorWeek ?? (visibleWeeks - 1)
+        guard let firstDay = BearyBeijingDay.shifted(year: windowStart.0, month: windowStart.1, day: windowStart.2, byDays: week * Self.daysPerWeek) else { return }
+        onSelectDay?(BearyBeijingDay.dayKey(year: firstDay.0, month: firstDay.1, day: firstDay.2))
     }
 }
