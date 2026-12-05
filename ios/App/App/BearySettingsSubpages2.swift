@@ -2,7 +2,7 @@ import UIKit
 import AuthenticationServices
 
 // ===== 设置页重组（2026-11-19 七组版）：新子页 =====
-// 主题／语言／存储／数据用量／隐私／安全／通知各一页，
+// 语言／存储／数据用量／隐私／安全／通知各一页，
 // 均走 BearySettingsSubpageViewController 壳（顶栏关闭＋居中标题＋滚动内容列）。
 // 行样式与设置主页一致（卡内标题 12 灰、行上下 14、左右 16、行间 1px 线）。
 
@@ -164,64 +164,6 @@ func bearySettingsOptionContent(title: String, isSelected: Bool) -> UIStackView 
     return stack
 }
 
-// MARK: - 主题子页
-
-/// 主题：跟随系统开关默认开，关掉后下方出现浅色模式、深色模式两个选项。
-/// 与旧三段滑块同款持久化与应用路径（beary_theme_mode + 窗口 override）。
-final class BearyThemeSettingsViewController: BearySettingsSubpageViewController {
-    init() { super.init(title: "主题") }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        render()
-    }
-
-    private func render() {
-        for view in contentStack.arrangedSubviews {
-            contentStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        let followOn = BearyTheme.mode == "system"
-        let (followRow, _) = bearySettingsSwitchContent(title: "跟随系统", detail: nil, isOn: followOn, target: self, action: #selector(followSwitchChanged(_:)))
-        var rows: [UIView] = [followRow]
-        if !followOn {
-            let mode = BearyTheme.mode
-            rows.append(bearySettingsTappableRow(content: bearySettingsOptionContent(title: "浅色模式", isSelected: mode == "light"), button: optionButton(action: #selector(lightTapped))))
-            rows.append(bearySettingsTappableRow(content: bearySettingsOptionContent(title: "深色模式", isSelected: mode == "dark"), button: optionButton(action: #selector(darkTapped))))
-        }
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
-    }
-
-    private func optionButton(action: Selector) -> UIButton {
-        let button = UIButton(type: .custom)
-        button.addTarget(self, action: action, for: .touchUpInside)
-        return button
-    }
-
-    @objc private func followSwitchChanged(_ sender: UISwitch) {
-        if sender.isOn {
-            BearyTheme.apply(mode: "system", window: view.window)
-        } else {
-            // 关掉跟随后默认落浅色（当前外观是深色时落深色，不闪变）。
-            let fallback = traitCollection.userInterfaceStyle == .dark ? "dark" : "light"
-            BearyTheme.apply(mode: fallback, window: view.window)
-        }
-        render()
-    }
-
-    @objc private func lightTapped() {
-        BearyTheme.apply(mode: "light", window: view.window)
-        render()
-    }
-
-    @objc private func darkTapped() {
-        BearyTheme.apply(mode: "dark", window: view.window)
-        render()
-    }
-}
-
 // MARK: - 语言子页
 
 /// 语言：跟随系统、中国大陆、English 三档；跟随系统即跟随系统语言，
@@ -251,6 +193,10 @@ final class BearyLanguageSettingsViewController: BearySettingsSubpageViewControl
         let mainlandRow = bearySettingsTappableRow(content: bearySettingsOptionContent(title: "中国大陆", isSelected: mode == .mainland), button: optionButton(action: #selector(mainlandTapped)))
         let englishRow = bearySettingsTappableRow(content: bearySettingsOptionContent(title: "English", isSelected: mode == .english), button: optionButton(action: #selector(englishTapped)))
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [systemRow, mainlandRow, englishRow]))
+        // 收尾说明：三行之后不再留大段空白（C-40/41），安静一行字收尾。
+        let footerNote = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
+        footerNote.text = NSLocalizedString("settings.language.footer_note", comment: "")
+        contentStack.addArrangedSubview(footerNote)
     }
 
     private func optionButton(action: Selector) -> UIButton {
@@ -348,8 +294,11 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         bar.layer.cornerRadius = 4
         bar.clipsToBounds = true
         NSLayoutConstraint.activate([bar.heightAnchor.constraint(equalToConstant: 8)])
+        // 用量条按「已使用／设备总量」填充（0.0002% 应几乎全空）；条内各色段
+        // 仍按 App 内四类排布，条下标明「App 内部分类占比」。
         if let m = m, m.appTotal > 0 {
-            let total = CGFloat(m.appTotal)
+            // 分母优先设备总量；取不到设备总量时回退 App 内合计（旧口径）。
+            let total = CGFloat(m.deviceTotal > 0 ? m.deviceTotal : m.appTotal)
             bar.setSegments([
                 (BearyColors.blue, CGFloat(m.media) / total),
                 (BearyColors.green, CGFloat(m.network) / total),
@@ -362,8 +311,11 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
             ("网络缓存", BearyColors.green),
             ("数据", BearyColors.orange),
             ("其他", BearyColors.gray),
-        ])
-        let topStack = UIStackView(arrangedSubviews: [usedRow, bar, legend])
+        ], bytes: [m?.media ?? 0, m?.network ?? 0, m?.data ?? 0, m?.other ?? 0])
+        // 条下标：色段的相对比例是 App 内四类的占比，不是设备总量的占比。
+        let shareCaption = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
+        shareCaption.text = NSLocalizedString("settings.storage.in_app_share", comment: "")
+        let topStack = UIStackView(arrangedSubviews: [usedRow, bar, shareCaption, legend])
         topStack.translatesAutoresizingMaskIntoConstraints = false
         topStack.axis = .vertical
         topStack.spacing = 12
@@ -405,9 +357,13 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         contentStack.addArrangedSubview(clearButton)
     }
 
-    private func legendRow(segments: [(title: String, color: UIColor)]) -> UIStackView {
+    /// 图例：bytes 与 segments 一一对应；零占比分类不进图例，全零
+    /// （测量未出）时四类全列，避免空图例。
+    private func legendRow(segments: [(title: String, color: UIColor)], bytes: [Int64]) -> UIStackView {
         var items: [UIView] = []
-        for segment in segments {
+        let shown = zip(segments, bytes).filter { $0.1 > 0 }.map { $0.0 }
+        let visible = shown.isEmpty ? segments : shown
+        for segment in visible {
             let dot = UIView()
             dot.translatesAutoresizingMaskIntoConstraints = false
             dot.backgroundColor = segment.color

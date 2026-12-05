@@ -2,12 +2,12 @@
 // 齿轮菜单与头像菜单的“账户设置”入口均改开本页，旧 BearyAccountViewController 已删除，
 // 不留两个入口、不留死代码页）=====
 // C 批（C2/C3/C4）：模块顺序改为 [Plus 状态] → [通用与通知
-// （外观切换、使用指南入口）] → [账户与安全（登录设备管理、导出数据；
+// （使用指南入口）] → [账户与安全（登录设备管理、导出数据；
 // 旧账户组四行已按 C4 删除）] → [隐私与协议]；
 // 退出登录为独立居中常规钮（BearyButton 工厂），注销账户下沉至页底弱化灰字，
 // 两者行为一字不动；齿轮直达本页，不再经 ActionSheet / 外观 Popover 中转。
-// 新增行一律真实能力：外观主题三选
-// （复用 beary_theme_mode 存档键）、版本行（Bundle 实值）；全修 3-4 已删“系统通知设置”行
+// 新增行一律真实能力：外观跟随系统（主题子页已删）、
+// 版本行（Bundle 实值）；全修 3-4 已删“系统通知设置”行
 // （全仓无通知调用，系统通知开关对本 App 无效，不留无效入口）、
 // 隐私政策 / 用户协议（方案一：服务器下发文字、App 内原生排版，不开网页；
 // 打开时先显示缓存或包内文本，后台拉 GET /beary/api/legal 最新版，刷新后只换文字不重建页面）。
@@ -29,8 +29,8 @@ import UIKit
 //     （token_hash != 当前 OR token_hash IS NULL），当前会话必保留；被踢设备下次 /me 领 kicked。
 //   POST /api/account/delete → {ok, delete_at}（delete_at = 发起 + 7 天）；
 //     服务端对管理员返回 403 {error: 'admin_cannot_delete'}，本页以该服务端判定为准，
-//     客户端不写 id == 1 / 2 的判断，只用 /me 下发的 is_admin（服务端算出）隐藏注销入口，
-//     且 403 透传为“管理员账号不能注销”，服务端仍是最终判定。
+//     客户端不写 id == 1 / 2 的判断、不隐藏注销入口（含管理员账号），
+//     403 透传为“管理员账号不能注销”，服务端仍是最终判定。
 //   POST /api/account/session-device（网页 loadSessions 先补报当前设备型号）：2026-11-14 起移植——
 //     原生 URLSession 的 UA 不含 iPhone 标记、服务端 deviceLabel 的 iPhone 分支走不通，
 //     曾使补报恒得“浏览器”；现改传显式 dev.model（本机友好型号名，见 BearyAPI.deviceModelName），
@@ -494,14 +494,12 @@ final class BearySettingsViewController: UIViewController {
     private let dataFeedbackWrap = UIStackView()
     /// 2026-11-19 七组版：切换账号卡并进账号操作卡，合成一张「账号」卡——
     /// 上面是账号列表行（本栈），下面退出登录＋账号更多折叠；
-    /// 仍登录态相关，未登录 / 加载失败时整卡隐藏；注销行另按 is_admin 隐藏，
-    /// 连同其前分隔线一并藏，不留 stray 线。
+    /// 仍登录态相关，未登录 / 加载失败时整卡隐藏；注销行常显
+    /// （含管理员账号，服务端 403 为最终判定）。
     private let accountActionWrap = UIView()
     /// 账号卡内账号列表行栈（refreshAccountSwitchSection 重建本栈的
     /// 行与分隔线；行内边距口径见该函数注释，与 makeGroupCard 同款）。
     private let accountRowsStack = UIStackView()
-    private var accountActionDeleteSeparator: UIView?
-    private var accountActionDeleteWrap: UIView?
     /// 视觉批：设置页渐进披露（规范 §3）——两组折叠的持有者，由
     /// makeDisclosureCard 建、toggle 方法翻转；默认收起。
     private var diagDisclosure: SettingsDisclosure?
@@ -513,8 +511,7 @@ final class BearySettingsViewController: UIViewController {
     // Plus 分组
     /// Plus 页入口行尾文案（未开通／至到期日／永久有效，随 fillPlusDetail 更新）。
     private let plusEntryLabel = UILabel()
-    /// 通用卡行尾文案（主题／语言子页返回后 viewWillAppear 刷新，见 refreshGeneralRowDetails）。
-    private var themeDetailLabel: UILabel?
+    /// 通用卡行尾文案（语言子页返回后 viewWillAppear 刷新，见 refreshGeneralRowDetails）。
     private var languageDetailLabel: UILabel?
 
     // 设备分组
@@ -718,7 +715,7 @@ final class BearySettingsViewController: UIViewController {
     // 第十轮审计文案 a：可点行删「查看」二字——行标题＋行尾箭头已表达可进入。
     // detailLabel 传 nil 时不占位；showChevron 时行尾补官方右箭头（与 Plus
     // 入口行同款：spacer 吸剩余宽度、箭头顶到行尾）。
-    private func makeRow(title: String, detailLabel: UILabel? = nil, iconName: String? = nil, showChevron: Bool = false) -> UIView {
+    private func makeRow(title: String, detailLabel: UILabel? = nil, iconName: String? = nil, showChevron: Bool = false) -> UIStackView {
         let titleLabelValue = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
         // 视觉批：行标题归位 smallBodyFont（15 regular scaled；入口本身已
         // scaled，覆写而非经工厂再缩放，避免二次缩放）。
@@ -1910,7 +1907,7 @@ final class BearySettingsViewController: UIViewController {
     /// 上面是账号列表行（accountRowsStack，refreshAccountSwitchSection 重建），
     /// 下面账号更多折叠（导出数据、注销账户）；退出登录移出卡片，放在账号更多
     /// 下方独立一块，说明文字紧跟其下（2026-11-29 Li 定）。未登录 / 加载失败
-    /// 时整卡隐藏；注销行另按 is_admin 隐藏，连同其前分隔线一并藏。
+    /// 时整卡隐藏；注销行常显（含管理员账号，服务端 403 为最终判定）。
     private func buildAccountActionSection() {
         accountActionWrap.translatesAutoresizingMaskIntoConstraints = false
         accountActionWrap.isHidden = true
@@ -2011,14 +2008,6 @@ final class BearySettingsViewController: UIViewController {
         let disclosureRows: [UIView] = [exportRowWrap, deleteRow]
         let accountDisclosureValue = makeDisclosureCard(title: "账号更多", rows: disclosureRows)
         accountDisclosureValue.headerButton.addTarget(self, action: #selector(accountDisclosureTapped), for: .touchUpInside)
-        // 注销行前的分隔线：披露体栈里注销包容器前一位即分隔线，管理员隐藏时一并藏。
-        if let deleteWrap = accountDisclosureValue.bodyWrappers.last {
-            accountActionDeleteWrap = deleteWrap
-            if let deleteIndex = accountDisclosureValue.bodyStack.arrangedSubviews.firstIndex(of: deleteWrap),
-               deleteIndex > 0 {
-                accountActionDeleteSeparator = accountDisclosureValue.bodyStack.arrangedSubviews[deleteIndex - 1]
-            }
-        }
         accountDisclosure = accountDisclosureValue
         accountDisclosureValue.card.translatesAutoresizingMaskIntoConstraints = false
         accountActionWrap.addSubview(accountDisclosureValue.card)
@@ -2050,11 +2039,6 @@ final class BearySettingsViewController: UIViewController {
         ])
     }
 
-    /// 注销行显隐（管理员隐藏）：行包容器 + 其前分隔线一并藏，不留 stray 线。
-    private func setAccountActionDeleteHidden(_ hidden: Bool) {
-        accountActionDeleteWrap?.isHidden = hidden
-        accountActionDeleteSeparator?.isHidden = hidden
-    }
 
     /// 2026-10-29 第 10 项：页底版本脚注——版本唯一出处（通用组版本行已删），
     /// Bundle 动态读，不写死；格式与旧行同值（对外版本 + 构建号）。
@@ -2278,8 +2262,6 @@ final class BearySettingsViewController: UIViewController {
             accountSecurityWrap.isHidden = false
             plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
             accountActionWrap.isHidden = false
-            // 注销入口：只用 is_admin，缓存与刷新后同一口径（见下）。
-            setAccountActionDeleteHidden(cached.isAdmin == true)
             loadPlusDetail()
             loadSessions()
             BearyAPI.shared.fetchMe { [weak self] result in
@@ -2297,7 +2279,6 @@ final class BearySettingsViewController: UIViewController {
                             return
                         }
                         self.meUser = userValue
-                        self.setAccountActionDeleteHidden(userValue.isAdmin == true)
                         self.loadPlusDetail()
                         self.loadSessions()
                         // 切换卡跟随用户信息刷新（首次进页时 viewWillAppear 已跑
@@ -2351,10 +2332,8 @@ final class BearySettingsViewController: UIViewController {
                     self.fadeViewIfAppearing(self.plusWrap, wasHidden: plusWasHidden)
                     self.fadeViewIfAppearing(self.accountActionWrap, wasHidden: actionWasHidden)
                     self.refreshAccountSwitchSection()
-                    // 注销入口：只用 /me 下发的 is_admin（服务端算出），客户端不写 id 判定；
+                    // 注销入口常显（含管理员账号）：客户端不写 id 判定、不隐藏；
                     // 服务端 403 admin_cannot_delete 仍是最终判定（见 delete 失败映射）。
-                    // C3：注销行隐藏（行包容器 + 其前分隔线一并藏，见 setAccountActionDeleteHidden）。
-                    self.setAccountActionDeleteHidden(userValue.isAdmin == true)
                     self.loadPlusDetail()
                     self.loadSessions()
                 case .failure(let error):
@@ -3186,8 +3165,7 @@ final class BearySettingsViewController: UIViewController {
 
     // MARK: - 设置页新增三区（2026-10-26，第二阶段）
 
-    // （主题三段滑块已随 2026-11-19 七组版改为主题子页；settingsInterfaceStyle
-    // 映射已并入 BearyTheme.apply，本处不再留死代码。）
+    // （主题子页已删：外观跟随系统，不做 App 级深浅覆写，本处不留主题代码。）
 
     /// 内层可点行包容器（沿用退出登录行的 wrap 口径：内容 + 全幅透明按钮）。
     /// 2026-10-29 第 7、11 项：行尾官方包右箭头（icon_chevron_right 16pt 灰，
@@ -3233,20 +3211,11 @@ final class BearySettingsViewController: UIViewController {
     }
 
 
-    /// 2026-11-19 七组版：通用卡——主题／语言／使用指南／音效／通知。
-    /// 主题与语言各点进子页（行尾文案随子页返回在 viewWillAppear 刷新）；
+    /// 2026-11-19 七组版：通用卡——语言／使用指南／音效／通知（主题子页已删，外观跟随系统）。
+    /// 语言点进子页（行尾文案随子页返回在 viewWillAppear 刷新）；
     /// 通知点进通知子页（四项开关＋权限未开启提示）；诊断日志已移到
     /// 反馈与建议卡的折叠里。
     private func buildGeneralSection() {
-        // 主题行：点进主题子页（跟随系统开关默认开，关掉后下方出现浅色／深色选项）。
-        // 图标用官方包的 theme_auto（半明半暗圆＝跟随系统）。
-        let themeDetail = makeLabel(font: UIFont.systemFont(ofSize: 13), color: BearyColors.gray)
-        themeDetail.text = themeRowDetailText()
-        themeDetailLabel = themeDetail
-        let themeContent = makeRow(title: "主题", detailLabel: themeDetail, iconName: "icon_theme_auto", showChevron: true)
-        let themeButton = UIButton(type: .custom)
-        themeButton.accessibilityLabel = "主题"
-        themeButton.addTarget(self, action: #selector(openThemeSettingsPage), for: .touchUpInside)
         // 语言行：点进语言子页（跟随系统、中国大陆、English 三档）。
         // 图标用官方包的 language（双文种字形）；地球 icon_globe 是公开可见性图标，一图两义，2026-11-19 Li 定改掉。
         let languageDetail = makeLabel(font: UIFont.systemFont(ofSize: 13), color: BearyColors.gray)
@@ -3262,25 +3231,15 @@ final class BearySettingsViewController: UIViewController {
         tutorialButton.accessibilityLabel = "使用指南"
         tutorialButton.addTarget(self, action: #selector(tutorialButtonTapped), for: .touchUpInside)
         // 2026-10-29 音效包接入：音效开关行（默认开，关后全部音效静默；只门控音效，不动震动）。
-        let soundSwitchTitle = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
-        // 视觉批：行标题归位 smallBodyFont（覆写，见 makeRow 的注释）。
-        soundSwitchTitle.font = BearyDynamicType.smallBodyFont()
-        soundSwitchTitle.text = "音效"
-        soundSwitchTitle.numberOfLines = 0 // P1-7：开关行正文标题多行
-        let soundSwitchTextStack = UIStackView(arrangedSubviews: [soundSwitchTitle])
-        soundSwitchTextStack.axis = .vertical
-        soundSwitchTextStack.spacing = 2
-        soundSwitchTextStack.alignment = .fill
+        // 图标走其余行同款 makeRow(iconName:)（icon_volume，手绘包现有款）。
         let soundSwitch = UISwitch()
         soundSwitch.isOn = BearySoundPlayer.isEnabled
         soundSwitch.setContentHuggingPriority(.required, for: .horizontal)
         soundSwitch.setContentCompressionResistancePriority(.required, for: .horizontal)
         soundSwitch.addTarget(self, action: #selector(soundSwitchValueChanged(_:)), for: .valueChanged)
-        let soundSwitchRow = UIStackView(arrangedSubviews: [soundSwitchTextStack, soundSwitch])
-        soundSwitchRow.translatesAutoresizingMaskIntoConstraints = false
-        soundSwitchRow.axis = .horizontal
-        soundSwitchRow.spacing = 12
-        soundSwitchRow.alignment = .center
+        let soundSwitchRow = makeRow(title: NSLocalizedString("settings.sound.title", comment: ""), iconName: "icon_volume")
+        soundSwitchRow.addArrangedSubview(makeRowSpacer())
+        soundSwitchRow.addArrangedSubview(soundSwitch)
         // 通知行：点进通知子页（写日记提醒、限时日记到期、那年今日、
         // 留给明年的自己四个开关＋通知权限未开启提示）。
         // 图标用官方包的 bell（铃铛）。
@@ -3291,7 +3250,6 @@ final class BearySettingsViewController: UIViewController {
         // 2026-10-29 第 10 项：通用组版本行已删，版本只留页底脚注一处
         // （见 buildVersionFooter，Bundle 动态读，不写死）。
         let rows: [UIView] = [
-            makeSettingsTappableRow(content: themeContent, button: themeButton),
             makeSettingsTappableRow(content: languageContent, button: languageButton),
             makeSettingsTappableRow(content: tutorialContent, button: tutorialButton),
             soundSwitchRow,
@@ -3299,15 +3257,6 @@ final class BearySettingsViewController: UIViewController {
         ]
         let group = makeGroupCard(title: "通用", rows: rows)
         generalNotifyWrap.addArrangedSubview(group.card)
-    }
-
-    /// 主题行尾文案（与主题子页选项同词：跟随系统／浅色模式／深色模式）。
-    private func themeRowDetailText() -> String {
-        switch BearyTheme.mode {
-        case "light": return "浅色模式"
-        case "dark": return "深色模式"
-        default: return "跟随系统"
-        }
     }
 
     /// 语言行尾文案（与语言子页选项同词：跟随系统／中国大陆／English）。
@@ -3319,17 +3268,9 @@ final class BearySettingsViewController: UIViewController {
         }
     }
 
-    /// 子页返回后刷新通用卡行尾文案（主题／语言在子页里改，回来即跟上）。
+    /// 子页返回后刷新通用卡行尾文案（语言在子页里改，回来即跟上）。
     private func refreshGeneralRowDetails() {
-        themeDetailLabel?.text = themeRowDetailText()
         languageDetailLabel?.text = languageRowDetailText()
-    }
-
-    @objc private func openThemeSettingsPage() {
-        let vc = BearyThemeSettingsViewController()
-        vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
-        presentSettingsPage(vc)
     }
 
     @objc private func openLanguageSettingsPage() {

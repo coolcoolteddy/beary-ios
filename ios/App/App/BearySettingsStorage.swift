@@ -94,7 +94,7 @@ enum BearyStorageMeter {
         }
     }
 
-    /// 字节数 → X 管理存储页同款文案（0 KB／64.1 MB／307.3 MB／511.35 GB）。
+    /// 字节数 → X 管理存储页同款文案（0 KB／64.1 MB／307.3 MB／511.3 GB；全档一位小数）。
     static func formatted(bytes: Int64) -> String {
         let value = Double(max(bytes, 0))
         switch value {
@@ -107,7 +107,7 @@ enum BearyStorageMeter {
         case 0..<(1024 * 1024 * 1024):
             return String(format: "%.1f MB", value / (1024 * 1024))
         default:
-            return String(format: "%.2f GB", value / (1024 * 1024 * 1024))
+            return String(format: "%.1f GB", value / (1024 * 1024 * 1024))
         }
     }
 }

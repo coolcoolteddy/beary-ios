@@ -57,6 +57,9 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     private let scrollView = UIScrollView()
     private let scrollContentView = UIView()
     private let titleLabel = UILabel()
+    /// 已选计数：标题行右侧安静 mono 数字（如「已选 3」），0 个时隐藏；
+    /// 计数不再嵌进「确定」按钮文案。
+    private let selectedCountLabel = UILabel()
     private let newTagField = UITextField()
     private let addButton = BearyHit44Button(type: .system)
     /// 标签列表区容器：表与空态共用同一块高（表高 = 行数×44，至多 6 行；
@@ -100,6 +103,13 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         titleLabel.textColor = BearyColors.ink
         titleLabel.numberOfLines = 0
         scrollContentView.addSubview(titleLabel)
+
+        selectedCountLabel.translatesAutoresizingMaskIntoConstraints = false
+        selectedCountLabel.font = BearyDynamicType.numberFont()
+        selectedCountLabel.textColor = BearyColors.gray
+        selectedCountLabel.textAlignment = .right
+        selectedCountLabel.isHidden = true
+        scrollContentView.addSubview(selectedCountLabel)
 
         newTagField.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16))
         newTagField.adjustsFontForContentSizeCategory = true
@@ -169,6 +179,8 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + 16),
             titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
             titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
+            selectedCountLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
+            selectedCountLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
             // 展示审计 G5-13：标题下教学行已删，输入框直接锚标题下方；
             // 限额（最多 10 个／每个最多 20 字）只在超限时 toast（见 toggleTag／addTapped）；
@@ -203,7 +215,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             buttonBottom,
         ])
 
-        refreshConfirmTitle()
+        refreshSelectedCount()
         loadMyTags()
 
         // 停靠键盘顶升按钮组（只跟停靠键盘，浮动/分屏不动；顶升量＝键盘盖住安全区底边的部分）。
@@ -289,8 +301,13 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         updatePreferredContentSize()
     }
 
-    private func refreshConfirmTitle() {
-        confirmButton.setTitle(selectedTags.isEmpty ? "确定" : "确定（\(selectedTags.count)）", for: .normal)
+    /// 已选计数刷新：按钮文案恒为「确定」（viewDidLoad 已设），计数只显在标题行。
+    private func refreshSelectedCount() {
+        let count = selectedTags.count
+        selectedCountLabel.isHidden = count == 0
+        if count > 0 {
+            selectedCountLabel.text = String(format: NSLocalizedString("tag_picker.selected_count", comment: ""), count)
+        }
     }
 
     private func toggleTag(_ tag: String) {
@@ -306,7 +323,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             selectedKeys.insert(key)
             selectedTags.append(tag)
         }
-        refreshConfirmTitle()
+        refreshSelectedCount()
         tagsTableView.reloadData()
     }
 
@@ -333,7 +350,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         rebuildMyTags()
         newTagField.text = nil
         newTagField.resignFirstResponder()
-        refreshConfirmTitle()
+        refreshSelectedCount()
         refreshTagList()
     }
 
