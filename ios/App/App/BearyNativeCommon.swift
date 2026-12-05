@@ -6437,7 +6437,6 @@ enum BearyBlockFlow {
                 // v15：仅好友回应互关验证结论同清。
                 BearyDiaryCardCell.invalidateEmoteMutualAccess(forAuthorId: userId)
                 NotificationCenter.default.post(name: .bearyDidBlockUser, object: userId)
-                BearyToast.show(in: vc.view, message: NSLocalizedString("block.toast.blocked", comment: ""))
                 // 终结：成功调 onDone(true)；失败回滚标记＋toast＋onDone(false)。
                 // onDone(true) 只在服务端确认后调——其唯一调用方（私信页）
                 // 据此离场，乐观离场会把失败 toast 扔在已关的页面上、原地无法重试。
