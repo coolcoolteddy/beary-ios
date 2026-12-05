@@ -694,6 +694,8 @@ class BearyFeedViewController: UIViewController {
 
     /// 广场顶部轮播（第一页是盲盒交换，其余页按服务端配置组装）。
     private let plazaCarouselView = BearyPlazaCarouselView()
+    /// 许愿墙页的 EdgeDismiss 强持有（transitioningDelegate 弱引用）。
+    private var wishWallEdgeDismiss: BearyEdgeDismissController?
     private var feedEmptyVisible = false
 
     /// P2-1：600 列上限约束（宽 ≥821 才激活，开关在 viewDidLayoutSubviews）。
@@ -2855,12 +2857,16 @@ class BearyFeedViewController: UIViewController {
     }
 
     /// 许愿墙页（轮播许愿墙卡点按）：打开方式复用设置页 openWishWallPage
-    /// （全屏 modal + fadeRise）；停表口径与盲盒同款。
+    /// （全屏 modal + EdgeDismiss，盲盒同款）；停表口径与盲盒同款。
     private func presentWishWall() {
         plazaCarouselView.setPageVisible(false)
         let vc = BearyWishWallViewController()
         vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        // 全站返回手势补齐：许愿墙页此前只有 fadeRise、没有左边缘右滑；改走 EdgeDismiss。
+        let wishWallEdgeDismiss = BearyEdgeDismissController()
+        wishWallEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = wishWallEdgeDismiss
+        self.wishWallEdgeDismiss = wishWallEdgeDismiss
         present(vc, animated: BearyMotion.animated(true), completion: nil)
     }
 
