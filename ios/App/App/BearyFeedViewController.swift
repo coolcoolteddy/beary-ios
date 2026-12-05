@@ -2527,6 +2527,11 @@ class BearyFeedViewController: UIViewController {
             return
         }
         newContentPill.isHidden = false
+        // 展示审计 G12-M16：读屏用户看不到 pill 出现，同步发一次播报；文案复用
+        // pill 自身标题（feed.pill.new_entries），不新造 key。
+        if let title = newContentPill.title(for: .normal) {
+            UIAccessibility.post(notification: .announcement, argument: title)
+        }
         if UIAccessibility.isReduceMotionEnabled {
             newContentPill.alpha = 1
             newContentPill.transform = .identity

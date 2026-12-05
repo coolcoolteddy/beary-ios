@@ -4330,6 +4330,9 @@ private final class BearyDMMessageCell: UITableViewCell {
         mineStatusView.translatesAutoresizingMaskIntoConstraints = false
         mineStatusView.isHidden = true
         mineStatusView.isUserInteractionEnabled = false
+        // 展示审计 G12-H8：时钟／单勾／双勾无任何无障碍标签，读屏用户只读到正文——
+        // 状态标容器本身进读屏，label 按状态在 configure 里同步（失败行走 failButton，不经这里）。
+        mineStatusView.isAccessibilityElement = true
         mineStatusView.addSubview(statusIconView)
         mineStatusView.addSubview(statusSecondCheckHaloView)
         mineStatusView.addSubview(statusSecondCheckView)
@@ -4672,6 +4675,15 @@ private final class BearyDMMessageCell: UITableViewCell {
         // 时钟=发送中／未确认，单勾=已送达，双勾=对方已读（第二勾重叠＋背景色晕镂空）。
         let showStatus = isMine && status != .none
         mineStatusView.isHidden = !showStatus
+        // 展示审计 G12-H8：状态标 label 与图标同步换（复用 cell 不得串行）；隐藏时清掉。
+        mineStatusView.accessibilityLabel = {
+            switch status {
+            case .sending: return NSLocalizedString("dm.status.sending", comment: "")
+            case .sent: return NSLocalizedString("dm.status.sent", comment: "")
+            case .read: return NSLocalizedString("dm.status.read", comment: "")
+            case .none: return nil
+            }
+        }()
         if showStatus {
             switch status {
             case .sending:
