@@ -1230,10 +1230,13 @@ final class BearyDetailViewController: UIViewController {
         avatarImageView.clipsToBounds = true
         avatarImageView.layer.cornerRadius = 20
         // 首页 avatarContainer 同款 line 底：无图时首字母圆透出（旧详情 faint 底已改掉）。
+        // M-02：首字母 label 后加、盖在 imageView 之上（卡片同款层级），
+        // 无图时盖住 line 底圆、字母露出来；有图时 renderHeaderMeta 藏起
+        // label（卡片同款显隐切换），字母不压在头像照片上。
         avatarImageView.backgroundColor = BearyColors.line
         avatarButton.translatesAutoresizingMaskIntoConstraints = false
-        avatarButton.addSubview(avatarInitialLabel)
         avatarButton.addSubview(avatarImageView)
+        avatarButton.addSubview(avatarInitialLabel)
         avatarButton.addSubview(avatarRetryButton)
         contentColumnView.addSubview(avatarButton)
         NSLayoutConstraint.activate([
@@ -2185,10 +2188,13 @@ final class BearyDetailViewController: UIViewController {
             // （无图且重试钮已亮）时才重新加载；在途（无图、重试钮未亮）
             // 时不打断，让原任务自然完成。
             if lastRenderedAvatarURL != url || (avatarImageView.image == nil && !avatarRetryButton.isHidden) {
+                avatarInitialLabel.isHidden = true
                 bearyFeedLoadImage(into: avatarImageView, url: url, retryButton: avatarRetryButton, downsampleToWidth: 80)
                 lastRenderedAvatarURL = url
             }
         } else {
+            // M-02：无头像时首字母露出来（卡片同款显隐切换）。
+            avatarInitialLabel.isHidden = false
             if lastRenderedAvatarURL != nil || avatarImageView.image != nil {
                 avatarImageView.bearySetImage(url: nil)
                 avatarRetryButton.isHidden = true

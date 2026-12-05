@@ -165,7 +165,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     private let titleLabel = UILabel()
     private let subWrap = UIView()
     private let subLabel = UILabel()
-    private let newButton = BearyDraftBoxDashedButton(type: .custom)
+    private let newButton = BearyButton(style: .secondaryOutline(.regular))
     private let undoWrap = UIView()
     private let undoBar = UIView()
     private let undoLabel = UILabel()
@@ -412,10 +412,13 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         }
         newButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 0)
         newButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
+        // unslop 17：虚线描边改实线（secondaryOutline：1pt line 边框＋
+        // surface2 底、圆角 12；虚线只留给拖放区／占位区）。文案、图标、
+        // 字号与位置不变，只改描边口径。
         // 弹窗审计 E1-10：新建钮原视觉高约 37（13pt 字 + 上下各 10 内边距），
         // 未达 44。最小 44 高约束补足热区；
         // 外包 wrap 上缘 = 钮上缘、下缘留 12pt 底边距，44 帧完整落在 wrap 内，
-        // 不被父容器截断；文案与位置不变，只虚线框高一档。
+        // 不被父容器截断；文案与位置不变，只实线框高一档。
         newButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         newButton.addTarget(self, action: #selector(newDraftTapped), for: .touchUpInside)
         let newWrap = wrapWithBottomPadding(newButton, bottom: 12, horizontal: 16)
@@ -1978,55 +1981,5 @@ extension BearyDraftBoxViewController: UIAdaptivePresentationControllerDelegate 
                 self?.dismissWithExitAnimation(completion: nil)
             },
         ])
-    }
-}
-
-// MARK: - 虚线边框按钮（网页 .df-new 的 1.5px dashed 边框）
-
-// 弹窗审计 E1-10：虚线钮走 BearyHit44Button（只扩触摸帧，视觉帧不动；
-// 本钮另有最小 44 高约束，帧本身已达 44，扩热区为兜底）。
-private final class BearyDraftBoxDashedButton: BearyHit44Button {
-
-    private let dashedLayer = CAShapeLayer()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        // 撤回批（2026-10-27）：虚线钮去玻璃留虚线——玻璃 subview 会拦截触摸致死钮，删掉，
-        // 只留 dashedLayer 描边（原 75 包形态）。
-        // 描边走 gray：钮底是 surface3，line（浅 #DBDBDB）与 surface3（浅 #F5F5F5）
-        // 对比约 1.27:1、浅色下几不可见（#1286 档距拉大后；深色差约 34 阶）。
-        dashedLayer.fillColor = UIColor.clear.cgColor
-        dashedLayer.strokeColor = BearyColors.gray.cgColor
-        dashedLayer.lineWidth = 1.5
-        dashedLayer.lineDashPattern = [6, 4]
-        layer.addSublayer(dashedLayer)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        dashedLayer.frame = bounds
-        // 描边以 path 为中心：path 贴 bounds 边时，外侧一半落在 layer 背板外被裁掉，
-        // 顶边只剩一半粗（像素实测约 0.75pt）、底边却近全粗（约 1.5pt），上下不一。
-        // path 内缩半个线宽，整条描边落进 layer 内，四边同粗；外沿仍贴 bounds、
-        // 圆角同步减半个线宽（12 - 0.75 = 11.25），外形不动。
-        // 线宽 1.5、pattern [6, 4]、颜色、圆角外形均不动。
-        let halfLine = dashedLayer.lineWidth / 2
-        dashedLayer.path = UIBezierPath(
-            roundedRect: bounds.insetBy(dx: halfLine, dy: halfLine),
-            cornerRadius: BearyCorners.single - halfLine
-        ).cgPath
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        // CAShapeLayer 描边色只在赋值时解析一次，深浅切换时重赋（编辑器同款虚线钮已有此处理）。
-        // 与初建同口径：钮底 surface3 上 line 几不可见，描边走 gray（见上）。
-        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
-            dashedLayer.strokeColor = BearyColors.gray.cgColor
-        }
     }
 }

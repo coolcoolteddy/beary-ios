@@ -362,6 +362,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        applyOpaqueNavigationBar()
         let currentViewerId = SessionManager.shared.currentUser?.id
         if currentViewerId != viewerIdAtOpen {
             // 切账号/登录翻转：身份变了，聚合口径与数据都要按新身份重算重拉；
@@ -391,6 +392,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        restoreNavigationBarAppearance()
         // 页面退出（pop / dismiss）才取消：在途编码换代，CLGeocoder 取消后
         // 的回调即使到达也凭代次丢弃。进详情不算退出，不取消，返回后重拉
         // 完成时 regroup 再换代。
@@ -401,6 +403,38 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
 
     deinit {
         activeGeocoder?.cancelGeocode()
+    }
+
+    /// M-04：地图铺满整页，导航栏默认半透明毛玻璃会透出地图瓦片，
+    /// 深色瓦片下标题对比度不足；本页改不透明底（bg 色），标题始终可读。
+    /// 进页存旧 appearance、出页恢复，全站其他页不受影响。
+    private var savedNavBarStandardAppearance: UINavigationBarAppearance?
+    private var savedNavBarScrollEdgeAppearance: UINavigationBarAppearance?
+    private var savedNavBarCompactAppearance: UINavigationBarAppearance?
+
+    private func applyOpaqueNavigationBar() {
+        guard let navigationBar = navigationController?.navigationBar else { return }
+        guard savedNavBarStandardAppearance == nil else { return }
+        savedNavBarStandardAppearance = navigationBar.standardAppearance
+        savedNavBarScrollEdgeAppearance = navigationBar.scrollEdgeAppearance
+        savedNavBarCompactAppearance = navigationBar.compactAppearance
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = BearyColors.bg
+        navigationBar.standardAppearance = appearance
+        navigationBar.scrollEdgeAppearance = appearance
+        navigationBar.compactAppearance = appearance
+    }
+
+    private func restoreNavigationBarAppearance() {
+        guard let navigationBar = navigationController?.navigationBar else { return }
+        guard let standard = savedNavBarStandardAppearance else { return }
+        navigationBar.standardAppearance = standard
+        navigationBar.scrollEdgeAppearance = savedNavBarScrollEdgeAppearance
+        navigationBar.compactAppearance = savedNavBarCompactAppearance
+        savedNavBarStandardAppearance = nil
+        savedNavBarScrollEdgeAppearance = nil
+        savedNavBarCompactAppearance = nil
     }
 
     /// 身份变化时立即撤下旧身份地图数据（R15 P1-3）：先清旧标记、列表
@@ -1800,7 +1834,9 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
         view.addSubview(statusStackView)
         view.addSubview(tableView)
         sheetConstraints = [
-            statusStackView.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.listTopPadding),
+            // unslop 26：快照 sheet 同款——状态行顶留抓手避让（顶距＝列表顶留白 6
+            // ＋抓手高 4＋16），抓手不再压在状态行文字中间。
+            statusStackView.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + 16),
             statusStackView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             statusStackView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             tableView.topAnchor.constraint(equalTo: statusStackView.bottomAnchor, constant: BearySpace.sm),
@@ -1831,9 +1867,10 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
         }
     }
 
-    /// 内容高＝状态行高＋8 间距＋列表内容高＋8 底边距＋安全区底边
-    /// （BearySystemSheet 单 detent 取 preferredContentSize 高，
-    /// 封顶 88% 容器高；tableView 自身不滚动，整张 sheet 按内容长）。
+    /// 内容高＝顶留白（含抓手避让 6＋4＋16）＋状态行高＋8 间距＋列表内容高
+    /// ＋10 底边距＋安全区底边（BearySystemSheet 单 detent 取
+    /// preferredContentSize 高，封顶 88% 容器高；tableView 自身不滚动，
+    /// 整张 sheet 按内容长）。
     func updatePreferredContentSize(extraBottomInset: CGFloat) {
         tableView.layoutIfNeeded()
         var listHeight = tableView.contentSize.height
@@ -1843,7 +1880,7 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
         if tableView.backgroundView != nil {
             listHeight = max(listHeight, 220)
         }
-        let contentHeight = BearySheetChrome.listTopPadding
+        let contentHeight = BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + 16
             + statusStackView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height
             + BearySpace.sm
             + listHeight

@@ -284,14 +284,10 @@ final class BearyWordprintView: UIView {
         barBackground.backgroundColor = BearyColors.line
         barBackground.layer.cornerRadius = 3
         barBackground.clipsToBounds = true
-        // 填充橙色按名次递减透明度：第一名实心，往后逐档变淡（第 4 名起同第 3 名一档）。
-        let fillAlpha: CGFloat
-        switch index {
-        case 0: fillAlpha = 1.0
-        case 1: fillAlpha = 0.6
-        case 2: fillAlpha = 0.35
-        default: fillAlpha = 0.35
-        }
+        // unslop 25：填充橙色按数值走（同值同色）：满格 1.0，越小越淡；
+        // 名次只由排列顺序表达。此前按名次递减（1.0／0.6／0.35），
+        // 数值相同的三行会被三档颜色暗示差别。
+        let fillAlpha: CGFloat = 0.35 + 0.65 * ratio
         let barFill = UIView()
         barFill.translatesAutoresizingMaskIntoConstraints = false
         barFill.backgroundColor = BearyColors.orange.withAlphaComponent(fillAlpha)

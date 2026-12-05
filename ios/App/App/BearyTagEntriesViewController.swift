@@ -44,12 +44,15 @@ final class BearyTagEntriesViewController: UIViewController {
     /// iPad 600 列上限约束（宽 ≥821 才激活，开关在 viewDidLayoutSubviews；Feed 同款）。
     private var tagColCapConstraint: NSLayoutConstraint?
 
-    /// 自有顶栏（本页只进 SceneDelegate 的标签 modal nav，系统导航栏隐藏；
-    /// 与个人页 modal 顶栏同款：44pt＋返回钮＋居中标题）。
-    /// 共用件 BearyTopBar：底色 surface1 保持（别页是 bg，见 2026-11-29 扫查）。
-    private lazy var topBarView: BearyTopBar = BearyTopBar(title: "#" + tag, backgroundColor: BearyColors.surface1, onBack: { [weak self] in
-        self?.backButtonTapped()
-    })
+    /// 顶栏走全站共享件 BearyTopBar（L-04 真正复用；unslop 06，不再手写灰底顶栏）：
+    /// 44pt＋icon_back 24pt 墨色 44×44＋居中标题；底色 surface1（别页是 bg）。
+    /// 本页只进 SceneDelegate 的标签 modal nav，系统导航栏隐藏；
+    /// 与个人页 modal 顶栏同款：44pt＋返回钮＋居中标题。
+    private lazy var topBarView: BearyTopBar = {
+        BearyTopBar(title: "#" + tag, backgroundColor: BearyColors.surface1, onBack: { [weak self] in
+            self?.backButtonTapped()
+        })
+    }()
 
     private static let pageSize = 20
 

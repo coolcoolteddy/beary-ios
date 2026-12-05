@@ -2213,6 +2213,10 @@ class BearyProfileViewController: UIViewController {
     /// 按钮（高 40、底对齐头像底）顶部 = 封面下沿 +16，完全落到封面下方。
     /// 注意：此组数值与网页（-52/按钮压封面 8pt）拉开差距，系 Li 亲眼定版，勿以“对齐网页”改回。
     private lazy var avatarTopWithCoverConstraint: NSLayoutConstraint = avatarContainerView.topAnchor.constraint(equalTo: coverClipView.bottomAnchor, constant: -28)
+    /// 无封面头像顶：初值 20 只是占位，viewDidLayoutSubviews 按容器／modal
+    /// 态重写常量（容器态＝安全区顶＋20，见 noCoverTop；unslop 07 要求的
+    /// 安全区顶＋20 由该覆写实现，不改锚点——表头随表滚动，锚安全区会把
+    /// 头像钉在屏上不动，故只改常量）。
     private lazy var avatarTopWithoutCoverConstraint: NSLayoutConstraint = avatarContainerView.topAnchor.constraint(equalTo: headerView.topAnchor, constant: 20)
     /// tab 区挪位（2026-10-30）：标签顶改贴回应墙底——墙隐藏时高为 0，
     /// 标签距上一可见元素（墙 / 统计）仍为 16，与 F17 间隙规矩一致；
