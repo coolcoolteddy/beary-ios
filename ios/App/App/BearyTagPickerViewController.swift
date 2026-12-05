@@ -171,7 +171,8 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
 
             // 展示审计 G5-13：标题下教学行已删，输入框直接锚标题下方；
-            // 限额（最多 10 个／每个最多 20 字）只在超限时 toast（见 toggleTag／addTapped），
+            // 限额（最多 10 个／每个最多 20 字）只在超限时 toast（见 toggleTag／addTapped）；
+            // 1.0 上线总开关开时 10 个上限放开（见 BearyPlusGate.hidePlusForLaunch）。
             // 空态行「还没有用过的标签，在上方输入新建」保留。
             fieldContainer.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 16),
             fieldContainer.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
@@ -298,7 +299,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             selectedKeys.remove(key)
             selectedTags.removeAll { $0.lowercased() == key }
         } else {
-            guard selectedTags.count < 10 else {
+            guard BearyPlusGate.hidePlusForLaunch || selectedTags.count < 10 else {
                 BearyToast.show(in: view, message: "一篇日记最多 10 个标签")
                 return
             }
@@ -316,7 +317,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         }
         let key = tag.lowercased()
         if !selectedKeys.contains(key) {
-            guard selectedTags.count < 10 else {
+            guard BearyPlusGate.hidePlusForLaunch || selectedTags.count < 10 else {
                 BearyToast.show(in: view, message: "一篇日记最多 10 个标签")
                 return
             }

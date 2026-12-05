@@ -2276,7 +2276,7 @@ final class BearySettingsViewController: UIViewController {
             loadingView.stopSpinning()
             loadingView.isHidden = true
             accountSecurityWrap.isHidden = false
-            plusWrap.isHidden = false
+            plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
             accountActionWrap.isHidden = false
             // 注销入口：只用 is_admin，缓存与刷新后同一口径（见下）。
             setAccountActionDeleteHidden(cached.isAdmin == true)
@@ -2345,7 +2345,7 @@ final class BearySettingsViewController: UIViewController {
                     let plusWasHidden = self.plusWrap.isHidden
                     let actionWasHidden = self.accountActionWrap.isHidden
                     self.accountSecurityWrap.isHidden = false
-                    self.plusWrap.isHidden = false
+                    self.plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
                     self.accountActionWrap.isHidden = false
                     self.fadeViewIfAppearing(self.accountSecurityWrap, wasHidden: securityWasHidden)
                     self.fadeViewIfAppearing(self.plusWrap, wasHidden: plusWasHidden)
@@ -3680,6 +3680,7 @@ final class BearySettingsViewController: UIViewController {
     }
 
     @objc private func openPlusPage() {
+        guard !BearyPlusGate.hidePlusForLaunch else { return }
         let page = BearyPlusPageViewController(isPlus: isPlusMember, sharedLoad: plusDetailLoad)
         page.modalPresentationStyle = .fullScreen
         page.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate

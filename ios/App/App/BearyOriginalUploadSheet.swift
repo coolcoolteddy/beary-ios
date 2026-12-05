@@ -109,10 +109,10 @@ final class BearyOriginalUploadSheetViewController: UIViewController, BearySyste
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(titleLabel)
 
-        configureOptionButton(originalButton, title: "原图", subtitle: "共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes)) · \(model.count) 张照片", showsCrown: !model.isPlus)
+        configureOptionButton(originalButton, title: "原图", subtitle: "共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes)) · \(model.count) 张照片", showsCrown: !model.isPlus && !BearyPlusGate.hidePlusForLaunch)
         originalButton.addTarget(self, action: #selector(originalTapped), for: .touchUpInside)
         originalButton.bearyAddPressFeedback()
-        originalButton.accessibilityLabel = model.isPlus ? "原图，共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes))，\(model.count) 张照片" : "原图，仅 Plus 会员，共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes))，\(model.count) 张照片"
+        originalButton.accessibilityLabel = (model.isPlus || BearyPlusGate.hidePlusForLaunch) ? "原图，共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes))，\(model.count) 张照片" : "原图，仅 Plus 会员，共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes))，\(model.count) 张照片"
 
         configureOptionButton(compressedButton, title: "压缩", subtitle: "约 \(BearyOriginalUploadSheet.formattedSize(model.compressedBytes)) · \(model.count) 张照片", showsCrown: false)
         compressedButton.addTarget(self, action: #selector(compressedTapped), for: .touchUpInside)
@@ -260,7 +260,7 @@ final class BearyOriginalUploadSheetViewController: UIViewController, BearySyste
         // 回调一律在关闭动画完成后触发，调用方可直接再弹 Plus 页或起传。
         dismiss(animated: BearyMotion.animated(true)) { [weak self] in
             guard let self = self else { return }
-            if self.model.isPlus {
+            if self.model.isPlus || BearyPlusGate.hidePlusForLaunch {
                 self.onPickOriginal()
             } else {
                 self.onShowPlus()

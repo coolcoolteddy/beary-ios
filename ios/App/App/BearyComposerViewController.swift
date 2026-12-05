@@ -8192,6 +8192,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     /// Plus 页（个人页皇冠点按同款呈现：窄屏全屏＋左缘右滑、宽屏默认呈现）。
     private func presentPlusPage() {
+        guard !BearyPlusGate.hidePlusForLaunch else { return }
         guard presentedViewController == nil else { return }
         let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
         if traitCollection.horizontalSizeClass == .compact {

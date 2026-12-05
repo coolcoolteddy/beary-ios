@@ -244,6 +244,8 @@ final class BearyDepthBackgroundViewController: UIViewController, BearySystemShe
         thumbnailScrollView.addSubview(thumbnailStack)
         contentStack.addArrangedSubview(applyButton)
         contentStack.addArrangedSubview(noteLabel)
+        // 1.0 上线总开关：15 款全放开，“Plus 专属”说明行不显示。
+        noteLabel.isHidden = BearyPlusGate.hidePlusForLaunch
         contentStack.setCustomSpacing(BearySpace.lg, after: thumbnailScrollView)
         for (index, theme) in themesValue.enumerated() {
             let thumb = makeThumbnail(for: theme, index: index)
@@ -572,6 +574,7 @@ final class BearyDepthBackgroundViewController: UIViewController, BearySystemShe
     /// Plus 页入口③：锁定款点按进 Plus 页。呈现口径与本页同款（窄屏全屏＋左边缘
     /// 右滑，宽屏默认呈现）；锁定款只在非 Plus 时出现，故此处恒为未开通态。
     private func presentPlusPage() {
+        guard !BearyPlusGate.hidePlusForLaunch else { return }
         guard presentedViewController == nil else { return }
         let page = BearyPlusPageViewController(isPlus: isPlusValue)
         if traitCollection.horizontalSizeClass == .compact {

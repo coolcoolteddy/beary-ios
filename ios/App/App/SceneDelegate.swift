@@ -2444,7 +2444,7 @@ final class BearyChromeViewController: UIViewController {
         // “不再提示”后永久隐藏（isHomeInvitePromptDismissed），入口只留 Plus 页。
         if let user = user { referralEnabled = user.referral?.enabled ?? false }
         // 远程开关：invite 关掉时礼物钮隐藏（邀请入口关闭）；点按拦截仍在 presentInvite 兜底。
-        setTopButtonVisible(giftButton, visible: user != nil && referralEnabled && !Self.isHomeInvitePromptDismissed && !BearyForceUpdateCenter.shared.isFeatureDisabled(.invite))
+        setTopButtonVisible(giftButton, visible: user != nil && referralEnabled && !Self.isHomeInvitePromptDismissed && !BearyForceUpdateCenter.shared.isFeatureDisabled(.invite) && !BearyPlusGate.hidePlusForLaunch)
         // 搜索入口只对登录用户显示（2026-12-01 Li 定）：被动未登录（401／退出）
         // 同样隐藏；authUnknown 守卫在上方已拦住未证实游客，冷启动不闪隐。
         setTopButtonVisible(searchButton, visible: user != nil)
@@ -3690,6 +3690,8 @@ final class BearyChromeViewController: UIViewController {
     /// presentLogin，与整页版同路径）。每次点开新建一页，viewDidLoad 拉取最新
     /// 邀请码与统计，不复用旧页；关闭只关弹窗，回到弹窗下的原页（不再强制回首页）。
     private func presentInvite() {
+        // 1.0 上线总开关：邀请入口连奖励一起藏（见 BearyPlusGate.hidePlusForLaunch）。
+        guard !BearyPlusGate.hidePlusForLaunch else { return }
         // 远程开关（2026-11-19）：invite 关掉时不进邀请页，点按只 toast、不跳转。
         // 顶栏礼物钮与首页邀请提示都经此处；Plus 页入口另在
         // BearyPlusPageViewController.inviteButtonTapped 同款关。
@@ -4433,6 +4435,7 @@ final class BearyChromeViewController: UIViewController {
     /// 回收站：全屏 modal，关闭钮由 TrashVC 自带（onClose 设置后才显示）。
     /// Plus 页（设置页 presentPlusPage 同款呈现：窄屏全屏＋左缘右滑、宽屏默认呈现）。
     private func presentPlusPage() {
+        guard !BearyPlusGate.hidePlusForLaunch else { return }
         let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
         if traitCollection.horizontalSizeClass == .compact {
             page.modalPresentationStyle = .fullScreen
