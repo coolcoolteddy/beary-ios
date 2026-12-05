@@ -4233,9 +4233,7 @@ class BearyProfileViewController: UIViewController {
                         // B2：回关确认带上对方 id——通知页只更新此人卡片。
                         BearyFriends.clearDiaryCachesAndNotify(userId: authorId)
                         self.reloadProfile()
-                        BearyToast.show(in: self.view, message: NSLocalizedString("follow.toast.mutual", comment: ""))
                     } else if target == .following {
-                        BearyToast.show(in: self.view, message: NSLocalizedString("follow.toast.followed", comment: ""))
                     } else {
                         // B2：取关确认带上对方 id——通知页只更新此人卡片。
                         BearyFriends.clearDiaryCachesAndNotify(userId: authorId)
