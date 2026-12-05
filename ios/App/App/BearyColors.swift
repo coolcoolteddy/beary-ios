@@ -102,6 +102,9 @@ enum BearyColors {
     static var surface1: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 24.0/255.0, green: 24.0/255.0, blue: 28.0/255.0, alpha: 1) : UIColor(red: 245.0/255.0, green: 245.0/255.0, blue: 245.0/255.0, alpha: 1) } }
     static var surface2: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 36.0/255.0, green: 36.0/255.0, blue: 42.0/255.0, alpha: 1) : UIColor(red: 234.0/255.0, green: 234.0/255.0, blue: 234.0/255.0, alpha: 1) } }
     static var surface3: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 24.0/255.0, green: 24.0/255.0, blue: 28.0/255.0, alpha: 1) : UIColor(red: 245.0/255.0, green: 245.0/255.0, blue: 245.0/255.0, alpha: 1) } }
+    /// 顶栏底（unslop 06：标签页顶栏灰底统一口径）：浅色纯白／深色 surface1。
+    /// 浅色与页面底同值（白），深色比页面底高一档、与卡片同值。
+    static var topBar: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? BearyColors.surface1.resolvedColor(with: t) : .white } }
     /// 底部弹窗内分组卡片底（Threads 式分组，2026-11-30 Li 定）：
     /// 浅色纯白／深色 surface2。弹窗底是实色 surface3（浅 #F5F5F5／深
     /// #18181C），浅色 surface2 #EAEAEA 与之仅约 1.10:1、看不出卡片边界；

@@ -267,9 +267,9 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         closeButton.isHidden = false
-        // 全屏页左上角统一左箭头：此前是右上角 32 圆钮叉叉，现改左上角
-        // icon_back（圆钮 surface2 底与 32 尺寸不动，见下方 headerRow 顺序调整）。
-        if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 18) {
+        // L-04：全站返回钮统一共享件规格——裸 chevron（icon_back 24pt、
+        // 墨色、44×44，无灰圆底）；此前是 18pt 图标装 32pt 灰圆底。
+        if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 24) {
             closeButton.setImage(backImage, for: .normal)
         } else {
             // I14：资产缺失时补文字回退，不留空白热区。
@@ -279,8 +279,6 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
             closeButton.titleLabel?.adjustsFontForContentSizeCategory = true
         }
         closeButton.tintColor = BearyColors.ink
-        closeButton.backgroundColor = BearyColors.surface2
-        closeButton.layer.cornerRadius = 16
         closeButton.accessibilityLabel = "返回"
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
@@ -427,9 +425,9 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     }
 
     private func buildConstraints() {
-        closeButton.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        closeButton.heightAnchor.constraint(equalToConstant: 32).isActive = true
-        // Hit44：头行高放开到 44（钮 32 在 stack 内居中，上下各留 6），热区不再被 32 高行截断；钮视觉尺寸不变。
+        closeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        closeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        // Hit44：头行高放开到 44（钮 44 与行同高，视觉尺寸即热区）；标题跟随放大时行高随字长高，不裁字。
         headerRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true  // 32-17：标题跟随放大时行高随字长高，不裁字
         // 列宽 = 全宽减 32（两侧各 16），宽 ≥821 时取 600 居中；值由 updateColumnWidth
         // 在 viewDidLayoutSubviews 里按 bounds 直派（必需约束，设置页 #92 同款）。
