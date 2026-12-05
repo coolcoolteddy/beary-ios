@@ -1156,7 +1156,7 @@ final class BearyBlindBoxFlowViewController: UIViewController {
             text = NSLocalizedString("blindbox.pooled_hint", comment: "")
         }
         if poolCapped {
-            text += " · 篇数较多，仅展示最近拉取的 \(poolCollected.count) 篇"
+            text += " · " + String(format: NSLocalizedString("entries.recent_capped_count", comment: ""), poolCollected.count)
         }
         if poolInterrupted {
             text += NSLocalizedString("blindbox.pool.partial_hint", comment: "")
