@@ -1295,7 +1295,8 @@ final class BearyDetailViewController: UIViewController {
         titleTopConstraint = titleLabel.topAnchor.constraint(equalTo: avatarButton.topAnchor)
         titleZeroHeightConstraint = titleLabel.heightAnchor.constraint(equalToConstant: 0)
 
-        nameButton.titleLabel?.font = BearyDynamicType.cardTitleFont()
+        // 展示审计 G4-05：作者名 15 semibold（见 authorNameFont），与标题 16.5 bold 拉开层级。
+        nameButton.titleLabel?.font = BearyDynamicType.authorNameFont()
         nameButton.titleLabel?.adjustsFontForContentSizeCategory = true
         nameButton.titleLabel?.numberOfLines = 1
         nameButton.titleLabel?.lineBreakMode = .byTruncatingTail
