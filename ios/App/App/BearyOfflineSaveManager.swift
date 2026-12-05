@@ -61,18 +61,78 @@ final class BearyOfflineSaveManager {
         return BearyOfflineSaveStore.record(accountId: accountId, entryId: entryId)
     }
 
+    /// 同步读清单：只在后台队列（写盘路径）或测试里调；主线程走下面的异步版。
     func isSaved(entryId: String) -> Bool {
         record(for: entryId)?.isComplete == true
     }
 
+    /// 同步读清单：只在后台队列或测试里调；主线程走下面的异步版。
     func savedRecords() -> [BearyOfflineSaveRecord] {
         guard let accountId = currentAccountId else { return [] }
         return BearyOfflineSaveStore.savedRecords(accountId: accountId)
     }
 
+    /// 同步算占用（递归枚举整桶字节＋读清单）：只在后台队列或测试里调；
+    /// 主线程走下面的异步版。
     func usage() -> (bytes: Int64, entryCount: Int) {
         guard let accountId = currentAccountId else { return (0, 0) }
         return BearyOfflineSaveStore.usage(accountId: accountId)
+    }
+
+    // MARK: - 清单异步读（后台读＋ A2 内存缓存）
+
+    /// 预热清单缓存（详情页／设置页进页时调）：后台读盘进缓存，主线程读清单
+    /// 时只命中内存；未登录时不读盘。
+    func warmManifestCache() {
+        guard let accountId = currentAccountId else { return }
+        // A2 缓存：后台读一次进缓存（读盘只在首次），之后同步读只命中内存。
+        DispatchQueue.global(qos: .utility).async {
+            _ = BearyOfflineSaveStore.loadManifest(accountId: accountId)
+        }
+    }
+
+    /// 内存里的保存态（A2 缓存命中时直接返回；未预热时同步读一次进缓存后返回，
+    /// 不以 false 冒充未保存；未登录回 nil）。
+    func cachedIsSaved(entryId: String) -> Bool? {
+        guard let accountId = currentAccountId else { return nil }
+        return record(for: entryId)?.isComplete
+    }
+
+    /// 异步版 isSaved：清单在后台读，结果回主线程；未登录回 false。
+    func isSaved(entryId: String, completion: @escaping (Bool) -> Void) {
+        guard let accountId = currentAccountId else {
+            DispatchQueue.main.async { completion(false) }
+            return
+        }
+        queue.async {
+            let saved = BearyOfflineSaveStore.record(accountId: accountId, entryId: entryId)?.isComplete == true
+            DispatchQueue.main.async { completion(saved) }
+        }
+    }
+
+    /// 异步版 savedRecords：清单在后台读，结果回主线程；未登录回 []。
+    func savedRecords(completion: @escaping ([BearyOfflineSaveRecord]) -> Void) {
+        guard let accountId = currentAccountId else {
+            DispatchQueue.main.async { completion([]) }
+            return
+        }
+        queue.async {
+            let records = BearyOfflineSaveStore.savedRecords(accountId: accountId)
+            DispatchQueue.main.async { completion(records) }
+        }
+    }
+
+    /// 异步版 usage：整桶字节枚举＋清单读都在本队列（后台）做，结果回主线程；
+    /// 读到之前调用方留旧文案，不先写“未保存”。未登录回 (0, 0)。
+    func usage(completion: @escaping ((bytes: Int64, entryCount: Int)) -> Void) {
+        guard let accountId = currentAccountId else {
+            DispatchQueue.main.async { completion((0, 0)) }
+            return
+        }
+        queue.async {
+            let result = BearyOfflineSaveStore.usage(accountId: accountId)
+            DispatchQueue.main.async { completion(result) }
+        }
     }
 
     // MARK: - 单篇保存
@@ -313,4 +373,5 @@ final class BearyOfflineSaveManager {
             DispatchQueue.main.async { completion?(cleared) }
         }
     }
+
 }
