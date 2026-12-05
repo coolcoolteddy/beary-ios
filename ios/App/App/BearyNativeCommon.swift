@@ -5878,6 +5878,9 @@ enum BearyVisibilityText {
         let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
         let now = Date()
         let diff = now.timeIntervalSince1970 - TimeInterval(ms) / 1000.0
+        // 未来时间戳（> 5 秒）：不显示“刚刚”，改走绝对时间；5 秒内仍算时钟偏差、走“刚刚”。
+        // 与私信／会话／通知行本地守卫同口径（BearyText.timeString：今天 H:mm、昨天“昨天 H:mm”、其余绝对日期）。
+        if diff < -5 { return BearyText.timeString(ms: ms) }
         if diff < 60 { return BearyLocalizedDate.justNowString(date: date) }
         if diff < 3600 { return BearyLocalizedDate.minutesAgoString(Int(diff / 60)) }
         // 满 1 小时按日历日判定（2026-11-21 Li 定，F1＝A；P3 24–48 小时按日历日）：
