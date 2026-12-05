@@ -757,7 +757,7 @@ final class BearyOfflineSaveViewController: BearySettingsSubpageViewController {
         summaryLabel = summary
         contentStack.addArrangedSubview(summary)
 
-        let saveAllButton = BearyButton(style: .secondaryOutline(.regular))
+        let saveAllButton = BearyButton(style: .primaryPill(.ink))
         saveAllButton.setTitle(isSaving ? "正在保存…" : "保存全部本人日记", for: .normal)
         saveAllButton.isEnabled = !isSaving
         saveAllButton.addTarget(self, action: #selector(saveAllTapped), for: .touchUpInside)

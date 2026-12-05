@@ -3,15 +3,7 @@ import GoogleSignIn
 import Lottie
 import UserNotifications
 
-// ===== 外观手动切换（审计 N3）：主题档位 → window.overrideUserInterfaceStyle =====
-// 存档键 beary_theme_mode，值 system/light/dark；未知值按 system（跟随系统）处理。
-private func bearyUserInterfaceStyle(forThemeMode mode: String) -> UIUserInterfaceStyle {
-    switch mode {
-    case "light": return .light
-    case "dark": return .dark
-    default: return .unspecified
-    }
-}
+// 外观跟随系统：不做 App 级深浅覆写，窗口 overrideUserInterfaceStyle 保持默认。
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCenterDelegate {
     var window: UIWindow?
@@ -40,8 +32,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        // 外观手动切换（审计 N3）：建窗时读存档主题应用一次（未存档按 system 跟随系统）。
-        window?.overrideUserInterfaceStyle = bearyUserInterfaceStyle(forThemeMode: UserDefaults.standard.string(forKey: BearyTheme.defaultsKey) ?? "system")
         // 顶栏玻璃底色兜底：窗口底色与容器 view 同为 BearyColors.bg（动态色，深浅自动跟随），
         // 避免顶栏玻璃透出未设底色的空窗口（见 viewDidLoad 注释，此为本轮灰顶栏的根因）。
         window?.backgroundColor = BearyColors.bg
@@ -1429,11 +1419,6 @@ final class BearyChromeViewController: UIViewController {
         // 深色黑，深浅切换自动跟随，无需 trait 回调），玻璃透出 bg 而非空底色；tint 仍为网页
         // 口径 52% 不动，玻璃类型、布局尺寸均不动（底栏已改系统分段器）。
         view.backgroundColor = BearyColors.bg
-        // 外观存档兜底：建窗时 SceneDelegate 已应用过一次；此处再对已有 window 应用一次
-        //（window 已就绪的路径），window 为 nil 时无操作。
-        if let window = view.window {
-            window.overrideUserInterfaceStyle = bearyUserInterfaceStyle(forThemeMode: UserDefaults.standard.string(forKey: BearyTheme.defaultsKey) ?? "system")
-        }
         buildChrome()
         // 开发者模式变化：横幅显隐＋位置＋各页内边距同步（见 handleDevModeChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
@@ -1719,8 +1704,7 @@ final class BearyChromeViewController: UIViewController {
     }
 
     /// 文字启动图 veil：挂首帧画面（网页 launchVeil 口径：全屏 bg 底、中心偏上 43% 处；
-    /// 深浅由当前 trait 定，窗口 overrideUserInterfaceStyle 已含手动主题档位，故手动
-    /// 浅/深同样跟随）。Lottie 画布 2135×360 透明底，veil 的 BearyColors.bg 作底色承接。
+    /// 深浅由当前 trait 定，无 App 级深浅覆写）。Lottie 画布 2135×360 透明底，veil 的 BearyColors.bg 作底色承接。
     /// 播放不在此触发：Lottie 在 viewDidAppear 的 runLaunchVeilIfNeeded 里起播，
     /// 避免首帧与出现时机错开。动画在 viewDidAppear 跑（见 runLaunchVeilIfNeeded 新链路）。
     private func installLaunchVeil() {
