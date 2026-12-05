@@ -257,14 +257,23 @@ final class BearyOriginalUploadSheetViewController: UIViewController, BearySyste
     }
 
     @objc private func originalTapped() {
+        // 非 Plus 点原图：1.0 上线期只弹 coming-soon toast、不关闭弹窗（可改选压缩）；
+        // Plus 上线后关弹窗后走 onShowPlus（进 Plus 页）。
+        // （本弹窗当前在树内暂无调用方；门逻辑仍按 requirePlus 口径收敛，接回时直接可用。）
+        guard model.isPlus else {
+            if BearyPlusGate.hidePlusForLaunch {
+                BearyPlusGate.showComingSoon(in: view)
+                return
+            }
+            dismiss(animated: BearyMotion.animated(true)) { [weak self] in
+                self?.onShowPlus()
+            }
+            return
+        }
         // 回调一律在关闭动画完成后触发，调用方可直接再弹 Plus 页或起传。
         dismiss(animated: BearyMotion.animated(true)) { [weak self] in
             guard let self = self else { return }
-            if self.model.isPlus || BearyPlusGate.hidePlusForLaunch {
-                self.onPickOriginal()
-            } else {
-                self.onShowPlus()
-            }
+            self.onPickOriginal()
         }
     }
 

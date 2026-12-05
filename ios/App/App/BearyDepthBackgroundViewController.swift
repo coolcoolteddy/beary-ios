@@ -554,10 +554,12 @@ final class BearyDepthBackgroundViewController: UIViewController, BearySystemShe
             dismiss(animated: BearyMotion.animated(true), completion: nil)
             return
         }
-        // 锁定档点按进 Plus 页（入口③），本页停留；门控 toast 仍留编辑资料页
-        // 的 handleDepthThemePicked 作兜底。
+        // 锁定档点按：1.0 上线期只弹 coming-soon toast，本页停留；Plus 上线后
+        // 进 Plus 页。门控 toast 仍留编辑资料页的 handleDepthThemePicked 作兜底。
         if theme != .none && !isPlusValue {
-            presentPlusPage()
+            BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: view, fallback: { [weak self] in
+                self?.presentPlusPage()
+            })
             return
         }
         // 门控／加载失败时个人页已弹 toast，本页停留；应用成功才关闭回个人页看效果。
