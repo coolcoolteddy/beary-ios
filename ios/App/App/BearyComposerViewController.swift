@@ -4326,7 +4326,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                             self.saveDraftNow()
                             self.updatePublishState()
                         }
-                    case .failure:
+                    case .failure(let error):
+                        // 存储已满须 toast 明说原因（重试也一定失败），其余
+                        // 失败只留视频行失败态、不弹全局框（见 markVideoFailed）。
+                        if error.isStorageQuotaExceeded {
+                            self.showToast(message: NSLocalizedString("server_error.storage_quota_exceeded", comment: ""))
+                        }
                         self.markVideoFailed(item)
                         self.saveDraftNow()
                         self.updatePublishState()
@@ -4416,6 +4421,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 case .failure(let error):
                     if case .unavailable = error {
                         self.showToast(message: NSLocalizedString("composer.video.original_unavailable", comment: ""))
+                    } else if case .network(let apiError) = error, apiError.isStorageQuotaExceeded {
+                        // 存储已满须 toast 明说原因（重试也一定失败），其余
+                        // 失败只留视频行失败态（见 markVideoFailed）。
+                        self.showToast(message: NSLocalizedString("server_error.storage_quota_exceeded", comment: ""))
                     }
                     self.markVideoFailed(item)
                     self.saveDraftNow()
@@ -6484,7 +6493,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                             }
                             self.gifFirstFrames[rand] = firstFrame
                         case .failure(let error):
-                            if case .server(let code, _) = error, code == "gif too large" {
+                            if error.isStorageQuotaExceeded {
+                                self.showToast(message: NSLocalizedString("server_error.storage_quota_exceeded", comment: ""))
+                            } else if case .server(let code, _) = error, code == "gif too large" {
                                 self.showToast(message: "GIF 不能超过 1MB")
                             } else {
                                 self.showToast(message: "GIF 上传失败，请重试")
@@ -6558,7 +6569,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                             }
                             self.gifFirstFrames[rand] = firstFrame
                         case .failure(let error):
-                            if case .server(let code, _) = error, code == "too large" {
+                            if error.isStorageQuotaExceeded {
+                                self.showToast(message: NSLocalizedString("server_error.storage_quota_exceeded", comment: ""))
+                            } else if case .server(let code, _) = error, code == "too large" {
                                 self.showToast(message: "图片太大，请换一张")
                             } else {
                                 self.showToast(message: "图片上传失败，请重试")
@@ -7823,9 +7836,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                     item.imageView.image = image
                     self.scheduleDraftSave()
                     self.updatePublishState()
-                case .failure:
+                case .failure(let failure):
                     // 失败只亮重试态：图留在条里，点图重试；不弹全局框、不删项。
                     // 实况与静态同口径——图上重试块已明说失败（发布时失败图拦截 toast 仍在）。
+                    // 唯独存储已满例外：须 toast 明说原因（重试也一定失败，
+                    // 用户须先删照片或找 Beary 团队加容量），否则原因不可见。
+                    if case .network(let apiError) = failure, apiError.isStorageQuotaExceeded {
+                        self.showToast(message: NSLocalizedString("server_error.storage_quota_exceeded", comment: ""))
+                    }
                     self.markFailed(item)
                     self.saveDraftNow()
                     self.updatePublishState()
