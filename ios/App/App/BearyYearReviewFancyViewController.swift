@@ -78,7 +78,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private let titleLabel: UILabel = {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.topBarTitleFont()
+        label.font = BearyDynamicType.pageTitleFont()
         label.adjustsFontForContentSizeCategory = true
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.8

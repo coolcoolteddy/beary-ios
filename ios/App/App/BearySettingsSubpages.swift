@@ -275,10 +275,12 @@ class BearySettingsSubpageViewController: UIViewController {
 
     /// 审计第二波 4a：按第一波 P1-7（设置页 makeLabel）同口径接动态字体——
     /// 默认字号下与原值一致，大字号档跟随系统缩放；行尾按字符换行。
+    /// code-d：调用方直接传 BearyDynamicType 语义入口（已缩放），本工厂
+    /// 只接 adjusts，不再包 scaledFont，避免双倍缩放。
     func makeLabel(font: UIFont, color: UIColor, lines: Int = 1) -> UILabel {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.scaledFont(for: font)
+        label.font = font
         label.adjustsFontForContentSizeCategory = true
         label.textColor = color
         label.numberOfLines = lines
@@ -290,7 +292,7 @@ class BearySettingsSubpageViewController: UIViewController {
     /// 12px 灰、字距 1px、多行自适应（大字号下可换行，标题包容器上下
     /// 约束已定、行高随文字自动撑开，不钉固定高度）。
     func makeSectionTitle(_ text: String) -> UILabel {
-        let label = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray)
+        let label = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray)
         label.numberOfLines = 0
         label.attributedText = NSAttributedString(string: text, attributes: [.kern: 1, .font: label.font])
         return label
@@ -400,7 +402,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         }
         var countLabelView: UILabel?
         if let count = countText {
-            let countLabel = makeLabel(font: UIFont.systemFont(ofSize: 13), color: BearyColors.gray, lines: 0)
+            let countLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
             countLabel.text = count
             countLabelView = countLabel
             contentStack.addArrangedSubview(countLabel)
@@ -412,7 +414,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
             // 栈内固有尺寸与旧 medium 圈一致（20pt 图）。
             spinner.image = BearyIconImages.image(named: "icon_refresh", pointSize: 20)
             spinner.startSpinning()
-            let loadingLabel = makeLabel(font: UIFont.systemFont(ofSize: 13), color: BearyColors.gray)
+            let loadingLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
             loadingLabel.text = BearyRepeatedCopy.loading
             let loadingRow = UIStackView(arrangedSubviews: [spinner, loadingLabel])
             loadingRow.axis = .horizontal
@@ -420,7 +422,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
             loadingRow.alignment = .center
             rows.append(loadingRow)
         } else if loadFailed {
-            let failedLabel = makeLabel(font: UIFont.systemFont(ofSize: 14), color: BearyColors.gray, lines: 0)
+            let failedLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0)
             failedLabel.text = "加载失败"
             rows.append(failedLabel)
             // 重试两档·行内档（BearyButton.retryInline）：文案/布局/target 不变，
@@ -434,7 +436,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
                 rows.append(sessionRow(session: session))
             }
         } else {
-            let emptyLabel = makeLabel(font: UIFont.systemFont(ofSize: 14), color: BearyColors.gray, lines: 0)
+            let emptyLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0)
             emptyLabel.text = "暂无登录设备"
             rows.append(emptyLabel)
         }
@@ -481,13 +483,13 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
     /// 圆角 8）+ 副文案 13 灰「地区 · 上次活跃 dateTime」；过期行不再
     /// 整行降透明度，设备名／地区／上次活跃时间保持正常对比度。
     private func sessionRow(session: BearyAccountSession) -> UIView {
-        let devLabel = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
+        let devLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         devLabel.text = BearyAccountText.deviceName(session: session)
         var lineParts: [UIView] = [devLabel]
         // 状态 pill 同款几何（11/700、1pt 边、圆角 8、内边距 1/7），
         // 文字与边框同色走 token：当前深绿（#1320 对比度）、已过期灰。
         let makeStatusPill: (String, UIColor) -> UIView = { text, color in
-            let pillLabel = self.makeLabel(font: UIFont.systemFont(ofSize: 11, weight: .bold), color: color)
+            let pillLabel = self.makeLabel(font: BearyDynamicType.statusPillFont(), color: color)
             pillLabel.text = text
             let pill = UIView()
             pill.translatesAutoresizingMaskIntoConstraints = false
@@ -500,8 +502,8 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
             pill.addSubview(pillLabel)
             NSLayoutConstraint.activate([
                 pillLabel.topAnchor.constraint(equalTo: pill.topAnchor, constant: 1),
-                pillLabel.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 7),
-                pillLabel.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -7),
+                pillLabel.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 8),
+                pillLabel.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -8),
                 pillLabel.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -1),
             ])
             return pill
@@ -521,7 +523,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         lineRow.alignment = .center
         let region = (session.region ?? "").isEmpty ? "未知地区" : (session.region ?? "")
         let meta = region + " · 上次活跃 " + BearyAccountText.dateTimeString(ms: session.lastActive)
-        let metaLabel = makeLabel(font: UIFont.systemFont(ofSize: 13), color: BearyColors.gray, lines: 0)
+        let metaLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
         metaLabel.text = meta
         let rowStack = UIStackView(arrangedSubviews: [lineRow, metaLabel])
         rowStack.axis = .vertical
@@ -738,7 +740,7 @@ final class BearyOfflineSaveViewController: BearySettingsSubpageViewController {
             view.removeFromSuperview()
         }
         guard BearyOfflineSaveManager.shared.currentAccountId != nil else {
-            let hint = makeLabel(font: UIFont.systemFont(ofSize: 14), color: BearyColors.gray, lines: 0)
+            let hint = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0)
             hint.text = "登录后可离线保存自己的日记"
             contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [hint]))
             return
@@ -746,7 +748,7 @@ final class BearyOfflineSaveViewController: BearySettingsSubpageViewController {
         let usage = currentUsage
         let records = currentRecords
 
-        let summary = makeLabel(font: UIFont.systemFont(ofSize: 13), color: BearyColors.gray, lines: 0)
+        let summary = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
         if let progress = saveProgressText {
             summary.text = progress
         } else if usage.entryCount > 0 {
@@ -770,7 +772,7 @@ final class BearyOfflineSaveViewController: BearySettingsSubpageViewController {
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [saveAllButton, clearButton]))
 
         if records.isEmpty {
-            let empty = makeLabel(font: UIFont.systemFont(ofSize: 14), color: BearyColors.gray, lines: 0)
+            let empty = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0)
             empty.text = NSLocalizedString("settings.offline_save.empty_hint", comment: "")
             contentStack.addArrangedSubview(makeGroupCard(title: "已保存的日记", rows: [empty]))
         } else {
@@ -779,13 +781,13 @@ final class BearyOfflineSaveViewController: BearySettingsSubpageViewController {
     }
 
     private func recordRow(_ record: BearyOfflineSaveRecord, index: Int) -> UIView {
-        let titleLabel = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink, lines: 0)
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
         // 标题走转换器：记号转回熊脸附件。存量标题在保存时已按原文截 24 字，
         // 尾部半截记号先去掉（否则原文露出）；读屏标签保持纯文本。
         titleLabel.attributedText = BearyText.inlineAttributedText(from: BearyText.stripTrailingPartialInlineToken(record.title), font: titleLabel.font, color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark)
-        let statusLabel = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray, lines: 0)
+        let statusLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         statusLabel.text = Self.statusText(for: record)
-        let dateLabel = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray)
+        let dateLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray)
         dateLabel.text = BearyAccountText.dateString(ms: Int(record.savedAt * 1000))
         let textStack = UIStackView(arrangedSubviews: [titleLabel, statusLabel, dateLabel])
         textStack.axis = .vertical
@@ -794,7 +796,7 @@ final class BearyOfflineSaveViewController: BearySettingsSubpageViewController {
         let removeButton = BearyHit44Button(type: .system)
         removeButton.setTitle("移除", for: .normal)
         removeButton.setTitleColor(BearyColors.destructiveText, for: .normal)
-        removeButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        removeButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         removeButton.titleLabel?.adjustsFontForContentSizeCategory = true
         removeButton.accessibilityLabel = "移除\(record.title)的离线保存"
         removeButton.tag = index

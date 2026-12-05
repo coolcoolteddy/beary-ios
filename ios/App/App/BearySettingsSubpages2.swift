@@ -78,7 +78,7 @@ func bearySettingsNavContent(title: String, detail: String?) -> UIStackView {
     if let detail = detail {
         let detailLabel = UILabel()
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        detailLabel.font = BearyDynamicType.secondaryFont()
         detailLabel.adjustsFontForContentSizeCategory = true
         detailLabel.textColor = BearyColors.gray
         detailLabel.numberOfLines = 0
@@ -278,10 +278,10 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         let m = measurement
         let usedText = m.map { BearyStorageMeter.formatted(bytes: $0.appTotal) } ?? "–"
         let totalText = m.map { BearyStorageMeter.formatted(bytes: $0.deviceTotal) } ?? "–"
-        let usedTitle = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
+        let usedTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         usedTitle.text = "已使用"
         usedTitle.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        let usedValue = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink, lines: 0)
+        let usedValue = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
         usedValue.text = "\(usedText) / \(totalText)"
         usedValue.textAlignment = .right
         let usedRow = UIStackView(arrangedSubviews: [usedTitle, usedValue])
@@ -372,7 +372,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
                 dot.widthAnchor.constraint(equalToConstant: 8),
                 dot.heightAnchor.constraint(equalToConstant: 8),
             ])
-            let label = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray)
+            let label = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray)
             label.text = segment.title
             let item = UIStackView(arrangedSubviews: [dot, label])
             item.axis = .horizontal
@@ -389,10 +389,10 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
     }
 
     private func sizeRow(title: String, sizeText: String) -> UIView {
-        let titleLabel = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         titleLabel.text = title
         titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        let sizeLabel = makeLabel(font: UIFont.systemFont(ofSize: 14), color: BearyColors.gray, lines: 0)
+        let sizeLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0)
         sizeLabel.text = sizeText
         sizeLabel.textAlignment = .right
         let row = UIStackView(arrangedSubviews: [titleLabel, sizeLabel])
@@ -603,7 +603,7 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         dmTextStack.axis = .vertical
         dmTextStack.spacing = 2
         dmTextStack.alignment = .fill
-        let dmDetail = makeLabel(font: UIFont.systemFont(ofSize: 13), color: BearyColors.gray, lines: 0)
+        let dmDetail = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
         dmDetail.text = dmLevel.map { dmLevelText($0) } ?? BearyRepeatedCopy.loading
         dmDetailLabel = dmDetail
         let dmContent = UIStackView(arrangedSubviews: [dmTextStack, bearySettingsRowSpacer(), dmDetail, bearySettingsRowChevron()])
@@ -869,8 +869,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        let codeTitle = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
-        codeTitle.font = BearyDynamicType.smallBodyFont()
+        let codeTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         codeTitle.text = "邮箱验证码登录"
         let codeTextStack = UIStackView(arrangedSubviews: [codeTitle])
         codeTextStack.axis = .vertical
@@ -881,10 +880,9 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         codeRow.axis = .horizontal
         codeRow.spacing = 12
         codeRow.alignment = .center
-        let deviceDetail = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray, lines: 0)
+        let deviceDetail = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         deviceDetail.text = sessionsCountText
-        let deviceTitle = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
-        deviceTitle.font = BearyDynamicType.smallBodyFont()
+        let deviceTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         deviceTitle.text = "登录设备"
         let deviceTextStack = UIStackView(arrangedSubviews: [deviceTitle, deviceDetail])
         deviceTextStack.axis = .vertical
@@ -902,10 +900,9 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         // 生物识别锁（设置主页同款：开关默认关，未录入置灰并给原因；
         // 开启/关闭都要先验一次生物识别，验证失败开关视觉回滚）。
         let lockAvailability = BearyAppLockSettings.availability
-        let lockTitle = makeLabel(font: UIFont.systemFont(ofSize: 15), color: BearyColors.ink)
-        lockTitle.font = BearyDynamicType.smallBodyFont()
+        let lockTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         lockTitle.text = "\(BearyAppLockSettings.biometryName)解锁"
-        let lockDetail = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray, lines: 0)
+        let lockDetail = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         lockDetail.text = BearyAppLockSettings.isEnabled ? NSLocalizedString("settings.security.lock_no_biometry_enabled", comment: "") : (lockAvailability.reason ?? NSLocalizedString("app_lock.biometry_unavailable", comment: ""))
         let lockTextStack = UIStackView(arrangedSubviews: lockAvailability.available ? [lockTitle] : [lockTitle, lockDetail])
         lockTextStack.axis = .vertical
@@ -1221,7 +1218,7 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
         rows.append(hintRowView)
         // 第 25 轮 59：广场有新日记的提醒不另设开关，纳入上面五类——任一类
         // 开着才发，五类全关即停；说明放组末行。
-        let plazaNoteLabel = makeLabel(font: UIFont.systemFont(ofSize: 12), color: BearyColors.gray, lines: 0)
+        let plazaNoteLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         plazaNoteLabel.text = NSLocalizedString("local_notifications.plaza_note", comment: "")
         rows.append(plazaNoteLabel)
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))

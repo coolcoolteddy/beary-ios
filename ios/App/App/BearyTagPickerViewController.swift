@@ -111,7 +111,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         selectedCountLabel.isHidden = true
         scrollContentView.addSubview(selectedCountLabel)
 
-        newTagField.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16))
+        newTagField.font = BearyDynamicType.fieldFont()
         newTagField.adjustsFontForContentSizeCategory = true
         newTagField.textColor = BearyColors.ink
         newTagField.autocorrectionType = .no
@@ -375,11 +375,13 @@ extension BearyTagPickerViewController: UITableViewDataSource, UITableViewDelega
         let cell = tableView.dequeueReusableCell(withIdentifier: "BearyTagPickerCell", for: indexPath)
         let item = myTags[indexPath.row]
         cell.textLabel?.text = "#" + item.tag
-        cell.textLabel?.font = UIFont.systemFont(ofSize: 16)
+        cell.textLabel?.font = BearyDynamicType.diaryBodyFont()
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
         cell.textLabel?.textColor = BearyColors.ink
         if let count = item.count {
             cell.detailTextLabel?.text = "\(count) 篇"
-            cell.detailTextLabel?.font = UIFont.systemFont(ofSize: 13)
+            cell.detailTextLabel?.font = BearyDynamicType.secondaryFont()
+            cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
             cell.detailTextLabel?.textColor = BearyColors.gray
         } else {
             cell.detailTextLabel?.text = nil

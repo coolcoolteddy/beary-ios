@@ -42,9 +42,18 @@ enum BearyDynamicType {
         return UIFontMetrics.default.scaledFont(for: boldBase.withSize(boldBase.pointSize * CGFloat(scale)))
     }
 
+    /// L4：按文本样式缩放——基值字号不变，缩放曲线跟文本样式走
+    /// （.body／.headline 在超大字号档的放大倍率与默认 metrics 不同）。
+    static func scaledFont(for base: UIFont, textStyle: UIFont.TextStyle) -> UIFont {
+        let scale = BearyDevPreviewState.fontScale
+        let sized = scale == 1.0 ? base : base.withSize(base.pointSize * CGFloat(scale))
+        return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: sized)
+    }
+
     /// 日记正文 16pt（Feed/Timeline/Search 渲染态卡片正文）。
+    /// L4：基值 16pt 不变，缩放走 .body 文本样式曲线。
     static func diaryBodyFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 16))
+        scaledFont(for: UIFont.systemFont(ofSize: 16), textStyle: .body)
     }
 
     /// 卡片标题 16.5pt 粗体（Feed/Profile 卡片作者名行）。
@@ -88,15 +97,9 @@ enum BearyDynamicType {
 // 直接列入语义清单，不重复造入口。
 extension BearyDynamicType {
     /// 语义：页面/顶栏标题。定版值：17 bold，scaled（规范第 11 节子页标题）。
+    /// L4：基值 17 bold 不变，缩放走 .headline 文本样式曲线。
     static func pageTitleFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
-    }
-
-    /// 语义：顶栏标题（固定高度容器版）。定版值：17 bold，scaled 后截断到 20pt
-    /// （与 pageTitleFont 同值，差别只在固定 44 高容器内超大字号不撑破顶栏；
-    /// 取自个人页顶栏原 cappedFont 调用点，供 BearyTopBar 用）。
-    static func topBarTitleFont() -> UIFont {
-        cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
+        scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold), textStyle: .headline)
     }
 
     /// 语义：次要文本。沿用值：13 regular，scaled。
@@ -104,9 +107,27 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 13))
     }
 
+    /// 语义：次要半粗文本（限时 pill）。定版值：13 semibold，scaled
+    /// （三套审查 G10 新增，N2/M5 迁移用）。
+    static func secondarySemiboldFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
+    }
+
     /// 语义：辅助/时间/提示。沿用值：12 regular，scaled。
     static func captionFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 12))
+    }
+
+    /// 语义：小号半粗元信息（状态／置顶／重试 chip）。定版值：12 semibold，scaled
+    /// （三套审查 G10 新增，N2/M5 迁移用）。
+    static func captionSemiboldFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 12, weight: .semibold))
+    }
+
+    /// 语义：小号中等字重 chip（草稿箱“忽略丢失图片”）。定版值：12 medium，scaled
+    /// （三套审查 G10 新增，N2/M5 迁移用）。
+    static func captionMediumFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 12, weight: .medium))
     }
 
     /// 语义：按钮（常规款）。沿用值：16 semibold，scaled 不封顶（与 BearyButton.titleFont 一致）。
@@ -201,6 +222,12 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 28, weight: .bold))
     }
 
+    /// 语义：小头像首字（卡片／详情页头像首字母）。定版值：16 bold，scaled
+    /// （三套审查 G10 新增，N2/M5 迁移用）。
+    static func avatarInitialSmallFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .bold))
+    }
+
     /// 语义：分段器选中态。定版值：15 semibold，scaled（规范第 11 节，2026-11-04 Li 补定）。
     static func smallSemiboldFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .semibold))
@@ -218,6 +245,18 @@ extension BearyDynamicType {
 
     /// 语义：未读角标数字（私信会话行与底栏消息角标圆点内数字）。定版值：11 bold，scaled（规范第 11 节 token:180，HIG 审计 W8，2026-11-23 Li 点选“都按建议修”；原 10 bold）。
     static func unreadBadgeFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .bold))
+    }
+
+    /// 语义：徽标半粗小字（顶栏 beta 徽标）。定版值：11 semibold，scaled
+    /// （三套审查 G10 新增，L7/N4 迁移用）。
+    static func badgeSemiboldFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .semibold))
+    }
+
+    /// 语义：状态 pill（设备会话“当前／已过期”）。定版值：11 bold，scaled
+    /// （三套审查 G10 新增，code-d 迁移用）。
+    static func statusPillFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 11, weight: .bold))
     }
 
