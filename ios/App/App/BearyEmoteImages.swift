@@ -33,7 +33,7 @@ enum BearyEmoteImages {
             }
             missingDarkKeysLock.unlock()
             if isFirstMissing {
-                NSLog("[BearyEmoteImages] missing dark asset for key=%@", key)
+                BearyLog.debug(tag: "BearyEmoteImages", "missing dark asset for key=%@", key)
             }
             return nil
         }

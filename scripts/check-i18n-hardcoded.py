@@ -25,6 +25,7 @@
    message:），其他位置的英文 literal（如图片名、UserDefaults key、
    埋点名）不拦。品牌词 beary／Plus 走脚本内显式小 allowlist（字面量
    本身就是品牌词时放行，含品牌词的文案照样拦）。
+- BearyLog 日志调用整行豁免：日志不显示给用户，message: 参数不是界面文案。
 
 用法：python3 scripts/check-i18n-hardcoded.py [--base <ref>]
 默认 base 为 origin/main；CI 里传 pull_request.base.sha。
@@ -66,6 +67,11 @@ UI_COPY_RES = [
     re.compile(r"UIAlertController\(\s*title\s*:\s*\"$"),
     re.compile(r"\bmessage\s*:\s*\"$"),
 ]
+
+# 日志调用不显示给用户：BearyLog.debug(tag:message:) 的 message: 参数是诊断
+# 日志，不是界面文案；UI_COPY_RES 的 message: 规则会把它误报。豁免只针对
+# BearyLog 这一行日志调用，别处 message: 仍正常扫描。
+LOG_CALL_RE = re.compile(r"\bBearyLog\.(?:debug|info|warning|error)\s*\(")
 
 # NSLocalizedString("key", ...) / String(localized: "key") ——把 key 串删掉再扫残留。
 LOCALIZED_RE = re.compile(r"(?:NSLocalizedString|String\(localized:)\s*\(\s*\"(?:\\.|[^\"\\])*\"")
@@ -162,6 +168,10 @@ def scan_diff(diff_text: str):
             cur_line += 1
             continue
         code = strip_line_comment(added)
+        # 日志调用整行跳过：BearyLog 只写诊断日志，不显示给用户。
+        if LOG_CALL_RE.search(code):
+            cur_line += 1
+            continue
         # 把 NSLocalizedString("key", ...) / String(localized: "key") 的 key 串整段删掉再扫
         code = LOCALIZED_RE.sub(
             lambda m: "NSLocalizedString(" if m.group(0).startswith("NSLocalizedString") else "String(localized:(",

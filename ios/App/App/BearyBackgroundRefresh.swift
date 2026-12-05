@@ -67,7 +67,7 @@ enum BearyBackgroundRefresh {
         let registered = BGTaskScheduler.shared.register(
             forTaskWithIdentifier: taskIdentifier, using: nil, launchHandler: handle)
         if !registered {
-            NSLog("[BearyBackgroundRefresh] register failed: %@", taskIdentifier)
+            BearyLog.debug(tag: "BearyBackgroundRefresh", "register failed: %@", taskIdentifier)
             return
         }
         schedule()
@@ -81,7 +81,7 @@ enum BearyBackgroundRefresh {
         do {
             try BGTaskScheduler.shared.submit(request)
         } catch {
-            NSLog("[BearyBackgroundRefresh] schedule failed: %@", error.localizedDescription)
+            BearyLog.debug(tag: "BearyBackgroundRefresh", "schedule failed: %@", error.localizedDescription)
         }
     }
 
