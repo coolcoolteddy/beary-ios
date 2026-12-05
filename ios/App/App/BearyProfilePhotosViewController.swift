@@ -183,30 +183,18 @@ final class BearyProfilePhotosViewController: UIViewController {
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
-    private let topBarView = UIView()
-
-    private lazy var backButton: UIButton = {
-        let buttonValue = UIButton(type: .custom)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        buttonValue.tintColor = BearyColors.ink
-        buttonValue.accessibilityLabel = "返回"
-        buttonValue.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
-
-    private let titleLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.ink
-        labelValue.textAlignment = .center
+    /// 共用件 BearyTopBar：返回＋标题走共享件；标题是动态计数
+    ///（照片 · N 张，见 setTitleTextFaded），初始空、由 updateTitleAndEmpty 填。
+    /// 标题仍允许换到 2 行（见下 numberOfLines），栏高 ≥44、常态 44
+    ///（defaultHigh 等式，见 viewDidLoad），原行为保持。
+    private lazy var topBarView: BearyTopBar = {
+        let bar = BearyTopBar(onBack: { [weak self] in
+            self?.backButtonTapped()
+        })
         // 无障碍：标题允许换到 2 行——长标题＋计数在左右限位内先换行，
         // 而不是单行直接截断；纵向仍由 cappedFont 封顶，见顶栏约束。
-        labelValue.numberOfLines = 2
-        return labelValue
+        bar.titleLabel.numberOfLines = 2
+        return bar
     }()
 
     private lazy var collectionView: UICollectionView = {
@@ -343,11 +331,7 @@ final class BearyProfilePhotosViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
-        topBarView.translatesAutoresizingMaskIntoConstraints = false
-        topBarView.backgroundColor = BearyColors.bg
         view.addSubview(topBarView)
-        topBarView.addSubview(backButton)
-        topBarView.addSubview(titleLabel)
         view.addSubview(collectionView)
         view.addSubview(emptyLabel)
         view.addSubview(emptyRetryButton)
@@ -385,16 +369,11 @@ final class BearyProfilePhotosViewController: UIViewController {
             // 高；标题上下约束撑高顶栏，默认字号下仍为 44。新增照片逐项
             // 动画的减动效短路已存在，本支不动它。
             topBarView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            backButton.leadingAnchor.constraint(equalTo: topBarView.leadingAnchor, constant: 16),
-            backButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
-            titleLabel.centerXAnchor.constraint(equalTo: topBarView.centerXAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
-            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBarView.topAnchor, constant: 7),
-            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBarView.bottomAnchor, constant: -7),
-            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: topBarView.trailingAnchor, constant: -52),
+            topBarView.titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBarView.topAnchor, constant: 7),
+            topBarView.titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBarView.bottomAnchor, constant: -7),
+            // 标题尾缘仍收 −52（原值）：栏内无右侧钮，件内默认 −16 不收紧亦可，
+            // 但长标题＋计数先换行再截断的口径按原值留着。
+            topBarView.titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: topBarView.trailingAnchor, constant: -52),
             // r26-#4：状态行钉跳转条底部（见上），仍是覆盖层、不顶动网格。
             photosStatusLabel.topAnchor.constraint(equalTo: monthJumpScrollView.bottomAnchor),
             photosStatusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
@@ -428,9 +407,8 @@ final class BearyProfilePhotosViewController: UIViewController {
         // 下移约 478pt 即此所致。给定值等式（defaultHigh）：常规字号下顶栏
         // 钉死 44；大字号时标题的 required 上下不等式把下限抬高，定值等式
         // 让位、栏随字长高，“栏随字长高”意图不动，只把常态高度定下来。
-        let topBarHeight = topBarView.heightAnchor.constraint(equalToConstant: 44)
-        topBarHeight.priority = .defaultHigh
-        topBarHeight.isActive = true
+        // 件内 heightConstraint 本是 required 等式，在此降为 defaultHigh。
+        topBarView.heightConstraint.priority = .defaultHigh
         updateTitleAndEmpty()
         // 第七轮审计 08：权限重验订阅——回前台（对方可能在页开着时取关）、
         // 账号变化、好友关系变化时都重算 own／mutual；值在打开时是新的，
@@ -899,15 +877,15 @@ final class BearyProfilePhotosViewController: UIViewController {
     /// 未进窗口时直设终值。audit20-A13：旧版先换字再 alpha 0→1 单向淡入，
     /// 旧数字没有淡出，改走 transitionCrossDissolve。
     private func setTitleTextFaded(_ text: String) {
-        guard titleLabel.text != text else { return }
-        guard !UIAccessibility.isReduceMotionEnabled, titleLabel.window != nil else {
-            titleLabel.text = text
-            titleLabel.alpha = 1
+        guard topBarView.titleLabel.text != text else { return }
+        guard !UIAccessibility.isReduceMotionEnabled, topBarView.titleLabel.window != nil else {
+            topBarView.titleLabel.text = text
+            topBarView.titleLabel.alpha = 1
             return
         }
-        titleLabel.alpha = 1
-        UIView.transition(with: titleLabel, duration: BearyMotion.localStateDuration, options: .transitionCrossDissolve, animations: {
-            self.titleLabel.text = text
+        topBarView.titleLabel.alpha = 1
+        UIView.transition(with: topBarView.titleLabel, duration: BearyMotion.localStateDuration, options: .transitionCrossDissolve, animations: {
+            self.topBarView.titleLabel.text = text
         })
     }
 

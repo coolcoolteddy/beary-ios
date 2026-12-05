@@ -3429,8 +3429,11 @@ final class BearyLetterViewController: UIViewController {
     private let isPopper: Bool
     private let isMail: Bool
 
-    private let topBar = UIView()
-    private let backButton = UIButton(type: .system)
+    /// 共用件 BearyTopBar：通知详情顶栏只有返回钮、无栏内标题
+    ///（标题在内容区），title 传 nil。
+    private lazy var topBar: BearyTopBar = BearyTopBar(onBack: { [weak self] in
+        self?.backTapped()
+    })
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
     private let iconContainer = UIView()
@@ -3489,15 +3492,7 @@ final class BearyLetterViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
 
         // 顶栏：详情页同款（44 高、左上角返回 44×44、标题在内容区、不重复）。
-        topBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topBar)
-        backButton.translatesAutoresizingMaskIntoConstraints = false
-        backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        backButton.tintColor = BearyColors.ink
-        backButton.accessibilityLabel = "返回"
-        backButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
-        backButton.bearyAddPressFeedback()
-        topBar.addSubview(backButton)
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.backgroundColor = BearyColors.bg
@@ -3613,11 +3608,6 @@ final class BearyLetterViewController: UIViewController {
             topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            topBar.heightAnchor.constraint(equalToConstant: 44),
-            backButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
             scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),

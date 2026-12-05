@@ -349,26 +349,14 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
 
-        let topBar = UIView()
-        topBar.translatesAutoresizingMaskIntoConstraints = false
+        // 共用件 BearyTopBar：返回＋对方昵称标题走共享件；右侧搜索钮仍由
+        // 本页加进栏里（见下），标题尾缘收到搜索钮左侧。原关闭钮是普通
+        // UIButton(.system)，换件后变 BearyHit44Button，热区变大是预期效果。
+        let topBarTitle = (peer.displayName?.isEmpty == false) ? peer.displayName! : NSLocalizedString("emote.posters.fallback_display_name", comment: "")
+        let topBar = BearyTopBar(title: topBarTitle, onBack: { [weak self] in
+            self?.closeTapped()
+        })
         view.addSubview(topBar)
-        let closeButton = UIButton(type: .system)
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        // 全屏页左上角统一左箭头：此前是 icon_close 叉叉，位置（左上角 44pt）
-        // 不动，只换图与 VoiceOver 文案，行为仍是 onBack 关页。
-        closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = "返回"
-        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        closeButton.bearyAddPressFeedback()
-        topBar.addSubview(closeButton)
-        let titleLabel = UILabel()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .bold))
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.text = (peer.displayName?.isEmpty == false) ? peer.displayName! : NSLocalizedString("emote.posters.fallback_display_name", comment: "")
-        topBar.addSubview(titleLabel)
         // 会话内搜索入口：顶栏右侧放大镜（与返回钮同款 44 热区），点按展开搜索栏。
         searchButton.translatesAutoresizingMaskIntoConstraints = false
         searchButton.setImage(BearyIconImages.image(named: "icon_search", pointSize: 24), for: .normal)
@@ -751,23 +739,13 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topBar.heightAnchor.constraint(equalToConstant: 44),
-            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 44),
-            closeButton.heightAnchor.constraint(equalToConstant: 44),
-            searchButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            searchButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -16),
             searchButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             searchButton.widthAnchor.constraint(equalToConstant: 44),
             searchButton.heightAnchor.constraint(equalToConstant: 44),
-            titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            // 审计：居中标题加左右限位，小屏＋大字体时不与关闭钮重叠（超长截断）。
-            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: 8),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: searchButton.leadingAnchor, constant: -8),
-            // V6：标题加纵向限高——大字号下标题不超出 44 高顶栏（超高按压缩裁剪，不顶开顶栏）。
-            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor),
-            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor),
+            // 审计：居中标题加左右限位，小屏＋大字体时不与返回钮重叠（超长截断）。
+            // 件内已有尾缘 ≤ 栏右 −16，本条收到搜索钮左侧、更紧，起作用的是本条。
+            topBar.titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: searchButton.leadingAnchor, constant: -8),
             tableView.topAnchor.constraint(equalTo: permBannerView.bottomAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
