@@ -71,9 +71,10 @@ enum BearyPlusGate {
     }
 
     /// 被锁住的 Plus 功能点按反馈文案（2026-12-06 06:31 Li 定版）：
-    /// 「小熊正在准备这个功能」。全仓只有这一处写这句文案，各调用点
-    /// 一律走 `requirePlus`／`showComingSoon`，不要各自硬编码。
-    static let comingSoonMessage = "小熊正在准备这个功能"
+    /// 「小熊正在准备这个功能」。中文原文在 Localizable.xcstrings
+    ///（key `plus_gate.coming_soon`），英文为 agent 译法、非 Li 定版；
+    /// 各调用点一律走 `requirePlus`／`showComingSoon`，不要各自硬编码。
+    static let comingSoonMessage = NSLocalizedString("plus_gate.coming_soon", comment: "")
 
     /// 被锁住的 Plus 功能被点按时的统一反馈：只弹 toast，不进 Plus 页、
     /// 不做其他事。仅供已在手边拿到门结果、没有 `MeUser` 可传的调用点
