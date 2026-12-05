@@ -1367,33 +1367,15 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         }
     }
 
-    /// 网页 dfTimeStr 移植：v3 updatedAt 为秒，网页 updated_at 为毫秒，此处按秒换算。
-    /// 2026-11-21 日期完全本地化：相对时间与绝对日期跟 App 语言（见 BearyLocalizedDate），
-    /// 中文输出与改前一致（昨天仍补零 HH:mm，W9 定版口径不变）；今天／昨天判定与
-    /// 显示沿用既有北京日历／GMT+8 口径（扫荡 B 定版），本支只改语言、不动时区。
-    /// 2026-11-25 Li 定去“前”：分钟／小时走日记版 helper（X 分钟／X 小时）。
+    /// 草稿箱时间与全站统一：7 天口径走 BearyVisibilityText.publishedRelativeString
+    /// （7 天内相对时间，7 天外绝对时间；与私信／通知行同款）。
+    /// 旧口径是本地实现：2–7 天直接显示“M月d日”、7 天外无年份，与全站不一致。
+    /// v3 updatedAt 为秒，转毫秒后传入；无效值回落 feedTimeString，
+    /// 与卡片／详情同款兜底。签名与三处调用点不动。
     private func draftTimeText(updatedAtSeconds: TimeInterval) -> String {
-        let date = Date(timeIntervalSince1970: updatedAtSeconds)
-        let now = Date()
-        let diff = now.timeIntervalSince(date)
-        if diff < 3600 {
-            let minutes = max(1, Int(floor(diff / 60)))
-            return BearyLocalizedDate.diaryMinutesString(minutes)
-        }
-        // 扫荡 B：今天/昨天判定走北京日历，与显示的北京时区一致。
-        // 旧口径用 Calendar.current（设备时区）：设备时区非北京时，跨北京午夜
-        // 前后会把“昨天”误判成“今天”（或反之），而显示的 HH:mm/M月d日又是
-        // 北京时间，两处口径打架；本处与回收站 TrashText.deletedLabel 对齐。
-        let calendar = BearyBeijingDay.calendar
-        if calendar.isDateInToday(date) {
-            let hours = Int(floor(diff / 3600))
-            return BearyLocalizedDate.diaryHoursString(hours)
-        }
-        if calendar.isDateInYesterday(date) {
-            // W9：原生定版统一补零（HH:mm），不再以网页昨天 H:mm 口径为准。
-            return BearyLocalizedDate.yesterdayWord(timeZone: BearyLocalizedDate.gmt8) + " " + BearyLocalizedDate.timeStringPadded(from: date, timeZone: BearyLocalizedDate.gmt8)
-        }
-        return BearyLocalizedDate.monthDayString(from: date, timeZone: BearyLocalizedDate.gmt8)
+        let ms = Int(updatedAtSeconds * 1000)
+        return BearyVisibilityText.publishedRelativeString(publishedAtMs: ms)
+            ?? BearyDiaryCardCell.feedTimeString(ms: ms)
     }
 
     // MARK: - 退场守卫与退场（入场面板动画走系统 sheet，卡片入场见 tryPlayEntrance）
