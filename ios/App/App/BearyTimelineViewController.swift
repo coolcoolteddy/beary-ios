@@ -442,7 +442,6 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         super.init(frame: frame)
         // 周/月视图日历卡底色均与页面背景同色（见 render 处注释）。
         backgroundColor = BearyColors.bg
-        layer.applyLineBorder()
         layer.cornerRadius = BearyCorners.single
         layer.masksToBounds = true
 
@@ -521,6 +520,14 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         titleRow.alignment = .center
         let titleSpacer = UIView()
         titleSpacer.translatesAutoresizingMaskIntoConstraints = false
+        // 年月标题左缘对齐时间线左侧 36pt：卡片在表头栈内左偏 16pt，
+        // outer 内边距 lg=16pt，标题行再补 xs=4pt → 16+16+4=36，
+        // 与日记卡左缘（36pt）与日分隔头（36pt）齐平；星期头行与
+        // 日期网格不动。
+        let titleLeadingSpacer = UIView()
+        titleLeadingSpacer.translatesAutoresizingMaskIntoConstraints = false
+        titleLeadingSpacer.widthAnchor.constraint(equalToConstant: BearySpace.xs).isActive = true
+        titleRow.addArrangedSubview(titleLeadingSpacer)
         titleRow.addArrangedSubview(titleTextStack)
         titleRow.addArrangedSubview(titleSpacer)
         titleRow.addArrangedSubview(todayButton)
@@ -605,11 +612,6 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
 
     required init?(coder: NSCoder) {
         return nil
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        layer.bearyDynamicBorderColor = BearyColors.line
     }
 
     /// 年月标题只在值变化时更新：同月内切日期标题值不变时不重复赋值、
