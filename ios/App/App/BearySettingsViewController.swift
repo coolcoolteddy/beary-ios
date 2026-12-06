@@ -1233,7 +1233,7 @@ final class BearySettingsViewController: UIViewController {
         let dataUsageButton = UIButton(type: .custom)
         dataUsageButton.accessibilityLabel = "数据用量"
         dataUsageButton.addTarget(self, action: #selector(openDataUsageSettingsPage), for: .touchUpInside)
-        offlineSaveDetailLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        offlineSaveDetailLabel.font = BearyDynamicType.secondaryFont()
         offlineSaveDetailLabel.adjustsFontForContentSizeCategory = true
         offlineSaveDetailLabel.textColor = BearyColors.gray
         offlineSaveDetailLabel.numberOfLines = 0
