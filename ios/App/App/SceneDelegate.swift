@@ -5168,7 +5168,7 @@ private final class BearyComposerSheetPresentationController: UIPresentationCont
                     relayout()
                 } else {
                     let drag = BearySheetDrag.offset(for: translation)
-                    UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: BearySheetDrag.restoreSpringVelocity(velocity: velocity, offset: drag), options: [], animations: restore, completion: { _ in relayout() })
+                    UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: BearySheetDrag.restoreSpringVelocity(velocity: velocity, offset: drag), options: [], animations: restore, completion: { _ in relayout() })
                 }
             }
         case .cancelled, .failed:
@@ -5191,7 +5191,7 @@ private final class BearyComposerSheetPresentationController: UIPresentationCont
                 restore()
                 relayout()
             } else {
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [], animations: restore, completion: { _ in relayout() })
+                BearyMotion.springAnimate(animations: restore) { _ in relayout() }
             }
         default:
             break
@@ -5268,7 +5268,7 @@ private final class BearyComposerSheetAnimator: NSObject, UIViewControllerAnimat
             }
             let height = container.bounds.height
             // duration 在减动效时为 0（本 animator 无单独早退分支，靠时长 0 瞬时完成），故仍用 duration 变量。
-            UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [], animations: {
+            UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [], animations: {
                 // 临时诊断（86 包，定根因后删除）：关闭闭包入口。
                 DiagFile.mark("animator-dismiss-closure-enter")
                 fromView.transform = CGAffineTransform(translationX: 0, y: height)
