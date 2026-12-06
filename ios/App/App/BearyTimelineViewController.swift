@@ -4702,12 +4702,10 @@ class BearyTimelineViewController: UIViewController {
             refreshHeaderHeight()
         }
         var parts: [String] = []
-        if let counts = countsValue {
-            let total = counts.total ?? 0
-            let priv = counts.priv ?? 0
-            let pub = counts.pub ?? 0
-            parts.append(String(format: NSLocalizedString("timeline.stats.summary", comment: ""), total, priv, pub))
-        }
+        // 2026-12-06 本地优先收窄：篇数统计行不再分私密／公开（全部日记
+        // 均为私密，timeline.stats.summary 的「公开 %d」恒为 0、已过期）；
+        // 总篇数显示待后续 xcstrings 支补一个「共 %d 篇」单 key 再恢复，
+        // 本支先去掉整段计数，只留连续天数与本月篇数。
         let anyVisibleFailed = visibleKeys.contains { calendarFailed.contains($0) && calendarCache[$0] == nil }
         if !anyVisibleFailed, let primaryKey = primaryStatsMonthKey(), let data = calendarCache[primaryKey] {
             let monthTotal = data.monthTotal ?? 0

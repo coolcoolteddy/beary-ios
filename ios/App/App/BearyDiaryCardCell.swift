@@ -61,15 +61,12 @@ enum BearyFeedIconCache {
 
 // MARK: - 操作行无障碍标签（详情页与卡片共用）
 
-/// 操作行三钮的读屏标签：点赞含状态与计数，零赞只读“点赞”不读数字；
-/// 收藏含状态；分享为功能标签。文案走 action_a11y.* 语义 key。
-/// 零赞不读数字的口径只定这一处，详情页与卡片共用。
+/// 操作行三钮的读屏标签：点赞只读状态（“点赞”/“已点赞”，不读计数，
+/// 2026-12-06 本地优先收窄：点赞计数全删）；收藏含状态；分享为功能标签。
+/// 文案走 action_a11y.* 语义 key。口径只定这一处，详情页与卡片共用。
 enum BearyActionAccessibility {
-    static func labels(liked: Bool, likeCount: Int, bookmarked: Bool) -> (like: String, bookmark: String, share: String) {
-        let likeWord = NSLocalizedString(liked ? "action_a11y.liked" : "action_a11y.like", comment: "")
-        let like = likeCount <= 0
-            ? likeWord
-            : String(format: NSLocalizedString("action_a11y.like_count", comment: ""), likeWord, likeCount)
+    static func labels(liked: Bool, bookmarked: Bool) -> (like: String, bookmark: String, share: String) {
+        let like = NSLocalizedString(liked ? "action_a11y.liked" : "action_a11y.like", comment: "")
         let bookmark = NSLocalizedString(bookmarked ? "action_a11y.bookmarked" : "action_a11y.bookmark", comment: "")
         return (like: like, bookmark: bookmark, share: NSLocalizedString("action_a11y.share", comment: ""))
     }
@@ -272,11 +269,13 @@ final class BearyActionStackView: UIStackView {
 /// 赋值时固化，不重赋即停留在旧主题色）——个人主页 chip 边框深浅切换不
 /// 跟随的问题由此根治，cell 侧不再另起一套遍历重刷（二选一，只此一套）。
 /// 点击层为 BearyHit44Button（视觉仍为整 chip 尺寸，只扩热区）；mine 态：
-/// 底色 hov、边框 ink、计数 ink 粗体；非 mine：底色 surface2、边框 line、计数 gray。
+/// 底色 hov、边框 ink；非 mine：底色 surface2、边框 line。
+/// 2026-12-06 本地优先收窄：chip 去计数改圆——只留一只熊脸（24pt 播放器，
+/// 上下左右各 5pt 内边距，34×34 圆），计数不再显示、不再读屏；
+/// render 的 count 参数只留签名兼容（调用方照常传，内部不再使用）。
 final class BearyEmoteChipView: UIView {
 
     private let row = UIStackView()
-    private let countLabel = UILabel()
     private var emotePlayer: BearyEmoteView?
     private var mineFlag = false
     /// 透明点击层：cell 侧挂 target、写 tag、控 enabled；热区由父类扩到 44。
@@ -292,18 +291,14 @@ final class BearyEmoteChipView: UIView {
         row.spacing = 6
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
-        countLabel.translatesAutoresizingMaskIntoConstraints = false
-        // 计数文本不参与读屏：无障碍名统一读点击层上的整句，防重复读数。
-        countLabel.isAccessibilityElement = false
-        row.addArrangedSubview(countLabel)
         addSubview(row)
         overlayButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(overlayButton)
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 5),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
             overlayButton.topAnchor.constraint(equalTo: topAnchor),
             overlayButton.bottomAnchor.constraint(equalTo: bottomAnchor),
             overlayButton.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -318,7 +313,7 @@ final class BearyEmoteChipView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// pill 形兜底：圆角恒取高的一半，任何高度下都是 pill 形（34 高时即 17）；
+    /// pill 形兜底：圆角恒取高的一半，任何高度下都是圆形（34 高时即 17）；
     /// 即使某路残留 transform 使 bounds 翻倍，显示圆角仍为显示高的一半。
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -326,24 +321,22 @@ final class BearyEmoteChipView: UIView {
             layer.cornerRadius = bounds.height / 2
         }
     }
-    /// 池化渲染：样式/计数/tag 由调用方随后写 overlayButton；key 不变且已在播时
+    /// 池化渲染：样式/tag 由调用方随后写 overlayButton；key 不变且已在播时
     /// 不重播（每次渲染都 play() 会从 0 帧重画描线）、停播时恢复播放；key 变了
-    /// 才换播放器；不重建容器与约束。
+    /// 才换播放器；不重建容器与约束。count 只留签名兼容，不再显示、不再读屏。
     func render(key: String, count: Int, mine: Bool) {
+        _ = count
         mineFlag = mine
-        countLabel.font = BearyDynamicType.numberFont()
-        countLabel.textColor = mine ? BearyColors.ink : BearyColors.gray
-        countLabel.text = "\(count)"
-        // 无障碍名（v28 §八）：表情名＋总数＋已贴／未贴，如「抱抱，12 只，已贴」。
-        // 名字走 BearyText.moodNames（32 熊脸名已进 String Catalog mood.*，跟随系统语言）。
-        // 模板与已贴／未贴走 String Catalog（diary_card.emote_chip_a11y 等）。
-        // 标签挂在整 chip 的点击层上（可交互元素），计数文本本身不参与读屏。
+        // 无障碍名（v28 §八）：表情名进 label，已贴／未贴进 value，
+        // 读屏连读如「抱抱，已贴」。名字走 BearyText.moodNames（32 熊脸名
+        // 已进 String Catalog mood.*，跟随系统语言）；已贴／未贴走
+        // String Catalog（diary_card.emote_chip_posted 等）。标签挂在
+        // 整 chip 的点击层上（可交互元素）。
         let emoteName = BearyText.moodNames[key] ?? key
         let postedState = NSLocalizedString(
             mine ? "diary_card.emote_chip_posted" : "diary_card.emote_chip_not_posted", comment: "")
-        overlayButton.accessibilityLabel = String(
-            format: NSLocalizedString("diary_card.emote_chip_a11y", comment: ""),
-            emoteName, count, postedState)
+        overlayButton.accessibilityLabel = emoteName
+        overlayButton.accessibilityValue = postedState
         if let current = emotePlayer, current.emoteKey == key {
             if current.isPlayingNow == false {
                 current.play()
@@ -473,13 +466,16 @@ class BearyDiaryCardCell: UITableViewCell {
     var onEmoteFailed: (() -> Void)?
     var onShareRequested: ((Entry) -> Void)?
     /// 可见性切换（⋯ 菜单“修改权限”触发）：本人卡片公开↔私密，目标态由控制器按当前模型算。
+    /// 2026-12-06 本地优先收窄：可见性已死；本属性只留作容器接线口，卡片内不触发。
     var onPublishTapped: (() -> Void)?
     /// 卡片菜单举报：仅他人公开卡出现，控制器走 BearyReportFlow。
+    /// 2026-12-06 本地优先收窄：举报已死；本属性只留作容器接线口，卡片内不触发。
     var onReportRequested: ((Entry) -> Void)?
     /// 2026-10-31 卡片 ⋯ 菜单（时间线风格）：控制器弹 actionSheet，管理类操作
     /// （编辑／修改权限／删除／举报）走原 onPublishTapped／onContextMenuEdit／
     /// onContextMenuDelete／onReportRequested 同一路；点赞／收藏／分享是互动，
-    /// 仍留在底部操作行，不进菜单。
+    /// 仍留在底部操作行，不进菜单。2026-12-06 本地优先收窄：修改权限与举报已死，
+    /// 各容器接线随其收窄支清理。
     var onMoreRequested: ((Entry, UIView) -> Void)?
     /// 点头像或作者名：打开作者主页。
     var onAuthorTapped: (() -> Void)?
@@ -506,9 +502,6 @@ class BearyDiaryCardCell: UITableViewCell {
     var onShare: (() -> Void)?
     var onEmoteTap: ((String) -> Void)?
     var onEmoteAdd: (() -> Void)?
-    /// A1（个人主页模式）：非公开卡片点“+”时转发——控制器弹“公开后才能回应”
-    /// toast，不打开选择器；chip 本身已禁用，点按无事件，故提示只能挂在“+”钮上。
-    var onEmoteAddNotPublic: (() -> Void)?
     var onQuoteTap: (() -> Void)?
     var onFoldToggle: (() -> Void)?
     /// N7 主页图片灯箱：图片条点按回调（keys=本条图 key，index=点按位置），
@@ -553,9 +546,6 @@ class BearyDiaryCardCell: UITableViewCell {
         quoteFailedIds = []
         quoteLoadingIds = []
         quoteCacheOrder = []
-        // 账号/刷新失效：互关验证结果与引用缓存同清，下次按现行关系重验。
-        quoteMutualAccessBuckets = [:]
-        emoteMutualAccessBuckets = [:]
     }
 
     /// 换桶：桶变了才清空（同桶重调不丢缓存）；Feed 切号与冷启动首桶均走这里。
@@ -608,7 +598,6 @@ class BearyDiaryCardCell: UITableViewCell {
         quoteCache.removeValue(forKey: quoteId)
         quoteCacheOrder.removeAll { $0 == quoteId }
         quoteFailedIds.remove(quoteId)
-        invalidateQuoteMutualAccess(forQuoteId: quoteId)
     }
 
     /// 定向失效：被引篇删除/转非公开时清掉该篇在全部桶里的引用缓存与失败态，
@@ -620,83 +609,18 @@ class BearyDiaryCardCell: UITableViewCell {
         }
         quoteFailedIds.remove(id)
         quoteLoadingIds.remove(id)
-        invalidateQuoteMutualAccess(forQuoteId: id)
     }
 
-    /// 仅好友引用互关验证结果（跳动审计第 6 条）：已确认互关的引用按账号分桶保存。
-    /// 键 "authorId:quoteId"，只记本次 viewer 对该引用的访问结论，不改写原日记的
-    /// 可见性字段。重配时命中即直接落全文，不再发请求、不再触发行重载，检查-重载
-    /// 循环到此终止。失效见 resetQuoteFetchState（账号/刷新）、invalidateQuote
-    /// （被引篇可见性变化）、invalidateQuoteMutualAccess（关系变化）。
-    private static var quoteMutualAccessBuckets: [String: Set<String>] = [:]
-    private static func quoteMutualAccessKey(authorId: Int, quoteId: String) -> String {
-        "\(authorId):\(quoteId)"
-    }
-
-    /// 读：当前账号桶里该（作者，引用）是否已验证互关。
-    static func hasQuoteMutualAccess(authorId: Int, quoteId: String) -> Bool {
-        quoteMutualAccessBuckets[currentQuoteBucket()]?.contains(quoteMutualAccessKey(authorId: authorId, quoteId: quoteId)) == true
-    }
-
-    /// 写：互关回包确认后记下，供重配时直接落全文。
-    static func markQuoteMutualAccess(authorId: Int, quoteId: String) {
-        quoteMutualAccessBuckets[currentQuoteBucket(), default: []].insert(quoteMutualAccessKey(authorId: authorId, quoteId: quoteId))
-    }
-
-    /// 关系变化失效：取关/拉黑/关注变化时清掉当前桶里该作者的全部验证标记；
-    /// authorId 为 nil 时清当前桶全部（保守清理，与 quoteCache 同口径）。
+    /// 2026-12-06 本地优先收窄：互关验证已死（引用只引自己的、回应只贴
+    /// 自己的，不再查互关）。两个失效入口只留空壳，供 BearyFriends /
+    /// BearyNativeCommon 的关系变化清理调用（那两处随社交删除一并清掉后，
+    /// 本空壳再删）；引用互关缓存与回应互关缓存已整段删掉。
     static func invalidateQuoteMutualAccess(forAuthorId authorId: Int? = nil) {
-        let bucket = currentQuoteBucket()
-        guard var marks = quoteMutualAccessBuckets[bucket] else { return }
-        if let authorId = authorId {
-            let prefix = "\(authorId):"
-            marks = marks.filter { !$0.hasPrefix(prefix) }
-        } else {
-            marks.removeAll()
-        }
-        quoteMutualAccessBuckets[bucket] = marks
+        _ = authorId
     }
 
-    /// 被引篇可见性失效：删/转非公开时清掉该 quoteId 在全部桶里的验证标记。
-    static func invalidateQuoteMutualAccess(forQuoteId quoteId: String) {
-        guard !quoteId.isEmpty else { return }
-        let suffix = ":\(quoteId)"
-        for bucket in quoteMutualAccessBuckets.keys {
-            // Set 没有 removeAll(where:)（只有无参版），用 filter 重建集合。
-            if var marks = quoteMutualAccessBuckets[bucket] {
-                marks = marks.filter { !$0.hasSuffix(suffix) }
-                quoteMutualAccessBuckets[bucket] = marks
-            }
-        }
-    }
-
-    /// 仅好友回应互关验证结果（v15）：作者 id → 是否互关，按账号分桶保存
-    /// （桶 key 与引用缓存同款 currentQuoteBucket：当前登录用户 id，游客 guest）。
-    /// 只记本次 viewer 对该作者的互关结论；未知时 fail-closed（不放行），
-    /// 由 refreshEmoteMutualAccessIfNeeded 按需查 fetchFollowState 补齐。
-    /// 失效见 resetQuoteFetchState（账号/刷新）、invalidateEmoteMutualAccess
-    /// （关系变化：取关/拉黑与引用标记同清）。
-    private static var emoteMutualAccessBuckets: [String: [Int: Bool]] = [:]
-
-    /// 读：当前账号桶里该作者是否已验证互关（nil＝未知，需发请求）。
-    static func emoteMutualAccess(for authorId: Int) -> Bool? {
-        emoteMutualAccessBuckets[currentQuoteBucket()]?[authorId]
-    }
-
-    /// 写：互关回包确认后记下（含否定结论，防重配反复发请求）。
-    static func setEmoteMutualAccess(_ mutual: Bool, for authorId: Int) {
-        emoteMutualAccessBuckets[currentQuoteBucket(), default: [:]][authorId] = mutual
-    }
-
-    /// 关系变化失效：取关/拉黑时清掉当前桶里该作者的验证结论；
-    /// authorId 为 nil 时清当前桶全部（保守清理，与引用标记同口径）。
     static func invalidateEmoteMutualAccess(forAuthorId authorId: Int? = nil) {
-        let bucket = currentQuoteBucket()
-        if let authorId = authorId {
-            emoteMutualAccessBuckets[bucket]?.removeValue(forKey: authorId)
-        } else {
-            emoteMutualAccessBuckets[bucket] = [:]
-        }
+        _ = authorId
     }
 
     private var currentEntry: Entry?
@@ -736,12 +660,6 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 行数会变，旧档结论不得复用）；超 200 条清库防无界增长。
     private var foldOverflowCache: [String: Bool] = [:]
     /// 回应行当前快照（按 count 降序；chip 点选按下标取 key；成功后由服务端聚合覆盖）。
-    /// 仅好友回应互关态（v15）：当前篇作者是否与 viewer 互关。
-    /// 仅当 currentEntry 为仅好友篇且 viewer 非作者时有效；其余一律 false。
-    /// 由 refreshEmoteMutualAccessIfNeeded 按需查（静态桶缓存＋fetchFollowState），
-    /// emoteMutualCheckEntryId 钉住已查过的篇，复用不再重复发请求。
-    private var emoteMutualFriend = false
-    private var emoteMutualCheckEntryId: String?
     private var currentEmoteList: [EmoteCount] = []
     /// 个人主页模式 chip key 快照（与 currentEmoteList 同序，点选按下标取 key）。
     private var chipKeys: [String] = []
@@ -795,10 +713,6 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 贴 cell 底），故 #360 后截图里仍可见一条粗线。仅个人页容器在
     /// configure 前置 true；其余行、首页模式一律不动；复用时复位。
     var suppressBottomSeparator = false
-    /// 本人个人页可见性图标开关（2026-11-30 Li 定）：仅个人页容器在 configure
-    /// 前按 isOwnProfile 置 true；其余行、首页／时间线／搜索／详情模式一律
-    /// false，不画图标；复用时复位。
-    var profileShowsVisibilityIcon = false
     private var separatorHeightConstraint: NSLayoutConstraint?
     private var headerStackTopConstraint: NSLayoutConstraint?
     private var avatarTopConstraint: NSLayoutConstraint?
@@ -1434,9 +1348,9 @@ class BearyDiaryCardCell: UITableViewCell {
         return v
     }()
 
-    /// 本人个人页可见性图标（2026-11-30 Li 定）：只在本人看自己的个人页时显，
-    /// 非公开档才画——私密 icon_lock／仅好友 icon_friends_lock；
-    /// 公开不画。13×13 灰，跟时间同色。
+    /// 本人个人页可见性图标（2026-11-30 Li 定；2026-12-06 本地优先收窄已删
+    /// 显示逻辑：全部日记都是私密，再无可见性可区分，本视图恒藏、只留占位
+    /// 不动布局）。13×13 灰，跟时间同色。
     private let visibilityIconView: UIImageView = {
         let v = UIImageView()
         v.translatesAutoresizingMaskIntoConstraints = false
@@ -2035,10 +1949,9 @@ class BearyDiaryCardCell: UITableViewCell {
         transform = .identity
         profileFirstRow = false
         suppressBottomSeparator = false
-        profileShowsVisibilityIcon = false
         separatorHeightConstraint?.constant = 0.5
         avatarTopConstraint?.constant = 14
-        // 可见性图标复位，防上一行非公开标串位到下一行。
+        // 可见性图标恒藏（2026-12-06 本地优先收窄：可见性图标已删）。
         visibilityIconView.isHidden = true
         // 置顶标识行复位，防上一行置顶串位到下一行。
         pinRow.isHidden = true
@@ -2086,7 +1999,6 @@ class BearyDiaryCardCell: UITableViewCell {
         onShare = nil
         onEmoteTap = nil
         onEmoteAdd = nil
-        onEmoteAddNotPublic = nil
         onQuoteTap = nil
         onFoldToggle = nil
         onTapImages = nil
@@ -2254,27 +2166,23 @@ class BearyDiaryCardCell: UITableViewCell {
         }
     }
 
-    /// R9 A 卡片部分：只补无障碍标签，不改视觉与热区。点赞含状态与计数
-    /// （“点赞，12”/“已点赞，12”）；零赞时只读“点赞”，与详情口径一致
-    /// （详情零赞不显示数字、读屏名就是“点赞”，旧口径卡片读“点赞，0”）；
-    /// 收藏含状态（“收藏”/“已收藏”）；分享为功能标签“分享”。来源按模式取：feed 走
-    /// currentEntry，profile 走 cellLikedByMe/cellLikeCount/cellBookmarkedByMe；
+    /// R9 A 卡片部分：只补无障碍标签，不改视觉与热区。点赞只读状态
+    /// （“点赞”/“已点赞”，不读计数）；收藏含状态（“收藏”/“已收藏”）；
+    /// 分享为功能标签“分享”。来源按模式取：feed 走
+    /// currentEntry，profile 走 cellLikedByMe/cellBookmarkedByMe；
     /// profile 就地同步时 applyLike 与 applyProfileBookmark 先后各调一次，
     /// 末次调用时三项均为最新值。三行标签现走共享 BearyActionAccessibility.labels，口径只定一处。
     private func refreshActionAccessibility() {
         let liked: Bool
-        let likeCount: Int
         let bookmarked: Bool
         if cardMode == .profile {
             liked = cellLikedByMe
-            likeCount = cellLikeCount
             bookmarked = cellBookmarkedByMe
         } else {
             liked = currentEntry?.likedByMe ?? false
-            likeCount = currentEntry?.likeCount ?? 0
             bookmarked = currentEntry?.bookmarkedByMe ?? false
         }
-        let labels = BearyActionAccessibility.labels(liked: liked, likeCount: likeCount, bookmarked: bookmarked)
+        let labels = BearyActionAccessibility.labels(liked: liked, bookmarked: bookmarked)
         likeButton.accessibilityLabel = labels.like
         bookmarkButton.accessibilityLabel = labels.bookmark
         shareButton.accessibilityLabel = labels.share
@@ -2756,8 +2664,9 @@ class BearyDiaryCardCell: UITableViewCell {
         // Feed 的 configure(with:) 不走本分支，行为不动。
         let guestExpanded = SessionManager.shared.isGuestMode && isExpanded
         actionStack.isHidden = guestExpanded
-        // 自己的日记不显示回应行（renderEmotes 已藏，此处与游客门并列，防本行把它放回）。
-        emoteFlowView.isHidden = guestExpanded || (currentEntry.map(isEntryAuthor) ?? false)
+        // 2026-12-06 本地优先收窄：自己的日记也显示回应行（见 renderEmotes），
+        // 此处只剩游客门。
+        emoteFlowView.isHidden = guestExpanded
         guestLoginPromptButton.isHidden = !guestExpanded
         refreshVisibilityAndSeparator(entry: entry)
         updateDiaryStackSpacing()
@@ -3047,71 +2956,9 @@ class BearyDiaryCardCell: UITableViewCell {
             let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quotePublishedAt, locked: false, visibility: quoteVisibility)
             quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: authorHandle, sourceDateMs: createdAt, sourceTimeZone: quoteTimeZone)
             quoteView.isHidden = false
-            // 审计 2026-11-02 第十节：仅好友档互关通道——先占位（fail-closed），
-            // 服务端 state 确认互关后再补全文；cell 已复用（quoteTapId 已变）时丢弃。
-            if BearyVisibility.isFriendsOnlyValue(quoteVisibility), let quoteId = quoteId, !quoteId.isEmpty, let authorId = quoteAuthorId, SessionManager.shared.isLoggedIn {
-                // 跳动审计第 6 条：已验证互关的引用直接落全文，不再发请求、不再触发
-                // 行重载——重配时不再进入“占位→请求→补全文→重载→重配”循环。
-                // 行高由外层 configure / 回包分支结算，这里只落卡。
-                if BearyDiaryCardCell.hasQuoteMutualAccess(authorId: authorId, quoteId: quoteId) {
-                    presentQuoteCard(
-                        authorName: authorName,
-                        authorAvatar: authorAvatar,
-                        content: content,
-                        images: images,
-                        dims: dims,
-                        createdAt: createdAt,
-                        isPublic: true,
-                        gone: gone,
-                        locked: locked,
-                        quoteId: quoteId,
-                        hostId: hostId,
-                        quoteAuthorId: quoteAuthorId,
-                        quoteIsMine: quoteIsMine,
-                        hostIsPublic: hostIsPublic,
-                        quotePublishedAt: quotePublishedAt,
-                        authorHandle: authorHandle,
-                        quoteVisibility: quoteVisibility,
-                        quoteTimeZone: quoteTimeZone
-                    )
-                    return
-                }
-                BearyAPI.shared.fetchFollowState(userId: authorId) { [weak self] result in
-                    DispatchQueue.main.async {
-                        guard let strongSelf = self, strongSelf.quoteTapId == quoteId else { return }
-                        guard case .success(let state) = result,
-                              (state.mutual ?? false) || ((state.following ?? false) && (state.followedBy ?? false)) else { return }
-                        // 先记标记再落卡：重配/重载期间的再次 configure 即命中缓存路径。
-                        BearyDiaryCardCell.markQuoteMutualAccess(authorId: authorId, quoteId: quoteId)
-                        strongSelf.presentQuoteCard(
-                            authorName: authorName,
-                            authorAvatar: authorAvatar,
-                            content: content,
-                            images: images,
-                            dims: dims,
-                            createdAt: createdAt,
-                            isPublic: true,
-                            gone: gone,
-                            locked: locked,
-                            quoteId: quoteId,
-                            hostId: hostId,
-                            quoteAuthorId: quoteAuthorId,
-                            quoteIsMine: quoteIsMine,
-                            hostIsPublic: hostIsPublic,
-                            quotePublishedAt: quotePublishedAt,
-                            authorHandle: authorHandle,
-                            quoteVisibility: quoteVisibility,
-                                quoteTimeZone: quoteTimeZone
-                        )
-                        strongSelf.updateDiaryStackSpacing()
-                        strongSelf.onNeedsRowReload?()
-                    }
-                }
-            } else {
-                // A2：仅好友异步确认未发起时，此占位为终态，忘掉该键的展开态；
-                // 发起确认时不忘——回包确认互关后重配仍恢复展开。
-                BearyQuoteExpandState.forget(key: expandKey)
-            }
+            // 2026-12-06 本地优先收窄：仅好友档已死（引用只引自己的旧日记，
+            // 不再有他人仅好友引用可看），互关确认通道整段删掉；此占位为终态。
+            BearyQuoteExpandState.forget(key: expandKey)
             return
         case .full:
             break
@@ -3488,26 +3335,16 @@ class BearyDiaryCardCell: UITableViewCell {
 
     private func updateLikeButton() {
         let liked = currentEntry?.likedByMe ?? false
-        let countValue = currentEntry?.likeCount ?? 0
         let heartImage = BearyFeedIconCache.image(named: liked ? "icon_heart_fill" : "icon_heart", pointSize: 24) ?? BearyFeedIconCache.image(named: "icon_heart", pointSize: 24)
         likeButton.setImage(heartImage, for: .normal)
-        // 计数位宽度由显式约束定，不靠按钮固有宽：按钮固有宽不含标题边距，
-        // 栈按固有宽给帧时标题框只剩边距差，数字会被裁成左半弧。
-        // 2026-10-29 Li 定：赞为 0 时只隐藏数字（图标保留且仍可点按，保留点赞入口），
-        // 宽度只剩图标宽，不留数字位；时间线按数显隐（图标＋数字同藏）的地方不动。
+        // 2026-12-06 本地优先收窄：点赞计数全删，只留爱心开关——
+        // 数字位整个去掉，按钮宽恒为图标宽，不留数字位。
         let imageWidth = heartImage?.size.width ?? 22
-        if countValue <= 0 {
-            setLikeTitle(nil, width: imageWidth)
-        } else {
-            let titleText = "\(countValue)"
-            let titleWidth = ceil((titleText as NSString).size(withAttributes: [NSAttributedString.Key.font: likeButton.titleLabel?.font ?? BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold))]).width)
-            setLikeTitle(titleText, width: imageWidth + 6 + titleWidth)
-        }
+        setLikeTitle(nil, width: imageWidth)
         // 2026-10-29 100 包反馈第 6 项：卡片脚三钮未点亮统一为同一灰
         // （此前爱心未赞为墨色 ink、收藏/分享为灰，三钮色不一致；旧 fixall-cell
-        // 8-9 的“未赞爱心墨色”网页口径就此作废，图标与计数同灰）。
-        // 点亮态爱心为点赞亮红（BearyColors.likeRed = #ff3b30），计数走
-        // destructiveText #C92A2A（2026-12-05 三套审查 H4：亮红 14 regular 白底仅 3.55:1；爱心填色留 likeRed）。
+        // 8-9 的“未赞爱心墨色”网页口径就此作废）。
+        // 点亮态爱心为点赞亮红（BearyColors.likeRed = #ff3b30）。
         likeButton.tintColor = liked ? BearyColors.likeRed : BearyColors.gray
         likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .normal)
         likeButton.imageView?.transform = .identity
@@ -3518,20 +3355,15 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 再播爆点，爆点不被 transform 复位打断）。
     /// 2026-10-29 100 包反馈第 6 项：未赞态两模式统一——爱心与计数同灰
     /// （旧 fixall-cell 8-9 的未赞爱心墨色口径作废）。
-    /// 2026-10-29 Li 定：赞为 0 时只隐藏数字（图标保留且仍可点按），宽度只剩图标宽。
-    /// 已赞态爱心为点赞亮红，计数走 destructiveText（H4 同款，见 updateLikeButton）。
+    /// 2026-12-06 本地优先收窄：点赞计数全删，只留爱心开关，count 参数
+    /// 只留签名兼容（调用方照常传，内部不再使用）。
     private func applyLikeButtonState(liked: Bool, count: Int) {
+        _ = count
         let likedImageName = liked ? "icon_heart_fill" : "icon_heart"
         let likedImage = BearyFeedIconCache.image(named: likedImageName, pointSize: 24)
         likeButton.setImage(likedImage, for: .normal)
         let imageWidth = likedImage?.size.width ?? 22
-        if count <= 0 {
-            setLikeTitle(nil, width: imageWidth)
-        } else {
-            let titleText = "\(count)"
-            let titleWidth = ceil((titleText as NSString).size(withAttributes: [NSAttributedString.Key.font: likeButton.titleLabel?.font ?? BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold))]).width)
-            setLikeTitle(titleText, width: imageWidth + 6 + titleWidth)
-        }
+        setLikeTitle(nil, width: imageWidth)
         likeButton.tintColor = liked ? BearyColors.likeRed : BearyColors.gray
         likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .normal)
         likeButton.imageView?.transform = .identity
@@ -3648,28 +3480,17 @@ class BearyDiaryCardCell: UITableViewCell {
     func refreshPublishRow() {
         refreshMoreRow()
     }
-    /// 卡片底线与可见性图标：底线只在“更多日记”行衔接时塌掉（suppressBottomSeparator），
-    /// 其余一律显；可见性图标见 refreshVisibilityIcon。
+    /// 卡片底线：只在“更多日记”行衔接时塌掉（suppressBottomSeparator），
+    /// 其余一律显。
+    /// 2026-12-06 本地优先收窄：可见性图标整个删掉（全部日记都是私密，
+    /// 再无可见性可区分；仅好友锁 icon_friends_lock 与私密锁 icon_lock
+    /// 一并去掉）。visibilityIconView 仍留在头行栈内、恒藏，不动布局。
     private func refreshVisibilityAndSeparator(entry: Entry) {
+        _ = entry
         separatorView.isHidden = suppressBottomSeparator
         separatorHeightConstraint?.constant = suppressBottomSeparator ? 0 : 0.5
-        refreshVisibilityIcon(entry: entry)
+        visibilityIconView.isHidden = true
         setNeedsLayout()
-    }
-
-    /// 本人个人页可见性图标（2026-11-30 Li 定）：只在 profileShowsVisibilityIcon
-    ///（个人页容器按 isOwnProfile 置）时画；公开不画。
-    private func refreshVisibilityIcon(entry: Entry) {
-        guard profileShowsVisibilityIcon else { visibilityIconView.isHidden = true; return }
-        if entry.isFriendsOnly {
-            visibilityIconView.image = BearyFeedIconCache.image(named: "icon_friends_lock", pointSize: 13)
-            visibilityIconView.isHidden = false
-        } else if entry.isPublic != true {
-            visibilityIconView.image = BearyFeedIconCache.image(named: "icon_lock", pointSize: 13)
-            visibilityIconView.isHidden = false
-        } else {
-            visibilityIconView.isHidden = true
-        }
     }
 
     /// 卡正文字号 16pt（2026-11-29 Li 定；短句 19／长文 16.5 已作废）。
@@ -4414,11 +4235,8 @@ class BearyDiaryCardCell: UITableViewCell {
     /// animatedLayout：用户动作（先行贴/摘、回滚）时 + 钮与已存 chip 随新布局平滑移位
     /// （flow 帧动画，只动位置，不重播已有 chip）；服务端对齐与初始渲染走瞬时。
     private func renderEmotes(animatedLayout: Bool = false) {
-        // 自己的日记不显示回应行（所有可见性、所有 cardMode）：回应只能贴给别人的日记。
-        if let entry = currentEntry, isEntryAuthor(entry) {
-            emoteFlowView.isHidden = true
-            return
-        }
+        // 2026-12-06 本地优先收窄：回应留着给自己用——自己的日记也显示
+        // 回应行（时间线卡片保持原来样式，只加回应行；自己给自己的日记贴熊脸）。
         let list = (currentEntry?.emotes ?? []).sorted(by: { ($0.count ?? 0) > ($1.count ?? 0) })
         let newSignature = BearyEmoteOrder.signature(list.filter { ($0.emote ?? "").isEmpty == false })
         if cellEmoteSignatureValid && newSignature == cellEmoteSignature {
@@ -4571,102 +4389,43 @@ class BearyDiaryCardCell: UITableViewCell {
         }
     }
 
-    /// F7：互动门控与详情一致（首页模式 isPublic == true 才可互动）；先行反馈后
-    /// 在途 chip 全量显示（旧 E3-3 pending 0.6 已废止，点赞/收藏同款口径）。
-    /// A1（个人主页模式）：照抄首页口径——非公开日记的回应 chip 置灰禁用
-    ///（overlay isEnabled=false + chip alpha=0.4），作者本人对自己私密日记
-    /// 的回应同样不放行（无 isMine 例外）；“+”钮只控 busy 不按公开态
-    /// 禁用/置灰，否则非公开提示（见 emoteAddTapped）无从触发。
-    /// 回应点按门（v15）：有效公开篇谁都能贴；仅好友篇只放行互关好友。
-    /// 互关态按作者查（静态桶缓存，未知时 refreshEmoteMutualAccessIfNeeded
-    /// 发 fetchFollowState 补齐；未知＝fail-closed，不放行）。
+    /// 回应点按门（2026-12-06 本地优先收窄）：回应只给自己的日记贴，
+    /// 卡片上全是自己的日记——有 id 即可贴，不再按公开／仅好友／互关设门。
     private var canPostEmoteForCurrentEntry: Bool {
-        guard let entry = currentEntry else { return false }
-        if entry.isPublic == true { return true }
-        return entry.isFriendsOnly && emoteMutualFriend
-    }
-
-    /// 仅好友篇互关态按需补齐：仅好友＋已登录＋非作者时查；其余直接记 false。
-    /// 命中静态缓存即落值；未命中发一次 fetchFollowState（API 层在途去重，
-    /// 同作者并发只发一条），回包写缓存后若仍是本篇即刷新 chip 启用态。
-    /// 调用点在 updateEmoteInteractivity 开头（每次渲染都过一遍，同一篇只查一次）。
-    private func refreshEmoteMutualAccessIfNeeded() {
-        guard let entry = currentEntry, let entryId = cellEntryId, !entryId.isEmpty else { return }
-        guard entry.isFriendsOnly, SessionManager.shared.isLoggedIn, !isEntryAuthor(entry), let authorId = entry.authorId else {
-            emoteMutualFriend = false
-            emoteMutualCheckEntryId = entryId
-            return
-        }
-        if let cached = Self.emoteMutualAccess(for: authorId) {
-            emoteMutualFriend = cached
-            emoteMutualCheckEntryId = entryId
-            return
-        }
-        if emoteMutualCheckEntryId == entryId { return }
-        emoteMutualCheckEntryId = entryId
-        // 先按未知（false）落值，防复用旧篇的互关态串到本篇；回包再纠正。
-        emoteMutualFriend = false
-        BearyAPI.shared.fetchFollowState(userId: authorId) { [weak self] result in
-            DispatchQueue.main.async {
-                let mutual: Bool
-                if case .success(let state) = result {
-                    mutual = (state.mutual ?? false) || ((state.following ?? false) && (state.followedBy ?? false))
-                } else {
-                    mutual = false
-                }
-                Self.setEmoteMutualAccess(mutual, for: authorId)
-                guard let strongSelf = self, strongSelf.cellEntryId == entryId else { return }
-                strongSelf.emoteMutualFriend = mutual
-                strongSelf.updateEmoteInteractivity()
-            }
-        }
+        guard currentEntry != nil, let entryId = cellEntryId, !entryId.isEmpty else { return false }
+        return true
     }
 
     private func updateEmoteInteractivity() {
-        // 互关态先补齐（仅好友篇按需查一次；其余直接记 false，不发请求）。
-        refreshEmoteMutualAccessIfNeeded()
         if cardMode == .profile {
-            // 审计 P0-4：公开态门控（私密篇不放行回应；仅好友篇互关好友可贴，v15）。
-            let emoteOK = canPostEmoteForCurrentEntry
             for sub in emoteFlowView.subviews {
                 if let chip = sub as? BearyEmoteChipView {
-                    chip.overlayButton.isEnabled = emoteOK && !profileDisabled
-                    sub.alpha = emoteOK ? 1.0 : 0.4
+                    chip.overlayButton.isEnabled = !profileDisabled
+                    sub.alpha = 1.0
                 } else if let button = sub as? UIButton {
                     button.isEnabled = !profileDisabled
                 }
             }
             return
         }
-        // 审计 P0-4：公开态门控（私密篇不放行回应；仅好友篇互关好友可贴，v15）。
-        let emoteOK = canPostEmoteForCurrentEntry
         for sub in emoteFlowView.subviews {
             if let button = sub as? UIButton {
                 // 回应在途不再禁用 + 钮（点按即意图，由串行提交器排队发送）。
-                button.isEnabled = emoteOK
-                if emoteOK == false {
-                    button.alpha = 0.4
-                } else {
-                    button.alpha = 1.0
-                }
+                button.isEnabled = true
+                button.alpha = 1.0
                 continue
             }
             guard let chip = sub as? BearyEmoteChipView else { continue }
             let overlay = chip.overlayButton
             // 回应在途不再禁用 chip（点按即意图，由串行提交器排队发送）。
-            overlay.isEnabled = emoteOK
-            if emoteOK == false {
-                sub.alpha = 0.4
-            } else {
-                sub.alpha = 1.0
-            }
+            overlay.isEnabled = true
+            sub.alpha = 1.0
         }
     }
 
     @objc private func emoteChipTapped(_ sender: UIButton) {
         if cardMode == .profile {
-            // A1 纵深守卫：chip 不可贴时本已禁用（点按无事件），此处再拦一道，
-            // 确保私密日记的回应绝不经本路径转发（含作者本人）。
+            // 纵深守卫：无 id 的行不转发（chip 不可贴时本已禁用，点按无事件）。
             if !canPostEmoteForCurrentEntry { return }
             let index = sender.tag
             guard index >= 0, index < chipKeys.count else { return }
@@ -4687,12 +4446,9 @@ class BearyDiaryCardCell: UITableViewCell {
 
     @objc private func emoteAddTapped() {
         if cardMode == .profile {
-            // A1：不可贴回应的卡片点“+”不打开选择器，改走提示回调（控制器弹 toast）
-            // 并返回，杜绝旧静默丢弃；可贴卡片原样走 onEmoteAdd。
-            if !canPostEmoteForCurrentEntry {
-                onEmoteAddNotPublic?()
-                return
-            }
+            // 2026-12-06 本地优先收窄：自己的私密日记也能贴回应，“公开后才能回应”
+            // 的提示与 onEmoteAddNotPublic 回调一并删掉；可贴卡片原样走 onEmoteAdd。
+            if !canPostEmoteForCurrentEntry { return }
             onEmoteAdd?()
             return
         }

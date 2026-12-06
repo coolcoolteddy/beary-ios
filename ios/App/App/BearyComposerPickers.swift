@@ -879,8 +879,8 @@ final class BearyRecipientPickerViewController: UIViewController, UITextFieldDel
 // MARK: - 写日记页选择引用（通顶底 sheet）
 
 /// 选择引用底 sheet（2026-11-17 Li 定：内嵌面板改通顶底部弹窗）：
-/// 内容仍是编辑器自有的 quoteTabStack + quotePanel 两棵视图（行渲染／加载／
-/// 选行逻辑全留在编辑器，不搬家）；本页只负责呈现。走系统底部 sheet
+/// 内容仍是编辑器自有的 quotePanel 视图（行渲染／加载／选行逻辑全留在编辑器，
+/// 不搬家）；本页只负责呈现。走系统底部 sheet
 /// （UISheetPresentationController，见 BearySystemSheet）：通顶高度（系统
 /// sheet 封顶 88% 容器高），点外面收起、下滑关闭均走系统，一律不要 ×。
 /// 关闭一律走 onRequestClose 回编辑器（编辑器跑 setQuotePanelOpen(false)
@@ -892,8 +892,6 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
     var onRequestClose: (() -> Void)?
 
     private let headerTitle = UILabel()
-    /// tab 条宿主：编辑器把 quoteTabStack 挂进来（36 高、左右 16）。
-    let tabHost = UIView()
     /// 面板滚动区：编辑器把 quotePanel 挂进来，内容高由面板内在高定。
     let panelScrollView = BearyCancellableScrollView()
 
@@ -951,26 +949,22 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
         headerTitle.adjustsFontForContentSizeCategory = true
         headerTitle.textColor = BearyColors.ink
 
-        tabHost.backgroundColor = UIColor.clear
         panelScrollView.backgroundColor = UIColor.clear
         panelScrollView.delaysContentTouches = false
 
-        for v in [headerTitle, tabHost, panelScrollView] {
+        for v in [headerTitle, panelScrollView] {
             v.translatesAutoresizingMaskIntoConstraints = false
         }
         view.addSubview(headerTitle)
-        view.addSubview(tabHost)
         view.addSubview(panelScrollView)
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 14）：系统抓手占顶区，标题位置不动；一律不要 ×。
             headerTitle.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 14),
             headerTitle.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             headerTitle.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
-            tabHost.topAnchor.constraint(equalTo: headerTitle.bottomAnchor, constant: 12),
-            tabHost.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            tabHost.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            tabHost.heightAnchor.constraint(equalToConstant: 36),
-            panelScrollView.topAnchor.constraint(equalTo: tabHost.bottomAnchor, constant: 8),
+            // 2026-12-06 本地优先收窄：tab 条已删（赞过／收藏 tab 随社交死），
+            // 滚动区直接接标题下方，不留 tab 条的 36pt 空位。
+            panelScrollView.topAnchor.constraint(equalTo: headerTitle.bottomAnchor, constant: 12),
             panelScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             panelScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             panelScrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
