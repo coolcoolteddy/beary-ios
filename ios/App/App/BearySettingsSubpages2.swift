@@ -1216,11 +1216,6 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
         hintRowView.isHidden = true
         hintRow = hintRowView
         rows.append(hintRowView)
-        // 第 25 轮 59：广场有新日记的提醒不另设开关，纳入上面五类——任一类
-        // 开着才发，五类全关即停；说明放组末行。
-        let plazaNoteLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-        plazaNoteLabel.text = NSLocalizedString("local_notifications.plaza_note", comment: "")
-        rows.append(plazaNoteLabel)
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
     }
 
