@@ -2306,6 +2306,16 @@ final class BearyChromeViewController: UIViewController {
             overlay.layer.mask?.frame = overlay.convert(visible, from: seg)
         }
         CATransaction.commit()
+        // 填色提回最上层：分段器内部视图（段图标＋系统玻璃 pill）会在布局／切段时
+        // 被系统重新排到自加子视图之上（角标同款问题，见 updateMessagesTabBadge）；
+        // 不提回，填色覆盖层会被选中格底色（深色 bg 52%）盖住、白 0.96 被压暗一半
+        // （Li 实测：深色房子填色内约 125 vs 描边 255）。角标仍须在最上，提回后一并提角标。
+        for overlay in bottomFillOverlays {
+            seg.bringSubviewToFront(overlay)
+        }
+        if let badge = messagesBadgeLabel, !badge.isHidden {
+            seg.bringSubviewToFront(badge)
+        }
     }
 
     /// 滑块滑动时让填色跟滑块走：滑块中心从当前位置向目标段中心插值，遮罩每帧
