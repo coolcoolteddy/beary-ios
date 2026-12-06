@@ -171,8 +171,12 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
         buttonStack.spacing = BearySpace.lg
-        // 栈比内容高时多余高度只拉大间距，不拉长按钮：默认 .fill 会把多余高度
-        // 全塞给最后一个按钮（破坏性按钮常垫底，136 上实测被拉到约 74pt，应为 44pt）。
+        // 136 同款旧 bug：默认 .fill 会把多余高度全塞给最后一个按钮（破坏性按钮
+        // 常垫底，136 上实测被拉到约 74pt，应为 44pt）；改 .equalSpacing 自称修掉，
+        // 但 138 截图实证：只有一个 arranged subview（分组卡）时 .equalSpacing
+        // 照样拉伸卡片、卡内 .fill 再把多余全塞给末行，删除行仍约 74pt。
+        // 真正的修法在底锚（下）：改 lessThanOrEqualTo，栈贴内容高、不拉伸卡片；
+        // .equalSpacing 保留（toggle＋卡片两子视图时只拉大间距）。
         buttonStack.distribution = .equalSpacing
         if let toggleCard {
             buttonStack.addArrangedSubview(toggleCard)
@@ -254,7 +258,11 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         NSLayoutConstraint.activate([
             buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            // 底锚用 ≤ 不用 ==：sheet 高常被高估约 25–30pt（2026-12-06 138 截图
+            // 实测：内容 204pt、sheet 约 229pt），== 会把多余高度塞进按钮栈、
+            // 再塞进分组卡末行（删除行约 74pt）；≤ 让栈贴内容高，多余只留
+            // 底部空白，各行保持 44pt。
+            buttonStack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
     }
 

@@ -151,7 +151,7 @@ final class BearyOriginalUploadSheetViewController: UIViewController, BearySyste
         ])
     }
 
-    /// 选项行（2026-11-30 Li 定分组口径）：行本身透明、卡片供底与描边；
+    /// 选项行（2026-11-30 Li 定分组口径）：行本身透明、卡片供底（无描边，微明度区分）；
     /// 左列标题 15 半粗＋副文案 12 灰；非 Plus 的原图行右端挂皇冠（与个人页
     /// 皇冠同款资产），点按后走 Plus 提示。
     private func configureOptionButton(_ button: UIButton, title: String, subtitle: String, showsCrown: Bool) {

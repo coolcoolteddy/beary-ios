@@ -99,11 +99,10 @@ enum BearyColors {
     static var topBar: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? BearyColors.surface1.resolvedColor(with: t) : .white } }
     /// 底部弹窗内分组卡片底（Threads 式分组，2026-11-30 Li 定）：
     /// 浅色纯白／深色 surface2。弹窗底是实色 surface3（浅 #F5F5F5／深
-    /// #18181C），浅色 surface2 #EAEAEA 与之仅约 1.10:1、看不出卡片边界；
-    /// 本 token 浅色走纯白（对弹窗底约 1.09:1，再加 1pt ink 25% 描边
-    /// 约 1.78:1 框出卡片）、深色走 surface2（对弹窗底约 1.13:1，同款
-    /// 描边约 2.22:1）。卡片边界主要靠描边＋圆角剪影＋16pt 边距认出，
-    /// 不是只靠底色差。
+    /// #18181C），浅色 surface2 #EAEAEA 与之仅约 1.10:1、看不出卡片边界，
+    /// 故本 token 浅色走纯白（对弹窗底约 1.09:1）、深色走 surface2（对
+    /// 弹窗底约 1.13:1）。卡片无描边（2026-12-06 Li 定：分层只用颜色
+    /// 微明度区分，不加描边框）；边界靠这点底色差＋圆角剪影＋16pt 边距认出。
     static var sheetCard: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 36.0/255.0, green: 36.0/255.0, blue: 42.0/255.0, alpha: 1) : .white } }
     /// 时间线可见性裸图标灰：浅色保持 v3 值 #8e8e93；深色纯黑底上该值
     /// 对比偏弱，改走 BearyColors.gray（深色约 0.66 白）。时间文字仍走
