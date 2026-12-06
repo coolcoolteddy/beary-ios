@@ -620,7 +620,7 @@ final class BearyDetailViewController: UIViewController {
         st.isHidden = true
         return st
     }()
-    /// 标签行（卡片同款：chip 高 28、圆角 14、surface2 底、13pt 字；
+    /// 标签行（卡片同款：chip 高 28、圆角 14、gray 字色、无底、13pt 字；
     /// 无标签时整行隐藏、不占位）。落点 = 位置行之后、操作行之前，与卡片同序。
     private lazy var detailTagsStack: UIStackView = {
         let st = UIStackView()
@@ -1285,16 +1285,14 @@ final class BearyDetailViewController: UIViewController {
         }
         let chipHeight: CGFloat = 28
         for tag in tags {
-            let chip = UIButton(type: .system)
-            chip.translatesAutoresizingMaskIntoConstraints = false
-            chip.setTitle("#" + tag, for: .normal)
-            chip.titleLabel?.font = BearyDynamicType.secondaryFont()
-            chip.setTitleColor(BearyColors.ink, for: .normal)
-            chip.backgroundColor = BearyColors.surface2
-            chip.layer.cornerRadius = chipHeight / 2
-            chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow
+            let chip = BearyTagChip.make(
+                tag: tag,
+                cornerRadius: 14, // beary-lint: allow
+                contentInsets: UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10), // beary-lint: allow
+                target: self,
+                action: #selector(detailTagChipTapped(_:))
+            )
             chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
-            chip.addTarget(self, action: #selector(detailTagChipTapped(_:)), for: .touchUpInside)
             chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
             detailTagsStack.addArrangedSubview(chip)
         }

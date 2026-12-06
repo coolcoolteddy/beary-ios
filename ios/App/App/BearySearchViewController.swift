@@ -3729,7 +3729,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             bodyRow.addArrangedSubview(thumbWrap)
         }
 
-        // 标签行（卡片同款：chip 高 28、圆角 14、surface2 底、13pt 字）：
+        // 标签行（卡片同款：chip 高 28、圆角 14、gray 字色、无底、13pt 字）：
         // 有标签时拼在正文行之后（与卡片同序）；无标签时整行不拼、不占位。
         // 行是每次重建的，不走复用复位。
         let tags = entry.tags?.filter { !$0.isEmpty } ?? []
@@ -3742,16 +3742,14 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             tagsStack.alignment = .center
             let chipHeight: CGFloat = 28
             for tag in tags {
-                let chip = UIButton(type: .system)
-                chip.translatesAutoresizingMaskIntoConstraints = false
-                chip.setTitle("#" + tag, for: .normal)
-                chip.titleLabel?.font = BearyDynamicType.secondaryFont()
-                chip.setTitleColor(BearyColors.ink, for: .normal)
-                chip.backgroundColor = BearyColors.surface2
-                chip.layer.cornerRadius = chipHeight / 2
-                chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow
+                let chip = BearyTagChip.make(
+                    tag: tag,
+                    cornerRadius: 14, // beary-lint: allow
+                    contentInsets: UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10), // beary-lint: allow
+                    target: self,
+                    action: #selector(searchTagChipTapped(_:))
+                )
                 chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
-                chip.addTarget(self, action: #selector(searchTagChipTapped(_:)), for: .touchUpInside)
                 chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
                 tagsStack.addArrangedSubview(chip)
             }
