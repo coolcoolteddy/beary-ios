@@ -3682,6 +3682,14 @@ class BearyProfileViewController: UIViewController {
             && coverBlurImageView.alpha == snapshot.blurAlpha
     }
 
+    /// 模型行数（与 numberOfRowsInSection 同口径）：骨架屏恒 3 行，否则
+    /// 展示行 + 更多按钮行 + 空占位行 + 拉黑提示行。layoutHeaderForced
+    /// 的行数一致性守卫用，不走 cell 创建、无副作用。
+    private func expectedProfileRowCount() -> Int {
+        if showingProfileSkeleton { return profileSkeletonRowCount }
+        return displayedEntries.count + (diaryMoreButtonVisible ? 1 : 0) + (showsOwnEmptyPlaceholder ? 1 : 0) + (showsBlockedPlaceholder ? 1 : 0)
+    }
+
     private func layoutHeaderForced(widthValue: CGFloat) {
         // 弹性封面复位：强制量高须按自然态（180/0）量，拉伸态量出的高度会虚增
         // （下拉刷新回包时量高即此场景）；量高后把快照的拉伸态恢复（见上），
@@ -3715,6 +3723,18 @@ class BearyProfileViewController: UIViewController {
         headerView.frame = CGRect(origin: .zero, size: targetSize)
         guard oldSize != targetSize else {
             // 尺寸未变：frame 已是目标尺寸，不重装表头。
+            updateUnderlinePosition(animated: false)
+            return
+        }
+        // 138 闪退纵深防御（照时间线 reloadDayPanelSectionIfRenderedMatches）：
+        // 表当前已渲染行数须与模型行数一致才走 begin/endUpdates 动画重装表头；
+        // 对不上说明另一路更新刚改了数据源还没 reload，此时 endUpdates 会
+        // Invalid_Number_Of_Rows_In_Section 直接 abort。不一致时直接重装表头
+        // ＋ reloadData 同步行数，不走动画分支。
+        if hadHeader, tableView.numberOfSections == 1,
+           tableView.numberOfRows(inSection: 0) != expectedProfileRowCount() {
+            tableView.tableHeaderView = headerView
+            tableView.reloadData()
             updateUnderlinePosition(animated: false)
             return
         }
@@ -4487,6 +4507,10 @@ class BearyProfileViewController: UIViewController {
                 // 此处只清本地快照/旧模型残留，不闪一下旧列表；提示行由
                 // showsBlockedPlaceholder 按 profile 标记出。
                 diaryEntries = []
+                // 138 闪退同款调序：先 reloadData 同步表行数（模型已清 0 行，
+                // 提示行由 showsBlockedPlaceholder 出），再调 applyProfile()
+                //（末尾 layoutHeaderForced 走 begin/endUpdates）。
+                tableView.reloadData()
             }
             applyProfile()
             // 头快照：资料回包即写盘（名/handle/头像/封面/篇数/签名/皇冠/
@@ -7038,13 +7062,15 @@ class BearyProfileViewController: UIViewController {
         // 签名/皇冠/回应墙），网络回包后 applyProfile 用新资料重画。
         if !profileFromNetwork, let header = snap.header, header.profileId == pageTargetId {
             profile = header.asProfile()
-            applyProfile()
-            // 快照调序（2026-12-01 截图测试 r21 抓到的闪退）：
-            // 上面已把数据源 0 → N 行，先 reloadData 同步表行数，再
-            // renderSignature（经 layoutHeaderForced 走 begin/endUpdates），
-            // 否则 endUpdates 时表里还是 0 行、数据源已是 N 行，UIKit 抛
-            // Invalid_Number_Of_Rows_In_Section 直接 abort。
+            // 138 闪退调序：上面已把数据源 0 → N 行，先 reloadData 同步表行数，
+            // 再调任何可能进 layoutHeaderForced 的函数。旧路 reloadData 在
+            // applyProfile() 之后（r21 只盖住了后面的 renderSignature），而
+            // applyProfile() 末尾即调 layoutHeaderForced，其 animate 分支走
+            // begin/endUpdates——表里还是骨架 3 行、模型已是 4 行，UIKit 抛
+            // Invalid_Number_Of_Rows_In_Section 直接 abort。进页转场中首帧
+            // 渲染前即闪，用户连骨架屏都看不到。
             tableView.reloadData()
+            applyProfile()
             renderSignature()
             didApply = true
         }
