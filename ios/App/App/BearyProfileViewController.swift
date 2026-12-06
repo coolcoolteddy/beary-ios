@@ -3975,17 +3975,9 @@ class BearyProfileViewController: UIViewController {
         // 标题仍是“关注”，点按走重试（见 followButtonTapped 占位分支）。
         let isPlaceholder = followState == nil && followStateFirstLoadFailed
         let effectiveState = followState ?? (isPlaceholder ? .none : nil)
-        // 开发者模式关注态速切（仅内存，只改渲染）：0 未关注 / 1 已关注 / 2 被关注 / 3 互关。
+        // 开发者模式关注态速切（仅内存，只改渲染；共享入口 BearyFollowButton）。
         // 真实态仍在 followState / confirmedFollowState 里，点按已禁（见 followButtonTapped）。
-        let overrideState: BearyFollowState? = {
-            switch BearyDevPreviewState.followStateOverride {
-            case 0: return .none
-            case 1: return .following
-            case 2: return .followedBy
-            case 3: return .mutual
-            default: return nil
-            }
-        }()
+        let overrideState = BearyFollowButton.devOverrideState()
         let displayState = overrideState ?? effectiveState
         guard !isOwnProfile, viewerUserIdValue != nil, !followBlockedByMe,
               let state = displayState,
