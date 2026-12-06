@@ -6966,6 +6966,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
 
     func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
         // 写一笔行：估算 84pt（输入框 48 + 上下各 12 + 间距），自动行高随后按实际纠正。
+        // 2026-12-06 起发布钮与输入框同行、不另占一行，估算不变。
         if isComposerRow(indexPath) { return 84 }
         // 固定 estimatedRowHeight 180 与真实行高（纯文字约 170、有图 400+）差近
         // 200pt，滚动中 contentSize 不断修正会漂移；按模型逐行估算。
@@ -7675,6 +7676,11 @@ struct BearyInlineComposerDraft {
 /// 2026-12-01 改版后放在当日面板第 0 行（分组标题正下方）；编辑器页不动。
 /// 轻量化（2026-11-30）：只留输入框＋发布钮，不带工具；要发图、定位、
 /// 表情、标签的去完整编辑器里做；粘贴图片拦截同 #2090 口径，toast 指去写日记页。
+/// 2026-12-06 Li 定：发布钮改图标（icon_send 纸飞机，跟 #3061 评论发送钮
+/// 同一个），默认不显示；有字才在输入框右侧出现、挤占输入框，字删光即消失、
+/// 输入框恢复满宽（搜索框清空钮同款做法）。
+/// 2026-12-06 22:32 Li 发 Threads 录屏定：输入框多行自动长高（字少 48 高
+/// 一行，约 5 行封顶、再多框内滚动），钮贴输入框底部右边对齐，不跟着跑。
 final class BearyInlineComposerView: UIView, UITextViewDelegate {
 
     weak var presenter: UIViewController?
@@ -7695,10 +7701,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     private let placeholderLabel = UILabel()
     private let chipsScrollView = UIScrollView()
     private let chipsStack = UIStackView()
-    private let toolRow = UIStackView()
-    /// 速写器竖栈（buildUI 里存下，供 setToolRowVisible 插回／移出工具行）。
-    private var composerStack: UIStackView?
-    private let publishButton = BearyHit44Button(type: .system)
+    private let publishButton = BearyHit44Button(type: .custom)
     private var textViewHeightConstraint: NSLayoutConstraint?
     private var lastTextViewWidth: CGFloat = 0
 
@@ -7803,35 +7806,32 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
         ])
         chipsScrollView.isHidden = true
 
-        // 轻量化（2026-11-30）：发布行默认收起，聚焦时展开；只剩发布钮，
-        // 右对齐。旧根因：6 个 44pt 固定宽工具钮＋20pt 间距＋发布钮约需
-        // 470pt，远超行宽 370pt，发布钮被压到 0 宽、看不见。
-        toolRow.translatesAutoresizingMaskIntoConstraints = false
-        toolRow.axis = .horizontal
-        toolRow.spacing = BearySpace.xs
-        toolRow.alignment = .center
-        let spacer = UIView()
-        spacer.translatesAutoresizingMaskIntoConstraints = false
-        toolRow.addArrangedSubview(spacer)
-        let publishButtonHeight: CGFloat = 32
+        // 2026-12-06 Li 定：发布钮改图标（icon_send 纸飞机，跟 #3061 评论
+        // 发送钮同一个），默认不显示；有字才在输入框右侧出现、挤占输入框，
+        // 字删光即消失、输入框恢复满宽（搜索框清空钮同款做法）。
+        // 顶行横栈：输入框伸缩、发布钮定宽；UIStackView 会把 isHidden 的
+        // 子视图移出布局，输入框自动占满整行。钮框 44×48（图标 24 居中），
+        // 底对齐（2026-12-06 22:32 Li 定，Threads 回复框同款）：图标中心
+        // 落在末行文字附近，输入框长高时钮贴着底边走，不跟着跑。
         publishButton.translatesAutoresizingMaskIntoConstraints = false
-        publishButton.setTitle(NSLocalizedString("timeline.composer.publish", comment: ""), for: .normal)
-        publishButton.titleLabel?.font = BearyDynamicType.sectionTitleFont()
-        publishButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        publishButton.layer.cornerRadius = publishButtonHeight / 2
-        publishButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
+        publishButton.setImage(BearyFeedIconCache.image(named: "icon_send", pointSize: 24), for: .normal)
+        publishButton.tintColor = BearyColors.ink
+        publishButton.accessibilityLabel = NSLocalizedString("timeline.composer.publish", comment: "")
         publishButton.addTarget(self, action: #selector(didTapPublish), for: .touchUpInside)
         publishButton.bearyAddPressFeedback()
-        toolRow.addArrangedSubview(publishButton)
+        publishButton.isHidden = true
+        let topRow = UIStackView(arrangedSubviews: [boxView, publishButton])
+        topRow.translatesAutoresizingMaskIntoConstraints = false
+        topRow.axis = .horizontal
+        topRow.spacing = BearySpace.sm
+        topRow.alignment = .bottom
         NSLayoutConstraint.activate([
-            publishButton.heightAnchor.constraint(equalToConstant: publishButtonHeight),
+            publishButton.widthAnchor.constraint(equalToConstant: 44),
+            publishButton.heightAnchor.constraint(equalToConstant: Self.minTextHeight),
         ])
-        // 工具行默认收起：buildUI 末尾走 setToolRowVisible(false) 彻底移出栈，
-        // 只靠 isHidden 不够——6 个 44pt 钮的显式宽约束仍活在求解器里，
-        // 会把速写器栈撑到约 404pt、断掉 leading（顶栏左切）。
         updatePublishButton()
 
-        let stack = UIStackView(arrangedSubviews: [boxView, chipsScrollView, toolRow])
+        let stack = UIStackView(arrangedSubviews: [topRow, chipsScrollView])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = BearySpace.sm
@@ -7843,25 +7843,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         updatePlaceholder()
-        composerStack = stack
-        setToolRowVisible(false)
     }
-
-    /// 工具行显隐：藏起时彻底移出求解器（removeArrangedSubview + removeFromSuperview），
-    /// 只靠 isHidden 不够——钮的显式 44pt 宽约束仍活着，会把速写器栈撑到约 404pt、断掉 leading。
-    /// 显示时插回原位（boxView / chipsScrollView 之后，index 2）。
-    private func setToolRowVisible(_ visible: Bool) {
-        guard let stack = composerStack else { return }
-        if visible {
-            if toolRow.superview == nil {
-                stack.insertArrangedSubview(toolRow, at: 2)
-            }
-        } else {
-            stack.removeArrangedSubview(toolRow)
-            toolRow.removeFromSuperview()
-        }
-    }
-
 
     // MARK: - 选中日同步（VC 调）
 
@@ -7905,18 +7887,39 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
 
     // MARK: - 发布
 
-    private var canPublish: Bool {
-        if isPublishing { return false }
+    /// 有可发布内容（字／图）：显隐发布钮的依据，与发布在途无关——
+    /// 发布中文字仍在，钮留着（灰色、点按由 canPublish 守门）。
+    private var hasPublishableContent: Bool {
         if !textView.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
         return !imageItems.isEmpty
+    }
+
+    private var canPublish: Bool {
+        if isPublishing { return false }
+        return hasPublishableContent
     }
 
     private func updatePublishButton() {
         let enabled = canPublish
         publishButton.isEnabled = enabled
-        // 写字才亮橙，平时灰（只改底色与字色，不动布局）。
-        publishButton.backgroundColor = enabled ? BearyColors.orange : BearyColors.surface2
-        publishButton.setTitleColor(enabled ? .white : BearyColors.gray, for: .normal)
+        // 图标钮：平时墨色，发布在途灰色（点按由 canPublish 守门）。
+        publishButton.tintColor = enabled ? BearyColors.ink : BearyColors.gray
+        // 2026-12-06 Li 定：发布钮默认不显示；有内容（字／图）才在输入框
+        // 右侧出现、挤占输入框，内容清空即消失、输入框恢复满宽。UIStackView
+        // 把 isHidden 的子视图移出布局，与 #3061 评论发送钮同款。
+        let shouldShow = hasPublishableContent
+        guard publishButton.isHidden == shouldShow else { return }
+        publishButton.isHidden = !shouldShow
+        // HIG：减弱动效开启时不做位置过渡，直接落位（本文件多处同款口径）。
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.micro, animations: {
+            self.layoutIfNeeded()
+        }) { [weak self] _ in
+            self?.updateTextViewHeight()
+            self?.onHeightChanged?()
+        }
+        // 布局已在动画块里跑完，输入框已是新宽，先同步量一次高
+        // （多行文字收窄后可能多折一行），动画收尾再量一次。
+        updateTextViewHeight()
     }
 
     @objc private func didTapPublish() {
@@ -7946,7 +7949,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
         selectedQuote = nil
         isPublishing = false
         textView.resignFirstResponder()
-        setToolRowVisible(false)
         focusedBackgroundView.alpha = 0
         rebuildChips()
         updatePlaceholder()
@@ -7968,7 +7970,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
 
     func textViewDidBeginEditing(_ textView: UITextView) {
         composerFocused = true
-        setToolRowVisible(true)
         UIView.animate(withDuration: BearyMotion.micro, animations: {
             self.focusedBackgroundView.alpha = 1
         })
@@ -7978,12 +7979,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
 
     func textViewDidEndEditing(_ textView: UITextView) {
         composerFocused = false
-        // 内容全空时发布行收起；有内容时留着（用户点发布不用再聚焦）。
-        if textView.text.isEmpty && imageItems.isEmpty && gifKeys.isEmpty
-            && selectedLocation == nil && selectedTags.isEmpty
-            && mentionedUser == nil && selectedQuote == nil {
-            setToolRowVisible(false)
-        }
+        // 发布钮显隐由内容驱动（updatePublishButton），失焦不另行收起。
         UIView.animate(withDuration: BearyMotion.micro, animations: {
             self.focusedBackgroundView.alpha = 0
         })
