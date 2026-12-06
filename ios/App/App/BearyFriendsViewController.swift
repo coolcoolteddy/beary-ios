@@ -80,14 +80,17 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
     private var needsReloadAfterUserChange = false
     private var loadFailed = false
     // 失败态全量·好友列表：已有内容时刷新失败的非阻断提示条，口径参照
-    // #736 会话列表（常驻于顶栏下方、覆盖在列表顶部之上；只在 loadFailed
-    // 且列表非空时显，空列表仍走居中空态文案，不与本条重复）。失败条不占位、
-    // 不挤压列表：表顶恒贴顶栏，显隐只淡入淡出，列表 frame 与滚动位置全程
-    // 不动，可见行不跳动；不清列表、不丢标题人数。
+    // #736 会话列表（常驻于顶栏下方；只在 loadFailed
+    // 且列表非空时显，空列表仍走居中空态文案，不与本条重复）。失败条占位不覆盖：
+    // 表顶钉条底边、条隐时高 0 折叠，显隐与条同播（见 setRefreshFailedBannerVisible），
+    // 列表行永远不被条盖住；不清列表、不丢标题人数。
     private let refreshFailedBanner = UIView()
     private let refreshFailedLabel = UILabel()
     private let refreshFailedRetryButton = UIButton(type: .system)
-    private var tableViewTopToTopBarConstraint: NSLayoutConstraint?
+    private var tableViewTopToBannerConstraint: NSLayoutConstraint?
+    /// 失败条显隐两档（互斥）：显时高 ≥44，隐时高 0 折叠。
+    private var refreshFailedBannerHeightConstraint: NSLayoutConstraint?
+    private var refreshFailedBannerCollapsedConstraint: NSLayoutConstraint?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -138,13 +141,15 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
         tableView.addSubview(pullView)
         view.addSubview(tableView)
 
-        // 已有内容刷新失败条：覆盖在顶栏下方、列表顶部之上（非弹框、非 toast，
+        // 已有内容刷新失败条：顶栏下方、列表顶部之上（非弹框、非 toast，
         // 失败不消失直至下次成功）；点“重试”只重拉，不改列表与滚动位置。
-        // 覆盖式底色须不透明，否则列表内容会透过半透明条显出来；底色 = bg 上
-        // 叠 12% 语义红，与旧“red 0.12 透在 bg 上”的观感一致（深浅模式各自
-        // 按当前 trait 混合）。
+        // 条占位不覆盖（表顶钉条底边，条隐时高 0 折叠）；收起动画中内容须
+        // 裁在条内，不漏出来。底色须不透明，否则列表内容会透过半透明条显出来；
+        // 底色 = bg 上叠 12% 语义红，与旧“red 0.12 透在 bg 上”的观感一致
+        // （深浅模式各自按当前 trait 混合）。
         refreshFailedBanner.translatesAutoresizingMaskIntoConstraints = false
         refreshFailedBanner.backgroundColor = BearyColors.failureBannerBackground()
+        refreshFailedBanner.clipsToBounds = true
         refreshFailedBanner.isHidden = true
         refreshFailedBanner.alpha = 0
         view.addSubview(refreshFailedBanner)
@@ -199,7 +204,6 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
             refreshFailedBanner.topAnchor.constraint(equalTo: topBar.bottomAnchor),
             refreshFailedBanner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             refreshFailedBanner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            refreshFailedBanner.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             refreshFailedLabel.leadingAnchor.constraint(equalTo: refreshFailedBanner.leadingAnchor, constant: 16),
             refreshFailedLabel.centerYAnchor.constraint(equalTo: refreshFailedBanner.centerYAnchor),
             refreshFailedRetryButton.trailingAnchor.constraint(equalTo: refreshFailedBanner.trailingAnchor, constant: -16),
@@ -219,10 +223,14 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
             firstLoadStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 32),
             firstLoadStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
         ])
-        // 表顶恒贴顶栏：失败条覆盖在列表顶部之上、不占位，故表顶约束只有
-        // 这一条，不随失败条显隐切换，列表 frame 全程不动。
-        tableViewTopToTopBarConstraint = tableView.topAnchor.constraint(equalTo: topBar.bottomAnchor)
-        tableViewTopToTopBarConstraint?.isActive = true
+        // 表顶钉失败条底边：条隐时高 0 折叠、表贴顶栏；条显时表随条下移
+        // （与条同播，不跳变），条再不盖住列表行。
+        tableViewTopToBannerConstraint = tableView.topAnchor.constraint(equalTo: refreshFailedBanner.bottomAnchor)
+        tableViewTopToBannerConstraint?.isActive = true
+        // 失败条显隐两档：初始隐态——高 0 折叠生效、高 ≥44 待用。
+        refreshFailedBannerHeightConstraint = refreshFailedBanner.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        refreshFailedBannerCollapsedConstraint = refreshFailedBanner.heightAnchor.constraint(equalToConstant: 0)
+        refreshFailedBannerCollapsedConstraint?.isActive = true
 
         NotificationCenter.default.addObserver(self, selector: #selector(friendsChanged), name: .bearyFriendsChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(userBlocked(_:)), name: .bearyDidBlockUser, object: nil)
@@ -662,27 +670,36 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
         }
     }
 
+    /// 失败条显隐：条占位（表顶钉条底边），显时表随条下移、隐时表回贴顶栏，
+    /// 与条的淡入淡出同播 0.26s，不跳变；条隐时高 0 折叠（isHidden 的 view
+    /// 仍占约束尺寸，单靠 isHidden 收不掉）。旧口径是覆盖式（条盖在列表
+    /// 顶部之上、表不动）：列表只有 1 行时条把唯一一行的头像＋名字全盖住，
+    /// 顶上人数 1 人、列表却一个人都没有（好友页 1 人零行第三次复发）；
+    /// 占位式改掉它。减动效直设终值；收起动画被新显隐打断时 completion 的
+    /// finished 为 false，不藏条，防新显的条被旧收起动画的 completion 误藏。
     private func setRefreshFailedBannerVisible(_ visible: Bool) {
-        // 覆盖式：只淡入淡出，不碰表顶约束与 contentOffset，列表不跳动。
-        // 减动效直设终值；收起动画被新显隐打断时 completion 的 finished 为
-        // false，不藏条，防新显的条被旧收起动画的 completion 误藏。
+        guard BearyMotion.animated(true) else {
+            refreshFailedBannerHeightConstraint?.isActive = visible
+            refreshFailedBannerCollapsedConstraint?.isActive = !visible
+            refreshFailedBanner.isHidden = !visible
+            refreshFailedBanner.alpha = visible ? 1 : 0
+            view.layoutIfNeeded()
+            return
+        }
         if visible {
             refreshFailedBanner.isHidden = false
-            guard BearyMotion.animated(true) else {
-                refreshFailedBanner.alpha = 1
-                return
-            }
+            refreshFailedBannerCollapsedConstraint?.isActive = false
+            refreshFailedBannerHeightConstraint?.isActive = true
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 self.refreshFailedBanner.alpha = 1
+                self.view.layoutIfNeeded()
             })
         } else {
-            guard BearyMotion.animated(true) else {
-                refreshFailedBanner.alpha = 0
-                refreshFailedBanner.isHidden = true
-                return
-            }
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 self.refreshFailedBanner.alpha = 0
+                self.refreshFailedBannerHeightConstraint?.isActive = false
+                self.refreshFailedBannerCollapsedConstraint?.isActive = true
+                self.view.layoutIfNeeded()
             }, completion: { finished in
                 if finished {
                     self.refreshFailedBanner.isHidden = true
