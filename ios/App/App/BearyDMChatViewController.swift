@@ -2510,8 +2510,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                     }
                     self.reloadPendingRow(key: key)
                     self.sendVoiceMessage(key: key, userId: userId, audioKey: audioKey, duration: duration)
-                case .failure:
-                    self.markVoiceSendFailed(key: key)
+                case .failure(let error):
+                    self.markVoiceSendFailed(key: key, quotaExceeded: error.isStorageQuotaExceeded)
                 }
             }
         }
@@ -2562,8 +2562,9 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     }
 
     /// 语音发送失败态（上传失败／确认未送达）：行留原地、侧边出 alert
-    /// 图标点按重发（文本失败态同款），另 toast 一句。
-    private func markVoiceSendFailed(key: String) {
+    /// 图标点按重发（文本失败态同款），另 toast 一句。存储已满时 toast
+    /// 改报满额原因（图片失败态同款）。
+    private func markVoiceSendFailed(key: String, quotaExceeded: Bool = false) {
         failedSendKeys.insert(key)
         let accountId = storeAccountId
         BearyDMStore.updatePendingStatus(localKey: key, status: .failed, accountId: accountId) { saved in
@@ -2571,7 +2572,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         }
         reloadPendingRow(key: key)
         DispatchQueue.main.async { [weak self] in self?.shakeFailedRow(key: key) }
-        BearyToast.show(in: view, message: NSLocalizedString("dm.voice.send_failed", comment: ""))
+        BearyToast.show(in: view, message: NSLocalizedString(quotaExceeded ? "server_error.storage_quota_exceeded" : "dm.voice.send_failed", comment: ""))
     }
 
     /// 语音待发重发（文本重发不动）：已有 key（上传已成、只发送失败）
@@ -2971,8 +2972,8 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
                     }
                     self.reloadPendingRow(key: key)
                     self.sendImageMessage(key: key, userId: userId, imageKey: imageKey, width: prepared.width, height: prepared.height)
-                case .failure:
-                    self.markImageSendFailed(key: key)
+                case .failure(let error):
+                    self.markImageSendFailed(key: key, quotaExceeded: error.isStorageQuotaExceeded)
                 }
             }
         }
@@ -3025,8 +3026,9 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
     }
 
     /// 图片发送失败态（上传失败／确认未送达）：行留原地、侧边出 alert
-    /// 图标点按重发（文本失败态同款），另 toast 一句。
-    private func markImageSendFailed(key: String) {
+    /// 图标点按重发（文本失败态同款），另 toast 一句。存储已满时 toast
+    /// 改报满额原因（重试也一定失败，用户须先删照片或找 Beary 团队加容量）。
+    private func markImageSendFailed(key: String, quotaExceeded: Bool = false) {
         failedSendKeys.insert(key)
         let accountId = storeAccountId
         BearyDMStore.updatePendingStatus(localKey: key, status: .failed, accountId: accountId) { saved in
@@ -3034,7 +3036,7 @@ final class BearyDMChatViewController: UIViewController, UITableViewDelegate, UI
         }
         reloadPendingRow(key: key)
         DispatchQueue.main.async { [weak self] in self?.shakeFailedRow(key: key) }
-        BearyToast.show(in: view, message: NSLocalizedString("dm.image.send_failed", comment: ""))
+        BearyToast.show(in: view, message: NSLocalizedString(quotaExceeded ? "server_error.storage_quota_exceeded" : "dm.image.send_failed", comment: ""))
     }
 
     /// 图片待发重发（文本重发不动）：已有 key（上传已成、只发送失败）

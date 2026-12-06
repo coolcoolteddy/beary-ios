@@ -1925,6 +1925,9 @@ class BearyEditProfileViewController: UIViewController {
             case "avatar_upload_failed": return "头像上传失败，请重试"
             case "invalid_avatar": return "头像格式不正确，换一张图试试"
             case "cover_too_large": return "这张图太大了，换一张小一点的吧"
+            // 存储已满（服务端 413 storage_quota_exceeded）：头像／封面
+            // 上传被拦，文案与各上传入口共用同一 key（草稿，待 Li 定稿）。
+            case "storage_quota_exceeded": return NSLocalizedString("server_error.storage_quota_exceeded", comment: "")
             default: return "保存失败，请重试"
             }
         default:
