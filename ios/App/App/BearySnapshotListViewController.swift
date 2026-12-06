@@ -23,6 +23,8 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let retryButton = BearyButton.retryPage()
     private let emptyLabel = UILabel()
+    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
+    private var isLoading = false
     private var tableHeightConstraint: NSLayoutConstraint?
 
     /// 量高缓存（快照弹窗卡顿根因，见 updatePreferredContentSize）：
@@ -37,8 +39,9 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     /// 行高 64：时间 17＋副行 12＋行距＋上下留白；表最多露 6 行，超出滚动。
     private static let rowHeight: CGFloat = 64
     private static let maxTableHeight: CGFloat = 384
-    /// 空态表高 76：加载态即按此预留，面板打开就不以 0 高亮相；空态/失败回包后
+    /// 空态表高 76：加载态即按此预留，面板打开就不以 0 高亮相；空态回包后
     /// 高度不变，有行时再按行数长（走底 sheet 同一次尺寸动画）。
+    /// 失败态另加重试钮高（空提示下方 16 间距＋钮高），见 updateTableHeight。
     private static let emptyTableHeight: CGFloat = 76
 
     init(entry: Entry) {
@@ -109,6 +112,11 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         retryButton.isHidden = true
         view.addSubview(retryButton)
 
+        // 加载态：sheet 内加载走小转圈（已定加载态分类，不用三点）。
+        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
+        loadingIndicator.hidesWhenStopped = true
+        view.addSubview(loadingIndicator)
+
         let tableHeight = tableView.heightAnchor.constraint(equalToConstant: Self.emptyTableHeight)
         tableHeightConstraint = tableHeight
         NSLayoutConstraint.activate([
@@ -133,6 +141,10 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
             emptyLabel.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
             emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 32),
             emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
+
+            loadingIndicator.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
+            loadingIndicator.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
+
             retryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             retryButton.topAnchor.constraint(equalTo: emptyLabel.bottomAnchor, constant: 16),
         ])
@@ -192,9 +204,15 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
 
     private func loadSnapshots() {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
+        isLoading = true
+        loadFailed = false
+        loadingIndicator.startAnimating()
+        refreshEmptyState()
         BearyAPI.shared.fetchSnapshots(entryId: entryId) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                self.isLoading = false
+                self.loadingIndicator.stopAnimating()
                 switch result {
                 case .success(let snapshots):
                     self.loadFailed = false
@@ -212,7 +230,10 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     }
 
     private func refreshEmptyState() {
-        if loadFailed {
+        if isLoading {
+            emptyLabel.isHidden = true
+            retryButton.isHidden = true
+        } else if loadFailed {
             emptyLabel.text = NSLocalizedString("snapshot.load_failed", comment: "")
             emptyLabel.isHidden = false
             retryButton.isHidden = false
