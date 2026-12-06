@@ -113,6 +113,13 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
     }
 
+    /// 语义：日组头（时间线分区头／当日面板头／吸顶日头）。定版值：13 bold，scaled
+    /// （2026-12-06 时间线两处修：当日面板头与分区头同一套字，此前分区头与
+    /// 吸顶头 inline 写 bold 13、面板头 inline 写 bold 15＋caption 12，收进本入口）。
+    static func daySectionHeaderFont() -> UIFont {
+        scaledFont(for: UIFont.boldSystemFont(ofSize: 13))
+    }
+
     /// 语义：辅助/时间/提示。沿用值：12 regular，scaled。
     static func captionFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 12))

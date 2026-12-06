@@ -981,7 +981,7 @@ final class BearyTimelineCell: UITableViewCell {
         ])
         return v
     }()
-    /// 底行中段吸宽 spacer（位置左、天气右；无位置时天气仍顶右）。
+    /// 底行中段吸宽 spacer（位置左、天气右；无位置时同藏、天气顶左）。
     private let bottomWeatherSpacer: UIView = {
         let v = UIView()
         v.translatesAutoresizingMaskIntoConstraints = false
@@ -1024,8 +1024,8 @@ final class BearyTimelineCell: UITableViewCell {
         return lb
     }()
     private lazy var timelineLocationLineRow: UIStackView = {
-        // 展示审计 G1-06：底行＝位置左＋天气右（规范 v28 §九表）；天气图标＋文案常驻行内，
-        // 有天气才显，无天气整组只剩位置；位置与天气的显隐由 configure／refreshTimelineLocationRow 定。
+        // 底行＝位置左＋天气右（2026-11-11 定版）；天气图标＋文案有天气才显，
+        // 无地址时地址组同藏、天气顶到左边缘；显隐由 configure／refreshTimelineLocationRow 定。
         let st = UIStackView(arrangedSubviews: [timelineLocationIconView, timelineLocationLabel, bottomWeatherSpacer, bottomWeatherIconView, weatherLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
@@ -1549,8 +1549,8 @@ final class BearyTimelineCell: UITableViewCell {
     /// 位置行刷新走 BearyBottomRow 共享 helper（第十六批第 2 条，卡片／详情同款）；
     /// 时间线是简化变体：无 0.18s 局部过渡（applyResolvedLine 传 animateTransition: false）、
     /// 无底行显隐联动（updateVisibility 只做本行显隐＋间距 0／14 直设）。
-    /// 底行（展示审计 G1-06）：位置左＋天气右；位置与天气的显隐独立——
-    /// 两者皆无才整组隐藏（间距归零），其一在即显示（天气无位置时仍顶右）。
+    /// 底行（2026-11-11 定版）：位置左＋天气右；无地址时天气顶到左边缘
+    /// （地址组同藏）；两者皆无才整组隐藏（间距归零），其一在即显示。
     private func refreshTimelineLocationRow(entry: Entry) {
         guard BearyBottomRow.refreshLocationRow(entry: entry, locationLabel: timelineLocationLabel, updateVisibility: { self.updateTimelineLocationVisibility() }) else { return }
         // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
@@ -1603,10 +1603,17 @@ final class BearyTimelineCell: UITableViewCell {
     /// 有行文即显、无行文整组隐藏；隐藏时其后间距置 0、可见时恢复 14，直设无过渡。
     /// （与标题行同款口径；不归零会多 14pt，与 :1144 注释「栈自动塌掉不留空行」相左，
     /// 以卡片 126 真机实测为准；14 是 #1250 定版，与卡片/详情对齐。）
+    /// 2026-11-11 定版：无地址时天气顶到左边缘——地址组（图标＋文案＋中段
+    /// spacer）随无行文同藏，天气组贴左；有地址时位置左＋天气右。
+    /// （2026-12-06 Li 报：无定位的日记底行只剩一个定位小图标、地址空白——
+    ///  G1-06“天气无位置时仍顶右”口径下图标常驻，改回 11-11 口径。）
     private func updateTimelineLocationVisibility() {
-        // G1-06：底行＝位置左＋天气右，两者皆无才整组隐藏（间距归零），其一在即显示。
+        let hasLocation = !(timelineLocationLabel.text ?? "").isEmpty
         let hasWeather = !bottomWeatherIconView.isHidden
-        let hidden = (timelineLocationLabel.text ?? "").isEmpty && !hasWeather
+        timelineLocationIconView.isHidden = !hasLocation
+        timelineLocationLabel.isHidden = !hasLocation
+        bottomWeatherSpacer.isHidden = !hasLocation
+        let hidden = !hasLocation && !hasWeather
         timelineLocationStack.isHidden = hidden
         cardStackReference?.setCustomSpacing(hidden ? 0 : 14, after: timelineLocationStack)
     }
@@ -7056,28 +7063,20 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         let label = UILabel()
         // R15-L1：当日面板失败时组头出日期旁重试钮（见下方约束分支）。
         var dayPanelFailed = false
-        // L13：当日面板头拆日期加粗 + 计数灰色 12 两段富文本；时间线分区头不变。
+        // 2026-12-06 Li 定：当日面板头与时间线分区头同一套字——粗体 13 灰，
+        // 整行同款（日期＋“· 周日 · 0 篇”后缀不再分两段大小；L13 两段富文本
+        // 口径作废）。只统一字形字号，行文信息与上下边距（16／-4）不动。
         if isDayPanel, let dayKey = selectedDayKey {
             let parts = dayPanelTitleParts(key: dayKey)
             dayPanelFailed = parts.failed
             // R8：日组标题（正文类）走 scaledFont + adjusts。
-            let attributed = NSMutableAttributedString(string: parts.head, attributes: [
-                .font: BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 15)),
-                .foregroundColor: BearyColors.ink,
-            ])
-            if parts.suffix.isEmpty == false {
-                attributed.append(NSAttributedString(string: parts.suffix, attributes: [
-                    .font: BearyDynamicType.captionFont(),
-                    .foregroundColor: BearyColors.gray,
-                ]))
-            }
-            label.attributedText = attributed
+            label.text = parts.head + parts.suffix
         } else {
             label.text = sections[section].title
         }
-        label.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: isDayPanel ? 15 : 13))
+        label.font = BearyDynamicType.daySectionHeaderFont()
         label.adjustsFontForContentSizeCategory = true
-        label.textColor = isDayPanel ? BearyColors.ink : BearyColors.gray
+        label.textColor = BearyColors.gray
         label.numberOfLines = 0
         let holder = UIView()
         holder.addSubview(label)
