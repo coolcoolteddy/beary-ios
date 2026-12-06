@@ -9,4 +9,8 @@
 "account.delete_confirm_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Delete Account"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"注销账户"}}}},
 "account.delete_keep_public_subtitle":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"So people who have read them can revisit them. The author will show as “Deleted user”."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"供曾读过的人回看，作者显示为“已注销用户”"}}}},
 "account.delete_keep_public_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Keep my public diaries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"保留我公开过的日记"}}}},
-"account.deleted_user_display_name":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Deleted user"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已注销用户"}}}}},"version":"1.0"}
+"account.deleted_user_display_name":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Deleted user"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已注销用户"}}}},
+"detail.comments.delete":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Delete this comment"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"删除这条评论"}}}},"detail.comments.empty":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"No comments yet"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"还没有评论"}}}},
+"detail.comments.placeholder":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Write a comment…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"写一条评论……"}}}},
+"detail.comments.send":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Send comment"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"发送评论"}}}},
+"detail.comments.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Comments"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"评论"}}}}},"version":"1.0"}
