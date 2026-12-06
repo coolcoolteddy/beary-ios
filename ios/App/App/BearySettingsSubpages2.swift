@@ -404,7 +404,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
 
     @objc private func clearButtonTapped() {
         guard !isClearing else { return }
-        BearyConfirmSheet.show(from: self, title: "清除所有存储", message: "将清除图片、实况与网络缓存，草稿与日记数据不受影响。确定继续？", actions: [
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.storage.clear_all_title", comment: ""), message: NSLocalizedString("settings.storage.clear_all_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: "清除", style: .destructive, handler: { [weak self] in
                 self?.confirmClear()
             }),
@@ -467,7 +467,7 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
         let qualityRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detail: qualityDetail), button: qualityButton)
         let autoplayOn = BearyLivePhotoAutoplay.isEnabled
         let autoplayDetail = saverOn ? NSLocalizedString("settings.livephoto_autoplay_disabled_by_saver", comment: "") : NSLocalizedString("settings.livephoto_autoplay_detail", comment: "")
-        let (autoplayRow, autoplaySwitch) = bearySettingsSwitchContent(title: "自动播放实况", detail: autoplayDetail, isOn: autoplayOn, target: self, action: #selector(autoplaySwitchChanged(_:)))
+        let (autoplayRow, autoplaySwitch) = bearySettingsSwitchContent(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: autoplayDetail, isOn: autoplayOn, target: self, action: #selector(autoplaySwitchChanged(_:)))
         autoplaySwitch.isEnabled = !saverOn
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [saverRow, hiresRow, qualityRow, autoplayRow]))
     }
