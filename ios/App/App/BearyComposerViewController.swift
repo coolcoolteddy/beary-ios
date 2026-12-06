@@ -70,16 +70,29 @@ private final class BearyBodyTextView: UITextView {
     /// 正文编辑器恒定的行高倍数，由 Composer 在 buildTextArea 里与 typingAttributes
     /// 用同一个 bodyParagraph 一并设定；本类只用于正文编辑器，倍数恒定。
     var fixedLineHeightMultiple: CGFloat?
+    /// 粘贴到无记号图片时 Composer 的回调：TextView 自身不弹 UI，
+    /// 由 Composer 在 buildTextArea 里接上，弹 toast 提示。
+    var onPasteImageRejected: (() -> Void)?
 
-    /// 粘贴拦截（规范 v15 §三）：无记号的图片附件不插入，
-    /// 不留到保存时再丢。默认粘贴会把照片／截图当附件插进正文，保存时
+    /// 粘贴拦截（规范 v28 :172 ＋ v15 §三合成）：贴板只有纯外部图时
+    /// 拒绝插入并回调提示（toast「图片请用图片按钮添加」）；其余先让
+    /// 系统完成粘贴，再扫描本次插入区间，把无记号附件删掉（同一 undo
+    /// 组内，撤销即回到粘贴前，不会把图“撤销回来”），不留到保存时
+    /// 再静默丢掉。默认粘贴会把照片／截图当附件插进正文，保存时
     /// inlinePlainText 又把无记号附件直接丢掉（见 BearyText.inlinePlainText），
     /// 用户写完才发现图没了。带 [mood:]/[gif:] 记号的附件
     /// （inlineMoodKeyAttribute／inlineGifKeyAttribute）按原记号还原，不动；
     /// 纯文本粘贴不动。
-    /// 做法：先让系统完成粘贴，再扫描本次插入区间，把无记号附件删掉
-    /// （同一 undo 组内，撤销即回到粘贴前，不会把图“撤销回来”）。
+    /// 记号是挂在附件字符 range 上的自定义属性（BearyInlineMoodKey /
+    /// BearyInlineGifKey），过 RTF 会丢，贴板侧验不出记号——故只拦
+    /// “只有图”的纯外部图片粘贴：有图、无富文本表示、无文字时才拦；
+    /// App 内复制的表情附件（带 flat-RTF，纯文本里含 U+FFFC 附件占位）
+    /// 与图文混贴一律放行，插入后仍走扫描处理。
     override func paste(_ sender: Any?) {
+        if Self.pasteboardHasOnlyUnmarkedImage(UIPasteboard.general) {
+            onPasteImageRejected?()
+            return
+        }
         let start = selectedRange.location
         undoManager?.beginUndoGrouping()
         super.paste(sender)
@@ -106,6 +119,14 @@ private final class BearyBodyTextView: UITextView {
             }
         }
         undoManager?.endUndoGrouping()
+    }
+
+    /// 纯外部图片粘贴：贴板有图，且既无 RTF/富文本表示、也无任何文字。
+    private static func pasteboardHasOnlyUnmarkedImage(_ board: UIPasteboard) -> Bool {
+        guard board.hasImages else { return false }
+        if board.contains(pasteboardTypes: ["public.rtf", "com.apple.flat-rtf", "public.rtfd", "com.apple.flat-rtfd"]) { return false }
+        if let string = board.string, !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
+        return true
     }
 
     /// 光标行实际渲染字体：优先取光标处 attributedText 的字体属性（粘贴/
@@ -2046,6 +2067,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // caret 锚定同用该倍数（见 BearyBodyTextView.fixedLineHeightMultiple）：光标处
         // 属性 lookup 在输入法提交文本上不可靠，固定倍数优先，防回退居中致光标偏上。
         textView.fixedLineHeightMultiple = bodyLineMultiple
+        textView.onPasteImageRejected = { [weak self] in
+            guard let self = self else { return }
+            self.showToast(message: NSLocalizedString("composer.paste_image_use_image_button", comment: ""))
+        }
         textView.backgroundColor = UIColor.clear
         textView.layer.cornerRadius = 0
         textView.isScrollEnabled = true
