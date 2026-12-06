@@ -1112,7 +1112,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
             completion?()
             return
         }
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: initialSpringVelocity, options: .curveEaseOut, animations: {
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: initialSpringVelocity, options: .curveEaseOut, animations: {
             card.transform = .identity
         }, completion: { _ in completion?() })
     }
