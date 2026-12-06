@@ -1,3 +1,4 @@
+import SafariServices
 import UIKit
 
 // ===== beary 原生列表页（广场）=====
@@ -691,8 +692,6 @@ class BearyFeedViewController: UIViewController {
 
     /// 广场顶部轮播（第一页是盲盒交换，其余页按服务端配置组装）。
     private let plazaCarouselView = BearyPlazaCarouselView()
-    /// 许愿墙页的 EdgeDismiss 强持有（transitioningDelegate 弱引用）。
-    private var wishWallEdgeDismiss: BearyEdgeDismissController?
     private var feedEmptyVisible = false
 
     /// P2-1：600 列上限约束（宽 ≥821 才激活，开关在 viewDidLayoutSubviews）。
@@ -2796,17 +2795,13 @@ class BearyFeedViewController: UIViewController {
         BearyAnnouncementSheet.show(from: self, announcement: announcement)
     }
 
-    /// 许愿墙页（轮播许愿墙卡点按）：打开方式复用设置页 openWishWallPage
-    /// （全屏 modal + EdgeDismiss，盲盒同款）；停表口径与盲盒同款。
+    /// 许愿墙页（轮播许愿墙卡点按）：2026-12-06 Li 定改弹网页版
+    /// https://teddyhn.com/wishwall/（SFSafariViewController；
+    /// 网页匿名、不走 Plus 门；原生 BearyWishWallViewController 留着，不删）。
     private func presentWishWall() {
         plazaCarouselView.setPageVisible(false)
-        let vc = BearyWishWallViewController()
-        vc.modalPresentationStyle = .fullScreen
-        // 全站返回手势补齐：许愿墙页此前只有 fadeRise、没有左边缘右滑；改走 EdgeDismiss。
-        let wishWallEdgeDismiss = BearyEdgeDismissController()
-        wishWallEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = wishWallEdgeDismiss
-        self.wishWallEdgeDismiss = wishWallEdgeDismiss
+        guard let url = URL(string: "https://teddyhn.com/wishwall/") else { return }
+        let vc = SFSafariViewController(url: url)
         present(vc, animated: BearyMotion.animated(true), completion: nil)
     }
 
