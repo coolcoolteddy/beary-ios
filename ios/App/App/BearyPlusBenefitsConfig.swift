@@ -148,7 +148,7 @@ extension BearyPlusBenefitsStore {
         PlusBenefit(id: "pin", title: NSLocalizedString("plus.benefit.pin", comment: ""), desc: NSLocalizedString("plus.benefit.pin_desc", comment: ""), icon: "icon_pin", order: 3, visible: true),
         PlusBenefit(id: "privacy_shield", title: NSLocalizedString("plus.benefit.privacy_shield", comment: ""), desc: NSLocalizedString("plus.benefit.privacy_shield_desc", comment: ""), icon: "icon_eye_off", order: 4, visible: true),
         PlusBenefit(id: "image", title: NSLocalizedString("plus.benefit.image", comment: ""), desc: NSLocalizedString("plus.benefit.image_desc", comment: ""), icon: "icon_image", order: 5, visible: true),
-        PlusBenefit(id: "calendar", title: NSLocalizedString("plus.benefit.calendar", comment: ""), desc: NSLocalizedString("plus.benefit.calendar_desc", comment: ""), icon: "icon_calendar", order: 6, visible: true),
+        PlusBenefit(id: "calendar", title: NSLocalizedString("plus.benefit.calendar", comment: ""), desc: NSLocalizedString("plus.benefit.calendar_desc", comment: ""), icon: "icon_calendar", order: 6, visible: false),
         PlusBenefit(id: "chart", title: NSLocalizedString("plus.benefit.chart", comment: ""), desc: NSLocalizedString("plus.benefit.chart_desc", comment: ""), icon: "icon_chart", order: 8, visible: true),
         PlusBenefit(id: "mail", title: NSLocalizedString("plus.benefit.mail", comment: ""), desc: NSLocalizedString("plus.benefit.mail_desc", comment: ""), icon: "icon_mail", order: 9, visible: true),
         PlusBenefit(id: "sparkles", title: NSLocalizedString("plus.benefit.sparkles", comment: ""), desc: NSLocalizedString("plus.benefit.sparkles_desc", comment: ""), icon: "icon_sparkles", order: 10, visible: true),
