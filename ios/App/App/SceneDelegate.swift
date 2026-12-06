@@ -240,8 +240,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     func sceneWillEnterForeground(_ scene: UIScene) {
         // 本地通知：回前台按最新本地数据 + 开关重算待发送（5 分钟内只刷一次）。
         BearyLocalNotifications.shared.refreshAll()
-        // 图标未读角标：回前台按最新消息页未读数重设。
-        (window?.rootViewController as? BearyChromeViewController)?.syncAppIconBadge()
+        // 图标角标：消息页已删，无未读来源，回前台清零。
+        BearyAppIconBadge.sync(count: 0)
         // 遮罩回前台无验证直接撤掉（回前台不锁的口径不变）。
         BearyAppLockManager.shared.removeShield()
         // fixall-sync 5-27 集成接线：被守卫挡下的同步在回前台时重跑（内部去重已覆盖已同步/在途）。
@@ -274,7 +274,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 }
 
-// ===== beary 原生栏：液态玻璃顶栏 + 底栏分段器 + FAB =====
+// ===== beary 原生栏：液态玻璃顶栏 + 底栏分段器 =====
 // 栏状态（选中 tab、登录态）由容器本地管理；未读角标在批二接通知接口前保持隐藏。
 // iOS 26+ 用官方 UIGlassEffect，低版本自动降级系统毛玻璃；部署目标不用抬。
 
@@ -305,7 +305,7 @@ private final class BottomSegmentAccessibilityElement: UIAccessibilityElement {
     override var accessibilityFrameInContainerSpace: CGRect {
         get {
             guard let seg = segmentControl, seg.bounds.width > 0 else { return .zero }
-            let width = seg.bounds.width / 4
+            let width = seg.bounds.width / 3
             return CGRect(x: CGFloat(segmentIndex) * width, y: 0, width: width, height: seg.bounds.height)
         }
         set {}
@@ -349,7 +349,7 @@ final class BearyChromeViewController: UIViewController {
     /// T3：搜索亦为来源——从搜索结果进详情，关闭时放回该篇打开时的视口位置。
     /// 搜索与照片墙同样是来源列表：搜索记关键词＋行 id＋视口偏移，
     /// 照片墙记打开详情那张照片的篇 id＋视口偏移（见各页锚点方法）。
-    private enum DetailReturnSource { case feed, timeline, profile, tag, search, photos }
+    private enum DetailReturnSource { case timeline, profile, tag, search, photos }
     private struct DetailReturnContext {
         let source: DetailReturnSource
         let entryId: String
@@ -390,26 +390,16 @@ final class BearyChromeViewController: UIViewController {
     private var headerVisible = true
     private var topHeightConstraint: NSLayoutConstraint?
     /// 开发者模式横幅（2026-11-08 新增）：开着时顶上挂一条 36pt 橙条防忘关；
-    /// 顶栏显示时贴顶栏下方（安全区顶 + 108），收起时贴安全区顶；位置跟 headerVisible 走。
+    /// 顶栏显示时贴顶栏下方（安全区顶 + 60），收起时贴安全区顶；位置跟 headerVisible 走。
     private var devBannerView: UIView?
     private var devBannerTopConstraint: NSLayoutConstraint?
     /// 顶栏玻璃顶边推出屏外的量（见上）：只推顶边，不动 tint、高度内容区与 Plan A 显隐。
     private let topGlassTopOvershoot: CGFloat = 12
     private var topTopConstraint: NSLayoutConstraint?
-    private var feedTopConstraint: NSLayoutConstraint?
     private var pageTopConstraints: [ContainerPage: NSLayoutConstraint] = [:]
     /// 底栏：官方分段选择器（BearyHit44SegmentedControl 仅扩热区至 44pt，
     /// 与已拆除的时间线筛选条同款热区扩类；系统自绘玻璃与选中 pill，不再自绘 pill）。
     private var bottomSegmented: BearyHit44SegmentedControl!
-    /// 底栏消息角标：消息段图标右上角蓝色数字角标 pill（BearyColors.blue 底、白字
-    /// bold 10pt，>99 显示 99+）；同款见会话行未读角标
-    ///（BearyDMConversationsViewController 约 765 行）。
-    /// 未读总数由消息页快照算（见 BearyMessagesViewController.unreadMessagesCount），
-    /// 本处只负责显隐与数字，不记已读。挂在分段器自身名下，随栏同显隐。
-    private var messagesBadgeLabel: UILabel?
-    /// 角标几何（字号变化时重算，同会话行 updateUnreadBadgeGeometry 口径）。
-    private var messagesBadgeHeightConstraint: NSLayoutConstraint?
-    private var messagesBadgeMinWidthConstraint: NSLayoutConstraint?
     /// 分段器后方的模糊衬底（Li 2026-10-26：分段器太透，加一层模糊）：
     /// systemMaterial，随深浅自适应；与分段器同中心同尺寸（288×58，见下方约束），
     /// 保证盖住分段器全幅与边缘抗锯齿；永不拦截触摸（isUserInteractionEnabled 恒 false，
@@ -421,68 +411,46 @@ final class BearyChromeViewController: UIViewController {
     /// 按滑块边缘实时裁剪）：每段图标画两层——下面描边版（分段器自身常驻）、上面
     /// 填色版（bottomFillOverlays 覆盖层），填色层挂遮罩，只露出滑块内的部分；
     /// 图标一半在滑块内一半在外时只有那一半填色。滑块位置不用私有视图探测：
-    /// 分段器四段等宽（apportionsSegmentWidthsByContent=false，栏宽 288 恒定），
+    /// 分段器三段等宽（apportionsSegmentWidthsByContent=false，栏宽 288 恒定），
     /// 段中心可直接由段号算出；滑块中心在段中心之间插值（点按／程序化切换约
     /// 0.26s、BearyMotion.normal，余弦缓动），手指拖动时直接取手指 x；连续点按
     /// 从当前位置重开插值，不跳回起点。滑块半宽 capsuleHalfWidth 由 Li 22:20
     /// 截图实测：玻璃边缘宽约 93pt（iPhone 17 Pro 3x 截图，滑块停在首页与消息
-    /// 之间时左缘 x≈420px、右缘 x≈699px），段宽 72pt，故每侧比段多出约 10.5pt。
-    /// capsuleSliderX 为当前滑块中心 x（分段器坐标，nil = 无滑块／四段全描边，
+    /// 之间时左缘 x≈420px、右缘 x≈699px），段宽 96pt，滑块宽 93pt、每侧比段窄约 1.5pt。
+    /// capsuleSliderX 为当前滑块中心 x（分段器坐标，nil = 无滑块／三段全描边，
     /// 对应 noSegment）；落稳后与 selectedSegmentIndex 的段中心一致。读屏
     /// .selected 仍以 selectedSegmentIndex 为准，不跟滑块走（见
     /// BottomSegmentAccessibilityElement）。
-    private var capsuleSliderX: CGFloat? = 36
-    private var capsuleAnimFromX: CGFloat = 36
+    private var capsuleSliderX: CGFloat? = 48
+    private var capsuleAnimFromX: CGFloat = 48
     private var capsuleAnimTo: Int = 0
     private var capsuleAnimStart: CFTimeInterval = 0
     private var capsuleDisplayLink: CADisplayLink?
-    /// 底栏四段填色覆盖层（index = 段号）：填色版图标，24×24，挂在分段器名下、
-    /// 盖在各段描边图标正上方（与角标同款挂法，随栏同显隐、同位移，不拦截触摸）；
+    /// 底栏三段填色覆盖层（index = 段号）：填色版图标，24×24，挂在分段器名下、
+    /// 盖在各段描边图标正上方（随栏同显隐、同位移，不拦截触摸）；
     /// 每层挂一个矩形遮罩，遮罩框 = 滑块矩形与该段图标框的交集，随滑块实时更新。
     /// 遮罩只裁横向：滑块高约 62pt、图标高 24pt，滑块纵向全盖图标，图标带内滑块
     /// 边缘近乎竖直（实测图标带内左缘 x 420→423、右缘 697→699，变化 <1pt）。
     private var bottomFillOverlays: [UIImageView] = []
     /// 系统玻璃滑块半宽（见上，实测 93pt / 2）。系统指示器几何若变，只改这一处。
     private let capsuleHalfWidth: CGFloat = 46.5
-    /// 底栏四段图标名（描边版／填色版一一对应，顺序：时间线、首页、消息、我的）。
+    /// 底栏三段图标名（描边版／填色版一一对应，顺序：时间线、写日记、我的）。
     /// 填色版是线条本身颜色的黑色剪影 template 图（tint 跟随主题：浅色黑、深色白），
-    /// 外轮廓与描边版一致（首页门洞留空、我的身体涂满；时间线是折线加圆点、
+    /// 外轮廓与描边版一致（我的身体涂满；时间线是折线加圆点、
     /// 无封闭面可填，填色即加粗）。
     private let tabOutlineIcons: [(String, String)] = [
         ("IconTimeline", "icon_calendar"),
-        ("IconHome", "icon_home"),
-        ("icon_comment", "icon_comment"),
+        ("IconPlus", "icon_plus"),
         ("IconUser", "icon_user"),
     ]
     private let tabFilledIcons: [String] = [
-        "IconTimelineFilled", "IconHomeFilled", "icon_comment_filled", "icon_user_filled",
+        "IconTimelineFilled", "IconPlus", "icon_user_filled",
     ]
     /// 同 tab 连点刷新：上一拍重拍的页、时间、上一拍是否只回了顶（未刷新）。
     /// 第二下在 0.35s 内点同 tab 时直接刷新，不等回顶动画走完（见 retapCurrentPage）。
     private var lastRetapPage: ContainerPage?
     private var lastRetapTime = Date.distantPast
     private var lastRetapDidScrollToTop = false
-    private var fabButton: UIButton!
-    /// FAB 容器（阴影载体 + 实色圆钮本体 + 按钮三层；拖动时容器只平移跟手指，
-    /// 形变改本体与阴影自身的 transform（扫 bug 第 5 项，替代原尺寸约束形变）。
-    /// 视觉清单第 12 项：FAB 不再用系统材质，本体为实色橙（点亮色值不动）；
-    /// 实色体跟 transform 不存在玻璃模糊层跟不上的旧问题（见 fabLongPressed 注释）。
-    private var fabContainerView: UIView?
-    /// FAB 实色圆钮本体与阴影载体（拖动变形对象：自身 transform 拉伸 + 自转；尺寸约束恒 54×54 不动）。
-    private var fabBodyView: UIView?
-    private var fabShadowView: UIView?
-    private var fabBodyWidthConstraint: NSLayoutConstraint?
-    private var fabBodyHeightConstraint: NSLayoutConstraint?
-    private var fabShadowWidthConstraint: NSLayoutConstraint?
-    private var fabShadowHeightConstraint: NSLayoutConstraint?
-    /// FAB 长按拖动锚点（长按落点，view 坐标）；nil = 未在拖动。
-    private var fabDragAnchor: CGPoint?
-    private var fabDragging = false
-    /// FAB 本次触摸是否真的拖动过（.changed 里位移 > 8pt 才置真）：点按优先的判据。
-    /// 长按识别会取消按钮触摸，慢按（>0.25s 不动）时 touchUpInside 永不触发，
-    /// 故慢按的开编辑器走手势 .ended 补开；拖过的松手不补开。
-    private var fabDraggedThisTouch = false
-    private var fabPressedState = false
     private var loginButton: UIButton!
     private var wishWallButton: UIButton!
     /// 顶栏搜索钮（buildChrome 内建；游客态隐藏，见 applyLoginState）。
@@ -520,39 +488,29 @@ final class BearyChromeViewController: UIViewController {
     private var launchVeilPlayTimeout: DispatchWorkItem?
     /// 107 修复：最后一道兜底（install 里建，仅 viewDidAppear 始终没来时清 veil）。
     private var launchVeilLastResort: DispatchWorkItem?
-    /// 好友第一期·首页切换钉顶栏（Li 2026-11-01 定）：广场 / 正在关注分段，
-    /// 放在顶栏玻璃内、logo 行下方 8pt、高 32，随顶栏显隐走（不随列表滚动）。
-    /// 控件归容器所有，点按转发给首页 FeedVC 的 feedSegmentChanged；
-    /// FeedVC 的段重置经本控件同步选中态。
-    /// 热区：实体为 BearyHit44SegmentedControl（与底栏同款热区扩类），
-    /// 视觉高仍 32 不动，仅 point(inside:) 把有效点击高扩到 44；对外类型
-    /// 保持 UISegmentedControl? 不变，FeedVC 的同步选中态调用一字不动。
+    /// 首页切换控件残桩：广场页已删，控件不再建造、恒为 nil；
+    /// BearyFeedViewController 仍经 optional chaining 读写它
+    ///（syncHomeSegmentControl／resumeFollowingAfterLogin），
+    /// 留声明只为广场文件删除前编译通过；删广场文件时一并删此行。
     var homeSegmentControl: UISegmentedControl?
-    // 批一：原生页切换状态。currentPage 为 nil 表示尚未显示任何页（启动时 showPage(.home) 亮原生列表）。
+    // 批一：原生页切换状态。currentPage 为 nil 表示尚未显示任何页（启动时 showPage(.timeline) 亮原生列表）。
     private enum ContainerPage {
-        case timeline, home, notif, me, search, user
-        /// 好友第一期：底栏第四段（互关列表，tab）；会话列表（私信，非 tab 页，
-        /// 由好友列表页顶栏进入、返回回好友段）。
+        case timeline, notif, me, search, user
+        /// 好友第一期：互关列表（原底栏段，随消息页同死，现无入口）；
+        /// 会话列表（私信，非 tab 页，由好友列表页顶栏进入、返回回好友段）。
         case friends, conversations
-        /// 消息页（Li 2026-11-03 定）：底栏“消息”段的根页——通知＋私信同页两组；
-        /// 好友列表页仍保留，由消息页顶栏用户列表钮进入。
-        case messages
     }
     private var currentPage: ContainerPage?
     private var placeholderVCs: [ContainerPage: UIViewController] = [:]
-    // 原生首页：常驻子 VC，hide/show 切换以保留滚动位置
-    private var feedVC: BearyFeedViewController?
     // 一次性补齐：新页常驻 VC 与桌面式列约束（宽 ≥821 时内容列 600 居中，与 Feed 同口径）。
     private var notifVC: BearyNotificationsViewController?
     private var timelineVC: BearyTimelineViewController?
     private var profileVC: BearyProfileViewController?
     private var userVC: BearyProfileViewController?
     private var searchVC: BearySearchViewController?
-    /// 好友第一期：底栏第四段常驻页（互关列表）与会话列表页（私信）。
+    /// 好友第一期：互关列表常驻页与会话列表页（私信）；消息页已删，互关列表现无底栏入口。
     private var friendsVC: BearyFriendsViewController?
     private var conversationsVC: BearyDMConversationsViewController?
-    /// 消息页常驻页（底栏“消息”段根页，见 ensureMessagesVC）。
-    private var messagesVC: BearyMessagesViewController?
     /// 好友页是否从消息页用户列表钮进来（进好友页时消费一次）：
     /// 只有这条路才显返回钮；底栏直点好友段不显。
     private var friendsOpenedFromMessages = false
@@ -611,22 +569,19 @@ final class BearyChromeViewController: UIViewController {
     /// 登录路径（顶栏 pill、onRequireLogin、编辑器未登录）不受影响。
     private var autoLoginPromptPending = false
     /// P1-1：启动期首个 /me 是否已回包——成功与 401 经 onUserChanged、网络失败
-    /// 经 onNetworkUnstable 标记；任一终态都算回包，之后 FAB 直接按登录态判。
+    /// 经 onNetworkUnstable 标记；任一终态都算回包，之后写入口直接按登录态判。
     private var startupMeResolved = false
-    /// 秒开-启动瘦身：启动期 /me 不再随 viewDidLoad 立即发，改由首屏信号或兜底触发。
-    /// 触发源（先到者胜）：① Feed 首屏回包信号 bearyFeedFirstScreenDone（有缓存时等
-    /// 静默刷新首拉终结、无缓存时等首拉终结，失败终结也算）；② 3 秒兜底（弱网下首屏
-    /// 迟迟不终结时 /me 不被拖死）。已发过、或已有显式 /me 回包（FAB/我页门直接调
-    /// refreshMe 的路径）时不再补发——meSeq 会丢弃旧回包，重复只浪费一次请求。
+    /// 秒开-启动瘦身：启动期 /me 不再随 viewDidLoad 立即发，改由 3 秒兜底触发
+    ///（首页已删，首屏信号随之取消）。已发过、或已有显式 /me 回包（写入口/我页门
+    /// 直接调 refreshMe 的路径）时不再补发——meSeq 会丢弃旧回包，重复只浪费一次请求。
     /// 首帧登录态仍走 hasCachedSession 缓存直出（viewDidLoad 下方原有口径），/me 只做
     /// 后台校验；其下游（entry 同步 kick、未读角标拉取）随 onUserChanged 自然延后。
     private var startupMeFired = false
     private var startupMeWorkItem: DispatchWorkItem?
-    private var feedFirstScreenObserver: NSObjectProtocol?
-    /// P1-1：FAB 已在等 /me 回包时不再重复排队等（等的过程中再点 FAB 直接返回）。
+    /// P1-1：写入口已在等 /me 回包时不再重复排队等（等的过程中再点写入口直接返回）。
     private var composerMeWaitPending = false
     /// 登录→写日记恢复意图（新增恢复路径，非旧行为）：
-    /// 写作入口（FAB／空态“写一篇”等共用 presentComposer 的入口）在未登录时
+    /// 写作入口（底栏中间“＋”段／空态“写一篇”等共用 presentComposer 的入口）在未登录时
     /// 弹登录门之前置真；主登录路径（presentLogin）的 onLoggedIn 在 dismiss +
     /// refreshMe 确认已登录后消费一次、自动开编辑器。取消登录（onCancelled，
     /// 含关闭钮／遮罩点按／抓手拖动，均经登录页 cancelFromSheet）与游客模式
@@ -651,7 +606,7 @@ final class BearyChromeViewController: UIViewController {
     /// 回包时一律清除，失败后用户可再次确认重删，不会被标记永久卡住。
     private var deletingEntryIds: Set<String> = []
     /// 冷启动竞态修（我页门）：点“我的”时首个 /me 未回包且本地有有效会话
-    /// cookie，currentUser 仍为 nil 不能断定是游客——先等回包再判（FAB 的
+    /// cookie，currentUser 仍为 nil 不能断定是游客——先等回包再判（写入口的
     /// P1-1 同口径）；等的过程中再点“我的”直接返回，不叠等。
     private var profileMeWaitPending = false
     /// 等回包期间用户切走了别的页：回包后不再擅自跳回我页（U21 triggerPage 同口径）。
@@ -669,7 +624,7 @@ final class BearyChromeViewController: UIViewController {
     private lazy var navigator = BearyNavigationCoordinator(handler: { [weak self] route in
         guard let self = self else { return }
         switch route {
-        case .home: self.showPage(.home)
+        case .home: self.showPage(.timeline)
         case .notifications: self.showPage(.notif)
         case .timeline: self.showPage(.timeline)
         case .profile: self.showPage(.me)
@@ -693,11 +648,7 @@ final class BearyChromeViewController: UIViewController {
     private var currentStatusBarStyle: UIStatusBarStyle = .default
     override var preferredStatusBarStyle: UIStatusBarStyle { currentStatusBarStyle }
     // 桌面式布局（宽 ≥821，与网页 @media 断点一致）：内容列 600 居中；iPhone 式（宽 ≤820）全宽列。
-    // 分栏已整体撤除，不留分栏状态；底栏分段器与 FAB 在 iPad 端与 iPhone 完全一致，走原有栏显隐逻辑。
-    private var feedLeadingConstraint: NSLayoutConstraint?
-    private var feedTrailingConstraint: NSLayoutConstraint?
-    private var feedColumnWidthConstraint: NSLayoutConstraint?
-    private var feedCenterXConstraint: NSLayoutConstraint?
+    // 分栏已整体撤除，不留分栏状态；底栏分段器在 iPad 端与 iPhone 完全一致，走原有栏显隐逻辑。
     /// 桌面式当前状态（updateDesktopLayout 的幂等守卫：状态不变直接返回，绝不在布局回调里反复开关约束）
     private var desktopActive = false
 
@@ -708,7 +659,7 @@ final class BearyChromeViewController: UIViewController {
     private var bearyBlue: UIColor { BearyColors.blue }
 
     /// 玻璃本体：iOS 26+ 为 UIGlassEffect，低版本降级系统毛玻璃；调用点一律不新增玻璃视图。
-    /// 范围（视觉清单第 12 项）：本 helper 只允许用在栏（顶栏 / 底栏衬底），FAB 已改实色体，不再调用。
+    /// 范围（视觉清单第 12 项）：本 helper 只允许用在栏（顶栏 / 底栏衬底），不再用于其他地方。
     /// tint 只给顶栏传：网页 .nav 底色为 bg 52%（color-mix），tint 为 nil 时与旧调用完全一致
     /// （底栏已改系统分段器，不再调用 makeGlassView）。低版本分支无 tint 参数，
     /// 故同值以 contentView 底色叠加在毛玻璃上，复现网页 52% 底色口径。
@@ -819,8 +770,8 @@ final class BearyChromeViewController: UIViewController {
     }
 
     private func buildChrome() {
-        // ---- 顶栏：整宽玻璃，logo 行 60pt 贴安全区下方，其下再加首页切换行
-        // （8pt 间隙 + 32pt 切换 + 8pt 底边距，玻璃总高 = 安全区顶 + 108）。
+        // ---- 顶栏：整宽玻璃，logo 行 60pt 贴安全区下方（首页切换行已随广场页删除，
+        // 玻璃总高 = 安全区顶 + 60）。
         // 顶栏玻璃 tint：网页 .nav 底色 bg 52%，与下方白色内容同色系（浅色为白玻璃）；
         // 只改本调用的参数；底栏已改系统分段器，无玻璃调用；不加边框与阴影（网页 .nav 亦无，见 parity_values §7）。
         let top = makeGlassView(tint: BearyColors.alpha(BearyColors.bg, 0.52))
@@ -829,12 +780,12 @@ final class BearyChromeViewController: UIViewController {
         topGlass = top
         top.alpha = 0
         top.isUserInteractionEnabled = false
-        // 22(b) Plan A：顶栏高恒为安全区顶 + 108（viewDidLayoutSubviews 按真实安全区纠正），
+        // 22(b) Plan A：顶栏高恒为安全区顶 + 60（viewDidLayoutSubviews 按真实安全区纠正），
         // 显隐不再塌高（收起只上移 + 淡出，见 setHeaderVisible）；内容栈在玻璃内，裁剪防溢出。
         // 顶边推出屏外 topGlassTopOvershoot：玻璃顶边自带高光落在屏幕顶边即白线，
-        // 推出的量由高度同步补回，底边仍为安全区顶 + 108、内容栈锚底边不动。
+        // 推出的量由高度同步补回，底边仍为安全区顶 + 60、内容栈锚底边不动。
         top.clipsToBounds = true
-        let topHeight = top.heightAnchor.constraint(equalToConstant: 108)
+        let topHeight = top.heightAnchor.constraint(equalToConstant: 60)
         topHeightConstraint = topHeight
         let topTop = top.topAnchor.constraint(equalTo: view.topAnchor, constant: -topGlassTopOvershoot)
         topTopConstraint = topTop
@@ -945,31 +896,6 @@ final class BearyChromeViewController: UIViewController {
             topStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topStack.heightAnchor.constraint(equalToConstant: 60),
         ])
-        // 首页切换钉顶栏：与表头里旧切换同款系统分段（不新发明样式），
-        // 归容器所有、随玻璃显隐走；点按转发给 FeedVC（见 homeSegmentChanged）。
-        // 非首页时玻璃整体藏起（transform + alpha + 不可点），切换行随之藏起，
-        // 无需另设显隐。
-        // 首页切换热区：视觉高仍钉死 32（外观、玻璃总高 108 一字不动），
-        // 实体改走底栏同款 BearyHit44SegmentedControl——其 point(inside:)
-        // 把高度不足 44 的轴向两侧扩到 44，本控件上下各扩 6pt、有效点击高 44。
-        // 命中关系（以安全区顶为原点）：logo 行底在 +60、切换视觉区在 +68…+100、
-        // 玻璃底在 +108；扩后热区为 +62…+106——上方离 logo 行尚留 2pt、
-        // 下方离玻璃底尚留 2pt，不碰 logo 行按钮、不探出玻璃压到下方列表；
-        // 控件通栏宽远超 44，横向不扩，无左右邻区重叠。顶栏收起时玻璃
-        // isUserInteractionEnabled=false，扩区随之一并失效，与收起前一致。
-        // 底栏分段器（288×58）本支一字不动。
-        let homeSegment = BearyHit44SegmentedControl(items: ["广场", "正在关注"])
-        homeSegment.translatesAutoresizingMaskIntoConstraints = false
-        homeSegment.selectedSegmentIndex = 0
-        homeSegment.addTarget(self, action: #selector(homeSegmentChanged), for: .valueChanged)
-        top.contentView.addSubview(homeSegment)
-        homeSegmentControl = homeSegment
-        NSLayoutConstraint.activate([
-            homeSegment.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
-            homeSegment.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
-            homeSegment.topAnchor.constraint(equalTo: topStack.bottomAnchor, constant: 8),
-            homeSegment.heightAnchor.constraint(equalToConstant: 32),
-        ])
         // ---- 底栏：官方分段选择器（Li 2026-10-26 纠正：55 包的自绘 pill 不是官方分段器）----
         // 时间线筛选条已在复刻批拆除，线上已无可抄的筛选条配置；本控件口径：
         // 系统默认外观（iOS 27 自绘玻璃与选中 pill，不设背景色/选中色；
@@ -1035,10 +961,10 @@ final class BearyChromeViewController: UIViewController {
             return UIColor.black.withAlphaComponent(0.12)
         }
         seg.selectedSegmentIndex = 0
-        // 审计第三轮无障碍：整栏单名“底栏”改为每段各一名（时间线/首页/消息/我的），
+        // 审计第三轮无障碍：整栏单名“底栏”改为每段各一名（时间线/写日记/我的），
         // 当前段带 .selected；分段器本身不再作为读屏元素，避免与代理重复。
         seg.isAccessibilityElement = false
-        let segmentNames = ["时间线", "首页", "消息", "我的"]
+        let segmentNames = ["时间线", "写日记", "我的"]
         seg.accessibilityElements = segmentNames.enumerated().map { index, name in
             let element = BottomSegmentAccessibilityElement(accessibilityContainer: seg)
             element.segmentIndex = index
@@ -1067,122 +993,6 @@ final class BearyChromeViewController: UIViewController {
             seg.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
             seg.widthAnchor.constraint(equalToConstant: 288),
             seg.heightAnchor.constraint(equalToConstant: 58),
-        ])
-        // 底栏消息角标：蓝色数字角标 pill 挂在分段器自身名下，随栏同显隐、不拦截触摸。
-        // 位置：消息段（index 2）图标右上角——段宽 72（288/4），段中心 x=180、
-        // 图标 24pt 故右上角 (192, 17)；相对栏中心 (144, 29) 偏移 (+48, -12)。
-        // 高 17、宽 ≥17 随数字自适应（1 位 17pt 起，99+ 最宽约 28pt），
-        // 右缘到邻段（x=216）留 10pt 以上，不顶邻段、不盖图标主体。
-        let badge = UILabel()
-        badge.font = BearyDynamicType.unreadBadgeFont()
-        badge.adjustsFontForContentSizeCategory = true
-        badge.textColor = .white
-        badge.backgroundColor = BearyColors.blue
-        badge.textAlignment = .center
-        badge.layer.cornerRadius = 8.5
-        badge.clipsToBounds = true
-        badge.isHidden = true
-        badge.isUserInteractionEnabled = false
-        badge.isAccessibilityElement = false
-        badge.translatesAutoresizingMaskIntoConstraints = false
-        seg.addSubview(badge)
-        messagesBadgeLabel = badge
-        let badgeHeight = badge.heightAnchor.constraint(equalToConstant: 17)
-        messagesBadgeHeightConstraint = badgeHeight
-        let badgeMinWidth = badge.widthAnchor.constraint(greaterThanOrEqualToConstant: 17)
-        messagesBadgeMinWidthConstraint = badgeMinWidth
-        NSLayoutConstraint.activate([
-            badgeHeight,
-            badgeMinWidth,
-            badge.centerXAnchor.constraint(equalTo: seg.centerXAnchor, constant: 48),
-            badge.centerYAnchor.constraint(equalTo: seg.centerYAnchor, constant: -12),
-        ])
-        updateMessagesBadgeGeometry()
-        // ---- FAB：实色橙色圆钮，与网页 .fab 同尺寸同位置 ----
-        // 三层结构：阴影载体在后（本体 clipsToBounds
-        // 会裁自身阴影，故阴影另挂一层）、实色本体居中、按钮在最上只负责点击与图标。
-        // 视觉清单第 12 项：FAB 不在栏/菜单范围内，不再用系统材质；本体为实色
-        // bearyOrange（点亮色值与原来玻璃 tint 的橙同值，图标白加号、功能、尺寸、位置全不动）。
-        let fabContainer = UIView()
-        fabContainer.backgroundColor = .clear
-        fabContainer.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(fabContainer)
-        fabContainerView = fabContainer
-        let fabShadow = UIView()
-        fabShadow.backgroundColor = .clear
-        // ChatGPT 视觉清单已定设计第 2 项：FAB 移除橙色外发光，改轻薄中性阴影。
-        // 原值：橙色 shadowColor、透明度 0.45、半径 12、偏移 (0,10)——外发光感强。
-        // 2026-11-02 定版第 2 组：FAB 阴影收进 raised 档（0.12 / 8 / (0, 2)），
-        // 玻璃底与加号图标一律不动；本体圆角 27（形状）不动。
-        BearyShadow.applyRaised(to: fabShadow.layer)
-        fabShadow.layer.cornerRadius = 27
-        fabShadow.translatesAutoresizingMaskIntoConstraints = false
-        fabContainer.addSubview(fabShadow)
-        fabShadowView = fabShadow
-        let fabBody = UIView()
-        fabBody.backgroundColor = bearyOrange
-        fabBody.layer.cornerRadius = 27
-        fabBody.clipsToBounds = true
-        fabBody.translatesAutoresizingMaskIntoConstraints = false
-        fabContainer.addSubview(fabBody)
-        fabBodyView = fabBody
-        let fab = UIButton(type: .custom)
-        fab.setImage(topIconImage(named: "IconPlus", officialFallback: "icon_plus"), for: .normal)
-        fab.tintColor = BearyColors.onBrand
-        fab.backgroundColor = .clear
-        // FAB 点按只留容器缩放：关掉系统默认高亮压暗（adjustsImageWhenHighlighted
-        // 默认为 true，按下会把白加号画深）；缩放仍走下方的 setFabPressed。
-        fab.adjustsImageWhenHighlighted = false
-        fab.addTarget(self, action: #selector(didTapWrite), for: .touchUpInside)
-        // F21：FAB 按压缩放（网页 .fab:active scale(.93)，beary.html:371）。
-        // 缩放改在容器层：本体+阴影+按钮一起缩；拖动变形时容器 transform 只留
-        // 平移（位移优先），长按识别会取消按钮触摸并发出 touchCancel，缩放随即复位，
-        // 不与拖动冲突；0.25s 内快点走不到长按识别，点按照常触发 didTapWrite。
-        fab.addTarget(self, action: #selector(fabPressedDown), for: .touchDown)
-        fab.addTarget(self, action: #selector(fabPressedUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
-        constrainButtonIcon(fab)
-        fab.accessibilityLabel = "写日记"
-        fab.translatesAutoresizingMaskIntoConstraints = false
-        fabContainer.addSubview(fab)
-        fabButton = fab
-        fabContainer.alpha = 0
-        fabContainer.isUserInteractionEnabled = false
-        // 长按拖动变形：单用长按手势跟手指（.changed 直接给位移），不用“长按后启用 pan”
-        // ——pan 在触摸中途启用接不到当次触摸，长按手势则全程跟随。长按识别后
-        // cancelsTouchesInView 默认 true 会取消按钮触摸，故拖动不会误触写日记；
-        // 0.25s 内完成的快点走不到长按识别，正常点按不受影响。
-        // 形变见 fabLongPressed：容器只平移跟手指，本体与阴影改自身 transform
-        // （扫 bug 第 5 项；旧风险见 fabLongPressed 注释，真机必验）。
-        let fabLongPress = UILongPressGestureRecognizer(target: self, action: #selector(fabLongPressed(_:)))
-        fabLongPress.minimumPressDuration = 0.25
-        fabContainer.addGestureRecognizer(fabLongPress)
-        // 本体与阴影改中心 + 尺寸约束（不再钉容器四边）：尺寸约束恒 54×54，
-        // 拖动形变只改本体/阴影自身的 transform，不再改约束（扫 bug 第 5 项）；
-        // 按钮仍钉容器四边（54×54 不动，加号保持端正清晰）；容器不裁剪，
-        // 本体拉伸后每边超出容器约 8pt 的部分照常可见。
-        let fabShadowWidth = fabShadow.widthAnchor.constraint(equalToConstant: 54)
-        let fabShadowHeight = fabShadow.heightAnchor.constraint(equalToConstant: 54)
-        let fabBodyWidth = fabBody.widthAnchor.constraint(equalToConstant: 54)
-        let fabBodyHeight = fabBody.heightAnchor.constraint(equalToConstant: 54)
-        fabShadowWidthConstraint = fabShadowWidth
-        fabShadowHeightConstraint = fabShadowHeight
-        fabBodyWidthConstraint = fabBodyWidth
-        fabBodyHeightConstraint = fabBodyHeight
-        NSLayoutConstraint.activate([
-            fabShadow.centerXAnchor.constraint(equalTo: fabContainer.centerXAnchor),
-            fabShadow.centerYAnchor.constraint(equalTo: fabContainer.centerYAnchor),
-            fabShadowWidth, fabShadowHeight,
-            fabBody.centerXAnchor.constraint(equalTo: fabContainer.centerXAnchor),
-            fabBody.centerYAnchor.constraint(equalTo: fabContainer.centerYAnchor),
-            fabBodyWidth, fabBodyHeight,
-            fab.leadingAnchor.constraint(equalTo: fabContainer.leadingAnchor),
-            fab.trailingAnchor.constraint(equalTo: fabContainer.trailingAnchor),
-            fab.topAnchor.constraint(equalTo: fabContainer.topAnchor),
-            fab.bottomAnchor.constraint(equalTo: fabContainer.bottomAnchor),
-            fabContainer.widthAnchor.constraint(equalToConstant: 54),
-            fabContainer.heightAnchor.constraint(equalToConstant: 54),
-            fabContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
-            fabContainer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -92),
         ])
         // 开发者模式横幅（2026-11-08 新增）：36pt 橙条，平时隐藏；见 buildDevBanner。
         buildDevBanner()
@@ -1225,7 +1035,7 @@ final class BearyChromeViewController: UIViewController {
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(closeButton)
 
-        let top = banner.topAnchor.constraint(equalTo: view.topAnchor, constant: view.safeAreaInsets.top + (headerVisible ? 108 : 0))
+        let top = banner.topAnchor.constraint(equalTo: view.topAnchor, constant: view.safeAreaInsets.top + (headerVisible ? 60 : 0))
         devBannerTopConstraint = top
         NSLayoutConstraint.activate([
             top,
@@ -1250,47 +1060,11 @@ final class BearyChromeViewController: UIViewController {
         applyHeaderTopInsets()
     }
 
-    /// 底栏消息段角标：通知页每次未读数变化（轻量刷新成功／失败、标已读、
-    /// 清场归零）都随 BearyUnreadChanged 发来；失败时旧数保留、stale 为真。
-    @objc private func handleUnreadChanged(_ note: Notification) {
-        let unread = note.userInfo?["unread"] as? Int ?? 0
-        let stale = note.userInfo?["stale"] as? Bool ?? false
-        if Thread.isMainThread {
-            updateMessageBadge(unread: unread, stale: stale)
-            syncAppIconBadge(fallbackUnread: unread)
-        } else {
-            DispatchQueue.main.async { [weak self] in
-                self?.updateMessageBadge(unread: unread, stale: stale)
-                self?.syncAppIconBadge(fallbackUnread: unread)
-            }
-        }
-    }
-
-    /// 底栏消息段角标：有未读才显（>99 显示 99+）；过期态改空心灰
-    ///（透明底＋灰描边＋灰字，不占额外空间），数字保留不归零；
-    /// 新鲜态恢复蓝底白字。深浅切换时描边色走 bearyDynamicBorderColor 重刷。
-    private func updateMessageBadge(unread: Int, stale: Bool) {
-        guard let badge = messagesBadgeLabel else { return }
-        badge.isHidden = unread <= 0
-        badge.text = unread > 99 ? "99+" : "\(unread)"
-        if stale {
-            badge.backgroundColor = .clear
-            badge.layer.bearyDynamicBorderColor = BearyColors.gray
-            badge.layer.borderWidth = 1
-            badge.textColor = BearyColors.gray
-        } else {
-            badge.backgroundColor = BearyColors.blue
-            badge.layer.bearyDynamicBorderColor = nil
-            badge.layer.borderWidth = 0
-            badge.textColor = .white
-        }
-        badge.accessibilityLabel = stale ? String(format: NSLocalizedString("messages.unread_may_not_be_latest_count_format", comment: ""), unread) : String(format: NSLocalizedString("messages.unread_count_format", comment: ""), unread)
-    }
 
     /// 开发者模式横幅位置：顶栏显示时贴顶栏下方，收起时贴安全区顶。
     private func updateDevBannerPosition(animated: Bool = false) {
         guard let top = devBannerTopConstraint else { return }
-        let offset = view.safeAreaInsets.top + (headerVisible ? 108 : 0)
+        let offset = view.safeAreaInsets.top + (headerVisible ? 60 : 0)
         guard top.constant != offset else { return }
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
@@ -1323,7 +1097,7 @@ final class BearyChromeViewController: UIViewController {
 
 
     /// L3：挂页后把栏覆盖层一次提齐——页 view 在栏之后加入会盖住栏，
-    /// 顺序须为：页 < 顶栏 < 底部渐变垫片 < 模糊衬底 < 底栏分段器 < FAB。
+    /// 顺序须为：页 < 顶栏 < 底部渐变垫片 < 模糊衬底 < 底栏分段器。
     /// 垫片在衬底之下，防双重模糊（2026-11-05 底部渐变改全宽后）。
     private func bringChromeToFront() {
         if let top = topGlass { view.bringSubviewToFront(top) }
@@ -1331,7 +1105,6 @@ final class BearyChromeViewController: UIViewController {
         if let bottomPad = bottomFadePad { view.bringSubviewToFront(bottomPad) }
         if let blur = bottomBlurView { view.bringSubviewToFront(blur) }
         if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
-        if let fab = fabContainerView { view.bringSubviewToFront(fab) }
     }
 
     /// M21：顶栏钮登录态显隐走 alpha 动画（减动效直设终值）；状态未变时不重播。
@@ -1420,8 +1193,6 @@ final class BearyChromeViewController: UIViewController {
         buildChrome()
         // 开发者模式变化：横幅显隐＋位置＋各页内边距同步（见 handleDevModeChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
-        // 底栏消息角标：订阅通知页的未读数变化（见 handleUnreadChanged）。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleUnreadChanged(_:)), name: BearyNotificationsViewController.unreadChangedNotificationName, object: nil)
         // 初始态：本地有有效会话 cookie 时首帧直接按缓存登录态出（登录钮藏），
         // 后台验出 401 才切游客态；无 cookie 时仍按游客首帧。旧口径“恒按未登录首帧”
         // 会让已登录用户每次重开都先见登录钮、几秒后才翻态，体感即“检测几秒是否登录”。
@@ -1464,7 +1235,7 @@ final class BearyChromeViewController: UIViewController {
         scheduleDeferredStartupMe()
         // 栏初始即显示（不再等网页首推）；启动落点：直接亮原生列表。
         setBarsVisible(true, animated: false)
-        showPage(.home)
+        showPage(.timeline)
         updateStatusBarFromTrait()
         // 登录态：从共享 cookie 恢复（已登录用户不用重登）；变化时刷新顶栏登录钮 / 头像。
         SessionManager.shared.onUserChanged = { [weak self] user in
@@ -1477,7 +1248,7 @@ final class BearyChromeViewController: UIViewController {
             // 这里无条件再报一次，不只靠 token 变化触发。
             BearyPushNotifications.shared.forceSyncToken()
             guard let self = self else { return }
-            // P1-1：首个 /me 回包（成功或 401 映射的 nil）即标记已回包；FAB 若在
+            // P1-1：首个 /me 回包（成功或 401 映射的 nil）即标记已回包；写入口若在
             // 等回包，待本次回调走完再恢复（defer 到下一 runloop，防重入）。
             if !self.startupMeResolved { self.startupMeResolved = true }
             if self.composerMeWaitPending {
@@ -1494,7 +1265,7 @@ final class BearyChromeViewController: UIViewController {
             if userChanged {
                 NotificationCenter.default.post(name: .bearyUserDidChange, object: nil)
             }
-            // 账号隔离：冷启动首帧因身份未确认跳过加载（时间线/广场各持
+            // 账号隔离：冷启动首帧因身份未确认跳过加载（时间线持
             // identityPendingFirstLoad 标记），/me 回包即身份确认，在此补调
             // 一次读本号桶。id 真变且下方翻转分支会重调时（userChanged 且非
             // 首个回包）不重复——翻转分支的加载会清掉两页的标记；首个回包时
@@ -1504,9 +1275,6 @@ final class BearyChromeViewController: UIViewController {
             if !(userChanged && sessionFlipArmed) {
                 if let tl = self.timelineVC, tl.isViewLoaded, tl.identityPendingFirstLoad {
                     tl.loadTimelineCachedOrRefresh()
-                }
-                if let feed = self.feedVC, feed.isViewLoaded, feed.identityPendingFirstLoad {
-                    feed.loadCachedFeedOrRefresh()
                 }
             }
             // 账号隔离 1/4 号：登录态每次变化先切草稿桶与图片桶（分桶路径
@@ -1543,8 +1311,8 @@ final class BearyChromeViewController: UIViewController {
                 return
             }
             if user != nil {
-                // 游客登录后恢复完整 chrome：FAB 在游客态由 setBarsVisible 藏起，
-                // 登录本身不切页，故在此显式恢复一次（按当前页重算，.me 等无 FAB 页仍为藏）。
+                // 游客登录后恢复完整 chrome：底栏在游客态由 setBarsVisible 藏起，
+                // 登录本身不切页，故在此显式恢复一次。
                 setBarsVisible(true, animated: BearyMotion.animated(true))
                 // S10：顶栏显隐已由 applyLoginState 复用，此处不再单独拉。
                 // 账号隔离 2 号：我页按建造时账号钉死，账号变化时重建
@@ -1569,12 +1337,11 @@ final class BearyChromeViewController: UIViewController {
                     if let tl = self.timelineVC { tl.clearDayCacheForAccountChange() }
                     if let tl = self.timelineVC, tl.isViewLoaded { tl.loadTimelineCachedOrRefresh() }
                     if let nt = self.notifVC, nt.isViewLoaded { nt.refresh() }
-                    if let feed = self.feedVC, feed.isViewLoaded { feed.refreshFeed() }
                 }
             } else {
                 // 退出翻转：当前页是我页且非 gated 时回首页（原有口径）；其余页各走已存在的方法刷新为游客态。
                 if self.currentPage == .me && !self.profileGated {
-                    self.showPage(.home)
+                    self.showPage(.timeline)
                 }
                 if userChanged {
                     // 账号隔离：先清时间线日缓存再重载（登录与退出两个方向都覆盖；
@@ -1586,16 +1353,15 @@ final class BearyChromeViewController: UIViewController {
                     if let tl = self.timelineVC { tl.clearDayCacheForAccountChange() }
                     if let tl = self.timelineVC, tl.isViewLoaded { tl.loadTimelineCachedOrRefresh() }
                     if let nt = self.notifVC, nt.isViewLoaded { nt.refresh() }
-                    if let feed = self.feedVC, feed.isViewLoaded { feed.refreshFeed() }
                 }
-                // 游客态隐藏写入口（2026-12-01 Li 定）：退出翻转不切页，FAB 不会
+                // 游客态隐藏写入口（2026-12-01 Li 定）：退出翻转不切页，底栏不会
                 // 随切页重算——登录翻转分支已有显式恢复，此处对称地重算一次栏显隐，
-                // 使 FAB 按新登录态藏起；顶栏搜索钮已由上方的 applyLoginState 藏起。
+                // 使底栏按新登录态恢复；顶栏搜索钮已由上方的 applyLoginState 藏起。
                 setBarsVisible(true, animated: BearyMotion.animated(true))
             }
         }
         // G10 + F7：容器接线 SessionManager.onUnauthorized——401 后 toast“请先登录”，
-        // 私密页（消息/时间线/我页）先回首页，再于 1.2 秒后弹登录页（网页同口径的延迟，
+        // 私密页（时间线/我页）先回时间线，再于 1.2 秒后弹登录页（网页同口径的延迟，
         // 让 toast 先可见；回调里校验仍未登录、未切页、无 modal 在前，否则取消，见 U21）。
         // B6 例外取消（2026-11-03 Li 定）：401 触发登录门时也给拒绝震动，与其他失败
         // 一致取 BearyHaptics.rejectionWarning()（warning 档）；震动在 401 回调触发时
@@ -1603,9 +1369,9 @@ final class BearyChromeViewController: UIViewController {
         SessionManager.shared.onUnauthorized = { [weak self] in
             guard let self = self else { return }
             BearyHaptics.rejectionWarning()
-            // 好友第一期：好友段、消息页与会话列表页同属私密页，401 时先回首页。
-            if self.currentPage == .notif || self.currentPage == .timeline || self.currentPage == .me || self.currentPage == .friends || self.currentPage == .conversations || self.currentPage == .messages {
-                self.showPage(.home)
+            // 好友第一期：好友段与会话列表页同属私密页，401 时先回时间线。
+            if self.currentPage == .notif || self.currentPage == .timeline || self.currentPage == .me || self.currentPage == .friends || self.currentPage == .conversations {
+                self.showPage(.timeline)
             }
             self.showToast(message: BearyRepeatedCopy.loginRequired)
             let triggerPage = self.currentPage
@@ -1626,7 +1392,7 @@ final class BearyChromeViewController: UIViewController {
         //（SessionManager 侧网络失败不发 onUserChanged，currentUser 保持旧值）。
         SessionManager.shared.onNetworkUnstable = { [weak self] in
             // P1-1：网络失败同样是 /me 终态（G26：未证实游客），标记已回包；
-            // FAB 若在等回包，恢复时见 authUnknown 不弹登录页（只留本 toast）。
+            // 写入口若在等回包，恢复时见 authUnknown 不弹登录页（只留本 toast）。
             self?.startupMeResolved = true
             if self?.composerMeWaitPending == true {
                 DispatchQueue.main.async { [weak self] in self?.resumePendingComposerAfterMe() }
@@ -1646,11 +1412,8 @@ final class BearyChromeViewController: UIViewController {
     }
 
     /// 秒开-启动瘦身：启动期 /me 调度（viewDidLoad 里 showPage 之前调用）。
-    /// 观察者与兜底工作项只活到首次触发；触发后两者都清掉，不留常驻监听。
+    /// 首页已删，首屏观察者随之取消，只留 3 秒兜底工作项；触发后清掉，不留常驻监听。
     private func scheduleDeferredStartupMe() {
-        feedFirstScreenObserver = NotificationCenter.default.addObserver(
-            forName: .bearyFeedFirstScreenDone, object: nil, queue: .main
-        ) { [weak self] _ in self?.fireStartupMeIfNeeded() }
         let item = DispatchWorkItem { [weak self] in self?.fireStartupMeIfNeeded() }
         startupMeWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: item)
@@ -1664,10 +1427,6 @@ final class BearyChromeViewController: UIViewController {
         startupMeFired = true
         startupMeWorkItem?.cancel()
         startupMeWorkItem = nil
-        if let observer = feedFirstScreenObserver {
-            NotificationCenter.default.removeObserver(observer)
-            feedFirstScreenObserver = nil
-        }
         // 审计 P1-7：冷启动 /me 带原因 401（封禁/踢下线/过期）时，登录态变迁
         // 已由 refreshMe 的 authFailure 分支处理（清用户态、翻登录 chrome），
         // 此处只把服务端 message 透传为 toast；无 message 时按 reason 给兜底文案。
@@ -1711,7 +1470,7 @@ final class BearyChromeViewController: UIViewController {
         veil.backgroundColor = BearyColors.bg
         // 启动 veil 穿透修复：veil 铺满全屏，旧口径 isUserInteractionEnabled = false
         // （88 包 H4，为解决“挡住点击”而关掉）会让动画期间的点按穿透到底层
-        // FAB／底栏／列表——画面上还是启动动画，手指已能点中看不见的按钮，
+        // 底栏／列表——画面上还是启动动画，手指已能点中看不见的按钮，
         // 可能误建日记或误触入口。故 veil 必须可交互以截住点按，但不能长期
         // 拦截：点按即跳过（见 handleLaunchVeilTap），第一次点击只结束 veil，
         // 不触发底层任何操作；veil 清掉后手势随视图移除，之后点按正常落到底层。
@@ -1937,8 +1696,8 @@ final class BearyChromeViewController: UIViewController {
     /// 只淡 veil，不延迟。错峰只做首次揭开：快照只取揭开瞬间已渲染的首屏
     /// 卡片行（按纵向排序，自上而下错峰），后续加载的行不在快照里、正常出现
     /// 不补动效；本函数只随 runLaunchVeilIfNeeded 跑一次，刷新／切 tab 不重播。
-    /// 接线收敛在本文件内：Feed 的 tableView 为私有，不改 Feed 渲染链路，
-    /// 只在 feedVC 视图子树里找 UITableView、取其 visibleCells 快照。
+    /// 接线收敛在本文件内：时间线的 tableView 为私有，不改时间线渲染链路，
+    /// 只在 timelineVC 视图子树里找 UITableView、取其 visibleCells 快照。
     private func revealHomeWithLaunchVeil(veil: UIView) {
         // 107 修复：起播完成回调与起播相对兜底只揭开一次（见 launchVeilRevealing）。
         guard !launchVeilRevealing else { return }
@@ -1952,7 +1711,7 @@ final class BearyChromeViewController: UIViewController {
             return
         }
         var cards: [UIView] = []
-        if let feedView = feedVC?.view, let table = findTableView(in: feedView) {
+        if let timelineView = timelineVC?.view, let table = findTableView(in: timelineView) {
             cards = table.visibleCells.compactMap { $0 as? BearyDiaryCardCell }
                 .sorted { $0.frame.minY < $1.frame.minY }
         }
@@ -2008,9 +1767,6 @@ final class BearyChromeViewController: UIViewController {
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             updateStatusBarFromTrait()
         }
-        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            updateMessagesBadgeGeometry()
-        }
     }
 
     /// 状态栏跟随系统深浅：深色 → 浅字，浅色 → 深字。
@@ -2022,10 +1778,10 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// 22(b) Plan A：header 只在首页出现（调用点不变：showPage 只在首页传 true，
+    /// 22(b) Plan A：header 只在时间线出现（调用点不变：showPage 只在时间线传 true，
     /// setBarsVisible 的 headerTarget 同样只在首页为真），显隐只改顶栏自身的
     /// transform + alpha——显示 = 位移归零 + alpha 1，收起 = 整块上移自身高度 +
-    /// alpha 0 + 不可点。高度约束恒为安全区顶 + 108 不再动，显隐不再改各页
+    /// alpha 0 + 不可点。高度约束恒为安全区顶 + 60 不再动，显隐不再改各页
     /// contentInset，动画块里不再 layoutIfNeeded：动画期间零布局，内容不跳，
     /// 也不再有每帧改 inset 触发的重新布局开销。顶栏是覆盖层（页框本就贴
     /// view.top），恒占位不挤页。减动效分支保留：直设终值。
@@ -2052,87 +1808,60 @@ final class BearyChromeViewController: UIViewController {
         updateDevBannerPosition(animated: animated)
     }
 
-    /// 顶栏透度批：各页顶距只认各自的恒定态，与当前选中页无关——首页恒显示态
-    /// （内容区预留顶栏 108pt），他页恒收起态 0（顶栏只在首页出现，从不盖在他页上）。
-    /// 此前向所有已建页广播当前页的值（`visible: page == .home`），切页时会把正在
+    /// 顶栏透度批：各页顶距只认各自的恒定态，与当前选中页无关——时间线恒显示态
+    /// （内容区预留顶栏 60pt），他页恒收起态 0（顶栏只在时间线出现，从不盖在他页上）。
+    /// 此前向所有已建页广播当前页的值（`visible: page == .timeline`），切页时会把正在
     /// 淡出的离场页顶距翻掉（消息页 0→60 瞬间下移，顶栏与列表一起跳；反向首页的
-    /// contentInset 也会在淡出中塌掉 108pt）。故只在布局纠正点（旋转/分屏、开发者
+    /// contentInset 也会在淡出中塌掉 60pt）。故只在布局纠正点（旋转/分屏、开发者
     /// 横幅开关）把各页收敛到各自恒定态；切页时只准备入场页，见 applyHeaderTopInsetForPage。
     /// 只发已建页（常驻/已懒建），未建页在 ensure* 创建时按各自恒定态取初值。
     /// 占位页无滚动视图、内容居中，不发内边距（其居中偏移见 BearyPlaceholderViewController）。
     private func applyHeaderTopInsets() {
-        feedVC?.applyHeaderTopInset(visible: true)
         notifVC?.applyHeaderTopInset(visible: false)
-        timelineVC?.applyHeaderTopInset(visible: false)
+        timelineVC?.applyHeaderTopInset(visible: true)
         profileVC?.applyHeaderTopInset(visible: false)
         userVC?.applyHeaderTopInset(visible: false)
         searchVC?.applyHeaderTopInset(visible: false)
         friendsVC?.applyHeaderTopInset(visible: false)
         conversationsVC?.applyHeaderTopInset(visible: false)
-        messagesVC?.applyHeaderTopInset(visible: false)
     }
 
     /// 切页入场准备：只给入场页发一次顶距（首页显示态、他页收起态），在淡入开始前
     /// 把它的布局定好；离场页保持原样直到淡出结束，不碰。
     private func applyHeaderTopInsetForPage(_ page: ContainerPage) {
         switch page {
-        case .home: feedVC?.applyHeaderTopInset(visible: true)
         case .notif: notifVC?.applyHeaderTopInset(visible: false)
-        case .timeline: timelineVC?.applyHeaderTopInset(visible: false)
+        case .timeline: timelineVC?.applyHeaderTopInset(visible: true)
         case .me: profileVC?.applyHeaderTopInset(visible: false)
         case .user: userVC?.applyHeaderTopInset(visible: false)
         case .search: searchVC?.applyHeaderTopInset(visible: false)
         case .friends: friendsVC?.applyHeaderTopInset(visible: false)
         case .conversations: conversationsVC?.applyHeaderTopInset(visible: false)
-        case .messages: messagesVC?.applyHeaderTopInset(visible: false)
         }
     }
 
-    /// 写入口（FAB）是否对当前登录态开放（2026-12-01 Li 定：游客态隐藏写日记入口）。
-    /// 显式游客恒关；被动未登录（401／退出）在身份确认后关；冷启动首个 /me
-    /// 未回包前不断定（identityResolved 为 false 时保持旧态），防已登录用户
-    /// 启动瞬间 FAB 先藏后显闪烁——与 applyLoginState 的 authUnknown 守卫同口径。
-    private var isComposeEntryAllowedByLoginState: Bool {
-        if SessionManager.shared.isGuestMode { return false }
-        if SessionManager.shared.isLoggedIn { return true }
-        return !SessionManager.shared.identityResolved
-    }
 
     /// 栏显隐：动画可中断、可交互，reduced-motion 下直接设终值（与原栏动画同口径）。
     private func setBarsVisible(_ visible: Bool, animated: Bool) {
-        // 52 批：header 高度走 setHeaderVisible——首页才显示、他页恒收起（各页 setChromeHidden(false)
+        // 52 批：header 高度走 setHeaderVisible——时间线才显示、他页恒收起（各页 setChromeHidden(false)
         // 强制显示调用至此即按新规则收敛：他页只恢复底栏分段器，不恢复 header；
-        // C5-B：FAB 亦只在首页/时间线恢复，他页不恢复）。
         // A1-1（搜索回首页不打断顶栏动画）：若再以 animated:false 调 setHeaderVisible，
         // 会立即 layoutIfNeeded 把 showPage 刚启动的 0.26s 顶栏动画首帧硬切到终态；
-        // 目标与当前 headerVisible 一致时跳过（动画继续走完），底栏/FAB 恢复仍按原口径走。
-        let headerTarget = visible && currentPage == .home
+        // 目标与当前 headerVisible 一致时跳过（动画继续走完），底栏恢复仍按原口径走。
+        let headerTarget = visible && currentPage == .timeline
         if headerTarget != headerVisible {
             setHeaderVisible(headerTarget, animated: animated)
         }
-        // C5-B 折中（Li 亲口限定，4 段底栏、移除 FAB 均不做）：FAB 仅首页与
-        // 时间线显示，“我”/消息页自动隐藏、切回即恢复。底栏 3 段官方分段器、
-        // 顶栏只在首页、玻璃 52 tint 一律不动；非 tab 页（他人主页等）同样
-        // 无 FAB（“仅”口径）。滚隐/恢复、搜索藏栏仍走同一条，恢复时按当前
-        // 页重算 FAB，不再与底栏同进退。启动时 currentPage 尚为 nil，首个
-        // setBarsVisible(true) 先藏 FAB，随后 showPage(.home) 末尾的恢复
-        // 调用即按首页重算为可见，首帧不留残态。
-        // 远程开关：publish 关掉时 FAB 隐藏（写新入口关闭）；点按拦截仍在 presentComposer 兜底。
-        let fabVisible = visible && (currentPage == .home || currentPage == .timeline) && isComposeEntryAllowedByLoginState && !BearyForceUpdateCenter.shared.isFeatureDisabled(.publish)
         let applyBars = {
             if let seg = self.bottomSegmented {
                 seg.alpha = visible ? 1 : 0
                 seg.accessibilityElementsHidden = !visible
                 seg.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
             }
-            // 角标挂在分段器名下，随栏同进退（藏栏时一起下去，恢复时一起回来），
-            // 不另设 alpha/transform（与分段器同设会双倍位移）。
             self.bottomBlurView?.alpha = visible ? 1 : 0
             self.bottomBlurView?.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
             self.bottomFadePad?.alpha = visible ? 1 : 0
             self.bottomFadePad?.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
-            self.fabContainerView?.alpha = fabVisible ? 1 : 0
-            self.fabContainerView?.transform = fabVisible ? .identity : CGAffineTransform(translationX: 0, y: 80)
         }
         if !animated || UIAccessibility.isReduceMotionEnabled {
             applyBars()
@@ -2140,107 +1869,26 @@ final class BearyChromeViewController: UIViewController {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: applyBars)
         }
         bottomSegmented?.isUserInteractionEnabled = visible
-        fabContainerView?.isUserInteractionEnabled = fabVisible
         // 模糊衬底永不参与触摸（isUserInteractionEnabled 恒 false），不在此同步，
         // 否则衬底会在显示时吞掉下方内容的触摸。
     }
 
-    /// FAB 长按拖动变形：长按落点为锚点，跟手位移 + 沿拖动方向拉伸。
-    /// 扫 bug 第 5 项：形变改走本体与阴影自身的 transform（旋转 + 沿拖动方向
-    /// 拉伸、垂直微缩），尺寸约束恒 54×54 不再改动，全程不触发布局；
-    /// 容器 transform 只负责跟手指平移；按钮不形变，加号保持端正清晰。
-    /// 旧风险已随实色体消除：55 批只改容器 transform 时真机上玻璃边缘不跟形变
-    /// （Li 2026-10-26 实证），这就是后来改走尺寸约束的原因；视觉清单第 12 项
-    /// 后 FAB 本体已是实色体，不存在玻璃模糊层跟不上的问题，形变真机仍必验形状。
-    /// 松手弹簧回锚点，不改变常驻位置、不持久化。拖动中途栏显隐
-    /// 若改写容器 transform，下一次 setBarsVisible 会重新收敛，不留残态。
-    /// 点按优先（2026-10-27 FAB 死钮修法）：长按识别（0.25s）会取消按钮触摸，
-    /// 慢按不动时 touchUpInside 永不触发，故 .ended 里没拖过即补开编辑器；
-    /// 判据只看本次是否真的拖动（位移 > 8pt），不看按住时长。
-    @objc private func fabLongPressed(_ gesture: UILongPressGestureRecognizer) {
-        guard let container = fabContainerView else { return }
-        // 形变辅助（扫 bug 第 5 项）：本体与阴影同 transform（先沿本地轴拉伸/
-        // 微缩、再转到拖动方向，故拉伸轴即拖动方向）；缺任一层时另一层仍照常
-        // 形变、平移不受影响。尺寸约束与 cornerRadius 一律不动（恒 54×54/27，
-        // 圆角随 transform 等比缩放）；拖动中不新增 alpha 变化，形变只走
-        // transform，仍在 transform/opacity 动效预算内。
-        // 本体已是实色体，玻璃跟不上形变的旧风险不再适用（见本函数文档注释）。
-        func applyDeform(scaleX: CGFloat, scaleY: CGFloat, angle: CGFloat) {
-            let deform = CGAffineTransform(rotationAngle: angle).scaledBy(x: scaleX, y: scaleY)
-            self.fabBodyView?.transform = deform
-            self.fabShadowView?.transform = deform
-        }
-        switch gesture.state {
-        case .began:
-            fabDragAnchor = gesture.location(in: view)
-            fabDragging = true
-            fabDraggedThisTouch = false
-        case .changed:
-            guard fabDragging, let anchor = fabDragAnchor else { return }
-            let point = gesture.location(in: view)
-            let tx = point.x - anchor.x
-            let ty = point.y - anchor.y
-            let len = hypot(tx, ty)
-            // 点按优先的唯一判据：位移 > 8pt 才算本次真的拖动（与下方 4pt 的形变门限无关）。
-            if len > 8 { fabDraggedThisTouch = true }
-            if len < 4 {
-                container.transform = fabPressedState ? CGAffineTransform(scaleX: 0.93, y: 0.93) : .identity
-                applyDeform(scaleX: 1, scaleY: 1, angle: 0)
-                return
-            }
-            // 沿拖动方向拉伸、垂直方向微缩（参数与 55 批一致：拉伸上限 30%、微缩上限 12%）。
-            let angle = atan2(ty, tx)
-            let sx = 1 + min(0.30, len / 400)
-            let sy = 1 - min(0.12, len / 800)
-            container.transform = CGAffineTransform(translationX: tx, y: ty)
-            applyDeform(scaleX: sx, scaleY: sy, angle: angle)
-        case .ended, .cancelled, .failed:
-            // 点按优先：先记下本次是正常松手还是中途取消/失败、是否拖过，再统一复位。
-            let wasEnded = (gesture.state == .ended)
-            let wasDragged = fabDraggedThisTouch
-            fabDragAnchor = nil
-            fabDragging = false
-            let resetDeform = {
-                container.transform = .identity
-                applyDeform(scaleX: 1, scaleY: 1, angle: 0)
-            }
-            if UIAccessibility.isReduceMotionEnabled {
-                resetDeform()
-            } else {
-                // 扫 bug 第 3 项：松手回弹弹簧 0.5s → 0.30s（#476 已定），三档收敛 #1414 后走 BearyMotion.normal 0.26s（阻尼 0.7、初速度 0 不变），
-                // 只求回得更快、不拖沓；仍保留弹簧感，不改成生硬的线性复位。
-                // #479 合入解冲突：取主线 0.30s（#476 已定），本支其余（门限 0.25s + 形变 transform）全部保留。
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
-                    resetDeform()
-                })
-            }
-            // 慢按补开：长按识别已取消按钮触摸，touchUpInside 永不触发；
-            // 正常松手且没拖过 = 一次点按，在此补开编辑器。拖过、中途取消、
-            // 识别失败（快点已走按钮路径）均不补开。同一次触摸里 touchUpInside
-            // 与 .ended 互斥，故与快点路径不会重复开两次。
-            if wasEnded && !wasDragged { BearySoundPlayer.play(.fabPop); presentComposer() }
-            // 下一 runloop 再清：保证 didTapWrite 开头的检查（若其触发）仍能看到标志。
-            DispatchQueue.main.async { self.fabDraggedThisTouch = false }
-        default:
-            break
-        }
-    }
 
-    /// 栏显隐容器 API（清单第 2 项容器侧）：首页／时间线／个人主页的滚动回调调此方法；
-    /// 52 批：hidden=false 时底栏分段器与 FAB 恢复，header 只在首页恢复（他页恒收起）；hidden=true 时 header 高度塌掉 + 底栏藏起。
+    /// 栏显隐容器 API（清单第 2 项容器侧）：时间线／个人主页的滚动回调调此方法；
+    /// 52 批：hidden=false 时底栏分段器恢复，header 只在时间线恢复（他页恒收起）；hidden=true 时 header 高度塌掉 + 底栏藏起。
     func setChromeHidden(_ hidden: Bool, animated: Bool) { setBarsVisible(!hidden, animated: animated) }
 
-    /// 底栏填色覆盖层搭建（只在 buildChrome 调一次）：四段常驻描边图，填色版另挂
-    /// 四层覆盖（见 bottomFillOverlays），遮罩初始按当前滑块位置算；角标随后才建，
-    /// 天然压在覆盖层之上（updateMessagesTabBadge 显出时还会再提层）。搭建后不再
-    /// 调 setImage，内部重排不会再把段图标画到角标之上（旧提层逻辑随换图一起撤掉）。
+    /// 底栏填色覆盖层搭建（只在 buildChrome 调一次）：三段常驻描边图，填色版另挂
+    /// 三层覆盖（见 bottomFillOverlays），遮罩初始按当前滑块位置算。搭建后不再
+    /// 调 setImage，内部重排不会再把段图标画到覆盖层之上。
+
     private func setupBottomFillOverlays() {
         guard let seg = bottomSegmented else { return }
-        for index in 0..<4 {
+        for index in 0..<3 {
             let pair = tabOutlineIcons[index]
             seg.setImage(segmentIcon(named: pair.0, officialFallback: pair.1), forSegmentAt: index)
         }
-        for index in 0..<4 {
+        for index in 0..<3 {
             let overlay = UIImageView(image: segmentIcon(named: tabFilledIcons[index], officialFallback: tabFilledIcons[index]))
             // 填色跟主题：浅色黑、深色白（BearyColors.ink 为动态色，换主题自动跟）。
             overlay.tintColor = BearyColors.ink
@@ -2251,7 +1899,7 @@ final class BearyChromeViewController: UIViewController {
             NSLayoutConstraint.activate([
                 overlay.widthAnchor.constraint(equalToConstant: 24),
                 overlay.heightAnchor.constraint(equalToConstant: 24),
-                overlay.centerXAnchor.constraint(equalTo: seg.leadingAnchor, constant: (CGFloat(index) + 0.5) * 72),
+                overlay.centerXAnchor.constraint(equalTo: seg.leadingAnchor, constant: (CGFloat(index) + 0.5) * 96),
                 overlay.centerYAnchor.constraint(equalTo: seg.centerYAnchor),
             ])
             let mask = CALayer()
@@ -2263,7 +1911,7 @@ final class BearyChromeViewController: UIViewController {
     }
 
     /// 底栏选中填色（Li 2026-11-22 定，2026-11-28 改跟滑块实时位置，2026-11-30
-    /// 再改按滑块边缘实时裁剪）：四段描边图常驻，填色靠覆盖层＋遮罩（见
+    /// 再改按滑块边缘实时裁剪）：三段描边图常驻，填色靠覆盖层＋遮罩（见
     /// bottomFillOverlays）；每帧按 capsuleSliderX 重算各段遮罩框：滑块矩形与
     /// 该段图标框的交集。点按切换（valueChanged）、手指拖动
     /// （bottomSegmentTrackingChanged）、程序化同步（updateTabSelection）三路
@@ -2272,8 +1920,8 @@ final class BearyChromeViewController: UIViewController {
     /// 一律不动。
     private func updateBottomFillMasks() {
         guard let seg = bottomSegmented, seg.bounds.width > 0 else { return }
-        guard bottomFillOverlays.count == 4 else { return }
-        let segmentWidth = seg.bounds.width / 4
+        guard bottomFillOverlays.count == 3 else { return }
+        let segmentWidth = seg.bounds.width / 3
         let pillRect: CGRect?
         if let sliderX = capsuleSliderX {
             pillRect = CGRect(x: sliderX - capsuleHalfWidth, y: 0, width: capsuleHalfWidth * 2, height: seg.bounds.height)
@@ -2307,14 +1955,11 @@ final class BearyChromeViewController: UIViewController {
         }
         CATransaction.commit()
         // 填色提回最上层：分段器内部视图（段图标＋系统玻璃 pill）会在布局／切段时
-        // 被系统重新排到自加子视图之上（角标同款问题，见 updateMessagesTabBadge）；
+        // 被系统重新排到自加子视图之上；
         // 不提回，填色覆盖层会被选中格底色（深色 bg 52%）盖住、白 0.96 被压暗一半
-        // （Li 实测：深色房子填色内约 125 vs 描边 255）。角标仍须在最上，提回后一并提角标。
+        // （Li 实测：深色房子填色内约 125 vs 描边 255）。
         for overlay in bottomFillOverlays {
             seg.bringSubviewToFront(overlay)
-        }
-        if let badge = messagesBadgeLabel, !badge.isHidden {
-            seg.bringSubviewToFront(badge)
         }
     }
 
@@ -2322,7 +1967,7 @@ final class BearyChromeViewController: UIViewController {
     /// 跟滑块中心重算（见 updateBottomFillMasks），填色边缘即滑块边缘。
     /// 点按／程序化切换都走这里；减动效或栏未布局时直接落到目标段（无滑动，填色也无延迟）。
     /// 连续点按会从滑块当前位置重开插值，不会跳回起点；to 为 nil 时滑块消失、
-    /// 四段全描边（noSegment）。
+    /// 三段全描边（noSegment）。
     private func animateCapsuleFill(to: Int?) {
         capsuleDisplayLink?.invalidate()
         capsuleDisplayLink = nil
@@ -2357,7 +2002,7 @@ final class BearyChromeViewController: UIViewController {
 
     /// 第 index 段的段中心 x（分段器坐标；四段等宽，栏宽 288 恒定）。
     private func segmentCenterX(_ index: Int, in seg: UISegmentedControl) -> CGFloat {
-        (CGFloat(index) + 0.5) * (seg.bounds.width / 4)
+        (CGFloat(index) + 0.5) * (seg.bounds.width / 3)
     }
 
     @objc private func capsuleFillDisplayLinkTick(_ link: CADisplayLink) {
@@ -2405,17 +2050,14 @@ final class BearyChromeViewController: UIViewController {
 
     /// 底栏选中态：分段器选段与 currentPage 双向同步。当前页不是 tab（搜索 /
     /// 铃铛 / 个人主页）时选段置 noSegment，对应旧“全部灰色、无 pill”口径。
-    /// 铃铛页（.notif）无 tab，置 noSegment；消息页（.messages）与好友列表页
-    /// （.friends，同属消息段子页）均对应底栏第 3 段。
+    /// 铃铛页（.notif）与好友列表页（.friends）无 tab，置 noSegment。
     /// 程序化设 selectedSegmentIndex 不发 valueChanged，不会与点按手势重入。
     private func updateTabSelection() {
         guard let seg = bottomSegmented else { return }
         let index: Int
         switch currentPage {
         case .timeline: index = 0
-        case .home: index = 1
-        case .friends, .messages: index = 2
-        case .me: index = 3
+        case .me: index = 2
         default: index = UISegmentedControl.noSegment
         }
         if seg.selectedSegmentIndex != index {
@@ -2424,14 +2066,13 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// 登录态 → 顶栏：已登录藏登录钮；未登录反之（消息入口只剩底栏消息段）。
+    /// 登录态 → 顶栏：已登录藏登录钮；未登录反之。
     /// 许愿墙钮不分登录态，只看 wishwall 远程开关（网页匿名，不走 Plus 门）。
     /// M21：显隐走 alpha 动画（setTopButtonVisible，减动效直设终值）。
     private func applyLoginState(_ user: MeUser?) {
         // 游客模式（只读）：顶栏只留登录与许愿墙；搜索隐藏（2026-12-01 Li 定：
         // 游客态隐藏搜索入口——此前“搜索是‘看’的延伸、游客开放”的口径作废，
-        // 搜索页本身不动，服务端另对匿名回 401 兜底；FAB 由 setBarsVisible
-        // 的游客分支隐藏）。
+        // 搜索页本身不动，服务端另对匿名回 401 兜底）。
         // 放 authUnknown 守卫之前：游客态不依赖 /me 结果。
         if SessionManager.shared.isGuestMode {
             setTopButtonVisible(loginButton, visible: true)
@@ -2464,12 +2105,12 @@ final class BearyChromeViewController: UIViewController {
         super.viewDidLayoutSubviews()
         // 旋转/多任务改 bounds 时重算桌面式（iPad 旋转不改 size class，trait 回调靠不住，以 bounds 为准）
         updateDesktopLayout()
-        // 22(b) Plan A：顶栏高恒为安全区顶 + 108（显隐不再塌高）；安全区变化
+        // 22(b) Plan A：顶栏高恒为安全区顶 + 60（显隐不再塌高）；安全区变化
         // （旋转/分屏）时恒纠正高度，收起态同步把上移量纠正为新高度，
         // 否则 transform 仍是旧高度、顶栏会露出半截。
-        // 高 = 安全区顶 + 108 + 顶边推出量：底边仍为安全区顶 + 108 不变。
+        // 高 = 安全区顶 + 60 + 顶边推出量：底边仍为安全区顶 + 60 不变。
         if let heightConstraint = topHeightConstraint {
-            let corrected = view.safeAreaInsets.top + 108 + topGlassTopOvershoot
+            let corrected = view.safeAreaInsets.top + 60 + topGlassTopOvershoot
             if heightConstraint.constant != corrected { heightConstraint.constant = corrected }
             if !headerVisible {
                 topGlass.transform = CGAffineTransform(translationX: 0, y: -corrected)
@@ -2486,110 +2127,53 @@ final class BearyChromeViewController: UIViewController {
         applyHeaderTopInsets()
     }
 
-    @objc private func didTapLogo() { showPage(.home) }
-    /// 首页切换钉顶栏：顶栏分段点按转发给首页 FeedVC，切换逻辑本身
-    /// （默认广场、正在关注流口径、游客登录门）全在 feedSegmentChanged 里不动。
-    @objc private func homeSegmentChanged(_ sender: UISegmentedControl) {
-        feedVC?.feedSegmentChanged(sender)
-    }
+    @objc private func didTapLogo() { showPage(.timeline) }
     // 顶栏入口：登录弹原生登录页，搜索走 tab 页；许愿墙弹底部弹窗里的网页版（见 presentWishWall）。
     @objc private func didTapLogin() { presentLogin() }
     @objc private func didTapSearch() { showPage(.search) }
     @objc private func didTapWishWall() { presentWishWall() }
-    @objc private func didTapWrite() {
-        // 临时诊断（81 包，定根因后删除）：FAB 点按入口。
-        DiagFile.mark("didTapWrite")
-        // 拖完松手不误开：本次触摸已记为拖动时直接 return（与手势 .ended 补开路径互斥）。
-        guard !fabDraggedThisTouch else { return }
+
+    @objc private func didTapTimeline() { navigator.goTab("timeline") }
+    @objc private func didTapMe() { navigator.goTab("me") }
+    /// 底栏中间段“＋”：写日记动作入口（Li 2026-12-06 定 3 段：时间线／＋／我的）。
+    /// 不是一页：点按直接开编辑器（与旧 FAB 同去向：音效＋presentComposer 内含登录门），
+    /// 不改 currentPage、不留选中态；分段器选段随即由 updateTabSelection 恢复到当前页。
+    private func didTapCompose() {
         BearySoundPlayer.play(.fabPop)
         presentComposer()
     }
-    @objc private func fabPressedDown() { setFabPressed(true) }
-    @objc private func fabPressedUp() { setFabPressed(false) }
-    /// F21 按压态：整颗按压缩放到 .93（容器层：本体+阴影+按钮一起缩，
-    /// 网页 .fab:active scale(.93) 是整颗一起缩，不是只缩按钮）、松手回 1；
-    /// 拖动中位移优先（容器 transform 只留平移，缩放让位），松手两者复位；
-    /// 减动效直设终值。
-    private func setFabPressed(_ pressed: Bool) {
-        fabPressedState = pressed
-        guard let container = fabContainerView, !fabDragging else { return }
-        let target = pressed ? CGAffineTransform(scaleX: 0.93, y: 0.93) : .identity
-        if UIAccessibility.isReduceMotionEnabled {
-            container.transform = target
-            return
-        }
-        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
-            container.transform = target
-        })
-    }
 
-    @objc private func didTapHome() { showPage(.home) }
-    @objc private func didTapTimeline() { navigator.goTab("timeline") }
-    @objc private func didTapMe() { navigator.goTab("me") }
-    /// 消息页（Li 2026-11-03 定）：底栏第 3 段“消息”点按（tab 页走 showPage，
-    /// 与首页同口径，不走 navigator.goTab——消息段无旧钮导航可沿用）。
-    @objc private func didTapMessages() { showPage(.messages) }
-
-    /// 底栏分段切换：只在选段变化时触发（点已选段不触发），逐段沿用旧钮的导航调用，
-    /// home 走 showPage、其余走 navigator.goTab，与旧钮行为完全一致。
+    /// 底栏分段切换：只在选段变化时触发（点已选段不触发）；中间段是写日记动作
+    /// 不切页（见 bottomSegmentChanged 内注释），其余两段沿用旧钮的导航调用。
     @objc private func bottomSegmentChanged() {
         let selected = bottomSegmented.selectedSegmentIndex
+        // 中间段是动作不是页：开编辑器，选段与滑块恢复到当前页，不留选中态。
+        if selected == 1 {
+            updateTabSelection()
+            didTapCompose()
+            return
+        }
         animateCapsuleFill(to: selected == UISegmentedControl.noSegment ? nil : selected)
         switch selected {
         case 0: didTapTimeline()
-        case 1: didTapHome()
-        case 2: didTapMessages()
-        case 3: didTapMe()
+        case 2: didTapMe()
         default: break
         }
     }
 
-    /// 底栏消息角标同步：消息页未建时无数据，保持藏；数字 0 藏、>99 显 99+；
-    /// 只在显隐或数字变化时改，不反复写。
-    private func updateMessagesTabBadge() {
-        guard let messages = messagesVC, let badge = messagesBadgeLabel else { return }
-        let count = messages.unreadMessagesCount
-        BearyAppIconBadge.sync(count: count)
-        let shouldShow = count > 0
-        let text = count > 99 ? "99+" : "\(count)"
-        let needsVisibilityChange = badge.isHidden == shouldShow
-        let needsTextChange = shouldShow && badge.text != text
-        guard needsVisibilityChange || needsTextChange else { return }
-        badge.text = text
-        badge.isHidden = !shouldShow
-        // 显出来时也提回最上层：未读数变化不经换图，角标可能仍埋在段图标之下。
-        if shouldShow {
-            bottomSegmented?.bringSubviewToFront(badge)
-        }
-    }
-
-    /// 图标未读角标同步：跟消息页统一未读数（与底栏消息角标同数）；消息页未建时退回通知未读数。
-    /// 内部方法：SceneDelegate.sceneWillEnterForeground 回前台时也调。
-    func syncAppIconBadge(fallbackUnread: Int = 0) {
-        BearyAppIconBadge.sync(count: messagesVC?.unreadMessagesCount ?? fallbackUnread)
-    }
-
-    /// 未读角标几何跟随系统字号（同会话行 updateUnreadBadgeGeometry 口径）：
-    /// 实际高 = max(17, ceil(字体行高) + 4)，默认字号下 ceil(13.3) + 4 = 18；
-    /// 最小宽 ≥ 实际高、圆角 = 高 / 2。
-    private func updateMessagesBadgeGeometry() {
-        guard let badge = messagesBadgeLabel else { return }
-        badge.font = BearyDynamicType.unreadBadgeFont()
-        let badgeHeight = max(17, ceil(badge.font.lineHeight) + 4)
-        messagesBadgeHeightConstraint?.constant = badgeHeight
-        messagesBadgeMinWidthConstraint?.constant = badgeHeight
-        badge.layer.cornerRadius = badgeHeight / 2
-    }
 
     /// 底栏读屏代理点按：与点分段器同路——切段走 valueChanged，点已选段走重拍。
     private func activateBottomSegment(_ index: Int) {
         guard let seg = bottomSegmented else { return }
+        // 中间段是动作不是页：读屏点按直接开编辑器，不改选段。
+        if index == 1 {
+            didTapCompose()
+            return
+        }
         if seg.selectedSegmentIndex == index {
             switch index {
             case 0: didTapTimeline()
-            case 1: didTapHome()
-            case 2: didTapMessages()
-            case 3: didTapMe()
+            case 2: didTapMe()
             default: break
             }
         } else {
@@ -2607,9 +2191,8 @@ final class BearyChromeViewController: UIViewController {
         BearyHaptics.press()
         switch index {
         case 0: didTapTimeline()
-        case 1: didTapHome()
-        case 2: didTapMessages()
-        case 3: didTapMe()
+        case 1: didTapCompose()
+        case 2: didTapMe()
         default: break
         }
     }
@@ -2633,85 +2216,13 @@ final class BearyChromeViewController: UIViewController {
         case .pastDay:
             navigator.open(.profile)
         case .dmConversations:
-            showPage(.messages)
+            // 私信已删（本地优先改造）：该目标不再产生，兜底回时间线。
+            showPage(.timeline)
         }
     }
 
     // MARK: - 原生页接线（批一：原生栏行为、动画、无障碍标签一律不动；页切换只在原生页之间）
 
-    private func ensureFeedVC() -> BearyFeedViewController {
-        if let f = feedVC { return f }
-        let f = BearyFeedViewController()
-        f.onEntrySelected = { [weak self] entry in
-            // 6A：卡片点开不再进详情，走 gotoEntry（自己→时间线定位，他人→作者主页定位）。
-            self?.gotoEntryImmediately(entry: entry, source: .feed)
-        }
-        // 点头像或作者名开作者主页（modal，与详情作者点击同口径）。
-        f.onOpenUser = { [weak self] userId in
-            self?.presentUserProfile(userId: userId)
-        }
-        // 第七轮审计 01：卡片标签点按走容器统一标签路由（见 presentTagPage）——
-        // 本页无导航栈，标签页自成 modal，详情盖在标签页上、关详情回标签列表。
-        f.onOpenTag = { [weak self] tag in
-            self?.presentTagPage(tag: tag)
-        }
-        // 收尾补线（总协调）：Feed 卡片内点赞/收藏未登录时走登录页，与详情/编辑器同口径；
-        // Feed 是底层常驻页、无需先 dismiss，直接 present 登录页。
-        f.onRequireLogin = { [weak self] in
-            self?.presentLoginGate()
-        }
-        // 审查 G16 空态 CTA 接线：广场「写一篇」／盲盒「去写一篇」开编辑器（时间线
-        // onCompose 同款），关注流「去发现值得关注的人」进搜索页。
-        f.onCompose = { [weak self] in self?.presentComposer() }
-        f.onDiscoverUsers = { [weak self] in self?.showPage(.search) }
-        // 收尾接线：引用卡可点定位（F2）；赞过/收藏页签取消摘卡（F8）。
-        f.onQuoteEntrySelected = { [weak self] quoteId in
-            self?.gotoEntry(entryId: quoteId)
-        }
-        f.onInteractionRemoved = { [weak self] entryId, likeRemoved, bookmarkRemoved in
-            self?.profileVC?.removeEntryFromTabs(entryId: entryId, likeRemoved: likeRemoved, bookmarkRemoved: bookmarkRemoved)
-        }
-        // C6 卡片上下文菜单编辑/删除：与时间线同口径（编辑→编辑器，删除→确认流程）。
-        f.onEditEntry = { [weak self] entry in
-            self?.presentComposerForEdit(entry: entry)
-        }
-        f.onDeleteEntry = { [weak self] entry in
-            self?.confirmAndDeleteEntry(entry)
-        }
-        // 6A：详情已删，行内互动不再需要反向同步已打开的详情（D1 反向随详情作废）。
-        addChild(f)
-        f.view.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(f.view)
-        // L18：首建即按 isDesktopLayout 定列（与 addPageVC 同口径，不靠事后 updateDesktopLayout 纠正）。
-        let feedDesktopNow = isDesktopLayout()
-        let leading = f.view.leadingAnchor.constraint(equalTo: view.leadingAnchor)
-        leading.isActive = !feedDesktopNow
-        let trailing = f.view.trailingAnchor.constraint(equalTo: view.trailingAnchor)
-        trailing.isActive = !feedDesktopNow
-        let colWidth = f.view.widthAnchor.constraint(equalToConstant: 600)
-        colWidth.isActive = feedDesktopNow
-        let centerX = f.view.centerXAnchor.constraint(equalTo: view.centerXAnchor)
-        centerX.isActive = feedDesktopNow
-        feedLeadingConstraint = leading
-        feedTrailingConstraint = trailing
-        feedColumnWidthConstraint = colWidth
-        feedCenterXConstraint = centerX
-        // 顶栏透度批：页顶恒 view.top（常量 0），首屏视觉顶距改由表内边距承担（见 applyHeaderTopInset）。
-        let feedTop = f.view.topAnchor.constraint(equalTo: view.topAnchor, constant: 0)
-        feedTopConstraint = feedTop
-        NSLayoutConstraint.activate([
-            feedTop,
-            f.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-        f.didMove(toParent: self)
-        f.view.isHidden = true
-        // L3：原生列表出现时原生栏保持在最上层（列表 view 后加，会盖住先加的栏；分段器在页之上、FAB 之下）。
-        bringChromeToFront()
-        feedVC = f
-        // 顶栏透度批：懒建初值即恒定态（首页显示态；切页入场准备见 applyHeaderTopInsetForPage）。
-        f.applyHeaderTopInset(visible: true)
-        return f
-    }
 
     /// 未登录 tab 页门（原“我”页门，原 showPage 内联块抽出，行为一字不动；
     /// 好友段与会话列表页复用同一口径）：toast +
@@ -2734,7 +2245,7 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// 同 tab 重拍统一口径（广场／消息／时间线／我页共用，搜索页无刷新入口不走这里）：
+    /// 同 tab 重拍统一口径（时间线／我页共用，搜索页无刷新入口不走这里）：
     /// 1. 已在顶部 → 直接刷新（旧口径不动）；
     /// 2. 不在顶部、上一拍是同 tab 回顶且在 0.35s 内又点 → 第二下直接刷新，
     ///    不等回顶动画走完：先无动画贴顶（取消在途滚动动画），再调该页已有刷新入口，
@@ -2796,15 +2307,15 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// 原生页切换：首页与新页均为常驻子 VC（hide/show 保留滚动位置）。
-    /// 重拍当前 tab：首页先回顶再刷新（与网页 topThen 同口径），消息页回顶再刷新，时间线重拉。
+    /// 原生页切换：各页均为常驻子 VC（hide/show 保留滚动位置）。
+    /// 重拍当前 tab：时间线先回顶再刷新（与网页 topThen 同口径）。
     private func showPage(_ page: ContainerPage) {
-        // 游客模式（只读）：时间线/我页/铃铛消息页/好友段/消息页不对游客开放，点按一律走登录弹窗，
+        // 游客模式（只读）：时间线/我页/铃铛消息页/好友段不对游客开放，点按一律走登录弹窗，
         // 不进页、不弹原登录页；首页/搜索/他人主页（.user）游客可看，直放行。
         // 开发者模式游客预览（仅内存，只改显示）：已登录用户也能复现游客门控；不碰 SessionManager。
         if SessionManager.shared.isGuestMode || BearyDevPreviewState.guestPreview {
             switch page {
-            case .timeline, .me, .notif, .friends, .conversations, .messages:
+            case .timeline, .me, .notif, .friends, .conversations:
                 presentLoginGate()
                 // Tab 错位修：门控拦住切页时，pill 已被点按先翻到新段；
                 // 只恢复 pill 到实际页（currentPage），不跳页、不改门控业务。
@@ -2816,13 +2327,13 @@ final class BearyChromeViewController: UIViewController {
         }
         // A11（收尾）：未登录“我”页不亮 gated 占位页，toast + 1200ms 后弹登录（网页同口径）。
         // 冷启动竞态修：首个 /me 未回包且本地有有效会话 cookie 时，currentUser
-        // 仍为 nil 不能断定是游客——等一次 refreshMe 回包再判（FAB 的 P1-1 同口径），
+        // 仍为 nil 不能断定是游客——等一次 refreshMe 回包再判（写入口的 P1-1 同口径），
         // 等的过程中不 toast、不弹登录页、不亮 tab；无 cookie 时按原口径直走登录门。
-        // 好友第一期：好友段、消息页与会话列表页与“我”页同口径——未登录不进页，
+        // 好友第一期：好友段与会话列表页与“我”页同口径——未登录不进页，
         // toast + 1200ms 后弹登录（见 showTabLoginGate；游客分支已在上方拦下）。
         // 时间线补进本名单：此前非游客未登录态下时间线不在名单里，直接放行，
         // 页里旧内容 + 上次账号缓存照常显示，与消息/我的“请先登录”不一致。
-        if (page == .me || page == .friends || page == .conversations || page == .messages || page == .timeline || page == .notif) && SessionManager.shared.isLoggedIn == false {
+        if (page == .me || page == .friends || page == .conversations || page == .timeline || page == .notif) && SessionManager.shared.isLoggedIn == false {
             if profileMeWaitPending {
                 // 已在等 /me 回包：第二下点按同样只恢复 pill，不重复发请求。
                 updateTabSelection()
@@ -2865,10 +2376,7 @@ final class BearyChromeViewController: UIViewController {
             // 不在顶部只回顶，已在顶部（offset 在顶部容差内）才触发该页已有刷新入口；
             // 同 tab 0.35s 内连点两下，第二下直接刷新（见 retapCurrentPage）。
             // 切别的 tab 仍走下方正常切换，不触发任何刷新、不重拉缓存。
-            if page == .home {
-                guard let feed = feedVC else { return }
-                retapCurrentPage(.home, pageVC: feed, isAtTop: feed.isAtTop, isRefreshing: feed.isRefreshingForRetap, scrollToTop: { feed.scrollToTop() }, refresh: { feed.refreshFeed() })
-            } else if page == .notif {
+            if page == .notif {
                 if let notifications = notifVC {
                     retapCurrentPage(.notif, pageVC: notifications, isAtTop: notifications.isAtTop, isRefreshing: notifications.isRefreshingForRetap, scrollToTop: { notifications.scrollToTop() }, refresh: { notifications.refresh() })
                 }
@@ -2884,9 +2392,6 @@ final class BearyChromeViewController: UIViewController {
             } else if page == .friends {
                 // 好友第一期：好友段重拍 = 回顶再刷新（与消息页同口径）。
                 retapCurrentPage(.friends, pageVC: friendsVC, isAtTop: friendsVC?.isAtTop ?? true, isRefreshing: friendsVC?.isRefreshingForRetap ?? false, scrollToTop: { friendsVC?.scrollToTop() }, refresh: { friendsVC?.refresh() })
-            } else if page == .messages {
-                // 消息页重拍 = 回顶再刷新（两组各走原有刷新入口，见消息页 refresh）。
-                retapCurrentPage(.messages, pageVC: messagesVC, isAtTop: messagesVC?.isAtTop ?? true, isRefreshing: messagesVC?.isRefreshingForRetap ?? false, scrollToTop: { messagesVC?.scrollToTop() }, refresh: { messagesVC?.refresh() })
             } else if page == .search {
                 // F5：重拍搜索页回顶——搜索页无下拉刷新入口，不硬加刷新。
                 scrollPageToTop(searchVC)
@@ -2901,9 +2406,7 @@ final class BearyChromeViewController: UIViewController {
         // 下方与入场页做交叉淡入；减动效时仍走旧的即时显隐。M4 删的是整页淡入+滑动，
         // 这里只动 alpha，不加位移、不改转场代理。
         let outgoingView: UIView?
-        if currentPage == .home {
-            outgoingView = feedVC?.view
-        } else if let prev = currentPage {
+        if let prev = currentPage {
             outgoingView = pageView(for: prev).view
         } else {
             outgoingView = nil
@@ -2922,17 +2425,12 @@ final class BearyChromeViewController: UIViewController {
             timelineVC?.pageDidLeave()
         } else if previousPage == .notif {
             notifVC?.pageDidLeave()
-        } else if previousPage == .messages {
-            messagesVC?.pageDidLeave()
         } else if previousPage == .search {
             searchVC?.pageDidLeave()
         }
         // 动画批 11 号离屏停播：切 tab 只改 isHidden，不触发 didEndDisplaying、
         // 不离窗，离页表情必须在这里显式停掉，否则切走的页在后台继续播。
-        if previousPage == .home {
-            feedVC?.stopVisibleEmotes()
-            feedVC?.pageDidLeave()
-        } else if previousPage == .timeline {
+        if previousPage == .timeline {
             timelineVC?.stopVisibleEmotes()
         } else if previousPage == .me {
             profileVC?.stopVisibleEmotes()
@@ -2946,7 +2444,7 @@ final class BearyChromeViewController: UIViewController {
         // 覆盖整棵子树（含搜索框），与 window?.endEditing 等效；裸 window 在此作用域编不过。
         view.endEditing(true)
         currentPage = page
-        let incomingView: UIView = (page == .home) ? ensureFeedVC().view : pageView(for: page).view
+        let incomingView: UIView = pageView(for: page).view
         if page == .friends {
             // 好友页返回钮只认用户列表钮这条路：进页时按来源重设并消费旗标；
             // 底栏直点、重拍都不经过这里改旗标，根页保持无返回钮。
@@ -2975,13 +2473,10 @@ final class BearyChromeViewController: UIViewController {
             timelineVC?.pageDidEnter()
         }
         // A5 返页表情恢复（容器侧）：每页只留一个恢复入口，不双调。
-        // 首页：只调 pageDidEnter（其内含 handlePageEnter + 可见行恢复）；
-        // 时间线：只调上方已有的 pageDidEnter（其内含 resumeVisibleEmotes），
+        // 时间线只调上方已有的 pageDidEnter（其内含 resumeVisibleEmotes），
         // 这里不再另调一次；个人页/他人页无 pageDidEnter，才调 resumeVisibleEmotes
         //（pageDidReturn 是封面复位，不是表情恢复，与恢复不重复）。
-        if page == .home {
-            feedVC?.pageDidEnter()
-        } else if page == .me {
+        if page == .me {
             profileVC?.resumeVisibleEmotes()
             // 批 C（#220 补口）：容器切页只改 isHidden，viewWillAppear 不触发，
             // 封面下拉拉伸态须在这里显式复位（页内 pageDidReturn）。
@@ -3049,8 +2544,8 @@ final class BearyChromeViewController: UIViewController {
         // 64 包反馈修：52 批“他页恒收起无动画”决定作废——切页时顶栏收起/展开一并走
         // setHeaderVisible 的 0.26s 高度动效（减动效时内部直达）；页的透明度淡入
         // 见上方复加段（仅 alpha，不含 M4 的滑动）。
-        setHeaderVisible(page == .home, animated: true)
-        // E 批搜索藏栏（Li 2026-10-24 拍板：搜索页打开时 bnav + FAB 都藏）：
+        setHeaderVisible(page == .timeline, animated: true)
+        // E 批搜索藏栏（Li 2026-10-24 拍板：搜索页打开时 bnav 藏）：
         // 容器切页只改 isHidden、不触发子页 appearance 回调，故藏/恢复只能落
         // 在唯一切页点 showPage，不走 SearchVC 生命周期（详情/登录等模态盖在
         // 搜索页上时 currentPage 不变，栏保持隐藏；模态关闭不误恢复）。
@@ -3063,7 +2558,7 @@ final class BearyChromeViewController: UIViewController {
             setBarsVisible(true, animated: true)
         }
         // A1-3：滚隐后跳页时恢复栏可见态——此前 showPage 只在离搜索时恢复底栏，
-        // 其他页滚隐（setChromeHidden(true)）后跳页，底栏/FAB 会一直藏着。
+        // 其他页滚隐（setChromeHidden(true)）后跳页，底栏会一直藏着。
         // 搜索页本身仍走上方的隐藏分支；离搜索时已用 animated:false 恢复，不重复调。
         if page != .search && previousPage != .search {
             setBarsVisible(true, animated: true)
@@ -3075,13 +2570,8 @@ final class BearyChromeViewController: UIViewController {
             notifVC?.pageDidEnter()
             notifVC?.refreshListIfUnreadChanged()
         }
-        if page == .messages {
-            // 消息页进页：嵌入的通知组恢复轮询＋按未读门控刷新（与铃铛页同口径，
-            // 两组转发集中在消息页 pageDidEnter 内）。
-            messagesVC?.pageDidEnter()
-        }
         if page == .friends {
-            // 好友页进页重拉（与消息页同口径）：只在 viewDidLoad 拉一次时，
+            // 好友页进页重拉（与通知页同口径）：只在 viewDidLoad 拉一次时，
             // 首拉失败／回空后切走再进不再重拉，会一直停在失败／空态；进页即重拉自愈。
             friendsVC?.pageDidEnter()
         }
@@ -3097,7 +2587,6 @@ final class BearyChromeViewController: UIViewController {
         case .user: return ensureUserVC()
         case .friends: return ensureFriendsVC()
         case .conversations: return ensureConversationsVC()
-        case .messages: return ensureMessagesVC()
         default: return ensurePlaceholder(page)
         }
     }
@@ -3147,16 +2636,16 @@ final class BearyChromeViewController: UIViewController {
         }
         vc.onOpenLetterPage = { [weak self] letterVC in self?.presentLetterPage(letterVC) }
         // 左边缘右滑返回：主列表本无返回钮，本手势是独立页唯一的返回路；
-        // 返回目标取首页（本页唯一入口是深链，与搜索／他人页同口径）。
-        vc.onBack = { [weak self] in self?.showPage(.home) }
-        // 手势开拖时亮出首页作底层画面（滑开处露首页而非空底），取消时藏回；
-        // 完成走 onBack → showPage(.home) 接管显隐。
+        // 返回目标取时间线（本页唯一入口是深链，与搜索／他人页同口径）。
+        vc.onBack = { [weak self] in self?.showPage(.timeline) }
+        // 手势开拖时亮出时间线作底层画面（滑开处露时间线而非空底），取消时藏回；
+        // 完成走 onBack → showPage(.timeline) 接管显隐。
         vc.onEdgeSwipeUnderlyingVisibility = { [weak self] reveal in
             guard let self = self else { return }
             if reveal {
-                self.feedVC?.view.isHidden = false
+                self.timelineVC?.view.isHidden = false
             } else if self.currentPage == .notif {
-                self.feedVC?.view.isHidden = true
+                self.timelineVC?.view.isHidden = true
             }
         }
         addPageVC(vc, page: .notif)
@@ -3167,19 +2656,18 @@ final class BearyChromeViewController: UIViewController {
 
     /// C6/C7 共用删除执行路径：原时间线 onDeleteEntry 闭包原样抽出
     /// （网页 confirmDelete 文案确认 → deleteEntry → 时间线行级退场 +
-    /// 首页重拉 + 主页重载；失败 toast）。Feed/Profile 上下文菜单删除与
+    /// 主页重载；失败 toast）。Profile 上下文菜单删除与
     /// 时间线滑动删除均走此方法，不另写执行逻辑。
     /// 在途防重复：同一确认框点按后即 dismiss，框内重按不可能；真缺口
     /// 在关框后、首请求在途时重开确认框再点，故按日记 id 记在途
     /// （deletingEntryIds），在途重按直接丢弃、不重发 DELETE。
     /// 删除成功后的快照清理与段快照逻辑一字不动（未合入 #734 的范围）。
     /// 乐观删除（本批 ①）：点确认后行立即退场——先调各页现成的
-    /// removeDeletedEntry 把该篇从时间线／首页／个人页／搜索摘掉，
+    /// removeDeletedEntry 把该篇从时间线／个人页／搜索摘掉，
     /// 内存留 Entry＋原位供失败回滚；DELETE 放后台跑，失败时按原位
     /// 插回＋toast。图片逐出与快照失效仍在成功分支，不提前做。
     private struct OptimisticDeleteRemoval {
         let timeline: BearyTimelineViewController.TimelineDeleteRemoval?
-        let feed: BearyFeedViewController.FeedDeleteRemoval?
         let profile: BearyProfileViewController.ProfileDeleteRemoval?
         let search: BearySearchViewController.SearchDeleteRemoval?
     }
@@ -3188,20 +2676,9 @@ final class BearyChromeViewController: UIViewController {
     /// 时间线是内存日缓存，冷启动无残留、下次拉取即对齐，不单独处理。
     /// fileprivate：续传触发点在 SceneDelegate（同文件），清理在 Chrome 上。
     fileprivate func cleanupResumedDelete(entryId: String) {
-        _ = feedVC?.removeDeletedEntry(entryId: entryId)
         _ = profileVC?.removeDeletedEntry(entryId: entryId)
         _ = searchVC?.removeDeletedEntry(entryId: entryId)
         BearyDetailCache.invalidate(bucket: BearyDetailCache.bucket(), entryId: entryId)
-        if let uid = SessionManager.shared.currentUser?.id {
-            let bucket = BearyFeedCache.bucket(userId: uid)
-            BearyFeedCache.load(bucket: bucket) { snap in
-                guard let snap = snap else { return }
-                let kept = snap.entries.filter { $0.id != entryId }
-                if kept.count != snap.entries.count {
-                    BearyFeedCache.save(bucket: bucket, entries: kept, hasMore: snap.hasMore)
-                }
-            }
-        }
         BearyLocalNotifications.shared.refreshAll(force: true)
     }
 
@@ -3217,7 +2694,6 @@ final class BearyChromeViewController: UIViewController {
                     // 缓存优先第 15 条：撤销恢复先画快照再静默对齐，
                     // 无快照时该方法内部回落 reloadTimeline，行为不变。
                     self.timelineVC?.loadTimelineCachedOrRefresh()
-                    self.feedVC?.refreshAll()
                     self.profileVC?.reloadProfile()
                 case .failure:
                     self.showToast(message: NSLocalizedString("trash.toast.restore_failed", comment: ""))
@@ -3263,7 +2739,6 @@ final class BearyChromeViewController: UIViewController {
             // 不变：模型与广场快照在此处同步清掉，重拉只是后续对齐。
             let removal = OptimisticDeleteRemoval(
                 timeline: self.timelineVC?.removeDeletedEntry(entry),
-                feed: self.feedVC?.removeDeletedEntry(entryId: entryId),
                 profile: self.profileVC?.removeDeletedEntry(entryId: entryId),
                 search: self.searchVC?.removeDeletedEntry(entryId: entryId)
             )
@@ -3364,22 +2839,6 @@ final class BearyChromeViewController: UIViewController {
         // 日记 ID），代次＋1 同时拦住删除前已排队的写盘；断网
         // 再点原链接不再读回旧正文，恢复后新回包重建快照。
         BearyDetailCache.invalidate(bucket: deleteBucket, entryId: entryId)
-        if let uid = SessionManager.shared.currentUser?.id {
-            let bucket = BearyFeedCache.bucket(userId: uid)
-            // 审计 13：快照读盘异步化后的机械适配——读 + 过滤 +
-            // 写回仍走同一缓存 IO 队列，写后读顺序有保证，语义不变。
-            BearyFeedCache.load(bucket: bucket) { snap in
-                guard let snap = snap else { return }
-                let kept = snap.entries.filter { $0.id != entryId }
-                if kept.count != snap.entries.count {
-                    BearyFeedCache.save(bucket: bucket, entries: kept, hasMore: snap.hasMore)
-                }
-            }
-        }
-        self.feedVC?.refreshAll()
-        // C4：个人页不再整页重拉——removeDeletedEntry 已按 id 摘篇、
-        // 调公开计数、转发地图子页并刷表；广场 refreshAll
-        // 保留（广场不在 C4 范围，其分页态仍靠重拉对齐）。
         // 本地通知：删篇可能影响今晚提醒（删了当天唯一一篇）。
         BearyLocalNotifications.shared.refreshAll(force: true)
         // 删除撤销（数据同步审阅 #9）：删除成功后 5 秒内可撤销——
@@ -3421,14 +2880,11 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// 乐观删除失败回滚（本批 ①）：把该篇按原位插回时间线／首页／
-    /// 个人页／搜索（各页 restore 内含“已在则不动”守卫，重复回滚不插重）。
+    /// 乐观删除失败回滚（本批 ①）：把该篇按原位插回时间线／个人页／
+    /// 搜索（各页 restore 内含“已在则不动”守卫，重复回滚不插重）。
     private func restoreEntryAfterDeleteFailed(_ entry: Entry, removal: OptimisticDeleteRemoval) {
         if let timelineRemoval = removal.timeline {
             timelineVC?.restoreDeletedEntry(entry, removal: timelineRemoval)
-        }
-        if let feedRemoval = removal.feed {
-            feedVC?.restoreDeletedEntry(entry, removal: feedRemoval)
         }
         if let profileRemoval = removal.profile {
             profileVC?.restoreDeletedEntry(entry, removal: profileRemoval)
@@ -3442,12 +2898,12 @@ final class BearyChromeViewController: UIViewController {
         if let vc = timelineVC { return vc }
         let vc = BearyTimelineViewController()
         vc.onOpenTrash = { [weak self] in self?.presentTrash() }
-        // Q5 空态 CTA 接线：时间线空态“写一篇”与 FAB 同去向（未登录时 presentComposer 内弹原生登录页）。
+        // Q5 空态 CTA 接线：时间线空态“写一篇”与底栏中间“＋”段同去向（未登录时 presentComposer 内弹原生登录页）。
         vc.onCompose = { [weak self] in self?.presentComposer() }
         vc.onOpenEntry = { [weak self] entry in
             self?.gotoEntryImmediately(entry: entry, source: .timeline)
         }
-        // 收尾接线：编辑（无详情宿主）、删除（网页确认流程）、引用定位、互动同步首页。
+        // 收尾接线：编辑（无详情宿主）、删除（网页确认流程）、引用定位。
         vc.onEditEntry = { [weak self] entry in
             self?.presentComposerForEdit(entry: entry)
         }
@@ -3461,13 +2917,10 @@ final class BearyChromeViewController: UIViewController {
         vc.onOpenTag = { [weak self] tag in
             self?.presentTagPage(tag: tag)
         }
-        vc.onInteractionChanged = { [weak self] changedId, likeCount, liked, bookmarked, emotes in
-            self?.feedVC?.applyInteraction(entryId: changedId, likeCount: likeCount, likedByMe: liked, bookmarkedByMe: bookmarked, emotes: emotes)
-        }
         vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
         addPageVC(vc, page: .timeline)
         timelineVC = vc
-        vc.applyHeaderTopInset(visible: false)
+        vc.applyHeaderTopInset(visible: true)
         return vc
     }
 
@@ -3538,17 +2991,17 @@ final class BearyChromeViewController: UIViewController {
         })
         // 收尾接线：搜索返回回首页（S4 返回行）。
         // 好友第一期（关注/回关模型）：搜索行回关直接调 follow 接口，不再经通知页。
-        vc.onBack = { [weak self] in self?.showPage(.home) }
+        vc.onBack = { [weak self] in self?.showPage(.timeline) }
         // 审查 G16：搜索空态「去写一篇」开编辑器。
         vc.onCompose = { [weak self] in self?.presentComposer() }
-        // 左边缘右滑返回：手势开拖时亮出首页作底层画面（滑开处露首页而非空底），
-        // 取消时藏回；完成走 onBack → showPage(.home) 接管显隐。
+        // 左边缘右滑返回：手势开拖时亮出时间线作底层画面（滑开处露时间线而非空底），
+        // 取消时藏回；完成走 onBack → showPage(.timeline) 接管显隐。
         vc.onEdgeSwipeUnderlyingVisibility = { [weak self] reveal in
             guard let self = self else { return }
             if reveal {
-                self.feedVC?.view.isHidden = false
+                self.timelineVC?.view.isHidden = false
             } else if self.currentPage == .search {
-                self.feedVC?.view.isHidden = true
+                self.timelineVC?.view.isHidden = true
             }
         }
         // 搜索行标签 chip 点按走容器统一标签路由（与卡片／时间线／详情同路）。
@@ -3561,8 +3014,8 @@ final class BearyChromeViewController: UIViewController {
         return vc
     }
 
-    /// 好友第一期：底栏第四段常驻页（互关列表；容器页，非 modal）。行点按进
-    /// 对方主页走 presentUserProfile；好友页顶栏会话钮已去除，私信只从消息页进。
+    /// 好友第一期：互关列表（容器页，非 modal）。行点按进
+    /// 对方主页走 presentUserProfile；好友页顶栏会话钮已去除，私信只从会话列表进。
     /// 游客/未登录不建页：showPage 的门控已先拦（游客 Sheet、未登录 toast+登录门），
     /// 本页 load() 的 onRequireLogin 是第二道门。
     private func ensureFriendsVC() -> BearyFriendsViewController {
@@ -3576,15 +3029,15 @@ final class BearyChromeViewController: UIViewController {
                 self?.presentUserProfile(handle: handle)
             }
         }
-        vc.onBackToMessages = { [weak self] in self?.showPage(.messages) }
-        // 左边缘右滑返回：手势开拖时亮出消息页作底层画面（滑开处露消息页而非空底），
-        // 取消时藏回；完成走 onBackToMessages → showPage(.messages) 接管显隐。
+        vc.onBackToMessages = { [weak self] in self?.showPage(.timeline) }
+        // 左边缘右滑返回：手势开拖时亮出时间线作底层画面（滑开处露时间线而非空底），
+        // 取消时藏回；完成走 onBackToMessages → showPage(.timeline) 接管显隐。
         vc.onEdgeSwipeUnderlyingVisibility = { [weak self] reveal in
             guard let self = self else { return }
             if reveal {
-                self.messagesVC?.view.isHidden = false
+                self.timelineVC?.view.isHidden = false
             } else if self.currentPage == .friends {
-                self.messagesVC?.view.isHidden = true
+                self.timelineVC?.view.isHidden = true
             }
         }
         addPageVC(vc, page: .friends)
@@ -3593,33 +3046,6 @@ final class BearyChromeViewController: UIViewController {
         return vc
     }
 
-    /// 消息页（Li 2026-11-03 定）：底栏“消息”段的根页——通知＋私信合成一列
-    /// （真交错：两组行按时间倒序交错排，最新在最上，同时间戳通知行在前；
-    /// 通知卡面点按推详情页，不再原地展开）；各复用既有页实例
-    /// （通知页／会话列表页的类），不另写逻辑；
-    /// 顶栏右钮进好友列表页（图标 icon_friends）。
-    /// 游客/未登录不建页：showPage 的门控已先拦（游客登录门、未登录 toast+登录门），
-    /// 本页 load() 的 onRequireLogin 是第二道门（两组子页各自接线）。
-    private func ensureMessagesVC() -> BearyMessagesViewController {
-        if let vc = messagesVC { return vc }
-        let vc = BearyMessagesViewController()
-        vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
-        vc.onOpenUserList = { [weak self] in
-            self?.friendsOpenedFromMessages = true
-            self?.showPage(.friends)
-        }
-        vc.onOpenEntry = { [weak self] entryId in self?.gotoEntry(entryId: entryId) }
-        vc.onOpenUser = { [weak self] userId in self?.presentUserProfile(userId: userId) }
-        vc.onOpenDM = { [weak self] peer in self?.presentDMChat(peer: peer) }
-        vc.onOpenNotificationDetail = { [weak self] detailVC in self?.presentNotificationDetail(detailVC) }
-        vc.onMessagesUnreadChanged = { [weak self] in self?.updateMessagesTabBadge() }
-        vc.onOpenLetterPage = { [weak self] letterVC in self?.presentLetterPage(letterVC) }
-        addPageVC(vc, page: .messages)
-        messagesVC = vc
-        updateMessagesTabBadge()
-        vc.applyHeaderTopInset(visible: false)
-        return vc
-    }
 
     /// 好友第一期：会话列表容器页（互关私信；由好友列表页顶栏进入，返回回好友段）。
     private func ensureConversationsVC() -> BearyDMConversationsViewController {
@@ -3644,8 +3070,7 @@ final class BearyChromeViewController: UIViewController {
     /// didReceive）也调此处，private 会编译不过；调用方仍只限本文件。
     fileprivate func presentDMChat(peer: BearyAPI.FriendUser) {
         // 远程开关（2026-11-19）：dm 关掉时不进聊天页，点按只 toast、不跳转；
-        // 消息 tab 本身不动（通知行仍在里面）。四路入口（消息页会话行、通知
-        // 页私信行、会话列表行、他人主页私信钮）都经此处，一处关全关。
+        // 三路入口（通知页私信行、会话列表行、他人主页私信钮）都经此处，一处关全关。
         if BearyForceUpdateCenter.shared.isFeatureDisabled(.dm) {
             showToast(message: NSLocalizedString("common.feature_maintenance", comment: ""))
             return
@@ -3679,9 +3104,6 @@ final class BearyChromeViewController: UIViewController {
                 conversations.refresh()
             }
             self?.notifVC?.refreshListIfUnreadChanged()
-            if let messages = self?.messagesVC, messages.isViewLoaded {
-                messages.refreshGroups()
-            }
         }
         topmostViewController().present(vc, animated: BearyMotion.animated(true))
     }
@@ -3742,9 +3164,9 @@ final class BearyChromeViewController: UIViewController {
         vc.onEdgeSwipeUnderlyingVisibility = { [weak self] reveal in
             guard let self = self else { return }
             if reveal {
-                self.feedVC?.view.isHidden = false
+                self.timelineVC?.view.isHidden = false
             } else if self.currentPage == .user {
-                self.feedVC?.view.isHidden = true
+                self.timelineVC?.view.isHidden = true
             }
         }
         addPageVC(vc, page: .user)
@@ -3769,13 +3191,10 @@ final class BearyChromeViewController: UIViewController {
         case .me: title = "我"; message = "这里还没有内容"
         case .search: title = "搜索"; message = "这里还没有内容"
         case .user: title = "个人主页"; message = "用户不存在，请重试"
-        case .home: title = "首页"; message = "这里还没有内容"
         // 好友第一期：好友段与会话列表有真实页（pageView 分流），占位分支
         // 仅为 switch 穷尽而留，不可达。
         case .friends: title = "好友"; message = "正在做原生版"
         case .conversations: title = "私信"; message = "正在做原生版"
-        // 消息页：真实页（pageView 分流），占位分支仅为 switch 穷尽而留，不可达。
-        case .messages: title = "消息"; message = "正在做原生版"
         }
         let vc = BearyPlaceholderViewController(title: title, message: message)
         addChild(vc)
@@ -3800,7 +3219,7 @@ final class BearyChromeViewController: UIViewController {
         ])
         vc.didMove(toParent: self)
         vc.view.isHidden = true
-        // L3：占位页出现时原生栏保持在最上层（与 ensureFeedVC 同口径，分段器在页之上、FAB 之下）。
+        // L3：占位页出现时原生栏保持在最上层（分段器在页之上）。
         bringChromeToFront()
         placeholderVCs[page] = vc
         return vc
@@ -3827,7 +3246,6 @@ final class BearyChromeViewController: UIViewController {
             self?.pendingComposerAfterLogin = false
             self?.pendingDraftBoxAfterLogin = false
             // 待切关注流意图随取消清除（pendingComposerAfterLogin 同口径）。
-            self?.feedVC?.clearFollowingLoginIntent()
             // 添加账号会话守卫：从添加/过期重登进来的取消，在此恢复原会话；
             // 未登录直登时守卫未 arm、cancel 是空操作，原有取消行为不动。
             BearyLoginFinish.cancel(loginVC: vc)
@@ -3887,16 +3305,6 @@ final class BearyChromeViewController: UIViewController {
                         self.presentDraftBoxFromChrome()
                     }
                 }
-                // 登录→正在关注恢复：未登录时点“正在关注”段触发登录门时记下的意图，
-                // 在此消费一次。只在 refreshMe 已确认登录、且用户仍在首页时切入关注流；
-                // 已不在首页直接丢弃意图（见 BearyFeedViewController
-                // resumeFollowingAfterLogin／clearFollowingLoginIntent 注释），
-                // 不自动重试、不留到下次登录。
-                if self.currentPage == .home {
-                    self.feedVC?.resumeFollowingAfterLogin()
-                } else {
-                    self.feedVC?.clearFollowingLoginIntent()
-                }
 
             }
         }
@@ -3906,7 +3314,6 @@ final class BearyChromeViewController: UIViewController {
             self?.pendingComposerAfterLogin = false
             self?.pendingDraftBoxAfterLogin = false
             // 待切关注流意图随进游客态清除（游客无正在关注段）。
-            self?.feedVC?.clearFollowingLoginIntent()
             vc?.dismiss(animated: BearyMotion.animated(true)) {
                 self?.enterGuestMode()
             }
@@ -3926,17 +3333,17 @@ final class BearyChromeViewController: UIViewController {
         presentLogin()
     }
 
-    /// 进入游客模式：置游客旗（SessionManager 内存态），刷游客 chrome，进首页广场。
+    /// 进入游客模式：置游客旗（SessionManager 内存态），刷游客 chrome，进时间线。
     /// 调用点：登录页“先逛逛”回调（登录页已关闭后执行）。
     private func enterGuestMode() {
         SessionManager.shared.isGuestMode = true
         applyLoginState(nil)
         setBarsVisible(true, animated: BearyMotion.animated(true))
-        showPage(.home)
+        showPage(.timeline)
     }
 
-    /// Toast 落点用：当前可见的底部 chrome（FAB 优先于底栏）在 container
-    /// 坐标系中的顶边；FAB 与底栏均不可见时返回 nil。可见性判据与
+    /// Toast 落点用：当前可见的底部 chrome（底栏）在 container
+    /// 坐标系中的顶边；底栏不可见时返回 nil。可见性判据与
     /// setBarsVisible 的同步口径一致：isUserInteractionEnabled 在动画外
     /// 同步改，alpha 动画中读到的是目标态；动画中途（≤0.26s）读到的
     /// 是目标态而非飞行态，toast 至多一瞬偏高／偏低，不会被挡。
@@ -3945,7 +3352,7 @@ final class BearyChromeViewController: UIViewController {
     func toastObstructionTop(in container: UIView) -> CGFloat? {
         guard let chromeWindow = view.window, container.window === chromeWindow else { return nil }
         let barView: UIView? = bottomSegmented
-        let candidates: [UIView?] = [fabContainerView, barView, bottomBlurView]
+        let candidates: [UIView?] = [barView, bottomBlurView]
         for candidate in candidates {
             guard let chromeView = candidate,
                   chromeView.isUserInteractionEnabled,
@@ -3957,18 +3364,11 @@ final class BearyChromeViewController: UIViewController {
         return nil
     }
 
-    /// 发布 pill 的底锚：底栏/FAB 顶沿的 layout 锚点（2026-11-14 盖底栏修）。
-    /// 锚点是 layout 位置，不受藏栏 transform 影响——栏藏起时锚点仍在栏将
-    /// 回到的位置上，pill 永远悬在栏上方 12pt，不会像旧的一次性安全区常数
-    /// 那样在栏藏起回落 -32 时落进底栏带里（底栏顶在安全区底之上 64pt）。
-    /// FAB 只在首页/时间线且登录态开放时才参与（与 setBarsVisible 的 fabVisible
-    /// 结构口径一致，不含瞬时藏栏态）；其余页锚底栏顶沿。底栏/FAB 均未建好
-    /// 时返回 nil，调用方回落旧的安全区常数。
+    /// 发布 pill 的底锚：底栏顶沿的 layout 锚点（2026-11-14 盖底栏修；FAB 已取消，
+    /// 只锚底栏）。锚点是 layout 位置，不受藏栏 transform 影响——栏藏起时锚点
+    /// 仍在栏将回到的位置上，pill 永远悬在栏上方 12pt。底栏未建好时返回 nil，
+    /// 调用方回落旧的安全区常数。
     func publishPillObstructionTopAnchor() -> NSLayoutYAxisAnchor? {
-        let fabStructural = (currentPage == .home || currentPage == .timeline) && isComposeEntryAllowedByLoginState
-        if fabStructural, let fab = fabContainerView {
-            return fab.topAnchor
-        }
         return bottomSegmented?.topAnchor
     }
 
@@ -3982,7 +3382,7 @@ final class BearyChromeViewController: UIViewController {
                 // 本层 nav，行为与旧口径一致。
                 self?.topmostViewController().dismiss(animated: BearyMotion.animated(true))
             } else {
-                self?.showPage(.home)
+                self?.showPage(.timeline)
             }
         }
         // C6 卡片上下文菜单编辑/删除：与时间线同口径（编辑→编辑器，删除→确认流程）。
@@ -4033,7 +3433,6 @@ final class BearyChromeViewController: UIViewController {
                             let logoutPageView: UIView? = {
                                 guard let page = self.currentPage else { return nil }
                                 switch page {
-                                case .home: return self.feedVC?.view
                                 case .timeline: return self.timelineVC?.view
                                 case .notif: return self.notifVC?.view
                                 case .me: return self.profileVC?.view
@@ -4097,9 +3496,6 @@ final class BearyChromeViewController: UIViewController {
         vc.onShowTutorial = { [weak self] in self?.presentOnboarding(mode: .replay) }
         vc.onOpenAccountSettings = { [weak self] in self?.presentSettings() }
         vc.onOpenDMChat = { [weak self] peer in self?.presentDMChat(peer: peer) }
-        vc.onInteractionChanged = { [weak self] changedId, likeCount, liked, bookmarked, emotes in
-            self?.feedVC?.applyInteraction(entryId: changedId, likeCount: likeCount, likedByMe: liked, bookmarkedByMe: bookmarked, emotes: emotes)
-        }
     }
 
     /// P11：编辑资料页（modal 全屏；保存/取消只关本页，保存后刷新我页与首页）。
@@ -4122,7 +3518,6 @@ final class BearyChromeViewController: UIViewController {
         vc.onSaved = { [weak self, weak vc] in
             vc?.dismiss(animated: BearyMotion.animated(true)) {
                 self?.profileVC?.reloadProfile()
-                self?.feedVC?.refreshAll()
             }
         }
         vc.onCancel = { [weak self, weak vc] in
@@ -4187,7 +3582,7 @@ final class BearyChromeViewController: UIViewController {
             SessionManager.shared.clearLocalCookies()
             SessionManager.shared.signOutLocally()
             vc?.dismiss(animated: BearyMotion.animated(true)) {
-                self?.showPage(.home)
+                self?.showPage(.timeline)
             }
         }
         // 115 设置页空白守卫（根因未证实）：全屏 modal 呈现完成时把
@@ -4244,15 +3639,15 @@ final class BearyChromeViewController: UIViewController {
             UserDefaults.standard.set(true, forKey: BearyOnboardingViewController.seenKey)
             vc.dismiss(animated: BearyMotion.animated(true)) { [weak self] in self?.presentComposer() }
         }
-        // 先逛逛：写 seen，淡出引导层；已在主页时不重复 showPage（showPage(.home)
-        // 在已在主页且在顶部时会触发刷新，首启不得多一次拉取），仅不在主页时切过去
-        // （重播场景：从设置页回主页）。
+        // 先逛逛：写 seen，淡出引导层；已在时间线时不重复 showPage（showPage(.timeline)
+        // 在已在时间线且在顶部时会触发刷新，首启不得多一次拉取），仅不在时间线时切过去
+        // （重播场景：从设置页回时间线）。
         vc.onRequestBrowse = { [weak self, weak vc] in
             guard let self = self, let vc = vc else { return }
             UserDefaults.standard.set(true, forKey: BearyOnboardingViewController.seenKey)
             vc.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-                guard let self = self, self.currentPage != .home else { return }
-                self.showPage(.home)
+                guard let self = self, self.currentPage != .timeline else { return }
+                self.showPage(.timeline)
             }
         }
         // 117 终态偏离兜底：引导重播页同样走全屏 modal，呈现完成时帧偏离就复位。
@@ -4445,10 +3840,9 @@ final class BearyChromeViewController: UIViewController {
         // 恢复成功 toast 的「查看日记」：详情盖在回收站 modal 之上，
         // 关详情后落回回收站（行已移除，位置与返回锚点均不记）。
         vc.onOpenEntry = { [weak self] entryId in self?.gotoEntry(entryId: entryId) }
-        // TR-1（收尾）：恢复/彻底删除后刷新时间线、首页与我页（角标随时间线重拉更新）。
+        // TR-1（收尾）：恢复/彻底删除后刷新时间线与我页。
         vc.onRestored = { [weak self] _ in
             self?.timelineVC?.refreshAfterDetailChange()
-            self?.feedVC?.refreshAll()
             self?.profileVC?.reloadProfile()
         }
         vc.onPurged = { [weak self] _ in
@@ -4907,10 +4301,9 @@ final class BearyChromeViewController: UIViewController {
         detail.onOpenTag = { [weak self] tag in
             self?.presentTagPage(tag: tag)
         }
-        // C4：可见性变化按 id 定向同步各列表（广场/时间线/个人页 + 子页），
+        // C4：可见性变化按 id 定向同步各列表（时间线/个人页 + 子页），
         // 不再整页重拉；落盘由本路直接 upsert（旧靠时间线重拉写透）。
         detail.onVisibilityChanged = { [weak self] updated in
-            self?.feedVC?.applyEditedEntry(updated)
             self?.timelineVC?.applyEditedEntry(updated)
             self?.profileVC?.applyEditedEntry(updated)
             self?.searchVC?.applyEditedEntry(updated)
@@ -4919,8 +4312,7 @@ final class BearyChromeViewController: UIViewController {
             }
         }
         detail.onInteractionChanged = { [weak self] entryId, likeCount, liked, bookmarked, emotes in
-            self?.feedVC?.applyInteraction(entryId: entryId, likeCount: likeCount, likedByMe: liked, bookmarkedByMe: bookmarked, emotes: emotes)
-            // 113：详情回调除推 feed 外，同步时间线与个人页自身卡片
+            // 113：详情回调同步时间线与个人页自身卡片
             // （失败回滚口径不动——详情侧仍按确认态回滚，本处只写确认值）。
             self?.timelineVC?.applyInteraction(entryId: entryId, likeCount: likeCount, likedByMe: liked, bookmarkedByMe: bookmarked, emotes: emotes)
             self?.profileVC?.applyInteraction(entryId: entryId, likeCount: likeCount, likedByMe: liked, bookmarkedByMe: bookmarked, emotes: emotes)
@@ -4935,7 +4327,6 @@ final class BearyChromeViewController: UIViewController {
     /// 来源列表里时返回 nil（关闭时不恢复）。
     private func detailReturnAnchor(for source: DetailReturnSource, entryId: String) -> CGFloat? {
         switch source {
-        case .feed: return feedVC?.detailReturnAnchor(for: entryId)
         case .timeline: return timelineVC?.detailReturnAnchor(for: entryId)
         case .profile: return profileVC?.detailReturnAnchor(for: entryId)
         case .tag: return detailReturnTagPage?.detailReturnAnchor(for: entryId)
@@ -4966,7 +4357,6 @@ final class BearyChromeViewController: UIViewController {
     /// 三路恢复口径（feed／timeline／profile）不变，只按上下文定向恢复来源列表。
     private func applyDetailReturnPosition(_ context: DetailReturnContext) {
         switch context.source {
-        case .feed: feedVC?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset)
         case .timeline: timelineVC?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset)
         case .profile: profileVC?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset)
         case .tag: detailReturnTagPage?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset)
@@ -4975,7 +4365,7 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// iCity：拉黑后离页——modal 主页先 dismiss 再回首页，.user 页直接回首页；
+    /// iCity：拉黑后离页——modal 主页先 dismiss 再回时间线，.user 页直接回时间线；
     /// 信息流侧由 bearyDidBlockUser 广播自行清行，容器不重拉。
     /// 嵌套 modal（标签页 → 个人页）：chrome 直呈的是标签 nav，旧条件
     /// （直呈 nav 的首个 VC 是个人页）走不到，只切页不关 modal，两层
@@ -4987,17 +4377,17 @@ final class BearyChromeViewController: UIViewController {
         if let nav = topmostViewController() as? UINavigationController,
            nav.viewControllers.first is BearyProfileViewController {
             dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-                self?.showPage(.home)
+                self?.showPage(.timeline)
             }
         } else {
-            showPage(.home)
+            showPage(.timeline)
         }
     }
 
     /// 录屏批 (a)：编辑器已在栈上时不再叠 present——编辑器 view 是 clear 底 +
     /// 玻璃背板，两层全屏编辑器叠加会把下半区（附加选项/字数/引用/说明）透印成
     /// 两套错位重叠；编辑器内各区经 grep 只挂载一次，叠 present 是唯一能把整页
-    /// 下半区渲染两遍的路径（连点 FAB/空态 CTA 与 FAB 同一触摸已互斥，但两次
+    /// 下半区渲染两遍的路径（连点写入口/空态 CTA 与写入口同一触摸已互斥，但两次
     /// 独立触摸在首个 present 动画未完成时仍能叠上）。正常流程里编辑器之上
     /// 不会再开编辑器，守卫不影响登录后补开等路径（那时栈上无编辑器）。
     private func isComposerPresented() -> Bool {
@@ -5028,7 +4418,7 @@ final class BearyChromeViewController: UIViewController {
         // 仍为 nil 不能断定是游客——等一次 refreshMe 回包再判，避免把已登录
         // 用户误弹登录页；无 cookie 时按游客直走登录页，不多等。
         if !SessionManager.shared.isLoggedIn {
-            // 已在等回包时再点 FAB：直接返回，不叠等、更不绕过等待误弹登录页。
+            // 已在等回包时再点写入口：直接返回，不叠等、更不绕过等待误弹登录页。
             if composerMeWaitPending { return }
             if !startupMeResolved && SessionManager.shared.hasCachedSession {
                 composerMeWaitPending = true
@@ -5040,7 +4430,7 @@ final class BearyChromeViewController: UIViewController {
             // 未登录直走登录门：先记待续写意图，登录成功后由 presentLogin
             // 的 onLoggedIn 消费、自动开编辑器；取消／游客模式清除意图。
             // 旧行为：登录成功只 dismiss + refreshMe，不自动开编辑器，
-            // 用户须回首页再点一次 FAB。
+            // 用户须回时间线再点一次写入口。
             pendingComposerAfterLogin = true
             presentLoginGate()
             return
@@ -5059,7 +4449,6 @@ final class BearyChromeViewController: UIViewController {
             // 发布成功不硬重载：reloadTimeline 先清表再走网络，落时间线必闪骨架屏；
             // refreshAfterPublish 先画本地缓存、单篇插顶新篇，远端只在后台静默对齐。
             self.timelineVC?.refreshAfterPublish(entryId: entryId)
-            self.feedVC?.refreshAll()
             // 发布成功落盘：单篇拉取后 upsert 到该北京日文件（失败静默，
             // 下次同步/切日刷新纠正）；内存日缓存由切日静默刷新接管，不在此处碰。
             // 本地通知：落盘完成后重算（当天已写则取消今晚提醒）；回前台刷新是兜底。
@@ -5124,7 +4513,7 @@ final class BearyChromeViewController: UIViewController {
         BearySystemSheet.present(box, from: topmostViewController())
     }
 
-    /// P1-1：FAB 等 /me 回包后的再判（复用我页延迟三重复核口径的语义，不用
+    /// P1-1：写入口等 /me 回包后的再判（复用我页延迟三重复核口径的语义，不用
     /// 固定 1.2s 定时——回包本身即权威判定，定时反而可能早于/晚于回包）：
     /// ① 已登录 → 开编辑器；② authUnknown（网络失败未证实游客）→ 不弹登录页，
     /// 只留 onNetworkUnstable 的 toast；③ 仍未登录且无编辑器在栈、无 modal 在前
@@ -5147,7 +4536,7 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// 冷启动竞态修：门控页等 /me 回包后的再判（FAB 的 resumePendingComposerAfterMe
+    /// 冷启动竞态修：门控页等 /me 回包后的再判（写入口的 resumePendingComposerAfterMe
     /// 同口径）：① 已登录 → 进等待时点的目标页；② authUnknown（网络失败未证实游客）→ 不弹
     /// 登录页，只留 onNetworkUnstable 的 toast；③ 仍未登录 → 走原我页登录门
     /// （toast + 1200ms 后弹登录）；等的过程中用户已切走别的页 → 静默放弃，
@@ -5271,9 +4660,8 @@ final class BearyChromeViewController: UIViewController {
         c.onUpdated = { [weak self, weak c] updated in
             guard let self = self else { return }
             c?.dismiss(animated: BearyMotion.animated(true)) {
-                // C4：编辑保存按 id 定向同步各列表（广场/时间线/个人页 + 子页），
+                // C4：编辑保存按 id 定向同步各列表（时间线/个人页 + 子页），
                 // 不再整页重拉；落盘仍走下面的 upsertEdited。
-                self.feedVC?.applyEditedEntry(updated)
                 self.timelineVC?.applyEditedEntry(updated)
                 self.profileVC?.applyEditedEntry(updated)
                 // 编辑成功落盘：完整 Entry 直接 upsert 到该北京日文件。
@@ -5308,24 +4696,12 @@ final class BearyChromeViewController: UIViewController {
 
     /// 列表显隐或 bounds 变化时重算：桌面式 → 列表列锁 600 宽居中；iPhone 式 → 列表回全宽。
     /// 只开关约束，不拆子 VC（滚动位留在内存里）；重复调用无变化即无操作，不会布局循环。
-    /// 底栏分段器与 FAB 不参与本函数：iPad 端与 iPhone 完全一致，走原有栏显隐逻辑。
+    /// 底栏分段器不参与本函数：iPad 端与 iPhone 完全一致，走原有栏显隐逻辑。
     private func updateDesktopLayout() {
-        guard feedVC != nil else { return }
         let wantDesktop = isDesktopLayout()
         if wantDesktop == desktopActive { return }
         desktopActive = wantDesktop
-        if wantDesktop {
-            feedLeadingConstraint?.isActive = false
-            feedTrailingConstraint?.isActive = false
-            feedColumnWidthConstraint?.isActive = true
-            feedCenterXConstraint?.isActive = true
-        } else {
-            feedColumnWidthConstraint?.isActive = false
-            feedCenterXConstraint?.isActive = false
-            feedLeadingConstraint?.isActive = true
-            feedTrailingConstraint?.isActive = true
-        }
-        // 新页与 Feed 同口径：桌面式列锁 600 宽居中，iPhone 式回全宽。
+        // 各页桌面式列锁 600 宽居中，iPhone 式回全宽（首页已删，feed 列锚随之取消）。
         for column in pageColumns.values {
             if wantDesktop {
                 column.leading.isActive = false
