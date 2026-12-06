@@ -8,8 +8,7 @@ import CoreText
 // 只负责写日记：正文 + 心情 + 天气 + @ + 引用 + 图片（上限 9 张）。
 // 编辑模式复用同一界面：正文/心情/天气/图片/引用/@ 可改，
 // 不走新日记草稿流（不读不写 beary_draft_v3、不复用新篇 client_req）。
-// iCity：新建默认私密（顶栏可见性钮点开菜单直选：私密/仅好友/公开/限时，编辑模式隐藏）；
-// 限时行已删（2026-10-31）：限时态即公开语义，ephemeral=1 发出后服务端 24 小时后转私密，无日期行。
+// iCity：新建默认私密（顶栏可见性钮点开菜单直选：私密/仅好友/公开，编辑模式隐藏）；
 // C1 段落顺序：正文 → 已选 Chip 行 → 图片预览 → 状态行 → 引用；
 // A3：规则框已移出内容栈，锚在工具栏上方（不随正文滚动，键盘顶起工具栏时跟走）；
 // 工具栏贴键盘上方（始终可见，不随正文滚动），心情/天气/@ 改工具栏上方选择条
@@ -343,14 +342,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         /// 编辑锁定取 Quote.authorHandle；草稿还原时无则 nil，来源行不编造）。
         let authorHandle: String?
         let images: [String]
-        /// 补缺 P3-41：此处存“上次已知有效可见性”（过期即私密），非服务端 is_public 原值；
-        /// 新选与恢复校验以 BearyEphemeral.isEffectivelyPublic 写入；编辑态锁定同样
-        /// 走有效态（审计 2026-11-02 第十节：Quote 已补 ephemeral_until 字段）。
+        /// 补缺 P3-41：此处存来源的公开态（isPublic 原值）；
+        /// 新选与恢复校验以 isPublic 写入；编辑态锁定同样走公开态。
         let isPublic: Bool?
-        /// 审计 2026-11-02 第十节：来源可见性三档与限时到期戳（草稿往返保留，
-        /// 还原时据此重算有效态，不再只凭原始 isPublic）。
+        /// 审计 2026-11-02 第十节：来源可见性三档（草稿往返保留）。
         let visibility: String?
-        let ephemeralUntil: Int?
         /// iCity：旧送达时间字段已废（面板选篇行不再挂 pill）；保留字段仅作解码兼容。
         let publishAt: Int?
         let imgDims: [String: [Int]]?
@@ -367,10 +363,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let isPendingVerification: Bool
 
         /// 修红（#632 合入后 CI 红）：合成逐成员 init 只含 13 个无默认值字段，
-        /// 不含带默认值的 visibility/ephemeralUntil/isUnavailable，故 #632 新增的
+        /// 不含带默认值的 visibility/isUnavailable，故 #632 新增的
         /// 5 处 15 参构造编译不过；此处显式 init 把三字段放末尾并给默认值，新旧
         /// 6 处构造全兼容。
-        init(entryId: String, content: String, createdAt: Int?, authorName: String?, authorAvatar: String?, authorId: Int?, isMine: Bool?, authorHandle: String?, images: [String], isPublic: Bool?, publishAt: Int?, imgDims: [String: [Int]]?, isDeleted: Bool, visibility: String? = nil, ephemeralUntil: Int? = nil, isUnavailable: Bool = false, isPendingVerification: Bool = false) {
+        init(entryId: String, content: String, createdAt: Int?, authorName: String?, authorAvatar: String?, authorId: Int?, isMine: Bool?, authorHandle: String?, images: [String], isPublic: Bool?, publishAt: Int?, imgDims: [String: [Int]]?, isDeleted: Bool, visibility: String? = nil, isUnavailable: Bool = false, isPendingVerification: Bool = false) {
             self.entryId = entryId
             self.content = content
             self.createdAt = createdAt
@@ -382,7 +378,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             self.images = images
             self.isPublic = isPublic
             self.visibility = visibility
-            self.ephemeralUntil = ephemeralUntil
             self.publishAt = publishAt
             self.imgDims = imgDims
             self.isDeleted = isDeleted
@@ -445,14 +440,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private var selectedVisibilityPublished = false {
         didSet { editorEditVersion += 1 }
     }
-    /// 好友第一期：仅好友档（与 published/ephemeral 互斥三态之一；限时恒公开，
-    /// 故仅好友与限时互斥：菜单直选任一档即定格该档，不经过中间档）。
+    /// 好友第一期：仅好友档（与 published 互斥三态之一；
+    /// 菜单直选任一档即定格该档，不经过中间档）。
     private var selectedVisibilityFriends = false {
-        didSet { editorEditVersion += 1 }
-    }
-    /// 顶栏菜单的限时档：true 恒与 published=true 同行（限时即公开语义）；
-    /// 切到私密或普通公开时即清掉，不残留（见 applyVisibilityChoice）。
-    private var isEphemeral = false {
         didSet { editorEditVersion += 1 }
     }
     /// 编辑模式的引用：初始为原值，可改可删（网页 PUT 同款：body 带新 quote_id；
@@ -747,11 +737,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             temperature: selectedTemperature,
             quoteId: (selectedQuote?.isDeleted == true) ? nil : selectedQuote?.entryId,
             published: selectedVisibilityPublished ? 1 : 0,
-            visibility: isEphemeral || selectedVisibilityPublished ? "public" : (selectedVisibilityFriends ? "friends" : "private"),
+            visibility: selectedVisibilityPublished ? "public" : (selectedVisibilityFriends ? "friends" : "private"),
             mentionedUserId: selectedRecipient?.id,
             title: headlineForCreate,
             tags: selectedTags,
-            ephemeral: isEphemeral ? 1 : nil,
             locationName: selectedLocation?.name,
             locationDistrict: selectedLocation?.district,
             locationLatitude: selectedLocation?.latitude,
@@ -850,11 +839,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private let topBar = UIView()
     private let cancelButton = UIButton(type: .system)
     private let titleLabel = UILabel()
-    /// 限时态副标题：新建＋限时档时显在主标题下方，文案「24 小时后自动私密」；
-    /// 小字弱色（captionFont 12 regular、BearyColors.gray），其余态隐藏。
-    /// 顶栏高 44（与共享件同高；限时两行塞进现有高度，主标题上移量见 titleLabelCenterYConstraint）。
-    private let limitedSubtitleLabel = UILabel()
-    /// 顶栏主标题垂直居中约束：限时态上移 9pt 给副标题留位，其余态回 0。
+    /// 顶栏主标题垂直居中约束。
     private var titleLabelCenterYConstraint: NSLayoutConstraint?
     // 109：发布 pill 改 BearyHit44Button——视觉高仍钉死 36、圆角 18 与文案不动，
     // 仅 point(inside:) 把热区扩到 44（同栏其余三钮均为 44；此前普通钮高 36，
@@ -996,8 +981,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     // scrollView 底锚随之在准备发布行/选择条/整页三档切换（见 updateScrollBottomAnchoring）。
     private let toolbarContainer = UIView()
     private let toolStripStack = UIStackView()
-    /// 2026-10-31：工具栏上方限时行已整组删除（行、开关、文案、约束全清），
-    /// 限时并进顶栏可见性钮菜单（12b 前为点按循环）；滚动区底锚直接走准备发布行档
+    /// 2026-10-31：工具栏上方限时行已整组删除（行、开关、文案、约束全清）；
+    /// 滚动区底锚直接走准备发布行档
     /// （见 updateScrollBottomAnchoring；行高 0 时即工具栏顶，2026-11-22 行由顶栏下方移到底部）。
     private var scrollBottomToPublishRowConstraint: NSLayoutConstraint?
     private var scrollBottomToStripConstraint: NSLayoutConstraint?
@@ -1071,8 +1056,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private let tagToolButton = BearyComposerToolButton(type: .system)
     private let draftPillButton = UIButton(type: .system)
     /// 顶栏可见性钮（2026-10-30 建、2026-10-31 改三态、12b 改点开菜单）：锁＝私密、地球＝公开、
-    /// 时钟＝限时，点开系统 UIMenu 直选四档；取代正文区分段，为唯一可见性入口；
-    /// 编辑模式隐藏（编辑不改可见性）；限时态即公开语义，不再另设锁定开关。
+    /// 点开系统 UIMenu 直选三档；取代正文区分段，为唯一可见性入口；
+    /// 编辑模式隐藏（编辑不改可见性）。
     private let visibilityButton = UIButton(type: .system)
     /// 任务2：准备发布行——工具栏正上方固定行，正文非空的
     /// “准备发布”态才显；四档直接平铺点选（不再只藏进顶栏可见性菜单）。
@@ -1690,17 +1675,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 看不见），草稿 pill（required）与可见性钮（下文 required）与发布显式宽
         // 全数保全；常态宽度够用时标题完整显示，布局语义不变。
         titleLabel.setContentCompressionResistancePriority(UILayoutPriority(749), for: .horizontal)
-        // 限时态副标题：只在新建＋限时档时显（见 refreshTopTitle），小字弱色、
-        // 与主标题同居中；默认隐藏，不占布局（无底锚，隐藏即不影响顶栏高）。
-        limitedSubtitleLabel.text = "24 小时后自动私密"
-        limitedSubtitleLabel.font = BearyDynamicType.captionFont()
-        limitedSubtitleLabel.adjustsFontForContentSizeCategory = true
-        limitedSubtitleLabel.textColor = BearyColors.gray
-        limitedSubtitleLabel.textAlignment = .center
-        limitedSubtitleLabel.numberOfLines = 1
-        limitedSubtitleLabel.lineBreakMode = .byTruncatingTail
-        limitedSubtitleLabel.isHidden = true
-        limitedSubtitleLabel.setContentCompressionResistancePriority(UILayoutPriority(749), for: .horizontal)
         // 发布：墨底白字 pill + 发送图标（网页 obtn p）；禁用时按网页口径：无底灰字。
         publishButton.setTitle(isEditMode ? "保存" : "发布", for: .normal)
         // 按钮普查：36 高固定容器，标题走 cappedFont（上限 20，工厂紧凑款同款口径），
@@ -1730,7 +1704,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             publishRingView.widthAnchor.constraint(equalToConstant: 18),
             publishRingView.heightAnchor.constraint(equalToConstant: 18),
         ])
-        for v in [cancelButton, titleLabel, limitedSubtitleLabel, publishButton, topSeparator] {
+        for v in [cancelButton, titleLabel, publishButton, topSeparator] {
             v.translatesAutoresizingMaskIntoConstraints = false
             topBar.addSubview(v)
         }
@@ -1757,7 +1731,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         visibilityButton.setImage(BearyIconImages.image(named: "icon_lock", pointSize: 24), for: .normal)
         visibilityButton.tintColor = BearyColors.ink
         visibilityButton.accessibilityLabel = "可见性"
-        visibilityButton.accessibilityHint = "点开菜单选择私密、仅好友、公开、限时"
+        visibilityButton.accessibilityHint = NSLocalizedString("composer.visibility.hint", comment: "")
         // 12b：点开菜单直选，取代 #596 的点按四态循环（循环入口整段删除，不留两套入口）。
         // 系统 UIMenu（不自绘）：菜单内容由 refreshVisibilityButton 按当前档重建，当前档打勾。
         visibilityButton.menu = makeVisibilityMenu()
@@ -1766,7 +1740,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         visibilityButton.translatesAutoresizingMaskIntoConstraints = false
         visibilityButton.isHidden = isEditMode
         topBar.addSubview(visibilityButton)
-        // 主标题垂直居中约束单独存：限时态上移 9pt（见 refreshTopTitle），其余态回 0。
+        // 主标题垂直居中约束单独存。
         let titleCenterY = titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor)
         titleCenterY.isActive = true
         titleLabelCenterYConstraint = titleCenterY
@@ -1779,8 +1753,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // （本文件不用 withPriority：那是新手引导页的 private 扩展。）
         let titleCenterX = titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
         titleCenterX.priority = .defaultHigh
-        let subtitleCenterX = limitedSubtitleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
-        subtitleCenterX.priority = .defaultHigh
         NSLayoutConstraint.activate([
             cancelButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 16),
             cancelButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
@@ -1789,12 +1761,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             titleCenterX,
             titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: cancelButton.trailingAnchor, constant: 8),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: draftPillButton.leadingAnchor, constant: -8),
-            // 限时态副标题：与主标题同居中、钉在主标题下方 2pt，右缘同主标题；
-            // 隐藏时无底锚，不撑顶栏高。
-            subtitleCenterX,
-            limitedSubtitleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: cancelButton.trailingAnchor, constant: 8),
-            limitedSubtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
-            limitedSubtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: draftPillButton.leadingAnchor, constant: -8),
             // 顶栏右上角三钮间距（样式规格定版）：钮间 gap 统一 8（草稿—可见性、可见性—发布、
             // 编辑态草稿—发布同口径）；右沿留白仍 16，与左沿关闭钮对称口径不变。
             visibilityButton.trailingAnchor.constraint(equalTo: publishButton.leadingAnchor, constant: -8),
@@ -2606,8 +2572,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         quoteFetchFailedRow.isHidden = true
         quoteCardWrap.isHidden = false
         // 审计 26-2：allowThumbs 不再恒 true——与列表/详情同门（D8c）：
-        // 只当来源有效公开或本人时出图；已过限时（isPublic 已按过期重算为
-        // false）的引用不再出旧缩略图。未验权快照到不了这里（占位分支先返回）。
+        // 只当来源公开或本人时出图；非公开的引用不再出旧缩略图。未验权快照到不了这里（占位分支先返回）。
         quoteCard.configure(authorName: shown.authorName ?? "", authorAvatar: shown.authorAvatar, content: shown.content, images: shown.images, dims: shown.imgDims, createdAt: shown.createdAt, allowThumbs: shown.isPublic == true || shown.isMine == true, authorHandle: shown.authorHandle, sourceTappable: false, quoteId: shown.entryId)
         updatePreferredContentSize()
     }
@@ -2633,7 +2598,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 并刷新编辑器内引用态；删除引用只清编辑器态、保存后才落库（与 × 口径一致）；
     /// 保持私密不改任何状态（本实例不再重弹，下次打开编辑器仍会再提示）。
     private func maybePresentStoredQuotePrompt() {
-        guard isEditMode, storedQuotePromptShown == false, let host = editingEntry, BearyEphemeral.isEffectivelyPublic(host), let locked = lockedQuote, locked.isDeleted == false, locked.isPublic != true else { return }
+        guard isEditMode, storedQuotePromptShown == false, let host = editingEntry, host.isPublic == true, let locked = lockedQuote, locked.isDeleted == false, locked.isPublic != true else { return }
         if composerDidAppear == false {
             storedQuotePromptPending = true
             return
@@ -2648,7 +2613,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                     switch result {
                     case .success:
                         if let current = self.lockedQuote {
-                            self.lockedQuote = SelectedQuote(entryId: current.entryId, content: current.content, createdAt: current.createdAt, authorName: current.authorName, authorAvatar: current.authorAvatar, authorId: current.authorId, isMine: current.isMine, authorHandle: current.authorHandle, images: current.images, isPublic: true, publishAt: current.publishAt, imgDims: current.imgDims, isDeleted: false, visibility: "public", ephemeralUntil: nil)
+                            self.lockedQuote = SelectedQuote(entryId: current.entryId, content: current.content, createdAt: current.createdAt, authorName: current.authorName, authorAvatar: current.authorAvatar, authorId: current.authorId, isMine: current.isMine, authorHandle: current.authorHandle, images: current.images, isPublic: true, publishAt: current.publishAt, imgDims: current.imgDims, isDeleted: false, visibility: "public")
                         }
                         self.refreshQuoteSection()
                     case .failure:
@@ -2978,8 +2943,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     /// 12b：编辑器可见性菜单（系统 UIMenu，不自绘新组件；时间线筛子走系统
     /// actionSheet，本处用 UIMenu 因其原生支持当前档打勾，且锚在钮上、iPad 无需另配 popover）。
-    /// 四档直选，取代 #596 的点按四态循环；四档文案与图标沿用现行（私密/仅好友/公开/限时，
-    /// 锁/双人锁/地球/限时官方图标，不新造样式、不改文案）。
+    /// 三档直选，取代 #596 的点按四态循环；三档文案与图标沿用现行（私密/仅好友/公开，
+    /// 锁/双人锁/地球，不新造样式、不改文案）。
     /// 当前档仍列出，点按即无操作返回（与时间线筛子“当前档点按无操作”口径一致）。
     private func makeVisibilityMenu() -> UIMenu {
         let current = currentVisibilityChoice()
@@ -2987,7 +2952,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             ("私密", "icon_lock", .privateTier),
             ("仅好友", "icon_friends_lock", .friendsTier),
             ("公开", "icon_globe", .publicTier),
-            ("限时", "icon_limited", .ephemeralTier),
         ]
         let actions = items.map { item in
             UIAction(title: item.title, image: BearyIconImages.image(named: item.icon, pointSize: 24), state: item.choice == current ? .on : .off) { [weak self] _ in
@@ -2998,11 +2962,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
 
-    /// 三旗标折叠成的当前档：限时优先（限时恒公开），其次仅好友，其次公开，其余私密。
+    /// 两旗标折叠成的当前档：仅好友，其次公开，其余私密。
     private func currentVisibilityChoice() -> VisibilityChoice {
-        if isEphemeral {
-            return .ephemeralTier
-        } else if selectedVisibilityFriends {
+        if selectedVisibilityFriends {
             return .friendsTier
         } else if selectedVisibilityPublished {
             return .publicTier
@@ -3013,73 +2975,40 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     // case 名避开 private/public 关键字（不用反引号转义，省一处解析风险）。
     private enum VisibilityChoice {
-        case privateTier, friendsTier, publicTier, ephemeralTier
+        case privateTier, friendsTier, publicTier
     }
 
-    /// 菜单选档：只写三旗标，其余逻辑一律不动——发布门禁（didTapPublish 只认
-    /// published 档，故仅好友不触发“一并公开”询问）、草稿恢复、快照生成均读旗标；
-    /// 限时档 = 公开 + 限时标记（限时开强制公开：published=true、friends=false，
-    /// 与仅好友互斥），切他档即清限时标记，不残留到下一篇普通篇。
-    /// （“限时开锁定”沿现行语义：限时恒公开、而非钮禁用——现行冻结只看发布在途态，
-    /// 限时态本身按钮仍可点开菜单重选，见 refreshPublishingInputFreeze；本支不新增禁用。）
+    /// 菜单选档：只写两旗标，其余逻辑一律不动——发布门禁（didTapPublish 只认
+    /// published 档，故仅好友不触发“一并公开”询问）、草稿恢复、快照生成均读旗标。
     private func applyVisibilityChoice(_ choice: VisibilityChoice) {
         guard choice != currentVisibilityChoice() else { return }
         switch choice {
         case .privateTier:
             selectedVisibilityPublished = false
             selectedVisibilityFriends = false
-            isEphemeral = false
         case .friendsTier:
             selectedVisibilityPublished = false
             selectedVisibilityFriends = true
-            isEphemeral = false
         case .publicTier:
             selectedVisibilityPublished = true
             selectedVisibilityFriends = false
-            isEphemeral = false
-        case .ephemeralTier:
-            selectedVisibilityPublished = true
-            selectedVisibilityFriends = false
-            isEphemeral = true
         }
         refreshVisibilityButton()
         scheduleDraftSave()
-        if isEphemeral {
-            // 行已删，24 小时规则在编辑器内只剩此处一次提示（恢复草稿进限时态不重复提示）。
-            showToast(message: "限时：公开 24 小时后自动转私密")
-        }
     }
 
-    /// 顶栏标题随可见性走：新建＋限时态时变两行——主标题「限时日记」上移、
-    /// 下方小字副标题「24 小时后自动私密」；切回其他档或编辑模式时恢复单行
-    /// 「新日记」／「编辑日记」。顶栏高 44，两行塞进现有高度。
+    /// 顶栏标题：新建「新日记」／编辑「编辑日记」。
     /// 调用点：refreshVisibilityButton 末尾（一切改旗标的路径都经它：
     /// 菜单选档、草稿恢复、清空重开）。
     private func refreshTopTitle() {
-        titleLabel.text = !isEditMode && isEphemeral ? "限时日记" : (isEditMode ? "编辑日记" : "新日记")
-        syncLimitedSubtitle()
+        titleLabel.text = isEditMode ? "编辑日记" : "新日记"
     }
 
-    /// 副标题显隐与主标题上移量只跟当前可见性走（与标题文本的还原路径无关）：
-    /// 限时态显副标题、主标题上移 9pt；其余态藏副标题、主标题回中。
-    /// 引用面板关闭时标题文本按打开前存的那句还原，本函数另行同步副标题。
-    private func syncLimitedSubtitle() {
-        let limited = !isEditMode && isEphemeral
-        limitedSubtitleLabel.isHidden = !limited
-        titleLabelCenterYConstraint?.constant = limited ? -9 : 0
-    }
-
-    /// 顶栏可见性钮图标：锁＝私密、双人锁＝仅好友（官方 icon_friends_lock）、地球＝公开、
-    /// 限时＝官方 icon_limited
-    /// （熊头 + 外围虚线环，#162 落位的 imageset，#272 删限时行时误删、
-    /// 本支从 2bb7df9^ 原样恢复，不自绘、不改图形；纠正：不要 icon_clock）；
+    /// 顶栏可见性钮图标：锁＝私密、双人锁＝仅好友（官方 icon_friends_lock）、地球＝公开；
     /// 可用态只由发布冻结（refreshPublishingInputFreeze）管，本函数不动 isEnabled。
     /// 菜单随钮状态重建：草稿恢复/清空/门禁回写等一切调本函数的路径都会同步菜单打勾。
     private func refreshVisibilityButton() {
-        if isEphemeral {
-            visibilityButton.setImage(BearyIconImages.image(named: "icon_limited", pointSize: 24), for: .normal)
-            visibilityButton.accessibilityValue = "限时"
-        } else if selectedVisibilityFriends {
+        if selectedVisibilityFriends {
             visibilityButton.setImage(BearyIconImages.image(named: "icon_friends_lock", pointSize: 24), for: .normal)
             visibilityButton.accessibilityValue = "仅好友"
         } else {
@@ -3317,7 +3246,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // “该日记仅好友可见”；picker 行无 published_at 可靠区分，不挂“已转”提醒句）。
             let viewerId = SessionManager.shared.currentUser?.id
             let quoteIsAuthor = entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId)
-            if !quoteIsAuthor && !BearyEphemeral.isEffectivelyPublic(entry) && !quoteFriendsOnlyAllowedEntryIds.contains(entry.id ?? "") {
+            if !quoteIsAuthor && entry.isPublic != true && !quoteFriendsOnlyAllowedEntryIds.contains(entry.id ?? "") {
                 if entry.isFriendsOnly {
                     requestQuoteFriendsOnlyAccess(entry: entry)
                 }
@@ -3428,16 +3357,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             }
             headerStack.addArrangedSubview(dateLabel)
             // 112 引用列表 v2：状态 pill 放在作者名与时间之后、同一头行；
-            // 四态按真实可见性实时取（不写死）：存活期限时 → 虚线边蓝字“限时”，
-            // 有效公开 → 实线边橙字“公开”，仅好友 → 墨字灰底“仅好友”
-            // （与搜索页同口径，黑白灰新标准），其余 → 实线边蓝字“私密”。
+            // 三态按真实可见性实时取（不写死）：公开 → 实线边橙字“公开”，
+            // 仅好友 → 墨字灰底“仅好友”（与搜索页同口径，黑白灰新标准），
+            // 其余 → 实线边蓝字“私密”。
             // 颜色口径走现行三色制（公开橙 #ff9500、私密蓝 #007aff/#0a84ff），不自创新色；
             // 天气图标仍在 pill 之后，名截断优先、pill 不让步。
             let statusPill = BearyQuoteStatusPillView()
             statusPill.translatesAutoresizingMaskIntoConstraints = false
-            if BearyEphemeral.isLive(entry) {
-                statusPill.configure(text: "限时", style: .limited)
-            } else if BearyEphemeral.isEffectivelyPublic(entry) {
+            if entry.isPublic == true {
                 statusPill.configure(text: "公开", style: .public)
             } else if entry.isFriendsOnly {
                 statusPill.configure(text: "仅好友", style: .friends)
@@ -3710,7 +3637,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             || old.weather != new.weather
             || old.createdAt != new.createdAt
             || old.visibility != new.visibility
-            || old.ephemeralUntil != new.ephemeralUntil
             || old.isPublic != new.isPublic
             || old.isMine != new.isMine
     }
@@ -3789,7 +3715,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             }
             return
         }
-        let quote = SelectedQuote(entryId: entryId, content: content, createdAt: entry.createdAt, authorName: entry.authorName, authorAvatar: entry.authorAvatar, authorId: entry.authorId, isMine: entry.isMine, authorHandle: entry.authorHandle, images: entry.images ?? [], isPublic: BearyEphemeral.isEffectivelyPublic(entry), publishAt: entry.publishAt, imgDims: entry.imgDims, isDeleted: false, visibility: entry.visibility, ephemeralUntil: entry.ephemeralUntil)
+        let quote = SelectedQuote(entryId: entryId, content: content, createdAt: entry.createdAt, authorName: entry.authorName, authorAvatar: entry.authorAvatar, authorId: entry.authorId, isMine: entry.isMine, authorHandle: entry.authorHandle, images: entry.images ?? [], isPublic: entry.isPublic == true, publishAt: entry.publishAt, imgDims: entry.imgDims, isDeleted: false, visibility: entry.visibility)
         if isEditMode {
             lockedQuote = quote
             clearPendingCheckpointQuoteRetry()
@@ -5472,7 +5398,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             ("私密", .privateTier),
             ("仅好友", .friendsTier),
             ("公开", .publicTier),
-            ("限时", .ephemeralTier),
         ]
         for tier in tiers {
             let chip = BearyHit44Button(type: .system)
@@ -6258,7 +6183,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 100 包编辑器面修法：发布在途时可见性钮亦冻结——此前冻结清单
         // 漏了它，在途点钮只改旗标不改已发送值（快照已在请求
         // 前捕获 publishVisibility），视觉上“切成功了”实则无效。
-        // 2026-10-31：限时开关已删，钮冻结只看在途态（限时态本身不再锁钮，菜单仍可点开重选）。
+        // 钮冻结只看在途态。
         visibilityButton.isEnabled = !frozen
         // P1-14：冻结清单补齐全部入口——草稿 pill、引用钮、已选 Chip（写给）、
         // @ 清除、引用卡 ×（含已删行“移除”）；其余入口见下。
@@ -8391,10 +8316,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         if let quote = entry.quote, let quoteId = quote.id, let content = quote.content {
             // 内容为空的引用 = 已删（服务端 gone 只剩 id，网页版同款：已删引用不回填，保存时即丢弃）。
-            // 审计 2026-11-02 第十节：编辑锁定同样走有效态（Quote 已补 ephemeral_until
-            // 字段；过期存量篇进编辑器时 locked.isPublic 为 false，宿主公开时即触发
-            // 下方 maybePresentStoredQuotePrompt 的三选一提示）。
-            lockedQuote = SelectedQuote(entryId: quoteId, content: content, createdAt: quote.createdAt, authorName: quote.authorName, authorAvatar: quote.authorAvatar, authorId: quote.authorId, isMine: quote.isMine, authorHandle: quote.authorHandle, images: quote.images ?? [], isPublic: quote.isEffectivelyPublic, publishAt: nil, imgDims: nil, isDeleted: false, visibility: quote.visibility, ephemeralUntil: quote.ephemeralUntil)
+            // 审计 2026-11-02 第十节：编辑锁定同样走公开态（存量非公开篇进编辑器时
+            // locked.isPublic 为 false，宿主公开时即触发下方 maybePresentStoredQuotePrompt 的三选一提示）。
+            lockedQuote = SelectedQuote(entryId: quoteId, content: content, createdAt: quote.createdAt, authorName: quote.authorName, authorAvatar: quote.authorAvatar, authorId: quote.authorId, isMine: quote.isMine, authorHandle: quote.authorHandle, images: quote.images ?? [], isPublic: quote.isEffectivelyPublic, publishAt: nil, imgDims: nil, isDeleted: false, visibility: quote.visibility)
         }
         refreshRecipientRow()
         refreshQuoteSection()
@@ -8956,7 +8880,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             locationStreet: selectedLocation?.street,
             visibilitySegmentIndex: selectedVisibilityFriends ? 2 : (selectedVisibilityPublished ? 1 : 0),
             tags: selectedTags,
-            ephemeralEnabled: isEditMode ? false : isEphemeral,
             recipientId: recipientUserId,
             recipientName: recipientNameValue,
             recipientAvatar: selectedRecipient?.avatarUrl,
@@ -8968,7 +8891,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             quoteImages: selectedQuote?.images ?? [],
             quoteIsPublic: selectedQuote?.isPublic,
             quoteVisibility: selectedQuote?.visibility,
-            quoteEphemeralUntil: selectedQuote?.ephemeralUntil,
             quoteDeleted: selectedQuote?.isDeleted ?? false,
             tzName: draftTimeZoneName)
         // 快照里的图片在途态拍在主线程（内存态），整库写 + 回读验证走后台队列。
@@ -9119,7 +9041,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 // 天气 chip 会被刷成隐藏、随后赋值却不再刷新（与草稿箱打开路径一致）。
                 self.refreshSelectedChips()
                 self.refreshTagsRow()
-                self.restoreVisibility(index: draft.visibilitySegmentIndex, ephemeral: draft.ephemeralEnabled)
+                self.restoreVisibility(index: draft.visibilitySegmentIndex)
                 self.selectedRecipient = self.restoredRecipient(from: draft)
                 self.selectedQuote = self.restoredQuote(from: draft)
                 // 原日记已公开态：同 loadDraftFromBox，只认本篇草稿的持久标记。
@@ -9213,24 +9135,16 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
     /// 草稿可见性恢复：index 与 selectedVisibilityPublished 同步写（发布
-    /// 即读后者，只写 index 不动它仍会发出私密）；ephemeral=true 时恢复为
-    /// 限时态（公开 + 限时标记），老草稿无限时键时缺省 false，走旧私密/公开态；
+    /// 即读后者，只写 index 不动它仍会发出私密）；
     /// 好友第一期：index=2 恢复为仅好友档；非法 index 一律按私密兜底。restoreDraft 与 loadDraftFromBox 两路共用。
-    /// （旧“限时开时钮锁死”口径随开关删除而作废：恢复后菜单仍可点开重选。）
-    private func restoreVisibility(index: Int, ephemeral: Bool = false) {
-        if ephemeral {
-            selectedVisibilityPublished = true
-            selectedVisibilityFriends = false
-            isEphemeral = true
-        } else if index == 2 {
+    private func restoreVisibility(index: Int) {
+        if index == 2 {
             selectedVisibilityPublished = false
             selectedVisibilityFriends = true
-            isEphemeral = false
         } else {
             let restoredIndex = index == 1 ? 1 : 0
             selectedVisibilityPublished = restoredIndex == 1
             selectedVisibilityFriends = false
-            isEphemeral = false
         }
         refreshVisibilityButton()
         refreshMetaRow()
@@ -9243,15 +9157,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 不渲染旧正文与缩略图。
     private func restoredQuote(from draft: BearyDraft) -> SelectedQuote? {
         guard let quoteEntryId = draft.quoteId else { return nil }
-        // 审计 2026-11-02 第十节：草稿还原同样走有效态——存量限时篇过期后
-        // 还原即私密，不再沿用草稿保存时的原始 isPublic。
-        let nowMs = Date.nowMs
-        let restoredIsPublic: Bool? = {
-            guard let pub = draft.quoteIsPublic else { return nil }
-            if let until = draft.quoteEphemeralUntil, until <= nowMs { return false }
-            return pub
-        }()
-        return SelectedQuote(entryId: quoteEntryId, content: draft.quoteContent ?? "", createdAt: draft.quoteCreatedAt, authorName: draft.quoteAuthorName, authorAvatar: draft.quoteAuthorAvatar, authorId: nil, isMine: nil, authorHandle: nil, images: draft.quoteImages, isPublic: restoredIsPublic, publishAt: nil, imgDims: nil, isDeleted: draft.quoteDeleted, visibility: draft.quoteVisibility, ephemeralUntil: draft.quoteEphemeralUntil, isPendingVerification: draft.quoteDeleted == false)
+        return SelectedQuote(entryId: quoteEntryId, content: draft.quoteContent ?? "", createdAt: draft.quoteCreatedAt, authorName: draft.quoteAuthorName, authorAvatar: draft.quoteAuthorAvatar, authorId: nil, isMine: nil, authorHandle: nil, images: draft.quoteImages, isPublic: draft.quoteIsPublic, publishAt: nil, imgDims: nil, isDeleted: draft.quoteDeleted, visibility: draft.quoteVisibility, isPendingVerification: draft.quoteDeleted == false)
     }
 
     /// 恢复后校验引用是否还在：快照只能证明“选过”，不能证明“还在”。
@@ -9275,7 +9181,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                     // 刷新正文/图片/createdAt（见 applyRestoredQuoteVerified）。
                     let viewerId = SessionManager.shared.currentUser?.id
                     let viewerIsAuthor = fetched.isMine == true || (fetched.authorId != nil && viewerId != nil && fetched.authorId == viewerId)
-                    if fetched.placeholder == true || (!viewerIsAuthor && !BearyEphemeral.isEffectivelyPublic(fetched) && !fetched.isFriendsOnly) {
+                    if fetched.placeholder == true || (!viewerIsAuthor && fetched.isPublic != true && !fetched.isFriendsOnly) {
                         self.applyRestoredQuoteUnavailable(currentQuote: currentQuote, fetched: fetched)
                         return
                     }
@@ -9333,7 +9239,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 补缺 P3-41：恢复后以最新有效可见性刷新快照并重算角标（原直接 return，快照恒旧）；
     /// 落盘使刷新跨杀 App 生效（已删分支同款 saveDraftNow）。
     private func applyRestoredQuoteVerified(currentQuote: SelectedQuote, fetched: Entry) {
-        selectedQuote = SelectedQuote(entryId: currentQuote.entryId, content: fetched.content ?? currentQuote.content, createdAt: fetched.createdAt ?? currentQuote.createdAt, authorName: currentQuote.authorName, authorAvatar: currentQuote.authorAvatar, authorId: fetched.authorId, isMine: fetched.isMine, authorHandle: fetched.authorHandle, images: fetched.images ?? currentQuote.images, isPublic: BearyEphemeral.isEffectivelyPublic(fetched), publishAt: currentQuote.publishAt, imgDims: fetched.imgDims ?? currentQuote.imgDims, isDeleted: false, visibility: fetched.visibility, ephemeralUntil: fetched.ephemeralUntil)
+        selectedQuote = SelectedQuote(entryId: currentQuote.entryId, content: fetched.content ?? currentQuote.content, createdAt: fetched.createdAt ?? currentQuote.createdAt, authorName: currentQuote.authorName, authorAvatar: currentQuote.authorAvatar, authorId: fetched.authorId, isMine: fetched.isMine, authorHandle: fetched.authorHandle, images: fetched.images ?? currentQuote.images, isPublic: fetched.isPublic == true, publishAt: currentQuote.publishAt, imgDims: fetched.imgDims ?? currentQuote.imgDims, isDeleted: false, visibility: fetched.visibility)
         refreshQuoteSection()
         saveDraftNow()
     }
@@ -9341,7 +9247,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// B6 恢复校验：回包占位或明确无权限时收起旧预览——清掉正文和缩略图，
     /// 保留引用 ID 与移除入口（isDeleted 仍 false，下次恢复重新校验，可恢复）。
     private func applyRestoredQuoteUnavailable(currentQuote: SelectedQuote, fetched: Entry) {
-        selectedQuote = SelectedQuote(entryId: currentQuote.entryId, content: "", createdAt: currentQuote.createdAt, authorName: currentQuote.authorName, authorAvatar: currentQuote.authorAvatar, authorId: fetched.authorId, isMine: fetched.isMine, authorHandle: fetched.authorHandle, images: [], isPublic: BearyEphemeral.isEffectivelyPublic(fetched), publishAt: currentQuote.publishAt, imgDims: nil, isDeleted: false, visibility: fetched.visibility, ephemeralUntil: fetched.ephemeralUntil, isUnavailable: true)
+        selectedQuote = SelectedQuote(entryId: currentQuote.entryId, content: "", createdAt: currentQuote.createdAt, authorName: currentQuote.authorName, authorAvatar: currentQuote.authorAvatar, authorId: fetched.authorId, isMine: fetched.isMine, authorHandle: fetched.authorHandle, images: [], isPublic: fetched.isPublic == true, publishAt: currentQuote.publishAt, imgDims: nil, isDeleted: false, visibility: fetched.visibility, isUnavailable: true)
         refreshQuoteSection()
         refreshToolStrip()
         saveDraftNow()
@@ -9593,11 +9499,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         originalLocation = nil
         refreshMetaRow()
         refreshTagsRow()
-        // 112：空白新日记不得继承上一篇的可见性/限时态——编辑器每次
+        // 112：空白新日记不得继承上一篇的可见性——编辑器每次
         // 默认私密、不记住上次选择。
         selectedVisibilityPublished = false
         selectedVisibilityFriends = false
-        isEphemeral = false
         refreshVisibilityButton()
         setQuotePanelOpen(false)
         removeAllImageViews()
@@ -9690,7 +9595,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         weatherFetchGeneration += 1
         refreshSelectedChips()
         refreshTagsRow()
-        restoreVisibility(index: draft.visibilitySegmentIndex, ephemeral: draft.ephemeralEnabled)
+        restoreVisibility(index: draft.visibilitySegmentIndex)
         selectedRecipient = restoredRecipient(from: draft)
         selectedQuote = restoredQuote(from: draft)
         // 原日记已公开态：只认本篇草稿的持久标记，引用仍是同一篇原日记
@@ -10117,7 +10022,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                     }
                     self.editQuoteFetchFailed = false
                     self.pendingCheckpointQuoteId = nil
-                    self.lockedQuote = SelectedQuote(entryId: entryId, content: content, createdAt: entry.createdAt, authorName: entry.authorName, authorAvatar: entry.authorAvatar, authorId: entry.authorId, isMine: entry.isMine, authorHandle: entry.authorHandle, images: entry.images ?? [], isPublic: BearyEphemeral.isEffectivelyPublic(entry), publishAt: entry.publishAt, imgDims: entry.imgDims, isDeleted: false, visibility: entry.visibility, ephemeralUntil: entry.ephemeralUntil)
+                    self.lockedQuote = SelectedQuote(entryId: entryId, content: content, createdAt: entry.createdAt, authorName: entry.authorName, authorAvatar: entry.authorAvatar, authorId: entry.authorId, isMine: entry.isMine, authorHandle: entry.authorHandle, images: entry.images ?? [], isPublic: entry.isPublic == true, publishAt: entry.publishAt, imgDims: entry.imgDims, isDeleted: false, visibility: entry.visibility)
                     self.refreshQuoteSection()
                     self.updatePublishState()
                 case .failure:
@@ -10589,12 +10494,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                     guard let self = self else { return }
                     self.selectedVisibilityPublished = false
                     self.selectedVisibilityFriends = false
-                    self.isEphemeral = false
                     self.refreshVisibilityButton()
                     var gated = snapshot
                     gated.published = 0
                     gated.visibility = "private"
-                    gated.ephemeral = nil
                     // 第 25 轮 12 项：同上，门禁改档先写回草稿再交接。
                     self.saveDraftNow { [weak self] result in
                         guard let self = self else { return }
@@ -11457,7 +11360,7 @@ private final class ComposerImageItem {
 
 // MARK: - 112 引用列表 v2 状态 pill（预览 preview-quote-list-status-v2-20261031.html）
 //
-// 裸字 + 细边、无底色块：公开橙实线、私密蓝实线、限时橙虚线；字 12、内边距 2/8。
+// 裸字 + 细边、无底色块：公开橙实线、私密蓝实线；字 12、内边距 2/8。
 // 虚线用 CAShapeLayer 自画（1.5pt、dash [4, 3]），
 // 布局时按当前 bounds 重画；深浅切换时重解动态蓝（orange 为固定色，无需重解）。
 // 仅展示、不拦截点按（行按钮的点按选引用行为不动）。
@@ -11466,12 +11369,10 @@ private final class BearyQuoteStatusPillView: UIView {
     enum Style {
         case `public`
         case `private`
-        case limited
         case friends
     }
 
     private let label = UILabel()
-    private let dashedLayer = CAShapeLayer()
     private var style: Style = .public
 
     override init(frame: CGRect) {
@@ -11490,10 +11391,6 @@ private final class BearyQuoteStatusPillView: UIView {
         ])
         layer.cornerRadius = 999
         layer.masksToBounds = true
-        dashedLayer.fillColor = UIColor.clear.cgColor
-        dashedLayer.lineWidth = 1.5
-        dashedLayer.lineDashPattern = [4, 3]
-        layer.addSublayer(dashedLayer)
     }
 
     required init?(coder: NSCoder) {
@@ -11512,39 +11409,14 @@ private final class BearyQuoteStatusPillView: UIView {
             // 仅好友与搜索页同口径：墨字灰底（黑白灰新标准），与私密蓝档区分。
             label.textColor = BearyColors.ink
             backgroundColor = BearyColors.surface2
-            dashedLayer.isHidden = true
             layer.borderWidth = 0
             return
         }
         backgroundColor = .clear
         let color: UIColor = (style == .public) ? BearyColors.orange : BearyColors.blue
         label.textColor = (style == .public) ? BearyColors.deepOrangeText : BearyColors.blue
-        if style == .limited {
-            layer.borderWidth = 0
-            dashedLayer.strokeColor = color.cgColor
-            dashedLayer.isHidden = false
-        } else {
-            dashedLayer.isHidden = true
-            layer.borderWidth = 1.5
-            layer.bearyDynamicBorderColor = color
-        }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        if style == .limited {
-            dashedLayer.frame = bounds
-            // 与草稿箱虚线钮（#2019）同病：描边以 path 为中心，path 贴 bounds 边时
-            // 外侧一半落在 layer 外被裁掉（本 pill 另有 masksToBounds，必裁），
-            // 顶边只剩一半粗、底边却近全粗，上下不一。path 内缩半个线宽，
-            // 整条描边落进 layer 内，四边同粗；外沿仍贴 bounds、圆角同步减半个
-            // 线宽（height / 2 - 0.75），外形不动。线宽 1.5、pattern [4, 3] 不动。
-            let halfLine = dashedLayer.lineWidth / 2
-            dashedLayer.path = UIBezierPath(
-                roundedRect: bounds.insetBy(dx: halfLine, dy: halfLine),
-                cornerRadius: bounds.height / 2 - halfLine
-            ).cgPath
-        }
+        layer.borderWidth = 1.5
+        layer.bearyDynamicBorderColor = color
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

@@ -1447,7 +1447,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             writtenDays = days
             longestStreak = BearyProfilePersonalLogic.longestStreak(writtenDays: days, calendar: calendar)
 
-            publicCount = yearEntries.filter { BearyEphemeral.isEffectivelyPublic($0) }.count
+            publicCount = yearEntries.filter { $0.isPublic == true }.count
             privateCount = total - publicCount
 
             let prevCount = BearyProfilePersonalLogic.yearEntries(entries: entries, year: year - 1, calendar: calendar).count

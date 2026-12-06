@@ -107,7 +107,7 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 13))
     }
 
-    /// 语义：次要半粗文本（限时 pill）。定版值：13 semibold，scaled
+    /// 语义：次要半粗文本。定版值：13 semibold，scaled
     /// （三套审查 G10 新增，N2/M5 迁移用）。
     static func secondarySemiboldFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))

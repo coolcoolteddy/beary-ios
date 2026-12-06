@@ -3,9 +3,9 @@ import UserNotifications
 import UIKit
 
 /// 本地通知（2026-11-08 新增）：纯本机 UNUserNotificationCenter，不走后端、不需 $99 账号。
-/// 五种：每晚写日记提醒 / 限时日记到期 / 那年今日 / 过去的自己送达 / 私信未读。
+/// 四种：每晚写日记提醒 / 那年今日 / 过去的自己送达 / 私信未读。
 /// 私信未读是事件型（后台刷新拉到新未读才发一条），不进下面的定时重算；
-/// 其余四种按本地数据定时重算。
+/// 其余三种按本地数据定时重算。
 /// 刷新幂等：按本地数据 + 开关重算，失效的待发送一律清掉再重排。
 /// 文案为初稿，Li 定夺后可改（见 PR 说明）。
 /// 已知局限：判定只读本机日文件；发布后单篇落盘是异步拉取（upsertPublished），
@@ -19,7 +19,6 @@ final class BearyLocalNotifications: NSObject {
 
     enum Kind: String, CaseIterable {
         case dailyReminder
-        case limitedExpiry
         case pastDay
         case pastSelfDelivery
         case dmUnread
@@ -30,7 +29,6 @@ final class BearyLocalNotifications: NSObject {
         var title: String {
             switch self {
             case .dailyReminder: return "写日记提醒"
-            case .limitedExpiry: return "限时日记到期"
             case .pastDay: return "那年今日"
             case .pastSelfDelivery: return "留给明年的自己"
             case .dmUnread: return NSLocalizedString("local_notifications.dm_unread.title", comment: "")
@@ -43,7 +41,6 @@ final class BearyLocalNotifications: NSObject {
         var soundFileName: String {
             switch self {
             case .dailyReminder: return "notif_daily.wav"
-            case .limitedExpiry: return "notif_limited.wav"
             case .pastDay: return "notif_pastday.wav"
             case .pastSelfDelivery: return "notif_pastself.wav"
             case .dmUnread: return "notif_dm.wav"
@@ -60,7 +57,6 @@ final class BearyLocalNotifications: NSObject {
     private static let dailyIdentifierPrefix = "beary.local.daily-reminder-"
     private static func dailyIdentifier(forDayKey dayKey: String) -> String { dailyIdentifierPrefix + dayKey }
     private static let pastDayIdentifier = "beary.local.past-day"
-    private static let limitedPrefix = "beary.local.limited-"
     private static let pastSelfPrefix = "beary.local.pastself-"
 
     /// 私信未读提醒 id：走 beary.background-refresh. 前缀（与广场新提醒同款），
@@ -265,8 +261,6 @@ final class BearyLocalNotifications: NSObject {
         switch kind {
         case .dailyReminder:
             content.body = NSLocalizedString("local_notifications.daily_reminder.body", comment: "")
-        case .limitedExpiry:
-            content.body = "限时结束了，这篇日记已自动转回私密。（测试）"
         case .pastDay:
             content.body = NSLocalizedString("local_notifications.past_day.test_body", comment: "")
         case .pastSelfDelivery:
@@ -472,14 +466,6 @@ final class BearyLocalNotifications: NSObject {
             }
         }
 
-        // 3. 限时日记到期：每篇存活限时篇，到期时刻各排一条。
-        if enabled[.limitedExpiry] == true {
-            for entry in entries {
-                guard let id = entry.id, let until = entry.ephemeralUntil, BearyEphemeral.isLive(entry, nowMs: nowMs) else { continue }
-                desired.append(DesiredRequest(identifier: Self.limitedPrefix + id, fireDate: Date(millisecondsSince1970: until), body: NSLocalizedString("notif.limited_expired_body", comment: ""), kind: .limitedExpiry, userInfo: ["kind": Kind.limitedExpiry.rawValue, "accountId": accountId, "entryId": id]))
-            }
-        }
-
         // 4. 过去的自己送达：每句未撤回留话，送达日 9:00 各排一条；
         // 送达日当天 9:00 前也排（卡片已在页上，提醒是让人点进去看）。
         if enabled[.pastSelfDelivery] == true {
@@ -503,7 +489,7 @@ final class BearyLocalNotifications: NSObject {
 
     /// 取消指定种类的全部待发送（第 4 项：不依赖归档，先行取消）。
     /// 单条与前缀两种口径：每晚提醒与那年今日按日分条（前缀），
-    /// 限时 / 留话按前缀。
+    /// 留话按前缀。
     /// 测试通知（beary.local.test-…）不属于任一种类，不会被取消。
     private func cancelKinds(_ kinds: [Kind], center: UNUserNotificationCenter, generation gen: UInt64) {
         center.getPendingNotificationRequests { [weak self] requests in
@@ -523,7 +509,6 @@ final class BearyLocalNotifications: NSObject {
         switch kind {
         case .dailyReminder: return id.hasPrefix(dailyIdentifierPrefix)
         case .pastDay: return id == pastDayIdentifier || id.hasPrefix(pastDayIdentifier + "-")
-        case .limitedExpiry: return id.hasPrefix(limitedPrefix)
         case .pastSelfDelivery: return id.hasPrefix(pastSelfPrefix)
         case .dmUnread: return id == dmUnreadIdentifier
         }
@@ -554,13 +539,8 @@ final class BearyLocalNotifications: NSObject {
                     }
                     let content = UNMutableNotificationContent()
                     content.body = item.body
-                    if item.kind == .limitedExpiry {
-                        content.title = item.kind.title
-                    }
                     content.sound = UNNotificationSound(named: UNNotificationSoundName(item.kind.soundFileName))
                     content.userInfo = item.userInfo
-                    // 限时到期含秒：保留秒（UNCalendarNotificationTrigger 支持秒级），
-                    // 不截到分钟；其余提醒的秒本就是 0。
                     var comps = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.fireDate)
                     comps.calendar = calendar
                     comps.timeZone = calendar.timeZone
@@ -580,7 +560,7 @@ final class BearyLocalNotifications: NSObject {
     // MARK: - 点按路由（第 25 轮 60：点通知进内容；前台横幅由 SceneDelegate 的
     // willPresent 负责，点按由 SceneDelegate 的 didReceive 转发到这里）
 
-    /// 点按落点：写日记提醒进编辑器；限时到期与留话送达进对应单篇（仍走
+    /// 点按落点：写日记提醒进编辑器；留话送达进对应单篇（仍走
     /// gotoEntry 的拉取＋可见性门）；那年今日进个人页（那年今日模块所在页）；
     /// 私信未读进消息页。
     private static func openTarget(_ target: NotificationTarget) {
@@ -593,12 +573,10 @@ final class BearyLocalNotifications: NSObject {
     }
 
     /// 已排提醒与期望是否一致：触发时刻、正文与标题都相同即视为同一条，
-    /// 不再重复提交。时刻按触发器的日历分量比对——触发器含秒（限时到期
-    /// 保留秒），秒级差异也参与比较。标题只在限时到期上设（commitDesired
-    /// 只给限时到期写 content.title），其余种类期望标题为空；旧待发送
-    /// 与新期望标题不同即视为不同条、重排。
+    /// 不再重复提交。时刻按触发器的日历分量比对，秒级差异也参与比较。
+    /// 各种类期望标题为空；旧待发送与新期望标题不同即视为不同条、重排。
     private static func isSameReminder(_ request: UNNotificationRequest, as item: DesiredRequest, calendar: Calendar) -> Bool {
-        let expectedTitle = item.kind == .limitedExpiry ? item.kind.title : ""
+        let expectedTitle = ""
         guard request.content.body == item.body,
               request.content.title == expectedTitle,
               let trigger = request.trigger as? UNCalendarNotificationTrigger else { return false }
@@ -657,9 +635,6 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
             switch kind {
             case .dailyReminder:
                 return .dailyReminder
-            case .limitedExpiry:
-                guard let entryId = info["entryId"] as? String, !entryId.isEmpty else { return nil }
-                return .entry(entryId)
             case .pastDay:
                 return .pastDay
             case .pastSelfDelivery:

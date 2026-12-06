@@ -9,8 +9,6 @@ import SQLite3
 ///   他人日记不在本地归档里，进不了索引——私密正文不出设备。
 /// - 服务端仍回「我的」组时，调用方（SearchVC）按 entry id 去重合并，两边
 ///   同一篇只留一行；公开组与用户组继续走服务端，一字不动。
-/// - 已过期限时篇建索引时排除（入库前跳过）；查询时再按
-///   `BearyEphemeral.isExpired` 过一遍——建索引后才过期的篇也不会进结果。
 /// - 本地归档三态（离线搜索完整性门控）：完整时正常搜；部分归档
 ///   （标记在且账号相符、但全量读盘失败且至少一日可读）只对可读日
 ///   建／查索引，坏日排除在索引外、不参与计数，调用方在断网只渲本
@@ -180,7 +178,7 @@ final class BearyMineSearchIndex {
             // 凑够 20 条有效结果或取不到行为止——首批 20 条全过期也不丢
             // 后面的有效匹配。
             for id in pageIds {
-                if let entry = pageById[id], !BearyEphemeral.isExpired(entry) {
+                if let entry = pageById[id] {
                     // 搜索去重（issue 7）：同一 id 在索引里出现多次时只收一次。
                     if seenIds.contains(id) { continue }
                     // 翻页 offset 只计有效命中：先跳过前面 offset 条，再收一页。
@@ -368,8 +366,7 @@ final class BearyMineSearchIndex {
                 defer { sqlite3_finalize(stmt) }
                 let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
                 for entry in entries {
-                    // 已过期限时篇不进索引（与 SearchVC「已过期篇两组皆不进」同口径）。
-                    guard let id = entry.id, !BearyEphemeral.isExpired(entry) else { continue }
+                    guard let id = entry.id else { continue }
                     sqlite3_reset(stmt)
                     sqlite3_clear_bindings(stmt)
                     id.withCString { sqlite3_bind_text(stmt, 1, $0, -1, transient) }

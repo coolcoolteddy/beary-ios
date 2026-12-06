@@ -62,13 +62,11 @@ enum BearyProfilePersonalLogic {
             guard let id = entry.id, !id.isEmpty else { return false }
             guard entry.placeholder != true else { return false }
             if isOwn { return true }
-            // 扫荡 C：他人态按有效公开判定（BearyEphemeral 全 App 唯一口径），
-            // 而非裸 isPublic——限时日记过期后按普通私密算（读时判定、无 sweep），
-            // 旧口径会把“已公开但限时已过期”的篇计入他人统计 / 词汇指纹 / 年度回顾。
+            // 他人态只认公开篇。
             // 当前调用链（个人模块语料仅本人页拉取、他人页模块不拉语料；作者
             // scope 服务端已滤过期篇）下此改不改变线上行为，属纵深防御：
             // 语料在过期前拉取、过期后仍在内存时，他人聚合不再把过期篇算进去。
-            if BearyEphemeral.isEffectivelyPublic(entry) { return true }
+            if entry.isPublic == true { return true }
             return entry.isFriendsOnly && isMutualFriend
         }
     }
@@ -408,7 +406,7 @@ enum BearyProfilePersonalLogic {
     // 缓存键 = 账号 + 年份 + limit + isOwn + 语料指纹。服务端没有给这份
     // 内存语料下发数据版本号，故指纹即数据版本：取影响结果的全部字段
     // （按计算顺序排列的当年可见条目的 id / createdAt / 正文 / 可见性
-    // 字段），增删改篇、可见性翻转、限时过期都会换键；切号、切年本来
+    // 字段），增删改篇、可见性翻转都会换键；切号、切年本来
     // 就换键。指纹只做 Hasher 哈希，不存正文、不写库、不落盘。
     // 完成回调一律回主线程；缓存命中时同步回调（调用方在主线程时即
     // 本次渲染内回填，无闪烁）。调用方另以代次号 + 年份丢弃过期回调——
@@ -441,7 +439,6 @@ enum BearyProfilePersonalLogic {
             hasher.combine(entry.createdAt)
             hasher.combine(entry.content)
             hasher.combine(entry.isPublic)
-            hasher.combine(entry.ephemeralUntil)
             hasher.combine(entry.placeholder)
         }
         return hasher.finalize()
@@ -508,7 +505,7 @@ enum BearyProfilePersonalLogic {
     // 后台算的是同一个函数、同一输入顺序，故结果与同步计算完全一致。
     // 缓存键 = 账号 + isOwn + 当日起点 + 语料指纹。指纹喂影响结果的全部字段
     // （可见条目的 id / createdAt / 正文 / 心情 / 天气 / 可见性字段）：内容改、
-    // 可见性翻转、删篇、恢复、限时过期都会换键；点赞／收藏字段（likeCount /
+    // 可见性翻转、删篇、恢复都会换键；点赞／收藏字段（likeCount /
     // likedByMe / bookmarkCount / bookmarkedByMe）不参与统计，故不喂入——
     // 点赞／收藏变化不重新统计。连续天数依赖“今天”，故键内另含当日起点，
     // 跨天后旧缓存不再命中。指纹只做 Hasher 哈希，不存正文、不写库、不落盘。
@@ -544,7 +541,6 @@ enum BearyProfilePersonalLogic {
             hasher.combine(entry.weather)
             hasher.combine(entry.isPublic)
             hasher.combine(entry.visibility)
-            hasher.combine(entry.ephemeralUntil)
             hasher.combine(entry.placeholder)
         }
         return hasher.finalize()

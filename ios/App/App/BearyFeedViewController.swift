@@ -119,9 +119,6 @@ class BearyFeedViewController: UIViewController {
     /// 成功或全量首拉后清掉。随切段槽走，不跨段复用。
     private var plazaHasGap = false
     private var plazaGapCursor: (key: Int, id: String)?
-    /// F2：限时到期 live 复核——广场/关注列表的 1 秒 tick（时间线 sweep
-    /// 同款）；进页起表、离页停表，到期即摘行。
-    private var limitedExpiryTimer: Timer?
     /// 首页定时刷新（2026-12-04 Li 定）：前台每 60 秒 since 拉一次新日记；
     /// 进页起表、离页／切后台停表，回来重开即拉一次；不做常驻后台任务。
     private var homePollTimer: Timer?
@@ -832,7 +829,6 @@ class BearyFeedViewController: UIViewController {
     }
 
     deinit {
-        limitedExpiryTimer?.invalidate()
         homePollTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
     }
@@ -944,7 +940,6 @@ class BearyFeedViewController: UIViewController {
             revalidateIfNeeded()
         }
         // else：modal 返回且登录态未变——直接回显缓存，不重拉、不重置滚动位。
-        startLimitedExpiryTimer()
         startHomePollTimer()
     }
 
@@ -966,7 +961,6 @@ class BearyFeedViewController: UIViewController {
     /// 容器切 tab 离页钩子（与消息页 pageDidLeave 同口径）：停轮播自动换页。
     func pageDidLeave() {
         plazaCarouselView.setPageVisible(false)
-        stopLimitedExpiryTimer()
         stopHomePollTimer()
     }
 
@@ -1225,7 +1219,7 @@ class BearyFeedViewController: UIViewController {
         // 门控／拼链／组 items／兜底全在共享入口 BearyDiaryShare 里一次写好；
         // 此处只定锚点（所在行，无行时表中心）与占用态 toast 文案。
         // B3：私密直接 return，不进分享 sheet、不交出正文前 60 字、不走剪贴板回退——
-        // 门控在共享入口内（有效态 isEffectivelyPublic，限时已到期按私密算）。
+        // 门控在共享入口内（公开态判定）。
         var anchorRect = CGRect(x: tableView.bounds.midX, y: tableView.bounds.midY, width: 0, height: 0)
         if let entryId = entry.id, let path = indexPath(for: entryId) {
             anchorRect = tableView.rectForRow(at: path)
@@ -1329,7 +1323,7 @@ class BearyFeedViewController: UIViewController {
                     // 过滤，与缓存口径统一；正在关注段不滤——互关作者的仅好友篇
                     // 合法出关注流，滤掉即错杀（服务端 scope=following 已按关注关系过滤）。
                     // hasMore 仍按服务端回包量算（过滤是兜底，满页被滤掉 1 篇不应误判末页）。
-                    let entries = strongSelf.feedFollowingSegment ? rawEntries : rawEntries.filter { BearyEphemeral.isEffectivelyPublic($0) }
+                    let entries = strongSelf.feedFollowingSegment ? rawEntries : rawEntries.filter { $0.isPublic == true }
                     strongSelf.plazaLoading = false
                     strongSelf.plazaFirstPageInFlight = false
                     strongSelf.plazaFirstDone = true
@@ -1480,7 +1474,7 @@ class BearyFeedViewController: UIViewController {
                     let fresh = result.entries
                     // 审计-广场：since 前插同首拉口径，广场段滤掉非有效公开篇；
                     // 关注段不滤（仅好友篇合法，见 loadPlazaFirstPage 注释）。
-                    let scopeFiltered = strongSelf.feedFollowingSegment ? fresh : fresh.filter { BearyEphemeral.isEffectivelyPublic($0) }
+                    let scopeFiltered = strongSelf.feedFollowingSegment ? fresh : fresh.filter { $0.isPublic == true }
                     let baseNewItems = scopeFiltered.filter { entry in
                         guard let entryId = entry.id else { return false }
                         return !knownIds.contains(entryId)
@@ -1611,7 +1605,7 @@ class BearyFeedViewController: UIViewController {
                     // 审计-广场：分页追加同首拉口径，广场段滤掉非有效公开篇；
                     // 关注段不滤。hasMore 仍按服务端回包量算，不因过滤误判末页。
                     // 关注流二次过滤（仅 following 段）。
-                    let scopeFiltered = strongSelf.feedFollowingSegment ? rawFresh : rawFresh.filter { BearyEphemeral.isEffectivelyPublic($0) }
+                    let scopeFiltered = strongSelf.feedFollowingSegment ? rawFresh : rawFresh.filter { $0.isPublic == true }
                     let fresh = strongSelf.feedFollowingSegment ? strongSelf.filteredFollowingEntries(scopeFiltered) : scopeFiltered
                     var known = Set(strongSelf.plazaRaw.compactMap { $0.id })
                     // 可复用资源第十八批第 7 项：分页去重追加走第十六批第 8 条的共享 helper；
@@ -1652,59 +1646,6 @@ class BearyFeedViewController: UIViewController {
     /// 客户端不自排，否则打断 before 分页游标）。
     private func plazaEntries() -> [Entry] {
         return plazaRaw
-    }
-
-    private func startLimitedExpiryTimer() {
-        guard limitedExpiryTimer == nil else { return }
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            self?.sweepExpiredLimitedEntries()
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        limitedExpiryTimer = timer
-    }
-
-    private func stopLimitedExpiryTimer() {
-        limitedExpiryTimer?.invalidate()
-        limitedExpiryTimer = nil
-    }
-
-    /// F2：限时到期 live 复核（时间线 sweep 同款 1 秒 tick）——广场/关注
-    /// 列表内限时篇到期即撤行：服务端列表查询已滤过期篇（读时判定），
-    /// 此处守内存里先拉后过期的旧行；摘行口径与 removeDeletedEntry 同款
-    /// （双段槽位同步清、引用缓存失效、行数对不上整表重载）。作者本人
-    /// 的到期篇同样撤（广场是公开面，首拉过滤亦不分作者）。
-    private func sweepExpiredLimitedEntries() {
-        guard isViewLoaded else { return }
-        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
-        let expiredIds = Set(plazaRaw.compactMap { entry -> String? in
-            guard let id = entry.id, entry.isPublic == true, let until = entry.ephemeralUntil, until <= nowMs else { return nil }
-            return id
-        })
-        guard !expiredIds.isEmpty else { return }
-        // 先取行号再摘模型（与 applyEditedEntry 同款）；多 id 时行号重排，
-        // 删行批更新要求同一 section 内升序。
-        var paths: [IndexPath] = []
-        for id in expiredIds { paths.append(contentsOf: indexPaths(for: id)) }
-        paths.sort { $0.row < $1.row }
-        let oldCount = plazaRaw.count
-        for id in expiredIds {
-            plazaSegmentCache.entries.removeAll { $0.id == id }
-            plazaSegmentCache.firstPageIds.removeAll { $0 == id }
-            followingSegmentCache.entries.removeAll { $0.id == id }
-            followingSegmentCache.firstPageIds.removeAll { $0 == id }
-            BearyDiaryCardCell.invalidateQuote(forQuoteId: id)
-        }
-        plazaRaw.removeAll { $0.id.map { expiredIds.contains($0) } ?? false }
-        firstPageIds.removeAll { expiredIds.contains($0) }
-        persistFeedHead()
-        guard !paths.isEmpty else { return }
-        if tableView.numberOfRows(inSection: 0) == oldCount {
-            tableView.beginUpdates()
-            tableView.deleteRows(at: paths, with: .fade)
-            tableView.endUpdates()
-        } else {
-            tableView.reloadData()
-        }
     }
 
     // MARK: - 互动/编辑定向刷新（不整表刷新）
@@ -1827,7 +1768,7 @@ class BearyFeedViewController: UIViewController {
             applyEditedFields(to: &plazaRaw[index], from: entry)
             updated = true
             // 审计 P1-6：翻私密后不得残留广场——同步后按有效态判定去留。
-            if !BearyEphemeral.isEffectivelyPublic(plazaRaw[index]) {
+            if plazaRaw[index].isPublic != true {
                 becamePrivate = true
             }
         }
@@ -1864,9 +1805,6 @@ class BearyFeedViewController: UIViewController {
         if let v = updated.publishedAt { target.publishedAt = v }
         if let v = updated.editDeadline { target.editDeadline = v }
         if let v = updated.isPublic { target.isPublic = v }
-        // 审计 P1-6：ephemeralUntil 全量拷贝（nil 有意义——手动翻转清标记时传 nil；
-        // 编辑回传自原 Entry 副本，标记原样保留，两路调用方均带真值）。
-        target.ephemeralUntil = updated.ephemeralUntil
     }
 
     /// 按 id 取更新后的模型副本，供容器同步已打开的详情。
@@ -1916,7 +1854,7 @@ class BearyFeedViewController: UIViewController {
 
     /// 冷启动进页：有缓存先瞬间出缓存（不走网络、不转菊花），再后台静默
     /// 刷新；无缓存走旧全量路径（菊花 + 网络）。缓存是上次首屏窗口，
-    /// 读取时再过一次有效公开过滤（限时过期/翻私密的旧篇不出缓存）。
+    /// 读取时再过一次公开过滤（翻私密的旧篇不出缓存）。
     // 注意：本函数保持 internal（非 private）——SceneDelegate 冷启动首个 /me
     // 回包确认身份后直接调它补首帧（身份未确认时跳过的那一次）；时间线同款。
     func loadCachedFeedOrRefresh() {
@@ -2079,13 +2017,13 @@ class BearyFeedViewController: UIViewController {
         }
     }
 
-    /// 展示字段指纹（内容/图片/天气/气温/标题/引用/作者/公开态/限时）：
+    /// 展示字段指纹（内容/图片/天气/气温/标题/引用/作者/公开态）：
     /// 变了才 reloadRows；只变互动字段时走就地同步，不重建行。
     /// 审计 4：此前缺 temperatureC——只改气温时指纹不变，广场恒显旧气温。
     private func feedDisplayFingerprint(_ e: Entry) -> String {
         let images = (e.images ?? []).joined(separator: ",")
         let dims = (e.imgDims ?? [:]).map { "\($0.key):\($0.value.map(String.init).joined(separator: "x"))" }.sorted().joined(separator: ",")
-        return [e.content ?? "", images, dims, e.weather ?? "", e.temperatureC.map(String.init) ?? "", e.title ?? "", e.quoteId ?? "", e.authorName ?? "", e.authorAvatar ?? "", "\(e.authorPlus ?? 0)", "\(e.publishedAt ?? 0)", "\(e.isPublic ?? false)", "\(e.ephemeralUntil ?? 0)", e.mentionedName ?? "", e.locationName ?? "", e.locationDistrict ?? ""].joined(separator: "|")
+        return [e.content ?? "", images, dims, e.weather ?? "", e.temperatureC.map(String.init) ?? "", e.title ?? "", e.quoteId ?? "", e.authorName ?? "", e.authorAvatar ?? "", "\(e.authorPlus ?? 0)", "\(e.publishedAt ?? 0)", "\(e.isPublic ?? false)", e.mentionedName ?? "", e.locationName ?? "", e.locationDistrict ?? ""].joined(separator: "|")
     }
 
     /// 互动字段指纹（赞数/已赞/已收藏/收藏数/回应）：只变这些时，
@@ -2162,7 +2100,7 @@ class BearyFeedViewController: UIViewController {
             guard let id = e.id, !freshSet.contains(id) else { continue }
             let visible = feedFollowingSegment
                 ? !filteredFollowingEntries([e]).isEmpty
-                : BearyEphemeral.isEffectivelyPublic(e)
+                : e.isPublic == true
             guard visible else { continue }
             if oldFirstPageIdSet.contains(id) {
                 guard let key = feedSortKey(e), let lastKey = freshLastKey, key <= lastKey else { continue }
@@ -2328,7 +2266,7 @@ class BearyFeedViewController: UIViewController {
                 if case .success(let list) = result {
                     // 审计-广场：后台 revalidate 只拉 plaza（上 guard 已拦关注段），
                     // 同首拉口径滤掉非有效公开篇，不让过期/翻私密篇经 diff 回到广场。
-                    freshPlaza = (list.entries ?? []).filter { BearyEphemeral.isEffectivelyPublic($0) }
+                    freshPlaza = (list.entries ?? []).filter { $0.isPublic == true }
                 }
                 plazaDone = true
                 finish()
@@ -2467,7 +2405,7 @@ class BearyFeedViewController: UIViewController {
                         strongSelf.maybeEndRefreshing()
                         return
                     }
-                    let scopeFiltered = strongSelf.feedFollowingSegment ? result.entries : result.entries.filter { BearyEphemeral.isEffectivelyPublic($0) }
+                    let scopeFiltered = strongSelf.feedFollowingSegment ? result.entries : result.entries.filter { $0.isPublic == true }
                     let newItems = (strongSelf.feedFollowingSegment ? strongSelf.filteredFollowingEntries(scopeFiltered) : scopeFiltered).filter { entry in
                         guard let entryId = entry.id else { return false }
                         return !knownIds.contains(entryId) && !pendingIds.contains(entryId)
@@ -3155,7 +3093,7 @@ class BearyFeedViewController: UIViewController {
 
     /// 可见性同步：按响应目标态改模型（isPublic + publishedAt），可见行都刷；
     /// 翻私密时同步清掉该篇的引用缓存（否则旧引用卡仍按旧可见性渲染）。
-    private func applyVisibilityState(entryId: String, isPublic: Bool, publishedAt: Int?, visibility: String? = nil, ephemeralUntil: Int? = nil) {
+    private func applyVisibilityState(entryId: String, isPublic: Bool, publishedAt: Int?, visibility: String? = nil) {
         // 审计-广场（翻私密滞留，中）：变私密时不再只改模型留行——广场只应含
         // 公开篇，须从 plazaRaw 删行并同步 persistFeedHead；行数校验一致才
         // deleteRows，否则 reloadData（removeDeletedEntry 同款防闪退口径）。
@@ -3187,11 +3125,7 @@ class BearyFeedViewController: UIViewController {
         }
         for index in plazaRaw.indices where plazaRaw[index].id == entryId {
             plazaRaw[index].isPublic = isPublic
-            // 审计 2026-11-02 第十节：成功回写 visibility 与 ephemeralUntil；
-            // 手动翻转清限时标记（服务端同口径），否则本地仍画虚线边框——
-            // 回包显式带回新的 ephemeralUntil 时以回包为准；回滚路径传回原值。
             plazaRaw[index].visibility = visibility ?? (isPublic ? "public" : "private")
-            plazaRaw[index].ephemeralUntil = ephemeralUntil
             if let publishedAt = publishedAt { plazaRaw[index].publishedAt = publishedAt }
         }
 
@@ -3205,13 +3139,11 @@ class BearyFeedViewController: UIViewController {
     /// scope 先行按 viewer 过滤、详情门再以 state 复核互关，此处不凭本地关系
     /// 误杀（本地无可信互关缓存），只收紧、不放宽。
     private func filteredFollowingEntries(_ entries: [Entry]) -> [Entry] {
-        entries.filter { BearyEphemeral.isEffectivelyPublic($0) || $0.isFriendsOnly }
+        entries.filter { $0.isPublic == true || $0.isFriendsOnly }
     }
 
     /// 切换钮：显式目标态，无需确认；在途去重（pubBusyIds 复用）。
-    /// 目标态按有效态算（2026-10-29 第 18 项根因修法）：过期限时篇 stored 仍为
-    /// 公开、有效态为私密，旧口径按 stored 算会把“公开”点成“私密”（用户看
-    /// 到的仍是私密 = “实际没公开”）；详情页一直用有效态，三处与之对齐。
+    /// 目标态按公开态算（2026-10-29 第 18 项根因修法）。
     /// 即时反馈（2026-10-29 定版）：点按瞬间先按目标态同步本地（图标与操作行
     /// 门控立即变），回包成功对齐服务端值；失败回滚原态 + 拒绝动效。
     /// 2026-11-11 广场卡片 ⋯ 菜单迁底部弹窗（BearyConfirmSheet；原 actionSheet 文案/
@@ -3239,7 +3171,7 @@ class BearyFeedViewController: UIViewController {
             actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
                 self?.onDeleteEntry?(entry)
             })
-        } else if BearyEphemeral.isEffectivelyPublic(entry), let entryId = entry.id {
+        } else if entry.isPublic == true, let entryId = entry.id {
             let reported = BearyReportedStore.isReported(entryId: entryId)
             if reported {
                 actions.append(BearyConfirmSheet.Action(title: "已举报", style: .default, isEnabled: false))
@@ -3263,8 +3195,7 @@ class BearyFeedViewController: UIViewController {
             }
         }
         // 扫荡 D：无任何可点项时不 present——正常情况下到不了这里
-        //（卡片 ⋯ 只在本人卡或他人公开卡上显示），但限时篇可在卡片渲染后、
-        // 点 ⋯ 前过期，有效态翻私密后原菜单项全部落空，只剩一张空表。
+        //（卡片 ⋯ 只在本人卡或他人公开卡上显示）。
         // 注意：他人公开卡本就只有“举报”1 项，故只拦“零项”，不拦“1 项”。
         if actions.isEmpty {
             return
@@ -3326,14 +3257,13 @@ class BearyFeedViewController: UIViewController {
         let originalPublic = entry.isPublic ?? false
         let originalPublishedAt = entry.publishedAt
         let originalVisibility = entry.visibility
-        let originalEphemeralUntil = entry.ephemeralUntil
         // 审计-广场：翻私密乐观删行后，失败必须能把行找回来——先快照整篇
         // 与原行号；回滚时行已不在表里，applyVisibilityState 自然 no-op，
         // 故失败分支在下面按快照插回（只影响失败路径，成功路径不动）。
         let originalEntrySnapshot = entry
         let originalRow = plazaRaw.firstIndex(where: { $0.id == entryId })
         // 先行：目标态立即落地（与成功路径同一同步函数，不重建行、不重播动效）。
-        applyVisibilityState(entryId: entryId, isPublic: BearyVisibility.isPublicValue(targetVisibility), publishedAt: nil, visibility: targetVisibility, ephemeralUntil: nil)
+        applyVisibilityState(entryId: entryId, isPublic: BearyVisibility.isPublicValue(targetVisibility), publishedAt: nil, visibility: targetVisibility)
         BearySoundPlayer.play(.visibilityClick)
         // 审计动效组：可见性翻转统一为“图标＋pill 文案”。（2026-11-19 震动精简：轻震去掉）
         BearyAPI.shared.setVisibility(id: entryId, visibility: targetVisibility) { [weak self] result in
@@ -3351,9 +3281,9 @@ class BearyFeedViewController: UIViewController {
                     if !isPublic {
                         BearyImageLoader.shared.evictEntryImages(keys: originalEntrySnapshot.images ?? [])
                     }
-                    strongSelf.applyVisibilityState(entryId: entryId, isPublic: isPublic, publishedAt: resp.publishedAt, visibility: resp.visibility ?? targetVisibility, ephemeralUntil: resp.ephemeralUntil)
+                    strongSelf.applyVisibilityState(entryId: entryId, isPublic: isPublic, publishedAt: resp.publishedAt, visibility: resp.visibility ?? targetVisibility)
                 case .failure(let err):
-                    strongSelf.applyVisibilityState(entryId: entryId, isPublic: originalPublic, publishedAt: originalPublishedAt, visibility: originalVisibility, ephemeralUntil: originalEphemeralUntil)
+                    strongSelf.applyVisibilityState(entryId: entryId, isPublic: originalPublic, publishedAt: originalPublishedAt, visibility: originalVisibility)
                     // 乐观删行后的失败恢复：行不在表里时按快照插回原位
                     // （失败路径才走 reloadData，正确性优先于删行动画）。
                     if strongSelf.plazaRaw.contains(where: { $0.id == entryId }) == false {
@@ -3798,8 +3728,8 @@ class BearyFeedErrorCell: UITableViewCell {
 /// 缓存 = 上次窗口（首屏 12 篇 + 分页续拉的尾部，上限见 snapshotEntryLimit）
 /// + 保存时间 + 是否还有更多。
 /// 桶按身份隔离：登录用户 id / guest；游客与登录态绝不共桶。
-/// 隐私：写入与读取时双重过滤——广场桶只认 BearyEphemeral.isEffectivelyPublic，
-/// 正在关注桶另认仅好友篇（followingHead）；已删/已翻私密/限时过期的一律
+/// 隐私：写入与读取时双重过滤——广场桶只认公开篇，
+/// 正在关注桶另认仅好友篇（followingHead）；已删/已翻私密的一律
 /// 不进缓存、不出缓存；后台刷新 diff 会把窗口内消失的篇定向删行（见 applyFirstPageDiff）。
 /// 注意：广场缓存只含公开内容，不含私密日记；点赞/收藏等 viewer
 /// 字段随快照保存、属该桶身份的旧值，后台静默刷新回包即纠正；
@@ -3866,14 +3796,14 @@ enum BearyFeedCache {
     }
 
     static func visibleHead(_ entries: [Entry]) -> [Entry] {
-        return entries.filter { $0.id != nil && !$0.id!.isEmpty && BearyEphemeral.isEffectivelyPublic($0) }
+        return entries.filter { $0.id != nil && !$0.id!.isEmpty && $0.isPublic == true }
     }
 
     /// 正在关注段落盘/读盘口径：有效公开篇 + 仅好友篇（与 filteredFollowingEntries
     /// 同口径；服务端 scope=following 已按关注关系过滤，本地只收紧不放宽）。
     /// 仅广场桶用 visibleHead；仅好友篇只进 "-following" 桶，绝不进广场桶。
     static func followingHead(_ entries: [Entry]) -> [Entry] {
-        return entries.filter { $0.id != nil && !$0.id!.isEmpty && (BearyEphemeral.isEffectivelyPublic($0) || $0.isFriendsOnly) }
+        return entries.filter { $0.id != nil && !$0.id!.isEmpty && ($0.isPublic == true || $0.isFriendsOnly) }
     }
 
     private static func fileURL(bucket: String) -> URL? {

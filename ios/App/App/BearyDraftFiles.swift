@@ -149,9 +149,6 @@ struct BearyDraft: Codable {
     var visibilitySegmentIndex: Int = 0
     /// 标签完整版（2026-11-18）：草稿里选中的标签列；老草稿缺本键时按 nil 解码，即无标签。
     var tags: [String]? = nil
-    /// 草稿限时态（顶栏三态循环的限时档；老草稿缺本键时按 false 解码，
-    /// 即旧私密/公开态，不凭空变限时；编辑态不写草稿，恒为 false）。
-    var ephemeralEnabled: Bool = false
     var recipientId: Int?
     var recipientName: String?
     var recipientAvatar: String?
@@ -162,10 +159,9 @@ struct BearyDraft: Codable {
     var quoteContent: String?
     var quoteImages: [String]
     var quoteIsPublic: Bool?
-    /// 审计 2026-11-02 第十节：引用来源三档与限时到期戳（草稿往返保留；
+    /// 审计 2026-11-02 第十节：引用来源三档（草稿往返保留；
     /// 老草稿缺本键时按 nil 解码，还原口径与旧版一致，不凭空变档）。
     var quoteVisibility: String? = nil
-    var quoteEphemeralUntil: Int? = nil
     var quoteDeleted: Bool
     /// 最近一次后台发布失败的文案（nil = 无失败记录）：发布中心失败时写，
     /// 新一轮发布开始时清、成功后草稿随篇删除。草稿箱据此出失败行与重试入口；

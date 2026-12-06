@@ -902,7 +902,6 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         if let v = updated.editDeadline { target.editDeadline = v }
         if let v = updated.isPublic { target.isPublic = v }
         if let v = updated.visibility { target.visibility = v }
-        target.ephemeralUntil = updated.ephemeralUntil
     }
 
     /// 轻量分支：地点组键与计数不动时，只把更新后的条目换进各组快照

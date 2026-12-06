@@ -64,13 +64,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: "限时日记", rows: [
-            switchRow(title: "模拟到期态", detail: "限时日记按已到期显示", isOn: BearyDevPreviewState.forceLimitedExpired) { isOn in
-                BearyDevPreviewState.forceLimitedExpired = isOn
-                BearyDeveloperMode.shared.postChange(kind: "preview")
-            },
-        ]))
-
         contentStack.addArrangedSubview(makeGroupCard(title: "改日期（时间旅行）", rows: [
             datePickerRow(),
             actionRow(title: "回到今天") { [weak self] in

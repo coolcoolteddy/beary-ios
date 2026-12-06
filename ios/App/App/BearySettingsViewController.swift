@@ -3233,8 +3233,8 @@ final class BearySettingsViewController: UIViewController {
         let soundSwitchRow = makeRow(title: NSLocalizedString("settings.sound.title", comment: ""), iconName: "icon_volume")
         soundSwitchRow.addArrangedSubview(makeRowSpacer())
         soundSwitchRow.addArrangedSubview(soundSwitch)
-        // 通知行：点进通知子页（写日记提醒、限时日记到期、那年今日、
-        // 留给明年的自己四个开关＋通知权限未开启提示）。
+        // 通知行：点进通知子页（写日记提醒、那年今日、
+        // 留给明年的自己三个开关＋通知权限未开启提示）。
         // 图标用官方包的 bell（铃铛）。
         let notificationContent = makeRow(title: "通知", iconName: "icon_bell", showChevron: true)
         let notificationButton = UIButton(type: .custom)

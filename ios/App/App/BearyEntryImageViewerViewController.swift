@@ -582,7 +582,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         viewEntryButton.isEnabled = ready
     }
 
-    /// 第 22 轮 B5：撤下已失效的照片（限时到期／互关解除后相册重滤时调用）。
+    /// 第 22 轮 B5：撤下已失效的照片（互关解除后相册重滤时调用）。
     /// 只删 invalid 里的 key、其余顺序不变；当前图被撤时就近留下一张
     /// （优先同位、否则末张）；全部撤完即关闭灯箱；本地图模式不走 key，不动。
     /// 在途加载凭 loadCurrent 的代次守门丢弃，不会把已撤的图盖回来。

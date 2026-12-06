@@ -1,6 +1,6 @@
 import UIKit
 
-// ===== 限时虚线边框视图（116 批：我的页底边缺失 + 时间线引用出框）=====
+// ===== 虚线边框视图（116 批：我的页底边缺失 + 时间线引用出框）=====
 // 此前虚线框是挂在宿主层上的 CAShapeLayer，path 只在宿主 cell 的
 // layoutSubviews 里按当时 contentView/cardView.bounds 手工重算：行高或内容高
 // 尚未落定那一刻画出的矩形，落定后若 cell 的 layoutSubviews 不再跑一次，

@@ -13,13 +13,11 @@
 // 引用卡（BearyQuoteCardView，viewer 实时判定）；横向 216 图片条（间距 8、圆角 12、
 // 宽按宽高比 0.55–2.22 倍高夹取、无尺寸默认 280、无图高 0）；操作行赞左、收藏紧邻赞右、分享钉右缘
 // （无回应钮）；回应在下方流式 chip 行（BearyEmoteFlowView + 34 虚线 + 钮，
-// 仅熊脸 key 显示，服务端数据不动）；篇末一条 2pt 全宽线收尾（限时存活期藏线改虚线气泡）。
+// 仅熊脸 key 显示，服务端数据不动）；篇末一条 2pt 全宽线收尾。
 // 本人卡右上角 21pt 灰色小地球（28 框、44 热区，对齐作者行；头行右缩进让出 28+8，
 // 以内容列为基准即 −36，等价于首页以整屏为基准的 −52，屏上几何一致；正文栈右缩进恒 0）；
 // 编辑／删除走长按系统上下文菜单（C6 同款，卡片内无 ⋯ 钮，关闭钮保留）。
-// 限时：虚线气泡（圆角 22、2pt 虚线、左上角 12 尖尖对头像）包标题＋正文、
-// 倒计时贴点赞右边（15 semibold，四档色）、作者行挂“限时”／“私密”pill。
-// 纵向间距（头行 + 正文栈，2026-11-05 ChatGPT 间距跟进）：@→作者 4、作者→限时 4、
+// 纵向间距（头行 + 正文栈，2026-11-05 ChatGPT 间距跟进）：@→作者 4、
 // 头行→正文栈 16（有标题）／14（无标题）、标题→正文 6、正文→图片 14、
 // 图片→引用 12、引用→定位 12、定位→操作行 14、操作行→回应行 12、
 // 正文栈底→底线 16、底线下 24 留白；头行顶：无 @ 行 16、有 @ 行 17。
@@ -28,7 +26,7 @@
 // 分享非公开隐藏时留 21pt 槽位占位）；回应不再用“回应”标题 + “写回应…”实心钮；
 // 可见性不再用盒装 pill（锁／地球图标 + pill 行已删，图标即切换钮本身）。
 // 不变：失败态（清为无正文居中提示）／占位态（私密占位优先于失败态，拉黑／举报
-// 钉死占位）／dwell／引用 viewer 实时判定／已赞红 #ff3b30／限时到期单次定时／
+// 钉死占位）／dwell／引用 viewer 实时判定／已赞红 #ff3b30／
 // 快连点代次守卫／先行反馈失败回滚＋拒绝动效；游客态只读全文与图片，互动收进
 // 一行素字提示条。
 // 动画只走 transform／opacity；数字文案只动数字本身（只 setTitle，不重建行）；
@@ -124,13 +122,10 @@ final class BearyDetailViewController: UIViewController {
 
     /// 回应点按门（v15）：有效公开篇谁都能贴；仅好友篇只放行互关好友。
     private var canPostEmote: Bool {
-        if BearyEphemeral.isEffectivelyPublic(entry) { return true }
+        if entry.isPublic == true { return true }
         return entry.isFriendsOnly && isMutualFriendForEntry && mutualFriendEntryId == entry.id
     }
     private var isVisibilityBusy = false
-    /// 审计三轮第二批 9：限时到期单次定时器（只按最近 ephemeralUntil 排一次，
-    /// 绝不按秒/按分钟全量刷新；到点只重算有效态，见 applyEphemeralExpiryIfNeeded）。
-    private var ephemeralExpiryTimer: Timer?
     private var dwellStart: Date?
     private var dwellReported = false
     private var dismissedFired = false
@@ -158,7 +153,7 @@ final class BearyDetailViewController: UIViewController {
     /// 批 B 头行栈：首页卡片 headerStack 同款（spacing 0 + setCustomSpacing 对照表，
     /// 见 updateDiaryStackSpacing；@ 行藏时最上方文本行改钉头像顶、头行顶约束保持激活，
     /// @ 行显时顶距 17 走头行顶约束）。
-    /// 只放 @ 行、标题、作者行、限时行；正文一律在下方的 bodyStack 全宽排布
+    /// 只放 @ 行、标题、作者行；正文一律在下方的 bodyStack 全宽排布
     /// （展示审计 G4-10：标题移到作者行上方）。
     private let headerStack = UIStackView()
     /// 批 B 正文栈：正文、图片条、引用卡、位置行、操作行、游客提示条、
@@ -365,7 +360,7 @@ final class BearyDetailViewController: UIViewController {
     private lazy var authorRow: UIStackView = {
         // 2026-11-25 Li 定：时间贴昵称／皇冠右侧（垫片挪到时间组之后吸掉剩余
         // 宽度），不再钉右缘；间距仍统一 6。
-        let st = UIStackView(arrangedSubviews: [nameButton, crownWrapView, timeLabel, limitedPillView, moodStack, titleSpacerLabel])
+        let st = UIStackView(arrangedSubviews: [nameButton, crownWrapView, timeLabel, moodStack, titleSpacerLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         // 姓名→皇冠间距 6（2026-11-05 ChatGPT 间距跟进；徽章已下线摘掉，
@@ -693,73 +688,6 @@ final class BearyDetailViewController: UIViewController {
     /// 常驻横幅；staleBannerRetrying 只拦重试连点。
     private var staleBannerRetrying = false
 
-    /// 限时虚线气泡（2026-11-19 预览定版，卡片同款）：包住标题＋正文；
-    /// 仅限时篇（存活或已到期）显，平时隐藏，不影响普通详情。
-    private let limitedBubbleView = BearyLimitedBubbleView()
-    /// 气泡外框（2026-11-29 Li 定：外框跟着内容自动变）：正文栈是 .fill 对齐，
-    /// 气泡直接进栈会被拉满卡宽；改走包一层容器——容器撑满栈宽，气泡在容器内
-    /// 左贴边、右缘 ≤ 容器右缘，宽度贴着内容走（短文本收窄、多行撑满到卡宽、
-    /// 大表情只包着表情），高度随内容长。气泡常驻容器内，只随容器进出正文栈。
-    private lazy var limitedBubbleWrapView: UIView = {
-        let wrap = UIView()
-        wrap.translatesAutoresizingMaskIntoConstraints = false
-        limitedBubbleView.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(limitedBubbleView)
-        NSLayoutConstraint.activate([
-            limitedBubbleView.topAnchor.constraint(equalTo: wrap.topAnchor),
-            limitedBubbleView.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-            limitedBubbleView.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-            limitedBubbleView.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor),
-        ])
-        return wrap
-    }()
-    /// 气泡是否已接管标题／正文（移入移出须幂等）。
-    private var limitedBubbleActive = false
-
-    /// 限时倒计时（操作行第一行，紧贴收藏右边；15 semibold，颜色跟随四档状态）。
-    /// 展示审计 G4-11：走 scaledFont＋adjustsFontForContentSizeCategory，
-    /// 与其余行内文字同口径，大字号档位跟随缩放。
-    private let limitedCountdownLabel: UILabel = {
-        let l = UILabel()
-        l.translatesAutoresizingMaskIntoConstraints = false
-        l.font = BearyDynamicType.smallSemiboldFont()
-        l.adjustsFontForContentSizeCategory = true
-        l.textColor = BearyColors.limitedCalmCountdown
-        l.numberOfLines = 1
-        l.isHidden = true
-        l.setContentHuggingPriority(.required, for: .horizontal)
-        l.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return l
-    }()
-
-    /// 限时倒计时前的小熊脸（2026-11-19 Li 定补）：官方 icon_limited（熊头＋虚线环，
-    /// 与限时档同款），24×24 模板图，tint 跟随倒计时四档颜色；仅限时篇显。
-    /// 光学对齐（2026-11-30 实测）：资产墨量偏上——耳与眼在中心线上方、下半只剩细虚线弧，
-    /// 视觉中心比点赞／收藏高约 1pt；栈是 .center 对齐、框都是 24，约束层面已对齐，
-    /// 改数值修不了。只把渲染下移 1pt（不改布局、不改间距）；下移后虚线环外框
-    /// 与爱心外框上下沿恰好重合（均为 13–64px @3x）。
-    private let limitedCountdownIconView: UIImageView = {
-        let v = UIImageView(image: BearyIconImages.image(named: "icon_limited", pointSize: 24))
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.contentMode = .scaleAspectFit
-        v.tintColor = BearyColors.limitedCalmCountdown
-        v.isHidden = true
-        v.widthAnchor.constraint(equalToConstant: 24).isActive = true
-        v.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        v.transform = CGAffineTransform(translationX: 0, y: 1)
-        v.setContentHuggingPriority(.required, for: .horizontal)
-        v.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return v
-    }()
-
-    /// 限时 pill（作者行时间后；13 semibold，按态取色：存活“限时”深紫虚线边／到期“私密”深蓝实线边）。
-    private let limitedPillView = BearyLimitedPillView()
-
-    /// 限时倒计时 1 秒 tick：仅存活期限时篇在页时跑；离页／到期即停。
-    /// 起停走共享 BearyCountdownTimer，tick 留本页自己的 limitedCountdownTick。
-    private var limitedCountdownTimer = BearyCountdownTimer()
-    /// 上次应用的倒计时档位：tick 只在档位跃迁时整组重算，其余只刷文字。
-    private var limitedCountdownState: BearyEphemeral.CountdownState?
     private var imageKeys: [String] = []
 
     init(entry: Entry) {
@@ -802,16 +730,10 @@ final class BearyDetailViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidBlockUser, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidReportUser, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleReportedEntryNotification(_:)), name: .bearyDidReportEntry, object: nil)
-        // 审计三轮第二批 9：回前台复核限时到期（后台期间定时器不触发时补位）。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleForegroundEphemeralCheck(_:)), name: UIApplication.willEnterForegroundNotification, object: nil)
         // 游客登录后原页刷新：进页时是游客、登录成功后仍显示登录提示（isGuest
         // 已改实时读，见本文件头）；账号变化通知到时按补拉路径重拉本篇，
         // 拿回登录态的点赞／收藏／回应状态，原位替换操作栏、不丢阅读位置。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChangedNotification), name: .bearyUserDidChange, object: nil)
-        // 已到期（打开时即过期）直接按有效态落定，未到期才排单次定时。
-        if !applyEphemeralExpiryIfNeeded() {
-            scheduleEphemeralExpiry()
-        }
         // 离线保存清单预热（仅作者本人）：⋯ 菜单里的“已保存？”只读内存缓存，
         // 清单读盘在后台提前做，不在开菜单那一刻读盘。
         if isAuthor {
@@ -820,8 +742,6 @@ final class BearyDetailViewController: UIViewController {
     }
 
     deinit {
-        ephemeralExpiryTimer?.invalidate()
-        ephemeralExpiryTimer = nil
         NotificationCenter.default.removeObserver(self, name: .bearyDidBlockUser, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyDidReportUser, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyDidReportEntry, object: nil)
@@ -858,8 +778,6 @@ final class BearyDetailViewController: UIViewController {
 
     private func flipToModerationPlaceholder() {
         locallyHiddenByModeration = true
-        ephemeralExpiryTimer?.invalidate()
-        ephemeralExpiryTimer = nil
         entry.placeholder = true
         showPlaceholder()
     }
@@ -887,10 +805,6 @@ final class BearyDetailViewController: UIViewController {
         // 内联 GIF：入页即播（覆盖层按页显隐，不跟滚动）。
         bodyGIFOverlay.setVisible(true)
         titleGIFOverlay.setVisible(true)
-        // 限时倒计时：回页再起 tick（其上弹灯箱／picker 回页同样起播）。
-        if entry.ephemeralUntil != nil, BearyEphemeral.isLive(entry) {
-            startLimitedCountdownTimer()
-        }
         refreshGIFOverlays()
         // 停留计时：只在首次出现时起计；其上再弹灯箱／picker 后回页不重置。
         if dwellStart == nil && !dwellReported {
@@ -903,15 +817,11 @@ final class BearyDetailViewController: UIViewController {
         // 内联 GIF：离页即停（其上弹灯箱／picker 回页时 viewDidAppear 再起播）。
         bodyGIFOverlay.setVisible(false)
         titleGIFOverlay.setVisible(false)
-        // 限时倒计时：离页即停（其上弹灯箱／picker 回页时 viewDidAppear 再起 tick）。
-        stopLimitedCountdownTimer()
         // 只在详情本身被 dismiss 时上报与回调（其上弹灯箱／picker 不触发）。
         guard isBeingDismissed else { return }
         // 视频离页即停（其上弹系统播放器时本页 viewDidDisappear 不走本分支，
         // isBeingDismissed 为 false，播放不受影响）。
         videoPlayerView.stopPlayback()
-        ephemeralExpiryTimer?.invalidate()
-        ephemeralExpiryTimer = nil
         reportDwell()
         if !dismissedFired, let entryId = entry.id, !entryId.isEmpty {
             dismissedFired = true
@@ -919,8 +829,7 @@ final class BearyDetailViewController: UIViewController {
         }
     }
 
-    /// 深浅切换：限时气泡内部自刷底色与描边色（BearyLimitedBubbleView
-    /// traitCollectionDidChange），控制器不再手动重画；小地球图标走 template +
+    /// 深浅切换：小地球图标走 template +
     /// 动态灰 tint，系统自动跟随，无需重设；心情播放器内部自带 trait 重刷。
     /// 但正文内联心情附件的深浅变体仍需控制器重建：主题切换时正文末尾
     /// 心情附件需换深浅变体，否则旧心情图停留在旧色貌。
@@ -932,7 +841,7 @@ final class BearyDetailViewController: UIViewController {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: BearyEphemeral.bodyFontSize(content: entry.content ?? "", limited: entry.ephemeralUntil != nil))
+            bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: 16)
         }
         guard isViewLoaded else { return }
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
@@ -1450,28 +1359,20 @@ final class BearyDetailViewController: UIViewController {
         ])
 
         // 收藏紧邻点赞右侧（首页 actionStack 同款）：顺序 [点赞， 收藏，
-        // 倒计时图标， 倒计时， spacer， 分享， 占位 spacer]；限时倒计时
-        // （图标＋文字）贴在收藏右边（2026-11-29 Li 定，此前贴点赞右边）；
-        // 非限时篇倒计时两项隐藏，顺序退回 [点赞， 收藏， spacer， 分享，
-        // 占位 spacer]。中部 spacer 吸掉全部剩余宽度，分享仍钉右缘。
+        // spacer， 分享， 占位 spacer]。中部 spacer 吸掉全部剩余宽度，分享仍钉右缘。
         // 点赞—收藏间距 BearySpace.xxl（24，规范 §3）：两钮框
         // 均为 24，BearyHit44Button 各向外扩 10，24 间距留 4pt 热区间隙、
         // 严格不交（详情栈是普通 UIStackView、没有卡片的 hitTest 兜底，
-        // 更不能用 16）；限时行三处间距一律 xxl（2026-11-30 Li 定均分），
-        // 其余间距仍栈 spacing 16，被 spacer 吸收。
+        // 更不能用 16）；其余间距仍栈 spacing 16，被 spacer 吸收。
         let actionSpacer = UIView()
         actionSpacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
         actionSpacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
         actionStack.addArrangedSubview(likeButton)
         actionStack.addArrangedSubview(bookmarkButton)
-        actionStack.addArrangedSubview(limitedCountdownIconView)
-        actionStack.addArrangedSubview(limitedCountdownLabel)
         actionStack.addArrangedSubview(actionSpacer)
         actionStack.addArrangedSubview(shareButton)
         actionStack.addArrangedSubview(shareSlotSpacer)
         actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
-        actionStack.setCustomSpacing(BearySpace.xxl, after: limitedCountdownIconView)
-        actionStack.setCustomSpacing(BearySpace.xxl, after: limitedCountdownLabel)
         bodyStack.addArrangedSubview(actionStack)
 
         // 游客提示条：与卡片游客展开态同文案，点按走登录提示；整行 44pt 可点。
@@ -1553,7 +1454,7 @@ final class BearyDetailViewController: UIViewController {
     }
 
     /// 首页 updateDiaryStackSpacing 同款对照表（详情无折叠钮，故正文后恒取 14）：
-    /// @→标题 4、标题→作者 6、作者→限时 4；头行→正文栈 6（紧贴用户名下方，取规范标题→正文档 6；
+    /// @→标题 4、标题→作者 6；头行→正文栈 6（紧贴用户名下方，取规范标题→正文档 6；
     /// 原 16 有标题／14 无标题，该槽位改动须走规范同步），由正文栈顶
     /// 两条 required ≥ 约束定（见 buildLayout／buildCardHeader）；
     /// 正文→图片 14、图片→引用 12、引用→定位 12、定位→操作行 14、操作行→回应行 12；
@@ -1583,8 +1484,7 @@ final class BearyDetailViewController: UIViewController {
         // 展示审计 G4-10：标题移到作者行上方后，头像顶对齐改钉“最上方文本行”——
         // 标题在头行栈内且可见时钉标题顶，否则钉作者行顶（原行为）；@ 行显时两钉顶
         // 约束均停用、改走头行顶约束（原行为）。标题藏时零高压 0（卡片 #1443 同款），
-        // 标题在气泡内时不归头行栈管。
-        let titleInHeader = !titleLabel.isHidden && !limitedBubbleActive
+        let titleInHeader = !titleLabel.isHidden
         if recipientRow.isHidden {
             if recipientRow.superview != nil {
                 headerStack.removeArrangedSubview(recipientRow)
@@ -1631,19 +1531,13 @@ final class BearyDetailViewController: UIViewController {
         // 正文紧贴用户名下方：头行→正文栈间距取规范标题→正文档 6（原 16 有标题／
         // 14 无标题，见规范 §3；该槽位改动须走规范同步）。头像底约束保留——
         // 正文全宽，必须 clearance 头像底；正文顶即 max(头像底，头行底) + 6，
-        // 常见态（无 @ 行）为头像底 + 6。限时卡取 12（预览口径，气泡与头行
-        // 留足空隙；尖尖已去掉，不再按尖尖算）。
-        let headerBodyGap: CGFloat = limitedBubbleActive ? 12 : 6
+        // 常见态（无 @ 行）为头像底 + 6。
+        let headerBodyGap: CGFloat = 6
         bodyStackTopFromAvatarConstraint?.constant = headerBodyGap
         bodyStackTopFromHeaderConstraint?.constant = headerBodyGap
-        // 展示审计 G4-10：标题已移出正文栈（标题→作者行 6 走头行栈，见上）；
-        // 限时态下标题／正文在气泡内栈里，该间距走气泡内栈（固定 6），正文栈只认气泡后间距。
-        if limitedBubbleActive {
-            bodyStack.setCustomSpacing(14, after: limitedBubbleWrapView)
-        } else {
-            // 正文→图片 14（ChatGPT 间距跟进，#904 为 10）：正文与图片条直接相邻。
-            bodyStack.setCustomSpacing(14, after: bodyLabel)
-        }
+        // 展示审计 G4-10：标题已移出正文栈（标题→作者行 6 走头行栈，见上）。
+        // 正文→图片 14（ChatGPT 间距跟进，#904 为 10）：正文与图片条直接相邻。
+        bodyStack.setCustomSpacing(14, after: bodyLabel)
         // 图片→定位 12（ChatGPT 间距跟进）：图片条与定位行中间隔着引用卡，
         // 两段相邻间距（图片→引用、引用→定位）各取 12（天气已并进定位行）；
         // 九宫格按钮在图片条与引用卡之间时，图片条→按钮、按钮→引用卡各取 12。
@@ -1660,15 +1554,15 @@ final class BearyDetailViewController: UIViewController {
     }
 
     /// 内容区（头像 + 头行 + 正文栈 + 小地球 + 底线）整体显隐：占位／失败态整藏，
-    /// 恢复时 ⋯ 显隐由 refreshAuthorActions、底线显隐由
-    /// refreshEphemeralViews 按限时态重算（不由本函数定）。
+    /// 恢复时 ⋯ 显隐由 refreshAuthorActions 重算（不由本函数定）。
     private func setContentVisible(_ visible: Bool) {
         avatarButton.isHidden = !visible
         headerStack.isHidden = !visible
         bodyStack.isHidden = !visible
         if visible {
             refreshAuthorActions()
-            refreshEphemeralViews()
+            separatorView.isHidden = false
+            updateDiaryStackSpacing()
         } else {
             moreButton.isHidden = true
             separatorView.isHidden = true
@@ -1775,7 +1669,7 @@ final class BearyDetailViewController: UIViewController {
             completion(.showPlaceholder(placeholderEntry))
             return
         }
-        if BearyEphemeral.isEffectivelyPublic(fetched), fetched.authorId != nil {
+        if fetched.isPublic == true, fetched.authorId != nil {
             completion(.show(fetched, isMutualFriend: false))
             return
         }
@@ -1835,8 +1729,6 @@ final class BearyDetailViewController: UIViewController {
     /// 弱网失败不走这里（见 showFetchFailed，保留旧内容）。
     func showBecameInvisible() {
         if locallyHiddenByModeration { return }
-        ephemeralExpiryTimer?.invalidate()
-        ephemeralExpiryTimer = nil
         entry.placeholder = true
         placeholderStateView.configure(kind: .empty, title: nil, subtitle: "这篇日记现在看不到了", iconName: nil, actionTitle: nil)
         setContentVisible(false)
@@ -1934,7 +1826,7 @@ final class BearyDetailViewController: UIViewController {
         setContentVisible(true)
         renderHeaderMeta()
         refreshVisibilityViews()
-        refreshEphemeralViews()
+        separatorView.isHidden = false
         refreshAuthorActions()
 
         // 审计 P2-12：标题行（卡片同款，空标题不占位；详情全文页放开换行，
@@ -1945,10 +1837,8 @@ final class BearyDetailViewController: UIViewController {
 
         // 正文 16pt（diaryBodyFont 即 scaled 16），行距 lineHeight×0.6（首页卡片口径）。
         // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2（见 detailBodyAttributedText）。
-        // 限时篇与普通卡同字号：16pt（见 BearyEphemeral.bodyFontSize；短句 19／长文 16.5 已作废）。
         // 旧心情改位：心情缀正文末尾（见 detailBodyAttributedText）。
-        // 限时篇按卡片同款放大：短句 19／长文 16.5（见 BearyEphemeral.bodyFontSize）。
-        bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: BearyEphemeral.bodyFontSize(content: entry.content ?? "", limited: entry.ephemeralUntil != nil))
+        bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: 16)
         bodyLabel.isHidden = (entry.content ?? "").isEmpty
 
         renderImages()
@@ -1973,7 +1863,6 @@ final class BearyDetailViewController: UIViewController {
     private func detailBodyAttributedText(_ content: String, fontSize: CGFloat = 16) -> NSAttributedString {
         // 正文仅表情放大：1–3 个表情（含 [mood:]/[gif:] 记号）时字号 ×2（与写日记页 #1964、卡片同口径）；
         // 行间距 font.lineHeight × 0.6 跟字号走（行 pitch 与 1.6 倍同值，首行顶不垫空白）。
-        // 限时篇字号由调用方按 BearyEphemeral.bodyFontSize 传入（与普通卡一致，16pt）。
         let font = BearyText.effectiveBodyFont(BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: fontSize)), for: content)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = font.lineHeight * 0.6
@@ -2037,7 +1926,7 @@ final class BearyDetailViewController: UIViewController {
             // 12/24 小时制），见 BearyLocalizedDate.slashDateTimeString；时分只在详情页显示。
             // 日记时区（2026-11-21 v20 §二）：创建时间与编辑时间均按本篇时区显示。
             let createdText = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0), timeZone: entry.diaryTimeZone)
-            if BearyEphemeral.isEffectivelyPublic(entry),
+            if entry.isPublic == true,
                let updatedAt = entry.updatedAt, updatedAt > createdAt {
                 let editedText = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(updatedAt) / 1000.0), timeZone: entry.diaryTimeZone)
                 timeLabel.text = "\(createdText) · 编辑于 \(editedText)"
@@ -2141,7 +2030,7 @@ final class BearyDetailViewController: UIViewController {
     /// 动效、不闪 skeleton；弱网/失败时不调本函数，改走 showFetchFailed（保留旧内容＋轻提示）。
     /// 审计三轮第二批 10：按字段合并，不再整体覆盖——在途乐观互动的字段
     /// （点赞 likedByMe/likeCount、收藏 bookmarkedByMe/bookmarkCount、回应 emotes、
-    /// 可见性 isPublic/publishedAt/ephemeralUntil）保留本地值，模型不再被回包
+    /// 可见性 isPublic/publishedAt）保留本地值，模型不再被回包
     /// 冲掉；第二条刷新路径（互动成功回包、onInteractionChanged 同步等）读到的
     /// 仍是先行态，而非已被覆盖的服务端旧值。字段级比对以合并后模型为准，
     /// 在途字段天然与旧值相等、不会误刷对应区；私密占位切换（内容→占位）
@@ -2195,7 +2084,6 @@ final class BearyDetailViewController: UIViewController {
         let isPublic: Bool?
         let visibility: String?
         let publishedAt: Int?
-        let ephemeralUntil: Int?
     }
 
     /// 发补拉前调用，记下各互动字段当前值（见 SupplementBaseline）。
@@ -2207,8 +2095,7 @@ final class BearyDetailViewController: UIViewController {
             emotesSignature: BearyEmoteOrder.signature(entry.emotes),
             isPublic: entry.isPublic,
             visibility: entry.visibility,
-            publishedAt: entry.publishedAt,
-            ephemeralUntil: entry.ephemeralUntil
+            publishedAt: entry.publishedAt
         )
     }
 
@@ -2301,8 +2188,6 @@ final class BearyDetailViewController: UIViewController {
             if entry.placeholder != true, fetched.blockedByAuthor != true, fetched.blockedByMe != true {
                 showBecameInvisible()
             } else {
-                ephemeralExpiryTimer?.invalidate()
-                ephemeralExpiryTimer = nil
                 entry.placeholder = true
                 showPlaceholder(visibility: fetched.visibility)
             }
@@ -2337,12 +2222,11 @@ final class BearyDetailViewController: UIViewController {
         if isEmoteBusy || emotesChangedDuringFetch {
             merged.emotes = old.emotes
         }
-        let visibilityChangedDuringFetch = baseline.map { $0.isPublic != old.isPublic || $0.visibility != old.visibility || $0.publishedAt != old.publishedAt || $0.ephemeralUntil != old.ephemeralUntil } ?? false
+        let visibilityChangedDuringFetch = baseline.map { $0.isPublic != old.isPublic || $0.visibility != old.visibility || $0.publishedAt != old.publishedAt } ?? false
         if isVisibilityBusy || visibilityChangedDuringFetch {
             merged.isPublic = old.isPublic
             merged.visibility = old.visibility
             merged.publishedAt = old.publishedAt
-            merged.ephemeralUntil = old.ephemeralUntil
         }
         entry = merged
         // 补拉到的服务端回应即新确认态（在途时 sync 不生效，确认态不动）。
@@ -2383,7 +2267,7 @@ final class BearyDetailViewController: UIViewController {
         if old.content != merged.content {
             // 必须走 detailBodyAttributedText（内联记号转图），
             // 不能退回纯文本，否则记号原串会直接露出来。
-            bodyLabel.attributedText = detailBodyAttributedText(merged.content ?? "", fontSize: BearyEphemeral.bodyFontSize(content: merged.content ?? "", limited: merged.ephemeralUntil != nil))
+            bodyLabel.attributedText = detailBodyAttributedText(merged.content ?? "", fontSize: 16)
             bodyLabel.isHidden = (merged.content ?? "").isEmpty
             // 116：后台补齐文案变化时只淡入文案元素。
             if !bodyLabel.isHidden { fadeLabel(bodyLabel) }
@@ -2409,8 +2293,8 @@ final class BearyDetailViewController: UIViewController {
                 }
             }
         }
-        // 批 E：位置字段或可见性/限时态变化时位置行重算（公开翻私密恢复精确，反之脱敏）。
-        if old.locationName != merged.locationName || old.locationDistrict != merged.locationDistrict || old.locationLatitude != merged.locationLatitude || old.locationLongitude != merged.locationLongitude || old.isPublic != merged.isPublic || old.ephemeralUntil != merged.ephemeralUntil {
+        // 批 E：位置字段或可见性变化时位置行重算（公开翻私密恢复精确，反之脱敏）。
+        if old.locationName != merged.locationName || old.locationDistrict != merged.locationDistrict || old.locationLatitude != merged.locationLatitude || old.locationLongitude != merged.locationLongitude || old.isPublic != merged.isPublic {
             renderLocation()
         }
         let oldQuote = old.quote
@@ -2434,7 +2318,6 @@ final class BearyDetailViewController: UIViewController {
             || oldQuote?.authorId != newQuote?.authorId
             || oldQuote?.isMine != newQuote?.isMine
             || oldQuote?.publishedAt != newQuote?.publishedAt
-            || oldQuote?.ephemeralUntil != newQuote?.ephemeralUntil
         if quoteChanged {
             renderQuote()
             // 116：引用卡内容变化时只淡入卡片本身。
@@ -2451,9 +2334,8 @@ final class BearyDetailViewController: UIViewController {
         }
         // B3：可见性档位直接比对——私密与仅好友都可能是 isPublic == false，
         // 只比 isPublic 会漏掉私密↔仅好友的翻转，操作行/引用卡/小地球停在旧态。
-        if old.isPublic != merged.isPublic || old.visibility != merged.visibility || old.publishedAt != merged.publishedAt || old.ephemeralUntil != merged.ephemeralUntil {
+        if old.isPublic != merged.isPublic || old.visibility != merged.visibility || old.publishedAt != merged.publishedAt {
             refreshVisibilityViews()
-            refreshEphemeralViews()
             refreshAuthorActions()
             // 有效公开态同时决定操作行压暗／分享显隐与引用卡占位态，
             // 可见性变化时一并刷这两处，否则小地球文案已变、私密门控仍停在旧态。
@@ -2465,10 +2347,6 @@ final class BearyDetailViewController: UIViewController {
         updateDiaryStackSpacing()
         // 第 22 轮 C3：布局落定后按锚点恢复阅读位置（只动 offset，不重播已有淡入）。
         restoreReadingAnchor(readingAnchor)
-        // 限时到期重排：回包可能带来新的 ephemeralUntil（或已过期），按新模型复核一次。
-        if !applyEphemeralExpiryIfNeeded() {
-            scheduleEphemeralExpiry()
-        }
         // 展示审计 G4-14：补齐成功，重试态清掉（toast 自带消失）。
         clearStaleRetryState()
     }
@@ -2489,203 +2367,13 @@ final class BearyDetailViewController: UIViewController {
         BearyDetailCache.markViewed(bucket: snapshotBucket, entry: entry)
     }
 
-    // MARK: - 限时到期（审计三轮第二批 9）
-
-    /// 按最近 ephemeralUntil 排一次单次刷新：非限时／已占位／已拉黑钉死时不排；
-    /// 已过期不在此排（调用方先走 applyEphemeralExpiryIfNeeded 落定）。
-    /// 不做重复定时、不按秒轮询——倒计时文案本身是小时粒度，无需逐秒重刷。
-    private func scheduleEphemeralExpiry() {
-        ephemeralExpiryTimer?.invalidate()
-        ephemeralExpiryTimer = nil
-        guard !locallyHiddenByModeration, entry.placeholder != true else { return }
-        // 开发者模式时间旅行（仅内存）：假日下不按真实时钟排到期定时器，
-        // 否则定时器会在真实到期点把假态显示翻回私密；退出开发者模式后回前台复核重排。
-        guard BearyDevPreviewState.fakeDay == nil else { return }
-        guard BearyEphemeral.isLive(entry), let until = entry.ephemeralUntil else { return }
-        let nowMs = Date.nowMs
-        let interval = TimeInterval(until - nowMs) / 1000.0
-        guard interval > 0 else { return }
-        ephemeralExpiryTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
-            self?.handleEphemeralExpiry()
-        }
-    }
-
-    private func handleEphemeralExpiry() {
-        ephemeralExpiryTimer = nil
-        if !applyEphemeralExpiryIfNeeded() {
-            // 定时器误触（模型已变、如手动翻转清了标记）：按当前模型重排，不丢后续到期点。
-            scheduleEphemeralExpiry()
-        }
-    }
-
-    /// 回前台复核：后台期间定时器未触发时，到期在此补位；未到期则重排单次定时。
-    @objc private func handleForegroundEphemeralCheck(_ note: Notification) {
-        if !applyEphemeralExpiryIfNeeded() {
-            scheduleEphemeralExpiry()
-        }
-    }
-
-    /// 到点重算有效态（纯本地重算，不发网络请求）：
-    /// 已到期（ephemeralUntil 非空且已过）时，有效公开态恒为私密——
-    /// 作者：切私密显示（小地球文案翻转、限时行与边框藏、操作行按私密压暗／分享藏、引用卡占位重算）；
-    /// 非作者：切私密占位（内容栈整藏，只显一句私密文案）。
-    /// 未到期／非限时／已占位／已拉黑钉死时返回 false（调用方据此重排定时）。
-    @discardableResult
-    private func applyEphemeralExpiryIfNeeded() -> Bool {
-        guard !locallyHiddenByModeration else { return false }
-        guard entry.placeholder != true else { return false }
-        // 内容区藏起时（私密占位等）不动：占位文案不得被到期刷新改写。
-        guard !bodyStack.isHidden else { return false }
-        guard entry.ephemeralUntil != nil, !BearyEphemeral.isLive(entry) else { return false }
-        ephemeralExpiryTimer?.invalidate()
-        ephemeralExpiryTimer = nil
-        if isAuthor {
-            refreshVisibilityViews()
-            refreshEphemeralViews()
-            refreshAuthorActions()
-            refreshActionRow()
-            renderQuote()
-            return true
-        }
-        entry.placeholder = true
-        // 审计 2026-11-02 第十节：限时到期即定向清该篇图片缓存（与手动转私密同口径），
-        // 占位文案按回包 visibility 区分，无字段时通用占位不误标。
-        BearyImageLoader.shared.evictEntryImages(keys: entry.images ?? [])
-        BearyDiaryCardCell.invalidateQuote(id: entry.id ?? "")
-        showPlaceholder(visibility: entry.visibility)
-        return true
-    }
-
     /// 2026-10-31：⋯ 钮图标恒为三点；可见性切换走菜单“修改权限”，点按即时切换。
-    /// 限时已到期按私密算（与卡片同口径，走 BearyEphemeral 有效态）。
     /// 注意：旧详情的锁／地球双图标 + 盒装 pill 已随本批删除，私密态在视觉上
     /// 不再有锁图标可认——与首页卡片一致，属有意对齐（待真机验确认 Li 接受）。
     private func refreshVisibilityViews() {
         // 2026-10-31：⋯ 钮图标恒为三点，不再按公开态换文案；可见性切换走菜单
         // “修改权限”，原小地球无障碍文案（“改回私密”／“公开”）随地球钮废止。
         moreButton.accessibilityLabel = "更多操作"
-    }
-
-    /// 限时详情（2026-11-19 预览定版，卡片同款；2026-11-29 Li 定改版）：限时篇
-    /// （存活或已到期）正文包虚线气泡、倒计时贴收藏右边、作者行只挂到期
-    /// “私密”pill（存活期不再挂“限时”pill）；到期或非限时按普通详情
-    /// （气泡与倒计时行均藏、底线显）。存活期底线藏（气泡代之）。
-    private func refreshEphemeralViews() {
-        let hasEphemeral = entry.ephemeralUntil != nil
-        let live = BearyEphemeral.isLive(entry)
-        // pill：只有到期的限时篇才显“私密”（深蓝实线边）；存活期不再挂“限时”
-        // pill（2026-11-29 Li 定），其余不显。
-        if hasEphemeral, !live {
-            limitedPillView.isHidden = false
-            limitedPillView.configure(text: NSLocalizedString("visibility.private", comment: ""), expired: true)
-        } else {
-            limitedPillView.isHidden = true
-        }
-        // 气泡＋倒计时：限时篇（存活或到期）才显；其余按普通详情。
-        if hasEphemeral, let until = entry.ephemeralUntil {
-            moveTextIntoLimitedBubble()
-            let state = BearyEphemeral.countdownState(until: until)
-            limitedBubbleView.apply(state: state)
-            limitedBubbleView.isHidden = false
-            limitedBubbleWrapView.isHidden = false
-            limitedCountdownIconView.isHidden = false
-            limitedCountdownIconView.tintColor = BearyEphemeral.countdownColor(for: state)
-            limitedCountdownLabel.isHidden = false
-            limitedCountdownLabel.text = BearyEphemeral.countdownText(until: until)
-            limitedCountdownLabel.textColor = BearyEphemeral.countdownColor(for: state)
-            limitedCountdownState = state
-            // 操作行三处间距均分（2026-11-30 Li 定）：点赞—收藏、收藏—图标、
-            // 图标—倒计时一律 BearySpace.xxl（24）；倒计时—spacer 仍留 24
-            //（热区不交，同原口径算法）。
-            actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
-            actionStack.setCustomSpacing(BearySpace.xxl, after: bookmarkButton)
-            actionStack.setCustomSpacing(BearySpace.xxl, after: limitedCountdownIconView)
-            actionStack.setCustomSpacing(BearySpace.xxl, after: limitedCountdownLabel)
-            if live { startLimitedCountdownTimer() } else { stopLimitedCountdownTimer() }
-        } else {
-            moveTextOutOfLimitedBubble()
-            limitedBubbleView.isHidden = true
-            limitedBubbleWrapView.isHidden = true
-            limitedCountdownIconView.isHidden = true
-            limitedCountdownLabel.isHidden = true
-            limitedCountdownLabel.text = nil
-            limitedCountdownState = nil
-            actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
-            // 限时态改过的收藏后间距复位：倒计时藏起后，收藏—spacer 回默认 16。
-            actionStack.setCustomSpacing(BearySpace.lg, after: bookmarkButton)
-            stopLimitedCountdownTimer()
-        }
-        separatorView.isHidden = live
-        updateDiaryStackSpacing()
-    }
-
-    /// 标题／正文移进气泡内文字栈（幂等）：气泡插到标题原位（失败横幅之后、
-    /// 正文之前；横幅是正文栈首行，气泡不得顶到它前面）；标题取自头行栈
-    /// （展示审计 G4-10），正文取自正文栈；标题→正文 6 走气泡内栈间距；
-    /// 移出时标题插回头行栈作者行上方、正文插回横幅之后的首位。
-    private func moveTextIntoLimitedBubble() {
-        guard !limitedBubbleActive else { return }
-        limitedBubbleActive = true
-        headerStack.removeArrangedSubview(titleLabel)
-        titleLabel.removeFromSuperview()
-        bodyStack.removeArrangedSubview(bodyLabel)
-        bodyLabel.removeFromSuperview()
-        limitedBubbleView.textStack.addArrangedSubview(titleLabel)
-        limitedBubbleView.textStack.addArrangedSubview(bodyLabel)
-        if limitedBubbleWrapView.superview == nil {
-            let bubbleIndex = 0
-            bodyStack.insertArrangedSubview(limitedBubbleWrapView, at: bubbleIndex)
-        }
-        limitedBubbleWrapView.isHidden = false
-        limitedBubbleView.isHidden = false
-    }
-
-    private func moveTextOutOfLimitedBubble() {
-        guard limitedBubbleActive else { return }
-        limitedBubbleActive = false
-        limitedBubbleView.textStack.removeArrangedSubview(titleLabel)
-        titleLabel.removeFromSuperview()
-        limitedBubbleView.textStack.removeArrangedSubview(bodyLabel)
-        bodyLabel.removeFromSuperview()
-        bodyStack.removeArrangedSubview(limitedBubbleWrapView)
-        limitedBubbleWrapView.removeFromSuperview()
-        // 展示审计 G4-10：标题回头行栈作者行上方，正文回正文栈首位。
-        let titleIndex = headerStack.arrangedSubviews.firstIndex(of: authorRow) ?? headerStack.arrangedSubviews.count
-        headerStack.insertArrangedSubview(titleLabel, at: titleIndex)
-        bodyStack.insertArrangedSubview(bodyLabel, at: 0)
-    }
-
-    /// 倒计时 1 秒 tick：只在档位跃迁时整组重算，其余只刷倒计时文字；
-    /// 到期跃迁走既有 applyEphemeralExpiryIfNeeded 落定（非作者转占位），
-    /// 不在此处自行渲染到期态。
-    private func startLimitedCountdownTimer() {
-        limitedCountdownTimer.start { [weak self] in self?.limitedCountdownTick() }
-    }
-
-    private func stopLimitedCountdownTimer() {
-        limitedCountdownTimer.stop()
-    }
-
-    private func limitedCountdownTick() {
-        guard entry.ephemeralUntil != nil else {
-            stopLimitedCountdownTimer()
-            return
-        }
-        let state = BearyEphemeral.countdownState(until: entry.ephemeralUntil!)
-        if state == .expired {
-            stopLimitedCountdownTimer()
-            // 到期落定走既有口径（作者刷新视图、他人转占位）。
-            if !applyEphemeralExpiryIfNeeded() {
-                scheduleEphemeralExpiry()
-            }
-            return
-        }
-        if state != limitedCountdownState {
-            refreshEphemeralViews()
-        } else {
-            let text = BearyEphemeral.countdownText(until: entry.ephemeralUntil!)
-            if limitedCountdownLabel.text != text { limitedCountdownLabel.text = text }
-        }
     }
 
     /// 皇冠显隐：本人卡显皇冠（与名字同行）；他人／游客无皇冠。
@@ -2701,7 +2389,7 @@ final class BearyDetailViewController: UIViewController {
         // 2026-10-31：⋯ 显隐——本人卡（编辑／修改权限／删除）或他人公开卡
         // （举报／拉黑）显；游客与占位态（他人私密）无菜单项，藏。
         // 2026-11-12：⋯ 已在顶栏，显隐只改 moreButton，作者行不再缩进。
-        let showMore = !isGuest && (isAuthor || BearyEphemeral.isEffectivelyPublic(entry))
+        let showMore = !isGuest && (isAuthor || entry.isPublic == true)
         moreButton.isHidden = !showMore
     }
 
@@ -3022,14 +2710,13 @@ final class BearyDetailViewController: UIViewController {
         bookmarkButton.accessibilityLabel = labels.bookmark
         shareButton.accessibilityLabel = labels.share
 
-        // 卡片互动门控同口径：2026-10-31 私密自互动口径——点赞／收藏为“有效公开 或 作者本人”
-        // 时正常显示，非作者看非公开篇仍压暗；分享不动，仍仅有效公开才有（私密不交出正文与链接），
+        // 卡片互动门控同口径：2026-10-31 私密自互动口径——点赞／收藏为“公开 或 作者本人”
+        // 时正常显示，非作者看非公开篇仍压暗；分享不动，仍仅公开才有（私密不交出正文与链接），
         // 分享隐藏时留 24pt 槽位占位（首页 shareSlotSpacer 同款），行尾槽位不随分享显隐变化。
-        // 限时已到期按私密算（与卡片同口径）。
         // 注意：按钮不禁用（首页卡片禁用），点按仍走详情原有拒绝动效 + toast
         // （审计 P2-11 口径），非作者的非公开互动有明确反馈而非静默无反应。
         // 后端缺口见 PR 说明：后端目前仍以 published=1 拦私密互动，作者私密请求仍会 404 回滚。
-        let publicOK = BearyEphemeral.isEffectivelyPublic(entry)
+        let publicOK = entry.isPublic == true
         let interactOK = publicOK || isAuthor
         likeButton.alpha = interactOK ? 1.0 : 0.4
         bookmarkButton.alpha = interactOK ? 1.0 : 0.4
@@ -3493,7 +3180,7 @@ final class BearyDetailViewController: UIViewController {
                 guard let self = self else { return }
                 self.onDelete?(self.entry)
             })
-        } else if BearyEphemeral.isEffectivelyPublic(entry), let entryId = entry.id {
+        } else if entry.isPublic == true, let entryId = entry.id {
             let reported = BearyReportedStore.isReported(entryId: entryId)
             if reported {
                 actions.append(BearyConfirmSheet.Action(title: "已举报", style: .default, isEnabled: false))
@@ -3530,7 +3217,7 @@ final class BearyDetailViewController: UIViewController {
         if isVisibilityBusy { return }
         // 审计 2026-11-02 第十节：已发布日记改三档——“修改权限”先弹三档选择器
         // （私密/仅好友/公开，当前档带官方对勾图标），选同档即无变化、不发请求；
-        // 仅好友→公开→仅好友全程可逆；限时与仅好友互斥规则不动（手动改档恒清限时标记）。
+        // 仅好友→公开→仅好友全程可逆。
         // 引用规则简化（2026-10-31）：切公开先过引用门禁（私密来源时先问一并公开，
         // 他人来源无一并公开项）；改私密先查引用数提醒；改仅好友为收紧方向，直接放行。
         // 门禁/提醒期间置 busy 防重入，放弃时清 busy、原态未动（乐观落地只在 perform 里做）。
@@ -3585,7 +3272,6 @@ final class BearyDetailViewController: UIViewController {
         // （refreshVisibilityViews 只动文案，不重建栈、不重播动效），失败回滚原态 + 拒绝动效。
         entry.isPublic = BearyVisibility.isPublicValue(targetVisibility)
         entry.visibility = targetVisibility
-        entry.ephemeralUntil = nil
         refreshVisibilityViews()
         BearySoundPlayer.play(.visibilityClick)
         // 审计动效组：可见性翻转统一为“图标＋pill 文案”——图标与文案
@@ -3596,8 +3282,7 @@ final class BearyDetailViewController: UIViewController {
                 self.isVisibilityBusy = false
                 switch result {
                 case .success(let resp):
-                    // 成功回写以回包为准：visibility 缺失时回落 published/目标档；
-                    // ephemeralUntil 缺失 = 手动翻转已清限时标记，写回 nil。
+                    // 成功回写以回包为准：visibility 缺失时回落 published/目标档。
                     let isPublic = resp.visibility.map { BearyVisibility.isPublicValue($0) }
                         ?? resp.published.map { $0 == 1 }
                         ?? BearyVisibility.isPublicValue(targetVisibility)
@@ -3614,28 +3299,19 @@ final class BearyDetailViewController: UIViewController {
                     if let publishedAt = resp.publishedAt {
                         self.entry.publishedAt = publishedAt
                     }
-                    // 手动翻转清限时标记（与后端规则、时间线本地同步点同口径），
-                    // 除非回包显式带回新的 ephemeralUntil。
-                    self.entry.ephemeralUntil = resp.ephemeralUntil
                     BearyHaptics.publishSuccess()
                     self.refreshVisibilityViews()
-                    self.refreshEphemeralViews()
                     self.refreshActionRow()
                     // 批 B 补缺（旧详情漏刷）：可见性翻转同时决定引用卡占位态，
                     // 此处不刷则占位停在旧态。
                     self.renderQuote()
-                    // 手动翻转已清限时标记：旧到期定时作废（schedule 内先取消、nil 则不排）。
-                    self.scheduleEphemeralExpiry()
                     self.onVisibilityChanged?(self.entry)
                 case .failure(let err):
                     // 只回滚本次操作改动的字段：整篇对象回滚会抹掉请求期间
                     // 已写入当前详情的点赞等其他字段。
                     self.entry.isPublic = original.isPublic
                     self.entry.visibility = original.visibility
-                    self.entry.ephemeralUntil = original.ephemeralUntil
                     self.refreshVisibilityViews()
-                    // 失败回滚原态：原限时标记若在，按原到期点重排单次定时。
-                    self.scheduleEphemeralExpiry()
                     // r29-2：一并公开第二步失败时源篇已公开，尝试恢复回私密；
                     // toast 按恢复结果区分，不用泛化“切换失败”。
                     if let sourceId = publishTogetherSourceId {
@@ -3675,7 +3351,7 @@ final class BearyDetailViewController: UIViewController {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         // 审计 P2-11：非作者的非公开时不再静默 return——拒绝动效＋“公开后才能互动”。
         // 2026-10-31 私密自互动口径：作者本人看自己私密篇时放行。
-        if !BearyEphemeral.isEffectivelyPublic(entry) && !isAuthor {
+        if entry.isPublic != true && !isAuthor {
             playDenyShake(on: likeButton)
             BearyToast.show(in: view, message: "公开后才能互动")
             return
@@ -3856,7 +3532,7 @@ final class BearyDetailViewController: UIViewController {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         // 审计 P2-11：非作者的非公开时不再静默 return——拒绝动效＋“公开后才能互动”。
         // 2026-10-31 私密自互动口径：作者本人看自己私密篇时放行。
-        if !BearyEphemeral.isEffectivelyPublic(entry) && !isAuthor {
+        if entry.isPublic != true && !isAuthor {
             playDenyShake(on: bookmarkButton)
             BearyToast.show(in: view, message: "公开后才能互动")
             return

@@ -1169,7 +1169,7 @@ extension BearySecuritySettingsViewController: ASAuthorizationControllerPresenta
 
 // MARK: - 通知子页
 
-/// 通知：写日记提醒、限时日记到期、那年今日、留给明年的自己四个开关＋
+/// 通知：写日记提醒、那年今日、留给明年的自己三个开关＋
 /// 通知权限未开启提示（设置主页同款逻辑整段搬过来）。
 final class BearyNotificationSettingsViewController: BearySettingsSubpageViewController {
     private var notificationSwitches: [BearyLocalNotifications.Kind: UISwitch] = [:]
@@ -1197,7 +1197,6 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
         }
         let items: [(kind: BearyLocalNotifications.Kind, title: String, detail: String?)] = [
             (.dailyReminder, BearyLocalNotifications.Kind.dailyReminder.title, nil),
-            (.limitedExpiry, "限时日记到期", nil),
             (.pastDay, BearyLocalNotifications.Kind.pastDay.title, NSLocalizedString("local_notifications.past_day.detail", comment: "")),
             (.pastSelfDelivery, "留给明年的自己", "留言送达当天早上 9:00（北京时间）提醒"),
             (.dmUnread, BearyLocalNotifications.Kind.dmUnread.title, NSLocalizedString("local_notifications.dm_unread.detail", comment: "")),

@@ -37,8 +37,8 @@ import CoreText
 //   - mine：仅登录会话返回（未登录为 null），本人全部日记按正文匹配，LIMIT 20，
  //     翻页同 entries 口径（before + before_id）；
 //     字段 id/content/images/created_at/publish_at/is_public；
-//     本页只取其中未公开（is_public != true）与存活限时篇进“我的日记”组
-//     （审计 2026-11-02 第十节：存活限时篇不再无处可寻；三档 pill 见 makePrivatePill），
+//     本页只取其中未公开（is_public != true）进“我的日记”组
+//     （三档 pill 见 makePrivatePill），
 //     与网页 renderSrchResults 的 mine 过滤口径一致；未登录时服务端不给 mine，
 //     私密分组自然不出现，不靠客户端登录态再拦一道。
 //   - 免登录可搜公开内容：该接口本身不要求会话（无 session 时只缺 mine）。
@@ -111,10 +111,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     /// 搜索防抖走共用 BearyDebouncer（0.25s；与选人搜索同款计时 plumbing）。
     private let searchDebouncer = BearyDebouncer(interval: 0.25)
-    /// F2：限时到期 live 复核（时间线 sweep 同款 1 秒 tick）——搜索结果内
-    /// 限时篇到期即撤行；renderResults 本就按有效态过滤两组，此处只在
-    /// 有篇刚过期时触发一次重渲（同关键词重渲复用行节点、不动滚动位）。
-    private var limitedExpiryTimer: Timer?
     private var navigationThrottle = TapThrottle()
     /// 顶栏透度批：容器最后一次发来的栏态（本页属性内边距不含安全区顶，见 applyHeaderTopInset）。
     private var headerTopInsetVisible = false
@@ -531,8 +527,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         if let current = data.entries?.first(where: { $0.id == entryId })
             ?? data.mine?.first(where: { $0.id == entryId }) {
             let isMine = current.authorId != nil && current.authorId == SessionManager.shared.currentUser?.id
-            let belongsPublic = BearyEphemeral.isEffectivelyPublic(current)
-            let belongsMine = isMine && (current.isPublic == false || BearyEphemeral.isLive(current)) && !BearyEphemeral.isExpired(current)
+            let belongsPublic = current.isPublic == true
+            let belongsMine = isMine && current.isPublic == false
             if belongsPublic {
                 data.entries = insertSearchEntrySorted(current, into: data.entries ?? [])
             } else {
@@ -545,31 +541,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             }
         }
         lastRenderedData = data
-        renderResults(data: data, query: query)
-    }
-
-    private func startLimitedExpiryTimer() {
-        guard limitedExpiryTimer == nil else { return }
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            self?.sweepExpiredLimitedEntries()
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        limitedExpiryTimer = timer
-    }
-
-    private func stopLimitedExpiryTimer() {
-        limitedExpiryTimer?.invalidate()
-        limitedExpiryTimer = nil
-    }
-
-    /// F2：搜索结果内限时篇到期即撤行——renderResults 按有效态过滤两组
-    /// （公开组 !isExpired、我的组 isMineSearchEntry 先挡过期），有篇刚
-    /// 过期时触发一次重渲即撤行；无过期篇时不重渲、不动滚动位。
-    private func sweepExpiredLimitedEntries() {
-        guard showingResults, let data = lastRenderedData, let query = lastRenderedQuery else { return }
-        let hasExpired = (data.entries ?? []).contains { BearyEphemeral.isExpired($0) }
-            || (data.mine ?? []).contains { BearyEphemeral.isExpired($0) }
-        guard hasExpired else { return }
         renderResults(data: data, query: query)
     }
 
@@ -657,7 +628,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         if let v = updated.editDeadline { target.editDeadline = v }
         if let v = updated.isPublic { target.isPublic = v }
         if let v = updated.visibility { target.visibility = v }
-        target.ephemeralUntil = updated.ephemeralUntil
     }
 
     /// 按 createdAt 倒序插回一组（换组时用）；已在组里时不动。
@@ -893,7 +863,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 loadMore()
             }
         }
-        startLimitedExpiryTimer()
         // 内联 GIF：详情返回时按视口重开（盖住时已全部停播）。
         refreshVisibleEntryGIFs()
     }
@@ -921,7 +890,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         updateSearchFooter()
         // 审计 26-21：停框内圈与状态区转圈（旧回包被序号守卫丢弃，不会收尾）。
         stopSearchSpinnersForLeave()
-        stopLimitedExpiryTimer()
         // 内联 GIF：详情盖住本页时全部停播，回来由 viewDidAppear 重开。
         stopAllEntryGIFs()
     }
@@ -948,7 +916,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         updateSearchFooter()
         // 审计 26-21：停框内圈与状态区转圈（旧回包被序号守卫丢弃，不会收尾）。
         stopSearchSpinnersForLeave()
-        stopLimitedExpiryTimer()
         // 内联 GIF：切 tab 离页时全部停播，回来由 pageDidReturn 按视口重开。
         stopAllEntryGIFs()
     }
@@ -979,7 +946,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             return
         }
         guard showingResults, let savedY = savedResultsOffsetY else { return }
-        startLimitedExpiryTimer()
         scrollView.layoutIfNeeded()
         let minY = -scrollView.contentInset.top
         let maxY = max(minY, scrollView.contentSize.height - scrollView.bounds.height + scrollView.contentInset.bottom)
@@ -1003,7 +969,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     deinit {
         searchDebouncer.cancel()
-        limitedExpiryTimer?.invalidate()
         NotificationCenter.default.removeObserver(self, name: .bearyDidBlockUser, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyDidReportUser, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyDidReportEntry, object: nil)
@@ -2777,15 +2742,14 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         setSearchFooter(failed: false)
     }
 
-    /// “我的”组收录口径（离线搜索第 3 项）：私密／仅好友／存活限时篇照旧；
+    /// “我的”组收录口径（离线搜索第 3 项）：私密／仅好友照旧；
     /// 本地 FTS 命中的本人日记（含已公开篇）同样收——离线搜自己已公开的
     /// 日记不能被 isPublic 过滤挡掉。本地来源按 entry id 认
     /// （ftsMineEntryIds，见 runSearch）；服务端 mine 里的已公开篇仍不进
     /// 本组（公开组出，不重复）；已过期篇两组皆不进。
     private func isMineSearchEntry(_ entry: Entry) -> Bool {
-        if BearyEphemeral.isExpired(entry) { return false }
         if let entryId = entry.id, ftsMineEntryIds.contains(entryId) { return true }
-        return entry.isPublic == false || BearyEphemeral.isLive(entry)
+        return entry.isPublic == false
     }
 
     /// 第十二轮 02：设备 FTS 与服务端「我的」组按 entry id 去重合并。
@@ -2854,10 +2818,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         var seenMineIds = Set<String>()
         if let mine = data.mine {
             for entry in mine {
-                // 审计 2026-11-02 第十节：我的组按三档收——私密与仅好友照旧，
-                // 存活限时篇（stored 公开、未过期）同样归本组、不再无处可寻；
-                // 已过期篇两组皆不进（公开组有效态过滤已挡；第十二轮 02：FTS
-                // 建索引时已排除已过期篇，这里再挡一道服务端回包里的过期篇）。
+                // 我的组按三档收——私密与仅好友照旧。
                 // 离线搜索第 3 项：本地 FTS 命中的本人日记（含已公开篇）同样
                 // 收，见 isMineSearchEntry。
                 if isMineSearchEntry(entry) {
@@ -2869,12 +2830,12 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         }
         // 审计 #19：公开组不再以 isPublic == true 为必要条件——服务端 SQL 已按
         // published=1 过滤并写死 is_public: true、visibility: "public"；任一公开
-        // 信号即可，缺 is_public 不再丢行；仍挡过期篇作防御（时钟/缓存边缘）。
+        // 信号即可，缺 is_public 不再丢行。
         // 我的组保留 is_public 过滤（服务端对 mine 下发 is_public）。
         // 已在“我的”组出的篇不重复进公开组（本地公开篇进我的组后同此；
         // 与 appendResultRows 的 rowEntryIds 去重同口径）。
         let mineEntryIds = Set(mineEntries.compactMap { $0.id })
-        let publicEntries = (data.entries ?? []).filter { ($0.isPublic == true || BearyVisibility.isPublicValue($0.visibility)) && !BearyEphemeral.isExpired($0) }.filter { !BearyBlockedStore.isBlockedAuthor(userId: $0.authorId) }.filter { $0.id.map { !mineEntryIds.contains($0) } ?? true }
+        let publicEntries = (data.entries ?? []).filter { ($0.isPublic == true || BearyVisibility.isPublicValue($0.visibility)) }.filter { !BearyBlockedStore.isBlockedAuthor(userId: $0.authorId) }.filter { $0.id.map { !mineEntryIds.contains($0) } ?? true }
         let users = (data.users ?? []).filter { !BearyBlockedStore.isBlockedAuthor(userId: $0.id) }
         if mineEntries.isEmpty && publicEntries.isEmpty && users.isEmpty {
             // 搜索审计第 3 条：空态只在两路都回完且三组都空时才亮；任一路还在
@@ -2998,7 +2959,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             isSelf ? "self" : "",
             entry.isFriendsOnly ? "friends" : "",
             entry.isPublic == true ? "public" : "",
-            BearyEphemeral.isLive(entry) ? "live" : "",
             reported ? "reported" : "",
             // 标签行：标签变化即判为变化，否则同内容签名的行复用会保留旧标签。
             (entry.tags ?? []).joined(separator: ","),
@@ -3249,7 +3209,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         var newEntryIds: [String] = []
         for entry in mine {
             // 与 renderResults 同口径（见 isMineSearchEntry）：私密篇与存活
-            // 限时篇之外，本地 FTS 命中的本人日记（含已公开篇）同样收；
+            // 本地 FTS 命中的本人日记（含已公开篇）同样收；
             // 缺失字段（nil）不进私密组；已过期篇两组皆不进。
             guard isMineSearchEntry(entry) else { continue }
             guard let entryId = entry.id, rowEntryIds.contains(entryId) == false else { continue }
@@ -3261,8 +3221,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         var publicRows: [UIView] = []
         for entry in publicEntries {
             // 审计 #19：与 renderResults 逐字一致——公开信号（visibility/is_public 任一）
-            // 即可，不过期、不拉黑；缺 is_public 不丢行。
-            if (entry.isPublic == true || BearyVisibility.isPublicValue(entry.visibility)) == false || BearyEphemeral.isExpired(entry) { continue }
+            // 即可，不拉黑；缺 is_public 不丢行。
+            if (entry.isPublic == true || BearyVisibility.isPublicValue(entry.visibility)) == false { continue }
             if BearyBlockedStore.isBlockedAuthor(userId: entry.authorId) { continue }
             guard let entryId = entry.id, rowEntryIds.contains(entryId) == false else { continue }
             if let row = makeEntryRow(entry: entry, query: query, isMineGroup: false) {
@@ -3815,8 +3775,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         if isMineGroup {
             // 2-3：私密行只留 pill，不再拼“· 未公开”文字（双重状态文案已删）。
             // 好友第一期：仅好友篇在我的组里同样只留 pill，文案“仅好友”、蓝档不变。
-            // 审计 2026-11-02 第十节：我的组按三档标 pill——存活限时篇标“限时”
-            // （紫字＋紫 13% 底，G6 对比度修复），仅好友标“仅好友”，其余标“私密”。
+            // 我的组按三档标 pill——仅好友标“仅好友”，其余标“私密”。
             metaStack.addArrangedSubview(dateLabel)
             // pill 不直接进栈：plain UIView 无内在尺寸，栈按贴紧度分宽——贴紧
             // 已是 required，加载态（键盘弹着＋本地先到横幅还在）仍有拉满实证，
@@ -3826,7 +3785,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             // 文字，外观不变；容器吸掉剩余宽度，日期 label 不再承接。
             let pillWrap = UIView()
             pillWrap.translatesAutoresizingMaskIntoConstraints = false
-            let pill = makePrivatePill(friendsOnly: entry.isFriendsOnly, ephemeralLive: BearyEphemeral.isLive(entry), isPublic: entry.isPublic == true)
+            let pill = makePrivatePill(friendsOnly: entry.isFriendsOnly, isPublic: entry.isPublic == true)
             pillWrap.addSubview(pill)
             NSLayoutConstraint.activate([
                 pill.leadingAnchor.constraint(equalTo: pillWrap.leadingAnchor),
@@ -3932,7 +3891,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         row.bearyAddRowPressFeedback()
         // r13-3：读屏串只拼实际存在的信息——日记，标题，作者，日期，可见范围，
         // 正文摘要，图片数量；正文截断为摘要，不把全文塞进 label。
-        // 可见范围与行内 pill 同口径：限时／仅好友／私密（我的组）／公开。
+        // 可见范围与行内 pill 同口径：仅好友／私密（我的组）／公开。
         var entryA11yParts: [String] = ["日记"]
         if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             entryA11yParts.append("标题：" + title)
@@ -3943,9 +3902,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         if let created = entry.createdAt {
             entryA11yParts.append(searchDateString(ms: created, timeZone: entry.diaryTimeZone))
         }
-        if BearyEphemeral.isLive(entry) {
-            entryA11yParts.append("限时")
-        } else if entry.isFriendsOnly {
+        if entry.isFriendsOnly {
             entryA11yParts.append("仅好友")
         } else if entry.isPublic == true {
             entryA11yParts.append("公开")
@@ -3981,7 +3938,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 故代码保持 11、只改注释，不写 999。字号注：旧注释称 11.5pt 有误，代码实为 12pt
     /// （11.5＋2.5×2＝16.5 与实测约 19 也不符）；先前固定 12pt 是有意的偏离，规范并无
     /// 「8-3 豁免」背书（规范全文查无此条），现改为跟随系统字号（scaled）。
-    private func makePrivatePill(friendsOnly: Bool = false, ephemeralLive: Bool = false, isPublic: Bool = false) -> UIView {
+    private func makePrivatePill(friendsOnly: Bool = false, isPublic: Bool = false) -> UIView {
         let pill = UIView()
         pill.translatesAutoresizingMaskIntoConstraints = false
         // 2026-11-18：metaStack 是 .fill 分布，pill 只设抗压、不设贴紧时，
@@ -3991,16 +3948,12 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 同款口径见 BlindBox pillLabel（2026-11-04）、Composer statusPill。
         pill.setContentHuggingPriority(.required, for: .horizontal)
         pill.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // G6 对比度修复（2026-11-21）：私密／限时 pill 文字按规范值取色——
-        // 私密深蓝字（浅 #0066CC／深 #0A84FF）＋蓝 13% 底、限时深紫字
-        // （浅 #8E2FB8／深 #BE6FE8，紫 13% 深底上 #AF52DE 仅 4.27:1 故加亮）
-        // ＋紫 13% 底；锁图标跟文字同色。仅好友墨字灰底不动；公开沿用蓝档
-        // （规范无搜索公开 pill 定义，不动）。
+        // G6 对比度修复（2026-11-21）：私密 pill 文字按规范值取色——
+        // 私密深蓝字（浅 #0066CC／深 #0A84FF）＋蓝 13% 底；锁图标跟文字同色。
+        // 仅好友墨字灰底不动；公开沿用蓝档（规范无搜索公开 pill 定义，不动）。
         let pillColors: (text: UIColor, bg: UIColor, icon: UIColor)
         if friendsOnly {
             pillColors = (BearyColors.ink, BearyColors.surface2, BearyColors.ink)
-        } else if ephemeralLive {
-            pillColors = (BearyColors.deepPurpleTextOnTint, BearyColors.alpha(BearyColors.limitedPurple, 0.13), BearyColors.deepPurpleTextOnTint)
         } else if isPublic {
             pillColors = (BearyColors.blue, BearyColors.alpha(BearyColors.blue, 0.13), BearyColors.blue)
         } else {
@@ -4019,7 +3972,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 12, weight: .semibold))
         label.adjustsFontForContentSizeCategory = true
         label.textColor = pillColors.text
-        label.text = ephemeralLive ? "限时" : (friendsOnly ? "仅好友" : (isPublic ? "公开" : "私密"))
+        label.text = friendsOnly ? "仅好友" : (isPublic ? "公开" : "私密")
         pill.addSubview(lock)
         pill.addSubview(label)
         NSLayoutConstraint.activate([

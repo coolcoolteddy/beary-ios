@@ -27,11 +27,10 @@ import UIKit
 struct BearyCalendarDayCount: Codable {
     var pub: Int?
     var priv: Int?
-    /// 四色圆点新增档（服务端新增键，旧快照缺省即 nil→0）：仅好友、限时。
-    /// 服务端 pub 仍含限时、priv 仍含仅好友（网页旧口径不动），App 侧
-    /// 橙 = pub - limited、蓝 = priv - friends（见 calendarDayCounts）。
+    /// 圆点新增档（服务端新增键，旧快照缺省即 nil→0）：仅好友。
+    /// 服务端 priv 仍含仅好友（网页旧口径不动），App 侧
+    /// 蓝 = priv - friends（见 calendarDayCounts）。
     var friends: Int?
-    var limited: Int?
 }
 
 struct BearyCalendarMonthResponse: Codable {
@@ -77,14 +76,12 @@ enum BearyCalendarMarkColor {
     case published
     case unpublished
     case friends
-    case limited
 
     var uiColor: UIColor {
         switch self {
         case .published: return BearyColors.orange
         case .unpublished: return BearyColors.blue
         case .friends: return BearyColors.ink
-        case .limited: return BearyColors.limitedPurple
         }
     }
 }
@@ -104,16 +101,15 @@ struct BearyCalendarMark {
 
 enum BearyCalendarMarks {
     /// 时间线改版 v14：几何编码整段删除——圆点数与每天篇数一一对应，
-    /// 四色：公开橙、私密蓝、仅好友墨、限时紫（规范四档代表色）。
-    /// 顺序：公开 → 私密 → 仅好友 → 限时；单日总共最多 5 点
+    /// 三色：公开橙、私密蓝、仅好友墨（规范三档代表色）。
+    /// 顺序：公开 → 私密 → 仅好友；单日总共最多 5 点
     /// （格宽约 41pt，5 点 × 6pt + 间距刚好放下；超 5 篇的日子只画前 5 点，
     /// 篇数仍以当日面板标题为准）。
-    static func marks(published: Int, unpublished: Int, friends: Int = 0, limited: Int = 0) -> [BearyCalendarMark] {
+    static func marks(published: Int, unpublished: Int, friends: Int = 0) -> [BearyCalendarMark] {
         var out: [BearyCalendarMark] = []
         for _ in 0..<max(published, 0) { out.append(BearyCalendarMark(kind: .dot, color: .published, size: 6)) }
         for _ in 0..<max(unpublished, 0) { out.append(BearyCalendarMark(kind: .dot, color: .unpublished, size: 6)) }
         for _ in 0..<max(friends, 0) { out.append(BearyCalendarMark(kind: .dot, color: .friends, size: 6)) }
-        for _ in 0..<max(limited, 0) { out.append(BearyCalendarMark(kind: .dot, color: .limited, size: 6)) }
         return Array(out.prefix(5))
     }
 }
@@ -217,10 +213,9 @@ struct BearyCalendarDay {
     var isSelected: Bool
     var published: Int
     var unpublished: Int
-    /// 四色圆点新增档（展示口径：橙 = 公开且非限时、蓝 = 私密且非仅好友；
-    /// 服务端 pub 含限时、priv 含仅好友，换算在 calendarDayCounts 里做）。
+    /// 圆点新增档（展示口径：蓝 = 私密且非仅好友；
+    /// 服务端 priv 含仅好友，换算在 calendarDayCounts 里做）。
     var friends: Int = 0
-    var limited: Int = 0
     var dataLoaded: Bool
     var dataFailed: Bool
 
@@ -233,7 +228,7 @@ struct BearyCalendarDay {
     /// renderCalendar 重渲后才启用（与网页 calPatchDots 到达后启用一致）。
     var isEnabled: Bool {
         if isOffMonth || isFuture { return false }
-        return published + unpublished + friends + limited > 0
+        return published + unpublished + friends > 0
     }
 }
 
@@ -299,8 +294,8 @@ final class BearyCalendarDayButton: UIButton {
             accessibilityLabel = "\(day.month)月\(day.day)日，非本月"
         } else if !day.dataLoaded {
             accessibilityLabel = day.dataFailed ? "\(day.month)月\(day.day)日，日历加载失败" : "\(day.month)月\(day.day)日，加载中"
-        } else if day.published + day.unpublished + day.friends + day.limited > 0 {
-            accessibilityLabel = String(format: NSLocalizedString("timeline.day.accessibility", comment: ""), day.month, day.day, day.published + day.unpublished + day.friends + day.limited)
+        } else if day.published + day.unpublished + day.friends > 0 {
+            accessibilityLabel = String(format: NSLocalizedString("timeline.day.accessibility", comment: ""), day.month, day.day, day.published + day.unpublished + day.friends)
         } else {
             accessibilityLabel = "\(day.month)月\(day.day)日，无日记"
         }
@@ -309,7 +304,7 @@ final class BearyCalendarDayButton: UIButton {
         accessibilityTraits = dayTraits
         if day.isToday { accessibilityLabel = (accessibilityLabel ?? "") + "，今天" }
         if day.isSelected { accessibilityLabel = (accessibilityLabel ?? "") + "，已选中" }
-        markView.marks = day.isOffMonth ? [] : BearyCalendarMarks.marks(published: day.published, unpublished: day.unpublished, friends: day.friends, limited: day.limited)
+        markView.marks = day.isOffMonth ? [] : BearyCalendarMarks.marks(published: day.published, unpublished: day.unpublished, friends: day.friends)
         // 标记行背景每格都显式清透明（init 已设，此处防复用残留）。
         markView.backgroundColor = .clear
         isEnabled = day.isEnabled
@@ -713,7 +708,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         currentMode = mode
         // 审计-时间线：月份回包增量——格子签名不变时不重建网格行（复用格子不重播错峰）；
         // 签名含 key/跨月/未来/今天/选中/篇数/加载态/失败态，任一变化即重建。
-        let daysSignature = "\(mode)|" + days.map { "\($0.key)|\($0.isOffMonth)|\($0.isFuture)|\($0.isToday)|\($0.isSelected)|\($0.published)|\($0.unpublished)|\($0.friends)|\($0.limited)|\($0.dataLoaded)|\($0.dataFailed)" }.joined(separator: ";")
+        let daysSignature = "\(mode)|" + days.map { "\($0.key)|\($0.isOffMonth)|\($0.isFuture)|\($0.isToday)|\($0.isSelected)|\($0.published)|\($0.unpublished)|\($0.friends)|\($0.dataLoaded)|\($0.dataFailed)" }.joined(separator: ";")
         if daysSignature == lastRenderedDaysSignature { return }
         lastRenderedDaysSignature = daysSignature
         // 日历卡底色与页面背景同色：周/月视图卡填充均走 BearyColors.bg（动态色，
@@ -955,48 +950,6 @@ final class BearyTimelineCell: UITableViewCell {
         v.isUserInteractionEnabled = false
         return v
     }()
-    /// 限时倒计时行（meta 行 pill 之后；仅存活期显示，灰字 12pt）。
-    private let ephemeralLabel: UILabel = {
-        let l = UILabel()
-        l.translatesAutoresizingMaskIntoConstraints = false
-        l.font = BearyDynamicType.captionFont()
-        l.adjustsFontForContentSizeCategory = true
-        l.textColor = BearyColors.gray
-        l.isHidden = true
-        return l
-    }()
-    private lazy var ephemeralRow: UIStackView = {
-        let st = UIStackView(arrangedSubviews: [ephemeralLabel])
-        st.translatesAutoresizingMaskIntoConstraints = false
-        st.axis = .horizontal
-        st.spacing = 3
-        st.alignment = .center
-        st.isHidden = true
-        return st
-    }()
-    /// 限时虚线气泡（与广场卡同套，2026-11-19 预览定版；2026-11-29 Li 定改版）：
-    /// 包住标题＋正文；仅限时篇（存活或已到期）显，平时隐藏，不影响普通卡；
-    /// 限时态下标题／正文 label 移进气泡内文字栈，刚刚行留在气泡外。
-    private let limitedBubbleView = BearyLimitedBubbleView()
-    /// 气泡外框（2026-11-29 Li 定：外框跟着内容自动变）：卡片栈是 .fill 对齐，
-    /// 气泡直接进栈会被拉满卡宽；改走包一层容器——容器撑满栈宽，气泡在容器内
-    /// 左贴边、右缘 ≤ 容器右缘，宽度贴着内容走（短文本收窄、多行撑满到卡宽、
-    /// 大表情只包着表情），高度随内容长。气泡常驻容器内，只随容器进出卡片栈。
-    private lazy var limitedBubbleWrapView: UIView = {
-        let wrap = UIView()
-        wrap.translatesAutoresizingMaskIntoConstraints = false
-        limitedBubbleView.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(limitedBubbleView)
-        NSLayoutConstraint.activate([
-            limitedBubbleView.topAnchor.constraint(equalTo: wrap.topAnchor),
-            limitedBubbleView.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-            limitedBubbleView.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-            limitedBubbleView.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor),
-        ])
-        return wrap
-    }()
-    /// 气泡是否已接管标题／正文（移入移出须幂等，复用与 configure 都可能重复调）。
-    private var limitedBubbleActive = false
     private let metaStack = UIStackView()
     private let timeLabel = UILabel()
     /// 可见性图标（2026-10-29 改版：公开＝地球、私密＝锁；
@@ -1420,7 +1373,7 @@ final class BearyTimelineCell: UITableViewCell {
         super.layoutSubviews()
         // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
         refreshGIFOverlays()
-        // 限时虚线边框不再在此手工重画 path：BearyDashedBorderView 自身按
+        // 虚线边框不再在此手工重画 path：BearyDashedBorderView 自身按
         // 约束后的 cardView bounds 重画，引用卡进栈后框高自动跟上。
     }
 
@@ -1461,17 +1414,15 @@ final class BearyTimelineCell: UITableViewCell {
         super.traitCollectionDidChange(previousTraitCollection)
         // 对称分割线式：内容列底色与分割线均走动态色（bg / line），
         // 深浅切换自动跟随，无外框 chrome 可刷。
-        // 限时气泡描边色与底色由 BearyLimitedBubbleView 自身在 trait 变化时重刷。
         timelineLineView.backgroundColor = BearyColors.line
         dotRingView.backgroundColor = BearyColors.line
-        // C1：圆点边框按当前有效态重设（公开橙、存活限时紫、仅好友墨、私密蓝），
+        // C1：圆点边框按当前态重设（公开橙、仅好友墨、私密蓝），
         // 不得无条件写 bg（否则主题切换后私密蓝圈变隐形）。
         // N1：已公开圆点填充改橙色（与 configure 同口径），主题切换后仍是橙。
         if let entry = currentEntry {
-            // 限时已到期按私密算（与 configure 同口径）。
-            let published = BearyEphemeral.isEffectivelyPublic(entry)
+            let published = entry.isPublic == true
             dotView.backgroundColor = BearyColors.bg
-            dotView.layer.bearyDynamicBorderColor = BearyEphemeral.isLive(entry) ? BearyColors.limitedPurple : (published ? BearyColors.orange : (entry.isFriendsOnly ? BearyColors.ink : BearyColors.blue))
+            dotView.layer.bearyDynamicBorderColor = published ? BearyColors.orange : (entry.isFriendsOnly ? BearyColors.ink : BearyColors.blue)
         } else {
             dotView.layer.bearyDynamicBorderColor = BearyColors.bg
         }
@@ -1555,10 +1506,6 @@ final class BearyTimelineCell: UITableViewCell {
         currentEntry = nil
         titleLabel.text = nil
         titleLabel.isHidden = true
-        // 限时气泡复位：正文移回卡片栈、气泡容器藏起，防上一行限时态串到下一行。
-        moveTextOutOfLimitedBubble()
-        limitedBubbleView.isHidden = true
-        limitedBubbleWrapView.isHidden = true
         // 批 E 补漏：位置行复用复位，防上一行位置串到下一行无定位日记（#252 口径保留）。
         timelineLocationStack.isHidden = true
         timelineLocationLabel.text = nil
@@ -1569,7 +1516,7 @@ final class BearyTimelineCell: UITableViewCell {
             timelineTagsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        // 对称分割线式复位：内容列回页面底 bg、无实线边（限时态只走虚线气泡）；
+        // 对称分割线式复位：内容列回页面底 bg、无实线边；
         // 分割线是静态约束 + 动态线色，无需复位。
         cardView.backgroundColor = BearyColors.bg
         cardView.layer.borderWidth = 0
@@ -1787,42 +1734,6 @@ final class BearyTimelineCell: UITableViewCell {
     /// configure 来源行）；自绘 timelineSourceTitle / applyTimelinePlaceholder
     /// 一并删除，不再另维护一套。
 
-    /// 标题／正文移进气泡内文字栈（幂等）：气泡容器是卡片栈第二个 arrangedSubview
-    /// （meta 行之后）；标题→正文 6 走气泡内栈间距；移出时按原顺序插回卡片栈第 1、2 位。
-    private func moveTextIntoLimitedBubble() {
-        guard !limitedBubbleActive else { return }
-        limitedBubbleActive = true
-        cardStackReference?.removeArrangedSubview(titleLabel)
-        titleLabel.removeFromSuperview()
-        cardStackReference?.removeArrangedSubview(contentLabel)
-        contentLabel.removeFromSuperview()
-        limitedBubbleView.textStack.addArrangedSubview(titleLabel)
-        limitedBubbleView.textStack.addArrangedSubview(contentLabel)
-        if limitedBubbleWrapView.superview == nil {
-            cardStackReference?.insertArrangedSubview(limitedBubbleWrapView, at: 1)
-        }
-        limitedBubbleWrapView.isHidden = false
-        limitedBubbleView.isHidden = false
-    }
-
-    private func moveTextOutOfLimitedBubble() {
-        guard limitedBubbleActive else { return }
-        limitedBubbleActive = false
-        limitedBubbleView.textStack.removeArrangedSubview(titleLabel)
-        titleLabel.removeFromSuperview()
-        limitedBubbleView.textStack.removeArrangedSubview(contentLabel)
-        contentLabel.removeFromSuperview()
-        cardStackReference?.removeArrangedSubview(limitedBubbleWrapView)
-        limitedBubbleWrapView.removeFromSuperview()
-        cardStackReference?.insertArrangedSubview(contentLabel, at: 2)
-        cardStackReference?.insertArrangedSubview(titleLabel, at: 1)
-        // #2890 回归：UIStackView 移除 arrangedSubview 时丢掉它的 custom spacing，
-        // 重插不恢复；configure 只重补标题后间距，从不重补正文后 14pt，任何曾显示
-        // 过限时篇的 cell 复用为普通篇后正文下方永久少 14pt（18pt 而非约 32pt）。
-        // 放函数内一次覆盖 prepareForReuse 与 configure 两路调用点。
-        cardStackReference?.setCustomSpacing(14, after: contentLabel)
-    }
-
     func configure(entry: Entry) {
         stopWeatherLottie()
         weatherIconView = nil
@@ -1840,31 +1751,23 @@ final class BearyTimelineCell: UITableViewCell {
             timeLabel.text = ""
         }
         metaStack.addArrangedSubview(timeLabel)
-        // 限时已到期按私密算（图标/圆点/⋯ 菜单一律走有效态，不只看服务端 isPublic）。
-        let published = BearyEphemeral.isEffectivelyPublic(entry)
+        let published = entry.isPublic == true
         if published {
-            // 2026-10-29 晚：pill 已整个去掉，只留图标本体——公开＝地球，固定灰 #8e8e93（v3 值）；
-            // 圆点口径不动（公开橙边、存活限时紫边见下）。
-            // 109：限时存活期只换图标为官方 icon_limited（熊头 + 虚线环，
-            // 与顶栏限时态同款，#272 误删后本支从 2bb7df9^ 原样恢复；
-            // 纠正：不要 icon_clock；尺寸/灰色与公开/私密同款）；
-            // 圆点仍走公开橙边（存活限时走紫边）、限时气泡与倒计时行一字不动；到期后 isLive 为假、
-            // isEffectivelyPublic 回私密，走下方锁分支，图标自动回锁。
-            pillIconView.image = BearyIconImages.image(named: BearyEphemeral.isLive(entry) ? "icon_limited" : "icon_globe", pointSize: 14)
+            // 2026-10-29 晚：pill 已整个去掉，只留图标本体——公开＝地球，固定灰 #8e8e93（v3 值）。
+            pillIconView.image = BearyIconImages.image(named: "icon_globe", pointSize: 14)
             pillIconView.tintColor = BearyColors.timelineIconGray
             // 竖线圆点统一用私密的尺寸和结构（9pt 空心 + 12pt 环），只变颜色：
-            // 已公开橙边、存活限时紫边、私密蓝边（2026-10-28 Li 定，覆盖 #125 的已公开几何口径；限时紫 2026-11-21 Li 定，与日历圆点同口径）。
+            // 已公开橙边、私密蓝边（2026-10-28 Li 定，覆盖 #125 的已公开几何口径）。
             dotSizeConstraint?.constant = 9
             dotRingSizeConstraint?.constant = 12
             dotView.backgroundColor = BearyColors.bg
             dotView.layer.borderWidth = 2.5
-            dotView.layer.bearyDynamicBorderColor = BearyEphemeral.isLive(entry) ? BearyColors.limitedPurple : BearyColors.orange
+            dotView.layer.bearyDynamicBorderColor = BearyColors.orange
             dotView.layer.cornerRadius = 4.5
             dotRingView.isHidden = true
         } else if entry.isFriendsOnly {
             // 好友第一期：仅好友态图标＝官方双人锁（icon_friends_lock），圆点边色走墨色
             // （与搜索页／引用面板 pill 的仅好友墨字灰底同口径），与私密蓝边区分；
-            // 限时互斥，故仅好友档恒不带倒计时行。
             pillIconView.image = BearyIconImages.image(named: "icon_friends_lock", pointSize: 14)
             pillIconView.tintColor = BearyColors.timelineIconGray
             dotSizeConstraint?.constant = 9
@@ -1889,27 +1792,6 @@ final class BearyTimelineCell: UITableViewCell {
             dotRingView.isHidden = true
         }
         metaStack.addArrangedSubview(pillIconView)
-        // 限时存活期：meta 行追加灰字倒计时（只留这一行，不另加标签）；
-        // 到期或非限时按普通卡（pill/dot 已按有效态走私密分支）。
-        if BearyEphemeral.isLive(entry), let until = entry.ephemeralUntil {
-            ephemeralLabel.text = BearyEphemeral.remainingText(until: until)
-            ephemeralRow.isHidden = false
-            metaStack.addArrangedSubview(ephemeralRow)
-        } else {
-            ephemeralRow.isHidden = true
-        }
-        // 限时气泡（与广场卡同套，2026-11-29 Li 定）：限时篇（存活或已到期）
-        // 标题＋正文包虚线气泡，刚刚行留在气泡外；其余按普通卡。
-        if entry.ephemeralUntil != nil, let until = entry.ephemeralUntil {
-            moveTextIntoLimitedBubble()
-            limitedBubbleView.apply(state: BearyEphemeral.countdownState(until: until))
-            limitedBubbleView.isHidden = false
-            limitedBubbleWrapView.isHidden = false
-        } else {
-            moveTextOutOfLimitedBubble()
-            limitedBubbleView.isHidden = true
-            limitedBubbleWrapView.isHidden = true
-        }
         // 对称分割线式：内容列无实线边。
         cardView.layer.borderWidth = 0
         // 展示审计 G1-06（规范 v28 §九表）：meta 行只留时间＋可见性图标＋•••；
@@ -1965,13 +1847,7 @@ final class BearyTimelineCell: UITableViewCell {
         titleLabel.isHidden = trimmedTitle.isEmpty
         // 标题隐藏时其后间距置 0，正文直接贴头行间距（卡片／详情同款口径；
         // UIStackView 会把 setCustomSpacing 的值算在隐藏行之后，不归零会多 6pt）。
-        // 限时态下标题／正文在气泡内栈里，标题→正文 6 走气泡内栈，卡片栈只认
-        // 气泡后间距 14（与正文→下行同值）。
-        if limitedBubbleActive {
-            cardStackReference?.setCustomSpacing(14, after: limitedBubbleWrapView)
-        } else {
-            cardStackReference?.setCustomSpacing(trimmedTitle.isEmpty ? 0 : 6, after: titleLabel)
-        }
+        cardStackReference?.setCustomSpacing(trimmedTitle.isEmpty ? 0 : 6, after: titleLabel)
         contentLabel.attributedText = BearyText.inlineAttributedText(from: body, font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         // TL-3 引用卡（C4 起复用公共 BearyQuoteCardView，不再自绘）：
         // 引用日记在时间线里必须有痕迹，卡内附 42px 引用缩略图行，无图不占位。
@@ -2084,7 +1960,7 @@ final class BearyTimelineCell: UITableViewCell {
             footStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
-        // 可见性不限：私密／仅好友／已到期的限时与公开一样出足行（时间线只列本人日记）。
+        // 可见性不限：私密／仅好友与公开一样出足行（时间线只列本人日记）。
         // 2026-10-29 改版：足行三项按数量显隐——任一项为 0 就不显示该图标与数字，
         // 三项全 0 时整行塌掉（footStack 保持隐藏，cardStack 间距自然承接，不留空行）。
         var footItems: [UIView] = []
@@ -2620,10 +2496,6 @@ class BearyTimelineViewController: UIViewController {
     /// N3：切日回包到达时的入场错峰归属（仅 clear:true 的换日回包设置，
     /// 回包消费后清掉；非换日回包不设，避免旧队列在刷新行上重播）。
     private var daySwitchArrivalKey: String?
-    /// TL-2 1 秒 tick（仅限时到期复核；编辑倒计时已随锁取消）。
-    private var countdownTimer: Timer?
-    /// 审计-时间线：本 tick 内已翻转过的到期 id（防每秒重复重载同行；离表/重变存活即剪枝）。
-    private var expiredEphemeralHandledIds: Set<String> = []
 
     // MARK: - 视图
 
@@ -2847,8 +2719,6 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleReportedEntryNotification(_:)), name: .bearyDidReportEntry, object: nil)
         // 开发者模式变化：日期 / 假日记 / 强制态 / 字号（见 handleDevModeChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
-        // 审计-时间线：前台复核（详情页同口径）——后台期间 1 秒 tick 未跑时，到期在回前台时补位。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleForegroundEphemeralCheck(_:)), name: UIApplication.willEnterForegroundNotification, object: nil)
         // 发布后补拉待办变迁（第三批体验检查第 1 项）：选中日有待办入队/落盘时刷新当日面板（表头“同步中”）。
         NotificationCenter.default.addObserver(self, selector: #selector(handlePendingRefetchChanged(_:)), name: .bearyPendingRefetchDidChange, object: nil)
         // 账号变化时重算写一笔速写器显隐（2026-12-01 Li 定：游客态隐藏写日记入口）。
@@ -2926,7 +2796,6 @@ class BearyTimelineViewController: UIViewController {
         // 回收站 pill 图标按压缩放残留复位（通用按压反馈 .84 的已知残留类问题，
         // 回页时复位，保证图标回到满尺寸）。
         trashButton.imageView?.transform = .identity
-        startCountdownTimer()
         // 游客态隐藏写一笔速写器（2026-12-01 Li 定）：回页时按当前登录态重算。
         updateInlineComposerVisibility()
         // 回到本页时栏恢复可见（不带动画，避免进页先闪一下栏）。
@@ -2937,21 +2806,13 @@ class BearyTimelineViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        stopCountdownTimer()
     }
 
-    /// 审计-时间线：Timer 自保失效——容器切页走 pageDidLeave、模态离页走 viewWillDisappear，
-    /// viewDidDisappear 再停一次，防漏调容器回调时 1 秒 tick 空转。
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        stopCountdownTimer()
-    }
 
     /// 切页生命周期 7 号（最小化）：容器切页只改 isHidden，本回调不触发，
-    /// 故容器 showPage 在离页/进页时显式调这两个钩子；只覆盖 tick 启停
+    /// 故容器 showPage 在离页/进页时显式调这两个钩子
     ///（栏恢复已有 showPage 的 setBarsVisible/setHeaderVisible 兜底，不重复）。
     func pageDidEnter() {
-        startCountdownTimer()
         // 80 包 A5：进页恢复可见行表情播放（与 stopVisibleEmotes 对称）。
         resumeVisibleEmotes()
         // 底栏复位：时间线页从不藏栏；首页/个人页下滚藏栏后，离场页减速尾巴
@@ -2963,7 +2824,6 @@ class BearyTimelineViewController: UIViewController {
 
 
     func pageDidLeave() {
-        stopCountdownTimer()
     }
 
     /// 底栏复位（时间线页从不藏栏，故任何时刻亮回都是正确态；animated:false
@@ -3020,11 +2880,9 @@ class BearyTimelineViewController: UIViewController {
     }
 
     deinit {
-        countdownTimer?.invalidate()
         NotificationCenter.default.removeObserver(self, name: .bearyDidBlockUser, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyDidReportUser, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyDidReportEntry, object: nil)
-        NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
@@ -3153,7 +3011,6 @@ class BearyTimelineViewController: UIViewController {
             mentionedUserId: draft.mentionedUserId,
             title: nil,
             tags: draft.tags.isEmpty ? nil : draft.tags,
-            ephemeral: nil,
             date: publishDate,
             locationName: draft.location?.name,
             locationDistrict: draft.location?.district,
@@ -3862,7 +3719,6 @@ class BearyTimelineViewController: UIViewController {
             if let v = entry.editDeadline { copy.editDeadline = v }
             if let v = entry.isPublic { copy.isPublic = v }
             if let v = entry.visibility { copy.visibility = v }
-            copy.ephemeralUntil = entry.ephemeralUntil
             return copy
         }
         // 旧公开态取第一个命中模型的值（首屏 → 当日面板 → 日缓存）；
@@ -4001,9 +3857,8 @@ class BearyTimelineViewController: UIViewController {
                 merged.emotes = BearyEmoteOrder.merged(previous: old.emotes, server: freshEmotes)
             }
             merged.isPublic = freshEntry.isPublic
-            // 审计-时间线：双副本补丁一并同步 visibility 与 ephemeralUntil（仅好友切私密后图标不再残留仅好友态；限时标记跟随新值，到期翻转由 tick 复核负责）。
+            // 审计-时间线：双副本补丁一并同步 visibility（仅好友切私密后图标不再残留仅好友态）。
             merged.visibility = freshEntry.visibility
-            merged.ephemeralUntil = freshEntry.ephemeralUntil
             merged.publishAt = freshEntry.publishAt
             if let publishedAt = freshEntry.publishedAt { merged.publishedAt = publishedAt }
             // 批 E 补漏：双副本补丁此前不合并定位字段——日面板/时间线任一副本
@@ -4157,134 +4012,6 @@ class BearyTimelineViewController: UIViewController {
                             bottom: 90 + view.safeAreaInsets.bottom),
             animation: .screen
         )
-    }
-
-    // MARK: - TL-2 1 秒 tick（仅限时到期复核；编辑倒计时已随锁取消）
-
-    private func startCountdownTimer() {
-        if countdownTimer != nil { return }
-        countdownTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            self?.countdownTick()
-        }
-    }
-
-    private func stopCountdownTimer() {
-        countdownTimer?.invalidate()
-        countdownTimer = nil
-    }
-
-    private func countdownTick() {
-        // 审计-时间线：只跑限时到期复核（到期的可见行原地重算有效态）；
-        // 编辑倒计时已随 15 分钟锁取消（冲突清单第 4 条），不再每秒刷行。
-        sweepEphemeralExpiry()
-    }
-
-    /// 审计-时间线：限时到期复核（时间线页内版，详情页 Timer＋前台复核口径）：
-    /// tick 到达 ephemeralUntil 时，对可见行重算有效态并原地刷新——pill/限时气泡/图标由 cell.configure 按有效态重绘；
-    /// 当日面板行走分区重载（面板头后缀同步翻转），时间线行走单行重载；不整表重载、不改存储态 isPublic；
-    /// 其他列表页（Feed/搜索/个人页/地图列表）的到期复核由权限组统筹，本支不碰。
-    /// F7 夜巡：行翻了、数没翻——表头“公开 X · 私密 Y”与当月圆点仍按过期前算，故 sweep
-    /// 命中过期时同步调本地计数（见 applyExpiredEphemeralCounts），只动客户端缓存口径。
-    private func sweepEphemeralExpiry() {
-        let nowMs = Date.nowMs
-        var expiredIds: [String] = []
-        var expiredEntries: [Entry] = []
-        for entry in timelineEntries + dayEntries {
-            // 同一篇可能同时在 timelineEntries 与 dayEntries 里：旧代码会把 id 追加两次
-            // （当时只多一次行重载、无害）；计数调整按篇扣，去重后才准。
-            guard let entryId = entry.id, !expiredEphemeralHandledIds.contains(entryId), !expiredIds.contains(entryId) else { continue }
-            if let until = entry.ephemeralUntil, until <= nowMs, entry.isPublic == true {
-                expiredIds.append(entryId)
-                expiredEntries.append(entry)
-            }
-        }
-        let liveIds = Set((timelineEntries + dayEntries).compactMap { $0.id })
-        expiredEphemeralHandledIds = expiredEphemeralHandledIds.intersection(liveIds)
-        guard !expiredIds.isEmpty else { return }
-        let sections = currentSections()
-        var panelExpired = false
-        var rowReloads: [IndexPath] = []
-        for entryId in expiredIds {
-            expiredEphemeralHandledIds.insert(entryId)
-            for (sectionIndex, section) in sections.enumerated() {
-                guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
-                if sectionIndex == 0 && selectedDayKey != nil {
-                    panelExpired = true
-                } else if tableView.indexPathsForVisibleRows?.contains(IndexPath(row: row, section: sectionIndex)) == true {
-                    rowReloads.append(IndexPath(row: row, section: sectionIndex))
-                }
-                break
-            }
-        }
-        if panelExpired && tableView.numberOfSections > 0 {
-            tableView.reloadSections(IndexSet(integer: 0), with: .none)
-        }
-        if !rowReloads.isEmpty {
-            tableView.reloadRows(at: rowReloads, with: .none)
-        }
-        // F7：行已翻、数同步翻（表头计数＋当月圆点），见下。
-        applyExpiredEphemeralCounts(expiredEntries)
-    }
-
-    /// F7 夜巡：限时篇前台过期后，表头“公开 X · 私密 Y”与当月圆点仍按过期前算——
-    /// sweep 只 reload 可见行/面板分区，不动 countsValue 与 calendarCache。
-    /// 本方法在 sweep 命中过期时同步调本地计数，口径与改可见性同款（applyEditedEntry :3571）：
-    /// 公开 −1／私密 +1，总量不变；只在缓存 pub > 0 时扣（服务端若已按有效态下发，
-    /// 回包在过期后，本地不再重复扣）。日历圆点就地改缓存当日的 pub/priv，不删月缓存——
-    /// 删缓存会先闪空统计行（updateStatsLine 空态签名）、弱网失败后圆点直接丢；
-    /// 就地改无网络依赖，失败也不丢数。月总数与 streak 不受过期影响（总量不变、
-    /// streak 只计写作日），不碰。服务端 tl_counts 与日历 pub 均已按有效公开算
-    /// （服务端 ephemeral_until > now 条款），下次刷新整体覆盖本地值时与本调整一致，
-    /// 不会回弹（核实见本支 NOTES）。
-    private func applyExpiredEphemeralCounts(_ expiredEntries: [Entry]) {
-        var countsChanged = false
-        var touchedViewMonths = Set<String>()
-        for entry in expiredEntries {
-            // 表头计数：过期篇下发时计公开，本地按有效态公开 −1／私密 +1。
-            if var counts = countsValue, (counts.pub ?? 0) > 0 {
-                counts.pub = (counts.pub ?? 0) - 1
-                counts.priv = (counts.priv ?? 0) + 1
-                countsValue = counts
-                countsChanged = true
-            }
-            // 日历圆点：就地改缓存当日的 pub/priv（只改已缓存的月；未缓存的月下次拉取为准，
-            // 服务端同口径）。日分桶与服务端一致：北京日界（BearyBeijingDay :3）。
-            if let created = entry.createdAt,
-               let comp = BearyBeijingDay.components(ofMs: created) {
-                let monthKey = BearyBeijingDay.monthKey(year: comp.year, month: comp.month)
-                let dayKey = "\(comp.day)"
-                if var month = calendarCache[monthKey],
-                   var days = month.days,
-                   var dayCount = days[dayKey],
-                   (dayCount.pub ?? 0) > 0 {
-                    dayCount.pub = (dayCount.pub ?? 0) - 1
-                    dayCount.priv = (dayCount.priv ?? 0) + 1
-                    days[dayKey] = dayCount
-                    month.days = days
-                    calendarCache[monthKey] = month
-                    touchedViewMonths.insert(monthKey)
-                }
-            }
-        }
-        if countsChanged {
-            updateCountsLabel()
-            refreshHeaderHeight()
-            // 首屏快照同步写回（删帖/改可见性同款）：冷启动先渲染快照，纠过的计数不得复活。
-            // 可见性筛子已在时间线改版 v14 整支撤掉、时间线恒出全部档，故无切档快照可同步、无需守卫。
-            if let uid = SessionManager.shared.currentUser?.id {
-                BearyTimelineCache.save(bucket: BearyFeedCache.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
-            }
-        }
-        // 圆点只在受影响月份处于当前视图时重画（月份回包同款：renderCalendar + 表头高度）。
-        if !touchedViewMonths.isEmpty, !Set(monthKeysForCurrentView()).isDisjoint(with: touchedViewMonths) {
-            renderCalendar()
-            refreshHeaderHeight()
-        }
-    }
-
-    /// 前台复核：后台期间 tick 未跑时，到期在此补位；未到期则不动（1 秒 tick 接续）。
-    @objc private func handleForegroundEphemeralCheck(_ note: Notification) {
-        sweepEphemeralExpiry()
     }
 
     /// 发布后补拉待办变迁（第三批体验检查第 1 项）：只处理选中日——先清
@@ -5402,7 +5129,7 @@ class BearyTimelineViewController: UIViewController {
     /// 变化行的更新仍走既有批更新（delete/insert/reloadRows）：未变化
     /// 的行不动表、不整表 reloadData，滚动位置不受影响；本函数只修
     /// “判不判得出变化”这一环，不另起更新机制。
-    // 审计-时间线：签名计入 visibility（仅好友与私密的 isPublic 同为 false，缺它则切换后 diff 判无变化）；ephemeralUntil 本已计入，此处并列确认。
+    // 审计-时间线：签名计入 visibility（仅好友与私密的 isPublic 同为 false，缺它则切换后 diff 判无变化）。
     private func entrySignature(_ entry: Entry) -> String {
         var emoteParts: [String] = []
         for emote in entry.emotes ?? [] {
@@ -5420,8 +5147,8 @@ class BearyTimelineViewController: UIViewController {
         // 恒为 nil，仍先行纳入，透传后直接生效）。
         let quoteImages = (quote?.images ?? []).joined(separator: ",")
         let quoteDims = (quote?.imgDims ?? [:]).map { "\($0.key):\($0.value.map(String.init).joined(separator: "x"))" }.sorted().joined(separator: ",")
-        let quotePart = "\(entry.quoteId ?? "")|\(quote?.id ?? "")|\(quote?.content ?? "")|\(quote?.gone ?? false)|\(quote?.locked ?? false)|\(quote?.isPublic ?? false)|\(quoteImages)|\(quoteDims)|\(quote?.authorName ?? "")|\(quote?.authorAvatar ?? "")|\(quote?.authorHandle ?? "")|\(quote?.visibility ?? "")|\(quote?.publishedAt ?? 0)|\(quote?.ephemeralUntil ?? 0)"
-        return "\(entry.content ?? "")|\(entry.isPublic ?? false)|\(entry.visibility ?? "")|\(entry.likeCount ?? 0)|\(entry.likedByMe ?? false)|\(entry.bookmarkedByMe ?? false)|\(entry.bookmarkCount ?? 0)|\(emoteParts.joined(separator: ","))|\(entry.locationName ?? "")|\(entry.locationDistrict ?? "")|\(images)|\(tagsPart)|\(dims)|\(live)|\(entry.weather ?? "")|\(entry.temperatureC.map(String.init) ?? "")|\(entry.title ?? "")|\(quotePart)|\(entry.authorName ?? "")|\(entry.authorAvatar ?? "")|\(entry.authorPlus ?? 0)|\(entry.mentionedName ?? "")|\(entry.createdAt ?? 0)|\(entry.publishedAt ?? 0)|\(entry.ephemeralUntil ?? 0)"
+        let quotePart = "\(entry.quoteId ?? "")|\(quote?.id ?? "")|\(quote?.content ?? "")|\(quote?.gone ?? false)|\(quote?.locked ?? false)|\(quote?.isPublic ?? false)|\(quoteImages)|\(quoteDims)|\(quote?.authorName ?? "")|\(quote?.authorAvatar ?? "")|\(quote?.authorHandle ?? "")|\(quote?.visibility ?? "")|\(quote?.publishedAt ?? 0)"
+        return "\(entry.content ?? "")|\(entry.isPublic ?? false)|\(entry.visibility ?? "")|\(entry.likeCount ?? 0)|\(entry.likedByMe ?? false)|\(entry.bookmarkedByMe ?? false)|\(entry.bookmarkCount ?? 0)|\(emoteParts.joined(separator: ","))|\(entry.locationName ?? "")|\(entry.locationDistrict ?? "")|\(images)|\(tagsPart)|\(dims)|\(live)|\(entry.weather ?? "")|\(entry.temperatureC.map(String.init) ?? "")|\(entry.title ?? "")|\(quotePart)|\(entry.authorName ?? "")|\(entry.authorAvatar ?? "")|\(entry.authorPlus ?? 0)|\(entry.mentionedName ?? "")|\(entry.createdAt ?? 0)|\(entry.publishedAt ?? 0)"
     }
 
     private func loadTimelineNextPage(manual: Bool = false) {
@@ -5658,18 +5385,17 @@ class BearyTimelineViewController: UIViewController {
         }
     }
 
-    private func calendarDayCounts(year: Int, month: Int, day: Int) -> (published: Int, unpublished: Int, friends: Int, limited: Int, loaded: Bool) {
+    private func calendarDayCounts(year: Int, month: Int, day: Int) -> (published: Int, unpublished: Int, friends: Int, loaded: Bool) {
         let key = BearyBeijingDay.monthKey(year: year, month: month)
-        guard let data = calendarCache[key] else { return (0, 0, 0, 0, false) }
+        guard let data = calendarCache[key] else { return (0, 0, 0, false) }
         let info = data.days?["\(day)"]
-        // 服务端 pub 仍含限时、priv 仍含仅好友（网页旧口径不动），App 侧做减法：
-        // 橙（公开）= pub - limited、蓝（私密）= priv - friends；墨、紫各取新键；
+        // 服务端 priv 仍含仅好友（网页旧口径不动），App 侧做减法：
+        // 蓝（私密）= priv - friends；墨取新键；
         // 旧快照缺新键时 nil→0，减法结果钳在 ≥0（防服务端口径漂移出负数）。
-        let limited = info?.limited ?? 0
         let friends = info?.friends ?? 0
-        let published = max((info?.pub ?? 0) - limited, 0)
+        let published = info?.pub ?? 0
         let unpublished = max((info?.priv ?? 0) - friends, 0)
-        return (published, unpublished, friends, limited, true)
+        return (published, unpublished, friends, true)
     }
 
     private func makeCalendarDay(year: Int, month: Int, day: Int, isOffMonth: Bool) -> BearyCalendarDay {
@@ -5694,7 +5420,7 @@ class BearyTimelineViewController: UIViewController {
             isOffMonth: isOffMonth, isFuture: isFuture, isToday: isToday,
             isSelected: (selectedDayKey == key),
             published: counts.published, unpublished: counts.unpublished,
-            friends: counts.friends, limited: counts.limited,
+            friends: counts.friends,
             dataLoaded: counts.loaded, dataFailed: monthFailed
         )
     }
@@ -5867,7 +5593,7 @@ class BearyTimelineViewController: UIViewController {
         }
         for day in candidateDays {
             let counts = calendarDayCounts(year: day.year, month: day.month, day: day.day)
-            if counts.published + counts.unpublished + counts.friends + counts.limited > 0 {
+            if counts.published + counts.unpublished + counts.friends > 0 {
                 pendingStepFollow = false
                 selectDay(key: BearyBeijingDay.dayKey(year: day.year, month: day.month, day: day.day))
                 return true
@@ -6692,10 +6418,10 @@ class BearyTimelineViewController: UIViewController {
             suffix = " · \(weekdayText) · \(dayEntries.count) 篇"
         }
         if !dayEntries.isEmpty {
-            // 审计-时间线：后缀改用有效态——已过期限时篇不再算公开（旧口径标“都已公开”），
+            // 审计-时间线：后缀改用公开态——私密篇不再算公开（旧口径标“都已公开”），
             // 仅好友篇不再算私密（旧口径标“都私密”）；全仅好友/混合时不贴状态后缀，不新编文案。
-            let allPublic = dayEntries.allSatisfy { BearyEphemeral.isEffectivelyPublic($0) }
-            let allPrivate = dayEntries.allSatisfy { !BearyEphemeral.isEffectivelyPublic($0) && !$0.isFriendsOnly }
+            let allPublic = dayEntries.allSatisfy { $0.isPublic == true }
+            let allPrivate = dayEntries.allSatisfy { $0.isPublic != true && !$0.isFriendsOnly }
             if allPublic {
                 suffix += " · 都已公开"
             } else if allPrivate {
@@ -6954,8 +6680,7 @@ class BearyTimelineViewController: UIViewController {
     /// iCity：操作行双向切换钮——显式目标态，无确认框；
     /// publishBusyIds 复用防重入；成功先就地同步缓存（timeline/day/
     /// 日缓存/落盘 + 引用缓存清理），再整页重拉以服务端为准。
-    /// 目标态按有效态算（2026-10-29 第 18 项根因修法，与详情页对齐；过期限时篇
-    /// stored 仍公开，旧口径会把“公开”点成“私密”）。
+    /// 目标态按公开态算（2026-10-29 第 18 项根因修法，与详情页对齐）。
     /// 即时反馈（2026-10-29 定版）：点按瞬间先按目标态就地同步并只刷可见行
     /// （图标立即变，不整页重拉、不重播动效），回包成功再整页对齐；
     /// 失败回滚原态 + 拒绝动效。
@@ -7017,9 +6742,8 @@ class BearyTimelineViewController: UIViewController {
         let originalPublic = entry.isPublic ?? false
         let originalPublishedAt = entry.publishedAt
         let originalVisibility = entry.visibility
-        let originalEphemeralUntil = entry.ephemeralUntil
         // 先行：目标态立即落地（模型 + 可见行，不整页重拉）。
-        applyVisibilityLocally(entryId: entryId, isPublic: BearyVisibility.isPublicValue(targetVisibility), publishedAt: nil, visibility: targetVisibility, ephemeralUntil: nil)
+        applyVisibilityLocally(entryId: entryId, isPublic: BearyVisibility.isPublicValue(targetVisibility), publishedAt: nil, visibility: targetVisibility)
         BearySoundPlayer.play(.visibilityClick)
         // 审计动效组：可见性翻转统一为“图标＋pill 文案”。（2026-11-19 震动精简：轻震去掉）
         reloadVisibleTimelineRow(entryId: entryId)
@@ -7037,10 +6761,10 @@ class BearyTimelineViewController: UIViewController {
                     if !isPublic {
                         BearyImageLoader.shared.evictEntryImages(keys: entry.images ?? [])
                     }
-                    strongSelf.applyVisibilityLocally(entryId: entryId, isPublic: isPublic, publishedAt: resp.publishedAt, visibility: resp.visibility ?? targetVisibility, ephemeralUntil: resp.ephemeralUntil)
+                    strongSelf.applyVisibilityLocally(entryId: entryId, isPublic: isPublic, publishedAt: resp.publishedAt, visibility: resp.visibility ?? targetVisibility)
                     strongSelf.refreshAfterDetailChange()
                 case .failure(let err):
-                    strongSelf.applyVisibilityLocally(entryId: entryId, isPublic: originalPublic, publishedAt: originalPublishedAt, visibility: originalVisibility, ephemeralUntil: originalEphemeralUntil)
+                    strongSelf.applyVisibilityLocally(entryId: entryId, isPublic: originalPublic, publishedAt: originalPublishedAt, visibility: originalVisibility)
                     strongSelf.reloadVisibleTimelineRow(entryId: entryId)
                     // r29-2：一并公开第二步失败时源篇已公开，尝试恢复回私密；
                     // toast 按恢复结果区分，不用泛化“切换失败”。
@@ -7118,25 +6842,20 @@ class BearyTimelineViewController: UIViewController {
 
     /// 翻转本地同步（removeDeletedEntry 式清理口径，改的是可见性不是删除）：
     /// timeline/day 列表与日缓存里的副本就地改 isPublic/visibility/publishedAt；
-    /// ephemeralUntil：直接写回传入值；正向翻转传 nil（服务端同口径），失败回滚传原值；
     /// visibility 未传时按 isPublic 派生 public/private。
     /// 改动的日缓存同步写落盘；引用缓存清掉该篇（旧引用卡不按旧可见性渲染）。
-    private func applyVisibilityLocally(entryId: String, isPublic: Bool, publishedAt: Int?, visibility: String? = nil, ephemeralUntil: Int? = nil) {
-        // 审计 2026-11-02 第十节：成功回写 visibility 与 ephemeralUntil；
-        // 手动翻转清限时标记（服务端同口径），否则本地仍画限时气泡——
-        // 回包显式带回新的 ephemeralUntil 时以回包为准；回滚路径传回原值。
-        // （行签名与 patchedEntries 的 visibility/ephemeralUntil 补齐归时间线组，
+    private func applyVisibilityLocally(entryId: String, isPublic: Bool, publishedAt: Int?, visibility: String? = nil) {
+        // 审计 2026-11-02 第十节：成功回写 visibility。
+        // （行签名与 patchedEntries 的 visibility 补齐归时间线组，
         // 本函数只保证三副本的可见性字段同步写回。）
         for index in timelineEntries.indices where timelineEntries[index].id == entryId {
             timelineEntries[index].isPublic = isPublic
             timelineEntries[index].visibility = visibility ?? (isPublic ? "public" : "private")
-            timelineEntries[index].ephemeralUntil = ephemeralUntil
             if let publishedAt = publishedAt { timelineEntries[index].publishedAt = publishedAt }
         }
         for index in dayEntries.indices where dayEntries[index].id == entryId {
             dayEntries[index].isPublic = isPublic
             dayEntries[index].visibility = visibility ?? (isPublic ? "public" : "private")
-            dayEntries[index].ephemeralUntil = ephemeralUntil
             if let publishedAt = publishedAt { dayEntries[index].publishedAt = publishedAt }
         }
         for key in dayEntriesCache.keys {
@@ -7145,7 +6864,6 @@ class BearyTimelineViewController: UIViewController {
             for index in list.indices where list[index].id == entryId {
                 list[index].isPublic = isPublic
                 list[index].visibility = visibility ?? (isPublic ? "public" : "private")
-                list[index].ephemeralUntil = ephemeralUntil
                 if let publishedAt = publishedAt { list[index].publishedAt = publishedAt }
                 changed = true
             }

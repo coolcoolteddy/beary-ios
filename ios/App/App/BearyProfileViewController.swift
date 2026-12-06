@@ -495,10 +495,6 @@ class BearyProfileViewController: UIViewController {
     /// 刷新完成共用 spring 进行中：此期间滚动事件不再按拉量写封面，
     /// 封面与刷新头由完成动画一并带回自然态（同 spring、同曲线）。
     private var refreshCoverRestoring = false
-    /// F1/F2：限时到期 live 复核——他人页日记 tab 的 1 秒 tick（时间线
-    /// sweep 同款）；只在有存活限时篇时才跑，到期即整表重载撤行；
-    /// 本人页不跑（作者视角到期篇仍按私密显示，不撤）。
-    private var limitedExpiryTimer: Timer?
 
     /// 本人判定：viewer 已登录且 profile id 与 viewer 一致；handle 目标在 profile
     /// 解析前按 id 预判（id 目标且与 viewer 相同）先行显示本人元素，解析后复核。
@@ -548,11 +544,6 @@ class BearyProfileViewController: UIViewController {
     static func isProfileDiaryDisplayable(entry: Entry, isOwnProfile: Bool, isMutualFriend: Bool = false) -> Bool {
         if entry.placeholder == true { return false }
         if isOwnProfile == false {
-            // F1：限时到期按私密算——服务端列表查询已滤过期篇（读时判定），
-            // 此处守内存里先拉后过期的旧行：到期后非作者视角一律不显示
-            // （日记 tab 最新 3 篇、照片区、照片墙共用本口径；isExpired 只在
-            // ephemeralUntil 非空时为真，普通篇不受影响）。
-            if BearyEphemeral.isExpired(entry) { return false }
             if entry.isFriendsOnly {
                 if !isMutualFriend { return false }
             } else if entry.isPublic != true {
@@ -583,14 +574,13 @@ class BearyProfileViewController: UIViewController {
     }
 
     /// 照片项：按所属日记时间倒序，同日记多图按原顺序；无图日记跳过。
-    /// 他人相册按有效公开态过滤：限时篇到期后 isPublic 仍为 true 的旧数据
-    /// 不再出图（BearyEphemeral.isEffectivelyPublic）；本人相册按作者权限
-    /// 处理，不过滤；仅好友篇与限时互斥，只按互关门控，不查过期。
+    /// 他人相册按公开态过滤；本人相册按作者权限处理，不过滤；
+    /// 仅好友篇只按互关门控。
     /// 日记筛选（isProfileDiaryDisplayable）一字不动。
     static func profilePhotoItems(from entries: [Entry], isOwnProfile: Bool, isMutualFriend: Bool = false) -> [BearyProfilePhotoItem] {
         var items: [BearyProfilePhotoItem] = []
         for entryValue in sortedDisplayableDiaryEntries(from: entries, isOwnProfile: isOwnProfile, isMutualFriend: isMutualFriend) {
-            if !isOwnProfile, !entryValue.isFriendsOnly, !BearyEphemeral.isEffectivelyPublic(entryValue) { continue }
+            if !isOwnProfile, !entryValue.isFriendsOnly, entryValue.isPublic != true { continue }
             for imageKey in entryValue.images ?? [] {
                 if imageKey.isEmpty == false {
                     items.append(BearyProfilePhotoItem(entry: entryValue, imageKey: imageKey))
@@ -614,55 +604,6 @@ class BearyProfileViewController: UIViewController {
     private var diaryMoreButtonVisible: Bool {
         return currentTab == .diary && isOwnProfile
             && !BearyProfileViewController.sortedDisplayableDiaryEntries(from: diaryEntries, isOwnProfile: isOwnProfile, isMutualFriend: isMutualFriend).isEmpty
-    }
-
-    /// F1 live：进页／切回／切 tab 时重评估到期复核计时器——只在他人页
-    /// 日记 tab 且有存活限时篇时起表；其余情况停表，不空转。
-    private func updateLimitedExpiryTimer() {
-        guard !isOwnProfile, currentTab == .diary, isViewLoaded else {
-            stopLimitedExpiryTimer()
-            return
-        }
-        if displayedEntries.contains(where: { BearyEphemeral.isLive($0) }) {
-            startLimitedExpiryTimer()
-        } else {
-            stopLimitedExpiryTimer()
-        }
-    }
-
-    private func startLimitedExpiryTimer() {
-        guard limitedExpiryTimer == nil else { return }
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            self?.sweepExpiredLimitedEntries()
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        limitedExpiryTimer = timer
-    }
-
-    private func stopLimitedExpiryTimer() {
-        limitedExpiryTimer?.invalidate()
-        limitedExpiryTimer = nil
-    }
-
-    /// F1 live：他人页日记 tab 内限时篇到期即撤行——displayedEntries 经
-    /// isProfileDiaryDisplayable 重算，reloadData 后过期篇不再出 tab；
-    /// 撤行后若无存活限时篇则停表。照片墙缩略图网格不在此次重载范围
-    /// （footer 签名缓存另行重建；点按已由照片页守卫拦住，不进详情全文）。
-    private func sweepExpiredLimitedEntries() {
-        guard !isOwnProfile, currentTab == .diary, isViewLoaded else {
-            stopLimitedExpiryTimer()
-            return
-        }
-        guard displayedEntries.contains(where: { BearyEphemeral.isExpired($0) }) else {
-            if !displayedEntries.contains(where: { BearyEphemeral.isLive($0) }) {
-                stopLimitedExpiryTimer()
-            }
-            return
-        }
-        tableView.reloadData()
-        if !displayedEntries.contains(where: { BearyEphemeral.isLive($0) }) {
-            stopLimitedExpiryTimer()
-        }
     }
 
     // MARK: - 113 照片墙独立分页
@@ -2073,7 +2014,7 @@ class BearyProfileViewController: UIViewController {
     /// 区域像素与真封面完全相同、无跳变；上滑时与真封面 1:1 同速同框上移
     ///（视差 0.3 已删），到锁定点后顶冻结在带底边 - 跟踪图高、带内恒为封面
     /// 底部本身（即封面锁定成 header，不另起模糊层）。
-    /// 无封面默认背景时无图、吸顶条底色跟封面区默认背景走（limitedBubbleBg，
+    /// 无封面默认背景时无图、吸顶条底色跟封面区默认背景走（surface1，
     /// 见 syncStickyHeaderCover；#528 起跟踪图一律隐藏）。
     private let stickyHeaderBgImageView: UIImageView = {
         let imageViewValue = UIImageView()
@@ -2338,7 +2279,6 @@ class BearyProfileViewController: UIViewController {
     // MARK: - 生命周期
 
     deinit {
-        limitedExpiryTimer?.invalidate()
         NotificationCenter.default.removeObserver(self, name: .bearyDidReportEntry, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyDidBlockUser, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyDidReportUser, object: nil)
@@ -2550,7 +2490,6 @@ class BearyProfileViewController: UIViewController {
         if festivalTheme.coverTheme != nil {
             profileCoverView?.restartVisit()
         }
-        updateLimitedExpiryTimer()
     }
 
     /// 批 C 回页钩子：容器切页只改 isHidden、不触发 appearance 回调时，
@@ -2573,7 +2512,6 @@ class BearyProfileViewController: UIViewController {
         profileCoverScrolling = false
         updateFestivalWallpaperVisibility()
         updateProfileCoverVisibility()
-        updateLimitedExpiryTimer()
         // 回页恢复卡片 GIF 播放（容器切页不触发 appearance 回调，走本钩子）。
         setCardGIFOverlaysVisible(true)
     }
@@ -2650,7 +2588,6 @@ class BearyProfileViewController: UIViewController {
     func pageDidLeave() {
         updateProfileCoverVisibility()
         updateFestivalWallpaperVisibility()
-        stopLimitedExpiryTimer()
         // 离页停卡片 GIF 播放（与 pageDidReturn 对称）。
         setCardGIFOverlaysVisible(false)
     }
@@ -2785,7 +2722,7 @@ class BearyProfileViewController: UIViewController {
     /// 锁定后冻结），容器淡入时与下方
     /// 真封面像素对齐，故不再有黑块盖在照片上、也无接缝；到锁定点后模糊层
     /// 再按遮挡进度交叉淡入，背景即逐渐变成 header。无封面照片时仍无图、
-    /// 容器底色跟封面区默认背景走（limitedBubbleBg），与下方封面区同色、无接缝。
+    /// 容器底色跟封面区默认背景走（surface1），与下方封面区同色、无接缝。
     private func syncStickyHeaderCover() {
         if festivalTheme.coverTheme != nil {
             // 景深封面白块根因：景深款走 ProfileCoverView（活的分层视图），静态
@@ -2841,8 +2778,8 @@ class BearyProfileViewController: UIViewController {
             stickyHeaderBgImageView.image = nil
         }
         stickyWordmarkView.isHidden = true
-        // 无图时吸顶条底色跟封面区默认背景同色（limitedBubbleBg），有图时恢复主题底色。
-        stickyHeaderView.backgroundColor = stickyHeaderBgImageView.isHidden ? BearyColors.limitedBubbleBg : BearyColors.bg
+        // 无图时吸顶条底色跟封面区默认背景同色（surface1），有图时恢复主题底色。
+        stickyHeaderView.backgroundColor = stickyHeaderBgImageView.isHidden ? BearyColors.surface1 : BearyColors.bg
         updateStickyHeaderNameColor()
         refreshStickyHeaderBlurImage()
     }
@@ -3233,21 +3170,21 @@ class BearyProfileViewController: UIViewController {
     /// 约 2pt），模块搬脚部的另支落地后该边界即不在 header 内。
     /// 112 tab→首卡间隙定死（#260 的对称问题）：#260 只定了墙→标签恒 16，
     /// 却让标签→首卡跟着变——标签视觉底 = header 底 −2 + cappedShift，
-    /// 首卡行布局顶恒为 header 底、内容顶恒为行顶 +30（#277／#298，
-    /// 限时框顶为行顶 +22），故标签底到首卡内容顶 = 32 − cappedShift，
-    /// 静止 32、跟移满值（cappedShift = 16）时只剩 16；限时框顶同理
-    /// 24 → 8。首卡顶约束（30／22）在滑动中一字不动，contentInset.top
+    /// 首卡行布局顶恒为 header 底、内容顶恒为行顶 +30（#277／#298），
+    /// 故标签底到首卡内容顶 = 32 − cappedShift，
+    /// 静止 32、跟移满值（cappedShift = 16）时只剩 16。
+    /// 首卡顶约束（30）在滑动中一字不动，contentInset.top
     /// 在正常上滑中也不变（只在容器栏态／刷新时改 0／60／基线+84），
     /// 本表为 .plain 且 separatorStyle = .none、无 sectionHeader，
     /// 故三候选里只有“标签跟移封顶值”是变量，根因即它。
     /// 修法（标签跟移本身与 #277 不遮挡口径不动）：不改 cappedShift、
-    /// 不改 30／22、不改 header 高，改让全部可见行与脚部跟标签同值
+    /// 不改 30、不改 header 高，改让全部可见行与脚部跟标签同值
     /// 下移 cappedShift（syncProfileRowFollowShift，纯 transform）——
     /// 标签与首卡同移，间隙恒为静止值；行与行同移，行间与末行→脚部
-    /// 间隙也不变；限时与非限时首卡同移，框顶→内容顶 8pt 内缩不变。
-    /// 恒定值即静止值：非限时首卡内容顶 32pt、限时首卡框顶 24pt
-    /// （内容顶仍 32pt），跟移满值时同样是 32／24pt——高于 #277
-    /// 最深处下限（内容 16pt、框 8pt），不遮挡口径得以保留且有余量。
+    /// 间隙也不变；首卡同移，内容顶 32pt 内缩不变。
+    /// 恒定值即静止值：首卡内容顶 32pt，
+    /// 跟移满值时同样是 32pt——高于 #277
+    /// 最深处下限（内容 16pt），不遮挡口径得以保留且有余量。
     /// 切 tab／深浅不改此算式：
     /// 新行在 willDisplay 时按当前跟移值落位，复用时 prepareForReuse
     /// 已把 diary 卡 contentView.transform 归零、willDisplay 再补上。
@@ -3664,7 +3601,7 @@ class BearyProfileViewController: UIViewController {
         // 注意：旧“加载态先高 0 防 faint 灰块”注释（coverImageView 定义处）针对
         // 的是无图时露 faint 底——现首帧底色已是最终默认主题底色，不再适用。
         profileShowsDefaultCover = true
-        coverClipView.backgroundColor = BearyColors.limitedBubbleBg
+        coverClipView.backgroundColor = BearyColors.surface1
         coverHeightConstraint.constant = profileCoverHeight
         avatarImageView.layer.borderWidth = 3.5
         updateDynamicLayerColors()
@@ -4744,7 +4681,7 @@ class BearyProfileViewController: UIViewController {
             coverImageView.image = nil
         }
         coverImageView.isHidden = !hasCover
-        coverClipView.backgroundColor = profileShowsDefaultCover ? BearyColors.limitedBubbleBg : BearyColors.surface2
+        coverClipView.backgroundColor = profileShowsDefaultCover ? BearyColors.surface1 : BearyColors.surface2
         coverHeightConstraint.constant = profileCoverHeight
         // 下拉模糊用预模糊图：缓存命中时直接复用；异步加载的新图在首次下拉时生成；
         // 默认背景无照片、refreshCoverBlurImage 早退，模糊层无可视变化。
@@ -5790,12 +5727,9 @@ class BearyProfileViewController: UIViewController {
         let metaDate = BearyLocalizedDate.dateFromComponents(year: history.year, month: month, day: day, timeZone: BearyLocalizedDate.gmt8) ?? Date()
         var meta = BearyLocalizedDate.yearMonthDayString(from: metaDate, timeZone: BearyLocalizedDate.gmt8)
         if isOwnProfile {
-            // 可见性三档实标：仅好友不再误标私密；存活限时篇补限时剩余信息。
+            // 可见性三档实标：仅好友不再误标私密。
             let visValue = BearyVisibility.current(for: main)
             meta += " · \(BearyVisibility.title(for: visValue))"
-            if BearyVisibility.isPublicValue(visValue), BearyEphemeral.isLive(main), let until = main.ephemeralUntil {
-                meta += " · \(BearyEphemeral.remainingText(until: until))"
-            }
         }
         thisDayMetaLabel.text = meta
         // 标题行已去掉口径：空标题时整行标题不渲染（不再用 personalTitle 的正文
@@ -6956,12 +6890,8 @@ class BearyProfileViewController: UIViewController {
     private func applyRandomEntryContent(_ entry: Entry) {
         var meta = personalDateString(timestampMs: entry.createdAt)
         if isOwnProfile {
-            // 可见性三档实标（与那年今日主卡同口径，不再用公开／私密二值）；
-            // 存活限时篇追加倒计时（与 #696 第 2 项同款）。
+            // 可见性三档实标（与那年今日主卡同口径，不再用公开／私密二值）。
             meta += " · " + BearyVisibility.title(for: BearyVisibility.current(for: entry))
-            if BearyEphemeral.isLive(entry), let until = entry.ephemeralUntil {
-                meta += " · " + BearyEphemeral.remainingText(until: until)
-            }
         }
         randomMetaLabel.text = meta
         // 空标题时整行标题不渲染（同那年今日主卡；不再用摘要回退充当标题）。
@@ -7791,11 +7721,10 @@ class BearyProfileViewController: UIViewController {
         }
         if diaryEntries.isEmpty {
             // iCity：挂起前同样先守可见性——私密落点不挂起、不重插。
-            // 审计 2026-11-02 第十节：直接落点二次过滤走有效态——已过期限时篇
-            // （stored 公开、有效私密）同样不挂起；仅好友篇维持现行丢弃口径
-            // （不放宽；主列表口径统一归个人页组）。
+            // 审计 2026-11-02 第十节：直接落点二次过滤走公开态；
+            // 仅好友篇维持现行丢弃口径（不放宽；主列表口径统一归个人页组）。
             let viewerIsAuthor = entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id)
-            if viewerIsAuthor == false && BearyEphemeral.isEffectivelyPublic(entry) == false { return }
+            if viewerIsAuthor == false && entry.isPublic != true { return }
             pendingDirectEntry = entry
             if !tabLoading && !tabLoadMore {
                 loadTab(forceReload: true)
@@ -7807,12 +7736,12 @@ class BearyProfileViewController: UIViewController {
 
     /// 按 createdAt 降序把单篇插进日记 tab 合适位置并滚动高亮。
     /// iCity：服务端列表本就排除他人私密篇——非本人非公开的直接落点一律丢弃，绝不重插。
-    /// 审计 2026-11-02 第十节：直接落点二次过滤走有效态（过期即丢弃；仅好友篇
+    /// 审计 2026-11-02 第十节：直接落点二次过滤走公开态（仅好友篇
     /// 维持现行丢弃口径，不放宽；主列表口径统一归个人页组）。
     private func insertDirectEntry(_ entry: Entry) {
         guard let targetId = entry.id, !targetId.isEmpty else { return }
         let viewerIsAuthor = entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id)
-        if viewerIsAuthor == false && BearyEphemeral.isEffectivelyPublic(entry) == false { return }
+        if viewerIsAuthor == false && entry.isPublic != true { return }
         let targetMs = entry.createdAt ?? 0
         let idx = diaryEntries.firstIndex(where: { ($0.createdAt ?? 0) < targetMs }) ?? diaryEntries.count
         diaryEntries.insert(entry, at: idx)
@@ -8008,8 +7937,7 @@ class BearyProfileViewController: UIViewController {
             } else {
                 scrollProfileToTop()
             }
-            updateLimitedExpiryTimer()
-            return
+                return
         }
         if tab == .saved && !isOwnProfile { return }
         currentTab = tab
@@ -8026,7 +7954,6 @@ class BearyProfileViewController: UIViewController {
             refreshFooter()
             loadTabBackground()
         }
-        updateLimitedExpiryTimer()
     }
 
     /// 后台回填：失败只保留缓存，不改失败态；切走后回包直接丢弃。
@@ -8143,7 +8070,7 @@ class BearyProfileViewController: UIViewController {
 
     /// 对账：同 id 且签名相同的卡保留旧对象，其余用新数据；
     /// 新卡按服务端顺序插入，已不在新数据里的旧卡摘除。
-    /// 审计第 6 项：旧签名缺位置、气温、标题、公开态、限时态、imgDims，
+    /// 审计第 6 项：旧签名缺位置、气温、标题、公开态、imgDims，
     /// 后台回填后即使 reloadData，画的也是旧对象、看起来仍没变化。
     /// 修法：签名与时间线第 5 项（#574）同口径、覆盖全部参与绘制的字段，
     /// 任一展示字段变化即判为变化、用新数据；折叠态不由 Entry 携带，
@@ -8241,7 +8168,7 @@ class BearyProfileViewController: UIViewController {
         // 时间线口径一致；imgDims 现阶段服务端恒为 nil，仍先行纳入，透传后直接生效）。
         let quoteImages = (quote?.images ?? []).joined(separator: ",")
         let quoteDims = (quote?.imgDims ?? [:]).map { "\($0.key):\($0.value.map(String.init).joined(separator: "x"))" }.sorted().joined(separator: ",")
-        let quotePart = "\(entryValue.quoteId ?? "")|\(quote?.id ?? "")|\(quote?.content ?? "")|\(quote?.gone ?? false)|\(quote?.locked ?? false)|\(quote?.isPublic ?? false)|\(quoteImages)|\(quoteDims)|\(quote?.authorName ?? "")|\(quote?.authorAvatar ?? "")|\(quote?.authorHandle ?? "")|\(quote?.visibility ?? "")|\(quote?.publishedAt ?? 0)|\(quote?.ephemeralUntil ?? 0)"
+        let quotePart = "\(entryValue.quoteId ?? "")|\(quote?.id ?? "")|\(quote?.content ?? "")|\(quote?.gone ?? false)|\(quote?.locked ?? false)|\(quote?.isPublic ?? false)|\(quoteImages)|\(quoteDims)|\(quote?.authorName ?? "")|\(quote?.authorAvatar ?? "")|\(quote?.authorHandle ?? "")|\(quote?.visibility ?? "")|\(quote?.publishedAt ?? 0)"
         return [
             entryValue.content ?? "",
             "\(entryValue.isPublic ?? false)",
@@ -8266,7 +8193,6 @@ class BearyProfileViewController: UIViewController {
             entryValue.mentionedName ?? "",
             "\(entryValue.createdAt ?? 0)",
             "\(entryValue.publishedAt ?? 0)",
-            "\(entryValue.ephemeralUntil ?? 0)",
         ].joined(separator: "|")
     }
 
@@ -9920,7 +9846,6 @@ class BearyProfileViewController: UIViewController {
             if let v = entry.editDeadline { copy.editDeadline = v }
             if let v = entry.isPublic { copy.isPublic = v }
             if let v = entry.visibility { copy.visibility = v }
-            copy.ephemeralUntil = entry.ephemeralUntil
             return copy
         }
         let oldEntry = diaryEntries.first(where: { $0.id == entryId })
@@ -9953,12 +9878,11 @@ class BearyProfileViewController: UIViewController {
             presentedPhotosVC?.applyEditedEntry(entry)
             return
         }
-        // 公开 ↔ 非公开翻转时“公开日记”计数 ±1（header 用 diaryCount；
-        // 限时过期按非公开算，与 BearyEphemeral.isEffectivelyPublic 同口径）。
+        // 公开 ↔ 非公开翻转时“公开日记”计数 ±1（header 用 diaryCount）。
         if let old = oldEntry, !profileDeleted,
-           BearyEphemeral.isEffectivelyPublic(old) != BearyEphemeral.isEffectivelyPublic(entry),
+           (old.isPublic == true) != (entry.isPublic == true),
            var p = profile {
-            let delta = BearyEphemeral.isEffectivelyPublic(entry) ? 1 : -1
+            let delta = entry.isPublic == true ? 1 : -1
             p.diaryCount = max(0, (p.diaryCount ?? 0) + delta)
             profile = p
             setLabelTextFaded(publicCountLabel, p.diaryCount.map { "\($0)" } ?? "—")
@@ -9983,7 +9907,7 @@ class BearyProfileViewController: UIViewController {
         let photoWallBaseChanged: Bool = {
             guard let old = oldEntry else { return false }
             return (old.images ?? []) != (entry.images ?? [])
-                || BearyEphemeral.isEffectivelyPublic(old) != BearyEphemeral.isEffectivelyPublic(entry)
+                || (old.isPublic == true) != (entry.isPublic == true)
         }()
         if photoWallBaseChanged {
             syncPhotoWallBase()
@@ -10033,7 +9957,7 @@ class BearyProfileViewController: UIViewController {
         let photoOverflowIndex = photoOverflowEntries.firstIndex(where: { $0.id == entryId })
         let modulesIndex = modulesCorpus.firstIndex(where: { $0.id == entryId })
         let diaryCountDecremented = !profileDeleted
-            && (diaryEntries.first(where: { $0.id == entryId }).map { BearyEphemeral.isEffectivelyPublic($0) } ?? false)
+            && (diaryEntries.first(where: { $0.id == entryId }).map { $0.isPublic == true } ?? false)
         // C4：删帖同步调“公开日记”计数（公开篇才 -1，私密篇不动），
         // 与 applyEditedEntry 的翻转计数同口径；子页在栈上时按 id 转发。
         if diaryCountDecremented, var p = profile {
@@ -10119,7 +10043,7 @@ class BearyProfileViewController: UIViewController {
         guard requireLoginForCellAction() else { return }
         // 审计 P2-23：个人页点赞补有效态门控（卡片 profile 分支直通控制器，控制器是唯一门控位）。
         // 2026-10-31 私密自互动口径：作者本人看自己私密篇时放行（现行 viewerIsAuthor 口径复用）。
-        guard BearyEphemeral.isEffectivelyPublic(entry) || entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id) else {
+        guard entry.isPublic == true || entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id) else {
             syncVisibleCell(entry: entry)?.playLikeDenyShake()
             BearyToast.show(in: view, message: "公开后才能互动")
             return
@@ -10220,8 +10144,7 @@ class BearyProfileViewController: UIViewController {
 
     /// iCity：个人主页卡片操作行双向切换钮——显式目标态，无确认框；
     /// pubBusyIds 复用防重入；翻转后清掉该篇引用缓存（旧引用卡不按旧可见性渲染）。
-    /// 目标态按有效态算（2026-10-29 第 18 项根因修法，与详情页对齐；过期限时篇
-    /// stored 仍公开，旧口径会把“公开”点成“私密”）。
+    /// 目标态按公开态算（2026-10-29 第 18 项根因修法，与详情页对齐）。
     /// 即时反馈（2026-10-29 定版）：点按瞬间先按目标态同步可见行（图标与 pill
     /// 立即变），回包成功对齐服务端值；失败回滚原态 + 拒绝动效。
     /// 2026-10-31 卡片 ⋯ 菜单（时间线风格）：本人篇 编辑内容／
@@ -10255,7 +10178,7 @@ class BearyProfileViewController: UIViewController {
             actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
                 self?.onDeleteEntry?(entry)
             })
-        } else if BearyEphemeral.isEffectivelyPublic(entry), let entryId = entry.id {
+        } else if entry.isPublic == true, let entryId = entry.id {
             let reported = BearyReportedStore.isReported(entryId: entryId)
             if reported {
                 actions.append(BearyConfirmSheet.Action(title: "已举报", style: .default, isEnabled: false))
@@ -10266,8 +10189,7 @@ class BearyProfileViewController: UIViewController {
                 })
             }
         }
-        // 取消行已摘，只剩动作行；过期限时篇可能让动作全落空（同广场卡片菜单
-        // 的既有守卫），零项时不 present，不弹空表。
+        // 取消行已摘，只剩动作行；零项时不 present，不弹空表。
         if actions.isEmpty {
             return
         }
@@ -10490,7 +10412,6 @@ class BearyProfileViewController: UIViewController {
         var optimistic = entry
         optimistic.isPublic = BearyVisibility.isPublicValue(targetVisibility)
         optimistic.visibility = targetVisibility
-        optimistic.ephemeralUntil = nil
         // 先行：目标态立即落地（可见行 + 页签模型同步改；成功路径再以服务端值对齐）。
         updateEntryInAllTabs(entry: optimistic)
         syncVisibleCell(entry: optimistic)?.refreshPublishRow()
@@ -10503,8 +10424,7 @@ class BearyProfileViewController: UIViewController {
                 switch result {
                 case .success(let resp):
                     var updated = entry
-                    // 成功回写以回包为准：visibility 缺失时回落 published/目标档；
-                    // ephemeralUntil 缺失 = 手动翻转已清限时标记，写回 nil。
+                    // 成功回写以回包为准：visibility 缺失时回落 published/目标档。
                     if let visibility = resp.visibility {
                         updated.isPublic = BearyVisibility.isPublicValue(visibility)
                         updated.visibility = visibility
@@ -10520,9 +10440,6 @@ class BearyProfileViewController: UIViewController {
                     if updated.isPublic != true {
                         BearyImageLoader.shared.evictEntryImages(keys: updated.images ?? [])
                     }
-                    // 手动翻转清限时标记（服务端同口径），否则本地仍画虚线边框，
-                    // 除非回包显式带回新的 ephemeralUntil。
-                    updated.ephemeralUntil = resp.ephemeralUntil
                     if let publishedAt = resp.publishedAt { updated.publishedAt = publishedAt }
                     strongSelf.updateEntryInAllTabs(entry: updated)
                     if updated.isPublic != true {
@@ -10652,8 +10569,8 @@ class BearyProfileViewController: UIViewController {
     /// 两者皆无时菜单不放举报项（不以私密篇为目标）。
     private var reportTargetEntry: Entry? {
         // 审计 2026-11-02 第十节：举报目标同样走有效态，过期篇不作公开目标。
-        if let landed = directLandedEntries.values.first, BearyEphemeral.isEffectivelyPublic(landed) { return landed }
-        return diaryEntries.first(where: { BearyEphemeral.isEffectivelyPublic($0) })
+        if let landed = directLandedEntries.values.first, landed.isPublic == true { return landed }
+        return diaryEntries.first(where: { $0.isPublic == true })
     }
 
     @objc private func topMoreButtonTapped() {
@@ -10743,7 +10660,7 @@ class BearyProfileViewController: UIViewController {
         guard requireLoginForCellAction() else { return }
         // 审计 P2-23：个人页收藏补有效态门控（与点赞同理，控制器是唯一门控位）。
         // 2026-10-31 私密自互动口径：作者本人看自己私密篇时放行（现行 viewerIsAuthor 口径复用）。
-        guard BearyEphemeral.isEffectivelyPublic(entry) || entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id) else {
+        guard entry.isPublic == true || entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id) else {
             syncVisibleCell(entry: entry)?.playBookmarkDenyShake()
             BearyToast.show(in: view, message: "公开后才能互动")
             return
@@ -10831,14 +10748,14 @@ class BearyProfileViewController: UIViewController {
     private func handleCellShare(entry: Entry) {
         // 门控／拼链／组 items／兜底全在共享入口 BearyDiaryShare 里一次写好；
         // 此处只定锚点（view 中心、无箭头）与占用态 toast 文案。
-        // 审计 P0-4：有效态门控（过期限时篇不放行分享/回应）在共享入口内。
+        // 审计 P0-4：公开态门控（私密篇不放行分享/回应）在共享入口内。
         BearyDiaryShare.present(entry: entry, from: self, anchor: .centered(in: view, permittedArrowDirections: []), occupiedMessage: NSLocalizedString("share.link_copied", comment: ""))
     }
 
     private func handleCellEmoteAdd(entry: Entry) {
         guard requireLoginForCellAction() else { return }
-        // 审计 P0-4：有效态门控（过期限时篇不放行分享/回应）；仅好友篇互关好友可贴（v15）。
-        guard BearyEphemeral.isEffectivelyPublic(entry) || (entry.isFriendsOnly && isMutualFriend) else { return }
+        // 审计 P0-4：公开态门控（私密篇不放行分享/回应）；仅好友篇互关好友可贴（v15）。
+        guard entry.isPublic == true || (entry.isFriendsOnly && isMutualFriend) else { return }
         let sheet = BearyEmotePickerSheetViewController()
         sheet.onPick = { [weak self] pickedKey in
             self?.dismiss(animated: BearyMotion.animated(true)) {
@@ -10864,8 +10781,8 @@ class BearyProfileViewController: UIViewController {
     private func handleCellEmote(entry: Entry, key: String) {
         guard let entryId = entry.id, !entryId.isEmpty, !key.isEmpty else { return }
         guard requireLoginForCellAction() else { return }
-        // 审计 P0-4：有效态门控（过期限时篇不放行分享/回应）；仅好友篇互关好友可贴（v15）。
-        guard BearyEphemeral.isEffectivelyPublic(entry) || (entry.isFriendsOnly && isMutualFriend) else { return }
+        // 审计 P0-4：公开态门控（私密篇不放行分享/回应）；仅好友篇互关好友可贴（v15）。
+        guard entry.isPublic == true || (entry.isFriendsOnly && isMutualFriend) else { return }
         // 控制器接线在 cell 配置时捕获 entry，复用后可能滞后：mine 与确认态
         // 一律按当前模型取，不用捕获的旧 entry。
         let fresh = displayedEntries.first(where: { $0.id == entryId }) ?? entry
@@ -11362,7 +11279,7 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
         // 另一条）；赞过／收藏 tab 无此行，末卡底线一直留着，正下方就是脚部
         // 模块组，看起来像卡片底部有条线连着模块——现三个 tab 的末卡一律关掉。
         // 非末行不设此标志，卡片间分割线不动。
-        // 置于 configure 之前：configure 末尾 refreshEphemeralState 即按此标志算底线显隐与高度。
+        // 置于 configure 之前：configure 末尾即按此标志算底线显隐与高度。
         cellValue.suppressBottomSeparator = indexPath.row == displayedEntries.count - 1
         // 本人个人页可见性图标（2026-11-30 Li 定）：只在本人看自己的个人页时
         // 给非公开档卡片画图标；他人页一律不画。
@@ -11709,7 +11626,7 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
     /// 不剩空带），并立失败标记供封面带点按重拉。
     private func handleCoverLoadFailed() {
         coverLoadFailed = true
-        coverClipView.backgroundColor = BearyColors.limitedBubbleBg
+        coverClipView.backgroundColor = BearyColors.surface1
     }
 
     /// 第四轮第 1 项：封面带点按重拉（失败态专用；成功后标记清掉，下次点按回原流程）。
