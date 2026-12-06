@@ -473,8 +473,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     }
 
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
-        let totalSpacing: CGFloat = BearySpace.lg * 2 + 6 * 3
-        let width = max(44, (collectionView.bounds.width - totalSpacing) / 4)
+        let width = BearyPickerGrid.itemWidth(for: collectionView.bounds.width, columns: 4, sideInset: BearySpace.lg, interitemSpacing: 6)
         // 自定义组 cell 无名签，行高恒 72（与心情选择器同口径）；名签按
         // 库 key（服务端 image key）量高会撑出多行，故不走内置的名签量高。
         if pages[currentPageIndex] == .custom {
