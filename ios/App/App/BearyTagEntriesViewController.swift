@@ -33,9 +33,12 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 脚部位置重挂守卫（标签页第 9 项）：每轮数据状态只重挂一次，防布局轮次成环；
     /// updateLoadMoreFooter 重算脚部状态时清零、给新状态一次机会。
     private var footerPositionRemountAttempted = false
+    /// 首屏骨架：只覆盖首拉未回包且表里尚无内容时（广场／时间线／个人页同款
+    /// BearySkeletonCell，3 行高矮搭配）；翻页与失败态不动。
+    private var showingSkeleton = false
+    private let skeletonRowCount = 3
 
     private let tableView = UITableView(frame: .zero, style: .plain)
-    private let loadingIndicator = UIActivityIndicatorView(style: .large)
     private let stateLabel = UILabel()
     /// 失败态走统一 BearyStateView（图标＋标题＋副文案＋带图标重试钮）：
     /// 旧 stateLabel 只剩空态一句，失败不再挂手势纯文本。
@@ -84,11 +87,8 @@ final class BearyTagEntriesViewController: UIViewController {
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 240
         tableView.register(BearyDiaryCardCell.self, forCellReuseIdentifier: "BearyDiaryCardCell")
+        tableView.register(BearySkeletonCell.self, forCellReuseIdentifier: BearySkeletonCell.reuseIdentifier)
         view.addSubview(tableView)
-
-        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
-        loadingIndicator.hidesWhenStopped = true
-        view.addSubview(loadingIndicator)
 
         stateLabel.translatesAutoresizingMaskIntoConstraints = false
         stateLabel.font = BearyDynamicType.smallBodyFont()
@@ -119,9 +119,6 @@ final class BearyTagEntriesViewController: UIViewController {
             tableView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             tagColCap,
             tagColWidth,
-
-            loadingIndicator.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            loadingIndicator.centerYAnchor.constraint(equalTo: view.centerYAnchor),
 
             stateLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             stateLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
@@ -264,8 +261,11 @@ final class BearyTagEntriesViewController: UIViewController {
         updateLoadMoreFooter()
         stateLabel.isHidden = true
         tagStateView.isHidden = true
-        if !silent {
-            loadingIndicator.startAnimating()
+        // 首屏改骨架屏：大转圈撤掉；只有表里尚无内容（无快照可画）且非静默
+        // 刷新时才出 3 行骨架卡，快照已画出／静默刷新不盖真实内容。
+        if !silent && entries.isEmpty {
+            showingSkeleton = true
+            tableView.reloadData()
         }
         BearyAPI.shared.fetchEntries(scope: .tag(tag), limit: Self.pageSize) { [weak self] result in
             // 回包在 URLSession 后台队列（非主线程）：脚部／reload／指示器
@@ -273,7 +273,8 @@ final class BearyTagEntriesViewController: UIViewController {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.loading = false
-                self.loadingIndicator.stopAnimating()
+                let wasShowingSkeleton = self.showingSkeleton
+                self.showingSkeleton = false
                 switch result {
                 case .success(let list):
                     // 整表更新前记下首个可见日记，reload 后按它恢复滚动位置。
@@ -290,6 +291,10 @@ final class BearyTagEntriesViewController: UIViewController {
                     // 静默刷新失败留快照、不亮失败态；首拉失败才亮失败态。
                     if !silent {
                         self.loadFailed = true
+                    }
+                    // 骨架曾出过时须整表重载，否则 3 行骨架会一直留在失败态后。
+                    if wasShowingSkeleton {
+                        self.tableView.reloadData()
                     }
                     self.refreshStateLabel()
                     self.updateLoadMoreFooter()
@@ -514,10 +519,17 @@ final class BearyTagEntriesViewController: UIViewController {
 extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        entries.count
+        // 首拉未回包时先出 3 行骨架卡（与真实卡片同布局）。
+        if showingSkeleton {
+            return skeletonRowCount
+        }
+        return entries.count
     }
 
     func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
+        if showingSkeleton {
+            return indexPath.row % 2 == 0 ? BearySkeletonCell.estimatedHeightWithImage : BearySkeletonCell.estimatedHeightWithoutImage
+        }
         // 固定 estimatedRowHeight 240 与真实卡高（纯文字约 150、有图 400+）差近
         // 200pt，滚动中 contentSize 不断修正会漂移；与首页同款，按模型逐行估算。
         guard indexPath.row >= 0, indexPath.row < entries.count else { return 240 }
@@ -536,6 +548,17 @@ extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDeleg
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        // 首屏骨架行（扫光在 cell 内自启动，减动效静态）。
+        // 高矮搭配：0/2 行带图 370pt、1 行无图 154pt，夹住真实卡片高度区间。
+        if showingSkeleton {
+            if let cell = tableView.dequeueReusableCell(withIdentifier: BearySkeletonCell.reuseIdentifier) as? BearySkeletonCell {
+                cell.configure(showsImage: indexPath.row % 2 == 0)
+                return cell
+            }
+            let cell = BearySkeletonCell(style: .default, reuseIdentifier: BearySkeletonCell.reuseIdentifier)
+            cell.configure(showsImage: indexPath.row % 2 == 0)
+            return cell
+        }
         guard let cell = tableView.dequeueReusableCell(withIdentifier: "BearyDiaryCardCell", for: indexPath) as? BearyDiaryCardCell else {
             return UITableViewCell()
         }
@@ -558,6 +581,8 @@ extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDeleg
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        // 骨架行点按不进详情（此时 entries 为空，越界会崩）。
+        guard !showingSkeleton, indexPath.row >= 0, indexPath.row < entries.count else { return }
         onOpenEntry?(entries[indexPath.row])
     }
 
