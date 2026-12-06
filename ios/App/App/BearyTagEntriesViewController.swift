@@ -14,6 +14,8 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 行点按／图片／九宫格／引用卡进详情（容器接线：首页 onEntrySelected、个人页 onOpenEntry）。
     var onOpenEntry: ((Entry) -> Void)?
     /// 作者头像／昵称点按进个人页。
+    /// 2026-12-06 本地优先收窄：跳他人页已删，本回调不再由本页内触发，
+    /// 只留声明供 SceneDelegate 的接线编译通过；接线方清理后删。
     var onOpenUser: ((Int) -> Void)?
     /// 未登录时点赞/收藏等互动走游客登录门（容器接线）。
     var onRequireLogin: (() -> Void)?
@@ -439,10 +441,8 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 本页卡片接线（与首页 wireCell 同款回调集；⋯ 菜单与表情添加不在本页做，
     /// 点 ⋯ 或表情加号进详情页）。
     private func wireCell(_ cell: BearyDiaryCardCell, entry: Entry) {
-        cell.onAuthorTapped = { [weak self] in
-            guard let self = self, let authorId = entry.authorId else { return }
-            self.onOpenUser?(authorId)
-        }
+        // 2026-12-06 本地优先收窄：作者行点按不再跳他人页（只剩本人页，
+        // 详情页 authorTapped 的本人分支本就直接 return）；本页不接 onAuthorTapped。
         cell.onQuoteSelected = { [weak self] quoteId in
             self?.openQuotedEntry(quoteId: quoteId)
         }
@@ -508,7 +508,6 @@ final class BearyTagEntriesViewController: UIViewController {
             guard let self = self, tappedTag.lowercased() != self.tag.lowercased() else { return }
             let next = BearyTagEntriesViewController(tag: tappedTag)
             next.onOpenEntry = self.onOpenEntry
-            next.onOpenUser = self.onOpenUser
             next.onRequireLogin = self.onRequireLogin
             next.onBack = self.onBack
             self.navigationController?.pushViewController(next, animated: true)

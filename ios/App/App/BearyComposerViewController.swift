@@ -834,11 +834,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private var plusPageEdgeDismiss: BearyEdgeDismissController?
     /// 草稿保存级别：nil=未显示；2=草稿已保存；1=文字已保存，图片未保存；0=保存失败（红字）。
     private var draftStatusLevel: Int?
-    /// 引用选择底 sheet 状态：当前 tab（timeline/liked/saved）与每 tab 缓存、加载序号。
+    /// 引用选择底 sheet 状态：本人日记列表缓存与加载序号。
     /// 面板现为通顶底 sheet（2026-11-17 Li 定），quotePanelOpen = sheet 已打开。
+    /// 2026-12-06 本地优先收窄：赞过／收藏 tab 已删（scope=liked／saved
+    /// 服务端分支随社交死），面板只列本人日记，无 tab。
     private var quotePanelOpen = false
-    private var quotePanelTab = "timeline"
-    private var quotePanelCache: [String: [Entry]] = [:]
+    private var quotePanelCachedEntries: [Entry]?
     private var quotePanelSeq = 0
     private var quotePanelLoading = false
     private var quotePanelFailed = false
@@ -846,10 +847,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private var quoteSheet: BearyQuoteSheetViewController?
     /// 引用 sheet 转场进行中（present/dismiss 动画 0.26s 内忽略重复开关，避免 present/dismiss 打架）。
     private var quoteSheetTransitioning = false
-    /// quoteTabStack 在编辑器内的原约束（打开时停用、装进 sheet；关闭时恢复）。
-    private var quoteTabStackHomeConstraints: [NSLayoutConstraint] = []
-    /// quoteTabStack 在 sheet 内的约束（关闭时停用）。
-    private var quoteTabStackSheetConstraints: [NSLayoutConstraint] = []
     /// quotePanel 在 sheet 滚动区内的约束（关闭时停用）。
     private var quotePanelSheetConstraints: [NSLayoutConstraint] = []
     /// quotePanel 在内容栈里的原位置（关闭时插回此处）。
@@ -1184,11 +1181,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     //（行上下 16/14pt 边距内，扩区不越出父行）。
     private let quoteFetchFailedRetryButton = BearyHit44Button(type: .system)
     private let quotePanel = UIView()
-    // 选择引用置顶 tab 条（预览 preview-quote-select-redesign-20261031.html）：
-    // 直接挂在根视图、锚顶栏底，不随滚动区滚动；旧的面板内 tab 条已废除
-    // （截图实测：面板内 tab 条在真机上整段不可见，改置顶后不再依赖面板内布局）。
-    private let quoteTabStack = UIStackView()
-    private var quoteTabButtons: [UIButton] = []
     private let quotePanelSpinner = BearyRefreshIconView()
     /// 录屏批 (f)：加载态光转圈太空，加一句说明（与转圈同显同隐，见 loadQuotePanelTab）。
     private let quotePanelLoadingLabel = UILabel()
@@ -2683,54 +2675,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     private func buildQuotePanel() {
         quotePanel.translatesAutoresizingMaskIntoConstraints = false
-        // 自定义 tab 条（网页 qp-seg-in）：容器 padding 3、surface2 底、圆角 999；
-        // 钮 13.5/600、padding 6/16；选中墨字 + surface 底（网页滑块指示的静态等价），未选灰字无底。
-        // R7(a)：tab 条此前无显式高度、高度全靠钮固有高撑开，任一固有高异常即帧
-        // 塌陷成 0 高不可见；现给容器显式高度 36（padding 3×2 + 钮高 30，钮上下
-        // 内边距 6×2 + 13.5 字高，栈 fill 拉满不裁字）。surface2 为不透明实色
-        // （alpha 1），不是透明/玻璃，选中态文字仍为深色 ink，排除渲染不可见。
-        // 预览口径：三段等宽 pill（全部 / 赞过 / 收藏），选中墨底白字、未选 surface2 底灰字；
-        // 栈直接挂根视图置顶（顶栏底 +10、左右 16、高 36），面板打开时才显示。
-        quoteTabStack.translatesAutoresizingMaskIntoConstraints = false
-        quoteTabStack.axis = .horizontal
-        quoteTabStack.spacing = 8
-        quoteTabStack.alignment = .fill
-        quoteTabStack.distribution = .fillEqually
-        let tabTitles = ["全部", "赞过", "收藏"]
-        for title in tabTitles {
-            // 2026-11-14 引用页蓝底修：此前的 .system 钮在 isSelected = true 时，
-            // 系统会用继承来的 tintColor（#0A84FF）在标题后画一块 tint 胶囊底
-            //（截图里“全部”文字外的蓝底；App 代码从未给 tab 钮设过蓝色），
-            // 与 refreshQuoteTabs 的墨底选中态叠在一起。改 .custom 后系统不再画
-            // 任何选中 chrome，选中态只剩 refreshQuoteTabs 显式设的底色与字色；
-            // tintColor 同置 clear 兜底，不让任何 tint 渲染路径再漏进来。
-            let tabButton = UIButton(type: .custom)
-            tabButton.tintColor = .clear
-            tabButton.translatesAutoresizingMaskIntoConstraints = false
-            tabButton.setTitle(title, for: .normal)
-            // 按钮普查：36 高 tab 条，标题走 cappedFont（上限 20，工厂紧凑款同款口径）。
-            tabButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 15, weight: .semibold))
-            tabButton.titleLabel?.adjustsFontForContentSizeCategory = true
-            tabButton.layer.cornerRadius = BearyCorners.single
-            tabButton.layer.masksToBounds = true
-            tabButton.addTarget(self, action: #selector(didTapQuoteTab(_:)), for: .touchUpInside)
-            tabButton.bearyAddPressFeedback()
-            quoteTabButtons.append(tabButton)
-            quoteTabStack.addArrangedSubview(tabButton)
-        }
-        refreshQuoteTabs()
-        quoteTabStack.isHidden = true
-        view.addSubview(quoteTabStack)
-        // 通顶底 sheet：tab 条在编辑器内的原约束存下来——打开时停用、装进 sheet
-        // tabHost，关闭时恢复（见 install/uninstallQuotePanel）。
-        quoteTabStackHomeConstraints = [
-            quoteTabStack.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 10),
-            quoteTabStack.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: 16),
-            quoteTabStack.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: -16),
-            quoteTabStack.heightAnchor.constraint(equalToConstant: 36),
-        ]
-        NSLayoutConstraint.activate(quoteTabStackHomeConstraints)
-        refreshQuoteTabs()
         quotePanelSpinner.translatesAutoresizingMaskIntoConstraints = false
         quotePanelLoadingLabel.translatesAutoresizingMaskIntoConstraints = false
         quotePanelLoadingLabel.font = UIFont.systemFont(ofSize: 13)
@@ -2837,35 +2781,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         quotePanelRowsBottomConstraint?.isActive = !(stateVisible && hasRows)
     }
 
-    /// 自定义 tab 选中态：选中墨字 + surface 底，未选灰字无底（与旧系统分段控件的
-    /// 选中序号语义一一对应，tab 值仍走 quotePanelTab）。
-    /// R7(a) 复核：选中态文字为深色 ink（非灰/非透明），在 surface2 实色条上可读。
-    /// D-G17：网页选中滑块带阴影（0 1px 6px 黑 12% + 0 0 0 1px 黑 4%）；
-    /// App 选中钮补同值阴影（单层 shadow 画不出双层，故 1px 环用同色描边近似，
-    /// 描边在内侧 1px）；选中态须关 masksToBounds 否则阴影被裁，未选恢复。
-    private func refreshQuoteTabs() {
-        for tabIndex in 0..<quoteTabButtons.count {
-            let tabButton = quoteTabButtons[tabIndex]
-            let isSelected = (tabIndex == 0 && quotePanelTab == "timeline") || (tabIndex == 1 && quotePanelTab == "liked") || (tabIndex == 2 && quotePanelTab == "saved")
-            // 预览口径：选中墨底 + 背景色字（深浅模式下自动反色），未选 surface2 底灰字，无阴影无描边。
-            tabButton.backgroundColor = isSelected ? BearyColors.ink : BearyColors.surface2
-            tabButton.setTitleColor(isSelected ? BearyColors.bg : BearyColors.gray, for: .normal)
-            // 审计 R9 ⑥：视觉选中态同步读屏选中态（isSelected + .selected 特征）。
-            tabButton.isSelected = isSelected
-            if isSelected {
-                tabButton.accessibilityTraits.insert(.selected)
-            } else {
-                tabButton.accessibilityTraits.remove(.selected)
-            }
-            tabButton.layer.masksToBounds = true
-            tabButton.layer.shadowOpacity = 0
-            tabButton.layer.borderWidth = 0
-        }
-    }
-
     /// 选择引用现为通顶底部弹窗（2026-11-17 Li 定：内嵌面板改底 sheet）：
-    /// 内容（tab 条＋行列表＋加载/空态/重试）仍是编辑器自有的 quoteTabStack +
-    /// quotePanel 两棵视图，打开时装进 BearyQuoteSheetViewController 呈现，
+    /// 内容（行列表＋加载/空态/重试）仍是编辑器自有的 quotePanel 视图，打开时装进 BearyQuoteSheetViewController 呈现，
     /// 关闭时搬回原位；行渲染／加载／选行逻辑全不动。编辑器 chrome 不再因
     /// 面板开关而隐藏／恢复（旧 qp-mode 整编态已删）；标题不再改“选择引用”
     ///（sheet 自带标题）。#1756 的内嵌面板开关动画随呈现方式走 sheet 转场，
@@ -2879,7 +2796,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         if open {
             guard presentedViewController == nil else { return }
-            // 审计 P2-24：面板新开时入场键集清零（本轮打开内换 tab 不重播，关闭重开再播）。
+            // 审计 P2-24：面板新开时入场键集清零（关闭重开再播）。
             quotePanelAnimatedRowKeys.removeAll()
             view.endEditing(true)
             // 天气 callout 与定位 popover 在 #1985 已删（天气自动显示、
@@ -2895,7 +2812,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // 重入仍由上方守卫挡住，在途标记随即清掉。
             BearySystemSheet.present(sheet, from: self)
             quoteSheetTransitioning = false
-            refreshQuoteTabs()
             loadQuotePanelTab()
         } else {
             quotePanelOpen = false
@@ -2926,22 +2842,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
     }
 
-    /// 打开：把 quoteTabStack 装进 sheet 的 tabHost、quotePanel 装进 sheet 的
-    /// 面板滚动区；两棵视图内部约束不动（tab 条原约束停用、面板在内容栈里的
-    /// 位置记下，关闭时原样搬回）。
+    /// 打开：把 quotePanel 装进 sheet 的面板滚动区；视图内部约束不动
+    /// （面板在内容栈里的位置记下，关闭时原样搬回）。
+    /// 2026-12-06 本地优先收窄：tab 条已删（赞过／收藏 tab 随社交死），
+    /// 面板只列本人日记，不再装 tab 条进 sheet。
     private func installQuotePanel(into sheet: BearyQuoteSheetViewController) {
-        NSLayoutConstraint.deactivate(quoteTabStackHomeConstraints)
-        quoteTabStack.removeFromSuperview()
-        quoteTabStack.isHidden = false
-        sheet.tabHost.addSubview(quoteTabStack)
-        quoteTabStack.translatesAutoresizingMaskIntoConstraints = false
-        quoteTabStackSheetConstraints = [
-            quoteTabStack.topAnchor.constraint(equalTo: sheet.tabHost.topAnchor),
-            quoteTabStack.leadingAnchor.constraint(equalTo: sheet.tabHost.leadingAnchor),
-            quoteTabStack.trailingAnchor.constraint(equalTo: sheet.tabHost.trailingAnchor),
-            quoteTabStack.bottomAnchor.constraint(equalTo: sheet.tabHost.bottomAnchor),
-        ]
-        NSLayoutConstraint.activate(quoteTabStackSheetConstraints)
         // 面板：从内容栈摘下，挂进 sheet 滚动区（宽跟滚动区走，高由行／状态内在高定）。
         quotePanelStackIndex = contentStack.arrangedSubviews.firstIndex(of: quotePanel) ?? quotePanelStackIndex
         contentStack.removeArrangedSubview(quotePanel)
@@ -2959,15 +2864,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         NSLayoutConstraint.activate(quotePanelSheetConstraints)
     }
 
-    /// 关闭完成：把两棵视图搬回编辑器原位（tab 条回原约束、面板插回内容栈原位置、
-    /// 栈间距补回、双双隐藏），sheet 实例随后丢弃。
+    /// 关闭完成：把面板搬回编辑器原位（插回内容栈原位置、栈间距补回、
+    /// 隐藏），sheet 实例随后丢弃。
     private func uninstallQuotePanelFromSheet() {
-        NSLayoutConstraint.deactivate(quoteTabStackSheetConstraints)
-        quoteTabStackSheetConstraints = []
-        quoteTabStack.removeFromSuperview()
-        quoteTabStack.isHidden = true
-        view.addSubview(quoteTabStack)
-        NSLayoutConstraint.activate(quoteTabStackHomeConstraints)
         NSLayoutConstraint.deactivate(quotePanelSheetConstraints)
         quotePanelSheetConstraints = []
         quotePanel.removeFromSuperview()
@@ -3108,37 +3007,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         BearySystemSheet.present(sheet, from: self)
     }
 
-    @objc private func didTapQuoteTab(_ sender: UIButton) {
-        var tappedIndex = 0
-        for tabIndex in 0..<quoteTabButtons.count {
-            if quoteTabButtons[tabIndex] == sender {
-                tappedIndex = tabIndex
-            }
-        }
-        switch tappedIndex {
-        case 1: quotePanelTab = "liked"
-        case 2: quotePanelTab = "saved"
-        default: quotePanelTab = "timeline"
-        }
-        refreshQuoteTabs()
-        loadQuotePanelTab()
-    }
-
     @objc private func didTapQuotePanelRetry() {
-        quotePanelCache.removeValue(forKey: quotePanelTab)
+        quotePanelCachedEntries = nil
         loadQuotePanelTab()
-    }
-
-    private func quotePanelScope() -> BearyAPI.Scope {
-        switch quotePanelTab {
-        case "liked": return .liked
-        case "saved": return .saved
-        default: return .timeline
-        }
     }
 
     private func loadQuotePanelTab() {
-        // 录屏批 (e)：面板已关时不启动加载指示（关闭淡出中误点 tab/重试也不起转圈，
+        // 录屏批 (e)：面板已关时不启动加载指示（关闭淡出中误点重试也不起转圈，
         // 转圈只活在打开的面板里）；缓存分支也要停转圈——旧代码缓存返回时不 stop，
         // 上一次未缓存加载的转圈会残留到缓存行上。
         guard quotePanelOpen else {
@@ -3146,7 +3021,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             quotePanelLoadingLabel.isHidden = true
             return
         }
-        if let cached = quotePanelCache[quotePanelTab] {
+        if let cached = quotePanelCachedEntries {
             quotePanelLoading = false
             quotePanelFailed = false
             quotePanelSpinner.stopSpinning()
@@ -3167,32 +3042,28 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         refreshQuotePanelStateLayout()
         quotePanelSeq += 1
         let seq = quotePanelSeq
-        let tab = quotePanelTab
         // 静态性能修复：引用面板回包补账号代次校验（通知页／#759 同款口径，
         // 只读 BearyAPI.shared.authEpoch／authAccountId，不动 SessionManager 私有成员）。
         // 中央 API 路径只门控 401 通知与重试、不丢弃成功回包，切号后到达的旧回包
         // 原先会进回调写缓存；现先校验代次与账号，失配整单丢弃、不渲染、不写缓存。
         let requestEpoch = BearyAPI.shared.authEpoch
         let requestAccountId = BearyAPI.shared.authAccountId
-        // B3：赞过/收藏 tab 先取个人页同范围快照作首批预览（见 loadQuotePanelPreview），
-        // 再走网络补齐到 50 条并刷新；本人日记 tab 仍只走 .timeline 网络拉取。
-        if tab == "liked" || tab == "saved" {
-            loadQuotePanelPreview(tab: tab, seq: seq, requestEpoch: requestEpoch, requestAccountId: requestAccountId)
-        }
-        BearyAPI.shared.fetchEntries(scope: quotePanelScope(), limit: 50) { [weak self] result in
+        // 2026-12-06 本地优先收窄：面板只列本人日记（.timeline），赞过／收藏
+        // tab 已删（scope=liked／saved 服务端分支随社交死）。
+        BearyAPI.shared.fetchEntries(scope: .timeline, limit: 50) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 // 已有新请求在途时转圈归新请求管，旧回包直接丢弃、不抢清。
-                guard seq == self.quotePanelSeq, tab == self.quotePanelTab else { return }
+                guard seq == self.quotePanelSeq else { return }
                 // 账号代次变了、但旧请求仍占着转圈：主动作废并收起加载态，
                 // 旧账号缓存一并清掉，不渲染旧账号数据；面板回到当前账号空闲态，
-                // 由用户点重试或切 tab 按新账号重拉。
+                // 由用户点重试按新账号重拉。
                 if requestEpoch != BearyAPI.shared.authEpoch ||
                     requestAccountId != BearyAPI.shared.authAccountId {
                     self.quotePanelSpinner.stopSpinning()
                     self.quotePanelLoadingLabel.isHidden = true
                     self.quotePanelLoading = false
-                    self.quotePanelCache.removeAll()
+                    self.quotePanelCachedEntries = nil
                     self.refreshQuotePanelStateLayout()
                     return
                 }
@@ -3206,7 +3077,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                     if let selfId = self.editingEntry?.id, !selfId.isEmpty {
                         entries = entries.filter { $0.id != selfId }
                     }
-                    self.quotePanelCache[tab] = entries
+                    self.quotePanelCachedEntries = entries
                     self.quotePanelFailed = false
                     // 面板已关闭时只缓存不渲染（回包晚到不顶回已关闭的面板）。
                     if self.quotePanelOpen {
@@ -3217,8 +3088,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                     // 引用面板 401 分流：此前失败分支不分错误，面板内既无登录
                     // 回退、重试也只会再撞 401。401（含 /me 专用的 authFailure）
                     // 走统一登录入口 onRequireLogin（与发布 401 同入口，不另起
-                    // 登录 UI）；登录后不自动重拉——由用户点面板重试钮或切 tab
-                    // 重试当前面板，避免换号后自动把别号的列表顶进当前面板。
+                    // 登录 UI）；登录后不自动重拉——由用户点面板重试钮重试当前面板，
+                    // 避免换号后自动把别号的列表顶进当前面板。
                     // 普通网络/业务错误沿用面板重试钮，不弹登录。
                     let loginExpired: Bool
                     switch error {
@@ -3241,41 +3112,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
     }
 
-    /// B3：引用面板赞过/收藏 tab 的首批预览——读个人页同范围磁盘快照
-    /// （BearyProfileCache：本人页 liked/saved 各首屏 20 条，与面板
-    /// .liked/.saved 同范围；仅本人页落盘，他人篇不进桶）。有内容即先渲染、
-    /// 再等网络补齐到 50 条；快照为空/缺失时不动作，全程走网络。
-    /// 预览只渲染、不写 quotePanelCache：网络补齐回包仍是权威，失败时
-    /// 预览行保留、重试钮照常出现；网络已回包时预览不再覆盖。
-    /// 预览同样排除正在编的自身篇；选中、发布时仍走现有引用可见性检查。
-    private func loadQuotePanelPreview(tab: String, seq: Int, requestEpoch: Int, requestAccountId: Int?) {
-        guard let uid = SessionManager.shared.currentUser?.id else { return }
-        BearyProfileCache.load(bucket: "\(uid)") { [weak self] snap in
-            guard let self = self else { return }
-            guard seq == self.quotePanelSeq, tab == self.quotePanelTab, self.quotePanelOpen else { return }
-            guard requestEpoch == BearyAPI.shared.authEpoch,
-                  requestAccountId == BearyAPI.shared.authAccountId else { return }
-            // 网络补齐已到（本 tab 缓存已写）时不拿旧快照覆盖新鲜行。
-            guard self.quotePanelCache[tab] == nil else { return }
-            guard let snap = snap else { return }
-            var entries: [Entry] = (tab == "liked") ? snap.liked : snap.saved
-            if let selfId = self.editingEntry?.id, !selfId.isEmpty {
-                entries = entries.filter { $0.id != selfId }
-            }
-            guard !entries.isEmpty else { return }
-            self.quotePanelSpinner.stopSpinning()
-            self.quotePanelLoadingLabel.isHidden = true
-            self.renderQuotePanelRows(entries: entries)
-        }
-    }
-
-    /// 面板行空态文案按 tab 分三句（网页 QP_EMPTY 同款：我的/赞过的/收藏的）。
+    /// 面板行空态文案：面板只列本人日记，无 tab 之分。
+    /// 2026-12-06 本地优先收窄：赞过／收藏 tab 已删，空态只剩这一句。
     private func quotePanelEmptyText() -> String {
-        switch quotePanelTab {
-        case "liked": return BearyRepeatedCopy.emptyNoLikedEntries
-        case "saved": return BearyRepeatedCopy.emptyNoSavedEntries
-        default: return "还没有可引用的日记"
-        }
+        return "还没有可引用的日记"
     }
 
     /// 面板行：完整 lite 卡（网页 diaryCardLite 同款：头像 40 + 名 + 日期 + 全文 +
@@ -3685,7 +3525,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
               !quoteFriendsOnlyAllowedEntryIds.contains(entryId),
               !quoteFriendsOnlyPendingEntryIds.contains(entryId) else { return }
         quoteFriendsOnlyPendingEntryIds.insert(entryId)
-        let tab = quotePanelTab
         let requestEpoch = BearyAPI.shared.authEpoch
         let requestAccountId = BearyAPI.shared.authAccountId
         BearyAPI.shared.fetchFollowState(userId: authorId) { [weak self] stateResult in
@@ -3702,8 +3541,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 }()
                 guard mutual else { return }
                 self.quoteFriendsOnlyAllowedEntryIds.insert(entryId)
-                guard self.quotePanelOpen, tab == self.quotePanelTab else { return }
-                if let cached = self.quotePanelCache[tab], cached.contains(where: { $0.id == entryId }) {
+                guard self.quotePanelOpen else { return }
+                if let cached = self.quotePanelCachedEntries, cached.contains(where: { $0.id == entryId }) {
                     self.renderQuotePanelRows(entries: cached)
                 } else if self.quotePanelRowEntries.contains(where: { $0.id == entryId }) {
                     self.renderQuotePanelRows(entries: self.quotePanelRowEntries)
@@ -3794,7 +3633,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             }
             refreshQuoteSection()
             updatePublishState()
-            if let cached = quotePanelCache[quotePanelTab] {
+            if let cached = quotePanelCachedEntries {
                 renderQuotePanelRows(entries: cached)
             } else {
                 loadQuotePanelTab()

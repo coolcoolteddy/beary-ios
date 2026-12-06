@@ -26,10 +26,11 @@ import CoreImage
 //   diary_count, likes_received, emotes_received, emotes_total, plus, plus_free,
 //   signature}；by-handle 另可能带 moved_from / moved_to（30 天内改名信号）。
 //   两接口均为公开数据、免登录；查不到人返回 404。
-// - 三标签列表接 GET /beary/api/entries（BearyAPI.fetchEntries 既有方法）：
-//   日记 scope=author + author_id、赞过 scope=author_liked + author_id（两者公开、免登录）、
-//   收藏 scope=saved（仅登录本人，服务端按 bm.created_at 排序；未登录 401）。
-//   游标：日记 / 赞过用 before=created_at + before_id；收藏用 before=bm_at + before_id。
+// - 两标签列表接 GET /beary/api/entries（BearyAPI.fetchEntries 既有方法）：
+//   日记 scope=author + author_id（公开、免登录）、收藏 scope=saved
+//   （仅登录本人，服务端按 bm.created_at 排序；未登录 401）。
+//   游标：日记用 before=created_at + before_id；收藏用 before=bm_at + before_id。
+//   赞过 scope=author_liked 已随社交死（2026-12-06 本地优先收窄）。
 //   每页 limit=50（与网页 pfFetch 同口径）。
 // - B3 已删：本文件不含该条目视图、不为它单独拉取、不引用标签列表之外的字段。
 // - 回调约定（容器接线，本文件只定义）：列表行点按走 onOpenEntry；
@@ -72,13 +73,6 @@ struct BearyUserProfile: Decodable {
     /// 编辑资料页签名行，见 BearyEditProfileViewController；写口为 accounts
     /// Worker PUT /api/account/profile 的 signature 字段，分支待补，见 PR 说明）。
     var signature: String?
-    /// 拉黑双向提示（2026-11-28）：个人页 payload 恒带两个方向标记——
-    /// blocked_by_author（对方拉黑了我）／blocked_by_me（我拉黑了对方），
-    /// 可能同时为 true；本人自看与游客恒为 false。convertFromSnakeCase 直解。
-    var blockedByAuthor: Bool?
-    var blockedByMe: Bool?
-    /// 任一方向拉黑即不显示对方日记列表（见 showsBlockedPlaceholder）。
-    var isBlockedEither: Bool { (blockedByAuthor ?? false) || (blockedByMe ?? false) }
     /// 城市（只显市）：日记 Worker 公开资料读口下发（服务端加城市字段的
     /// diff 待部署，未下发时为 nil）；本页只做展示，无值时整行不出现。
     var city: String?
@@ -114,8 +108,6 @@ struct BearyUserProfile: Decodable {
         case movedFrom
         case movedTo
         case signature
-        case blockedByAuthor
-        case blockedByMe
         case city
     }
 }
@@ -249,7 +241,6 @@ class BearyProfileViewController: UIViewController {
 
     enum ProfileTab {
         case diary
-        case liked
         case saved
     }
 
@@ -314,7 +305,6 @@ class BearyProfileViewController: UIViewController {
     private var profileDeleted = false
     private var currentTab: ProfileTab = .diary
     private var diaryEntries: [Entry] = []
-    private var likedEntries: [Entry] = []
     private var savedEntries: [Entry] = []
     /// 6A gotoEntry 定位挂起：他人主页日记 tab 里的目标 id；切走 tab 即作废。
     private var pendingLocateEntryId: String?
@@ -323,7 +313,6 @@ class BearyProfileViewController: UIViewController {
     private var pendingDirectEntry: Entry?
     private var directLandedEntries: [String: Entry] = [:]
     private var diaryHasMore = true
-    private var likedHasMore = true
     private var savedHasMore = true
     /// 提速：标签首屏与翻页共用页大小 50 → 20（首屏、翻页、后台回填、
     /// hasMore 判定全走本常量；照片墙溢出页与模块全量语料各有自己的
@@ -385,11 +374,10 @@ class BearyProfileViewController: UIViewController {
     /// 摘下退场动画在途的 key（按篇）：动画播完前不发该篇的下一只切换，
     /// 动画完再补发（卡片侧同款口径；按 key 记，支持连续摘两只）。
     private var emoteRemovalStagedKeys: [String: Set<String>] = [:]
-    private var pubBusyIds: Set<String> = []
     /// 置顶全局互斥（第九轮 06）：同一时刻只允许一篇置顶／取消置顶在途。
     /// 旧 pinBusyIds 只按单篇防重复，两篇不同日记可同时在途、后回包会把先
     /// 成功的顶掉，个人页可同时显示两篇置顶；现改为整页一把锁，在途期间
-    /// 其他置顶／取消置顶点按一律忽略（pubBusyIds 同款静默忽略口径）。
+    /// 其他置顶／取消置顶点按一律忽略（静默忽略口径）。
     /// 确认弹窗期间不占位，确认后发请求时才占位。
     private var pinBusy = false
     // MARK: - 批 D 个性化模块状态（语料 = 作者 scope 全量分页结果，只走已有字段聚合）
@@ -509,17 +497,13 @@ class BearyProfileViewController: UIViewController {
     }
 
     /// 审计-个人页设置：互关判定（主列表 / 照片区 / 脚部模块过滤共用）。
-    /// followState 未拉到时按非互关 fail-closed；状态翻转时 refreshFollowState
-    /// 负责重拉日记 tab，过滤不滞后于旧状态。
-    private var isMutualFriend: Bool {
-        if case .mutual = followState { return true }
-        return false
-    }
+    /// 2026-12-06 本地优先收窄：关注／好友全删，互关不再存在，恒为 false；
+    /// 调用方传参口径不动，过滤逻辑按非互关走。
+    private var isMutualFriend: Bool { false }
 
     private var currentEntries: [Entry] {
         switch currentTab {
         case .diary: return diaryEntries
-        case .liked: return likedEntries
         case .saved: return savedEntries
         }
     }
@@ -527,19 +511,18 @@ class BearyProfileViewController: UIViewController {
     private var currentHasMore: Bool {
         switch currentTab {
         case .diary: return diaryHasMore
-        case .liked: return likedHasMore
         case .saved: return savedHasMore
         }
     }
 
-    // MARK: - 批 C：展示层（日记截断 3 篇 + 照片区；模型 diary/liked/saved 一字不动）
+    // MARK: - 批 C：展示层（日记截断 3 篇 + 照片区；模型 diary/saved 一字不动）
 
     /// 单篇是否计入“最新 3 篇 / 照片区”：排除私密占位、纯心情未写字项
     /// （无正文、无标题、无图、无引用）；他人页只计公开篇（服务端已过滤，
     /// 这里再守一道，isPublic 缺失按非公开算）。
     /// 审计-个人页设置（与脚部模块 visibleEntries 统一口径）：非作者视角下
-    /// 仅好友篇只在互关时放行（isMutualFriend 由调用方按实时 followState 传，
-    /// 未拉到状态时按非互关 fail-closed）；单向关注、陌生人一律排除。
+    /// 仅好友篇只在互关时放行（isMutualFriend 恒为 false，见本页同名属性；
+    /// 2026-12-06 本地优先收窄：关注／好友全删，互关不再存在）。
     /// 服务端 scope 口径仍需抓包核对，App 侧不依赖服务端单点过滤。
     static func isProfileDiaryDisplayable(entry: Entry, isOwnProfile: Bool, isMutualFriend: Bool = false) -> Bool {
         if entry.placeholder == true { return false }
@@ -996,147 +979,14 @@ class BearyProfileViewController: UIViewController {
         return buttonValue
     }()
 
-    /// 好友第一期（关注/回关模型）：他人主页关注钮（A 版小 pill，2026-11-28 Li 定：
-    /// 28 高、圆角 single 12 长方形、15pt 纯文字、无图标；未关注／回关墨底白字，
-    /// 已关注／互关 surface2 底墨字，黑只留在需要点的态）。定宽＋乐观更新：
-    /// 四态按最宽一态定宽（点按后尺寸恒定，左侧私信钮不被顶），定宽下限 80
-    /// （截屏 logo 可见内容宽 71.2，见 BearyScreenshotLogoView）；
-    /// 点按乐观先行（点赞同款代次＋失败回滚＋拒绝动效），状态切换只走交叉淡入（transform／opacity）。
-    /// 状态机（状态一律调 state 接口实时取）：无关系→“关注”；
-    /// 我关他未互关→“已关注”（点按进取关确认）；他关我我未关→“回关”（点按即互关）；
-    /// 互关→“互关”（点按进取关确认）；任一方向拉黑（我方拉黑可查，对方拉黑我以
-    /// 后端拒绝兜底）/ 游客 / 本人 → 隐藏。
-    private lazy var followButton: UIButton = {
-        let buttonValue = UIButton(type: .system)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitleColor(BearyColors.bg, for: .normal)
-        buttonValue.titleLabel?.font = BearyDynamicType.smallBodyFont()
-        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        buttonValue.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
-        buttonValue.layer.borderWidth = 0
-        buttonValue.backgroundColor = BearyColors.ink
-        buttonValue.clipsToBounds = true
-        buttonValue.layer.cornerRadius = BearyCorners.single
-        buttonValue.addTarget(self, action: #selector(followButtonTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
 
-    /// 他人主页关注钮的截屏 logo 容器（Threads 同款，见 BearyScreenshotLogoView）：
-    /// 关注钮画进密码框图层、底下垫官方横版 logo（LogoHorizontal，熊左＋beary
-    /// 字右，深浅随 imageset 走）；屏幕上只看到关注钮，截屏时该位置显示横版
-    /// logo。盖住 logo 的是密码框容器这条底色条（宽锚按钮宽、按钮正好贴满
-    /// 条，logo 可见内容 76.8 比按钮窄、右对齐落在条内），不是按钮本身。
-    /// 显隐与定宽一律走容器——按钮自身永不隐藏（藏按钮会把 logo 露出来）。
-    /// 只包这一处（他人主页关注钮），其余按钮不动。
-    private lazy var followButtonContainer: BearyScreenshotLogoView = {
-        let containerValue = BearyScreenshotLogoView(logoImageName: "LogoHorizontal", content: followButton)
-        containerValue.isHidden = true
-        return containerValue
-    }()
 
-    /// 私信开放四档：他人主页私信钮（关注钮左侧同中心线、30×30，官方 icon_comment 空气泡；
-    /// 视觉 30，BearyHit44Button 命中区仍扩到 44）。
-    /// 只属他人主页：本人/游客/拉黑/无权限一律隐藏；可见性由 can 接口决定（见 refreshDMCan）。
-    private lazy var dmButton: BearyHit44Button = {
-        let buttonValue = BearyHit44Button(type: .system)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setImage(BearyIconImages.image(named: "icon_comment", pointSize: 19), for: .normal)
-        buttonValue.tintColor = BearyColors.ink
-        buttonValue.accessibilityLabel = "私信"
-        buttonValue.addTarget(self, action: #selector(dmButtonTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        buttonValue.isHidden = true
-        return buttonValue
-    }()
 
-    /// 私信钮 can 结果（nil = 未查到/查失败，按钮保持隐藏，不把失败画成可私信）。
-    private var dmCan: Bool?
-    private var dmCanLoading = false
-    /// can 首轮查失败标记——失败后骨架不再占位（按钮按既有口径隐藏）；
-    /// 下一次重查开始时清掉，骨架在重查往返里重新占位。
-    private var dmCanLoadFailed = false
 
-    /// 关注／私信钮首帧骨架（2026-11-28 延迟修）：状态未到前先占位，不谎报
-    /// 状态、不跳布局。骨架是按钮的子视图、钉满按钮 bounds——按钮尺寸
-    /// （样式支改 28／30 后）变了骨架自动跟上，不写死任何一档；骨架在按钮
-    /// 内部，随密码框子树走，截屏时同按钮一起被抹掉、logo 正常露出；
-    /// 屏幕上骨架不透明，盖住按钮与底下 logo 条，不复发 logo 漏出。
-    private lazy var followButtonSkeletonView: UIView = {
-        let skeleton = UIView()
-        skeleton.translatesAutoresizingMaskIntoConstraints = false
-        skeleton.backgroundColor = BearyColors.surface2
-        skeleton.layer.cornerRadius = BearyCorners.single
-        skeleton.isUserInteractionEnabled = false
-        skeleton.isHidden = true
-        followButton.addSubview(skeleton)
-        NSLayoutConstraint.activate([
-            skeleton.topAnchor.constraint(equalTo: followButton.topAnchor),
-            skeleton.bottomAnchor.constraint(equalTo: followButton.bottomAnchor),
-            skeleton.leadingAnchor.constraint(equalTo: followButton.leadingAnchor),
-            skeleton.trailingAnchor.constraint(equalTo: followButton.trailingAnchor),
-        ])
-        return skeleton
-    }()
 
-    private lazy var dmButtonSkeletonView: UIView = {
-        let skeleton = UIView()
-        skeleton.translatesAutoresizingMaskIntoConstraints = false
-        skeleton.backgroundColor = BearyColors.surface2
-        skeleton.layer.cornerRadius = BearyCorners.single
-        skeleton.isUserInteractionEnabled = false
-        skeleton.isHidden = true
-        dmButton.addSubview(skeleton)
-        NSLayoutConstraint.activate([
-            skeleton.topAnchor.constraint(equalTo: dmButton.topAnchor),
-            skeleton.bottomAnchor.constraint(equalTo: dmButton.bottomAnchor),
-            skeleton.leadingAnchor.constraint(equalTo: dmButton.leadingAnchor),
-            skeleton.trailingAnchor.constraint(equalTo: dmButton.trailingAnchor),
-        ])
-        return skeleton
-    }()
 
-    /// 好友第一期：当前目标用户的关注态（nil = 未拉取；拉取失败时按钮保持隐藏，
-    /// 不把“未拉到”画成“可关注”）。目标 id 以 profile 解析值为准（handle 目标
-    /// 解析前不拉取、不渲染）。
-    private var followState: BearyFollowState?
-    /// 第三轮第 6 项：关注态首轮加载失败标记——无确认态时 applyFollowButton
-    /// 按未关注态显位（点按重试刷新），不再直接藏按钮；成功到达即清掉。
-    private var followStateFirstLoadFailed = false
-    private var followStateLoading = false
-    private var followBlockedByMe = false
 
-    /// 关注钮乐观更新（点赞同款）：confirmedFollowState 为最后服务端确认态，
-    /// 失败回滚到它（不是点按前的中间态）；followActionSeq 为点按代次，
-    /// 过期在途回包一律丢弃，不得覆盖更新的点按态。
-    private var confirmedFollowState: BearyFollowState?
-    private var followActionSeq = 0
-    /// 关注串行（数据同步审阅 #4，详情页 submitLike 同款）：一次只发一个
-    /// 写请求；在途点按只记最新目标态，回包后按最新意图补发一次，抵消时不发。
-    private var followInFlight = false
-    private var pendingFollowTarget: (authorId: Int, target: BearyFollowState)?
-    /// 关注钮上次实际渲染的态（跨帧动画判定用：只在已可见且态真变时播切换动效）。
-    private var renderedFollowState: BearyFollowState?
-    /// 关注钮四态定宽约束：按四态最宽一态定宽，点按后尺寸恒定，左侧私信钮不再被顶。
-    /// 宽版截屏 logo：容器宽锚到按钮宽上（widthAnchor = followButton.widthAnchor，
-    /// 只建一次、随动态字号走），默认字号下两者都是约 80：容器 294–374，按钮
-    /// 正好贴满容器；私信钮锚容器左缘外 8pt、右缘 286（容器窄了，私信钮跟着右移）。
-    private var followButtonContainerWidthConstraint: NSLayoutConstraint?
-    private var followButtonWidthConstraint: NSLayoutConstraint?
-    private var followButtonMeasuredCategory: UIContentSizeCategory?
 
-    /// 关注钮四态映射（A 版小 pill，单源：渲染与定宽测量共用，改一处即两处生效）：
-    /// 纯文字，无图标。文案走 NSLocalizedString，与详情页同 key（中文与详情页现行值一致）。
-    private struct FollowButtonConfig {
-        let title: String
-        let accessibilityLabel: String
-    }
-    private static let followButtonConfigs: [BearyFollowState: FollowButtonConfig] = [
-        .none: FollowButtonConfig(title: NSLocalizedString("follow.button.follow", comment: ""), accessibilityLabel: NSLocalizedString("follow.button.follow", comment: "")),
-        .following: FollowButtonConfig(title: NSLocalizedString("follow.button.following", comment: ""), accessibilityLabel: NSLocalizedString("follow.button.following.accessibility", comment: "")),
-        .followedBy: FollowButtonConfig(title: NSLocalizedString("follow.button.followedBy", comment: ""), accessibilityLabel: NSLocalizedString("follow.button.followedBy", comment: "")),
-        .mutual: FollowButtonConfig(title: NSLocalizedString("follow.button.mutual", comment: ""), accessibilityLabel: NSLocalizedString("follow.button.mutual.accessibility", comment: "")),
-    ]
 
     private let nameLabel: UILabel = {
         let labelValue = UILabel()
@@ -1246,23 +1096,12 @@ class BearyProfileViewController: UIViewController {
         return buttonValue
     }()
 
-    /// iCity：他人主页顶栏“更多”钮（官方 icon_more，24pt；本人主页隐藏，见 applyMode）。
-    private lazy var topMoreButton: UIButton = {
-        let buttonValue = UIButton(type: .system)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setImage(BearyIconImages.image(named: "icon_more", pointSize: 24), for: .normal)
-        buttonValue.tintColor = BearyColors.ink
-        buttonValue.accessibilityLabel = "更多"
-        buttonValue.addTarget(self, action: #selector(topMoreButtonTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
-
-    /// iCity：拉黑成功后容器接线（离页 + 刷新信息流）；容器未接线时本页清列表兜底。
-    var onBlockedUser: ((Int) -> Void)?
-
     /// 私信开放四档：他人主页私信钮点按，容器接线到聊天页。
     var onOpenDMChat: ((BearyAPI.FriendUser) -> Void)?
+
+    /// 2026-12-06 本地优先收窄：拉黑已死，本回调不再触发，只留作容器接线口
+    /// （SceneDelegate.swift:3735、4568 仍赋值）；SceneDelegate 清理后可删。
+    var onBlockedUser: ((Int) -> Void)?
 
     // MARK: - 头像行动作：齿轮（仅本人）；头像行分享已按 1:1 去掉，modal 态走顶栏分享
 
@@ -1927,9 +1766,6 @@ class BearyProfileViewController: UIViewController {
         return button
     }()
 
-    private lazy var likedTabButton: UIButton = {
-        return makeTabButton(title: "赞过", iconName: "icon_heart", action: #selector(likedTabTapped))
-    }()
 
     private lazy var savedTabButton: UIButton = {
         return makeTabButton(title: "收藏", iconName: "icon_bookmark", action: #selector(savedTabTapped))
@@ -2279,12 +2115,6 @@ class BearyProfileViewController: UIViewController {
     // MARK: - 生命周期
 
     deinit {
-        NotificationCenter.default.removeObserver(self, name: .bearyDidReportEntry, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .bearyDidBlockUser, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .bearyDidReportUser, object: nil)
-        // 审计-个人页设置：补注销 bearyFriendsChanged（viewDidLoad 注册、
-        // 此前 deinit 漏注销；广播到达已释放实例不再投递）。
-        NotificationCenter.default.removeObserver(self, name: .bearyFriendsChanged, object: nil)
         // r17-C7：补注销跨日通知（与 viewDidLoad 注册配对）。
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.significantTimeChangeNotification, object: nil)
@@ -2308,13 +2138,6 @@ class BearyProfileViewController: UIViewController {
         buildModuleDrawer()
         buildModulePeek()
         view.bringSubviewToFront(topBarView)
-        // iCity：举报/拉黑广播——本页同步清掉对应条目（拉黑本页作者时离页由 onBlockedUser 容器接线）。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleReportedEntryNotification(_:)), name: .bearyDidReportEntry, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidBlockUser, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidReportUser, object: nil)
-        // 好友第一期：别处接受/删友后，本页关系态与日记列表同步重拉（断友后
-        // 对方仅好友篇立即消失，不靠旧缓存）。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleFollowChangedNotification(_:)), name: .bearyFriendsChanged, object: nil)
         // 给明年的自己：回前台或系统时间显著变化（跨日 / 改时间）时复核送达日，
         // 刚到期的那句滑入「已送达」（见 pastSelfRecheckDue，不走全量重建）。
         NotificationCenter.default.addObserver(self, selector: #selector(pastSelfRecheckDue(_:)), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -2356,15 +2179,11 @@ class BearyProfileViewController: UIViewController {
                 plusFree: me.plusFree,
                 movedFrom: nil,
                 movedTo: nil,
-                signature: nil,
-                blockedByAuthor: nil,
-                blockedByMe: nil
+                signature: nil
             )
             applyProfile()
             renderSignature()
         }
-        // 首帧提速：关注态／can 不等资料头，先并行发；有缓存先画、无缓存放骨架。
-        prepareFollowButtonsEarly()
         loadProfile()
         loadProfileSnapshot()
         // r17-C7：冷开个人页先显上次的统计数字（语料未到齐前的快照首屏）。
@@ -3296,19 +3115,15 @@ class BearyProfileViewController: UIViewController {
     private func buildTopBar() {
         view.addSubview(topBarView)
         // 返回钮＋标题在 BearyTopBar 内部已建好并布好约束；本页只加右侧
-        // 更多／分享钮，并把标题尾缘收到更多钮左侧（栏内默认尾缘是栏右 −16）。
-        topBarView.addSubview(topMoreButton)
+        // 分享钮，并把标题尾缘收到分享钮左侧（栏内默认尾缘是栏右 −16）。
+        // 2026-12-06 本地优先收窄：他人页更多钮（举报／拉黑菜单）已删。
         topBarView.addSubview(topShareButton)
         NSLayoutConstraint.activate([
             topBarTopToSafeAreaConstraint,
             topBarLeadingConstraint,
             topBarTrailingConstraint,
             topBarHeightConstraint,
-            topBarView.titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: topMoreButton.leadingAnchor, constant: -BearySpace.sm),
-            topMoreButton.trailingAnchor.constraint(equalTo: topShareButton.leadingAnchor, constant: -BearySpace.sm),
-            topMoreButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
-            topMoreButton.widthAnchor.constraint(equalToConstant: 44),
-            topMoreButton.heightAnchor.constraint(equalToConstant: 44),
+            topBarView.titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: topShareButton.leadingAnchor, constant: -BearySpace.sm),
             topShareButton.trailingAnchor.constraint(equalTo: topBarView.trailingAnchor, constant: -BearySpace.lg),
             topShareButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
             topShareButton.widthAnchor.constraint(equalToConstant: 44),
@@ -3339,8 +3154,6 @@ class BearyProfileViewController: UIViewController {
             // 再重算脚部高度。
             updateStatsGridLayout()
             refreshFooter()
-            // 关注钮定宽跟字号走：延后一帧重算，等系统字号传播到 label 字体后再量。
-            DispatchQueue.main.async { [weak self] in self?.updateFollowButtonFixedWidth() }
         }
     }
 
@@ -3369,8 +3182,6 @@ class BearyProfileViewController: UIViewController {
         avatarContainerView.addSubview(avatarLetterLabel)
         avatarContainerView.addSubview(avatarRetryButton)
         headerView.addSubview(editButton)
-        headerView.addSubview(followButtonContainer)
-        headerView.addSubview(dmButton)
         headerView.addSubview(gearButton)
         headerView.addSubview(headerShareButton)
         headerView.addSubview(nameLabel)
@@ -3398,7 +3209,6 @@ class BearyProfileViewController: UIViewController {
         wallContainer.addSubview(wallTotalLabel)
         wallScrollView.addSubview(wallStack)
         tabsContainer.addSubview(diaryTabButton)
-        tabsContainer.addSubview(likedTabButton)
         tabsContainer.addSubview(savedTabButton)
         tabsContainer.addSubview(tabsBorder)
         tabsContainer.addSubview(tabsUnderline)
@@ -3467,16 +3277,6 @@ class BearyProfileViewController: UIViewController {
             editButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -16),
             editButton.bottomAnchor.constraint(equalTo: avatarImageView.bottomAnchor),
             editButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
-            // 好友钮锚点改为名字行中心（v5 定版）、右缘 -16：本人页隐藏、他人页独占该位。
-            // 截屏 logo 宽版：锚点落容器上；容器宽锚按钮宽，默认字号下 294–374，按钮贴满容器，私信钮右缘 286。
-            followButtonContainer.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -16),
-            followButtonContainer.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
-            followButtonContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
-            // 私信钮贴关注钮左侧同中心线（隐藏钮仍参与布局，锚点有效，见好友钮注释）。
-            dmButton.trailingAnchor.constraint(equalTo: followButtonContainer.leadingAnchor, constant: -8),
-            dmButton.centerYAnchor.constraint(equalTo: followButtonContainer.centerYAnchor),
-            dmButton.widthAnchor.constraint(equalToConstant: 30),
-            dmButton.heightAnchor.constraint(equalToConstant: 30),
             gearButton.trailingAnchor.constraint(equalTo: editButton.leadingAnchor, constant: -8),
             gearButton.centerYAnchor.constraint(equalTo: editButton.centerYAnchor),
             gearButton.widthAnchor.constraint(equalToConstant: 40),
@@ -3570,10 +3370,7 @@ class BearyProfileViewController: UIViewController {
             diaryTabButton.leadingAnchor.constraint(equalTo: tabsContainer.leadingAnchor),
             diaryTabButton.topAnchor.constraint(equalTo: tabsContainer.topAnchor),
             diaryTabButton.bottomAnchor.constraint(equalTo: tabsContainer.bottomAnchor),
-            likedTabButton.leadingAnchor.constraint(equalTo: diaryTabButton.trailingAnchor, constant: 4),
-            likedTabButton.topAnchor.constraint(equalTo: tabsContainer.topAnchor),
-            likedTabButton.bottomAnchor.constraint(equalTo: tabsContainer.bottomAnchor),
-            savedTabButton.leadingAnchor.constraint(equalTo: likedTabButton.trailingAnchor, constant: 4),
+            savedTabButton.leadingAnchor.constraint(equalTo: diaryTabButton.trailingAnchor, constant: 4),
             savedTabButton.topAnchor.constraint(equalTo: tabsContainer.topAnchor),
             savedTabButton.bottomAnchor.constraint(equalTo: tabsContainer.bottomAnchor),
             tabsBorder.leadingAnchor.constraint(equalTo: tabsContainer.leadingAnchor),
@@ -3683,11 +3480,11 @@ class BearyProfileViewController: UIViewController {
     }
 
     /// 模型行数（与 numberOfRowsInSection 同口径）：骨架屏恒 3 行，否则
-    /// 展示行 + 更多按钮行 + 空占位行 + 拉黑提示行。layoutHeaderForced
+    /// 展示行 + 更多按钮行 + 空占位行。layoutHeaderForced
     /// 的行数一致性守卫用，不走 cell 创建、无副作用。
     private func expectedProfileRowCount() -> Int {
         if showingProfileSkeleton { return profileSkeletonRowCount }
-        return displayedEntries.count + (diaryMoreButtonVisible ? 1 : 0) + (showsOwnEmptyPlaceholder ? 1 : 0) + (showsBlockedPlaceholder ? 1 : 0)
+        return displayedEntries.count + (diaryMoreButtonVisible ? 1 : 0) + (showsOwnEmptyPlaceholder ? 1 : 0)
     }
 
     private func layoutHeaderForced(widthValue: CGFloat) {
@@ -3793,19 +3590,6 @@ class BearyProfileViewController: UIViewController {
         let own = isOwnProfile
         editButton.isHidden = !own
         gearButton.isHidden = !own
-        // 关注钮只属他人主页：本人、游客（viewer 为空）一律隐藏；拉黑态由
-        // refreshFollowState 按 state 接口复核（未到前先隐藏，不抢先画“关注”）。
-        // 第三轮第 6 项：首轮失败占位态不在此藏按钮（applyFollowButton 显位）。
-        // 截屏 logo 版：显隐走容器（藏按钮会把底下 logo 露出来）。
-        // 只藏不显：显由 applyFollowButton 在按钮配好（标题／图标／定宽）后做；
-        // 这里一旦按旧 followState 抢先显位，按钮未配好、条还是 0 宽，logo 会
-        // 按错位算出来且不再纠正（2026-11-25 截屏 logo 漏出事故）。
-        if own || viewerUserIdValue == nil || followBlockedByMe || (followState == nil && !followStateFirstLoadFailed) {
-            followButtonContainer.isHidden = true
-        }
-        updateDMButton()
-        // iCity：更多菜单只属他人主页（举报/拉黑均以他人为对象）。
-        topMoreButton.isHidden = own
         savedTabButton.isHidden = !own
         if !own && currentTab == .saved {
             currentTab = .diary
@@ -3819,489 +3603,13 @@ class BearyProfileViewController: UIViewController {
         }
     }
 
-    // MARK: - 好友第一期：他人主页关注状态机（关注/回关模型）
-
-    @objc private func handleFollowChangedNotification(_ note: Notification) {
-        refreshFollowState()
-        // 关注/取关改变档位 followers/friends 的 can 结果，重查私信钮。
-        refreshDMCan()
-        // 关系变化可能改变本页可见日记（取关后仅好友篇消失、回关后出现）：
-        // 列表强制重拉一遍，资料头不动。
-        // 审计第 7 项残留：旧路 loadTab 非空表走 since（只前插新篇、旧行
-        // 不复核），取关后仅好友旧行残留，失败又保留旧模型；故本路置位
-        // 权限全量标记，loadTab 内先清当前 tab 模型再全量首拉（见 loadTab）。
-        if !isOwnProfile {
-            tabPermissionChangedNeedsFullReload = true
-            loadTab(forceReload: true)
-        }
-    }
-
-    /// 关注态拉取：目标 id 以 profile 解析值为准；本人/游客不拉（按钮恒藏）。
-    /// 状态一律调 state 接口实时取；我方拉黑走 BearyBlockedStore 同步查（登录时
-    /// 已全量拉取）。失败时按钮保持隐藏（不把失败画成可关注）；成功后按状态机渲染。
-    private func refreshFollowState() {
-        guard !isOwnProfile, viewerUserIdValue != nil,
-              let targetId = profile?.profileIdValue ?? targetUserIdValue,
-              !followStateLoading else {
-            if isOwnProfile || viewerUserIdValue == nil { followButtonContainer.isHidden = true }
-            updateButtonSkeletons()
-            return
-        }
-        followStateLoading = true
-        followBlockedByMe = BearyBlockedStore.isBlocked(targetId)
-        // 点按代次快照：在途点按已更新时，过期刷新回包不得覆盖新态。
-        let requestGeneration = followActionSeq
-        // 审计 r7 ⑤：关注态同时记观看者代次——切号后旧回包丢弃，不把
-        // 旧观看者的关注 / 互关态写回新账号的页。
-        let requestViewerGeneration = viewerGeneration
-        BearyAPI.shared.fetchFollowState(userId: targetId) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.followStateLoading = false
-                guard requestGeneration == self.followActionSeq else { return }
-                guard requestViewerGeneration == self.viewerGeneration else { return }
-                switch result {
-                case .success(let state):
-                    // 审计-个人页设置：互关翻转改变日记过滤（仅好友篇显隐），
-                    // 状态到达时若日记 tab 已按旧状态渲染过，须重拉一次，
-                    // 否则互关后仅好友篇仍被旧过滤挡住（或取关后仍残留）。
-                    // 初次拉取时日记 tab 尚未渲染（diaryEntries 为空）不重拉，
-                    // 后续 loadTab 本就按新状态过滤，不多发一次请求。
-                    let previousMutual: Bool
-                    if case .mutual = self.followState { previousMutual = true } else { previousMutual = false }
-                    let newState = BearyFollowState(response: state)
-                    self.followState = newState
-                    self.confirmedFollowState = newState
-                    // 上次确认态缓存：下次进页先画它、后台重验纠正。
-                    if let viewerId = self.viewerUserIdValue {
-                        BearyFriends.BearyFollowStateCache.save(newState, viewerId: viewerId, targetId: targetId)
-                    }
-                    // 第三轮第 6 项：成功到达即清占位标记。
-                    self.followStateFirstLoadFailed = false
-                    let newMutual: Bool
-                    if case .mutual = newState { newMutual = true } else { newMutual = false }
-                    if !self.isOwnProfile, previousMutual != newMutual, !self.diaryEntries.isEmpty {
-                        // 审计第 7 项残留：互关翻转同为权限变化，与广播路同口径
-                        // 置位，loadTab 内先清模型再全量首拉，不走 since。
-                        self.tabPermissionChangedNeedsFullReload = true
-                        self.loadTab(forceReload: true)
-                    }
-                case .failure:
-                    // 第三轮第 6 项：首轮（尚无确认态）失败不再直接藏按钮——
-                    // 立占位标记，applyFollowButton 按未关注态显位、点按重试；
-                    // 已有态时刷新失败仍不清空、不隐藏（同旧口径）。
-                    // 失败 toast 只在首次置位时弹一次，重复失败不再刷屏。
-                    if self.followState == nil {
-                        if !self.followStateFirstLoadFailed {
-                            BearyToast.show(in: self.view, message: NSLocalizedString("profile.follow_state_load_failed", comment: ""))
-                        }
-                        self.followStateFirstLoadFailed = true
-                    }
-                    break
-                }
-                self.applyFollowButton()
-                self.updateDMButton()
-            }
-        }
-    }
-
-    /// 首帧提速（2026-11-28 延迟修）：资料回包前就把关注态／can 两路并行
-    /// 发出去，不等资料头解析；定宽是纯量算，先算一次让容器与骨架首帧
-    /// 就是最终尺寸；上次确认态有缓存先画、后台重验纠正。
-    private func prepareFollowButtonsEarly() {
-        updateFollowButtonFixedWidth()
-        applyCachedFollowStateIfNeeded()
-        refreshFollowState()
-        refreshDMCan()
-        updateButtonSkeletons()
-    }
-
-    /// 上次确认态先画：缓存按（观看者，目标）分键，切号即 miss；有缓存才
-    /// 画，无缓存走骨架；拉黑目标不画缓存（以 refreshFollowState 复核为准）。
-    private func applyCachedFollowStateIfNeeded() {
-        guard followState == nil,
-              !isOwnProfile,
-              let viewerId = viewerUserIdValue,
-              let targetId = profile?.profileIdValue ?? targetUserIdValue,
-              !BearyBlockedStore.isBlocked(targetId),
-              let cached = BearyFriends.BearyFollowStateCache.load(viewerId: viewerId, targetId: targetId) else { return }
-        followState = cached
-        confirmedFollowState = cached
-        applyFollowButton()
-    }
-
-    /// 首帧骨架显隐总闸：关注态／can 未到前先占位，到了就 0.26s 淡出真按钮。
-    /// 骨架只在“按钮终将出现、只差一次网络往返”时出现：本人／游客／拉黑／
-    /// 已注销／远程关 dm 时不占位；首轮失败占位态（applyFollowButton 已显
-    /// “关注”重试）不占位；can 查失败后不占位（按钮按既有口径隐藏）。
-    private func updateButtonSkeletons() {
-        let showFollowSkeleton = !isOwnProfile
-            && viewerUserIdValue != nil
-            && !followBlockedByMe
-            && !profileDeleted
-            && followState == nil
-            && !followStateFirstLoadFailed
-        let showDMSkeleton = !isOwnProfile
-            && viewerUserIdValue != nil
-            && !followBlockedByMe
-            && !profileDeleted
-            && dmCan == nil
-            && !dmCanLoadFailed
-            && !BearyForceUpdateCenter.shared.isFeatureDisabled(.dm)
-        setSkeletonVisible(followButtonSkeletonView, visible: showFollowSkeleton)
-        setSkeletonVisible(dmButtonSkeletonView, visible: showDMSkeleton)
-        // 骨架在按钮内部：容器／私信钮藏着骨架也出不来。骨架要显时把容器与
-        // 私信钮先放出来（骨架不透明盖住图标与 logo 条，屏幕上只见灰 pill）。
-        if showFollowSkeleton {
-            followButtonContainer.isHidden = false
-        } else if followState == nil && !followStateFirstLoadFailed {
-            followButtonContainer.isHidden = true
-        }
-        if showDMSkeleton {
-            dmButton.isHidden = false
-        } else if dmCan != true {
-            dmButton.isHidden = true
-        }
-    }
-
-    /// 骨架显隐：显即刻到位（首帧不能再淡入一次）；隐走 0.26s 淡出，真按钮
-    /// 在骨架下已配好，淡出即淡入。淡出途中又显骨架时 completion 不得把
-    /// 新骨架藏掉（finished／alpha 双守卫＋显时先清在途动画）。
-    private func setSkeletonVisible(_ skeleton: UIView, visible: Bool) {
-        if visible {
-            skeleton.layer.removeAllAnimations()
-            skeleton.alpha = 1
-            skeleton.isHidden = false
-            return
-        }
-        guard !skeleton.isHidden else { return }
-        if skeleton.alpha == 0 {
-            skeleton.isHidden = true
-            skeleton.alpha = 1
-            return
-        }
-        UIView.animate(withDuration: BearyMotion.normal, animations: {
-            skeleton.alpha = 0
-        }, completion: { finished in
-            if finished, skeleton.alpha == 0 {
-                skeleton.isHidden = true
-                skeleton.alpha = 1
-            }
-        })
-    }
-
-    private func applyFollowButton(animated: Bool = false) {
-        // 第三轮第 6 项：首轮失败占位——无确认态但有失败标记时按未关注态显位，
-        // 标题仍是“关注”，点按走重试（见 followButtonTapped 占位分支）。
-        let isPlaceholder = followState == nil && followStateFirstLoadFailed
-        let effectiveState = followState ?? (isPlaceholder ? .none : nil)
-        // 开发者模式关注态速切（仅内存，只改渲染；共享入口 BearyFollowButton）。
-        // 真实态仍在 followState / confirmedFollowState 里，点按已禁（见 followButtonTapped）。
-        let overrideState = BearyFollowButton.devOverrideState()
-        let displayState = overrideState ?? effectiveState
-        guard !isOwnProfile, viewerUserIdValue != nil, !followBlockedByMe,
-              let state = displayState,
-              let config = Self.followButtonConfigs[state] else {
-            followButtonContainer.isHidden = true
-            renderedFollowState = nil
-            updateButtonSkeletons()
-            return
-        }
-        // 只在已可见且态真变时播切换动效：首显、复现、同态重刷一律直设终值。
-        let wasVisible = !followButtonContainer.isHidden && followButtonContainer.window != nil
-        let stateChanged = renderedFollowState != state
-        // 字号档变化时定宽跟着重算（trait 钩子的延后重算未跑到时，下次渲染先纠正）。
-        if followButtonMeasuredCategory != traitCollection.preferredContentSizeCategory {
-            updateFollowButtonFixedWidth()
-        }
-        followButtonContainer.isHidden = false
-        // 两态配色（A 版，2026-11-28 Li 定）：未关注／回关墨底白字（要点的态），
-        // 已关注／互关 surface2 底墨字（已成的态）；颜色随态走，创建时默认值只兜底。
-        let isActionState = (state == .none || state == .followedBy)
-        let shouldAnimate = animated && wasVisible && stateChanged && !UIAccessibility.isReduceMotionEnabled
-        if shouldAnimate {
-            UIView.transition(with: followButton, duration: BearyMotion.normal, options: [.transitionCrossDissolve, .beginFromCurrentState], animations: {
-                self.followButton.setTitle(config.title, for: .normal)
-                self.applyFollowButtonColors(isActionState: isActionState)
-            }, completion: nil)
-        } else {
-            followButton.setTitle(config.title, for: .normal)
-            applyFollowButtonColors(isActionState: isActionState)
-        }
-        followButton.accessibilityLabel = config.accessibilityLabel
-        if isPlaceholder {
-            // 占位态读屏须讲清：这不是已确认的“关注”按钮，点按是重试。
-            followButton.accessibilityLabel = "关注状态加载失败，点按重试"
-        }
-        followButton.isEnabled = true
-        followButton.alpha = 1
-        // 占位不记为已渲染态——真实态到达时按首显播切换动效，不按同态直设。
-        renderedFollowState = isPlaceholder ? nil : state
-        updateButtonSkeletons()
-    }
-
-    /// 关注钮两态配色（A 版）：未关注／回关墨底白字，已关注／互关 surface2 底墨字。
-    private func applyFollowButtonColors(isActionState: Bool) {
-        followButton.backgroundColor = isActionState ? BearyColors.ink : BearyColors.surface2
-        followButton.setTitleColor(isActionState ? BearyColors.bg : BearyColors.ink, for: .normal)
-    }
-
-    /// 关注钮四态定宽：四态文案宽度不一，内容自适应宽会在点按后变宽变窄、
-    /// 还会把左侧私信钮往左顶。改为按四态里最宽一态定宽（左内边距＋标题宽
-    /// ＋右内边距，取四态最大值再 ceil），点按后尺寸恒定；
-    /// 字号档变化时重算（traitCollectionDidChange 钩子＋下次渲染时复核）。
-    /// 定宽下限 80：截屏 logo 可见内容宽 71.2、image view 宽 82.7 右对齐
-    /// （见 BearyScreenshotLogoView）；按钮窄于 77 时 logo 内容左缘会被
-    /// 容器裁掉约 4pt，定宽不得低于 80。
-    private func updateFollowButtonFixedWidth() {
-        let category = traitCollection.preferredContentSizeCategory
-        let font = followButton.titleLabel?.font ?? BearyDynamicType.smallBodyFont()
-        var maxWidth: CGFloat = 0
-        for config in Self.followButtonConfigs.values {
-            let titleWidth = (config.title as NSString).size(withAttributes: [.font: font]).width
-            let width = followButton.contentEdgeInsets.left + titleWidth
-                + followButton.contentEdgeInsets.right
-            maxWidth = max(maxWidth, width)
-        }
-        let fixedWidth = ceil(max(maxWidth, 80))
-        // 容器宽锚按钮宽（只建一次）：按钮定宽随动态字号变时容器跟着变，
-        // 默认字号下两者都是约 80，按钮正好贴满容器；logo 内容 71.2 落在条内、
-        // 右缘与按钮右缘齐（距页眉边 16）。
-        if followButtonContainerWidthConstraint == nil {
-            let containerConstraint = followButtonContainer.widthAnchor.constraint(equalTo: followButton.widthAnchor)
-            containerConstraint.isActive = true
-            followButtonContainerWidthConstraint = containerConstraint
-        }
-        if let constraint = followButtonWidthConstraint {
-            constraint.constant = fixedWidth
-        } else {
-            let constraint = followButton.widthAnchor.constraint(equalToConstant: fixedWidth)
-            constraint.isActive = true
-            followButtonWidthConstraint = constraint
-        }
-        followButtonMeasuredCategory = category
-    }
-
-    /// 关注钮失败拒绝动效（点赞同款：摇头＋warning 震动＋拒绝音效，toast 由调用方发；
-    /// 减动效时只跳过视觉抖动，震动与音效照常给；音效门控同 BearySoundPlayer：
-    /// 设置页音效开关＋系统静音键，见 BearySoundPlayer.play）。
-    private func playFollowDenyShake() {
-        BearyIconMotion.playDenyShake(on: followButton, key: "bearyFollowDenyShake")
-    }
-
-    @objc private func followButtonTapped() {
-        // 开发者模式预览态：只改显示，点按不发关注 / 取关请求。
-        if BearyDevPreviewState.followStateOverride != nil {
-            BearyToast.show(in: view, message: "预览态，关注操作已禁用")
-            return
-        }
-        // 第三轮第 6 项：占位态点按 = 重试刷新状态，不发关注请求。
-        if followState == nil && followStateFirstLoadFailed {
-            refreshFollowState()
-            return
-        }
-        guard let targetId = profile?.profileIdValue ?? targetUserIdValue,
-              let state = followState else { return }
-        switch state {
-        case .none, .followedBy:
-            // 关注与回关同一接口（回关成功即成互关；回关不另发系统消息，
-            // 对方凭 follow 通知行知道已变互关）。
-            // 乐观更新（点赞同款）：点按瞬间即显最终态，服务端只确认；
-            // 快连点按最后一次点按的态显示，过期在途回包直接丢弃。
-            let target: BearyFollowState = state == .followedBy ? .mutual : .following
-            followActionSeq += 1
-            let requestSeq = followActionSeq
-            followState = target
-            applyFollowButton(animated: true)
-            if BearyConnectivity.isOffline && !followInFlight {
-                // 无网且无在途请求：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
-                // 有在途请求时不落盘，只在内存记最新意图，等在途回包时再落盘。
-                BearyOfflineOutbox.enqueueFollow(userId: targetId, target: target)
-                BearyToast.show(in: view, message: NSLocalizedString("offline.toast.queued", comment: ""))
-                return
-            }
-            // 串行提交（详情页 submitLike 同款）：在途时只记最新意图，不并行发请求。
-            if followInFlight {
-                pendingFollowTarget = (authorId: targetId, target: target)
-                return
-            }
-            requestFollow(target: target, authorId: targetId, requestSeq: requestSeq)
-        case .following, .mutual:
-            let displayName = profile?.displayName ?? ""
-            // 取关乐观更新：确认取关的瞬间即显最终态（按钮全程在位、不消失、
-            // 直接动效切过去），服务端只确认，失败回滚＋拒绝动效。
-            // 互关取关退为对方单向关注我（按钮变“回关”）；单向取关变无关系。
-            BearyFriends.confirmUnfollowAlert(from: self, displayName: displayName, mutual: state == .mutual) { [weak self] in
-                guard let self = self else { return }
-                // A4：确认执行时以当前态重算目标，不沿用点按时捕获的 state；
-                // 若已不是 .following/.mutual（刷新回包已改态），放弃本次取关并刷新，
-                // 不按旧目标发 unfollow，避免瞬时错误态。
-                guard let currentState = self.followState,
-                      currentState == .following || currentState == .mutual else {
-                    self.reloadProfile()
-                    return
-                }
-                let target: BearyFollowState = currentState == .mutual ? .followedBy : .none
-                self.followActionSeq += 1
-                let requestSeq = self.followActionSeq
-                self.followState = target
-                self.applyFollowButton(animated: true)
-                if BearyConnectivity.isOffline && !self.followInFlight {
-                    // 无网且无在途请求：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
-                    // 有在途请求时不落盘，只在内存记最新意图，等在途回包时再落盘。
-                    BearyOfflineOutbox.enqueueFollow(userId: targetId, target: target)
-                    BearyToast.show(in: self.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
-                    return
-                }
-                // 串行提交（详情页 submitLike 同款）：在途时只记最新意图，不并行发请求。
-                if self.followInFlight {
-                    self.pendingFollowTarget = (authorId: targetId, target: target)
-                    return
-                }
-                self.requestFollow(target: target, authorId: targetId, requestSeq: requestSeq)
-            }
-        }
-    }
-
-    /// 发一次关注／取关写请求（串行：调用前须确认无在途请求；目标态定端点，
-    /// .following／.mutual 走 follow，.followedBy／.none 走 unfollow）。
-    /// 回包后若期间有新的点按意图，按最新意图再发一次（取关意图已在点按时
-    /// 过确认 sheet，补发不再弹确认）；意图与已确认态相同（两次点按互相抵消）
-    /// 时不发，只把按钮刷回已确认态。
-    private func requestFollow(target: BearyFollowState, authorId: Int, requestSeq: Int) {
-        followInFlight = true
-        BearyPendingVisual.begin(for: followButton)
-        let completion: (Result<BearyAPI.FriendOkResponse, APIError>) -> Void = { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard requestSeq == self.followActionSeq else {
-                    BearyPendingVisual.end(for: self.followButton)
-                    self.followInFlight = false
-                    self.drainPendingFollow()
-                    return
-                }
-                switch result {
-                case .success:
-                    self.confirmedFollowState = target
-                    if let viewerId = self.viewerUserIdValue {
-                        BearyFriends.BearyFollowStateCache.save(target, viewerId: viewerId, targetId: authorId)
-                    }
-                    if target == .mutual {
-                        // B2：回关确认带上对方 id——通知页只更新此人卡片。
-                        BearyFriends.clearDiaryCachesAndNotify(userId: authorId)
-                        self.reloadProfile()
-                    } else if target == .following {
-                    } else {
-                        // B2：取关确认带上对方 id——通知页只更新此人卡片。
-                        BearyFriends.clearDiaryCachesAndNotify(userId: authorId)
-                        self.reloadProfile()
-                    }
-                case .failure(let error):
-                    if case .network = error {
-                        // 在途中断网：意图落盘排队，不回滚，先行态保留。
-                        // 有更新的点按意图时落盘该意图（更新的优先），否则落盘在途目标。
-                        if let pending = self.pendingFollowTarget {
-                            self.pendingFollowTarget = nil
-                            BearyOfflineOutbox.enqueueFollow(userId: pending.authorId, target: pending.target)
-                        } else {
-                            BearyOfflineOutbox.enqueueFollow(userId: authorId, target: target)
-                        }
-                        BearyToast.show(in: self.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
-                        BearyPendingVisual.end(for: self.followButton)
-                        self.followInFlight = false
-                        return
-                    }
-                    // 失败回滚到最后确认态；401 走登录入口（onRequireLogin），
-                    // 登录后由用户重试取关，不弹失败 toast；其他失败先复核
-                    // 再回滚（服务端已是目标态则静默保留成功态）。
-                    if case .unauthorized = error {
-                        // 401 走登录门：回滚＋登录入口，不复核。
-                        self.followState = self.confirmedFollowState
-                        self.applyFollowButton()
-                        self.onRequireLogin?()
-                    } else {
-                        // 回滚前复核一次：服务端若已是目标态（回包丢了／
-                        // 别处已写），静默保留成功态，不回滚、不提示；
-                        // 否则回滚＋原失败反馈。
-                        BearyRollbackRefetch.refetch(
-                            fetch: { completion in BearyAPI.shared.fetchFollowState(userId: authorId, completion: completion) },
-                            matches: { BearyFollowState(response: $0) == target }
-                        ) { [weak self] server in
-                            guard let self = self,
-                                  requestSeq == self.followActionSeq else { return }
-                            if server != nil {
-                                self.confirmedFollowState = target
-                                if let viewerId = self.viewerUserIdValue {
-                                    BearyFriends.BearyFollowStateCache.save(target, viewerId: viewerId, targetId: authorId)
-                                }
-                                // 成功侧的缓存清理／重拉照搬（不补成功 toast）：
-                                // .following 只有 toast，无需清理重拉。
-                                if target != .following {
-                                    BearyFriends.clearDiaryCachesAndNotify(userId: authorId)
-                                    self.reloadProfile()
-                                }
-                            } else {
-                                // 失败回滚到最后确认态（不是点按前的中间态），再走拒绝动效。
-                                self.followState = self.confirmedFollowState
-                                self.applyFollowButton()
-                                self.playFollowDenyShake()
-                                let message: String
-                                if target == .mutual {
-                                    message = NSLocalizedString("follow.toast.followBackFailed", comment: "")
-                                } else if target == .following {
-                                    message = NSLocalizedString("follow.toast.followFailed", comment: "")
-                                } else {
-                                    message = NSLocalizedString("follow.toast.unfollowFailed", comment: "")
-                                }
-                                BearyToast.show(in: self.view, message: message)
-                            }
-                        }
-                    }
-                }
-                // 结算即结束待定态——放在补发之前，补发会重新 begin，
-                // 不被本次的 end 取消。
-                BearyPendingVisual.end(for: self.followButton)
-                self.followInFlight = false
-                self.drainPendingFollow()
-            }
-        }
-        if target == .following || target == .mutual {
-            BearyAPI.shared.followFriend(userId: authorId, completion: completion)
-        } else {
-            BearyAPI.shared.unfollowFriend(userId: authorId, completion: completion)
-        }
-    }
-
-    /// 补发在途期间记下的最新关注意图（只属于当前主页用户的才补发；两次点按
-    /// 互相抵消时不发，只把按钮刷回已确认态；先行反馈已在点按时给过，
-    /// 这里只发请求，不重播动效）。
-    private func drainPendingFollow() {
-        guard let pending = pendingFollowTarget,
-              let targetId = profile?.profileIdValue ?? targetUserIdValue,
-              pending.authorId == targetId else {
-            pendingFollowTarget = nil
-            return
-        }
-        pendingFollowTarget = nil
-        guard pending.target != confirmedFollowState else {
-            followState = confirmedFollowState
-            applyFollowButton()
-            return
-        }
-        followActionSeq += 1
-        let requestSeq = followActionSeq
-        followState = pending.target
-        applyFollowButton(animated: true)
-        requestFollow(target: pending.target, authorId: pending.authorId, requestSeq: requestSeq)
-    }
+    // MARK: - 本人 / 他人模式
 
     private func applyTabSelection() {
         diaryTabButton.isSelected = currentTab == .diary
-        likedTabButton.isSelected = currentTab == .liked
         savedTabButton.isSelected = currentTab == .saved
         // I2：标签图标 tint 跟随选中态（标题色已按选中态区分，图标同步）。
         diaryTabButton.tintColor = currentTab == .diary ? BearyColors.ink : BearyColors.gray
-        likedTabButton.tintColor = currentTab == .liked ? BearyColors.ink : BearyColors.gray
         savedTabButton.tintColor = currentTab == .saved ? BearyColors.ink : BearyColors.gray
         let hadUnderline = underlineLeadingConstraint != nil
         // M9：下划线 0.28s transform 动画；首建（无旧下划线）/减动效/未进窗口直设终值。
@@ -4318,7 +3626,6 @@ class BearyProfileViewController: UIViewController {
         let selectedButton: UIButton
         switch currentTab {
         case .diary: selectedButton = diaryTabButton
-        case .liked: selectedButton = likedTabButton
         case .saved: selectedButton = savedTabButton
         }
         tabsContainer.layoutIfNeeded()
@@ -4436,8 +3743,7 @@ class BearyProfileViewController: UIViewController {
         let kind = (note.userInfo?["kind"] as? String) ?? ""
         switch kind {
         case "account":
-            applyFollowButton()
-            updateDMButton()
+            reloadProfile()
         case "date", "fakeEntries":
             reloadProfile()
         case "preview":
@@ -4484,33 +3790,19 @@ class BearyProfileViewController: UIViewController {
             profileDeleted = profileValue.isDeletedAccount
             if profileDeleted {
                 // 32 注销口径：已注销用户个人页只显“已注销用户”，不展示日记
-                // 列表。关注态／私信态／标签列表／模块语料一律不拉；在途或
-                // 先到的标签数据一并清掉，不闪一下旧列表；举报／拉黑逻辑不动，
-                // 更多菜单保持原样。
+                // 列表。标签列表／模块语料一律不拉；在途或
+                // 先到的标签数据一并清掉，不闪一下旧列表；更多菜单保持原样。
                 // 注销态不留旧快照：目标注销后旧头/旧列表不得在下次进页复活。
                 if let bucket = profileCacheBucket() {
                     BearyProfileCache.purge(bucket: bucket)
                 }
                 applyProfile()
                 applyMode()
-                followButtonContainer.isHidden = true
-                dmButton.isHidden = true
                 diaryEntries = []
-                likedEntries = []
                 savedEntries = []
                 tableView.reloadData()
                 refreshFooter()
                 return
-            }
-            if !isOwnProfile, profileValue.isBlockedEither {
-                // 拉黑双向提示：任一方向拉黑即不显示对方日记列表——服务端已过滤，
-                // 此处只清本地快照/旧模型残留，不闪一下旧列表；提示行由
-                // showsBlockedPlaceholder 按 profile 标记出。
-                diaryEntries = []
-                // 138 闪退同款调序：先 reloadData 同步表行数（模型已清 0 行，
-                // 提示行由 showsBlockedPlaceholder 出），再调 applyProfile()
-                //（末尾 layoutHeaderForced 走 begin/endUpdates）。
-                tableView.reloadData()
             }
             applyProfile()
             // 头快照：资料回包即写盘（名/handle/头像/封面/篇数/签名/皇冠/
@@ -4525,13 +3817,6 @@ class BearyProfileViewController: UIViewController {
             // （viewDidLoad 时 isOwnProfile 仍为假，快照没贴上）。
             loadProfileSnapshot()
             applyMode()
-            // 好友第一期：资料解析出目标 id 后才拉关注态（handle 目标此前无 id）。
-            // handle 目标有缓存先画、后台重验（id 目标在 viewDidLoad 已画过，
-            // 本调用因 followState 已有而空转）。
-            applyCachedFollowStateIfNeeded()
-            refreshFollowState()
-            // 私信钮 can 同点查（目标 id 已知；失败一律隐藏）。
-            refreshDMCan()
             // 批 D：签名（名字下方）与模块语料跟资料走同一回包；资料失败时
             // 不动旧模块（与 G12「保留整套旧头」同哲学，失败不清空已显内容）。
             renderSignature()
@@ -7048,11 +6333,6 @@ class BearyProfileViewController: UIViewController {
             BearyDiaryPin.noteEntries(snap.diary)
             didApply = true
         }
-        if likedEntries.isEmpty, !snap.liked.isEmpty {
-            likedEntries = snap.liked
-            likedHasMore = snap.likedHasMore
-            didApply = true
-        }
         if savedEntries.isEmpty, !snap.saved.isEmpty {
             savedEntries = snap.saved
             savedHasMore = snap.savedHasMore
@@ -7265,9 +6545,7 @@ class BearyProfileViewController: UIViewController {
         let wasOwn = isOwnProfile
         if wasOwn {
             diaryEntries = []
-            likedEntries = []
             diaryHasMore = true
-            likedHasMore = true
         }
         savedEntries = []
         savedHasMore = true
@@ -7282,30 +6560,6 @@ class BearyProfileViewController: UIViewController {
         if wasOwn, profile == nil {
             loadProfile()
         }
-        // 审计 r7 ⑥：只修 modal 他人主页（!wasOwn）——旧 can 立即清掉，
-        // 按钮先藏，不闪旧账号的结果；有新账号时按新会话重查（refreshDMCan
-        // 内同样凭观看者代次守卫回包）；退出到游客（无新账号）只清不查。
-        // 本人 tab 不走这里：容器重建新页，且本人页私信钮恒藏，dmCan 无意义。
-        if !wasOwn {
-            dmCan = nil
-            dmCanLoading = false
-            dmCanLoadFailed = false
-            updateDMButton()
-            if SessionManager.shared.currentUser != nil {
-                refreshDMCan()
-            }
-            // 关注态同款：旧观看者的态立即失效，按新观看者的缓存先画、
-            // 后台重验；在途旧回包凭观看者代次丢弃（见 refreshFollowState）。
-            followState = nil
-            confirmedFollowState = nil
-            followStateFirstLoadFailed = false
-            followStateLoading = false
-            applyCachedFollowStateIfNeeded()
-            if SessionManager.shared.currentUser != nil {
-                refreshFollowState()
-            }
-            updateButtonSkeletons()
-        }
     }
 
     private func scopeForTab(tab: ProfileTab) -> BearyAPI.Scope? {
@@ -7313,9 +6567,6 @@ class BearyProfileViewController: UIViewController {
         case .diary:
             guard let profileId = profile?.profileIdValue ?? targetUserIdValue else { return nil }
             return .author(profileId)
-        case .liked:
-            guard let profileId = profile?.profileIdValue ?? targetUserIdValue else { return nil }
-            return .authorLiked(profileId)
         case .saved:
             return .saved
         }
@@ -7908,7 +7159,6 @@ class BearyProfileViewController: UIViewController {
     private func setEntries(entries: [Entry]) {
         switch currentTab {
         case .diary: diaryEntries = entries
-        case .liked: likedEntries = entries
         case .saved: savedEntries = entries
         }
         // 置顶记忆只采作者 scope（本人日记 tab）：他人页列表是他人置顶篇，不得写入本人记忆。
@@ -7920,7 +7170,6 @@ class BearyProfileViewController: UIViewController {
     private func appendEntries(entries: [Entry]) {
         switch currentTab {
         case .diary: diaryEntries.append(contentsOf: entries)
-        case .liked: likedEntries.append(contentsOf: entries)
         case .saved: savedEntries.append(contentsOf: entries)
         }
         if currentTab == .diary && isOwnProfile {
@@ -7931,7 +7180,6 @@ class BearyProfileViewController: UIViewController {
     private func setHasMore(hasMore: Bool) {
         switch currentTab {
         case .diary: diaryHasMore = hasMore
-        case .liked: likedHasMore = hasMore
         case .saved: savedHasMore = hasMore
         }
     }
@@ -8217,7 +7465,6 @@ class BearyProfileViewController: UIViewController {
     private func tabEntriesEmpty(tab: ProfileTab) -> Bool {
         switch tab {
         case .diary: return diaryEntries.isEmpty
-        case .liked: return likedEntries.isEmpty
         case .saved: return savedEntries.isEmpty
         }
     }
@@ -8232,21 +7479,13 @@ class BearyProfileViewController: UIViewController {
         return displayedEntries.isEmpty
     }
 
-    /// 拉黑双向提示（2026-11-28）：他人页日记 tab 任一方向拉黑时出提示行。
-    /// 仅日记 tab、仅他人页（本人页与游客标记恒 false）；日记列表本身已被
-    /// 服务端过滤清空，handleProfileResult 里另清本地旧模型防闪旧列表。
-    private var showsBlockedPlaceholder: Bool {
-        guard !isOwnProfile, currentTab == .diary, profile?.isBlockedEither == true else { return false }
-        return displayedEntries.isEmpty
-    }
 
     /// 109：占位行文案，复用现行空态脚部（makeEmptyFooter）的本人页文案，
     /// 不造新文案。日记 tab 的“还没有日记”沿用脚部原话（脚部亦如此写）。
     private var ownEmptyPlaceholderText: (title: String, subtitle: String) {
         switch currentTab {
         case .diary: return (NSLocalizedString("profile.empty.diary.title", comment: ""), NSLocalizedString("profile.empty.diary.subtitle", comment: ""))
-        case .liked: return (BearyRepeatedCopy.emptyNoLikedEntries, NSLocalizedString("profile.empty.liked.subtitle", comment: ""))
-        case .saved: return (BearyRepeatedCopy.emptyNoSavedEntries, NSLocalizedString("profile.empty.saved.subtitle", comment: ""))
+        case .saved: return (BearyRepeatedCopy.emptyNoSavedEntries, "")
         }
     }
 
@@ -8310,7 +7549,7 @@ class BearyProfileViewController: UIViewController {
             // 不出重试，顶部只剩“—”。
             stateView = makeErrorFooter()
             kind = "error"
-        } else if displayedEntries.isEmpty && !showsOwnEmptyPlaceholder && !showsBlockedPlaceholder {
+        } else if displayedEntries.isEmpty && !showsOwnEmptyPlaceholder {
             // 批 C：空态按展示层判——日记 tab 全被过滤时（只剩纯心情项等）
             // 也应出空态脚部，而不是留一片空白。
             // 109：本人页空 tab 已由表格行区占位行承载空态提示，脚部不再
@@ -8341,8 +7580,8 @@ class BearyProfileViewController: UIViewController {
         // 照片区下方。本人页顺序不变：模块组 → 照片区 → 地图行 → 好友行
         // → 状态脚部。
         // 批 E（挪位后）：地图入口行进 tableFooterView，排在照片区下方、状态脚部上方，
-        // 与 tab 切换无关——不是 tab 内容行（不占 diary/liked/saved 的行数），
-        // 赞过/收藏 tab 的按钮与下划线一律不动。112 起仅本人页有此行。顺序：照片区（如有）→ 入口行
+        // 与 tab 切换无关——不是 tab 内容行（不占 diary/saved 的行数），
+        // 收藏 tab 的按钮与下划线一律不动。112 起仅本人页有此行。顺序：照片区（如有）→ 入口行
         // （12pt 间隔、左右各 20、高 48，与原 header 行同几何）→ 状态脚部（如有）。
         // 无照片时入口行仍在脚部顶部，不因无图丢失；无照片且无状态时脚部只剩入口行（以上均为本人页；他人页无照片且无状态时脚部高为 0，不留空白大块）。
         // 113 照片墙：脚部每次重建前先看墙是否需要溢出页（墙满 6 张或到头即停），
@@ -9336,13 +8575,6 @@ class BearyProfileViewController: UIViewController {
             let pencilView = BearyPencilView()
             pencilView.strokeColor = BearyColors.gray
             graphicView = pencilView
-        case .liked:
-            // 网页 beary.html:2693 的 nb-static 口径：仅描边轮廓，无动画。
-            titleText = isOwnProfile ? BearyRepeatedCopy.emptyNoLikedEntries : NSLocalizedString("profile.empty.other_liked.title", comment: "")
-            subtitleText = NSLocalizedString("profile.empty.liked.subtitle", comment: "")
-            let heartView = BearyHeartView()
-            heartView.strokeColor = BearyColors.gray
-            graphicView = heartView
         case .saved:
             // 网页 beary.html:2692 的 nb-static 口径：仅描边轮廓，无动画。
             // Li 2026-11-23 定（第三批第 44 题）：副文案删掉——标题“还没有
@@ -9593,7 +8825,6 @@ class BearyProfileViewController: UIViewController {
         // G2：下拉刷新保留旧内容，成功后替换、失败保留旧内容
         // （见 handleProfileResult / handleTabResult）。
         diaryHasMore = true
-        likedHasMore = true
         savedHasMore = true
         loadProfile()
         if targetUserIdValue != nil {
@@ -9699,9 +8930,6 @@ class BearyProfileViewController: UIViewController {
         switchTab(tab: .diary)
     }
 
-    @objc private func likedTabTapped() {
-        switchTab(tab: .liked)
-    }
 
     @objc private func savedTabTapped() {
         switchTab(tab: .saved)
@@ -9789,10 +9017,6 @@ class BearyProfileViewController: UIViewController {
             diaryEntries[index] = patched(diaryEntries[index])
             updatedEntry = diaryEntries[index]
         }
-        for index in likedEntries.indices where likedEntries[index].id == entryId {
-            likedEntries[index] = patched(likedEntries[index])
-            updatedEntry = likedEntries[index]
-        }
         for index in savedEntries.indices where savedEntries[index].id == entryId {
             savedEntries[index] = patched(savedEntries[index])
             updatedEntry = savedEntries[index]
@@ -9809,9 +9033,6 @@ class BearyProfileViewController: UIViewController {
         guard let entryId = entry.id else { return }
         for index in diaryEntries.indices where diaryEntries[index].id == entryId {
             diaryEntries[index] = entry
-        }
-        for index in likedEntries.indices where likedEntries[index].id == entryId {
-            likedEntries[index] = entry
         }
         for index in savedEntries.indices where savedEntries[index].id == entryId {
             savedEntries[index] = entry
@@ -9835,11 +9056,11 @@ class BearyProfileViewController: UIViewController {
         return cell
     }
 
-    /// 收尾跨页同步：首页/详情取消赞过或收藏后，对应页签摘卡（日记页签不受影响，
-    /// 只摘赞过/收藏页签）。容器接线（Feed onInteractionRemoved → 本方法）。
+    /// 收尾跨页同步：首页/详情取消收藏后，对应页签摘卡（日记页签不受影响，
+    /// 只摘收藏页签）。容器接线（Feed onInteractionRemoved → 本方法）。
     /// C4 详情往返只传变化：编辑/可见性变化按 id 原地更新，不重走
-    /// loadProfile + loadTab 整页重拉（旧 reloadProfile）。diary/liked/
-    /// saved/照片溢出/模块语料五处模型同改；展示行只刷受影响的一行，
+    /// loadProfile + loadTab 整页重拉（旧 reloadProfile）。diary/
+    /// saved/照片溢出/模块语料四处模型同改；展示行只刷受影响的一行，
     /// 滚动位置不动；公开 ↔ 非公开翻转时“公开日记”计数 ±1 并同步写回
     /// 本人页快照；图片/可见性变了时照片墙基础重算；地图子页在
     /// 栈上时按 id 转发。只读返回不调本方法。
@@ -9867,18 +9088,12 @@ class BearyProfileViewController: UIViewController {
             return copy
         }
         let oldEntry = diaryEntries.first(where: { $0.id == entryId })
-            ?? likedEntries.first(where: { $0.id == entryId })
             ?? savedEntries.first(where: { $0.id == entryId })
         var diaryChanged = false
-        var likedChanged = false
         var savedChanged = false
         if diaryEntries.contains(where: { $0.id == entryId }) {
             diaryEntries = diaryEntries.map { $0.id == entryId ? patched($0) : $0 }
             diaryChanged = true
-        }
-        if likedEntries.contains(where: { $0.id == entryId }) {
-            likedEntries = likedEntries.map { $0.id == entryId ? patched($0) : $0 }
-            likedChanged = true
         }
         if savedEntries.contains(where: { $0.id == entryId }) {
             savedEntries = savedEntries.map { $0.id == entryId ? patched($0) : $0 }
@@ -9890,7 +9105,7 @@ class BearyProfileViewController: UIViewController {
         if modulesCorpus.contains(where: { $0.id == entryId }) {
             modulesCorpus = modulesCorpus.map { $0.id == entryId ? patched($0) : $0 }
         }
-        guard diaryChanged || likedChanged || savedChanged else {
+        guard diaryChanged || savedChanged else {
             // 本页模型里没有本篇（只在溢出集/语料里）：仍转发子页，不动界面。
             presentedMapVC?.applyEditedEntry(entry)
             presentedPhotosVC?.applyEditedEntry(entry)
@@ -9912,9 +9127,6 @@ class BearyProfileViewController: UIViewController {
            let targetId = profileCacheTargetId() {
             if diaryChanged {
                 BearyProfileCache.save(bucket: bucket, tab: .diary, entries: diaryEntries, hasMore: diaryHasMore, accountId: viewerId, targetId: targetId)
-            }
-            if likedChanged {
-                BearyProfileCache.save(bucket: bucket, tab: .liked, entries: likedEntries, hasMore: likedHasMore, accountId: viewerId, targetId: targetId)
             }
             if savedChanged {
                 BearyProfileCache.save(bucket: bucket, tab: .saved, entries: savedEntries, hasMore: savedHasMore, accountId: viewerId, targetId: targetId)
@@ -9953,7 +9165,6 @@ class BearyProfileViewController: UIViewController {
     /// diaryCountDecremented 记公开计数是否 -1 过（公开篇才 -1，私密篇不动）。
     struct ProfileDeleteRemoval {
         let diaryIndex: Int?
-        let likedIndex: Int?
         let savedIndex: Int?
         let photoOverflowIndex: Int?
         let modulesIndex: Int?
@@ -9970,7 +9181,6 @@ class BearyProfileViewController: UIViewController {
     func removeDeletedEntry(entryId: String) -> ProfileDeleteRemoval {
         // 乐观回滚位点：摘行前先记各表原位与公开计数是否会 -1。
         let diaryIndex = diaryEntries.firstIndex(where: { $0.id == entryId })
-        let likedIndex = likedEntries.firstIndex(where: { $0.id == entryId })
         let savedIndex = savedEntries.firstIndex(where: { $0.id == entryId })
         let photoOverflowIndex = photoOverflowEntries.firstIndex(where: { $0.id == entryId })
         let modulesIndex = modulesCorpus.firstIndex(where: { $0.id == entryId })
@@ -9986,17 +9196,16 @@ class BearyProfileViewController: UIViewController {
         let mapRemoval = presentedMapVC?.removeDeletedEntry(entryId: entryId)
         let photosRemoval = presentedPhotosVC?.removeDeletedEntry(entryId: entryId)
         diaryEntries.removeAll { $0.id == entryId }
-        likedEntries.removeAll { $0.id == entryId }
         savedEntries.removeAll { $0.id == entryId }
         // 照片墙数据源 = 首屏 + 溢出页：只清首屏会漏掉已进溢出集的已删篇，
         // 照片墙里照片残留、直到下次重拉才消失；溢出集一并清掉。
         photoOverflowEntries.removeAll { $0.id == entryId }
         modulesCorpus.removeAll { $0.id == entryId }
         guard isViewLoaded else {
-            return ProfileDeleteRemoval(diaryIndex: diaryIndex, likedIndex: likedIndex, savedIndex: savedIndex, photoOverflowIndex: photoOverflowIndex, modulesIndex: modulesIndex, diaryCountDecremented: diaryCountDecremented, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
+            return ProfileDeleteRemoval(diaryIndex: diaryIndex, savedIndex: savedIndex, photoOverflowIndex: photoOverflowIndex, modulesIndex: modulesIndex, diaryCountDecremented: diaryCountDecremented, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
         }
         tableView.reloadData()
-        return ProfileDeleteRemoval(diaryIndex: diaryIndex, likedIndex: likedIndex, savedIndex: savedIndex, photoOverflowIndex: photoOverflowIndex, modulesIndex: modulesIndex, diaryCountDecremented: diaryCountDecremented, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
+        return ProfileDeleteRemoval(diaryIndex: diaryIndex, savedIndex: savedIndex, photoOverflowIndex: photoOverflowIndex, modulesIndex: modulesIndex, diaryCountDecremented: diaryCountDecremented, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
     }
 
     /// 乐观删除失败回滚（本批 ①）：按原位插回各表（已在时不动，防重复恢复），
@@ -10005,9 +9214,6 @@ class BearyProfileViewController: UIViewController {
         guard let entryId = entry.id else { return }
         if let idx = removal.diaryIndex, !diaryEntries.contains(where: { $0.id == entryId }) {
             diaryEntries.insert(entry, at: min(idx, diaryEntries.count))
-        }
-        if let idx = removal.likedIndex, !likedEntries.contains(where: { $0.id == entryId }) {
-            likedEntries.insert(entry, at: min(idx, likedEntries.count))
         }
         if let idx = removal.savedIndex, !savedEntries.contains(where: { $0.id == entryId }) {
             savedEntries.insert(entry, at: min(idx, savedEntries.count))
@@ -10035,15 +9241,12 @@ class BearyProfileViewController: UIViewController {
 
     func removeEntryFromTabs(entryId: String, likeRemoved: Bool, bookmarkRemoved: Bool) {
         // 80 包 A6-2：只在当前页签正显示该行时删行；其他页签模型已改、界面不在本页，无需重载。
+        // 本地优先：赞过页签已删（authorLiked 口径随社交死），likeRemoved 在本页无模型可摘。
         let visibleRow = displayedEntries.firstIndex(where: { $0.id == entryId })
-        if likeRemoved {
-            likedEntries.removeAll(where: { $0.id == entryId })
-        }
         if bookmarkRemoved {
             savedEntries.removeAll(where: { $0.id == entryId })
         }
-        if (likeRemoved || bookmarkRemoved), let row = visibleRow,
-           (currentTab == .liked && likeRemoved) || (currentTab == .saved && bookmarkRemoved) {
+        if bookmarkRemoved, let row = visibleRow, currentTab == .saved {
             tableView.deleteRows(at: [IndexPath(row: row, section: 0)], with: .fade)
         }
     }
@@ -10160,14 +9363,9 @@ class BearyProfileViewController: UIViewController {
         }
     }
 
-    /// iCity：个人主页卡片操作行双向切换钮——显式目标态，无确认框；
-    /// pubBusyIds 复用防重入；翻转后清掉该篇引用缓存（旧引用卡不按旧可见性渲染）。
-    /// 目标态按公开态算（2026-10-29 第 18 项根因修法，与详情页对齐）。
-    /// 即时反馈（2026-10-29 定版）：点按瞬间先按目标态同步可见行（图标与 pill
-    /// 立即变），回包成功对齐服务端值；失败回滚原态 + 拒绝动效。
-    /// 2026-10-31 卡片 ⋯ 菜单（时间线风格）：本人篇 编辑内容／
-    /// 修改权限／删除；他人公开篇 举报（已举报置灰）；点赞／收藏／分享是互动，
-    /// 仍在底部操作行，不进菜单；长按菜单已随 ⋯ 归并删除。
+    /// 2026-10-31 卡片 ⋯ 菜单（时间线风格）：本人篇 置顶／编辑内容／删除；
+    /// 点赞／收藏／分享是互动，仍在底部操作行，不进菜单；长按菜单已随 ⋯ 归并删除。
+    /// 2026-12-06 本地优先收窄：修改权限（可见性已死）与举报（他人篇已无）均已删。
     /// 2026-11-11 迁底部弹窗（BearyConfirmSheet；原 actionSheet 文案／顺序／
     /// 语义全保留，iPad popover 锚点随迁移删去）。
     /// 冲突清单第 4 条：编辑永久可改，不再按 15 分钟门控。
@@ -10190,22 +9388,9 @@ class BearyProfileViewController: UIViewController {
             actions.append(BearyConfirmSheet.Action(title: "编辑内容", style: .default) { [weak self] in
                 self?.onEditEntry?(entry)
             })
-            actions.append(BearyConfirmSheet.Action(title: "修改权限", style: .default) { [weak self] in
-                self?.handleCellVisibilityToggle(entry: entry)
-            })
             actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
                 self?.onDeleteEntry?(entry)
             })
-        } else if entry.isPublic == true, let entryId = entry.id {
-            let reported = BearyReportedStore.isReported(entryId: entryId)
-            if reported {
-                actions.append(BearyConfirmSheet.Action(title: "已举报", style: .default, isEnabled: false))
-            } else {
-                actions.append(BearyConfirmSheet.Action(title: "举报", style: .default) { [weak self] in
-                    guard let strongSelf = self else { return }
-                    BearyReportFlow.present(from: strongSelf, entryId: entryId, entryLabel: nil)
-                })
-            }
         }
         // 取消行已摘，只剩动作行；零项时不 present，不弹空表。
         if actions.isEmpty {
@@ -10360,13 +9545,13 @@ class BearyProfileViewController: UIViewController {
         }
     }
 
-    /// 第九轮 06：清掉除目标篇外所有列表里的置顶标识（日记／赞过／收藏三 tab）。
+    /// 第九轮 06：清掉除目标篇外所有列表里的置顶标识（日记／收藏两 tab）。
     /// 服务端单槽位，一次置顶成功即表示目标篇是唯一置顶篇；旧记忆缺失或并发
     /// 残留导致的多置顶显示都收敛到这里。先快照再清（updateEntryInAllTabs
-    /// 会改三张表，循环内不直接改正在遍历的表）；同一篇出现在多 tab 时重复
+    /// 会改两张表，循环内不直接改正在遍历的表）；同一篇出现在多 tab 时重复
     /// 清是等值操作，无害。
     private func clearOtherPinnedEntries(except entryId: String) {
-        let snapshot = diaryEntries + likedEntries + savedEntries
+        let snapshot = diaryEntries + savedEntries
         for entry in snapshot where entry.id != entryId && entry.isPinned {
             var cleared = entry
             cleared.pinned = 0
@@ -10375,303 +9560,11 @@ class BearyProfileViewController: UIViewController {
         }
     }
 
-    private func handleCellVisibilityToggle(entry: Entry) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        guard entry.isMine == true else { return }
-        guard !pubBusyIds.contains(entryId) else { return }
-        // 审计 2026-11-02 第十节：三档选择器（私密/仅好友/公开），选同档即无变化；
-        // 引用规则简化（2026-10-31）：切公开先过引用门禁、改私密先查引用数提醒、
-        // 改仅好友为收紧方向直接放行；门禁/提醒期间占 busy 位，放弃时清位、
-        // 原态未动（乐观落地只在 perform 里做）。
-        BearyVisibility.presentPicker(from: self, entry: entry) { [weak self] targetVisibility in
-            guard let strongSelf = self else { return }
-            if BearyVisibility.isNoChange(target: targetVisibility, for: entry) { return }
-            strongSelf.pubBusyIds.insert(entryId)
-            if BearyVisibility.isPublicValue(targetVisibility) {
-                BearyQuoteGate.gatePublicToggle(from: strongSelf, entry: entry) { [weak self] result in
-                    guard let strongSelf = self else { return }
-                    switch result {
-                    case .proceed:
-                        strongSelf.performCellVisibilityToggle(entry: entry, targetVisibility: targetVisibility)
-                    case .publishTogether(let sourceId):
-                        BearyAPI.shared.setVisibility(id: sourceId, visibility: "public") { setResult in
-                            DispatchQueue.main.async {
-                                switch setResult {
-                                case .success:
-                                    strongSelf.performCellVisibilityToggle(entry: entry, targetVisibility: targetVisibility, publishTogetherSourceId: sourceId)
-                                case .failure:
-                                    strongSelf.pubBusyIds.remove(entryId)
-                                    BearyToast.show(in: strongSelf.view, message: BearyRepeatedCopy.originalPublishFailedRetry)
-                                }
-                            }
-                        }
-                    case .aborted:
-                        strongSelf.pubBusyIds.remove(entryId)
-                    }
-                }
-            } else if targetVisibility == "private" {
-                BearyQuoteGate.confirmPrivateToggleIfQuoted(from: strongSelf, entryId: entryId) { [weak self] confirmed in
-                    guard let strongSelf = self else { return }
-                    if confirmed {
-                        strongSelf.performCellVisibilityToggle(entry: entry, targetVisibility: targetVisibility)
-                    } else {
-                        strongSelf.pubBusyIds.remove(entryId)
-                    }
-                }
-            } else {
-                strongSelf.performCellVisibilityToggle(entry: entry, targetVisibility: targetVisibility)
-            }
-        }
-    }
-
-    private func performCellVisibilityToggle(entry: Entry, targetVisibility: String, publishTogetherSourceId: String? = nil) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        guard entry.isMine == true else { return }
-        var optimistic = entry
-        optimistic.isPublic = BearyVisibility.isPublicValue(targetVisibility)
-        optimistic.visibility = targetVisibility
-        // 先行：目标态立即落地（可见行 + 页签模型同步改；成功路径再以服务端值对齐）。
-        updateEntryInAllTabs(entry: optimistic)
-        syncVisibleCell(entry: optimistic)?.refreshPublishRow()
-        BearySoundPlayer.play(.visibilityClick)
-        // 审计动效组：可见性翻转统一为“图标＋pill 文案”。（2026-11-19 震动精简：轻震去掉）
-        BearyAPI.shared.setVisibility(id: entryId, visibility: targetVisibility) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let strongSelf = self else { return }
-                strongSelf.pubBusyIds.remove(entryId)
-                switch result {
-                case .success(let resp):
-                    var updated = entry
-                    // 成功回写以回包为准：visibility 缺失时回落 published/目标档。
-                    if let visibility = resp.visibility {
-                        updated.isPublic = BearyVisibility.isPublicValue(visibility)
-                        updated.visibility = visibility
-                    } else if let published = resp.published {
-                        updated.isPublic = published == 1
-                        updated.visibility = targetVisibility
-                    } else {
-                        updated.isPublic = BearyVisibility.isPublicValue(targetVisibility)
-                        updated.visibility = targetVisibility
-                    }
-                    // 秒开-网络层：转非公开成功即逐出本篇图片的本机缓存；失败
-                    // 回滚分支不逐出（原态未变）。
-                    if updated.isPublic != true {
-                        BearyImageLoader.shared.evictEntryImages(keys: updated.images ?? [])
-                    }
-                    if let publishedAt = resp.publishedAt { updated.publishedAt = publishedAt }
-                    strongSelf.updateEntryInAllTabs(entry: updated)
-                    if updated.isPublic != true {
-                        BearyDiaryCardCell.invalidateQuote(id: entryId)
-                    }
-                    strongSelf.syncVisibleCell(entry: updated)?.refreshPublishRow()
-                    // 批 D：可见性翻转成功——他人页公开口径与本人统计同步重拉语料；
-                    // 失败回滚分支不重拉（语料本就没变，重拉只是浪费一轮分页）。
-                    strongSelf.scheduleModulesRefresh()
-                case .failure(let err):
-                    // 回滚：原 entry 写回各页并同步可见行（页签模型先行时已改，需复原）。
-                    strongSelf.updateEntryInAllTabs(entry: entry)
-                    // r29-2：一并公开第二步失败时源篇已公开，尝试恢复回私密；
-                    // toast 按恢复结果区分，不用泛化“切换失败”。
-                    if let sourceId = publishTogetherSourceId {
-                        BearyAPI.shared.setVisibility(id: sourceId, visibility: "private") { [weak self] restoreResult in
-                            DispatchQueue.main.async {
-                                guard let strongSelf = self else { return }
-                                switch restoreResult {
-                                case .success:
-                                    BearyToast.show(in: strongSelf.view, message: "公开失败，原日记已恢复私密")
-                                case .failure:
-                                    BearyToast.show(in: strongSelf.view, message: BearyRepeatedCopy.publishFailedRestoreFailed)
-                                }
-                            }
-                        }
-                    } else {
-                        let message: String
-                        if case .server(let code, _) = err, code == "rate_limited" { message = BearyRepeatedCopy.tooFrequentRetryLater }
-                        else if case .http(let status, _) = err, status == 429 { message = BearyRepeatedCopy.tooFrequentRetryLater }
-                        else { message = "切换失败，请重试" }
-                        BearyToast.show(in: strongSelf.view, message: message)
-                    }
-                    strongSelf.syncVisibleCell(entry: entry)?.playPublishDenyShake()
-                }
-            }
-        }
-    }
-
     // MARK: - 私信开放四档：他人主页私信钮
 
-    /// 私信钮显隐：只属他人主页；本人/游客/我方拉黑/can 非真一律隐藏。
-    private func updateDMButton() {
-        // 开发者模式速切（仅内存，只改显隐）：真发送仍按服务端档位走，403 即失败回滚。
-        let can = BearyDevPreviewState.dmCanOverride ?? dmCan
-        // 远程开关：dm 关掉时私信钮隐藏（入口关闭）；点按拦截仍在 presentDMChat 兜底。
-        dmButton.isHidden = isOwnProfile || viewerUserIdValue == nil || followBlockedByMe || can != true || BearyForceUpdateCenter.shared.isFeatureDisabled(.dm)
-        updateButtonSkeletons()
-    }
 
-    /// can 重查：目标 id 已知才查；我方拉黑直接隐藏不发请求；查不到/失败一律隐藏。
-    private func refreshDMCan() {
-        guard !isOwnProfile, viewerUserIdValue != nil,
-              let targetId = profile?.profileIdValue ?? targetUserIdValue else {
-            dmCan = nil
-            updateDMButton()
-            return
-        }
-        if followBlockedByMe {
-            dmCan = false
-            updateDMButton()
-            return
-        }
-        guard !dmCanLoading else { return }
-        dmCanLoading = true
-        dmCanLoadFailed = false
-        // 审计 r7 ⑥：can 请求记观看者代次——切号后旧回包丢弃，不把旧
-        // 账号的档位结果写回新账号的私信钮。
-        let requestViewerGeneration = viewerGeneration
-        BearyAPI.shared.fetchDMCan(userId: targetId) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                // 代次失配时直接丢弃：dmCanLoading 不由旧回包清——切号时
-                // handleProfileUserChanged 已先清旗并按新账号重查，在途的
-                // 是新请求的旗；旧回包清旗会提前解除新请求的在途锁。
-                guard requestViewerGeneration == self.viewerGeneration else { return }
-                self.dmCanLoading = false
-                switch result {
-                case .success(let can):
-                    self.dmCan = can.allowed ?? false
-                    self.dmCanLoadFailed = false
-                case .failure:
-                    self.dmCan = nil
-                    self.dmCanLoadFailed = true
-                }
-                self.updateDMButton()
-            }
-        }
-    }
 
-    @objc private func dmButtonTapped() {
-        guard !isOwnProfile, viewerUserIdValue != nil, dmCan == true,
-              let targetId = profile?.profileIdValue ?? targetUserIdValue,
-              let openChat = onOpenDMChat else { return }
-        // 聊天页进页时还会再查一次 can（档位中途变了以聊天页横幅为准），此处不重查。
-        let peer = BearyAPI.FriendUser(
-            id: targetId,
-            displayName: profile?.displayName,
-            handle: profile?.handle,
-            avatarUrl: nil,
-            createdAt: nil)
-        openChat(peer)
-    }
 
-    /// 拉黑双向提示 B：他人页解除拉黑——调现有 unblock 接口；成功后同步本地
-    /// 拉黑缓存并重拉资料与日记 tab（对方日记恢复可见）；失败只 toast，不动本页。
-    private func unblockProfileAuthor() {
-        guard let targetId = profile?.profileIdValue ?? targetUserIdValue else { return }
-        BearyAPI.shared.unblockUser(userId: targetId) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                switch result {
-                case .success:
-                    BearyBlockedStore.removeBlocked(targetId)
-                    self.loadProfile()
-                    self.loadTab(forceReload: true)
-                case .failure:
-                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-                }
-            }
-        }
-    }
-
-    // MARK: - iCity 他人主页“更多”：举报与拉黑
-
-    /// 个人页级举报目标：举报 API 需要 entry_id。取已落点的直接条目，次取首篇公开日记；
-    /// 两者皆无时菜单不放举报项（不以私密篇为目标）。
-    private var reportTargetEntry: Entry? {
-        // 审计 2026-11-02 第十节：举报目标同样走有效态，过期篇不作公开目标。
-        if let landed = directLandedEntries.values.first, landed.isPublic == true { return landed }
-        return diaryEntries.first(where: { $0.isPublic == true })
-    }
-
-    @objc private func topMoreButtonTapped() {
-        // 审计 P1-10：handle 直达时 targetUserIdValue 为 nil，更多菜单全死——
-        // 改与 2040 行同口径：已加载的 profile id 优先，次取直达 id。
-        guard isOwnProfile == false, let targetUserId = profile?.profileIdValue ?? targetUserIdValue else { return }
-        // 2026-11-11 他人页更多菜单迁底部弹窗（BearyConfirmSheet；原 actionSheet
-        // 文案／顺序／语义全保留，iPad popover 锚点随迁移删去）。
-        var actions: [BearyConfirmSheet.Action] = []
-        if let target = reportTargetEntry, let targetId = target.id {
-            actions.append(BearyConfirmSheet.Action(title: "举报", style: .default) { [weak self] in
-                guard let strongSelf = self else { return }
-                BearyReportFlow.present(from: strongSelf, entryId: targetId, entryLabel: nil)
-            })
-        }
-        // 拉黑双向提示 B：已是我拉黑对方时菜单只出解除拉黑（与提示行按钮同一入口），
-        // 不再出“拉黑”。
-        if profile?.blockedByMe == true {
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("detail.unblock", comment: ""), style: .default) { [weak self] in
-                self?.unblockProfileAuthor()
-            })
-            BearyConfirmSheet.show(from: self, title: "", message: nil, actions: actions)
-            return
-        }
-        actions.append(BearyConfirmSheet.Action(title: "拉黑", style: .destructive) { [weak self] in
-            guard let strongSelf = self else { return }
-            BearyBlockFlow.block(from: strongSelf, userId: targetUserId, userName: strongSelf.topBarView.titleLabel.text) { [weak self] success in
-                guard success, let strongSelf = self else { return }
-                // 拉黑后私信钮立即隐藏（容器离页时无所谓，未接线留页时也不能留入口）。
-                strongSelf.dmCan = false
-                strongSelf.updateDMButton()
-                if let onBlocked = strongSelf.onBlockedUser {
-                    onBlocked(targetUserId)
-                } else {
-                    strongSelf.diaryEntries.removeAll()
-                    strongSelf.likedEntries.removeAll()
-                    strongSelf.savedEntries.removeAll()
-                    strongSelf.tableView.reloadData()
-                    strongSelf.refreshFooter()
-                }
-            }
-        })
-        BearyConfirmSheet.show(from: self, title: "", message: nil, actions: actions)
-    }
-
-    @objc private func handleReportedEntryNotification(_ note: Notification) {
-        guard let entryId = note.object as? String, !entryId.isEmpty else { return }
-        var changed = false
-        let before = diaryEntries.count + likedEntries.count + savedEntries.count
-        diaryEntries.removeAll { $0.id == entryId }
-        likedEntries.removeAll { $0.id == entryId }
-        savedEntries.removeAll { $0.id == entryId }
-        changed = (diaryEntries.count + likedEntries.count + savedEntries.count) != before
-        if changed { tableView.reloadData(); refreshFooter(); scheduleModulesRefresh() }
-        // 批 D：举报后该篇对举报人消失——月历 / 统计 / 那年今日 / 随机漫步
-        // 的语料同步重拉（只影响举报人本页的聚合，不动服务端数据）。
-    }
-
-    @objc private func handleBlockedUserNotification(_ note: Notification) {
-        guard let userId = note.object as? Int else { return }
-        if userId == targetUserIdValue {
-            // 本页作者被拉黑：离页由 onBlockedUser 容器接线（本页发起时已在 onDone 回调里走过）；
-            // 广播再到时仅清列表兜底，不重复导航。
-            diaryEntries.removeAll()
-            likedEntries.removeAll()
-            savedEntries.removeAll()
-            tableView.reloadData()
-            refreshFooter()
-            // 批 D：作者被拉黑时语料同步重拉（服务端不再下发该作者条目，模块随之塌掉）。
-            scheduleModulesRefresh()
-            return
-        }
-        let before = diaryEntries.count + likedEntries.count + savedEntries.count
-        diaryEntries.removeAll { $0.authorId == userId }
-        likedEntries.removeAll { $0.authorId == userId }
-        savedEntries.removeAll { $0.authorId == userId }
-        if (diaryEntries.count + likedEntries.count + savedEntries.count) != before {
-            tableView.reloadData()
-            refreshFooter()
-            // 批 D：被拉黑作者的条目从他人页聚合里同步消失。
-            scheduleModulesRefresh()
-        }
-    }
 
     private func handleCellBookmark(entry: Entry) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
@@ -10772,8 +9665,9 @@ class BearyProfileViewController: UIViewController {
 
     private func handleCellEmoteAdd(entry: Entry) {
         guard requireLoginForCellAction() else { return }
-        // 审计 P0-4：公开态门控（私密篇不放行分享/回应）；仅好友篇互关好友可贴（v15）。
-        guard entry.isPublic == true || (entry.isFriendsOnly && isMutualFriend) else { return }
+        // 2026-12-06 本地优先收窄：回应留着给自己用（小熊回应＝表情回应）；
+        // 本页只显本人日记，公开／私密都可贴；旧公开／互关门控随社交死。
+        guard entry.isPublic == true || entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id) else { return }
         let sheet = BearyEmotePickerSheetViewController()
         sheet.onPick = { [weak self] pickedKey in
             self?.dismiss(animated: BearyMotion.animated(true)) {
@@ -10799,8 +9693,9 @@ class BearyProfileViewController: UIViewController {
     private func handleCellEmote(entry: Entry, key: String) {
         guard let entryId = entry.id, !entryId.isEmpty, !key.isEmpty else { return }
         guard requireLoginForCellAction() else { return }
-        // 审计 P0-4：公开态门控（私密篇不放行分享/回应）；仅好友篇互关好友可贴（v15）。
-        guard entry.isPublic == true || (entry.isFriendsOnly && isMutualFriend) else { return }
+        // 2026-12-06 本地优先收窄：回应留着给自己用（小熊回应＝表情回应）；
+        // 本页只显本人日记，公开／私密都可贴；旧公开／互关门控随社交死。
+        guard entry.isPublic == true || entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id) else { return }
         // 控制器接线在 cell 配置时捕获 entry，复用后可能滞后：mine 与确认态
         // 一律按当前模型取，不用捕获的旧 entry。
         let fresh = displayedEntries.first(where: { $0.id == entryId }) ?? entry
@@ -10877,7 +9772,6 @@ class BearyProfileViewController: UIViewController {
                     // 切 tab 后未必含本篇；回滚／对齐都必须写回模型，不能只认展示层）。
                     guard let current = strongSelf.displayedEntries.first(where: { $0.id == entryId })
                         ?? strongSelf.diaryEntries.first(where: { $0.id == entryId })
-                        ?? strongSelf.likedEntries.first(where: { $0.id == entryId })
                         ?? strongSelf.savedEntries.first(where: { $0.id == entryId }) else { return }
                     var updated = current
                     // 表情排序批：回包先按已显示顺序合并（新贴追加末尾），
@@ -10890,7 +9784,6 @@ class BearyProfileViewController: UIViewController {
                 case .failed(let unauthorized):
                     guard let current = strongSelf.displayedEntries.first(where: { $0.id == entryId })
                         ?? strongSelf.diaryEntries.first(where: { $0.id == entryId })
-                        ?? strongSelf.likedEntries.first(where: { $0.id == entryId })
                         ?? strongSelf.savedEntries.first(where: { $0.id == entryId }) else { return }
                     // 失败只丢弃本次请求的意图：后来的点按意图仍保留，先行态按期望重放。
                     var rollback = current
@@ -11196,11 +10089,10 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
             return profileSkeletonRowCount
         }
         // 批 C：日记 tab = 最新 3 篇 + 1 行“更多日记”按钮（本人页才有）；
-        // 赞过/收藏 tab 行数一字不动。
+        // 收藏 tab 行数一字不动。
         // 109：本人页空 tab 另加 1 行占位（空时 displayedEntries.count 为 0、
         // 更多按钮行亦不出现，故占位行即唯一行）；他人页不加。
-        // 拉黑双向提示：他人页日记 tab 任一方向拉黑时另加 1 行提示（见 showsBlockedPlaceholder）。
-        return displayedEntries.count + (diaryMoreButtonVisible ? 1 : 0) + (showsOwnEmptyPlaceholder ? 1 : 0) + (showsBlockedPlaceholder ? 1 : 0)
+        return displayedEntries.count + (diaryMoreButtonVisible ? 1 : 0) + (showsOwnEmptyPlaceholder ? 1 : 0)
     }
 
     func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
@@ -11208,7 +10100,6 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
         // 200pt，滚动中 contentSize 不断修正会漂移；按模型逐行估算。
         if showingProfileSkeleton { return 370 }
         if showsOwnEmptyPlaceholder { return 160 }
-        if showsBlockedPlaceholder { return 160 }
         if diaryMoreButtonVisible && indexPath.row == displayedEntries.count { return 50 }
         guard indexPath.row >= 0, indexPath.row < displayedEntries.count else { return 220 }
         let entry = displayedEntries[indexPath.row]
@@ -11231,24 +10122,6 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
                 return cell
             }
             return BearySkeletonCell(style: .default, reuseIdentifier: BearySkeletonCell.reuseIdentifier)
-        }
-        // 拉黑双向提示：他人页日记 tab 任一方向拉黑时出提示行（A 只显提示，
-        // B 附解除拉黑按钮；两者同时成立时 A 优先）；点按行本身无动作
-        // （didSelectRowAt 的 row < displayedEntries.count 守卫会直接返回）。
-        if showsBlockedPlaceholder {
-            let blockedCell: BearyProfileEmptyPlaceholderCell
-            if let reused = tableView.dequeueReusableCell(withIdentifier: "BearyProfileEmptyPlaceholderCell") as? BearyProfileEmptyPlaceholderCell {
-                blockedCell = reused
-            } else {
-                blockedCell = BearyProfileEmptyPlaceholderCell(style: .default, reuseIdentifier: "BearyProfileEmptyPlaceholderCell")
-            }
-            let isBlockedByAuthor = profile?.blockedByAuthor == true
-            let isBlockedByMe = profile?.blockedByMe == true
-            let blockedTitleKey = isBlockedByAuthor ? "detail.blocked_by_author" : "detail.blocked_by_me"
-            let blockedActionTitle: String? = (!isBlockedByAuthor && isBlockedByMe) ? NSLocalizedString("detail.unblock", comment: "") : nil
-            let blockedAction: (() -> Void)? = blockedActionTitle == nil ? nil : { [weak self] in self?.unblockProfileAuthor() }
-            blockedCell.configureBlocked(title: NSLocalizedString(blockedTitleKey, comment: ""), actionTitle: blockedActionTitle, onAction: blockedAction)
-            return blockedCell
         }
         // 109：占位行优先返回——不走日记卡创建与更多按钮分支；点按时
         // didSelectRowAt 的 row < displayedEntries.count 守卫会直接返回，无动作。
@@ -11299,9 +10172,6 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
         // 非末行不设此标志，卡片间分割线不动。
         // 置于 configure 之前：configure 末尾即按此标志算底线显隐与高度。
         cellValue.suppressBottomSeparator = indexPath.row == displayedEntries.count - 1
-        // 本人个人页可见性图标（2026-11-30 Li 定）：只在本人看自己的个人页时
-        // 给非公开档卡片画图标；他人页一律不画。
-        cellValue.profileShowsVisibilityIcon = isOwnProfile
         cellValue.configure(
             entry: entryValue,
             isExpanded: expandedEntryIds.contains(entryId),
@@ -11310,11 +10180,6 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
         cellValue.onLike = { [weak self] in self?.handleCellLike(entry: entryValue) }
         cellValue.onBookmark = { [weak self] in self?.handleCellBookmark(entry: entryValue) }
         cellValue.onShare = { [weak self] in self?.handleCellShare(entry: entryValue) }
-        cellValue.onPublishTapped = { [weak self] in self?.handleCellVisibilityToggle(entry: entryValue) }
-        cellValue.onReportRequested = { [weak self] entryValue in
-            guard let strongSelf = self, let entryId = entryValue.id else { return }
-            BearyReportFlow.present(from: strongSelf, entryId: entryId, entryLabel: nil)
-        }
         cellValue.onContextMenuEdit = { [weak self] in self?.onEditEntry?(entryValue) }
         cellValue.onContextMenuDelete = { [weak self] in self?.onDeleteEntry?(entryValue) }
         cellValue.onMoreRequested = { [weak self] entryValue, sourceView in
@@ -11322,12 +10187,6 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
         }
         cellValue.onEmoteTap = { [weak self] key in self?.handleCellEmote(entry: entryValue, key: key) }
         cellValue.onEmoteAdd = { [weak self] in self?.handleCellEmoteAdd(entry: entryValue) }
-        // A1：个人主页非公开卡片点“+”不打开选择器，弹 toast 并返回。
-        cellValue.onEmoteAddNotPublic = { [weak self] in
-            if let strongSelf = self {
-                BearyToast.show(in: strongSelf.view, message: "公开后才能回应")
-            }
-        }
         cellValue.onQuoteTap = { [weak self] in self?.handleCellQuoteTap(entry: entryValue) }
         cellValue.onTagTapped = { [weak self] tag in self?.openTagPage(tag) }
         cellValue.onFoldToggle = { [weak self] in self?.handleCellFoldToggle(entryId: entryId) }
@@ -11909,13 +10768,11 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
         // 112 他人页口径：地图入口行已从他人页脚部去除，此处再守一道，
         // 他人页不进地图页；本人页原样。
         guard isOwnProfile else { return }
-        guard let profileId = profile?.profileIdValue ?? targetUserIdValue else {
+        guard profile?.profileIdValue ?? targetUserIdValue != nil else {
             BearyToast.show(in: view, message: "主页信息还在加载，请稍后再试")
             return
         }
         let mapVC = BearyDiaryMapViewController(
-            authorId: profileId,
-            viewerIsAuthor: isOwnProfile,
             initialEntries: diaryEntries,
             onOpenEntry: { [weak self] entry in self?.onOpenEntry?(entry) }
         )
@@ -12082,9 +10939,9 @@ private extension UIImage {
 
 // MARK: - 个人页首屏磁盘缓存（与 BearyFeedCache 同口径，不新增文件）
 ///
-/// 本人三 tab（日记/赞过/收藏）首屏 20 条 + hasMore，按账号分桶；冷启动
+/// 本人两 tab（日记/收藏）首屏 20 条 + hasMore，按账号分桶；冷启动
 /// 先显快照、再静默刷新、失败保留旧内容。只缓存本人页：他人页不读不写
-/// （diary/liked 是目标作者的篇，saved 是观看者自己的篇——三者都只在
+/// （diary 是本人的篇，saved 是观看者自己的篇——两者都只在
 /// 本人页落盘，避免他人篇落进本人桶）。退出/401 时由 SessionManager 清桶。
 enum BearyProfileCache {
     private static let filePrefix = "beary_profile_cache_"
@@ -12102,10 +10959,8 @@ enum BearyProfileCache {
         /// 资料回包时写盘（见 saveHeader）；旧文件无此键时为 nil。
         var header: Header? = nil
         var diary: [Entry]
-        var liked: [Entry]
         var saved: [Entry]
         var diaryHasMore: Bool
-        var likedHasMore: Bool
         var savedHasMore: Bool
 
         /// 资料头快照体：只存 applyProfile / renderSignature /
@@ -12157,9 +11012,7 @@ enum BearyProfileCache {
                     plusFree: nil,
                     movedFrom: nil,
                     movedTo: nil,
-                    signature: signature,
-                    blockedByAuthor: nil,
-                    blockedByMe: nil
+                    signature: signature
                 )
             }
         }
@@ -12219,7 +11072,7 @@ enum BearyProfileCache {
                let decoded = try? decoder.decode(Snapshot.self, from: data) {
                 snap = decoded
             } else {
-                snap = Snapshot(savedAt: Date().timeIntervalSince1970, diary: [], liked: [], saved: [], diaryHasMore: false, likedHasMore: false, savedHasMore: false)
+                snap = Snapshot(savedAt: Date().timeIntervalSince1970, diary: [], saved: [], diaryHasMore: false, savedHasMore: false)
             }
             snap.savedAt = Date().timeIntervalSince1970
             // R23-#2：落盘即按桶盖戳所属账号与目标；未传参且桶非数字时
@@ -12228,7 +11081,6 @@ enum BearyProfileCache {
             if let targetId = targetId ?? Int(bucket) { snap.targetId = targetId }
             switch tab {
             case .diary: snap.diary = capped; snap.diaryHasMore = storedHasMore
-            case .liked: snap.liked = capped; snap.likedHasMore = storedHasMore
             case .saved: snap.saved = capped; snap.savedHasMore = storedHasMore
             }
             let encoder = JSONEncoder()
@@ -12254,7 +11106,7 @@ enum BearyProfileCache {
                let decoded = try? decoder.decode(Snapshot.self, from: data) {
                 snap = decoded
             } else {
-                snap = Snapshot(savedAt: Date().timeIntervalSince1970, diary: [], liked: [], saved: [], diaryHasMore: false, likedHasMore: false, savedHasMore: false)
+                snap = Snapshot(savedAt: Date().timeIntervalSince1970, diary: [], saved: [], diaryHasMore: false, savedHasMore: false)
             }
             snap.savedAt = Date().timeIntervalSince1970
             snap.accountId = accountId

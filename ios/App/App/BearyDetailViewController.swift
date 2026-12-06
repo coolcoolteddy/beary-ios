@@ -54,8 +54,12 @@ final class BearyDetailViewController: UIViewController {
     /// 标签 chip 点按 → 容器走统一标签路由（presentTagPage 自成 modal）。
     var onOpenTag: ((String) -> Void)?
     /// 可见性切换成功后：容器同步各列表（首页定向刷新 + 时间线重拉 + 我页重载）。
+    /// 2026-12-06 本地优先收窄：可见性已死（全部日记私密），本回调不再由
+    /// 详情页内触发，只留声明供 SceneDelegate 的接线编译通过；接线方清理后删。
     var onVisibilityChanged: ((Entry) -> Void)?
     /// 点赞／收藏／回应变化后：容器同步首页行（timeline 侧沿用其 onInteractionChanged 口径）。
+    /// 2026-12-06 本地优先收窄：详情页不再向外推互动变化（联动已删），
+    /// 本回调只留声明供 SceneDelegate 的接线编译通过；接线方清理后删。
     var onInteractionChanged: ((String, Int?, Bool?, Bool?, [EmoteCount]?) -> Void)?
     /// 游客态互动点按 → 容器弹登录提示。
     var onRequireLogin: (() -> Void)?
@@ -108,24 +112,20 @@ final class BearyDetailViewController: UIViewController {
     private let emoteSubmitter = BearyEmoteSerialSubmitter()
     /// 回应是否在途（补拉合并守卫用：有在途请求时护乐观字段）。
     private var isEmoteBusy: Bool { emoteSubmitter.isBusy }
-    /// 仅好友篇互关态（v15）：decideFetchedDetail 裁决时写入，按 entry id 钉住防串篇；
-    /// 未裁决（首开补拉未回包／占位）时 false＝fail-closed。
-    /// 作者本人走只读行（#2087 口径），本标记只影响非作者的回应点按门。
-    var isMutualFriendForEntry = false
-    private var mutualFriendEntryId: String?
 
-    /// 互关裁决落值（decideFetchedDetail 的 .show 携带；两处调用方共用）。
-    func noteMutualFriend(_ mutual: Bool, forEntryId id: String?) {
-        isMutualFriendForEntry = mutual
-        mutualFriendEntryId = id
-    }
-
-    /// 回应点按门（v15）：有效公开篇谁都能贴；仅好友篇只放行互关好友。
+    /// 回应点按门（2026-12-06 本地优先收窄）：回应只给自己的日记贴，
+    /// 详情页上全是自己的日记——有 id 即可贴，不再按公开／仅好友／互关设门。
     private var canPostEmote: Bool {
-        if entry.isPublic == true { return true }
-        return entry.isFriendsOnly && isMutualFriendForEntry && mutualFriendEntryId == entry.id
+        !(entry.id ?? "").isEmpty
     }
-    private var isVisibilityBusy = false
+
+    /// 2026-12-06 本地优先收窄：互关裁决已删，本函数为空壳——
+    /// SceneDelegate 的补拉链路仍在调它（互关结论已恒为 false），
+    /// 接线方清理后删。
+    func noteMutualFriend(_ mutual: Bool, forEntryId id: String?) {
+        _ = mutual
+        _ = id
+    }
     private var dwellStart: Date?
     private var dwellReported = false
     private var dismissedFired = false
@@ -669,10 +669,6 @@ final class BearyDetailViewController: UIViewController {
             markDetailSnapshotViewed()
         }
         DiagFile.mark("detail.rendered id=\(entry.id ?? "?")")
-        // 审计 P2-20：详情页监听拉黑/举报——页内命中时转占位（不得继续出全文）。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidBlockUser, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidReportUser, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleReportedEntryNotification(_:)), name: .bearyDidReportEntry, object: nil)
         // 游客登录后原页刷新：进页时是游客、登录成功后仍显示登录提示（isGuest
         // 已改实时读，见本文件头）；账号变化通知到时按补拉路径重拉本篇，
         // 拿回登录态的点赞／收藏／回应状态，原位替换操作栏、不丢阅读位置。
@@ -688,28 +684,11 @@ final class BearyDetailViewController: UIViewController {
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self, name: .bearyDidBlockUser, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .bearyDidReportUser, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .bearyDidReportEntry, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
-    }
-
-    /// 审计 P2-20：页内拉黑/举报后钉死的占位态——后台补齐回包不得把全文顶回来
-    /// （服务端单篇拉黑过滤为后端项，App 侧先以本地钉死兜底）。
-    private var locallyHiddenByModeration = false
-
-    @objc private func handleBlockedUserNotification(_ note: Notification) {
-        guard let userId = note.object as? Int, let authorId = entry.authorId, authorId == userId else { return }
-        flipToModerationPlaceholder()
-    }
-
-    @objc private func handleReportedEntryNotification(_ note: Notification) {
-        guard let entryId = note.object as? String, entryId == entry.id else { return }
-        flipToModerationPlaceholder()
     }
 
     /// 游客登录后原页刷新（.bearyUserDidChange）：容器只在用户 id 真变时发
@@ -720,33 +699,9 @@ final class BearyDetailViewController: UIViewController {
     /// 操作栏与回应行原位替换，不重开页面、不跳滚动。补拉失败走既有失败态
     /// （旧内容＋横幅重试），不提前翻操作栏（旧态点按会反向切换）。
     @objc private func handleUserChangedNotification() {
-        guard isViewLoaded, view.window != nil, !locallyHiddenByModeration else { return }
+        guard isViewLoaded, view.window != nil else { return }
         refreshAuthorActions()
         retryFetchDetail()
-    }
-
-    private func flipToModerationPlaceholder() {
-        locallyHiddenByModeration = true
-        entry.placeholder = true
-        showPlaceholder()
-    }
-
-    /// 拉黑双向提示 B：占位态解除拉黑——调现有 unblock 接口；成功后同步本地
-    /// 拉黑缓存并重拉本篇（对方日记恢复可见即显全文）；失败只 toast，不动占位。
-    private func unblockEntryAuthor() {
-        guard let authorId = entry.authorId else { return }
-        BearyAPI.shared.unblockUser(userId: authorId) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                switch result {
-                case .success:
-                    BearyBlockedStore.removeBlocked(authorId)
-                    self.retryFetchDetail()
-                case .failure:
-                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-                }
-            }
-        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1668,33 +1623,16 @@ final class BearyDetailViewController: UIViewController {
 
     // MARK: - 渲染
 
-    /// 审计 2026-11-02 第十节：占位文案按回包 visibility 区分——friends 显仅好友句，
-    /// private 显私密句；无字段（nil）时显通用占位“该日记不可见”，不误标为私密。
-    /// 拉黑/举报本地转占位仍走默认私密句（调用方不传参， moderation 占位口径不变）。
-    /// 拉黑双向提示（2026-11-28）：占位带方向标记时优先于 visibility 文案（见函数内分支）。
+    /// 审计 2026-11-02 第十节：占位文案按回包 visibility 区分——private 显私密句；
+    /// 无字段（nil）时显通用占位“该日记不可见”，不误标为私密。
+    /// 2026-12-06 本地优先收窄：拉黑双向提示分支整段删掉（举报／拉黑已删）。
     private func showPlaceholder(visibility: String? = "private") {
-        // 拉黑双向提示（2026-11-28）：占位回包带方向标记时优先于 visibility 文案——
-        // A（对方拉黑了我）只显提示；B（我拉黑了对方）附解除拉黑动作；两者同时成立时 A 优先。
-        // 无标记时沿用现行 visibility 文案；本地拉黑/举报转占位（无标记）口径不变。
-        if entry.blockedByAuthor == true {
-            placeholderStateView.configure(kind: .empty, title: nil, subtitle: NSLocalizedString("detail.blocked_by_author", comment: ""), iconName: nil, actionTitle: nil)
-            setContentVisible(false)
-            placeholderStateView.isHidden = false
-            return
-        }
-        if entry.blockedByMe == true {
-            placeholderStateView.configure(kind: .empty, title: nil, subtitle: NSLocalizedString("detail.blocked_by_me", comment: ""), iconName: nil, actionTitle: NSLocalizedString("detail.unblock", comment: ""), onAction: { [weak self] in self?.unblockEntryAuthor() })
-            setContentVisible(false)
-            placeholderStateView.isHidden = false
-            return
-        }
         // 私密占位：仅一句文案，不带标题／封面／时间／作者名；内容栈整藏。
         // 文案每次显式配齐：同一视图多态共用，配齐防串味。
         // 副文案灰色多行居中（原 16pt 灰字 → 组件 12.5pt 灰色副文案，统一组件口径）；
         // 无插图、无动作钮（关闭重进即重试的约定不变）。
         let subtitle: String
         switch visibility {
-        case "friends": subtitle = "该日记仅好友可见"
         case nil: subtitle = "该日记不可见"
         default: subtitle = "该日记已设为私密"
         }
@@ -1708,8 +1646,11 @@ final class BearyDetailViewController: UIViewController {
     /// 第 22 轮 C2：正文仍可读时，失败态留在详情头部（常驻横幅＋重试入口），
     /// 不再只弹 toast；无可读内容（占位）时改页内 BearyStateView 错误态＋
     /// 重试钮（G7 失败态统一，不再只弹 4 秒 toast）。
-    /// 页内已因拉黑/举报转占位时不动（隐私占位优先于失败态）。
+    /// 页内已因占位转占位时不动（隐私占位优先于失败态）。
     /// B1：详情取数统一裁决——首开补拉与手动重试共用（与 routeFetchedEntry 同口径）。
+    /// 2026-12-06 本地优先收窄：只开自己的日记——本人即显示，非本人一律占位；
+    /// 拉黑／仅好友互关裁决整段删掉。`isMutualFriend` 恒为 false，只留签名供
+    /// SceneDelegate 的 switch 编译通过；互关逻辑删除后接线方清理时可删。
     enum DetailFetchDecision {
         case show(Entry, isMutualFriend: Bool)
         case showPlaceholder(Entry)
@@ -1726,9 +1667,7 @@ final class BearyDetailViewController: UIViewController {
 
     /// B1：详情取数成功回包的统一裁决（首开补拉 gotoEntryImmediately 与
     /// 手动重试 retryFetchDetail 共用；与 routeFetchedEntry 同口径）：
-    /// 作者直更、占位直更、拉黑转占位、有效公开直更、仅好友走服务端互关
-    /// 校验、私密或过期公开转占位、公开但定不出作者保留旧内容。
-    /// 仅好友档需一次互关请求，裁决经 completion 异步返回（主线程）。
+    /// 作者直更、占位直更；其余（非本人）一律转占位，不再区分公开／仅好友。
     static func decideFetchedDetail(_ fetched: Entry, completion: @escaping (DetailFetchDecision) -> Void) {
         let viewerId = SessionManager.shared.currentUser?.id
         // R22-A1（#1108）：authorId 在时以它为准；isMine 只在缺作者 ID 时兜底——
@@ -1743,46 +1682,8 @@ final class BearyDetailViewController: UIViewController {
             completion(.show(fetched, isMutualFriend: false))
             return
         }
-        if BearyBlockedStore.isBlockedAuthor(fetched) {
-            var placeholderEntry = fetched
-            placeholderEntry.placeholder = true
-            completion(.showPlaceholder(placeholderEntry))
-            return
-        }
-        if fetched.isPublic == true, fetched.authorId != nil {
-            completion(.show(fetched, isMutualFriend: false))
-            return
-        }
         if fetched.placeholder == true {
             completion(.show(fetched, isMutualFriend: false))
-            return
-        }
-        if fetched.isFriendsOnly, let authorId = fetched.authorId, SessionManager.shared.isLoggedIn {
-            BearyAPI.shared.fetchFollowState(userId: authorId) { stateResult in
-                DispatchQueue.main.async {
-                    switch stateResult {
-                    case .success(let state)
-                        where (state.mutual ?? false) || ((state.following ?? false) && (state.followedBy ?? false)):
-                        completion(.show(fetched, isMutualFriend: true))
-                    default:
-                        var placeholderEntry = fetched
-                        placeholderEntry.placeholder = true
-                        completion(.showPlaceholder(placeholderEntry))
-                    }
-                }
-            }
-            return
-        }
-        if fetched.isPublic == true {
-            if fetched.authorId != nil {
-                // stored 公开但已过期：有效态为私密，切占位（不留卡片旧全文）。
-                var placeholderEntry = fetched
-                placeholderEntry.placeholder = true
-                completion(.showPlaceholder(placeholderEntry))
-            } else {
-                // 公开但定不出作者：保留旧内容。
-                completion(.keepContent)
-            }
             return
         }
         var placeholderEntry = fetched
@@ -1791,7 +1692,6 @@ final class BearyDetailViewController: UIViewController {
     }
 
     func showFetchFailed() {
-        if locallyHiddenByModeration { return }
         if entry.placeholder != true {
             showStaleBanner()
             return
@@ -1808,7 +1708,6 @@ final class BearyDetailViewController: UIViewController {
     /// 模型立占位旗、内容栈整藏、显过渡占位“这篇日记现在看不到了”。
     /// 弱网失败不走这里（见 showFetchFailed，保留旧内容）。
     func showBecameInvisible() {
-        if locallyHiddenByModeration { return }
         entry.placeholder = true
         placeholderStateView.configure(kind: .empty, title: nil, subtitle: "这篇日记现在看不到了", iconName: nil, actionTitle: nil)
         setContentVisible(false)
@@ -1820,7 +1719,7 @@ final class BearyDetailViewController: UIViewController {
     /// 一字不动；成功后 toast 自带消失，无需 hide。重试失败回来时
     /// showFetchFailed 再调本方法，届时重试旗已落定，重新弹出 toast。
     private func showStaleBanner() {
-        guard !locallyHiddenByModeration, entry.placeholder != true else { return }
+        guard entry.placeholder != true else { return }
         setStaleBannerRetrying(false)
         BearyToast.show(in: view, message: NSLocalizedString("common.showing_previous_content", comment: ""), actionTitle: NSLocalizedString("common.retry", comment: ""), action: { [weak self] in self?.staleBannerRetryTapped() })
     }
@@ -1834,7 +1733,7 @@ final class BearyDetailViewController: UIViewController {
     /// 第 22 轮 C2：横幅重试——重试中只更新这条（按钮置灰、“重试中”），
     /// 正文与其它区域一字不动；成功由 update(with:) 收横幅，失败回横幅可点按态。
     @objc private func staleBannerRetryTapped() {
-        guard !staleBannerRetrying, !locallyHiddenByModeration else { return }
+        guard !staleBannerRetrying else { return }
         setStaleBannerRetrying(true)
         retryFetchDetail()
     }
@@ -1848,7 +1747,7 @@ final class BearyDetailViewController: UIViewController {
                         // 轻提示，toast 重试钮仍在。
     /// 内容始终保留，不回全页失败态。
     private func retryFetchDetail() {
-        guard !locallyHiddenByModeration, let entryId = entry.id, !entryId.isEmpty else {
+        guard let entryId = entry.id, !entryId.isEmpty else {
             showFetchFailed()
             return
         }
@@ -1877,8 +1776,7 @@ final class BearyDetailViewController: UIViewController {
                     return
                 case .success(let fetched):
                     guard fetched.id == entryId else { return }
-                    if self.locallyHiddenByModeration { return }
-                    // B1：与首开补拉同一裁决（有效公开＋互关；仅好友仍有权限时可恢复）。
+                    // B1：与首开补拉同一裁决（本人直更，非本人占位）。
                     Self.decideFetchedDetail(fetched) { [weak self] decision in
                         guard let self = self else { return }
                         // R22-A1：互关校验是异步回包，裁决到达时再验一次会话；
@@ -1887,8 +1785,7 @@ final class BearyDetailViewController: UIViewController {
                               requestAccountId == BearyAPI.shared.authAccountId,
                               requestAccountId == SessionManager.shared.currentUser?.id else { return }
                         switch decision {
-                        case .show(let updatedEntry, let isMutualFriend):
-                            self.noteMutualFriend(isMutualFriend, forEntryId: updatedEntry.id)
+                        case .show(let updatedEntry, _):
                             self.update(with: updatedEntry, baseline: retryBaseline)
                         case .showPlaceholder(let placeholderEntry):
                             self.update(with: placeholderEntry, baseline: retryBaseline)
@@ -2211,20 +2108,14 @@ final class BearyDetailViewController: UIViewController {
     }
 
     func update(with fetched: Entry, baseline: SupplementBaseline? = nil) {
-        // 审计 P2-20：页内已因拉黑/举报转占位时，后台补齐一律忽略，不得复活全文。
-        if locallyHiddenByModeration { return }
         guard fetched.id == entry.id else { return }
         let old = entry
         if fetched.placeholder == true {
             // 占位优先：只立占位旗，不整体覆盖模型（在途先行态不受占位回包冲掉；
             // 内容栈已整藏，占位期间模型其余字段不可见；后续内容回包再按合并恢复）。
-            // 拉黑双向提示（2026-11-28）：占位回包的方向标记一并写进模型，
-            // showPlaceholder 据此出拉黑提示；带标记时直接显拉黑提示，不走过渡占位。
-            entry.blockedByAuthor = fetched.blockedByAuthor
-            entry.blockedByMe = fetched.blockedByMe
             // B1：曾有内容在屏时，回包明确不可见即撤下全文并显过渡占位
             // “这篇日记现在看不到了”；已是占位时仍走 visibility 文案。
-            if entry.placeholder != true, fetched.blockedByAuthor != true, fetched.blockedByMe != true {
+            if entry.placeholder != true {
                 showBecameInvisible()
             } else {
                 entry.placeholder = true
@@ -2262,7 +2153,7 @@ final class BearyDetailViewController: UIViewController {
             merged.emotes = old.emotes
         }
         let visibilityChangedDuringFetch = baseline.map { $0.isPublic != old.isPublic || $0.visibility != old.visibility || $0.publishedAt != old.publishedAt } ?? false
-        if isVisibilityBusy || visibilityChangedDuringFetch {
+        if visibilityChangedDuringFetch {
             merged.isPublic = old.isPublic
             merged.visibility = old.visibility
             merged.publishedAt = old.publishedAt
@@ -2403,20 +2294,21 @@ final class BearyDetailViewController: UIViewController {
         BearyDetailCache.markViewed(bucket: snapshotBucket, entry: entry)
     }
 
-    /// 2026-10-31：⋯ 钮图标恒为三点；可见性切换走菜单“修改权限”，点按即时切换。
+    /// 2026-10-31：⋯ 钮图标恒为三点。
     /// 注意：旧详情的锁／地球双图标 + 盒装 pill 已随本批删除，私密态在视觉上
     /// 不再有锁图标可认——与首页卡片一致，属有意对齐（待真机验确认 Li 接受）。
     private func refreshVisibilityViews() {
-        // 2026-10-31：⋯ 钮图标恒为三点，不再按公开态换文案；可见性切换走菜单
-        // “修改权限”，原小地球无障碍文案（“改回私密”／“公开”）随地球钮废止。
+        // 2026-10-31：⋯ 钮图标恒为三点，不再按公开态换文案；
+        // 2026-12-06 本地优先收窄：可见性切换（菜单“修改权限”）已删。
         moreButton.accessibilityLabel = "更多操作"
     }
 
     private func refreshAuthorActions() {
-        // 2026-10-31：⋯ 显隐——本人卡（编辑／修改权限／删除）或他人公开卡
-        // （举报／拉黑）显；游客与占位态（他人私密）无菜单项，藏。
+        // 2026-10-31：⋯ 显隐——本人卡（编辑／快照／离线保存／删除）显；
+        // 2026-12-06 本地优先收窄：他人公开卡的举报／拉黑菜单已删，⋯ 只给本人显；
+        // 游客与占位态无菜单项，藏。
         // 2026-11-12：⋯ 已在顶栏，显隐只改 moreButton，作者行不再缩进。
-        let showMore = !isGuest && (isAuthor || entry.isPublic == true)
+        let showMore = !isGuest && isAuthor
         moreButton.isHidden = !showMore
     }
 
@@ -2682,9 +2574,8 @@ final class BearyDetailViewController: UIViewController {
 
     /// 点赞点亮走红色、收藏点亮走金色，与现有先行反馈口径；数字只 setTitle，不重建行。
     /// 批 B 操作行（首页同款）：赞左、收藏紧邻赞右、分享钉右缘，无回应钮；
-    /// 收藏图标＋数字（无中文标签，L-03）；赞数口径（2026-10-31 Li 纠正，取代旧“详情页
-    /// 0 赞恒显 0”例外）：0 赞时数字整段隐藏、只留爱心图标可点，与卡片
-    /// 空数字位隐藏一致；有赞时显完整数字，宽度显式算（卡片同款）。
+    /// 收藏图标＋数字（无中文标签，L-03）。
+    /// 2026-12-06 本地优先收窄：点赞计数全删，只留爱心开关（图标宽即按钮宽）。
     private func refreshActionRow() {
         if isGuest {
             actionStack.isHidden = true
@@ -2695,21 +2586,12 @@ final class BearyDetailViewController: UIViewController {
         guestPromptButton.isHidden = true
 
         let liked = entry.likedByMe ?? false
-        let likeCount = entry.likeCount ?? 0
         let heartImage = BearyFeedIconCache.image(named: liked ? "icon_heart_fill" : "icon_heart", pointSize: 24)
             ?? BearyFeedIconCache.image(named: "icon_heart", pointSize: 24)
         likeButton.setImage(heartImage, for: .normal)
-        // 赞数 0 隐藏整段数字（2026-10-31 Li 纠正口径）：setTitle(nil) 后宽度只剩
-        // 图标宽，不占数字位、不留残影；有赞时显完整数字，宽度显式算
-        //（图标宽 + 6 边距 + 标题宽，卡片同款），不靠按钮固有宽。
+        // 计数已删：setTitle(nil) 后宽度只剩图标宽，不占数字位、不留残影。
         let imageWidth = heartImage?.size.width ?? 24
-        if likeCount <= 0 {
-            setLikeTitle(nil, width: imageWidth)
-        } else {
-            let titleText = "\(likeCount)"
-            let titleWidth = ceil((titleText as NSString).size(withAttributes: [NSAttributedString.Key.font: likeButton.titleLabel?.font ?? BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold))]).width)
-            setLikeTitle(titleText, width: imageWidth + 6 + titleWidth)
-        }
+        setLikeTitle(nil, width: imageWidth)
         likeButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 0)
         likeButton.tintColor = liked ? BearyColors.likeRed : BearyColors.gray
         // H4：已赞计数走 destructiveText #C92A2A（卡片同款；爱心填色留 likeRed）。
@@ -2732,7 +2614,7 @@ final class BearyDetailViewController: UIViewController {
             let bookmarkTitleWidth = ceil((bookmarkTitleText as NSString).size(withAttributes: [NSAttributedString.Key.font: bookmarkButton.titleLabel?.font ?? BearyDynamicType.tabularDigitsFont(ofSize: 14)]).width)
             setBookmarkTitle(bookmarkTitleText, width: bookmarkImageWidth + 6 + bookmarkTitleWidth)
         }
-        let labels = BearyActionAccessibility.labels(liked: liked, likeCount: likeCount, bookmarked: bookmarked)
+        let labels = BearyActionAccessibility.labels(liked: liked, bookmarked: bookmarked)
         likeButton.accessibilityLabel = labels.like
         bookmarkButton.accessibilityLabel = labels.bookmark
         shareButton.accessibilityLabel = labels.share
@@ -2770,15 +2652,14 @@ final class BearyDetailViewController: UIViewController {
     /// - 首渲染与旧实现一致即时出现，不播入场动画。
     /// 外观、排序（count 降序）、点按行为（tag 对齐 chipKeys）一律不变；
     /// 占位口径不动（占位时内容栈整藏，本函数不碰占位逻辑）。
+    /// 2026-12-06 本地优先收窄：回应留着给自己用——作者本人也可贴／撤，
+    /// 不再只读；+ 钮始终在行末，chip 点按一律走 emoteChipTapped。
     private func renderEmotes() {
         if isGuest {
             // 游客无回应行（提示条已在操作行位置）；flow 藏起即连 + 钮一并藏。
             emoteFlowView.isHidden = true
             return
         }
-        // 作者本人只读：回应只能贴给别人的日记，但作者可以看到谁贴了哪个表情。
-        // 卡片仍不显示回应行；详情页显示各表情＋数量，点 chip 看贴出人，没有 + 钮。
-        let readOnlyEmotes = isAuthor
         // 批 B：只显示熊脸（小熊回应墙同款 BearyEmoteKeys.bearFaceKeys 过滤，
         // 仅显示层过滤、服务端模型不动）；空 key 不建 chip；同 key 只留首个
         // （模型侧 merged／BearyEmoteOrder.delta 已按 key 去重，防重复 key 建出双 chip）。
@@ -2789,11 +2670,6 @@ final class BearyDetailViewController: UIViewController {
                   BearyEmoteKeys.bearFaceKeys.contains(key) else { continue }
             seenKeys.insert(key)
             list.append(item)
-        }
-        // 只读模式没有 + 钮兜底：一个回应都没有时整行藏起，不留空条。
-        if readOnlyEmotes && list.isEmpty {
-            emoteFlowView.isHidden = true
-            return
         }
         let newSignature = BearyEmoteOrder.signature(list)
         if newSignature == renderedEmoteSignature {
@@ -2842,15 +2718,15 @@ final class BearyDetailViewController: UIViewController {
                         }
                     }
                 }
-                chip.render(key: key, count: item.count ?? 0, mine: readOnlyEmotes ? false : (item.mine ?? false))
+                chip.render(key: key, count: item.count ?? 0, mine: item.mine ?? false)
                 chip.overlayButton.tag = index
                 placed.append(chip)
             } else {
                 let chip = BearyEmoteChipView()
-                chip.render(key: key, count: item.count ?? 0, mine: readOnlyEmotes ? false : (item.mine ?? false))
+                chip.render(key: key, count: item.count ?? 0, mine: item.mine ?? false)
                 chip.overlayButton.tag = index
-                // 只读模式点 chip 看贴出人，不走贴／撤回应；互动模式沿用点按贴／撤。
-                chip.overlayButton.addTarget(self, action: readOnlyEmotes ? #selector(emotePostersTapped(_:)) : #selector(emoteChipTapped(_:)), for: .touchUpInside)
+                // 点 chip 贴／撤回应（作者本人同款）。
+                chip.overlayButton.addTarget(self, action: #selector(emoteChipTapped(_:)), for: .touchUpInside)
                 chip.overlayButton.bearyAddPressFeedback()
                 if isFirstRender || reduceMotion {
                     chip.transform = .identity
@@ -2903,26 +2779,23 @@ final class BearyDetailViewController: UIViewController {
         for chip in placed {
             emoteFlowView.bringSubviewToFront(chip)
         }
-        // 行末 + 钮：只读模式没有 + 钮（作者不能贴回应），整块跳过。
-        if !readOnlyEmotes {
-            // 行末 + 钮：首页 feedAddButton 同款（34 虚线圆、16 + 号、灰色），
-            // 复用一个实例；必须在 chip 置顶后再置顶一次——flow 按 subviews 顺序
-            // 换行布局，chip 置顶会把先挂的 + 钮挤到行首，不补这一步 + 钮就跑到
-            // chip 前面去了（本批实测逻辑点，见 PR 说明）。
-            let addButton: BearyDiaryCardDashedAddButton
-            if let reused = emoteAddButton {
-                addButton = reused
-            } else {
-                let made = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
-                made.addTarget(self, action: #selector(emoteAddTapped), for: .touchUpInside)
-                emoteAddButton = made
-                addButton = made
-            }
-            if addButton.superview == nil {
-                emoteFlowView.addSubview(addButton)
-            }
-            emoteFlowView.bringSubviewToFront(addButton)
+        // 行末 + 钮：首页 feedAddButton 同款（34 虚线圆、16 + 号、灰色），
+        // 复用一个实例；必须在 chip 置顶后再置顶一次——flow 按 subviews 顺序
+        // 换行布局，chip 置顶会把先挂的 + 钮挤到行首，不补这一步 + 钮就跑到
+        // chip 前面去了（本批实测逻辑点，见 PR 说明）。
+        let addButton: BearyDiaryCardDashedAddButton
+        if let reused = emoteAddButton {
+            addButton = reused
+        } else {
+            let made = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
+            made.addTarget(self, action: #selector(emoteAddTapped), for: .touchUpInside)
+            emoteAddButton = made
+            addButton = made
         }
+        if addButton.superview == nil {
+            emoteFlowView.addSubview(addButton)
+        }
+        emoteFlowView.bringSubviewToFront(addButton)
         // 重排位移：新顺序已定（chip 与 + 钮均已置顶），先把 flow 按新顺序
         // 落位（行高变化先结算，防动画中途布局重算把 chip 帧位重置），再把
         // 位移的在场 chip／+ 钮用 transform 平移回旧位、0.26s 滑到新位。
@@ -3002,13 +2875,11 @@ final class BearyDetailViewController: UIViewController {
     }
 
     /// 选回应（chip 点按取下／picker 选定贴上共用）：先行增量 → POST → 成功对齐服务端值，
-    /// 失败回滚＋拒绝动效；未登录走登录提示（先行态复原），非公开弹“公开后才能回应”。
+    /// 失败回滚＋拒绝动效；未登录走登录提示（先行态复原）。
     /// 点赞串行同款：写请求一次只发一个，在途点按只记最新意图，回包后按最新意图补发。
     /// 串行提交（点赞 submitLike 同款）：每次点按都立即按本次点按后的态渲染，
     /// 在途点按只记最新意图，回包后按意图补发；过期回包丢弃。
     private func chooseEmote(key: String) {
-        // 只读模式（作者本人）：点按绝不能走到贴回应的路径。
-        if isAuthor { return }
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         if !canPostEmote {
             BearyToast.show(in: view, message: "公开后才能回应")
@@ -3053,7 +2924,6 @@ final class BearyDetailViewController: UIViewController {
                         self.renderEmotes()
                     }
                     self.refreshActionRow()
-                    self.onInteractionChanged?(entryId, nil, nil, nil, self.entry.emotes)
                 case .failed(let unauthorized):
                     // 失败只丢弃本次请求的意图：后来的点按意图仍保留，先行态
                     // 按期望重放（一次渲染），再按最新意图补发（点赞 submitLike 同款）。
@@ -3143,9 +3013,9 @@ final class BearyDetailViewController: UIViewController {
     }
 
     /// 2026-11-11 详情 ⋯ 菜单迁底部弹窗（BearyConfirmSheet；原 actionSheet 文案/
-    /// 顺序/语义全保留）：本人篇 编辑／快照／修改权限／删除；他人公开篇
-    /// 举报（已举报置灰）／拉黑；游客无菜单（⋯ 已藏）。iPad popover 锚点随迁移
-    /// 删去，底部弹窗不再需要。点赞／收藏／分享是互动，仍在底部操作行，不进菜单。
+    /// 顺序/语义全保留）：本人篇 编辑／快照／离线保存／删除。游客无菜单（⋯ 已藏）。
+    /// 2026-12-06 本地优先收窄：举报／拉黑与“修改权限”整段删掉（可见性已死）。
+    /// 点赞／收藏／分享是互动，仍在底部操作行，不进菜单。
     /// 编辑时限（2026-11-18 Li 定版）：非 Plus 发布后 1 小时内可改，超过 1 小时只能 Plus 改；
     /// 门控在容器 presentComposerForEdit，菜单项本身不置灰。
     private func presentDetailMoreMenu() {
@@ -3191,27 +3061,9 @@ final class BearyDetailViewController: UIViewController {
                     }
                 })
             }
-            actions.append(BearyConfirmSheet.Action(title: "修改权限", style: .default) { [weak self] in
-                guard let self = self else { return }
-                self.visibilityTapped()
-            })
             actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
                 guard let self = self else { return }
                 self.onDelete?(self.entry)
-            })
-        } else if entry.isPublic == true, let entryId = entry.id {
-            let reported = BearyReportedStore.isReported(entryId: entryId)
-            if reported {
-                actions.append(BearyConfirmSheet.Action(title: "已举报", style: .default, isEnabled: false))
-            } else {
-                actions.append(BearyConfirmSheet.Action(title: "举报", style: .default) { [weak self] in
-                    guard let self = self else { return }
-                    BearyReportFlow.present(from: self, entryId: entryId, entryLabel: nil)
-                })
-            }
-            actions.append(BearyConfirmSheet.Action(title: "拉黑", style: .destructive) { [weak self] in
-                guard let self = self, let authorId = self.entry.authorId else { return }
-                BearyBlockFlow.block(from: self, userId: authorId, userName: self.entry.authorName, onDone: nil)
             })
         }
         // 2026-11-17 底部弹窗取消行去掉：关闭走抓手下滑／点外收起，不再垫底放“取消”。
@@ -3230,136 +3082,6 @@ final class BearyDetailViewController: UIViewController {
         }
     }
 
-    @objc private func visibilityTapped() {
-        guard isAuthor else { return }
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        if isVisibilityBusy { return }
-        // 审计 2026-11-02 第十节：已发布日记改三档——“修改权限”先弹三档选择器
-        // （私密/仅好友/公开，当前档带官方对勾图标），选同档即无变化、不发请求；
-        // 仅好友→公开→仅好友全程可逆。
-        // 引用规则简化（2026-10-31）：切公开先过引用门禁（私密来源时先问一并公开，
-        // 他人来源无一并公开项）；改私密先查引用数提醒；改仅好友为收紧方向，直接放行。
-        // 门禁/提醒期间置 busy 防重入，放弃时清 busy、原态未动（乐观落地只在 perform 里做）。
-        BearyVisibility.presentPicker(from: self, entry: entry) { [weak self] targetVisibility in
-            guard let self = self else { return }
-            if BearyVisibility.isNoChange(target: targetVisibility, for: self.entry) { return }
-            self.isVisibilityBusy = true
-            if BearyVisibility.isPublicValue(targetVisibility) {
-                BearyQuoteGate.gatePublicToggle(from: self, entry: self.entry) { [weak self] result in
-                    guard let self = self else { return }
-                    switch result {
-                    case .proceed:
-                        self.performVisibilityToggle(targetVisibility: targetVisibility)
-                    case .publishTogether(let sourceId):
-                        BearyAPI.shared.setVisibility(id: sourceId, visibility: "public") { setResult in
-                            DispatchQueue.main.async {
-                                switch setResult {
-                                case .success:
-                                    self.performVisibilityToggle(targetVisibility: targetVisibility, publishTogetherSourceId: sourceId)
-                                case .failure:
-                                    self.isVisibilityBusy = false
-                                    BearyToast.show(in: self.view, message: BearyRepeatedCopy.originalPublishFailedRetry)
-                                }
-                            }
-                        }
-                    case .aborted:
-                        self.isVisibilityBusy = false
-                    }
-                }
-            } else if targetVisibility == "private" {
-                BearyQuoteGate.confirmPrivateToggleIfQuoted(from: self, entryId: entryId) { [weak self] confirmed in
-                    guard let self = self else { return }
-                    if confirmed {
-                        self.performVisibilityToggle(targetVisibility: targetVisibility)
-                    } else {
-                        self.isVisibilityBusy = false
-                    }
-                }
-            } else {
-                self.performVisibilityToggle(targetVisibility: targetVisibility)
-            }
-        }
-    }
-
-    private func performVisibilityToggle(targetVisibility: String, publishTogetherSourceId: String? = nil) {
-        guard isAuthor else { return }
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        // 游客永非作者，到不了这里；未登录同样到不了（作者必登录）。
-        let original = entry
-        isVisibilityBusy = true
-        // 即时反馈（2026-10-29 定版）：点按瞬间先按目标态刷小地球无障碍文案
-        // （refreshVisibilityViews 只动文案，不重建栈、不重播动效），失败回滚原态 + 拒绝动效。
-        entry.isPublic = BearyVisibility.isPublicValue(targetVisibility)
-        entry.visibility = targetVisibility
-        refreshVisibilityViews()
-        BearySoundPlayer.play(.visibilityClick)
-        // 审计动效组：可见性翻转统一为“图标＋pill 文案”——图标与文案
-        // 已由上方 refreshVisibilityViews 先行刷出。（2026-11-19 震动精简：轻震去掉）
-        BearyAPI.shared.setVisibility(id: entryId, visibility: targetVisibility) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.isVisibilityBusy = false
-                switch result {
-                case .success(let resp):
-                    // 成功回写以回包为准：visibility 缺失时回落 published/目标档。
-                    let isPublic = resp.visibility.map { BearyVisibility.isPublicValue($0) }
-                        ?? resp.published.map { $0 == 1 }
-                        ?? BearyVisibility.isPublicValue(targetVisibility)
-                    self.entry.isPublic = isPublic
-                    self.entry.visibility = resp.visibility ?? targetVisibility
-                    // 秒开-网络层：转非公开成功即逐出本篇图片的本机缓存（内存+
-                    // 磁盘），后续加载走网络、服务端按新可见性判定；失败回滚
-                    // 分支不逐出（原态未变，缓存仍可信）；引用全文缓存同清，
-                    // 旧引用卡不按旧可见性渲染。
-                    if !isPublic {
-                        BearyImageLoader.shared.evictEntryImages(keys: self.entry.images ?? [])
-                        BearyDiaryCardCell.invalidateQuote(id: entryId)
-                    }
-                    if let publishedAt = resp.publishedAt {
-                        self.entry.publishedAt = publishedAt
-                    }
-                    BearyHaptics.publishSuccess()
-                    self.refreshVisibilityViews()
-                    self.refreshActionRow()
-                    // 批 B 补缺（旧详情漏刷）：可见性翻转同时决定引用卡占位态，
-                    // 此处不刷则占位停在旧态。
-                    self.renderQuote()
-                    self.onVisibilityChanged?(self.entry)
-                case .failure(let err):
-                    // 只回滚本次操作改动的字段：整篇对象回滚会抹掉请求期间
-                    // 已写入当前详情的点赞等其他字段。
-                    self.entry.isPublic = original.isPublic
-                    self.entry.visibility = original.visibility
-                    self.refreshVisibilityViews()
-                    // r29-2：一并公开第二步失败时源篇已公开，尝试恢复回私密；
-                    // toast 按恢复结果区分，不用泛化“切换失败”。
-                    if let sourceId = publishTogetherSourceId {
-                        BearyAPI.shared.setVisibility(id: sourceId, visibility: "private") { [weak self] restoreResult in
-                            DispatchQueue.main.async {
-                                guard let self = self else { return }
-                                switch restoreResult {
-                                case .success:
-                                    BearyToast.show(in: self.view, message: "公开失败，原日记已恢复私密")
-                                case .failure:
-                                    BearyToast.show(in: self.view, message: BearyRepeatedCopy.publishFailedRestoreFailed)
-                                }
-                            }
-                        }
-                    } else {
-                        // 失败原因透传：限流时服务端 message 比通用文案有用（entry_write
-                        // 120/小时打满即 429）；其余失败仍走通用文案。
-                        let message: String
-                        if case .server(let code, _) = err, code == "rate_limited" { message = BearyRepeatedCopy.tooFrequentRetryLater }
-                        else if case .http(let status, _) = err, status == 429 { message = BearyRepeatedCopy.tooFrequentRetryLater }
-                        else { message = "切换失败，请重试" }
-                        BearyToast.show(in: self.view, message: message)
-                    }
-                    BearyIconMotion.playDenyShake(on: self.moreButton, key: "bearyDenyShake")
-                }
-            }
-        }
-    }
-
     @objc private func likePressDown() {
         // 2026-11-19 震动精简：touchDown 只 prepare，不再发 press 轻震；
         // likeTap 在抬起确认时恒播一次（与卡片页同款）。
@@ -3368,13 +3090,6 @@ final class BearyDetailViewController: UIViewController {
 
     @objc private func likeTapped() {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
-        // 审计 P2-11：非作者的非公开时不再静默 return——拒绝动效＋“公开后才能互动”。
-        // 2026-10-31 私密自互动口径：作者本人看自己私密篇时放行。
-        if entry.isPublic != true && !isAuthor {
-            playDenyShake(on: likeButton)
-            BearyToast.show(in: view, message: "公开后才能互动")
-            return
-        }
         if !SessionManager.shared.isLoggedIn {
             onRequireLogin?()
             return
@@ -3446,7 +3161,6 @@ final class BearyDetailViewController: UIViewController {
                     self.likeState.confirm(reqSeq, value: BearyLikeState(liked: newLiked, count: self.entry.likeCount ?? 0))
                     self.refreshActionRow()
                     // 炸开已在点按时播过，成功回包不再重播；取消点赞不炸。
-                    self.onInteractionChanged?(entryId, self.entry.likeCount, newLiked, nil, nil)
                 case .failure(let err):
                     if case .network = err {
                         // 在途中断网：意图落盘排队，不回滚，先行态保留；
@@ -3488,7 +3202,6 @@ final class BearyDetailViewController: UIViewController {
                                     if let count = server.likeCount { self.entry.likeCount = count }
                                     self.likeState.confirm(reqSeq, value: BearyLikeState(liked: self.entry.likedByMe ?? targetLiked, count: self.entry.likeCount ?? 0))
                                     self.refreshActionRow()
-                                    self.onInteractionChanged?(entryId, self.entry.likeCount, self.entry.likedByMe, nil, nil)
                                 } else {
                                     // 失败回滚到最后服务端确认态（不是本次点按前的中间态）。
                                     self.entry.likedByMe = self.likeState.confirmed.liked
@@ -3549,13 +3262,6 @@ final class BearyDetailViewController: UIViewController {
 
     @objc private func bookmarkTapped() {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
-        // 审计 P2-11：非作者的非公开时不再静默 return——拒绝动效＋“公开后才能互动”。
-        // 2026-10-31 私密自互动口径：作者本人看自己私密篇时放行。
-        if entry.isPublic != true && !isAuthor {
-            playDenyShake(on: bookmarkButton)
-            BearyToast.show(in: view, message: "公开后才能互动")
-            return
-        }
         if !SessionManager.shared.isLoggedIn {
             onRequireLogin?()
             return
@@ -3617,7 +3323,6 @@ final class BearyDetailViewController: UIViewController {
                     self.entry.bookmarkedByMe = newBookmarked
                     self.bookmarkState.confirm(reqSeq, value: BearyBookmarkState(bookmarked: newBookmarked, count: self.entry.bookmarkCount ?? 0))
                     self.refreshActionRow()
-                    self.onInteractionChanged?(entryId, nil, nil, newBookmarked, nil)
                 case .failure(let err):
                     if case .network = err {
                         // 在途中断网：意图落盘排队，不回滚，先行态保留；
@@ -3657,7 +3362,6 @@ final class BearyDetailViewController: UIViewController {
                                     self.entry.bookmarkCount = server.bookmarkCount ?? self.entry.bookmarkCount
                                     self.bookmarkState.confirm(reqSeq, value: BearyBookmarkState(bookmarked: self.entry.bookmarkedByMe ?? target, count: self.entry.bookmarkCount ?? 0))
                                     self.refreshActionRow()
-                                    self.onInteractionChanged?(entryId, nil, nil, self.entry.bookmarkedByMe, nil)
                                 } else {
                                     // 失败回滚到最后服务端确认态。
                                     self.entry.bookmarkedByMe = self.bookmarkState.confirmed.bookmarked
@@ -3707,8 +3411,6 @@ final class BearyDetailViewController: UIViewController {
     /// 批 B：回应入口只剩行末 + 钮（首页 feedAddButton 同款）；旧“写回应…”
     /// 实心钮与操作行回应钮已删，本函数即 + 钮动作。
     @objc private func emoteAddTapped() {
-        // 只读模式（作者本人）没有 + 钮；防御：万一走到这里也不开选择器。
-        if isAuthor { return }
         if isGuest {
             onRequireLogin?()
             return
@@ -3728,33 +3430,6 @@ final class BearyDetailViewController: UIViewController {
         let index = sender.tag
         guard index >= 0, index < chipKeys.count else { return }
         chooseEmote(key: chipKeys[index])
-    }
-
-    @objc private func emotePostersTapped(_ sender: UIButton) {
-        let index = sender.tag
-        guard index >= 0, index < chipKeys.count else { return }
-        showEmotePosters(key: chipKeys[index])
-    }
-
-    /// 只读模式：点 chip 看是谁贴了这只回应。客户端没有每表情的贴出人数据，
-    /// 走最小只读接口取（GET /entries/:id/emotes/:emote/users，服务端 diff
-    /// 在 ~/workspace/no-self-emote-server-diff/，随本 PR 合入后部署；未部署
-    /// 前接口回 404，按失败态 toast）。不走 chooseEmote，绝不发 POST /emote。
-    private func showEmotePosters(key: String) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        let count = entry.emotes?.first(where: { $0.emote == key })?.count ?? 0
-        BearyAPI.shared.fetchEmotePosters(entryId: entryId, emote: key) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                switch result {
-                case .success(let resp):
-                    if self.presentedViewController != nil { return }
-                    BearyEmotePostersViewController.show(from: self, emoteKey: key, count: count, users: resp.resolvedFriends)
-                case .failure:
-                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-                }
-            }
-        }
     }
 
     /// 审计 P2-14：图片重试（广场同款 bearyFeedPerformRetry）。

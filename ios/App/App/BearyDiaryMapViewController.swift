@@ -3,12 +3,14 @@ import MapKit
 import CoreLocation
 
 // ===== 日记地图（批 E，2026-10-30；预览 v3 第 2/3 节，方案 A）=====
-// 入口：仅本人页（openDiaryMap 有 guard isOwnProfile，他人页入口行
-// 已去除）→ 更多照片区下方独立行“日记地图”（批 C 新版我的页尚未合入，
-// 入口先以独立行实现、不改 C 的 tab 结构；与 C 合入时以 C 为准对齐）。
+// 入口：仅本人页（openDiaryMap 有 guard isOwnProfile）→ 更多照片区下方独立行
+// “日记地图”（批 C 新版我的页尚未合入，入口先以独立行实现、不改 C 的 tab 结构；
+// 与 C 合入时以 C 为准对齐）。
 // 聚合：本人按精确地点名 + 区级聚合（同名换区拆成不同组，只有地点名
-// 的记录单独成组、不猜区），私密 + 公开都进；他人只按区级聚合、私密不进不计入；
+// 的记录单独成组、不猜区），私密 + 公开都进；
 // 无位置不进地图、不留空点（聚合逻辑见 BearyLocationMap.groups，本页只渲染结果）。
+// 2026-12-06 本地优先收窄：他人地图已删，只留本人地图——
+// 他人区级聚合、author scope、他人空态（无写日记 CTA）整段删掉。
 // 坐标：地图渲染时按文本现场地理编码，坐标只存在本页实例的内存缓存里（随页销毁），
 // 永不写盘、不进日记行、不进任何持久化缓存——与“经纬度不持久化”一致。
 // 代价（方案 A 已定取舍）：本人地图也只能做到文本级聚合点，不是 POI 米级精确打点；
@@ -17,12 +19,12 @@ import CoreLocation
 // （BearySharedEntryLoader：内存短缓存 → 按日存档 → 网络，同一账号
 // 同一 scope 的在途请求共用一批回包；存档完整直接回、半截盘先画可读日、后台再拉网络补全）；
 // 取数回来只重算聚合，展示范围（地点组）仍归本页；截断时状态行明示。
-// 清单第 7 项：本人拉取改走 timeline scope（见 entriesScope），
-// 他人仍走 author scope；首帧即时成图仍用调用方 diaryEntries，后台替换后才为 timeline 口径。
+// 清单第 7 项：拉取走 timeline scope（见 entriesScope）；
+// 首帧即时成图仍用调用方 diaryEntries，后台替换后才为 timeline 口径。
 // 从本页进详情回来只传变化（C4）：只读返回不重拉，浏览位置与选中组接着用；
 // 编辑/删除/可见性变化由容器按 id 扇出 applyEditedEntry/removeDeletedEntry，
 // 本地原地更新，不重走全量分页。删除/回收站/注销走服务端列表变化，下次打开自然同步。
-// 切账号：appear 时发现 viewer 变了即按新身份重算（本人↔他人口径切换）并重拉。
+// 切账号：appear 时发现 viewer 变了即按新账号重拉（本人地图只剩 timeline 口径）。
 // 列表：未选中时 main 区即地点列表（地点名＋篇数，含尚在编码中的组，
 // 编不出坐标的组仍留在原位、行内标“未能在地图上定位”）；点地点行与点地图标记
 // 进同一组日记（selectGroup），标题旁「所有地点」清除选中回列表。
@@ -38,8 +40,6 @@ final class DiaryMapAnnotation: MKPointAnnotation {
 }
 
 final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UITableViewDataSource, UITableViewDelegate {
-    private let authorId: Int
-    private var viewerIsAuthor: Bool
     private var viewerIdAtOpen: Int?
     var onOpenEntry: ((Entry) -> Void)?
     /// 空态 CTA「写一篇带定位的日记」接线（审查 G16）：本人地图空态时开编辑器；
@@ -151,9 +151,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     private var regionBeforeFirstGeocode: MKCoordinateRegion?
 
 
-    init(authorId: Int, viewerIsAuthor: Bool, initialEntries: [Entry], onOpenEntry: ((Entry) -> Void)?) {
-        self.authorId = authorId
-        self.viewerIsAuthor = viewerIsAuthor
+    init(initialEntries: [Entry], onOpenEntry: ((Entry) -> Void)?) {
         self.viewerIdAtOpen = SessionManager.shared.currentUser?.id
         self.allEntries = initialEntries
         self.onOpenEntry = onOpenEntry
@@ -365,10 +363,9 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         applyOpaqueNavigationBar()
         let currentViewerId = SessionManager.shared.currentUser?.id
         if currentViewerId != viewerIdAtOpen {
-            // 切账号/登录翻转：身份变了，聚合口径与数据都要按新身份重算重拉；
+            // 切账号/登录翻转：数据按新账号重算重拉；
             // 旧 viewer 的内存地理编码缓存一并清掉，不跨账号复用。
             viewerIdAtOpen = currentViewerId
-            viewerIsAuthor = (currentViewerId != nil && currentViewerId == authorId)
             // 先立即撤下旧身份地图数据，再用新身份重拉（见 clearMapDataForIdentityChange）。
             clearMapDataForIdentityChange()
             // 切账号：P2-9 的组 ID → 标记映射也一并忘掉（旧标记已随
@@ -836,9 +833,8 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
 
     /// C4 详情往返只传变化：编辑/可见性变化按 id 原地更新，不重拉网络。
     /// 只改标题/正文等非地点字段 → 只换模型里的条目、刷表（地点组键与
-    /// 计数不动，地图视角与选中组接着用）；地点变了、或他人视角下可见性
-    /// 变了（进出地图的资格变了）→ 本地重算地点组（不发网络，地理编码
-    /// 缓存复用、已缩过放的视角不抢）。只读返回不调本方法。
+    /// 计数不动，地图视角与选中组接着用）；地点变了 → 本地重算地点组
+    /// （不发网络，地理编码缓存复用、已缩过放的视角不抢）。只读返回不调本方法。
     func applyEditedEntry(_ entry: Entry) {
         guard let entryId = entry.id,
               let index = allEntries.firstIndex(where: { $0.id == entryId }) else { return }
@@ -850,8 +846,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         // 又拦住新解析，旧行文被锁死到切组／切账号才清。
         selectedEntryDisplayLines.removeValue(forKey: entryId)
         let locationChanged = DiaryLocation(entry: old) != DiaryLocation(entry: updated)
-        let visibilityChanged = BearyVisibility.current(for: old) != BearyVisibility.current(for: updated)
-        guard locationChanged || (!viewerIsAuthor && visibilityChanged) else {
+        guard locationChanged else {
             patchEntryInGroups(entryId: entryId, updated: updated)
             tableView.reloadData()
             refreshListSheetSizing()
@@ -922,14 +917,14 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         }
     }
 
-    /// 拉取 scope（清单第 7 项，Li 拍板）：本人走 timeline scope（服务端按
-    /// session.id 过滤，私密 + 公开 + 投递中全含），他人仍走 author scope；
-    /// 后端 author scope 不动。本人地图与个人页日记 tab（author scope）
-    /// 因此数据口径分裂，拍板接受。timeline 与 author 同为 created_at DESC
+    /// 拉取 scope（清单第 7 项，Li 拍板）：走 timeline scope（服务端按
+    /// session.id 过滤，私密 + 公开 + 投递中全含）；
+    /// 2026-12-06 本地优先收窄：他人地图已删，author scope 不再用。
+    /// timeline 与 author 同为 created_at DESC
     /// 游标，分页（before=createdAt + before_id=id）一字不动；切账号后
-    /// viewerIsAuthor 已先更新，fetchAllEntries 自动按新身份选 scope。
+    /// fetchAllEntries 自动按新账号重拉。
     private var entriesScope: BearyAPI.Scope {
-        return viewerIsAuthor ? .timeline : .author(authorId)
+        return .timeline
     }
 
     // MARK: - 聚合 + 现场地理编码（串行编未缓存的组键，不按篇编）
@@ -938,7 +933,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     // 聚合规则、标记数据、编码查询词一律不动；只改成图时机与代次门控。
 
     /// 地图空态显隐（审查 G16）：只在组为空且不在加载中时亮；标题按“有没有日记”分两句；
-    /// CTA 只在本人地图上出现（他人地图不引导写日记），点后走 onCompose 开编辑器。
+    /// CTA 始终出现（只剩本人地图），点后走 onCompose 开编辑器。
     /// 亮空态时状态行文案由空态标题承接，statusLabel 清空，不与空态标题重复。
     private func updateMapEmptyState() {
         guard groups.isEmpty, !isLoadingEntries else {
@@ -949,11 +944,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         statusLabel.text = ""
         let title = NSLocalizedString(allEntries.isEmpty ? "map.empty.no_entries.title" : "map.empty.no_located.title", comment: "")
         let emptyView = mapEmptyBackgroundView
-        if viewerIsAuthor {
-            mapEmptyStateView?.configure(title: title, actionTitle: NSLocalizedString("map.empty.action", comment: ""), onAction: { [weak self] in self?.onCompose?() })
-        } else {
-            mapEmptyStateView?.configure(title: title)
-        }
+        mapEmptyStateView?.configure(title: title, actionTitle: NSLocalizedString("map.empty.action", comment: ""), onAction: { [weak self] in self?.onCompose?() })
         tableView.backgroundView = emptyView
     }
 
@@ -965,7 +956,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         }
         // 重新加载先换代并取消上一轮在途编码：旧回调不得写回新一轮。
         let generation = cancelGeocoding()
-        groups = BearyLocationMap.groups(entries: allEntries, viewerIsAuthor: viewerIsAuthor)
+        groups = BearyLocationMap.groups(entries: allEntries, viewerIsAuthor: true)
         // 已选组一律重绑到重算后的新分组对象：组 ID 还在时旧快照的篇目已过期
         // （删篇/翻私密后列表仍是旧篇、大头针已是新分组，两版本对不上）；
         // 组 ID 没了才回落到未选态，不留指向旧组的列表。
@@ -1183,13 +1174,11 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         return nil
     }
 
-    /// 编码查询词（只活本页内存）：作者组 = 区级+名 → 裸名 → 区级；
-    /// 他人组键已是区级，只编一格。
+    /// 编码查询词（只活本页内存）：作者组 = 区级+名 → 裸名 → 区级。
     /// 分组已按区级拆开（见 BearyLocationMap.groups），组内区级至多一个，
     /// districts.first 即本组唯一区级——同名换区后每组用自己的区拼查询词，
     /// 不再只有首个区级能拼、其余区被丢掉。
     private func geocodeCandidates(for group: BearyLocationMapGroup) -> [String] {
-        guard viewerIsAuthor else { return [group.key] }
         var seen = Set<String>()
         var districts: [String] = []
         for entry in group.entries {
@@ -1202,10 +1191,9 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     }
 
     /// 校验用期望区级（审计四轮第 4 项）：作者组 = 组内唯一的区级
-    /// （与 geocodeCandidates 同口径）；他人组键本身就是区级。
+    /// （与 geocodeCandidates 同口径）。
     /// 组内完全没有区级记录时返回 nil，调用方沿旧口径不校验。
     private func expectedDistrict(for group: BearyLocationMapGroup) -> String? {
-        guard viewerIsAuthor else { return group.key }
         var seen = Set<String>()
         for entry in group.entries {
             let d = (entry.locationDistrict ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
