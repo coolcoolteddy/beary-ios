@@ -3104,9 +3104,15 @@ class BearyTimelineViewController: UIViewController {
         }
         let shouldShow = !hidden
         guard shouldShow != composerRowVisible else { return }
+        // 行数快照：显隐翻转前第 0 分区的已渲染行数（条目数＋旧写一笔行），
+        // 供分区重载核对——/me 回包等异步回调里翻转时，若当日回包／删帖批
+        // 更新还没落定，直接 reloadSections(0) 会 Invalid number of rows。
+        let oldPanelRowCount = dayEntries.count + composerRowCount
         composerRowVisible = shouldShow
         guard selectedDayKey != nil, tableView.numberOfSections > 0 else { return }
-        tableView.reloadSections(IndexSet(integer: 0), with: .none)
+        if !reloadDayPanelSectionIfRenderedMatches(oldRowCount: oldPanelRowCount, with: .none) {
+            tableView.reloadData()
+        }
     }
 
     /// 写一笔行高度重算：速写器内容变高（多行文字／发布行展开）时，
@@ -3653,7 +3659,12 @@ class BearyTimelineViewController: UIViewController {
                 // 批更新完成前用户若已切日/切页，section 0 未必仍是面板——
                 // 越界 reloadSections 同样会闪退，先守卫再重载。
                 if panelAffected, self.selectedDayKey != nil, self.tableView.numberOfSections > 0 {
-                    self.tableView.reloadSections(IndexSet(integer: 0), with: .none)
+                    // 行数守卫：批更新完成前若当日回包已改写模型（切日／静默刷新），
+                    // 表的已渲染行数与当前模型对不上，直接 reloadSections(0)
+                    // 会 Invalid number of rows——回落整表重载。
+                    if !self.reloadDayPanelSectionIfRenderedMatches(oldRowCount: self.expectedRowCount(for: 0, entriesCount: self.dayEntries.count), with: .none) {
+                        self.tableView.reloadData()
+                    }
                 }
             })
         } else {
@@ -6349,6 +6360,22 @@ class BearyTimelineViewController: UIViewController {
         }
     }
 
+    /// 当日面板分区安全重载（行数版）：在分区数守卫之外，再核对表当前已渲染
+    /// 的第 0 分区行数与调用方传入的更新前快照一致——日历滑动时当日回包与
+    /// 删帖批更新／首屏 diff／换日 reloadData 可能交错，另一路更新还没落定时
+    /// 表的已渲染行数与旧快照对不上，此时 reloadSections(0) 会触发
+    /// Invalid number of rows 闪退（build 137 实测）；行数对不上返回 false，
+    /// 调用方回落整表重载。返回 true 表示已分区重载。
+    /// - Parameter oldRowCount: 更新前第 0 分区已渲染的行数（条目数＋写一笔行）。
+    private func reloadDayPanelSectionIfRenderedMatches(oldRowCount: Int, with animation: UITableView.RowAnimation) -> Bool {
+        guard tableView.window != nil, selectedDayKey != nil else { return false }
+        let sections = currentSections()
+        guard !sections.isEmpty, tableView.numberOfSections == sections.count else { return false }
+        guard tableView.numberOfRows(inSection: 0) == oldRowCount else { return false }
+        tableView.reloadSections(IndexSet(integer: 0), with: animation)
+        return true
+    }
+
     /// 当日面板分区安全重载：表已入窗、选中日存在、分区数与当前分区数一致
     /// 时才 reloadSections（面板头 + 面板行走 .fade 入场，时间线行不动、
     /// 不重播）；任一条件不满足返回 false，调用方回落 reloadData。
@@ -6356,6 +6383,10 @@ class BearyTimelineViewController: UIViewController {
         guard tableView.window != nil, selectedDayKey != nil else { return false }
         let sections = currentSections()
         guard !sections.isEmpty, tableView.numberOfSections == sections.count else { return false }
+        // 行数守卫（与 reloadDayPanelSectionIfRenderedMatches 同理）：表当前
+        // 已渲染的第 0 分区行数须与模型一致，否则另一路更新还没落定，
+        // 分区重载会 Invalid number of rows——回落整表重载。
+        guard tableView.numberOfRows(inSection: 0) == expectedRowCount(for: 0, entriesCount: dayEntries.count) else { return false }
         tableView.reloadSections(IndexSet(integer: 0), with: .fade)
         return true
     }
@@ -6449,7 +6480,12 @@ class BearyTimelineViewController: UIViewController {
                 // 非空时，普通列表里同日分区消失（currentSections :5770 continue），
                 // 分区总数减 1、其后分区序号前移，分区身份与数量同时变化；
                 // reloadSections(0) 只在快照一致时安全，否则回落整表重载。
-                let sectionsBeforeUpdate = strongSelf.currentSections().map { $0.dayKey }
+                let sectionsSnapshotBeforeUpdate = strongSelf.currentSections()
+                let sectionsBeforeUpdate = sectionsSnapshotBeforeUpdate.map { $0.dayKey }
+                // 行数快照（与分区身份快照同批取）：当日面板更新前第 0 分区的
+                // 已渲染行数（条目数＋写一笔行），供回包分区重载核对表当前
+                // 已渲染行数（见 reloadDayPanelSectionIfRenderedMatches）。
+                let oldPanelRowCount = strongSelf.expectedRowCount(for: 0, entriesCount: sectionsSnapshotBeforeUpdate.first?.entries.count ?? 0)
                 switch result {
                 case .success(let list):
                     strongSelf.dayEntries = list.entries ?? []
@@ -6511,7 +6547,10 @@ class BearyTimelineViewController: UIViewController {
                     // 守卫失败回落整表重载并清错峰队列（防旧队列日后重播）。
                     strongSelf.daySwitchStagger = Dictionary(uniqueKeysWithValues: strongSelf.dayEntries.indices.map { (strongSelf.tableIndexPath(forEntryRow: $0, section: 0), $0) })
                     strongSelf.daySwitchGeneration = strongSelf.staggerGeneration
-                    strongSelf.tableView.reloadSections(IndexSet(integer: 0), with: .none)
+                    if !strongSelf.reloadDayPanelSectionIfRenderedMatches(oldRowCount: oldPanelRowCount, with: .none) {
+                        strongSelf.daySwitchStagger.removeAll()
+                        strongSelf.tableView.reloadData()
+                    }
                 } else if clear == false && strongSelf.tableView.window != nil && strongSelf.selectedDayKey != nil
                             && strongSelf.tableView.numberOfSections == strongSelf.currentSections().count
                             && strongSelf.currentSections().map({ $0.dayKey }) == sectionsBeforeUpdate {
@@ -6519,12 +6558,18 @@ class BearyTimelineViewController: UIViewController {
                     // 空变非空时分区总数减 1、序号前移，直接 reloadSections(0) 即
                     // Invalid update。现与相邻分支同口径：分区数与分区身份
                     // （dayKey 序列）双双一致才分区重载，否则回落整表。
-                    strongSelf.tableView.reloadSections(IndexSet(integer: 0), with: .automatic)
+                    if !strongSelf.reloadDayPanelSectionIfRenderedMatches(oldRowCount: oldPanelRowCount, with: .automatic) {
+                        strongSelf.daySwitchStagger.removeAll()
+                        strongSelf.tableView.reloadData()
+                    }
                 } else if strongSelf.tableView.window != nil && strongSelf.selectedDayKey != nil
                             && !timelinePatchChanged
                             && strongSelf.tableView.numberOfSections == strongSelf.currentSections().count
                             && strongSelf.currentSections().map({ $0.dayKey }) == sectionsBeforeUpdate {
-                    strongSelf.tableView.reloadSections(IndexSet(integer: 0), with: .automatic)
+                    if !strongSelf.reloadDayPanelSectionIfRenderedMatches(oldRowCount: oldPanelRowCount, with: .automatic) {
+                        strongSelf.daySwitchStagger.removeAll()
+                        strongSelf.tableView.reloadData()
+                    }
                 } else {
                     strongSelf.daySwitchStagger.removeAll()
                     strongSelf.tableView.reloadData()
