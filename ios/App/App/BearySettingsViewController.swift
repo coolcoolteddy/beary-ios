@@ -11,7 +11,6 @@
 // （全仓无通知调用，系统通知开关对本 App 无效，不留无效入口）、
 // 隐私政策 / 用户协议（方案一：服务器下发文字、App 内原生排版，不开网页；
 // 打开时先显示缓存或包内文本，后台拉 GET /beary/api/legal 最新版，刷新后只换文字不重建页面）。
-import SafariServices
 import UIKit
 
 // ===== beary 原生账户设置页（F 批新建；此前齿轮菜单与头像菜单的“账户设置”均为 presentComingSoon 占位）=====
@@ -3576,7 +3575,7 @@ final class BearySettingsViewController: UIViewController {
     }
 
     /// 补缺第 21 项：功能许愿墙列表页。2026-12-06 Li 定改弹网页版
-    /// https://teddyhn.com/wishwall/（SFSafariViewController；
+    /// https://teddyhn.com/wishwall/（底部弹窗里的 WKWebView；
     /// 网页匿名、不走 Plus 门；原生页留着，不删）。
     @objc private func openWishWallPage() {
         // 远程开关（2026-11-19）：wishwall 关掉时入口仍可见，点按只 toast、不跳转。
@@ -3585,8 +3584,7 @@ final class BearySettingsViewController: UIViewController {
             return
         }
         guard let url = URL(string: "https://teddyhn.com/wishwall/") else { return }
-        let vc = SFSafariViewController(url: url)
-        present(vc, animated: true, completion: nil)
+        BearySystemSheet.present(BearyWishWallSheetViewController(url: url), from: self)
     }
 
     /// Plus 页入口②：设置页 Plus 组首行点按进 Plus 展示页。状态与入口行尾同源

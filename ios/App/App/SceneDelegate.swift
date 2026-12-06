@@ -1,5 +1,4 @@
 import UIKit
-import SafariServices
 import GoogleSignIn
 import Lottie
 import UserNotifications
@@ -2483,7 +2482,7 @@ final class BearyChromeViewController: UIViewController {
     @objc private func homeSegmentChanged(_ sender: UISegmentedControl) {
         feedVC?.feedSegmentChanged(sender)
     }
-    // 顶栏入口：登录弹原生登录页，搜索走 tab 页；许愿墙弹网页版（SFSafariViewController，见 presentWishWall）。
+    // 顶栏入口：登录弹原生登录页，搜索走 tab 页；许愿墙弹底部弹窗里的网页版（见 presentWishWall）。
     @objc private func didTapLogin() { presentLogin() }
     @objc private func didTapSearch() { showPage(.search) }
     @objc private func didTapWishWall() { presentWishWall() }
@@ -3678,7 +3677,7 @@ final class BearyChromeViewController: UIViewController {
     }
 
     /// 许愿墙页（首页顶栏许愿墙钮点按）：2026-12-06 Li 定改弹网页版
-    /// https://teddyhn.com/wishwall/（SFSafariViewController；
+    /// https://teddyhn.com/wishwall/（底部弹窗里的 WKWebView；
     /// 网页匿名、不走 Plus 门；与 BearySettingsViewController.openWishWallPage 同款，
     /// 轮播移除后顶栏是首页唯一入口）。
     private func presentWishWall() {
@@ -3688,8 +3687,7 @@ final class BearyChromeViewController: UIViewController {
             return
         }
         guard let url = URL(string: "https://teddyhn.com/wishwall/") else { return }
-        let vc = SFSafariViewController(url: url)
-        topmostViewController().present(vc, animated: BearyMotion.animated(true))
+        BearySystemSheet.present(BearyWishWallSheetViewController(url: url), from: topmostViewController())
     }
 
     private func ensureUserVC() -> UIViewController {
