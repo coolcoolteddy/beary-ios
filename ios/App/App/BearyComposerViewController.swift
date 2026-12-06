@@ -3895,10 +3895,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             showToast(message: NSLocalizedString("composer.video.only_one", comment: ""))
             return
         }
-        if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            presentPlusPage()
-            return
-        }
+        // 视频日记是 Plus 权益（2026-11-26 Li 令）。1.0 上线期默认非 Plus，
+        // 点按只弹 coming-soon toast；Plus 上线后进 Plus 页。
+        guard BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: view, fallback: { [weak self] in
+            self?.presentPlusPage()
+        }) else { return }
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: NSLocalizedString("composer.video.shoot", comment: ""), style: .default) { [weak self] _ in
             self?.presentVideoCameraPicker()

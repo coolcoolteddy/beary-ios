@@ -5273,13 +5273,15 @@ final class BearyChromeViewController: UIViewController {
         // 1 小时内可改，超过 1 小时只能 Plus 改；1 小时内改多少次都行。草稿走新建流程不进
         // 本函数，不受限。发布时间锚点 = entry.createdAt（毫秒；服务端行创建时间即发布时刻，
         // 可见性切换不改它）；createdAt 缺失时按可改放行（旧数据兜底）。Plus 判定走
-        // 统一门 BearyPlusGate（现在全开；冷启动／登录时 refreshMe 已同步）。
+        // 统一门 BearyPlusGate（1.0 上线期默认非 Plus；冷启动／登录时 refreshMe 已同步）。
         // 本函数是全部编辑入口的唯一汇合点（详情 ⋯ 菜单、时间线／个人页卡片菜单、快照恢复），
-        // 在此拦一次即全覆盖；被拦时只弹 Plus 提示，不进编辑页。
+        // 在此拦一次即全覆盖；被拦时只弹 coming-soon toast，不进编辑页。
         if let createdAt = entry.createdAt,
            Date().timeIntervalSince1970 * 1000 - Double(createdAt) > 3600 * 1000,
            !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            BearyToast.show(in: topmostViewController().view, message: "发布超过 1 小时，仅 Plus 会员可继续编辑")
+            BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: topmostViewController().view, fallback: {
+                BearyToast.show(in: topmostViewController().view, message: "发布超过 1 小时，仅 Plus 会员可继续编辑")
+            })
             return
         }
         let c = BearyComposerViewController(entry: entry)

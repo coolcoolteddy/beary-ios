@@ -1261,7 +1261,11 @@ class BearyEditProfileViewController: UIViewController {
         // 默认档人人可回，非 Plus 选节日档只提示。
         let plus = isPlus ?? fetchedPlus
         if option != .none, !plus {
-            BearyPlusGate.deny(in: view, message: BearyPlusGate.depthBackgroundMessage)
+            // 1.0 上线期默认非 Plus，点按只弹 coming-soon toast；
+            // Plus 上线后走原拒绝反馈（震动＋景深文案 toast）。
+            BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: view, fallback: {
+                BearyPlusGate.deny(in: view, message: BearyPlusGate.depthBackgroundMessage)
+            })
             return false
         }
         UserDefaults.standard.set(option.rawValue, forKey: festivalThemeDefaultsKey)
