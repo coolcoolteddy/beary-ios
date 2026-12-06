@@ -2002,17 +2002,6 @@ final class BearySettingsViewController: UIViewController {
         accountDisclosure = accountDisclosureValue
         accountDisclosureValue.card.translatesAutoresizingMaskIntoConstraints = false
         accountActionWrap.addSubview(accountDisclosureValue.card)
-        // 审计 P2-22：退出后本机残留明示——日记/回收站/图片缓存随退出清除，
-        // 未发布草稿仍保存在本设备（按账号分桶，换号不可见），登录同一账号可继续编辑。
-        let logoutFootnote = UILabel()
-        logoutFootnote.translatesAutoresizingMaskIntoConstraints = false
-        // P1-7：账号操作组脚注辅助文案走动态字体（已是 0 行）。
-        logoutFootnote.font = BearyDynamicType.secondaryFont()
-        logoutFootnote.adjustsFontForContentSizeCategory = true
-        logoutFootnote.textColor = BearyColors.gray
-        logoutFootnote.numberOfLines = 0
-        logoutFootnote.text = "退出登录后，已同步的日记与回收站缓存会从本设备清除；未发布的草稿仍保留，登录同一账号后可继续编辑。"
-        accountActionWrap.addSubview(logoutFootnote)
         NSLayoutConstraint.activate([
             group.card.topAnchor.constraint(equalTo: accountActionWrap.topAnchor),
             group.card.leadingAnchor.constraint(equalTo: accountActionWrap.leadingAnchor),
@@ -2023,10 +2012,7 @@ final class BearySettingsViewController: UIViewController {
             logoutRow.topAnchor.constraint(equalTo: accountDisclosureValue.card.bottomAnchor, constant: 20),
             logoutRow.leadingAnchor.constraint(equalTo: accountActionWrap.leadingAnchor),
             logoutRow.trailingAnchor.constraint(equalTo: accountActionWrap.trailingAnchor),
-            logoutFootnote.topAnchor.constraint(equalTo: logoutRow.bottomAnchor, constant: 8),
-            logoutFootnote.leadingAnchor.constraint(equalTo: accountActionWrap.leadingAnchor, constant: 16),
-            logoutFootnote.trailingAnchor.constraint(equalTo: accountActionWrap.trailingAnchor, constant: -16),
-            logoutFootnote.bottomAnchor.constraint(equalTo: accountActionWrap.bottomAnchor),
+            logoutRow.bottomAnchor.constraint(equalTo: accountActionWrap.bottomAnchor),
         ])
     }
 
@@ -2110,51 +2096,57 @@ final class BearySettingsViewController: UIViewController {
         onShowTutorial?()
     }
 
-    /// F8：退出登录（网页 account.html logoutBtn 口径：直接 POST、无二次确认；
+    /// F8：退出登录（点按先弹确认，脚注文案入弹窗；确认后按下方乐观口径执行退出）。
     /// App 现有退出逻辑 = BearyAPI.logout + 清本地 cookie + 本地退出）。
     /// 乐观更新（退出登录失败不回滚）：点按即本地退出——成功分支的本地动作
     /// （清 cookie、清态、关设置页／弹登录页）原样提前到点按时执行，登出 POST
     /// 放后台跑；设备侧退出即最终态，服务端会话自行过期，想回来就重登。
     /// 后台 POST 的成败不改本地结论、不弹提示。
     @objc private func logoutButtonTapped() {
-        // 第七轮审计 03：登出回包账号绑定——发起时捕获账号 ID＋authEpoch，
-        // 回包先校验；已切号时只定向清发起账号，不碰当前号、不清 cookie、
-        // 不关页/弹登录（本次退出对当前会话无事可做）。
-        // 乐观退出把这道校验提前到点按时同步做：点按与清态之间没有异步
-        // 间隙，会话不可能在中间切走；校验失败时沿旧口径只定向清发起账号。
-        let accountId = SessionManager.shared.currentUser?.id
-        let epoch = BearyAPI.shared.authEpoch
-        // 推送登记清理：登出请求发出前删本号在本机的登记行（session 与
-        // cookie 仍在）；fire-and-forget，失败不改登出结论。
-        BearyPushNotifications.shared.unregisterTokenForCurrentAccount()
-        // 登出队列（数据同步审阅 #8）：清本地态之前先把当前 token 抄进
-        // 持久队列（signOutLocally 会删保管库项，事后抄不到）；本地 token
-        // 无论如何丢弃，本次登出请求落定成功即撤条，失败留待下次启动／
-        // 回前台按退避补发，服务端会话不再因一次失败就永远活着。
-        if let accountId = accountId, let token = SessionManager.shared.currentSessionToken() {
-            BearyLogoutQueue.enqueue(userId: accountId, token: token)
-        }
-        // 登出 POST 后台跑：任务在调用内同步创建并 resume，请求头／cookie
-        // 已定死在任务里，随后清本地态不影响在途请求；回包成功即撤登出
-        // 队列表项，失败不回滚、不提示（队列留待补发）。
-        BearyAPI.shared.logout { result in
-            if case .success = result, let accountId = accountId {
-                BearyLogoutQueue.remove(userId: accountId)
-            }
-        }
-        guard SessionManager.shared.isCurrentAuthSession(accountId: accountId, epoch: epoch) else {
-            if let accountId = accountId {
-                SessionManager.shared.purgeLocalState(forAccountId: accountId)
-            }
-            return
-        }
-        SessionManager.shared.clearLocalCookies()
-        SessionManager.shared.signOutLocally()
-        if let handler = self.onLoggedOut {
-            handler()
-        } else {
-            self.onClose?()
-        }
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.logout_confirm_title", comment: ""), message: NSLocalizedString("settings.logout_confirm_message", comment: ""), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.logout_confirm_title", comment: ""), style: .destructive) { [weak self] in
+                guard let self = self else { return }
+                // 第七轮审计 03：登出回包账号绑定——发起时捕获账号 ID＋authEpoch，
+                // 回包先校验；已切号时只定向清发起账号，不碰当前号、不清 cookie、
+                // 不关页/弹登录（本次退出对当前会话无事可做）。
+                // 乐观退出把这道校验提前到点按时同步做：点按与清态之间没有异步
+                // 间隙，会话不可能在中间切走；校验失败时沿旧口径只定向清发起账号。
+                let accountId = SessionManager.shared.currentUser?.id
+                let epoch = BearyAPI.shared.authEpoch
+                // 推送登记清理：登出请求发出前删本号在本机的登记行（session 与
+                // cookie 仍在）；fire-and-forget，失败不改登出结论。
+                BearyPushNotifications.shared.unregisterTokenForCurrentAccount()
+                // 登出队列（数据同步审阅 #8）：清本地态之前先把当前 token 抄进
+                // 持久队列（signOutLocally 会删保管库项，事后抄不到）；本地 token
+                // 无论如何丢弃，本次登出请求落定成功即撤条，失败留待下次启动／
+                // 回前台按退避补发，服务端会话不再因一次失败就永远活着。
+                if let accountId = accountId, let token = SessionManager.shared.currentSessionToken() {
+                    BearyLogoutQueue.enqueue(userId: accountId, token: token)
+                }
+                // 登出 POST 后台跑：任务在调用内同步创建并 resume，请求头／cookie
+                // 已定死在任务里，随后清本地态不影响在途请求；回包成功即撤登出
+                // 队列表项，失败不回滚、不提示（队列留待补发）。
+                BearyAPI.shared.logout { result in
+                    if case .success = result, let accountId = accountId {
+                        BearyLogoutQueue.remove(userId: accountId)
+                    }
+                }
+                guard SessionManager.shared.isCurrentAuthSession(accountId: accountId, epoch: epoch) else {
+                    if let accountId = accountId {
+                        SessionManager.shared.purgeLocalState(forAccountId: accountId)
+                    }
+                    return
+                }
+                SessionManager.shared.clearLocalCookies()
+                SessionManager.shared.signOutLocally()
+                if let handler = self.onLoggedOut {
+                    handler()
+                } else {
+                    self.onClose?()
+                }
+            },
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: nil),
+        ])
     }
 
     // MARK: - 加载
