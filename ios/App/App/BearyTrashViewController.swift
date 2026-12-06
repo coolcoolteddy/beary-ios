@@ -293,11 +293,10 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
             skeletonStack.addArrangedSubview(BearyTrashSkeletonRowView(frame: .zero))
         }
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-        // Li 2026-11-23 定（第三批第 48 题）：页顶说明行删掉，保留期（按 Plus 分档）
+        // Li 2026-11-23 定（第三批第 48 题）：页顶说明行删掉，保留期
         // 信息改写进空态副文案，不常驻页顶。
-        // 保留期按 Plus 态取（Plus 90 天、非 Plus 30 天），空态副文案随分档走。
-        let retentionDays = BearyDeveloperMode.effectivePlus(SessionManager.shared.currentUser?.plus == true) ? 90 : 30
-        emptyStateView.configure(kind: .empty, title: NSLocalizedString("trash.empty.title", comment: ""), subtitle: String(format: NSLocalizedString("trash.empty.retention_subtitle", comment: ""), "\(retentionDays)"), iconName: "icon_trash", actionTitle: nil)
+        // 保留期单档 30 天（Plus 已下线）。
+        emptyStateView.configure(kind: .empty, title: NSLocalizedString("trash.empty.title", comment: ""), subtitle: String(format: NSLocalizedString("trash.empty.retention_subtitle", comment: ""), "30"), iconName: "icon_trash", actionTitle: nil)
         emptyStateView.isHidden = true
 
         // B 批示范：失败态由 BearyStateView 承载（标题“加载失败”+ 紧凑描边重试钮，
@@ -1791,9 +1790,8 @@ private enum TrashText {
         let computedDaysLeft: Int? = {
             guard let deletedAt = trashValue.deletedAt else { return nil }
             let nowMs = Date().timeIntervalSince1970 * 1000.0
-            // 保留期按 Plus 态取（Plus 90 天、非 Plus 30 天），与页顶说明行同款。
-            let retentionDays = BearyDeveloperMode.effectivePlus(SessionManager.shared.currentUser?.plus == true) ? 90 : 30
-            let remainingDays = ceil((Double(deletedAt) + Double(retentionDays) * 24 * 3600 * 1000 - nowMs) / (24 * 3600 * 1000))
+            // 保留期单档 30 天（Plus 已下线）。
+            let remainingDays = ceil((Double(deletedAt) + 30 * 24 * 3600 * 1000 - nowMs) / (24 * 3600 * 1000))
             return max(0, Int(remainingDays))
         }()
         let daysPart: String
