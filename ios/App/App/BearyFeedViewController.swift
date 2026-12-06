@@ -1,4 +1,3 @@
-import SafariServices
 import UIKit
 
 // ===== beary 原生列表页（广场）=====
@@ -44,8 +43,6 @@ class BearyFeedViewController: UIViewController {
     /// onDiscoverUsers 进搜索页（容器接线，见 SceneDelegate.ensureFeedVC）。
     var onCompose: (() -> Void)?
     var onDiscoverUsers: (() -> Void)?
-    /// 盲盒流程页的 EdgeDismiss 强持有（transitioningDelegate 弱引用）。
-    private var blindBoxEdgeDismiss: BearyEdgeDismissController?
 
     /// 引用卡点按：走 gotoEntry 等价（容器接线：按 id 进详情/作者主页定位，先校验再放行）。
     /// gone/locked 卡不触发；私密卡经容器显占位。
@@ -197,7 +194,6 @@ class BearyFeedViewController: UIViewController {
         } else {
             plazaGapCursor = nil
         }
-        rebuildCarouselItems()
     }
 
     private var currentSegmentLoaded: Bool {
@@ -606,7 +602,6 @@ class BearyFeedViewController: UIViewController {
                     strongSelf.plazaLoading = false
                     strongSelf.tableView.reloadData()
                     strongSelf.updateOverlayState()
-                    strongSelf.rebuildCarouselItems()
                     // 快照未覆盖整页（hasMore）时仍须等网络结果再判空态：
                     // 静默刷新在途即置 plazaLoading，空态由回包后的
                     // updateOverlayState 决定；整页已覆盖时同样静默刷新
@@ -684,14 +679,11 @@ class BearyFeedViewController: UIViewController {
         return container
     }()
 
-    /// 广场表头容器：轮播在上、空态在下；盲盒交换是轮播第一页（见 rebuildCarouselItems），
-    /// 不再另占一行小卡。
+    /// 广场表头容器：轮播已整组移除（2026-12-06 Li 定），只剩空态行。
     private let blindBoxHeaderWrap = UIView()
     private var feedBlindBoxHeaderHeight: CGFloat = 0
     private var feedBlindBoxHeaderWidth: CGFloat = 0
 
-    /// 广场顶部轮播（第一页是盲盒交换，其余页按服务端配置组装）。
-    private let plazaCarouselView = BearyPlazaCarouselView()
     private var feedEmptyVisible = false
 
     /// P2-1：600 列上限约束（宽 ≥821 才激活，开关在 viewDidLayoutSubviews）。
@@ -784,8 +776,6 @@ class BearyFeedViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleReportedEntryNotification(_:)), name: .bearyDidReportEntry, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidBlockUser, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidReportUser, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleBlindBoxStateChanged), name: .bearyBlindBoxDidChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleAnnouncementListChanged), name: .bearyAnnouncementListDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleFeedUserChanged), name: .bearyUserDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleFriendsChangedNotification(_:)), name: .bearyFriendsChanged, object: nil)
         // 开发者模式变化：假日记 / 字号（见 handleDevModeChanged）。
@@ -793,36 +783,6 @@ class BearyFeedViewController: UIViewController {
         // 首页定时刷新：切后台停表，回来重开即拉一次（见 handleAppWillEnterForeground）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleAppDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleAppWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
-        plazaCarouselView.onSelectFeatured = { [weak self] entry in
-            self?.tryNavigateEntry(entry)
-        }
-        plazaCarouselView.onSelectBlindBox = { [weak self] in
-            guard let self = self else { return }
-            // 远程开关（2026-11-19）：blindbox 关掉时入口仍可见，点按只 toast、不跳转；
-            // 该入口是盲盒唯一点按链（含已换态下的撤回入口），关掉会一并挡住撤回。
-            if BearyForceUpdateCenter.shared.isFeatureDisabled(.blindbox) {
-                BearyToast.show(in: self.view, message: NSLocalizedString("common.feature_maintenance", comment: ""))
-                return
-            }
-            self.presentBlindBoxFlow()
-        }
-        plazaCarouselView.onSelectAnnouncement = { [weak self] ann in
-            self?.presentAnnouncement(ann)
-        }
-        plazaCarouselView.onSelectWishWall = { [weak self] in
-            guard let self = self else { return }
-            // 远程开关（2026-11-19）：wishwall 关掉时点按只 toast、不跳转；
-            // 与设置页 openWishWallPage 同口径（入口隐藏见 rebuildCarouselItems）。
-            if BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
-                BearyToast.show(in: self.view, message: NSLocalizedString("common.feature_maintenance", comment: ""))
-                return
-            }
-            self.presentWishWall()
-        }
-        // 首帧先出盲盒页；精选卡等广场首屏数据到了再补（见 rebuildCarouselItems）。
-        // 远程开关：blindbox 关掉时首帧也不建盲盒页（入口隐藏）。
-        plazaCarouselView.setItems(blindBoxFirstItems())
-        blindBoxHeaderWrap.addSubview(plazaCarouselView)
         layoutFeedBlindBoxHeader()
         loadCachedFeedOrRefresh()
     }
@@ -849,13 +809,9 @@ class BearyFeedViewController: UIViewController {
     /// 拉黑/举报广播清行），不需要返回时再整拉一遍。
     /// allowBackgroundRevalidate=true（切 tab 回首页）：保留原 60 秒门控重拉。
     private func handlePageEnter(allowBackgroundRevalidate: Bool) {
-        // 盲盒计数：进页即按本地镜像刷新（跨日重置 + 流程页回来的已换态），服务端刷新由流程页做；
-        // 盲盒页在轮播里，重建轮播即刷新计数。
+        // 盲盒计数：进页即按本地镜像刷新（跨日重置 + 流程页回来的已换态），服务端刷新由流程页做。
         BlindBoxState.shared.resetIfNewDay()
-        rebuildCarouselItems()
         layoutFeedBlindBoxHeader()
-        // 回到本页即恢复轮播自动换页（modal 盖住 / 切走时已停表）。
-        plazaCarouselView.setPageVisible(true)
         // 滚动藏栏复位：回到本页时栏恢复可见（animated: false）；FAB 同隐同现由容器 helper 负责。
         // 注意：容器 lane 在 SceneDelegate.swift 里提供 setChromeHidden，未落地前本文件单独编译不过（见交回 CI 风险）。
         feedChromeHidden = false
@@ -957,9 +913,8 @@ class BearyFeedViewController: UIViewController {
         prefetchNextScreen()
     }
 
-    /// 容器切 tab 离页钩子（与消息页 pageDidLeave 同口径）：停轮播自动换页。
+    /// 容器切 tab 离页钩子（与消息页 pageDidLeave 同口径）：停首页定时刷新。
     func pageDidLeave() {
-        plazaCarouselView.setPageVisible(false)
         stopHomePollTimer()
     }
 
@@ -971,7 +926,7 @@ class BearyFeedViewController: UIViewController {
         if feedColCapConstraint?.isActive != wantColCap {
             feedColCapConstraint?.isActive = wantColCap
         }
-        // 广场表头：宽变化时重算轮播 + 空态高度（函数内以高度变化守卫赋值，不致布局循环）。
+        // 广场表头：宽变化时重算空态高度（函数内以高度变化守卫赋值，不致布局循环）。
         layoutFeedBlindBoxHeader()
         updateFooterView()
         // 顶栏透度批：安全区变化时按已存栏态重算（容器 viewDidLayoutSubviews 也会重发，双重 no-op）。
@@ -1231,9 +1186,6 @@ class BearyFeedViewController: UIViewController {
     /// E4：行点按导航节流——0.8 秒内重复点按直接丢弃，防详情叠页。
     /// 独立时钟，不与看图共用：关灯箱后立即点行不再被看图的节流丢弃。
     private func tryNavigateEntry(_ entry: Entry) {
-        // 进详情即盖住本页：停轮播自动换页（回来时 viewWillAppear/handlePageEnter 恢复）；
-        // 与 presentBlindBoxFlow 的停表同口径。
-        plazaCarouselView.setPageVisible(false)
         guard entryNavigationThrottle.tryFire(interval: 0.8) else { return }
         onEntrySelected?(entry)
     }
@@ -1311,7 +1263,6 @@ class BearyFeedViewController: UIViewController {
                         }
                         strongSelf.finishFirstLoadIfNeeded()
                         strongSelf.updateOverlayState()
-                        strongSelf.rebuildCarouselItems()
                         strongSelf.maybeEndRefreshing()
                         strongSelf.notifyFirstScreenDoneOnce()
                         return
@@ -1340,7 +1291,6 @@ class BearyFeedViewController: UIViewController {
                         strongSelf.applyFirstPageDiff(entries, hasMoreOverride: rawEntries.count >= strongSelf.firstPageLimit)
                         strongSelf.plazaShowingSnapshot = false
                         strongSelf.setRefreshFailedBannerVisible(false)
-                        strongSelf.rebuildCarouselItems()
                         // 秒开-启动瘦身：首屏回包已终结，通知容器再发启动期 /me。
                         strongSelf.notifyFirstScreenDoneOnce()
                         return
@@ -1373,7 +1323,6 @@ class BearyFeedViewController: UIViewController {
                     // C-P0-7：段守卫写盘——当前段首屏写回本段桶；save 内部按段
                     // 过滤，正在关注段的仅好友篇也落盘（只进 "-following" 桶）。
                     strongSelf.saveCurrentFeedHead(entries: entries, hasMore: strongSelf.plazaHasMore)
-                    strongSelf.rebuildCarouselItems()
                     // 80 包 A2-2：先落表再结束首屏标记。
                     strongSelf.finishFirstLoadIfNeeded()
                     strongSelf.updateOverlayState()
@@ -1894,7 +1843,6 @@ class BearyFeedViewController: UIViewController {
                     strongSelf.plazaSegmentLoaded = true
                     strongSelf.tableView.reloadData()
                     strongSelf.updateOverlayState()
-                    strongSelf.rebuildCarouselItems()
                     strongSelf.silentRefreshFirstPage()
                     return
                 }
@@ -1935,10 +1883,6 @@ class BearyFeedViewController: UIViewController {
         followingSegmentCache = FeedSegmentCache()
         plazaSegmentLoaded = false
         followingSegmentLoaded = false
-        // 身份已换：旧身份的精选卡立即撤下（只留盲盒页），新身份数据到了再重建；
-        // 旧桶选中 id 绝不经换桶渲染（挑法缓存键本身也按身份分桶）。
-        // 远程开关：blindbox 关掉时不留盲盒页。
-        plazaCarouselView.setItems(blindBoxFirstItems())
         // 审计-广场（跨身份缓存残留，高）：换桶同步清空引用缓存——旧身份
         // 拉到的引用正文绝不留给新身份/游客渲染；读盘回包是新桶内容，
         // 其引用仍走 fetch 现拉，不依赖旧缓存。
@@ -1970,7 +1914,6 @@ class BearyFeedViewController: UIViewController {
                 strongSelf.plazaSegmentLoaded = true
                 strongSelf.tableView.reloadData()
                 strongSelf.updateOverlayState()
-                strongSelf.rebuildCarouselItems()
                 strongSelf.silentRefreshFirstPage()
                 return
             }
@@ -2341,7 +2284,6 @@ class BearyFeedViewController: UIViewController {
         // C-P0-7：段守卫写盘（同首拉守卫），传完整 plazaRaw，
         // 正在关注段的仅好友篇也落盘（只进 "-following" 桶）。
         saveCurrentFeedHead(entries: plazaRaw, hasMore: plazaHasMore)
-        rebuildCarouselItems()
         let indexPaths = (0..<newItems.count).map { IndexPath(row: $0, section: 0) }
         BearyLoadingUX.appendRowsIfConsistent(tableView: tableView, oldCount: oldCount, insert: {
             tableView.performBatchUpdates({
@@ -2662,8 +2604,8 @@ class BearyFeedViewController: UIViewController {
 
     /// 空态以 tableHeaderView 承载（网页空态在流顶、游客 logo 在其下方的叠放顺序；
     /// 覆盖层写法会把底部 logo 盖住，故不用覆盖层）。
-    /// 盲盒批：表头改为容器（轮播常驻在上、空态文案在下），空态显隐只改容器内
-    /// 空态行的挂载与否，不再把整个表头置 nil（轮播永不因空态消失）。
+    /// 盲盒批：表头改为容器（轮播已移除，只剩空态行），空态显隐只改容器内
+    /// 空态行的挂载与否，不再把整个表头置 nil。
     private func setEmptyVisible(_ visible: Bool) {
         if visible == false {
             guard feedEmptyVisible else {
@@ -2710,22 +2652,16 @@ class BearyFeedViewController: UIViewController {
         }
     }
 
-    /// 广场表头布局（手动帧 + 高宽守卫赋值）：表头自上而下是轮播（卡片）
-    /// 与空态行；高或宽任一变化都重赋值表头——UITableView 不会因已赋值表头的
+    /// 广场表头布局（手动帧 + 高宽守卫赋值）：轮播已整组移除（2026-12-06 Li 定），
+    /// 表头只剩空态行；高或宽任一变化都重赋值表头——UITableView 不会因已赋值表头的
     /// frame 变化而自动跟宽，旧版只守高度时，首算的临时窄宽会一直沿用（“有时候框右侧被挤压”
     /// 的根因之一），宽变必须重赋值才跟上。
     private func layoutFeedBlindBoxHeader() {
         let width = tableView.bounds.width > 0 ? tableView.bounds.width : view.bounds.width
         guard width > 0 else { return }
-        if plazaCarouselView.superview !== blindBoxHeaderWrap {
-            blindBoxHeaderWrap.addSubview(plazaCarouselView)
-        }
-        // 表头自上而下：轮播（卡片）→ 空态。
+        // 表头只剩空态行（无轮播时总高为 0，表格 8pt 顶边距即首行顶距，不留空白段）。
         // 先把容器宽定到当前表宽，再算总高。
         blindBoxHeaderWrap.frame.size.width = width
-        // 轮播满宽：卡片在 cell 里左右各留 16pt，静止时卡片距屏边 16pt、
-        // 滑动时卡片从屏幕边缘进出（见 BearyPlazaCarouselCell.cardView）。
-        plazaCarouselView.frame = CGRect(x: 0, y: 8, width: width, height: BearyPlazaCarouselView.preferredHeight)
         if feedEmptyVisible {
             if emptyView.superview !== blindBoxHeaderWrap {
                 blindBoxHeaderWrap.addSubview(emptyView)
@@ -2734,8 +2670,8 @@ class BearyFeedViewController: UIViewController {
             emptyView.removeFromSuperview()
         }
         // 首页切换已钉顶栏（容器顶栏玻璃内），不再进表头随流滚动；
-        // 表头只剩轮播与空态。
-        var headerBaseY = 8 + BearyPlazaCarouselView.preferredHeight + 8
+        // 表头只剩空态行。
+        let headerBaseY: CGFloat = 0
         var totalHeight = headerBaseY
         if feedEmptyVisible {
             emptyView.frame = CGRect(x: 0, y: 0, width: width, height: 0)
@@ -2767,107 +2703,6 @@ class BearyFeedViewController: UIViewController {
         if centralSpinnerTopConstraint?.constant != top {
             centralSpinnerTopConstraint?.constant = top
         }
-    }
-
-    /// 盲盒流程页（全屏 modal + EdgeDismiss，许愿墙同款；游客态由流程页内登录提示承接）。
-    private func presentBlindBoxFlow() {
-        plazaCarouselView.setPageVisible(false)
-        let vc = BearyBlindBoxFlowViewController()
-        // 审查 G16：盲盒空态「去写一篇」——先退盲盒页，再开编辑器（编辑器由容器
-        // present，不在盲盒 modal 之上叠 present）。
-        vc.onCompose = { [weak self] in
-            self?.dismiss(animated: BearyMotion.animated(true)) {
-                self?.onCompose?()
-            }
-        }
-        vc.modalPresentationStyle = .fullScreen
-        // 全站返回手势补齐：盲盒页此前只有 fadeRise、没有左边缘右滑；改走 EdgeDismiss。
-        let blindBoxEdgeDismiss = BearyEdgeDismissController()
-        blindBoxEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = blindBoxEdgeDismiss
-        self.blindBoxEdgeDismiss = blindBoxEdgeDismiss
-        present(vc, animated: BearyMotion.animated(true), completion: nil)
-    }
-
-    /// 公告页（轮播公告卡点按）：打开公告底 sheet（与启动时公告弹窗同一入口）。
-    private func presentAnnouncement(_ announcement: BearyAnnouncement) {
-        plazaCarouselView.setPageVisible(false)
-        BearyAnnouncementSheet.show(from: self, announcement: announcement)
-    }
-
-    /// 许愿墙页（轮播许愿墙卡点按）：2026-12-06 Li 定改弹网页版
-    /// https://teddyhn.com/wishwall/（SFSafariViewController；
-    /// 网页匿名、不走 Plus 门；原生 BearyWishWallViewController 留着，不删）。
-    private func presentWishWall() {
-        plazaCarouselView.setPageVisible(false)
-        guard let url = URL(string: "https://teddyhn.com/wishwall/") else { return }
-        let vc = SFSafariViewController(url: url)
-        present(vc, animated: BearyMotion.animated(true), completion: nil)
-    }
-
-    /// 轮播内容重建：广场段按服务端配置组装页面（盲盒 / 精选 /
-    /// 公告 / 许愿墙，顺序即配置顺序；服务端已按 enabled + 时间规则过滤）。
-    /// 正在关注段不走配置，仍只有盲盒页（#2499 定版）。
-    /// 配置拉不到时用缓存或内置默认（见 BearyCarouselConfigLoader），轮播不空白。
-    /// 内容不变时不重置滚动位（见 BearyPlazaCarouselView.setItems）。
-    /// 远程开关：blindbox 关掉时首帧/关注流不含盲盒页（入口隐藏）；点按拦截仍在 onSelectBlindBox 兜底。
-    private func blindBoxFirstItems() -> [BearyPlazaCarouselItem] {
-        var items: [BearyPlazaCarouselItem] = []
-        if !BearyForceUpdateCenter.shared.isFeatureDisabled(.blindbox) {
-            items.append(.blindBox)
-        }
-        return items
-    }
-
-    private func rebuildCarouselItems() {
-        if feedFollowingSegment {
-            plazaCarouselView.setItems(blindBoxFirstItems())
-            return
-        }
-        BearyCarouselConfigLoader.load { [weak self] config in
-            guard let self = self else { return }
-            var items: [BearyPlazaCarouselItem] = []
-            for page in config.pages {
-                switch page.type {
-                case .featured:
-                    let picks = BearyPlazaFeaturedPicker.pick(from: self.plazaRaw, count: page.count ?? BearyPlazaFeaturedPicker.pickCount)
-                    items.append(contentsOf: picks.map { .featured($0) })
-                case .blindbox:
-                    // 远程开关：关掉时不建盲盒页（入口隐藏）。
-                    if !BearyForceUpdateCenter.shared.isFeatureDisabled(.blindbox) {
-                        items.append(.blindBox)
-                    }
-                case .announcement:
-                    if let ann = BearyAnnouncementCenter.shared.latestAnnouncement() {
-                        items.append(.announcement(ann))
-                    }
-                case .wishwall:
-                    // 远程开关：关掉时不建许愿墙页（入口隐藏）；点按拦截仍在 onSelectWishWall 兜底。
-                    if !BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
-                        items.append(.wishWall)
-                    }
-                }
-            }
-            self.plazaCarouselView.setItems(items)
-            // 公告页在配置里、但公告列表还没拉到：补拉后重建。
-            if config.pages.contains(where: { $0.type == .announcement }) && BearyAnnouncementCenter.shared.latestAnnouncement() == nil {
-                BearyAnnouncementCenter.shared.fetchList { [weak self] _ in
-                    self?.rebuildCarouselItems()
-                }
-            }
-        }
-    }
-
-    @objc private func handleBlindBoxStateChanged() {
-        // 计数变了：重建轮播刷新盲盒页（签名含登录态与当日计数，状态没变时不重载、
-        // 不顶走正在看的页；状态变了会回第一页，正好是盲盒页）。
-        rebuildCarouselItems()
-        layoutFeedBlindBoxHeader()
-    }
-
-    /// 公告列表拉到：轮播里有公告页时重建（取最新一条有效公告）。
-    @objc private func handleAnnouncementListChanged() {
-        rebuildCarouselItems()
     }
 
     /// 审计-广场（引用缓存无上限）：内存警告即清空引用缓存（正文重拉即可恢复，
