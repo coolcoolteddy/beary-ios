@@ -343,6 +343,8 @@ final class BearyChromeViewController: UIViewController {
     private var profileSetupEdgeDismiss: BearyEdgeDismissController?
     /// 标签聚合页 modal 的 EdgeDismiss 强持有（见 presentTagPage）。
     private var tagPageEdgeDismiss: BearyEdgeDismissController?
+    /// 日记本列表 modal 的 EdgeDismiss 强持有（见 presentDiaryBooks）。
+    private var booksEdgeDismiss: BearyEdgeDismissController?
     /// 详情只读返回的定位上下文：只记来源列表＋该篇在打开时的视口内位置；
     /// 关闭时仅恢复来源列表，不再向各来源列表广播 scrollToRow(.middle)。
     /// 来源不明（深链/引用卡/通知等）时为 nil，关闭时什么都不做。
@@ -2898,6 +2900,7 @@ final class BearyChromeViewController: UIViewController {
         if let vc = timelineVC { return vc }
         let vc = BearyTimelineViewController()
         vc.onOpenTrash = { [weak self] in self?.presentTrash() }
+        vc.onOpenBooks = { [weak self] in self?.presentDiaryBooks() }
         // Q5 空态 CTA 接线：时间线空态“写一篇”与底栏中间“＋”段同去向（未登录时 presentComposer 内弹原生登录页）。
         vc.onCompose = { [weak self] in self?.presentComposer() }
         vc.onOpenEntry = { [weak self] entry in
@@ -3940,6 +3943,36 @@ final class BearyChromeViewController: UIViewController {
     private func openTagEntry(_ entry: Entry, from page: BearyTagEntriesViewController?) {
         detailReturnTagPage = page
         gotoEntryImmediately(entry: entry, source: .tag)
+    }
+
+    /// 日记本列表（标签页同款全屏 nav modal）：根页是本列表，点本在同 nav 内
+    /// push 本内日记列表；本内卡片进详情不记返回锚点（source nil）——
+    /// 列表本身不重拉，关详情后原位不动。
+    private func presentDiaryBooks() {
+        let page = BearyDiaryBooksViewController()
+        let (nav, booksEdgeDismiss) = presentFullscreenNav(root: page, from: topmostViewController()) { edgeDismiss, nav in
+            edgeDismiss.shouldAllowInteractiveDismiss = { [weak nav] in
+                nav?.viewControllers.count == 1
+            }
+        }
+        page.onBack = { [weak nav] in
+            nav?.dismiss(animated: BearyMotion.animated(true))
+        }
+        page.onOpenBook = { [weak self, weak nav] filter in
+            guard let self = self, let nav = nav else { return }
+            let entriesPage = BearyDiaryBookEntriesViewController(filter: filter)
+            entriesPage.onOpenEntry = { [weak self] entry in
+                self?.gotoEntryImmediately(entry: entry)
+            }
+            entriesPage.onOpenEntryById = { [weak self] entryId in
+                self?.gotoEntry(entryId: entryId)
+            }
+            entriesPage.onBack = { [weak nav] in
+                nav?.popViewController(animated: true)
+            }
+            nav.pushViewController(entriesPage, animated: BearyMotion.animated(true))
+        }
+        self.booksEdgeDismiss = booksEdgeDismiss
     }
 
     private func presentUserProfileVC(_ vc: BearyProfileViewController) {

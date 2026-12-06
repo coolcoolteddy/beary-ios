@@ -1080,6 +1080,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 点开系统 UIMenu 直选三档；取代正文区分段，为唯一可见性入口；
     /// 编辑模式隐藏（编辑不改可见性）。
     private let visibilityButton = UIButton(type: .system)
+    /// 日记本钮：写日记时选本（系统 UIMenu 直选）；编辑模式隐藏（编辑不改归属）。
+    private let bookButton = UIButton(type: .system)
+    /// 本次写的日记归属的本 id；nil＝未分类，只活在本次编辑器会话里，退出即忘。
+    private var selectedBookId: String?
     /// 任务2：准备发布行——工具栏正上方固定行，正文非空的
     /// “准备发布”态才显；四档直接平铺点选（不再只藏进顶栏可见性菜单）。
     /// 2026-11-22 纵向位置修：此前在顶栏正下方，行一出现即把滚动区顶顶下 42pt、
@@ -1761,6 +1765,18 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         visibilityButton.translatesAutoresizingMaskIntoConstraints = false
         visibilityButton.isHidden = isEditMode
         topBar.addSubview(visibilityButton)
+        // 顶栏日记本钮：纯图标 24pt 墨色、44pt 热区，紧贴发布钮左侧（间距 8，
+        // 与现行顶栏钮间距一致）；编辑模式隐藏（编辑不改归属），菜单由
+        // refreshBookMenu 按本列表重建，当前本打勾。
+        bookButton.setImage(BearyIconImages.image(named: "icon_list", pointSize: 24), for: .normal)
+        bookButton.tintColor = BearyColors.ink
+        bookButton.accessibilityLabel = NSLocalizedString("books.composer_button", comment: "")
+        bookButton.menu = makeBookMenu()
+        bookButton.showsMenuAsPrimaryAction = true
+        bookButton.bearyAddPressFeedback()
+        bookButton.translatesAutoresizingMaskIntoConstraints = false
+        bookButton.isHidden = isEditMode
+        topBar.addSubview(bookButton)
         // 主标题垂直居中约束单独存。
         let titleCenterY = titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor)
         titleCenterY.isActive = true
@@ -1782,12 +1798,16 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             titleCenterX,
             titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: cancelButton.trailingAnchor, constant: 8),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: draftPillButton.leadingAnchor, constant: -8),
-            // 顶栏右上角三钮间距（样式规格定版）：钮间 gap 统一 8（草稿—可见性、可见性—发布、
-            // 编辑态草稿—发布同口径）；右沿留白仍 16，与左沿关闭钮对称口径不变。
-            visibilityButton.trailingAnchor.constraint(equalTo: publishButton.leadingAnchor, constant: -8),
+            // 顶栏右上角四钮间距（样式规格定版）：钮间 gap 统一 8（草稿—可见性、可见性—日记本、
+            // 日记本—发布、编辑态草稿—发布同口径）；右沿留白仍 16，与左沿关闭钮对称口径不变。
+            visibilityButton.trailingAnchor.constraint(equalTo: bookButton.leadingAnchor, constant: -8),
             visibilityButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             visibilityButton.widthAnchor.constraint(equalToConstant: 44),
             visibilityButton.heightAnchor.constraint(equalToConstant: 44),
+            bookButton.trailingAnchor.constraint(equalTo: publishButton.leadingAnchor, constant: -8),
+            bookButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            bookButton.widthAnchor.constraint(equalToConstant: 44),
+            bookButton.heightAnchor.constraint(equalToConstant: 44),
             draftPillButton.trailingAnchor.constraint(equalTo: isEditMode ? publishButton.leadingAnchor : visibilityButton.leadingAnchor, constant: -8),
             draftPillButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             draftPillButton.heightAnchor.constraint(equalToConstant: 44),
@@ -1814,6 +1834,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         draftPillWidthConstraint = draftPillWidth
         refreshDraftPillWidth()
         refreshVisibilityButton()
+        refreshBookMenu()
         // 草稿 pill 抗压钉死（2026-10-29）：99 包真机上 pill 在工具栏右端完全不渲染，
         // 静态排查已排除隐藏/移除/宽度为 0/溢出；剩余疑似布局引擎在某次布局中压没了它，
         // 故把水平抗压提到 required，让标题先截断而不是 pill 被压没。
@@ -1821,6 +1842,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 窄屏 5 项之 2：可见性钮同为固定 44 图标钮，抗压亦钉死，与草稿 pill
         // 同口径——窄屏先压的只能是已降到 749 的标题，不是图标钮。
         visibilityButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // 日记本钮同为固定 44 图标钮，抗压同款钉死。
+        bookButton.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
 
     /// 发布钮显式宽度（点赞钮同款修法）：UIButton 固有宽不含 titleEdgeInsets，
@@ -3045,6 +3068,44 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 任务2：选档变化时准备发布行 chip 选中态同步变。
         refreshPublishVisibilityRow()
         refreshTopTitle()
+    }
+
+    /// 日记本菜单：未分类＋各本（当前本打勾）＋新建日记本；菜单随本列表重建。
+    private func makeBookMenu() -> UIMenu {
+        let accountId = SessionManager.shared.currentUser?.id ?? -1
+        let books = BearyDiaryBookStore.loadBooks(accountId: accountId)
+        var actions: [UIAction] = []
+        actions.append(UIAction(title: NSLocalizedString("books.uncategorized", comment: ""), state: selectedBookId == nil ? .on : .off) { [weak self] _ in
+            self?.selectedBookId = nil
+            self?.refreshBookMenu()
+        })
+        for book in books {
+            actions.append(UIAction(title: book.name, state: book.id == selectedBookId ? .on : .off) { [weak self] _ in
+                self?.selectedBookId = book.id
+                self?.refreshBookMenu()
+            })
+        }
+        actions.append(UIAction(title: NSLocalizedString("books.create", comment: "")) { [weak self] _ in
+            self?.presentCreateBookSheet()
+        })
+        return UIMenu(title: NSLocalizedString("books.title", comment: ""), children: actions)
+    }
+
+    /// 日记本钮菜单重建：新建／删本／改名后菜单里的本列表会变，调用方在
+    /// 新建 sheet 回调里调一次；选本后也调一次（打勾跟上）。
+    private func refreshBookMenu() {
+        bookButton.menu = makeBookMenu()
+    }
+
+    /// 菜单里的新建日记本：弹新建 sheet，建好即选进这本、菜单打勾跟上。
+    private func presentCreateBookSheet() {
+        guard presentedViewController == nil else { return }
+        let sheet = BearyDiaryBookEditViewController(book: nil)
+        sheet.onSaved = { [weak self] book in
+            self?.selectedBookId = book.id
+            self?.refreshBookMenu()
+        }
+        BearySystemSheet.present(sheet, from: self)
     }
 
     @objc private func didTapQuoteTab(_ sender: UIButton) {
@@ -10632,6 +10693,18 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         // onPublished/onRequireLogin 只取闭包值、不持有编辑器本身：
         // 编辑器退出后析构，发布中心仍能经闭包值调容器接线。
+        // 日记本：发布成功后按选本落本地映射（只写本地，不动服务端与 Entry）；
+        // 包一层只取选本 id 与快照账号，不持有编辑器本身；未选本不写映射。
+        let publishBookId = selectedBookId
+        let publishAccountId = snapshot.accountId ?? SessionManager.shared.currentUser?.id ?? -1
+        let wrappedOnPublished: ((String, UUID) -> Void)? = onPublished.map { original in
+            { entryId, token in
+                if let bookId = publishBookId {
+                    _ = BearyDiaryBookStore.assign(accountId: publishAccountId, entryId: entryId, bookId: bookId)
+                }
+                original(entryId, token)
+            }
+        }
         let job = BearyPublishJob(
             snapshot: snapshot,
             images: images,
@@ -10641,7 +10714,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // （两边同为 nil 即无引用时不认，见 isSourceAlreadyPublished）。
             sourceAlreadyPublished: sourceAlreadyPublishedQuoteId != nil && sourceAlreadyPublishedQuoteId == snapshot.quoteId,
             hostView: presentingViewController?.view,
-            onPublished: onPublished,
+            onPublished: wrappedOnPublished,
             onRequireLogin: onRequireLogin,
             onOpenDraft: onOpenDraft)
         guard BearyPublishCenter.shared.start(job: job) else {

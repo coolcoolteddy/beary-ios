@@ -2158,6 +2158,8 @@ class BearyTimelineViewController: UIViewController {
 
     /// 回收站 pill 点按（容器接线：打开回收站页；本文件只定义回调，不做页面跳转）。
     var onOpenTrash: (() -> Void)?
+    /// 日记本 pill 点按（容器接线：打开日记本列表；与 onOpenTrash 同口径）。
+    var onOpenBooks: (() -> Void)?
     /// 时间线空态“写一篇”点按（容器接线：打开编辑器；与 onOpenTrash 同口径，
     /// 本文件只定义回调，不直接 present 编辑器——编辑器的 centered/sheet
     /// 呈现逻辑在容器侧，时间线侧直接 present 会走错呈现形态）。
@@ -2611,6 +2613,8 @@ class BearyTimelineViewController: UIViewController {
     private let titleLabel = UILabel()
     // 审计-时间线：表头回收站钮改 BearyHit44Button，视觉帧不动、热区扩至 44×44。
     private let trashButton = BearyHit44Button(type: .system)
+    /// 日记本 pill（回收站钮同款：surface2 底＋图标＋标题，点按走 onOpenBooks）。
+    private let booksButton = BearyHit44Button(type: .system)
     private let countsLabel = UILabel()
     /// 计数行最小高度约束（跳动修）：行高钉死一行，见 buildHeader 内注释；
     /// 字号变化时在 traitCollectionDidChange 里随新字号重算。
@@ -4318,7 +4322,34 @@ class BearyTimelineViewController: UIViewController {
         trashButton.bearyAddPressFeedback()
         updateTrashTitle()
 
-        let titleRow = UIStackView(arrangedSubviews: [titleLabel, trashButton])
+        // 日记本 pill：回收站钮同款（surface2 底＋图标＋标题），圆角走 token 档。
+        booksButton.translatesAutoresizingMaskIntoConstraints = false
+        booksButton.backgroundColor = BearyColors.surface2
+        booksButton.layer.cornerRadius = BearyCorners.single
+        booksButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.md, bottom: BearySpace.sm, right: BearySpace.md)
+        if let booksImage = BearyIconImages.image(named: "icon_list", pointSize: 16) {
+            booksButton.setImage(booksImage, for: .normal)
+        }
+        booksButton.imageView?.contentMode = .scaleAspectFit
+        booksButton.tintColor = BearyColors.ink
+        booksButton.imageEdgeInsets = UIEdgeInsets.zero
+        booksButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xs, bottom: 0, right: 0)
+        booksButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        booksButton.setTitle(NSLocalizedString("books.title", comment: ""), for: .normal)
+        booksButton.setTitleColor(BearyColors.ink, for: .normal)
+        booksButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        booksButton.titleLabel?.lineBreakMode = .byTruncatingTail
+        booksButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        booksButton.accessibilityLabel = NSLocalizedString("books.title", comment: "")
+        booksButton.addTarget(self, action: #selector(didTapBooks), for: .touchUpInside)
+        booksButton.bearyAddPressFeedback()
+
+        // 右组：日记本＋回收站并排贴右，标题在左（equalSpacing 只分左右两组）。
+        let rightStack = UIStackView(arrangedSubviews: [booksButton, trashButton])
+        rightStack.axis = .horizontal
+        rightStack.alignment = .center
+        rightStack.spacing = BearySpace.sm
+        let titleRow = UIStackView(arrangedSubviews: [titleLabel, rightStack])
         titleRow.axis = .horizontal
         titleRow.alignment = .center
         titleRow.distribution = .equalSpacing
@@ -6684,6 +6715,10 @@ class BearyTimelineViewController: UIViewController {
 
     @objc private func didTapTrash() {
         onOpenTrash?()
+    }
+
+    @objc private func didTapBooks() {
+        onOpenBooks?()
     }
 
     /// iCity：操作行双向切换钮——显式目标态，无确认框；
