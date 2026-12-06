@@ -1,4 +1,5 @@
 import UIKit
+import SafariServices
 import GoogleSignIn
 import Lottie
 import UserNotifications
@@ -482,11 +483,11 @@ final class BearyChromeViewController: UIViewController {
     private var fabDraggedThisTouch = false
     private var fabPressedState = false
     private var loginButton: UIButton!
-    private var giftButton: UIButton!
+    private var wishWallButton: UIButton!
     /// 顶栏搜索钮（buildChrome 内建；游客态隐藏，见 applyLoginState）。
     private var searchButton: UIButton!
-    /// 顶栏右侧操作组（登录／礼物／搜索，间距 8）：礼物藏时 UIStackView 仍保留其两侧
-    /// 各 8pt 间距，登录→搜索会变成 16pt；syncActionsStackSpacing 在礼物显隐翻转时
+    /// 顶栏右侧操作组（登录／许愿墙／搜索，间距 8）：许愿墙钮藏时 UIStackView 仍保留其两侧
+    /// 各 8pt 间距，登录→搜索会变成 16pt；syncActionsStackSpacing 在许愿墙钮显隐翻转时
     /// 把登录后的间距改 0（0＋8＝8）、显时恢复 8。
     private var topActionsStack: UIStackView?
     /// 顶栏 logo 钮（buildChrome 内建，veil 揭开时自身淡入）。
@@ -558,14 +559,6 @@ final class BearyChromeViewController: UIViewController {
     /// 账号隔离 2 号：我页建造时绑定的账号 id（ensureProfileVC 写入）。
     /// onUserChanged 以它为准判定是否重建，不再只看 gated 态与当前页。
     private var profileBuiltForUserId: Int?
-    /// 礼物钮门控缓存（A4）：取自 refreshMe 的 user.referral.enabled，不再单独拉取 /me。
-    private var referralEnabled = false
-    /// 首页邀请提示“不再提示”持久化（UserDefaults，全设备生效，与 BearyAppLock 开关同口径）：
-    /// 点后首页顶栏礼物钮永久隐藏，邀请入口只留 Plus 页；不设恢复入口。
-    private static let homeInvitePromptDismissedKey = "beary_invite_home_prompt_dismissed"
-    private static var isHomeInvitePromptDismissed: Bool {
-        UserDefaults.standard.bool(forKey: homeInvitePromptDismissedKey)
-    }
     private var userTargetKey: String?
     private enum UserTarget { case id(Int); case handle(String) }
     private var pendingUserTarget: UserTarget?
@@ -766,7 +759,7 @@ final class BearyChromeViewController: UIViewController {
     /// I17 改（视觉清单第 10 项）：顶栏图标资产缺失回退——资产图优先，缺失时
     /// 用同语义官方资源（小写 icon_*），不再用 SF Symbol 顶替；两源皆空时返回 nil，
     /// 不生成、不绘制任何替代图标（按钮热区与无障碍文案仍在，图标位留空，见 PR 残留风险）。
-    /// 映射：IconSearch→icon_search、IconGift→icon_gift、
+    /// 映射：IconSearch→icon_search、emote_wish→emote_wish（官方手绘包，无小写 icon_* 同名资产）、
     /// IconHome→icon_home、IconUser→icon_user、IconPlus→icon_plus；
     /// IconTimeline 无小写同名资产，同语义取 icon_calendar（与旧 SF calendar 同义）。
     /// 开发环境下两源皆空记一行缺图告警（正式包无日志、无用户可见变化）。
@@ -907,7 +900,7 @@ final class BearyChromeViewController: UIViewController {
         login.bearyAddPressFeedback()
         login.translatesAutoresizingMaskIntoConstraints = false
         login.sizeToFit()
-        // 高度扫查：登录 pill 与同行礼物／搜索图标钮（makeTopIconButton，40×40）
+        // 高度扫查：登录 pill 与同行许愿墙／搜索图标钮（makeTopIconButton，40×40）
         // 同处 actionsStack，旧 32 比邻钮矮 8pt、一边高一边矮；改 40 与邻钮等高
         //（个人页头行编辑 pill／齿轮钮同为 40 的同款口径）；字号／圆角／宽度不动。
         NSLayoutConstraint.activate([
@@ -918,18 +911,18 @@ final class BearyChromeViewController: UIViewController {
         let search = makeTopIconButton(imageName: "IconSearch", officialFallback: "icon_search", tint: ink, action: #selector(didTapSearch))
         search.accessibilityLabel = "搜索"
         searchButton = search
-        let gift = makeTopIconButton(imageName: "IconGift", officialFallback: "icon_gift", tint: bearyOrange, action: #selector(didTapGift))
-        gift.accessibilityLabel = "邀请"
-        giftButton = gift
+        let wishWall = makeTopIconButton(imageName: "emote_wish", officialFallback: "emote_wish", tint: bearyOrange, action: #selector(didTapWishWall))
+        wishWall.accessibilityLabel = NSLocalizedString("carousel.wishwall.title", comment: "")
+        wishWallButton = wishWall
         // 2026-11-03（Li 定）：首页顶栏铃铛已去除，消息入口只剩底栏消息段；
-        // 顶栏右钮剩登录／礼物／搜索三钮，trailing 锚不变、三钮自动右移贴右边缘。
+        // 顶栏右钮剩登录／许愿墙／搜索三钮，trailing 锚不变、三钮自动右移贴右边缘。
         let spacer = UIView()
-        // 顶栏钮间距 8（规范 §3）：右侧登录／礼物／搜索三钮另建 8pt 水平栈；
+        // 顶栏钮间距 8（规范 §3）：右侧登录／许愿墙／搜索三钮另建 8pt 水平栈；
         // logo 与操作组之间只留弹性 spacer 吸宽，不再按屏宽改写整条栈间距。
-        // 320pt 宽核算：安全区内宽 288，固定项 logo 79＋登录约 60＋礼物 40＋搜索 40
+        // 320pt 宽核算：安全区内宽 288，固定项 logo 79＋登录约 60＋许愿墙 40＋搜索 40
         // ＝约 219，组内两档 8pt 共 16，合计约 235 ≤ 288，spacer 吸约 53，不溢出。
         // beta 标识仍挂在 logo 右边，与主线一致留 18pt（变基解冲突：不随顶栏钮间距改 8）。
-        let actionsStack = UIStackView(arrangedSubviews: [login, gift, search])
+        let actionsStack = UIStackView(arrangedSubviews: [login, wishWall, search])
         actionsStack.axis = .horizontal
         actionsStack.alignment = .center
         actionsStack.spacing = 8
@@ -1371,12 +1364,12 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// 顶栏操作组间距：礼物钮藏时 UIStackView 仍保留其两侧各 8pt 间距，
+    /// 顶栏操作组间距：许愿墙钮藏时 UIStackView 仍保留其两侧各 8pt 间距，
     /// 登录→搜索会变成 16pt；藏时把登录后的间距改 0（0＋8＝8），显时恢复 8。
-    /// 登录钮藏时（已登录）登录后的间距落在组首沿、无视觉影响，故只按礼物态取值。
+    /// 登录钮藏时（已登录）登录后的间距落在组首沿、无视觉影响，故只按许愿墙钮态取值。
     private func syncActionsStackSpacing() {
         guard let actionsStack = topActionsStack, let loginButton = loginButton else { return }
-        actionsStack.setCustomSpacing(giftButton?.isHidden == true ? 0 : 8, after: loginButton)
+        actionsStack.setCustomSpacing(wishWallButton?.isHidden == true ? 0 : 8, after: loginButton)
     }
 
     /// F5 回顶：我页/搜索页均无公开回顶方法（不编方法名），容器内 BFS 找页级滚动视图——
@@ -1433,12 +1426,12 @@ final class BearyChromeViewController: UIViewController {
         if SessionManager.shared.hasCachedSession {
             loginButton.isHidden = true
             loginButton.alpha = 0
-            giftButton.isHidden = true
+            wishWallButton.isHidden = true
         } else {
-            giftButton.isHidden = true
+            wishWallButton.isHidden = true
         }
-        // 首帧礼物即藏（游客／未取到 referral 前）：同步操作组间距，
-        // 否则登录→搜索残留礼物两侧各 8pt、共 16pt。
+        // 首帧许愿墙钮即藏（开关未确认前）：同步操作组间距，
+        // 否则登录→搜索残留许愿墙钮两侧各 8pt、共 16pt。
         syncActionsStackSpacing()
         // 冷启动快照先行恢复（2026-11-04）：本地有会话残留（活 cookie 或钥匙串
         // 快照）时，首帧即恢复已登录态，不再等 /me 回包才翻态；弱网/断网时
@@ -1541,7 +1534,7 @@ final class BearyChromeViewController: UIViewController {
             if user != nil, self.profileVC != nil, self.profileBuiltForUserId != user?.id {
                 self.rebuildProfileVC()
             }
-            // 首次同步只恢复态：礼物门控由 applyLoginState 从 refreshMe 结果复用，不再单独拉；翻转刷新跳过（见 sessionFlipArmed 注释）。
+            // 首次同步只恢复态：顶栏显隐由 applyLoginState 复用，不再单独拉；翻转刷新跳过（见 sessionFlipArmed 注释）。
             if !self.sessionFlipArmed {
                 self.sessionFlipArmed = true
                 return
@@ -1550,7 +1543,7 @@ final class BearyChromeViewController: UIViewController {
                 // 游客登录后恢复完整 chrome：FAB 在游客态由 setBarsVisible 藏起，
                 // 登录本身不切页，故在此显式恢复一次（按当前页重算，.me 等无 FAB 页仍为藏）。
                 setBarsVisible(true, animated: BearyMotion.animated(true))
-                // S10：礼物门控已由 applyLoginState 从 refreshMe 结果复用，此处不再单独拉。
+                // S10：顶栏显隐已由 applyLoginState 复用，此处不再单独拉。
                 // 账号隔离 2 号：我页按建造时账号钉死，账号变化时重建
                 //（不限当前页与 gated 态；重建后非我页保持隐藏，见 rebuildProfileVC）。
                 // G11 登录翻转刷新：gated 我页重建（新页自拉），其余已建页各走已存在的方法
@@ -2398,7 +2391,7 @@ final class BearyChromeViewController: UIViewController {
     }
 
     /// 底栏选中态：分段器选段与 currentPage 双向同步。当前页不是 tab（搜索 /
-    /// 铃铛 / 邀请 / 个人主页）时选段置 noSegment，对应旧“全部灰色、无 pill”口径。
+    /// 铃铛 / 个人主页）时选段置 noSegment，对应旧“全部灰色、无 pill”口径。
     /// 铃铛页（.notif）无 tab，置 noSegment；消息页（.messages）与好友列表页
     /// （.friends，同属消息段子页）均对应底栏第 3 段。
     /// 程序化设 selectedSegmentIndex 不发 valueChanged，不会与点按手势重入。
@@ -2418,17 +2411,18 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// 登录态 → 顶栏：已登录显礼物钮、藏登录钮；未登录反之（消息入口只剩底栏消息段）。
+    /// 登录态 → 顶栏：已登录藏登录钮；未登录反之（消息入口只剩底栏消息段）。
+    /// 许愿墙钮不分登录态，只看 wishwall 远程开关（网页匿名，不走 Plus 门）。
     /// M21：显隐走 alpha 动画（setTopButtonVisible，减动效直设终值）。
     private func applyLoginState(_ user: MeUser?) {
-        // 游客模式（只读）：顶栏只留登录；搜索与礼物隐藏（2026-12-01 Li 定：
+        // 游客模式（只读）：顶栏只留登录与许愿墙；搜索隐藏（2026-12-01 Li 定：
         // 游客态隐藏搜索入口——此前“搜索是‘看’的延伸、游客开放”的口径作废，
         // 搜索页本身不动，服务端另对匿名回 401 兜底；FAB 由 setBarsVisible
         // 的游客分支隐藏）。
         // 放 authUnknown 守卫之前：游客态不依赖 /me 结果。
         if SessionManager.shared.isGuestMode {
             setTopButtonVisible(loginButton, visible: true)
-            setTopButtonVisible(giftButton, visible: false)
+            setTopButtonVisible(wishWallButton, visible: !BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall))
             setTopButtonVisible(searchButton, visible: false)
             // 审计 P0-1：游客不承接任何账号的拉黑表（防上个账号的表漏到游客身份）。
             BearyBlockedStore.clear()
@@ -2438,17 +2432,13 @@ final class BearyChromeViewController: UIViewController {
         // 401 与显式退出都会先清 authUnknown，故此守卫不影响真实登出/过期路径。
         if user == nil && SessionManager.shared.authUnknown { return }
         setTopButtonVisible(loginButton, visible: user == nil)
-        // A4：礼物钮仅登录且 referral.enabled 时显（enabled 由 applyLoginState 从 refreshMe 的 user.referral 取值，不再单独拉取）。
-        // S10：refreshMe 失败时 onUserChanged 不触发，旧值自然保留，不按关闭处理。
-        // “不再提示”后永久隐藏（isHomeInvitePromptDismissed），入口只留 Plus 页。
-        if let user = user { referralEnabled = user.referral?.enabled ?? false }
-        // 远程开关：invite 关掉时礼物钮隐藏（邀请入口关闭）；点按拦截仍在 presentInvite 兜底。
-        setTopButtonVisible(giftButton, visible: user != nil && referralEnabled && !Self.isHomeInvitePromptDismissed && !BearyForceUpdateCenter.shared.isFeatureDisabled(.invite) && !BearyPlusGate.hidePlusForLaunch)
+        // 许愿墙入口不走登录与 Plus 门（网页匿名，见 #3045）：只看 wishwall 远程开关；
+        // 关掉时钮隐藏，点按拦截仍在 presentWishWall 兜底。
+        setTopButtonVisible(wishWallButton, visible: !BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall))
         // 搜索入口只对登录用户显示（2026-12-01 Li 定）：被动未登录（401／退出）
         // 同样隐藏；authUnknown 守卫在上方已拦住未证实游客，冷启动不闪隐。
         setTopButtonVisible(searchButton, visible: user != nil)
         if user == nil {
-            referralEnabled = false
             // 审计 P0-1：退出后清拉黑缓存（防漏到下个账号；下次登录时 refresh 重拉）。
             BearyBlockedStore.clear()
             return
@@ -2489,10 +2479,10 @@ final class BearyChromeViewController: UIViewController {
     @objc private func homeSegmentChanged(_ sender: UISegmentedControl) {
         feedVC?.feedSegmentChanged(sender)
     }
-    // 顶栏入口：登录弹原生登录页，其余走 tab 页；不再有任何跳网页的调用。
+    // 顶栏入口：登录弹原生登录页，搜索走 tab 页；许愿墙弹网页版（SFSafariViewController，见 presentWishWall）。
     @objc private func didTapLogin() { presentLogin() }
     @objc private func didTapSearch() { showPage(.search) }
-    @objc private func didTapGift() { presentInvite() }
+    @objc private func didTapWishWall() { presentWishWall() }
     @objc private func didTapWrite() {
         // 临时诊断（81 包，定根因后删除）：FAB 点按入口。
         DiagFile.mark("didTapWrite")
@@ -3676,48 +3666,19 @@ final class BearyChromeViewController: UIViewController {
         topmostViewController().present(vc, animated: BearyMotion.animated(true))
     }
 
-    /// 首页“不再提示”：记持久化隐藏、藏礼物钮（走 setTopButtonVisible，间距同步由其收尾）；关闭由调用方经 onClose 走。
-    private func dismissHomeInvitePrompt() {
-        UserDefaults.standard.set(true, forKey: Self.homeInvitePromptDismissedKey)
-        setTopButtonVisible(giftButton, visible: false)
-    }
-
-    /// 邀请弹窗：礼物钮点开系统 sheet（BearySystemSheet.present，宽 ≥821 居中 600、
-    /// 宽 ≤820 底 sheet，带抓手与下滑关闭，点遮罩关闭由系统 sheet 自带 outside-tap
-    /// 补齐）；内容、门控与未登录处理一律不动（礼物钮显隐仍由 applyLoginState/onUserChanged 的
-    /// referral.enabled 门控决定；未登录时仍走本页 load() 的 onRequireLogin →
-    /// presentLogin，与整页版同路径）。每次点开新建一页，viewDidLoad 拉取最新
-    /// 邀请码与统计，不复用旧页；关闭只关弹窗，回到弹窗下的原页（不再强制回首页）。
-    private func presentInvite() {
-        // 1.0 上线总开关：邀请入口连奖励一起藏（见 BearyPlusGate.hidePlusForLaunch）。
-        guard !BearyPlusGate.hidePlusForLaunch else { return }
-        // 远程开关（2026-11-19）：invite 关掉时不进邀请页，点按只 toast、不跳转。
-        // 顶栏礼物钮与首页邀请提示都经此处；Plus 页入口另在
-        // BearyPlusPageViewController.inviteButtonTapped 同款关。
-        if BearyForceUpdateCenter.shared.isFeatureDisabled(.invite) {
+    /// 许愿墙页（首页顶栏许愿墙钮点按）：2026-12-06 Li 定改弹网页版
+    /// https://teddyhn.com/wishwall/（SFSafariViewController；
+    /// 网页匿名、不走 Plus 门；与 BearySettingsViewController.openWishWallPage 同款，
+    /// 轮播移除后顶栏是首页唯一入口）。
+    private func presentWishWall() {
+        // 远程开关（2026-11-19）：wishwall 关掉时点按只 toast、不跳转（与设置页同口径）。
+        if BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
             showToast(message: NSLocalizedString("common.feature_maintenance", comment: ""))
             return
         }
-        // 游客模式：邀请入口全藏——礼物钮已隐藏，此处再拦一道：任何路径进邀请页
-        // 都走登录门，不建 VC、不拉邀请码与统计（Invite VC 自身 load() 的
-        // onRequireLogin 是第二道门，非游客未登录时仍走原登录页）；
-        // 登录后恢复（游客旗已清，本分支不再触发，礼物钮由 applyLoginState 恢复）。
-        if SessionManager.shared.isGuestMode {
-            presentLoginGate()
-            return
-        }
-        // 有在途弹窗时不叠弹（确认 sheet 同款口径，先到的弹窗为准）。
-        guard presentedViewController == nil else { return }
-        let vc = BearyInviteViewController()
-        // 首页打开的邀请提示带“不再提示”：点后首页礼物钮永久隐藏，入口只留 Plus 页。
-        vc.showsHomeDismissButton = true
-        vc.onDismissHomePrompt = { [weak self, weak vc] in
-            self?.dismissHomeInvitePrompt()
-            vc?.onClose?()
-        }
-        vc.onClose = { [weak vc] in vc?.dismiss(animated: BearyMotion.animated(true)) }
-        vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
-        BearySystemSheet.present(vc, from: self)
+        guard let url = URL(string: "https://teddyhn.com/wishwall/") else { return }
+        let vc = SFSafariViewController(url: url)
+        topmostViewController().present(vc, animated: BearyMotion.animated(true))
     }
 
     private func ensureUserVC() -> UIViewController {
