@@ -1750,10 +1750,11 @@ final class BearyTimelineCell: UITableViewCell {
             arranged.removeFromSuperview()
         }
         if let createdMs = entry.createdAt {
-            // 日记时间（2026-11-30 Li 定，覆盖 11-25「7 天内相对」）：一律“/”绝对日期，不带时分
-            // （时分只在详情页显示）；见 BearyVisibilityText.diaryAbsoluteTimeString。
+            // 日记时间（2026-12-06 Li 定，改 11-30 口径的单点）：时间线行内 meta 改显示
+            // 创建时分（分区头已有日期，行内日期重复）；时区仍按日记 IANA 时区，
+            // 格式走既有 timeStringPadded（中文 HH:mm、英文模板 jmm 如 9:20 PM）。
             // 时间线按日分组，meta 行以时间开头（13 号灰字）。
-            timeLabel.text = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: createdMs, timeZone: entry.diaryTimeZone) ?? BearyDiaryCardCell.feedTimeString(ms: createdMs, timeZone: entry.diaryTimeZone)
+            timeLabel.text = BearyLocalizedDate.timeStringPadded(from: Date(millisecondsSince1970: createdMs), timeZone: entry.diaryTimeZone)
         } else {
             timeLabel.text = ""
         }
