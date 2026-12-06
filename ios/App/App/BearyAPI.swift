@@ -2592,10 +2592,29 @@ final class BearyAPI {
         request("/beary/api/friends/unfollow", method: "POST", jsonBody: ["user_id": userId], completion: completion)
     }
 
-    /// 互关好友：GET /beary/api/friends/list（两个方向都有行）。
-    /// A-P0-2：45s 缓存（关注／取关等写请求成功即清缓存）。
-    func fetchFriends(forceRefresh: Bool = false, completion: @escaping (Result<FriendListResponse, APIError>) -> Void) {
-        request("/beary/api/friends/list", cacheTTL: Self.getCacheTTL, forceRefresh: forceRefresh, completion: completion)
+    /// 好友列表取数口：kind 定 URL，三列表共用同一入口，回包都是
+    /// FriendListResponse，无分页（一次拉全量）。
+    /// A-P0-2：45s 缓存（关注／取关等写请求成功即清缓存；与旧 fetchFriends 同口径，
+    /// 缓存键即 kind.path，.friends 与旧入口同一条目）。
+    enum FriendListKind {
+        /// 互关好友：GET /beary/api/friends/list（两个方向都有行）。
+        case friends
+        /// 我关注的人：GET /beary/api/friends/following。
+        case following
+        /// 关注我的人：GET /beary/api/friends/followers。
+        case followers
+
+        var path: String {
+            switch self {
+            case .friends: return "/beary/api/friends/list"
+            case .following: return "/beary/api/friends/following"
+            case .followers: return "/beary/api/friends/followers"
+            }
+        }
+    }
+
+    func fetchFriendList(kind: FriendListKind, forceRefresh: Bool = false, completion: @escaping (Result<FriendListResponse, APIError>) -> Void) {
+        request(kind.path, cacheTTL: Self.getCacheTTL, forceRefresh: forceRefresh, completion: completion)
     }
 
     /// B2：同会话在途去重——主页、通知卡等各处同时查同一人时只发一条

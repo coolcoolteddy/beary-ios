@@ -575,7 +575,7 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
         // 单调 +1，旧回包凭代次丢弃（同款修法见 #1126 DM 会话页）。
         let requestEpoch = BearyAPI.shared.authEpoch
         // A-P0-2：下拉刷新强制穿透 GET 缓存；进页重拉走缓存（切 tab 不重拉）。
-        BearyAPI.shared.fetchFriends(forceRefresh: forceRefresh) { [weak self] result in
+        BearyAPI.shared.fetchFriendList(kind: .friends, forceRefresh: forceRefresh) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.loading = false
