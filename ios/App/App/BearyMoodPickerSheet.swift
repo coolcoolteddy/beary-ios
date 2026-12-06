@@ -506,7 +506,7 @@ final class BearyMoodPickerCell: UICollectionViewCell {
         stopGIF()
         let name = BearyText.moodNames[key] ?? key
         nameLabel.text = name
-        nameLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 11))
+        nameLabel.font = BearyDynamicType.captionFont()
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.textColor = BearyColors.gray
         isAccessibilityElement = true
