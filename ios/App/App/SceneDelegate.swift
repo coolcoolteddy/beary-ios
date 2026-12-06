@@ -4236,7 +4236,8 @@ final class BearyChromeViewController: UIViewController {
     }
 
     /// fetch-first 兜底（无快照时）：先拉单篇，再走同一可见性门；
-    /// 拉不到（已删/无权）时 toast，不跳页；网络失败时再试一次快照。
+    /// 拉不到时按错分流：已删/无权报不存在 toast，临时故障（5xx 等）报网络不顺 toast，
+    /// 不跳页；网络失败时再试一次快照。
     private func fetchFirstEntry(entryId: String, request: DetailFetchRequest, source: DetailReturnSource? = nil) {
         showToast(message: NSLocalizedString("common.opening", comment: ""))
         BearyAPI.shared.fetchEntry(id: entryId) { [weak self] result in
@@ -4262,8 +4263,14 @@ final class BearyChromeViewController: UIViewController {
                                 self.showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
                             }
                         }
-                    } else {
+                    } else if BearyDetailViewController.isExplicitlyGone(apiError) {
+                        // 服务端明确确认内容不存在（404／无权限）才报删除——与
+                        // gotoEntryImmediately 补拉／retryFetchDetail 同一分流。
                         self.showToast(message: "这篇日记不存在或已被删除")
+                    } else {
+                        // 临时故障（5xx 等）：服务端未确认内容不存在，不报"不存在"；
+                        // 该入口无行可标重试，给中性提示、用户可再点一次。
+                        self.showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
                     }
                 }
             }
