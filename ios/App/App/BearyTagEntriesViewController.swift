@@ -48,11 +48,11 @@ final class BearyTagEntriesViewController: UIViewController {
     private var tagColCapConstraint: NSLayoutConstraint?
 
     /// 顶栏走全站共享件 BearyTopBar（L-04 真正复用；unslop 06，不再手写灰底顶栏）：
-    /// 44pt＋icon_back 24pt 墨色 44×44＋居中标题；底色 surface1（别页是 bg）。
+    /// 44pt＋icon_back 24pt 墨色 44×44＋居中标题；底色 bg，与页面底一致（2026-12-06：surface1 比页面底亮一档，顶栏与内容色差已修掉）。
     /// 本页只进 SceneDelegate 的标签 modal nav，系统导航栏隐藏；
     /// 与个人页 modal 顶栏同款：44pt＋返回钮＋居中标题。
     private lazy var topBarView: BearyTopBar = {
-        BearyTopBar(title: "#" + tag, backgroundColor: BearyColors.surface1, onBack: { [weak self] in
+        BearyTopBar(title: "#" + tag, onBack: { [weak self] in
             self?.backButtonTapped()
         })
     }()
