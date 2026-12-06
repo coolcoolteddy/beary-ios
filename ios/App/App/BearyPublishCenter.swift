@@ -1,7 +1,7 @@
 import UIKit
 
 /// 第一次点按时拍下的不可变完整发布快照（quote-freeze）：正文、
-/// 天气、气温、引用、可见性、@、标题、限时、位置、clientReq 全在点按瞬间
+/// 天气、气温、引用、可见性、@、标题、位置、clientReq 全在点按瞬间
 /// 定格；发布在途期间用户改什么都不再进提交载荷，
 /// 发布中心只读本快照。
 /// （从 BearyComposerViewController 移出：发布中心持有它跑后台发布，
@@ -13,14 +13,13 @@ struct PublishSnapshot {
     let temperature: Int?
     var quoteId: String?
     var published: Int
-    /// 好友第一期：新建三档（private/friends/public；限时恒 public）。
+    /// 好友第一期：新建三档（private/friends/public）。
     /// 快照拍定后 publishEntry 按它发，published 同步作旧版兼容（friends→0）。
     var visibility: String
     let mentionedUserId: Int?
     let title: String?
     /// 标签完整版（2026-11-18）：新建时选中的标签列；空组不发 tags 键。
     let tags: [String]?
-    var ephemeral: Int?
     /// 写一笔写选中日期：YYYY-MM-DD（今天或过去），nil = 今天（旧口径，
     /// 服务端按发布时间盖戳）。发布中心经 publishEntry 原样透传给服务端；
     /// 编辑器快照不填本字段，行为一字不变。
@@ -264,7 +263,6 @@ final class BearyPublishCenter {
                   draft.locationLatitude == base.locationLatitude,
                   draft.locationLongitude == base.locationLongitude,
                   draft.visibilitySegmentIndex == base.visibilitySegmentIndex,
-                  draft.ephemeralEnabled == base.ephemeralEnabled,
                   draft.images.count == base.images.count else { return false }
             for (current, old) in zip(draft.images, base.images) {
                 guard current.localFile == old.localFile, current.serverKey == old.serverKey else { return false }
@@ -565,7 +563,7 @@ final class BearyPublishCenter {
         BearyAPI.shared.publishEntry(
             content: snapshot.content, images: runningJob.imageKeys,
             weather: snapshot.weather, quoteId: snapshot.quoteId, published: snapshot.published,
-            mentionedUserId: snapshot.mentionedUserId, title: snapshot.title, ephemeral: snapshot.ephemeral,
+            mentionedUserId: snapshot.mentionedUserId, title: snapshot.title,
             clientReq: snapshot.clientReq, locationName: snapshot.locationName,
             locationDistrict: snapshot.locationDistrict, locationLatitude: snapshot.locationLatitude,
             locationLongitude: snapshot.locationLongitude, locationCountry: snapshot.locationCountry,

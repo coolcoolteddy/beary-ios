@@ -76,18 +76,6 @@ enum BearyColors {
     /// 蓝 13% 深底对比约 4.77:1，均 ≥4.5:1。只用于私密 pill 文字前景；
     /// 图标／描边／填充仍走 blue，不动。
     static var deepBlueText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 10.0/255.0, green: 132.0/255.0, blue: 1.0, alpha: 1) : UIColor(red: 0.0, green: 102.0/255.0, blue: 204.0/255.0, alpha: 1) } }
-    /// 限时紫（规范值，深浅同值 #AF52DE）：限时 pill 的紫底／紫字基色；时间线竖线圆点存活限时边亦走它。
-    static var limitedPurple: UIColor { UIColor(red: 175.0/255.0, green: 82.0/255.0, blue: 222.0/255.0, alpha: 1) }
-    /// 正文用深紫（G6 对比度修复，2026-11-21）：浅 #8E2FB8 / 深 #AF52DE。
-    /// 浅色白底对比约 6.46:1；深色黑底对比约 4.76:1，均 ≥4.5:1。
-    /// 只用于限时 pill 文字前景（无底／白底／黑底）；13% 紫底上的搜索 pill
-    /// 文字走 deepPurpleTextOnTint（深色 #AF52DE 在紫 13% 深底上仅 4.27:1）。
-    static var deepPurpleText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? BearyColors.limitedPurple : UIColor(red: 142.0/255.0, green: 47.0/255.0, blue: 184.0/255.0, alpha: 1) } }
-    /// 搜索 pill 限时文字专用（G6 对比度修复，2026-11-21）：浅 #8E2FB8 /
-    /// 深 #BE6FE8。深色 #AF52DE 在紫 13% 深底上仅约 4.27:1、未达 4.5:1，
-    /// 加亮为 #BE6FE8 后约 5.56:1；浅色紫 13% 底上约 5.52:1。
-    /// 只用于搜索页限时 pill 文字＋锁图标；卡片／详情限时 pill 走 deepPurpleText。
-    static var deepPurpleTextOnTint: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 190.0/255.0, green: 111.0/255.0, blue: 232.0/255.0, alpha: 1) : UIColor(red: 142.0/255.0, green: 47.0/255.0, blue: 184.0/255.0, alpha: 1) } }
     /// 开关绿：iOS 系统绿 #34C759（UISwitch onTintColor 用；引导页提醒开关与
     /// ID 卡 Plus 预览开关共用）。固定 RGB，不随深浅变——两处原值皆然；
     /// 深色下不用 systemGreen（其深色值更亮，会改现有外观）。
@@ -126,43 +114,6 @@ enum BearyColors {
     static var timelineOffMonthText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 161.0/255.0, green: 161.0/255.0, blue: 166.0/255.0, alpha: 1) : UIColor(red: 102.0/255.0, green: 102.0/255.0, blue: 102.0/255.0, alpha: 1) } }
     /// 网页 --hov：浅 rgba(17,17,20,.06) / 深 rgba(244,244,248,.08)（悬停/按压底色）。
     static var hov: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 244.0/255.0, green: 244.0/255.0, blue: 248.0/255.0, alpha: 0.08) : UIColor(red: 17.0/255.0, green: 17.0/255.0, blue: 20.0/255.0, alpha: 0.06) } }
-    /// 限时日记虚线气泡四档色（2026-11-19 预览定版，Space xian-shi-ri-ji-yang-shi-yu-lan
-    /// 源码值；深浅同值，浅色下虚线不另加深——预览源码亦如此）：
-    /// 充裕灰 #8f8f8c、临近暖黄 #b57f1e、紧急橙 #e05a1e、到期虚线 #55554f。
-    /// 临近／紧急两档 2026-11-23 按 HIG 审计 W1 加深：白底对比度 ≥3:1
-    ///（15pt semibold 大字门槛），色相保持暖黄／橙；深浅同值。
-    /// 2026-12-05 三套审查 H1/N1：临近／紧急浅色再加深（临近 #8A6100、紧急 #C2410C，
-    /// 白底 15pt semibold ≥4.5:1；深色留原值，通过）；到期虚线深色改 #8E8E8A（M6）。
-    /// 虚线与倒计时文字共用临近／紧急／到期三档 token，改一处两处同跟走。
-    static var limitedCalmDash: UIColor { UIColor(red: 143.0/255.0, green: 143.0/255.0, blue: 140.0/255.0, alpha: 1) }
-    static var limitedNear: UIColor { UIColor { t in
-        // M1+M8 高对比：浅色取 G9/H1 加深目标值 #8A6100（正常浅色值已是该值，防日后改浅）；
-        // 深色 #B57F1E 深色底对比已达标，保持。
-        if t.accessibilityContrast == .high, t.userInterfaceStyle != .dark {
-            return UIColor(red: 138.0/255.0, green: 97.0/255.0, blue: 0, alpha: 1)
-        }
-        return t.userInterfaceStyle == .dark ? UIColor(red: 181.0/255.0, green: 127.0/255.0, blue: 30.0/255.0, alpha: 1) : UIColor(red: 138.0/255.0, green: 97.0/255.0, blue: 0.0, alpha: 1)
-    } }
-    static var limitedUrgent: UIColor { UIColor { t in
-        // M1+M8 高对比：浅色取 G9/H1 加深目标值 #C2410C（即 deepOrangeText；正常浅色值已是该值，防日后改浅）；
-        // 深色 #E05A1E 深色底对比已达标，保持。
-        if t.accessibilityContrast == .high, t.userInterfaceStyle != .dark {
-            return UIColor(red: 194.0/255.0, green: 65.0/255.0, blue: 12.0/255.0, alpha: 1)
-        }
-        return t.userInterfaceStyle == .dark ? UIColor(red: 224.0/255.0, green: 90.0/255.0, blue: 30.0/255.0, alpha: 1) : UIColor(red: 194.0/255.0, green: 65.0/255.0, blue: 12.0/255.0, alpha: 1)
-    } }
-    static var limitedExpiredDash: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 142.0/255.0, green: 142.0/255.0, blue: 138.0/255.0, alpha: 1) : UIColor(red: 85.0/255.0, green: 85.0/255.0, blue: 79.0/255.0, alpha: 1) } }
-    /// 限时倒计时文字色（G6 对比度修复，2026-11-21；倒计时在操作行，底为页面底
-    /// 白／#0B0B0D，不是气泡底）：充裕态与未选中点赞／收藏图标同一个亮度，
-    /// 直接走 gray（2026-11-29 Li 定：此前浅 #73736E／深 #8E8E8A 比操作
-    /// 图标暗）；到期浅 #6D6D68（白底约 5.20:1）、深 #8E8E8A（黑底约 5.98:1；
-    /// 旧 #6D6D68 深色仅 3.78:1）。临近／紧急与虚线同色（2026-12-05 三套审查
-    /// H1/N1：浅色临近改 #8A6100、紧急改 #C2410C，白底 15pt semibold ≥4.5:1；深色留原值）。
-    static var limitedCalmCountdown: UIColor { BearyColors.gray }
-    static var limitedExpiredCountdown: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 142.0/255.0, green: 142.0/255.0, blue: 138.0/255.0, alpha: 1) : UIColor(red: 109.0/255.0, green: 109.0/255.0, blue: 104.0/255.0, alpha: 1) } }
-    /// 限时气泡底（预览值）：深 #1d1d1f／浅 #f4f4f2。
-    static var limitedBubbleBg: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 29.0/255.0, green: 29.0/255.0, blue: 31.0/255.0, alpha: 1) : UIColor(red: 244.0/255.0, green: 244.0/255.0, blue: 242.0/255.0, alpha: 1) } }
-
     /// C6：按当前 trait 重解 base 色再降透明度的动态色。0.13 透明底
     /// （私密 pill 蓝底、草稿 chip 灰底、图片未保存红底等）一律走这里，
     /// 不得对动态色直接 withAlphaComponent——后者会在生成时固化当前

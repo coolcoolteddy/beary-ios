@@ -53,8 +53,6 @@ final class BearyProfilePhotosViewController: UIViewController {
     /// 08：iPad 内容列 600 居中（≥821）／全宽（≤820）的网格宽约束，
     /// viewDidLayoutSubviews 里按实宽更新，见 updatePhotosGridWidth。
     private var collectionViewWidthConstraint: NSLayoutConstraint?
-    /// 第 22 轮 B5：最近一篇限时到期的单次定时（只排最近的一篇，到点重滤）。
-    private var expiryRefilterTimer: Timer?
     /// 第 22 轮 B5：当前打开的灯箱（弱引用；重滤撤下失效照片时用）。
     private weak var presentedViewer: BearyEntryImageViewerViewController?
     var onOpenEntry: ((Entry) -> Void)?
@@ -177,7 +175,6 @@ final class BearyProfilePhotosViewController: UIViewController {
     }
 
     deinit {
-        expiryRefilterTimer?.invalidate()
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyFriendsChanged, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -425,10 +422,8 @@ final class BearyProfilePhotosViewController: UIViewController {
             savePhotosSnapshotIfNeeded()
         }
         restoreCachedPhotosIfNeeded()
-        // 第 22 轮 B5：回前台重滤（后台期间关系／限时可能已变）；最近一篇
-        // 到期时由单次定时重滤，不轮询。
+        // 第 22 轮 B5：回前台重滤（后台期间关系可能已变）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleForegroundRefilter), name: UIApplication.willEnterForegroundNotification, object: nil)
-        scheduleExpiryRefilter()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -756,7 +751,7 @@ final class BearyProfilePhotosViewController: UIViewController {
         // 网格一起看不见、空态又只认 photosEmptyLoadFailed——不转会让
         // “加载中…”卡死且无重试入口；两态须在 reloadData 之前一起转，
         // 让数据源只报 1 节、空态现出重试按钮；重试走空态入口、不删节。
-        // 与 #1243 的限时重滤同款。
+        // 与 #1243 的重滤同款。
         if refiltered.isEmpty, photosPageLoadFailed {
             photosPageLoadFailed = false
             photosEmptyLoadFailed = true
@@ -848,10 +843,6 @@ final class BearyProfilePhotosViewController: UIViewController {
                     strongSelf.photosFreshConfirmed = true
                     strongSelf.photosRefreshFailed = false
                     strongSelf.collectionView.reloadData()
-                    // 第 18 轮③：首屏重拉换了新首屏，最近一篇限时到期点可能
-                    // 变了——续页成功会重排，首屏重拉成功也要按新首屏重排，
-                    // 否则旧定时仍按旧首屏的到期点触发。
-                    strongSelf.scheduleExpiryRefilter()
                     strongSelf.updateTitleAndEmpty()
                     strongSelf.updatePhotosStatusLabel()
                     strongSelf.fetchMoreWhileEmptyIfNeeded()
@@ -1014,22 +1005,8 @@ final class BearyProfilePhotosViewController: UIViewController {
         fetchNextPageIfNeeded()
     }
 
-    /// 第 22 轮 B5：按最近一篇限时到期排一次单次定时；本人相册不过滤
-    /// 限时，不排；无未到期限时篇时不排，不轮询。
-    private func scheduleExpiryRefilter() {
-        expiryRefilterTimer?.invalidate()
-        expiryRefilterTimer = nil
-        guard !ownProfileValue else { return }
-        let nowMs = Date.nowMs
-        guard let next = diaryEntriesValue.compactMap({ $0.ephemeralUntil }).filter({ $0 > nowMs }).min() else { return }
-        let interval = TimeInterval(next - nowMs) / 1000.0 + 0.5
-        expiryRefilterTimer = Timer.scheduledTimer(withTimeInterval: max(interval, 0.5), repeats: false) { [weak self] _ in
-            self?.refilterPhotosForCurrentVisibility()
-        }
-    }
-
-    /// 第 22 轮 B5：按实时互关态与有效公开态重滤（回前台／关系变化／
-    /// 最近一篇到期／续拉后触发）；照片集合无变化时不 reload、不碰滚动位置。
+    /// 第 22 轮 B5：按实时互关态与公开态重滤（回前台／关系变化／
+    /// 续拉后触发）；照片集合无变化时不 reload、不碰滚动位置。
     /// 同步撤下灯箱里已失效的照片（灯箱持有的照片数组是打开时的快照）。
     private func refilterPhotosForCurrentVisibility() {
         let oldKeys = photosValue.map { $0.imageKey }
@@ -1041,7 +1018,6 @@ final class BearyProfilePhotosViewController: UIViewController {
         )
         let freshKeys = freshPhotos.map { $0.imageKey }
         guard freshKeys != oldKeys else {
-            scheduleExpiryRefilter()
             return
         }
         // 分页失败态转空态失败态：重滤把照片滤空时，尾部重试节随隐藏的
@@ -1059,8 +1035,7 @@ final class BearyProfilePhotosViewController: UIViewController {
         if !removedKeys.isEmpty {
             presentedViewer?.pruneImageKeys(removedKeys)
         }
-        scheduleExpiryRefilter()
-        // 限时到期把照片滤空且仍有下一页时，网格已隐藏、尾部单元格触发不了
+        // 重滤把照片滤空且仍有下一页时，网格已隐藏、尾部单元格触发不了
         // 分页，不主动续拉会一直停在加载占位；本函数内有 isEmpty 守门，
         // 照片未空时是空操作。
         fetchMoreWhileEmptyIfNeeded()
@@ -1112,7 +1087,6 @@ final class BearyProfilePhotosViewController: UIViewController {
         if let v = entry.editDeadline { patched.editDeadline = v }
         if let v = entry.isPublic { patched.isPublic = v }
         if let v = entry.visibility { patched.visibility = v }
-        patched.ephemeralUntil = entry.ephemeralUntil
         diaryEntriesValue[index] = patched
         refreshPhotosFromDiaryEntriesIfChanged()
     }
@@ -1216,7 +1190,7 @@ final class BearyProfilePhotosViewController: UIViewController {
                     // 体验检查第 11 项：批量插格前记下旧月份节数——新页跨月
                     // 会新增节，节结构一变就不能只插格（见下 performBatchUpdates 前）。
                     let oldSectionCount = strongSelf.photoSections.count
-                    // 第 18 轮①：重滤可能让旧照片因限时到期或关系变化被移除，
+                    // 第 18 轮①：重滤可能让旧照片因关系变化被移除，
                     // 旧照片 key 留作差分基线（见 performBatchUpdates 前的判断）。
                     let oldKeys = strongSelf.photosValue.map { $0.imageKey }
                     strongSelf.diaryEntriesValue.append(contentsOf: appended)
@@ -1259,10 +1233,8 @@ final class BearyProfilePhotosViewController: UIViewController {
                             strongSelf.savePhotosSnapshotIfNeeded()
                         }
                     }
-                    // 第 22 轮 B5：新页可能带更近的限时到期点，重排单次定时。
                     // （116 错峰滑入与空相册续拉已在下面 performBatchUpdates
                     // 完成回调里，主线后移的位置为准，此处不重复。）
-                    strongSelf.scheduleExpiryRefilter()
                     // 第 18 轮①：重滤可能减数或换序，批量更新只插新增格会让
                     // 集合视图内部计数与数据源不一致而触发数量断言。按稳定
                     // imageKey 差分：仅当旧照片原序仍为新列表前缀时才走 insert

@@ -625,7 +625,7 @@ final class BearyWelcomeViewController: UIViewController {
 
     /// 日记卡片（漂移用）：真实日记卡 BearyDiaryCardCell 的小尺寸形态——
     /// 作者行（头像＋昵称＋日期）＋正文＋配图（有图才有，正文在上、图在下）；
-    /// 操作行整行不要（点赞／收藏／限时／···／分享全不要），飘卡不可点。
+    /// 操作行整行不要（点赞／收藏／···／分享全不要），飘卡不可点。
     /// 高度随内容走（不写死宽高，宽由漂移轨道定）。
     private func makeDiaryCard(entry: Entry) -> UIView {
         let card = UIView()

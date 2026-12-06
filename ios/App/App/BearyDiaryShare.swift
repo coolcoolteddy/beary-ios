@@ -29,11 +29,11 @@ enum BearyDiaryShare {
         }
     }
 
-    /// 分享一篇日记。有效公开门控不过（私密／限时已到期按私密算）直接 return，
+    /// 分享一篇日记。公开门控不过（私密按私密算）直接 return，
     /// 不交出正文与链接。返回 true 表示已弹出分享 sheet 或已走复制兜底。
     @discardableResult
     static func present(entry: Entry, from viewController: UIViewController, anchor: Anchor, occupiedMessage: String) -> Bool {
-        guard BearyEphemeral.isEffectivelyPublic(entry) else { return false }
+        guard entry.isPublic == true else { return false }
         guard let entryId = entry.id, !entryId.isEmpty,
               let url = BearyRoute.entry(entryId).webURL else { return false }
         // 先剥完整记号（分享出去的纯文本不露 [mood:]/[gif:] 原文），再折叠空白、

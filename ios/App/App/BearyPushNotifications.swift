@@ -2,7 +2,7 @@ import UIKit
 import UserNotifications
 
 /// 远程推送（2026-11-25，私信第一期）：APNs 远程推送只用于私信到达提醒。
-/// 与 BearyLocalNotifications 分工：本地通知（21:00 写日记提醒、限时到期等）
+/// 与 BearyLocalNotifications 分工：本地通知（21:00 写日记提醒等）
 /// 仍走本地排程；本文件只管远程——注册、device token 上报、远端私信推送的识别与路由。
 /// 权限口径：本文件从不主动弹系统授权框。UNUserNotificationCenter 的授权本地与
 /// 远程共用一份，授权仍由现有本地通知流程问（注册后引导页、写完第一篇日记后的

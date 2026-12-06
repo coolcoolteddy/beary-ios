@@ -31,7 +31,7 @@ enum BearyPlazaFeaturedPicker {
         let nowMs = Date.nowMs
         let candidates = entries.filter { entry in
             guard let id = entry.id, !id.isEmpty else { return false }
-            guard BearyEphemeral.isEffectivelyPublic(entry) else { return false }
+            guard entry.isPublic == true else { return false }
             return true
         }
         guard !candidates.isEmpty else { return [] }

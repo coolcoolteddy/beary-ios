@@ -90,7 +90,7 @@ enum BearyLocationDisplay {
     static func display(entry: Entry) -> String? {
         return display(
             location: DiaryLocation(entry: entry),
-            isPublic: BearyEphemeral.isEffectivelyPublic(entry),
+            isPublic: entry.isPublic == true,
             viewerIsAuthor: viewerIsAuthor(entry: entry)
         )
     }
@@ -268,7 +268,7 @@ enum BearyLocationDisplayNames {
             let line = BearyLocationDisplay.display(
                 location: DiaryLocation(name: names.name, district: names.district, latitude: entry.locationLatitude, longitude: entry.locationLongitude,
                                         country: names.country, region: names.region, city: names.city, street: names.street),
-                isPublic: BearyEphemeral.isEffectivelyPublic(entry),
+                isPublic: entry.isPublic == true,
                 viewerIsAuthor: BearyLocationDisplay.viewerIsAuthor(entry: entry))
             completion(line)
         }
@@ -285,7 +285,7 @@ enum BearyLocationDisplayNames {
         return BearyLocationDisplay.display(
             location: DiaryLocation(name: names.name, district: names.district, latitude: lat, longitude: lng,
                                     country: names.country, region: names.region, city: names.city, street: names.street),
-            isPublic: BearyEphemeral.isEffectivelyPublic(entry),
+            isPublic: entry.isPublic == true,
             viewerIsAuthor: BearyLocationDisplay.viewerIsAuthor(entry: entry))
     }
 }
@@ -401,7 +401,7 @@ enum BearyLocationMap {
                 buckets[id, default: []].append(entry)
                 displayKeys[id] = displayKey
             } else {
-                guard BearyEphemeral.isEffectivelyPublic(entry), let district = location.district else { continue }
+                guard entry.isPublic == true, let district = location.district else { continue }
                 let id = "d:\(district)"
                 buckets[id, default: []].append(entry)
                 displayKeys[id] = district

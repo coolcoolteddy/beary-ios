@@ -2534,7 +2534,7 @@ final class BearyImagePrefetcher {
             if items.count >= budget.maxURLs { break }
             if entry.placeholder == true { continue }
             let mine = entry.isMine == true || (viewerId != nil && entry.authorId == viewerId)
-            if !BearyEphemeral.isEffectivelyPublic(entry) && !mine { continue }
+            if entry.isPublic != true && !mine { continue }
             guard let keys = entry.images else { continue }
             for key in keys.prefix(budget.maxThumbsPerEntry) {
                 if items.count >= budget.maxURLs { break }
@@ -4451,13 +4451,12 @@ extension BearyAPI {
     /// 发帖：content 必填 ≤2000 字；images 是已上传的 R2 key 数组（须归属本人且存在）；
     /// mood/weather/quote_id 省略即不传（服务端 validMood/validWeather 对缺失值置 null，与网页同口径）；
     /// iCity：published（0 私密 / 1 公开，默认 0）与 mentioned_user_id（@ 一人，可空）随新建 POST 发出；
-    /// 限时：ephemeral=1 时服务端强制公开并写 24 小时到期（ephemeral_until），nil 即普通新建。
     /// recipient_id / notify_recipient 已停写（送达旁路全拆，@ 提醒无按篇开关、公开即提醒）。client_req 须匹配
     /// ^[A-Za-z0-9_-]{8,64}$，用于发布幂等。
     /// 成功 201 返回 {id, publish_at, edit_deadline}；失败码：content required / content too long /
     /// invalid image ownership / image unavailable(409) / create_gap / create_day_limit /
     /// create_ip_limit(429) / create_dup。
-    func publishEntry(content: String, images: [String], weather: String? = nil, quoteId: String? = nil, published: Int? = nil, mentionedUserId: Int? = nil, title: String? = nil, ephemeral: Int? = nil, clientReq: String, locationName: String? = nil, locationDistrict: String? = nil, locationLatitude: Double? = nil, locationLongitude: Double? = nil, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, temperature: Int? = nil, liveVideos: [String: String]? = nil, visibility: String? = nil, tags: [String]? = nil, date: String? = nil, timeZoneName: String? = nil, video: EntryVideo? = nil, publishQuote: Bool = false, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<CreateResponse, APIError>) -> Void) {
+    func publishEntry(content: String, images: [String], weather: String? = nil, quoteId: String? = nil, published: Int? = nil, mentionedUserId: Int? = nil, title: String? = nil, clientReq: String, locationName: String? = nil, locationDistrict: String? = nil, locationLatitude: Double? = nil, locationLongitude: Double? = nil, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, temperature: Int? = nil, liveVideos: [String: String]? = nil, visibility: String? = nil, tags: [String]? = nil, date: String? = nil, timeZoneName: String? = nil, video: EntryVideo? = nil, publishQuote: Bool = false, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<CreateResponse, APIError>) -> Void) {
         var body: [String: Any] = ["content": content, "images": images, "client_req": clientReq]
         // 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识；
         // nil=省略不传（无记录的旧草稿），服务端回落 Asia/Shanghai。编辑不改时区，故 updateEntry 不发本键。
@@ -4505,7 +4504,6 @@ extension BearyAPI {
             if BearyVisibility.isPublicValue(v) { body["published"] = 1 }
             if v == "private" { body["published"] = 0 }
         }
-        if let e = ephemeral { body["ephemeral"] = e }
         if let mentioned = mentionedUserId { body["mentioned_user_id"] = mentioned }
         // 标签完整版（2026-11-18）：非空才发 tags（新建无旧态可清，空组不发、服务端不建关联行）。
         if let tags = tags, !tags.isEmpty { body["tags"] = tags }
@@ -5653,137 +5651,7 @@ enum BearySwipeActions {
 
 // MARK: - iCity 共享助手（可见性相对时间 / 已举报本地态 / 举报与拉黑流程）
 
-/// 广场卡相对时间：“X 分钟 / 小时 / 天”（2026-11-25 Li 定去“前”）；1 分钟内为“刚刚”。
-/// publishedAt 缺失时返回 nil（调用方回退绝对时间）。
-/// 限时日记有效态（客户端唯一口径）：ephemeralUntil 非空且未到期 = 存活期；
-/// 已到期 = 普通私密（不建 sweep，读时按时间判定；手动翻转可见性时服务端清标记，
-/// 本地同步点同样清 ephemeralUntil，见三处 applyVisibility* 与详情页可见性切换）。
-enum BearyEphemeral {
-    static func isLive(_ entry: Entry, nowMs: Int? = nil) -> Bool {
-        guard let until = entry.ephemeralUntil else { return false }
-        // 开发者模式：强制到期态只影响无显式 nowMs 的读路径；
-        // 通知重算传显式真实 nowMs，不受假日与强制到期影响。
-        if nowMs == nil && BearyDevPreviewState.forceLimitedExpired { return false }
-        let now = nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Date.nowMs
-        return until > now
-    }
-    static func isExpired(_ entry: Entry, nowMs: Int? = nil) -> Bool {
-        guard let until = entry.ephemeralUntil else { return false }
-        if nowMs == nil && BearyDevPreviewState.forceLimitedExpired { return true }
-        let now = nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Date.nowMs
-        return until <= now
-    }
-    /// 有效公开＝isPublic 且限时未过期。本函数是 Entry 版公式的唯一来源
-    ///（纯函数；now 按 isExpired 同口径解析：开发者预览强制过期／假时刻）。
-    /// Quote 版直接写在 BearyAPI.swift（该文件双 target 编译，见该处注释）。
-    static func isEffectivelyPublic(_ entry: Entry) -> Bool {
-        if entry.ephemeralUntil != nil && BearyDevPreviewState.forceLimitedExpired { return false }
-        guard entry.isPublic == true else { return false }
-        if let until = entry.ephemeralUntil {
-            let now = BearyDevPreviewState.fakeNowMs() ?? Int(Date().timeIntervalSince1970 * 1000)
-            if until <= now { return false }
-        }
-        return true
-    }
 
-    /// 存活期倒计时灰字（只留这一行，不另加“限时日记”小标签）。
-    static func remainingText(until: Int, nowMs: Int? = nil) -> String {
-        let ms = until - (nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Date.nowMs)
-        if ms < 3_600_000 { return "限时 · 还剩不到 1 小时" }
-        let hours = (ms + 3_599_999) / 3_600_000
-        return "限时 · 还剩 \(hours) 小时"
-    }
-
-    /// 限时卡四档倒计时态（2026-11-19 预览定版，阈值以预览源码为准）：
-    /// >6 小时充裕、1–6 小时临近、<1 小时紧急、已到期。
-    enum CountdownState: Equatable {
-        case calm, near, urgent, expired
-    }
-    static func countdownState(until: Int, nowMs: Int? = nil) -> CountdownState {
-        let ms = until - (nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Date.nowMs)
-        if ms <= 0 { return .expired }
-        if ms < 3_600_000 { return .urgent }
-        if ms < 6 * 3_600_000 { return .near }
-        return .calm
-    }
-    /// 四档倒计时文字色：充裕走 gray（与未选中点赞／收藏图标同亮度，2026-11-29
-    /// Li 定）、临近暖黄、紧急橙、到期浅 #6d6d68／深 #8e8e8a（G6 对比度修复，2026-11-21）。
-    static func countdownColor(for state: CountdownState) -> UIColor {
-        switch state {
-        case .calm: return BearyColors.limitedCalmCountdown
-        case .near: return BearyColors.limitedNear
-        case .urgent: return BearyColors.limitedUrgent
-        case .expired: return BearyColors.limitedExpiredCountdown
-        }
-    }
-    /// 限时卡倒计时文案（预览口径）：≥1 小时“还剩X小时”／“还剩X小时Y分”，
-    /// <1 小时每秒跳“还剩X分Y秒”，已到期“已到期 · 转私密”。
-    /// 共享 plumbing：三处跨面分叉作参数——showSeconds（<1 小时是否带秒）、
-    /// includeMinutesInHours（≥1 小时是否带分钟）、expiredText（过期文案）。
-    /// App 取现值（true／true／"已到期 · 转私密"），4 处调用点行为不变；
-    /// 网页 ephLeftHtml 同口径收时传 false／false／""（网页行为不变：
-    /// <1 小时“还剩X分钟”最少 1 分钟、≥1 小时只出小时、过期空串）。
-    /// 2026-12-05 三套审查 M12：档位只靠颜色区分时色弱用户分不出临近／紧急，
-    /// 文本前加档位词——临近「快到期，」／紧急「即将到期，」（countdown.near_prefix／
-    /// countdown.urgent_prefix，走 xcstrings）；充裕与到期档不加。只改 App 入口
-    /// wrapper，带参 plumbing（网页同口径收）不动。
-    static func countdownText(until: Int, nowMs: Int? = nil) -> String {
-        let base = countdownText(until: until, nowMs: nowMs, showSeconds: true, includeMinutesInHours: true, expiredText: NSLocalizedString("countdown.expired", comment: ""))
-        switch countdownState(until: until, nowMs: nowMs) {
-        case .near:
-            return NSLocalizedString("countdown.near_prefix", comment: "") + base
-        case .urgent:
-            return NSLocalizedString("countdown.urgent_prefix", comment: "") + base
-        case .calm, .expired:
-            return base
-        }
-    }
-    /// 带参数的倒计时文案：showSeconds=false 时 <1 小时只出“还剩X分钟”
-    /// （向下取整，最少 1 分钟）；includeMinutesInHours=false 时 ≥1 小时
-    /// 只出“还剩X小时”；expiredText 为过期文案（传 "" 即过期返回空串）。
-    static func countdownText(until: Int, nowMs: Int? = nil, showSeconds: Bool, includeMinutesInHours: Bool, expiredText: String) -> String {
-        let ms = until - (nowMs ?? BearyDevPreviewState.fakeNowMs() ?? Date.nowMs)
-        if ms <= 0 { return expiredText }
-        if ms < 3_600_000 {
-            let minutes = ms / 60_000
-            if !showSeconds { return String(format: NSLocalizedString("countdown.minutes_left", comment: ""), max(minutes, 1)) }
-            let seconds = (ms % 60_000) / 1_000
-            return "还剩\(minutes)分\(seconds)秒"
-        }
-        let hours = ms / 3_600_000
-        let minutes = (ms % 3_600_000) / 60_000
-        if minutes == 0 || !includeMinutesInHours { return String(format: NSLocalizedString("countdown.hours_left", comment: ""), hours) }
-        return "还剩\(hours)小时\(minutes)分"
-    }
-    /// 限时卡正文字号与普通卡一致：16pt（2026-11-29 Li 定；短句 19／长文 16.5
-    /// 已作废）。调用方签名不动（卡片／详情／行高估算共用），参数仅作占位。
-    static func bodyFontSize(content: String?, limited: Bool) -> CGFloat {
-        return 16
-    }
-}
-
-/// 限时倒计时 Timer 起停 plumbing（详情与卡片共用）：1 秒重复、RunLoop.main `.common`。
-/// tick 各留自己的——详情版到期走 applyEphemeralExpiryIfNeeded／scheduleEphemeralExpiry，
-/// 卡片版走 refreshEphemeralState＋updateDiaryStackSpacing（带 isLive 守卫），不要强行合。
-/// onTick 须由调用点包一层 [weak self]：Timer 强持有闭包，不弱引用会循环引用。
-final class BearyCountdownTimer {
-    private var timer: Timer?
-
-    /// 起：已在跑时直接返回；`canStart` 为额外守卫（卡片须在窗口内，`window != nil`）。
-    func start(canStart: Bool = true, onTick: @escaping () -> Void) {
-        guard timer == nil, canStart else { return }
-        let timer = Timer(timeInterval: 1, repeats: true) { _ in onTick() }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-    }
-
-    func stop() {
-        timer?.invalidate()
-        timer = nil
-    }
-
-    deinit { timer?.invalidate() }
-}
 
 /// 停留埋点共享 plumbing(第十三批第 8 项 App 部分)：计时＋上报收一处，门槛作参数。App 保持无门槛直报（minimumMs 默认 0），不要擅自统一门槛——网页 dwellBegin／dwellFlush 只报 ≥1000ms，与 App 已分叉。事件名 dwell／search_click／app_open 三枚两面共有，均走 BearyAPI.sendEvent 共享入口；网页无 app_open 事件，不补加。
 enum BearyDwell {
@@ -5815,12 +5683,10 @@ enum BearyVisibility {
         }
     }
 
-    /// 当前档：显式 friends 优先；否则按有效公开态（限时过期即私密）。
-    /// 存活限时篇当前档为公开（限时不是手动切换的目标档；手动翻转恒清限时标记）。
-    /// 选择器里另标限时行、点公开转永久公开，见 isNoChange / presentPicker。
+    /// 当前档：显式 friends 优先；否则按公开态（公开／私密）。
     static func current(for entry: Entry) -> String {
         if entry.isFriendsOnly { return "friends" }
-        return BearyEphemeral.isEffectivelyPublic(entry) ? "public" : "private"
+        return entry.isPublic == true ? "public" : "private"
     }
 
     static func isPublicValue(_ visibility: String?) -> Bool { visibility == "public" }
@@ -5829,32 +5695,18 @@ enum BearyVisibility {
     /// 供 Quote／SelectedQuote／RestoreResponse／裸字符串等非 Entry 接收方使用；Entry 直接走 isFriendsOnly。
     static func isFriendsOnlyValue(_ visibility: String?) -> Bool { visibility == "friends" }
 
-    /// 同档判定（四处“修改权限”入口共用）：目标档等于当前档即无变化，
-    /// 唯独存活限时篇点“公开”不是同档——它是转普通永久公开的入口
-    /// （手动翻转恒清限时标记，见各调用方的 perform；限时到期自动转
-    /// 私密的逻辑本身不动）。current(for:) 仍把存活限时篇算作公开，
-    /// 其余读路径（地图/个人页文案）不受本例外影响。
+    /// 同档判定（四处“修改权限”入口共用）：目标档等于当前档即无变化。
     static func isNoChange(target: String, for entry: Entry) -> Bool {
-        guard target == current(for: entry) else { return false }
-        if isPublicValue(target) && BearyEphemeral.isLive(entry) { return false }
-        return true
+        return target == current(for: entry)
     }
 
     /// 三档选择器（底部弹窗形态，iPad 无需 popover 锚点）：当前档挂官方
     /// icon_check 图标＋标题加粗（r21-A13，文字勾号“✓”改官方图标）；
-    /// 选同档时调用方按无变化处理（不发请求、不清限时标记）。
-    /// 限时与仅好友互斥规则不动：本选择器不提供限时档，手动改档恒清限时标记。
-    /// 存活限时篇例外：当前档明确标为“限时”（置灰限时行：官方 icon_check
-    /// 图标＋标题加粗、不可点，与同 sheet 内选中行同一口径）；
-    /// 点“公开”即转普通永久公开（isNoChange 例外放行，perform 清限时标记）。
+    /// 选同档时调用方按无变化处理（不发请求）。
     static func presentPicker(from vc: UIViewController, entry: Entry, onPick: @escaping (String) -> Void) {
         let currentValue = current(for: entry)
-        let isLiveEphemeral = BearyEphemeral.isLive(entry)
-        var actions: [BearyConfirmSheet.Action] = all.map { value in
-            return BearyConfirmSheet.Action(title: title(for: value), style: .default, handler: { onPick(value) }, isSelected: !isLiveEphemeral && value == currentValue)
-        }
-        if isLiveEphemeral {
-            actions.insert(BearyConfirmSheet.Action(title: NSLocalizedString("visibility.limited", comment: ""), style: .default, isEnabled: false, isSelected: true), at: 0)
+        let actions: [BearyConfirmSheet.Action] = all.map { value in
+            return BearyConfirmSheet.Action(title: title(for: value), style: .default, handler: { onPick(value) }, isSelected: value == currentValue)
         }
         // 2026-11-17 底部弹窗取消行去掉：关闭走抓手下滑／点外收起，不再垫底放“取消”。
         BearyConfirmSheet.show(from: vc, title: "修改权限", message: nil, actions: actions)
@@ -6555,8 +6407,8 @@ enum BearyQuoteGate {
     }
 
     /// 私密来源：已删（gone）不算（已删引用另走已删除口径，不进公开门禁）；
-    /// 其余非有效公开即私密（含 locked 占位体、正文直传的私密体、仅好友体、
-    /// 以及已过期的限时体——审计第十节：判定一律走有效态，不用原始 isPublic）。
+    /// 其余非公开即私密（含 locked 占位体、正文直传的私密体、仅好友体；
+    /// 审计第十节：判定一律走公开态，不用原始 isPublic）。
     static func sourceIsPrivate(quote: Quote?) -> Bool {
         guard let q = quote, q.gone != true else { return false }
         return q.isEffectivelyPublic == false

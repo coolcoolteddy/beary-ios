@@ -1545,8 +1545,8 @@ final class BearyBlindBoxFlowViewController: UIViewController {
 
     @objc private func poolTapped() {
         guard poolBusy == false, let entryId = selectedEntryId else { return }
-        // B1：点入池时重新校验资格——选中后条目状态可能已变（转私密 /
-        // 限时到期等），只靠选中时的一次检查不够；不合格就地拦截并清掉
+        // B1：点入池时重新校验资格——选中后条目状态可能已变（转私密等），
+        // 只靠选中时的一次检查不够；不合格就地拦截并清掉
         // 选中态，不发请求、不靠服务端 409 兜底。
         guard let entry = poolEntries.first(where: { $0.id == entryId }) else {
             selectedEntryId = nil

@@ -3370,7 +3370,7 @@ final class BearyChromeViewController: UIViewController {
         // C4：个人页不再整页重拉——removeDeletedEntry 已按 id 摘篇、
         // 调公开计数、转发地图子页并刷表；广场 refreshAll
         // 保留（广场不在 C4 范围，其分页态仍靠重拉对齐）。
-        // 本地通知：删篇可能影响今晚提醒（删了当天唯一一篇）与限时到期提醒。
+        // 本地通知：删篇可能影响今晚提醒（删了当天唯一一篇）。
         BearyLocalNotifications.shared.refreshAll(force: true)
         // 删除撤销（数据同步审阅 #9）：删除成功后 5 秒内可撤销——
         // 点撤销即从回收站恢复；5 秒内再删一篇时旧条被新条顶掉（单槽）。
@@ -4802,7 +4802,7 @@ final class BearyChromeViewController: UIViewController {
         // 审计 2026-11-02 第十节：详情门按三档判定——作者本人全见、有效公开全见、
         // 仅好友只在服务端 state 确认互关时全见、私密占位；state 拉取失败占位
         // （fail-closed）；服务端视角改写口径须抓包核对（见 PR 未做项）。
-        if BearyEphemeral.isEffectivelyPublic(fetched), fetched.authorId != nil {
+        if fetched.isPublic == true, fetched.authorId != nil {
             presentDetail(entry: fetched, source: source)
             return
         }

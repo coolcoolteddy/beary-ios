@@ -125,22 +125,15 @@ struct Quote: Codable {
     /// 好友第一期：被引篇可见性三档（private/friends/public；服务端未透传时 nil，
     /// 调用方按旧 locked/isPublic 口径兜底，绝不凭缺失推断为仅好友）。
     var visibility: String? = nil
-    /// 审计 2026-11-02 第十节：被引篇限时到期戳（毫秒；服务端 attachQuotes 透传后
-    /// 判定可算有效态；缺失时调用方按 isPublic 原值兜底，绝不凭缺失推断已过期）。
-    var ephemeralUntil: Int? = nil
     /// 被引篇的日记时区（服务端 attachQuotes 透传 tz_name；缺失回落 Asia/Shanghai）。
     var tzName: String? = nil
     /// 被引篇展示用时区（来源行日期用）。
     var diaryTimeZone: TimeZone { BearyBeijingDay.timeZone(tzName: tzName) }
 
-    /// 引用有效公开态：公开且未过期；仅好友/私密/过期一律 false（fail-closed）。
-    /// 与 Entry 版同公式（isPublic 且限时未过期）；此处直接实现，不走
-    /// BearyEphemeral——BearyNativeCommon 不进测试 target，本文件双 target 编译。
+    /// 引用有效公开态：公开即 true；仅好友/私密一律 false（fail-closed）。
+    /// 本文件双 target 编译，直接实现。
     var isEffectivelyPublic: Bool {
-        guard isPublic == true else { return false }
-        if let until = ephemeralUntil,
-           until <= Date.nowMs { return false }
-        return true
+        return isPublic == true
     }
 }
 
@@ -233,9 +226,6 @@ struct Entry: Codable {
     var isFriendsOnly: Bool { visibility == "friends" }
     /// 引用规则简化来源行：被引篇作者 handle（后端直传时才有；缺失时来源行不编造）。
     var authorHandle: String? = nil
-    /// 限时日记：到期时间戳（毫秒）；nil = 非限时。存活期（now < 该值）才算限时态，
-    /// 到期后按普通私密渲染（见 BearyEphemeral）。
-    var ephemeralUntil: Int?
     /// 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识
     /// （服务端 tz_name；旧行缺失时 nil，展示与分组回落 Asia/Shanghai）。
     /// 写在异地、发在异地时以创建草稿时的设备时区为准，之后编辑/发布都不改。
@@ -317,9 +307,6 @@ struct VisibilityResponse: Decodable {
     var publishedAt: Int?
     /// 好友第一期：切换后的实际可见性三档（服务端透传时调用方按它同步本地模型）。
     var visibility: String?
-    /// 审计 2026-11-02 第十节：切换后的限时到期戳（毫秒；服务端透传时调用方按它
-    /// 同步本地模型；缺失 = 手动翻转已清限时标记，调用方写回 nil）。
-    var ephemeralUntil: Int?
 }
 
 /// iCity 举报响应：成功 {ok: true}；重复举报 {ok: true, duplicate: true, reported: true}。

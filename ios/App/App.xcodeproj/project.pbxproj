@@ -85,7 +85,6 @@
 		23D88D2D590450808C9EF6BE /* BearyStateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4373B88D3E61CD26A7F93F7F /* BearyStateView.swift */; };
 		8B953B521BC24EF1807184F7 /* BearyAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A147B76F8584FBF96D83CFD /* BearyAvatarView.swift */; };
 		5FF297D2E2804166BA8159B5 /* BearyDiaryCardCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0D12B066C04B3780DCF797 /* BearyDiaryCardCell.swift */; };
-		F790A08F44209A9273EA0C51 /* BearyLimitedBubbleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6349DBA5517E5811B7EED69B /* BearyLimitedBubbleView.swift */; };
 		33682D1F43521B7B51E6FF30 /* BearyDiaryPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10390C7D70B53CA0EAC36E09 /* BearyDiaryPin.swift */; };
 		1B1BEEE94C95F10741385135 /* BearyRepeatedCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D82ED10E751B263EC27CF0E9 /* BearyRepeatedCopy.swift */; };
 		BE2B0EB0998F4D128F9ABC4F613BC305 /* BearyDepthBackgroundViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F35D9B786C44F9B94496CC7AD342A62 /* BearyDepthBackgroundViewController.swift */; };
@@ -766,7 +765,6 @@
 		63E7BE34FACB4C479339AC77 /* login_chime.wav in Resources */ = {isa = PBXBuildFile; fileRef = 95A3FF88EA434AFDA9EB8AC2 /* login_chime.wav */; };
 		944DC3B7D92A46DE85A0C6F1 /* wish_ding.wav in Resources */ = {isa = PBXBuildFile; fileRef = 385C474CEBF54A899F891334 /* wish_ding.wav */; };
 		FB6F57D0F6939D1B2E733E51 /* notif_daily.wav in Resources */ = {isa = PBXBuildFile; fileRef = F22116F8651C9AEB468F379D /* notif_daily.wav */; };
-		5C923513864F5176243BEA72 /* notif_limited.wav in Resources */ = {isa = PBXBuildFile; fileRef = D5A60345022CBE7FFFBB02B1 /* notif_limited.wav */; };
 		316B2AA873593F3D15FB5384 /* notif_pastday.wav in Resources */ = {isa = PBXBuildFile; fileRef = E86FB7E8DA71170C85E475B8 /* notif_pastday.wav */; };
 		44F39C514B15FD976FEE0EDB /* notif_pastself.wav in Resources */ = {isa = PBXBuildFile; fileRef = 84A5B40D4375FCEE684CA706 /* notif_pastself.wav */; };
 		A4BB16A18D994442B990EF97 /* notif_dm.wav in Resources */ = {isa = PBXBuildFile; fileRef = 8937997467334119B648F9D4 /* notif_dm.wav */; };
@@ -879,7 +877,6 @@
 		4373B88D3E61CD26A7F93F7F /* BearyStateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyStateView.swift; sourceTree = "<group>"; };
 		1A147B76F8584FBF96D83CFD /* BearyAvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAvatarView.swift; sourceTree = "<group>"; };
 		BD0D12B066C04B3780DCF797 /* BearyDiaryCardCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardCell.swift; sourceTree = "<group>"; };
-		6349DBA5517E5811B7EED69B /* BearyLimitedBubbleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLimitedBubbleView.swift; sourceTree = "<group>"; };
 		10390C7D70B53CA0EAC36E09 /* BearyDiaryPin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryPin.swift; sourceTree = "<group>"; };
 		6F35D9B786C44F9B94496CC7AD342A62 /* BearyDepthBackgroundViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDepthBackgroundViewController.swift; sourceTree = "<group>"; };
 		3FB6440B6ACE46C5B3E5B1D7 /* BearyPlusBenefitsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusBenefitsViewController.swift; sourceTree = "<group>"; };
@@ -1551,7 +1548,6 @@
 		95A3FF88EA434AFDA9EB8AC2 /* login_chime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = Sounds/login_chime.wav; sourceTree = "<group>"; };
 		385C474CEBF54A899F891334 /* wish_ding.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = Sounds/wish_ding.wav; sourceTree = "<group>"; };
 		F22116F8651C9AEB468F379D /* notif_daily.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = Sounds/notif_daily.wav; sourceTree = "<group>"; };
-		D5A60345022CBE7FFFBB02B1 /* notif_limited.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = Sounds/notif_limited.wav; sourceTree = "<group>"; };
 		E86FB7E8DA71170C85E475B8 /* notif_pastday.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = Sounds/notif_pastday.wav; sourceTree = "<group>"; };
 		84A5B40D4375FCEE684CA706 /* notif_pastself.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = Sounds/notif_pastself.wav; sourceTree = "<group>"; };
 		8937997467334119B648F9D4 /* notif_dm.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = Sounds/notif_dm.wav; sourceTree = "<group>"; };
@@ -1665,7 +1661,6 @@
 				4373B88D3E61CD26A7F93F7F /* BearyStateView.swift */,
 				1A147B76F8584FBF96D83CFD /* BearyAvatarView.swift */,
 				BD0D12B066C04B3780DCF797 /* BearyDiaryCardCell.swift */,
-				6349DBA5517E5811B7EED69B /* BearyLimitedBubbleView.swift */,
 				10390C7D70B53CA0EAC36E09 /* BearyDiaryPin.swift */,
 				6F35D9B786C44F9B94496CC7AD342A62 /* BearyDepthBackgroundViewController.swift */,
 				3FB6440B6ACE46C5B3E5B1D7 /* BearyPlusBenefitsViewController.swift */,
@@ -2291,7 +2286,6 @@
 				95A3FF88EA434AFDA9EB8AC2 /* login_chime.wav */,
 				385C474CEBF54A899F891334 /* wish_ding.wav */,
 				F22116F8651C9AEB468F379D /* notif_daily.wav */,
-				D5A60345022CBE7FFFBB02B1 /* notif_limited.wav */,
 				E86FB7E8DA71170C85E475B8 /* notif_pastday.wav */,
 				84A5B40D4375FCEE684CA706 /* notif_pastself.wav */,
 				8937997467334119B648F9D4 /* notif_dm.wav */,
@@ -3035,7 +3029,6 @@
 				63E7BE34FACB4C479339AC77 /* login_chime.wav in Resources */,
 				944DC3B7D92A46DE85A0C6F1 /* wish_ding.wav in Resources */,
 				FB6F57D0F6939D1B2E733E51 /* notif_daily.wav in Resources */,
-				5C923513864F5176243BEA72 /* notif_limited.wav in Resources */,
 				316B2AA873593F3D15FB5384 /* notif_pastday.wav in Resources */,
 				44F39C514B15FD976FEE0EDB /* notif_pastself.wav in Resources */,
 				A4BB16A18D994442B990EF97 /* notif_dm.wav in Resources */,
@@ -3160,7 +3153,6 @@
 				23D88D2D590450808C9EF6BE /* BearyStateView.swift in Sources */,
 				8B953B521BC24EF1807184F7 /* BearyAvatarView.swift in Sources */,
 				5FF297D2E2804166BA8159B5 /* BearyDiaryCardCell.swift in Sources */,
-				F790A08F44209A9273EA0C51 /* BearyLimitedBubbleView.swift in Sources */,
 				33682D1F43521B7B51E6FF30 /* BearyDiaryPin.swift in Sources */,
 				1B1BEEE94C95F10741385135 /* BearyRepeatedCopy.swift in Sources */,
 				BE2B0EB0998F4D128F9ABC4F613BC305 /* BearyDepthBackgroundViewController.swift in Sources */,

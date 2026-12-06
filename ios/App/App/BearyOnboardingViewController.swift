@@ -69,7 +69,6 @@ private enum OnboardingVisibilityDemo: Int, CaseIterable {
     case `private` = 0
     case friendsOnly = 1
     case `public` = 2
-    case ephemeral = 3
 
     /// 官方图标资产名（beary-ui，仓库已核实）。
     var iconName: String {
@@ -77,7 +76,6 @@ private enum OnboardingVisibilityDemo: Int, CaseIterable {
         case .private: return "icon_lock"
         case .friendsOnly: return "icon_friends_lock"
         case .public: return "icon_globe"
-        case .ephemeral: return "icon_limited"
         }
     }
 
@@ -86,27 +84,24 @@ private enum OnboardingVisibilityDemo: Int, CaseIterable {
         case .private: return "私密"
         case .friendsOnly: return NSLocalizedString("onboarding.visibility.friends_only_title", comment: "")
         case .public: return "公开"
-        case .ephemeral: return "限时"
         }
     }
 
-    /// 副文案：限时一句以编辑器源码为准（BearyComposerViewController ephemeralSubtitleLabel），不得编造。
+    /// 副文案。
     var subtitle: String {
         switch self {
         case .private: return "仅自己可见"
         case .friendsOnly: return NSLocalizedString("onboarding.visibility.friends_only_description", comment: "")
         case .public: return "所有人可见"
-        case .ephemeral: return "公开 24 小时后自动转私密"
         }
     }
 
-    /// 状态标签：私密／限时蓝 pill、公开橙 pill；仅好友墨字灰边 pill（规范：仅好友 pill 墨字灰底）。
+    /// 状态标签：私密蓝 pill、公开橙 pill；仅好友墨字灰边 pill（规范：仅好友 pill 墨字灰底）。
     var pillColor: UIColor {
         switch self {
         case .private: return BearyColors.blue
         case .friendsOnly: return BearyColors.gray
         case .public: return BearyColors.orange
-        case .ephemeral: return BearyColors.blue
         }
     }
 

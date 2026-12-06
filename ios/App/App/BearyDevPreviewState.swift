@@ -29,8 +29,7 @@ enum BearyDevPreviewState {
     }
 
     /// 假时刻（毫秒）：假日北京午夜 + 真实北京钟点；nil = 不旅行。
-    /// 限时日记 BearyEphemeral 的默认 now 读这里；本地通知排程与写操作
-    /// 一律不读这里（保持真实时间，见各调用点注释）。
+    /// 本地通知排程与写操作一律不读这里（保持真实时间，见各调用点注释）。
     static func fakeNowMs() -> Int? {
         guard let fake = fakeDay,
               let midnight = BearyBeijingDay.date(year: fake.year, month: fake.month, day: fake.day) else { return nil }
@@ -39,12 +38,6 @@ enum BearyDevPreviewState {
         let beijingMsOfDay = (nowMs + 8 * 3600 * 1000) % 86400000
         return Int(midnight.timeIntervalSince1970 * 1000) + beijingMsOfDay
     }
-
-    // MARK: - 限时日记
-
-    /// 限时日记强制按已到期渲染（仅内存）；只影响无显式 nowMs 的读路径，
-    /// 通知重算传显式真实 nowMs，不受此影响。
-    static var forceLimitedExpired = false
 
     // MARK: - 字号
 
@@ -119,7 +112,6 @@ enum BearyDevPreviewState {
     /// 不碰 isEnabled 本身（那是 UserDefaults 持久开关）。
     static func resetAllSimulations() {
         fakeDay = nil
-        forceLimitedExpired = false
         fontScale = 1.0
         networkSimulation = .normal
         guestPreview = false
