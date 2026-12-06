@@ -5,24 +5,24 @@
 // 版式骨架照搬首页日记卡片 BearyDiaryCardCell（mode=.feed），唯一有意偏离是
 // 标题放开换行（首页单行截断；详情是全文页）与正文全文不折叠（首页折叠钮不出现）。
 // 单层内容列（#213 保留）：宽 ≤820 时安全区宽−32（竖屏安全区横向 inset 为 0，393 宽即 361pt 不变），宽 ≥821 时 600 居中。
-// 列内（2026-11-05 日记布局统一，与卡片同一套）：头像 40 + 间距 12 + 头行
-// （@ 行 12 粗体橙 + 13 图标在作者行上方；作者行名 16.5 粗体、皇冠 19
-// 带 drop-shadow、垫片吸宽、时间 13 灰、天气 15 灰、心情 13 灰 + 20 熊图，按文字
-// 基线对齐）；头行之下是全宽正文栈：标题 16.5 粗体（放开换行）→正文 16（行距 lineHeight×0.6），
-// 标题与正文同左缘、同宽，左右与内容列齐平，不再缩进到昵称位置。
+// 列内（2026-11-05 日记布局统一，与卡片同一套；2026-12-06 Li 定：
+// 详情页头行只留时间一行，不要头像昵称）：@ 行 12 粗体橙 + 13 图标
+// 在时间行上方（有 @ 才显）；时间行 13 灰（日期＋时分）；标题 16.5 粗体
+// （放开换行）→正文 16（行距 lineHeight×0.6），标题与正文同左缘、同宽，
+// 左右与内容列齐平。
 // 引用卡（BearyQuoteCardView，viewer 实时判定）；横向 216 图片条（间距 8、圆角 12、
 // 宽按宽高比 0.55–2.22 倍高夹取、无尺寸默认 280、无图高 0）；操作行赞左、收藏紧邻赞右、分享钉右缘
 // （无回应钮）；回应在下方流式 chip 行（BearyEmoteFlowView + 34 虚线 + 钮，
 // 仅熊脸 key 显示，服务端数据不动）；篇末一条 2pt 全宽线收尾。
-// 本人卡右上角 21pt 灰色小地球（28 框、44 热区，对齐作者行；头行右缩进让出 28+8，
-// 以内容列为基准即 −36，等价于首页以整屏为基准的 −52，屏上几何一致；正文栈右缩进恒 0）；
+// 右上角 ⋯ 钮 21pt 灰色（28 框、44 热区，挂顶栏、与返回钮同一中心线；
+// 头行不再给 ⋯ 留位，正文栈右缩进恒 0）；
 // 编辑／删除走长按系统上下文菜单（C6 同款，卡片内无 ⋯ 钮，关闭钮保留）。
-// 纵向间距（头行 + 正文栈，2026-11-05 ChatGPT 间距跟进）：@→作者 4、
-// 头行→正文栈 16（有标题）／14（无标题）、标题→正文 6、正文→图片 14、
+// 纵向间距（头行 + 正文栈，2026-11-05 ChatGPT 间距跟进）：@→时间 4、
+// 时间→标题 6、头行→正文栈 6、标题→正文 6、正文→图片 14、
 // 图片→引用 12、引用→定位 12、定位→操作行 14、操作行→回应行 12、
 // 正文栈底→底线 16、底线下 24 留白；头行顶：无 @ 行 16、有 @ 行 17。
-// 旧详情口径的差异（本批改掉）：心情／天气／@ 不再用 faint 底 chip 行（心情天气
-// 进作者行、@ 独占首行）；操作行不再左置四钮（回应钮删除、收藏去中文标签、
+// 旧详情口径的差异（本批改掉）：心情／天气／@ 不再用 faint 底 chip 行（天气
+// 进定位行、@ 独占首行）；操作行不再左置四钮（回应钮删除、收藏去中文标签、
 // 分享非公开隐藏时留 21pt 槽位占位）；回应不再用“回应”标题 + “写回应…”实心钮；
 // 可见性不再用盒装 pill（锁／地球图标 + pill 行已删，图标即切换钮本身）。
 // 不变：失败态（清为无正文居中提示）／占位态（私密占位优先于失败态，拉黑／举报
@@ -47,7 +47,7 @@ final class BearyDetailViewController: UIViewController {
     var onRestoreSnapshotToEditor: ((Entry, BearyEntrySnapshot) -> Void)?
     /// 本人菜单：删除 → 容器先关详情再走确认删除流程。
     var onDelete: ((Entry) -> Void)?
-    /// 作者名／头像／@ chip 点按 → 容器先关详情再开作者主页。
+    /// @ chip 点按 → 容器先关详情再开被 @ 者主页。
     var onAuthorTapped: ((Int) -> Void)?
     /// 引用卡点按 → 容器先关详情再走 gotoEntry（防 modal 叠 modal）。
     var onQuoteTapped: ((String) -> Void)?
@@ -150,65 +150,25 @@ final class BearyDetailViewController: UIViewController {
 
     private let scrollView = UIScrollView()
     private let contentColumnView = UIView()
-    /// 批 B 头行栈：首页卡片 headerStack 同款（spacing 0 + setCustomSpacing 对照表，
-    /// 见 updateDiaryStackSpacing；@ 行藏时最上方文本行改钉头像顶、头行顶约束保持激活，
-    /// @ 行显时顶距 17 走头行顶约束）。
-    /// 只放 @ 行、标题、作者行；正文一律在下方的 bodyStack 全宽排布
-    /// （展示审计 G4-10：标题移到作者行上方）。
+    /// 头行栈（2026-12-06 Li 定：详情页不要头像昵称）：只放 @ 行、时间行、
+    /// 标题；正文一律在下方的 bodyStack 全宽排布。
+    /// 头行顶：@ 行藏时 16、显时 17（见 updateDiaryStackSpacing）。
     private let headerStack = UIStackView()
     /// 批 B 正文栈：正文、图片条、引用卡、位置行、操作行、游客提示条、
-    /// 回应行一律全宽（左右与内容列齐平），不再缩进到昵称位置。
-    /// 标题已移到头行栈作者行上方（展示审计 G4-10），不在此栈。
+    /// 回应行一律全宽（左右与内容列齐平）。
     private let bodyStack = BearyPassThroughStackView()
     private var headerStackTopConstraint: NSLayoutConstraint?
-    /// 作者行顶对齐约束：authorRow.top == avatarButton.top − lift（昵称墨顶贴头像顶，
-    /// lift 见 authorRowTopLift；用户名顶部与头像顶部平行，Li 2026-11-27 定）。
-    /// 只在 recipientRow 藏时激活（见 updateDiaryStackSpacing）；
-    /// @ 行显时停用、改走头行顶约束。
-    private var authorRowTopConstraint: NSLayoutConstraint?
-    /// 作者行 lift 唯一写点的上次写入值（见 applyAuthorRowLift）；|新值 − 上次| ≤ 0.5pt
-    /// 不写约束，避免每布局一遍都改约束致闪动。
-    private var lastAppliedLift: CGFloat?
-    /// 首帧实测 lift 是否已算过；字体／文案变时复位，下一布局再按 titleLabel 实测帧算一次。
-    private var authorRowLiftMeasured = false
-    /// 上次算 lift 时的昵称＋字号来源（见 authorRowLiftSourceKey）；变了才重算。
-    private var lastAuthorRowLiftSourceKey: String?
-    /// 展示审计 G4-10：标题顶对齐约束：titleLabel.top == avatarButton.top
-    /// （标题移到作者行上方后，头像顶改钉最上方文本行——标题在头行栈内且可见时
-    /// 钉标题顶，否则钉作者行顶；见 updateDiaryStackSpacing）。
-    private var titleTopConstraint: NSLayoutConstraint?
     /// 标题行零高约束：标题藏时用 required 把它压到 0 高（卡片 #1443 同款：
-    /// 隐藏行仍占约 12pt 高会把作者行往下顶，顶掉外部钉顶约束）。
+    /// 隐藏行仍占约 12pt 高会把头行往下顶）。
     private var titleZeroHeightConstraint: NSLayoutConstraint?
-    /// 正文栈顶：取头像底与头行底两者较大者 + 6（紧贴用户名下方，取规范标题→正文档 6；
-    /// 原 16 有标题／14 无标题，见规范 §3；该槽位改动须走规范同步）；正文全宽，
-    /// 头像底约束保留（正文必须 clearance 头像底）。
-    /// 两条 required ≥ 约束定下限，一条 999 的 = 约束把栈顶拉回头行底 + 6。
-    private var bodyStackTopFromAvatarConstraint: NSLayoutConstraint?
+    /// 正文栈顶：头行底 + 6（紧贴时间行／标题下方，取规范标题→正文档 6；
+    /// 原 16 有标题／14 无标题，见规范 §3；该槽位改动须走规范同步）。
+    /// 一条 required ≥ 约束定下限。
     private var bodyStackTopFromHeaderConstraint: NSLayoutConstraint?
     private let separatorView = UIView()
     // 返回钮：icon_back 图标钮、顶栏高 44（全站 modal 顶栏同款，见个人页顶栏）；
     // Hit44 扩热区，视觉不动。
     private let closeButton = BearyHit44Button(type: .custom)
-    private let avatarButton = BearyHit44Button(type: .custom)
-    private let avatarImageView = UIImageView()
-    /// 首页卡片同款：无图时背后首字母圆透出（avatarImageView 为空时可见）。
-    private let avatarInitialLabel: UILabel = {
-        let lb = UILabel()
-        lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.avatarInitialSmallFont()
-        lb.adjustsFontForContentSizeCategory = true
-        lb.textColor = BearyColors.gray
-        lb.textAlignment = .center
-        return lb
-    }()
-    /// 审计 P2-14：头像失败重试钮（广场同款，28pt 圆盘）。
-    private lazy var avatarRetryButton: BearyFeedRetryButton = {
-        bearyFeedRetryButton(target: self, action: #selector(detailImageRetryTapped(_:)))
-    }()
-    /// 审计 11：上次已渲染的头像 URL——URL 不变时保留当前图片，不重走
-    /// bearySetImage（它会取消在途任务、清图重下，造成头像闪烁）。
-    private var lastRenderedAvatarURL: URL?
     /// @ 行：首页 recipientRow 同款（13 图标 + 12 粗体橙，间距 5）；点按走 mentionTapped。
     /// 112 视觉扫查：@ 行文案是“@名”，图标须用 icon_at（编辑器 @ 钮、草稿箱 @ chip、
     /// 消息页 @ 角标同款）；此前误用 icon_mail 信封（系统信件图标），与 @ 语义不符。
@@ -251,32 +211,9 @@ final class BearyDetailViewController: UIViewController {
         st.onActivate = { [weak self] in self?.openMentionedUser() ?? false }
         return st
     }()
-    /// 作者行：首页 titleStack 同款（名 + 皇冠 + 垫片 + 时间 + 天气 + 心情，
-    /// 间距 8、.firstBaseline 对齐）。
-    private let nameButton = UIButton(type: .custom)
-    private let crownView: BearyCrownView = {
-        let v = BearyCrownView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.isHidden = true
-        return v
-    }()
-
-    /// 皇冠容器（卡片同款原因：作者行是 .firstBaseline 栈，纯 UIView 基线即底边，
-    /// 皇冠直接进栈时底边钉在名字基线上、中心比 cap 中心高约 3.6pt）。
-    /// 容器与名字按钮等高、底边钉基线，皇冠在内居中后中心即 cap 中心。
-    private let crownWrapView: UIView = {
-        let v = UIView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.isHidden = true
-        return v
-    }()
-    private let titleSpacerLabel: UILabel = {
-        let lb = UILabel()
-        lb.translatesAutoresizingMaskIntoConstraints = false
-        return lb
-    }()
-    // 109：详情作者行时间与卡片同口径（13pt 灰 + 动态字号跟随；此前仅
+    // 109：详情时间行与卡片同口径（13pt 灰 + 动态字号跟随；此前仅
     // UILabel() 默认，实为 17pt 默认色，与文件头“时间 13 灰”注释不符）。
+    // 2026-12-06 Li 定：头行只留时间一行（日期＋时分），不放头像昵称皇冠。
     private let timeLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
@@ -300,7 +237,7 @@ final class BearyDetailViewController: UIViewController {
     }()
     /// 详情天气动态图标覆盖层（卡片落点行同款；底层静态图作 fallback）。
     private var weatherEmoteView: BearyEmoteView?
-    /// 详情作者行气温（卡片同款口径：有后端 temperature_c 且有天气类型才显，
+    /// 详情定位行气温（卡片同款口径：有后端 temperature_c 且有天气类型才显，
     /// 无值隐藏、不留空位；详情此前只显天气图标、气温丢了，卡片/详情不一致）。
     private let weatherTempLabel: UILabel = {
         let lb = UILabel()
@@ -336,38 +273,6 @@ final class BearyDetailViewController: UIViewController {
         st.axis = .horizontal
         st.spacing = 6
         st.alignment = .center
-        return st
-    }()
-    private let moodLabel: UILabel = {
-        let lb = UILabel()
-        lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
-        lb.adjustsFontForContentSizeCategory = true
-        lb.textColor = BearyColors.gray
-        lb.numberOfLines = 1
-        return lb
-    }()
-    private lazy var moodStack: UIStackView = {
-        let st = UIStackView(arrangedSubviews: [moodLabel])
-        st.translatesAutoresizingMaskIntoConstraints = false
-        st.axis = .horizontal
-        st.spacing = 3
-        st.alignment = .center
-        st.isHidden = true
-        return st
-    }()
-    private var moodEmoteView: BearyEmoteView?
-    private lazy var authorRow: UIStackView = {
-        // 2026-11-25 Li 定：时间贴昵称／皇冠右侧（垫片挪到时间组之后吸掉剩余
-        // 宽度），不再钉右缘；间距仍统一 6。
-        let st = UIStackView(arrangedSubviews: [nameButton, crownWrapView, timeLabel, moodStack, titleSpacerLabel])
-        st.translatesAutoresizingMaskIntoConstraints = false
-        st.axis = .horizontal
-        // 姓名→皇冠间距 6（2026-11-05 ChatGPT 间距跟进；徽章已下线摘掉，
-        // 皇冠直接贴名字；整行统一间距，名字→皇冠、皇冠→时间等同值）。
-        st.spacing = 6
-        st.alignment = .firstBaseline
-        st.distribution = .fill
         return st
     }()
     /// 右上角 ⋯ 钮：时间线 moreButton 同款（21pt 灰色、28 框、44 热区），
@@ -895,11 +800,6 @@ final class BearyDetailViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // 昵称墨顶贴头像顶（Li 2026-11-27 定）：lift 只一个写点（见 applyAuthorRowLift），
-        // 首帧布局完成后按 titleLabel 实测帧算一次，字体／文案变时再算一次；
-        // 不再逐帧校准——逐帧校准与公式值打架是闪动的根因。
-        // 放宽度守卫之前：宽度不变时布局仍须量一次，宽度守卫后的逻辑与此无关。
-        measureAuthorRowLiftIfNeeded()
         // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
         refreshGIFOverlays()
         // 详情重做：两分支互斥整组开关（状态不变不开关，避免布局循环）。
@@ -993,25 +893,17 @@ final class BearyDetailViewController: UIViewController {
         // 一旦某一路异常即全崩，故改本地常量激活、彻底去掉强制解包，行为不变。
         let narrowLeading = columnNarrowLeading
         let narrowTrailing = columnNarrowTrailing
-        // 批 B：头像顶 16；头行顶：无 @ 行时作者行钉头像顶再上抬 lift（墨顶贴头像顶，
-        // 头行顶约束保持激活、16 − lift，见 updateDiaryStackSpacing／authorRowTopLift）、
-        // 有 @ 行时 17，见 updateDiaryStackSpacing（@ 行显隐的 1pt 差值保留）。
-        // 头行右缩进恒 0：⋯ 已挪到顶栏（与返回钮平行），作者行不再给 ⋯ 留位，
-        // 日期为行内最右元素；正文栈左右与内容列齐平、右缩进恒 0。
+        // 头行顶：无 @ 行时 16、有 @ 行时 17（见 updateDiaryStackSpacing，
+        // @ 行显隐的 1pt 差值保留）。头行左右与内容列齐平：
+        // ⋯ 已挪到顶栏（与返回钮平行），头行不再给 ⋯ 留位；
+        // 正文栈左右与内容列齐平、右缩进恒 0。
         let headerTop = headerStack.topAnchor.constraint(equalTo: contentColumnView.topAnchor, constant: 16)
+        let headerLeading = headerStack.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor)
         let headerTrailing = headerStack.trailingAnchor.constraint(equalTo: contentColumnView.trailingAnchor, constant: 0)
         headerStackTopConstraint = headerTop
-        // 正文栈顶（2026-11-05 日记布局统一）：取头像底与头行底较大者 + 间距。
+        // 正文栈顶（2026-11-05 日记布局统一）：头行底 + 间距。
         // 初始间距按无标题 14 取，render 时经 updateDiaryStackSpacing 按标题显隐重定；
-        // 两条 required ≥ 定下限，正文顶即 max(头像底，头行底) + 间距。
-        // 2026-11-22 删 999 顶钉（body.top == 头行底 + 间距）：它与贴头像底的
-        // required ≥ 联立时把头行栈拉长到头像底 40pt（999 > 头行纵向 hugging 250），
-        // 栈内作者行被拉伸、名字在拉伸后的行内居中，134 实测昵称墨顶比头像顶低约 16pt。
-        // #1868 只修了 @ 行占高、未停用此钉，故 134 仍不对；停用后头行回 intrinsic 高，
-        // 作者行顶 == 头像顶（authorRowTopConstraint），正文顶仍由两条 required ≥ 定，
-        // 头行高时取头行底 + 间距、行为不变。
-        // 注意：贴头像底那条约束涉 avatarButton，须等 buildCardHeader() 里
-        // avatarButton 入层级后再激活（#106 同款无共同祖先崩溃），此处只建头行侧两条。
+        // 一条 required ≥ 定下限，正文顶即头行底 + 间距。
         let bodyTopFromHeader = bodyStack.topAnchor.constraint(greaterThanOrEqualTo: headerStack.bottomAnchor, constant: 14)
         bodyStackTopFromHeaderConstraint = bodyTopFromHeader
         guard let narrowLeading = narrowLeading, let narrowTrailing = narrowTrailing else { return }
@@ -1028,12 +920,7 @@ final class BearyDetailViewController: UIViewController {
             narrowLeading,
             narrowTrailing,
             headerTop,
-            // 106 闪退根因（2026-10-31 .ips 实证）：本行原先在此激活，但
-            // avatarButton 要到后面的 buildCardHeader() 才 addSubview 到
-            // contentColumnView——激活时两端无共同祖先，NSLayoutConstraint
-            // 直接抛 AutoLayout 异常 → SIGABRT，全入口进详情必崩。
-            // 故本约束改到 buildCardHeader() 内、avatarButton 入层级后再激活，
-            // 几何（头行左缘 = 头像右缘 + 12）一字不变。
+            headerLeading,
             headerTrailing,
             bodyStack.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor),
             bodyStack.trailingAnchor.constraint(equalTo: contentColumnView.trailingAnchor),
@@ -1061,111 +948,22 @@ final class BearyDetailViewController: UIViewController {
         // UIContextMenuInteraction；管理类操作一律走 ⋯，点赞／收藏／分享仍在操作行。
     }
 
-    /// 首页卡片头部同款：左列头像 40 + 头行（@ 行、作者行）；⋯ 钮不进作者行，
-    /// 挂内容列右上角、对齐作者行（见 buildLayout 末尾外的约束，此处一次设好）。
+    /// 头行（2026-12-06 Li 定）：@ 行（有 @ 才显）＋时间行＋标题；⋯ 钮不进头行，
+    /// 挂顶栏右上角、与返回钮同一中心线（见下）。
     private func buildCardHeader() {
-        avatarImageView.translatesAutoresizingMaskIntoConstraints = false
-        avatarImageView.contentMode = .scaleAspectFill
-        avatarImageView.clipsToBounds = true
-        avatarImageView.layer.cornerRadius = 20
-        // 首页 avatarContainer 同款 line 底：无图时首字母圆透出（旧详情 faint 底已改掉）。
-        // M-02：首字母 label 后加、盖在 imageView 之上（卡片同款层级），
-        // 无图时盖住 line 底圆、字母露出来；有图时 renderHeaderMeta 藏起
-        // label（卡片同款显隐切换），字母不压在头像照片上。
-        avatarImageView.backgroundColor = BearyColors.line
-        avatarButton.translatesAutoresizingMaskIntoConstraints = false
-        avatarButton.addSubview(avatarImageView)
-        avatarButton.addSubview(avatarInitialLabel)
-        avatarButton.addSubview(avatarRetryButton)
-        contentColumnView.addSubview(avatarButton)
-        NSLayoutConstraint.activate([
-            avatarInitialLabel.centerXAnchor.constraint(equalTo: avatarButton.centerXAnchor),
-            avatarInitialLabel.centerYAnchor.constraint(equalTo: avatarButton.centerYAnchor),
-            avatarRetryButton.centerXAnchor.constraint(equalTo: avatarButton.centerXAnchor),
-            avatarRetryButton.centerYAnchor.constraint(equalTo: avatarButton.centerYAnchor),
-            // 头像重试与卡片同款 44（卡片头像帧已改 44，详情仍 28、同一
-            // 元件两页一边大一边小；图片槽重试仍 28，不动）。
-            avatarRetryButton.widthAnchor.constraint(equalToConstant: 44),
-            avatarRetryButton.heightAnchor.constraint(equalToConstant: 44),
-            avatarImageView.topAnchor.constraint(equalTo: avatarButton.topAnchor),
-            avatarImageView.leadingAnchor.constraint(equalTo: avatarButton.leadingAnchor),
-            avatarImageView.trailingAnchor.constraint(equalTo: avatarButton.trailingAnchor),
-            avatarImageView.bottomAnchor.constraint(equalTo: avatarButton.bottomAnchor),
-            avatarButton.topAnchor.constraint(equalTo: contentColumnView.topAnchor, constant: 16),
-            avatarButton.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor),
-            avatarButton.widthAnchor.constraint(equalToConstant: 40),
-            avatarButton.heightAnchor.constraint(equalToConstant: 40),
-        ])
-        avatarButton.addTarget(self, action: #selector(authorTapped), for: .touchUpInside)
-        avatarButton.bearyAddPressFeedback()
-
-        // 106 闪退修复：头行左缘约束必须在此激活——此前它在 buildLayout()
-        // 的大激活列表里、avatarButton 尚未入层级时就被激活，必抛异常。
-        // avatarButton 已在上面 addSubview 到 contentColumnView，两端现已
-        // 同属 contentColumnView 层级，激活安全；几何与旧值一致（+12）。
-        // 正文栈贴头像底那条 ≥ 约束同样涉 avatarButton，一并在此激活。
-        let bodyTopFromAvatar = bodyStack.topAnchor.constraint(greaterThanOrEqualTo: avatarButton.bottomAnchor, constant: 14)
-        bodyStackTopFromAvatarConstraint = bodyTopFromAvatar
-        NSLayoutConstraint.activate([
-            headerStack.leadingAnchor.constraint(equalTo: avatarButton.trailingAnchor, constant: 12),
-            bodyTopFromAvatar,
-        ])
-
         // @ 行：有 mentionedName 才显（见 renderHeaderMeta），点按进被 @ 者主页。
         recipientRow.isUserInteractionEnabled = true
         recipientRow.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(mentionTapped)))
         recipientRow.bearyAddRowPressFeedback()
         headerStack.addArrangedSubview(recipientRow)
 
-        // 118 闪退修复（.ips 实证）：作者行必须是懒初始化的 authorRow，
-        // 它的 arrangedSubviews（nameButton、crownWrapView 等）只有在
-        // authorRow 首次被访问时才入层级。下面皇冠块里有一条跨视图约束
-        // crownWrapView.height == nameButton.height，若 authorRow 在此之前
-        // 从未被访问，两端在激活时无共同祖先，NSLayoutConstraint 直接抛
-        // 异常 → SIGABRT，全入口进详情必崩（与 106 同类）。故 authorRow
-        // 必须在此先入栈（顺序不变：仍在 recipientRow 之后、⋯ 钮之前），
-        // 让两端先同属 authorRow 层级，再激活皇冠约束才安全。
-        headerStack.addArrangedSubview(authorRow)
-
-        // 作者行顶对齐约束：初始不激活，只在 @ 行藏时启用（见 updateDiaryStackSpacing，
-        // constant 在彼处按 lift 置 −lift，头行顶约束同量置 16 − lift）。
-        // 建在此处：authorRow 已入栈、avatarButton 已入内容列，两端已同属内容列层级。
-        authorRowTopConstraint = authorRow.topAnchor.constraint(equalTo: avatarButton.topAnchor)
-        // 展示审计 G4-10：标题移到作者行上方（标题→作者行 6，见 updateDiaryStackSpacing）；
-        // 标题顶对齐与零高约束初始不激活，随显隐在 updateDiaryStackSpacing 里切换。
-        headerStack.insertArrangedSubview(titleLabel, at: 1)
-        titleTopConstraint = titleLabel.topAnchor.constraint(equalTo: avatarButton.topAnchor)
+        // 头行只剩时间一行（2026-12-06 Li 定）：@ 行在前（有 @ 才显）、
+        // 时间行居中、标题在后；⋯ 钮不进头行，挂顶栏（见下）。
+        headerStack.addArrangedSubview(timeLabel)
+        headerStack.addArrangedSubview(titleLabel)
         titleZeroHeightConstraint = titleLabel.heightAnchor.constraint(equalToConstant: 0)
 
-        nameButton.titleLabel?.font = BearyDynamicType.cardTitleFont()
-        nameButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        nameButton.titleLabel?.numberOfLines = 1
-        nameButton.titleLabel?.lineBreakMode = .byTruncatingTail
-        nameButton.setTitleColor(BearyColors.ink, for: .normal)
-        nameButton.setTitleColor(BearyColors.ink, for: .highlighted)
-        nameButton.contentHorizontalAlignment = .left
-        nameButton.translatesAutoresizingMaskIntoConstraints = false
-        nameButton.addTarget(self, action: #selector(authorTapped), for: .touchUpInside)
-        nameButton.bearyAddPressFeedback()
-        // 详情页皇冠无辉光（辉光仅首页 feed 卡片，见 CardCell 的 cardMode == .feed 门控）。
-        nameButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        titleSpacerLabel.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
-        titleSpacerLabel.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
-        crownView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        crownWrapView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // 皇冠在等高容器内居中（容器底边钉基线，中心即 cap 中心）。
-        crownWrapView.addSubview(crownView)
-        let crownWrapWidth = crownWrapView.widthAnchor.constraint(equalToConstant: 19)
-        crownWrapWidth.priority = UILayoutPriority(999)
-        let crownWrapHeight = crownWrapView.heightAnchor.constraint(equalTo: nameButton.heightAnchor)
-        crownWrapHeight.priority = UILayoutPriority(999)
-        NSLayoutConstraint.activate([
-            crownView.centerXAnchor.constraint(equalTo: crownWrapView.centerXAnchor),
-            crownView.centerYAnchor.constraint(equalTo: crownWrapView.centerYAnchor),
-            crownWrapWidth,
-            crownWrapHeight,
-        ])
         // 天气图标在包内居中（15×15 盒固定，图标在盒内居中；盒不再与
         // timeLabel 等高，天气行高由气温标签字号定）。
         weatherWrapLabel.addSubview(weatherImageView)
@@ -1176,12 +974,9 @@ final class BearyDetailViewController: UIViewController {
             weatherImageView.heightAnchor.constraint(equalToConstant: 15),
         ])
         weatherWrapLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        moodStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         // 隐藏子视图的固定尺寸用 999 优先级，避免与 stack 压零冲突（首页同款）。
         let recipientIconHeight = recipientIconView.heightAnchor.constraint(equalToConstant: 13)
         recipientIconHeight.priority = UILayoutPriority(999)
-        let crownWidth = crownView.widthAnchor.constraint(equalToConstant: 19)
-        crownWidth.priority = UILayoutPriority(999)
         let weatherWidth = weatherWrapLabel.widthAnchor.constraint(equalToConstant: 15)
         weatherWidth.priority = UILayoutPriority(999)
         let weatherWrapHeight = weatherWrapLabel.heightAnchor.constraint(equalToConstant: 15)
@@ -1189,12 +984,9 @@ final class BearyDetailViewController: UIViewController {
         NSLayoutConstraint.activate([
             recipientIconView.widthAnchor.constraint(equalToConstant: 13),
             recipientIconHeight,
-            crownWidth,
-            crownView.heightAnchor.constraint(equalToConstant: 19),
             weatherWidth,
             weatherWrapHeight,
         ])
-        // authorRow 入栈已移到皇冠块之前（见上，118 闪退修复），此处不再重复添加。
         // 右上角 ⋯ 钮：时间线 moreButton 同款（21pt 灰色、28 框、44 热区），图标恒为三点。
         // 2026-11-12：从作者行挪到顶栏——挂 view（不跟内容滚动），右缘与返回钮
         // 左缘对称（安全区 ±16），中心线与返回钮（closeButton，44 高）对齐。
@@ -1790,91 +1582,15 @@ final class BearyDetailViewController: UIViewController {
         return measured > 0 ? measured : BearySpace.sm * 2 + 50
     }
 
-    /// 作者行上抬量：名字墨顶（cap 顶）贴头像顶所需的上抬值。
-    /// 行内 .firstBaseline 栈的公共基线由皇冠容器定（纯 UIView、基线即底边，
-    /// 高 == 名字钮高），名字钮顶比行顶低 (钮高 − ascender)，墨顶再低
-    /// (ascender − capHeight)，合计低 (钮高 − capHeight)；整行上抬该量，
-    /// 墨顶即贴头像顶。由钮 intrinsic 高与字号度量算，跟随动态字号；
-    /// 只作初值：首帧布局完成后按 titleLabel 实测帧再算一次（见
-    /// measureAuthorRowLiftIfNeeded），之后不再回写公式值。
-    private func authorRowTopLift() -> CGFloat {
-        let nameFont = nameButton.titleLabel?.font ?? BearyDynamicType.cardTitleFont()
-        return max(0, nameButton.intrinsicContentSize.height - nameFont.capHeight)
-    }
-
-    /// 作者行 lift 唯一入口：同时置 authorRowTopConstraint 与 headerStackTopConstraint，
-    /// 防两处漂移。|lift − 上次写入| ≤ 0.5pt 时不写约束——后台刷新落袋不再把 lift
-    /// 重置回公式值、再等下一布局推回去，昵称不下跳、不上跳。
-    private func applyAuthorRowLift(_ lift: CGFloat) {
-        if let last = lastAppliedLift, abs(lift - last) <= 0.5 { return }
-        authorRowTopConstraint?.constant = -lift
-        headerStackTopConstraint?.constant = 16 - lift
-        lastAppliedLift = lift
-    }
-
-    /// 决定 lift 是否重算的来源：昵称文字＋标题字号；变了才重算。
-    private func authorRowLiftSourceKey() -> String {
-        let nameFont = nameButton.titleLabel?.font ?? BearyDynamicType.cardTitleFont()
-        return "\(nameButton.title(for: .normal) ?? "")|\(nameFont.fontName)|\(nameFont.pointSize)"
-    }
-
-    /// 首帧布局完成后按 titleLabel 实测帧算一次 lift。旧逐帧校准按 nameButton 框顶
-    /// 度量，但 nameButton 是 UIButton、处在以 crownWrapView（纯 UIView、基线即底边）
-    /// 定基线的栈里，按钮框顶 ≠ 标题文字顶，度量有偏、叠加约一个 capHeight；
-    /// 此处改量 titleLabel 框顶：墨顶 = label 框顶 + (ascender − capHeight)，
-    /// 与头像顶的差补进当前 lift。只算一次（authorRowLiftMeasured）；
-    /// 字体／文案变时由 updateDiaryStackSpacing 或此处核来源 key 复位再算一次；
-    /// 残差 ≤0.5pt 不写约束，避免布局循环。
-    private func measureAuthorRowLiftIfNeeded() {
-        if authorRowLiftSourceKey() != lastAuthorRowLiftSourceKey {
-            authorRowLiftMeasured = false
-        }
-        guard !authorRowLiftMeasured else { return }
-        guard recipientRow.isHidden, authorRowTopConstraint?.isActive == true else { return }
-        guard nameButton.bounds.width > 0, avatarButton.bounds.width > 0 else { return }
-        let nameFont = nameButton.titleLabel?.font ?? BearyDynamicType.cardTitleFont()
-        let titleTop = nameButton.titleLabel?.convert(CGPoint.zero, to: contentColumnView).y
-            ?? nameButton.convert(CGPoint.zero, to: contentColumnView).y
-        let capTop = titleTop + (nameFont.ascender - nameFont.capHeight)
-        let residual = capTop - avatarButton.frame.minY
-        authorRowLiftMeasured = true
-        lastAuthorRowLiftSourceKey = authorRowLiftSourceKey()
-        guard abs(residual) > 0.5 else { return }
-        let currentLift = -(authorRowTopConstraint?.constant ?? 0)
-        applyAuthorRowLift(currentLift + residual)
-    }
-
-    /// 首页 updateDiaryStackSpacing 同款对照表（详情无折叠钮，故正文后恒取 14）：
-    /// @→标题 4、标题→作者 6；头行→正文栈 6（紧贴用户名下方，取规范标题→正文档 6；
+    /// 头行间距对照表（2026-12-06 头行只剩时间一行后）：
+    /// @→时间 4、时间→标题 6；头行→正文栈 6（紧贴标题下方，取规范标题→正文档 6；
     /// 原 16 有标题／14 无标题，该槽位改动须走规范同步），由正文栈顶
-    /// 两条 required ≥ 约束定（见 buildLayout／buildCardHeader）；
+    /// required ≥ 约束定（见 buildLayout）；
     /// 正文→图片 14、图片→引用 12、引用→定位 12、定位→操作行 14、操作行→回应行 12；
     /// 批 E 位置行插在引用卡与操作行之间（无位置时整组隐藏、不留空行）；
-    /// 头行顶：@ 行藏时作者行钉头像顶（头行顶约束保持激活、16）、@ 行显时 17。
+    /// 头行顶：@ 行藏时 16、显时 17。
     private func updateDiaryStackSpacing() {
-        // 作者行顶部统一 16（2026-11-05 ChatGPT 间距跟进）：@ 行显隐的 1pt
-        // 差值保留（16／17），只改基线不改相对行为。
-        // 名字行偏下：#1145 的字体行高算顶距没修动；#1288 的钉中心也没修住——
-        // 20pt 的行钉在 40pt 头像中心上，用户名顶仍比头像顶低 (40−20)/2 ≈ 10pt，
-        // 居中从来不是顶对齐。#1443 改钉顶部（作者行顶 == 头像顶），#1702 又加
-        // @ 行 required 零高压零，但 133 真机实测名字顶仍比头像顶低约 13.5pt
-        // （像素实测：头像顶 130.0pt、名字墨顶 146.7pt）。
-        // #1868 的结构修（@ 行藏时移出头行栈）修了 @ 行占高；但 134 实测昵称仍低约 16pt，
-        // 余量是 999 顶钉（body.top == 头行底 + 6）：它与贴头像底的 required ≥ 联立，
-        // 把头行栈拉长到头像底 40pt（999 > 头行纵向 hugging 250），栈内作者行被拉伸、
-        // 名字在拉伸后的行内居中——“基线定位置、与行高无关”只在行高 intrinsic 时成立，
-        // 行被拉长后基线本身随拉伸下移，停用顶钉才动得了名字。顶钉已于 2026-11-22 删除
-        // （见 buildLayout），此处不再留它；正文顶仍由两条 required ≥ 定在
-        // max(头像底，头行底) + 6，行为不变。
-        // 行内名字墨顶比行顶低数 pt 是字体 leading＋皇冠容器基线（与卡片同款几何）：
-        // 136 实测墨顶比头像顶低约 10.7pt——行框顶钉头像顶只是框对齐，墨顶仍低。
-        // 2026-11-27 Li 定：昵称墨顶贴头像圆顶边，整行上抬 authorRowTopLift() 的量
-        // （头行顶与作者行顶两条约束同量移动，保持一致不冲突）；公式值只作初值，
-        // 首帧布局完成后按 titleLabel 实测帧再算一次（见 measureAuthorRowLiftIfNeeded），
-        // 之后不再回写公式值——回写即闪动（见 applyAuthorRowLift）。
-        // 展示审计 G4-10：标题移到作者行上方后，头像顶对齐改钉“最上方文本行”——
-        // 标题在头行栈内且可见时钉标题顶，否则钉作者行顶（原行为）；@ 行显时两钉顶
-        // 约束均停用、改走头行顶约束（原行为）。标题藏时零高压 0（卡片 #1443 同款），
+        // @ 行显隐的 1pt 差值保留（16／17），只改基线不改相对行为。
         let titleInHeader = !titleLabel.isHidden
         if recipientRow.isHidden {
             if recipientRow.superview != nil {
@@ -1882,51 +1598,23 @@ final class BearyDetailViewController: UIViewController {
                 recipientRow.removeFromSuperview()
             }
             headerStackTopConstraint?.isActive = true
-            titleTopConstraint?.isActive = titleInHeader
-            authorRowTopConstraint?.isActive = !titleInHeader
-            if titleInHeader {
-                // 标题钉顶时作者行 lift 不在位：头行顶约束回 16（标题框顶即头像顶，
-                // 不再上抬 lift 的量），lift 写入标记复位，标题藏回作者行钉顶时按来源 key 重算重写。
-                headerStackTopConstraint?.constant = 16
-                lastAppliedLift = nil
-            } else {
-                // lift 只一个写点（见 applyAuthorRowLift）：昵称＋字号没变、且 lift 已在位时
-                // 沿用已实测的值，不再回写公式值——回写即先下跳约 10pt、下一布局再上推，
-                // 是闪动的根因；变了（或 @ 行刚藏回、lift 不在位）才先上公式初值，
-                // 下一布局按 titleLabel 实测帧再算一次。
-                let sourceKey = authorRowLiftSourceKey()
-                if sourceKey != lastAuthorRowLiftSourceKey || lastAppliedLift == nil {
-                    lastAuthorRowLiftSourceKey = sourceKey
-                    authorRowLiftMeasured = false
-                    applyAuthorRowLift(authorRowTopLift())
-                }
-            }
+            headerStackTopConstraint?.constant = 16
         } else {
             if recipientRow.superview == nil {
                 headerStack.insertArrangedSubview(recipientRow, at: 0)
             }
             headerStack.setCustomSpacing(4, after: recipientRow)
-            titleTopConstraint?.isActive = false
-            authorRowTopConstraint?.isActive = false
             headerStackTopConstraint?.isActive = true
             headerStackTopConstraint?.constant = 17
-            // @ 行显时 lift 不在位：藏回时须重写两条约束的常量，复位写入标记
-            // （实测标记由藏回分支按来源 key 复位）。
-            lastAppliedLift = nil
         }
         titleZeroHeightConstraint?.isActive = titleLabel.isHidden
         if titleLabel.superview == headerStack {
-            headerStack.setCustomSpacing(titleInHeader ? 6 : 0, after: titleLabel)
+            headerStack.setCustomSpacing(titleInHeader ? 6 : 0, after: timeLabel)
         }
-        headerStack.setCustomSpacing(4, after: authorRow)
-        // 正文紧贴用户名下方：头行→正文栈间距取规范标题→正文档 6（原 16 有标题／
-        // 14 无标题，见规范 §3；该槽位改动须走规范同步）。头像底约束保留——
-        // 正文全宽，必须 clearance 头像底；正文顶即 max(头像底，头行底) + 6，
-        // 常见态（无 @ 行）为头像底 + 6。
+        // 正文紧贴头行下方：头行→正文栈间距取规范标题→正文档 6（原 16 有标题／
+        // 14 无标题，见规范 §3；该槽位改动须走规范同步）。正文顶即头行底 + 6。
         let headerBodyGap: CGFloat = 6
-        bodyStackTopFromAvatarConstraint?.constant = headerBodyGap
         bodyStackTopFromHeaderConstraint?.constant = headerBodyGap
-        // 展示审计 G4-10：标题已移出正文栈（标题→作者行 6 走头行栈，见上）。
         // 正文→图片 14（ChatGPT 间距跟进，#904 为 10）：正文与图片条直接相邻。
         bodyStack.setCustomSpacing(14, after: bodyLabel)
         // 图片→定位 12（ChatGPT 间距跟进）：图片条与定位行中间隔着引用卡，
@@ -1946,10 +1634,9 @@ final class BearyDetailViewController: UIViewController {
         bodyStack.setCustomSpacing(BearySpace.xl, after: emoteFlowView)
     }
 
-    /// 内容区（头像 + 头行 + 正文栈 + 小地球 + 底线）整体显隐：占位／失败态整藏，
+    /// 内容区（头行 + 正文栈 + 小地球 + 底线）整体显隐：占位／失败态整藏，
     /// 恢复时 ⋯ 显隐由 refreshAuthorActions 重算（不由本函数定）。
     private func setContentVisible(_ visible: Bool) {
-        avatarButton.isHidden = !visible
         headerStack.isHidden = !visible
         bodyStack.isHidden = !visible
         if visible {
@@ -2246,10 +1933,7 @@ final class BearyDetailViewController: UIViewController {
         updateDiaryStackSpacing()
     }
 
-    /// 首页卡片头部渲染同款：头像（含首字母兜底）+ @ 行 + 名／徽章／皇冠／
-    /// 时间（相对时间，与私信/通知/广场卡同口径，7 天外回绝对时间；2026-11-15 改，取代绝对时间）
-    /// + 天气 15 图标 + 心情（20 熊图 + 13 灰字）。
-    /// 空项一律隐藏、不留空位；心情 key 不变时复用播放器（深浅由其内部切换）。
+    /// 正文 attributed 串：内联 [mood:]/[gif:] 记号转图。
     /// 旧日记心情改位：心情不再单独贴在作者行，改跟在正文最后一个字
     /// 后面——用静态熊图附件直接缀在正文 attributed 串末尾（紧贴末字、
     /// 无空格）；无心情时原样返回；正文为空且有心情时只显附件。
@@ -2310,10 +1994,6 @@ final class BearyDetailViewController: UIViewController {
     }
 
     private func renderHeaderMeta() {
-        // 32 注销口径：作者已注销时显“已注销用户”，头像首字母同步为“已”。
-        let authorNameValue = bearyDeletedAuthorDisplayName(entry.authorName) ?? NSLocalizedString("emote.posters.fallback_display_name", comment: "")
-        nameButton.setTitle(authorNameValue, for: .normal)
-        avatarInitialLabel.text = String(authorNameValue.prefix(1)).uppercased()
         if let createdAt = entry.createdAt {
             // 冲突清单第 4 条：公开内容显示「编辑于 X」（编辑过才显；私密不显）。
             // 详情页时间（2026-11-25 Li 定）：日期＋时刻（11/25 14:20；英文跟系统
@@ -2330,26 +2010,6 @@ final class BearyDetailViewController: UIViewController {
         } else {
             timeLabel.text = nil
         }
-        if let avatarPath = entry.authorAvatar, let url = BearyImageURLs.avatarURL(avatarPath) {
-            // 审计 11：URL 不变且已有图时保留当前图片，不重走加载流程；
-            // 在途任务不被取消、已图不被清掉。URL 变了、或上次加载已失败
-            // （无图且重试钮已亮）时才重新加载；在途（无图、重试钮未亮）
-            // 时不打断，让原任务自然完成。
-            if lastRenderedAvatarURL != url || (avatarImageView.image == nil && !avatarRetryButton.isHidden) {
-                avatarInitialLabel.isHidden = true
-                bearyFeedLoadImage(into: avatarImageView, url: url, retryButton: avatarRetryButton, downsampleToWidth: 80)
-                lastRenderedAvatarURL = url
-            }
-        } else {
-            // M-02：无头像时首字母露出来（卡片同款显隐切换）。
-            avatarInitialLabel.isHidden = false
-            if lastRenderedAvatarURL != nil || avatarImageView.image != nil {
-                avatarImageView.bearySetImage(url: nil)
-                avatarRetryButton.isHidden = true
-                avatarRetryButton.retryURL = nil
-                lastRenderedAvatarURL = nil
-            }
-        }
         if let mentioned = entry.mentionedName, !mentioned.isEmpty {
             recipientRow.isHidden = false
             // 32 注销口径：被 @ 者已注销时显“@已注销用户”。
@@ -2360,13 +2020,7 @@ final class BearyDetailViewController: UIViewController {
             recipientLabel.text = nil
             setRecipientRowAccessibility(tappable: false)
         }
-        // Plus 皇冠按 authorPlus 显示（徽章已下线摘掉，皇冠不受影响）。
-        setCrownHidden(BearyPlusGate.hidePlusForLaunch || (entry.authorPlus ?? 0) != 1 || !crownView.hasCrown)
         renderWeatherTemp()
-        moodStack.isHidden = true
-        moodLabel.text = nil
-        moodEmoteView?.removeFromSuperview()
-        moodEmoteView = nil
     }
 
     /// 天气动态图标：底层静态图作 fallback（卡片落点行 playWeatherLottie 同款）。
@@ -2379,7 +2033,7 @@ final class BearyDetailViewController: UIViewController {
     }
 
     /// 天气图标 + 气温标签（renderHeaderMeta 的一部分，审计 4/11 抽出）：
-    /// 只变天气/气温时，后台补齐路径只调这里，不重走整段头部（含头像）。
+    /// 只变天气/气温时，后台补齐路径只调这里，不重走整段头部。
     private func renderWeatherTemp() {
         // 复用／重刷先停旧播放器（卡片 configure 同款），再按新天气重建。
         stopWeatherLottie()
@@ -2443,15 +2097,6 @@ final class BearyDetailViewController: UIViewController {
         label.alpha = 0
         UIView.animate(withDuration: BearyMotion.localStateDuration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
             label.alpha = 1
-        })
-    }
-
-    private func fadeButtonTitle(_ button: UIButton) {
-        guard !UIAccessibility.isReduceMotionEnabled, button.window != nil,
-              let titleLabel = button.titleLabel else { return }
-        titleLabel.alpha = 0
-        UIView.animate(withDuration: BearyMotion.localStateDuration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
-            titleLabel.alpha = 1
         })
     }
 
@@ -2633,18 +2278,15 @@ final class BearyDetailViewController: UIViewController {
         // 审计 4/11：头部按元素判定。天气/气温单独成支——只变气温时不
         // 再因缺 temperatureC 的分支条件漏刷，也不再整段重走头部；
         // 心情不参与头部渲染（#421 后心情只缀正文末尾），不再列入头部
-        // 触发条件；淡入只给真正变化的文字，头像 URL 不变时由
-        // renderHeaderMeta 内的 lastRenderedAvatarURL 守卫保留当前图片。
-        let nameChanged = old.authorName != merged.authorName
+        // 触发条件；淡入只给真正变化的文字。
         let timeChanged = old.createdAt != merged.createdAt
         let recipientChanged = old.mentionedName != merged.mentionedName
         let weatherChanged = old.weather != merged.weather || old.temperatureC != merged.temperatureC
-        let headerMetaChanged = nameChanged || timeChanged || old.authorAvatar != merged.authorAvatar || old.authorPlus != merged.authorPlus || recipientChanged || old.mentionedUserId != merged.mentionedUserId
+        let headerMetaChanged = timeChanged || recipientChanged || old.mentionedUserId != merged.mentionedUserId
         if headerMetaChanged {
             renderHeaderMeta()
-            // 116：头信息文案变化时只淡入真正变化的元素（头像图与
-            // 天气图标为图片，到达即显，不在此淡入；气温是文字，变了才淡入）。
-            if nameChanged { fadeButtonTitle(nameButton) }
+            // 116：头信息文案变化时只淡入真正变化的元素（天气图标为图片，
+            // 到达即显，不在此淡入；气温是文字，变了才淡入）。
             if timeChanged { fadeLabel(timeLabel) }
             if recipientChanged { fadeLabel(recipientLabel) }
             if weatherChanged && !weatherTempLabel.isHidden { fadeLabel(weatherTempLabel) }
@@ -2768,15 +2410,6 @@ final class BearyDetailViewController: UIViewController {
         // 2026-10-31：⋯ 钮图标恒为三点，不再按公开态换文案；可见性切换走菜单
         // “修改权限”，原小地球无障碍文案（“改回私密”／“公开”）随地球钮废止。
         moreButton.accessibilityLabel = "更多操作"
-    }
-
-    /// 皇冠显隐：本人卡显皇冠（与名字同行）；他人／游客无皇冠。
-    /// 游客永非作者，到不了本人分支。
-    /// 皇冠显隐唯一入口：容器与皇冠同藏同显，不留 19pt 空位。
-    private func setCrownHidden(_ hidden: Bool) {
-        crownWrapView.isHidden = hidden
-        crownView.isHidden = hidden
-        if hidden { crownView.stop() } else { crownView.start() }
     }
 
     private func refreshAuthorActions() {
@@ -3489,14 +3122,6 @@ final class BearyDetailViewController: UIViewController {
 
     @objc private func closeTapped() {
         dismiss(animated: BearyMotion.animated(true), completion: nil)
-    }
-
-    @objc private func authorTapped() {
-        // 本人名字不可点（自己主页走底栏“我的”）；他人作者行点按进作者主页。
-        if isAuthor { return }
-        guard let authorId = entry.authorId else { return }
-        guard navigationThrottle.tryFire(interval: 0.8) else { return }
-        onAuthorTapped?(authorId)
     }
 
     /// @ 行跳转唯一入口（审计 ①-P2）：点按手势 mentionTapped 与 VoiceOver
