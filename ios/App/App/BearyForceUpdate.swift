@@ -244,7 +244,9 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
             buttonStack.topAnchor.constraint(equalTo: lastView.bottomAnchor, constant: lastConstant),
             buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+            // 底锚用 ≤ 不用 ==：同 BearyConfirmSheet，sheet 高常被高估约 25–30pt，
+            // == 会把多余塞进末行；≤ 让栈贴内容高，多余只留底部空白。
+            buttonStack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
         ])
         // 宽屏（≥821）不另收窄：sheet 宽由 BearySystemSheet.present 按 600 居中定。
     }
@@ -366,7 +368,9 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
             buttonStack.topAnchor.constraint(equalTo: lastView.bottomAnchor, constant: lastConstant),
             buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            // 底锚用 ≤ 不用 ==：同上，sheet 高常被高估，== 会把多余塞进卡末行
+            // （此处末行是「稍后」）；≤ 让栈贴内容高，多余只留底部空白。
+            buttonStack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
     }
 

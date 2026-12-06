@@ -225,12 +225,11 @@ final class BearySheetKeyboardAvoidance {
 }
 
 /// 底部弹窗里的分组卡片（Threads 式分组，2026-11-30 Li 定）：
-/// 同类操作／选项合成一张圆角卡，行间细分隔线；卡底 sheetCard、1pt ink 25%
-/// 描边、圆角 single（12）。放本文件里：底部 sheet 的共用基础设施已在此，
-/// 不另开文件（新文件须在工程里逐 target 注册）。
-/// 卡片边界主要靠描边＋圆角剪影＋16pt 边距认出：浅色卡白对弹窗底 surface3
-/// #F5F5F5 仅约 1.09:1、深色 surface2 对 #18181C 约 1.13:1，底色差本身
-/// 不够；描边实效浅约 #B8B8B8／深约 #4F4F51，边界约 1.78:1／2.22:1。
+/// 同类操作／选项合成一张圆角卡，行间细分隔线；卡底 sheetCard、圆角 single（12）。
+/// 放本文件里：底部 sheet 的共用基础设施已在此，不另开文件（新文件须在工程里逐 target 注册）。
+/// 卡片无描边（2026-12-06 Li 定：分层只用颜色微明度区分，不加描边框）：
+/// 浅色卡白对弹窗底 surface3 #F5F5F5 约 1.09:1、深色 surface2 对 #18181C 约 1.13:1，
+/// 边界靠这点底色差＋圆角剪影＋16pt 边距认出。
 final class BearySheetCardView: UIView {
 
     private let stackView = UIStackView()
@@ -241,12 +240,14 @@ final class BearySheetCardView: UIView {
         translatesAutoresizingMaskIntoConstraints = false
         backgroundColor = BearyColors.sheetCard
         layer.cornerRadius = BearyCorners.single
-        layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.ink, 0.25)
-        layer.borderWidth = 1
         clipsToBounds = true
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .vertical
         stackView.spacing = 0
+        // 卡内各行等高（现行各卡的行本就等高：确认卡 44pt、强制更新卡 44pt、
+        // 原图上传卡 64pt）：栈被外层拉高时多余高度由各行均分，不再全塞给
+        // 末行（2026-12-06 138 截图实测：删除行被拉到约 74pt）。
+        stackView.distribution = .fillEqually
         addSubview(stackView)
         NSLayoutConstraint.activate([
             stackView.topAnchor.constraint(equalTo: topAnchor),
