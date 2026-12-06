@@ -1791,7 +1791,9 @@ private enum TrashText {
         let computedDaysLeft: Int? = {
             guard let deletedAt = trashValue.deletedAt else { return nil }
             let nowMs = Date().timeIntervalSince1970 * 1000.0
-            let remainingDays = ceil((Double(deletedAt) + 30 * 24 * 3600 * 1000 - nowMs) / 86400000)
+            // 保留期按 Plus 态取（Plus 90 天、非 Plus 30 天），与页顶说明行同款。
+            let retentionDays = BearyDeveloperMode.effectivePlus(SessionManager.shared.currentUser?.plus == true) ? 90 : 30
+            let remainingDays = ceil((Double(deletedAt) + Double(retentionDays) * 24 * 3600 * 1000 - nowMs) / (24 * 3600 * 1000))
             return max(0, Int(remainingDays))
         }()
         let daysPart: String
