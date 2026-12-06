@@ -66,7 +66,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     /// 空态 44），避免表与空态各绑内容底边互相顶死。
     private let tagsAreaView = UIView()
     private let tagsTableView = UITableView(frame: .zero, style: .plain)
-    private let emptyLabel = UILabel()
+    private let emptyLabel = BearyEmptyLabel.make(text: NSLocalizedString("tag_picker.empty.no_used_tags", comment: ""), font: BearyDynamicType.smallBodyFont())
     private let buttonStack = UIStackView()
     private let confirmButton = BearyButton(style: .primaryPill(.ink))
     private var tagsAreaHeightConstraint: NSLayoutConstraint?
@@ -147,12 +147,6 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         tagsTableView.register(UITableViewCell.self, forCellReuseIdentifier: "BearyTagPickerCell")
         tagsAreaView.addSubview(tagsTableView)
 
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        emptyLabel.text = NSLocalizedString("tag_picker.empty.no_used_tags", comment: "")
-        emptyLabel.font = BearyDynamicType.smallBodyFont()
-        emptyLabel.textColor = BearyColors.gray
-        emptyLabel.textAlignment = .center
-        emptyLabel.isHidden = true
         tagsAreaView.addSubview(emptyLabel)
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false

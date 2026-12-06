@@ -85,7 +85,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     private let currentClearButton = BearyHit44Button(type: .system)
     private let listAreaView = UIView()
     private let listTableView = UITableView(frame: .zero, style: .plain)
-    private let emptyLabel = UILabel()
+    private let emptyLabel = BearyEmptyLabel.make(font: BearyDynamicType.smallBodyFont())
     private var listAreaHeightConstraint: NSLayoutConstraint?
     /// 第 25 轮 30／31 项：提示行（确认中“正在确认…”＋转圈、无区级提示）——
     /// 默认隐藏、不占位，只在确认在途或无区级回包时显示；输入变化时隐藏。
@@ -208,11 +208,6 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         listTableView.backgroundColor = .clear
         listTableView.isScrollEnabled = false
         listAreaView.addSubview(listTableView)
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        emptyLabel.font = BearyDynamicType.smallBodyFont()
-        emptyLabel.textColor = BearyColors.gray
-        emptyLabel.textAlignment = .center
-        emptyLabel.numberOfLines = 0
         listAreaView.addSubview(emptyLabel)
 
         // 第 25 轮 30／31 项：提示行——转圈＋一行小字，默认隐藏、不占位。
