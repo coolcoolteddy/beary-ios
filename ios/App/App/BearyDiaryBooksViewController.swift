@@ -1,0 +1,369 @@
+import UIKit
+
+// ===== 日记本列表（2026-12-06 Li 定，本地优先改造）=====
+// 入口：时间线头栏「日记本」钮。行点按进本内日记列表（同 nav 内 push，
+// 不是新 modal）；左滑行动作：重命名／删除（删本只清映射，日记回未分类）。
+// 封面只裁不新画：见 BearyDiaryBookCoverView。
+// 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
+
+/// 本内日记的筛选口径：全部／未分类／某一本。
+enum BearyDiaryBookFilter {
+    case all
+    case uncategorized
+    case book(BearyDiaryBook)
+}
+
+/// 封面缩略图：只裁不新画——有海报的 13 款取 <theme>-poster.png
+/// 按 aspectFill 裁进圆角框；万圣节／春节两款走真的节日墙纸静态缩略图；
+/// 默认档为纯底色占位。
+final class BearyDiaryBookCoverView: UIView {
+
+    private let imageView: UIImageView = {
+        let viewValue = UIImageView()
+        viewValue.translatesAutoresizingMaskIntoConstraints = false
+        viewValue.contentMode = .scaleAspectFill
+        viewValue.clipsToBounds = true
+        return viewValue
+    }()
+
+    private var wallpaperPreview: UIView?
+
+    /// 封面海报原图（只建对象不解码；52pt 级小图，解码量可忽略）。
+    /// 有海报的 13 款走 <theme>-poster.png；默认／万圣节／春节无海报，返回 nil，
+    /// 调用方按主题走纯底色占位或节日墙纸静态缩略图。
+    static func posterImage(for theme: BearyProfileViewController.FestivalTheme) -> UIImage? {
+        guard theme.coverTheme != nil else { return nil }
+        guard let url = Bundle.main.url(forResource: theme.rawValue + "-poster", withExtension: "png") else { return nil }
+        return UIImage(contentsOfFile: url.path)
+    }
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = BearyColors.surface2
+        clipsToBounds = true
+        layer.cornerRadius = BearyCorners.single
+        addSubview(imageView)
+        NSLayoutConstraint.activate([
+            imageView.topAnchor.constraint(equalTo: topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    func configure(theme: BearyProfileViewController.FestivalTheme) {
+        // 只清本视图自己挂的墙纸预览，不动调用方加进来的子视图（如新建行的加号图）。
+        wallpaperPreview?.removeFromSuperview()
+        wallpaperPreview = nil
+        imageView.image = nil
+        if let poster = Self.posterImage(for: theme) {
+            imageView.image = poster
+            return
+        }
+        if let wallpaperTheme = theme.wallpaperTheme {
+            // 节日墙纸款：与景深选择页缩略图同款，静态视图、不开动画；
+            // 起不来时留纯底色占位，不拦点按。
+            if let preview = try? BearyFestivalWallpaperView(theme: wallpaperTheme) {
+                preview.translatesAutoresizingMaskIntoConstraints = false
+                preview.isUserInteractionEnabled = false
+                preview.isAnimationEnabled = false
+                addSubview(preview)
+                wallpaperPreview = preview
+                NSLayoutConstraint.activate([
+                    preview.topAnchor.constraint(equalTo: topAnchor),
+                    preview.bottomAnchor.constraint(equalTo: bottomAnchor),
+                    preview.leadingAnchor.constraint(equalTo: leadingAnchor),
+                    preview.trailingAnchor.constraint(equalTo: trailingAnchor),
+                ])
+            }
+        }
+    }
+}
+
+/// 日记本行：封面缩略图＋本名＋篇数， disclosure 指示进本内列表。
+private final class BearyDiaryBookCell: UITableViewCell {
+
+    let coverView = BearyDiaryBookCoverView()
+    private let nameLabel = UILabel()
+    private let countLabel = UILabel()
+    private let plusImageView: UIImageView = {
+        let viewValue = UIImageView()
+        viewValue.translatesAutoresizingMaskIntoConstraints = false
+        viewValue.image = BearyIconImages.image(named: "icon_plus", pointSize: 24)
+        viewValue.tintColor = BearyColors.ink
+        viewValue.contentMode = .scaleAspectFit
+        viewValue.isHidden = true
+        return viewValue
+    }()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear
+        selectionStyle = .default
+        accessoryType = .disclosureIndicator
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.font = BearyDynamicType.secondaryFont()
+        nameLabel.adjustsFontForContentSizeCategory = true
+        nameLabel.textColor = BearyColors.ink
+        nameLabel.numberOfLines = 1
+        nameLabel.lineBreakMode = .byTruncatingTail
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        countLabel.font = BearyDynamicType.captionFont()
+        countLabel.adjustsFontForContentSizeCategory = true
+        countLabel.textColor = BearyColors.gray
+        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let textStack = UIStackView(arrangedSubviews: [nameLabel, countLabel])
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        textStack.axis = .vertical
+        textStack.spacing = BearySpace.xs
+        textStack.alignment = .leading
+        contentView.addSubview(coverView)
+        coverView.addSubview(plusImageView)
+        NSLayoutConstraint.activate([
+            plusImageView.centerXAnchor.constraint(equalTo: coverView.centerXAnchor),
+            plusImageView.centerYAnchor.constraint(equalTo: coverView.centerYAnchor),
+            plusImageView.widthAnchor.constraint(equalToConstant: 24),
+            plusImageView.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        contentView.addSubview(textStack)
+        NSLayoutConstraint.activate([
+            coverView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
+            coverView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            coverView.widthAnchor.constraint(equalToConstant: 48),
+            coverView.heightAnchor.constraint(equalToConstant: 48),
+            textStack.leadingAnchor.constraint(equalTo: coverView.trailingAnchor, constant: BearySpace.md),
+            textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.sm),
+            textStack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            textStack.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: BearySpace.md),
+            textStack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -BearySpace.md),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    func configure(name: String, count: Int, theme: BearyProfileViewController.FestivalTheme?) {
+        nameLabel.text = name
+        countLabel.text = String(format: NSLocalizedString("books.count", comment: ""), count)
+        countLabel.isHidden = false
+        plusImageView.isHidden = true
+        if let theme = theme {
+            coverView.configure(theme: theme)
+        } else {
+            coverView.configure(theme: .none)
+        }
+    }
+
+    /// 新建行：只留加号＋名字，不挂篇数。
+    func configureCreate(name: String) {
+        nameLabel.text = name
+        countLabel.isHidden = true
+        plusImageView.isHidden = false
+        coverView.configure(theme: .none)
+    }
+}
+
+final class BearyDiaryBooksViewController: UIViewController {
+
+    /// 行点按：进本内日记列表（容器在同 nav 内 push）。
+    var onOpenBook: ((BearyDiaryBookFilter) -> Void)?
+    /// 根页返回走容器（关整个日记本 modal）。
+    var onBack: (() -> Void)?
+
+    private lazy var topBarView: BearyTopBar = {
+        BearyTopBar(title: NSLocalizedString("books.title", comment: ""), backgroundColor: BearyColors.surface1, onBack: { [weak self] in
+            self?.backButtonTapped()
+        })
+    }()
+
+    private let tableView = UITableView(frame: .zero, style: .plain)
+
+    private var books: [BearyDiaryBook] = []
+    private var assignments: [String: String] = [:]
+    private var totalCount = 0
+    private var uncategorizedCount = 0
+
+    /// iPad 600 列上限约束（宽 ≥821 才激活，开关在 viewDidLayoutSubviews；标签页同款）。
+    private var colCapConstraint: NSLayoutConstraint?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BearyColors.bg
+        buildTopBar()
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.separatorStyle = .none
+        tableView.backgroundColor = .clear
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 72
+        tableView.register(BearyDiaryBookCell.self, forCellReuseIdentifier: "BearyDiaryBookCell")
+        view.addSubview(tableView)
+        let colWidth = tableView.widthAnchor.constraint(equalTo: view.widthAnchor)
+        colWidth.priority = .defaultHigh
+        let colCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
+        colCapConstraint = colCap
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            colCap,
+            colWidth,
+        ])
+        reload()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let wantColCap = BearyDesktop.isWide(view.bounds.width)
+        if colCapConstraint?.isActive != wantColCap {
+            colCapConstraint?.isActive = wantColCap
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 从本内列表回来时篇数可能变了（删篇／新写），重算一次。
+        reload()
+    }
+
+    private func buildTopBar() {
+        view.addSubview(topBarView)
+        NSLayoutConstraint.activate([
+            topBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            topBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+    }
+
+    @objc private func backButtonTapped() {
+        if let nav = navigationController, nav.viewControllers.count > 1 {
+            nav.popViewController(animated: true)
+            return
+        }
+        onBack?()
+    }
+
+    private func reload() {
+        let accountId = SessionManager.shared.currentUser?.id ?? -1
+        let state = BearyDiaryBookStore.loadState(accountId: accountId)
+        books = state.books
+        assignments = state.assignments
+        let entries = BearyDiaryBookStore.localEntries(accountId: accountId)
+        totalCount = entries.count
+        var bookCounts: [String: Int] = [:]
+        for entry in entries {
+            guard let id = entry.id, let bookId = assignments[id] else { continue }
+            bookCounts[bookId, default: 0] += 1
+        }
+        uncategorizedCount = totalCount - bookCounts.values.reduce(0, +)
+        countsByBookId = bookCounts
+        tableView.reloadData()
+    }
+
+    private var countsByBookId: [String: Int] = [:]
+
+    private enum Row {
+        case all
+        case uncategorized
+        case book(BearyDiaryBook)
+        case create
+    }
+
+    private var rows: [Row] {
+        var result: [Row] = [.all, .uncategorized]
+        result.append(contentsOf: books.map({ Row.book($0) }))
+        result.append(.create)
+        return result
+    }
+
+    private func presentEditSheet(book: BearyDiaryBook?) {
+        guard presentedViewController == nil else { return }
+        let sheet = BearyDiaryBookEditViewController(book: book)
+        sheet.onSaved = { [weak self] _ in
+            self?.reload()
+        }
+        BearySystemSheet.present(sheet, from: self)
+    }
+
+    private func confirmDelete(book: BearyDiaryBook) {
+        BearyConfirmSheet.show(from: self,
+                               title: NSLocalizedString("books.delete_title", comment: ""),
+                               message: NSLocalizedString("books.delete_message", comment: ""),
+                               actions: [
+                                BearyConfirmSheet.Action(title: NSLocalizedString("books.delete", comment: ""), style: .destructive) { [weak self] in
+                                    guard let self = self else { return }
+                                    let accountId = SessionManager.shared.currentUser?.id ?? -1
+                                    guard BearyDiaryBookStore.deleteBook(accountId: accountId, bookId: book.id) else {
+                                        BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+                                        return
+                                    }
+                                    self.reload()
+                                },
+                                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+                               ])
+    }
+}
+
+extension BearyDiaryBooksViewController: UITableViewDataSource, UITableViewDelegate {
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        return rows.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        guard let cell = tableView.dequeueReusableCell(withIdentifier: "BearyDiaryBookCell", for: indexPath) as? BearyDiaryBookCell else {
+            return UITableViewCell()
+        }
+        switch rows[indexPath.row] {
+        case .all:
+            cell.configure(name: NSLocalizedString("books.all", comment: ""), count: totalCount, theme: nil)
+            cell.accessoryType = .disclosureIndicator
+        case .uncategorized:
+            cell.configure(name: NSLocalizedString("books.uncategorized", comment: ""), count: uncategorizedCount, theme: nil)
+            cell.accessoryType = .disclosureIndicator
+        case .book(let book):
+            cell.configure(name: book.name, count: countsByBookId[book.id] ?? 0, theme: BearyProfileViewController.FestivalTheme(rawValue: book.coverTheme) ?? .none)
+            cell.accessoryType = .disclosureIndicator
+        case .create:
+            cell.configureCreate(name: NSLocalizedString("books.create", comment: ""))
+            cell.accessoryType = .none
+        }
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        switch rows[indexPath.row] {
+        case .all:
+            onOpenBook?(.all)
+        case .uncategorized:
+            onOpenBook?(.uncategorized)
+        case .book(let book):
+            onOpenBook?(.book(book))
+        case .create:
+            presentEditSheet(book: nil)
+        }
+    }
+
+    func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        guard case .book(let book) = rows[indexPath.row] else { return nil }
+        let delete = UIContextualAction(style: .destructive, title: NSLocalizedString("books.delete", comment: "")) { [weak self] _, _, completion in
+            self?.confirmDelete(book: book)
+            completion(true)
+        }
+        let rename = UIContextualAction(style: .normal, title: NSLocalizedString("books.rename", comment: "")) { [weak self] _, _, completion in
+            self?.presentEditSheet(book: book)
+            completion(true)
+        }
+        return UISwipeActionsConfiguration(actions: [delete, rename])
+    }
+}
