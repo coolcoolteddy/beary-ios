@@ -22,7 +22,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private let descriptionLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let retryButton = BearyButton.retryPage()
-    private let emptyLabel = UILabel()
+    private let emptyLabel = BearyEmptyLabel.make(font: BearyDynamicType.secondaryFont())
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
     private var isLoading = false
     private var tableHeightConstraint: NSLayoutConstraint?
@@ -96,12 +96,6 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         tableView.register(BearySnapshotRowCell.self, forCellReuseIdentifier: "BearySnapshotRowCell")
         view.addSubview(tableView)
 
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        emptyLabel.font = BearyDynamicType.secondaryFont()
-        emptyLabel.adjustsFontForContentSizeCategory = true
-        emptyLabel.textColor = BearyColors.gray
-        emptyLabel.textAlignment = .center
-        emptyLabel.numberOfLines = 0
         view.addSubview(emptyLabel)
         retryButton.translatesAutoresizingMaskIntoConstraints = false
         retryButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
