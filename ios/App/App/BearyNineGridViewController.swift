@@ -171,13 +171,14 @@ enum BearyNineGridPresenter {
             }
             return
         }
-        guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
+        // 九宫格是 Plus 权益（2026-11-22 Li 定）。1.0 上线期默认非 Plus，
+        // 点按只弹 coming-soon toast；Plus 上线后走原拒绝反馈（震动＋toast）。
+        guard BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: viewController.view, fallback: {
             if let anchorView {
                 playDenyShake(on: anchorView)
             }
             BearyToast.show(in: viewController.view, message: BearyPlusGate.nineGridMessage)
-            return
-        }
+        }) else { return }
         let keys = Array(imageKeys.filter { !$0.isEmpty }.prefix(9))
         guard !keys.isEmpty else { return }
         // 2026-11-14 九宫格入口点按无反应修：此前要求 presentedViewController

@@ -640,7 +640,9 @@ final class BearyWishWallViewController: UIViewController {
     ///（同会话在途时订阅结果，不多发请求），回包后再定。
     private func refreshPlusGate() {
         if let plus = plusState() {
-            createButton.isHidden = !plus
+            // 1.0 上线期：发起钮常显（锁住时点按由 createTapped 的 requirePlus
+            // 弹 coming-soon）；Plus 上线后：非 Plus 隐藏（原口径）。
+            createButton.isHidden = !plus && !BearyPlusGate.hidePlusForLaunch
             return
         }
         createButton.isHidden = true
@@ -648,7 +650,7 @@ final class BearyWishWallViewController: UIViewController {
         SessionManager.shared.refreshMe { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                self.createButton.isHidden = !(self.plusState() ?? false)
+                self.createButton.isHidden = !(self.plusState() ?? false) && !BearyPlusGate.hidePlusForLaunch
             }
         }
     }
@@ -657,6 +659,11 @@ final class BearyWishWallViewController: UIViewController {
     private var isGuest: Bool { SessionManager.shared.isGuestMode }
 
     @objc private func createTapped() {
+        // 许愿发起是 Plus 门：1.0 上线期非 Plus 只弹 coming-soon toast；
+        // Plus 上线后非 Plus 走原提示文案（仅 Plus 会员可发起许愿）。
+        guard BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: view, fallback: {
+            BearyToast.show(in: view, message: BearyPlusGate.wishMessage)
+        }) else { return }
         let vc = BearyWishCreateViewController()
         vc.modalPresentationStyle = .fullScreen
         // 全站返回手势补齐：许愿新建页此前只有 fadeRise、没有左边缘右滑；改走 EdgeDismiss。
