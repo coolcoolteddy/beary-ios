@@ -2935,6 +2935,36 @@ final class BearyAPI {
         request("/beary/api/entries/\(safe)/quote-count", completion: completion)
     }
 
+    // MARK: - 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论）
+
+    struct DiaryNote: Codable, Equatable {
+        let id: Int
+        let content: String
+        let createdAt: Int
+    }
+
+    struct DiaryNotesResponse: Codable {
+        let notes: [DiaryNote]?
+    }
+
+    struct DiaryNoteCreateResponse: Codable {
+        let note: DiaryNote?
+    }
+
+    func fetchDiaryNotes(entryId: String, completion: @escaping (Result<DiaryNotesResponse, APIError>) -> Void) {
+        let safe = entryId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entryId
+        request("/beary/api/entries/\(safe)/notes", completion: completion)
+    }
+
+    func createDiaryNote(entryId: String, content: String, completion: @escaping (Result<DiaryNoteCreateResponse, APIError>) -> Void) {
+        let safe = entryId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entryId
+        request("/beary/api/entries/\(safe)/notes", method: "POST", jsonBody: ["content": content], completion: completion)
+    }
+
+    func deleteDiaryNote(noteId: Int, completion: @escaping (Result<Void, APIError>) -> Void) {
+        requestVoid("/beary/api/notes/\(noteId)", method: "DELETE", completion: completion)
+    }
+
     /// 举报：POST /beary/api/reports {entry_id, reason}（reason 为封禁五类之一）。
     /// 重复举报返回已举报态，不建新行、不重复计数。
     func reportEntry(entryId: String, reason: String, completion: @escaping (Result<ReportResponse, APIError>) -> Void) {

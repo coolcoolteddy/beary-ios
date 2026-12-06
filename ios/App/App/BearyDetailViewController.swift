@@ -676,6 +676,44 @@ final class BearyDetailViewController: UIViewController {
     private let guestPromptButton = BearyHit44Button(type: .custom)
     private let emoteFlowView = BearyEmoteFlowView()
     private var emoteFlowHeight: NSLayoutConstraint?
+    /// 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑）。
+    /// 仅作者本人可见（isAuthor），别人没有入口也不拉数据。
+    private let commentsSectionStack = UIStackView()
+    private let commentsTitleLabel = UILabel()
+    private let commentsListStack = UIStackView()
+    private let commentsEmptyLabel = UILabel()
+    private let commentInputTextView = UITextView()
+    private let commentPlaceholderLabel = UILabel()
+    private let commentSendButton = BearyHit44Button(type: .custom)
+    /// 底部悬浮回复条（2026-12-06 Li 定 Threads 式：输入框＋发送箭头贴底，
+    /// 不加头像、不加图片/GIF 钮；键盘顶起时底约束跟键盘顶边走）。
+    private let commentReplyBar = UIView()
+    /// 输入框 trailing 两条约束（搜索框清空钮同款切换）：没字时钉条右缘−16
+    /// （满宽），有字时钉发送钮左缘−8（给发送钮让位）。
+    private var commentInputToBarTrailing: NSLayoutConstraint?
+    private var commentInputToSendLeading: NSLayoutConstraint?
+    /// 输入框高度约束：跟内容走（空态一行、上限 5 行，见 updateCommentInputHeight）。
+    private var commentInputHeightConstraint: NSLayoutConstraint?
+    /// 占位顶距约束：字号变时跟上下内边距一起刷新（见 updateCommentInputHeight）。
+    private var commentPlaceholderTopConstraint: NSLayoutConstraint?
+    /// 评论输入框单行高（Li 定搜索框口径 50 高）。
+    private static let commentInputSingleLineHeight: CGFloat = 50
+    /// 输入框单行上下内边距：单行时框高 50、文字垂直居中（(50 − 行高) / 2）。
+    private var commentInputVerticalPad: CGFloat {
+        let lineHeight = (commentInputTextView.font ?? BearyDynamicType.fieldFont()).lineHeight
+        return max(BearySpace.sm, (Self.commentInputSingleLineHeight - lineHeight) / 2)
+    }
+    private var commentReplyBarBottomConstraint: NSLayoutConstraint?
+    private var commentReplyBarNarrowLeading: NSLayoutConstraint?
+    private var commentReplyBarNarrowTrailing: NSLayoutConstraint?
+    private var commentReplyBarWideWidth: NSLayoutConstraint?
+    private var commentReplyBarWideCenterX: NSLayoutConstraint?
+    /// 键盘与滚动区底边的实际遮挡高（编辑资料页同款口径）；底边总内边距 =
+    /// 键盘遮挡 + 回复条高 + 16，滑到底最后一行评论不被条盖住。
+    private var commentKeyboardInset: CGFloat = 0
+    private var comments: [BearyAPI.DiaryNote] = []
+    private var commentsLoadedKey: String?
+    private var commentTempId = -1
     /// 回应行末 + 钮：首页 feedAddButton 同款（34 虚线圆、16 + 号、灰色），
     /// 复用一个实例挂进 emoteFlowView，不随 renderEmotes 重建。
     private var emoteAddButton: BearyDiaryCardDashedAddButton?
@@ -734,6 +772,9 @@ final class BearyDetailViewController: UIViewController {
         // 已改实时读，见本文件头）；账号变化通知到时按补拉路径重拉本篇，
         // 拿回登录态的点赞／收藏／回应状态，原位替换操作栏、不丢阅读位置。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChangedNotification), name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         // 离线保存清单预热（仅作者本人）：⋯ 菜单里的“已保存？”只读内存缓存，
         // 清单读盘在后台提前做，不在开菜单那一刻读盘。
         if isAuthor {
@@ -747,6 +788,9 @@ final class BearyDetailViewController: UIViewController {
         NotificationCenter.default.removeObserver(self, name: .bearyDidReportEntry, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
     }
 
     /// 审计 P2-20：页内拉黑/举报后钉死的占位态——后台补齐回包不得把全文顶回来
@@ -867,7 +911,13 @@ final class BearyDetailViewController: UIViewController {
             columnNarrowTrailing?.isActive = !wantWide
             columnWideWidth?.isActive = wantWide
             columnWideCenterX?.isActive = wantWide
+            commentReplyBarNarrowLeading?.isActive = !wantWide
+            commentReplyBarNarrowTrailing?.isActive = !wantWide
+            commentReplyBarWideWidth?.isActive = wantWide
+            commentReplyBarWideCenterX?.isActive = wantWide
         }
+        // 输入框宽变了（旋转／iPad 居中切换）按新宽重算多行高度（私信同款）。
+        updateCommentInputHeight()
         // 批 B：回应行宽 = 正文栈宽（旧详情按整列宽算，右列窄 52pt 时会少算换行、
         // 行高偏矮；现按 bodyStack 实测宽算，与首页卡片同口径）。
         let width = bodyStack.bounds.width
@@ -1005,6 +1055,7 @@ final class BearyDetailViewController: UIViewController {
         buildTags()
         buildActionRow()
         buildEmoteRow()
+        buildComments()
         buildPlaceholderState()
         // 2026-10-31：长按上下文菜单已归并进右上角 ⋯ 菜单（时间线风格），不再挂
         // UIContextMenuInteraction；管理类操作一律走 ⋯，点赞／收藏／分享仍在操作行。
@@ -1397,6 +1448,348 @@ final class BearyDetailViewController: UIViewController {
         emoteFlowHeight?.isActive = true
     }
 
+    // MARK: - 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑）
+
+    private func buildComments() {
+        commentsSectionStack.translatesAutoresizingMaskIntoConstraints = false
+        commentsSectionStack.axis = .vertical
+        commentsSectionStack.spacing = BearySpace.md
+        commentsSectionStack.alignment = .fill
+        commentsTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        commentsTitleLabel.font = BearyDynamicType.sectionTitleFont()
+        commentsTitleLabel.textColor = BearyColors.ink
+        commentsTitleLabel.text = NSLocalizedString("detail.comments.title", comment: "")
+        commentsListStack.translatesAutoresizingMaskIntoConstraints = false
+        commentsListStack.axis = .vertical
+        commentsListStack.spacing = BearySpace.md
+        commentsEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        commentsEmptyLabel.font = BearyDynamicType.secondaryFont()
+        commentsEmptyLabel.textColor = BearyColors.gray
+        commentsEmptyLabel.text = NSLocalizedString("detail.comments.empty", comment: "")
+        commentsSectionStack.addArrangedSubview(commentsTitleLabel)
+        commentsSectionStack.addArrangedSubview(commentsEmptyLabel)
+        commentsSectionStack.addArrangedSubview(commentsListStack)
+        bodyStack.addArrangedSubview(commentsSectionStack)
+        buildCommentReplyBar()
+    }
+
+    /// 底部悬浮回复条：输入框＋发送箭头，不加头像（2026-12-06 Li 定）。
+    /// 输入框按搜索框口径（2026-12-06 Li 定）：50 高、surface2 底、圆角 25
+    /// 胶囊、capped 16、灰占位；发送箭头放胶囊外面右边。条本身不另画底色＋
+    /// 分隔线——胶囊就是条的主体。
+    /// 多行自适应（2026-12-06 Li 定 Threads 式）：字少时 50 高一行，字多了
+    /// 框向上抬高、随内容长高，最多 5 行封顶、再多框内滚动；发送钮贴输入框
+    /// 底部右边对齐。私信输入框 updateInputTextViewHeight 同款口径。
+    /// UITextView 没有 BearySearchField 工厂：字号/颜色/占位按工厂同款手写
+    /// （capped 16、墨色字、灰占位），占位用盖在框内的 label（私信同款）；
+    /// 回车改换行（单行时回车发送随 UITextField 一起去掉），发送只走纸飞机钮。
+    /// 长度行为同搜索框清空钮（2026-12-06 Li 定）：默认满宽，有字时发送钮
+    /// 出现、输入框收窄让位，字删光恢复满宽，两条 trailing 约束切换。
+    private func buildCommentReplyBar() {
+        commentReplyBar.translatesAutoresizingMaskIntoConstraints = false
+        commentReplyBar.backgroundColor = .clear
+        let commentFont = BearyDynamicType.cappedFont(for: BearyDynamicType.fieldFont())
+        commentInputTextView.translatesAutoresizingMaskIntoConstraints = false
+        commentInputTextView.font = commentFont
+        commentInputTextView.adjustsFontForContentSizeCategory = true
+        commentInputTextView.textColor = BearyColors.ink
+        commentInputTextView.backgroundColor = BearyColors.surface2
+        commentInputTextView.layer.borderWidth = 0
+        commentInputTextView.layer.cornerRadius = 25 // beary-lint: allow（搜索框 50 高胶囊半高圆角同款，Li 定）
+        commentInputTextView.layer.masksToBounds = false
+        commentInputTextView.delegate = self
+        commentInputTextView.isScrollEnabled = true
+        commentInputTextView.returnKeyType = .default
+        commentInputTextView.autocorrectionType = .default
+        commentInputTextView.textContainer.lineFragmentPadding = 0
+        commentInputTextView.textContainerInset = UIEdgeInsets(top: commentInputVerticalPad, left: BearySpace.lg, bottom: commentInputVerticalPad, right: BearySpace.lg)
+        commentPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = false
+        commentPlaceholderLabel.font = commentFont
+        commentPlaceholderLabel.adjustsFontForContentSizeCategory = true
+        commentPlaceholderLabel.textColor = BearyColors.gray
+        commentPlaceholderLabel.text = NSLocalizedString("detail.comments.placeholder", comment: "")
+        commentInputTextView.addSubview(commentPlaceholderLabel)
+        commentPlaceholderTopConstraint = commentPlaceholderLabel.topAnchor.constraint(equalTo: commentInputTextView.topAnchor, constant: commentInputVerticalPad)
+        NSLayoutConstraint.activate([
+            commentPlaceholderTopConstraint,
+            commentPlaceholderLabel.leadingAnchor.constraint(equalTo: commentInputTextView.leadingAnchor, constant: BearySpace.lg),
+            commentPlaceholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: commentInputTextView.trailingAnchor, constant: -BearySpace.lg),
+        ].compactMap { $0 })
+        commentInputHeightConstraint = commentInputTextView.heightAnchor.constraint(equalToConstant: Self.commentInputSingleLineHeight)
+        commentInputHeightConstraint?.isActive = true
+        commentSendButton.translatesAutoresizingMaskIntoConstraints = false
+        commentSendButton.setImage(BearyFeedIconCache.image(named: "icon_send", pointSize: 24), for: .normal)
+        commentSendButton.tintColor = BearyColors.ink
+        commentSendButton.accessibilityLabel = NSLocalizedString("detail.comments.send", comment: "")
+        commentSendButton.addTarget(self, action: #selector(commentSendTapped), for: .touchUpInside)
+        commentSendButton.bearyAddPressFeedback()
+        commentReplyBar.addSubview(commentInputTextView)
+        commentReplyBar.addSubview(commentSendButton)
+        view.addSubview(commentReplyBar)
+        commentReplyBarBottomConstraint = commentReplyBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+        commentReplyBarNarrowLeading = commentReplyBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16)
+        commentReplyBarNarrowTrailing = commentReplyBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16)
+        commentReplyBarWideWidth = commentReplyBar.widthAnchor.constraint(equalToConstant: 600)
+        commentReplyBarWideCenterX = commentReplyBar.centerXAnchor.constraint(equalTo: view.centerXAnchor)
+        commentReplyBarWideWidth?.isActive = false
+        commentReplyBarWideCenterX?.isActive = false
+        // 输入框右缘：发送钮出现时贴发送钮左缘−8、无发送钮时贴条右缘−16（两条约束互斥切换，搜索框清空钮同款）。
+        commentInputToBarTrailing = commentInputTextView.trailingAnchor.constraint(equalTo: commentReplyBar.trailingAnchor, constant: -BearySpace.md)
+        commentInputToSendLeading = commentInputTextView.trailingAnchor.constraint(equalTo: commentSendButton.leadingAnchor, constant: -BearySpace.sm)
+        commentInputToBarTrailing?.isActive = true
+        commentInputToSendLeading?.isActive = false
+        NSLayoutConstraint.activate([
+            commentSendButton.widthAnchor.constraint(equalToConstant: 24),
+            commentSendButton.heightAnchor.constraint(equalToConstant: 24),
+            commentSendButton.trailingAnchor.constraint(equalTo: commentReplyBar.trailingAnchor, constant: -BearySpace.md),
+            // 发送钮贴输入框底部右边对齐（多行时跟最后一行走，不居中）：钮高 24、
+            // 单行框高 50 时底缘 −13 正好让钮中心落在单行文字中心上。
+            commentSendButton.bottomAnchor.constraint(equalTo: commentInputTextView.bottomAnchor, constant: -13),
+            commentInputTextView.leadingAnchor.constraint(equalTo: commentReplyBar.leadingAnchor, constant: BearySpace.md),
+            commentInputTextView.topAnchor.constraint(equalTo: commentReplyBar.topAnchor, constant: BearySpace.sm),
+            commentInputTextView.bottomAnchor.constraint(equalTo: commentReplyBar.bottomAnchor, constant: -BearySpace.sm),
+            commentReplyBarBottomConstraint,
+            commentReplyBarNarrowLeading,
+            commentReplyBarNarrowTrailing,
+        ].compactMap { $0 })
+        commentReplyBar.isHidden = true
+        updateCommentSendButton()
+    }
+
+    /// 评论区显隐与加载：仅作者本人可见；别人不拉数据、整区隐藏不占位。
+    /// 加载键含看者 id，账号切换后同一篇要重拉。
+    private func updateCommentsSection() {
+        guard isAuthor, let entryId = entry.id else {
+            commentsSectionStack.isHidden = true
+            commentReplyBar.isHidden = true
+            commentKeyboardInset = 0
+            commentReplyBarBottomConstraint?.constant = 0
+            applyCommentBottomInsets()
+            return
+        }
+        commentsSectionStack.isHidden = false
+        commentReplyBar.isHidden = false
+        let viewerId = SessionManager.shared.currentUser?.id ?? -1
+        let loadKey = entryId + "|" + String(viewerId)
+        if commentsLoadedKey != loadKey {
+            commentsLoadedKey = loadKey
+            loadComments(entryId: entryId)
+        }
+        renderComments()
+        applyCommentBottomInsets()
+    }
+
+    private func loadComments(entryId: String) {
+        BearyAPI.shared.fetchDiaryNotes(entryId: entryId) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success(let resp):
+                self.comments = resp.notes ?? []
+                self.renderComments()
+            case .failure:
+                BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            }
+        }
+    }
+
+    private func renderComments() {
+        for view in commentsListStack.arrangedSubviews {
+            commentsListStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        for note in comments {
+            commentsListStack.addArrangedSubview(makeCommentRow(note: note))
+        }
+        commentsListStack.isHidden = comments.isEmpty
+        commentsEmptyLabel.isHidden = !comments.isEmpty
+    }
+
+    private func makeCommentRow(note: BearyAPI.DiaryNote) -> UIView {
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.spacing = BearySpace.sm
+        row.alignment = .top
+        let textStack = UIStackView()
+        textStack.axis = .vertical
+        textStack.spacing = BearySpace.xs
+        textStack.alignment = .fill
+        let contentLabel = UILabel()
+        contentLabel.font = BearyDynamicType.diaryBodyFont()
+        contentLabel.textColor = BearyColors.ink
+        contentLabel.numberOfLines = 0
+        contentLabel.text = note.content
+        let timeLabel = UILabel()
+        timeLabel.font = BearyDynamicType.secondaryFont()
+        timeLabel.textColor = BearyColors.gray
+        timeLabel.text = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(note.createdAt) / 1000.0), timeZone: entry.diaryTimeZone)
+        textStack.addArrangedSubview(contentLabel)
+        textStack.addArrangedSubview(timeLabel)
+        let deleteButton = BearyHit44Button(type: .custom)
+        deleteButton.setImage(BearyFeedIconCache.image(named: "icon_trash", pointSize: 20), for: .normal)
+        deleteButton.tintColor = BearyColors.gray
+        deleteButton.accessibilityLabel = NSLocalizedString("detail.comments.delete", comment: "")
+        deleteButton.tag = note.id
+        deleteButton.addTarget(self, action: #selector(commentDeleteTapped(_:)), for: .touchUpInside)
+        deleteButton.bearyAddPressFeedback()
+        NSLayoutConstraint.activate([
+            deleteButton.widthAnchor.constraint(equalToConstant: 24),
+            deleteButton.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        row.addArrangedSubview(textStack)
+        row.addArrangedSubview(deleteButton)
+        return row
+    }
+
+    /// 发送钮显隐、占位显隐与输入框右缘约束同步切换（搜索框清空钮同款）：
+    /// 没字时发送钮藏、输入框钉条右缘满宽；有字时发送钮出现、输入框钉发送钮
+    /// 左缘收窄让位。
+    private func updateCommentSendButton() {
+        let hasText = !(commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        commentSendButton.isHidden = !hasText
+        commentPlaceholderLabel.isHidden = hasText
+        commentInputToBarTrailing?.isActive = !hasText
+        commentInputToSendLeading?.isActive = hasText
+    }
+
+    /// 输入框高度跟内容走（私信输入框 updateInputTextViewHeight 同款口径）：
+    /// 空态一行 50，随输入长高，到 5 行封顶后框内滚动（isScrollEnabled 已开）。
+    /// 只在高度变化时改约束，避免布局往复；长高时若已滑到底，offset 同量跟进、
+    /// 最后一行评论钉在原地（不在底部时不碰 offset，阅读位置保留）。
+    /// 框高变化后重算滚动区底内边距，最后一行不被条盖住。
+    private func updateCommentInputHeight() {
+        // 字号变了（Dynamic Type）先刷新上下内边距与占位顶距，再量高。
+        let verticalPad = commentInputVerticalPad
+        if commentInputTextView.textContainerInset.top != verticalPad || commentInputTextView.textContainerInset.bottom != verticalPad {
+            commentInputTextView.textContainerInset = UIEdgeInsets(top: verticalPad, left: BearySpace.lg, bottom: verticalPad, right: BearySpace.lg)
+            commentPlaceholderTopConstraint?.constant = verticalPad
+        }
+        let width = commentInputTextView.bounds.width
+        guard width > 0 else { return }
+        let font = commentInputTextView.font ?? BearyDynamicType.fieldFont()
+        let insets = commentInputTextView.textContainerInset.top + commentInputTextView.textContainerInset.bottom
+        let minHeight = Self.commentInputSingleLineHeight
+        let maxHeight = font.lineHeight * 5 + insets
+        let fitting = commentInputTextView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        let height = min(max(fitting, minHeight), maxHeight)
+        guard let constraint = commentInputHeightConstraint, constraint.constant != height else { return }
+        let delta = height - constraint.constant
+        let maxOffsetBefore = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
+        let atBottom = scrollView.contentOffset.y >= maxOffsetBefore - 1
+        constraint.constant = height
+        view.layoutIfNeeded()
+        applyCommentBottomInsets()
+        if atBottom {
+            let maxOffsetAfter = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
+            scrollView.contentOffset.y = min(max(0, scrollView.contentOffset.y + delta), maxOffsetAfter)
+        }
+    }
+
+    @objc private func commentSendTapped() {
+        sendComment()
+    }
+
+    private func sendComment() {
+        guard let entryId = entry.id else { return }
+        let text = (commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        commentInputTextView.text = ""
+        updateCommentSendButton()
+        updateCommentInputHeight()
+        commentInputTextView.resignFirstResponder()
+        // 乐观更新：先落行，失败回滚（与点赞同款口径）。
+        commentTempId -= 1
+        let temp = BearyAPI.DiaryNote(id: commentTempId, content: text, createdAt: Int(Date().timeIntervalSince1970 * 1000))
+        comments.append(temp)
+        renderComments()
+        BearyAPI.shared.createDiaryNote(entryId: entryId, content: text) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success(let resp):
+                if let note = resp.note, let idx = self.comments.firstIndex(where: { $0.id == temp.id }) {
+                    self.comments[idx] = note
+                    self.renderComments()
+                }
+            case .failure:
+                self.comments.removeAll(where: { $0.id == temp.id })
+                self.renderComments()
+                BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            }
+        }
+    }
+
+    @objc private func commentDeleteTapped(_ sender: UIButton) {
+        let noteId = sender.tag
+        guard let idx = comments.firstIndex(where: { $0.id == noteId }) else { return }
+        let removed = comments[idx]
+        comments.remove(at: idx)
+        renderComments()
+        BearyAPI.shared.deleteDiaryNote(noteId: noteId) { [weak self] result in
+            guard let self = self else { return }
+            if case .failure = result {
+                self.comments.insert(removed, at: min(idx, self.comments.count))
+                self.renderComments()
+                BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            }
+        }
+    }
+
+    // 回复条跟键盘走（编辑资料页同款口径：只算键盘与滚动区底边的实际遮挡）：
+    // 条底约束上抬遮挡高；滚动区底内边距 = 遮挡 + 条高 + 16，滑到底最后一行
+    // 评论不被条盖住；键盘弹起时滚到底，让最新一条评论露在条上方。
+    @objc private func commentKeyboardWillShow(_ note: Notification) {
+        guard commentInputTextView.isFirstResponder,
+              let value = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
+        applyCommentKeyboard(note: note, keyboardFrame: view.convert(value.cgRectValue, from: nil))
+    }
+
+    @objc private func commentKeyboardWillChangeFrame(_ note: Notification) {
+        guard commentInputTextView.isFirstResponder,
+              let value = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
+        applyCommentKeyboard(note: note, keyboardFrame: view.convert(value.cgRectValue, from: nil))
+    }
+
+    private func applyCommentKeyboard(note: Notification, keyboardFrame: CGRect) {
+        let scrollBottom = scrollView.frame.maxY
+        let reachesBottom = keyboardFrame.maxY >= scrollBottom && keyboardFrame.minY < scrollBottom
+        commentKeyboardInset = reachesBottom ? max(0, scrollBottom - keyboardFrame.minY) : 0
+        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? BearyMotion.normal
+        let curveValue = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? UIView.AnimationCurve.easeInOut.rawValue
+        let options = UIView.AnimationOptions(rawValue: UInt(curveValue << 16))
+        UIView.animate(withDuration: duration, delay: 0, options: [options, .beginFromCurrentState], animations: {
+            self.commentReplyBarBottomConstraint?.constant = -self.commentKeyboardInset
+            self.view.layoutIfNeeded()
+            self.applyCommentBottomInsets()
+            let bottomOffset = max(0, self.scrollView.contentSize.height - self.scrollView.bounds.height + self.scrollView.contentInset.bottom)
+            self.scrollView.setContentOffset(CGPoint(x: 0, y: bottomOffset), animated: false)
+        })
+    }
+
+    @objc private func commentKeyboardWillHide(_ note: Notification) {
+        commentKeyboardInset = 0
+        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? BearyMotion.normal
+        let curveValue = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? UIView.AnimationCurve.easeInOut.rawValue
+        let options = UIView.AnimationOptions(rawValue: UInt(curveValue << 16))
+        UIView.animate(withDuration: duration, delay: 0, options: [options, .beginFromCurrentState], animations: {
+            self.commentReplyBarBottomConstraint?.constant = 0
+            self.view.layoutIfNeeded()
+            self.applyCommentBottomInsets()
+        })
+    }
+
+    /// 滚动区底内边距唯一写点：键盘遮挡 + 回复条高 + 16（条可见时）。
+    private func applyCommentBottomInsets() {
+        let barReserve: CGFloat = commentReplyBar.isHidden ? 0 : commentReplyBarHeight + BearySpace.md
+        let total = commentKeyboardInset + barReserve
+        scrollView.contentInset.bottom = total
+        scrollView.verticalScrollIndicatorInsets.bottom = total
+    }
+
+    /// 回复条实测高（未布局时按版式值算：上下各 8＋输入框 50）。
+    private var commentReplyBarHeight: CGFloat {
+        let measured = commentReplyBar.bounds.height
+        return measured > 0 ? measured : BearySpace.sm * 2 + 50
+    }
+
     /// 作者行上抬量：名字墨顶（cap 顶）贴头像顶所需的上抬值。
     /// 行内 .firstBaseline 栈的公共基线由皇冠容器定（纯 UIView、基线即底边，
     /// 高 == 名字钮高），名字钮顶比行顶低 (钮高 − ascender)，墨顶再低
@@ -1549,6 +1942,8 @@ final class BearyDetailViewController: UIViewController {
         // 操作行→回应行 12（ChatGPT 间距跟进，#904 为 10）。
         bodyStack.setCustomSpacing(12, after: actionStack)
         bodyStack.setCustomSpacing(12, after: guestPromptButton)
+        // 回应行→评论区 20（评论区仅作者本人可见，藏时栈自动压零）。
+        bodyStack.setCustomSpacing(BearySpace.xl, after: emoteFlowView)
     }
 
     /// 内容区（头像 + 头行 + 正文栈 + 小地球 + 底线）整体显隐：占位／失败态整藏，
@@ -1847,6 +2242,7 @@ final class BearyDetailViewController: UIViewController {
         renderQuote()
         refreshActionRow()
         renderEmotes()
+        updateCommentsSection()
         updateDiaryStackSpacing()
     }
 
@@ -4259,5 +4655,22 @@ extension BearyEmotePostersViewController: UITableViewDataSource, UITableViewDel
         let cell = tableView.dequeueReusableCell(withIdentifier: "BearyEmotePosterRowCell", for: indexPath) as! BearyEmotePosterRowCell
         cell.configure(user: users[indexPath.row])
         return cell
+    }
+}
+
+// MARK: - UITextViewDelegate（详情页评论输入框）
+
+extension BearyDetailViewController: UITextViewDelegate {
+    func textViewDidChange(_ textView: UITextView) {
+        guard textView === commentInputTextView else { return }
+        updateCommentSendButton()
+        updateCommentInputHeight()
+    }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        guard textView === commentInputTextView else { return true }
+        let current = textView.text ?? ""
+        guard let swiftRange = Range(range, in: current) else { return true }
+        return current.replacingCharacters(in: swiftRange, with: text).count <= 2000
     }
 }
