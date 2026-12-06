@@ -7,6 +7,9 @@ import UIKit
 /// 今天在最右列，未来的点不画、不可点。颜色墨色五档（0 篇为空点，
 /// 1 / 2 / 3 / 4+ 篇逐档加深）；月份名在点阵上方、标题行右侧“少 → 多”
 /// 图例（圆点）；模块内不写篇数/天数/连续天。
+/// 圆点 16pt 固定：27 周总宽 536pt，超出卡宽时点阵区横向滚
+///（月份名跟随圆点一起滚，图例固定在标题行不动）；
+/// 首次露最近几周（含今天在最右列），往左滑看更早的周。
 /// 模块本身 surface1 底、无描边，与同页其他模块（写作统计等）统一。
 ///
 /// HorizonCalendar 核实结论（2026-11-06，见 PR 描述）：该库按月分块布局，
@@ -32,6 +35,10 @@ final class BearyHeatmapView: UIView {
     /// 窗口最少周数。
     static let minWeeks = 12
     static let daysPerWeek = 7
+    /// 圆点边长（固定，不随屏宽变）与圆点间距（横向与纵向同值）。
+    /// 16pt 圆点＋4pt 间距：27 周总宽 536pt，393pt 屏上可见约 329pt，
+    /// 超出部分在点阵区内横向滑动看（月份名跟随圆点一起滚）。
+    private static let cellSize: CGFloat = 16
     /// 圆点间距（横向与纵向同值）。
     private static let gap: CGFloat = 4
     /// 月份名行高与格区间距。
@@ -53,8 +60,16 @@ final class BearyHeatmapView: UIView {
         return label
     }()
 
+    /// 点阵区横向滚动：月份名＋189 个圆点都在滚动内容里；
+    /// 图例在点阵区外（标题行右侧），固定不动。卡片外宽不变，只点阵区内部滚。
+    private let gridScrollView = UIScrollView()
     private let gridArea = BearyHeatmapGridView()
     private var gridAreaHeightConstraint: NSLayoutConstraint?
+    /// 点阵区内容宽（随 visibleWeeks 变）：gridArea 在滚动视图里的定宽。
+    private var gridAreaWidthConstraint: NSLayoutConstraint?
+    /// 首次布局时把滚动位置放到最右端（最近几周，含今天）；
+    /// 只设一次，之后不干预用户滚过的位置（旋转／字号变化也不拉回）。
+    private var hasSetInitialContentOffset = false
     private var monthLabels: [UILabel] = []
     private var dayButtons: [UIButton] = []
     /// 与 dayButtons 一一对应：该点的北京日 key；未来格为空串（按钮隐藏、不可点）。
@@ -98,8 +113,17 @@ final class BearyHeatmapView: UIView {
         clipsToBounds = true
 
         addSubview(titleLabel)
+        gridScrollView.translatesAutoresizingMaskIntoConstraints = false
+        // 横向滚动配置：不显示滚动条（右缘被截断的圆点本身就是可滑的信号），
+        // 方向锁定防斜滑；点按立即反馈，不等滚动判定就下发触摸，
+        // 拖动起手后滚动视图照常取消按钮触摸（圆点无 highlighted 样式，无闪烁）。
+        gridScrollView.showsHorizontalScrollIndicator = false
+        gridScrollView.showsVerticalScrollIndicator = false
+        gridScrollView.isDirectionalLockEnabled = true
+        gridScrollView.delaysContentTouches = false
+        addSubview(gridScrollView)
         gridArea.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(gridArea)
+        gridScrollView.addSubview(gridArea)
         addSubview(legendStack)
 
         // 月份名（每列首日换月时一个，最多 7 个，位置在 layoutSubviews 里按列算）。
@@ -128,7 +152,7 @@ final class BearyHeatmapView: UIView {
             buttonDayKeys.append("")
             gridArea.addSubview(button)
         }
-        // 点按按最近圆点中心命中：圆点直径约 10pt，手指点不准，落在点间
+        // 点按按最近圆点中心命中：圆点直径 16pt，手指点不准，落在点间
         // 缝隙也算最近那点；手势只接点阵上的轻点。读屏激活走 gridArea 的
         // accessibilityActivate（打开当前周的第一天），不经过按钮。
         let gridTap = UITapGestureRecognizer(target: self, action: #selector(gridTapped(_:)))
@@ -181,17 +205,22 @@ final class BearyHeatmapView: UIView {
 
         let gridHeight = gridArea.heightAnchor.constraint(equalToConstant: 0)
         gridAreaHeightConstraint = gridHeight
+        let gridWidth = gridArea.widthAnchor.constraint(equalToConstant: 0)
+        gridAreaWidthConstraint = gridWidth
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 12),
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             titleLabel.trailingAnchor.constraint(equalTo: legendStack.leadingAnchor, constant: -8),
-            gridArea.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
-            gridArea.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            gridArea.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            gridScrollView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
+            gridScrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            gridScrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            gridScrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            gridArea.topAnchor.constraint(equalTo: gridScrollView.topAnchor),
+            gridArea.leadingAnchor.constraint(equalTo: gridScrollView.leadingAnchor),
             gridHeight,
+            gridWidth,
             legendStack.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             legendStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            gridArea.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
         ])
     }
 
@@ -382,13 +411,29 @@ final class BearyHeatmapView: UIView {
         super.layoutSubviews()
         let areaWidth = bounds.width - 28
         guard areaWidth > 0 else { return }
-        let gridWidth = areaWidth
-        let cell = (gridWidth - CGFloat(visibleWeeks - 1) * Self.gap) / CGFloat(visibleWeeks)
-        guard cell > 0 else { return }
+        // 圆点固定 16pt，不随屏宽算；内容总宽 536pt（27 周），
+        // 393pt 屏上可见约 329pt，超出部分横向滚。
+        let cell = Self.cellSize
         gridCellSize = cell
+        let contentWidth = CGFloat(visibleWeeks) * cell + CGFloat(visibleWeeks - 1) * Self.gap
         let gridHeight = Self.monthRowHeight + Self.monthGridGap + CGFloat(Self.daysPerWeek) * cell + CGFloat(Self.daysPerWeek - 1) * Self.gap
         if gridAreaHeightConstraint?.constant != gridHeight {
             gridAreaHeightConstraint?.constant = gridHeight
+        }
+        if gridAreaWidthConstraint?.constant != contentWidth {
+            gridAreaWidthConstraint?.constant = contentWidth
+        }
+        let contentSize = CGSize(width: contentWidth, height: gridHeight)
+        if gridScrollView.contentSize != contentSize {
+            gridScrollView.contentSize = contentSize
+        }
+        if !hasSetInitialContentOffset {
+            hasSetInitialContentOffset = true
+            // 首次只露最近几周（含今天在最右列），往左滑看更早的周。
+            // 视口宽直接按自身 bounds 算（滚动视图左右各 16）：layoutSubviews
+            // 里自身 bounds 已定，子视图的 frame 此时还未必排好。
+            let viewportWidth = bounds.width - 32
+            gridScrollView.contentOffset = CGPoint(x: max(0, contentWidth - viewportWidth), y: 0)
         }
         let gridX: CGFloat = 0
         let gridTop = Self.monthRowHeight + Self.monthGridGap
@@ -403,7 +448,7 @@ final class BearyHeatmapView: UIView {
             if previousMonth == cellDate.1 { continue }
             previousMonth = cellDate.1
             let x = gridX + CGFloat(col) * (cell + Self.gap)
-            if x + 30 > areaWidth { continue }
+            if x + 30 > contentWidth { continue }
             guard monthLabelIndex < monthLabels.count else { continue }
             let label = monthLabels[monthLabelIndex]
             monthLabelIndex += 1
@@ -434,7 +479,8 @@ final class BearyHeatmapView: UIView {
     /// 点阵轻点：取离触点最近的可见圆点中心。阈值 0.75 个 pitch：点阵内任意点
     /// 到最近中心的距离上限是半条对角线（≈0.71 pitch），阈值刚好盖住整个
     /// 点阵、再带一点点 fat-finger 余量；点到月份名区的按压离各点
-    /// 中心都超过阈值，不触发。
+    /// 中心都超过阈值，不触发。触点按滚动内容坐标算（location(in:) 已含
+    /// contentOffset），与圆点 frame 同一坐标系。
     @objc private func gridTapped(_ gesture: UITapGestureRecognizer) {
         let point = gesture.location(in: gridArea)
         let pitch = gridCellSize + Self.gap
