@@ -829,19 +829,9 @@ final class BearyFriendsViewController: UIViewController, UITableViewDelegate, U
 
 private final class BearyFriendCell: UITableViewCell {
 
-    // C3：头像走统一 BearyAvatarView（44 圆角 22、首字母占位、失败重试内含）。
-    private let avatarView = BearyAvatarView()
-    private let nameLabel = UILabel()
-    private let handleLabel = UILabel()
-    /// 名字＋handle 纵向栈：整块相对头像垂直居中（约束见 init）。
-    private let textStack: UIStackView = {
-        let stack = UIStackView()
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .vertical
-        stack.spacing = 1
-        stack.alignment = .fill
-        return stack
-    }()
+    // 用户行走共享 BearyUserRowView（头像 44＋名字＋handle 竖栈＋尾部 ⋯ 钮槽位；
+    // 布局与字号三处共用，⋯ 钮与分隔线仍归本 cell）。
+    private lazy var userRowView: BearyUserRowView = BearyUserRowView(trailingView: moreButton, avatarPin: .centered)
     private let separatorView = UIView()
     private var moreHandler: ((UIButton) -> Void)?
 
@@ -861,46 +851,16 @@ private final class BearyFriendCell: UITableViewCell {
         backgroundColor = BearyColors.bg
         selectionStyle = .none
 
-        avatarView.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.font = BearyDynamicType.cardTitleFont()
-        nameLabel.adjustsFontForContentSizeCategory = true
-        nameLabel.textColor = BearyColors.ink
-        nameLabel.numberOfLines = 1
-        handleLabel.translatesAutoresizingMaskIntoConstraints = false
-        handleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
-        handleLabel.adjustsFontForContentSizeCategory = true
-        handleLabel.textColor = BearyColors.gray
-        handleLabel.numberOfLines = 1
-
+        userRowView.translatesAutoresizingMaskIntoConstraints = false
         separatorView.translatesAutoresizingMaskIntoConstraints = false
         separatorView.backgroundColor = BearyColors.line
-        contentView.addSubview(avatarView)
-        textStack.addArrangedSubview(nameLabel)
-        textStack.addArrangedSubview(handleLabel)
-        contentView.addSubview(textStack)
-        contentView.addSubview(moreButton)
+        contentView.addSubview(userRowView)
         contentView.addSubview(separatorView)
-        // 名字＋handle 整块相对头像垂直居中：栈 centerY 钉头像 centerY（999，
-        // 大字号下上下守卫先 binding 时让位；守卫对称故回落时仍居中）；
-        // 无 handle 时栈自动收起单行名字，同样居中。行高仍由头像与栈共同决定，
-        // 头像垂直居中、上下各留最小 14（行高下限 72 兜底）。
-        let textStackCenterY = textStack.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor)
-        textStackCenterY.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            avatarView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            avatarView.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 14),
-            avatarView.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -14),
-            avatarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
-            avatarView.widthAnchor.constraint(equalToConstant: 44),
-            avatarView.heightAnchor.constraint(equalToConstant: 44),
-            textStackCenterY,
-            textStack.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: 14),
-            textStack.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -14),
-            textStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 71),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -8),
-            moreButton.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            moreButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            userRowView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            userRowView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            userRowView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            userRowView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             moreButton.widthAnchor.constraint(equalToConstant: 44),
             moreButton.heightAnchor.constraint(equalToConstant: 44),
             // 审计低风险项：行底 0.5pt 分隔线（与日记行底边同口径）。
@@ -922,10 +882,10 @@ private final class BearyFriendCell: UITableViewCell {
         // 近 0 的 alpha / 位移带进下一行，行在数据源里、屏上却看不见。
         alpha = 1
         transform = .identity
-        nameLabel.text = nil
-        avatarView.reset()
-        handleLabel.text = nil
-        handleLabel.isHidden = true
+        userRowView.nameLabel.text = nil
+        userRowView.avatarView.reset()
+        userRowView.handleLabel.text = nil
+        userRowView.handleLabel.isHidden = true
         moreHandler = nil
     }
 
@@ -941,17 +901,17 @@ private final class BearyFriendCell: UITableViewCell {
         } else {
             displayName = NSLocalizedString("emote.posters.fallback_display_name", comment: "")
         }
-        nameLabel.text = displayName
+        userRowView.nameLabel.text = displayName
         if let handle = user.handle, !handle.isEmpty {
-            handleLabel.text = "@\(handle)"
-            handleLabel.isHidden = false
+            userRowView.handleLabel.text = String(format: NSLocalizedString("user.handle_format", comment: ""), handle)
+            userRowView.handleLabel.isHidden = false
         } else {
-            handleLabel.text = nil
-            handleLabel.isHidden = true
+            userRowView.handleLabel.text = nil
+            userRowView.handleLabel.isHidden = true
         }
         // C3：头像加载/占位/重试全走 BearyAvatarView（与旧 configure 同口径：
         // 有图加载、无图首字母占位、失败占位＋重试；复用前 reset 已清旧任务）。
-        avatarView.configure(displayName: displayName, avatarURL: user.avatarUrl.flatMap { BearyImageURLs.avatarURL($0) }, ownerID: user.id)
+        userRowView.avatarView.configure(displayName: displayName, avatarURL: user.avatarUrl.flatMap { BearyImageURLs.avatarURL($0) }, ownerID: user.id)
     }
 
     @objc private func moreTapped() {

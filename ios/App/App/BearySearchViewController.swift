@@ -3557,15 +3557,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         row.layer.cornerRadius = BearyCorners.single
         row.layer.masksToBounds = true
 
-        let avatarView = BearyAvatarView()
-        avatarView.translatesAutoresizingMaskIntoConstraints = false
-
+        // 用户行走共享 BearyUserRowView（头像 44＋名字＋handle 竖栈＋尾部
+        // chevron 槽位；label 类仍用本页的 BearyRoundedMarkLabel，作参数传入）。
         let nameLabel = BearyRoundedMarkLabel()
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.adjustsFontForContentSizeCategory = true
-        nameLabel.font = BearyDynamicType.cardTitleFont()
-        nameLabel.textColor = BearyColors.ink
-        nameLabel.numberOfLines = 1
         nameLabel.clipsToBounds = true
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
@@ -3586,17 +3580,14 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         nameRowStack.alignment = .center
 
         let handleLabel = BearyRoundedMarkLabel()
-        handleLabel.translatesAutoresizingMaskIntoConstraints = false
-        handleLabel.adjustsFontForContentSizeCategory = true
-        handleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
-        handleLabel.textColor = BearyColors.gray
-        handleLabel.numberOfLines = 1
         handleLabel.clipsToBounds = true
 
         let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
-        chevron.translatesAutoresizingMaskIntoConstraints = false
         chevron.tintColor = BearyColors.gray
         chevron.contentMode = .scaleAspectFit
+
+        // 名字槽位传 nameRowStack（名字＋Plus 皇冠横栈），皇冠隐藏时栈内自动塌为零宽，布局与 main 同款。
+        let userRow = BearyUserRowView(nameLabel: nameLabel, handleLabel: handleLabel, nameView: nameRowStack, trailingView: chevron)
 
         let displayName = userDisplayName(user: user)
         nameLabel.attributedText = highlightedText(displayName, query: query, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink)
@@ -3608,24 +3599,12 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         } else {
             handleLabel.isHidden = true
         }
-        // C3：头像加载/占位/重试全走 BearyAvatarView；日记首图走共享
-        // bearyFeedLoadImage（BearyFeedRetryButton），见 makeEntryRow。
-        avatarView.configure(displayName: displayName, avatarURL: user.avatarUrl.flatMap { BearyImageURLs.avatarURL($0) })
+        // C3：头像加载/占位/重试全走 BearyAvatarView（日记首图仍走
+        // BearySearchImageRetry，不动；imageRetryHolders 只剩首图槽位）。
+        userRow.avatarView.configure(displayName: displayName, avatarURL: user.avatarUrl.flatMap { BearyImageURLs.avatarURL($0) })
 
-        // 文字块相对头像垂直居中：名字＋handle 进竖栈（间距 1 不变），栈中心锚头像
-        // 中心；无 handle 时栈自动塌掉 handle 行，单行名字同样居中（原顶钉
-        // row.top + 14 令块顶贴头像顶、块比头像矮，上面挤、下面空）。
-        let textStack = UIStackView()
-        textStack.translatesAutoresizingMaskIntoConstraints = false
-        textStack.axis = .vertical
-        textStack.spacing = 1
-        textStack.alignment = .fill
-        textStack.addArrangedSubview(nameRowStack)
-        textStack.addArrangedSubview(handleLabel)
-
-        row.addSubview(avatarView)
-        row.addSubview(textStack)
-        row.addSubview(chevron)
+        userRow.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(userRow)
         // G3-S1 修红：withPriority 是 BearyOnboardingViewController.swift 里
         // private extension 的成员，跨文件不可见；改卡片作者行同款直接设 priority。
         let crownWidth = crownView.widthAnchor.constraint(equalToConstant: 19)
@@ -3637,18 +3616,10 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         let crownWrapHeight = crownWrapView.heightAnchor.constraint(equalTo: nameLabel.heightAnchor)
         crownWrapHeight.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            avatarView.topAnchor.constraint(equalTo: row.topAnchor, constant: 14),
-            // R6-1：底部改为 ≤，行高不再锁死 72pt；大字号下由文字栈撑高，默认仍 72pt。
-            avatarView.bottomAnchor.constraint(lessThanOrEqualTo: row.bottomAnchor, constant: -14),
-            avatarView.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
-            avatarView.widthAnchor.constraint(equalToConstant: 44),
-            avatarView.heightAnchor.constraint(equalToConstant: 44),
-            textStack.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor),
-            textStack.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 71),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -8),
-            textStack.bottomAnchor.constraint(lessThanOrEqualTo: row.bottomAnchor, constant: -14),
-            chevron.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            chevron.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -16),
+            userRow.topAnchor.constraint(equalTo: row.topAnchor),
+            userRow.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            userRow.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            userRow.bottomAnchor.constraint(equalTo: row.bottomAnchor),
             chevron.widthAnchor.constraint(equalToConstant: 16),
             chevron.heightAnchor.constraint(equalToConstant: 16),
             // 8-15：用户行最小 44 高约束（现行行高 72，视觉不变，只保热区下限）。
@@ -3688,7 +3659,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 followButton.centerYAnchor.constraint(equalTo: row.centerYAnchor),
                 followButton.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -8),
                 followButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
-                textStack.trailingAnchor.constraint(lessThanOrEqualTo: followButton.leadingAnchor, constant: -8),
+                nameRowStack.trailingAnchor.constraint(lessThanOrEqualTo: followButton.leadingAnchor, constant: -8),
+                handleLabel.trailingAnchor.constraint(lessThanOrEqualTo: followButton.leadingAnchor, constant: -8),
             ])
             followButtonUserIds[followButton] = userId
             followButtonsByUserId[userId] = followButton

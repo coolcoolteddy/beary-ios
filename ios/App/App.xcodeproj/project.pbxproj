@@ -86,6 +86,7 @@
 		29B8437C3592AC04DEE546F4 /* BearyInputSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DE8B7BB18B944E96F0FB0B5 /* BearyInputSheet.swift */; };
 		23D88D2D590450808C9EF6BE /* BearyStateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4373B88D3E61CD26A7F93F7F /* BearyStateView.swift */; };
 		8B953B521BC24EF1807184F7 /* BearyAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A147B76F8584FBF96D83CFD /* BearyAvatarView.swift */; };
+		E717A782DC11E3C55F4FE939 /* BearyUserRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9882282D61F0978F87732BFA /* BearyUserRowView.swift */; };
 		5FF297D2E2804166BA8159B5 /* BearyDiaryCardCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0D12B066C04B3780DCF797 /* BearyDiaryCardCell.swift */; };
 		FFA3CE81CEECC642F5B26FC0 /* BearyDiaryBookStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50291B980C23514B17FAB267 /* BearyDiaryBookStore.swift */; };
 		EDE3E5E4168B5FD2D80220DC /* BearyDiaryBooksViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A97E90572F459641C48A4107 /* BearyDiaryBooksViewController.swift */; };
@@ -882,6 +883,7 @@
 		4DE8B7BB18B944E96F0FB0B5 /* BearyInputSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyInputSheet.swift; sourceTree = "<group>"; };
 		4373B88D3E61CD26A7F93F7F /* BearyStateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyStateView.swift; sourceTree = "<group>"; };
 		1A147B76F8584FBF96D83CFD /* BearyAvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAvatarView.swift; sourceTree = "<group>"; };
+		9882282D61F0978F87732BFA /* BearyUserRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyUserRowView.swift; sourceTree = "<group>"; };
 		BD0D12B066C04B3780DCF797 /* BearyDiaryCardCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardCell.swift; sourceTree = "<group>"; };
 		50291B980C23514B17FAB267 /* BearyDiaryBookStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryBookStore.swift; sourceTree = "<group>"; };
 		A97E90572F459641C48A4107 /* BearyDiaryBooksViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryBooksViewController.swift; sourceTree = "<group>"; };
@@ -1669,6 +1671,7 @@
 				4DE8B7BB18B944E96F0FB0B5 /* BearyInputSheet.swift */,
 				4373B88D3E61CD26A7F93F7F /* BearyStateView.swift */,
 				1A147B76F8584FBF96D83CFD /* BearyAvatarView.swift */,
+				9882282D61F0978F87732BFA /* BearyUserRowView.swift */,
 				BD0D12B066C04B3780DCF797 /* BearyDiaryCardCell.swift */,
 				50291B980C23514B17FAB267 /* BearyDiaryBookStore.swift */,
 				A97E90572F459641C48A4107 /* BearyDiaryBooksViewController.swift */,
@@ -3165,6 +3168,7 @@
 				29B8437C3592AC04DEE546F4 /* BearyInputSheet.swift in Sources */,
 				23D88D2D590450808C9EF6BE /* BearyStateView.swift in Sources */,
 				8B953B521BC24EF1807184F7 /* BearyAvatarView.swift in Sources */,
+				E717A782DC11E3C55F4FE939 /* BearyUserRowView.swift in Sources */,
 				5FF297D2E2804166BA8159B5 /* BearyDiaryCardCell.swift in Sources */,
 				FFA3CE81CEECC642F5B26FC0 /* BearyDiaryBookStore.swift in Sources */,
 				EDE3E5E4168B5FD2D80220DC /* BearyDiaryBooksViewController.swift in Sources */,
