@@ -2457,7 +2457,7 @@ final class BearyDetailViewController: UIViewController {
         }
     }
 
-    /// L-03：收藏数标题＋显式宽（setLikeTitle 同款；0 仍走 setTitle(nil)＋宽只剩图标宽）。
+    /// 收藏标题＋显式宽（setLikeTitle 同款；计数已删，恒传 nil，宽只剩图标宽）。
     private func setBookmarkTitle(_ title: String?, width: CGFloat) {
         let oldWidth = bookmarkButtonWidthConstraint?.constant ?? width
         bookmarkButtonWidthConstraint?.constant = width
@@ -2477,10 +2477,10 @@ final class BearyDetailViewController: UIViewController {
         }
     }
 
-    /// 点赞点亮走红色、收藏点亮走金色，与现有先行反馈口径；数字只 setTitle，不重建行。
+    /// 点赞点亮走红色、收藏点亮走金色，与现有先行反馈口径。
     /// 批 B 操作行（首页同款）：赞左、收藏紧邻赞右、分享钉右缘，无回应钮；
-    /// 收藏图标＋数字（无中文标签，L-03）。
-    /// 2026-12-06 本地优先收窄：点赞计数全删，只留爱心开关（图标宽即按钮宽）。
+    /// 点赞／收藏只留图标，不显示计数（无中文标签）。
+    /// 2026-12-06 本地优先收窄：点赞／收藏计数全删，只留图标开关（图标宽即按钮宽）。
     private func refreshActionRow() {
         if isGuest {
             actionStack.isHidden = true
@@ -2504,21 +2504,14 @@ final class BearyDetailViewController: UIViewController {
         likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .highlighted)
 
         let bookmarked = entry.bookmarkedByMe ?? false
-        let bookmarkCount = entry.bookmarkCount ?? 0
         let bookmarkImage = BearyFeedIconCache.image(named: bookmarked ? "icon_bookmark_fill" : "icon_bookmark", pointSize: 24)
             ?? BearyFeedIconCache.image(named: "icon_bookmark", pointSize: 24)
         bookmarkButton.setImage(bookmarkImage, for: .normal)
         bookmarkButton.tintColor = bookmarked ? BearyColors.bookmarkGold : BearyColors.gray
         bookmarkButton.setTitleColor(bookmarked ? BearyColors.bookmarkGold : BearyColors.gray, for: .normal)
-        // L-03：收藏数统一为图标＋数字（时间线／卡片同款；0 隐藏数字、只留图标）。
+        // 2026-12-06 本地优先收窄：收藏计数全删，只留书签开关（点赞同款；图标宽即按钮宽）。
         let bookmarkImageWidth = bookmarkImage?.size.width ?? 24
-        if bookmarkCount <= 0 {
-            setBookmarkTitle(nil, width: bookmarkImageWidth)
-        } else {
-            let bookmarkTitleText = "\(bookmarkCount)"
-            let bookmarkTitleWidth = ceil((bookmarkTitleText as NSString).size(withAttributes: [NSAttributedString.Key.font: bookmarkButton.titleLabel?.font ?? BearyDynamicType.tabularDigitsFont(ofSize: 14)]).width)
-            setBookmarkTitle(bookmarkTitleText, width: bookmarkImageWidth + 6 + bookmarkTitleWidth)
-        }
+        setBookmarkTitle(nil, width: bookmarkImageWidth)
         let labels = BearyActionAccessibility.labels(liked: liked, bookmarked: bookmarked)
         likeButton.accessibilityLabel = labels.like
         bookmarkButton.accessibilityLabel = labels.bookmark
