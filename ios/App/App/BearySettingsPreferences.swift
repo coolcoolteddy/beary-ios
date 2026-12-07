@@ -22,6 +22,25 @@ enum BearyDataSaver {
     }
 }
 
+/// 局域网同步开关（局域网同步页，总开关，默认关）。
+/// 本机偏好，不同设备各开各的：不记 BearySettingsSync、不调服务端
+/// （开关本身不同步；设置同步白名单也不收它）。开后局域网同步页起停
+/// BearyLANSync 会话；启动时接线（冷启动/登录后起会话）归路由片。
+enum BearyLANSyncEnabled {
+    private static let key = "beary_lan_sync_enabled"
+    static let didChangeNotification = Notification.Name("bearyLANSyncEnabledDidChange")
+
+    static var isEnabled: Bool {
+        UserDefaults.standard.bool(forKey: key)
+    }
+
+    static func setEnabled(_ enabled: Bool) {
+        guard enabled != isEnabled else { return }
+        UserDefaults.standard.set(enabled, forKey: key)
+        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+    }
+}
+
 /// 高画质图片（数据用量页）：在什么网络下拉原图。
 /// cellularOrWifi = 使用蜂窝或无线网络；wifiOnly = 仅无线网络；off = 关闭。
 /// 关闭时时间线/详情只下缩略图（与流量节省程序同款缩略图路径），点开大图也不下原图。

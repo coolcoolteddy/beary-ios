@@ -1,0 +1,607 @@
+import Foundation
+import Network
+
+// ===== 局域网同步设置模型（LAN piece 3）=====
+// 设置专页的逻辑层：会话持有、配对流程状态机、同步状态存取与文案组合。
+// 本文件只依赖 Foundation + Network + piece 1 的传输/配对类型，
+// 不碰任何 UIKit——测试 target 直接编它（见 BearyLANSyncSettingsTests）。
+// 文案一律走 Localizable.xcstrings（settings.lan_sync.*），
+// 日期由调用方先用 BearyText.monthDayHourMinuteFormatter 排成串再传进来，
+// 本文件不直接碰日期格式（测试 target 里没有 BearyText）。
+
+// MARK: - 会话持有（App 内唯一的 BearyLANSync 实例）
+
+/// BearyLANSync 的最小会话口径：起停 + 在线状态 + 对端上下线。
+/// 路由片复用同一持有（起停与选路走同一实例，不另起第二份监听/浏览）。
+protocol BearyLANSyncSessioning: AnyObject {
+    var isAvailable: Bool { get }
+    var onAvailabilityChanged: ((Bool) -> Void)? { get set }
+    var onPeerConnected: ((BearyLANSync.PeerInfo) -> Void)? { get set }
+    var onPeerDisconnected: ((String) -> Void)? { get set }
+    func start(accountId: Int)
+    func stop()
+}
+
+/// App 内唯一的 LAN 会话：同一账号只建一个 BearyLANSync 实例，
+/// 切号时停旧的、建新的；开关关了只停监听/浏览，不丢配对记录。
+final class BearyLANSyncSession: BearyLANSyncSessioning {
+    static let shared = BearyLANSyncSession()
+
+    private var sync: BearyLANSync?
+    private var accountId: Int?
+
+    var onAvailabilityChanged: ((Bool) -> Void)?
+    var onPeerConnected: ((BearyLANSync.PeerInfo) -> Void)?
+    var onPeerDisconnected: ((String) -> Void)?
+
+    var isAvailable: Bool { sync?.isAvailable ?? false }
+
+    private init() {}
+
+    func start(accountId: Int) {
+        if self.accountId != accountId || sync == nil {
+            let fresh = BearyLANSync(
+                accountId: accountId,
+                peerServer: BearyLANLocalStoreServer(accountId: accountId)
+            )
+            fresh.onAvailabilityChanged = { [weak self] available in
+                self?.onAvailabilityChanged?(available)
+            }
+            fresh.onPeerConnected = { [weak self] info in
+                self?.onPeerConnected?(info)
+            }
+            fresh.onPeerDisconnected = { [weak self] peerDeviceId in
+                self?.onPeerDisconnected?(peerDeviceId)
+            }
+            sync?.stop()
+            sync = fresh
+            self.accountId = accountId
+        }
+        sync?.start()
+    }
+
+    func stop() {
+        sync?.stop()
+    }
+}
+
+// MARK: - 同步状态存取（上次局域网同步，按对端记）
+
+/// 上次局域网同步时间：按（账号，对端设备）记，路由片在 LAN 同步
+/// 完成/失败时调 noteSyncCompleted / noteSyncFailed 写，设置页只读。
+/// 云同步的上次时间不走这里（BearyEntrySync.lastCombinedSyncDate）。
+/// 失败只记时间不记原因——原因由 BearyEntrySync 的失败腿即时给出。
+final class BearyLANSyncStatusStore {
+    private struct PeerStatus: Codable {
+        var lastSyncMs: Double?
+        var lastFailureMs: Double?
+    }
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    private static func key(accountId: Int) -> String {
+        "beary.lan.sync-status.\(accountId)"
+    }
+
+    private func load(accountId: Int) -> [String: PeerStatus] {
+        guard let data = defaults.data(forKey: Self.key(accountId: accountId)),
+              let decoded = try? JSONDecoder().decode([String: PeerStatus].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    private func save(_ map: [String: PeerStatus], accountId: Int) {
+        guard let data = try? JSONEncoder().encode(map) else { return }
+        defaults.set(data, forKey: Self.key(accountId: accountId))
+    }
+
+    func noteSyncCompleted(accountId: Int, peerDeviceId: String, date: Date = Date()) {
+        var map = load(accountId: accountId)
+        var status = map[peerDeviceId] ?? PeerStatus()
+        status.lastSyncMs = date.timeIntervalSince1970 * 1000
+        map[peerDeviceId] = status
+        save(map, accountId: accountId)
+    }
+
+    func noteSyncFailed(accountId: Int, peerDeviceId: String, date: Date = Date()) {
+        var map = load(accountId: accountId)
+        var status = map[peerDeviceId] ?? PeerStatus()
+        status.lastFailureMs = date.timeIntervalSince1970 * 1000
+        map[peerDeviceId] = status
+        save(map, accountId: accountId)
+    }
+
+    func lastSyncDate(accountId: Int, peerDeviceId: String) -> Date? {
+        guard let ms = load(accountId: accountId)[peerDeviceId]?.lastSyncMs else { return nil }
+        return Date(timeIntervalSince1970: ms / 1000)
+    }
+
+    func lastFailureDate(accountId: Int, peerDeviceId: String) -> Date? {
+        guard let ms = load(accountId: accountId)[peerDeviceId]?.lastFailureMs else { return nil }
+        return Date(timeIntervalSince1970: ms / 1000)
+    }
+
+    /// 全局上次局域网同步：各对端里最晚的一次；一台都没同步过即 nil。
+    func lastLANSyncDate(accountId: Int) -> Date? {
+        load(accountId: accountId).values.compactMap { $0.lastSyncMs }.max().map {
+            Date(timeIntervalSince1970: $0 / 1000)
+        }
+    }
+
+    /// 取消配对时清掉该对端的状态，不留旧时间误显。
+    func clear(accountId: Int, peerDeviceId: String) {
+        var map = load(accountId: accountId)
+        map.removeValue(forKey: peerDeviceId)
+        save(map, accountId: accountId)
+    }
+}
+
+// MARK: - 状态文案（纯组合，日期已由调用方排成串）
+
+/// 局域网同步页的状态文案：只做 key 选择与占位符填充，不读盘、不读时间。
+/// 测试里 NSLocalizedString 直接回 key 本身，断言按 key 判分支。
+enum BearyLANSyncStatusText {
+
+    static func neverSynced() -> String {
+        NSLocalizedString("settings.lan_sync.never_synced", comment: "")
+    }
+
+    /// 同步中行：进度没来（路由片未接）时只显“正在通过局域网同步…”不带数字，
+    /// 不编造百分比；进度到了再带 %d%%。
+    static func syncingDetail(progress: Double?) -> String {
+        guard let progress else {
+            return NSLocalizedString("settings.lan_sync.syncing", comment: "")
+        }
+        let percent = Int((progress * 100).rounded())
+        return String(
+            format: NSLocalizedString("settings.lan_sync.syncing_progress", comment: ""),
+            percent
+        )
+    }
+
+    /// 失败提示：有失败腿时点名哪几腿、没腿时只说同步失败，都带“点立即同步重试”。
+    static func failureHint(failedLegs: [String]) -> String {
+        guard !failedLegs.isEmpty else {
+            return NSLocalizedString("settings.lan_sync.sync_failed_hint_generic", comment: "")
+        }
+        return String(
+            format: NSLocalizedString("settings.lan_sync.sync_failed_hint", comment: ""),
+            failedLegs.joined(separator: "、")
+        )
+    }
+
+    /// 设备行尾：在离线 + 上次时间两个维度拼一句，不撒谎——没同步过就写尚未同步。
+    static func deviceDetail(online: Bool, lastSync: String?) -> String {
+        switch (online, lastSync) {
+        case (true, let text?):
+            return String(
+                format: NSLocalizedString("settings.lan_sync.device_online_last_sync", comment: ""),
+                text
+            )
+        case (true, nil):
+            return NSLocalizedString("settings.lan_sync.device_online_never", comment: "")
+        case (false, let text?):
+            return String(
+                format: NSLocalizedString("settings.lan_sync.device_offline_last_sync", comment: ""),
+                text
+            )
+        case (false, nil):
+            return NSLocalizedString("settings.lan_sync.device_offline_never", comment: "")
+        }
+    }
+}
+
+// MARK: - 配对发现（加入方找正在显示配对码的设备）
+
+/// 一个正在显示配对码的设备：endpoint 供 join 用，设备名取自
+/// Bonjour 服务实例名（显示方监听时把本机设备名登了上去；
+/// NWBrowser 不透传 TXT 记录，名字只能从这里取）。
+struct BearyLANPairingEndpoint: Hashable {
+    var endpoint: NWEndpoint
+    var deviceName: String?
+
+    init(endpoint: NWEndpoint) {
+        self.endpoint = endpoint
+        if case .service(let name, _, _, _) = endpoint {
+            deviceName = name
+        } else {
+            deviceName = nil
+        }
+    }
+}
+
+/// 配对浏览口径：测试用假实现直接回 canned endpoints，不碰真网络。
+protocol BearyLANPairingBrowsing: AnyObject {
+    var onEndpointsChanged: (([BearyLANPairingEndpoint]) -> Void)? { get set }
+    func start()
+    func stop()
+}
+
+/// 真实现：浏览配对服务 _beary-pair._tcp（与同步服务分开，
+/// 配对不打扰同步监听）；连上后调用方立刻停浏览（TN3213）。
+final class BearyLANPairingBrowser: BearyLANPairingBrowsing {
+    var onEndpointsChanged: (([BearyLANPairingEndpoint]) -> Void)?
+
+    private var browser: NWBrowser?
+
+    func start() {
+        stop()
+        let parameters = NWParameters()
+        parameters.includePeerToPeer = true
+        let browser = NWBrowser(
+            for: .bonjour(type: BearyLANPairingManager.pairingServiceType, domain: nil),
+            using: parameters
+        )
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            guard let self else { return }
+            let found = results
+                .map { BearyLANPairingEndpoint(endpoint: $0.endpoint) }
+                .sorted { $0.endpoint.debugDescription < $1.endpoint.debugDescription }
+            DispatchQueue.main.async { [weak self] in
+                self?.onEndpointsChanged?(found)
+            }
+        }
+        browser.stateUpdateHandler = { _ in }
+        self.browser = browser
+        browser.start(queue: BearyLANSync.queue)
+    }
+
+    func stop() {
+        browser?.cancel()
+        browser = nil
+    }
+}
+
+// MARK: - 配对流程状态机
+
+/// 加入方 join 的默认走法：调 pairingManager.join。
+/// 测试注入假实现，不建真连接。
+typealias BearyLANJoinRunner = (
+    _ code: String,
+    _ endpoint: NWEndpoint,
+    _ accountId: Int,
+    _ completion: @escaping (Result<BearyLANPairingResult, BearyLANPairingError>) -> Void
+) -> Void
+
+/// 配对失败原因（供 sheet 选提示文案）。
+enum BearyLANPairingFailure: Equatable {
+    case malformedCode
+    case handshakeFailed
+    case timeout
+    case codeVoided
+    case noDeviceFound
+}
+
+/// 局域网同步页的 view-model：配对两端的状态机 + 设备列表 + 在线集合。
+/// 状态变迁一律在主线程回调 onStateChanged，页面只管重刷；
+/// 网络回调（浏览/join/失败计数）先跳主线程再改状态。
+final class BearyLANSyncViewModel {
+
+    enum PairingFlow: Equatable {
+        case idle
+        case browsingJoin
+        case enteringCode(endpoints: [BearyLANPairingEndpoint])
+        case joining(endpoint: BearyLANPairingEndpoint)
+        case showingCode(code: String, failures: Int)
+        case paired(deviceName: String?)
+        case failed(BearyLANPairingFailure)
+        case codeVoided
+    }
+
+    /// 找显示方浏览的超时：超时还没见到设备即报未找到，用户点重新查找再跑。
+    static let browseTimeoutSeconds: TimeInterval = 10
+
+    var onStateChanged: (() -> Void)?
+
+    private(set) var flow: PairingFlow = .idle
+    private(set) var pairedDevices: [BearyLANPairedDevice] = []
+    private(set) var onlinePeerIDs: Set<String> = []
+    private(set) var selectedJoinEndpoint: BearyLANPairingEndpoint?
+
+    /// 路由片喂的 LAN 同步进度（0…1）：未接前为 nil，状态行不带百分比。
+    var lanSyncProgress: Double?
+
+    /// 路由片的接线口：LAN 同步跑起来后按进度调，设置页状态行即带百分比。
+    func noteLANSyncProgress(_ progress: Double?) {
+        lanSyncProgress = progress
+        emitStateChanged()
+    }
+
+    var isPeerOnline: Bool { session.isAvailable }
+
+    let accountId: Int?
+    let statusStore: BearyLANSyncStatusStore
+    private let pairingManager: BearyLANPairingManager
+    private let session: BearyLANSyncSessioning
+    private let browserFactory: () -> BearyLANPairingBrowsing
+    private let joinRunner: BearyLANJoinRunner
+
+    private var browser: BearyLANPairingBrowsing?
+    private var browseTimeoutWorkItem: DispatchWorkItem?
+    private var displaySession: BearyLANPairingSession?
+
+    init(
+        accountId: Int?,
+        pairingManager: BearyLANPairingManager = .shared,
+        session: BearyLANSyncSessioning = BearyLANSyncSession.shared,
+        statusStore: BearyLANSyncStatusStore = BearyLANSyncStatusStore(),
+        browserFactory: @escaping () -> BearyLANPairingBrowsing = { BearyLANPairingBrowser() },
+        joinRunner: BearyLANJoinRunner? = nil
+    ) {
+        self.accountId = accountId
+        self.pairingManager = pairingManager
+        self.session = session
+        self.statusStore = statusStore
+        self.browserFactory = browserFactory
+        self.joinRunner = joinRunner ?? { [weak pairingManager] code, endpoint, accountId, completion in
+            pairingManager?.join(code: code, endpoint: endpoint, accountId: accountId, completion: completion)
+        }
+        session.onAvailabilityChanged = { [weak self] _ in
+            self?.onMain { self?.emitStateChanged() }
+        }
+        session.onPeerConnected = { [weak self] info in
+            self?.onMain { [weak self] in
+                self?.onlinePeerIDs.insert(info.peerDeviceId)
+                self?.emitStateChanged()
+            }
+        }
+        session.onPeerDisconnected = { [weak self] peerDeviceId in
+            self?.onMain { [weak self] in
+                self?.onlinePeerIDs.remove(peerDeviceId)
+                self?.emitStateChanged()
+            }
+        }
+        pairingManager.onPairingFailureCountChanged = { [weak self] count in
+            self?.onMain { self?.handleFailureCountChanged(count) }
+        }
+        refreshDevices()
+    }
+
+    // MARK: - 开关
+
+    /// 开关翻档：开即起会话（监听+浏览）、关即停；游客态（无账号）不跑。
+    func applyEnabledChange(isOn: Bool) {
+        guard let accountId else { return }
+        if isOn {
+            session.start(accountId: accountId)
+        } else {
+            session.stop()
+        }
+        emitStateChanged()
+    }
+
+    /// 进页时补起：开关开着、App 重启后会话还没起，在此补起；
+    /// 路由片接手启动时接线后本调用即多余、无害（start 幂等）。
+    func ensureSessionStartedIfEnabled(isOn: Bool) {
+        guard isOn else { return }
+        applyEnabledChange(isOn: true)
+    }
+
+    // MARK: - 设备列表
+
+    func refreshDevices() {
+        guard let accountId else {
+            pairedDevices = []
+            return
+        }
+        pairedDevices = pairingManager.pairedDevices(accountId: accountId)
+        emitStateChanged()
+    }
+
+    func lastSyncDate(peerDeviceId: String) -> Date? {
+        guard let accountId else { return nil }
+        return statusStore.lastSyncDate(accountId: accountId, peerDeviceId: peerDeviceId)
+    }
+
+    func lastLANSyncDate() -> Date? {
+        guard let accountId else { return nil }
+        return statusStore.lastLANSyncDate(accountId: accountId)
+    }
+
+    func unpair(peerDeviceId: String) {
+        guard let accountId else { return }
+        pairingManager.unpair(accountId: accountId, peerDeviceId: peerDeviceId)
+        statusStore.clear(accountId: accountId, peerDeviceId: peerDeviceId)
+        onlinePeerIDs.remove(peerDeviceId)
+        refreshDevices()
+    }
+
+    // MARK: - 立即同步
+
+    /// 手动触发：走现有同步重跑入口（路由片接手后同一入口优先走 LAN；
+    /// 本片不另起调度器、不碰后台任务）。
+    func syncNow() {
+        BearyEntrySync.shared.kickForCurrentUser()
+    }
+
+    // MARK: - 显示方：亮码
+
+    /// 生成新码并开监听：旧码即作废（generateCode 的语义），
+    /// 监听只接受拿新码来握手的对端。
+    func startDisplaying() {
+        guard let accountId, flow == .idle else { return }
+        let code = pairingManager.generateCode()
+        guard let session = pairingManager.startDisplaying(accountId: accountId) else { return }
+        displaySession = session
+        session.onPaired = { [weak self] result in
+            self?.onMain { [weak self] in
+                guard let self else { return }
+                self.displaySession = nil
+                self.flow = .paired(deviceName: result.peerDeviceName)
+                self.refreshDevices()
+            }
+        }
+        flow = .showingCode(code: code.code, failures: pairingManager.pairingFailureCount)
+        emitStateChanged()
+    }
+
+    /// 关掉亮码：停监听、释会话（不点的码不留监听占着配对槽位）。
+    func cancelDisplaying() {
+        guard case .showingCode = flow else { return }
+        displaySession?.cancel()
+        displaySession = nil
+        flow = .idle
+        emitStateChanged()
+    }
+
+    /// 显示方失败计数变迁：码被 5 次失败打作废时 currentCode 已空，
+    /// 亮码页即收起、提示重新生成；其余情况只刷新失败次数。
+    private func handleFailureCountChanged(_ count: Int) {
+        guard case .showingCode(let code, _) = flow else { return }
+        if pairingManager.currentCode == nil {
+            displaySession = nil
+            flow = .codeVoided
+        } else {
+            flow = .showingCode(code: code, failures: count)
+        }
+        emitStateChanged()
+    }
+
+    /// 亮码页的码（sheet 据 createdAt 算剩余有效期）。
+    var currentDisplayCode: BearyLANPairingCode? {
+        pairingManager.currentCode
+    }
+
+    // MARK: - 加入方：找设备、输码
+
+    func startJoining() {
+        guard accountId != nil, flow == .idle else { return }
+        let browser = browserFactory()
+        self.browser = browser
+        browser.onEndpointsChanged = { [weak self] endpoints in
+            self?.onMain { self?.handleJoinEndpoints(endpoints) }
+        }
+        // 先置 browsingJoin 再 start：浏览回调可能同步回包（测试假实现），
+        // 晚置会把第一批设备丢掉。
+        flow = .browsingJoin
+        emitStateChanged()
+        browser.start()
+        let timeout = DispatchWorkItem { [weak self] in
+            self?.onMain { [weak self] in
+                guard let self, case .browsingJoin = self.flow else { return }
+                self.stopJoinBrowser()
+                self.flow = .failed(.noDeviceFound)
+                self.emitStateChanged()
+            }
+        }
+        browseTimeoutWorkItem = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.browseTimeoutSeconds, execute: timeout)
+    }
+
+    /// 加入方取消：停浏览、回闲态（sheet 下滑关闭同款）。
+    func cancelJoining() {
+        switch flow {
+        case .browsingJoin, .enteringCode, .joining, .failed:
+            stopJoinBrowser()
+            flow = .idle
+            emitStateChanged()
+        default:
+            break
+        }
+    }
+
+    /// 加入方重找：失败后点“重新查找”即再跑一轮浏览。
+    func retryJoining() {
+        guard case .failed = flow else { return }
+        flow = .idle
+        emitStateChanged()
+        startJoining()
+    }
+
+    /// 浏览到设备：只有一台即自动选中，多台由用户在 sheet 里点选。
+    private func handleJoinEndpoints(_ endpoints: [BearyLANPairingEndpoint]) {
+        guard case .browsingJoin = flow else {
+            if case .enteringCode = flow {
+                updateJoinEndpoints(endpoints)
+            }
+            return
+        }
+        browseTimeoutWorkItem?.cancel()
+        browseTimeoutWorkItem = nil
+        if endpoints.isEmpty { return }
+        if endpoints.count == 1 {
+            selectedJoinEndpoint = endpoints[0]
+        }
+        flow = .enteringCode(endpoints: endpoints)
+        emitStateChanged()
+    }
+
+    private func updateJoinEndpoints(_ endpoints: [BearyLANPairingEndpoint]) {
+        if let selected = selectedJoinEndpoint,
+           !endpoints.contains(selected) {
+            selectedJoinEndpoint = endpoints.count == 1 ? endpoints[0] : nil
+        }
+        flow = .enteringCode(endpoints: endpoints)
+        emitStateChanged()
+    }
+
+    func selectJoinEndpoint(_ endpoint: BearyLANPairingEndpoint) {
+        guard case .enteringCode = flow else { return }
+        selectedJoinEndpoint = endpoint
+        emitStateChanged()
+    }
+
+    /// 输码配对：码形不对（非 6 位数字）即报 malformed，不建连接；
+    /// 码形对即停浏览、建握手，结果回主线程改状态。
+    func join(code: String) {
+        guard let accountId,
+              case .enteringCode = flow,
+              let endpoint = selectedJoinEndpoint else { return }
+        guard BearyLANPairingPolicy.isWellFormedCode(code) else {
+            flow = .failed(.malformedCode)
+            emitStateChanged()
+            return
+        }
+        stopJoinBrowser()
+        flow = .joining(endpoint: endpoint)
+        emitStateChanged()
+        joinRunner(code, endpoint.endpoint, accountId) { [weak self] result in
+            self?.onMain { [weak self] in
+                guard let self else { return }
+                switch result {
+                case .success(let pairing):
+                    self.flow = .paired(deviceName: pairing.peerDeviceName)
+                    self.refreshDevices()
+                case .failure(let error):
+                    switch error {
+                    case .malformedCode:
+                        self.flow = .failed(.malformedCode)
+                    case .codeVoided:
+                        self.flow = .failed(.codeVoided)
+                    case .timeout:
+                        self.flow = .failed(.timeout)
+                    case .handshakeFailed:
+                        self.flow = .failed(.handshakeFailed)
+                    }
+                    self.emitStateChanged()
+                }
+            }
+        }
+    }
+
+    private func stopJoinBrowser() {
+        browseTimeoutWorkItem?.cancel()
+        browseTimeoutWorkItem = nil
+        browser?.stop()
+        browser = nil
+    }
+
+    // MARK: - 线程
+
+    private func onMain(_ work: @escaping () -> Void) {
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
+    }
+
+    private func emitStateChanged() {
+        onMain { [weak self] in self?.onStateChanged?() }
+    }
+}

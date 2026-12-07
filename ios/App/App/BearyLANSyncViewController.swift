@@ -1,0 +1,971 @@
+import UIKit
+
+// ===== 局域网同步设置专页（LAN piece 3）=====
+// 设置 → 存储与数据 → 局域网同步：总开关、日记同步状态（局域网/云分开标）、
+// 已配对设备（左滑取消配对）、配对新设备（亮码/输码）、立即同步。
+// 只显示日记同步状态：草稿/日记本/设置同步还没落地，不建死行。
+// 配对与状态逻辑在 BearyLANSyncViewModel（BearyLANSyncSettingsModel.swift），
+// 本文件只做布局与 sheet 转接。文案一律走 settings.lan_sync.*。
+
+final class BearyLANSyncViewController: BearySettingsSubpageViewController {
+
+    init() {
+        super.init(title: NSLocalizedString("settings.lan_sync.title", comment: ""))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private var viewModel: BearyLANSyncViewModel!
+    private var accountId: Int? { SessionManager.shared.currentUser?.id }
+
+    /// 上次云同步（BearyEntrySync.lastCombinedSyncDate，后台读盘后补）：
+    /// 路由片落地前 LAN 还没接进来，combined 即云；路由片接手后这里要改读
+    /// 云腿单独的时间戳，不能再拿 combined 当云（见 PR 说明）。
+    private var lastCloudSyncDate: Date?
+
+    /// 当前左滑露出的设备行（同一时间只露一行；重刷即复位）。
+    private weak var revealedDeviceRow: BearyLANDeviceRowView?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        viewModel = makeViewModel()
+        wireViewModel()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(syncStateChanged),
+            name: .bearySyncStateDidChange, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(lanSwitchChangedElsewhere),
+            name: BearyLANSyncEnabled.didChangeNotification, object: nil
+        )
+        render()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 切号后回来：view-model 按新号重建，设备列表与状态即按新号读。
+        if viewModel.accountId != accountId {
+            viewModel = makeViewModel()
+            wireViewModel()
+        }
+        viewModel.refreshDevices()
+        viewModel.ensureSessionStartedIfEnabled(isOn: BearyLANSyncEnabled.isEnabled)
+        refreshLastCloudSyncDate()
+        render()
+    }
+
+    private func makeViewModel() -> BearyLANSyncViewModel {
+        BearyLANSyncViewModel(accountId: accountId)
+    }
+
+    private func wireViewModel() {
+        viewModel.onStateChanged = { [weak self] in
+            guard let self else { return }
+            self.render()
+            (self.presentedViewController as? BearyLANPairingSheetViewController)?.refresh()
+        }
+    }
+
+    @objc private func syncStateChanged() {
+        refreshLastCloudSyncDate()
+        render()
+    }
+
+    @objc private func lanSwitchChangedElsewhere() {
+        viewModel.ensureSessionStartedIfEnabled(isOn: BearyLANSyncEnabled.isEnabled)
+        render()
+    }
+
+    private func refreshLastCloudSyncDate() {
+        BearyEntrySync.shared.lastCombinedSyncDate { [weak self] lastSync in
+            guard let self else { return }
+            self.lastCloudSyncDate = lastSync
+            self.render()
+        }
+    }
+
+    // MARK: - 渲染（全量重建，数据用量页同款）
+
+    private func render() {
+        guard isViewLoaded else { return }
+        for view in contentStack.arrangedSubviews {
+            contentStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        revealedDeviceRow = nil
+        renderSwitchCard()
+        // 游客态：没账号就不同步，只留开关（已置灰、说明里写登录后才能用）。
+        guard accountId != nil else { return }
+        renderStatusCard()
+        renderDevicesCard()
+        renderPairCard()
+        renderSyncNowButton()
+    }
+
+    private func renderSwitchCard() {
+        let isGuest = accountId == nil
+        let detail = isGuest
+            ? NSLocalizedString("settings.lan_sync.login_required", comment: "")
+            : NSLocalizedString("settings.lan_sync.switch_detail", comment: "")
+        let (switchRow, toggle) = bearySettingsSwitchContent(
+            title: NSLocalizedString("settings.lan_sync.title", comment: ""),
+            detail: detail,
+            isOn: BearyLANSyncEnabled.isEnabled,
+            target: self,
+            action: #selector(switchChanged(_:))
+        )
+        toggle.isEnabled = !isGuest
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [switchRow]))
+    }
+
+    private func renderStatusCard() {
+        let sync = BearyEntrySync.shared
+        var rows: [UIView] = []
+        let lastLANText = viewModel.lastLANSyncDate().map {
+            BearyText.monthDayHourMinuteFormatter.string(from: $0)
+        } ?? BearyLANSyncStatusText.neverSynced()
+        rows.append(makeStatusRow(
+            title: NSLocalizedString("settings.lan_sync.last_lan_sync", comment: ""),
+            detail: lastLANText
+        ))
+        let lastCloudText = lastCloudSyncDate.map {
+            BearyText.monthDayHourMinuteFormatter.string(from: $0)
+        } ?? BearyLANSyncStatusText.neverSynced()
+        rows.append(makeStatusRow(
+            title: NSLocalizedString("settings.lan_sync.last_cloud_sync", comment: ""),
+            detail: lastCloudText
+        ))
+        // 同步中且对端在线：正在走局域网同步（进度未接路由片时不带百分比）。
+        if sync.currentSyncState == .syncing && viewModel.isPeerOnline {
+            rows.append(makeFullWidthRow(
+                text: BearyLANSyncStatusText.syncingDetail(progress: viewModel.lanSyncProgress)
+            ))
+        }
+        // 失败：失败腿 + 重试提示（重试即下面的立即同步，不另起入口）。
+        if sync.currentSyncState == .failed {
+            rows.append(makeFullWidthRow(
+                text: BearyLANSyncStatusText.failureHint(failedLegs: sync.currentFailedLegTitles)
+            ))
+        }
+        contentStack.addArrangedSubview(makeGroupCard(
+            title: NSLocalizedString("settings.lan_sync.status_title", comment: ""),
+            rows: rows
+        ))
+    }
+
+    private func renderDevicesCard() {
+        var rows: [UIView] = []
+        if viewModel.pairedDevices.isEmpty {
+            rows.append(makeFullWidthRow(
+                text: NSLocalizedString("settings.lan_sync.no_devices", comment: "")
+            ))
+        } else {
+            for device in viewModel.pairedDevices {
+                let name = device.peerDeviceName?.isEmpty == false
+                    ? device.peerDeviceName!
+                    : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+                let lastSync = viewModel.lastSyncDate(peerDeviceId: device.peerDeviceId).map {
+                    BearyText.monthDayHourMinuteFormatter.string(from: $0)
+                }
+                let row = BearyLANDeviceRowView(
+                    deviceName: name,
+                    detail: BearyLANSyncStatusText.deviceDetail(
+                        online: viewModel.onlinePeerIDs.contains(device.peerDeviceId),
+                        lastSync: lastSync
+                    )
+                )
+                row.onReveal = { [weak self, weak row] in
+                    guard let self, let row else { return }
+                    self.revealedDeviceRow?.hideDelete(animated: true)
+                    self.revealedDeviceRow = row
+                }
+                row.onUnpair = { [weak self] in
+                    self?.confirmUnpair(device: device)
+                }
+                rows.append(row)
+            }
+        }
+        contentStack.addArrangedSubview(makeGroupCard(
+            title: NSLocalizedString("settings.lan_sync.devices_title", comment: ""),
+            rows: rows
+        ))
+    }
+
+    private func renderPairCard() {
+        let pairButton = UIButton(type: .custom)
+        pairButton.accessibilityLabel = NSLocalizedString("settings.lan_sync.pair_new", comment: "")
+        pairButton.addTarget(self, action: #selector(pairRowTapped), for: .touchUpInside)
+        let pairRow = bearySettingsTappableRow(
+            content: bearySettingsNavContent(
+                title: NSLocalizedString("settings.lan_sync.pair_new", comment: ""),
+                detail: nil
+            ),
+            button: pairButton
+        )
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [pairRow]))
+    }
+
+    private func renderSyncNowButton() {
+        let syncButton = BearyButton.sheetPrimary()
+        syncButton.translatesAutoresizingMaskIntoConstraints = false
+        syncButton.setTitle(
+            NSLocalizedString("settings.lan_sync.sync_now", comment: ""),
+            for: .normal
+        )
+        syncButton.addTarget(self, action: #selector(syncNowTapped), for: .touchUpInside)
+        syncButton.bearyAddPressFeedback()
+        // 只有对端在线时可点：没连上时点它也不会走 LAN，置灰不撒谎。
+        syncButton.isEnabled = viewModel.isPeerOnline
+        syncButton.alpha = viewModel.isPeerOnline ? 1 : 0.4
+        syncButton.heightAnchor.constraint(equalToConstant: syncButton.style.height).isActive = true
+        contentStack.addArrangedSubview(syncButton)
+    }
+
+    // MARK: - 行小件（数据状态页同款字号口径）
+
+    /// 分项行：标题 15 左、说明 14 灰右，多行自撑高。
+    private func makeStatusRow(title: String, detail: String) -> UIView {
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        titleLabel.text = title
+        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        let detailLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray)
+        detailLabel.text = detail
+        detailLabel.textAlignment = .right
+        let row = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .center
+        return row
+    }
+
+    /// 整行文案（同步中/失败提示这类非键值行）：灰字、多行。
+    private func makeFullWidthRow(text: String) -> UIView {
+        let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
+        label.text = text
+        label.numberOfLines = 0
+        return label
+    }
+
+    // MARK: - 动作
+
+    @objc private func switchChanged(_ sender: UISwitch) {
+        BearyLANSyncEnabled.setEnabled(sender.isOn)
+        viewModel.applyEnabledChange(isOn: sender.isOn)
+    }
+
+    @objc private func syncNowTapped() {
+        viewModel.syncNow()
+        BearyToast.show(
+            in: view,
+            message: NSLocalizedString("settings.lan_sync.sync_started", comment: "")
+        )
+    }
+
+    @objc private func pairRowTapped() {
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("settings.lan_sync.pair_new", comment: ""),
+            message: NSLocalizedString("settings.lan_sync.pair_choice_message", comment: ""),
+            actions: [
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("settings.lan_sync.pair_show_code", comment: ""),
+                    style: .default,
+                    handler: { [weak self] in self?.startDisplaying() }
+                ),
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("settings.lan_sync.pair_enter_code", comment: ""),
+                    style: .default,
+                    handler: { [weak self] in self?.startJoining() }
+                ),
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("common.cancel", comment: ""),
+                    style: .cancel
+                ),
+            ]
+        )
+    }
+
+    private func startDisplaying() {
+        viewModel.startDisplaying()
+        guard case .showingCode = viewModel.flow else {
+            BearyToast.show(
+                in: view,
+                message: NSLocalizedString("settings.lan_sync.pair_failed_hint", comment: "")
+            )
+            return
+        }
+        presentPairingSheet(mode: .display)
+    }
+
+    private func startJoining() {
+        viewModel.startJoining()
+        guard case .browsingJoin = viewModel.flow else { return }
+        presentPairingSheet(mode: .join)
+    }
+
+    private func presentPairingSheet(mode: BearyLANPairingSheetViewController.Mode) {
+        let sheet = BearyLANPairingSheetViewController(mode: mode, viewModel: viewModel)
+        sheet.onEvent = { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .paired(let deviceName):
+                let name = deviceName?.isEmpty == false
+                    ? deviceName!
+                    : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+                BearyToast.show(
+                    in: self.view,
+                    message: String(
+                        format: NSLocalizedString("settings.lan_sync.paired_with", comment: ""),
+                        name
+                    )
+                )
+            case .expired:
+                BearyToast.show(
+                    in: self.view,
+                    message: NSLocalizedString("settings.lan_sync.code_expired", comment: "")
+                )
+            case .voided:
+                BearyToast.show(
+                    in: self.view,
+                    message: NSLocalizedString("settings.lan_sync.code_voided", comment: "")
+                )
+            }
+            self.render()
+        }
+        BearySystemSheet.present(sheet, from: self)
+    }
+
+    private func confirmUnpair(device: BearyLANPairedDevice) {
+        let name = device.peerDeviceName?.isEmpty == false
+            ? device.peerDeviceName!
+            : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+        BearyConfirmSheet.show(
+            from: self,
+            title: String(
+                format: NSLocalizedString("settings.lan_sync.unpair_title", comment: ""),
+                name
+            ),
+            message: NSLocalizedString("settings.lan_sync.unpair_message", comment: ""),
+            actions: [
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("settings.lan_sync.unpair", comment: ""),
+                    style: .destructive,
+                    handler: { [weak self] in
+                        self?.viewModel.unpair(peerDeviceId: device.peerDeviceId)
+                        guard let self else { return }
+                        BearyToast.show(
+                            in: self.view,
+                            message: NSLocalizedString("settings.lan_sync.unpaired", comment: "")
+                        )
+                    }
+                ),
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("common.cancel", comment: ""),
+                    style: .cancel
+                ),
+            ]
+        )
+    }
+}
+
+// MARK: - 设备行（左滑露取消配对）
+
+/// 已配对设备行：左滑露出右侧“取消配对”，再滑/点行身收回；
+/// 读屏走 accessibilityCustomActions 直接取消配对，不依赖手势。
+final class BearyLANDeviceRowView: UIView {
+
+    var onReveal: (() -> Void)?
+    var onUnpair: (() -> Void)?
+
+    private let contentView = UIView()
+    private var contentLeading: NSLayoutConstraint?
+    private let deleteButton = UIButton(type: .custom)
+    private var isRevealed = false
+
+    init(deviceName: String, detail: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        clipsToBounds = true
+
+        deleteButton.translatesAutoresizingMaskIntoConstraints = false
+        deleteButton.setTitle(
+            NSLocalizedString("settings.lan_sync.unpair", comment: ""),
+            for: .normal
+        )
+        deleteButton.setTitleColor(BearyColors.destructiveText, for: .normal)
+        deleteButton.titleLabel?.font = BearyDynamicType.smallActionFont()
+        deleteButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        deleteButton.addTarget(self, action: #selector(deleteTapped), for: .touchUpInside)
+        deleteButton.bearyAddPressFeedback()
+        deleteButton.isAccessibilityElement = false
+        addSubview(deleteButton)
+
+        let nameLabel = UILabel()
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        nameLabel.font = BearyDynamicType.smallBodyFont()
+        nameLabel.adjustsFontForContentSizeCategory = true
+        nameLabel.textColor = BearyColors.ink
+        nameLabel.numberOfLines = 0
+        nameLabel.text = deviceName
+        let detailLabel = UILabel()
+        detailLabel.translatesAutoresizingMaskIntoConstraints = false
+        detailLabel.font = BearyDynamicType.buttonRegularFont()
+        detailLabel.adjustsFontForContentSizeCategory = true
+        detailLabel.textColor = BearyColors.gray
+        detailLabel.numberOfLines = 0
+        detailLabel.text = detail
+        let textStack = UIStackView(arrangedSubviews: [nameLabel, detailLabel])
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        textStack.axis = .vertical
+        textStack.spacing = BearySpace.xs
+        textStack.alignment = .fill
+
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.backgroundColor = BearyColors.surface1
+        contentView.addSubview(textStack)
+        addSubview(contentView)
+
+        contentLeading = contentView.leadingAnchor.constraint(equalTo: leadingAnchor)
+        NSLayoutConstraint.activate([
+            contentLeading!,
+            contentView.topAnchor.constraint(equalTo: topAnchor),
+            contentView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            contentView.widthAnchor.constraint(equalTo: widthAnchor),
+            textStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: BearySpace.sm),
+            textStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            textStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -BearySpace.sm),
+            deleteButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.md),
+            deleteButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+
+        let swipeLeft = UISwipeGestureRecognizer(target: self, action: #selector(swipedLeft))
+        swipeLeft.direction = .left
+        contentView.addGestureRecognizer(swipeLeft)
+        let swipeRight = UISwipeGestureRecognizer(target: self, action: #selector(swipedRight))
+        swipeRight.direction = .right
+        contentView.addGestureRecognizer(swipeRight)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(contentTapped))
+        contentView.addGestureRecognizer(tap)
+
+        isAccessibilityElement = true
+        accessibilityLabel = deviceName + " " + detail
+        accessibilityCustomActions = [
+            UIAccessibilityCustomAction(
+                name: NSLocalizedString("settings.lan_sync.unpair", comment: ""),
+                target: self,
+                selector: #selector(deleteTapped)
+            ),
+        ]
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    @objc private func swipedLeft() {
+        revealDelete(animated: true)
+    }
+
+    @objc private func swipedRight() {
+        hideDelete(animated: true)
+    }
+
+    @objc private func contentTapped() {
+        if isRevealed { hideDelete(animated: true) }
+    }
+
+    @objc private func deleteTapped() {
+        onUnpair?()
+    }
+
+    private func revealDelete(animated: Bool) {
+        guard !isRevealed else { return }
+        isRevealed = true
+        deleteButton.isAccessibilityElement = true
+        contentLeading?.constant = -deleteRevealWidth()
+        animateLayout(animated: animated)
+        onReveal?()
+    }
+
+    func hideDelete(animated: Bool) {
+        guard isRevealed else { return }
+        isRevealed = false
+        deleteButton.isAccessibilityElement = false
+        contentLeading?.constant = 0
+        animateLayout(animated: animated)
+    }
+
+    /// 露出宽度：删除钮实宽 + 两侧留白；布局未完成时按标题估宽兜底。
+    private func deleteRevealWidth() -> CGFloat {
+        let buttonWidth = deleteButton.bounds.width > 0
+            ? deleteButton.bounds.width
+            : deleteButton.intrinsicContentSize.width
+        return buttonWidth + BearySpace.lg + BearySpace.md
+    }
+
+    private func animateLayout(animated: Bool) {
+        if animated {
+            UIView.animate(withDuration: BearyMotion.micro) { self.layoutIfNeeded() }
+        } else {
+            layoutIfNeeded()
+        }
+    }
+}
+
+// MARK: - 配对 sheet（亮码 / 输码，两态一页）
+
+/// 配对 sheet：走 BearySystemSheet（BearyInputSheet 同款结构——滚动表单区 +
+/// 底部固定按钮组 + 停靠键盘顶升）。亮码态显 6 位大码与失败次数；
+/// 输码态先找正在亮码的设备（通常一台，自动选中；多台点选），
+/// 再输 6 位码配对；失败留在页内重试，不弹走。
+final class BearyLANPairingSheetViewController: UIViewController, BearySystemSheetSizing {
+
+    enum Mode { case display, join }
+    enum Event {
+        case paired(deviceName: String?)
+        case expired
+        case voided
+    }
+
+    var onEvent: ((Event) -> Void)?
+
+    private let mode: Mode
+    private let viewModel: BearyLANSyncViewModel
+
+    private var resolved = false
+    private var expiryTimer: Timer?
+    private var buttonStackBottomConstraint: NSLayoutConstraint?
+    private var keyboardAvoidance: BearySheetKeyboardAvoidance?
+
+    private let scrollView = UIScrollView()
+    private let scrollContentView = UIView()
+    private let contentStack = UIStackView()
+    private let titleLabel = UILabel()
+    private let messageLabel = UILabel()
+    private let statusLabel = UILabel()
+    private let codeLabel = UILabel()
+    private let failuresLabel = UILabel()
+    private let endpointStack = UIStackView()
+    private let codeField = UITextField()
+    private var fieldContainer: BearyInputContainer?
+    private let buttonStack = UIStackView()
+    private let actionButton = BearyButton.sheetPrimary()
+
+    init(mode: Mode, viewModel: BearyLANSyncViewModel) {
+        self.mode = mode
+        self.viewModel = viewModel
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
+        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        view.layer.masksToBounds = true
+
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scrollView)
+        scrollContentView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(scrollContentView)
+
+        // 表单区走纵向栈：隐藏的行自动折叠（亮码态藏输入框、输码态藏大码），
+        // 不用显式约束算空隙。
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.axis = .vertical
+        contentStack.spacing = BearySpace.lg
+        contentStack.alignment = .fill
+        scrollContentView.addSubview(contentStack)
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = BearyDynamicType.smallActionFont()
+        titleLabel.textColor = BearyColors.ink
+        titleLabel.numberOfLines = 0
+        contentStack.addArrangedSubview(titleLabel)
+
+        messageLabel.translatesAutoresizingMaskIntoConstraints = false
+        messageLabel.font = BearyDynamicType.smallBodyFont()
+        messageLabel.textColor = BearyColors.gray
+        messageLabel.numberOfLines = 0
+        contentStack.addArrangedSubview(messageLabel)
+
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.font = BearyDynamicType.secondaryFont()
+        statusLabel.textColor = BearyColors.gray
+        statusLabel.numberOfLines = 0
+        contentStack.addArrangedSubview(statusLabel)
+
+        codeLabel.translatesAutoresizingMaskIntoConstraints = false
+        codeLabel.font = BearyDynamicType.tabularDigitsFont(ofSize: 34, weight: .bold)
+        codeLabel.adjustsFontForContentSizeCategory = true
+        codeLabel.textColor = BearyColors.ink
+        codeLabel.textAlignment = .center
+        codeLabel.numberOfLines = 1
+        contentStack.addArrangedSubview(codeLabel)
+
+        failuresLabel.translatesAutoresizingMaskIntoConstraints = false
+        failuresLabel.font = BearyDynamicType.secondaryFont()
+        failuresLabel.textColor = BearyColors.gray
+        failuresLabel.textAlignment = .center
+        failuresLabel.numberOfLines = 0
+        contentStack.addArrangedSubview(failuresLabel)
+
+        endpointStack.translatesAutoresizingMaskIntoConstraints = false
+        endpointStack.axis = .vertical
+        endpointStack.spacing = BearySpace.xs
+        endpointStack.alignment = .fill
+        contentStack.addArrangedSubview(endpointStack)
+
+        codeField.font = BearyDynamicType.fieldFont()
+        codeField.adjustsFontForContentSizeCategory = true
+        codeField.textColor = BearyColors.ink
+        codeField.keyboardType = .numberPad
+        codeField.textContentType = .none
+        codeField.autocorrectionType = .no
+        codeField.autocapitalizationType = .none
+        codeField.returnKeyType = .done
+        codeField.attributedPlaceholder = NSAttributedString(
+            string: NSLocalizedString("settings.lan_sync.enter_code_placeholder", comment: ""),
+            attributes: [
+                .foregroundColor: BearyColors.gray,
+                .font: BearyDynamicType.fieldFont(),
+            ]
+        )
+        codeField.delegate = self
+        codeField.addTarget(self, action: #selector(codeFieldChanged), for: .editingChanged)
+        let fieldContainer = BearyInputContainer(content: codeField)
+        fieldContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+        self.fieldContainer = fieldContainer
+        contentStack.addArrangedSubview(fieldContainer)
+
+        // 初始显隐（refresh 再按 flow 校）：亮码态藏状态行与输入框，
+        // 输码态藏大码与失败次数。
+        contentStack.setCustomSpacing(BearySpace.sm, after: titleLabel)
+        contentStack.setCustomSpacing(BearySpace.sm, after: codeLabel)
+        statusLabel.isHidden = mode == .display
+        codeLabel.isHidden = mode == .join
+        failuresLabel.isHidden = true
+        fieldContainer.isHidden = mode == .display
+        endpointStack.isHidden = true
+
+        switch mode {
+        case .display:
+            titleLabel.text = NSLocalizedString("settings.lan_sync.code_title", comment: "")
+            messageLabel.text = NSLocalizedString("settings.lan_sync.code_hint", comment: "")
+            actionButton.setTitle(NSLocalizedString("common.cancel", comment: ""), for: .normal)
+        case .join:
+            titleLabel.text = NSLocalizedString("settings.lan_sync.enter_code_title", comment: "")
+            messageLabel.text = NSLocalizedString("settings.lan_sync.enter_code_message", comment: "")
+            actionButton.setTitle(NSLocalizedString("settings.lan_sync.pair_action", comment: ""), for: .normal)
+        }
+        actionButton.translatesAutoresizingMaskIntoConstraints = false
+        actionButton.addTarget(self, action: #selector(actionTapped), for: .touchUpInside)
+        actionButton.bearyAddPressFeedback()
+        buttonStack.translatesAutoresizingMaskIntoConstraints = false
+        buttonStack.axis = .vertical
+        buttonStack.spacing = BearySpace.lg
+        buttonStack.addArrangedSubview(actionButton)
+        actionButton.heightAnchor.constraint(equalToConstant: actionButton.style.height).isActive = true
+        view.addSubview(buttonStack)
+
+        // 亮码态不跟键盘；输码态的按钮组由 keyboardAvoidance 按停靠键盘顶升。
+        keyboardAvoidance = BearySheetKeyboardAvoidance(view: view) { [weak self] keyboardTop in
+            guard let self = self else { return }
+            let lift: CGFloat
+            if let top = keyboardTop {
+                lift = max(0, self.view.bounds.maxY - self.view.safeAreaInsets.bottom - top)
+            } else {
+                lift = 0
+            }
+            self.buttonStackBottomConstraint?.constant = -BearySpace.sm - lift
+        }
+
+        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor)
+        scrollBottom.priority = UILayoutPriority(rawValue: 999)
+        SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
+        let buttonBottom = buttonStack.bottomAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.bottomAnchor,
+            constant: -BearySystemSheet.contentBottomPadding
+        )
+        buttonStackBottomConstraint = buttonBottom
+        NSLayoutConstraint.activate([
+            // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 16）：系统抓手
+            // 占顶区，标题位置不动；一律不要 ×。
+            contentStack.topAnchor.constraint(
+                equalTo: scrollContentView.topAnchor,
+                constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + BearySpace.lg
+            ),
+            contentStack.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: BearySpace.lg),
+            contentStack.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -BearySpace.lg),
+            contentStack.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -BearySpace.lg),
+
+            buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            buttonBottom,
+        ])
+        refresh()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if mode == .join {
+            codeField.becomeFirstResponder()
+        } else {
+            startExpiryTimer()
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if mode == .join && !codeField.isFirstResponder {
+            codeField.becomeFirstResponder()
+        }
+        // 码在开页前已过期：进场即收起，不留一张死码。
+        if mode == .display, isDisplayCodeExpired() {
+            dismissWithEvent(.expired)
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        expiryTimer?.invalidate()
+        expiryTimer = nil
+        // 下滑关页：流程还停在配对态即取消（亮码停监听、输码停浏览），
+        // 不留监听/浏览占着槽位；已配对/已作废时流程已终态，不再动。
+        switch viewModel.flow {
+        case .showingCode:
+            viewModel.cancelDisplaying()
+        case .browsingJoin, .enteringCode, .joining, .failed:
+            viewModel.cancelJoining()
+        default:
+            break
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updatePreferredContentSize()
+    }
+
+    func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
+        let width = view.bounds.width > 0 ? view.bounds.width : 375
+        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
+        let contentHeight = scrollContentView.systemLayoutSizeFitting(
+            target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+        ).height
+        let buttonsHeight = buttonStack.systemLayoutSizeFitting(
+            target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+        ).height
+        let height = ceil(contentHeight) + ceil(buttonsHeight) + BearySystemSheet.contentBottomPadding + view.safeAreaInsets.bottom + extraBottomInset
+        let preferred = CGSize(width: width, height: height)
+        if preferredContentSize != preferred {
+            preferredContentSize = preferred
+            BearySystemSheet.refreshDetentsIfNeeded(for: self)
+        }
+    }
+
+    // MARK: - 刷新（父页在 view-model 状态变迁时调）
+
+    /// 按当前 flow 刷文案与按钮态；配对成功/码作废即关页报事件（只报一次）。
+    func refresh() {
+        guard isViewLoaded else { return }
+        switch viewModel.flow {
+        case .paired(let deviceName):
+            dismissWithEvent(.paired(deviceName: deviceName))
+        case .codeVoided:
+            dismissWithEvent(.voided)
+        case .showingCode(let code, let failures):
+            codeLabel.isHidden = false
+            codeLabel.text = code
+            failuresLabel.isHidden = failures == 0
+            if failures > 0 {
+                failuresLabel.text = String(
+                    format: NSLocalizedString("settings.lan_sync.code_failures", comment: ""),
+                    failures
+                )
+            }
+            statusLabel.isHidden = true
+            fieldContainer?.isHidden = true
+            endpointStack.isHidden = true
+        case .browsingJoin:
+            rebuildEndpointRows(endpoints: [])
+            codeLabel.isHidden = true
+            failuresLabel.isHidden = true
+            statusLabel.isHidden = false
+            statusLabel.text = NSLocalizedString("settings.lan_sync.pair_searching", comment: "")
+            actionButton.setTitle(NSLocalizedString("settings.lan_sync.pair_action", comment: ""), for: .normal)
+            actionButton.isEnabled = false
+            actionButton.alpha = 0.4
+        case .enteringCode(let endpoints):
+            rebuildEndpointRows(endpoints: endpoints)
+            codeLabel.isHidden = true
+            failuresLabel.isHidden = true
+            if let selected = viewModel.selectedJoinEndpoint {
+                statusLabel.isHidden = false
+                statusLabel.text = String(
+                    format: NSLocalizedString("settings.lan_sync.pair_found_device", comment: ""),
+                    selected.deviceName ?? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+                )
+            } else if endpoints.count > 1 {
+                statusLabel.isHidden = false
+                statusLabel.text = String(
+                    format: NSLocalizedString("settings.lan_sync.pair_found_count", comment: ""),
+                    endpoints.count
+                )
+            } else {
+                statusLabel.isHidden = true
+            }
+            actionButton.setTitle(NSLocalizedString("settings.lan_sync.pair_action", comment: ""), for: .normal)
+            updatePairButtonState()
+        case .joining:
+            rebuildEndpointRows(endpoints: [])
+            codeLabel.isHidden = true
+            failuresLabel.isHidden = true
+            statusLabel.isHidden = false
+            statusLabel.text = NSLocalizedString("settings.lan_sync.joining", comment: "")
+            actionButton.isEnabled = false
+            actionButton.alpha = 0.4
+        case .failed(let failure):
+            rebuildEndpointRows(endpoints: [])
+            codeLabel.isHidden = true
+            failuresLabel.isHidden = true
+            statusLabel.isHidden = false
+            switch failure {
+            case .noDeviceFound:
+                statusLabel.text = NSLocalizedString("settings.lan_sync.pair_no_device", comment: "")
+                actionButton.setTitle(NSLocalizedString("settings.lan_sync.retry_search", comment: ""), for: .normal)
+                actionButton.isEnabled = true
+                actionButton.alpha = 1
+            case .codeVoided:
+                statusLabel.text = NSLocalizedString("settings.lan_sync.code_voided", comment: "")
+                actionButton.setTitle(NSLocalizedString("settings.lan_sync.pair_action", comment: ""), for: .normal)
+                updatePairButtonState()
+            default:
+                statusLabel.text = NSLocalizedString("settings.lan_sync.pair_failed_hint", comment: "")
+                actionButton.setTitle(NSLocalizedString("settings.lan_sync.pair_action", comment: ""), for: .normal)
+                updatePairButtonState()
+            }
+        case .idle:
+            break
+        }
+        updatePreferredContentSize()
+    }
+
+    private func rebuildEndpointRows(endpoints: [BearyLANPairingEndpoint]) {
+        for view in endpointStack.arrangedSubviews {
+            endpointStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        endpointStack.isHidden = endpoints.count <= 1
+        guard endpoints.count > 1 else { return }
+        for endpoint in endpoints {
+            let name = endpoint.deviceName
+                ?? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+            let rowButton = UIButton(type: .custom)
+            rowButton.accessibilityLabel = name
+            rowButton.addTarget(self, action: #selector(endpointRowTapped(_:)), for: .touchUpInside)
+            rowButton.tag = endpoints.firstIndex(of: endpoint) ?? 0
+            let row = bearySettingsTappableRow(
+                content: bearySettingsOptionContent(
+                    title: name,
+                    isSelected: viewModel.selectedJoinEndpoint == endpoint
+                ),
+                button: rowButton
+            )
+            endpointStack.addArrangedSubview(row)
+        }
+    }
+
+    @objc private func endpointRowTapped(_ sender: UIButton) {
+        guard case .enteringCode(let endpoints) = viewModel.flow,
+              endpoints.indices.contains(sender.tag) else { return }
+        viewModel.selectJoinEndpoint(endpoints[sender.tag])
+        refresh()
+    }
+
+    private func updatePairButtonState() {
+        let codeReady = (codeField.text ?? "").count == BearyLANPairingPolicy.codeLength
+        let ready = viewModel.selectedJoinEndpoint != nil && codeReady
+        actionButton.isEnabled = ready
+        actionButton.alpha = ready ? 1 : 0.4
+    }
+
+    @objc private func codeFieldChanged() {
+        updatePairButtonState()
+    }
+
+    @objc private func actionTapped() {
+        guard !resolved else { return }
+        switch mode {
+        case .display:
+            // 亮码态的主按钮即取消：停监听、关页。
+            viewModel.cancelDisplaying()
+            dismiss(animated: BearyMotion.animated(true))
+        case .join:
+            if case .failed(let failure) = viewModel.flow, failure == .noDeviceFound {
+                actionButton.setTitle(NSLocalizedString("settings.lan_sync.pair_action", comment: ""), for: .normal)
+                viewModel.retryJoining()
+                return
+            }
+            viewModel.join(code: codeField.text ?? "")
+        }
+    }
+
+    // MARK: - 亮码过期
+
+    private func isDisplayCodeExpired() -> Bool {
+        guard let code = viewModel.currentDisplayCode else { return true }
+        return Date().timeIntervalSince(code.createdAt) >= BearyLANPairingPolicy.codeValiditySeconds
+    }
+
+    private func startExpiryTimer() {
+        guard let code = viewModel.currentDisplayCode else { return }
+        let elapsed = Date().timeIntervalSince(code.createdAt)
+        let remaining = BearyLANPairingPolicy.codeValiditySeconds - elapsed
+        guard remaining > 0 else { return }
+        expiryTimer?.invalidate()
+        expiryTimer = Timer.scheduledTimer(withTimeInterval: remaining, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.viewModel.cancelDisplaying()
+            self.dismissWithEvent(.expired)
+        }
+    }
+
+    private func dismissWithEvent(_ event: Event) {
+        guard !resolved else { return }
+        resolved = true
+        expiryTimer?.invalidate()
+        expiryTimer = nil
+        let handler = onEvent
+        dismiss(animated: BearyMotion.animated(true)) {
+            handler?(event)
+        }
+    }
+}
+
+extension BearyLANPairingSheetViewController: UITextFieldDelegate {
+
+    /// 只收数字、最多 6 位（粘贴带进的多余字符也拦）。
+    func textField(
+        _ textField: UITextField,
+        shouldChangeCharactersIn range: NSRange,
+        replacementString string: String
+    ) -> Bool {
+        let current = textField.text ?? ""
+        guard let swiftRange = Range(range, in: current) else { return false }
+        let next = current.replacingCharacters(in: swiftRange, with: string)
+        guard next.count <= BearyLANPairingPolicy.codeLength else { return false }
+        return next.allSatisfy { $0.isNumber }
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        actionTapped()
+        return false
+    }
+}
