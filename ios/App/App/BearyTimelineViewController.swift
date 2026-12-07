@@ -5221,13 +5221,6 @@ class BearyTimelineViewController: UIViewController {
         return (rows, sections, stagger)
     }
 
-    private func notifyLoginOnce() {
-        if !loginNotified {
-            loginNotified = true
-            onRequireLogin?()
-        }
-    }
-
     // MARK: - 日历拉取与渲染
 
     private func fetchCalendarMonthsForCurrentView() {
