@@ -30,6 +30,11 @@ enum BearySoundPlayer {
         UserDefaults.standard.object(forKey: enabledDefaultsKey) as? Bool ?? true
     }
 
+    static func setEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: enabledDefaultsKey)
+        BearySettingsSync.shared.noteLocalChange(key: enabledDefaultsKey)
+    }
+
     /// 播放中实例持有：AVAudioPlayer 需强持有到播完，否则还没出声就被释放；
     /// 播完后按时长 + 0.1s 从播放列表移除并回池（见下方播放器池），
     /// 池满才丢弃，不长期无界增长。单音最长 0.4s，并发数极小。

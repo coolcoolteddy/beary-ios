@@ -3222,7 +3222,7 @@ final class BearySettingsViewController: UIViewController {
     }
 
     @objc private func soundSwitchValueChanged(_ sender: UISwitch) {
-        UserDefaults.standard.set(sender.isOn, forKey: BearySoundPlayer.enabledDefaultsKey)
+        BearySoundPlayer.setEnabled(sender.isOn)
         // 第三轮审计 14：重新开启音效时补一次预热（启动时因关闭而跳过时，
         // 一次门控尚未消耗；已预热过时本调用是空操作）。
         if sender.isOn {

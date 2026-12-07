@@ -3015,6 +3015,33 @@ final class BearyAPI {
         request("/beary/api/account/location-precision", method: "POST", jsonBody: ["precision": precision], completion: completion)
     }
 
+    // MARK: - 设置同步（2026-12-07）：GET/POST /api/account/settings（账号 Worker）
+    // 与定位精度不同：定位精度走日记 Worker 的 /beary/api/account/*，设置同步走账号
+    // Worker 的 /api/account/settings（per-user key-value，per-key LWW）。
+
+    struct UserSettingsEntry: Decodable {
+        var key: String?
+        var value: String?
+        var updatedAt: Int64?
+    }
+
+    struct UserSettingsResponse: Decodable {
+        var ok: Bool?
+        var settings: [UserSettingsEntry]?
+        var applied: [String]?
+        var rejected: [String?]?
+    }
+
+    func fetchSettings(completion: @escaping (Result<UserSettingsResponse, APIError>) -> Void) {
+        request("/api/account/settings", completion: completion)
+    }
+
+    func upsertSettings(_ entries: [BearySettingsSyncEntry], completion: @escaping (Result<UserSettingsResponse, APIError>) -> Void) {
+        // 幂等 LWW upsert：同 key＋同值＋同时间戳重发结果一致，请求层重试 1 次安全。
+        let body: [[String: Any]] = entries.map { ["key": $0.key, "value": $0.value, "updated_at": $0.updatedAtMs] }
+        request("/api/account/settings", method: "POST", jsonBody: ["settings": body], maxRetries: BearyRetryPolicy.readMaxRetries, completion: completion)
+    }
+
     /// 引用计数（2026-10-31 引用规则简化）：GET /beary/api/entries/:id/quote-count
     /// → {ok, id, quote_count}，只计现存行（不含回收站）；未登录 401、查无行 404、
     /// 非原作者 403。调用方只用它做改私密前的提醒：失败一律 fail-open（不拦切换），
