@@ -1103,9 +1103,6 @@ class BearyProfileViewController: UIViewController {
         return buttonValue
     }()
 
-    /// 私信开放四档：他人主页私信钮点按，容器接线到聊天页。
-    var onOpenDMChat: ((BearyAPI.FriendUser) -> Void)?
-
     /// 2026-12-06 本地优先收窄：拉黑已死，本回调不再触发，只留作容器接线口
     /// （SceneDelegate.swift:3735、4568 仍赋值）；SceneDelegate 清理后可删。
     var onBlockedUser: ((Int) -> Void)?
