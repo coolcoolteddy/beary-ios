@@ -1510,7 +1510,8 @@ final class BearyAPI {
         // 发布（POST /beary/api/entries，publishEntry 唯一调用方）指数退避
         // 重试（1s→2s→4s，封顶 4s）；GET 统一重试 1 次、仅网络错误
         // （读请求幂等，5xx 不重试，避免把服务端压力放大一倍）；上传
-        // （POST /beary/api/images/upload）只加超时、不重试（重发会重复落图）。
+        // （POST /beary/api/images/upload）本层只加超时、不重试，瞬时失败的
+        // 静默重传一次收在 uploadImage 里（见 BearyNativeCommon.swift）。
         // 私信发送（POST /beary/api/friends/dm/send）静默重试 1 次、只走
         // 明确未达服务端的网络错误（retryUnknownResult=false 时超时／断连
         // 不重试：结果未知，服务端无 client_message_id 去重，重发会重复
