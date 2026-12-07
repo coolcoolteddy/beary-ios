@@ -1091,7 +1091,7 @@ final class BearyTimelineCell: UITableViewCell {
         btn.backgroundColor = BearyColors.surface2
         btn.layer.cornerRadius = BearyCorners.single
         btn.clipsToBounds = true
-        btn.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        btn.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.pillHorizontalInset, bottom: 0, right: BearySpacing.pillHorizontalInset)
         btn.addTarget(self, action: #selector(nineGridButtonTapped), for: .touchUpInside)
         return btn
     }()
@@ -4236,7 +4236,7 @@ class BearyTimelineViewController: UIViewController {
         trashButton.imageView?.contentMode = .scaleAspectFit
         trashButton.tintColor = BearyColors.ink
         trashButton.imageEdgeInsets = UIEdgeInsets.zero
-        trashButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 0)
+        trashButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
         // pill 宽度不得被 stack 压缩（否则图标被 aspectFit 缩小、标题中部截断）。
         trashButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         // R8：回收站按钮标题走 scaledFont（见 updateTrashTitle 各段属性）+ adjusts。
