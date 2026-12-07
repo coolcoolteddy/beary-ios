@@ -1107,10 +1107,15 @@ final class BearySettingsViewController: UIViewController {
         let syncStatusButton = UIButton(type: .custom)
         syncStatusButton.accessibilityLabel = NSLocalizedString("settings.sync_status.title", comment: "")
         syncStatusButton.addTarget(self, action: #selector(openDataStatusPage), for: .touchUpInside)
+        let lanContent = makeRow(title: NSLocalizedString("settings.lan_sync.title", comment: ""), iconName: "icon_wifi", showChevron: true)
+        let lanButton = UIButton(type: .custom)
+        lanButton.accessibilityLabel = NSLocalizedString("settings.lan_sync.title", comment: "")
+        lanButton.addTarget(self, action: #selector(openLANSettingsPage), for: .touchUpInside)
         let group = BearySettingsUI.makeGroupCard(title: "存储与数据", rows: [
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: dataUsageContent, button: dataUsageButton),
             makeSettingsTappableRow(content: syncStatusContent, button: syncStatusButton),
+            makeSettingsTappableRow(content: lanContent, button: lanButton),
         ])
         storageDataWrap.addArrangedSubview(group.card)
     }
@@ -1126,6 +1131,11 @@ final class BearySettingsViewController: UIViewController {
         let vc = BearyDataUsageSettingsViewController()
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        presentSettingsPage(vc)
+    }
+
+    @objc private func openLANSettingsPage() {
+        let vc = BearyLANSyncViewController()
         presentSettingsPage(vc)
     }
 
