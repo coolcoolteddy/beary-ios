@@ -2,9 +2,11 @@ name: iOS build
 
 on:
   push:
-    branches: [main, spec-sideload/*]
+    branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: '0 14 * * *'  # 每天 22:00（北京时间）打一次 sideload，验证 Release 打包
   workflow_dispatch:
 
 # CI 排队优化（2026-11-23）：同分支旧 run 自动取消，变基 force-push 后不再占 macOS 槽。
@@ -15,9 +17,10 @@ concurrency:
 jobs:
   # 模拟器编译＋单元测试合一（2026-12-07 Li 定）：原来两个 macOS job 并行抢槽，
   # 高峰期 10 个 macOS 任务互相排队顶掉；合一后 PR CI 只占 1 个 macOS 槽、
-  # 主线 CI 只占 2 个。单轮变长（先编约 3 分钟、后测约 4 分钟，串行约 7 分钟），
+  # 主线 CI 只占 1 个（sideload 已解耦，不再每个 main commit 都打）。单轮变长（先编约 3 分钟、后测约 4 分钟，串行约 7 分钟），
   # 但占槽减半。测试命令与原 test job 一字不动，只是不再另起一个 job。
   build-test:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,10 +55,11 @@ jobs:
           echo "Using simulator device: $DEVICE"
           xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test
 
-  # 打包只在合入 main 时跑：PR 阶段 build-test（模拟器编译＋单元测试）已足够验证，sideload 的
-  # Release 打包改由 main push 覆盖，PR 每个少占 1 个 macOS 槽。
+  # 打包解耦（2026-12-08 Li 定，按 dsh 三步走）：sideload 不再每个 main commit 都打，
+  # 改每天 22:00 定时一次＋workflow_dispatch 按需打（发版时手动打）。main CI 只剩
+  # build-test；Release 打包出问题最晚第二天定时跑才发现，发版前务必手动打一次确认。
   sideload:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
