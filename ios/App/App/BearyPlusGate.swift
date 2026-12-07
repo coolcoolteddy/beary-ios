@@ -103,14 +103,11 @@ enum BearyPlusGate {
         return false
     }
 
-    /// Plus 门收口：三处"仅 Plus…"文案集中于此；拒绝反馈（拒绝震动＋toast）与
+    /// Plus 门收口：各门文案集中于此；拒绝反馈（拒绝震动＋toast）与
     /// 服务端 not_plus 回包的 toast 共用。查态本身走统一门 canUsePlusFeature／
     /// SessionManager.isPlus（同口径）。各门保留自己的查态、只共用文案与拒绝反馈
-    /// 的原因：九宫格拒绝含摇头＋拒绝音（自有 playDenyShake，与 helper 的震动
-    /// 重复不得叠加），编辑资料页景深门控是两档值（选择页 fresh 值优先、fetchedPlus
+    /// 的原因：编辑资料页景深门控是两档值（选择页 fresh 值优先、fetchedPlus
     /// 兜底）；`requirePlus` 只做“放行判断＋coming-soon toast／fallback”，不包办震动。
-    /// 仅 Plus 会员可使用九宫格版式
-    static let nineGridMessage = NSLocalizedString("plus_gate.nine_grid_message", comment: "")
     /// 仅 Plus 会员可使用景深背景
     static let depthBackgroundMessage = NSLocalizedString("plus_gate.depth_background_message", comment: "")
     /// 仅 Plus 会员可发起许愿

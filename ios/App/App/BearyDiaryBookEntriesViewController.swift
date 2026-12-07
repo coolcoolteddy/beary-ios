@@ -170,9 +170,6 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         cell.onImageTapped = { [weak self] _, _, _ in
             self?.onOpenEntry?(entry)
         }
-        cell.onNineGridTapped = { [weak self] _ in
-            self?.onOpenEntry?(entry)
-        }
         cell.onMoreRequested = { [weak self] _, _ in
             self?.onOpenEntry?(entry)
         }

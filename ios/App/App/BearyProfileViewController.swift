@@ -2142,6 +2142,7 @@ class BearyProfileViewController: UIViewController {
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.significantTimeChangeNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: BearyImageLayout.didChangeNotification, object: nil)
     }
 
     override func viewDidLoad() {
@@ -2171,6 +2172,8 @@ class BearyProfileViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleBeijingDayRollover), name: UIApplication.willEnterForegroundNotification, object: nil)
         // R23-#2：账号切换时清旧页面模型、在途快照失效（见 handleProfileUserChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleProfileUserChanged), name: .bearyUserDidChange, object: nil)
+        // 图片排版切档时重刷各行（设置里改完当场生效，含老日记）。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleImageLayoutChanged), name: BearyImageLayout.didChangeNotification, object: nil)
         // 开发者模式变化：日期 / 假日记 / 速切 / 预览 / 字号（见 handleDevModeChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
         if selfGate && viewerUserIdValue == nil {
@@ -6564,6 +6567,11 @@ class BearyProfileViewController: UIViewController {
 
     /// R23-#2：账号切换——在途快照由代次失效；旧页面模型立即清掉。
     /// 本人页清三列表 + hasMore；他人页的日记/赞过属目标作者仍有效，
+    /// 图片排版切档：重载各行，configure 按新档排版图片区（行高走静态估算重算）。
+    @objc private func handleImageLayoutChanged() {
+        tableView.reloadData()
+    }
+
     /// 只清观看者自己的收藏 tab。当前 tab 为日记/赞过时按新身份重拉
     /// （服务端按新会话过滤可见性）；收藏 tab 属观看者本人，不重拉进
     /// 旧页。非当前 tab 切过去时由 switchTab 的既有加载路径拉取。
@@ -10269,10 +10277,6 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
                     return cell.imageSlotOrigin(at: index)
                 }
             }
-        }
-        cellValue.onNineGridTapped = { [weak self] button in
-            guard let strongSelf = self else { return }
-            BearyNineGridPresenter.present(from: strongSelf, anchorView: button, imageKeys: entryValue.images ?? [], liveVideos: entryValue.liveVideos)
         }
         return cellValue
     }

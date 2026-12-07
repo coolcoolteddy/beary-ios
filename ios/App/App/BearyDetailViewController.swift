@@ -347,77 +347,17 @@ final class BearyDetailViewController: UIViewController {
         stripPinch.reset(slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView)
     }
 
-    /// 九宫格入口：图片数 > 3 时在图片条下方弹起；纯文字 pill（卡片同款，
-    /// surface2 底、墨字、13 semibold、圆角 single 12、高 32）。点按直接走
-    /// BearyNineGridPresenter（Plus 门控 + 开网格都在那里）。
-    private lazy var nineGridButton: UIButton = {
-        let btn = BearyHit44Button(type: .system)
-        btn.translatesAutoresizingMaskIntoConstraints = false
-        btn.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
-        btn.titleLabel?.adjustsFontForContentSizeCategory = true
-        btn.setTitle("九宫格", for: .normal)
-        btn.setTitleColor(BearyColors.ink, for: .normal)
-        btn.backgroundColor = BearyColors.surface2
-        btn.layer.cornerRadius = BearyCorners.single
-        btn.clipsToBounds = true
-        btn.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.pillHorizontalInset, bottom: 0, right: BearySpacing.pillHorizontalInset)
-        btn.addTarget(self, action: #selector(nineGridButtonTapped), for: .touchUpInside)
-        return btn
-    }()
-
-    /// 九宫格按钮容器：左贴内容缘，栈内隐藏时自动压零、不留空位。
-    private lazy var nineGridWrapView: UIView = {
-        let v = UIView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.isHidden = true
-        v.alpha = 0
-        v.addSubview(nineGridButton)
-        NSLayoutConstraint.activate([
-            nineGridButton.leadingAnchor.constraint(equalTo: v.leadingAnchor),
-            nineGridButton.topAnchor.constraint(equalTo: v.topAnchor),
-            nineGridButton.bottomAnchor.constraint(equalTo: v.bottomAnchor),
-            nineGridButton.heightAnchor.constraint(equalToConstant: 32),
-        ])
-        return v
-    }()
-
-    /// 九宫格入口隐藏动画代次：收起动画完成时若已有新一轮展开，须以新态为准、不再藏。
-    private var nineGridHideToken = 0
-
-    /// 九宫格入口显隐：图片数 > 3 才出现；状态真变时才动（重复渲染不闪）。
-    /// 出现走规范 §6 局部状态 0.18s 淡入，减动效直设；收起先淡出、完成再藏。
-    private func updateNineGridButton(count: Int) {
-        let shouldShow = count > 3
-        guard nineGridWrapView.isHidden == shouldShow else { return }
-        nineGridHideToken += 1
-        let animated = view.window != nil && !UIAccessibility.isReduceMotionEnabled
-        if shouldShow {
-            nineGridWrapView.isHidden = false
-            nineGridWrapView.alpha = animated ? 0 : 1
-            if animated {
-                UIView.animate(withDuration: BearyMotion.micro) {
-                    self.nineGridWrapView.alpha = 1
-                }
-            }
-        } else {
-            if animated {
-                let token = nineGridHideToken
-                UIView.animate(withDuration: BearyMotion.micro, animations: {
-                    self.nineGridWrapView.alpha = 0
-                }, completion: { _ in
-                    guard token == self.nineGridHideToken else { return }
-                    self.nineGridWrapView.isHidden = true
-                })
-            } else {
-                nineGridWrapView.isHidden = true
-                nineGridWrapView.alpha = 0
-            }
+    /// 内联九宫格（图片排版选九宫格时多图日记直接嵌 3×3 网格，不再走图片条；
+    /// 单图不受影响；点格走 inlineGridCellTapped，与图片条同款分发）。
+    /// 九宫格入口 pill 已随设置里的图片排版行删掉（2026-12-07 Li 定）。
+    private lazy var inlineGridView: BearyInlineImageGridView = {
+        let view = BearyInlineImageGridView()
+        view.isHidden = true
+        view.onCellTapped = { [weak self] index, frame, thumbnail in
+            self?.inlineGridCellTapped(index: index, frame: frame, thumbnail: thumbnail)
         }
-    }
-
-    @objc private func nineGridButtonTapped() {
-        BearyNineGridPresenter.present(from: self, anchorView: nineGridButton, imageKeys: Array(imageKeys.prefix(9)), liveVideos: entry.liveVideos)
-    }
+        return view
+    }()
     /// 批 E 详情位置行：官方 icon_location 13 灰 + 位置文案；公开篇作者本人
     /// 也只看区级（与他人视角一致），不再另附提示行。无位置/他人视角无区级/
     /// 公开篇无区级时整组隐藏，不留空行（与卡片同口径）。
@@ -621,6 +561,8 @@ final class BearyDetailViewController: UIViewController {
         // 已改实时读，见本文件头）；账号变化通知到时按补拉路径重拉本篇，
         // 拿回登录态的点赞／收藏／回应状态，原位替换操作栏、不丢阅读位置。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChangedNotification), name: .bearyUserDidChange, object: nil)
+        // 图片排版切档时重绘图片区（设置里改完当场生效，含老日记）。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleImageLayoutChanged), name: BearyImageLayout.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
@@ -633,10 +575,16 @@ final class BearyDetailViewController: UIViewController {
 
     deinit {
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: BearyImageLayout.didChangeNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    /// 图片排版切档：重绘图片区（renderImages 按新档排版，阅读位置不动）。
+    @objc private func handleImageLayoutChanged() {
+        renderImages()
     }
 
     /// 游客登录后原页刷新（.bearyUserDidChange）：容器只在用户 id 真变时发
@@ -921,7 +869,7 @@ final class BearyDetailViewController: UIViewController {
     private func buildImages() {
         bodyStack.addArrangedSubview(videoPlayerView)
         bodyStack.addArrangedSubview(imagesScrollView)
-        bodyStack.addArrangedSubview(nineGridWrapView)
+        bodyStack.addArrangedSubview(inlineGridView)
         imagesScrollView.addSubview(imagesStack)
         let imageHeight = imagesScrollView.heightAnchor.constraint(equalToConstant: 0)
         imageHeightConstraint = imageHeight
@@ -1522,11 +1470,11 @@ final class BearyDetailViewController: UIViewController {
         bodyStack.setCustomSpacing(14, after: bodyLabel)
         // 图片→定位 12（ChatGPT 间距跟进）：图片条与定位行中间隔着引用卡，
         // 两段相邻间距（图片→引用、引用→定位）各取 12（天气已并进定位行）；
-        // 九宫格按钮在图片条与引用卡之间时，图片条→按钮、按钮→引用卡各取 12。
+        // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
         bodyStack.setCustomSpacing(12, after: imagesScrollView)
         // 视频→图片条 12（与图片条→定位行同款；视频隐藏时栈自动忽略该间距，不留空隙）。
         bodyStack.setCustomSpacing(12, after: videoPlayerView)
-        bodyStack.setCustomSpacing(12, after: nineGridWrapView)
+        bodyStack.setCustomSpacing(12, after: inlineGridView)
         bodyStack.setCustomSpacing(12, after: quoteView)
         // 定位→标签行 12、标签行→操作行 14（卡片同款对照表；任一行隐藏时栈自动忽略间距）。
         bodyStack.setCustomSpacing(12, after: detailLocationStack)
@@ -2293,7 +2241,16 @@ final class BearyDetailViewController: UIViewController {
         let allKeys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
         imageKeys = allKeys
         let keys = Array(allKeys.prefix(9))
-        updateNineGridButton(count: keys.count)
+        // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
+        // 3×3 网格，不走横向图片条；单图不受影响，仍走图片条。
+        let useGrid = BearyImageLayout.current == .grid && keys.count > 1
+        inlineGridView.isHidden = !useGrid
+        if useGrid {
+            imagesScrollView.isHidden = true
+            imageHeightConstraint?.constant = 0
+            inlineGridView.configure(imageKeys: keys)
+            return
+        }
         if imageSlots.isEmpty { makeImageSlots() }
         if keys.isEmpty {
             imagesScrollView.isHidden = true
@@ -3396,15 +3353,29 @@ final class BearyDetailViewController: UIViewController {
            let until = imageSlotLiveViews[index].suppressTapUntil, until > Date() {
             return
         }
+        openImageViewer(index: index, thumbnail: (sender.view as? UIImageView)?.image, originFrame: sender.view.map { $0.convert($0.bounds, to: nil) }, focusReturnElement: sender.view)
+    }
+
+    /// 内联九宫格点格：与图片条 imageTapped 同款开灯箱（只差原处来自格子）。
+    private func inlineGridCellTapped(index: Int, frame: CGRect?, thumbnail: UIImage?) {
+        openImageViewer(index: index, thumbnail: thumbnail, originFrame: frame, focusReturnElement: nil)
+    }
+
+    /// 点图开灯箱（图片条／内联网格共用）：下标取 imageKeys 全量；无障碍：
+    /// 关闭后焦点回被点的缩略图。关场回当前图原处——九宫格档取网格格子，
+    /// 横列档取图片条槽位，槽位被图片条横向滚出视口时返回 nil、走淡出兜底。
+    private func openImageViewer(index: Int, thumbnail: UIImage?, originFrame: CGRect?, focusReturnElement: UIView?) {
         guard !imageKeys.isEmpty, index >= 0, index < imageKeys.count else { return }
         if presentedViewController != nil { return }
-        // 无障碍：关闭后焦点回被点的缩略图。
-        presentImageViewer(imageKeys: imageKeys, liveVideos: entry.liveVideos, startIndex: index, thumbnail: (sender.view as? UIImageView)?.image, originFrame: sender.view.map { $0.convert($0.bounds, to: nil) }) { viewer in
-            viewer.focusReturnElement = sender.view
-            // 展示审计 G7-07：关场回当前图——按下标取本页图片槽位原处；翻页后同样缩回当前图原位，
-            // 槽位被图片条横向滚出视口时返回 nil、走淡出兜底。
+        presentImageViewer(imageKeys: imageKeys, liveVideos: entry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame) { viewer in
+            viewer.focusReturnElement = focusReturnElement
             viewer.dismissOriginProvider = { [weak self] index in
-                guard let self = self, index >= 0, index < self.imageSlots.count else { return nil }
+                guard let self = self else { return nil }
+                // 九宫格档：原处在内联网格里（图片条已隐藏）。
+                if !self.inlineGridView.isHidden {
+                    return self.inlineGridView.origin(at: index)
+                }
+                guard index >= 0, index < self.imageSlots.count else { return nil }
                 let slot = self.imageSlots[index]
                 guard !slot.isHidden else { return nil }
                 let frame = slot.convert(slot.bounds, to: nil)

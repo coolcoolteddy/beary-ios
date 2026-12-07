@@ -1078,42 +1078,21 @@ final class BearyTimelineCell: UITableViewCell {
     private weak var cardStackReference: UIStackView?
     private var thumbImageViews: [UIImageView] = []
 
-    /// 九宫格入口：图片数 > 3 时在图片条下方弹起；纯文字 pill（卡片同款，
-    /// surface2 底、墨字、13 semibold、圆角 single 12、高 32）。点按走
-    /// onNineGridTapped，Plus 门控在容器侧。
-    private lazy var nineGridButton: UIButton = {
-        let btn = BearyHit44Button(type: .system)
-        btn.translatesAutoresizingMaskIntoConstraints = false
-        btn.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
-        btn.titleLabel?.adjustsFontForContentSizeCategory = true
-        btn.setTitle("九宫格", for: .normal)
-        btn.setTitleColor(BearyColors.ink, for: .normal)
-        btn.backgroundColor = BearyColors.surface2
-        btn.layer.cornerRadius = BearyCorners.single
-        btn.clipsToBounds = true
-        btn.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.pillHorizontalInset, bottom: 0, right: BearySpacing.pillHorizontalInset)
-        btn.addTarget(self, action: #selector(nineGridButtonTapped), for: .touchUpInside)
-        return btn
+    /// 内联九宫格（图片排版选九宫格时多图日记直接嵌 3×3 网格，不再走图片条；
+    /// 单图不受影响；点格走 onTapImages，与图片条同款签名，VC 开灯箱）。
+    /// 九宫格入口 pill 已随设置里的图片排版行删掉（2026-12-07 Li 定）。
+    private lazy var inlineGridView: BearyInlineImageGridView = {
+        let view = BearyInlineImageGridView()
+        view.isHidden = true
+        view.onCellTapped = { [weak self] index, frame, thumbnail in
+            guard let self = self, let entry = self.currentEntry else { return }
+            // 与 didTapThumb 同口径重算 keys（去空、去内联图），下标才对得上。
+            let keys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
+            guard index >= 0 && index < keys.count else { return }
+            self.onTapImages?(keys, index, frame, thumbnail)
+        }
+        return view
     }()
-
-    /// 九宫格按钮容器：左贴内容缘，栈内隐藏时自动压零、不留空位。
-    private lazy var nineGridWrapView: UIView = {
-        let v = UIView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.isHidden = true
-        v.alpha = 0
-        v.addSubview(nineGridButton)
-        NSLayoutConstraint.activate([
-            nineGridButton.leadingAnchor.constraint(equalTo: v.leadingAnchor),
-            nineGridButton.topAnchor.constraint(equalTo: v.topAnchor),
-            nineGridButton.bottomAnchor.constraint(equalTo: v.bottomAnchor),
-            nineGridButton.heightAnchor.constraint(equalToConstant: 32),
-        ])
-        return v
-    }()
-
-    /// 九宫格入口隐藏动画代次：收起动画完成时若已有新一轮展开，须以新态为准、不再藏。
-    private var nineGridHideToken = 0
 
     // TL-1 竖线 + 圆点：线 x=11 宽 2（与 .tl:before 一致）；圆点中心 x=12 与线对齐，
     // 9pt 空心圆（configure 统一口径：公开橙边／私密蓝边，2.5pt 边、bg 填充）。
@@ -1149,8 +1128,6 @@ final class BearyTimelineCell: UITableViewCell {
     /// 另传被点缩略图已显示的 UIImage，灯箱打开先显它。
     /// 引用卡小图不走此路（点按引用卡仍走 onQuoteEntry 打开被引用日记）。
     var onTapImages: (([String], Int, CGRect?, UIImage?) -> Void)?
-    /// 九宫格入口点按：容器接线（Plus 门控 + 开网格都在容器侧，本处只转发）。
-    var onNineGridTapped: ((UIButton) -> Void)?
     // 时间线卡片 ⋯ 菜单钮（2026-10-29 改版）：卡片顶行右端（meta 行末），
     // 官方 icon_more 横向三点 21pt 灰色，44pt 热区由 BearyHit44Button 的 28 帧扩后保证；
     // 点开菜单：编辑内容／修改权限／删除（原 meta 行末地球切换钮与右下角删除钮均已摘除，
@@ -1281,7 +1258,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 批 E 补漏：位置行落点 = 图片条 → 引用卡 → 位置行 → 足行（操作行一带），与卡片
         // “图片条之后、操作行之前”同序；图片条后的动态间距（configure 内按有图
         // 9 / 无图 0）现为图片条→引用卡间距，位置行隐藏时栈自动塌掉不留空行。
-        let cardStack = UIStackView(arrangedSubviews: [metaStack, titleLabel, contentLabel, thumbsScrollView, nineGridWrapView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
+        let cardStack = UIStackView(arrangedSubviews: [metaStack, titleLabel, contentLabel, thumbsScrollView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
         cardStack.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.spacing = 0
@@ -1293,8 +1270,8 @@ final class BearyTimelineCell: UITableViewCell {
         cardStack.setCustomSpacing(6, after: titleLabel)
         cardStack.setCustomSpacing(14, after: contentLabel)
         cardStack.setCustomSpacing(12, after: thumbsScrollView)
-        // 九宫格按钮在图片条与引用卡之间时，图片条→按钮、按钮→引用卡各取 12。
-        cardStack.setCustomSpacing(12, after: nineGridWrapView)
+        // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
+        cardStack.setCustomSpacing(12, after: inlineGridView)
         cardStack.setCustomSpacing(12, after: quoteCard)
         cardStack.setCustomSpacing(14, after: timelineLocationStack)
         cardStack.setCustomSpacing(12, after: footStack)
@@ -1491,10 +1468,8 @@ final class BearyTimelineCell: UITableViewCell {
         onMoreEntry = nil
         onTagTapped = nil
         onTapImages = nil
-        onNineGridTapped = nil
-        nineGridHideToken += 1
-        nineGridWrapView.isHidden = true
-        nineGridWrapView.alpha = 0
+        inlineGridView.configure(imageKeys: [])
+        inlineGridView.isHidden = true
         resetImageStripPinch()
         // 内联 GIF 覆盖层复用时清理（动画停播、图层摘掉，防串位到下一行）。
         bodyGIFOverlay.clear()
@@ -1652,41 +1627,6 @@ final class BearyTimelineCell: UITableViewCell {
 
     private func resetImageStripPinch() {
         stripPinch.reset(slots: thumbImageViews, stack: thumbsStack, scrollView: thumbsScrollView)
-    }
-
-    /// 九宫格入口显隐：图片数 > 3 才出现；状态真变时才动（复用滚动不闪）。
-    /// 出现走规范 §6 局部状态 0.18s 淡入，减动效直设；收起先淡出、完成再藏。
-    private func updateNineGridButton(count: Int) {
-        let shouldShow = count > 3
-        guard nineGridWrapView.isHidden == shouldShow else { return }
-        nineGridHideToken += 1
-        let animated = window != nil && !UIAccessibility.isReduceMotionEnabled
-        if shouldShow {
-            nineGridWrapView.isHidden = false
-            nineGridWrapView.alpha = animated ? 0 : 1
-            if animated {
-                UIView.animate(withDuration: BearyMotion.micro) {
-                    self.nineGridWrapView.alpha = 1
-                }
-            }
-        } else {
-            if animated {
-                let token = nineGridHideToken
-                UIView.animate(withDuration: BearyMotion.micro, animations: {
-                    self.nineGridWrapView.alpha = 0
-                }, completion: { _ in
-                    guard token == self.nineGridHideToken else { return }
-                    self.nineGridWrapView.isHidden = true
-                })
-            } else {
-                nineGridWrapView.isHidden = true
-                nineGridWrapView.alpha = 0
-            }
-        }
-    }
-
-    @objc private func nineGridButtonTapped() {
-        onNineGridTapped?(nineGridButton)
     }
 
     /// C4：时间线引用占位/来源行已并入公共 BearyQuoteCardView（showGone /
@@ -1865,10 +1805,14 @@ final class BearyTimelineCell: UITableViewCell {
         // 再进图条会同一张图出现两次）；图条只放照片。
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
         resetImageStripPinch()
-        thumbsScrollView.isHidden = imageKeys.isEmpty
-        thumbsHeightConstraint?.constant = imageKeys.isEmpty ? 0 : BearyImageStrip.height
-        cardStackReference?.setCustomSpacing(imageKeys.isEmpty ? 0 : 12, after: thumbsScrollView)
-        for (thumbIndex, key) in imageKeys.enumerated() {
+        // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
+        // 3×3 网格，不走横向图片条；单图不受影响，仍走图片条。
+        let useGrid = BearyImageLayout.current == .grid && imageKeys.count > 1
+        inlineGridView.isHidden = !useGrid
+        thumbsScrollView.isHidden = useGrid || imageKeys.isEmpty
+        thumbsHeightConstraint?.constant = (useGrid || imageKeys.isEmpty) ? 0 : BearyImageStrip.height
+        cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : 12, after: thumbsScrollView)
+        for (thumbIndex, key) in (useGrid ? [] : imageKeys).enumerated() {
             let imageView = UIImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false
             imageView.contentMode = .scaleAspectFill
@@ -1907,7 +1851,9 @@ final class BearyTimelineCell: UITableViewCell {
                 bearyFeedLoadImage(into: imageView, url: url, retryButton: thumbRetry, downsampleToWidth: strip * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly)
             }
         }
-        updateNineGridButton(count: imageKeys.count)
+        if useGrid {
+            inlineGridView.configure(imageKeys: imageKeys)
+        }
         // 批 E 补漏：位置行（图片条 → 引用卡 → 位置行 → 足行）；无位置、或他人视角下
         // 无区级时整组隐藏，不留空行（文案与脱敏走 BearyLocationDisplay，
         // 与首页/个人页卡片、详情同一函数，时间线本只列本人日记，故实效为
@@ -1969,6 +1915,10 @@ final class BearyTimelineCell: UITableViewCell {
     /// 展示审计 G7-07：灯箱关场回当前图——按下标取缩略图在 window 下的矩形与焦点视图；
     /// 下标越界（格已复用）或被图片条横向滚出视口时返回 nil，走淡出兜底。
     func thumbOrigin(at index: Int) -> (frame: CGRect, element: UIView?)? {
+        // 九宫格档：原处在内联网格里（图片条已隐藏），走网格的同款回位。
+        if !inlineGridView.isHidden {
+            return inlineGridView.origin(at: index)
+        }
         guard index >= 0, index < thumbImageViews.count else { return nil }
         let thumb = thumbImageViews[index]
         guard !thumb.isHidden else { return nil }
@@ -2663,6 +2613,8 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handlePendingRefetchChanged(_:)), name: .bearyPendingRefetchDidChange, object: nil)
         // 账号变化时重算写一笔速写器显隐（2026-12-01 Li 定：游客态隐藏写日记入口）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
+        // 图片排版切档时重刷各行（设置里改完当场生效，含老日记）。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleImageLayoutChanged), name: BearyImageLayout.didChangeNotification, object: nil)
         // G15 toast 已委托 B 批统一 BearyToast（见 showTimelineToast），
         // 此处不再建常驻 toast 容器。
         // v14 改版：写一笔键盘处理——聚焦时底部内边距顶起键盘高、把速写器
@@ -2826,6 +2778,7 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: BearyImageLayout.didChangeNotification, object: nil)
     }
 
     // MARK: - 写一笔键盘处理（v14 改版）
@@ -2925,6 +2878,11 @@ class BearyTimelineViewController: UIViewController {
     /// 账号变化（登录／退出／切号）时重算速写器显隐（见 updateInlineComposerVisibility）。
     @objc private func handleUserChanged() {
         updateInlineComposerVisibility()
+    }
+
+    /// 图片排版切档：重载各行，configure 按新档排版图片区（行高自动重算）。
+    @objc private func handleImageLayoutChanged() {
+        tableView.reloadData()
     }
 
     /// 写一笔发布：快照字段顺序照抄编辑器 makePublishSnapshot；date 只在
@@ -6896,8 +6854,14 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         if hasTitle { height += 40 + 6 }                          // 标题行（最多 2 行，G1-10）+ 间距
         height += textHeight
         height += 14   // 正文→下行
-        if hasImages { height += BearyImageStrip.height + 12 }                           // 图片条 + 间距
-        if imageKeys.count > 3 { height += 32 + 12 }                  // 九宫格入口 + 间距
+        if hasImages {
+            if BearyImageLayout.current == .grid && imageKeys.count > 1 {
+                // 九宫格档：网格高（与内联视图同一公式，宽取内容列宽）+ 间距；单图仍走图片条。
+                height += BearyInlineImageGridView.height(forWidth: contentWidth, count: imageKeys.count) + 12
+            } else {
+                height += BearyImageStrip.height + 12                           // 图片条 + 间距
+            }
+        }
         if hasQuote { height += 72 + 12 }                             // 引用卡（近似）+ 间距
         if hasLocation || hasWeather { height += 18 + 14 }             // 底行（位置左＋天气右，G1-06）+ 间距
         if hasFootCounts { height += 17 + 12 }                        // 计数足行 + 间距
@@ -7001,10 +6965,6 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
                     return nil
                 }
             }
-        }
-        cell.onNineGridTapped = { [weak self] button in
-            guard let strongSelf = self else { return }
-            BearyNineGridPresenter.present(from: strongSelf, anchorView: button, imageKeys: viewerEntry.images ?? [], liveVideos: viewerEntry.liveVideos)
         }
         return cell
     }

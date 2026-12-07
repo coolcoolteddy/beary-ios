@@ -81,6 +81,30 @@ enum BearyUploadQuality: String {
     }
 }
 
+/// 图片排版（通用组，2026-12-07 Li 定全局生效）：多图日记在时间线／卡片／
+/// 详情里按此档排版，含以前发的日记。横列＝现行横向图片条；九宫格＝3×3
+/// 网格直接嵌在正文下方。只存本地，不同步服务端；默认横列。
+/// 切档后发广播，各页当场重刷（时间线／个人页重载行、详情重绘图片区）。
+enum BearyImageLayout: String {
+    case row = "row"
+    case grid = "grid"
+
+    private static let key = "beary_image_layout"
+    static let didChangeNotification = Notification.Name("bearyImageLayoutDidChange")
+
+    static var current: BearyImageLayout {
+        guard let raw = UserDefaults.standard.string(forKey: key),
+              let value = BearyImageLayout(rawValue: raw) else { return .row }
+        return value
+    }
+
+    static func setCurrent(_ value: BearyImageLayout) {
+        guard value != current else { return }
+        UserDefaults.standard.set(value.rawValue, forKey: key)
+        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+    }
+}
+
 /// 当前是否 Wi-Fi（只读系统状态，不写档）。
 /// NWPathMonitor 在主线程外回调，状态经串行队列同步读；首报未到前按非 Wi-Fi
 /// 保守处理（流量策略向省取严）。
