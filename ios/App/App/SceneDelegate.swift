@@ -13,9 +13,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 静默投递（无横幅、无声音），开发者模式的通知测试与 21:00 写日记提醒在用 App 时
         // 都看不到。SceneDelegate 随场景存活，直接作 delegate；只管展示方式，不动排程与权限。
         UNUserNotificationCenter.current().delegate = self
-        // 远程推送（2026-11-25，私信）：授权已给时注册取 device token；
-        // 未授权时不弹框，等现有本地通知流程授权后再补注册（见 BearyPushNotifications）。
-        BearyPushNotifications.shared.registerIfAuthorized()
         // 离线 outbox（审阅 #3）：冷启动起连接监控，离线→在线自动补发排队意图。
         BearyOfflineOutbox.start()
         // 主屏幕小组件：冷启动起订阅同步完成通知，快照写盘只走这三处刷新点
@@ -95,12 +92,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                 }
             }
         }
-        // 远程推送（2026-11-28，登记失步修）：冷启动必重报一次当前 token。
-        // 此时 chrome 已建窗（viewDidLoad 里 restoreCachedUserFromVault 已立
-        // currentUser、token 上次运行已存 UserDefaults），服务端删行后也能
-        // 报回去；token 还没到／账号还没恢复时由 didRegister 与
-        // onUserChanged 的 forceSyncToken 兜底。
-        BearyPushNotifications.shared.forceSyncToken()
     }
 
     // UNUserNotificationCenterDelegate：前台收到本地通知时也显示横幅并播提示音
@@ -113,17 +104,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     // UNUserNotificationCenterDelegate：点按本地通知的路由（第 25 轮 60）。
     // 落点逻辑在 BearyLocalNotifications（userInfo 带 kind＋账号＋目标 id），这里只转发；
     // 前台横幅仍由上面的 willPresent 负责。
-    // 远端私信推送先判（userInfo 带 aps＋type=dm）：账号校验后进对应会话，不走本地路由。
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-        if let remoteDM = BearyPushNotifications.remoteDM(from: response.notification),
-           let peer = BearyPushNotifications.peer(for: remoteDM) {
-            defer { completionHandler() }
-            DispatchQueue.main.async { [weak self] in
-                guard let chrome = self?.window?.rootViewController as? BearyChromeViewController else { return }
-                chrome.presentDMChat(peer: peer)
-            }
-            return
-        }
         BearyLocalNotifications.shared.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
     }
 
@@ -132,10 +113,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyAppLog.event("app foreground")
         // 主屏幕小组件：回前台重算快照（登录／切号／买 Plus／写完日记回来都经此刷新）。
         BearyWidgetSnapshotWriter.refresh()
-        // 远程推送（2026-11-25，私信）：回前台时补注册（用户在引导页／首篇提示里
-        // 刚授权后即生效）并补报 token（登录态在前台变化后也经此补齐）。
-        BearyPushNotifications.shared.registerIfAuthorized()
-        BearyPushNotifications.shared.syncTokenIfNeeded()
         // 门槛 4：首启不再问通知权限；写完第一篇日记后由 onPublished 接线问。
         // 隐私遮罩卡住修法：只在 willEnterForeground 撤遮罩不够——下拉通知中心/
         // 控制中心、系统权限弹框等只走 resignActive → becomeActive，根本不进后台，
@@ -336,11 +313,6 @@ final class BearyChromeViewController: UIViewController {
     private var plusPageEdgeDismiss: BearyEdgeDismissController?
     private var editProfileEdgeDismiss: BearyEdgeDismissController?
     private var userProfileEdgeDismiss: BearyEdgeDismissController?
-    /// 通知详情页 modal 的 EdgeDismiss 强持有（transitioningDelegate 弱引用，
-    /// 不持有则手势与动画代理失效，见 presentNotificationDetail）。
-    private var notificationDetailEdgeDismiss: BearyEdgeDismissController?
-    /// 信件整页 modal 的 EdgeDismiss 强持有（同口径，见 presentLetterPage）。
-    private var letterEdgeDismiss: BearyEdgeDismissController?
     /// 日记详情页 modal 的 EdgeDismiss 强持有（见 presentDetail）。
     private var detailEdgeDismiss: BearyEdgeDismissController?
     /// 注册后资料页 modal 的 EdgeDismiss 强持有（见 presentProfileSetupAfterRegistration）。
@@ -376,8 +348,6 @@ final class BearyChromeViewController: UIViewController {
     /// 不进 feed/timeline/profile 三常驻页；打开详情时记下点按时最上层
     /// 那页（嵌套标签页以顶层为准），关闭时只恢复它。
     private weak var detailReturnTagPage: BearyTagEntriesViewController?
-    /// 私信聊天页 modal 的 EdgeDismiss 强持有（见 presentDMChat）。
-    private var dmChatEdgeDismiss: BearyEdgeDismissController?
     /// 编辑器 modal 的 EdgeDismiss 强持有（见 configureComposerPresentation；
     /// 编辑器取消要先存草稿/清临时文件，不能由手势直接 dismiss，故本页只用
     /// 边缘滑过阈值后走 didTapCancel 的完成模式，见 BearyEdgeDismiss）。
@@ -501,32 +471,17 @@ final class BearyChromeViewController: UIViewController {
     private var launchVeilPlayTimeout: DispatchWorkItem?
     /// 107 修复：最后一道兜底（install 里建，仅 viewDidAppear 始终没来时清 veil）。
     private var launchVeilLastResort: DispatchWorkItem?
-    /// 首页切换控件残桩：广场页已删，控件不再建造、恒为 nil；
-    /// BearyFeedViewController 仍经 optional chaining 读写它
-    ///（syncHomeSegmentControl／resumeFollowingAfterLogin），
-    /// 留声明只为广场文件删除前编译通过；删广场文件时一并删此行。
-    var homeSegmentControl: UISegmentedControl?
     // 批一：原生页切换状态。currentPage 为 nil 表示尚未显示任何页（启动时 showPage(.timeline) 亮原生列表）。
     private enum ContainerPage {
-        case timeline, notif, me, search, user
-        /// 好友第一期：互关列表（原底栏段，随消息页同死，现无入口）；
-        /// 会话列表（私信，非 tab 页，由好友列表页顶栏进入、返回回好友段）。
-        case friends, conversations
+        case timeline, me, search, user
     }
     private var currentPage: ContainerPage?
     private var placeholderVCs: [ContainerPage: UIViewController] = [:]
     // 一次性补齐：新页常驻 VC 与桌面式列约束（宽 ≥821 时内容列 600 居中，与 Feed 同口径）。
-    private var notifVC: BearyNotificationsViewController?
     private var timelineVC: BearyTimelineViewController?
     private var profileVC: BearyProfileViewController?
     private var userVC: BearyProfileViewController?
     private var searchVC: BearySearchViewController?
-    /// 好友第一期：互关列表常驻页与会话列表页（私信）；消息页已删，互关列表现无底栏入口。
-    private var friendsVC: BearyFriendsViewController?
-    private var conversationsVC: BearyDMConversationsViewController?
-    /// 好友页是否从消息页用户列表钮进来（进好友页时消费一次）：
-    /// 只有这条路才显返回钮；底栏直点好友段不显。
-    private var friendsOpenedFromMessages = false
     private var profileGated = false
     /// 账号隔离 2 号：我页建造时绑定的账号 id（ensureProfileVC 写入）。
     /// onUserChanged 以它为准判定是否重建，不再只看 gated 态与当前页。
@@ -552,7 +507,7 @@ final class BearyChromeViewController: UIViewController {
     }
     /// 邀请绑定文案暂存（内存＋UserDefaults 双份）：资料页链路走完再 toast。
     private func stashReferralToast(_ text: String, userId: Int) {
-        let toastText = BearyReferralFeedback.toastText(base: text, plusUntil: SessionManager.shared.currentUser?.plusUntil)
+        let toastText = text
         pendingReferralToast = toastText
         UserDefaults.standard.set(toastText, forKey: Self.referralToastKey(userId: userId))
     }
@@ -638,7 +593,8 @@ final class BearyChromeViewController: UIViewController {
         guard let self = self else { return }
         switch route {
         case .home: self.showPage(.timeline)
-        case .notifications: self.showPage(.notif)
+        // 通知页已删（本地优先改造）：该路由不再产生，兜底回时间线（与 openLocalNotificationTarget 同口径）。
+        case .notifications: self.showPage(.timeline)
         case .timeline: self.showPage(.timeline)
         case .profile: self.showPage(.me)
         case .search: self.showPage(.search)
@@ -1328,10 +1284,6 @@ final class BearyChromeViewController: UIViewController {
             // 主屏幕小组件：/me 回包即身份／Plus 态确认，重算快照（登录／切号／买 Plus
             // 成功后服务端回包都经此刷新；id 未变时只刷新快照，不触发换号分支）。
             BearyWidgetSnapshotWriter.refresh()
-            // 远程推送（2026-11-25，私信）：登录／切号后把本机 token 上报到新账号名下。
-            // 必重报（2026-11-28 登记失步修）：服务端删行后旧标记仍以为已上报，
-            // 这里无条件再报一次，不只靠 token 变化触发。
-            BearyPushNotifications.shared.forceSyncToken()
             guard let self = self else { return }
             // P1-1：首个 /me 回包（成功或 401 映射的 nil）即标记已回包；写入口若在
             // 等回包，待本次回调走完再恢复（defer 到下一 runloop，防重入）。
@@ -1403,7 +1355,7 @@ final class BearyChromeViewController: UIViewController {
                 // 账号隔离 2 号：我页按建造时账号钉死，账号变化时重建
                 //（不限当前页与 gated 态；重建后非我页保持隐藏，见 rebuildProfileVC）。
                 // G11 登录翻转刷新：gated 我页重建（新页自拉），其余已建页各走已存在的方法
-                //（Feed.refreshFeed / Timeline.reloadTimeline / Notifications.refresh / Profile.reloadProfile，
+                //（Timeline.reloadTimeline / Profile.reloadProfile，
                 // 均经 grep 核实存在，只调已存在的）。已开详情页此处不重拉（无 Detail.refreshEntry
                 // 方法，旧注释误写已订正）；详情仅好友引用的异步解锁由 BearyQuoteGate.resolveQuoteFullAccess
                 // 回包时复核查看者身份（r29-5），切号后旧回包保持占位、不解锁。
@@ -1421,7 +1373,6 @@ final class BearyChromeViewController: UIViewController {
                     // 无快照时该方法内部回落 reloadTimeline），不再强制清表重拉。
                     if let tl = self.timelineVC { tl.clearDayCacheForAccountChange() }
                     if let tl = self.timelineVC, tl.isViewLoaded { tl.loadTimelineCachedOrRefresh() }
-                    if let nt = self.notifVC, nt.isViewLoaded { nt.refresh() }
                 }
             } else {
                 // 退出翻转：当前页是我页且非 gated 时回首页（原有口径）；其余页各走已存在的方法刷新为游客态。
@@ -1437,7 +1388,6 @@ final class BearyChromeViewController: UIViewController {
                     // 则先画该号自己的快照。
                     if let tl = self.timelineVC { tl.clearDayCacheForAccountChange() }
                     if let tl = self.timelineVC, tl.isViewLoaded { tl.loadTimelineCachedOrRefresh() }
-                    if let nt = self.notifVC, nt.isViewLoaded { nt.refresh() }
                 }
                 // 游客态隐藏写入口（2026-12-01 Li 定）：退出翻转不切页，底栏不会
                 // 随切页重算——登录翻转分支已有显式恢复，此处对称地重算一次栏显隐，
@@ -1454,8 +1404,7 @@ final class BearyChromeViewController: UIViewController {
         SessionManager.shared.onUnauthorized = { [weak self] in
             guard let self = self else { return }
             BearyHaptics.rejectionWarning()
-            // 好友第一期：好友段与会话列表页同属私密页，401 时先回时间线。
-            if self.currentPage == .notif || self.currentPage == .timeline || self.currentPage == .me || self.currentPage == .friends || self.currentPage == .conversations {
+            if self.currentPage == .timeline || self.currentPage == .me {
                 self.showPage(.timeline)
             }
             self.showToast(message: BearyRepeatedCopy.loginRequired)
@@ -1904,26 +1853,20 @@ final class BearyChromeViewController: UIViewController {
     /// 只发已建页（常驻/已懒建），未建页在 ensure* 创建时按各自恒定态取初值。
     /// 占位页无滚动视图、内容居中，不发内边距（其居中偏移见 BearyPlaceholderViewController）。
     private func applyHeaderTopInsets() {
-        notifVC?.applyHeaderTopInset(visible: false)
         timelineVC?.applyHeaderTopInset(visible: true)
         profileVC?.applyHeaderTopInset(visible: false)
         userVC?.applyHeaderTopInset(visible: false)
         searchVC?.applyHeaderTopInset(visible: false)
-        friendsVC?.applyHeaderTopInset(visible: false)
-        conversationsVC?.applyHeaderTopInset(visible: false)
     }
 
     /// 切页入场准备：只给入场页发一次顶距（首页显示态、他页收起态），在淡入开始前
     /// 把它的布局定好；离场页保持原样直到淡出结束，不碰。
     private func applyHeaderTopInsetForPage(_ page: ContainerPage) {
         switch page {
-        case .notif: notifVC?.applyHeaderTopInset(visible: false)
         case .timeline: timelineVC?.applyHeaderTopInset(visible: true)
         case .me: profileVC?.applyHeaderTopInset(visible: false)
         case .user: userVC?.applyHeaderTopInset(visible: false)
         case .search: searchVC?.applyHeaderTopInset(visible: false)
-        case .friends: friendsVC?.applyHeaderTopInset(visible: false)
-        case .conversations: conversationsVC?.applyHeaderTopInset(visible: false)
         }
     }
 
@@ -2136,8 +2079,7 @@ final class BearyChromeViewController: UIViewController {
     }
 
     /// 底栏选中态：分段器选段与 currentPage 双向同步。当前页不是 tab（搜索 /
-    /// 铃铛 / 个人主页）时选段置 noSegment，对应旧“全部灰色、无 pill”口径。
-    /// 铃铛页（.notif）与好友列表页（.friends）无 tab，置 noSegment。
+    /// 个人主页）时选段置 noSegment，对应旧“全部灰色、无 pill”口径。
     /// 程序化设 selectedSegmentIndex 不发 valueChanged，不会与点按手势重入。
     private func updateTabSelection() {
         guard let seg = bottomSegmented else { return }
@@ -2399,12 +2341,12 @@ final class BearyChromeViewController: UIViewController {
     /// 原生页切换：各页均为常驻子 VC（hide/show 保留滚动位置）。
     /// 重拍当前 tab：时间线先回顶再刷新（与网页 topThen 同口径）。
     private func showPage(_ page: ContainerPage) {
-        // 游客模式（只读）：时间线/我页/铃铛消息页/好友段不对游客开放，点按一律走登录弹窗，
+        // 游客模式（只读）：时间线/我页不对游客开放，点按一律走登录弹窗，
         // 不进页、不弹原登录页；首页/搜索/他人主页（.user）游客可看，直放行。
         // 开发者模式游客预览（仅内存，只改显示）：已登录用户也能复现游客门控；不碰 SessionManager。
         if SessionManager.shared.isGuestMode || BearyDevPreviewState.guestPreview {
             switch page {
-            case .timeline, .me, .notif, .friends, .conversations:
+            case .timeline, .me:
                 presentLoginGate()
                 // Tab 错位修：门控拦住切页时，pill 已被点按先翻到新段；
                 // 只恢复 pill 到实际页（currentPage），不跳页、不改门控业务。
@@ -2418,11 +2360,9 @@ final class BearyChromeViewController: UIViewController {
         // 冷启动竞态修：首个 /me 未回包且本地有有效会话 cookie 时，currentUser
         // 仍为 nil 不能断定是游客——等一次 refreshMe 回包再判（写入口的 P1-1 同口径），
         // 等的过程中不 toast、不弹登录页、不亮 tab；无 cookie 时按原口径直走登录门。
-        // 好友第一期：好友段与会话列表页与“我”页同口径——未登录不进页，
-        // toast + 1200ms 后弹登录（见 showTabLoginGate；游客分支已在上方拦下）。
         // 时间线补进本名单：此前非游客未登录态下时间线不在名单里，直接放行，
         // 页里旧内容 + 上次账号缓存照常显示，与消息/我的“请先登录”不一致。
-        if (page == .me || page == .friends || page == .conversations || page == .timeline || page == .notif) && SessionManager.shared.isLoggedIn == false {
+        if (page == .me || page == .timeline) && SessionManager.shared.isLoggedIn == false {
             if profileMeWaitPending {
                 // 已在等 /me 回包：第二下点按同样只恢复 pill，不重复发请求。
                 updateTabSelection()
@@ -2465,11 +2405,7 @@ final class BearyChromeViewController: UIViewController {
             // 不在顶部只回顶，已在顶部（offset 在顶部容差内）才触发该页已有刷新入口；
             // 同 tab 0.35s 内连点两下，第二下直接刷新（见 retapCurrentPage）。
             // 切别的 tab 仍走下方正常切换，不触发任何刷新、不重拉缓存。
-            if page == .notif {
-                if let notifications = notifVC {
-                    retapCurrentPage(.notif, pageVC: notifications, isAtTop: notifications.isAtTop, isRefreshing: notifications.isRefreshingForRetap, scrollToTop: { notifications.scrollToTop() }, refresh: { notifications.refresh() })
-                }
-            } else if page == .timeline {
+            if page == .timeline {
                 if let timeline = timelineVC {
                     // 账号隔离 9 号：刷新分支保留选中日与旧内容（与下拉刷新同口径），
                     // 不再先清空闪白；登录翻转等其他调用点仍走默认清表路径。
@@ -2478,9 +2414,6 @@ final class BearyChromeViewController: UIViewController {
             } else if page == .me {
                 // F5：回顶走 scrollPageToTop，见该函数注释。
                 retapCurrentPage(.me, pageVC: profileVC, isAtTop: isPageAtTop(profileVC), isRefreshing: profileVC?.isRefreshingForRetap ?? false, scrollToTop: { [weak self] in self?.scrollPageToTop(profileVC) }, refresh: { profileVC?.reloadProfile() })
-            } else if page == .friends {
-                // 好友第一期：好友段重拍 = 回顶再刷新（与消息页同口径）。
-                retapCurrentPage(.friends, pageVC: friendsVC, isAtTop: friendsVC?.isAtTop ?? true, isRefreshing: friendsVC?.isRefreshingForRetap ?? false, scrollToTop: { friendsVC?.scrollToTop() }, refresh: { friendsVC?.refresh() })
             } else if page == .search {
                 // F5：重拍搜索页回顶——搜索页无下拉刷新入口，不硬加刷新。
                 scrollPageToTop(searchVC)
@@ -2512,8 +2445,6 @@ final class BearyChromeViewController: UIViewController {
         // 的收键盘、清错峰队列、消息显式刷新不在此重复）。
         if previousPage == .timeline {
             timelineVC?.pageDidLeave()
-        } else if previousPage == .notif {
-            notifVC?.pageDidLeave()
         } else if previousPage == .search {
             searchVC?.pageDidLeave()
         }
@@ -2534,15 +2465,6 @@ final class BearyChromeViewController: UIViewController {
         view.endEditing(true)
         currentPage = page
         let incomingView: UIView = pageView(for: page).view
-        if page == .friends {
-            // 好友页返回钮只认用户列表钮这条路：进页时按来源重设并消费旗标；
-            // 底栏直点、重拍都不经过这里改旗标，根页保持无返回钮。
-            friendsVC?.setOpenedFromMessages(friendsOpenedFromMessages)
-            friendsOpenedFromMessages = false
-            // 左滑返回收尾兜底（搜索页 pageDidReturn 同口径）：快速反向切回时
-            // 完成分支的 transform 复位可能尚未跑到，进页即复位。
-            friendsVC?.pageDidReturn()
-        }
         incomingView.isHidden = false
         // 入场页接管时机不变：切换开始即恢复交互。快速反向切页时，入场页可能
         // 正是上一段交叉淡入的离场页（当时被禁用）；不等上一段动画完成回调，
@@ -2577,10 +2499,6 @@ final class BearyChromeViewController: UIViewController {
             // T3：切回搜索结果页——搜索词与结果行离页时原样保留，这里只恢复
             // 离页时记下的阅读位置（个人页 pageDidReturn 同口径）。
             searchVC?.pageDidReturn()
-        } else if page == .notif {
-            // 左滑返回收尾兜底（搜索页 pageDidReturn 同口径）：快速反向切回时
-            // 完成分支的 transform 复位可能尚未跑到，进页即复位。
-            notifVC?.pageDidReturn()
         }
         // 淡入复加：主 tab 0.26s 交叉淡入、搜索页淡入、二级页（.user 等容器页）推入淡入，
         // 均走同一条 showPage 路径；只做透明度动画。减动效或首亮（无离场页）时直接显隐。
@@ -2652,30 +2570,15 @@ final class BearyChromeViewController: UIViewController {
         if page != .search && previousPage != .search {
             setBarsVisible(true, animated: true)
         }
-        // 功能完善批接线：切回消息页瞬间必刷（门控口径：未读数变了才整页重拉，
-        // 不变时零请求，不违背“切 tab 不重复拉取”；重拍分支已有无条件刷新，不走这里）。
-        if page == .notif {
-            // 审计-性能：切回消息页恢复 60 秒轮询（离页时 pageDidLeave 已停表）。
-            notifVC?.pageDidEnter()
-            notifVC?.refreshListIfUnreadChanged()
-        }
-        if page == .friends {
-            // 好友页进页重拉（与通知页同口径）：只在 viewDidLoad 拉一次时，
-            // 首拉失败／回空后切走再进不再重拉，会一直停在失败／空态；进页即重拉自愈。
-            friendsVC?.pageDidEnter()
-        }
     }
 
     /// 容器页解析：消息/时间线/我/搜索/他人主页走真实现（邀请已改弹窗，不再是容器页）。
     private func pageView(for page: ContainerPage) -> UIViewController {
         switch page {
-        case .notif: return ensureNotifVC()
         case .timeline: return ensureTimelineVC()
         case .me: return ensureProfileVC()
         case .search: return ensureSearchVC()
         case .user: return ensureUserVC()
-        case .friends: return ensureFriendsVC()
-        case .conversations: return ensureConversationsVC()
         default: return ensurePlaceholder(page)
         }
     }
@@ -2708,40 +2611,6 @@ final class BearyChromeViewController: UIViewController {
         bringChromeToFront()
     }
 
-    private func ensureNotifVC() -> BearyNotificationsViewController {
-        if let vc = notifVC { return vc }
-        let vc = BearyNotificationsViewController()
-        vc.onEntrySelected = { [weak self] entryId in
-            self?.gotoEntry(entryId: entryId)
-        }
-        vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
-        // 好友第一期：关注提醒卡点按进对方公开主页；私信行点按进对应会话页
-        //（modal；通知页本身不切走，关会话后仍在通知页）。
-        vc.onOpenUser = { [weak self] userId in
-            self?.presentUserProfile(userId: userId)
-        }
-        vc.onOpenDM = { [weak self] peer in
-            self?.presentDMChat(peer: peer)
-        }
-        vc.onOpenLetterPage = { [weak self] letterVC in self?.presentLetterPage(letterVC) }
-        // 左边缘右滑返回：主列表本无返回钮，本手势是独立页唯一的返回路；
-        // 返回目标取时间线（本页唯一入口是深链，与搜索／他人页同口径）。
-        vc.onBack = { [weak self] in self?.showPage(.timeline) }
-        // 手势开拖时亮出时间线作底层画面（滑开处露时间线而非空底），取消时藏回；
-        // 完成走 onBack → showPage(.timeline) 接管显隐。
-        vc.onEdgeSwipeUnderlyingVisibility = { [weak self] reveal in
-            guard let self = self else { return }
-            if reveal {
-                self.timelineVC?.view.isHidden = false
-            } else if self.currentPage == .notif {
-                self.timelineVC?.view.isHidden = true
-            }
-        }
-        addPageVC(vc, page: .notif)
-        notifVC = vc
-        vc.applyHeaderTopInset(visible: false)
-        return vc
-    }
 
     /// C6/C7 共用删除执行路径：原时间线 onDeleteEntry 闭包原样抽出
     /// （网页 confirmDelete 文案确认 → deleteEntry → 时间线行级退场 +
@@ -3104,99 +2973,6 @@ final class BearyChromeViewController: UIViewController {
         return vc
     }
 
-    /// 好友第一期：互关列表（容器页，非 modal）。行点按进
-    /// 对方主页走 presentUserProfile；好友页顶栏会话钮已去除，私信只从会话列表进。
-    /// 游客/未登录不建页：showPage 的门控已先拦（游客 Sheet、未登录 toast+登录门），
-    /// 本页 load() 的 onRequireLogin 是第二道门。
-    private func ensureFriendsVC() -> BearyFriendsViewController {
-        if let vc = friendsVC { return vc }
-        let vc = BearyFriendsViewController()
-        vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
-        vc.onOpenUser = { [weak self] user in
-            if let userId = user.id {
-                self?.presentUserProfile(userId: userId)
-            } else if let handle = user.handle, !handle.isEmpty {
-                self?.presentUserProfile(handle: handle)
-            }
-        }
-        vc.onBackToMessages = { [weak self] in self?.showPage(.timeline) }
-        // 左边缘右滑返回：手势开拖时亮出时间线作底层画面（滑开处露时间线而非空底），
-        // 取消时藏回；完成走 onBackToMessages → showPage(.timeline) 接管显隐。
-        vc.onEdgeSwipeUnderlyingVisibility = { [weak self] reveal in
-            guard let self = self else { return }
-            if reveal {
-                self.timelineVC?.view.isHidden = false
-            } else if self.currentPage == .friends {
-                self.timelineVC?.view.isHidden = true
-            }
-        }
-        addPageVC(vc, page: .friends)
-        friendsVC = vc
-        vc.applyHeaderTopInset(visible: false)
-        return vc
-    }
-
-
-    /// 好友第一期：会话列表容器页（互关私信；由好友列表页顶栏进入，返回回好友段）。
-    private func ensureConversationsVC() -> BearyDMConversationsViewController {
-        if let vc = conversationsVC { return vc }
-        let vc = BearyDMConversationsViewController()
-        vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
-        vc.onBack = { [weak self] in self?.showPage(.friends) }
-        vc.onOpenChat = { [weak self] conversation in
-            guard let peer = conversation.peer, peer.id != nil else { return }
-            self?.presentDMChat(peer: peer)
-        }
-        addPageVC(vc, page: .conversations)
-        conversationsVC = vc
-        vc.applyHeaderTopInset(visible: false)
-        return vc
-    }
-
-    /// 好友第一期（私信）：会话页 modal 全屏（聊天页）。peer 由调用方给
-    ///（会话列表行自带对方信息；通知 dm 行现场拼最小 peer）。关闭后刷新
-    /// 会话列表与通知未读（两页各走已有刷新入口）。
-    /// fileprivate：同文件内的 SceneDelegate 推送点按路由（userNotificationCenter
-    /// didReceive）也调此处，private 会编译不过；调用方仍只限本文件。
-    fileprivate func presentDMChat(peer: BearyAPI.FriendUser) {
-        // 远程开关（2026-11-19）：dm 关掉时不进聊天页，点按只 toast、不跳转；
-        // 三路入口（通知页私信行、会话列表行、他人主页私信钮）都经此处，一处关全关。
-        if BearyForceUpdateCenter.shared.isFeatureDisabled(.dm) {
-            showToast(message: NSLocalizedString("common.feature_maintenance", comment: ""))
-            return
-        }
-        guard peer.id != nil else {
-            showToast(message: "打开会话失败，请重试")
-            return
-        }
-        if SessionManager.shared.isGuestMode {
-            presentLoginGate()
-            return
-        }
-        guard SessionManager.shared.isLoggedIn else {
-            presentLoginGate()
-            return
-        }
-        let vc = BearyDMChatViewController(peer: peer)
-        vc.modalPresentationStyle = .fullScreen
-        // 全站返回手势补齐：私信页此前只有返回钮、没有左边缘右滑；改走
-        // EdgeDismiss（onClosed 由 viewDidDisappear 的 isBeingDismissed 分支照常触发）。
-        let dmChatEdgeDismiss = BearyEdgeDismissController()
-        dmChatEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = dmChatEdgeDismiss
-        self.dmChatEdgeDismiss = dmChatEdgeDismiss
-        vc.onBack = { [weak vc] in
-            vc?.dismiss(animated: BearyMotion.animated(true))
-        }
-        vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
-        vc.onClosed = { [weak self] in
-            if let conversations = self?.conversationsVC, conversations.isViewLoaded {
-                conversations.refresh()
-            }
-            self?.notifVC?.refreshListIfUnreadChanged()
-        }
-        topmostViewController().present(vc, animated: BearyMotion.animated(true))
-    }
 
     /// 许愿墙页（首页顶栏许愿墙钮点按）：2026-12-06 Li 定改弹网页版
     /// https://teddyhn.com/wishwall/（底部弹窗里的 WKWebView；
@@ -3276,15 +3052,10 @@ final class BearyChromeViewController: UIViewController {
         let title: String
         let message: String
         switch page {
-        case .notif: title = "消息"; message = "这里还没有内容"
         case .timeline: title = "时间线"; message = "这里还没有内容"
         case .me: title = "我"; message = "这里还没有内容"
         case .search: title = "搜索"; message = "这里还没有内容"
         case .user: title = "个人主页"; message = "用户不存在，请重试"
-        // 好友第一期：好友段与会话列表有真实页（pageView 分流），占位分支
-        // 仅为 switch 穷尽而留，不可达。
-        case .friends: title = "好友"; message = "正在做原生版"
-        case .conversations: title = "私信"; message = "正在做原生版"
         }
         let vc = BearyPlaceholderViewController(title: title, message: message)
         addChild(vc)
@@ -3511,7 +3282,6 @@ final class BearyChromeViewController: UIViewController {
                             guard let page = self.currentPage else { return nil }
                             switch page {
                             case .timeline: return self.timelineVC?.view
-                            case .notif: return self.notifVC?.view
                             case .me: return self.profileVC?.view
                             case .search: return self.searchVC?.view
                             case .user: return self.userVC?.view
@@ -3572,7 +3342,6 @@ final class BearyChromeViewController: UIViewController {
         // 已随 G3 删除，齿轮路径不再触发）。
         vc.onShowTutorial = { [weak self] in self?.presentOnboarding(mode: .replay) }
         vc.onOpenAccountSettings = { [weak self] in self?.presentSettings() }
-        vc.onOpenDMChat = { [weak self] peer in self?.presentDMChat(peer: peer) }
     }
 
     /// P11：编辑资料页（modal 全屏；保存/取消只关本页，保存后刷新我页与首页）。
@@ -4079,19 +3848,6 @@ final class BearyChromeViewController: UIViewController {
         self.userProfileEdgeDismiss = presentFullscreenNav(root: vc, from: topmostViewController()).edgeDismiss
     }
 
-    /// 通知详情页（真交错支）：合并列表卡面点按推的新页，呈现口径与
-    /// 个人主页 modal 同款（系统导航栏隐藏、自有顶栏、modal 全屏、
-    /// EdgeDismiss 边缘右滑 dismiss；transitioningDelegate 须强持有，
-    /// 见 notificationDetailEdgeDismiss 属性）。
-    private func presentNotificationDetail(_ vc: BearyNotificationDetailViewController) {
-        self.notificationDetailEdgeDismiss = presentFullscreenNav(root: vc, from: topmostViewController()).edgeDismiss
-    }
-
-    /// 系统通知／信件整页阅读：与 presentNotificationDetail 同口径
-    /// （全屏 nav＋EdgeDismiss，正常推入）。
-    private func presentLetterPage(_ vc: BearyLetterViewController) {
-        self.letterEdgeDismiss = presentFullscreenNav(root: vc, from: topmostViewController()).edgeDismiss
-    }
 
     /// R22-A1：详情单篇请求的发起身份快照——日记 ID、账号、会话代次。
     /// 切号／退出／重登都会推 BearyAPI.authEpoch 或换 authAccountId；回包时

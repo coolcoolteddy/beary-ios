@@ -234,49 +234,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     private var userButtons: [UIButton] = []
     private var rowUsers: [SearchUser] = []
-    /// 好友第一期（关注/回关模型）：搜索用户行紧凑版状态机（关注/已关注/
-    /// 回关/互关）。状态按行实时调 state 接口取（不靠缓存）；状态未到时
-    /// 行内钮画与按钮同宽同形的灰色圆角骨架块且不可点（r29-10，不再用可点
-    /// 「关注」冒充未知态，不用转圈、不用「加载中」文字）；读失败画「重试」，
-    /// 点按重拉。
-    private var followStates: [String: BearyFollowState] = [:]
-    /// r29-10：关注状态读失败的行（followStates 仍缺失）——按钮画「重试」，
-    /// 点按重拉；重发/成功/清表后清除，不把失败画成确定态。键与 followStates
-    /// 同口径（账号＋用户，见 followStateKey），切号后不串号。
-    private var followStateFailedIds: Set<String> = []
-    /// r29-10：骨架态定高约束（按钮无文案时按字号算高，下限 28；离开骨架态
-    /// 即撤掉，行重建/清表时随表清空）。
-    private var followButtonSkeletonHeightConstraints: [Int: NSLayoutConstraint] = [:]
-    private var followStateLoadingIds: Set<String> = []
-    /// 审计第 18 轮 ㉚：在途标记所属的搜索代次——回包只摘同代的标记，
-    /// 旧回包不再摘新代的标记、不再多减新代的在途计数。
-    private var followStateLoadingSeq: [String: Int] = [:]
-    /// S5：关注状态请求排队——建行时不再立即请求；可见行（+下一屏）优先，
-    /// 其余排队；同时在途上限 3。结果区失效时待办整批丢弃（见 clearResultRows）。
-    private var followStatePendingIds: [Int] = []
-    /// r11-11：滚动重排节流——上次重排关注请求队列时的 contentOffset.y；
-    /// 滚动回调只在偏移移动超过一行后才重测重排，微小 contentOffset
-    /// 变化不再重复 layoutIfNeeded＋全量量帧＋排序；滚动停稳时强制
-    /// 重排一次，停稳态队列与改前一致。
-    private var lastFollowReorderOffsetY: CGFloat?
-    /// r11-11：滚动重排节流步长——用户行默认高 72pt（见 makeUserRow，
-    /// 大字号下只会更高）；滚动不足一行时可见行集合至多差一行，
-    /// 重排收益小于整批测量成本。
+    /// 滚动重测节流步长——用户行默认高 72pt（见 makeUserRow，
+    /// 大字号下只会更高）；滚动不足一行时不重测。
     private let followReorderMinScrollDelta: CGFloat = 72
-    private var followStateInFlightCount = 0
-    private let followStateMaxConcurrent = 3
-    private var followButtonUserIds: [UIButton: Int] = [:]
-    private var followButtonsByUserId: [Int: UIButton] = [:]
-    // 按钮普查（#672 同款口径）：搜索关注钮乐观更新＋定宽＋代次防过期回包。
-    private var followActionSeqByUserId: [Int: Int] = [:]
-    private var confirmedFollowStates: [String: BearyFollowState] = [:]
-    /// r25-6：关注态缓存键含当前账号 ID 与目标用户 ID——切号后旧账号的
-    /// 迟到回包写不进新号缓存（切号清空已有，见 clearResultRows）。
-    private func followStateKey(userId: Int) -> String {
-        "\(SessionManager.shared.currentUser?.id ?? -1):\(userId)"
-    }
-    private var followButtonWidthConstraints: [Int: NSLayoutConstraint] = [:]
-    private var followButtonMeasuredCategory: UIContentSizeCategory?
     private var entryButtons: [UIButton] = []
     private var rowEntryIds: [String] = []
     /// 5-20：行身份 -> 视图映射（同批动画按 key 查表，不按下标配对）。
@@ -429,11 +389,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidBlockUser, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidReportUser, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleReportedEntryNotification(_:)), name: .bearyDidReportEntry, object: nil)
-        // 好友第一期：别处回关/取关后，搜索行状态机同步重拉（不靠旧状态）。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleFollowChangedNotification(_:)), name: .bearyFriendsChanged, object: nil)
         // 开发者模式变化：强制空态 / 报错态 / 加载态（见 handleDevModeChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
-        // 审计：监听账号切换，切号时清空搜索结果、关注态与私密行（见 handleUserChanged）。
+        // 审计：监听账号切换，切号时清空搜索结果与私密行（见 handleUserChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
         // 扫荡组 A：键盘弹起时给滚动区补底部留白（见 keyboardWillShow /
         // keyboardWillChangeFrame；DM 聊天页同口径三通知全注册）。
@@ -730,17 +688,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === self.scrollView else { return }
         updateStickyBoxPosition()
-        // S5：滚动露出新行时，屏外排队的关注状态按可见优先重排队头；
-        // 无待办时不做帧量算。
-        // r11-11：滚动重排节流——偏移不足一行不重测（可见行集合至多
-        // 差一行，重排收益小于整批测量成本）；停稳时见下方两个回调
-        // 强制重排，停稳态队列与改前一致。
-        if !followStatePendingIds.isEmpty,
-           shouldReorderFollowStatesForScroll(offsetY: scrollView.contentOffset.y) {
-            requestFollowStatesForVisibleRows()
-        }
         // 内联 GIF 可见性：滚动露出新行时开播、滚出时停播；偏移不足一行
-        // 不重测（与关注态重排同口径 72pt）；停稳时见下方两个回调强制重测。
+        // 不重测（同 72pt 步长）；停稳时见下方两个回调强制重测。
         if !entryGIFRows.isEmpty {
             let offsetY = scrollView.contentOffset.y
             if lastGIFVisibleRefreshOffsetY == nil || abs(offsetY - (lastGIFVisibleRefreshOffsetY ?? 0)) >= followReorderMinScrollDelta {
@@ -761,18 +710,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         updateCustomPullIndicator()
     }
 
-    /// r11-11：滚动重排节流判定——首次滚动（无上次记录）或偏移自上次
-    /// 重排移动超过一行时重排；否则跳过本次测量。
-    private func shouldReorderFollowStatesForScroll(offsetY: CGFloat) -> Bool {
-        guard let last = lastFollowReorderOffsetY else { return true }
-        return abs(offsetY - last) >= followReorderMinScrollDelta
-    }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        // r11-11：拖动停稳（不再减速）时强制重排一次，停稳态队列与改前一致。
-        if !decelerate, !followStatePendingIds.isEmpty {
-            requestFollowStatesForVisibleRows()
-        }
         // 内联 GIF：停稳时强制重测一次，停稳态可见行开播、离屏行停播。
         if !entryGIFRows.isEmpty {
             lastGIFVisibleRefreshOffsetY = scrollView.contentOffset.y
@@ -790,14 +729,64 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        // r11-11：减速停稳时强制重排一次，停稳态队列与改前一致。
-        if !followStatePendingIds.isEmpty {
-            requestFollowStatesForVisibleRows()
-        }
         // 内联 GIF：停稳时强制重测一次，停稳态可见行开播、离屏行停播。
         if !entryGIFRows.isEmpty {
             lastGIFVisibleRefreshOffsetY = scrollView.contentOffset.y
             updateVisibleEntryGIFs()
+        }
+    }
+
+    // MARK: - 搜索行内联 GIF（卡片同款）
+
+    /// 内联 GIF 可见性全量刷新：布局落位后贴图＋按视口开关。渲染完成、
+    /// 回页、详情返回时调（行宽此时已定，update 才能算出附件矩形）。
+    private func refreshVisibleEntryGIFs() {
+        guard !entryGIFRows.isEmpty else { return }
+        scrollView.layoutIfNeeded()
+        updateVisibleEntryGIFs()
+    }
+
+    /// 内联 GIF 可见性轻量刷新（滚动时调，不触发布局）：视口内的行
+    /// update 贴图＋开播（update 按文本／宽度签名短路，未变不重算；
+    /// 离屏行的 GIF 不加载、不解帧），滚出视口的行停在首帧。
+    /// 只播可见行、离开即停，不让搜索长列表一直烧电。
+    private func updateVisibleEntryGIFs() {
+        guard !entryGIFRows.isEmpty else { return }
+        let visible = scrollView.bounds
+        for holder in entryGIFRows {
+            guard let row = holder.row, row.superview != nil else { continue }
+            let isVisible = visible.intersects(row.convert(row.bounds, to: scrollView))
+            if isVisible {
+                holder.body.update()
+                holder.title.update()
+                holder.body.setVisible(true)
+                holder.title.setVisible(true)
+            } else {
+                holder.body.setVisible(false)
+                holder.title.setVisible(false)
+            }
+        }
+    }
+
+    /// 全部停播（切 tab／详情盖住时调）：覆盖层切首帧，回来由
+    /// refreshVisibleEntryGIFs 按视口重开。
+    private func stopAllEntryGIFs() {
+        for holder in entryGIFRows {
+            holder.body.setVisible(false)
+            holder.title.setVisible(false)
+        }
+    }
+
+    /// 复用重渲后剪掉已离栈的行：覆盖层清掉（停播、摘图层），登记摘掉；
+    /// 复用命中的行保留，覆盖层随行继续用。
+    private func pruneDetachedEntryGIFRows() {
+        entryGIFRows.removeAll { holder in
+            guard let row = holder.row, row.superview != nil else {
+                holder.body.clear()
+                holder.title.clear()
+                return true
+            }
+            return false
         }
     }
 
@@ -1128,7 +1117,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         NotificationCenter.default.removeObserver(self, name: .bearyDidBlockUser, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyDidReportUser, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyDidReportEntry, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .bearyFriendsChanged, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
@@ -1137,16 +1125,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         updateBorderColors()
-        // 按钮普查：字号档变了，搜索关注钮定宽按新字号重算（个人页同款）。
-        if followButtonMeasuredCategory != traitCollection.preferredContentSizeCategory {
-            for button in followButtonsByUserId.values {
-                applyFollowButtonFixedWidth(button)
-                // r29-10：骨架态高度随字号档重算，态变不跳高。
-                if let userId = followButtonUserIds[button], followStates[followStateKey(userId: userId)] == nil, !followStateFailedIds.contains(followStateKey(userId: userId)) {
-                    setFollowButtonSkeletonHeight(button, userId: userId, show: true)
-                }
-            }
-        }
     }
 
     // MARK: - 搭建
@@ -2013,8 +1991,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 // 空态（allowEmptyState: ftsDone）；FTS 晚到会再走一次本分支补渲。
                 self.renderResults(data: data, query: trimmed, allowEmptyState: ftsDone)
                 // C-P1-6：服务端成功回包的首屏落盘（只存首屏窗口，不存翻页；
-                // 断网本地兜底不存，下次冷启可重算）。桶复用广场规则。
-                BearySearchCache.save(bucket: BearyFeedCache.bucket(userId: SessionManager.shared.currentUser?.id ?? BearyFeedCache.lastKnownUserId()), query: trimmed, result: data)
+                // 断网本地兜底不存，下次冷启可重算）。桶按账号隔离。
+                BearySearchCache.save(bucket: BearySearchCache.bucket(userId: SessionManager.shared.currentUser?.id ?? BearySearchCache.lastKnownUserId()), query: trimmed, result: data)
                 // FTS 晚到时再渲一次：同 query 走行复用路径，只补「我的」组行；
                 // 两路都到齐才停框内圈。
                 if ftsDone { self.setBoxBusy(false) }
@@ -2173,7 +2151,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         guard BearySnapshotFlags.isDiskSnapshotEnabled else { return }
         guard (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, showingResults == false else { return }
         let seq = searchSeq
-        let bucket = BearyFeedCache.bucket(userId: SessionManager.shared.currentUser?.id ?? BearyFeedCache.lastKnownUserId())
+        let bucket = BearySearchCache.bucket(userId: SessionManager.shared.currentUser?.id ?? BearySearchCache.lastKnownUserId())
         BearySearchCache.load(bucket: bucket) { [weak self] history in
             guard let strongSelf = self else { return }
             guard BearySnapshotFlags.isDiskSnapshotEnabled,
@@ -2253,7 +2231,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         let kind = (note.userInfo?["kind"] as? String) ?? ""
         guard kind == "forcedSearch" || kind == "account" else { return }
         if kind == "account" {
-            // 关注态速切：用缓存数据重渲染搜索行关注钮（只改显示，见 applyFollowButtonState）。
+            // 账号切换：用缓存数据重渲染搜索行（只改显示）。
             if let data = lastRenderedData, let query = lastRenderedQuery {
                 renderResults(data: data, query: query)
             }
@@ -2959,21 +2937,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         usersSectionHeader = nil
         userButtons = []
         rowUsers = []
-        followButtonUserIds = [:]
-        followButtonsByUserId = [:]
-        followStates = [:]
-        followStateFailedIds = []
-        followButtonSkeletonHeightConstraints = [:]
-        followStateLoadingIds = []
-        followStateLoadingSeq = [:]
-        // S5：结果区失效时取消待办——排队的关注状态请求整批丢弃；
-        // 在途请求无取消句柄，回包由 searchSeq/账号代次守卫丢弃。
-        followStatePendingIds = []
-        // r11-11：行集已失效，上次重排偏移一并作废，下次滚动重排不限流。
-        lastFollowReorderOffsetY = nil
-        followActionSeqByUserId = [:]
-        confirmedFollowStates = [:]
-        followButtonWidthConstraints = [:]
         entryButtons = []
         rowEntryIds = []
         entryRowById = [:]
@@ -3180,8 +3143,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         restoreResultAnchor(reuseAnchor)
         // M11：结果区首次出现/换批时行错峰滑入；同一批仅内容变化的行淡入。
         animateResultRows(query: query)
-        // S5：渲染完成、行帧已定，可见行（+下一屏）的关注状态优先请求。
-        requestFollowStatesForVisibleRows()
         // 内联 GIF：布局落位后按视口贴图＋开播（行宽此时已定）。
         refreshVisibleEntryGIFs()
         // sweep32-2：尾行由 updateSearchFooter 按翻页态算（有下一批即亮“加载更多”）。
@@ -3216,8 +3177,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         ].joined(separator: "\u{1F}")
     }
 
-    /// 审计三轮 06：用户行内容签名（名字、handle、头像）；关注态由
-    /// 关注状态机另行维护，不在签名内——重建行时按现行 followStates 重画。
+    /// 审计三轮 06：用户行内容签名（名字、handle、头像）。
     private func userRowContentSignature(user: SearchUser) -> String {
         [
             userDisplayName(user: user),
@@ -3232,9 +3192,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 仍在的行原地不动（图片加载态与入场态不丢），消失的行摘除，新增的行新建；
     /// 顺序变化时先摘后按新顺序重挂（视图对象不变）。换关键词不走这里
     /// （行内高亮文案随 query 走，必须重建），见 renderResults 分支。
-    /// 注意：follow 相关映射表（followButtonsByUserId 等）不在此重建——
-    /// 复用行的按钮本身即最新乐观态，在途跟随动作的完成回调仍按旧表找钮；
-    /// 摘除行的残留表项随下次换关键词全量重建清掉。首图重试态（目标图／URL）
     /// 存在重试钮自身上，随行摘除而丢弃，无另建的 holder 表。
     private func syncResultRowsReuse(mineEntries: [Entry], publicEntries: [Entry], users: [SearchUser], query: String) {
         let oldEntryRows = entryRowById
@@ -3508,8 +3465,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             let totalMs = Date().timeIntervalSince(appendStart) * 1000
             BearyLog.debug(tag: "BearySearch", message: "append page: +\(newRowCount) rows, total \(totalRows), build \(String(format: "%.1f", buildMs)) ms, build+layout \(String(format: "%.1f", totalMs)) ms, mem \(String(format: "%.1f", self.searchResidentMemoryMB())) MB")
         }
-        // S5：新行帧已定，可见行（+下一屏）的关注状态优先请求。
-        requestFollowStatesForVisibleRows()
         // 内联 GIF：新行布局落位后按视口贴图＋开播。
         refreshVisibleEntryGIFs()
     }
@@ -3788,38 +3743,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         row.bearyAddRowPressFeedback()
         // 审计：搜索行 VoiceOver 带“用户”上下文，不再只读名字。
         row.accessibilityLabel = "用户：" + displayName
-        // 好友第一期：紧凑版状态机钮（仅登录、非本人、未拉黑时出现；游客/本人/
-        // 拉黑无钮；按钮是行内独立 UIControl，点按不触发整行点按）。状态未到
-        // 前画与按钮同宽同形的灰色圆角骨架块且不可点（r29-10），读失败画「重试」点按重拉。
-        if let myId = SessionManager.shared.currentUser?.id, let userId = user.id, userId != myId, !BearyBlockedStore.isBlockedAuthor(userId: userId) {
-            // 审计：关注钮视觉高约 28 不变，热区用 Hit44 扩到 44。
-            let followButton = BearyHit44Button(type: .system)
-            followButton.translatesAutoresizingMaskIntoConstraints = false
-            followButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
-            followButton.titleLabel?.adjustsFontForContentSizeCategory = true
-            followButton.setTitleColor(BearyColors.ink, for: .normal)
-            followButton.tintColor = BearyColors.ink
-            followButton.layer.cornerRadius = BearyCorners.single
-            followButton.layer.applyLineBorder()
-            followButton.contentEdgeInsets = UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 12)
-            followButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 0)
-            followButton.addTarget(self, action: #selector(followButtonTapped(_:)), for: .touchUpInside)
-            followButton.bearyAddPressFeedback()
-            row.addSubview(followButton)
-            NSLayoutConstraint.activate([
-                followButton.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-                followButton.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -8),
-                followButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
-                nameRowStack.trailingAnchor.constraint(lessThanOrEqualTo: followButton.leadingAnchor, constant: -8),
-                handleLabel.trailingAnchor.constraint(lessThanOrEqualTo: followButton.leadingAnchor, constant: -8),
-            ])
-            followButtonUserIds[followButton] = userId
-            followButtonsByUserId[userId] = followButton
-            applyFollowButtonState(followButton, userId: userId)
-            applyFollowButtonFixedWidth(followButton)
-            // S5：建行时不再立即请求关注状态——行帧尚未布局，是否可见未知；
-            // 渲染末尾由 requestFollowStatesForVisibleRows 按可见行优先排队发出。
-        }
         userButtons.append(row)
         rowUsers.append(user)
         if let key = userKey(for: user) {
@@ -4233,15 +4156,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         }
     }
 
-    // MARK: - 好友第一期：搜索用户行紧凑版状态机（关注/回关模型）
-
-    @objc private func handleFollowChangedNotification(_ note: Notification) {
-        // 别处回关/取关后，当前结果行的状态缓存作废、按行重拉（不靠旧状态）。
-        followStates = [:]
-        followStateFailedIds = []
-        refreshFollowButtons()
-    }
-
     /// 审计：账号切换——清空搜索结果、关注态与私密行（mine 组随结果区同清），
     /// 不自动用旧关键词给新号重搜；在途搜索/翻页请求先取消、回包再凭 searchSeq
     /// 序号门控丢弃（切换期间在途请求不写回新号界面）。
@@ -4260,404 +4174,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         showInitialState()
         // C-P1-6：切号后按新桶再读一次快照（框内有旧词时守卫会拦住，不错显）。
         loadLatestSearchSnapshot()
-    }
-
-    /// S5：关注状态只进排队，不立即发请求——可见行优先由
-    /// requestFollowStatesForVisibleRows 排队头，空闲时按队头逐个发出；
-    /// 已有状态 / 已在途 / 已排队的都不重复进队。
-    /// r25-6：缓存键含当前账号 ID 与目标用户 ID——切号后旧账号的迟到回包
-    /// 写不进新号缓存；在途请求拍账号＋鉴权代次，回包多门校验。
-    private func loadFollowState(userId: Int) {
-        let key = followStateKey(userId: userId)
-        // 审计第 18 轮 ㉛：失败态不进队——失败只由明确重试清掉，
-        // 排队/重排不再把失败行拉回骨架态。
-        guard followStates[key] == nil,
-              !followStateLoadingIds.contains(key),
-              !followStateFailedIds.contains(key),
-              !followStatePendingIds.contains(userId) else { return }
-        followStatePendingIds.append(userId)
-        pumpFollowStateQueue()
-    }
-
-    /// S5：按并发上限（3）从队头放行；行已被摘除（结果区失效）时不发请求，
-    /// 直接跳过。代次校验在发出时捕获、回调里再验（见 fireFollowStateRequest）。
-    private func pumpFollowStateQueue() {
-        while followStateInFlightCount < followStateMaxConcurrent,
-              let userId = followStatePendingIds.first {
-            followStatePendingIds.removeFirst()
-            guard followButtonsByUserId[userId] != nil else { continue }
-            fireFollowStateRequest(userId: userId)
-        }
-    }
-
-    private func fireFollowStateRequest(userId: Int) {
-        guard let accountId = SessionManager.shared.currentUser?.id else { return }
-        let key = "\(accountId):\(userId)"
-        // 审计第 18 轮 ㉚：代次与标记同拍——回包按代次校验后再摘标记。
-        let fireSeq = searchSeq
-        followStateLoadingIds.insert(key)
-        followStateLoadingSeq[key] = fireSeq
-        followStateInFlightCount += 1
-        // 审计第 18 轮 ㉛：发请求不再清失败标记——失败只由明确重试
-        //（followButtonTapped 的「重试」）清掉，排队路径不再把失败行拉回骨架。
-        if let button = followButtonsByUserId[userId] {
-            applyFollowButtonState(button, userId: userId)
-        }
-        // 账号/搜索代次在发出时捕获：搜索已换批、已切号、行已摘除时，
-        // 旧回包直接丢弃，不写 followStates、不碰按钮。
-        // fetchFollowState 无取消句柄，在途请求只能靠这道守卫失效，
-        // 待办则由 clearResultRows 直接清队（见该函数注释）。
-        // r25-6：鉴权代次也拍一份——401 清态后旧回包同样丢弃；键含账号，
-        // 旧账号回包的在途标记清掉也不影响新账号同用户的请求。
-        let seq = fireSeq
-        let epoch = BearyAPI.shared.authEpoch
-        BearyAPI.shared.fetchFollowState(userId: userId) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                // 审计第 18 轮 ㉚：计数按请求恰好减一次；标记只摘同代的——
-                // 旧回包到时若标记已属新代请求，只减本次计数的账，不动新标记。
-                self.followStateInFlightCount = max(0, self.followStateInFlightCount - 1)
-                if self.followStateLoadingSeq[key] == seq {
-                    self.followStateLoadingIds.remove(key)
-                    self.followStateLoadingSeq.removeValue(forKey: key)
-                }
-                guard seq == self.searchSeq,
-                      accountId == SessionManager.shared.currentUser?.id,
-                      epoch == BearyAPI.shared.authEpoch,
-                      self.followButtonsByUserId[userId] != nil else {
-                    self.pumpFollowStateQueue()
-                    return
-                }
-                if case .success(let state) = result {
-                    self.followStates[key] = BearyFollowState(response: state)
-                    self.confirmedFollowStates[key] = BearyFollowState(response: state)
-                    if let button = self.followButtonsByUserId[userId] {
-                        self.applyFollowButtonState(button, userId: userId)
-                    }
-                } else {
-                    // r29-10：读失败时状态保持缺失（不画成确定态），记失败，
-                    // 按钮改画「重试」，点按重拉。
-                    self.followStateFailedIds.insert(key)
-                    if let button = self.followButtonsByUserId[userId] {
-                        self.applyFollowButtonState(button, userId: userId)
-                    }
-                }
-                self.pumpFollowStateQueue()
-            }
-        }
-    }
-
-    /// S5：可见行（+下一屏）的关注状态优先请求，其余排队等空闲。
-    /// 渲染末尾与滚动中调用；布局未算时先 layoutIfNeeded 再量帧。
-    /// 队头重排：可见+下一屏在前（按屏上从上到下），屏外在后；在途的不动。
-    private func requestFollowStatesForVisibleRows() {
-        guard !followButtonsByUserId.isEmpty else { return }
-        scrollView.layoutIfNeeded()
-        let visible = scrollView.bounds
-        let ahead = visible.union(CGRect(x: visible.minX, y: visible.maxY, width: visible.width, height: visible.height))
-        var ordered: [(frame: CGRect, id: Int)] = []
-        for (userId, button) in followButtonsByUserId {
-            guard followStates[followStateKey(userId: userId)] == nil,
-                  !followStateLoadingIds.contains(followStateKey(userId: userId)),
-                  !followStateFailedIds.contains(followStateKey(userId: userId)),
-                  let row = button.superview else { continue }
-            let frame = row.convert(row.bounds, to: scrollView)
-            ordered.append((frame: frame, id: userId))
-        }
-        ordered.sort { a, b in
-            let aAhead = ahead.intersects(a.frame)
-            let bAhead = ahead.intersects(b.frame)
-            if aAhead != bAhead { return aAhead }
-            return a.frame.minY < b.frame.minY
-        }
-        followStatePendingIds = ordered.map { $0.id }
-        // r11-11：记下本次重排时的偏移，供滚动节流判定用（渲染末尾
-        // 的重排同样记，之后滚动不足一行不再重复测量）。
-        lastFollowReorderOffsetY = scrollView.contentOffset.y
-        pumpFollowStateQueue()
-    }
-
-    // MARK: - 搜索行内联 GIF（卡片同款）
-
-    /// 内联 GIF 可见性全量刷新：布局落位后贴图＋按视口开关。渲染完成、
-    /// 回页、详情返回时调（行宽此时已定，update 才能算出附件矩形）。
-    private func refreshVisibleEntryGIFs() {
-        guard !entryGIFRows.isEmpty else { return }
-        scrollView.layoutIfNeeded()
-        updateVisibleEntryGIFs()
-    }
-
-    /// 内联 GIF 可见性轻量刷新（滚动时调，不触发布局）：视口内的行
-    /// update 贴图＋开播（update 按文本／宽度签名短路，未变不重算；
-    /// 离屏行的 GIF 不加载、不解帧），滚出视口的行停在首帧。
-    /// 只播可见行、离开即停，不让搜索长列表一直烧电。
-    private func updateVisibleEntryGIFs() {
-        guard !entryGIFRows.isEmpty else { return }
-        let visible = scrollView.bounds
-        for holder in entryGIFRows {
-            guard let row = holder.row, row.superview != nil else { continue }
-            let isVisible = visible.intersects(row.convert(row.bounds, to: scrollView))
-            if isVisible {
-                holder.body.update()
-                holder.title.update()
-                holder.body.setVisible(true)
-                holder.title.setVisible(true)
-            } else {
-                holder.body.setVisible(false)
-                holder.title.setVisible(false)
-            }
-        }
-    }
-
-    /// 全部停播（切 tab／详情盖住时调）：覆盖层切首帧，回来由
-    /// refreshVisibleEntryGIFs 按视口重开。
-    private func stopAllEntryGIFs() {
-        for holder in entryGIFRows {
-            holder.body.setVisible(false)
-            holder.title.setVisible(false)
-        }
-    }
-
-    /// 复用重渲后剪掉已离栈的行：覆盖层清掉（停播、摘图层），登记摘掉；
-    /// 复用命中的行保留，覆盖层随行继续用。
-    private func pruneDetachedEntryGIFRows() {
-        entryGIFRows.removeAll { holder in
-            guard let row = holder.row, row.superview != nil else {
-                holder.body.clear()
-                holder.title.clear()
-                return true
-            }
-            return false
-        }
-    }
-
-    private func refreshFollowButtons() {
-        for (button, userId) in followButtonUserIds {
-            applyFollowButtonState(button, userId: userId)
-            if followStates[followStateKey(userId: userId)] == nil {
-                loadFollowState(userId: userId)
-            }
-        }
-    }
-
-    /// r29-10：骨架态定高——按钮无文案时无内在高度，按当前字号行高＋上下
-    /// 内边距算高，下限 28（与建行时的 height >= 28 同值），骨架与确认态
-    /// 之间不跳高；字号档变了重算（见 traitCollectionDidChange）。
-    private func setFollowButtonSkeletonHeight(_ button: UIButton, userId: Int, show: Bool) {
-        guard show else {
-            if let constraint = followButtonSkeletonHeightConstraints[userId] {
-                constraint.isActive = false
-                followButtonSkeletonHeightConstraints[userId] = nil
-            }
-            return
-        }
-        let font = button.titleLabel?.font ?? BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
-        let height = max(28, ceil(font.lineHeight) + button.contentEdgeInsets.top + button.contentEdgeInsets.bottom)
-        if let constraint = followButtonSkeletonHeightConstraints[userId],
-           constraint.firstItem as? UIButton == button {
-            constraint.constant = height
-        } else {
-            // 旧约束属于已摘除的行（复用重渲丢行时不同步清表，见
-            // syncResultRowsReuse；宽约束字典同款），丢弃旧约束、按新按钮重建。
-            followButtonSkeletonHeightConstraints[userId]?.isActive = false
-            let constraint = button.heightAnchor.constraint(equalToConstant: height)
-            constraint.isActive = true
-            followButtonSkeletonHeightConstraints[userId] = constraint
-        }
-    }
-
-    private func applyFollowButtonState(_ button: UIButton, userId: Int) {
-        // 开发者模式关注态速切（仅内存，只改渲染；点按已禁，见 followButtonTapped）。
-        // 有覆盖时直接取覆盖态（恒已知，不走未知态骨架）；无覆盖时走主线 r29-10 逻辑。
-        let stateKey = followStateKey(userId: userId)
-        let resolvedState = BearyFollowButton.devOverrideState() ?? followStates[stateKey]
-        guard let state = resolvedState else {
-            // r29-10：未知态不再画成可点「关注」——读失败画「重试」（可点重拉），
-            // 其余画与按钮同宽同形的灰色圆角骨架块（静态，无转圈、无文字），
-            // 按钮 disabled，不弹 toast、不发关注请求。
-            setFollowButtonSkeletonHeight(button, userId: userId, show: !followStateFailedIds.contains(stateKey))
-            if followStateFailedIds.contains(stateKey) {
-                button.backgroundColor = .clear
-                button.setImage(nil, for: .normal)
-                button.setTitle("重试", for: .normal)
-                button.accessibilityLabel = "关注状态加载失败，点按重试"
-                button.isEnabled = true
-                button.isAccessibilityElement = true
-                button.alpha = 1
-            } else {
-                button.backgroundColor = BearyColors.line
-                button.setImage(nil, for: .normal)
-                button.setTitle(nil, for: .normal)
-                button.accessibilityLabel = nil
-                button.isEnabled = false
-                button.isAccessibilityElement = false
-                button.alpha = 1
-            }
-            // r13-4：骨架态关注钮不可点，行上不同步关注操作；失败态同步“重试”。
-            syncFollowAccessibilityAction(for: button, actionName: followStateFailedIds.contains(stateKey) ? "重试" : nil)
-            return
-        }
-        setFollowButtonSkeletonHeight(button, userId: userId, show: false)
-        button.backgroundColor = .clear
-        button.isAccessibilityElement = true
-        let config = BearyFollowButton.config(for: state, iconStyle: .search)
-        button.setImage(config.imageName.flatMap { BearyIconImages.image(named: $0, pointSize: 13) }, for: .normal)
-        button.setTitle(config.title, for: .normal)
-        button.accessibilityLabel = config.accessibilityLabel
-        button.isEnabled = true
-        button.alpha = 1
-        // r13-4：关注操作名与钮状态同口径同步（关注／取消关注／回关）。
-        let followActionName: String
-        switch state {
-        case .none: followActionName = "关注"
-        case .following, .mutual: followActionName = "取消关注"
-        case .followedBy: followActionName = "回关"
-        }
-        syncFollowAccessibilityAction(for: button, actionName: followActionName)
-    }
-
-    /// r13-4：行上“关注”自定义无障碍操作。
-    /// 父行是 UIButton、读屏时独占焦点，行内关注钮不可达；行保留“进入主页”
-    /// 主操作（点按行），关注走自定义操作（VoiceOver 操作转子），与关注钮
-    /// 状态同口径同步；只改无障碍结构，不改视觉与触摸。
-    private func syncFollowAccessibilityAction(for button: UIButton, actionName: String?) {
-        guard let row = button.superview as? UIButton else { return }
-        guard let actionName = actionName else {
-            row.accessibilityCustomActions = nil
-            return
-        }
-        row.accessibilityCustomActions = [UIAccessibilityCustomAction(name: actionName) { [weak self, weak button] _ in
-            guard let self = self, let button = button, button.isEnabled else { return false }
-            self.followButtonTapped(button)
-            return true
-        }]
-    }
-
-    @objc private func followButtonTapped(_ sender: UIButton) {
-        guard let userId = followButtonUserIds[sender] else { return }
-        // 开发者模式预览态：只改显示，点按不发关注 / 取关请求。
-        if BearyDevPreviewState.followStateOverride != nil {
-            BearyToast.show(in: view, message: "预览态，关注操作已禁用")
-            return
-        }
-        let stateKey = followStateKey(userId: userId)
-        guard let state = followStates[stateKey] else {
-            if followStateFailedIds.contains(stateKey) {
-                // r29-10：失败态点「重试」直接重拉，不弹 toast；
-                // 重拉即回到骨架态。
-                followStateFailedIds.remove(stateKey)
-                loadFollowState(userId: userId)
-                applyFollowButtonState(sender, userId: userId)
-            } else {
-                // 骨架态按钮已 disabled，此处只作兜底：静默重拉，不弹 toast、
-                // 不发关注请求。
-                loadFollowState(userId: userId)
-            }
-            return
-        }
-        switch state {
-        case .none, .followedBy:
-            // 按钮普查（#672 同款口径）：点按瞬间即显最终态，服务端只确认；
-            // 快连点按最后一次点按的态显示，过期在途回包直接丢弃。
-            // r25-6：关注操作回包同样拍账号＋代次，切号后旧回包不写新号缓存。
-            let wasFollowedBy = state == .followedBy
-            let target: BearyFollowState = wasFollowedBy ? .mutual : .following
-            let stateKey = followStateKey(userId: userId)
-            let requestAccountId = SessionManager.shared.currentUser?.id
-            let requestEpoch = BearyAPI.shared.authEpoch
-            followActionSeqByUserId[userId, default: 0] += 1
-            let requestSeq = followActionSeqByUserId[userId] ?? 0
-            followStates[stateKey] = target
-            if let button = followButtonsByUserId[userId] {
-                applyFollowButtonState(button, userId: userId)
-            }
-            BearyAPI.shared.followFriend(userId: userId) { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    guard requestSeq == self.followActionSeqByUserId[userId],
-                          requestAccountId == SessionManager.shared.currentUser?.id,
-                          requestEpoch == BearyAPI.shared.authEpoch else { return }
-                    switch result {
-                    case .success:
-                        self.confirmedFollowStates[stateKey] = target
-                        if wasFollowedBy {
-                            // B2：回关确认带上对方 id——通知页只更新此人卡片。
-                            BearyFriends.clearDiaryCachesAndNotify(userId: userId)
-                        }
-                    case .failure:
-                        // 失败回滚到最后确认态（不是点按前的中间态），再走拒绝动效。
-                        self.followStates[stateKey] = self.confirmedFollowStates[stateKey] ?? state
-                        if let button = self.followButtonsByUserId[userId] {
-                            self.applyFollowButtonState(button, userId: userId)
-                            self.playFollowDenyShake(on: button)
-                        }
-                        BearyToast.show(in: self.view, message: state == .followedBy ? "回关失败，请重试" : "关注失败，请重试")
-                    }
-                }
-            }
-        case .following, .mutual:
-            // 行内取关走二次确认（与好友列表页 ⋯ 菜单取关同口径，静默解除）；
-            // 确认取关的瞬间即显最终态，服务端只确认，失败回滚＋拒绝动效。
-            BearyFriends.confirmUnfollowAlert(from: self, displayName: "", mutual: state == .mutual) { [weak self] in
-                guard let self = self else { return }
-                let target: BearyFollowState = state == .mutual ? .followedBy : .none
-                // r25-6：取关操作回包同样拍账号＋代次，切号后旧回包不写新号缓存。
-                let stateKey = self.followStateKey(userId: userId)
-                let requestAccountId = SessionManager.shared.currentUser?.id
-                let requestEpoch = BearyAPI.shared.authEpoch
-                self.followActionSeqByUserId[userId, default: 0] += 1
-                let requestSeq = self.followActionSeqByUserId[userId] ?? 0
-                self.followStates[stateKey] = target
-                if let button = self.followButtonsByUserId[userId] {
-                    self.applyFollowButtonState(button, userId: userId)
-                }
-                BearyAPI.shared.unfollowFriend(userId: userId) { [weak self] result in
-                    DispatchQueue.main.async {
-                        guard let self = self else { return }
-                        guard requestSeq == self.followActionSeqByUserId[userId],
-                              requestAccountId == SessionManager.shared.currentUser?.id,
-                              requestEpoch == BearyAPI.shared.authEpoch else { return }
-                        switch result {
-                        case .success:
-                            self.confirmedFollowStates[stateKey] = target
-                            // B2：取关确认带上对方 id——通知页只更新此人卡片。
-                            BearyFriends.clearDiaryCachesAndNotify(userId: userId)
-                        case .failure:
-                            self.followStates[stateKey] = self.confirmedFollowStates[stateKey] ?? state
-                            if let button = self.followButtonsByUserId[userId] {
-                                self.applyFollowButtonState(button, userId: userId)
-                                self.playFollowDenyShake(on: button)
-                            }
-                            BearyToast.show(in: self.view, message: "取消关注失败，请重试")
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// 搜索关注钮定宽（#672 同款口径）：四态最宽钉宽度约束，态变不顶名字行；
-    /// 字号档变了重算（与个人页 followButtonMeasuredCategory 同款）。
-    private func applyFollowButtonFixedWidth(_ button: UIButton) {
-        guard let userId = followButtonUserIds[button] else { return }
-        let font = button.titleLabel?.font ?? BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
-        // r29-10：失败态「重试」同钉宽度，态变不顶名字行、不闪没；
-        // 骨架态无文案，与按钮同宽（定宽约束不变）。
-        let maxWidth = BearyFollowButton.fixedWidth(for: button, font: font, pointSize: 13, iconStyle: .search, extraTitles: [NSLocalizedString("common.retry", comment: "")])
-        if let constraint = followButtonWidthConstraints[userId] {
-            constraint.constant = maxWidth
-        } else {
-            let constraint = button.widthAnchor.constraint(equalToConstant: maxWidth)
-            constraint.isActive = true
-            followButtonWidthConstraints[userId] = constraint
-        }
-        followButtonMeasuredCategory = traitCollection.preferredContentSizeCategory
-    }
-
-    /// 搜索关注钮拒绝动效（个人页 playFollowDenyShake 同款：摇头＋warning 震动＋拒绝音效，toast 由调用方发；
-    /// 减动效时只跳过视觉抖动，震动与音效照常给）。
-    private func playFollowDenyShake(on button: UIButton) {
-        BearyIconMotion.playDenyShake(on: button, key: "bearySearchFollowDenyShake")
     }
 
     /// 行点按取整条 Entry：公开组／我的组按 id 查（与 applyEditedEntry 同口径）；
@@ -4897,7 +4413,7 @@ private final class BearyRoundedMarkLabel: UILabel {
     }
 }
 
-// MARK: - C-P1-6：搜索首屏磁盘快照（套 BearyFeedCache 模式）
+// MARK: - C-P1-6：搜索首屏磁盘快照（账号隔离桶模式）
 
 /// C-P1-6 单旗灰度：UserDefaults 缺省 true；关掉即搜索不读不写快照、
 /// 回收站不亮离线标注。无远控通道，先以本地开关占位。
@@ -4912,7 +4428,7 @@ enum BearySnapshotFlags {
 
 /// 搜索首屏磁盘快照：只存最近 historyLimit 条查询的首屏结果（新在前、
 /// 同词去重），每条 query + users≤8 + entries≤20 + mine≤20 + savedAt。
-/// 桶按账号隔离（复用 BearyFeedCache.bucket 规则：userId / "guest"）；
+/// 桶按账号隔离（有号用号、无号 "guest"，见下方 bucket）；
 /// 退出时由 SessionManager.purgeLocalSnapshots 同清。
 /// 只存服务端成功回包的首屏（断网本地 FTS 结果不存，下次冷启可重算）。
 enum BearySearchCache {
@@ -4920,6 +4436,19 @@ enum BearySearchCache {
     static let usersLimit = 8
     static let entriesLimit = 20
     static let mineLimit = 20
+
+    /// 搜索快照桶（原 BearyFeedCache.bucket 口径：有号用号、无号 "guest"；
+    /// 冷启 /me 未回包时用上次已知用户 id；BearyFeedCache 随广场页删了，口径搬过来）。
+    static func bucket(userId: Int?) -> String {
+        if let id = userId { return "\(id)" }
+        return "guest"
+    }
+
+    /// 上次已知登录用户 id（冷启桶提示；key 沿用原 BearyFeedCache 的，旧安装已存的值继续用）。
+    static func lastKnownUserId() -> Int? {
+        let v = UserDefaults.standard.integer(forKey: "beary.feed.lastUserId")
+        return v == 0 ? nil : v
+    }
 
     private static let filePrefix = "beary_search_cache_"
     private static let ioQueue = DispatchQueue(label: "beary.searchCache.io", qos: .utility)
@@ -4937,7 +4466,7 @@ enum BearySearchCache {
         return base.appendingPathComponent("\(filePrefix)\(bucket).json")
     }
 
-    /// 代次屏障（同 BearyFeedCache 审计 22 项口径）：purge 同步推进代次、
+    /// 代次屏障（同磁盘快照审计口径）：purge 同步推进代次、
     /// 删除进 ioQueue；purge 前排队的写在执行时因代次已变被弃写，不再
     /// 重新创建刚删除的旧账号缓存。
     private static let generationLock = NSLock()

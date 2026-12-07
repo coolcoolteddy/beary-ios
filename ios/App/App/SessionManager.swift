@@ -106,8 +106,7 @@ final class SessionManager {
     /// 会话代次只读口径：磁盘快照读取时校验——与账号 id 一起构成账号+会话
     /// 双重校验；代次推进（退出/401/换号）即旧会话快照失效。快照保存时记下
     /// 当时代次，读取时比对，不一致即弃用（r17 首屏快照；r17-C1 月历快照
-    /// 见 BearyCalendarSnapshotStore.load；r17-C9 心愿墙快照见
-    /// BearyWishWallCache.load）。各缓存自带的进程内静态
+    /// 见 BearyCalendarSnapshotStore.load）。各缓存自带的进程内静态
     /// generations 字典只能拦 purge 前的旧读写，拦不住跨会话的旧快照，
     /// 故读盘回包必须以此代次为准。
     var currentSessionGeneration: Int { sessionGeneration }
@@ -446,17 +445,9 @@ final class SessionManager {
             if !BearyAccountVault.shared.remove(userId: id) {
                 _ = BearyAccountVault.shared.markUnrecoverable(userId: id)
             }
-            // 推送登记：登出即清该号的已上报标记（重登后必重报；
-            // 只清本号，不碰其他账号）。
-            BearyPushNotifications.shared.clearLastSentToken(userId: id)
         }
         purgeImageCacheForCurrentAccount()
         purgeLocalSnapshotsForCurrentAccount()
-        if let id = currentUser?.id {
-            // 盲盒次数串账号修法：显式退出删该号全部盲盒桶，退出后不残留；
-            // 切号不走这里（旧号桶保留、切回可复用），切号隔离靠分桶本身。
-            BlindBoxState.shared.clearAccount(accountId: id)
-        }
         sessionGeneration += 1
         meSeq += 1
         api.bumpAuthEpoch()
@@ -496,9 +487,6 @@ final class SessionManager {
         BearyAccountVault.shared.remove(userId: id)
         purgeImageCache(forAccountId: id)
         purgeLocalSnapshots(forAccountId: id)
-        BlindBoxState.shared.clearAccount(accountId: id)
-        // 推送登记：发起账号已登出，清其已上报标记（重登后必重报）。
-        BearyPushNotifications.shared.clearLastSentToken(userId: id)
     }
     /// 登出回包共享骨架（第十九遍扫查第 2 条；容器 vc.onLogout 用）：发起时捕获账号 ID＋authEpoch → BearyAPI.logout →
     /// 回主线程 → isCurrentAuthSession 校验；已切号只定向清发起账号
@@ -567,7 +555,7 @@ final class SessionManager {
 
     /// 秒开-本地持久化：显式退出清态时清掉该账号的全部日记快照，
     /// 与图片缓存同口径；切换账号不走这里，旧账号磁盘保留、仅由
-    /// 桶隔离，切回可复用（见 BearyFeedCache 说明）。
+    /// 桶隔离，切回可复用（见 BearyTimelineCache 说明）。
     /// 清单（缺一即私密内容留盘）：广场快照、时间线快照（含私密日记，
     /// 此前无 purge 入口是本批补的缺口）、日落盘、回收站落盘、月历快照
     /// （r17-C1：按账号+年月落盘，含私密计数），另加
@@ -579,7 +567,7 @@ final class SessionManager {
     private func purgeLocalSnapshotsForCurrentAccount() {
         guard let id = currentUser?.id else { return }
         purgeLocalSnapshots(forAccountId: id)
-        BearyFeedCache.forgetUserId()
+        BearyTimelineCache.forgetUserId()
     }
 
     /// 账号定向的日记快照清理（第七轮审计 03：清理须明确指定原账号）。
@@ -591,27 +579,18 @@ final class SessionManager {
         // 本函数是两条清理路径的唯一汇合点（显式退出、定向清理），
         // 在此递增即两路全覆盖；按账号分桶，定向清 A 不影响 B。
         BearyEntrySync.shared.bumpPurgeGeneration(forAccountId: id)
-        BearyFeedCache.purge(bucket: "\(id)")
-        // B1：正在关注段快照是独立桶，退出时同清，不留旧身份行。
-        BearyFeedCache.purge(bucket: BearyFeedCache.followingBucket(userId: id))
         // 标签页按标签分桶的快照是独立桶，退出时同清，不留旧身份行。
-        BearyFeedCache.purgeTagBuckets(userId: id)
+        BearyTagCache.purgeTagBuckets(userId: id)
         // C-P1-6：搜索首屏快照同桶同清，不留旧身份的上次搜索结果。
         BearySearchCache.purge(bucket: "\(id)")
         BearyTimelineCache.purge(bucket: "\(id)")
-        // 审计-性能：通知页分键缓存同样在退出时清掉该账号槽位。
-        BearyNotificationsViewController.purgeAccount(id)
         BearyProfileCache.purge(bucket: "\(id)")
         // 他人页分桶（"\(id)_t*"）退出时同清，不留旧观看者的他人页快照。
         BearyProfileCache.purgeViewerBuckets(viewerId: id)
         // r17-C7：个人页统计卡快照同样在退出时清掉该账号槽位。
         BearyProfileStatsCache.purge(bucket: "\(id)")
-        // r17-C9：心愿墙首屏快照同样在退出时清掉该账号槽位。
-        BearyWishWallCache.purge(bucket: "\(id)")
         // r17-C6：本人相册首屏照片索引快照同样在退出时清掉该账号槽位。
         BearyProfilePhotosCache.purge(bucket: "\(id)")
-        BearyDMConversationsCache.purge(bucket: "\(id)")
-        BearyFriendsListCache.purge(bucket: "\(id)")
         BearyDetailCache.purge(bucket: "\(id)")
         BearyEntrySyncStore.purgeAccount(accountId: id)
         BearyTrashSyncStore.purgeAccount(accountId: id)
@@ -641,7 +620,7 @@ final class SessionManager {
     /// 立即按已登录走；后台 /me 仍按原口径校验，401 时走原有清态路径
     /// （快照是旧信息，纠正以服务端为准），网络失败时按 G26 口径保持旧态。
     /// 选取顺序：① 本地有未过期会话 cookie 时，按 cookie token 在库里找
-    /// 同一账号；② 无 cookie 时，按上次已知用户 id（BearyFeedCache 的冷启动
+    /// 同一账号；② 无 cookie 时，按上次已知用户 id（BearyTimelineCache 的冷启动
     /// 桶提示）在库里找；③ 再无则取库中最晚保存且 token 未过期的账号，
     /// 并把它的 token 装回共享 cookie 桶（使后续请求与 /me 能用它）。
     /// 只设内存态 currentUser + 请求账号标识，不发 onUserChanged——首帧翻转
@@ -678,7 +657,7 @@ final class SessionManager {
             target = accounts.first { $0.token == cookie.value && !$0.unrecoverable }
             guard target != nil else { return nil }
         } else {
-            if let lastId = BearyFeedCache.lastKnownUserId() {
+            if let lastId = BearyTimelineCache.lastKnownUserId() {
                 target = accounts.first { $0.userId == lastId && tokenAlive($0) && !$0.unrecoverable }
             }
             if target == nil {
@@ -1084,18 +1063,11 @@ final class SessionManager {
                 completion(.localDeleteFailed)
                 return
             }
-            // 推送登记：移除成功即清该号的已上报标记（重登后必重报）。
-            BearyPushNotifications.shared.clearLastSentToken(userId: userId)
             // 落盘守卫：移除的正是抓拍的原账号时清落盘份，免得
             // 下次冷启动把它复活；移除的是别的号时落盘份不动。
             if self.loadPendingAccountAddSessionFromDisk()?.userId == userId {
                 self.clearPendingAccountAddSessionFromDisk()
             }
-            // 推送登记清理：移除前删目标号在本机的登记行——隔离请求＋目标号
-            // 保管库 token（共享 cookie 属于当前号，删不掉目标号的行）。
-            // fire-and-forget：失败不改移除结论；已上报标记已清，移除失败
-            // 切回该号时可重新上报。
-            BearyPushNotifications.shared.unregisterTokenForAccount(userId: userId, sessionToken: target.token)
             // 服务端登出放后台跑：撤掉与否不改移除结论——设备侧移除已是
             // 最终态，会话没撤掉也无害、自行过期；失败只回轻提示的信号。
             api.logoutWithToken(target.token) { result in
@@ -1110,9 +1082,6 @@ final class SessionManager {
             }
             return
         }
-        // 推送登记清理：登出请求发出前删本号在本机的登记行（session 与
-        // cookie 仍在）；fire-and-forget，失败不改移除结论。
-        BearyPushNotifications.shared.unregisterTokenForCurrentAccount()
         api.logout { [weak self] result in
             guard let self = self else { return }
             // 当前账号登出回包先回主线程：后续 clearLocalCookies +
