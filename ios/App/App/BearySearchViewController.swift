@@ -6,43 +6,24 @@ import CoreText
 //   与 .srch-* CSS（尺寸见行内注释）；后端对照：~/workspace/teddy_beary/worker.js
 //   GET /beary/api/search（见下方“接口对照”）。
 // 容器契约：本页只负责搜索与渲染，不含顶栏/底栏分段器（容器 SceneDelegate 侧提供，
-//   与其他内容页同口径）；点用户只回调 onOpenUser、点日记只回调 onOpenEntry，
+//   与其他内容页同口径）；点日记只回调 onOpenEntry，
 //   点返回只回调 onBack，跳转与个人主页打开一律由容器接线，本页不 present、不 push、不碰导航。
 // 页结构（网页 #searchPage 同口径）：页顶返回行（返回钮 + “搜索”标题，随内容滚出）
 //   + 搜索框（sticky：滚出后贴在安全区顶 6px 处）+ 状态区 / 结果区。
 //   （2026-10-29 第 21 项：框下“正在搜索…”行已删；搜索进行时只转框内圈，尾行仅用于失败重试。）
-// 分区顺序（网页 renderSrchResults 同口径）：我的日记 → 公开日记 → 用户。
+// 分区：只有「我的日记」一组。
 // 约束：颜色只用 BearyColors；图标只走 icon_* 资产 + BearyIconImages；
 //   不新增 UIGlassEffect，不用 SF Symbol；部署目标 iOS 15.0、Swift 5.0——
 //   只用闭包回调，不用 async/await，不用 if-let 简写；无 force unwrap；
 //   不用裸 id 变量名（条目标识一律叫 entryId、用户标识一律叫 userId）。
 
-// MARK: - 接口对照（已在 worker.js 核实，BearyAPI.search 已存在，本文件不改接口层）
+// MARK: - 接口对照（本地优先：本页只搜本机 FTS，不再发服务端搜索）
 //
-//   GET /beary/api/search?q=
-//   - 空 q：服务端直接返回 { users: [], entries: [] }（无 mine 键）。
-//   - q 截断到 50 字再 LIKE 匹配（服务端 slice(0, 50)；客户端只 trim，不再截断）。
-//   - users：LIMIT 8，按 display_name/handle 匹配；字段 id/display_name/handle/
-//     avatar_url（/beary/api/users/:id/avatar?v=N，无头像为 null）/
-//     cover_url（有封面才给，无封面为 null）——与现有 SearchUser 模型对齐。
-//   - entries：LIMIT 20，仅已公开（publish_at <= now），按 created_at DESC；
- //     翻页（sweep32-2）：传 before（末条 created_at）+ before_id（末条 id），
-//     与列表同口径 created_at DESC + id DESC；mine 同口径各 LIMIT 20，
-//     users 按 id 升序只传 before_id（LIMIT 8）。三组共用同一套游标参，
-//     故翻页按组各发一请求、只取本组结果合并（见 loadMore），不混用游标。
-//     字段 id/content/images/created_at/author_id/author_name/author_avatar/
-//     like_count；snippet（命中片段）服务端备 diff 待部署，现行接口不下发，
-//     行内由 BearySearchSnippet 就地从全文算（见 makeEntryRow），下发后优先用
-//     服务端字段；mine 同口径（公开组与“我的”组各 LIMIT 20）。
-//   - mine：仅登录会话返回（未登录为 null），本人全部日记按正文匹配，LIMIT 20，
- //     翻页同 entries 口径（before + before_id）；
-//     字段 id/content/images/created_at/publish_at/is_public；
-//     本页只取其中未公开（is_public != true）进“我的日记”组
-//     （三档 pill 见 makePrivatePill），
-//     与网页 renderSrchResults 的 mine 过滤口径一致；未登录时服务端不给 mine，
-//     私密分组自然不出现，不靠客户端登录态再拦一道。
-//   - 免登录可搜公开内容：该接口本身不要求会话（无 session 时只缺 mine）。
-//   - 回调线程：BearyAPI 回调不在主线程，碰 UI 前必须 DispatchQueue.main.async。
+//   本页搜索只走 BearyMineSearchIndex（本机 FTS），结果只有「我的日记」一组；
+//   服务端 GET /beary/api/search 的公开／用户两条腿本页不再调用。
+//   SearchResult 的 users／entries 字段为旧接口遗留，本页不再读取；
+//   BearySearchCache.Snapshot.users 仅为旧快照解码兼容保留。
+//   - 回调线程：本地 FTS 在后台线程算、回主线程交结果，碰 UI 前必须 DispatchQueue.main.async。
 
 // 113：最近搜索标题行——只扩“清除”热区、不撑高行高：
 // BearyHit44Button 的 point(inside:) 已扩到 44，但栈行本身的 hitTest 在点落到
@@ -92,10 +73,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 空态 CTA「去写一篇」接线（审查 G16）：搜索无结果时开编辑器（容器接线，见 SceneDelegate.ensureSearchVC）。
     var onCompose: (() -> Void)?
 
-    /// 点用户行：传出整条 SearchUser，容器负责打开该用户主页。
     /// 点日记行：传出整条 Entry，容器即时开页（缓存优先，不再只传 id）。
-    init(onOpenUser: @escaping (SearchUser) -> Void, onOpenEntry: @escaping (Entry) -> Void) {
-        self.onOpenUserHandler = onOpenUser
+    init(onOpenEntry: @escaping (Entry) -> Void) {
         self.onOpenEntryHandler = onOpenEntry
         super.init(nibName: nil, bundle: nil)
     }
@@ -106,7 +85,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     // MARK: - 状态
 
-    private let onOpenUserHandler: (SearchUser) -> Void
     private let onOpenEntryHandler: (Entry) -> Void
 
     /// 搜索防抖走共用 BearyDebouncer（0.25s；与选人搜索同款计时 plumbing）。
@@ -128,7 +106,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// viewDidAppear 用框内文本重发一次查询；非加载态离页不记、不重发。
     private var searchInterruptedOnLeave = false
     /// S10：在途搜索请求（新搜索先取消上一路；searchSeq 保留作第二道防线）。
-    private var currentSearchTask: URLSessionDataTask?
     private var lastQuery: String = ""
     private var showingResults: Bool = false
     /// C-P1-6：磁盘快照态——当前结果来自上次搜索的磁盘快照（非新鲜回包）
@@ -167,7 +144,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     private var searchMineLocalOffset: Int = 0
     private var searchMineLocalHasMore: Bool = false
     private var searchMineLocalOnly: Bool = false
-    private var searchServerPending: Bool = false
     private var ftsMineEntryIds: Set<String> = []
     /// Q9 最近搜索：只存本机 UserDefaults，不走服务端；最多 8 条，新在前、去重。
     /// 按账号分桶：登录时键为 bearyRecentSearches_<uid>；未登录（含游客模式）
@@ -211,10 +187,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// R13 (c)：最近搜索展开态，只影响展示，不改存储。
     private var isRecentSearchesExpanded = false
 
-    private var userButtons: [UIButton] = []
-    private var rowUsers: [SearchUser] = []
-    /// 滚动重测节流步长——用户行默认高 72pt（见 makeUserRow，
-    /// 大字号下只会更高）；滚动不足一行时不重测。
+    /// 滚动重测节流步长——日记行默认高 72pt，大字号下只会更高；
+    /// 滚动不足一行时不重测。
     private let followReorderMinScrollDelta: CGFloat = 72
     /// r11-11：内联 GIF 可见性重测节流步长——一行约 72pt；滚动不足一行
     /// 时可见行集合至多差一行，重测收益小于整批测量成本。
@@ -508,10 +482,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             if let v = emotes { target.emotes = BearyEmoteOrder.merged(previous: target.emotes, server: v) }
             updated = true
         }
-        if var entries = data.entries {
-            for index in entries.indices where entries[index].id == entryId { patch(&entries[index]) }
-            data.entries = entries
-        }
         if var mine = data.mine {
             for index in mine.indices where mine[index].id == entryId { patch(&mine[index]) }
             data.mine = mine
@@ -523,7 +493,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 乐观删除回滚位点（本批 ①）：remove 时记下的原位；失败时
     /// restoreDeletedEntry 按位插回（index 为 nil 表示当时不在该组）。
     struct SearchDeleteRemoval {
-        let entriesIndex: Int?
         let mineIndex: Int?
     }
 
@@ -531,28 +500,20 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 乐观删除（本批 ①）：返回摘行前的原位供失败回滚；调用方忽略返回值时行为不变。
     @discardableResult
     func removeDeletedEntry(entryId: String) -> SearchDeleteRemoval {
-        guard var data = lastRenderedData, let query = lastRenderedQuery, showingResults else { return SearchDeleteRemoval(entriesIndex: nil, mineIndex: nil) }
-        let entriesIndex = data.entries?.firstIndex(where: { $0.id == entryId })
+        guard var data = lastRenderedData, let query = lastRenderedQuery, showingResults else { return SearchDeleteRemoval(mineIndex: nil) }
         let mineIndex = data.mine?.firstIndex(where: { $0.id == entryId })
-        data.entries?.removeAll { $0.id == entryId }
         data.mine?.removeAll { $0.id == entryId }
         lastRenderedData = data
         BearyDiaryCardCell.quoteCache.removeValue(forKey: entryId)
         renderResults(data: data, query: query)
-        return SearchDeleteRemoval(entriesIndex: entriesIndex, mineIndex: mineIndex)
+        return SearchDeleteRemoval(mineIndex: mineIndex)
     }
 
-    /// 乐观删除失败回滚（本批 ①）：按原位插回两组（已在时不动，防重复恢复），
+    /// 乐观删除失败回滚（本批 ①）：按原位插回「我的」组（已在时不动，防重复恢复），
     /// 再重渲染；搜索已清掉时不再复活旧结果（与 remove 的守卫同口径）。
     func restoreDeletedEntry(_ entry: Entry, removal: SearchDeleteRemoval) {
         guard let entryId = entry.id else { return }
         guard var data = lastRenderedData, let query = lastRenderedQuery, showingResults else { return }
-        if let idx = removal.entriesIndex,
-           !(data.entries?.contains(where: { $0.id == entryId }) ?? false),
-           var entries = data.entries {
-            entries.insert(entry, at: min(idx, entries.count))
-            data.entries = entries
-        }
         if let idx = removal.mineIndex,
            !(data.mine?.contains(where: { $0.id == entryId }) ?? false),
            var mine = data.mine {
@@ -1471,11 +1432,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         updateClearButtonVisibility()
         searchDebouncer.cancel()
         // 敲键即失效旧请求：序号 +1 使在途搜索回包凭序号丢弃（防抖等待
-        // 期内返回的旧词回包也一样，不写回列表、不写最近搜索），同时取消
-        // 在途搜索任务；防抖只决定新请求何时发起，不再是旧请求失效的时机。
+        // 期内返回的旧词回包也一样，不写回列表、不写最近搜索）；防抖只决定
+        // 新请求何时发起，不再是旧请求失效的时机。
         searchSeq += 1
-        currentSearchTask?.cancel()
-        currentSearchTask = nil
         // 中文组词未提交时不发查询：markedTextRange 非空说明输入法正在
         // 组词，当前文本只是中间态；提交后 editingChanged 会再触发，届时
         // markedTextRange 已空、防抖计时重新开始，才真正发起搜索。
@@ -1595,9 +1554,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 序号防旧请求：每次执行序号 +1，在途回包凭序号失效（与网页 srchSeq 同口径）。
         searchSeq += 1
         let seq = searchSeq
-        // S10：先取消上一路在途请求，旧回包由序号守卫丢弃。
-        currentSearchTask?.cancel()
-        currentSearchTask = nil
+        // S10：旧回包由序号守卫丢弃（本地 FTS 无在途任务可取消）。
         // sweep32-2：新一轮搜索作废上一批的翻页态与在途翻页请求。
         resetSearchPagination()
         if trimmed.isEmpty {
@@ -1618,7 +1575,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         }
         // 本地优先：只搜本机 FTS（BearyMineSearchIndex），不再发服务端搜索。
         // 后台算、回主线程交结果；旧轮回包凭 searchSeq 丢弃。
-        searchServerPending = false
         DispatchQueue.global(qos: .userInitiated).async {
             let mineResult = BearyMineSearchIndex.shared.searchMine(query: trimmed)
             DispatchQueue.main.async { [weak self] in
@@ -1652,7 +1608,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             BearyIconMotion.startSpin(on: boxRingView, duration: BearyIconMotion.officialSpinDuration, key: "bearyBoxSpin")
         } else {
             BearyIconMotion.stopSpin(on: boxRingView, key: "bearyBoxSpin")
-            // 搜索轮次结束（两路到齐才停，见 runSearch 的 applySearchLegs）：收下拉指示器。
+            // 搜索轮次结束（见 runSearch）：收下拉指示器。
             endCustomPullRefresh()
         }
     }
@@ -2298,11 +2254,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         if let rendered = lastRenderedQuery, !rendered.isEmpty, rendered != lastQuery {
             return String(format: NSLocalizedString("search.stale_results_format", comment: ""), rendered)
         }
-        // 本地：当前结果只来自本设备 FTS；服务端仍在路上时追加“加载中”。
+        // 本地：当前结果只来自本设备 FTS。
         if searchMineLocalOnly {
-            return searchServerPending
-                ? NSLocalizedString("search.local_only_loading", comment: "")
-                : NSLocalizedString("search.local_only", comment: "")
+            return NSLocalizedString("search.local_only", comment: "")
         }
         // 部分归档：断网兜底只渲本地「我的」组、且本地归档只是部分可读时。
         if partialArchiveNotice {
@@ -2387,7 +2341,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 翻页进行中 → 三点；翻页失败 → “加载失败，重试”（走 loadMore 再试）；
     /// 整搜失败保结果 → “加载失败，重试”（走整搜重跑，见
     /// searchFooterRetryIsLoadMore）；还有下一批 → 隐藏（滑到底自动拉）；
-    /// 三组都取尽 → “没有更多了”。
+    /// 本组取尽 → “没有更多了”。
     private func updateSearchFooter() {
         // 脚部只属于搜索翻页：加载中三点、到底“没有更多了”、失败重试；
         // 手动“加载更多”按钮已由滑到底自动预加载取代（见 scrollViewDidScroll）。
@@ -2436,7 +2390,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         searchMineLocalOffset = 0
         searchMineLocalHasMore = false
         searchMineLocalOnly = false
-        searchServerPending = false
         ftsMineEntryIds = []
         removeLocalOnlyBanner()
         // C-P1-6：新一轮搜索 / 切号先清快照态（快照标注随之摘掉）。
@@ -2555,7 +2508,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             // 只有「我的日记」一组。
             var mineRows: [UIView] = []
             for entry in mineEntries {
-                if let row = makeEntryRow(entry: entry, query: query, isMineGroup: true) {
+                if let row = makeEntryRow(entry: entry, query: query) {
                     mineRows.append(row)
                 } else {
                     // 5-20 nil 同步：makeEntryRow 在 id 缺失时返回 nil，且返回前未向
@@ -2589,24 +2542,24 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         animateResultRows(query: query)
         // 内联 GIF：布局落位后按视口贴图＋开播（行宽此时已定）。
         refreshVisibleEntryGIFs()
-        // sweep32-2：尾行由 updateSearchFooter 按翻页态算（有下一批即亮“加载更多”）。
+        // 尾行由 updateSearchFooter 按翻页态算。
         updateSearchFooter()
     }
 
     /// 审计三轮 06：行内容签名——同关键词重渲复用旧行前先比对签名，内容
     /// 未变才原地保留（图片加载态与入场态不丢）；签名变了说明行上可见
     /// 内容变了，重建该行。签名覆盖行上全部可见字段（正文、日期、首图、
-    /// 作者/·我的、可见性 pill、已举报态、所属分组）；query 不变故高亮
+    /// 作者/·我的、可见性 pill、已举报态）；query 不变故高亮
     /// 不在签名内（换关键词走全量重建）。行内子视图是建行时局部变量、
     /// 无现成句柄可原地改字段，故内容变了走重建——重建只发生在内容真
     /// 变的行上，未变行仍原地保留、不重播入场。
-    private func entryRowContentSignature(entry: Entry, isMineGroup: Bool) -> String {
+    private func entryRowContentSignature(entry: Entry) -> String {
         let content = collapsedWhitespace(entry.content ?? "")
         let firstImage = entry.images?.first ?? ""
         let reported = entry.id.map { BearyReportedStore.isReported(entryId: $0) } ?? false
         let isSelf = entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id
         return [
-            isMineGroup ? "mine" : "public",
+            "mine",
             content,
             entry.title ?? "",
             entry.createdAt.map(String.init) ?? "",
@@ -2633,13 +2586,13 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         var mineRowIds: [String] = []
         for entry in mineEntries {
             if let entryId = entry.id, reusedEntryIds.contains(entryId) == false, let row = oldEntryRows[entryId],
-               entryRowContentSignatures[entryId] == entryRowContentSignature(entry: entry, isMineGroup: true) {
+               entryRowContentSignatures[entryId] == entryRowContentSignature(entry: entry) {
                 // 审计三轮 06：内容未变才复用旧行；签名变了（正文/首图/状态变了）
                 // 走下面的 makeEntryRow 重建该行，旧行随 keep 集摘除。
                 reusedEntryIds.insert(entryId)
                 mineRows.append(row)
                 mineRowIds.append(entryId)
-            } else if let entryId = entry.id, reusedEntryIds.contains(entryId) == false, let row = makeEntryRow(entry: entry, query: query, isMineGroup: true) {
+            } else if let entryId = entry.id, reusedEntryIds.contains(entryId) == false, let row = makeEntryRow(entry: entry, query: query) {
                 reusedEntryIds.insert(entryId)
                 mineRows.append(row)
                 mineRowIds.append(entryId)
@@ -2778,7 +2731,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             // 缺失字段（nil）不进私密组；已过期篇不进。
             guard isMineSearchEntry(entry) else { continue }
             guard let entryId = entry.id, rowEntryIds.contains(entryId) == false else { continue }
-            if let row = makeEntryRow(entry: entry, query: query, isMineGroup: true) {
+            if let row = makeEntryRow(entry: entry, query: query) {
                 mineRows.append(row)
                 newEntryIds.append(entryId)
             }
@@ -2802,8 +2755,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         }
     }
 
-    /// 把一组新行插到指定分区的末尾（分区头之后、下个分区头之前）；
-    /// 本组此前无行时，在正确分区位置补建分区头（我的 < 公开 < 用户）。
+    /// 把一组新行插到「我的日记」分区末尾（分区头之后）；
+    /// 本组此前无行时补建分区头。
     /// 每次落点都现算 firstIndex，不缓存下标，前面分区插行移位不影响。
     private func insertSectionRows(_ rows: [UIView], section: Int, title: String) {
         guard rows.isEmpty == false else { return }
@@ -2972,7 +2925,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 日期 13 gray）；正文 16、行高 1.6、最多 3 行；首图 44×44 圆角 12 居右。
     /// 私密组 meta 为“日期 + 私密 pill”（2-3：只留 pill，“· 未公开”文字已删）；
     /// 公开组 meta 为“作者 + 日期 + · 我的（本人时）”。
-    private func makeEntryRow(entry: Entry, query: String, isMineGroup: Bool) -> UIButton? {
+    private func makeEntryRow(entry: Entry, query: String) -> UIButton? {
         guard let entryId = entry.id else { return nil }
         let row = UIButton(type: .custom)
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -3128,49 +3081,26 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         separator.translatesAutoresizingMaskIntoConstraints = false
         separator.backgroundColor = BearyColors.line
 
-        if isMineGroup {
-            // 2-3：私密行只留 pill，不再拼“· 未公开”文字（双重状态文案已删）。
-            // 好友第一期：仅好友篇在我的组里同样只留 pill，文案“仅好友”、蓝档不变。
-            // 我的组按三档标 pill——仅好友标“仅好友”，其余标“私密”。
-            metaStack.addArrangedSubview(dateLabel)
-            // pill 不直接进栈：plain UIView 无内在尺寸，栈按贴紧度分宽——贴紧
-            // 已是 required，加载态（键盘弹着＋本地先到横幅还在）仍有拉满实证，
-            // 触发条件静态未定位（工厂、优先级、内容宽、同 builder 均已核对无异常，
-            // 详见 PR 正文）；改由容器承接栈宽，pill 只钉容器左沿、宽由自身内部
-            // 约束（图标＋文字）定，栈再怎么分宽也拉不到它。定版态 pill 本就贴合
-            // 文字，外观不变；容器吸掉剩余宽度，日期 label 不再承接。
-            let pillWrap = UIView()
-            pillWrap.translatesAutoresizingMaskIntoConstraints = false
-            let pill = makePrivatePill(isPublic: entry.isPublic == true)
-            pillWrap.addSubview(pill)
-            NSLayoutConstraint.activate([
-                pill.leadingAnchor.constraint(equalTo: pillWrap.leadingAnchor),
-                pill.topAnchor.constraint(equalTo: pillWrap.topAnchor),
-                pill.bottomAnchor.constraint(equalTo: pillWrap.bottomAnchor),
-            ])
-            metaStack.addArrangedSubview(pillWrap)
-        } else {
-            let authorLabel = BearyRoundedMarkLabel()
-            authorLabel.translatesAutoresizingMaskIntoConstraints = false
-            authorLabel.adjustsFontForContentSizeCategory = true
-            authorLabel.font = BearyDynamicType.sectionTitleFont()
-            authorLabel.textColor = BearyColors.ink
-            authorLabel.numberOfLines = 1
-            authorLabel.clipsToBounds = true
-            authorLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            authorLabel.attributedText = highlightedText(entry.authorName ?? "", query: query, font: BearyDynamicType.sectionTitleFont(), color: BearyColors.ink)
-            metaStack.addArrangedSubview(authorLabel)
-            metaStack.addArrangedSubview(dateLabel)
-            if let authorId = entry.authorId, let myUserId = SessionManager.shared.currentUser?.id, authorId == myUserId {
-                let mineLabel = UILabel()
-                mineLabel.translatesAutoresizingMaskIntoConstraints = false
-                mineLabel.font = BearyDynamicType.secondaryFont()
-                mineLabel.adjustsFontForContentSizeCategory = true
-                mineLabel.textColor = BearyColors.gray
-                mineLabel.text = "· 我的"
-                metaStack.addArrangedSubview(mineLabel)
-            }
-        }
+        // 2-3：私密行只留 pill，不再拼“· 未公开”文字（双重状态文案已删）。
+        // 好友第一期：仅好友篇在我的组里同样只留 pill，文案“仅好友”、蓝档不变。
+        // 我的组按三档标 pill——仅好友标“仅好友”，其余标“私密”。
+        metaStack.addArrangedSubview(dateLabel)
+        // pill 不直接进栈：plain UIView 无内在尺寸，栈按贴紧度分宽——贴紧
+        // 已是 required，加载态（键盘弹着＋本地先到横幅还在）仍有拉满实证，
+        // 触发条件静态未定位（工厂、优先级、内容宽、同 builder 均已核对无异常，
+        // 详见 PR 正文）；改由容器承接栈宽，pill 只钉容器左沿、宽由自身内部
+        // 约束（图标＋文字）定，栈再怎么分宽也拉不到它。定版态 pill 本就贴合
+        // 文字，外观不变；容器吸掉剩余宽度，日期 label 不再承接。
+        let pillWrap = UIView()
+        pillWrap.translatesAutoresizingMaskIntoConstraints = false
+        let pill = makePrivatePill(isPublic: entry.isPublic == true)
+        pillWrap.addSubview(pill)
+        NSLayoutConstraint.activate([
+            pill.leadingAnchor.constraint(equalTo: pillWrap.leadingAnchor),
+            pill.topAnchor.constraint(equalTo: pillWrap.topAnchor),
+            pill.bottomAnchor.constraint(equalTo: pillWrap.bottomAnchor),
+        ])
+        metaStack.addArrangedSubview(pillWrap)
 
         // iCity 已举报态：搜索是刻意搜索例外，行保留（不删除），标“· 已举报”；
         // 行仍可点进详情重新查看，不置灰（R13 (a) 定版）。
@@ -3242,7 +3172,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
         entryRowById[entryId] = row
         // 审计三轮 06：记下本行内容签名，供同关键词重渲比对复用。
-        entryRowContentSignatures[entryId] = entryRowContentSignature(entry: entry, isMineGroup: isMineGroup)
+        entryRowContentSignatures[entryId] = entryRowContentSignature(entry: entry)
         row.addTarget(self, action: #selector(entryRowTapped(_:)), for: .touchUpInside)
         row.bearyAddRowPressFeedback()
         // r13-3：读屏串只拼实际存在的信息——日记，标题，作者，日期，可见范围，
@@ -3262,10 +3192,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             entryA11yParts.append("仅好友")
         } else if entry.isPublic == true {
             entryA11yParts.append("公开")
-        } else if isMineGroup {
-            entryA11yParts.append("私密")
         } else {
-            entryA11yParts.append("公开")
+            entryA11yParts.append("私密")
         }
         if !contentText.isEmpty {
             let summary = String(contentText.prefix(100))
@@ -3345,14 +3273,12 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
 
     /// 审计：账号切换——清空搜索结果、关注态与私密行（mine 组随结果区同清），
-    /// 不自动用旧关键词给新号重搜；在途搜索/翻页请求先取消、回包再凭 searchSeq
-    /// 序号门控丢弃（切换期间在途请求不写回新号界面）。
+    /// 不自动用旧关键词给新号重搜；旧回包凭 searchSeq 序号门控丢弃
+    /// （切换期间在途请求不写回新号界面）。
     // MARK: - 账号切换
 
     @objc private func handleUserChanged() {
         searchSeq += 1
-        currentSearchTask?.cancel()
-        currentSearchTask = nil
         resetSearchPagination()
         clearResultRows()
         lastRenderedData = nil
@@ -3366,12 +3292,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         loadLatestSearchSnapshot()
     }
 
-    /// 行点按取整条 Entry：公开组／我的组按 id 查（与 applyEditedEntry 同口径）；
+    /// 行点按取整条 Entry：只在「我的」组里按 id 查（与 applyEditedEntry 同口径）；
     /// 行已不在结果里时返回 nil（调用方不跳页）。
     private func entryForRowId(_ entryId: String) -> Entry? {
         guard let data = lastRenderedData else { return nil }
-        return data.entries?.first(where: { $0.id == entryId })
-            ?? data.mine?.first(where: { $0.id == entryId })
+        return data.mine?.first(where: { $0.id == entryId })
     }
 
     @objc private func entryRowTapped(_ sender: UIButton) {
@@ -3636,6 +3561,7 @@ enum BearySearchCache {
     struct Snapshot: Codable {
         var query: String
         var savedAt: TimeInterval
+        // 旧快照解码兼容：本页不再读 users（公开／用户组已删）。
         var users: [SearchUser]
         var entries: [Entry]
         var mine: [Entry]

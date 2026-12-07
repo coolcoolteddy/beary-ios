@@ -2977,15 +2977,7 @@ final class BearyChromeViewController: UIViewController {
 
     private func ensureSearchVC() -> BearySearchViewController {
         if let vc = searchVC { return vc }
-        let vc = BearySearchViewController(onOpenUser: { [weak self] user in
-            // 验证组⑤：搜索跳转优先用 id（搜索 handle 不保证非空，旧 handle 优先在改名后会走偏）；
-            // 无 id 时才回退 handle。
-            if let userId = user.id {
-                self?.presentUserProfile(userId: userId)
-            } else if let handle = user.handle, !handle.isEmpty {
-                self?.presentUserProfile(handle: handle)
-            }
-        }, onOpenEntry: { [weak self] entry in
+        let vc = BearySearchViewController(onOpenEntry: { [weak self] entry in
             // 搜索行手头已有整条 Entry，直接即时开页、后台补齐（缓存优先，
             // 与卡片入口同款）；返回锚点照旧记（关键词＋行 id＋视口偏移），
             // 关闭时回原行原位，见 presentDetail / restoreDetailReturnPosition。
