@@ -1154,9 +1154,7 @@ class BearyProfileViewController: UIViewController {
     private let wallTitleLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
-        // 弱化版（Li 2026-11-23 定）：标题降一档字重（bold→semibold），
-        // 字号 14 不动（token 表回应墙标题 14 bold 定版的字号口径）。
-        labelValue.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold))
+        labelValue.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .bold))
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.ink
         labelValue.text = "小熊回应"
