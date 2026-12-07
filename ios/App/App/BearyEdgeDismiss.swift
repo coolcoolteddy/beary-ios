@@ -2,7 +2,7 @@ import UIKit
 
 // ===== 全屏 modal 的左边缘右滑返回（第三项：原生返回）=====
 // 全屏 modal、只能点按钮关闭的页，在这里加上 iOS 原生导航同款手势：
-// 从屏幕左边缘右滑 → 视图跟手右移；滑过一半宽度 → 松手完成关闭，不看甩速；
+// 从屏幕左边缘右滑 → 视图跟手右移；滑过约三成宽度 → 松手完成关闭，不看甩速；
 // 没滑够 → 松手回弹取消。关闭按钮保留。
 // 实现：自定义 transitioningDelegate + 视差进出动画（进从右滑入、后页左移
 // 约 11% 屏宽并暗约 4.5%，出向右滑出、后页按同一进度归位；Threads 同款）。
@@ -48,11 +48,13 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
 
     /// 视差过渡（2026-11-30 Li 定，Threads 同款；2026-11-30 22:27 再定
     /// 所有页都这样改）：全部全屏 modal 进场／退场都走 BearyParallaxAnimator
-    /// （后页左移约 11% 屏宽＋暗约 4.5%），右滑返回的完成阈值一律约一半
-    /// （0.5）、不看甩速，不再按页区分（原先只开详情的开关已删）。
+    /// （后页左移约 11% 屏宽＋暗约 4.5%），右滑返回的完成阈值一律约三成
+    /// （0.3）、不看甩速，不再按页区分（原先只开详情的开关已删）。
+    /// 2026-12-07 Li 再定：阈值 0.5→0.3，进／退场动画加快约三分之一
+    /// （进页 0.35s→0.23s、退场 0.26s→0.17s、弹簧阻尼 0.7→0.8）。
 
     /// 完成模式回调：设置后本控制器不再驱动交互式过渡，只在边缘滑过阈值
-    /// （约一半宽度，不看甩速）时调一次回调，关闭由回调方自己的流程完成。
+    /// （约三成宽度，不看甩速）时调一次回调，关闭由回调方自己的流程完成。
     /// 返回值：true 表示退出已在进行（即将关页，或草稿保存已提交、关页随后发生）；
     /// false 表示本次取消被拒（拖动中途状态变了），本控制器把跟手滑走的视图滑回原位。
     var onEdgeSwipeCompleted: (() -> Bool)?
@@ -111,7 +113,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     // MARK: - R14 P2-13：返回目标底层画面
 
     /// 拖动开始即把返回目标页提前放进底层：presenting 方的 view 插到
-    /// presented view 下方。上一轮复位弹簧未跑完就又开拖时（0.26s 窗口内）：
+    /// presented view 下方。上一轮复位弹簧未跑完就又开拖时（0.17s 窗口内）：
     /// 底层画面若还在（延迟清理未到），直接认领、不重复插，代次往前推，
     /// 让旧的延迟清理失效——否则旧清理会在新拖进行中把底层画面撤掉，
     /// 拖动露窗口底；若已撤掉，先把视图归位再插（新一拖取代未跑完的
@@ -166,8 +168,8 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     /// 的交接；superview 已变的也一律不动，等转场自己收尾）。
     private func removePreparedUnderlyingViewAfterReset() {
         guard underlyingViewPrepared, let underlying = preparedUnderlyingView, let presented = presentedVC else { return }
-        // 延迟与复位动画同长（#1000 的 motion.normal 0.26s 弹簧复位）；减动效时复位是瞬时的，延迟取 0。
-        let delay = UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.normal
+        // 延迟与复位动画同长（视差退场 0.17s 弹簧复位）；减动效时复位是瞬时的，延迟取 0。
+        let delay = UIAccessibility.isReduceMotionEnabled ? 0 : BearyParallax.dismissDuration
         // 只认领调度时那一代：新一拖已认领底层画面时，旧清理不再碰它。
         let generation = underlyingGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak underlying, weak presented] in
@@ -263,9 +265,9 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 return
             }
             let velocity = pan.velocity(in: referenceView).x
-            // 视差：松手过大约一半（0.5）完成返回、没过弹回去，不看甩速
-            // （2026-11-30 Li 定，所有页同一口径）。
-            let committed = progress > 0.5
+            // 视差：松手过约三成（0.3）完成返回、没过弹回去，不看甩速
+            // （2026-11-30 Li 定，所有页同一口径；2026-12-07 Li 再定 0.5→0.3）。
+            let committed = progress > BearyParallax.dismissThreshold
             if committed {
                 if completionMode {
                     completionMode = false
@@ -307,30 +309,40 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         guard !UIAccessibility.isReduceMotionEnabled,
               underlyingViewPrepared, let underlying = preparedUnderlyingView else { return }
         let shift = parallaxShift(for: width)
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [], animations: {
+        UIView.animate(withDuration: BearyParallax.dismissDuration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: 0, options: [], animations: {
             underlying.transform = CGAffineTransform(translationX: -shift, y: 0)
             parallaxDimView(in: underlying).view.alpha = BearyParallax.dimAlpha
         })
     }
 
-    /// 完成模式跟手取消／被拒：视图滑回原位（拖拽收尾统一弹簧 0.26s／
-    /// damping 0.7，与同文件退场动画同档；快甩松手把手势结束速度归一化后
+    /// 完成模式跟手取消／被拒：视图滑回原位（视差退场弹簧 0.17s／
+    /// damping 0.8，与同文件退场动画同档；快甩松手把手势结束速度归一化后
     /// 传 initialSpringVelocity，慢拖为 0；减动效时瞬时归位）。
     /// 取消／失败无有效松手速度，调用方不传（默认 0）。
     private func resetCompletionFollow(view: UIView, initialSpringVelocity: CGFloat = 0) {
         guard view.transform != .identity else { return }
-        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: initialSpringVelocity, options: [], animations: {
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyParallax.dismissDuration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: initialSpringVelocity, options: [], animations: {
             view.transform = .identity
         })
     }
 }
 
 /// 全页视差过渡常量（Threads 实测，2026-11-30；2026-11-30 22:27 Li 定
-/// 所有页都这样改）：进页约 0.35s；后页整程约屏宽 11%（约 44pt）；
+/// 所有页都这样改）：进页约 0.23s；后页整程约屏宽 11%（约 44pt）；
 /// 后页变暗约 4.5%（0.04–0.05）。
+/// 2026-12-07 Li 再定：进／退场加快约三分之一（进页 0.35s→0.23s、
+/// 退场 0.26s→0.17s、弹簧阻尼 0.7→0.8），右滑返回阈值 0.5→0.3；
+/// 位移与变暗口径不动。
 private enum BearyParallax {
-    /// 进页时长（Threads 实测约 0.35s；退场走 0.26s 弹簧）。
-    static let presentDuration: TimeInterval = 0.35
+    /// 进页时长（2026-12-07 由 0.35s 改 0.23s，约快三分之一；退场走 dismissDuration 弹簧）。
+    static let presentDuration: TimeInterval = 0.23
+    /// 退场时长（2026-12-07 由 BearyMotion.normal 0.26s 改 0.17s，约快三分之一；
+    /// 只改本过渡，不动 BearyMotion.normal 共享档）。
+    static let dismissDuration: TimeInterval = 0.17
+    /// 退场与复位弹簧阻尼（2026-12-07 由 0.7 改 0.8，收得更干脆、少晃）。
+    static let springDamping: CGFloat = 0.8
+    /// 右滑返回完成阈值（占屏宽比例；2026-12-07 由 0.5 改 0.3，滑约三成即返回）。
+    static let dismissThreshold: CGFloat = 0.3
     /// 后页整程位移占屏宽比例（约 44pt @ 402pt 宽）。
     static let shiftRatio: CGFloat = 0.11
     /// 后页遮罩最深 alpha。
@@ -360,7 +372,7 @@ private func parallaxDimView(in backView: UIView) -> (view: BearyParallaxDimView
 }
 
 /// 全页视差过渡（Threads 同款，2026-11-30 Li 定；22:27 再定所有页都这样改）：进页前页从右滑入约
-/// 0.35s，后页跟着往左挪整程约屏宽 11%（约 44pt），速度约前页的九分之一，
+/// 0.23s，后页跟着往左挪整程约屏宽 11%（约 44pt），速度约前页的九分之一，
 /// 还暗约 4.5%；右滑返回时前页跟手指 1:1，退场动画从手指停下的位置接管，
 /// 后页按同一进度归位、遮罩同步淡出。
 ///
@@ -384,7 +396,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
 
     func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
         if UIAccessibility.isReduceMotionEnabled { return 0 }
-        return isPresenting ? BearyParallax.presentDuration : BearyMotion.normal
+        return isPresenting ? BearyParallax.presentDuration : BearyParallax.dismissDuration
     }
 
     func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
@@ -480,9 +492,9 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         if isNew {
             dim.alpha = BearyParallax.dimAlpha
         }
-        // 退场弹簧（0.26s／damping 0.7）：手势松手后从手指
+        // 退场弹簧（0.17s／damping 0.8）：手势松手后从手指
         // 停下的位置接管，非手势退场同样走它，与进页的 easeOut 对称收尾。
-        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [], animations: {
+        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: 0, options: [], animations: {
             fromView.transform = CGAffineTransform(translationX: width, y: 0)
             toView.transform = .identity
             dim.alpha = 0
