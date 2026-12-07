@@ -594,6 +594,8 @@ final class SessionManager {
         BearyDetailCache.purge(bucket: "\(id)")
         BearyEntrySyncStore.purgeAccount(accountId: id)
         BearyTrashSyncStore.purgeAccount(accountId: id)
+        // 同步冲突快照（本机）随退出同清，不留旧号的输掉版本。
+        BearySyncConflictSnapshotStore.purgeAccount(accountId: id)
         // r17-C1：月历快照同口径清该账号的桶（只清当前账号，其他账号不动）。
         BearyCalendarSnapshotStore.purge(accountId: id)
         // C3：地图共用入口的内存短缓存与在途表只活内存，退出时同口径清掉；

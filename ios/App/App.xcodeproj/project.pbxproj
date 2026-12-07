@@ -173,6 +173,7 @@
 		B2C3D4E5F6478190ABCDEF01 /* BearyWebRingSpinnerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6478190ABCDEF /* BearyWebRingSpinnerView.swift */; };
 		0DF17DFC39734CBE9118F087 /* BearyDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7C99F453D645B0BBF9896F /* BearyDetailViewController.swift */; };
 		8D076783692943B4C147766E /* BearySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7976869DB280465D900EFDF /* BearySnapshot.swift */; };
+		12E9D695520A4F23B4C205E9 /* BearySnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7976869DB280465D900EFDF /* BearySnapshot.swift */; };
 		9A3B0F80C2FE57BA63ABC0A8 /* BearySnapshotListViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBD6BAB3B7CAA736D4945627 /* BearySnapshotListViewController.swift */; };
 		0551C186A85784F649BE1B62 /* BearySnapshotCompareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DB82BA3E9FED7E7F404DF24 /* BearySnapshotCompareViewController.swift */; };
 		58697AC315BA4F4EA10C3DEB /* BearySettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 262626061B9648ED8774C313 /* BearySettingsViewController.swift */; };
@@ -3254,6 +3255,7 @@
 				BEC84FCD67849F4DBE3DBF33 /* BearyI18nCatalogTests.swift in Sources */,
 				6478C2F11C1A6DE7BC97B3BA /* BearyCoreTestHelpers.swift in Sources */,
 				1B778424598B7B93E2BCAA0B /* BearyDraftFiles.swift in Sources */,
+				12E9D695520A4F23B4C205E9 /* BearySnapshot.swift in Sources */,
 				8EC60A5B6163F157E9B114BF /* BearyEntrySync.swift in Sources */,
 				5539667001E55799AF1222D8 /* BearyDraftSync.swift in Sources */,
 				CC6E08B33B79E148E6EF824D /* BearySettingsSyncMerge.swift in Sources */,

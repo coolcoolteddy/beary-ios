@@ -20,10 +20,12 @@ final class BearyEntrySyncIncrementalTests: XCTestCase {
     override func setUp() {
         super.setUp()
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+        BearySyncConflictSnapshotStore.purgeAccount(accountId: testAccountId)
     }
 
     override func tearDown() {
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+        BearySyncConflictSnapshotStore.purgeAccount(accountId: testAccountId)
         super.tearDown()
     }
 
@@ -99,6 +101,129 @@ final class BearyEntrySyncIncrementalTests: XCTestCase {
         // 精确集合为空时删掉该日文件。
         XCTAssertTrue(BearyEntrySyncStore.finalizeDay(accountId: testAccountId, dayKey: "2025-01-01", entryIds: []))
         XCTAssertNil(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01"))
+    }
+
+    // MARK: - 同步冲突：最新者胜，输掉的本地版先存快照
+
+    /// 真冲突：服务端版更新（updatedAt 更大）＋本机有未提交编辑（检查点文字与
+    /// 两边都不同）→ 服务端版胜出，输掉的检查点版以原样进冲突快照；
+    /// 重复合并同一页幂等，快照不翻倍。
+    func testMergeDayPageConflictSavesLocalSnapshotBeforeOverwrite() {
+        let dayKey = "2025-01-01"
+        let baseMs = 1735689600000
+        let local = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 1000, content: "local base text")
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: dayKey, entries: [local]))
+        let checkpoint = BearyDraftStore.BearyEditCheckpoint(
+            entryId: "e1", accountId: testAccountId, content: "local edited text", title: "local title",
+            weather: nil, temperature: nil, tags: nil,
+            locationName: nil, locationDistrict: nil, locationLatitude: nil, locationLongitude: nil,
+            locationCountry: nil, locationRegion: nil, locationCity: nil, locationStreet: nil,
+            images: [], quoteId: nil, mentionedUserId: nil, mentionCleared: false,
+            updatedAt: Date().timeIntervalSince1970)
+        XCTAssertTrue(BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: testAccountId))
+        defer {
+            _ = BearyDraftStore.clearEditCheckpoint(entryId: "e1", forAccount: testAccountId)
+        }
+        let server = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 2000, content: "server newer text")
+        let grouped = BearyEntrySyncStore.groupByDay([server])
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: grouped.grouped))
+        // 服务端版胜出。
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: dayKey)?.first?.content, "server newer text")
+        // 输掉的本地版进了快照，正文与标题原样。
+        let snapshots = BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "e1")
+        XCTAssertEqual(snapshots.count, 1)
+        XCTAssertEqual(snapshots.first?.content, "local edited text")
+        XCTAssertEqual(snapshots.first?.title, "local title")
+        XCTAssertEqual(snapshots.first?.entryId, "e1")
+        // 重复合并同一页幂等：快照不翻倍。
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: grouped.grouped))
+        XCTAssertEqual(BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "e1").count, 1)
+    }
+
+    /// 纯快进：本机无未提交编辑（无检查点），服务端版更新直接覆盖，不建快照。
+    func testMergeDayPageFastForwardCreatesNoSnapshot() {
+        let dayKey = "2025-01-01"
+        let baseMs = 1735689600000
+        let local = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 1000, content: "local base text")
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: dayKey, entries: [local]))
+        let server = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 2000, content: "server newer text")
+        let grouped = BearyEntrySyncStore.groupByDay([server])
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: grouped.grouped))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: dayKey)?.first?.content, "server newer text")
+        XCTAssertTrue(BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "e1").isEmpty)
+    }
+
+    /// 检查点文字与服务端版一致（只改了图片／位置等快照不存的字段，或改完又改回），
+    /// 没有文字可丢，不建快照。
+    func testMergeDayPageCheckpointMatchingServerCreatesNoSnapshot() {
+        let dayKey = "2025-01-01"
+        let baseMs = 1735689600000
+        let local = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 1000, content: "local base text")
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: dayKey, entries: [local]))
+        let checkpoint = BearyDraftStore.BearyEditCheckpoint(
+            entryId: "e1", accountId: testAccountId, content: "server newer text", title: nil,
+            weather: nil, temperature: nil, tags: nil,
+            locationName: nil, locationDistrict: nil, locationLatitude: nil, locationLongitude: nil,
+            locationCountry: nil, locationRegion: nil, locationCity: nil, locationStreet: nil,
+            images: [], quoteId: nil, mentionedUserId: nil, mentionCleared: false,
+            updatedAt: Date().timeIntervalSince1970)
+        XCTAssertTrue(BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: testAccountId))
+        defer {
+            _ = BearyDraftStore.clearEditCheckpoint(entryId: "e1", forAccount: testAccountId)
+        }
+        let server = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 2000, content: "server newer text")
+        let grouped = BearyEntrySyncStore.groupByDay([server])
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: grouped.grouped))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: dayKey)?.first?.content, "server newer text")
+        XCTAssertTrue(BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "e1").isEmpty)
+    }
+
+    /// 检查点文字与本机落盘版一致（没改文字）：没有输掉的本地文字，不建快照。
+    func testMergeDayPageCheckpointMatchingLocalCreatesNoSnapshot() {
+        let dayKey = "2025-01-01"
+        let baseMs = 1735689600000
+        let local = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 1000, content: "local base text")
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: dayKey, entries: [local]))
+        let checkpoint = BearyDraftStore.BearyEditCheckpoint(
+            entryId: "e1", accountId: testAccountId, content: "local base text", title: nil,
+            weather: nil, temperature: nil, tags: nil,
+            locationName: nil, locationDistrict: nil, locationLatitude: nil, locationLongitude: nil,
+            locationCountry: nil, locationRegion: nil, locationCity: nil, locationStreet: nil,
+            images: [], quoteId: nil, mentionedUserId: nil, mentionCleared: false,
+            updatedAt: Date().timeIntervalSince1970)
+        XCTAssertTrue(BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: testAccountId))
+        defer {
+            _ = BearyDraftStore.clearEditCheckpoint(entryId: "e1", forAccount: testAccountId)
+        }
+        let server = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 2000, content: "server newer text")
+        let grouped = BearyEntrySyncStore.groupByDay([server])
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: grouped.grouped))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: dayKey)?.first?.content, "server newer text")
+        XCTAssertTrue(BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "e1").isEmpty)
+    }
+
+    /// 服务端版不更新（updatedAt 相等）：即使有未提交编辑，合并也不改版本基线，
+    /// 检查点仍由编辑器恢复流程接管，不建快照。
+    func testMergeDayPageServerNotNewerCreatesNoSnapshot() {
+        let dayKey = "2025-01-01"
+        let baseMs = 1735689600000
+        let local = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 1000, content: "local base text")
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: dayKey, entries: [local]))
+        let checkpoint = BearyDraftStore.BearyEditCheckpoint(
+            entryId: "e1", accountId: testAccountId, content: "local edited text", title: nil,
+            weather: nil, temperature: nil, tags: nil,
+            locationName: nil, locationDistrict: nil, locationLatitude: nil, locationLongitude: nil,
+            locationCountry: nil, locationRegion: nil, locationCity: nil, locationStreet: nil,
+            images: [], quoteId: nil, mentionedUserId: nil, mentionCleared: false,
+            updatedAt: Date().timeIntervalSince1970)
+        XCTAssertTrue(BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: testAccountId))
+        defer {
+            _ = BearyDraftStore.clearEditCheckpoint(entryId: "e1", forAccount: testAccountId)
+        }
+        let server = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: baseMs, updatedAtMs: baseMs + 1000, content: "server same text")
+        let grouped = BearyEntrySyncStore.groupByDay([server])
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: grouped.grouped))
+        XCTAssertTrue(BearySyncConflictSnapshotStore.loadConflictSnapshots(accountId: testAccountId, entryId: "e1").isEmpty)
     }
 
     func testCleanupDaysNotInKeepsSeenDaysAndProgressFile() {
