@@ -78,7 +78,7 @@ final class BearyDecodingTests: XCTestCase {
         XCTAssertNil(e.publishAt)
     }
 
-    func testEntryListAndNotifications() throws {
+    func testEntryListDecodes() throws {
         let listJSON = """
         {"entries":[],"mailbox_count":2,"trash_count":0,"tl_counts":{"total":10,"priv":1,"pub":9,"next_pub":1762000000000},"delivered_total":null}
         """
@@ -87,19 +87,6 @@ final class BearyDecodingTests: XCTestCase {
         XCTAssertEqual(list.mailboxCount, 2)
         XCTAssertEqual(list.tlCounts?.pub, 9)
         XCTAssertEqual(list.tlCounts?.nextPub, 1762000000000)
-
-        let ntJSON = """
-        {"items":[{"id":11,"type":"like","entry_id":"b_x","created_at":1761000000000,"read":false,
-        "actor_id":27,"actor_name":"乐乐","actor_avatar":null,"excerpt":"今天写的第一篇"},
-        {"id":12,"type":"system","entry_id":"","created_at":1761000001000,"read":true,
-        "title":"你的 Plus 即将到期","body":"你的 Plus 将在 2026 年 11 月 1 日到期。","excerpt":"你的 Plus 将在 2026 年 11 月 1 日到期。"}],
-        "unread":1,"sysUnread":0,"total":2}
-        """
-        let nt = try bearyDecoder().decode(NotificationList.self, from: Data(ntJSON.utf8))
-        XCTAssertEqual(nt.items?.count, 2)
-        XCTAssertEqual(nt.unread, 1)
-        XCTAssertEqual(nt.items?.first?.type, "like")
-        XCTAssertEqual(nt.items?.last?.read, true)
     }
 
     func testSearchAndMe() throws {
@@ -195,13 +182,12 @@ final class BearyTrashItemTests: XCTestCase {
 
 final class BearyScopeTests: XCTestCase {
     func testScopeValues() {
-        XCTAssertEqual(BearyAPI.Scope.plaza.rawValue, "plaza")
-        XCTAssertEqual(BearyAPI.Scope.delivered.rawValue, "delivered")
         XCTAssertEqual(BearyAPI.Scope.timeline.rawValue, "timeline")
-        XCTAssertEqual(BearyAPI.Scope.authorLiked(27).rawValue, "author_liked")
+        XCTAssertEqual(BearyAPI.Scope.mine.rawValue, "mine")
         XCTAssertEqual(BearyAPI.Scope.author(27).authorId, 27)
-        XCTAssertEqual(BearyAPI.Scope.authorLiked(27).authorId, 27)
-        XCTAssertNil(BearyAPI.Scope.plaza.authorId)
+        XCTAssertNil(BearyAPI.Scope.timeline.authorId)
+        XCTAssertEqual(BearyAPI.Scope.tag("日记").rawValue, "tag")
+        XCTAssertEqual(BearyAPI.Scope.tag("日记").tagValue, "日记")
     }
 }
 
@@ -1398,12 +1384,12 @@ final class BearyGetDedupCacheTests: XCTestCase {
         let api = stubAPI()
         let firstDone = expectation(description: "first")
         let secondDone = expectation(description: "second")
-        api.request("/beary/api/friends/list", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<BearyAPI.FriendListResponse, APIError>) in
+        api.request("/beary/api/entries", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<EntryList, APIError>) in
             if case .success = result { firstDone.fulfill() }
         }
         wait(for: [firstDone], timeout: 5)
         XCTAssertEqual(stubCount(), 1)
-        api.request("/beary/api/friends/list", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<BearyAPI.FriendListResponse, APIError>) in
+        api.request("/beary/api/entries", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<EntryList, APIError>) in
             if case .success = result { secondDone.fulfill() }
         }
         wait(for: [secondDone], timeout: 5)
@@ -1414,10 +1400,10 @@ final class BearyGetDedupCacheTests: XCTestCase {
         let api = stubAPI()
         let firstDone = expectation(description: "first")
         let secondDone = expectation(description: "second")
-        api.request("/beary/api/friends/list", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<BearyAPI.FriendListResponse, APIError>) in
+        api.request("/beary/api/entries", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<EntryList, APIError>) in
             if case .success = result { firstDone.fulfill() }
         }
-        api.request("/beary/api/friends/list", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<BearyAPI.FriendListResponse, APIError>) in
+        api.request("/beary/api/entries", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<EntryList, APIError>) in
             if case .success = result { secondDone.fulfill() }
         }
         wait(for: [firstDone, secondDone], timeout: 5)
@@ -1428,12 +1414,12 @@ final class BearyGetDedupCacheTests: XCTestCase {
         let api = stubAPI()
         let firstDone = expectation(description: "first")
         let refreshDone = expectation(description: "refresh")
-        api.request("/beary/api/friends/list", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<BearyAPI.FriendListResponse, APIError>) in
+        api.request("/beary/api/entries", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<EntryList, APIError>) in
             if case .success = result { firstDone.fulfill() }
         }
         wait(for: [firstDone], timeout: 5)
         XCTAssertEqual(stubCount(), 1)
-        api.request("/beary/api/friends/list", cacheTTL: BearyAPI.getCacheTTL, forceRefresh: true) { (result: Result<BearyAPI.FriendListResponse, APIError>) in
+        api.request("/beary/api/entries", cacheTTL: BearyAPI.getCacheTTL, forceRefresh: true) { (result: Result<EntryList, APIError>) in
             if case .success = result { refreshDone.fulfill() }
         }
         wait(for: [refreshDone], timeout: 5)
@@ -1445,11 +1431,11 @@ final class BearyGetDedupCacheTests: XCTestCase {
         let api = stubAPI()
         let firstDone = expectation(description: "first")
         let secondDone = expectation(description: "second")
-        api.request("/beary/api/friends/list", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<BearyAPI.FriendListResponse, APIError>) in
+        api.request("/beary/api/entries", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<EntryList, APIError>) in
             if case .success = result { firstDone.fulfill() }
         }
         wait(for: [firstDone], timeout: 5)
-        api.request("/beary/api/friends/list", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<BearyAPI.FriendListResponse, APIError>) in
+        api.request("/beary/api/entries", cacheTTL: BearyAPI.getCacheTTL) { (result: Result<EntryList, APIError>) in
             if case .success = result { secondDone.fulfill() }
         }
         wait(for: [secondDone], timeout: 5)

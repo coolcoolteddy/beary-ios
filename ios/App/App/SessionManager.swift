@@ -567,7 +567,7 @@ final class SessionManager {
     private func purgeLocalSnapshotsForCurrentAccount() {
         guard let id = currentUser?.id else { return }
         purgeLocalSnapshots(forAccountId: id)
-        BearyTimelineCache.forgetUserId()
+        BearyLocalBucket.forgetUserId()
     }
 
     /// 账号定向的日记快照清理（第七轮审计 03：清理须明确指定原账号）。
@@ -622,7 +622,7 @@ final class SessionManager {
     /// 立即按已登录走；后台 /me 仍按原口径校验，401 时走原有清态路径
     /// （快照是旧信息，纠正以服务端为准），网络失败时按 G26 口径保持旧态。
     /// 选取顺序：① 本地有未过期会话 cookie 时，按 cookie token 在库里找
-    /// 同一账号；② 无 cookie 时，按上次已知用户 id（BearyTimelineCache 的冷启动
+    /// 同一账号；② 无 cookie 时，按上次已知用户 id（BearyLocalBucket 的冷启动
     /// 桶提示）在库里找；③ 再无则取库中最晚保存且 token 未过期的账号，
     /// 并把它的 token 装回共享 cookie 桶（使后续请求与 /me 能用它）。
     /// 只设内存态 currentUser + 请求账号标识，不发 onUserChanged——首帧翻转
@@ -659,7 +659,7 @@ final class SessionManager {
             target = accounts.first { $0.token == cookie.value && !$0.unrecoverable }
             guard target != nil else { return nil }
         } else {
-            if let lastId = BearyTimelineCache.lastKnownUserId() {
+            if let lastId = BearyLocalBucket.lastKnownUserId() {
                 target = accounts.first { $0.userId == lastId && tokenAlive($0) && !$0.unrecoverable }
             }
             if target == nil {
@@ -671,7 +671,7 @@ final class SessionManager {
         if needsCookieInstall {
             installSessionCookie(token: account.token, expiresDate: account.tokenExpiresAtMs.map { Date(millisecondsSince1970: $0) })
         }
-        let user = MeUser(id: account.userId, email: account.email, displayName: account.displayName, handle: account.handle, avatar: account.avatarURL, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, inviteCode: nil, referral: nil, serialId: nil)
+        let user = MeUser(id: account.userId, email: account.email, displayName: account.displayName, handle: account.handle, avatar: account.avatarURL, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
         self.currentUser = user
         self.authUnknown = false
         self.api.setAuthAccountId(user.id)
@@ -894,9 +894,9 @@ final class SessionManager {
         api.setAuthAccountId(snapshot.userId)
         let user: MeUser
         if let account = BearyAccountVault.shared.load(userId: snapshot.userId) {
-            user = MeUser(id: account.userId, email: account.email, displayName: account.displayName, handle: account.handle, avatar: account.avatarURL, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, inviteCode: nil, referral: nil, serialId: nil)
+            user = MeUser(id: account.userId, email: account.email, displayName: account.displayName, handle: account.handle, avatar: account.avatarURL, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
         } else {
-            user = MeUser(id: snapshot.userId, email: nil, displayName: nil, handle: nil, avatar: nil, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, inviteCode: nil, referral: nil, serialId: nil)
+            user = MeUser(id: snapshot.userId, email: nil, displayName: nil, handle: nil, avatar: nil, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
         }
         currentUser = user
         authUnknown = false

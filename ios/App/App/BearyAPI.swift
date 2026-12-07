@@ -309,32 +309,7 @@ struct VisibilityResponse: Decodable {
     var visibility: String?
 }
 
-/// iCity 举报响应：成功 {ok: true}；重复举报 {ok: true, duplicate: true, reported: true}。
-struct ReportResponse: Decodable {
-    var ok: Bool?
-    var duplicate: Bool?
-    var reported: Bool?
-}
 
-/// iCity 拉黑列表响应：{blocked: [ids]}（id 可能是数字或字符串，兼容两种写法）。
-struct BlocksResponse: Decodable {
-    var blocked: [Int]?
-
-    enum CodingKeys: String, CodingKey {
-        case blocked
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        if let ints = try? container.decode([Int].self, forKey: .blocked) {
-            blocked = ints
-        } else if let texts = try? container.decode([String].self, forKey: .blocked) {
-            blocked = texts.compactMap { Int($0) }
-        } else {
-            blocked = nil
-        }
-    }
-}
 
 /// 与过去的自己对话响应：列表 / 创建 / 撤回（模型见 BearyPastSelf.swift）。
 struct PastSelfListResponse: Decodable {
@@ -360,37 +335,7 @@ struct RestoreResponse: Decodable {
     var visibility: String?
 }
 
-struct NotificationItem: Codable {
-    var id: Int?
-    var type: String?
-    var emote: String?
-    var entryId: String?
-    var createdAt: Int?
-    var read: Bool?
-    var actorId: Int?
-    var actorName: String?
-    var actorAvatar: String?
-    var title: String?
-    var body: String?
-    var excerpt: String?
-    /// 日记标题（服务端 entry_title，convertFromSnakeCase 解码；2026-11-18 后端补 e.title）：
-    /// 聚合行代表条有标题时动词后加《标题》，无标题（null/空/旧缓存）保持现行动词文案。
-    var entryTitle: String?
-}
 
-struct NotificationList: Decodable {
-    var items: [NotificationItem]?
-    var unread: Int?
-    var sysUnread: Int?
-    var total: Int?
-    /// D3-App 门控用服务端消息版本号：服务端实际下发 msg_version
-    /// （convertFromSnakeCase 解为 msgVersion）；审计 P2-19 前 App 只认
-    /// version/messageVersion，实测永远接不到，门控恒走 latestId 回落。
-    /// 三写法全兼容，优先 msgVersion。
-    var version: Int?
-    var messageVersion: Int?
-    var msgVersion: Int?
-}
 
 struct SearchUser: Codable {
     var id: Int?
@@ -409,17 +354,6 @@ struct SearchResult: Decodable {
     var mine: [Entry]?
 }
 
-struct ReferralInfo: Decodable {
-    var bound: Bool?
-    var bindOpen: Bool?
-    var bindDeadline: Int?
-    var invitedCount: Int?
-    var rewardMonths: Int?
-    var enabled: Bool?
-    var inviterName: String?
-    var status: String?
-    var boundAt: Int?
-}
 
 struct MeUser: Decodable {
     var id: Int?
@@ -433,8 +367,6 @@ struct MeUser: Decodable {
     var plusUntil: Int?
     var plusFree: Bool?
     var isAdmin: Bool?
-    var inviteCode: String?
-    var referral: ReferralInfo?
     /// F 批账号页补充（模型字段补充，BearyAPI.swift 不新增方法）：服务端旧版 /me 曾下发
     /// serial_id（TD-000001 式），现行 /me 不再下发；字段留作可选，服务端将来恢复下发时
     /// 账号页 ID 行直接显示它，未下发时账号页按 @handle / 数字 id 回退，绝不编造。
@@ -465,16 +397,12 @@ struct MeResponse: Decodable {
     var user: MeUser?
 }
 
+
 /// 验码完整响应体（accounts /api/account/verify）。
-/// 成功：ok=true，另带 isNew 与 referral（邀请绑定结果，老用户带码登录时也可能有）；
+/// 成功：ok=true，另带 isNew；
 /// 注销冷静期：HTTP 200 但 ok 缺失，pendingDelete=true + deleteAt（毫秒时间戳），
 /// 调用方须二次确认后再带 confirmCancel 重调；失败体：error/message 由本文件
 /// verify() 转成 .server(展示文案)，不走通用 mapStatus（避免 401 清用户态）。
-struct VerifyReferral: Decodable {
-    var ok: Bool?
-    var status: String?
-    var error: String?
-}
 
 struct VerifyResponse: Decodable {
     var ok: Bool?
@@ -483,7 +411,6 @@ struct VerifyResponse: Decodable {
     var isNew: Bool?
     var error: String?
     var message: String?
-    var referral: VerifyReferral?
 }
 
 /// Passkey 登录断言（客户端组装后发给 passkeyLogin；字段一律 base64url）。
@@ -766,13 +693,6 @@ struct TrashPage: Decodable {
     }
 }
 
-/// 邀请补绑响应（accounts POST /api/account/referral/bind：{ok, status}）。
-struct ReferralBindResponse: Decodable {
-    var ok: Bool?
-    var status: String?
-    var error: String?
-    var message: String?
-}
 
 struct ServerErrorBody: Decodable {
     var error: String?
@@ -837,10 +757,6 @@ final class BearyAPI {
     private let session: URLSession
     private let decoder: JSONDecoder
 
-    /// B2：查关系在途去重表（见 fetchFollowState）与串行队列——主页、
-    /// 通知卡等各处同时查同一人时只发一条请求，回包分发给所有等在途者。
-    private var inFlightFollowStates: [Int: [(Result<FollowStateResponse, APIError>) -> Void]] = [:]
-    private let followStateQueue = DispatchQueue(label: "beary.followState")
 
     // MARK: - A-P0-2 全局 GET 去重 + 短 TTL 缓存（新建薄层）
     //
@@ -848,9 +764,8 @@ final class BearyAPI {
     // - 唯一共享出口是本文件的 request<T>（共享 cookie 路径，带重试）；
     //   requestVoid 只看状态码、requestWithToken 是隔离路径（切换预检／
     //   移除／导出，凭据固定为目标账号 token，绝不共享本层状态）。
-    // - 既有零散去重只有两处：fetchFollowState 的在途 map（只去重在途，
-    //   不缓存，关系是实时态）与搜索首屏 60s 内存缓存（只首屏、无游标，
-    //   账号一致才命中）；没有通用 GET 层。本层沿用这两处的口径
+    // - 既有零散去重只有一处：搜索首屏 60s 内存缓存（只首屏、无游标，
+    //   账号一致才命中）；没有通用 GET 层。本层沿用该处的口径
     //   （NSLock 守表、账号＋代次隔离、失败不缓存、缓存命中异步回包）。
     // - 适用：method == "GET" 且走 request 的只读请求。
     //   不适用：写请求（POST／PUT／DELETE，幂等性各异，发布另有 clientReq）、
@@ -859,7 +774,7 @@ final class BearyAPI {
     // - 在途去重对全部 GET 生效（并发同 key 只发 1 个请求，回包分发给
     //   所有等在途者，失败同样分发、各调用方按自己的失败态处理）；
     //   TTL 缓存是 opt-in：调用方传 cacheTTL 才缓存（只接首屏列表读，
-    //   见 fetchEntries／fetchEntry／fetchNotifications／好友三表）。
+    //   见 fetchEntries／fetchEntry）。
     // - TTL 45s（文档 30~60s 区间中值；搜索首屏既有 60s 为先例）。
     //   切 tab 重进命中缓存直接回（Li 定“切 tab 不重拉”）；下拉刷新
     //   传 forceRefresh 强制穿透（跳缓存读、不并入在途、自己发请求，
@@ -873,8 +788,7 @@ final class BearyAPI {
     //   拿不到 task（返回 nil，无可取消的任务）；首发方取消任务时，
     //   在途全体收到 .cancelled（不静默吞掉，失败必须可见）。
     // - 开关：本项 feature flag，进程内静态开关，默认开；置 false
-    //   即恢复旧行为（每次 GET 都走网络，仅保留既有的 fetchFollowState
-    //   在途去重与搜索首屏 60s 缓存）。仓库内无远程 flag 基建，
+    //   即恢复旧行为（每次 GET 都走网络，仅保留搜索首屏 60s 缓存）。仓库内无远程 flag 基建，
     //   故本开关为本地可回退开关，不冒充远程灰度。
     // - 时间口径：TTL 只量“发出后经过的秒数”，不涉日界／日期，
     //   不用 BearyBeijingDay（本项无日界计算）。
@@ -1030,43 +944,30 @@ final class BearyAPI {
     private static let pastSelfDecoder = JSONDecoder()
 
     enum Scope {
-        case plaza
-        case delivered
         case timeline
         case mine
-        // W12 立规矩：mailbox 是内部 scope 标识（服务端口径），rawValue
-        // "mailbox" 一律不改，不得进入任何用户侧字符串（见 mailboxCount 处注释）。
-        case mailbox
         case author(Int)
-        case authorLiked(Int)
-        case saved
-        case liked
-        /// 好友第一期：好友栏 scope（好友的公开 + 仅好友篇，created_at DESC；不走广场快照）。
-        case friends
-        /// 关注流 scope（我关注的人的公开篇，published_at DESC；不走广场快照）。
-        case following
         /// 标签聚合 scope（带该标签的日记，created_at DESC；tag 经 query 传）。
         case tag(String)
+        /// 本人数据 scope（非社交，本地版保留）：mailbox 私密日记、liked 赞过、
+        /// saved 收藏，供设置页数据导出与个人页收藏 tab 用；服务端仍支持。
+        case mailbox
+        case liked
+        case saved
         var rawValue: String {
             switch self {
-            case .plaza: return "plaza"
-            case .delivered: return "delivered"
             case .timeline: return "timeline"
             case .mine: return "mine"
-            case .mailbox: return "mailbox"
             case .author: return "author"
-            case .authorLiked: return "author_liked"
-            case .saved: return "saved"
-            case .liked: return "liked"
-            case .friends: return "friends"
-            case .following: return "following"
             case .tag: return "tag"
+            case .mailbox: return "mailbox"
+            case .liked: return "liked"
+            case .saved: return "saved"
             }
         }
         var authorId: Int? {
             switch self {
             case .author(let id): return id
-            case .authorLiked(let id): return id
             default: return nil
             }
         }
@@ -1106,15 +1007,8 @@ final class BearyAPI {
     /// 乐观写端点判定（#11）：写路径均带目标 id，故按前后缀判，不逐条列 id；
     /// 读路径（GET 列表／详情）不在此列，仍走 60 秒默认。
     /// 覆盖：点赞／取消点赞、收藏、回应、可见性、置顶／取消置顶、
-    /// 关注／取关、许愿投票、通知标已读、删帖（DELETE 单篇）。
+    /// 删帖（DELETE 单篇）。
     private static func isOptimisticWrite(path: String, method: String) -> Bool {
-        if path == "/beary/api/friends/follow" || path == "/beary/api/friends/unfollow" {
-            return method == "POST"
-        }
-        if path == "/beary/api/notifications/read" { return method == "POST" }
-        if path.hasPrefix("/beary/api/wishes/") && path.hasSuffix("/vote") {
-            return method == "POST"
-        }
         guard path.hasPrefix("/beary/api/entries/") else { return false }
         if method == "DELETE" {
             // DELETE /beary/api/entries/:id（删帖）：正好 4 段，排除子资源。
@@ -1512,10 +1406,6 @@ final class BearyAPI {
         // （读请求幂等，5xx 不重试，避免把服务端压力放大一倍）；上传
         // （POST /beary/api/images/upload）本层只加超时、不重试，瞬时失败的
         // 静默重传一次收在 uploadImage 里（见 BearyNativeCommon.swift）。
-        // 私信发送（POST /beary/api/friends/dm/send）静默重试 1 次、只走
-        // 明确未达服务端的网络错误（retryUnknownResult=false 时超时／断连
-        // 不重试：结果未知，服务端无 client_message_id 去重，重发会重复
-        // 落消息）。maxRetries 非空时覆盖本表（只给 sendDM 用）。
         // 返回值是首发任务，重试任务不经返回值返回（发布流程不中途取消
         // 在途请求）；epoch 沿用首发值，账户已切换时重试回包的 401 同样
         // 被 epoch 守卫压住，不踢新号。
@@ -1991,33 +1881,10 @@ final class BearyAPI {
         request("/beary/api/books/assign", method: "POST", jsonBody: body, completion: completion)
     }
 
-    // MARK: - 通知与搜索
+    // MARK: - 搜索
 
-    func fetchNotifications(
-        limit: Int = 30,
-        before: String? = nil,
-        suppressUnauthorized: Bool = false,
-        forceRefresh: Bool = false,
-        completion: @escaping (Result<NotificationList, APIError>) -> Void
-    ) {
-        var q: [String: String] = ["limit": "\(min(max(limit, 1), 200))"]
-        if let b = before { q["before"] = b }
-        // A-P0-2：只缓存首页（before == nil）；翻页走网络。
-        request("/beary/api/notifications", query: q, suppressUnauthorized: suppressUnauthorized, cacheTTL: before == nil ? Self.getCacheTTL : nil, forceRefresh: forceRefresh, completion: completion)
-    }
 
-    /// id 为 nil = 全部标已读。
-    func markNotificationRead(id: Int?, completion: @escaping (Result<Void, APIError>) -> Void) {
-        var body: [String: Any] = [:]
-        if let id = id { body["id"] = id }
-        requestVoid("/beary/api/notifications/read", method: "POST", jsonBody: body, completion: completion)
-    }
 
-    /// 左滑删除单条通知：POST /beary/api/notifications/delete {id}。
-    /// 服务端接口随本支后端 diff 上线；未上线前调失败即按乐观更新口径回滚（行回来＋提示），不做本地隐藏。
-    func deleteNotification(id: Int, completion: @escaping (Result<Void, APIError>) -> Void) {
-        requestVoid("/beary/api/notifications/delete", method: "POST", jsonBody: ["id": id], completion: completion)
-    }
 
     /// B2：同会话首屏搜索复用——完全相同的首屏 /search 请求在短时内只发一次，
     /// 全站搜索与编辑器选人共用同一份缓存（选人只取其中的用户组）。
@@ -2199,14 +2066,13 @@ final class BearyAPI {
         "iPhone10,6": "iPhone X",
     ]
 
-    /// 验码：返回完整响应体（含 pending_delete 冷静期与 referral 绑定结果），不只看状态码。
-    /// body 与网页 lgVerify 同口径：恒带 invite_code（空串也带，上层须先 trim + 大写），
-    /// 恒带 dev（设备信号，能取到的字段才带）；confirmCancel 仅二次确认时带 true。
+    /// 验码：返回完整响应体（含 pending_delete 冷静期），不只看状态码。
+    /// body 与网页 lgVerify 同口径：恒带 dev（设备信号，能取到的字段才带）；confirmCancel 仅二次确认时带 true。
     /// 本方法不走通用 mapStatus、不触发 onUnauthorized（登录请求不该清用户态）。
     /// 失败时 .server 携带服务端 message 展示文案；完成回调不在主线程发。
     @discardableResult
-    func verify(email: String, code: String, inviteCode: String?, dev: [String: Any]?, confirmCancel: Bool, completion: @escaping (Result<VerifyResponse, APIError>) -> Void) -> URLSessionDataTask? {
-        var body: [String: Any] = ["email": email, "code": code, "invite_code": inviteCode ?? ""]
+    func verify(email: String, code: String, dev: [String: Any]?, confirmCancel: Bool, completion: @escaping (Result<VerifyResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        var body: [String: Any] = ["email": email, "code": code]
         if let dev = dev, !dev.isEmpty { body["dev"] = dev }
         if confirmCancel { body["confirm_cancel"] = true }
         // 登录与设备信息（2026-11-20）：method 固定 email；app_version 为 ShortVersion(build)；
@@ -2280,7 +2146,7 @@ final class BearyAPI {
     }
 
     /// Apple 登录：POST /api/account/apple-login {identity_token, nonce, full_name?, email?, dev?, confirm_cancel?}。
-    /// 响应沿用 VerifyResponse 解码（含 pending_delete 冷静期与 referral 绑定结果），不只看状态码。
+    /// 响应沿用 VerifyResponse 解码（含 pending_delete 冷静期），不只看状态码。
     /// identityToken 只发一次、不存；本方法不走通用 mapStatus、不触发 onUnauthorized（登录请求不该清用户态）。
     /// 失败时 .server 携带服务端 message 展示文案；完成回调不在主线程发。
     @discardableResult
@@ -2516,7 +2382,7 @@ final class BearyAPI {
     /// Google 登录：POST /api/account/google-login {id_token, full_name?, dev?, confirm_cancel?}。
     /// 服务端验 Google ID token（RS256 JWKS，核 iss/aud/exp；email_verified=true 才按邮箱关联已有账号），
     /// 按 google_sub 找账号、找不到建新号；发与验码同一套 session（cookie 由共享 URLSession 存）。
-    /// 响应与 verify() 同形（VerifyResponse：ok / pendingDelete / referral）。
+    /// 响应与 verify() 同形（VerifyResponse：ok / pendingDelete）。
     /// 本方法不走通用 mapStatus、不触发 onUnauthorized（登录请求不该清用户态）。
     @discardableResult
     func loginWithGoogle(idToken: String, fullName: String?, dev: [String: Any]?, confirmCancel: Bool, completion: @escaping (Result<VerifyResponse, APIError>) -> Void) -> URLSessionDataTask? {
@@ -2570,38 +2436,7 @@ final class BearyAPI {
         }
     }
 
-    // MARK: - 邀请门控与补绑（accounts /me 口径）
-
-    /// 邀请补绑：POST /api/account/referral/bind {code}，code 由调用方 trim + 大写。
-    /// 成功返回 {ok, status}（granted/flagged/pending 等）；失败时 .server 携带
-    /// 服务端 message 展示文案（自邀/已绑定/超 30 天/功能未开启等），完成回调不在主线程发。
-    @discardableResult
-    func bindReferral(code: String, completion: @escaping (Result<ReferralBindResponse, APIError>) -> Void) -> URLSessionDataTask? {
-        return perform("/api/account/referral/bind", method: "POST", jsonBody: ["code": code]) { [weak self] data, status, error in
-            guard let self = self else { return }
-            if let e = error as NSError?, e.code == NSURLErrorCancelled {
-                completion(.failure(.cancelled))
-                return
-            }
-            if let e = error {
-                completion(.failure(.network(e)))
-                return
-            }
-            if let data = data, let resp = try? self.decoder.decode(ReferralBindResponse.self, from: data) {
-                if resp.ok == true { completion(.success(resp)); return }
-                let message = resp.message ?? resp.error ?? "绑定失败，请稍后再试"
-                completion(.failure(.server(message, nil)))
-                return
-            }
-            if !(200...299).contains(status) {
-                completion(.failure(.http(status, self.errorSnippet(from: data))))
-                return
-            }
-            completion(.failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil))))
-        }
-    }
-
-    // MARK: - iCity 可见性切换 / 举报 / 拉黑 / 行为事件
+    // MARK: - iCity 可见性切换 / 行为事件
 
     /// 可见性切换：POST /beary/api/entries/:id/visibility {published: 0|1}（显式目标态，禁 toggle）。
     /// 响应回权威 {published, published_at}，调用方以响应目标态为准同步本地模型。
@@ -2641,362 +2476,6 @@ final class BearyAPI {
         request("/beary/api/entries/\(safe)/unpin", method: "POST", completion: completion)
     }
 
-    // MARK: - 好友第一期（路由已在线；非 200 一律走调用方失败态）
-
-    /// 好友用户行：服务端 GET /friends/list、/following、/followers 的用户形状
-    /// （handle/显示名/头像）。
-    struct FriendUser: Codable {
-        var id: Int?
-        var displayName: String?
-        var handle: String?
-        var avatarUrl: String?
-        var createdAt: Int?
-    }
-
-    struct FriendListResponse: Decodable {
-        var friends: [FriendUser]?
-        var users: [FriendUser]?
-        /// 两种回包形状兼容：friends 优先，缺失时取 users；调用方统一用 resolvedFriends。
-        var resolvedFriends: [FriendUser] { friends ?? users ?? [] }
-    }
-
-    struct FriendOkResponse: Decodable {
-        var ok: Bool?
-        var error: String?
-        var message: String?
-    }
-
-    /// 与某人的关系态：GET /friends/state?user_id= → {following: 我是否关他,
-    /// followed_by: 他是否关我, mutual: 是否互关}。按钮与卡片状态一律实时取它，
-    /// 不靠本地缓存（方案四节）。
-    struct FollowStateResponse: Decodable {
-        var following: Bool?
-        var followedBy: Bool?
-        var mutual: Bool?
-    }
-
-    /// 关注：POST /beary/api/friends/follow {user_id}。单向关注、幂等；不可关自己、
-    /// 任一方向拉黑 403；成功给对方写一条 type='follow' 通知行（含回关那次）。
-    func followFriend(userId: Int, completion: @escaping (Result<FriendOkResponse, APIError>) -> Void) {
-        request("/beary/api/friends/follow", method: "POST", jsonBody: ["user_id": userId], completion: completion)
-    }
-
-    /// 取关：POST /beary/api/friends/unfollow {user_id}。删我关对方的一行，静默；
-    /// 互关时取关退为对方单向关注我。
-    func unfollowFriend(userId: Int, completion: @escaping (Result<FriendOkResponse, APIError>) -> Void) {
-        request("/beary/api/friends/unfollow", method: "POST", jsonBody: ["user_id": userId], completion: completion)
-    }
-
-    /// 互关好友：GET /beary/api/friends/list（两个方向都有行）。
-    /// A-P0-2：45s 缓存（关注／取关等写请求成功即清缓存）。
-    func fetchFriends(forceRefresh: Bool = false, completion: @escaping (Result<FriendListResponse, APIError>) -> Void) {
-        request("/beary/api/friends/list", cacheTTL: Self.getCacheTTL, forceRefresh: forceRefresh, completion: completion)
-    }
-
-    /// B2：同会话在途去重——主页、通知卡等各处同时查同一人时只发一条
-    /// 请求，回包后把结果分发给所有等在途的 completion；失败同样分发
-    /// （各调用方按自己的失败态处理）。只去重“在途”，不缓存结果：
-    /// 关系是实时态，不得用旧回包代替新查；回包队列口径不动（request
-    /// 的回调在哪个队列，本分发就在哪个队列，调用方照常自行切 main）。
-    func fetchFollowState(userId: Int, completion: @escaping (Result<FollowStateResponse, APIError>) -> Void) {
-        var isFirst = false
-        followStateQueue.sync {
-            if inFlightFollowStates[userId] != nil {
-                inFlightFollowStates[userId]?.append(completion)
-            } else {
-                inFlightFollowStates[userId] = [completion]
-                isFirst = true
-            }
-        }
-        guard isFirst else { return }
-        request("/beary/api/friends/state", query: ["user_id": "\(userId)"]) { [weak self] (result: Result<FollowStateResponse, APIError>) in
-            guard let self = self else { return }
-            var waiters: [(Result<FollowStateResponse, APIError>) -> Void] = []
-            self.followStateQueue.sync {
-                waiters = self.inFlightFollowStates.removeValue(forKey: userId) ?? []
-            }
-            for waiter in waiters { waiter(result) }
-        }
-    }
-
-    // MARK: - 好友私信第一期（路由已在线；非 200 一律走调用方失败态）
-    //
-    // 路径口径：任务书与方案第七节写的是 /friends/dm/*，即 friends 命名空间下的
-    // dm 子路径；App 沿用本文件好友接口的 /beary/api/friends/ 前缀，故全路径为
-    // /beary/api/friends/dm/*。若后端实际挂在其他前缀，本组调用会 404——PR 描述
-    // 里已请后端确认前缀，合入前以后端实测为准。
-
-    /// 私信会话：对方信息 + 最后一条正文 + 最后时间 + 未读数（按最后时间倒序）。
-    /// 后端字段名未在方案里钉死，解码时多键兼容：对方对象取 user/peer/other/
-    /// friend，扁平时取 user_id/display_name/handle/avatar_url；最后一条取
-    /// last_body/last_message/body/snippet；最后时间取 last_at/last_time/
-    /// updated_at（秒级值统一换算为毫秒）；未读取 unread_count/unread。
-    struct DMConversation: Codable {
-        var peer: FriendUser?
-        var lastBody: String?
-        var lastAt: Int?
-        var unreadCount: Int?
-
-        private enum Keys: String, CodingKey {
-            case user, peer, other, friend
-            case userId, displayName, handle, avatarUrl
-            case lastBody, lastMessage, lastText, body, snippet
-            case lastAt, lastTime, updatedAt, lastMessageAt
-            case unreadCount, unread
-        }
-
-        init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: Keys.self)
-            if let nested = try? container.decode(FriendUser.self, forKey: .user) {
-                peer = nested
-            } else if let nested = try? container.decode(FriendUser.self, forKey: .peer) {
-                peer = nested
-            } else if let nested = try? container.decode(FriendUser.self, forKey: .other) {
-                peer = nested
-            } else if let nested = try? container.decode(FriendUser.self, forKey: .friend) {
-                peer = nested
-            } else {
-                var flat = FriendUser(id: nil, displayName: nil, handle: nil, avatarUrl: nil, createdAt: nil)
-                flat.id = try? container.decode(Int.self, forKey: .userId)
-                flat.displayName = try? container.decode(String.self, forKey: .displayName)
-                flat.handle = try? container.decode(String.self, forKey: .handle)
-                flat.avatarUrl = try? container.decode(String.self, forKey: .avatarUrl)
-                peer = flat.id == nil && flat.displayName == nil && flat.handle == nil ? nil : flat
-            }
-            lastBody = (try? container.decode(String.self, forKey: .lastBody))
-                ?? (try? container.decode(String.self, forKey: .lastMessage))
-                ?? (try? container.decode(String.self, forKey: .lastText))
-                ?? (try? container.decode(String.self, forKey: .body))
-                ?? (try? container.decode(String.self, forKey: .snippet))
-            let rawLastAt = (try? container.decode(Int.self, forKey: .lastAt))
-                ?? (try? container.decode(Int.self, forKey: .lastTime))
-                ?? (try? container.decode(Int.self, forKey: .updatedAt))
-                ?? (try? container.decode(Int.self, forKey: .lastMessageAt))
-            if let raw = rawLastAt {
-                // 秒级时间戳（< 1e11）换算为毫秒，与全站毫秒口径一致。
-                lastAt = raw < 100_000_000_000 ? raw * 1000 : raw
-            }
-            unreadCount = (try? container.decode(Int.self, forKey: .unreadCount))
-                ?? (try? container.decode(Int.self, forKey: .unread))
-        }
-
-        /// 本地会话并入用：服务端未下发时由 BearyDMStore 拼装（仅本地有消息的对方）。
-        init(peer: FriendUser?, lastBody: String?, lastAt: Int?, unreadCount: Int?) {
-            self.peer = peer
-            self.lastBody = lastBody
-            self.lastAt = lastAt
-            self.unreadCount = unreadCount
-        }
-
-        /// 会话列表磁盘快照用：只写规范键（对方对象走 user 键，解码时 user
-        /// 优先命中；lastBody/lastAt/unreadCount 走主鍵），与 init(from:) 互逆。
-        func encode(to encoder: Encoder) throws {
-            var container = encoder.container(keyedBy: Keys.self)
-            try container.encodeIfPresent(peer, forKey: .user)
-            try container.encodeIfPresent(lastBody, forKey: .lastBody)
-            try container.encodeIfPresent(lastAt, forKey: .lastAt)
-            try container.encodeIfPresent(unreadCount, forKey: .unreadCount)
-        }
-    }
-
-    struct DMConversationsResponse: Decodable {
-        var conversations: [DMConversation]?
-        var list: [DMConversation]?
-        var resolvedConversations: [DMConversation] { conversations ?? list ?? [] }
-    }
-
-    /// 私信单条：id 倒序下发；sender_id 判左右（自己发 = 右侧）。
-    /// 注意：后端 history 实际不下发 sender_id，只给 from_me（自己发 = true），
-    /// 故 senderId 经常是 nil——聊天页在入库前须用 fromMe 补全 senderId，
-    /// 否则本地 store 按“无 id/无 senderId 的脏行跳过”会把整页历史丢光。
-    struct DMMessage: Decodable {
-        var id: Int?
-        var senderId: Int?
-        var fromMe: Bool? = nil
-        var body: String?
-        var createdAt: Int?
-        // 2026-11-04 乐观发送：仅本地待发行的临时键（UUID），服务端从不下发、
-        // 本地 store 从不保存（无 id 的行入库时即被跳过）；聊天页凭它认待发行、
-        // 失败态与重发，服务端行认领后即丢弃。Optional 带默认值，解码不受影响。
-        var localKey: String? = nil
-        // 审计第 26 轮第 5 项：服务端透传的客户端消息 ID（history 回 client_message_id，
-        // 全局 convertFromSnakeCase 解码即落到本字段）。发送时把本地 localKey（UUID）
-        // 随请求带给服务端，历史回包按此 ID 精确认领，不再只靠正文＋时间窗口；
-        // 无 ID 的旧消息（服务端部署前发出）走原窗口回退。仅服务端行携带，本地
-        // 待发行不填本字段（认领时拿待发的 localKey 与服务端行的本字段比对）。
-        var clientMessageId: String? = nil
-        // 已读回执（2026-11-29 Li 定）：history 按条下发 read（对方是否已读本条，
-        // 服务端 read_at > 0 即 true）。聊天页只在本人最后一条画状态标（双勾=已读）；
-        // 未下发／旧回包时 nil，按未读处理。
-        var read: Bool? = nil
-        // 左滑回复（2026-11-26 Li 定）：被回复消息的 id（reply_to）与 history
-        // JOIN 一并下发的引用（是否本人／发送人展示名／正文摘要前 200 字）。
-        // 无引用时四字段全 nil；被回复消息已被服务端 7 天 GC 清掉时服务端
-        // 不下发引用字段，客户端按无引用展示。旧行／旧服务端无此键，默认值
-        // nil 解码不受影响；本地待发行由聊天页在发送时填入（乐观展示用）。
-        var replyTo: Int? = nil
-        var replyFromMe: Bool? = nil
-        var replySenderName: String? = nil
-        var replyBody: String? = nil
-        // 私信发图（2026-11-29，人人可用，不走 Plus 门）：history 下发的
-        // 图片 key／宽高／签名链接（image_url／thumb_url 24 小时过期，
-        // App 只把 key 当永久值；气泡缩略图优先走 thumb_url，失败时回落
-        // key 直链，见 BearyDMMessageCell）。无图时五字段全 nil；旧行／
-        // 旧服务端无此键，默认值 nil 解码不受影响。
-        var imageKey: String? = nil
-        var imageW: Int? = nil
-        var imageH: Int? = nil
-        var imageUrl: String? = nil
-        var thumbUrl: String? = nil
-        // 私信语音（2026-12-02）：history 下发的音频 key／签名链接／秒数
-        // （audio_url 24 小时过期，App 只把 key 当永久值；播放时凭 key
-        // 找本地缓存，未命中再凭 audio_url 下载）。无语音时三字段全 nil；
-        // 旧行／旧服务端无此键，默认值 nil 解码不受影响。
-        var audioKey: String? = nil
-        var audioUrl: String? = nil
-        var audioDuration: Int? = nil
-    }
-
-    struct DMHistoryResponse: Decodable {
-        var messages: [DMMessage]?
-        var items: [DMMessage]?
-        var resolvedMessages: [DMMessage] { messages ?? items ?? [] }
-    }
-
-    /// 发私信：POST /beary/api/friends/dm/send {user_id, body, client_message_id?, reply_to?, image_key?, image_w?, image_h?}。正文去空后
-    /// 非空且 ≤2000 字（App 先拦一道，后端再校验）；档位不允许/拉黑 403、游客 401。
-    /// 审计第 26 轮第 5 项：clientMessageId 传本地待发的 localKey（UUID），服务端存下并
-    /// 在 history 里透传回 client_message_id，供聊天页按 ID 精确认领；重发沿用同一 ID。
-    /// 左滑回复（2026-11-26 Li 定）：replyTo 传被回复消息的服务端 id；服务端校验它
-    /// 确是这两人之间的消息（乱填回 400）；旧服务端忽略本字段（只丢引用，消息照发）。
-    /// 私信发图（2026-11-29）：imageKey 传已上传的图片 key（宽高须为正整数）；
-    /// 图片消息的 body 可为空串（有 image_key 即放行）；无图时三字段全不传。
-    func sendDM(userId: Int, body: String, clientMessageId: String? = nil, replyTo: Int? = nil, imageKey: String? = nil, imageW: Int? = nil, imageH: Int? = nil, audioKey: String? = nil, audioDuration: Int? = nil, completion: @escaping (Result<FriendOkResponse, APIError>) -> Void) {
-        var payload: [String: Any] = ["user_id": userId, "body": body]
-        if let clientMessageId, !clientMessageId.isEmpty { payload["client_message_id"] = clientMessageId }
-        if let replyTo { payload["reply_to"] = replyTo }
-        if let imageKey, !imageKey.isEmpty {
-            payload["image_key"] = imageKey
-            if let imageW { payload["image_w"] = imageW }
-            if let imageH { payload["image_h"] = imageH }
-        }
-        // 私信语音（2026-12-02）：audioKey 传已上传的音频 key（秒数 1..60）；
-        // 语音消息的 body 可为空串（有 audio_key 即放行，与图片同口径）；
-        // 无语音时两字段全不传。
-        if let audioKey, !audioKey.isEmpty {
-            payload["audio_key"] = audioKey
-            if let audioDuration { payload["audio_duration"] = audioDuration }
-        }
-        // 私信发送静默重试 1 次（2026-11-22 定“失败静默自动重试一次”）：
-        // 只重试明确未达服务端的网络错误；超时／断连结果未知、不重试
-        // （服务端无 client_message_id 去重，重发会重复落消息）。
-        request("/beary/api/friends/dm/send", method: "POST", jsonBody: payload, maxRetries: 1, retryUnknownResult: false, completion: completion)
-    }
-
-    /// 语音消息上传回包：POST /beary/api/dm/audio/upload → {key, url, duration}。
-    struct DMAudioUploadResponse: Decodable {
-        var key: String?
-        var url: String?
-        var duration: Int?
-    }
-
-    /// 语音消息上传：POST /beary/api/dm/audio/upload，body {dataUrl, duration}——
-    /// dataUrl 为 data:audio/mp4;base64,...（AAC/m4a，≤2MB），duration 秒数
-    /// （1..60）。成功返回 {key, url, duration}（url 为约 24 小时有效的签名链接）。
-    /// 失败：400 校验错、413 超限、503 服务端错。上传不重试（重发会重复落音频，
-    /// 见 request 注释）；超时走上传档（与图片上传同款）。
-    @discardableResult
-    func uploadDMAudio(dataUrl: String, duration: Int, completion: @escaping (Result<DMAudioUploadResponse, APIError>) -> Void) -> URLSessionDataTask? {
-        let body: [String: Any] = ["dataUrl": dataUrl, "duration": duration]
-        return request("/beary/api/dm/audio/upload", method: "POST", jsonBody: body, completion: completion)
-    }
-
-    /// 语音消息下载：GET 签名链接（history 下发的 audio_url，相对路径＋
-    /// exp/sig 参数）。走共享 cookie 会话（服务端验签后再核会话与收发方），
-    /// 回原始音频字节（不解码）。失败：401 未登录、404 链接过期或无权。
-    @discardableResult
-    func downloadDMAudio(urlString: String, completion: @escaping (Result<Data, APIError>) -> Void) -> URLSessionDataTask? {
-        guard let url = URL(string: urlString, relativeTo: Self.baseURL)?.absoluteURL,
-              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            completion(.failure(.network(URLError(.badURL))))
-            return nil
-        }
-        var query: [String: String] = [:]
-        comps.queryItems?.forEach { if let value = $0.value { query[$0.name] = value } }
-        return perform(comps.path, query: query) { data, status, error in
-            if let error = error {
-                completion(.failure(.network(error)))
-                return
-            }
-            guard status == 200, let data = data else {
-                if status == 401 {
-                    completion(.failure(.unauthorized))
-                } else {
-                    completion(.failure(.http(status, nil)))
-                }
-                return
-            }
-            completion(.success(data))
-        }
-    }
-
-    /// 会话列表：GET /beary/api/friends/dm/conversations（全部有往来的对方，
-    /// 拉黑任一方向除外；仅本地有消息的对方由 BearyDMStore 并入）。
-    func fetchDMConversations(completion: @escaping (Result<DMConversationsResponse, APIError>) -> Void) {
-        request("/beary/api/friends/dm/conversations", completion: completion)
-    }
-
-    /// 历史：GET /beary/api/friends/dm/history?user_id=&before_id=&limit=
-    /// （按 id 倒序、默认 30、上限 50；before_id 翻 older）。档位不允许/拉黑 403。
-    func fetchDMHistory(userId: Int, beforeId: Int? = nil, limit: Int = 30, completion: @escaping (Result<DMHistoryResponse, APIError>) -> Void) {
-        var query: [String: String] = ["user_id": "\(userId)", "limit": "\(limit)"]
-        if let beforeId = beforeId { query["before_id"] = "\(beforeId)" }
-        request("/beary/api/friends/dm/history", query: query, completion: completion)
-    }
-
-    /// 清未读：POST /beary/api/friends/dm/read {user_id}（同时清该对方的 dm 通知行）。
-    /// 无 body 响应，走 requestVoid（只看状态码）。
-    func markDMRead(userId: Int, completion: @escaping (Result<Void, APIError>) -> Void) {
-        requestVoid("/beary/api/friends/dm/read", method: "POST", jsonBody: ["user_id": userId], completion: completion)
-    }
-
-    /// 左滑删除单个会话：POST /beary/api/friends/dm/conversations/delete {user_id}。
-    /// 服务端接口随本支后端 diff 上线（仅删我这一侧的会话，对方记录不动）；未上线前调失败即按乐观更新口径回滚，不做本地隐藏。
-    func deleteDMConversation(userId: Int, completion: @escaping (Result<Void, APIError>) -> Void) {
-        requestVoid("/beary/api/friends/dm/conversations/delete", method: "POST", jsonBody: ["user_id": userId], completion: completion)
-    }
-
-    /// 私信权限档位：GET /beary/api/friends/dm/prefs → {dm_level}；
-    /// anyone=所有人可私信我、followers=仅关注我的人、friends=仅好友、none=任何人不可。
-    /// 无记录时服务端默认 anyone。
-    struct DMLevelResponse: Decodable {
-        var dmLevel: String?
-    }
-
-    /// 私信权限保存回包：POST /beary/api/friends/dm/prefs {dm_level} → {ok, dm_level}。
-    struct DMLevelSaveResponse: Decodable {
-        var ok: Bool?
-        var dmLevel: String?
-    }
-
-    /// 对某人发私信是否允许：GET /beary/api/friends/dm/can?user_id=X → {allowed}；
-    /// 自己返回 allowed:false。档位不允许与拉黑在 can 里均为 false 不区分，
-    /// 403 错误串才区分 dm_not_allowed 与 blocked（聊天页据此分流）。
-    struct DMCanResponse: Decodable {
-        var allowed: Bool?
-    }
-
-    func fetchDMLevel(completion: @escaping (Result<DMLevelResponse, APIError>) -> Void) {
-        request("/beary/api/friends/dm/prefs", completion: completion)
-    }
-
-    func saveDMLevel(_ level: String, completion: @escaping (Result<DMLevelSaveResponse, APIError>) -> Void) {
-        request("/beary/api/friends/dm/prefs", method: "POST", jsonBody: ["dm_level": level], completion: completion)
-    }
-
-    func fetchDMCan(userId: Int, completion: @escaping (Result<DMCanResponse, APIError>) -> Void) {
-        request("/beary/api/friends/dm/can", query: ["user_id": "\(userId)"], completion: completion)
-    }
 
     /// 定位地址精度（2026-12-01 六档）：GET/POST /beary/api/account/location-precision
     /// → {precision}；precision 为六档字符串（region/country/city/district/street/detail）。
@@ -3042,20 +2521,7 @@ final class BearyAPI {
         request("/api/account/settings", method: "POST", jsonBody: ["settings": body], maxRetries: BearyRetryPolicy.readMaxRetries, completion: completion)
     }
 
-    /// 引用计数（2026-10-31 引用规则简化）：GET /beary/api/entries/:id/quote-count
-    /// → {ok, id, quote_count}，只计现存行（不含回收站）；未登录 401、查无行 404、
-    /// 非原作者 403。调用方只用它做改私密前的提醒：失败一律 fail-open（不拦切换），
-    /// 不把计数当门控。convertFromSnakeCase 下 quote_count 直解为 quoteCount。
-    struct QuoteCountResponse: Decodable {
-        var ok: Bool?
-        var id: String?
-        var quoteCount: Int?
-    }
 
-    func fetchQuoteCount(id: String, completion: @escaping (Result<QuoteCountResponse, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        request("/beary/api/entries/\(safe)/quote-count", completion: completion)
-    }
 
     // MARK: - 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论）
 
@@ -3087,79 +2553,10 @@ final class BearyAPI {
         requestVoid("/beary/api/notes/\(noteId)", method: "DELETE", completion: completion)
     }
 
-    /// 举报：POST /beary/api/reports {entry_id, reason}（reason 为封禁五类之一）。
-    /// 重复举报返回已举报态，不建新行、不重复计数。
-    func reportEntry(entryId: String, reason: String, completion: @escaping (Result<ReportResponse, APIError>) -> Void) {
-        request("/beary/api/reports", method: "POST", jsonBody: ["entry_id": entryId, "reason": reason], completion: completion)
-    }
 
-    /// 按用户举报：POST /beary/api/reports {user_id, reason}（对方无公开日记时也能举报）。
-    /// 后端备改动未部署前 400 即走失败态；重复举报返回已举报态，不建新行。
-    func reportUser(userId: Int, reason: String, completion: @escaping (Result<ReportResponse, APIError>) -> Void) {
-        request("/beary/api/reports", method: "POST", jsonBody: ["user_id": userId, "reason": reason], completion: completion)
-    }
 
-    /// 拉黑：POST /beary/api/blocks {user_id}。
-    func blockUser(userId: Int, completion: @escaping (Result<Void, APIError>) -> Void) {
-        requestVoid("/beary/api/blocks", method: "POST", jsonBody: ["user_id": userId], completion: completion)
-    }
 
-    /// 解除拉黑：DELETE /beary/api/blocks/:user。
-    func unblockUser(userId: Int, completion: @escaping (Result<Void, APIError>) -> Void) {
-        requestVoid("/beary/api/blocks/\(userId)", method: "DELETE", completion: completion)
-    }
 
-    // MARK: - 功能许愿墙（2026-10-29 补缺第 21 项；后端备改动未部署前 404 即走失败态）
-    /// 许愿条目（服务端 beary_wishes 行 + 聚合计数；myVote：1 赞成 / -1 反对 / nil 未投）。
-    struct WishItem: Decodable {
-        var id: Int?
-        var authorId: Int?
-        var authorName: String?
-        var authorAvatar: String?
-        var title: String?
-        var detail: String?
-        var status: String?
-        var upCount: Int?
-        var downCount: Int?
-        var myVote: Int?
-        var createdAt: Int?
-    }
-    /// 列表回包（服务端按净赞成降序排好，App 不再重排）。
-    struct WishListResponse: Decodable {
-        var wishes: [WishItem]?
-    }
-    /// 投票回包（服务端权威计数，乐观更新后以此对齐）。
-    struct WishVoteResponse: Decodable {
-        var ok: Bool?
-        var up: Int?
-        var down: Int?
-        var myVote: Int?
-    }
-
-    /// 列表：GET /beary/api/wishes（游客可看，myVote 仅登录态下发）。
-    func fetchWishes(completion: @escaping (Result<WishListResponse, APIError>) -> Void) {
-        request("/beary/api/wishes", completion: completion)
-    }
-
-    /// 发起：POST /beary/api/wishes {title, detail}（仅 Plus，服务端校验；回包为新建条目）。
-    func createWish(title: String, detail: String, completion: @escaping (Result<WishItem, APIError>) -> Void) {
-        request("/beary/api/wishes", method: "POST", jsonBody: ["title": title, "detail": detail], completion: completion)
-    }
-
-    /// 投票：POST /beary/api/wishes/:id/vote {vote: 1|-1|0}（0 = 取消本票；每人每条一票）。
-    func voteWish(id: Int, vote: Int, completion: @escaping (Result<WishVoteResponse, APIError>) -> Void) {
-        request("/beary/api/wishes/\(id)/vote", method: "POST", jsonBody: ["vote": vote], completion: completion)
-    }
-
-    /// 管理员标记已完成：POST /beary/api/wishes/:id/status {status: "done"}。
-    func markWishDone(id: Int, completion: @escaping (Result<Void, APIError>) -> Void) {
-        requestVoid("/beary/api/wishes/\(id)/status", method: "POST", jsonBody: ["status": "done"], completion: completion)
-    }
-
-    /// 我的拉黑列表：GET /beary/api/blocks → {blocked: [ids]}。
-    func fetchBlocks(completion: @escaping (Result<BlocksResponse, APIError>) -> Void) {
-        request("/beary/api/blocks", completion: completion)
-    }
 
     // MARK: - 与过去的自己对话（后端契约；非 200 时调用方静默走本地存储）
 

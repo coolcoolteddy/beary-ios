@@ -27,10 +27,6 @@ import UIKit
 struct BearyCalendarDayCount: Codable {
     var pub: Int?
     var priv: Int?
-    /// 圆点新增档（服务端新增键，旧快照缺省即 nil→0）：仅好友。
-    /// 服务端 priv 仍含仅好友（网页旧口径不动），App 侧
-    /// 蓝 = priv - friends（见 calendarDayCounts）。
-    var friends: Int?
 }
 
 struct BearyCalendarMonthResponse: Codable {
@@ -75,13 +71,11 @@ extension BearyAPI {
 enum BearyCalendarMarkColor {
     case published
     case unpublished
-    case friends
 
     var uiColor: UIColor {
         switch self {
         case .published: return BearyColors.orange
         case .unpublished: return BearyColors.blue
-        case .friends: return BearyColors.ink
         }
     }
 }
@@ -101,15 +95,14 @@ struct BearyCalendarMark {
 
 enum BearyCalendarMarks {
     /// 时间线改版 v14：几何编码整段删除——圆点数与每天篇数一一对应，
-    /// 三色：公开橙、私密蓝、仅好友墨（规范三档代表色）。
-    /// 顺序：公开 → 私密 → 仅好友；单日总共最多 5 点
+    /// 两色：公开橙、私密蓝。
+    /// 顺序：公开 → 私密；单日总共最多 5 点
     /// （格宽约 41pt，5 点 × 6pt + 间距刚好放下；超 5 篇的日子只画前 5 点，
     /// 篇数仍以当日面板标题为准）。
-    static func marks(published: Int, unpublished: Int, friends: Int = 0) -> [BearyCalendarMark] {
+    static func marks(published: Int, unpublished: Int) -> [BearyCalendarMark] {
         var out: [BearyCalendarMark] = []
         for _ in 0..<max(published, 0) { out.append(BearyCalendarMark(kind: .dot, color: .published, size: 6)) }
         for _ in 0..<max(unpublished, 0) { out.append(BearyCalendarMark(kind: .dot, color: .unpublished, size: 6)) }
-        for _ in 0..<max(friends, 0) { out.append(BearyCalendarMark(kind: .dot, color: .friends, size: 6)) }
         return Array(out.prefix(5))
     }
 }
@@ -213,9 +206,6 @@ struct BearyCalendarDay {
     var isSelected: Bool
     var published: Int
     var unpublished: Int
-    /// 圆点新增档（展示口径：蓝 = 私密且非仅好友；
-    /// 服务端 priv 含仅好友，换算在 calendarDayCounts 里做）。
-    var friends: Int = 0
     var dataLoaded: Bool
     var dataFailed: Bool
 
@@ -228,7 +218,7 @@ struct BearyCalendarDay {
     /// renderCalendar 重渲后才启用（与网页 calPatchDots 到达后启用一致）。
     var isEnabled: Bool {
         if isOffMonth || isFuture { return false }
-        return published + unpublished + friends > 0
+        return published + unpublished > 0
     }
 }
 
@@ -294,8 +284,8 @@ final class BearyCalendarDayButton: UIButton {
             accessibilityLabel = "\(day.month)月\(day.day)日，非本月"
         } else if !day.dataLoaded {
             accessibilityLabel = day.dataFailed ? "\(day.month)月\(day.day)日，日历加载失败" : "\(day.month)月\(day.day)日，加载中"
-        } else if day.published + day.unpublished + day.friends > 0 {
-            accessibilityLabel = String(format: NSLocalizedString("timeline.day.accessibility", comment: ""), day.month, day.day, day.published + day.unpublished + day.friends)
+        } else if day.published + day.unpublished > 0 {
+            accessibilityLabel = String(format: NSLocalizedString("timeline.day.accessibility", comment: ""), day.month, day.day, day.published + day.unpublished)
         } else {
             accessibilityLabel = "\(day.month)月\(day.day)日，无日记"
         }
@@ -304,7 +294,7 @@ final class BearyCalendarDayButton: UIButton {
         accessibilityTraits = dayTraits
         if day.isToday { accessibilityLabel = (accessibilityLabel ?? "") + "，今天" }
         if day.isSelected { accessibilityLabel = (accessibilityLabel ?? "") + "，已选中" }
-        markView.marks = day.isOffMonth ? [] : BearyCalendarMarks.marks(published: day.published, unpublished: day.unpublished, friends: day.friends)
+        markView.marks = day.isOffMonth ? [] : BearyCalendarMarks.marks(published: day.published, unpublished: day.unpublished)
         // 标记行背景每格都显式清透明（init 已设，此处防复用残留）。
         markView.backgroundColor = .clear
         isEnabled = day.isEnabled
@@ -710,7 +700,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         currentMode = mode
         // 审计-时间线：月份回包增量——格子签名不变时不重建网格行（复用格子不重播错峰）；
         // 签名含 key/跨月/未来/今天/选中/篇数/加载态/失败态，任一变化即重建。
-        let daysSignature = "\(mode)|" + days.map { "\($0.key)|\($0.isOffMonth)|\($0.isFuture)|\($0.isToday)|\($0.isSelected)|\($0.published)|\($0.unpublished)|\($0.friends)|\($0.dataLoaded)|\($0.dataFailed)" }.joined(separator: ";")
+        let daysSignature = "\(mode)|" + days.map { "\($0.key)|\($0.isOffMonth)|\($0.isFuture)|\($0.isToday)|\($0.isSelected)|\($0.published)|\($0.unpublished)|\($0.dataLoaded)|\($0.dataFailed)" }.joined(separator: ";")
         if daysSignature == lastRenderedDaysSignature { return }
         lastRenderedDaysSignature = daysSignature
         // 日历卡底色与页面背景同色：周/月视图卡填充均走 BearyColors.bg（动态色，
@@ -1395,13 +1385,13 @@ final class BearyTimelineCell: UITableViewCell {
         // 深浅切换自动跟随，无外框 chrome 可刷。
         timelineLineView.backgroundColor = BearyColors.line
         dotRingView.backgroundColor = BearyColors.line
-        // C1：圆点边框按当前态重设（公开橙、仅好友墨、私密蓝），
+        // C1：圆点边框按当前态重设（公开橙、私密蓝），
         // 不得无条件写 bg（否则主题切换后私密蓝圈变隐形）。
         // N1：已公开圆点填充改橙色（与 configure 同口径），主题切换后仍是橙。
         if let entry = currentEntry {
             let published = entry.isPublic == true
             dotView.backgroundColor = BearyColors.bg
-            dotView.layer.bearyDynamicBorderColor = published ? BearyColors.orange : (entry.isFriendsOnly ? BearyColors.ink : BearyColors.blue)
+            dotView.layer.bearyDynamicBorderColor = published ? BearyColors.orange : BearyColors.blue
         } else {
             dotView.layer.bearyDynamicBorderColor = BearyColors.bg
         }
@@ -1663,18 +1653,6 @@ final class BearyTimelineCell: UITableViewCell {
             dotView.backgroundColor = BearyColors.bg
             dotView.layer.borderWidth = 2.5
             dotView.layer.bearyDynamicBorderColor = BearyColors.orange
-            dotView.layer.cornerRadius = 4.5
-            dotRingView.isHidden = true
-        } else if entry.isFriendsOnly {
-            // 好友第一期：仅好友态图标＝官方双人锁（icon_friends_lock），圆点边色走墨色
-            // （与搜索页／引用面板 pill 的仅好友墨字灰底同口径），与私密蓝边区分；
-            pillIconView.image = BearyIconImages.image(named: "icon_friends_lock", pointSize: 14)
-            pillIconView.tintColor = BearyColors.timelineIconGray
-            dotSizeConstraint?.constant = 9
-            dotRingSizeConstraint?.constant = 12
-            dotView.backgroundColor = BearyColors.bg
-            dotView.layer.borderWidth = 2.5
-            dotView.layer.bearyDynamicBorderColor = BearyColors.ink
             dotView.layer.cornerRadius = 4.5
             dotRingView.isHidden = true
         } else {
@@ -2906,7 +2884,6 @@ class BearyTimelineViewController: UIViewController {
             quoteId: draft.quoteId,
             published: 0,
             visibility: "private",
-            mentionedUserId: draft.mentionedUserId,
             title: nil,
             tags: draft.tags.isEmpty ? nil : draft.tags,
             date: publishDate,
@@ -3100,7 +3077,7 @@ class BearyTimelineViewController: UIViewController {
     func loadTimelineCachedOrRefresh() {
         // 账号隔离：身份未确认时绝不渲染 lastKnownUserId 桶（冷启动登 demo 号
         // 却看到自己号数据的根因）；显骨架加载态，等 /me 回包后容器重调。
-        guard let bucket = BearyTimelineCache.confirmedBucket() else {
+        guard let bucket = BearyLocalBucket.confirmedBucket() else {
             identityPendingFirstLoad = true
             updateChrome()
             return
@@ -3125,7 +3102,7 @@ class BearyTimelineViewController: UIViewController {
     private func applyTimelineCacheSnapshot(_ snap: (entries: [Entry], hasMore: Bool, trashCount: Int, total: Int?, priv: Int?, pub: Int?, savedAt: TimeInterval)?, bucket: String) {
         // 账号隔离：回包时再凭确认后身份算桶——身份未确认时算不出（nil），
         // 旧回包直接丢弃，不覆盖新桶内容。
-        let currentBucket = BearyTimelineCache.confirmedBucket()
+        let currentBucket = BearyLocalBucket.confirmedBucket()
         guard currentBucket == bucket else { return }
         guard let snap = snap, !snap.entries.isEmpty else {
             self.reloadTimeline()
@@ -3323,7 +3300,7 @@ class BearyTimelineViewController: UIViewController {
             // 快照同步写回（模型里已无本篇），免得重拉失败时快照复活它。
             // 筛子档不写盘：快照只代表全部档，筛后快照会污染下次冷启动。
             if let uid = SessionManager.shared.currentUser?.id {
-                BearyTimelineCache.save(bucket: BearyTimelineCache.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+                BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
             }
             refreshAfterDetailChange()
             return TimelineDeleteRemoval(timelineIndex: timelineIndex, dayIndex: dayIndex, dayCacheKey: dayCacheKey, dayCacheIndex: dayCacheIndex, countsDecremented: countsDecremented, removedFromModel: false)
@@ -3391,7 +3368,7 @@ class BearyTimelineViewController: UIViewController {
         // 才纠掉，弱网/刷新失败时就一直复活。此处删帖即把快照同步写回。
         // 筛子档不写盘：快照只代表全部档，筛后快照会污染下次冷启动。
         if let uid = SessionManager.shared.currentUser?.id {
-            BearyTimelineCache.save(bucket: BearyTimelineCache.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
         }
         // 连续删帖防撞：表当前已渲染行数须与 oldSections 一致才发批更新；
         // 若上一批动画/另一路更新还没落定（行数对不上），批更新必按旧
@@ -3478,7 +3455,7 @@ class BearyTimelineViewController: UIViewController {
         trashCountValue = max(0, trashCountValue - 1)
         updateTrashTitle()
         if let uid = SessionManager.shared.currentUser?.id {
-            BearyTimelineCache.save(bucket: BearyTimelineCache.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
         }
         guard isViewLoaded else { return }
         tableView.reloadData()
@@ -3496,7 +3473,7 @@ class BearyTimelineViewController: UIViewController {
         trashCountValue = max(0, trashCountValue - 1)
         updateTrashTitle()
         if let uid = SessionManager.shared.currentUser?.id {
-            BearyTimelineCache.save(bucket: BearyTimelineCache.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
         }
         return true
     }
@@ -3529,7 +3506,7 @@ class BearyTimelineViewController: UIViewController {
     /// diff（对不上即回落 reloadData，绝不带病插行）。
     private func prependPublishedEntry(_ entry: Entry) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
-        guard BearyTimelineCache.confirmedBucket() != nil else { return }
+        guard BearyLocalBucket.confirmedBucket() != nil else { return }
         guard !timelineEntries.contains(where: { $0.id == entryId }) else { return }
         let oldSections = currentSections()
         let created = entry.createdAt ?? 0
@@ -3557,7 +3534,7 @@ class BearyTimelineViewController: UIViewController {
             refreshHeaderHeight()
         }
         if let uid = SessionManager.shared.currentUser?.id {
-            BearyTimelineCache.save(bucket: BearyTimelineCache.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
         }
         hasShownTimelineRows = true
         if !applyFirstPageDiff(oldSections: oldSections) {
@@ -3665,7 +3642,7 @@ class BearyTimelineViewController: UIViewController {
         // 首屏快照同步写回（删帖同款）：冷启动先渲染快照，旧字段不得复活。
         // 筛子档不写盘：快照只代表全部档，筛后快照会污染下次冷启动。
         if let uid = SessionManager.shared.currentUser?.id {
-            BearyTimelineCache.save(bucket: BearyTimelineCache.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
         }
         // 可见行足数重渲（applyInteraction 同款）：模型已改，滑回显示时
         // configure 取新值，不整表重载、不动滚动位置。
@@ -4761,7 +4738,7 @@ class BearyTimelineViewController: UIViewController {
                     // 110：首屏成功即写时间线缓存（下次冷启动缓存优先；
                     // 只在已登录时写，避免游客态写 guest 桶；失败不写）。
                     if let uid = SessionManager.shared.currentUser?.id {
-                        BearyTimelineCache.save(bucket: BearyTimelineCache.bucket(userId: uid), entries: strongSelf.timelineEntries, hasMore: strongSelf.timelineHasMore, trashCount: strongSelf.trashCountValue, counts: strongSelf.countsValue)
+                        BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: strongSelf.timelineEntries, hasMore: strongSelf.timelineHasMore, trashCount: strongSelf.trashCountValue, counts: strongSelf.countsValue)
                     }
                     // 开发者模式 1000 篇假日记（仅内存）：快照已存真实首屏，
                     // 此处再替换内存模型、停分页；当日面板随假模型派生（不写日缓存，见 derive 内守卫）。
@@ -4958,7 +4935,7 @@ class BearyTimelineViewController: UIViewController {
                     if let counts = firstList.tlCounts { strongSelf.countsValue = counts }
                     // hasMore 不动：since 只补头部，旧页分页游标不受影响。
                     if let uid = SessionManager.shared.currentUser?.id {
-                        BearyTimelineCache.save(bucket: BearyTimelineCache.bucket(userId: uid), entries: strongSelf.timelineEntries, hasMore: strongSelf.timelineHasMore, trashCount: strongSelf.trashCountValue, counts: strongSelf.countsValue)
+                        BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: strongSelf.timelineEntries, hasMore: strongSelf.timelineHasMore, trashCount: strongSelf.trashCountValue, counts: strongSelf.countsValue)
                     }
                     strongSelf.lastTimelineFirstPageSuccessAt = Date()
                     // 112 keepDay 同款：首屏已覆盖选中日时直接派生当日面板。
@@ -5301,17 +5278,13 @@ class BearyTimelineViewController: UIViewController {
         }
     }
 
-    private func calendarDayCounts(year: Int, month: Int, day: Int) -> (published: Int, unpublished: Int, friends: Int, loaded: Bool) {
+    private func calendarDayCounts(year: Int, month: Int, day: Int) -> (published: Int, unpublished: Int, loaded: Bool) {
         let key = BearyBeijingDay.monthKey(year: year, month: month)
-        guard let data = calendarCache[key] else { return (0, 0, 0, false) }
+        guard let data = calendarCache[key] else { return (0, 0, false) }
         let info = data.days?["\(day)"]
-        // 服务端 priv 仍含仅好友（网页旧口径不动），App 侧做减法：
-        // 蓝（私密）= priv - friends；墨取新键；
-        // 旧快照缺新键时 nil→0，减法结果钳在 ≥0（防服务端口径漂移出负数）。
-        let friends = info?.friends ?? 0
         let published = info?.pub ?? 0
-        let unpublished = max((info?.priv ?? 0) - friends, 0)
-        return (published, unpublished, friends, true)
+        let unpublished = info?.priv ?? 0
+        return (published, unpublished, true)
     }
 
     private func makeCalendarDay(year: Int, month: Int, day: Int, isOffMonth: Bool) -> BearyCalendarDay {
@@ -5336,7 +5309,6 @@ class BearyTimelineViewController: UIViewController {
             isOffMonth: isOffMonth, isFuture: isFuture, isToday: isToday,
             isSelected: (selectedDayKey == key),
             published: counts.published, unpublished: counts.unpublished,
-            friends: counts.friends,
             dataLoaded: counts.loaded, dataFailed: monthFailed
         )
     }
@@ -5509,7 +5481,7 @@ class BearyTimelineViewController: UIViewController {
         }
         for day in candidateDays {
             let counts = calendarDayCounts(year: day.year, month: day.month, day: day.day)
-            if counts.published + counts.unpublished + counts.friends > 0 {
+            if counts.published + counts.unpublished > 0 {
                 pendingStepFollow = false
                 selectDay(key: BearyBeijingDay.dayKey(year: day.year, month: day.month, day: day.day))
                 return true
@@ -6334,10 +6306,9 @@ class BearyTimelineViewController: UIViewController {
             suffix = " · \(weekdayText) · \(dayEntries.count) 篇"
         }
         if !dayEntries.isEmpty {
-            // 审计-时间线：后缀改用公开态——私密篇不再算公开（旧口径标“都已公开”），
-            // 仅好友篇不再算私密（旧口径标“都私密”）；全仅好友/混合时不贴状态后缀，不新编文案。
+            // 审计-时间线：后缀改用公开态——私密篇不再算公开（旧口径标“都已公开”）。
             let allPublic = dayEntries.allSatisfy { $0.isPublic == true }
-            let allPrivate = dayEntries.allSatisfy { $0.isPublic != true && !$0.isFriendsOnly }
+            let allPrivate = dayEntries.allSatisfy { $0.isPublic != true }
             if allPublic {
                 suffix += " · 都已公开"
             } else if allPrivate {
@@ -6637,14 +6608,8 @@ class BearyTimelineViewController: UIViewController {
                     }
                 }
             } else if targetVisibility == "private" {
-                BearyQuoteGate.confirmPrivateToggleIfQuoted(from: strongSelf, entryId: entryId) { [weak self] confirmed in
-                    guard let strongSelf = self else { return }
-                    if confirmed {
-                        strongSelf.performPublishEntry(entry, targetVisibility: targetVisibility)
-                    } else {
-                        strongSelf.publishBusyIds.remove(entryId)
-                    }
-                }
+                // 本地优先：引用计数接口已删，改私密不再弹被引用提醒，直接执行。
+                strongSelf.performPublishEntry(entry, targetVisibility: targetVisibility)
             } else {
                 strongSelf.performPublishEntry(entry, targetVisibility: targetVisibility)
             }
@@ -7257,41 +7222,7 @@ enum BearyTimelineCache {
     private static let ioQueue = DispatchQueue(label: "beary.timelineCache.io", qos: .utility)
     static let snapshotEntryLimit = 60
 
-    /// 桶口径（原 BearyFeedCache 同款，广场页随本地版删除后收归此处）：
-    /// 登录用户 id / guest；游客与登录态绝不共桶。
-    /// 上次已知登录用户 id 的 key 沿用原 feed 缓存的，旧安装的记忆值继续有效。
-    private static let lastUserIdKey = "beary.feed.lastUserId"
-
-    static func bucket(userId: Int?) -> String {
-        if let id = userId { return "\(id)" }
-        return "guest"
-    }
-
-    /// 上次已知登录用户 id（仅作冷启动桶提示：/me 回包前 currentUser
-    /// 仍为 nil 时，凭它先渲染该用户桶；/me 回包后换桶纠正）。
-    static func lastKnownUserId() -> Int? {
-        let v = UserDefaults.standard.integer(forKey: lastUserIdKey)
-        return v == 0 ? nil : v
-    }
-
-    static func forgetUserId() {
-        UserDefaults.standard.removeObject(forKey: lastUserIdKey)
-    }
-
-    /// 账号隔离：身份确认后的缓存桶（冷启动首帧用）。
-    /// - currentUser 已立（vault 恢复或 /me 回包均算确认）：本号桶。
-    /// - currentUser 为 nil 且 /me 已回包确认（游客）：guest 桶。
-    /// - currentUser 为 nil 且 /me 未回包、本地有旧号：nil——身份未知，
-    ///   绝不用旧号桶渲染，调用方显中性加载态、等 /me 回包后重调。
-    /// - currentUser 为 nil 且 /me 未回包、本地无旧号：guest 桶（无私密数据可漏）。
-    static func confirmedBucket() -> String? {
-        if let id = SessionManager.shared.currentUser?.id { return bucket(userId: id) }
-        if SessionManager.shared.identityResolved { return bucket(userId: nil) }
-        if lastKnownUserId() != nil { return nil }
-        return bucket(userId: nil)
-    }
-
-    /// 审计 22 项：按桶的失效代次，与原首页缓存同口径——purge
+    /// 审计 22 项：按桶的失效代次——purge
     /// 同步推进代次、删除进 ioQueue；save/load 调用时固定代次、队列内
     /// 执行时再次校验。purge 前已排队的写被弃写，purge 前排队的读在
     /// 代次已变时改发 nil，删除后旧任务不能重新落盘、旧快照不能递给
@@ -7456,7 +7387,7 @@ enum BearyTimelinePrefetch {
     static func maybePrefetch() {
         guard isPrefetched() == false, pendingWorkItem == nil, freshnessCheckInFlight == false,
               let uid = SessionManager.shared.currentUser?.id else { return }
-        let bucket = BearyTimelineCache.bucket(userId: uid)
+        let bucket = BearyLocalBucket.bucket(userId: uid)
         // 审计 13：新鲜度检查的读盘 + 解码走缓存 IO 队列，不占主线程；
         // 检查在途时被取消（时间线自己开页）须让回包不再排队，用代际守卫。
         let generation = prefetchGeneration
@@ -7482,7 +7413,7 @@ enum BearyTimelinePrefetch {
                 // A4：第二次查缓存后、发请求前也复核代次——查盘期间时间线
                 // 自己开页（cancelPendingPrefetch 代次 +1）时不再发请求。
                 let generation = prefetchGeneration
-                let bucket = BearyTimelineCache.bucket(userId: uid)
+                let bucket = BearyLocalBucket.bucket(userId: uid)
                 BearyTimelineCache.load(bucket: bucket) { snap in
                     guard generation == prefetchGeneration, isPrefetched() == false else { return }
                     if let snap = snap, !snap.entries.isEmpty,
@@ -7617,14 +7548,13 @@ enum BearyCalendarSnapshotStore {
 
 // MARK: - 写一笔速写器（v14 改版）
 
-/// 写一笔交 VC 的草稿（点发布瞬间定格）：正文、图片、引用、@、标签、位置。
+/// 写一笔交 VC 的草稿（点发布瞬间定格）：正文、图片、引用、标签、位置。
 /// 选中日期由 VC 在 publishInlineComposer 里按 selectedDayKey 填（nil = 今天）。
 struct BearyInlineComposerDraft {
     var text: String
     var images: [BearyPublishImage]
     var imageLocalFiles: [String]
     var quoteId: String?
-    var mentionedUserId: Int?
     var tags: [String]
     var location: DiaryLocation?
 }
@@ -7676,7 +7606,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     private var gifKeys: [String] = []
     private var selectedLocation: DiaryLocation?
     private var selectedTags: [String] = []
-    private var mentionedUser: SearchUser?
     private var selectedQuote: Entry?
 
     override init(frame: CGRect) {
@@ -7887,7 +7816,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
             images: imageItems.map { BearyPublishImage(localFile: $0.localFile, serverKey: nil, liveVideoKey: nil, liveVideoFile: nil, liveVideoData: nil) },
             imageLocalFiles: imageItems.map { $0.localFile },
             quoteId: selectedQuote?.id,
-            mentionedUserId: mentionedUser?.id,
             tags: selectedTags,
             location: selectedLocation
         )
@@ -7902,7 +7830,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
         gifKeys = []
         selectedLocation = nil
         selectedTags = []
-        mentionedUser = nil
         selectedQuote = nil
         isPublishing = false
         textView.resignFirstResponder()
@@ -7997,9 +7924,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
             chip.tag = index
             chipsStack.addArrangedSubview(chip)
         }
-        if let user = mentionedUser, let handle = user.handle, !handle.isEmpty {
-            chipsStack.addArrangedSubview(makeTextChip(title: "@\(handle)", action: #selector(didTapClearMentionChip)))
-        }
         if let quote = selectedQuote {
             let title = (quote.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let label = title.isEmpty ? NSLocalizedString("timeline.quote.quoted", comment: "") : String(format: NSLocalizedString("timeline.quote.with_title", comment: ""), title)
@@ -8081,11 +8005,6 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
         onHeightChanged?()
     }
 
-    @objc private func didTapClearMentionChip() {
-        mentionedUser = nil
-        rebuildChips()
-        onHeightChanged?()
-    }
 
     @objc private func didTapClearQuoteChip() {
         selectedQuote = nil

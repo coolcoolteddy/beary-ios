@@ -10,6 +10,40 @@ import Network
 // 本地草稿 v2（文件原子写 + 图片落盘）见 BearyDraftFiles.swift。
 // 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
+/// 本地优先：已删 BearyFeedCache（随广场页删除）的小口径替代——只留仍需要的
+/// 桶名与冷启动用户提示（同 key "beary.feed.lastUserId"，与旧快照互通）。
+/// 时间线快照桶（BearyTimelineCache）仍按账号分桶，桶名即账号 id 字符串。
+enum BearyLocalBucket {
+    static func bucket(userId: Int?) -> String {
+        if let id = userId { return "\(id)" }
+        return "guest"
+    }
+
+    /// 上次已知登录用户 id（仅作冷启动桶提示）。
+    static func lastKnownUserId() -> Int? {
+        let v = UserDefaults.standard.integer(forKey: "beary.feed.lastUserId")
+        return v == 0 ? nil : v
+    }
+
+    static func forgetUserId() {
+        UserDefaults.standard.removeObject(forKey: "beary.feed.lastUserId")
+    }
+
+    /// 账号隔离：身份确认后的缓存桶（原 BearyFeedCache.confirmedBucket 同口径）。
+    /// - currentUser 已立（vault 恢复或 /me 回包均算确认）：本号桶。
+    /// - currentUser 为 nil 且 /me 已回包确认（游客）：guest 桶。
+    /// - currentUser 为 nil 且 /me 未回包、本地有旧号：nil——身份未知，
+    ///   绝不用旧号桶渲染，调用方显中性加载态、等 /me 回包后重调。
+    /// - currentUser 为 nil 且 /me 未回包、本地无旧号：guest 桶（无私密数据可漏）。
+    static func confirmedBucket() -> String? {
+        if let id = SessionManager.shared.currentUser?.id { return bucket(userId: id) }
+        if SessionManager.shared.identityResolved { return bucket(userId: nil) }
+        if lastKnownUserId() != nil { return nil }
+        return bucket(userId: nil)
+    }
+}
+
+
 // MARK: - 动态色（与 SceneDelegate 原生栏、网页三色制同值）
 
 // 动态色 token 见 BearyColors.swift（App 与 BearyCoreTests 双 target 共用，只依赖 UIKit）。
@@ -4457,15 +4491,6 @@ extension BearyAPI {
         request("/beary/api/entries/\(safe)/emote", method: "POST", jsonBody: ["emote": emote], completion: completion)
     }
 
-    /// 某只回应的贴出人（只读，作者本人看自己的日记用）：GET /beary/api/entries/:id/emotes/:emote/users。
-    /// 客户端没有每表情的贴出人数据（EmoteCount 只有 emote／count／mine），点 chip 时现取。
-    /// 仅作者可查（服务端作者门，非作者／不存在回 404）；回包与好友列表同形 {users: [{id, display_name, handle, avatar_url}]}。
-    /// 服务端 diff 在 ~/workspace/no-self-emote-server-diff/，随 PR #2087 合入后部署；未部署前调它会 404，调用方按失败态处理。
-    func fetchEmotePosters(entryId: String, emote: String, completion: @escaping (Result<BearyAPI.FriendListResponse, APIError>) -> Void) {
-        let safeId = entryId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entryId
-        let safeEmote = emote.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? emote
-        request("/beary/api/entries/\(safeId)/emotes/\(safeEmote)/users", completion: completion)
-    }
 
     /// 图片上传：dataUrl 与 thumb 均为 base64 JPEG data URL；单图 ≤5MB、缩略图 ≤2MB。
     /// 成功返回 R2 key（原图与缩略图共用该 key，缩略图另存 key+'_t'）。
@@ -6233,23 +6258,7 @@ enum BearyBlockedStore {
     }
 
     static func refresh() {
-        // 发起时捕获：发起桶 + 本次刷新代次。游客（无登录态）不拉——
-        // 游客本无拉黑表，登录后 SceneDelegate applyLoginState 登录分支会再调一次 refresh。
-        let requestBucket = currentBucket()
-        guard SessionManager.shared.currentUser?.id != nil else { return }
-        refreshSeq += 1
-        let seq = refreshSeq
-        BearyAPI.shared.fetchBlocks { result in
-            DispatchQueue.main.async {
-                guard case .success(let resp) = result, let ids = resp.blocked else { return }
-                // 回包比对：桶已变（切号/退出）或已有更新的 refresh 在途
-                // （代次已超前）时直接丢弃，绝不写进当前桶。
-                guard seq == refreshSeq, currentBucket() == requestBucket else { return }
-                cached = Set(ids)
-                cachedBucket = requestBucket
-                UserDefaults.standard.set(ids, forKey: key(for: requestBucket))
-            }
-        }
+        // 本地优先：拉黑表只留本地（服务端 /blocks 已删），不再向服务端对齐。
     }
 }
 
@@ -6272,13 +6281,6 @@ extension Notification.Name {
     static let bearyReachabilityDidChange = Notification.Name("BearyReachabilityDidChange")
 }
 
-/// 举报理由：复用封禁五类（服务端 reasons 枚举同款文案）。
-/// 显示与上报同值：all 既作选择 sheet 的标题、也原样发给服务端（见
-/// BearyReportFlow.present）；“垃圾广告”即上报值，后端 REASONS 须
-/// 同时接受该中文值与旧值 "spam"（防旧包断线，见后端部署记录）。
-enum BearyReportReason {
-    static let all = ["违规内容", "刷量", "人身攻击", "垃圾广告", "其他"]
-}
 
 /// 弹窗 present 统一守卫（审计 2026-11-02 弹窗组）：present 前须同时满足
 /// presentedViewController == nil（无在途弹窗）与 view.window != nil（发起页
@@ -6360,193 +6362,7 @@ enum BearyFlowBusy {
     }
 }
 
-/// 举报流程（卡片菜单 / 他人主页“更多”共用）：理由单选 → 提交 → 服务端确认后
-/// 才消失（失败只 toast、不消失；重复举报同样按已举报处理并消失）。
-enum BearyReportFlow {
-    /// 理由 sheet＋提交＋toast 的公共核：按日记举报与按用户举报共用。
-    /// submit 由调用方传入具体的上报调用（reportEntry／reportUser）；
-    /// onSuccess 在身份校验通过后调用，留给日记侧记账＋广播（duplicate 态亦然）。
-    private static func presentReasonSheet(
-        from vc: UIViewController,
-        title: String,
-        message: String?,
-        submit: @escaping (String, @escaping (Result<ReportResponse, APIError>) -> Void) -> Void,
-        onSuccess: ((Bool) -> Void)? = nil
-    ) {
-        var actions: [BearyConfirmSheet.Action] = BearyReportReason.all.map { reason in
-            BearyConfirmSheet.Action(title: reason, style: .default) {
-                let busy = BearyFlowBusy.show(in: vc.view)
-                // 第六轮审计 02：发起时拍身份快照，成功回包先校验——切号/退出/
-                // 重登夹在请求与回包之间时，旧回包不得写进新账号的举报缓存、
-                // 不得发广播、不得弹提示（网络层成功回包无条件透传，守门在调用点）。
-                let identity = BearyIdentityGuard.capture()
-                submit(reason) { result in
-                    DispatchQueue.main.async {
-                        BearyFlowBusy.hide(busy)
-                        switch result {
-                        case .success(let resp):
-                            guard BearyIdentityGuard.stillValid(identity) else { return }
-                            // 补缺 P3-39：重复举报（服务端 duplicate 成功态）按已举报处理，
-                            // 文案不谎称“谢谢反馈”，改“已举报”。
-                            let duplicate = resp.duplicate == true
-                            onSuccess?(duplicate)
-                        case .failure:
-                            BearyToast.show(in: vc.view, message: "举报失败，请重试")
-                        }
-                    }
-                }
-            }
-        }
-        BearyConfirmSheet.show(from: vc, title: title, message: message, actions: actions)
-    }
 
-    static func present(from vc: UIViewController, entryId: String, entryLabel: String? = nil) {
-        guard !entryId.isEmpty else { return }
-        // 审计 2026-11-02 弹窗组：present 前统一守卫（无在途弹窗＋发起页在窗口内），
-        // 连点/异步回包后页已离线时不叠弹、不弹野弹窗。
-        guard BearyPresentGuard.canPresent(from: vc) else { return }
-        // 审计三轮第 6 项：本地集已按账号分桶（markReported 只在服务端成功/duplicate 后调用），
-        // 故当前桶命中即等价于本账号服务端已确认，可直接返回“已举报”；跨号污染已由分桶消除，
-        // 无需每次都走到理由选择与服务端往返。服务端仍是最终权威（换设备等本地未同步时走下行提交，duplicate 态同样按已举报处理）。
-        if BearyReportedStore.isReported(entryId: entryId) {
-            BearyToast.show(in: vc.view, message: NSLocalizedString("report.already_reported", comment: ""))
-            return
-        }
-        let title = entryLabel == nil ? NSLocalizedString("report.confirm.title.diary", comment: "") : String(format: NSLocalizedString("report.confirm.title.entry", comment: ""), entryLabel!)
-        presentReasonSheet(
-            from: vc,
-            title: title,
-            message: NSLocalizedString("report.confirm.message", comment: ""),
-            submit: { reason, completion in
-                BearyAPI.shared.reportEntry(entryId: entryId, reason: reason, completion: completion)
-            },
-            onSuccess: { _ in
-                BearyReportedStore.markReported(entryId: entryId)
-                NotificationCenter.default.post(name: .bearyDidReportEntry, object: entryId)
-            }
-        )
-    }
-
-    /// 按用户举报（聊天页入口；对方无公开日记时也能举报）：与按日记举报同理由、
-    /// 同成功态；后端备改动未部署前提交即 400，走“举报失败，请重试”。
-    static func presentUser(from vc: UIViewController, userId: Int, userName: String? = nil) {
-        guard BearyPresentGuard.canPresent(from: vc) else { return }
-        let name = (userName ?? "").isEmpty ? "这位用户" : userName!
-        let title = "举报\(name)？"
-        presentReasonSheet(
-            from: vc,
-            title: title,
-            message: nil,
-            submit: { reason, completion in
-                BearyAPI.shared.reportUser(userId: userId, reason: reason, completion: completion)
-            },
-            onSuccess: { duplicate in
-                BearyReportedUserStore.markReportedUser(userId)
-                NotificationCenter.default.post(name: .bearyDidReportUser, object: userId)
-                BearyToast.show(in: vc.view, message: duplicate ? NSLocalizedString("report.already_reported", comment: "") : NSLocalizedString("report.thanks", comment: ""))
-            }
-        )
-    }
-}
-
-/// 拉黑流程（他人主页“更多”共用）：确认 → 提交 → 成功后广播，调用方据此清理条目与离场。
-/// 乐观更新（2026-11-28 Li 定做）：点按即最终态——先翻本地标记＋广播，调用方
-/// 据此立即清条目；服务端回包只作确认，失败时撤标记＋toast，调用方可重试。
-/// 只乐观翻标记，不乐观清条目：清条目仍走既有的 .bearyDidBlockUser 广播，
-/// 本处不另写清行代码；失败时已清掉的行不再逐行插回（无反向广播），
-/// 下次拉取时服务端真相（未拉黑）会把它们带回来。
-enum BearyBlockFlow {
-    /// 在途拉黑（userId 集）：替代旧 BearyFlowBusy 拦截层的防重入作用——
-    /// 乐观更新后发起页不再转圈拦触摸，在途二次点按直接忽略，等首发终结。
-    /// 全程主线程访问（点按动作与回包处理都在主线程）。
-    private static var inFlight = Set<Int>()
-
-    /// 可重试的失败：网络错误（未达／超时）与 5xx／408／429。
-    /// 口径与 BearyAPI.isTransientPublishError 同款，另补 .server 的状态位
-    /// （拉黑走 requestVoid，5xx 带标准错误体时会落 .server(code, status)）。
-    /// 其余（4xx 业务错误、401／404、解析失败、取消）立刻回滚，不重试。
-    private static func isRetryableBlockError(_ error: APIError) -> Bool {
-        switch error {
-        case .network:
-            return true
-        case .http(let status, _):
-            return status >= 500 || status == 408 || status == 429
-        case .server(_, let status):
-            guard let status = status else { return false }
-            return status >= 500 || status == 408 || status == 429
-        case .decoding, .unauthorized, .authFailure, .notFound, .cancelled:
-            return false
-        }
-    }
-
-    static func block(from vc: UIViewController, userId: Int, userName: String?, onDone: ((Bool) -> Void)? = nil) {
-        // 审计 2026-11-02 弹窗组：present 前统一守卫；守卫未过即未执行拉黑，
-        // 按失败回调调用方（调用方只在 success 时清理，false 为空操作）。
-        guard BearyPresentGuard.canPresent(from: vc) else { onDone?(false); return }
-        let name = (userName ?? "").isEmpty ? "这位用户" : userName!
-        BearyConfirmSheet.show(from: vc, title: "拉黑\(name)？", message: "拉黑后将不再看到 TA 的日记，可在设置页「已拉黑用户」里解除。", actions: [
-            BearyConfirmSheet.Action(title: "拉黑", style: .destructive) {
-                // 在途二次点按直接忽略，等首发终结再放行（防重复发请求）。
-                guard !inFlight.contains(userId) else { return }
-                inFlight.insert(userId)
-                // 第六轮审计 02：发起时拍身份快照，回包先校验——旧账号的
-                // 拉黑回包不得写进新账号的拉黑缓存、不得发广播、不得弹提示；
-                // 身份已变时按未完成回调调用方（调用方只在 success 时清理）。
-                let identity = BearyIdentityGuard.capture()
-                // 乐观更新：先写新值——翻本地标记、清互关验证缓存、发广播，
-                // 调用方据此立即清条目；再发请求等服务端确认。失败回滚时
-                // 只撤标记（见 finish），不补发反向广播。
-                // 已是拉黑态的人再点拉黑是空操作：标记本就存在，失败不撤标记。
-                let wasAlreadyBlocked = BearyBlockedStore.isBlocked(userId)
-                BearyBlockedStore.markBlocked(userId)
-                // 跳动审计第 6 条：拉黑即断互关，该作者的仅好友引用验证标记同清。
-                BearyDiaryCardCell.invalidateQuoteMutualAccess(forAuthorId: userId)
-                // v15：仅好友回应互关验证结论同清。
-                BearyDiaryCardCell.invalidateEmoteMutualAccess(forAuthorId: userId)
-                NotificationCenter.default.post(name: .bearyDidBlockUser, object: userId)
-                // 终结：成功调 onDone(true)；失败回滚标记＋toast＋onDone(false)。
-                // onDone(true) 只在服务端确认后调——其唯一调用方（私信页）
-                // 据此离场，乐观离场会把失败 toast 扔在已关的页面上、原地无法重试。
-                let finish: (Bool) -> Void = { success in
-                    _ = inFlight.remove(userId)
-                    guard BearyIdentityGuard.stillValid(identity) else { onDone?(false); return }
-                    if success {
-                        onDone?(true)
-                    } else {
-                        // 失败回滚：只撤本次乐观翻的标记；已是拉黑态的不动。
-                        // 撤标记自带一次 refresh 向服务端对齐（见 removeBlocked
-                        // 注释），在途旧刷新由代次守门，不会把刚撤的标记再写回来。
-                        if !wasAlreadyBlocked {
-                            BearyBlockedStore.removeBlocked(userId)
-                        }
-                        BearyToast.show(in: vc.view, message: NSLocalizedString("block.toast.blockFailed", comment: ""))
-                        onDone?(false)
-                    }
-                }
-                // 后台重试一次：网络／5xx／408／429 才重发（立即重发，无退避，
-                // 与 GET 读请求口径一致）；其余失败立刻终结回滚。
-                // 重发前重比身份快照——期间切号即停，不拿新号 cookie 重发旧号请求。
-                func attempt(retried: Bool) {
-                    BearyAPI.shared.blockUser(userId: userId) { result in
-                        DispatchQueue.main.async {
-                            switch result {
-                            case .success:
-                                finish(true)
-                            case .failure(let error):
-                                if !retried, isRetryableBlockError(error), BearyIdentityGuard.stillValid(identity) {
-                                    attempt(retried: true)
-                                } else {
-                                    finish(false)
-                                }
-                            }
-                        }
-                    }
-                }
-                attempt(retried: false)
-            },
-        ])
-    }
-}
 
 // MARK: - 引用规则简化（2026-10-31 Li 定版，网页端+后端已部署，App 端本批落地）
 // 无混合态：公开宿主含私密来源时先问是否一并公开原日记；一并公开后引用对所有人全文。
@@ -6575,9 +6391,8 @@ enum BearyQuoteGate {
     }
 
     /// 审计 2026-11-02 第十节：引用全文 viewer 实时判定统一入口。
-    /// 作者本人或当前有效公开 → 全文；仅好友 → 以服务端 /friends/state 的
-    /// mutual 为准（App 侧不只认 isPublic）；其余 → 占位（fail-closed）。
-    /// 同步可判时直接回 true/false；仅好友档需一次 state 请求，走 completion。
+    /// 作者本人或当前有效公开 → 全文；其余 → 占位（fail-closed）。
+    /// 本地优先：仅好友档不再查关系，直接占位。
     static func resolveQuoteFullAccess(quote: Quote?, completion: @escaping (Bool) -> Void) {
         guard let q = quote, q.gone != true, q.locked != true else {
             completion(false)
@@ -6585,32 +6400,6 @@ enum BearyQuoteGate {
         }
         if sourceIsMine(quote: q) || q.isEffectivelyPublic {
             completion(true)
-            return
-        }
-        if BearyVisibility.isFriendsOnlyValue(q.visibility), let authorId = q.authorId,
-           SessionManager.shared.isLoggedIn {
-            // r29-5：发起时拍查看者身份快照（authEpoch＋authAccountId），回包时复核；
-            // 期间切号/登出/登录态变迁都会推代次或改账号，失配即 fail-closed 保持占位，
-            // 不把旧号算出的 mutual 解锁给新号看（BearyAPI 成功回包本身无身份门控）。
-            let requestEpoch = BearyAPI.shared.authEpoch
-            let requestAccountId = BearyAPI.shared.authAccountId
-            BearyAPI.shared.fetchFollowState(userId: authorId) { result in
-                DispatchQueue.main.async {
-                    guard requestEpoch == BearyAPI.shared.authEpoch,
-                          requestAccountId == BearyAPI.shared.authAccountId else {
-                        completion(false)
-                        return
-                    }
-                    switch result {
-                    case .success(let state):
-                        let mutual = state.mutual ?? false
-                            || ((state.following ?? false) && (state.followedBy ?? false))
-                        completion(mutual)
-                    case .failure:
-                        completion(false)
-                    }
-                }
-            }
             return
         }
         completion(false)
@@ -6759,40 +6548,6 @@ enum BearyQuoteGate {
         )
     }
 
-    /// 改私密前提醒：本篇被 N 篇日记引用（N>0）时先弹确认，文案含改后口径；
-    /// N=0 或拉取失败时直接放行（提醒不是门控，失败不拦切换）。
-    static func confirmPrivateToggleIfQuoted(from vc: UIViewController, entryId: String, completion: @escaping (Bool) -> Void) {
-        BearyAPI.shared.fetchQuoteCount(id: entryId) { result in
-            DispatchQueue.main.async {
-                switch result {
-                case .success(let resp):
-                    if let count = resp.quoteCount, count > 0 {
-                        // 审计 2026-11-02 弹窗组：异步回包时再查守卫；未过时按提醒
-                        // 非门控的既有口径放行（与拉取失败同款），不把用户卡在 busy。
-                        guard BearyPresentGuard.canPresent(from: vc) else { completion(true); return }
-                        // 审计 r16 第 16 项：改走共享确认底 sheet（原系统
-                        // UIAlertController .alert，标题/正文/按钮文案一字不动；
-                        // “改私密”为危险动作红底）。叉叉/遮罩/下滑关闭与点
-                        // “取消”同义（走 onDismissWithoutAction，不改态）。
-                        // 原 alert 无标题，show 的 title 传空串（空标题行不占高）。
-                        BearyConfirmSheet.show(
-                            from: vc,
-                            title: "",
-                            message: "这篇日记被 \(count) 篇日记引用，改私密后这些引用将显示“该日记已设为私密”。",
-                            actions: [
-                                BearyConfirmSheet.Action(title: "改私密", style: .destructive) { completion(true) },
-                            ],
-                            onDismissWithoutAction: { completion(false) }
-                        )
-                    } else {
-                        completion(true)
-                    }
-                case .failure:
-                    completion(true)
-                }
-            }
-        }
-    }
 }
 
 extension BearyQuoteGate {

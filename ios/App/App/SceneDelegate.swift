@@ -4094,27 +4094,6 @@ final class BearyChromeViewController: UIViewController {
             presentDetail(entry: fetched, source: source)
             return
         }
-        if fetched.isFriendsOnly, let authorId = fetched.authorId, SessionManager.shared.isLoggedIn {
-            showToast(message: NSLocalizedString("common.opening", comment: ""))
-            BearyAPI.shared.fetchFollowState(userId: authorId) { [weak self] stateResult in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    // R22-A1：互关校验回包同样复核会话与日记 ID，旧会话的
-                    // 互关结论不得把旧篇放进新账号页面。
-                    guard fetched.id == request.entryId, self.isStillSameDetailSession(request) else { return }
-                    switch stateResult {
-                    case .success(let state)
-                        where (state.mutual ?? false) || ((state.following ?? false) && (state.followedBy ?? false)):
-                        self.presentDetail(entry: fetched, source: source)
-                    default:
-                        var placeholderEntry = fetched
-                        placeholderEntry.placeholder = true
-                        self.presentDetail(entry: placeholderEntry, source: source)
-                    }
-                }
-            }
-            return
-        }
         if fetched.isPublic == true {
             // 公开但定不出作者：无法署名作者行，按不存在处理（不递归）。
             // （含 stored 公开但已过期且定不出作者的篇：有效态为私密，同样不存在处理。）

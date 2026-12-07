@@ -63,47 +63,21 @@ private final class OnboardingPillView: UIView {
     }
 }
 
-// MARK: - 可见范围演示态（第 2 页静态列表与第 3 页分段切换共用）
+// MARK: - 可见范围演示态（第 2 页静态列表用；发布只走私密）
 
 private enum OnboardingVisibilityDemo: Int, CaseIterable {
     case `private` = 0
-    case friendsOnly = 1
-    case `public` = 2
 
     /// 官方图标资产名（beary-ui，仓库已核实）。
-    var iconName: String {
-        switch self {
-        case .private: return "icon_lock"
-        case .friendsOnly: return "icon_friends_lock"
-        case .public: return "icon_globe"
-        }
-    }
+    var iconName: String { "icon_lock" }
 
-    var title: String {
-        switch self {
-        case .private: return "私密"
-        case .friendsOnly: return NSLocalizedString("onboarding.visibility.friends_only_title", comment: "")
-        case .public: return "公开"
-        }
-    }
+    var title: String { "私密" }
 
     /// 副文案。
-    var subtitle: String {
-        switch self {
-        case .private: return "仅自己可见"
-        case .friendsOnly: return NSLocalizedString("onboarding.visibility.friends_only_description", comment: "")
-        case .public: return "所有人可见"
-        }
-    }
+    var subtitle: String { "仅自己可见" }
 
-    /// 状态标签：私密蓝 pill、公开橙 pill；仅好友墨字灰边 pill（规范：仅好友 pill 墨字灰底）。
-    var pillColor: UIColor {
-        switch self {
-        case .private: return BearyColors.blue
-        case .friendsOnly: return BearyColors.gray
-        case .public: return BearyColors.orange
-        }
-    }
+    /// 状态标签：私密蓝 pill。
+    var pillColor: UIColor { BearyColors.blue }
 
     var explain: String { subtitle }
 }
@@ -136,8 +110,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
     // 第 3 页演示态（只记本地选择，不产生真实回应；默认抱抱选中，预览口径）。
     private var selectedEmote: String = "hug"
-    // 第 3 页分段切换演示态（默认私密；只改示例，不调写接口、不改用户默认设置）。
-    private var selectedVisibility: OnboardingVisibilityDemo = .private
 
     // 第 4 页盖章态。
     private var stampShown = false
@@ -189,13 +161,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     // 第 3 页元素。
     private var emoteButtons: [String: UIButton] = [:]
     private var emoteViews: [String: BearyEmoteView] = [:]
-    private var capsulePill: OnboardingPillView?
-    private var capsuleIconView: UIImageView?
-    private var capsuleLabel: UILabel?
-    private var switchButtons: [OnboardingVisibilityDemo: UIButton] = [:]
-    private var switchLabels: [OnboardingVisibilityDemo: UILabel] = [:]
-    private var switchUnderlines: [OnboardingVisibilityDemo: UIView] = [:]
-    private var switchExplainLabel: UILabel?
 
     // 第 4 页元素。
     private var cheerBearHeight: NSLayoutConstraint?
@@ -806,7 +771,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
     // MARK: - 第 3 页
 
-    /// 第 3 页：演示日记卡（可变胶囊＋回应钮）＋分段切换＋说明。
+    /// 第 3 页：演示日记卡（可变胶囊＋回应钮）。
     private func buildPageThree() -> UIView {
         let page = UIView()
         let stack = UIStackView()
@@ -824,10 +789,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
         let (card, content) = makeDemoCard()
         demoCards.append(card)
-        let (pill, iconView, label) = makeCapsule(demo: selectedVisibility)
-        capsulePill = pill
-        capsuleIconView = iconView
-        capsuleLabel = label
+        let (pill, _, _) = makeCapsule(demo: .private)
         let dateRow = makeDateRow(capsule: pill)
         content.addArrangedSubview(dateRow)
         let line1 = makePlaceholderLine(fraction: 1.0)
@@ -872,88 +834,10 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         content.setCustomSpacing(22, after: line2)
         stack.addArrangedSubview(card)
 
-        // 分段切换（卡片下方）：等宽四栏、每栏内居中；选中加粗＋底部 2pt 墨色短线。
-        let switchContainer = buildVisibilitySwitch()
-        stack.addArrangedSubview(switchContainer)
-        let explain = makeLabel(size: 12.5, color: BearyColors.gray, alignment: .center)
-        explain.text = selectedVisibility.explain
-        switchExplainLabel = explain
-        stack.addArrangedSubview(explain)
-        stack.setCustomSpacing(13, after: switchContainer)
         applyEmoteSelection()
-        applyVisibilitySelection()
         return page
     }
 
-    private func buildVisibilitySwitch() -> UIView {
-        let container = UIView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        let row = UIStackView()
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.axis = .horizontal
-        row.distribution = .fillEqually
-        row.alignment = .fill
-        container.addSubview(row)
-        let bottomBorder = makeDivider()
-        container.addSubview(bottomBorder)
-        for demo in OnboardingVisibilityDemo.allCases {
-            let button = BearyHit44Button(type: .system)
-            button.translatesAutoresizingMaskIntoConstraints = false
-            button.tag = demo.rawValue
-            button.addTarget(self, action: #selector(visibilitySwitchTapped(_:)), for: .touchUpInside)
-            button.bearyAddPressFeedback()
-            // 图标＋文字横向居中。
-            let inner = UIStackView()
-            inner.translatesAutoresizingMaskIntoConstraints = false
-            inner.axis = .horizontal
-            inner.spacing = 5
-            inner.alignment = .center
-            let iconView = UIImageView()
-            iconView.translatesAutoresizingMaskIntoConstraints = false
-            iconView.image = BearyIconImages.image(named: demo.iconName, pointSize: 16)
-            iconView.tintColor = BearyColors.ink
-            let label = UILabel()
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.font = scaledFont(size: 14)
-            label.textColor = BearyColors.ink
-            label.text = demo.title
-            label.adjustsFontForContentSizeCategory = true
-            inner.addArrangedSubview(iconView)
-            inner.addArrangedSubview(label)
-            button.addSubview(inner)
-            // 选中下划线（2pt 墨色，左右各缩进 22%）。
-            let underline = UIView()
-            underline.translatesAutoresizingMaskIntoConstraints = false
-            underline.backgroundColor = BearyColors.ink
-            underline.isHidden = true
-            button.addSubview(underline)
-            NSLayoutConstraint.activate([
-                iconView.widthAnchor.constraint(equalToConstant: 16),
-                iconView.heightAnchor.constraint(equalToConstant: 16),
-                inner.centerXAnchor.constraint(equalTo: button.centerXAnchor),
-                inner.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-                underline.heightAnchor.constraint(equalToConstant: 2),
-                underline.widthAnchor.constraint(equalTo: button.widthAnchor, multiplier: 0.56),
-                underline.centerXAnchor.constraint(equalTo: button.centerXAnchor),
-                underline.bottomAnchor.constraint(equalTo: button.bottomAnchor),
-            ])
-            switchButtons[demo] = button
-            switchLabels[demo] = label
-            switchUnderlines[demo] = underline
-            row.addArrangedSubview(button)
-        }
-        NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: container.topAnchor),
-            row.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            row.heightAnchor.constraint(equalToConstant: 44),
-            bottomBorder.topAnchor.constraint(equalTo: row.bottomAnchor),
-            bottomBorder.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            bottomBorder.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            bottomBorder.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
-        return container
-    }
 
     // MARK: - 第 4 页
 
@@ -1067,7 +951,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private func pageTitle(_ page: Int) -> String {
         switch page {
         case 0: return NSLocalizedString("onboarding.title.page1", comment: "")
-        case 1: return NSLocalizedString("onboarding.title.page2", comment: "")
+        case 1: return NSLocalizedString("visibility.private", comment: "")
         case 2: return NSLocalizedString("onboarding.title.page3", comment: "")
         default: return NSLocalizedString("onboarding.title.page4", comment: "")
         }
@@ -1076,7 +960,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private func pageSubtitle(_ page: Int) -> String {
         switch page {
         case 0: return NSLocalizedString("onboarding.subtitle.page1", comment: "")
-        case 1: return NSLocalizedString("onboarding.subtitle.page2", comment: "")
+        case 1: return ""
         case 2: return "" // 第 3 页无副标题：与标题重复（2026-11-14 第 19 轮审计 B5 定版）。
         default: return NSLocalizedString("onboarding.subtitle.page4", comment: "")
         }
@@ -1484,28 +1368,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         }, completion: nil)
     }
 
-    @objc private func visibilitySwitchTapped(_ sender: UIButton) {
-        guard let demo = OnboardingVisibilityDemo(rawValue: sender.tag) else { return }
-        selectedVisibility = demo
-        applyVisibilitySelection()
-    }
 
-    /// 分段切换联动：切换按钮加粗＋下划线，卡片胶囊（图标／文字／描边色）与下方说明同步改。
-    private func applyVisibilitySelection() {
-        for (demo, button) in switchButtons {
-            let selected = demo == selectedVisibility
-            switchLabels[demo]?.font = scaledFont(size: 14, weight: selected ? .bold : .regular)
-            switchUnderlines[demo]?.isHidden = !selected
-            _ = button
-        }
-        if let pill = capsulePill, let iconView = capsuleIconView, let label = capsuleLabel {
-            iconView.image = BearyIconImages.image(named: selectedVisibility.iconName, pointSize: 12)
-            label.text = selectedVisibility.title
-            label.textColor = selectedVisibility == .private ? BearyColors.blue : BearyColors.deepOrangeText
-            pill.layer.bearyDynamicBorderColor = BearyColors.alpha(selectedVisibility.pillColor, 0.45)
-        }
-        switchExplainLabel?.text = selectedVisibility.explain
-    }
 
     // MARK: - 第 4 页光标与印章
 
@@ -1621,9 +1484,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         }
         for (_, button) in emoteButtons {
             button.layer.bearyDynamicBorderColor = BearyColors.ink
-        }
-        if let pill = capsulePill {
-            pill.layer.bearyDynamicBorderColor = BearyColors.alpha(selectedVisibility.pillColor, 0.45)
         }
         // 印章描边为固定橙，不随深浅变，无需重刷。
     }

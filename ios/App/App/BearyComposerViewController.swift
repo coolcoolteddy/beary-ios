@@ -443,27 +443,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 批 E 编辑态原位置快照（setupEditContent 首次回填时记下）：PUT 时与终态比对，
     /// 未动省略、改选发新值、清除发显式 null；新建模式恒为 nil。
     private var originalLocation: DiaryLocation?
-    /// 新建模式的 @ 对象（编辑模式经 selectedRecipient 改选，见 refreshRecipientRow 编辑分支）。
-    private var selectedRecipient: SearchUser? {
-        didSet { editorEditVersion += 1 }
-    }
     /// 新建模式的引用（编辑模式不用它，引用锁定，见 lockedQuote）。
     private var selectedQuote: SelectedQuote? {
-        didSet { editorEditVersion += 1 }
-    }
-    /// 编辑模式原 @ 展示名（未动时回填展示；改选/清除后以 selectedRecipient/editMentionCleared 为准）。
-    private var lockedRecipientName: String?
-    /// 编辑模式原 @ 用户 id（未动时 PUT 省略 mentioned_user_id，服务端保留原值）。
-    private var lockedMentionedUserId: Int?
-    /// 编辑模式已清除 @（且未重新选人）：PUT 显式清 mentioned_user_id。
-    private var editMentionCleared = false
-    /// iCity：新建编辑器可见性初值硬编码私密（false），不读 UserDefaults、不记住上次选择。
-    private var selectedVisibilityPublished = false {
-        didSet { editorEditVersion += 1 }
-    }
-    /// 好友第一期：仅好友档（与 published 互斥三态之一；
-    /// 菜单直选任一档即定格该档，不经过中间档）。
-    private var selectedVisibilityFriends = false {
         didSet { editorEditVersion += 1 }
     }
     /// 编辑模式的引用：初始为原值，可改可删（网页 PUT 同款：body 带新 quote_id；
@@ -489,13 +470,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 一并复位，防重试拉回已放弃的旧篇）。didTapRetryEditQuoteFetch 凭它
     /// 区分两种失败：有值 → 重拉检查点引用；为空 → 重拉被编日记补引用体。
     private var pendingCheckpointQuoteId: String?
-    /// C1：工具栏上方选择条：同一时刻最多展开一条（写给），nil=全部收起。
-    /// 心情/天气旧条带已删（见下），入口只走天气尖角弹出框（心情入口已删），不再走本值；
-    /// 旧附加栏三态随双重入口删除而整组拆除，不再有“附加栏撑着显示天气行”的压制状态机。
-    private enum ToolStrip {
-        case recipient
-    }
-    private var activeToolStrip: ToolStrip?
     /// C11：删图撤销缓冲（单槽，只留最近一次删除）：项本身不改字段（key/localFile/
     /// uploading/failed 原样保留），本地文件在提交前不删；10 秒内点撤销即按原位恢复。
     private struct PendingRemovedImage {
@@ -507,9 +481,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// C11：撤销保留时长（秒）。到期未撤销即彻底删除：本地文件删除、key 丢弃（不调
     /// 服务端，与旧直接删除同款孤 key 口径），撤销入口随之消失。
     private static let imageUndoSeconds: TimeInterval = 10
-    /// 草稿 pill / 写给选人钮的 present 在途标记（与 presentedViewController 守卫并用，防连点叠页）。
+    /// 草稿 pill 的 present 在途标记（与 presentedViewController 守卫并用，防连点叠页）。
     private var isDraftBoxPresenting = false
-    private var isRecipientPickerPresenting = false
     /// 图片编码走的后台串行队列（主线程只更新 UI）。
     /// 草稿整库读写不另起队列：一律走 BearyDraftStore.ioQueue（与草稿箱的
     /// saveAsync/deleteAsync 同一串行队列），旧读回写不再跨队列交错、不会把已删
@@ -757,9 +730,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             weather: selectedWeather,
             temperature: selectedTemperature,
             quoteId: (selectedQuote?.isDeleted == true) ? nil : selectedQuote?.entryId,
-            published: selectedVisibilityPublished ? 1 : 0,
-            visibility: selectedVisibilityPublished ? "public" : (selectedVisibilityFriends ? "friends" : "private"),
-            mentionedUserId: selectedRecipient?.id,
+            published: 0,
+            visibility: "private",
             title: headlineForCreate,
             tags: selectedTags,
             locationName: selectedLocation?.name,
@@ -1002,7 +974,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 2026-10-31：工具栏上方限时行已整组删除（行、开关、文案、约束全清）；
     /// 滚动区底锚直接走准备发布行档
     /// （见 updateScrollBottomAnchoring；行高 0 时即工具栏顶，2026-11-22 行由顶栏下方移到底部）。
-    private var scrollBottomToPublishRowConstraint: NSLayoutConstraint?
     private var scrollBottomToStripConstraint: NSLayoutConstraint?
     private var scrollBottomToViewConstraint: NSLayoutConstraint?
     /// 2026-10-29 第 27 项：回应面板（心情条）改锚小熊按钮本体——条底贴工具栏顶
@@ -1067,30 +1038,15 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 表情选择器是否正开着：弹窗下键盘回来会盖住弹窗下半与正文，
     /// 插图后键盘保持收起、表情直接落在可见的正文区；关弹窗后再点正文继续输。
     private var isEmotePickerOpen: Bool { emotePickerSheet?.view.window != nil }
-    private let recipientToolButton = BearyComposerToolButton(type: .system)
     private let quoteToolButton = BearyComposerToolButton(type: .system)
     /// 标签完整版（2026-11-18）：工具栏 # 钮（文字 #，无官方 hashtag 图标资产）；
     /// 点按弹标签选择器（见 didTapTagTool）。
     private let tagToolButton = BearyComposerToolButton(type: .system)
     private let draftPillButton = UIButton(type: .system)
-    /// 顶栏可见性钮（2026-10-30 建、2026-10-31 改三态、12b 改点开菜单）：锁＝私密、地球＝公开、
-    /// 点开系统 UIMenu 直选三档；取代正文区分段，为唯一可见性入口；
-    /// 编辑模式隐藏（编辑不改可见性）。
-    private let visibilityButton = UIButton(type: .system)
     /// 日记本钮：写日记时选本（系统 UIMenu 直选）；编辑模式隐藏（编辑不改归属）。
     private let bookButton = UIButton(type: .system)
     /// 本次写的日记归属的本 id；nil＝未分类，只活在本次编辑器会话里，退出即忘。
     private var selectedBookId: String?
-    /// 任务2：准备发布行——工具栏正上方固定行，正文非空的
-    /// “准备发布”态才显；四档直接平铺点选（不再只藏进顶栏可见性菜单）。
-    /// 2026-11-22 纵向位置修：此前在顶栏正下方，行一出现即把滚动区顶顶下 42pt、
-    /// 标题上方空出一大段（134 实测）；改到底部后只收滚动区底，标题不动。
-    private let publishVisibilityRow = UIStackView()
-    private let publishVisibilityChipRow = UIStackView()
-    private var publishVisibilityRowHeightConstraint: NSLayoutConstraint?
-    private var publishVisibilityButtons: [VisibilityChoice: BearyHit44Button] = [:]
-    /// 准备发布行高：chip 行 30 ＋上下边距各 6。
-    private static let publishVisibilityRowHeight: CGFloat = 42
     /// 底部元信息行（2026-11-18 定位重做，预览 v2）：引用卡下方、@ chips 行与
     /// 标签行上方（2026-11-27 起 @ 与标签行挪到内容栈最末）：定位钮（图钉＋地名，点按重开选地点面板）＋天气 chip
     /// （图标＋天气名＋气温，仅展示、不可点）。无地点时天气 chip 在左下角；
@@ -1107,11 +1063,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private let tagsStackView = UIStackView()
     /// Chip 行首行（只剩写给一枚；天气已移到底部元信息行）。
     private let selectedChipsFirstRow = UIStackView()
-    /// 审计 P1-8：选择条转场代次——每次 refreshToolStrip 显隐变化即 +1；旧转场
-    /// 的 completion 凭代次过期作废，不再碰视图，快速连点只收敛到最后状态。
-    private var toolStripTransitionGeneration = 0
     private let weatherChipButton = BearyHit44Button(type: .system)
-    private let recipientChipButton = BearyHit44Button(type: .system)
     // C11：删图撤销条（浮在工具栏上方，2026-11-27 改）：文案 + 撤销钮，10 秒到期自动消失并提交删除。
     private let imageUndoBar = UIView()
     private let imageUndoLabel = UILabel()
@@ -1137,20 +1089,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private let charGroupStack = UIStackView()
     private var charTrackLayer: CAShapeLayer?
     private var charProgressLayer: CAShapeLayer?
-    // @（写给区：仅已选 chip；无按篇通知行）
-    private let recipientSection = UIStackView()
-    private let recipientLine = UIStackView()
-    private let recipientChipView = UIView()
-    private let recipientChipAvatar = UIImageView()
-    private let recipientChipFallback = UILabel()
-    private let recipientChipName = UILabel()
-    private let recipientClearButton = BearyHit44Button(type: .system)
-    // 顶部 @ 提示行（顶栏下方固定行，写字时始终可见；点按同底部 chip，走 openToolStrip(.recipient)）。
-    private let mentionTopRow = UIView()
-    private let mentionTopPill = BearyHit44Button(type: .system)
-    private var mentionTopRowHeightConstraint: NSLayoutConstraint?
-    private var mentionTopName: String?
-    private static let mentionTopRowHeight: CGFloat = 44
     // 引用（lite 卡）+ 内嵌展开面板
     // C1：正文中部“引用一篇日记”全宽大按钮已删，引用入口改工具栏引用钮与时间线卡片右滑；
     // 无引用时 quoteSection 只剩隐藏的 lite 卡与已删行，栈自动塌掉不留空位。
@@ -1208,8 +1146,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         view.backgroundColor = BearyColors.bg
         buildLayout()
         buildTopBar()
-        buildPublishVisibilityRow()
-        buildMentionTopRow()
         // 109：内容栈首项为新标题输入区（见 buildHeadlineField），其下为正文。
         buildTextArea()
         buildImageRow()
@@ -1217,7 +1153,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         buildImageUndoBar()
         buildToolbarRow()
         buildStatusRow()
-        buildRecipientRow()
         buildQuoteSection()
         buildQuotePanel()
         // 底部元信息行（定位＋天气）见 buildMetaRow，须在 buildQuotePanel 之后建；
@@ -1458,17 +1393,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         contentStack.isLayoutMarginsRelativeArrangement = true
         contentStack.layoutMargins = UIEdgeInsets(top: BearySpace.lg, left: BearySpace.lg, bottom: BearySpace.md, right: BearySpace.lg)
         view.addSubview(topBar)
-        view.addSubview(publishVisibilityRow)
         view.addSubview(toolbarContainer)
         view.addSubview(toolStripStack)
-        view.addSubview(mentionTopRow)
         view.addSubview(scrollView)
         view.addSubview(transientBarContainer)
         scrollView.addSubview(contentView)
         contentView.addSubview(contentStack)
         // C1：正文从顶栏下方直接开始（scrollView 顶锚顶栏）；工具栏贴键盘上方，
-        // 选择条贴工具栏上方；scrollView 底锚三档切换（见 updateScrollBottomAnchoring），初始锚准备发布行顶（行高 0 时即工具栏顶）。
-        scrollBottomToPublishRowConstraint = scrollView.bottomAnchor.constraint(equalTo: publishVisibilityRow.topAnchor)
+        // 选择条贴工具栏上方；scrollView 底锚切换（见 updateScrollBottomAnchoring），初始锚选择条顶（条高 0 时即工具栏顶）。
         scrollBottomToStripConstraint = scrollView.bottomAnchor.constraint(equalTo: toolStripStack.topAnchor)
         scrollBottomToViewConstraint = scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         // B 修法：工具栏底锚两档在此建好（键盘档激活、自身档待命），见声明注释。
@@ -1476,9 +1408,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolbarBottomToSafeAreaConstraint = toolbarContainer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         toolbarBottomToKeyboardConstraint?.isActive = true
         toolbarBottomToSafeAreaConstraint?.isActive = false
-        // 2026-10-31：限时行已删，滚动区底锚初始即准备发布行档（新建/编辑同值，
-        // 后续由 updateScrollBottomAnchoring 按选择条/引用面板切换；原 48pt 限时行空间收回）。
-        scrollBottomToPublishRowConstraint?.isActive = true
+        // 滚动区底锚初始即选择条档（新建/编辑同值，后续由 updateScrollBottomAnchoring 切换）。
+        scrollBottomToStripConstraint?.isActive = true
         // 选择条：竖栈，现只剩写给区（心情条第 27 项、天气条补缺 P2-20 已先后脱离栈）；
         // 全藏时栈高为 0，不占位。左右与工具栏同宽（跟随居中 608）。
         toolStripStack.axis = .vertical
@@ -1510,39 +1441,18 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolbarWidthConstraint = toolbarContainer.widthAnchor.constraint(equalToConstant: 568)
         scrollCenterXConstraint = scrollView.centerXAnchor.constraint(equalTo: view.centerXAnchor)
         scrollWidthConstraint = scrollView.widthAnchor.constraint(equalToConstant: 600)
-        // 任务2：准备发布行高约束先建好（初值 0、不占位），显隐由
-        // refreshPublishVisibilityRow 改它；约束在 buildLayout 建、样式在
-        // buildPublishVisibilityRow 建，首帧布局前两者都已就位。
-        publishVisibilityRowHeightConstraint = publishVisibilityRow.heightAnchor.constraint(equalToConstant: 0)
-        // 顶部 @ 行高约束先建好（初值 0、不占位），显隐由 refreshMentionTopRow 改它；
-        // 约束在 buildLayout 建、样式在 buildMentionTopRow 建，首帧布局前两者都已就位。
-        mentionTopRowHeightConstraint = mentionTopRow.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBarLeadingConstraint!,
             topBarTrailingConstraint!,
             // v6：顶栏高 44，发布钮 36 居中后底部到分界线净留白 4（见 buildTopBar）。
             topBar.heightAnchor.constraint(equalToConstant: 44),
-            // 任务2：准备发布行——工具栏正上方固定行（无内容时高 0、不占位），
-            // 2026-11-22 纵向位置修：此前锚顶栏下方、滚动区顶锚它，正文非空行一出现
-            // 即把整块内容顶下 42pt（标题上方空出一大段，134 实测）；改到底部后
-            // 行出现只收滚动区底，标题与正文首行不动。左右跟滚动区走（居中 640 列下自动跟随），不另建列约束。
-            publishVisibilityRow.bottomAnchor.constraint(equalTo: toolbarContainer.topAnchor),
-            publishVisibilityRow.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
-            publishVisibilityRow.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
-            publishVisibilityRowHeightConstraint!,
-            // 顶部 @ 行：顶栏正下方固定行（无收件人时高 0、不占位），滚动区顶锚它；
-            // 左右跟滚动区走（居中 640 列下自动跟随），不另建列约束。
-            mentionTopRow.topAnchor.constraint(equalTo: topBar.bottomAnchor),
-            mentionTopRow.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
-            mentionTopRow.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
-            mentionTopRowHeightConstraint!,
-            scrollView.topAnchor.constraint(equalTo: mentionTopRow.bottomAnchor),
+            scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
             toolbarBottomToKeyboardConstraint!,
             toolStripStack.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
             toolStripStack.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),
-            // 选择条底贴准备发布行顶（行高 0 时即工具栏顶；2026-11-22 随行移到底部改锚，原直接贴工具栏顶）。
-            toolStripStack.bottomAnchor.constraint(equalTo: publishVisibilityRow.topAnchor),
+            // 选择条底贴工具栏顶。
+            toolStripStack.bottomAnchor.constraint(equalTo: toolbarContainer.topAnchor),
             // 浮条容器：左右跟工具栏同宽；底边与工具栏顶边留 12pt
             //（2026-11-27 Li 定：跟 toolRowTopToSeparator 的 12pt 一致，约束定死；工具栏底锚键盘顶，键盘升起时浮条一起抬，间隙不变）。
             transientBarContainer.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
@@ -1632,11 +1542,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         let targetSize = CGSize(width: fittingWidth, height: UIView.layoutFittingCompressedSize.height)
         let fitted = contentStack.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        // 顶部 @ 行不在内容栈里：出现时 sheet 高另加它。
-        let mentionTopHeight = mentionTopRow.isHidden ? 0 : Self.mentionTopRowHeight
-        // 任务2：准备发布行同样不在内容栈里：出现时 sheet 高另加它。
-        let publishVisibilityHeight = publishVisibilityRow.isHidden ? 0 : (publishVisibilityRowHeightConstraint?.constant ?? 0)
-        let total = fitted.height + 44 + toolbarHeight + mentionTopHeight + publishVisibilityHeight
+        let total = fitted.height + 44 + toolbarHeight
         guard abs(preferredContentSize.height - total) > 0.5 else {
             return
         }
@@ -1743,20 +1649,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         draftPillButton.bearyAddPressFeedback()
         draftPillButton.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(draftPillButton)
-        // 顶栏可见性钮：纯图标 24pt 墨色、44pt 热区，紧贴发布钮左侧（间距 8，与现行顶栏钮间距一致）；
-        // 编辑模式隐藏（编辑不改可见性），图标随 selectedVisibilityPublished 走（见 refreshVisibilityButton）。
-        visibilityButton.setImage(BearyIconImages.image(named: "icon_lock", pointSize: 24), for: .normal)
-        visibilityButton.tintColor = BearyColors.ink
-        visibilityButton.accessibilityLabel = "可见性"
-        visibilityButton.accessibilityHint = NSLocalizedString("composer.visibility.hint", comment: "")
-        // 12b：点开菜单直选，取代 #596 的点按四态循环（循环入口整段删除，不留两套入口）。
-        // 系统 UIMenu（不自绘）：菜单内容由 refreshVisibilityButton 按当前档重建，当前档打勾。
-        visibilityButton.menu = makeVisibilityMenu()
-        visibilityButton.showsMenuAsPrimaryAction = true
-        visibilityButton.bearyAddPressFeedback()
-        visibilityButton.translatesAutoresizingMaskIntoConstraints = false
-        visibilityButton.isHidden = isEditMode
-        topBar.addSubview(visibilityButton)
         // 顶栏日记本钮：纯图标 24pt 墨色、44pt 热区，紧贴发布钮左侧（间距 8，
         // 与现行顶栏钮间距一致）；编辑模式隐藏（编辑不改归属），菜单由
         // refreshBookMenu 按本列表重建，当前本打勾。
@@ -1775,7 +1667,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         titleLabelCenterYConstraint = titleCenterY
         // 返回按钮统一（第 3 组）：标题按顶栏中心线居中，左右不等式防重叠、
         // 窄屏先截断标题；副标题与主标题同居中。
-        // 几何注：新建态右组（草稿 44＋可见性 44＋发布约 100，含间距约 204）
+        // 几何注：新建态右组（草稿 44＋发布约 100，含间距约 160）
         // 远宽于左侧返回钮 44，标题真居中会压住草稿钮；故居中约束只取
         // defaultHigh——能居中时居中（编辑态无可见性钮，完全居中），撞上时
         // 左移避让、不重叠、不断约束；两侧不等式仍为 required。
@@ -1790,17 +1682,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             titleCenterX,
             titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: cancelButton.trailingAnchor, constant: 8),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: draftPillButton.leadingAnchor, constant: -8),
-            // 顶栏右上角四钮间距（样式规格定版）：钮间 gap 统一 8（草稿—可见性、可见性—日记本、
+            // 顶栏右上角三钮间距（样式规格定版）：钮间 gap 统一 8（草稿—日记本、
             // 日记本—发布、编辑态草稿—发布同口径）；右沿留白仍 16，与左沿关闭钮对称口径不变。
-            visibilityButton.trailingAnchor.constraint(equalTo: bookButton.leadingAnchor, constant: -8),
-            visibilityButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            visibilityButton.widthAnchor.constraint(equalToConstant: 44),
-            visibilityButton.heightAnchor.constraint(equalToConstant: 44),
             bookButton.trailingAnchor.constraint(equalTo: publishButton.leadingAnchor, constant: -8),
             bookButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             bookButton.widthAnchor.constraint(equalToConstant: 44),
             bookButton.heightAnchor.constraint(equalToConstant: 44),
-            draftPillButton.trailingAnchor.constraint(equalTo: isEditMode ? publishButton.leadingAnchor : visibilityButton.leadingAnchor, constant: -8),
+            draftPillButton.trailingAnchor.constraint(equalTo: isEditMode ? publishButton.leadingAnchor : bookButton.leadingAnchor, constant: -8),
             draftPillButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             draftPillButton.heightAnchor.constraint(equalToConstant: 44),
             publishButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -16),
@@ -1825,15 +1713,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         draftPillWidth.isActive = true
         draftPillWidthConstraint = draftPillWidth
         refreshDraftPillWidth()
-        refreshVisibilityButton()
         refreshBookMenu()
         // 草稿 pill 抗压钉死（2026-10-29）：99 包真机上 pill 在工具栏右端完全不渲染，
         // 静态排查已排除隐藏/移除/宽度为 0/溢出；剩余疑似布局引擎在某次布局中压没了它，
         // 故把水平抗压提到 required，让标题先截断而不是 pill 被压没。
         draftPillButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // 窄屏 5 项之 2：可见性钮同为固定 44 图标钮，抗压亦钉死，与草稿 pill
-        // 同口径——窄屏先压的只能是已降到 749 的标题，不是图标钮。
-        visibilityButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         // 日记本钮同为固定 44 图标钮，抗压同款钉死。
         bookButton.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
@@ -2216,226 +2100,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         textView.selectedRange = NSRange(location: location, length: length)
     }
 
-    // 顶部 @ 提示行：顶栏下方固定 44 高行，内一条与底部 chip 同款的 surface2 条
-    //（13 字、“提到 昵称”、圆角 pill）；有收件人才出现，写字时不随正文滚动；
-    //点按同底部 chip，走 openToolStrip(.recipient)，在选人条里清除/重选；
-    //引用面板打开时同其他编辑器 chrome 一并隐藏。
-    private func buildMentionTopRow() {
-        mentionTopRow.translatesAutoresizingMaskIntoConstraints = false
-        mentionTopRow.isHidden = true
-        mentionTopPill.translatesAutoresizingMaskIntoConstraints = false
-        mentionTopPill.titleLabel?.font = BearyDynamicType.secondaryFont()
-        mentionTopPill.titleLabel?.numberOfLines = 1
-        mentionTopPill.titleLabel?.lineBreakMode = .byTruncatingTail
-        mentionTopPill.setTitleColor(BearyColors.ink, for: .normal)
-        mentionTopPill.backgroundColor = BearyColors.surface2
-        mentionTopPill.layer.cornerRadius = 999
-        mentionTopPill.layer.masksToBounds = true
-        mentionTopPill.contentHorizontalAlignment = .left
-        mentionTopPill.contentEdgeInsets = BearySpacing.chipInsets
-        mentionTopPill.addTarget(self, action: #selector(didTapMentionTopRow), for: .touchUpInside)
-        mentionTopPill.bearyAddPressFeedback()
-        mentionTopRow.addSubview(mentionTopPill)
-        NSLayoutConstraint.activate([
-            mentionTopPill.leadingAnchor.constraint(equalTo: mentionTopRow.leadingAnchor, constant: 16),
-            mentionTopPill.trailingAnchor.constraint(equalTo: mentionTopRow.trailingAnchor, constant: -16),
-            mentionTopPill.centerYAnchor.constraint(equalTo: mentionTopRow.centerYAnchor),
-            mentionTopPill.heightAnchor.constraint(equalToConstant: 30),
-        ])
-    }
 
-    // MARK: - @（写给区：仅已选 chip；空态虚线“@ 谁”钮已删，未选时本区塌为 0 高；
-    // 只选一人、不可 @ 自己；@ 提醒无按篇开关；编辑模式可改选可清除，见 refreshRecipientRow 编辑分支）
 
-    private func buildRecipientRow() {
-        recipientSection.axis = .vertical
-        recipientSection.spacing = 8
-        recipientSection.alignment = .fill
-        recipientLine.axis = .horizontal
-        recipientLine.spacing = 8
-        recipientLine.alignment = .center
-        // 已选 chip：黑白灰新标准改灰底（与内容区 chip 同口径）；原橙 13% 混色已删。
-        recipientChipView.backgroundColor = BearyColors.surface2
-        recipientChipView.layer.cornerRadius = 15
-        recipientChipView.layer.masksToBounds = true
-        // 胶囊只取内容宽（搜索 pill #1869 同款 bug）：recipientLine 是 .fill
-        // 横栈、行内只有这一枚 chip，无贴紧度时剩余宽度全被胶囊吸走、拉满整行。
-        recipientChipView.setContentHuggingPriority(.required, for: .horizontal)
-        recipientChipView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        recipientChipAvatar.contentMode = .scaleAspectFill
-        recipientChipAvatar.clipsToBounds = true
-        recipientChipAvatar.layer.cornerRadius = 11
-        recipientChipAvatar.layer.masksToBounds = true
-        recipientChipFallback.font = UIFont.boldSystemFont(ofSize: 12)
-        recipientChipFallback.textColor = BearyColors.ink
-        // 首字头像占位与页底同色（跟首页 bg 走，深纯黑／浅白），不再铺 surface 灰块。
-        recipientChipFallback.backgroundColor = BearyColors.bg
-        recipientChipFallback.textAlignment = .center
-        recipientChipFallback.layer.cornerRadius = 11
-        recipientChipFallback.layer.masksToBounds = true
-        recipientChipName.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
-        recipientChipName.textColor = BearyColors.ink
-        // I6：写给 chip 清除改用 icon_close 资产（不再用文字 ×）。
-        // D-G8：网页 .addr-x 图标 11px（钮框仍 18），原 12 改 11。
-        recipientClearButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 11), for: .normal)
-        recipientClearButton.tintColor = BearyColors.gray
-        recipientClearButton.backgroundColor = BearyColors.alpha(BearyColors.ink, 0.10)
-        recipientClearButton.layer.cornerRadius = 9
-        recipientClearButton.layer.masksToBounds = true
-        recipientClearButton.addTarget(self, action: #selector(didTapClearRecipient), for: .touchUpInside)
-        recipientClearButton.bearyAddPressFeedback()
-        recipientSection.translatesAutoresizingMaskIntoConstraints = false
-        recipientLine.translatesAutoresizingMaskIntoConstraints = false
-        recipientChipView.translatesAutoresizingMaskIntoConstraints = false
-        recipientChipAvatar.translatesAutoresizingMaskIntoConstraints = false
-        recipientChipFallback.translatesAutoresizingMaskIntoConstraints = false
-        recipientChipName.translatesAutoresizingMaskIntoConstraints = false
-        recipientClearButton.translatesAutoresizingMaskIntoConstraints = false
-        toolStripStack.addArrangedSubview(recipientSection)
-        recipientSection.isHidden = true
-        recipientSection.addArrangedSubview(recipientLine)
-        recipientLine.addArrangedSubview(recipientChipView)
-        recipientChipView.addSubview(recipientChipAvatar)
-        recipientChipView.addSubview(recipientChipFallback)
-        recipientChipView.addSubview(recipientChipName)
-        recipientChipView.addSubview(recipientClearButton)
-        NSLayoutConstraint.activate([
-            recipientChipAvatar.leadingAnchor.constraint(equalTo: recipientChipView.leadingAnchor, constant: 4),
-            recipientChipAvatar.centerYAnchor.constraint(equalTo: recipientChipView.centerYAnchor),
-            recipientChipAvatar.widthAnchor.constraint(equalToConstant: 22),
-            recipientChipAvatar.heightAnchor.constraint(equalToConstant: 22),
-            recipientChipFallback.leadingAnchor.constraint(equalTo: recipientChipView.leadingAnchor, constant: 4),
-            recipientChipFallback.centerYAnchor.constraint(equalTo: recipientChipView.centerYAnchor),
-            recipientChipFallback.widthAnchor.constraint(equalToConstant: 22),
-            recipientChipFallback.heightAnchor.constraint(equalToConstant: 22),
-            recipientChipName.leadingAnchor.constraint(equalTo: recipientChipView.leadingAnchor, constant: 33),
-            recipientChipName.centerYAnchor.constraint(equalTo: recipientChipView.centerYAnchor),
-            recipientClearButton.leadingAnchor.constraint(equalTo: recipientChipName.trailingAnchor, constant: 7),
-            recipientClearButton.trailingAnchor.constraint(equalTo: recipientChipView.trailingAnchor, constant: -4),
-            recipientClearButton.centerYAnchor.constraint(equalTo: recipientChipView.centerYAnchor),
-            recipientClearButton.widthAnchor.constraint(equalToConstant: 18),
-            recipientClearButton.heightAnchor.constraint(equalToConstant: 18),
-            recipientChipView.heightAnchor.constraint(equalToConstant: 30),
-        ])
-        refreshRecipientRow()
-    }
 
-    /// @ 行状态：新建未选 → 区内无内容（高度塌为 0）；新建已选 → chip + ×；
-    /// 编辑模式 → 可改选可清除：已清除且未重选 → 区内无内容；已改选 → 新 chip + ×；
-    /// 未动 → 原 @ chip + ×；编辑且无 @ → 区内无内容。
-    private func refreshRecipientRow() {
-        if isEditMode {
-            if editMentionCleared, selectedRecipient == nil {
-                recipientChipView.isHidden = true
-            } else if let user = selectedRecipient {
-                let name: String
-                if let display = user.displayName {
-                    name = display
-                } else if let handle = user.handle {
-                    name = handle
-                } else {
-                    name = "用户"
-                }
-                // handle 自带 @（如 @user11）：显示前去掉开头的 @ 再由胶囊补一个，
-                // 否则成 @@；fallback 首字母同理（否则显示 "@"）。只改显示，不动服务端数据。
-                let shownName = name.hasPrefix("@") ? String(name.dropFirst()) : name
-                recipientChipView.isHidden = false
-                if let avatarPath = user.avatarUrl, let url = BearyImageURLs.avatarURL(avatarPath) {
-                    recipientChipAvatar.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 22 * UIScreen.main.scale)
-                    recipientChipAvatar.isHidden = false
-                    recipientChipFallback.isHidden = true
-                } else {
-                    recipientChipAvatar.isHidden = true
-                    recipientChipFallback.isHidden = false
-                    recipientChipFallback.text = String(shownName.prefix(1)).uppercased()
-                }
-                recipientChipName.text = "@" + shownName
-                recipientClearButton.isHidden = false
-            } else if let name = lockedRecipientName {
-                // 同上：locked 名也可能带 @，显示前去掉再补一个。
-                let shownName = name.hasPrefix("@") ? String(name.dropFirst()) : name
-                recipientChipView.isHidden = false
-                recipientChipAvatar.isHidden = true
-                recipientChipFallback.isHidden = false
-                recipientChipFallback.text = String(shownName.prefix(1)).uppercased()
-                recipientChipName.text = "@" + shownName
-                recipientClearButton.isHidden = false
-            } else {
-                recipientChipView.isHidden = true
-            }
-            refreshSelectedChips()
-            return
-        }
-        if let user = selectedRecipient {
-            let name: String
-            if let display = user.displayName {
-                name = display
-            } else if let handle = user.handle {
-                name = handle
-            } else {
-                name = "用户"
-            }
-            // 同上：handle 自带 @，显示前去掉再补一个，否则成 @@。
-            let shownName = name.hasPrefix("@") ? String(name.dropFirst()) : name
-            recipientChipView.isHidden = false
-            if let avatarPath = user.avatarUrl, let url = BearyImageURLs.avatarURL(avatarPath) {
-                recipientChipAvatar.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 22 * UIScreen.main.scale)
-                recipientChipAvatar.isHidden = false
-                recipientChipFallback.isHidden = true
-            } else {
-                recipientChipAvatar.isHidden = true
-                recipientChipFallback.isHidden = false
-                recipientChipFallback.text = String(shownName.prefix(1)).uppercased()
-            }
-            recipientChipName.text = "@" + shownName
-            recipientClearButton.isHidden = false
-        } else {
-            recipientChipView.isHidden = true
-        }
-        refreshSelectedChips()
-    }
 
-    @objc private func didTapPickRecipient() {
-        // iCity：编辑模式也可改选 @（旧“编辑锁定”已废）；不可 @ 自己由选人器自过滤。
-        // presented 守卫 + 在途标记（E4-3）：连点不叠开两个选人器。
-        if presentedViewController != nil || isRecipientPickerPresenting { return }
-        isRecipientPickerPresenting = true
-        let picker = BearyRecipientPickerViewController()
-        // 键盘已弹起时打开选人器：编辑器键盘高传给选人器做初始抬升——此时切
-        // first responder 不发 WillShow，不传则搜索框会被键盘盖住（见选人器
-        // applyInitialKeyboardLiftIfNeeded）；键盘没起时传 0，走正常通知路径。
-        picker.initialKeyboardHeight = currentKeyboardHeight
-        picker.onPick = { [weak self] user in
-            guard let self = self else { return }
-            self.selectedRecipient = user
-            self.editMentionCleared = false
-            self.refreshRecipientRow()
-            self.updatePublishState()
-            // 选完人立即打开写给条：只刷新时 activeToolStrip 仍不是 .recipient，
-            // 显隐门控会把整栈藏住、底部 @ 条选完人不出现；openToolStrip 先收框、
-            // 置 activeToolStrip = .recipient 再刷新。
-            self.openToolStrip(.recipient)
-            // 网页选人即 saveDraftQuiet 立即落盘，不走防抖（500ms 内杀 App 会丢改动）。
-            self.saveDraftNow()
-        }
-        // 系统 sheet 呈现（见 BearySystemSheet）：present 即置 presentedViewController，
-        // 连点仍由上方守卫挡住，在途标记随即清掉。
-        BearySystemSheet.present(picker, from: self)
-        isRecipientPickerPresenting = false
-    }
-
-    @objc private func didTapClearRecipient() {
-        // iCity：编辑模式可清除 @——已改选过则清改选，否则记 editMentionCleared（PUT 显式清）。
-        if isEditMode, selectedRecipient == nil {
-            editMentionCleared = true
-        } else {
-            selectedRecipient = nil
-        }
-        refreshRecipientRow()
-        refreshToolStrip()
-        saveDraftNow()
-        updatePublishState()
-    }
 
     // MARK: - 引用 lite 卡（网页 diaryCardLite：头像 40 + 名 + 正文 + 图片 +
     // 外层 ×（fixall-composer：卡已复用共享卡，× 在 wrap 层）；
@@ -2876,98 +2544,19 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         contentStack.setCustomSpacing(quotePanel.isHidden ? 0 : 16, after: quotePanel)
     }
 
-    /// C1：scrollView 底锚两档切换——选择条展开时锚选择条顶（条不盖住正文尾部）；
-    /// 其余时锚工具栏顶。引用面板现为通顶底 sheet（不在滚动区里），不再占一档；
-    /// 改锚只发生在选择条刷新（refreshToolStrip）。
-    /// 2026-10-31：限时行已删，原“锚限时行顶”档并入工具栏档（心情/天气旧条带
-    /// 已删、入口只走弹出框，不再为其预留行高；新建态滚动区因此下探 48pt）。
+    /// C1：scrollView 底锚——准备发布行已删，滚动区底恒锚选择条顶
+    /// （条高恒为 0，即工具栏顶）。
     private func updateScrollBottomAnchoring() {
-        let otherStripOpen = activeToolStrip != nil
-        scrollBottomToPublishRowConstraint?.isActive = !otherStripOpen
-        scrollBottomToStripConstraint?.isActive = otherStripOpen
+        scrollBottomToStripConstraint?.isActive = true
         scrollBottomToViewConstraint?.isActive = false
     }
 
-    /// 12b：编辑器可见性菜单（系统 UIMenu，不自绘新组件；时间线筛子走系统
-    /// actionSheet，本处用 UIMenu 因其原生支持当前档打勾，且锚在钮上、iPad 无需另配 popover）。
-    /// 三档直选，取代 #596 的点按四态循环；三档文案与图标沿用现行（私密/仅好友/公开，
-    /// 锁/双人锁/地球，不新造样式、不改文案）。
-    /// 当前档仍列出，点按即无操作返回（与时间线筛子“当前档点按无操作”口径一致）。
-    private func makeVisibilityMenu() -> UIMenu {
-        let current = currentVisibilityChoice()
-        let items: [(title: String, icon: String, choice: VisibilityChoice)] = [
-            ("私密", "icon_lock", .privateTier),
-            ("仅好友", "icon_friends_lock", .friendsTier),
-            ("公开", "icon_globe", .publicTier),
-        ]
-        let actions = items.map { item in
-            UIAction(title: item.title, image: BearyIconImages.image(named: item.icon, pointSize: 24), state: item.choice == current ? .on : .off) { [weak self] _ in
-                self?.applyVisibilityChoice(item.choice)
-            }
-        }
-        return UIMenu(title: "可见性", children: actions)
-    }
 
 
-    /// 两旗标折叠成的当前档：仅好友，其次公开，其余私密。
-    private func currentVisibilityChoice() -> VisibilityChoice {
-        if selectedVisibilityFriends {
-            return .friendsTier
-        } else if selectedVisibilityPublished {
-            return .publicTier
-        } else {
-            return .privateTier
-        }
-    }
 
-    // case 名避开 private/public 关键字（不用反引号转义，省一处解析风险）。
-    private enum VisibilityChoice {
-        case privateTier, friendsTier, publicTier
-    }
 
-    /// 菜单选档：只写两旗标，其余逻辑一律不动——发布门禁（didTapPublish 只认
-    /// published 档，故仅好友不触发“一并公开”询问）、草稿恢复、快照生成均读旗标。
-    private func applyVisibilityChoice(_ choice: VisibilityChoice) {
-        guard choice != currentVisibilityChoice() else { return }
-        switch choice {
-        case .privateTier:
-            selectedVisibilityPublished = false
-            selectedVisibilityFriends = false
-        case .friendsTier:
-            selectedVisibilityPublished = false
-            selectedVisibilityFriends = true
-        case .publicTier:
-            selectedVisibilityPublished = true
-            selectedVisibilityFriends = false
-        }
-        refreshVisibilityButton()
-        scheduleDraftSave()
-    }
 
-    /// 顶栏标题：新建「新日记」／编辑「编辑日记」。
-    /// 调用点：refreshVisibilityButton 末尾（一切改旗标的路径都经它：
-    /// 菜单选档、草稿恢复、清空重开）。
-    private func refreshTopTitle() {
-        titleLabel.text = isEditMode ? "编辑日记" : "新日记"
-    }
 
-    /// 顶栏可见性钮图标：锁＝私密、双人锁＝仅好友（官方 icon_friends_lock）、地球＝公开；
-    /// 可用态只由发布冻结（refreshPublishingInputFreeze）管，本函数不动 isEnabled。
-    /// 菜单随钮状态重建：草稿恢复/清空/门禁回写等一切调本函数的路径都会同步菜单打勾。
-    private func refreshVisibilityButton() {
-        if selectedVisibilityFriends {
-            visibilityButton.setImage(BearyIconImages.image(named: "icon_friends_lock", pointSize: 24), for: .normal)
-            visibilityButton.accessibilityValue = "仅好友"
-        } else {
-            let published = selectedVisibilityPublished
-            visibilityButton.setImage(BearyIconImages.image(named: published ? "icon_globe" : "icon_lock", pointSize: 24), for: .normal)
-            visibilityButton.accessibilityValue = published ? "公开" : "私密"
-        }
-        visibilityButton.menu = makeVisibilityMenu()
-        // 任务2：选档变化时准备发布行 chip 选中态同步变。
-        refreshPublishVisibilityRow()
-        refreshTopTitle()
-    }
 
     /// 日记本菜单：未分类＋各本（当前本打勾）＋新建日记本；菜单随本列表重建。
     private func makeBookMenu() -> UIMenu {
@@ -3163,19 +2752,15 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 old.button.backgroundColor = isSelectedRow ? BearyColors.alpha(BearyColors.ink, 0.08) : .clear
                 continue
             }
-            // 审计 P0-2：选择引用加卡片同款 viewer 门控——赞过/收藏 tab 里翻回私密的
-            // 他人日记不得出全文：只显占位行、不可选（作者本人或有效公开才出全文行）。
-            // 审计 26-12：仅好友档例外——先占位、互关确认后补全文行（见
-            // requestQuoteFriendsOnlyAccess，与草稿恢复 :8645 同口径），预览与选择
-            // 共用同一道门，未确认前一律 fail-closed 留占位。
+            // 审计 P0-2：选择引用加卡片同款 viewer 门控——他人日记不得出全文：
+            // 只显占位行、不可选（作者本人或有效公开才出全文行）。
+            // 审计 26-12：仅好友档无例外——本地版面板只进本人日记，非作者非公开行
+            // 一律只显占位行、不可选（fail-closed），不再走互关校验。
             // 占位主句与引用卡新口径一致（私密档“该日记已设为私密”；仅好友档走 10a 定版
             // “该日记仅好友可见”；picker 行无 published_at 可靠区分，不挂“已转”提醒句）。
             let viewerId = SessionManager.shared.currentUser?.id
             let quoteIsAuthor = entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId)
-            if !quoteIsAuthor && entry.isPublic != true && !quoteFriendsOnlyAllowedEntryIds.contains(entry.id ?? "") {
-                if entry.isFriendsOnly {
-                    requestQuoteFriendsOnlyAccess(entry: entry)
-                }
+            if !quoteIsAuthor && entry.isPublic != true {
                 let lockedButton = UIButton(type: .custom)
                 lockedButton.translatesAutoresizingMaskIntoConstraints = false
                 lockedButton.isEnabled = false
@@ -3513,43 +3098,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         updatePreferredContentSize()
     }
 
-    /// 引用面板仅好友行互关校验（与草稿恢复 verifyRestoredQuote :8645 同口径：
-    /// fetchFollowState 的 mutual，或 following＋followedBy 双向；其余一律
-    /// fail-closed）。发起时拍鉴权快照（authEpoch＋authAccountId，BearyQuoteGate
-    /// r29-5 同口径），回包失配不解锁；确认互关后记入允许集并重渲当前 tab，
-    /// 占位行即升为全文可选行。非互关／失败／面板已关／行已不在列表时不动作。
-    private func requestQuoteFriendsOnlyAccess(entry: Entry) {
-        guard SessionManager.shared.isLoggedIn,
-              let authorId = entry.authorId,
-              let entryId = entry.id, !entryId.isEmpty,
-              !quoteFriendsOnlyAllowedEntryIds.contains(entryId),
-              !quoteFriendsOnlyPendingEntryIds.contains(entryId) else { return }
-        quoteFriendsOnlyPendingEntryIds.insert(entryId)
-        let requestEpoch = BearyAPI.shared.authEpoch
-        let requestAccountId = BearyAPI.shared.authAccountId
-        BearyAPI.shared.fetchFollowState(userId: authorId) { [weak self] stateResult in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.quoteFriendsOnlyPendingEntryIds.remove(entryId)
-                guard requestEpoch == BearyAPI.shared.authEpoch,
-                      requestAccountId == BearyAPI.shared.authAccountId else { return }
-                let mutual: Bool = {
-                    if case .success(let state) = stateResult {
-                        return (state.mutual ?? false) || ((state.following ?? false) && (state.followedBy ?? false))
-                    }
-                    return false
-                }()
-                guard mutual else { return }
-                self.quoteFriendsOnlyAllowedEntryIds.insert(entryId)
-                guard self.quotePanelOpen else { return }
-                if let cached = self.quotePanelCachedEntries, cached.contains(where: { $0.id == entryId }) {
-                    self.renderQuotePanelRows(entries: cached)
-                } else if self.quotePanelRowEntries.contains(where: { $0.id == entryId }) {
-                    self.renderQuotePanelRows(entries: self.quotePanelRowEntries)
-                }
-            }
-        }
-    }
     /// 第一轮 19：引用行复用判定——行渲染读到的可见字段任一不同即重建该行。
     /// （选中态另由调用处比对：行钮 isSelected 翻了也重建。）
     private func quotePanelRowNeedsRebuild(old: Entry, new: Entry) -> Bool {
@@ -3590,13 +3138,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 审计 P2-24：引用面板已播入场行的键集（搜索页 lastResultRowKeys 同口径）——
     /// 换 tab 重建时只播新 key 行，已播行不重播；面板每次打开时清空（见 setQuotePanelOpen）。
     private var quotePanelAnimatedRowKeys: Set<String> = []
-    /// 审计 26-12：本轮编辑器内已验互关的仅好友引用篇 id 集——行渲染门控
-    /// 的同步放行依据（异步校验见 requestQuoteFriendsOnlyAccess；未登录／
-    /// 失败／非互关一律不进集，fail-closed）。
-    private var quoteFriendsOnlyAllowedEntryIds: Set<String> = []
-    /// 审计 26-12：仅好友互关校验在途篇 id 集——重渲时不重复发起同一篇的
-    /// 请求（fetchFollowState 本身亦按作者去重在途请求）。
-    private var quoteFriendsOnlyPendingEntryIds: Set<String> = []
 
     /// 112：图条点按 → 按宿主行钮走同一选篇路径（图条是 UIScrollView 子视图，
     /// 点按默认落不到行钮；横滑仍由 pan 接管，点按与滑动不冲突）。
@@ -4502,16 +4043,15 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 视频日记：图片钮后第 2 位（icon_video 在官方手绘包内已有），
         // 与图片钮同款 24pt＋Hit44＋按压反馈；点按先过 Plus 门（见 didTapAddVideo）。
         configureToolButton(button: videoToolButton, icon: BearyIconImages.image(named: "icon_video", pointSize: 24), label: NSLocalizedString("composer.video.add", comment: ""), action: #selector(didTapAddVideo))
-        // 左组顺序：图片 → 视频 → 引用 → 定位 → @ → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；天气钮已删，天气自动显示在底部元信息行）。
+        // 左组顺序：图片 → 视频 → 引用 → 定位 → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；天气钮已删，天气自动显示在底部元信息行）。
         configureToolButton(button: locationToolButton, icon: BearyLocationIcon.image(pointSize: 24), label: NSLocalizedString("timeline.composer.add_location", comment: ""), action: #selector(didTapLocationTool))
         configureToolButton(button: emoteToolButton, icon: BearyIconImages.image(named: "icon_mood", pointSize: 24), label: NSLocalizedString("emote_picker.composer_title", comment: ""), action: #selector(didTapEmoteTool))
-        configureToolButton(button: recipientToolButton, icon: BearyIconImages.image(named: "icon_at", pointSize: 24), label: NSLocalizedString("timeline.composer.mention", comment: ""), action: #selector(didTapRecipientTool))
         configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
         configureToolButton(button: tagToolButton, icon: BearyIconImages.image(named: "icon_tag", pointSize: 24), label: NSLocalizedString("timeline.composer.add_tag", comment: ""), action: #selector(didTapTagTool))
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
         toolbarSeparator.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
-        for button in [imageToolButton, videoToolButton, quoteToolButton, locationToolButton, recipientToolButton, tagToolButton, emoteToolButton] {
+        for button in [imageToolButton, videoToolButton, quoteToolButton, locationToolButton, tagToolButton, emoteToolButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             button.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -4560,7 +4100,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolRow.addArrangedSubview(videoToolButton)
         toolRow.addArrangedSubview(quoteToolButton)
         toolRow.addArrangedSubview(locationToolButton)
-        toolRow.addArrangedSubview(recipientToolButton)
         toolRow.addArrangedSubview(tagToolButton)
         toolRow.addArrangedSubview(emoteToolButton)
         // v6-5：字数圆环并进左侧图标组——不再被 spacer 顶到右端；圆环本身不是按钮，
@@ -4716,133 +4255,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     // MARK: - C1 选择条与已选 Chip 行（替代旧附加选项栏）
 
-    /// Chip 行点按：只打开对应条（不做收起切换，Chip 本身就是“已选”指示）。
-    private func openToolStrip(_ strip: ToolStrip) {
-        if quotePanelOpen { return }
-        activeToolStrip = strip
-        refreshToolStrip()
-    }
 
-    /// 审计 P1-8：选择条转场常量——走 motion.micro 0.18s（原 0.20s，落在 0.18–0.22s 区间内），
-    /// 透明度 + 6pt 小幅位移（入场自下 6pt 升至原位，出场沉至 6pt 后淡出）。
-    private static let toolStripTransitionDuration: TimeInterval = BearyMotion.micro
-    private static let toolStripTransitionOffset: CGFloat = 6
 
-    /// 选择条显隐总口：栈内只剩写给区（心情/天气旧条带已删，入口只走尖角弹出框）。
-    /// 审计 P1-8：显隐不再瞬切——入场先现身再淡入位移归位，出场先淡出位移、
-    /// 动画跑完才 isHidden。快速连点：新转场 beginFromCurrentState 从当前呈现值
-    /// 接管、代次 +1 使旧 completion 作废，只收敛到最后状态；减动效与未挂窗
-    ///（首帧）直接置终值，不播动画。
-    // 任务2：选择条展开/收起时保住光标行——记光标在滚动内容里的屏上位置
-    // （光标顶相对滚动区可视顶的距离），布局变后把外层偏移补回同一位置，
-    // 光标行不随条带占高变化上下跳动；未在正文输入时返回 nil、不动偏移。
-    private func caretScreenOffsetInScrollContent() -> CGFloat? {
-        guard textView.isFirstResponder, let start = textView.selectedTextRange?.start else { return nil }
-        let caret = textView.caretRect(for: start)
-        guard !caret.isNull, caret.height > 0 else { return nil }
-        let inScroll = textView.convert(caret, to: scrollView)
-        return inScroll.minY - scrollView.contentOffset.y
-    }
 
-    private func restoreCaretScreenOffset(_ anchor: CGFloat) {
-        guard let start = textView.selectedTextRange?.start else { return }
-        let caret = textView.caretRect(for: start)
-        guard !caret.isNull, caret.height > 0 else { return }
-        let inScroll = textView.convert(caret, to: scrollView)
-        let maxY = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.contentInset.bottom)
-        let y = min(max(inScroll.minY - anchor, -scrollView.contentInset.top), maxY)
-        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: false)
-    }
+    /// 选择条总口：选择条已随 @ 删除而整组拆除，只剩滚动底锚与 chip 行刷新。
     private func refreshToolStrip() {
-        // 任务2：先记光标行锚点（见上）；条带显隐改滚动底锚与正文区高，
-        // 布局落定后按锚点补回偏移（各出口处）。
-        let caretAnchor = caretScreenOffsetInScrollContent()
-        // 编辑器改版（2026-10-29）：心情/天气旧条已由尖角弹出框取代；
-        // 本支删除旧条带后栈内只剩写给区。2026-10-31：限时行底锚三档随行删除
-        //（选择条底已直贴工具栏顶）。
-        let stackHidden = activeToolStrip != .recipient
-        // iCity：编辑模式 @ 可新增——无 @ 时条内无内容（高度塌为 0），不再整区隐藏；
-        // 其余态按条开关显隐。
-        recipientSection.isHidden = activeToolStrip != .recipient
         updateScrollBottomAnchoring()
         refreshSelectedChips()
-        if UIAccessibility.isReduceMotionEnabled || view.window == nil {
-            toolStripTransitionGeneration += 1
-            toolStripStack.isHidden = stackHidden
-            toolStripStack.alpha = 1
-            toolStripStack.transform = .identity
-            updatePreferredContentSize()
-            view.layoutIfNeeded()
-            if let anchor = caretAnchor { restoreCaretScreenOffset(anchor) }
-            return
-        }
-        toolStripTransitionGeneration += 1
-        let generation = toolStripTransitionGeneration
-        let offset = Self.toolStripTransitionOffset
-        var exitingViews: [UIView] = []
-        var needsAnimation = false
-        for (stripView, shouldHide) in [
-            (toolStripStack, stackHidden),
-        ] as [(UIView, Bool)] {
-            if shouldHide {
-                if !stripView.isHidden {
-                    // 出场：留在层级里淡出位移，completion 才隐藏（见下）。
-                    exitingViews.append(stripView)
-                    needsAnimation = true
-                }
-            } else if stripView.isHidden {
-                // 入场：先现身于淡入起点，再播到终值。
-                stripView.isHidden = false
-                stripView.alpha = 0
-                stripView.transform = CGAffineTransform(translationX: 0, y: offset)
-                needsAnimation = true
-            } else if stripView.alpha < 1 || stripView.transform != .identity {
-                // 曾被出场中断又改回显示：从当前呈现值播回终值，不瞬切。
-                needsAnimation = true
-            }
-        }
-        if !needsAnimation {
-            view.layoutIfNeeded()
-            if let anchor = caretAnchor { restoreCaretScreenOffset(anchor) }
-            updatePreferredContentSize()
-            return
-        }
-        UIView.animate(
-            withDuration: Self.toolStripTransitionDuration,
-            delay: 0,
-            options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut],
-            animations: {
-                for stripView in exitingViews {
-                    stripView.alpha = 0
-                    stripView.transform = CGAffineTransform(translationX: 0, y: offset)
-                }
-                for stripView in [self.toolStripStack]
-                where !exitingViews.contains(where: { $0 === stripView }) && !stripView.isHidden {
-                    stripView.alpha = 1
-                    stripView.transform = .identity
-                }
-                // 限时行与滚动底锚的约束切换随同一转场走，不瞬跳。
-                self.view.layoutIfNeeded()
-                // 任务2：光标行锚点补回放在同一转场里，与条带位移同步走、不跳帧。
-                if let anchor = caretAnchor { self.restoreCaretScreenOffset(anchor) }
-            },
-            completion: { [weak self] finished in
-                guard let self = self, finished, generation == self.toolStripTransitionGeneration else { return }
-                // 只有跑完且未被更新转场取代的出场才真正隐藏；隐藏后复位，
-                // 下次入场仍从淡入起点起播，不残留淡出态。
-                for stripView in exitingViews {
-                    stripView.isHidden = true
-                    stripView.alpha = 1
-                    stripView.transform = .identity
-                }
-                // 出场条带占高在动画结束时才塌掉，sheet 高随之重算。
-                self.updatePreferredContentSize()
-                // 任务2：转场结束再按锚点收敛一次（转场内已补过时此处即无操作）。
-                if let anchor = caretAnchor { self.restoreCaretScreenOffset(anchor) }
-            }
-        )
-        // 入场条带在转场期间已可见占高，sheet 高先按含条带算；出场条带
-        // 的塌高由 completion 里的重算接管。
         updatePreferredContentSize()
     }
 
@@ -5012,10 +4431,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             showToast(message: isEditMode ? BearyRepeatedCopy.saving : BearyRepeatedCopy.publishing)
             return
         }
-        if activeToolStrip != nil {
-            activeToolStrip = nil
-            refreshToolStrip()
-        }
         presentLocationPickerSheet()
     }
 
@@ -5148,46 +4563,15 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         quoteWeatherEmoteViews.removeAll()
     }
 
-    /// 已选 Chip 行：只显示已选项（写给一枚），无已选时整行塌掉；
-    /// 间距随显隐切换（隐藏时置 0，否则隐藏行仍残留 8pt 空隙，见面板间隙修复同款）。
-    /// 22 方向：收件人 chip 改“提到 昵称”。图标只是视觉辅助：accessibilityLabel 一律保留完整表述
-    /// （“提到：昵称”），不只靠图标传达信息。天气 chip 已移到底部元信息行（见 refreshMetaRow）。
     private func refreshSelectedChips() {
-        let recipientName: String?
-        if let user = selectedRecipient {
-            if let display = user.displayName {
-                recipientName = display
-            } else if let handle = user.handle {
-                recipientName = handle
-            } else {
-                recipientName = "用户"
-            }
-        } else if isEditMode, editMentionCleared {
-            recipientName = nil
-        } else {
-            recipientName = lockedRecipientName
-        }
-        if let name = recipientName {
-            recipientChipButton.isHidden = false
-            // 22 方向：收件人 chip 由“写给 昵称”改“提到 昵称”（纯文本，不另加图标）。
-            recipientChipButton.setTitle("提到 " + name, for: .normal)
-            recipientChipButton.accessibilityLabel = "提到：" + name
-        } else {
-            recipientChipButton.isHidden = true
-        }
-        // 顶部 @ 提示行：与底部 chip 同名同态（编辑态含 lockedRecipientName、已清除为 nil
-        // 均复用此处结论）；选人/清除/换人/草稿恢复/编辑恢复全走 refreshRecipientRow →
-        // refreshSelectedChips，故此处一处挂钩即全覆盖。
-        mentionTopName = recipientName
-        refreshMentionTopRow()
-        let anyChipVisible = !recipientChipButton.isHidden || !selectedTags.isEmpty
+        let anyChipVisible = !selectedTags.isEmpty
         contentStack.setCustomSpacing(anyChipVisible ? 8 : 0, after: selectedChipsRow)
-        // @ chip 行显隐改内容栈高，正文高滞留则底部留空（同 refreshQuoteSection）。
+        // chip 行显隐改内容栈高，正文高滞留则底部留空（同 refreshQuoteSection）。
         updateTextViewHeight()
     }
 
     private func buildSelectedChipsRow() {
-        // 外层竖栈：首行（写给一枚）为唯一子项；无已选时整行塌高为 0。
+        // 外层竖栈：首行现无 chip（写给已删）；标签行在下方。
         selectedChipsRow.axis = .vertical
         selectedChipsRow.spacing = 8
         selectedChipsRow.alignment = .fill
@@ -5197,28 +4581,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         selectedChipsFirstRow.alignment = .center
         selectedChipsFirstRow.translatesAutoresizingMaskIntoConstraints = false
         selectedChipsRow.addArrangedSubview(selectedChipsFirstRow)
-        let chips: [(button: BearyHit44Button, action: Selector)] = [
-            (recipientChipButton, #selector(didTapRecipientChip)),
-        ]
-        for chip in chips {
-            chip.button.titleLabel?.font = UIFont.systemFont(ofSize: 13)
-            chip.button.titleLabel?.numberOfLines = 1
-            chip.button.titleLabel?.lineBreakMode = .byTruncatingTail
-            chip.button.titleLabel?.adjustsFontSizeToFitWidth = false
-            chip.button.setTitleColor(BearyColors.ink, for: .normal)
-            chip.button.backgroundColor = BearyColors.surface2
-            chip.button.layer.cornerRadius = 999
-            chip.button.layer.masksToBounds = true
-            chip.button.contentEdgeInsets = BearySpacing.chipInsets
-            chip.button.addTarget(self, action: chip.action, for: .touchUpInside)
-            chip.button.bearyAddPressFeedback()
-            chip.button.isHidden = true
-            chip.button.translatesAutoresizingMaskIntoConstraints = false
-            selectedChipsFirstRow.addArrangedSubview(chip.button)
-        }
-        // 审计 P1-3：写给低优先级，占剩余、紧时先缩先截断。
-        recipientChipButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        recipientChipButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         contentStack.addArrangedSubview(selectedChipsRow)
         contentStack.setCustomSpacing(0, after: selectedChipsRow)
         // 标签完整版（2026-11-18）：标签 chips 横向滚动行（selectedChipsRow 下方），
@@ -5305,113 +4667,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
     }
 
-    @objc private func didTapRecipientTool() {
-        // A2：工具栏 @ 直连选人面板，跳过 @ 选择条（选择条仍由正文下方 @ chip
-        // 打开，供已选态清除/重选；@ 提醒无按篇开关）。
-        // 引用面板打开时工具栏本身已藏，此处不再另做面板守卫。
-        didTapPickRecipient()
-    }
 
-    @objc private func didTapRecipientChip() {
-        openToolStrip(.recipient)
-    }
 
-    /// 任务2：准备发布行搭建——工具栏正上方固定行，四档 chip 直接平铺
-    /// （标签 chip 同款：13 regular、圆角 999、内边距 7/12、高 30，点按热区
-    /// 44 靠 BearyHit44Button）。
-    /// 顶栏可见性菜单钮保留（同旗标、同步刷新），本行是“准备发布”态的直显入口。
-    private func buildPublishVisibilityRow() {
-        publishVisibilityRow.translatesAutoresizingMaskIntoConstraints = false
-        publishVisibilityRow.axis = .vertical
-        publishVisibilityRow.spacing = 4
-        publishVisibilityRow.alignment = .fill
-        publishVisibilityRow.isLayoutMarginsRelativeArrangement = true
-        publishVisibilityRow.layoutMargins = UIEdgeInsets(top: 6, left: 16, bottom: 6, right: 16)
-        publishVisibilityRow.isHidden = true
-        publishVisibilityChipRow.translatesAutoresizingMaskIntoConstraints = false
-        publishVisibilityChipRow.axis = .horizontal
-        publishVisibilityChipRow.spacing = 8
-        publishVisibilityChipRow.alignment = .center
-        let tiers: [(title: String, choice: VisibilityChoice)] = [
-            ("私密", .privateTier),
-            ("仅好友", .friendsTier),
-            ("公开", .publicTier),
-        ]
-        for tier in tiers {
-            let chip = BearyHit44Button(type: .system)
-            chip.setTitle(tier.title, for: .normal)
-            chip.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
-            chip.titleLabel?.adjustsFontForContentSizeCategory = true
-            chip.setTitleColor(BearyColors.gray, for: .normal)
-            chip.backgroundColor = UIColor.clear
-            chip.layer.cornerRadius = 999
-            chip.layer.masksToBounds = true
-            chip.contentEdgeInsets = BearySpacing.chipInsets
-            chip.accessibilityLabel = "可见性：" + tier.title
-            chip.addTarget(self, action: #selector(didTapPublishVisibilityChip(_:)), for: .touchUpInside)
-            chip.bearyAddPressFeedback()
-            chip.translatesAutoresizingMaskIntoConstraints = false
-            publishVisibilityButtons[tier.choice] = chip
-            publishVisibilityChipRow.addArrangedSubview(chip)
-        }
-        publishVisibilityRow.addArrangedSubview(publishVisibilityChipRow)
-        NSLayoutConstraint.activate([
-            publishVisibilityChipRow.heightAnchor.constraint(equalToConstant: 30),
-        ])
-        refreshPublishVisibilityRow()
-    }
 
-    @objc private func didTapPublishVisibilityChip(_ sender: UIButton) {
-        guard let choice = publishVisibilityButtons.first(where: { $0.value === sender })?.key else { return }
-        applyVisibilityChoice(choice)
-    }
 
-    /// 任务2：准备发布行显隐与选中态——只在新建态、正文非空（可发布）、
-    /// 引用面板未开时出现；编辑态不改可见性、空正文无可发布内容，均不显。
-    /// 选中 chip 走 surface2 底＋墨字（标签 chip 同款选中态），其余灰字透明底；
-    /// 行高进 sheet 高
-    /// （updatePreferredContentSize 的非面板分支另加本行高）；面板打开时
-    /// 高度走视口档，不在此更新。
-    private func refreshPublishVisibilityRow() {
-        guard isViewLoaded, publishVisibilityRowHeightConstraint != nil else { return }
-        let visible = !isEditMode && !quotePanelOpen && !trimmedContent().isEmpty
-        let current = currentVisibilityChoice()
-        for (choice, chip) in publishVisibilityButtons {
-            let selected = choice == current
-            chip.backgroundColor = selected ? BearyColors.surface2 : UIColor.clear
-            chip.setTitleColor(selected ? BearyColors.ink : BearyColors.gray, for: .normal)
-            chip.accessibilityValue = selected ? "已选" : nil
-        }
-        let wasHidden = publishVisibilityRow.isHidden
-        publishVisibilityRow.isHidden = !visible
-        publishVisibilityRowHeightConstraint?.constant = !visible ? 0 : Self.publishVisibilityRowHeight
-        if wasHidden != publishVisibilityRow.isHidden, !quotePanelOpen {
-            updatePreferredContentSize()
-        }
-    }
 
-    /// 顶部 @ 行显隐：有收件人且引用面板未开时出现；引用面板打开时同其他 chrome 一并隐藏。
-    /// 行高进 sheet 高（updatePreferredContentSize 的非面板分支另加本行高）；面板打开时
-    /// 高度走视口档，不在此更新。
-    /// 顶部 @ 行显隐：有收件人时出现。
-    /// 行高进 sheet 高（updatePreferredContentSize 另加本行高）。
-    private func refreshMentionTopRow() {
-        let visible = mentionTopName != nil
-        if let name = mentionTopName, visible {
-            mentionTopPill.setTitle("提到 " + name, for: .normal)
-            mentionTopPill.accessibilityLabel = "提到：" + name
-        }
-        let wasHidden = mentionTopRow.isHidden
-        mentionTopRow.isHidden = !visible
-        mentionTopRowHeightConstraint?.constant = visible ? Self.mentionTopRowHeight : 0
-        if wasHidden != mentionTopRow.isHidden {
-            updatePreferredContentSize()
-        }
-    }
 
-    @objc private func didTapMentionTopRow() {
-        openToolStrip(.recipient)
-    }
 
     // MARK: - 状态行（草稿状态；字数圆环已移入工具栏右端）
 
@@ -5627,7 +4888,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         if toolRow.spacing != spacing { toolRow.spacing = spacing }
         let cap = max(0, spacing / 2)
         // 热区 cap 只给除末钮外的 6 个钮：末钮右侧是字数圆环（不可点），左侧邻钮已 cap，两边都不叠。
-        for button in [imageToolButton, videoToolButton, quoteToolButton, locationToolButton, recipientToolButton, tagToolButton] {
+        for button in [imageToolButton, videoToolButton, quoteToolButton, locationToolButton, tagToolButton] {
             button.maxSideExpansion = cap
         }
     }
@@ -6090,8 +5351,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         refreshPublishAppearance()
         refreshPublishBusyState()
         refreshPublishingInputFreeze()
-        // 任务2：正文空/非空翻转即“正在写/准备发布”翻转，发布行显隐同步变。
-        refreshPublishVisibilityRow()
     }
 
     /// D 批：发布/保存请求在途时冻结编辑输入（发布钮本身由上方的 updatePublishState
@@ -6122,7 +5381,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 漏了它，在途点钮只改旗标不改已发送值（快照已在请求
         // 前捕获 publishVisibility），视觉上“切成功了”实则无效。
         // 钮冻结只看在途态。
-        visibilityButton.isEnabled = !frozen
         // P1-14：冻结清单补齐全部入口——草稿 pill、引用钮、已选 Chip（写给）、
         // @ 清除、引用卡 ×（含已删行“移除”）；其余入口见下。
         draftPillButton.isEnabled = !frozen
@@ -6130,12 +5388,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 发布流程并发写同一篇草稿，冻结与工具栏其他入口同口径恢复。
         draftStatusRetryButton.isEnabled = !frozen
         quoteToolButton.isEnabled = !frozen
-        recipientChipButton.isEnabled = !frozen
-        recipientClearButton.isEnabled = !frozen
         quoteCardRemoveButton.isEnabled = !frozen
         quoteDeletedRemoveButton.isEnabled = !frozen
         emoteToolButton.isEnabled = !frozen
-        recipientToolButton.isEnabled = !frozen
         // 底部元信息行定位钮同理补齐（其 handler 本就有 isPublishing 第二道守卫，此处是第一道禁用）。
         headlineClearButton.isEnabled = !frozen
         headlineClearHitButton.isEnabled = !frozen
@@ -8233,14 +7488,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         refreshMetaRow()
         // 编辑无已存天气时自动取当地天气（见 autoFillWeatherIfNeeded；有已存天气不重取）。
         autoFillWeatherIfNeeded()
-        // 补拉重填（setupEditContent 二次调用）不碰 @ 态：用户可能已在加载期间改选/清除，
-        // 首次回填时才以服务端原 @ 为准（editQuoteFetchAttempted 此时仍为 false）。
-        if !editQuoteFetchAttempted {
-            // 32 注销口径：被 @ 者已注销时，编辑器“写给” chip 显“写给 已注销用户”。
-            lockedRecipientName = bearyDeletedAuthorDisplayName(entry.mentionedName)
-            lockedMentionedUserId = entry.mentionedUserId
-            editMentionCleared = false
-        }
         let quoteBodyMissing: Bool
         if let quote = entry.quote {
             quoteBodyMissing = quote.id != nil && quote.content == nil
@@ -8258,7 +7505,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // locked.isPublic 为 false，宿主公开时即触发下方 maybePresentStoredQuotePrompt 的三选一提示）。
             lockedQuote = SelectedQuote(entryId: quoteId, content: content, createdAt: quote.createdAt, authorName: quote.authorName, authorAvatar: quote.authorAvatar, authorId: quote.authorId, isMine: quote.isMine, authorHandle: quote.authorHandle, images: quote.images ?? [], isPublic: quote.isEffectivelyPublic, publishAt: nil, imgDims: nil, isDeleted: false, visibility: quote.visibility)
         }
-        refreshRecipientRow()
         refreshQuoteSection()
         refreshToolStrip()
         maybePresentStoredQuotePrompt()
@@ -8309,7 +7555,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private func fetchEditEntryForMissingQuote(entryId: String) {
         editQuoteFetchInFlight = true
         titleLabel.text = "加载日记…"
-        refreshRecipientRow()
         refreshQuoteSection()
         refreshToolStrip()
         updatePublishState()
@@ -8698,13 +7943,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             completion?(DraftSaveResult(succeeded: true, hadPreviousSavedVersion: false))
             return
         }
-        // C10 空判定（心情不算内容）：正文 trim 为空、且无图、无天气、无 @、
+        // C10 空判定（心情不算内容）：正文 trim 为空、且无图、无天气、
         // 无引用时，整篇视为空——已有草稿删篇并隐藏状态，不新建空草稿。
         // 审计四轮增量 08（新口径）：本地文件完整的未上传图也算内容、也进草稿
         // （pending 态，重进时续传/重试），故空判定与落盘图片都看“有 key 或有
         // 本地文件”的图；连本地文件都没有的内存项仍不进草稿。
         var hasRealContent = !trimmedContent().isEmpty
-            || selectedWeather != nil || selectedRecipient != nil || selectedQuote != nil
+            || selectedWeather != nil || selectedQuote != nil
             || selectedLocation != nil || !headlineText.isEmpty || videoItem != nil
         if !hasRealContent {
             for item in imageItems {
@@ -8782,20 +8027,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         } else {
             draftVideo = nil
         }
-        // @ 展示名口径与 refreshRecipientRow 一致（展示名 / @handle / “用户”兜底），
-        // 只为恢复 chip 显示；发布仍以 mentioned_user_id 为准。
-        var recipientNameValue: String?
-        var recipientUserId: Int?
-        if let recipient = selectedRecipient {
-            recipientUserId = recipient.id
-            if let display = recipient.displayName {
-                recipientNameValue = display
-            } else if let handle = recipient.handle {
-                recipientNameValue = "@" + handle
-            } else {
-                recipientNameValue = "用户"
-            }
-        }
         let draft = BearyDraft(
             draftId: draftIdValue,
             // P1-15：草稿快照只存已落字（拼音组词期的未落字拼音不进草稿），
@@ -8816,11 +8047,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             locationRegion: selectedLocation?.region,
             locationCity: selectedLocation?.city,
             locationStreet: selectedLocation?.street,
-            visibilitySegmentIndex: selectedVisibilityFriends ? 2 : (selectedVisibilityPublished ? 1 : 0),
+            visibilitySegmentIndex: 0,
             tags: selectedTags,
-            recipientId: recipientUserId,
-            recipientName: recipientNameValue,
-            recipientAvatar: selectedRecipient?.avatarUrl,
+            recipientId: nil,
+            recipientName: nil,
+            recipientAvatar: nil,
             quoteId: selectedQuote?.entryId,
             quoteAuthorName: selectedQuote?.authorName,
             quoteAuthorAvatar: selectedQuote?.authorAvatar,
@@ -8979,15 +8210,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 // 天气 chip 会被刷成隐藏、随后赋值却不再刷新（与草稿箱打开路径一致）。
                 self.refreshSelectedChips()
                 self.refreshTagsRow()
-                self.restoreVisibility(index: draft.visibilitySegmentIndex)
-                self.selectedRecipient = self.restoredRecipient(from: draft)
                 self.selectedQuote = self.restoredQuote(from: draft)
                 // 原日记已公开态：同 loadDraftFromBox，只认本篇草稿的持久标记。
                 self.sourceAlreadyPublishedQuoteId = draft.sourcePublished ? draft.quoteId : nil
                 // 批 E：草稿位置恢复（两段文本＋经纬度，2026-11-14 Li 定改存经纬度）；双空即无位置，不留空行。
                 let restoredLocation = DiaryLocation(name: draft.locationName, district: draft.locationDistrict, latitude: draft.locationLatitude, longitude: draft.locationLongitude, country: draft.locationCountry, region: draft.locationRegion, city: draft.locationCity, street: draft.locationStreet)
                 self.selectedLocation = restoredLocation.isEmpty ? nil : restoredLocation
-                self.refreshRecipientRow()
                 self.refreshQuoteSection()
                 self.refreshMetaRow()
                 // 草稿无已存天气时自动取当地天气（见 autoFillWeatherIfNeeded；有已存天气不重取）。
@@ -9066,27 +8294,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
     }
 
-    /// v3 @ 快照还原为选人对象：id 为空即无 @；展示名/头像只供 chip 显示。
-    private func restoredRecipient(from draft: BearyDraft) -> SearchUser? {
-        guard let recipientUserId = draft.recipientId else { return nil }
-        return SearchUser(id: recipientUserId, displayName: draft.recipientName, handle: nil, avatarUrl: draft.recipientAvatar, coverUrl: nil)
-    }
 
-    /// 草稿可见性恢复：index 与 selectedVisibilityPublished 同步写（发布
-    /// 即读后者，只写 index 不动它仍会发出私密）；
-    /// 好友第一期：index=2 恢复为仅好友档；非法 index 一律按私密兜底。restoreDraft 与 loadDraftFromBox 两路共用。
-    private func restoreVisibility(index: Int) {
-        if index == 2 {
-            selectedVisibilityPublished = false
-            selectedVisibilityFriends = true
-        } else {
-            let restoredIndex = index == 1 ? 1 : 0
-            selectedVisibilityPublished = restoredIndex == 1
-            selectedVisibilityFriends = false
-        }
-        refreshVisibilityButton()
-        refreshMetaRow()
-    }
 
     /// v3 引用快照还原为选引用对象：quoteId 为空即无引用；已删标记照原样带回，
     /// 快照正文在已删态下不展示（见 refreshQuoteSection 的已删行）。
@@ -9124,28 +8332,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                         return
                     }
                     if fetched.isFriendsOnly, !viewerIsAuthor {
-                        if SessionManager.shared.isLoggedIn, let authorId = fetched.authorId {
-                            BearyAPI.shared.fetchFollowState(userId: authorId) { [weak self] stateResult in
-                                DispatchQueue.main.async {
-                                    guard let self = self else { return }
-                                    guard let currentQuote = self.selectedQuote, currentQuote.entryId == quoteEntryId, currentQuote.isDeleted == false else { return }
-                                    let mutual: Bool = {
-                                        if case .success(let state) = stateResult {
-                                            return (state.mutual ?? false) || ((state.following ?? false) && (state.followedBy ?? false))
-                                        }
-                                        return false
-                                    }()
-                                    if mutual {
-                                        self.applyRestoredQuoteVerified(currentQuote: currentQuote, fetched: fetched)
-                                    } else {
-                                        self.applyRestoredQuoteUnavailable(currentQuote: currentQuote, fetched: fetched)
-                                    }
-                                }
-                            }
-                        } else {
-                            // 未登录看不到仅好友篇（与详情门同口径 fail-closed）。
-                            self.applyRestoredQuoteUnavailable(currentQuote: currentQuote, fetched: fetched)
-                        }
+                        // 本地优先：引用只选自己的日记，他人仅好友篇 fail-closed。
+                        self.applyRestoredQuoteUnavailable(currentQuote: currentQuote, fetched: fetched)
                         return
                     }
                     self.applyRestoredQuoteVerified(currentQuote: currentQuote, fetched: fetched)
@@ -9408,7 +8596,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         if !headlineText.isEmpty { return true }
         if !trimmedContent().isEmpty { return true }
         if selectedWeather != nil { return true }
-        if selectedRecipient != nil { return true }
         if selectedQuote != nil { return true }
         // 批 E：只选了位置也算有内容（与天气/@/引用同口径），防丢弃流程把位置篇当空白扔掉。
         if selectedLocation != nil { return true }
@@ -9430,18 +8617,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         originalTags = []
         // 切空白：上一篇在途自动填天气回包即过期作废，不写进新篇（见 weatherFetchGeneration）。
         weatherFetchGeneration += 1
-        selectedRecipient = nil
         selectedQuote = nil
         // 批 E：重置为空白时位置与编辑原快照同清，行随之隐藏。
         selectedLocation = nil
         originalLocation = nil
         refreshMetaRow()
         refreshTagsRow()
-        // 112：空白新日记不得继承上一篇的可见性——编辑器每次
-        // 默认私密、不记住上次选择。
-        selectedVisibilityPublished = false
-        selectedVisibilityFriends = false
-        refreshVisibilityButton()
         setQuotePanelOpen(false)
         removeAllImageViews()
         // 内联 GIF 随篇清掉（首帧缓存同清；上传在途的 GIF 回包后只进库，不插进正文）。
@@ -9461,7 +8642,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         draftStatusLevel = nil
         updateCountLabel()
         updatePublishState()
-        refreshRecipientRow()
         refreshQuoteSection()
         refreshToolStrip()
         updateDraftStatusLabel()
@@ -9533,8 +8713,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         weatherFetchGeneration += 1
         refreshSelectedChips()
         refreshTagsRow()
-        restoreVisibility(index: draft.visibilitySegmentIndex)
-        selectedRecipient = restoredRecipient(from: draft)
         selectedQuote = restoredQuote(from: draft)
         // 原日记已公开态：只认本篇草稿的持久标记，引用仍是同一篇原日记
         // 时点发布跳过门禁、只发新篇（见 didTapPublish）。
@@ -9603,7 +8781,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             self.updatePublishState()
         }
         updateCountLabel()
-        refreshRecipientRow()
         refreshQuoteSection()
         refreshToolStrip()
         refreshDraftPillWidth()
@@ -9643,16 +8820,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     // MARK: - 编辑检查点（审计四轮增量 09）
 
-    /// 当前编辑与服务端原文是否不一致（正文/标题/心情/天气/气温/位置/图片/实况/标签/引用/@）。
+    /// 当前编辑与服务端原文是否不一致（正文/标题/心情/天气/气温/位置/图片/实况/标签/引用）。
     /// 与原文一致时不写检查点（已有的也清掉），避免无意义的恢复提示；
     /// 编辑态保存钮的启用态也复用本口径（见 updatePublishState）。
-    /// 编辑期 @ 生效值三态折算（与 performUpdate 的 PUT 口径同款）：
-    /// 已改选 → 新 id；已清除 → nil；未动 → 原 @ id。
-    private func currentMentionedUserId() -> Int? {
-        if let recipient = selectedRecipient { return recipient.id }
-        if editMentionCleared { return nil }
-        return lockedMentionedUserId
-    }
 
     private func isEditDirtyVsOriginal() -> Bool {
         guard let entry = editingEntry else { return false }
@@ -9672,7 +8842,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 引用：补拉在途/失败时 lockedQuote 尚未回填（nil），此时不判脏——
         // 否则打开即误判改过，退出会误弹丢弃提示；重试成功回填后即恢复准确。
         if !editQuoteFetchInFlight && !editQuoteFetchFailed && lockedQuote?.entryId != originalQuoteId() { return true }
-        if currentMentionedUserId() != entry.mentionedUserId { return true }
         return false
     }
 
@@ -9712,8 +8881,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             locationStreet: selectedLocation?.street,
             images: images,
             quoteId: lockedQuote?.entryId,
-            mentionedUserId: currentMentionedUserId(),
-            mentionCleared: selectedRecipient == nil && editMentionCleared,
+            mentionedUserId: editingEntry?.mentionedUserId,
+            mentionCleared: false,
             updatedAt: Date().timeIntervalSince1970)
     }
 
@@ -9908,17 +9077,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         originalTags = editingEntry?.tags ?? []
         let checkpointLocation = DiaryLocation(name: checkpoint.locationName, district: checkpoint.locationDistrict, latitude: checkpoint.locationLatitude, longitude: checkpoint.locationLongitude, country: checkpoint.locationCountry, region: checkpoint.locationRegion, city: checkpoint.locationCity, street: checkpoint.locationStreet)
         selectedLocation = checkpointLocation.isEmpty ? nil : checkpointLocation
-        // 引用/写给恢复（审计 #47）：写给已清除 → 记 cleared；改选 → 按 id 重建
-        // chip（名未知时显“用户”，PUT 值正确）；未动不碰。引用被删 → 清
-        // lockedQuote；引用换成别篇 → 按 id 拉回被引篇重建（见 restoreCheckpointQuote）。
-        if checkpoint.mentionCleared {
-            selectedRecipient = nil
-            editMentionCleared = true
-        } else if let mentionedId = checkpoint.mentionedUserId, mentionedId != editingEntry?.mentionedUserId {
-            selectedRecipient = SearchUser(id: mentionedId, displayName: nil, handle: nil, avatarUrl: nil, coverUrl: nil)
-            editMentionCleared = false
-        }
-        refreshRecipientRow()
+        // 引用恢复（审计 #47）：引用被删 → 清 lockedQuote；引用换成别篇 → 按 id 拉回被引篇重建（见 restoreCheckpointQuote）。
         if checkpoint.quoteId != lockedQuote?.entryId {
             if checkpoint.quoteId == nil {
                 lockedQuote = nil
@@ -10390,72 +9549,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 落盘失败就停在编辑器、保留输入并提示重试，不发请求。
         let proceedAfterPersist: (PublishSnapshot) -> Void = { [weak self] snapshot in
             guard let self = self else { return }
-            // 引用规则简化（2026-10-31）：新建将公开且含私密引用时先拦截，不直接发。
-            // 自己来源三选一、他人来源两项（见 BearyQuoteGate.gateEditorPublish）；
-            // 一并公开由发布中心先发原日记 visibility=1，成功才发本篇；
-            // 失败停在发布中心、草稿保留，pill 给失败文案。
-            // 保持私密发布即把本篇改回私密再发（引用保留）；删除引用即清引用再公开。
-            // 门禁弹框本身是模态 alert，框在时编辑器动不了；三条出路提交的都是
-            // 本快照（删除/保持私密只改快照副本对应字段，现场值改动不进载荷）。
-            // 部分成功后重试：首选发布中心一键重试（pill 状态表／草稿箱重试钮，
-            // 跳过 setVisibility 只发新篇）；从草稿箱重开再点发布也行——编辑器
-            // 读草稿持久标记后跳过门禁、只发新篇，不再重发 setVisibility。
-            // #43：门禁弹框是模态 sheet，框在时编辑器动不了；先解冻，
-            // 否则点「取消」回编辑器时会一直冻着（门禁无取消回调）。
-            // 任一出路都走 handOver，交接时重新冻结。
-            if self.selectedVisibilityPublished, let pendingQuote = self.selectedQuote, pendingQuote.isDeleted == false, pendingQuote.isPublic != true, !self.isSourceAlreadyPublished(pendingQuote) {
-                self.isPublishing = false
-                self.updatePublishState()
-                let mine = BearyQuoteGate.sourceIsMine(isMine: pendingQuote.isMine, authorId: pendingQuote.authorId)
-                BearyQuoteGate.gateEditorPublish(from: self, sourceIsMine: mine, sourceIsFriendsOnly: BearyVisibility.isFriendsOnlyValue(pendingQuote.visibility), onPublishTogether: { [weak self] in
-                    guard let self = self else { return }
-                    self.handOverToPublishCenter(snapshot: snapshot, generation: generation, publishTogether: true)
-                }, onDeleteQuote: { [weak self] in
-                    guard let self = self else { return }
-                    self.selectedQuote = nil
-                    self.refreshQuoteSection()
-                    var gated = snapshot
-                    gated.quoteId = nil
-                    // 第 25 轮 12 项：门禁最终选择先写回草稿再交接——否则发布
-                    // 失败重开时恢复的仍是门禁前的引用。落盘失败则留页解冻、
-                    // 提示重试，不交接。
-                    self.saveDraftNow { [weak self] result in
-                        guard let self = self else { return }
-                        guard result.succeeded else {
-                            self.unfreezePublish(for: generation)
-                            self.showAlert(message: "草稿保存失败，本篇未发布，请重试")
-                            return
-                        }
-                        self.handOverToPublishCenter(snapshot: gated, generation: generation, publishTogether: false)
-                    }
-                }, onKeepPrivate: { [weak self] in
-                    guard let self = self else { return }
-                    self.selectedVisibilityPublished = false
-                    self.selectedVisibilityFriends = false
-                    self.refreshVisibilityButton()
-                    var gated = snapshot
-                    gated.published = 0
-                    gated.visibility = "private"
-                    // 第 25 轮 12 项：同上，门禁改档先写回草稿再交接。
-                    self.saveDraftNow { [weak self] result in
-                        guard let self = self else { return }
-                        guard result.succeeded else {
-                            self.unfreezePublish(for: generation)
-                            self.showAlert(message: "草稿保存失败，本篇未发布，请重试")
-                            return
-                        }
-                        self.handOverToPublishCenter(snapshot: gated, generation: generation, publishTogether: false)
-                    }
-                }, onCancel: { [weak self] in
-                    // 第 25 轮 11 项：门禁取消／无选择关闭时解冻，留页继续写。
-                    self?.unfreezePublish(for: generation)
-                })
-                // 门禁没弹出来（present 守卫拦下）时无任何回调会来：不等，立即解冻留页。
-                if !(self.presentedViewController is BearyConfirmSheetViewController) {
-                    self.unfreezePublish(for: generation)
-                }
-                return
-            }
             self.handOverToPublishCenter(snapshot: snapshot, generation: generation, publishTogether: false)
         }
         persistPublishSnapshot(snapshot: snapshot, generation: generation, snapshotVersion: snapshotVersion, attempt: 0, proceedAfterPersist: proceedAfterPersist)
@@ -10486,12 +9579,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
     }
 
-    /// 原日记是否已公开（部分成功后重试）：持久标记的引用 id 与当前引用一致才认；
-    /// 换引用／删引用即失效，门禁重走；无引用（entryId 为空）时不认。
-    private func isSourceAlreadyPublished(_ quote: SelectedQuote) -> Bool {
-        guard let quoteId = sourceAlreadyPublishedQuoteId else { return false }
-        return quoteId == quote.entryId
-    }
 
     /// 第 25 轮 11 项：发布冻结的留页解冻（落盘失败／门禁取消／门禁未弹出）。
     /// 只解本轮代次——新一轮发布已开始时旧回调不碰新冻结。
@@ -10563,7 +9650,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             publishTogether: publishTogether,
             publishToken: publishToken,
             // 原日记已公开时只发新篇：标记须与本次快照的引用一致才带
-            // （两边同为 nil 即无引用时不认，见 isSourceAlreadyPublished）。
+            // （两边同为 nil 即无引用时不认）。
             sourceAlreadyPublished: sourceAlreadyPublishedQuoteId != nil && sourceAlreadyPublishedQuoteId == snapshot.quoteId,
             hostView: presentingViewController?.view,
             onPublished: wrappedOnPublished,
@@ -10636,9 +9723,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         updatePublishState()
         // 109：编辑 PUT 带输入框标题（清空发显式空串，服务端归一化为 NULL 即清标题；
         // 有值发值；本支不再用“nil 省略保留原值”绕过清空——清空就是清标题）。
-        // iCity：编辑 @ 三态——已改选发新 id；已清除发 clearMentioned；未动则两者皆空、服务端保留原值。
-        let updateMentionedId: Int? = selectedRecipient?.id
-        let updateClearMentioned: Bool = (selectedRecipient == nil && editMentionCleared)
         // 批 E：编辑位置——与原快照比对，未动省略、改选两键算清（有值发值、无值发 null）、清除两键皆 null。
         let locationChanged = selectedLocation != originalLocation
         // 标签完整版（2026-11-18）：编辑标签——与原篇比对，未动省略（服务端保留原值）、
@@ -10655,7 +9739,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         //（纯静态编辑 body 不变，与 liveVideos 同款口径）。
         let editVideo: EntryVideo? = uploadedVideo()
         let editClearVideo: Bool = editVideo == nil && editingEntry?.videoKey != nil && videoItem == nil
-                BearyAPI.shared.updateEntry(id: entryId, content: trimmed, images: uploadedImageKeys(), weather: selectedWeather, quoteId: lockedQuote?.entryId, title: headlineText, mentionedUserId: updateMentionedId, clearMentioned: updateClearMentioned, locationName: locationChanged ? selectedLocation?.name : nil, locationDistrict: locationChanged ? selectedLocation?.district : nil, clearLocationName: locationChanged && selectedLocation?.name == nil, clearLocationDistrict: locationChanged && selectedLocation?.district == nil, locationLatitude: locationChanged ? selectedLocation?.latitude : nil, locationLongitude: locationChanged ? selectedLocation?.longitude : nil, clearLocationCoords: locationChanged && selectedLocation?.latitude == nil, locationCountry: locationChanged ? selectedLocation?.country : nil, locationRegion: locationChanged ? selectedLocation?.region : nil, locationCity: locationChanged ? selectedLocation?.city : nil, locationStreet: locationChanged ? selectedLocation?.street : nil, clearLocationDetail: locationChanged, temperature: selectedTemperature, liveVideos: editLiveVideos, tags: tagsChanged ? selectedTags : nil, baselineUpdatedAt: editBaselineUpdatedAt, force: force, video: editVideo, clearVideo: editClearVideo) { [weak self] result in
+                BearyAPI.shared.updateEntry(id: entryId, content: trimmed, images: uploadedImageKeys(), weather: selectedWeather, quoteId: lockedQuote?.entryId, title: headlineText, locationName: locationChanged ? selectedLocation?.name : nil, locationDistrict: locationChanged ? selectedLocation?.district : nil, clearLocationName: locationChanged && selectedLocation?.name == nil, clearLocationDistrict: locationChanged && selectedLocation?.district == nil, locationLatitude: locationChanged ? selectedLocation?.latitude : nil, locationLongitude: locationChanged ? selectedLocation?.longitude : nil, clearLocationCoords: locationChanged && selectedLocation?.latitude == nil, locationCountry: locationChanged ? selectedLocation?.country : nil, locationRegion: locationChanged ? selectedLocation?.region : nil, locationCity: locationChanged ? selectedLocation?.city : nil, locationStreet: locationChanged ? selectedLocation?.street : nil, clearLocationDetail: locationChanged, temperature: selectedTemperature, liveVideos: editLiveVideos, tags: tagsChanged ? selectedTags : nil, baselineUpdatedAt: editBaselineUpdatedAt, force: force, video: editVideo, clearVideo: editClearVideo) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isPublishing = false
@@ -10697,18 +9781,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                         updated.locationLatitude = self.selectedLocation?.latitude
                         updated.locationLongitude = self.selectedLocation?.longitude
                         updated.quoteId = self.lockedQuote?.entryId
-                        // iCity：编辑回传的 @ 终态同步进本地副本（改选→新 id/名，清除→nil，未动→保留原值）。
-                        if let picked = self.selectedRecipient {
-                            updated.mentionedUserId = picked.id
-                            if let display = picked.displayName {
-                                updated.mentionedName = display
-                            } else if let handle = picked.handle {
-                                updated.mentionedName = handle
-                            }
-                        } else if self.editMentionCleared {
-                            updated.mentionedUserId = nil
-                            updated.mentionedName = nil
-                        }
                         if let locked = self.lockedQuote, locked.isDeleted == false {
                             updated.quote = Quote(
                                 id: locked.entryId,
@@ -10844,8 +9916,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             item.container.removeFromSuperview()
         }
         imageItems = []
-        selectedRecipient = nil
-        editMentionCleared = false
         lockedQuote = nil
         inlineGifKeys = []
         editQuoteFetchAttempted = false

@@ -610,7 +610,7 @@ final class BearyWelcomeViewController: UIViewController {
     // MARK: - 广场日记卡片
 
     private func fetchPlazaEntries() {
-        BearyAPI.shared.fetchEntries(scope: .plaza, limit: 6) { [weak self] result in
+        BearyAPI.shared.fetchEntries(scope: .timeline, limit: 6) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 guard case .success(let list) = result, let entries = list.entries, !entries.isEmpty else {
