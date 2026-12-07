@@ -1,0 +1,549 @@
+import Foundation
+
+// ===== 草稿同步 v1（2026-12-07，sync-additions item 1/5）=====
+// 只同步文字与元数据：标题/正文 + payload JSON（图片服务端 key、标签、天气、
+// 位置、可见性、时区、引用快照、视频 key）。媒体字节不同步——草稿图在编辑器里
+// 已走既有上传路先行上传（serverKey 落盘后才随 payload 同步）；未上传的图只留
+// 本地文件，不进 payload（服务端也会剥掉本机文件名字段，见 sanitizeDraftPayload）。
+// 合并 last-write-wins 按 updatedAt（毫秒）；删除走墓碑（deleted=1），供其他
+// 设备传播删除；upsert 会清掉墓碑（复活）。
+//
+// 触发与 BearyEntrySync 同口径：登录后 kick、回前台 kick、本地草稿改动后 kick
+// （3 秒防抖合批）；退出登录复位。失败静默，下次 kick 重试，不弹 toast。
+// 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await。
+
+// MARK: - 线路类型
+
+/// 服务端 beary_drafts 行（GET /beary/api/drafts 回包元素；updatedAt 为毫秒）。
+struct BearyDraftSyncRecord: Decodable {
+    var draftId: String
+    var title: String?
+    var content: String
+    var payload: String
+    var updatedAt: Int64
+    var deleted: Int
+}
+
+/// GET /beary/api/drafts 回包。
+struct BearyDraftSyncListResponse: Decodable {
+    var drafts: [BearyDraftSyncRecord]?
+    var hasMore: Bool?
+}
+
+/// POST /beary/api/drafts 回包（applied=false = 服务端已有更新版本，本次忽略）。
+struct BearyDraftSyncOkResponse: Decodable {
+    var ok: Bool?
+    var applied: Bool?
+}
+
+// MARK: - payload（随 BearyDraft 走的元数据；本机文件名一律不进 payload）
+
+/// 图项的同步形态：只留服务端 key 与上传态；localFile/liveVideoFile/
+/// originalFile 是本机路径，不同步（远端合并且本地同 key 项会从本机补回文件）。
+struct BearyDraftSyncImage: Codable {
+    var serverKey: String?
+    var liveVideoKey: String?
+    var state: BearyDraftImageState
+    var uploadMode: String?
+    var originalBytes: Int?
+    var originalOversize: Bool
+}
+
+/// 视频项的同步形态：只留服务端 key 与元数据；localFile/posterFile 不同步。
+struct BearyDraftSyncVideo: Codable {
+    var serverKey: String?
+    var posterKey: String?
+    var duration: Int?
+    var width: Int?
+    var height: Int?
+    var state: BearyDraftImageState
+    var isOriginal: Bool
+}
+
+/// 草稿元数据全量（BearyDraft 除标题/正文/updatedAt 之外的可同步字段；
+/// lastPublishFailure/sourcePublished 是本机发布态，不同步）。
+struct BearyDraftSyncPayload: Codable {
+    var images: [BearyDraftSyncImage]
+    var video: BearyDraftSyncVideo?
+    var weather: String?
+    var temperature: Int?
+    var locationName: String?
+    var locationDistrict: String?
+    var locationLatitude: Double?
+    var locationLongitude: Double?
+    var locationCountry: String?
+    var locationRegion: String?
+    var locationCity: String?
+    var locationStreet: String?
+    var visibilitySegmentIndex: Int
+    var tags: [String]?
+    var recipientId: Int?
+    var recipientName: String?
+    var recipientAvatar: String?
+    var quoteId: String?
+    var quoteAuthorName: String?
+    var quoteAuthorAvatar: String?
+    var quoteCreatedAt: Int?
+    var quoteContent: String?
+    var quoteImages: [String]
+    var quoteIsPublic: Bool?
+    var quoteVisibility: String?
+    var quoteDeleted: Bool
+    var tzName: String?
+    var clientReq: String
+}
+
+// MARK: - 合并结果
+
+struct BearyDraftSyncMergeOutcome {
+    var upserts: [BearyDraft] = []
+    var deletedIds: [String] = []
+    /// 本地赢过远端记录的草稿：服务端仍是旧版，须在本轮推上去收敛。
+    var forcePushIds: Set<String> = []
+}
+
+// MARK: - 同步引擎
+
+final class BearyDraftSync {
+    static let shared = BearyDraftSync()
+    private init() {}
+
+    /// GET 单页行数（与服务端 limit 上限一致）。
+    static let pageLimit = 50
+    /// 本地改动后合批防抖（秒）：编辑器连续保存只在停笔后跑一轮。
+    static let changeDebounceSeconds: TimeInterval = 3
+
+    private let queue = DispatchQueue(label: "beary.draftSync")
+    private var syncingAccountId: Int?
+    private var syncedAccountIdThisLaunch: Int?
+    private var needsKick = false
+    private var pendingChangeWorkItem: DispatchWorkItem?
+
+    /// 同步水位（只在同步串行队列上读写，不另加锁）。
+    private struct SyncState: Codable {
+        var lastPullMs: Int64 = 0
+        var lastPushMs: Int64 = 0
+        var pendingDeletes: [String] = []
+    }
+
+    private static func stateFileURL(accountId: Int) -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        return base.appendingPathComponent("beary_draft_sync_\(accountId).json")
+    }
+
+    private func loadState(accountId: Int) -> SyncState {
+        guard let url = BearyDraftSync.stateFileURL(accountId: accountId),
+              let data = try? Data(contentsOf: url),
+              let state = try? BearyJSON.decoder.decode(SyncState.self, from: data) else {
+            return SyncState()
+        }
+        return state
+    }
+
+    private func saveState(_ state: SyncState, accountId: Int) {
+        guard let url = BearyDraftSync.stateFileURL(accountId: accountId),
+              let data = try? BearyJSON.encoder.encode(state) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    // MARK: - 纯函数：编码 / 解码 / 合并（可单测）
+
+    /// 草稿 updatedAt（秒）转线路毫秒。
+    static func updatedAtMs(of draft: BearyDraft) -> Int64 {
+        return Int64((draft.updatedAt * 1000).rounded())
+    }
+
+    /// 草稿 → payload JSON（本机文件名字段不进 payload）。
+    static func payloadJSON(for draft: BearyDraft) -> String? {
+        let payload = BearyDraftSyncPayload(
+            images: draft.images.map { item in
+                BearyDraftSyncImage(
+                    serverKey: item.serverKey,
+                    liveVideoKey: item.liveVideoKey,
+                    state: item.state,
+                    uploadMode: item.uploadMode,
+                    originalBytes: item.originalBytes,
+                    originalOversize: item.originalOversize)
+            },
+            video: draft.video.map { video in
+                BearyDraftSyncVideo(
+                    serverKey: video.serverKey,
+                    posterKey: video.posterKey,
+                    duration: video.duration,
+                    width: video.width,
+                    height: video.height,
+                    state: video.state,
+                    isOriginal: video.isOriginal)
+            },
+            weather: draft.weather,
+            temperature: draft.temperature,
+            locationName: draft.locationName,
+            locationDistrict: draft.locationDistrict,
+            locationLatitude: draft.locationLatitude,
+            locationLongitude: draft.locationLongitude,
+            locationCountry: draft.locationCountry,
+            locationRegion: draft.locationRegion,
+            locationCity: draft.locationCity,
+            locationStreet: draft.locationStreet,
+            visibilitySegmentIndex: draft.visibilitySegmentIndex,
+            tags: draft.tags,
+            recipientId: draft.recipientId,
+            recipientName: draft.recipientName,
+            recipientAvatar: draft.recipientAvatar,
+            quoteId: draft.quoteId,
+            quoteAuthorName: draft.quoteAuthorName,
+            quoteAuthorAvatar: draft.quoteAuthorAvatar,
+            quoteCreatedAt: draft.quoteCreatedAt,
+            quoteContent: draft.quoteContent,
+            quoteImages: draft.quoteImages,
+            quoteIsPublic: draft.quoteIsPublic,
+            quoteVisibility: draft.quoteVisibility,
+            quoteDeleted: draft.quoteDeleted,
+            tzName: draft.tzName,
+            clientReq: draft.clientReq)
+        guard let data = try? BearyJSON.encoder.encode(payload) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// 服务端记录 → 本地草稿（图/视频项只有服务端 key，无本机文件；
+    /// payload 解不出时返回 nil，调用方跳过该行、不整批作废）。
+    static func draft(from record: BearyDraftSyncRecord) -> BearyDraft? {
+        guard let data = record.payload.data(using: .utf8),
+              let payload = try? BearyJSON.decoder.decode(BearyDraftSyncPayload.self, from: data) else {
+            return nil
+        }
+        var draft = BearyDraft(
+            draftId: record.draftId,
+            content: record.content,
+            images: payload.images.map { item in
+                BearyDraftImageItem(
+                    localFile: nil,
+                    serverKey: item.serverKey,
+                    state: item.state,
+                    liveVideoKey: item.liveVideoKey,
+                    liveVideoFile: nil,
+                    uploadMode: item.uploadMode,
+                    originalFile: nil,
+                    originalBytes: item.originalBytes,
+                    originalOversize: item.originalOversize)
+            },
+            clientReq: payload.clientReq,
+            updatedAt: TimeInterval(record.updatedAt) / 1000,
+            weather: payload.weather,
+            recipientId: payload.recipientId,
+            recipientName: payload.recipientName,
+            recipientAvatar: payload.recipientAvatar,
+            quoteId: payload.quoteId,
+            quoteAuthorName: payload.quoteAuthorName,
+            quoteAuthorAvatar: payload.quoteAuthorAvatar,
+            quoteCreatedAt: payload.quoteCreatedAt,
+            quoteContent: payload.quoteContent,
+            quoteImages: payload.quoteImages,
+            quoteIsPublic: payload.quoteIsPublic,
+            quoteDeleted: payload.quoteDeleted)
+        draft.title = record.title
+        draft.temperature = payload.temperature
+        draft.locationName = payload.locationName
+        draft.locationDistrict = payload.locationDistrict
+        draft.locationLatitude = payload.locationLatitude
+        draft.locationLongitude = payload.locationLongitude
+        draft.locationCountry = payload.locationCountry
+        draft.locationRegion = payload.locationRegion
+        draft.locationCity = payload.locationCity
+        draft.locationStreet = payload.locationStreet
+        draft.visibilitySegmentIndex = payload.visibilitySegmentIndex
+        draft.tags = payload.tags
+        draft.quoteVisibility = payload.quoteVisibility
+        draft.tzName = payload.tzName
+        if let video = payload.video {
+            var videoItem = BearyDraftVideoItem()
+            videoItem.serverKey = video.serverKey
+            videoItem.posterKey = video.posterKey
+            videoItem.duration = video.duration
+            videoItem.width = video.width
+            videoItem.height = video.height
+            videoItem.state = video.state
+            videoItem.isOriginal = video.isOriginal
+            draft.video = videoItem
+        }
+        return draft
+    }
+
+    /// 远端赢时的合并：远端全文为准；同 serverKey 的本地图项/视频保留本机文件
+    /// （localFile/liveVideoFile/posterFile）；本地独有的待传项（无 serverKey、
+    /// 只在本机存在）追加保留，不丢本地未上传的工作；已上传但远端列表里没有的
+    /// 图按远端为准（不复活，字节在服务端还在，引用可由远端版本决定）。
+    static func mergedDraft(remote: BearyDraft, local: BearyDraft) -> BearyDraft {
+        var out = remote
+        var localByKey: [String: BearyDraftImageItem] = [:]
+        for item in local.images {
+            if let key = item.serverKey {
+                localByKey[key] = item
+            }
+        }
+        var images: [BearyDraftImageItem] = []
+        for item in remote.images {
+            if let key = item.serverKey, let localItem = localByKey[key] {
+                images.append(localItem)
+            } else {
+                images.append(item)
+            }
+        }
+        for item in local.images where item.serverKey == nil {
+            images.append(item)
+        }
+        out.images = images
+        if let remoteVideo = out.video {
+            if let localVideo = local.video,
+               let remoteKey = remoteVideo.serverKey,
+               remoteKey == localVideo.serverKey {
+                out.video = localVideo
+            }
+        } else if let localVideo = local.video, localVideo.serverKey == nil {
+            out.video = localVideo
+        }
+        return out
+    }
+
+    /// 一批远端记录与本地草稿合并（last-write-wins 按 updatedAt 毫秒；
+    /// 同毫秒本地赢、不推不覆盖——同毫秒分叉是可接受的边界）。
+    static func merge(records: [BearyDraftSyncRecord], localDrafts: [BearyDraft]) -> BearyDraftSyncMergeOutcome {
+        var outcome = BearyDraftSyncMergeOutcome()
+        var localById: [String: BearyDraft] = [:]
+        for draft in localDrafts {
+            localById[draft.draftId] = draft
+        }
+        for record in records {
+            guard let remote = draft(from: record) else { continue }
+            let local = localById[record.draftId]
+            if record.deleted != 0 {
+                if let local = local {
+                    if updatedAtMs(of: local) > record.updatedAt {
+                        outcome.forcePushIds.insert(record.draftId)
+                    } else {
+                        outcome.deletedIds.append(record.draftId)
+                    }
+                }
+                continue
+            }
+            if let local = local {
+                let localMs = updatedAtMs(of: local)
+                if record.updatedAt > localMs {
+                    outcome.upserts.append(mergedDraft(remote: remote, local: local))
+                } else if localMs > record.updatedAt {
+                    outcome.forcePushIds.insert(record.draftId)
+                }
+            } else {
+                outcome.upserts.append(remote)
+            }
+        }
+        return outcome
+    }
+
+    // MARK: - 触发
+
+    func kickForCurrentUser() {
+        guard let uid = SessionManager.shared.currentUser?.id else { return }
+        kickIfNeeded(userId: uid)
+    }
+
+    func kickIfNeeded(userId: Int) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            if self.syncingAccountId == userId {
+                self.needsKick = true
+                return
+            }
+            if self.syncedAccountIdThisLaunch == userId && !self.needsKick {
+                return
+            }
+            self.syncingAccountId = userId
+            self.syncedAccountIdThisLaunch = nil
+            self.needsKick = false
+            self.run(accountId: userId)
+        }
+    }
+
+    /// 本地草稿有改动（保存）：防抖后跑一轮；已在跑时只记 needsKick，跑完再跑。
+    func noteLocalChange(accountId: Int?) {
+        guard let accountId = accountId else { return }
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.needsKick = true
+            self.pendingChangeWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                self?.kickIfNeeded(userId: accountId)
+            }
+            self.pendingChangeWorkItem = item
+            self.queue.asyncAfter(deadline: .now() + BearyDraftSync.changeDebounceSeconds, execute: item)
+        }
+    }
+
+    /// 本地删了一篇草稿：记入待删队（落盘），下轮先推墓碑再拉取。
+    func noteLocalDelete(draftId: String, accountId: Int?) {
+        guard let accountId = accountId else { return }
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            var state = self.loadState(accountId: accountId)
+            if !state.pendingDeletes.contains(draftId) {
+                state.pendingDeletes.append(draftId)
+                self.saveState(state, accountId: accountId)
+            }
+        }
+        kickIfNeeded(userId: accountId)
+    }
+
+    func noteLoggedOut() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.syncingAccountId = nil
+            self.syncedAccountIdThisLaunch = nil
+            self.needsKick = false
+            self.pendingChangeWorkItem?.cancel()
+            self.pendingChangeWorkItem = nil
+        }
+    }
+
+    // MARK: - 一轮同步：先推墓碑 → 拉取合并 → 推本地改动
+
+    private func run(accountId: Int) {
+        drainPendingDeletes(accountId: accountId) { [weak self] in
+            guard let self = self else { return }
+            self.pull(accountId: accountId) { [weak self] outcome in
+                guard let self = self else { return }
+                self.push(accountId: accountId, forcePushIds: outcome?.forcePushIds ?? []) { [weak self] pushed in
+                    guard let self = self else { return }
+                    self.queue.async {
+                        self.finishRun(accountId: accountId, synced: outcome != nil && pushed)
+                    }
+                }
+            }
+        }
+    }
+
+    private func finishRun(accountId: Int, synced: Bool) {
+        syncingAccountId = nil
+        if synced {
+            syncedAccountIdThisLaunch = accountId
+        }
+        if needsKick {
+            kickIfNeeded(userId: accountId)
+        }
+    }
+
+    private func drainPendingDeletes(accountId: Int, completion: @escaping () -> Void) {
+        let state = loadState(accountId: accountId)
+        drainPendingDeleteList(state.pendingDeletes, index: 0, accountId: accountId, completion: completion)
+    }
+
+    private func drainPendingDeleteList(_ ids: [String], index: Int, accountId: Int, completion: @escaping () -> Void) {
+        guard index < ids.count else {
+            completion()
+            return
+        }
+        let draftId = ids[index]
+        BearyAPI.shared.deleteDraft(draftId: draftId) { [weak self] result in
+            guard let self = self else { return }
+            self.queue.async {
+                switch result {
+                case .success:
+                    var state = self.loadState(accountId: accountId)
+                    state.pendingDeletes.removeAll(where: { $0 == draftId })
+                    self.saveState(state, accountId: accountId)
+                case .failure:
+                    break
+                }
+                self.drainPendingDeleteList(ids, index: index + 1, accountId: accountId, completion: completion)
+            }
+        }
+    }
+
+    private func pull(accountId: Int, completion: @escaping (BearyDraftSyncMergeOutcome?) -> Void) {
+        let state = loadState(accountId: accountId)
+        pullPage(accountId: accountId, since: state.lastPullMs, sinceId: nil, collected: [], completion: completion)
+    }
+
+    private func pullPage(accountId: Int, since: Int64, sinceId: String?, collected: [BearyDraftSyncRecord], completion: @escaping (BearyDraftSyncMergeOutcome?) -> Void) {
+        BearyAPI.shared.fetchDrafts(since: since, sinceId: sinceId, limit: BearyDraftSync.pageLimit) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .failure:
+                completion(nil)
+            case .success(let list):
+                let batch = list.drafts ?? []
+                let all = collected + batch
+                if list.hasMore == true, let last = batch.last {
+                    self.pullPage(accountId: accountId, since: last.updatedAt, sinceId: last.draftId, collected: all, completion: completion)
+                } else {
+                    self.queue.async {
+                        completion(self.applyPulledRecords(all, accountId: accountId))
+                    }
+                }
+            }
+        }
+    }
+
+    /// 拉取结果落盘：远端合并且 + 墓碑删除一次写盘；成功才推水位。
+    /// 本地库读不出/写盘失败时返回 nil（整轮记不成功，下次 kick 重试）。
+    private func applyPulledRecords(_ records: [BearyDraftSyncRecord], accountId: Int) -> BearyDraftSyncMergeOutcome? {
+        guard case .success(let localDrafts) = BearyDraftStore.loadAllResult(forAccount: accountId) else {
+            return nil
+        }
+        let outcome = BearyDraftSync.merge(records: records, localDrafts: localDrafts)
+        let applied = BearyDraftStore.applySyncedDrafts(upserts: outcome.upserts, deletedIds: outcome.deletedIds, forAccount: accountId)
+        guard applied else { return nil }
+        var state = loadState(accountId: accountId)
+        let maxMs = records.map { $0.updatedAt }.max() ?? state.lastPullMs
+        if maxMs > state.lastPullMs {
+            state.lastPullMs = maxMs
+            saveState(state, accountId: accountId)
+        }
+        return outcome
+    }
+
+    private func push(accountId: Int, forcePushIds: Set<String>, completion: @escaping (Bool) -> Void) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            guard case .success(let localDrafts) = BearyDraftStore.loadAllResult(forAccount: accountId) else {
+                completion(false)
+                return
+            }
+            let state = self.loadState(accountId: accountId)
+            let dirty = localDrafts.filter { draft in
+                BearyDraftSync.updatedAtMs(of: draft) > state.lastPushMs || forcePushIds.contains(draft.draftId)
+            }
+            self.pushDraftList(dirty, index: 0, accountId: accountId, pushedMaxMs: state.lastPushMs, completion: completion)
+        }
+    }
+
+    private func pushDraftList(_ drafts: [BearyDraft], index: Int, accountId: Int, pushedMaxMs: Int64, completion: @escaping (Bool) -> Void) {
+        guard index < drafts.count else {
+            queue.async { [weak self] in
+                guard let self = self else { return }
+                var state = self.loadState(accountId: accountId)
+                if pushedMaxMs > state.lastPushMs {
+                    state.lastPushMs = pushedMaxMs
+                    self.saveState(state, accountId: accountId)
+                }
+            }
+            completion(true)
+            return
+        }
+        let draft = drafts[index]
+        guard let payload = BearyDraftSync.payloadJSON(for: draft) else {
+            // payload 编不出来（理论上不应发生）：跳过本篇，继续推其余篇。
+            pushDraftList(drafts, index: index + 1, accountId: accountId, pushedMaxMs: pushedMaxMs, completion: completion)
+            return
+        }
+        let ms = BearyDraftSync.updatedAtMs(of: draft)
+        BearyAPI.shared.upsertDraft(draftId: draft.draftId, title: draft.title, content: draft.content, payload: payload, updatedAtMs: ms) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success:
+                self.pushDraftList(drafts, index: index + 1, accountId: accountId, pushedMaxMs: max(pushedMaxMs, ms), completion: completion)
+            case .failure:
+                completion(false)
+            }
+        }
+    }
+}
