@@ -1952,12 +1952,8 @@ extension BearyTimelineCell {
 
 class BearyTimelineViewController: UIViewController {
 
-    /// 回收站 pill 点按（容器接线：打开回收站页；本文件只定义回调，不做页面跳转）。
-    var onOpenTrash: (() -> Void)?
-    /// 日记本 pill 点按（容器接线：打开日记本列表；与 onOpenTrash 同口径）。
-    var onOpenBooks: (() -> Void)?
-    /// 时间线空态“写一篇”点按（容器接线：打开编辑器；与 onOpenTrash 同口径，
-    /// 本文件只定义回调，不直接 present 编辑器——编辑器的 centered/sheet
+    /// 时间线空态“写一篇”点按（容器接线：打开编辑器；本文件只定义回调，
+    /// 不直接 present 编辑器——编辑器的 centered/sheet
     /// 呈现逻辑在容器侧，时间线侧直接 present 会走错呈现形态）。
     /// 注意：容器尚未接线本回调前，空态按钮点按无动作（见回执待办）。
     var onCompose: (() -> Void)?
@@ -2407,10 +2403,6 @@ class BearyTimelineViewController: UIViewController {
     private var stickyHeaderCurrentTitle: String?
     private let headerContainer = UIView()
     private let titleLabel = UILabel()
-    // 审计-时间线：表头回收站钮改 BearyHit44Button，视觉帧不动、热区扩至 44×44。
-    private let trashButton = BearyHit44Button(type: .system)
-    /// 日记本 pill（回收站钮同款：surface2 底＋图标＋标题，点按走 onOpenBooks）。
-    private let booksButton = BearyHit44Button(type: .system)
     private let countsLabel = UILabel()
     /// 计数行最小高度约束（跳动修）：行高钉死一行，见 buildHeader 内注释；
     /// 字号变化时在 traitCollectionDidChange 里随新字号重算。
@@ -2579,9 +2571,6 @@ class BearyTimelineViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // 回收站 pill 图标按压缩放残留复位（通用按压反馈 .84 的已知残留类问题，
-        // 回页时复位，保证图标回到满尺寸）。
-        trashButton.imageView?.transform = .identity
         // 游客态隐藏写一笔速写器（2026-12-01 Li 定）：回页时按当前登录态重算。
         updateInlineComposerVisibility()
         // 回到本页时栏恢复可见（不带动画，避免进页先闪一下栏）。
@@ -3068,7 +3057,6 @@ class BearyTimelineViewController: UIViewController {
         tableView.reloadData()
         // 缓存快照已落表：本页已有行，之后首屏回包的新行错峰口径不变。
         hasShownTimelineRows = true
-        updateTrashTitle()
         updateCountsLabel()
         refreshHeaderHeight()
         updateChrome()
@@ -3157,7 +3145,7 @@ class BearyTimelineViewController: UIViewController {
     /// 那会与数据源分区数脱节、且 completion 的 reloadSections(0) 越界崩溃；
     /// 面板变空只 deleteRows，随后 pendingFixSelCheck + 强制月份重拉走既有
     /// 选区跳转/取消逻辑。P1-8：本方法仅由删帖成功分支调用（容器 API 成功后），
-    /// 故此处即删帖成功点，回收站计数 +1 并立即刷新 pill。
+    /// 故此处即删帖成功点，回收站计数 +1。
     /// 乐观删除回滚位点（本批 ①）：remove 时记下的原位；失败时
     /// restoreDeletedEntry 按位插回。timelineIndex／dayIndex／日缓存位点
     /// 为 nil 表示当时不在该处；countsDecremented 记总数／公私计数是否
@@ -3203,7 +3191,6 @@ class BearyTimelineViewController: UIViewController {
         // refreshAfterDetailChange 回落，删帖成功进回收站的事实不变；
         // 回落的首拉成功后 trashCountValue 会被服务端值覆盖校准，不会累加。
         trashCountValue += 1
-        updateTrashTitle()
         let oldSections = currentSections()
         var occurrences: [(section: Int, row: Int)] = []
         for (section, sec) in oldSections.enumerated() {
@@ -3369,7 +3356,6 @@ class BearyTimelineViewController: UIViewController {
         }
         // 回收站计数与 remove 的 +1 对称复位（模型在与不在都 + 过 1）。
         trashCountValue = max(0, trashCountValue - 1)
-        updateTrashTitle()
         if let uid = SessionManager.shared.currentUser?.id {
             BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
         }
@@ -3379,15 +3365,14 @@ class BearyTimelineViewController: UIViewController {
 
     /// B5：彻底删除成功后只更新回收站计数（与删帖进回收站的 +1 对称）：
     /// 被删篇早已不在时间线/个人页，彻底删除除计数外不改变任何模型，
-    /// 故不再整页重拉时间线与个人页。计数已知时本地 -1、刷新回收站钮、
-    /// 同步写回时间线快照（仅全部档写盘，快照只代表全部档）；
+    /// 故不再整页重拉时间线与个人页。计数已知时本地 -1、同步写回时间线快照
+    /// （仅全部档写盘，快照只代表全部档）；
     /// 计数未知时返回 false，调用方回落原有整页重拉校验，不谎报。
     /// - Returns: 计数是否已本地更新。
     @discardableResult
     func applyTrashPurged() -> Bool {
         guard trashCountKnown else { return false }
         trashCountValue = max(0, trashCountValue - 1)
-        updateTrashTitle()
         if let uid = SessionManager.shared.currentUser?.id {
             BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
         }
@@ -4077,61 +4062,6 @@ class BearyTimelineViewController: UIViewController {
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
 
-        trashButton.translatesAutoresizingMaskIntoConstraints = false
-        trashButton.backgroundColor = BearyColors.surface2
-        trashButton.layer.cornerRadius = 17
-        trashButton.contentEdgeInsets = UIEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
-        if let trashImage = BearyIconImages.image(named: "icon_trash", pointSize: 16) {
-            trashButton.setImage(trashImage, for: .normal)
-        }
-        // 回收站图标防压扁：按钮 imageView 默认 scaleToFill，受挤压即失真，
-        // 显式 aspectFit + 方形图，任何压缩都不改变宽高比。
-        trashButton.imageView?.contentMode = .scaleAspectFit
-        trashButton.tintColor = BearyColors.ink
-        trashButton.imageEdgeInsets = UIEdgeInsets.zero
-        trashButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
-        // pill 宽度不得被 stack 压缩（否则图标被 aspectFit 缩小、标题中部截断）。
-        trashButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // R8：回收站按钮标题走 scaledFont（见 updateTrashTitle 各段属性）+ adjusts。
-        // 标题万一再溢出也只尾部截断，不中部截断（UIButton 默认中部截断即“回…12篇”的样子）。
-        trashButton.titleLabel?.lineBreakMode = .byTruncatingTail
-        trashButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        trashButton.addTarget(self, action: #selector(didTapTrash), for: .touchUpInside)
-        trashButton.bearyAddPressFeedback()
-        updateTrashTitle()
-
-        // 日记本 pill：回收站钮同款（surface2 底＋图标＋标题），圆角走 token 档。
-        booksButton.translatesAutoresizingMaskIntoConstraints = false
-        booksButton.backgroundColor = BearyColors.surface2
-        booksButton.layer.cornerRadius = BearyCorners.single
-        booksButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.md, bottom: BearySpace.sm, right: BearySpace.md)
-        if let booksImage = BearyIconImages.image(named: "icon_list", pointSize: 16) {
-            booksButton.setImage(booksImage, for: .normal)
-        }
-        booksButton.imageView?.contentMode = .scaleAspectFit
-        booksButton.tintColor = BearyColors.ink
-        booksButton.imageEdgeInsets = UIEdgeInsets.zero
-        booksButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xs, bottom: 0, right: 0)
-        booksButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        booksButton.setTitle(NSLocalizedString("books.title", comment: ""), for: .normal)
-        booksButton.setTitleColor(BearyColors.ink, for: .normal)
-        booksButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        booksButton.titleLabel?.lineBreakMode = .byTruncatingTail
-        booksButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        booksButton.accessibilityLabel = NSLocalizedString("books.title", comment: "")
-        booksButton.addTarget(self, action: #selector(didTapBooks), for: .touchUpInside)
-        booksButton.bearyAddPressFeedback()
-
-        // 右组：日记本＋回收站并排贴右，标题在左（equalSpacing 只分左右两组）。
-        let rightStack = UIStackView(arrangedSubviews: [booksButton, trashButton])
-        rightStack.axis = .horizontal
-        rightStack.alignment = .center
-        rightStack.spacing = BearySpace.sm
-        let titleRow = UIStackView(arrangedSubviews: [titleLabel, rightStack])
-        titleRow.axis = .horizontal
-        titleRow.alignment = .center
-        titleRow.distribution = .equalSpacing
-
         countsLabel.translatesAutoresizingMaskIntoConstraints = false
         // R8：统计行文字（正文类）走 scaledFont + adjusts。
         countsLabel.font = BearyDynamicType.captionFont()
@@ -4197,16 +4127,16 @@ class BearyTimelineViewController: UIViewController {
             self?.onRequireLogin?()
         }
 
-        // 表头顺序（v14 改版）：标题与回收站 → 合并统计行（共 X 篇／
+        // 表头顺序（v14 改版）：标题 → 合并统计行（共 X 篇／
         // 私密／公开／连续天数／本月，本月计数只在统计行留）→ 日历
         // → 日记；写一笔速写器 2026-12-01 改版后不再挂表头，改为当日
         // 面板第 0 行（分组标题正下方）。≥821pt 居中列 / ≤820pt 全宽列
         // 与左右各 16 边距一律不动（见下方约束与 SceneDelegate 宽度口径）。
-        let stack = UIStackView(arrangedSubviews: [titleRow, countsLabel, calendarCard])
+        let stack = UIStackView(arrangedSubviews: [titleLabel, countsLabel, calendarCard])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = 0
-        stack.setCustomSpacing(4, after: titleRow)
+        stack.setCustomSpacing(4, after: titleLabel)
         stack.setCustomSpacing(2, after: countsLabel)
         headerContainer.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -4305,98 +4235,6 @@ class BearyTimelineViewController: UIViewController {
         return keys
     }
 
-    /// 回收站标题上次渲染的计数值（本批新规矩：数值不变不重建标题；
-    /// 数值变时只动“ N篇”数字段，静态段“回收站”不动，见 updateTrashSuffixOnly）。
-    private var lastTrashCount: Int?
-    /// 回收站 pill 宽度下限约束：按钮 intrinsic 会把双段富文本标题算短约 2pt
-    /// （13/12 双字号，浮点尾巴），标题在 68pt 标签里差 2pt 即中部截断；
-    /// 本约束按标题实测宽重算，保证按钮永远不比内容窄（≥ 约束，只扩不缩）。
-    private var trashButtonMinWidthConstraint: NSLayoutConstraint?
-
-    private func fitTrashButtonWidth() {
-        guard let title = trashButton.attributedTitle(for: .normal) else { return }
-        let titleWidth = title.boundingRect(
-            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin],
-            context: nil
-        ).width
-        // 按钮宽 = 左右内边距 20 + 图标 16 + 图文间距 6 + 标题实宽（向上取整盖住浮点尾巴）。
-        let needed = ceil(titleWidth) + 20 + 16 + 6
-        if let c = trashButtonMinWidthConstraint {
-            c.constant = needed
-        } else {
-            let c = trashButton.widthAnchor.constraint(greaterThanOrEqualToConstant: needed)
-            c.isActive = true
-            trashButtonMinWidthConstraint = c
-        }
-    }
-
-    private func updateTrashTitle() {
-        // P1-26：回收站钮按功能命名（计数同步更新，含数字段-only 与
-        // 数值不变提前返回两路——标签放在所有返回之前，不会被短路漏掉）。
-        trashButton.accessibilityLabel = trashCountValue > 0 ? "回收站，\(trashCountValue)篇" : "回收站"
-        if let last = lastTrashCount, last == trashCountValue,
-           trashButton.attributedTitle(for: .normal) != nil {
-            return
-        }
-        if let last = lastTrashCount,
-           let current = trashButton.attributedTitle(for: .normal),
-           updateTrashSuffixOnly(current, oldCount: last, newCount: trashCountValue) {
-            lastTrashCount = trashCountValue
-            fitTrashButtonWidth()
-            // 116：数字段-only 更新后只淡入标题文案（图标不动）。
-            fadeButtonTitle(trashButton)
-            return
-        }
-        let base = NSMutableAttributedString(string: "回收站", attributes: [
-            .font: BearyDynamicType.secondaryFont(),
-            .foregroundColor: BearyColors.ink,
-        ])
-        if trashCountValue > 0 {
-            base.append(NSAttributedString(string: " \(trashCountValue)篇", attributes: [
-                .font: BearyDynamicType.captionFont(),
-                .foregroundColor: BearyColors.gray,
-            ]))
-        }
-        trashButton.setAttributedTitle(base, for: .normal)
-        lastTrashCount = trashCountValue
-        fitTrashButtonWidth()
-        // 116：整行重建路径同样只淡入标题文案（图标不动）。
-        fadeButtonTitle(trashButton)
-    }
-
-    /// 回收站标题数字段-only 更新：静态段“回收站”不动，只增/改/删
-    /// 尾段“ N篇”。旧标题格式对不上时返回 false，调用方回落整行重建。
-    private func updateTrashSuffixOnly(_ current: NSAttributedString, oldCount: Int, newCount: Int) -> Bool {
-        let prefix = "回收站"
-        let full = current.string
-        guard full.hasPrefix(prefix) else { return false }
-        let nsFull = full as NSString
-        let prefixLength = (prefix as NSString).length
-        let expectedOldSuffix = oldCount > 0 ? " \(oldCount)篇" : ""
-        guard nsFull.substring(from: prefixLength) == expectedOldSuffix else { return false }
-        let mutable = NSMutableAttributedString(attributedString: current)
-        if newCount > 0 {
-            let suffixAttributes: [NSAttributedString.Key: Any] = [
-                .font: BearyDynamicType.captionFont(),
-                .foregroundColor: BearyColors.gray,
-            ]
-            if oldCount > 0 {
-                let range = NSRange(location: prefixLength, length: nsFull.length - prefixLength)
-                mutable.replaceCharacters(in: range, with: " \(newCount)篇")
-                mutable.addAttributes(suffixAttributes, range: NSRange(location: prefixLength, length: (" \(newCount)篇" as NSString).length))
-            } else {
-                mutable.append(NSAttributedString(string: " \(newCount)篇", attributes: suffixAttributes))
-            }
-        } else if oldCount > 0 {
-            let range = NSRange(location: prefixLength, length: nsFull.length - prefixLength)
-            mutable.deleteCharacters(in: range)
-        } else {
-            return true
-        }
-        trashButton.setAttributedTitle(mutable, for: .normal)
-        return true
-    }
 
     /// 116 数据填入动效：文案／数字变化时只淡入该元素本身（alpha 0→1、
     /// 0.26s，不动 transform／布局、不重建节点、不缩放弹一下）；同值不赋值
@@ -4404,15 +4242,6 @@ class BearyTimelineViewController: UIViewController {
     /// （火苗／回收站图标）不动，符合“数字只动数字本身”。
     private func setLabelTextFaded(_ label: UILabel, _ text: String) {
         BearyLabelFade.setText(text, on: label, duration: BearyMotion.normal)
-    }
-
-    private func fadeButtonTitle(_ button: UIButton) {
-        guard !UIAccessibility.isReduceMotionEnabled, button.window != nil,
-              let titleLabel = button.titleLabel else { return }
-        titleLabel.alpha = 0
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
-            titleLabel.alpha = 1
-        })
     }
 
     /// 计数行入口（v14 改版）：统计已并入标题下方一行小字，统一走
@@ -4674,7 +4503,6 @@ class BearyTimelineViewController: UIViewController {
                     }
                     strongSelf.timelineState = .loaded
                     strongSelf.timelinePageFailed = false
-                    strongSelf.updateTrashTitle()
                     strongSelf.updateCountsLabel()
                     // 同上：计数写入后重算表头高度，防统计行被压缩裁剪。
                     strongSelf.refreshHeaderHeight()
@@ -4861,7 +4689,6 @@ class BearyTimelineViewController: UIViewController {
                     }
                     strongSelf.timelineState = .loaded
                     strongSelf.timelinePageFailed = false
-                    strongSelf.updateTrashTitle()
                     strongSelf.updateCountsLabel()
                     strongSelf.refreshHeaderHeight()
                     strongSelf.finishTimelineFirstPage(
@@ -6472,13 +6299,6 @@ class BearyTimelineViewController: UIViewController {
         tableView.tableFooterView = timelineLoadMoreFooterView
     }
 
-    @objc private func didTapTrash() {
-        onOpenTrash?()
-    }
-
-    @objc private func didTapBooks() {
-        onOpenBooks?()
-    }
 
     /// iCity：操作行双向切换钮——显式目标态，无确认框；
     /// publishBusyIds 复用防重入；成功先就地同步缓存（timeline/day/
