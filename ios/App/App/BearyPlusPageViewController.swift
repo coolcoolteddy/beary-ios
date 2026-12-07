@@ -929,14 +929,14 @@ final class BearyPlusPageViewController: UIViewController {
                 for grant in grants {
                     let nameLabel = UILabel()
                     nameLabel.translatesAutoresizingMaskIntoConstraints = false
-                    nameLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15))
+                    nameLabel.font = BearyDynamicType.smallBodyFont()
                     nameLabel.adjustsFontForContentSizeCategory = true
                     nameLabel.textColor = BearyColors.ink
                     nameLabel.numberOfLines = 0
                     nameLabel.text = BearyAccountText.grantSourceName(grant.source)
                     let detailLabel = UILabel()
                     detailLabel.translatesAutoresizingMaskIntoConstraints = false
-                    detailLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+                    detailLabel.font = BearyDynamicType.secondaryFont()
                     detailLabel.adjustsFontForContentSizeCategory = true
                     detailLabel.textColor = BearyColors.gray
                     detailLabel.numberOfLines = 0
@@ -957,7 +957,7 @@ final class BearyPlusPageViewController: UIViewController {
     private func grantsStatusContent(title: String, detail: String) -> UIView {
         let titleLabel = UILabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15))
+        titleLabel.font = BearyDynamicType.smallBodyFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.numberOfLines = 0

@@ -2331,7 +2331,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         wrap.translatesAutoresizingMaskIntoConstraints = false
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        label.font = BearyDynamicType.secondaryFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
         label.numberOfLines = 0
@@ -2985,7 +2985,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
         let dateLabel = UILabel()
         dateLabel.translatesAutoresizingMaskIntoConstraints = false
-        dateLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        dateLabel.font = BearyDynamicType.secondaryFont()
         dateLabel.adjustsFontForContentSizeCategory = true
         dateLabel.textColor = BearyColors.gray
         if let created = entry.createdAt {
@@ -3153,18 +3153,18 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             let authorLabel = BearyRoundedMarkLabel()
             authorLabel.translatesAutoresizingMaskIntoConstraints = false
             authorLabel.adjustsFontForContentSizeCategory = true
-            authorLabel.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 14))
+            authorLabel.font = BearyDynamicType.sectionTitleFont()
             authorLabel.textColor = BearyColors.ink
             authorLabel.numberOfLines = 1
             authorLabel.clipsToBounds = true
             authorLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            authorLabel.attributedText = highlightedText(entry.authorName ?? "", query: query, font: BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 14)), color: BearyColors.ink)
+            authorLabel.attributedText = highlightedText(entry.authorName ?? "", query: query, font: BearyDynamicType.sectionTitleFont(), color: BearyColors.ink)
             metaStack.addArrangedSubview(authorLabel)
             metaStack.addArrangedSubview(dateLabel)
             if let authorId = entry.authorId, let myUserId = SessionManager.shared.currentUser?.id, authorId == myUserId {
                 let mineLabel = UILabel()
                 mineLabel.translatesAutoresizingMaskIntoConstraints = false
-                mineLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+                mineLabel.font = BearyDynamicType.secondaryFont()
                 mineLabel.adjustsFontForContentSizeCategory = true
                 mineLabel.textColor = BearyColors.gray
                 mineLabel.text = "· 我的"
@@ -3177,7 +3177,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         if BearyReportedStore.isReported(entryId: entryId) {
             let reportedLabel = UILabel()
             reportedLabel.translatesAutoresizingMaskIntoConstraints = false
-            reportedLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+            reportedLabel.font = BearyDynamicType.secondaryFont()
             reportedLabel.adjustsFontForContentSizeCategory = true
             reportedLabel.textColor = BearyColors.gray
             reportedLabel.text = NSLocalizedString("search.reported", comment: "")

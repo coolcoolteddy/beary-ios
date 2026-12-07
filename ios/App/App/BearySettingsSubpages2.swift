@@ -108,7 +108,7 @@ func bearySettingsSwitchContent(title: String, detail: String?, isOn: Bool, targ
     if let detail = detail {
         let detailLabel = UILabel()
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 12))
+        detailLabel.font = BearyDynamicType.captionFont()
         detailLabel.adjustsFontForContentSizeCategory = true
         detailLabel.textColor = BearyColors.gray
         detailLabel.numberOfLines = 0
