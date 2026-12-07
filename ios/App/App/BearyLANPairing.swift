@@ -888,6 +888,14 @@ final class BearyLANPairingSession {
 
     // MARK: Teardown
 
+    /// Stops a displayed code early (the user dismissed the code sheet):
+    /// cancels the listener and drops the session from the manager's active
+    /// set, so the slot is free for the next code. Pairing that already
+    /// finished is unaffected (finish is idempotent).
+    func cancel() {
+        finish()
+    }
+
     private func finish() {
         lock.lock()
         guard !finished else {
