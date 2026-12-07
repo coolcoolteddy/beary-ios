@@ -1591,8 +1591,7 @@ final class BearyImageLoader {
     private func diskFileURL(for url: URL, bucket: Int?) -> URL? {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
         let bucket = bucket.map(String.init) ?? "guest"
-        let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
-        let key = digest.map { String(format: "%02x", $0) }.joined()
+        let key = BearyCrypto.sha256Hex(url.absoluteString)
         return caches.appendingPathComponent("BearyImageCache").appendingPathComponent(bucket).appendingPathComponent(key)
     }
 
