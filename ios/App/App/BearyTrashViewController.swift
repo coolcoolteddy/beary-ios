@@ -1839,6 +1839,9 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
                         //（trashValue.imageKeys 为服务端透传的原篇图片 keys；
                         // 此前只靠 24 小时 TTL 自然过期）。只清本机缓存。
                         BearyImageLoader.shared.evictEntryImages(keys: trashValue.imageKeys ?? [])
+                        // 文件附件：彻底删除成功即清该篇的附件 sidecar 整目录
+                        //（恢复不删，只清彻底删除；账号用草稿桶的当前账号，与附件落盘桶一致）。
+                        BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: identifier, accountId: BearyDraftStore.currentAccountId)
                         self.removeRow(identifier: identifier)
                         // 防回插 + 后台落盘：口径与恢复成功处完全一致
                         // （主线程先记已移除 id，再走同步串行后台队列清桶）。
