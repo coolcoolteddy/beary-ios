@@ -4,7 +4,10 @@ import Foundation
 // 服务端 GET /beary/api/entries/:id/snapshots 只返回最近 7 天内产生的版本，
 // 星标版长期保留；恢复前服务端先自动存一遍当前版本（不自动加星标）。
 
-struct BearyEntrySnapshot: Decodable {
+// Codable（不只是 Decodable）：同步冲突快照把输掉的本地版以同一模型落盘
+// （BearySyncConflictSnapshotStore），列表／对比／恢复到编辑器复用本模型，
+// 不另造一套快照形状。
+struct BearyEntrySnapshot: Codable {
     var id: Int?
     var entryId: String?
     var content: String?

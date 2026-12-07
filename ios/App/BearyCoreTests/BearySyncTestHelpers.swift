@@ -14,18 +14,22 @@ import Foundation
 enum BearySyncTestHelpers {
 
     /// 造一篇测试日记：与三文件原先的 JSON 口径一致
-    ///（snake_case 解码；content 固定为 "test \(id)"）。
+    ///（snake_case 解码；content 缺省为 "test \(id)"，updatedAtMs／title／
+    /// content 传了才写键／改正文，不传沿用旧口径）。
     /// images 为 nil 时不写 images 键（EntrySync 两份原样）；
     /// 传了就写进 JSON（OfflineSave 原样，如 ["a/b.jpg"]）。
-    static func makeEntry(id: String, createdAtMs: Int, images: [String]? = nil) -> Entry {
+    static func makeEntry(id: String, createdAtMs: Int, images: [String]? = nil, updatedAtMs: Int? = nil, title: String? = nil, content: String? = nil) -> Entry {
         let imagesJSON: String
         if let images {
             imagesJSON = ", \"images\": [" + images.map { "\"\($0)\"" }.joined(separator: ", ") + "]"
         } else {
             imagesJSON = ""
         }
+        let updatedAtJSON = updatedAtMs.map { ", \"updated_at\": \($0)" } ?? ""
+        let titleJSON = title.map { ", \"title\": \"\($0)\"" } ?? ""
+        let body = content ?? "test \(id)"
         let json = """
-        {"id": "\(id)", "created_at": \(createdAtMs), "content": "test \(id)"\(imagesJSON)}
+        {"id": "\(id)", "created_at": \(createdAtMs), "content": "\(body)"\(imagesJSON)\(updatedAtJSON)\(titleJSON)}
         """
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

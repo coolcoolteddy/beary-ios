@@ -663,6 +663,9 @@ enum BearyEntrySyncStore {
             for entry in existing { if let id = entry.id { byId[id] = entry } }
             for entry in entries {
                 guard let id = entry.id else { continue }
+                if let local = byId[id] {
+                    preserveConflictSnapshotIfNeeded(accountId: accountId, entryId: id, local: local, server: entry)
+                }
                 byId[id] = entry
             }
             var merged = Array(byId.values)
@@ -675,6 +678,29 @@ enum BearyEntrySyncStore {
             if !saveDay(accountId: accountId, dayKey: dayKey, entries: merged) { return false }
         }
         return true
+    }
+
+    /// 同步冲突处理（Li 定：最新者胜，输掉的本地版先存快照、再被覆盖，绝不静默丢）：
+    /// 服务端版严格更新（updatedAt 更大）、且本机有未提交的本地编辑（编辑检查点）时，才是真冲突——
+    /// 检查点里的文字与服务端版、本机落盘版的文字都不同，才把检查点版存为冲突快照。
+    /// 纯快进（无检查点、或检查点文字与服务端一致、或服务端不更新）不建快照。
+    /// 快照落盘失败不拦合并（检查点本身仍在，编辑器下次打开仍会提示恢复）。
+    /// 注意：本机未提交编辑没有其他可查标记（本地归档只存服务端回显，见
+    /// BearySearchViewController.mergedMine），检查点是唯一标记。
+    private static func preserveConflictSnapshotIfNeeded(accountId: Int, entryId: String, local: Entry, server: Entry) {
+        guard (server.updatedAt ?? 0) > (local.updatedAt ?? 0) else { return }
+        guard let checkpoint = BearyDraftStore.loadEditCheckpoint(entryId: entryId, forAccount: accountId) else { return }
+        let serverContent = server.content ?? ""
+        let serverTitle = server.title ?? ""
+        guard checkpoint.content != serverContent || (checkpoint.title ?? "") != serverTitle else { return }
+        let localContent = local.content ?? ""
+        let localTitle = local.title ?? ""
+        guard checkpoint.content != localContent || (checkpoint.title ?? "") != localTitle else { return }
+        let saved = BearySyncConflictSnapshotStore.saveConflictSnapshot(
+            accountId: accountId, entryId: entryId, content: checkpoint.content, title: checkpoint.title)
+        if !saved {
+            BearyLog.debug(tag: "BearyEntrySync", "conflict snapshot save failed account=%d entry=%@", accountId, entryId)
+        }
     }
 
     /// 收尾：把某日文件重写为本次同步拉到的精确集合（清掉服务端已删的旧条目）。
@@ -890,6 +916,96 @@ enum BearyEntrySyncStore {
             return (a.id ?? "") > (b.id ?? "")
         }
         return saveDay(accountId: accountId, dayKey: dayKey, entries: entries)
+    }
+}
+
+/// 同步冲突快照（本地）：拉取时服务端版更新、且本机有未提交编辑（编辑检查点）时，
+/// 输掉的本地版先存这里、再被服务端版覆盖——与服务端快照同模型
+/// （BearyEntrySnapshot：只含文字 content/title，不含照片），列表／对比／
+/// 恢复到编辑器复用同一模型；服务端没有新建快照的端点（PUT 只在编辑时自动存
+/// 旧版、且有 1 小时编辑时限），故冲突快照只落本机、不走服务端。
+/// 目录：Application Support / beary_sync_conflict_snapshots_<uid>/<safeEntryId>.json，
+/// 每篇一个文件、数组按 created_at 倒序；只在冲突时写，纯快进不写。
+/// 保留口径：每篇最多保留 maxSnapshotsPerEntry 条（超了丢最旧的），不按 7 天清——
+/// 它是本机未提交编辑的唯一持久副本，清掉即丢；用户在快照列表点清空时，列表层
+/// 须随服务端快照同清本地快照（后续接线，见 PR 说明），退出登录清整桶（见 SessionManager）。
+enum BearySyncConflictSnapshotStore {
+    static let directoryPrefix = "beary_sync_conflict_snapshots"
+
+    /// 每篇最多保留的冲突快照条数：只防单篇无限攒，不按天清（见本 enum 头注）。
+    private static let maxSnapshotsPerEntry = 10
+
+    private static func directoryURL(accountId: Int) -> URL? {
+        guard let base = FileManager.appSupportDirectory else { return nil }
+        return base.appendingPathComponent("\(directoryPrefix)_\(accountId)", isDirectory: true)
+    }
+
+    /// 快照文件名：entryId 只留字母/数字/-/_，其余字符换成 "-"，防路径穿越
+    /// （与 BearyDraftStore.editCheckpointFileURL 同款消毒口径）。
+    private static func fileURL(accountId: Int, entryId: String) -> URL? {
+        guard let dir = directoryURL(accountId: accountId), !entryId.isEmpty else { return nil }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        var safeEntryId = ""
+        for scalar in entryId.unicodeScalars {
+            safeEntryId.append(allowed.contains(scalar) ? Character(scalar) : "-")
+        }
+        let url = dir.appendingPathComponent("\(safeEntryId).json")
+        let dirPath = dir.standardized.path
+        let filePath = url.standardized.path
+        guard filePath.hasPrefix(dirPath + "/") else { return nil }
+        return url
+    }
+
+    /// 存一条冲突快照（createdAt 取当前时刻毫秒，与服务端快照同单位）：
+    /// 追加到该篇数组、按 created_at 倒序；与最新一条文字完全相同时不重复存
+    /// （重复合并同一页幂等）；超上限丢最旧；写盘失败返 false。
+    @discardableResult
+    static func saveConflictSnapshot(accountId: Int, entryId: String, content: String, title: String?) -> Bool {
+        guard let url = fileURL(accountId: accountId, entryId: entryId) else { return false }
+        var snapshots = loadConflictSnapshots(accountId: accountId, entryId: entryId)
+        if let newest = snapshots.first, newest.content == content && newest.title == title { return true }
+        let snapshot = BearyEntrySnapshot(id: nil, entryId: entryId, content: content, title: title,
+                                          createdAt: Date.nowMs, starred: 0)
+        snapshots.insert(snapshot, at: 0)
+        if snapshots.count > maxSnapshotsPerEntry {
+            snapshots.removeLast(snapshots.count - maxSnapshotsPerEntry)
+        }
+        guard let data = try? BearyJSON.encoder.encode(snapshots) else { return false }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 读某篇的冲突快照（created_at 倒序，与服务端列表同序）；无文件/损坏返空数组。
+    static func loadConflictSnapshots(accountId: Int, entryId: String) -> [BearyEntrySnapshot] {
+        guard let url = fileURL(accountId: accountId, entryId: entryId),
+              let data = try? Data(contentsOf: url),
+              let snapshots = try? BearyJSON.decoder.decode([BearyEntrySnapshot].self, from: data) else { return [] }
+        return snapshots.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+    }
+
+    /// 清掉某篇的全部冲突快照（文件不存在也算成功；与列表层“清空快照”同清）。
+    @discardableResult
+    static func clearConflictSnapshots(accountId: Int, entryId: String) -> Bool {
+        guard let url = fileURL(accountId: accountId, entryId: entryId) else { return false }
+        guard FileManager.default.fileExists(atPath: url.path) else { return true }
+        do {
+            try FileManager.default.removeItem(at: url)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// 清整桶（退出登录／单测 setUp-tearDown；与 BearyEntrySyncStore.purgeAccount 同款 void 口径）。
+    static func purgeAccount(accountId: Int) {
+        if let dir = directoryURL(accountId: accountId) {
+            try? FileManager.default.removeItem(at: dir)
+        }
     }
 }
 
