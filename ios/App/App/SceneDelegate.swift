@@ -26,6 +26,15 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyAPI.shared.sendEvent(eventType: "app_open")
         // 登出队列补发（数据同步审阅 #8）：上次登出未落定的，下次启动补发。
         BearyLogoutQueue.flush()
+        // 离线保存已删（2026-12-07 本地优先收窄）：清掉残留的
+        // beary_offline_save_<uid> 副本桶（内容是已同步日记的复本，
+        // 删了不影响已同步的日记与图片缓存）；只删此前缀的目录。
+        if let base = FileManager.appSupportDirectory,
+           let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
+            for name in names where name.hasPrefix("beary_offline_save_") {
+                try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
+            }
+        }
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
