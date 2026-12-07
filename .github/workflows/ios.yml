@@ -13,7 +13,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  simulator:
+  # 模拟器编译＋单元测试合一（2026-12-07 Li 定）：原来两个 macOS job 并行抢槽，
+  # 高峰期 10 个 macOS 任务互相排队顶掉；合一后 PR CI 只占 1 个 macOS 槽、
+  # 主线 CI 只占 2 个。单轮变长（先编约 3 分钟、后测约 4 分钟，串行约 7 分钟），
+  # 但占槽减半。测试命令与原 test job 一字不动，只是不再另起一个 job。
+  build-test:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +46,13 @@ jobs:
           name: beary-simulator-app
           path: build/Build/Products/Debug-iphonesimulator/App.app
 
-  # 打包只在合入 main 时跑：PR 阶段 simulator 编译＋test 已足够验证，sideload 的
+      - name: Run unit tests (no host app)
+        run: |
+          DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
+          echo "Using simulator device: $DEVICE"
+          xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test
+
+  # 打包只在合入 main 时跑：PR 阶段 build-test（模拟器编译＋单元测试）已足够验证，sideload 的
   # Release 打包改由 main push 覆盖，PR 每个少占 1 个 macOS 槽。
   sideload:
     if: github.event_name != 'pull_request'
@@ -50,7 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 共用前置见 .github/actions/ci-setup（与 simulator job 同口径；
+      # 共用前置见 .github/actions/ci-setup（与 build-test job 同口径；
       # Release 配置单独一 key，不与 Debug 混用）。
       - name: CI setup (shared)
         uses: ./.github/actions/ci-setup
@@ -79,22 +89,6 @@ jobs:
         with:
           name: beary-ipa
           path: beary.ipa
-
-  test:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      # 共用前置见 .github/actions/ci-setup（与 simulator job 同口径；
-      # 本 job 不走 -derivedDataPath，不缓存 DerivedData）。
-      - name: CI setup (shared)
-        uses: ./.github/actions/ci-setup
-
-      - name: Run unit tests (no host app)
-        run: |
-          DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
-          echo "Using simulator device: $DEVICE"
-          xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test
 
   # 多语言防回潮检查（地基 PR 新增）：只查本 PR diff 新增行里的硬编码中文，
   # 不扫存量——队里排队 PR 不会因此变红。脚本见 scripts/check-i18n-hardcoded.py，
