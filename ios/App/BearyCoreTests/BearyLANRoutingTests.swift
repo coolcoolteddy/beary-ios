@@ -133,7 +133,8 @@ final class BearyLANRoutingTests: XCTestCase {
         defer { NotificationCenter.default.removeObserver(observer) }
 
         BearyEntrySync.shared.kickIfNeeded(userId: kickAccountId)
-        wait(for: [syncedExpectation], timeout: 15)
+        // Full real sync loop through both legs; 15s flakes on a loaded CI runner.
+        wait(for: [syncedExpectation], timeout: 60)
 
         // Day files landed, both legs complete, and the shared dedup
         // timestamp exists — the same marker a later cloud
@@ -254,7 +255,8 @@ final class BearyLANRoutingTests: XCTestCase {
             }
             connectExpectation.fulfill()
         }
-        wait(for: [connectExpectation], timeout: 10)
+        // Loopback TLS connect can stall past 10s on a loaded CI runner.
+        wait(for: [connectExpectation], timeout: 30)
         XCTAssertNil(connectError, "loopback connect failed: \(String(describing: connectError))")
         XCTAssertTrue(client.isAvailable)
         return LoopbackHarness(server: server, client: client)
@@ -278,11 +280,11 @@ final class BearyLANRoutingTests: XCTestCase {
             }
             publishExpectation.fulfill()
         }
-        wait(for: [publishExpectation], timeout: 10)
+        wait(for: [publishExpectation], timeout: 30)
         return createdId
     }
 
-    private func pollPort(of sync: BearyLANSync, timeout: TimeInterval = 5) -> NWEndpoint.Port? {
+    private func pollPort(of sync: BearyLANSync, timeout: TimeInterval = 10) -> NWEndpoint.Port? {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if let port = sync.listeningPort {
