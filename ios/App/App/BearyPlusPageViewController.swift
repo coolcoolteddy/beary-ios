@@ -119,7 +119,6 @@ final class BearyPlusPageViewController: UIViewController {
         // 权益区锚点：权益全隐藏时首次不建区，刷新回来后按此位插回。
         benefitSectionAnchorView = contentStack.arrangedSubviews.last
         buildBenefitSection()
-        buildInviteRow()
         buildGrantsSection()
         buildUpgradeRow()
         buildFoot()
@@ -702,69 +701,6 @@ final class BearyPlusPageViewController: UIViewController {
         vc.transitioningDelegate = subpageEdgeDismiss
         self.subpageEdgeDismiss = subpageEdgeDismiss
         present(vc, animated: BearyMotion.animated(true))
-    }
-
-    private func buildInviteRow() {
-        // 远程开关：invite 关掉时不建“免费得 Plus”行（邀请入口隐藏）；点按拦截仍在 inviteButtonTapped 兜底。
-        guard !BearyForceUpdateCenter.shared.isFeatureDisabled(.invite) else { return }
-        let gap = UIView()
-        gap.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            gap.heightAnchor.constraint(equalToConstant: 12),
-        ])
-        contentStack.addArrangedSubview(gap)
-
-        let row = UIView()
-        row.translatesAutoresizingMaskIntoConstraints = false
-        let topLine = hairline()
-        row.addSubview(topLine)
-        let titleLabelValue = UILabel()
-        titleLabelValue.translatesAutoresizingMaskIntoConstraints = false
-        titleLabelValue.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .bold))
-        titleLabelValue.adjustsFontForContentSizeCategory = true
-        titleLabelValue.textColor = BearyColors.ink
-        titleLabelValue.numberOfLines = 0
-        titleLabelValue.text = NSLocalizedString("plus.invite.title", comment: "")
-        row.addSubview(titleLabelValue)
-        let descLabel = UILabel()
-        descLabel.translatesAutoresizingMaskIntoConstraints = false
-        descLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
-        descLabel.adjustsFontForContentSizeCategory = true
-        descLabel.textColor = BearyColors.gray
-        descLabel.numberOfLines = 0
-        descLabel.text = NSLocalizedString("plus.invite.desc", comment: "")
-        row.addSubview(descLabel)
-        let inviteButton = UIButton(type: .custom)
-        inviteButton.translatesAutoresizingMaskIntoConstraints = false
-        inviteButton.setTitle("去邀请", for: .normal)
-        inviteButton.setTitleColor(BearyColors.ink, for: .normal)
-        inviteButton.titleLabel?.font = BearyDynamicType.smallSemiboldFont()
-        inviteButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        inviteButton.setContentHuggingPriority(.required, for: .horizontal)
-        inviteButton.addTarget(self, action: #selector(inviteButtonTapped), for: .touchUpInside)
-        inviteButton.bearyAddPressFeedback()
-        row.addSubview(inviteButton)
-        let bottomLine = hairline()
-        row.addSubview(bottomLine)
-        NSLayoutConstraint.activate([
-            topLine.topAnchor.constraint(equalTo: row.topAnchor),
-            topLine.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            topLine.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-            titleLabelValue.topAnchor.constraint(equalTo: row.topAnchor, constant: 16),
-            titleLabelValue.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
-            descLabel.topAnchor.constraint(equalTo: titleLabelValue.bottomAnchor, constant: 4),
-            descLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
-            descLabel.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -16),
-            inviteButton.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            inviteButton.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -16),
-            inviteButton.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabelValue.trailingAnchor, constant: 12),
-            inviteButton.leadingAnchor.constraint(greaterThanOrEqualTo: descLabel.trailingAnchor, constant: 12),
-            inviteButton.heightAnchor.constraint(equalToConstant: 44),
-            bottomLine.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-            bottomLine.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            bottomLine.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-        ])
-        contentStack.addArrangedSubview(row)
     }
 
     // MARK: - 来源明细（A 方向：折叠摘要行＋就地展开，2026-11-19 七组版）
@@ -1596,20 +1532,4 @@ final class BearyPlusPageViewController: UIViewController {
         dismiss(animated: BearyMotion.animated(true), completion: nil)
     }
 
-    @objc private func inviteButtonTapped() {
-        // 远程开关（2026-11-19）：invite 关掉时不进邀请页，点按只 toast、不跳转；
-        // 另一入口（顶栏礼物钮／首页邀请提示）在 SceneDelegate.presentInvite 同款关。
-        if BearyForceUpdateCenter.shared.isFeatureDisabled(.invite) {
-            BearyToast.show(in: view, message: NSLocalizedString("common.feature_maintenance", comment: ""))
-            return
-        }
-        // 邀请页走系统 sheet（BearySystemSheet.present，宽屏居中 600、窄屏底 sheet；
-        // 点遮罩关闭由系统 sheet 自带 outside-tap 补齐，下滑关闭走系统默认）。
-        // 本页三个入口均为已登录语境，onRequireLogin 仅作兜底（关邀请页、不弹登录门）。
-        guard presentedViewController == nil else { return }
-        let vc = BearyInviteViewController()
-        vc.onClose = { [weak vc] in vc?.dismiss(animated: BearyMotion.animated(true)) }
-        vc.onRequireLogin = { [weak vc] in vc?.dismiss(animated: BearyMotion.animated(true)) }
-        BearySystemSheet.present(vc, from: self)
-    }
 }

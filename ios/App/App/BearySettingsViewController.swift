@@ -1952,9 +1952,6 @@ final class BearySettingsViewController: UIViewController {
                 // 间隙，会话不可能在中间切走；校验失败时沿旧口径只定向清发起账号。
                 let accountId = SessionManager.shared.currentUser?.id
                 let epoch = BearyAPI.shared.authEpoch
-                // 推送登记清理：登出请求发出前删本号在本机的登记行（session 与
-                // cookie 仍在）；fire-and-forget，失败不改登出结论。
-                BearyPushNotifications.shared.unregisterTokenForCurrentAccount()
                 // 登出队列（数据同步审阅 #8）：清本地态之前先把当前 token 抄进
                 // 持久队列（signOutLocally 会删保管库项，事后抄不到）；本地 token
                 // 无论如何丢弃，本次登出请求落定成功即撤条，失败留待下次启动／

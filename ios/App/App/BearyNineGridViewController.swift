@@ -155,7 +155,7 @@ enum BearyNineGridPresenter {
                                 if let referralText, !referralText.isEmpty {
                                     var top = viewController
                                     while let presented = top.presentedViewController { top = presented }
-                                    BearyToast.show(in: top.view, message: BearyReferralFeedback.toastText(base: referralText, plusUntil: SessionManager.shared.currentUser?.plusUntil))
+                                    BearyToast.show(in: top.view, message: referralText)
                                 }
                             }
                         }

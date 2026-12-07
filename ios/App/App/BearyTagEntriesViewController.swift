@@ -351,16 +351,16 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 缓存优先首屏：身份确认后先读本标签快照，有快照即先画、后台静默
     /// 刷新；无快照或身份未确认时走旧的全屏转圈首拉。
     private func loadTagSnapshotOrRefresh() {
-        guard let ownerBucket = BearyFeedCache.confirmedBucket() else {
+        guard let ownerBucket = BearyTagCache.confirmedBucket() else {
             loadFirstPage()
             return
         }
-        let bucket = BearyFeedCache.tagBucket(ownerBucket: ownerBucket, tag: tag)
+        let bucket = BearyTagCache.tagBucket(ownerBucket: ownerBucket, tag: tag)
         tagCacheBucket = bucket
-        BearyFeedCache.load(bucket: bucket) { [weak self] snap in
+        BearyTagCache.load(bucket: bucket) { [weak self] snap in
             guard let self = self, self.tagCacheBucket == bucket else { return }
             if let snap = snap {
-                let head = BearyFeedCache.visibleHead(snap.entries)
+                let head = BearyTagCache.visibleHead(snap.entries)
                 if !head.isEmpty {
                     self.entries = head
                     self.hasMore = snap.hasMore
@@ -389,7 +389,7 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 与广场 handleFeedUserChanged 同口径）。
     @objc private func handleTagUserChanged() {
         guard isViewLoaded else { return }
-        let bucket = BearyFeedCache.tagBucket(ownerBucket: BearyFeedCache.bucket(userId: SessionManager.shared.currentUser?.id), tag: tag)
+        let bucket = BearyTagCache.tagBucket(ownerBucket: BearyTagCache.bucket(userId: SessionManager.shared.currentUser?.id), tag: tag)
         guard bucket != tagCacheBucket else { return }
         tagCacheBucket = bucket
         entries = []
@@ -433,7 +433,7 @@ final class BearyTagEntriesViewController: UIViewController {
                     self.hasMore = BearyPagination.hasMoreByPage(count: (list.entries ?? []).count, pageSize: Self.pageSize)
                     // 首拉成功即写盘：按标签分桶的快照只存首屏窗口
                     // （save 内截断为 12 条并修正 hasMore），下次进页先画。
-                    BearyFeedCache.save(bucket: self.tagCacheBucket, entries: self.entries, hasMore: self.hasMore)
+                    BearyTagCache.save(bucket: self.tagCacheBucket, entries: self.entries, hasMore: self.hasMore)
                     self.reloadDataPreservingScrollPosition(anchor: anchor)
                     self.refreshStateLabel()
                     self.updateLoadMoreFooter()
@@ -737,6 +737,132 @@ extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDeleg
         // 倒数第 3 行预取下一页（与首页同款分页口径）。
         if indexPath.row == entries.count - 3 {
             loadMore()
+        }
+    }
+}
+
+/// 标签页磁盘快照（原 BearyFeedCache 的标签分桶，广场页随本地版删除后收归此处）：
+/// 桶按账号＋标签隔离，文件名沿用 beary_feed_cache_ 前缀，旧安装的快照继续可读、可清。
+/// 只存有效公开篇（visibleHead）；快照上限沿用原 feed 缓存的扩容口径（默认 36）。
+enum BearyTagCache {
+    private static let filePrefix = "beary_feed_cache_"
+    private static let lastUserIdKey = "beary.feed.lastUserId"
+
+    struct Snapshot: Codable {
+        var savedAt: TimeInterval
+        var entries: [Entry]
+        var hasMore: Bool
+    }
+
+    static func bucket(userId: Int?) -> String {
+        if let id = userId { return "\(id)" }
+        return "guest"
+    }
+
+    static func lastKnownUserId() -> Int? {
+        let v = UserDefaults.standard.integer(forKey: lastUserIdKey)
+        return v == 0 ? nil : v
+    }
+
+    static func confirmedBucket() -> String? {
+        if let id = SessionManager.shared.currentUser?.id { return bucket(userId: id) }
+        if SessionManager.shared.identityResolved { return bucket(userId: nil) }
+        if lastKnownUserId() != nil { return nil }
+        return bucket(userId: nil)
+    }
+
+    static func tagBucket(ownerBucket: String, tag: String) -> String {
+        let encoded = tag.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        return ownerBucket + "-tag-" + encoded
+    }
+
+    static func visibleHead(_ entries: [Entry]) -> [Entry] {
+        return entries.filter { $0.id != nil && !$0.id!.isEmpty && $0.isPublic == true }
+    }
+
+    private static let snapshotExpansionFlagKey = "beary.feed.snapshotExpansionEnabled"
+    static var isSnapshotExpansionEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: snapshotExpansionFlagKey) == nil { return true }
+            return UserDefaults.standard.bool(forKey: snapshotExpansionFlagKey)
+        }
+        set { UserDefaults.standard.set(newValue, forKey: snapshotExpansionFlagKey) }
+    }
+    static let snapshotEntryLimitExpanded = 36
+    static let snapshotEntryLimitLegacy = 12
+    static var snapshotEntryLimit: Int {
+        return isSnapshotExpansionEnabled ? snapshotEntryLimitExpanded : snapshotEntryLimitLegacy
+    }
+
+    private static let ioQueue = DispatchQueue(label: "beary.tagCache.io", qos: .utility)
+
+    private static let generationLock = NSLock()
+    private static var generations: [String: UInt64] = [:]
+
+    private static func generation(for bucket: String) -> UInt64 {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return generations[bucket] ?? 0
+    }
+
+    private static func bumpGeneration(for bucket: String) {
+        generationLock.lock()
+        generations[bucket, default: 0] += 1
+        generationLock.unlock()
+    }
+
+    private static func fileURL(bucket: String) -> URL? {
+        guard let base = FileManager.appSupportDirectory else { return nil }
+        return base.appendingPathComponent("\(filePrefix)\(bucket).json")
+    }
+
+    static func load(bucket: String, completion: @escaping (Snapshot?) -> Void) {
+        let capturedGeneration = generation(for: bucket)
+        ioQueue.async {
+            var snap: Snapshot?
+            if let url = fileURL(bucket: bucket), let data = try? Data(contentsOf: url) {
+                let decoder = JSONDecoder()
+                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                snap = try? decoder.decode(Snapshot.self, from: data)
+            }
+            let result = capturedGeneration == generation(for: bucket) ? snap : nil
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    static func save(bucket: String?, entries: [Entry], hasMore: Bool) {
+        guard let bucket = bucket, !bucket.isEmpty else { return }
+        let head = visibleHead(entries)
+        let capped = Array(head.prefix(snapshotEntryLimit))
+        let storedHasMore = hasMore || head.count > snapshotEntryLimit
+        let snap = Snapshot(savedAt: Date().timeIntervalSince1970, entries: capped, hasMore: storedHasMore)
+        let capturedGeneration = generation(for: bucket)
+        ioQueue.async {
+            guard capturedGeneration == generation(for: bucket) else { return }
+            guard let url = fileURL(bucket: bucket) else { return }
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            guard let data = try? encoder.encode(snap) else { return }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    static func purge(bucket: String) {
+        bumpGeneration(for: bucket)
+        ioQueue.async {
+            guard let url = fileURL(bucket: bucket) else { return }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    static func purgeTagBuckets(userId: Int?) {
+        let prefix = filePrefix + bucket(userId: userId) + "-tag-"
+        guard let base = FileManager.appSupportDirectory else { return }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
+        for name in names where name.hasPrefix(prefix) && name.hasSuffix(".json") {
+            let bucketName = String(name.dropFirst(filePrefix.count).dropLast(".json".count))
+            purge(bucket: bucketName)
         }
     }
 }

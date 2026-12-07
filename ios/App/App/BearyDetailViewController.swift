@@ -3459,7 +3459,7 @@ extension BearyDetailViewController: UIGestureRecognizerDelegate {
     }
 }
 
-// MARK: - 单篇详情磁盘缓存（与 BearyFeedCache 同口径）
+// MARK: - 单篇详情磁盘缓存（与原首页缓存同口径）
 ///
 /// 看过单篇的正文按账号分桶、按篇分文件；id 直达（搜索/消息/深链/引用卡）
 /// 网络拉不到时先显这份旧正文。占位/拉黑态不写盘；进详情的可见性门仍由
