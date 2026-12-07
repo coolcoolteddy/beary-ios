@@ -1,0 +1,466 @@
+import Foundation
+
+// ===== 日记本同步 v1（2026-12-07，sync-additions item 2/5）=====
+// 只同步本定义（名/封面主题/顺序）与 entry→本映射；日记本身不动。
+// 本删除走墓碑（deleted=1）：服务端删本时一并把该本的映射写墓碑，其他设备
+// 拉到后日记回未分类，日记本身不删；upsert 会清掉墓碑（复活）。
+// 合并 last-write-wins 按 updatedAt（毫秒）；同毫秒本地赢、不推不覆盖
+// （同毫秒分叉是可接受的边界，与草稿同步同口径）。
+//
+// 触发与 BearyEntrySync 同口径：登录后 kick、回前台 kick、本地本改动后 kick
+// （3 秒防抖合批）；退出登录复位。失败静默，下次 kick 重试，不弹 toast。
+// 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await。
+
+// MARK: - 线路类型
+
+/// 服务端 beary_diary_books 行（GET /beary/api/books 回包 books 元素；updatedAt 为毫秒）。
+struct BearyBookSyncRecord: Decodable {
+    var bookId: String
+    var name: String
+    var coverTheme: String
+    var sortOrder: Int
+    var updatedAt: Int64
+    var deleted: Int
+}
+
+/// 服务端 beary_book_assignments 行（GET /beary/api/books 回包 assignments 元素；
+/// bookId 为 null 或缺失表示解绑墓碑，updatedAt 为毫秒）。
+struct BearyBookAssignmentRecord: Decodable {
+    var entryId: String
+    var bookId: String?
+    var updatedAt: Int64
+    var deleted: Int
+}
+
+/// GET /beary/api/books 回包（hasMore 只针对 assignments 翻页；books 不翻页、上限 200 行）。
+struct BearyBookSyncListResponse: Decodable {
+    var books: [BearyBookSyncRecord]?
+    var assignments: [BearyBookAssignmentRecord]?
+    var hasMore: Bool?
+}
+
+/// POST /beary/api/books 与 POST /beary/api/books/assign 回包
+/// （applied=false = 服务端已有更新版本，本次忽略）。
+struct BearyBookSyncOkResponse: Decodable {
+    var ok: Bool?
+    var applied: Bool?
+}
+
+/// 一条映射改动（bookId 为 nil = 解绑；updatedAt 为该映射最后改动毫秒，
+/// 远端合并且落盘后按它记本地水位，保证 last-write-wins 收敛）。
+struct BearyBookAssignmentChange: Equatable {
+    var entryId: String
+    var bookId: String?
+    var updatedAt: Int64
+}
+
+// MARK: - 合并结果
+
+struct BearyBookSyncMergeOutcome {
+    var bookUpserts: [BearyDiaryBook] = []
+    var deletedBookIds: [String] = []
+    /// 本地赢过远端记录的本：服务端仍是旧版，须在本轮推上去收敛。
+    var forcePushBookIds: Set<String> = []
+    var assignmentChanges: [BearyBookAssignmentChange] = []
+    /// 本地赢过远端记录的映射：服务端仍是旧版，须在本轮推上去收敛。
+    var forcePushAssignmentIds: Set<String> = []
+}
+
+// MARK: - 同步引擎
+
+final class BearyBookSync {
+    static let shared = BearyBookSync()
+    private init() {}
+
+    /// GET 单页映射行数（与服务端 limit 上限一致；books 不翻页）。
+    static let pageLimit = 100
+    /// 本地改动后合批防抖（秒）：连续改本只在停笔后跑一轮。
+    static let changeDebounceSeconds: TimeInterval = 3
+
+    private let queue = DispatchQueue(label: "beary.bookSync")
+    private var syncingAccountId: Int?
+    private var syncedAccountIdThisLaunch: Int?
+    private var needsKick = false
+    private var pendingChangeWorkItem: DispatchWorkItem?
+
+    /// 同步水位（只在同步串行队列上读写，不另加锁）。
+    private struct SyncState: Codable {
+        var lastPullMs: Int64 = 0
+        var lastPushMs: Int64 = 0
+        /// 待删本：bookId → 删本毫秒（本地删本即记，下轮先推墓碑再拉取）。
+        var pendingDeletes: [String: Int64] = [:]
+    }
+
+    private static func stateFileURL(accountId: Int) -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        return base.appendingPathComponent("beary_book_sync_\(accountId).json")
+    }
+
+    private func loadState(accountId: Int) -> SyncState {
+        guard let url = BearyBookSync.stateFileURL(accountId: accountId),
+              let data = try? Data(contentsOf: url),
+              let state = try? BearyJSON.decoder.decode(SyncState.self, from: data) else {
+            return SyncState()
+        }
+        return state
+    }
+
+    private func saveState(_ state: SyncState, accountId: Int) {
+        guard let url = BearyBookSync.stateFileURL(accountId: accountId),
+              let data = try? BearyJSON.encoder.encode(state) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    // MARK: - 纯函数：时间换算 / 编解码 / 合并（可单测）
+
+    /// 本 updatedAt（秒）转线路毫秒；老文件 updatedAt 为 0 时退回 createdAt。
+    static func updatedAtMs(of book: BearyDiaryBook) -> Int64 {
+        let seconds = book.updatedAt > 0 ? book.updatedAt : book.createdAt
+        return Int64((seconds * 1000).rounded())
+    }
+
+    /// 服务端本记录 → 本地本（createdAt 线上没有，取 updatedAt 充数，只作排序决胜）。
+    static func book(from record: BearyBookSyncRecord) -> BearyDiaryBook {
+        var book = BearyDiaryBook(
+            id: record.bookId,
+            name: record.name,
+            coverTheme: record.coverTheme,
+            createdAt: TimeInterval(record.updatedAt) / 1000)
+        book.updatedAt = TimeInterval(record.updatedAt) / 1000
+        book.sortOrder = record.sortOrder
+        return book
+    }
+
+    /// 远端本 + 远端映射与本地 state 合并（last-write-wins 按 updatedAt 毫秒；
+    /// 同毫秒本地赢、不推不覆盖）。指派只合并且到合并且后本地在位的本上——
+    /// 本还没到的指派先跳过（本在同一回包里，下轮拉取会补上；本已删的指派
+    /// 服务端删本时已写墓碑，不会以活指派回来）。
+    static func merge(
+        books: [BearyBookSyncRecord],
+        assignments: [BearyBookAssignmentRecord],
+        localState: BearyDiaryBookStore.State
+    ) -> BearyBookSyncMergeOutcome {
+        var outcome = BearyBookSyncMergeOutcome()
+        var localById: [String: BearyDiaryBook] = [:]
+        for book in localState.books {
+            localById[book.id] = book
+        }
+        for record in books {
+            let local = localById[record.bookId]
+            if record.deleted != 0 {
+                if let local = local {
+                    if updatedAtMs(of: local) > record.updatedAt {
+                        outcome.forcePushBookIds.insert(record.bookId)
+                    } else {
+                        outcome.deletedBookIds.append(record.bookId)
+                    }
+                }
+                continue
+            }
+            if let local = local {
+                let localMs = updatedAtMs(of: local)
+                if record.updatedAt > localMs {
+                    outcome.bookUpserts.append(book(from: record))
+                } else if localMs > record.updatedAt {
+                    outcome.forcePushBookIds.insert(record.bookId)
+                }
+            } else {
+                outcome.bookUpserts.append(book(from: record))
+            }
+        }
+        // 合并且后本地在位的本 id 集（删本已除、新增已算），指派以它为准。
+        var mergedBookIds = Set(localState.books.map { $0.id })
+        for bookId in outcome.deletedBookIds {
+            mergedBookIds.remove(bookId)
+        }
+        for book in outcome.bookUpserts {
+            mergedBookIds.insert(book.id)
+        }
+        for record in assignments {
+            let localTs = localState.assignmentUpdatedAt[record.entryId] ?? 0
+            let localBookId = localState.assignments[record.entryId]
+            if record.deleted != 0 {
+                if localBookId != nil {
+                    if localTs > record.updatedAt {
+                        outcome.forcePushAssignmentIds.insert(record.entryId)
+                    } else {
+                        outcome.assignmentChanges.append(BearyBookAssignmentChange(entryId: record.entryId, bookId: nil, updatedAt: record.updatedAt))
+                    }
+                }
+                continue
+            }
+            guard let remoteBookId = record.bookId, mergedBookIds.contains(remoteBookId) else { continue }
+            if localTs > record.updatedAt {
+                outcome.forcePushAssignmentIds.insert(record.entryId)
+            } else if localBookId != remoteBookId {
+                outcome.assignmentChanges.append(BearyBookAssignmentChange(entryId: record.entryId, bookId: remoteBookId, updatedAt: record.updatedAt))
+            }
+        }
+        return outcome
+    }
+
+    // MARK: - 触发
+
+    func kickForCurrentUser() {
+        guard let uid = SessionManager.shared.currentUser?.id else { return }
+        kickIfNeeded(userId: uid)
+    }
+
+    func kickIfNeeded(userId: Int) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            if self.syncingAccountId == userId {
+                self.needsKick = true
+                return
+            }
+            if self.syncedAccountIdThisLaunch == userId && !self.needsKick {
+                return
+            }
+            self.syncingAccountId = userId
+            self.syncedAccountIdThisLaunch = nil
+            self.needsKick = false
+            self.run(accountId: userId)
+        }
+    }
+
+    /// 本地本有改动（建/改名/指派/解绑）：防抖后跑一轮；已在跑时只记 needsKick，跑完再跑。
+    func noteLocalChange(accountId: Int?) {
+        guard let accountId = accountId else { return }
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.needsKick = true
+            self.pendingChangeWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                self?.kickIfNeeded(userId: accountId)
+            }
+            self.pendingChangeWorkItem = item
+            self.queue.asyncAfter(deadline: .now() + BearyBookSync.changeDebounceSeconds, execute: item)
+        }
+    }
+
+    /// 本地删了一本：记入待删队（落盘，带删本毫秒），下轮先推墓碑再拉取。
+    func noteLocalDelete(bookId: String, accountId: Int?) {
+        guard let accountId = accountId else { return }
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            var state = self.loadState(accountId: accountId)
+            if state.pendingDeletes[bookId] == nil {
+                state.pendingDeletes[bookId] = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+                self.saveState(state, accountId: accountId)
+            }
+        }
+        kickIfNeeded(userId: accountId)
+    }
+
+    func noteLoggedOut() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.syncingAccountId = nil
+            self.syncedAccountIdThisLaunch = nil
+            self.needsKick = false
+            self.pendingChangeWorkItem?.cancel()
+            self.pendingChangeWorkItem = nil
+        }
+    }
+
+    // MARK: - 一轮同步：先推墓碑 → 拉取合并 → 推本 → 推映射（本先行，服务端指派验本存在）
+
+    private func run(accountId: Int) {
+        drainPendingDeletes(accountId: accountId) { [weak self] in
+            guard let self = self else { return }
+            self.pull(accountId: accountId) { [weak self] outcome in
+                guard let self = self else { return }
+                self.pushBooks(accountId: accountId, forcePushIds: outcome?.forcePushBookIds ?? []) { [weak self] booksPushed in
+                    guard let self = self else { return }
+                    guard booksPushed else {
+                        self.queue.async { self.finishRun(accountId: accountId, synced: false) }
+                        return
+                    }
+                    self.pushAssignments(accountId: accountId, forcePushIds: outcome?.forcePushAssignmentIds ?? []) { [weak self] assignmentsPushed in
+                        guard let self = self else { return }
+                        self.queue.async {
+                            self.finishRun(accountId: accountId, synced: outcome != nil && assignmentsPushed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func finishRun(accountId: Int, synced: Bool) {
+        syncingAccountId = nil
+        if synced {
+            syncedAccountIdThisLaunch = accountId
+        }
+        if needsKick {
+            kickIfNeeded(userId: accountId)
+        }
+    }
+
+    private func drainPendingDeletes(accountId: Int, completion: @escaping () -> Void) {
+        let state = loadState(accountId: accountId)
+        drainPendingDeleteList(Array(state.pendingDeletes.keys), index: 0, accountId: accountId, completion: completion)
+    }
+
+    private func drainPendingDeleteList(_ ids: [String], index: Int, accountId: Int, completion: @escaping () -> Void) {
+        guard index < ids.count else {
+            completion()
+            return
+        }
+        let bookId = ids[index]
+        BearyAPI.shared.deleteBook(bookId: bookId) { [weak self] result in
+            guard let self = self else { return }
+            self.queue.async {
+                switch result {
+                case .success:
+                    var state = self.loadState(accountId: accountId)
+                    state.pendingDeletes.removeValue(forKey: bookId)
+                    self.saveState(state, accountId: accountId)
+                case .failure:
+                    break
+                }
+                self.drainPendingDeleteList(ids, index: index + 1, accountId: accountId, completion: completion)
+            }
+        }
+    }
+
+    private func pull(accountId: Int, completion: @escaping (BearyBookSyncMergeOutcome?) -> Void) {
+        let state = loadState(accountId: accountId)
+        pullPage(accountId: accountId, since: state.lastPullMs, sinceId: nil, collectedBooks: [], collectedAssignments: [], completion: completion)
+    }
+
+    private func pullPage(
+        accountId: Int,
+        since: Int64,
+        sinceId: String?,
+        collectedBooks: [BearyBookSyncRecord],
+        collectedAssignments: [BearyBookAssignmentRecord],
+        completion: @escaping (BearyBookSyncMergeOutcome?) -> Void
+    ) {
+        BearyAPI.shared.fetchBooks(since: since, sinceId: sinceId, limit: BearyBookSync.pageLimit) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .failure:
+                completion(nil)
+            case .success(let list):
+                let batchBooks = list.books ?? []
+                let batchAssignments = list.assignments ?? []
+                let allBooks = collectedBooks + batchBooks
+                let allAssignments = collectedAssignments + batchAssignments
+                if list.hasMore == true, let last = batchAssignments.last {
+                    self.pullPage(accountId: accountId, since: last.updatedAt, sinceId: last.entryId, collectedBooks: allBooks, collectedAssignments: allAssignments, completion: completion)
+                } else {
+                    self.queue.async {
+                        completion(self.applyPulledRecords(allBooks, assignments: allAssignments, accountId: accountId))
+                    }
+                }
+            }
+        }
+    }
+
+    /// 拉取结果落盘：本合并且 + 映射合并且一次写盘；成功才推水位。
+    /// 本地库写盘失败时返回 nil（整轮记不成功，下次 kick 重试）。
+    private func applyPulledRecords(_ books: [BearyBookSyncRecord], assignments: [BearyBookAssignmentRecord], accountId: Int) -> BearyBookSyncMergeOutcome? {
+        let localState = BearyDiaryBookStore.loadState(accountId: accountId)
+        let outcome = BearyBookSync.merge(books: books, assignments: assignments, localState: localState)
+        let applied = BearyDiaryBookStore.applySyncedBooks(
+            bookUpserts: outcome.bookUpserts,
+            deletedBookIds: outcome.deletedBookIds,
+            assignmentChanges: outcome.assignmentChanges,
+            forAccount: accountId)
+        guard applied else { return nil }
+        var state = loadState(accountId: accountId)
+        let maxMs = (books.map { $0.updatedAt } + assignments.map { $0.updatedAt }).max() ?? state.lastPullMs
+        if maxMs > state.lastPullMs {
+            state.lastPullMs = maxMs
+            saveState(state, accountId: accountId)
+        }
+        return outcome
+    }
+
+    private func pushBooks(accountId: Int, forcePushIds: Set<String>, completion: @escaping (Bool) -> Void) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            let localState = BearyDiaryBookStore.loadState(accountId: accountId)
+            let state = self.loadState(accountId: accountId)
+            // 顺序取本在完整本地列表里的下标（不是脏列表里的下标），推上服务端。
+            let dirty = localState.books.enumerated().compactMap { (offset, book) -> BearyDiaryBook? in
+                guard BearyBookSync.updatedAtMs(of: book) > state.lastPushMs || forcePushIds.contains(book.id) else { return nil }
+                var ordered = book
+                ordered.sortOrder = offset
+                return ordered
+            }
+            self.pushBookList(dirty, index: 0, accountId: accountId, pushedMaxMs: state.lastPushMs, completion: completion)
+        }
+    }
+
+    private func pushBookList(_ books: [BearyDiaryBook], index: Int, accountId: Int, pushedMaxMs: Int64, completion: @escaping (Bool) -> Void) {
+        guard index < books.count else {
+            queue.async { [weak self] in
+                guard let self = self else { return }
+                var state = self.loadState(accountId: accountId)
+                if pushedMaxMs > state.lastPushMs {
+                    state.lastPushMs = pushedMaxMs
+                    self.saveState(state, accountId: accountId)
+                }
+            }
+            completion(true)
+            return
+        }
+        let book = books[index]
+        let ms = BearyBookSync.updatedAtMs(of: book)
+        BearyAPI.shared.upsertBook(bookId: book.id, name: book.name, coverTheme: book.coverTheme, sortOrder: book.sortOrder, updatedAtMs: ms) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success:
+                self.pushBookList(books, index: index + 1, accountId: accountId, pushedMaxMs: max(pushedMaxMs, ms), completion: completion)
+            case .failure:
+                completion(false)
+            }
+        }
+    }
+
+    private func pushAssignments(accountId: Int, forcePushIds: Set<String>, completion: @escaping (Bool) -> Void) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            let localState = BearyDiaryBookStore.loadState(accountId: accountId)
+            let state = self.loadState(accountId: accountId)
+            let dirtyIds = localState.assignmentUpdatedAt.keys.filter { entryId in
+                (localState.assignmentUpdatedAt[entryId] ?? 0) > state.lastPushMs || forcePushIds.contains(entryId)
+            }
+            self.pushAssignmentList(dirtyIds.sorted(), index: 0, accountId: accountId, pushedMaxMs: state.lastPushMs, completion: completion)
+        }
+    }
+
+    private func pushAssignmentList(_ entryIds: [String], index: Int, accountId: Int, pushedMaxMs: Int64, completion: @escaping (Bool) -> Void) {
+        guard index < entryIds.count else {
+            queue.async { [weak self] in
+                guard let self = self else { return }
+                var state = self.loadState(accountId: accountId)
+                if pushedMaxMs > state.lastPushMs {
+                    state.lastPushMs = pushedMaxMs
+                    self.saveState(state, accountId: accountId)
+                }
+            }
+            completion(true)
+            return
+        }
+        let entryId = entryIds[index]
+        let localState = BearyDiaryBookStore.loadState(accountId: accountId)
+        guard let ms = localState.assignmentUpdatedAt[entryId] else {
+            // 映射时间戳丢了（理论上不应发生）：跳过本条，继续推其余条。
+            pushAssignmentList(entryIds, index: index + 1, accountId: accountId, pushedMaxMs: pushedMaxMs, completion: completion)
+            return
+        }
+        let bookId = localState.assignments[entryId]
+        BearyAPI.shared.assignBook(entryId: entryId, bookId: bookId, updatedAtMs: ms) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success:
+                self.pushAssignmentList(entryIds, index: index + 1, accountId: accountId, pushedMaxMs: max(pushedMaxMs, ms), completion: completion)
+            case .failure:
+                completion(false)
+            }
+        }
+    }
+}

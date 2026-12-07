@@ -229,6 +229,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyEntrySync.shared.kickForCurrentUser()
         // 草稿同步与日记同步同触发：回前台跑一轮（内部去重已覆盖已同步/在途）。
         BearyDraftSync.shared.kickForCurrentUser()
+        // 日记本同步与日记同步同触发：回前台跑一轮（内部去重已覆盖已同步/在途）。
+        BearyBookSync.shared.kickForCurrentUser()
         // 离线 outbox（审阅 #3）：回前台补发排队意图（在线变化已自动补发，
         // 这里兜底监控首报未到、或补发中途又断网的队）。
         BearyOfflineOutbox.flush()
@@ -1351,9 +1353,11 @@ final class BearyChromeViewController: UIViewController {
             if let uid = user?.id {
                 BearyEntrySync.shared.kickIfNeeded(userId: uid)
                 BearyDraftSync.shared.kickIfNeeded(userId: uid)
+                BearyBookSync.shared.kickIfNeeded(userId: uid)
             } else {
                 BearyEntrySync.shared.noteLoggedOut()
                 BearyDraftSync.shared.noteLoggedOut()
+                BearyBookSync.shared.noteLoggedOut()
             }
             // 我页 tab 跟账号走：重建判断放 sessionFlipArmed 早退之前——
             // 进程内首个 onUserChanged 也可能是翻转（登录回另一号），

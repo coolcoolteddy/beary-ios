@@ -19,6 +19,11 @@ struct BearyDiaryBook: Codable, Equatable {
     /// 封面主题：BearyProfileViewController.FestivalTheme 的 rawValue。
     var coverTheme: String
     var createdAt: Double
+    /// 最后改动（秒；0 = 老文件无此字段，同步时退回 createdAt）。
+    /// 建本时与 createdAt 相同，改名时刷新；同步 last-write-wins 按它判定。
+    var updatedAt: Double = 0
+    /// 本顺序（数组下标；建本时取当时本数，同步时随服务端 sort_order 走）。
+    var sortOrder: Int = 0
 }
 
 enum BearyDiaryBookStore {
@@ -31,6 +36,9 @@ enum BearyDiaryBookStore {
         var books: [BearyDiaryBook] = []
         /// entry_id → 本 id；删本时指向它的映射一并清掉，日记回未分类。
         var assignments: [String: String] = [:]
+        /// entry_id → 映射最后改动（毫秒；解绑也记一笔，同步时按它推墓碑）。
+        /// 老文件无此字段时缺省空字典（同步按“本地无改动”处理，只拉不推）。
+        var assignmentUpdatedAt: [String: Int64] = [:]
     }
 
     static func fileURL(accountId: Int) -> URL? {
@@ -71,9 +79,14 @@ enum BearyDiaryBookStore {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         var state = loadState(accountId: accountId)
-        let book = BearyDiaryBook(id: UUID().uuidString, name: trimmed, coverTheme: coverTheme, createdAt: Date().timeIntervalSince1970)
+        let now = Date().timeIntervalSince1970
+        var book = BearyDiaryBook(id: UUID().uuidString, name: trimmed, coverTheme: coverTheme, createdAt: now)
+        book.updatedAt = now
+        book.sortOrder = state.books.count
         state.books.append(book)
         guard saveState(accountId: accountId, state: state) else { return nil }
+        // 日记本同步：本地改动成功落盘即记一笔，防抖后推上服务端。
+        BearyBookSync.shared.noteLocalChange(accountId: accountId)
         return book
     }
 
@@ -85,7 +98,11 @@ enum BearyDiaryBookStore {
         guard let index = state.books.firstIndex(where: { $0.id == bookId }) else { return false }
         state.books[index].name = trimmed
         state.books[index].coverTheme = coverTheme
-        return saveState(accountId: accountId, state: state)
+        state.books[index].updatedAt = Date().timeIntervalSince1970
+        guard saveState(accountId: accountId, state: state) else { return false }
+        // 日记本同步：本地改动成功落盘即记一笔，防抖后推上服务端。
+        BearyBookSync.shared.noteLocalChange(accountId: accountId)
+        return true
     }
 
     /// 删本：本与其 entry 映射一起清掉，日记回未分类，不删日记本身。
@@ -95,7 +112,11 @@ enum BearyDiaryBookStore {
         guard state.books.contains(where: { $0.id == bookId }) else { return false }
         state.books.removeAll(where: { $0.id == bookId })
         state.assignments = state.assignments.filter({ $0.value != bookId })
-        return saveState(accountId: accountId, state: state)
+        guard saveState(accountId: accountId, state: state) else { return false }
+        // 日记本同步：记一笔待删（落盘在同步状态文件里），下轮先推墓碑；
+        // 服务端删本时会一并把该本的映射写墓碑，其他设备拉到后日记回未分类。
+        BearyBookSync.shared.noteLocalDelete(bookId: bookId, accountId: accountId)
+        return true
     }
 
     /// 写日记时选本：发布成功后按 entryId 落映射；bookId 为 nil 即不归属任何本。
@@ -109,11 +130,57 @@ enum BearyDiaryBookStore {
         } else {
             state.assignments.removeValue(forKey: entryId)
         }
-        return saveState(accountId: accountId, state: state)
+        // 指派与解绑都记一笔改动时间（毫秒），同步推墓碑/指派都按它判定新旧。
+        state.assignmentUpdatedAt[entryId] = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+        guard saveState(accountId: accountId, state: state) else { return false }
+        // 日记本同步：本地改动成功落盘即记一笔，防抖后推上服务端。
+        BearyBookSync.shared.noteLocalChange(accountId: accountId)
+        return true
     }
 
     static func bookId(forEntryId entryId: String, accountId: Int) -> String? {
         return loadState(accountId: accountId).assignments[entryId]
+    }
+
+    /// 日记本同步专用：一次读改写应用远端合并且（本新增/覆盖 + 删本 + 映射
+    /// 指派/解绑），不经过 create/rename/delete/assign 的同步通知（避免远端
+    /// 合并且回推成“本地改动”造成往返）。成功返回 true；写盘失败返回 false
+    /// （调用方下次 kick 重试）。调用方已保证：指派的本在合并且后的本地
+    /// 本列表里（未知本的指派不进本方法）；解绑以 bookId == nil 表示。
+    static func applySyncedBooks(
+        bookUpserts: [BearyDiaryBook],
+        deletedBookIds: [String],
+        assignmentChanges: [BearyBookAssignmentChange],
+        forAccount accountId: Int
+    ) -> Bool {
+        var state = loadState(accountId: accountId)
+        for book in bookUpserts {
+            if let index = state.books.firstIndex(where: { $0.id == book.id }) {
+                state.books[index] = book
+            } else {
+                state.books.append(book)
+            }
+        }
+        for bookId in deletedBookIds {
+            state.books.removeAll(where: { $0.id == bookId })
+            state.assignments = state.assignments.filter({ $0.value != bookId })
+        }
+        for change in assignmentChanges {
+            if let bookId = change.bookId {
+                state.assignments[change.entryId] = bookId
+            } else {
+                state.assignments.removeValue(forKey: change.entryId)
+            }
+            state.assignmentUpdatedAt[change.entryId] = change.updatedAt
+        }
+        // 顺序以服务端 sort_order 为准（同顺序按创建时间、再按 id 决胜，
+        // 两台同时建本撞顺序时不乱序）。
+        state.books.sort(by: {
+            if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
+            if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+            return $0.id < $1.id
+        })
+        return saveState(accountId: accountId, state: state)
     }
 
     /// 本地已同步日记全量：完整快照优先，不完整时退回可读日并集；

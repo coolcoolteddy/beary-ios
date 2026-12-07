@@ -1,0 +1,250 @@
+import XCTest
+import Foundation
+
+// 日记本同步 v1 单测：只测纯函数（时间换算、合并）与 applySyncedBooks 落盘；
+// 不发网络（BearyAPI 不进断言）。落盘用测试专用账号 987654322，只读写测试运行器
+// 自己沙箱的 Application Support，用完即删（见 BearyCoreTests.swift 节首说明）。
+// 注意：建本/改名/删本/指派会经 BearyDiaryBookStore 调 BearyBookSync 记一笔
+// （防抖 3 秒后才跑网络轮次，测试进程内只会静默失败，不影响断言）。
+final class BearyBookSyncTests: XCTestCase {
+    private let testAccountId = 987654322
+
+    override func setUp() {
+        super.setUp()
+        purgeBooksFile()
+        purgeSyncStateFile()
+    }
+
+    override func tearDown() {
+        purgeBooksFile()
+        purgeSyncStateFile()
+        super.tearDown()
+    }
+
+    private func purgeBooksFile() {
+        guard let url = BearyDiaryBookStore.fileURL(accountId: testAccountId) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func purgeSyncStateFile() {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let url = base.appendingPathComponent("beary_book_sync_\(testAccountId).json")
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func makeBook(id: String, name: String, theme: String = "none", createdAt: TimeInterval, updatedAt: TimeInterval, sortOrder: Int = 0) -> BearyDiaryBook {
+        return BearyDiaryBook(id: id, name: name, coverTheme: theme, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder)
+    }
+
+    private func makeBookRecord(id: String, name: String, theme: String = "none", order: Int = 0, updatedAt: Int64, deleted: Int = 0) -> BearyBookSyncRecord {
+        return BearyBookSyncRecord(bookId: id, name: name, coverTheme: theme, sortOrder: order, updatedAt: updatedAt, deleted: deleted)
+    }
+
+    private func makeAssignmentRecord(entryId: String, bookId: String?, updatedAt: Int64, deleted: Int = 0) -> BearyBookAssignmentRecord {
+        return BearyBookAssignmentRecord(entryId: entryId, bookId: bookId, updatedAt: updatedAt, deleted: deleted)
+    }
+
+    // MARK: - 时间换算
+
+    func testUpdatedAtMsFallsBackToCreatedAtForLegacyBooks() {
+        let legacy = BearyDiaryBook(id: "b1", name: "Work", coverTheme: "china", createdAt: 1000, updatedAt: 0, sortOrder: 0)
+        XCTAssertEqual(BearyBookSync.updatedAtMs(of: legacy), 1_000_000)
+        let current = makeBook(id: "b2", name: "Life", createdAt: 1000, updatedAt: 2000)
+        XCTAssertEqual(BearyBookSync.updatedAtMs(of: current), 2_000_000)
+    }
+
+    func testBookFromRecordKeepsFields() {
+        let book = BearyBookSync.book(from: makeBookRecord(id: "b1", name: "Work JP", theme: "japan", order: 3, updatedAt: 1_700_000_000_000))
+        XCTAssertEqual(book.id, "b1")
+        XCTAssertEqual(book.name, "Work JP")
+        XCTAssertEqual(book.coverTheme, "japan")
+        XCTAssertEqual(book.sortOrder, 3)
+        XCTAssertEqual(BearyBookSync.updatedAtMs(of: book), 1_700_000_000_000)
+    }
+
+    // MARK: - 本合并
+
+    func testMergeRemoteNewerBookWins() {
+        let local = BearyDiaryBookStore.State(books: [makeBook(id: "b1", name: "Work", createdAt: 1000, updatedAt: 1000)], assignments: [:], assignmentUpdatedAt: [:])
+        let outcome = BearyBookSync.merge(
+            books: [makeBookRecord(id: "b1", name: "Work CN", theme: "china", order: 0, updatedAt: 2_000_000)],
+            assignments: [],
+            localState: local)
+        XCTAssertEqual(outcome.bookUpserts.count, 1)
+        XCTAssertEqual(outcome.bookUpserts.first?.name, "Work CN")
+        XCTAssertTrue(outcome.forcePushBookIds.isEmpty)
+    }
+
+    func testMergeLocalNewerBookForcePushes() {
+        let local = BearyDiaryBookStore.State(books: [makeBook(id: "b1", name: "Work", createdAt: 1000, updatedAt: 3000)], assignments: [:], assignmentUpdatedAt: [:])
+        let outcome = BearyBookSync.merge(
+            books: [makeBookRecord(id: "b1", name: "Work Remote", updatedAt: 2_000_000)],
+            assignments: [],
+            localState: local)
+        XCTAssertTrue(outcome.bookUpserts.isEmpty)
+        XCTAssertEqual(outcome.forcePushBookIds, ["b1"])
+    }
+
+    func testMergeEqualTimestampBookDoesNothing() {
+        let local = BearyDiaryBookStore.State(books: [makeBook(id: "b1", name: "Work", createdAt: 1000, updatedAt: 2000)], assignments: [:], assignmentUpdatedAt: [:])
+        let outcome = BearyBookSync.merge(
+            books: [makeBookRecord(id: "b1", name: "Work Remote", updatedAt: 2_000_000)],
+            assignments: [],
+            localState: local)
+        XCTAssertTrue(outcome.bookUpserts.isEmpty)
+        XCTAssertTrue(outcome.forcePushBookIds.isEmpty)
+    }
+
+    func testMergeUnknownRemoteBookIsAdded() {
+        let local = BearyDiaryBookStore.State()
+        let outcome = BearyBookSync.merge(
+            books: [makeBookRecord(id: "b9", name: "New Book", updatedAt: 2_000_000)],
+            assignments: [],
+            localState: local)
+        XCTAssertEqual(outcome.bookUpserts.map { $0.id }, ["b9"])
+    }
+
+    func testMergeRemoteTombstoneDeletesLocalBook() {
+        let local = BearyDiaryBookStore.State(books: [makeBook(id: "b1", name: "Work", createdAt: 1000, updatedAt: 1000)], assignments: ["e1": "b1"], assignmentUpdatedAt: ["e1": 1_000_000])
+        let outcome = BearyBookSync.merge(
+            books: [makeBookRecord(id: "b1", name: "", updatedAt: 2_000_000, deleted: 1)],
+            assignments: [],
+            localState: local)
+        XCTAssertEqual(outcome.deletedBookIds, ["b1"])
+        XCTAssertTrue(outcome.forcePushBookIds.isEmpty)
+    }
+
+    func testMergeLocalNewerThanTombstoneForcePushesBook() {
+        let local = BearyDiaryBookStore.State(books: [makeBook(id: "b1", name: "Work", createdAt: 1000, updatedAt: 3000)], assignments: [:], assignmentUpdatedAt: [:])
+        let outcome = BearyBookSync.merge(
+            books: [makeBookRecord(id: "b1", name: "", updatedAt: 2_000_000, deleted: 1)],
+            assignments: [],
+            localState: local)
+        XCTAssertTrue(outcome.deletedBookIds.isEmpty)
+        XCTAssertEqual(outcome.forcePushBookIds, ["b1"])
+    }
+
+    func testMergeTombstoneForUnknownBookIsIgnored() {
+        let local = BearyDiaryBookStore.State()
+        let outcome = BearyBookSync.merge(
+            books: [makeBookRecord(id: "b9", name: "", updatedAt: 2_000_000, deleted: 1)],
+            assignments: [],
+            localState: local)
+        XCTAssertTrue(outcome.deletedBookIds.isEmpty)
+        XCTAssertTrue(outcome.forcePushBookIds.isEmpty)
+    }
+
+    // MARK: - 映射合并
+
+    func testMergeRemoteNewerAssignmentWins() {
+        let local = BearyDiaryBookStore.State(
+            books: [makeBook(id: "b1", name: "Work", createdAt: 1000, updatedAt: 1000)],
+            assignments: [:],
+            assignmentUpdatedAt: [:])
+        let outcome = BearyBookSync.merge(
+            books: [],
+            assignments: [makeAssignmentRecord(entryId: "e1", bookId: "b1", updatedAt: 2_000_000)],
+            localState: local)
+        XCTAssertEqual(outcome.assignmentChanges, [BearyBookAssignmentChange(entryId: "e1", bookId: "b1", updatedAt: 2_000_000)])
+        XCTAssertTrue(outcome.forcePushAssignmentIds.isEmpty)
+    }
+
+    func testMergeLocalNewerAssignmentForcePushes() {
+        let local = BearyDiaryBookStore.State(
+            books: [makeBook(id: "b1", name: "Work", createdAt: 1000, updatedAt: 1000)],
+            assignments: ["e1": "b1"],
+            assignmentUpdatedAt: ["e1": 3_000_000])
+        let outcome = BearyBookSync.merge(
+            books: [],
+            assignments: [makeAssignmentRecord(entryId: "e1", bookId: nil, updatedAt: 2_000_000, deleted: 1)],
+            localState: local)
+        XCTAssertTrue(outcome.assignmentChanges.isEmpty)
+        XCTAssertEqual(outcome.forcePushAssignmentIds, ["e1"])
+    }
+
+    func testMergeRemoteUnassignTombstoneApplies() {
+        let local = BearyDiaryBookStore.State(
+            books: [makeBook(id: "b1", name: "Work", createdAt: 1000, updatedAt: 1000)],
+            assignments: ["e1": "b1"],
+            assignmentUpdatedAt: ["e1": 1_000_000])
+        let outcome = BearyBookSync.merge(
+            books: [],
+            assignments: [makeAssignmentRecord(entryId: "e1", bookId: nil, updatedAt: 2_000_000, deleted: 1)],
+            localState: local)
+        XCTAssertEqual(outcome.assignmentChanges, [BearyBookAssignmentChange(entryId: "e1", bookId: nil, updatedAt: 2_000_000)])
+    }
+
+    func testMergeAssignmentToUnknownBookIsSkipped() {
+        let local = BearyDiaryBookStore.State()
+        let outcome = BearyBookSync.merge(
+            books: [],
+            assignments: [makeAssignmentRecord(entryId: "e1", bookId: "missing", updatedAt: 2_000_000)],
+            localState: local)
+        XCTAssertTrue(outcome.assignmentChanges.isEmpty)
+        XCTAssertTrue(outcome.forcePushAssignmentIds.isEmpty)
+    }
+
+    func testMergeAssignmentToBookArrivingInSameBatchApplies() {
+        let local = BearyDiaryBookStore.State()
+        let outcome = BearyBookSync.merge(
+            books: [makeBookRecord(id: "b1", name: "Work", updatedAt: 2_000_000)],
+            assignments: [makeAssignmentRecord(entryId: "e1", bookId: "b1", updatedAt: 2_000_000)],
+            localState: local)
+        XCTAssertEqual(outcome.assignmentChanges, [BearyBookAssignmentChange(entryId: "e1", bookId: "b1", updatedAt: 2_000_000)])
+    }
+
+    // MARK: - 落盘
+
+    func testApplySyncedBooksRoundTrip() throws {
+        let work = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "china"))
+        XCTAssertTrue(BearyDiaryBookStore.assign(accountId: testAccountId, entryId: "e1", bookId: work.id))
+        let remote = makeBook(id: "b2", name: "Life", theme: "japan", createdAt: 2000, updatedAt: 2000, sortOrder: 0)
+        let applied = BearyDiaryBookStore.applySyncedBooks(
+            bookUpserts: [remote],
+            deletedBookIds: [work.id],
+            assignmentChanges: [BearyBookAssignmentChange(entryId: "e2", bookId: "b2", updatedAt: 2_000_000)],
+            forAccount: testAccountId)
+        XCTAssertTrue(applied)
+        let state = BearyDiaryBookStore.loadState(accountId: testAccountId)
+        XCTAssertEqual(state.books.map { $0.id }, ["b2"])
+        XCTAssertEqual(state.books.first?.name, "Life")
+        XCTAssertNil(state.assignments["e1"])
+        XCTAssertEqual(state.assignments["e2"], "b2")
+        XCTAssertEqual(state.assignmentUpdatedAt["e2"], 2_000_000)
+    }
+
+    func testApplySyncedBooksSortsBySortOrder() {
+        let late = makeBook(id: "b2", name: "Later", createdAt: 3000, updatedAt: 3000, sortOrder: 0)
+        let early = makeBook(id: "b1", name: "Earlier", createdAt: 1000, updatedAt: 1000, sortOrder: 1)
+        XCTAssertTrue(BearyDiaryBookStore.applySyncedBooks(
+            bookUpserts: [late, early],
+            deletedBookIds: [],
+            assignmentChanges: [],
+            forAccount: testAccountId))
+        let books = BearyDiaryBookStore.loadBooks(accountId: testAccountId)
+        XCTAssertEqual(books.map { $0.id }, ["b2", "b1"])
+    }
+
+    func testCreateBookStampsUpdatedAtAndSortOrder() throws {
+        let first = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "china"))
+        let second = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Life", coverTheme: "japan"))
+        XCTAssertEqual(first.updatedAt, first.createdAt)
+        XCTAssertEqual(first.sortOrder, 0)
+        XCTAssertEqual(second.sortOrder, 1)
+        XCTAssertTrue(BearyDiaryBookStore.renameBook(accountId: testAccountId, bookId: first.id, name: "Work2", coverTheme: "china"))
+        let reloaded = BearyDiaryBookStore.loadBooks(accountId: testAccountId).first(where: { $0.id == first.id })
+        XCTAssertEqual(reloaded?.name, "Work2")
+        XCTAssertGreaterThanOrEqual(reloaded?.updatedAt ?? 0, first.createdAt)
+    }
+
+    func testAssignStampsAssignmentUpdatedAt() throws {
+        let book = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "china"))
+        XCTAssertTrue(BearyDiaryBookStore.assign(accountId: testAccountId, entryId: "e1", bookId: book.id))
+        let state = BearyDiaryBookStore.loadState(accountId: testAccountId)
+        XCTAssertGreaterThan(state.assignmentUpdatedAt["e1"] ?? 0, 0)
+        XCTAssertTrue(BearyDiaryBookStore.assign(accountId: testAccountId, entryId: "e1", bookId: nil))
+        let unassigned = BearyDiaryBookStore.loadState(accountId: testAccountId)
+        XCTAssertNil(unassigned.assignments["e1"])
+        XCTAssertGreaterThan(unassigned.assignmentUpdatedAt["e1"] ?? 0, 0)
+    }
+}
