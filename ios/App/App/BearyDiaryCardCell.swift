@@ -526,8 +526,6 @@ class BearyDiaryCardCell: UITableViewCell {
 
     /// 点图片条时触发（传图片下标与被点缩略图在 window 下的矩形，控制器开图片查看器；不再进详情；矩形供关场回到原处用；另传被点缩略图已显示的 UIImage，灯箱打开先显它）。
     var onImageTapped: ((Int, CGRect?, UIImage?) -> Void)?
-    /// 九宫格入口点按：容器接线（Plus 门控 + 开网格都在容器侧，本处只转发）。
-    var onNineGridTapped: ((UIButton) -> Void)?
     /// 引用卡点按：传引用 id（容器先 fetchEntry 校验可见性再放行，私密时显占位）。
     var onQuoteSelected: ((String) -> Void)?
     /// 标签完整版（2026-11-18）：卡片上标签 chip 点按，传标签原文；容器推聚合页。
@@ -1179,38 +1177,16 @@ class BearyDiaryCardCell: UITableViewCell {
         return btn
     }()
 
-    /// 九宫格入口：图片数 > 3 时在图片条下方弹起；纯文字 pill（官方手绘包里
-    /// 无现成网格图标，不自绘）。样式走规范 token：surface2 底、墨字、13 semibold、
-    /// 圆角 single 12、高 32。点按走 onNineGridTapped，Plus 门控在容器侧。
-    private lazy var nineGridButton: UIButton = {
-        let btn = BearyHit44Button(type: .system)
-        btn.translatesAutoresizingMaskIntoConstraints = false
-        btn.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
-        btn.titleLabel?.adjustsFontForContentSizeCategory = true
-        btn.setTitle("九宫格", for: .normal)
-        btn.setTitleColor(BearyColors.ink, for: .normal)
-        btn.backgroundColor = BearyColors.surface2
-        btn.layer.cornerRadius = BearyCorners.single
-        btn.clipsToBounds = true
-        btn.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.pillHorizontalInset, bottom: 0, right: BearySpacing.pillHorizontalInset)
-        btn.addTarget(self, action: #selector(nineGridButtonTapped), for: .touchUpInside)
-        return btn
-    }()
-
-    /// 九宫格按钮容器：左贴内容缘，栈内隐藏时自动压零、不留空位。
-    private lazy var nineGridWrapView: UIView = {
-        let v = UIView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.isHidden = true
-        v.alpha = 0
-        v.addSubview(nineGridButton)
-        NSLayoutConstraint.activate([
-            nineGridButton.leadingAnchor.constraint(equalTo: v.leadingAnchor),
-            nineGridButton.topAnchor.constraint(equalTo: v.topAnchor),
-            nineGridButton.bottomAnchor.constraint(equalTo: v.bottomAnchor),
-            nineGridButton.heightAnchor.constraint(equalToConstant: 32),
-        ])
-        return v
+    /// 内联九宫格（图片排版选九宫格时多图日记直接嵌 3×3 网格，不再走图片条；
+    /// 单图不受影响；点格走 inlineGridCellTapped，与图片条同款分发）。
+    /// 九宫格入口 pill 已随设置里的图片排版行删掉（2026-12-07 Li 定）。
+    private lazy var inlineGridView: BearyInlineImageGridView = {
+        let view = BearyInlineImageGridView()
+        view.isHidden = true
+        view.onCellTapped = { [weak self] index, frame, thumbnail in
+            self?.inlineGridCellTapped(index: index, frame: frame, thumbnail: thumbnail)
+        }
+        return view
     }()
 
     private let quoteView = BearyQuoteCardView()
@@ -1388,7 +1364,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 标题已移到头行栈作者行上方（展示审计 G4-10），不在此栈。
     private lazy var bodyStack: BearyPassThroughStackView = {
         quoteView.translatesAutoresizingMaskIntoConstraints = false
-        let st = BearyPassThroughStackView(arrangedSubviews: [contentLabel, foldButton, videoPlayerView, imagesScrollView, nineGridWrapView, quoteView, locationStack, tagsScrollView, actionStack, emoteFlowView])
+        let st = BearyPassThroughStackView(arrangedSubviews: [contentLabel, foldButton, videoPlayerView, imagesScrollView, inlineGridView, quoteView, locationStack, tagsScrollView, actionStack, emoteFlowView])
         // 清单 18：中间栈透传回应行扩后热区（只认 emoteFlowView 内钮，其他行不动）。
         st.passThroughRoot = emoteFlowView
         st.translatesAutoresizingMaskIntoConstraints = false
@@ -1494,6 +1470,10 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 展示审计 G7-07：灯箱关场回当前图——按下标取槽位在 window 下的矩形与焦点视图；
     /// 槽位隐藏（未用）或被图片条横向滚出视口时返回 nil，走淡出兜底。
     func imageSlotOrigin(at index: Int) -> (frame: CGRect, element: UIView?)? {
+        // 九宫格档：原处在内联网格里（图片条已隐藏），走网格的同款回位。
+        if !inlineGridView.isHidden {
+            return inlineGridView.origin(at: index)
+        }
         guard index >= 0, index < imageSlots.count else { return nil }
         let slot = imageSlots[index]
         guard !slot.isHidden else { return nil }
@@ -1511,44 +1491,15 @@ class BearyDiaryCardCell: UITableViewCell {
         stripPinch.reset(slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView)
     }
 
-    /// 九宫格入口隐藏动画代次：收起动画完成时若已有新一轮展开，须以新态为准、不再藏。
-    private var nineGridHideToken = 0
-
-    /// 九宫格入口显隐：图片数 > 3 才出现；状态真变时才动（复用滚动不闪）。
-    /// 出现走规范 §6 局部状态 0.18s 淡入，减动效直设；收起先淡出、完成再藏。
-    private func updateNineGridButton(count: Int) {
-        let shouldShow = count > 3
-        guard nineGridWrapView.isHidden == shouldShow else { return }
-        nineGridHideToken += 1
-        let animated = window != nil && !UIAccessibility.isReduceMotionEnabled
-        if shouldShow {
-            nineGridWrapView.isHidden = false
-            nineGridWrapView.alpha = animated ? 0 : 1
-            if animated {
-                UIView.animate(withDuration: BearyMotion.micro) {
-                    self.nineGridWrapView.alpha = 1
-                }
-            }
+    /// 内联九宫格点格：与图片条 imageTapped 同款分发——feed 走 onImageTapped，
+    /// 个人页走 onTapImages（下标与 keys 均与图片条同一口径，容器开灯箱）。
+    private func inlineGridCellTapped(index: Int, frame: CGRect?, thumbnail: UIImage?) {
+        guard index >= 0, index < currentImageKeys.count else { return }
+        if cardMode == .feed {
+            onImageTapped?(index, frame, thumbnail)
         } else {
-            if animated {
-                let token = nineGridHideToken
-                UIView.animate(withDuration: BearyMotion.micro, animations: {
-                    self.nineGridWrapView.alpha = 0
-                }, completion: { _ in
-                    guard token == self.nineGridHideToken else { return }
-                    self.nineGridWrapView.isHidden = true
-                    self.updateDiaryStackSpacing()
-                })
-            } else {
-                nineGridWrapView.isHidden = true
-                nineGridWrapView.alpha = 0
-            }
+            onTapImages?(currentImageKeys, index, frame, thumbnail)
         }
-        updateDiaryStackSpacing()
-    }
-
-    @objc private func nineGridButtonTapped() {
-        onNineGridTapped?(nineGridButton)
     }
 
     private func makeImageSlots() {
@@ -2009,10 +1960,8 @@ class BearyDiaryCardCell: UITableViewCell {
         onQuoteTap = nil
         onFoldToggle = nil
         onTapImages = nil
-        onNineGridTapped = nil
-        nineGridHideToken += 1
-        nineGridWrapView.isHidden = true
-        nineGridWrapView.alpha = 0
+        inlineGridView.configure(imageKeys: [])
+        inlineGridView.isHidden = true
         currentEntry = nil
         cellEntryId = nil
         currentImageKeys = []
@@ -2288,9 +2237,9 @@ class BearyDiaryCardCell: UITableViewCell {
         bodyStack.setCustomSpacing(12, after: videoPlayerView)
         // 图片→定位 12（ChatGPT 间距跟进）：图片条与定位行中间隔着引用卡，
         // 两段相邻间距（图片→引用、引用→定位）各取 12（天气已并进定位行）；
-        // 九宫格按钮在图片条与引用卡之间时，图片条→按钮、按钮→引用卡各取 12。
+        // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
         bodyStack.setCustomSpacing(12, after: imagesScrollView)
-        bodyStack.setCustomSpacing(12, after: nineGridWrapView)
+        bodyStack.setCustomSpacing(12, after: inlineGridView)
         bodyStack.setCustomSpacing(12, after: quoteView)
         // 批 E：位置行→标签行 12；标签行→操作行 14（标签完整版 2026-11-18）；
         // 任一行隐藏时 stack 自动忽略该间距，不留空隙。
@@ -2700,7 +2649,16 @@ class BearyDiaryCardCell: UITableViewCell {
         // 第 10 张起既不渲染也不进灯箱；逐项再 guard 三池下标，防池化异常越界。
         let keys = Array(keys.filter { BearyGIF.isInlineImageKey($0, content: currentEntry?.content ?? "", title: currentEntry?.title ?? "") == false }.prefix(9))
         currentImageKeys = keys
-        updateNineGridButton(count: keys.count)
+        // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
+        // 3×3 网格，不走横向图片条；单图不受影响，仍走图片条。
+        let useGrid = BearyImageLayout.current == .grid && keys.count > 1
+        inlineGridView.isHidden = !useGrid
+        if useGrid {
+            imagesScrollView.isHidden = true
+            imageHeightConstraint?.constant = 0
+            inlineGridView.configure(imageKeys: keys)
+            return
+        }
         if imageSlots.isEmpty { makeImageSlots() }
         if keys.isEmpty {
             imagesScrollView.isHidden = true
@@ -4815,8 +4773,14 @@ extension BearyDiaryCardCell {
         if hasTitle { height += 20 + 6 }                                 // 标题行 + 间距
         height += textHeight
         if overflow { height += 6 + 20 + 14 } else { height += 14 }      // 折叠钮行 / 正文→下行
-        if hasImages { height += BearyImageStrip.height + 12 }                              // 图片条 + 间距
-        if imageKeys.count > 3 { height += 32 + 12 }                     // 九宫格入口 + 间距
+        if hasImages {
+            if BearyImageLayout.current == .grid && imageKeys.count > 1 {
+                // 九宫格档：网格高（与内联视图同一公式，宽取正文列宽 tableWidth−84）+ 间距；单图仍走图片条。
+                height += BearyInlineImageGridView.height(forWidth: max(0, tableWidth - 84), count: imageKeys.count) + 12
+            } else {
+                height += BearyImageStrip.height + 12                              // 图片条 + 间距
+            }
+        }
         if hasQuote { height += 72 + 12 }                                // 引用卡（近似）+ 间距
         if hasLocation { height += 18 + 14 }                             // 位置行 + 间距
         if hasTags { height += 28 + 14 }                                 // 标签行 28 + 标签行→操作行间距 14

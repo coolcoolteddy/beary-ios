@@ -512,6 +512,8 @@ final class BearySettingsViewController: UIViewController {
     private let plusEntryLabel = UILabel()
     /// 通用卡行尾文案（语言子页返回后 viewWillAppear 刷新，见 refreshGeneralRowDetails）。
     private var languageDetailLabel: UILabel?
+    /// 通用卡行尾文案（图片排版，选完当场刷新，见 imageLayoutRowTapped）。
+    private var imageLayoutDetailLabel: UILabel?
 
     // 设备分组
     private let deviceCountLabel = UILabel()
@@ -3066,6 +3068,15 @@ final class BearySettingsViewController: UIViewController {
         let notificationButton = UIButton(type: .custom)
         notificationButton.accessibilityLabel = "通知"
         notificationButton.addTarget(self, action: #selector(openNotificationSettingsPage), for: .touchUpInside)
+        // 图片排版行：点开选横列／九宫格（2026-12-07 Li 定全局生效，多图日记
+        // 含老篇一律按此档排版）；图标用官方包的网格 icon_grid。
+        let imageLayoutDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
+        imageLayoutDetail.text = imageLayoutRowDetailText()
+        imageLayoutDetailLabel = imageLayoutDetail
+        let imageLayoutContent = makeRow(title: NSLocalizedString("settings.image_layout.title", comment: ""), detailLabel: imageLayoutDetail, iconName: "icon_grid", showChevron: true)
+        let imageLayoutButton = UIButton(type: .custom)
+        imageLayoutButton.accessibilityLabel = NSLocalizedString("settings.image_layout.title", comment: "")
+        imageLayoutButton.addTarget(self, action: #selector(imageLayoutRowTapped), for: .touchUpInside)
         // 2026-10-29 第 10 项：通用组版本行已删，版本只留页底脚注一处
         // （见 buildVersionFooter，Bundle 动态读，不写死）。
         let rows: [UIView] = [
@@ -3073,6 +3084,7 @@ final class BearySettingsViewController: UIViewController {
             makeSettingsTappableRow(content: tutorialContent, button: tutorialButton),
             soundSwitchRow,
             makeSettingsTappableRow(content: notificationContent, button: notificationButton),
+            makeSettingsTappableRow(content: imageLayoutContent, button: imageLayoutButton),
         ]
         let group = BearySettingsUI.makeGroupCard(title: "通用", rows: rows)
         generalNotifyWrap.addArrangedSubview(group.card)
@@ -3090,6 +3102,32 @@ final class BearySettingsViewController: UIViewController {
     /// 子页返回后刷新通用卡行尾文案（语言在子页里改，回来即跟上）。
     private func refreshGeneralRowDetails() {
         languageDetailLabel?.text = languageRowDetailText()
+        imageLayoutDetailLabel?.text = imageLayoutRowDetailText()
+    }
+
+    /// 图片排版行尾文案（与选择器选项同词：横列／九宫格）。
+    private func imageLayoutRowDetailText() -> String {
+        switch BearyImageLayout.current {
+        case .row: return NSLocalizedString("settings.image_layout.row", comment: "")
+        case .grid: return NSLocalizedString("settings.image_layout.grid", comment: "")
+        }
+    }
+
+    /// 图片排版选择器（横列／九宫格两档，高画质图片行同款 BearyConfirmSheet；
+    /// 选完写档发广播，各页当场重刷，行尾文案同步更新）。
+    @objc private func imageLayoutRowTapped() {
+        let current = BearyImageLayout.current
+        let actions: [BearyConfirmSheet.Action] = [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.image_layout.row", comment: ""), style: .default, handler: { [weak self] in
+                BearyImageLayout.setCurrent(.row)
+                self?.imageLayoutDetailLabel?.text = self?.imageLayoutRowDetailText()
+            }, isSelected: current == .row),
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.image_layout.grid", comment: ""), style: .default, handler: { [weak self] in
+                BearyImageLayout.setCurrent(.grid)
+                self?.imageLayoutDetailLabel?.text = self?.imageLayoutRowDetailText()
+            }, isSelected: current == .grid),
+        ]
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.image_layout.title", comment: ""), message: NSLocalizedString("settings.image_layout.choose_message", comment: ""), actions: actions)
     }
 
     @objc private func openLanguageSettingsPage() {

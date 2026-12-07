@@ -1,0 +1,135 @@
+// 内联九宫格：设置里选「九宫格」时，多图日记在时间线／卡片／详情里直接以
+// 3×3 网格嵌在正文下方，不再走横向图片条。复用九宫格页同款
+// BearyProfilePhotoCell（圆角 12、surface2 底、失败格可重试）与
+// bearyGridSide 边长公式；点格走调用方已有的看图回调（与九宫格页点格进
+// 灯箱同款，失败格点按只重试本格）。
+// 单图日记不受影响（调用方只在多图时用本视图）；高度由内部约束自算，
+// 调用方只负责显隐，静态行高估算走同款 height(forWidth:count:)。
+
+import UIKit
+
+final class BearyInlineImageGridView: UIView {
+
+    /// 点格回调：下标、在 window 下的格矩形、当前格已显示的缩略图；
+    /// 与图片条 onImageTapped／onTapImages 同款签名，调用方原样转发。
+    var onCellTapped: ((Int, CGRect?, UIImage?) -> Void)?
+
+    private var imageKeys: [String] = []
+
+    private lazy var collectionView: UICollectionView = {
+        let layout = UICollectionViewFlowLayout()
+        layout.minimumInteritemSpacing = BearySpace.sm
+        layout.minimumLineSpacing = BearySpace.sm
+        layout.sectionInset = .zero
+        let view = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.backgroundColor = .clear
+        view.showsVerticalScrollIndicator = false
+        view.showsHorizontalScrollIndicator = false
+        view.isScrollEnabled = false
+        view.delaysContentTouches = false
+        view.delegate = self
+        view.dataSource = self
+        view.register(BearyProfilePhotoCell.self, forCellWithReuseIdentifier: "BearyProfilePhotoCell")
+        return view
+    }()
+
+    private var heightConstraint: NSLayoutConstraint?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        addSubview(collectionView)
+        let height = heightAnchor.constraint(equalToConstant: 0)
+        heightConstraint = height
+        NSLayoutConstraint.activate([
+            collectionView.topAnchor.constraint(equalTo: topAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            height,
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateHeight()
+    }
+
+    /// 配图（调用方已按图片条同款口径滤过内联图；此处再截断到 9 张，
+    /// 与图片条／九宫格页上限一致）。
+    func configure(imageKeys: [String]) {
+        self.imageKeys = Array(imageKeys.prefix(9))
+        collectionView.reloadData()
+        updateHeight()
+    }
+
+    /// 静态行高：与内部约束同一公式，供卡片 estimatedCardHeight 走
+    /// （时间线／详情走 Auto Layout，不读这里）。
+    static func height(forWidth width: CGFloat, count: Int) -> CGFloat {
+        // 网格只渲染前 9 张（图片条／九宫格页同款上限），估算按渲染数算。
+        let count = min(max(0, count), 9)
+        guard count > 0, width > 0 else { return 0 }
+        let rows = (count + 2) / 3
+        let side = bearyGridSide(width: width, fallbackWidth: width, horizontalDeduction: BearySpace.sm * 2)
+        guard side > 0 else { return 0 }
+        return CGFloat(rows) * side + CGFloat(max(0, rows - 1)) * BearySpace.sm
+    }
+
+    private func updateHeight() {
+        guard bounds.width > 0 else { return }
+        let target = BearyInlineImageGridView.height(forWidth: bounds.width, count: imageKeys.count)
+        if heightConstraint?.constant != target {
+            heightConstraint?.constant = target
+        }
+    }
+
+    /// 灯箱关场回当前格：与图片条 thumbOrigin／imageSlotOrigin 同款语义——
+    /// 格在视口内才给矩形与焦点视图，否则 nil、走淡出兜底。
+    func origin(at index: Int) -> (frame: CGRect, element: UIView?)? {
+        guard index >= 0, index < imageKeys.count else { return nil }
+        let path = IndexPath(item: index, section: 0)
+        guard let cell = collectionView.cellForItem(at: path) else { return nil }
+        let frame = cell.convert(cell.bounds, to: nil)
+        let visible = convert(bounds, to: nil)
+        guard frame.intersects(visible) else { return nil }
+        return (frame: frame, element: cell)
+    }
+}
+
+extension BearyInlineImageGridView: UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        imageKeys.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        guard let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "BearyProfilePhotoCell", for: indexPath) as? BearyProfilePhotoCell else {
+            return UICollectionViewCell()
+        }
+        cell.configure(imageKey: imageKeys[indexPath.item], index: indexPath.item + 1)
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
+        let side = bearyGridSide(width: collectionView.bounds.width, fallbackWidth: bounds.width, horizontalDeduction: BearySpace.sm * 2)
+        return CGSize(width: side, height: side)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: true)
+        // 失败格点按只重试本格图片，不进灯箱（九宫格页同款）。
+        if let photoCell = collectionView.cellForItem(at: indexPath) as? BearyProfilePhotoCell, photoCell.isFailed {
+            photoCell.retryLoading()
+            return
+        }
+        guard let cell = collectionView.cellForItem(at: indexPath) else { return }
+        let frame = cell.convert(cell.bounds, to: nil)
+        let thumbnail = (cell as? BearyProfilePhotoCell)?.displayedThumbnail
+        onCellTapped?(indexPath.item, frame, thumbnail)
+    }
+}
