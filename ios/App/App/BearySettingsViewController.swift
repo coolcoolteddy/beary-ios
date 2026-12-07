@@ -100,8 +100,8 @@ extension BearyAccountSessionsResponse {
 /// （UserDefaults 存整份回包 JSON，sessions＋activeCount 一起存）；
 /// 冷开进设备页先画快照、后台再静默刷新。键按账号分桶
 /// （beary.accountSessionsSnapshot.<uid>），读只读当前账号的桶；
-/// 切号／退出时屏上旧数据由既有 handleUserChangedForAccountSwitch
-/// 清掉（只清展示，不删别号快照，与 BearyBlockedStore 各桶落盘互不
+/// 退出时屏上旧数据由既有 handleUserChanged
+/// 清掉（只清展示，与 BearyBlockedStore 各桶落盘互不
 /// 干扰同口径）；登出后重登同一账号仍可复用本号快照。
 enum BearyAccountSessionsSnapshot {
     private static let baseKey = "beary.accountSessionsSnapshot"
@@ -287,7 +287,7 @@ enum BearyAccountText {
 /// 并发调用只发一次网络请求，回包后逐个通知等候方；成功结果在本轮内
 /// 缓存复用（设置主页 loadAll 的两次调用点——缓存路径先拉 + /me 成功
 /// 后再拉——与两明细子页都接同一份结果，同账号同轮次内各只发一次请求）；
-/// 失败不缓存，下次调用重新拉取；新一轮 loadAll / 账号切换 / 撤销后刷新
+/// 失败不缓存，下次调用重新拉取；新一轮 loadAll / 账号变化 / 撤销后刷新
 /// 时由调用方 invalidate 丢弃旧结果，旧代次回包按代次丢弃（不通知本轮
 /// 等候方、不写入缓存）。回包一律回主线程再通知等候方
 /// （BearyAPI.request 的 completion 不在主线程，见各调用点的既有转主线程）。
@@ -338,7 +338,7 @@ final class BearySharedLoad<Value> {
         }
     }
 
-    /// 丢弃本轮已缓存的成功结果并作废在途旧请求（新一轮 loadAll、账号切换、
+    /// 丢弃本轮已缓存的成功结果并作废在途旧请求（新一轮 loadAll、账号变化、
     /// 撤销后刷新时调用）；新轮次调用 load 时另发请求，不接旧代次回包。
     /// 作废时在途等候方一律收到 .failure(.cancelled)，不再无声丢弃——
     /// 否则子页靠回调结束加载，等候方会一直转圈（第 18 轮第 13 项）。
@@ -396,9 +396,9 @@ final class BearySettingsViewController: UIViewController {
     private var plusDetailGeneration = 0
     private var sessionsGeneration = 0
     /// 当前屏上 Plus／设备展示数据归属的账号（成功回包落盘时记）；
-    /// 切号广播到达时与当前账号比对，不一致即旧账号数据，立即清掉。
+    /// 账号变化广播到达时与当前账号比对，不一致即旧账号数据，立即清掉。
     /// 注意：只凭这一项清展示，不在广播里 bump 上面两代次——广播是
-    /// async 投递，切换完成后 loadAll 刚发的新请求可能已先跑，
+    /// async 投递，账号变化后 loadAll 刚发的新请求可能已先跑，
     /// handler 里 bump 会把新请求一并作废；旧在途请求由发起时拍的
     /// 鉴权代次＋账号 ID 拦（SessionManager 在身份提交时已同步 bump）。
     private var auxDataAccountId: Int?
@@ -411,38 +411,6 @@ final class BearySettingsViewController: UIViewController {
             && accountId == BearyAPI.shared.authAccountId
             && epoch == BearyAPI.shared.authEpoch
     }
-    /// 扫 bug 第 9 项：切换卡缓存（只缓存展示用模型，不缓存 token）。
-    /// cachedSwitchModels = 上次 loadAll 映射的保管库模型（保管库顺序，
-    /// 未含“当前账号不在库内”补位行、未排序）；cachedSwitchGeneration
-    /// = 取数时的保管库代际，代际不变即库内容未变，复用模型、不再
-    /// 全量读钥匙串。cachedSwitchFingerprint = 上次建成卡片的模型
-    /// 指纹（id/标题/handle/邮箱/头像/当前勾选全在内）；指纹不变即
-    /// 卡片内容与现行完全一致，跳过拆卡重建、保留现卡（头像加载态
-    /// 也不丢）。切换/移除/添加/快照写入都会推高代际或改指纹，
-    /// 故账号变化时必重建；切换逻辑本身一字不动。
-    private var cachedSwitchModels: [SwitchRowModel]?
-    private var cachedSwitchGeneration: Int?
-    private var cachedSwitchFingerprint: String?
-    /// 切换时预检 401 证实已死的账号（内存态，不进保管库）：列表不再
-    /// 把这类账号装成可直接切换，行上标“登录已过期”、点按直走重登。
-    /// 账号回到当前（重登成功）或从列表消失时由刷新处剪掉。
-    private var expiredSwitchUserIds = Set<Int>()
-    private var switchCardBuilt = false
-    private var isSwitchingAccount = false
-    private var isRemovingAccount = false
-    /// 第四轮审计 39：切换与移除按目标账号串行化的在途目标号。
-    /// 切换在途时同号移除入口拒绝，反之亦然（不同号互不阻塞）；
-    /// 与 isSwitchingAccount / isRemovingAccount 同步置位与清零。
-    private var switchingAccountId: Int?
-    private var removingAccountId: Int?
-    /// 乐观移除（Li 2026-11-28 定）：点确认后行先消失、服务端收尾放后台。
-    /// 在途移除的账号 id——refreshAccountSwitchSection 先藏这些行；
-    /// 只有本地删除本身失败才回滚、把行恢复回来。
-    private var optimisticallyRemovedAccountIds: Set<Int> = []
-    /// 乐观切号：移除当前号时界面先切到的下一号 id（不等后台登出＋切号回包）。
-    private var optimisticCurrentAccountId: Int?
-    /// 乐观退出：移除当前号且无下一号时已立即走过退出后路径（防回包重复触发）。
-    private var optimisticLoggedOutFired = false
     private var isDeleting = false
     private var isExporting = false
     private var exportDetailLabel: UILabel? // 2026-10-29：导出进度提示落点（导出行副文案）
@@ -491,13 +459,13 @@ final class BearySettingsViewController: UIViewController {
     /// 反馈与建议组（2026-10-28 反馈 v3）：只剩「反馈与改进」一行；与通用 /
     /// 存储与数据组同款恒可见，不随登录态切换（游客进不了设置页，见任务说明）。
     private let dataFeedbackWrap = UIStackView()
-    /// 2026-11-19 七组版：切换账号卡并进账号操作卡，合成一张「账号」卡——
-    /// 上面是账号列表行（本栈），下面退出登录＋账号更多折叠；
-    /// 仍登录态相关，未登录 / 加载失败时整卡隐藏；注销行常显
-    /// （含管理员账号，服务端 403 为最终判定）。
+    /// 2026-11-19 七组版：账号卡（单账号行并进账号操作卡，合成一张
+    /// 「账号」卡；2026-12-07 多账号切换去掉）——上面是当前账号行
+    /// （本栈），下面退出登录＋账号更多折叠；仍登录态相关，未登录 /
+    /// 加载失败时整卡隐藏；注销行常显（含管理员账号，服务端 403 为最终判定）。
     private let accountActionWrap = UIView()
-    /// 账号卡内账号列表行栈（refreshAccountSwitchSection 重建本栈的
-    /// 行与分隔线；行内边距口径见该函数注释，与 makeGroupCard 同款）。
+    /// 账号卡内当前账号行栈（refreshAccountCard 重建本栈的单行；
+    /// 行内边距口径与 makeGroupCard 同款）。
     private let accountRowsStack = UIStackView()
     /// 视觉批：设置页渐进披露（规范 §3）——两组折叠的持有者，由
     /// makeDisclosureCard 建、toggle 方法翻转；默认收起。
@@ -552,13 +520,9 @@ final class BearySettingsViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
         buildLayout()
         loadAll()
-        // 添加账号回设置页时 viewWillAppear 跑在 refreshMe 完成之前（dismiss 动画
-        // 起始即触发，refreshMe 在 dismiss 完成回调里才跑），当时 currentUser 仍是
-        // 旧号、快照不变、指纹不变，旧卡被保留；refreshMe 完成后 id 真变才广播
-        // bearyUserDidChange——此前本页只拿它刷私信档位行，切换卡没跟上，
-        // 于是新号要退出重进才出现。这里补上切换卡刷新（指纹守卫保证无变
-        // 化时不重建；切换／移除的直接刷新路径不受影响）。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleUserChangedForAccountSwitch), name: .bearyUserDidChange, object: nil)
+        // 用户变化广播到达时补刷账号卡（登录／退出／/me 刷新改名改头像
+        // 都走这里；直接刷新路径见 refreshAccountCard）。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
         // 同步状态行：状态变迁（同步中／已同步／失败）与发布后补拉待办
         // 变迁（待同步天数）都实时跟进行尾文案，不弹提示。
         NotificationCenter.default.addObserver(self, selector: #selector(handleSyncStateChanged), name: .bearySyncStateDidChange, object: nil)
@@ -573,7 +537,7 @@ final class BearySettingsViewController: UIViewController {
         super.viewWillAppear(animated)
         settingsFrameResetDone = false
         settingsLayoutLogged = false
-        refreshAccountSwitchSection()
+        refreshAccountCard()
         refreshGeneralRowDetails()
         refreshDeveloperModeRow()
         refreshSyncStatusRow()
@@ -1292,28 +1256,14 @@ final class BearySettingsViewController: UIViewController {
         presentSettingsPage(vc)
     }
 
-    // MARK: - 切换账号（2026-10-31，仅 App 设置页；网页端不做）
+    // MARK: - 账号卡（单账号，2026-12-07 多账号切换去掉）
 
-    /// 切换列表行展示模型：保管库行带 token（可切），当前账号若尚未
-    /// 快照进库（冷启动后首次进设置页且 refreshMe 尚未跑完的极小窗口）
-    /// 以无 token 行展示——点按即已是当前账号，移除仍走正常退出流程。
-    private struct SwitchRowModel {
-        var userId: Int
-        var title: String
-        var handle: String?
-        var email: String?
-        var avatarURL: String?
-        var hasToken: Bool
-        var isExpired: Bool = false
-    }
-
-    /// 账号真变广播到达时补刷切换卡（见 viewDidLoad 的注释：添加账号后
-    /// viewWillAppear 跑早了，真正的新号要等这条广播才进卡）。
+    /// 账号真变广播到达时补刷账号卡（见 viewDidLoad 的注释）。
     /// 第七轮审计 02：同账号的广播（/me 静默刷新成功、编辑资料改名改
-    /// 头像）不动展示；切号／退出时屏上若还挂着旧号的 Plus／设备数据，
+    /// 头像）不动展示；登录／退出时屏上若还挂着旧号的 Plus／设备数据，
     /// 立即清掉，不等新请求返回。只清展示，不 bump 附属加载代次——
     /// 见 auxDataAccountId 注释，旧在途请求由回包三重门拦。
-    @objc private func handleUserChangedForAccountSwitch() {
+    @objc private func handleUserChanged() {
         let currentAccountId = SessionManager.shared.currentUser?.id
         if let displayed = auxDataAccountId, displayed != currentAccountId {
             plusDetail = nil
@@ -1322,157 +1272,31 @@ final class BearySettingsViewController: UIViewController {
             accountSessions = []
             sessionsLoadFailed = false
             // 设备计数文案初始即空（未拉到时子页不渲染该行），清展示时
-            // 回空，不置“–”（子页会把 countText 原样当标题渲染）。
+            // 回空，不置"–"（子页会把 countText 原样当标题渲染）。
             deviceCountLabel.text = nil
         }
-        refreshAccountSwitchSection()
-        // 切号后旧号的上次同步时间失效：清缓存再刷行，行尾先只显状态，
-        // 上次时间按新号异步重读（lastCombinedSyncDate 按当前账号读盘）。
+        refreshAccountCard()
+        // 账号变化后旧号的上次同步时间失效：清缓存再刷行，行尾先只显状态，
+        // 上次时间按当前账号异步重读（lastCombinedSyncDate 按当前账号读盘）。
         syncStatusLastSyncDate = nil
         refreshSyncStatusRow()
     }
 
-    /// 重建账号卡内账号列表行：只读保管库，不发网络；未登录时整组
-    /// （账号卡）由 loadAll 隐藏，这里只清空行栈。
-    /// 当前账号优先排第一位（其余按首次保存顺序），当前行打勾；
-    /// “添加账号”行恒可见，满 3 个时点按只弹上限提示、不进登录页。
-    /// 行口径与 makeGroupCard 同款（行上下 14、行间 0.5pt 细线），唯首行
-    /// 顶 0、末行底 0——外层账号卡的包容器已给整组上下各 14，内行再给
-    /// 会双倍留白。
-    private func refreshAccountSwitchSection() {
-        let currentUser = SessionManager.shared.currentUser ?? meUser
-        guard let currentUserValue = currentUser, currentUserValue.id != nil else {
-            // 未登录：旧行必须清掉（语义不变）；已建成标记同步清零，下次登录必重建。
-            for subview in accountRowsStack.arrangedSubviews {
-                accountRowsStack.removeArrangedSubview(subview)
-                subview.removeFromSuperview()
-            }
-            switchCardBuilt = false
-            cachedSwitchFingerprint = nil
-            return
-        }
-        // 乐观移除态：被乐观移除的行先藏；当前号按乐观切号显示；乐观已退出时无当前号。
-        let effectiveCurrentId: Int? = optimisticLoggedOutFired ? nil : (optimisticCurrentAccountId ?? currentUserValue.id)
-        SessionManager.shared.snapshotCurrentAccount()
-        let vault = BearyAccountVault.shared
-        // 扫 bug 第 9 项：钥匙串读结果缓存——代际未变即库内容未变，
-        // 复用上次 loadAll 映射的模型，不再每次进页全量读钥匙串；
-        // 代际变了（切换/移除/添加/快照写入）才重读。注意模型里只有
-        // 展示字段（token 不进缓存）；快照本身仍每次调用（内容不变
-        // 时 vault.save 已跳过写盘、不推代际，故缓存能命中）。
-        let storedModels: [SwitchRowModel]
-        if let cached = cachedSwitchModels, cachedSwitchGeneration == vault.generation {
-            storedModels = cached
-        } else {
-            let stored = vault.loadAll()
-            let mapped: [SwitchRowModel] = stored.map { account in
-                SwitchRowModel(userId: account.userId, title: account.displayTitle, handle: account.handle, email: account.email, avatarURL: account.avatarURL, hasToken: true)
-            }
-            cachedSwitchModels = mapped
-            cachedSwitchGeneration = vault.generation
-            storedModels = mapped
-        }
-        var models: [SwitchRowModel] = storedModels
-        models.removeAll { optimisticallyRemovedAccountIds.contains($0.userId) }
-        if let currentId = effectiveCurrentId, currentId == currentUserValue.id,
-           !models.contains(where: { $0.userId == currentId }) {
-            models.append(SwitchRowModel(userId: currentId, title: currentUserValue.displayName ?? currentUserValue.email ?? "ID \(currentId)", handle: currentUserValue.handle, email: currentUserValue.email, avatarURL: nil, hasToken: false))
-        }
-        // 当前账号排首位，其余保持首次保存顺序（sort 稳定性：先按是否当前分两段）。
-        let currentIdValue = effectiveCurrentId
-        models.sort { (first, second) -> Bool in
-            let firstIsCurrent = first.userId == currentIdValue
-            let secondIsCurrent = second.userId == currentIdValue
-            if firstIsCurrent != secondIsCurrent { return firstIsCurrent }
-            return false
-        }
-        // 切换过期标记：只保留仍在列表里的非当前账号（当前账号会话
-        // 刚被证实有效、移除的账号不再展示，标记随之失效）；标记打到
-        // 行模型上、进指纹，标记变化时卡片必重建、不被指纹守卫吞掉。
-        expiredSwitchUserIds = expiredSwitchUserIds.intersection(Set(models.map { $0.userId }))
-        if let currentId = currentIdValue { expiredSwitchUserIds.remove(currentId) }
-        for index in models.indices {
-            models[index].isExpired = expiredSwitchUserIds.contains(models[index].userId)
-        }
-        // 扫 bug 第 9 项：账号列表只在账号变化时重建——指纹含每行
-        // id/标题/handle/邮箱/头像/当前勾选，指纹不变即列表内容与现行
-        // 完全一致，直接保留现行（不拆行、不重建头像加载、不丢行态）；
-        // 指纹变了（切号、增删号、改名/改头像）才走下面原有重建。
-        // 切换/移除/添加的调用点仍调本函数，逻辑本身一字不动。
-        let fingerprint = models.map { model in
-            "\(model.userId)|\(model.title)|\(model.handle ?? "")|\(model.email ?? "")|\(model.avatarURL ?? "")|\(model.hasToken)|\(model.userId == currentIdValue)|\(model.isExpired)"
-        }.joined(separator: ";") + "|removed:\(optimisticallyRemovedAccountIds.sorted())|current:\(effectiveCurrentId.map(String.init) ?? "none")|loggedOut:\(optimisticLoggedOutFired)"
-        if switchCardBuilt, fingerprint == cachedSwitchFingerprint {
-            return
-        }
+    /// 重建账号卡内当前账号行：单账号静态展示（头像＋名字＋打码邮箱），
+    /// 无切换、无移除、无添加；未登录时整组（账号卡）由 loadAll 隐藏，
+    /// 这里只清空行栈。退出登录走卡片下方的独立「退出登录」钮。
+    private func refreshAccountCard() {
         for subview in accountRowsStack.arrangedSubviews {
             accountRowsStack.removeArrangedSubview(subview)
             subview.removeFromSuperview()
         }
-        var rows: [UIView] = []
-        for model in models {
-            rows.append(makeAccountSwitchRow(model: model, isCurrent: model.userId == currentIdValue))
-        }
-        rows.append(makeAddAccountRow())
-        for (index, row) in rows.enumerated() {
-            if index > 0 {
-                accountRowsStack.addArrangedSubview(accountListSeparator())
-            }
-            accountRowsStack.addArrangedSubview(wrapAccountListRow(row, topPadding: index == 0 ? 0 : 14, bottomPadding: index == rows.count - 1 ? 0 : 14))
-        }
-        cachedSwitchFingerprint = fingerprint
-        switchCardBuilt = true
+        guard let user = SessionManager.shared.currentUser ?? meUser, user.id != nil else { return }
+        accountRowsStack.addArrangedSubview(makeAccountCardRow(user: user))
     }
 
-    /// 账号卡内账号列表行包容器（见 refreshAccountSwitchSection 的注释）。
-    private func wrapAccountListRow(_ row: UIView, topPadding: CGFloat, bottomPadding: CGFloat) -> UIView {
-        let wrap = UIView()
-        wrap.translatesAutoresizingMaskIntoConstraints = false
-        row.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: wrap.topAnchor, constant: topPadding),
-            row.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
-            row.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -bottomPadding),
-        ])
-        // makeGroupCard 审计口径：可点行的覆盖按钮改钉包容器四边（含留白），
-        // 视觉内边距仍由内容容器控制（只扩留白区，不盖同行控件；“添加账号”
-        // 行的整行覆盖钮走此口径，切换行的 -52 避让钮与移除钮一律不动）。
-        let coverButtons = row.subviews.compactMap { $0 as? UIButton }.filter { button in
-            let edgeAttrs: [NSLayoutConstraint.Attribute] = [.top, .leading, .trailing, .bottom]
-            return edgeAttrs.allSatisfy { attr in
-                row.constraints.contains { c in
-                    (c.firstItem as? UIButton) === button && c.firstAttribute == attr
-                        && (c.secondItem as? UIView) === row && c.constant == 0
-                }
-            }
-        }
-        if coverButtons.count == 1, let button = coverButtons.first {
-            NSLayoutConstraint.deactivate(row.constraints.filter { ($0.firstItem as? UIButton) === button || ($0.secondItem as? UIButton) === button })
-            wrap.addSubview(button)
-            NSLayoutConstraint.activate([
-                button.topAnchor.constraint(equalTo: wrap.topAnchor),
-                button.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-                button.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
-                button.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-            ])
-        }
-        return wrap
-    }
-
-    /// 账号卡内账号列表行间分隔线（0.5pt，BearyColors.line，与 makeGroupCard 同款）。
-    private func accountListSeparator() -> UIView {
-        let separator = UIView()
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        separator.backgroundColor = BearyColors.line
-        NSLayoutConstraint.activate([
-            separator.heightAnchor.constraint(equalToConstant: 0.5),
-        ])
-        return separator
-    }
-
-    private func makeAccountSwitchRow(model: SwitchRowModel, isCurrent: Bool) -> UIView {
+    /// 账号卡内当前账号静态行：头像＋名字＋打码邮箱（@handle · a***@x.com，
+    /// 无 handle 时只显邮箱），纯展示、不可点。
+    private func makeAccountCardRow(user: MeUser) -> UIView {
         let avatarContainer = UIView()
         avatarContainer.translatesAutoresizingMaskIntoConstraints = false
         avatarContainer.backgroundColor = BearyColors.surface2
@@ -1488,7 +1312,8 @@ final class BearySettingsViewController: UIViewController {
         avatarInitialLabel.adjustsFontForContentSizeCategory = true
         avatarInitialLabel.textColor = BearyColors.ink
         avatarInitialLabel.textAlignment = .center
-        avatarInitialLabel.text = String(model.title.prefix(1))
+        let title = user.displayName ?? user.email ?? "ID \(user.id ?? 0)"
+        avatarInitialLabel.text = String(title.prefix(1))
         avatarContainer.addSubview(avatarImageView)
         avatarContainer.addSubview(avatarInitialLabel)
         NSLayoutConstraint.activate([
@@ -1501,8 +1326,8 @@ final class BearySettingsViewController: UIViewController {
             avatarInitialLabel.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
             avatarInitialLabel.centerYAnchor.constraint(equalTo: avatarContainer.centerYAnchor),
         ])
-        if let avatarURL = model.avatarURL, let url = BearyImageURLs.avatarURL(avatarURL) {
-            // 06：有头像 URL 时先藏首字母（图到了只显图）；bearySetImage 无成功
+        if let avatar = user.avatar, let url = BearyImageURLs.avatarURL(avatar) {
+            // 有头像 URL 时先藏首字母（图到了只显图）；bearySetImage 无成功
             // 回调，加载失败时靠 onFailure 把字母放回来继续兜底。
             avatarInitialLabel.isHidden = true
             avatarImageView.bearySetImage(url: url, onFailure: { [weak avatarInitialLabel] _ in
@@ -1510,15 +1335,12 @@ final class BearySettingsViewController: UIViewController {
             })
         }
         let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
-        nameLabel.text = model.title
+        nameLabel.text = title
         var detailText: String
-        if let handle = model.handle, !handle.isEmpty {
-            detailText = "@" + handle + " · " + BearyAccountVault.maskedEmail(model.email)
+        if let handle = user.handle, !handle.isEmpty {
+            detailText = "@" + handle + " · " + BearyAccountVault.maskedEmail(user.email)
         } else {
-            detailText = BearyAccountVault.maskedEmail(model.email)
-        }
-        if model.isExpired {
-            detailText += " · 登录已过期"
+            detailText = BearyAccountVault.maskedEmail(user.email)
         }
         let detailLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         detailLabel.text = detailText
@@ -1531,319 +1353,28 @@ final class BearySettingsViewController: UIViewController {
         rowContent.spacing = 12
         rowContent.alignment = .center
         rowContent.translatesAutoresizingMaskIntoConstraints = false
-        if isCurrent {
-            let checkView = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 15))
-            checkView.translatesAutoresizingMaskIntoConstraints = false
-            checkView.tintColor = BearyColors.ink
-            checkView.contentMode = .scaleAspectFit
-            NSLayoutConstraint.activate([
-                checkView.widthAnchor.constraint(equalToConstant: 15),
-                checkView.heightAnchor.constraint(equalToConstant: 15),
-            ])
-            rowContent.addArrangedSubview(checkView)
-        }
         let rowView = UIView()
         rowView.translatesAutoresizingMaskIntoConstraints = false
         rowView.addSubview(rowContent)
-        let switchButton = UIButton(type: .system)
-        switchButton.translatesAutoresizingMaskIntoConstraints = false
-        switchButton.tag = model.userId
-        switchButton.addTarget(self, action: #selector(switchAccountButtonTapped(_:)), for: .touchUpInside)
-        switchButton.bearyAddPressFeedback()
-        rowView.addSubview(switchButton)
-        let removeButton = UIButton(type: .system)
-        removeButton.translatesAutoresizingMaskIntoConstraints = false
-        removeButton.setTitle("移除", for: .normal)
-        removeButton.setTitleColor(BearyColors.gray, for: .normal)
-        // 按钮普查：裸 13pt 改 scaledFont，跟随系统字号（账号行高足，最大档不裁剪）。
-        removeButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        removeButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        removeButton.tag = model.userId
-        removeButton.addTarget(self, action: #selector(removeAccountButtonTapped(_:)), for: .touchUpInside)
-        removeButton.bearyAddPressFeedback()
-        rowView.addSubview(removeButton)
         NSLayoutConstraint.activate([
             rowContent.topAnchor.constraint(equalTo: rowView.topAnchor),
             rowContent.leadingAnchor.constraint(equalTo: rowView.leadingAnchor),
-            rowContent.trailingAnchor.constraint(equalTo: rowView.trailingAnchor, constant: -52),
+            rowContent.trailingAnchor.constraint(equalTo: rowView.trailingAnchor),
             rowContent.bottomAnchor.constraint(equalTo: rowView.bottomAnchor),
-            switchButton.topAnchor.constraint(equalTo: rowView.topAnchor),
-            switchButton.leadingAnchor.constraint(equalTo: rowView.leadingAnchor),
-            switchButton.trailingAnchor.constraint(equalTo: rowView.trailingAnchor, constant: -52),
-            switchButton.bottomAnchor.constraint(equalTo: rowView.bottomAnchor),
-            removeButton.centerYAnchor.constraint(equalTo: rowView.centerYAnchor),
-            removeButton.trailingAnchor.constraint(equalTo: rowView.trailingAnchor),
-            removeButton.widthAnchor.constraint(equalToConstant: 44),
-            removeButton.heightAnchor.constraint(equalToConstant: 44),
         ])
         return rowView
     }
 
-    private func makeAddAccountRow() -> UIView {
-        let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
-        titleLabel.text = "添加账号"
-        let textStack = UIStackView(arrangedSubviews: [titleLabel])
-        textStack.axis = .vertical
-        textStack.spacing = 2
-        textStack.translatesAutoresizingMaskIntoConstraints = false
-        let content = UIStackView(arrangedSubviews: [textStack, makeRowSpacer(), makeRowChevron()])
-        content.axis = .horizontal
-        content.spacing = 8
-        content.alignment = .center
-        content.translatesAutoresizingMaskIntoConstraints = false
-        let addButton = UIButton(type: .system)
-        addButton.translatesAutoresizingMaskIntoConstraints = false
-        addButton.addTarget(self, action: #selector(addAccountButtonTapped), for: .touchUpInside)
-        addButton.bearyAddPressFeedback()
-        return makeSettingsTappableRow(content: content, button: addButton)
-    }
-
-    /// 有效账号数 = 保管库 + 尚未快照的当前账号（去重）；满 3 个即满额。
-    private func effectiveAccountCount() -> Int {
-        var ids = Set(BearyAccountVault.shared.loadAll().map { $0.userId })
-        if let currentId = SessionManager.shared.currentUser?.id ?? meUser?.id {
-            ids.insert(currentId)
-        }
-        return ids.count
-    }
-
-    @objc private func switchAccountButtonTapped(_ sender: UIButton) {
-        let accountIdValue = sender.tag
-        guard !isSwitchingAccount else { return }
-        // 账号隔离改造：导出进行中禁止切换——旧代码只查 isSwitchingAccount，
-        // 导出按钮置灰但账号行照常可点，导出链中途切号会让 profile 与
-        // entries 分属两个账号。导出中点切换行直接提示、不启动切换。
-        guard !isExporting else {
-            showToast(message: NSLocalizedString("settings.account_switch.exporting", comment: ""))
-            return
-        }
-        if SessionManager.shared.currentUser?.id == accountIdValue {
-            return
-        }
-        // 第八轮审计 01：注销与切换互斥——注销 POST 在途或 1.2 秒提示窗口内
-        // 不许切号，否则注销成功回调会清当时当前账号（见 confirmDeleteAccount）。
-        // 放在同号早退之后：点自己当前行不是切换，不应弹提示。
-        guard !isDeleting else {
-            showToast(message: NSLocalizedString("settings.account_switch.deleting", comment: ""))
-            return
-        }
-        // 第四轮审计 39：同号移除在途时不许切过去——移除已发出目标号
-        // 的服务端登出、无法撤回，此时切号预检一旦通过就会带着已死
-        // 的会话提交成功（见 SessionManager.removeAccount 注释）。
-        // 不同号的移除不阻塞。
-        guard removingAccountId != accountIdValue else {
-            showToast(message: NSLocalizedString("settings.account_switch.removing", comment: ""))
-            return
-        }
-        // 2026-11-28 切换过期修法：已标记过期的行不再直走重登。标记只
-        // 在刷新时剪枝，一次 .expired 未必是终态（预检瞬间的 vault 状
-        // 态／服务端会话状态都可能已变），不应把整行砖掉一整个设置页
-        // 访问。点按仍走下面 switchToAccount 重发一次预检：成功就切
-        // 过去，再次 .expired 才标过期＋弹重登页（见下面 .expired 分支）。
-        // 本次 Li 报的正是这条：点按后登录页立刻弹（无 /me 等待），即
-        // 同次访问里早已被标过期、点的是第二下。
-        isSwitchingAccount = true
-        switchingAccountId = accountIdValue
-        // 116 后扫查：切换要等一次 /me 网络往返，旧代码这段时间按钮毫无变化，
-        // 点按像没点中。点下立刻置灰+禁用（成功时整组行重建，失败时下面复原）。
-        sender.isEnabled = false
-        sender.alpha = 0.5
-        SessionManager.shared.switchToAccount(userId: accountIdValue) { [weak self] result in
-            guard let self = self else { return }
-            self.isSwitchingAccount = false
-            self.switchingAccountId = nil
-            sender.isEnabled = true
-            sender.alpha = 1
-            switch result {
-            case .switched:
-                // 乐观移除在途时切到了别的号：真实切号已落地，乐观当前号让位给现实。
-                self.optimisticCurrentAccountId = nil
-                // 先作废在途旧 /me（并放行 loadAll 的 isLoadingMe 守卫），
-                // 再重拉新账号；否则 loadAll 被守卫丢弃、旧回包随后写回旧账号。
-                self.meLoadGeneration += 1
-                self.isLoadingMe = false
-                self.loadAll()
-                self.refreshAccountSwitchSection()
-            case .alreadyCurrent:
-                self.refreshAccountSwitchSection()
-            case .expired(let reason, let message):
-                // 会话已死：先把该号标成过期并刷新卡片（行上见“登录已过期”，
-                // 不再装成可直接切换），再弹重登页；取消回来时标记仍在。
-                // toast 按 401 原因分流（冷启动同款口径，见 SceneDelegate
-                // fireStartupMeIfNeeded）：服务端 message 优先，无 message
-                // 时 kicked 是别处退出、banned 是封禁，其余按过期。
-                self.expiredSwitchUserIds.insert(accountIdValue)
-                self.refreshAccountSwitchSection()
-                self.showToast(message: self.expiredSwitchToastText(reason: reason, message: message))
-                self.openLoginForAccountSwitch()
-            case .network:
-                self.showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
-            case .failed, .unavailable:
-                self.showToast(message: NSLocalizedString("settings.account_switch.failed", comment: ""))
-            }
-        }
-    }
-
-    /// 切换预检 401 原因 → toast 文案（冷启动同款口径，见 SceneDelegate
-    /// fireStartupMeIfNeeded）：服务端 message 优先；无 message 时按
-    /// reason 兜底——kicked（已在其他设备退出）、banned（账号被封禁），
-    /// 其余一律按登录过期。
-    private func expiredSwitchToastText(reason: String?, message: String?) -> String {
-        if let m = message, !m.isEmpty { return m }
-        if reason == "banned" { return NSLocalizedString("account.switch.banned", comment: "") }
-        if reason == "kicked" { return NSLocalizedString("account.switch.kicked", comment: "") }
-        return NSLocalizedString("account.switch.expired", comment: "")
-    }
-
-    @objc private func addAccountButtonTapped() {
-        SessionManager.shared.snapshotCurrentAccount()
-        if effectiveAccountCount() >= BearyAccountVault.maxAccounts {
-            // 第四轮审计 12：居中 Alert 改底部弹窗（文案不变）。
-            BearyConfirmSheet.show(from: self, title: "添加账号", message: "最多 3 个账号，先移除一个", actions: [
-                BearyConfirmSheet.Action(title: "知道了", style: .default),
-            ])
-            return
-        }
-        openLoginForAccountSwitch()
-    }
-
-    /// 添加 / 过期重登都走容器登录页（与 onRequireLogin 同路径）；容器
-    /// 未接线时页内底 sheet 兜底（BearyLoginSheet.make），登录成功后刷新本页与列表。
-    private func openLoginForAccountSwitch() {
-        // 添加账号会话守卫：添加与切换过期重登共用本入口，进登录页前先
-        // 抓拍原会话；取消时由登录页 onCancelled 恢复（容器通用登录页
-        // 的 onCancelled 同样接了恢复，未登录直登时守卫未 arm、是空操作）。
-        SessionManager.shared.beginAccountAddSession()
-        if let handler = onRequireLogin {
-            handler()
-            return
-        }
-        let loginVC = BearyLoginSheet.make()
-        loginVC.onCancelled = { [weak loginVC] in
-            BearyLoginFinish.cancel(loginVC: loginVC)
-        }
-        loginVC.onLoggedIn = { [weak self, weak loginVC] referralText in
-            BearyLoginFinish.finish(loginVC: loginVC, referralText: referralText, refreshAfterDismiss: true) { [weak self] _, toastText in
-                guard let self = self else { return }
-                self.loadAll()
-                self.refreshAccountSwitchSection()
-                // 审计登录杂项：邀请绑定反馈落点——进 App 后 BearyToast 一次。
-                if let text = toastText {
-                    BearyToast.show(in: self.view, message: text)
-                }
-            }
-        }
-        loginVC.onGuestMode = { [weak loginVC] in
-            // 添加账号流程里的“游客”＝放弃加号、回原地（与取消同效）：
-            // 本页只进已登录用户，游客态置位会与 currentUser 冲突（顶栏
-            // 按游客渲染、拉黑表被清），故只解会话守卫＋关登录页，不置游客旗。
-            SessionManager.shared.cancelAccountAddSession()
-            loginVC?.dismiss(animated: BearyMotion.animated(true))
-        }
-        presentSettingsPage(loginVC)
-    }
-
-    @objc private func removeAccountButtonTapped(_ sender: UIButton) {
-        let accountIdValue = sender.tag
-        guard !isRemovingAccount else { return }
-        // 第四轮审计 39：同号切换在途时不弹移除确认——切号预检一旦
-        // 通过即提交，确认后发出的移除登出会把刚切好的会话撤掉。
-        // 不同号的切换不阻塞。
-        guard switchingAccountId != accountIdValue else {
-            showToast(message: NSLocalizedString("settings.account_remove.switching", comment: ""))
-            return
-        }
-        let isCurrent = SessionManager.shared.currentUser?.id == accountIdValue
-        let title = isCurrent ? "移除当前账号" : "移除账号"
-        let message = "该账号将在本设备退出登录，其他账号不受影响。"
-        // 第四轮审计 12：居中 Alert 改底部弹窗（文案与移除流程不变）。
-        BearyConfirmSheet.show(from: self, title: title, message: message, actions: [
-            BearyConfirmSheet.Action(title: "移除", style: .destructive) { [weak self] in
-                guard let self = self else { return }
-                // 第四轮审计 39：确认前复核——弹窗期间同号切换可能已启动，
-                // 此时发出的移除登出会撤掉刚切好的会话，直接拒绝、不发请求。
-                guard self.switchingAccountId != accountIdValue else {
-                    self.showToast(message: NSLocalizedString("settings.account_remove.switching", comment: ""))
-                    return
-                }
-                self.isRemovingAccount = true
-                self.removingAccountId = accountIdValue
-                // 乐观更新（Li 2026-11-28 定：点按即最终态，失败再回滚）：
-                // 行先消失／界面先切号，不等 1–2 次网络往返；服务端收尾放后台。
-                // 只有本地删除本身失败才回滚；服务端登出失败不复活行。
-                self.optimisticallyRemovedAccountIds.insert(accountIdValue)
-                // 确认前 currentUser 可能已变（弹窗期间切号）：以此刻为准，
-                // 不用弹窗前算好的 isCurrent。
-                if SessionManager.shared.currentUser?.id == accountIdValue {
-                    let nextId = BearyAccountVault.shared.loadAll().first { $0.userId != accountIdValue && !$0.unrecoverable }?.userId
-                    if let nextId = nextId {
-                        self.optimisticCurrentAccountId = nextId
-                        self.refreshAccountSwitchSection()
-                    } else {
-                        self.optimisticLoggedOutFired = true
-                        if let handler = self.onLoggedOut {
-                            handler()
-                        } else {
-                            self.onClose?()
-                        }
-                    }
-                } else {
-                    self.refreshAccountSwitchSection()
-                }
-                SessionManager.shared.removeAccount(userId: accountIdValue) { [weak self] result in
-                    guard let self = self else { return }
-                    self.isRemovingAccount = false
-                    self.removingAccountId = nil
-                    switch result {
-                    case .removed:
-                        self.optimisticallyRemovedAccountIds.remove(accountIdValue)
-                        self.optimisticCurrentAccountId = nil
-                        self.refreshAccountSwitchSection()
-                    case .removedAndSwitched:
-                        self.optimisticallyRemovedAccountIds.remove(accountIdValue)
-                        self.optimisticCurrentAccountId = nil
-                        self.optimisticLoggedOutFired = false
-                        self.loadAll()
-                        self.refreshAccountSwitchSection()
-                    case .removedAndLoggedOut:
-                        self.optimisticallyRemovedAccountIds.remove(accountIdValue)
-                        self.optimisticCurrentAccountId = nil
-                        let alreadyFired = self.optimisticLoggedOutFired
-                        self.optimisticLoggedOutFired = false
-                        // 乐观已走过退出路径时不再重复触发（关页＋弹登录页只做一次）。
-                        guard !alreadyFired else { return }
-                        if let handler = self.onLoggedOut {
-                            handler()
-                        } else {
-                            self.onClose?()
-                        }
-                    case .removedServerLogoutFailed:
-                        // 服务端登出失败：设备侧移除已是最终态，行不复活；
-                        // 乐观态保留（防下次刷新把行带回来），只给轻提示。
-                        self.showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
-                    case .localDeleteFailed, .failed:
-                        // 本地删除本身失败／竞态作废：什么都没删，回滚乐观 UI。
-                        self.optimisticallyRemovedAccountIds.remove(accountIdValue)
-                        self.optimisticCurrentAccountId = nil
-                        self.optimisticLoggedOutFired = false
-                        self.refreshAccountSwitchSection()
-                        self.showToast(message: NSLocalizedString("account.remove.failed", comment: ""))
-                    }
-                }
-            },
-        ])
-    }
-
-    /// 2026-11-19 七组版：账号卡（切换账号卡并进账号操作卡，合成一张）。
-    /// 上面是账号列表行（accountRowsStack，refreshAccountSwitchSection 重建），
+    /// 2026-11-19 七组版：账号卡（单账号行并进账号操作卡，合成一张）。
+    /// 上面是当前账号行（accountRowsStack，refreshAccountCard 重建），
     /// 下面账号更多折叠（导出数据、注销账户）；退出登录移出卡片，放在账号更多
     /// 下方独立一块，说明文字紧跟其下（2026-11-29 Li 定）。未登录 / 加载失败
     /// 时整卡隐藏；注销行常显（含管理员账号，服务端 403 为最终判定）。
     private func buildAccountActionSection() {
         accountActionWrap.translatesAutoresizingMaskIntoConstraints = false
         accountActionWrap.isHidden = true
-        // 账号列表行容器：包住 accountRowsStack（行栈本身不进 makeGroupCard
-        // 的行列，由 refreshAccountSwitchSection 直接重建栈内行与分隔线）。
+        // 账号行容器：包住 accountRowsStack（行栈本身不进 makeGroupCard
+        // 的行列，由 refreshAccountCard 直接重建栈内单行）。
         let accountRowsContainer = UIView()
         accountRowsContainer.translatesAutoresizingMaskIntoConstraints = false
         accountRowsStack.translatesAutoresizingMaskIntoConstraints = false
@@ -2162,7 +1693,7 @@ final class BearySettingsViewController: UIViewController {
         isLoadingMe = true
         meLoadGeneration += 1
         let meGeneration = meLoadGeneration
-        // A2：新一轮 loadAll 丢弃上一轮的 Plus/设备缓存结果（账号切换后
+        // A2：新一轮 loadAll 丢弃上一轮的 Plus/设备缓存结果（账号变化后
         // 不复用旧号数据）；本轮内 loadPlusDetail/loadSessions 的两次调用点
         // （缓存路径先拉 + /me 成功后再拉）共用 loader 的同一份在途结果，
         // 各只发一次请求。
@@ -2198,10 +1729,10 @@ final class BearySettingsViewController: UIViewController {
                         self.meUser = userValue
                         self.loadPlusDetail()
                         self.loadSessions()
-                        // 切换卡跟随用户信息刷新（首次进页时 viewWillAppear 已跑
+                        // 账号卡跟随用户信息刷新（首次进页时 viewWillAppear 已跑
                         // 在异步 /me 之前，缓存路径靠 viewWillAppear、非缓存
                         // 路径靠这里，否则卡片首屏缺失）。
-                        self.refreshAccountSwitchSection()
+                        self.refreshAccountCard()
                     case .failure(let error):
                         if case .cancelled = error { return }
                         // 静默刷新失败：保持缓存内容不变，不显示 failureStateView。
@@ -2248,7 +1779,7 @@ final class BearySettingsViewController: UIViewController {
                     self.fadeViewIfAppearing(self.accountSecurityWrap, wasHidden: securityWasHidden)
                     self.fadeViewIfAppearing(self.plusWrap, wasHidden: plusWasHidden)
                     self.fadeViewIfAppearing(self.accountActionWrap, wasHidden: actionWasHidden)
-                    self.refreshAccountSwitchSection()
+                    self.refreshAccountCard()
                     // 注销入口常显（含管理员账号）：客户端不写 id 判定、不隐藏；
                     // 服务端 403 admin_cannot_delete 仍是最终判定（见 delete 失败映射）。
                     self.loadPlusDetail()

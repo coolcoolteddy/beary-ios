@@ -21,7 +21,7 @@ final class SessionManager {
     static let shared = SessionManager()
 
     /// 注销待删除时间戳的 UserDefaults 键（全局键，不按账号分桶）。
-    /// 写入：设置页提交注销后；清除：登录成功（注销取消）与切号时。
+    /// 写入：设置页提交注销后；清除：登录成功（注销取消）与退出时。
     static let pendingDeleteAtKey = "bearyPendingDeleteAt"
 
     /// 审计 C4：currentUser 跨线程读写锁——写仍收敛主线程（见下 runOnMain
@@ -61,9 +61,6 @@ final class SessionManager {
     }
     /// 游客模式的 UserDefaults 键（见 isGuestMode）。
     private static let guestModeDefaultsKey = "bearyGuestMode"
-    /// 添加账号守卫的落盘键（2026-11-28：守卫只活内存，杀 App 即丢；落盘份
-    /// 只存 user id＋token＋过期时间，与内存抓拍同字段）。
-    private static let pendingAccountAddDefaultsKey = "bearyPendingAccountAddSession"
     /// 64 包反馈修（第 17 项）：本地有效会话 cookie（teddy_session 且未过期）——
     /// 首帧缓存态依据，同步读存储、不发网络；后台 refreshMe 验出 401 才切游客态。
     /// 注意：只判断 cookie 存在与过期，不证明服务端会话仍有效，401 回来即纠正。
@@ -110,11 +107,6 @@ final class SessionManager {
     /// generations 字典只能拦 purge 前的旧读写，拦不住跨会话的旧快照，
     /// 故读盘回包必须以此代次为准。
     var currentSessionGeneration: Int { sessionGeneration }
-    /// 第 18 轮 ⑯：切号请求序号。每次 switchToAccount 发起预检时 +1；
-    /// 回包提交时须与发起时拍的值一致——并发切号时先返回的旧请求不得
-    /// 覆盖后发起的新请求（后发起者胜出）；结合会话代次守卫，退出/
-    /// 重登后切回原账号的迟到预检同样作废。
-    private var accountSwitchSeq = 0
     /// refreshMe 请求序号：每次调用 +1，回包只认最新一次，旧请求回包
     /// （含成功与 401 映射的 success(nil)）直接丢弃、不调 completion。
     /// 显式退出时同样 +1（见 signOutLocally），使退出时在途的旧 /me
@@ -123,11 +115,11 @@ final class SessionManager {
     /// 在途 /me 合并（r17-C8）：refreshMe 发起后未回包前再次调用时，
     /// 不再另发一次 /me（不推 meSeq、不作废在途请求），调用方以 waiter
     /// 身份订阅同一次回包；回包到达时全体 waiter 按序收到同一结果。
-    /// 邀请页等“刚登录就打开”的场景靠它不再多发 /me；显式退出/切号
+    /// 邀请页等“刚登录就打开”的场景靠它不再多发 /me；显式退出
     /// 仍推 meSeq，旧回包按原口径丢弃，waiter 以 .cancelled 释放、不永久挂起。
     private var meInflight = false
     private var meWaiters: [(Result<MeUser?, APIError>) -> Void] = []
-    /// 第 18 轮 ⑮：在途请求的会话代次（发起时拍的 meSeq）。切号/退出
+    /// 第 18 轮 ⑮：在途请求的会话代次（发起时拍的 meSeq）。退出
     /// 推过 meSeq 后新到的 refreshMe 不再订阅旧请求——旧回包必被 seq
     /// 守卫丢弃，订阅它只会收到 .cancelled；新代次的订阅排进
     /// mePendingWaiters，在途请求落定后立即为新代次另发一次 /me。
@@ -135,7 +127,7 @@ final class SessionManager {
     private var mePendingWaiters: [(Result<MeUser?, APIError>) -> Void] = []
 
     /// 账号隔离改造：会话状态写回统一到主线程。本类所有公开入口
-    /// （refreshMe/switchToAccount/removeAccount/signOutLocally）只在主
+    /// （refreshMe/signOutLocally）只在主
     /// 线程执行：非主线程调用时整段重派到主线程再跑（主队列 FIFO 保序）；
     /// 所有网络回调（fetchMe、隔离预检、隔离登出、401 回调）先跳回主线
     /// 程再写 currentUser/authUnknown/sessionGeneration/meSeq/isGuestMode。
@@ -156,7 +148,7 @@ final class SessionManager {
             // 401 回调来自 BearyAPI 回包后台线程：先回主线程再清态，
             // 不得在后台直接写 currentUser/sessionGeneration。
             // r25-3：触发时先拍账号与代次——回主线程前登录态可能已变
-            // （切号/退出/重登），主线程块里再核对一次，变了就丢弃
+            // （退出/重登），主线程块里再核对一次，变了就丢弃
             // 本次清态，旧 401 不得清掉新账号的态。
             let triggerEpoch = self.api.authEpoch
             let triggerAccountId = self.api.authAccountId
@@ -206,7 +198,7 @@ final class SessionManager {
         }
         // r17-C8 在途合并：已有 /me 在途时订阅同一结果，不另发请求、
         // 不推 meSeq（在途请求不被作废，旧回包丢弃口径不受影响）。
-        // 第 18 轮 ⑮：只在同代次才共享——切号/退出已推过 meSeq 时，
+        // 第 18 轮 ⑮：只在同代次才共享——退出已推过 meSeq 时，
         // 在途请求属于旧代次，旧回包必被 seq 守卫丢弃；新代次的订阅
         // 排进 mePendingWaiters，在途请求落定后立即另发一次 /me，
         // 不再让新会话的刷新只收到 .cancelled 且无请求发出。
@@ -241,7 +233,7 @@ final class SessionManager {
                 // 账号隔离 3 号：旧 refreshMe 回包直接丢弃（新登录后的旧请求
                 // 成功回包不得把旧用户写回，旧 401 映射的 nil 也不得清掉新态）。
                 guard seq == self.meSeq else {
-                    // r17-C8：旧请求被新会话取代（退出/切号推过 meSeq）时，
+                    // r17-C8：旧请求被新会话取代（退出推过 meSeq）时，
                     // waiter 以 .cancelled 释放，不永久挂起；调用方按当前会话重定。
                     self.meInflight = false
                     let waiters = self.meWaiters
@@ -331,10 +323,9 @@ final class SessionManager {
                 if user != nil {
                     self.isGuestMode = false
                 }
-                // 多账号快照：每次 /me 成功都把当前 cookie token 与用户信息
-                // 写进钥匙串保管库（按 userId 去重）。冷启动的老单账号由此
-                // 自动进列表，无需迁移；添加账号时容器 refreshMe 同样走这里，
-                // 设置页添加前再显式快照一次旧号即可（见 snapshotCurrentAccount）。
+                // 单账号快照：每次 /me 成功都把当前 cookie token 与用户信息
+                // 写进钥匙串保管库（单账号槽位）。冷启动的老账号由此
+                // 自动进库，无需迁移。
                 if user != nil {
                     // /me 成功即证实了当前 cookie 属于该用户：带 confirmed
                     // 覆盖（登录成功换了新 token 时正在此处落盘）。
@@ -425,7 +416,7 @@ final class SessionManager {
 
     /// 显式退出：服务端会话已清后调（登出接口成功后），清本地用户态并通知界面。
     /// 同步递增 meSeq：在途旧 /me 成功回包到达时 seq 已变、被守卫丢弃，
-    /// 不得把旧用户写回（登录/切号路径本就靠 refreshMe 调用递增，不动）。
+    /// 不得把旧用户写回（登录路径本就靠 refreshMe 调用递增，不动）。
     /// 审计 P2-22：退出/注销时清该账号服务端派生落盘（广场快照、时间线快照、
     /// 日记缓存、回收站缓存、图片缓存）；草稿桶刻意保留——草稿是用户未发布的本地作品，退出即删
     /// 属丢数据，且草稿按账号分桶、换号不可见，留存情况在设置页账号操作卡下明示。
@@ -437,8 +428,7 @@ final class SessionManager {
         }
         // 显式退出才清保管库：本函数只走显式登出路径（登录页 performLogout、
         // 容器登出、注销后清理），401 清态走 init 里的 onUnauthorized 内联
-        // 分支、不调本函数，故 401 不删任何账号的 token，切回死会话时
-        // 仍能走到“重新登录”而不是列表里直接消失。
+        // 分支、不调本函数，故 401 不删保管库 token，重登时仍能用它恢复。
         if let id = currentUser?.id {
             // r25-7：保管库删除失败不静默吞掉——标记该凭据不可恢复
             // （冷启动不再把它当有效账号），退出流程继续。
@@ -455,14 +445,12 @@ final class SessionManager {
         currentUser = nil
         authUnknown = false
         isGuestMode = false
-        // 显式退出后落盘守卫不得复活：清落盘份（401 不走这里，不动它）。
-        clearPendingAccountAddSessionFromDisk()
         notifyUserChanged(nil)
     }
 
     /// 第七轮审计 03：登出回包是否仍属于当前账号。两条登出入口（设置页
     /// logoutButtonTapped、容器 vc.onLogout）发起登出时捕获账号 ID＋authEpoch，
-    /// 回包先调本方法：两者均与当前一致才返回 true；切号/退出/401 任一都会
+    /// 回包先调本方法：两者均与当前一致才返回 true；退出/401 任一都会
     /// 推进 epoch，账号 ID 是第二道比对。false 时调用方不得清 cookie、不得调
     /// signOutLocally、不得走退出后 UI，改调 purgeLocalState(forAccountId:)
     /// 定向清发起账号。只读判断，任意线程可调（currentUser 读写经
@@ -476,8 +464,8 @@ final class SessionManager {
     /// 只清发起账号自己的保管库项与落盘（图片/实况缓存、日记快照、盲盒桶），
     /// 不碰当前账号、不清共享 cookie、不翻转登录态、不 bump 代次；
     /// 冷启动桶提示（forgetUserId）也不清——当前账号仍在，提示仍有效。
-    /// 服务端会话已由登出 POST 清掉，本地残留的死 token 若不删会留在账号
-    /// 列表里，故仍按原账号定向删掉。须在主线程调用（两条登出入口的回调
+    /// 服务端会话已由登出 POST 清掉，本地残留的死 token 仍按原账号定向删掉。
+    /// 须在主线程调用（两条登出入口的回调
     /// 本就先回主线程）；非主线程重派主线程再跑，与 signOutLocally 同口径。
     func purgeLocalState(forAccountId id: Int) {
         guard Thread.isMainThread else {
@@ -489,13 +477,11 @@ final class SessionManager {
         purgeLocalSnapshots(forAccountId: id)
     }
     /// 登出回包共享骨架（第十九遍扫查第 2 条；容器 vc.onLogout 用）：发起时捕获账号 ID＋authEpoch → BearyAPI.logout →
-    /// 回主线程 → isCurrentAuthSession 校验；已切号只定向清发起账号
+    /// 回主线程 → isCurrentAuthSession 校验；已不是发起账号只定向清发起账号
     /// （purgeLocalState，不碰当前号、不清 cookie、不做退出后 UI）；否则把清态
     /// 动作（清 cookie＋本地退出）递给成功回调，由调用方决定何时执行——容器
     /// 放进淡出动画里执行；失败跑调用方的失败动作（容器是 toast「退出失败，请重试」）。
-    /// 注意：设置页已改乐观退出（确认弹窗＋登出队列），不走本骨架。服务端登出本身的分路（当前号 logout vs
-    /// 非当前号 logoutWithToken）是刻意分叉，不动；switchAccount／removeAccount
-    /// 各走自己的单一入口，不走本骨架。
+    /// 注意：设置页已改乐观退出（确认弹窗＋登出队列），不走本骨架。
     /// 注意：调用方页面若已释放，成功／失败回调不跑，但清态（或定向清）仍执行——
     /// 服务端会话已登出，本地态不应因页面消失而残留（原两处页面释放即整段丢弃）。
     static func performLogoutResponse(
@@ -528,8 +514,7 @@ final class SessionManager {
 
 
     /// 账号隔离 4 号：显式退出清态时清掉该账号的图片缓存（内存全清 +
-    /// 该账号磁盘目录删除）。切换账号（不退出）不走这里，旧账号磁盘保留、
-    /// 仅由容器 setAccount 切键 + 清内存，见 SceneDelegate onUserChanged。
+    /// 该账号磁盘目录删除）。
     private func purgeImageCacheForCurrentAccount() {
         guard let id = currentUser?.id else {
             // 无当前账号时仍清共享 URLCache（旧行为）；账号定向缓存无账号可清。
@@ -554,8 +539,7 @@ final class SessionManager {
     }
 
     /// 秒开-本地持久化：显式退出清态时清掉该账号的全部日记快照，
-    /// 与图片缓存同口径；切换账号不走这里，旧账号磁盘保留、仅由
-    /// 桶隔离，切回可复用（见 BearyTimelineCache 说明）。
+    /// 与图片缓存同口径。
     /// 清单（缺一即私密内容留盘）：广场快照、时间线快照（含私密日记，
     /// 此前无 purge 入口是本批补的缺口）、日落盘、回收站落盘、月历快照
     /// （r17-C1：按账号+年月落盘，含私密计数），另加
@@ -563,7 +547,7 @@ final class SessionManager {
     /// 2026-11-10 新口径：401 不再走这里（见 init 内 onUnauthorized，
     /// 只清登录态、本地快照保留、重登后可重同步）；物理清理只走显式
     /// 退出与定向登出清理。保管库 token 仍只在显式退出时删（见
-    /// signOutLocally 注释），切回死会话仍能走“重新登录”。
+    /// signOutLocally 注释），重登时仍能用它恢复。
     private func purgeLocalSnapshotsForCurrentAccount() {
         guard let id = currentUser?.id else { return }
         purgeLocalSnapshots(forAccountId: id)
@@ -572,7 +556,7 @@ final class SessionManager {
 
     /// 账号定向的日记快照清理（第七轮审计 03：清理须明确指定原账号）。
     /// 冷启动桶提示（forgetUserId）不在这里——只在当前账号显式退出时清，
-    /// 发起账号已切走的定向清理不碰它（当前账号仍在，提示仍有效）。
+    /// 发起账号已不是当前账号的定向清理不碰它（当前账号仍在，提示仍有效）。
     private func purgeLocalSnapshots(forAccountId id: Int) {
         // 退出清理代次：先令该账号排队写盘失效，再删文件——退出前已入队、
         // 退出后才执行的写盘在执行时复核代次后丢弃，不重建已清缓存。
@@ -621,9 +605,9 @@ final class SessionManager {
     /// 本方法用钥匙串保管库里的账号快照先把已登录态立起来，门控与首帧
     /// 立即按已登录走；后台 /me 仍按原口径校验，401 时走原有清态路径
     /// （快照是旧信息，纠正以服务端为准），网络失败时按 G26 口径保持旧态。
-    /// 选取顺序：① 本地有未过期会话 cookie 时，按 cookie token 在库里找
-    /// 同一账号；② 无 cookie 时，按上次已知用户 id（BearyLocalBucket 的冷启动
-    /// 桶提示）在库里找；③ 再无则取库中最晚保存且 token 未过期的账号，
+    /// 单账号（2026-12-07 多账号切换去掉）：库里恒一只，旧库若有多条由
+    /// loadSingle 留最近一条、删其余。活 cookie 在手时只认 token 完全一致
+    /// 的账号；无 cookie 时直接取库里唯一的账号（token 未过期才用），
     /// 并把它的 token 装回共享 cookie 桶（使后续请求与 /me 能用它）。
     /// 只设内存态 currentUser + 请求账号标识，不发 onUserChanged——首帧翻转
     /// 与数据刷新仍由后台 /me 回包走原口径，避免首帧双刷新；容器在调用点
@@ -637,14 +621,12 @@ final class SessionManager {
         guard Thread.isMainThread else { return nil }
         if let current = currentUser { return current }
         let vault = BearyAccountVault.shared
-        let accounts = vault.loadAll()
-        guard !accounts.isEmpty else { return nil }
+        guard let account = vault.loadSingle() else { return nil }
         let nowMs = Date().timeIntervalSince1970 * 1000
-        let tokenAlive = { (a: BearyStoredAccount) -> Bool in
-            guard let exp = a.tokenExpiresAtMs else { return true }
+        let tokenAlive: Bool = {
+            guard let exp = account.tokenExpiresAtMs else { return true }
             return exp > nowMs
-        }
-        var target: BearyStoredAccount?
+        }()
         var needsCookieInstall = false
         let liveCookie: HTTPCookie? = {
             guard let cookie = currentSessionCookie(), !cookie.value.isEmpty else { return nil }
@@ -656,18 +638,11 @@ final class SessionManager {
             // 拿别的账号 token 覆盖它（例如网页登录后 App 内尚无快照时，
             // 覆盖会把活会话换成错号；此时返回 nil 走原口径，/me 会用活
             // cookie 自己恢复并顺带快照）。
-            target = accounts.first { $0.token == cookie.value && !$0.unrecoverable }
-            guard target != nil else { return nil }
+            guard account.token == cookie.value && !account.unrecoverable else { return nil }
         } else {
-            if let lastId = BearyLocalBucket.lastKnownUserId() {
-                target = accounts.first { $0.userId == lastId && tokenAlive($0) && !$0.unrecoverable }
-            }
-            if target == nil {
-                target = accounts.filter { tokenAlive($0) && !$0.unrecoverable }.max { $0.savedAtMs < $1.savedAtMs }
-            }
+            guard tokenAlive && !account.unrecoverable else { return nil }
             needsCookieInstall = true
         }
-        guard let account = target else { return nil }
         if needsCookieInstall {
             installSessionCookie(token: account.token, expiresDate: account.tokenExpiresAtMs.map { Date(millisecondsSince1970: $0) })
         }
@@ -676,33 +651,6 @@ final class SessionManager {
         self.authUnknown = false
         self.api.setAuthAccountId(user.id)
         return user
-    }
-
-    // MARK: - 多账号切换（设置页账号分组，2026-10-31）
-
-    /// 切换结果：调用方只按结果给 toast / 弹登录页，不另猜原因。
-    /// expired 带 401 原因（reason / message，源自 fetchMeWithToken
-    /// 的 .authFailure；无原因的 401 与 token 归属对不上时两值均为 nil）。
-    enum AccountSwitchResult {
-        case switched(MeUser)
-        case alreadyCurrent
-        case expired(reason: String?, message: String?)
-        case network
-        case failed
-        case unavailable
-    }
-
-    /// 移除结果：removedAndSwitched 带切过去的账号；removedAndLoggedOut
-    /// 表示已无账号可切，调用方走现有退出后路径（关设置页 + 弹登录页）。
-    enum AccountRemoveResult {
-        case removed
-        case removedAndSwitched(MeUser)
-        case removedAndLoggedOut
-        /// 设备侧移除已完成、服务端登出失败：调用方不复活行（会话自行过期），只给轻提示。
-        case removedServerLogoutFailed
-        /// 本地删除本身失败（保管库删不掉）：什么都没删，调用方回滚乐观 UI 并报失败。
-        case localDeleteFailed
-        case failed
     }
 
     /// 当前会话 cookie（共享存储里唯一的 teddy_session）。
@@ -733,14 +681,11 @@ final class SessionManager {
     }
 
     /// 快照当前账号进保管库：currentUser + 当前 cookie token 同时具备才写。
-    /// 上限口径（2026-10-31 Li 定，上限 3 个）：库里已有 3 个且当前账号
-    /// 不在库里时不写（不顶掉旧账号）；当前会话照常可用，腾出空位后
-    /// 下次 refreshMe 成功时自动补进。调用方（设置页添加前）同样先调
-    /// 本函数快照旧号，再弹登录页。
+    /// 单账号槽位（2026-12-07 多账号切换去掉）：vault.save 存不同 userId 前
+    /// 先清其他账号，库里恒一只。
     /// 配对守卫（2026-11-28 切换过期修法）：共享 cookie 是单桶制，刚登
     /// 录的新号 token 会先落进共享桶、而 currentUser 仍是旧号——此时
-    /// 盲目快照会把新号 token 写进旧号的保管库项，下次切回旧号预检
-    /// 拿新号 token 调 /me、id 对不上即 .expired。库里已有该号且 token
+    /// 盲目快照会把新号 token 写进旧号的保管库项。库里已有该号且 token
     /// 不同时，只有 /me 成功证实的配对（confirmed）才覆盖；未证实
     /// 的盲目调用直接跳过并记日志（旧 token 在服务端仍有效——登录
     /// 从不杀旧会话，见诊断报告 §3；/me 成功后由证实路径重存新 token）。
@@ -750,9 +695,6 @@ final class SessionManager {
             return
         }
         let vault = BearyAccountVault.shared
-        if vault.load(userId: userId) == nil && vault.loadAll().count >= BearyAccountVault.maxAccounts {
-            return
-        }
         if !confirmed, let existing = vault.load(userId: userId), existing.token != cookie.value {
             // 未证实的 token 变更：不覆盖旧项（见上），只记日志供诊断。
             BearyAppLog.event("snapshot skip token mismatch userId=\(userId)")
@@ -762,374 +704,12 @@ final class SessionManager {
         _ = vault.save(user: user, token: cookie.value, tokenExpiresAtMs: expiresMs)
     }
 
-    /// 添加账号会话守卫（2026-11-01：取消添加丢原号修法）。
-    /// 根因：进添加账号登录页本身不碰会话，但登录页打开期间任何一路
-    /// 在途请求回 401（设置页自己的 loadPlusDetail/loadSessions/fetchMe、
-    /// 或其他页后台刷新）都会走全局 onUnauthorized 清掉 currentUser 并
-    /// 清该号磁盘快照；验码成功换号还会直接覆盖共享桶里的原 cookie。
-    /// 此前取消/返回/失败路径没有任何恢复原会话的代码，登录态一丢就
-    /// 只能重输验证码——用户视角就是“没新增账号、返回后原号掉线”。
-    /// 修法：进添加/过期重登登录页前抓拍原会话（用户 + token），取消时
-    /// 若当前态已偏离抓拍就原样装回并通知界面；新号登录成功则只解 arm，
-    /// 不恢复（当前态即新号）。守卫只活在内存里：App 重启即失效，
-    /// 原号仍可凭保管库 token 切回；移除才真退出的口径不动。
-    private struct PendingAccountAddSession {
-        let user: MeUser
-        let token: String
-        let tokenExpiresAtMs: Double?
-    }
-    private var pendingAccountAddSession: PendingAccountAddSession?
-
-    /// 进添加/过期重登登录页前调用：抓拍当前会话。已 arm 时不覆盖外层
-    /// 抓拍（登录页内再弹登录页不重置恢复点）；无当前用户或既无共享
-    /// cookie 又无保管库 token 时不 arm（本就无原会话可恢复）。
-    func beginAccountAddSession() {
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in self?.beginAccountAddSession() }
-            return
-        }
-        guard pendingAccountAddSession == nil else { return }
-        guard let user = currentUser, user.id != nil else { return }
-        let userId = user.id!
-        let live = currentSessionCookie()
-        let token = (live?.value.isEmpty == false ? live?.value : nil)
-            ?? BearyAccountVault.shared.load(userId: userId)?.token
-        guard let tokenValue = token, !tokenValue.isEmpty else { return }
-        let expiresMs = live?.expiresDate.map { $0.timeIntervalSince1970 * 1000 }
-            ?? BearyAccountVault.shared.load(userId: userId)?.tokenExpiresAtMs
-        pendingAccountAddSession = PendingAccountAddSession(user: user, token: tokenValue, tokenExpiresAtMs: expiresMs)
-        savePendingAccountAddSessionToDisk(userId: userId, token: tokenValue, tokenExpiresAtMs: expiresMs)
-    }
-
-    /// 新号登录成功后调用：只解 arm，不恢复（当前态即新号；容器随后
-    /// refreshMe 立新态并快照新号）。未 arm 时是空操作，故容器通用登录
-    /// 路径（未登录直登）可直接调，不影响原有流程。
-    func completeAccountAddSession() {
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in self?.completeAccountAddSession() }
-            return
-        }
-        pendingAccountAddSession = nil
-        clearPendingAccountAddSessionFromDisk()
-    }
-
-    /// 取消/返回时调用：当前态与抓拍一致时只解 arm，不发多余通知；
-    /// 偏离时（401 清态、cookie 被覆盖等）装回原 token 与原用户，推代际
-    /// 与 epoch 使在途旧 401 回调失效，并通知界面重建（与切换提交同
-    /// 口径：cookie 与 currentUser 同一主线程段落内一次提交）。
-    func cancelAccountAddSession() {
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in self?.cancelAccountAddSession() }
-            return
-        }
-        guard let pending = pendingAccountAddSession else { return }
-        pendingAccountAddSession = nil
-        clearPendingAccountAddSessionFromDisk()
-        let cookieValue = currentSessionCookie()?.value
-        guard currentUser?.id != pending.user.id || cookieValue != pending.token else { return }
-        installSessionCookie(token: pending.token, expiresDate: pending.tokenExpiresAtMs.map { Date(millisecondsSince1970: $0) })
-        sessionGeneration += 1
-        api.bumpAuthEpoch()
-        api.setAuthAccountId(pending.user.id)
-        currentUser = pending.user
-        authUnknown = false
-        notifyUserChanged(pending.user)
-    }
-
-    /// 落盘守卫的快照（只存 user id＋token＋过期时间，与内存抓拍同字段）。
-    private struct PendingAccountAddDiskSnapshot {
-        let userId: Int
-        let token: String
-        let tokenExpiresAtMs: Double?
-    }
-
-    /// 抓拍时同步写落盘份（与内存抓拍同字段；已 arm 时不覆盖外层抓拍，
-    /// 调用点 beginAccountAddSession 的守卫在前）。
-    private func savePendingAccountAddSessionToDisk(userId: Int, token: String, tokenExpiresAtMs: Double?) {
-        var dict: [String: Any] = ["userId": userId, "token": token]
-        if let expiresMs = tokenExpiresAtMs {
-            dict["tokenExpiresAtMs"] = expiresMs
-        }
-        UserDefaults.standard.set(dict, forKey: Self.pendingAccountAddDefaultsKey)
-    }
-
-    private func loadPendingAccountAddSessionFromDisk() -> PendingAccountAddDiskSnapshot? {
-        guard let dict = UserDefaults.standard.dictionary(forKey: Self.pendingAccountAddDefaultsKey),
-              let userId = dict["userId"] as? Int,
-              let token = dict["token"] as? String, !token.isEmpty else { return nil }
-        return PendingAccountAddDiskSnapshot(userId: userId, token: token, tokenExpiresAtMs: dict["tokenExpiresAtMs"] as? Double)
-    }
-
-    private func clearPendingAccountAddSessionFromDisk() {
-        UserDefaults.standard.removeObject(forKey: Self.pendingAccountAddDefaultsKey)
-    }
-
-    /// 冷启动恢复落盘的添加账号守卫（2026-11-28：App 死在添加账号登录页
-    /// 期间，内存守卫已丢；落盘份存在时按抓拍恢复原会话，再清落盘份）。
-    /// 只在冷启动调用（容器在 restoreCachedUserFromVault 之后调）：
-    /// - 保管库已恢复出用户时不恢复（已有登录态，守卫已无意义），只清落盘份；
-    /// - 游客态时不恢复（用户上次主动点了“先逛逛”，游客选择优先），只清落盘份；
-    /// - token 已过期时不恢复，只清落盘份；
-    /// - 其余情况按抓拍装回（cookie＋currentUser＋代次，与 cancelAccountAddSession
-    ///   同口径；首帧翻转仍由后台 /me 回包驱动，这里不发 onUserChanged，
-    ///   与 restoreCachedUserFromVault 同口径），再清落盘份。
-    /// 返回恢复的用户，未恢复时返回 nil。
-    @discardableResult
-    func restorePendingAccountAddSessionIfNeeded() -> MeUser? {
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in _ = self?.restorePendingAccountAddSessionIfNeeded() }
-            return nil
-        }
-        guard let snapshot = loadPendingAccountAddSessionFromDisk() else { return nil }
-        // 落盘份只消费一次：先清，再决定是否恢复。
-        clearPendingAccountAddSessionFromDisk()
-        guard currentUser == nil, !isGuestMode else { return nil }
-        if let expiresMs = snapshot.tokenExpiresAtMs,
-           expiresMs <= Date().timeIntervalSince1970 * 1000 {
-            return nil
-        }
-        installSessionCookie(token: snapshot.token, expiresDate: snapshot.tokenExpiresAtMs.map { Date(timeIntervalSince1970: $0 / 1000) })
-        sessionGeneration += 1
-        api.bumpAuthEpoch()
-        api.setAuthAccountId(snapshot.userId)
-        let user: MeUser
-        if let account = BearyAccountVault.shared.load(userId: snapshot.userId) {
-            user = MeUser(id: account.userId, email: account.email, displayName: account.displayName, handle: account.handle, avatar: account.avatarURL, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
-        } else {
-            user = MeUser(id: snapshot.userId, email: nil, displayName: nil, handle: nil, avatar: nil, coverVer: nil, createdAt: nil, plus: nil, plusUntil: nil, plusFree: nil, isAdmin: nil, serialId: nil)
-        }
-        currentUser = user
-        authUnknown = false
-        return user
-    }
-
     /// 当前会话 token（共享桶里的 teddy_session 值，供导出钉住凭据用；
-    /// 导出与切换预检一律用隔离请求，不经本值以外的共享 cookie）。
+    /// 导出一律用隔离请求，不经本值以外的共享 cookie）。
     /// 主线程调用（设置页导出按钮在主线程）；后台调用方不得用它拼请求。
     func currentSessionToken() -> String? {
         let value = currentSessionCookie()?.value
         return (value?.isEmpty == false) ? value : nil
-    }
-
-    /// 切换账号：换 cookie，不注销旧账号。
-    /// 账号隔离改造：预检不再先临时换共享 cookie 再验证。流程改为——
-    /// 先快照旧号并把 meSeq +1（在途旧 /me 回包被 seq 守卫丢弃，不
-    /// 得覆盖新态）；用目标 token 走隔离请求 fetchMeWithToken 预检
-    /// （隔离会话不读不写共享桶，预检在途时后台正常请求仍按原账号
-    /// cookie 发，不串号）；预检成功且 user.id 与目标一致、且预检期间
-    /// 当前账号未变，才统一提交新态（共享 cookie 与 currentUser、
-    /// 代际、epoch、账号身份一次提交，onUserChanged——容器据此切草
-    /// 稿桶/图片桶/时间线缓存，与现行账号变化路径同一条）；预检失败
-    /// 或身份对不上时，共享 cookie 与 currentUser 一字不动——没有回
-    /// 滚可做，也就不存在回滚窗口里后台请求错用临时 cookie 的问题。
-    /// 401 的原因（reason / message）随 .expired 带给调用方分流提示
-    /// 与日志（2026-11-28 切换过期修法），不再折成裸过期。
-    /// 磁盘缓存口径：切换不走 signOutLocally 的磁盘清除，旧账号磁盘
-    /// 保留、切回可复用（现行注释口径）；内存态由容器 onUserChanged
-    /// 切桶时清掉，不跨账号。
-    func switchToAccount(userId: Int, completion: @escaping (AccountSwitchResult) -> Void) {
-        // 主线程收敛：非主线程调用整段重派主线程。
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in self?.switchToAccount(userId: userId, completion: completion) }
-            return
-        }
-        let vault = BearyAccountVault.shared
-        if currentUser?.id == userId {
-            completion(.alreadyCurrent)
-            return
-        }
-        guard let target = vault.load(userId: userId), !target.token.isEmpty else {
-            completion(.unavailable)
-            return
-        }
-        let startUserId = currentUser?.id
-        let startGeneration = sessionGeneration
-        accountSwitchSeq += 1
-        let switchSeq = accountSwitchSeq
-        snapshotCurrentAccount()
-        meSeq += 1
-        api.fetchMeWithToken(target.token) { [weak self] result in
-            guard let self = self else { return }
-            // 预检回包先回主线程再判定与提交；失败分支不碰任何状态。
-            DispatchQueue.main.async {
-                let finish: (AccountSwitchResult) -> Void = { outcome in
-                    completion(outcome)
-                }
-                switch result {
-                case .success(let user):
-                    guard let user = user, user.id == userId else {
-                        // 401 无原因回空（会话已死）或 token 归属对不上：
-                        // 原账号原样不动（无回滚），只报过期。归属对不上
-                        // 与无原因 401 是两种死法，日志里区分（id_mismatch），
-                        // 结果里 reason 均为 nil（调用方一律按过期重登）。
-                        let reason = user == nil ? nil : "id_mismatch"
-                        BearyAppLog.event("account switch expired userId=\(userId) reason=\(reason ?? "none")")
-                        finish(.expired(reason: nil, message: nil))
-                        return
-                    }
-                    // 第 18 轮 ⑯：三重核对——当前账号仍是发起时账号、且
-                    // 预检期间无更新的切号请求发起、无会话代次变迁（退出/
-                    // 重登/401 清态/恢复原会话）。只比账号 ID 时，切出去
-                    // 又切回原账号的迟到预检仍可覆盖当前会话。
-                    guard self.currentUser?.id == startUserId,
-                          switchSeq == self.accountSwitchSeq,
-                          startGeneration == self.sessionGeneration else {
-                        // 预检期间当前账号已被另一路切换/退出改掉：不覆盖
-                        // 更新的态，本次切换作废（调用方 toast 失败口径）。
-                        finish(.failed)
-                        return
-                    }
-                    // 统一提交：共享 cookie 与 currentUser 同一主线程段落
-                    // 内一次提交，中间没有后台请求能看到半提交态。
-                    self.installSessionCookie(token: target.token, expiresDate: target.tokenExpiresAtMs.map { Date(millisecondsSince1970: $0) })
-                    self.sessionGeneration += 1
-                    self.api.bumpAuthEpoch()
-                    self.api.setAuthAccountId(user.id)
-                    self.currentUser = user
-                    self.authUnknown = false
-                    self.isGuestMode = false
-                    // 第八轮审计 01：bearyPendingDeleteAt 是全局键（不按账号分桶），
-                    // 切号时清掉，免得 A 的冷静期截止日留在 B 的会话里。切回 A 后
-                    // 下次登录校验服务端会重报 pendingDelete/deleteAt；且该键
-                    // 全仓无读取方，清除无功能损失。退出时不清理（冷静期截止日
-                    // 要留到下次登录），登录成功取消注销时由登录页清除。
-                    UserDefaults.standard.removeObject(forKey: SessionManager.pendingDeleteAtKey)
-                    _ = vault.save(user: user, token: target.token, tokenExpiresAtMs: target.tokenExpiresAtMs)
-                    self.notifyUserChanged(user)
-                    finish(.switched(user))
-                case .failure(let error):
-                    switch error {
-                    case .authFailure(let reason, let message):
-                        // 带原因的 401 不再折成裸 .expired：原因随结果带给
-                        // 调用方分流 toast，并记日志（expired / kicked /
-                        // banned / 无 reason 是四种完全不同的死法）。
-                        BearyAppLog.event("account switch expired userId=\(userId) reason=\(reason ?? "none")")
-                        finish(.expired(reason: reason, message: message))
-                    case .network, .cancelled, .http, .decoding:
-                        // 网络/5xx/解析失败 = 未证实过期（G26 口径）：只
-                        // 报告网络问题，不按游客处理、不清旧号、不动 cookie。
-                        finish(.network)
-                    default:
-                        finish(.failed)
-                    }
-                }
-            }
-        }
-    }
-
-    /// 移除账号：该账号真退出（清它服务端会话 + 本地 token），其他账号不动。
-    /// 账号隔离改造：非当前账号不再先装它的 token 调登出再装回——
-    /// 用目标 token 走隔离请求 logoutWithToken，只清目标账号的服务端
-    /// 会话；共享 cookie 与 currentUser 全程不动，成功时只删保管库项，
-    /// 失败时保管库项与当前账号都原样保留。当前账号：登出成功后走
-    /// signOutLocally（清该号磁盘缓存 + 保管库项），有下一账号时切
-    /// 过去，无账号时报告 loggedOut（调用方走现有退出后路径）。
-    /// 切号竞态修（第一轮第 ④ 项）：移除在途时用户切到另一账号，原代码
-    /// 回包不复核当前账号就清态——删当前账号在途时切到 B，回包的
-    /// clearLocalCookies 会删掉 B 刚装好的 cookie、signOutLocally 会按
-    /// currentUser（已是 B）删掉 B 的保管库项与快照，等于误退出 B；
-    /// 删非当前账号在途时切到该目标号，回包 vault.remove 也会删掉正
-    /// 在用的当前号。修法取“发起时捕获目标身份、回包只作用于目标”：
-    /// 两路回包成功时先复核当前账号仍是目标号，否则本次移除作废、
-    /// 报 .failed（保管库与当前态一字不动；已发出的服务端登出无法
-    /// 撤回，目标号若正好是当前号则其会话已死，下次请求 401 走登录
-    /// 门重新登录——这是已发出请求的固有限制，不是本地清态错误）。
-    /// 未取“移除期间禁切号”的串行化：切号本身无害，作废移除比锁 UI 更轻。
-    func removeAccount(userId: Int, completion: @escaping (AccountRemoveResult) -> Void) {
-        // 主线程收敛：非主线程调用整段重派主线程。
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in self?.removeAccount(userId: userId, completion: completion) }
-            return
-        }
-        let vault = BearyAccountVault.shared
-        let isCurrent = currentUser?.id == userId
-        if !isCurrent {
-            guard let target = vault.load(userId: userId) else {
-                completion(.removed)
-                return
-            }
-            // 竞态复核（前移）：移除在途时切到了目标号（目标号已是当前号），
-            // 此时删保管库项等于删正在用的当前号，本次移除作废。
-            // 主线程同步段内无交错；UI 侧的审计 39 互斥（切号／移除互锁）
-            // 使本分支正常走不到这里，是最后一道防线。
-            guard currentUser?.id != userId else {
-                completion(.failed)
-                return
-            }
-            // 乐观移除：本地删除立即做，不等服务端登出往返——
-            // 行已在调用方先消失，删不掉才回滚（见 .localDeleteFailed）。
-            // r25-7：保管库删除失败不报“已移除”——标记不可恢复，
-            // 账号留列表、报失败，调用方给 toast 与重试入口。
-            guard vault.remove(userId: userId) else {
-                _ = vault.markUnrecoverable(userId: userId)
-                completion(.localDeleteFailed)
-                return
-            }
-            // 落盘守卫：移除的正是抓拍的原账号时清落盘份，免得
-            // 下次冷启动把它复活；移除的是别的号时落盘份不动。
-            if self.loadPendingAccountAddSessionFromDisk()?.userId == userId {
-                self.clearPendingAccountAddSessionFromDisk()
-            }
-            // 服务端登出放后台跑：撤掉与否不改移除结论——设备侧移除已是
-            // 最终态，会话没撤掉也无害、自行过期；失败只回轻提示的信号。
-            api.logoutWithToken(target.token) { result in
-                DispatchQueue.main.async {
-                    switch result {
-                    case .success:
-                        completion(.removed)
-                    case .failure:
-                        completion(.removedServerLogoutFailed)
-                    }
-                }
-            }
-            return
-        }
-        api.logout { [weak self] result in
-            guard let self = self else { return }
-            // 当前账号登出回包先回主线程：后续 clearLocalCookies +
-            // signOutLocally（删保管库项）+ loadAll（取下一账号）+
-            // switchToAccount 必须按序在主线程跑，否则 signOut 的主
-            // 线程重派会跑在 loadAll 之后、下一账号会错取到刚移除的号。
-            DispatchQueue.main.async {
-                switch result {
-                case .success:
-                    // 竞态复核：移除在途时当前账号已被切走（例如切到 B），
-                    // 此时 clearLocalCookies 会删 B 的 cookie、signOutLocally
-                    // 会按 currentUser（已是 B）删 B 的保管库项与快照，
-                    // 等于误退出 B；本次移除作废，B 与目标号的本地态都不动。
-                    guard self.currentUser?.id == userId else {
-                        completion(.failed)
-                        return
-                    }
-                    // r25-7：先删保管库项——失败则本次移除作废（不调
-                    // signOutLocally、不切号），账号留列表、报失败。
-                    guard vault.remove(userId: userId) else {
-                        _ = vault.markUnrecoverable(userId: userId)
-                        completion(.localDeleteFailed)
-                        return
-                    }
-                    self.clearLocalCookies()
-                    self.signOutLocally()
-                    let remaining = vault.loadAll()
-                    if let next = remaining.first(where: { !$0.unrecoverable }) {
-                        self.switchToAccount(userId: next.userId) { switchResult in
-                            switch switchResult {
-                            case .switched(let user):
-                                completion(.removedAndSwitched(user))
-                            default:
-                                completion(.removedAndLoggedOut)
-                            }
-                        }
-                    } else {
-                        completion(.removedAndLoggedOut)
-                    }
-                case .failure:
-                    // 服务端登出失败：本地什么都没动，但调用方乐观 UI 已切走，
-                    // 按移除语义不切回去（用户重登恢复），只回轻提示的信号。
-                    completion(.removedServerLogoutFailed)
-                }
-            }
-        }
     }
 
     /// 清共享存储里的 beary cookie（显式退出用；401 过期不用它）。
