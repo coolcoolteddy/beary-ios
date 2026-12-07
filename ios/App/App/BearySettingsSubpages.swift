@@ -82,12 +82,22 @@ final class BearySubpageLayoutGuard {
 /// （容器引导页，无顶栏视图）；系统弹窗与分享单（UIAlertController /
 /// UIActivityViewController，无自定义顶栏）。上述排除页若仍见标题落屏中、
 /// 正文全空，即非本机制，需凭新截图另查，不要再往本处加界。
+/// 2026-12-07 再修：上界本身不够——[52, 88] 区间仍无锚，实测 solver
+/// 照样解到 88（子页标题中心 106pt，见 r7 38/39 截图）。改内容等式
+/// 钉死高度（见 constraints），上界 88 只留作兜底；下界 52→44，与
+/// 主页及顶栏 44pt 定版口径统一（52 无出处，旧文误记主页为 >= 52）。
 enum BearySubpageTopBarHeight {
-    static let min: CGFloat = 52
+    static let min: CGFloat = 44
     static let max: CGFloat = 88
-    static func constraints(for topBar: UIView) -> [NSLayoutConstraint] {
-        [topBar.heightAnchor.constraint(greaterThanOrEqualToConstant: min),
-         topBar.heightAnchor.constraint(lessThanOrEqualToConstant: max)]
+    static func constraints(for topBar: UIView, titleLabel: UILabel) -> [NSLayoutConstraint] {
+        // 内容等式（标题高 + 上下各 6pt，750 优先级）：常规字号栏高
+        // min，最大档跟标题长到约 63pt；区间不再自由，solver 无处
+        // 可解到上界。88 上界保留作兜底（117/118 守卫原意）。
+        let contentHeight = topBar.heightAnchor.constraint(equalTo: titleLabel.heightAnchor, constant: 12)
+        contentHeight.priority = .defaultHigh
+        return [topBar.heightAnchor.constraint(greaterThanOrEqualToConstant: min),
+                contentHeight,
+                topBar.heightAnchor.constraint(lessThanOrEqualToConstant: max)]
     }
 }
 
@@ -132,8 +142,9 @@ class BearySettingsSubpageViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
-        // 共用件 BearyTopBar：子页壳顶栏走共享件（返回＋标题）；栏高 52–88
-        // 保持——件内 44 等式关掉，改走 BearySubpageTopBarHeight 区间（见下）。
+        // 共用件 BearyTopBar：子页壳顶栏走共享件（返回＋标题）；栏高内容
+        // 等式（常规 44，见 BearySubpageTopBarHeight）——件内 44 等式关掉，
+        // 改走 BearySubpageTopBarHeight（见下）。
         let topBar = BearyTopBar(title: pageTitle, onBack: { [weak self] in
             self?.closeTapped()
         })
@@ -169,7 +180,7 @@ class BearySettingsSubpageViewController: UIViewController {
             contentStack.centerXAnchor.constraint(equalTo: contentScrollView.frameLayoutGuide.centerXAnchor),
             subpageContentWidthConstraint!,
             contentStack.bottomAnchor.constraint(equalTo: contentScrollView.contentLayoutGuide.bottomAnchor, constant: -24),
-        ] + BearySubpageTopBarHeight.constraints(for: topBar))
+        ] + BearySubpageTopBarHeight.constraints(for: topBar, titleLabel: topBar.titleLabel))
     }
 
     @objc private func closeTapped() {
