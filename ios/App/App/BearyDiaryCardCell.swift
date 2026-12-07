@@ -3336,16 +3336,10 @@ class BearyDiaryCardCell: UITableViewCell {
         bookmarkButton.setImage(bookmarkImage, for: .normal)
         bookmarkButton.tintColor = bookmarked ? BearyColors.bookmarkGold : BearyColors.gray
         bookmarkButton.setTitleColor(bookmarked ? BearyColors.bookmarkGold : BearyColors.gray, for: .normal)
-        // L-03：个人页卡片同款图标＋数字（0 隐藏数字、只留图标，点赞同款口径）。
-        let count = currentEntry?.bookmarkCount ?? 0
+        // 2026-12-06 本地优先收窄：收藏计数全删，只留书签开关——
+        // 数字位整个去掉，按钮宽恒为图标宽（点赞同款口径）。
         let imageWidth = bookmarkImage?.size.width ?? 24
-        if count <= 0 {
-            setBookmarkTitle(nil, width: imageWidth)
-        } else {
-            let titleText = "\(count)"
-            let titleWidth = ceil((titleText as NSString).size(withAttributes: [NSAttributedString.Key.font: bookmarkButton.titleLabel?.font ?? BearyDynamicType.tabularDigitsFont(ofSize: 14)]).width)
-            setBookmarkTitle(titleText, width: imageWidth + 6 + titleWidth)
-        }
+        setBookmarkTitle(nil, width: imageWidth)
         refreshActionAccessibility()
     }
 
@@ -3374,16 +3368,10 @@ class BearyDiaryCardCell: UITableViewCell {
         bookmarkButton.setImage(bookmarkImage, for: .normal)
         bookmarkButton.tintColor = bookmarked ? BearyColors.bookmarkGold : BearyColors.gray
         bookmarkButton.setTitleColor(bookmarked ? BearyColors.bookmarkGold : BearyColors.gray, for: .normal)
-        // L-03：收藏数统一为图标＋数字（时间线同款；0 隐藏数字、只留图标，点赞同款口径）。
-        let bookmarkCount = currentEntry?.bookmarkCount ?? 0
+        // 2026-12-06 本地优先收窄：收藏计数全删，只留书签开关——
+        // 数字位整个去掉，按钮宽恒为图标宽（点赞同款口径）。
         let imageWidth = bookmarkImage?.size.width ?? 24
-        if bookmarkCount <= 0 {
-            setBookmarkTitle(nil, width: imageWidth)
-        } else {
-            let titleText = "\(bookmarkCount)"
-            let titleWidth = ceil((titleText as NSString).size(withAttributes: [NSAttributedString.Key.font: bookmarkButton.titleLabel?.font ?? BearyDynamicType.tabularDigitsFont(ofSize: 14)]).width)
-            setBookmarkTitle(titleText, width: imageWidth + 6 + titleWidth)
-        }
+        setBookmarkTitle(nil, width: imageWidth)
         refreshActionAccessibility()
     }
 

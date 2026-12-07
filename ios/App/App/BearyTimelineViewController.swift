@@ -1845,49 +1845,8 @@ final class BearyTimelineCell: UITableViewCell {
             footStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
-        // 可见性不限：私密／仅好友与公开一样出足行（时间线只列本人日记）。
-        // 2026-10-29 改版：足行三项按数量显隐——任一项为 0 就不显示该图标与数字，
-        // 三项全 0 时整行塌掉（footStack 保持隐藏，cardStack 间距自然承接，不留空行）。
-        var footItems: [UIView] = []
-        let likeCount = entry.likeCount ?? 0
-        if likeCount > 0 {
-            // 2026-10-29 Li 定（第 5 项）：自己点过赞的日记，卡片下方爱心
-            // 须按已点赞态上色——此前足行只按计数渲染、一律空心灰，
-            // likedByMe 被忽略；本人日记自点赞同样计入，不得特殊处理成空心。
-            // 纯展示不动：仍无互动入口，只改颜色态。
-            let liked = entry.likedByMe ?? false
-            footItems.append(footItem(iconName: liked ? "icon_heart_fill" : "icon_heart", text: "\(likeCount)", accessibilityName: NSLocalizedString("timeline.foot.like_a11y", comment: ""), highlighted: liked))
-        }
-        var emoteTotal = 0
-        for emote in entry.emotes ?? [] {
-            emoteTotal += emote.count ?? 0
-        }
-        if emoteTotal > 0 {
-            // 回应数图标：单张熊脸 icon_mood（官方资产，放大核对过：只有熊脸，
-            // 无手臂、无抱抱动作、无道具），不再用 hug 拥抱表情，避免被误读为
-            // “N 个抱抱”。走足项同款 footItem：14pt 图＋13pt 灰字、间距 4，
-            // 模板渲染＋灰 tint，深浅模式自动跟走，无需深色变体重刷。
-            footItems.append(footItem(iconName: "icon_mood", text: "\(emoteTotal)", accessibilityName: NSLocalizedString("timeline.foot.emote_a11y", comment: "")))
-        }
-        let bookmarkCount = entry.bookmarkCount ?? 0
-        if bookmarkCount > 0 {
-            footItems.append(footItem(iconName: "icon_bookmark", text: "\(bookmarkCount)", accessibilityName: NSLocalizedString("timeline.foot.bookmark_a11y", comment: "")))
-        }
-        if !footItems.isEmpty {
-            for item in footItems {
-                footStack.addArrangedSubview(item)
-            }
-            // 足行吸宽 spacer：
-            // footStack 全宽 321pt，足项本身抗拉伸 required 后，多余宽度
-            // 只能被这个 defaultLow 的空视图吃掉，足项贴左、按本宽显示。
-            // spacer 仍在 footStack 内，prepareForReuse 的全清循环会一并移除，
-            // 不新增清理机制。
-            let footSpacer = UIView()
-            footSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            footSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            footStack.addArrangedSubview(footSpacer)
-            footStack.isHidden = false
-        }
+        // 2026-12-06 本地优先收窄：点赞计数全删——足行三项（点赞／回应／收藏数）
+        // 整个拿掉，不再渲染。footStack 保持隐藏、整行塌掉，不留空行。
     }
 
     /// 展示审计 G7-07：灯箱关场回当前图——按下标取缩略图在 window 下的矩形与焦点视图；
@@ -1958,49 +1917,6 @@ final class BearyTimelineCell: UITableViewCell {
             tableView.endUpdates()
         }
     }
-
-    private func footItem(iconName: String, text: String?, accessibilityName: String, highlighted: Bool = false) -> UIView {
-        let row = UIStackView()
-        row.axis = .horizontal
-        row.spacing = 4
-        row.alignment = .center
-        // 足行拉伸修复（#41 拉宽爱心）：footStack 与 row 都是横向 .fill，
-        // 唯一子项会被双层 stack 左右钉住拉满宽；14 宽约束在该冲突里丢了，
-        // 默认 .scaleToFill 的心形图就被横向拉成 321×14 的扁轮廓。
-        // 行与图标横向抗拉伸都设 required，让多余宽度只能进后面的 spacer，
-        // 图标框永远是 14×14；contentMode 改 aspectFit 是兜底，方框下方形图
-        // 本就无变化，万一框再被拉大也不会把心压扁。
-        row.setContentHuggingPriority(.required, for: .horizontal)
-        let iconView = UIImageView(image: BearyIconImages.image(named: iconName, pointSize: 14))
-        // 已点赞态：图标与数字同走点赞亮红（与卡片/详情已点赞态同色）；
-        // 未点赞态仍走灰；收藏足项不传 highlighted，恒灰。
-        iconView.tintColor = highlighted ? BearyColors.likeRed : BearyColors.gray
-        iconView.contentMode = .scaleAspectFit
-        iconView.setContentHuggingPriority(.required, for: .horizontal)
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            iconView.widthAnchor.constraint(equalToConstant: 14),
-            iconView.heightAnchor.constraint(equalToConstant: 14),
-        ])
-        // 审计-时间线：足行计数补语义——整行作一个静态文本元素读“点赞/回应/收藏 + 数字”，图标与数字本身不单独出声。
-        iconView.isAccessibilityElement = false
-        row.isAccessibilityElement = true
-        row.accessibilityTraits = .staticText
-        row.accessibilityLabel = text.map { "\(accessibilityName) \($0)" } ?? accessibilityName
-        row.addArrangedSubview(iconView)
-        if let text = text {
-            let label = UILabel()
-            label.isAccessibilityElement = false
-            label.font = BearyDynamicType.secondaryFont()
-            label.adjustsFontForContentSizeCategory = true
-            label.textColor = highlighted ? BearyColors.likeRed : BearyColors.gray
-            label.text = text
-            row.addArrangedSubview(label)
-        }
-        return row
-    }
-
-
 }
 
 // UITableViewCell 在新 SDK 下已自带 UIGestureRecognizerDelegate 遵循，
@@ -6808,10 +6724,6 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         let hasQuote = entry.quote != nil || entry.quoteId != nil
         let hasLocation = !(entry.locationName ?? "").isEmpty || !(entry.locationDistrict ?? "").isEmpty
         let hasWeather = (entry.weather).flatMap { BearyText.weatherNames[$0] } != nil
-        let likeCount = entry.likeCount ?? 0
-        let emoteTotal = (entry.emotes ?? []).reduce(0) { $0 + ($1.count ?? 0) }
-        let bookmarkCount = entry.bookmarkCount ?? 0
-        let hasFootCounts = likeCount > 0 || emoteTotal > 0 || bookmarkCount > 0
 
         var height: CGFloat = 6 + 14  // 列顶 + 栈顶
         height += 28   // meta 行（⋯钮 28）
@@ -6829,7 +6741,6 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         }
         if hasQuote { height += 72 + 12 }                             // 引用卡（近似）+ 间距
         if hasLocation || hasWeather { height += 18 + 14 }             // 底行（位置左＋天气右，G1-06）+ 间距
-        if hasFootCounts { height += 17 + 12 }                        // 计数足行 + 间距
         if entry.isMine == true { height += 17 }                      // 编辑行
         height += 6 + 8  // 栈底 + 列底
         return height
