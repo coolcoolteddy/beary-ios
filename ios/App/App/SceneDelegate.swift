@@ -1392,8 +1392,7 @@ final class BearyChromeViewController: UIViewController {
                 // G11 登录翻转刷新：gated 我页重建（新页自拉），其余已建页各走已存在的方法
                 //（Timeline.reloadTimeline / Profile.reloadProfile，
                 // 均经 grep 核实存在，只调已存在的）。已开详情页此处不重拉（无 Detail.refreshEntry
-                // 方法，旧注释误写已订正）；详情仅好友引用的异步解锁由 BearyQuoteGate.resolveQuoteFullAccess
-                // 回包时复核查看者身份（r29-5），切号后旧回包保持占位、不解锁。
+                // 方法，旧注释误写已订正）；详情引用占位不随登录翻转解锁。
                 if self.profileVC != nil, self.profileBuiltForUserId != user?.id {
                     self.rebuildProfileVC()
                 } else if self.currentPage == .me && self.profileGated {
@@ -4082,9 +4081,8 @@ final class BearyChromeViewController: UIViewController {
             presentDetail(entry: placeholderEntry, source: source)
             return
         }
-        // 审计 2026-11-02 第十节：详情门按三档判定——作者本人全见、有效公开全见、
-        // 仅好友只在服务端 state 确认互关时全见、私密占位；state 拉取失败占位
-        // （fail-closed）；服务端视角改写口径须抓包核对（见 PR 未做项）。
+        // 审计 2026-11-02 第十节：详情门判定——作者本人全见、有效公开全见、
+        // 私密占位；服务端视角改写口径须抓包核对（见 PR 未做项）。
         if fetched.isPublic == true, fetched.authorId != nil {
             presentDetail(entry: fetched, source: source)
             return
@@ -4188,16 +4186,6 @@ final class BearyChromeViewController: UIViewController {
         }
         detail.onOpenTag = { [weak self] tag in
             self?.presentTagPage(tag: tag)
-        }
-        // C4：可见性变化按 id 定向同步各列表（时间线/个人页 + 子页），
-        // 不再整页重拉；落盘由本路直接 upsert（旧靠时间线重拉写透）。
-        detail.onVisibilityChanged = { [weak self] updated in
-            self?.timelineVC?.applyEditedEntry(updated)
-            self?.profileVC?.applyEditedEntry(updated)
-            self?.searchVC?.applyEditedEntry(updated)
-            if let uid = SessionManager.shared.currentUser?.id {
-                BearyEntrySync.shared.upsertEdited(entry: updated, accountId: uid)
-            }
         }
         detail.onInteractionChanged = { [weak self] entryId, likeCount, liked, bookmarked, emotes in
             // 113：详情回调同步时间线与个人页自身卡片

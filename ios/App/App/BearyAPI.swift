@@ -222,8 +222,6 @@ struct Entry: Codable {
     /// 按 isPublic 兜底：true=公开、其余=私密，不把缺失误标为仅好友）。
     var visibility: String?
 
-    /// 仅好友判定：只认显式 friends 值；缺失/其他值一律不算（fail-closed）。
-    var isFriendsOnly: Bool { visibility == "friends" }
     /// 引用规则简化来源行：被引篇作者 handle（后端直传时才有；缺失时来源行不编造）。
     var authorHandle: String? = nil
     /// 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识
@@ -243,7 +241,7 @@ struct Entry: Codable {
     /// pinned_at（毫秒，null = 未置顶）；广场／时间线／搜索等其他列表不带置顶排序。
     var pinned: Int?
     var pinnedAt: Int?
-    /// 置顶判定：只认显式 1；缺失／其他值一律不算（fail-closed，与 isFriendsOnly 同口径）。
+    /// 置顶判定：只认显式 1；缺失／其他值一律不算（fail-closed）。
     var isPinned: Bool { pinned == 1 }
     /// iCity 私密占位：服务端对非作者的私密单篇只下发 {placeholder: true, id, published: 0}，
     /// 详情页凭此只显一句“该日记已设为私密”，不带标题／封面／时间／作者名。
@@ -298,15 +296,6 @@ struct EntryList: Decodable {
     /// 旧广场附加字段（iCity 已删模块：客户端不再渲染它；字段仅保留解码兼容，
     /// 服务端停发后自然为 nil）。
     var recentPublished: [Entry]?
-}
-
-/// iCity 可见性切换响应：POST /beary/api/entries/:id/visibility → {published, published_at}。
-struct VisibilityResponse: Decodable {
-    var ok: Bool?
-    var published: Int?
-    var publishedAt: Int?
-    /// 好友第一期：切换后的实际可见性三档（服务端透传时调用方按它同步本地模型）。
-    var visibility: String?
 }
 
 
@@ -1006,7 +995,7 @@ final class BearyAPI {
 
     /// 乐观写端点判定（#11）：写路径均带目标 id，故按前后缀判，不逐条列 id；
     /// 读路径（GET 列表／详情）不在此列，仍走 60 秒默认。
-    /// 覆盖：点赞／取消点赞、收藏、回应、可见性、置顶／取消置顶、
+    /// 覆盖：点赞／取消点赞、收藏、回应、置顶／取消置顶、
     /// 删帖（DELETE 单篇）。
     private static func isOptimisticWrite(path: String, method: String) -> Bool {
         guard path.hasPrefix("/beary/api/entries/") else { return false }
@@ -1016,7 +1005,7 @@ final class BearyAPI {
         }
         guard method == "POST" else { return false }
         return path.hasSuffix("/like") || path.hasSuffix("/bookmark") || path.hasSuffix("/emote")
-            || path.hasSuffix("/visibility") || path.hasSuffix("/pin") || path.hasSuffix("/unpin")
+            || path.hasSuffix("/pin") || path.hasSuffix("/unpin")
     }
 
     // 原始请求：只负责发请求，不做业务映射。
@@ -2437,21 +2426,6 @@ final class BearyAPI {
     }
 
     // MARK: - iCity 可见性切换 / 行为事件
-
-    /// 可见性切换：POST /beary/api/entries/:id/visibility {published: 0|1}（显式目标态，禁 toggle）。
-    /// 响应回权威 {published, published_at}，调用方以响应目标态为准同步本地模型。
-    func setVisibility(id: String, published: Int, completion: @escaping (Result<VisibilityResponse, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        request("/beary/api/entries/\(safe)/visibility", method: "POST", jsonBody: ["published": published], completion: completion)
-    }
-
-    /// 好友第一期：可见性三档切换：POST /beary/api/entries/:id/visibility {visibility}。
-    /// 后端未上线/旧版返回非 200 时调用方按失败处理（不静默改本地态）；旧 {published}
-    /// 口径保留在上一个重载里，调用方按需选用，不混发。
-    func setVisibility(id: String, visibility: String, completion: @escaping (Result<VisibilityResponse, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        request("/beary/api/entries/\(safe)/visibility", method: "POST", jsonBody: ["visibility": visibility], completion: completion)
-    }
 
     // MARK: - 日记置顶（路由已在线；非 200 一律走调用方失败态）
 

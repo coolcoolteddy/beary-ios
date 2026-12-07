@@ -4639,7 +4639,7 @@ extension BearyAPI {
     /// 成功 201 返回 {id, publish_at, edit_deadline}；失败码：content required / content too long /
     /// invalid image ownership / image unavailable(409) / create_gap / create_day_limit /
     /// create_ip_limit(429) / create_dup。
-    func publishEntry(content: String, images: [String], weather: String? = nil, quoteId: String? = nil, published: Int? = nil, mentionedUserId: Int? = nil, title: String? = nil, clientReq: String, locationName: String? = nil, locationDistrict: String? = nil, locationLatitude: Double? = nil, locationLongitude: Double? = nil, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, temperature: Int? = nil, liveVideos: [String: String]? = nil, visibility: String? = nil, tags: [String]? = nil, date: String? = nil, timeZoneName: String? = nil, video: EntryVideo? = nil, publishQuote: Bool = false, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<CreateResponse, APIError>) -> Void) {
+    func publishEntry(content: String, images: [String], weather: String? = nil, quoteId: String? = nil, published: Int? = nil, mentionedUserId: Int? = nil, title: String? = nil, clientReq: String, locationName: String? = nil, locationDistrict: String? = nil, locationLatitude: Double? = nil, locationLongitude: Double? = nil, locationCountry: String? = nil, locationRegion: String? = nil, locationCity: String? = nil, locationStreet: String? = nil, temperature: Int? = nil, liveVideos: [String: String]? = nil, tags: [String]? = nil, date: String? = nil, timeZoneName: String? = nil, video: EntryVideo? = nil, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<CreateResponse, APIError>) -> Void) {
         var body: [String: Any] = ["content": content, "images": images, "client_req": clientReq]
         // 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识；
         // nil=省略不传（无记录的旧草稿），服务端回落 Asia/Shanghai。编辑不改时区，故 updateEntry 不发本键。
@@ -4674,19 +4674,10 @@ extension BearyAPI {
         if let v = locationCity { body["location_city"] = v }
         if let v = locationStreet { body["location_street"] = v }
         if let q = quoteId { body["quote_id"] = q }
-        // 一并公开原子化（2026-11-22 Li 定）：publishQuote 时服务端在同一次
-        // POST 里把原日记翻公开＋新篇落库，要么一起成要么一起不成，不再
-        // 先调 setVisibility；只在引用自己的日记时传（他人引用本就要求已公开）。
-        if publishQuote { body["publish_quote"] = 1 }
         if let p = published { body["published"] = p }
-        /// 好友第一期：visibility 显式发三档；发 friends 时 published 同步为 0
-        /// （后端 published 列同步口径：仅 public 为 1，旧版读到仅好友篇按私密处理）。
-        if let v = visibility {
-            body["visibility"] = v
-            if BearyVisibility.isFriendsOnlyValue(v) { body["published"] = 0 }
-            if BearyVisibility.isPublicValue(v) { body["published"] = 1 }
-            if v == "private" { body["published"] = 0 }
-        }
+        // 可见性已删：新篇一律私密。
+        body["visibility"] = "private"
+        body["published"] = 0
         if let mentioned = mentionedUserId { body["mentioned_user_id"] = mentioned }
         // 标签完整版（2026-11-18）：非空才发 tags（新建无旧态可清，空组不发、服务端不建关联行）。
         if let tags = tags, !tags.isEmpty { body["tags"] = tags }
@@ -4700,7 +4691,7 @@ extension BearyAPI {
     /// 编辑已发日记：PUT /beary/api/entries/:id，字段与网页编辑同款（content/images/mood/weather/quote_id；
     /// iCity：@ 可改，mentioned_user_id 随 PUT 发出；clearMentioned 时显式发 null 清掉 @）。
     /// 服务端不再设编辑期限（冲突清单第 4 条取消 15 分钟锁，编辑永久可改）；
-    /// 可见性只走 visibility 接口，不可经此接口改。
+    /// 可见性已删，编辑不改可见性。
     /// 成功只返回 {ok: true}，调用方成功后自行重拉单篇。
     /// 图片须归属本人且存在，否则 400 'invalid image ownership' / 409 'image unavailable'。
     /// silentImageSwap：只给发布后后台自动换原图那一次（finishOriginalSwap）——
@@ -5850,50 +5841,6 @@ enum BearyDwell {
     }
 }
 
-/// 审计 2026-11-02 第十节：可见性三档共享口径（已发布日记“修改权限”四处共用）。
-/// 服务端 visibility 字段值：private / friends / public；旧行缺失时调用方按
-/// isPublic 兜底（true=公开、其余=私密），绝不把缺失误标为仅好友。
-enum BearyVisibility {
-    static let all: [String] = ["private", "friends", "public"]
-
-    static func title(for visibility: String) -> String {
-        switch visibility {
-        case "friends": return "仅好友"
-        case "public": return "公开"
-        default: return "私密"
-        }
-    }
-
-    /// 当前档：显式 friends 优先；否则按公开态（公开／私密）。
-    static func current(for entry: Entry) -> String {
-        if entry.isFriendsOnly { return "friends" }
-        return entry.isPublic == true ? "public" : "private"
-    }
-
-    static func isPublicValue(_ visibility: String?) -> Bool { visibility == "public" }
-
-    /// 仅好友值判定（与 isPublicValue 同形）：只认显式 friends 值；nil／其他值一律不算。
-    /// 供 Quote／SelectedQuote／RestoreResponse／裸字符串等非 Entry 接收方使用；Entry 直接走 isFriendsOnly。
-    static func isFriendsOnlyValue(_ visibility: String?) -> Bool { visibility == "friends" }
-
-    /// 同档判定（四处“修改权限”入口共用）：目标档等于当前档即无变化。
-    static func isNoChange(target: String, for entry: Entry) -> Bool {
-        return target == current(for: entry)
-    }
-
-    /// 三档选择器（底部弹窗形态，iPad 无需 popover 锚点）：当前档挂官方
-    /// icon_check 图标＋标题加粗（r21-A13，文字勾号“✓”改官方图标）；
-    /// 选同档时调用方按无变化处理（不发请求）。
-    static func presentPicker(from vc: UIViewController, entry: Entry, onPick: @escaping (String) -> Void) {
-        let currentValue = current(for: entry)
-        let actions: [BearyConfirmSheet.Action] = all.map { value in
-            return BearyConfirmSheet.Action(title: title(for: value), style: .default, handler: { onPick(value) }, isSelected: value == currentValue)
-        }
-        // 2026-11-17 底部弹窗取消行去掉：关闭走抓手下滑／点外收起，不再垫底放“取消”。
-        BearyConfirmSheet.show(from: vc, title: "修改权限", message: nil, actions: actions)
-    }
-}
-
 enum BearyVisibilityText {
     /// 2026-11-21 日期完全本地化：相对时间跟 App 语言（见 BearyLocalizedDate），
     /// 中文沿用既有词、输出与改前逐字节一致；非中文走 RelativeDateTimeFormatter
@@ -6365,10 +6312,8 @@ enum BearyFlowBusy {
 
 
 // MARK: - 引用规则简化（2026-10-31 Li 定版，网页端+后端已部署，App 端本批落地）
-// 无混合态：公开宿主含私密来源时先问是否一并公开原日记；一并公开后引用对所有人全文。
 // 来源作者判定：quote.is_mine 优先，其次 author_id 与当前用户 id 比对；身份不明时按他人
-// 处理（fail-closed：绝不给身份不明的来源挂“一并公开”项，杜绝 403 误触）。
-// 改私密提醒只做提醒不做门控：quote-count 拉取失败时直接放行切换，不拦用户。
+// 处理（fail-closed）。
 enum BearyQuoteGate {
 
     static func sourceIsMine(isMine: Bool?, authorId: Int?) -> Bool {
@@ -6382,191 +6327,22 @@ enum BearyQuoteGate {
         return sourceIsMine(isMine: q.isMine, authorId: q.authorId)
     }
 
-    /// 私密来源：已删（gone）不算（已删引用另走已删除口径，不进公开门禁）；
-    /// 其余非公开即私密（含 locked 占位体、正文直传的私密体、仅好友体；
-    /// 审计第十节：判定一律走公开态，不用原始 isPublic）。
-    static func sourceIsPrivate(quote: Quote?) -> Bool {
-        guard let q = quote, q.gone != true else { return false }
-        return q.isEffectivelyPublic == false
-    }
-
-    /// 审计 2026-11-02 第十节：引用全文 viewer 实时判定统一入口。
-    /// 作者本人或当前有效公开 → 全文；其余 → 占位（fail-closed）。
-    /// 本地优先：仅好友档不再查关系，直接占位。
-    static func resolveQuoteFullAccess(quote: Quote?, completion: @escaping (Bool) -> Void) {
-        guard let q = quote, q.gone != true, q.locked != true else {
-            completion(false)
-            return
-        }
-        if sourceIsMine(quote: q) || q.isEffectivelyPublic {
-            completion(true)
-            return
-        }
-        completion(false)
-    }
-
-    enum PublicToggleResult {
-        case proceed
-        case publishTogether(sourceId: String)
-        case aborted
-    }
-
-    /// 卡片切公开门禁（详情/首页/时间线/个人页共用）。宿主无私密来源时直接 proceed；
-    /// quote 体缺失但有 quoteId 时先 fetchEntry 补一次（补不到则 fail-closed 拦截公开，
-    /// toast 提示重试后再公开，不因门禁拉取失败放行）；他人来源弹窗里只有“保持私密”一项，不给一并公开、
-    /// 不弹 403 toast（调用方收到 aborted 时只做回滚/不发请求，不另 toast）。
-    static func gatePublicToggle(from vc: UIViewController, entry: Entry, completion: @escaping (PublicToggleResult) -> Void) {
-        if let quote = entry.quote, sourceIsPrivate(quote: quote), let sourceId = quote.id, !sourceId.isEmpty {
-            // 审计 2026-11-02 弹窗组：守卫未过（已有弹窗/页已离线）按放弃处理，
-            // 调用方清 busy 位、原态未动，用户可重试；绝不无提示直接公开。
-            let presented = presentPublicGate(from: vc, sourceIsMine: sourceIsMine(quote: quote), sourceIsFriendsOnly: BearyVisibility.isFriendsOnlyValue(quote.visibility)) { publishTogether in
-                completion(publishTogether ? .publishTogether(sourceId: sourceId) : .aborted)
-            }
-            if !presented { completion(.aborted) }
-            return
-        }
-        if entry.quote == nil, let quoteId = entry.quoteId, !quoteId.isEmpty, let entryId = entry.id, !entryId.isEmpty {
-            BearyAPI.shared.fetchEntry(id: entryId) { result in
-                DispatchQueue.main.async {
-                    switch result {
-                    case .success(let fetched):
-                        if let fetchedQuote = fetched.quote, sourceIsPrivate(quote: fetchedQuote), let sourceId = fetchedQuote.id, !sourceId.isEmpty {
-                            // 异步回包时再查一次守卫：期间已有弹窗/页已离线则放弃，调用方清 busy。
-                            let presented = presentPublicGate(from: vc, sourceIsMine: sourceIsMine(quote: fetchedQuote), sourceIsFriendsOnly: BearyVisibility.isFriendsOnlyValue(fetchedQuote.visibility)) { publishTogether in
-                                completion(publishTogether ? .publishTogether(sourceId: sourceId) : .aborted)
-                            }
-                            if !presented { completion(.aborted) }
-                        } else {
-                            completion(.proceed)
-                        }
-                    case .failure:
-                        // r29-3：拉取失败无法确认引用来源，fail-closed 拦截公开；
-                        // 调用方收到 .aborted 只清 busy、不发请求，当前权限不变。
-                        BearyToast.show(in: vc.view, message: NSLocalizedString("publish.quote_source_unconfirmed_retry_later", comment: ""))
-                        completion(.aborted)
-                    }
-                }
-            }
-            return
-        }
-        completion(.proceed)
-    }
-
-    /// present 前统一守卫；返回是否真正弹出了（false = 未弹，调用方按放弃处理）。
-    /// 文案按来源档位分私密／仅好友（门禁触发条件仍是“非有效公开”，含仅好友来源）。
-    /// 本弹窗的否定动作一律是“放弃公开”：点按即放弃本次公开、原态未动——
-    /// 不叫“保持私密”，以免与编辑器门禁的“保持私密发布”（本篇改回私密再发）、
-    /// 存量提示的“原日记保持私密”（原日记不改、本篇已公开态不变）混淆。
-    @discardableResult
-    private static func presentPublicGate(from vc: UIViewController, sourceIsMine: Bool, sourceIsFriendsOnly: Bool = false, completion: @escaping (Bool) -> Void) -> Bool {
-        guard BearyPresentGuard.canPresent(from: vc) else { return false }
-        let sourceWord = sourceIsFriendsOnly ? "仅好友" : "私密"
-        if sourceIsMine {
-            // 审计 r16 第 16 项：改走共享确认底 sheet（原系统 UIAlertController
-            // .alert，标题/正文/按钮文案一字不动）。叉叉/遮罩/下滑关闭与点
-            // “放弃公开”同义（走 onDismissWithoutAction，见 BearyConfirmSheet）。
-            BearyConfirmSheet.show(
-                from: vc,
-                title: "引用的日记还是\(sourceWord)",
-                message: "公开本篇时，是否一并公开原日记？一并公开后，引用对所有人可见。",
-                actions: [
-                    BearyConfirmSheet.Action(title: "一并公开原日记", style: .default) { completion(true) },
-                    BearyConfirmSheet.Action(title: "放弃公开", style: .cancel) { completion(false) },
-                ],
-                onDismissWithoutAction: { completion(false) }
-            )
-        } else {
-            // 单行“放弃公开”：无 .cancel 动作，叉叉/遮罩/下滑关闭同样视为放弃公开
-            // （onDismissWithoutAction），不另补一个同义的“取消”行。
-            BearyConfirmSheet.show(
-                from: vc,
-                title: "引用的日记还是\(sourceWord)",
-                message: "这篇日记引用了他人的\(sourceWord)日记，无法一并公开原日记。放弃公开可继续保留引用。",
-                actions: [
-                    BearyConfirmSheet.Action(title: "放弃公开", style: .default) { completion(false) },
-                ],
-                onDismissWithoutAction: { completion(false) }
-            )
-        }
-        return true
-    }
-
-    /// 编辑器新发布门禁：宿主将公开且含私密引用时拦截。自己来源三选一
-    /// （一并公开／删除引用并公开／保持私密发布），他人来源只剩两项
-    /// （删除引用并公开／保持私密发布）；下滑／点外关闭仅关弹窗、不发请求
-    /// （调 onCancel 解冻发布冻结）。
-    static func gateEditorPublish(from vc: UIViewController, sourceIsMine: Bool, sourceIsFriendsOnly: Bool = false, onPublishTogether: @escaping () -> Void, onDeleteQuote: @escaping () -> Void, onKeepPrivate: @escaping () -> Void, onCancel: (() -> Void)? = nil) {
-        // 审计 2026-11-02 弹窗组：present 前统一守卫；未过则不弹、不发请求，用户可重试。
-        // “保持私密发布”含义固定：本篇改回私密再发（引用保留），与切公开门禁的
-        // “放弃公开”（不发请求）不同；标题／正文按来源私密／仅好友分。
-        // 第 25 轮 11 项：无选择关闭时调 onCancel（调用方据此解冻发布冻结）。
-        guard BearyPresentGuard.canPresent(from: vc) else { return }
-        let sourceWord = sourceIsFriendsOnly ? "仅好友" : "私密"
-        // 审计 r16 第 16 项：改走共享确认底 sheet（原系统 UIAlertController
-        // .alert，标题/正文/按钮文案一字不动）。叉叉/遮罩/下滑关闭仅关弹窗、
-        // 不发请求（调 onCancel 解冻发布冻结）。
-        var actions: [BearyConfirmSheet.Action] = []
-        if sourceIsMine {
-            actions.append(BearyConfirmSheet.Action(title: "一并公开原日记", style: .default) { onPublishTogether() })
-        }
-        actions.append(BearyConfirmSheet.Action(title: "删除引用并公开", style: .default) { onDeleteQuote() })
-        actions.append(BearyConfirmSheet.Action(title: "保持私密发布", style: .default) { onKeepPrivate() })
-        BearyConfirmSheet.show(
-            from: vc,
-            title: "引用的日记还是\(sourceWord)",
-            message: "公开本篇时，引用的\(sourceWord)日记怎么办？",
-            actions: actions,
-            onDismissWithoutAction: onCancel
-        )
-    }
-
-    /// 存量公开篇含私密引用：作者下次打开编辑器时的三选一。自己来源三项
-    /// （一并公开／删除引用／原日记保持私密），他人来源只剩两项（删除引用／原日记保持私密）；
-    /// 原日记保持私密即关弹窗、不改任何状态（下次打开编辑器仍会再提示，直至作者处理）。
-    static func promptStoredPrivateQuote(from vc: UIViewController, sourceIsMine: Bool, sourceIsFriendsOnly: Bool = false, onPublishTogether: @escaping () -> Void, onDeleteQuote: @escaping () -> Void, onKeepPrivate: @escaping () -> Void) {
-        // 审计 2026-11-02 弹窗组：present 前统一守卫；未过则不弹，下次打开编辑器仍会再提示。
-        // 否定动作叫“原日记保持私密”：原日记不改、本篇已公开态不变，下次打开编辑器
-        // 仍会再提示——与编辑器门禁的“保持私密发布”（本篇改回私密再发）后果不同。
-        guard BearyPresentGuard.canPresent(from: vc) else { return }
-        let sourceWord = sourceIsFriendsOnly ? "仅好友" : "私密"
-        let detail = sourceIsFriendsOnly ? "原日记仍仅好友可见，非好友看这篇时引用只显示占位。" : "原日记仍是私密，他人看这篇时引用只显示占位。"
-        // 审计 r16 第 16 项：改走共享确认底 sheet（原系统 UIAlertController
-        // .alert，标题/正文/按钮文案一字不动）。“原日记保持私密”是 .cancel
-        // 动作：点按与叉叉/遮罩/下滑关闭同义（原日记不改、本篇已公开态不变，
-        // 下次打开编辑器仍会再提示；调用方 onKeepPrivate 本就是空回调）。
-        var actions: [BearyConfirmSheet.Action] = []
-        if sourceIsMine {
-            actions.append(BearyConfirmSheet.Action(title: "一并公开原日记", style: .default) { onPublishTogether() })
-        }
-        actions.append(BearyConfirmSheet.Action(title: "删除引用", style: .default) { onDeleteQuote() })
-        actions.append(BearyConfirmSheet.Action(title: "原日记保持私密", style: .cancel) { onKeepPrivate() })
-        BearyConfirmSheet.show(
-            from: vc,
-            title: "这篇已公开的日记引用了\(sourceWord)日记",
-            message: detail,
-            actions: actions
-        )
-    }
-
 }
 
 extension BearyQuoteGate {
     /// 引用卡可见性共享判定表（第十三批第 10 项；App 先用，网页侧按同一表收）。
     /// 判定顺序（与详情／卡片／时间线原口径逐项对过）：
     /// gone → 已删除；locked → 锁定占位；正文空（去空白后）→ 有效公开则已删除、否则锁定占位；
-    /// 作者本人或当前有效公开 → 全文；仅好友 → 先占位、互关确认后再补全文；其余 → 锁定占位。
+    /// 作者本人或当前有效公开 → 全文；其余 → 锁定占位。
     /// 与网页 quoteVisible（beary.html:1688–1696）同顺序、同终态，分叉处不硬合：
     /// 网页“无 author_id＋非公开＋有正文即显全文”是以后端裁剪为前提的形状推断，
     /// App 一律 fail-closed（作者身份只认 isMine／authorId，不凭正文反推）；
     /// 加载中／加载失败是 App 卡片异步拉取才有的态，不进本表；
-    /// 时间线与个人主页不接异步互关补刷，friendsPending 在该两处即终态占位。
-    /// 异步互关补刷仍由调用方接（详情 renderQuote／卡片 presentQuoteCard），
     /// 展开态忘掉（BearyQuoteExpandState.forget）只发生在终态占位分支，调用方按态处理。
     enum Visibility: Equatable {
         case full
         case deleted
         case lockedPlaceholder(locked: Bool)
-        case friendsPending
     }
 
     /// 共享判定表（Quote 体入口；作者身份走 sourceIsMine，isMine 优先）。
@@ -6590,18 +6366,11 @@ extension BearyQuoteGate {
             return isEffectivelyPublic ? .deleted : .lockedPlaceholder(locked: false)
         }
         if viewerIsAuthor || isEffectivelyPublic { return .full }
-        if visibility == "friends" { return .friendsPending }
         return .lockedPlaceholder(locked: false)
     }
 
-    /// 10a 定版（2026-11-02 Li 定）：仅好友来源占位——服务端在 locked 体里
-    /// 透传 visibility=friends 时，非好友 viewer 走本句；好友 viewer 服务端应直传
-    /// 全文而不走 locked，App 不凭本地好友关系反推（无 per-entry 好友判定接口）。
-    /// visibility 缺失/其他值时回落旧两档文案（fail-closed，不漏出）。
+    /// 引用占位文案透传：visibility 参数只保留签名兼容，文案不再按可见档区分。
     static func placeholderTextForQuote(publishedAt: Int?, locked: Bool, visibility: String?) -> (main: String, detail: String?) {
-        if BearyVisibility.isFriendsOnlyValue(visibility) {
-            return ("该日记仅好友可见", nil)
-        }
         return placeholderText(publishedAt: publishedAt, locked: locked)
     }
     /// 引用占位文案（Li 最新决定：统一用“该日记已设为私密”，覆盖 2026-10-31 引用简化注释方向）：

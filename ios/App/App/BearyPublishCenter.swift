@@ -105,16 +105,12 @@ struct BearyPublishImage {
 struct BearyPublishJob {
     let snapshot: PublishSnapshot
     let images: [BearyPublishImage]
-    /// 门禁选了「一并公开」：POST 时带 publish_quote，服务端一次办完
-    /// （原日记翻公开＋新篇落库），要么一起成要么一起不成，不再先调
-    /// setVisibility（2026-11-22 Li 定，一并公开原子化）。
-    let publishTogether: Bool
     /// 本次发布的代次（容器每次开编辑器发一个）：成功时原样回传给
     /// onPublished，供容器侧比对——旧代次的成功回调不得 dismiss／切页。
     let publishToken: UUID
     /// 原日记在本次发布前已公开（编辑器读草稿持久标记所得，或中心
-    /// 一键重试沿用上次部分成功态）：只发新篇，不再走门禁与 setVisibility；
-    /// start() 内同样守卫，publishTogether 与本标记同真时以后者为准。
+    /// 一键重试沿用上次部分成功态）：只发新篇，不再走门禁；
+    /// start() 内同样守卫。
     /// 须是 var：let 带默认值不进成员逐项构造器（SE-0242 只认 var），
     /// 写 let 会让两处构造点报 extra argument（2026-11-17 本支 CI 实证）。
     var sourceAlreadyPublished: Bool = false
@@ -312,10 +308,7 @@ final class BearyPublishCenter {
             fail(runningJob, message: accountMismatchMessage(sourceAlreadyPublished: runningJob.sourcePublished))
             return true
         }
-        // 一并公开原子化（2026-11-22 Li 定）：不再先调 setVisibility 公开
-        // 原日记，POST 时带 publish_quote 由服务端一次办完；原日记已公开
-        // 的重试（sourceAlreadyPublished）同样只发新篇，服务端翻公开是
-        // 幂等的（已公开不动），无需区分。
+        // 原日记已公开的重试（sourceAlreadyPublished）只发新篇。
         uploadNext(runningJob)
         return true
     }
@@ -569,12 +562,10 @@ final class BearyPublishCenter {
             locationRegion: snapshot.locationRegion, locationCity: snapshot.locationCity,
             locationStreet: snapshot.locationStreet, temperature: snapshot.temperature,
             liveVideos: runningJob.liveVideos.isEmpty ? nil : runningJob.liveVideos,
-            visibility: snapshot.visibility,
             tags: snapshot.tags,
             date: snapshot.date,
             timeZoneName: snapshot.tzName,
             video: snapshot.video,
-            publishQuote: job.publishTogether,
             uploadProgress: progressHandler
         ) { [weak self, weak runningJob] result in
             DispatchQueue.main.async {
@@ -955,7 +946,6 @@ final class BearyPublishCenter {
         let retryJob = BearyPublishJob(
             snapshot: failed.job.snapshot,
             images: failed.job.images,
-            publishTogether: failed.job.publishTogether,
             publishToken: failed.job.publishToken,
             sourceAlreadyPublished: failed.sourcePublished || failed.job.sourceAlreadyPublished,
             hostView: failed.job.hostView ?? Self.keyWindowRootView(),
@@ -1297,8 +1287,8 @@ final class BearyPublishCenter {
         init(job: BearyPublishJob) {
             self.job = job
             self.key = job.snapshot.draftId ?? job.snapshot.clientReq
-            // 原日记已公开只来自旧版两步流程留下的记录（编辑器持久标记／
-            // 一键重试沿用），新版发布不再单独设公开；后者起跑即为 true。
+            // 原日记已公开只来自旧版两步流程留下的记录（一键重试沿用），
+            // 新版发布不再单独设公开；后者起跑即为 true。
             self.sourcePublished = job.sourceAlreadyPublished
         }
     }

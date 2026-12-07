@@ -144,8 +144,8 @@ struct BearyDraft: Codable {
     var locationRegion: String? = nil
     var locationCity: String? = nil
     var locationStreet: String? = nil
-    /// 草稿可见性分段 index（0 私密 / 1 公开 / 2 仅好友；老草稿缺本键时按 0 私密解码，
-    /// 与编辑器每次默认私密 D4 口径一致）。
+    /// 草稿可见性分段 index（历史字段：0 私密 / 1 公开 / 2 仅好友；可见性已删，
+    /// 新草稿一律写 0；老草稿缺本键时按 0 解码）。
     var visibilitySegmentIndex: Int = 0
     /// 标签完整版（2026-11-18）：草稿里选中的标签列；老草稿缺本键时按 nil 解码，即无标签。
     var tags: [String]? = nil
@@ -167,8 +167,8 @@ struct BearyDraft: Codable {
     /// 新一轮发布开始时清、成功后草稿随篇删除。草稿箱据此出失败行与重试入口；
     /// 老草稿缺本键时按 nil 解码。重启后仍在，故“只重试新篇”不依赖内存态。
     var lastPublishFailure: String? = nil
-    /// 最近一次失败时原日记是否已公开（部分成功态）：只重试新篇时跳过
-    /// setVisibility 的依据；与 lastPublishFailure 同写同清，老草稿缺省 false。
+    /// 最近一次失败时原日记是否已公开（部分成功态）：只重试新篇的依据；
+    /// 与 lastPublishFailure 同写同清，老草稿缺省 false。
     var sourcePublished: Bool = false
     /// 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识
     /// （草稿创建时取一次，之后编辑/发布都不改；老草稿缺本键时按 nil 解码，

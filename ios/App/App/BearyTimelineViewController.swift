@@ -944,15 +944,6 @@ final class BearyTimelineCell: UITableViewCell {
     }()
     private let metaStack = UIStackView()
     private let timeLabel = UILabel()
-    /// 可见性图标（2026-10-29 改版：公开＝地球、私密＝锁；
-    /// 2026-10-29 晚 pill 整个去掉：无背景、无描边、无内边距，只留图标本体，
-    /// 固定灰 #8e8e93（v3 值），14pt，直接进 metaStack）。
-    private let pillIconView: UIImageView = {
-        let v = UIImageView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.contentMode = .scaleAspectFit
-        return v
-    }()
     private let weatherLabel = UILabel()
     /// E3：落点天气 Lottie 覆盖层的锚图标（仅 gotoEntry 落点行创建，其他行恒为 nil；
     /// 展示审计 G1-06 起锚点改为底行天气图标 bottomWeatherIconView，configure 不再逐行播 Lottie）。
@@ -1120,8 +1111,8 @@ final class BearyTimelineCell: UITableViewCell {
     var onTapImages: (([String], Int, CGRect?, UIImage?) -> Void)?
     // 时间线卡片 ⋯ 菜单钮（2026-10-29 改版）：卡片顶行右端（meta 行末），
     // 官方 icon_more 横向三点 21pt 灰色，44pt 热区由 BearyHit44Button 的 28 帧扩后保证；
-    // 点开菜单：编辑内容／修改权限／删除（原 meta 行末地球切换钮与右下角删除钮均已摘除，
-    // 可见性切换走菜单“修改权限”，删除走菜单“删除”，回调与原按钮同一路）。
+    // 点开菜单：编辑内容／删除（原 meta 行末地球切换钮与右下角删除钮均已摘除，
+    // 删除走菜单“删除”，回调与原按钮同一路）。
     private let moreButton = BearyHit44Button(type: .custom)
     var onMoreEntry: ((Entry, UIView) -> Void)?
     /// 标签 chip 点按：容器接线（统一标签路由 presentTagPage）。
@@ -1151,13 +1142,6 @@ final class BearyTimelineCell: UITableViewCell {
         // 6A pill 左 packed：时间横向抗拉伸同样提到 required，否则时间会吸 slack。
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-        // 2026-10-29 晚：可见性 pill 整个去掉——无背景、无描边、无内边距，
-        // 只留锁／地球图标本体（14pt，固定灰 #8e8e93，configure 按态写图＋灰 tint）；
-        // 图标直接进 metaStack（configure 处），不再经包装视图。
-        NSLayoutConstraint.activate([
-            pillIconView.widthAnchor.constraint(equalToConstant: 14),
-            pillIconView.heightAnchor.constraint(equalToConstant: 14),
-        ])
 
         // 8-3：天气（正文类）走 scaledFont + adjusts。
         weatherLabel.font = BearyDynamicType.secondaryFont()
@@ -1385,13 +1369,11 @@ final class BearyTimelineCell: UITableViewCell {
         // 深浅切换自动跟随，无外框 chrome 可刷。
         timelineLineView.backgroundColor = BearyColors.line
         dotRingView.backgroundColor = BearyColors.line
-        // C1：圆点边框按当前态重设（公开橙、私密蓝），
-        // 不得无条件写 bg（否则主题切换后私密蓝圈变隐形）。
-        // N1：已公开圆点填充改橙色（与 configure 同口径），主题切换后仍是橙。
-        if let entry = currentEntry {
-            let published = entry.isPublic == true
+        // C1：圆点边框按当前态重设（统一蓝边；可见性已删，不再按公开态分色），
+        // 不得无条件写 bg（否则主题切换后蓝圈变隐形）。
+        if currentEntry != nil {
             dotView.backgroundColor = BearyColors.bg
-            dotView.layer.bearyDynamicBorderColor = published ? BearyColors.orange : BearyColors.blue
+            dotView.layer.bearyDynamicBorderColor = BearyColors.blue
         } else {
             dotView.layer.bearyDynamicBorderColor = BearyColors.bg
         }
@@ -1489,7 +1471,6 @@ final class BearyTimelineCell: UITableViewCell {
         cardView.layer.borderWidth = 0
         quoteCard.clear()
         quoteCard.isHidden = true
-        pillIconView.image = nil
         for imageView in thumbImageViews {
             imageView.bearySetImage(url: nil)
             imageView.removeFromSuperview()
@@ -1641,38 +1622,17 @@ final class BearyTimelineCell: UITableViewCell {
             timeLabel.text = ""
         }
         metaStack.addArrangedSubview(timeLabel)
-        let published = entry.isPublic == true
-        if published {
-            // 2026-10-29 晚：pill 已整个去掉，只留图标本体——公开＝地球，固定灰 #8e8e93（v3 值）。
-            pillIconView.image = BearyIconImages.image(named: "icon_globe", pointSize: 14)
-            pillIconView.tintColor = BearyColors.timelineIconGray
-            // 竖线圆点统一用私密的尺寸和结构（9pt 空心 + 12pt 环），只变颜色：
-            // 已公开橙边、私密蓝边（2026-10-28 Li 定，覆盖 #125 的已公开几何口径）。
-            dotSizeConstraint?.constant = 9
-            dotRingSizeConstraint?.constant = 12
-            dotView.backgroundColor = BearyColors.bg
-            dotView.layer.borderWidth = 2.5
-            dotView.layer.bearyDynamicBorderColor = BearyColors.orange
-            dotView.layer.cornerRadius = 4.5
-            dotRingView.isHidden = true
-        } else {
-            // 2026-10-29 晚：pill 已整个去掉，只留图标本体——私密＝锁，固定灰 #8e8e93（v3 值）；
-            // 圆点口径不动（私密蓝边见下）。
-            pillIconView.image = BearyIconImages.image(named: "icon_lock", pointSize: 14)
-            pillIconView.tintColor = BearyColors.timelineIconGray
-            // 私密圆点即统一口径（9pt 空心 + 12pt 环，蓝边）；已公开只换边色为橙。
-            dotSizeConstraint?.constant = 9
-            dotRingSizeConstraint?.constant = 12
-            dotView.backgroundColor = BearyColors.bg
-            dotView.layer.borderWidth = 2.5
-            dotView.layer.bearyDynamicBorderColor = BearyColors.blue
-            dotView.layer.cornerRadius = 4.5
-            dotRingView.isHidden = true
-        }
-        metaStack.addArrangedSubview(pillIconView)
+        // 圆点统一口径（9pt 空心 + 12pt 环，蓝边）；可见性已删，不再按公开态分色、也不再显示可见性图标。
+        dotSizeConstraint?.constant = 9
+        dotRingSizeConstraint?.constant = 12
+        dotView.backgroundColor = BearyColors.bg
+        dotView.layer.borderWidth = 2.5
+        dotView.layer.bearyDynamicBorderColor = BearyColors.blue
+        dotView.layer.cornerRadius = 4.5
+        dotRingView.isHidden = true
         // 对称分割线式：内容列无实线边。
         cardView.layer.borderWidth = 0
-        // 展示审计 G1-06（规范 v28 §九表）：meta 行只留时间＋可见性图标＋•••；
+        // 展示审计 G1-06（规范 v28 §九表）：meta 行只留时间＋•••；
         // 天气并回底行右端（位置左＋天气右），用静态 icon_wx_* 图，configure 不再播 Lottie
         //（落点行仍由容器在 gotoEntry 落定后调 playWeatherLottie，锚点即底行图标）；
         // 心情行整段删除——心情只在正文内联出现，不再单独占一行。
@@ -1746,8 +1706,7 @@ final class BearyTimelineCell: UITableViewCell {
             quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
             quoteCard.isHidden = false
         } else if let quote = entry.quote {
-            // 引用判定走 BearyQuoteGate 共享判定表（详情／卡片同一份顺序）；
-            // 时间线不接异步互关补刷，friendsPending 即终态占位（与个人主页同口径）。
+            // 引用判定走 BearyQuoteGate 共享判定表（详情／卡片同一份顺序）。
             let quoteBody = (quote.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             switch BearyQuoteGate.quoteVisibility(quote: quote) {
             case .deleted:
@@ -1755,10 +1714,6 @@ final class BearyTimelineCell: UITableViewCell {
                 quoteCard.isHidden = false
             case .lockedPlaceholder(let locked):
                 let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: locked, visibility: quote.visibility)
-                quoteCard.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt)
-                quoteCard.isHidden = false
-            case .friendsPending:
-                let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: false, visibility: quote.visibility)
                 quoteCard.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt)
                 quoteCard.isHidden = false
             case .full:
@@ -1926,13 +1881,6 @@ final class BearyTimelineCell: UITableViewCell {
     @objc private func moreTapped() {
         guard let entry = currentEntry else { return }
         onMoreEntry?(entry, moreButton)
-    }
-
-    /// 可见性切换失败的拒绝动效：⋯ 钮摇头 + warning 震动（与卡片
-    /// playDenyShake 同口径：减动效只跳视觉抖动，震动照常给；
-    /// 原 globe 钮已摘除，摇头目标改为 ⋯ 菜单钮，调用点与音效/震动不变）。
-    func playPublishDenyShake() {
-        BearyIconMotion.playDenyShake(on: moreButton, key: "bearyDenyShake")
     }
 
     @objc private func quoteTapped() {
@@ -2270,8 +2218,6 @@ class BearyTimelineViewController: UIViewController {
     private var pendingLocateDayKey: String?
     /// 6A：本次 selectDay 是否由定位触发（是则保留 pending，否则清掉）。
     private var locateDaySelection = false
-    /// 第 5 项公开/取消在途去重（同篇重复点按只发一次请求）。
-    private var publishBusyIds: Set<String> = []
 
     private var dayEntries: [Entry] = [] { didSet { cachedSections = nil } }
     private var dayState = LoadState.idle
@@ -2906,7 +2852,6 @@ class BearyTimelineViewController: UIViewController {
         let job = BearyPublishJob(
             snapshot: snapshot,
             images: draft.images,
-            publishTogether: false,
             publishToken: UUID(),
             sourceAlreadyPublished: false,
             hostView: view,
@@ -6268,7 +6213,7 @@ class BearyTimelineViewController: UIViewController {
 
     /// TL-7 当日面板表头（第 7 项两段式 + 第 15 项网页口径）：
     /// 日期一段（15pt 加粗墨色，如“10 月 25 日”，星期不在此段）；
-    /// 星期·篇数·状态一段（12pt 灰色，如“周日 · 1 篇 · 都私密”，篇数带空格）。
+    /// 星期·篇数一段（12pt 灰色，如“周日 · 1 篇”，篇数带空格）。
     /// R15-L1：失败时日期段保留、后缀只写“ · 加载失败”，重试钮由组头在日期
     /// 旁另出（见 viewForHeaderInSection）；旧口径整段替换日期（B-G8 注释
     /// “日期段不保留”）已废止——失败文案本身不再兼重试入口。
@@ -6304,16 +6249,6 @@ class BearyTimelineViewController: UIViewController {
             suffix = " · \(dayEntries.count) 篇"
         } else {
             suffix = " · \(weekdayText) · \(dayEntries.count) 篇"
-        }
-        if !dayEntries.isEmpty {
-            // 审计-时间线：后缀改用公开态——私密篇不再算公开（旧口径标“都已公开”）。
-            let allPublic = dayEntries.allSatisfy { $0.isPublic == true }
-            let allPrivate = dayEntries.allSatisfy { $0.isPublic != true }
-            if allPublic {
-                suffix += " · 都已公开"
-            } else if allPrivate {
-                suffix += " · 都私密"
-            }
         }
         // 第三批体验检查第 1 项：该日有已发布但未落盘的待补拉篇——篇数是
         // 落盘前的旧数，不按“空日/已齐”显示，缀“同步中”表明还有篇在路上。
@@ -6564,128 +6499,14 @@ class BearyTimelineViewController: UIViewController {
         onOpenBooks?()
     }
 
-    /// iCity：操作行双向切换钮——显式目标态，无确认框；
-    /// publishBusyIds 复用防重入；成功先就地同步缓存（timeline/day/
-    /// 日缓存/落盘 + 引用缓存清理），再整页重拉以服务端为准。
-    /// 目标态按公开态算（2026-10-29 第 18 项根因修法，与详情页对齐）。
-    /// 即时反馈（2026-10-29 定版）：点按瞬间先按目标态就地同步并只刷可见行
-    /// （图标立即变，不整页重拉、不重播动效），回包成功再整页对齐；
-    /// 失败回滚原态 + 拒绝动效。
-    private func handlePublishEntry(_ entry: Entry) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        // 审计 P2-23：可见性切换是作者动作——非作者不执行（时间线本只列本人日记，此为纵深门控）。
-        let viewerId = SessionManager.shared.currentUser?.id
-        guard entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return }
-        if publishBusyIds.contains(entryId) { return }
-        // 审计 2026-11-02 第十节：三档选择器（私密/仅好友/公开），选同档即无变化；
-        // 引用规则简化（2026-10-31）：切公开先过引用门禁、改私密先查引用数提醒、
-        // 改仅好友为收紧方向直接放行；门禁/提醒期间占 busy 位，放弃时清位、
-        // 原态未动（乐观落地只在 perform 里做）。
-        BearyVisibility.presentPicker(from: self, entry: entry) { [weak self] targetVisibility in
-            guard let strongSelf = self else { return }
-            if BearyVisibility.isNoChange(target: targetVisibility, for: entry) { return }
-            strongSelf.publishBusyIds.insert(entryId)
-            if BearyVisibility.isPublicValue(targetVisibility) {
-                BearyQuoteGate.gatePublicToggle(from: strongSelf, entry: entry) { [weak self] result in
-                    guard let strongSelf = self else { return }
-                    switch result {
-                    case .proceed:
-                        strongSelf.performPublishEntry(entry, targetVisibility: targetVisibility)
-                    case .publishTogether(let sourceId):
-                        BearyAPI.shared.setVisibility(id: sourceId, visibility: "public") { setResult in
-                            DispatchQueue.main.async {
-                                switch setResult {
-                                case .success:
-                                    strongSelf.performPublishEntry(entry, targetVisibility: targetVisibility, publishTogetherSourceId: sourceId)
-                                case .failure:
-                                    strongSelf.publishBusyIds.remove(entryId)
-                                    strongSelf.showTimelineToast(message: BearyRepeatedCopy.originalPublishFailedRetry)
-                                }
-                            }
-                        }
-                    case .aborted:
-                        strongSelf.publishBusyIds.remove(entryId)
-                    }
-                }
-            } else if targetVisibility == "private" {
-                // 本地优先：引用计数接口已删，改私密不再弹被引用提醒，直接执行。
-                strongSelf.performPublishEntry(entry, targetVisibility: targetVisibility)
-            } else {
-                strongSelf.performPublishEntry(entry, targetVisibility: targetVisibility)
-            }
-        }
-    }
-
-    private func performPublishEntry(_ entry: Entry, targetVisibility: String, publishTogetherSourceId: String? = nil) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        let viewerId = SessionManager.shared.currentUser?.id
-        guard entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return }
-        let originalPublic = entry.isPublic ?? false
-        let originalPublishedAt = entry.publishedAt
-        let originalVisibility = entry.visibility
-        // 先行：目标态立即落地（模型 + 可见行，不整页重拉）。
-        applyVisibilityLocally(entryId: entryId, isPublic: BearyVisibility.isPublicValue(targetVisibility), publishedAt: nil, visibility: targetVisibility)
-        BearySoundPlayer.play(.visibilityClick)
-        // 审计动效组：可见性翻转统一为“图标＋pill 文案”。（2026-11-19 震动精简：轻震去掉）
-        reloadVisibleTimelineRow(entryId: entryId)
-        BearyAPI.shared.setVisibility(id: entryId, visibility: targetVisibility) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let strongSelf = self else { return }
-                strongSelf.publishBusyIds.remove(entryId)
-                switch result {
-                case .success(let resp):
-                    let isPublic = resp.visibility.map { BearyVisibility.isPublicValue($0) }
-                        ?? resp.published.map { $0 == 1 }
-                        ?? BearyVisibility.isPublicValue(targetVisibility)
-                    // 秒开-网络层：转非公开成功即逐出本篇图片的本机缓存；失败
-                    // 回滚分支不逐出（原态未变）。
-                    if !isPublic {
-                        BearyImageLoader.shared.evictEntryImages(keys: entry.images ?? [])
-                    }
-                    strongSelf.applyVisibilityLocally(entryId: entryId, isPublic: isPublic, publishedAt: resp.publishedAt, visibility: resp.visibility ?? targetVisibility)
-                    strongSelf.refreshAfterDetailChange()
-                case .failure(let err):
-                    strongSelf.applyVisibilityLocally(entryId: entryId, isPublic: originalPublic, publishedAt: originalPublishedAt, visibility: originalVisibility)
-                    strongSelf.reloadVisibleTimelineRow(entryId: entryId)
-                    // r29-2：一并公开第二步失败时源篇已公开，尝试恢复回私密；
-                    // toast 按恢复结果区分，不用泛化“切换失败”。
-                    if let sourceId = publishTogetherSourceId {
-                        BearyAPI.shared.setVisibility(id: sourceId, visibility: "private") { [weak self] restoreResult in
-                            DispatchQueue.main.async {
-                                guard let strongSelf = self else { return }
-                                switch restoreResult {
-                                case .success:
-                                    strongSelf.showTimelineToast(message: "公开失败，原日记已恢复私密")
-                                case .failure:
-                                    strongSelf.showTimelineToast(message: BearyRepeatedCopy.publishFailedRestoreFailed)
-                                }
-                            }
-                        }
-                    } else {
-                        let message: String
-                        if case .server(let code, _) = err, code == "rate_limited" { message = BearyRepeatedCopy.tooFrequentRetryLater }
-                        else if case .http(let status, _) = err, status == 429 { message = BearyRepeatedCopy.tooFrequentRetryLater }
-                        else { message = "切换失败，请重试" }
-                        strongSelf.showTimelineToast(message: message)
-                    }
-                    strongSelf.shakeVisibleTimelinePublishButton(entryId: entryId)
-                }
-            }
-        }
-    }
-
     /// 2026-11-11 改版：卡片右上角 ⋯ 菜单迁底部弹窗（BearyConfirmSheet；原文案/
-    /// 顺序/语义全保留）——编辑内容／修改权限／删除。编辑永久可改，不再按
+    /// 顺序/语义全保留）——编辑内容／删除。编辑永久可改，不再按
     /// 15 分钟门控（冲突清单第 4 条）。
-    /// 修改权限走原地球钮同一 handlePublishEntry 路径（含乐观落地、失败回滚、拒绝动效）；
     /// 删除走原删除回调同一路（容器确认流程不变）；iPad popover 锚点随迁移删去。
     private func presentTimelineMoreMenu(entry: Entry) {
         var actions: [BearyConfirmSheet.Action] = []
         actions.append(BearyConfirmSheet.Action(title: "编辑内容", style: .default) { [weak self] in
             self?.onEditEntry?(entry)
-        })
-        actions.append(BearyConfirmSheet.Action(title: "修改权限", style: .default) { [weak self] in
-            self?.handlePublishEntry(entry)
         })
         actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
             self?.onDeleteEntry?(entry)
@@ -6693,69 +6514,6 @@ class BearyTimelineViewController: UIViewController {
         // 审计-时间线：present 前统一守卫，已有弹窗时不叠页（筛子呈现留给 11b 气泡，本支不动）。
         guard presentedViewController == nil else { return }
         BearyConfirmSheet.show(from: self, title: "", message: nil, actions: actions)
-    }
-
-    /// 可见行单行重刷（.none，不播行动画、不重播已有元素动效）：按 currentSections
-    /// 定位该篇所在组行，仅行在视野内时刷。
-    private func reloadVisibleTimelineRow(entryId: String) {
-        let sections = currentSections()
-        for (sectionIndex, section) in sections.enumerated() {
-            guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
-            let path = tableIndexPath(forEntryRow: row, section: sectionIndex)
-            if tableView.indexPathsForVisibleRows?.contains(path) == true {
-                tableView.reloadRows(at: [path], with: .none)
-            }
-            return
-        }
-    }
-
-    /// 可见行 ⋯ 钮拒绝动效：摇头 + warning 震动（与卡片 playDenyShake 同口径）。
-    private func shakeVisibleTimelinePublishButton(entryId: String) {
-        let sections = currentSections()
-        for (sectionIndex, section) in sections.enumerated() {
-            guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
-            let path = tableIndexPath(forEntryRow: row, section: sectionIndex)
-            guard let cell = tableView.cellForRow(at: path) as? BearyTimelineCell else { return }
-            cell.playPublishDenyShake()
-            return
-        }
-    }
-
-    /// 翻转本地同步（removeDeletedEntry 式清理口径，改的是可见性不是删除）：
-    /// timeline/day 列表与日缓存里的副本就地改 isPublic/visibility/publishedAt；
-    /// visibility 未传时按 isPublic 派生 public/private。
-    /// 改动的日缓存同步写落盘；引用缓存清掉该篇（旧引用卡不按旧可见性渲染）。
-    private func applyVisibilityLocally(entryId: String, isPublic: Bool, publishedAt: Int?, visibility: String? = nil) {
-        // 审计 2026-11-02 第十节：成功回写 visibility。
-        // （行签名与 patchedEntries 的 visibility 补齐归时间线组，
-        // 本函数只保证三副本的可见性字段同步写回。）
-        for index in timelineEntries.indices where timelineEntries[index].id == entryId {
-            timelineEntries[index].isPublic = isPublic
-            timelineEntries[index].visibility = visibility ?? (isPublic ? "public" : "private")
-            if let publishedAt = publishedAt { timelineEntries[index].publishedAt = publishedAt }
-        }
-        for index in dayEntries.indices where dayEntries[index].id == entryId {
-            dayEntries[index].isPublic = isPublic
-            dayEntries[index].visibility = visibility ?? (isPublic ? "public" : "private")
-            if let publishedAt = publishedAt { dayEntries[index].publishedAt = publishedAt }
-        }
-        for key in dayEntriesCache.keys {
-            var list = dayEntriesCache[key] ?? []
-            var changed = false
-            for index in list.indices where list[index].id == entryId {
-                list[index].isPublic = isPublic
-                list[index].visibility = visibility ?? (isPublic ? "public" : "private")
-                if let publishedAt = publishedAt { list[index].publishedAt = publishedAt }
-                changed = true
-            }
-            if changed {
-                dayEntriesCache[key] = list
-                cacheDayEntries(key: key, entries: list)
-            }
-        }
-        if isPublic == false {
-            BearyDiaryCardCell.invalidateQuote(id: entryId)
-        }
     }
 
     @objc private func didTapStats() {

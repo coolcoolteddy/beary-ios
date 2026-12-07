@@ -173,9 +173,6 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         cell.onMoreRequested = { [weak self] _, _ in
             self?.onOpenEntry?(entry)
         }
-        cell.onPublishTapped = { [weak self] in
-            self?.onOpenEntry?(entry)
-        }
         cell.onInteractionChanged = { [weak self] changedEntryId, likeCount, likedByMe, bookmarkedByMe in
             guard let self = self,
                   let index = self.entries.firstIndex(where: { $0.id == changedEntryId }) else { return }

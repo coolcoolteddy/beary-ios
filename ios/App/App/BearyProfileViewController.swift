@@ -527,19 +527,10 @@ class BearyProfileViewController: UIViewController {
     /// 单篇是否计入“最新 3 篇 / 照片区”：排除私密占位、纯心情未写字项
     /// （无正文、无标题、无图、无引用）；他人页只计公开篇（服务端已过滤，
     /// 这里再守一道，isPublic 缺失按非公开算）。
-    /// 审计-个人页设置（与脚部模块 visibleEntries 统一口径）：非作者视角下
-    /// 仅好友篇只在互关时放行（isMutualFriend 恒为 false，见本页同名属性；
-    /// 2026-12-06 本地优先收窄：关注／好友全删，互关不再存在）。
     /// 服务端 scope 口径仍需抓包核对，App 侧不依赖服务端单点过滤。
     static func isProfileDiaryDisplayable(entry: Entry, isOwnProfile: Bool, isMutualFriend: Bool = false) -> Bool {
         if entry.placeholder == true { return false }
-        if isOwnProfile == false {
-            if entry.isFriendsOnly {
-                if !isMutualFriend { return false }
-            } else if entry.isPublic != true {
-                return false
-            }
-        }
+        if isOwnProfile == false, entry.isPublic != true { return false }
         let textValue = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let titleValue = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let hasImages = (entry.images ?? []).contains(where: { !$0.isEmpty })
@@ -564,13 +555,12 @@ class BearyProfileViewController: UIViewController {
     }
 
     /// 照片项：按所属日记时间倒序，同日记多图按原顺序；无图日记跳过。
-    /// 他人相册按公开态过滤；本人相册按作者权限处理，不过滤；
-    /// 仅好友篇只按互关门控。
+    /// 他人相册按公开态过滤；本人相册按作者权限处理，不过滤。
     /// 日记筛选（isProfileDiaryDisplayable）一字不动。
     static func profilePhotoItems(from entries: [Entry], isOwnProfile: Bool, isMutualFriend: Bool = false) -> [BearyProfilePhotoItem] {
         var items: [BearyProfilePhotoItem] = []
         for entryValue in sortedDisplayableDiaryEntries(from: entries, isOwnProfile: isOwnProfile, isMutualFriend: isMutualFriend) {
-            if !isOwnProfile, !entryValue.isFriendsOnly, entryValue.isPublic != true { continue }
+            if !isOwnProfile, entryValue.isPublic != true { continue }
             for imageKey in entryValue.images ?? [] {
                 if imageKey.isEmpty == false {
                     items.append(BearyProfilePhotoItem(entry: entryValue, imageKey: imageKey))
@@ -1063,18 +1053,6 @@ class BearyProfileViewController: UIViewController {
         return imageViewValue
     }()
 
-    private let publicCountLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 16))
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.ink
-        labelValue.text = "—"
-        return labelValue
-    }()
-
-    /// 统计行文字标签（v22 位移组用，故提为属性；原为 buildHeader 局部变量）。
-    private var publicTextLabel: UILabel?
 
     // MARK: - 页内顶栏（仅 modal 态显示；容器页态由容器顶栏承担，见 updateTopBarVisibility）
 
@@ -2064,18 +2042,19 @@ class BearyProfileViewController: UIViewController {
     /// 第 6 轮第 8 项：无 handle 时加入日期行改锚点。纵向约束二选一：
     /// 有 handle 时日期行居中贴 handle 行；无 handle 时日期行顶贴年龄行底 +8
     /// （年龄行塌掉时即城市行底 +8、签名底 +8，与改动前一字不差）、图标居中贴日期行
-    /// （不沿用已塌掉的 handle 行中心）；统计行锚点见 applyEmailRow。
+    /// （不沿用已塌掉的 handle 行中心）；回应墙锚点见 applyEmailRow。
     private lazy var joinedIconCenterYWithHandleConstraint: NSLayoutConstraint = joinedIconView.centerYAnchor.constraint(equalTo: handleLabel.centerYAnchor)
     private lazy var joinedLabelCenterYWithHandleConstraint: NSLayoutConstraint = joinedLabel.centerYAnchor.constraint(equalTo: handleLabel.centerYAnchor)
     private lazy var joinedLabelTopWithoutHandleConstraint: NSLayoutConstraint = joinedLabel.topAnchor.constraint(equalTo: birthdayContainer.bottomAnchor, constant: 8)
     private lazy var joinedIconCenterYWithoutHandleConstraint: NSLayoutConstraint = joinedIconView.centerYAnchor.constraint(equalTo: joinedLabel.centerYAnchor)
-    /// 无 handle 且有加入日期时统计行贴日期行下 12（与 #1252 改后的统计行距 12 一致，原支写 13 是旧值）。
-    private lazy var statsTopAfterJoinedConstraint: NSLayoutConstraint = publicCountLabel.topAnchor.constraint(equalTo: joinedLabel.bottomAnchor, constant: 12)
-    /// 回应墙贴统计行下方（F17 同款：隐藏时顶间隙归零）。
-    private lazy var wallTopConstraint: NSLayoutConstraint = wallContainer.topAnchor.constraint(equalTo: publicCountLabel.bottomAnchor, constant: 10)
+    /// 无 handle 且有加入日期时回应墙贴日期行下 22（原统计行 12 + 墙顶 10 合并）。
+    private lazy var wallTopAfterJoinedConstraint: NSLayoutConstraint = wallContainer.topAnchor.constraint(equalTo: joinedLabel.bottomAnchor, constant: 22)
+    /// 回应墙贴 handle 行下方（F17 同款：隐藏时顶间隙归零）。
+    private lazy var wallTopWithoutEmailConstraint: NSLayoutConstraint = wallContainer.topAnchor.constraint(equalTo: handleLabel.bottomAnchor, constant: 22)
 
     private func updateHeaderSpacing() {
-        wallTopConstraint.constant = wallContainer.isHidden ? 0 : 10
+        wallTopAfterJoinedConstraint.constant = wallContainer.isHidden ? 0 : 22
+        wallTopWithoutEmailConstraint.constant = wallContainer.isHidden ? 0 : 22
         // 模块容器已不在 header（见 refreshFooter），间距链里不再有它；
         // 标签距上一可见元素（墙 / 统计）恒为 16，见 tabsTopConstraint。
         tabsTopConstraint.constant = 16
@@ -2093,7 +2072,6 @@ class BearyProfileViewController: UIViewController {
     private var isModalTopBar = false
     private lazy var headerShareToGearConstraint: NSLayoutConstraint = headerShareButton.trailingAnchor.constraint(equalTo: gearButton.leadingAnchor, constant: -8)
     private lazy var headerShareToHeaderConstraint: NSLayoutConstraint = headerShareButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -16)
-    private lazy var statsTopWithoutEmailConstraint: NSLayoutConstraint = publicCountLabel.topAnchor.constraint(equalTo: handleLabel.bottomAnchor, constant: 12)
     private lazy var tableLeadingConstraint: NSLayoutConstraint = tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor)
     private lazy var tableTrailingConstraint: NSLayoutConstraint = tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
     private lazy var tableCenterXConstraint: NSLayoutConstraint = tableView.centerXAnchor.constraint(equalTo: view.centerXAnchor)
@@ -3091,11 +3069,7 @@ class BearyProfileViewController: UIViewController {
             modulesContainer.transform = .identity  // #257 脚部模块不跟 header 位移
             wallTitleLabel.transform = .identity
             wallTotalLabel.transform = .identity
-            publicCountLabel.transform = fullShift
-            publicTextLabel?.transform = fullShift
         } else {
-            publicCountLabel.transform = fullShift
-            publicTextLabel?.transform = fullShift
             tabsContainer.transform = fullShift
             modulesContainer.transform = .identity  // #257 脚部模块不跟 header 位移
             wallContainer.transform = fullShift
@@ -3227,7 +3201,6 @@ class BearyProfileViewController: UIViewController {
         headerView.addSubview(handleLabel)
         headerView.addSubview(joinedIconView)
         headerView.addSubview(joinedLabel)
-        headerView.addSubview(publicCountLabel)
         headerView.addSubview(signatureContainer)
         signatureContainer.addSubview(signatureLabel)
         headerView.addSubview(cityContainer)
@@ -3250,10 +3223,6 @@ class BearyProfileViewController: UIViewController {
         tabsContainer.addSubview(tabsUnderline)
         // 批 E（挪位后）：地图入口行不再进 header（行内子视图改在 refreshFooter
         // 里首次落位时接好）；按钮盖满整行保证热区，见 refreshFooter。
-
-        let publicTextLabelValue = makeStatTextLabel(text: "公开日记")
-        publicTextLabel = publicTextLabelValue
-        headerView.addSubview(publicTextLabelValue)
 
         NSLayoutConstraint.activate([
             coverHeightConstraint,
@@ -3377,15 +3346,10 @@ class BearyProfileViewController: UIViewController {
             joinedLabel.leadingAnchor.constraint(equalTo: joinedIconView.trailingAnchor, constant: 5),
             joinedLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerView.trailingAnchor, constant: -16),
 
-            statsTopWithoutEmailConstraint,
-            publicCountLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 16),
-            publicTextLabelValue.centerYAnchor.constraint(equalTo: publicCountLabel.centerYAnchor),
-            publicTextLabelValue.leadingAnchor.constraint(equalTo: publicCountLabel.trailingAnchor, constant: 4),
-            publicTextLabelValue.trailingAnchor.constraint(lessThanOrEqualTo: headerView.trailingAnchor, constant: -16),
+            wallTopWithoutEmailConstraint,
 
             wallContainer.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: BearySpace.lg),
             wallContainer.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -BearySpace.lg),
-            wallTopConstraint,
             // 弱化版（Li 2026-11-23 定）：单行静态汇总——标题左、总数右，
             // 无横滑表情行；容器底贴标题底 +12。
             wallTitleLabel.leadingAnchor.constraint(equalTo: wallContainer.leadingAnchor, constant: 14),
@@ -3444,16 +3408,6 @@ class BearyProfileViewController: UIViewController {
         coverHeightConstraint.constant = profileCoverHeight
         avatarImageView.layer.borderWidth = 3.5
         updateDynamicLayerColors()
-    }
-
-    private func makeStatTextLabel(text: String) -> UILabel {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.secondaryFont()
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.gray
-        labelValue.text = text
-        return labelValue
     }
 
     /// tableHeaderView 不参与自动布局：按当前宽度量一次拟合高度再回填。
@@ -3946,7 +3900,7 @@ class BearyProfileViewController: UIViewController {
             joinedIconLeadingWithHandleConstraint.isActive = false
             joinedIconLeadingWithoutHandleConstraint.isActive = true
             // 第 6 轮第 8 项：handle 行已塌掉，日期行不再居中贴它——顶贴签名底 +8，
-            // 图标居中贴日期行；统计行锚点在 applyEmailRow 里按日期行显隐定。
+            // 图标居中贴日期行；回应墙锚点在 applyEmailRow 里按日期行显隐定。
             joinedIconCenterYWithHandleConstraint.isActive = false
             joinedLabelCenterYWithHandleConstraint.isActive = false
             joinedLabelTopWithoutHandleConstraint.isActive = true
@@ -3965,16 +3919,6 @@ class BearyProfileViewController: UIViewController {
             joinedLabel.isHidden = true
             joinedIconView.isHidden = true
         }
-        // 116 数字文案规矩：统计数字与“公开日记”文字分属两个 label，
-        // 数据回来只改数字 label 本身；数字出现／变化时只淡入数字本身
-        // （setLabelTextFaded：alpha 0→1，不弹、不缩放、不重建整行），
-        // 同值不赋值不重播。
-        // 弱网顶部三态：篇数取不到时不写“—”，保留旧值（首载时即初始占位）；
-        // 旧口径在刷新回包缺篇数时把已显数字盖成“—”。
-        if let diaryCount = profileValue.diaryCount {
-            setLabelTextFaded(publicCountLabel, isDeleted ? "—" : "\(diaryCount)")
-        }
-
         // 头像：有图盖住首字母位，无图透出首字母（与列表页同款回退）；
         // 有图时的加载与失败回退走 startHeaderAvatarLoad（失败显式恢复首字母 + 出重试图标）。
         // 32 注销口径：已注销用户不下发头像，一律中性头像位（无图、无首字母、无重试），
@@ -4082,16 +4026,16 @@ class BearyProfileViewController: UIViewController {
     }
 
     /// 邮箱行：1:1 复刻后本人主页也不显示邮箱行（网页个人主页无邮箱行），
-    /// 他人同样不显示。统计行恒贴 handle 下 13，不再被邮箱行下推。
+    /// 他人同样不显示。回应墙恒贴 handle 下 22，不再被邮箱行下推。
     private func applyEmailRow() {
-        // 第 6 轮第 8 项：无 handle 且有加入日期时，统计行贴日期行下 12，
-        // 不再贴已塌掉的 handle 行下 12；其余情况仍贴 handle 下 12。
+        // 第 6 轮第 8 项：无 handle 且有加入日期时，回应墙贴日期行下 22，
+        // 不再贴已塌掉的 handle 行下 22；其余情况仍贴 handle 下 22。
         if handleLabel.isHidden && !joinedLabel.isHidden {
-            statsTopWithoutEmailConstraint.isActive = false
-            statsTopAfterJoinedConstraint.isActive = true
+            wallTopWithoutEmailConstraint.isActive = false
+            wallTopAfterJoinedConstraint.isActive = true
         } else {
-            statsTopWithoutEmailConstraint.isActive = true
-            statsTopAfterJoinedConstraint.isActive = false
+            wallTopWithoutEmailConstraint.isActive = true
+            wallTopAfterJoinedConstraint.isActive = false
         }
     }
 
@@ -5070,11 +5014,6 @@ class BearyProfileViewController: UIViewController {
         // 2026-11-21 日期完全本地化：走共享 helper（中文 M月d日，与卡片同口径）。
         let metaDate = BearyLocalizedDate.dateFromComponents(year: history.year, month: month, day: day, timeZone: BearyLocalizedDate.gmt8) ?? Date()
         var meta = BearyLocalizedDate.yearMonthDayString(from: metaDate, timeZone: BearyLocalizedDate.gmt8)
-        if isOwnProfile {
-            // 可见性三档实标：仅好友不再误标私密。
-            let visValue = BearyVisibility.current(for: main)
-            meta += " · \(BearyVisibility.title(for: visValue))"
-        }
         thisDayMetaLabel.text = meta
         // 标题行已去掉口径：空标题时整行标题不渲染（不再用 personalTitle 的正文
         // 摘要回退充当标题、与下方正文摘要重复）；有标题的旧日记照常显示。
@@ -6236,10 +6175,6 @@ class BearyProfileViewController: UIViewController {
 
     private func applyRandomEntryContent(_ entry: Entry) {
         var meta = personalDateString(timestampMs: entry.createdAt)
-        if isOwnProfile {
-            // 可见性三档实标（与那年今日主卡同口径，不再用公开／私密二值）。
-            meta += " · " + BearyVisibility.title(for: BearyVisibility.current(for: entry))
-        }
         randomMetaLabel.text = meta
         // 空标题时整行标题不渲染（同那年今日主卡；不再用摘要回退充当标题）。
         let randomTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -9112,8 +9047,7 @@ class BearyProfileViewController: UIViewController {
     /// C4 详情往返只传变化：编辑/可见性变化按 id 原地更新，不重走
     /// loadProfile + loadTab 整页重拉（旧 reloadProfile）。diary/
     /// saved/照片溢出/模块语料四处模型同改；展示行只刷受影响的一行，
-    /// 滚动位置不动；公开 ↔ 非公开翻转时“公开日记”计数 ±1 并同步写回
-    /// 本人页快照；图片/可见性变了时照片墙基础重算；地图子页在
+    /// 滚动位置不动；图片/可见性变了时照片墙基础重算；地图子页在
     /// 栈上时按 id 转发。只读返回不调本方法。
     func applyEditedEntry(_ entry: Entry) {
         guard let entryId = entry.id else { return }
@@ -9162,15 +9096,6 @@ class BearyProfileViewController: UIViewController {
             presentedPhotosVC?.applyEditedEntry(entry)
             return
         }
-        // 公开 ↔ 非公开翻转时“公开日记”计数 ±1（header 用 diaryCount）。
-        if let old = oldEntry, !profileDeleted,
-           (old.isPublic == true) != (entry.isPublic == true),
-           var p = profile {
-            let delta = entry.isPublic == true ? 1 : -1
-            p.diaryCount = max(0, (p.diaryCount ?? 0) + delta)
-            profile = p
-            setLabelTextFaded(publicCountLabel, p.diaryCount.map { "\($0)" } ?? "—")
-        }
         // 个人页快照同步写回（首屏成功回包即写盘同口径，本人与他人同口径、
         // 按目标分桶）：冷启动快照里的旧字段不得复活；只写变了的 tab。
         if let bucket = profileCacheBucket(),
@@ -9213,13 +9138,11 @@ class BearyProfileViewController: UIViewController {
 
     /// 乐观删除回滚位点（本批 ①）：remove 时记下的原位；失败时
     /// restoreDeletedEntry 按位插回（各 index 为 nil 表示当时不在该表）。
-    /// diaryCountDecremented 记公开计数是否 -1 过（公开篇才 -1，私密篇不动）。
     struct ProfileDeleteRemoval {
         let diaryIndex: Int?
         let savedIndex: Int?
         let photoOverflowIndex: Int?
         let modulesIndex: Int?
-        let diaryCountDecremented: Bool
         let mapRemoval: BearyDiaryMapViewController.MapDeleteRemoval?
         let photosRemoval: BearyProfilePhotosViewController.PhotosDeleteRemoval?
     }
@@ -9230,20 +9153,11 @@ class BearyProfileViewController: UIViewController {
     /// 乐观删除（本批 ①）：返回摘行前的原位供失败回滚；调用方忽略返回值时行为不变。
     @discardableResult
     func removeDeletedEntry(entryId: String) -> ProfileDeleteRemoval {
-        // 乐观回滚位点：摘行前先记各表原位与公开计数是否会 -1。
+        // 乐观回滚位点：摘行前先记各表原位。
         let diaryIndex = diaryEntries.firstIndex(where: { $0.id == entryId })
         let savedIndex = savedEntries.firstIndex(where: { $0.id == entryId })
         let photoOverflowIndex = photoOverflowEntries.firstIndex(where: { $0.id == entryId })
         let modulesIndex = modulesCorpus.firstIndex(where: { $0.id == entryId })
-        let diaryCountDecremented = !profileDeleted
-            && (diaryEntries.first(where: { $0.id == entryId }).map { $0.isPublic == true } ?? false)
-        // C4：删帖同步调“公开日记”计数（公开篇才 -1，私密篇不动），
-        // 与 applyEditedEntry 的翻转计数同口径；子页在栈上时按 id 转发。
-        if diaryCountDecremented, var p = profile {
-            p.diaryCount = max(0, (p.diaryCount ?? 0) - 1)
-            profile = p
-            setLabelTextFaded(publicCountLabel, p.diaryCount.map { "\($0)" } ?? "—")
-        }
         let mapRemoval = presentedMapVC?.removeDeletedEntry(entryId: entryId)
         let photosRemoval = presentedPhotosVC?.removeDeletedEntry(entryId: entryId)
         diaryEntries.removeAll { $0.id == entryId }
@@ -9253,14 +9167,14 @@ class BearyProfileViewController: UIViewController {
         photoOverflowEntries.removeAll { $0.id == entryId }
         modulesCorpus.removeAll { $0.id == entryId }
         guard isViewLoaded else {
-            return ProfileDeleteRemoval(diaryIndex: diaryIndex, savedIndex: savedIndex, photoOverflowIndex: photoOverflowIndex, modulesIndex: modulesIndex, diaryCountDecremented: diaryCountDecremented, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
+            return ProfileDeleteRemoval(diaryIndex: diaryIndex, savedIndex: savedIndex, photoOverflowIndex: photoOverflowIndex, modulesIndex: modulesIndex, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
         }
         tableView.reloadData()
-        return ProfileDeleteRemoval(diaryIndex: diaryIndex, savedIndex: savedIndex, photoOverflowIndex: photoOverflowIndex, modulesIndex: modulesIndex, diaryCountDecremented: diaryCountDecremented, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
+        return ProfileDeleteRemoval(diaryIndex: diaryIndex, savedIndex: savedIndex, photoOverflowIndex: photoOverflowIndex, modulesIndex: modulesIndex, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
     }
 
     /// 乐观删除失败回滚（本批 ①）：按原位插回各表（已在时不动，防重复恢复），
-    /// 公开计数 +1 复位，子页在栈上时同样按位插回，再整表重载。
+    /// 子页在栈上时同样按位插回，再整表重载。
     func restoreDeletedEntry(_ entry: Entry, removal: ProfileDeleteRemoval) {
         guard let entryId = entry.id else { return }
         if let idx = removal.diaryIndex, !diaryEntries.contains(where: { $0.id == entryId }) {
@@ -9274,11 +9188,6 @@ class BearyProfileViewController: UIViewController {
         }
         if let idx = removal.modulesIndex, !modulesCorpus.contains(where: { $0.id == entryId }) {
             modulesCorpus.insert(entry, at: min(idx, modulesCorpus.count))
-        }
-        if removal.diaryCountDecremented, var p = profile {
-            p.diaryCount = (p.diaryCount ?? 0) + 1
-            profile = p
-            setLabelTextFaded(publicCountLabel, p.diaryCount.map { "\($0)" } ?? "—")
         }
         if let mapRemoval = removal.mapRemoval {
             presentedMapVC?.restoreDeletedEntry(entry, removal: mapRemoval)
@@ -9707,13 +9616,6 @@ class BearyProfileViewController: UIViewController {
         }
     }
 
-    private func handleCellShare(entry: Entry) {
-        // 门控／拼链／组 items／兜底全在共享入口 BearyDiaryShare 里一次写好；
-        // 此处只定锚点（view 中心、无箭头）与占用态 toast 文案。
-        // 审计 P0-4：公开态门控（私密篇不放行分享/回应）在共享入口内。
-        BearyDiaryShare.present(entry: entry, from: self, anchor: .centered(in: view, permittedArrowDirections: []), occupiedMessage: NSLocalizedString("share.link_copied", comment: ""))
-    }
-
     private func handleCellEmoteAdd(entry: Entry) {
         guard requireLoginForCellAction() else { return }
         // 2026-12-06 本地优先收窄：回应留着给自己用（小熊回应＝表情回应）；
@@ -9921,8 +9823,7 @@ class BearyProfileViewController: UIViewController {
                                 strongSelf.onOpenEntry?(fetched)
                             }
                         } else {
-                            // 10a：回退提示按档区分——仅好友来源显定版句，私密档文案不动。
-                            strongSelf.presentSimpleAlert(message: fetched.isFriendsOnly ? "该日记仅好友可见" : "该日记已设为私密")
+                            strongSelf.presentSimpleAlert(message: "该日记已设为私密")
                         }
                     case .failure:
                         strongSelf.presentSimpleAlert(message: BearyRepeatedCopy.quotedEntryDeleted)
@@ -10230,7 +10131,6 @@ extension BearyProfileViewController: UITableViewDataSource, UITableViewDelegate
         )
         cellValue.onLike = { [weak self] in self?.handleCellLike(entry: entryValue) }
         cellValue.onBookmark = { [weak self] in self?.handleCellBookmark(entry: entryValue) }
-        cellValue.onShare = { [weak self] in self?.handleCellShare(entry: entryValue) }
         cellValue.onContextMenuEdit = { [weak self] in self?.onEditEntry?(entryValue) }
         cellValue.onContextMenuDelete = { [weak self] in self?.onDeleteEntry?(entryValue) }
         cellValue.onMoreRequested = { [weak self] entryValue, sourceView in
