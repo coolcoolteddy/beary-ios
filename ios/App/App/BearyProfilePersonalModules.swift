@@ -98,6 +98,7 @@ enum BearyProfilePersonalLogic {
         let totalChars = entries.reduce(0) { $0 + ($1.content ?? "").count }
         // 2 小时桶。
         var slotCounts = [Int: Int](minimumCapacity: 12)
+        var moodCounts: [String: Int] = [:]
         var weatherCounts: [String: Int] = [:]
         var writtenDays = Set<Date>()
         for entry in entries {
@@ -105,6 +106,7 @@ enum BearyProfilePersonalLogic {
             let date = Date(millisecondsSince1970: createdAt)
             let hour = calendar.component(.hour, from: date)
             slotCounts[(hour / 2) * 2, default: 0] += 1
+            if let key = BearyText.firstMoodKey(in: entry.content ?? "") { moodCounts[key, default: 0] += 1 }
             if let weather = entry.weather, !weather.isEmpty { weatherCounts[weather, default: 0] += 1 }
             if let dayStart = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) {
                 writtenDays.insert(dayStart)
@@ -132,9 +134,9 @@ enum BearyProfilePersonalLogic {
             totalChars: totalChars,
             bestSlotStartHour: bestSlot,
             currentStreakDays: currentStreak(from: now, writtenDays: writtenDays, calendar: calendar),
-            // 2026-11-21 entry.mood 字段删除：最常心情的数据源没了，恒为 nil，
-            // 调用方按无心情处理（心情行隐藏）；统计行本身是否彻底移除由主代理定。
-            topMoodKey: nil,
+            // 2026-11-21 最常心情改从正文 [mood:] 记号里算：每篇取正文首枚
+            // 白名单内记号算一票（BearyText.firstMoodKey），不再依赖 entry.mood。
+            topMoodKey: topKey(moodCounts),
             topWeatherKey: topKey(weatherCounts)
         )
     }
