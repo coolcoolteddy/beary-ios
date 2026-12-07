@@ -1738,12 +1738,17 @@ final class BearyLANSync: BearySyncTransport {
                     }
                     // Adopt first, then report: adoption swaps onFailed to
                     // the disconnect handler, and completeOnce guards the
-                    // caller against a failure racing in between.
-                    completeOnce(.success(connection))
+                    // caller against a failure racing in between. (Adoption
+                    // must precede the success report: isAvailable reads
+                    // currentConnection, so reporting first lets a caller
+                    // observe success while the client still looks
+                    // unavailable — testLoopbackFetchEntriesIntoRealMergePath
+                    // failed exactly that way on a loaded runner.)
                     self.adoptConnection(
                         connection, peerDeviceId: peerDeviceId,
                         peerDeviceName: payload["peerDeviceName"] as? String
                     )
+                    completeOnce(.success(connection))
                 case .failure(let error):
                     connection.close()
                     completeOnce(.failure(error))
