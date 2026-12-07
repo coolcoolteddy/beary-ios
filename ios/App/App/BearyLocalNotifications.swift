@@ -3,9 +3,7 @@ import UserNotifications
 import UIKit
 
 /// 本地通知（2026-11-08 新增）：纯本机 UNUserNotificationCenter，不走后端、不需 $99 账号。
-/// 四种：每晚写日记提醒 / 那年今日 / 过去的自己送达 / 私信未读。
-/// 私信未读是事件型（后台刷新拉到新未读才发一条），不进下面的定时重算；
-/// 其余三种按本地数据定时重算。
+/// 三种：每晚写日记提醒 / 那年今日 / 过去的自己送达，按本地数据定时重算。
 /// 刷新幂等：按本地数据 + 开关重算，失效的待发送一律清掉再重排。
 /// 文案为初稿，Li 定夺后可改（见 PR 说明）。
 /// 已知局限：判定只读本机日文件；发布后单篇落盘是异步拉取（upsertPublished），
@@ -21,7 +19,6 @@ final class BearyLocalNotifications: NSObject {
         case dailyReminder
         case pastDay
         case pastSelfDelivery
-        case dmUnread
 
         var defaultsKey: String { "beary.localNotifications.\(rawValue)" }
 
@@ -31,19 +28,16 @@ final class BearyLocalNotifications: NSObject {
             case .dailyReminder: return "写日记提醒"
             case .pastDay: return "那年今日"
             case .pastSelfDelivery: return "留给明年的自己"
-            case .dmUnread: return NSLocalizedString("local_notifications.dm_unread.title", comment: "")
             }
         }
 
         /// 专属通知音效（Sounds/*.wav，音乐盒风；与 App 内 UI 音效同系但各不相同）。
         /// 通知音效不跟 App 内「音效」开关：响不响由系统静音键与本种类的通知开关定。
-        /// notif_dm.wav 暂与每日提醒同音（待配专属私信音后直接换文件，不改代码）。
         var soundFileName: String {
             switch self {
             case .dailyReminder: return "notif_daily.wav"
             case .pastDay: return "notif_pastday.wav"
             case .pastSelfDelivery: return "notif_pastself.wav"
-            case .dmUnread: return "notif_dm.wav"
             }
         }
     }
@@ -58,11 +52,6 @@ final class BearyLocalNotifications: NSObject {
     private static func dailyIdentifier(forDayKey dayKey: String) -> String { dailyIdentifierPrefix + dayKey }
     private static let pastDayIdentifier = "beary.local.past-day"
     private static let pastSelfPrefix = "beary.local.pastself-"
-
-    /// 私信未读提醒 id：走 beary.background-refresh. 前缀（与广场新提醒同款），
-    /// 不进 beary.local. 前缀——重算的差分清理只清 beary.local. 待发送，1 秒后
-    /// 即触发的这条事件提醒不得被重算吞掉；关开关时仍由 cancelKinds 按本 id 清掉。
-    static let dmUnreadIdentifier = "beary.background-refresh.dm-unread"
 
     private static let dailyHour = 21
     /// 每晚提醒提前排几晚：7 晚（覆盖一周）。久未打开的 App 后台刷新会被
@@ -127,7 +116,7 @@ final class BearyLocalNotifications: NSObject {
     // MARK: - 开关
 
     /// 开关默认值：无已存值时一律关（2026-11-21 首篇弹窗改法：弹窗只问写作提醒，
-    /// 其余三项不再默认开启，留给用户在设置里按需打开）。已存值一律不动，不重置、
+    /// 其余两项不再默认开启，留给用户在设置里按需打开）。已存值一律不动，不重置、
     /// 不覆盖；老用户之前手动改过的开关保持原样。
     func isEnabled(_ kind: Kind) -> Bool {
         if UserDefaults.standard.object(forKey: kind.defaultsKey) == nil { return false }
@@ -136,14 +125,13 @@ final class BearyLocalNotifications: NSObject {
 
     func setEnabled(_ enabled: Bool, for kind: Kind) {
         UserDefaults.standard.set(enabled, forKey: kind.defaultsKey)
-        // 设置同步（2026-12-07）：白名单外的种类（如私信未读）在 noteLocalChange 里忽略。
         BearySettingsSync.shared.noteLocalChange(key: kind.defaultsKey)
         refreshAll(force: true)
     }
 
     /// 一次性迁移（#2076 后补）：旧默认开时代收过提醒的老用户，无已存值时继续收。
     /// 判定用两个事实：① 弹过首篇弹窗（firstEntryPromptShownKey）；② 当前已授权
-    /// （.authorized／.provisional）。旧弹窗点“好”只请求授权、不写开关值，四项默认开，
+    /// （.authorized／.provisional）。旧弹窗点“好”只请求授权、不写开关值，三项默认开，
     /// 所以同时满足这两条的老用户就是之前在收提醒的人；没弹过弹窗的新用户、拒绝授权
     /// 的用户都不符合。只写无已存值的种类；已存值（手动改过开关）一律不动。
     /// 待发送请求不作判定信号：每日提醒只排当晚一条、到期／留话只在有待办事件时才有
@@ -267,8 +255,6 @@ final class BearyLocalNotifications: NSObject {
             content.body = NSLocalizedString("local_notifications.past_day.test_body", comment: "")
         case .pastSelfDelivery:
             content.body = NSLocalizedString("local_notifications.past_self.test_body", comment: "")
-        case .dmUnread:
-            content.body = NSLocalizedString("local_notifications.dm_unread.test_body", comment: "")
         }
         content.sound = UNNotificationSound(named: UNNotificationSoundName(kind.soundFileName))
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
@@ -379,7 +365,6 @@ final class BearyLocalNotifications: NSObject {
         case dailyReminder
         case entry(String)
         case pastDay
-        case dmConversations
     }
 
     /// 最近一次排程失败的记录（第 25 轮 61：add 回调记下；下次 refreshAll
@@ -416,9 +401,6 @@ final class BearyLocalNotifications: NSObject {
             BearyLog.debug(tag: "BearyLocalNotifications", message: "past-self store corrupt; keeping scheduled notifications")
             return
         }
-        // 私信未读是事件型，不排定时提醒：只由后台刷新拉到新未读时即时发一条
-        //（见 BearyBackgroundRefresh.refreshDMs）；关了开关时上面的 cancelKinds
-        // 仍会按 dmUnreadIdentifier 清掉待发送的。
         var desired: [DesiredRequest] = []
 
         // 1. 每晚写日记提醒：接下来 7 晚 21:00（本地时间），每天一条独立标识；
@@ -512,7 +494,6 @@ final class BearyLocalNotifications: NSObject {
         case .dailyReminder: return id.hasPrefix(dailyIdentifierPrefix)
         case .pastDay: return id == pastDayIdentifier || id.hasPrefix(pastDayIdentifier + "-")
         case .pastSelfDelivery: return id.hasPrefix(pastSelfPrefix)
-        case .dmUnread: return id == dmUnreadIdentifier
         }
     }
 
@@ -563,8 +544,7 @@ final class BearyLocalNotifications: NSObject {
     // willPresent 负责，点按由 SceneDelegate 的 didReceive 转发到这里）
 
     /// 点按落点：写日记提醒进编辑器；留话送达进对应单篇（仍走
-    /// gotoEntry 的拉取＋可见性门）；那年今日进个人页（那年今日模块所在页）；
-    /// 私信未读进消息页。
+    /// gotoEntry 的拉取＋可见性门）；那年今日进个人页（那年今日模块所在页）。
     private static func openTarget(_ target: NotificationTarget) {
         guard let chrome = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
@@ -647,8 +627,6 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
                       let message = messages.first(where: { $0.id == messageId }),
                       message.revokedAtMs == nil else { return nil }
                 return .entry(entryId)
-            case .dmUnread:
-                return .dmConversations
             }
         }()
         guard let target = target else { return }
