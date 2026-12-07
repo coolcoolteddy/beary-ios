@@ -669,7 +669,6 @@ final class BearyChromeViewController: UIViewController {
     private var ink: UIColor { BearyColors.ink }
     private var gray: UIColor { BearyColors.gray }
     private var bearyOrange: UIColor { BearyColors.orange }
-    private var bearyBlue: UIColor { BearyColors.blue }
 
     /// 玻璃本体：iOS 26+ 为 UIGlassEffect，低版本降级系统毛玻璃；调用点一律不新增玻璃视图。
     /// 范围（视觉清单第 12 项）：本 helper 只允许用在栏（顶栏 / 底栏衬底），不再用于其他地方。
@@ -4092,10 +4091,6 @@ final class BearyChromeViewController: UIViewController {
     /// （全屏 nav＋EdgeDismiss，正常推入）。
     private func presentLetterPage(_ vc: BearyLetterViewController) {
         self.letterEdgeDismiss = presentFullscreenNav(root: vc, from: topmostViewController()).edgeDismiss
-    }
-
-    @objc private func didTapUserProfileClose() {
-        dismiss(animated: BearyMotion.animated(true))
     }
 
     /// R22-A1：详情单篇请求的发起身份快照——日记 ID、账号、会话代次。
