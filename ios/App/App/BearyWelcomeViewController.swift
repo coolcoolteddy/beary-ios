@@ -583,11 +583,11 @@ final class BearyWelcomeViewController: UIViewController {
 
     // MARK: - 取消钮
 
-    /// 取消钮（2026-11-28：有账号时点「添加账号」进登录页无处可退——欢迎页
+    /// 取消钮（2026-11-28：已有登录会话时进登录页（过期重登）无处可退——欢迎页
     /// 没有关闭入口，唯一出口是游客链接（点了即游客态）。仅已有登录会话时
-    /// 显示（添加账号／过期重登入口），未登录直登不加（游客链接即那里的出口）。
+    /// 显示，未登录直登不加（游客链接即那里的出口）。
     /// 样式走现成关闭圆钮（surface2 底 32 圆钮＋icon_close，与全站关闭口径一致，
-    /// 热区由父类扩到 44）；点按走容器 onCancelled（守卫恢复＋dismiss，调用点已接好）。
+    /// 热区由父类扩到 44）；点按走容器 onCancelled（只关登录页，调用点已接好）。
     /// 挂在容器 view 上（不在卡片里）：卡片上滑后钮仍在左上角，不随卡片移走。
     private func buildCancelButton() {
         guard SessionManager.shared.currentUser != nil else { return }

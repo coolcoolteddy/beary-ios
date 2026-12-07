@@ -279,9 +279,9 @@ enum KeyboardInset {
 // MARK: - 登录成功／取消收尾共享
 
 /// 登录成功／取消收尾共享（可复用资源第十六批第 5 项）：
-/// 登录页 onLoggedIn 原在四处各写一套同一组收尾——解 arm → 关登录页 →
-/// refreshMe 立新态 → 主线程跑各页后续动作；onCancelled 原在五处各写同一两行
-/// （恢复原会话 → 关登录页）。各页差异只在三处，本 helper 不动它们：
+/// 登录页 onLoggedIn 原在四处各写一套同一组收尾——关登录页 →
+/// refreshMe 立新态 → 主线程跑各页后续动作；onCancelled 原在五处各写同一行
+/// （关登录页）。各页差异只在三处，本 helper 不动它们：
 /// - refreshMe 是否等 dismiss 完成再发：设置页／主登录路等，盲盒／许愿墙与 dismiss 并行；
 /// - 邀请绑定 toast 的落点与时机：各页自己的 view／showToast／拼串／暂存；
 /// - 后续动作（loadInitial／补投／意图消费／引导）作闭包传入。
@@ -299,7 +299,6 @@ enum BearyLoginFinish {
         refreshAfterDismiss: Bool = false,
         followUp: @escaping (_ referralText: String?, _ toastText: String?) -> Void
     ) {
-        SessionManager.shared.completeAccountAddSession()
         let refresh = {
             SessionManager.shared.refreshMe { _ in
                 DispatchQueue.main.async {
@@ -325,10 +324,9 @@ enum BearyLoginFinish {
         }
     }
 
-    /// 登录取消收尾：恢复原会话（未 arm 时空操作）→ 关登录页。
-    /// loginVC 已释放时只跳过 dismiss，恢复照走。
+    /// 登录取消收尾：只关登录页。
+    /// loginVC 已释放时是空操作。
     static func cancel(loginVC: UIViewController?) {
-        SessionManager.shared.cancelAccountAddSession()
         loginVC?.dismiss(animated: BearyMotion.animated(true), completion: nil)
     }
 }
@@ -1426,7 +1424,7 @@ final class BearyImageLoader {
     /// （内存 + 磁盘）前再次校验代次，代次已变即弃写不落盘。磁盘落盘的
     /// 校验与写入在 diskWriteLock 同一临界区内完成（见 writeDisk），
     /// purge 的代次推进与目录删除在同一锁内，两者互斥、窗口闭合。
-    /// 切换账号不推进代次（旧桶磁盘保留、切回可复用，见 setAccount 注释）。
+    /// 换账号不推进代次（旧桶磁盘保留、重登原账号可复用，见 setAccount 注释）。
     private let generationLock = NSLock()
     private var generations: [String: UInt64] = [:]
 
@@ -1519,11 +1517,11 @@ final class BearyImageLoader {
         }
     }
 
-    /// 账号隔离 4 号：切换账号桶。内存键与磁盘目录均含账号维度，
+    /// 账号隔离 4 号：换账号桶。内存键与磁盘目录均含账号维度，
     /// 键一变旧账号条目即不可达（见 memoryKey），此处不再全清内存：
-    /// 切回原账号时内存仍热、头像即画，不再每次切号都从头加载；
+    /// 重登原账号时内存仍热、头像即画，不再每次换号都从头加载；
     /// 内存占用仍受 NSCache cost/count 上限约束。旧账号磁盘目录保留
-    ///（切回可复用），退出时的磁盘删除走 purgeAccount(_:)
+    ///（重登可复用），退出时的磁盘删除走 purgeAccount(_:)
     ///（SessionManager 退出/401 路径，那里仍全清内存）。
     func setAccount(_ id: Int?) {
         // 第七轮 #6：读-改-写在同一把锁内完成。
