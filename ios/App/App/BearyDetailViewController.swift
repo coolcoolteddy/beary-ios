@@ -566,11 +566,6 @@ final class BearyDetailViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
-        // 离线保存清单预热（仅作者本人）：⋯ 菜单里的“已保存？”只读内存缓存，
-        // 清单读盘在后台提前做，不在开菜单那一刻读盘。
-        if isAuthor {
-            BearyOfflineSaveManager.shared.warmManifestCache()
-        }
     }
 
     deinit {
@@ -2200,7 +2195,7 @@ final class BearyDetailViewController: UIViewController {
     }
 
     private func refreshAuthorActions() {
-        // 2026-10-31：⋯ 显隐——本人卡（编辑／快照／离线保存／删除）显；
+        // 2026-10-31：⋯ 显隐——本人卡（编辑／快照／删除）显；
         // 2026-12-06 本地优先收窄：他人公开卡的举报／拉黑菜单已删，⋯ 只给本人显；
         // 游客与占位态无菜单项，藏。
         // 2026-11-12：⋯ 已在顶栏，显隐只改 moreButton，作者行不再缩进。
@@ -2915,7 +2910,7 @@ final class BearyDetailViewController: UIViewController {
     }
 
     /// 2026-11-11 详情 ⋯ 菜单迁底部弹窗（BearyConfirmSheet；原 actionSheet 文案/
-    /// 顺序/语义全保留）：本人篇 编辑／快照／离线保存／删除。游客无菜单（⋯ 已藏）。
+    /// 顺序/语义全保留）：本人篇 编辑／快照／删除。游客无菜单（⋯ 已藏）。
     /// 2026-12-06 本地优先收窄：举报／拉黑与“修改权限”整段删掉（可见性已死）。
     /// 点赞／收藏／分享是互动，仍在底部操作行，不进菜单。
     /// 编辑时限（2026-11-18 Li 定版）：非 Plus 发布后 1 小时内可改，超过 1 小时只能 Plus 改；
@@ -2933,36 +2928,6 @@ final class BearyDetailViewController: UIViewController {
                 guard let self = self else { return }
                 self.presentSnapshotList()
             })
-            // 第二批体验检查第 6 项：本人主动离线保存（仅作者本人）——
-            // 文字 JSON 与原图字节另存 Application Support 持久目录，
-            // 不走 24h/200MB 的 Caches 缓存、不参与淘汰；已保存时改取消。
-            if let entryId = entry.id, !entryId.isEmpty {
-                // 内存缓存里的保存态（进页时已后台预热；未读到时按未保存出“离线保存”，
-                // 点按重存是幂等的，不丢内容）。
-                let saved = BearyOfflineSaveManager.shared.cachedIsSaved(entryId: entryId) ?? false
-                actions.append(BearyConfirmSheet.Action(title: saved ? "取消离线保存" : "离线保存", style: saved ? .destructive : .default) { [weak self] in
-                    guard let self = self else { return }
-                    if saved {
-                        BearyOfflineSaveManager.shared.remove(entryId: entryId) { [weak self] removed in
-                            guard let self = self else { return }
-                            BearyToast.show(in: self.view, message: removed ? NSLocalizedString("offline_save.cancel_success", comment: "") : NSLocalizedString("offline_save.cancel_failed", comment: ""))
-                        }
-                    } else {
-                        BearyOfflineSaveManager.shared.save(entry: self.entry) { result in
-                            switch result {
-                            case .success(let outcome):
-                                if outcome.failedKeys.isEmpty {
-                                    BearyToast.show(in: self.view, message: "已离线保存")
-                                } else {
-                                    BearyToast.show(in: self.view, message: "已离线保存，部分图片下载失败")
-                                }
-                            case .failure:
-                                BearyToast.show(in: self.view, message: "离线保存失败，请重试")
-                            }
-                        }
-                    }
-                })
-            }
             actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
                 guard let self = self else { return }
                 self.onDelete?(self.entry)

@@ -2,7 +2,7 @@ import Foundation
 
 /// snake_case JSON 编解码共享入口：落盘 JSON 与服务端字段口径只剩一处说了算。
 ///
-/// 此前 BearyEntrySyncStore／BearyTrashSyncStore／BearyOfflineSaveStore 各自手写
+/// 此前 BearyEntrySyncStore／BearyTrashSyncStore 各自手写
 /// makeEncoder／makeDecoder 工厂（逐字相同），BearyAPI init 里另有一份 inline 版，
 /// 现全部改走这里。编码用 convertToSnakeCase、解码用 convertFromSnakeCase，
 /// 与 BearyAPI 解码端配对，往返不丢字段。
