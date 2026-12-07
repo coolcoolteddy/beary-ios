@@ -1,0 +1,924 @@
+import CryptoKit
+import Foundation
+import Network
+import Security
+import UIKit
+
+// ===== LAN sync piece 1: pairing =====
+//
+// First-time pairing between two devices that share one beary account:
+// one device shows a 6-digit code, the other types it. The code only
+// authenticates the first handshake; after that both sides hold a random
+// 256-bit PSK in the Keychain and recognise each other automatically.
+//
+// Wire shape (WWDC 2019 Advances in Networking model):
+//   code -> HKDF-SHA256 -> temporary TLS-PSK -> one encrypted handshake ->
+//   random 256-bit PSK exchanged -> stored per (accountId + peer device ID).
+// The temporary PSK is derived from the code alone (fixed salt/info), so the
+// joining side needs nothing but the code to connect.
+//
+// SPIKE-5 TIGHTENING (corrects DESIGN.md section 10 item 5, whose "risk
+// acceptable" is wrong -- 5 minutes + one-time use bounds the window but not
+// the number of guesses inside it):
+//   1. At most 5 failed attempts per code, then the code is void and must be
+//      regenerated (failure counts per code, not per peer -- an attacker can
+//      reconnect under a new peer ID).
+//   2. Failure backoff: each failed attempt delays the next one (1s, 2s, 4s,
+//      8s, capped at 16s).
+//   3. At most 2 concurrent uncompleted pairing handshakes; extras are
+//      refused outright.
+//   4. The code-displaying side surfaces the failure count (pairingFailureCount
+//      + onPairingFailureCountChanged + log lines); at the limit it says the
+//      code is void and a new one is needed -- never a bare "pairing failed".
+//   5. Pairing NEVER starts a full sync by itself. The result carries
+//      awaitingSyncConfirmation = true; the routing piece must ask the user
+//      before the first full sync runs.
+//
+// Keychain storage follows BearyAccountVault.swift exactly: same service
+// (com.teddyhn.beary.account-vault), kSecClassGenericPassword, JSON-encoded
+// record, accessibleAfterFirstUnlockThisDeviceOnly, SecItemAdd with
+// SecItemUpdate on duplicate. It uses its own account prefix ("beary.lan.")
+// so the vault's loadAll (which only recognises "beary.acct.") never mistakes
+// a pairing record for an account. Pairing records are keyed by
+// accountId + peer device ID, and store the peer's accountId at pairing time:
+// if the other side later switches accounts, the pairing is invalid and must
+// be redone. Unpairing deletes the local PSK; the other side can no longer
+// connect.
+//
+// No user-visible strings live in this file (all copy is log-only); no new
+// Localizable.xcstrings keys are needed.
+
+/// One paired device: what the Keychain holds per pairing.
+struct BearyLANPairedDevice: Codable {
+    /// Account this pairing was made under (mine).
+    var accountId: Int
+    /// The other device's random peer ID.
+    var peerDeviceId: String
+    /// The other device's display name at pairing time.
+    var peerDeviceName: String?
+    /// The other side's accountId at pairing time (account-switch check).
+    var peerAccountId: Int
+    /// Base64 of the 256-bit PSK.
+    var pskBase64: String
+    /// Pairing time, milliseconds since epoch.
+    var pairedAtMs: Double
+
+    /// The PSK as bytes (nil when the stored base64 is malformed).
+    var pskData: Data? { Data(base64Encoded: pskBase64) }
+}
+
+/// Storage for paired-device records. The production implementation is the
+/// Keychain; tests substitute an in-memory store through this protocol.
+protocol BearyLANPairingPSKStore: AnyObject {
+    @discardableResult
+    func save(_ device: BearyLANPairedDevice) -> Bool
+    func load(accountId: Int, peerDeviceId: String) -> BearyLANPairedDevice?
+    func loadAll(accountId: Int) -> [BearyLANPairedDevice]
+    @discardableResult
+    func remove(accountId: Int, peerDeviceId: String) -> Bool
+}
+
+/// Keychain-backed pairing store. Same service and access pattern as
+/// BearyAccountVault; own account prefix so vault reads never see it.
+final class BearyLANKeychainPSKStore: BearyLANPairingPSKStore {
+
+    private let service = "com.teddyhn.beary.account-vault"
+    private let prefix = "beary.lan."
+
+    private func accountName(accountId: Int, peerDeviceId: String) -> String {
+        return prefix + String(accountId) + "." + peerDeviceId
+    }
+
+    private func peerDeviceId(from accountName: String, accountId: Int) -> String? {
+        let expectedPrefix = prefix + String(accountId) + "."
+        guard accountName.hasPrefix(expectedPrefix) else { return nil }
+        let remainder = String(accountName.dropFirst(expectedPrefix.count))
+        return remainder.isEmpty ? nil : remainder
+    }
+
+    @discardableResult
+    func save(_ device: BearyLANPairedDevice) -> Bool {
+        guard let data = try? JSONEncoder().encode(device) else { return false }
+        let name = accountName(accountId: device.accountId, peerDeviceId: device.peerDeviceId)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: name,
+        ]
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let addStatus = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
+        if addStatus == errSecSuccess { return true }
+        if addStatus == errSecDuplicateItem {
+            return SecItemUpdate(query as CFDictionary, attributes as CFDictionary) == errSecSuccess
+        }
+        return false
+    }
+
+    func load(accountId: Int, peerDeviceId: String) -> BearyLANPairedDevice? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: accountName(accountId: accountId, peerDeviceId: peerDeviceId),
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let stored = try? JSONDecoder().decode(BearyLANPairedDevice.self, from: data) else {
+            return nil
+        }
+        return stored
+    }
+
+    func loadAll(accountId: Int) -> [BearyLANPairedDevice] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var items: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &items) == errSecSuccess,
+              let list = items as? [[String: Any]] else {
+            return []
+        }
+        var devices: [BearyLANPairedDevice] = []
+        for item in list {
+            guard let name = item[kSecAttrAccount as String] as? String,
+                  peerDeviceId(from: name, accountId: accountId) != nil,
+                  let data = item[kSecValueData as String] as? Data,
+                  let stored = try? JSONDecoder().decode(BearyLANPairedDevice.self, from: data) else {
+                continue
+            }
+            devices.append(stored)
+        }
+        devices.sort { $0.pairedAtMs < $1.pairedAtMs }
+        return devices
+    }
+
+    @discardableResult
+    func remove(accountId: Int, peerDeviceId: String) -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: accountName(accountId: accountId, peerDeviceId: peerDeviceId),
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+}
+
+// MARK: - Pairing code policy (pure logic, unit-tested)
+
+/// A displayed 6-digit code and its failure state. Value type so the policy
+/// below stays a pure function of (code, now).
+struct BearyLANPairingCode {
+    /// Six digits, zero-padded (e.g. "004217").
+    var code: String
+    var createdAt: Date
+    var failedAttempts: Int
+    var isVoid: Bool
+
+    init(code: String, createdAt: Date = Date(), failedAttempts: Int = 0, isVoid: Bool = false) {
+        self.code = code
+        self.createdAt = createdAt
+        self.failedAttempts = failedAttempts
+        self.isVoid = isVoid
+    }
+
+    /// Remaining guesses before the code is voided.
+    var remainingAttempts: Int {
+        max(BearyLANPairingPolicy.maxFailedAttempts - failedAttempts, 0)
+    }
+}
+
+/// Outcome of checking a typed code against the displayed one.
+enum BearyLANPairingVerification {
+    /// Correct, in time, first use: the code is consumed.
+    case success
+    /// Past the 5-minute validity window.
+    case expired
+    /// Voided by too many failures (or already consumed).
+    case voided
+    /// Wrong code. Remaining guesses and the backoff before the next guess.
+    case mismatch(remainingAttempts: Int, retryAfterSeconds: TimeInterval)
+    /// Correct code, but the backoff from the previous failure has not elapsed.
+    case tooSoon(retryAfterSeconds: TimeInterval)
+}
+
+/// The code policy: expiry, attempt cap, backoff. No I/O, no state.
+enum BearyLANPairingPolicy {
+
+    /// A code is six digits.
+    static let codeLength = 6
+    /// A code lives five minutes from display.
+    static let codeValiditySeconds: TimeInterval = 300
+    /// After this many failed attempts the code is void and must be regenerated.
+    static let maxFailedAttempts = 5
+    /// Backoff after a failure: 2^(n-1) seconds, capped here.
+    static let backoffBaseSeconds: TimeInterval = 1
+    static let backoffMaxSeconds: TimeInterval = 16
+
+    /// Backoff owed after `failedAttempts` failures (0 when none).
+    static func backoffAfter(failedAttempts: Int) -> TimeInterval {
+        guard failedAttempts > 0 else { return 0 }
+        var delay = backoffBaseSeconds
+        for _ in 1..<failedAttempts {
+            delay = min(delay * 2, backoffMaxSeconds)
+        }
+        return min(delay, backoffMaxSeconds)
+    }
+
+    /// Whether a typed string is a well-formed 6-digit code (format only;
+    /// says nothing about whether it matches the displayed code).
+    static func isWellFormedCode(_ text: String) -> Bool {
+        guard text.count == codeLength else { return false }
+        return text.allSatisfy { $0.isNumber }
+    }
+
+    /// Checks a typed code. `nextAllowedAttemptAt` is the backoff gate from
+    /// the previous failure (nil when no backoff is owed). The caller owns
+    /// mutation: on .success it consumes the code; on .mismatch it records
+    /// a failure (which voids the code at the cap).
+    static func verify(
+        typed: String,
+        against displayed: BearyLANPairingCode,
+        now: Date,
+        nextAllowedAttemptAt: Date?
+    ) -> BearyLANPairingVerification {
+        if displayed.isVoid { return .voided }
+        if now.timeIntervalSince(displayed.createdAt) > codeValiditySeconds { return .expired }
+        if let gate = nextAllowedAttemptAt, now < gate {
+            return .tooSoon(retryAfterSeconds: gate.timeIntervalSince(now))
+        }
+        guard typed == displayed.code else {
+            return .mismatch(
+                remainingAttempts: max(displayed.remainingAttempts - 1, 0),
+                retryAfterSeconds: backoffAfter(failedAttempts: displayed.failedAttempts + 1)
+            )
+        }
+        return .success
+    }
+}
+
+// MARK: - Pairing result
+
+/// A completed pairing. awaitingSyncConfirmation is always true: pairing
+/// never starts a sync by itself (spike-5 item 5). The routing piece asks
+/// the user first, then records the answer with markFirstSyncConfirmed.
+struct BearyLANPairingResult {
+    var peerDeviceId: String
+    var peerDeviceName: String?
+    var peerAccountId: Int
+    var awaitingSyncConfirmation: Bool = true
+}
+
+// MARK: - Pairing manager
+
+/// Owns codes, PSKs and pairing sessions for one local device.
+final class BearyLANPairingManager {
+
+    /// Bonjour service type for the temporary pairing listener. Distinct from
+    /// the sync service (_beary-sync._tcp) so pairing never disturbs it.
+    static let pairingServiceType = "_beary-pair._tcp"
+
+    /// At most this many uncompleted pairing handshakes at once (spike-5
+    /// item 3); extras are refused outright, not queued.
+    static let maxConcurrentPairingHandshakes = 2
+
+    /// Handshake timeout (TLS + hello + key exchange).
+    static let pairingHandshakeTimeoutSeconds: TimeInterval = 30
+
+    /// HKDF salt/info for deriving the temporary pairing PSK from the code.
+    /// Fixed strings: both sides know only the code, so the derivation must
+    /// not depend on peer IDs (those are exchanged after the handshake).
+    static let pairingHKDFSalt = "lan-pairing"
+    static let pairingHKDFInfo = "lan-pairing-v1"
+
+    /// UserDefaults key for this device's stable random peer ID (not a
+    /// secret; the PSK is the secret).
+    static let localPeerIDDefaultsKey = "beary.lan.peer-id"
+
+    /// Shared instance for the app (Keychain store, persisted peer ID).
+    static let shared: BearyLANPairingManager = {
+        BearyLANPairingManager(
+            store: BearyLANKeychainPSKStore(),
+            localPeerID: persistedLocalPeerID(),
+            localDeviceName: UIDevice.current.name
+        )
+    }()
+
+    private static func persistedLocalPeerID() -> String {
+        let defaults = UserDefaults.standard
+        if let existing = defaults.string(forKey: localPeerIDDefaultsKey), !existing.isEmpty {
+            return existing
+        }
+        let fresh = UUID().uuidString
+        defaults.set(fresh, forKey: localPeerIDDefaultsKey)
+        return fresh
+    }
+
+    private let store: BearyLANPairingPSKStore
+    let localPeerID: String
+    let localDeviceName: String
+
+    /// The code currently on screen, if any. Nil once consumed, expired or voided.
+    private(set) var currentCode: BearyLANPairingCode?
+    /// Backoff gate from the last failure (nil when no backoff is owed).
+    private(set) var nextAllowedAttemptAt: Date?
+
+    /// Failure count for the code on screen. The displaying device reads this
+    /// to show "N failed attempts" and the voided state (spike-5 item 4).
+    var pairingFailureCount: Int { currentCode?.failedAttempts ?? 0 }
+
+    /// Fires on every failure-count change (display side updates its UI).
+    var onPairingFailureCountChanged: ((Int) -> Void)?
+
+    /// Peer device IDs whose first full sync the user has explicitly confirmed.
+    /// In-memory only: confirmation is a per-launch gate, not a credential.
+    private var firstSyncConfirmedPeerIDs: Set<String> = []
+
+    /// Whether peer-to-peer (AWDL) link technologies are offered. True in
+    /// production; loopback tests set it false (simulator has no AWDL —
+    /// see BearyLANSync.peerToPeerEnabled).
+    var peerToPeerEnabled = true
+
+    /// Sessions currently handshaking (display side). Enforces the concurrency cap.
+    private var activeSessions: [BearyLANPairingSession] = []
+    /// In-flight handshakes (display side). Counted separately from sessions
+    /// so a session that already finished its hello does not hold the cap.
+    private var handshakeCount = 0
+    private let lock = NSLock()
+
+    init(store: BearyLANPairingPSKStore, localPeerID: String, localDeviceName: String) {
+        self.store = store
+        self.localPeerID = localPeerID
+        self.localDeviceName = localDeviceName
+    }
+
+    // MARK: Code lifecycle
+
+    /// Generates a fresh 6-digit code (system RNG, zero-padded) and puts it
+    /// on screen, resetting failures and backoff. Any previous code is void.
+    @discardableResult
+    func generateCode(now: Date = Date()) -> BearyLANPairingCode {
+        let number = Int.random(in: 0..<1_000_000)
+        let code = String(format: "%06d", number)
+        let fresh = BearyLANPairingCode(code: code, createdAt: now)
+        currentCode = fresh
+        nextAllowedAttemptAt = nil
+        return fresh
+    }
+
+    /// Checks a typed code against the displayed one. Consumes the code on
+    /// success; records a failure (possibly voiding it) on mismatch.
+    func verifyTypedCode(_ typed: String, now: Date = Date()) -> BearyLANPairingVerification {
+        guard var displayed = currentCode else { return .voided }
+        var outcome = BearyLANPairingPolicy.verify(
+            typed: typed, against: displayed, now: now,
+            nextAllowedAttemptAt: nextAllowedAttemptAt
+        )
+        switch outcome {
+        case .success:
+            currentCode = nil
+            nextAllowedAttemptAt = nil
+        case .mismatch:
+            displayed.failedAttempts += 1
+            if displayed.failedAttempts >= BearyLANPairingPolicy.maxFailedAttempts {
+                displayed.isVoid = true
+                currentCode = nil
+                nextAllowedAttemptAt = nil
+                outcome = .voided
+                BearyLog.debug(tag: "LANPairing", message: "code voided after max failed attempts")
+            } else {
+                let backoff = BearyLANPairingPolicy.backoffAfter(failedAttempts: displayed.failedAttempts)
+                nextAllowedAttemptAt = now.addingTimeInterval(backoff)
+                currentCode = displayed
+            }
+            onPairingFailureCountChanged?(pairingFailureCount)
+            BearyLog.debug(tag: "LANPairing", message: "pairing failure count=\(pairingFailureCount)")
+        case .expired:
+            currentCode = nil
+            nextAllowedAttemptAt = nil
+        case .voided, .tooSoon:
+            break
+        }
+        return outcome
+    }
+
+    /// Records a failed handshake attempt against the displayed code (a peer
+    /// that connected with the wrong code-derived PSK fails the TLS handshake
+    /// before any hello; the displaying side counts the dead connection).
+    /// Returns false when the code was just voided by this failure.
+    @discardableResult
+    func recordFailedHandshake(now: Date = Date()) -> Bool {
+        guard var displayed = currentCode else { return false }
+        displayed.failedAttempts += 1
+        if displayed.failedAttempts >= BearyLANPairingPolicy.maxFailedAttempts {
+            currentCode = nil
+            nextAllowedAttemptAt = nil
+            onPairingFailureCountChanged?(0)
+            BearyLog.debug(tag: "LANPairing", message: "code voided after max failed attempts")
+            return false
+        }
+        let backoff = BearyLANPairingPolicy.backoffAfter(failedAttempts: displayed.failedAttempts)
+        nextAllowedAttemptAt = now.addingTimeInterval(backoff)
+        currentCode = displayed
+        onPairingFailureCountChanged?(pairingFailureCount)
+        BearyLog.debug(tag: "LANPairing", message: "pairing failure count=\(pairingFailureCount)")
+        return true
+    }
+
+    // MARK: Keys
+
+    /// Derives the temporary pairing PSK from a code (HKDF-SHA256, 32 bytes).
+    /// Deterministic: both sides derive the same PSK from the same code.
+    static func derivePairingPSK(code: String) -> Data {
+        let input = SymmetricKey(data: Data(code.utf8))
+        let derived = HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: input,
+            salt: Data(pairingHKDFSalt.utf8),
+            info: Data(pairingHKDFInfo.utf8),
+            outputByteCount: BearyLANPairingConstants.pskByteCount
+        )
+        return derived.withUnsafeBytes { Data($0) }
+    }
+
+    /// Generates a fresh random 256-bit PSK (the long-lived pairing secret).
+    static func generatePSK() -> Data {
+        let key = SymmetricKey(size: .bits256)
+        return key.withUnsafeBytes { Data($0) }
+    }
+
+    // MARK: Pairing records
+
+    /// Stores a pairing (both sides call this after the handshake).
+    @discardableResult
+    func savePairing(accountId: Int, peerDeviceId: String, peerDeviceName: String?, peerAccountId: Int, psk: Data) -> Bool {
+        let record = BearyLANPairedDevice(
+            accountId: accountId,
+            peerDeviceId: peerDeviceId,
+            peerDeviceName: peerDeviceName,
+            peerAccountId: peerAccountId,
+            pskBase64: psk.base64EncodedString(),
+            pairedAtMs: Date().timeIntervalSince1970 * 1000
+        )
+        return store.save(record)
+    }
+
+    func pairedDevices(accountId: Int) -> [BearyLANPairedDevice] {
+        return store.loadAll(accountId: accountId)
+    }
+
+    /// True when a pairing exists for this (accountId, peer) AND the peer
+    /// still uses the account it paired with. A peer that switched accounts
+    /// fails this check and must pair again.
+    func isPairingValid(accountId: Int, peerDeviceId: String, peerAccountId: Int) -> Bool {
+        guard let record = store.load(accountId: accountId, peerDeviceId: peerDeviceId) else {
+            return false
+        }
+        return record.peerAccountId == peerAccountId && record.pskData != nil
+    }
+
+    /// Unpair: deletes the local PSK. The other side can no longer connect.
+    @discardableResult
+    func unpair(accountId: Int, peerDeviceId: String) -> Bool {
+        lock.lock()
+        firstSyncConfirmedPeerIDs.remove(peerDeviceId)
+        lock.unlock()
+        return store.remove(accountId: accountId, peerDeviceId: peerDeviceId)
+    }
+
+    // MARK: First-sync confirmation (spike-5 item 5)
+
+    /// Records the user's explicit confirmation for the first full sync with
+    /// this peer. Pairing alone never calls this; the routing piece asks
+    /// first and calls it only on yes.
+    func markFirstSyncConfirmed(peerDeviceId: String) {
+        lock.lock()
+        firstSyncConfirmedPeerIDs.insert(peerDeviceId)
+        lock.unlock()
+    }
+
+    func isFirstSyncConfirmed(peerDeviceId: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return firstSyncConfirmedPeerIDs.contains(peerDeviceId)
+    }
+
+    // MARK: Sessions
+
+    /// Starts displaying the current code: opens the temporary pairing
+    /// listener (code-derived TLS-PSK) and accepts handshakes. Returns nil
+    /// when no code is on screen or the concurrency cap is already hit.
+    func startDisplaying(accountId: Int) -> BearyLANPairingSession? {
+        guard let code = currentCode else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        guard activeSessions.count < Self.maxConcurrentPairingHandshakes else { return nil }
+        let session = BearyLANPairingSession(
+            manager: self, accountId: accountId, code: code.code
+        )
+        activeSessions.append(session)
+        session.onFinished = { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.lock.lock()
+            self.activeSessions.removeAll { $0 === session }
+            self.lock.unlock()
+        }
+        session.startListening()
+        return session
+    }
+
+    /// Joins a displayed code: connects to the displaying device's pairing
+    /// endpoint with the code-derived PSK and exchanges the real PSK.
+    /// A wrong code fails the TLS handshake and reports failure; the
+    /// displaying side counts that attempt.
+    func join(
+        code: String,
+        endpoint: NWEndpoint,
+        accountId: Int,
+        completion: @escaping (Result<BearyLANPairingResult, BearyLANPairingError>) -> Void
+    ) {
+        guard BearyLANPairingPolicy.isWellFormedCode(code) else {
+            completion(.failure(.malformedCode))
+            return
+        }
+        let session = BearyLANPairingSession(manager: self, accountId: accountId, code: code)
+        lock.lock()
+        activeSessions.append(session)
+        lock.unlock()
+        session.onFinished = { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.lock.lock()
+            self.activeSessions.removeAll { $0 === session }
+            self.lock.unlock()
+        }
+        session.join(endpoint: endpoint, completion: completion)
+    }
+}
+
+/// Errors from the joining side of a pairing attempt. No detail is ever
+/// shown to the user beyond the display side's failure count.
+enum BearyLANPairingError: Error {
+    case malformedCode
+    case handshakeFailed
+    case timeout
+    case codeVoided
+}
+
+/// Named constants shared by the pairing policy and the session.
+enum BearyLANPairingConstants {
+    /// Long-lived pairing PSK length in bytes (256 bits).
+    static let pskByteCount = 32
+    /// Identity bytes presented with a PSK in the TLS handshake (the peer
+    /// device ID, UTF-8). The listener matches the identity to its PSK.
+    /// Fixed TLS identity for the pairing handshake. Both sides register
+    /// the code-derived PSK under this one identity: the display side cannot
+    /// know the joiner's device ID in advance, and the joiner must present
+    /// the identity the listener registered (a mismatch fails the TLS
+    /// handshake outright). The real peer identity is confirmed in the
+    /// pair-hello payload, not at TLS.
+    static let pairingTLSIdentity = "lan-pair"
+
+    static func pairingIdentityData() -> Data {
+        return pairingTLSIdentity.data(using: .utf8) ?? Data()
+    }
+
+    static func pskIdentityData(peerDeviceId: String) -> Data {
+        return Data(peerDeviceId.utf8)
+    }
+}
+
+// MARK: - Pairing session (one handshake, either side)
+
+/// One pairing handshake over a temporary TLS-PSK connection.
+///
+/// Display side: listens on the pairing service with the code-derived PSK,
+/// expects a pair-hello, then generates the real PSK, sends it, and stores
+/// the pairing. Join side: connects with the code-derived PSK, sends its
+/// hello, stores the PSK it receives.
+///
+/// Message shapes (JSON, via BearyLANMessage):
+///   pair-hello { peerDeviceId, peerDeviceName, accountId }
+///   pair-key   { pskBase64, peerDeviceId, peerDeviceName, accountId }
+///   pair-error { reason }  ("code-voided" when the display side voided the code)
+final class BearyLANPairingSession {
+
+    private weak var manager: BearyLANPairingManager?
+    private let accountId: Int
+    private let code: String
+
+    private var listener: NWListener?
+    private var connections: [BearyLANConnection] = []
+    private var finished = false
+    private let lock = NSLock()
+
+    /// Fires once when the session ends (success or failure) so the manager
+    /// can drop it from the active set.
+    var onFinished: (() -> Void)?
+
+    /// The endpoint the display side listens on (join side reads this in tests
+    /// and in production via the pairing-service browse).
+    var listeningEndpoint: NWEndpoint? {
+        // NWListener.port is 0 (not nil) until the listener has bound, so
+        // a nil check alone hands the joiner 127.0.0.1:0 — its connect then
+        // stalls in .waiting (EADDRNOTAVAIL). Only expose a bound port.
+        guard let port = listener?.port, port.rawValue != 0 else { return nil }
+        return .hostPort(host: .ipv4(IPv4Address.loopback), port: port)
+    }
+
+    init(manager: BearyLANPairingManager, accountId: Int, code: String) {
+        self.manager = manager
+        self.accountId = accountId
+        self.code = code
+    }
+
+    // MARK: Display side
+
+    /// Opens the pairing listener. Callers must already hold a code (see
+    /// BearyLANPairingManager.startDisplaying, which enforces the cap).
+    func startListening() {
+        let psk = BearyLANPairingManager.derivePairingPSK(code: code)
+        let parameters = BearyLANSync.tlsParameters(
+            psk: psk, identity: BearyLANPairingConstants.pairingIdentityData(),
+            includePeerToPeer: manager?.peerToPeerEnabled ?? true
+        )
+        guard let listener = try? NWListener(using: parameters) else { return }
+        let txt = NWTXTRecord([
+            BearyLANConstants.txtPeerID: manager?.localPeerID ?? "",
+            BearyLANConstants.txtDeviceName: manager?.localDeviceName ?? "",
+            BearyLANConstants.txtProtocolVersion: String(BearyLANConstants.protocolVersion),
+        ])
+        listener.service = NWListener.Service(
+            name: manager?.localDeviceName, type: Self.pairingServiceType, txtRecord: txt
+        )
+        self.listener = listener
+        listener.newConnectionHandler = { [weak self] newConnection in
+            self?.handleIncoming(newConnection)
+        }
+        listener.start(queue: BearyLANSync.queue)
+    }
+
+    private static var pairingServiceType: String { BearyLANPairingManager.pairingServiceType }
+
+    private func handleIncoming(_ nwConnection: NWConnection) {
+        guard let manager else {
+            nwConnection.cancel()
+            return
+        }
+        // Concurrency cap (spike-5 item 3): refuse extras outright.
+        if manager.activeHandshakeCount >= BearyLANPairingManager.maxConcurrentPairingHandshakes {
+            nwConnection.cancel()
+            return
+        }
+        manager.noteHandshakeStarted()
+        let connection = BearyLANConnection(nwConnection: nwConnection, isServer: true)
+        // Per-connection state: the listener survives failed handshakes
+        // (only a voided code closes it), so hello/accounting state must not
+        // live on the session.
+        var didHelloForThisConnection = false
+        let accounting = BearyLANHandshakeAccounting(manager: manager)
+        connection.onMessage = { [weak self, weak manager] message in
+            guard let self, let manager else { return }
+            if message.kind == BearyLANMessage.Kind.pairHello {
+                didHelloForThisConnection = true
+            }
+            self.handleDisplayMessage(message, manager: manager, accounting: accounting, on: connection)
+        }
+        connection.onFailed = { [weak self, weak manager] in
+            guard let self, let manager else { return }
+            // A peer that never got past the TLS handshake (wrong code) lands
+            // here: count it against the displayed code. The listener stays
+            // up for the next attempt; only a voided code ends the session.
+            var codeAlive = true
+            if !didHelloForThisConnection {
+                codeAlive = manager.recordFailedHandshake()
+            }
+            accounting.end()
+            if !codeAlive {
+                self.finish()
+            }
+        }
+        connections.append(connection)
+        connection.start()
+        // Handshake timeout: a peer that connects but never says hello still
+        // counts as a failed attempt when the timer fires. The connection is
+        // closed, but the listener stays up unless the code is voided.
+        BearyLANSync.queue.asyncAfter(deadline: .now() + BearyLANPairingManager.pairingHandshakeTimeoutSeconds) { [weak self, weak manager, weak connection] in
+            guard let self, let manager, let connection else { return }
+            self.lock.lock()
+            let done = self.finished || didHelloForThisConnection
+            self.lock.unlock()
+            if !done {
+                let codeAlive = manager.recordFailedHandshake()
+                accounting.end()
+                connection.close()
+                if !codeAlive {
+                    self.finish()
+                }
+            }
+        }
+    }
+
+    private func handleDisplayMessage(
+        _ message: BearyLANMessage, manager: BearyLANPairingManager,
+        accounting: BearyLANHandshakeAccounting, on connection: BearyLANConnection
+    ) {
+        guard message.kind == BearyLANMessage.Kind.pairHello,
+              let payload = message.payload,
+              let peerDeviceId = payload["peerDeviceId"] as? String,
+              let peerAccountId = payload["accountId"] as? Int,
+              !peerDeviceId.isEmpty else {
+            return
+        }
+        // The TLS handshake already proved the peer knows the code; the hello
+        // binds the code to this peer. Consume the code (one-time use). If
+        // the code has expired or been voided since display, refuse instead
+        // of handing out a PSK.
+        guard case .success = manager.verifyTypedCode(code) else {
+            finish()
+            return
+        }
+        let psk = BearyLANPairingManager.generatePSK()
+        let peerDeviceName = payload["peerDeviceName"] as? String
+        _ = manager.savePairing(
+            accountId: accountId, peerDeviceId: peerDeviceId,
+            peerDeviceName: peerDeviceName, peerAccountId: peerAccountId, psk: psk
+        )
+        let reply = BearyLANMessage(
+            id: message.id, kind: BearyLANMessage.Kind.pairKey, op: nil,
+            payload: [
+                "pskBase64": psk.base64EncodedString(),
+                "peerDeviceId": manager.localPeerID,
+                "peerDeviceName": manager.localDeviceName,
+                "accountId": accountId,
+            ]
+        )
+        connection.sendMessage(reply) { [weak self, weak manager] _ in
+            guard let self, let manager else { return }
+            self.finish()
+            accounting.end()
+            let result = BearyLANPairingResult(
+                peerDeviceId: peerDeviceId, peerDeviceName: peerDeviceName,
+                peerAccountId: peerAccountId, awaitingSyncConfirmation: true
+            )
+            self.onPaired?(result)
+        }
+    }
+
+    /// Display-side completion (set by the caller driving startDisplaying).
+    var onPaired: ((BearyLANPairingResult) -> Void)?
+
+    // MARK: Join side
+
+    /// Connects to the displaying device's pairing endpoint and runs the
+    /// join half of the handshake.
+    func join(
+        endpoint: NWEndpoint,
+        completion: @escaping (Result<BearyLANPairingResult, BearyLANPairingError>) -> Void
+    ) {
+        guard let manager else {
+            completion(.failure(.handshakeFailed))
+            return
+        }
+        let psk = BearyLANPairingManager.derivePairingPSK(code: code)
+        let parameters = BearyLANSync.tlsParameters(
+            psk: psk, identity: BearyLANPairingConstants.pairingIdentityData(),
+            includePeerToPeer: manager.peerToPeerEnabled
+        )
+        let nwConnection = NWConnection(to: endpoint, using: parameters)
+        let connection = BearyLANConnection(nwConnection: nwConnection, isServer: false)
+        var completed = false
+        let completeOnce: (Result<BearyLANPairingResult, BearyLANPairingError>) -> Void = { result in
+            guard !completed else { return }
+            completed = true
+            completion(result)
+        }
+        connection.onMessage = { [weak self, weak manager] message in
+            guard let self, let manager else { return }
+            guard message.kind == BearyLANMessage.Kind.pairKey,
+                  let payload = message.payload,
+                  let pskBase64 = payload["pskBase64"] as? String,
+                  let psk = Data(base64Encoded: pskBase64),
+                  let peerDeviceId = payload["peerDeviceId"] as? String,
+                  let peerAccountId = payload["accountId"] as? Int else {
+                completeOnce(.failure(.handshakeFailed))
+                self.finish()
+                return
+            }
+            let peerDeviceName = payload["peerDeviceName"] as? String
+            _ = manager.savePairing(
+                accountId: self.accountId, peerDeviceId: peerDeviceId,
+                peerDeviceName: peerDeviceName, peerAccountId: peerAccountId, psk: psk
+            )
+            let result = BearyLANPairingResult(
+                peerDeviceId: peerDeviceId, peerDeviceName: peerDeviceName,
+                peerAccountId: peerAccountId, awaitingSyncConfirmation: true
+            )
+            completeOnce(.success(result))
+            self.finish()
+        }
+        connection.onFailed = { [weak self] in
+            completeOnce(.failure(.handshakeFailed))
+            self?.finish()
+        }
+        connection.onReady = { [weak self, weak manager] in
+            guard let self, let manager else { return }
+            let hello = BearyLANMessage(
+                id: UUID().uuidString, kind: BearyLANMessage.Kind.pairHello, op: nil,
+                payload: [
+                    "peerDeviceId": manager.localPeerID,
+                    "peerDeviceName": manager.localDeviceName,
+                    "accountId": self.accountId,
+                ]
+            )
+            connection.sendMessage(hello) { _ in }
+        }
+        connections.append(connection)
+        connection.start()
+        BearyLANSync.queue.asyncAfter(deadline: .now() + BearyLANPairingManager.pairingHandshakeTimeoutSeconds) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let done = self.finished
+            self.lock.unlock()
+            if !done {
+                completeOnce(.failure(.timeout))
+                self.finish()
+            }
+        }
+    }
+
+    // MARK: Teardown
+
+    private func finish() {
+        lock.lock()
+        guard !finished else {
+            lock.unlock()
+            return
+        }
+        finished = true
+        lock.unlock()
+        for held in connections {
+            held.close()
+        }
+        connections.removeAll()
+        listener?.cancel()
+        listener = nil
+        onFinished?()
+    }
+}
+
+// MARK: - Manager handshake bookkeeping (display side)
+
+extension BearyLANPairingManager {
+    /// In-flight handshakes (display side).
+    var activeHandshakeCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return handshakeCount
+    }
+
+    fileprivate func noteHandshakeStarted() {
+        lock.lock()
+        handshakeCount += 1
+        lock.unlock()
+    }
+
+    fileprivate func noteHandshakeEnded() {
+        lock.lock()
+        handshakeCount = max(handshakeCount - 1, 0)
+        lock.unlock()
+    }
+}
+
+// MARK: - Per-handshake accounting
+
+/// Idempotent release of one handshake-accounting slot. One instance per
+/// accepted connection (the display listener survives failed handshakes, so
+/// the slot must not live on the session).
+final class BearyLANHandshakeAccounting {
+    private weak var manager: BearyLANPairingManager?
+    private var done = false
+    private let lock = NSLock()
+
+    init(manager: BearyLANPairingManager) {
+        self.manager = manager
+    }
+
+    func end() {
+        lock.lock()
+        guard !done else {
+            lock.unlock()
+            return
+        }
+        done = true
+        lock.unlock()
+        manager?.noteHandshakeEnded()
+    }
+}
