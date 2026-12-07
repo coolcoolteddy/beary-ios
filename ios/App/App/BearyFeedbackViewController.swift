@@ -386,12 +386,12 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         }
     }
 
-    // MARK: - 顶栏（共用件 BearyTopBar：52–88 高、返回＋标题；全宽，
+    // MARK: - 顶栏（共用件 BearyTopBar：内容等式栏高、返回＋标题；全宽，
     // 返回钮左缘屏左 16，原居中列顶栏是屏左 32）
 
     private func buildChrome() {
-        // 共用件 BearyTopBar：栏高 52–88 保持——件内 44 等式关掉，
-        // 改走 BearySubpageTopBarHeight 区间（见下）。
+        // 共用件 BearyTopBar：栏高内容等式（常规 44）——件内 44 等式关掉，
+        // 改走 BearySubpageTopBarHeight（见下）。
         let topBar = BearyTopBar(title: NSLocalizedString("feedback.title", comment: ""), onBack: { [weak self] in
             self?.closeTapped()
         })
@@ -402,7 +402,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ] + BearySubpageTopBarHeight.constraints(for: topBar))
+        ] + BearySubpageTopBarHeight.constraints(for: topBar, titleLabel: topBar.titleLabel))
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
