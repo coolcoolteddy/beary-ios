@@ -484,7 +484,8 @@ final class BearyLANSyncTests: XCTestCase {
             }
             fetchExpectation.fulfill()
         }
-        wait(for: [fetchExpectation], timeout: 10)
+        // Loopback fetch can stall past 10s on a loaded CI runner (NSURLErrorDomain -1001).
+        wait(for: [fetchExpectation], timeout: 30)
         XCTAssertEqual(fetched.map { $0.id }, ["lan-e2", "lan-e1"])
         // Into the real merge path: group + mergeDayPage, then read back.
         let grouped = BearyEntrySyncStore.groupByDay(fetched)
@@ -514,7 +515,7 @@ final class BearyLANSyncTests: XCTestCase {
             }
             publishExpectation.fulfill()
         }
-        wait(for: [publishExpectation], timeout: 10)
+        wait(for: [publishExpectation], timeout: 30)
         XCTAssertNotNil(createdId)
         XCTAssertEqual(harness.serverPeer.publishedBodies.count, 1)
         XCTAssertEqual(harness.serverPeer.publishedBodies.first?["content"] as? String, "loopback diary")
@@ -560,7 +561,7 @@ final class BearyLANSyncTests: XCTestCase {
             }
             cancelExpectation.fulfill()
         }
-        wait(for: [cancelExpectation], timeout: 30)
+        wait(for: [cancelExpectation], timeout: 60)
         if case .cancelled = firstError {
             // Expected: the cancel path reports .cancelled.
         } else {
@@ -589,7 +590,7 @@ final class BearyLANSyncTests: XCTestCase {
             }
             resumeExpectation.fulfill()
         }
-        wait(for: [resumeExpectation], timeout: 30)
+        wait(for: [resumeExpectation], timeout: 60)
         XCTAssertEqual(uploadKey, BearyCrypto.sha256Hex(fileData))
     }
 
@@ -623,7 +624,7 @@ final class BearyLANSyncTests: XCTestCase {
             joinResult = result
             joinExpectation.fulfill()
         }
-        wait(for: [joinExpectation, pairedExpectation], timeout: 15)
+        wait(for: [joinExpectation, pairedExpectation], timeout: 30)
         if case .success(let result) = joinResult {
             XCTAssertEqual(result.peerDeviceId, "display-peer")
             XCTAssertTrue(result.awaitingSyncConfirmation)
@@ -670,11 +671,11 @@ final class BearyLANSyncTests: XCTestCase {
             }
             joinExpectation.fulfill()
         }
-        wait(for: [joinExpectation], timeout: 15)
+        wait(for: [joinExpectation], timeout: 30)
         XCTAssertNotNil(joinError)
         // The display side counted the failed attempt (poll: the TLS failure
         // is observed asynchronously on the listener).
-        let counted = poll(timeout: 5) { displayManager.pairingFailureCount == 1 }
+        let counted = poll(timeout: 10) { displayManager.pairingFailureCount == 1 }
         XCTAssertTrue(counted, "expected the display side to count one failure")
         XCTAssertNotNil(displayManager.currentCode, "one failure must not void the code")
     }
@@ -755,13 +756,14 @@ final class BearyLANSyncTests: XCTestCase {
             }
             connectExpectation.fulfill()
         }
-        wait(for: [connectExpectation], timeout: 10)
+        // Loopback TLS connect can stall past 10s on a loaded CI runner.
+        wait(for: [connectExpectation], timeout: 30)
         XCTAssertNil(connectError, "loopback connect failed: \(String(describing: connectError))")
         XCTAssertTrue(client.isAvailable)
         return LoopbackHarness(server: server, client: client, serverPeer: serverPeer)
     }
 
-    private func pollPort(of sync: BearyLANSync, timeout: TimeInterval = 5) -> NWEndpoint.Port? {
+    private func pollPort(of sync: BearyLANSync, timeout: TimeInterval = 10) -> NWEndpoint.Port? {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if let port = sync.listeningPort {
@@ -772,7 +774,7 @@ final class BearyLANSyncTests: XCTestCase {
         return nil
     }
 
-    private func waitForEndpoint(session: BearyLANPairingSession, timeout: TimeInterval = 5) -> NWEndpoint? {
+    private func waitForEndpoint(session: BearyLANPairingSession, timeout: TimeInterval = 10) -> NWEndpoint? {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if let endpoint = session.listeningEndpoint {
