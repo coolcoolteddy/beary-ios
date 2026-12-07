@@ -444,6 +444,13 @@ final class BearyChromeViewController: UIViewController {
     private var topActionsStack: UIStackView?
     /// 顶栏 logo 钮（buildChrome 内建，veil 揭开时自身淡入）。
     private var topLogoButton: UIButton?
+    /// 时间线抽屉（空壳子，2026-12-07 Li 定做）：左边缘右滑＋顶栏菜单钮双入口。
+    /// 抽屉是时间线页的导航，换页／开 modal 即收（见 showPage 与 present 覆写）。
+    private var timelineDrawerVC: BearyTimelineDrawerViewController?
+    /// 顶栏菜单钮（抽屉入口，buildChrome 内建，只在时间线页显示）。
+    private var drawerMenuButton: UIButton?
+    /// 左边缘右滑开抽屉的手势（只认左缘起手，不抢卡片右滑与日历手势）。
+    private var drawerEdgePan: UIScreenEdgePanGestureRecognizer?
     /// 文字启动图 veil（v3 接线，取代旧熊图 veil）：系统 LaunchScreen.storyboard
     /// 本身已是纯色空白（文件保留、无熊无字，见 Base.lproj/LaunchScreen.storyboard），
     /// 侧载覆盖安装时 iOS 常缓存旧启动图、且冷启动快时一闪而过，App 内 veil 作保底：
@@ -778,6 +785,12 @@ final class BearyChromeViewController: UIViewController {
             logo.widthAnchor.constraint(equalToConstant: 79),
             logo.heightAnchor.constraint(equalToConstant: 28),
         ])
+        // 时间线抽屉入口（2026-12-07 Li 定做空壳子）：顶栏 logo 左侧菜单钮，与左边缘
+        // 右滑双入口。图标走官方手绘包 icon_list（包内无汉堡款，用列表款暂代；
+        // 若后续补汉堡图标再换）。只在时间线页显示（见 updateTabSelection）。
+        let drawerMenu = makeTopIconButton(imageName: "icon_list", officialFallback: "icon_list", tint: ink, action: #selector(didTapDrawerMenu))
+        drawerMenu.accessibilityLabel = NSLocalizedString("timeline.drawer.menu", comment: "")
+        drawerMenuButton = drawerMenu
         // beta 徽标（2026-11-10 Li 定）：logo 紧右边小 pill，标明这是测试版（TF）；
         // 商店版由 shouldShowBetaBadge 读 plist 门控隐藏。底色 surface2＋1pt line 边框
         // （Li 2026-11-10 追加：边框必须可见）；边框走 bearyDynamicBorderColor，
@@ -847,7 +860,8 @@ final class BearyChromeViewController: UIViewController {
         actionsStack.alignment = .center
         actionsStack.spacing = 8
         topActionsStack = actionsStack
-        let topStack = UIStackView(arrangedSubviews: [logo, betaBadge, spacer, actionsStack])
+        let topStack = UIStackView(arrangedSubviews: [drawerMenu, logo, betaBadge, spacer, actionsStack])
+        topStack.setCustomSpacing(BearySpace.sm, after: drawerMenu)
         topStack.setCustomSpacing(18, after: logo)
         topStack.axis = .horizontal
         topStack.alignment = .center
@@ -966,6 +980,8 @@ final class BearyChromeViewController: UIViewController {
         buildDevBanner()
         // P0-3：离线横幅与开发者横幅同挂点，见 buildOfflineBanner。
         buildOfflineBanner()
+        // 时间线抽屉（空壳子）：装 child VC 并挂左边缘手势，见 installTimelineDrawerIfNeeded。
+        installTimelineDrawerIfNeeded()
     }
 
     /// 离线横幅（P0-3）：36pt 全宽轻条，文案“当前离线，显示缓存”，无按钮
@@ -1141,6 +1157,8 @@ final class BearyChromeViewController: UIViewController {
         if let bottomPad = bottomFadePad { view.bringSubviewToFront(bottomPad) }
         if let blur = bottomBlurView { view.bringSubviewToFront(blur) }
         if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
+        // 时间线抽屉在最上层（盖住页与顶栏；关着时视图 hidden，不挡触摸）。
+        if let drawerView = timelineDrawerVC?.view { view.bringSubviewToFront(drawerView) }
     }
 
     /// M21：顶栏钮登录态显隐走 alpha 动画（减动效直设终值）；状态未变时不重播。
@@ -2093,6 +2111,9 @@ final class BearyChromeViewController: UIViewController {
             seg.selectedSegmentIndex = index
             animateCapsuleFill(to: index == UISegmentedControl.noSegment ? nil : index)
         }
+        // 时间线抽屉入口只在时间线页显示（其他页没有抽屉）；左边缘手势同口径开关。
+        drawerMenuButton?.isHidden = currentPage != .timeline
+        drawerEdgePan?.isEnabled = currentPage == .timeline
     }
 
     /// 登录态 → 顶栏：已登录藏登录钮；未登录反之。
@@ -2463,6 +2484,8 @@ final class BearyChromeViewController: UIViewController {
         // 注意：此处是 BearyChromeViewController，没有 window 属性，用 view.endEditing
         // 覆盖整棵子树（含搜索框），与 window?.endEditing 等效；裸 window 在此作用域编不过。
         view.endEditing(true)
+        // 时间线抽屉是时间线页的导航，换页即收；未开时 no-op（duration 0、无动画）。
+        timelineDrawerVC?.close(animated: false)
         currentPage = page
         let incomingView: UIView = pageView(for: page).view
         incomingView.isHidden = false
@@ -4602,6 +4625,87 @@ final class BearyChromeViewController: UIViewController {
                 column.trailing.isActive = true
             }
         }
+    }
+
+    // MARK: - 时间线左滑抽屉（空壳子）
+
+    /// 开 modal／详情前抽屉先收：抽屉是时间线页的导航层，任何新页面出现时它
+    /// 都不该留在下面。覆写 present 是唯一总入口——所有 present 流程
+    /// （设置／详情／登录门／编辑器／登录页）都走这里，逐个加收起会漏；
+    /// 抽屉未开时 close 是 no-op，平时 present 无额外开销。已 present 的
+    /// 控制器再 present 时 UIKit 直接抛错，不走本覆写，无影响。
+    override func present(_ viewControllerToPresent: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) {
+        timelineDrawerVC?.close(animated: false)
+        super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+
+    /// 装抽屉 child VC 并挂左边缘手势（buildChrome 末尾调一次）。
+    /// 视图挂 Chrome 最前（见 bringChromeToFront）；关着时视图 hidden，不挡触摸。
+    private func installTimelineDrawerIfNeeded() {
+        guard timelineDrawerVC == nil else { return }
+        let drawer = BearyTimelineDrawerViewController()
+        addChild(drawer)
+        drawer.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(drawer.view)
+        NSLayoutConstraint.activate([
+            drawer.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            drawer.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            drawer.view.topAnchor.constraint(equalTo: view.topAnchor),
+            drawer.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        drawer.didMove(toParent: self)
+        drawer.onOpenStateChanged = { [weak self] _ in self?.updateTabSelection() }
+        timelineDrawerVC = drawer
+        let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleDrawerEdgePan(_:)))
+        edgePan.edges = .left
+        edgePan.delegate = self
+        view.addGestureRecognizer(edgePan)
+        drawerEdgePan = edgePan
+        updateTabSelection()
+    }
+
+    /// 顶栏菜单钮：开／关抽屉（只在时间线页显示，见 updateTabSelection）。
+    @objc private func didTapDrawerMenu() {
+        guard let drawer = timelineDrawerVC else { return }
+        if drawer.isOpen {
+            drawer.close(animated: true)
+        } else {
+            drawer.open(animated: true)
+        }
+    }
+
+    /// 左边缘右滑开抽屉（只认左缘起手：edges = .left，手指从屏外起步才触发，
+    /// 卡片右滑与日历手势都在屏内起手、不抢；同时 edgeDismiss 的 present 手势
+    /// 只在 modal 里起手，两边不同时生效）。打开中途：模态页已开时
+    /// drawerEdgePan 仍在，但 present 覆写已在开页前收抽屉，抽屉此刻是关的；
+    /// modal 盖在上面时手指碰不到 Chrome 的左缘，手势实收不到事件。
+    /// 另有两层兜底：手势 delegate 只放行时间线页；打开后 open() 仍会把
+    /// 未 present 完的流程挡在抽屉后面（抽屉视图在最前）。
+    @objc private func handleDrawerEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
+        guard let drawer = timelineDrawerVC else { return }
+        switch pan.state {
+        case .began:
+            drawer.beginInteractiveOpen()
+        case .changed:
+            drawer.updateInteractiveOpen(translationX: pan.translation(in: view).x)
+        case .ended, .cancelled, .failed:
+            drawer.finishInteractiveOpen(velocity: pan.velocity(in: view).x)
+        default:
+            break
+        }
+    }
+}
+
+// MARK: - 时间线抽屉手势守卫
+// 左边缘手势只在时间线页放行：其他页（我页／搜索／他人主页）抽屉不存在，
+// 左缘手势若放行会凭空滑出抽屉；同时不抢其他手势（卡片右滑／日历／
+// EdgeDismiss 的 modal 手势都不在同一层级，各自 recognizer 独立裁决）。
+extension BearyChromeViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === drawerEdgePan {
+            return currentPage == .timeline
+        }
+        return true
     }
 }
 
