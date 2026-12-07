@@ -448,7 +448,7 @@ final class BearyLoadMoreFooterView: UIView {
         endLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(endLabel)
         retryButton.setTitle(NSLocalizedString("common.load_failed", comment: ""), for: .normal)
-        retryButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14))
+        retryButton.titleLabel?.font = BearyDynamicType.buttonRegularFont()
         retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
         retryButton.setTitleColor(BearyColors.gray, for: .normal)
         retryButton.translatesAutoresizingMaskIntoConstraints = false
