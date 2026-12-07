@@ -1357,7 +1357,7 @@ final class BearyWelcomeViewController: UIViewController {
         let provider = ASAuthorizationAppleIDProvider()
         let request = provider.createRequest()
         request.requestedScopes = [.fullName, .email]
-        request.nonce = sha256Hex(rawNonce)
+        request.nonce = BearyCrypto.sha256Hex(rawNonce)
         let controller = ASAuthorizationController(authorizationRequests: [request])
         controller.delegate = self
         controller.presentationContextProvider = self
@@ -1377,11 +1377,6 @@ final class BearyWelcomeViewController: UIViewController {
             .replacingOccurrences(of: "=", with: "")
     }
 
-    /// SHA-256 十六进制（服务端核对 nonce 用；服务端已有同款 sha256hex）。
-    private func sha256Hex(_ string: String) -> String {
-        let digest = SHA256.hash(data: Data(string.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
-    }
 
     /// 设备信号（w／h／d／model，服务端登录建会话时存型号；与旧登录页同款）。
     /// w／h 取本窗所在屏幕（多场景下即本 App 所在屏，全屏时与主屏同值），
