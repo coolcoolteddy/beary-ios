@@ -98,6 +98,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.teddyhn.beary.app-refresh</string>
+		<string>com.teddyhn.beary.lan-sync</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

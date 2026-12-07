@@ -22,4 +22,6 @@
 "settings.sync_status.pending_days":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%d days pending sync"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"%d 天待同步"}}}},
 "settings.sync_status.retrying":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Syncing now"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在重新同步"}}}},
 "settings.sync_status.syncing":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Syncing…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在同步…"}}}},
-"settings.sync_status.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Sync Status"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"同步状态"}}}}},"version":"1.0"}
+"settings.sync_status.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Sync Status"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"同步状态"}}}},
+"lan_sync.bg_task_subtitle":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Syncing with your other device"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"与你的另一台设备同步中"}}}},
+"lan_sync.bg_task_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Syncing diaries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在同步日记"}}}}},"version":"1.0"}

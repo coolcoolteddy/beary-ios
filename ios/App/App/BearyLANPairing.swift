@@ -340,8 +340,15 @@ final class BearyLANPairingManager {
     var onPairingFailureCountChanged: ((Int) -> Void)?
 
     /// Peer device IDs whose first full sync the user has explicitly confirmed.
-    /// In-memory only: confirmation is a per-launch gate, not a credential.
+    /// Persisted in UserDefaults (not the Keychain): confirmation is a
+    /// preference, not a credential. Piece 1 kept this in-memory only, which
+    /// re-armed the gate on every launch and silently left LAN auto-sync
+    /// dead after a restart — the gate is per pairing, confirmed once, and
+    /// cleared by unpair.
     private var firstSyncConfirmedPeerIDs: Set<String> = []
+
+    /// UserDefaults key holding the confirmed first-sync peer IDs.
+    private static let firstSyncConfirmedDefaultsKey = "beary.lan.first-sync-confirmed"
 
     /// Whether peer-to-peer (AWDL) link technologies are offered. True in
     /// production; loopback tests set it false (simulator has no AWDL —
@@ -359,6 +366,21 @@ final class BearyLANPairingManager {
         self.store = store
         self.localPeerID = localPeerID
         self.localDeviceName = localDeviceName
+        self.firstSyncConfirmedPeerIDs = Self.loadConfirmedPeerIDs()
+    }
+
+    /// Loads the persisted first-sync confirmations (tolerates a missing or
+    /// malformed value: the gate simply re-arms for every peer).
+    private static func loadConfirmedPeerIDs() -> Set<String> {
+        guard let ids = UserDefaults.standard.array(forKey: firstSyncConfirmedDefaultsKey) as? [String] else {
+            return []
+        }
+        return Set(ids)
+    }
+
+    /// Persists the confirmed set. Call with the lock held.
+    private func persistConfirmedPeerIDsLocked() {
+        UserDefaults.standard.set(Array(firstSyncConfirmedPeerIDs), forKey: Self.firstSyncConfirmedDefaultsKey)
     }
 
     // MARK: Code lifecycle
@@ -486,22 +508,32 @@ final class BearyLANPairingManager {
     }
 
     /// Unpair: deletes the local PSK. The other side can no longer connect.
+    /// Also kills in-flight LAN rounds and closes a live socket to the
+    /// revoked peer (via BearySyncRouter), and clears its first-sync
+    /// confirmation (a re-pair starts unconfirmed again).
     @discardableResult
     func unpair(accountId: Int, peerDeviceId: String) -> Bool {
         lock.lock()
         firstSyncConfirmedPeerIDs.remove(peerDeviceId)
+        persistConfirmedPeerIDsLocked()
         lock.unlock()
-        return store.remove(accountId: accountId, peerDeviceId: peerDeviceId)
+        let removed = store.remove(accountId: accountId, peerDeviceId: peerDeviceId)
+        if removed {
+            BearySyncRouter.notePairingRevoked(accountId: accountId, peerDeviceId: peerDeviceId)
+        }
+        return removed
     }
 
     // MARK: First-sync confirmation (spike-5 item 5)
 
     /// Records the user's explicit confirmation for the first full sync with
     /// this peer. Pairing alone never calls this; the routing piece asks
-    /// first and calls it only on yes.
+    /// first and calls it only on yes (a user-tapped manual sync counts as
+    /// confirmation). Persisted: confirmed once per pairing, not per launch.
     func markFirstSyncConfirmed(peerDeviceId: String) {
         lock.lock()
         firstSyncConfirmedPeerIDs.insert(peerDeviceId)
+        persistConfirmedPeerIDsLocked()
         lock.unlock()
     }
 
