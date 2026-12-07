@@ -4,6 +4,7 @@ import Foundation
 //
 // One rule, decided once per sync round (never per page: switching roads
 // mid-round would scramble cursors and the generation guards):
+//   iCloud when enabled and usable (P1 skeleton, dormant by default);
 //   LAN when a paired peer is connected AND the first full sync with that
 //   peer has been explicitly confirmed; otherwise cloud.
 // The cloud road is the existing BearyAPI.shared path, untouched — there is
@@ -33,9 +34,12 @@ enum BearySyncRouter {
 
     // MARK: - Pure selection (unit-tested, no I/O)
 
-    /// The road for one round. LAN needs both: a connected peer and an
-    /// explicitly confirmed first sync.
-    static func selectTransportKind(lanAvailable: Bool, firstSyncConfirmed: Bool) -> BearySyncTransportKind {
+    /// The road for one round. iCloud first when it is available; LAN needs
+    /// both a connected peer and an explicitly confirmed first sync;
+    /// otherwise cloud. iCloudAvailable defaults to false so existing call
+    /// sites keep the old LAN/cloud behaviour.
+    static func selectTransportKind(iCloudAvailable: Bool = false, lanAvailable: Bool, firstSyncConfirmed: Bool) -> BearySyncTransportKind {
+        if iCloudAvailable { return .iCloud }
         return (lanAvailable && firstSyncConfirmed) ? .lan : .cloud
     }
 
@@ -57,6 +61,26 @@ enum BearySyncRouter {
     static func invalidateLANRuns() {
         epochLock.lock()
         _lanEpoch += 1
+        epochLock.unlock()
+    }
+
+    // MARK: - iCloud run identity (mirrors the LAN epoch)
+
+    private static var _cloudKitEpoch = 0
+
+    /// Current iCloud epoch. iCloud run identities capture this at kick; any
+    /// invalidation bumps it and their callbacks are dropped.
+    static var cloudKitEpoch: Int {
+        epochLock.lock()
+        defer { epochLock.unlock() }
+        return _cloudKitEpoch
+    }
+
+    /// Drops every in-flight iCloud round: call on logout. The next kick
+    /// captures the new epoch.
+    static func invalidateCloudKitRuns() {
+        epochLock.lock()
+        _cloudKitEpoch += 1
         epochLock.unlock()
     }
 
@@ -123,6 +147,52 @@ enum BearySyncRouter {
         for transport in transports {
             transport.stop()
         }
+    }
+
+    // MARK: - iCloud transport lifecycle (one per account, dormant)
+
+    private static var cloudKitTransports: [Int: BearyCloudKitSync] = [:]
+
+    /// The iCloud transport for this account, or nil when iCloud sync is
+    /// disabled (BearyCloudKitSync.isEnabled, off by default) — the road is
+    /// dormant until a later slice fills in the engine. Creating the
+    /// instance is cheap: no container probe, no listener; the accountStatus
+    /// probe runs inside the transport and gates isAvailable.
+    static func iCloudTransport(for accountId: Int) -> BearyCloudKitSync? {
+        guard BearyCloudKitSync.isEnabled else { return nil }
+        transportLock.lock()
+        if let existing = cloudKitTransports[accountId] {
+            transportLock.unlock()
+            return existing
+        }
+        transportLock.unlock()
+        let transport = BearyCloudKitSync(accountId: accountId)
+        transportLock.lock()
+        if let raced = cloudKitTransports[accountId] {
+            // Another thread created one first: keep the stored instance,
+            // drop the duplicate (it holds no engine or listener yet).
+            transportLock.unlock()
+            return raced
+        }
+        cloudKitTransports[accountId] = transport
+        transportLock.unlock()
+        return transport
+    }
+
+    /// Drops the cached iCloud transport (logout path). The skeleton holds
+    /// no engine or listener yet, so there is nothing to stop — P1 adds
+    /// teardown here when the engine lands.
+    static func stopCloudKitTransport(for accountId: Int) {
+        transportLock.lock()
+        cloudKitTransports.removeValue(forKey: accountId)
+        transportLock.unlock()
+    }
+
+    /// Drops every cached iCloud transport (logout path).
+    static func stopAllCloudKitTransports() {
+        transportLock.lock()
+        cloudKitTransports.removeAll()
+        transportLock.unlock()
     }
 
     // MARK: - Pairing revocation

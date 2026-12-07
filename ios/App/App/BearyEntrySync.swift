@@ -540,10 +540,11 @@ final class BearyEntrySync {
                 // 第四轮增量 11：kick 时捕获 authEpoch 与任务代次。
                 // LAN piece 2：LAN 轮次捕获 lanEpoch 而非 authEpoch——
                 // 云端 401 / 登出 / 切号不杀 LAN 轮次；取消配对时 lanEpoch
-                // 递增，旧 LAN 回包丢弃。进度恢复只认同路的 epoch：换路
+                // 递增，旧 LAN 回包丢弃。iCloud 轮次同理，捕获 cloudKitEpoch。
+                // 进度恢复只认同路的 epoch：换路
                 // 后旧游标作废、从头重拉（合并是 additive，正确但多一轮）。
                 self.diarySyncGeneration += 1
-                let diaryEpoch = road.kind == .lan ? BearySyncRouter.lanEpoch : BearyAPI.shared.authEpoch
+                let diaryEpoch = road.kind == .lan ? BearySyncRouter.lanEpoch : road.kind == .iCloud ? BearySyncRouter.cloudKitEpoch : BearyAPI.shared.authEpoch
                 let diaryIdentity = BearySyncTaskIdentity(epoch: diaryEpoch, generation: self.diarySyncGeneration)
                 self.diarySyncIdentity[userId] = diaryIdentity
                 let diaryRun = DiarySyncRun(accountId: userId, identity: diaryIdentity, transportKind: road.kind, transport: road.transport)
@@ -576,9 +577,9 @@ final class BearyEntrySync {
                 // 5-26 提交守卫基线：记下拉取开始时的回收站写盘代际。
                 self.trashSyncStartSequence[userId] = BearyTrashSyncStore.currentWriteSequence()
                 // 第四轮增量 11：同日记腿，捕获 authEpoch 与任务代次。
-                // LAN piece 2：同日记腿——LAN 轮次用 lanEpoch。
+                // LAN piece 2：同日记腿——LAN 轮次用 lanEpoch。iCloud 轮次同理，用 cloudKitEpoch。
                 self.trashSyncGeneration += 1
-                let trashEpoch = road.kind == .lan ? BearySyncRouter.lanEpoch : BearyAPI.shared.authEpoch
+                let trashEpoch = road.kind == .lan ? BearySyncRouter.lanEpoch : road.kind == .iCloud ? BearySyncRouter.cloudKitEpoch : BearyAPI.shared.authEpoch
                 let trashIdentity = BearySyncTaskIdentity(epoch: trashEpoch, generation: self.trashSyncGeneration)
                 self.trashSyncIdentity[userId] = trashIdentity
                 let trashRun = TrashSyncRun(accountId: userId, identity: trashIdentity, transportKind: road.kind, transport: road.transport)
@@ -627,6 +628,9 @@ final class BearyEntrySync {
             // LAN piece 2：登出即停全部 LAN 连接、失效在途 LAN 轮次。
             BearySyncRouter.stopAllLANTransports()
             BearySyncRouter.invalidateLANRuns()
+            // iCloud P1 skeleton：登出即丢 iCloud transport、失效在途 iCloud 轮次。
+            BearySyncRouter.stopAllCloudKitTransports()
+            BearySyncRouter.invalidateCloudKitRuns()
             // 发布后补拉待办：退出即停整轮重拉（在途回包由主线程账号守卫拦下）；
             // 待办文件随账号桶由 purgeAccount 清掉，主线程快照同步清空。
             self.refetchDrainingAccountIds.removeAll()
@@ -656,11 +660,18 @@ final class BearyEntrySync {
     // MARK: - LAN routing helpers (piece 2)
 
     /// Resolves the road for one round (kick) or one single-entry fetch.
-    /// Test override wins; otherwise LAN when the router has a connected
-    /// peer whose first sync is confirmed, else cloud.
+    /// Test override wins; otherwise iCloud when enabled and usable,
+    /// then LAN when the router has a connected peer whose first sync is
+    /// confirmed, else cloud. iCloud is dormant by default
+    /// (BearyCloudKitSync.isEnabled is off), so this falls through to the
+    /// existing LAN/cloud logic until a later slice fills in the engine.
     private func resolveRoad(accountId: Int) -> (kind: BearySyncTransportKind, transport: BearySyncTransport?) {
         if let override = testTransportOverride {
             return (override.transportKind, override)
+        }
+        if let iCloud = BearySyncRouter.iCloudTransport(for: accountId),
+           iCloud.isAvailable {
+            return (.iCloud, iCloud)
         }
         guard let lan = BearySyncRouter.lanTransport(for: accountId),
               lan.isAvailable,
@@ -672,10 +683,11 @@ final class BearyEntrySync {
     }
 
     /// Run-identity check for fetch/finish guards. LAN rounds compare
-    /// against the LAN epoch, cloud rounds against authEpoch — a cloud
-    /// logout must never kill a LAN round (and vice versa).
+    /// against the LAN epoch, iCloud rounds against the iCloud epoch, cloud
+    /// rounds against authEpoch — a cloud logout must never kill a LAN or
+    /// iCloud round (and vice versa).
     private func identityMatches(_ identity: BearySyncTaskIdentity, kind: BearySyncTransportKind) -> Bool {
-        let expectedEpoch = kind == .lan ? BearySyncRouter.lanEpoch : BearyAPI.shared.authEpoch
+        let expectedEpoch = kind == .lan ? BearySyncRouter.lanEpoch : kind == .iCloud ? BearySyncRouter.cloudKitEpoch : BearyAPI.shared.authEpoch
         return identity.epoch == expectedEpoch
     }
 

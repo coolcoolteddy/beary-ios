@@ -53,6 +53,9 @@ public struct BearyUploadResult: Decodable {
 enum BearySyncTransportKind {
     case cloud
     case lan
+    /// iCloud (CloudKit) road — P1 skeleton, dormant until
+    /// BearyCloudKitSync.isEnabled is flipped (see BearyCloudKitSync).
+    case iCloud
 }
 
 /// Success of a chunked media upload: the key the peer stored the media

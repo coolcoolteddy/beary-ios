@@ -147,6 +147,7 @@
 		07DA09CFD9D0EDC00E5B975B /* BearyColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 480F2905FC850A20929C2317 /* BearyColors.swift */; };
 		7AC34C9926F11C218DC6EA63 /* BearyCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2E9C5FF5704E39E3D5CE554 /* BearyCrypto.swift */; };
 		DB64D67B289E84D6F546C630 /* BearySyncTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF52A3EFA4E39FE0656092FB /* BearySyncTransport.swift */; };
+		8ABB3E62DCEF6000F1AA44B0 /* BearyCloudKitSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = E248322BAFBD84A6FAC5BD2C /* BearyCloudKitSync.swift */; };
 		B176CA198B9444BFCE2948B1 /* BearyLANSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D89EECAA71822827BEF277E /* BearyLANSync.swift */; };
 		00DAADDA887D0521130B3138 /* BearyLANPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0747B686614401B285BB53B /* BearyLANPairing.swift */; };
 		4F504A68E8F752D6A105CF90 /* BearySyncRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E79E9233ADCCADC73D77F37 /* BearySyncRouting.swift */; };
@@ -167,6 +168,7 @@
 		0953EBE59CDE4004A8245CA8 /* BearyDashedBorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD3D299014174E13AA88A8C0 /* BearyDashedBorderView.swift */; };
 		B1A2C3D4E5F64711A2B3C4D5 /* BearyAccountVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1A2C3D4E5F64712A2B3C4D5 /* BearyAccountVault.swift */; };
 		FB8AF85867210A84A612F1D4 /* BearySyncTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF52A3EFA4E39FE0656092FB /* BearySyncTransport.swift */; };
+		2BD4F872E31B8947E211BF11 /* BearyCloudKitSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = E248322BAFBD84A6FAC5BD2C /* BearyCloudKitSync.swift */; };
 		160BCA933ED726340F3DC3DA /* BearyLANSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D89EECAA71822827BEF277E /* BearyLANSync.swift */; };
 		FBA5C0367CDFE8041F44EAE6 /* BearyLANPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0747B686614401B285BB53B /* BearyLANPairing.swift */; };
 		BFD175EE3CFA8329470CEAF4 /* BearySyncRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E79E9233ADCCADC73D77F37 /* BearySyncRouting.swift */; };
@@ -952,6 +954,7 @@
 		BD3D299014174E13AA88A8C0 /* BearyDashedBorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDashedBorderView.swift; sourceTree = "<group>"; };
 		B1A2C3D4E5F64712A2B3C4D5 /* BearyAccountVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAccountVault.swift; sourceTree = "<group>"; };
 		CF52A3EFA4E39FE0656092FB /* BearySyncTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySyncTransport.swift; sourceTree = "<group>"; };
+		E248322BAFBD84A6FAC5BD2C /* BearyCloudKitSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCloudKitSync.swift; sourceTree = "<group>"; };
 		2D89EECAA71822827BEF277E /* BearyLANSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANSync.swift; sourceTree = "<group>"; };
 		C0747B686614401B285BB53B /* BearyLANPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANPairing.swift; sourceTree = "<group>"; };
 		4E79E9233ADCCADC73D77F37 /* BearySyncRouting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySyncRouting.swift; sourceTree = "<group>"; };
@@ -1725,6 +1728,7 @@
 				BD3D299014174E13AA88A8C0 /* BearyDashedBorderView.swift */,
 				B1A2C3D4E5F64712A2B3C4D5 /* BearyAccountVault.swift */,
 				CF52A3EFA4E39FE0656092FB /* BearySyncTransport.swift */,
+				E248322BAFBD84A6FAC5BD2C /* BearyCloudKitSync.swift */,
 				2D89EECAA71822827BEF277E /* BearyLANSync.swift */,
 				C0747B686614401B285BB53B /* BearyLANPairing.swift */,
 				4E79E9233ADCCADC73D77F37 /* BearySyncRouting.swift */,
@@ -3202,6 +3206,7 @@
 				0953EBE59CDE4004A8245CA8 /* BearyDashedBorderView.swift in Sources */,
 				B1A2C3D4E5F64711A2B3C4D5 /* BearyAccountVault.swift in Sources */,
 				FB8AF85867210A84A612F1D4 /* BearySyncTransport.swift in Sources */,
+				2BD4F872E31B8947E211BF11 /* BearyCloudKitSync.swift in Sources */,
 				160BCA933ED726340F3DC3DA /* BearyLANSync.swift in Sources */,
 				FBA5C0367CDFE8041F44EAE6 /* BearyLANPairing.swift in Sources */,
 				F59BF4871A27474CAF030E8E /* BearyJSON.swift in Sources */,
@@ -3288,6 +3293,7 @@
 				2F0A688FB40C0D7E1E6D3A12 /* BearyDiaryPin.swift in Sources */,
 				29F4012FA069A15F985A6903 /* BearyRepeatedCopy.swift in Sources */,
 				DB64D67B289E84D6F546C630 /* BearySyncTransport.swift in Sources */,
+				8ABB3E62DCEF6000F1AA44B0 /* BearyCloudKitSync.swift in Sources */,
 				B176CA198B9444BFCE2948B1 /* BearyLANSync.swift in Sources */,
 				00DAADDA887D0521130B3138 /* BearyLANPairing.swift in Sources */,
 				EAB923098417BF2ADF2E3098 /* BearyLANSyncTests.swift in Sources */,
@@ -3387,7 +3393,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -3438,7 +3444,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -3456,7 +3462,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 138;
 				INFOPLIST_FILE = App/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -3479,7 +3485,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 138;
 				INFOPLIST_FILE = App/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -3498,7 +3504,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.teddyhn.beary.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -3513,7 +3519,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.teddyhn.beary.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
@@ -3531,7 +3537,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 138;
 				INFOPLIST_FILE = BearyWidget/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.teddyhn.beary.BearyWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -3551,7 +3557,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 138;
 				INFOPLIST_FILE = BearyWidget/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.teddyhn.beary.BearyWidget;
 				PRODUCT_NAME = "$(TARGET_NAME)";

@@ -35,6 +35,7 @@ final class BearyLANRoutingTests: XCTestCase {
     override func tearDown() {
         BearyEntrySync.shared.testTransportOverride = nil
         BearySyncRouter.onCloudDiaryRoundFinished = nil
+        BearyCloudKitSync.isEnabled = false
         SessionManager.shared.currentUser = nil
         UserDefaults.standard.removeObject(forKey: "beary.lan.first-sync-confirmed")
         BearyEntrySync.shared.noteLoggedOut()
@@ -49,6 +50,29 @@ final class BearyLANRoutingTests: XCTestCase {
         XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: true, firstSyncConfirmed: false), .cloud)
         XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: false, firstSyncConfirmed: true), .cloud)
         XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: false, firstSyncConfirmed: false), .cloud)
+    }
+
+    func testSelectTransportKindPrefersICloudOverLAN() {
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: true, lanAvailable: true, firstSyncConfirmed: true), .iCloud)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: true, lanAvailable: false, firstSyncConfirmed: false), .iCloud)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: true, firstSyncConfirmed: true), .lan)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: true, firstSyncConfirmed: false), .cloud)
+    }
+
+    func testCloudKitTransportIsDormantByDefault() {
+        let previous = BearyCloudKitSync.isEnabled
+        defer { BearyCloudKitSync.isEnabled = previous }
+        BearyCloudKitSync.isEnabled = false
+        XCTAssertNil(BearySyncRouter.iCloudTransport(for: kickAccountId))
+        let transport = BearyCloudKitSync(accountId: kickAccountId)
+        XCTAssertEqual(transport.transportKind, .iCloud)
+        XCTAssertFalse(transport.isAvailable)
+        // Stubs fail instead of crashing or hanging.
+        let fetchExpectation = expectation(description: "stub fetch fails")
+        transport.fetchEntries(scope: .timeline) { result in
+            if case .failure = result { fetchExpectation.fulfill() }
+        }
+        wait(for: [fetchExpectation], timeout: 5)
     }
 
     // MARK: lan-<uuid> id mapping
