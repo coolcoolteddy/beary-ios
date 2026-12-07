@@ -136,6 +136,8 @@ final class BearyLocalNotifications: NSObject {
 
     func setEnabled(_ enabled: Bool, for kind: Kind) {
         UserDefaults.standard.set(enabled, forKey: kind.defaultsKey)
+        // 设置同步（2026-12-07）：白名单外的种类（如私信未读）在 noteLocalChange 里忽略。
+        BearySettingsSync.shared.noteLocalChange(key: kind.defaultsKey)
         refreshAll(force: true)
     }
 
