@@ -130,4 +130,5 @@
 "wishwall.toast_wish_closed":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This wish is done and no longer accepts votes"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这条愿望已完成，不能再投票"}}}},
 "wishwall.upvote_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Upvote %d"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"赞成 %d"}}}},
 "wishwall.wish_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Wish"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"愿望"}}}},
-"wishwall.wish_placeholder":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Describe what you want in one line"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"一句话写清楚想要什么"}}}}},"version":"1.0"}
+"wishwall.wish_placeholder":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Describe what you want in one line"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"一句话写清楚想要什么"}}}},
+"timeline.drawer.trash":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Trash"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"回收站"}}}}},"version":"1.0"}
