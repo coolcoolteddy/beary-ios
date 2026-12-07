@@ -148,35 +148,14 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     // 翻页重试与整搜重试仍按 searchFooterRetryIsLoadMore 分流。
     private let searchFooterRow = UIView()
     private let searchLoadMoreFooterView = BearyLoadMoreFooterView()
-    // sweep32-2 翻页状态：三组各有 hasMore 与游标（游标取服务端回包原始
-    // 末条，不取客户端过滤后末条——过滤掉的拉黑/过期行仍占服务端页内位置，
-    // 用过滤后末条当游标会把已回包的行重拉一遍，LIMIT 截断下还可能卡住进度）。
     private var isLoadingMore = false
     /// 翻页在途离页被取消：viewWillDisappear / pageDidLeave 取消在途翻页时记一笔，
     /// 回来（viewDidAppear）按原游标续跑同一页——游标未动、去重仍以
     /// 在屏 id 为基准，不会重行；新搜索/切号由 resetSearchPagination 清掉。
     private var loadMoreCancelledMidFlight = false
     private var loadMoreFailed = false
-    /// 第 14 轮审计 6：按组保留翻页失败态——重试只补失败的组，不重发已成功组。
-    private var loadMoreFailedPublic = false
-    private var loadMoreFailedMine = false
-    private var loadMoreFailedUsers = false
-    /// 失败静默自动重试一次（2026-11-22 Li 定，盲盒 poolSilentRetried 同款）：
-    /// 每批翻页首次失败先静默重拉同一页（只重发失败组，各按本组游标），
-    /// 再失败才落失败态；每批各一次。复位见 loadMore 入口（正常批）与
-    /// retryTapped（点按重试批）；静默重拉批本身不复位。
-    private var loadMoreSilentRetried = false
     /// 尾行重试当前是翻页重试（true）还是整搜重试（false，见 showFailedStateKeepingResults）。
     private var searchFooterRetryIsLoadMore = false
-    private var currentLoadMoreTasks: [URLSessionDataTask] = []
-    private var searchHasMorePublic = false
-    private var searchHasMoreMine = false
-    private var searchHasMoreUsers = false
-    private var searchPublicCursorBefore: Int?
-    private var searchPublicCursorId: String?
-    private var searchMineCursorBefore: Int?
-    private var searchMineCursorId: String?
-    private var searchUsersCursorId: Int?
     /// 离线搜索（第二批体验检查第 3 项）：本地 FTS 分页态——本轮已取到的
     /// 本地命中累计（searchLocalMineEntries，含翻页追加）、已消费条数
     /// （searchMineLocalOffset）与是否还有本地下一批
@@ -237,6 +216,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 滚动重测节流步长——用户行默认高 72pt（见 makeUserRow，
     /// 大字号下只会更高）；滚动不足一行时不重测。
     private let followReorderMinScrollDelta: CGFloat = 72
+    /// r11-11：内联 GIF 可见性重测节流步长——一行约 72pt；滚动不足一行
+    /// 时可见行集合至多差一行，重测收益小于整批测量成本。
+    private let gifVisibleRefreshMinScrollDelta: CGFloat = 72
     private var entryButtons: [UIButton] = []
     private var rowEntryIds: [String] = []
     /// 5-20：行身份 -> 视图映射（同批动画按 key 查表，不按下标配对）。
@@ -246,30 +228,17 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 可见性由 updateVisibleEntryGIFs 按滚动视口驱动（见该函数）。
     private var entryGIFRows: [BearySearchEntryGIFRow] = []
     /// 内联 GIF 滚动节流——上次重测可见行时的 contentOffset.y；滚动回调
-    /// 只在偏移移动超过一行（followReorderMinScrollDelta）后才重测，
+    /// 只在偏移移动超过一行（gifVisibleRefreshMinScrollDelta）后才重测，
     /// 停稳时强制重测一次（见 scrollViewDidEndDragging／Decelerating）。
     private var lastGIFVisibleRefreshOffsetY: CGFloat?
-    private var userRowByKey: [String: UIButton] = [:]
-    /// 审计三轮 06：行内容签名（与 entryRowById / userRowByKey 同步维护，
+    /// 审计三轮 06：行内容签名（与 entryRowById 同步维护，
     /// clearResultRows 时一并清空）——同关键词重渲复用旧行前先比对签名。
     private var entryRowContentSignatures: [String: String] = [:]
-    private var userRowContentSignatures: [String: String] = [:]
-    /// 用户行 key 口径与 animateResultRows 的 nextKeys 一致：id 优先，无 id 则 @handle，无两者则无 key。
-    private func userKey(for user: SearchUser) -> String? {
-        if let userId = user.id {
-            return "user:\(userId)"
-        } else if let handle = user.handle, !handle.isEmpty {
-            return "user:@\(handle)"
-        }
-        return nil
-    }
-    /// 扫 bug 第 9 项：三组分区头（增量追加的落点锚点）。renderResults
+    /// 扫 bug 第 9 项：分区头（增量追加的落点锚点）。renderResults
     /// 全量建行时同步登记，clearResultRows 时同步清零；appendResultRows
-    /// 靠它们找“本组末尾”（头之后、下个分区头之前），本组此前无行时
-    /// 才补建分区头。行与头只在这两处增删，锚点与栈内实际一致。
+    /// 靠它找“本组末尾”，本组此前无行时才补建分区头。行与头只在
+    /// 这两处增删，锚点与栈内实际一致。
     private var mineSectionHeader: UIView?
-    private var publicSectionHeader: UIView?
-    private var usersSectionHeader: UIView?
 
     // MARK: - 视图
 
@@ -445,33 +414,28 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         scrollView.scrollIndicatorInsets.bottom = chrome + keyboardBottomInset
     }
 
-    /// 审计 P2-20：拉黑作者——用户行与该作者全部日记行一并清掉，引用缓存同清。
+    /// 审计 P2-20：拉黑作者——该作者全部日记行一并清掉，引用缓存同清。
     @objc private func handleBlockedUserNotification(_ note: Notification) {
         guard let userId = note.object as? Int else { return }
         removeBlockedUserFromResults(userId: userId)
     }
 
-    /// 拉黑清行共用路径（广播与点按守卫同走）：从上次渲染数据中摘掉该用户与该作者全部日记行并重渲染。
+    /// 拉黑清行共用路径（广播与点按守卫同走）：从上次渲染数据中摘掉该作者全部日记行并重渲染。
     private func removeBlockedUserFromResults(userId: Int) {
         guard var data = lastRenderedData, let query = lastRenderedQuery, showingResults else { return }
         var removedIds: [String] = []
-        for list in [data.entries, data.mine] {
-            for e in list ?? [] where e.authorId == userId {
-                if let id = e.id { removedIds.append(id) }
-            }
+        for e in data.mine ?? [] where e.authorId == userId {
+            if let id = e.id { removedIds.append(id) }
         }
-        data.users?.removeAll { $0.id == userId }
-        data.entries?.removeAll { $0.authorId == userId }
         data.mine?.removeAll { $0.authorId == userId }
         lastRenderedData = data
         for id in removedIds { BearyDiaryCardCell.quoteCache.removeValue(forKey: id) }
         renderResults(data: data, query: query)
     }
 
-    /// 审计 P2-20：举报日记——公开组与我的组里该篇一并清掉，引用缓存同清。
+    /// 审计 P2-20：举报日记——「我的」组里该篇清掉，引用缓存同清。
     @objc private func handleReportedEntryNotification(_ note: Notification) {
         guard let entryId = note.object as? String, !entryId.isEmpty, var data = lastRenderedData, let query = lastRenderedQuery, showingResults else { return }
-        data.entries?.removeAll { $0.id == entryId }
         data.mine?.removeAll { $0.id == entryId }
         lastRenderedData = data
         BearyDiaryCardCell.quoteCache.removeValue(forKey: entryId)
@@ -503,21 +467,13 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         BearyScrollAnchor.restoreDetailReturn(in: scrollView, rowTop: frame.minY, viewportOffset: viewportOffset)
     }
 
-    /// 详情内编辑/可见性变化按 id 定向同步本页：模型原地改字段，
-    /// 可见性翻转按新有效态换组（公开 ↔ 我的）；同关键词重渲走
+    /// 详情内编辑按 id 定向同步本页：模型原地改字段；同关键词重渲走
     /// syncResultRowsReuse（未变行原地保留、不动滚动位置）；本篇
     /// 不在结果里时不动。
     func applyEditedEntry(_ entry: Entry) {
         guard let entryId = entry.id, showingResults,
               var data = lastRenderedData, let query = lastRenderedQuery else { return }
         var found = false
-        if var entries = data.entries {
-            for index in entries.indices where entries[index].id == entryId {
-                patchSearchEntryFields(&entries[index], from: entry)
-                found = true
-            }
-            data.entries = entries
-        }
         if var mine = data.mine {
             for index in mine.indices where mine[index].id == entryId {
                 patchSearchEntryFields(&mine[index], from: entry)
@@ -526,18 +482,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             data.mine = mine
         }
         guard found else { return }
-        // 可见性翻转换组：只在两组里已有本篇时才动归属（不把没搜到的篇插进结果）。
-        if let current = data.entries?.first(where: { $0.id == entryId })
-            ?? data.mine?.first(where: { $0.id == entryId }) {
+        // 本地优先：搜索结果只有自己的日记；可见性翻转不换组，
+        // 本篇仍属「我的」组（只在已有本篇时才动，不把没搜到的篇插进结果）。
+        if let current = data.mine?.first(where: { $0.id == entryId }) {
             let isMine = current.authorId != nil && current.authorId == SessionManager.shared.currentUser?.id
-            let belongsPublic = current.isPublic == true
-            let belongsMine = isMine && current.isPublic == false
-            if belongsPublic {
-                data.entries = insertSearchEntrySorted(current, into: data.entries ?? [])
-            } else {
-                data.entries?.removeAll { $0.id == entryId }
-            }
-            if belongsMine {
+            if isMine {
                 data.mine = insertSearchEntrySorted(current, into: data.mine ?? [])
             } else {
                 data.mine?.removeAll { $0.id == entryId }
@@ -692,15 +641,14 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 不重测（同 72pt 步长）；停稳时见下方两个回调强制重测。
         if !entryGIFRows.isEmpty {
             let offsetY = scrollView.contentOffset.y
-            if lastGIFVisibleRefreshOffsetY == nil || abs(offsetY - (lastGIFVisibleRefreshOffsetY ?? 0)) >= followReorderMinScrollDelta {
+            if lastGIFVisibleRefreshOffsetY == nil || abs(offsetY - (lastGIFVisibleRefreshOffsetY ?? 0)) >= gifVisibleRefreshMinScrollDelta {
                 lastGIFVisibleRefreshOffsetY = offsetY
                 updateVisibleEntryGIFs()
             }
         }
         // 加载三件套·加载更多：滑到离底部一屏时预加载下一页（复用现有
-        // loadMore，三组各按本组游标发请求；loading/失败/无更多时守卫拦住）。
-        if showingResults, !isLoadingMore, !loadMoreFailed,
-           searchHasMorePublic || searchHasMoreMine || searchHasMoreUsers || searchMineLocalHasMore {
+        // loadMore，本地 FTS 续取；loading/失败/无更多时守卫拦住）。
+        if showingResults, !isLoadingMore, !loadMoreFailed, searchMineLocalHasMore {
             let y = scrollView.contentOffset.y
             let remaining = scrollView.contentSize.height - (y + scrollView.bounds.height - scrollView.adjustedContentInset.bottom)
             if remaining <= scrollView.bounds.height {
@@ -1024,13 +972,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 网页 closeSearch 口径：清防抖计时、序号 +1 使在途请求回包失效。
         searchDebouncer.cancel()
         searchSeq += 1
-        // 翻页在途离页：取消任务并复位加载态——旧回包凭序号丢弃、不调
-        // finishOne，若不复位则 pending 永不到 0，回来后尾行转圈卡死、
-        // 自动翻页再也触发不了；新搜索另有 resetSearchPagination 兜底。
+        // 翻页在途离页：复位加载态——旧回包凭序号丢弃；若不复位，回来后
+        // 尾行转圈卡死、自动翻页再也触发不了；新搜索另有 resetSearchPagination 兜底。
         // 离页时在途翻页被取消：记一笔，回来时按原游标续跑（见 viewDidAppear）。
         loadMoreCancelledMidFlight = isLoadingMore
-        for task in currentLoadMoreTasks { task.cancel() }
-        currentLoadMoreTasks = []
+
         isLoadingMore = false
         updateSearchFooter()
         // 审计 26-21：停框内圈与状态区转圈（旧回包被序号守卫丢弃，不会收尾）。
@@ -1050,13 +996,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         }
         searchDebouncer.cancel()
         searchSeq += 1
-        // 翻页在途离页：取消任务并复位加载态——旧回包凭序号丢弃、不调
-        // finishOne，若不复位则 pending 永不到 0，回来后尾行转圈卡死、
-        // 自动翻页再也触发不了；新搜索另有 resetSearchPagination 兜底。
+        // 翻页在途离页：复位加载态——旧回包凭序号丢弃；若不复位，回来后
+        // 尾行转圈卡死、自动翻页再也触发不了；新搜索另有 resetSearchPagination 兜底。
         // 同 viewWillDisappear：记一笔，回来时按原游标续跑。
         loadMoreCancelledMidFlight = isLoadingMore
-        for task in currentLoadMoreTasks { task.cancel() }
-        currentLoadMoreTasks = []
+
         isLoadingMore = false
         updateSearchFooter()
         // 审计 26-21：停框内圈与状态区转圈（旧回包被序号守卫丢弃，不会收尾）。
@@ -1558,333 +1502,71 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // sweep32-2：尾行翻页失败的重试只重跑翻页（loadMore 再试），不重跑整搜；
         // 其余失败态仍按网页口径立即重跑上一次关键词，不走防抖。
         if loadMoreFailed && searchFooterRetryIsLoadMore {
-            loadMoreSilentRetried = false
             loadMore(retryFailedOnly: true)
             return
         }
         runSearch(query: lastQuery)
     }
 
-    /// 确定性失败不静默重试（2026-11-22 Li 定）：离线（.network 底 URLError
-    /// .notConnectedToInternet）重拉也必败，不耗一次静默重试；取消已在各路
-    /// 失败分支排除在 anyFailed 之外，不会走到这里。其余失败（超时／连接
-    /// 丢失／5xx／解码等）视为可重试——静默重拉一次或有回。
-    private func isDeterministicLoadMoreError(_ error: APIError) -> Bool {
-        if case .network(let underlying) = error,
-           let urlError = underlying as? URLError,
-           urlError.code == .notConnectedToInternet {
-            return true
-        }
-        return false
-    }
 
     /// sweep32-2 搜索翻页：滑到底自动拉下一批（见 scrollViewDidScroll），
     /// 脚部只亮状态，不再有手动“加载更多”钮。
-    /// 为何按组各发一请求：服务端三组共用同一套 before/before_id 参，
-    /// 一组游标套到另一组会重复或漏项（公开组与“我的”组各按 created_at
-    /// DESC + id DESC、用户组按 id 升序，游标语义本就不同）。故有下一批
-    /// 的组各发一路带本组游标的请求，每路只取本组结果合并，余组丢弃；
-    /// 各路并行、全部回包后统一重渲一次（同关键词同批口径，只淡入新行）。
-    /// 游标与 hasMore 在每路回包后按该路原始末条刷新（不满页即取尽）；
-    /// 某路失败时已成功路的结果照常合并，尾行亮翻页重试（只重跑翻页）；
-    /// .cancelled（新搜索已取消本批翻页）不计失败、不亮尾行。
+    /// 本地优先：只翻本地 FTS（BearyMineSearchIndex），后台算、回主线程合并；
+    /// 本地腿失败返回 []（与空结果同形）：不计失败，只按取尽处理。
     /// 新搜索会使 searchSeq 变化，旧翻页回包凭序号丢弃，不碰 UI。
-    /// 第 14 轮审计 5：结算只由完成回调做——request 在开发者模拟断网/500
-    /// 时同步调失败回调并返回 nil，nil 任务分支再扣一次 pending 会把同一路
-    /// 结算两次；完成回调必调一次（含模拟模式），故不另扣。
-    /// 第 14 轮审计 6：retryFailedOnly 时只发失败组，已成功组等下次正常翻页。
     private func loadMore(retryFailedOnly: Bool = false) {
         guard showingResults, !isLoadingMore else { return }
         guard let query = lastRenderedQuery, !query.isEmpty else { return }
         guard var merged = lastRenderedData else { return }
-        guard searchHasMorePublic || searchHasMoreMine || searchHasMoreUsers || searchMineLocalHasMore else { return }
-        // 重试只补失败组：无失败组时直接返回，不亮加载态。
-        guard !retryFailedOnly || loadMoreFailedPublic || loadMoreFailedMine || loadMoreFailedUsers else { return }
+        guard searchMineLocalHasMore, !retryFailedOnly else { return }
         isLoadingMore = true
         loadMoreFailed = false
         searchFooterRetryIsLoadMore = false
-        // 正常翻页重算各组失败态；重试不清除——选组要靠它。
-        if !retryFailedOnly {
-            loadMoreFailedPublic = false
-            loadMoreFailedMine = false
-            loadMoreFailedUsers = false
-            // 静默重试标记同批复位（每批各一次）；静默重拉批走
-            // retryFailedOnly，不进这里——复位会让重拉批又得一次静默
-            // 重试、无限续拉。点按重试批的复位在 retryTapped。
-            loadMoreSilentRetried = false
-        }
         updateSearchFooter()
         let seq = searchSeq
-        var pending = 0
-        var anyFailed = false
-        /// 本批有可重试的失败（超时／5xx 等）：离线等确定性失败只记
-        /// anyFailed、不记这里，整批不触发静默重试。
-        var anyRetryableFailed = false
         var mergedChanged = false
-        // 本批各组新行（原始未过滤；过滤口径统一由 appendResultRows
-        // 按 renderResults 逐字执行，避免两处过滤口径漂移）。
-        var freshMineEntries: [Entry] = []
-        var freshLocalMineEntries: [Entry] = []
-        var freshPublicEntries: [Entry] = []
-        var freshUsersList: [SearchUser] = []
-        // 本批翻页内的去重基准：已在屏上的 id（公开/我的按日记 id、用户按 id）。
-        // 公开组与“我的”组去重集合分开：两组并行回包、谁先到谁先占 id 时，
-        // 共用集合会把自己公开篇从公开组里挤掉（“我的”组先占 id，公开组跳过，
-        // 而渲染时“我的”组又只留私密篇，两边都不渲染）；分开后公开篇仍由公开组出。
-        var seenPublicEntryIds = Set<String>(rowEntryIds)
         var seenMineEntryIds = Set<String>(rowEntryIds)
-        var seenUserIds = Set<Int>()
-        for user in rowUsers {
-            if let userId = user.id {
-                seenUserIds.insert(userId)
-            }
-        }
-        let finishOne = { [weak self] in
-            guard let self = self else { return }
-            pending -= 1
-            if pending > 0 { return }
-            self.currentLoadMoreTasks = []
-            if mergedChanged {
-                // 扫 bug 第 9 项：翻页不再全量重渲（renderResults 开头
-                // clearResultRows 会拆掉全部行重建，页越多每翻越重）；
-                // 改增量追加本批新行（游标/hasMore/去重口径不动，见
-                // appendResultRows）；末尾 updateSearchFooter 按新 hasMore
-                // 决定尾行（取尽则亮“没有更多了”、失败则亮翻页重试）。
-                self.appendResultRows(data: merged, mine: freshMineEntries + freshLocalMineEntries, publicEntries: freshPublicEntries, users: freshUsersList, query: query)
-            }
-            // 失败静默自动重试一次（2026-11-22 Li 定，盲盒 poolSilentRetried 同款）：
-            // 每批首次失败先静默重拉同一页（只重发失败组，各按本组游标，游标未动），
-            // 脚部保持加载态；再失败才落失败态，点按重试仍保留。取消不计失败、
-            // 离线等确定性失败（anyRetryableFailed 为假）不触发。
-            if anyFailed, anyRetryableFailed, !self.loadMoreSilentRetried {
-                self.loadMoreSilentRetried = true
+        let localOffset = searchMineLocalOffset
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let page = BearyMineSearchIndex.shared.searchMine(query: query, offset: localOffset).entries
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                if seq != self.searchSeq { return }
+                self.searchMineLocalHasMore = BearyPagination.hasMoreByPage(count: page.count, pageSize: 20)
+                self.searchMineLocalOffset += page.count
+                var freshLocalIds = self.ftsMineEntryIds
+                let newLocalEntries = page.filter { entry in
+                    guard let id = entry.id else { return true }
+                    guard !freshLocalIds.contains(id) else { return false }
+                    freshLocalIds.insert(id)
+                    return true
+                }
+                self.ftsMineEntryIds = freshLocalIds
+                self.searchLocalMineEntries.append(contentsOf: newLocalEntries)
+                var fresh: [Entry] = []
+                for entry in page {
+                    guard let entryId = entry.id else { continue }
+                    if !seenMineEntryIds.contains(entryId) {
+                        seenMineEntryIds.insert(entryId)
+                        fresh.append(entry)
+                    }
+                }
+                if !fresh.isEmpty {
+                    mergedChanged = true
+                    if merged.mine == nil {
+                        merged.mine = fresh
+                    } else {
+                        merged.mine?.append(contentsOf: fresh)
+                    }
+                }
+                if mergedChanged {
+                    self.appendResultRows(data: merged, mine: fresh, query: query)
+                }
                 self.isLoadingMore = false
-                self.loadMore(retryFailedOnly: true)
-                return
+                self.loadMoreFailed = false
+                self.searchFooterRetryIsLoadMore = false
+                self.updateSearchFooter()
             }
-            self.isLoadingMore = false
-            self.loadMoreFailed = anyFailed
-            self.searchFooterRetryIsLoadMore = anyFailed
-            self.updateSearchFooter()
-        }
-        // 公开组下一批：before + before_id（created_at DESC + id DESC）。
-        // 第 14 轮审计 6：重试只发失败组。
-        if searchHasMorePublic, let before = searchPublicCursorBefore, let beforeId = searchPublicCursorId, !retryFailedOnly || loadMoreFailedPublic {
-            pending += 1
-            let task = BearyAPI.shared.search(q: query, before: before, beforeId: beforeId) { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    if seq != self.searchSeq { return }
-                    switch result {
-                    case .success(let data):
-                        self.loadMoreFailedPublic = false
-                        if let entries = data.entries {
-                            self.searchHasMorePublic = BearyPagination.hasMoreByPage(count: entries.count, pageSize: 20)
-                            if let last = entries.last, let created = last.createdAt, let entryId = last.id {
-                                self.searchPublicCursorBefore = created
-                                self.searchPublicCursorId = entryId
-                            } else {
-                                self.searchHasMorePublic = false
-                            }
-                            var fresh: [Entry] = []
-                            for entry in entries {
-                                if let entryId = entry.id, !seenPublicEntryIds.contains(entryId) {
-                                    seenPublicEntryIds.insert(entryId)
-                                    fresh.append(entry)
-                                }
-                            }
-                            freshPublicEntries = fresh
-                            if !fresh.isEmpty {
-                                mergedChanged = true
-                                if merged.entries == nil {
-                                    merged.entries = fresh
-                                } else {
-                                    merged.entries?.append(contentsOf: fresh)
-                                }
-                            }
-                        } else {
-                            self.searchHasMorePublic = false
-                        }
-                    case .failure(let error):
-                        if case .cancelled = error {
-                            // 新搜索已取消：序号守卫在上，走到这里只剩本批内取消，
-                            // 不计失败，尾行不亮重试。
-                        } else {
-                            anyFailed = true
-                            if !self.isDeterministicLoadMoreError(error) {
-                                anyRetryableFailed = true
-                            }
-                            self.loadMoreFailedPublic = true
-                        }
-                    }
-                    finishOne()
-                }
-            }
-            if let task = task {
-                currentLoadMoreTasks.append(task)
-            }
-        }
-        // “我的”组下一批：与公开组同口径游标，只取 mine。
-        // 第 14 轮审计 6：重试只发失败组。
-        if searchHasMoreMine, let before = searchMineCursorBefore, let beforeId = searchMineCursorId, !retryFailedOnly || loadMoreFailedMine {
-            pending += 1
-            let task = BearyAPI.shared.search(q: query, before: before, beforeId: beforeId) { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    if seq != self.searchSeq { return }
-                    switch result {
-                    case .success(let data):
-                        self.loadMoreFailedMine = false
-                        if let mine = data.mine {
-                            self.searchHasMoreMine = BearyPagination.hasMoreByPage(count: mine.count, pageSize: 20)
-                            if let last = mine.last, let created = last.createdAt, let entryId = last.id {
-                                self.searchMineCursorBefore = created
-                                self.searchMineCursorId = entryId
-                            } else {
-                                self.searchHasMoreMine = false
-                            }
-                            var fresh: [Entry] = []
-                            for entry in mine {
-                                if let entryId = entry.id, !seenMineEntryIds.contains(entryId) {
-                                    seenMineEntryIds.insert(entryId)
-                                    fresh.append(entry)
-                                }
-                            }
-                            freshMineEntries = fresh
-                            if !fresh.isEmpty {
-                                mergedChanged = true
-                                if merged.mine == nil {
-                                    merged.mine = fresh
-                                } else {
-                                    merged.mine?.append(contentsOf: fresh)
-                                }
-                            }
-                        } else {
-                            self.searchHasMoreMine = false
-                        }
-                    case .failure(let error):
-                        if case .cancelled = error {
-                        } else {
-                            anyFailed = true
-                            if !self.isDeterministicLoadMoreError(error) {
-                                anyRetryableFailed = true
-                            }
-                            self.loadMoreFailedMine = true
-                        }
-                    }
-                    finishOne()
-                }
-            }
-            if let task = task {
-                currentLoadMoreTasks.append(task)
-            }
-        }
-        // “我的”组本地续页：离线（或服务端“我的”组已取尽）时本地 FTS 仍有
-        // 下一批就继续翻本地结果；后台算、回主线程合并（与 runSearch 的
-        // FTS 腿同口径）。本地腿失败返回 []（与空结果同形）：不计失败，
-        // 只按取尽处理；翻页重试（retryFailedOnly）不重发本地腿。
-        if searchMineLocalHasMore, !retryFailedOnly {
-            pending += 1
-            let localOffset = searchMineLocalOffset
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let page = BearyMineSearchIndex.shared.searchMine(query: query, offset: localOffset).entries
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self else { return }
-                    if seq != self.searchSeq { return }
-                    self.searchMineLocalHasMore = BearyPagination.hasMoreByPage(count: page.count, pageSize: 20)
-                    self.searchMineLocalOffset += page.count
-                    // 搜索去重（issue 7）：累计集只追加新 id——原样 append 会把
-                    // 翻页重叠／页内重复的 id 攒进 searchLocalMineEntries，
-                    // 下次本地兜底渲染（不走 mergedMine）即成重复行。
-                    // ftsMineEntryIds 即累计集的 id 集，页内重复也一并挡掉。
-                    var freshLocalIds = self.ftsMineEntryIds
-                    let newLocalEntries = page.filter { entry in
-                        guard let id = entry.id else { return true }
-                        guard !freshLocalIds.contains(id) else { return false }
-                        freshLocalIds.insert(id)
-                        return true
-                    }
-                    self.searchLocalMineEntries.append(contentsOf: newLocalEntries)
-                    var fresh: [Entry] = []
-                    for entry in page {
-                        guard let entryId = entry.id else { continue }
-                        self.ftsMineEntryIds.insert(entryId)
-                        if !seenMineEntryIds.contains(entryId) {
-                            seenMineEntryIds.insert(entryId)
-                            fresh.append(entry)
-                        }
-                    }
-                    freshLocalMineEntries = fresh
-                    if !fresh.isEmpty {
-                        mergedChanged = true
-                        if merged.mine == nil {
-                            merged.mine = fresh
-                        } else {
-                            merged.mine?.append(contentsOf: fresh)
-                        }
-                    }
-                    finishOne()
-                }
-            }
-        }
-        // 用户组下一批：只传 before_id（id 升序、id > before_id），不传 before。
-        // 第 14 轮审计 6：重试只发失败组。
-        if searchHasMoreUsers, let userCursor = searchUsersCursorId, !retryFailedOnly || loadMoreFailedUsers {
-            pending += 1
-            let task = BearyAPI.shared.search(q: query, before: nil, beforeId: "\(userCursor)") { [weak self] result in
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    if seq != self.searchSeq { return }
-                    switch result {
-                    case .success(let data):
-                        self.loadMoreFailedUsers = false
-                        if let users = data.users {
-                            self.searchHasMoreUsers = users.count == 8
-                            if let last = users.last, let userId = last.id {
-                                self.searchUsersCursorId = userId
-                            } else {
-                                self.searchHasMoreUsers = false
-                            }
-                            var fresh: [SearchUser] = []
-                            for user in users {
-                                if let userId = user.id, !seenUserIds.contains(userId) {
-                                    seenUserIds.insert(userId)
-                                    fresh.append(user)
-                                }
-                            }
-                            freshUsersList = fresh
-                            if !fresh.isEmpty {
-                                mergedChanged = true
-                                if merged.users == nil {
-                                    merged.users = fresh
-                                } else {
-                                    merged.users?.append(contentsOf: fresh)
-                                }
-                            }
-                        } else {
-                            self.searchHasMoreUsers = false
-                        }
-                    case .failure(let error):
-                        if case .cancelled = error {
-                        } else {
-                            anyFailed = true
-                            if !self.isDeterministicLoadMoreError(error) {
-                                anyRetryableFailed = true
-                            }
-                            self.loadMoreFailedUsers = true
-                        }
-                    }
-                    finishOne()
-                }
-            }
-            if let task = task {
-                currentLoadMoreTasks.append(task)
-            }
-        }
-        // 游标缺失导致一路都没发出（防御）：直接复位尾行，不卡加载态。
-        if pending == 0 {
-            isLoadingMore = false
-            updateSearchFooter()
         }
     }
 
@@ -1934,128 +1616,28 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         } else {
             showLoadingState()
         }
-        // 第十二轮 02（搜索链路审计）：设备 FTS 与服务端搜索真正并行——
-        // 两路同时出发，各自完成后在主线程按 searchSeq 合并、逐步更新结果。
-        // 旧写法是服务端回包后才同步查本地索引：慢归档拖住公开组和用户组，
-        // 断网时本地搜索直接跳过。FTS 失败／本地归档无标记或无可读日时返回空，
-        // 服务端「我的」组原样兜底，不断档；部分归档（标记在且账号相符、但
-        // 全量读盘失败）只搜可读日，断网只渲本地组时列表头亮「仅搜索已下载
-        // 的部分日记」；公开组与用户组不碰，仍是服务端原样。
-        // 下面两路只在主线程读写共享态（serverResult / searchLocalMineEntries /
-        // 各 done 位），后台线程只做 FTS 计算、不碰共享态；旧轮回包凭 searchSeq 丢弃。
-        var serverResult: Result<SearchResult, APIError>?
-        // 本轮本地结果是否只来自部分归档（与 searchLocalMineEntries 同批由 FTS 腿带回，
-        // 主线程读——后台腿写完才发主线程回包，无竞态）。
-        var ftsPartialArchive = false
-        var ftsDone = false
-        var serverApplied = false
-        // 两路任一到达即调：只能在主线程调用。
-        let applySearchLegs: () -> Void = { [weak self] in
-            guard let self = self else { return }
-            if seq != self.searchSeq { return }
-            guard let serverResult = serverResult else {
-                // 本地先到：不等服务端，先渲本地「我的」组（含已公开篇，
-                // 见 isMineSearchEntry）；公开组与用户组仍在路上，横幅写清
-                // 当前只有本设备结果（见 updateLocalOnlyBanner）。
-                // （审计 #20 的本地先到已合入 main，本支以持久态累计集
-                // searchLocalMineEntries 承接，支持离线翻页追加。）
-                if !self.searchLocalMineEntries.isEmpty {
-                    self.searchMineLocalOnly = true
-                    self.searchHasMoreMine = self.searchMineLocalHasMore
-                    let localOnly = SearchResult(users: nil, entries: nil, mine: self.searchLocalMineEntries)
-                    self.renderResults(data: localOnly, query: trimmed)
-                }
-                return
-            }
-            // 服务端 leg 已到（成功或失败），公开/用户组不再是“加载中”。
-            self.searchServerPending = false
-            switch serverResult {
-            case .success(var data):
-                // 服务端回包在手，「我的」组合并后是完整口径（本地只是子集
-                // 补充），不亮部分归档横幅（见 failure 分支的本地兜底）。
-                self.partialArchiveNotice = false
-                if !serverApplied {
-                    serverApplied = true
-                    // 最近搜索只在键盘提交或点开结果行时记（textFieldShouldReturn／
-                    // entryRowTapped／userRowTapped），防抖搜索成功不再写历史。
-                    // sweep32-2：先按服务端原始回包记当批翻页态（游标与 hasMore
-                    // 只属于服务端页），再把 FTS 结果并进「我的」组；renderResults
-                    // 末尾的 updateSearchFooter 才能据此亮起“加载更多”。
-                    self.updateSearchPagination(from: data)
-                }
-                // 服务端到了：本地先到横幅摘掉；合并用本轮累计本地集（含已
-                // 翻出的本地页），服务端重渲不丢离线翻页追加的行。
-                self.searchMineLocalOnly = false
-                data.mine = self.mergedMine(serverMine: data.mine, ftsMine: self.searchLocalMineEntries)
-                // 搜索审计第 3 条：服务端先到且结果为空时，FTS 还在路上就先不渲
-                // 空态（allowEmptyState: ftsDone）；FTS 晚到会再走一次本分支补渲。
-                self.renderResults(data: data, query: trimmed, allowEmptyState: ftsDone)
-                // C-P1-6：服务端成功回包的首屏落盘（只存首屏窗口，不存翻页；
-                // 断网本地兜底不存，下次冷启可重算）。桶按账号隔离。
-                BearySearchCache.save(bucket: BearySearchCache.bucket(userId: SessionManager.shared.currentUser?.id ?? BearySearchCache.lastKnownUserId()), query: trimmed, result: data)
-                // FTS 晚到时再渲一次：同 query 走行复用路径，只补「我的」组行；
-                // 两路都到齐才停框内圈。
-                if ftsDone { self.setBoxBusy(false) }
-            case .failure:
-                guard ftsDone else {
-                    // 服务端已失败、FTS 还在跑：等本地结果，暂不亮失败态。
-                    return
-                }
-                self.setBoxBusy(false)
-                if !self.searchLocalMineEntries.isEmpty {
-                    // 断网兜底：只渲本地「我的」组（公开组与用户组不编造数据）；
-                    // 断网兜底：只渲本地「我的」组（公开组与用户组不编造数据）；
-                    // 本地归档是部分态时，列表头亮「仅搜索已下载的部分日记」
-                    // （renderResults 末尾经 updatePartialArchiveBanner 亮起）；
-                    // 尾行重试入口照旧亮起，提示服务端那半失败了。
-                    // 本地仍有下一批时尾行亮“加载更多”走本地翻页（见 loadMore
-                    // 本地腿）；本地取尽时才亮整搜重试。
-                    self.partialArchiveNotice = ftsPartialArchive
-                    self.searchMineLocalOnly = true
-                    self.searchHasMoreMine = self.searchMineLocalHasMore
-                    let localOnly = SearchResult(users: nil, entries: nil, mine: self.searchLocalMineEntries)
-                    self.renderResults(data: localOnly, query: trimmed)
-                    if self.searchMineLocalHasMore {
-                        self.loadMoreFailed = false
-                        self.searchFooterRetryIsLoadMore = false
-                        self.updateSearchFooter()
-                    } else {
-                        self.setSearchFooter(failed: true)
-                    }
-                } else if self.showingResults {
-                    // S7：已有旧结果时不进失败态（showState 会清结果区），
-                    // 只在结果区行内补重试入口，旧结果行原样保留。
-                    self.showFailedStateKeepingResults()
-                } else {
-                    self.showFailedState()
-                }
-            }
-        }
-        searchServerPending = true
-        currentSearchTask = BearyAPI.shared.search(q: trimmed) { result in
-            // BearyAPI 回调不在主线程，碰 UI 与共享态必须回主线程。
-            DispatchQueue.main.async {
-                serverResult = result
-                applySearchLegs()
-            }
-        }
-        // 本地 FTS 腿：与服务端请求同时出发，后台算、回主线程交结果。
-        // searchMine 是同步调用、内部有自己的串行队列，须在后台队列调。
+        // 本地优先：只搜本机 FTS（BearyMineSearchIndex），不再发服务端搜索。
+        // 后台算、回主线程交结果；旧轮回包凭 searchSeq 丢弃。
+        searchServerPending = false
         DispatchQueue.global(qos: .userInitiated).async {
             let mineResult = BearyMineSearchIndex.shared.searchMine(query: trimmed)
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
-                // 旧轮 FTS 晚到：序号守卫丢弃，不碰本轮本地集。
                 if seq != self.searchSeq { return }
-                ftsDone = true
-                // 首批记入本轮本地集：后续离线翻页继续追加；服务端晚到
-                // 重渲时 mergedMine 用累计集，已翻出的本地页不丢。
+                self.setBoxBusy(false)
                 self.searchLocalMineEntries = mineResult.entries
-                ftsPartialArchive = mineResult.partialArchive
                 self.searchMineLocalOffset = mineResult.entries.count
                 self.searchMineLocalHasMore = BearyPagination.hasMoreByPage(count: mineResult.entries.count, pageSize: 20)
                 self.ftsMineEntryIds = Set(mineResult.entries.compactMap { $0.id })
-                applySearchLegs()
+                self.partialArchiveNotice = mineResult.partialArchive
+                self.searchMineLocalOnly = true
+                let localOnly = SearchResult(users: nil, entries: nil, mine: self.searchLocalMineEntries)
+                self.renderResults(data: localOnly, query: trimmed)
+                if self.searchMineLocalHasMore {
+                    self.loadMoreFailed = false
+                    self.searchFooterRetryIsLoadMore = false
+                    self.updateSearchFooter()
+                }
             }
         }
     }
@@ -2810,7 +2392,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 脚部只属于搜索翻页：加载中三点、到底“没有更多了”、失败重试；
         // 手动“加载更多”按钮已由滑到底自动预加载取代（见 scrollViewDidScroll）。
         // 有更多未在加载时脚部隐藏（自动加载在滑到底时触发，见下预取）。
-        let hasMore = searchHasMorePublic || searchHasMoreMine || searchHasMoreUsers || searchMineLocalHasMore
+        let hasMore = searchMineLocalHasMore
         let footerState: BearyLoadMoreFooterView.State = {
             guard showingResults else { return .hidden }
             if isLoadingMore { return .loading }
@@ -2844,27 +2426,12 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         updateSearchFooter()
     }
 
-    /// 新一轮搜索 / 清空时复位翻页态（游标与 hasMore 只属于当批关键词）。
+    /// 新一轮搜索 / 清空时复位翻页态（本地 FTS 偏移与 hasMore 只属于当批关键词）。
     private func resetSearchPagination() {
-        for task in currentLoadMoreTasks {
-            task.cancel()
-        }
-        currentLoadMoreTasks = []
         isLoadingMore = false
         loadMoreCancelledMidFlight = false
         loadMoreFailed = false
-        loadMoreFailedPublic = false
-        loadMoreFailedMine = false
-        loadMoreFailedUsers = false
         searchFooterRetryIsLoadMore = false
-        searchHasMorePublic = false
-        searchHasMoreMine = false
-        searchHasMoreUsers = false
-        searchPublicCursorBefore = nil
-        searchPublicCursorId = nil
-        searchMineCursorBefore = nil
-        searchMineCursorId = nil
-        searchUsersCursorId = nil
         searchLocalMineEntries = []
         searchMineLocalOffset = 0
         searchMineLocalHasMore = false
@@ -2878,42 +2445,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         removeSnapshotStaleBanner()
     }
 
-    /// 从服务端回包原始数组更新三组 hasMore 与游标（LIMIT：日记组 20、用户组 8；
-    /// 满页即可能还有下一批，不满页即取尽）。游标取原始末条（见属性注释）。
-    private func updateSearchPagination(from data: SearchResult) {
-        if let entries = data.entries {
-            searchHasMorePublic = BearyPagination.hasMoreByPage(count: entries.count, pageSize: 20)
-            if let last = entries.last, let created = last.createdAt, let entryId = last.id {
-                searchPublicCursorBefore = created
-                searchPublicCursorId = entryId
-            } else {
-                searchHasMorePublic = false
-            }
-        } else {
-            searchHasMorePublic = false
-        }
-        if let mine = data.mine {
-            searchHasMoreMine = BearyPagination.hasMoreByPage(count: mine.count, pageSize: 20)
-            if let last = mine.last, let created = last.createdAt, let entryId = last.id {
-                searchMineCursorBefore = created
-                searchMineCursorId = entryId
-            } else {
-                searchHasMoreMine = false
-            }
-        } else {
-            searchHasMoreMine = false
-        }
-        if let users = data.users {
-            searchHasMoreUsers = users.count == 8
-            if let last = users.last, let userId = last.id {
-                searchUsersCursorId = userId
-            } else {
-                searchHasMoreUsers = false
-            }
-        } else {
-            searchHasMoreUsers = false
-        }
-    }
 
     private func showNoneState(query: String) {
         // 网页 none 态：标题“没有找到「q」”+ 副文案“换个词试试”。
@@ -2933,14 +2464,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // G3-S4：三条横幅已合并为一条状态行，随结果区一并摘掉（视图已在上循环里移除）。
         resultStatusBanner = nil
         mineSectionHeader = nil
-        publicSectionHeader = nil
-        usersSectionHeader = nil
-        userButtons = []
-        rowUsers = []
         entryButtons = []
         rowEntryIds = []
         entryRowById = [:]
-        userRowByKey = [:]
         // 内联 GIF：结果区失效时覆盖层整批清掉（停播、摘图层），登记清空。
         for holder in entryGIFRows {
             holder.body.clear()
@@ -2950,7 +2476,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         lastGIFVisibleRefreshOffsetY = nil
         // 审计三轮 06：内容签名与行映射同步清空。
         entryRowContentSignatures = [:]
-        userRowContentSignatures = [:]
         // 88 包 M13：尾行不属于结果区；成功重渲末尾尾行由 updateSearchFooter 按翻页态重算。
         setSearchFooter(failed: false)
     }
@@ -2958,55 +2483,12 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// “我的”组收录口径（离线搜索第 3 项）：私密／仅好友照旧；
     /// 本地 FTS 命中的本人日记（含已公开篇）同样收——离线搜自己已公开的
     /// 日记不能被 isPublic 过滤挡掉。本地来源按 entry id 认
-    /// （ftsMineEntryIds，见 runSearch）；服务端 mine 里的已公开篇仍不进
-    /// 本组（公开组出，不重复）；已过期篇两组皆不进。
+    /// （ftsMineEntryIds，见 runSearch）；已过期篇不进本组。
     private func isMineSearchEntry(_ entry: Entry) -> Bool {
         if let entryId = entry.id, ftsMineEntryIds.contains(entryId) { return true }
         return entry.isPublic == false
     }
 
-    /// 第十二轮 02：设备 FTS 与服务端「我的」组按 entry id 去重合并。
-    /// 服务端仍回「我的」组（上线顺序：App FTS 先行、服务端改动随后），两边
-    /// 同一篇只留一行；按服务端序（created_at DESC, id DESC）重排。不截断——
-    /// 正常态 FTS 结果是服务端全集的子集、并集首批仍是服务端页宽；两边万一
-    /// 有不重合的篇，并集全显、余下仍由翻页按服务端游标续取，不丢篇。
-    /// 无 id 的行渲染时本就建不出行（makeEntryRow 返回 nil），这里一并跳过。
-    /// 搜索审计第 4 条：同 id 两边版本不同时按 updatedAt 取新版——另一台设备
-    /// 改过标题后服务端版 updatedAt 更新，取服务端版；行签名含标题与正文，
-    /// 同关键词重渲时签名一变即重建该行、锚点保位（见 renderResults）。
-    /// 本机版 updatedAt 更新（或相等、或两边都无）时保留本机版。
-    /// 本机未同步编辑没有可查标记：本地归档只存服务端回显（upsertEntry 只
-    /// 在同步拉取里调），编辑器 checkpoint 是 composer 私有的、搜索侧按
-    /// id 查不到；故以 updatedAt 为准——两边都是服务端写的时间戳（本机编
-    /// 辑成功后本地副本记的也是同一时刻），无时钟偏差问题。未编辑过的篇
-    /// 两边 updatedAt 均为 nil，按相等处理、留本机版。
-    private func mergedMine(serverMine: [Entry]?, ftsMine: [Entry]) -> [Entry]? {
-        if ftsMine.isEmpty { return serverMine }
-        var seen = Set<String>()
-        var merged: [Entry] = []
-        for entry in ftsMine {
-            guard let id = entry.id, !seen.contains(id) else { continue }
-            seen.insert(id)
-            merged.append(entry)
-        }
-        for entry in serverMine ?? [] {
-            guard let id = entry.id else { continue }
-            if let index = merged.firstIndex(where: { $0.id == id }) {
-                // 同 id：服务端版更新才替换本机版（updatedAt 是毫秒时间戳，
-                // nil 按 0 算——未编辑过的篇两边都无，相等留本机版）。
-                if (entry.updatedAt ?? 0) > (merged[index].updatedAt ?? 0) {
-                    merged[index] = entry
-                }
-            } else {
-                merged.append(entry)
-            }
-        }
-        merged.sort { (a, b) in
-            if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
-            return (a.id ?? "") > (b.id ?? "")
-        }
-        return merged
-    }
 
     /// 审计 P2-20：最近一次成功渲染的原始结果（供拉黑/举报广播过滤后重渲；重渲走
     /// 同 query 的 lastResultRowKeys，行入场不重播）。
@@ -3024,10 +2506,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 补缺 P3-40：我的组只取确认为私密篇（is_public == false）；缺失字段（nil）不进私密组
         //（服务端对 mine 下发 is_public，未下发时不按私密误标；原 != true 把缺失也划进私密组）。
         var mineEntries: [Entry] = []
-        // 搜索去重（issue 7）：本地先到／断网兜底那路把 searchLocalMineEntries
-        // 原样送来，不走 mergedMine；FTS 首批含重复 id 时全量重建会给同一篇
+        // 搜索去重（issue 7）：FTS 首批含重复 id 时全量重建会给同一篇
         // 建多行（截图同篇连出 8 行）。此处按 id 去重（首个为准），
-        // 与 mergedMine／syncResultRowsReuse／appendResultRows 同口径。
+        // 与 syncResultRowsReuse／appendResultRows 同口径。
         var seenMineIds = Set<String>()
         if let mine = data.mine {
             for entry in mine {
@@ -3041,18 +2522,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 }
             }
         }
-        // 审计 #19：公开组不再以 isPublic == true 为必要条件——服务端 SQL 已按
-        // published=1 过滤并写死 is_public: true、visibility: "public"；任一公开
-        // 信号即可，缺 is_public 不再丢行。
-        // 我的组保留 is_public 过滤（服务端对 mine 下发 is_public）。
-        // 已在“我的”组出的篇不重复进公开组（本地公开篇进我的组后同此；
-        // 与 appendResultRows 的 rowEntryIds 去重同口径）。
-        let mineEntryIds = Set(mineEntries.compactMap { $0.id })
-        let publicEntries = (data.entries ?? []).filter { ($0.isPublic == true || BearyVisibility.isPublicValue($0.visibility)) }.filter { !BearyBlockedStore.isBlockedAuthor(userId: $0.authorId) }.filter { $0.id.map { !mineEntryIds.contains($0) } ?? true }
-        let users = (data.users ?? []).filter { !BearyBlockedStore.isBlockedAuthor(userId: $0.id) }
-        if mineEntries.isEmpty && publicEntries.isEmpty && users.isEmpty {
-            // 搜索审计第 3 条：空态只在两路都回完且三组都空时才亮；任一路还在
-            // 路上时保持加载态（框内圈继续转），不先亮「没有找到」。
+        if mineEntries.isEmpty {
+            // 搜索审计第 3 条：空态只在本地 FTS 回完且「我的」组空时才亮；
+            // FTS 还在路上时保持加载态（框内圈继续转），不先亮「没有找到」。
             guard allowEmptyState else { return }
             showNoneState(query: query)
             return
@@ -3076,11 +2548,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         var reuseAnchor: SearchResultAnchor? = nil
         if lastResultQuery == query {
             reuseAnchor = captureFirstVisibleResultAnchor()
-            syncResultRowsReuse(mineEntries: mineEntries, publicEntries: publicEntries, users: users, query: query)
+            syncResultRowsReuse(mineEntries: mineEntries, query: query)
         } else {
             clearResultRows()
             // G13：先建行、行数 >0 时再加分区头，避免全部行被跳过时空挂分区头。
-            // 分区顺序与标题按网页 renderSrchResults：我的日记 → 公开日记 → 用户。
+            // 只有「我的日记」一组。
             var mineRows: [UIView] = []
             for entry in mineEntries {
                 if let row = makeEntryRow(entry: entry, query: query, isMineGroup: true) {
@@ -3093,39 +2565,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                     // 查表，nil 行天然不在动画表中，不会错位到旧行。
                 }
             }
-            var publicRows: [UIView] = []
-            for entry in publicEntries {
-                if let row = makeEntryRow(entry: entry, query: query, isMineGroup: false) {
-                    publicRows.append(row)
-                } else {
-                    // 5-20 nil 同步：同上，公开组 nil 行亦不进任何表、不插视觉占位行。
-                }
-            }
-            var userRows: [UIView] = []
-            for user in users {
-                userRows.append(makeUserRow(user: user, query: query))
-            }
             if !mineRows.isEmpty {
                 let header = makeSectionHeader(title: "我的日记")
                 mineSectionHeader = header
                 resultsStack.addArrangedSubview(header)
                 for row in mineRows {
-                    resultsStack.addArrangedSubview(row)
-                }
-            }
-            if !publicRows.isEmpty {
-                let header = makeSectionHeader(title: "公开日记")
-                publicSectionHeader = header
-                resultsStack.addArrangedSubview(header)
-                for row in publicRows {
-                    resultsStack.addArrangedSubview(row)
-                }
-            }
-            if !userRows.isEmpty {
-                let header = makeSectionHeader(title: "用户")
-                usersSectionHeader = header
-                resultsStack.addArrangedSubview(header)
-                for row in userRows {
                     resultsStack.addArrangedSubview(row)
                 }
             }
@@ -3177,25 +2621,13 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         ].joined(separator: "\u{1F}")
     }
 
-    /// 审计三轮 06：用户行内容签名（名字、handle、头像）。
-    private func userRowContentSignature(user: SearchUser) -> String {
-        [
-            userDisplayName(user: user),
-            user.handle ?? "",
-            user.avatarUrl ?? "",
-            // G3-S1：Plus 态进签名——服务端补发字段后旧行不复用错态。
-            user.plus.map { $0 ? "1" : "0" } ?? "",
-        ].joined(separator: "\u{1F}")
-    }
 
     /// 同关键词重渲（拉黑／举报过滤后重渲）：按 key 复用已有行节点，不整体重建——
     /// 仍在的行原地不动（图片加载态与入场态不丢），消失的行摘除，新增的行新建；
     /// 顺序变化时先摘后按新顺序重挂（视图对象不变）。换关键词不走这里
     /// （行内高亮文案随 query 走，必须重建），见 renderResults 分支。
-    /// 存在重试钮自身上，随行摘除而丢弃，无另建的 holder 表。
-    private func syncResultRowsReuse(mineEntries: [Entry], publicEntries: [Entry], users: [SearchUser], query: String) {
+    private func syncResultRowsReuse(mineEntries: [Entry], query: String) {
         let oldEntryRows = entryRowById
-        let oldUserRows = userRowByKey
         var reusedEntryIds = Set<String>()
         var mineRows: [UIButton] = []
         var mineRowIds: [String] = []
@@ -3213,52 +2645,13 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 mineRowIds.append(entryId)
             }
         }
-        var publicRows: [UIButton] = []
-        var publicRowIds: [String] = []
-        for entry in publicEntries {
-            if let entryId = entry.id, reusedEntryIds.contains(entryId) == false, let row = oldEntryRows[entryId],
-               entryRowContentSignatures[entryId] == entryRowContentSignature(entry: entry, isMineGroup: false) {
-                // 审计三轮 06：内容未变才复用旧行；签名变了重建该行（同我的组）。
-                reusedEntryIds.insert(entryId)
-                publicRows.append(row)
-                publicRowIds.append(entryId)
-            } else if let entryId = entry.id, reusedEntryIds.contains(entryId) == false, let row = makeEntryRow(entry: entry, query: query, isMineGroup: false) {
-                reusedEntryIds.insert(entryId)
-                publicRows.append(row)
-                publicRowIds.append(entryId)
-            }
-        }
-        var reusedUserKeys = Set<String>()
-        var userRows: [UIButton] = []
-        var rowUsersNew: [SearchUser] = []
-        for user in users {
-            if let key = userKey(for: user), reusedUserKeys.contains(key) == false, let row = oldUserRows[key],
-               userRowContentSignatures[key] == userRowContentSignature(user: user) {
-                reusedUserKeys.insert(key)
-                userRows.append(row)
-                rowUsersNew.append(user)
-            } else {
-                let row = makeUserRow(user: user, query: query)
-                if let key = userKey(for: user) {
-                    reusedUserKeys.insert(key)
-                }
-                userRows.append(row)
-                rowUsersNew.append(user)
-            }
-        }
         // 拆栈不拆节点：先把旧 arranged 身份全部拿掉（视图本身留着），
         // 再按新顺序重挂；不在新顺序里的旧视图（含空分区的旧头）彻底摘除。
         var keep = Set<ObjectIdentifier>()
-        for row in mineRows + publicRows + userRows {
+        for row in mineRows {
             keep.insert(ObjectIdentifier(row))
         }
         if !mineRows.isEmpty, let header = mineSectionHeader {
-            keep.insert(ObjectIdentifier(header))
-        }
-        if !publicRows.isEmpty, let header = publicSectionHeader {
-            keep.insert(ObjectIdentifier(header))
-        }
-        if !userRows.isEmpty, let header = usersSectionHeader {
             keep.insert(ObjectIdentifier(header))
         }
         for view in resultsStack.arrangedSubviews {
@@ -3280,54 +2673,19 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         } else {
             mineSectionHeader = nil
         }
-        if !publicRows.isEmpty {
-            if publicSectionHeader == nil {
-                publicSectionHeader = makeSectionHeader(title: "公开日记")
-            }
-            if let header = publicSectionHeader {
-                resultsStack.addArrangedSubview(header)
-            }
-            for row in publicRows {
-                resultsStack.addArrangedSubview(row)
-            }
-        } else {
-            publicSectionHeader = nil
-        }
-        if !userRows.isEmpty {
-            if usersSectionHeader == nil {
-                usersSectionHeader = makeSectionHeader(title: "用户")
-            }
-            if let header = usersSectionHeader {
-                resultsStack.addArrangedSubview(header)
-            }
-            for row in userRows {
-                resultsStack.addArrangedSubview(row)
-            }
-        } else {
-            usersSectionHeader = nil
-        }
-        // 并行表按最终顺序重建（行点按按下标配对 id，必须与展示顺序一致；
-        // 同 id 跨组重复时后者覆盖 entryRowById，与现行建行顺序一致）。
-        entryButtons = mineRows + publicRows
-        rowEntryIds = mineRowIds + publicRowIds
+        // 并行表按最终顺序重建（行点按按下标配对 id，必须与展示顺序一致）。
+        entryButtons = mineRows
+        rowEntryIds = mineRowIds
         entryRowById = [:]
         for (entryId, row) in zip(rowEntryIds, entryButtons) {
             entryRowById[entryId] = row
-        }
-        userButtons = userRows
-        rowUsers = rowUsersNew
-        userRowByKey = [:]
-        for (user, row) in zip(rowUsersNew, userRows) {
-            if let key = userKey(for: user) {
-                userRowByKey[key] = row
-            }
         }
         // 内联 GIF：复用重渲后剪掉已离栈的行（覆盖层清掉、登记摘掉）。
         pruneDetachedEntryGIFRows()
     }
 
     /// 第七轮 01＋02：搜索保位锚点——首个可见结果行的稳定 key
-    /// （日记行 "entry:<id>"、用户行 userKey 口径）＋其插入前的行顶。
+    /// （日记行 "entry:<id>"）＋其插入前的行顶。
     /// 恢复时按同一 key 找到新行顶，用“新顶 − 旧顶”的位移去修正当前
     /// 偏移，而不是把旧偏移原样写回去：恢复若晚于用户拖动发生，
     /// 当前偏移里已含手势位移，只补插入造成的位移，手势位移不被覆盖。
@@ -3340,12 +2698,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     private func captureFirstVisibleResultAnchor() -> SearchResultAnchor? {
         guard showingResults, resultsStack.isHidden == false else { return nil }
         scrollView.layoutIfNeeded()
-        // 行视图按 entryRowById / userRowByKey 反查，分区头与旧结果
+        // 行视图按 entryRowById 反查，分区头与旧结果
         // 横幅不在两表里，天然排除。
         var keyByView: [ObjectIdentifier: String] = [:]
-        keyByView.reserveCapacity(entryRowById.count + userRowByKey.count)
+        keyByView.reserveCapacity(entryRowById.count)
         for (entryId, row) in entryRowById { keyByView[ObjectIdentifier(row)] = "entry:" + entryId }
-        for (key, row) in userRowByKey { keyByView[ObjectIdentifier(row)] = key }
         let offsetY = scrollView.contentOffset.y
         let viewportBottom = offsetY + scrollView.bounds.height
         for view in resultsStack.arrangedSubviews {
@@ -3365,7 +2722,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         if anchor.key.hasPrefix("entry:") {
             rowView = entryRowById[String(anchor.key.dropFirst("entry:".count))]
         } else {
-            rowView = userRowByKey[anchor.key]
+            return
         }
         guard let rowView = rowView, rowView.superview != nil else { return }
         let shift = rowView.convert(rowView.bounds, to: scrollView).minY - anchor.oldTop
@@ -3381,24 +2738,24 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 每翻一页重建的行越多，已有行的入场态与图片加载态全丢。
     /// 本函数只追加本批新行：已有行原地不动、不重建、不重播入场；
     /// 新行按现行分区顺序落到本组末尾，本组此前无行时才补建分区头。
-    /// 不动口径：游标/hasMore/去重仍在 loadMore 数据层（本函数再按
-    /// 行 id/key 挡一道重复行）；过滤口径与 renderResults 逐字一致
-    /// （私密组只取 is_public == false；公开组公开信号（visibility/is_public 任一）
-    /// + 未过期 + 未拉黑；用户组未拉黑），避免追加行与全量渲染口径不一致。
+    /// 不动口径：hasMore/去重仍在 loadMore 数据层（本函数再按
+    /// 行 id 挡一道重复行）；过滤口径与 renderResults 逐字一致
+    /// （私密组只取 is_public == false；本地 FTS 命中的本人日记
+    /// 含已公开篇同样收），避免追加行与全量渲染口径不一致。
     /// 行数减少的场景（拉黑/举报过滤、新搜索）不走这里，仍走
     /// renderResults（同关键词时按 key 复用已有行、只增删变化的行；
     /// 换关键词时全量重建）——增量追加无法表达“删行”。
-    private func appendResultRows(data: SearchResult, mine: [Entry], publicEntries: [Entry], users freshUsers: [SearchUser], query: String) {
+    private func appendResultRows(data: SearchResult, mine: [Entry], query: String) {
         // 第十一轮 05（短期）：分页追加耗时测量起点——建行＋插栈同步耗时与到
         // 下一轮 runloop（布局完成）总耗时，随行数与常驻内存打日志；100/300/500
         // 条下的耗时与内存对比见 PR 描述（Instruments），迁移 UITableView 前的基线。
         let appendStart = Date()
         lastRenderedData = data
         lastRenderedQuery = query
-        // 锚点丢失的防御：栈里有行却三个分区头全无（理论上只可能
+        // 锚点丢失的防御：栈里有行却分区头全无（理论上只可能
         // 是旧路径残留），退回全量重建，不在无头栈上硬插。
         if resultsStack.arrangedSubviews.isEmpty == false
-            && mineSectionHeader == nil && publicSectionHeader == nil && usersSectionHeader == nil {
+            && mineSectionHeader == nil {
             renderResults(data: data, query: query)
             return
         }
@@ -3410,7 +2767,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         resultsStack.isHidden = false
         stateRingView.isHidden = true
         BearyIconMotion.stopSpin(on: stateRingView, key: "bearyStateSpin")
-        // 第七轮 01：三组插行前先记首个可见结果锚点（本组新行可能落
+        // 第七轮 01：插行前先记首个可见结果锚点（本组新行可能落
         // 在当前视口上方）；插完按锚点修正偏移，正在看的内容不动。
         let pageAnchor = captureFirstVisibleResultAnchor()
         var mineRows: [UIView] = []
@@ -3418,7 +2775,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         for entry in mine {
             // 与 renderResults 同口径（见 isMineSearchEntry）：私密篇与存活
             // 本地 FTS 命中的本人日记（含已公开篇）同样收；
-            // 缺失字段（nil）不进私密组；已过期篇两组皆不进。
+            // 缺失字段（nil）不进私密组；已过期篇不进。
             guard isMineSearchEntry(entry) else { continue }
             guard let entryId = entry.id, rowEntryIds.contains(entryId) == false else { continue }
             if let row = makeEntryRow(entry: entry, query: query, isMineGroup: true) {
@@ -3426,47 +2783,23 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 newEntryIds.append(entryId)
             }
         }
-        var publicRows: [UIView] = []
-        for entry in publicEntries {
-            // 审计 #19：与 renderResults 逐字一致——公开信号（visibility/is_public 任一）
-            // 即可，不拉黑；缺 is_public 不丢行。
-            if (entry.isPublic == true || BearyVisibility.isPublicValue(entry.visibility)) == false { continue }
-            if BearyBlockedStore.isBlockedAuthor(userId: entry.authorId) { continue }
-            guard let entryId = entry.id, rowEntryIds.contains(entryId) == false else { continue }
-            if let row = makeEntryRow(entry: entry, query: query, isMineGroup: false) {
-                publicRows.append(row)
-                newEntryIds.append(entryId)
-            }
-        }
-        var userRows: [UIView] = []
-        var newUserKeys: [String] = []
-        for user in freshUsers {
-            if BearyBlockedStore.isBlockedAuthor(userId: user.id) { continue }
-            if let key = userKey(for: user), userRowByKey[key] != nil { continue }
-            if let key = userKey(for: user) { newUserKeys.append(key) }
-            userRows.append(makeUserRow(user: user, query: query))
-        }
         insertSectionRows(mineRows, section: 0, title: "我的日记")
-        insertSectionRows(publicRows, section: 1, title: "公开日记")
-        insertSectionRows(userRows, section: 2, title: "用户")
         // 第七轮 01：先按锚点修正偏移，再给新行动画——动画只动
         // alpha/位移 transform，不改布局帧，恢复不被动画带偏。
         restoreResultAnchor(pageAnchor)
         // 同关键词追加：animateResultRows 只遍历本批新行 key 错峰滑入，
-        // 已有行不动（与 renderResults 末尾同一入口；旧路全量查表见该函数）。
-        animateResultRows(query: query, newEntryIds: newEntryIds, newUserKeys: newUserKeys)
+        // 已有行不动（与 renderResults 末尾同一入口；旧路全量查表见本函数）。
+        animateResultRows(query: query, newEntryIds: newEntryIds)
         // 耗时日志：build 为建行＋插栈同步主线程耗时；async 块在下一轮
         // runloop 执行、布局已完成，total 即 build＋整栈布局耗时。
-        let newRowCount = mineRows.count + publicRows.count + userRows.count
+        let newRowCount = mineRows.count
         let buildMs = Date().timeIntervalSince(appendStart) * 1000
-        let totalRows = rowEntryIds.count + rowUsers.count
+        let totalRows = rowEntryIds.count
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self = self else { return }
             let totalMs = Date().timeIntervalSince(appendStart) * 1000
             BearyLog.debug(tag: "BearySearch", message: "append page: +\(newRowCount) rows, total \(totalRows), build \(String(format: "%.1f", buildMs)) ms, build+layout \(String(format: "%.1f", totalMs)) ms, mem \(String(format: "%.1f", self.searchResidentMemoryMB())) MB")
         }
-        // 内联 GIF：新行布局落位后按视口贴图＋开播。
-        refreshVisibleEntryGIFs()
     }
 
     /// 把一组新行插到指定分区的末尾（分区头之后、下个分区头之前）；
@@ -3474,7 +2807,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 每次落点都现算 firstIndex，不缓存下标，前面分区插行移位不影响。
     private func insertSectionRows(_ rows: [UIView], section: Int, title: String) {
         guard rows.isEmpty == false else { return }
-        let headers: [UIView?] = [mineSectionHeader, publicSectionHeader, usersSectionHeader]
+        let headers: [UIView?] = [mineSectionHeader]
         if headers[section] == nil {
             var insertAt = resultsStack.arrangedSubviews.count
             for later in (section + 1)..<headers.count {
@@ -3488,11 +2821,10 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             resultsStack.insertArrangedSubview(newHeader, at: insertAt)
             switch section {
             case 0: mineSectionHeader = newHeader
-            case 1: publicSectionHeader = newHeader
-            default: usersSectionHeader = newHeader
+            default: break
             }
         }
-        let currentHeaders: [UIView?] = [mineSectionHeader, publicSectionHeader, usersSectionHeader]
+        let currentHeaders: [UIView?] = [mineSectionHeader]
         guard let sectionHeader = currentHeaders[section],
               resultsStack.arrangedSubviews.contains(where: { $0 === sectionHeader }) else { return }
         var insertAt = resultsStack.arrangedSubviews.count
@@ -3511,8 +2843,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     /// M11 入场口径：换关键词（新一批）→ 全部行错峰滑入；同关键词重渲
     /// （同一批仅内容变化）→ 仅新出现的行淡入，已有行不动。减动效直设终值。
-    /// 第十一轮 05（短期）：分页追加传本批新行 key（newEntryIds/newUserKeys），
-    /// 同批只遍历新行、不再全量扫 rowEntryIds/rowUsers；未传时（renderResults）
+    /// 第十一轮 05（短期）：分页追加传本批新行 key（newEntryIds），
+    /// 同批只遍历新行、不再全量扫 rowEntryIds；未传时（renderResults）
     /// 走旧路全量查表，行为一字不动。lastResultRowKeys 在快路上增量并入新 key。
     private var lastResultQuery: String?
     private var lastResultRowKeys: Set<String> = []
@@ -3524,30 +2856,22 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         return 0.6
     }
 
-    private func animateResultRows(query: String, newEntryIds: [String]? = nil, newUserKeys: [String]? = nil) {
+    private func animateResultRows(query: String, newEntryIds: [String]? = nil) {
         let isNewBatch = lastResultQuery != query
         // 快路只在同批且调用方给了本批新行 key 时走；新批一律全量。
         var fastEntryIds: [String]? = nil
-        var fastUserKeys: [String]? = nil
         var nextKeys: Set<String> = []
-        if isNewBatch == false, let entryIds = newEntryIds, let userKeys = newUserKeys {
+        if isNewBatch == false, let entryIds = newEntryIds {
             fastEntryIds = entryIds
-            fastUserKeys = userKeys
         } else {
             for entryId in rowEntryIds {
                 nextKeys.insert("entry:" + entryId)
             }
-            for user in rowUsers {
-                if let key = userKey(for: user) {
-                    nextKeys.insert(key)
-                }
-            }
         }
         if UIAccessibility.isReduceMotionEnabled {
             lastResultQuery = query
-            if let fastEntryIds = fastEntryIds, let fastUserKeys = fastUserKeys {
+            if let fastEntryIds = fastEntryIds {
                 lastResultRowKeys.formUnion(fastEntryIds.map { "entry:" + $0 })
-                lastResultRowKeys.formUnion(fastUserKeys)
             } else {
                 lastResultRowKeys = nextKeys
             }
@@ -3555,7 +2879,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         }
         if isNewBatch {
             // 审计：新批错峰延迟封顶 0.24s（此前 48 行末行约 1.41s＋0.26s，与同批分支同口径）。
-            let rowViews: [UIView] = entryButtons + userButtons
+            let rowViews: [UIView] = entryButtons
             for (index, rowView) in rowViews.enumerated() {
                 // 审计三轮 09：终值按业务状态恢复，已举报行 0.6、其余行 1。
                 let targetAlpha: CGFloat = index < entryButtons.count && index < rowEntryIds.count
@@ -3585,16 +2909,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                     rowView.transform = .identity
                 })
             }
-            if let fastEntryIds = fastEntryIds, let fastUserKeys = fastUserKeys {
+            if let fastEntryIds = fastEntryIds {
                 for entryId in fastEntryIds {
                     let key = "entry:" + entryId
                     if lastResultRowKeys.contains(key) == false, let rowView = entryRowById[entryId] {
                         staggerIn(rowView, self.entranceTargetAlpha(forEntryId: entryId))
-                    }
-                }
-                for key in fastUserKeys {
-                    if lastResultRowKeys.contains(key) == false, let rowView = userRowByKey[key] {
-                        staggerIn(rowView, 1)
                     }
                 }
             } else {
@@ -3604,16 +2923,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                         staggerIn(rowView, self.entranceTargetAlpha(forEntryId: entryId))
                     }
                 }
-                for user in rowUsers {
-                    guard let key = userKey(for: user), !lastResultRowKeys.contains(key), let rowView = userRowByKey[key] else { continue }
-                    staggerIn(rowView, 1)
-                }
             }
         }
         lastResultQuery = query
-        if let fastEntryIds = fastEntryIds, let fastUserKeys = fastUserKeys {
+        if let fastEntryIds = fastEntryIds {
             lastResultRowKeys.formUnion(fastEntryIds.map { "entry:" + $0 })
-            lastResultRowKeys.formUnion(fastUserKeys)
         } else {
             lastResultRowKeys = nextKeys
         }
@@ -3653,109 +2967,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         return wrap
     }
 
-    /// 用户行：网页 .srch-user——padding 9/8、gap 11、头像 44 圆、名字 16.5 bold、
-    /// handle 13 gray、右 chevron 16 gray；无图回退首字母大写、橙 14% 底橙字 17 bold。
-    /// C3：头像三件套改走统一 BearyAvatarView（规格与上句一致；失败态由旧“只亮
-    /// 重试钮”改为与好友/会话一致的“首字母占位＋重试钮”，见 BearyAvatarView 注释）。
-    private func makeUserRow(user: SearchUser, query: String) -> UIButton {
-        let row = UIButton(type: .custom)
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.layer.cornerRadius = BearyCorners.single
-        row.layer.masksToBounds = true
-
-        // 用户行走共享 BearyUserRowView（头像 44＋名字＋handle 竖栈＋尾部
-        // chevron 槽位；label 类仍用本页的 BearyRoundedMarkLabel，作参数传入）。
-        let nameLabel = BearyRoundedMarkLabel()
-        nameLabel.clipsToBounds = true
-        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        // G3-S1：名字旁 Plus 皇冠（仅服务端下发 plus=true 时亮；卡片作者行
-        // 同款 BearyCrownView 19pt，容器与名字等高、皇冠在容器内居中；
-        // 服务端未下发字段时不亮——防御写法，见 SearchUser.plus 注释）。
-        let crownView = BearyCrownView()
-        crownView.translatesAutoresizingMaskIntoConstraints = false
-        crownView.isHidden = BearyPlusGate.hidePlusForLaunch || !(user.plus == true)
-        let crownWrapView = UIView()
-        crownWrapView.translatesAutoresizingMaskIntoConstraints = false
-        crownWrapView.isHidden = crownView.isHidden
-        crownWrapView.addSubview(crownView)
-        let nameRowStack = UIStackView(arrangedSubviews: [nameLabel, crownWrapView])
-        nameRowStack.translatesAutoresizingMaskIntoConstraints = false
-        nameRowStack.axis = .horizontal
-        nameRowStack.spacing = 6 // beary-lint: allow
-        nameRowStack.alignment = .center
-
-        let handleLabel = BearyRoundedMarkLabel()
-        handleLabel.clipsToBounds = true
-
-        let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
-        chevron.tintColor = BearyColors.gray
-        chevron.contentMode = .scaleAspectFit
-
-        // 名字槽位传 nameRowStack（名字＋Plus 皇冠横栈），皇冠隐藏时栈内自动塌为零宽，布局与 main 同款。
-        let userRow = BearyUserRowView(nameLabel: nameLabel, handleLabel: handleLabel, nameView: nameRowStack, trailingView: chevron)
-
-        let displayName = userDisplayName(user: user)
-        nameLabel.attributedText = highlightedText(displayName, query: query, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink)
-        if let handle = user.handle, !handle.isEmpty {
-            let handleText = NSMutableAttributedString(string: "@")
-            handleText.append(highlightedText(handle, query: query, font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13)), color: BearyColors.gray))
-            handleLabel.attributedText = handleText
-            handleLabel.isHidden = false
-        } else {
-            handleLabel.isHidden = true
-        }
-        // C3：头像加载/占位/重试全走 BearyAvatarView（日记首图仍走
-        // BearySearchImageRetry，不动；imageRetryHolders 只剩首图槽位）。
-        userRow.avatarView.configure(displayName: displayName, avatarURL: user.avatarUrl.flatMap { BearyImageURLs.avatarURL($0) })
-
-        userRow.translatesAutoresizingMaskIntoConstraints = false
-        row.addSubview(userRow)
-        // G3-S1 修红：withPriority 是 BearyOnboardingViewController.swift 里
-        // private extension 的成员，跨文件不可见；改卡片作者行同款直接设 priority。
-        let crownWidth = crownView.widthAnchor.constraint(equalToConstant: 19)
-        crownWidth.priority = UILayoutPriority(999)
-        let crownHeight = crownView.heightAnchor.constraint(equalToConstant: 19)
-        crownHeight.priority = UILayoutPriority(999)
-        let crownWrapWidth = crownWrapView.widthAnchor.constraint(equalToConstant: 19)
-        crownWrapWidth.priority = UILayoutPriority(999)
-        let crownWrapHeight = crownWrapView.heightAnchor.constraint(equalTo: nameLabel.heightAnchor)
-        crownWrapHeight.priority = UILayoutPriority(999)
-        NSLayoutConstraint.activate([
-            userRow.topAnchor.constraint(equalTo: row.topAnchor),
-            userRow.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            userRow.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-            userRow.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-            chevron.widthAnchor.constraint(equalToConstant: 16),
-            chevron.heightAnchor.constraint(equalToConstant: 16),
-            // 8-15：用户行最小 44 高约束（现行行高 72，视觉不变，只保热区下限）。
-            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            // G3-S1：皇冠 19pt 固定尺寸用 999（行被栈复用、皇冠隐藏时
-            // 不与栈的零尺寸约束冲突，卡片作者行同款口径）。
-            crownWidth,
-            crownHeight,
-            crownWrapWidth,
-            crownWrapHeight,
-            crownView.centerXAnchor.constraint(equalTo: crownWrapView.centerXAnchor),
-            crownView.centerYAnchor.constraint(equalTo: crownWrapView.centerYAnchor),
-        ])
-        row.addTarget(self, action: #selector(userRowTapped(_:)), for: .touchUpInside)
-        row.bearyAddRowPressFeedback()
-        // 审计：搜索行 VoiceOver 带“用户”上下文，不再只读名字。
-        row.accessibilityLabel = "用户：" + displayName
-        userButtons.append(row)
-        rowUsers.append(user)
-        if let key = userKey(for: user) {
-            userRowByKey[key] = row
-            // 审计三轮 06：记下本行内容签名，供同关键词重渲比对复用。
-            userRowContentSignatures[key] = userRowContentSignature(user: user)
-        }
-        // G3-S1：Plus 皇冠只在亮时起播（未下发字段时不亮不播）。
-        if user.plus == true {
-            crownView.start()
-        }
-        return row
-    }
 
     /// 日记行：网页 .srch-entry——padding 14/16（Q1 行内边距统一）、底边 1 line；meta 行 gap 7（作者 14 bold、
     /// 日期 13 gray）；正文 16、行高 1.6、最多 3 行；首图 44×44 圆角 12 居右。
@@ -3930,7 +3141,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             // 文字，外观不变；容器吸掉剩余宽度，日期 label 不再承接。
             let pillWrap = UIView()
             pillWrap.translatesAutoresizingMaskIntoConstraints = false
-            let pill = makePrivatePill(friendsOnly: entry.isFriendsOnly, isPublic: entry.isPublic == true)
+            let pill = makePrivatePill(isPublic: entry.isPublic == true)
             pillWrap.addSubview(pill)
             NSLayoutConstraint.activate([
                 pill.leadingAnchor.constraint(equalTo: pillWrap.leadingAnchor),
@@ -4083,7 +3294,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 故代码保持 11、只改注释，不写 999。字号注：旧注释称 11.5pt 有误，代码实为 12pt
     /// （11.5＋2.5×2＝16.5 与实测约 19 也不符）；先前固定 12pt 是有意的偏离，规范并无
     /// 「8-3 豁免」背书（规范全文查无此条），现改为跟随系统字号（scaled）。
-    private func makePrivatePill(friendsOnly: Bool = false, isPublic: Bool = false) -> UIView {
+    private func makePrivatePill(isPublic: Bool = false) -> UIView {
         let pill = UIView()
         pill.translatesAutoresizingMaskIntoConstraints = false
         // 2026-11-18：metaStack 是 .fill 分布，pill 只设抗压、不设贴紧时，
@@ -4095,11 +3306,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         pill.setContentCompressionResistancePriority(.required, for: .horizontal)
         // G6 对比度修复（2026-11-21）：私密 pill 文字按规范值取色——
         // 私密深蓝字（浅 #0066CC／深 #0A84FF）＋蓝 13% 底；锁图标跟文字同色。
-        // 仅好友墨字灰底不动；公开沿用蓝档（规范无搜索公开 pill 定义，不动）。
+        // 公开沿用蓝档（规范无搜索公开 pill 定义，不动）。
         let pillColors: (text: UIColor, bg: UIColor, icon: UIColor)
-        if friendsOnly {
-            pillColors = (BearyColors.ink, BearyColors.surface2, BearyColors.ink)
-        } else if isPublic {
+        if isPublic {
             pillColors = (BearyColors.blue, BearyColors.alpha(BearyColors.blue, 0.13), BearyColors.blue)
         } else {
             pillColors = (BearyColors.deepBlueText, BearyColors.alpha(BearyColors.blue, 0.13), BearyColors.deepBlueText)
@@ -4107,8 +3316,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         pill.backgroundColor = pillColors.bg
         pill.layer.cornerRadius = 11
         pill.layer.masksToBounds = true
-        // 黑白灰新标准：仅好友 pill 改墨字灰底（与编辑器 chip 同口径）。
-        let lock = UIImageView(image: BearyIconImages.image(named: friendsOnly ? "icon_friends_lock" : (isPublic ? "icon_globe" : "icon_lock"), pointSize: 12))
+        let lock = UIImageView(image: BearyIconImages.image(named: (isPublic ? "icon_globe" : "icon_lock"), pointSize: 12))
         lock.translatesAutoresizingMaskIntoConstraints = false
         lock.tintColor = pillColors.icon
         lock.contentMode = .scaleAspectFit
@@ -4117,7 +3325,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 12, weight: .semibold))
         label.adjustsFontForContentSizeCategory = true
         label.textColor = pillColors.text
-        label.text = friendsOnly ? "仅好友" : (isPublic ? "公开" : "私密")
+        label.text = isPublic ? "公开" : "私密"
         pill.addSubview(lock)
         pill.addSubview(label)
         NSLayoutConstraint.activate([
@@ -4135,30 +3343,12 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     // MARK: - 行点按（只回调，容器接线）
 
-    @objc private func userRowTapped(_ sender: UIButton) {
-        for index in 0..<userButtons.count {
-            if index < rowUsers.count && userButtons[index] == sender {
-                // 补缺 P2-21：点按前比对拉黑表（渲染后新拉黑的竞态兜底）：命中则不行进主页，
-                // 行即时摘掉并 toast，首渲染过滤与广播清行已覆盖常规路径。
-                let user = rowUsers[index]
-                if BearyBlockedStore.isBlockedAuthor(userId: user.id) {
-                    if let userId = user.id { removeBlockedUserFromResults(userId: userId) }
-                    BearyToast.show(in: view, message: "该用户已被拉黑")
-                    return
-                }
-                // 导航节流 0.8s（与日记行共用导航时钟），防连点叠页。
-                guard navigationThrottle.tryFire(interval: 0.8) else { return }
-                // 点开结果行才记最终用词：本次搜索词即 lastQuery。
-                recordRecentSearch(lastQuery)
-                onOpenUserHandler(user)
-                return
-            }
-        }
-    }
 
     /// 审计：账号切换——清空搜索结果、关注态与私密行（mine 组随结果区同清），
     /// 不自动用旧关键词给新号重搜；在途搜索/翻页请求先取消、回包再凭 searchSeq
     /// 序号门控丢弃（切换期间在途请求不写回新号界面）。
+    // MARK: - 账号切换
+
     @objc private func handleUserChanged() {
         searchSeq += 1
         currentSearchTask?.cancel()
@@ -4294,16 +3484,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: ms, timeZone: timeZone) ?? BearyDiaryCardCell.feedTimeString(ms: ms, timeZone: timeZone)
     }
 
-    /// 网页用户行名字回退口径：display_name || ('@' + handle) || 'beary 用户'。
-    private func userDisplayName(user: SearchUser) -> String {
-        if let display = user.displayName, !display.isEmpty {
-            return display
-        }
-        if let handle = user.handle, !handle.isEmpty {
-            return "@" + handle
-        }
-        return NSLocalizedString("emote.posters.fallback_display_name", comment: "")
-    }
 }
 
 // MARK: - 图片失败重试槽位（日记首图用；用户头像已改走 BearyAvatarView）

@@ -1,7 +1,7 @@
 import UIKit
 
 /// 第一次点按时拍下的不可变完整发布快照（quote-freeze）：正文、
-/// 天气、气温、引用、可见性、@、标题、位置、clientReq 全在点按瞬间
+/// 天气、气温、引用、可见性、标题、位置、clientReq 全在点按瞬间
 /// 定格；发布在途期间用户改什么都不再进提交载荷，
 /// 发布中心只读本快照。
 /// （从 BearyComposerViewController 移出：发布中心持有它跑后台发布，
@@ -16,7 +16,6 @@ struct PublishSnapshot {
     /// 好友第一期：新建三档（private/friends/public）。
     /// 快照拍定后 publishEntry 按它发，published 同步作旧版兼容（friends→0）。
     var visibility: String
-    let mentionedUserId: Int?
     let title: String?
     /// 标签完整版（2026-11-18）：新建时选中的标签列；空组不发 tags 键。
     let tags: [String]?
@@ -563,7 +562,7 @@ final class BearyPublishCenter {
         BearyAPI.shared.publishEntry(
             content: snapshot.content, images: runningJob.imageKeys,
             weather: snapshot.weather, quoteId: snapshot.quoteId, published: snapshot.published,
-            mentionedUserId: snapshot.mentionedUserId, title: snapshot.title,
+            title: snapshot.title,
             clientReq: snapshot.clientReq, locationName: snapshot.locationName,
             locationDistrict: snapshot.locationDistrict, locationLatitude: snapshot.locationLatitude,
             locationLongitude: snapshot.locationLongitude, locationCountry: snapshot.locationCountry,
@@ -809,7 +808,7 @@ final class BearyPublishCenter {
                 BearyAPI.shared.updateEntry(
                     id: entryId, content: snapshot.content, images: newKeys,
                     weather: snapshot.weather, quoteId: snapshot.quoteId,
-                    title: snapshot.title, mentionedUserId: snapshot.mentionedUserId,
+                    title: snapshot.title,
                     locationName: snapshot.locationName, locationDistrict: snapshot.locationDistrict,
                     locationLatitude: snapshot.locationLatitude, locationLongitude: snapshot.locationLongitude,
                     locationCountry: snapshot.locationCountry, locationRegion: snapshot.locationRegion,

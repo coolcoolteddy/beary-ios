@@ -542,24 +542,8 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
 
 // MARK: - 隐私页
 
-/// 隐私：隐私遮罩、自动获取定位、定位地址精度、自动获取天气、
-/// 已拉黑用户、谁可以私信我。
+/// 隐私：隐私遮罩、自动获取定位、定位地址精度、自动获取天气。
 final class BearyPrivacySettingsViewController: BearySettingsSubpageViewController {
-    /// 子页（已拉黑用户页）的 EdgeDismiss 强持有（transitioningDelegate
-    /// 弱引用；全页视差过渡，2026-11-30 Li 定所有页都这样改，此前是
-    /// fadeRise、无左边缘右滑）。
-    private var subpageEdgeDismiss: BearyEdgeDismissController?
-    /// 私信档位行文案落点（GET／POST 回包后刷新）。
-    private var dmDetailLabel: UILabel?
-    private var dmRowButton: UIButton?
-    private var dmLevel: String?
-    private var dmLevelLoading = false
-    private var dmLevelPosting = false
-    private var dmLevelGeneration = 0
-    private var dmLevelFetchGeneration = 0
-    private var dmLevelPostGeneration = 0
-    private var dmLevelRequestAccountId: Int?
-
     init() { super.init(title: "隐私") }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -567,13 +551,11 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
     override func viewDidLoad() {
         super.viewDidLoad()
         render()
-        refreshDMLevelRow()
         syncPrecisionFromServer()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        refreshDMLevelRow()
     }
 
     private func render() {
@@ -588,36 +570,7 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         precisionButton.addTarget(self, action: #selector(precisionRowTapped), for: .touchUpInside)
         let precisionRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.location_precision.title", comment: ""), detail: BearyLocationPrecision.current.title), button: precisionButton)
         let (autoWeatherRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_weather_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isWeatherEnabled, target: self, action: #selector(autoWeatherSwitchChanged(_:)))
-        let blockedButton = UIButton(type: .custom)
-        blockedButton.accessibilityLabel = "已拉黑用户"
-        blockedButton.addTarget(self, action: #selector(blockedRowTapped), for: .touchUpInside)
-        let blockedRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: "已拉黑用户", detail: nil), button: blockedButton)
-        // 私信行：标题＋行尾当前档位。
-        let dmTitle = UILabel()
-        dmTitle.translatesAutoresizingMaskIntoConstraints = false
-        dmTitle.font = BearyDynamicType.smallBodyFont()
-        dmTitle.adjustsFontForContentSizeCategory = true
-        dmTitle.textColor = BearyColors.ink
-        dmTitle.numberOfLines = 0
-        dmTitle.text = "谁可以私信我"
-        let dmTextStack = UIStackView(arrangedSubviews: [dmTitle])
-        dmTextStack.axis = .vertical
-        dmTextStack.spacing = 2
-        dmTextStack.alignment = .fill
-        let dmDetail = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
-        dmDetail.text = dmLevel.map { dmLevelText($0) } ?? BearyRepeatedCopy.loading
-        dmDetailLabel = dmDetail
-        let dmContent = UIStackView(arrangedSubviews: [dmTextStack, bearySettingsRowSpacer(), dmDetail, bearySettingsRowChevron()])
-        dmContent.translatesAutoresizingMaskIntoConstraints = false
-        dmContent.axis = .horizontal
-        dmContent.spacing = 12
-        dmContent.alignment = .center
-        let dmButton = UIButton(type: .custom)
-        dmButton.accessibilityLabel = "谁可以私信我"
-        dmButton.addTarget(self, action: #selector(dmRowTapped), for: .touchUpInside)
-        dmRowButton = dmButton
-        let dmRow = bearySettingsTappableRow(content: dmContent, button: dmButton)
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow, precisionRow, autoWeatherRow, blockedRow, dmRow]))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow, precisionRow, autoWeatherRow]))
     }
 
     @objc private func maskSwitchChanged(_ sender: UISwitch) {
@@ -632,17 +585,6 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         BearyAutoFetch.setWeatherEnabled(sender.isOn)
     }
 
-    @objc private func blockedRowTapped() {
-        let vc = BearyBlockedUsersViewController()
-        vc.modalPresentationStyle = .fullScreen
-        // 全页视差过渡：此前是 fadeRise、无左边缘右滑；改走 EdgeDismiss
-        // （设置页 presentSettingsPage 同款集中口径）。
-        let subpageEdgeDismiss = BearyEdgeDismissController()
-        subpageEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = subpageEdgeDismiss
-        self.subpageEdgeDismiss = subpageEdgeDismiss
-        present(vc, animated: BearyMotion.animated(true))
-    }
 
     // MARK: 定位地址精度
 
@@ -673,119 +615,7 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         }
     }
 
-    // MARK: 私信权限（三档新口径）
 
-    private func dmLevelText(_ level: String) -> String {
-        switch level {
-        case "anyone": return "所有人"
-        case "plus": return "Plus 用户"
-        case "none": return "没有人"
-        // 服务端部署前的旧档位：只作回显，不再提供选择；新档位保存后即被替换。
-        case "followers": return "仅关注我的人"
-        case "friends": return "仅好友"
-        default: return NSLocalizedString("settings.dm.level_load_failed", comment: "")
-        }
-    }
-
-    private func refreshDMLevelRow() {
-        if let override = BearyDevPreviewState.dmLevelOverride {
-            dmDetailLabel?.text = dmLevelText(override) + "（预览）"
-            return
-        }
-        guard SessionManager.shared.isLoggedIn,
-              let accountId = SessionManager.shared.currentUser?.id else { return }
-        if dmLevelLoading, dmLevelRequestAccountId == accountId { return }
-        dmLevelFetchGeneration += 1
-        let fetchGeneration = dmLevelFetchGeneration
-        let saveGeneration = dmLevelGeneration
-        let epoch = BearyAPI.shared.authEpoch
-        dmLevelRequestAccountId = accountId
-        dmLevelLoading = true
-        BearyAPI.shared.fetchDMLevel { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard fetchGeneration == self.dmLevelFetchGeneration,
-                      accountId == SessionManager.shared.currentUser?.id,
-                      epoch == BearyAPI.shared.authEpoch else { return }
-                self.dmLevelLoading = false
-                guard saveGeneration == self.dmLevelGeneration else { return }
-                switch result {
-                case .success(let resp):
-                    if let level = resp.dmLevel {
-                        self.dmLevel = level
-                        self.dmDetailLabel?.text = self.dmLevelText(level)
-                    }
-                case .failure:
-                    if self.dmLevel == nil {
-                        self.dmDetailLabel?.text = NSLocalizedString("settings.dm.level_load_failed", comment: "")
-                    }
-                }
-            }
-        }
-    }
-
-    @objc private func dmRowTapped() {
-        if BearyDevPreviewState.dmLevelOverride != nil {
-            BearyToast.show(in: view, message: "预览态，档位切换已禁用")
-            return
-        }
-        guard !dmLevelPosting else { return }
-        let options: [(value: String, title: String)] = [
-            ("none", "没有人"),
-            ("plus", "Plus 用户"),
-            ("anyone", "所有人"),
-        ]
-        var actions: [BearyConfirmSheet.Action] = options.map { option in
-            BearyConfirmSheet.Action(title: option.title, style: .default, handler: { [weak self] in
-                self?.saveDMLevel(option.value)
-            }, isSelected: option.value == dmLevel)
-        }
-        BearyConfirmSheet.show(from: self, title: "谁可以私信我", message: "你关注的人始终可以给你发私信", actions: actions)
-    }
-
-    private func saveDMLevel(_ level: String) {
-        guard level != dmLevel, !dmLevelPosting, SessionManager.shared.isLoggedIn,
-              let accountId = SessionManager.shared.currentUser?.id else { return }
-        dmLevelPostGeneration += 1
-        let generation = dmLevelPostGeneration
-        let epoch = BearyAPI.shared.authEpoch
-        dmLevelPosting = true
-        dmRowButton?.isEnabled = false
-        let previousLevel = dmLevel
-        dmLevel = level
-        dmDetailLabel?.text = dmLevelText(level)
-        dmLevelGeneration += 1
-        BearyAPI.shared.saveDMLevel(level) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard generation == self.dmLevelPostGeneration,
-                      accountId == SessionManager.shared.currentUser?.id,
-                      epoch == BearyAPI.shared.authEpoch else { return }
-                self.dmLevelPosting = false
-                self.dmRowButton?.isEnabled = true
-                switch result {
-                case .success(let resp):
-                    let saved = resp.dmLevel ?? level
-                    self.dmLevel = saved
-                    self.dmDetailLabel?.text = self.dmLevelText(saved)
-                case .failure:
-                    self.dmLevel = previousLevel
-                    self.dmDetailLabel?.text = previousLevel.map { self.dmLevelText($0) } ?? NSLocalizedString("settings.dm.level_load_failed", comment: "")
-                    self.playDenyShake()
-                    BearyToast.show(in: self.view, message: "保存失败，请重试")
-                }
-            }
-        }
-    }
-
-    /// 保存失败拒绝动效（摇头＋toast；震动由 BearyHaptics 走系统开关，不另加）。
-    private func playDenyShake() {
-        let animation = CAKeyframeAnimation(keyPath: "transform.translation.x")
-        animation.values = [0, -6, 6, -4, 4, 0]
-        animation.keyTimes = [0, 0.2, 0.4, 0.6, 0.8, 1]
-        animation.duration = 0.3
-        view.layer.add(animation, forKey: "bearyDenyShake")
-    }
 }
 
 // MARK: - 安全页
@@ -1199,7 +1029,6 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             (.dailyReminder, BearyLocalNotifications.Kind.dailyReminder.title, nil),
             (.pastDay, BearyLocalNotifications.Kind.pastDay.title, NSLocalizedString("local_notifications.past_day.detail", comment: "")),
             (.pastSelfDelivery, "留给明年的自己", "留言送达当天早上 9:00（北京时间）提醒"),
-            (.dmUnread, BearyLocalNotifications.Kind.dmUnread.title, NSLocalizedString("local_notifications.dm_unread.detail", comment: "")),
         ]
         var rows: [UIView] = []
         for (index, item) in items.enumerated() {

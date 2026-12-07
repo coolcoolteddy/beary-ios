@@ -110,8 +110,6 @@ enum BearyPlusGate {
     /// 兜底）；`requirePlus` 只做“放行判断＋coming-soon toast／fallback”，不包办震动。
     /// 仅 Plus 会员可使用景深背景
     static let depthBackgroundMessage = NSLocalizedString("plus_gate.depth_background_message", comment: "")
-    /// 仅 Plus 会员可发起许愿
-    static let wishMessage = NSLocalizedString("wish.create.not_plus", comment: "")
 
     /// 拒绝反馈（调用方已判过态时用）：拒绝震动＋toast。
     static func deny(in view: UIView, message: String) {

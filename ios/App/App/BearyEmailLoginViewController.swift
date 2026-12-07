@@ -632,7 +632,6 @@ final class BearyEmailLoginViewController: UIViewController {
         verifyTask = BearyAPI.shared.verify(
             email: email,
             code: code,
-            inviteCode: inviteCode,
             dev: deviceSignals(),
             confirmCancel: confirmCancel
         ) { [weak self] result in
@@ -669,29 +668,10 @@ final class BearyEmailLoginViewController: UIViewController {
         }
     }
 
-    /// 验码成功分支的邀请绑定反馈，落点改为进 App 后 BearyToast 一次——
-    /// 文案经 onLoggedIn 回调带给容器，容器在 dismiss＋refreshMe 后呈现。
+    /// 验码成功分支：邀请已删（本地优先 E3），不再带邀请反馈文案，直接进 App。
     private func handleLoginReferralFeedback(resp: VerifyResponse, submittedInviteCode: String) {
         loggedInIsNew = resp.isNew ?? false
-        let inviteCode = submittedInviteCode
-        guard !inviteCode.isEmpty else {
-            onLoggedIn?(nil)
-            return
-        }
-        let status = resp.referral?.status ?? ""
-        let text: String
-        if resp.referral?.ok == true || status == "granted" {
-            text = NSLocalizedString("login.email.invite_granted", comment: "")
-        } else if status == "flagged" {
-            text = NSLocalizedString("login.email.invite_flagged", comment: "")
-        } else {
-            var failure = NSLocalizedString("login.email.invite_failed", comment: "")
-            if let err = resp.referral?.error, !err.isEmpty, err != failure {
-                failure += "：\(err)"
-            }
-            text = failure
-        }
-        onLoggedIn?(text)
+        onLoggedIn?(nil)
     }
 
     /// 注销冷静期确认：确认后带 confirm_cancel=true 再调一次 verify。
