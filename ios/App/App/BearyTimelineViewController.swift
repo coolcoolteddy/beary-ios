@@ -2406,7 +2406,6 @@ class BearyTimelineViewController: UIViewController {
     private var stickyHeaderCurrentSection: Int?
     private var stickyHeaderCurrentTitle: String?
     private let headerContainer = UIView()
-    private let titleLabel = UILabel()
     // 审计-时间线：表头回收站钮改 BearyHit44Button，视觉帧不动、热区扩至 44×44。
     private let trashButton = BearyHit44Button(type: .system)
     /// 日记本 pill（回收站钮同款：surface2 底＋图标＋标题，点按走 onOpenBooks）。
@@ -4069,14 +4068,6 @@ class BearyTimelineViewController: UIViewController {
     private func buildHeader() {
         headerContainer.backgroundColor = BearyColors.bg
 
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = "时间线"
-        // R8：控制器自有正文类标签走 scaledFont + adjusts。
-        // 2026-11-10 Li 定：时间线头由 tab 头档 19 调大为 21 bold，与消息头同改。
-        titleLabel.font = BearyDynamicType.scaledFont(for: BearyDynamicType.serifDesign(for: UIFont.boldSystemFont(ofSize: 21)))
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-
         trashButton.translatesAutoresizingMaskIntoConstraints = false
         trashButton.backgroundColor = BearyColors.surface2
         trashButton.layer.cornerRadius = 17
@@ -4122,12 +4113,15 @@ class BearyTimelineViewController: UIViewController {
         booksButton.addTarget(self, action: #selector(didTapBooks), for: .touchUpInside)
         booksButton.bearyAddPressFeedback()
 
-        // 右组：日记本＋回收站并排贴右，标题在左（equalSpacing 只分左右两组）。
+        // 右组：日记本＋回收站并排贴右；标题已摘（2026-12-07 Li 定），
+        // 左侧用无内在尺寸的占位撑满，pill 组仍贴右（equalSpacing 只分左右两组）。
         let rightStack = UIStackView(arrangedSubviews: [booksButton, trashButton])
         rightStack.axis = .horizontal
         rightStack.alignment = .center
         rightStack.spacing = BearySpace.sm
-        let titleRow = UIStackView(arrangedSubviews: [titleLabel, rightStack])
+        let titleSpacer = UIView()
+        titleSpacer.translatesAutoresizingMaskIntoConstraints = false
+        let titleRow = UIStackView(arrangedSubviews: [titleSpacer, rightStack])
         titleRow.axis = .horizontal
         titleRow.alignment = .center
         titleRow.distribution = .equalSpacing
@@ -4197,7 +4191,8 @@ class BearyTimelineViewController: UIViewController {
             self?.onRequireLogin?()
         }
 
-        // 表头顺序（v14 改版）：标题与回收站 → 合并统计行（共 X 篇／
+        // 表头顺序（v14 改版；标题 2026-12-07 Li 定摘掉，行高仍由 pill 组定，
+        // 整行随 #3090 撤 pill 时一起消失）：pill 组 → 合并统计行（共 X 篇／
         // 私密／公开／连续天数／本月，本月计数只在统计行留）→ 日历
         // → 日记；写一笔速写器 2026-12-01 改版后不再挂表头，改为当日
         // 面板第 0 行（分组标题正下方）。≥821pt 居中列 / ≤820pt 全宽列
