@@ -1,4 +1,6 @@
+import BackgroundTasks
 import Foundation
+import UIKit
 
 // ===== 登录后全量同步编排 =====
 // 用户原话：登录后立即读取云端的所有日记，存到本地。
@@ -55,6 +57,24 @@ import Foundation
 //   - 写：删帖进桶（removeDeletedEntry 旁路）、恢复/彻底删除清桶；失败回滚靠下次刷新纠正。
 //   - 提交守卫（5-26）：与日记腿同款写盘代际——同步拉取开始后发生过任何
 //     trash.json 写盘，本次提交跳过保旧盘（不抹同步途中删帖进桶的记录），下次 kick 重跑。
+//
+// 路由（LAN piece 2）：每轮只选一次路（kickIfNeeded），整轮走到底——
+//   - LAN：有已配对的 peer 已连接（BearyLANSync.isAvailable）且该 peer 的
+//     首次全量同步已被用户明确确认（BearyLANPairingManager），否则走云端；
+//     测试可注入 testTransportOverride 代替真连接；
+//   - 云端：原有 BearyAPI.shared 路径，一行未动；
+//   - LAN 轮次用自己的 lanEpoch 身份，不用云端 authEpoch——云端 401 / 登出 /
+//     切账号不杀 LAN 轮次，LAN 断开也不杀云端轮次；取消配对 / 登出时
+//     lanEpoch 递增，旧 LAN 回包全部丢弃；
+//   - 收尾不变：两腿的 complete 标记照常写，lastCombinedSyncDate 仍是
+//     LAN 与云端共用的去重时间戳——云端 fetchEntriesSince 在 LAN 同步后
+//     拿到空页即停；
+//   - 云端收尾后要保护本地 LAN-only 条目（finish 时 finalize 会删掉云端
+//     没给的 lan 条目）：收尾前先把本地 lan 条目捞出来，校验通过后再插回；
+//     插回后触发 BearyLANReconciler（原 client_req 重发云端，
+//     拿到云端 id 后把本地 id 从 lan- 改写成云端 id）；
+//   - 冲突仍走现有 newest wins + 败者进快照，LAN 从不在设备时钟上仲裁，
+//     云端时间戳是最终裁决。
 
 /// 第四轮审计 15：只读同步状态模型——设置页据此展示四态，不弹打扰性提示。
 /// 状态由日记腿与回收站腿共同决定（取较差者）：任一腿在途即正在同步，
@@ -113,6 +133,21 @@ final class BearyEntrySync {
     /// 取值“日记”/“回收站”，空即两腿都未失败——失败原因只记到腿一级，
     /// 更细的原因（拉取/写盘/超限/游标）现行同步代码不存，不编造）。
     private(set) var currentFailedLegTitles: [String] = []
+
+    // MARK: LAN routing (piece 2)
+
+    /// Test seam: when set, the next kick uses this transport for both legs
+    /// instead of resolving a road (loopback tests inject the harness
+    /// client here). Production never sets it. Tests clear it in tearDown.
+    var testTransportOverride: BearySyncTransport?
+
+    /// The background task attached to a user-tapped manual LAN sync
+    /// (syncNow). Completed when the combined sync state leaves .syncing;
+    /// nil once completed, or when the round was a plain cloud kick.
+    /// Only set on the sync queue. Stored as the base BGTask type:
+    /// BGContinuedProcessingTask needs iOS 26 (deployment target is 16),
+    /// so continued-specific API is only touched behind #available.
+    private var manualBackgroundTask: BGTask?
 
     /// 数据状态页：两腿最近一次都 complete 的时间——各腿状态文件
     /// （BearySyncStateStore，complete/partial）里的 updatedAt，取较晚者；
@@ -213,6 +248,12 @@ final class BearyEntrySync {
     private final class DiarySyncRun {
         let accountId: Int
         let identity: BearySyncTaskIdentity
+        /// Road for this round, resolved once at kick (never switched
+        /// mid-round). .cloud means the existing BearyAPI.shared calls;
+        /// .lan means `transport` below.
+        let transportKind: BearySyncTransportKind
+        /// LAN transport for this round (nil on the cloud road).
+        let transport: BearySyncTransport?
         var before: Int?
         var beforeId: String?
         var pageCount = 0
@@ -223,9 +264,11 @@ final class BearyEntrySync {
         /// 被清掉时，本轮回包不得再写盘重建，丢弃旧任务。
         var purgeGeneration = 0
 
-        init(accountId: Int, identity: BearySyncTaskIdentity) {
+        init(accountId: Int, identity: BearySyncTaskIdentity, transportKind: BearySyncTransportKind, transport: BearySyncTransport?) {
             self.accountId = accountId
             self.identity = identity
+            self.transportKind = transportKind
+            self.transport = transport
         }
 
         /// 当前进度快照（供可恢复游标落盘）。
@@ -248,6 +291,10 @@ final class BearyEntrySync {
     private final class TrashSyncRun {
         let accountId: Int
         let identity: BearySyncTaskIdentity
+        /// Road for this round (same as DiarySyncRun: resolved once at kick).
+        let transportKind: BearySyncTransportKind
+        /// LAN transport for this round (nil on the cloud road).
+        let transport: BearySyncTransport?
         var before: String?
         var beforeId: String?
         var pageCount = 0
@@ -256,9 +303,11 @@ final class BearyEntrySync {
         /// 退出清理代次（kick 时捕获，同日记腿）。
         var purgeGeneration = 0
 
-        init(accountId: Int, identity: BearySyncTaskIdentity) {
+        init(accountId: Int, identity: BearySyncTaskIdentity, transportKind: BearySyncTransportKind, transport: BearySyncTransport?) {
             self.accountId = accountId
             self.identity = identity
+            self.transportKind = transportKind
+            self.transport = transport
         }
 
         func progressSnapshot(writeSequence: Int) -> TrashSyncProgress {
@@ -336,6 +385,17 @@ final class BearyEntrySync {
         } else {
             state = .usingLocal
         }
+        lastCombinedSyncState = state
+        // LAN piece 2: a manual round finished — complete its background
+        // task (success = synced). Only when the state leaves .syncing.
+        if state != .syncing, let task = manualBackgroundTask {
+            manualBackgroundTask = nil
+            let success = state == .synced
+            if #available(iOS 26.0, *), let continued = task as? BGContinuedProcessingTask {
+                continued.progress.completedUnitCount = BearyLANBackgroundSync.progressTotalUnitCount
+            }
+            DispatchQueue.main.async { task.setTaskCompleted(success: success) }
+        }
         // 失败腿在同步串行队列上算好、随状态一起推到主线程（主线程不直接读
         // 两腿失败账号，避免与队列写竞态）；状态不变只换腿时也要更新标题，
         // 故标题赋值放在状态去重守卫之前。
@@ -345,6 +405,13 @@ final class BearyEntrySync {
         ].compactMap { $0 }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+            // LAN piece 2: manual sync fallback task — the round is over,
+            // release the background time (before the account guard: the
+            // task belongs to the finished round, not to the current user).
+            if self.manualFallbackTaskId != .invalid {
+                UIApplication.shared.endBackgroundTask(self.manualFallbackTaskId)
+                self.manualFallbackTaskId = .invalid
+            }
             guard SessionManager.shared.currentUser?.id == accountId else { return }
             self.currentFailedLegTitles = failedLegTitles
             guard self.currentSyncState != state else { return }
@@ -366,9 +433,101 @@ final class BearyEntrySync {
         kickIfNeeded(userId: uid)
     }
 
-    func kickIfNeeded(userId: Int) {
+    /// Manual "立即同步" (user-tapped, settings page): forces a fresh round
+    /// even when this launch already synced. The tap itself is the first-
+    /// sync confirmation for the connected peer, so the gate in resolveRoad
+    /// does not block a manual sync. On the LAN road the round also runs
+    /// under a BGContinuedProcessingTask probe (falls back to
+    /// beginBackgroundTask when the system refuses the submission) so the
+    /// transfer survives the user backgrounding the app mid-round. The round
+    /// itself always starts immediately in the foreground — the task is only
+    /// a keep-alive, never the trigger.
+    /// Must be called on the main thread (currentUser read + background task).
+    func syncNow() {
+        guard let uid = SessionManager.shared.currentUser?.id else { return }
+        // Manual sync bypasses the first-sync gate: check availability on
+        // the raw transport (override first in tests), confirm the peer,
+        // then let the forced kick resolve the road (now confirmed).
+        let lan: BearyLANSync?
+        if let override = testTransportOverride as? BearyLANSync {
+            lan = override
+        } else {
+            lan = BearySyncRouter.lanTransport(for: uid)
+        }
+        if let lan, lan.isAvailable, let peerId = lan.connectedPeerDeviceId {
+            BearyLANPairingManager.shared.markFirstSyncConfirmed(peerDeviceId: peerId)
+            let submitted = BearyLANBackgroundSync.runManualSync { [weak self] task in
+                self?.attachManualBackgroundTask(task)
+            }
+            if !submitted {
+                attachManualBackgroundTaskFallback()
+            }
+        }
+        kickIfNeeded(userId: uid, force: true)
+    }
+
+    /// Attaches a continued task to the in-flight manual round (called from
+    /// the BG launch handler, any thread). If no round is in flight (the
+    /// round already finished before the handler fired), the task completes
+    /// immediately with the last known outcome instead of lingering.
+    /// Takes the base BGTask type (iOS 26 continued type is only touched
+    /// behind #available, see BearyLANBackgroundSync).
+    private func attachManualBackgroundTask(_ task: BGTask) {
+        queue.async { [weak self] in
+            guard let self = self else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            if self.syncingAccountId == nil && self.trashSyncingAccountId == nil {
+                task.setTaskCompleted(success: self.lastCombinedSyncState == .synced)
+                return
+            }
+            task.expirationHandler = { [weak self] in
+                self?.queue.async { [weak self] in
+                    guard let self = self else { return }
+                    self.manualBackgroundTask = nil
+                }
+                task.setTaskCompleted(success: false)
+            }
+            self.manualBackgroundTask = task
+        }
+    }
+
+    /// Fallback when the system refused the continued task: a plain
+    /// beginBackgroundTask (~30s) keeps the round alive briefly. Main thread
+    /// only (UIApplication). The id is released when the combined state is
+    /// published (see publishCombinedSyncState) or on expiry.
+    private func attachManualBackgroundTaskFallback() {
+        var taskId: UIBackgroundTaskIdentifier = .invalid
+        taskId = UIApplication.shared.beginBackgroundTask {
+            UIApplication.shared.endBackgroundTask(taskId)
+        }
+        manualFallbackTaskId = taskId
+    }
+
+    /// The beginBackgroundTask id from the fallback path (.invalid = none).
+    /// Main thread only.
+    private var manualFallbackTaskId: UIBackgroundTaskIdentifier = .invalid
+
+    /// Last combined state as computed on the sync queue (publishCombinedSyncState).
+    /// Lets the BG launch handler report the true outcome when it fires
+    /// after the round already finished (currentSyncState lives on main and
+    /// is not safe to read from the sync queue).
+    private var lastCombinedSyncState: BearySyncState = .usingLocal
+
+    func kickIfNeeded(userId: Int, force: Bool = false) {
         queue.async { [weak self] in
             guard let self = self else { return }
+            // LAN piece 2: the road is resolved ONCE per kick and both legs
+            // keep it for the whole round (never switched mid-round).
+            // `force` (manual sync) clears the synced-this-launch flags
+            // first so the round re-runs even when this launch already
+            // synced.
+            if force {
+                self.syncedAccountIdThisLaunch = nil
+                self.trashSyncedAccountIdThisLaunch = nil
+            }
+            let road = self.resolveRoad(accountId: userId)
             // 日记腿（守卫口径与原来完全一致：同一启动同一账号只跑一次，在途不重复）。
             if self.syncingAccountId != userId && self.syncedAccountIdThisLaunch != userId {
                 self.syncingAccountId = userId
@@ -379,10 +538,15 @@ final class BearyEntrySync {
                 // r17-C2：换盘中途崩溃的恢复（活盘缺失且 .bak 存在即搬回）。
                 BearyEntrySyncStore.recoverIfNeeded(accountId: userId)
                 // 第四轮增量 11：kick 时捕获 authEpoch 与任务代次。
+                // LAN piece 2：LAN 轮次捕获 lanEpoch 而非 authEpoch——
+                // 云端 401 / 登出 / 切号不杀 LAN 轮次；取消配对时 lanEpoch
+                // 递增，旧 LAN 回包丢弃。进度恢复只认同路的 epoch：换路
+                // 后旧游标作废、从头重拉（合并是 additive，正确但多一轮）。
                 self.diarySyncGeneration += 1
-                let diaryIdentity = BearySyncTaskIdentity(epoch: BearyAPI.shared.authEpoch, generation: self.diarySyncGeneration)
+                let diaryEpoch = road.kind == .lan ? BearySyncRouter.lanEpoch : BearyAPI.shared.authEpoch
+                let diaryIdentity = BearySyncTaskIdentity(epoch: diaryEpoch, generation: self.diarySyncGeneration)
                 self.diarySyncIdentity[userId] = diaryIdentity
-                let diaryRun = DiarySyncRun(accountId: userId, identity: diaryIdentity)
+                let diaryRun = DiarySyncRun(accountId: userId, identity: diaryIdentity, transportKind: road.kind, transport: road.transport)
                 diaryRun.purgeGeneration = self.purgeGeneration(forAccountId: userId)
                 // 第四轮增量 01：可恢复游标——同 epoch、其间无本地写盘且同启动
                 // 才续跑，否则丢弃旧进度从头拉（快照已过期，续跑会丢新发布/
@@ -412,10 +576,12 @@ final class BearyEntrySync {
                 // 5-26 提交守卫基线：记下拉取开始时的回收站写盘代际。
                 self.trashSyncStartSequence[userId] = BearyTrashSyncStore.currentWriteSequence()
                 // 第四轮增量 11：同日记腿，捕获 authEpoch 与任务代次。
+                // LAN piece 2：同日记腿——LAN 轮次用 lanEpoch。
                 self.trashSyncGeneration += 1
-                let trashIdentity = BearySyncTaskIdentity(epoch: BearyAPI.shared.authEpoch, generation: self.trashSyncGeneration)
+                let trashEpoch = road.kind == .lan ? BearySyncRouter.lanEpoch : BearyAPI.shared.authEpoch
+                let trashIdentity = BearySyncTaskIdentity(epoch: trashEpoch, generation: self.trashSyncGeneration)
                 self.trashSyncIdentity[userId] = trashIdentity
-                let trashRun = TrashSyncRun(accountId: userId, identity: trashIdentity)
+                let trashRun = TrashSyncRun(accountId: userId, identity: trashIdentity, transportKind: road.kind, transport: road.transport)
                 trashRun.purgeGeneration = self.purgeGeneration(forAccountId: userId)
                 if let progress = BearyTrashSyncStore.loadTrashProgress(accountId: userId),
                    progress.epoch == trashIdentity.epoch,
@@ -458,6 +624,9 @@ final class BearyEntrySync {
             self.trashRuns.removeAll()
             self.diarySyncIdentity.removeAll()
             self.trashSyncIdentity.removeAll()
+            // LAN piece 2：登出即停全部 LAN 连接、失效在途 LAN 轮次。
+            BearySyncRouter.stopAllLANTransports()
+            BearySyncRouter.invalidateLANRuns()
             // 发布后补拉待办：退出即停整轮重拉（在途回包由主线程账号守卫拦下）；
             // 待办文件随账号桶由 purgeAccount 清掉，主线程快照同步清空。
             self.refetchDrainingAccountIds.removeAll()
@@ -484,6 +653,150 @@ final class BearyEntrySync {
         _ = BearySyncStateStore.save(stateURL: BearyTrashSyncStore.stateFileURL(accountId: accountId), status: "partial", itemCount: count)
     }
 
+    // MARK: - LAN routing helpers (piece 2)
+
+    /// Resolves the road for one round (kick) or one single-entry fetch.
+    /// Test override wins; otherwise LAN when the router has a connected
+    /// peer whose first sync is confirmed, else cloud.
+    private func resolveRoad(accountId: Int) -> (kind: BearySyncTransportKind, transport: BearySyncTransport?) {
+        if let override = testTransportOverride {
+            return (override.transportKind, override)
+        }
+        guard let lan = BearySyncRouter.lanTransport(for: accountId),
+              lan.isAvailable,
+              let peerId = lan.connectedPeerDeviceId,
+              BearyLANPairingManager.shared.isFirstSyncConfirmed(peerDeviceId: peerId) else {
+            return (.cloud, nil)
+        }
+        return (.lan, lan)
+    }
+
+    /// Run-identity check for fetch/finish guards. LAN rounds compare
+    /// against the LAN epoch, cloud rounds against authEpoch — a cloud
+    /// logout must never kill a LAN round (and vice versa).
+    private func identityMatches(_ identity: BearySyncTaskIdentity, kind: BearySyncTransportKind) -> Bool {
+        let expectedEpoch = kind == .lan ? BearySyncRouter.lanEpoch : BearyAPI.shared.authEpoch
+        return identity.epoch == expectedEpoch
+    }
+
+    /// One diary page on the run's road. The cloud road is the exact
+    /// existing BearyAPI.shared call; the LAN road calls the same-shaped
+    /// transport method and rewrites already-reconciled lan ids before the
+    /// caller merges (so a peer's stale lan copy merges onto the cloud id).
+    private func fetchDiaryPageEntries(run: DiarySyncRun, completion: @escaping (Result<EntryList, APIError>) -> Void) {
+        if let transport = run.transport {
+            transport.fetchEntries(scope: .timeline, limit: BearySyncTransportDefaults.pageLimit, before: run.before, beforeId: run.beforeId) { result in
+                completion(result.map { list in
+                    var resolved = list
+                    resolved.entries = BearyLANIdMap.resolvedEntries(list.entries ?? [], accountId: run.accountId)
+                    return resolved
+                })
+            }
+        } else {
+            BearyAPI.shared.fetchEntries(scope: .timeline, limit: BearySyncTransportDefaults.pageLimit, before: run.before, beforeId: run.beforeId, completion: completion)
+        }
+    }
+
+    /// One trash page on the run's road (same split as the diary page).
+    private func fetchTrashPageEntries(run: TrashSyncRun, completion: @escaping (Result<TrashPage, APIError>) -> Void) {
+        if let transport = run.transport {
+            transport.fetchTrash(before: run.before, beforeId: run.beforeId) { result in
+                completion(result.map { page in
+                    var resolved = page
+                    resolved.items = BearyLANIdMap.resolvedTrashItems(page.items, accountId: run.accountId)
+                    return resolved
+                })
+            }
+        } else {
+            BearyAPI.shared.fetchTrash(before: run.before, beforeId: run.beforeId, completion: completion)
+        }
+    }
+
+    /// Single-entry fetch on the current road (no run involved: the road is
+    /// resolved per call). A lan id only exists on the peer, so it goes LAN
+    /// whenever a transport exists for the account — even when the
+    /// round-level gate would pick cloud (this is a single read of an entry
+    /// the peer already holds, not a full sync). Other ids resolve the road
+    /// normally; a LAN fetch failure falls through to the pending-refetch
+    /// queue exactly like a cloud failure.
+    private func fetchEntryOnRoad(id: String, accountId: Int, completion: @escaping (Result<Entry, APIError>) -> Void) {
+        if BearyLANIdMap.isLanId(id),
+           let lan = testTransportOverride ?? BearySyncRouter.lanTransport(for: accountId),
+           lan.isAvailable {
+            lan.fetchEntry(id: id) { result in
+                completion(result.map { BearyLANIdMap.resolvedEntry($0, accountId: accountId) })
+            }
+            return
+        }
+        let road = resolveRoad(accountId: accountId)
+        if let transport = road.transport {
+            transport.fetchEntry(id: id) { result in
+                completion(result.map { BearyLANIdMap.resolvedEntry($0, accountId: accountId) })
+            }
+        } else {
+            BearyAPI.shared.fetchEntry(id: id, completion: completion)
+        }
+    }
+
+    /// Re-inserts LAN-only entries a cloud finish dropped from the day
+    /// files. Skips any entry whose lan id already maps to a cloud id that
+    /// the round fetched (stale lan copy — the cloud copy is the one to
+    /// keep), and skips any entry whose cloud id is already on disk. The
+    /// insert goes through saveDay, so the completion marker count moves
+    /// with the day count and stays consistent.
+    /// Only called on the sync queue, after the finish (success or fail).
+    private func reinsertPreservedLanEntries(_ preserved: [Entry], accountId: Int, fetchedIds: Set<String>) {
+        var byDay: [String: [Entry]] = [:]
+        for entry in preserved {
+            guard let id = entry.id, BearyLANIdMap.isLanId(id),
+                  let createdAt = entry.createdAt,
+                  let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else {
+                continue
+            }
+            // A lan id that already reconciled to a cloud id the round
+            // fetched is a stale copy: the cloud copy is the one to keep.
+            if let cloudId = BearyLANIdMap.cloudId(forLanId: id, accountId: accountId),
+               fetchedIds.contains(cloudId) {
+                continue
+            }
+            byDay[dayKey, default: []].append(entry)
+        }
+        for (dayKey, entries) in byDay {
+            guard var dayEntries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) else { continue }
+            let existingIds = Set(dayEntries.compactMap { $0.id })
+            for entry in entries where entry.id.map({ !existingIds.contains($0) }) == true {
+                dayEntries.append(entry)
+            }
+            dayEntries.sort { (a, b) in
+                if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+                return (a.id ?? "") > (b.id ?? "")
+            }
+            _ = BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries)
+        }
+    }
+
+    /// Re-inserts LAN-only trash items a cloud finish dropped from the
+    /// trash bucket (same rules as the diary leg: a stale lan copy whose
+    /// cloud id was fetched is not revived).
+    /// Only called on the sync queue, after the finish (success or fail).
+    private func reinsertPreservedLanTrashItems(_ preserved: [TrashItem], accountId: Int, fetchedIds: Set<String>) {
+        guard var items = BearyTrashSyncStore.loadAll(accountId: accountId) else { return }
+        let existingIds = Set(items.map { $0.id })
+        var changed = false
+        for item in preserved {
+            if let cloudId = BearyLANIdMap.cloudId(forLanId: item.id, accountId: accountId),
+               fetchedIds.contains(cloudId) {
+                continue
+            }
+            guard !existingIds.contains(item.id) else { continue }
+            items.append(item)
+            changed = true
+        }
+        if changed {
+            _ = BearyTrashSyncStore.saveAll(accountId: accountId, items: items)
+        }
+    }
+
     /// 发布成功：onPublished 只给 entryId，单篇拉取后 upsert 落盘。
     /// 第三批体验检查第 1 项：拉取失败或落盘写失败不再静默丢弃——记入
     /// 持久化补拉待办，下次 kick / 回前台时重拉并落盘；落盘成功即摘待办。
@@ -491,7 +804,7 @@ final class BearyEntrySync {
     /// 拉取失败／账号已变时也调（落盘不会再发生）；写盘被新代际丢弃时不调，
     /// 该情形由切号／同步的重算兜底。
     func upsertPublished(entryId: String, accountId: Int, completion: (() -> Void)? = nil) {
-        BearyAPI.shared.fetchEntry(id: entryId) { result in
+        fetchEntryOnRoad(id: entryId, accountId: accountId) { result in
             // 回调线程不固定；账号守卫在主线程做（与全站 currentUser 读取口径一致），
             // 落盘写走同步队列（不卡主线程，同时记写盘代际供提交守卫判断）。
             DispatchQueue.main.async {
@@ -592,7 +905,7 @@ final class BearyEntrySync {
             return
         }
         let item = items[index]
-        BearyAPI.shared.fetchEntry(id: item.entryId) { [weak self] result in
+        fetchEntryOnRoad(id: item.entryId, accountId: accountId) { [weak self] result in
             guard let self = self else { return }
             // 账号守卫在主线程做（与 upsertPublished 同口径）；切号即停整轮。
             DispatchQueue.main.async {
@@ -630,9 +943,16 @@ final class BearyEntrySync {
             }
         case .failure(let error):
             if case .notFound = error {
-                items.remove(at: idx)
-                _ = BearyEntrySyncStore.savePendingPublishRefetch(accountId: accountId, items: items)
-                publishPendingRefetch(accountId: accountId)
+                // LAN piece 2：lan id 在云端 404 不代表已删——云端根本没有
+                // 这个 id（只在 peer 上）；记一次 attempts 留待重拉，满了
+                // 再摘（下次全量同步仍会从 peer 拉回）。
+                if BearyLANIdMap.isLanId(item.entryId) {
+                    bumpPendingRefetchAttempt(items: &items, index: idx, accountId: accountId)
+                } else {
+                    items.remove(at: idx)
+                    _ = BearyEntrySyncStore.savePendingPublishRefetch(accountId: accountId, items: items)
+                    publishPendingRefetch(accountId: accountId)
+                }
             } else {
                 bumpPendingRefetchAttempt(items: &items, index: idx, accountId: accountId)
             }
@@ -665,14 +985,16 @@ final class BearyEntrySync {
     /// 第四轮增量 01：分批持久化翻页——每页拉完即按日并入落盘，不攒全量
     /// 进内存，不设页数/篇数上限；满页但游标未前进即中止，防服务端循环。
     private func fetchDiaryPage(run: DiarySyncRun) {
-        BearyAPI.shared.fetchEntries(scope: .timeline, limit: 50, before: run.before, beforeId: run.beforeId) { [weak self] result in
+        fetchDiaryPageEntries(run: run) { [weak self] result in
             guard let self = self else { return }
             self.queue.async {
                 // 第四轮增量 11：回包先验任务身份——旧任务（退出/重登/切号/
                 // 新一轮 kick 后到达）一律丢弃，不碰缓存、不记已同步。
+                // LAN piece 2：身份校验按本轮的路走——LAN 轮次验 lanEpoch，
+                // 云端轮次验 authEpoch（见 identityMatches）。
                 guard self.diaryRuns[run.accountId] === run,
                       self.diarySyncIdentity[run.accountId] == run.identity,
-                      BearyAPI.shared.authEpoch == run.identity.epoch else { return }
+                      self.identityMatches(run.identity, kind: run.transportKind) else { return }
                 // 退出清理代次：快照已在退出时被清掉——本轮回包不得再写盘
                 // 重建，丢弃旧任务（不记失败态，下次 kick 重跑）。
                 if self.purgeGeneration(forAccountId: run.accountId) != run.purgeGeneration {
@@ -756,7 +1078,8 @@ final class BearyEntrySync {
                 self.queue.async { self.abandonDiaryRun(run, failed: false) }
                 return
             }
-            guard BearyAPI.shared.authEpoch == run.identity.epoch else {
+            // LAN piece 2：按本轮的路验 epoch（LAN 轮次验 lanEpoch）。
+            guard self.identityMatches(run.identity, kind: run.transportKind) else {
                 self.queue.async { self.abandonDiaryRun(run, failed: false) }
                 return
             }
@@ -769,6 +1092,12 @@ final class BearyEntrySync {
                     self.abandonDiaryRun(run, failed: false)
                     return
                 }
+                // LAN piece 2：云端收尾前捞出本地 lan 条目——finalize 与
+                // cleanup 只认本轮拉到的集合，云端没给的 lan 条目会被删掉；
+                // 校验通过后再插回（见本函数尾部的 reinsertPreservedLanEntries）。
+                // LAN 收尾不用捞：LAN 拉回的集合本身就含 lan 条目。
+                let preservedLanEntries = run.transportKind == .cloud
+                    ? BearyLANIdMap.localLanEntries(accountId: run.accountId) : []
                 // 提交守卫：拉取开始后发生过本地写盘（发布/编辑/删帖/日加载写透），
                 // 旧快照已过期——跳过本次提交保旧盘（不丢新发布、不复活已删帖），
                 // 不记已同步，下次 kick 重跑；无基线记录时不拦截（只走正常提交）。
@@ -831,6 +1160,20 @@ final class BearyEntrySync {
                 } else {
                     self.diaryFailedAccountId = run.accountId
                 }
+                // LAN piece 2：收尾（无论成败）后把云端收尾前捞出的 lan 条目
+                // 插回——finalize/cleanup 只认本轮拉到的云端集合，云端没给
+                // 的 lan 条目会被删掉；插回时跳过已在拉到集合里的云端 id
+                // （陈旧 lan 副本不复活）。失败轮次也插回：lan 条目在云端
+                // 收尾失败时同样不能丢，下次 kick 仍会重拉云端。
+                if run.transportKind == .cloud, !preservedLanEntries.isEmpty {
+                    let fetchedIds = Set(run.entryIdsByDay.values.flatMap { $0 })
+                    self.reinsertPreservedLanEntries(preservedLanEntries, accountId: run.accountId, fetchedIds: fetchedIds)
+                }
+                // LAN piece 2：云端轮次收尾成功——轮到 reconciler 把 lan 条目
+                // 用原 client_req 重发云端、拿云端 id（见 BearyLANReconciler）。
+                if ok && run.transportKind == .cloud {
+                    BearySyncRouter.onCloudDiaryRoundFinished?(run.accountId)
+                }
                 self.publishCombinedSyncState(for: run.accountId)
             }
         }
@@ -874,13 +1217,14 @@ final class BearyEntrySync {
     /// 记失败态，不再把异常回包当成“回收站为空”覆写本地快照；服务端恒下发
     /// 两字段（worker GET /beary/api/trash），缺失只会是回包形状异常。
     private func fetchTrashPage(run: TrashSyncRun) {
-        BearyAPI.shared.fetchTrash(before: run.before, beforeId: run.beforeId) { [weak self] result in
+        fetchTrashPageEntries(run: run) { [weak self] result in
             guard let self = self else { return }
             self.queue.async {
                 // 第四轮增量 11：回包先验任务身份——旧任务回包一律丢弃。
+                // LAN piece 2：按本轮的路验 epoch（见 identityMatches）。
                 guard self.trashRuns[run.accountId] === run,
                       self.trashSyncIdentity[run.accountId] == run.identity,
-                      BearyAPI.shared.authEpoch == run.identity.epoch else { return }
+                      self.identityMatches(run.identity, kind: run.transportKind) else { return }
                 // 退出清理代次：快照已在退出时被清掉——本轮回包不得再写盘
                 // 重建，丢弃旧任务（不记失败态，下次 kick 重跑）。
                 if self.purgeGeneration(forAccountId: run.accountId) != run.purgeGeneration {
@@ -892,7 +1236,9 @@ final class BearyEntrySync {
                     // 静默中止：只记失败态供设置页展示，不弹提示，下次触发重跑。
                     self.abandonTrashRun(run, failed: true)
                 case .success(let page):
-                    let items = page.items
+                    // LAN piece 2：已调和过的 lan id 先改写成云端 id 再合并，
+                    // 免得 peer 的陈旧 lan 副本与云端副本并存。
+                    let items = BearyLANIdMap.resolvedTrashItems(page.items, accountId: run.accountId)
                     // 审计新一轮 #4：写盘代际守卫与读-改-写同锁——锁外的预检拦不住
                     // 检查与写盘之间的主线程删帖进桶（旧快照会覆盖刚进桶的条目），
                     // 故基线直接传进 store，锁内验代际：过期报 stale 按过期放弃，
@@ -945,7 +1291,8 @@ final class BearyEntrySync {
                 self.queue.async { self.abandonTrashRun(run, failed: false) }
                 return
             }
-            guard BearyAPI.shared.authEpoch == run.identity.epoch else {
+            // LAN piece 2：按本轮的路验 epoch（LAN 轮次验 lanEpoch）。
+            guard self.identityMatches(run.identity, kind: run.transportKind) else {
                 self.queue.async { self.abandonTrashRun(run, failed: false) }
                 return
             }
@@ -957,6 +1304,11 @@ final class BearyEntrySync {
                     self.abandonTrashRun(run, failed: false)
                     return
                 }
+                // LAN piece 2：同日记腿——云端收尾前捞出本地 lan 回收站条目
+                // （finalize 只认本轮拉到的集合，云端没给的 lan 条目会被删掉）。
+                let preservedLanTrashItems = run.transportKind == .cloud
+                    ? (BearyTrashSyncStore.loadAll(accountId: run.accountId) ?? []).filter { BearyLANIdMap.isLanId($0.id) }
+                    : []
                 // 5-26 提交守卫（与日记腿同款）：拉取开始后发生过回收站写盘
                 // （删帖进桶 prependDeleted、恢复/彻底删除、静默刷新对齐均经
                 // saveAll 记代际），旧快照已过期——跳过本次提交保旧盘
@@ -993,6 +1345,12 @@ final class BearyEntrySync {
                     self.trashSyncedAccountIdThisLaunch = run.accountId
                 } else {
                     self.trashFailedAccountId = run.accountId
+                }
+                // LAN piece 2：同日记腿——收尾（无论成败）后把捞出的 lan
+                // 回收站条目插回；已在拉到集合里的云端 id 对应的陈旧 lan
+                // 副本不复活。
+                if run.transportKind == .cloud, !preservedLanTrashItems.isEmpty {
+                    self.reinsertPreservedLanTrashItems(preservedLanTrashItems, accountId: run.accountId, fetchedIds: run.seenIds)
                 }
                 self.publishCombinedSyncState(for: run.accountId)
             }

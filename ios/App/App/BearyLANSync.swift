@@ -856,7 +856,13 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
 
     func servePublishEntry(body: [String: Any], completion: @escaping (Result<BearyPublishResult, APIError>) -> Void) {
         var dict = body
-        let entryId = "lan-" + UUID().uuidString
+        // Piece 2: the lan id is deterministic in the client_req (see the
+        // BearyLANIdMap header for the full rule). A retried publish of the
+        // same entry therefore gets the same lan id and upserts instead of
+        // duplicating; the receiver records lanId -> clientReq so the entry
+        // can later reconcile to its cloud id.
+        let clientReq = body["client_req"] as? String
+        let entryId = BearyLANIdMap.lanId(forClientReq: clientReq)
         let createdAtMs = Self.createdAtMs(for: body)
         dict["id"] = entryId
         dict["created_at"] = createdAtMs
@@ -870,6 +876,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN publish could not be stored")))))
             return
         }
+        BearyLANIdMap.notePublished(accountId: accountId, lanId: entryId, clientReq: clientReq)
         completion(.success(response))
     }
 
@@ -1382,6 +1389,23 @@ final class BearyLANSync: BearySyncTransport {
         lock.lock()
         defer { lock.unlock() }
         return currentConnection != nil
+    }
+
+    /// The device id of the currently connected peer (nil when not
+    /// connected). Routing uses it for the first-sync gate and for
+    /// unpair revocation.
+    var connectedPeerDeviceId: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return currentPeer?.peerDeviceId
+    }
+
+    /// Closes the current peer connection, if any (unpair revocation: the
+    /// revoked peer must not keep a live socket).
+    func disconnectCurrentPeer() {
+        Self.queue.async { [weak self] in
+            self?.closeCurrentConnection(reason: "peer unpaired")
+        }
     }
 
     /// Fires on connect / disconnect (routing + status display observe this).

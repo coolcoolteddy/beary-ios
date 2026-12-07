@@ -295,7 +295,7 @@ final class BearyPublishCenter {
         }
         // 第 25 轮 17 项：发布前一次性估算全部步骤的总预算（图片＋POST），
         // 再开始第一步——进度分母从一开始就是总量，首图传完不再冲到 0.95。
-        seedTotalEstimate(for: job, into: runningJob.progress)
+        seedTotalEstimate(for: job, road: runningJob.transportKind, into: runningJob.progress)
         if let host = job.hostView {
             let pill = BearyPublishPill.show(in: host)
             currentPill = pill
@@ -429,9 +429,12 @@ final class BearyPublishCenter {
             }
             // dataURL 三件套的备齐见下文 BearyImageUploadAttempt.upload；
             // 进度估算仍留本处（helper 不知字节估算口径）。
-            let estimate = Self.base64Length(fullData.count) + 23
-                + Self.base64Length(prepared.thumb.count) + 23
-                + (videoData.map { Self.base64Length($0.count) + 27 } ?? 0) + 100
+            // LAN piece 2：进度按实发字节算——LAN 是 raw 字节，云端是
+            // base64 体量；+100 是本步固定开销（两路同值）。
+            let isLAN = runningJob.lanTransport != nil
+            let estimate = (isLAN ? fullData.count : Self.base64Length(fullData.count) + 23)
+                + (isLAN ? prepared.thumb.count : Self.base64Length(prepared.thumb.count) + 23)
+                + (videoData.map { isLAN ? $0.count : Self.base64Length($0.count) + 27 } ?? 0) + 100
             runningJob.progress.setEstimate(step: step, bytes: Int64(estimate))
             let progressHandler: (Int64, Int64) -> Void = { [weak self, weak runningJob] sent, expected in
                 guard let self = self, let runningJob = runningJob else { return }
@@ -440,43 +443,79 @@ final class BearyPublishCenter {
                     self.reportProgress(runningJob, value: value)
                 }
             }
-            BearyImageUploadAttempt.upload(full: (data: fullData, w: fullWidth, h: fullHeight), thumbData: prepared.thumb, liveVideoData: videoData, mimeType: fullMimeType, uploadProgress: progressHandler) { [weak self, weak runningJob] result in
-                DispatchQueue.main.async {
-                    guard let self = self, let runningJob = runningJob, !runningJob.finished else { return }
-                    runningJob.uploadInFlight -= 1
-                    let value = runningJob.progress.complete(step: step)
-                    self.reportProgress(runningJob, value: value)
-                    switch result {
-                    case .success(let uploaded):
-                        // 回包校验已在 BearyImageUploadAttempt 内完成（key 缺失／
-                        // 附带实况时 liveKey 缺失按失败，见 .failure 分支）。
-                        runningJob.uploadResults[index] = uploaded.key
-                        if let liveKey = uploaded.liveKey {
-                            runningJob.uploadLiveResults[index] = liveKey
+            if let lan = runningJob.lanTransport {
+                // LAN piece 2：raw 字节流式上传（uploadMedia），不走 base64
+                // dataURL。回包按云端同款口径校验（key / liveKey 缺失即失败），
+                // 再进共用的完成分支。
+                lan.uploadMedia(data: fullData, mimeType: fullMimeType, width: fullWidth, height: fullHeight, thumbData: prepared.thumb, liveVideoData: videoData, fingerprint: nil, progress: progressHandler) { [weak self, weak runningJob] result in
+                    DispatchQueue.main.async {
+                        guard let self = self, let runningJob = runningJob else { return }
+                        let mapped: Result<BearyImageUploadAttempt.Success, BearyImageUploadAttempt.Failure>
+                        switch result {
+                        case .success(let uploaded):
+                            if let key = uploaded.key, !key.isEmpty {
+                                if videoData != nil, uploaded.liveKey == nil || uploaded.liveKey?.isEmpty == true {
+                                    mapped = .failure(.missingLiveKey)
+                                } else {
+                                    mapped = .success(BearyImageUploadAttempt.Success(key: key, liveKey: uploaded.liveKey))
+                                }
+                            } else {
+                                mapped = .failure(.missingKey)
+                            }
+                        case .failure(let error):
+                            mapped = .failure(.network(error))
                         }
-                        runningJob.uploadFinished += 1
-                        // #52：成功即把 key 写回草稿（见 persistUploadedKey），
-                        // 失败重试从草稿重建任务时这张图直接跳过，不再重传。
-                        self.persistUploadedKey(runningJob, index: index, image: image, key: uploaded.key, liveKey: uploaded.liveKey)
-                        self.pumpUploads(runningJob)
-                        if runningJob.uploadFinished >= runningJob.job.images.count {
-                            self.finishUploadsAndPost(runningJob)
-                        }
-                    case .failure(let failure):
-                        switch failure {
-                        case .missingKey:
-                            self.fail(runningJob, message: NSLocalizedString("publish.failed_retry", comment: ""))
-                        case .missingLiveKey:
-                            // 第 25 轮 18 项：编辑器已退场、pill 不可点，“请点图重试”
-                            // 无处可点——改提示打开草稿重试，并经 fail() 的草稿入口
-                            // 呈现（见 openDraftOnFailure）。
-                            runningJob.openDraftOnFailure = true
-                            self.fail(runningJob, message: NSLocalizedString("publish.live_video_upload_failed_saved_as_draft", comment: ""))
-                        case .network(let error):
-                            self.fail(runningJob, error: error)
-                        }
+                        self.handleImageUploadResult(mapped, runningJob: runningJob, index: index, image: image)
                     }
                 }
+            } else {
+                BearyImageUploadAttempt.upload(full: (data: fullData, w: fullWidth, h: fullHeight), thumbData: prepared.thumb, liveVideoData: videoData, mimeType: fullMimeType, uploadProgress: progressHandler) { [weak self, weak runningJob] result in
+                    DispatchQueue.main.async {
+                        guard let self = self, let runningJob = runningJob else { return }
+                        self.handleImageUploadResult(result, runningJob: runningJob, index: index, image: image)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 单张上传完成分支（主线程）：成功记结果、补起下一路、全部落袋后按序组装
+    /// 转 POST；失败即停整单（草稿保留，旧串行版同款）。云端与 LAN 共用
+    /// （LAN 回包先映射成同一 Failure 型，见 uploadOne 的 LAN 分支）。
+    private func handleImageUploadResult(_ result: Result<BearyImageUploadAttempt.Success, BearyImageUploadAttempt.Failure>, runningJob: RunningJob, index: Int, image: BearyPublishImage) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard !runningJob.finished else { return }
+        runningJob.uploadInFlight -= 1
+        let value = runningJob.progress.complete(step: index)
+        self.reportProgress(runningJob, value: value)
+        switch result {
+        case .success(let uploaded):
+            // 回包校验已在 BearyImageUploadAttempt 内完成（key 缺失／
+            // 附带实况时 liveKey 缺失按失败，见 .failure 分支）。
+            runningJob.uploadResults[index] = uploaded.key
+            if let liveKey = uploaded.liveKey {
+                runningJob.uploadLiveResults[index] = liveKey
+            }
+            runningJob.uploadFinished += 1
+            // #52：成功即把 key 写回草稿（见 persistUploadedKey），
+            // 失败重试从草稿重建任务时这张图直接跳过，不再重传。
+            self.persistUploadedKey(runningJob, index: index, image: image, key: uploaded.key, liveKey: uploaded.liveKey)
+            self.pumpUploads(runningJob)
+            if runningJob.uploadFinished >= runningJob.job.images.count {
+                self.finishUploadsAndPost(runningJob)
+            }
+        case .failure(let failure):
+            switch failure {
+            case .missingKey:
+                self.fail(runningJob, message: NSLocalizedString("publish.failed_retry", comment: ""))
+            case .missingLiveKey:
+                // 第 25 轮 18 项：编辑器已退场、pill 不可点，“请点图重试”
+                // 无处可点——改提示打开草稿重试，并经 fail() 的草稿入口
+                // 呈现（见 openDraftOnFailure）。
+                runningJob.openDraftOnFailure = true
+                self.fail(runningJob, message: NSLocalizedString("publish.live_video_upload_failed_saved_as_draft", comment: ""))
+            case .network(let error):
+                self.fail(runningJob, error: error)
             }
         }
     }
@@ -559,24 +598,74 @@ final class BearyPublishCenter {
                 self.reportProgress(runningJob, value: value)
             }
         }
-        BearyAPI.shared.publishEntry(
-            content: snapshot.content, images: runningJob.imageKeys,
-            weather: snapshot.weather, quoteId: snapshot.quoteId, published: snapshot.published,
-            title: snapshot.title,
-            clientReq: snapshot.clientReq, locationName: snapshot.locationName,
-            locationDistrict: snapshot.locationDistrict, locationLatitude: snapshot.locationLatitude,
-            locationLongitude: snapshot.locationLongitude, locationCountry: snapshot.locationCountry,
-            locationRegion: snapshot.locationRegion, locationCity: snapshot.locationCity,
-            locationStreet: snapshot.locationStreet, temperature: snapshot.temperature,
-            liveVideos: runningJob.liveVideos.isEmpty ? nil : runningJob.liveVideos,
-            visibility: snapshot.visibility,
-            tags: snapshot.tags,
-            date: snapshot.date,
-            timeZoneName: snapshot.tzName,
-            video: snapshot.video,
-            publishQuote: job.publishTogether,
-            uploadProgress: progressHandler
+        // LAN piece 2：视频日记先上 LAN（见 uploadLANVideoForPost）——
+        // 编辑器只在云端预传过视频，LAN 路上 snapshot.video 的云端 key
+        // peer 认不得，须把本地视频文件重传一遍再 POST。
+        if let lan = runningJob.lanTransport, snapshot.video != nil {
+            uploadLANVideoForPost(runningJob, lan: lan, progressHandler: progressHandler, step: step)
+            return
+        }
+        publishEntryForPost(runningJob, progressHandler: progressHandler, step: step)
+    }
+
+    /// LAN 视频日记预传：本地视频文件（videoLocalFiles[0]）与封面
+    /// （videoLocalFiles[1]）经 uploadMediaFile 流式上传（与视频日记
+    /// 云端分片同口径：5MB 分片、断点续传）；成功后把 lanVideo 写进
+    /// RunningJob 再进 POST；失败即停整单（不静默发无视频版）；本地
+    /// 文件缺失同样失败（视频是本篇的一部分，不是可丢的附件）。
+    private func uploadLANVideoForPost(_ runningJob: RunningJob, lan: BearyLANSync, progressHandler: @escaping (Int64, Int64) -> Void, step: Int) {
+        let snapshot = runningJob.job.snapshot
+        guard let accountId = snapshot.accountId,
+              snapshot.videoLocalFiles.count >= 2,
+              let videoURL = BearyDraftImageStore.diaryVideoFileURL(for: snapshot.videoLocalFiles[0], accountId: accountId),
+              let posterURL = BearyDraftImageStore.diaryVideoFileURL(for: snapshot.videoLocalFiles[1], accountId: accountId),
+              let posterData = try? Data(contentsOf: posterURL), !posterData.isEmpty,
+              let posterImage = UIImage(data: posterData),
+              let fileSize = (try? FileManager.default.attributesOfItem(atPath: videoURL.path))?[.size] as? NSNumber,
+              let duration = snapshot.video?.duration else {
+            fail(runningJob, message: partialFailureMessage(Self.message(forPublishError: .server("video unavailable", nil)), runningJob: runningJob))
+            return
+        }
+        let width = Int(posterImage.size.width)
+        let height = Int(posterImage.size.height)
+        guard width > 0, height > 0 else {
+            fail(runningJob, message: partialFailureMessage(Self.message(forPublishError: .server("video unavailable", nil)), runningJob: runningJob))
+            return
+        }
+        let mimeType = snapshot.videoLocalFiles[0].hasSuffix(".mov") ? "video/quicktime" : "video/mp4"
+        lan.uploadMediaFile(
+            fileURL: videoURL, mimeType: mimeType, duration: duration,
+            width: width, height: height, fileSize: fileSize.intValue, posterData: posterData,
+            resume: BearyMediaResumeState(),
+            progress: { _, _ in },
+            onResumeState: { _ in },
+            isCancelled: { [weak runningJob] in runningJob?.finished == true }
         ) { [weak self, weak runningJob] result in
+            DispatchQueue.main.async {
+                guard let self = self, let runningJob = runningJob, !runningJob.finished else { return }
+                switch result {
+                case .success(let uploaded):
+                    guard let posterKey = uploaded.posterKey else {
+                        self.fail(runningJob, message: self.partialFailureMessage(Self.message(forPublishError: .server("video unavailable", nil)), runningJob: runningJob))
+                        return
+                    }
+                    runningJob.lanVideo = EntryVideo(key: uploaded.key, posterKey: posterKey, duration: duration)
+                    self.publishEntryForPost(runningJob, progressHandler: progressHandler, step: step)
+                case .failure(let error):
+                    self.fail(runningJob, error: error)
+                }
+            }
+        }
+    }
+
+    /// POST 本体（云端与 LAN 共用参数；只换 transport）。云端回包
+    /// CreateResponse 与 LAN 回包 BearyPublishResult 同形，统一映射后
+    /// 进同一完成分支。LAN 成功时把 lanId -> clientReq 记进映射
+    /// （接收端在 servePublishEntry 里已记过同一对）。
+    private func publishEntryForPost(_ runningJob: RunningJob, progressHandler: @escaping (Int64, Int64) -> Void, step: Int) {
+        let job = runningJob.job
+        let snapshot = job.snapshot
+        let publishCompletion: (Result<BearyPublishResult, APIError>) -> Void = { [weak self, weak runningJob] result in
             DispatchQueue.main.async {
                 guard let self = self, let runningJob = runningJob, !runningJob.finished else { return }
                 let value = runningJob.progress.complete(step: step)
@@ -584,6 +673,9 @@ final class BearyPublishCenter {
                 switch result {
                 case .success(let resp):
                     if let entryId = resp.id {
+                        if BearyLANIdMap.isLanId(entryId), let accountId = snapshot.accountId {
+                            BearyLANIdMap.notePublished(accountId: accountId, lanId: entryId, clientReq: snapshot.clientReq)
+                        }
                         self.succeed(runningJob, entryId: entryId)
                     } else {
                         // 成功回包无 id：按旧口径发布失败，草稿保留。
@@ -592,6 +684,50 @@ final class BearyPublishCenter {
                 case .failure(let error):
                     self.fail(runningJob, error: error)
                 }
+            }
+        }
+        if let lan = runningJob.lanTransport {
+            lan.publishEntry(
+                content: snapshot.content, images: runningJob.imageKeys,
+                weather: snapshot.weather, quoteId: snapshot.quoteId, published: snapshot.published,
+                mentionedUserId: nil, title: snapshot.title,
+                clientReq: snapshot.clientReq, locationName: snapshot.locationName,
+                locationDistrict: snapshot.locationDistrict, locationLatitude: snapshot.locationLatitude,
+                locationLongitude: snapshot.locationLongitude, locationCountry: snapshot.locationCountry,
+                locationRegion: snapshot.locationRegion, locationCity: snapshot.locationCity,
+                locationStreet: snapshot.locationStreet, temperature: snapshot.temperature,
+                liveVideos: runningJob.liveVideos.isEmpty ? nil : runningJob.liveVideos,
+                visibility: snapshot.visibility,
+                tags: snapshot.tags,
+                date: snapshot.date,
+                timeZoneName: snapshot.tzName,
+                video: runningJob.lanVideo ?? snapshot.video,
+                publishQuote: job.publishTogether,
+                uploadProgress: progressHandler,
+                completion: publishCompletion
+            )
+        } else {
+            BearyAPI.shared.publishEntry(
+                content: snapshot.content, images: runningJob.imageKeys,
+                weather: snapshot.weather, quoteId: snapshot.quoteId, published: snapshot.published,
+                title: snapshot.title,
+                clientReq: snapshot.clientReq, locationName: snapshot.locationName,
+                locationDistrict: snapshot.locationDistrict, locationLatitude: snapshot.locationLatitude,
+                locationLongitude: snapshot.locationLongitude, locationCountry: snapshot.locationCountry,
+                locationRegion: snapshot.locationRegion, locationCity: snapshot.locationCity,
+                locationStreet: snapshot.locationStreet, temperature: snapshot.temperature,
+                liveVideos: runningJob.liveVideos.isEmpty ? nil : runningJob.liveVideos,
+                visibility: snapshot.visibility,
+                tags: snapshot.tags,
+                date: snapshot.date,
+                timeZoneName: snapshot.tzName,
+                video: snapshot.video,
+                publishQuote: job.publishTogether,
+                uploadProgress: progressHandler
+            ) { result in
+                publishCompletion(result.map { resp in
+                    BearyPublishResult(id: resp.id, publishAt: resp.publishAt, editDeadline: resp.editDeadline, deduped: resp.deduped)
+                })
             }
         }
     }
@@ -657,7 +793,8 @@ final class BearyPublishCenter {
         }
         runningJob.job.onPublished?(entryId, runningJob.job.publishToken)
         // 两阶段上传：发布已成功，原图档的图在后台补传、换 key（静默）。
-        startOriginalSwap(snapshot: snapshot, entryId: entryId, pendingOriginals: runningJob.pendingOriginals, publishedKeys: runningJob.imageKeys, liveVideos: runningJob.liveVideos)
+        // LAN piece 2：LAN 发布的原图同样补传，走 LAN 换 key。
+        startOriginalSwap(snapshot: snapshot, entryId: entryId, pendingOriginals: runningJob.pendingOriginals, publishedKeys: runningJob.imageKeys, liveVideos: runningJob.liveVideos, lanTransport: runningJob.lanTransport)
     }
 
     // MARK: - 两阶段上传：发布成功后后台补传原图、换 key（2026-11-29 Li 定）
@@ -705,7 +842,8 @@ final class BearyPublishCenter {
     /// 发布成功后：后台补传暂存的原图，传完用 PUT 把对应下标的 key 换成原图。
     /// 全程静默：任一步失败都留压缩版，不 toast、不重试、不记失败。
     /// 只在原图档的图上有待补传时调用；调用方在 succeed 末尾（entryId 已定）。
-    private func startOriginalSwap(snapshot: PublishSnapshot, entryId: String, pendingOriginals: [Int: URL], publishedKeys: [String], liveVideos: [String: String]) {
+    /// LAN piece 2：lanTransport 非空时补传与换 key 都走 LAN。
+    private func startOriginalSwap(snapshot: PublishSnapshot, entryId: String, pendingOriginals: [Int: URL], publishedKeys: [String], liveVideos: [String: String], lanTransport: BearyLANSync?) {
         guard !pendingOriginals.isEmpty else { return }
         let indices = pendingOriginals.keys.sorted()
         var swapped: [Int: String] = [:]
@@ -717,7 +855,7 @@ final class BearyPublishCenter {
                 return
             }
             guard pos < indices.count else {
-                self.finishOriginalSwap(snapshot: snapshot, entryId: entryId, pendingOriginals: pendingOriginals, publishedKeys: publishedKeys, liveVideos: liveVideos, swapped: swapped)
+                self.finishOriginalSwap(snapshot: snapshot, entryId: entryId, pendingOriginals: pendingOriginals, publishedKeys: publishedKeys, liveVideos: liveVideos, swapped: swapped, lanTransport: lanTransport)
                 return
             }
             let index = indices[pos]
@@ -725,7 +863,7 @@ final class BearyPublishCenter {
                 step(pos + 1)
                 return
             }
-            self.uploadStagedOriginal(stagedURL: stagedURL) { key in
+            self.uploadStagedOriginal(stagedURL: stagedURL, lanTransport: lanTransport) { key in
                 if let key = key {
                     swapped[index] = key
                 }
@@ -738,7 +876,8 @@ final class BearyPublishCenter {
     /// 暂存原图走一次现有原图上传（剥 GPS、按实测格式发，与 startOriginalUpload
     /// 同口径）；视频不重传（实况已随压缩版上过、live key 已定）。
     /// completion 在主线程回 key（失败回 nil）；调用方只认 key。
-    private func uploadStagedOriginal(stagedURL: URL, completion: @escaping (String?) -> Void) {
+    /// LAN piece 2：lanTransport 非空时走 uploadMedia（raw 字节）。
+    private func uploadStagedOriginal(stagedURL: URL, lanTransport: BearyLANSync?, completion: @escaping (String?) -> Void) {
         ioQueue.async { [weak self] in
             guard let self = self else {
                 DispatchQueue.main.async { completion(nil) }
@@ -754,6 +893,19 @@ final class BearyPublishCenter {
                   let image = UIImage(data: stripped),
                   let thumb = BearyImagePrep.thumbData(image, maxSide: 480) else {
                 DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            if let lan = lanTransport {
+                lan.uploadMedia(data: stripped, mimeType: mime, width: size.width, height: size.height, thumbData: thumb, liveVideoData: nil, fingerprint: nil, progress: nil) { result in
+                    DispatchQueue.main.async {
+                        switch result {
+                        case .success(let resp):
+                            completion(resp.key)
+                        case .failure:
+                            completion(nil)
+                        }
+                    }
+                }
                 return
             }
             let dataUrl = BearyImagePrep.dataURL(stripped, mimeType: mime)
@@ -776,13 +928,14 @@ final class BearyPublishCenter {
     /// 暂存不论成败都删。
     /// 发 PUT 前先拉一次单篇：发布后用户若已编辑过（updated_at 已置、
     /// 或图片清单已变），放弃换 key，不覆盖用户的编辑。
-    private func finishOriginalSwap(snapshot: PublishSnapshot, entryId: String, pendingOriginals: [Int: URL], publishedKeys: [String], liveVideos: [String: String], swapped: [Int: String]) {
+    /// LAN piece 2：lanTransport 非空时拉单篇与 PUT 都走 LAN。
+    private func finishOriginalSwap(snapshot: PublishSnapshot, entryId: String, pendingOriginals: [Int: URL], publishedKeys: [String], liveVideos: [String: String], swapped: [Int: String], lanTransport: BearyLANSync?) {
         defer { Self.deleteStagedOriginals(pendingOriginals) }
         guard !swapped.isEmpty else { return }
         // 切号后不换别人账号的日记。
         guard let expected = snapshot.originAccountId,
               BearyAPI.shared.authAccountId == expected else { return }
-        BearyAPI.shared.fetchEntry(id: entryId) { [weak self] result in
+        let fetchCompletion: (Result<Entry, APIError>) -> Void = { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 guard case .success(let entry) = result,
@@ -805,18 +958,42 @@ final class BearyPublishCenter {
                 let liveArg: [String: String]? = newLive.isEmpty ? nil : newLive
                 // 静默换图：后台自动换原图只换图片 key、不改 updated_at，刚发布的日记
                 // 不凭空多出「编辑于」；编辑器保存是真编辑、不走本路。
-                BearyAPI.shared.updateEntry(
-                    id: entryId, content: snapshot.content, images: newKeys,
-                    weather: snapshot.weather, quoteId: snapshot.quoteId,
-                    title: snapshot.title,
-                    locationName: snapshot.locationName, locationDistrict: snapshot.locationDistrict,
-                    locationLatitude: snapshot.locationLatitude, locationLongitude: snapshot.locationLongitude,
-                    locationCountry: snapshot.locationCountry, locationRegion: snapshot.locationRegion,
-                    locationCity: snapshot.locationCity, locationStreet: snapshot.locationStreet,
-                    temperature: snapshot.temperature, liveVideos: liveArg, tags: snapshot.tags,
-                    silentImageSwap: true
-                ) { _ in }
+                if let lan = lanTransport {
+                    lan.updateEntry(
+                        id: entryId, content: snapshot.content, images: newKeys,
+                        weather: snapshot.weather, quoteId: snapshot.quoteId,
+                        title: snapshot.title, mentionedUserId: nil,
+                        clearMentioned: false,
+                        locationName: snapshot.locationName, locationDistrict: snapshot.locationDistrict,
+                        clearLocationName: false, clearLocationDistrict: false,
+                        locationLatitude: snapshot.locationLatitude, locationLongitude: snapshot.locationLongitude,
+                        clearLocationCoords: false,
+                        locationCountry: snapshot.locationCountry, locationRegion: snapshot.locationRegion,
+                        locationCity: snapshot.locationCity, locationStreet: snapshot.locationStreet,
+                        clearLocationDetail: false,
+                        temperature: snapshot.temperature, liveVideos: liveArg, tags: snapshot.tags,
+                        baselineUpdatedAt: nil, force: false, silentImageSwap: true,
+                        video: nil, clearVideo: false
+                    ) { _ in }
+                } else {
+                    BearyAPI.shared.updateEntry(
+                        id: entryId, content: snapshot.content, images: newKeys,
+                        weather: snapshot.weather, quoteId: snapshot.quoteId,
+                        title: snapshot.title,
+                        locationName: snapshot.locationName, locationDistrict: snapshot.locationDistrict,
+                        locationLatitude: snapshot.locationLatitude, locationLongitude: snapshot.locationLongitude,
+                        locationCountry: snapshot.locationCountry, locationRegion: snapshot.locationRegion,
+                        locationCity: snapshot.locationCity, locationStreet: snapshot.locationStreet,
+                        temperature: snapshot.temperature, liveVideos: liveArg, tags: snapshot.tags,
+                        silentImageSwap: true
+                    ) { _ in }
+                }
             }
+        }
+        if let lan = lanTransport {
+            lan.fetchEntry(id: entryId, completion: fetchCompletion)
+        } else {
+            BearyAPI.shared.fetchEntry(id: entryId, completion: fetchCompletion)
         }
     }
 
@@ -1223,7 +1400,12 @@ final class BearyPublishCenter {
     /// 失败处理，不虚增分母）；已有服务端 key 的图不上传，不占预算。
     /// 只读文件大小，不读文件内容；fileURL 用当前账号解析——起飞前账号
     /// 校验随后即拦失配，失配任务不展示进度，误算无害。
-    private func seedTotalEstimate(for job: BearyPublishJob, into progress: BearyPublishProgress) {
+    /// LAN piece 2：LAN 路按 raw 字节计（不做 base64 膨胀），云端不变。
+    private func seedTotalEstimate(for job: BearyPublishJob, road: BearySyncTransportKind, into progress: BearyPublishProgress) {
+        // 本步体量：LAN 是 raw 字节，云端是 base64 体量＋dataURL 前缀。
+        let stepBytes: (Int, Int) -> Int64 = road == .lan
+            ? { size, _ in Int64(size) }
+            : { size, prefix in Int64(Self.base64Length(size)) + Int64(prefix) }
         for (index, image) in job.images.enumerated() {
             if image.serverKey != nil { continue }
             guard let localFile = image.localFile else { continue }
@@ -1231,20 +1413,20 @@ final class BearyPublishCenter {
             if image.uploadMode == .original,
                let originalFile = image.originalFile,
                let size = fileSize(BearyDraftImageStore.fileURL(for: originalFile)) {
-                bytes += Int64(Self.base64Length(size)) + 23
+                bytes += stepBytes(size, 23)
             } else if let size = fileSize(BearyDraftImageStore.fileURL(for: localFile)) {
-                bytes += Int64(Self.base64Length(size)) + 23
+                bytes += stepBytes(size, 23)
             } else {
                 continue
             }
             if let thumbSize = fileSize(BearyDraftImageStore.fileURL(for: BearyDraftImageStore.thumbFileName(for: localFile))) {
-                bytes += Int64(Self.base64Length(thumbSize)) + 23
+                bytes += stepBytes(thumbSize, 23)
             }
             if let videoFile = image.liveVideoFile,
                let videoSize = fileSize(BearyDraftImageStore.fileURL(for: videoFile)) {
-                bytes += Int64(Self.base64Length(videoSize)) + 27
+                bytes += stepBytes(videoSize, 27)
             } else if let videoData = image.liveVideoData {
-                bytes += Int64(Self.base64Length(videoData.count)) + 27
+                bytes += stepBytes(videoData.count, 27)
             }
             bytes += 100
             progress.setEstimate(step: index, bytes: bytes)
@@ -1271,6 +1453,15 @@ final class BearyPublishCenter {
     private final class RunningJob {
         let job: BearyPublishJob
         let key: String
+        /// LAN piece 2：本轮的路（start 时定一次，整轮不变）。LAN 时
+        /// lanTransport 非空、图片与视频走 raw-byte 上传；云端时为空、
+        /// 走原有 base64 路。
+        let transportKind: BearySyncTransportKind
+        let lanTransport: BearyLANSync?
+        /// LAN 视频日记上传后拿到的 key（runPost 的视频预传写入；publish
+        /// 时替代 snapshot.video——编辑器只在云端预传过视频，LAN 路上
+        /// snapshot.video 的云端 key peer 认不得）。
+        var lanVideo: EntryVideo?
         var imageKeys: [String] = []
         var liveVideos: [String: String] = [:]
         var uploadResults: [Int: String] = [:]
@@ -1297,6 +1488,18 @@ final class BearyPublishCenter {
         init(job: BearyPublishJob) {
             self.job = job
             self.key = job.snapshot.draftId ?? job.snapshot.clientReq
+            // LAN piece 2：路在 start 时定一次。发布是用户主动动作，不受
+            // 首次同步确认门控——有已连接的 peer 即走 LAN（门只拦静默自
+            // 动全量同步，不拦用户点的发布）。
+            if let accountId = job.snapshot.accountId,
+               let lan = BearySyncRouter.lanTransport(for: accountId),
+               lan.isAvailable {
+                self.transportKind = .lan
+                self.lanTransport = lan
+            } else {
+                self.transportKind = .cloud
+                self.lanTransport = nil
+            }
             // 原日记已公开只来自旧版两步流程留下的记录（编辑器持久标记／
             // 一键重试沿用），新版发布不再单独设公开；后者起跑即为 true。
             self.sourcePublished = job.sourceAlreadyPublished
