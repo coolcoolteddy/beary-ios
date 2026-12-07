@@ -534,6 +534,13 @@ final class BearySettingsViewController: UIViewController {
     // 离线保存行（第二批体验检查第 6 项）：行尾占用文案，由 refreshOfflineSaveRow 刷。
     private let offlineSaveDetailLabel = UILabel()
 
+    /// 同步状态行尾文案（存储与数据组，见 refreshSyncStatusRow）：四态＋
+    /// 上次同步时间＋待同步天数，状态变迁广播与进页时刷新。
+    private let syncStatusDetailLabel = UILabel()
+    /// 同步状态行已读到的上次整合同步时间（两腿都 complete 时较晚的
+    /// updatedAt；离开已同步态即清掉，下次进已同步态重读）。
+    private var syncStatusLastSyncDate: Date?
+
     init() {
         super.init(nibName: nil, bundle: nil)
         self.title = "账户设置"
@@ -555,6 +562,10 @@ final class BearySettingsViewController: UIViewController {
         // 于是新号要退出重进才出现。这里补上切换卡刷新（指纹守卫保证无变
         // 化时不重建；切换／移除的直接刷新路径不受影响）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChangedForAccountSwitch), name: .bearyUserDidChange, object: nil)
+        // 同步状态行：状态变迁（同步中／已同步／失败）与发布后补拉待办
+        // 变迁（待同步天数）都实时跟进行尾文案，不弹提示。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleSyncStateChanged), name: .bearySyncStateDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleSyncStateChanged), name: .bearyPendingRefetchDidChange, object: nil)
     }
 
     deinit {
@@ -569,6 +580,7 @@ final class BearySettingsViewController: UIViewController {
         refreshGeneralRowDetails()
         refreshDeveloperModeRow()
         refreshOfflineSaveRow()
+        refreshSyncStatusRow()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1119,9 +1131,22 @@ final class BearySettingsViewController: UIViewController {
         let dataUsageButton = UIButton(type: .custom)
         dataUsageButton.accessibilityLabel = "数据用量"
         dataUsageButton.addTarget(self, action: #selector(openDataUsageSettingsPage), for: .touchUpInside)
+        // 同步状态行（本支新增）：行尾实时同步状态，点按重试／强制同步
+        // （走现有 kickForCurrentUser，不另起调度器）；无右箭头——
+        // 本行是动作行，不是进子页的导航行。
+        syncStatusDetailLabel.font = BearyDynamicType.buttonRegularFont()
+        syncStatusDetailLabel.adjustsFontForContentSizeCategory = true
+        syncStatusDetailLabel.textColor = BearyColors.gray
+        syncStatusDetailLabel.numberOfLines = 0
+        syncStatusDetailLabel.textAlignment = .right
+        let syncStatusContent = makeRow(title: NSLocalizedString("settings.sync_status.title", comment: ""), detailLabel: syncStatusDetailLabel, iconName: "icon_refresh")
+        let syncStatusButton = UIButton(type: .custom)
+        syncStatusButton.accessibilityLabel = NSLocalizedString("settings.sync_status.title", comment: "")
+        syncStatusButton.addTarget(self, action: #selector(retrySyncStatusRow), for: .touchUpInside)
         let group = BearySettingsUI.makeGroupCard(title: "存储与数据", rows: [
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: dataUsageContent, button: dataUsageButton),
+            makeSettingsTappableRow(content: syncStatusContent, button: syncStatusButton),
         ])
         storageDataWrap.addArrangedSubview(group.card)
     }
@@ -1138,6 +1163,79 @@ final class BearySettingsViewController: UIViewController {
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         presentSettingsPage(vc)
+    }
+
+    /// 同步状态行刷新（存储与数据组）：行尾只显当前同步状态，不撒谎——
+    /// 同步中显“正在同步…”，失败显失败腿（日记／回收站），已同步显
+    /// “已同步 · 上次同步 …”（上次时间后台读盘，读不到只显状态）；
+    /// 从未同步过显“使用本地内容”。有发布后补拉待办的天数时后缀
+    /// “N 天待同步”（pendingRefetchDayKeys，本启动的日记同步待办）。
+    /// 触发：进页（viewWillAppear）、状态变迁广播、待办变迁广播、切号。
+    private func refreshSyncStatusRow() {
+        let sync = BearyEntrySync.shared
+        let state = sync.currentSyncState
+        if state != .synced {
+            syncStatusLastSyncDate = nil
+        }
+        syncStatusDetailLabel.text = syncStatusText(state: state, lastSync: syncStatusLastSyncDate, pendingDays: sync.pendingRefetchDayKeys.count, failedLegs: sync.currentFailedLegTitles)
+        guard state == .synced, syncStatusLastSyncDate == nil else { return }
+        sync.lastCombinedSyncDate { [weak self] lastSync in
+            guard let self = self, let lastSync = lastSync else { return }
+            // 旧回包守卫：回包时已离开已同步态即丢弃，不覆盖失败／同步中。
+            guard BearyEntrySync.shared.currentSyncState == .synced else { return }
+            self.syncStatusLastSyncDate = lastSync
+            self.syncStatusDetailLabel.text = self.syncStatusText(state: .synced, lastSync: lastSync, pendingDays: BearyEntrySync.shared.pendingRefetchDayKeys.count, failedLegs: BearyEntrySync.shared.currentFailedLegTitles)
+        }
+    }
+
+    /// 同步状态行尾文案（纯组合，不读盘）：状态文案＋（已同步时）上次
+    /// 同步时间＋（有待办天数时）待同步天数。失败腿为空时只显状态，
+    /// 不拼空腿名。
+    private func syncStatusText(state: BearySyncState, lastSync: Date?, pendingDays: Int, failedLegs: [String]) -> String {
+        let base: String
+        switch state {
+        case .syncing:
+            base = NSLocalizedString("settings.sync_status.syncing", comment: "")
+        case .failed:
+            let legs = failedLegs.joined(separator: "、")
+            if legs.isEmpty {
+                base = state.displayText
+            } else {
+                base = String(format: NSLocalizedString("settings.sync_status.failed", comment: ""), legs)
+            }
+        case .synced:
+            if let lastSync = lastSync {
+                base = String(format: NSLocalizedString("settings.data_status.diary_last_sync", comment: ""), state.displayText, BearyText.monthDayHourMinuteFormatter.string(from: lastSync))
+            } else {
+                base = state.displayText
+            }
+        case .usingLocal:
+            base = state.displayText
+        }
+        guard pendingDays > 0 else { return base }
+        return base + " · " + String(format: NSLocalizedString("settings.sync_status.pending_days", comment: ""), pendingDays)
+    }
+
+    /// 同步状态行点按：重试／强制同步（走现有 kickForCurrentUser，不另起
+    /// 调度器；内部去重已覆盖在途与已同步两腿）。已是最新且无待办时不
+    /// 发 kick，只 toast 说明；同步中时不重复 kick，只 toast 说明。
+    @objc private func retrySyncStatusRow() {
+        let sync = BearyEntrySync.shared
+        switch sync.currentSyncState {
+        case .syncing:
+            BearyToast.show(in: view, message: NSLocalizedString("settings.sync_status.syncing", comment: ""))
+        case .synced where sync.pendingRefetchDayKeys.isEmpty:
+            BearyToast.show(in: view, message: NSLocalizedString("settings.sync_status.already_synced", comment: ""))
+        default:
+            sync.kickForCurrentUser()
+            BearyToast.show(in: view, message: NSLocalizedString("settings.sync_status.retrying", comment: ""))
+        }
+    }
+
+    /// 同步状态变迁／待办变迁广播：行尾状态实时跟进（失败不弹提示，
+    /// 只改行尾文案；重试由点按触发）。
+    @objc private func handleSyncStateChanged(_ notification: Notification) {
+        refreshSyncStatusRow()
     }
 
     /// 2026-11-19 七组版：隐私与安全（账号与安全＋隐私合并，组名就叫隐私与安全）。
@@ -1234,6 +1332,10 @@ final class BearySettingsViewController: UIViewController {
             deviceCountLabel.text = nil
         }
         refreshAccountSwitchSection()
+        // 切号后旧号的上次同步时间失效：清缓存再刷行，行尾先只显状态，
+        // 上次时间按新号异步重读（lastCombinedSyncDate 按当前账号读盘）。
+        syncStatusLastSyncDate = nil
+        refreshSyncStatusRow()
     }
 
     /// 重建账号卡内账号列表行：只读保管库，不发网络；未登录时整组
