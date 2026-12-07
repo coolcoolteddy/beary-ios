@@ -1628,7 +1628,7 @@ final class BearyTimelineCell: UITableViewCell {
         dotView.backgroundColor = BearyColors.bg
         dotView.layer.borderWidth = 2.5
         dotView.layer.bearyDynamicBorderColor = BearyColors.blue
-        dotView.layer.cornerRadius = 4.5
+        dotView.layer.cornerRadius = 4.5 // beary-lint: allow（9pt 圆点半高，成圆）
         dotRingView.isHidden = true
         // 对称分割线式：内容列无实线边。
         cardView.layer.borderWidth = 0
