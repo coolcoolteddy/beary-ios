@@ -360,7 +360,7 @@ final class BearyDetailViewController: UIViewController {
         btn.backgroundColor = BearyColors.surface2
         btn.layer.cornerRadius = BearyCorners.single
         btn.clipsToBounds = true
-        btn.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        btn.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.pillHorizontalInset, bottom: 0, right: BearySpacing.pillHorizontalInset)
         btn.addTarget(self, action: #selector(nineGridButtonTapped), for: .touchUpInside)
         return btn
     }()
@@ -1064,7 +1064,7 @@ final class BearyDetailViewController: UIViewController {
         // 扫查组：此前 scaledFont 却缺 adjusts，档位变化时赞数字号不跟、
         // 显式宽也不重算；补 adjusts，宽重算见 traitCollectionDidChange。
         likeButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        likeButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 0)
+        likeButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
         likeButton.adjustsImageWhenHighlighted = false
         likeButton.addTarget(self, action: #selector(likeTapped), for: .touchUpInside)
         likeButton.addTarget(self, action: #selector(likePressDown), for: .touchDown)
@@ -2540,7 +2540,7 @@ final class BearyDetailViewController: UIViewController {
         // 计数已删：setTitle(nil) 后宽度只剩图标宽，不占数字位、不留残影。
         let imageWidth = heartImage?.size.width ?? 24
         setLikeTitle(nil, width: imageWidth)
-        likeButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 0)
+        likeButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
         likeButton.tintColor = liked ? BearyColors.likeRed : BearyColors.gray
         // H4：已赞计数走 destructiveText #C92A2A（卡片同款；爱心填色留 likeRed）。
         likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .normal)

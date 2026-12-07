@@ -413,7 +413,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         if let editImage = BearyIconImages.image(named: "icon_edit", pointSize: 13) {
             newButton.setImage(editImage, for: .normal)
         }
-        newButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 0)
+        newButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
         newButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
         // unslop 17：虚线描边改实线（secondaryOutline：1pt line 边框＋
         // surface2 底、圆角 12；虚线只留给拖放区／占位区）。文案、图标、
