@@ -1909,6 +1909,41 @@ final class BearyAPI {
         request("/beary/api/entries/\(safe)", cacheTTL: Self.getCacheTTL, completion: completion)
     }
 
+    // MARK: - 草稿同步（2026-12-07，sync-additions item 1/5）
+
+    /// 增量拉取草稿（含墓碑）：since=<毫秒> + 可选 since_id（同毫秒决胜）。
+    /// 同步读不走 GET 缓存（forceRefresh），回包不缓存（cacheTTL nil）。
+    func fetchDrafts(
+        since: Int64,
+        sinceId: String?,
+        limit: Int,
+        completion: @escaping (Result<BearyDraftSyncListResponse, APIError>) -> Void
+    ) {
+        var q: [String: String] = ["since": "\(since)", "limit": "\(limit)"]
+        if let sid = sinceId, !sid.isEmpty { q["since_id"] = sid }
+        request("/beary/api/drafts", query: q, cacheTTL: nil, forceRefresh: true, completion: completion)
+    }
+
+    /// upsert 一篇草稿（last-write-wins 在服务端按 updated_at 判定）。
+    func upsertDraft(
+        draftId: String,
+        title: String?,
+        content: String,
+        payload: String,
+        updatedAtMs: Int64,
+        completion: @escaping (Result<BearyDraftSyncOkResponse, APIError>) -> Void
+    ) {
+        var body: [String: Any] = ["draft_id": draftId, "content": content, "payload": payload, "updated_at": updatedAtMs]
+        if let title = title { body["title"] = title }
+        request("/beary/api/drafts", method: "POST", jsonBody: body, completion: completion)
+    }
+
+    /// 删一篇草稿（服务端写墓碑，不硬删）。
+    func deleteDraft(draftId: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        let safe = draftId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? draftId
+        requestVoid("/beary/api/drafts/\(safe)", method: "DELETE", completion: completion)
+    }
+
     // MARK: - 通知与搜索
 
     func fetchNotifications(

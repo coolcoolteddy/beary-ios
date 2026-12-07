@@ -1297,7 +1297,12 @@ enum BearyDraftStore {
             kept.append(existing)
         }
         kept.append(draft)
-        return saveAll(kept, forAccount: accountId)
+        let ok = saveAll(kept, forAccount: accountId)
+        // 草稿同步：本地改动成功落盘即记一笔，防抖后推上服务端。
+        if ok {
+            BearyDraftSync.shared.noteLocalChange(accountId: accountId)
+        }
+        return ok
     }
 
     /// 只删一篇：其余篇不受影响；删到空时直接删 v3 文件，不留空数组文件。
@@ -1320,6 +1325,9 @@ enum BearyDraftStore {
         guard case .success(let all) = loadAllResult(forAccount: accountId) else {
             return false
         }
+        // 草稿同步：只对库里真有的一篇记删除（库里没有=没删到东西，不推墓碑，
+        // 否则会误删其他设备上的同名草稿）。
+        let existed = all.contains(where: { $0.draftId == draftId })
         var kept: [BearyDraft] = []
         for draftValue in all where draftValue.draftId != draftId {
             kept.append(draftValue)
@@ -1330,11 +1338,57 @@ enum BearyDraftStore {
                 // B5：库文件本就不存在也 bump——迁移写盘失败后缓存里可能仍有
                 // 该篇，删篇成功必须让旧快照失效，不凭空残留已删篇。
                 noteCommittedWrite()
+                if existed {
+                    BearyDraftSync.shared.noteLocalDelete(draftId: draftId, accountId: accountId)
+                }
                 return true
             }
             do {
                 try FileManager.default.removeItem(at: url)
                 // B5：删空清文件即一次提交，旧快照失效。
+                noteCommittedWrite()
+                if existed {
+                    BearyDraftSync.shared.noteLocalDelete(draftId: draftId, accountId: accountId)
+                }
+                return true
+            } catch {
+                return false
+            }
+        }
+        let ok = saveAll(kept, forAccount: accountId)
+        if ok, existed {
+            BearyDraftSync.shared.noteLocalDelete(draftId: draftId, accountId: accountId)
+        }
+        return ok
+    }
+
+    /// 草稿同步专用：一次读改写应用远端合并且（新增/覆盖 + 墓碑删除），不经过
+    /// save/delete 的同步通知（避免远端合并且回推成“本地改动”造成往返）。
+    /// 成功返回 true；库损坏/写盘失败返回 false（调用方下次 kick 重试）。
+    static func applySyncedDrafts(upserts: [BearyDraft], deletedIds: [String], forAccount accountId: Int?) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard case .success(let all) = loadAllResult(forAccount: accountId) else {
+            return false
+        }
+        let deletedSet = Set(deletedIds)
+        var kept: [BearyDraft] = []
+        for existing in all where !deletedSet.contains(existing.draftId) {
+            kept.append(existing)
+        }
+        for draft in upserts {
+            kept.removeAll(where: { $0.draftId == draft.draftId })
+            kept.append(draft)
+        }
+        if kept.isEmpty {
+            // 与 delete 的删空口径一致：直接删文件，不留空数组文件。
+            guard let url = fileURL(for: accountId) else { return false }
+            if !FileManager.default.fileExists(atPath: url.path) {
+                noteCommittedWrite()
+                return true
+            }
+            do {
+                try FileManager.default.removeItem(at: url)
                 noteCommittedWrite()
                 return true
             } catch {

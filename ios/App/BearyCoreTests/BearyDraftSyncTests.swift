@@ -1,0 +1,241 @@
+import XCTest
+import Foundation
+
+// 草稿同步 v1 单测：只测纯函数（payload 编解码、合并）与 applySyncedDrafts 落盘；
+// 不发网络（BearyAPI 不进断言）。落盘用测试专用账号 987654，只读写测试运行器
+// 自己沙箱的 Application Support，用完即删（见 BearyCoreTests.swift 节首说明）。
+final class BearyDraftSyncTests: XCTestCase {
+    private let testAccountId = 987654
+
+    private func makeDraft(
+        id: String,
+        content: String,
+        updatedAt: TimeInterval,
+        title: String? = nil,
+        images: [BearyDraftImageItem] = [],
+        video: BearyDraftVideoItem? = nil
+    ) -> BearyDraft {
+        var draft = BearyDraft(
+            draftId: id,
+            content: content,
+            title: title,
+            images: images,
+            clientReq: "n" + String(repeating: "a", count: 32),
+            updatedAt: updatedAt,
+            weather: nil,
+            recipientId: nil,
+            recipientName: nil,
+            recipientAvatar: nil,
+            quoteId: nil,
+            quoteAuthorName: nil,
+            quoteAuthorAvatar: nil,
+            quoteCreatedAt: nil,
+            quoteContent: nil,
+            quoteImages: [],
+            quoteIsPublic: nil,
+            quoteDeleted: false)
+        draft.video = video
+        return draft
+    }
+
+    private func makeRecord(for draft: BearyDraft, deleted: Int = 0) -> BearyDraftSyncRecord {
+        let payload = BearyDraftSync.payloadJSON(for: draft) ?? "{}"
+        return BearyDraftSyncRecord(
+            draftId: draft.draftId,
+            title: draft.title,
+            content: draft.content,
+            payload: payload,
+            updatedAt: BearyDraftSync.updatedAtMs(of: draft),
+            deleted: deleted)
+    }
+
+    // MARK: - payload 编解码
+
+    func testPayloadRoundTripKeepsMetadataDropsLocalFiles() {
+        var draft = makeDraft(
+            id: "draft-payload-1",
+            content: "payload round trip",
+            updatedAt: 1000,
+            title: "Title",
+            images: [
+                BearyDraftImageItem(localFile: "local-a.jpg", serverKey: "7/1_ab12cd.jpg", state: .uploaded, liveVideoKey: "7/1_ab12cd_live", liveVideoFile: "local-a.mov", uploadMode: "original", originalFile: "local-a.orig", originalBytes: 1234, originalOversize: false),
+                BearyDraftImageItem(localFile: "local-b.jpg", serverKey: nil, state: .pending),
+            ])
+        draft.weather = "Sunny"
+        draft.temperature = 22
+        draft.locationName = "Ningbo"
+        draft.locationDistrict = "Yinzhou District"
+        draft.locationLatitude = 29.86
+        draft.locationLongitude = 121.55
+        draft.visibilitySegmentIndex = 1
+        draft.tags = ["a", "b"]
+        draft.tzName = "Asia/Shanghai"
+        var video = BearyDraftVideoItem()
+        video.serverKey = "7/2_ab12cd.mp4"
+        video.posterKey = "7/2_ab12cd.mp4_poster"
+        video.duration = 12
+        video.width = 720
+        video.height = 1280
+        video.state = .uploaded
+        video.isOriginal = true
+        draft.video = video
+
+        let payload = BearyDraftSync.payloadJSON(for: draft)
+        XCTAssertNotNil(payload)
+        let record = BearyDraftSyncRecord(draftId: draft.draftId, title: draft.title, content: draft.content, payload: payload ?? "{}", updatedAt: BearyDraftSync.updatedAtMs(of: draft), deleted: 0)
+        let decoded = BearyDraftSync.draft(from: record)
+        XCTAssertNotNil(decoded)
+        guard let decoded = decoded else { return }
+        XCTAssertEqual(decoded.title, "Title")
+        XCTAssertEqual(decoded.content, "payload round trip")
+        XCTAssertEqual(decoded.images.count, 2)
+        // 已上传图：key 留着，本机文件不进 payload、解回来是 nil。
+        XCTAssertEqual(decoded.images[0].serverKey, "7/1_ab12cd.jpg")
+        XCTAssertNil(decoded.images[0].localFile)
+        XCTAssertEqual(decoded.images[0].liveVideoKey, "7/1_ab12cd_live")
+        XCTAssertNil(decoded.images[0].liveVideoFile)
+        XCTAssertNil(decoded.images[0].originalFile)
+        XCTAssertEqual(decoded.images[0].originalBytes, 1234)
+        // 待传图：无 key、态保留。
+        XCTAssertNil(decoded.images[1].serverKey)
+        XCTAssertNil(decoded.images[1].localFile)
+        XCTAssertEqual(decoded.images[1].state, .pending)
+        XCTAssertEqual(decoded.video?.serverKey, "7/2_ab12cd.mp4")
+        XCTAssertEqual(decoded.video?.posterKey, "7/2_ab12cd.mp4_poster")
+        XCTAssertEqual(decoded.video?.duration, 12)
+        XCTAssertEqual(decoded.video?.isOriginal, true)
+        XCTAssertEqual(decoded.weather, "Sunny")
+        XCTAssertEqual(decoded.temperature, 22)
+        XCTAssertEqual(decoded.locationName, "Ningbo")
+        XCTAssertEqual(decoded.locationDistrict, "Yinzhou District")
+        XCTAssertEqual(decoded.locationLatitude, 29.86)
+        XCTAssertEqual(decoded.locationLongitude, 121.55)
+        XCTAssertEqual(decoded.visibilitySegmentIndex, 1)
+        XCTAssertEqual(decoded.tags, ["a", "b"])
+        XCTAssertEqual(decoded.tzName, "Asia/Shanghai")
+        XCTAssertEqual(decoded.updatedAt, 1000, accuracy: 0.001)
+    }
+
+    func testDraftFromBadPayloadReturnsNil() {
+        let record = BearyDraftSyncRecord(draftId: "draft-bad-1", title: nil, content: "x", payload: "not-json", updatedAt: 1000, deleted: 0)
+        XCTAssertNil(BearyDraftSync.draft(from: record))
+    }
+
+    func testRecordDecodesSnakeCase() {
+        let json = """
+        {"draft_id":"draft-snake-1","title":"t","content":"c","payload":"{}","updated_at":1700000000000,"deleted":0}
+        """.data(using: .utf8) ?? Data()
+        let record = try? BearyJSON.decoder.decode(BearyDraftSyncRecord.self, from: json)
+        XCTAssertNotNil(record)
+        XCTAssertEqual(record?.draftId, "draft-snake-1")
+        XCTAssertEqual(record?.updatedAt, 1700000000000)
+        XCTAssertEqual(record?.deleted, 0)
+    }
+
+    // MARK: - 合并
+
+    func testMergeRemoteWinsPreservesLocalFiles() {
+        let local = makeDraft(
+            id: "draft-merge-1",
+            content: "local old",
+            updatedAt: 1000,
+            images: [BearyDraftImageItem(localFile: "local-a.jpg", serverKey: "7/1_ab12cd.jpg", state: .uploaded)])
+        let remoteDraft = makeDraft(
+            id: "draft-merge-1",
+            content: "remote new",
+            updatedAt: 2000,
+            title: "Remote Title",
+            images: [BearyDraftImageItem(localFile: nil, serverKey: "7/1_ab12cd.jpg", state: .uploaded)])
+        let outcome = BearyDraftSync.merge(records: [makeRecord(for: remoteDraft)], localDrafts: [local])
+        XCTAssertEqual(outcome.upserts.count, 1)
+        XCTAssertTrue(outcome.deletedIds.isEmpty)
+        XCTAssertTrue(outcome.forcePushIds.isEmpty)
+        let merged = outcome.upserts[0]
+        XCTAssertEqual(merged.content, "remote new")
+        XCTAssertEqual(merged.title, "Remote Title")
+        // 同 key 的本地图项把本机文件带回来。
+        XCTAssertEqual(merged.images.count, 1)
+        XCTAssertEqual(merged.images[0].serverKey, "7/1_ab12cd.jpg")
+        XCTAssertEqual(merged.images[0].localFile, "local-a.jpg")
+    }
+
+    func testMergeKeepsLocalPendingImagesDropsUploadedNotInRemote() {
+        let local = makeDraft(
+            id: "draft-merge-2",
+            content: "local old",
+            updatedAt: 1000,
+            images: [
+                BearyDraftImageItem(localFile: "pending.jpg", serverKey: nil, state: .pending),
+                BearyDraftImageItem(localFile: "gone.jpg", serverKey: "7/9_ab12cd.jpg", state: .uploaded),
+            ])
+        let remoteDraft = makeDraft(id: "draft-merge-2", content: "remote new", updatedAt: 2000, images: [])
+        let outcome = BearyDraftSync.merge(records: [makeRecord(for: remoteDraft)], localDrafts: [local])
+        XCTAssertEqual(outcome.upserts.count, 1)
+        let merged = outcome.upserts[0]
+        // 待传图（只在本机）留着；已上传但远端没有的图按远端为准、不复活。
+        XCTAssertEqual(merged.images.count, 1)
+        XCTAssertNil(merged.images[0].serverKey)
+        XCTAssertEqual(merged.images[0].localFile, "pending.jpg")
+    }
+
+    func testMergeLocalWinsForcePush() {
+        let local = makeDraft(id: "draft-merge-3", content: "local new", updatedAt: 3000)
+        let remoteDraft = makeDraft(id: "draft-merge-3", content: "remote old", updatedAt: 2000)
+        let outcome = BearyDraftSync.merge(records: [makeRecord(for: remoteDraft)], localDrafts: [local])
+        XCTAssertTrue(outcome.upserts.isEmpty)
+        XCTAssertTrue(outcome.deletedIds.isEmpty)
+        XCTAssertEqual(outcome.forcePushIds, ["draft-merge-3"])
+    }
+
+    func testMergeTombstoneDeletesOlderLocal() {
+        let local = makeDraft(id: "draft-merge-4", content: "local old", updatedAt: 1000)
+        let record = makeRecord(for: local, deleted: 1)
+        // 墓碑的 updatedAt 须比本地新：用一篇远端草稿改时间戳造记录。
+        var tombstone = record
+        tombstone.updatedAt = 2000000
+        let outcome = BearyDraftSync.merge(records: [tombstone], localDrafts: [local])
+        XCTAssertTrue(outcome.upserts.isEmpty)
+        XCTAssertEqual(outcome.deletedIds, ["draft-merge-4"])
+        XCTAssertTrue(outcome.forcePushIds.isEmpty)
+    }
+
+    func testMergeTombstoneLocalWinsForcePush() {
+        let local = makeDraft(id: "draft-merge-5", content: "local new", updatedAt: 3000)
+        var tombstone = makeRecord(for: local, deleted: 1)
+        tombstone.updatedAt = 2000000
+        let outcome = BearyDraftSync.merge(records: [tombstone], localDrafts: [local])
+        XCTAssertTrue(outcome.upserts.isEmpty)
+        XCTAssertTrue(outcome.deletedIds.isEmpty)
+        XCTAssertEqual(outcome.forcePushIds, ["draft-merge-5"])
+    }
+
+    func testMergeNewRemoteDraftInserts() {
+        let remoteDraft = makeDraft(id: "draft-merge-6", content: "remote new draft", updatedAt: 2000)
+        let outcome = BearyDraftSync.merge(records: [makeRecord(for: remoteDraft)], localDrafts: [])
+        XCTAssertEqual(outcome.upserts.count, 1)
+        XCTAssertEqual(outcome.upserts[0].content, "remote new draft")
+    }
+
+    // MARK: - 落盘应用
+
+    func testApplySyncedDraftsRoundTrip() {
+        let d1 = makeDraft(id: "draft-store-1", content: "first draft", updatedAt: 1000)
+        let d2 = makeDraft(id: "draft-store-2", content: "second draft", updatedAt: 2000)
+        XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [d1, d2], deletedIds: [], forAccount: testAccountId))
+        var all = BearyDraftStore.loadAll(forAccount: testAccountId)
+        XCTAssertEqual(all.count, 2)
+
+        var d1Edited = d1
+        d1Edited.content = "first draft edited"
+        XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [d1Edited], deletedIds: ["draft-store-2"], forAccount: testAccountId))
+        all = BearyDraftStore.loadAll(forAccount: testAccountId)
+        XCTAssertEqual(all.count, 1)
+        XCTAssertEqual(all[0].draftId, "draft-store-1")
+        XCTAssertEqual(all[0].content, "first draft edited")
+
+        // 清理：删空后文件应消失，不留空数组文件。
+        XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [], deletedIds: ["draft-store-1"], forAccount: testAccountId))
+        all = BearyDraftStore.loadAll(forAccount: testAccountId)
+        XCTAssertTrue(all.isEmpty)
+    }
+}
