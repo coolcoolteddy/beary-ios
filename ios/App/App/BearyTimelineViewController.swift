@@ -2127,6 +2127,8 @@ class BearyTimelineViewController: UIViewController {
     /// 编辑 → 打开编辑器；删除 → 先按网页 confirmDelete 文案弹确认再删；
     /// 引用卡 → 打开被引用的日记（gone/locked 卡不可点，不触发）。
     var onEditEntry: ((Entry) -> Void)?
+    /// 右滑「引用」（容器接线：开新编辑器并预挂该日记为引用卡）。
+    var onComposeQuoteEntry: ((Entry) -> Void)?
     var onDeleteEntry: ((Entry) -> Void)?
     var onQuoteEntry: ((String) -> Void)?
     /// TL-9 详情同款口径：时间线行互动字段在刷新后发生变化时通知容器
@@ -7125,6 +7127,8 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     /// 右滑「编辑」恢复（2026-11-30 Li 定）：#2358（展示审计 G1-02）删掉的
     /// leading 动作加回来；触发后只复用 onEditEntry（SceneDelegate 的
     /// presentComposerForEdit，含登录门与非 Plus 超 1 小时门），不另写逻辑。
+    /// 右滑「引用」（2026-12-07 Li 定）：排编辑之后，点按只复用 onComposeQuoteEntry
+    /// （SceneDelegate 的 presentComposerForQuote，开新编辑器并预挂引用卡）。
     /// 只认自己的日记（与 ••• 菜单编辑入口同一作者口径），别人的卡片右滑
     /// 无动作；写一笔行同样返回 nil。
     func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
@@ -7150,7 +7154,20 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
                 ? BearyColors.surface3.resolvedColor(with: trait)
                 : BearyColors.ink.resolvedColor(with: trait)
         }
-        return UISwipeActionsConfiguration(actions: [edit])
+        // 右滑「引用」：与编辑同底色口径（见上 P3-30，深色下白字可读）；
+        // 排第二——右滑到底仍先触发编辑（系统默认 full swipe 触发首个动作），
+        // 现有手感不变。文案走 common.quote（“引用”；工具栏的
+        // timeline.composer.quote 是“引用一篇日记”，放右滑太长）。
+        let quote = UIContextualAction(style: .normal, title: NSLocalizedString("common.quote", comment: "")) { [weak self] _, _, completion in
+            self?.onComposeQuoteEntry?(entry)
+            completion(true)
+        }
+        quote.backgroundColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark
+                ? BearyColors.surface3.resolvedColor(with: trait)
+                : BearyColors.ink.resolvedColor(with: trait)
+        }
+        return UISwipeActionsConfiguration(actions: [edit, quote])
     }
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {

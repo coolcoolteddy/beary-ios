@@ -2866,6 +2866,9 @@ final class BearyChromeViewController: UIViewController {
         vc.onEditEntry = { [weak self] entry in
             self?.presentComposerForEdit(entry: entry)
         }
+        vc.onComposeQuoteEntry = { [weak self] entry in
+            self?.presentComposerForQuote(entry: entry)
+        }
         vc.onDeleteEntry = { [weak self] entry in
             self?.confirmAndDeleteEntry(entry)
         }
@@ -4268,7 +4271,7 @@ final class BearyChromeViewController: UIViewController {
     /// 远程开关（2026-11-19）：publish 关掉时写新入口不进编辑器，点按只 toast、
     /// 不跳转；编辑旧日记（presentComposerForEdit）与草稿箱不受影响。silent
     /// 只给首启自动开编辑器那一处用（无用户点按，关掉时静默跳过、不弹 toast）。
-    private func presentComposer(openingDraft: BearyDraft? = nil, silentDisabled: Bool = false) {
+    private func presentComposer(openingDraft: BearyDraft? = nil, presetQuoteEntry: Entry? = nil, silentDisabled: Bool = false) {
         if isComposerPresented() { return }
         if BearyForceUpdateCenter.shared.isFeatureDisabled(.publish) {
             if !silentDisabled { showToast(message: NSLocalizedString("common.feature_maintenance", comment: "")) }
@@ -4355,6 +4358,11 @@ final class BearyChromeViewController: UIViewController {
             // 第 25 轮 18 项：容器侧草稿箱选篇后载入该篇。
             if let draft = openingDraft {
                 c?.openDraftFromBox(draft)
+            }
+            // 时间线卡片右滑「引用」：新编辑器预挂该日记为引用卡（见 presetQuote）；
+            // 与 openingDraft 不同时出现。此时视图已加载，画卡安全。
+            if let quoteEntry = presetQuoteEntry {
+                c?.presetQuote(from: quoteEntry)
             }
         }
         // 临时诊断（81 包，定根因后删除）：present 调用已返回（动画是异步的，返回只证明调用本身没堵住）。
@@ -4548,6 +4556,19 @@ final class BearyChromeViewController: UIViewController {
         }
         configureComposerPresentation(c, forEdit: true)
         topmostViewController().present(c, animated: BearyMotion.animated(true))
+    }
+
+    /// 时间线卡片右滑「引用」（2026-12-07 Li 定）：开一篇新编辑器并预挂该日记
+    /// 为引用卡，用户写新正文后发布（发布时传 quote_id，见 Composer）。
+    /// 走 presentComposer 的新建流程与登录门，不走编辑路径——引用是写新篇，
+    /// 不受 1 小时编辑门限制；只认自己的日记（时间线右滑守卫已拦，本地版
+    /// 引用只引自己的，服务端也会再校验）。
+    private func presentComposerForQuote(entry: Entry) {
+        guard SessionManager.shared.isLoggedIn else {
+            presentLoginGate()
+            return
+        }
+        presentComposer(presetQuoteEntry: entry)
     }
 
     // MARK: - 桌面式布局（仅 iPad 且宽 ≥821，与网页 @media 断点一致）

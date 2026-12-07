@@ -1152,7 +1152,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private var mentionTopName: String?
     private static let mentionTopRowHeight: CGFloat = 44
     // 引用（lite 卡）+ 内嵌展开面板
-    // C1：正文中部“引用一篇日记”全宽大按钮已删，引用唯一入口改工具栏引用钮；
+    // C1：正文中部“引用一篇日记”全宽大按钮已删，引用入口改工具栏引用钮与时间线卡片右滑；
     // 无引用时 quoteSection 只剩隐藏的 lite 卡与已删行，栈自动塌掉不留空位。
     private let quoteSection = UIStackView()
     /// 2-4+8-10（fixall-composer）：引用区复用共享 BearyQuoteCardView，自绘卡已删；
@@ -2617,7 +2617,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         updatePreferredContentSize()
     }
 
-    /// C1：引用唯一入口为工具栏引用钮（见 didTapQuoteTool）；正文中部挑钮已删。
+    /// C1：引用入口为工具栏引用钮（见 didTapQuoteTool）与时间线卡片右滑「引用」（见 presetQuote）；正文中部挑钮已删。
 
     /// lite 卡右上 × / 已删行“移除”：清除已选引用（网页 quoteChipX 口径；C6：编辑模式
     /// 同样可删，PUT 时 lockedQuote 为空即清旧引用；新建模式清除后立即落盘）。
@@ -3654,6 +3654,19 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         updatePublishState()
     }
 
+    /// 时间线卡片右滑「引用」（2026-12-07 Li 定）：新建编辑器预挂指定日记为引用卡。
+    /// 与工具栏引用钮选篇同款（见 selectQuotePanelRow），只差来源——不走选篇面板，
+    /// 直接按整条 Entry 构造 SelectedQuote；id 或正文缺失时不挂（与选篇守卫同口径）。
+    /// 调用方在 present 完成后调（见 SceneDelegate.presentComposer），此时视图已加载，
+    /// refreshQuoteSection 可直接画卡；随后立即落盘，与选篇后同款。
+    func presetQuote(from entry: Entry) {
+        guard !isEditMode, let entryId = entry.id, let content = entry.content else { return }
+        selectedQuote = SelectedQuote(entryId: entryId, content: content, createdAt: entry.createdAt, authorName: entry.authorName, authorAvatar: entry.authorAvatar, authorId: entry.authorId, isMine: entry.isMine, authorHandle: entry.authorHandle, images: entry.images ?? [], isPublic: entry.isPublic == true, publishAt: entry.publishAt, imgDims: entry.imgDims, isDeleted: false, visibility: entry.visibility)
+        saveDraftNow()
+        refreshQuoteSection()
+        updatePublishState()
+    }
+
     /// 审计 R9 ⑤：引用候选行无障碍名，按「作者、标题、正文摘要、图片数量」
     /// 顺序组成；正文只读摘要（换行压平、前 60 字，超长截断加省略号），
     /// 不全文读出；无标题／无正文的段直接跳过，纯图片行仍有作者＋图片数。
@@ -4628,7 +4641,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         draftPillWidthConstraint?.constant = 44
     }
 
-    /// C1：引用唯一入口（工具栏引用钮）开关 qp-mode 面板（C6：编辑模式也可改引用，不再早退）。
+    /// C1：引用入口之一（工具栏引用钮）开关 qp-mode 面板（C6：编辑模式也可改引用，不再早退）。
     @objc private func didTapQuoteTool() {
         // P1-14：冻结之外的第二道守卫（按钮禁用本已拦点按，防其他调用路径）。
         if isPublishing {
