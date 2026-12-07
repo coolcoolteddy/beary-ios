@@ -3386,7 +3386,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
     /// 文件选择器回包（asCopy：给的是临时拷贝，直接搬进草稿目录，不读安全域）。
-    func documentPicker(_ controller: UIDocumentPickerController, didPickDocumentsAt urls: [URL]) {
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         for url in urls {
             addAttachmentFile(url: url)
         }
