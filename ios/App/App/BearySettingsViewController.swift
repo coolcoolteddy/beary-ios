@@ -1131,18 +1131,18 @@ final class BearySettingsViewController: UIViewController {
         let dataUsageButton = UIButton(type: .custom)
         dataUsageButton.accessibilityLabel = "数据用量"
         dataUsageButton.addTarget(self, action: #selector(openDataUsageSettingsPage), for: .touchUpInside)
-        // 同步状态行（本支新增）：行尾实时同步状态，点按重试／强制同步
-        // （走现有 kickForCurrentUser，不另起调度器）；无右箭头——
-        // 本行是动作行，不是进子页的导航行。
+        // 同步状态行：行尾实时同步状态，点按进数据状态详情页
+        // （BearyDataStatusViewController，全屏子页同款）；重试走
+        // 详情页里的“重新同步”钮，本行不另做重试。
         syncStatusDetailLabel.font = BearyDynamicType.buttonRegularFont()
         syncStatusDetailLabel.adjustsFontForContentSizeCategory = true
         syncStatusDetailLabel.textColor = BearyColors.gray
         syncStatusDetailLabel.numberOfLines = 0
         syncStatusDetailLabel.textAlignment = .right
-        let syncStatusContent = makeRow(title: NSLocalizedString("settings.sync_status.title", comment: ""), detailLabel: syncStatusDetailLabel, iconName: "icon_refresh")
+        let syncStatusContent = makeRow(title: NSLocalizedString("settings.sync_status.title", comment: ""), detailLabel: syncStatusDetailLabel, iconName: "icon_refresh", showChevron: true)
         let syncStatusButton = UIButton(type: .custom)
         syncStatusButton.accessibilityLabel = NSLocalizedString("settings.sync_status.title", comment: "")
-        syncStatusButton.addTarget(self, action: #selector(retrySyncStatusRow), for: .touchUpInside)
+        syncStatusButton.addTarget(self, action: #selector(openDataStatusPage), for: .touchUpInside)
         let group = BearySettingsUI.makeGroupCard(title: "存储与数据", rows: [
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: dataUsageContent, button: dataUsageButton),
@@ -1216,20 +1216,14 @@ final class BearySettingsViewController: UIViewController {
         return base + " · " + String(format: NSLocalizedString("settings.sync_status.pending_days", comment: ""), pendingDays)
     }
 
-    /// 同步状态行点按：重试／强制同步（走现有 kickForCurrentUser，不另起
-    /// 调度器；内部去重已覆盖在途与已同步两腿）。已是最新且无待办时不
-    /// 发 kick，只 toast 说明；同步中时不重复 kick，只 toast 说明。
-    @objc private func retrySyncStatusRow() {
-        let sync = BearyEntrySync.shared
-        switch sync.currentSyncState {
-        case .syncing:
-            BearyToast.show(in: view, message: NSLocalizedString("settings.sync_status.syncing", comment: ""))
-        case .synced where sync.pendingRefetchDayKeys.isEmpty:
-            BearyToast.show(in: view, message: NSLocalizedString("settings.sync_status.already_synced", comment: ""))
-        default:
-            sync.kickForCurrentUser()
-            BearyToast.show(in: view, message: NSLocalizedString("settings.sync_status.retrying", comment: ""))
-        }
+    /// 同步状态行点按：进数据状态详情页（BearyDataStatusViewController，
+    /// 与管理存储／数据用量同款全屏子页）；重试走详情页里的“重新同步”钮，
+    /// 本行不另做重试、不重复 kick。
+    @objc private func openDataStatusPage() {
+        let vc = BearyDataStatusViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        presentSettingsPage(vc)
     }
 
     /// 同步状态变迁／待办变迁广播：行尾状态实时跟进（失败不弹提示，
