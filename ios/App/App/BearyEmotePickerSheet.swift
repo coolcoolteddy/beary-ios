@@ -82,7 +82,7 @@ private let bearyEmoteFestivalGroups: [BearyEmoteFestivalGroup] = [
     BearyEmoteFestivalGroup(id: "christmas", titleKey: "emote_picker.festival.christmas", keys: BearyText.christmasMoodKeys, representativeKey: "christmastree"),
 ]
 
-final class BearyEmotePickerSheetViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate, BearySystemSheetSizing {
+final class BearyEmotePickerSheetViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, BearySystemSheetSizing {
 
     var onPick: ((String) -> Void)?
 
@@ -237,18 +237,32 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         showPage(itemIndex, animated: true)
     }
 
+    /// 横滑翻页阈值：横向位移 60pt，或横向速度 500pt/s，且横向占主导；
+    /// 纵向滚动不触发（见 handleCollectionPan）。
+    private static let pageFlipMinTranslation: CGFloat = 60
+    private static let pageFlipMinVelocity: CGFloat = 500
+
     /// 网格左右滑翻页：左滑下一页、右滑上一页；到头不翻。
-    @objc private func handleSwipePage(_ gesture: UISwipeGestureRecognizer) {
-        switch gesture.direction {
-        case .left: showPage(currentPageIndex + 1, animated: true)
-        case .right: showPage(currentPageIndex - 1, animated: true)
-        default: break
-        }
+    /// 根因（2026-12-08 Li 真机报）：UISwipeGestureRecognizer 挂在纵向滚动的
+    /// UICollectionView 上从不触发——UIKit 优先 scroll view 自身的
+    /// panGestureRecognizer，pan 一起手就把 swipe 判失败；VC 的
+    /// shouldRecognizeSimultaneouslyWith 只是一半握手，scroll view 那头不认。
+    /// #2733 上线后从未真机验过。改走 collection 自身 pan 的 .ended 判定，
+    /// 不新挂手势、不抢纵向滚动。
+    @objc private func handleCollectionPan(_ gesture: UIPanGestureRecognizer) {
+        guard gesture.state == .ended, let collection = emoteCollectionView else { return }
+        let delta = Self.pageFlipDelta(translation: gesture.translation(in: collection), velocity: gesture.velocity(in: collection))
+        guard delta != 0 else { return }
+        showPage(currentPageIndex + delta, animated: true)
     }
 
-    /// 横向切页手势与网格纵向滚动的 pan 同时评估：横滑翻页、纵滑滚动，互不抢。
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        otherGestureRecognizer == emoteCollectionView?.panGestureRecognizer
+    /// 横滑翻页判定（纯函数）：横向位移过阈值或横向速度过阈值、且横向占主导
+    /// 时返回翻页方向（左滑 +1、右滑 -1），否则返回 0（纵向滚动不翻页）。
+    private static func pageFlipDelta(translation: CGPoint, velocity: CGPoint) -> Int {
+        let horizontalSwipe = abs(translation.x) > pageFlipMinTranslation && abs(translation.x) > abs(translation.y)
+        let horizontalFlick = abs(velocity.x) > pageFlipMinVelocity && abs(velocity.x) > abs(velocity.y)
+        guard horizontalSwipe || horizontalFlick else { return 0 }
+        return translation.x < 0 ? 1 : -1
     }
 
     /// 自定义组格数（含首格 ＋ 添加格）。
@@ -312,16 +326,10 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
             collection.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collection.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        // 打开默认小熊表情页；网格左右滑翻页。
+        // 打开默认小熊表情页；网格左右滑翻页（走 collection 自身 pan，
+        // 见 handleCollectionPan，不另挂 swipe 手势）。
         currentPageIndex = pages.firstIndex(of: .builtin) ?? 0
-        let swipeLeft = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipePage(_:)))
-        swipeLeft.direction = .left
-        swipeLeft.delegate = self
-        collection.addGestureRecognizer(swipeLeft)
-        let swipeRight = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipePage(_:)))
-        swipeRight.direction = .right
-        swipeRight.delegate = self
-        collection.addGestureRecognizer(swipeRight)
+        collection.panGestureRecognizer.addTarget(self, action: #selector(handleCollectionPan(_:)))
         buildCapsuleBar()
         refreshCustomLibrary()
     }
