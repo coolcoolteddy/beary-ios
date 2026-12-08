@@ -2122,7 +2122,7 @@ final class BearyChromeViewController: UIViewController {
     }
 
     @objc private func didTapLogo() { showPage(.timeline) }
-    // 顶栏入口：登录弹原生登录页，搜索走 tab 页；许愿墙弹底部弹窗里的网页版（见 presentWishWall）。
+    // 顶栏入口：登录弹原生登录页，搜索走 tab 页；许愿墙弹原生许愿墙页（见 presentWishWall）。
     @objc private func didTapLogin() { presentLogin() }
     @objc private func didTapSearch() { showPage(.search) }
     @objc private func didTapWishWall() { presentWishWall() }
@@ -2855,9 +2855,8 @@ final class BearyChromeViewController: UIViewController {
     }
 
 
-    /// 许愿墙页（首页顶栏许愿墙钮点按）：2026-12-06 Li 定改弹网页版
-    /// https://teddyhn.com/wishwall/（底部弹窗里的 WKWebView；
-    /// 网页匿名、不走 Plus 门；与 BearySettingsViewController.openWishWallPage 同款，
+    /// 许愿墙页（首页顶栏许愿墙钮点按）：原生页（2026-12-08 Li 定按 App 干净风做，
+    /// 功能与网页版 1:1；匿名、不走 Plus 门；与 BearySettingsViewController.openWishWallPage 同款，
     /// 轮播移除后顶栏是首页唯一入口）。
     private func presentWishWall() {
         // 远程开关（2026-11-19）：wishwall 关掉时点按只 toast、不跳转（与设置页同口径）。
@@ -2865,8 +2864,7 @@ final class BearyChromeViewController: UIViewController {
             showToast(message: NSLocalizedString("common.feature_maintenance", comment: ""))
             return
         }
-        guard let url = URL(string: "https://teddyhn.com/wishwall/") else { return }
-        BearySystemSheet.present(BearyWishWallSheetViewController(url: url), from: topmostViewController())
+        BearySystemSheet.present(BearyWishWallViewController(), from: topmostViewController())
     }
 
     private func ensureUserVC() -> UIViewController {
