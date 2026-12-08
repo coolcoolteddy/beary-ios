@@ -441,7 +441,7 @@ final class BearySharedGIFDecodeCache: NSObject {
     }
 
     private static func cacheKey(bucket: Int?, generation: UInt64, sha256: String, reduceMotion: Bool) -> String {
-        let bucketName = bucket.map(String.init) ?? "guest"
+        let bucketName = bucket.map(String.init) ?? "local"
         return "\(bucketName)|\(generation)|\(sha256)|\(reduceMotion ? "rm1" : "rm0")"
     }
 

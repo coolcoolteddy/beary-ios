@@ -926,7 +926,7 @@ enum BearyDraftStore {
     }
 
     /// 后台迁移本体（ioQueue 内执行，调用方须已捕获账号）：
-    /// sweep（幂等）→ 旧图目录合并 → 旧全局 v3 文件迁移。
+    /// sweep（幂等）→ 旧图目录合并 → 旧全局 v3 文件迁移 → 本地桶合并。
     /// 审计三轮第 2 项（setAccount 协调）：已排队写任务在 ioQueue 内持 writeLock
     /// 做读改写；本函数的文件迁移持同一把锁执行，不插队到同账号排队写任务之前。
     /// 捕获账号已使跨账号任务互不干扰，本锁只补同账号同文件的竞态；目录与文件
@@ -939,20 +939,95 @@ enum BearyDraftStore {
         // 2026-10-29 修：图片目录合并从 JSON 迁移条件里拆出来——每次切号都跑，旧目录存在就重试，
         // 不再因 JSON 已迁走而跳过（此前失败留下的旧图再无重试机会）。
         mergeLegacyImageDir(for: accountId)
-        guard let legacyURL = legacyGlobalFileURL(),
-              FileManager.default.fileExists(atPath: legacyURL.path) else { return false }
-        guard let targetURL = fileURL(for: accountId), !FileManager.default.fileExists(atPath: targetURL.path) else { return false }
-        do {
-            try FileManager.default.moveItem(at: legacyURL, to: targetURL)
-            // B5：旧全局文件落进本账号桶即一次提交，旧快照失效。
-            noteCommittedWrite()
-        } catch {
-            guard let data = try? Data(contentsOf: legacyURL),
-                  let drafts = try? JSONDecoder().decode([BearyDraft].self, from: data),
-                  saveAll(drafts, forAccount: accountId) else { return false }
-            try? FileManager.default.removeItem(at: legacyURL)
+        var migrated = false
+        if let legacyURL = legacyGlobalFileURL(),
+           FileManager.default.fileExists(atPath: legacyURL.path),
+           let targetURL = fileURL(for: accountId), !FileManager.default.fileExists(atPath: targetURL.path) {
+            do {
+                try FileManager.default.moveItem(at: legacyURL, to: targetURL)
+                // B5：旧全局文件落进本账号桶即一次提交，旧快照失效。
+                noteCommittedWrite()
+                migrated = true
+            } catch {
+                if let data = try? Data(contentsOf: legacyURL),
+                   let drafts = try? JSONDecoder().decode([BearyDraft].self, from: data),
+                   saveAll(drafts, forAccount: accountId) {
+                    try? FileManager.default.removeItem(at: legacyURL)
+                    migrated = true
+                }
+            }
         }
+        // 本地免登：登录/切号时把未登录本地桶的草稿并入本号桶（见 mergeLocalDraftBucket）。
+        if accountId != SessionManager.localAccountId, mergeLocalDraftBucket(into: accountId) {
+            migrated = true
+        }
+        return migrated
+    }
+
+    /// 本地免登：未登录本地桶（localAccountId）的草稿并入本号桶。
+    /// 调用方须已持 writeLock（与 migrateLegacyFiles 同款）。
+    /// 目标文件缺失时整文件移入（旧全局迁移同款）；目标已有时按 draftId 去重合并、
+    /// 目标优先；任一文件解不出即不动、不删源文件，下次切号再跑即重试。
+    /// 图片目录只在草稿合并成功后并（见 mergeLocalImageDir），免得图先走了、草稿还在旧桶。
+    private static func mergeLocalDraftBucket(into accountId: Int) -> Bool {
+        guard let localURL = fileURL(for: SessionManager.localAccountId),
+              FileManager.default.fileExists(atPath: localURL.path),
+              let targetURL = fileURL(for: accountId) else { return false }
+        guard let localData = try? Data(contentsOf: localURL),
+              let localDrafts = try? JSONDecoder().decode([BearyDraft].self, from: localData),
+              !localDrafts.isEmpty else { return false }
+        if !FileManager.default.fileExists(atPath: targetURL.path) {
+            do {
+                try FileManager.default.moveItem(at: localURL, to: targetURL)
+                noteCommittedWrite()
+            } catch {
+                // 移入失败时回落到解码合并（与旧全局迁移的 catch 同款）。
+                guard let targetData = try? Data(contentsOf: targetURL),
+                      let targetDrafts = try? JSONDecoder().decode([BearyDraft].self, from: targetData) else { return false }
+                let targetIds = Set(targetDrafts.map { $0.draftId })
+                let incoming = localDrafts.filter { !targetIds.contains($0.draftId) }
+                if !incoming.isEmpty {
+                    guard saveAll(targetDrafts + incoming, forAccount: accountId) else { return false }
+                    noteCommittedWrite()
+                }
+                try? FileManager.default.removeItem(at: localURL)
+            }
+            mergeLocalImageDir(for: accountId)
+            return true
+        }
+        guard let targetData = try? Data(contentsOf: targetURL),
+              let targetDrafts = try? JSONDecoder().decode([BearyDraft].self, from: targetData) else { return false }
+        let targetIds = Set(targetDrafts.map { $0.draftId })
+        let incoming = localDrafts.filter { !targetIds.contains($0.draftId) }
+        if !incoming.isEmpty {
+            guard saveAll(targetDrafts + incoming, forAccount: accountId) else { return false }
+            noteCommittedWrite()
+        }
+        try? FileManager.default.removeItem(at: localURL)
+        mergeLocalImageDir(for: accountId)
         return true
+    }
+
+    /// 本地免登：未登录本地桶的图片目录并入本号桶（旧全局图片合并同款：逐个移入、
+    /// 重名跳过、仅当源目录已空才删源目录；失败留待下次切号重试）。
+    private static func mergeLocalImageDir(for accountId: Int) {
+        guard let sourceDir = BearyDraftImageStore.directory(forAccount: SessionManager.localAccountId),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path),
+              let targetDir = BearyDraftImageStore.directory(forAccount: accountId) else { return }
+        try? FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true, attributes: nil)
+        for name in names {
+            let src = sourceDir.appendingPathComponent(name)
+            let dst = targetDir.appendingPathComponent(name)
+            if !FileManager.default.fileExists(atPath: dst.path) {
+                try? FileManager.default.moveItem(at: src, to: dst)
+            }
+        }
+        let remaining = (try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path)) ?? []
+        if remaining.isEmpty {
+            try? FileManager.default.removeItem(at: sourceDir)
+        } else {
+            DiagFile.mark("draft-migrate local images retained: \(remaining.count) files")
+        }
     }
 
     /// 旧全局图片目录合并（2026-10-29 从 setAccount 拆出独立函数）：旧全局目录文件逐个移入账号目录；

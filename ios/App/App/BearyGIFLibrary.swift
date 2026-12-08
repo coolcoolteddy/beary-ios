@@ -19,7 +19,7 @@ enum BearyGIFLibrary {
     static let libraryDidChangeNotification = Notification.Name("BearyGIFLibraryDidChange")
 
     private static func cacheKey(accountId: Int?) -> String {
-        "beary.gifLibrary.\(accountId.map(String.init) ?? "guest")"
+        "beary.gifLibrary.\(accountId.map(String.init) ?? "local")"
     }
 
     static func cachedKeys(accountId: Int? = BearyDraftStore.currentAccountId) -> [String] {

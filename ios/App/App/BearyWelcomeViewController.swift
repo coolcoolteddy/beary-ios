@@ -16,8 +16,8 @@ import CryptoKit
 /// 吸附 0.8s cubic-bezier(.22,.9,.3,1)、带甩动速度；收起后拖钮淡出、抓手淡入，
 /// 点按抓手或下拖可把卡片放回来。
 ///
-/// 容器契约与旧 BearyLoginViewController 相同：onLoggedIn／onCancelled／
-/// onGuestMode 三个回调＋loggedInIsNew 标志，本页不自己 dismiss。
+/// 容器契约与旧 BearyLoginViewController 相同：onLoggedIn／onCancelled
+/// 两个回调＋loggedInIsNew 标志，本页不自己 dismiss。
 /// 邮箱登录走 BearyEmailLoginViewController（单独一页，本页 present）；
 /// Apple／Google／Passkey 登录都在本页直做（Passkey 走平台验证器；Google 走 GoogleSignIn SDK＋服务端验签）
 /// （#2061 排队尾），按钮先给「即将推出」提示；手机号登录不做（Li 定）。
@@ -27,7 +27,6 @@ final class BearyWelcomeViewController: UIViewController {
 
     var onLoggedIn: ((String?) -> Void)?
     var onCancelled: (() -> Void)?
-    var onGuestMode: (() -> Void)?
     var loggedInIsNew = false
 
     /// 左边缘右滑返回控制器强持有（transitioningDelegate 弱引用，present 期间
@@ -52,8 +51,6 @@ final class BearyWelcomeViewController: UIViewController {
     private var appleButton: ASAuthorizationAppleIDButton!
     private let googleButton = BearyHit44Button()
     private let passkeyButton = BearyHit44Button()
-    /// 游客入口：三枚胶囊下面的小字链接（2026-12-01 Li 定：右下角改 Passkey 后游客挪到这里）。
-    private let guestLinkButton = UIButton(type: .custom)
     private let legalLabel = UITextView()
     private let grabberButton = UIButton()
     /// 取消钮（仅已有登录会话时显示，见 buildCancelButton）。
@@ -334,15 +331,6 @@ final class BearyWelcomeViewController: UIViewController {
         socialRow.addArrangedSubview(passkeyButton)
         // 两枚胶囊等宽（Google 与 Passkey 同款）；Apple 钮占行宽 44%，见 installAppleButton。
         googleButton.widthAnchor.constraint(equalTo: passkeyButton.widthAnchor).isActive = true
-
-        // 游客入口：社交行下面的小字链接（点按即游客态，与旧游客钮同一回调）。
-        guestLinkButton.translatesAutoresizingMaskIntoConstraints = false
-        guestLinkButton.setTitle(NSLocalizedString("login.welcome.guest_continue", comment: ""), for: .normal)
-        guestLinkButton.setTitleColor(BearyColors.gray, for: .normal)
-        guestLinkButton.titleLabel?.font = BearyDynamicType.captionFont()
-        guestLinkButton.accessibilityLabel = NSLocalizedString("login.welcome.guest_continue", comment: "")
-        guestLinkButton.addTarget(self, action: #selector(guestButtonTapped), for: .touchUpInside)
-        loginStack.addArrangedSubview(guestLinkButton)
 
         configureLegalLine()
         loginStack.addArrangedSubview(legalLabel)
@@ -1012,10 +1000,6 @@ final class BearyWelcomeViewController: UIViewController {
                 strongSelf.googleLogin(idToken: cred.idToken, fullName: cred.fullName, confirmCancel: true)
             },
         ])
-    }
-
-    @objc private func guestButtonTapped() {
-        onGuestMode?()
     }
 
     // MARK: - Passkey 登录（平台验证器，RP teddyhn.com；服务端 2026-12-01 已上线）

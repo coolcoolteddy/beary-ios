@@ -16,7 +16,7 @@ import Network
 enum BearyLocalBucket {
     static func bucket(userId: Int?) -> String {
         if let id = userId { return "\(id)" }
-        return "guest"
+        return "local"
     }
 
     /// 上次已知登录用户 id（仅作冷启动桶提示）。
@@ -31,10 +31,10 @@ enum BearyLocalBucket {
 
     /// 账号隔离：身份确认后的缓存桶（原 BearyFeedCache.confirmedBucket 同口径）。
     /// - currentUser 已立（vault 恢复或 /me 回包均算确认）：本号桶。
-    /// - currentUser 为 nil 且 /me 已回包确认（游客）：guest 桶。
+    /// - currentUser 为 nil 且 /me 已回包确认（未登录）：local 桶。
     /// - currentUser 为 nil 且 /me 未回包、本地有旧号：nil——身份未知，
     ///   绝不用旧号桶渲染，调用方显中性加载态、等 /me 回包后重调。
-    /// - currentUser 为 nil 且 /me 未回包、本地无旧号：guest 桶（无私密数据可漏）。
+    /// - currentUser 为 nil 且 /me 未回包、本地无旧号：local 桶（无私密数据可漏）。
     static func confirmedBucket() -> String? {
         if let id = SessionManager.shared.currentUser?.id { return bucket(userId: id) }
         if SessionManager.shared.identityResolved { return bucket(userId: nil) }
@@ -1433,7 +1433,7 @@ final class BearyImageLoader {
     private var generations: [String: UInt64] = [:]
 
     private func bucketName(_ bucket: Int?) -> String {
-        bucket.map(String.init) ?? "guest"
+        bucket.map(String.init) ?? "local"
     }
 
     private func generation(for bucket: Int?) -> UInt64 {
@@ -1503,7 +1503,7 @@ final class BearyImageLoader {
     }
 
     /// 账号隔离 4 号：当前账号（容器 onUserChanged 写入）。缓存键与磁盘
-    /// 目录均含该维度，未登录为 nil 时走 guest 桶，与任何账号桶互不命中。
+    /// 目录均含该维度，未登录为 nil 时走 local 桶，与任何账号桶互不命中。
     /// 第七轮 #6：NSLock 保护——loadDetailed 入口、后台预热与 setAccount
     /// 跨线程读写同一份账号 id，旧普通 var 在切号瞬间会读到新旧混杂值。
     private let accountLock = NSLock()
@@ -1596,7 +1596,7 @@ final class BearyImageLoader {
     }
 
     // S10 磁盘缓存：目录 = 系统 caches 目录下的 BearyImageCache/<账号> 子目录
-    //（账号隔离 4 号：未登录为 guest 桶；同 URL 在不同账号桶下键不同，
+    //（账号隔离 4 号：未登录为 local 桶；同 URL 在不同账号桶下键不同，
     // 绝不跨账号命中；旧版无子目录的缓存文件自然失效、不再被读到）。
     // 键 = URL 字符串的 SHA256 十六进制（CryptoKit，系统框架）；存的是网络
     // 返回的原始字节，与下采样参数无关，同一 URL 的完整图与下采样图共用
@@ -1609,7 +1609,7 @@ final class BearyImageLoader {
     /// currentAccountId——切号夹在请求与回包之间时不再写进新号桶。
     private func diskFileURL(for url: URL, bucket: Int?) -> URL? {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let bucket = bucket.map(String.init) ?? "guest"
+        let bucket = bucket.map(String.init) ?? "local"
         let key = BearyCrypto.sha256Hex(url.absoluteString)
         return caches.appendingPathComponent("BearyImageCache").appendingPathComponent(bucket).appendingPathComponent(key)
     }
@@ -1782,7 +1782,7 @@ final class BearyImageLoader {
     private func enforceDiskCacheCap(bucket: Int?, writtenDelta: Int64) {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
 
-        let bucketName = bucket.map(String.init) ?? "guest"
+        let bucketName = bucket.map(String.init) ?? "local"
 
         let dir = caches.appendingPathComponent("BearyImageCache").appendingPathComponent(bucketName)
 
@@ -1807,13 +1807,13 @@ final class BearyImageLoader {
         diskCacheTracker.recordSwept(bucket: bucketName, total: swept.imageTotal)
     }
 
-    /// 内存键：账号隔离 4 号——键首含账号维度（未登录为 guest），同 URL
+    /// 内存键：账号隔离 4 号——键首含账号维度（未登录为 local），同 URL
     /// 在不同账号下绝不互通；下采样时后缀下采样宽度，避免下采样图占用
     /// 完整图的内存键、后续完整请求误取缩略图。
     /// 第七轮 #6：bucket 由调用方传入——入口单次快照后整条链路用同一
     /// 个值，不再在键生成处重读当前账号（切号瞬间会读到新旧混杂值）。
     private func memoryKey(for url: URL, downsampleToWidth: CGFloat?, bucket: Int?) -> NSString {
-        let bucket = bucket.map(String.init) ?? "guest"
+        let bucket = bucket.map(String.init) ?? "local"
         if let width = downsampleToWidth {
             return "\(bucket)|\(url.absoluteString)|downsample:\(width)" as NSString
         }
@@ -2651,7 +2651,7 @@ final class BearyImagePrefetcher {
             lock.unlock()
             return
         }
-        let bucketKey = BearyImageLoader.shared.currentAccountId.map(String.init) ?? "guest"
+        let bucketKey = BearyImageLoader.shared.currentAccountId.map(String.init) ?? "local"
         lock.lock()
         if warmedBucketKey != bucketKey {
             warmed.removeAll()
@@ -5991,13 +5991,13 @@ enum BearyReportedStore {
     private static var accountChangeObserver: NSObjectProtocol?
 
     /// 当前桶：调用时现取 SessionManager.currentUser 的 id，不经调用点传 uid，
-    /// 故旧调用点签名不动；无登录态（游客/退出）走独立 guest 桶，与任何登录
-    /// 账号桶互不命中（uid 为数字串，guest 不可能撞号）。
+    /// 故旧调用点签名不动；无登录态（未登录/退出）走独立 local 桶，与任何登录
+    /// 账号桶互不命中（uid 为数字串，local 不可能撞号）。
     private static func currentBucket() -> String {
         if let id = SessionManager.shared.currentUser?.id {
             return String(id)
         }
-        return "guest"
+        return "local"
     }
 
     private static func key(for bucket: String) -> String {
@@ -6053,7 +6053,7 @@ enum BearyReportedStore {
 /// 作者举报我不影响我看作者）。与 BearyReportedStore（按篇）同口径：
 /// 按账号分桶、本地播种、无服务端拉取端点（服务端真相源是列表 SQL 过滤，
 /// 见后端 diff；本集只用于即时隐藏与单点入口同步比对，点按路径不发网络）。
-/// 旧单键不迁移、不删除；换号/退出靠桶切换防漏，guest 桶永不命中（举报须登录）。
+/// 旧单键不迁移、不删除；换号/退出靠桶切换防漏，local 桶永不命中（举报须登录）。
 enum BearyReportedUserStore {
     private static let baseKey = "beary.reportedUserIds"
     private static var cached: Set<Int>?
@@ -6064,7 +6064,7 @@ enum BearyReportedUserStore {
         if let id = SessionManager.shared.currentUser?.id {
             return String(id)
         }
-        return "guest"
+        return "local"
     }
 
     private static func key(for bucket: String) -> String {
@@ -6155,13 +6155,13 @@ enum BearyBlockedStore {
     private static var accountChangeObserver: NSObjectProtocol?
 
     /// 当前桶：调用时现取 SessionManager.currentUser 的 id，不经调用点传 uid，
-    /// 故旧调用点签名不动；无登录态（游客/退出）走独立 guest 桶，与任何登录
-    /// 账号桶互不命中（uid 为数字串，guest 不可能撞号）。
+    /// 故旧调用点签名不动；无登录态（未登录/退出）走独立 local 桶，与任何登录
+    /// 账号桶互不命中（uid 为数字串，local 不可能撞号）。
     private static func currentBucket() -> String {
         if let id = SessionManager.shared.currentUser?.id {
             return String(id)
         }
-        return "guest"
+        return "local"
     }
 
     private static func key(for bucket: String) -> String {
@@ -6210,10 +6210,9 @@ enum BearyBlockedStore {
     }
 
     /// 共享拉黑作者判定（2026-11-22：详情／搜索／SceneDelegate 三处逐字相同实现合一处）。
-    /// 口径：游客不承接拉黑表、无作者 id 不命中、作者本人永不命中；其余查拉黑表。
+    /// 口径：无作者 id 不命中、作者本人永不命中；其余查拉黑表。
     /// 举报用户同口径（#2043）：已举报作者同样命中——举报后其日记立刻从举报人眼前消失。
     static func isBlockedAuthor(userId: Int?) -> Bool {
-        if SessionManager.shared.isGuestMode { return false }
         guard let userId = userId else { return false }
         if let viewerId = SessionManager.shared.currentUser?.id, viewerId == userId { return false }
         return isBlocked(userId) || BearyReportedUserStore.isReportedUser(userId)

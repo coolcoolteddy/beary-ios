@@ -2981,20 +2981,12 @@ class BearyTimelineViewController: UIViewController {
 
     /// 写一笔行显隐（2026-12-01 Li 定：游客态隐藏写日记入口）。
     /// 口径与容器 FAB 一致（isComposeEntryAllowedByLoginState 的同款判断，
-    /// 本文件不直接读容器）：显式游客恒藏；被动未登录（401／退出）在身份
-    /// 确认后藏；冷启动首个 /me 未回包前不断定，保持旧态防闪烁。
+    /// 本地免登（2026-12-07 Li 定）：写一笔行常显——未登录也能写日记，
+    /// 草稿存本地 -1 桶；发布仍走服务端，编辑器内发布时未登录会走登录门。
     /// 写一笔行在当日面板第 0 组占 1 行，显隐即增/删该行：分区已建起时
     /// 重载第 0 组；分区尚未建起（未选日）时只改标志，后续建分区即按新态行数渲染。
     private func updateInlineComposerVisibility() {
-        let hidden: Bool
-        if SessionManager.shared.isGuestMode {
-            hidden = true
-        } else if SessionManager.shared.isLoggedIn {
-            hidden = false
-        } else {
-            hidden = SessionManager.shared.identityResolved
-        }
-        let shouldShow = !hidden
+        let shouldShow = true
         guard shouldShow != composerRowVisible else { return }
         // 行数快照：显隐翻转前第 0 分区的已渲染行数（条目数＋旧写一笔行），
         // 供分区重载核对——/me 回包等异步回调里翻转时，若当日回包／删帖批
@@ -6323,7 +6315,14 @@ class BearyTimelineViewController: UIViewController {
                         }
                     }
                 case .failure(let error):
-                    strongSelf.dayState = .failed
+                    // 本地免登：从未登录过时当日拉取 401 只是无会话——不显“加载失败”，
+                    // 按空日正常渲染（写一笔行仍在）；会话过期时保留 .failed。
+                    if !SessionManager.shared.isLoggedIn && !SessionManager.shared.hasPriorSession {
+                        strongSelf.dayEntries = []
+                        strongSelf.dayState = .loaded
+                    } else {
+                        strongSelf.dayState = .failed
+                    }
                     strongSelf.updateInlineComposerDay()
                 }
                 // M2：同日刷新（clear:false）只重载当日面板分区，不整表 reloadData。
@@ -6607,7 +6606,9 @@ class BearyTimelineViewController: UIViewController {
         // 覆盖时间线；背景空态只在时间线与当日面板双双无行时出现。
         let sections = currentSections()
         let hasRows = sections.contains { !$0.entries.isEmpty }
-        let isLoginEmpty = (timelineState == .failed && timelineUnauthorized && timelineEntries.isEmpty)
+        // 本地免登：从未登录过时 401 不是登录墙——不显登录空态；会话过期
+        //（保管库仍有账号）时保留登录空态。
+        let isLoginEmpty = (timelineState == .failed && timelineUnauthorized && timelineEntries.isEmpty && SessionManager.shared.hasPriorSession)
         var newBackgroundKind = "none"
         if (timelineState == .loading || identityPendingFirstLoad) && timelineEntries.isEmpty && !hasRows {
             // 双图标互斥（另一向）：自定义下拉刷新进行中由 pullView 图标独占
@@ -6631,6 +6632,13 @@ class BearyTimelineViewController: UIViewController {
                     self?.onRequireLogin?()
                 }, iconName: "icon_calendar", kind: .login)
                 newBackgroundKind = "login"
+            } else if !SessionManager.shared.isLoggedIn && !SessionManager.shared.hasPriorSession {
+                // 本地免登：从未登录过时首屏 401 只是无会话——不显“加载失败”，
+                // 走正常空态（写一篇），与 .loaded 空态同款。
+                tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.empty.title", comment: ""), subtitle: nil, actionTitle: NSLocalizedString("timeline.empty.action", comment: ""), action: { [weak self] in
+                    self?.onCompose?()
+                }, iconName: "icon_diary")
+                newBackgroundKind = "empty"
             } else {
                 // W10：加载失败空态副标题为「检查网络连接后重试」（G1-12：标题已说“加载失败”，副标题不再逐字重复）。
                 tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.load_failed_title", comment: ""), subtitle: NSLocalizedString("timeline.load_failed_retry", comment: ""), actionTitle: NSLocalizedString("common.retry", comment: ""), action: { [weak self] in

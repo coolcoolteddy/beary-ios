@@ -49,18 +49,12 @@ final class SessionManager {
     /// 测试权益；开发者覆盖仍走 effectivePlus）。全仓 Plus 判定都应读这里，
     /// 不再各处拼 effectivePlus(currentUser?.plus == true)。
     var isPlus: Bool { BearyPlusGate.isRealPlus(user: currentUser) }
-    /// 游客模式（只读）：用户在登录页点“先逛逛”进入的无账号浏览态，只能看公开日记。
-    /// 持久化在 UserDefaults（bearyGuestMode）：重开 App 恢复游客态，FAB 继续隐藏；
-    /// 登录成功与显式退出时清零（登录用户正常显示 FAB）。退出后重进游客走 enterGuestMode
-    /// 重新置真，不靠旧标记残留。
-    /// 游客态与未登录态的区别：未登录可能是会话过期等被动状态，游客是用户主动选的浏览态；
-    /// 容器据此决定顶栏（只留登录）、FAB（隐藏）、受限动作（走登录提示 Sheet 而非直弹登录页）。
-    var isGuestMode: Bool {
-        get { UserDefaults.standard.bool(forKey: Self.guestModeDefaultsKey) }
-        set { UserDefaults.standard.set(newValue, forKey: Self.guestModeDefaultsKey) }
-    }
-    /// 游客模式的 UserDefaults 键（见 isGuestMode）。
-    private static let guestModeDefaultsKey = "bearyGuestMode"
+    /// 本地免登（2026-12-07 Li 定）：未登录时本地分桶（草稿／图片等）用的账号 id。
+    /// 服务端用户 id 恒为正数，-1 永不撞号；登录后 setAccount 迁移时把 -1 桶并入真号桶。
+    static let localAccountId = -1
+    /// 是否曾在本设备登录过（保管库非空）。显式退出会清库，401 不清。
+    /// 未登录且从未登录过时，401 只是“无会话”，不是“会话丢了”，不弹登录门。
+    var hasPriorSession: Bool { BearyAccountVault.shared.loadSingle() != nil }
     /// 64 包反馈修（第 17 项）：本地有效会话 cookie（teddy_session 且未过期）——
     /// 首帧缓存态依据，同步读存储、不发网络；后台 refreshMe 验出 401 才切游客态。
     /// 注意：只判断 cookie 存在与过期，不证明服务端会话仍有效，401 回来即纠正。
@@ -130,7 +124,7 @@ final class SessionManager {
     /// （refreshMe/signOutLocally）只在主
     /// 线程执行：非主线程调用时整段重派到主线程再跑（主队列 FIFO 保序）；
     /// 所有网络回调（fetchMe、隔离预检、隔离登出、401 回调）先跳回主线
-    /// 程再写 currentUser/authUnknown/sessionGeneration/meSeq/isGuestMode。
+    /// 程再写 currentUser/authUnknown/sessionGeneration/meSeq。
     /// 此前只有 notifyUserChanged 走了主线程，回调本体直接写状态——后台
     /// 线程与主线程双写是本改造要收掉的口。读方（各页读 currentUser）
     /// 不动；meSeq/userId/epoch 守卫全部保留，见各方法内注释。
@@ -319,10 +313,6 @@ final class SessionManager {
                 self.currentUser = user
                 self.api.setAuthAccountId(user?.id)
             }
-                // 游客模式结束：登录成功即不再是游客（容器随后恢复完整 chrome）。
-                if user != nil {
-                    self.isGuestMode = false
-                }
                 // 单账号快照：每次 /me 成功都把当前 cookie token 与用户信息
                 // 写进钥匙串保管库（单账号槽位）。冷启动的老账号由此
                 // 自动进库，无需迁移。
@@ -444,7 +434,6 @@ final class SessionManager {
         api.setAuthAccountId(nil)
         currentUser = nil
         authUnknown = false
-        isGuestMode = false
         notifyUserChanged(nil)
     }
 

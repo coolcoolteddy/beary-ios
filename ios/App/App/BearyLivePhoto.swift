@@ -180,7 +180,7 @@ final class BearyLivePhotoLoader {
         if let id = BearyImageLoader.shared.currentAccountId {
             return String(id)
         }
-        return "guest"
+        return "local"
     }
 
     private func memoryKey(bucket: String, liveKey: String) -> NSString {

@@ -753,7 +753,7 @@ enum BearyTagCache {
 
     static func bucket(userId: Int?) -> String {
         if let id = userId { return "\(id)" }
-        return "guest"
+        return "local"
     }
 
     static func lastKnownUserId() -> Int? {

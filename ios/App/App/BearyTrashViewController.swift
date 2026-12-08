@@ -284,7 +284,8 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         if SessionManager.shared.currentUser?.id != nil {
             loadFirstPage()
         } else {
-            trashLoginEmpty = true
+            // 本地免登：从未登录过时不显登录空态，走正常空态；会话过期时保留登录空态。
+            trashLoginEmpty = SessionManager.shared.hasPriorSession
             renderStateViews()
         }
     }
@@ -593,6 +594,19 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
                     self.silentRefreshTrash()
                 }
             }
+            return
+        }
+        // 本地免登：从未登录过时回收站没有服务端内容——不发网络首拉（401 只会
+        // 弹出登录空态），直接按本地空桶渲染正常空态；会话过期时仍走网络首拉，
+        // 401 保留登录空态。
+        if !SessionManager.shared.hasPriorSession {
+            trashLoading = false
+            trashFirstLoadFailed = false
+            trashLoginEmpty = false
+            trashStaleEmpty = false
+            trashHasMore = false
+            trashItems = []
+            renderStateViews()
             return
         }
         loadFirstPageFromNetwork()

@@ -771,10 +771,13 @@ final class BearyAccountLoadStalenessTests: XCTestCase {
 // MARK: - 第 18 项测试替身（test doubles，见节首说明）
 
 /// 生产 SessionManager（SessionManager.swift，不进测试 target）的最小口径：
-/// 只含 BearyEntrySync / BearyDiaryPin 用到的 shared + currentUser。
+/// 只含 BearyEntrySync / BearyDiaryPin / BearyDraftFiles / BearyDraftSync 用到的
+/// shared + currentUser + localAccountId。localAccountId 须与生产值（-1）一致，
+/// 否则本地桶迁移／同步守卫的测试走错桶。
 /// 登录/切号/持久化等行为不在此替身内；测试直接置 currentUser 模拟切号。
 final class SessionManager {
     static let shared = SessionManager()
+    static let localAccountId = -1
     var currentUser: MeUser?
 }
 
