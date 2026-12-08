@@ -887,11 +887,10 @@ enum BearyConnectivity {
 /// 界面以下次拉取为准对齐；只有传输层失败（.network）才保留并停链等下次。
 enum BearyOfflineOutbox {
     struct QueuedWrite: Codable {
-        var kind: String // like / bookmark / follow / pin
+        var kind: String // like / follow / pin
         var entryId: String?
         var userId: Int?
         var liked: Bool?
-        var bookmarked: Bool?
         var followTarget: String? // following / mutual / followedBy / none
         var pinned: Bool?
         var enqueuedAtMs: Int
@@ -912,16 +911,11 @@ enum BearyOfflineOutbox {
     }
 
     static func enqueueLike(entryId: String, liked: Bool) {
-        enqueue(QueuedWrite(kind: "like", entryId: entryId, userId: nil, liked: liked, bookmarked: nil, followTarget: nil, pinned: nil, enqueuedAtMs: nowMs()))
+        enqueue(QueuedWrite(kind: "like", entryId: entryId, userId: nil, liked: liked, followTarget: nil, pinned: nil, enqueuedAtMs: nowMs()))
     }
-
-    static func enqueueBookmark(entryId: String, bookmarked: Bool) {
-        enqueue(QueuedWrite(kind: "bookmark", entryId: entryId, userId: nil, liked: nil, bookmarked: bookmarked, followTarget: nil, pinned: nil, enqueuedAtMs: nowMs()))
-    }
-
 
     static func enqueuePin(entryId: String, pinned: Bool) {
-        enqueue(QueuedWrite(kind: "pin", entryId: entryId, userId: nil, liked: nil, bookmarked: nil, followTarget: nil, pinned: pinned, enqueuedAtMs: nowMs()))
+        enqueue(QueuedWrite(kind: "pin", entryId: entryId, userId: nil, liked: nil, followTarget: nil, pinned: pinned, enqueuedAtMs: nowMs()))
     }
 
     static func flush() {
@@ -1019,20 +1013,6 @@ enum BearyOfflineOutbox {
             guard let entryId = write.entryId, let liked = write.liked else { completion(.drop); return }
             BearyAPI.shared.toggleLike(id: entryId, liked: liked) { result in
                 completion(outcome(of: result))
-            }
-        case "bookmark":
-            guard let entryId = write.entryId, let target = write.bookmarked else { completion(.drop); return }
-            // 收藏是盲 toggle：先拉一次当前态，已是目标态即不用发。
-            BearyAPI.shared.fetchEntry(id: entryId) { fetch in
-                switch fetch {
-                case .success(let entry):
-                    if entry.bookmarkedByMe == target { completion(.drop); return }
-                    BearyAPI.shared.toggleBookmark(id: entryId) { result in
-                        completion(outcome(of: result))
-                    }
-                case .failure(let err):
-                    completion(outcome(of: Result<Entry, APIError>.failure(err)))
-                }
             }
         case "pin":
             guard let entryId = write.entryId, let pinned = write.pinned else { completion(.drop); return }
@@ -3972,24 +3952,13 @@ struct LikeResponse: Decodable {
     var count: Int?
 }
 
-struct BookmarkResponse: Decodable {
-    var ok: Bool?
-    var bookmarked: Bool?
-}
-
 /// 乐观计数共享协议（第十五遍第 7 条）：确认态快照＋代次校验＋失败回滚。
 /// 详情／卡片／个人页／许愿墙此前各写一套，现共用同一小 helper；
 /// 各页的合并时机（详情整 Entry 合并 vs 卡片逐字段同步）各留自己的。
 /// 点赞计数的确认态用 `BearyLikeState`（liked＋count），投票用
-/// `BearyVoteState`（vote＋up＋down），收藏用 `BearyBookmarkState`
-///（bookmarked＋count；2026-12-05 三套审查 L-03 起收藏数随图标显示，须与点赞同款乐观计数）。
+/// `BearyVoteState`（vote＋up＋down）。
 struct BearyLikeState: Equatable {
     var liked: Bool
-    var count: Int
-}
-
-struct BearyBookmarkState: Equatable {
-    var bookmarked: Bool
     var count: Int
 }
 
@@ -4474,12 +4443,6 @@ extension BearyAPI {
     func toggleLike(id: String, liked: Bool, completion: @escaping (Result<LikeResponse, APIError>) -> Void) {
         let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         request("/beary/api/entries/\(safe)/like", method: liked ? "POST" : "DELETE", completion: completion)
-    }
-
-    /// 收藏开关：POST 一次即取反；仅已公开日记可用。
-    func toggleBookmark(id: String, completion: @escaping (Result<BookmarkResponse, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        request("/beary/api/entries/\(safe)/bookmark", method: "POST", completion: completion)
     }
 
     /// 回应：POST 同一 emote 即撤下；响应带聚合后的 emotes，前端一律以它覆盖。

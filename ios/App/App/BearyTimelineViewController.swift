@@ -1251,6 +1251,37 @@ final class BearyTimelineCell: UITableViewCell {
         ])
         return sv
     }()
+    /// 置顶标识行（卡片最上方，卡片同款）：官方 icon_pin 15（模板图＋deepOrangeText tint）
+    /// ＋ 12 semibold 文案“置顶”；非置顶整组隐藏，不留空行（UIStackView 自动塌掉）。
+    private let pinIconView: UIImageView = {
+        let v = UIImageView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.image = BearyFeedIconCache.image(named: "icon_pin", pointSize: 15)
+        v.tintColor = BearyColors.deepOrangeText
+        v.contentMode = .scaleAspectFit
+        return v
+    }()
+
+    private let pinLabel: UILabel = {
+        let l = UILabel()
+        l.translatesAutoresizingMaskIntoConstraints = false
+        l.font = BearyDynamicType.captionSemiboldFont()
+        l.adjustsFontForContentSizeCategory = true
+        l.textColor = BearyColors.deepOrangeText
+        l.text = "置顶"
+        return l
+    }()
+
+    private lazy var pinRow: UIStackView = {
+        let st = UIStackView(arrangedSubviews: [pinIconView, pinLabel])
+        st.translatesAutoresizingMaskIntoConstraints = false
+        st.axis = .horizontal
+        st.spacing = BearySpace.xs
+        st.alignment = .center
+        st.isHidden = true
+        return st
+    }()
+
     private let footStack = UIStackView()
     private var thumbsHeightConstraint: NSLayoutConstraint?
     private weak var cardStackReference: UIStackView?
@@ -1438,13 +1469,14 @@ final class BearyTimelineCell: UITableViewCell {
         // 批 E 补漏：位置行落点 = 图片条 → 引用卡 → 位置行 → 足行（操作行一带），与卡片
         // “图片条之后、操作行之前”同序；图片条后的动态间距（configure 内按有图
         // 9 / 无图 0）现为图片条→引用卡间距，位置行隐藏时栈自动塌掉不留空行。
-        let cardStack = UIStackView(arrangedSubviews: [metaStack, titleLabel, contentLabel, thumbsScrollView, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
+        let cardStack = UIStackView(arrangedSubviews: [pinRow, metaStack, titleLabel, contentLabel, thumbsScrollView, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
         cardStack.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.spacing = 0
         // 时间行→正文 0：28pt 高的时间行已把 13pt 时间字垂直居中，时间字下方
         // 自带约 9pt 留白，这 9pt 即充当 meta→正文间距；再加 12pt 栈间距是
         // 时间行→正文空白三段之一。
+        cardStack.setCustomSpacing(6, after: pinRow)
         cardStack.setCustomSpacing(0, after: metaStack)
         // 标题→正文 6（2026-11-05 ChatGPT 间距跟进，与卡片/详情一致，#904 为 4）。
         cardStack.setCustomSpacing(6, after: titleLabel)
@@ -1822,6 +1854,7 @@ final class BearyTimelineCell: UITableViewCell {
         stopWeatherLottie()
         weatherIconView = nil
         currentEntry = entry
+        pinRow.isHidden = !entry.isPinned
         for arranged in metaStack.arrangedSubviews {
             metaStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
@@ -2177,9 +2210,8 @@ class BearyTimelineViewController: UIViewController {
     var onDeleteEntry: ((Entry) -> Void)?
     var onQuoteEntry: ((String) -> Void)?
     /// TL-9 详情同款口径：时间线行互动字段在刷新后发生变化时通知容器
-    /// （签名与详情页 onInteractionChanged 完全一致：id、点赞数、是否已赞、
-    /// 是否已收藏、小熊回应列表）。容器接线由总协调收尾。
-    var onInteractionChanged: ((String, Int?, Bool?, Bool?, [EmoteCount]?) -> Void)?
+    /// （id、点赞数、是否已赞、小熊回应列表）。容器接线由总协调收尾。
+    var onInteractionChanged: ((String, Int?, Bool?, [EmoteCount]?) -> Void)?
 
     private enum LoadState {
         case idle
@@ -3758,14 +3790,12 @@ class BearyTimelineViewController: UIViewController {
     /// 113 详情互动同步：详情 onInteractionChanged 此前只推 feed，本方法补时间线一路——
     /// timelineEntries / dayEntries / 日缓存三处模型同改，可见行足数重渲；
     /// 详情侧失败回滚口径不动（本方法只写详情传来的确认值，不参与代次/回滚）。
-    /// 注意：详情回调不带 bookmarkCount（与 feed 同口径），时间线足行收藏数
-    /// 仍靠下次时间线重拉对齐；点赞数/已赞态/回应行可即时同步。
-    func applyInteraction(entryId: String, likeCount: Int?, likedByMe: Bool?, bookmarkedByMe: Bool?, emotes: [EmoteCount]?) {
+    /// 点赞数/已赞态/回应行可即时同步。
+    func applyInteraction(entryId: String, likeCount: Int?, likedByMe: Bool?, emotes: [EmoteCount]?) {
         func patched(_ entry: Entry) -> Entry {
             var copy = entry
             if let value = likeCount { copy.likeCount = value }
             if let value = likedByMe { copy.likedByMe = value }
-            if let value = bookmarkedByMe { copy.bookmarkedByMe = value }
             if let value = emotes { copy.emotes = BearyEmoteOrder.merged(previous: copy.emotes, server: value) }
             return copy
         }
@@ -3807,7 +3837,7 @@ class BearyTimelineViewController: UIViewController {
     /// of the same entry (currentSections can show one id twice). After either
     /// source reloads, copy interaction/publication state into the other source so
     /// a copy whose own reload failed does not stay split from the fresh state.
-    /// Only interaction + publication fields are patched (like/bookmark/emotes/
+    /// Only interaction + publication fields are patched (like/emotes/
     /// isPublic/publishAt/publishedAt); body and images still require a
     /// full reload. Calendar month counts are monthly aggregates that paginated
     /// lists cannot recompute, so they keep syncing via refreshAfterDetailChange's
@@ -3822,8 +3852,6 @@ class BearyTimelineViewController: UIViewController {
             var merged = old
             merged.likeCount = freshEntry.likeCount
             merged.likedByMe = freshEntry.likedByMe
-            merged.bookmarkCount = freshEntry.bookmarkCount
-            merged.bookmarkedByMe = freshEntry.bookmarkedByMe
             // 表情排序批同款：重拉回包不直接覆盖已显示顺序（新贴追加末尾），
             // 否则顺序敏感的互动签名会误触发跨页同步、把刚贴的顶到前面；
             // 回包缺 emotes 字段时保留旧值，不清空。
@@ -3856,7 +3884,7 @@ class BearyTimelineViewController: UIViewController {
             for emote in entry.emotes ?? [] {
                 emoteParts.append("\(emote.emote ?? ""):\(emote.count ?? 0):\(emote.mine ?? false)")
             }
-            snapshot[entryId] = "\(entry.likeCount ?? 0)|\(entry.likedByMe ?? false)|\(entry.bookmarkedByMe ?? false)|\(emoteParts.joined(separator: ","))"
+            snapshot[entryId] = "\(entry.likeCount ?? 0)|\(entry.likedByMe ?? false)|\(emoteParts.joined(separator: ","))"
         }
         return snapshot
     }
@@ -3870,10 +3898,10 @@ class BearyTimelineViewController: UIViewController {
             for emote in entry.emotes ?? [] {
                 emoteParts.append("\(emote.emote ?? ""):\(emote.count ?? 0):\(emote.mine ?? false)")
             }
-            let signature = "\(entry.likeCount ?? 0)|\(entry.likedByMe ?? false)|\(entry.bookmarkedByMe ?? false)|\(emoteParts.joined(separator: ","))"
+            let signature = "\(entry.likeCount ?? 0)|\(entry.likedByMe ?? false)|\(emoteParts.joined(separator: ","))"
             if before[entryId] != signature {
                 fired.insert(entryId)
-                onInteractionChanged?(entryId, entry.likeCount, entry.likedByMe, entry.bookmarkedByMe, entry.emotes)
+                onInteractionChanged?(entryId, entry.likeCount, entry.likedByMe, entry.emotes)
             }
         }
     }
@@ -4986,7 +5014,7 @@ class BearyTimelineViewController: UIViewController {
         let quoteImages = (quote?.images ?? []).joined(separator: ",")
         let quoteDims = (quote?.imgDims ?? [:]).map { "\($0.key):\($0.value.map(String.init).joined(separator: "x"))" }.sorted().joined(separator: ",")
         let quotePart = "\(entry.quoteId ?? "")|\(quote?.id ?? "")|\(quote?.content ?? "")|\(quote?.gone ?? false)|\(quote?.locked ?? false)|\(quote?.isPublic ?? false)|\(quoteImages)|\(quoteDims)|\(quote?.authorName ?? "")|\(quote?.authorAvatar ?? "")|\(quote?.authorHandle ?? "")|\(quote?.visibility ?? "")|\(quote?.publishedAt ?? 0)"
-        return "\(entry.content ?? "")|\(entry.isPublic ?? false)|\(entry.visibility ?? "")|\(entry.likeCount ?? 0)|\(entry.likedByMe ?? false)|\(entry.bookmarkedByMe ?? false)|\(entry.bookmarkCount ?? 0)|\(emoteParts.joined(separator: ","))|\(entry.locationName ?? "")|\(entry.locationDistrict ?? "")|\(images)|\(tagsPart)|\(dims)|\(live)|\(entry.weather ?? "")|\(entry.temperatureC.map(String.init) ?? "")|\(entry.title ?? "")|\(quotePart)|\(entry.authorName ?? "")|\(entry.authorAvatar ?? "")|\(entry.authorPlus ?? 0)|\(entry.mentionedName ?? "")|\(entry.createdAt ?? 0)|\(entry.publishedAt ?? 0)"
+        return "\(entry.content ?? "")|\(entry.isPublic ?? false)|\(entry.visibility ?? "")|\(entry.likeCount ?? 0)|\(entry.likedByMe ?? false)|\(emoteParts.joined(separator: ","))|\(entry.locationName ?? "")|\(entry.locationDistrict ?? "")|\(images)|\(tagsPart)|\(dims)|\(live)|\(entry.weather ?? "")|\(entry.temperatureC.map(String.init) ?? "")|\(entry.title ?? "")|\(quotePart)|\(entry.authorName ?? "")|\(entry.authorAvatar ?? "")|\(entry.authorPlus ?? 0)|\(entry.mentionedName ?? "")|\(entry.createdAt ?? 0)|\(entry.publishedAt ?? 0)"
     }
 
     private func loadTimelineNextPage(manual: Bool = false) {
@@ -6725,6 +6753,12 @@ class BearyTimelineViewController: UIViewController {
     /// 删除走原删除回调同一路（容器确认流程不变）；iPad popover 锚点随迁移删去。
     private func presentTimelineMoreMenu(entry: Entry) {
         var actions: [BearyConfirmSheet.Action] = []
+        // 置顶行（2026-12-07 头全撤：置顶入口由个人页卡片菜单搬来此处；
+        // 时间线行均为本人行；菜单行一律纯文字，图钉只出现在卡片置顶标识上）：
+        // 未置顶显“置顶”，已置顶显“取消置顶”。
+        actions.append(BearyConfirmSheet.Action(title: entry.isPinned ? "取消置顶" : "置顶", style: .default) { [weak self] in
+            self?.handlePinToggle(entry: entry)
+        })
         actions.append(BearyConfirmSheet.Action(title: "编辑内容", style: .default) { [weak self] in
             self?.onEditEntry?(entry)
         })
@@ -6740,6 +6774,193 @@ class BearyTimelineViewController: UIViewController {
         // 审计-时间线：present 前统一守卫，已有弹窗时不叠页（筛子呈现留给 11b 气泡，本支不动）。
         guard presentedViewController == nil else { return }
         BearyConfirmSheet.show(from: self, title: "", message: nil, actions: actions)
+    }
+
+
+    // MARK: - 日记置顶（单槽位，乐观更新总口径；2026-12-07 由个人页卡片菜单搬来）
+
+    /// 置顶在途锁：一次只发一个置顶请求，防连点。
+    private var pinBusy = false
+
+    /// 时间线三处模型里的全部副本（首屏／当日面板／日缓存）——置顶记忆
+    /// （existingPinnedId / 旧置顶篇查找）以它为准。
+    private var allPinEntries: [Entry] {
+        timelineEntries + dayEntries + dayEntriesCache.values.flatMap { $0 }
+    }
+
+    /// 菜单置顶入口：只对本人篇；已有另一置顶篇时先弹替换确认，取消则什么都不做、
+    /// 不调接口、不改本地态；无旧置顶时直接置顶；已置顶篇点按即取消置顶（不弹确认）。
+    /// 1.0 上线期第二篇起点按只弹 coming-soon toast（见 BearyPlusGate.requirePlus）。
+    private func handlePinToggle(entry: Entry) {
+        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        guard BearyDiaryPin.isOwn(entry) else { return }
+        guard !pinBusy else { return }
+        if entry.isPinned {
+            performPinToggle(entry: entry, pinning: false, previousPinnedId: nil)
+        } else if let oldId = BearyDiaryPin.existingPinnedId(excluding: entryId, in: allPinEntries) {
+            // 第二篇起是 Plus 档。1.0 上线期默认非 Plus，点按只弹 coming-soon
+            // toast；Plus 上线后走原替换确认（真实 Plus／非 Plus 确认后服务端兜底）。
+            let confirmAndPin = { [weak self] in
+                guard let self = self else { return }
+                BearyDiaryPin.confirmReplacement(from: self) { [weak self] confirmed in
+                    guard confirmed else { return }
+                    self?.performPinToggle(entry: entry, pinning: true, previousPinnedId: oldId)
+                }
+            }
+            if BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: view, fallback: confirmAndPin) {
+                confirmAndPin()
+            }
+        } else {
+            performPinToggle(entry: entry, pinning: true, previousPinnedId: nil)
+        }
+    }
+
+    private func performPinToggle(entry: Entry, pinning: Bool, previousPinnedId: String?) {
+        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        // 第九轮 01：发起时捕获账号，回包先复核仍是同一账号——切号后旧号的
+        // 置顶回包不得改新号页面的列表与置顶记忆。
+        let requestAccountId = SessionManager.shared.currentUser?.id
+        pinBusy = true
+        let originalTarget = entry
+        let originalPrevious = previousPinnedId.flatMap { id in allPinEntries.first(where: { $0.id == id }) }
+        var optimistic = entry
+        optimistic.pinned = pinning ? 1 : 0
+        optimistic.pinnedAt = pinning ? Date.nowMs : nil
+        updatePinInModels(entry: optimistic)
+        if let prev = originalPrevious {
+            var cleared = prev
+            cleared.pinned = 0
+            cleared.pinnedAt = nil
+            updatePinInModels(entry: cleared)
+        }
+        if BearyConnectivity.isOffline {
+            // 无网：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
+            // pinBusy 复位，否则置顶钮永久卡住。旧置顶篇的清除由服务端
+            // 单槽位语义兜底（新置顶成功即旧篇失置顶），不另排一条。
+            pinBusy = false
+            BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
+            BearyToast.show(in: view, message: NSLocalizedString("offline.toast.queued", comment: ""))
+            return
+        }
+        let completion: (Result<BearyAPI.PinResponse, APIError>) -> Void = { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                strongSelf.pinBusy = false
+                guard SessionManager.shared.currentUser?.id == requestAccountId else { return }
+                switch result {
+                case .success(let resp):
+                    var updated = optimistic
+                    if let pinned = resp.pinned { updated.pinned = pinned ? 1 : 0 }
+                    if let pinnedAt = resp.pinnedAt { updated.pinnedAt = pinnedAt } else if !pinning { updated.pinnedAt = nil }
+                    if updated.isPinned {
+                        // 第九轮 06：成功后以本次置顶为准统一整页状态——服务端单槽位，
+                        // 本次置顶成功即表示目标篇是唯一置顶篇，把列表里其他残留的
+                        // 置顶标识一并清掉（旧记忆缺失／并发残留都收敛到这里）。
+                        strongSelf.clearOtherPinnedEntries(except: entryId)
+                    }
+                    strongSelf.updatePinInModels(entry: updated)
+                    BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
+                case .failure(let err):
+                    if case .network = err {
+                        // 在途中断网：意图落盘排队，不回滚，先行态保留；
+                        // 联网后补发最后一次。
+                        BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
+                        BearyToast.show(in: strongSelf.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
+                    } else {
+                        strongSelf.updatePinInModels(entry: originalTarget)
+                        if let prev = originalPrevious {
+                            strongSelf.updatePinInModels(entry: prev)
+                        }
+                        if case .unauthorized = err {
+                            // 401 对齐通用规则（数据同步审阅 c）：只回滚，不弹 toast、
+                            // 不摇头——全局 onUnauthorized 已清态并走统一登录门。
+                        } else {
+                            // 回滚前复核一次：服务端若已是目标态（回包丢了／别处
+                            // 已写），静默保留成功态，不回滚、不提示；否则回滚＋
+                            // 原失败反馈。
+                            BearyRollbackRefetch.refetch(
+                                fetch: { completion in BearyAPI.shared.fetchEntry(id: entryId, completion: completion) },
+                                matches: { $0.isPinned == pinning }
+                            ) { [weak strongSelf] server in
+                                guard let strongSelf = strongSelf,
+                                      SessionManager.shared.currentUser?.id == requestAccountId else { return }
+                                if let server = server {
+                                    var updated = optimistic
+                                    updated.pinned = server.isPinned ? 1 : 0
+                                    updated.pinnedAt = server.pinnedAt
+                                    if updated.isPinned {
+                                        strongSelf.clearOtherPinnedEntries(except: entryId)
+                                    }
+                                    strongSelf.updatePinInModels(entry: updated)
+                                    BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
+                                    // 复核成功即静默保留成功态（审阅 #6「不提示」）：
+                                    // 成功 toast 是正常回包路径的反馈，复核路径不补。
+                                } else {
+                                    strongSelf.updatePinInModels(entry: originalTarget)
+                                    if let prev = originalPrevious {
+                                        strongSelf.updatePinInModels(entry: prev)
+                                    }
+                                    BearyToast.show(in: strongSelf.view, message: BearyDiaryPin.errorMessage(for: err, pinning: pinning))
+                                    // 可见行摇头（下一 runloop 再取，布局落定后才找得到行）。
+                                    DispatchQueue.main.async {
+                                        strongSelf.shakeVisibleTimelinePublishButton(entryId: entryId)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if pinning {
+            BearyAPI.shared.pinEntry(id: entryId, completion: completion)
+        } else {
+            BearyAPI.shared.unpinEntry(id: entryId, completion: completion)
+        }
+    }
+
+    /// 第九轮 06：清掉除目标篇外所有列表里的置顶标识。服务端单槽位，
+    /// 一次置顶成功即表示目标篇是唯一置顶篇；旧记忆缺失或并发残留导致的
+    /// 多置顶显示都收敛到这里。先快照再清（updatePinInModels 会改三处模型，
+    /// 循环内不直接改正在遍历的表）；同一篇出现在多处时重复清是等值操作，无害。
+    private func clearOtherPinnedEntries(except entryId: String) {
+        let snapshot = allPinEntries
+        for entry in snapshot where entry.id != entryId && entry.isPinned {
+            var cleared = entry
+            cleared.pinned = 0
+            cleared.pinnedAt = nil
+            updatePinInModels(entry: cleared)
+        }
+    }
+
+    /// 只改置顶两字段（pinned / pinnedAt）：三处模型同改、首屏快照写回、
+    /// 可见行重刷（不整表重载、不动滚动位置）。
+    private func updatePinInModels(entry: Entry) {
+        guard let entryId = entry.id else { return }
+        for index in timelineEntries.indices where timelineEntries[index].id == entryId {
+            timelineEntries[index].pinned = entry.pinned
+            timelineEntries[index].pinnedAt = entry.pinnedAt
+        }
+        for index in dayEntries.indices where dayEntries[index].id == entryId {
+            dayEntries[index].pinned = entry.pinned
+            dayEntries[index].pinnedAt = entry.pinnedAt
+        }
+        for key in dayEntriesCache.keys {
+            var list = dayEntriesCache[key] ?? []
+            var changed = false
+            for index in list.indices where list[index].id == entryId {
+                list[index].pinned = entry.pinned
+                list[index].pinnedAt = entry.pinnedAt
+                changed = true
+            }
+            if changed {
+                dayEntriesCache[key] = list
+            }
+        }
+        if let uid = SessionManager.shared.currentUser?.id {
+            BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
+        }
+        reloadVisibleTimelineRow(entryId: entryId)
     }
 
     /// 可见行单行重刷（.none，不播行动画、不重播已有元素动效）：按 currentSections
@@ -6876,6 +7097,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         if hasQuote { height += 72 + 12 }                             // 引用卡（近似）+ 间距
         if hasLocation || hasWeather { height += 18 + 14 }             // 底行（位置左＋天气右，G1-06）+ 间距
         if entry.isMine == true { height += 17 }                      // 编辑行
+        if entry.isPinned { height += 17 + 6 }                       // 置顶标识行 + 间距
         height += 6 + 8  // 栈底 + 列底
         return height
     }
