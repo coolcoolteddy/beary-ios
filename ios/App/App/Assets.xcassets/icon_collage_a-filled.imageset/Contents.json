@@ -1,0 +1,62 @@
+{
+  "images": [
+    {
+      "idiom": "universal",
+      "filename": "icon_collage_a-filled_light@1x.png",
+      "scale": "1x",
+      "template-rendering-intent": "template"
+    },
+    {
+      "idiom": "universal",
+      "filename": "icon_collage_a-filled_light@2x.png",
+      "scale": "2x",
+      "template-rendering-intent": "template"
+    },
+    {
+      "idiom": "universal",
+      "filename": "icon_collage_a-filled_light@3x.png",
+      "scale": "3x",
+      "template-rendering-intent": "template"
+    },
+    {
+      "idiom": "universal",
+      "filename": "icon_collage_a-filled_dark@1x.png",
+      "scale": "1x",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ],
+      "template-rendering-intent": "template"
+    },
+    {
+      "idiom": "universal",
+      "filename": "icon_collage_a-filled_dark@2x.png",
+      "scale": "2x",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ],
+      "template-rendering-intent": "template"
+    },
+    {
+      "idiom": "universal",
+      "filename": "icon_collage_a-filled_dark@3x.png",
+      "scale": "3x",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ],
+      "template-rendering-intent": "template"
+    }
+  ],
+  "info": {
+    "version": 1,
+    "author": "xcode"
+  }
+}
