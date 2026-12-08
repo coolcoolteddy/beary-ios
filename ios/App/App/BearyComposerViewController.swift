@@ -1075,6 +1075,30 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private let bookButton = UIButton(type: .system)
     /// 本次写的日记归属的本 id；nil＝未分类，只活在本次编辑器会话里，退出即忘。
     private var selectedBookId: String?
+    /// 上次用的本：新建默认进上次用的本（Li 2026-12-08 定）；键按账号分，
+    /// 本被删后恢复时校验不到即回未分类；编辑模式不恢复（编辑不改归属）。
+    private func lastUsedBookIdKey(accountId: Int) -> String {
+        return "beary.lastUsedBookId.\(accountId)"
+    }
+
+    private func restoreLastUsedBook() {
+        guard !isEditMode else { return }
+        let accountId = SessionManager.shared.currentUser?.id ?? -1
+        guard let stored = UserDefaults.standard.string(forKey: lastUsedBookIdKey(accountId: accountId)),
+              BearyDiaryBookStore.loadBooks(accountId: accountId).contains(where: { $0.id == stored }) else { return }
+        selectedBookId = stored
+    }
+
+    /// 选本即记一笔：选未分类清掉（下次默认回未分类），新建本建好即记。
+    private func noteLastUsedBook(_ bookId: String?) {
+        let accountId = SessionManager.shared.currentUser?.id ?? -1
+        let key = lastUsedBookIdKey(accountId: accountId)
+        if let bookId = bookId {
+            UserDefaults.standard.set(bookId, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
     /// 底部元信息行（2026-11-18 定位重做，预览 v2）：引用卡下方、@ chips 行与
     /// 标签行上方（2026-11-27 起 @ 与标签行挪到内容栈最末）：定位钮（图钉＋地名，点按重开选地点面板）＋天气 chip
     /// （图标＋天气名＋气温，仅展示、不可点）。无地点时天气 chip 在左下角；
@@ -1607,6 +1631,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
     private func buildTopBar() {
+        // 新建默认进上次用的本：须在菜单建成（bookButton.menu）前恢复，打勾才对得上。
+        restoreLastUsedBook()
         // 玻璃批：顶栏实色 surface 底会盖住 view 的玻璃背板，改 clear 让玻璃透出来；分隔线不动。
         topBar.backgroundColor = UIColor.clear
         topSeparator.backgroundColor = BearyColors.line
@@ -2613,11 +2639,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         var actions: [UIAction] = []
         actions.append(UIAction(title: NSLocalizedString("books.uncategorized", comment: ""), state: selectedBookId == nil ? .on : .off) { [weak self] _ in
             self?.selectedBookId = nil
+            self?.noteLastUsedBook(nil)
             self?.refreshBookMenu()
         })
         for book in books {
             actions.append(UIAction(title: book.name, state: book.id == selectedBookId ? .on : .off) { [weak self] _ in
                 self?.selectedBookId = book.id
+                self?.noteLastUsedBook(book.id)
                 self?.refreshBookMenu()
             })
         }
@@ -2639,6 +2667,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let sheet = BearyDiaryBookEditViewController(book: nil)
         sheet.onSaved = { [weak self] book in
             self?.selectedBookId = book.id
+            self?.noteLastUsedBook(book.id)
             self?.refreshBookMenu()
         }
         BearySystemSheet.present(sheet, from: self)
