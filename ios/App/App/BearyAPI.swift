@@ -2586,7 +2586,7 @@ final class BearyAPI {
     }
 
     /// 行为事件：POST /beary/api/events {event_type, target_id?, duration_ms?}。
-    /// 仅 app_open / dwell / search_click 由客户端上报（阅读、翻转、搜索计数由后端记）。
+    /// 仅 app_open / dwell 由客户端上报（阅读、翻转、搜索计数由后端记）。
     /// 上报失败不得阻塞流程、不得弹 toast：调用方忽略失败；suppressUnauthorized 避免
     /// 游客态 401 触发全局 onUnauthorized（游客事件服务端记 user_id NULL）。
     func sendEvent(eventType: String, targetId: String? = nil, durationMs: Int? = nil, completion: ((Result<Void, APIError>) -> Void)? = nil) {
