@@ -2600,12 +2600,12 @@ class BearyDiaryCardCell: UITableViewCell {
         // 0 赞隐藏数字位，只剩爱心；非 0 按实测字宽给足整段标题宽。
         applyLikeButtonState(liked: entry.likedByMe ?? false, count: entry.likeCount ?? 0)
         applyProfileBookmarkState(bookmarked: entry.bookmarkedByMe ?? false)
-        // 展示审计 G4-08：作者私密篇诚实态（见 isAuthorPrivate）——禁用＋置灰。
-        let authorPrivate = isAuthorPrivate(entry)
-        likeButton.isEnabled = !interactionDisabled && !authorPrivate
-        bookmarkButton.isEnabled = !interactionDisabled && !authorPrivate
-        likeButton.alpha = authorPrivate ? 0.4 : 1.0
-        bookmarkButton.alpha = authorPrivate ? 0.4 : 1.0
+        // 2026-12-06 点赞是给自己的个人标记：自己的私密日记上点赞／收藏
+        // 与公开篇同款可用（服务端已放行作者本人点自己私密篇），不再禁用＋置灰。
+        likeButton.isEnabled = !interactionDisabled
+        bookmarkButton.isEnabled = !interactionDisabled
+        likeButton.alpha = 1.0
+        bookmarkButton.alpha = 1.0
         shareButton.isEnabled = !interactionDisabled
         let publicOK = entry.isPublic == true
         shareButton.isHidden = publicOK == false
@@ -3383,26 +3383,18 @@ class BearyDiaryCardCell: UITableViewCell {
         return false
     }
 
-    /// 展示审计 G4-08：作者私密篇——作者本人＋isPublic==false。
-    private func isAuthorPrivate(_ entry: Entry) -> Bool {
-        isEntryAuthor(entry) && entry.isPublic == false
-    }
-
-    /// 展示审计 G4-08：作者私密篇诚实态判定——作者本人＋isPublic==false 时
-    /// 点赞／收藏不可点＋置灰（服务端以 published=1 拦互动，点后 404 回滚）。
-
     /// 2026-10-31 私密自互动口径：点赞／收藏门控为“有效公开 或 作者本人”（详情同口径），
-    /// 但作者私密篇除外（展示审计 G4-08：作者私密给诚实态，禁用＋置灰）；
+    /// 自己的私密日记上也可点（服务端已放行作者本人点自己私密篇）；
     /// 分享不动，仍仅有效公开才有。
     /// F7/F8（首页模式）：首页与详情互动门控统一为上述口径。
     private func updateActionInteractivity() {
         // 审计 P0-4：公开态门控（私密篇不放行点赞/收藏/分享；作者本人例外只放行点赞/收藏）。
         // 2026-10-29 及时性口径：在途请求不再禁用按钮——快连点每次都必须立即
-        // 落地，防重入只靠代次守卫，不靠按钮禁用。作者私密是例外：服务端必 404，
-        // 故此处禁用（见 isAuthorPrivate），不走乐观更新。
+        // 落地，防重入只靠代次守卫，不靠按钮禁用。2026-12-06 点赞是给自己的个人标记：
+        // 自己的私密日记上点赞／收藏与公开篇同款可用（服务端已放行作者本人点自己
+        // 私密篇），作者私密不再是例外。
         let publicOK = currentEntry.map({ $0.isPublic == true }) ?? false
-        let authorPrivate = currentEntry.map(isAuthorPrivate) ?? false
-        let interactOK = (publicOK || (currentEntry.map(isEntryAuthor) ?? false)) && !authorPrivate
+        let interactOK = publicOK || (currentEntry.map(isEntryAuthor) ?? false)
         likeButton.isEnabled = interactOK
         bookmarkButton.isEnabled = interactOK
         likeButton.alpha = interactOK ? 1.0 : 0.4
@@ -3533,13 +3525,13 @@ class BearyDiaryCardCell: UITableViewCell {
         applyLikeButtonState(liked: cellLikedByMe, count: cellLikeCount)
         cellBookmarkedByMe = entry.bookmarkedByMe ?? false
         applyProfileBookmarkState(bookmarked: cellBookmarkedByMe)
-        // 展示审计 G4-08：作者私密篇诚实态（见 isAuthorPrivate）——禁用＋置灰；
-        // 原地翻公开／私密也走这里，门控须与 configure 同口径，否则翻私密后按钮又被放行。
-        let authorPrivate = isAuthorPrivate(entry)
-        likeButton.isEnabled = !interactionDisabled && !authorPrivate
-        bookmarkButton.isEnabled = !interactionDisabled && !authorPrivate
-        likeButton.alpha = authorPrivate ? 0.4 : 1.0
-        bookmarkButton.alpha = authorPrivate ? 0.4 : 1.0
+        // 2026-12-06 点赞是给自己的个人标记：自己的私密日记上点赞／收藏
+        // 与公开篇同款可用，不再禁用＋置灰；原地翻公开／私密也走这里，
+        // 门控须与 configure 同口径。
+        likeButton.isEnabled = !interactionDisabled
+        bookmarkButton.isEnabled = !interactionDisabled
+        likeButton.alpha = 1.0
+        bookmarkButton.alpha = 1.0
         shareButton.isEnabled = !interactionDisabled
         // 2026-10-29 100 包反馈第 4 项根因 B：就地同步此前不跟可见性走——
         // 个人页原地翻公开/私密后，分享钮显隐仍停在旧态（私密→公开仍藏、
