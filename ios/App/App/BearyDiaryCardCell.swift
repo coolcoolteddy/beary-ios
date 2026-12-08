@@ -2246,19 +2246,19 @@ class BearyDiaryCardCell: UITableViewCell {
         return BearyLocalizedDate.slashDateString(from: date, timeZone: timeZone)
     }
 
-    /// F2：正文 16pt（首页）、行距 lineHeight×0.6（段落样式实现，非默认行高；行 pitch 与 1.6 倍同值）。
+    /// F2：正文 17pt（首页）、行距 lineHeight×0.6（段落样式实现，非默认行高；行 pitch 与 1.6 倍同值）。
     /// 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2，
     /// 显示与量算（折叠判断、行高估算）都走 currentBodyFontSize，行间距（lineHeight×0.6）跟字号走。
     private func attributedBody(_ text: String, fontSize: CGFloat) -> NSAttributedString {
         // C8 + R8 卡片内部分：正文字号一律走 scaledFont（两模式统一
-        // diaryBodyFont 16，默认档点数不变）；contentLabel 侧
+        // diaryBodyFont 17，默认档点数不变）；contentLabel 侧
         // 已置 adjustsFontForContentSizeCategory，但富文本字号不随它自动重解，
         // 由 trait handler 在字号档变化时重建（审计第 27 项；离屏卡下次
         // configure 同样按新档重解）；装饰性小字不动。
         let bodyFont = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: fontSize))
         let paragraph = NSMutableParagraphStyle()
         // lineSpacing 代替 lineHeightMultiple：行 pitch 与 1.6 倍同值
-        // （16pt 行高 19.2pt＋11.5pt 行距＝30.7pt），但只加行间距离、
+        // （17pt 行高 20.4pt＋12.2pt 行距＝32.6pt），但只加行间距离、
         // 不垫首行顶——倍数会把首行字形顶下去约 15pt，是作者行到正文
         // 空一截的根因；纯表情 ×2 时 bodyFont 已含放大，行距跟着走。
         paragraph.lineSpacing = bodyFont.lineHeight * 0.6
@@ -3579,12 +3579,12 @@ class BearyDiaryCardCell: UITableViewCell {
         setNeedsLayout()
     }
 
-    /// 卡正文字号 16pt（2026-11-29 Li 定；短句 19／长文 16.5 已作废）。
+    /// 卡正文字号 17pt（2026-11-29 Li 定 16pt；2026-12-08 Li 改 17pt；短句 19／长文 16.5 已作废）。
     /// 仅表情放大（2026-11-18 Li 定）叠加其上：1–3 个纯表情时基准字号 ×2，
     /// 显示与量算都走此处，行间距（lineHeight×0.6）跟字号走。
     private var currentBodyFontSize: CGFloat {
-        guard let entry = currentEntry else { return 16 }
-        let base: CGFloat = 16
+        guard let entry = currentEntry else { return 17 }
+        let base: CGFloat = 17
         return BearyText.isEmojiOnlyBodyText(entry.content ?? "") ? base * BearyText.emojiOnlyFontScale : base
     }
 
@@ -4585,7 +4585,7 @@ extension BearyDiaryCardCell: UIScrollViewDelegate {
 // 估算与真实差近 200pt，表在滚动中逐行量出真实高度时 contentSize 不断
 // 修正，滚动指示条跳变、reload 后滚动位置漂移。
 // 本估算只复刻布局里决定高度的量，不碰真实行高计算：正文用与
-// measuredFoldOverflow 同款 boundingRect（diaryBodyFont 16 + 行间距口径），
+// measuredFoldOverflow 同款 boundingRect（diaryBodyFont 17 + 行间距口径），
 // 其余按约束与 updateDiaryStackSpacing 的对照表逐项累加。引用卡/回应行等
 // 可变行取固定近似值，估算允许几十 pt 的误差，目标是把误差从 200pt 级
 // 降下来，不是逐像素复刻。
@@ -4593,7 +4593,7 @@ extension BearyDiaryCardCell {
 
     /// 正文纯文本高度：与 attributedBody 同款字体 + 行高倍数，只量文字本身，
     /// 不含心情缀尾附件（附件只占末行尾部，可忽略）。
-    /// font 为 nil 时按 diaryBodyFont（16）量；时间线行走下面 lineSpacing 口径变体（与 1.75 倍同值）。
+    /// font 为 nil 时按 diaryBodyFont（17）量；时间线行走下面 lineSpacing 口径变体（与 1.75 倍同值）。
     static func estimatedTextHeight(_ text: String, width: CGFloat, lineHeightMultiple: CGFloat, font: UIFont? = nil) -> CGFloat {
         guard !text.isEmpty, width > 0 else { return 0 }
         let paragraph = NSMutableParagraphStyle()
