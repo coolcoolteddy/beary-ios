@@ -5,8 +5,9 @@ import XCTest
 // ===== LAN sync piece 2 tests: routing + id mapping =====
 //
 // Covers, on loopback only:
-//   - transport selection: LAN needs both a connected peer AND a confirmed
-//     first sync, otherwise cloud;
+//   - transport selection: iCloud first when available, then LAN (needs
+//     both a connected peer AND a confirmed first sync), otherwise
+//     local-only; the server road is dormant and never selected;
 //   - the lan-<uuid> id rule: deterministic in the client_req (same publish
 //     -> same lan id on every peer), recorded at publish time on both sides,
 //     rewritten to the cloud id once reconciled, unknown lan ids pass through;
@@ -44,11 +45,13 @@ final class BearyLANRoutingTests: XCTestCase {
 
     // MARK: Transport selection
 
-    func testSelectTransportKindRequiresBothAvailabilityAndConfirmation() {
-        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: true, firstSyncConfirmed: true), .lan)
-        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: true, firstSyncConfirmed: false), .cloud)
-        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: false, firstSyncConfirmed: true), .cloud)
-        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: false, firstSyncConfirmed: false), .cloud)
+    func testSelectTransportKindPrefersICloudThenLANThenLocal() {
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: true, lanAvailable: true, firstSyncConfirmed: true), .iCloud)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: true, lanAvailable: false, firstSyncConfirmed: false), .iCloud)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: true, firstSyncConfirmed: true), .lan)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: true, firstSyncConfirmed: false), .local)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: false, firstSyncConfirmed: true), .local)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: false, firstSyncConfirmed: false), .local)
     }
 
     // MARK: lan-<uuid> id mapping
