@@ -165,7 +165,6 @@ final class BearyWelcomeViewController: UIViewController {
         buildCard()
         buildCancelButton()
         buildScreenTopFade()
-        fetchPlazaEntries()
     }
 
     override func viewDidLayoutSubviews() {
@@ -607,21 +606,7 @@ final class BearyWelcomeViewController: UIViewController {
         onCancelled?()
     }
 
-    // MARK: - 广场日记卡片
-
-    private func fetchPlazaEntries() {
-        BearyAPI.shared.fetchEntries(scope: .timeline, limit: 6) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let strongSelf = self else { return }
-                guard case .success(let list) = result, let entries = list.entries, !entries.isEmpty else {
-                    // 取数失败／空：飘卡直接不出现（unslop 02／L-08：不再用灰线占位卡），
-                    // 漂移区留空，欢迎页不因此坏掉。
-                    return
-                }
-                strongSelf.rebuildDriftCards(entries: Array(entries.prefix(6)))
-            }
-        }
-    }
+    // MARK: - 漂移卡片
 
     /// 日记卡片（漂移用）：真实日记卡 BearyDiaryCardCell 的小尺寸形态——
     /// 作者行（头像＋昵称＋日期）＋正文＋配图（有图才有，正文在上、图在下）；

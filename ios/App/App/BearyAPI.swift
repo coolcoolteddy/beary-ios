@@ -1635,7 +1635,7 @@ final class BearyAPI {
         // 默认请求与旧请求一字不差）；其余四档才发 vis，避免旧服务端误解。
         if let v = vis, !v.isEmpty { q["vis"] = v }
         // 113 since 契约：since=<毫秒时间戳> + 可选 since_id 决胜，排序仍 DESC；
-        // plaza=published_at、saved=bm.created_at、其余=created_at（游标取数是调用方责任）；
+        // saved=bm.created_at、其余=created_at（游标取数是调用方责任）；
         // 不带 since 的请求一字不动；since 与 before 同传 400——故 since 在途时
         // 一律不发 before/before_id（调用方误传也由本处压住，不发 400 请求）。
         if let s = since {
@@ -1702,7 +1702,7 @@ final class BearyAPI {
     /// 中间有缺口，以 hasGap=true 返回（不整批作废、也不谎报成功）；调用方
     /// 不得把游标推进到缺口之外，须置失败态并给重试/回落全量入口。
     /// 首发 since 失败时原样返回失败，调用方回落全量口径。sortKey 由调用方
-    /// 按 scope 给（plaza=publishedAt、saved=bmAt、其余=createdAt），取不到
+    /// 按 scope 给（saved=bmAt、其余=createdAt），取不到
     /// 游标时停拉、同样记缺口。返回首包 EntryList 供调用方取计数
     /// （since 回包仅不含 recent_published）。
     func fetchEntriesSince(
