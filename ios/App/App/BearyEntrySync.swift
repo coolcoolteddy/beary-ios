@@ -992,9 +992,17 @@ final class BearyEntrySync {
                 // 新一轮 kick 后到达）一律丢弃，不碰缓存、不记已同步。
                 // LAN piece 2：身份校验按本轮的路走——LAN 轮次验 lanEpoch，
                 // 云端轮次验 authEpoch（见 identityMatches）。
+                // 丢弃时必须中止本轮：静默 return 会让在途标志永远不清、
+                // 状态永远卡在同步中、下次 kick 也被在途守卫拦住（主线
+                // testFullLANKick 超时即此症状）；abandon 对已被新一轮
+                // 替换的任务是空操作，对仍在途的旧任务清标志并发状态。
                 guard self.diaryRuns[run.accountId] === run,
                       self.diarySyncIdentity[run.accountId] == run.identity,
-                      self.identityMatches(run.identity, kind: run.transportKind) else { return }
+                      self.identityMatches(run.identity, kind: run.transportKind) else {
+                    BearyLog.debug(tag: "BearyEntrySync", message: "diary page reply discarded, stale run identity, abandoning sync")
+                    self.abandonDiaryRun(run, failed: false)
+                    return
+                }
                 // 退出清理代次：快照已在退出时被清掉——本轮回包不得再写盘
                 // 重建，丢弃旧任务（不记失败态，下次 kick 重跑）。
                 if self.purgeGeneration(forAccountId: run.accountId) != run.purgeGeneration {
@@ -1084,8 +1092,15 @@ final class BearyEntrySync {
                 return
             }
             self.queue.async {
+                // 收尾前再验一次任务身份；不符即旧任务，须中止本轮而不
+                // 是静默 return（同拉取回包守卫：否则在途标志不清、状
+                // 态卡在同步中）。
                 guard self.diaryRuns[run.accountId] === run,
-                      self.diarySyncIdentity[run.accountId] == run.identity else { return }
+                      self.diarySyncIdentity[run.accountId] == run.identity else {
+                    BearyLog.debug(tag: "BearyEntrySync", message: "diary finish discarded, stale run identity, abandoning sync")
+                    self.abandonDiaryRun(run, failed: false)
+                    return
+                }
                 // 退出清理代次：收尾写盘前再验一次——主线程守卫在退出前跑过
                 // 时，提交块仍可能排在清理之后，不得重建已清缓存。
                 if self.purgeGeneration(forAccountId: run.accountId) != run.purgeGeneration {
@@ -1222,9 +1237,15 @@ final class BearyEntrySync {
             self.queue.async {
                 // 第四轮增量 11：回包先验任务身份——旧任务回包一律丢弃。
                 // LAN piece 2：按本轮的路验 epoch（见 identityMatches）。
+                // 丢弃时必须中止本轮（同日记腿）：静默 return 会让回收站
+                // 腿永远卡在同步中、状态永远到不了已同步。
                 guard self.trashRuns[run.accountId] === run,
                       self.trashSyncIdentity[run.accountId] == run.identity,
-                      self.identityMatches(run.identity, kind: run.transportKind) else { return }
+                      self.identityMatches(run.identity, kind: run.transportKind) else {
+                    BearyLog.debug(tag: "BearyEntrySync", message: "trash page reply discarded, stale run identity, abandoning sync")
+                    self.abandonTrashRun(run, failed: false)
+                    return
+                }
                 // 退出清理代次：快照已在退出时被清掉——本轮回包不得再写盘
                 // 重建，丢弃旧任务（不记失败态，下次 kick 重跑）。
                 if self.purgeGeneration(forAccountId: run.accountId) != run.purgeGeneration {
@@ -1297,8 +1318,14 @@ final class BearyEntrySync {
                 return
             }
             self.queue.async {
+                // 收尾前再验一次任务身份；不符即旧任务，须中止本轮而不
+                // 是静默 return（同日记腿收尾守卫）。
                 guard self.trashRuns[run.accountId] === run,
-                      self.trashSyncIdentity[run.accountId] == run.identity else { return }
+                      self.trashSyncIdentity[run.accountId] == run.identity else {
+                    BearyLog.debug(tag: "BearyEntrySync", message: "trash finish discarded, stale run identity, abandoning sync")
+                    self.abandonTrashRun(run, failed: false)
+                    return
+                }
                 // 退出清理代次：收尾写盘前再验一次（同日记腿）。
                 if self.purgeGeneration(forAccountId: run.accountId) != run.purgeGeneration {
                     self.abandonTrashRun(run, failed: false)
