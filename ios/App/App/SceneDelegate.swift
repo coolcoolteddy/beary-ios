@@ -405,21 +405,47 @@ final class BearyChromeViewController: UIViewController {
     private var bottomBlurView: UIVisualEffectView?
     /// 渐进模糊垫（规范 §6，统一 12pt 带）：仅保留底栏上沿带；本体布局／尺寸一字不动。
     private var bottomFadePad: BearyProgressiveBlurView?
-    /// 底栏填色跟滑块实时裁剪（Li 2026-11-28 定按段跟滑块，2026-11-30 22:20 再定
-    /// 按滑块边缘实时裁剪）：每段图标画两层——下面描边版（分段器自身常驻）、上面
-    /// 填色版（bottomFillOverlays 覆盖层），填色层挂遮罩，只露出滑块内的部分；
-    /// 图标一半在滑块内一半在外时只有那一半填色。滑块位置不用私有视图探测：
-    /// 分段器三段等宽（apportionsSegmentWidthsByContent=false，栏宽 288 恒定），
-    /// 段中心可直接由段号算出；滑块中心在段中心之间插值（点按／程序化切换约
-    /// 0.26s、BearyMotion.normal，余弦缓动），手指拖动时直接取手指 x；连续点按
-    /// 从当前位置重开插值，不跳回起点。滑块半宽 capsuleHalfWidth 由 Li 22:20
-    /// 截图实测：玻璃边缘宽约 93pt（iPhone 17 Pro 3x 截图，滑块停在首页与消息
-    /// 之间时左缘 x≈420px、右缘 x≈699px），段宽 96pt，滑块宽 93pt、每侧比段窄约 1.5pt。
-    /// capsuleSliderX 为当前滑块中心 x（分段器坐标，nil = 无滑块／三段全描边，
-    /// 对应 noSegment）；落稳后与 selectedSegmentIndex 的段中心一致。读屏
-    /// .selected 仍以 selectedSegmentIndex 为准，不跟滑块走（见
-    /// BottomSegmentAccessibilityElement）。
+    /// 底栏胶囊与填色跟手指一起走（Threads 式，Li 2026-12-09 定，覆盖 2026-12-06
+    /// 「只跟已提交选段」）：胶囊与填色共用一个驱动值 capsuleSliderX——拖动时
+    /// 直接取手指 x（见 bottomSegmentTrackingChanged），抬手后随
+    /// animateCapsuleFill 落稳；抬手落点由系统选段决定（手指过段中点即提交新段，
+    /// 否则弹回旧段，与右滑返回“过半完成”同口径）。系统指示器位置 UIKit 不
+    /// 暴露、且不碰私有视图，故胶囊自绘（bottomCapsuleView，见下方搭建）：
+    /// 与系统指示器同色同几何（宽 93、纵向 inset 约 1.5、全圆角），系统指示器
+    /// 用 1×1 透明图盖掉（公开 API）。每段图标画两层——下面描边版（分段器自身
+    /// 常驻）、上面填色版（bottomFillOverlays 覆盖层），填色层挂遮罩，只露出
+    /// 胶囊内的部分；图标一半在胶囊内一半在外时只有那一半填色。滑块位置不用
+    /// 私有视图探测：分段器三段等宽（apportionsSegmentWidthsByContent=false，
+    /// 栏宽 288 恒定），段中心可直接由段号算出；滑块中心在段中心之间插值
+    /// （点按／程序化切换约 0.26s、BearyMotion.normal，余弦缓动），手指拖动
+    /// 时直接取手指 x；连续点按从当前位置重开插值，不跳回起点。滑块半宽
+    /// capsuleHalfWidth 由 Li 22:20 截图实测：玻璃边缘宽约 93pt（iPhone 17 Pro
+    /// 3x 截图，滑块停在首页与消息之间时左缘 x≈420px、右缘 x≈699px），段宽
+    /// 96pt，滑块宽 93pt、每侧比段窄约 1.5pt。capsuleSliderX 为当前滑块中心 x
+    /// （分段器坐标，nil = 无滑块／三段全描边，对应 noSegment）；落稳后与
+    /// selectedSegmentIndex 的段中心一致。读屏 .selected 仍以
+    /// selectedSegmentIndex 为准，不跟滑块走（见 BottomSegmentAccessibilityElement）。
     private var capsuleSliderX: CGFloat? = 48
+    /// 自绘选中胶囊（见上）：位置与几何只由 capsuleSliderX 驱动，与填色遮罩
+    /// 同一驱动值；nil = 尚未搭建。
+    private var bottomCapsuleView: UIView?
+
+    /// 底栏选中格底色（原系统指示器值；自绘胶囊与 selectedSegmentTintColor 共用一处）。
+    private static var bottomSelectedTintColor: UIColor {
+        UIColor { trait in
+            if trait.userInterfaceStyle == .dark {
+                return BearyColors.bg.withAlphaComponent(0.52).resolvedColor(with: trait)
+            }
+            return UIColor.black.withAlphaComponent(0.12)
+        }
+    }
+
+    /// 1×1 全透明图：盖掉系统选中指示器（公开 API，不碰私有视图）。
+    private static func clearPixelImage() -> UIImage {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1))
+        return renderer.image { _ in }
+    }
+
     private var capsuleAnimFromX: CGFloat = 48
     private var capsuleAnimTo: Int = 0
     private var capsuleAnimStart: CFTimeInterval = 0
@@ -887,12 +913,11 @@ final class BearyChromeViewController: UIViewController {
         // 图标明暗统一（2026-12-08）：未选段图标显式次级灰，不再继承 window tint。
         seg.tintColor = BearyColors.gray
         // 选中格：深色保持 bg 52% 不动；浅色改墨 12%——原 bg 52% 在浅色下近白、选中态看不清。
-        seg.selectedSegmentTintColor = UIColor { trait in
-            if trait.userInterfaceStyle == .dark {
-                return BearyColors.bg.withAlphaComponent(0.52).resolvedColor(with: trait)
-            }
-            return UIColor.black.withAlphaComponent(0.12)
-        }
+        // 自绘胶囊与该色共用一处（见 bottomSelectedTintColor）。
+        seg.selectedSegmentTintColor = Self.bottomSelectedTintColor
+        // 系统指示器盖掉（1×1 透明图，公开 API）：胶囊自绘跟手指，系统指示器
+        // 只在提交时才动，留着会与自绘胶囊重影。
+        seg.setBackgroundImage(Self.clearPixelImage(), for: .selected, barMetrics: .default)
         seg.selectedSegmentIndex = 0
         // 审计第三轮无障碍：整栏单名“底栏”改为每段各一名（时间线/写日记/我的），
         // 当前段带 .selected；分段器本身不再作为读屏元素，避免与代理重复。
@@ -909,7 +934,7 @@ final class BearyChromeViewController: UIViewController {
         // 初始 alpha 0（栏藏起），元素同步隐藏，随 setBarsVisible 翻转。
         seg.accessibilityElementsHidden = true
         seg.addTarget(self, action: #selector(bottomSegmentChanged), for: .valueChanged)
-        // 填色跟滑块：手指拖动时分段器实时上报 x，填色跟着手指／滑块走（见 bottomSegmentTrackingChanged）。
+        // 胶囊与填色跟手指：手指拖动时分段器实时上报 x，胶囊与填色一起跟着手指走（见 bottomSegmentTrackingChanged）。
         seg.trackingXChanged = { [weak self] x in self?.bottomSegmentTrackingChanged(x) }
         // 重拍：点已选段不发 valueChanged，故走分段器自身的 begin/endTracking
         //（BearyHit44SegmentedControl.onRetapCurrentSegment）；此前挂在分段器上的
@@ -918,6 +943,18 @@ final class BearyChromeViewController: UIViewController {
         seg.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(seg)
         bottomSegmented = seg
+        // 自绘选中胶囊（Threads 式）：与系统指示器同色同几何（宽 93、纵向 inset
+        // 约 1.5、全圆角，实测见 updateBottomFillMasks），位置与填色遮罩共用
+        // capsuleSliderX 一个驱动值；挂在分段器最底层（图标与填色覆盖层都在其上），
+        // 不拦截触摸，随栏同显隐、同位移。初帧按标称栏尺寸（288×58）摆，首布局后
+        // 由 updateBottomFillMasks 按实际 bounds 重算。
+        let capsule = UIView()
+        capsule.backgroundColor = Self.bottomSelectedTintColor
+        capsule.isUserInteractionEnabled = false
+        capsule.frame = CGRect(x: (capsuleSliderX ?? 48) - capsuleHalfWidth, y: 1.5, width: capsuleHalfWidth * 2, height: 55)
+        capsule.layer.cornerRadius = capsule.bounds.height / 2
+        seg.insertSubview(capsule, at: 0)
+        bottomCapsuleView = capsule
         setupBottomFillOverlays()
         seg.alpha = 0
         seg.isUserInteractionEnabled = false
@@ -1906,14 +1943,16 @@ final class BearyChromeViewController: UIViewController {
         updateBottomFillMasks()
     }
 
-    /// 底栏选中填色（Li 2026-11-22 定，2026-11-28 改跟滑块实时位置，2026-11-30
-    /// 再改按滑块边缘实时裁剪）：三段描边图常驻，填色靠覆盖层＋遮罩（见
+    /// 底栏选中胶囊与填色（Li 2026-11-22 定，2026-11-28 改跟滑块实时位置，
+    /// 2026-11-30 再改按滑块边缘实时裁剪，2026-12-09 改 Threads 式胶囊与
+    /// 填色一起跟手指）：三段描边图常驻，填色靠覆盖层＋遮罩（见
     /// bottomFillOverlays）；每帧按 capsuleSliderX 重算各段遮罩框：滑块矩形与
-    /// 该段图标框的交集。点按切换（valueChanged）、手指拖动
+    /// 该段图标框的交集，同时把自绘胶囊（bottomCapsuleView）摆到同一位置——
+    /// 胶囊与填色同一驱动值，拖动时一起跟手指。点按切换（valueChanged）、手指拖动
     /// （bottomSegmentTrackingChanged）、程序化同步（updateTabSelection）三路
-    /// 都调这里；遮罩改走 CATransaction 关隐式动画，否则 mask.frame 每帧带 0.25s
-    /// 默认动画、填色边缘会拖在滑块后面。选中底色、尺寸、位置与回顶／刷新手势
-    /// 一律不动。
+    /// 都调这里；遮罩与胶囊改走 CATransaction 关隐式动画，否则 mask.frame 每帧
+    /// 带 0.25s 默认动画、填色边缘会拖在滑块后面。选中底色、尺寸、位置与回顶／
+    /// 刷新手势一律不动。
     private func updateBottomFillMasks() {
         guard let seg = bottomSegmented, seg.bounds.width > 0 else { return }
         guard bottomFillOverlays.count == 3 else { return }
@@ -1948,6 +1987,19 @@ final class BearyChromeViewController: UIViewController {
             }
             overlay.isHidden = false
             overlay.layer.mask?.frame = overlay.convert(visible, from: seg)
+        }
+        // 自绘胶囊与填色同一驱动值：胶囊中心 = capsuleSliderX，几何与遮罩的
+        // pillRect 一致（宽 93、纵向 inset 约 1.5、全圆角）；无滑块（noSegment）
+        // 时胶囊与填色一起藏。位置每帧重算，与遮罩同在关隐式动画的事务里。
+        if let capsule = bottomCapsuleView {
+            if let sliderX = capsuleSliderX {
+                capsule.isHidden = false
+                capsule.bounds = CGRect(x: 0, y: 0, width: capsuleHalfWidth * 2, height: max(0, seg.bounds.height - 3))
+                capsule.layer.cornerRadius = capsule.bounds.height / 2
+                capsule.center = CGPoint(x: sliderX, y: seg.bounds.midY)
+            } else {
+                capsule.isHidden = true
+            }
         }
         CATransaction.commit()
         // 填色提回最上层：分段器内部视图（段图标＋系统玻璃 pill）会在布局／切段时
@@ -2026,9 +2078,11 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// 手指在底栏上拖动时填色跟手指走：滑块中心即手指 x，遮罩每帧重算，填色
-    /// 边缘贴着滑块边缘扫过图标；手指离开后滑块滑回已选段（valueChanged 已发时
-    /// 跟新选段；取消时跟旧选段）。
+    /// 手指在底栏上拖动时胶囊与填色一起跟手指走（Threads 式，Li 2026-12-09 定）：
+    /// 滑块中心即手指 x，胶囊与遮罩每帧重算，填色边缘与胶囊边缘一起贴着手指
+    /// 扫过图标；手指离开后滑块滑向落点段——手指过段中点系统已提交新段
+    /// （valueChanged 已发，跟新选段），没过则弹回旧段（取消时同样回旧段），
+    /// 与右滑返回“过半完成”同口径。
     private func bottomSegmentTrackingChanged(_ x: CGFloat?) {
         guard let seg = bottomSegmented, seg.bounds.width > 0 else { return }
         guard let x = x else {
