@@ -389,28 +389,23 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private let titleTextStack = UIStackView()
     private let titleRow = UIStackView()
     private let todayButton = BearyHit44Button(type: .system)
-    /// 当前视图模式（render 时更新；纵向拖拽的展开/收起按它分流）。
+    /// 展开/收起钮（2026-12-08 Li 定：拖拽展开改按钮）：年月标题右侧小箭头，
+    /// 周视图朝下（点开展开整月）、月视图朝上（点回收起回周条）；28×28 帧、
+    /// Hit44 扩热区到 44；箭头方向由 render 的 updateToggleChevron 按模式刷。
+    private let toggleButton = BearyHit44Button(type: .custom)
+    /// 当前视图模式（render 时更新；展开/收起钮箭头按它指方向）。
     private(set) var currentMode: ViewMode = .week
-    /// 纵向拖拽展开/收起的开始守卫（VC 注入：仅表在顶部时才允许，
-    /// 否则该拖拽属于列表滚动；未注入时默认允许）。
-    var shouldBeginVerticalDrag: (() -> Bool)?
-    /// 纵向拖拽识别器（与列表滚动并行跟踪；松手时按位移判定）。
+    /// 跟手横滑识别器（只管横向切周/切月；纵向拖拽展开/收起已随按钮化去掉）。
     private lazy var calendarPan: UIPanGestureRecognizer = {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleCalendarPan(_:)))
         pan.delegate = self
         return pan
     }()
-    /// 本次拖拽是否已锁定为横向（横向即切周/切月的手势，纵向判定不再管它）。
+    /// 本次拖拽是否已锁定为横向（横向即切周/切月的手势）。
     private var calendarPanLockedHorizontal = false
-    /// 纵向拖拽展开/收起阈值（28pt）：慢速拖动也触发（轻扫识别器只认
-    /// 快速甩动是此前“很难触发”的根因）；阈值 > 0，列表滚动的小抖动不误触。
+    /// 跟手横滑阈值（28pt）：减动效时松手按它离散提交；列表滚动的小抖动不误触。
     private let calendarDragThreshold: CGFloat = 28
-    /// 下拉刷新触发行程（与 VC scrollViewDidEndDragging 的 140pt 同值）：
-    /// 下拉行程到此即刷新，松手时不再展开（快速甩动除外），避免一次
-    /// 下拉既刷新又展开。
-    private let calendarDragRefreshCeiling: CGFloat = 140
-    /// 快速甩动的速度门（600pt/s）：行程超 140pt 的快速甩动仍算展开/
-    /// 收起手势（慢速长拖才是滚动/下拉刷新）。
+    /// 快速甩动的速度门（600pt/s）：横滑同向甩动即切页。
     private let calendarDragFlickVelocity: CGFloat = 600
     /// 年月长按拖动的锚点 y（手势起始触点）与已消耗量（30pt 一步，步进后扣掉）。
     private var titleDragAnchorY: CGFloat = 0
@@ -533,6 +528,19 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         todayButton.isHidden = true
         todayButton.alpha = 0
 
+        // 展开/收起钮：官方包 icon_chevron_down 16pt 灰（设置页同款），点按走
+        // 已有的 onToggleView（VC 的 toggleCalendarView）；箭头初态朝下（周视图），
+        // render 时按模式刷方向。
+        toggleButton.translatesAutoresizingMaskIntoConstraints = false
+        toggleButton.setImage(BearyIconImages.image(named: "icon_chevron_down", pointSize: 16), for: .normal)
+        toggleButton.tintColor = BearyColors.gray
+        toggleButton.imageView?.contentMode = .scaleAspectFit
+        toggleButton.accessibilityLabel = NSLocalizedString("timeline.hint.expand_week", comment: "")
+        toggleButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        toggleButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        toggleButton.addTarget(self, action: #selector(didTapToggle), for: .touchUpInside)
+        toggleButton.bearyAddPressFeedback()
+
         titleRow.translatesAutoresizingMaskIntoConstraints = false
         titleRow.axis = .horizontal
         titleRow.alignment = .center
@@ -547,6 +555,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         titleLeadingSpacer.widthAnchor.constraint(equalToConstant: BearySpace.xs).isActive = true
         titleRow.addArrangedSubview(titleLeadingSpacer)
         titleRow.addArrangedSubview(titleTextStack)
+        titleRow.addArrangedSubview(toggleButton)
         titleRow.addArrangedSubview(titleSpacer)
         titleRow.addArrangedSubview(todayButton)
 
@@ -609,12 +618,11 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             todayButton.heightAnchor.constraint(equalToConstant: todayButtonHeight),
         ])
 
-        // 横滑切周/切月并进纵向拖拽识别器（calendarPan，见 handleCalendarPan）：
+        // 横滑切周/切月走跟手拖拽识别器（calendarPan，见 handleCalendarPan）：
         // 轻扫识别器是离散触发、手指离开后才换页；跟手要 1:1 全程驱动，
-        // 不能再由轻扫认。纵向拖拽展开/收起（取代上下轻扫）：轻扫识别器只认快速甩动，
-        // 慢速拖动不触发、且常被列表滚动抢先取消，是此前“很难触发”
-        // 的根因；拖动识别器与列表滚动并行跟踪，松手时按位移判定
-        // （阈值与下拉刷新互斥见 handleCalendarPan）。
+        // 不能再由轻扫认，故轻扫识别器不再装，只留 calendarPan 这一路。
+        // 纵向拖拽展开/收起已随按钮化去掉（见 toggleButton），竖向拖动
+        // 只算列表滚动。
         addGestureRecognizer(calendarPan)
 
         // R15-L1：失败行挂在网格下方（卡内最后一行），默认隐藏、不占位；
@@ -738,6 +746,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     /// 口径：本周格子不加 .cal-in）。周视图下本参数无用。
     func render(days: [BearyCalendarDay], mode: ViewMode, weekKeys: Set<String> = []) {
         currentMode = mode
+        updateToggleChevron()
         // 审计-时间线：月份回包增量——格子签名不变时不重建网格行（复用格子不重播错峰）；
         // 签名含 key/跨月/未来/今天/选中/篇数/加载态/失败态，任一变化即重建。
         let daysSignature = "\(mode)|" + days.map { "\($0.key)|\($0.isOffMonth)|\($0.isFuture)|\($0.isToday)|\($0.isSelected)|\($0.published)|\($0.unpublished)|\($0.dataLoaded)|\($0.dataFailed)" }.joined(separator: ";")
@@ -832,16 +841,29 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    @objc private func didTapToggle() {
+        resignYearMonthFocus()
+        onToggleView?()
+    }
+
+    /// 展开/收起钮箭头方向：周视图朝下（点开展开整月）、月视图朝上（点回收起回周条）。
+    /// 资产库只有 icon_chevron_down，月视图用 180° 旋转指向上；读屏文案走既有的
+    /// timeline.hint.* key（旧拖拽提示已无引用，值随本支改成按钮口径）。
+    private func updateToggleChevron() {
+        let expanded = currentMode == .month
+        toggleButton.imageView?.transform = expanded ? CGAffineTransform(rotationAngle: .pi) : .identity
+        toggleButton.accessibilityLabel = NSLocalizedString(expanded ? "timeline.hint.collapse_month" : "timeline.hint.expand_week", comment: "")
+    }
+
     @objc private func didTapToday() {
         onGoToday?()
     }
 
-    /// 横滑切周/切月（跟手 1:1）＋纵向拖拽展开/收起。
-    /// 横向：手指横向拖动时新旧两月同时可见、像翻页；松手按进度（过半切、
+    /// 横滑切周/切月（跟手 1:1）。
+    /// 手指横向拖动时新旧两月同时可见、像翻页；松手按进度（过半切、
     /// 没过弹回）或同向甩速（≥600pt/s）落点，与详情页右滑返回同款规则。
-    /// 纵向：松手时按位移判定（慢速拖动也触发；阈值 28pt，列表滚动的小抖动
-    /// 不误触）。下拉行程到 140pt 即下拉刷新，松手时不再展开（快速甩动除外）；
-    /// 上滑收起同理，慢速长拖只算滚动。横竖方向在 .changed 里锁定，互不干扰。
+    /// 纵向拖拽展开/收起已随按钮化去掉（见 toggleButton）：竖向拖动
+    /// 不再展开/收起，只算列表滚动。横竖方向在 .changed 里锁定，互不干扰。
     @objc private func handleCalendarPan(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
         case .began:
@@ -865,22 +887,9 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
                 endHorizontalDrag(velocityX: gesture.velocity(in: self).x)
                 return
             }
-            let translation = gesture.translation(in: self)
-            let velocity = gesture.velocity(in: self)
-            guard abs(translation.y) > abs(translation.x) else { return }
-            let dy = translation.y
-            // 短拖（28–140pt）或快速甩动（≥600pt/s）算展开/收起手势；
-            // 慢速长拖（≥140pt 且不快）是列表滚动或下拉刷新，不触发。
-            let isToggleDrag: Bool
-            switch currentMode {
-            case .week:
-                isToggleDrag = dy >= calendarDragThreshold && (dy < calendarDragRefreshCeiling || velocity.y >= calendarDragFlickVelocity)
-            case .month:
-                isToggleDrag = dy <= -calendarDragThreshold && (-dy < calendarDragRefreshCeiling || velocity.y <= -calendarDragFlickVelocity)
-            }
-            guard isToggleDrag else { return }
-            resignYearMonthFocus()
-            onToggleView?()
+            // 未锁定横向即竖向为主的拖动：展开/收起已走按钮，竖向拖动
+            // 不再触发任何事，只算列表滚动。
+            return
         case .cancelled, .failed:
             if calendarPanLockedHorizontal, horizontalDragState == .dragging {
                 cancelHorizontalDrag()
@@ -1030,20 +1039,18 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     // MARK: - UIGestureRecognizerDelegate（日历拖拽）
 
     /// 拖拽开始守卫：标题行（年月把手）已有自己的长按拖动手势，不从这里开始。
-    /// 横向为主的拖动直接开始（切周/切月不依赖表位置，横向拖动也不滚动列表）；
-    /// 纵向为主的仍按旧守卫（只在表位于顶部时开始，否则该拖拽属于列表滚动）。
+    /// 只认横向为主的拖动（切周/切月不依赖表位置，横向拖动也不滚动列表）；
+    /// 纵向为主的拖动属于列表滚动，不从这里开始（展开/收起已走按钮）。
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === calendarPan else { return true }
         let location = pan.location(in: self)
         let titleFrame = titleRow.convert(titleRow.bounds, to: self)
         if titleFrame.contains(location) { return false }
         let velocity = pan.velocity(in: self)
-        if abs(velocity.x) > abs(velocity.y) { return true }
-        if let shouldBegin = shouldBeginVerticalDrag, !shouldBegin() { return false }
-        return abs(velocity.y) >= abs(velocity.x)
+        return abs(velocity.x) > abs(velocity.y)
     }
 
-    /// 与列表滚动并行：拖拽跟踪不抢滚动，松手时再按位移判定是否展开/收起。
+    /// 与列表滚动并行：横滑跟踪不抢滚动。
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         return gestureRecognizer === calendarPan
     }
@@ -4328,12 +4335,6 @@ class BearyTimelineViewController: UIViewController {
         }
         calendarCard.onToggleView = { [weak self] in
             self?.toggleCalendarView()
-        }
-        // 日历纵向拖拽只在表位于顶部时开始（与 wasAtTop 同口径）：
-        // 已滑下去时卡片上的竖直拖拽属于列表滚动，不展开/收起。
-        calendarCard.shouldBeginVerticalDrag = { [weak self] in
-            guard let self = self else { return false }
-            return self.tableView.contentOffset.y <= -self.tableView.contentInset.top + 1 // beary-lint: allow（1pt 浮点容差，非间距 token；与 wasAtTop 同式）
         }
         // 横滑切周/切月、年月长按/方向键步进：步长由 VC 按模式换算。
         calendarCard.onStepCalendar = { [weak self] delta in
