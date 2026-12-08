@@ -662,13 +662,19 @@ final class BearyEntrySync {
         if let override = testTransportOverride {
             return (override.transportKind, override)
         }
-        guard let lan = BearySyncRouter.lanTransport(for: accountId),
-              lan.isAvailable,
-              let peerId = lan.connectedPeerDeviceId,
-              BearyLANPairingManager.shared.isFirstSyncConfirmed(peerDeviceId: peerId) else {
-            return (.cloud, nil)
-        }
-        return (.lan, lan)
+        // 服务器优先（2026-12-08：iCloud 不做，直接开服务器同步）：在线
+        // 时走服务器；只有断网且有已确认首同步的配对对端时才走局域网兜底。
+        let lan = BearySyncRouter.lanTransport(for: accountId)
+        let lanAvailable = lan?.isAvailable == true
+        let firstSyncConfirmed = lan?.connectedPeerDeviceId.map {
+            BearyLANPairingManager.shared.isFirstSyncConfirmed(peerDeviceId: $0)
+        } ?? false
+        let kind = BearySyncRouter.selectTransportKind(
+            lanAvailable: lanAvailable,
+            firstSyncConfirmed: firstSyncConfirmed,
+            serverReachable: BearyReachability.shared.isOnline
+        )
+        return kind == .lan ? (.lan, lan) : (.cloud, nil)
     }
 
     /// Run-identity check for fetch/finish guards. LAN rounds compare

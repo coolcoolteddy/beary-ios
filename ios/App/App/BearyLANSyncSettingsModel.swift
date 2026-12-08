@@ -413,8 +413,9 @@ final class BearyLANSyncViewModel {
 
     // MARK: - 立即同步
 
-    /// 手动触发：走现有同步重跑入口（路由片接手后同一入口优先走 LAN；
-    /// 本片不另起调度器、不碰后台任务）。
+    /// 手动触发：走现有同步重跑入口（路由片接手后同一入口默认走服务
+    /// 器；断网且有已确认的配对对端时才走局域网兜底；本片不另起调度
+    /// 器、不碰后台任务）。
     func syncNow() {
         BearyEntrySync.shared.kickForCurrentUser()
     }

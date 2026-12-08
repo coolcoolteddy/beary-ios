@@ -4,8 +4,12 @@ import Foundation
 //
 // One rule, decided once per sync round (never per page: switching roads
 // mid-round would scramble cursors and the generation guards):
-//   LAN when a paired peer is connected AND the first full sync with that
-//   peer has been explicitly confirmed; otherwise cloud.
+//   server (cloud) by default — a logged-in user syncs over the server
+//   whenever it is reachable. LAN is only the offline fallback: it runs
+//   when the server is unreachable AND a paired peer is connected AND
+//   the first full sync with that peer has been explicitly confirmed.
+// (2026-12-08: iCloud dropped, server sync on — the server road is the
+// default, LAN stays as the offline fallback, nothing else changes.)
 // The cloud road is the existing BearyAPI.shared path, untouched — there is
 // deliberately no cloud adapter in this piece (the transport protocol says
 // the same); LAN is the only road that goes through a BearySyncTransport.
@@ -33,10 +37,12 @@ enum BearySyncRouter {
 
     // MARK: - Pure selection (unit-tested, no I/O)
 
-    /// The road for one round. LAN needs both: a connected peer and an
-    /// explicitly confirmed first sync.
-    static func selectTransportKind(lanAvailable: Bool, firstSyncConfirmed: Bool) -> BearySyncTransportKind {
-        return (lanAvailable && firstSyncConfirmed) ? .lan : .cloud
+    /// The road for one round. Server first: a logged-in user syncs over
+    /// the server whenever it is reachable. LAN is only the offline
+    /// fallback — it still needs both a connected peer and an explicitly
+    /// confirmed first sync.
+    static func selectTransportKind(lanAvailable: Bool, firstSyncConfirmed: Bool, serverReachable: Bool) -> BearySyncTransportKind {
+        return (!serverReachable && lanAvailable && firstSyncConfirmed) ? .lan : .cloud
     }
 
     // MARK: - LAN run identity

@@ -1488,10 +1488,14 @@ final class BearyPublishCenter {
         init(job: BearyPublishJob) {
             self.job = job
             self.key = job.snapshot.draftId ?? job.snapshot.clientReq
-            // LAN piece 2：路在 start 时定一次。发布是用户主动动作，不受
-            // 首次同步确认门控——有已连接的 peer 即走 LAN（门只拦静默自
-            // 动全量同步，不拦用户点的发布）。
-            if let accountId = job.snapshot.accountId,
+            // LAN piece 2：路在 start 时定一次。服务器优先（2026-12-08）：
+            // 在线时新日记直接走服务器；只有断网且有已连接的 peer 时才
+            // 走 LAN 发布。发布是用户主动动作，不受首次同步确认门控——
+            // 有已连接的 peer 即走 LAN（门只拦静默自动全量同步，不拦
+            // 用户点的发布）。LAN 发出去的篇仍由 reconciler 在下一次
+            // 服务器轮次后推上服务器（按 client_req 去重，不会重复）。
+            if !BearyReachability.shared.isOnline,
+               let accountId = job.snapshot.accountId,
                let lan = BearySyncRouter.lanTransport(for: accountId),
                lan.isAvailable {
                 self.transportKind = .lan

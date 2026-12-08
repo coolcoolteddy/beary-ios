@@ -5,8 +5,10 @@ import XCTest
 // ===== LAN sync piece 2 tests: routing + id mapping =====
 //
 // Covers, on loopback only:
-//   - transport selection: LAN needs both a connected peer AND a confirmed
-//     first sync, otherwise cloud;
+//   - transport selection: server first (2026-12-08: iCloud dropped,
+//     server sync on) — cloud whenever the server is reachable; LAN
+//     only as the offline fallback, still needing both a connected peer
+//     AND a confirmed first sync;
 //   - the lan-<uuid> id rule: deterministic in the client_req (same publish
 //     -> same lan id on every peer), recorded at publish time on both sides,
 //     rewritten to the cloud id once reconciled, unknown lan ids pass through;
@@ -45,10 +47,19 @@ final class BearyLANRoutingTests: XCTestCase {
     // MARK: Transport selection
 
     func testSelectTransportKindRequiresBothAvailabilityAndConfirmation() {
-        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: true, firstSyncConfirmed: true), .lan)
-        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: true, firstSyncConfirmed: false), .cloud)
-        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: false, firstSyncConfirmed: true), .cloud)
-        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: false, firstSyncConfirmed: false), .cloud)
+        // Online: cloud, whatever the LAN state is — server is the default.
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: true, firstSyncConfirmed: true, serverReachable: true), .cloud)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: true, firstSyncConfirmed: false, serverReachable: true), .cloud)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: false, firstSyncConfirmed: true, serverReachable: true), .cloud)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: false, firstSyncConfirmed: false, serverReachable: true), .cloud)
+        // Offline: LAN only when the peer is connected AND the first sync
+        // with it was confirmed; anything else stays on cloud (and fails
+        // there until the network is back — LAN never starts on pairing
+        // alone, and an unconfirmed peer never serves a full sync).
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: true, firstSyncConfirmed: true, serverReachable: false), .lan)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: true, firstSyncConfirmed: false, serverReachable: false), .cloud)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: false, firstSyncConfirmed: true, serverReachable: false), .cloud)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: false, firstSyncConfirmed: false, serverReachable: false), .cloud)
     }
 
     // MARK: lan-<uuid> id mapping

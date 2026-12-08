@@ -48,8 +48,9 @@ public struct BearyUploadResult: Decodable {
     public var duplicate: Bool?
 }
 
-/// Which road a transport uses. The routing piece (later) picks LAN when a
-/// paired peer is connected, cloud otherwise.
+/// Which road a transport uses. The routing piece picks the server road
+/// whenever it is reachable; LAN only as the offline fallback (paired peer
+/// connected and first sync confirmed), never the default.
 enum BearySyncTransportKind {
     case cloud
     case lan
