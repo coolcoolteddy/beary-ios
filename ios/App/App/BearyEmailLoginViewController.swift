@@ -48,11 +48,6 @@ final class BearyEmailLoginViewController: UIViewController {
     private let resendButton = BearyHit44Button()
     private let codeErrorLabel = UILabel()
 
-    private let inviteDisclosureButton = BearyHit44Button()
-    private let inviteContainer: BearyInputContainer
-    private let inviteField = UITextField()
-    private let inviteErrorLabel = UILabel()
-
     private let passwordContainer: BearyInputContainer
     private let passwordField = UITextField()
     private let passwordErrorLabel = UILabel()
@@ -80,8 +75,6 @@ final class BearyEmailLoginViewController: UIViewController {
     private var isPasswordLoggingIn = false
     private var countdownTimer: Timer?
     private var countdownSeconds = 0
-    /// 邀请码框是否已展开（第二步可选）。
-    private var isInviteExpanded = false
     private var sendCodeTask: URLSessionDataTask?
     private var verifyTask: URLSessionDataTask?
     private var passwordLoginTask: URLSessionDataTask?
@@ -100,7 +93,6 @@ final class BearyEmailLoginViewController: UIViewController {
     override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
         emailContainer = BearyInputContainer(content: emailField, cornerRadius: 16) // beary-lint: allow（预览 v3 输入框圆角 16，BearyCorners 只有 12 入口）
         codeContainer = BearyInputContainer(content: codeField, cornerRadius: 16) // beary-lint: allow（预览 v3 输入框圆角 16，BearyCorners 只有 12 入口）
-        inviteContainer = BearyInputContainer(content: inviteField, cornerRadius: 16) // beary-lint: allow（预览 v3 输入框圆角 16，BearyCorners 只有 12 入口）
         passwordContainer = BearyInputContainer(content: passwordField, cornerRadius: 16) // beary-lint: allow（预览 v3 输入框圆角 16，BearyCorners 只有 12 入口）
         super.init(nibName: nibNameOrNil, bundle: nibBundleOrNil)
     }
@@ -277,23 +269,6 @@ final class BearyEmailLoginViewController: UIViewController {
         codeErrorLabel.isHidden = true
         contentStack.addArrangedSubview(codeErrorLabel)
 
-        // 邀请码展开行（第二步可选）＋邀请码框＋行内错误。
-        inviteDisclosureButton.translatesAutoresizingMaskIntoConstraints = false
-        inviteDisclosureButton.setTitle(NSLocalizedString("login.email.invite_disclosure", comment: ""), for: .normal)
-        inviteDisclosureButton.setTitleColor(BearyColors.gray, for: .normal)
-        inviteDisclosureButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
-        inviteDisclosureButton.contentHorizontalAlignment = .left
-        inviteDisclosureButton.addTarget(self, action: #selector(inviteDisclosureTapped), for: .touchUpInside)
-        contentStack.addArrangedSubview(inviteDisclosureButton)
-        contentStack.addArrangedSubview(inviteContainer)
-        inviteContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive = true
-        inviteErrorLabel.translatesAutoresizingMaskIntoConstraints = false
-        inviteErrorLabel.font = BearyDynamicType.captionFont()
-        inviteErrorLabel.textColor = BearyColors.destructiveText
-        inviteErrorLabel.numberOfLines = 0
-        inviteErrorLabel.isHidden = true
-        contentStack.addArrangedSubview(inviteErrorLabel)
-
         // 密码框（仅密码模式）＋行内错误。
         contentStack.addArrangedSubview(passwordContainer)
         passwordContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 54).isActive = true
@@ -346,7 +321,6 @@ final class BearyEmailLoginViewController: UIViewController {
         contentStack.setCustomSpacing(BearySpace.xxl, after: titleLabel)
         contentStack.setCustomSpacing(BearySpace.xxl, after: emailErrorLabel)
         contentStack.setCustomSpacing(BearySpace.xxl, after: codeErrorLabel)
-        contentStack.setCustomSpacing(BearySpace.xxl, after: inviteErrorLabel)
         contentStack.setCustomSpacing(BearySpace.xxl, after: passwordErrorLabel)
         contentStack.setCustomSpacing(BearySpace.sm, after: changeEmailButton)
     }
@@ -381,19 +355,6 @@ final class BearyEmailLoginViewController: UIViewController {
         codeField.inputAccessoryView = codeAccessoryToolbar
         codeField.addTarget(self, action: #selector(textChanged), for: .editingChanged)
 
-        inviteField.font = BearyDynamicType.fieldFont()
-        inviteField.adjustsFontForContentSizeCategory = true
-        inviteField.textColor = BearyColors.ink
-        inviteField.attributedPlaceholder = NSAttributedString(string: NSLocalizedString("login.email.invite_placeholder", comment: ""), attributes: [
-            .foregroundColor: BearyColors.gray,
-            .font: BearyDynamicType.fieldFont(),
-        ])
-        inviteField.autocapitalizationType = .allCharacters
-        inviteField.autocorrectionType = .no
-        inviteField.returnKeyType = .done
-        inviteField.delegate = self
-        inviteField.addTarget(self, action: #selector(textChanged), for: .editingChanged)
-
         passwordField.font = BearyDynamicType.fieldFont()
         passwordField.adjustsFontForContentSizeCategory = true
         passwordField.textColor = BearyColors.ink
@@ -412,8 +373,8 @@ final class BearyEmailLoginViewController: UIViewController {
 
     // MARK: - 步骤与模式切换
 
-    /// 按步骤／模式显隐各组：第一步只邮箱框；第二步验证码框＋状态行＋
-    /// 邀请码展开行；密码模式只邮箱框＋密码框。切模式时清旧行内文案。
+    /// 按步骤／模式显隐各组：第一步只邮箱框；第二步验证码框＋状态行；
+    /// 密码模式只邮箱框＋密码框。切模式时清旧行内文案。
     private func updateStepUI() {
         let isCodeStep = step == .code && !isPasswordMode
         emailContainer.isHidden = false
@@ -421,9 +382,6 @@ final class BearyEmailLoginViewController: UIViewController {
         codeContainer.isHidden = !isCodeStep
         codeStatusRow.isHidden = !isCodeStep
         codeErrorLabel.isHidden = !isCodeStep || (codeErrorLabel.text?.isEmpty ?? true)
-        inviteDisclosureButton.isHidden = !isCodeStep
-        inviteContainer.isHidden = !isCodeStep || !isInviteExpanded
-        inviteErrorLabel.isHidden = !isCodeStep || (inviteErrorLabel.text?.isEmpty ?? true)
         passwordContainer.isHidden = !isPasswordMode
         passwordErrorLabel.isHidden = !isPasswordMode || (passwordErrorLabel.text?.isEmpty ?? true)
         changeEmailButton.isHidden = !isCodeStep
@@ -480,12 +438,6 @@ final class BearyEmailLoginViewController: UIViewController {
         } else {
             emailField.becomeFirstResponder()
         }
-    }
-
-    @objc private func inviteDisclosureTapped() {
-        isInviteExpanded.toggle()
-        updateStepUI()
-        if isInviteExpanded { inviteField.becomeFirstResponder() }
     }
 
     @objc private func textChanged() {
@@ -616,18 +568,12 @@ final class BearyEmailLoginViewController: UIViewController {
             codeField.becomeFirstResponder()
             return
         }
-        let inviteCode = isInviteExpanded ? normalizedInviteCode() : ""
-        guard inviteCode.isEmpty || BearyText.isValidInviteCode(inviteCode) else {
-            showError(NSLocalizedString("login.email.invalid_invite", comment: ""), field: .invite)
-            inviteField.becomeFirstResponder()
-            return
-        }
         isVerifying = true
         updateButtonStates()
-        verify(email: email, code: code, inviteCode: inviteCode, confirmCancel: false)
+        verify(email: email, code: code, confirmCancel: false)
     }
 
-    private func verify(email: String, code: String, inviteCode: String, confirmCancel: Bool) {
+    private func verify(email: String, code: String, confirmCancel: Bool) {
         loggedInIsNew = false
         verifyTask = BearyAPI.shared.verify(
             email: email,
@@ -646,11 +592,12 @@ final class BearyEmailLoginViewController: UIViewController {
                         if confirmCancel {
                             strongSelf.showError(NSLocalizedString("login.email.verify_failed", comment: ""), field: .code)
                         } else {
-                            strongSelf.presentPendingDeleteConfirm(email: email, code: code, inviteCode: inviteCode, deleteAt: resp.deleteAt)
+                            strongSelf.presentPendingDeleteConfirm(email: email, code: code, deleteAt: resp.deleteAt)
                         }
                     } else if resp.ok == true {
                         UserDefaults.standard.removeObject(forKey: "bearyPendingDeleteAt")
-                        strongSelf.handleLoginReferralFeedback(resp: resp, submittedInviteCode: inviteCode)
+                        strongSelf.loggedInIsNew = resp.isNew ?? false
+                        strongSelf.onLoggedIn?(nil)
                         BearySoundPlayer.play(.loginChime)
                     } else {
                         strongSelf.showError(resp.message ?? resp.error ?? NSLocalizedString("login.email.verify_failed", comment: ""), field: .code)
@@ -668,21 +615,15 @@ final class BearyEmailLoginViewController: UIViewController {
         }
     }
 
-    /// 验码成功分支：邀请已删（本地优先 E3），不再带邀请反馈文案，直接进 App。
-    private func handleLoginReferralFeedback(resp: VerifyResponse, submittedInviteCode: String) {
-        loggedInIsNew = resp.isNew ?? false
-        onLoggedIn?(nil)
-    }
-
     /// 注销冷静期确认：确认后带 confirm_cancel=true 再调一次 verify。
-    private func presentPendingDeleteConfirm(email: String, code: String, inviteCode: String, deleteAt: Int?) {
+    private func presentPendingDeleteConfirm(email: String, code: String, deleteAt: Int?) {
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("login.email.pending_delete_title", comment: ""), message: pendingDeleteMessage(deleteAt: deleteAt), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("login.email.pending_delete_cancel", comment: ""), style: .cancel),
             BearyConfirmSheet.Action(title: NSLocalizedString("login.email.pending_delete_continue", comment: ""), style: .default) { [weak self] in
                 guard let strongSelf = self else { return }
                 strongSelf.isVerifying = true
                 strongSelf.updateButtonStates()
-                strongSelf.verify(email: email, code: code, inviteCode: inviteCode, confirmCancel: true)
+                strongSelf.verify(email: email, code: code, confirmCancel: true)
             },
         ])
     }
@@ -789,14 +730,10 @@ final class BearyEmailLoginViewController: UIViewController {
 
     // MARK: - 校验与文案
 
-    private enum Field { case email, code, invite, password }
+    private enum Field { case email, code, password }
 
     private func normalizedEmail() -> String {
         return (emailField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-
-    private func normalizedInviteCode() -> String {
-        return (inviteField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
     }
 
     private func isEmailValid(_ email: String) -> Bool {
@@ -829,10 +766,6 @@ final class BearyEmailLoginViewController: UIViewController {
             codeErrorLabel.text = message
             codeErrorLabel.isHidden = false
             codeContainer.isError = true
-        case .invite:
-            inviteErrorLabel.text = message
-            inviteErrorLabel.isHidden = false
-            inviteContainer.isError = true
         case .password:
             passwordErrorLabel.text = message
             passwordErrorLabel.isHidden = false
@@ -843,7 +776,6 @@ final class BearyEmailLoginViewController: UIViewController {
         switch field {
         case .email: target = emailContainer
         case .code: target = codeContainer
-        case .invite: target = inviteContainer
         case .password: target = passwordContainer
         }
         scrollView.scrollRectToVisible(target.frame, animated: BearyMotion.animated(true))
@@ -856,9 +788,6 @@ final class BearyEmailLoginViewController: UIViewController {
         codeErrorLabel.text = nil
         codeErrorLabel.isHidden = true
         codeContainer.isError = false
-        inviteErrorLabel.text = nil
-        inviteErrorLabel.isHidden = true
-        inviteContainer.isError = false
         passwordErrorLabel.text = nil
         passwordErrorLabel.isHidden = true
         passwordContainer.isError = false
@@ -910,10 +839,6 @@ extension BearyEmailLoginViewController: UITextFieldDelegate {
         }
         if textField == codeField {
             actionButtonTapped()
-            return true
-        }
-        if textField == inviteField {
-            inviteField.resignFirstResponder()
             return true
         }
         if textField == passwordField {

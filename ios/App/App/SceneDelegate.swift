@@ -2284,9 +2284,6 @@ final class BearyChromeViewController: UIViewController {
             navigator.open(.entry(entryId))
         case .pastDay:
             navigator.open(.profile)
-        case .dmConversations:
-            // 私信已删（本地优先改造）：该目标不再产生，兜底回时间线。
-            showPage(.timeline)
         }
     }
 

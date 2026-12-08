@@ -31,7 +31,7 @@ final class BearySettingsSync {
     // MARK: - 触发
 
     /// 偏好 setter 在写档后调：只记时间戳＋防抖排队，不立即发请求。
-    /// 白名单外的键（如私信未读提醒开关）直接忽略。
+    /// 白名单外的键直接忽略。
     func noteLocalChange(key: String) {
         guard BearySettingsSyncKeys.isSyncable(key) else { return }
         if Thread.isMainThread && suppressLocalChangeNotes { return }
