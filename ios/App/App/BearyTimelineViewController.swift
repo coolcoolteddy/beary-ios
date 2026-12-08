@@ -1860,7 +1860,7 @@ final class BearyTimelineCell: UITableViewCell {
         if published {
             // 2026-10-29 晚：pill 已整个去掉，只留图标本体——公开＝地球，固定灰 #8e8e93（v3 值）。
             pillIconView.image = BearyIconImages.image(named: "icon_globe", pointSize: 14)
-            pillIconView.tintColor = BearyColors.timelineIconGray
+            pillIconView.tintColor = BearyColors.iconSubtle
             // 竖线圆点统一用私密的尺寸和结构（9pt 空心 + 12pt 环），只变颜色：
             // 已公开橙边、私密蓝边（2026-10-28 Li 定，覆盖 #125 的已公开几何口径）。
             dotSizeConstraint?.constant = 9
@@ -1874,7 +1874,7 @@ final class BearyTimelineCell: UITableViewCell {
             // 2026-10-29 晚：pill 已整个去掉，只留图标本体——私密＝锁，固定灰 #8e8e93（v3 值）；
             // 圆点口径不动（私密蓝边见下）。
             pillIconView.image = BearyIconImages.image(named: "icon_lock", pointSize: 14)
-            pillIconView.tintColor = BearyColors.timelineIconGray
+            pillIconView.tintColor = BearyColors.iconSubtle
             // 私密圆点即统一口径（9pt 空心 + 12pt 环，蓝边）；已公开只换边色为橙。
             dotSizeConstraint?.constant = 9
             dotRingSizeConstraint?.constant = 12
@@ -8205,7 +8205,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
         let deleteButton = UIButton(type: .system)
         let deleteButtonHeight: CGFloat = 20
         deleteButton.translatesAutoresizingMaskIntoConstraints = false
-        deleteButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
+        deleteButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 12), for: .normal)
         deleteButton.tintColor = BearyColors.gray
         deleteButton.backgroundColor = BearyColors.surface1
         deleteButton.layer.cornerRadius = deleteButtonHeight / 2

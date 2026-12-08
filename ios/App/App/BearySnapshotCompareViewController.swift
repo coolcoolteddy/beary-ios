@@ -212,7 +212,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
     }
 
     private func refreshStarButton() {
-        starButton.tintColor = snapshot.isStarred ? BearyColors.orange : BearyColors.gray
+        starButton.tintColor = snapshot.isStarred ? BearyColors.bookmarkGold : BearyColors.gray
         starButton.accessibilityLabel = snapshot.isStarred ? "已加星标" : "加星标"
     }
 

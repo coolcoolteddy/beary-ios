@@ -182,13 +182,12 @@ final class BearyProfileSetupViewController: UIViewController {
         avatarButton.addTarget(self, action: #selector(avatarButtonTapped), for: .touchUpInside)
         avatarWrap.addSubview(avatarButton)
         avatarBadge.translatesAutoresizingMaskIntoConstraints = false
-        avatarBadge.backgroundColor = .white
-        avatarBadge.layer.borderWidth = 1
-        avatarBadge.layer.borderColor = UIColor(red: 229.0 / 255.0, green: 229.0 / 255.0, blue: 229.0 / 255.0, alpha: 1).cgColor
+        avatarBadge.backgroundColor = BearyColors.ink
+        avatarBadge.clipsToBounds = true
         avatarBadge.isUserInteractionEnabled = false
         avatarBadgeIcon.translatesAutoresizingMaskIntoConstraints = false
         avatarBadgeIcon.image = BearyIconImages.image(named: "icon_plus", pointSize: 16)
-        avatarBadgeIcon.tintColor = UIColor(red: 85.0 / 255.0, green: 85.0 / 255.0, blue: 85.0 / 255.0, alpha: 1)
+        avatarBadgeIcon.tintColor = BearyColors.bg
         avatarBadgeIcon.contentMode = .scaleAspectFit
         avatarBadge.addSubview(avatarBadgeIcon)
         avatarWrap.addSubview(avatarBadge)

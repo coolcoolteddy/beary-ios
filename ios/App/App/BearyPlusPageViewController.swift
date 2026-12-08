@@ -645,7 +645,7 @@ final class BearyPlusPageViewController: UIViewController {
         spacer.translatesAutoresizingMaskIntoConstraints = false
         let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
         chevron.translatesAutoresizingMaskIntoConstraints = false
-        chevron.tintColor = BearyColors.ink
+        chevron.tintColor = BearyColors.gray
         chevron.contentMode = .scaleAspectFit
         NSLayoutConstraint.activate([
             chevron.widthAnchor.constraint(equalToConstant: 16),
@@ -1077,7 +1077,7 @@ final class BearyPlusPageViewController: UIViewController {
         priceLabel.numberOfLines = 0
         let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 14))
         chevron.translatesAutoresizingMaskIntoConstraints = false
-        chevron.tintColor = BearyColors.ink
+        chevron.tintColor = BearyColors.gray
         chevron.contentMode = .scaleAspectFit
         NSLayoutConstraint.activate([
             chevron.widthAnchor.constraint(equalToConstant: 14),
