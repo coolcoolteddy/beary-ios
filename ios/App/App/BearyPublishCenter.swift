@@ -62,6 +62,9 @@ struct PublishSnapshot {
     /// 视频日记本地文件名（压缩 mp4 与封面 JPEG；成功后随草稿一起清，
     /// 见 succeed；须是 var，见上方 video 同款说明）。
     var videoLocalFiles: [String] = []
+    /// 文件附件（点按时刻的附件列；只存本地，成功后由 succeed 搬进
+    /// 日记 sidecar，见 adoptDraftAttachments；须是 var，见上方 video 同款说明）。
+    var attachments: [BearyDiaryAttachment] = []
 }
 
 /// 交接给发布中心的图片（按编辑器图片条顺序）：已有服务端 key 的
@@ -748,6 +751,13 @@ final class BearyPublishCenter {
         // clearDraftAndFiles 同款顺序）。旧顺序先清图后删记录，删记录
         // 写盘失败时会留下指向已清附件的草稿记录；删记录失败时附件
         // 保留，残留草稿仍在草稿箱可见、可手动删。
+        // 文件附件：先搬进日记 sidecar、再删草稿——删草稿会清草稿目录，
+        // 先搬才不会把刚发布的附件当孤儿清掉（见 BearyDraftFiles.delete）。
+        // 搬运在主线程同步做（同盘 moveItem，不堵）、且在删草稿派发之前，
+        // 删草稿是异步派发，不存在先删后搬的竞态。
+        if !snapshot.attachments.isEmpty {
+            BearyDiaryAttachmentStore.adoptDraftAttachments(snapshot.attachments, entryId: entryId, accountId: snapshot.accountId)
+        }
         if let draftIdValue = snapshot.draftId {
             BearyDraftStore.deleteAsyncReporting(draftId: draftIdValue, forAccount: snapshot.accountId) { deleted in
                 guard deleted else { return }

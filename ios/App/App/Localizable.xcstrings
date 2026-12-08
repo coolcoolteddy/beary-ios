@@ -131,4 +131,12 @@
 "wishwall.upvote_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Upvote %d"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"赞成 %d"}}}},
 "wishwall.wish_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Wish"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"愿望"}}}},
 "wishwall.wish_placeholder":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Describe what you want in one line"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"一句话写清楚想要什么"}}}},
-"timeline.drawer.trash":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Trash"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"回收站"}}}}},"version":"1.0"}
+"timeline.drawer.trash":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Trash"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"回收站"}}}},
+"attachment.add":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Add file"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"添加文件"}}}},
+"attachment.add_failed":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Couldn't add the file, please try again"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"添加失败，请重试"}}}},
+"attachment.delete":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Delete"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"删除"}}}},
+"attachment.delete_confirm_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This attachment will be deleted permanently"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"删除附件后无法恢复"}}}},
+"attachment.storage_full":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Attachments have reached the 100 MB limit"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"附件总大小已达 100MB 上限"}}}},
+"attachment.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Attachments"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"附件"}}}},
+"attachment.too_large":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"A single file can't exceed 100 MB"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"单个文件不能超过 100MB"}}}},
+"attachment.unsupported":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This file type isn't supported"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"不支持这种文件类型"}}}}},"version":"1.0"}

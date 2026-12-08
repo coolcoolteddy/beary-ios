@@ -145,6 +145,8 @@ struct BearyDraft: Codable {
     /// 语音日记草稿项（单段；老草稿缺本键时按 nil 解码，即无录音；
     /// 定义见本文件 BearyDraftVoiceItem）。
     var voice: BearyDraftVoiceItem? = nil
+    /// 文件附件（存本地，不走服务端；nil=无附件，老草稿缺键按 nil 解码）。
+    var attachments: [BearyDiaryAttachment]? = nil
     var clientReq: String
     var updatedAt: TimeInterval
     var weather: String?
@@ -210,6 +212,9 @@ struct BearyDraft: Codable {
             return true
         }
         if voice != nil {
+            return true
+        }
+        if !(attachments ?? []).isEmpty {
             return true
         }
         return !images.isEmpty
@@ -1423,6 +1428,7 @@ enum BearyDraftStore {
         // 草稿同步：只对库里真有的一篇记删除（库里没有=没删到东西，不推墓碑，
         // 否则会误删其他设备上的同名草稿）。
         let existed = all.contains(where: { $0.draftId == draftId })
+        let doomedAttachments = all.first(where: { $0.draftId == draftId })?.attachments ?? []
         var kept: [BearyDraft] = []
         for draftValue in all where draftValue.draftId != draftId {
             kept.append(draftValue)
@@ -1445,12 +1451,18 @@ enum BearyDraftStore {
                 if existed {
                     BearyDraftSync.shared.noteLocalDelete(draftId: draftId, accountId: accountId)
                 }
+                // 草稿附件文件随草稿一起清掉（已发布搬走的已不在草稿目录，无操作）。
+                BearyDiaryAttachmentStore.deleteDraftFiles(doomedAttachments, accountId: accountId)
                 return true
             } catch {
                 return false
             }
         }
         let ok = saveAll(kept, forAccount: accountId)
+        if ok {
+            // 写盘成功才清附件文件；写盘失败时草稿还在，文件留着。
+            BearyDiaryAttachmentStore.deleteDraftFiles(doomedAttachments, accountId: accountId)
+        }
         if ok, existed {
             BearyDraftSync.shared.noteLocalDelete(draftId: draftId, accountId: accountId)
         }

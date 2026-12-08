@@ -33,8 +33,9 @@
 
 import UIKit
 import Photos
+import QuickLook
 
-final class BearyDetailViewController: UIViewController {
+final class BearyDetailViewController: UIViewController, QLPreviewControllerDataSource {
 
     // MARK: - 回调（容器 SceneDelegate 接线）
 
@@ -778,6 +779,7 @@ final class BearyDetailViewController: UIViewController {
         buildCardHeader()
         buildBody()
         buildImages()
+        buildAttachments()
         buildQuote()
         buildLocation()
         buildTags()
@@ -856,6 +858,15 @@ final class BearyDetailViewController: UIViewController {
         bodyStack.addArrangedSubview(bodyLabel)
     }
 
+    /// 附件区容器（图片条之后、引用卡之前）：标题＋每文件一行，见 buildAttachments。
+    private let detailAttachmentsStack = UIStackView()
+    /// 附件行容器（标题之下的纵向栈，渲染时只重建这里，标题不动）。
+    private let detailAttachmentRowsStack = UIStackView()
+    /// 附件区标题（「附件」，灰色小字；无附件时随整区隐藏）。
+    private let detailAttachmentsTitleLabel = UILabel()
+    /// 附件区当前列（renderAttachments 从 sidecar 读回的单源事实；预览数据源同读这里）。
+    private var detailAttachments: [BearyDiaryAttachment] = []
+
     private func buildImages() {
         bodyStack.addArrangedSubview(videoPlayerView)
         bodyStack.addArrangedSubview(voicePlayerView)
@@ -874,6 +885,155 @@ final class BearyDetailViewController: UIViewController {
             imagesStack.heightAnchor.constraint(equalTo: imagesScrollView.frameLayoutGuide.heightAnchor),
         ])
         makeImageSlots()
+    }
+
+    /// 附件区（图片条之后、引用卡之前；无附件时整区隐藏、不占位，标签行同款口径）：
+    /// 标题行「附件」＋每文件一行（图标＋文件名＋大小＋作者可见的移除钮）。
+    private func buildAttachments() {
+        detailAttachmentsTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        detailAttachmentsTitleLabel.text = NSLocalizedString("attachment.title", comment: "")
+        detailAttachmentsTitleLabel.font = BearyDynamicType.secondaryFont()
+        detailAttachmentsTitleLabel.textColor = BearyColors.gray
+        detailAttachmentsStack.axis = .vertical
+        detailAttachmentsStack.spacing = BearySpace.sm
+        detailAttachmentsStack.alignment = .fill
+        detailAttachmentsStack.translatesAutoresizingMaskIntoConstraints = false
+        detailAttachmentsStack.isHidden = true
+        detailAttachmentRowsStack.axis = .vertical
+        detailAttachmentRowsStack.spacing = BearySpace.sm
+        detailAttachmentRowsStack.alignment = .fill
+        detailAttachmentRowsStack.translatesAutoresizingMaskIntoConstraints = false
+        detailAttachmentsStack.addArrangedSubview(detailAttachmentsTitleLabel)
+        detailAttachmentsStack.addArrangedSubview(detailAttachmentRowsStack)
+        bodyStack.addArrangedSubview(detailAttachmentsStack)
+    }
+
+    /// 附件区刷新（标签行同款）：读日记 sidecar meta.json，只留磁盘上还在
+    /// 的文件（文件不在即丢项，不谎称有）；无附件时整区隐藏、不占位。
+    private func renderAttachments() {
+        for view in detailAttachmentRowsStack.arrangedSubviews {
+            detailAttachmentRowsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        let accountId = BearyDraftStore.currentAccountId
+        guard let entryId = entry.id, !entryId.isEmpty else {
+            detailAttachments = []
+            detailAttachmentsStack.isHidden = true
+            bodyStack.setCustomSpacing(0, after: detailAttachmentsStack)
+            return
+        }
+        detailAttachments = BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: accountId).filter { item in
+            guard let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) else { return false }
+            return FileManager.default.fileExists(atPath: url.path)
+        }
+        guard !detailAttachments.isEmpty else {
+            detailAttachmentsStack.isHidden = true
+            bodyStack.setCustomSpacing(0, after: detailAttachmentsStack)
+            return
+        }
+        for (index, item) in detailAttachments.enumerated() {
+            // 行分两段：内容段（图标＋文件名＋大小，点按进系统预览）与移除钮；
+            // 移除钮在行外，点按不进预览手势，不用手势代理拦。
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.spacing = BearySpace.sm
+            row.alignment = .center
+            let contentStack = UIStackView()
+            contentStack.axis = .horizontal
+            contentStack.spacing = BearySpace.sm
+            contentStack.alignment = .center
+            contentStack.isUserInteractionEnabled = true
+            contentStack.tag = index
+            contentStack.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(detailAttachmentTapped(_:))))
+            let icon = UIImageView(image: BearyIconImages.image(named: "icon_attachment", pointSize: 20))
+            icon.tintColor = BearyColors.ink
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
+            icon.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            let nameLabel = UILabel()
+            nameLabel.text = item.fileName
+            nameLabel.font = BearyDynamicType.diaryBodyFont()
+            nameLabel.textColor = BearyColors.ink
+            nameLabel.lineBreakMode = .byTruncatingTail
+            // 文件名先压缩（大小与移除钮不截尾、不被挤出）。
+            nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let sizeLabel = UILabel()
+            sizeLabel.text = BearyStorageMeter.formatted(bytes: Int64(item.size))
+            sizeLabel.font = BearyDynamicType.captionFont()
+            sizeLabel.textColor = BearyColors.gray
+            sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
+            contentStack.addArrangedSubview(icon)
+            contentStack.addArrangedSubview(nameLabel)
+            contentStack.addArrangedSubview(sizeLabel)
+            row.addArrangedSubview(contentStack)
+            if isAuthor {
+                let removeButton = UIButton(type: .system)
+                removeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 15), for: .normal)
+                removeButton.tintColor = BearyColors.gray
+                removeButton.accessibilityLabel = NSLocalizedString("attachment.delete", comment: "")
+                removeButton.tag = index
+                removeButton.addTarget(self, action: #selector(detailAttachmentDeleteTapped(_:)), for: .touchUpInside)
+                removeButton.translatesAutoresizingMaskIntoConstraints = false
+                removeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+                removeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+                row.addArrangedSubview(removeButton)
+            }
+            detailAttachmentRowsStack.addArrangedSubview(row)
+        }
+        detailAttachmentsStack.isHidden = false
+        bodyStack.setCustomSpacing(14, after: detailAttachmentsStack)
+    }
+
+    /// 附件内容段点按：系统预览打开（QLPreviewController，数据源见下）。
+    @objc private func detailAttachmentTapped(_ sender: UITapGestureRecognizer) {
+        guard let index = sender.view?.tag, detailAttachments.indices.contains(index) else { return }
+        let preview = QLPreviewController()
+        preview.dataSource = self
+        preview.currentPreviewItemIndex = index
+        present(preview, animated: BearyMotion.animated(true))
+    }
+
+    /// 附件行移除钮（仅作者可见）：危险操作走确认底 sheet（删除后无法恢复）。
+    /// 确认后先重写 meta.json、再删盘、再刷新；空列时整目录随 meta 一起清掉。
+    @objc private func detailAttachmentDeleteTapped(_ sender: UIButton) {
+        let index = sender.tag
+        guard detailAttachments.indices.contains(index), let entryId = entry.id, !entryId.isEmpty else { return }
+        let item = detailAttachments[index]
+        let accountId = BearyDraftStore.currentAccountId
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("attachment.delete_confirm_title", comment: ""),
+            message: item.fileName,
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("attachment.delete", comment: ""), style: .destructive) { [weak self] in
+                    guard let self = self else { return }
+                    var remaining = self.detailAttachments
+                    remaining.remove(at: index)
+                    BearyDiaryAttachmentStore.saveEntryAttachments(remaining, entryId: entryId, accountId: accountId)
+                    if let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                    self.renderAttachments()
+                },
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+            ]
+        )
+    }
+
+    // MARK: - QLPreviewControllerDataSource（附件预览）
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int {
+        detailAttachments.count
+    }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+        let item = detailAttachments[index]
+        let accountId = BearyDraftStore.currentAccountId
+        if let entryId = entry.id, let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) {
+            return url as QLPreviewItem
+        }
+        // 文件已不在（渲染时已过滤，理论不可达）：仍回一个 URL，预览层报错，不崩。
+        return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(item.storedName) as QLPreviewItem
     }
 
     /// 首页 94 包槽位复用：9 只槽位一次建好（条目图片上限 9 张），renderImages
@@ -1681,6 +1841,7 @@ final class BearyDetailViewController: UIViewController {
         bodyLabel.isHidden = (entry.content ?? "").isEmpty
 
         renderImages()
+        renderAttachments()
         // 视频日记：第一媒体位（图片条之前），见 renderVideo。
         renderVideo()
         // 语音日记：视频区之后，见 renderVoice。

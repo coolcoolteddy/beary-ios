@@ -266,7 +266,7 @@ private final class BearyBodyTextView: UITextView {
 /// 修法：横向扩量改由工具行间距实时给定（maxSideExpansion = 间距 / 2），
 /// 相邻热区宽 = 24 + 间距 = 中心距，恰好相接、不互叠；纵向仍扩满 44
 /// （工具行高 ≥44，纵向无相邻钮可叠）。视觉帧、图标、顺序、目标动作一律不动；
-/// 仅七个工具钮用本类，顶栏／重试等其余 Hit44 钮不受影响。
+/// 仅九个工具钮用本类，顶栏／重试等其余 Hit44 钮不受影响。
 /// 按压反馈仍走原 bearyAddPressFeedback（只走 transform／opacity），
 /// 本类不新增交互面，不涉及 tap 高亮与焦点描边。
 /// D6：向外（朝屏幕边缘）的扩量钳制在工具行边界内，不超出屏幕边缘；
@@ -767,7 +767,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // 视频日记：点按时刻已上传完的视频才进快照（上传中／失败已被
             // didTapPublish 的视频门拦住，到不了这里）；本地文件随成功清理。
             video: uploadedVideo(),
-            videoLocalFiles: videoLocalFiles())
+            videoLocalFiles: videoLocalFiles(),
+            attachments: attachmentItems)
     }
     private var didAutoFocus = false
     // 标题行已去掉：进页拉回旗标与 ensureTitleRowVisibleOnEntry 已整段删除
@@ -827,8 +828,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private var toolbarBottomToRecordingConstraint: NSLayoutConstraint?
     /// 录音条底锚键盘顶（录音时激活，随键盘走）。
     private var voiceRecordingBarBottomToKeyboardConstraint: NSLayoutConstraint?
+    /// 附件行容器（contentStack 内、视频行之后）：无附件时隐藏、不占位。
+    private let attachmentRowView = UIStackView()
     /// 视频相册选择器在途标记（picker 回调分流用，与 gifPickerActive 同款）。
     private var videoPickerActive = false
+    /// 语音导入选择器在途标记（与附件选择器共用 UIDocumentPickerDelegate 回包时分流用；
+    /// presentVoiceImportPicker 置 true，回包与取消时清掉）。
+    private var voiceImportPickerActive = false
     /// 上传画质（2026-11-29 Li 定）：一次选图（一个 picker 回调）内新选
     /// 的图先只显示本地图、不上传，准备全部 settled 后按设置里的上传画质
     /// 定方式再传；原图档的 Plus 门在起传时把关（见 startUpload）。
@@ -1063,6 +1069,19 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 语音日记钮：工具栏左组第 3 位（视频右边，见 buildToolbarRow）；
     /// icon_mic 在官方手绘包内已有；不走 Plus 门（1.0 人人能用）。
     private let voiceToolButton = BearyComposerToolButton(type: .system)
+    /// 文件附件钮：工具栏左组第 4 位（语音右边，见 buildToolbarRow）；
+    /// 点开系统文件选择器（见 didTapAddFile），只收文档（PDF/Word/表格等），
+    /// 图片走照片入口、音频走语音路。
+    private let fileToolButton = BearyComposerToolButton(type: .system)
+    /// 文件附件列（内存态；草稿期随 BearyDraft.attachments 落盘，发布后随
+    /// 日记 sidecar meta.json 走；编辑态原列见 originalAttachments）。
+    private var attachmentItems: [BearyDiaryAttachment] = []
+    /// 编辑态保存前的附件原列（setupEditContent 首次回填时拍下；保存成功
+    /// 后按终态与原列比对提交，见 commitEditAttachments）。
+    private var originalAttachments: [BearyDiaryAttachment] = []
+    /// 编辑态附件是否已回填（setupEditContent 可能二次调用，回填只跑一次，
+    /// 否则删掉的附件会被 meta.json 重新加回来）。
+    private var editAttachmentsBackfilled = false
     /// 批 E 定位钮：工具栏左组第 2 位（图片右边、表情之前，预览 v2 定版；v1 的心情/天气并列位置已作废）。
     private let locationToolButton = BearyComposerToolButton(type: .system)
     private let emoteToolButton = BearyComposerToolButton(type: .system)
@@ -1221,6 +1240,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         buildImageRow()
         buildVideoRow()
         buildVoiceRow()
+        buildAttachmentRow()
         buildImageUndoBar()
         buildToolbarRow()
         buildStatusRow()
@@ -3344,6 +3364,138 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         updatePreferredContentSize()
     }
 
+    // MARK: - 文件附件（2026-12-08 Li 定做，最简版）
+
+    /// 附件行：视频行之后、内容栈内（无附件时隐藏、不占位）；每文件一行，
+    /// 见 refreshAttachmentRow。行内只有展示＋移除钮，预览只在详情页。
+    private func buildAttachmentRow() {
+        attachmentRowView.axis = .vertical
+        attachmentRowView.spacing = BearySpace.sm
+        attachmentRowView.alignment = .fill
+        attachmentRowView.translatesAutoresizingMaskIntoConstraints = false
+        attachmentRowView.isHidden = true
+        contentStack.addArrangedSubview(attachmentRowView)
+    }
+
+    /// 附件行刷新：无附件时整行隐藏、不占位（视频行同款）；有附件时每文件
+    /// 一行（图标＋文件名＋大小＋移除钮）。行按 tag 认序，重建时 tag 重排。
+    private func refreshAttachmentRow() {
+        for view in attachmentRowView.arrangedSubviews {
+            attachmentRowView.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        for (index, item) in attachmentItems.enumerated() {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.spacing = BearySpace.sm
+            row.alignment = .center
+            let icon = UIImageView(image: BearyIconImages.image(named: "icon_attachment", pointSize: 20))
+            icon.tintColor = BearyColors.ink
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
+            icon.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            let nameLabel = UILabel()
+            nameLabel.text = item.fileName
+            nameLabel.font = BearyDynamicType.diaryBodyFont()
+            nameLabel.textColor = BearyColors.ink
+            nameLabel.lineBreakMode = .byTruncatingTail
+            // 文件名先压缩（大小与移除钮不截尾、不被挤出）。
+            nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let sizeLabel = UILabel()
+            sizeLabel.text = BearyStorageMeter.formatted(bytes: Int64(item.size))
+            sizeLabel.font = BearyDynamicType.captionFont()
+            sizeLabel.textColor = BearyColors.gray
+            sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
+            let removeButton = UIButton(type: .system)
+            removeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 15), for: .normal)
+            removeButton.tintColor = BearyColors.gray
+            removeButton.accessibilityLabel = NSLocalizedString("attachment.delete", comment: "")
+            removeButton.tag = index
+            removeButton.addTarget(self, action: #selector(removeAttachment(_:)), for: .touchUpInside)
+            removeButton.translatesAutoresizingMaskIntoConstraints = false
+            removeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            removeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            row.addArrangedSubview(icon)
+            row.addArrangedSubview(nameLabel)
+            row.addArrangedSubview(sizeLabel)
+            row.addArrangedSubview(removeButton)
+            attachmentRowView.addArrangedSubview(row)
+        }
+        attachmentRowView.isHidden = attachmentItems.isEmpty
+        updateTextViewHeight()
+        updatePreferredContentSize()
+    }
+
+    /// 文件附件钮：点开系统文件选择器（只收文档；图片走照片入口、音频走语音路）。
+    /// 发布在途时不接新文件（图片钮同款第一道守卫）；多选一次可加多份，
+    /// 每份单独过上限（见 addAttachmentFile）。
+    @objc private func didTapAddFile() {
+        if isPublishing {
+            return
+        }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: BearyDiaryAttachmentStore.pickerContentTypes(), asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = true
+        present(picker, animated: BearyMotion.animated(true))
+    }
+
+    /// 单份文件入库：先给分得清的 toast（类型／单文件上限／合计上限），
+    /// 再由 store 做最终校验与拷贝（双重校验，防并发误判）。
+    /// 成功即进附件列、刷新行、排一次草稿保存。
+    private func addAttachmentFile(url: URL) {
+        let fileName = url.lastPathComponent
+        guard BearyDiaryAttachmentStore.isAllowedExtension(fileName) else {
+            showToast(message: NSLocalizedString("attachment.unsupported", comment: ""))
+            return
+        }
+        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let sizeNumber = attrs[.size] as? NSNumber else {
+            showToast(message: NSLocalizedString("attachment.add_failed", comment: ""))
+            return
+        }
+        let size = sizeNumber.int64Value
+        if size > BearyDiaryAttachmentStore.maxSingleFileBytes {
+            showToast(message: NSLocalizedString("attachment.too_large", comment: ""))
+            return
+        }
+        if BearyDiaryAttachmentStore.totalBytes(accountId: accountId) + size > BearyDiaryAttachmentStore.maxTotalBytes {
+            showToast(message: NSLocalizedString("attachment.storage_full", comment: ""))
+            return
+        }
+        guard let item = BearyDiaryAttachmentStore.saveDraftFile(sourceURL: url, fileName: fileName, accountId: accountId) else {
+            showToast(message: NSLocalizedString("attachment.add_failed", comment: ""))
+            return
+        }
+        attachmentItems.append(item)
+        refreshAttachmentRow()
+        scheduleDraftSave()
+    }
+
+    /// 附件行移除钮：编辑器内直接移除（图片条同款不确认）。
+    /// 原篇附件（编辑态原列里的项）不删盘——保存成功时由 commitEditAttachments
+    /// 按终态比对删（保存失败则原样保留）；其余项（草稿期／编辑态新加）的
+    /// 文件在草稿目录，当即删盘，不留孤儿。
+    @objc private func removeAttachment(_ sender: UIButton) {
+        let index = sender.tag
+        guard attachmentItems.indices.contains(index) else { return }
+        let item = attachmentItems.remove(at: index)
+        if !originalAttachments.contains(where: { $0.id == item.id }) {
+            BearyDiaryAttachmentStore.deleteDraftFile(item, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+        }
+        refreshAttachmentRow()
+        scheduleDraftSave()
+    }
+
+    /// 编辑保存成功后提交附件终态（见 BearyDiaryAttachmentStore.commitEditAttachments）：
+    /// 新增的从草稿目录搬进日记目录，删掉的连文件一起删，meta.json 按终态重写。
+    /// 保存失败不提交——终态未落服务端，本地附件也不动。
+    private func commitEditAttachments() {
+        guard isEditMode, let entryId = editingEntry?.id, !entryId.isEmpty else { return }
+        BearyDiaryAttachmentStore.commitEditAttachments(current: attachmentItems, original: originalAttachments, entryId: entryId, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+        originalAttachments = attachmentItems
+    }
+
     /// 视频钮：先过 Plus 门（非 Plus 进 Plus 页，走 BearyPlusGate 唯一
     /// 入口），再出 action sheet「拍摄／从相册选择」。单段口径：已有
     /// 视频时不再接第二段（toast 说明，不静默替换）。
@@ -4186,6 +4338,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 从文件导入：系统文件选择器（只收音频，asCopy 拷进语音库；
     /// Voice Memos／文件 App 里的录音都能导进来）。
     private func presentVoiceImportPicker() {
+        voiceImportPickerActive = true
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.audio], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = false
@@ -4316,13 +4469,24 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     // MARK: - UIDocumentPickerDelegate
 
+    /// 文件选择器回包：语音导入与附件共用同一 delegate（两边各一个同名实现会编译红），
+    /// 按 voiceImportPickerActive 分流——语音只取首个（asCopy 临时拷贝进语音库），
+    /// 附件逐个入库（asCopy 临时拷贝直接搬进草稿目录，不读安全域）。
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         controller.dismiss(animated: BearyMotion.animated(true))
-        guard let url = urls.first else { return }
-        handleImportedVoiceFile(url: url)
+        if voiceImportPickerActive {
+            voiceImportPickerActive = false
+            guard let url = urls.first else { return }
+            handleImportedVoiceFile(url: url)
+            return
+        }
+        for url in urls {
+            addAttachmentFile(url: url)
+        }
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        voiceImportPickerActive = false
         controller.dismiss(animated: BearyMotion.animated(true))
     }
 
@@ -4372,7 +4536,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     // 容器贴键盘上方、不在内容栈里，见 buildLayout；本函数只布容器内部，
     // 分隔线 + 工具行约束不变，工具行左右仍与内容栈边距同宽 16）
 
-    /// 工具栏图标钮五件套（图 → 无障碍名 → 墨色 → 点按 → 按压反馈），7 钮共用；
+    /// 工具栏图标钮五件套（图 → 无障碍名 → 墨色 → 点按 → 按压反馈），8 钮共用；
     /// 图标由调用方按各自取图口径解好传入（定位钮走 BearyLocationIcon，其余走 BearyIconImages）。
     private func configureToolButton(button: UIButton, icon: UIImage?, label: String, action: Selector) {
         button.setImage(icon, for: .normal)
@@ -4386,7 +4550,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolbarSeparator.backgroundColor = BearyColors.line
         let toolRow = UIStackView()
         toolRow.axis = .horizontal
-        // 第 7 轮属实项 4：七个工具钮均为 24 视觉 + BearyHit44Button（每侧向外扩 10 至 44 热区），
+        // 第 7 轮属实项 4：八个工具钮均为 24 视觉 + BearyHit44Button（每侧向外扩 10 至 44 热区），
         // 工具间中心距须 ≥44 才零重叠。原间距 16 → 中心距 24+16=40、重叠 44+44−40=4pt，
         // 重叠带按 hitTest 顺序归后一个钮。现间距 20 → 中心距 24+20=44、重叠 44+44−44=0。
         // 只动本行间距：视觉仍 24、Hit44 定义不动、不改全局样式 token、不收进菜单。
@@ -4397,7 +4561,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolRow.alignment = .center
         // P1-26：工具栏图标钮按功能命名（图标本身无文字，VoiceOver 否则无读法）。
         // D-G7：网页 .icon-btn 默认墨色（editor-tools 的 .nb 灰规则不适用这三个钮），工具钮灰改墨。
-        // 模板钮：工具栏首位（先选模板再写；其余六钮内容顺序不动、表情仍最后）。
+        // 模板钮：工具栏首位（先选模板再写；其余八钮内容顺序不动、表情仍最后）。
         configureToolButton(button: templateToolButton, icon: BearyIconImages.image(named: "icon_file_text", pointSize: 24), label: NSLocalizedString("template.composer.tool_label", comment: ""), action: #selector(didTapTemplateTool))
         configureToolButton(button: imageToolButton, icon: BearyIconImages.image(named: "icon_image", pointSize: 24), label: NSLocalizedString("timeline.composer.add_image", comment: ""), action: #selector(didTapAddImage))
         // 视频日记：图片钮后第 2 位（icon_video 在官方手绘包内已有），
@@ -4407,7 +4571,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 与图片钮同款 24pt＋Hit44＋按压反馈；点按出「录音／从文件导入」
         // （见 didTapVoice），不走 Plus 门。
         configureToolButton(button: voiceToolButton, icon: BearyIconImages.image(named: "icon_mic", pointSize: 24), label: NSLocalizedString("composer.voice.add", comment: ""), action: #selector(didTapVoice))
-        // 左组顺序：模板 → 图片 → 视频 → 语音 → 引用 → 定位 → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；模板是落笔前的选择、放首位；天气钮已删，天气自动显示在底部元信息行）。
+        // 文件附件：视频钮后第 4 位（icon_attachment 在官方手绘包内已有），
+        // 与图片钮同款 24pt＋Hit44＋按压反馈；只收文档（见 didTapAddFile）。
+        configureToolButton(button: fileToolButton, icon: BearyIconImages.image(named: "icon_attachment", pointSize: 24), label: NSLocalizedString("attachment.add", comment: ""), action: #selector(didTapAddFile))
+        // 左组顺序：模板 → 图片 → 视频 → 语音 → 文件 → 引用 → 定位 → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；模板是落笔前的选择、放首位；天气钮已删，天气自动显示在底部元信息行）。
         configureToolButton(button: locationToolButton, icon: BearyLocationIcon.image(pointSize: 24), label: NSLocalizedString("timeline.composer.add_location", comment: ""), action: #selector(didTapLocationTool))
         configureToolButton(button: emoteToolButton, icon: BearyIconImages.image(named: "icon_mood", pointSize: 24), label: NSLocalizedString("emote_picker.composer_title", comment: ""), action: #selector(didTapEmoteTool))
         configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
@@ -4415,7 +4582,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
         toolbarSeparator.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
-        for button in [templateToolButton, imageToolButton, videoToolButton, voiceToolButton, quoteToolButton, locationToolButton, tagToolButton, emoteToolButton] {
+        for button in [templateToolButton, imageToolButton, videoToolButton, voiceToolButton, fileToolButton, quoteToolButton, locationToolButton, tagToolButton, emoteToolButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             button.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -4464,6 +4631,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolRow.addArrangedSubview(imageToolButton)
         toolRow.addArrangedSubview(videoToolButton)
         toolRow.addArrangedSubview(voiceToolButton)
+        toolRow.addArrangedSubview(fileToolButton)
         toolRow.addArrangedSubview(quoteToolButton)
         toolRow.addArrangedSubview(locationToolButton)
         toolRow.addArrangedSubview(tagToolButton)
@@ -4488,12 +4656,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let spacer = UIView()
         toolRow.addArrangedSubview(spacer)
         toolRow.addArrangedSubview(draftStatusGroup)
-        // 第 7 轮属实项 4：只有 6 段工具钮之间的间距参与热区重叠，正常为 20（toolRow.spacing）。
+        // 第 7 轮属实项 4：只有 7 段工具钮之间的间距参与热区重叠，正常为 20（toolRow.spacing）。
         // 其余 3 段不夹两个热区，可收窄以保窄屏装得下，spacer 本身吸 slack：
         // 表情→圆环 8（圆环不可点），圆环→spacer 0、spacer→草稿组 0。
-        // 按此算：320 宽容器 288 时只留对勾态、字数未超限总宽 = 7×24 + 6×20 + 8 + 18 + 15 = 329 > 288，
-        // 间距自适应收到约 13.2 装下；字数超限（圆环组约 59）时只留对勾也约 322 > 288，
-        // 草稿状态改走独立行（见 applyDraftStatusToolbarFit）。
+        // 按此算：320 宽容器 288 时只留对勾态、字数未超限总宽 = 8×24 + 7×12 + 8 + 18 + 15 = 317 > 288，
+        // 间距下限 12 也装不下（超约 14pt）；字数超限（圆环组约 59）时只留对勾也约 358 > 288，
+        // 草稿状态改走独立行（见 applyDraftStatusToolbarFit）；320 宽无 iOS 16 设备，
+        // 真机上到不了这档，不另做分支。
         toolRow.setCustomSpacing(8, after: emoteToolButton)
         toolRow.setCustomSpacing(0, after: charGroupStack)
         toolRow.setCustomSpacing(0, after: spacer)
@@ -5432,15 +5601,15 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         saveDraftNow()
     }
 
-    /// D4：工具行间距自适应。fixedWidth 是工具行里除 6 段工具间距外的固定总宽
-    /// （7×24 图标 + 表情→圆环 8 + 圆环组 + 尾部草稿组）；containerWidth 是容器宽。
+    /// D4：工具行间距自适应。fixedWidth 是工具行里除 7 段工具间距外的固定总宽
+    /// （8×24 图标 + 表情→圆环 8 + 圆环组 + 尾部草稿组）；containerWidth 是容器宽。
     /// 20 间距装得下就返回 20；装不下时收窄到刚好装下，下限 12——320 宽、字数超限
-    /// （圆环组约 59）只留对勾态时固定部分约 250，(288−250)/6 ≈ 6.3 < 12，装不下，
+    /// （圆环组约 59）只留对勾态时固定部分约 274，(288−274)/7 = 2 < 12，装不下，
     /// 走独立行兜底（见 applyDraftStatusToolbarFit）。
     private func adaptiveToolbarToolRowSpacing(fixedWidth: CGFloat, containerWidth: CGFloat) -> CGFloat {
         let available = containerWidth - fixedWidth
-        guard available < 6 * 20 else { return 20 }
-        return max(12, available / 6)
+        guard available < 7 * 20 else { return 20 }
+        return max(12, available / 7)
     }
 
     /// D4：尾部草稿组当前实际占宽——隐藏时 0；只留对勾时 15；带文案时 15 + gap 5 + 文案宽。
@@ -5459,9 +5628,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private func setToolbarToolRowSpacing(_ spacing: CGFloat, in toolRow: UIStackView) {
         if toolRow.spacing != spacing { toolRow.spacing = spacing }
         let cap = max(0, spacing / 2)
-        // 热区 cap 只给除末钮外的 6 个钮：末钮右侧是字数圆环（不可点），左侧邻钮已 cap，两边都不叠。
-        // 热区 cap 只给除末钮外的 7 个钮：末钮右侧是字数圆环（不可点），左侧邻钮已 cap，两边都不叠。
-        for button in [templateToolButton, imageToolButton, videoToolButton, voiceToolButton, quoteToolButton, locationToolButton, tagToolButton] {
+        // 热区 cap 只给除末钮外的 8 个钮：末钮右侧是字数圆环（不可点），左侧邻钮已 cap，两边都不叠。
+        for button in [templateToolButton, imageToolButton, videoToolButton, voiceToolButton, fileToolButton, quoteToolButton, locationToolButton, tagToolButton] {
             button.maxSideExpansion = cap
         }
     }
@@ -5469,12 +5637,15 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 109：草稿状态在工具栏里的宽度适配（只动 lvl2 文案显隐，不动图标与圆环）。
     /// D4：工具间距正常 20；仅当 20 间距下装不下容器时自适应收窄（下限 12），
     /// 字数环本身永不隐藏；窄屏仍由文案显隐兜底。
-    /// 390 宽：容器 358，7×24 图标 + 6 段工具间距 20 + 表情→圆环 8 + 圆环 18
-    /// + 状态组（对勾 15 + gap 5 + 文案约 39）= 约 373，20 间距下装不下，
-    /// 间距自适应收到约 17.5，完整排下「✓ 已保存」。
-    /// 320 宽：容器 288，只留对勾态、字数未超限 = 7×24 + 6×12 + 8 + 18 + 15 = 281 ≤ 288，
-    /// 间距约 13.2 装下；字数超限（圆环组约 59）时只留对勾也需约 322 > 288，
+    /// 390 宽：容器 358，8×24 图标 + 7 段工具间距 20 + 表情→圆环 8 + 圆环 18
+    /// + 状态组（对勾 15 + gap 5 + 文案约 39）= 约 417，20 间距下装不下；
+    /// 自适应收到 12 仍约 361、超 3pt，文案兜底只留对勾（fixed 233，间距约 17.8，
+    /// 完整排下「✓」）。
+    /// 320 宽：容器 288，只留对勾态、字数未超限 = 8×24 + 7×12 + 8 + 18 + 15 = 317 > 288，
+    /// 间距下限 12 也装不下（超约 14pt）；字数超限（圆环组约 59）时只留对勾也需约 358 > 288，
     /// 草稿状态改走工具栏上方独立行（完整文案、不带重试钮），工具行组隐藏；
+    /// 组隐藏后仍需 302 > 288——320 宽无 iOS 16 设备（SE 一代最高 iOS 15），
+    /// 真机上到不了这档，不另做分支。
     /// 文案排不下时兜底只留对勾（文案隐藏），绝不留半截字加省略号；
     /// 宽回升时文案自动恢复（viewDidLayoutSubviews 每轮重算，同值不重设、不成环）。
     /// 窄屏 5 项之 3：全部状态共用本函数分流，不再只有 level 2 走适配、
@@ -5510,7 +5681,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         guard let level = draftStatusLevel, !isEditMode else {
             setDraftStatusBannerVisible(false)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 7 * 24 + 8 + charGroupWidth + draftStatusGroupWidth(), containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + charGroupWidth + draftStatusGroupWidth(), containerWidth: width), in: toolRow)
             return
         }
         if level == 0 || level == 1 {
@@ -5520,8 +5691,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // 0/1 级图标隐藏（网页同款），尾部只剩文案宽；放不下时工具行只留空位。
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             let labelWidth = draftStatusLabel.intrinsicContentSize.width
-            // 7 钮口径（#1950 标签钮计入）：7×24 图标＋6 段工具间距 20＋引用→圆环 8＋圆环组。
-            let withoutLabel: CGFloat = 7 * 24 + 6 * 20 + 8 + charGroupWidth
+            // 8 钮口径：8×24 图标＋7 段工具间距 20＋表情→圆环 8＋圆环组。
+            let withoutLabel: CGFloat = 8 * 24 + 7 * 20 + 8 + charGroupWidth
             let labelFits = width >= withoutLabel + labelWidth
             draftStatusLabel.isHidden = !labelFits
             draftStatusBannerLabel.isHidden = labelFits
@@ -5530,29 +5701,29 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // 失败图点图片重试上传（见 didTapImageItem），上传中图等传完自动进下一次保存。
             draftStatusRetryButton.isHidden = (level != 0)
             setDraftStatusBannerVisible(level == 0 || !labelFits)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 7 * 24 + 8 + charGroupWidth + (labelFits ? labelWidth : 0), containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + charGroupWidth + (labelFits ? labelWidth : 0), containerWidth: width), in: toolRow)
             return
         }
         // level 2：文案显隐与分流按最小间距 12 判定——12 下装得下文案就显文案、
         // 间距自适应收窄兜底；只留对勾在 12 下仍装不下时，草稿状态改走独立行。
         let labelWidth = draftStatusLabel.intrinsicContentSize.width
-        // 只留对勾态在最小间距下的定宽：7×24 图标 + 6 段工具间距 12 + 表情→圆环 8
+        // 只留对勾态在最小间距下的定宽：8×24 图标 + 7 段工具间距 12 + 表情→圆环 8
         // + 圆环组 + 对勾 15；spacer 两侧自定义间距为 0、spacer 本身吸 slack，不进算式。
-        let withoutLabel: CGFloat = 7 * 24 + 6 * 12 + 8 + charGroupWidth + 15
+        let withoutLabel: CGFloat = 8 * 24 + 7 * 12 + 8 + charGroupWidth + 15
         if width >= withoutLabel + 5 + labelWidth {
             // 文案在最小间距下装得下：独立行收起，工具行组恢复显示、文案显示，
             // 间距按自适应口径（12…20）收窄兜底。
             setDraftStatusBannerVisible(false)
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             if draftStatusLabel.isHidden { draftStatusLabel.isHidden = false }
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 7 * 24 + 8 + charGroupWidth + 15 + 5 + labelWidth, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + charGroupWidth + 15 + 5 + labelWidth, containerWidth: width), in: toolRow)
         } else if width >= withoutLabel {
             // 只留对勾在最小间距下装得下：独立行收起，工具行组恢复显示、文案隐藏，
             // 间距按自适应口径收窄兜底。
             setDraftStatusBannerVisible(false)
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             if !draftStatusLabel.isHidden { draftStatusLabel.isHidden = true }
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 7 * 24 + 8 + charGroupWidth + 15, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + charGroupWidth + 15, containerWidth: width), in: toolRow)
         } else {
             // 只留对勾在最小间距下仍装不下：草稿状态改走工具栏上方独立行
             // （完整文案、不带重试钮——level 2 不是写盘失败），工具行组隐藏、
@@ -5560,7 +5731,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             draftStatusRetryButton.isHidden = true
             if !draftStatusGroup.isHidden { draftStatusGroup.isHidden = true }
             setDraftStatusBannerVisible(true)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 7 * 24 + 8 + charGroupWidth, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + charGroupWidth, containerWidth: width), in: toolRow)
         }
     }
 
@@ -5936,6 +6107,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         imageToolButton.isEnabled = !frozen
         videoToolButton.isEnabled = !frozen
         templateToolButton.isEnabled = !frozen
+        fileToolButton.isEnabled = !frozen
+        // 附件行整体随冻结禁点按（行在 refreshAttachmentRow 里重建，容器级
+        // 禁用不受重建时序影响；编辑器行内只有移除钮，预览只在详情页）。
+        attachmentRowView.isUserInteractionEnabled = !frozen
         videoItem?.removeButton.isEnabled = !frozen
         videoItem?.retryButton.isEnabled = !frozen
         voiceToolButton.isEnabled = !frozen
@@ -8067,6 +8242,20 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         if !editVoiceRemoved, voiceItem == nil {
             fillVoiceItemFromEntry(entry)
         }
+        // 文件附件回填（只跑一次：setupEditContent 可能二次调用，二次回填会把
+        // 已删的附件从 meta.json 重新加回来；与图片回填同款按 id 幂等）。
+        // 原列在此拍下，保存成功后按终态与原列比对提交（见 commitEditAttachments）。
+        if !editAttachmentsBackfilled, let entryId = entry.id, !entryId.isEmpty {
+            editAttachmentsBackfilled = true
+            var seenAttachmentIds = Set(attachmentItems.map { $0.id })
+            for item in BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId) {
+                guard !seenAttachmentIds.contains(item.id) else { continue }
+                seenAttachmentIds.insert(item.id)
+                attachmentItems.append(item)
+            }
+            originalAttachments = attachmentItems
+            refreshAttachmentRow()
+        }
         refreshImageStripVisibility()
         updateTextViewHeight()
         // 扫一遍同款（4c）：补拉单篇后的第二次回填是 viewDidLoad 之后唯一的正文
@@ -8483,6 +8672,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         var hasRealContent = !trimmedContent().isEmpty
             || selectedWeather != nil || selectedQuote != nil
             || selectedLocation != nil || !headlineText.isEmpty || videoItem != nil || voiceItem != nil
+            || !attachmentItems.isEmpty
         if !hasRealContent {
             for item in imageItems {
                 if item.key != nil || item.localFile != nil {
@@ -8573,6 +8763,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             images: images,
             video: draftVideo,
             voice: draftVoice,
+            attachments: attachmentItems,
             clientReq: req,
             updatedAt: Date().timeIntervalSince1970,
             weather: selectedWeather,
@@ -8703,6 +8894,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             if let referenced = BearyDraftStore.referencedLocalFiles(drafts: allDrafts, forAccount: restoreAccountId) {
                 BearyDraftImageStore.sweep(keeping: referenced, accountId: restoreAccountId)
             }
+            // 文件附件同款回收（草稿附件目录里的无主文件）：只留全部草稿记录
+            // 引用的 storedName；读库失败时上文已 return，本轮直接跳过清理。
+            BearyDiaryAttachmentStore.sweep(drafts: allDrafts, accountId: restoreAccountId)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 // 52 批补充：恢复竞态门——恢复是异步读盘，落地时用户可能已经打过字；
@@ -8808,6 +9002,15 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                         item.imageView.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 84 * UIScreen.main.scale)
                     }
                 }
+                // 文件附件恢复：只认草稿目录里还在的文件（文件不在即丢项，不谎称有）；
+                // 按 id 去重（恢复可能跑两次），恢复完刷新附件行。
+                for item in draft.attachments ?? [] {
+                    guard let url = BearyDiaryAttachmentStore.draftFileURL(for: item, accountId: restoreAccountId),
+                          FileManager.default.fileExists(atPath: url.path),
+                          !self.attachmentItems.contains(where: { $0.id == item.id }) else { continue }
+                    self.attachmentItems.append(item)
+                }
+                self.refreshAttachmentRow()
                 self.updateCountLabel()
                 self.refreshToolStrip()
                 self.refreshDraftPillWidth()
@@ -9315,6 +9518,15 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 item.imageView.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 84 * UIScreen.main.scale)
             }
         }
+        // 文件附件恢复（草稿箱切篇：先清旧篇行、再按新篇草稿恢复；只认草稿目录
+        // 里还在的文件，文件不在即丢项，不谎称有）。
+        attachmentItems = []
+        for item in draft.attachments ?? [] {
+            guard let url = BearyDiaryAttachmentStore.draftFileURL(for: item, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId),
+                  FileManager.default.fileExists(atPath: url.path) else { continue }
+            attachmentItems.append(item)
+        }
+        refreshAttachmentRow()
         refreshImageStripVisibility()
         // 本地图后台解码（失败态不解码，重试点图时再读盘），解完再续传。
         // B1：待传实况视频同批读回内存（见 decodeRestoredImages），
@@ -10293,6 +10505,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 case .success:
                     self.deleteEditLocalFiles()
                     self.commitVoiceEdit(entryId: entryId)
+                    self.commitEditAttachments()
                     self.commitPendingRemoval()
                     // 审计四轮增量 09：提交成功，检查点已无意义，清掉。第三轮审计
                     // 第 5 项：按发出 PUT 时的原账号清，不按回包时刻的当前账号。
