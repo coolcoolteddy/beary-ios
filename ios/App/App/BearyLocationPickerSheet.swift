@@ -320,7 +320,14 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
 
     /// 打开即一次定位：取到坐标后逆地理编码出当前位置（卡片用）并拉附近地点；
     /// 被拒/失败时不弹权限框、不 toast，只把空态换成输入提示——搜框仍可用。
+    /// 开关关了不发 GPS 请求（见 BearyAutoFetch.isLocationEnabled）：当前位置
+    /// 卡片与附近列表都不出，只留搜索框（空态为“附近没有找到地点，输入搜索”）。
     private func startLocating() {
+        guard BearyAutoFetch.isLocationEnabled else {
+            nearbyLoading = false
+            refreshList()
+            return
+        }
         nearbyLoading = true
         refreshList()
         BearyOneShotLocation.request { [weak self] result in

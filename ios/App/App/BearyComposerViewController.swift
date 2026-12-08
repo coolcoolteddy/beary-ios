@@ -1,4 +1,5 @@
 import UIKit
+import CoreLocation
 import Photos
 import PhotosUI
 import UniformTypeIdentifiers
@@ -434,6 +435,19 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 当地天气取数代次：选新地点/切草稿/重置空白时旧回包过期作废，不覆盖
     /// 新一次的结果；再选地点会重新取数（代次再 +1）。
     private var weatherFetchGeneration = 0
+    /// 选地点天气取数进行中：自动填天气不抢代次（见 autoFillWeatherIfNeeded）。
+    private var pickedLocationWeatherFetchInFlight = false
+    /// 新篇自动填位置进行中：天气自动填回落让路，等位置落定后再取天气。
+    private var autoLocationFillInFlight = false
+    /// 新篇自动填位置本编辑器只试一次（失败后不再反复发 GPS 请求）。
+    private var autoLocationFillAttempted = false
+    /// 天气取数失败后 chip 的重试态：有坐标可重取时才亮（无坐标的 IP 回落
+    /// 失败保持静默，见 noteWeatherFetchFailed）。
+    private var weatherRetryAvailable = false
+    /// 重试用的坐标（已选地点，或逆地理编码失败后的 GPS 坐标）。
+    private var weatherRetryCoordinates: (latitude: Double, longitude: Double)?
+    /// 大致位置提示每编辑器只弹一次（见 viewDidLoad 挂的 onReducedAccuracy）。
+    private var didShowReducedAccuracyNotice = false
     /// 批 E 编辑器位置：已确认的位置（两段文本＋经纬度，2026-11-14 Li 定改存经纬度）。
     /// nil = 未定位；选地点面板里点 × 清除，失败不改本值（已确认过的位置
     /// 不被失败清掉；从未确认过时底部元信息行即隐藏 = 未定位态）。
@@ -1192,6 +1206,16 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     override func viewDidLoad() {
         super.viewDidLoad()
         BearyLog.debug(tag: "Diag", message: "composer-viewDidLoad-enter")
+        // 大致位置权限下一次定位即提示一次（去设置开精确位置；每编辑器只弹
+        // 一次，见 didShowReducedAccuracyNotice；deinit 摘掉）。
+        BearyOneShotLocation.onReducedAccuracy = { [weak self] in
+            guard let self = self, !self.didShowReducedAccuracyNotice else { return }
+            self.didShowReducedAccuracyNotice = true
+            BearyToast.show(in: self.view, message: NSLocalizedString("location.approximate_notice", comment: ""), actionTitle: NSLocalizedString("local_notifications.go_to_settings", comment: "")) {
+                guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                UIApplication.shared.open(url)
+            }
+        }
         // 编辑器页底改与首页（广场）同色：玻璃背板已撤，实色 bg 底（浅白／深纯黑）；
         // 顶栏／标题／正文／工具栏均为 clear，自动跟页底走；后续 build* 加的
         // 子视图自然在其上；呈现层文件不动，卡片内按钮点亮色与功能全不动。
@@ -1416,6 +1440,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         draftTimer?.invalidate()
         pendingUndoTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
+        BearyOneShotLocation.onReducedAccuracy = nil
     }
 
     // MARK: - 布局（内容栈顺序即 E6 网页顺序；隐藏的 arranged 子项自动塌掉）
@@ -4781,8 +4806,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         locationMetaButton.setContentHuggingPriority(.required, for: .horizontal)
         locationMetaButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         // 天气 chip：与旧 chip 行同款 pill 样式（圆角 999、surface2 底、
-        // 内边距 7/12/7/12、13 号字），移到底部元信息行后仅作展示，
-        // 不再点按、不再开天气框。
+        // 内边距 7/12/7/12、13 号字），移到底部元信息行后平时仅作展示；
+        // 取数失败变重试态时才可点按（点按按已选地点坐标重取，见 didTapWeatherChip）。
         weatherChipButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         weatherChipButton.titleLabel?.adjustsFontForContentSizeCategory = true
         weatherChipButton.titleLabel?.numberOfLines = 1
@@ -4795,6 +4820,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         weatherChipButton.contentEdgeInsets = BearySpacing.chipInsets
         weatherChipButton.isHidden = true
         weatherChipButton.isUserInteractionEnabled = false
+        weatherChipButton.addTarget(self, action: #selector(didTapWeatherChip), for: .touchUpInside)
         weatherChipButton.translatesAutoresizingMaskIntoConstraints = false
         weatherChipButton.setContentHuggingPriority(.required, for: .horizontal)
         weatherChipButton.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -4834,9 +4860,20 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             weatherChipButton.tintColor = BearyColors.ink
             weatherChipButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: icon == nil ? 0 : 5, bottom: 0, right: 0)
             weatherChipButton.accessibilityLabel = selectedTemperature != nil ? "天气：\(name) \(selectedTemperature!)°" : "天气：" + name
+            weatherChipButton.isUserInteractionEnabled = false
+        } else if weatherRetryAvailable {
+            // 取数失败重试态：只有“重试”两字、无图标，点按按已选地点坐标重取
+            // （见 didTapWeatherChip）；无坐标的失败不亮此态，见 noteWeatherFetchFailed。
+            weatherChipButton.isHidden = false
+            weatherChipButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
+            weatherChipButton.setImage(nil, for: .normal)
+            weatherChipButton.titleEdgeInsets = .zero
+            weatherChipButton.accessibilityLabel = NSLocalizedString("common.retry", comment: "")
+            weatherChipButton.isUserInteractionEnabled = true
         } else {
             weatherChipButton.isHidden = true
             weatherChipButton.setImage(nil, for: .normal)
+            weatherChipButton.isUserInteractionEnabled = false
         }
         let hasLocation: Bool
         let locationName: String?
@@ -4894,6 +4931,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         presentLocationPickerSheet()
     }
 
+    /// 天气取数失败后 chip 变重试态：点按按已选地点坐标重取（见 weatherRetryCoordinates）。
+    @objc private func didTapWeatherChip() {
+        guard weatherRetryAvailable, let coords = weatherRetryCoordinates else { return }
+        weatherRetryAvailable = false
+        refreshMetaRow()
+        refreshWeatherForLocation(latitude: coords.latitude, longitude: coords.longitude)
+    }
+
     /// 弹出选地点底 sheet（2026-11-18 定位重做）：选定即落定（行显示、草稿
     /// 跟随保存；有坐标时天气跟新地点走）；点卡上 × 即清除（行隐藏、天气滑回左下角）。
     private func presentLocationPickerSheet() {
@@ -4909,6 +4954,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         } onClear: { [weak self] in
             guard let self = self else { return }
             self.selectedLocation = nil
+            self.weatherRetryAvailable = false
+            self.weatherRetryCoordinates = nil
             self.refreshMetaRow(animated: true)
             self.scheduleDraftSave()
         }
@@ -4929,16 +4976,29 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     /// 天气自动显示（2026-11-18 定位重做）：进编辑器即自动取当地天气，不再手动设。
     /// 已有天气时不重取（编辑回填/草稿恢复的已存天气优先）；无天气时按地点坐标
-    /// 优先、GPS 其次、IP 回落的顺序取；失败静默（无 toast、不编假数据）。
+    /// 优先、GPS 其次、IP 回落的顺序取；失败静默（无 toast、不编假数据），有坐标
+    /// 可重试时亮重试 chip（见 noteWeatherFetchFailed）。
     /// 多路入口（草稿恢复／编辑回填／草稿箱打开／重置空白／检查点恢复）都走这里，
     /// 代次守卫保证只有最后一次调用的回包落数。
+    /// 先走自动填位置（见 autoFillLocationIfNeeded）：新篇无已存位置时先取当前
+    /// 位置，位置在途时天气让路、等位置落定后按坐标取天气，不另起一路 GPS。
     private func autoFillWeatherIfNeeded() {
+        autoFillLocationIfNeeded()
         guard selectedWeather == nil else { return }
+        // 选地点取数在途：不抢代次，等它落数（见 refreshWeatherForLocation）。
+        guard !pickedLocationWeatherFetchInFlight else { return }
+        // 新篇自动填位置在途：位置落定后按坐标取天气，不在此另起 GPS。
+        guard !autoLocationFillInFlight else { return }
         weatherFetchGeneration += 1
         let generation = weatherFetchGeneration
         if let location = selectedLocation, location.hasCoordinates,
            let latitude = location.latitude, let longitude = location.longitude {
             fetchWeatherWith(latitude: latitude, longitude: longitude, generation: generation)
+            return
+        }
+        // 开关关了：不发 GPS 请求，天气直接走 IP 回落（见 BearyAutoFetch 的开关口径）。
+        guard BearyAutoFetch.isLocationEnabled else {
+            fetchWeatherWith(latitude: nil, longitude: nil, generation: generation)
             return
         }
         BearyOneShotLocation.request { [weak self] locationResult in
@@ -4954,11 +5014,66 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
     }
 
+    /// 进新编辑器自动填当前位置（2026-12-08 Li 定）：无已存位置的新篇才填，
+    /// 编辑态与已有位置不碰（编辑/草稿恢复/检查点恢复有位置的保持原值）；
+    /// 开关关了不发 GPS 请求（见 BearyAutoFetch.isLocationEnabled）。
+    /// 位置落定后按坐标走现有天气路径；被拒/失败/逆地理编码失败都静默，
+    /// 不留行、不 toast（失败时天气走原有回落）。
+    private func autoFillLocationIfNeeded() {
+        guard !isEditMode, selectedLocation == nil, BearyAutoFetch.isLocationEnabled,
+              !autoLocationFillInFlight, !autoLocationFillAttempted else { return }
+        autoLocationFillAttempted = true
+        autoLocationFillInFlight = true
+        BearyOneShotLocation.request { [weak self] locationResult in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.autoLocationFillInFlight = false
+                switch locationResult {
+                case .coordinate(let latitude, let longitude):
+                    self.reverseGeocodeAndSetCurrentLocation(latitude: latitude, longitude: longitude)
+                case .denied, .unavailable:
+                    // 失败静默：用户其间没选位置、天气也没落数时，天气直接走 IP
+                    // 回落，不再另起一路 GPS（刚失败过）；其间已选位置或已有天气
+                    // 时不动，选地点那路取数自己会落数。
+                    guard self.selectedLocation == nil, self.selectedWeather == nil else { return }
+                    self.weatherFetchGeneration += 1
+                    self.fetchWeatherWith(latitude: nil, longitude: nil, generation: self.weatherFetchGeneration)
+                }
+            }
+        }
+    }
+
+    /// 当前坐标逆地理编码后落定为已选位置（与选择器当前位置卡片同款派生）；
+    /// 解不出地名时不留空位置，天气仍按坐标取。
+    private func reverseGeocodeAndSetCurrentLocation(latitude: Double, longitude: Double) {
+        CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: latitude, longitude: longitude)) { [weak self] placemarks, _ in
+            DispatchQueue.main.async {
+                guard let self = self, self.selectedLocation == nil else { return }
+                guard let placemark = placemarks?.first else {
+                    self.refreshWeatherForLocation(latitude: latitude, longitude: longitude)
+                    return
+                }
+                let place = DiaryLocation(name: BearyLocationDisplay.name(from: placemark), district: BearyLocationDisplay.district(from: placemark), latitude: latitude, longitude: longitude)
+                guard !place.isEmpty else {
+                    self.refreshWeatherForLocation(latitude: latitude, longitude: longitude)
+                    return
+                }
+                self.selectedLocation = place
+                self.refreshMetaRow(animated: true)
+                self.scheduleDraftSave()
+                self.refreshWeatherForLocation(latitude: latitude, longitude: longitude)
+            }
+        }
+    }
+
     /// 选定新地点后天气跟地点走：按新坐标重取（在途自动填回包过期作废）；
-    /// 失败静默（不 toast、不编假数据、不清现有天气）。
+    /// 失败静默（不 toast、不编假数据、不清现有天气），有坐标可重试时亮重试 chip。
     private func refreshWeatherForLocation(latitude: Double, longitude: Double) {
         weatherFetchGeneration += 1
         let generation = weatherFetchGeneration
+        pickedLocationWeatherFetchInFlight = true
+        weatherRetryAvailable = false
+        weatherRetryCoordinates = nil
         fetchWeatherWith(latitude: latitude, longitude: longitude, generation: generation)
     }
 
@@ -5145,21 +5260,38 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         BearyAPI.shared.fetchLocalWeather(latitude: latitude, longitude: longitude) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, self.weatherFetchGeneration == generation else { return }
+                self.pickedLocationWeatherFetchInFlight = false
                 switch result {
                 case .success(let fetched):
                     // 审计 26-14：自动填充是一组更新——天气代码认不出（weatherKey
                     // 为 nil）时不只写新气温：旧类型配新气温会存进草稿。整组不写、不保存。
+                    // 重试也救不了（同一代码还会回来），不亮重试态。
                     guard let key = fetched.weatherKey else { return }
+                    self.weatherRetryAvailable = false
+                    self.weatherRetryCoordinates = nil
                     self.selectedWeather = key
                     self.selectedTemperature = fetched.temperature
                     self.refreshMetaRow()
                     self.scheduleDraftSave()
                     self.updatePublishState()
                 case .failure:
-                    break
+                    self.noteWeatherFetchFailed(latitude: latitude, longitude: longitude)
                 }
             }
         }
+    }
+
+    /// 天气取数失败：有坐标可重试时亮重试 chip（点按按该坐标重取）；无坐标
+    /// 的 IP 回落失败保持静默（无处可重试，不留行、不 toast）。
+    private func noteWeatherFetchFailed(latitude: Double?, longitude: Double?) {
+        if let latitude = latitude, let longitude = longitude {
+            weatherRetryCoordinates = (latitude: latitude, longitude: longitude)
+            weatherRetryAvailable = true
+        } else {
+            weatherRetryAvailable = false
+            weatherRetryCoordinates = nil
+        }
+        refreshMetaRow()
     }
 
 
