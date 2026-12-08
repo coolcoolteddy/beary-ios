@@ -466,6 +466,9 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
     private static let fallbackAccuracy: CLLocationDistance = 1000
     /// 位置新鲜度：超过 30 秒的位置视为缓存旧位置，不直接当当前位置。
     private static let maxAge: TimeInterval = 30
+    /// 大致位置权限下结算时调用一次（调用方决定如何提示，如 toast；默认 nil
+    /// 不提示；调用在主线程）。编辑器在 viewDidLoad 挂提示、deinit 摘掉。
+    static var onReducedAccuracy: (() -> Void)?
 
     private let manager = CLLocationManager()
     private var completion: ((BearyOneShotLocationResult) -> Void)?
@@ -572,7 +575,9 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
                 bestLocation = location
             }
             // 大致位置权限下系统只给公里级位置：首个新鲜位置即结算，不等更好位置。
+            // 提示一次（见 onReducedAccuracy）：位置是大概的，精确位置须在设置里开。
             if manager.accuracyAuthorization == .reducedAccuracy {
+                DispatchQueue.main.async { Self.onReducedAccuracy?() }
                 finish(with: .coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
                 return
             }

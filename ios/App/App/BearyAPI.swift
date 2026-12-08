@@ -994,8 +994,8 @@ final class BearyAPI {
     private static let uploadTimeout: TimeInterval = 180
     private static let publishTimeout: TimeInterval = 120
     // 审计 #20：搜索 GET 显式短超时——同类轻量 GET（天气，BearyNativeCommon
-    // fetchLocalWeather）取 10s；默认 60s 下弱网挂起时失败兜底也要等满
-    // 60s 才亮本地组。GET 网络错会重试 1 次（见 request），故最坏约 20s
+    // fetchLocalWeather）取 20s；默认 60s 下弱网挂起时失败兜底也要等满
+    // 60s 才亮本地组。GET 网络错会重试 1 次（见 request），故最坏约 40s
     // 才进失败分支，仍远短于默认 60s。
     private static let searchTimeout: TimeInterval = 10
     /// 数据同步审阅 #11：乐观写与等待类端点 15s 上限——弱网下最多等

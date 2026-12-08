@@ -4785,7 +4785,7 @@ extension BearyAPI {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
-        req.timeoutInterval = 10
+        req.timeoutInterval = 20
         URLSession.shared.dataTask(with: req) { data, response, error in
             func fail(_ err: Error) {
                 if !retried {
@@ -4832,7 +4832,7 @@ extension BearyAPI {
         case 45, 48: return "fog"
         case 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82: return "rain"
         case 71, 73, 75, 77, 85, 86: return "snow"
-        case 95, 96, 99: return "thunder"
+        case 95, 96, 97, 99: return "thunder"
         default: return nil
         }
     }
