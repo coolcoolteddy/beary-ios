@@ -96,4 +96,6 @@
 "composer.voice.save_in_progress":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Saving…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"保存中…"}}}},
 "composer.voice.saved":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Saved"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已保存"}}}},
 "composer.voice.too_short":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Recording too short."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"录音太短了"}}}},
-"composer.voice.unsupported_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Only common audio formats (m4a, mp3, wav) are supported."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"只支持 m4a、mp3、wav 等常见音频格式"}}}}},"version":"1.0"}
+"composer.voice.unsupported_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Only common audio formats (m4a, mp3, wav) are supported."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"只支持 m4a、mp3、wav 等常见音频格式"}}}},
+"books.cover_custom_color":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Custom Color"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"自定义纯色"}}}},
+"books.cover_custom_image":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Custom Image"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"自定义图片"}}}}},"version":"1.0"}

@@ -8,6 +8,9 @@ import UIKit
 // 有海报的 13 款取 <theme>-poster.png 按 aspectFill 裁进圆角框；
 // 万圣节／春节两款走真的 BearyFestivalWallpaperView 静态缩略图；
 // 默认档为纯底色占位。
+// 自定义封面（2026-12-08 Li 定）：图片（系统选图、方形裁切、存本地
+// beary_diary_book_covers_<uid>/<bookId>.jpg）与纯色（#RRGGBB 存模型），
+// 只存本地、不走同步；显示优先级：自定义图片 ＞ 自定义纯色 ＞ 主题 ＞ 默认占位。
 // 测试 target 只编本文件＋少数存储文件：本文件只认 rawValue 字符串与
 // 调用方传入的 accountId，不碰 FestivalTheme／SessionManager（两者都不在
 // 测试 target 里）；封面取图与当前账号 id 的拼装都在 App 侧。
@@ -18,6 +21,11 @@ struct BearyDiaryBook: Codable, Equatable {
     var name: String
     /// 封面主题：BearyProfileViewController.FestivalTheme 的 rawValue。
     var coverTheme: String
+    /// 自定义封面图片文件名（beary_diary_book_covers_<uid>/ 下）；nil = 未设置。
+    /// 老文件无此字段时缺省 nil（Codable 默认值兜底）。
+    var customCoverImageFileName: String? = nil
+    /// 自定义纯色封面（#RRGGBB）；nil = 未设置。老文件无此字段时缺省 nil。
+    var customCoverColorHex: String? = nil
     var createdAt: Double
     /// 最后改动（秒；0 = 老文件无此字段，同步时退回 createdAt）。
     /// 建本时与 createdAt 相同，改名时刷新；同步 last-write-wins 按它判定。
@@ -44,6 +52,41 @@ enum BearyDiaryBookStore {
     static func fileURL(accountId: Int) -> URL? {
         guard let base = FileManager.appSupportDirectory else { return nil }
         return base.appendingPathComponent("beary_diary_books_\(accountId).json")
+    }
+
+    /// 自定义封面图片目录（Application Support/beary_diary_book_covers_<uid>/）。
+    static func coverImageDirectory(accountId: Int) -> URL? {
+        guard let base = FileManager.appSupportDirectory else { return nil }
+        return base.appendingPathComponent("beary_diary_book_covers_\(accountId)")
+    }
+
+    /// 读自定义封面图片文件：读不到返回 nil（调用方退回主题／纯色封面）。
+    static func loadCoverImageData(accountId: Int, fileName: String) -> Data? {
+        guard let url = coverImageDirectory(accountId: accountId)?.appendingPathComponent(fileName) else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    /// 存自定义封面图片（JPEG 数据已由调用方按封面方形裁好）：文件名固定
+    /// <bookId>.jpg；成功返回文件名，失败返回 nil（旧文件不动）。
+    @discardableResult
+    static func saveCoverImage(accountId: Int, bookId: String, data: Data) -> String? {
+        guard let dir = coverImageDirectory(accountId: accountId) else { return nil }
+        let fileName = bookId + ".jpg"
+        let url = dir.appendingPathComponent(fileName)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            return nil
+        }
+        guard (try? Data(contentsOf: url)) != nil else { return nil }
+        return fileName
+    }
+
+    /// 删自定义封面图片文件（换封面／改回主题／删本时调；文件已不在不报错）。
+    static func deleteCoverImage(accountId: Int, fileName: String) {
+        guard let url = coverImageDirectory(accountId: accountId)?.appendingPathComponent(fileName) else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     static func loadState(accountId: Int) -> State {
@@ -75,12 +118,14 @@ enum BearyDiaryBookStore {
     }
 
     @discardableResult
-    static func createBook(accountId: Int, name: String, coverTheme: String) -> BearyDiaryBook? {
+    static func createBook(accountId: Int, name: String, coverTheme: String, customCoverImageFileName: String? = nil, customCoverColorHex: String? = nil) -> BearyDiaryBook? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         var state = loadState(accountId: accountId)
         let now = Date().timeIntervalSince1970
         var book = BearyDiaryBook(id: UUID().uuidString, name: trimmed, coverTheme: coverTheme, createdAt: now)
+        book.customCoverImageFileName = customCoverImageFileName
+        book.customCoverColorHex = customCoverColorHex
         book.updatedAt = now
         book.sortOrder = state.books.count
         state.books.append(book)
@@ -91,15 +136,23 @@ enum BearyDiaryBookStore {
     }
 
     @discardableResult
-    static func renameBook(accountId: Int, bookId: String, name: String, coverTheme: String) -> Bool {
+    static func renameBook(accountId: Int, bookId: String, name: String, coverTheme: String, customCoverImageFileName: String? = nil, customCoverColorHex: String? = nil) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         var state = loadState(accountId: accountId)
         guard let index = state.books.firstIndex(where: { $0.id == bookId }) else { return false }
+        let oldFileName = state.books[index].customCoverImageFileName
         state.books[index].name = trimmed
         state.books[index].coverTheme = coverTheme
+        state.books[index].customCoverImageFileName = customCoverImageFileName
+        state.books[index].customCoverColorHex = customCoverColorHex
         state.books[index].updatedAt = Date().timeIntervalSince1970
         guard saveState(accountId: accountId, state: state) else { return false }
+        // 封面换成主题／纯色时，旧自定义图片文件随之清掉，不留孤儿文件；
+        // 同名覆盖（<bookId>.jpg）不删。
+        if let oldFileName = oldFileName, oldFileName != customCoverImageFileName {
+            deleteCoverImage(accountId: accountId, fileName: oldFileName)
+        }
         // 日记本同步：本地改动成功落盘即记一笔，防抖后推上服务端。
         BearyBookSync.shared.noteLocalChange(accountId: accountId)
         return true
@@ -110,9 +163,13 @@ enum BearyDiaryBookStore {
     static func deleteBook(accountId: Int, bookId: String) -> Bool {
         var state = loadState(accountId: accountId)
         guard state.books.contains(where: { $0.id == bookId }) else { return false }
+        let coverFileName = state.books.first(where: { $0.id == bookId })?.customCoverImageFileName
         state.books.removeAll(where: { $0.id == bookId })
         state.assignments = state.assignments.filter({ $0.value != bookId })
         guard saveState(accountId: accountId, state: state) else { return false }
+        if let coverFileName = coverFileName {
+            deleteCoverImage(accountId: accountId, fileName: coverFileName)
+        }
         // 日记本同步：记一笔待删（落盘在同步状态文件里），下轮先推墓碑；
         // 服务端删本时会一并把该本的映射写墓碑，其他设备拉到后日记回未分类。
         BearyBookSync.shared.noteLocalDelete(bookId: bookId, accountId: accountId)
@@ -156,12 +213,22 @@ enum BearyDiaryBookStore {
         var state = loadState(accountId: accountId)
         for book in bookUpserts {
             if let index = state.books.firstIndex(where: { $0.id == book.id }) {
-                state.books[index] = book
+                // 自定义封面只存本地、不走同步：远端合并且只改名／主题／顺序，
+                // 本地自定义图片与纯色原样保留（BearyBookSync 不碰这两个字段，
+                // 这里不保留的话一次拉取就会把本地封面洗掉）。
+                var merged = book
+                merged.customCoverImageFileName = state.books[index].customCoverImageFileName
+                merged.customCoverColorHex = state.books[index].customCoverColorHex
+                state.books[index] = merged
             } else {
                 state.books.append(book)
             }
         }
+        var coverFilesToDelete: [String] = []
         for bookId in deletedBookIds {
+            if let fileName = state.books.first(where: { $0.id == bookId })?.customCoverImageFileName {
+                coverFilesToDelete.append(fileName)
+            }
             state.books.removeAll(where: { $0.id == bookId })
             state.assignments = state.assignments.filter({ $0.value != bookId })
         }
@@ -180,7 +247,13 @@ enum BearyDiaryBookStore {
             if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
             return $0.id < $1.id
         })
-        return saveState(accountId: accountId, state: state)
+        let saved = saveState(accountId: accountId, state: state)
+        if saved {
+            for fileName in coverFilesToDelete {
+                deleteCoverImage(accountId: accountId, fileName: fileName)
+            }
+        }
+        return saved
     }
 
     /// 本地已同步日记全量：完整快照优先，不完整时退回可读日并集；
