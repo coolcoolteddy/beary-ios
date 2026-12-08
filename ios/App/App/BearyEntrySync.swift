@@ -608,6 +608,13 @@ final class BearyEntrySync {
     }
 
     func noteLoggedOut() {
+        // LAN piece 2：登出即失效在途 LAN 轮次——必须在调用时立刻做，
+        // 不能排进同步队列等排空：队列里若还积压着上一轮的活，bump 会
+        // 滞后落到下一轮里（测试里 tearDown 的 logout bump 落到下个测试，
+        // testUnpairBumpsLANEpoch 由此多 +2；生产里同理，登出后旧轮次
+        // 回包可能在 bump 前到达并通过身份校验提交）。invalidateLANRuns
+        // 自带锁，任意线程调用都安全；其余清态仍在队列上做。
+        BearySyncRouter.invalidateLANRuns()
         queue.async { [weak self] in
             guard let self = self else { return }
             self.syncingAccountId = nil
@@ -624,9 +631,8 @@ final class BearyEntrySync {
             self.trashRuns.removeAll()
             self.diarySyncIdentity.removeAll()
             self.trashSyncIdentity.removeAll()
-            // LAN piece 2：登出即停全部 LAN 连接、失效在途 LAN 轮次。
+            // LAN piece 2：登出即停全部 LAN 连接（轮次失效已在调用时做过）。
             BearySyncRouter.stopAllLANTransports()
-            BearySyncRouter.invalidateLANRuns()
             // 发布后补拉待办：退出即停整轮重拉（在途回包由主线程账号守卫拦下）；
             // 待办文件随账号桶由 purgeAccount 清掉，主线程快照同步清空。
             self.refetchDrainingAccountIds.removeAll()
