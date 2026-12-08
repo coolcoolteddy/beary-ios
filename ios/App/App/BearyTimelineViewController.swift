@@ -3212,6 +3212,15 @@ class BearyTimelineViewController: UIViewController {
     private func flushDeferredTimelineSecondary() {
         deferredSecondaryFallback?.cancel()
         deferredSecondaryFallback = nil
+        // 截图测试种子：日历／当日面板不发网络——离线必失败，当日面板会翻失败态；
+        // 面板内容已由缓存快照派生（见 applyTimelineCacheSnapshot），种子态直接留着。
+        // 只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
+        if BearyScreenshotSeed.isSeedEnabled {
+            deferredCalendarFetch = false
+            deferredDayKey = nil
+            deferredDayClear = false
+            return
+        }
         if deferredCalendarFetch {
             deferredCalendarFetch = false
             fetchCalendarMonthsForCurrentView()
@@ -3240,12 +3249,25 @@ class BearyTimelineViewController: UIViewController {
 
     // 注意：本函数保持 internal（非 private）——SceneDelegate 切号时直接调
     // 用它（秒开-本地持久化），#456 原支的 private 会断该调用，特此保留。
+    /// 截图测试种子：导航进时间线页时补发快照（见 showPage 的 .timeline 分支）。
+    /// 首载可能在种子文件落盘前读了空快照、走了网络失败路径，之后不再重读；
+    /// 导航时文件已落盘（种子在导航前等了文件），日记为空时补发一次。
+    /// 只在启动参数下生效。
+    func screenshotSeedRetrySnapshotIfNeeded() {
+        guard BearyScreenshotSeed.isSeedEnabled, timelineEntries.isEmpty else { return }
+        loadTimelineCachedOrRefresh()
+    }
+
     func loadTimelineCachedOrRefresh() {
         // 账号隔离：身份未确认时绝不渲染 lastKnownUserId 桶（冷启动登 demo 号
         // 却看到自己号数据的根因）；显骨架加载态，等 /me 回包后容器重调。
         guard let bucket = BearyLocalBucket.confirmedBucket() else {
             identityPendingFirstLoad = true
             updateChrome()
+            // 截图测试诊断（种子模式才写，生产不动）：桶算不出时记一笔。
+            if ProcessInfo.processInfo.arguments.contains("-BearyScreenshotSeed") {
+                view.accessibilityIdentifier = "timeline bucket=nil entries=\(timelineEntries.count) state=\(timelineState)"
+            }
             return
         }
         identityPendingFirstLoad = false
@@ -3316,6 +3338,10 @@ class BearyTimelineViewController: UIViewController {
         }
         clearStaggerEntries()
         tableView.reloadData()
+        // 截图测试诊断（种子模式才写，生产不动）：快照落表时的篇数／状态。
+        if ProcessInfo.processInfo.arguments.contains("-BearyScreenshotSeed") {
+            view.accessibilityIdentifier = "timeline bucket=\(bucket) entries=\(timelineEntries.count) state=\(timelineState) dayEntries=\(dayEntries.count)"
+        }
         // 缓存快照已落表：本页已有行，之后首屏回包的新行错峰口径不变。
         hasShownTimelineRows = true
         updateCountsLabel()
@@ -4648,6 +4674,13 @@ class BearyTimelineViewController: UIViewController {
     }
 
     private func loadTimelineFirstPage(completion: (() -> Void)? = nil, force: Bool = false) {
+        // 截图测试种子：只画缓存快照，不发首拉——种子态网络模拟为离线，首拉必失败，
+        // 失败态会顶掉已落表的种子内容；静默对齐／下拉／重载都走这里，种子态一律跳过。
+        // 只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
+        if BearyScreenshotSeed.isSeedEnabled {
+            completion?()
+            return
+        }
         // 账号隔离：任何一次真实取数即结束首帧身份待确认态（见 identityPendingFirstLoad）。
         identityPendingFirstLoad = false
         // 112：在途跳过（force 除外）——跳过时不 bump seq、不改状态，
@@ -5155,6 +5188,10 @@ class BearyTimelineViewController: UIViewController {
     // MARK: - 日历拉取与渲染
 
     private func fetchCalendarMonthsForCurrentView() {
+        // 截图测试种子：日历只画本地周格，不发网络——种子态离线必失败，失败
+        // 行「日历加载失败」会挂在日历卡里；周格由 renderCalendar 本地算。
+        // 只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
+        if BearyScreenshotSeed.isSeedEnabled { return }
         let keys = monthKeysForCurrentView()
         // r17-C1：进页先恢复落盘圆点、再刷新当前月——内存未命中且未尝试过
         // 恢复的月份先走落盘（恢复体里按需强制刷新，见 restoreCalendarSnapshots）。

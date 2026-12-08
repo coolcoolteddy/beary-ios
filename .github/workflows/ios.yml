@@ -119,3 +119,60 @@ jobs:
           fetch-depth: 0
       - name: Lint new style-token violations only
         run: bash tools/beary-lint.sh --base ${{ github.event.pull_request.base.sha }}
+
+  # 截图测试（2026-11-30，Li 点头）：跑模拟器截 33 个页面（时间线、登录页、
+  # 详情页、标签页、个人页、地图、设置各子页等），截图作产物上传，合入前点开看；
+  # 失败卡住 PR。独立 job，与 build-test 并行，不多占串行时间；只在
+  # pull_request 跑（main push 由 build-test 覆盖，截图回归走 PR）。
+  screenshot-tests:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: CI setup (shared)
+        uses: ./.github/actions/ci-setup
+        with:
+          cache-deriveddata: 'true'
+          deriveddata-key-prefix: deriveddata-screenshots-
+
+      - name: Run screenshot tests
+        env:
+          SCREENSHOT_OUTPUT_DIR: ${{ github.workspace }}/screenshots
+        run: |
+          DEVICE="iPhone 16"
+          if ! xcrun simctl list devices available | grep -q "iPhone 16 ("; then
+            DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
+          fi
+          echo "Using simulator device: $DEVICE"
+          xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" -derivedDataPath build-screenshots -resultBundlePath build-screenshots/BearyScreenshotTests.xcresult CODE_SIGNING_ALLOWED=NO test
+
+      # 导出步（r7 教训）：截图只以 XCTAttachment 附在 xcresult 里，
+      # 测试写 SCREENSHOT_OUTPUT_DIR 基本写不出去（UI 测试跑在模拟器内
+      # 进程里，宿主机路径／环境变量透不进来），screenshots/ 目录恒空；
+      # 不导出就只能下百 MB 的 xcresult 手动解析。xcresulttool 在 runner
+      # 上直接读 xcresult 导出附件（含截图、失败录屏、崩溃 ips）。
+      # 诊断专用：语法若有误不许拖垮测试结论（continue-on-error），
+      # 导出失败时 Upload 截图步只会 warn，job 结果仍以测试为准。
+      - name: Export xcresult attachments
+        if: always()
+        continue-on-error: true
+        run: |
+          xcrun xcresulttool export attachments --path build-screenshots/BearyScreenshotTests.xcresult --output-path screenshots
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: beary-screenshots
+          path: screenshots/
+          if-no-files-found: warn
+
+      - name: Upload xcresult
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: beary-screenshots-xcresult
+          path: build-screenshots/BearyScreenshotTests.xcresult
+          if-no-files-found: warn
