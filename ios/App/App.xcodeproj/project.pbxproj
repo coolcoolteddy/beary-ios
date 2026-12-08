@@ -77,6 +77,7 @@
 		3CC88026E3B44DB88E09061D /* BearySyncProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4587329BF5ED4BD096496C9F /* BearySyncProgress.swift */; };
 		2E336A1F3CBED468CAD5D554 /* BearyEdgeDismiss.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFB7CEC22AB4833567716062 /* BearyEdgeDismiss.swift */; };
 		CC36F03F3B9948ACA0371634 /* BearyCenteredModal.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF72F9D9B2F74A28879E58DD /* BearyCenteredModal.swift */; };
+		DA0A881048F2D3861647EA6E /* BearyScreenCornerRadius.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EA151C514B190FAA529E952 /* BearyScreenCornerRadius.swift */; };
 		69DE2C19E74C327FA3626A93 /* BearyButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25DEEB6AE3A0566F76549F5F /* BearyButton.swift */; };
 		B56E48DC3D25106C81EDEF1F /* BearyTopBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A78B6E37AD8BE7C5CF15B22 /* BearyTopBar.swift */; };
 		540C1E8862138D59A2ACFD1B /* RefreshFailedBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98E2916D25FD1CD8219E50D4 /* RefreshFailedBanner.swift */; };
@@ -886,6 +887,7 @@
 		51514A220140A7BE4D1B3A3E /* BearySettingsSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsSyncTests.swift; sourceTree = "<group>"; };
 		DFB7CEC22AB4833567716062 /* BearyEdgeDismiss.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEdgeDismiss.swift; sourceTree = "<group>"; };
 		DF72F9D9B2F74A28879E58DD /* BearyCenteredModal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCenteredModal.swift; sourceTree = "<group>"; };
+		6EA151C514B190FAA529E952 /* BearyScreenCornerRadius.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyScreenCornerRadius.swift; sourceTree = "<group>"; };
 		25DEEB6AE3A0566F76549F5F /* BearyButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyButton.swift; sourceTree = "<group>"; };
 		9A78B6E37AD8BE7C5CF15B22 /* BearyTopBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTopBar.swift; sourceTree = "<group>"; };
 		98E2916D25FD1CD8219E50D4 /* RefreshFailedBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefreshFailedBanner.swift; sourceTree = "<group>"; };
@@ -1673,6 +1675,7 @@
 				4587329BF5ED4BD096496C9F /* BearySyncProgress.swift */,
 				DFB7CEC22AB4833567716062 /* BearyEdgeDismiss.swift */,
 				DF72F9D9B2F74A28879E58DD /* BearyCenteredModal.swift */,
+				6EA151C514B190FAA529E952 /* BearyScreenCornerRadius.swift */,
 				25DEEB6AE3A0566F76549F5F /* BearyButton.swift */,
 				9A78B6E37AD8BE7C5CF15B22 /* BearyTopBar.swift */,
 				98E2916D25FD1CD8219E50D4 /* RefreshFailedBanner.swift */,
@@ -3162,6 +3165,7 @@
 				3CC88026E3B44DB88E09061D /* BearySyncProgress.swift in Sources */,
 				2E336A1F3CBED468CAD5D554 /* BearyEdgeDismiss.swift in Sources */,
 				CC36F03F3B9948ACA0371634 /* BearyCenteredModal.swift in Sources */,
+				DA0A881048F2D3861647EA6E /* BearyScreenCornerRadius.swift in Sources */,
 				69DE2C19E74C327FA3626A93 /* BearyButton.swift in Sources */,
 				B56E48DC3D25106C81EDEF1F /* BearyTopBar.swift in Sources */,
 				540C1E8862138D59A2ACFD1B /* RefreshFailedBanner.swift in Sources */,

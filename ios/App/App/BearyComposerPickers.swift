@@ -468,7 +468,7 @@ final class BearyRecipientPickerViewController: UIViewController, UITextFieldDel
         } else {
             stateIcon.image = BearyIconImages.image(named: "icon_at", pointSize: 25)
             stateTitle.text = "@ 谁"
-            stateSubtitle.text = "公开后对方会收到提醒"
+            stateSubtitle.text = "" // 本地版已删公开与社交提醒，初始态副标题留空（2026-12-08）。
         }
         updatePreferredContentSize()
     }

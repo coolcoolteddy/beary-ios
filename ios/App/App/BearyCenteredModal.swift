@@ -2,7 +2,7 @@ import UIKit
 
 // ===== 居中 640 编辑器模态（宽 ≥821 的桌面式；对应网页编辑器 ≥821px 居中 640px）=====
 // 自定义 presentation：卡片宽 min(640, 容器宽 - 80)、高为 min(内容高, 80% 容器高)、居中；背景黑色 0.45 遮罩。
-// 卡片圆角 20、边框 1px line；阴影挂在容器里的独立阴影层上（presentedView 自身裁剪会裁掉自身阴影）。
+// 卡片圆角跟屏幕圆角一致（2026-12-08 Li 定，推翻旧 20pt）、边框 1px line；阴影挂在容器里的独立阴影层上（presentedView 自身裁剪会裁掉自身阴影）。
 // 阴影口径（审计 E2 第 14 项，Li 本轮定夺统一、推翻此前“居中卡片保留自写值”的决定）：
 // 居中卡片不再自写 0.30/30/24，统一走轻薄单层 raised token（BearyShadow.applyRaised）。
 // 不做背景点击关闭：编辑器取消走自身取消流程（含草稿保留/丢弃），背景点击不得绕过它。
@@ -74,10 +74,10 @@ private final class BearyCenteredPresentationController: UIPresentationControlle
         return CGRect(x: (bounds.width - width) / 2, y: (bounds.height - height) / 2, width: width, height: height)
     }
 
-    /// 卡片外框：圆角 20，无边框（2026-11-07 微明度定版：分层改明度阶，1px line 边框已去掉）。
+    /// 卡片外框：圆角跟屏幕圆角一致（2026-12-08 Li 定，推翻旧 20pt），无边框（2026-11-07 微明度定版：分层改明度阶，1px line 边框已去掉）。
     private func applyCardChrome() {
         guard let presentedView = presentedView else { return }
-        presentedView.layer.cornerRadius = 20
+        presentedView.layer.cornerRadius = BearyScreenCornerRadius.current
         presentedView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         presentedView.layer.borderWidth = 0
         presentedView.clipsToBounds = true
@@ -216,9 +216,11 @@ private final class BearyCenteredPresentationController: UIPresentationControlle
         // 审计 E2 第 14 项：shadowPath 仅在尺寸变化时更新，不逐帧重算。
         // 冻结令（2026-11-02 Li 新令）：阴影 path 属冻结范围，本支不改计算方式，
         // 原“按实际圆角计算”修法已 revert，见 PR 描述“因冻结未做的样式统一项”。
+        // 2026-12-08：圆角取值跟卡片走屏幕角（Li 定所有弹窗跟屏幕圆角一致），
+        // 计算方式（只在尺寸变化时更新）不动——冻结令针对计算方式。
         if cardShadowView.bounds != lastShadowBounds {
             lastShadowBounds = cardShadowView.bounds
-            cardShadowView.layer.shadowPath = UIBezierPath(roundedRect: cardShadowView.bounds, cornerRadius: 20).cgPath
+            cardShadowView.layer.shadowPath = UIBezierPath(roundedRect: cardShadowView.bounds, cornerRadius: BearyScreenCornerRadius.current).cgPath
         }
     }
 

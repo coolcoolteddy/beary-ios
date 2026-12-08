@@ -411,13 +411,10 @@ enum BearyScrollAnchor {
 /// 已废弃并删除——@ 选人 iPad 卡片改走 raised（BearyShadow.applyRaised），
 /// 草稿箱 sheet 改走底 sheet 档；居中卡片此前已走 raised（见 BearyCenteredModal），不变。
 enum BearySheetChrome {
-    /// 底 sheet 顶圆角固定 38pt（2026-11-30 Li 定，Threads 发帖 sheet 实测 38.1pt；
-    /// 2026-11-27“跟屏幕圆角一致、iPhone 17 Pro 62pt”口径作废——Threads 用的就是
-    /// iOS 26 系统 sheet 默认圆角 38pt，不是屏幕圆角）。
-    /// 45pt 是整像素阈值法的测量偏差（亚像素边缘拟合 R=114.3px=38.1pt，RMS 1.26px；
-    /// 45pt 拟合 RMS 9.89px）。机型查表与 _displayCornerRadius 探针口径随 62pt 一并作废，
-    /// 不再机型查表，全机型固定 38pt（iOS 26 以下 20pt 分支随查表作废）。
-    static var topCornerRadius: CGFloat { 38 }
+    /// 底 sheet 顶圆角跟屏幕圆角一致（2026-12-08 Li 定，推翻 2026-11-30 Threads 38pt
+    /// 定版；2026-11-27“跟屏幕圆角一致”口径恢复）。值按机型查表，
+    /// 见 BearyScreenCornerRadius（iPhone 17 Pro 62pt，查不到的机型回落 38pt）。
+    static var topCornerRadius: CGFloat { BearyScreenCornerRadius.current }
 
     static let grabberWidth: CGFloat = 40
     static let grabberHeight: CGFloat = 4
