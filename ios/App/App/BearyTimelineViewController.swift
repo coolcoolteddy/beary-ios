@@ -416,6 +416,34 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private var titleDragAnchorY: CGFloat = 0
     private var titleDragConsumedY: CGFloat = 0
     private let gridStack = UIStackView()
+    /// 跟手横滑视口（clipsToBounds）：包 gridStack 与 incomingGridStack，
+    /// 横滑时两栈只动 transform（新旧两月同时可见、像翻页）；视口替
+    /// gridStack 挂进 outer，高度仍由 gridStack 内容定。
+    private let gridViewport = UIView()
+    /// 跟手横滑的 incoming 网格：与 gridStack 同尺寸，平时藏在视口外；
+    /// 里面的按钮是全新实例（不进 buttonByKey、不挂点按），拖拽结束即丢——
+    /// 月视图前后月有重叠格（如下月前导的上月末几天），复用同一个钮会
+    /// 把当前网格的钮偷走。
+    private let incomingGridStack = UIStackView()
+    /// 跟手横滑预览回调（VC 注入）：按方向算邻周/邻月格子（不改状态、
+    /// 不拉数，缓存未到按加载态画）；nil = 此方向不可翻（已到本周/本月）。
+    var onPreviewStepDays: ((Int) -> [BearyCalendarDay]?)?
+    /// 跟手横滑落点：滑过一半即切（与详情页右滑返回同款过半规则）。
+    private let horizontalStepCommitProgress: CGFloat = 0.5
+    /// 跟手横滑状态：idle / 跟手中 / 此方向不可翻 / 减动效离散模式。
+    private enum HorizontalDragState {
+        case idle
+        case dragging
+        case blocked
+        case reduceMotion
+    }
+    private var horizontalDragState: HorizontalDragState = .idle
+    /// 跟手横滑方向（+1 下一周/月、-1 上一周/月）与当前位移（已夹取到一页宽内）。
+    private var horizontalDragDirection: Int = 0
+    private var horizontalDragOffset: CGFloat = 0
+    /// 跟手收尾动画代次：新拖拽开始即 +1，在途收尾动画的 completion
+    /// 代次对不上即作废，不再提交翻页。
+    private var horizontalDragGeneration = 0
     /// R15-L1：日历失败行（文案 + 文字重试钮），默认隐藏；失败时由 VC 经
     /// setLoadFailed 显隐。行内重试钮是 BearyHit44Button，视觉小、热区 44。
     private let calendarFailedLabel = UILabel()
@@ -545,14 +573,33 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
 
         gridStack.translatesAutoresizingMaskIntoConstraints = false
         gridStack.axis = .vertical
+        // 跟手横滑视口：两栈同框、同尺寸叠放，横滑时各移动 transform；
+        // 视口裁剪，滑出的一边不画到卡外。incoming 平时隐藏、不占位。
+        gridViewport.translatesAutoresizingMaskIntoConstraints = false
+        gridViewport.clipsToBounds = true
+        incomingGridStack.translatesAutoresizingMaskIntoConstraints = false
+        incomingGridStack.axis = .vertical
+        incomingGridStack.isHidden = true
+        gridViewport.addSubview(gridStack)
+        gridViewport.addSubview(incomingGridStack)
+        NSLayoutConstraint.activate([
+            gridStack.topAnchor.constraint(equalTo: gridViewport.topAnchor),
+            gridStack.leadingAnchor.constraint(equalTo: gridViewport.leadingAnchor),
+            gridStack.trailingAnchor.constraint(equalTo: gridViewport.trailingAnchor),
+            gridStack.bottomAnchor.constraint(equalTo: gridViewport.bottomAnchor),
+            incomingGridStack.topAnchor.constraint(equalTo: gridViewport.topAnchor),
+            incomingGridStack.leadingAnchor.constraint(equalTo: gridViewport.leadingAnchor),
+            incomingGridStack.trailingAnchor.constraint(equalTo: gridViewport.trailingAnchor),
+            incomingGridStack.bottomAnchor.constraint(equalTo: gridViewport.bottomAnchor),
+        ])
 
-        let outer = UIStackView(arrangedSubviews: [titleRow, weekdayRow, gridStack])
+        let outer = UIStackView(arrangedSubviews: [titleRow, weekdayRow, gridViewport])
         outer.translatesAutoresizingMaskIntoConstraints = false
         outer.axis = .vertical
         outer.spacing = 0
         outer.setCustomSpacing(8, after: titleRow)
         outer.setCustomSpacing(BearySpace.sm, after: weekdayRow)
-        outer.setCustomSpacing(8, after: gridStack)
+        outer.setCustomSpacing(8, after: gridViewport)
         addSubview(outer)
         NSLayoutConstraint.activate([
             outer.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.lg),
@@ -562,16 +609,9 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             todayButton.heightAnchor.constraint(equalToConstant: todayButtonHeight),
         ])
 
-        // 轻扫手势（卡片整块）：左/右切周或切月（VC 内按模式换算）。
-        let swipeLeft = UISwipeGestureRecognizer(target: self, action: #selector(didSwipeLeft))
-        swipeLeft.direction = .left
-        swipeLeft.cancelsTouchesInView = false
-        addGestureRecognizer(swipeLeft)
-        let swipeRight = UISwipeGestureRecognizer(target: self, action: #selector(didSwipeRight))
-        swipeRight.direction = .right
-        swipeRight.cancelsTouchesInView = false
-        addGestureRecognizer(swipeRight)
-        // 纵向拖拽展开/收起（取代上下轻扫）：轻扫识别器只认快速甩动，
+        // 横滑切周/切月并进纵向拖拽识别器（calendarPan，见 handleCalendarPan）：
+        // 轻扫识别器是离散触发、手指离开后才换页；跟手要 1:1 全程驱动，
+        // 不能再由轻扫认。纵向拖拽展开/收起（取代上下轻扫）：轻扫识别器只认快速甩动，
         // 慢速拖动不触发、且常被列表滚动抢先取消，是此前“很难触发”
         // 的根因；拖动识别器与列表滚动并行跟踪，松手时按位移判定
         // （阈值与下拉刷新互斥见 handleCalendarPan）。
@@ -717,21 +757,30 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
                 buttonByKey[key] = nil
             }
         }
-        for row in gridStack.arrangedSubviews {
-            gridStack.removeArrangedSubview(row)
-            row.removeFromSuperview()
-        }
         dayButtons = []
-        let staggerEnabled = !UIAccessibility.isReduceMotionEnabled
-        // 本批 4b：错峰不再只限月视图——周视图切周时新格子此前静默弹出，
-        // 现与月视图同口径（0.26s、每格 0.03s 错峰、封顶 0.24s、curveEaseOut；
-        // 复用格子仍不重播，见下方 isNewButton 分支）。
         // 6-5：快速连点翻页时先清掉在途错峰动画，再起新错峰，避免新旧格
         // 动画叠加残影（UIView 动画的模型值已是终值，清动画即落终值，
         // 复用格下方还会显式复位 alpha/transform）。
         for button in buttonByKey.values {
             button.layer.removeAllAnimations()
         }
+        buildGridRows(days: days, mode: mode, weekKeys: weekKeys, into: gridStack, reuseButtons: true)
+    }
+
+    /// 网格行构建（render 与跟手横滑的 incoming 共用）：按 days 建 7 列行
+    /// 挂进指定栈，先清掉该栈旧行。reuseButtons=true 时走复用＋错峰
+    /// （render 本路，钮进 buttonByKey、挂点按、复用格不重播错峰）；
+    /// false 时用全新按钮（incoming 路，不进 buttonByKey、不挂点按，
+    /// 不播错峰，拖拽结束即丢）。
+    private func buildGridRows(days: [BearyCalendarDay], mode: ViewMode, weekKeys: Set<String>, into stack: UIStackView, reuseButtons: Bool) {
+        for row in stack.arrangedSubviews {
+            stack.removeArrangedSubview(row)
+            row.removeFromSuperview()
+        }
+        let staggerEnabled = reuseButtons && !UIAccessibility.isReduceMotionEnabled
+        // 本批 4b：错峰不再只限月视图——周视图切周时新格子此前静默弹出，
+        // 现与月视图同口径（0.26s、每格 0.03s 错峰、封顶 0.24s、curveEaseOut；
+        // 复用格子仍不重播，见下方 isNewButton 分支）。
         var staggerIndex = 0
         var index = 0
         while index < days.count {
@@ -743,22 +792,26 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
                     let day = days[index]
                     let isNewButton = buttonByKey[day.key] == nil
                     let button: BearyCalendarDayButton
-                    if let reused = buttonByKey[day.key] {
+                    if reuseButtons, let reused = buttonByKey[day.key] {
                         button = reused
                         button.alpha = 1
                         button.transform = .identity
-                    } else {
+                    } else if reuseButtons {
                         // 注意：不用 (type: .system)——UIButton 的 type 初始化会绕过子类的
                         // init(frame:) 自定义搭建（已知坑），frame 初始化才是 custom 型且必走搭建。
                         button = BearyCalendarDayButton(frame: .zero)
                         button.addTarget(self, action: #selector(didTapDay(_:)), for: .touchUpInside)
                         button.bearyAddPressFeedback()
                         buttonByKey[day.key] = button
+                    } else {
+                        button = BearyCalendarDayButton(frame: .zero)
                     }
                     button.configure(day: day)
                     button.removeFromSuperview()
                     row.addArrangedSubview(button)
-                    dayButtons.append(button)
+                    if reuseButtons {
+                        dayButtons.append(button)
+                    }
                     if staggerEnabled && isNewButton && !weekKeys.contains(day.key) {
                         let delay = min(Double(staggerIndex) * 0.03, 0.24)
                         staggerIndex += 1
@@ -775,7 +828,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
                     row.addArrangedSubview(spacer)
                 }
             }
-            gridStack.addArrangedSubview(row)
+            stack.addArrangedSubview(row)
         }
     }
 
@@ -783,33 +836,35 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         onGoToday?()
     }
 
-    /// 轻扫：左滑去下一周/月、右滑回上一周/月（VC 内按模式换算步长）；
-    /// 下滑只在周视图展开整月、上滑只在月视图收起回周条。
-    @objc private func didSwipeLeft() {
-        resignYearMonthFocus()
-        onStepCalendar?(1)
-    }
-
-    @objc private func didSwipeRight() {
-        resignYearMonthFocus()
-        onStepCalendar?(-1)
-    }
-
-    /// 纵向拖拽展开/收起：松手时按位移判定（慢速拖动也触发；阈值 28pt，
-    /// 列表滚动的小抖动不误触）。下拉行程到 140pt 即下拉刷新，松手时
-    /// 不再展开（快速甩动除外）；上滑收起同理，慢速长拖只算滚动。
-    /// 横向占优的拖动是切周/切月的手势，纵向判定不再管它。
+    /// 横滑切周/切月（跟手 1:1）＋纵向拖拽展开/收起。
+    /// 横向：手指横向拖动时新旧两月同时可见、像翻页；松手按进度（过半切、
+    /// 没过弹回）或同向甩速（≥600pt/s）落点，与详情页右滑返回同款规则。
+    /// 纵向：松手时按位移判定（慢速拖动也触发；阈值 28pt，列表滚动的小抖动
+    /// 不误触）。下拉行程到 140pt 即下拉刷新，松手时不再展开（快速甩动除外）；
+    /// 上滑收起同理，慢速长拖只算滚动。横竖方向在 .changed 里锁定，互不干扰。
     @objc private func handleCalendarPan(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
         case .began:
+            // 新拖拽开始：作废在途的收尾动画（代次失效，其 completion 不再提交），
+            // 视口复位到当前月——提交尚未发生，状态仍是旧月。
+            horizontalDragGeneration += 1
             calendarPanLockedHorizontal = false
+            resetHorizontalDragVisuals()
+            horizontalDragState = .idle
         case .changed:
             let translation = gesture.translation(in: self)
             if !calendarPanLockedHorizontal, abs(translation.x) > abs(translation.y) {
                 calendarPanLockedHorizontal = true
+                beginHorizontalDrag(translationX: translation.x)
+            }
+            if calendarPanLockedHorizontal {
+                updateHorizontalDrag(translationX: translation.x)
             }
         case .ended:
-            guard !calendarPanLockedHorizontal else { return }
+            if calendarPanLockedHorizontal {
+                endHorizontalDrag(velocityX: gesture.velocity(in: self).x)
+                return
+            }
             let translation = gesture.translation(in: self)
             let velocity = gesture.velocity(in: self)
             guard abs(translation.y) > abs(translation.x) else { return }
@@ -826,23 +881,165 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             guard isToggleDrag else { return }
             resignYearMonthFocus()
             onToggleView?()
+        case .cancelled, .failed:
+            if calendarPanLockedHorizontal, horizontalDragState == .dragging {
+                cancelHorizontalDrag()
+            }
+            horizontalDragState = .idle
         default:
             break
         }
     }
 
+    /// 横向锁定时进入跟手：方向由首个横向位移定（左滑 +1 下一周/月、
+    /// 右滑 -1 上一周/月）；减动效时不做跟手，松手按阈值离散提交。
+    private func beginHorizontalDrag(translationX: CGFloat) {
+        resignYearMonthFocus()
+        let direction = translationX < 0 ? 1 : -1
+        horizontalDragDirection = direction
+        if UIAccessibility.isReduceMotionEnabled {
+            horizontalDragState = .reduceMotion
+            return
+        }
+        guard let days = onPreviewStepDays?(direction) else {
+            // 此方向不可翻（已到本周/本月）：横滑不做任何事，纵向判定也不管它。
+            horizontalDragState = .blocked
+            return
+        }
+        horizontalDragState = .dragging
+        buildGridRows(days: days, mode: currentMode, weekKeys: [], into: incomingGridStack, reuseButtons: false)
+        incomingGridStack.isHidden = false
+    }
+
+    /// 横向跟手驱动：只动 transform。方向中途反悔（越过 0 到另一边）时
+    /// 为新方向重备 incoming；位移夹取到一页宽内，不滑出第二页。
+    private func updateHorizontalDrag(translationX: CGFloat) {
+        let width = gridViewport.bounds.width
+        guard width > 0 else { return }
+        let dx = max(-width, min(width, translationX))
+        horizontalDragOffset = dx
+        if horizontalDragState != .dragging {
+            // 减动效时方向跟随最终位移，松手按它提交；此方向不可翻时
+            // （blocked），方向中途反悔到另一边时再试一次。
+            if translationX != 0 {
+                horizontalDragDirection = translationX < 0 ? 1 : -1
+                if horizontalDragState == .blocked {
+                    beginHorizontalDrag(translationX: translationX)
+                }
+            }
+            guard horizontalDragState == .dragging else { return }
+        }
+        let direction = translationX < 0 ? 1 : -1
+        if direction != horizontalDragDirection, translationX != 0 {
+            horizontalDragDirection = direction
+            if let days = onPreviewStepDays?(direction) {
+                buildGridRows(days: days, mode: currentMode, weekKeys: [], into: incomingGridStack, reuseButtons: false)
+            } else {
+                // 反向也不可翻：卡在 0，不跟过去。
+                horizontalDragOffset = 0
+                gridStack.transform = .identity
+                incomingGridStack.transform = CGAffineTransform(translationX: CGFloat(direction) * width, y: 0)
+                return
+            }
+        }
+        gridStack.transform = CGAffineTransform(translationX: dx, y: 0)
+        // incoming 跟着走：dir +1 时从 +width 滑向 0，-1 时从 -width 滑向 0。
+        incomingGridStack.transform = CGAffineTransform(translationX: dx + CGFloat(horizontalDragDirection) * width, y: 0)
+    }
+
+    /// 横滑松手落点：过半切、没过弹回；同向甩速（方向与位移一致）也算切，
+    /// 反向甩是刹车，不算。减动效时无跟手，松手过 28pt 即离散提交。
+    private func endHorizontalDrag(velocityX: CGFloat) {
+        let state = horizontalDragState
+        horizontalDragState = .idle
+        switch state {
+        case .idle, .blocked:
+            return
+        case .reduceMotion:
+            guard abs(horizontalDragOffset) >= calendarDragThreshold else { return }
+            onStepCalendar?(horizontalDragDirection)
+        case .dragging:
+            let width = gridViewport.bounds.width
+            guard width > 0 else { return }
+            let progress = abs(horizontalDragOffset) / width
+            let flicked = abs(velocityX) >= calendarDragFlickVelocity && (velocityX < 0) == (horizontalDragDirection > 0)
+            if progress > horizontalStepCommitProgress || flicked {
+                commitHorizontalDrag()
+            } else {
+                cancelHorizontalDrag()
+            }
+        }
+    }
+
+    /// 横滑提交：弹簧到终点（当前网格滑出、incoming 落位），再调
+    /// onStepCalendar 提交翻页；VC 同步重建网格后复位视口。
+    /// 代次守卫：中途新拖拽开始即作废本次提交。
+    private func commitHorizontalDrag() {
+        let direction = horizontalDragDirection
+        let width = gridViewport.bounds.width
+        guard width > 0 else { return }
+        horizontalDragGeneration += 1
+        let generation = horizontalDragGeneration
+        BearyMotion.springAnimate(options: [.beginFromCurrentState], animations: {
+            self.gridStack.transform = CGAffineTransform(translationX: -CGFloat(direction) * width, y: 0)
+            self.incomingGridStack.transform = .identity
+        }, completion: { [weak self] _ in
+            guard let self, self.horizontalDragGeneration == generation else { return }
+            self.onStepCalendar?(direction)
+            // 提交后 VC 已同步重建网格（复用钮不重播错峰）；清掉滑入时
+            // 可能起的错峰动画，免得新网格又淡入一次。
+            for button in self.dayButtons {
+                button.layer.removeAllAnimations()
+                button.alpha = 1
+                button.transform = .identity
+            }
+            self.resetHorizontalDragVisuals()
+        })
+    }
+
+    /// 横滑取消：弹簧回位后复位视口。代次守卫同提交。
+    private func cancelHorizontalDrag() {
+        horizontalDragGeneration += 1
+        let generation = horizontalDragGeneration
+        BearyMotion.springAnimate(options: [.beginFromCurrentState], animations: {
+            self.gridStack.transform = .identity
+            self.incomingGridStack.transform = CGAffineTransform(translationX: CGFloat(self.horizontalDragDirection) * self.gridViewport.bounds.width, y: 0)
+        }, completion: { [weak self] _ in
+            guard let self, self.horizontalDragGeneration == generation else { return }
+            self.resetHorizontalDragVisuals()
+        })
+    }
+
+    /// 跟手视口复位：两栈回正、incoming 藏起并清行（临时按钮拖拽结束即丢）。
+    /// 先清掉两栈在途的 transform 动画（新拖拽中途抓住收尾动画时，
+    /// 直接改模型值会被在途动画的 presentation 层顶掉一帧）。
+    private func resetHorizontalDragVisuals() {
+        gridStack.layer.removeAllAnimations()
+        incomingGridStack.layer.removeAllAnimations()
+        gridStack.transform = .identity
+        incomingGridStack.transform = .identity
+        incomingGridStack.isHidden = true
+        for row in incomingGridStack.arrangedSubviews {
+            incomingGridStack.removeArrangedSubview(row)
+            row.removeFromSuperview()
+        }
+        horizontalDragOffset = 0
+        horizontalDragDirection = 0
+    }
+
     // MARK: - UIGestureRecognizerDelegate（日历拖拽）
 
-    /// 纵向拖拽的开始守卫：只认竖直为主的拖动（横向即切周/切月），
-    /// 且只在表位于顶部时开始（否则该拖拽属于列表滚动）；标题行
-    /// （年月把手）已有自己的长按拖动手势，不从这里开始。
+    /// 拖拽开始守卫：标题行（年月把手）已有自己的长按拖动手势，不从这里开始。
+    /// 横向为主的拖动直接开始（切周/切月不依赖表位置，横向拖动也不滚动列表）；
+    /// 纵向为主的仍按旧守卫（只在表位于顶部时开始，否则该拖拽属于列表滚动）。
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === calendarPan else { return true }
-        if let shouldBegin = shouldBeginVerticalDrag, !shouldBegin() { return false }
         let location = pan.location(in: self)
         let titleFrame = titleRow.convert(titleRow.bounds, to: self)
         if titleFrame.contains(location) { return false }
         let velocity = pan.velocity(in: self)
+        if abs(velocity.x) > abs(velocity.y) { return true }
+        if let shouldBegin = shouldBeginVerticalDrag, !shouldBegin() { return false }
         return abs(velocity.y) >= abs(velocity.x)
     }
 
@@ -852,7 +1049,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// 年月数字点按聚焦：成为第一响应者（方向键可用）并亮起；
-    /// 另一数字聚焦时先收回。切日/切视图/轻扫时收回（见 didTapDay 与各轻扫）。
+    /// 另一数字聚焦时先收回。切日/切视图/翻页时收回（见 didTapDay 与横滑提交）。
     @objc private func didTapYearNumber() {
         focusYearMonthLabel(yearNumberLabel)
     }
@@ -870,7 +1067,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         _ = label.becomeFirstResponder()
     }
 
-    /// 收回年月聚焦（切日/切视图/轻扫时调，不改标题值）。
+    /// 收回年月聚焦（切日/切视图/翻页时调，不改标题值）。
     func resignYearMonthFocus() {
         for label in [yearNumberLabel, monthNumberLabel] {
             label.isTitleFocused = false
@@ -4155,9 +4352,13 @@ class BearyTimelineViewController: UIViewController {
             guard let self = self else { return false }
             return self.tableView.contentOffset.y <= -self.tableView.contentInset.top + 1 // beary-lint: allow（1pt 浮点容差，非间距 token；与 wasAtTop 同式）
         }
-        // 轻扫切周/切月、年月长按/方向键步进：步长由 VC 按模式换算。
+        // 横滑切周/切月、年月长按/方向键步进：步长由 VC 按模式换算。
         calendarCard.onStepCalendar = { [weak self] delta in
             self?.stepCalendar(delta: delta)
+        }
+        // 跟手横滑预览：卡片横滑锁定时问 VC 要邻周/邻月格子（不改状态、不拉数）。
+        calendarCard.onPreviewStepDays = { [weak self] delta in
+            self?.calendarDaysPreviewingStep(delta: delta)
         }
         calendarCard.onStepYear = { [weak self] delta in
             self?.stepCalendarYear(delta: delta)
@@ -5227,31 +5428,49 @@ class BearyTimelineViewController: UIViewController {
     }
 
     private func renderCalendar() {
+        guard let days = buildCalendarDays(mode: calendarMode, anchor: calendarAnchor, displayed: calendarDisplayedMonth) else { return }
         switch calendarMode {
         case .week:
+            // v14 改版：周/月同一块日历，标题只写年月（周模式用锚点所在年月，
+            // 不再写“x月x日 – x月x日”周范围标题）；年月数字是两个分开的把手。
             guard let anchor = calendarAnchor else { return }
-            guard let weekStart = BearyBeijingDay.weekStartOf(year: anchor.year, month: anchor.month, day: anchor.day) else { return }
+            calendarCard.setYearMonth(year: anchor.year, month: anchor.month)
+            calendarCard.render(days: days, mode: .week)
+        case .month:
+            // v14 改版：标题只写年月（周/月同一块日历）。
+            guard let displayed = calendarDisplayedMonth else { return }
+            calendarCard.setYearMonth(year: displayed.year, month: displayed.month)
+            calendarCard.render(days: days, mode: .month, weekKeys: currentWeekKeys())
+        }
+        updateStatsLine()
+        updateCalendarTodayButton()
+    }
+
+    /// 日历格子纯构建：按给定锚点/月份与模式算出格子数组（不改状态、不拉数）。
+    /// renderCalendar 与跟手横滑预览共用；缓存未到的月份按加载态画。
+    private func buildCalendarDays(mode: BearyCalendarCardView.ViewMode, anchor: (year: Int, month: Int, day: Int)?, displayed: (year: Int, month: Int)?) -> [BearyCalendarDay]? {
+        switch mode {
+        case .week:
+            guard let anchor = anchor else { return nil }
+            guard let weekStart = BearyBeijingDay.weekStartOf(year: anchor.year, month: anchor.month, day: anchor.day) else { return nil }
             var days: [BearyCalendarDay] = []
             for offset in 0..<7 {
                 guard let day = BearyBeijingDay.shifted(year: weekStart.year, month: weekStart.month, day: weekStart.day, byDays: offset) else { continue }
                 days.append(makeCalendarDay(year: day.year, month: day.month, day: day.day, isOffMonth: false))
             }
-            guard days.first != nil else { return }
-            // v14 改版：周/月同一块日历，标题只写年月（周模式用锚点所在年月，
-            // 不再写“x月x日 – x月x日”周范围标题）；年月数字是两个分开的把手。
-            calendarCard.setYearMonth(year: anchor.year, month: anchor.month)
-            calendarCard.render(days: days, mode: .week)
+            guard days.first != nil else { return nil }
+            return days
         case .month:
-            guard let displayed = calendarDisplayedMonth else { return }
-            guard let dim = BearyBeijingDay.daysInMonth(year: displayed.year, month: displayed.month) else { return }
-            guard let firstDate = BearyBeijingDay.date(year: displayed.year, month: displayed.month, day: 1) else { return }
+            guard let displayed = displayed else { return nil }
+            guard let dim = BearyBeijingDay.daysInMonth(year: displayed.year, month: displayed.month) else { return nil }
+            guard let firstDate = BearyBeijingDay.date(year: displayed.year, month: displayed.month, day: 1) else { return nil }
             let firstWeekday = BearyBeijingDay.calendar.component(.weekday, from: firstDate)
             // 月视图前导空格按 locale 首日算（周一基 (firstWeekday + 5) % 7 已废）。
             let leading = (firstWeekday - BearyBeijingDay.localeFirstWeekday + 7) % 7
             var days: [BearyCalendarDay] = []
             if leading > 0 {
-                guard let prevMonth = BearyBeijingDay.shiftedMonth(year: displayed.year, month: displayed.month, byMonths: -1) else { return }
-                guard let prevDim = BearyBeijingDay.daysInMonth(year: prevMonth.year, month: prevMonth.month) else { return }
+                guard let prevMonth = BearyBeijingDay.shiftedMonth(year: displayed.year, month: displayed.month, byMonths: -1) else { return nil }
+                guard let prevDim = BearyBeijingDay.daysInMonth(year: prevMonth.year, month: prevMonth.month) else { return nil }
                 for day in (prevDim - leading + 1)...prevDim {
                     days.append(makeCalendarDay(year: prevMonth.year, month: prevMonth.month, day: day, isOffMonth: true))
                 }
@@ -5265,17 +5484,20 @@ class BearyTimelineViewController: UIViewController {
             // 高度；多出的尾格均为跨月占位（灰色、不可点）。
             let trailing = 42 - days.count
             if trailing > 0 {
-                guard let nextMonth = BearyBeijingDay.shiftedMonth(year: displayed.year, month: displayed.month, byMonths: 1) else { return }
+                guard let nextMonth = BearyBeijingDay.shiftedMonth(year: displayed.year, month: displayed.month, byMonths: 1) else { return nil }
                 for day in 1...trailing {
                     days.append(makeCalendarDay(year: nextMonth.year, month: nextMonth.month, day: day, isOffMonth: true))
                 }
             }
-            // v14 改版：标题只写年月（周/月同一块日历）。
-            calendarCard.setYearMonth(year: displayed.year, month: displayed.month)
-            calendarCard.render(days: days, mode: .month, weekKeys: currentWeekKeys())
+            return days
         }
-        updateStatsLine()
-        updateCalendarTodayButton()
+    }
+
+    /// 跟手横滑预览：算出往 delta 方向切一步后的日历格子（不改状态、
+    /// 不拉数）；nil = 此方向不可翻。卡片在横滑锁定时调。
+    private func calendarDaysPreviewingStep(delta: Int) -> [BearyCalendarDay]? {
+        guard let target = steppedCalendarTarget(delta: delta) else { return nil }
+        return buildCalendarDays(mode: calendarMode, anchor: target.anchor, displayed: target.displayed)
     }
 
     private func isCurrentWeek(weekStart: (year: Int, month: Int, day: Int)) -> Bool {
@@ -5481,7 +5703,9 @@ class BearyTimelineViewController: UIViewController {
         return false
     }
 
-    private func stepCalendar(delta: Int) {
+    /// 翻页目标：按模式与步长算出目标锚点/月份（含不翻进未来的守卫），
+    /// 不改状态；stepCalendar 与跟手横滑预览共用。nil = 此方向不可翻。
+    private func steppedCalendarTarget(delta: Int) -> (anchor: (year: Int, month: Int, day: Int)?, displayed: (year: Int, month: Int)?)? {
         var targetAnchor = calendarAnchor
         var targetDisplayed = calendarDisplayedMonth
         switch calendarMode {
@@ -5497,27 +5721,32 @@ class BearyTimelineViewController: UIViewController {
                     base = (year, month, day)
                 }
             }
-            guard let base = base else { return }
+            guard let base = base else { return nil }
             // 下一周不许翻进未来：已是本周时 next 按钮本身已禁用，此处再拦一道。
             if delta > 0 {
-                guard let weekStart = BearyBeijingDay.weekStartOf(year: base.year, month: base.month, day: base.day) else { return }
-                if isCurrentWeek(weekStart: weekStart) { return }
+                guard let weekStart = BearyBeijingDay.weekStartOf(year: base.year, month: base.month, day: base.day) else { return nil }
+                if isCurrentWeek(weekStart: weekStart) { return nil }
             }
-            guard let moved = BearyBeijingDay.shifted(year: base.year, month: base.month, day: base.day, byDays: delta * 7) else { return }
+            guard let moved = BearyBeijingDay.shifted(year: base.year, month: base.month, day: base.day, byDays: delta * 7) else { return nil }
             targetAnchor = moved
         case .month:
-            guard let displayed = calendarDisplayedMonth else { return }
-            if delta > 0 && isCurrentMonth(displayed: displayed) { return }
-            guard let moved = BearyBeijingDay.shiftedMonth(year: displayed.year, month: displayed.month, byMonths: delta) else { return }
+            guard let displayed = calendarDisplayedMonth else { return nil }
+            if delta > 0 && isCurrentMonth(displayed: displayed) { return nil }
+            guard let moved = BearyBeijingDay.shiftedMonth(year: displayed.year, month: displayed.month, byMonths: delta) else { return nil }
             targetDisplayed = moved
         }
+        return (targetAnchor, targetDisplayed)
+    }
+
+    private func stepCalendar(delta: Int) {
+        guard let target = steppedCalendarTarget(delta: delta) else { return }
         // 64 包反馈修（第 7 项）：翻页不再走 performCalendarTransition——旧路径先整卡
         // 淡出 + 横移、再淡回并重挂 tableHeaderView，表头整块（时间线顶部到日历图底部）
         // 肉眼可见闪一下；翻页只外科更新日历网格内容：锚点/月份直改、网格重渲（复用
         // 的日期钮不重播动效）、表头高度同步直设（refreshHeaderHeight 本就无动画），
         // 头部、统计、日历容器节点不重建、不重播动效。视图切换（周/月）仍走过渡动画。
-        calendarAnchor = targetAnchor
-        calendarDisplayedMonth = targetDisplayed
+        calendarAnchor = target.anchor
+        calendarDisplayedMonth = target.displayed
         // 第 3 项：锚点改完即挂起跟随；缓存已齐时当场跟随，
         // 未齐时月份到达后在 fetchCalendarMonth 回包里跟随。
         if selectedDayKey != nil {
