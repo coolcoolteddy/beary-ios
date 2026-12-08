@@ -5,7 +5,9 @@ import UIKit
 // 面板＋遮罩＋头行（关闭钮＋标题 label），无内容行、无快捷 pill。
 // 标题：Li 定 2026-12-07 写「整理」两个字（xcstrings key timeline.drawer.title）。
 // 后续改标题只改 catalog 值，或由调用方给 drawerTitle 赋值，不用改本文件结构。
-// 内容行（日记本／标签／草稿箱／写日记）后续落进 bodyView，另开支做，不在本支塞；
+// 内容行：草稿箱已落进 bodyView（2026-12-07 Li 定：抽屉加草稿箱一行，
+// 点按走现成 presentDraftBoxFromChrome；图标用新进包的 icon_drafts_box）；
+// 回收站／日记本在 #3090、标签／写日记后续再落，另开支做，不在本支塞；
 // 年度回顾与设置不放进抽屉（我的页里本来就有，避免重复）。
 // 手势：打开由宿主（Chrome）的左边缘 pan 驱动（begin／update／finish 三段）；
 // 关闭由面板上的左滑 pan、遮罩点按、头行关闭钮触发；1:1 跟手，滑过抽屉宽
@@ -30,6 +32,8 @@ private enum BearyTimelineDrawerMetrics {
     static let headerHeight: CGFloat = 60
     /// 标题行关闭钮尺寸（与顶栏钮 40×40 同款）。
     static let headerButtonSize: CGFloat = 40
+    /// 内容行高（44pt 命中目标之上，留 8pt 余量）。
+    static let rowHeight: CGFloat = 52
     /// 进度下限（关）／上限（开）。
     static let progressClosed: CGFloat = 0
     static let progressOpen: CGFloat = 1
@@ -50,6 +54,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     /// 打开完成／关闭完成时通知宿主（宿主据此同步入口状态）。
     var onOpenStateChanged: ((Bool) -> Void)?
+
+    /// 草稿箱行点按（宿主接线：打开草稿箱页；与 #3090 的 onOpenTrash 同口径，
+    /// 本文件只定义回调，不做页面跳转）。
+    var onOpenDrafts: (() -> Void)?
 
     /// 当前面板宽（窄屏 320／iPad 上限 340／不超过屏宽 80%）。
     var drawerWidth: CGFloat {
@@ -168,8 +176,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
     }
 
     private func buildBody() {
-        // 内容区：现阶段空壳子，什么都不放。后续内容行（日记本／标签／草稿箱／
-        // 写日记）落在这里，另开支做；年度回顾与设置不放（我的页里已有）。
+        // 内容区：草稿箱一行（2026-12-07 Li 定：抽屉加草稿箱一行，点按走
+        // 现成 presentDraftBoxFromChrome）；回收站／日记本在 #3090、标签／
+        // 写日记后续落在这里，另开支做；年度回顾与设置不放（我的页里已有）。
         bodyView.translatesAutoresizingMaskIntoConstraints = false
         panelView.addSubview(bodyView)
         NSLayoutConstraint.activate([
@@ -178,6 +187,43 @@ final class BearyTimelineDrawerViewController: UIViewController {
             bodyView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
             bodyView.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
         ])
+        let stack = UIStackView(arrangedSubviews: [
+            makeRow(iconName: "icon_drafts_box", titleKey: "timeline.drawer.drafts", action: #selector(didTapDraftsRow)),
+        ])
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        bodyView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: bodyView.topAnchor, constant: BearySpace.sm),
+        ])
+    }
+
+    /// 内容行：图标＋标题左对齐，整行可点；左 16 与头行关闭钮对齐。
+    private func makeRow(iconName: String, titleKey: String, action: Selector) -> UIButton {
+        let button = BearyHit44Button(type: .system)
+        button.setImage(BearyIconImages.image(named: iconName, pointSize: 24), for: .normal)
+        button.imageView?.contentMode = .scaleAspectFit
+        button.tintColor = BearyColors.ink
+        button.imageEdgeInsets = UIEdgeInsets.zero
+        button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: 0)
+        button.contentHorizontalAlignment = .left
+        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
+        button.setTitle(NSLocalizedString(titleKey, comment: ""), for: .normal)
+        button.setTitleColor(BearyColors.ink, for: .normal)
+        button.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.accessibilityLabel = NSLocalizedString(titleKey, comment: "")
+        button.addTarget(self, action: action, for: .touchUpInside)
+        button.bearyAddPressFeedback()
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.rowHeight).isActive = true
+        return button
+    }
+
+    @objc private func didTapDraftsRow() {
+        onOpenDrafts?()
     }
 
     // MARK: - 开／关
