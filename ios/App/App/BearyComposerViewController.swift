@@ -1720,13 +1720,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             v.translatesAutoresizingMaskIntoConstraints = false
             topBar.addSubview(v)
         }
-        // v6-3：草稿 pill 文字 → 纯图标：官方 icon_diary 书本形 24pt 墨色（深色反白），
+        // v6-3：草稿 pill 文字 → 纯图标：官方 icon_file_text 文件形 24pt 墨色（深色反白），
         // 无文字、无数量角标、44pt 热区，位置仍在发布钮左边；行为全保留（点开草稿箱、
         // 编辑态点它 toast 拦截、引用面板打开时随发布钮同藏、iPad 动作表单锚点仍为本钮，
         // 见 didTapDraftBox 与 setQuotePanelOpen）；数量只在草稿箱内可见，不再画在钮上。
         draftPillButton.setTitle(nil, for: .normal)
         draftPillButton.setAttributedTitle(nil, for: .normal)
-        draftPillButton.setImage(BearyIconImages.image(named: "icon_diary", pointSize: 24), for: .normal)
+        draftPillButton.setImage(BearyIconImages.image(named: "icon_file_text", pointSize: 24), for: .normal)
         draftPillButton.tintColor = BearyColors.ink
         draftPillButton.accessibilityLabel = "草稿"
         draftPillButton.titleEdgeInsets = .zero

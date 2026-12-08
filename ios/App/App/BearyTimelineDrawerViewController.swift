@@ -6,7 +6,7 @@ import UIKit
 // 标题：Li 定 2026-12-07 写「整理」两个字（xcstrings key timeline.drawer.title）。
 // 后续改标题只改 catalog 值，或由调用方给 drawerTitle 赋值，不用改本文件结构。
 // 内容行：草稿箱已落进 bodyView（2026-12-07 Li 定：抽屉加草稿箱一行，
-// 点按走现成 presentDraftBoxFromChrome；图标用新进包的 icon_drafts_box）；
+// 点按走现成 presentDraftBoxFromChrome；图标用 icon_file_text）；
 // 回收站／日记本在 #3090、标签／写日记后续再落，另开支做，不在本支塞；
 // 已归档行已落进 bodyView（2026-12-07 Li 定：点进已归档列表，取消归档回时间线）。
 // 年度回顾与设置不放进抽屉（我的页里本来就有，避免重复）。
@@ -194,7 +194,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
             bodyView.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
         ])
         let stack = UIStackView(arrangedSubviews: [
-            makeRow(iconName: "icon_drafts_box", titleKey: "timeline.drawer.drafts", action: #selector(didTapDraftsRow)),
+            makeRow(iconName: "icon_file_text", titleKey: "timeline.drawer.drafts", action: #selector(didTapDraftsRow)),
             makeRow(iconName: "icon_archive", titleKey: "drawer.archived", action: #selector(didTapArchivedRow)),
         ])
         stack.axis = .vertical
