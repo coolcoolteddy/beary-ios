@@ -408,7 +408,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
     }
 
-    private static let bodyLimit = BearyCharLimit(5000)
     private static let maxImages = 9
 
     // MARK: - 状态
@@ -880,8 +879,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 设计（先写清再施工）：
     /// - 输入位置：内容栈首项、正文 textView 上方，一行独立输入区
     ///   （headlineWrap：单行输入框 + 底部 0.5pt 细线），不进顶栏、不叠正文。
-    /// - 长度上限：30 字——与服务端 normalizeEntryTitle 口径一致
-    ///   （>30 字服务端 400），前端输入时即截断到 30 字，不靠服务端报错。
+    /// - 长度：不限（2026-12-08 Li 定去掉 30 字上限；服务端 normalizeEntryTitle
+    ///   校验 dormant，前端不截断）。
     /// - 显示位置与样式：卡片与详情已有标题行（16.5 粗体，空标题整行
     ///   隐藏、不占位），本支不改其样式；编辑器输入框 17 粗体、占位灰字
     ///   “给这篇日记起个标题”，空 = 无标题。
@@ -889,9 +888,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     ///   列表行（那年今日/对话原篇、地图列表）的“无标题又无
     ///   正文显日记”回退一并去掉，改为空串（只剩日期/副文案可读）。
     /// - 数据口径：只复用现行数据字段（Entry.title、BearyDraft.title、
-    ///   publish/update API 的 title 参数），不复用旧前端代码；编辑时限按
-    ///   2026-11-18 定版（非 Plus 发布后 1 小时内可改，超过 1 小时只能 Plus 改），
-    ///   标题改动与正文同窗口，无需另设标题门控。
+    ///   publish/update API 的 title 参数），不复用旧前端代码；编辑不限时
+    ///   （2026-12-08 Li 定去掉发布后 1 小时限制），标题改动与正文同规则，
+    ///   无需另设标题门控。
     /// - 清空语义：编辑时字段清空 → PUT 发显式空串，服务端归一化为空
     ///   标题 NULL（即清掉旧标题）；新建时空字段按省略不传（同为无标题）。
     private let headlineWrap = UIView()
@@ -918,11 +917,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private let headlineClearHitButton = UIButton(type: .custom)
     private var headlineHeightConstraint: NSLayoutConstraint?
     private let headlineRule = UIView()
-    private static let headlineMaxLength = 30
-    /// 112：标题超 30 字截断提示的“本轮已弹”标记。截断落到正好 30 字不算
-    /// 回落（仍属同一轮超限），只有删回 30 字以下才重置，下一轮超限可再弹；
-    /// 这样连按超限键只弹一次，又不会一次弹完后续轮次再也不弹。
-    private var headlineLimitToastShown = false
     /// 编辑器标题当前值（去首尾空白；空串 = 无标题，供各发送点按需取用）。
     private var headlineText: String {
         BearyText.inlinePlainText(from: headlineField.attributedText).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1977,26 +1971,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         refreshEditorGIFOverlays()
     }
 
-    /// 标题长度按字素簇计（Li 2026-11-23 定：规范口径就是字素簇，用户数
-    /// 的是“字”——一个表情计 1 字；Swift `.count` 即字素簇数）。
-    /// 注意：服务端 normalizeEntryTitle 仍用 JS `[...t].length`（码点数）
-    /// 校验，30 簇内含多个 ZWJ 组合表情时码点数可能超 30，发布会被服务端
-    /// 400 title too long 拒掉——这是字素簇口径留下的已知缺口，服务端
-    /// 校验口径另核，本支只改 App 侧计数与截断。截断按簇从尾删，永不拆散
-    /// 一个组合表情；若截断点落在末尾心情记号内，整条记号一起删，免得记号
-    /// 被截成半截 literal 文本。
-    private static func truncatedHeadline(_ text: String) -> String {
-        var result = text
-        while result.count > headlineMaxLength {
-            if let range = result.range(of: #"\[mood:[a-z_]+\]$|\[gif:[a-z0-9]+\]$"#, options: .regularExpression) {
-                result.removeSubrange(range)
-            } else {
-                result = String(result.dropLast())
-            }
-        }
-        return result
-    }
-
     private func headlineDidChange() {
         // GIF 覆盖层先刷新：标题打字走 textViewDidChange 的 headline 分支
         // 进来、清标题等程序化路径直接调这里，附件位置与覆盖视图同步。
@@ -2005,20 +1979,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 递增编辑版本，使在途的异步草稿恢复不再覆盖已填的标题。
         editorEditVersion += 1
         refreshHeadlineChrome()
-        // 组词中的拼音组合串不截断（marked 时不动，落字后再按 30 字封顶），
-        // 否则中文输入法组词会被打断。
-        if headlineField.markedTextRange == nil {
-            let plain = BearyText.inlinePlainText(from: headlineField.attributedText)
-            if plain.count > Self.headlineMaxLength {
-                setHeadlineText(Self.truncatedHeadline(plain))
-                headlineField.selectedRange = NSRange(location: headlineField.attributedText?.length ?? 0, length: 0)
-                // 112：此前超长直接取 prefix(30) 是静默截断；本轮首次截断给一次 toast。
-                showHeadlineLimitToastIfNeeded()
-            } else if plain.count < Self.headlineMaxLength {
-                // 注意是严格 < 30 才重置：截断落点正好 30 不算回落，见标记处注释。
-                headlineLimitToastShown = false
-            }
-        }
         updatePublishState()
         scheduleDraftSave()
     }
@@ -2032,13 +1992,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private func headlineDidBeginEditing() {
         lastFocusedComposerInput = .headline
         refreshHeadlineChrome()
-    }
-
-    /// 112：标题超限截断提示，本轮只弹一次（见 headlineLimitToastShown 注释）。
-    private func showHeadlineLimitToastIfNeeded() {
-        guard !headlineLimitToastShown else { return }
-        headlineLimitToastShown = true
-        showToast(message: "标题最多 30 字")
     }
 
     private func buildTextArea() {
@@ -3836,11 +3789,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                             self.updatePublishState()
                         }
                     case .failure(let error):
-                        // 存储已满须 toast 明说原因（重试也一定失败），其余
                         // 失败只留视频行失败态、不弹全局框（见 markVideoFailed）。
-                        if error.isStorageQuotaExceeded {
-                            self.showToast(message: NSLocalizedString("server_error.storage_quota_exceeded", comment: ""))
-                        }
                         self.markVideoFailed(item)
                         self.saveDraftNow()
                         self.updatePublishState()
@@ -3930,10 +3879,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 case .failure(let error):
                     if case .unavailable = error {
                         self.showToast(message: NSLocalizedString("composer.video.original_unavailable", comment: ""))
-                    } else if case .network(let apiError) = error, apiError.isStorageQuotaExceeded {
-                        // 存储已满须 toast 明说原因（重试也一定失败），其余
-                        // 失败只留视频行失败态（见 markVideoFailed）。
-                        self.showToast(message: NSLocalizedString("server_error.storage_quota_exceeded", comment: ""))
                     }
                     self.markVideoFailed(item)
                     self.saveDraftNow()
@@ -4536,7 +4481,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         charGroupStack.translatesAutoresizingMaskIntoConstraints = false
         charRingView.translatesAutoresizingMaskIntoConstraints = false
         charCountLabel.translatesAutoresizingMaskIntoConstraints = false
-        charCountLabel.isHidden = true  // 数字平时隐藏，只留圆环（超限时 updateCountLabel 显红字计数，见该函数）。
+        charCountLabel.isHidden = true  // 数字与圆环均已隐藏（正文不限字，见 updateCountLabel）。
         charGroupStack.addArrangedSubview(charRingView)
         charGroupStack.addArrangedSubview(charCountLabel)
         toolRow.addArrangedSubview(charGroupStack)
@@ -5890,54 +5835,17 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
     /// P1-15：正文取数统一走已落字口径——trimmedContent 即 trim 后的已落字正文，
-    /// 与 committedTextCount()（字数显示）同为排除 marked 的口径；发布 2000 上限
-    /// 判定、空判定、草稿落盘均以它为准（发布侧 trim 沿用 D-G5，不再把首尾空白算进上限）。
+    /// 以排除 marked 的口径计；空判定、草稿落盘均以它为准。
     private func trimmedContent() -> String {
         return committedContent().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// 落字数：拼音组合串（marked text，如未落字的 "nihao"）不计入字数——
-    /// 组合串是输入法中间态，不是正文；textView.text 在组词期间已含组合串，
-    /// 直接 count 会把 5 个字母算成字（录屏里 "nihao" 显示 6/2000 即 1 落字 + 5 字母）。
-    /// 落字后 marked 为空，计数自然回到落字数（"你好" = 2）。占位显隐仍按全文
-    /// （含组合串）算：组词中占位就该藏，不因落字数为 0 而复现。
-    /// 扫查组：计量单位须与服务端一致——服务端与网页版均按 JS `.length`
-    ///（UTF-16 码元数）判 2000 上限，Swift `.count` 是字素簇数：单个
-    /// astral 表情占 1 簇、2 码元，表情多的正文会在客户端放行、服务端
-    /// 400 content too long。故落字数直接取已落字串的 utf16.count；
-    /// 纯中英文下与原值完全一致，圆环进度与超长红环口径随之对齐服务端。
-    /// 与提交检查同口径：提交用去首尾空白后的 trimmedContent() 计长，
-    /// 故计数器也取 trim 后的长度——旧口径用未 trim 长度，首尾空白会让
-    /// 圆环读数与提交判定读数不同（如正文 1999 字加一串尾空格，圆环
-    /// 已超红、提交却不判超限）；纯空白正文计 0，与提交“先写点什么”
-    /// 的空判定一致。标题仍按码点计，两处单位不同是各自口径，不统一。
-    private func committedTextCount() -> Int {
-        return trimmedContent().utf16.count
-    }
-
-    /// 字数：圆环进度（数字已隐藏，只留圆环）；空时圆环隐藏，超字红环。
+    /// 字数：正文不限字（2026-12-08 Li 定去掉 5000 上限），字数圆环与红字
+    /// 计数随上限一并去掉；本函数只剩占位显隐。
     private func updateCountLabel() {
-        let count = committedTextCount()
         placeholderLabel.isHidden = !textView.text.isEmpty
-        if count == 0 {
-            charRingView.isHidden = true
-            charCountLabel.isHidden = true
-            return
-        }
-        charRingView.isHidden = false
-        let ratio = min(1.0, CGFloat(count) / CGFloat(BearyComposerViewController.bodyLimit.value))
-        charProgressLayer?.strokeEnd = ratio
-        if BearyComposerViewController.bodyLimit.isOverLimit(count: count) {
-            charProgressLayer?.strokeColor = BearyColors.red.cgColor
-            // 审计-编辑器详情：超限时数字不再隐藏——只显红环用户算不出超了
-            // 多少；未超限时仍只留圆环（原口径不动）。
-            charCountLabel.text = "\(count)"
-            charCountLabel.textColor = BearyColors.destructiveText
-            charCountLabel.isHidden = false
-        } else {
-            charProgressLayer?.strokeColor = BearyColors.blue.cgColor
-            charCountLabel.isHidden = true
-        }
+        charRingView.isHidden = true
+        charCountLabel.isHidden = true
     }
 
     private func hasUploadingImage() -> Bool {
@@ -6243,9 +6151,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                             }
                             self.gifFirstFrames[rand] = firstFrame
                         case .failure(let error):
-                            if error.isStorageQuotaExceeded {
-                                self.showToast(message: NSLocalizedString("server_error.storage_quota_exceeded", comment: ""))
-                            } else if case .server(let code, _) = error, code == "gif too large" {
+                            if case .server(let code, _) = error, code == "gif too large" {
                                 self.showToast(message: "GIF 不能超过 1MB")
                             } else {
                                 self.showToast(message: "GIF 上传失败，请重试")
@@ -6319,9 +6225,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                             }
                             self.gifFirstFrames[rand] = firstFrame
                         case .failure(let error):
-                            if error.isStorageQuotaExceeded {
-                                self.showToast(message: NSLocalizedString("server_error.storage_quota_exceeded", comment: ""))
-                            } else if case .server(let code, _) = error, code == "too large" {
+                            if case .server(let code, _) = error, code == "too large" {
                                 self.showToast(message: "图片太大，请换一张")
                             } else {
                                 self.showToast(message: "图片上传失败，请重试")
@@ -7496,11 +7400,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             return
         }
         // 上传画质：原图档的项走原图路（读 .orig、剥 GPS、按实测格式发）；
-        // 压缩项走下文现有路（复用已落盘 JPEG 或重编）。
-        // Plus 过期兜底：已非 Plus 时静默按压缩走，不改设置值。
-        if item.uploadMode == .original, !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            item.uploadMode = .compressed
-        }
+        // 压缩项走下文现有路（复用已落盘 JPEG 或重编）。原图人人可用
+        //（2026-12-08 Li 定去掉 Plus 门），不再按 Plus 静默降级。
         if item.uploadMode == .original {
             startOriginalUpload(for: item)
             return
@@ -7641,11 +7542,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 case .failure(let failure):
                     // 失败只亮重试态：图留在条里，点图重试；不弹全局框、不删项。
                     // 实况与静态同口径——图上重试块已明说失败（发布时失败图拦截 toast 仍在）。
-                    // 唯独存储已满例外：须 toast 明说原因（重试也一定失败，
-                    // 用户须先删照片或找 Beary 团队加容量），否则原因不可见。
-                    if case .network(let apiError) = failure, apiError.isStorageQuotaExceeded {
-                        self.showToast(message: NSLocalizedString("server_error.storage_quota_exceeded", comment: ""))
-                    }
                     self.markFailed(item)
                     self.saveDraftNow()
                     self.updatePublishState()
@@ -10120,14 +10016,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             updatePublishState()
             return
         }
-        // D-G5：网页发布先 trim 再量长（editorText.value.trim() 后 c.length>2000）；
-        // 此处原用未 trim 长度，首尾空白会误判超长。改用已 trim 的 trimmed 计长。
-        // 扫查组：c.length 是 UTF-16 码元数，Swift .count 是字素簇数，
-        // 此处改 utf16.count，与服务端 400 口径一致（见 committedTextCount 注释）。
-        if BearyComposerViewController.bodyLimit.isOverLimit(trimmed) {
-            showToast(message: String(format: NSLocalizedString("composer.over_limit_toast", comment: ""), BearyComposerViewController.bodyLimit.value, trimmed.utf16.count))
-            return
-        }
         // 决议第 5 项 A：有上传失败的图片时拦截不发（网页 beary.html 编辑器发布口径，
         // 文案逐字取自网页拦截 toast），出 toast 并停留在编辑器，不发请求。
         if hasFailedImage() {
@@ -10160,13 +10048,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         if !pendingChoiceAwaiting.isEmpty {
             showToast(message: NSLocalizedString("composer.photo_preparing", comment: ""))
             return
-        }
-        // 上传画质 Plus 过期兜底：设置仍是原图但已非 Plus 时，发布静默按
-        // 压缩走，不改设置值（发布中心按快照里的 uploadMode 起传）。
-        if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            for item in imageItems where item.uploadMode == .original {
-                item.uploadMode = .compressed
-            }
         }
         // 决议第 3 项 B：去掉发布/保存确认弹框，点发布/保存直接发（网页口径：
         // 网页 editorPublish 直接走校验与请求，无确认弹框）。
@@ -11034,8 +10915,8 @@ private final class ComposerImageItem {
 //    视为已删，不回填、保存时即丢弃（与网页编辑同款）。
 // 3. 编辑模式：init(entry:) 进入；正文/心情/天气/图片/引用/@ 可改；不读不写 beary_draft_v3（
 //    scheduleDraftSave/saveDraftNow 在编辑模式直接 return）；取消时不删原日记，直接关（决议第 4 项 B）；
-//    保存走 PUT，编辑时限按 2026-11-18 定版（非 Plus 发布后 1 小时内可改，超过 1 小时
-//    只能 Plus 改；服务端 PUT 同样校验，超限回 edit_expired），与可见性无关；
+//    保存走 PUT，编辑不限时（2026-12-08 Li 定去掉发布后 1 小时限制；
+//    服务端 PUT 的 edit_expired 校验另由服务端支去掉），与可见性无关；
 //    成功后删本轮新选图的本地文件（原日记的图 localFile 为 nil，不受影响），失败不删、留着重试。
 // 4. 草稿 v3 多槽：正文/心情/图片/天气/@/引用全部进草稿，杀 App 后原样恢复；
 //    发布成功与丢弃只清本篇（currentDraftId），不碰其他篇。

@@ -2978,8 +2978,7 @@ final class BearyDetailViewController: UIViewController {
     /// 顺序/语义全保留）：本人篇 编辑／快照／删除。游客无菜单（⋯ 已藏）。
     /// 2026-12-06 本地优先收窄：举报／拉黑与“修改权限”整段删掉（可见性已死）。
     /// 点赞／收藏／分享是互动，仍在底部操作行，不进菜单。
-    /// 编辑时限（2026-11-18 Li 定版）：非 Plus 发布后 1 小时内可改，超过 1 小时只能 Plus 改；
-    /// 门控在容器 presentComposerForEdit，菜单项本身不置灰。
+    /// 编辑不限时（2026-12-08 Li 定去掉发布后 1 小时限制）；菜单项本身不置灰。
     private func presentDetailMoreMenu() {
         if isGuest { return }
         var actions: [BearyConfirmSheet.Action] = []
@@ -3738,6 +3737,6 @@ extension BearyDetailViewController: UITextViewDelegate {
         guard textView === commentInputTextView else { return true }
         let current = textView.text ?? ""
         guard let swiftRange = Range(range, in: current) else { return true }
-        return current.replacingCharacters(in: swiftRange, with: text).count <= 2000
+        return current.replacingCharacters(in: swiftRange, with: text).count <= 5000
     }
 }
