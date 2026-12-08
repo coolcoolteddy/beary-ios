@@ -3271,6 +3271,9 @@ class BearyTimelineViewController: UIViewController {
             return
         }
         identityPendingFirstLoad = false
+        // 默认示例日记：首次打开的游客在读缓存前播种一次（幂等；
+        // 已登录／已播种／−1 桶非空时直接返回），随后空快照分支落本地日记。
+        BearySampleDiaries.ensureSeededIfNeeded()
         // 秒开-启动瘦身：自己的首载若与预取撞车，待发预取取消（自己的首拉
         // 已覆盖，不再重复发一份）；已发出的预取由首拉接手复用（见
         // fetchTimelineFirstPageFull 的 adoptFirstPageIfInFlight）。
@@ -3293,7 +3296,15 @@ class BearyTimelineViewController: UIViewController {
         let currentBucket = BearyLocalBucket.confirmedBucket()
         guard currentBucket == bucket else { return }
         guard let snap = snap, !snap.entries.isEmpty else {
-            self.reloadTimeline()
+            // 游客本地日记：从未登录过的游客空快照时直接落本地 −1 桶的日记（不走 reloadTimeline，
+            // 否则首拉 401 会把空表判失败）；无本地日记时走旧全量路径。
+            if SessionManager.shared.currentUser == nil,
+               !SessionManager.shared.hasPriorSession,
+               !BearySampleDiaries.localGuestEntries().isEmpty {
+                self.applyGuestLocalTimeline()
+            } else {
+                self.reloadTimeline()
+            }
             return
         }
         if calendarAnchor == nil {
@@ -3355,6 +3366,83 @@ class BearyTimelineViewController: UIViewController {
         deferredDayClear = false
         scheduleDeferredSecondaryFallback()
         loadTimelineFirstPage(completion: { [weak self] in self?.flushDeferredTimelineSecondary() })
+    }
+
+    /// 游客本地日记：把本地 −1 桶日记按缓存快照同款口径落表（当日面板顶上
+    /// 今天的日记、其余按日分组见 buildSections），随后同样走静默首拉对齐——
+    /// 游客首拉必 401，失败分支有游客守卫（见 fetchTimelineFirstPageFull），
+    /// 本地行不被清掉、不亮失败条。
+    private func applyGuestLocalTimeline() {
+        let samples = BearySampleDiaries.localGuestEntries()
+        guard !samples.isEmpty else {
+            self.reloadTimeline()
+            return
+        }
+        if calendarAnchor == nil {
+            calendarAnchor = BearyBeijingDay.todayComponents(timeZone: .current)
+        }
+        if calendarDisplayedMonth == nil, let anchor = calendarAnchor {
+            calendarDisplayedMonth = (anchor.year, anchor.month)
+        }
+        if let today = BearyBeijingDay.todayComponents(timeZone: .current) {
+            selectedDayKey = BearyBeijingDay.dayKey(year: today.year, month: today.month, day: today.day)
+        } else {
+            selectedDayKey = nil
+        }
+        timelineEntries = samples
+        timelineHasMore = false
+        timelineState = .loaded
+        timelinePageFailed = false
+        timelinePageFailureCount = 0
+        timelinePageRetryNotBefore = nil
+        timelineUnauthorized = false
+        loginNotified = false
+        if let dayKey = selectedDayKey {
+            dayEntries = samples.filter { entry in
+                guard let created = entry.createdAt, let key = BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName) else { return false }
+                return key == dayKey
+            }
+            dayEntriesKey = dayKey
+            dayState = .loaded
+        } else {
+            dayEntries = []
+            dayEntriesKey = nil
+            dayState = .idle
+        }
+        clearStaggerEntries()
+        tableView.reloadData()
+        hasShownTimelineRows = true
+        updateCountsLabel()
+        refreshHeaderHeight()
+        updateChrome()
+        deferredCalendarFetch = true
+        deferredDayKey = selectedDayKey
+        deferredDayClear = false
+        scheduleDeferredSecondaryFallback()
+        loadTimelineFirstPage(completion: { [weak self] in self?.flushDeferredTimelineSecondary() })
+    }
+
+    /// 游客本地日记恢复：首拉失败时，若表已被 reloadTimeline 清空、
+    /// 但本地 −1 桶仍有日记，从盘上恢复进时间线与当日面板（不重播种，
+    /// seeded 标记不动；本地无日记时直接返回）。
+    /// 只对从未登录过的游客生效，登录过的账号不恢复。
+    private func restoreGuestLocalTimelineIfNeeded() {
+        guard SessionManager.shared.currentUser == nil,
+              !SessionManager.shared.hasPriorSession,
+              timelineEntries.isEmpty else { return }
+        let samples = BearySampleDiaries.localGuestEntries()
+        guard !samples.isEmpty else { return }
+        timelineEntries = samples
+        timelineHasMore = false
+        if let dayKey = selectedDayKey {
+            dayEntries = samples.filter { entry in
+                guard let created = entry.createdAt, let key = BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName) else { return false }
+                return key == dayKey
+            }
+            dayEntriesKey = dayKey
+            dayState = .loaded
+        }
+        tableView.reloadData()
     }
 
     func reloadTimeline(keepSelectedDay: Bool = false) {
@@ -4791,11 +4879,28 @@ class BearyTimelineViewController: UIViewController {
                     // 同上：计数写入后重算表头高度，防统计行被压缩裁剪。
                     strongSelf.refreshHeaderHeight()
                 case .failure(let error):
-                    strongSelf.timelineState = .failed
-                    // 已有内容时首拉失败不 toast、不清列表，改由列表顶的原位失败条提示
-                    //（私信会话列表／广场同款）；空表仍走 updateChrome 的居中失败态。
-                    if hadOldRows {
-                        strongSelf.setRefreshFailedBannerVisible(true)
+                    // 游客本地日记：从未登录过的游客首拉 401 不算失败——本地行
+                    // 已在表里（见 applyGuestLocalTimeline），或 reloadTimeline 清表
+                    // 后可从本地 −1 桶恢复（见 restoreGuestLocalTimelineIfNeeded），
+                    // 不亮失败条、不置失败态、不清已有行（与 fetchDayEntries
+                    // 的游客口径一致）；无本地日记的游客仍走旧失败态。
+                    if SessionManager.shared.currentUser == nil,
+                       !SessionManager.shared.hasPriorSession {
+                        strongSelf.restoreGuestLocalTimelineIfNeeded()
+                    }
+                    if SessionManager.shared.currentUser == nil,
+                       !SessionManager.shared.hasPriorSession,
+                       !strongSelf.timelineEntries.isEmpty {
+                        strongSelf.timelineState = .loaded
+                        strongSelf.timelinePageFailed = false
+                        strongSelf.refreshHeaderHeight()
+                    } else {
+                        strongSelf.timelineState = .failed
+                        // 已有内容时首拉失败不 toast、不清列表，改由列表顶的原位失败条提示
+                        //（私信会话列表／广场同款）；空表仍走 updateChrome 的居中失败态。
+                        if hadOldRows {
+                            strongSelf.setRefreshFailedBannerVisible(true)
+                        }
                     }
                     if case .unauthorized = error {
                         strongSelf.timelineUnauthorized = true
@@ -6115,6 +6220,19 @@ class BearyTimelineViewController: UIViewController {
     private func fetchDayEntries(key: String, clear: Bool) {
         // 在途守卫：同一天的拉取还在飞，不再发第二份（只靠回包归属丢弃不够）。
         if dayKeyForLoad == key && dayState == .loading { return }
+        // 游客本地日记：从未登录过的游客当日面板直接读本地 −1 桶，不发网络
+        // 请求——避免 401 失败分支把盘上本地日记清空（与首屏失败分支同款口径）。
+        if SessionManager.shared.currentUser == nil, !SessionManager.shared.hasPriorSession {
+            let local = BearyEntrySyncStore.loadDay(accountId: BearySampleDiaries.guestAccountId, dayKey: key) ?? []
+            dayEntries = local
+            dayEntriesKey = key
+            dayEntriesCache[key] = local
+            dayState = .loaded
+            tableView.reloadData()
+            updateChrome()
+            refreshHeaderHeight()
+            return
+        }
         dayKeyForLoad = key
         dayState = .loading
         if clear {
@@ -7288,6 +7406,23 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         let viewerEntry = sections[indexPath.section].entries[entryRow]
         cell.onTapImages = { [weak self] keys, index, originFrame, thumbnail in
             guard let self = self, self.presentedViewController == nil else { return }
+            // 默认示例日记：bundle: 图走本地图模式直显，不拼服务端 URL。
+            if index >= 0, index < keys.count, let localImage = BearySampleDiaries.bundledImage(forKey: keys[index]) {
+                self.presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame) { viewer in
+                    viewer.dismissOriginProvider = { [weak self] index in
+                        guard let self = self else { return nil }
+                        let sections = self.currentSections()
+                        for (sectionIndex, section) in sections.enumerated() {
+                            if let row = section.entries.firstIndex(where: { $0.id == viewerEntry.id }),
+                               let cell = self.tableView.cellForRow(at: IndexPath(row: row, section: sectionIndex)) as? BearyTimelineCell {
+                                return cell.thumbOrigin(at: index)
+                            }
+                        }
+                        return nil
+                    }
+                }
+                return
+            }
             self.presentImageViewer(imageKeys: keys, liveVideos: viewerEntry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame) { viewer in
                 // 展示审计 G7-07：关场回当前图——实时取可见行缩略图的原处（按 entryId 定位行、按下标取格）；
                 // 行已滚出视口或被复用时返回 nil、走淡出兜底。

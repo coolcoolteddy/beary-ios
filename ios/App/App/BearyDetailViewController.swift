@@ -584,6 +584,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     @objc private func handleUserChangedNotification() {
         guard isViewLoaded, view.window != nil else { return }
         refreshAuthorActions()
+        // 游客本地日记：只在本地 −1 桶、服务端无此 id，登录后不补拉——
+        // 否则 fetch 本地 id 必 404，走 showBecameInvisible 撤下全文。
+        guard entry.authorId != BearySampleDiaries.guestAccountId else { return }
         retryFetchDetail()
     }
 
@@ -2440,6 +2443,17 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
             // 流量节省程序开、或当前网络是弱网档（蜂窝／低数据模式）时
             // 只加载缩略图、不加载原图（画质下降换流量），点开大图才加载原图；
             // blurUp 也随之关掉（否则 blurUp 会接着拉原图）。
+            // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不挂重试钮。
+            if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
+                slot.image = localImage
+                imageSlotRetryButtons[imageIndex].isHidden = true
+                imageSlotRetryButtons[imageIndex].retryURL = nil
+                imageSlotWidthConstraints[imageIndex].constant = slotWidth
+                applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: localImage)
+                slot.isHidden = false
+                setLiveOverlay(index: imageIndex, staticKey: imageKey, liveKey: nil)
+                continue
+            }
             bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: BearyConnectivity.shouldLoadThumbnailOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly, onSuccess: { [weak self] image in
                 self?.applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: image)
             })
@@ -3303,6 +3317,26 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     private func openImageViewer(index: Int, thumbnail: UIImage?, originFrame: CGRect?, focusReturnElement: UIView?) {
         guard !imageKeys.isEmpty, index >= 0, index < imageKeys.count else { return }
         if presentedViewController != nil { return }
+        // 默认示例日记：bundle: 图走本地图模式直显，不拼服务端 URL。
+        if let localImage = BearySampleDiaries.bundledImage(forKey: imageKeys[index]) {
+            presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame) { viewer in
+                viewer.focusReturnElement = focusReturnElement
+                viewer.dismissOriginProvider = { [weak self] index in
+                    guard let self = self else { return nil }
+                    if !self.inlineGridView.isHidden {
+                        return self.inlineGridView.origin(at: index)
+                    }
+                    guard index >= 0, index < self.imageSlots.count else { return nil }
+                    let slot = self.imageSlots[index]
+                    guard !slot.isHidden else { return nil }
+                    let frame = slot.convert(slot.bounds, to: nil)
+                    let visible = self.imagesScrollView.convert(self.imagesScrollView.bounds, to: nil)
+                    guard frame.intersects(visible) else { return nil }
+                    return (frame: frame, element: slot)
+                }
+            }
+            return
+        }
         presentImageViewer(imageKeys: imageKeys, liveVideos: entry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame) { viewer in
             viewer.focusReturnElement = focusReturnElement
             viewer.dismissOriginProvider = { [weak self] index in

@@ -441,6 +441,22 @@ final class BearyTagEntriesViewController: UIViewController {
                     self.refreshStateLabel()
                     self.updateLoadMoreFooter()
                 case .failure:
+                    // 游客本地日记：从未登录过的游客标签页直接读本地 −1 桶——
+                    // 本地标签点进来能看到本地篇，而不是失败态；
+                    // 失败本身不亮失败态（静默刷新失败留快照口径一致）。
+                    if SessionManager.shared.currentUser == nil, !SessionManager.shared.hasPriorSession {
+                        let local = BearyEntrySyncStore.loadReadableEntries(accountId: BearySampleDiaries.guestAccountId) ?? []
+                        self.entries = local.filter { ($0.tags ?? []).contains(self.tag) }
+                        self.hasMore = false
+                        if wasShowingSkeleton {
+                            self.tableView.reloadData()
+                        } else {
+                            self.reloadDataPreservingScrollPosition(anchor: self.captureScrollAnchor())
+                        }
+                        self.refreshStateLabel()
+                        self.updateLoadMoreFooter()
+                        return
+                    }
                     // 静默刷新失败留快照、不亮失败态；首拉失败才亮失败态。
                     if !silent {
                         self.loadFailed = true

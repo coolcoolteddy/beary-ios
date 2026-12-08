@@ -1815,6 +1815,14 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         updateAccessibility()
         loadGeneration += 1
         let requestGeneration = loadGeneration
+        // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不置失败态。
+        if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
+            isFailed = false
+            failedLabel.isHidden = true
+            photoImageView.image = localImage
+            updateAccessibility()
+            return
+        }
         guard let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) else {
             // 地址无效也是失败态：不直接 return 留淡色空白，显失败占位、可点按重试。
             isFailed = true
