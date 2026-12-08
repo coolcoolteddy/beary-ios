@@ -629,7 +629,7 @@ final class BearyDetailViewController: UIViewController {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: 16)
+            bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: 17)
         }
         guard isViewLoaded else { return }
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
@@ -1674,10 +1674,10 @@ final class BearyDetailViewController: UIViewController {
         titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         titleLabel.isHidden = trimmedTitle.isEmpty
 
-        // 正文 16pt（diaryBodyFont 即 scaled 16），行距 lineHeight×0.6（首页卡片口径）。
+        // 正文 17pt（diaryBodyFont 即 scaled 17），行距 lineHeight×0.6（首页卡片口径）。
         // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2（见 detailBodyAttributedText）。
         // 旧心情改位：心情缀正文末尾（见 detailBodyAttributedText）。
-        bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: 16)
+        bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: 17)
         bodyLabel.isHidden = (entry.content ?? "").isEmpty
 
         renderImages()
@@ -1699,7 +1699,7 @@ final class BearyDetailViewController: UIViewController {
     /// 后面——用静态熊图附件直接缀在正文 attributed 串末尾（紧贴末字、
     /// 无空格）；无心情时原样返回；正文为空且有心情时只显附件。
     /// 深浅变体按当前 trait 取，主题切换时由 trait handler 重建正文。
-    private func detailBodyAttributedText(_ content: String, fontSize: CGFloat = 16) -> NSAttributedString {
+    private func detailBodyAttributedText(_ content: String, fontSize: CGFloat = 17) -> NSAttributedString {
         // 正文仅表情放大：1–3 个表情（含 [mood:]/[gif:] 记号）时字号 ×2（与写日记页 #1964、卡片同口径）；
         // 行间距 font.lineHeight × 0.6 跟字号走（行 pitch 与 1.6 倍同值，首行顶不垫空白）。
         let font = BearyText.effectiveBodyFont(BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: fontSize)), for: content)
@@ -2049,7 +2049,7 @@ final class BearyDetailViewController: UIViewController {
         if old.content != merged.content {
             // 必须走 detailBodyAttributedText（内联记号转图），
             // 不能退回纯文本，否则记号原串会直接露出来。
-            bodyLabel.attributedText = detailBodyAttributedText(merged.content ?? "", fontSize: 16)
+            bodyLabel.attributedText = detailBodyAttributedText(merged.content ?? "", fontSize: 17)
             bodyLabel.isHidden = (merged.content ?? "").isEmpty
             // 116：后台补齐文案变化时只淡入文案元素。
             if !bodyLabel.isHidden { fadeLabel(bodyLabel) }

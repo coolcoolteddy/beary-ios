@@ -8,7 +8,7 @@ import UIKit
 // MARK: - C8/C9：Dynamic Type 与骨架屏（C 批视觉线）
 
 /// C8 审计口径（只此两处，不扩大）：
-/// - 日记正文 16pt、卡片标题 16.5pt 粗体：走 UIFontMetrics scaledFont，label 侧须配
+/// - 日记正文 17pt、卡片标题 16.5pt 粗体：走 UIFontMetrics scaledFont，label 侧须配
 ///   adjustsFontForContentSizeCategory = true；富文本 attributed 内的字号不随
 ///   adjustsFont 自动重解——日记卡片（BearyDiaryCardCell）在内容字号档变化时
 ///   经 traitCollectionDidChange 立即重建正文/标题富文本并通知行高重算
@@ -50,10 +50,10 @@ enum BearyDynamicType {
         return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: sized)
     }
 
-    /// 日记正文 16pt（Feed/Timeline/Search 渲染态卡片正文）。
-    /// L4：基值 16pt 不变，缩放走 .body 文本样式曲线。
+    /// 日记正文 17pt（Feed/Timeline/Search 渲染态卡片正文）。
+    /// L4：基值 17pt 不变，缩放走 .body 文本样式曲线。
     static func diaryBodyFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 16), textStyle: .body)
+        scaledFont(for: UIFont.systemFont(ofSize: 17), textStyle: .body)
     }
 
     /// 日记标题 16.5pt 粗体（卡片／详情日记标题；其余页面的名字行亦用本入口）。
