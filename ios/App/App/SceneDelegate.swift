@@ -4638,6 +4638,7 @@ final class BearyChromeViewController: UIViewController {
         ])
         drawer.didMove(toParent: self)
         drawer.onOpenStateChanged = { [weak self] _ in self?.updateTabSelection() }
+        drawer.onOpenDrafts = { [weak self] in self?.presentDraftBoxFromChrome() }
         timelineDrawerVC = drawer
         let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleDrawerEdgePan(_:)))
         edgePan.edges = .left
