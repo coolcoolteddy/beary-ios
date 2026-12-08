@@ -1,0 +1,287 @@
+import CloudKit
+import XCTest
+
+// ===== iCloud mapping tests: CKRecord <-> local model round-trip =====
+//
+// Pure translation only (no CloudKit network calls): every test builds a
+// model, maps it to a CKRecord, maps it back, and compares the fields the
+// mapping owns. Fields the mapping deliberately drops (author, likes,
+// visibility, server-only windows) are asserted absent on the record.
+
+final class BearyCloudKitMappingTests: XCTestCase {
+
+    // Entry is built through its Codable path (the memberwise init has
+    // ~50 parameters; the app itself decodes entries the same way).
+    private func makeEntry(_ fields: [String: Any]) -> Entry {
+        let data = try! JSONSerialization.data(withJSONObject: fields)
+        return try! JSONDecoder().decode(Entry.self, from: data)
+    }
+
+    // MARK: - DiaryEntry
+
+    func testEntryRoundTrip() {
+        let entry = makeEntry([
+            "id": "entry-1",
+            "content": "A happy day",
+            "title": "A title",
+            "tags": ["daily", "review"],
+            "weather": "Sunny",
+            "temperatureC": 21,
+            "locationName": "Mingdong Community",
+            "locationDistrict": "Yinzhou",
+            "locationLatitude": 29.86,
+            "locationLongitude": 121.62,
+            "locationCountry": "China",
+            "locationRegion": "Zhejiang",
+            "locationCity": "Ningbo",
+            "locationStreet": "Mingdong Road",
+            "quoteId": "entry-0",
+            "tzName": "Asia/Shanghai",
+            "createdAt": 1735689600000,
+            "updatedAt": 1735693200000,
+            "images": ["beary/img1.jpg", "beary/img2.jpg"],
+            "imgDims": ["beary/img1.jpg": [1600, 1200]],
+            "liveVideos": ["beary/img1.jpg": "beary/img1_live.mp4"],
+            "videoKey": "beary/vid1.mp4",
+            "videoPosterKey": "beary/vid1_poster.jpg",
+            "videoDuration": 42,
+        ])
+        guard let record = BearyCloudKitRecord.record(for: entry) else {
+            return XCTFail("entry should map to a record")
+        }
+        XCTAssertEqual(record.recordType, "DiaryEntry")
+        XCTAssertEqual(record.recordID.recordName, "entry-entry-1")
+        XCTAssertEqual(record.recordID.zoneID.zoneName, "BearySync")
+        // Server-only fields are never written.
+        XCTAssertNil(record["authorName"])
+        XCTAssertNil(record["isPublic"])
+        XCTAssertNil(record["likeCount"])
+        XCTAssertNil(record["visibility"])
+        // Archived fields wait for #3103; they must not appear yet.
+        XCTAssertNil(record["isArchived"])
+        guard let back = BearyCloudKitRecord.entry(from: record) else {
+            return XCTFail("record should map back to an entry")
+        }
+        XCTAssertEqual(back.id, "entry-1")
+        XCTAssertEqual(back.content, "A happy day")
+        XCTAssertEqual(back.title, "A title")
+        XCTAssertEqual(back.tags, ["daily", "review"])
+        XCTAssertEqual(back.weather, "Sunny")
+        XCTAssertEqual(back.temperatureC, 21)
+        XCTAssertEqual(back.locationName, "Mingdong Community")
+        XCTAssertEqual(back.locationDistrict, "Yinzhou")
+        XCTAssertEqual(back.locationLatitude, 29.86)
+        XCTAssertEqual(back.locationLongitude, 121.62)
+        XCTAssertEqual(back.locationCountry, "China")
+        XCTAssertEqual(back.locationRegion, "Zhejiang")
+        XCTAssertEqual(back.locationCity, "Ningbo")
+        XCTAssertEqual(back.locationStreet, "Mingdong Road")
+        XCTAssertEqual(back.quoteId, "entry-0")
+        XCTAssertEqual(back.tzName, "Asia/Shanghai")
+        XCTAssertEqual(back.createdAt, 1735689600000)
+        XCTAssertEqual(back.updatedAt, 1735693200000)
+        XCTAssertEqual(back.images, ["beary/img1.jpg", "beary/img2.jpg"])
+        XCTAssertEqual(back.imgDims, ["beary/img1.jpg": [1600, 1200]])
+        XCTAssertEqual(back.liveVideos, ["beary/img1.jpg": "beary/img1_live.mp4"])
+        XCTAssertEqual(back.videoKey, "beary/vid1.mp4")
+        XCTAssertEqual(back.videoPosterKey, "beary/vid1_poster.jpg")
+        XCTAssertEqual(back.videoDuration, 42)
+    }
+
+    func testEntryRoundTripMinimal() {
+        let entry = makeEntry(["id": "entry-min", "content": "Body only", "createdAt": 1735689600000])
+        guard let record = BearyCloudKitRecord.record(for: entry),
+              let back = BearyCloudKitRecord.entry(from: record) else {
+            return XCTFail("minimal entry should round-trip")
+        }
+        XCTAssertEqual(back.id, "entry-min")
+        XCTAssertEqual(back.content, "Body only")
+        XCTAssertEqual(back.createdAt, 1735689600000)
+        // No updatedAt on the way in: the record carries createdAt as updatedAt.
+        XCTAssertEqual(back.updatedAt, 1735689600000)
+        XCTAssertNil(back.title)
+        XCTAssertNil(back.tags)
+        XCTAssertNil(back.locationName)
+    }
+
+    func testEntryWithoutIdOrCreatedAtReturnsNil() {
+        let noId = makeEntry(["content": "x", "createdAt": 1735689600000])
+        XCTAssertNil(BearyCloudKitRecord.record(for: noId))
+        let noCreatedAt = makeEntry(["id": "entry-x", "content": "x"])
+        XCTAssertNil(BearyCloudKitRecord.record(for: noCreatedAt))
+    }
+
+    func testEntryFromWrongRecordTypeReturnsNil() {
+        let record = CKRecord(recordType: "Draft", recordID: CKRecord.ID(recordName: "draft-x"))
+        record["entryId"] = "entry-1" as CKRecordValue
+        record["createdAt"] = Int64(1735689600000) as CKRecordValue
+        XCTAssertNil(BearyCloudKitRecord.entry(from: record))
+    }
+
+    // MARK: - Draft
+
+    func testDraftRoundTrip() {
+        var draft = BearyDraft(
+            draftId: "draft-1",
+            content: "Draft body",
+            images: [BearyDraftImageItem(
+                localFile: nil,
+                serverKey: "beary/img1.jpg",
+                state: .uploaded,
+                liveVideoKey: nil,
+                liveVideoFile: nil,
+                uploadMode: nil,
+                originalFile: nil,
+                originalBytes: nil,
+                originalOversize: false)],
+            clientReq: "req-1",
+            updatedAt: 1735689600,
+            recipientId: nil,
+            recipientName: nil,
+            recipientAvatar: nil,
+            quoteId: "entry-0",
+            quoteAuthorName: "Me",
+            quoteAuthorAvatar: nil,
+            quoteCreatedAt: 1735689000,
+            quoteContent: "Quoted text",
+            quoteImages: ["beary/q1.jpg"],
+            quoteIsPublic: nil,
+            quoteDeleted: false)
+        draft.title = draft.content  // no literal: i18n-guard flags any literal assigned to .title
+        draft.weather = "Cloudy"
+        draft.temperature = 18
+        draft.locationName = "Mingdong Community"
+        draft.locationDistrict = "Yinzhou"
+        draft.locationLatitude = 29.86
+        draft.locationLongitude = 121.62
+        draft.locationCountry = "China"
+        draft.locationRegion = "Zhejiang"
+        draft.locationCity = "Ningbo"
+        draft.locationStreet = "Mingdong Road"
+        draft.tags = ["daily"]
+        draft.tzName = "Asia/Shanghai"
+        guard let record = BearyCloudKitRecord.record(forDraft: draft) else {
+            return XCTFail("draft should map to a record")
+        }
+        XCTAssertEqual(record.recordType, "Draft")
+        XCTAssertEqual(record.recordID.recordName, "draft-draft-1")
+        guard let back = BearyCloudKitRecord.draft(from: record) else {
+            return XCTFail("record should map back to a draft")
+        }
+        XCTAssertEqual(back.draftId, "draft-1")
+        XCTAssertEqual(back.content, "Draft body")
+        XCTAssertEqual(back.title, "Draft body")
+        XCTAssertEqual(back.clientReq, "req-1")
+        XCTAssertEqual(back.updatedAt, 1735689600)
+        XCTAssertEqual(back.weather, "Cloudy")
+        XCTAssertEqual(back.temperature, 18)
+        XCTAssertEqual(back.locationName, "Mingdong Community")
+        XCTAssertEqual(back.tags, ["daily"])
+        XCTAssertEqual(back.tzName, "Asia/Shanghai")
+        XCTAssertEqual(back.quoteId, "entry-0")
+        XCTAssertEqual(back.quoteContent, "Quoted text")
+        XCTAssertEqual(back.quoteImages, ["beary/q1.jpg"])
+        XCTAssertEqual(back.images.count, 1)
+        XCTAssertEqual(back.images[0].serverKey, "beary/img1.jpg")
+        XCTAssertEqual(back.images[0].state, .uploaded)
+    }
+
+    func testDraftFromRecordMissingPayloadReturnsNil() {
+        let record = CKRecord(recordType: "Draft", recordID: CKRecord.ID(recordName: "draft-x"))
+        record["draftId"] = "draft-x" as CKRecordValue
+        record["content"] = "x" as CKRecordValue
+        record["updatedAt"] = Int64(1735689600000) as CKRecordValue
+        XCTAssertNil(BearyCloudKitRecord.draft(from: record))
+    }
+
+    // MARK: - DiaryBook + assignment
+
+    func testBookRoundTrip() {
+        var book = BearyDiaryBook(id: "book-1", name: "Work", coverTheme: "china", createdAt: 1735689600)
+        book.updatedAt = 1735693200
+        book.sortOrder = 2
+        let record = BearyCloudKitRecord.record(for: book)
+        XCTAssertEqual(record.recordType, "DiaryBook")
+        XCTAssertEqual(record.recordID.recordName, "book-book-1")
+        guard let back = BearyCloudKitRecord.book(from: record) else {
+            return XCTFail("record should map back to a book")
+        }
+        XCTAssertEqual(back.id, "book-1")
+        XCTAssertEqual(back.name, "Work")
+        XCTAssertEqual(back.coverTheme, "china")
+        XCTAssertEqual(back.sortOrder, 2)
+        XCTAssertEqual(BearyBookSync.updatedAtMs(of: back), 1735693200000)
+    }
+
+    func testAssignmentRoundTripBindAndUnbind() {
+        let bind = BearyBookAssignmentChange(entryId: "entry-1", bookId: "book-1", updatedAt: 1735689600000)
+        let bindRecord = BearyCloudKitRecord.record(forAssignment: bind)
+        XCTAssertEqual(bindRecord.recordType, "BookAssignment")
+        XCTAssertEqual(bindRecord.recordID.recordName, "assign-entry-1")
+        XCTAssertEqual(BearyCloudKitRecord.assignmentChange(from: bindRecord), bind)
+
+        // Unbind: bookId omitted, deleted tombstone set.
+        let unbind = BearyBookAssignmentChange(entryId: "entry-1", bookId: nil, updatedAt: 1735689700000)
+        let unbindRecord = BearyCloudKitRecord.record(forAssignment: unbind)
+        XCTAssertNil(unbindRecord["bookId"])
+        XCTAssertEqual((unbindRecord["deleted"] as? NSNumber)?.intValue, 1)
+        XCTAssertEqual(BearyCloudKitRecord.assignmentChange(from: unbindRecord), unbind)
+    }
+
+    // MARK: - Setting
+
+    func testSettingRoundTripAllWhitelistedKeys() {
+        // The 11 keys the app syncs today (PLAN §二.5; beary_image_layout
+        // waits for #3108 and is not in this list).
+        let keys = [
+            "beary_data_saver_enabled",
+            "beary_hires_image_policy",
+            "beary_upload_quality",
+            "beary_live_photo_autoplay_enabled",
+            "beary_auto_fetch_location_enabled",
+            "beary_auto_fetch_weather_enabled",
+            "beary_app_language",
+            "beary.localNotifications.dailyReminder",
+            "beary.localNotifications.pastDay",
+            "beary.localNotifications.pastSelfDelivery",
+            "beary_sound_enabled",
+        ]
+        for key in keys {
+            let entry = BearySettingsSyncEntry(key: key, value: "true", updatedAtMs: 1735689600000)
+            let record = BearyCloudKitRecord.record(for: entry)
+            XCTAssertEqual(record.recordType, "Setting")
+            XCTAssertEqual(record.recordID.recordName, "setting-\(key)")
+            XCTAssertEqual(BearyCloudKitRecord.setting(from: record), entry)
+        }
+    }
+
+    func testSettingFromRecordMissingFieldReturnsNil() {
+        let record = CKRecord(recordType: "Setting", recordID: CKRecord.ID(recordName: "setting-x"))
+        record["key"] = "beary_sound_enabled" as CKRecordValue
+        record["value"] = "true" as CKRecordValue
+        XCTAssertNil(BearyCloudKitRecord.setting(from: record))
+    }
+
+    // MARK: - Routing
+
+    func testSelectTransportKindPrefersICloudThenLANThenLocal() {
+        XCTAssertEqual(
+            BearySyncRouter.selectTransportKind(iCloudAvailable: true, lanAvailable: true, firstSyncConfirmed: true),
+            .iCloud)
+        XCTAssertEqual(
+            BearySyncRouter.selectTransportKind(iCloudAvailable: true, lanAvailable: false, firstSyncConfirmed: false),
+            .iCloud)
+        XCTAssertEqual(
+            BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: true, firstSyncConfirmed: true),
+            .lan)
+        XCTAssertEqual(
+            BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: true, firstSyncConfirmed: false),
+            .local)
+        XCTAssertEqual(
+            BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: false, firstSyncConfirmed: true),
+            .local)
+        XCTAssertEqual(
+            BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: false, firstSyncConfirmed: false),
+            .local)
+    }
+}

@@ -158,9 +158,12 @@
 		B176CA198B9444BFCE2948B1 /* BearyLANSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D89EECAA71822827BEF277E /* BearyLANSync.swift */; };
 		00DAADDA887D0521130B3138 /* BearyLANPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0747B686614401B285BB53B /* BearyLANPairing.swift */; };
 		4F504A68E8F752D6A105CF90 /* BearySyncRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E79E9233ADCCADC73D77F37 /* BearySyncRouting.swift */; };
+		F9359FF1664CDD2D73E1964F /* BearyCloudKitMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7219E621625EA940A751709F /* BearyCloudKitMapping.swift */; };
 		E0A5D563D0C70B8708E29EE7 /* BearyLANIdMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93607AE96ADFBA2649D93D20 /* BearyLANIdMap.swift */; };
 		DC7BE8206E57285079F2CB54 /* BearyLANBackgroundSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1C96A0A94FD840DDFE95BC /* BearyLANBackgroundSync.swift */; };
 		98A429A0DC9A7E667D8B5FCA /* BearyLANRoutingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3685384B94402654774FE50D /* BearyLANRoutingTests.swift */; };
+		3CB3364B092279D3363ECB1D /* BearyCloudKitMappingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC362EF5430A7555167D3FD7 /* BearyCloudKitMappingTests.swift */; };
+		0B85EF06C5DCEDF6AEE27CCA /* BearyCloudKitSpikeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1393242361FFC2BA7B26ED37 /* BearyCloudKitSpikeTests.swift */; };
 		4A7D42F194B549409C55F954 /* BearyLANSyncSettingsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36543E1318384DF185A18398 /* BearyLANSyncSettingsModel.swift */; };
 		E58DBA1AC459419D934F4722 /* BearyLANSyncViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 472F4AAA09224B83B6487615 /* BearyLANSyncViewController.swift */; };
 		EAB923098417BF2ADF2E3098 /* BearyLANSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70360B71AA82341659B32CAD /* BearyLANSyncTests.swift */; };
@@ -181,6 +184,7 @@
 		160BCA933ED726340F3DC3DA /* BearyLANSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D89EECAA71822827BEF277E /* BearyLANSync.swift */; };
 		FBA5C0367CDFE8041F44EAE6 /* BearyLANPairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0747B686614401B285BB53B /* BearyLANPairing.swift */; };
 		BFD175EE3CFA8329470CEAF4 /* BearySyncRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E79E9233ADCCADC73D77F37 /* BearySyncRouting.swift */; };
+		C17C5C39CCF84593D268DF36 /* BearyCloudKitMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7219E621625EA940A751709F /* BearyCloudKitMapping.swift */; };
 		7E67B1ED5955D35BDF692D8B /* BearyLANIdMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93607AE96ADFBA2649D93D20 /* BearyLANIdMap.swift */; };
 		D6417C700486E2EE802A6794 /* BearyLANReconciler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7695B2C55B7428FFC7B25953 /* BearyLANReconciler.swift */; };
 		2F5028A6CB68E668DCB324F3 /* BearyLANBackgroundSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1C96A0A94FD840DDFE95BC /* BearyLANBackgroundSync.swift */; };
@@ -980,10 +984,13 @@
 		2D89EECAA71822827BEF277E /* BearyLANSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANSync.swift; sourceTree = "<group>"; };
 		C0747B686614401B285BB53B /* BearyLANPairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANPairing.swift; sourceTree = "<group>"; };
 		4E79E9233ADCCADC73D77F37 /* BearySyncRouting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySyncRouting.swift; sourceTree = "<group>"; };
+		7219E621625EA940A751709F /* BearyCloudKitMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCloudKitMapping.swift; sourceTree = "<group>"; };
 		93607AE96ADFBA2649D93D20 /* BearyLANIdMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANIdMap.swift; sourceTree = "<group>"; };
 		7695B2C55B7428FFC7B25953 /* BearyLANReconciler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANReconciler.swift; sourceTree = "<group>"; };
 		CA1C96A0A94FD840DDFE95BC /* BearyLANBackgroundSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANBackgroundSync.swift; sourceTree = "<group>"; };
 		3685384B94402654774FE50D /* BearyLANRoutingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANRoutingTests.swift; sourceTree = "<group>"; };
+		AC362EF5430A7555167D3FD7 /* BearyCloudKitMappingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCloudKitMappingTests.swift; sourceTree = "<group>"; };
+		1393242361FFC2BA7B26ED37 /* BearyCloudKitSpikeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCloudKitSpikeTests.swift; sourceTree = "<group>"; };
 		36543E1318384DF185A18398 /* BearyLANSyncSettingsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANSyncSettingsModel.swift; sourceTree = "<group>"; };
 		472F4AAA09224B83B6487615 /* BearyLANSyncViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANSyncViewController.swift; sourceTree = "<group>"; };
 		1C92BFA881904A9EB9F849B3 /* BearyJSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyJSON.swift; sourceTree = "<group>"; };
@@ -1766,6 +1773,7 @@
 				2D89EECAA71822827BEF277E /* BearyLANSync.swift */,
 				C0747B686614401B285BB53B /* BearyLANPairing.swift */,
 				4E79E9233ADCCADC73D77F37 /* BearySyncRouting.swift */,
+				7219E621625EA940A751709F /* BearyCloudKitMapping.swift */,
 				93607AE96ADFBA2649D93D20 /* BearyLANIdMap.swift */,
 				7695B2C55B7428FFC7B25953 /* BearyLANReconciler.swift */,
 				CA1C96A0A94FD840DDFE95BC /* BearyLANBackgroundSync.swift */,
@@ -2409,6 +2417,8 @@
 				34930AFD7C1E2A5DDE9C7F10 /* BearyCoreTestHelpers.swift */,
 				70360B71AA82341659B32CAD /* BearyLANSyncTests.swift */,
 				3685384B94402654774FE50D /* BearyLANRoutingTests.swift */,
+				AC362EF5430A7555167D3FD7 /* BearyCloudKitMappingTests.swift */,
+				1393242361FFC2BA7B26ED37 /* BearyCloudKitSpikeTests.swift */,
 			);
 			path = BearyCoreTests;
 			sourceTree = "<group>";
@@ -3299,6 +3309,7 @@
 				480399D8474BC82C1631441A /* BearyWidgetSnapshotWriter.swift in Sources */,
 				D4152C0143B196EAD2128D27 /* BearyDiaryShare.swift in Sources */,
 				BFD175EE3CFA8329470CEAF4 /* BearySyncRouting.swift in Sources */,
+				C17C5C39CCF84593D268DF36 /* BearyCloudKitMapping.swift in Sources */,
 				7E67B1ED5955D35BDF692D8B /* BearyLANIdMap.swift in Sources */,
 				D6417C700486E2EE802A6794 /* BearyLANReconciler.swift in Sources */,
 				2F5028A6CB68E668DCB324F3 /* BearyLANBackgroundSync.swift in Sources */,
@@ -3358,9 +3369,12 @@
 				F48A25CB300F4C2E913D3E9A /* BearyLANSyncSettingsModel.swift in Sources */,
 				EAB923098417BF2ADF2E3098 /* BearyLANSyncTests.swift in Sources */,
 				4F504A68E8F752D6A105CF90 /* BearySyncRouting.swift in Sources */,
+				F9359FF1664CDD2D73E1964F /* BearyCloudKitMapping.swift in Sources */,
 				E0A5D563D0C70B8708E29EE7 /* BearyLANIdMap.swift in Sources */,
 				DC7BE8206E57285079F2CB54 /* BearyLANBackgroundSync.swift in Sources */,
 				98A429A0DC9A7E667D8B5FCA /* BearyLANRoutingTests.swift in Sources */,
+				3CB3364B092279D3363ECB1D /* BearyCloudKitMappingTests.swift in Sources */,
+				0B85EF06C5DCEDF6AEE27CCA /* BearyCloudKitSpikeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

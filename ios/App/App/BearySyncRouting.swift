@@ -4,11 +4,13 @@ import Foundation
 //
 // One rule, decided once per sync round (never per page: switching roads
 // mid-round would scramble cursors and the generation guards):
-//   LAN when a paired peer is connected AND the first full sync with that
-//   peer has been explicitly confirmed; otherwise cloud.
-// The cloud road is the existing BearyAPI.shared path, untouched — there is
-// deliberately no cloud adapter in this piece (the transport protocol says
-// the same); LAN is the only road that goes through a BearySyncTransport.
+//   iCloud when the iCloud account is available; else LAN when a paired
+//   peer is connected AND the first full sync with that peer has been
+//   explicitly confirmed; otherwise local-only (nothing is fetched or
+//   pushed this round).
+// The cloud road (BearyAPI.shared) is dormant — server sync is out
+// (Li 2026-12-08) — and is never selected; LAN and iCloud are the only
+// roads that go through a BearySyncTransport.
 //
 // First-sync gate: pairing alone never starts a full sync. The user
 // confirms once per peer (markFirstSyncConfirmed, asked by the settings
@@ -33,10 +35,14 @@ enum BearySyncRouter {
 
     // MARK: - Pure selection (unit-tested, no I/O)
 
-    /// The road for one round. LAN needs both: a connected peer and an
-    /// explicitly confirmed first sync.
-    static func selectTransportKind(lanAvailable: Bool, firstSyncConfirmed: Bool) -> BearySyncTransportKind {
-        return (lanAvailable && firstSyncConfirmed) ? .lan : .cloud
+    /// The road for one round. iCloud first when the account is available,
+    /// then LAN (needs both a connected peer and an explicitly confirmed
+    /// first sync), otherwise local-only. The server road (.cloud) is
+    /// dormant and never returned.
+    static func selectTransportKind(iCloudAvailable: Bool, lanAvailable: Bool, firstSyncConfirmed: Bool) -> BearySyncTransportKind {
+        if iCloudAvailable { return .iCloud }
+        if lanAvailable && firstSyncConfirmed { return .lan }
+        return .local
     }
 
     // MARK: - LAN run identity
