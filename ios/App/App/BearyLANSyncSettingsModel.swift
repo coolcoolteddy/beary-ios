@@ -65,6 +65,18 @@ final class BearyLANSyncSession: BearyLANSyncSessioning {
     }
 }
 
+// MARK: - 游客局域网身份
+
+/// 游客局域网同步的本地身份（Li 2026-12-08 定：不登录也能用局域网同步）。
+/// 局域网全栈只认 accountId：配对 PSK、本地桶、日记/回收站同步轮次都按它分桶，
+/// 游客没有账号就用这个哨兵——两台游客设备都是 -1，握手时 accountId 对得上就能配对。
+/// 服务端用户 id 恒为正数，-1 永不撞号；服务器同步仍要登录，只放开局域网这一路。
+/// 与 #3096 的 SessionManager.localAccountId 同值同义：两支谁先合入，
+/// 后合入者变基时改用先合入者的常量，删掉本定义。
+enum BearyGuestLANIdentity {
+    static let accountId = -1
+}
+
 // MARK: - 同步状态存取（上次局域网同步，按对端记）
 
 /// 上次局域网同步时间：按（账号，对端设备）记，路由片在 LAN 同步
@@ -315,6 +327,9 @@ final class BearyLANSyncViewModel {
     var isPeerOnline: Bool { session.isAvailable }
 
     let accountId: Int?
+    /// 实际跑同步用的账号：登录用户用真号，游客用哨兵 -1。
+    /// accountId 仍保留原始值（设置页据此判断是否切号重建 view-model）。
+    var effectiveAccountId: Int { accountId ?? BearyGuestLANIdentity.accountId }
     let statusStore: BearyLANSyncStatusStore
     private let pairingManager: BearyLANPairingManager
     private let session: BearyLANSyncSessioning
@@ -364,11 +379,11 @@ final class BearyLANSyncViewModel {
 
     // MARK: - 开关
 
-    /// 开关翻档：开即起会话（监听+浏览）、关即停；游客态（无账号）不跑。
+    /// 开关翻档：开即起会话（监听+浏览）、关即停；游客用哨兵 -1 起会话，
+    /// 与登录用户同一路（Li 2026-12-08 定：不登录也能用局域网同步）。
     func applyEnabledChange(isOn: Bool) {
-        guard let accountId else { return }
         if isOn {
-            session.start(accountId: accountId)
+            session.start(accountId: effectiveAccountId)
         } else {
             session.stop()
         }
@@ -385,28 +400,21 @@ final class BearyLANSyncViewModel {
     // MARK: - 设备列表
 
     func refreshDevices() {
-        guard let accountId else {
-            pairedDevices = []
-            return
-        }
-        pairedDevices = pairingManager.pairedDevices(accountId: accountId)
+        pairedDevices = pairingManager.pairedDevices(accountId: effectiveAccountId)
         emitStateChanged()
     }
 
     func lastSyncDate(peerDeviceId: String) -> Date? {
-        guard let accountId else { return nil }
-        return statusStore.lastSyncDate(accountId: accountId, peerDeviceId: peerDeviceId)
+        return statusStore.lastSyncDate(accountId: effectiveAccountId, peerDeviceId: peerDeviceId)
     }
 
     func lastLANSyncDate() -> Date? {
-        guard let accountId else { return nil }
-        return statusStore.lastLANSyncDate(accountId: accountId)
+        return statusStore.lastLANSyncDate(accountId: effectiveAccountId)
     }
 
     func unpair(peerDeviceId: String) {
-        guard let accountId else { return }
-        pairingManager.unpair(accountId: accountId, peerDeviceId: peerDeviceId)
-        statusStore.clear(accountId: accountId, peerDeviceId: peerDeviceId)
+        pairingManager.unpair(accountId: effectiveAccountId, peerDeviceId: peerDeviceId)
+        statusStore.clear(accountId: effectiveAccountId, peerDeviceId: peerDeviceId)
         onlinePeerIDs.remove(peerDeviceId)
         refreshDevices()
     }
@@ -424,9 +432,9 @@ final class BearyLANSyncViewModel {
     /// 生成新码并开监听：旧码即作废（generateCode 的语义），
     /// 监听只接受拿新码来握手的对端。
     func startDisplaying() {
-        guard let accountId, flow == .idle else { return }
+        guard flow == .idle else { return }
         let code = pairingManager.generateCode()
-        guard let session = pairingManager.startDisplaying(accountId: accountId) else { return }
+        guard let session = pairingManager.startDisplaying(accountId: effectiveAccountId) else { return }
         displaySession = session
         session.onPaired = { [weak self] result in
             self?.onMain { [weak self] in
@@ -470,7 +478,7 @@ final class BearyLANSyncViewModel {
     // MARK: - 加入方：找设备、输码
 
     func startJoining() {
-        guard accountId != nil, flow == .idle else { return }
+        guard flow == .idle else { return }
         let browser = browserFactory()
         self.browser = browser
         browser.onEndpointsChanged = { [weak self] endpoints in
@@ -549,8 +557,7 @@ final class BearyLANSyncViewModel {
     /// 输码配对：码形不对（非 6 位数字）即报 malformed，不建连接；
     /// 码形对即停浏览、建握手，结果回主线程改状态。
     func join(code: String) {
-        guard let accountId,
-              case .enteringCode = flow,
+        guard case .enteringCode = flow,
               let endpoint = selectedJoinEndpoint else { return }
         guard BearyLANPairingPolicy.isWellFormedCode(code) else {
             flow = .failed(.malformedCode)
@@ -560,7 +567,7 @@ final class BearyLANSyncViewModel {
         stopJoinBrowser()
         flow = .joining(endpoint: endpoint)
         emitStateChanged()
-        joinRunner(code, endpoint.endpoint, accountId) { [weak self] result in
+        joinRunner(code, endpoint.endpoint, effectiveAccountId) { [weak self] result in
             self?.onMain { [weak self] in
                 guard let self else { return }
                 switch result {

@@ -98,8 +98,6 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         }
         revealedDeviceRow = nil
         renderSwitchCard()
-        // 游客态：没账号就不同步，只留开关（已置灰、说明里写登录后才能用）。
-        guard accountId != nil else { return }
         renderStatusCard()
         renderDevicesCard()
         renderPairCard()
@@ -107,18 +105,16 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     }
 
     private func renderSwitchCard() {
-        let isGuest = accountId == nil
-        let detail = isGuest
-            ? NSLocalizedString("settings.lan_sync.login_required", comment: "")
-            : NSLocalizedString("settings.lan_sync.switch_detail", comment: "")
-        let (switchRow, toggle) = bearySettingsSwitchContent(
+        // 游客也能用局域网同步（Li 2026-12-08 定）：开关不置灰，说明与登录用户一致。
+        // 云同步那行仍只读 lastCombinedSyncDate——游客无会话即显示“尚未同步”，不撒谎。
+        let detail = NSLocalizedString("settings.lan_sync.switch_detail", comment: "")
+        let (switchRow, _) = bearySettingsSwitchContent(
             title: NSLocalizedString("settings.lan_sync.title", comment: ""),
             detail: detail,
             isOn: BearyLANSyncEnabled.isEnabled,
             target: self,
             action: #selector(switchChanged(_:))
         )
-        toggle.isEnabled = !isGuest
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [switchRow]))
     }
 

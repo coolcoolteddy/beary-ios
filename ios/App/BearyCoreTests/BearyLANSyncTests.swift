@@ -997,7 +997,7 @@ final class BearyLANSyncSettingsTests: XCTestCase {
         XCTAssertEqual(session.stopCount, 1)
     }
 
-    func testGuestViewModelHasNoDevicesAndDoesNotStartSession() {
+    func testGuestViewModelStartsSessionWithGuestAccountId() {
         let session = BearyLANTestSyncSession()
         let viewModel = BearyLANSyncViewModel(
             accountId: nil,
@@ -1007,8 +1007,9 @@ final class BearyLANSyncSettingsTests: XCTestCase {
         )
         XCTAssertTrue(viewModel.pairedDevices.isEmpty)
         viewModel.applyEnabledChange(isOn: true)
-        XCTAssertTrue(session.startedAccountIds.isEmpty)
-        XCTAssertEqual(session.stopCount, 0)
+        XCTAssertEqual(session.startedAccountIds, [BearyGuestLANIdentity.accountId])
+        viewModel.applyEnabledChange(isOn: false)
+        XCTAssertEqual(session.stopCount, 1)
     }
 
     // MARK: - Display side
@@ -1127,6 +1128,47 @@ final class BearyLANSyncSettingsTests: XCTestCase {
         XCTAssertEqual(viewModel.pairedDevices.map { $0.peerDeviceId }, ["display-peer"])
     }
 
+    func testGuestJoinPassesGuestAccountId() {
+        let manager = makeManager(peerId: "guest-peer-2")
+        let browser = BearyLANTestPairingBrowser()
+        browser.cannedEndpoints = [
+            BearyLANPairingEndpoint(
+                endpoint: .service(name: "Display iPhone", type: "_beary-pair._tcp", domain: "local.", interface: nil)
+            ),
+        ]
+        var seenAccountId: Int?
+        let runner: BearyLANJoinRunner = { _, _, accountId, completion in
+            seenAccountId = accountId
+            _ = manager.savePairing(
+                accountId: accountId, peerDeviceId: "display-peer",
+                peerDeviceName: "Display iPhone", peerAccountId: accountId,
+                psk: BearyLANPairingManager.generatePSK()
+            )
+            completion(.success(BearyLANPairingResult(
+                peerDeviceId: "display-peer",
+                peerDeviceName: "Display iPhone",
+                peerAccountId: accountId
+            )))
+        }
+        let viewModel = BearyLANSyncViewModel(
+            accountId: nil,
+            pairingManager: manager,
+            session: BearyLANTestSyncSession(),
+            statusStore: store,
+            browserFactory: { browser },
+            joinRunner: runner
+        )
+        viewModel.startJoining()
+        viewModel.join(code: "123456")
+        XCTAssertEqual(seenAccountId, BearyGuestLANIdentity.accountId)
+        guard case .paired(let deviceName) = viewModel.flow else {
+            XCTFail("expected paired, got \(viewModel.flow)")
+            return
+        }
+        XCTAssertEqual(deviceName, "Display iPhone")
+        XCTAssertEqual(viewModel.pairedDevices.map { $0.peerDeviceId }, ["display-peer"])
+    }
+
     func testJoinFailureReportsHandshakeFailed() {
         let browser = BearyLANTestPairingBrowser()
         browser.cannedEndpoints = [
@@ -1163,9 +1205,9 @@ final class BearyLANSyncSettingsTests: XCTestCase {
         XCTAssertNil(store.lastLANSyncDate(accountId: testAccountId))
     }
 
-    // MARK: - Sync now (guest-safe: no user, no crash)
+    // MARK: - Sync now (guest: kicks the LAN-only -1 round; no peer, no-op, no cloud)
 
-    func testSyncNowWithoutUserReturnsEarly() {
+    func testSyncNowWithoutUserKicksGuestLANOnly() {
         let viewModel = makeViewModel(manager: makeManager(peerId: "sync-peer"))
         viewModel.syncNow()
     }
