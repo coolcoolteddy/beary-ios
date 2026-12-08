@@ -946,10 +946,11 @@ final class BearyAPI {
         case author(Int)
         /// 标签聚合 scope（带该标签的日记，created_at DESC；tag 经 query 传）。
         case tag(String)
-        /// 本人数据 scope（非社交，本地版保留）：mailbox 私密日记、liked 赞过，
-        /// 供设置页数据导出用；服务端仍支持。
+        /// 本人数据 scope（非社交，本地版保留）：mailbox 私密日记、liked 赞过、
+        /// saved 收藏，供设置页数据导出与局域网同步用；服务端仍支持。
         case mailbox
         case liked
+        case saved
         var rawValue: String {
             switch self {
             case .timeline: return "timeline"
@@ -958,6 +959,7 @@ final class BearyAPI {
             case .tag: return "tag"
             case .mailbox: return "mailbox"
             case .liked: return "liked"
+            case .saved: return "saved"
             }
         }
         var authorId: Int? {
