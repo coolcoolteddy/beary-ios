@@ -503,6 +503,10 @@ final class BearySettingsViewController: UIViewController {
     /// 同步状态行尾文案（存储与数据组，见 refreshSyncStatusRow）：四态＋
     /// 上次同步时间＋待同步天数，状态变迁广播与进页时刷新。
     private let syncStatusDetailLabel = UILabel()
+    /// Markdown 导出（存储与数据组）：只读本地落盘，不走登录、不走服务端。
+    private var isMarkdownExporting = false
+    private let markdownExportButton = UIButton(type: .custom)
+    private let markdownExportDetailLabel = UILabel()
     /// 同步状态行已读到的上次整合同步时间（两腿都 complete 时较晚的
     /// updatedAt；离开已同步态即清掉，下次进已同步态重读）。
     private var syncStatusLastSyncDate: Date?
@@ -1112,11 +1116,22 @@ final class BearySettingsViewController: UIViewController {
         let lanButton = UIButton(type: .custom)
         lanButton.accessibilityLabel = NSLocalizedString("settings.lan_sync.title", comment: "")
         lanButton.addTarget(self, action: #selector(openLANSettingsPage), for: .touchUpInside)
+        // Markdown 导出：只读本地日记打包 zip 分享，不走登录、不走服务端；
+        // 与 JSON 导出（账号更多里）不同，本行在恒可见的存储与数据组。
+        markdownExportDetailLabel.font = BearyDynamicType.buttonRegularFont()
+        markdownExportDetailLabel.adjustsFontForContentSizeCategory = true
+        markdownExportDetailLabel.textColor = BearyColors.gray
+        markdownExportDetailLabel.numberOfLines = 0
+        markdownExportDetailLabel.textAlignment = .right
+        let markdownExportContent = makeRow(title: NSLocalizedString("settings.markdown_export.title", comment: ""), detailLabel: markdownExportDetailLabel, iconName: "icon_download")
+        markdownExportButton.accessibilityLabel = NSLocalizedString("settings.markdown_export.title", comment: "")
+        markdownExportButton.addTarget(self, action: #selector(exportMarkdownButtonTapped), for: .touchUpInside)
         let group = BearySettingsUI.makeGroupCard(title: "存储与数据", rows: [
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: dataUsageContent, button: dataUsageButton),
             makeSettingsTappableRow(content: syncStatusContent, button: syncStatusButton),
             makeSettingsTappableRow(content: lanContent, button: lanButton),
+            makeSettingsTappableRow(content: markdownExportContent, button: markdownExportButton),
         ])
         storageDataWrap.addArrangedSubview(group.card)
     }
@@ -2117,6 +2132,36 @@ final class BearySettingsViewController: UIViewController {
     private func setExportProgress(_ text: String?) {
         DispatchQueue.main.async { [weak self] in
             self?.exportDetailLabel?.text = text ?? ""
+        }
+    }
+
+    /// Markdown 导出点按：本地日记打包 zip 分享。无登录门——未登录读 -1 号
+    /// 游客桶（#3096 落地前该桶为空，即“没有可导出的日记”）；导出态与
+    /// 失败 toast 沿用 JSON 导出口径，空库单独提示。
+    @objc private func exportMarkdownButtonTapped() {
+        guard !isMarkdownExporting else { return }
+        isMarkdownExporting = true
+        markdownExportButton.isEnabled = false
+        markdownExportDetailLabel.text = NSLocalizedString("settings.export.exporting", comment: "")
+        let accountId = SessionManager.shared.currentUser?.id ?? -1
+        BearyMarkdownExport.exportAll(accountId: accountId) { [weak self] result in
+            guard let self = self else { return }
+            self.isMarkdownExporting = false
+            self.markdownExportButton.isEnabled = true
+            self.markdownExportDetailLabel.text = ""
+            switch result {
+            case .success(let zipURL):
+                let activity = UIActivityViewController(activityItems: [zipURL], applicationActivities: nil)
+                BearyShareSheet.present(activity, from: self, sourceView: self.markdownExportButton, sourceRect: self.markdownExportButton.bounds) { _, _, _, _ in
+                    try? FileManager.default.removeItem(at: zipURL)
+                }
+            case .failure(let error):
+                if let exportError = error as? BearyMarkdownExport.ExportError, exportError == .empty {
+                    self.showToast(message: NSLocalizedString("settings.markdown_export.empty", comment: ""))
+                } else {
+                    self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
+                }
+            }
         }
     }
 
