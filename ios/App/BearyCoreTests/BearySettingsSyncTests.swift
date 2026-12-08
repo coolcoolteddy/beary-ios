@@ -11,6 +11,18 @@ final class BearySettingsSyncTests: XCTestCase {
     private let saverKey = "beary_data_saver_enabled"
     private let qualityKey = "beary_upload_quality"
     private let languageKey = "beary_app_language"
+    private let searchArchivedKey = "beary_search_archived_enabled"
+
+    func testSearchArchivedKeyIsSyncable() {
+        // 搜索归档开关（2026-12-07）：新键须进白名单，否则远端新值不会被应用、
+        // 本地改动也不会上传。
+        XCTAssertTrue(BearySettingsSyncKeys.isSyncable(searchArchivedKey))
+        let plan = BearySettingsSyncMerge.plan(
+            local: [entry(searchArchivedKey, "true", 100)],
+            remote: [entry(searchArchivedKey, "false", 200)])
+        XCTAssertEqual(plan.toApply, [entry(searchArchivedKey, "false", 200)])
+        XCTAssertTrue(plan.toUpload.isEmpty)
+    }
 
     func testRemoteNewerApplies() {
         let plan = BearySettingsSyncMerge.plan(

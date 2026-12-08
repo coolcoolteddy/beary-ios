@@ -201,6 +201,24 @@ enum BearyAutoFetch {
     }
 }
 
+/// 搜索归档日记（通用组，2026-12-07）：开时搜索结果包含已归档日记，关时不出现；
+/// 默认开（未写过档时按开算，与 BearyAutoFetch 的 object(forKey:) as? Bool ?? true
+/// 同款口径）。只门控搜索结果展示，不动搜索索引本身；日历不受开关影响。
+/// 开关状态走设置同步通道（服务端白名单已加 beary_search_archived_enabled）。
+enum BearySearchArchived {
+    static let key = "beary_search_archived_enabled"
+
+    /// 未写过档时默认开；写过档按档走。
+    static var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+
+    static func setEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: key)
+        BearySettingsSync.shared.noteLocalChange(key: key)
+    }
+}
+
 /// 定位地址精度（隐私页，六档，默认区县）。
 /// 档位按精度级别叫，国外按当地同级对应（区县档国外对应郡/区，街道档对应街名）。
 /// 精度只在写日记取定位时限制：后端写时按精度截断存储；展示一律按

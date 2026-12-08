@@ -481,6 +481,8 @@ final class BearySettingsViewController: UIViewController {
     private var languageDetailLabel: UILabel?
     /// 通用卡行尾文案（图片排版，选完当场刷新，见 imageLayoutRowTapped）。
     private var imageLayoutDetailLabel: UILabel?
+    /// 通用卡搜索归档开关（远端同步应用后 viewWillAppear 刷新，见 refreshGeneralRowDetails）。
+    private var searchArchivedSwitch: UISwitch?
 
     // 设备分组
     private let deviceCountLabel = UILabel()
@@ -2649,6 +2651,17 @@ final class BearySettingsViewController: UIViewController {
         let soundSwitchRow = makeRow(title: NSLocalizedString("settings.sound.title", comment: ""), iconName: "icon_volume")
         soundSwitchRow.addArrangedSubview(makeRowSpacer())
         soundSwitchRow.addArrangedSubview(soundSwitch)
+        // 搜索归档日记开关行（2026-12-07 Li 定：默认开；关时搜索结果不含已归档
+        // 日记；开关状态走设置同步通道）。图标用官方包的搜索 icon_search。
+        let searchArchivedSwitch = UISwitch()
+        searchArchivedSwitch.isOn = BearySearchArchived.isEnabled
+        searchArchivedSwitch.setContentHuggingPriority(.required, for: .horizontal)
+        searchArchivedSwitch.setContentCompressionResistancePriority(.required, for: .horizontal)
+        searchArchivedSwitch.addTarget(self, action: #selector(searchArchivedSwitchValueChanged(_:)), for: .valueChanged)
+        self.searchArchivedSwitch = searchArchivedSwitch
+        let searchArchivedSwitchRow = makeRow(title: NSLocalizedString("settings.search_archived", comment: ""), iconName: "icon_search")
+        searchArchivedSwitchRow.addArrangedSubview(makeRowSpacer())
+        searchArchivedSwitchRow.addArrangedSubview(searchArchivedSwitch)
         // 通知行：点进通知子页（写日记提醒、那年今日、
         // 留给明年的自己三个开关＋通知权限未开启提示）。
         // 图标用官方包的 bell（铃铛）。
@@ -2671,6 +2684,7 @@ final class BearySettingsViewController: UIViewController {
             makeSettingsTappableRow(content: languageContent, button: languageButton),
             makeSettingsTappableRow(content: tutorialContent, button: tutorialButton),
             soundSwitchRow,
+            searchArchivedSwitchRow,
             makeSettingsTappableRow(content: notificationContent, button: notificationButton),
             makeSettingsTappableRow(content: imageLayoutContent, button: imageLayoutButton),
         ]
@@ -2691,6 +2705,10 @@ final class BearySettingsViewController: UIViewController {
     private func refreshGeneralRowDetails() {
         languageDetailLabel?.text = languageRowDetailText()
         imageLayoutDetailLabel?.text = imageLayoutRowDetailText()
+        // 远端同步可能在别处改了搜索归档开关：回页时按当前档位同步开关态。
+        if let searchArchivedSwitch = searchArchivedSwitch {
+            searchArchivedSwitch.isOn = BearySearchArchived.isEnabled
+        }
     }
 
     /// 图片排版行尾文案（与选择器选项同词：横列／九宫格）。
@@ -2816,6 +2834,11 @@ final class BearySettingsViewController: UIViewController {
         if sender.isOn {
             BearySoundPlayer.prewarmAll()
         }
+    }
+
+    /// 搜索归档日记开关：写档后走设置同步通道（2 秒防抖上传，见 BearySearchArchived）。
+    @objc private func searchArchivedSwitchValueChanged(_ sender: UISwitch) {
+        BearySearchArchived.setEnabled(sender.isOn)
     }
 
     /// D2：诊断日志开关——只存档；DiagFile 每次写入时实时读档，关后新写入即停

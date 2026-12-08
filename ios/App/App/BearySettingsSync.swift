@@ -206,6 +206,10 @@ final class BearySettingsSync {
             guard let enabled = boolValue(entry.value) else { return false }
             BearySoundPlayer.setEnabled(enabled)
             return true
+        case "beary_search_archived_enabled":
+            guard let enabled = boolValue(entry.value) else { return false }
+            BearySearchArchived.setEnabled(enabled)
+            return true
         default:
             // 未知键（服务端白名单先行、App 尚未落地，如 beary_image_layout）：不应用。
             return false
@@ -244,6 +248,7 @@ final class BearySettingsSync {
             ("beary.localNotifications.pastDay", BearyLocalNotifications.shared.isEnabled(.pastDay) ? "true" : "false"),
             ("beary.localNotifications.pastSelfDelivery", BearyLocalNotifications.shared.isEnabled(.pastSelfDelivery) ? "true" : "false"),
             ("beary_sound_enabled", BearySoundPlayer.isEnabled ? "true" : "false"),
+            ("beary_search_archived_enabled", BearySearchArchived.isEnabled ? "true" : "false"),
         ]
         return values.map { BearySettingsSyncEntry(key: $0.key, value: $0.value, updatedAtMs: Int64(meta[$0.key] ?? 0)) }
     }

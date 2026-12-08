@@ -78,6 +78,26 @@ final class BearyDecodingTests: XCTestCase {
         XCTAssertNil(e.publishAt)
     }
 
+    func testArchivedEntryDecodes() throws {
+        // 归档字段（2026-12-07）：服务端下发 archived 0/1 与 archived_at（毫秒）；
+        // 旧回包缺字段时按未归档算（isArchived 只认显式 1）。
+        let archivedJSON = """
+        {"id":"b_a1","content":"已归档的一篇","created_at":1761000000000,
+        "author_id":1,"author_name":"Teddy","archived":1,"archived_at":1761000100000}
+        """
+        let archived = try bearyDecoder().decode(Entry.self, from: Data(archivedJSON.utf8))
+        XCTAssertEqual(archived.archived, 1)
+        XCTAssertEqual(archived.archivedAt, 1761000100000)
+        XCTAssertTrue(archived.isArchived)
+        let plainJSON = """
+        {"id":"b_a2","content":"没归档的一篇","created_at":1761000000000,
+        "author_id":1,"author_name":"Teddy"}
+        """
+        let plain = try bearyDecoder().decode(Entry.self, from: Data(plainJSON.utf8))
+        XCTAssertNil(plain.archived)
+        XCTAssertFalse(plain.isArchived)
+    }
+
     func testEntryListDecodes() throws {
         let listJSON = """
         {"entries":[],"mailbox_count":2,"trash_count":0,"tl_counts":{"total":10,"priv":1,"pub":9,"next_pub":1762000000000},"delivered_total":null}

@@ -8,6 +8,7 @@ import UIKit
 // 内容行：草稿箱已落进 bodyView（2026-12-07 Li 定：抽屉加草稿箱一行，
 // 点按走现成 presentDraftBoxFromChrome；图标用新进包的 icon_drafts_box）；
 // 回收站／日记本在 #3090、标签／写日记后续再落，另开支做，不在本支塞；
+// 已归档行已落进 bodyView（2026-12-07 Li 定：点进已归档列表，取消归档回时间线）。
 // 年度回顾与设置不放进抽屉（我的页里本来就有，避免重复）。
 // 手势：打开由宿主（Chrome）的左边缘 pan 驱动（begin／update／finish 三段）；
 // 关闭由面板上的左滑 pan、遮罩点按、头行关闭钮触发；1:1 跟手，滑过抽屉宽
@@ -58,6 +59,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 草稿箱行点按（宿主接线：打开草稿箱页；与 #3090 的 onOpenTrash 同口径，
     /// 本文件只定义回调，不做页面跳转）。
     var onOpenDrafts: (() -> Void)?
+
+    /// 已归档行点按（宿主接线：打开已归档列表；与 #3090 的 onOpenTrash 同口径，
+    /// 本文件只定义回调，不做页面跳转）。
+    var onOpenArchived: (() -> Void)?
 
     /// 当前面板宽（窄屏 320／iPad 上限 340／不超过屏宽 80%）。
     var drawerWidth: CGFloat {
@@ -176,9 +181,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
     }
 
     private func buildBody() {
-        // 内容区：草稿箱一行（2026-12-07 Li 定：抽屉加草稿箱一行，点按走
-        // 现成 presentDraftBoxFromChrome）；回收站／日记本在 #3090、标签／
-        // 写日记后续落在这里，另开支做；年度回顾与设置不放（我的页里已有）。
+        // 内容区：草稿箱与已归档两行（2026-12-07 Li 定；已归档行不带篇数，
+        // 草稿箱点按走现成 presentDraftBoxFromChrome）；回收站／日记本在
+        // #3090、标签／写日记后续落在这里，另开支做；年度回顾与设置不放
+        // （我的页里已有）。
         bodyView.translatesAutoresizingMaskIntoConstraints = false
         panelView.addSubview(bodyView)
         NSLayoutConstraint.activate([
@@ -189,6 +195,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         ])
         let stack = UIStackView(arrangedSubviews: [
             makeRow(iconName: "icon_drafts_box", titleKey: "timeline.drawer.drafts", action: #selector(didTapDraftsRow)),
+            makeRow(iconName: "icon_archive", titleKey: "drawer.archived", action: #selector(didTapArchivedRow)),
         ])
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -224,6 +231,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     @objc private func didTapDraftsRow() {
         onOpenDrafts?()
+    }
+
+    @objc private func didTapArchivedRow() {
+        onOpenArchived?()
     }
 
     // MARK: - 开／关

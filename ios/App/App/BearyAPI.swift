@@ -245,6 +245,12 @@ struct Entry: Codable {
     var pinnedAt: Int?
     /// 置顶判定：只认显式 1；缺失／其他值一律不算（fail-closed，与 isFriendsOnly 同口径）。
     var isPinned: Bool { pinned == 1 }
+    /// 日记归档（2026-12-07）：列表下发 archived 0/1 与 archived_at
+    /// （毫秒，null = 未归档）；旧回包缺字段时 nil，按未归档算。
+    var archived: Int?
+    var archivedAt: Int?
+    /// 归档判定：只认显式 1；缺失／其他值一律不算（fail-closed，与 isPinned 同口径）。
+    var isArchived: Bool { archived == 1 }
     /// iCity 私密占位：服务端对非作者的私密单篇只下发 {placeholder: true, id, published: 0}，
     /// 详情页凭此只显一句“该日记已设为私密”，不带标题／封面／时间／作者名。
     var placeholder: Bool?
@@ -1017,6 +1023,7 @@ final class BearyAPI {
         guard method == "POST" else { return false }
         return path.hasSuffix("/like") || path.hasSuffix("/bookmark") || path.hasSuffix("/emote")
             || path.hasSuffix("/visibility") || path.hasSuffix("/pin") || path.hasSuffix("/unpin")
+            || path.hasSuffix("/archive") || path.hasSuffix("/unarchive")
     }
 
     // 原始请求：只负责发请求，不做业务映射。
@@ -2467,6 +2474,29 @@ final class BearyAPI {
     func unpinEntry(id: String, completion: @escaping (Result<PinResponse, APIError>) -> Void) {
         let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         request("/beary/api/entries/\(safe)/unpin", method: "POST", completion: completion)
+    }
+
+    // MARK: - 日记归档（2026-12-07：只藏时间线，不删除；服务端已部署）
+
+    /// 归档／取消归档响应：POST /archive → {ok, archived: true, archived_at}；
+    /// POST /unarchive → {ok, archived: false, archived_at: null}。幂等。
+    /// 错误：未登录 401、不存在 404、非作者 403。
+    struct ArchiveResponse: Decodable {
+        var ok: Bool?
+        var archived: Bool?
+        var archivedAt: Int?
+    }
+
+    /// 归档：POST /beary/api/entries/:id/archive（无 body）。
+    func archiveEntry(id: String, completion: @escaping (Result<ArchiveResponse, APIError>) -> Void) {
+        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        request("/beary/api/entries/\(safe)/archive", method: "POST", completion: completion)
+    }
+
+    /// 取消归档：POST /beary/api/entries/:id/unarchive（无 body）。
+    func unarchiveEntry(id: String, completion: @escaping (Result<ArchiveResponse, APIError>) -> Void) {
+        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        request("/beary/api/entries/\(safe)/unarchive", method: "POST", completion: completion)
     }
 
 

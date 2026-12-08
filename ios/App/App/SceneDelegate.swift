@@ -324,6 +324,7 @@ final class BearyChromeViewController: UIViewController {
     /// 每页一个，呈现时新建；关闭后由下次同页呈现覆盖，不主动清）。
     private var settingsEdgeDismiss: BearyEdgeDismissController?
     private var trashEdgeDismiss: BearyEdgeDismissController?
+    private var archivedEdgeDismiss: BearyEdgeDismissController?
     /// Plus 页 modal 的 EdgeDismiss 强持有（小组件锁态点按经 beary://plus 进页，同款）。
     private var plusPageEdgeDismiss: BearyEdgeDismissController?
     private var editProfileEdgeDismiss: BearyEdgeDismissController?
@@ -3733,6 +3734,22 @@ final class BearyChromeViewController: UIViewController {
         present(vc, animated: BearyMotion.animated(true))
     }
 
+    /// 已归档列表（2026-12-07）：回收站同款全屏 modal + EdgeDismiss 边缘右滑；
+    /// 取消归档成功后刷新时间线，让该篇重新出现（统计计数不变，不动个人页）。
+    private func presentArchived() {
+        let vc = BearyArchivedViewController()
+        vc.modalPresentationStyle = .fullScreen
+        let archivedEdgeDismiss = BearyEdgeDismissController()
+        archivedEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = archivedEdgeDismiss
+        self.archivedEdgeDismiss = archivedEdgeDismiss
+        vc.onClose = { [weak self] in self?.dismiss(animated: BearyMotion.animated(true)) }
+        vc.onUnarchived = { [weak self] _ in
+            self?.timelineVC?.refreshAfterDetailChange()
+        }
+        present(vc, animated: BearyMotion.animated(true))
+    }
+
     /// 他人主页：全屏 modal + 关闭钮；点日记先关主页再开详情（关闭顺序与详情一致）。
     /// P1-13：目标是本人时不建 modal，改走 .me（网页“自己 @ 链直达换址到
     /// /beary/profile”同口径）；未登录时 currentUser 为 nil，自查恒为假，不影响游客路径。
@@ -4638,6 +4655,7 @@ final class BearyChromeViewController: UIViewController {
         ])
         drawer.didMove(toParent: self)
         drawer.onOpenStateChanged = { [weak self] _ in self?.updateTabSelection() }
+        drawer.onOpenArchived = { [weak self] in self?.presentArchived() }
         drawer.onOpenDrafts = { [weak self] in self?.presentDraftBoxFromChrome() }
         timelineDrawerVC = drawer
         let edgePan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleDrawerEdgePan(_:)))
