@@ -1254,7 +1254,12 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     private func buildCommentReplyBar() {
         commentReplyBar.translatesAutoresizingMaskIntoConstraints = false
         commentReplyBar.backgroundColor = .clear
-        let commentFont = BearyDynamicType.cappedFont(for: BearyDynamicType.fieldFont())
+        // r7 test05：cappedFont 内部会再走一次 UIFontMetrics.scaledFont——
+        // 传已缩放过的字体（fieldFont() 本身就是 scaledFont 的产物）会在
+        // scaledFontForFont:maximumPointSize: 里抛异常，详情页打开即崩
+        // （SIGABRT，见 r7 xcresult 两份 ips，pid 9988）。
+        // 传原始字体（同文件游客提示条同款），capped 16 口径不变。
+        let commentFont = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16)) // beary-lint: allow（cappedFont 内再缩放，传已缩放字体会崩，须传原始字体）
         commentInputTextView.translatesAutoresizingMaskIntoConstraints = false
         commentInputTextView.font = commentFont
         commentInputTextView.adjustsFontForContentSizeCategory = true

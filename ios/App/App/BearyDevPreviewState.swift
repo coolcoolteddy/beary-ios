@@ -59,6 +59,13 @@ enum BearyDevPreviewState {
     /// （sendCode / verify 直调 perform）与图片 / 天气 / 法务文本旁路不在模拟内。
     static var networkSimulation: NetworkSimulation = .normal
 
+    /// 截图测试种子用户 /me 回包体（仅内存）：种子模式下 perform 的 offline
+    /// 分支对 /api/account/me 直接回这份 200 体，使启动期 /me 走 refreshMe
+    /// 成功分支立起会话、触发 onUserChanged、确认身份，各页才读种子缓存；
+    /// 其余请求仍按离线失败。由 BearyScreenshotSeed 在
+    /// -BearyScreenshotSeed 启动参数在位时填，平时 nil。
+    static var screenshotSeedMeJSON: String?
+
     // MARK: - 账号 / 关系速切（只改显示）
 
     /// 游客预览（仅内存）：只拦 showPage 的进页门，不碰 SessionManager。

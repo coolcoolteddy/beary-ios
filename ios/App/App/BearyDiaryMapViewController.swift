@@ -2021,6 +2021,13 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
             + BearySpace.sm
             + listHeight
             + BearySheetChrome.listBottomPadding
-        preferredContentSize = CGSize(width: view.bounds.width, height: contentHeight + extraBottomInset)
+        let newSize = CGSize(width: view.bounds.width, height: contentHeight + extraBottomInset)
+        // r7 test26：只在尺寸真变时写 preferredContentSize——viewDidLayoutSubviews
+        // 每轮布局都调本方法，无条件写回会让 custom detent 反复重算、sheet 反复
+        // 布局，主线程转圈、截图查询 30s 超时（r7 实证：快照请求挂住 30 秒）。
+        // 尺寸不变时不碰，断掉布局↔detent 反馈环；0.5pt 容差防浮点噪声抖动。
+        if abs(newSize.height - preferredContentSize.height) > 0.5 || newSize.width != preferredContentSize.width {
+            preferredContentSize = newSize
+        }
     }
 }

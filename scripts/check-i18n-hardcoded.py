@@ -51,6 +51,10 @@ ALLOWLIST_FILES = {
     # 本身（测试 target 无宿主 App、catalog 不在测试包内，NSLocalizedString
     # 在测试里解析不到 catalog 值，改走 catalog 会改掉测试输入）。
     "ios/App/BearyCoreTests/BearyCoreTests.swift",
+    # BearyScreenshotSeed.swift：截图测试的种子数据本身（假用户／假日记／
+    # 假私信的中文内容，只在 -BearyScreenshotSeed 启动参数下写盘，生产
+    # 不走；与上面两项同口径——中文是测试数据，不是界面文案。
+    "ios/App/App/BearyScreenshotSeed.swift",
 }
 
 # 法律全文豁免：只豁免 BearyAccountText.privacy／.terms 两个整篇法律字面量内的
