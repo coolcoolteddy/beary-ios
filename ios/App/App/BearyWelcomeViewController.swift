@@ -1,14 +1,16 @@
 import UIKit
 import AuthenticationServices
+import CoreMotion
 import CryptoKit
 
 /// 登录改版（2026-11-26 Li 定，Luma 式，预览 v3）：欢迎页＋底部登录卡。
 ///
-/// 全屏容器：上方是一张可上滑的欢迎卡片（广场公开日记横向从右往左漂移＋beary 横版
+/// 全屏容器：上方是一张可上滑的欢迎卡片（32 只熊脸表情从屏顶像下雨一样落下＋beary 横版
 /// logo＋底部橙色拖钮＋抓手），卡片下方是登录区（「把日子留在这里。」＋邮箱登录黑钮
 /// ＋官方 Apple 钮（加宽）／Google／Passkey 两枚胶囊＋「以游客身份继续」小字链接＋法律行）。
-/// 飘卡是真实日记卡的小尺寸形态（头像＋昵称＋日期＋正文＋配图，操作行整行不要、
-/// 不可点），轨道纵向位置随机；卡片可以经过左上角取消钮下方（钮浮在上面）。
+/// 表情雨用现有的熊脸表情图（[mood:] 那套手绘熊脸资产，不新画），从屏顶落下循环不断，
+/// 密度约四分之一屏；手机倾斜时雨横向漂移、下落速度微微变（CoreMotion 重力感应）；
+/// 雨只落在登录卡后面，不盖按钮；卡片可以经过左上角取消钮下方（钮浮在上面）。
 /// 卡片与登录区靠微明度区分（卡片白 bg、登录区 surface1，预览 v3 实测）。
 /// 拖钮按住拖动时卡片跟手 1:1 上滑，松开后吸附到最近一端（全开／全收），
 /// 吸附 0.8s cubic-bezier(.22,.9,.3,1)、带甩动速度；收起后拖钮淡出、抓手淡入，
@@ -59,11 +61,11 @@ final class BearyWelcomeViewController: UIViewController {
 
     /// 欢迎卡片（全屏，top 约束随拖动上滑；底圆角 30＋阴影，预览 v3）。
     private let cardView = UIView()
-    /// 漂移区（铺满整卡，裁剪；广场公开日记在里面横向从右往左漂移）。
+    /// 表情雨区（铺满整卡，裁剪；熊脸表情在里面从屏顶落下）。
     /// #2928 的顶部 48 禁区已拆掉（Li 2026-11-30 定：卡片可以经过取消钮下方，
-    /// 钮浮在上面、卡片从下面飘过是正常的，不用绕开）。
-    private let driftZone = UIView()
-    /// 底部淡出渐变（漂移卡片在 logo 区上方淡出，预览 welcome-content 的渐变）。
+    /// 钮浮在上面、雨从下面落过是正常的，不用绕开）。
+    private let rainZone = UIView()
+    /// 底部淡出渐变（雨滴在 logo 区上方淡出，预览 welcome-content 的渐变）。
     private let bottomFadeView = UIView()
     private var bottomFadeLayer: CAGradientLayer?
     /// 屏顶淡出渐变（第 19 项：漂移终点把卡推出区外、顶部只有硬裁剪没有淡出，
@@ -91,48 +93,57 @@ final class BearyWelcomeViewController: UIViewController {
     private var maxLift: CGFloat = 0
     private var panStartLift: CGFloat = 0
 
-    // MARK: - 漂移（6 张卡横向从右往左匀速漂移，轨道纵向位置随机）
+    // MARK: - 表情雨（32 只熊脸从屏顶落下，循环不断，替掉已砍的广场飘卡）
 
-    /// 漂移轨道：每张卡一条横向轨道（纵向位置分数 0...1、卡宽、相位分数、
-    /// 速度系数），建卡时随机生成一次、之后复用（旋转只重算点位，不重抽位置）。
-    private struct DriftTrack {
-        var yFraction: CGFloat
-        var width: CGFloat
-        var phaseFraction: CGFloat
-        var speedFactor: CGFloat
+    /// 表情雨（2026-12-07 Li 定）：不用静态假卡，现有的熊脸表情从屏顶
+    /// 像下雨一样落下来。雨只落在登录卡后面——rainZone 在 bottomStack／
+    /// 底部淡出之下，雨经过 logo 区时被淡出盖住，不盖按钮、不挡登录卡；
+    /// 登录区（卡片之下）本来就不在雨区里。减弱动效开启时不飘，雨滴静止
+    /// 散在区里（与旧漂移 H7 同款）。性能：UIImageView 池复用、同时在屏
+    /// 的数量按面积算（约四分之一屏），不每帧建 view、不加模糊；
+    /// CADisplayLink 30fps 驱动。
+
+    /// 雨滴：中心 x、上缘 y、尺寸、下落速度系数、表情 key。
+    private struct RainDrop {
+        var x: CGFloat
+        var y: CGFloat
+        var size: CGFloat
+        var fallFactor: CGFloat
+        var key: String
     }
-    private var driftTracks: [DriftTrack] = []
-    /// 轨道数（与广场取数上限一致）。
-    private static let driftTrackCount = 6
-    /// 漂移速度（纵向旧值：900→−260 共 1160pt 用 26s，约 44.6pt/s；横向沿用同一速度）。
-    private static let driftSpeed: CGFloat = 1160.0 / 26.0
-    /// 漂移卡片圆角（预览 .card 14）。
-    private static let driftCardRadius: CGFloat = 14
-    /// 飘卡头像边（真实日记卡作者行的小尺寸版）。
-    private static let driftAvatarSize: CGFloat = 24
-    /// 飘卡配图高（真实日记卡正文在上、图在下）。
-    private static let driftPhotoHeight: CGFloat = 64
-    /// 飘卡配图圆角。
-    private static let driftPhotoRadius: CGFloat = 8
-    /// 飘卡宽（随机在区间内取，太窄放不下作者行）。
-    private static let driftCardMinWidth: CGFloat = 148
-    private static let driftCardMaxWidth: CGFloat = 176
+    /// 雨滴标称边（表情在日记正文里约 30pt，雨里同款）。
+    private static let rainDropSize: CGFloat = 30
+    /// 雨滴尺寸抖动（看着不机械）。
+    private static let rainDropMinSize: CGFloat = 26
+    private static let rainDropMaxSize: CGFloat = 36
+    /// 下落基准速度（沿用旧漂移速度：1160pt 用 26s，约 44.6pt/s）。
+    private static let rainFallSpeed: CGFloat = 1160.0 / 26.0
+    /// 单滴速度系数抖动（旧漂移同款 0.85...1.2）。
+    private static let rainFallFactorRange: ClosedRange<CGFloat> = 0.85...1.2
+    /// 满倾斜时横向漂移速度上限（克制：只给一点横向跟手感）。
+    private static let rainMaxDriftSpeed: CGFloat = 60
+    /// 倾斜对下落速度的影响幅度（微微变：平放约 0.8 倍、竖直 1 倍）。
+    private static let rainTiltSpeedGain: CGFloat = 0.2
+    /// 同时在屏的雨滴盖住的面积占比（Li 定四分之一）。
+    private static let rainCoverage: CGFloat = 0.25
+    /// 雨滴池上限（402 宽屏按面积算约 95 滴，宽屏封顶 120，不再多建）。
+    private static let rainPoolCapacity = 120
     /// 卡片底圆角（登录卡顶边交界处与弹窗／模块区同口径 38；原预览 .welcome-card 底 30）。
     private static let cardBottomRadius: CGFloat = 38
     /// 吸附时长（预览收起过渡 .8s）。
     private static let snapDuration: TimeInterval = 0.8
-    /// 漂移卡片（外包 wrap＋内卡 card 成对；取数／重建后版本＋1，驱动动画重起）。
-    private var driftCards: [(wrap: UIView, card: UIView)] = []
-    /// 漂移卡片 wrap 的定位约束（与 driftCards 一一对应，随重建一起清空；
-    /// wrap 身上零约束时手写 frame 不是布局输入，下一轮引擎按约束重解会把 wrap 顶回左缘、
-    /// 轨道值整体失效，故位置与尺寸全走约束）。
-    private var driftCardConstraints: [(leading: NSLayoutConstraint, top: NSLayoutConstraint, width: NSLayoutConstraint, height: NSLayoutConstraint)] = []
-    private var driftVersion = 0
-    private var driftActiveVersion: Int?
-    private var driftActiveSize: CGSize = .zero
-    /// 漂移动画激活时的减弱动态状态（H7：与版本／尺寸一起做幂等守卫，
+    /// 雨滴池（建一次复用，不随下落重建）与逐滴状态（一一对应）。
+    private var rainViews: [UIImageView] = []
+    private var rainDrops: [RainDrop] = []
+    /// 倾斜平滑值（屏坐标系重力 x／y，见 rainStep 的坐标换算）。
+    private var rainTilt = CGPoint.zero
+    private var rainDisplayLink: CADisplayLink?
+    private var rainLastTime: CFTimeInterval?
+    private let rainMotion = CMMotionManager()
+    private var rainActiveSize: CGSize = .zero
+    /// 雨动画激活时的减弱动态状态（H7：与尺寸一起做幂等守卫，
     /// 减弱动态开关运行时翻转也能重起／定格，不被守卫拦住）。
-    private var driftActiveReduceMotion: Bool?
+    private var rainActiveReduceMotion: Bool?
 
     // MARK: - Passkey 登录状态
 
@@ -165,6 +176,24 @@ final class BearyWelcomeViewController: UIViewController {
         buildCard()
         buildCancelButton()
         buildScreenTopFade()
+        NotificationCenter.default.addObserver(self, selector: #selector(rainAppStateChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(rainAppStateChanged), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(rainAppStateChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        stopRainMotion()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        startRainIfNeeded()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        stopRainMotion()
     }
 
     override func viewDidLayoutSubviews() {
@@ -185,8 +214,8 @@ final class BearyWelcomeViewController: UIViewController {
             loginWidthCap?.isActive = wide
             diaryStripWidthCap?.isActive = wide
         }
-        layoutDriftCards()
-        startDriftIfNeeded()
+        layoutRain()
+        startRainIfNeeded()
         // 登录钮 single 12（unslop 02／21／22，与 BearyButton 三款同口径）；
         // Apple 钮的圆角走它自己的 cornerRadius 属性（installAppleButton 里设），不在这里改。
         // 拖钮是 52 圆钮、抓手是 5 高细条，两者半高圆角是自身形态（lint 口径：
@@ -384,6 +413,7 @@ final class BearyWelcomeViewController: UIViewController {
         guard isViewLoaded, appleButton != nil,
               traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
         installAppleButton()
+        refreshRainImages()
     }
 
     // MARK: - 欢迎卡片
@@ -407,24 +437,23 @@ final class BearyWelcomeViewController: UIViewController {
             cardView.heightAnchor.constraint(equalTo: view.heightAnchor),
         ])
 
-        // 广场日记横向漂移区（铺满整卡，裁剪；预览 float-zone）。
-        // #2928 的顶部 48 禁区已拆掉（见 driftZone 声明处注释）。
-        driftZone.translatesAutoresizingMaskIntoConstraints = false
-        driftZone.clipsToBounds = true
-        // 与卡片同口径底圆角：漂移卡片不裁剪会画进圆角切口，只圆底角。
-        driftZone.layer.cornerRadius = Self.cardBottomRadius
-        driftZone.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        cardView.addSubview(driftZone)
+        // 表情雨区（铺满整卡，裁剪；预览 float-zone）。
+        // #2928 的顶部 48 禁区已拆掉（见 rainZone 声明处注释）。
+        rainZone.translatesAutoresizingMaskIntoConstraints = false
+        rainZone.clipsToBounds = true
+        // 与卡片同口径底圆角：雨滴不裁剪会画进圆角切口，只圆底角。
+        rainZone.layer.cornerRadius = Self.cardBottomRadius
+        rainZone.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        cardView.addSubview(rainZone)
         NSLayoutConstraint.activate([
-            driftZone.topAnchor.constraint(equalTo: cardView.topAnchor),
-            driftZone.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
-            driftZone.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
-            driftZone.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
+            rainZone.topAnchor.constraint(equalTo: cardView.topAnchor),
+            rainZone.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
+            rainZone.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
+            rainZone.bottomAnchor.constraint(equalTo: cardView.bottomAnchor),
         ])
-        // 漂移区初始留空（unslop 02／L-08：不放灰线占位卡；取到数后建真实日记卡，
-        // 拿不到数据时飘卡直接不出现）。
+        // 雨区初始留空：雨滴在 layoutRain 里按面积建池、散布（不放灰线占位）。
 
-        // 底部淡出渐变（漂移卡片在 logo 区上方淡出；预览 welcome-content 的渐变，
+        // 底部淡出渐变（雨滴在 logo 区上方淡出；预览 welcome-content 的渐变，
         // 底部 88% 实色、顶部 12% 淡出；top 约束在 bottomStack 建好后补，见本方法末尾）。
         bottomFadeView.translatesAutoresizingMaskIntoConstraints = false
         bottomFadeView.isUserInteractionEnabled = false
@@ -550,9 +579,9 @@ final class BearyWelcomeViewController: UIViewController {
         bottomFadeView.topAnchor.constraint(equalTo: bottomStack.topAnchor).isActive = true
     }
 
-    /// 屏顶淡出渐变（第 19 项：漂移终点把卡推出区外、顶部只有硬裁剪没有淡出，
-    /// 抬起态下卡片从屏顶生切、只剩日期残边；与底部淡出同款渐变，方向相反——
-    /// 顶部实色、底部 12% 淡出，卡片在屏顶约 80pt 内化掉）。
+    /// 屏顶淡出渐变（雨滴从屏顶落进来时在这里化入，不生切；与底部淡出
+    /// 同款渐变，方向相反——顶部实色、底部 12% 淡出，雨滴在屏顶约 80pt 内化掉；
+    /// 抬起态下卡片从屏顶生切的问题也由它盖住）。
     /// 挂在 VC 的 view 上（不要挂 cardView 下，抬起时会跟着卡上移错位），压在
     /// cardView 之上、取消钮之下（buildCancelButton 后建，钮仍在最上层）；
     /// 不拦截触摸（卡片拖动手势在 cardView 上）。
@@ -604,157 +633,6 @@ final class BearyWelcomeViewController: UIViewController {
 
     @objc private func cancelButtonTapped() {
         onCancelled?()
-    }
-
-    // MARK: - 漂移卡片
-
-    /// 日记卡片（漂移用）：真实日记卡 BearyDiaryCardCell 的小尺寸形态——
-    /// 作者行（头像＋昵称＋日期）＋正文＋配图（有图才有，正文在上、图在下）；
-    /// 操作行整行不要（点赞／收藏／···／分享全不要），飘卡不可点。
-    /// 高度随内容走（不写死宽高，宽由漂移轨道定）。
-    private func makeDiaryCard(entry: Entry) -> UIView {
-        let card = UIView()
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.backgroundColor = BearyColors.bg
-        card.layer.cornerRadius = Self.driftCardRadius
-        card.clipsToBounds = true
-        card.isUserInteractionEnabled = false
-
-        let authorName: String
-        if let rawName = bearyDeletedAuthorDisplayName(entry.authorName), !rawName.isEmpty {
-            authorName = rawName
-        } else {
-            authorName = NSLocalizedString("emote.posters.fallback_display_name", comment: "")
-        }
-
-        // 作者行（真实卡片的作者行结构：头像＋昵称＋日期）。
-        let authorRow = UIStackView()
-        authorRow.translatesAutoresizingMaskIntoConstraints = false
-        authorRow.axis = .horizontal
-        authorRow.alignment = .center
-        authorRow.spacing = BearySpace.sm
-        card.addSubview(authorRow)
-
-        let avatarContainer = UIView()
-        avatarContainer.translatesAutoresizingMaskIntoConstraints = false
-        avatarContainer.backgroundColor = BearyColors.surface2
-        avatarContainer.layer.cornerRadius = Self.driftAvatarSize / 2
-        avatarContainer.clipsToBounds = true
-        authorRow.addArrangedSubview(avatarContainer)
-        NSLayoutConstraint.activate([
-            avatarContainer.widthAnchor.constraint(equalToConstant: Self.driftAvatarSize),
-            avatarContainer.heightAnchor.constraint(equalToConstant: Self.driftAvatarSize),
-        ])
-        let avatarImageView = UIImageView()
-        avatarImageView.translatesAutoresizingMaskIntoConstraints = false
-        avatarImageView.contentMode = .scaleAspectFill
-        avatarImageView.clipsToBounds = true
-        avatarContainer.addSubview(avatarImageView)
-        NSLayoutConstraint.activate([
-            avatarImageView.topAnchor.constraint(equalTo: avatarContainer.topAnchor),
-            avatarImageView.leadingAnchor.constraint(equalTo: avatarContainer.leadingAnchor),
-            avatarImageView.trailingAnchor.constraint(equalTo: avatarContainer.trailingAnchor),
-            avatarImageView.bottomAnchor.constraint(equalTo: avatarContainer.bottomAnchor),
-        ])
-        let avatarInitialLabel = UILabel()
-        avatarInitialLabel.translatesAutoresizingMaskIntoConstraints = false
-        avatarInitialLabel.font = BearyDynamicType.smallSemiboldFont()
-        avatarInitialLabel.textColor = BearyColors.ink
-        avatarInitialLabel.textAlignment = .center
-        avatarContainer.addSubview(avatarInitialLabel)
-        NSLayoutConstraint.activate([
-            avatarInitialLabel.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
-            avatarInitialLabel.centerYAnchor.constraint(equalTo: avatarContainer.centerYAnchor),
-        ])
-        if let avatarKey = entry.authorAvatar, !avatarKey.isEmpty,
-           let avatarURL = BearyImageURLs.avatarURL(avatarKey) {
-            avatarInitialLabel.isHidden = true
-            BearyImageLoader.shared.load(url: avatarURL, downsampleToWidth: Self.driftAvatarSize * UIScreen.main.scale) { [weak avatarImageView] image in
-                DispatchQueue.main.async { avatarImageView?.image = image }
-            }
-        } else {
-            avatarInitialLabel.isHidden = false
-            avatarInitialLabel.text = String(authorName.prefix(1)).uppercased()
-        }
-
-        let nameLabel = UILabel()
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.text = authorName
-        nameLabel.font = BearyDynamicType.smallSemiboldFont()
-        nameLabel.textColor = BearyColors.ink
-        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        authorRow.addArrangedSubview(nameLabel)
-
-        if let dateText = diaryDateText(entry: entry) {
-            let dateLabel = UILabel()
-            dateLabel.translatesAutoresizingMaskIntoConstraints = false
-            dateLabel.text = dateText
-            dateLabel.font = BearyDynamicType.captionFont()
-            dateLabel.textColor = BearyColors.gray
-            dateLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-            authorRow.addArrangedSubview(dateLabel)
-        }
-
-        // 正文（真实卡片的正文区；[mood:]/[gif:] 记号去掉、只留文字）。
-        let textLabel = UILabel()
-        textLabel.translatesAutoresizingMaskIntoConstraints = false
-        textLabel.text = Self.plainDiaryText(entry.content ?? "")
-        textLabel.font = BearyDynamicType.smallBodyFont()
-        textLabel.textColor = BearyColors.ink
-        textLabel.numberOfLines = 3
-        card.addSubview(textLabel)
-
-        NSLayoutConstraint.activate([
-            authorRow.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.md),
-            authorRow.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
-            authorRow.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.md),
-            textLabel.topAnchor.constraint(equalTo: authorRow.bottomAnchor, constant: BearySpace.sm),
-            textLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
-            textLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.md),
-        ])
-
-        // 配图（有图才有；真实卡片正文在上、图在下）。
-        if let key = entry.images?.first, !key.isEmpty {
-            let imageView = UIImageView()
-            imageView.translatesAutoresizingMaskIntoConstraints = false
-            imageView.contentMode = .scaleAspectFill
-            imageView.clipsToBounds = true
-            imageView.layer.cornerRadius = Self.driftPhotoRadius
-            card.addSubview(imageView)
-            NSLayoutConstraint.activate([
-                imageView.topAnchor.constraint(equalTo: textLabel.bottomAnchor, constant: BearySpace.sm),
-                imageView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.md),
-                imageView.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.md),
-                imageView.heightAnchor.constraint(equalToConstant: Self.driftPhotoHeight),
-                imageView.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.md),
-            ])
-            if let url = BearyImageURLs.imageURL(key: key, thumb: true) {
-                BearyImageLoader.shared.load(url: url, downsampleToWidth: 300) { [weak imageView] image in
-                    DispatchQueue.main.async { imageView?.image = image }
-                }
-            }
-        } else {
-            textLabel.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.md).isActive = true
-        }
-        return card
-    }
-
-    private func diaryDateText(entry: Entry) -> String? {
-        guard let ms = entry.publishedAt ?? entry.createdAt else { return nil }
-        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
-        return BearyLocalizedDate.monthDayString(from: date, timeZone: entry.diaryTimeZone)
-    }
-
-    /// 去掉 [mood:]/[gif:] 记号、取前三行非空文字（飘卡正文最多三行）。
-    private static func plainDiaryText(_ content: String) -> String {
-        var text = content
-        for pattern in ["\\[mood:[^\\]]*\\]", "\\[gif:[^\\]]*\\]"] {
-            text = text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
-        }
-        let lines = text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        return Array(lines.prefix(3)).joined(separator: "\n")
     }
 
     // MARK: - 卡片拖动
@@ -837,150 +715,175 @@ final class BearyWelcomeViewController: UIViewController {
         snapCard(to: 0)
     }
 
-    // MARK: - 漂移（6 张卡横向从右往左匀速漂移）
+    // MARK: - 表情雨
 
-    /// 重建漂移卡片；只建视图，布帧与启动动画在 viewDidLayoutSubviews 里做。
-    /// 取到真实日记才建飘卡（unslop 02／L-08：没有灰线占位卡；取数失败／空时
-    /// 不调本方法，漂移区直接留空）。entries 不足 6 篇时只建实有篇数，
-    /// 轨道按实有篇数重抽（不拿占位卡凑数）。
-    private func rebuildDriftCards(entries: [Entry]) {
-        driftCards.forEach { $0.wrap.removeFromSuperview() }
-        driftCards = []
-        driftCardConstraints = []
-        driftVersion += 1
-        let cards = Array(entries.prefix(Self.driftTrackCount))
-        driftTracks = Self.makeDriftTracks(count: cards.count)
-        for entry in cards {
-            let card = makeDiaryCard(entry: entry)
-            let built = driftCardWrap(card: card)
-            driftZone.addSubview(built.wrap)
-            // wrap 与 driftZone 的约束须在入树后再激活（激活前两者无共同祖先）。
-            NSLayoutConstraint.activate([
-                built.leading, built.top, built.width, built.height,
-            ])
-            driftCards.append((wrap: built.wrap, card: card))
-            driftCardConstraints.append((leading: built.leading, top: built.top, width: built.width, height: built.height))
-        }
-        driftActiveVersion = nil
-        view.setNeedsLayout()
-    }
-
-    /// 随机生成横向轨道：纵向位置分数排好序、两两至少隔开 0.1（约 60pt，
-    /// 卡片不全挤在一条路上）；卡宽、相位、速度系数各随机。
-    /// count 恒等于实有飘卡数（不足 6 篇时不凑数，见 rebuildDriftCards）。
-    private static func makeDriftTracks(count: Int) -> [DriftTrack] {
-        var fractions: [CGFloat] = []
-        while fractions.count < count {
-            let candidate = CGFloat.random(in: 0...1)
-            guard fractions.allSatisfy({ abs($0 - candidate) >= 0.1 }) else { continue }
-            fractions.append(candidate)
-        }
-        fractions.sort()
-        return fractions.map { fraction in
-            DriftTrack(
-                yFraction: fraction,
-                width: CGFloat.random(in: driftCardMinWidth...driftCardMaxWidth),
-                phaseFraction: CGFloat.random(in: 0..<1),
-                speedFactor: CGFloat.random(in: 0.85...1.2)
-            )
-        }
-    }
-
-    /// 漂移卡片外包（圆角＋阴影画在外包上；卡片本身裁剪内容，阴影不被裁掉）。
-    /// 同时建 wrap 自身的定位约束（leading／top／width／height，初值 0，由 layoutDriftCards 填值；
-    /// 横向漂移靠 transform.translation.x，纵向位置由轨道分数定 top 常量）。
-    private func driftCardWrap(card: UIView) -> (wrap: UIView, leading: NSLayoutConstraint, top: NSLayoutConstraint, width: NSLayoutConstraint, height: NSLayoutConstraint) {
-        let wrap = UIView()
-        wrap.translatesAutoresizingMaskIntoConstraints = false
-        wrap.backgroundColor = .clear
-        wrap.layer.cornerRadius = Self.driftCardRadius
-        wrap.layer.shadowColor = UIColor.black.cgColor
-        wrap.layer.shadowOpacity = 0.12
-        wrap.layer.shadowRadius = 24
-        wrap.layer.shadowOffset = CGSize(width: 0, height: 8)
-        card.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(card)
-        NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: wrap.topAnchor),
-            card.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-            card.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
-            card.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-        ])
-        let leading = wrap.leadingAnchor.constraint(equalTo: driftZone.leadingAnchor)
-        let top = wrap.topAnchor.constraint(equalTo: driftZone.topAnchor)
-        let width = wrap.widthAnchor.constraint(equalToConstant: 0)
-        let height = wrap.heightAnchor.constraint(equalToConstant: 0)
-        return (wrap: wrap, leading: leading, top: top, width: width, height: height)
-    }
-
-    /// 按当前卡宽布漂移卡片（卡宽按 402 宽等比缩放；宽屏不拉散）。
-    /// 卡高随内容走：按轨道宽量卡片的适配高（宽窄屏文字换行不同，高也不同）。
-    /// 位置与尺寸只改约束常量——手写 wrap.frame 不是布局输入，会被下一轮布局重解顶掉。
-    /// 纵向位置由轨道分数定：轨道带从漂移区顶到贴底组顶（卡片不压 logo 区），
-    /// 分数在带内按卡高换算成顶边（卡片再高也不出带）。
-    private func layoutDriftCards() {
-        let zoneSize = driftZone.bounds.size
-        guard zoneSize.width > 0, driftCards.count == driftTracks.count,
-              driftCardConstraints.count == driftTracks.count else { return }
-        let scale = min(1, zoneSize.width / 402)
-        let bandBottom = bottomStack.frame.minY > 0 ? bottomStack.frame.minY : zoneSize.height
-        for (index, item) in driftCards.enumerated() {
-            let track = driftTracks[index]
-            let width = track.width * scale
-            let fitting = item.card.systemLayoutSizeFitting(
-                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-                withHorizontalFittingPriority: .required,
-                verticalFittingPriority: .fittingSizeLevel
-            )
-            let bandHeight = max(0, bandBottom - fitting.height)
-            let y = track.yFraction * bandHeight
-            let constraints = driftCardConstraints[index]
-            constraints.leading.constant = 0
-            constraints.top.constant = y
-            constraints.width.constant = width
-            constraints.height.constant = fitting.height
-        }
-        // 同步解出 wrap 帧：紧接着的 startDriftIfNeeded 要读 wrap.frame.height 算漂移终点。
-        driftZone.layoutIfNeeded()
-    }
-
-    /// 启动漂移（卡片内容或漂移区尺寸变了才重起；动画按预览速度匀速循环，
-    /// 负相位＝动画已跑了一段，卡片一开始就错开在不同横向位置；每张卡速度
-    /// 系数不同，邻轨卡片相遇只是短暂经过、不一直叠着）。
-    /// 减弱动态效果开启时不启动动画，卡片按相位静止在轨迹上（H7）。
-    private func startDriftIfNeeded() {
-        let zoneSize = driftZone.bounds.size
-        guard zoneSize.width > 0, zoneSize.height > 0, !driftCards.isEmpty else { return }
+    /// 按当前雨区尺寸布雨：目标滴数＝雨区面积 × 覆盖占比 ÷ 标称滴面积；
+    /// 池不够时补建（只建一次）、多了的藏起来不销毁；滴位超出新尺寸的
+    /// 重散到区内。尺寸／减弱动效状态没变时不重复布。
+    private func layoutRain() {
+        let zoneSize = rainZone.bounds.size
+        guard zoneSize.width > 0, zoneSize.height > 0 else { return }
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        if driftActiveVersion == driftVersion, driftActiveSize == zoneSize, driftActiveReduceMotion == reduceMotion { return }
-        driftActiveVersion = driftVersion
-        driftActiveSize = zoneSize
-        driftActiveReduceMotion = reduceMotion
-        let fromX = zoneSize.width + 26
-        for (index, item) in driftCards.enumerated() {
-            let track = driftTracks[index]
-            let toX = -(item.wrap.frame.width + 40)
-            item.wrap.layer.removeAnimation(forKey: "drift")
-            if reduceMotion {
-                // H7：减弱动态效果开启时不启动无限漂移，卡片按相位定格在
-                // 漂移轨迹上的静态位置（与动画某一帧同款排布，不再位移）。
-                let frozenX = fromX - track.phaseFraction * (fromX - toX)
-                item.wrap.layer.transform = CATransform3DMakeTranslation(frozenX, 0, 0)
-                continue
+        if rainActiveSize == zoneSize, rainActiveReduceMotion == reduceMotion, !rainViews.isEmpty { return }
+        rainActiveSize = zoneSize
+        rainActiveReduceMotion = reduceMotion
+        let target = min(Self.rainPoolCapacity, max(0, Int(zoneSize.width * zoneSize.height * Self.rainCoverage / (Self.rainDropSize * Self.rainDropSize))))
+        while rainViews.count < target {
+            let view = UIImageView()
+            view.contentMode = .scaleAspectFit
+            view.isUserInteractionEnabled = false
+            view.isAccessibilityElement = false
+            rainZone.addSubview(view)
+            rainViews.append(view)
+            rainDrops.append(Self.makeRainDrop(in: zoneSize, scattered: true))
+        }
+        for index in rainViews.indices {
+            let view = rainViews[index]
+            if index < target {
+                view.isHidden = false
+                var drop = rainDrops[index]
+                if drop.x > zoneSize.width || drop.y > zoneSize.height {
+                    drop = Self.makeRainDrop(in: zoneSize, scattered: true)
+                    rainDrops[index] = drop
+                }
+                view.image = Self.rainImage(for: drop.key, dark: traitCollection.userInterfaceStyle == .dark)
+                view.bounds = CGRect(x: 0, y: 0, width: drop.size, height: drop.size)
+                view.center = CGPoint(x: drop.x, y: drop.y + drop.size / 2)
+            } else {
+                view.isHidden = true
             }
-            item.wrap.layer.transform = CATransform3DIdentity
-            let duration = CFTimeInterval((fromX - toX) / (Self.driftSpeed * track.speedFactor))
-            let anim = CABasicAnimation(keyPath: "transform.translation.x")
-            anim.fromValue = fromX
-            anim.toValue = toX
-            anim.duration = duration
-            anim.repeatCount = .infinity
-            anim.beginTime = CACurrentMediaTime() - CFTimeInterval(track.phaseFraction) * duration
-            anim.fillMode = .both
-            anim.isRemovedOnCompletion = false
-            item.wrap.layer.add(anim, forKey: "drift")
         }
     }
+
+    /// 造一滴雨：x 随机、y 按 scattered 散在区内（首现即铺满）或藏在屏顶
+    /// 之上（循环补滴），尺寸／速度系数／表情 key 各随机。
+    private static func makeRainDrop(in size: CGSize, scattered: Bool) -> RainDrop {
+        let dropSize = CGFloat.random(in: rainDropMinSize...rainDropMaxSize)
+        let y: CGFloat
+        if scattered {
+            y = CGFloat.random(in: 0...max(0, size.height - dropSize))
+        } else {
+            y = -dropSize - CGFloat.random(in: 0...60)
+        }
+        return RainDrop(
+            x: CGFloat.random(in: dropSize / 2...max(dropSize / 2, size.width - dropSize / 2)),
+            y: y,
+            size: dropSize,
+            fallFactor: CGFloat.random(in: rainFallFactorRange),
+            key: BearyEmoteKeys.bearFaces.randomElement() ?? "happy"
+        )
+    }
+
+    /// 启动表情雨（尺寸变了或减弱动效翻转后才重起；减弱动效开启时只静止
+    /// 散布、不启动 displayLink 与重力更新，与旧漂移 H7 同款；页面不在
+    /// 窗里时不启动，见 viewDidAppear）。
+    private func startRainIfNeeded() {
+        let zoneSize = rainZone.bounds.size
+        guard zoneSize.width > 0, zoneSize.height > 0, !rainViews.isEmpty, view.window != nil else { return }
+        if UIAccessibility.isReduceMotionEnabled {
+            stopRainMotion()
+            return
+        }
+        guard rainDisplayLink == nil else { return }
+        rainLastTime = nil
+        if rainMotion.isDeviceMotionAvailable {
+            rainMotion.deviceMotionUpdateInterval = 1.0 / 40.0
+            rainMotion.startDeviceMotionUpdates()
+        }
+        let link = CADisplayLink(target: self, selector: #selector(rainStep(_:)))
+        link.preferredFramesPerSecond = 30
+        link.add(to: .main, forMode: .common)
+        rainDisplayLink = link
+    }
+
+    /// 停掉雨的动画与重力更新（减弱动效／退后台／页面消失时调）。
+    private func stopRainMotion() {
+        rainDisplayLink?.invalidate()
+        rainDisplayLink = nil
+        rainLastTime = nil
+        if rainMotion.isDeviceMotionActive {
+            rainMotion.stopDeviceMotionUpdates()
+        }
+    }
+
+    /// 前后台／减弱动效切换时重起或停雨（节日壁纸驱动同款：退后台停，
+    /// 回来重起；减弱动效翻转时走布局重布，见 layoutRain 的守卫）。
+    @objc private func rainAppStateChanged(_ notification: Notification) {
+        switch notification.name {
+        case UIApplication.didBecomeActiveNotification:
+            startRainIfNeeded()
+        case UIApplication.willResignActiveNotification:
+            stopRainMotion()
+        case UIAccessibility.reduceMotionStatusDidChangeNotification:
+            view.setNeedsLayout()
+        default:
+            break
+        }
+    }
+
+    /// 雨滴逐帧推进：重力读数 → 屏坐标（节日景深壁纸同款换算：竖屏默认
+    /// x 取 gravity.x、y 取 -gravity.y；横屏按方向换算；竖直时机身重力
+    /// 约 (0, -1, 0)，屏坐标重力约 (0, 1)，即指向屏下方）。倾斜先指数
+    /// 平滑再进位置，抖动不直接进画面。下落速度跟着倾斜微微变，横向
+    /// 漂移跟倾斜走；落到底的回屏顶、换一张脸、换个速度；横向出界的
+    /// 从另一边进来，滴数不变、雨不断。
+    @objc private func rainStep(_ link: CADisplayLink) {
+        let zoneSize = rainZone.bounds.size
+        guard zoneSize.width > 0, zoneSize.height > 0, !rainViews.isEmpty else { return }
+        let dt = min(0.075, max(0, link.timestamp - (rainLastTime ?? link.timestamp)))
+        rainLastTime = link.timestamp
+        guard dt > 0 else { return }
+        if let gravity = rainMotion.deviceMotion?.gravity,
+           let orientation = view.window?.windowScene?.interfaceOrientation {
+            let screenGravity: CGPoint
+            switch orientation {
+            case .landscapeLeft: screenGravity = CGPoint(x: -gravity.y, y: -gravity.x)
+            case .landscapeRight: screenGravity = CGPoint(x: gravity.y, y: gravity.x)
+            case .portraitUpsideDown: screenGravity = CGPoint(x: -gravity.x, y: gravity.y)
+            default: screenGravity = CGPoint(x: gravity.x, y: -gravity.y)
+            }
+            let rate = CGFloat(1 - exp(-dt * 8))
+            rainTilt.x += (screenGravity.x - rainTilt.x) * rate
+            rainTilt.y += (screenGravity.y - rainTilt.y) * rate
+        }
+        let fallSpeed = Self.rainFallSpeed * (1 + Self.rainTiltSpeedGain * (rainTilt.y - 1))
+        let driftSpeed = rainTilt.x * Self.rainMaxDriftSpeed
+        let dark = traitCollection.userInterfaceStyle == .dark
+        for index in rainViews.indices where !rainViews[index].isHidden {
+            var drop = rainDrops[index]
+            drop.y += fallSpeed * drop.fallFactor * CGFloat(dt)
+            drop.x += driftSpeed * CGFloat(dt)
+            if drop.x < -drop.size / 2 {
+                drop.x += zoneSize.width + drop.size
+            } else if drop.x > zoneSize.width + drop.size / 2 {
+                drop.x -= zoneSize.width + drop.size
+            }
+            if drop.y > zoneSize.height {
+                drop = Self.makeRainDrop(in: zoneSize, scattered: false)
+                rainDrops[index] = drop
+                rainViews[index].image = Self.rainImage(for: drop.key, dark: dark)
+                rainViews[index].bounds = CGRect(x: 0, y: 0, width: drop.size, height: drop.size)
+            } else {
+                rainDrops[index] = drop
+            }
+            rainViews[index].center = CGPoint(x: drop.x, y: drop.y + drop.size / 2)
+        }
+    }
+
+    /// 深浅切换时雨滴图换深色／浅色版（key 不变，只换图）。
+    private func refreshRainImages() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        for index in rainViews.indices where !rainViews[index].isHidden {
+            rainViews[index].image = Self.rainImage(for: rainDrops[index].key, dark: dark)
+        }
+    }
+
+    /// 雨滴图入口：[mood:] 那套手绘熊脸资产（浅色 emote_<key>／深色
+    /// emote_<key>_dark），深色缺失时返回 nil（该滴空白，不冒充浅色版）。
+    private static func rainImage(for key: String, dark: Bool) -> UIImage? {
+        BearyEmoteImages.image(for: key, dark: dark)
+    }
+
 
     // MARK: - 登录入口
 
