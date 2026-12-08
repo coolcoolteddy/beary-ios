@@ -19,6 +19,7 @@ final class BearyLocalNotifications: NSObject {
         case dailyReminder
         case pastDay
         case pastSelfDelivery
+        case trashExpiry
 
         var defaultsKey: String { "beary.localNotifications.\(rawValue)" }
 
@@ -28,6 +29,9 @@ final class BearyLocalNotifications: NSObject {
             case .dailyReminder: return "写日记提醒"
             case .pastDay: return "那年今日"
             case .pastSelfDelivery: return "留给明年的自己"
+            // 新增种类的标题走 catalog（i18n-guard 拦新增行裸中文）；
+            // 旧三项的硬编码标题是 guard 之前留下的，不在本支里动。
+            case .trashExpiry: return NSLocalizedString("local_notifications.trash_expiry.title", comment: "")
             }
         }
 
@@ -38,6 +42,8 @@ final class BearyLocalNotifications: NSObject {
             case .dailyReminder: return "notif_daily.wav"
             case .pastDay: return "notif_pastday.wav"
             case .pastSelfDelivery: return "notif_pastself.wav"
+            // 暂无专属音效文件，复用写日记提醒的风琴音；有专属 wav 后再换。
+            case .trashExpiry: return "notif_daily.wav"
             }
         }
     }
@@ -52,6 +58,10 @@ final class BearyLocalNotifications: NSObject {
     private static func dailyIdentifier(forDayKey dayKey: String) -> String { dailyIdentifierPrefix + dayKey }
     private static let pastDayIdentifier = "beary.local.past-day"
     private static let pastSelfPrefix = "beary.local.pastself-"
+    /// 回收站到期提醒按触发日分条：标识 = 前缀 + 到期前一天的本地日（YYYY-MM-DD）。
+    private static let trashExpiryIdentifierPrefix = "beary.local.trash-expiry-"
+    /// 回收站保留期天数：服务端 trashRetentionMs 同款 30 天单档（2026-12-06 Li 定）。
+    private static let trashRetentionDays = 30
 
     private static let dailyHour = 21
     /// 每晚提醒提前排几晚：7 晚（覆盖一周）。久未打开的 App 后台刷新会被
@@ -115,11 +125,14 @@ final class BearyLocalNotifications: NSObject {
 
     // MARK: - 开关
 
-    /// 开关默认值：无已存值时一律关（2026-11-21 首篇弹窗改法：弹窗只问写作提醒，
-    /// 其余两项不再默认开启，留给用户在设置里按需打开）。已存值一律不动，不重置、
+    /// 开关默认值：无已存值时，回收站到期提醒默认开（Li 2026-12-08 定），
+    /// 其余三项一律关（2026-11-21 首篇弹窗改法：弹窗只问写作提醒，
+    /// 其余三项不再默认开启，留给用户在设置里按需打开）。已存值一律不动，不重置、
     /// 不覆盖；老用户之前手动改过的开关保持原样。
     func isEnabled(_ kind: Kind) -> Bool {
-        if UserDefaults.standard.object(forKey: kind.defaultsKey) == nil { return false }
+        if UserDefaults.standard.object(forKey: kind.defaultsKey) == nil {
+            return kind == .trashExpiry
+        }
         return UserDefaults.standard.bool(forKey: kind.defaultsKey)
     }
 
@@ -255,6 +268,8 @@ final class BearyLocalNotifications: NSObject {
             content.body = NSLocalizedString("local_notifications.past_day.test_body", comment: "")
         case .pastSelfDelivery:
             content.body = NSLocalizedString("local_notifications.past_self.test_body", comment: "")
+        case .trashExpiry:
+            content.body = NSLocalizedString("local_notifications.trash_expiry.test_body", comment: "")
         }
         content.sound = UNNotificationSound(named: UNNotificationSoundName(kind.soundFileName))
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
@@ -365,6 +380,7 @@ final class BearyLocalNotifications: NSObject {
         case dailyReminder
         case entry(String)
         case pastDay
+        case trash
     }
 
     /// 最近一次排程失败的记录（第 25 轮 61：add 回调记下；下次 refreshAll
@@ -461,6 +477,35 @@ final class BearyLocalNotifications: NSObject {
             }
         }
 
+        // 5. 回收站到期提醒：每篇按 deletedAt + 30 天算到期（服务端 trashRetentionMs
+        // 同款 30 天单档，2026-12-06 Li 定；真删由服务端在下次拉回收站／时间线
+        // 时懒执行 purgeTrash，所以提醒日（到期前一天 9:00）一定在真删之前）。
+        // 同一天到期的并成一条（标识按触发日）；恢复／彻底删除后下次重算即撤掉
+        // （恢复／彻底删除成功落盘后各调一次 refreshAll，见 BearyTrashViewController）。
+        // trash.json 未同步过（nil）按空处理：回收站腿随日记腿每启动同步一次，
+        // 缺失只是首轮未到；损坏时提醒随下次同步恢复，不因此拦住其他三类重算。
+        if enabled[.trashExpiry] == true {
+            let trashItems = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
+            var countsByFireDay: [String: Int] = [:]
+            for item in trashItems {
+                guard let deletedAt = item.deletedAt else { continue }
+                let deletedDate = Date(timeIntervalSince1970: TimeInterval(deletedAt) / 1000)
+                guard let expiryDate = localCalendar.date(byAdding: .day, value: Self.trashRetentionDays, to: deletedDate),
+                      let fireDay = localCalendar.date(byAdding: .day, value: -1, to: expiryDate) else { continue }
+                let fireParts = localCalendar.dateComponents([.year, .month, .day], from: fireDay)
+                guard let year = fireParts.year, let month = fireParts.month, let day = fireParts.day else { continue }
+                let fireDayKey = BearyBeijingDay.dayKey(year: year, month: month, day: day)
+                guard let fireDate = Self.dateOf(dayKey: fireDayKey, hour: Self.morningHour, calendar: localCalendar),
+                      fireDate > now else { continue }
+                countsByFireDay[fireDayKey, default: 0] += 1
+            }
+            for (fireDayKey, count) in countsByFireDay {
+                guard let fireDate = Self.dateOf(dayKey: fireDayKey, hour: Self.morningHour, calendar: localCalendar),
+                      fireDate > now else { continue }
+                desired.append(DesiredRequest(identifier: Self.trashExpiryIdentifierPrefix + fireDayKey, fireDate: fireDate, body: String(format: NSLocalizedString("local_notifications.trash_expiry.body", comment: ""), count), kind: .trashExpiry, userInfo: ["kind": Kind.trashExpiry.rawValue, "accountId": accountId]))
+            }
+        }
+
         // 第 5 项：差分提交走串行队列，提交前再验代次与账号；旧重算直接丢弃。
         // fireDate 是绝对时刻，commitDesired 拆分用的日历不改变触发时刻；
         // 本地／北京的区别只在上面推算 fireDate 时的日历。
@@ -494,6 +539,7 @@ final class BearyLocalNotifications: NSObject {
         case .dailyReminder: return id.hasPrefix(dailyIdentifierPrefix)
         case .pastDay: return id == pastDayIdentifier || id.hasPrefix(pastDayIdentifier + "-")
         case .pastSelfDelivery: return id.hasPrefix(pastSelfPrefix)
+        case .trashExpiry: return id.hasPrefix(trashExpiryIdentifierPrefix)
         }
     }
 
@@ -619,6 +665,8 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
                 return .dailyReminder
             case .pastDay:
                 return .pastDay
+            case .trashExpiry:
+                return .trash
             case .pastSelfDelivery:
                 guard let messageId = info["messageId"] as? String,
                       let entryId = info["entryId"] as? String, !entryId.isEmpty else { return nil }

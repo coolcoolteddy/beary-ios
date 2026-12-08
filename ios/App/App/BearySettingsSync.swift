@@ -202,6 +202,8 @@ final class BearySettingsSync {
             return applyNotification(entry, kind: .pastDay)
         case "beary.localNotifications.pastSelfDelivery":
             return applyNotification(entry, kind: .pastSelfDelivery)
+        case "beary.localNotifications.trashExpiry":
+            return applyNotification(entry, kind: .trashExpiry)
         case "beary_sound_enabled":
             guard let enabled = boolValue(entry.value) else { return false }
             BearySoundPlayer.setEnabled(enabled)
@@ -250,6 +252,7 @@ final class BearySettingsSync {
             ("beary.localNotifications.dailyReminder", BearyLocalNotifications.shared.isEnabled(.dailyReminder) ? "true" : "false"),
             ("beary.localNotifications.pastDay", BearyLocalNotifications.shared.isEnabled(.pastDay) ? "true" : "false"),
             ("beary.localNotifications.pastSelfDelivery", BearyLocalNotifications.shared.isEnabled(.pastSelfDelivery) ? "true" : "false"),
+            ("beary.localNotifications.trashExpiry", BearyLocalNotifications.shared.isEnabled(.trashExpiry) ? "true" : "false"),
             ("beary_sound_enabled", BearySoundPlayer.isEnabled ? "true" : "false"),
             ("beary_search_archived_enabled", BearySearchArchived.isEnabled ? "true" : "false"),
             ("beary_image_layout", BearyImageLayout.current.rawValue),
