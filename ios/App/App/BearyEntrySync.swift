@@ -420,16 +420,28 @@ final class BearyEntrySync {
         }
     }
 
+    /// 游客局域网身份守卫：登录用户须 id 对得上；游客轮次（accountId == -1）
+    /// 须当前仍是未登录态——登录后 -1 轮次即旧身份，不提交。
+    private static func accountMatchesCurrentUser(_ accountId: Int) -> Bool {
+        if accountId == BearyGuestLANIdentity.accountId {
+            return SessionManager.shared.currentUser == nil
+        }
+        return SessionManager.shared.currentUser?.id == accountId
+    }
+
     /// 5-27 重跑入口：前台恢复 / 时间线下拉刷新时调本方法即可补一次 kick。
     /// 内部去重已覆盖：已同步（synced 标志）→ 不跑；在途 → 不重复；
-    /// 曾被写盘守卫挡下（未置 synced）→ 重跑。无登录态时不做任何事。
+    /// 曾被写盘守卫挡下（未置 synced）→ 重跑。未登录时只走局域网（哨兵 -1），
+    /// 没连上配对对端即不跑，不发云请求。
     /// 接线（须在主线程调；currentUser 读取口径与全站一致）：
     ///   SceneDelegate.sceneWillEnterForeground 内加一行：
     ///       BearyEntrySync.shared.kickForCurrentUser()
     ///   BearyTimelineViewController.pullToRefresh 内加一行：同上。
     /// 接线点在他人文件内，本支不改，待协调人转交 W10 / W2。
     func kickForCurrentUser() {
-        guard let uid = SessionManager.shared.currentUser?.id else { return }
+        // 游客也走局域网同步（Li 2026-12-08 定）：无账号用哨兵 -1；
+        // 云路在 kickIfNeeded 里对游客直接拦掉，绝不发无会话的云请求。
+        let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
         kickIfNeeded(userId: uid)
     }
 
@@ -444,7 +456,8 @@ final class BearyEntrySync {
     /// a keep-alive, never the trigger.
     /// Must be called on the main thread (currentUser read + background task).
     func syncNow() {
-        guard let uid = SessionManager.shared.currentUser?.id else { return }
+        // 游客手动同步也走哨兵 -1；没连上对端时 kickIfNeeded 内直接拦掉，不走云。
+        let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
         // Manual sync bypasses the first-sync gate: check availability on
         // the raw transport (override first in tests), confirm the peer,
         // then let the forced kick resolve the road (now confirmed).
@@ -528,6 +541,10 @@ final class BearyEntrySync {
                 self.trashSyncedAccountIdThisLaunch = nil
             }
             let road = self.resolveRoad(accountId: userId)
+            // 游客只有局域网一路：没连上配对对端就不跑，绝不 fallback 到云
+            // （无会话的云请求只会 401）。路在每轮开头定死，之后对端断开
+            // 也只会让 LAN 拉取失败，不会中途切到云。
+            if userId == BearyGuestLANIdentity.accountId && road.transport == nil { return }
             // 日记腿（守卫口径与原来完全一致：同一启动同一账号只跑一次，在途不重复）。
             if self.syncingAccountId != userId && self.syncedAccountIdThisLaunch != userId {
                 self.syncingAccountId = userId
@@ -1088,7 +1105,7 @@ final class BearyEntrySync {
         // 代际守卫（同 meSeq 口径）：登出/切号后到达的旧同步不提交。
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            guard SessionManager.shared.currentUser?.id == run.accountId else {
+            guard Self.accountMatchesCurrentUser(run.accountId) else {
                 self.queue.async { self.abandonDiaryRun(run, failed: false) }
                 return
             }
@@ -1314,7 +1331,7 @@ final class BearyEntrySync {
         // 代际守卫（同日记腿）：登出/切号后到达的旧同步不提交。
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            guard SessionManager.shared.currentUser?.id == run.accountId else {
+            guard Self.accountMatchesCurrentUser(run.accountId) else {
                 self.queue.async { self.abandonTrashRun(run, failed: false) }
                 return
             }
