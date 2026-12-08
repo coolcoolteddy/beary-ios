@@ -3019,17 +3019,15 @@ final class BearySettingsViewController: UIViewController {
         presentSettingsPage(vc)
     }
 
-    /// 补缺第 21 项：功能许愿墙列表页。2026-12-06 Li 定改弹网页版
-    /// https://teddyhn.com/wishwall/（底部弹窗里的 WKWebView；
-    /// 网页匿名、不走 Plus 门；原生页留着，不删）。
+    /// 补缺第 21 项：功能许愿墙列表页。原生页（2026-12-08 Li 定按 App 干净风做，
+    /// 功能与网页版 1:1；匿名、不走 Plus 门）。
     @objc private func openWishWallPage() {
         // 远程开关（2026-11-19）：wishwall 关掉时入口仍可见，点按只 toast、不跳转。
         if BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
             showToast(message: NSLocalizedString("common.feature_maintenance", comment: ""))
             return
         }
-        guard let url = URL(string: "https://teddyhn.com/wishwall/") else { return }
-        BearySystemSheet.present(BearyWishWallSheetViewController(url: url), from: self)
+        BearySystemSheet.present(BearyWishWallViewController(), from: self)
     }
 
     /// Plus 页入口②：设置页 Plus 组首行点按进 Plus 展示页。状态与入口行尾同源
