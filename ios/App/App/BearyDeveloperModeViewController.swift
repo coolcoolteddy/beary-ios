@@ -126,10 +126,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
                 BearyDevPreviewState.guestPreview = isOn
                 BearyDeveloperMode.shared.postChange(kind: "account")
             },
-            segmentedRow(title: "关注态", options: ["默认", "未关注", "已关注", "被关注", "互关"], selected: followStateIndex()) { index in
-                BearyDevPreviewState.followStateOverride = index == 0 ? nil : index - 1
-                BearyDeveloperMode.shared.postChange(kind: "account")
-            },
             segmentedRow(title: "谁可以私信我", options: ["默认", "所有人", "仅关注我", "仅好友", "任何人不可"], selected: dmLevelIndex()) { index in
                 switch index {
                 case 1: BearyDevPreviewState.dmLevelOverride = "anyone"
@@ -140,14 +136,10 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
                 }
                 BearyDeveloperMode.shared.postChange(kind: "account")
             },
-            segmentedRow(title: "对方允许私信", options: ["默认", "允许", "不允许"], selected: dmCanIndex()) { index in
-                BearyDevPreviewState.dmCanOverride = index == 0 ? nil : (index == 1)
-                BearyDeveloperMode.shared.postChange(kind: "account")
-            },
         ]))
 
         contentStack.addArrangedSubview(makeGroupCard(title: "列表滑动", rows: [
-            switchRow(title: "塞 1000 篇假日记", detail: "时间线与广场首屏换成假日记", isOn: BearyDevPreviewState.fakeEntriesEnabled) { isOn in
+            switchRow(title: "塞 1000 篇假日记", detail: NSLocalizedString("devmode.fake_entries.detail", comment: ""), isOn: BearyDevPreviewState.fakeEntriesEnabled) { isOn in
                 BearyDevPreviewState.fakeEntriesEnabled = isOn
                 BearyDeveloperMode.shared.postChange(kind: "fakeEntries")
             },
@@ -312,25 +304,12 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         }
     }
 
-    private func followStateIndex() -> Int {
-        guard let override = BearyDevPreviewState.followStateOverride else { return 0 }
-        return override + 1
-    }
-
     private func dmLevelIndex() -> Int {
         switch BearyDevPreviewState.dmLevelOverride {
         case "anyone": return 1
         case "followers": return 2
         case "friends": return 3
         case "none": return 4
-        default: return 0
-        }
-    }
-
-    private func dmCanIndex() -> Int {
-        switch BearyDevPreviewState.dmCanOverride {
-        case true: return 1
-        case false: return 2
         default: return 0
         }
     }

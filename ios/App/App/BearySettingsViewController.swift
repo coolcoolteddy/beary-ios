@@ -39,8 +39,7 @@ import UIKit
 //     （iPhone / iPad / Android / Mac / Windows / 浏览器）推断。
 // - 导出（网页 exportDataBtn 口径，客户端拼 JSON，不新编服务端接口）：
 //   profile = /me 的 user（data: 头像改写为 [avatar]）；sessions = /sessions 原样；
-//   diaries = scope=mine（公开，is_private=false）+ scope=mailbox（私密，is_private=true）分页拉全；
-//   liked_entries = scope=liked 分页拉全；图片 key 拼 https://teddyhn.com/beary/api/images/<key>；
+//   diaries = scope=mine 分页拉全；图片 key 拼 https://teddyhn.com/beary/api/images/<key>；
 //   时间戳转 ISO；分页每页 limit=50、guard 20 页（与网页 fetchAll 同口径）。
 //     App 侧分页另带 before_id（服务端排序 created_at DESC, id DESC，App fetchEntries 既有口径），
 //     比网页只传 before 更稳，不改变服务端语义。
@@ -2122,8 +2121,6 @@ final class BearySettingsViewController: UIViewController {
     private func exportWithUser(_ user: MeUser, pin: BearyExportPin) {
         var sessionsResp: BearyAccountSessionsResponse?
         var mineEntries: [Entry] = []
-        var mailboxEntries: [Entry] = []
-        var likedEntries: [Entry] = []
         // 第 7 项：分页结果不再静默丢弃——任一 scope 失败即整单 fail-closed，
         // 任一 scope 触顶即整单走部分导出标注；失败优先于触顶（先判失败）。
         var exportFailedReason: String?
@@ -2138,7 +2135,7 @@ final class BearySettingsViewController: UIViewController {
         // 检查（下）在下一步开始前就停链（账号变化或本步已失败均停，
         // 不等整条链跑完），finish 处的 exportPinChanged 复查兜底
         // 最后一 scope 回包后才变的情形。
-        // 审计 B 批：4 路并行回调改串行汇集——会话 → 我的 → 信箱 → 赞过依次
+        // 审计 B 批：2 路并行回调改串行汇集——会话 → 我的依次
         // 拉取，共享变量只在同一串行链上写，不再并发；判定口径不变（失败
         // 优先于触顶；分页失败与触顶同现时以失败为准，不出文件）。
         let applyScopeResult: (BearyExportPageResult, inout [Entry], String) -> Void = { result, entries, scopeName in
@@ -2180,28 +2177,28 @@ final class BearySettingsViewController: UIViewController {
                 return
             }
             // 触顶：分享前先弹明确标注，用户点“继续分享”才拼文件、出分享面板；
-            // 点取消则不出文件。N = 三个 scope 已取篇数之和（即文件内总篇数）。
+            // 点取消则不出文件。N = 我的日记已取篇数（即文件内总篇数）。
             // 确认前先复原（与旧口径一致）；确认后 buildAndShareExport 会重新
             // 置“正在生成文件…”并在文件写完后复原，取消则保持复原态。
             if exportTruncated {
                 self.isExporting = false
                 self.exportRowButton.isEnabled = true
                 self.setExportProgress(nil)
-                let totalCount = mineEntries.count + mailboxEntries.count + likedEntries.count
+                let totalCount = mineEntries.count
                 // 第四轮审计 12：居中 Alert 改底部弹窗（文案不变；点“继续分享”
                 // 先关 sheet 再拼文件出分享面板，不叠层）。
                 BearyConfirmSheet.show(from: self, title: "部分导出", message: "本次仅导出 \(totalCount) 篇，未包含全部数据。文件包含账户资料、私密日记与登录设备信息，请只分享给可信的对象。是否继续分享这部分数据？", actions: [
                     BearyConfirmSheet.Action(title: "继续分享", style: .default, handler: { [weak self] in
-                        self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries, mailboxEntries: mailboxEntries, likedEntries: likedEntries, sensitiveNoticeShown: true, truncated: true, truncatedScopes: exportTruncatedScopes, truncatedReason: exportTruncatedReason)
+                        self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries, sensitiveNoticeShown: true, truncated: true, truncatedScopes: exportTruncatedScopes, truncatedReason: exportTruncatedReason)
                     }),
                 ])
                 return
             }
-            self.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries, mailboxEntries: mailboxEntries, likedEntries: likedEntries)
+            self.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries)
         }
-        setExportProgress("正在导出（1/4）登录设备…")
+        setExportProgress(NSLocalizedString("settings.export.step1_sessions", comment: ""))
         // 账号隔离改造：会话步走钉住 token 的隔离请求；回包先回主线程
-        // 查钉住账号，变了即取消停链、不进下一 scope。三个日记 scope
+        // 查钉住账号，变了即取消停链、不进下一步。我的日记 scope
         // 同理：fetchAllEntries 全程用钉住 token，scope 回包先回主线程
         // 查一次再进下一步；分页内部另有 epoch 检查（见 fetchScopePage）。
         BearyAPI.shared.fetchAccountSessionsWithToken(pin.token) { [weak self] result in
@@ -2212,20 +2209,20 @@ final class BearySettingsViewController: UIViewController {
                     return
                 }
                 // 审计 P1-23：会话拉取失败不得静默丢弃 sessions 让 JSON 看似完整——
-                // 整单 fail-closed，只 toast、不拼 JSON、不出文件（与三个日记 scope 同口径）。
+                // 整单 fail-closed，只 toast、不拼 JSON、不出文件（与我的日记 scope 同口径）。
                 if case .success(let resp) = result {
                     sessionsResp = resp
                 } else {
                     sessionsFailed = true
                 }
                 // 审计 18 轮㉒：设备拉取失败即停链——之前失败只在链尾
-                // finish() 结算，失败后仍白拉三组日记；直接 finish()，
+                // finish() 结算，失败后仍白拉日记；直接 finish()，
                 // 由它出失败 toast（切号检查在 finish() 内优先）。
                 if sessionsFailed {
                     finish()
                     return
                 }
-                self.setExportProgress("正在导出（2/4）我的日记…")
+                self.setExportProgress(NSLocalizedString("settings.export.step2_mine", comment: ""))
                 self.fetchAllEntries(scope: .mine, pin: pin) { result in
                     DispatchQueue.main.async {
                         if self.exportPinChanged(pin) || result.reason == "账号已切换" {
@@ -2233,40 +2230,14 @@ final class BearySettingsViewController: UIViewController {
                             return
                         }
                         applyScopeResult(result, &mineEntries, "我的日记")
-                        // 审计 18 轮㉒：本 scope 分页失败即停链，不再拉下
-                        // 一组日记；失败在 finish() 结算出失败 toast。
-                        // 触顶（exportTruncated）不是失败，继续拉其余
-                        // scope，文件仍可部分导出。
+                        // 审计 18 轮㉒：本 scope 分页失败即停链；失败在
+                        // finish() 结算出失败 toast。触顶（exportTruncated）
+                        // 不是失败，finish() 仍可部分导出。
                         if exportFailedReason != nil {
                             finish()
                             return
                         }
-                        self.setExportProgress("正在导出（3/4）私密日记…")
-                        self.fetchAllEntries(scope: .mailbox, pin: pin) { result in
-                            DispatchQueue.main.async {
-                                if self.exportPinChanged(pin) || result.reason == "账号已切换" {
-                                    self.cancelExportForAccountChange()
-                                    return
-                                }
-                                applyScopeResult(result, &mailboxEntries, "私密日记")
-                                // 审计 18 轮㉒：同上，分页失败即停链。
-                                if exportFailedReason != nil {
-                                    finish()
-                                    return
-                                }
-                                self.setExportProgress(NSLocalizedString("settings.export.step4_liked", comment: ""))
-                                self.fetchAllEntries(scope: .liked, pin: pin) { result in
-                                    DispatchQueue.main.async {
-                                        if self.exportPinChanged(pin) || result.reason == "账号已切换" {
-                                            self.cancelExportForAccountChange()
-                                            return
-                                        }
-                                        applyScopeResult(result, &likedEntries, "赞过")
-                                        finish()
-                                    }
-                                }
-                            }
-                        }
+                        finish()
                     }
                 }
             }
@@ -2280,7 +2251,7 @@ final class BearySettingsViewController: UIViewController {
     /// 全移后台队列（userInitiated），主线程只做进度文案、复原与 present 分享面板；
     /// 后台失败回主线程走原失败分支（同文案 toast + 复原），成功回主线程复原后 present。
     /// 拼装函数只读传入的模型值（export*Dict 均为纯字典映射，不碰 UI），可安全离主线程。
-    private func buildAndShareExport(user: MeUser, pin: BearyExportPin, sessionsResp: BearyAccountSessionsResponse?, mineEntries: [Entry], mailboxEntries: [Entry], likedEntries: [Entry], sensitiveNoticeShown: Bool = false, truncated: Bool = false, truncatedScopes: [String] = [], truncatedReason: String? = nil) {
+    private func buildAndShareExport(user: MeUser, pin: BearyExportPin, sessionsResp: BearyAccountSessionsResponse?, mineEntries: [Entry], sensitiveNoticeShown: Bool = false, truncated: Bool = false, truncatedScopes: [String] = [], truncatedReason: String? = nil) {
         // 主线程：进入生成阶段——直出路径沿用已置的 isExporting/禁用态，触顶确认
         // 路径在此重新置位；两种路径都在文件写完后统一复原。
         // 账号隔离改造：生成前（触顶确认后才进本方法，确认到生成之间
@@ -2297,7 +2268,7 @@ final class BearySettingsViewController: UIViewController {
         if !sensitiveNoticeShown {
             BearyConfirmSheet.show(from: self, title: "导出包含敏感内容", message: "文件包含账户资料、私密日记与登录设备信息，请只分享给可信的对象。", actions: [
                 BearyConfirmSheet.Action(title: "继续分享", style: .default, handler: { [weak self] in
-                    self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries, mailboxEntries: mailboxEntries, likedEntries: likedEntries, sensitiveNoticeShown: true, truncated: truncated, truncatedScopes: truncatedScopes, truncatedReason: truncatedReason)
+                    self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries, sensitiveNoticeShown: true, truncated: truncated, truncatedScopes: truncatedScopes, truncatedReason: truncatedReason)
                 }),
             ], onDismissWithoutAction: { [weak self] in
                 guard let self = self else { return }
@@ -2320,14 +2291,10 @@ final class BearySettingsViewController: UIViewController {
                 data["sessions"] = list.map { self.exportSessionDict(session: $0) }
             }
             // 第四轮审计 #41：文件自带完整性——complete 区分完整/截断导出；
-            // counts 按组计数（diaries 按我的/信箱分开计，合并数组本身
-            // 只靠 is_private 区分）；截断时另记触顶 scope 与原因。
+            // counts 按组计数；截断时另记触顶 scope 与原因。
             data["complete"] = !truncated
             var counts: [String: Any] = [:]
-            counts["diaries_mine"] = mineEntries.count
-            counts["diaries_mailbox"] = mailboxEntries.count
-            counts["diaries"] = mineEntries.count + mailboxEntries.count
-            counts["liked_entries"] = likedEntries.count
+            counts["diaries"] = mineEntries.count
             if let resp = sessionsResp, let list = resp.sessions {
                 counts["sessions"] = list.count
             }
@@ -2338,9 +2305,7 @@ final class BearySettingsViewController: UIViewController {
                     data["truncation_reason"] = reason
                 }
             }
-            data["diaries"] = mineEntries.map { self.exportEntryDict(entry: $0, isPrivate: false) } +
-                mailboxEntries.map { self.exportEntryDict(entry: $0, isPrivate: true) }
-            data["liked_entries"] = likedEntries.map { self.exportEntryDict(entry: $0, isPrivate: false) }
+            data["diaries"] = mineEntries.map { self.exportEntryDict(entry: $0, isPrivate: false) }
             guard let jsonData = try? JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted, .sortedKeys]) else {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }

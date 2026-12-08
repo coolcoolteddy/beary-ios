@@ -65,17 +65,10 @@ enum BearyDevPreviewState {
     /// 只能复现“页进不去 + 弹登录门”；页内仍是登录态。
     static var guestPreview = false
 
-    /// 关注态速切（仅内存，nil = 真实）：0 未关注 / 1 已关注 / 2 被关注 / 3 互关。
-    /// 只改个人页与搜索页关注钮的渲染；点按已禁，真实关系与仅好友篇过滤不动。
-    static var followStateOverride: Int?
-
     /// 自己私信档位速切（仅内存，nil = 真实）："anyone" / "followers" / "friends" / "none"。
     /// 只改设置页档位行的文案；点按改档已禁，不调 saveDMLevel。
+    /// 随隐私页「谁可以私信我」整段删除（审计 #6，D 支）时一并删。
     static var dmLevelOverride: String?
-
-    /// 对方允许私信速切（仅内存，nil = 真实）。只改个人页私信钮显隐与
-    /// 聊天页权限横幅；真发送仍按服务端档位走，403 即失败回滚。
-    static var dmCanOverride: Bool?
 
     // MARK: - 假数据预览（只放内存）
 
@@ -115,9 +108,7 @@ enum BearyDevPreviewState {
         fontScale = 1.0
         networkSimulation = .normal
         guestPreview = false
-        followStateOverride = nil
         dmLevelOverride = nil
-        dmCanOverride = nil
         pastDayPreview = false
         pastSelfDeliveryPreview = false
         fakePastSelfChainId = nil

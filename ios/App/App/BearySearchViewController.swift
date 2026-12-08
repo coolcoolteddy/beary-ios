@@ -3304,9 +3304,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             if index < rowEntryIds.count && entryButtons[index] == sender {
                 // 导航节流 0.8s（广场同款），防连点叠页。
                 guard navigationThrottle.tryFire(interval: 0.8) else { return }
-                // iCity §12：搜索结果点按记 search_click（只记 id，不记查询词；失败静默）。
                 let entryId = rowEntryIds[index]
-                BearyAPI.shared.sendEvent(eventType: "search_click", targetId: entryId)
                 // 点开结果行才记最终用词：本次搜索词即 lastQuery。
                 recordRecentSearch(lastQuery)
                 // 缓存优先：行里已有整条 Entry，直接传 Entry 即时开页，
