@@ -1505,6 +1505,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
                 var fresh: [Entry] = []
                 for entry in page {
                     guard let entryId = entry.id else { continue }
+                    guard !isSearchArchivedHidden(entry) else { continue }
                     if !seenMineEntryIds.contains(entryId) {
                         seenMineEntryIds.insert(entryId)
                         fresh.append(entry)
@@ -2442,6 +2443,13 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         return entry.isPublic == false
     }
 
+    /// 搜索归档过滤（2026-12-07）：开关关时已归档的篇不出搜索结果，开（默认）
+    /// 时全部保留。只在结果合并后、渲染前过滤，不动 FTS 索引本身与翻页 offset
+    /// 口径（翻页仍按原始命中数计，过滤只挡展示）。
+    private func isSearchArchivedHidden(_ entry: Entry) -> Bool {
+        !BearySearchArchived.isEnabled && entry.isArchived
+    }
+
 
     /// 审计 P2-20：最近一次成功渲染的原始结果（供拉黑/举报广播过滤后重渲；重渲走
     /// 同 query 的 lastResultRowKeys，行入场不重播）。
@@ -2467,8 +2475,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             for entry in mine {
                 // 我的组按三档收——私密与仅好友照旧。
                 // 离线搜索第 3 项：本地 FTS 命中的本人日记（含已公开篇）同样
-                // 收，见 isMineSearchEntry。
-                if isMineSearchEntry(entry) {
+                // 收，见 isMineSearchEntry。开关关时已归档的篇不收。
+                if isMineSearchEntry(entry) && !isSearchArchivedHidden(entry) {
                     if let id = entry.id, seenMineIds.contains(id) { continue }
                     if let id = entry.id { seenMineIds.insert(id) }
                     mineEntries.append(entry)

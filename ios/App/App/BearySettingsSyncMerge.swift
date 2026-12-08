@@ -38,6 +38,7 @@ enum BearySettingsSyncKeys {
         "beary.localNotifications.pastSelfDelivery",
         "beary_sound_enabled",
         "beary_image_layout",
+        "beary_search_archived_enabled",
     ]
 
     static func isSyncable(_ key: String) -> Bool {

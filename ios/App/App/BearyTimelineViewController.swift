@@ -2188,6 +2188,8 @@ class BearyTimelineViewController: UIViewController {
     private var locateDaySelection = false
     /// 第 5 项公开/取消在途去重（同篇重复点按只发一次请求）。
     private var publishBusyIds: Set<String> = []
+    /// 归档在途去重（与 publishBusyIds 同口径：同篇重复点按只发一次请求）。
+    private var archiveBusyIds: Set<String> = []
 
     private var dayEntries: [Entry] = [] { didSet { cachedSections = nil } }
     private var dayState = LoadState.idle
@@ -6256,11 +6258,14 @@ class BearyTimelineViewController: UIViewController {
     private func buildSections() -> [DaySection] {
         var sections: [DaySection] = []
         // TL-7：当日面板是第一个分区，时间线分区紧随其后，不替换时间线。
+        // 归档只藏时间线：已归档的篇不进当日面板与时间线分区；搜索／日历／
+        // 热力／那年今日各走自己的数据源，不在此过滤。
         if let key = selectedDayKey {
-            sections.append(DaySection(dayKey: key, title: dayPanelTitle(key: key), entries: dayEntries))
+            sections.append(DaySection(dayKey: key, title: dayPanelTitle(key: key), entries: dayEntries.filter { !$0.isArchived }))
         }
         var indexByKey: [String: Int] = [:]
         for entry in timelineEntries {
+            guard !entry.isArchived else { continue }
             guard let createdMs = entry.createdAt else { continue }
             // 日记时区（2026-11-21 v20 §二）：每篇按其自身时区定日组（cachedDayKey 内按 entry 时区换算）。
             guard let key = cachedDayKey(for: entry, createdMs: createdMs) else { continue }
@@ -6585,6 +6590,79 @@ class BearyTimelineViewController: UIViewController {
         }
     }
 
+    /// 归档（2026-12-07）：时间线卡片 ••• 菜单「归档」，只藏时间线、不删除。
+    /// 乐观更新仿 performPublishEntry：先就地改 archived 字段、行即从时间线
+    /// 消失（buildSections 滤掉已归档篇），成功后以服务端回包为准再对一次；
+    /// 失败回滚原态 + toast。统计计数不变（归档不改公私、不改总量）。
+    private func handleArchiveEntry(_ entry: Entry) {
+        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        // 审计 P2-23 同款纵深门控：归档是作者动作——非作者不执行（时间线本只列
+        // 本人日记，此为纵深门控，与 handlePublishEntry 同口径）。
+        let viewerId = SessionManager.shared.currentUser?.id
+        guard entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return }
+        if archiveBusyIds.contains(entryId) { return }
+        archiveBusyIds.insert(entryId)
+        let originalArchived = entry.archived
+        let originalArchivedAt = entry.archivedAt
+        // 先行：目标态立即落地（模型 + 整表重刷，行即消失）。
+        applyArchiveLocally(entryId: entryId, archived: 1, archivedAt: Date.nowMs)
+        cachedSections = nil
+        tableView.reloadData()
+        BearyAPI.shared.archiveEntry(id: entryId) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                strongSelf.archiveBusyIds.remove(entryId)
+                switch result {
+                case .success(let resp):
+                    strongSelf.applyArchiveLocally(entryId: entryId, archived: resp.archived == true ? 1 : 0, archivedAt: resp.archivedAt)
+                    strongSelf.cachedSections = nil
+                    strongSelf.tableView.reloadData()
+                case .failure(let err):
+                    strongSelf.applyArchiveLocally(entryId: entryId, archived: originalArchived, archivedAt: originalArchivedAt)
+                    strongSelf.cachedSections = nil
+                    strongSelf.tableView.reloadData()
+                    strongSelf.showTimelineToast(message: Self.archiveErrorMessage(for: err))
+                }
+            }
+        }
+    }
+
+    /// 归档失败 toast 文案（仿 BearyDiaryPin.errorMessage 口径）：未登录走
+    /// 登录提示，其余走通用失败文案，不编造服务端码。
+    private static func archiveErrorMessage(for error: APIError) -> String {
+        if case .unauthorized = error {
+            return BearyRepeatedCopy.loginRequired
+        }
+        return NSLocalizedString("diary.archive.failed", comment: "")
+    }
+
+    /// 归档本地同步（applyVisibilityLocally 同款三副本口径，改的是归档字段
+    /// 不是可见性）：timeline/day 列表与日缓存里的副本就地改 archived／
+    /// archivedAt；改动的日缓存同步写落盘，冷启动快照不复活旧态。
+    private func applyArchiveLocally(entryId: String, archived: Int?, archivedAt: Int?) {
+        for index in timelineEntries.indices where timelineEntries[index].id == entryId {
+            timelineEntries[index].archived = archived
+            timelineEntries[index].archivedAt = archivedAt
+        }
+        for index in dayEntries.indices where dayEntries[index].id == entryId {
+            dayEntries[index].archived = archived
+            dayEntries[index].archivedAt = archivedAt
+        }
+        for key in dayEntriesCache.keys {
+            var list = dayEntriesCache[key] ?? []
+            var changed = false
+            for index in list.indices where list[index].id == entryId {
+                list[index].archived = archived
+                list[index].archivedAt = archivedAt
+                changed = true
+            }
+            if changed {
+                dayEntriesCache[key] = list
+                cacheDayEntries(key: key, entries: list)
+            }
+        }
+    }
+
     /// 2026-11-11 改版：卡片右上角 ⋯ 菜单迁底部弹窗（BearyConfirmSheet；原文案/
     /// 顺序/语义全保留）——编辑内容／修改权限／删除。编辑永久可改，不再按
     /// 15 分钟门控（冲突清单第 4 条）。
@@ -6597,6 +6675,9 @@ class BearyTimelineViewController: UIViewController {
         })
         actions.append(BearyConfirmSheet.Action(title: "修改权限", style: .default) { [weak self] in
             self?.handlePublishEntry(entry)
+        })
+        actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.archive", comment: ""), style: .default) { [weak self] in
+            self?.handleArchiveEntry(entry)
         })
         actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
             self?.onDeleteEntry?(entry)

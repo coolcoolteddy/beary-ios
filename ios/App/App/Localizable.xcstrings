@@ -28,4 +28,13 @@
 "devmode.fake_entries.detail":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Timeline first screen switches to fake diaries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"时间线首屏换成假日记"}}}},
 "settings.export.step1_sessions":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Exporting (1/2) signed-in devices…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在导出（1/2）登录设备…"}}}},
 "settings.export.step2_mine":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Exporting (2/2) my diaries…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在导出（2/2）我的日记…"}}}},
-"timeline.drawer.drafts":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Drafts"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"草稿箱"}}}}},"version":"1.0"}
+"timeline.drawer.drafts":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Drafts"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"草稿箱"}}}},
+"archived.empty.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"No archived diaries yet"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"还没有归档的日记"}}}},
+"diary.archive":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Archive"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"归档"}}}},
+"diary.archive.failed":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Couldn't archive. Please try again."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"归档失败，请重试"}}}},
+"diary.images_count":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"(%@ images)"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"（%@ 张图片）"}}}},
+"diary.no_text":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"(No text)"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"（无文字）"}}}},
+"diary.unarchive":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unarchive"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"取消归档"}}}},
+"diary.unarchive.failed":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Couldn't unarchive. Please try again."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"取消归档失败，请重试"}}}},
+"drawer.archived":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Archived"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已归档"}}}},
+"settings.search_archived":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Search archived diaries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"搜索归档日记"}}}}},"version":"1.0"}
