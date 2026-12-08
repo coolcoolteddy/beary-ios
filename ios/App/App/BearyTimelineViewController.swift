@@ -1151,11 +1151,11 @@ final class BearyTimelineCell: UITableViewCell {
         return v
     }()
     private let weatherLabel = UILabel()
-    /// E3：落点天气 Lottie 覆盖层的锚图标（仅 gotoEntry 落点行创建，其他行恒为 nil；
-    /// 展示审计 G1-06 起锚点改为底行天气图标 bottomWeatherIconView，configure 不再逐行播 Lottie）。
+    /// E3：天气 Lottie 覆盖层的锚图标（锚点为底行天气图标 bottomWeatherIconView；
+    /// 2026-12-08 Li 定全站统一彩色动图：configure 逐行播 Lottie，不再只落点行播）。
     private var weatherIconView: UIImageView?
     private var weatherEmoteView: BearyEmoteView?
-    /// 底行天气图标（展示审计 G1-06：天气从 meta 行并回底行右端；静态图，不播 Lottie）。
+    /// 底行天气图标（展示审计 G1-06：天气从 meta 行并回底行右端；底层静态图作 Lottie 回退，上面盖彩色 Lottie 层）。
     private let bottomWeatherIconView: UIImageView = {
         let v = UIImageView()
         v.translatesAutoresizingMaskIntoConstraints = false
@@ -1611,10 +1611,11 @@ final class BearyTimelineCell: UITableViewCell {
     /// setHighlighted（高亮时 cardView 改 surface2）已删；点按仍进详情
     /// （didSelectRowAt 不动），定位落点闪一下走 flashHighlight（不动）。
 
-    /// E3：gotoEntry 落点行天气标播 Lottie（共享 BearyWeatherLottie，
-    /// 卡片／详情同款；映射走 BearyText.weatherLottieKey，night→moon）。
-    /// 仅落点控制器在定位落定后调用；其他行从不调用，天气标保持静态图。
-    /// 覆盖层贴在 14px 天气图标上，停播摘层即回到底层静态图。
+    /// E3：天气标播 Lottie（共享 BearyWeatherLottie，卡片／详情同款；
+    /// 映射走 BearyText.weatherLottieKey，night→moon）。
+    /// 2026-12-08 Li 定全站统一彩色动图：configure 逐行调用，所有带天气的行都播；
+    /// 落点时再调一次只重播（同 key 覆盖层不重建）。覆盖层贴在 14px 天气图标上，
+    /// 停播摘层即回到底层静态图。
     func playWeatherLottie() {
         guard let iconView = weatherIconView else {
             stopWeatherLottie()
@@ -1623,8 +1624,8 @@ final class BearyTimelineCell: UITableViewCell {
         BearyWeatherLottie.play(weatherKey: currentEntry?.weather, iconView: iconView, overlay: &weatherEmoteView)
     }
 
-    /// E3：停播落点天气 Lottie 并摘掉覆盖层。复用、重配、滑出可视区
-    /// （播放器离窗自停 + 复用/重配摘层）与新落点盖掉旧落点时均走此路。
+    /// E3：停播天气 Lottie 并摘掉覆盖层。复用、重配、滑出可视区
+    /// （播放器离窗自停 + 复用/重配摘层）时均走此路。
     func stopWeatherLottie() {
         BearyWeatherLottie.stop(overlay: &weatherEmoteView)
     }
@@ -1887,17 +1888,19 @@ final class BearyTimelineCell: UITableViewCell {
         // 对称分割线式：内容列无实线边。
         cardView.layer.borderWidth = 0
         // 展示审计 G1-06（规范 v28 §九表）：meta 行只留时间＋可见性图标＋•••；
-        // 天气并回底行右端（位置左＋天气右），用静态 icon_wx_* 图，configure 不再播 Lottie
-        //（落点行仍由容器在 gotoEntry 落定后调 playWeatherLottie，锚点即底行图标）；
-        // 心情行整段删除——心情只在正文内联出现，不再单独占一行。
+        // 天气并回底行右端（位置左＋天气右）；底层静态 icon_wx_* 图作回退，
+        // 上面盖彩色 Lottie 层（2026-12-08 Li 定全站统一彩色动图：逐行播，
+        // 不再只落点行播）；心情行整段删除——心情只在正文内联出现，不再单独占一行。
         if let weatherKey = entry.weather, let weatherName = BearyText.weatherNames[weatherKey] {
             weatherLabel.text = weatherName
             if let weatherImage = BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weatherKey))", pointSize: 14) {
                 bottomWeatherIconView.image = weatherImage
                 bottomWeatherIconView.isHidden = false
                 weatherLabel.isHidden = false
-                // 落点 Lottie 仍以本图标为锚（VC 在 gotoEntry 落定后调 playWeatherLottie）。
+                // 本图标即 Lottie 锚点：逐行播彩色动图（同 key 覆盖层只重播、不重建；
+                // 解析中／失败时仍显底层静态图，不留空白）。
                 self.weatherIconView = bottomWeatherIconView
+                playWeatherLottie()
             } else {
                 bottomWeatherIconView.isHidden = true
                 weatherLabel.isHidden = true
@@ -6148,15 +6151,8 @@ class BearyTimelineViewController: UIViewController {
             DispatchQueue.main.async { [weak self] in
                 guard let cell = self?.tableView.cellForRow(at: path) as? BearyTimelineCell else { return }
                 cell.flashHighlight()
-                // E3：定位落定后，目标行天气标播 Lottie；先停其他可见行，
-                // 避免上一次落点仍在视野内时两行同播。
-                if let tableView = self?.tableView {
-                    for visibleCell in tableView.visibleCells {
-                        if let timelineCell = visibleCell as? BearyTimelineCell, timelineCell !== cell {
-                            timelineCell.stopWeatherLottie()
-                        }
-                    }
-                }
+                // E3：定位落定后，目标行天气标重播 Lottie（同 key 覆盖层只重播、不重建）。
+                // 全站统一彩色动图后各行 configure 已逐行播，不再停其他可见行。
                 cell.playWeatherLottie()
             }
         }
