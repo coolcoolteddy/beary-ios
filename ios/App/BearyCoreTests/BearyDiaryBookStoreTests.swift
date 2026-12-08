@@ -26,6 +26,9 @@ final class BearyDiaryBookStoreTests: XCTestCase {
     private func purgeBooksFile() {
         guard let url = BearyDiaryBookStore.fileURL(accountId: testAccountId) else { return }
         try? FileManager.default.removeItem(at: url)
+        if let dir = BearyDiaryBookStore.coverImageDirectory(accountId: testAccountId) {
+            try? FileManager.default.removeItem(at: dir)
+        }
     }
 
     // MARK: - 建本／改名
@@ -84,5 +87,39 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(BearyDiaryBookStore.loadBooks(accountId: testAccountId).count, 1)
         XCTAssertNil(BearyDiaryBookStore.bookId(forEntryId: "e1", accountId: testAccountId))
         XCTAssertEqual(BearyDiaryBookStore.bookId(forEntryId: "e2", accountId: testAccountId), life.id)
+    }
+
+    // MARK: - 自定义封面
+
+    func testCustomCoverColorRoundTrip() throws {
+        let book = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "china", customCoverColorHex: "#112233"))
+        XCTAssertEqual(book.customCoverColorHex, "#112233")
+        XCTAssertNil(book.customCoverImageFileName)
+        XCTAssertEqual(BearyDiaryBookStore.loadBooks(accountId: testAccountId).first?.customCoverColorHex, "#112233")
+        // 改回主题清掉纯色
+        XCTAssertTrue(BearyDiaryBookStore.renameBook(accountId: testAccountId, bookId: book.id, name: "Work", coverTheme: "japan"))
+        XCTAssertNil(BearyDiaryBookStore.loadBooks(accountId: testAccountId).first?.customCoverColorHex)
+    }
+
+    func testCustomCoverImageFileRoundTrip() throws {
+        let book = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "china"))
+        let data = Data([0xFF, 0xD8, 0xFF, 0xE0])
+        let fileName = try XCTUnwrap(BearyDiaryBookStore.saveCoverImage(accountId: testAccountId, bookId: book.id, data: data))
+        XCTAssertEqual(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName), data)
+        XCTAssertTrue(BearyDiaryBookStore.renameBook(accountId: testAccountId, bookId: book.id, name: "Work", coverTheme: "china", customCoverImageFileName: fileName))
+        XCTAssertEqual(BearyDiaryBookStore.loadBooks(accountId: testAccountId).first?.customCoverImageFileName, fileName)
+        // 删本清掉图片文件
+        XCTAssertTrue(BearyDiaryBookStore.deleteBook(accountId: testAccountId, bookId: book.id))
+        XCTAssertNil(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName))
+    }
+
+    func testApplySyncedBooksKeepsLocalCustomCover() throws {
+        let book = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "china", customCoverColorHex: "#112233"))
+        let remote = BearyDiaryBook(id: book.id, name: "Work2", coverTheme: "japan", createdAt: book.createdAt)
+        XCTAssertTrue(BearyDiaryBookStore.applySyncedBooks(bookUpserts: [remote], deletedBookIds: [], assignmentChanges: [], forAccount: testAccountId))
+        let loaded = try XCTUnwrap(BearyDiaryBookStore.loadBooks(accountId: testAccountId).first)
+        XCTAssertEqual(loaded.name, "Work2")
+        XCTAssertEqual(loaded.coverTheme, "japan")
+        XCTAssertEqual(loaded.customCoverColorHex, "#112233")
     }
 }

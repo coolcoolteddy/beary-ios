@@ -83,6 +83,75 @@ final class BearyDiaryBookCoverView: UIView {
             }
         }
     }
+
+    /// 自定义封面：图片优先、纯色其次、主题再次、默认纯底色占位；
+    /// 图片文件读不到时退回纯色／主题，不拦点按。
+    func configure(book: BearyDiaryBook, accountId: Int) {
+        wallpaperPreview?.removeFromSuperview()
+        wallpaperPreview = nil
+        imageView.image = nil
+        backgroundColor = BearyColors.surface2
+        if let fileName = book.customCoverImageFileName,
+           let data = BearyDiaryBookStore.loadCoverImageData(accountId: accountId, fileName: fileName),
+           let image = UIImage(data: data) {
+            imageView.image = image
+            return
+        }
+        if let hex = book.customCoverColorHex, let color = Self.color(fromHex: hex) {
+            backgroundColor = color
+            return
+        }
+        configure(theme: BearyProfileViewController.FestivalTheme(rawValue: book.coverTheme) ?? .none)
+    }
+
+    /// 编辑页自定义图片格：直接贴待存图片（未落盘）。
+    func configure(image: UIImage) {
+        wallpaperPreview?.removeFromSuperview()
+        wallpaperPreview = nil
+        backgroundColor = BearyColors.surface2
+        imageView.image = image
+    }
+
+    /// 编辑页自定义纯色格：整格纯色。
+    func configure(color: UIColor) {
+        wallpaperPreview?.removeFromSuperview()
+        wallpaperPreview = nil
+        imageView.image = nil
+        backgroundColor = color
+    }
+
+    /// #RRGGBB → UIColor；格式不对返回 nil（调用方退回主题封面）。
+    static func color(fromHex hex: String) -> UIColor? {
+        var cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if cleaned.hasPrefix("#") {
+            cleaned.removeFirst()
+        }
+        guard cleaned.count == 6, let value = UInt64(cleaned, radix: 16) else { return nil }
+        let red = CGFloat((value >> 16) & 0xFF) / 255
+        let green = CGFloat((value >> 8) & 0xFF) / 255
+        let blue = CGFloat(value & 0xFF) / 255
+        return UIColor(red: red, green: green, blue: blue, alpha: 1)
+    }
+
+    /// UIColor → #RRGGBB（自定义纯色存模型用；取整到最近的整数通道）。
+    static func hexString(from color: UIColor) -> String {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        if color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
+            return String(format: "#%02X%02X%02X", Int((red * 255).rounded()), Int((green * 255).rounded()), Int((blue * 255).rounded()))
+        }
+        guard let components = color.cgColor.components, components.count >= 2 else { return "#000000" }
+        if components.count == 2 {
+            let white = Int((components[0] * 255).rounded())
+            return String(format: "#%02X%02X%02X", white, white, white)
+        }
+        let r = Int((components[0] * 255).rounded())
+        let g = Int((components[1] * 255).rounded())
+        let b = Int((components[2] * 255).rounded())
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
 }
 
 /// 日记本行：封面缩略图＋本名＋篇数， disclosure 指示进本内列表。
@@ -148,13 +217,13 @@ private final class BearyDiaryBookCell: UITableViewCell {
         return nil
     }
 
-    func configure(name: String, count: Int, theme: BearyProfileViewController.FestivalTheme?) {
+    func configure(name: String, count: Int, book: BearyDiaryBook?, accountId: Int) {
         nameLabel.text = name
         countLabel.text = String(format: NSLocalizedString("books.count", comment: ""), count)
         countLabel.isHidden = false
         plusImageView.isHidden = true
-        if let theme = theme {
-            coverView.configure(theme: theme)
+        if let book = book {
+            coverView.configure(book: book, accountId: accountId)
         } else {
             coverView.configure(theme: .none)
         }
@@ -188,6 +257,8 @@ final class BearyDiaryBooksViewController: UIViewController {
     private var assignments: [String: String] = [:]
     private var totalCount = 0
     private var uncategorizedCount = 0
+    /// 当前账号 id（reload 时取，供行封面读本地自定义图片）。
+    private var accountId = -1
 
     /// iPad 600 列上限约束（宽 ≥821 才激活，开关在 viewDidLayoutSubviews；标签页同款）。
     private var colCapConstraint: NSLayoutConstraint?
@@ -254,6 +325,7 @@ final class BearyDiaryBooksViewController: UIViewController {
 
     private func reload() {
         let accountId = SessionManager.shared.currentUser?.id ?? -1
+        self.accountId = accountId
         let state = BearyDiaryBookStore.loadState(accountId: accountId)
         books = state.books
         assignments = state.assignments
@@ -325,13 +397,13 @@ extension BearyDiaryBooksViewController: UITableViewDataSource, UITableViewDeleg
         }
         switch rows[indexPath.row] {
         case .all:
-            cell.configure(name: NSLocalizedString("books.all", comment: ""), count: totalCount, theme: nil)
+            cell.configure(name: NSLocalizedString("books.all", comment: ""), count: totalCount, book: nil, accountId: accountId)
             cell.accessoryType = .disclosureIndicator
         case .uncategorized:
-            cell.configure(name: NSLocalizedString("books.uncategorized", comment: ""), count: uncategorizedCount, theme: nil)
+            cell.configure(name: NSLocalizedString("books.uncategorized", comment: ""), count: uncategorizedCount, book: nil, accountId: accountId)
             cell.accessoryType = .disclosureIndicator
         case .book(let book):
-            cell.configure(name: book.name, count: countsByBookId[book.id] ?? 0, theme: BearyProfileViewController.FestivalTheme(rawValue: book.coverTheme) ?? .none)
+            cell.configure(name: book.name, count: countsByBookId[book.id] ?? 0, book: book, accountId: accountId)
             cell.accessoryType = .disclosureIndicator
         case .create:
             cell.configureCreate(name: NSLocalizedString("books.create", comment: ""))
