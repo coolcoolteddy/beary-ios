@@ -3094,26 +3094,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         separator.translatesAutoresizingMaskIntoConstraints = false
         separator.backgroundColor = BearyColors.line
 
-        // 2-3：私密行只留 pill，不再拼“· 未公开”文字（双重状态文案已删）。
-        // 好友第一期：仅好友篇在我的组里同样只留 pill，文案“仅好友”、蓝档不变。
-        // 我的组按三档标 pill——仅好友标“仅好友”，其余标“私密”。
         metaStack.addArrangedSubview(dateLabel)
-        // pill 不直接进栈：plain UIView 无内在尺寸，栈按贴紧度分宽——贴紧
-        // 已是 required，加载态（键盘弹着＋本地先到横幅还在）仍有拉满实证，
-        // 触发条件静态未定位（工厂、优先级、内容宽、同 builder 均已核对无异常，
-        // 详见 PR 正文）；改由容器承接栈宽，pill 只钉容器左沿、宽由自身内部
-        // 约束（图标＋文字）定，栈再怎么分宽也拉不到它。定版态 pill 本就贴合
-        // 文字，外观不变；容器吸掉剩余宽度，日期 label 不再承接。
-        let pillWrap = UIView()
-        pillWrap.translatesAutoresizingMaskIntoConstraints = false
-        let pill = makePrivatePill(isPublic: entry.isPublic == true)
-        pillWrap.addSubview(pill)
-        NSLayoutConstraint.activate([
-            pill.leadingAnchor.constraint(equalTo: pillWrap.leadingAnchor),
-            pill.topAnchor.constraint(equalTo: pillWrap.topAnchor),
-            pill.bottomAnchor.constraint(equalTo: pillWrap.bottomAnchor),
-        ])
-        metaStack.addArrangedSubview(pillWrap)
 
         // iCity 已举报态：搜索是刻意搜索例外，行保留（不删除），标“· 已举报”；
         // 行仍可点进详情重新查看，不置灰（R13 (a) 定版）。
@@ -3227,59 +3208,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 首图重试（卡片 cell feedRetryTapped 同款）：共享入口接管重载与显隐。
     @objc private func thumbRetryTapped(_ sender: BearyFeedRetryButton) {
         bearyFeedPerformRetry(sender)
-    }
-
-    /// 私密 pill：网页 .tl-pill.priv——12 semibold 蓝字、蓝 13% 底、圆角 11、
-    /// padding 2.5/9、锁图标 12、gap 4。圆角注（2-3 注释与代码对齐）：
-    /// 实测高约 19（默认字号下），圆角 11 已超半高 9.5，视觉近似 pill，
-    /// 故代码保持 11、只改注释，不写 999。字号注：旧注释称 11.5pt 有误，代码实为 12pt
-    /// （11.5＋2.5×2＝16.5 与实测约 19 也不符）；先前固定 12pt 是有意的偏离，规范并无
-    /// 「8-3 豁免」背书（规范全文查无此条），现改为跟随系统字号（scaled）。
-    private func makePrivatePill(isPublic: Bool = false) -> UIView {
-        let pill = UIView()
-        pill.translatesAutoresizingMaskIntoConstraints = false
-        // 2026-11-18：metaStack 是 .fill 分布，pill 只设抗压、不设贴紧时，
-        // 默认贴紧度 250 低于日期 label（251），剩余宽度全灌进 pill、蓝底
-        // 拉满整行（搜索页实证）。贴紧＋抗压均提到 required 后 pill 只取
-        // 内容宽，剩余宽度由日期 label 吸掉（左对齐文字，视觉不变）。
-        // 同款口径见 BlindBox pillLabel（2026-11-04）、Composer statusPill。
-        pill.setContentHuggingPriority(.required, for: .horizontal)
-        pill.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // G6 对比度修复（2026-11-21）：私密 pill 文字按规范值取色——
-        // 私密深蓝字（浅 #0066CC／深 #0A84FF）＋蓝 13% 底；锁图标跟文字同色。
-        // 公开沿用蓝档（规范无搜索公开 pill 定义，不动）。
-        let pillColors: (text: UIColor, bg: UIColor, icon: UIColor)
-        if isPublic {
-            pillColors = (BearyColors.blue, BearyColors.alpha(BearyColors.blue, 0.13), BearyColors.blue)
-        } else {
-            pillColors = (BearyColors.deepBlueText, BearyColors.alpha(BearyColors.blue, 0.13), BearyColors.deepBlueText)
-        }
-        pill.backgroundColor = pillColors.bg
-        pill.layer.cornerRadius = 11
-        pill.layer.masksToBounds = true
-        let lock = UIImageView(image: BearyIconImages.image(named: (isPublic ? "icon_globe" : "icon_lock"), pointSize: 12))
-        lock.translatesAutoresizingMaskIntoConstraints = false
-        lock.tintColor = pillColors.icon
-        lock.contentMode = .scaleAspectFit
-        let label = UILabel()
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 12, weight: .semibold))
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = pillColors.text
-        label.text = isPublic ? "公开" : "私密"
-        pill.addSubview(lock)
-        pill.addSubview(label)
-        NSLayoutConstraint.activate([
-            lock.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 9),
-            lock.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-            lock.widthAnchor.constraint(equalToConstant: 12),
-            lock.heightAnchor.constraint(equalToConstant: 12),
-            label.leadingAnchor.constraint(equalTo: lock.trailingAnchor, constant: 4),
-            label.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -9),
-            label.topAnchor.constraint(equalTo: pill.topAnchor, constant: 2.5),
-            label.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -2.5),
-        ])
-        return pill
     }
 
     // MARK: - 行点按（只回调，容器接线）
