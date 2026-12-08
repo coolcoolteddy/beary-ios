@@ -125,8 +125,9 @@ final class BearyWelcomeViewController: UIViewController {
     private static let rainCoverage: CGFloat = 0.25
     /// 雨滴池上限（402 宽屏按面积算约 95 滴，宽屏封顶 120，不再多建）。
     private static let rainPoolCapacity = 120
-    /// 卡片底圆角（登录卡顶边交界处与弹窗／模块区同口径 38；原预览 .welcome-card 底 30）。
-    private static let cardBottomRadius: CGFloat = 38
+    /// 卡片底圆角跟屏幕圆角一致（2026-12-08 Li 定，推翻 2026-11-30 Threads 38pt
+    /// 定版；原预览 .welcome-card 底 30）。
+    private static var cardBottomRadius: CGFloat { BearyScreenCornerRadius.current }
     /// 吸附时长（预览收起过渡 .8s）。
     private static let snapDuration: TimeInterval = 0.8
     /// 雨滴池（建一次复用，不随下落重建）与逐滴状态（一一对应）。
@@ -409,7 +410,7 @@ final class BearyWelcomeViewController: UIViewController {
     private func buildCard() {
         cardView.translatesAutoresizingMaskIntoConstraints = false
         cardView.backgroundColor = BearyColors.bg
-        // 底圆角 38＋阴影（登录卡顶边交界处与弹窗／模块区同口径；只圆底角，阴影随卡片走）。
+        // 底圆角跟屏幕角＋阴影（只圆底角，阴影随卡片走）。
         cardView.layer.cornerRadius = Self.cardBottomRadius
         cardView.layer.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         cardView.layer.shadowColor = UIColor.black.cgColor
