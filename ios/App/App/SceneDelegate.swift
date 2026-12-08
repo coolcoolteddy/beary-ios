@@ -2742,8 +2742,6 @@ final class BearyChromeViewController: UIViewController {
     private func ensureTimelineVC() -> BearyTimelineViewController {
         if let vc = timelineVC { return vc }
         let vc = BearyTimelineViewController()
-        vc.onOpenTrash = { [weak self] in self?.presentTrash() }
-        vc.onOpenBooks = { [weak self] in self?.presentDiaryBooks() }
         // Q5 空态 CTA 接线：时间线空态“写一篇”与底栏中间“＋”段同去向（未登录时 presentComposer 内弹原生登录页）。
         vc.onCompose = { [weak self] in self?.presentComposer() }
         vc.onOpenEntry = { [weak self] entry in
@@ -4367,6 +4365,8 @@ final class BearyChromeViewController: UIViewController {
         ])
         drawer.didMove(toParent: self)
         drawer.onOpenStateChanged = { [weak self] _ in self?.updateTabSelection() }
+        drawer.onOpenTrash = { [weak self] in self?.presentTrash() }
+        drawer.onOpenBooks = { [weak self] in self?.presentDiaryBooks() }
         drawer.onOpenArchived = { [weak self] in self?.presentArchived() }
         drawer.onOpenDrafts = { [weak self] in self?.presentDraftBoxFromChrome() }
         timelineDrawerVC = drawer

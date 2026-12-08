@@ -5,11 +5,12 @@ import UIKit
 // 面板＋遮罩＋头行（关闭钮＋标题 label），无内容行、无快捷 pill。
 // 标题：Li 定 2026-12-07 写「整理」两个字（xcstrings key timeline.drawer.title）。
 // 后续改标题只改 catalog 值，或由调用方给 drawerTitle 赋值，不用改本文件结构。
-// 内容行：草稿箱已落进 bodyView（2026-12-07 Li 定：抽屉加草稿箱一行，
-// 点按走现成 presentDraftBoxFromChrome；图标用新进包的 icon_drafts_box）；
-// 回收站／日记本在 #3090、标签／写日记后续再落，另开支做，不在本支塞；
-// 已归档行已落进 bodyView（2026-12-07 Li 定：点进已归档列表，取消归档回时间线）。
-// 年度回顾与设置不放进抽屉（我的页里本来就有，避免重复）。
+// 内容行：回收站／日记本已落进 bodyView（2026-12-07 Li 定：时间线头行
+// 两 pill 挪进来，点按走原 presentTrash／presentDiaryBooks，回收站在前、
+// 日记本在后）；草稿箱与已归档行已落进 bodyView（草稿箱点按走现成
+// presentDraftBoxFromChrome，已归档行不带篇数）；标签／写日记后续再落，
+// 另开支做，不在本支塞；年度回顾与设置不放进抽屉（我的页里本来就有，
+// 避免重复）。
 // 手势：打开由宿主（Chrome）的左边缘 pan 驱动（begin／update／finish 三段）；
 // 关闭由面板上的左滑 pan、遮罩点按、头行关闭钮触发；1:1 跟手，滑过抽屉宽
 // 1/3 或一甩即完成，不够回弹；减动效时只淡入淡出（与全页视差同口径）。
@@ -31,10 +32,10 @@ private enum BearyTimelineDrawerMetrics {
     static let flickVelocity: CGFloat = 500
     /// 标题行高（与顶栏 60pt 同高，关闭钮落在与顶栏菜单钮同一位置）。
     static let headerHeight: CGFloat = 60
-    /// 标题行关闭钮尺寸（与顶栏钮 40×40 同款）。
-    static let headerButtonSize: CGFloat = 40
     /// 内容行高（44pt 命中目标之上，留 8pt 余量）。
     static let rowHeight: CGFloat = 52
+    /// 标题行关闭钮尺寸（与顶栏钮 40×40 同款）。
+    static let headerButtonSize: CGFloat = 40
     /// 进度下限（关）／上限（开）。
     static let progressClosed: CGFloat = 0
     static let progressOpen: CGFloat = 1
@@ -56,11 +57,17 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 打开完成／关闭完成时通知宿主（宿主据此同步入口状态）。
     var onOpenStateChanged: ((Bool) -> Void)?
 
-    /// 草稿箱行点按（宿主接线：打开草稿箱页；与 #3090 的 onOpenTrash 同口径，
+    /// 回收站行点按（宿主接线：打开回收站页；与时间线旧 pill 同口径，
+    /// 本文件只定义回调，不做页面跳转）。
+    var onOpenTrash: (() -> Void)?
+    /// 日记本行点按（宿主接线：打开日记本列表；与 onOpenTrash 同口径）。
+    var onOpenBooks: (() -> Void)?
+
+    /// 草稿箱行点按（宿主接线：打开草稿箱页；与 onOpenTrash 同口径，
     /// 本文件只定义回调，不做页面跳转）。
     var onOpenDrafts: (() -> Void)?
 
-    /// 已归档行点按（宿主接线：打开已归档列表；与 #3090 的 onOpenTrash 同口径，
+    /// 已归档行点按（宿主接线：打开已归档列表；与 onOpenTrash 同口径，
     /// 本文件只定义回调，不做页面跳转）。
     var onOpenArchived: (() -> Void)?
 
@@ -181,10 +188,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
     }
 
     private func buildBody() {
-        // 内容区：草稿箱与已归档两行（2026-12-07 Li 定；已归档行不带篇数，
-        // 草稿箱点按走现成 presentDraftBoxFromChrome）；回收站／日记本在
-        // #3090、标签／写日记后续落在这里，另开支做；年度回顾与设置不放
-        // （我的页里已有）。
+        // 内容区：回收站／日记本／草稿箱／已归档四行（2026-12-07 Li 定；
+        // 回收站／日记本是时间线头行两 pill 挪进来，回收站在前、日记本在后；
+        // 草稿箱点按走现成 presentDraftBoxFromChrome，已归档行不带篇数）；
+        // 标签／写日记后续落在这里，另开支做；年度回顾与设置不放（我的页里已有）。
         bodyView.translatesAutoresizingMaskIntoConstraints = false
         panelView.addSubview(bodyView)
         NSLayoutConstraint.activate([
@@ -194,6 +201,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
             bodyView.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
         ])
         let stack = UIStackView(arrangedSubviews: [
+            makeRow(iconName: "icon_trash", titleKey: "timeline.drawer.trash", action: #selector(didTapTrashRow)),
+            makeRow(iconName: "icon_list", titleKey: "books.title", action: #selector(didTapBooksRow)),
             makeRow(iconName: "icon_drafts_box", titleKey: "timeline.drawer.drafts", action: #selector(didTapDraftsRow)),
             makeRow(iconName: "icon_archive", titleKey: "drawer.archived", action: #selector(didTapArchivedRow)),
         ])
@@ -227,6 +236,14 @@ final class BearyTimelineDrawerViewController: UIViewController {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.rowHeight).isActive = true
         return button
+    }
+
+    @objc private func didTapTrashRow() {
+        onOpenTrash?()
+    }
+
+    @objc private func didTapBooksRow() {
+        onOpenBooks?()
     }
 
     @objc private func didTapDraftsRow() {
