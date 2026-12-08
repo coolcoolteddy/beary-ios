@@ -203,7 +203,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let stack = UIStackView(arrangedSubviews: [
             makeRow(iconName: "icon_trash", titleKey: "timeline.drawer.trash", action: #selector(didTapTrashRow)),
             makeRow(iconName: "icon_list", titleKey: "books.title", action: #selector(didTapBooksRow)),
-            makeRow(iconName: "icon_drafts_box", titleKey: "timeline.drawer.drafts", action: #selector(didTapDraftsRow)),
+            makeRow(iconName: "icon_tray", titleKey: "timeline.drawer.drafts", action: #selector(didTapDraftsRow)),
             makeRow(iconName: "icon_archive", titleKey: "drawer.archived", action: #selector(didTapArchivedRow)),
         ])
         stack.axis = .vertical
