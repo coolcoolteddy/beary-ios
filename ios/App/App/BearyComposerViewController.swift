@@ -1024,6 +1024,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 行高仍由子项固有高撑着、会把工具行顶下去；隐藏时钉 0、显示时停用。
     private var draftStatusBannerHeightConstraint: NSLayoutConstraint?
     private let imageToolButton = BearyComposerToolButton(type: .system)
+    /// 模板钮：工具栏首位（先选模板再写，见 buildToolbarRow）；点按弹模板
+    /// 选择底 sheet（BearyTemplatePicker），预置 5 套＋自定义。
+    private let templateToolButton = BearyComposerToolButton(type: .system)
     /// 视频日记钮：工具栏左组第 2 位（图片右边，见 buildToolbarRow）；
     /// 单段最长 60 秒，Plus 权益（非 Plus 点按进 Plus 页）。
     private let videoToolButton = BearyComposerToolButton(type: .system)
@@ -4044,11 +4047,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolRow.alignment = .center
         // P1-26：工具栏图标钮按功能命名（图标本身无文字，VoiceOver 否则无读法）。
         // D-G7：网页 .icon-btn 默认墨色（editor-tools 的 .nb 灰规则不适用这三个钮），工具钮灰改墨。
+        // 模板钮：工具栏首位（先选模板再写；其余六钮内容顺序不动、表情仍最后）。
+        configureToolButton(button: templateToolButton, icon: BearyIconImages.image(named: "icon_file_text", pointSize: 24), label: NSLocalizedString("template.composer.tool_label", comment: ""), action: #selector(didTapTemplateTool))
         configureToolButton(button: imageToolButton, icon: BearyIconImages.image(named: "icon_image", pointSize: 24), label: NSLocalizedString("timeline.composer.add_image", comment: ""), action: #selector(didTapAddImage))
         // 视频日记：图片钮后第 2 位（icon_video 在官方手绘包内已有），
         // 与图片钮同款 24pt＋Hit44＋按压反馈；点按先过 Plus 门（见 didTapAddVideo）。
         configureToolButton(button: videoToolButton, icon: BearyIconImages.image(named: "icon_video", pointSize: 24), label: NSLocalizedString("composer.video.add", comment: ""), action: #selector(didTapAddVideo))
-        // 左组顺序：图片 → 视频 → 引用 → 定位 → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；天气钮已删，天气自动显示在底部元信息行）。
+        // 左组顺序：模板 → 图片 → 视频 → 引用 → 定位 → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；模板是落笔前的选择、放首位；天气钮已删，天气自动显示在底部元信息行）。
         configureToolButton(button: locationToolButton, icon: BearyLocationIcon.image(pointSize: 24), label: NSLocalizedString("timeline.composer.add_location", comment: ""), action: #selector(didTapLocationTool))
         configureToolButton(button: emoteToolButton, icon: BearyIconImages.image(named: "icon_mood", pointSize: 24), label: NSLocalizedString("emote_picker.composer_title", comment: ""), action: #selector(didTapEmoteTool))
         configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
@@ -4056,7 +4061,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
         toolbarSeparator.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
-        for button in [imageToolButton, videoToolButton, quoteToolButton, locationToolButton, tagToolButton, emoteToolButton] {
+        for button in [templateToolButton, imageToolButton, videoToolButton, quoteToolButton, locationToolButton, tagToolButton, emoteToolButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             button.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -4101,6 +4106,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         draftStatusBanner.isHidden = true
         toolbarContainer.addSubview(draftStatusBanner)
         toolbarContainer.addSubview(toolRow)
+        toolRow.addArrangedSubview(templateToolButton)
         toolRow.addArrangedSubview(imageToolButton)
         toolRow.addArrangedSubview(videoToolButton)
         toolRow.addArrangedSubview(quoteToolButton)
@@ -4204,6 +4210,102 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             self.refreshTagsRow()
             self.updatePublishState()
         }
+    }
+
+    /// 模板钮：弹模板选择底 sheet（预置 5 套＋自定义）；选定后按正文是否为空
+    /// 决定直接套用还是先问（保留插入／清空重套）。
+    @objc private func didTapTemplateTool() {
+        // P1-14：冻结之外的第二道守卫（按钮禁用本已拦点按，防其他调用路径）。
+        if isPublishing {
+            showToast(message: isEditMode ? BearyRepeatedCopy.saving : BearyRepeatedCopy.publishing)
+            return
+        }
+        // 模板桶账号：与 makeBookMenu 同款口径（当前登录 id，游客哨兵 −1），
+        // 模板与日记本共用同一账号桶。
+        BearyTemplatePicker.show(from: self, accountId: SessionManager.shared.currentUser?.id ?? -1, onSelect: { [weak self] template in
+            guard let self = self else { return }
+            self.applyTemplate(template)
+        }, onSaveAsTemplate: { [weak self] in
+            self?.saveCurrentBodyAsTemplate()
+        })
+    }
+
+    /// 套用模板：正文为空直接套；已有正文先问——保留正文插入，还是清空重套。
+    private func applyTemplate(_ template: BearyDiaryTemplate) {
+        guard !template.body.isEmpty else { return }
+        if trimmedContent().isEmpty {
+            applyTemplateBody(template.body, replacing: true)
+            return
+        }
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("template.apply.title", comment: ""), message: NSLocalizedString("template.apply.message", comment: ""), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("template.apply.insert", comment: ""), style: .default) { [weak self] in
+                guard let self = self else { return }
+                self.applyTemplateBody(template.body, replacing: false)
+            },
+            BearyConfirmSheet.Action(title: NSLocalizedString("template.apply.replace", comment: ""), style: .destructive) { [weak self] in
+                guard let self = self else { return }
+                self.applyTemplateBody(template.body, replacing: true)
+            },
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+        ])
+    }
+
+    /// 套用模板正文：走 insertText（触发 textViewDidChange，计数／发布态／
+    /// 草稿保存／仅表情字号全走现有口径）；清空重套时先全选再插，光标落到
+    /// 第一小标题后的空行上、接着写；保留插入时前后缺换行自动补一个，免得
+    /// 模板小标题粘在旧文同一行。
+    private func applyTemplateBody(_ body: String, replacing: Bool) {
+        if textView.markedTextRange != nil {
+            textView.unmarkText()
+        }
+        textView.becomeFirstResponder()
+        if replacing {
+            textView.selectedRange = NSRange(location: 0, length: (textView.attributedText ?? NSAttributedString()).length)
+            textView.insertText(body)
+            let nsBody = body as NSString
+            let firstNewline = nsBody.range(of: "\n")
+            if firstNewline.location != NSNotFound {
+                textView.selectedRange = NSRange(location: firstNewline.location + 1, length: 0)
+            }
+            return
+        }
+        var padded = body
+        let raw = textView.text ?? ""
+        let nsRaw = raw as NSString
+        let cursor = min(max(textView.selectedRange.location, 0), nsRaw.length)
+        if cursor > 0 && nsRaw.character(at: cursor - 1) != 10 {
+            padded = "\n" + padded
+        }
+        if cursor < nsRaw.length && nsRaw.character(at: cursor) != 10 {
+            padded = padded + "\n"
+        }
+        textView.insertText(padded)
+    }
+
+    /// 存为模板：当前正文（committedContent 口径，含 [mood:]/[gif:] 记号）
+    /// 存一份；名字走输入底 sheet，默认取正文首行。
+    private func saveCurrentBodyAsTemplate() {
+        let body = trimmedContent()
+        guard !body.isEmpty else {
+            showToast(message: NSLocalizedString("template.empty_body.toast", comment: ""))
+            return
+        }
+        let firstLine = body.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.first(where: { !$0.isEmpty }) ?? ""
+        let defaultName = String(firstLine.prefix(20))
+        BearyInputSheet.show(from: self, title: NSLocalizedString("template.picker.save_title", comment: ""), message: NSLocalizedString("template.picker.save_message", comment: ""), placeholder: NSLocalizedString("template.picker.save_placeholder", comment: ""), initialText: defaultName.isEmpty ? nil : defaultName, onConfirm: { [weak self] raw in
+            guard let self = self else { return }
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else {
+                self.showToast(message: NSLocalizedString("template.picker.name_required", comment: ""))
+                return
+            }
+            let accountId = SessionManager.shared.currentUser?.id ?? -1
+            if BearyDiaryTemplateStore.saveTemplate(accountId: accountId, name: name, body: body) != nil {
+                self.showToast(message: NSLocalizedString("template.saved.toast", comment: ""))
+            } else {
+                self.showToast(message: NSLocalizedString("template.picker.save_failed", comment: ""))
+            }
+        })
     }
 
     /// 标签完整版（2026-11-18）：标签 chips 行刷新。无标签时整行隐藏、不占位；
@@ -4896,7 +4998,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         if toolRow.spacing != spacing { toolRow.spacing = spacing }
         let cap = max(0, spacing / 2)
         // 热区 cap 只给除末钮外的 6 个钮：末钮右侧是字数圆环（不可点），左侧邻钮已 cap，两边都不叠。
-        for button in [imageToolButton, videoToolButton, quoteToolButton, locationToolButton, tagToolButton] {
+        for button in [templateToolButton, imageToolButton, videoToolButton, quoteToolButton, locationToolButton, tagToolButton] {
             button.maxSideExpansion = cap
         }
     }
@@ -5407,6 +5509,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         imageUndoButton.isEnabled = !frozen
         imageToolButton.isEnabled = !frozen
         videoToolButton.isEnabled = !frozen
+        templateToolButton.isEnabled = !frozen
         videoItem?.removeButton.isEnabled = !frozen
         videoItem?.retryButton.isEnabled = !frozen
         for item in imageItems {
