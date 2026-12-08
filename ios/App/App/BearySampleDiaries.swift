@@ -1,0 +1,115 @@
+import Foundation
+import UIKit
+
+/// 默认示例日记（新手教程，feature/sample-diaries）。
+///
+/// 只在第一次打开、且本地游客桶（−1）一篇日记都没有时出现，老用户不受影响。
+/// 3 篇日期错开在首次打开当天／前一天／大前天，时间线上自然排开。
+/// 播种完就是普通本地日记：不打示例标记、不进统计／同步另册、不走一键清空，
+/// 要删走正常删除进回收站；局域网同步按普通本地日记走。
+/// 本文件只编进 App target，不进 BearyCoreTests（它引 SessionManager／
+/// BearyEntrySyncStore，测试 target 不含这些文件，见 #938 教训）。
+enum BearySampleDiaries {
+
+    /// 只跑一次的标记：置位后不再播种；示例删掉后也不再重建。
+    static let seededKey = "beary.sampleDiaries.seeded"
+
+    /// 游客本地桶 id（编辑器／草稿同款：未登录时 currentUser?.id ?? -1）。
+    static let guestAccountId = -1
+
+    /// 第二篇配图的本地 key 前缀：bundle: 后跟 main bundle 里的图片名。
+    /// 卡片／详情／九宫格／灯箱渲染处遇此前缀直接读 bundle 图，不走服务端 URL。
+    static let bundleImagePrefix = "bundle:"
+    static let bundleImageKey = "bundle:sample-diary-photo"
+
+    /// bundle: key → 本地图；非此前缀返回 nil。
+    static func bundledImage(forKey key: String) -> UIImage? {
+        guard key.hasPrefix(bundleImagePrefix) else { return nil }
+        let name = String(key.dropFirst(bundleImagePrefix.count))
+        guard !name.isEmpty else { return nil }
+        return UIImage(named: name)
+    }
+
+    /// 首次打开播种：仅游客、标记未置、−1 桶空时写 3 篇。
+    /// 调用方（时间线 loadTimelineCachedOrRefresh）在读缓存前调一次；
+    /// 幂等，重复调用直接返回。3 篇小 JSON 写盘只在首次打开发生一次。
+    static func ensureSeededIfNeeded() {
+        guard SessionManager.shared.currentUser == nil else { return }
+        guard !UserDefaults.standard.bool(forKey: seededKey) else { return }
+        let existing = BearyEntrySyncStore.loadReadableEntries(accountId: guestAccountId)
+        guard existing == nil || existing?.isEmpty == true else { return }
+        let now = Date()
+        let calendar = Calendar.current
+        let tzName = TimeZone.current.identifier
+        let specs: [(id: String, daysAgo: Int, titleKey: String, bodyKey: String, tagsKey: String?, images: [String]?, locationKey: String?)] = [
+            ("sample-1", 0, "sample.1.title", "sample.1.body", nil, nil, nil),
+            ("sample-2", 1, "sample.2.title", "sample.2.body", "sample.2.tags", [bundleImageKey], "sample.2.location"),
+            ("sample-3", 2, "sample.3.title", "sample.3.body", "sample.3.tags", nil, nil),
+        ]
+        var seeded = false
+        for spec in specs {
+            guard let day = calendar.date(byAdding: .day, value: -spec.daysAgo, to: now) else { continue }
+            let ms = Int(day.timeIntervalSince1970 * 1000)
+            // 标签／地点／作者名同样走 catalog（i18n-guard：新增行中文一律进 xcstrings，
+            // 标签以 | 分隔存一条 key、按 | 拆回数组）。
+            let tags = spec.tagsKey.map { NSLocalizedString($0, comment: "").split(separator: "|").map(String.init) }
+            let locationName = spec.locationKey.map { NSLocalizedString($0, comment: "") }
+            guard let entry = makeEntry(
+                id: spec.id,
+                authorName: NSLocalizedString("sample.author.name", comment: ""),
+                title: NSLocalizedString(spec.titleKey, comment: ""),
+                body: NSLocalizedString(spec.bodyKey, comment: ""),
+                createdAtMs: ms,
+                tzName: tzName,
+                tags: tags,
+                images: spec.images,
+                locationName: locationName
+            ) else { continue }
+            if BearyEntrySyncStore.upsertEntry(accountId: guestAccountId, entry: entry) {
+                seeded = true
+            }
+        }
+        if seeded {
+            UserDefaults.standard.set(true, forKey: seededKey)
+        }
+    }
+
+    /// 本地 −1 桶里的日记（按创建时间倒序）；无日记时返回空数组。
+    static func localGuestEntries() -> [Entry] {
+        let all = BearyEntrySyncStore.loadReadableEntries(accountId: guestAccountId) ?? []
+        return all.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+    }
+
+    /// 用服务端同款 snake_case 解码造一篇示例（字段缺失即 nil，与旧行同款）。
+    /// is_mine: true——示例篇就是本人的日记，作者判定（isMine／authorId）与
+    /// 正常自有日记走同一套门，删除／编辑／回应都不另开特例。
+    private static func makeEntry(
+        id: String,
+        authorName: String,
+        title: String,
+        body: String,
+        createdAtMs: Int,
+        tzName: String,
+        tags: [String]?,
+        images: [String]?,
+        locationName: String?
+    ) -> Entry? {
+        var dict: [String: Any] = [
+            "id": id,
+            "author_id": guestAccountId,
+            "author_name": authorName,
+            "title": title,
+            "content": body,
+            "created_at": createdAtMs,
+            "publish_at": createdAtMs,
+            "tz_name": tzName,
+            "visibility": "private",
+            "is_mine": true,
+        ]
+        if let tags = tags { dict["tags"] = tags }
+        if let images = images { dict["images"] = images }
+        if let locationName = locationName { dict["location_name"] = locationName }
+        guard let data = try? JSONSerialization.data(withJSONObject: dict, options: []) else { return nil }
+        return try? BearyJSON.decoder.decode(Entry.self, from: data)
+    }
+}

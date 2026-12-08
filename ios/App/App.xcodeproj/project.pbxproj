@@ -18,6 +18,7 @@
 		E62E1D3165F7930CF044FD16 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 471835DB5BDE5F7ECC34A331 /* AppIcon.icon */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		147711CB4F24122B8270E75F /* BearyCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */; };
+		BA3F5E5D71FCD1DE5EC32EC8 /* BearySampleDiaries.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63F0D2A36DBF483901F63C49 /* BearySampleDiaries.swift */; };
 		EE8168E1B5225DD7E3877F3B /* BearySyncTestHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BFB373405BA6CF231670C3B /* BearySyncTestHelpers.swift */; };
 		49F9088AA0BEE72A92CEA33D /* BearyBeijingDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */; };
 		649D01DBF721A0947AC482C9 /* BearyEntrySyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF9342D327334807DB97719 /* BearyEntrySyncStore.swift */; };
@@ -233,6 +234,7 @@
 		D237566290B7035BF1928EB8 /* canada-poster.png in Resources */ = {isa = PBXBuildFile; fileRef = B80A1FE89536993709074D35 /* canada-poster.png */; };
 		0CDBFAF1BD16A7D96367D9AA /* korea-poster.png in Resources */ = {isa = PBXBuildFile; fileRef = C122ACFC0449BFB0CD560F16 /* korea-poster.png */; };
 		E195462EA07695771B3C456A /* china-depth.png in Resources */ = {isa = PBXBuildFile; fileRef = 30B9BE4B1A189F1C3036A24B /* china-depth.png */; };
+		FCFF91007C8414CECF054DDE /* sample-diary-photo.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 5504CC9426EF8A0D1B8E410A /* sample-diary-photo.jpg */; };
 		0804FD06C2B72198488BD522 /* usa-depth.png in Resources */ = {isa = PBXBuildFile; fileRef = 1EE7FA01AEFC0B5C394BC29F /* usa-depth.png */; };
 		CA5EE08874CB2253D5FC3F69 /* japan-depth.png in Resources */ = {isa = PBXBuildFile; fileRef = 81F460D717BD906DBBF8CBA3 /* japan-depth.png */; };
 		A2CB1D4E382EED3BF5A8EE7E /* germany-depth.png in Resources */ = {isa = PBXBuildFile; fileRef = 78C6A4971A877FDBD8E0653A /* germany-depth.png */; };
@@ -846,6 +848,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		63F0D2A36DBF483901F63C49 /* BearySampleDiaries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySampleDiaries.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		1E35E2E363DA1FD3B0941CE4 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -1612,6 +1615,7 @@
 		1DCAE350797C49190DB1219A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		57F89387A3DEE1D7FAB41EA3 /* BearyWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BearyWidget.entitlements; sourceTree = "<group>"; };
 		5A4E69B83441E8B29B21503B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		5504CC9426EF8A0D1B8E410A /* sample-diary-photo.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = sample-diary-photo.jpg; sourceTree = "<group>"; };
 		D337B057B64881D42849F6C7 /* BearyWidget.appex */ = {isa = PBXFileReference; explicitFileType = "com.apple.product-type.app-extension"; includeInIndex = 0; path = BearyWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		2A0611D58A9DC2D1FB1B26C0 /* BearyDiaryShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryShare.swift; sourceTree = "<group>"; };
 		5A464AE9C1C1446DB2B594BF /* BearyScreenshotTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BearyScreenshotTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -1680,6 +1684,7 @@
 			children = (
 				073AE0417A7BFF6FD0034CE0 /* BearyEmotePlayer.swift */,
 				5F509C857697461EBD1A11F9 /* BearyEntryImageViewerViewController.swift */,
+				63F0D2A36DBF483901F63C49 /* BearySampleDiaries.swift */,
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				86D18B2BF4591827760F0894 /* BearyNavigator.swift */,
 				EB603D97ED6DBB5EB3F8E3B8 /* SessionManager.swift */,
@@ -2197,6 +2202,7 @@
 				09BE35068F129E58BDCF4D1B /* puzzlepiecesclick.json */,
 				4840FB5C85C28A80E88DD3BF /* redenvelope.json */,
 				316926AE872CC38EE76570BB /* redenvelope_dark.json */,
+				5504CC9426EF8A0D1B8E410A /* sample-diary-photo.jpg */,
 				A3DDB7D17D637762FDB79C2B /* sesameyuanxiaosplit_dark.json */,
 				F1EE7A28121D986A5286F8D7 /* sesameyuanxiaosplit.json */,
 				2B6EB9CDF1ECD43745F47B64 /* scarecrow_dark.json */,
@@ -2965,6 +2971,7 @@
 				1F894493A406307E6AE35D22 /* puzzlepiecesclick.json in Resources */,
 				61E40ACBCC58BCE5D6E08F39 /* redenvelope.json in Resources */,
 				760F6189BEA1FA83180ABE65 /* redenvelope_dark.json in Resources */,
+				FCFF91007C8414CECF054DDE /* sample-diary-photo.jpg in Resources */,
 				1EF297861773D28377B28DB9 /* sesameyuanxiaosplit_dark.json in Resources */,
 				F552F093F41A7072D07027FB /* sesameyuanxiaosplit.json in Resources */,
 				81A966DB64EB3B629593DA57 /* scarecrow_dark.json in Resources */,
@@ -3204,6 +3211,7 @@
 				79F247252364A4DF73EEBDA2 /* BearyEmotePlayer.swift in Sources */,
 				99060793831946979576E79C /* BearyEntryImageViewerViewController.swift in Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
+				BA3F5E5D71FCD1DE5EC32EC8 /* BearySampleDiaries.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				FCE851521BDA875B32CD7A84 /* BearyNavigator.swift in Sources */,
 				0A5C1A516A0841A9DBC6A722 /* SessionManager.swift in Sources */,
