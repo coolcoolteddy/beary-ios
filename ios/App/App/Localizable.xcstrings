@@ -68,4 +68,5 @@
 "template.preset.travel.name":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Travel log"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"旅行记录"}}}},
 "template.preset.weekly.body":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"What I did this week\n\nWhat went well\n\nWhat to improve next week"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这周做了什么\n\n做得好的\n\n下周想改进的"}}}},
 "template.preset.weekly.name":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Weekly review"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"每周复盘"}}}},
-"template.saved.toast":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Saved as template"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已存为模板"}}}}},"version":"1.0"}
+"template.saved.toast":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Saved as template"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已存为模板"}}}},
+"settings.image_layout.carousel":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Carousel"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"轮播"}}}}},"version":"1.0"}

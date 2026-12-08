@@ -2669,8 +2669,8 @@ final class BearySettingsViewController: UIViewController {
         let notificationButton = UIButton(type: .custom)
         notificationButton.accessibilityLabel = "通知"
         notificationButton.addTarget(self, action: #selector(openNotificationSettingsPage), for: .touchUpInside)
-        // 图片排版行：点开选横列／九宫格（2026-12-07 Li 定全局生效，多图日记
-        // 含老篇一律按此档排版）；图标用官方包的网格 icon_grid。
+        // 图片排版行：点开选横列／九宫格／轮播（2026-12-07 Li 定全局生效，多图日记
+        // 含老篇一律按此档排版；轮播档 2026-12-07 Li 定加）；图标用官方包的网格 icon_grid。
         let imageLayoutDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         imageLayoutDetail.text = imageLayoutRowDetailText()
         imageLayoutDetailLabel = imageLayoutDetail
@@ -2711,15 +2711,16 @@ final class BearySettingsViewController: UIViewController {
         }
     }
 
-    /// 图片排版行尾文案（与选择器选项同词：横列／九宫格）。
+    /// 图片排版行尾文案（与选择器选项同词：横列／九宫格／轮播）。
     private func imageLayoutRowDetailText() -> String {
         switch BearyImageLayout.current {
         case .row: return NSLocalizedString("settings.image_layout.row", comment: "")
         case .grid: return NSLocalizedString("settings.image_layout.grid", comment: "")
+        case .carousel: return NSLocalizedString("settings.image_layout.carousel", comment: "")
         }
     }
 
-    /// 图片排版选择器（横列／九宫格两档，高画质图片行同款 BearyConfirmSheet；
+    /// 图片排版选择器（横列／九宫格／轮播三档，高画质图片行同款 BearyConfirmSheet；
     /// 选完写档发广播，各页当场重刷，行尾文案同步更新）。
     @objc private func imageLayoutRowTapped() {
         let current = BearyImageLayout.current
@@ -2732,6 +2733,10 @@ final class BearySettingsViewController: UIViewController {
                 BearyImageLayout.setCurrent(.grid)
                 self?.imageLayoutDetailLabel?.text = self?.imageLayoutRowDetailText()
             }, isSelected: current == .grid),
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.image_layout.carousel", comment: ""), style: .default, handler: { [weak self] in
+                BearyImageLayout.setCurrent(.carousel)
+                self?.imageLayoutDetailLabel?.text = self?.imageLayoutRowDetailText()
+            }, isSelected: current == .carousel),
         ]
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.image_layout.title", comment: ""), message: NSLocalizedString("settings.image_layout.choose_message", comment: ""), actions: actions)
     }

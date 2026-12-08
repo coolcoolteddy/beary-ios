@@ -218,6 +218,191 @@ final class BearyImageStripPinch {
     }
 }
 
+/// 轮播圆点行（图片排版第三档「轮播」）：直径 6pt、间距 6pt、行高 16pt
+/// （圆点 6＋上下各 5），当前页墨色、其余灰；纯指示，不可点按、不进无障碍。
+/// 调用方把它放进正文栈、紧贴图片条下方，隐藏时栈自动塌掉不占位。
+/// App 内此前无分页圆点样式，本处即最简小圆点（无 UIPageControl 可复用）。
+final class BearyImageCarouselDotsView: UIView {
+    static let dotDiameter: CGFloat = 6
+    static let dotSpacing: CGFloat = 6
+    static let rowHeight: CGFloat = BearySpace.lg
+
+    private let stack = UIStackView()
+    private var dots: [UIView] = []
+    private var dotCount = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        isHidden = true
+        isAccessibilityElement = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .horizontal
+        stack.spacing = Self.dotSpacing
+        stack.alignment = .center
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: Self.rowHeight),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(count: Int, current: Int) {
+        if count != dotCount {
+            dotCount = count
+            for dot in dots { dot.removeFromSuperview() }
+            dots = (0..<count).map { _ in
+                let dot = UIView()
+                dot.translatesAutoresizingMaskIntoConstraints = false
+                dot.isAccessibilityElement = false
+                NSLayoutConstraint.activate([
+                    dot.widthAnchor.constraint(equalToConstant: Self.dotDiameter),
+                    dot.heightAnchor.constraint(equalToConstant: Self.dotDiameter),
+                ])
+                stack.addArrangedSubview(dot)
+                return dot
+            }
+        }
+        for (index, dot) in dots.enumerated() {
+            dot.backgroundColor = index == current ? BearyColors.ink : BearyColors.gray.withAlphaComponent(0.35)
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for dot in dots { dot.layer.cornerRadius = dot.bounds.height / 2 }
+    }
+}
+
+/// 图片轮播控制器（图片排版第三档「轮播」，2026-12-07 Li 定）：多图日记
+/// 一次只显示一张、撑满卡片宽，左右横滑切图，下方小圆点指示当前页。
+/// 复用现有图片条（槽位池、加载／重试／实况／点按进灯箱一字不动）：
+/// 轮播档只把条改成整页滚动（isPagingEnabled＋槽宽＝条宽＋间距 0）。
+/// 跟手：正常走滚动视图原生 paging（1:1 跟手、松手过半切、没过弹回、
+/// 同向快甩也切）；减动效时禁滚动、改平移手势离散切（拖动过程不动，
+/// 松手过半页才切，直接落终值）。单图不进轮播（无圆点、不横滑）。
+/// 卡片／详情／时间线三处同款。调用方在 render 时按档开关，
+/// 在 layoutSubviews 里调 syncLayout 同步槽宽与偏移。
+final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
+    /// 图片条→圆点行间距。
+    static let dotsTopSpacing: CGFloat = BearySpace.sm
+
+    private(set) var isActive = false
+    private weak var scrollView: UIScrollView?
+    private weak var dotsView: BearyImageCarouselDotsView?
+    private var pageCount = 0
+    private var currentPage = 0
+    private var panStartPage = 0
+    private var lastPageWidth: CGFloat = 0
+    private var applyPageWidth: ((CGFloat) -> Void)?
+    private var reduceMotionPan: UIPanGestureRecognizer?
+
+    /// 开启轮播：条改整页滚动、圆点显；同条同页数时保持当前页，其余置 0。
+    func activate(scrollView: UIScrollView, pageCount: Int, dotsView: BearyImageCarouselDotsView, applyPageWidth: @escaping (CGFloat) -> Void) {
+        let keepPage = isActive && self.scrollView === scrollView && self.pageCount == pageCount
+        self.scrollView = scrollView
+        self.dotsView = dotsView
+        self.pageCount = pageCount
+        self.applyPageWidth = applyPageWidth
+        if !keepPage { currentPage = 0 }
+        isActive = true
+        scrollView.isPagingEnabled = true
+        dotsView.isHidden = false
+        dotsView.configure(count: pageCount, current: currentPage)
+        installReduceMotionPan(on: scrollView)
+        refreshMotionMode()
+        syncLayout()
+    }
+
+    /// 关闭轮播：条回横向自由滚动、圆点藏、页码归零。
+    func deactivate(scrollView: UIScrollView) {
+        guard isActive, self.scrollView === scrollView else { return }
+        isActive = false
+        currentPage = 0
+        lastPageWidth = 0
+        scrollView.isPagingEnabled = false
+        scrollView.isScrollEnabled = true
+        reduceMotionPan?.isEnabled = false
+        dotsView?.isHidden = true
+        self.scrollView = nil
+        self.dotsView = nil
+        self.applyPageWidth = nil
+    }
+
+    /// 布局落位／旋转后同步：条宽变了才重设槽宽与偏移（宽不变不动，
+    /// 避免与进行中的拖拽打架）。
+    func syncLayout() {
+        guard isActive, let scrollView = scrollView, scrollView.bounds.width > 0 else { return }
+        refreshMotionMode()
+        let width = scrollView.bounds.width
+        guard width != lastPageWidth else { return }
+        lastPageWidth = width
+        applyPageWidth?(width)
+        scrollView.layoutIfNeeded()
+        scrollView.setContentOffset(CGPoint(x: width * CGFloat(currentPage), y: 0), animated: false)
+    }
+
+    /// 滚动回调：按偏移更新当前页与圆点（调用方须把图片条的 delegate 指过来）。
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard isActive, scrollView === self.scrollView, scrollView.bounds.width > 0 else { return }
+        let page = max(0, min(pageCount - 1, Int(round(scrollView.contentOffset.x / scrollView.bounds.width))))
+        guard page != currentPage else { return }
+        currentPage = page
+        dotsView?.configure(count: pageCount, current: currentPage)
+    }
+
+    private func refreshMotionMode() {
+        guard let scrollView = scrollView else { return }
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        scrollView.isScrollEnabled = !reduceMotion
+        reduceMotionPan?.isEnabled = reduceMotion
+    }
+
+    private func installReduceMotionPan(on scrollView: UIScrollView) {
+        if reduceMotionPan == nil {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(reduceMotionPanChanged(_:)))
+            pan.delegate = self
+            reduceMotionPan = pan
+            scrollView.addGestureRecognizer(pan)
+        }
+        refreshMotionMode()
+    }
+
+    @objc private func reduceMotionPanChanged(_ pan: UIPanGestureRecognizer) {
+        guard isActive, let scrollView = scrollView, scrollView.bounds.width > 0 else { return }
+        switch pan.state {
+        case .began:
+            panStartPage = currentPage
+        case .ended, .cancelled:
+            let width = scrollView.bounds.width
+            let delta = pan.translation(in: scrollView).x
+            var target = panStartPage
+            if delta <= -width / 2, panStartPage < pageCount - 1 { target = panStartPage + 1 }
+            else if delta >= width / 2, panStartPage > 0 { target = panStartPage - 1 }
+            goToPage(target, in: scrollView)
+        default:
+            break
+        }
+    }
+
+    private func goToPage(_ page: Int, in scrollView: UIScrollView) {
+        currentPage = page
+        dotsView?.configure(count: pageCount, current: currentPage)
+        scrollView.setContentOffset(CGPoint(x: scrollView.bounds.width * CGFloat(page), y: 0), animated: false)
+    }
+
+    // MARK: - UIGestureRecognizerDelegate
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === reduceMotionPan, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        let velocity = pan.velocity(in: pan.view)
+        return abs(velocity.x) > abs(velocity.y)
+    }
+}
+
 
 /// 经 bearySetImage 的 onFailure 钩子加载：失败（取消除外，复用取消不算失败）时亮重试图标。
 /// blurUp=true 时走模糊到清晰（32px 小图占位 → 原图 1.04→1 缩放淡入），
@@ -1364,7 +1549,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 标题已移到头行栈作者行上方（展示审计 G4-10），不在此栈。
     private lazy var bodyStack: BearyPassThroughStackView = {
         quoteView.translatesAutoresizingMaskIntoConstraints = false
-        let st = BearyPassThroughStackView(arrangedSubviews: [contentLabel, foldButton, videoPlayerView, imagesScrollView, inlineGridView, quoteView, locationStack, tagsScrollView, actionStack, emoteFlowView])
+        let st = BearyPassThroughStackView(arrangedSubviews: [contentLabel, foldButton, videoPlayerView, imagesScrollView, carouselDotsView, inlineGridView, quoteView, locationStack, tagsScrollView, actionStack, emoteFlowView])
         // 清单 18：中间栈透传回应行扩后热区（只认 emoteFlowView 内钮，其他行不动）。
         st.passThroughRoot = emoteFlowView
         st.translatesAutoresizingMaskIntoConstraints = false
@@ -1458,6 +1643,13 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 单图捏合缩放不在此改动范围。状态机见共享 BearyImageStripPinch（本文件顶部）。
     private let stripPinch = BearyImageStripPinch()
 
+    /// 轮播圆点行（图片排版第三档）：放进 bodyStack、紧贴图片条下方；
+    /// 只在轮播档多图时显，隐藏时栈自动塌掉不占位。
+    private lazy var carouselDotsView = BearyImageCarouselDotsView()
+
+    /// 图片轮播控制器（卡片／详情／时间线同款，状态机见本文件顶部）。
+    private let imageCarousel = BearyImageCarousel()
+
     private func installImageStripPinch() {
         stripPinch.install(target: self, action: #selector(imageStripPinched(_:)), delegate: self, on: imagesScrollView)
     }
@@ -1484,6 +1676,8 @@ class BearyDiaryCardCell: UITableViewCell {
     }
 
     @objc private func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
+        // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。
+        guard !imageCarousel.isActive else { return }
         stripPinch.handle(gesture, slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView, visibleCount: imageSlots.filter { !$0.isHidden }.count, settleDuration: BearyMotion.normal)
     }
 
@@ -1548,6 +1742,7 @@ class BearyDiaryCardCell: UITableViewCell {
             imageSlotRetryButtons.append(retry)
             imageSlots.append(slot)
         }
+        imagesScrollView.delegate = self
         installImageStripPinch()
     }
 
@@ -1780,6 +1975,8 @@ class BearyDiaryCardCell: UITableViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
+        imageCarousel.syncLayout()
         // 回应行高随 flow 实测走（两模式）；折叠判定以实测行宽为准，初次
         // configure 时 cell 宽可能尚未落位（用屏宽估算），布局落位后若溢出
         // 结论变了，在此纠正一次（结论稳定后不再变动，不会往复）。
@@ -1897,6 +2094,7 @@ class BearyDiaryCardCell: UITableViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         resetImageStripPinch()
+        imageCarousel.deactivate(scrollView: imagesScrollView)
         // iCity 举报退场动画只动 contentView（alpha/transform），复用时复位，防残留到下一行。
         contentView.alpha = 1
         contentView.transform = .identity
@@ -2158,6 +2356,8 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 小图／原图两次回调收敛在同一值。复用守卫：槽位须仍属本 key，
     /// 换篇／换图后的迟到回调直接丢弃。
     private func applyStripWidthCorrection(imageIndex: Int, imageKey: String, image: UIImage) {
+        // 轮播档不按图宽纠槽宽（槽恒为整页宽，图到后也不改）。
+        guard !imageCarousel.isActive else { return }
         guard imageIndex >= 0, imageIndex < currentImageKeys.count,
               currentImageKeys[imageIndex] == imageKey,
               imageIndex < imageSlotWidthConstraints.count else { return }
@@ -2238,7 +2438,9 @@ class BearyDiaryCardCell: UITableViewCell {
         // 图片→定位 12（ChatGPT 间距跟进）：图片条与定位行中间隔着引用卡，
         // 两段相邻间距（图片→引用、引用→定位）各取 12（天气已并进定位行）；
         // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
-        bodyStack.setCustomSpacing(12, after: imagesScrollView)
+        // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
+        bodyStack.setCustomSpacing(imageCarousel.isActive ? BearyImageCarousel.dotsTopSpacing : BearySpace.md, after: imagesScrollView)
+        bodyStack.setCustomSpacing(BearySpace.md, after: carouselDotsView)
         bodyStack.setCustomSpacing(12, after: inlineGridView)
         bodyStack.setCustomSpacing(12, after: quoteView)
         // 批 E：位置行→标签行 12；标签行→操作行 14（标签完整版 2026-11-18）；
@@ -2650,12 +2852,15 @@ class BearyDiaryCardCell: UITableViewCell {
         let keys = Array(keys.filter { BearyGIF.isInlineImageKey($0, content: currentEntry?.content ?? "", title: currentEntry?.title ?? "") == false }.prefix(9))
         currentImageKeys = keys
         // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
-        // 3×3 网格，不走横向图片条；单图不受影响，仍走图片条。
+        // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
+        // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
         let useGrid = BearyImageLayout.current == .grid && keys.count > 1
+        let useCarousel = BearyImageLayout.current == .carousel && keys.count > 1
         inlineGridView.isHidden = !useGrid
         if useGrid {
             imagesScrollView.isHidden = true
             imageHeightConstraint?.constant = 0
+            imageCarousel.deactivate(scrollView: imagesScrollView)
             inlineGridView.configure(imageKeys: keys)
             return
         }
@@ -2663,6 +2868,7 @@ class BearyDiaryCardCell: UITableViewCell {
         if keys.isEmpty {
             imagesScrollView.isHidden = true
             imageHeightConstraint?.constant = 0
+            imageCarousel.deactivate(scrollView: imagesScrollView)
             for (slotIndex, slot) in imageSlots.enumerated() {
                 slot.bearySetImage(url: nil)
                 slot.isHidden = true
@@ -2676,6 +2882,15 @@ class BearyDiaryCardCell: UITableViewCell {
         }
         imagesScrollView.isHidden = false
         imageHeightConstraint?.constant = BearyImageStrip.height
+        // 轮播档：条改整页滚动、槽间距 0；横列档：整页滚动关（间距 8 由顶部
+        // resetImageStripPinch 恢复）。槽宽：轮播＝条宽（未落位先按条宽估），横列＝按图宽高比。
+        let pageWidth = imagesScrollView.bounds.width
+        if useCarousel {
+            imagesScrollView.isPagingEnabled = true
+            imagesStack.spacing = 0
+        } else {
+            imagesScrollView.isPagingEnabled = false
+        }
         for (imageIndex, imageKey) in keys.enumerated() {
             // 详情侧同款守卫：槽位池、重试钮池、宽约束池须同下标，任一池短了都跳过该图、不下标越界。
             guard imageIndex < imageSlots.count, imageIndex < imageSlotRetryButtons.count,
@@ -2683,6 +2898,7 @@ class BearyDiaryCardCell: UITableViewCell {
             let slot = imageSlots[imageIndex]
             slot.tag = imageIndex
             let strip = bearyStripWidth(forKey: imageKey, dims: dims, height: BearyImageStrip.height)
+            let slotWidth = useCarousel ? (pageWidth > 0 ? pageWidth : strip) : strip
             // 卡片糊修复：216 条直接走全尺寸图——缩略图长边只有 480px，
             // 3× 机上宽图条要 1438px，缩略图拉大 3 倍必糊；全尺寸 1600px 够用。
             // 图到后按实测尺寸纠宽（imgDims 恒 nil，初宽恒 280 会裁竖图）；
@@ -2690,10 +2906,10 @@ class BearyDiaryCardCell: UITableViewCell {
             // 流量节省程序开、或当前网络是弱网档（蜂窝／低数据模式）时
             // 只加载缩略图、不加载原图（画质下降换流量），点开大图才加载原图；
             // blurUp 也随之关掉（否则 blurUp 会接着拉原图）。
-            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: BearyConnectivity.shouldLoadThumbnailOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: strip * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly, onSuccess: { [weak self] image in
+            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: BearyConnectivity.shouldLoadThumbnailOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly, onSuccess: { [weak self] image in
                 self?.applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: image)
             })
-            imageSlotWidthConstraints[imageIndex].constant = strip
+            imageSlotWidthConstraints[imageIndex].constant = slotWidth
             if let shownImage = slot.image {
                 applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: shownImage)
             }
@@ -2709,6 +2925,16 @@ class BearyDiaryCardCell: UITableViewCell {
                 imageSlotRetryButtons[retryIndex].retryURL = nil
             }
             setLiveOverlay(index: retryIndex, staticKey: nil, liveKey: nil)
+        }
+        if useCarousel {
+            imageCarousel.activate(scrollView: imagesScrollView, pageCount: keys.count, dotsView: carouselDotsView) { [weak self] width in
+                guard let self = self else { return }
+                for index in 0..<keys.count where index < self.imageSlotWidthConstraints.count {
+                    self.imageSlotWidthConstraints[index].constant = width
+                }
+            }
+        } else {
+            imageCarousel.deactivate(scrollView: imagesScrollView)
         }
     }
 
@@ -4621,6 +4847,13 @@ extension BearyDiaryCardCell {
     }
 }
 
+extension BearyDiaryCardCell: UIScrollViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === imagesScrollView else { return }
+        imageCarousel.scrollViewDidScroll(scrollView)
+    }
+}
+
 // MARK: - 行高估算（estimatedHeightForRowAt 用）
 //
 // 背景：三处日记列表（首页/个人页/时间线）都用 automaticDimension + 固定
@@ -4757,6 +4990,9 @@ extension BearyDiaryCardCell {
             if BearyImageLayout.current == .grid && imageKeys.count > 1 {
                 // 九宫格档：网格高（与内联视图同一公式，宽取正文列宽 tableWidth−84）+ 间距；单图仍走图片条。
                 height += BearyInlineImageGridView.height(forWidth: max(0, tableWidth - 84), count: imageKeys.count) + 12
+            } else if BearyImageLayout.current == .carousel && imageKeys.count > 1 {
+                // 轮播档：图片条 216＋条→圆点 8＋圆点行 16＋圆点→下行 12；单图仍走图片条。
+                height += BearyImageStrip.height + BearyImageCarousel.dotsTopSpacing + BearyImageCarouselDotsView.rowHeight + BearySpace.md
             } else {
                 height += BearyImageStrip.height + 12                              // 图片条 + 间距
             }

@@ -1264,6 +1264,15 @@ final class BearyTimelineCell: UITableViewCell {
     private var thumbsHeightConstraint: NSLayoutConstraint?
     private weak var cardStackReference: UIStackView?
     private var thumbImageViews: [UIImageView] = []
+    /// 轮播档槽宽约束（与 thumbImageViews 同下标；复用时随缩略图一并清空）。
+    private var thumbWidthConstraints: [NSLayoutConstraint] = []
+
+    /// 轮播圆点行（图片排版第三档）：放进 cardStack、紧贴图片条下方；
+    /// 只在轮播档多图时显，隐藏时栈自动塌掉不占位。
+    private lazy var carouselDotsView = BearyImageCarouselDotsView()
+
+    /// 图片轮播控制器（卡片／详情／时间线同款，状态机见 BearyDiaryCardCell.swift 顶部）。
+    private let imageCarousel = BearyImageCarousel()
 
     /// 内联九宫格（图片排版选九宫格时多图日记直接嵌 3×3 网格，不再走图片条；
     /// 单图不受影响；点格走 onTapImages，与图片条同款签名，VC 开灯箱）。
@@ -1396,6 +1405,7 @@ final class BearyTimelineCell: UITableViewCell {
         thumbsScrollView.translatesAutoresizingMaskIntoConstraints = false
         thumbsScrollView.showsHorizontalScrollIndicator = false
         thumbsScrollView.delaysContentTouches = false
+        thumbsScrollView.delegate = self
         thumbsStack.translatesAutoresizingMaskIntoConstraints = false
         thumbsStack.axis = .horizontal
         // 主图条：网页 tl-item grabrow / 广场卡口径——216 高、间距 8、圆角 12、
@@ -1445,7 +1455,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 批 E 补漏：位置行落点 = 图片条 → 引用卡 → 位置行 → 足行（操作行一带），与卡片
         // “图片条之后、操作行之前”同序；图片条后的动态间距（configure 内按有图
         // 9 / 无图 0）现为图片条→引用卡间距，位置行隐藏时栈自动塌掉不留空行。
-        let cardStack = UIStackView(arrangedSubviews: [metaStack, titleLabel, contentLabel, thumbsScrollView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
+        let cardStack = UIStackView(arrangedSubviews: [metaStack, titleLabel, contentLabel, thumbsScrollView, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
         cardStack.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.spacing = 0
@@ -1457,6 +1467,7 @@ final class BearyTimelineCell: UITableViewCell {
         cardStack.setCustomSpacing(6, after: titleLabel)
         cardStack.setCustomSpacing(14, after: contentLabel)
         cardStack.setCustomSpacing(12, after: thumbsScrollView)
+        cardStack.setCustomSpacing(12, after: carouselDotsView)
         // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
         cardStack.setCustomSpacing(12, after: inlineGridView)
         cardStack.setCustomSpacing(12, after: quoteCard)
@@ -1537,6 +1548,8 @@ final class BearyTimelineCell: UITableViewCell {
     /// 不改约束、不碰滚动回调；isHidden 不变时不重复写，避免布局循环。
     override func layoutSubviews() {
         super.layoutSubviews()
+        // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
+        imageCarousel.syncLayout()
         // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
         refreshGIFOverlays()
         // 虚线边框不再在此手工重画 path：BearyDashedBorderView 自身按
@@ -1687,11 +1700,13 @@ final class BearyTimelineCell: UITableViewCell {
         quoteCard.clear()
         quoteCard.isHidden = true
         pillIconView.image = nil
+        imageCarousel.deactivate(scrollView: thumbsScrollView)
         for imageView in thumbImageViews {
             imageView.bearySetImage(url: nil)
             imageView.removeFromSuperview()
         }
         thumbImageViews = []
+        thumbWidthConstraints = []
         for arranged in footStack.arrangedSubviews {
             footStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
@@ -1809,6 +1824,8 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     @objc private func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
+        // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。
+        guard !imageCarousel.isActive else { return }
         stripPinch.handle(gesture, slots: thumbImageViews, stack: thumbsStack, scrollView: thumbsScrollView, visibleCount: thumbImageViews.count, settleDuration: BearyMotion.normal)
     }
 
@@ -1981,12 +1998,16 @@ final class BearyTimelineCell: UITableViewCell {
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
         resetImageStripPinch()
         // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
-        // 3×3 网格，不走横向图片条；单图不受影响，仍走图片条。
+        // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
+        // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
         let useGrid = BearyImageLayout.current == .grid && imageKeys.count > 1
+        let useCarousel = BearyImageLayout.current == .carousel && imageKeys.count > 1
         inlineGridView.isHidden = !useGrid
         thumbsScrollView.isHidden = useGrid || imageKeys.isEmpty
         thumbsHeightConstraint?.constant = (useGrid || imageKeys.isEmpty) ? 0 : BearyImageStrip.height
-        cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : 12, after: thumbsScrollView)
+        // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
+        cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : (useCarousel ? BearyImageCarousel.dotsTopSpacing : 12), after: thumbsScrollView)
+        cardStackReference?.setCustomSpacing(BearySpace.md, after: carouselDotsView)
         for (thumbIndex, key) in (useGrid ? [] : imageKeys).enumerated() {
             let imageView = UIImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false
@@ -2001,10 +2022,15 @@ final class BearyTimelineCell: UITableViewCell {
             imageView.tag = thumbIndex
             imageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(didTapThumb(_:))))
             thumbsStack.addArrangedSubview(imageView)
-            // 216 图片条：宽按原图宽高比定（广场 bearyStripWidth 同口径），高固定 216。
+            // 216 图片条：宽按原图宽高比定（广场 bearyStripWidth 同口径），高固定 216；
+            // 轮播档槽宽＝条宽（未落位先按条宽估，layoutSubviews 里同步）。
             let strip = bearyStripWidth(forKey: key, dims: entry.imgDims, height: BearyImageStrip.height)
+            let pageWidth = thumbsScrollView.bounds.width
+            let slotWidth = useCarousel ? (pageWidth > 0 ? pageWidth : strip) : strip
+            let widthConstraint = imageView.widthAnchor.constraint(equalToConstant: slotWidth)
+            thumbWidthConstraints.append(widthConstraint)
             NSLayoutConstraint.activate([
-                imageView.widthAnchor.constraint(equalToConstant: strip),
+                widthConstraint,
                 imageView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
             ])
             thumbImageViews.append(imageView)
@@ -2023,8 +2049,21 @@ final class BearyTimelineCell: UITableViewCell {
             // 在当前网络拉原图时只加载缩略图；blurUp 也随之关掉（否则
             // blurUp 会接着拉原图）；「关闭」档点开大图也不拉原图。
             if let url = BearyImageURLs.imageURL(key: key, thumb: BearyConnectivity.shouldLoadThumbnailOnly) {
-                bearyFeedLoadImage(into: imageView, url: url, retryButton: thumbRetry, downsampleToWidth: strip * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly)
+                bearyFeedLoadImage(into: imageView, url: url, retryButton: thumbRetry, downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly)
             }
+        }
+        // 轮播档：条改整页滚动、槽间距 0；横列档：整页滚动关（间距 8 由顶部
+        // resetImageStripPinch 恢复）。
+        if useCarousel {
+            thumbsScrollView.isPagingEnabled = true
+            thumbsStack.spacing = 0
+            imageCarousel.activate(scrollView: thumbsScrollView, pageCount: imageKeys.count, dotsView: carouselDotsView) { [weak self] width in
+                guard let self = self else { return }
+                for constraint in self.thumbWidthConstraints { constraint.constant = width }
+            }
+        } else {
+            thumbsScrollView.isPagingEnabled = false
+            imageCarousel.deactivate(scrollView: thumbsScrollView)
         }
         if useGrid {
             inlineGridView.configure(imageKeys: imageKeys)
@@ -2144,6 +2183,13 @@ extension BearyTimelineCell {
     }
 }
 
+
+extension BearyTimelineCell: UIScrollViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === thumbsScrollView else { return }
+        imageCarousel.scrollViewDidScroll(scrollView)
+    }
+}
 
 // MARK: - 时间线页
 
@@ -7040,6 +7086,9 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             if BearyImageLayout.current == .grid && imageKeys.count > 1 {
                 // 九宫格档：网格高（与内联视图同一公式，宽取内容列宽）+ 间距；单图仍走图片条。
                 height += BearyInlineImageGridView.height(forWidth: contentWidth, count: imageKeys.count) + 12
+            } else if BearyImageLayout.current == .carousel && imageKeys.count > 1 {
+                // 轮播档：图片条 216＋条→圆点 8＋圆点行 16＋圆点→下行 12；单图仍走图片条。
+                height += BearyImageStrip.height + BearyImageCarousel.dotsTopSpacing + BearyImageCarouselDotsView.rowHeight + BearySpace.md
             } else {
                 height += BearyImageStrip.height + 12                           // 图片条 + 间距
             }

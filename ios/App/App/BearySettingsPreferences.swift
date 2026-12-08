@@ -105,11 +105,14 @@ enum BearyUploadQuality: String {
 
 /// 图片排版（通用组，2026-12-07 Li 定全局生效）：多图日记在时间线／卡片／
 /// 详情里按此档排版，含以前发的日记。横列＝现行横向图片条；九宫格＝3×3
-/// 网格直接嵌在正文下方。只存本地，不同步服务端；默认横列。
-/// 切档后发广播，各页当场重刷（时间线／个人页重载行、详情重绘图片区）。
+/// 网格直接嵌在正文下方；轮播＝一次只显示一张、撑满卡片宽，左右横滑切图、
+/// 下方小圆点指示当前页（2026-12-07 Li 定加第三档）。默认横列。
+/// 切档后发广播，各页当场重刷（时间线／个人页重载行、详情重绘图片区）；
+/// 档位经 BearySettingsSync 同步（服务端白名单已含 beary_image_layout）。
 enum BearyImageLayout: String {
     case row = "row"
     case grid = "grid"
+    case carousel = "carousel"
 
     private static let key = "beary_image_layout"
     static let didChangeNotification = Notification.Name("bearyImageLayoutDidChange")
@@ -123,6 +126,7 @@ enum BearyImageLayout: String {
     static func setCurrent(_ value: BearyImageLayout) {
         guard value != current else { return }
         UserDefaults.standard.set(value.rawValue, forKey: key)
+        BearySettingsSync.shared.noteLocalChange(key: key)
         NotificationCenter.default.post(name: didChangeNotification, object: nil)
     }
 }
