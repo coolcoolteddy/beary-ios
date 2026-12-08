@@ -6314,52 +6314,6 @@ enum BearyShareSheet {
     }
 }
 
-/// 审计 E2 第 23 项：确认后请求期的忙碌态。举报/拉黑的确认入口是 UIAlertAction，
-/// 点按后 sheet/alert 即消失、原按钮已不存在，无法在原按钮上挂 spinner；
-/// 故在发起页中央显示既有加载图标（BearyRefreshIconView，旋转）。
-/// 审计 2026-11-02 弹窗组补：在途防重入——spinner 外加一层全屏透明拦截层
-/// （只拦触摸、不画任何东西），请求期内发起页的按钮点按一律被拦住，
-/// 防用户在途重复打开举报/拉黑再发一次请求；请求终结（成功/失败）时
-/// 连拦截层一起移除；不新增弹窗、不改文案、成功失败提示与确认步骤不变。
-private final class BearyFlowBusyBlockerView: UIView {}
-
-enum BearyFlowBusy {
-    static func show(in view: UIView) -> BearyRefreshIconView {
-        let blocker = BearyFlowBusyBlockerView()
-        blocker.backgroundColor = .clear
-        blocker.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(blocker)
-        NSLayoutConstraint.activate([
-            blocker.topAnchor.constraint(equalTo: view.topAnchor),
-            blocker.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            blocker.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            blocker.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
-        let spinner = BearyRefreshIconView()
-        blocker.addSubview(spinner)
-        NSLayoutConstraint.activate([
-            spinner.widthAnchor.constraint(equalToConstant: 20),
-            spinner.heightAnchor.constraint(equalToConstant: 20),
-            spinner.centerXAnchor.constraint(equalTo: blocker.centerXAnchor),
-            spinner.centerYAnchor.constraint(equalTo: blocker.centerYAnchor),
-        ])
-        spinner.startSpinning()
-        return spinner
-    }
-
-    static func hide(_ spinner: BearyRefreshIconView?) {
-        guard let spinner = spinner else { return }
-        spinner.stopSpinning()
-        // spinner 挂在拦截层里：连层一起移除，恢复发起页触摸；旧路径
-        // （spinner 直接挂发起页）则只移除 spinner 本身。
-        if spinner.superview is BearyFlowBusyBlockerView {
-            spinner.superview?.removeFromSuperview()
-        } else {
-            spinner.removeFromSuperview()
-        }
-    }
-}
-
 
 
 // MARK: - 引用规则简化（2026-10-31 Li 定版，网页端+后端已部署，App 端本批落地）
