@@ -328,7 +328,6 @@ final class BearyChromeViewController: UIViewController {
     /// Plus 页 modal 的 EdgeDismiss 强持有（小组件锁态点按经 beary://plus 进页，同款）。
     private var plusPageEdgeDismiss: BearyEdgeDismissController?
     private var editProfileEdgeDismiss: BearyEdgeDismissController?
-    private var userProfileEdgeDismiss: BearyEdgeDismissController?
     /// 日记详情页 modal 的 EdgeDismiss 强持有（见 presentDetail）。
     private var detailEdgeDismiss: BearyEdgeDismissController?
     /// 注册后资料页 modal 的 EdgeDismiss 强持有（见 presentProfileSetupAfterRegistration）。
@@ -503,15 +502,11 @@ final class BearyChromeViewController: UIViewController {
     // 一次性补齐：新页常驻 VC 与桌面式列约束（宽 ≥821 时内容列 600 居中，与 Feed 同口径）。
     private var timelineVC: BearyTimelineViewController?
     private var profileVC: BearyProfileViewController?
-    private var userVC: BearyProfileViewController?
     private var searchVC: BearySearchViewController?
     private var profileGated = false
     /// 账号隔离 2 号：我页建造时绑定的账号 id（ensureProfileVC 写入）。
     /// onUserChanged 以它为准判定是否重建，不再只看 gated 态与当前页。
     private var profileBuiltForUserId: Int?
-    private var userTargetKey: String?
-    private enum UserTarget { case id(Int); case handle(String) }
-    private var pendingUserTarget: UserTarget?
     private struct PageColumn {
         let leading: NSLayoutConstraint
         let trailing: NSLayoutConstraint
@@ -598,14 +593,14 @@ final class BearyChromeViewController: UIViewController {
         case .search: self.showPage(.search)
         case .editor: self.presentComposer()
         case .entry(let entryId): self.gotoEntry(entryId: entryId)
-        // P1-13：目标是本人时走 .me（网页“自己 @ 链直达换址到 /beary/profile”同口径），
-        // 不进 .user 页；同时清掉旧 pendingUserTarget，防 stale 目标日后复用。
+        // P1-13：目标是本人时走 .me（网页“自己 @ 链直达换址到 /beary/profile”同口径）；
+        // 他人主页已删（审计 #4），他人目标一律走 .user 占位页（“用户不存在，请重试”）。
         case .userByHandle(let handle):
-            if self.isSelfUser(userId: nil, handle: handle) { self.pendingUserTarget = nil; self.showPage(.me) }
-            else { self.pendingUserTarget = .handle(handle); self.showPage(.user) }
+            if self.isSelfUser(userId: nil, handle: handle) { self.showPage(.me) }
+            else { self.showPage(.user) }
         case .userById(let userId):
-            if self.isSelfUser(userId: userId, handle: nil) { self.pendingUserTarget = nil; self.showPage(.me) }
-            else { self.pendingUserTarget = .id(userId); self.showPage(.user) }
+            if self.isSelfUser(userId: userId, handle: nil) { self.showPage(.me) }
+            else { self.showPage(.user) }
         case .trash: self.presentTrash()
         case .plus: self.presentPlusPage()
         }
@@ -1188,7 +1183,6 @@ final class BearyChromeViewController: UIViewController {
         }
         return nil
     }
-
 
 
     override func viewDidLoad() {
@@ -1828,7 +1822,6 @@ final class BearyChromeViewController: UIViewController {
     private func applyHeaderTopInsets() {
         timelineVC?.applyHeaderTopInset(visible: true)
         profileVC?.applyHeaderTopInset(visible: false)
-        userVC?.applyHeaderTopInset(visible: false)
         searchVC?.applyHeaderTopInset(visible: false)
     }
 
@@ -1838,8 +1831,8 @@ final class BearyChromeViewController: UIViewController {
         switch page {
         case .timeline: timelineVC?.applyHeaderTopInset(visible: true)
         case .me: profileVC?.applyHeaderTopInset(visible: false)
-        case .user: userVC?.applyHeaderTopInset(visible: false)
         case .search: searchVC?.applyHeaderTopInset(visible: false)
+        case .user: break // 占位页无滚动视图，不发内边距。
         }
     }
 
@@ -2275,8 +2268,6 @@ final class BearyChromeViewController: UIViewController {
     private func stopCoverMotionForLeavingPage(_ page: ContainerPage?) {
         if page == .me {
             profileVC?.pageDidLeave()
-        } else if page == .user {
-            userVC?.pageDidLeave()
         }
     }
 
@@ -2337,10 +2328,6 @@ final class BearyChromeViewController: UIViewController {
         // 不离窗，离页表情必须在这里显式停掉，否则切走的页在后台继续播。
         if previousPage == .timeline {
             timelineVC?.stopVisibleEmotes()
-        } else if previousPage == .me {
-            profileVC?.stopVisibleEmotes()
-        } else if previousPage == .user {
-            userVC?.stopVisibleEmotes()
         }
         // 64 包反馈修：切 tab 离开旧页时统一收键盘——容器切页只改 isHidden，不触发
         // 子页 appearance 回调，搜索页 viewWillDisappear 里的收键盘走不到这里；
@@ -2372,16 +2359,11 @@ final class BearyChromeViewController: UIViewController {
         }
         // A5 返页表情恢复（容器侧）：每页只留一个恢复入口，不双调。
         // 时间线只调上方已有的 pageDidEnter（其内含 resumeVisibleEmotes），
-        // 这里不再另调一次；个人页/他人页无 pageDidEnter，才调 resumeVisibleEmotes
-        //（pageDidReturn 是封面复位，不是表情恢复，与恢复不重复）。
+        // 这里不再另调一次（pageDidReturn 是封面复位，不是表情恢复，与恢复不重复）。
         if page == .me {
-            profileVC?.resumeVisibleEmotes()
             // 批 C（#220 补口）：容器切页只改 isHidden，viewWillAppear 不触发，
             // 封面下拉拉伸态须在这里显式复位（页内 pageDidReturn）。
             profileVC?.pageDidReturn()
-        } else if page == .user {
-            userVC?.resumeVisibleEmotes()
-            userVC?.pageDidReturn()
         } else if page == .search {
             // T3：切回搜索结果页——搜索词与结果行离页时原样保留，这里只恢复
             // 离页时记下的阅读位置（个人页 pageDidReturn 同口径）。
@@ -2459,13 +2441,13 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// 容器页解析：消息/时间线/我/搜索/他人主页走真实现（邀请已改弹窗，不再是容器页）。
+    /// 容器页解析：时间线/我/搜索走真实现；.user 他人主页已删（审计 #4），走占位页。
     private func pageView(for page: ContainerPage) -> UIViewController {
         switch page {
         case .timeline: return ensureTimelineVC()
         case .me: return ensureProfileVC()
         case .search: return ensureSearchVC()
-        case .user: return ensureUserVC()
+        case .user: return ensurePlaceholder(.user)
         default: return ensurePlaceholder(page)
         }
     }
@@ -2786,9 +2768,6 @@ final class BearyChromeViewController: UIViewController {
         vc.onOpenEntry = { [weak self] entry in
             self?.gotoEntryImmediately(entry: entry, source: .profile)
         }
-        vc.onOpenFreshEntry = { [weak self] entry in
-            self?.gotoEntryImmediately(entry: entry, skipSupplement: true, source: .profile)
-        }
         // 照片墙进详情走独立来源（锚点问照片墙要该篇首张照片的视口位置，
         // 而非个人页列表行），见 photosDetailReturnAnchor。
         vc.onOpenEntryFromPhotos = { [weak self] entry in
@@ -2797,8 +2776,8 @@ final class BearyChromeViewController: UIViewController {
         vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
         // 审查 G16：地图空态「写一篇带定位的日记」开编辑器（经个人页转发）。
         vc.onCompose = { [weak self] in self?.presentComposer() }
-        // 收尾接线：返回/退出/编辑资料/齿轮菜单/行内互动（P3/P11，见 wireProfileVC）。
-        wireProfileVC(vc, modal: false)
+        // 收尾接线：标签／时间线某日／设置（见 wireProfileVC）。
+        wireProfileVC(vc)
         addPageVC(vc, page: .me)
         profileVC = vc
         vc.applyHeaderTopInset(visible: false)
@@ -2866,65 +2845,11 @@ final class BearyChromeViewController: UIViewController {
         BearySystemSheet.present(BearyWishWallViewController(), from: topmostViewController())
     }
 
-    private func ensureUserVC() -> UIViewController {
-        guard let target = pendingUserTarget else { return ensurePlaceholder(.user) }
-        // 账号隔离 2 号：缓存键含观看者 id——账号切换后观看者变化，
-        // 旧他人页（旧观看者的点赞/收藏态与本人判定）不得复用，按新键重建。
-        let viewerKey = SessionManager.shared.currentUser?.id.map(String.init) ?? "nil"
-        let key: String
-        switch target {
-        case .id(let value): key = "id:\(value)|viewer:\(viewerKey)"
-        case .handle(let value): key = "handle:\(value)|viewer:\(viewerKey)"
-        }
-        if let vc = userVC, userTargetKey == key { return vc }
-        if let old = userVC {
-            old.willMove(toParent: nil)
-            old.view.removeFromSuperview()
-            old.removeFromParent()
-            pageColumns.removeValue(forKey: .user)
-        }
-        let vc: BearyProfileViewController
-        switch target {
-        case .id(let value):
-            vc = BearyProfileViewController(userIdValue: value, viewerUserIdValue: SessionManager.shared.currentUser?.id)
-        case .handle(let value):
-            vc = BearyProfileViewController(handleValue: value, viewerUserIdValue: SessionManager.shared.currentUser?.id)
-        }
-        vc.onOpenEntry = { [weak self] entry in
-            self?.gotoEntryImmediately(entry: entry)
-        }
-        vc.onOpenFreshEntry = { [weak self] entry in
-            self?.gotoEntryImmediately(entry: entry, skipSupplement: true)
-        }
-        vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
-        // iCity：拉黑后离页（回首页；信息流侧由广播自行清行）。
-        vc.onBlockedUser = { [weak self] _ in self?.leaveBlockedProfile() }
-        // P1-10：容器 .user 页同样接线（.me 页与 modal 页已有），否则空态 CTA
-        // 与本人按钮（写一篇/编辑资料/齿轮等）点按无反应。
-        wireProfileVC(vc, modal: false)
-        // 左边缘右滑返回：容器态顶栏隐藏、没有返回钮，本手势是容器态唯一的
-        // 返回路。只给容器他人页接：我页（.me）是 tab 根页、modal 页已有
-        // EdgeDismiss，均不调 setupEdgeSwipeBack。
-        vc.onEdgeSwipeUnderlyingVisibility = { [weak self] reveal in
-            guard let self = self else { return }
-            if reveal {
-                self.timelineVC?.view.isHidden = false
-            } else if self.currentPage == .user {
-                self.timelineVC?.view.isHidden = true
-            }
-        }
-        addPageVC(vc, page: .user)
-        vc.setupEdgeSwipeBack()
-        userVC = vc
-        userTargetKey = key
-        vc.applyHeaderTopInset(visible: false)
-        return vc
-    }
 
     /// 占位页懒建：页顶恒 view.top，居中一行说明文案。
     /// L4：占位页复用真页的列约束登记（首建即按桌面态定列，updateDesktopLayout 随真页一起开关）。
-    /// W11/U25：他人主页回退（pendingUserTarget 为空时唯一现实可达路径）不再谎报“正在做原生版”，
-    /// 改走“用户不存在，请重试”空态；标题与说明由占位页同时画出（见 BearyPlaceholderViewController）。
+    /// W11/U25：他人主页已删（审计 #4），.user 一律走“用户不存在，请重试”空态；
+    /// 标题与说明由占位页同时画出（见 BearyPlaceholderViewController）。
     private func ensurePlaceholder(_ page: ContainerPage) -> UIViewController {
         if let vc = placeholderVCs[page] { return vc }
         let title: String
@@ -3058,114 +2983,21 @@ final class BearyChromeViewController: UIViewController {
         return bottomSegmented?.topAnchor
     }
 
-    /// 个人主页通用回调接线（我页与他人主页 modal 共用；onOpenEntry/onRequireLogin 各处自接）。
-    private func wireProfileVC(_ vc: BearyProfileViewController, modal: Bool) {
-        vc.onBack = { [weak self] in
-            if modal {
-                // 嵌套 modal（标签页 → 个人页）：只关本层个人页 nav、回标签页。
-                // 旧 self?.dismiss 关的是 chrome 直呈的那层（标签 nav），会把
-                // 标签页连个人页一起关掉、落回首页；直呈 modal 时 topmost 即
-                // 本层 nav，行为与旧口径一致。
-                self?.topmostViewController().dismiss(animated: BearyMotion.animated(true))
-            } else {
-                self?.showPage(.timeline)
-            }
-        }
-        // C6 卡片上下文菜单编辑/删除：与时间线同口径（编辑→编辑器，删除→确认流程）。
-        vc.onEditEntry = { [weak self] entry in
-            self?.presentComposerForEdit(entry: entry)
-        }
-        vc.onDeleteEntry = { [weak self] entry in
-            self?.confirmAndDeleteEntry(entry)
-        }
+    private func wireProfileVC(_ vc: BearyProfileViewController) {
         // 第七轮审计 01：卡片标签点按走容器统一标签路由（见 presentTagPage）——
-        // modal 他人主页与「我的」页共用：标签页自成 modal，详情盖在标签页上、
-        // 关详情回标签列表；旧 openTagPage 的 nav push 在 modal 内会随
-        // dismiss-then-detail 丢页、在根容器页是静默空操作，均已作废。
+        // 旧 openTagPage 的 nav push 在 modal 内会随 dismiss-then-detail 丢页、
+        // 在根容器页是静默空操作，均已作废。
         vc.onOpenTag = { [weak self] tag in
             self?.presentTagPage(tag: tag)
         }
-        // B6：退出只发一次：成功才清本地态，
-        // 失败 toast“退出失败，请重试”并保留会话（401 由 BearyAPI.logout 侧映射为成功，此处不另判）。
-        vc.onLogout = { [weak self] in
-            // 登出回包走共享骨架（SessionManager.performLogoutResponse，第十九遍扫查第 2 条）：
-            // 已切号只定向清发起账号，不碰当前号；清态动作（清 cookie＋本地退出）由
-            // 共享骨架递给成功回调，容器放进淡出动画里执行；失败 toast。
-            SessionManager.performLogoutResponse(
-                onSuccess: { [weak self] clearState in
-                    guard let self = self else { return }
-                    // A6-2：退出登录的界面过渡（淡出/淡入两段各 0.14s、合计 0.28s，
-                    // 已落在视觉清单第 8 项 0.24–0.28s 档内，故两段时长不动；
-                    // 减动效直换）：当前页内容先淡出，态翻转后的原地刷新落在淡出中，
-                    // 再淡回。登出逻辑本身不动：API 成功→清 cookie→本地退出→失败 toast 原样。
-                    let clearLogoutState = clearState
-                    if UIAccessibility.isReduceMotionEnabled || self.currentPage == .me {
-                        // 减动效直换；.me 页由 onUserChanged→showPage 的 0.26s 交叉淡入承接，不双驱动。
-                        clearLogoutState()
-                    } else {
-                        let logoutPageView: UIView? = {
-                            guard let page = self.currentPage else { return nil }
-                            switch page {
-                            case .timeline: return self.timelineVC?.view
-                            case .me: return self.profileVC?.view
-                            case .search: return self.searchVC?.view
-                            case .user: return self.userVC?.view
-                            default: return nil
-                            }
-                        }()
-                        if let pageView = logoutPageView {
-                            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
-                                pageView.alpha = 0
-                                clearLogoutState()
-                            }) { _ in
-                                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
-                                    pageView.alpha = 1
-                                })
-                            }
-                        } else {
-                            clearLogoutState()
-                        }
-                    }
-                    // 退出登录后回首启登录页（可再先逛逛）：下一 runloop 弹，
-                    // 让 onUserChanged 的回首页先落位。
-                    DispatchQueue.main.async { [weak self] in self?.presentLogin() }
-                },
-                onFailure: { [weak self] in
-                    self?.showToast(message: "退出失败，请重试")
-                }
-            )
-        }
-        vc.onEditProfile = { [weak self] in self?.presentEditProfile() }
-        // 好友第一期：个人页模块区“好友”行已作废（好友列表改走底栏第四段），
-        // 本处不再接线；他人页关注钮接线见 refreshFollowState。
-        // 批 C：本人页“更多日记”→ 时间线页；他人页按钮不显示，不会触发。
-        // modal 态（他人 @ 链 modal 里恰好是本人时）先关 modal 再切页，
-        // 与 modal onOpenEntry 的先关后跳同口径。
-        vc.onOpenTimeline = { [weak self] in
-            if modal {
-                self?.dismiss(animated: BearyMotion.animated(true)) {
-                    self?.showPage(.timeline)
-                }
-            } else {
-                self?.showPage(.timeline)
-            }
-        }
         // 热力图点某天 → 时间线该日：先切页（pageView 保底建时间线页），再选日。
         vc.onOpenTimelineDay = { [weak self] dayKey in
-            if modal {
-                self?.dismiss(animated: BearyMotion.animated(true)) {
-                    self?.showPage(.timeline)
-                    self?.timelineVC?.openDay(key: dayKey)
-                }
-            } else {
-                self?.showPage(.timeline)
-                self?.timelineVC?.openDay(key: dayKey)
-            }
+            self?.showPage(.timeline)
+            self?.timelineVC?.openDay(key: dayKey)
         }
         // C2：齿轮不再弹菜单，直接开设置页；教程与外观改由设置页内入口承载
         // （设置页通用组：使用指南行走 onShowTutorial、主题三档行；外观 Popover
         // 已随 G3 删除，齿轮路径不再触发）。
-        vc.onShowTutorial = { [weak self] in self?.presentOnboarding(mode: .replay) }
         vc.onOpenAccountSettings = { [weak self] in self?.presentSettings() }
     }
 
@@ -3174,8 +3006,7 @@ final class BearyChromeViewController: UIViewController {
     /// /beary/api/users/:id/cover?v=<coverVer> 并加 teddyhn.com 前缀；
     /// coverVer 为空或 0（或无 id）时仍传 nil，页内封面预览初始为空；
     /// 换封面/移除封面仍可走保存流程，保存只发改动字段。
-    /// A7：已确认的账号 ID 与本人主页已有的签名一并传入（首屏直接带初值，
-    /// 签名和链接一起显示）；主页未拉到签名时传 nil，页内按已知 ID 补查。
+    /// A7：账号 ID 一并传入；签名传 nil，页内按已知 ID 补查（编辑页自拉签名）。
     private func presentEditProfile() {
         let user = SessionManager.shared.currentUser
         let coverUrl: String?
@@ -3184,7 +3015,7 @@ final class BearyChromeViewController: UIViewController {
         } else {
             coverUrl = nil
         }
-        let vc = BearyEditProfileViewController(displayName: user?.displayName, handle: user?.handle, avatarUrl: user?.avatar, coverUrl: coverUrl, userId: user?.id, signature: profileVC?.currentSignature, birthdayYear: user?.birthdayYear, birthdayMonth: user?.birthdayMonth, birthdayDay: user?.birthdayDay, country: user?.country, region: user?.region, city: user?.city)
+        let vc = BearyEditProfileViewController(displayName: user?.displayName, handle: user?.handle, avatarUrl: user?.avatar, coverUrl: coverUrl, userId: user?.id, signature: nil, birthdayYear: user?.birthdayYear, birthdayMonth: user?.birthdayMonth, birthdayDay: user?.birthdayDay, country: user?.country, region: user?.region, city: user?.city)
         vc.modalPresentationStyle = .fullScreen
         vc.onSaved = { [weak self, weak vc] in
             vc?.dismiss(animated: BearyMotion.animated(true)) {
@@ -3192,12 +3023,7 @@ final class BearyChromeViewController: UIViewController {
             }
         }
         vc.onCancel = { [weak self, weak vc] in
-            vc?.dismiss(animated: BearyMotion.animated(true)) {
-                // 取消返回也重贴存量主题：编辑页里改了景深背景只写 UserDefaults，
-                // 不重拉资料时个人页仍是旧主题，这里补一次（保存返回走 reloadProfile，
-                // 资料回包后已有同款重贴，不重复）。
-                self?.profileVC?.refreshStoredFestivalTheme()
-            }
+            vc?.dismiss(animated: BearyMotion.animated(true))
         }
         vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
         // G1：边缘返回（Li 批准的原生返回口径）：进出动画为 EdgeDismiss 自带的
@@ -3240,6 +3066,8 @@ final class BearyChromeViewController: UIViewController {
         vc.transitioningDelegate = settingsEdgeDismiss
         self.settingsEdgeDismiss = settingsEdgeDismiss
         vc.onClose = { [weak vc] in vc?.dismiss(animated: BearyMotion.animated(true)) }
+        // 编辑资料入口已挪进设置页内（2026-12-07 头全撤）：行点按走容器 presentEditProfile。
+        vc.onEditProfile = { [weak self] in self?.presentEditProfile() }
         vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
         // 退出登录后回首启登录页（可再先逛逛）：设置页退出成功后先关本页再弹登录页。
         vc.onLoggedOut = { [weak self, weak vc] in
@@ -3521,25 +3349,20 @@ final class BearyChromeViewController: UIViewController {
         present(vc, animated: BearyMotion.animated(true))
     }
 
-    /// 他人主页：全屏 modal + 关闭钮；点日记先关主页再开详情（关闭顺序与详情一致）。
+    /// 他人主页入口漏斗（审计 #4：他人主页已删）：本人走 .me，他人走 .user 占位页。
     /// P1-13：目标是本人时不建 modal，改走 .me（网页“自己 @ 链直达换址到
     /// /beary/profile”同口径）；未登录时 currentUser 为 nil，自查恒为假，不影响未登录路径。
     private func presentUserProfile(userId: Int) {
         if isSelfUser(userId: userId, handle: nil) { routeToOwnProfile(); return }
-        // 审计 P0-21：拉黑用户的主页入口拦截（搜索用户行、作者行均走此漏斗；
-        // handle 路径无 id 可比对，见报告残留）。
-        if BearyBlockedStore.isBlocked(userId) {
-            showToast(message: "该用户已被你拉黑")
-            return
-        }
-        let vc = BearyProfileViewController(userIdValue: userId, viewerUserIdValue: SessionManager.shared.currentUser?.id)
-        presentUserProfileVC(vc)
+        // 他人主页已删（审计 #4）：他人目标一律走 .user 占位页
+        // （“用户不存在，请重试”；拉黑用户同样如此，不再单独提示）。
+        showPage(.user)
     }
 
     private func presentUserProfile(handle: String) {
         if isSelfUser(userId: nil, handle: handle) { routeToOwnProfile(); return }
-        let vc = BearyProfileViewController(handleValue: handle, viewerUserIdValue: SessionManager.shared.currentUser?.id)
-        presentUserProfileVC(vc)
+        // 他人主页已删（审计 #4）：他人目标一律走 .user 占位页。
+        showPage(.user)
     }
 
     /// P1-13 自查：id 相等即本人；handle 比较去前导 @ 后不区分大小写
@@ -3578,8 +3401,8 @@ final class BearyChromeViewController: UIViewController {
         page.onOpenEntry = { [weak self, weak page] entry in
             self?.openTagEntry(entry, from: page)
         }
-        // 标签页内点作者头像：走 SceneDelegate presentUserProfileVC，
-        // 嵌套个人页自成 modal、关后回标签页；不留未接线的裸 push。
+        // 标签页内点作者头像：走 SceneDelegate presentUserProfile 漏斗
+        // （本人走 .me，他人走 .user 占位页；不留未接线的裸 push）。
         page.onOpenUser = { [weak self] userId in
             self?.presentUserProfile(userId: userId)
         }
@@ -3634,36 +3457,6 @@ final class BearyChromeViewController: UIViewController {
             nav.pushViewController(entriesPage, animated: BearyMotion.animated(true))
         }
         self.booksEdgeDismiss = booksEdgeDismiss
-    }
-
-    private func presentUserProfileVC(_ vc: BearyProfileViewController) {
-        vc.title = "个人主页"
-        vc.onOpenEntry = { [weak self] entry in
-            // 6A：modal 他人主页里点卡片：先关 modal，再走 gotoEntry（同作者则回 .user 页定位）。
-            self?.dismiss(animated: BearyMotion.animated(true)) {
-                self?.gotoEntryImmediately(entry: entry)
-            }
-        }
-        vc.onOpenFreshEntry = { [weak self] entry in
-            self?.dismiss(animated: BearyMotion.animated(true)) {
-                self?.gotoEntryImmediately(entry: entry, skipSupplement: true)
-            }
-        }
-        vc.onRequireLogin = { [weak self] in
-            self?.presentLoginGate()
-        }
-        // iCity：拉黑后离页（modal 先关、再回首页；信息流侧由广播自行清行）。
-        vc.onBlockedUser = { [weak self] _ in self?.leaveBlockedProfile() }
-        // 收尾接线：返回/退出/编辑资料/齿轮菜单/行内互动（P3/P11，见 wireProfileVC）。
-        wireProfileVC(vc, modal: true)
-        // P2-2：系统导航栏在 modal 态真实可见（全仓无 setNavigationBarHidden），与个人主页自有 44pt 顶栏成双顶栏。
-        // 按网页单顶栏口径隐藏系统导航栏、保留自有顶栏；自有返回钮经 onBack dismiss，关闭路径不受影响。
-        // G1：边缘返回（Li 批准的原生返回口径）：进出动画由 fadeRise 淡入上移
-        // 换成 EdgeDismiss 自带的 slide 右滑入；代理与手势均挂 nav 容器上（详情同款）。
-        // 第七轮审计 01：从最上层 present——标签页内点作者头像时标签 modal
-        // 已在前，自 present 会因已在 presenting 而失败；无 modal 时
-        // topmost 即自身，行为与旧口径一致。
-        self.userProfileEdgeDismiss = presentFullscreenNav(root: vc, from: topmostViewController()).edgeDismiss
     }
 
 
@@ -3974,13 +3767,6 @@ final class BearyChromeViewController: UIViewController {
                 BearyEntrySync.shared.upsertEdited(entry: updated, accountId: uid)
             }
         }
-        detail.onInteractionChanged = { [weak self] entryId, likeCount, liked, bookmarked, emotes in
-            // 113：详情回调同步时间线与个人页自身卡片
-            // （失败回滚口径不动——详情侧仍按确认态回滚，本处只写确认值）。
-            self?.timelineVC?.applyInteraction(entryId: entryId, likeCount: likeCount, likedByMe: liked, bookmarkedByMe: bookmarked, emotes: emotes)
-            self?.profileVC?.applyInteraction(entryId: entryId, likeCount: likeCount, likedByMe: liked, bookmarkedByMe: bookmarked, emotes: emotes)
-            self?.searchVC?.applyInteraction(entryId: entryId, likeCount: likeCount, likedByMe: liked, bookmarkedByMe: bookmarked, emotes: emotes)
-        }
         detail.onRequireLogin = { [weak self] in self?.presentLoginGate() }
         topmostViewController().present(detail, animated: BearyMotion.animated(true))
         return detail
@@ -4028,24 +3814,6 @@ final class BearyChromeViewController: UIViewController {
         }
     }
 
-    /// iCity：拉黑后离页——modal 主页先 dismiss 再回时间线，.user 页直接回时间线；
-    /// 信息流侧由 bearyDidBlockUser 广播自行清行，容器不重拉。
-    /// 嵌套 modal（标签页 → 个人页）：chrome 直呈的是标签 nav，旧条件
-    /// （直呈 nav 的首个 VC 是个人页）走不到，只切页不关 modal，两层
-    /// modal 留在屏上。改为看最上层：最上层是个人页 nav 即从 chrome 起
-    /// 整条 dismiss（UIKit 会连同其上呈出的层一起关），再回首页；直呈
-    /// modal 时最上层即本层 nav，行为与旧口径一致；.user 页无 modal，
-    /// 最上层是 chrome 自身，走 else 直接回首页。
-    private func leaveBlockedProfile() {
-        if let nav = topmostViewController() as? UINavigationController,
-           nav.viewControllers.first is BearyProfileViewController {
-            dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-                self?.showPage(.timeline)
-            }
-        } else {
-            showPage(.timeline)
-        }
-    }
 
     /// 录屏批 (a)：编辑器已在栈上时不再叠 present——编辑器 view 是 clear 底 +
     /// 玻璃背板，两层全屏编辑器叠加会把下半区（附加选项/字数/引用/说明）透印成
@@ -4422,7 +4190,6 @@ extension BearyChromeViewController: UIGestureRecognizerDelegate {
         return true
     }
 }
-
 
 
 // MARK: - 审计 5 三档外观开关（与 BearyChromeViewController 同文件）

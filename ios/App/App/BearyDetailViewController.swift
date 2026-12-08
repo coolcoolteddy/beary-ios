@@ -56,11 +56,7 @@ final class BearyDetailViewController: UIViewController {
     /// 2026-12-06 本地优先收窄：可见性已死（全部日记私密），本回调不再由
     /// 详情页内触发，只留声明供 SceneDelegate 的接线编译通过；接线方清理后删。
     var onVisibilityChanged: ((Entry) -> Void)?
-    /// 点赞／收藏／回应变化后：容器同步首页行（timeline 侧沿用其 onInteractionChanged 口径）。
-    /// 2026-12-06 本地优先收窄：详情页不再向外推互动变化（联动已删），
-    /// 本回调只留声明供 SceneDelegate 的接线编译通过；接线方清理后删。
-    var onInteractionChanged: ((String, Int?, Bool?, Bool?, [EmoteCount]?) -> Void)?
-    /// 未登录互动点按 → 容器弹登录提示。
+    /// 游客态互动点按 → 容器弹登录提示。
     var onRequireLogin: (() -> Void)?
 
     // MARK: - 状态
@@ -89,19 +85,13 @@ final class BearyDetailViewController: UIViewController {
     /// 串行提交（第 18 轮审计）：写请求一次只发一个，在途点按只记最新意图，
     /// 回包后按最新意图补发，先前成功的回包不再被并行请求丢弃。
     /// 确认态快照＋代次（共享协议，见 BearyNativeCommon.BearyConfirmedState）：
-    /// 点赞 liked＋count、收藏 bookmarked＋count（L-03 起收藏带数，同款乐观计数）；失败回滚到这里，不滚到中间态。
+    /// 点赞 liked＋count；失败回滚到这里，不滚到中间态。
     private var likeState = BearyConfirmedState(confirmed: BearyLikeState(liked: false, count: 0))
-    private var bookmarkState = BearyConfirmedState(confirmed: BearyBookmarkState(bookmarked: false, count: 0))
     private var likeInFlight = false
     private var pendingLikeTarget: Bool?
-    /// 收藏串行（数据同步审阅 #4，点赞 submitLike 同款）：一次只发一个
-    /// 写请求；在途点按只记最新意图，回包后按最新意图补发一次，抵消时不发。
-    private var bookmarkInFlight = false
-    private var pendingBookmarkTarget: Bool?
     private var navigationThrottle = TapThrottle()
     private var lastNavigationAt: Date?
     private var lastImageViewerAt: Date?
-    private var confirmedBookmarked = false
     /// 回应串行提交器（点赞 submitLike 同款：每次点按都落地、带代次、
     /// 过期回包丢弃；在途点按只记最新意图，回包后按意图补发）。
     private let emoteSubmitter = BearyEmoteSerialSubmitter()
@@ -460,9 +450,6 @@ final class BearyDetailViewController: UIViewController {
     /// 标题框只剩边距差，数字会被裁成左半弧（115 详情页 0 赞残影实证）；
     /// 故宽度一律显式算：图标宽（0 赞时）或图标宽 + 6 + 标题宽（有赞时）。
     private var likeButtonWidthConstraint: NSLayoutConstraint?
-    /// 收藏钮显式宽约束（L-03）：卡片同款，初始只图标宽，有数时按数字重算。
-    private var bookmarkButtonWidthConstraint: NSLayoutConstraint?
-    private let bookmarkButton = BearyHit44Button(type: .custom)
     private let shareButton = BearyHit44Button(type: .custom)
     private lazy var shareSlotSpacer: UIView = {
         let v = UIView()
@@ -531,7 +518,6 @@ final class BearyDetailViewController: UIViewController {
         self.entry = entry
         // 传入的 entry 来自服务端数据，即初始确认态。
         self.likeState = BearyConfirmedState(confirmed: BearyLikeState(liked: entry.likedByMe ?? false, count: entry.likeCount ?? 0))
-        self.bookmarkState = BearyConfirmedState(confirmed: BearyBookmarkState(bookmarked: entry.bookmarkedByMe ?? false, count: entry.bookmarkCount ?? 0))
         // R22-A1：落盘桶按进页时账号钉住（let 属性须在 super.init 前初始化）。
         self.snapshotBucket = BearyDetailCache.bucket()
         super.init(nibName: nil, bundle: nil)
@@ -590,7 +576,7 @@ final class BearyDetailViewController: UIViewController {
     /// 登录后原页刷新（.bearyUserDidChange）：容器只在用户 id 真变时发
     /// 本通知（重复 /me 不发），到这里即身份已变。⋯ 显隐只认身份不认取数，
     /// 先立即刷一次（登录瞬间即出现）；点赞／收藏／回应状态须问服务端
-    /// （未登录期取到的 likedByMe／bookmarkedByMe 全是空），走既有补拉
+    /// （游客期取到的 likedByMe 全是空），走既有补拉
     /// retryFetchDetail——回包经 update(with:) 合并、按阅读锚点恢复位置，
     /// 操作栏与回应行原位替换，不重开页面、不跳滚动。补拉失败走既有失败态
     /// （旧内容＋横幅重试），不提前翻操作栏（旧态点按会反向切换）。
@@ -1030,21 +1016,6 @@ final class BearyDetailViewController: UIViewController {
         likeWidth.isActive = true
         likeButtonWidthConstraint = likeWidth
 
-        // 批 B：收藏／分享均为纯图标（首页同款，收藏去中文标签）；尺寸 21。
-        // L-03：收藏补数字（图标＋数字，点赞同款字号／边距／显式宽）。
-        bookmarkButton.translatesAutoresizingMaskIntoConstraints = false
-        bookmarkButton.adjustsImageWhenHighlighted = false
-        bookmarkButton.titleLabel?.font = BearyDynamicType.tabularDigitsFont(ofSize: 14)
-        bookmarkButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        bookmarkButton.titleEdgeInsets = likeButton.titleEdgeInsets
-        bookmarkButton.setImage(BearyFeedIconCache.image(named: "icon_bookmark", pointSize: 24), for: .normal)
-        bookmarkButton.tintColor = BearyColors.gray
-        bookmarkButton.addTarget(self, action: #selector(bookmarkTapped), for: .touchUpInside)
-        bookmarkButton.bearyAddPressFeedback()
-        let bookmarkWidth = bookmarkButton.widthAnchor.constraint(equalToConstant: 24)
-        bookmarkWidth.isActive = true
-        bookmarkButtonWidthConstraint = bookmarkWidth
-
         shareButton.translatesAutoresizingMaskIntoConstraints = false
         shareButton.adjustsImageWhenHighlighted = false
         shareButton.setImage(BearyFeedIconCache.image(named: "icon_share", pointSize: 24), for: .normal)
@@ -1052,14 +1023,13 @@ final class BearyDetailViewController: UIViewController {
         shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
         shareButton.bearyAddPressFeedback()
         NSLayoutConstraint.activate([
-            bookmarkButton.heightAnchor.constraint(equalToConstant: 24),
             shareButton.widthAnchor.constraint(equalToConstant: 24),
             shareButton.heightAnchor.constraint(equalToConstant: 24),
         ])
 
-        // 收藏紧邻点赞右侧（首页 actionStack 同款）：顺序 [点赞， 收藏，
+        // 分享钉右缘（首页 actionStack 同款）：顺序 [点赞，
         // spacer， 分享， 占位 spacer]。中部 spacer 吸掉全部剩余宽度，分享仍钉右缘。
-        // 点赞—收藏间距 BearySpace.xxl（24，规范 §3）：两钮框
+        // 点赞—分享间距 BearySpace.xxl（24，规范 §3）：两钮框
         // 均为 24，BearyHit44Button 各向外扩 10，24 间距留 4pt 热区间隙、
         // 严格不交（详情栈是普通 UIStackView、没有卡片的 hitTest 兜底，
         // 更不能用 16）；其余间距仍栈 spacing 16，被 spacer 吸收。
@@ -1067,7 +1037,6 @@ final class BearyDetailViewController: UIViewController {
         actionSpacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
         actionSpacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
         actionStack.addArrangedSubview(likeButton)
-        actionStack.addArrangedSubview(bookmarkButton)
         actionStack.addArrangedSubview(actionSpacer)
         actionStack.addArrangedSubview(shareButton)
         actionStack.addArrangedSubview(shareSlotSpacer)
@@ -1869,7 +1838,7 @@ final class BearyDetailViewController: UIViewController {
     /// 只更新变化处（字段级比对，变了才刷对应区），不重建栈、不重播已有元素的
     /// 动效、不闪 skeleton；弱网/失败时不调本函数，改走 showFetchFailed（保留旧内容＋轻提示）。
     /// 审计三轮第二批 10：按字段合并，不再整体覆盖——在途乐观互动的字段
-    /// （点赞 likedByMe/likeCount、收藏 bookmarkedByMe/bookmarkCount、回应 emotes、
+    /// （点赞 likedByMe/likeCount、回应 emotes、
     /// 可见性 isPublic/publishedAt）保留本地值，模型不再被回包
     /// 冲掉；第二条刷新路径（互动成功回包、onInteractionChanged 同步等）读到的
     /// 仍是先行态，而非已被覆盖的服务端旧值。字段级比对以合并后模型为准，
@@ -1904,13 +1873,12 @@ final class BearyDetailViewController: UIViewController {
     }
 
     /// B3 补拉基线：发补拉时记下各互动字段的当前值；回包合并时只合并
-    /// 补拉期间没有变化的字段——期间已确认的操作（点赞/收藏/回应/可见性）
+    /// 补拉期间没有变化的字段——期间已确认的操作（点赞/回应/可见性）
     /// 不再被旧回包覆盖。seq 守卫只拦仍在途的操作，基线补的是“操作先
     /// 成功、旧回包后到”的缺口；不另增代次字段（见 update(with:)）。
     struct SupplementBaseline {
         let likedByMe: Bool?
         let likeCount: Int?
-        let bookmarkedByMe: Bool?
         let emotesSignature: String
         let isPublic: Bool?
         let visibility: String?
@@ -1922,7 +1890,6 @@ final class BearyDetailViewController: UIViewController {
         SupplementBaseline(
             likedByMe: entry.likedByMe,
             likeCount: entry.likeCount,
-            bookmarkedByMe: entry.bookmarkedByMe,
             emotesSignature: BearyEmoteOrder.signature(entry.emotes),
             isPublic: entry.isPublic,
             visibility: entry.visibility,
@@ -2036,13 +2003,6 @@ final class BearyDetailViewController: UIViewController {
         } else {
             likeState.adopt(BearyLikeState(liked: merged.likedByMe ?? false, count: merged.likeCount ?? 0))
         }
-        let bookmarkChangedDuringFetch = baseline.map { $0.bookmarkedByMe != old.bookmarkedByMe } ?? false
-        if bookmarkState.hasUnconfirmedRequest(changedDuringFetch: bookmarkChangedDuringFetch) {
-            merged.bookmarkedByMe = old.bookmarkedByMe
-            merged.bookmarkCount = old.bookmarkCount
-        } else {
-            bookmarkState.adopt(BearyBookmarkState(bookmarked: merged.bookmarkedByMe ?? false, count: merged.bookmarkCount ?? 0))
-        }
         let emotesChangedDuringFetch = baseline.map { $0.emotesSignature != BearyEmoteOrder.signature(old.emotes) } ?? false
         if isEmoteBusy || emotesChangedDuringFetch {
             merged.emotes = old.emotes
@@ -2150,7 +2110,7 @@ final class BearyDetailViewController: UIViewController {
         let oldEmoteList = old.emotes ?? []
         let newEmoteList = merged.emotes ?? []
         let emotesChanged = oldEmoteList.count != newEmoteList.count || zip(oldEmoteList, newEmoteList).contains { $0.emote != $1.emote || $0.count != $1.count || $0.mine != $1.mine }
-        if old.likedByMe != merged.likedByMe || old.likeCount != merged.likeCount || old.bookmarkedByMe != merged.bookmarkedByMe || emotesChanged {
+        if old.likedByMe != merged.likedByMe || old.likeCount != merged.likeCount || emotesChanged {
             refreshActionRow()
             renderEmotes()
         }
@@ -2501,30 +2461,10 @@ final class BearyDetailViewController: UIViewController {
         }
     }
 
-    /// 收藏标题＋显式宽（setLikeTitle 同款；计数已删，恒传 nil，宽只剩图标宽）。
-    private func setBookmarkTitle(_ title: String?, width: CGFloat) {
-        let oldWidth = bookmarkButtonWidthConstraint?.constant ?? width
-        bookmarkButtonWidthConstraint?.constant = width
-        guard bookmarkButton.title(for: .normal) != title,
-              !UIAccessibility.isReduceMotionEnabled,
-              bookmarkButton.window != nil else {
-            bookmarkButton.setTitle(title, for: .normal)
-            return
-        }
-        UIView.transition(with: bookmarkButton, duration: BearyMotion.localStateDuration, options: .transitionCrossDissolve, animations: {
-            self.bookmarkButton.setTitle(title, for: .normal)
-        })
-        if oldWidth != width, let stackView = bookmarkButton.superview {
-            UIView.animate(withDuration: BearyMotion.localStateDuration, animations: {
-                stackView.layoutIfNeeded()
-            })
-        }
-    }
 
-    /// 点赞点亮走红色、收藏点亮走金色，与现有先行反馈口径。
-    /// 批 B 操作行（首页同款）：赞左、收藏紧邻赞右、分享钉右缘，无回应钮；
-    /// 点赞／收藏只留图标，不显示计数（无中文标签）。
-    /// 2026-12-06 本地优先收窄：点赞／收藏计数全删，只留图标开关（图标宽即按钮宽）。
+    /// 点赞点亮走红色，与现有先行反馈口径；数字只 setTitle，不重建行。
+    /// 批 B 操作行（首页同款）：赞左、分享钉右缘，无回应钮。
+    /// 2026-12-06 本地优先收窄：点赞计数全删，只留爱心开关（图标宽即按钮宽）。
     private func refreshActionRow() {
         actionStack.isHidden = false
 
@@ -2541,33 +2481,21 @@ final class BearyDetailViewController: UIViewController {
         likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .normal)
         likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .highlighted)
 
-        let bookmarked = entry.bookmarkedByMe ?? false
-        let bookmarkImage = BearyFeedIconCache.image(named: bookmarked ? "icon_bookmark_fill" : "icon_bookmark", pointSize: 24)
-            ?? BearyFeedIconCache.image(named: "icon_bookmark", pointSize: 24)
-        bookmarkButton.setImage(bookmarkImage, for: .normal)
-        bookmarkButton.tintColor = bookmarked ? BearyColors.bookmarkGold : BearyColors.gray
-        bookmarkButton.setTitleColor(bookmarked ? BearyColors.bookmarkGold : BearyColors.gray, for: .normal)
-        // 2026-12-06 本地优先收窄：收藏计数全删，只留书签开关（点赞同款；图标宽即按钮宽）。
-        let bookmarkImageWidth = bookmarkImage?.size.width ?? 24
-        setBookmarkTitle(nil, width: bookmarkImageWidth)
-        let labels = BearyActionAccessibility.labels(liked: liked, bookmarked: bookmarked)
+        let labels = BearyActionAccessibility.labels(liked: liked)
         likeButton.accessibilityLabel = labels.like
-        bookmarkButton.accessibilityLabel = labels.bookmark
         shareButton.accessibilityLabel = labels.share
 
-        // 卡片互动门控同口径：2026-10-31 私密自互动口径——点赞／收藏为“公开 或 作者本人”
+        // 卡片互动门控同口径：2026-10-31 私密自互动口径——点赞为“公开 或 作者本人”
         // 时正常显示，非作者看非公开篇仍压暗；分享不动，仍仅公开才有（私密不交出正文与链接），
         // 分享隐藏时留 24pt 槽位占位（首页 shareSlotSpacer 同款），行尾槽位不随分享显隐变化。
         // 注意：非作者的非公开互动按钮不禁用（首页卡片禁用），点按仍走详情原有拒绝动效 + toast
         // （审计 P2-11 口径），有明确反馈而非静默无反应。
-        // 2026-12-06 点赞是给自己的个人标记：作者本人点自己私密日记上的点赞／收藏
+        // 2026-12-06 点赞是给自己的个人标记：作者本人点自己私密日记上的点赞
         // 与公开篇同款可用（服务端已放行作者本人点自己私密篇），不再禁用＋置灰。
         let publicOK = entry.isPublic == true
         let interactOK = publicOK || isAuthor
         likeButton.isEnabled = true
-        bookmarkButton.isEnabled = true
         likeButton.alpha = interactOK ? 1.0 : 0.4
-        bookmarkButton.alpha = interactOK ? 1.0 : 0.4
         shareButton.isHidden = !publicOK
         shareSlotSpacer.isHidden = !shareButton.isHidden
     }
@@ -3158,145 +3086,6 @@ final class BearyDetailViewController: UIViewController {
         }
     }
 
-    @objc private func bookmarkTapped() {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        if !SessionManager.shared.isLoggedIn {
-            onRequireLogin?()
-            return
-        }
-        // 及时性口径：快连点每次都立即落地，防重入只靠代次守卫。
-        let currentlyBookmarked = entry.bookmarkedByMe ?? false
-        let flipped = !currentlyBookmarked
-        entry.bookmarkedByMe = flipped
-        // L-03：收藏数点赞同款乐观计数（回包失败由确认态滚回，见 submitBookmark）。
-        entry.bookmarkCount = max(0, (entry.bookmarkCount ?? 0) + (flipped ? 1 : -1))
-        refreshActionRow()
-        if flipped {
-            BearyIconMotion.playBookmarkPop(on: bookmarkButton)
-            BearyBurstParticles.burstStar(from: bookmarkButton)
-        } else {
-            // 取消收藏不弹不炸：只清上一轮还在飞的星星。
-            BearyBurstParticles.clear(from: bookmarkButton)
-        }
-        // 收藏音随点按立即播（不等回包）；回包成功不再重播，失败只回滚、不补播。
-        // 取消收藏用 deleteSwoosh（2026-11-14 Li 定，不与取消点赞共用 unlikeSoft）。
-        BearySoundPlayer.play(flipped ? .bookmarkTick : .deleteSwoosh)
-        if BearyConnectivity.isOffline && !bookmarkInFlight {
-            // 无网且无在途请求：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
-            // 有在途请求时不落盘，只在内存记最新意图，等在途回包时再落盘。
-            BearyOfflineOutbox.enqueueBookmark(entryId: entryId, bookmarked: flipped)
-            BearyToast.show(in: view, message: NSLocalizedString("offline.toast.queued", comment: ""))
-            return
-        }
-        // 串行提交（点赞 submitLike 同款）：在途时只记最新意图，不并行发请求。
-        if bookmarkInFlight {
-            pendingBookmarkTarget = flipped
-            return
-        }
-        submitBookmark(entryId: entryId, target: flipped)
-    }
-
-    /// 发一次收藏写请求（串行：调用前须确认无在途请求；toggle 接口无目标态
-    /// 参数，补发时只发一次——从已确认态翻一次即到最新意图态）。
-    /// 回包后若期间有更新的点按意图，按最新意图再发一次；意图与已确认态
-    /// 相同（两次点按互相抵消）时不发，只把界面刷回已确认态。
-    private func submitBookmark(entryId: String, target: Bool) {
-        bookmarkInFlight = true
-        let reqSeq = bookmarkState.beginRequest()
-        BearyPendingVisual.begin(for: bookmarkButton)
-        BearyAPI.shared.toggleBookmark(id: entryId) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                // 代次守卫：已有更新点按时，过期回包直接丢弃。
-                guard self.bookmarkState.isCurrent(reqSeq) else {
-                    BearyPendingVisual.end(for: self.bookmarkButton)
-                    self.bookmarkInFlight = false
-                    self.drainPendingBookmark()
-                    return
-                }
-                self.bookmarkState.markConfirmed(reqSeq)
-                switch result {
-                case .success(let resp):
-                    let newBookmarked = resp.bookmarked ?? target
-                    self.entry.bookmarkedByMe = newBookmarked
-                    self.bookmarkState.confirm(reqSeq, value: BearyBookmarkState(bookmarked: newBookmarked, count: self.entry.bookmarkCount ?? 0))
-                    self.refreshActionRow()
-                case .failure(let err):
-                    if case .network = err {
-                        // 在途中断网：意图落盘排队，不回滚，先行态保留；
-                        // 有更新的点按意图时落盘该意图（更新的优先），否则落盘在途目标。
-                        // 联网后补发最后一次。
-                        if let pending = self.pendingBookmarkTarget {
-                            self.pendingBookmarkTarget = nil
-                            BearyOfflineOutbox.enqueueBookmark(entryId: entryId, bookmarked: pending)
-                        } else {
-                            BearyOfflineOutbox.enqueueBookmark(entryId: entryId, bookmarked: target)
-                        }
-                        BearyToast.show(in: self.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
-                        // 结算即结束待定态（意图已落盘排队，本次请求不再补发）。
-                        BearyPendingVisual.end(for: self.bookmarkButton)
-                        self.bookmarkInFlight = false
-                        return
-                    } else {
-                        if case .unauthorized = err {
-                            // 401 走登录门：回滚＋登录入口，不复核。
-                            self.entry.bookmarkedByMe = self.bookmarkState.confirmed.bookmarked
-                            self.entry.bookmarkCount = self.bookmarkState.confirmed.count
-                            self.refreshActionRow()
-                            // 回滚到未填色：在飞的收藏微粒一并清掉。
-                            BearyBurstParticles.clear(from: self.bookmarkButton)
-                            self.onRequireLogin?()
-                        } else {
-                            // 回滚前复核一次：服务端若已是目标态（回包丢了／别处
-                            // 已写），静默保留成功态，不回滚、不提示；否则回滚＋
-                            // 原失败反馈。
-                            BearyRollbackRefetch.refetch(
-                                fetch: { completion in BearyAPI.shared.fetchEntry(id: entryId, completion: completion) },
-                                matches: { $0.bookmarkedByMe == target }
-                            ) { [weak self] server in
-                                guard let self = self, self.bookmarkState.isCurrent(reqSeq) else { return }
-                                if let server = server {
-                                    self.entry.bookmarkedByMe = server.bookmarkedByMe ?? target
-                                    self.entry.bookmarkCount = server.bookmarkCount ?? self.entry.bookmarkCount
-                                    self.bookmarkState.confirm(reqSeq, value: BearyBookmarkState(bookmarked: self.entry.bookmarkedByMe ?? target, count: self.entry.bookmarkCount ?? 0))
-                                    self.refreshActionRow()
-                                } else {
-                                    // 失败回滚到最后服务端确认态。
-                                    self.entry.bookmarkedByMe = self.bookmarkState.confirmed.bookmarked
-                                    self.entry.bookmarkCount = self.bookmarkState.confirmed.count
-                                    self.refreshActionRow()
-                                    // 回滚到未填色：在飞的收藏微粒一并清掉。
-                                    BearyBurstParticles.clear(from: self.bookmarkButton)
-                                    self.playDenyShake(on: self.bookmarkButton)
-                                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-                                }
-                            }
-                        }
-                    }
-                }
-                // 结算即结束待定态——放在补发之前，补发会重新 begin，
-                // 不被本次的 end 取消。
-                BearyPendingVisual.end(for: self.bookmarkButton)
-                self.bookmarkInFlight = false
-                self.drainPendingBookmark()
-            }
-        }
-    }
-
-    /// 补发在途期间记下的最新点按意图（两次点按互相抵消时不发，只把界面
-    /// 刷回已确认态；先行反馈已在点按时给过，这里只发请求，不重播动效与音效）。
-    private func drainPendingBookmark() {
-        guard let pending = pendingBookmarkTarget else { return }
-        pendingBookmarkTarget = nil
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        if pending != bookmarkState.confirmed.bookmarked {
-            submitBookmark(entryId: entryId, target: pending)
-        } else {
-            entry.bookmarkedByMe = bookmarkState.confirmed.bookmarked
-            entry.bookmarkCount = bookmarkState.confirmed.count
-            refreshActionRow()
-        }
-    }
 
     @objc private func shareTapped() {
         presentShareSheet()

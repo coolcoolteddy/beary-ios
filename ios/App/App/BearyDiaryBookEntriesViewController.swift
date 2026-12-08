@@ -176,21 +176,20 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         cell.onPublishTapped = { [weak self] in
             self?.onOpenEntry?(entry)
         }
-        cell.onInteractionChanged = { [weak self] changedEntryId, likeCount, likedByMe, bookmarkedByMe in
+        cell.onInteractionChanged = { [weak self] changedEntryId, likeCount, likedByMe in
             guard let self = self,
                   let index = self.entries.firstIndex(where: { $0.id == changedEntryId }) else { return }
             if let v = likeCount { self.entries[index].likeCount = v }
             if let v = likedByMe { self.entries[index].likedByMe = v }
-            if let v = bookmarkedByMe { self.entries[index].bookmarkedByMe = v }
             guard let visible = self.tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? BearyDiaryCardCell else { return }
-            visible.syncInteraction(entryId: changedEntryId, likeCount: likeCount, likedByMe: likedByMe, bookmarkedByMe: bookmarkedByMe, emotes: nil)
+            visible.syncInteraction(entryId: changedEntryId, likeCount: likeCount, likedByMe: likedByMe, emotes: nil)
         }
         cell.onEmoteChanged = { [weak self] changedEntryId, emotes in
             guard let self = self,
                   let index = self.entries.firstIndex(where: { $0.id == changedEntryId }),
                   let visible = self.tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? BearyDiaryCardCell else { return }
             self.entries[index].emotes = emotes
-            visible.syncInteraction(entryId: changedEntryId, likeCount: nil, likedByMe: nil, bookmarkedByMe: nil, emotes: emotes)
+            visible.syncInteraction(entryId: changedEntryId, likeCount: nil, likedByMe: nil, emotes: emotes)
         }
         cell.onEmoteAddRequested = { [weak self] in
             self?.onOpenEntry?(entry)

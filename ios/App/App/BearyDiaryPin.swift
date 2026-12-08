@@ -1,9 +1,10 @@
 import UIKit
 
-/// 日记置顶共享口径（2026-11-03 Li 定，单槽位；显示与入口 2026-11-03 Li 再纠正）：
-/// - 置顶排序只在个人页生效：置顶篇排个人页最前、带图钉＋橙色“置顶”标识，别人看该主页也在最前；广场／时间线顺序不动。
-/// - 置顶／取消置顶入口只留个人页卡片 ⋯ 菜单：未置顶显“置顶”，已置顶显“取消置顶”，只对本人日记出现，点按即时生效（乐观更新）。
-/// - 置顶标识仅限个人页：时间线／详情／广场均不画图钉与“置顶”文字。
+/// 日记置顶共享口径（2026-11-03 Li 定，单槽位；显示与入口 2026-11-03 Li 再纠正；
+///   2026-12-07 个人页重构：入口与徽标随个人页头部撤掉，搬到时间线）：
+/// - 置顶排序只在时间线生效：置顶篇带图钉＋橙色“置顶”标识；广场顺序不动。
+/// - 置顶／取消置顶入口只留时间线卡片 ⋯ 菜单：未置顶显“置顶”，已置顶显“取消置顶”，只对本人日记出现，点按即时生效（乐观更新）。
+/// - 置顶标识：时间线卡片与详情／搜索等卡片均画图钉与“置顶”文字（卡片徽标按 isPinned，不再限 .profile 模式）。
 /// - 最多 1 个：置顶新篇时旧篇自动取消；App 端替换先弹确认（见 confirmReplacement），取消时绝不调 pin 接口。
 ///   1.0 上线总开关（BearyPlusGate.hidePlusForLaunch）开时默认非 Plus：第二篇起
 ///   点按只弹 coming-soon toast（见 BearyPlusGate.requirePlus）；开关关闭后
@@ -13,8 +14,8 @@ import UIKit
 /// - 本文件只放 App target（依赖 SessionManager／BearyToast 等 App 内类型，与 BearyFriends.swift 同例，不进测试 target）。
 enum BearyDiaryPin {
 
-    /// 本账号最近一次在作者 scope（个人页日记 tab）见到的置顶篇 id。
-    /// 供个人页“当前列表未必含置顶篇”时判断替换确认用：
+    /// 本账号最近一次在时间线见到的置顶篇 id。
+    /// 供时间线“当前列表未必含置顶篇”时判断替换确认用：
     /// 有记忆且与目标不同 → 弹确认；无记忆 → 直接置顶（后端单槽位仍会替换，见 PR 已知缺口）。
     /// 只在“见到置顶篇”时写入，缺失不清除（列表未必含置顶篇，缺失 ≠ 未置顶）。
     /// 第九轮 01：按用户 id 分桶保存（草稿桶 BearyDraftStore.setAccount 同款口径，
@@ -39,7 +40,7 @@ enum BearyDiaryPin {
         }
     }
 
-    /// 从作者 scope 列表同步记忆：只认 isPinned 的篇；他人页列表不得调（调用方以 isOwnProfile 守门）。
+    /// 从时间线列表同步记忆：只认 isPinned 的篇。
     static func noteEntries(_ entries: [Entry]) {
         if let pinned = entries.first(where: { $0.isPinned }), let id = pinned.id {
             currentPinnedEntryId = id
@@ -55,7 +56,7 @@ enum BearyDiaryPin {
         }
     }
 
-    /// 本人判定（个人页 viewerIsAuthor 同款：isMine 或 authorId == 当前登录用户）。
+    /// 本人判定（isMine 或 authorId == 当前登录用户）。
     static func isOwn(_ entry: Entry) -> Bool {
         entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id)
     }

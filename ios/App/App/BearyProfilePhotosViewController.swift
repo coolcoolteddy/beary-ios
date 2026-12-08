@@ -1059,13 +1059,12 @@ final class BearyProfilePhotosViewController: UIViewController {
         refreshPhotosFromDiaryEntriesIfChanged()
     }
 
-    /// 详情内点赞/收藏/回应变化：网格只画缩略图，不显示这些数，只改
+    /// 详情内点赞/回应变化：网格只画缩略图，不显示这些数，只改
     /// 日记模型（灯箱“查看日记”用的 Entry 即新值），不重渲。
-    func applyInteraction(entryId: String, likeCount: Int?, likedByMe: Bool?, bookmarkedByMe: Bool?, emotes: [EmoteCount]?) {
+    func applyInteraction(entryId: String, likeCount: Int?, likedByMe: Bool?, emotes: [EmoteCount]?) {
         for index in diaryEntriesValue.indices where diaryEntriesValue[index].id == entryId {
             if let v = likeCount { diaryEntriesValue[index].likeCount = v }
             if let v = likedByMe { diaryEntriesValue[index].likedByMe = v }
-            if let v = bookmarkedByMe { diaryEntriesValue[index].bookmarkedByMe = v }
             if let v = emotes { diaryEntriesValue[index].emotes = BearyEmoteOrder.merged(previous: diaryEntriesValue[index].emotes, server: v) }
         }
     }
