@@ -179,8 +179,8 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             selectedCountLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
             // 展示审计 G5-13：标题下教学行已删，输入框直接锚标题下方；
-            // 限额（最多 10 个／每个最多 20 字）只在超限时 toast（见 toggleTag／addTapped）；
-            // 1.0 上线总开关开时默认非 Plus，第 11 个起走 requirePlus 弹 coming-soon。
+            // 限额（每个最多 20 字）只在超限时 toast（见 addTapped）；每篇标签数不限
+            //（2026-12-08 Li 定去掉每篇最多 10 个的上限）。
             // 空态行「还没有用过的标签，在上方输入新建」保留。
             fieldContainer.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 16),
             fieldContainer.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
@@ -312,13 +312,6 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             selectedKeys.remove(key)
             selectedTags.removeAll { $0.lowercased() == key }
         } else {
-            if selectedTags.count >= 10 {
-                // 第 11 个起是 Plus 档：1.0 上线期只弹 coming-soon toast；
-                // Plus 上线后走原提示文案。
-                guard BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: view, fallback: {
-                    BearyToast.show(in: view, message: "一篇日记最多 10 个标签")
-                }) else { return }
-            }
             selectedKeys.insert(key)
             selectedTags.append(tag)
         }
@@ -333,12 +326,6 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         }
         let key = tag.lowercased()
         if !selectedKeys.contains(key) {
-            if selectedTags.count >= 10 {
-                // 同 toggleTag：1.0 上线期只弹 coming-soon toast；Plus 上线后走原提示文案。
-                guard BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: view, fallback: {
-                    BearyToast.show(in: view, message: "一篇日记最多 10 个标签")
-                }) else { return }
-            }
             selectedKeys.insert(key)
             selectedTags.append(tag)
         }

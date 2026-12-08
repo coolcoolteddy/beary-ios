@@ -426,13 +426,10 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
 // MARK: - 数据用量页
 
 /// 数据用量：流量节省程序开关默认关，高画质图片行，
-/// 上传画质行（照片与视频共用一档，原图仅 Plus），自动播放实况开关。
+/// 上传画质行（照片与视频共用一档；照片原图人人可用，原图视频仍仅 Plus），自动播放实况开关。
 /// 高画质视频／自动播放视频／1080p 视频上传／离线视频／网页存储一律不放。
 final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewController {
     init() { super.init(title: "数据用量") }
-
-    /// Plus 页左缘右滑控制器（presentPlusPage 里挂住，见编辑器同款）。
-    private var plusPageEdgeDismiss: BearyEdgeDismissController?
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -499,20 +496,11 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
 
     @objc private func uploadQualityRowTapped() {
         let current = BearyUploadQuality.current
-        // 1.0 上线总开关：原图人人可选，选项标题不带“（Plus）”。
-        let originalTitle = BearyPlusGate.hidePlusForLaunch
-            ? NSLocalizedString("settings.upload_quality.original", comment: "")
-            : NSLocalizedString("settings.upload_quality.original_plus", comment: "")
+        // 原图人人可选（2026-12-08 Li 定去掉 Plus 门），选项标题不带“（Plus）”。
+        let originalTitle = NSLocalizedString("settings.upload_quality.original", comment: "")
         let actions: [BearyConfirmSheet.Action] = [
             BearyConfirmSheet.Action(title: originalTitle, style: .default, handler: { [weak self] in
                 guard let self = self else { return }
-                // 1.0 上线期默认非 Plus，点按只弹 coming-soon toast；
-                // Plus 上线后：非 Plus 点原图弹 Plus 提示、可点「了解 Plus」进 Plus 页。
-                guard BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: self.view, fallback: {
-                    BearyToast.show(in: self.view, message: NSLocalizedString("settings.upload_quality.plus_required", comment: ""), actionTitle: NSLocalizedString("settings.upload_quality.learn_plus", comment: "")) { [weak self] in
-                        self?.presentPlusPage()
-                    }
-                }) else { return }
                 BearyUploadQuality.setCurrent(.original)
                 self.render()
             }, isSelected: current == .original),
@@ -524,20 +512,6 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.upload_quality.title", comment: ""), message: NSLocalizedString("settings.upload_quality.choose_message", comment: ""), actions: actions)
     }
 
-    /// Plus 页（编辑器 presentPlusPage 同款呈现：窄屏全屏＋左缘右滑、宽屏默认呈现）。
-    private func presentPlusPage() {
-        guard !BearyPlusGate.hidePlusForLaunch else { return }
-        guard presentedViewController == nil else { return }
-        let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
-        if traitCollection.horizontalSizeClass == .compact {
-            page.modalPresentationStyle = .fullScreen
-            let edgeDismiss = BearyEdgeDismissController()
-            edgeDismiss.attach(to: page)
-            page.transitioningDelegate = edgeDismiss
-            plusPageEdgeDismiss = edgeDismiss
-        }
-        present(page, animated: BearyMotion.animated(true))
-    }
 }
 
 // MARK: - 隐私页

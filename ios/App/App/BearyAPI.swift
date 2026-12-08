@@ -49,14 +49,6 @@ extension APIError {
         }
     }
 
-    /// 存储已满（服务端 413 storage_quota_exceeded）：上传被拦，
-    /// 重试必败，调用方须弹提示、不静默、不自动重试（上传本身
-    /// 已是 0 次重试，见 BearyRetryPolicy.uploadMaxRetries）。
-    var isStorageQuotaExceeded: Bool {
-        guard case .server(let code, _) = self else { return false }
-        return code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "storage_quota_exceeded"
-    }
-
     /// 档位不允许（私信横幅分支，非会话关闭）：仅 dm_not_allowed。
     /// .http 沿旧口径看原始片段含码；.server 看业务码精确相等（码已是精确字段，不再含码子串）。
     var isDMNotAllowed: Bool {
