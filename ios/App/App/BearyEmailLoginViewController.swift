@@ -181,7 +181,7 @@ final class BearyEmailLoginViewController: UIViewController {
         closeButton.layer.borderWidth = 1
         closeButton.layer.bearyDynamicBorderColor = BearyColors.line
         closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 19), for: .normal)
-        closeButton.tintColor = BearyColors.gray
+        closeButton.tintColor = BearyColors.iconPrimary
         closeButton.bearyAddPressFeedback()
         closeButton.accessibilityLabel = NSLocalizedString("login.email.back", comment: "")
         closeButton.addTarget(self, action: #selector(closeButtonTapped), for: .touchUpInside)

@@ -135,9 +135,13 @@ func bearyGridSide(width: CGFloat, fallbackWidth: CGFloat, horizontalDeduction: 
 enum BearyNavigation {
     static func backItem(target: Any?, action: Selector) -> UIBarButtonItem {
         if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 24) {
-            return UIBarButtonItem(image: backImage, style: .plain, target: target, action: action)
+            let item = UIBarButtonItem(image: backImage, style: .plain, target: target, action: action)
+            item.tintColor = BearyColors.ink
+            return item
         }
-        return UIBarButtonItem(title: NSLocalizedString("topbar.back", comment: ""), style: .plain, target: target, action: action)
+        let item = UIBarButtonItem(title: NSLocalizedString("topbar.back", comment: ""), style: .plain, target: target, action: action)
+        item.tintColor = BearyColors.ink
+        return item
     }
 }
 

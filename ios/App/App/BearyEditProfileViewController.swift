@@ -521,7 +521,7 @@ class BearyEditProfileViewController: UIViewController {
     }()
 
     private let cityChevron: UIImageView = {
-        let imageViewValue = UIImageView(image: UIImage(systemName: "chevron.right"))
+        let imageViewValue = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
         imageViewValue.translatesAutoresizingMaskIntoConstraints = false
         imageViewValue.tintColor = BearyColors.gray
         imageViewValue.contentMode = .scaleAspectFit
@@ -1122,7 +1122,7 @@ class BearyEditProfileViewController: UIViewController {
         // 返回。
         let backButton = UIButton(type: .system)
         backButton.translatesAutoresizingMaskIntoConstraints = false
-        backButton.setImage(UIImage(systemName: "chevron.left"), for: .normal)
+        backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         backButton.tintColor = BearyColors.ink
         backButton.addTarget(self, action: #selector(cityPickerBackTapped), for: .touchUpInside)
         backButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
@@ -2857,15 +2857,15 @@ extension BearyEditProfileViewController: UITableViewDataSource, UITableViewDele
         cell.selectionStyle = .none
         let isCurrent = cityPickerCurrentSelection() == name
         if isCurrent {
-            let checkImage = UIImageView(image: UIImage(systemName: "checkmark"))
-            checkImage.tintColor = BearyColors.orange
+            let checkImage = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 18))
+            checkImage.tintColor = BearyColors.deepOrangeText
             checkImage.contentMode = .scaleAspectFit
             checkImage.translatesAutoresizingMaskIntoConstraints = false
             checkImage.widthAnchor.constraint(equalToConstant: 18).isActive = true
             checkImage.heightAnchor.constraint(equalToConstant: 18).isActive = true
             cell.accessoryView = checkImage
         } else if cityPickerLevel < 2 {
-            let chevronImage = UIImageView(image: UIImage(systemName: "chevron.right"))
+            let chevronImage = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 14))
             chevronImage.tintColor = BearyColors.gray
             chevronImage.contentMode = .scaleAspectFit
             chevronImage.translatesAutoresizingMaskIntoConstraints = false

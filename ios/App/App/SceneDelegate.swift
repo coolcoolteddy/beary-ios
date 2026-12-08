@@ -647,7 +647,6 @@ final class BearyChromeViewController: UIViewController {
     // 栏内颜色一律走 BearyColors（§0 单一来源，顶栏不再自带旧的 blue/line 近似值）。
     private var ink: UIColor { BearyColors.ink }
     private var gray: UIColor { BearyColors.gray }
-    private var bearyOrange: UIColor { BearyColors.orange }
 
     /// 玻璃本体：iOS 26+ 为 UIGlassEffect，低版本降级系统毛玻璃；调用点一律不新增玻璃视图。
     /// 范围（视觉清单第 12 项）：本 helper 只允许用在栏（顶栏 / 底栏衬底），不再用于其他地方。
@@ -860,7 +859,7 @@ final class BearyChromeViewController: UIViewController {
         let search = makeTopIconButton(imageName: "IconSearch", officialFallback: "icon_search", tint: ink, action: #selector(didTapSearch))
         search.accessibilityLabel = "搜索"
         searchButton = search
-        let wishWall = makeTopIconButton(imageName: "emote_wish", officialFallback: "emote_wish", tint: bearyOrange, action: #selector(didTapWishWall))
+        let wishWall = makeTopIconButton(imageName: "emote_wish", officialFallback: "emote_wish", tint: BearyColors.deepOrangeText, action: #selector(didTapWishWall))
         wishWall.accessibilityLabel = NSLocalizedString("carousel.wishwall.title", comment: "")
         wishWallButton = wishWall
         // 2026-11-03（Li 定）：首页顶栏铃铛已去除，消息入口只剩底栏消息段；
@@ -951,6 +950,8 @@ final class BearyChromeViewController: UIViewController {
         // 选中格 bg 52% 盖在灰底上就是截图里那截灰；clear 后选中格直接落在玻璃衬底上，
         // 与顶栏同一块玻璃，颜色一致。
         seg.backgroundColor = .clear
+        // 图标明暗统一（2026-12-08）：未选段图标显式次级灰，不再继承 window tint。
+        seg.tintColor = BearyColors.gray
         // 选中格：深色保持 bg 52% 不动；浅色改墨 12%——原 bg 52% 在浅色下近白、选中态看不清。
         seg.selectedSegmentTintColor = UIColor { trait in
             if trait.userInterfaceStyle == .dark {
@@ -1081,7 +1082,7 @@ final class BearyChromeViewController: UIViewController {
         label.text = "开发者模式已开启"
         label.font = BearyDynamicType.buttonCompactFont()
         label.adjustsFontForContentSizeCategory = true
-        label.textColor = .white
+        label.textColor = BearyColors.onBrand
         label.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(label)
 
@@ -1089,14 +1090,14 @@ final class BearyChromeViewController: UIViewController {
         enterButton.setTitle("进入", for: .normal)
         enterButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         enterButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        enterButton.setTitleColor(.white, for: .normal)
+        enterButton.setTitleColor(BearyColors.onBrand, for: .normal)
         enterButton.addTarget(self, action: #selector(devBannerEnterTapped), for: .touchUpInside)
         enterButton.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(enterButton)
 
         let closeButton = BearyHit44Button(type: .system)
         closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
-        closeButton.tintColor = .white
+        closeButton.tintColor = BearyColors.onBrand
         closeButton.accessibilityLabel = "关闭开发者模式"
         closeButton.addTarget(self, action: #selector(devBannerCloseTapped), for: .touchUpInside)
         closeButton.translatesAutoresizingMaskIntoConstraints = false

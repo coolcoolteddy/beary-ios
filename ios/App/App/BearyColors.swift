@@ -9,6 +9,13 @@ import UIKit
 enum BearyColors {
     static var ink: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(white: 0.96, alpha: 1) : .black } }
     static var gray: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(white: 0.66, alpha: 1) : UIColor(white: 0.40, alpha: 1) } }
+    /// 图标三档（2026-12-08 图标明暗统一，Li 定）：导航／主操作走 iconPrimary，
+    /// 次级操作／chevron 走 iconSecondary，正文元信息徽标走 iconSubtle。
+    /// 只收 tint 口径，不改任何颜色值：iconPrimary＝ink、iconSecondary＝gray、
+    /// iconSubtle＝timelineIconGray（浅 #8E8E93／深 0.66 白）。
+    static var iconPrimary: UIColor { ink }
+    static var iconSecondary: UIColor { gray }
+    static var iconSubtle: UIColor { timelineIconGray }
     static var orange: UIColor { UIColor(red: 1.0, green: 0.584, blue: 0.0, alpha: 1) }
     /// 收藏选中金：浅 #B8860B／深 #FFCC00（2026-11-21 Li 定，规范 v12 选 1：收藏选中色从 orange 换暖金，
     /// 橙只留给公开档位；单值 #FFCC00 浅色对白底仅 1.51:1、不到非文本 3:1 线，故拆深浅）。

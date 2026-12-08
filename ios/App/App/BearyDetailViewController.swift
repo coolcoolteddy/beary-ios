@@ -1283,7 +1283,7 @@ final class BearyDetailViewController: UIViewController {
         textStack.addArrangedSubview(timeLabel)
         let deleteButton = BearyHit44Button(type: .custom)
         deleteButton.setImage(BearyFeedIconCache.image(named: "icon_trash", pointSize: 20), for: .normal)
-        deleteButton.tintColor = BearyColors.gray
+        deleteButton.tintColor = BearyColors.destructiveText
         deleteButton.accessibilityLabel = NSLocalizedString("detail.comments.delete", comment: "")
         deleteButton.tag = note.id
         deleteButton.addTarget(self, action: #selector(commentDeleteTapped(_:)), for: .touchUpInside)
