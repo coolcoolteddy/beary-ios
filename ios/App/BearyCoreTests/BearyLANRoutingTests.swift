@@ -98,6 +98,12 @@ final class BearyLANRoutingTests: XCTestCase {
     func testLANPublishReturnsDeterministicId() {
         let harness = makeStoreHarness()
         defer { harness.teardown() }
+        guard harness.server.listeningPort != nil else {
+            // Bind already failed (XCTFail recorded in makeHarness); the
+            // loopback peer can never connect — fail fast instead of
+            // waiting out each publish timeout.
+            return
+        }
         let firstId = publish(client: harness.client, clientReq: "req-det-publish-1")
         let secondId = publish(client: harness.client, clientReq: "req-det-publish-1")
         XCTAssertNotNil(firstId)
@@ -119,6 +125,12 @@ final class BearyLANRoutingTests: XCTestCase {
         ]
         let harness = makePeerHarness(serverEntries: serverEntries)
         defer { harness.teardown() }
+        guard harness.server.listeningPort != nil else {
+            // Bind already failed (XCTFail recorded in makeHarness); the
+            // sync loop can never reach .synced — fail fast instead of
+            // waiting out the 60s kick timeout.
+            return
+        }
         SessionManager.shared.currentUser = makeTestUser(id: kickAccountId)
         BearyEntrySync.shared.testTransportOverride = harness.client
 
@@ -239,8 +251,7 @@ final class BearyLANRoutingTests: XCTestCase {
         )
         server.peerToPeerEnabled = false
         client.peerToPeerEnabled = false
-        server.startListenerOnly()
-        guard let port = pollPort(of: server) else {
+        guard let port = startServerListener(server) else {
             XCTFail("server listener did not bind")
             return LoopbackHarness(server: server, client: client)
         }
@@ -282,6 +293,23 @@ final class BearyLANRoutingTests: XCTestCase {
         }
         wait(for: [publishExpectation], timeout: 30)
         return createdId
+    }
+
+    /// Starts the loopback server listener, retrying once: on a loaded CI
+    /// runner the NWListener can take >10s to reach .ready (or stall in
+    /// .waiting), which is not a product failure — the listener binds an
+    /// ephemeral port, so this is not a port collision. A listener that is
+    /// genuinely broken still fails, after two attempts instead of one.
+    private func startServerListener(_ server: BearyLANSync) -> NWEndpoint.Port? {
+        server.startListenerOnly()
+        if let port = pollPort(of: server) { return port }
+        // One retry: cancel the stalled listener and start a fresh one.
+        // stop() runs async on the LAN serial queue, so the 0.5s pause lets
+        // the cancel land before the new listener is created.
+        server.stop()
+        Thread.sleep(forTimeInterval: 0.5)
+        server.startListenerOnly()
+        return pollPort(of: server, timeout: 20)
     }
 
     private func pollPort(of sync: BearyLANSync, timeout: TimeInterval = 10) -> NWEndpoint.Port? {
