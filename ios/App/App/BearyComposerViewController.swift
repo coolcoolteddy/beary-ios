@@ -289,7 +289,7 @@ private final class BearyComposerToolButton: BearyHit44Button {
     }
 }
 
-final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
+final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, UIGestureRecognizerDelegate, UIDocumentPickerDelegate {
 
     // MARK: - 公开接口
 
@@ -792,6 +792,28 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     private var editVideoRemoved = false
     /// 视频行容器（contentStack 内、图片条之后）：无视频时隐藏、不占位。
     private let videoRowView = UIStackView()
+    /// 语音日记项（单段录音，见 BearyVoiceDiary.swift）：nil=无录音。
+    private var voiceItem: ComposerVoiceItem?
+    /// 编辑态用户已移除原篇录音（setupEditContent 二次回填时不再把原录音加回来；
+    /// 文件只在 PUT 成功后删，见 commitVoiceEdit——语音只存本地、无服务端备份，
+    /// 未保存的移除不删文件）。
+    private var editVoiceRemoved = false
+    /// 语音行容器（contentStack 内、视频行之后）：无录音／不在录音时隐藏、不占位。
+    private let voiceRowView = UIStackView()
+    /// 在途录音器（非 nil=正在录音；录音中拦截发布，见 didTapPublish）。
+    private var voiceRecorder: BearyVoiceRecorder?
+    /// 在途录音行（VoiceButton 五态，见 BearyVoiceRecordingView）。
+    private var voiceRecordingView: BearyVoiceRecordingView?
+    /// 录音成功换播放行的代次（0.6 秒延时换行期间又开新录音时，旧换行作废）。
+    private var voiceSuccessToken = 0
+    /// 录音条容器（工具栏下方，录音时才显示；见 buildLayout 与 setVoiceRecordingBarVisible）。
+    private let voiceRecordingBarContainer = UIView()
+    /// 录音条是否正在显示（工具栏底锚换到录音条顶的开关）。
+    private var voiceRecordingBarVisible = false
+    /// 工具栏底锚到录音条顶（录音时激活，平时不激活）。
+    private var toolbarBottomToRecordingConstraint: NSLayoutConstraint?
+    /// 录音条底锚键盘顶（录音时激活，随键盘走）。
+    private var voiceRecordingBarBottomToKeyboardConstraint: NSLayoutConstraint?
     /// 视频相册选择器在途标记（picker 回调分流用，与 gifPickerActive 同款）。
     private var videoPickerActive = false
     /// 上传画质（2026-11-29 Li 定）：一次选图（一个 picker 回调）内新选
@@ -1030,6 +1052,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 视频日记钮：工具栏左组第 2 位（图片右边，见 buildToolbarRow）；
     /// 单段最长 60 秒，Plus 权益（非 Plus 点按进 Plus 页）。
     private let videoToolButton = BearyComposerToolButton(type: .system)
+    /// 语音日记钮：工具栏左组第 3 位（视频右边，见 buildToolbarRow）；
+    /// icon_mic 在官方手绘包内已有；不走 Plus 门（1.0 人人能用）。
+    private let voiceToolButton = BearyComposerToolButton(type: .system)
     /// 批 E 定位钮：工具栏左组第 2 位（图片右边、表情之前，预览 v2 定版；v1 的心情/天气并列位置已作废）。
     private let locationToolButton = BearyComposerToolButton(type: .system)
     private let emoteToolButton = BearyComposerToolButton(type: .system)
@@ -1153,6 +1178,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         buildTextArea()
         buildImageRow()
         buildVideoRow()
+        buildVoiceRow()
         buildImageUndoBar()
         buildToolbarRow()
         buildStatusRow()
@@ -1321,6 +1347,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         guard !toolbarReanchoredForDismiss else { return }
         guard let keyboardConstraint = toolbarBottomToKeyboardConstraint,
               let safeAreaConstraint = toolbarBottomToSafeAreaConstraint else { return }
+        // 退场时录音条先收回（工具栏底锚换回键盘顶，再由下面翻成 safeArea；
+        // 录音本身随编辑器析构停掉，不另存）。
+        setVoiceRecordingBarVisible(false, animated: false)
         toolbarReanchoredForDismiss = true
         keyboardConstraint.isActive = false
         safeAreaConstraint.isActive = true
@@ -1478,6 +1507,18 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             contentStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             contentStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             contentStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+        // 语音录音条容器（工具栏下方，录音时才显示）：左右跟工具栏同宽；
+        // 底锚键盘顶（随键盘走），工具栏底锚录音时换到本容器顶
+        // （见 setVoiceRecordingBarVisible），工具栏整体上移一行。
+        voiceRecordingBarContainer.translatesAutoresizingMaskIntoConstraints = false
+        voiceRecordingBarContainer.isHidden = true
+        view.addSubview(voiceRecordingBarContainer)
+        voiceRecordingBarBottomToKeyboardConstraint = voiceRecordingBarContainer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+        toolbarBottomToRecordingConstraint = toolbarContainer.bottomAnchor.constraint(equalTo: voiceRecordingBarContainer.topAnchor)
+        NSLayoutConstraint.activate([
+            voiceRecordingBarContainer.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
+            voiceRecordingBarContainer.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),
         ])
     }
 
@@ -3976,6 +4017,316 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         item.posterView.bearySetImage(url: posterURL, placeholder: nil)
     }
 
+    // ===== 语音日记（录音＋导入＋播放，不转录；见 BearyVoiceDiary.swift）=====
+
+    /// 语音行：视频行之后、内容栈内（无录音时隐藏、不占位）。
+    /// 行内只有已录完的播放行（黑圆播放钮＋录音名＋进度条＋左右时长）
+    /// ＋移除；录音中的录音条不在这里，贴在工具栏下方
+    /// （见 voiceRecordingBarContainer 与 setVoiceRecordingBarVisible）。
+    private func buildVoiceRow() {
+        voiceRowView.axis = .horizontal
+        voiceRowView.spacing = BearySpace.sm
+        voiceRowView.alignment = .center
+        voiceRowView.translatesAutoresizingMaskIntoConstraints = false
+        voiceRowView.isHidden = true
+        contentStack.addArrangedSubview(voiceRowView)
+    }
+
+    /// 语音行显隐：有录音项才显示；行高由内容撑起，不另钉高约束。
+    private func refreshVoiceRowVisibility() {
+        let shouldShow = voiceItem != nil
+        guard voiceRowView.isHidden == shouldShow else { return }
+        voiceRowView.isHidden = !shouldShow
+        updateTextViewHeight()
+        updatePreferredContentSize()
+    }
+
+    /// 录音条（工具栏下方）显隐：显示时工具栏底锚从键盘顶换到录音条顶，
+    /// 工具栏整体上移一行、录音条贴在工具栏下方（底锚键盘顶，随键盘走）；
+    /// 隐藏时换回。进出跟 BearyMotion.normal 走，不跳变。
+    private func setVoiceRecordingBarVisible(_ visible: Bool, animated: Bool = true) {
+        guard voiceRecordingBarVisible != visible else { return }
+        voiceRecordingBarVisible = visible
+        if visible {
+            voiceRecordingBarContainer.alpha = 0
+            voiceRecordingBarContainer.isHidden = false
+            toolbarBottomToKeyboardConstraint?.isActive = false
+            toolbarBottomToSafeAreaConstraint?.isActive = false
+            toolbarBottomToRecordingConstraint?.isActive = true
+            voiceRecordingBarBottomToKeyboardConstraint?.isActive = true
+        } else {
+            toolbarBottomToRecordingConstraint?.isActive = false
+            voiceRecordingBarBottomToKeyboardConstraint?.isActive = false
+            toolbarBottomToKeyboardConstraint?.isActive = true
+            toolbarBottomToSafeAreaConstraint?.isActive = false
+        }
+        let apply = {
+            self.voiceRecordingBarContainer.alpha = visible ? 1 : 0
+            self.view.layoutIfNeeded()
+        }
+        if animated {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState], animations: apply, completion: { _ in
+                if !visible {
+                    self.voiceRecordingBarContainer.isHidden = true
+                }
+            })
+        } else {
+            apply()
+            voiceRecordingBarContainer.isHidden = !visible
+        }
+    }
+
+    /// 语音钮：发布中不接新录音；录音中不再接第二段；已有录音时不再接
+    /// 第二段（toast 说明，不静默替换）。出 action sheet「录音／从文件导入」。
+    @objc private func didTapVoice() {
+        if isPublishing {
+            showToast(message: NSLocalizedString(isEditMode ? "composer.voice.save_in_progress" : "composer.voice.publish_in_progress", comment: ""))
+            return
+        }
+        if voiceRecorder != nil {
+            showToast(message: NSLocalizedString("composer.voice.recording_in_progress", comment: ""))
+            return
+        }
+        if voiceItem != nil {
+            showToast(message: NSLocalizedString("composer.voice.only_one", comment: ""))
+            return
+        }
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("composer.voice.record", comment: ""), style: .default) { [weak self] _ in
+            self?.startVoiceRecording()
+        })
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("composer.voice.import", comment: ""), style: .default) { [weak self] _ in
+            self?.presentVoiceImportPicker()
+        })
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = voiceToolButton
+            popover.sourceRect = voiceToolButton.bounds
+        }
+        present(sheet, animated: BearyMotion.animated(true))
+    }
+
+    /// 开始录音：先清旧录音行（失败重试也走这里重开），再起录音器；
+    /// 权限被拒／起录失败由 onFinish 统一走 error 态＋toast。
+    private func startVoiceRecording() {
+        voiceSuccessToken += 1
+        voiceRecorder?.cancel()
+        voiceRecorder = nil
+        voiceRecordingView?.removeFromSuperview()
+        voiceRecordingView = nil
+        let recordingView = BearyVoiceRecordingView()
+        recordingView.onDone = { [weak self] in self?.stopVoiceRecording() }
+        recordingView.onRetry = { [weak self] in self?.startVoiceRecording() }
+        voiceRecordingView = recordingView
+        voiceRecordingBarContainer.addSubview(recordingView)
+        NSLayoutConstraint.activate([
+            recordingView.topAnchor.constraint(equalTo: voiceRecordingBarContainer.topAnchor),
+            recordingView.leadingAnchor.constraint(equalTo: voiceRecordingBarContainer.leadingAnchor),
+            recordingView.trailingAnchor.constraint(equalTo: voiceRecordingBarContainer.trailingAnchor),
+            recordingView.bottomAnchor.constraint(equalTo: voiceRecordingBarContainer.bottomAnchor),
+        ])
+        recordingView.setState(.recording)
+        setVoiceRecordingBarVisible(true)
+        let recorder = BearyVoiceRecorder()
+        recorder.onElapsed = { [weak self] elapsed, level in
+            self?.voiceRecordingView?.updateElapsed(elapsed, level: level)
+        }
+        recorder.onFinish = { [weak self] result in
+            self?.handleVoiceRecordFinish(result)
+        }
+        voiceRecorder = recorder
+        recorder.start(accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+    }
+
+    /// 停表：录音行先切 processing（转圈），录音器停表回调后再切
+    /// success／error（见 handleVoiceRecordFinish）。
+    private func stopVoiceRecording() {
+        voiceRecordingView?.setState(.processing)
+        voiceRecorder?.stop()
+    }
+
+    /// 录音停表回调：成功即录音行亮对勾、0.6 秒后自动换成播放行
+    /// （换行代次守卫：期间又开新录音时旧换行作废）；失败即录音行
+    /// 切 error（红字＋重试）＋toast 说明原因，文件已由录音器清掉。
+    private func handleVoiceRecordFinish(_ result: Result<(voiceId: String, duration: Int), BearyVoiceRecorder.Failure>) {
+        voiceRecorder = nil
+        switch result {
+        case .success(let (voiceId, duration)):
+            voiceRecordingView?.setState(.success)
+            let item = createVoiceItem(voiceId: voiceId, duration: duration, fileExtension: "m4a")
+            let token = voiceSuccessToken
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self = self, token == self.voiceSuccessToken else { return }
+                self.voiceRecordingView?.removeFromSuperview()
+                self.voiceRecordingView = nil
+                self.setVoiceRecordingBarVisible(false)
+                if let item = item {
+                    self.setVoiceItem(item)
+                    self.scheduleDraftSave()
+                } else {
+                    self.showToast(message: NSLocalizedString("composer.voice.play_failed", comment: ""))
+                    self.refreshVoiceRowVisibility()
+                }
+            }
+        case .failure(let failure):
+            voiceRecordingView?.setState(.error)
+            showToast(message: NSLocalizedString(voiceFailureKey(failure), comment: ""))
+        }
+    }
+
+    /// 录音失败原因 → 文案 key（mic_denied 走设置引导文案）。
+    private func voiceFailureKey(_ failure: BearyVoiceRecorder.Failure) -> String {
+        switch failure {
+        case .permissionDenied: return "composer.voice.mic_denied"
+        case .tooShort: return "composer.voice.too_short"
+        case .saveFailed: return "composer.voice.save_failed"
+        case .sessionFailed, .startFailed: return "composer.voice.record_failed"
+        }
+    }
+
+    /// 从文件导入：系统文件选择器（只收音频，asCopy 拷进语音库；
+    /// Voice Memos／文件 App 里的录音都能导进来）。
+    private func presentVoiceImportPicker() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.audio], asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        present(picker, animated: BearyMotion.animated(true))
+    }
+
+    /// 导入落库：拷进语音库（新 voiceId，跟源文件扩展名），读不到时长
+    /// 即当导入失败（文件删掉，不建项）；成功即建播放项、重存草稿。
+    private func handleImportedVoiceFile(url: URL) {
+        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        // 先判格式（文件选择器已只收音频，这里是第二道关：改了扩展名的
+        // 非音频文件走到这里时给明确提示，不当成笼统的导入失败）。
+        guard BearyVoiceStore.supportedExtensions.contains(url.pathExtension.lowercased()) else {
+            showToast(message: NSLocalizedString("composer.voice.unsupported_format", comment: ""))
+            return
+        }
+        guard let (voiceId, ext) = BearyVoiceStore.importAudio(from: url, accountId: accountId),
+              let fileURL = BearyVoiceStore.fileURL(forVoiceId: voiceId, fileExtension: ext, accountId: accountId),
+              let duration = BearyVoiceStore.duration(of: fileURL) else {
+            showToast(message: NSLocalizedString("composer.voice.import_failed", comment: ""))
+            return
+        }
+        guard let item = createVoiceItem(voiceId: voiceId, duration: Int(duration.rounded()), fileExtension: ext) else {
+            BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
+            showToast(message: NSLocalizedString("composer.voice.import_failed", comment: ""))
+            return
+        }
+        setVoiceItem(item)
+        scheduleDraftSave()
+    }
+
+    /// 建语音项并把播放条＋移除钮装进 voiceRowView；文件不在或
+    /// 播放条配不起来时返回 nil（调用方不建项、不留空行）。
+    private func createVoiceItem(voiceId: String, duration: Int, fileExtension: String) -> ComposerVoiceItem? {
+        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        guard let fileURL = BearyVoiceStore.fileURL(forVoiceId: voiceId, fileExtension: fileExtension, accountId: accountId) else { return nil }
+        let playerView = BearyVoicePlayerView()
+        guard playerView.configure(fileURL: fileURL, name: NSLocalizedString("composer.voice.default_name", comment: "")) else { return nil }
+        let removeButton = BearyHit44Button(type: .system)
+        removeButton.translatesAutoresizingMaskIntoConstraints = false
+        removeButton.setTitle(NSLocalizedString("composer.voice.remove", comment: ""), for: .normal)
+        removeButton.setTitleColor(BearyColors.ink, for: .normal)
+        removeButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        removeButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        removeButton.accessibilityLabel = NSLocalizedString("composer.voice.remove", comment: "")
+        removeButton.addTarget(self, action: #selector(didTapVoiceRemove), for: .touchUpInside)
+        removeButton.bearyAddPressFeedback()
+        return ComposerVoiceItem(voiceId: voiceId, duration: duration, fileExtension: fileExtension, playerView: playerView, removeButton: removeButton)
+    }
+
+    /// 换语音项：旧行视图撤下、新行视图装进 voiceRowView；nil 即整行隐藏。
+    /// 录音中换项不碰录音器（录音行与播放行不同时出现，见 refreshVoiceRowVisibility）。
+    private func setVoiceItem(_ item: ComposerVoiceItem?) {
+        voiceItem?.playerView.stopPlayback()
+        for view in voiceRowView.arrangedSubviews {
+            voiceRowView.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        voiceItem = item
+        editorEditVersion += 1
+        if let item = item {
+            voiceRowView.addArrangedSubview(item.playerView)
+            voiceRowView.addArrangedSubview(item.removeButton)
+        }
+        refreshVoiceRowVisibility()
+    }
+
+    /// 删录音：编辑态只记移除（文件等 PUT 成功后删，见 commitVoiceEdit——
+    /// 语音只存本地、无服务端备份，未保存的移除不删文件）；新建态删
+    /// 草稿期文件、行撤下、重存草稿。
+    private func removeVoiceItem() {
+        guard let item = voiceItem else { return }
+        if isEditMode {
+            editVoiceRemoved = true
+        } else {
+            BearyVoiceStore.deleteVoiceId(item.voiceId, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+        }
+        setVoiceItem(nil)
+        scheduleDraftSave()
+        updatePublishState()
+    }
+
+    @objc private func didTapVoiceRemove() {
+        removeVoiceItem()
+    }
+
+    /// 草稿录音恢复：语音库里文件在才建项（文件不在即不建项、不留空行；
+    /// 录音只存本地、无服务端备份，丢了无法续传）。切篇恢复先停在途
+    /// 录音（与视频恢复先取消在途上传同款）：旧录音不带进新篇，
+    /// 录音器也不再往新篇回写；录音条一并收回。
+    private func restoreVoiceItem(from draftVoice: BearyDraftVoiceItem, accountId: Int?) {
+        voiceRecorder?.cancel()
+        voiceRecorder = nil
+        voiceRecordingView?.removeFromSuperview()
+        voiceRecordingView = nil
+        setVoiceRecordingBarVisible(false)
+        guard let item = createVoiceItem(voiceId: draftVoice.voiceId, duration: draftVoice.duration, fileExtension: draftVoice.fileExtension) else { return }
+        setVoiceItem(item)
+    }
+
+    /// 编辑回填录音：原篇在语音库里有文件即建项（voiceId 记 sanitized
+    /// entryId，与已归属的文件名一致；无录音时不行，调用方先清旧项）。
+    private func fillVoiceItemFromEntry(_ entry: Entry) {
+        guard let entryId = entry.id, !entryId.isEmpty,
+              let url = BearyVoiceStore.audioURL(forEntryId: entryId, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId),
+              let duration = BearyVoiceStore.duration(of: url) else { return }
+        guard let item = createVoiceItem(voiceId: BearyVoiceStore.sanitizedId(entryId), duration: Int(duration.rounded()), fileExtension: url.pathExtension) else { return }
+        setVoiceItem(item)
+    }
+
+    /// 编辑态录音落盘（PUT 成功后调）：新录音改名 entryId、移除即删文件；
+    /// 无改动时不动；只写本地，不动服务端。
+    private func commitVoiceEdit(entryId: String) {
+        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        defer { editVoiceRemoved = false }
+        if let item = voiceItem {
+            let target = BearyVoiceStore.sanitizedId(entryId)
+            if item.voiceId != target {
+                BearyVoiceStore.adopt(voiceId: item.voiceId, toEntryId: entryId, accountId: accountId)
+                item.voiceId = target
+            }
+            return
+        }
+        if editVoiceRemoved {
+            BearyVoiceStore.deleteVoice(forEntryId: entryId, accountId: accountId)
+        }
+    }
+
+    // MARK: - UIDocumentPickerDelegate
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        controller.dismiss(animated: BearyMotion.animated(true))
+        guard let url = urls.first else { return }
+        handleImportedVoiceFile(url: url)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        controller.dismiss(animated: BearyMotion.animated(true))
+    }
+
     /// 图片条显隐：有图才显示（网页 img-preview 空时 display:none）。
     /// 第二轮增量审计第 6 项：96 必需高随显隐启停——隐藏时停用，否则隐藏的
     /// arranged 子项仍被自身必需高撑住、与 stack 的隐藏折叠冲突（UISV-hiding）。
@@ -4053,7 +4404,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 视频日记：图片钮后第 2 位（icon_video 在官方手绘包内已有），
         // 与图片钮同款 24pt＋Hit44＋按压反馈；点按先过 Plus 门（见 didTapAddVideo）。
         configureToolButton(button: videoToolButton, icon: BearyIconImages.image(named: "icon_video", pointSize: 24), label: NSLocalizedString("composer.video.add", comment: ""), action: #selector(didTapAddVideo))
-        // 左组顺序：模板 → 图片 → 视频 → 引用 → 定位 → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；模板是落笔前的选择、放首位；天气钮已删，天气自动显示在底部元信息行）。
+        // 语音日记：视频钮后第 3 位（icon_mic 在官方手绘包内已有），
+        // 与图片钮同款 24pt＋Hit44＋按压反馈；点按出「录音／从文件导入」
+        // （见 didTapVoice），不走 Plus 门。
+        configureToolButton(button: voiceToolButton, icon: BearyIconImages.image(named: "icon_mic", pointSize: 24), label: NSLocalizedString("composer.voice.add", comment: ""), action: #selector(didTapVoice))
+        // 左组顺序：模板 → 图片 → 视频 → 语音 → 引用 → 定位 → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；模板是落笔前的选择、放首位；天气钮已删，天气自动显示在底部元信息行）。
         configureToolButton(button: locationToolButton, icon: BearyLocationIcon.image(pointSize: 24), label: NSLocalizedString("timeline.composer.add_location", comment: ""), action: #selector(didTapLocationTool))
         configureToolButton(button: emoteToolButton, icon: BearyIconImages.image(named: "icon_mood", pointSize: 24), label: NSLocalizedString("emote_picker.composer_title", comment: ""), action: #selector(didTapEmoteTool))
         configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
@@ -4061,7 +4416,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
         toolbarSeparator.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
-        for button in [templateToolButton, imageToolButton, videoToolButton, quoteToolButton, locationToolButton, tagToolButton, emoteToolButton] {
+        for button in [templateToolButton, imageToolButton, videoToolButton, voiceToolButton, quoteToolButton, locationToolButton, tagToolButton, emoteToolButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             button.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -4109,6 +4464,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         toolRow.addArrangedSubview(templateToolButton)
         toolRow.addArrangedSubview(imageToolButton)
         toolRow.addArrangedSubview(videoToolButton)
+        toolRow.addArrangedSubview(voiceToolButton)
         toolRow.addArrangedSubview(quoteToolButton)
         toolRow.addArrangedSubview(locationToolButton)
         toolRow.addArrangedSubview(tagToolButton)
@@ -4998,7 +5354,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         if toolRow.spacing != spacing { toolRow.spacing = spacing }
         let cap = max(0, spacing / 2)
         // 热区 cap 只给除末钮外的 6 个钮：末钮右侧是字数圆环（不可点），左侧邻钮已 cap，两边都不叠。
-        for button in [templateToolButton, imageToolButton, videoToolButton, quoteToolButton, locationToolButton, tagToolButton] {
+        // 热区 cap 只给除末钮外的 7 个钮：末钮右侧是字数圆环（不可点），左侧邻钮已 cap，两边都不叠。
+        for button in [templateToolButton, imageToolButton, videoToolButton, voiceToolButton, quoteToolButton, locationToolButton, tagToolButton] {
             button.maxSideExpansion = cap
         }
     }
@@ -5512,6 +5869,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         templateToolButton.isEnabled = !frozen
         videoItem?.removeButton.isEnabled = !frozen
         videoItem?.retryButton.isEnabled = !frozen
+        voiceToolButton.isEnabled = !frozen
+        voiceItem?.removeButton.isEnabled = !frozen
         for item in imageItems {
             item.removeButton.isEnabled = !frozen
             item.container.isUserInteractionEnabled = !frozen
@@ -7646,6 +8005,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         if !editVideoRemoved, videoItem == nil {
             fillVideoItemFromEntry(entry)
         }
+        // 编辑回填录音：原篇在语音库里有文件即建项；用户已移除时
+        // 不再加回（editVoiceRemoved），重复回填也不多建一项。
+        if !editVoiceRemoved, voiceItem == nil {
+            fillVoiceItemFromEntry(entry)
+        }
         refreshImageStripVisibility()
         updateTextViewHeight()
         // 扫一遍同款（4c）：补拉单篇后的第二次回填是 viewDidLoad 之后唯一的正文
@@ -8061,7 +8425,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 本地文件”的图；连本地文件都没有的内存项仍不进草稿。
         var hasRealContent = !trimmedContent().isEmpty
             || selectedWeather != nil || selectedQuote != nil
-            || selectedLocation != nil || !headlineText.isEmpty || videoItem != nil
+            || selectedLocation != nil || !headlineText.isEmpty || videoItem != nil || voiceItem != nil
         if !hasRealContent {
             for item in imageItems {
                 if item.key != nil || item.localFile != nil {
@@ -8124,6 +8488,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 视频日记随草稿走（见 BearyDraft.video）：已上传项带 serverKey／
         // posterKey；待传项带 localFile／posterFile／duration／宽高，
         // 恢复时按 state 续传／重试；失败态原样带回。
+        // 语音日记随草稿走（见 BearyDraft.voice）：只记 voiceId／duration／
+        // 扩展名，文件在语音库里；恢复时文件不在即不建项。
+        let draftVoice: BearyDraftVoiceItem? = voiceItem.map {
+            BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration, fileExtension: $0.fileExtension)
+        }
         let draftVideo: BearyDraftVideoItem?
         if let item = videoItem {
             let videoState: BearyDraftImageState
@@ -8146,6 +8515,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             title: headlineForCreate,
             images: images,
             video: draftVideo,
+            voice: draftVoice,
             clientReq: req,
             updatedAt: Date().timeIntervalSince1970,
             weather: selectedWeather,
@@ -8335,6 +8705,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 // 见 restoreVideoItem；无视频的草稿不建项）。
                 if let draftVideo = draft.video {
                     self.restoreVideoItem(from: draftVideo, accountId: restoreAccountId)
+                }
+                // 语音日记恢复（语音库里文件在才建项，见 restoreVoiceItem；
+                // 无录音的草稿不建项）。
+                if let draftVoice = draft.voice {
+                    self.restoreVoiceItem(from: draftVoice, accountId: restoreAccountId)
                 }
                 for img in draft.images {
                     // 内联图不进图片条（只进 inlineGifKeys，见上）。
@@ -8837,6 +9212,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 见 restoreVideoItem；无视频的草稿不建项）。
         if let draftVideo = draft.video {
             restoreVideoItem(from: draftVideo, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+        }
+        // 语音日记恢复（草稿箱切篇：旧项同款已清，见 restoreVoiceItem；
+        // 无录音的草稿不建项）。
+        if let draftVoice = draft.voice {
+            restoreVoiceItem(from: draftVoice, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
         }
         for img in draft.images {
             // 内联图不进图片条（只进 inlineGifKeys，见上）。
@@ -9603,6 +9983,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
             return
         }
+        // 语音日记发布门：录音中时拦截不发（先停表再发布，免得
+        // 录音一半的日记发出去、录音文件没归属）。
+        if voiceRecorder != nil {
+            showToast(message: NSLocalizedString("composer.voice.recording_block_publish", comment: ""))
+            return
+        }
         // B1：实况视频已丢的图拦截不发（与失败图同口径）：视频不在了还发，
         // 等于把用户明确选中的实况静默降级为静态图；须重新选择后再发布。
         if hasLiveVideoMissingImage() {
@@ -9747,10 +10133,16 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 包一层只取选本 id 与快照账号，不持有编辑器本身；未选本不写映射。
         let publishBookId = selectedBookId
         let publishAccountId = snapshot.accountId ?? SessionManager.shared.currentUser?.id ?? -1
+        // 语音：发布成功后录音文件改名 entryId（只写本地，不动服务端与 Entry）；
+        // 包一层只取录音 id 与快照账号，不持有编辑器本身。
+        let publishVoiceId = voiceItem?.voiceId
         let wrappedOnPublished: ((String, UUID) -> Void)? = onPublished.map { original in
             { entryId, token in
                 if let bookId = publishBookId {
                     _ = BearyDiaryBookStore.assign(accountId: publishAccountId, entryId: entryId, bookId: bookId)
+                }
+                if let voiceId = publishVoiceId {
+                    BearyVoiceStore.adopt(voiceId: voiceId, toEntryId: entryId, accountId: publishAccountId)
                 }
                 original(entryId, token)
             }
@@ -9858,6 +10250,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 switch result {
                 case .success:
                     self.deleteEditLocalFiles()
+                    self.commitVoiceEdit(entryId: entryId)
                     self.commitPendingRemoval()
                     // 审计四轮增量 09：提交成功，检查点已无意义，清掉。第三轮审计
                     // 第 5 项：按发出 PUT 时的原账号清，不按回包时刻的当前账号。
@@ -10377,6 +10770,26 @@ private final class ComposerVideoItem {
         self.retryButton = retryButton
         self.removeButton = removeButton
         self.textStack = textStack
+    }
+}
+
+/// 语音日记内存项（单段录音）：voiceId = 语音库里的文件名 stem
+/// （新录音是 UUID；已归属的是 sanitized entryId）；
+/// duration 秒数；fileExtension 录音文件扩展名；
+/// playerView 为共用播放条，removeButton 为移除钮。
+private final class ComposerVoiceItem {
+    var voiceId: String
+    var duration: Int
+    var fileExtension: String
+    let playerView: BearyVoicePlayerView
+    let removeButton: UIButton
+
+    init(voiceId: String, duration: Int, fileExtension: String, playerView: BearyVoicePlayerView, removeButton: UIButton) {
+        self.voiceId = voiceId
+        self.duration = duration
+        self.fileExtension = fileExtension
+        self.playerView = playerView
+        self.removeButton = removeButton
     }
 }
 

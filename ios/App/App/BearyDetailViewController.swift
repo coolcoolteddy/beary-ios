@@ -297,6 +297,9 @@ final class BearyDetailViewController: UIViewController {
     /// 视频日记播放区（第一媒体位，图片条之前）：封面＋播放钮＋时长角标，
     /// 点按用系统播放器播签名 URL；无 video_key/video_url 时隐藏（见 renderVideo）。
     private let videoPlayerView = BearyVideoPlayerView()
+    /// 语音日记播放区（视频区之后）：共用播放条，播本地录音文件；
+    /// 语音库里无该篇录音时隐藏（见 renderVoice）。
+    private let voicePlayerView = BearyVoicePlayerView()
 
     /// 横向 216 图片条：首页 imagesScrollView + imagesStack 同款（间距 8、
     /// 高只由 imageHeightConstraint 驱动：216 有图 / 0 无图；9 只槽位复用）。
@@ -626,6 +629,8 @@ final class BearyDetailViewController: UIViewController {
         // 视频离页即停（其上弹系统播放器时本页 viewDidDisappear 不走本分支，
         // isBeingDismissed 为 false，播放不受影响）。
         videoPlayerView.stopPlayback()
+        // 语音离页即停（本页内嵌播放条，离页即停）。
+        voicePlayerView.stopPlayback()
         reportDwell()
         if !dismissedFired, let entryId = entry.id, !entryId.isEmpty {
             dismissedFired = true
@@ -874,6 +879,7 @@ final class BearyDetailViewController: UIViewController {
 
     private func buildImages() {
         bodyStack.addArrangedSubview(videoPlayerView)
+        bodyStack.addArrangedSubview(voicePlayerView)
         bodyStack.addArrangedSubview(imagesScrollView)
         bodyStack.addArrangedSubview(carouselDotsView)
         bodyStack.addArrangedSubview(inlineGridView)
@@ -1482,8 +1488,10 @@ final class BearyDetailViewController: UIViewController {
         // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
         bodyStack.setCustomSpacing(imageCarousel.isActive ? BearyImageCarousel.dotsTopSpacing : BearySpace.md, after: imagesScrollView)
         bodyStack.setCustomSpacing(BearySpace.md, after: carouselDotsView)
-        // 视频→图片条 12（与图片条→定位行同款；视频隐藏时栈自动忽略该间距，不留空隙）。
+        // 视频→语音 12（与图片条→定位行同款；视频隐藏时栈自动忽略该间距，不留空隙）。
         bodyStack.setCustomSpacing(12, after: videoPlayerView)
+        // 语音→图片条 12（同款；语音隐藏时栈自动忽略该间距，不留空隙）。
+        bodyStack.setCustomSpacing(12, after: voicePlayerView)
         bodyStack.setCustomSpacing(12, after: inlineGridView)
         bodyStack.setCustomSpacing(12, after: quoteView)
         // 定位→标签行 12、标签行→操作行 14（卡片同款对照表；任一行隐藏时栈自动忽略间距）。
@@ -1727,6 +1735,8 @@ final class BearyDetailViewController: UIViewController {
         renderImages()
         // 视频日记：第一媒体位（图片条之前），见 renderVideo。
         renderVideo()
+        // 语音日记：视频区之后，见 renderVoice。
+        renderVoice()
         renderLocation()
         renderTags()
         renderQuote()
@@ -2242,6 +2252,25 @@ final class BearyDetailViewController: UIViewController {
         }
         let duration = entry.videoDuration.map { TimeInterval($0) }
         videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration)
+    }
+
+    /// 语音日记区（视频区之后）：本地有该篇录音才显示（否则整区隐藏、
+    /// 不占位）；播本地文件，不走服务端（见 BearyVoiceStore）。
+    private func renderVoice() {
+        guard let entryId = entry.id, !entryId.isEmpty,
+              let url = BearyVoiceStore.audioURL(forEntryId: entryId, accountId: BearyDraftStore.currentAccountId),
+              voicePlayerView.configure(fileURL: url, name: voiceRecordingName()) else {
+            voicePlayerView.clear()
+            return
+        }
+    }
+
+    /// 详情页录音名：有标题用标题，没有用默认名「录音」。
+    private func voiceRecordingName() -> String {
+        if let title = entry.title, !title.isEmpty {
+            return title
+        }
+        return NSLocalizedString("composer.voice.default_name", comment: "")
     }
 
     private func renderImages() {
