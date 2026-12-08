@@ -1,5 +1,4 @@
 import CloudKit
-import Security
 import XCTest
 
 // ===== P0 spike probes: iCloud sync readiness =====
@@ -31,16 +30,6 @@ import XCTest
 // 所以 P0-1～P0-3 的容器前置条件已满足，只差真机。
 
 final class BearyCloudKitSpikeTests: XCTestCase {
-
-    /// True when this process carries the iCloud-services entitlement.
-    /// Used to skip CloudKit probes in CI, where the xctest host has no
-    /// such entitlement and calling CloudKit kills the host process.
-    private func hasICloudServicesEntitlement() -> Bool {
-        guard let task = SecTaskCreateFromSelf(nil) else { return false }
-        let value = SecTaskCopyValueForEntitlement(
-            task, "com.apple.developer.icloud-services" as CFString, nil)
-        return value != nil
-    }
 
     // MARK: - P0-1: large asset (60MB / 100MB) — construct only in CI
 
@@ -115,10 +104,15 @@ final class BearyCloudKitSpikeTests: XCTestCase {
         // have a com.apple.developer.icloud-services entitlement", then
         // "Restarting after unexpected exit"). The timeout-skip below
         // can never run if the call itself crashes, so skip here.
-        // On a real device the entitlement is present and the probe
-        // runs as before.
-        guard hasICloudServicesEntitlement() else {
-            throw XCTSkip("no iCloud entitlement in this process")
+        // The check is FileManager.ubiquityIdentityToken: iOS-native,
+        // nil when there is no entitlement / no iCloud account, and it
+        // never touches the CloudKit daemon, so it cannot crash the
+        // host. (The previous SecTask pre-check does not compile on
+        // iOS — SecTaskCreateFromSelf is macOS-only.) On a real device
+        // signed into iCloud the token is non-nil and the probe runs
+        // as before.
+        guard FileManager.default.ubiquityIdentityToken != nil else {
+            throw XCTSkip("no iCloud identity token in this process")
         }
         let expectation = expectation(description: "accountStatus returns")
         var observed = false
