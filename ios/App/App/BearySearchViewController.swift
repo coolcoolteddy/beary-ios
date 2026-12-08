@@ -146,36 +146,41 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     private var searchMineLocalOnly: Bool = false
     private var ftsMineEntryIds: Set<String> = []
     /// Q9 最近搜索：只存本机 UserDefaults，不走服务端；最多 8 条，新在前、去重。
-    /// 按账号分桶：登录时键为 bearyRecentSearches_<uid>；未登录（含游客模式）
-    /// 一律走独立 guest 桶 bearyRecentSearches_guest，登录后不并入任何账号桶。
-    /// sweep32-3：旧单键 bearyRecentSearches 是改动前游客的存放键，登录时
-    /// 不再把它并入账号桶（旧迁移函数已删）；它只在游客态一次性并入 guest 桶。
+    /// 按账号分桶：登录时键为 bearyRecentSearches_<uid>；未登录
+    /// 一律走独立 local 桶 bearyRecentSearches_local，登录后不并入任何账号桶。
+    /// sweep32-3：旧单键 bearyRecentSearches 是改动前未登录的存放键，登录时
+    /// 不再把它并入账号桶（旧迁移函数已删）；它只在未登录时一次性并入 local 桶。
     private let legacyRecentSearchesKey = "bearyRecentSearches"
-    private let guestRecentSearchesKey = "bearyRecentSearches_guest"
+    private let localRecentSearchesKey = "bearyRecentSearches_local"
+    /// 旧游客桶键（本地免登改名前的 bearyRecentSearches_guest）：只作一次性
+    /// 迁移来源，不再写入；迁移后旧桶记录按原序并入 local 桶。
+    private let oldGuestRecentSearchesKey = "bearyRecentSearches_guest"
     private var recentSearchesKey: String {
         if let uid = SessionManager.shared.currentUser?.id {
             return "bearyRecentSearches_\(uid)"
         }
-        return guestRecentSearchesKey
+        return localRecentSearchesKey
     }
 
-    /// 游客桶升级迁移（一次性、幂等，仅游客态）：旧单键仍有记录时，把旧记录
-    /// 并入 guest 桶后（去重、上限 8 条），清旧键；旧记录不擅自删除——合并
-    /// 后才清键，guest 桶已有记录时旧记录排在桶记录之后。登录态不调用，
-    /// 游客记录永不进入账号桶。
+    /// 未登录桶升级迁移（一次性、幂等，仅未登录态）：旧单键与旧 guest 桶仍有
+    /// 记录时，把旧记录并入 local 桶后（去重、上限 8 条），清旧键；旧记录不擅自
+    /// 删除——合并后才清键，local 桶已有记录时旧记录排在桶记录之后。登录态不调用，
+    /// 未登录记录永不进入账号桶。
     private func migrateLegacyToGuestBucketIfNeeded() {
         guard SessionManager.shared.currentUser?.id == nil else { return }
         let legacy = UserDefaults.standard.stringArray(forKey: legacyRecentSearchesKey) ?? []
-        guard !legacy.isEmpty else { return }
-        var merged = UserDefaults.standard.stringArray(forKey: guestRecentSearchesKey) ?? []
-        for item in legacy where !merged.contains(item) {
+        let oldGuest = UserDefaults.standard.stringArray(forKey: oldGuestRecentSearchesKey) ?? []
+        guard !legacy.isEmpty || !oldGuest.isEmpty else { return }
+        var merged = UserDefaults.standard.stringArray(forKey: localRecentSearchesKey) ?? []
+        for item in legacy + oldGuest where !merged.contains(item) {
             merged.append(item)
         }
         if merged.count > 8 {
             merged = Array(merged.prefix(8))
         }
-        UserDefaults.standard.set(merged, forKey: guestRecentSearchesKey)
+        UserDefaults.standard.set(merged, forKey: localRecentSearchesKey)
         UserDefaults.standard.removeObject(forKey: legacyRecentSearchesKey)
+        UserDefaults.standard.removeObject(forKey: oldGuestRecentSearchesKey)
     }
     private var recentButtons: [UIButton] = []
     /// A9（第 22 轮）：最近搜索增量刷新用的复用登记——词条行按键复用，
@@ -1916,7 +1921,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.gray
-        // A7：一键清除入口（标题行右侧弱化文字钮；只清当前桶记录（登录为账号桶、游客为 guest 桶），
+        // A7：一键清除入口（标题行右侧弱化文字钮；只清当前桶记录（登录为账号桶、未登录为 local 桶），
         // 记录机制与 8 条上限不动；清除后同步重建本区，无记录时整区隐藏）。
         // 113：钮改 BearyHit44Button（视觉帧不动，热区扩到 44）+ 标题行用
         // BearySearchRecentHeaderRow 转发扩后热区，行高不撑高。
@@ -2040,7 +2045,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         runSearch(query: term)
     }
 
-    /// A7：一键清除最近搜索（当前桶：登录为账号桶、游客为 guest 桶），随后同步重建本区。
+    /// A7：一键清除最近搜索（当前桶：登录为账号桶、未登录为 local 桶），随后同步重建本区。
     @objc private func clearRecentSearchesTapped() {
         UserDefaults.standard.removeObject(forKey: recentSearchesKey)
         isRecentSearchesExpanded = false
@@ -3539,7 +3544,7 @@ enum BearySnapshotFlags {
 
 /// 搜索首屏磁盘快照：只存最近 historyLimit 条查询的首屏结果（新在前、
 /// 同词去重），每条 query + users≤8 + entries≤20 + mine≤20 + savedAt。
-/// 桶按账号隔离（有号用号、无号 "guest"，见下方 bucket）；
+/// 桶按账号隔离（有号用号、无号 "local"，见下方 bucket）；
 /// 退出时由 SessionManager.purgeLocalSnapshots 同清。
 /// 只存服务端成功回包的首屏（断网本地 FTS 结果不存，下次冷启可重算）。
 enum BearySearchCache {
@@ -3548,11 +3553,11 @@ enum BearySearchCache {
     static let entriesLimit = 20
     static let mineLimit = 20
 
-    /// 搜索快照桶（原 BearyFeedCache.bucket 口径：有号用号、无号 "guest"；
+    /// 搜索快照桶（原 BearyFeedCache.bucket 口径：有号用号、无号 "local"；
     /// 冷启 /me 未回包时用上次已知用户 id；BearyFeedCache 随广场页删了，口径搬过来）。
     static func bucket(userId: Int?) -> String {
         if let id = userId { return "\(id)" }
-        return "guest"
+        return "local"
     }
 
     /// 上次已知登录用户 id（冷启桶提示；key 沿用原 BearyFeedCache 的，旧安装已存的值继续用）。

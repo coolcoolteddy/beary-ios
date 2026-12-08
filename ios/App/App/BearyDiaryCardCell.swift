@@ -774,14 +774,14 @@ class BearyDiaryCardCell: UITableViewCell {
     static var expandedEntryIds: Set<String> = []
     /// 引用单篇缓存（首页模式 F11）：quoteId -> 拉到的整条 Entry；失败集合避免滚动时反复重拉；
     /// 下拉刷新时由 resetQuoteFetchState 清空，失败引用在刷新后可重试。
-    /// 审计 2026-11-02 第十节：按账号分桶——桶 key 为当前登录用户 id（游客为 guest），
+    /// 审计 2026-11-02 第十节：按账号分桶——桶 key 为当前登录用户 id（未登录为 local），
     /// 切号即换桶，旧号缓存绝不渲染给新身份（广场组 Feed 内换桶重置另行负责，
     /// 本分桶为纵深防御：即使换桶重置漏调，旧桶也不会被新身份命中）。
     /// TTL 数值未定（须 Li 确认），本支不编造数值、不设过期时间，见 PR 未做项。
     private static var quoteCacheBuckets: [String: [String: Entry]] = [:]
     private static func currentQuoteBucket() -> String {
         if let id = SessionManager.shared.currentUser?.id { return String(id) }
-        return "guest"
+        return "local"
     }
     /// 当前账号桶的引用缓存（读写均走本桶；外部 removeValue/下标写入同样经此代理）。
     static var quoteCache: [String: Entry] {

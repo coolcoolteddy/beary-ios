@@ -452,7 +452,7 @@ final class BearyChromeViewController: UIViewController {
     private var lastRetapDidScrollToTop = false
     private var loginButton: UIButton!
     private var wishWallButton: UIButton!
-    /// 顶栏搜索钮（buildChrome 内建；游客态隐藏，见 applyLoginState）。
+    /// 顶栏搜索钮（buildChrome 内建；显隐见 applyLoginState）。
     private var searchButton: UIButton!
     /// 顶栏右侧操作组（登录／许愿墙／搜索，间距 8）：许愿墙钮藏时 UIStackView 仍保留其两侧
     /// 各 8pt 间距，登录→搜索会变成 16pt；syncActionsStackSpacing 在许愿墙钮显隐翻转时
@@ -571,42 +571,17 @@ final class BearyChromeViewController: UIViewController {
     private var startupMeWorkItem: DispatchWorkItem?
     /// P1-1：写入口已在等 /me 回包时不再重复排队等（等的过程中再点写入口直接返回）。
     private var composerMeWaitPending = false
-    /// 登录→写日记恢复意图（新增恢复路径，非旧行为）：
-    /// 写作入口（底栏中间“＋”段／空态“写一篇”等共用 presentComposer 的入口）在未登录时
-    /// 弹登录门之前置真；主登录路径（presentLogin）的 onLoggedIn 在 dismiss +
-    /// refreshMe 确认已登录后消费一次、自动开编辑器。取消登录（onCancelled，
-    /// 含关闭钮／遮罩点按／抓手拖动，均经登录页 cancelFromSheet）与游客模式
-    /// （onGuestMode）清除，不跨次登录残留；登录成功时即使因已有 modal／
-    /// 编辑器在栈而开不了，也直接丢弃，不留到下一次登录时误弹。
-    /// 不覆盖：引导页内登录（presentLoginOverOnboarding）已有 firstLaunch
-    /// 成功后开编辑器的自有路径，不走本标记；编辑入口
-    /// （presentComposerForEdit）需带篇目恢复，不在本标记范围，登录后仍需
-    /// 用户再次点编辑。
-    private var pendingComposerAfterLogin = false
     /// 发布代次：每次开编辑器（presentComposer）发一个新值，记为最新；
     /// onPublished 回调须凭它验明仍是最新一次发布，否则（用户等待期间
     /// 又开下一篇编辑器等）只刷新列表，不 dismiss、不切时间线——旧发布
     /// 的成功回调不得关掉用户后来打开的页面。
     private var latestPublishToken = UUID()
-    /// 第 25 轮 18 项：草稿箱“打开草稿”入口在未登录时记下的意图——登录成功后
-    /// 由 presentLogin 的 onLoggedIn 消费一次、自动打开草稿箱；取消登录
-    /// （onCancelled）与游客模式（onGuestMode）清除，不跨次登录残留。
-    private var pendingDraftBoxAfterLogin = false
     /// 删帖进回收站的在途防重复提交：按日记 id 记在途删除；同一篇首请求
     /// 在途时重开确认框再点直接丢弃，不重发 DELETE。成功／失败（含 401）
     /// 回包时一律清除，失败后用户可再次确认重删，不会被标记永久卡住。
     private var deletingEntryIds: Set<String> = []
-    /// 冷启动竞态修（我页门）：点“我的”时首个 /me 未回包且本地有有效会话
-    /// cookie，currentUser 仍为 nil 不能断定是游客——先等回包再判（写入口的
-    /// P1-1 同口径）；等的过程中再点“我的”直接返回，不叠等。
-    private var profileMeWaitPending = false
-    /// 等回包期间用户切走了别的页：回包后不再擅自跳回我页（U21 triggerPage 同口径）。
-    private var profileMeWaitTriggerPage: ContainerPage?
-    /// 门控等待的目标页：此前门控只服务“我”页，回包后硬跳 .me；时间线
-    /// 补进门控后，等待期间点的是哪页、回包后就进哪页（.me 时仍是 .me）。
-    private var gateWaitTargetPage: ContainerPage?
     /// 登录循环修（401 无限重载）：onUserChanged 上次见到的用户 id；只有 id 真变了
-    /// 才走时间线/消息/首页三处重载，nil→nil（已是游客态、401 重复触发）直接跳过。
+    /// 才走时间线/消息/首页三处重载，nil→nil（已是未登录态、401 重复触发）直接跳过。
     private var lastUserChangedUserId: Int?
     /// G11：首次会话同步只是恢复态、不是登录/退出翻转——首页已在首拉，
     /// 首次同步跳过翻转刷新，避免启动双拉；第二次起的 onUserChanged 才走翻转刷新。
@@ -1270,7 +1245,7 @@ final class BearyChromeViewController: UIViewController {
         // 离线重建不漏横幅（首报前 isOnline 为 true，不误报）。
         setOfflineBannerVisible(!BearyReachability.shared.isOnline)
         // 初始态：本地有有效会话 cookie 时首帧直接按缓存登录态出（登录钮藏），
-        // 后台验出 401 才切游客态；无 cookie 时仍按游客首帧。旧口径“恒按未登录首帧”
+        // 后台验出 401 才切未登录态；无 cookie 时仍按未登录首帧。旧口径“恒按未登录首帧”
         // 会让已登录用户每次重开都先见登录钮、几秒后才翻态，体感即“检测几秒是否登录”。
         // 首帧直设显隐（不走 setTopButtonVisible 的 0.26s 淡入淡出）。
         if SessionManager.shared.hasCachedSession {
@@ -1317,9 +1292,6 @@ final class BearyChromeViewController: UIViewController {
             if self.composerMeWaitPending {
                 DispatchQueue.main.async { [weak self] in self?.resumePendingComposerAfterMe() }
             }
-            if self.profileMeWaitPending {
-                DispatchQueue.main.async { [weak self] in self?.resumePendingProfileAfterMe() }
-            }
             // 登录循环修（401 无限重载）：先记本次用户 id 是否真变了；nil→nil 时
             // 下面三处重载全部跳过，断掉 401→重载→再 401 的循环。
             let userChanged = self.lastUserChangedUserId != user?.id
@@ -1343,14 +1315,16 @@ final class BearyChromeViewController: UIViewController {
             // 账号隔离 1/4 号：登录态每次变化先切草稿桶与图片桶（分桶路径
             // 随账号自动切换，内存态不跨账号）；旧全局草稿首启迁移到当前
             // 账号时 toast 明示一次（迁移后旧文件消失，不再触发）。
+            // 本地免登：未登录时用本地哨兵账号 -1（草稿／图片存本地桶）；
+            // 登录后 setAccount 切到真账号时，本地桶随旧全局草稿一并迁移。
             // S1：setAccount 只在主线程提交账号，旧文件迁移在后台排队；
             // 同步 Bool 返回已取消，迁移 toast 改由完成回调驱动。
-            BearyDraftStore.setAccount(user?.id) { [weak self] migrated in
+            BearyDraftStore.setAccount(user?.id ?? SessionManager.localAccountId) { [weak self] migrated in
                 if migrated {
                     self?.showToast(message: NSLocalizedString("draftbox.moved_to_current_account", comment: ""))
                 }
             }
-            BearyImageLoader.shared.setAccount(user?.id)
+            BearyImageLoader.shared.setAccount(user?.id ?? SessionManager.localAccountId)
             // 登录后全量同步落盘：登录成功与冷启动的 refreshMe 都汇到本回调；
             // user != nil 时 kick（同一启动同一账号只跑一次，在途不重复），
             // nil 时复位（下次登录重跑）；放 sessionFlipArmed 早退之前，冷启动也不跳过。
@@ -1385,8 +1359,7 @@ final class BearyChromeViewController: UIViewController {
                 return
             }
             if user != nil {
-                // 游客登录后恢复完整 chrome：底栏在游客态由 setBarsVisible 藏起，
-                // 登录本身不切页，故在此显式恢复一次。
+                // 登录后恢复完整 chrome：登录本身不切页，故在此显式恢复一次。
                 setBarsVisible(true, animated: BearyMotion.animated(true))
                 // S10：顶栏显隐已由 applyLoginState 复用，此处不再单独拉。
                 // 账号隔离 2 号：我页按建造时账号钉死，账号变化时重建
@@ -1412,7 +1385,7 @@ final class BearyChromeViewController: UIViewController {
                     if let tl = self.timelineVC, tl.isViewLoaded { tl.loadTimelineCachedOrRefresh() }
                 }
             } else {
-                // 退出翻转：当前页是我页且非 gated 时回首页（原有口径）；其余页各走已存在的方法刷新为游客态。
+                // 退出翻转：当前页是我页且非 gated 时回首页（原有口径）；其余页各走已存在的方法刷新为未登录态。
                 if self.currentPage == .me && !self.profileGated {
                     self.showPage(.timeline)
                 }
@@ -1421,14 +1394,13 @@ final class BearyChromeViewController: UIViewController {
                     // 时间线 VC 换账号不重建，只 reload 会先闪出旧账号的日缓存）。
                     // 秒开-本地持久化：退出翻转同样走缓存优先——登出时本号快照
                     // 已由 SessionManager 清掉，故此处无快照即回落 reloadTimeline
-                    //（游客态），不会把旧号快照画给游客；切号到另一已登录号时
+                    //（未登录态），不会把旧号快照画给未登录用户；切号到另一已登录号时
                     // 则先画该号自己的快照。
                     if let tl = self.timelineVC { tl.clearDayCacheForAccountChange() }
                     if let tl = self.timelineVC, tl.isViewLoaded { tl.loadTimelineCachedOrRefresh() }
                 }
-                // 游客态隐藏写入口（2026-12-01 Li 定）：退出翻转不切页，底栏不会
-                // 随切页重算——登录翻转分支已有显式恢复，此处对称地重算一次栏显隐，
-                // 使底栏按新登录态恢复；顶栏搜索钮已由上方的 applyLoginState 藏起。
+                // 退出翻转不切页，底栏不会随切页重算——登录翻转分支已有显式恢复，
+                // 此处对称地重算一次栏显隐，使底栏按新登录态恢复。
                 setBarsVisible(true, animated: BearyMotion.animated(true))
             }
         }
@@ -1438,8 +1410,11 @@ final class BearyChromeViewController: UIViewController {
         // B6 例外取消（2026-11-03 Li 定）：401 触发登录门时也给拒绝震动，与其他失败
         // 一致取 BearyHaptics.rejectionWarning()（warning 档）；震动在 401 回调触发时
         // （与 toast 同时）给，不等 1.2 秒后登录页真正弹出；401 走登录门本身的流程不动。
+        // 本地免登（2026-12-07 Li 定）：从未登录过（保管库空）时 401 只是“无会话”，
+        // 不 toast、不弹登录门；会话过期／被踢／被封（保管库仍有账号）时走原口径。
         SessionManager.shared.onUnauthorized = { [weak self] in
             guard let self = self else { return }
+            guard SessionManager.shared.hasPriorSession else { return }
             BearyHaptics.rejectionWarning()
             if self.currentPage == .timeline || self.currentPage == .me {
                 self.showPage(.timeline)
@@ -1459,17 +1434,14 @@ final class BearyChromeViewController: UIViewController {
                 self.presentLogin()
             }
         }
-        // G26：refreshMe 网络失败时只 toast，不弹登录页、不按游客渲染
+        // G26：refreshMe 网络失败时只 toast，不弹登录页、不按未登录渲染
         //（SessionManager 侧网络失败不发 onUserChanged，currentUser 保持旧值）。
         SessionManager.shared.onNetworkUnstable = { [weak self] in
-            // P1-1：网络失败同样是 /me 终态（G26：未证实游客），标记已回包；
+            // P1-1：网络失败同样是 /me 终态（G26：未证实未登录），标记已回包；
             // 写入口若在等回包，恢复时见 authUnknown 不弹登录页（只留本 toast）。
             self?.startupMeResolved = true
             if self?.composerMeWaitPending == true {
                 DispatchQueue.main.async { [weak self] in self?.resumePendingComposerAfterMe() }
-            }
-            if self?.profileMeWaitPending == true {
-                DispatchQueue.main.async { [weak self] in self?.resumePendingProfileAfterMe() }
             }
             self?.showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
         }
@@ -2139,28 +2111,16 @@ final class BearyChromeViewController: UIViewController {
     /// 许愿墙钮不分登录态，只看 wishwall 远程开关（网页匿名，不走 Plus 门）。
     /// M21：显隐走 alpha 动画（setTopButtonVisible，减动效直设终值）。
     private func applyLoginState(_ user: MeUser?) {
-        // 游客模式（只读）：顶栏只留登录与许愿墙；搜索隐藏（2026-12-01 Li 定：
-        // 游客态隐藏搜索入口——此前“搜索是‘看’的延伸、游客开放”的口径作废，
-        // 搜索页本身不动，服务端另对匿名回 401 兜底）。
-        // 放 authUnknown 守卫之前：游客态不依赖 /me 结果。
-        if SessionManager.shared.isGuestMode {
-            setTopButtonVisible(loginButton, visible: true)
-            setTopButtonVisible(wishWallButton, visible: !BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall))
-            setTopButtonVisible(searchButton, visible: false)
-            // 审计 P0-1：游客不承接任何账号的拉黑表（防上个账号的表漏到游客身份）。
-            BearyBlockedStore.clear()
-            return
-        }
-        // G26：登录态未知（网络失败）时不按游客渲染，保持旧顶栏。
+        // G26：登录态未知（网络失败）时保持旧顶栏，不按未登录渲染。
         // 401 与显式退出都会先清 authUnknown，故此守卫不影响真实登出/过期路径。
         if user == nil && SessionManager.shared.authUnknown { return }
         setTopButtonVisible(loginButton, visible: user == nil)
         // 许愿墙入口不走登录与 Plus 门（网页匿名，见 #3045）：只看 wishwall 远程开关；
         // 关掉时钮隐藏，点按拦截仍在 presentWishWall 兜底。
         setTopButtonVisible(wishWallButton, visible: !BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall))
-        // 搜索入口只对登录用户显示（2026-12-01 Li 定）：被动未登录（401／退出）
-        // 同样隐藏；authUnknown 守卫在上方已拦住未证实游客，冷启动不闪隐。
-        setTopButtonVisible(searchButton, visible: user != nil)
+        // 本地免登（2026-12-07 Li 定）：搜索搜自己的本地日记，不登录也能用，
+        // 顶栏搜索入口常显；authUnknown 守卫在上方已拦住未证实态，冷启动不闪隐。
+        setTopButtonVisible(searchButton, visible: true)
         if user == nil {
             // 审计 P0-1：退出后清拉黑缓存（防漏到下个账号；下次登录时 refresh 重拉）。
             BearyBlockedStore.clear()
@@ -2294,27 +2254,6 @@ final class BearyChromeViewController: UIViewController {
     // MARK: - 原生页接线（批一：原生栏行为、动画、无障碍标签一律不动；页切换只在原生页之间）
 
 
-    /// 未登录 tab 页门（原“我”页门，原 showPage 内联块抽出，行为一字不动；
-    /// 好友段与会话列表页复用同一口径）：toast +
-    /// 1200ms 后弹登录（网页同口径）。U21：延迟回调里校验仍停留在触发页
-    /// （触发时 currentPage 未变，仍为触发前页）、仍未登录且无其他 modal 在前，
-    /// 否则取消本次自动弹登录。登录循环修：与 401 回调共用待触发标记，已有
-    /// 定时器在排队时不再重复排队（toast 照常发，只不叠定时器）。
-    private func showTabLoginGate() {
-        showToast(message: BearyRepeatedCopy.loginRequired)
-        let triggerPage = currentPage
-        guard !autoLoginPromptPending else { return }
-        autoLoginPromptPending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self = self else { return }
-            self.autoLoginPromptPending = false
-            guard SessionManager.shared.isLoggedIn == false,
-                  self.currentPage == triggerPage,
-                  self.presentedViewController == nil else { return }
-            self.presentLogin()
-        }
-    }
-
     /// 同 tab 重拍统一口径（时间线／我页共用，搜索页无刷新入口不走这里）：
     /// 1. 已在顶部 → 直接刷新（旧口径不动）；
     /// 2. 不在顶部、上一拍是同 tab 回顶且在 0.35s 内又点 → 第二下直接刷新，
@@ -2380,65 +2319,8 @@ final class BearyChromeViewController: UIViewController {
     /// 原生页切换：各页均为常驻子 VC（hide/show 保留滚动位置）。
     /// 重拍当前 tab：时间线先回顶再刷新（与网页 topThen 同口径）。
     private func showPage(_ page: ContainerPage) {
-        // 游客模式（只读）：时间线/我页不对游客开放，点按一律走登录弹窗，
-        // 不进页、不弹原登录页；首页/搜索/他人主页（.user）游客可看，直放行。
-        // 开发者模式游客预览（仅内存，只改显示）：已登录用户也能复现游客门控；不碰 SessionManager。
-        if SessionManager.shared.isGuestMode || BearyDevPreviewState.guestPreview {
-            switch page {
-            case .timeline, .me:
-                presentLoginGate()
-                // Tab 错位修：门控拦住切页时，pill 已被点按先翻到新段；
-                // 只恢复 pill 到实际页（currentPage），不跳页、不改门控业务。
-                updateTabSelection()
-                return
-            default:
-                break
-            }
-        }
-        // A11（收尾）：未登录“我”页不亮 gated 占位页，toast + 1200ms 后弹登录（网页同口径）。
-        // 冷启动竞态修：首个 /me 未回包且本地有有效会话 cookie 时，currentUser
-        // 仍为 nil 不能断定是游客——等一次 refreshMe 回包再判（写入口的 P1-1 同口径），
-        // 等的过程中不 toast、不弹登录页、不亮 tab；无 cookie 时按原口径直走登录门。
-        // 时间线补进本名单：此前非游客未登录态下时间线不在名单里，直接放行，
-        // 页里旧内容 + 上次账号缓存照常显示，与消息/我的“请先登录”不一致。
-        if (page == .me || page == .timeline) && SessionManager.shared.isLoggedIn == false {
-            if profileMeWaitPending {
-                // 已在等 /me 回包：第二下点按同样只恢复 pill，不重复发请求。
-                updateTabSelection()
-                return
-            }
-            if !startupMeResolved && SessionManager.shared.hasCachedSession {
-                profileMeWaitPending = true
-                profileMeWaitTriggerPage = currentPage
-                gateWaitTargetPage = page
-                SessionManager.shared.refreshMe { [weak self] result in
-                    // 封禁/踢下线/过期原因透传：第二路 /me 会顶掉启动路 /me 的回包
-                    // （meSeq 守卫），原因 toast 在此补一次，否则原因文案会被吞掉。
-                    if case .failure(.authFailure(let reason, let message)) = result {
-                        let text: String
-                        if let m = message, !m.isEmpty {
-                            text = m
-                        } else if reason == "banned" {
-                            text = "账号被封禁"
-                        } else if reason == "kicked" {
-                            text = "已在其他设备退出，请重新登录"
-                        } else {
-                            text = BearyRepeatedCopy.sessionExpiredRelogin
-                        }
-                        DispatchQueue.main.async { [weak self] in self?.showToast(message: text) }
-                    }
-                    DispatchQueue.main.async { [weak self] in self?.resumePendingProfileAfterMe() }
-                }
-                // 启动等待期间不切页：pill 恢复到实际页，等待结果由 resume 处理。
-                updateTabSelection()
-                return
-            }
-            showTabLoginGate()
-            // 未登录门：只恢复 pill 到实际页，登录流程与文案一字不动；
-            // 登录成功后也不跳回我页（Li 定夺：留在原地）。
-            updateTabSelection()
-            return
-        }
+        // 本地免登（2026-12-07 Li 定）：时间线／我页不对未登录设门，直接进页；
+        // 我页未登录时由页内登录脚（showLoginRequired）给出去登录的入口。
         if page == currentPage {
             // 再点当前 tab（Li 新口径，覆盖旧“回顶再刷新”无条件一起做）：
             // 不在顶部只回顶，已在顶部（offset 在顶部容差内）才触发该页已有刷新入口；
@@ -3138,11 +3020,6 @@ final class BearyChromeViewController: UIViewController {
         }
         let vc = BearyLoginSheet.make()
         vc.onCancelled = { [weak self, weak vc] in
-            // 待续写意图随取消清除：取消即放弃本次写作入口触发的登录，
-            // 不得留到用户下一次因别事登录时误开编辑器。
-            self?.pendingComposerAfterLogin = false
-            self?.pendingDraftBoxAfterLogin = false
-            // 待切关注流意图随取消清除（pendingComposerAfterLogin 同口径）。
             // 添加账号会话守卫：从添加/过期重登进来的取消，在此恢复原会话；
             // 未登录直登时守卫未 arm、cancel 是空操作，原有取消行为不动。
             BearyLoginFinish.cancel(loginVC: vc)
@@ -3152,22 +3029,6 @@ final class BearyChromeViewController: UIViewController {
             let isNewRegistration = vc?.loggedInIsNew ?? false
             BearyLoginFinish.finish(loginVC: vc, referralText: referralText, refreshAfterDismiss: true) { [weak self] referralText, toastText in
                 guard let self = self else { return }
-                // 登录→写日记恢复：写作入口触发登录门时记下的意图，
-                // 在此消费一次。只在 refreshMe 已确认登录、且栈上无
-                // 编辑器、无其他 modal 在前时开编辑器；条件不满足
-                // 直接丢弃意图（见 pendingComposerAfterLogin 注释），
-                // 不自动重试、不留到下次登录。写第一篇优先于注册后引导。
-                let shouldResumeComposer = self.pendingComposerAfterLogin
-                self.pendingComposerAfterLogin = false
-                if shouldResumeComposer && SessionManager.shared.isLoggedIn
-                    && !self.isComposerPresented() && self.presentedViewController == nil {
-                    // 审计登录杂项：邀请绑定反馈落点——进 App 后 BearyToast 一次。
-                    if let text = toastText {
-                        self.showToast(message: text)
-                    }
-                    self.presentComposer()
-                    return
-                }
                 // 新注册：走注册后资料页（登录改版 2026-11-26，取代 ID 卡引导；
                 // 只给新注册用户、只弹一次）。
                 // 邀请绑定文案暂存，等资料页走完再 toast
@@ -3186,33 +3047,10 @@ final class BearyChromeViewController: UIViewController {
                     }
                     return
                 }
-                // 其余登录：原有行为（邀请绑定 toast；无待续写意图）。
-                // 注意：原代码以 referralText 非空为守卫直接 return，会把
-                // 下面的待续写恢复一并跳过，故上面先消费意图再 toast，
-                // 两路互不阻塞。
+                // 其余登录：原有行为（邀请绑定 toast）。
                 if let text = toastText {
                     self.showToast(message: text)
                 }
-                // 第 25 轮 18 项：草稿箱意图同款消费——登录成功后自动打开草稿箱；
-                // 条件不满足直接丢弃，不留到下次登录。
-                if self.pendingDraftBoxAfterLogin {
-                    self.pendingDraftBoxAfterLogin = false
-                    if SessionManager.shared.isLoggedIn
-                        && !self.isComposerPresented() && self.presentedViewController == nil {
-                        self.presentDraftBoxFromChrome()
-                    }
-                }
-
-            }
-        }
-        // 游客模式入口：登录页“先逛逛”回调；容器负责关登录页后进游客态。
-        vc.onGuestMode = { [weak self, weak vc] in
-            // 游客不写日记：待续写意图随进游客态清除，之后登录不再误开编辑器。
-            self?.pendingComposerAfterLogin = false
-            self?.pendingDraftBoxAfterLogin = false
-            // 待切关注流意图随进游客态清除（游客无正在关注段）。
-            vc?.dismiss(animated: BearyMotion.animated(true)) {
-                self?.enterGuestMode()
             }
         }
         // Sheet 弹窗帧由 BearyLoginSheetPresentationController 定（跟内容高走），
@@ -3220,23 +3058,14 @@ final class BearyChromeViewController: UIViewController {
         topmostViewController().present(vc, animated: BearyMotion.animated(true))
     }
 
-    // MARK: - 游客模式（只读）门控
+    // MARK: - 受限动作登录门
 
-    /// 受限动作统一入口：游客与非游客一律直走登录底 sheet（2026-11-02 起
-    /// 游客提示 Sheet 已删：登录弹窗自带“先逛逛”，关闭即回原地，与“暂不”同效）。
+    /// 受限动作统一入口：直走登录底 sheet（2026-11-02 起登录提示 Sheet 已删，
+    /// 登录弹窗关闭即回原地，与“暂不”同效）。
     /// 原有 onRequireLogin 调用点一律改走本方法；顶栏登录钮（didTapLogin）
     /// 与登录页本身仍直走 presentLogin。
     private func presentLoginGate() {
         presentLogin()
-    }
-
-    /// 进入游客模式：置游客旗（SessionManager 内存态），刷游客 chrome，进时间线。
-    /// 调用点：登录页“先逛逛”回调（登录页已关闭后执行）。
-    private func enterGuestMode() {
-        SessionManager.shared.isGuestMode = true
-        applyLoginState(nil)
-        setBarsVisible(true, animated: BearyMotion.animated(true))
-        showPage(.timeline)
     }
 
     /// Toast 落点用：当前可见的底部 chrome（底栏）在 container
@@ -3487,10 +3316,10 @@ final class BearyChromeViewController: UIViewController {
     }
 
     /// 引导页弹出（v3 四页版）：引导 UI 在 BearyOnboardingViewController.swift
-    /// 内定义；容器只负责全屏模态弹出与四个回调的接线。seen 标记归属（审计登录
+    /// 内定义；容器只负责全屏模态弹出与三个回调的接线。seen 标记归属（审计登录
     /// 杂项复核结论，2026-11-02）：闭包已设置时 VC 不写 seen、不 dismiss，全部由
-    /// 容器负责——下方四个回调（compose / browse / guestBrowse）与
-    /// presentLoginOverOnboarding 的成功 / 游客分支均已逐项核实写 seenKey，
+    /// 容器负责——下方三个回调（compose / browse / login）与
+    /// presentLoginOverOnboarding 的成功分支均已逐项核实写 seenKey，
     /// 不存在“回调只跳转不写 key”的分支；跳过由 VC 自己写 seen＋dismiss，
     /// 不经过这里。旧版预加载与旧版回调均已随 v3 删除，不再引用。
     /// 退出一律短暂淡出：crossDissolve 使弹出与所有退出（含 VC 自行 dismiss 的
@@ -3506,13 +3335,6 @@ final class BearyChromeViewController: UIViewController {
         vc.onRequestLogin = { [weak self, weak vc] in
             guard let self = self, let vc = vc else { return }
             self.presentLoginOverOnboarding(vc, mode: mode)
-        }
-        // 游客：写 seen，进游客态（主页已在引导层下准备好），淡出引导层即露出主页。
-        vc.onRequestGuestBrowse = { [weak self, weak vc] in
-            guard let self = self, let vc = vc else { return }
-            UserDefaults.standard.set(true, forKey: BearyOnboardingViewController.seenKey)
-            self.enterGuestMode()
-            vc.dismiss(animated: BearyMotion.animated(true))
         }
         // 写第一篇：写 seen，淡出引导层后再开编辑器（dismiss 完成回调里开，避免
         // 编辑器以引导页为 presenting 方、关闭层级错乱）。
@@ -3551,7 +3373,6 @@ final class BearyChromeViewController: UIViewController {
     /// 取消：只关登录页（presentLogin 同款），露出引导页，不写 seen。
     /// 成功：写 seen，连关登录页＋引导页；firstLaunch 在 /me 确认登录后开编辑器
     /// （原目标操作＝开始记录），replay 仅回设置页（关引导层即露出）。
-    /// 登录页“先逛逛”：同 onRequestGuestBrowse（写 seen＋进游客态＋淡出引导层）。
     /// 时序注意：登录页只发 onLoggedIn、不直接立 currentUser（容器随后 refreshMe
     /// 才立），故编辑器必须等 refreshMe 回包确认已登录再开，否则 presentComposer
     /// 的未登录守卫会把用户弹回登录页；/me 网络失败未证实登录时不开编辑器，
@@ -3561,7 +3382,7 @@ final class BearyChromeViewController: UIViewController {
         let vc = BearyLoginSheet.make()
         vc.onCancelled = { [weak vc] in
             // 添加账号会话守卫：守卫只在添加/过期重登流程 arm，此处正常
-            // 是空操作；补上是防游客态等迂回路径下守卫仍 armed 时，后续
+            // 是空操作；补上是防迂回路径下守卫仍 armed 时，后续
             // 一次取消把新号恢复成旧号。
             BearyLoginFinish.cancel(loginVC: vc)
         }
@@ -3607,14 +3428,6 @@ final class BearyChromeViewController: UIViewController {
                         self.presentComposer(silentDisabled: true)
                     }
                 }
-            }
-        }
-        vc.onGuestMode = { [weak self, weak vc, weak onboarding] in
-            vc?.dismiss(animated: false) { [weak self] in
-                guard let self = self else { return }
-                UserDefaults.standard.set(true, forKey: BearyOnboardingViewController.seenKey)
-                self.enterGuestMode()
-                onboarding?.dismiss(animated: BearyMotion.animated(true))
             }
         }
         onboarding.present(vc, animated: BearyMotion.animated(true))
@@ -3702,11 +3515,6 @@ final class BearyChromeViewController: UIViewController {
     }
 
     private func presentTrash() {
-        // 游客模式（只读）：回收站不对游客开放，深链到此一律走登录弹窗。
-        if SessionManager.shared.isGuestMode {
-            presentLoginGate()
-            return
-        }
         let vc = BearyTrashViewController()
         vc.modalPresentationStyle = .fullScreen
         // G1：边缘返回（Li 批准的原生返回口径）：进出动画由 fadeRise 淡入上移
@@ -3755,7 +3563,7 @@ final class BearyChromeViewController: UIViewController {
 
     /// 他人主页：全屏 modal + 关闭钮；点日记先关主页再开详情（关闭顺序与详情一致）。
     /// P1-13：目标是本人时不建 modal，改走 .me（网页“自己 @ 链直达换址到
-    /// /beary/profile”同口径）；未登录时 currentUser 为 nil，自查恒为假，不影响游客路径。
+    /// /beary/profile”同口径）；未登录时 currentUser 为 nil，自查恒为假，不影响未登录路径。
     private func presentUserProfile(userId: Int) {
         if isSelfUser(userId: userId, handle: nil) { routeToOwnProfile(); return }
         // 审计 P0-21：拉黑用户的主页入口拦截（搜索用户行、作者行均走此漏斗；
@@ -3920,7 +3728,7 @@ final class BearyChromeViewController: UIViewController {
     }
 
     /// 发起会话仍是当前会话：代次与账号均未变，且与 SessionManager 当前
-    /// 用户一致（含游客 nil == nil；快照恢复的账号同样经 authAccountId 对齐）。
+    /// 用户一致（未登录时 nil == nil；快照恢复的账号同样经 authAccountId 对齐）。
     private func isStillSameDetailSession(_ request: DetailFetchRequest) -> Bool {
         request.epoch == BearyAPI.shared.authEpoch
             && request.accountId == BearyAPI.shared.authAccountId
@@ -4308,12 +4116,14 @@ final class BearyChromeViewController: UIViewController {
         BearyLog.debug(tag: "Diag", message: "presentComposer-enter")
         // 临时诊断（81 包，定根因后删除）：文件级埋点，与 NSLog 点一一对应（用户无 Mac 看不到控制台，改走文件）。
         DiagFile.mark("presentComposer-enter")
-        // 未登录不再走网页登录，弹原生登录页；原生编辑器只接已登录态。
+        // 本地免登（2026-12-07 Li 定）：未登录也能写日记，草稿存本地 -1 桶；
+        // 发布仍走服务端，编辑器内发布时未登录会走登录门（见 BearyPublishCenter /
+        // didTapPublish），草稿先本地存好、登录后随账号迁移。
         // P1-1：启动期首个 /me 未回包且本地有有效会话 cookie 时，currentUser
-        // 仍为 nil 不能断定是游客——等一次 refreshMe 回包再判，避免把已登录
-        // 用户误弹登录页；无 cookie 时按游客直走登录页，不多等。
+        // 仍为 nil 不能断定是未登录——等一次 refreshMe 回包再判，避免把已登录
+        // 用户误当未登录；无 cookie 时按未登录直走编辑器，不多等。
         if !SessionManager.shared.isLoggedIn {
-            // 已在等回包时再点写入口：直接返回，不叠等、更不绕过等待误弹登录页。
+            // 已在等回包时再点写入口：直接返回，不叠等。
             if composerMeWaitPending { return }
             if !startupMeResolved && SessionManager.shared.hasCachedSession {
                 composerMeWaitPending = true
@@ -4322,13 +4132,6 @@ final class BearyChromeViewController: UIViewController {
                 }
                 return
             }
-            // 未登录直走登录门：先记待续写意图，登录成功后由 presentLogin
-            // 的 onLoggedIn 消费、自动开编辑器；取消／游客模式清除意图。
-            // 旧行为：登录成功只 dismiss + refreshMe，不自动开编辑器，
-            // 用户须回时间线再点一次写入口。
-            pendingComposerAfterLogin = true
-            presentLoginGate()
-            return
         }
         // 临时诊断（86 包，定根因后删除）：登录守卫已过。
         DiagFile.mark("presentComposer-authed")
@@ -4397,15 +4200,10 @@ final class BearyChromeViewController: UIViewController {
 
     /// 第 25 轮 18 项：发布失败“打开草稿重试”入口——编辑器已退场，草稿箱由容器
     /// 直接呈现；选篇后开新编辑器并载入该篇（与编辑器内草稿箱 onOpen 同路径），
-    /// 新建则走普通写入口。未登录时先走登录门，登录成功后由 onLoggedIn 续开。
+    /// 新建则走普通写入口。本地免登：未登录时草稿箱直接打开本地 -1 桶。
     /// 已有编辑器在栈时 presentComposer 按旧口径直接返回，草稿仍留在箱里，
     /// 用户可从编辑器内草稿 pill 再开。
     private func presentDraftBoxFromChrome() {
-        guard SessionManager.shared.isLoggedIn else {
-            pendingDraftBoxAfterLogin = true
-            presentLoginGate()
-            return
-        }
         let box = BearyDraftBoxViewController(
             onNew: { [weak self] in self?.presentComposer() },
             onOpen: { [weak self] draft in self?.presentComposer(openingDraft: draft) }
@@ -4415,9 +4213,9 @@ final class BearyChromeViewController: UIViewController {
 
     /// P1-1：写入口等 /me 回包后的再判（复用我页延迟三重复核口径的语义，不用
     /// 固定 1.2s 定时——回包本身即权威判定，定时反而可能早于/晚于回包）：
-    /// ① 已登录 → 开编辑器；② authUnknown（网络失败未证实游客）→ 不弹登录页，
+    /// ① 已登录 → 开编辑器；② authUnknown（网络失败未证实未登录）→ 不弹登录页，
     /// 只留 onNetworkUnstable 的 toast；③ 仍未登录且无编辑器在栈、无 modal 在前
-    /// → 弹登录页；已有 modal 在前则放弃本次，不叠弹。
+    /// → 直接开编辑器（本地免登）；已有 modal 在前则放弃本次，不叠弹。
     private func resumePendingComposerAfterMe() {
         guard composerMeWaitPending else { return }
         composerMeWaitPending = false
@@ -4425,49 +4223,11 @@ final class BearyChromeViewController: UIViewController {
         if SessionManager.shared.isLoggedIn {
             presentComposer()
         } else if SessionManager.shared.authUnknown {
-            // G26：网络失败不按游客处理，onNetworkUnstable 已 toast，此处不再弹登录页。
-            // 会话确认失败（authUnknown）时只 toast、不弹登录页的现有行为不动，
-            // 也不记待续写意图——未证实游客，不得把用户推向登录门。
+            // G26：网络失败不按未登录处理，onNetworkUnstable 已 toast，此处不再弹登录页。
+            // 会话确认失败（authUnknown）时只 toast、不弹登录页的现有行为不动。
         } else if !isComposerPresented() && presentedViewController == nil {
-            // /me 已确认未登录才弹登录门：同 presentComposer 直走分支，
-            // 先记待续写意图，登录成功后自动开编辑器。
-            pendingComposerAfterLogin = true
-            presentLoginGate()
-        }
-    }
-
-    /// 冷启动竞态修：门控页等 /me 回包后的再判（写入口的 resumePendingComposerAfterMe
-    /// 同口径）：① 已登录 → 进等待时点的目标页；② authUnknown（网络失败未证实游客）→ 不弹
-    /// 登录页，只留 onNetworkUnstable 的 toast；③ 仍未登录 → 走原我页登录门
-    /// （toast + 1200ms 后弹登录）；等的过程中用户已切走别的页 → 静默放弃，
-    /// 不擅自跳回我页；已有 modal 在前时同样放弃（不隔着 modal 发 toast）。
-    private func resumePendingProfileAfterMe() {
-        guard profileMeWaitPending else { return }
-        profileMeWaitPending = false
-        startupMeResolved = true
-        let triggerPage = profileMeWaitTriggerPage
-        profileMeWaitTriggerPage = nil
-        let targetPage = gateWaitTargetPage
-        gateWaitTargetPage = nil
-        guard currentPage == triggerPage else {
-            // 等待期间已切过别的页：放弃跳回目标页，只把 pill 恢复到实际页。
-            updateTabSelection()
-            return
-        }
-        if SessionManager.shared.isLoggedIn {
-            showPage(targetPage ?? .me)
-        } else if SessionManager.shared.authUnknown {
-            // G26：网络失败不按游客处理，onNetworkUnstable 已 toast，此处不再弹登录页。
-            // 放弃分支：只恢复 pill，不跳页。
-            updateTabSelection()
-        } else if presentedViewController == nil {
-            showTabLoginGate()
-            // 等待结果是“未登录、走登录门”：同样只恢复 pill 到实际页；
-            // 登录成功后不跳回我页（与 showPage 内登录门同口径）。
-            updateTabSelection()
-        } else {
-            // 已有 modal 在前、登录门被跳过：放弃分支，只恢复 pill，不跳页。
-            updateTabSelection()
+            // /me 已确认未登录：本地免登，直接开编辑器。
+            presentComposer()
         }
     }
 

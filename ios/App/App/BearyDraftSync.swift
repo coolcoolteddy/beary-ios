@@ -365,8 +365,9 @@ final class BearyDraftSync {
     }
 
     /// 本地草稿有改动（保存）：防抖后跑一轮；已在跑时只记 needsKick，跑完再跑。
+    /// 本地免登：未登录的本地桶（localAccountId）不同步，登录后迁移进真号桶再同步。
     func noteLocalChange(accountId: Int?) {
-        guard let accountId = accountId else { return }
+        guard let accountId = accountId, accountId != SessionManager.localAccountId else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
             self.needsKick = true
@@ -380,8 +381,9 @@ final class BearyDraftSync {
     }
 
     /// 本地删了一篇草稿：记入待删队（落盘），下轮先推墓碑再拉取。
+    /// 本地免登：本地桶的删除不同步（服务端还没有这篇草稿）。
     func noteLocalDelete(draftId: String, accountId: Int?) {
-        guard let accountId = accountId else { return }
+        guard let accountId = accountId, accountId != SessionManager.localAccountId else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
             var state = self.loadState(accountId: accountId)

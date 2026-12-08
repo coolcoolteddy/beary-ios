@@ -802,7 +802,7 @@ final class BearyAPI {
     /// A-P0-2 去重／缓存键（纯函数，可单测复现）。
     static func getDedupKey(path: String, query: [String: String], accountId: Int?, epoch: Int, responseTypeName: String) -> String {
         let sortedQuery = query.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "&")
-        let accountPart = accountId.map { "\($0)" } ?? "guest"
+        let accountPart = accountId.map { "\($0)" } ?? "local"
         return "\(accountPart)|\(epoch)|\(responseTypeName)|\(path)|\(sortedQuery)"
     }
 

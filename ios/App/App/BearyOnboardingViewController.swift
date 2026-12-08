@@ -12,7 +12,7 @@ import UIKit
 // - final class BearyOnboardingViewController: UIViewController
 // - enum Mode { firstLaunch, replay }，init(mode: Mode)
 // - static let seenKey = "beary_onboarding_v3_seen"（key 不变，不重播给已看过的人）
-// - 四个可选闭包 onRequestLogin / onRequestGuestBrowse / onRequestCompose / onRequestBrowse：
+// - 三个可选闭包 onRequestLogin / onRequestCompose / onRequestBrowse：
 //   触发时只回调、不自行 dismiss，dismiss 由 SceneDelegate 控制；闭包未设置时才回退为
 //   写 seenKey + 自行 dismiss（兜底）。
 // - seenKey 归属：闭包已设置时写 key 是容器的责任；本页只在闭包未设置的兜底路径
@@ -91,7 +91,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
     let mode: Mode
     var onRequestLogin: (() -> Void)?
-    var onRequestGuestBrowse: (() -> Void)?
     var onRequestCompose: (() -> Void)?
     var onRequestBrowse: (() -> Void)?
 

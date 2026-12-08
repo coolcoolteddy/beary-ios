@@ -27,8 +27,7 @@
 // 可见性不再用盒装 pill（锁／地球图标 + pill 行已删，图标即切换钮本身）。
 // 不变：失败态（清为无正文居中提示）／占位态（私密占位优先于失败态，拉黑／举报
 // 钉死占位）／dwell／引用 viewer 实时判定／已赞红 #ff3b30／
-// 快连点代次守卫／先行反馈失败回滚＋拒绝动效；游客态只读全文与图片，互动收进
-// 一行素字提示条。
+// 快连点代次守卫／先行反馈失败回滚＋拒绝动效；未登录只读全文与图片，互动点按走登录门。
 // 动画只走 transform／opacity；数字文案只动数字本身（只 setTitle，不重建行）；
 // 新交互面禁用 tap 高亮与焦点描边。
 
@@ -61,7 +60,7 @@ final class BearyDetailViewController: UIViewController {
     /// 2026-12-06 本地优先收窄：详情页不再向外推互动变化（联动已删），
     /// 本回调只留声明供 SceneDelegate 的接线编译通过；接线方清理后删。
     var onInteractionChanged: ((String, Int?, Bool?, Bool?, [EmoteCount]?) -> Void)?
-    /// 游客态互动点按 → 容器弹登录提示。
+    /// 未登录互动点按 → 容器弹登录提示。
     var onRequireLogin: (() -> Void)?
 
     // MARK: - 状态
@@ -71,11 +70,7 @@ final class BearyDetailViewController: UIViewController {
     /// 详情页滚动出屏后仍播（只按页显隐，不跟滚动），长按 GIF 弹「添加表情」。
     private let bodyGIFOverlay = BearyInlineGIFOverlay()
     private let titleGIFOverlay = BearyInlineGIFOverlay()
-    /// 游客身份不快照：登录成功后原页按新身份刷新（见 handleUserChangedNotification），
-    /// 此处每次都读实时值；进页时是谁已不重要。
-    private var isGuest: Bool { SessionManager.shared.isGuestMode }
-
-    /// 作者身份不快照：与 isGuest 同理，登录后按当前账号重算（本人篇的 ⋯ 菜单、
+    /// 作者身份不快照：登录后按当前账号重算（本人篇的 ⋯ 菜单、
     /// 分享门控、私密自互动才跟得上新身份）。
     private var isAuthor: Bool {
         if let authorId = entry.authorId {
@@ -154,7 +149,7 @@ final class BearyDetailViewController: UIViewController {
     /// 标题；正文一律在下方的 bodyStack 全宽排布。
     /// 头行顶：@ 行藏时 16、显时 17（见 updateDiaryStackSpacing）。
     private let headerStack = UIStackView()
-    /// 批 B 正文栈：正文、图片条、引用卡、位置行、操作行、游客提示条、
+    /// 批 B 正文栈：正文、图片条、引用卡、位置行、操作行、
     /// 回应行一律全宽（左右与内容列齐平）。
     private let bodyStack = BearyPassThroughStackView()
     private var headerStackTopConstraint: NSLayoutConstraint?
@@ -478,7 +473,6 @@ final class BearyDetailViewController: UIViewController {
         v.heightAnchor.constraint(equalToConstant: 24).isActive = true
         return v
     }()
-    private let guestPromptButton = BearyHit44Button(type: .custom)
     private let emoteFlowView = BearyEmoteFlowView()
     private var emoteFlowHeight: NSLayoutConstraint?
     /// 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑）。
@@ -569,8 +563,7 @@ final class BearyDetailViewController: UIViewController {
             markDetailSnapshotViewed()
         }
         DiagFile.mark("detail.rendered id=\(entry.id ?? "?")")
-        // 游客登录后原页刷新：进页时是游客、登录成功后仍显示登录提示（isGuest
-        // 已改实时读，见本文件头）；账号变化通知到时按补拉路径重拉本篇，
+        // 登录后原页刷新：登录成功后按补拉路径重拉本篇，
         // 拿回登录态的点赞／收藏／回应状态，原位替换操作栏、不丢阅读位置。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChangedNotification), name: .bearyUserDidChange, object: nil)
         // 图片排版切档时重绘图片区（设置里改完当场生效，含老日记）。
@@ -594,10 +587,10 @@ final class BearyDetailViewController: UIViewController {
         renderImages()
     }
 
-    /// 游客登录后原页刷新（.bearyUserDidChange）：容器只在用户 id 真变时发
+    /// 登录后原页刷新（.bearyUserDidChange）：容器只在用户 id 真变时发
     /// 本通知（重复 /me 不发），到这里即身份已变。⋯ 显隐只认身份不认取数，
     /// 先立即刷一次（登录瞬间即出现）；点赞／收藏／回应状态须问服务端
-    /// （游客期取到的 likedByMe／bookmarkedByMe 全是空），走既有补拉
+    /// （未登录期取到的 likedByMe／bookmarkedByMe 全是空），走既有补拉
     /// retryFetchDetail——回包经 update(with:) 合并、按阅读锚点恢复位置，
     /// 操作栏与回应行原位替换，不重开页面、不跳滚动。补拉失败走既有失败态
     /// （旧内容＋横幅重试），不提前翻操作栏（旧态点按会反向切换）。
@@ -1081,19 +1074,6 @@ final class BearyDetailViewController: UIViewController {
         actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
         bodyStack.addArrangedSubview(actionStack)
 
-        // 游客提示条：与卡片游客展开态同文案，点按走登录提示；整行 44pt 可点。
-        guestPromptButton.translatesAutoresizingMaskIntoConstraints = false
-        // 扫查组：此前裸 15pt；本行钉高 44，走 cappedFont，不撑破行高。
-        guestPromptButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 15))
-        guestPromptButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        guestPromptButton.setTitle("登录后可点赞、回应、收藏 ›", for: .normal)
-        guestPromptButton.setTitleColor(BearyColors.gray, for: .normal)
-        guestPromptButton.setTitleColor(BearyColors.gray, for: .highlighted)
-        guestPromptButton.contentHorizontalAlignment = .left
-        guestPromptButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        guestPromptButton.addTarget(self, action: #selector(guestPromptTapped), for: .touchUpInside)
-        guestPromptButton.bearyAddPressFeedback()
-        bodyStack.addArrangedSubview(guestPromptButton)
     }
 
     private func buildEmoteRow() {
@@ -1498,7 +1478,6 @@ final class BearyDetailViewController: UIViewController {
         bodyStack.setCustomSpacing(12, after: detailLocationStack)
         // 操作行→回应行 12（ChatGPT 间距跟进，#904 为 10）。
         bodyStack.setCustomSpacing(12, after: actionStack)
-        bodyStack.setCustomSpacing(12, after: guestPromptButton)
         // 回应行→评论区 20（评论区仅作者本人可见，藏时栈自动压零）。
         bodyStack.setCustomSpacing(BearySpace.xl, after: emoteFlowView)
     }
@@ -2222,9 +2201,9 @@ final class BearyDetailViewController: UIViewController {
     private func refreshAuthorActions() {
         // 2026-10-31：⋯ 显隐——本人卡（编辑／快照／删除）显；
         // 2026-12-06 本地优先收窄：他人公开卡的举报／拉黑菜单已删，⋯ 只给本人显；
-        // 游客与占位态无菜单项，藏。
+        // 占位态无菜单项，藏。
         // 2026-11-12：⋯ 已在顶栏，显隐只改 moreButton，作者行不再缩进。
-        let showMore = !isGuest && isAuthor
+        let showMore = isAuthor
         moreButton.isHidden = !showMore
     }
 
@@ -2547,13 +2526,7 @@ final class BearyDetailViewController: UIViewController {
     /// 点赞／收藏只留图标，不显示计数（无中文标签）。
     /// 2026-12-06 本地优先收窄：点赞／收藏计数全删，只留图标开关（图标宽即按钮宽）。
     private func refreshActionRow() {
-        if isGuest {
-            actionStack.isHidden = true
-            guestPromptButton.isHidden = false
-            return
-        }
         actionStack.isHidden = false
-        guestPromptButton.isHidden = true
 
         let liked = entry.likedByMe ?? false
         let heartImage = BearyFeedIconCache.image(named: liked ? "icon_heart_fill" : "icon_heart", pointSize: 24)
@@ -2621,11 +2594,6 @@ final class BearyDetailViewController: UIViewController {
     /// 2026-12-06 本地优先收窄：回应留着给自己用——作者本人也可贴／撤，
     /// 不再只读；+ 钮始终在行末，chip 点按一律走 emoteChipTapped。
     private func renderEmotes() {
-        if isGuest {
-            // 游客无回应行（提示条已在操作行位置）；flow 藏起即连 + 钮一并藏。
-            emoteFlowView.isHidden = true
-            return
-        }
         // 批 B：只显示熊脸（小熊回应墙同款 BearyEmoteKeys.bearFaceKeys 过滤，
         // 仅显示层过滤、服务端模型不动）；空 key 不建 chip；同 key 只留首个
         // （模型侧 merged／BearyEmoteOrder.delta 已按 key 去重，防重复 key 建出双 chip）。
@@ -2806,7 +2774,7 @@ final class BearyDetailViewController: UIViewController {
         // 删除：未被本轮留用的现存 chip（含孤 chip）走 transform／opacity
         // 淡出，结束再移出；淡出期间先禁点按，防旧 tag 错指新 chipKeys。
         // 移出时若该 key 已复活（chipKeys 又含它）则不动。减动效直删。
-        // 批 B：flow 非游客恒显（含 + 钮），chip 全空时也不藏行（旧实现
+        // 批 B：flow 恒显（含 + 钮），chip 全空时也不藏行（旧实现
         // list 为空即藏行，+ 钮入口随之消失；现由 + 钮兜底回应入口）。
         // 例外：只读模式没有 + 钮，list 为空时已在前面提前藏行返回，不到这里。
         let departing = allChips.filter { chip in
@@ -2975,12 +2943,11 @@ final class BearyDetailViewController: UIViewController {
     }
 
     /// 2026-11-11 详情 ⋯ 菜单迁底部弹窗（BearyConfirmSheet；原 actionSheet 文案/
-    /// 顺序/语义全保留）：本人篇 编辑／快照／删除。游客无菜单（⋯ 已藏）。
+    /// 顺序/语义全保留）：本人篇 编辑／快照／删除。未登录无菜单（⋯ 已藏）。
     /// 2026-12-06 本地优先收窄：举报／拉黑与“修改权限”整段删掉（可见性已死）。
     /// 点赞／收藏／分享是互动，仍在底部操作行，不进菜单。
     /// 编辑不限时（2026-12-08 Li 定去掉发布后 1 小时限制）；菜单项本身不置灰。
     private func presentDetailMoreMenu() {
-        if isGuest { return }
         var actions: [BearyConfirmSheet.Action] = []
         if isAuthor {
             actions.append(BearyConfirmSheet.Action(title: "编辑", style: .default) { [weak self] in
@@ -3335,14 +3302,10 @@ final class BearyDetailViewController: UIViewController {
         presentShareSheet()
     }
 
-    @objc private func guestPromptTapped() {
-        onRequireLogin?()
-    }
-
     /// 批 B：回应入口只剩行末 + 钮（首页 feedAddButton 同款）；旧“写回应…”
     /// 实心钮与操作行回应钮已删，本函数即 + 钮动作。
     @objc private func emoteAddTapped() {
-        if isGuest {
+        if !SessionManager.shared.isLoggedIn {
             onRequireLogin?()
             return
         }
@@ -3488,10 +3451,10 @@ enum BearyDetailCache {
         var effectiveLastViewedAt: TimeInterval { lastViewedAt ?? savedAt }
     }
 
-    /// 桶：登录账号 id，未登录记 guest 桶（游客看过的公开篇也能离线再看）。
+    /// 桶：登录账号 id，未登录记 local 桶（未登录看过的公开篇也能离线再看）。
     static func bucket() -> String {
         if let uid = SessionManager.shared.currentUser?.id { return "\(uid)" }
-        return "guest"
+        return "local"
     }
 
     private static func safeEntryId(_ id: String) -> String {
