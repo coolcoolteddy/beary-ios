@@ -210,8 +210,12 @@ final class BearySettingsSync {
             guard let enabled = boolValue(entry.value) else { return false }
             BearySearchArchived.setEnabled(enabled)
             return true
+        case "beary_image_layout":
+            guard let value = BearyImageLayout(rawValue: entry.value) else { return false }
+            BearyImageLayout.setCurrent(value)
+            return true
         default:
-            // 未知键（服务端白名单先行、App 尚未落地，如 beary_image_layout）：不应用。
+            // 未知键（服务端白名单先行、App 尚未落地）：不应用。
             return false
         }
     }
@@ -232,8 +236,7 @@ final class BearySettingsSync {
 
     // MARK: - 本地快照与记账
 
-    /// 全部可同步键的当前本地值（字符串形态）。beary_image_layout 尚未在 App 落地，
-    /// 无本地值，暂不参与快照（服务端预留键已接受，App 落地偏好后在此补一行即自动同步）。
+    /// 全部可同步键的当前本地值（字符串形态）。
     private static func localSnapshot() -> [BearySettingsSyncEntry] {
         let meta = UserDefaults.standard.dictionary(forKey: metaDefaultsKey) as? [String: Double] ?? [:]
         let values: [(key: String, value: String)] = [
@@ -249,6 +252,7 @@ final class BearySettingsSync {
             ("beary.localNotifications.pastSelfDelivery", BearyLocalNotifications.shared.isEnabled(.pastSelfDelivery) ? "true" : "false"),
             ("beary_sound_enabled", BearySoundPlayer.isEnabled ? "true" : "false"),
             ("beary_search_archived_enabled", BearySearchArchived.isEnabled ? "true" : "false"),
+            ("beary_image_layout", BearyImageLayout.current.rawValue),
         ]
         return values.map { BearySettingsSyncEntry(key: $0.key, value: $0.value, updatedAtMs: Int64(meta[$0.key] ?? 0)) }
     }

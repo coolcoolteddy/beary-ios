@@ -330,6 +330,13 @@ final class BearyDetailViewController: UIViewController {
     /// 单图捏合缩放不在此改动范围。状态机见共享 BearyImageStripPinch（BearyDiaryCardCell.swift）。
     private let stripPinch = BearyImageStripPinch()
 
+    /// 轮播圆点行（图片排版第三档）：放进 bodyStack、紧贴图片条下方；
+    /// 只在轮播档多图时显，隐藏时栈自动塌掉不占位。
+    private lazy var carouselDotsView = BearyImageCarouselDotsView()
+
+    /// 图片轮播控制器（卡片／详情／时间线同款，状态机见 BearyDiaryCardCell.swift 顶部）。
+    private let imageCarousel = BearyImageCarousel()
+
     private func installImageStripPinch() {
         stripPinch.install(target: self, action: #selector(imageStripPinched(_:)), delegate: self, on: imagesScrollView)
     }
@@ -340,6 +347,8 @@ final class BearyDetailViewController: UIViewController {
     }
 
     @objc private func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
+        // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。
+        guard !imageCarousel.isActive else { return }
         stripPinch.handle(gesture, slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView, visibleCount: imageSlots.filter { !$0.isHidden }.count, settleDuration: BearyMotion.normal)
     }
 
@@ -646,6 +655,8 @@ final class BearyDetailViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
+        imageCarousel.syncLayout()
         // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
         refreshGIFOverlays()
         // 详情重做：两分支互斥整组开关（状态不变不开关，避免布局循环）。
@@ -864,6 +875,7 @@ final class BearyDetailViewController: UIViewController {
     private func buildImages() {
         bodyStack.addArrangedSubview(videoPlayerView)
         bodyStack.addArrangedSubview(imagesScrollView)
+        bodyStack.addArrangedSubview(carouselDotsView)
         bodyStack.addArrangedSubview(inlineGridView)
         imagesScrollView.addSubview(imagesStack)
         let imageHeight = imagesScrollView.heightAnchor.constraint(equalToConstant: 0)
@@ -926,6 +938,7 @@ final class BearyDetailViewController: UIViewController {
             imageSlotRetryButtons.append(retry)
             imageSlots.append(slot)
         }
+        imagesScrollView.delegate = self
         installImageStripPinch()
     }
 
@@ -1466,7 +1479,9 @@ final class BearyDetailViewController: UIViewController {
         // 图片→定位 12（ChatGPT 间距跟进）：图片条与定位行中间隔着引用卡，
         // 两段相邻间距（图片→引用、引用→定位）各取 12（天气已并进定位行）；
         // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
-        bodyStack.setCustomSpacing(12, after: imagesScrollView)
+        // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
+        bodyStack.setCustomSpacing(imageCarousel.isActive ? BearyImageCarousel.dotsTopSpacing : BearySpace.md, after: imagesScrollView)
+        bodyStack.setCustomSpacing(BearySpace.md, after: carouselDotsView)
         // 视频→图片条 12（与图片条→定位行同款；视频隐藏时栈自动忽略该间距，不留空隙）。
         bodyStack.setCustomSpacing(12, after: videoPlayerView)
         bodyStack.setCustomSpacing(12, after: inlineGridView)
@@ -2237,12 +2252,15 @@ final class BearyDetailViewController: UIViewController {
         imageKeys = allKeys
         let keys = Array(allKeys.prefix(9))
         // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
-        // 3×3 网格，不走横向图片条；单图不受影响，仍走图片条。
+        // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
+        // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
         let useGrid = BearyImageLayout.current == .grid && keys.count > 1
+        let useCarousel = BearyImageLayout.current == .carousel && keys.count > 1
         inlineGridView.isHidden = !useGrid
         if useGrid {
             imagesScrollView.isHidden = true
             imageHeightConstraint?.constant = 0
+            imageCarousel.deactivate(scrollView: imagesScrollView)
             inlineGridView.configure(imageKeys: keys)
             return
         }
@@ -2250,6 +2268,7 @@ final class BearyDetailViewController: UIViewController {
         if keys.isEmpty {
             imagesScrollView.isHidden = true
             imageHeightConstraint?.constant = 0
+            imageCarousel.deactivate(scrollView: imagesScrollView)
             for (slotIndex, slot) in imageSlots.enumerated() {
                 slot.bearySetImage(url: nil)
                 slot.isHidden = true
@@ -2263,6 +2282,15 @@ final class BearyDetailViewController: UIViewController {
         }
         imagesScrollView.isHidden = false
         imageHeightConstraint?.constant = BearyImageStrip.height
+        // 轮播档：条改整页滚动、槽间距 0；横列档：整页滚动关（间距 8 由顶部
+        // resetImageStripPinch 恢复）。槽宽：轮播＝条宽（未落位先按条宽估），横列＝按图宽高比。
+        let pageWidth = imagesScrollView.bounds.width
+        if useCarousel {
+            imagesScrollView.isPagingEnabled = true
+            imagesStack.spacing = 0
+        } else {
+            imagesScrollView.isPagingEnabled = false
+        }
         for (imageIndex, imageKey) in keys.enumerated() {
             // 详情闪退加固：槽位池、重试钮池、宽约束池须同下标，任一池短了都跳过该图、
             // 不下标越界（正常路径三池同为 9，守卫只防池化异常，不改渲染）。
@@ -2271,16 +2299,17 @@ final class BearyDetailViewController: UIViewController {
             let slot = imageSlots[imageIndex]
             slot.tag = imageIndex
             let strip = bearyStripWidth(forKey: imageKey, dims: entry.imgDims, height: BearyImageStrip.height)
+            let slotWidth = useCarousel ? (pageWidth > 0 ? pageWidth : strip) : strip
             // 卡片糊同款：详情条也是 216 高，直接走全尺寸图（缩略图 480px 在 3× 机上要拉大到 1438px）。
             // 图到后按实测尺寸纠宽（imgDims 恒 nil，初宽恒 280 会裁竖图）；
             // 缓存已命中时加载层直接返回不回调，同步按现图纠一次。
             // 流量节省程序开、或当前网络是弱网档（蜂窝／低数据模式）时
             // 只加载缩略图、不加载原图（画质下降换流量），点开大图才加载原图；
             // blurUp 也随之关掉（否则 blurUp 会接着拉原图）。
-            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: BearyConnectivity.shouldLoadThumbnailOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: strip * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly, onSuccess: { [weak self] image in
+            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: BearyConnectivity.shouldLoadThumbnailOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly, onSuccess: { [weak self] image in
                 self?.applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: image)
             })
-            imageSlotWidthConstraints[imageIndex].constant = strip
+            imageSlotWidthConstraints[imageIndex].constant = slotWidth
             if let shownImage = slot.image {
                 applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: shownImage)
             }
@@ -2296,6 +2325,16 @@ final class BearyDetailViewController: UIViewController {
                 imageSlotRetryButtons[retryIndex].retryURL = nil
             }
             setLiveOverlay(index: retryIndex, staticKey: nil, liveKey: nil)
+        }
+        if useCarousel {
+            imageCarousel.activate(scrollView: imagesScrollView, pageCount: keys.count, dotsView: carouselDotsView) { [weak self] width in
+                guard let self = self else { return }
+                for index in 0..<keys.count where index < self.imageSlotWidthConstraints.count {
+                    self.imageSlotWidthConstraints[index].constant = width
+                }
+            }
+        } else {
+            imageCarousel.deactivate(scrollView: imagesScrollView)
         }
     }
 
@@ -2316,6 +2355,8 @@ final class BearyDetailViewController: UIViewController {
     /// 只改宽约束 constant，高 216 与行高一字不动，不跳动；差值 ≤0.5pt
     /// 不动；槽位须仍属本 key，迟到回调直接丢弃。
     private func applyStripWidthCorrection(imageIndex: Int, imageKey: String, image: UIImage) {
+        // 轮播档不按图宽纠槽宽（槽恒为整页宽，图到后也不改）。
+        guard !imageCarousel.isActive else { return }
         guard imageIndex >= 0, imageIndex < imageKeys.count,
               imageKeys[imageIndex] == imageKey,
               imageIndex < imageSlotWidthConstraints.count else { return }
@@ -3368,6 +3409,13 @@ final class BearyDetailViewController: UIViewController {
             self?.quoteView.transform = .identity
             self?.quoteView.alpha = 1
         })
+    }
+}
+
+extension BearyDetailViewController: UIScrollViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === imagesScrollView else { return }
+        imageCarousel.scrollViewDidScroll(scrollView)
     }
 }
 

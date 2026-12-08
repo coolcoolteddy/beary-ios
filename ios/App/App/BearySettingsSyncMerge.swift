@@ -16,8 +16,8 @@ struct BearySettingsSyncEntry: Equatable {
 }
 
 /// 可同步键注册表——须与服务端 USER_SETTINGS_KEYS 保持一致（服务端是最终白名单）。
-/// beary_image_layout 是预留键：图片排版偏好尚未在 App 落地，服务端先接受；
-/// App 落地偏好后在 BearySettingsSync 的快照与应用里各补一行即自动同步。
+/// beary_image_layout：图片排版偏好已在 App 落地（横列／九宫格／轮播三档），
+/// BearySettingsSync 的快照与应用里均已接线，改档即记账同步。
 /// 不在此列的键：
 //   - 已在别处同步：beary_location_precision（日记 Worker 的 location-precision 端点）；
 //   - 设备绑定：push token、设备 id、通知授权／迁移标记、后台刷新记账、角标水位；
