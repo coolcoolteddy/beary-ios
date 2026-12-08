@@ -259,9 +259,6 @@ struct Entry: Codable {
     var message: String?
     var likeCount: Int?
     var likedByMe: Bool?
-    var bookmarkedByMe: Bool?
-    var bookmarkCount: Int?
-    var bmAt: Int?
     var recipientId: Int?
     var recipientName: String?
     var emotes: [EmoteCount]?
@@ -949,11 +946,10 @@ final class BearyAPI {
         case author(Int)
         /// 标签聚合 scope（带该标签的日记，created_at DESC；tag 经 query 传）。
         case tag(String)
-        /// 本人数据 scope（非社交，本地版保留）：mailbox 私密日记、liked 赞过、
-        /// saved 收藏，供设置页数据导出与个人页收藏 tab 用；服务端仍支持。
+        /// 本人数据 scope（非社交，本地版保留）：mailbox 私密日记、liked 赞过，
+        /// 供设置页数据导出用；服务端仍支持。
         case mailbox
         case liked
-        case saved
         var rawValue: String {
             switch self {
             case .timeline: return "timeline"
@@ -962,7 +958,6 @@ final class BearyAPI {
             case .tag: return "tag"
             case .mailbox: return "mailbox"
             case .liked: return "liked"
-            case .saved: return "saved"
             }
         }
         var authorId: Int? {
@@ -1015,7 +1010,7 @@ final class BearyAPI {
             return path.split(separator: "/").count == 4
         }
         guard method == "POST" else { return false }
-        return path.hasSuffix("/like") || path.hasSuffix("/bookmark") || path.hasSuffix("/emote")
+        return path.hasSuffix("/like") || path.hasSuffix("/emote")
             || path.hasSuffix("/visibility") || path.hasSuffix("/pin") || path.hasSuffix("/unpin")
     }
 
@@ -1635,7 +1630,7 @@ final class BearyAPI {
         // 默认请求与旧请求一字不差）；其余四档才发 vis，避免旧服务端误解。
         if let v = vis, !v.isEmpty { q["vis"] = v }
         // 113 since 契约：since=<毫秒时间戳> + 可选 since_id 决胜，排序仍 DESC；
-        // saved=bm.created_at、其余=created_at（游标取数是调用方责任）；
+        // 其余=created_at（游标取数是调用方责任）；
         // 不带 since 的请求一字不动；since 与 before 同传 400——故 since 在途时
         // 一律不发 before/before_id（调用方误传也由本处压住，不发 400 请求）。
         if let s = since {
@@ -1702,7 +1697,7 @@ final class BearyAPI {
     /// 中间有缺口，以 hasGap=true 返回（不整批作废、也不谎报成功）；调用方
     /// 不得把游标推进到缺口之外，须置失败态并给重试/回落全量入口。
     /// 首发 since 失败时原样返回失败，调用方回落全量口径。sortKey 由调用方
-    /// 按 scope 给（saved=bmAt、其余=createdAt），取不到
+    /// 按 scope 给（其余=createdAt），取不到
     /// 游标时停拉、同样记缺口。返回首包 EntryList 供调用方取计数
     /// （since 回包仅不含 recent_published）。
     func fetchEntriesSince(

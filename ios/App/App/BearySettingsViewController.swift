@@ -1434,7 +1434,14 @@ final class BearySettingsViewController: UIViewController {
             deleteSpinner.leadingAnchor.constraint(equalTo: deleteRowButton.trailingAnchor, constant: 8),
             deleteSpinner.centerYAnchor.constraint(equalTo: deleteRowButton.centerYAnchor),
         ])
-        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.account.title", comment: ""), rows: [accountRowsContainer])
+        // 2026-12-07 个人页重构：编辑资料入口随头部撤掉后挪进设置页账号组首行；
+        // 点按走容器接线的 onEditProfile（SceneDelegate.presentSettings 已接线）。
+        let editProfileContent = makeRow(title: "编辑资料", iconName: "icon_edit", showChevron: true)
+        let editProfileButton = UIButton(type: .custom)
+        editProfileButton.accessibilityLabel = "编辑资料"
+        editProfileButton.addTarget(self, action: #selector(editProfileTapped), for: .touchUpInside)
+        let editProfileRow = makeSettingsTappableRow(content: editProfileContent, button: editProfileButton)
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.account.title", comment: ""), rows: [editProfileRow, accountRowsContainer])
         group.card.translatesAutoresizingMaskIntoConstraints = false
         accountActionWrap.addSubview(group.card)
         // C2：导出我的数据行（视觉与行为不动；exportRowButton 的
@@ -2558,7 +2565,6 @@ final class BearySettingsViewController: UIViewController {
         if let value = entry.isPublic { dict["is_public"] = value }
         if let value = entry.likeCount { dict["like_count"] = value }
         if let value = entry.likedByMe { dict["liked_by_me"] = value }
-        if let value = entry.bookmarkedByMe { dict["bookmarked_by_me"] = value }
         if let emotes = entry.emotes {
             dict["emotes"] = emotes.map { item -> [String: Any] in
                 var emoteDict: [String: Any] = [:]
@@ -2970,6 +2976,10 @@ final class BearySettingsViewController: UIViewController {
             base = BearyDeveloperMode.effectivePlus(SessionManager.shared.currentUser?.plus == true)
         }
         return base
+    }
+
+    @objc private func editProfileTapped() {
+        onEditProfile?()
     }
 
     @objc private func openPlusPage() {

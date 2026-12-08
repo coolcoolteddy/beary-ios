@@ -470,15 +470,14 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         renderResults(data: data, query: query)
     }
 
-    /// 详情内点赞/收藏/回应变化：行上不显示这些数，只改模型（点行进
+    /// 详情内点赞/回应变化：行上不显示这些数，只改模型（点行进
     /// 详情用的卡片数据即新值），不重渲、不重播入场。
-    func applyInteraction(entryId: String, likeCount: Int?, likedByMe: Bool?, bookmarkedByMe: Bool?, emotes: [EmoteCount]?) {
+    func applyInteraction(entryId: String, likeCount: Int?, likedByMe: Bool?, emotes: [EmoteCount]?) {
         guard var data = lastRenderedData else { return }
         var updated = false
         func patch(_ target: inout Entry) {
             if let v = likeCount { target.likeCount = v }
             if let v = likedByMe { target.likedByMe = v }
-            if let v = bookmarkedByMe { target.bookmarkedByMe = v }
             if let v = emotes { target.emotes = BearyEmoteOrder.merged(previous: target.emotes, server: v) }
             updated = true
         }
