@@ -769,9 +769,10 @@ final class BearyChromeViewController: UIViewController {
             logo.heightAnchor.constraint(equalToConstant: 28),
         ])
         // 时间线抽屉入口（2026-12-07 Li 定做空壳子）：顶栏 logo 左侧菜单钮，与左边缘
-        // 右滑双入口。图标走官方手绘包 icon_list（包内无汉堡款，用列表款暂代；
-        // 若后续补汉堡图标再换）。只在时间线页显示（见 updateTabSelection）。
-        let drawerMenu = makeTopIconButton(imageName: "icon_list", officialFallback: "icon_list", tint: ink, action: #selector(didTapDrawerMenu))
+        // 右滑双入口。图标走新画的纯三横线 icon_menu（2026-12-08 Li 定，2pt）。
+        // 三条杠与搜索 tint 走 gray（iconSecondary，浅 #666／深自适应，2026-12-08 Li 定）；
+        // 许愿墙星星仍走深橙，不动。只在时间线页显示（见 updateTabSelection）。
+        let drawerMenu = makeTopIconButton(imageName: "icon_menu", officialFallback: "icon_menu", tint: gray, action: #selector(didTapDrawerMenu))
         drawerMenu.accessibilityLabel = NSLocalizedString("timeline.drawer.menu", comment: "")
         drawerMenuButton = drawerMenu
         // 栏内按钮：顶栏登录 pill，玻璃范围 Token 允许（栏内），点亮橙色与功能不动。
@@ -796,7 +797,7 @@ final class BearyChromeViewController: UIViewController {
             login.widthAnchor.constraint(greaterThanOrEqualToConstant: login.bounds.width + 30),
         ])
         loginButton = login
-        let search = makeTopIconButton(imageName: "IconSearch", officialFallback: "icon_search", tint: ink, action: #selector(didTapSearch))
+        let search = makeTopIconButton(imageName: "IconSearch", officialFallback: "icon_search", tint: gray, action: #selector(didTapSearch))
         search.accessibilityLabel = "搜索"
         searchButton = search
         let wishWall = makeTopIconButton(imageName: "emote_wish", officialFallback: "emote_wish", tint: BearyColors.deepOrangeText, action: #selector(didTapWishWall))
