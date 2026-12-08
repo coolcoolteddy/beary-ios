@@ -1,7 +1,7 @@
 import Foundation
 
 // 日记快照（2026-11-11 产品冲突清单第 4 条定版）：旧文字版，只含文字、不含照片。
-// 服务端 GET /beary/api/entries/:id/snapshots 只返回最近 7 天内产生的版本，
+// 服务端 GET /beary/api/entries/:id/snapshots 只返回最近 30 天内产生的版本，
 // 星标版长期保留；恢复前服务端先自动存一遍当前版本（不自动加星标）。
 
 // Codable（不只是 Decodable）：同步冲突快照把输掉的本地版以同一模型落盘
