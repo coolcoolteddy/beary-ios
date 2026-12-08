@@ -2654,31 +2654,55 @@ class BearyTimelineViewController: UIViewController {
     /// 写一笔行显隐（2026-12-01 Li 定：游客态隐藏写日记入口）：
     /// 与 updateInlineComposerVisibility 同步；行号换算一律走本组 helper。
     private var composerRowVisible = true
-    /// 当日面板第 0 组的写一笔行数（显示 1、隐藏 0）；其余组恒为 0。
+    /// 当日面板的写一笔行数（显示 1、隐藏 0）；其余组恒为 0。
     private var composerRowCount: Int { composerRowVisible ? 1 : 0 }
-    /// 是否写一笔行：第 0 组（当日面板）的第 0 行，且行未被游客态隐藏。
-    private func isComposerRow(_ indexPath: IndexPath) -> Bool {
-        indexPath.section == 0 && selectedDayKey != nil && composerRowVisible && indexPath.row == 0
+    /// 置顶区分区标识：dayKey 哨兵（"__pinned__"），不与任何真实日期键
+    /// "YYYY-MM-DD" 重叠。置顶区不另起 struct、不改 DaySection，沿现有分区
+    /// 结构走；当日面板改按 dayKey 认（== selectedDayKey），不再按 section 0
+    /// 认——置顶区在最前面时会把面板顶到第 1 组。
+    private static let pinnedSectionDayKey = "__pinned__"
+
+    /// 是否置顶区：按哨兵 dayKey 认；调用方传对应快照（新／旧）。
+    private func isPinnedSection(_ section: Int, in sections: [DaySection]) -> Bool {
+        sections.indices.contains(section) && sections[section].dayKey == Self.pinnedSectionDayKey
     }
-    /// 条目序号 → 表行号：第 0 组行号 = 序号 + 写一笔行（若有）；其余组行号即序号。
+
+    /// 是否当日面板：dayKey == selectedDayKey。日期组永不取该键（循环里
+    /// 已跳过选中日），置顶区取哨兵键，故唯一；调用方传对应快照。
+    private func isDayPanelSection(_ section: Int, in sections: [DaySection]) -> Bool {
+        guard let key = selectedDayKey else { return false }
+        return sections.indices.contains(section) && sections[section].dayKey == key
+    }
+
+    /// 当日面板在给定快照里的序号；无选中日时为 nil。
+    private func dayPanelSectionIndex(in sections: [DaySection]) -> Int? {
+        guard let key = selectedDayKey else { return nil }
+        return sections.firstIndex { $0.dayKey == key }
+    }
+
+    /// 是否写一笔行：当日面板的第 0 行，且行未被游客态隐藏。
+    private func isComposerRow(_ indexPath: IndexPath) -> Bool {
+        isDayPanelSection(indexPath.section, in: currentSections()) && composerRowVisible && indexPath.row == 0
+    }
+    /// 条目序号 → 表行号：当日面板行号 = 序号 + 写一笔行（若有）；其余组行号即序号。
     private func tableRow(forEntryRow row: Int, section: Int) -> Int {
-        section == 0 && selectedDayKey != nil ? row + composerRowCount : row
+        isDayPanelSection(section, in: currentSections()) ? row + composerRowCount : row
     }
     private func tableIndexPath(forEntryRow row: Int, section: Int) -> IndexPath {
         IndexPath(row: tableRow(forEntryRow: row, section: section), section: section)
     }
-    /// 表行号 → 条目序号：第 0 组减去写一笔行；写一笔行本身返回 nil。
+    /// 表行号 → 条目序号：当日面板减去写一笔行；写一笔行本身返回 nil。
     private func entryRow(forTableRow row: Int, section: Int) -> Int? {
-        if section == 0 && selectedDayKey != nil {
+        if isDayPanelSection(section, in: currentSections()) {
             let entryRow = row - composerRowCount
             return entryRow >= 0 ? entryRow : nil
         }
         return row
     }
-    /// 第 0 组期望行数（条目数 + 写一笔行）；其余组即条目数。供 diff／删行
+    /// 当日面板期望行数（条目数 + 写一笔行）；其余组即条目数。供 diff／删行
     /// 的“表已渲染行数与旧快照一致”校验用。
     private func expectedRowCount(for section: Int, entriesCount: Int) -> Int {
-        section == 0 && selectedDayKey != nil ? entriesCount + composerRowCount : entriesCount
+        isDayPanelSection(section, in: currentSections()) ? entriesCount + composerRowCount : entriesCount
     }
     /// 写一笔行宿主 cell：单例（不走 dequeue）——速写器是唯一实例，
     /// 若随 cell 复用反复移出/挂回，聚焦时移出 superview 会丢第一响应；
@@ -2963,14 +2987,14 @@ class BearyTimelineViewController: UIViewController {
     /// 口径与容器 FAB 一致（isComposeEntryAllowedByLoginState 的同款判断，
     /// 本地免登（2026-12-07 Li 定）：写一笔行常显——未登录也能写日记，
     /// 草稿存本地 -1 桶；发布仍走服务端，编辑器内发布时未登录会走登录门。
-    /// 写一笔行在当日面板第 0 组占 1 行，显隐即增/删该行：分区已建起时
-    /// 重载第 0 组；分区尚未建起（未选日）时只改标志，后续建分区即按新态行数渲染。
+    /// 写一笔行在当日面板占 1 行，显隐即增/删该行：分区已建起时
+    /// 重载面板分区；分区尚未建起（未选日）时只改标志，后续建分区即按新态行数渲染。
     private func updateInlineComposerVisibility() {
         let shouldShow = true
         guard shouldShow != composerRowVisible else { return }
-        // 行数快照：显隐翻转前第 0 分区的已渲染行数（条目数＋旧写一笔行），
+        // 行数快照：显隐翻转前当日面板分区的已渲染行数（条目数＋旧写一笔行），
         // 供分区重载核对——/me 回包等异步回调里翻转时，若当日回包／删帖批
-        // 更新还没落定，直接 reloadSections(0) 会 Invalid number of rows。
+        // 更新还没落定，直接 reloadSections(面板分区）会 Invalid number of rows。
         let oldPanelRowCount = dayEntries.count + composerRowCount
         composerRowVisible = shouldShow
         guard selectedDayKey != nil, tableView.numberOfSections > 0 else { return }
@@ -3164,7 +3188,7 @@ class BearyTimelineViewController: UIViewController {
     /// 节点；有行时 updateChrome 不挂背景 spinner）；秒开-启动瘦身后，
     /// 日历月份（内存缓存守门）与当日面板（clear:false 静默刷新）不再与
     /// 首拉并行，改由首拉 completion 放行（见 flushDeferredTimelineSecondary），
-    /// 到达时仍走各自原有更新路径（日历只画卡片、当日只重载第 0 分区），
+    /// 到达时仍走各自原有更新路径（日历只画卡片、当日只重载面板分区），
     /// 不重建时间线行、不重播已有元素。
     /// 无缓存：走旧 reloadTimeline 全量路径（空框架先立住，数据等网络，
     /// 不加骨架屏），次级同样延后到首拉 completion。
@@ -3175,7 +3199,7 @@ class BearyTimelineViewController: UIViewController {
     /// 注意：切号前容器已清当日内存缓存（clearDayCacheForAccountChange），
     /// 故当日面板的 clear:false 静默刷新仍走网络，不会吃旧号的日缓存。
     /// 秒开-启动瘦身：延后的次级请求放行点（首拉 completion 或 5 秒兜底共用）。
-    /// 日历回包只画卡片、当日回包只重载第 0 分区（或数据未变时不动表），
+    /// 日历回包只画卡片、当日回包只重载面板分区（或数据未变时不动表），
     /// 均复用原有更新路径，不新增整表重建；当日放行时选区已切走即丢弃，
     /// 不把旧日的面板写到新选区上。
     private func flushDeferredTimelineSecondary() {
@@ -3370,9 +3394,9 @@ class BearyTimelineViewController: UIViewController {
     /// 分区空了则 deleteSections，不再整页首拉重载。日历点与统计行仍走强制
     /// 月份重拉刷新（与 refreshAfterDetailChange 同口径），选中日空了由
     /// pendingFixSelCheck 走原有跳转/取消逻辑；总数行本地递减。
-    /// P0-1 例外：当日面板分区（section 0 且有选中日）在 currentSections 里
+    /// P0-1 例外：当日面板分区（dayKey == 选中日）在 currentSections 里
     /// 恒存在（即使 dayEntries 为空也占一个分区），变空时绝不能 deleteSections——
-    /// 那会与数据源分区数脱节、且 completion 的 reloadSections(0) 越界崩溃；
+    /// 那会与数据源分区数脱节、且 completion 的 reloadSections(面板分区）越界崩溃；
     /// 面板变空只 deleteRows，随后 pendingFixSelCheck + 强制月份重拉走既有
     /// 选区跳转/取消逻辑。P1-8：本方法仅由删帖成功分支调用（容器 API 成功后），
     /// 故此处即删帖成功点，回收站计数 +1。
@@ -3470,11 +3494,13 @@ class BearyTimelineViewController: UIViewController {
         var panelAffected = false
         for occ in occurrences {
             let oldKey = oldSections[occ.section].dayKey
-            let isDayPanel = occ.section == 0 && selectedDayKey != nil
+            // 置顶区在最前面时当日面板不在 0 组：按旧快照的 dayKey 认面板；
+            // 置顶区删篇走 sectionDeletes（整区消失），不走行删。
+            let isDayPanel = occ.section < oldSections.count && selectedDayKey != nil && oldSections[occ.section].dayKey == selectedDayKey
             if isDayPanel { panelAffected = true }
             if isDayPanel {
                 // P0-1：只删行（见方法头注释）——旧 1 行 → 新 0 行，与
-                // 数据源的空面板分区一致；completion 的 reloadSections(0)
+                // 数据源的空面板分区一致；completion 的 reloadSections(面板分区）
                 // 因此仍在界内，可重建含计数的面板头。
                 rowDeletes.append(tableIndexPath(forEntryRow: occ.row, section: occ.section))
             } else if occ.section < newSections.count && newSections[occ.section].dayKey == oldKey && !newSections[occ.section].entries.isEmpty {
@@ -3521,13 +3547,14 @@ class BearyTimelineViewController: UIViewController {
             }, completion: { [weak self] _ in
                 guard let self = self else { return }
                 // 面板头含计数（“N篇”），需重建头视图；日期组头无计数，不用动。
-                // 批更新完成前用户若已切日/切页，section 0 未必仍是面板——
+                // 批更新完成前用户若已切日/切页，面板序号可能已变——
                 // 越界 reloadSections 同样会闪退，先守卫再重载。
                 if panelAffected, self.selectedDayKey != nil, self.tableView.numberOfSections > 0 {
                     // 行数守卫：批更新完成前若当日回包已改写模型（切日／静默刷新），
-                    // 表的已渲染行数与当前模型对不上，直接 reloadSections(0)
+                    // 表的已渲染行数与当前模型对不上，直接 reloadSections(面板分区）
                     // 会 Invalid number of rows——回落整表重载。
-                    if !self.reloadDayPanelSectionIfRenderedMatches(oldRowCount: self.expectedRowCount(for: 0, entriesCount: self.dayEntries.count), with: .none) {
+                    let panelIndex = self.dayPanelSectionIndex(in: self.currentSections()) ?? 0
+                    if !self.reloadDayPanelSectionIfRenderedMatches(oldRowCount: self.expectedRowCount(for: panelIndex, entriesCount: self.dayEntries.count), with: .none) {
                         self.tableView.reloadData()
                     }
                 }
@@ -4091,7 +4118,7 @@ class BearyTimelineViewController: UIViewController {
     /// 减动效下直接换字）。顶替位移同样只动 transform，滚动回调不改约束、
     /// 不调 layoutIfNeeded，滑出部分由容器裁掉。
     /// 当前分区 = 组头已越过悬浮区顶沿、且分区底仍在顶沿下方的最末分区；
-    /// 第 0 分区是当日面板时悬浮头全程不出现（面板组头可见时不重复，
+    /// 当日面板分区是当前分区时悬浮头全程不出现（面板组头可见时不重复，
     /// 面板行仍占顶时也不抢；面板整体滚出、后续分区接管时才出现）。
     /// 112：组头可见时悬浮头不叠加——current 只看组头顶沿是否越过悬浮区
     /// 顶沿，但组头本身仍占悬浮区时（组头正滑出悬浮区，或 rectForHeader
@@ -4127,8 +4154,8 @@ class BearyTimelineViewController: UIViewController {
             }
         }
         guard let current = current, current < sections.count else { hideStickyHeader(); return }
-        // 当日面板分区（第 0 分区 + 选中日存在）永不进悬浮头。
-        if current == 0 && selectedDayKey != nil { hideStickyHeader(); return }
+        // 当日面板分区永不进悬浮头；置顶区无标题，也不进悬浮头。
+        if isDayPanelSection(current, in: sections) || isPinnedSection(current, in: sections) { hideStickyHeader(); return }
         // 112 组头可见门控：当前分区自己的组头仍与悬浮区重叠时不亮悬浮头，
         // 组头底沿滑出悬浮区顶沿后才接替。实测 frame 优先（headerView 仅在
         // 组头真实显示时返回，不受估算行高影响）；取不到时回落 rectForHeader。
@@ -5846,7 +5873,7 @@ class BearyTimelineViewController: UIViewController {
         if reduceMotion == false, tableView.window != nil, hadPanel {
             let exitingCells = tableView.visibleCells.filter { cell in
                 guard let path = tableView.indexPath(for: cell) else { return false }
-                return path.section == 0
+                return isDayPanelSection(path.section, in: currentSections())
             }
             if exitingCells.isEmpty == false {
                 let exitY: CGFloat = daySwitchSlideDirection == .later ? 8 : -8
@@ -5962,18 +5989,19 @@ class BearyTimelineViewController: UIViewController {
     }
 
     /// 当日面板分区安全重载（行数版）：在分区数守卫之外，再核对表当前已渲染
-    /// 的第 0 分区行数与调用方传入的更新前快照一致——日历滑动时当日回包与
+    /// 的当日面板分区行数与调用方传入的更新前快照一致——日历滑动时当日回包与
     /// 删帖批更新／首屏 diff／换日 reloadData 可能交错，另一路更新还没落定时
-    /// 表的已渲染行数与旧快照对不上，此时 reloadSections(0) 会触发
+    /// 表的已渲染行数与旧快照对不上，此时 reloadSections(面板分区）会触发
     /// Invalid number of rows 闪退（build 137 实测）；行数对不上返回 false，
     /// 调用方回落整表重载。返回 true 表示已分区重载。
-    /// - Parameter oldRowCount: 更新前第 0 分区已渲染的行数（条目数＋写一笔行）。
+    /// - Parameter oldRowCount: 更新前当日面板分区已渲染的行数（条目数＋写一笔行）。
     private func reloadDayPanelSectionIfRenderedMatches(oldRowCount: Int, with animation: UITableView.RowAnimation) -> Bool {
         guard tableView.window != nil, selectedDayKey != nil else { return false }
         let sections = currentSections()
         guard !sections.isEmpty, tableView.numberOfSections == sections.count else { return false }
-        guard tableView.numberOfRows(inSection: 0) == oldRowCount else { return false }
-        tableView.reloadSections(IndexSet(integer: 0), with: animation)
+        guard let panelIndex = dayPanelSectionIndex(in: sections) else { return false }
+        guard tableView.numberOfRows(inSection: panelIndex) == oldRowCount else { return false }
+        tableView.reloadSections(IndexSet(integer: panelIndex), with: animation)
         return true
     }
 
@@ -5984,11 +6012,12 @@ class BearyTimelineViewController: UIViewController {
         guard tableView.window != nil, selectedDayKey != nil else { return false }
         let sections = currentSections()
         guard !sections.isEmpty, tableView.numberOfSections == sections.count else { return false }
+        guard let panelIndex = dayPanelSectionIndex(in: sections) else { return false }
         // 行数守卫（与 reloadDayPanelSectionIfRenderedMatches 同理）：表当前
-        // 已渲染的第 0 分区行数须与模型一致，否则另一路更新还没落定，
+        // 已渲染的当日面板分区行数须与模型一致，否则另一路更新还没落定，
         // 分区重载会 Invalid number of rows——回落整表重载。
-        guard tableView.numberOfRows(inSection: 0) == expectedRowCount(for: 0, entriesCount: dayEntries.count) else { return false }
-        tableView.reloadSections(IndexSet(integer: 0), with: .fade)
+        guard tableView.numberOfRows(inSection: panelIndex) == expectedRowCount(for: panelIndex, entriesCount: dayEntries.count) else { return false }
+        tableView.reloadSections(IndexSet(integer: panelIndex), with: .fade)
         return true
     }
 
@@ -6080,13 +6109,15 @@ class BearyTimelineViewController: UIViewController {
                 // R15 P1-2：更新前分区身份快照（dayKey 序列）——当日面板由空变
                 // 非空时，普通列表里同日分区消失（currentSections :5770 continue），
                 // 分区总数减 1、其后分区序号前移，分区身份与数量同时变化；
-                // reloadSections(0) 只在快照一致时安全，否则回落整表重载。
+                // reloadSections(面板分区）只在快照一致时安全，否则回落整表重载。
                 let sectionsSnapshotBeforeUpdate = strongSelf.currentSections()
                 let sectionsBeforeUpdate = sectionsSnapshotBeforeUpdate.map { $0.dayKey }
-                // 行数快照（与分区身份快照同批取）：当日面板更新前第 0 分区的
+                // 行数快照（与分区身份快照同批取）：当日面板更新前面板分区的
                 // 已渲染行数（条目数＋写一笔行），供回包分区重载核对表当前
                 // 已渲染行数（见 reloadDayPanelSectionIfRenderedMatches）。
-                let oldPanelRowCount = strongSelf.expectedRowCount(for: 0, entriesCount: sectionsSnapshotBeforeUpdate.first?.entries.count ?? 0)
+                // 面板序号按快照取（置顶区在时面板不在 0 组，.first 是置顶区）。
+                let panelIndexBeforeUpdate = strongSelf.dayPanelSectionIndex(in: sectionsSnapshotBeforeUpdate) ?? 0
+                let oldPanelRowCount = strongSelf.expectedRowCount(for: panelIndexBeforeUpdate, entriesCount: panelIndexBeforeUpdate < sectionsSnapshotBeforeUpdate.count ? sectionsSnapshotBeforeUpdate[panelIndexBeforeUpdate].entries.count : 0)
                 switch result {
                 case .success(let list):
                     strongSelf.dayEntries = list.entries ?? []
@@ -6163,7 +6194,7 @@ class BearyTimelineViewController: UIViewController {
                             && strongSelf.tableView.numberOfSections == strongSelf.currentSections().count
                             && strongSelf.currentSections().map({ $0.dayKey }) == sectionsBeforeUpdate {
                     // R15 P1-2：此前本分支是唯一无守卫的 reloadSections——当日面板
-                    // 空变非空时分区总数减 1、序号前移，直接 reloadSections(0) 即
+                    // 空变非空时分区总数减 1、序号前移，直接 reloadSections(面板分区）即
                     // Invalid update。现与相邻分支同口径：分区数与分区身份
                     // （dayKey 序列）双双一致才分区重载，否则回落整表。
                     if !strongSelf.reloadDayPanelSectionIfRenderedMatches(oldRowCount: oldPanelRowCount, with: .automatic) {
@@ -6336,8 +6367,29 @@ class BearyTimelineViewController: UIViewController {
         return built
     }
 
+    /// 置顶区数据源（与 #3099 的 allPinEntries 同款三处、新鲜优先）：
+    /// 当日面板 → 时间线 → 日缓存，取第一个 isPinned。日缓存兜底让已看过
+    /// 的旧置顶篇在打开时即出现，不必等分页翻到它那天。三处都没有时不建
+    /// 置顶区（等分页加载到它那天再出现）。注意：归档（#3103）合入后，
+    /// 此处须再跳过已归档篇（Entry 尚无 archived 字段，本基底写不了该判断）。
+    private func pinnedEntryForTimelineSection() -> Entry? {
+        if let entry = dayEntries.first(where: { $0.isPinned }) { return entry }
+        if let entry = timelineEntries.first(where: { $0.isPinned }) { return entry }
+        for entries in dayEntriesCache.values {
+            if let entry = entries.first(where: { $0.isPinned }) { return entry }
+        }
+        return nil
+    }
+
     private func buildSections() -> [DaySection] {
         var sections: [DaySection] = []
+        // 置顶区（2026-12-07 Li 定）：置顶篇排在时间线最前面，日历卡下方、
+        // 日期分区上方；沿现有分区结构走，不另起布局。无置顶篇时不建分区、
+        // 不占位置；只有一篇也不加标题（前端第一原则，布局自己解释）。
+        let pinned = pinnedEntryForTimelineSection()
+        if let pinned = pinned {
+            sections.append(DaySection(dayKey: Self.pinnedSectionDayKey, title: "", entries: [pinned]))
+        }
         // TL-7：当日面板是第一个分区，时间线分区紧随其后，不替换时间线。
         // 归档只藏时间线：已归档的篇不进当日面板与时间线分区；搜索／日历／
         // 热力／那年今日各走自己的数据源，不在此过滤。
@@ -6358,6 +6410,15 @@ class BearyTimelineViewController: UIViewController {
                 indexByKey[key] = sections.count
                 sections.append(DaySection(dayKey: key, title: cachedDayTitle(for: key, ms: createdMs, tzName: entry.tzName), entries: [entry]))
             }
+        }
+        // 置顶篇只在置顶区出现：从当日面板／日期分区里摘掉；摘空的日期组
+        // 整个去掉（当日面板恒留位，写一笔行住在里面）。后置摘除不改上方
+        // 追加行与循环内 guard 的原文，与归档（#3103）的同函数改动零重叠。
+        if let pinnedId = pinned?.id, !pinnedId.isEmpty {
+            for index in sections.indices where sections[index].dayKey != Self.pinnedSectionDayKey {
+                sections[index].entries.removeAll { $0.id == pinnedId }
+            }
+            sections.removeAll { $0.entries.isEmpty && $0.dayKey != Self.pinnedSectionDayKey && $0.dayKey != selectedDayKey }
         }
         return sections
     }
@@ -6964,9 +7025,16 @@ class BearyTimelineViewController: UIViewController {
     }
 
     /// 可见行单行重刷（.none，不播行动画、不重播已有元素动效）：按 currentSections
-    /// 定位该篇所在组行，仅行在视野内时刷。
+    /// 定位该篇所在组行，仅行在视野内时刷。置顶切换会让该篇换分区（置顶区 ↔
+    /// 日期分区）：表当前已渲染的分区数／行数与新快照对不上时，单行重刷会拿错
+    /// 下标——回落整表重载。点赞／可见性等不换分区的调用，计数一致，仍走单行重刷。
     private func reloadVisibleTimelineRow(entryId: String) {
         let sections = currentSections()
+        guard tableView.numberOfSections == sections.count,
+              (0..<sections.count).allSatisfy({ tableView.numberOfRows(inSection: $0) == expectedRowCount(for: $0, entriesCount: sections[$0].entries.count) }) else {
+            tableView.reloadData()
+            return
+        }
         for (sectionIndex, section) in sections.enumerated() {
             guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
             let path = tableIndexPath(forEntryRow: row, section: sectionIndex)
@@ -7059,7 +7127,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         guard section < sections.count else { return 0 }
         // 2026-12-01 改版：当日面板首行是写一笔行（分组标题正下方），
         // 选中日为空时它代替「这天没有日记」占位行；游客态隐藏时无此行。
-        if section == 0, selectedDayKey != nil { return sections[section].entries.count + composerRowCount }
+        if isDayPanelSection(section, in: sections) { return sections[section].entries.count + composerRowCount }
         return sections[section].entries.count
     }
 
@@ -7204,7 +7272,9 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
         let sections = currentSections()
         guard section < sections.count else { return nil }
-        let isDayPanel = (section == 0 && selectedDayKey != nil)
+        // 置顶区无组头（只有一篇也不加标题说明）。
+        if isPinnedSection(section, in: sections) { return nil }
+        let isDayPanel = isDayPanelSection(section, in: sections)
         let label = UILabel()
         // R15-L1：当日面板失败时组头出日期旁重试钮（见下方约束分支）。
         var dayPanelFailed = false
@@ -7271,6 +7341,8 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     }
 
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        // 置顶区无组头、不占高度。
+        if isPinnedSection(section, in: currentSections()) { return .leastNonzeroMagnitude }
         return UITableView.automaticDimension
     }
 
@@ -7449,7 +7521,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     // 只动组头 holder 的 alpha，组头节点本身由 viewForHeaderInSection 新建，
     // 不重建已有行、不碰高度。
     func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
-        guard daySwitchTitleFade, section == 0, selectedDayKey != nil else { return }
+        guard daySwitchTitleFade, isDayPanelSection(section, in: currentSections()) else { return }
         daySwitchTitleFade = false
         view.alpha = 0
         UIView.animate(withDuration: BearyMotion.micro, animations: {
