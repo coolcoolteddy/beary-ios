@@ -1662,6 +1662,9 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
                 // r17-C2：落盘写返回结果，失败记日志（内存态已更新，静默刷新会纠正）。
                 let ok = BearyTrashSyncStore.removeItem(accountId: uid, entryId: identifier)
                 if !ok { NSLog("[BearyEntrySync] trash removeItem failed account=%d entry=%@", uid, identifier) }
+                // 恢复后重算提醒：在落盘闭包里调，保证读到已移除本篇的新桶，
+                // 重算即撤掉该篇的到期提醒（同日到期的其余篇按新篇数重排）。
+                BearyLocalNotifications.shared.refreshAll(force: true)
             }
         }
         self.onRestored?(trashValue)
@@ -1851,6 +1854,9 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
                                 // r17-C2：落盘写返回结果，失败记日志（内存态已更新，静默刷新会纠正）。
                                 let ok = BearyTrashSyncStore.removeItem(accountId: uid, entryId: identifier)
                                 if !ok { BearyLog.debug(tag: "BearyEntrySync", "trash removeItem failed account=%d entry=%@", uid, identifier) }
+                                // 彻底删除后重算提醒：在落盘闭包里调，保证读到已移除本篇的新桶，
+                                // 重算即撤掉该篇的到期提醒（同日到期的其余篇按新篇数重排）。
+                                BearyLocalNotifications.shared.refreshAll(force: true)
                             }
                         }
                         self.onPurged?(trashValue)

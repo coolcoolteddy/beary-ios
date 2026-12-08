@@ -98,4 +98,8 @@
 "composer.voice.too_short":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Recording too short."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"录音太短了"}}}},
 "composer.voice.unsupported_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Only common audio formats (m4a, mp3, wav) are supported."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"只支持 m4a、mp3、wav 等常见音频格式"}}}},
 "books.cover_custom_color":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Custom Color"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"自定义纯色"}}}},
-"books.cover_custom_image":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Custom Image"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"自定义图片"}}}}},"version":"1.0"}
+"books.cover_custom_image":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Custom Image"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"自定义图片"}}}},
+"local_notifications.trash_expiry.body":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%d diary entries in Trash will be permanently deleted tomorrow"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"回收站里有 %d 篇日记明天会被彻底删除"}}}},
+"local_notifications.trash_expiry.detail":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Reminds at 9:00 AM the day before expiry"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"到期前一天早上 9:00 提醒"}}}},
+"local_notifications.trash_expiry.test_body":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Diary entries in Trash will be permanently deleted tomorrow. (Test)"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"回收站里有日记明天会被彻底删除。（测试）"}}}},
+"local_notifications.trash_expiry.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Trash expiry reminder"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"回收站到期提醒"}}}}},"version":"1.0"}
