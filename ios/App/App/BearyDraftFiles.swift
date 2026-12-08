@@ -107,6 +107,20 @@ struct BearyDraftVideoItem: Codable {
     var mimeType: String? = nil
 }
 
+/// 语音日记草稿项：voiceId = 录音文件在语音库里的 id（录音时新取的
+/// UUID；发布成功后改名 entryId，见 BearyVoiceStore.adopt）；
+/// duration 秒数；fileExtension 录音文件扩展名（录音固定 m4a，
+/// 导入跟源文件走）。老草稿缺本键按 nil 解码，即无录音。
+/// 本 struct 放这里（不放 BearyVoiceDiary.swift）：BearyDraftFiles.swift
+/// 进测试 target 编译，BearyVoiceDiary.swift 不进——放那边测试 target
+/// 编 BearyDraft 时报 cannot find type 'BearyDraftVoiceItem' in scope
+/// （2026-12-08 v1 PR CI 实证，与 BearyDraftVideoItem 同款放法）。
+struct BearyDraftVoiceItem: Codable {
+    var voiceId: String
+    var duration: Int
+    var fileExtension: String = "m4a"
+}
+
 extension BearyDraft {
     /// 清单 19：草稿卡字数 = 编辑器圆环口径（committedTextCount），两处口径
     /// 以编辑器为准：拼音组词串（marked text）不计、首尾空白照计（不 trim；
@@ -128,6 +142,9 @@ struct BearyDraft: Codable {
     var images: [BearyDraftImageItem]
     /// 视频日记草稿项（单段；老草稿缺本键时按 nil 解码，即无视频）。
     var video: BearyDraftVideoItem? = nil
+    /// 语音日记草稿项（单段；老草稿缺本键时按 nil 解码，即无录音；
+    /// 定义见本文件 BearyDraftVoiceItem）。
+    var voice: BearyDraftVoiceItem? = nil
     var clientReq: String
     var updatedAt: TimeInterval
     var weather: String?
@@ -190,6 +207,9 @@ struct BearyDraft: Codable {
             return true
         }
         if video != nil {
+            return true
+        }
+        if voice != nil {
             return true
         }
         return !images.isEmpty
