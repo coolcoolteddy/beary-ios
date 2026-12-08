@@ -34,8 +34,7 @@ enum BearyPlusGate {
     /// 各调用点传入 `requirePlus` 的 fallback 自动生效，不用改调用点。
     static let hidePlusForLaunch = true
 
-    /// 测试版判定：与 beta 徽标同款口径（SceneDelegate.shouldShowBetaBadge）——
-    /// Info.plist 的 BearyDistributionChannel 为 "appstore" 即商店版，其余
+    /// 测试版判定：Info.plist 的 BearyDistributionChannel 为 "appstore" 即商店版，其余
     /// （beta／缺失）即测试版（TF）。商店版打包时把该值改成 "appstore"。
     static var isTestFlight: Bool {
         (Bundle.main.object(forInfoDictionaryKey: "BearyDistributionChannel") as? String) != "appstore"

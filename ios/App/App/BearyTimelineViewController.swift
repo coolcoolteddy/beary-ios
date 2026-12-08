@@ -1141,15 +1141,6 @@ final class BearyTimelineCell: UITableViewCell {
     }()
     private let metaStack = UIStackView()
     private let timeLabel = UILabel()
-    /// 可见性图标（2026-10-29 改版：公开＝地球、私密＝锁；
-    /// 2026-10-29 晚 pill 整个去掉：无背景、无描边、无内边距，只留图标本体，
-    /// 固定灰 #8e8e93（v3 值），14pt，直接进 metaStack）。
-    private let pillIconView: UIImageView = {
-        let v = UIImageView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.contentMode = .scaleAspectFit
-        return v
-    }()
     private let weatherLabel = UILabel()
     /// E3：天气 Lottie 覆盖层的锚图标（锚点为底行天气图标 bottomWeatherIconView；
     /// 2026-12-08 Li 定全站统一彩色动图：configure 逐行播 Lottie，不再只落点行播）。
@@ -1357,19 +1348,11 @@ final class BearyTimelineCell: UITableViewCell {
         // 6A pill 左 packed：时间横向抗拉伸同样提到 required，否则时间会吸 slack。
         timeLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-        // 2026-10-29 晚：可见性 pill 整个去掉——无背景、无描边、无内边距，
-        // 只留锁／地球图标本体（14pt，固定灰 #8e8e93，configure 按态写图＋灰 tint）；
-        // 图标直接进 metaStack（configure 处），不再经包装视图。
-        NSLayoutConstraint.activate([
-            pillIconView.widthAnchor.constraint(equalToConstant: 14),
-            pillIconView.heightAnchor.constraint(equalToConstant: 14),
-        ])
-
         // 8-3：天气（正文类）走 scaledFont + adjusts。
         weatherLabel.font = BearyDynamicType.secondaryFont()
         weatherLabel.adjustsFontForContentSizeCategory = true
         weatherLabel.textColor = BearyColors.gray
-        // 2026-10-28 Li 定：天气文字一律单行（多行换行会把两字词挤成竖排）；空间不足时由写给（单行截断）承接挤压，时间与 pill 不动。
+        // 2026-10-28 Li 定：天气文字一律单行（多行换行会把两字词挤成竖排）；空间不足时由写给（单行截断）承接挤压，时间不动。
         weatherLabel.numberOfLines = 1
         weatherLabel.lineBreakMode = .byTruncatingTail
         weatherLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
@@ -1595,13 +1578,11 @@ final class BearyTimelineCell: UITableViewCell {
         // 深浅切换自动跟随，无外框 chrome 可刷。
         timelineLineView.backgroundColor = BearyColors.line
         dotRingView.backgroundColor = BearyColors.line
-        // C1：圆点边框按当前态重设（公开橙、私密蓝），
+        // C1：圆点边框按当前态重设（私密蓝），
         // 不得无条件写 bg（否则主题切换后私密蓝圈变隐形）。
-        // N1：已公开圆点填充改橙色（与 configure 同口径），主题切换后仍是橙。
-        if let entry = currentEntry {
-            let published = entry.isPublic == true
+        if currentEntry != nil {
             dotView.backgroundColor = BearyColors.bg
-            dotView.layer.bearyDynamicBorderColor = published ? BearyColors.orange : BearyColors.blue
+            dotView.layer.bearyDynamicBorderColor = BearyColors.blue
         } else {
             dotView.layer.bearyDynamicBorderColor = BearyColors.bg
         }
@@ -1700,7 +1681,6 @@ final class BearyTimelineCell: UITableViewCell {
         cardView.layer.borderWidth = 0
         quoteCard.clear()
         quoteCard.isHidden = true
-        pillIconView.image = nil
         imageCarousel.deactivate(scrollView: thumbsScrollView)
         for imageView in thumbImageViews {
             imageView.bearySetImage(url: nil)
@@ -1856,38 +1836,17 @@ final class BearyTimelineCell: UITableViewCell {
             timeLabel.text = ""
         }
         metaStack.addArrangedSubview(timeLabel)
-        let published = entry.isPublic == true
-        if published {
-            // 2026-10-29 晚：pill 已整个去掉，只留图标本体——公开＝地球，固定灰 #8e8e93（v3 值）。
-            pillIconView.image = BearyIconImages.image(named: "icon_globe", pointSize: 14)
-            pillIconView.tintColor = BearyColors.iconSubtle
-            // 竖线圆点统一用私密的尺寸和结构（9pt 空心 + 12pt 环），只变颜色：
-            // 已公开橙边、私密蓝边（2026-10-28 Li 定，覆盖 #125 的已公开几何口径）。
-            dotSizeConstraint?.constant = 9
-            dotRingSizeConstraint?.constant = 12
-            dotView.backgroundColor = BearyColors.bg
-            dotView.layer.borderWidth = 2.5
-            dotView.layer.bearyDynamicBorderColor = BearyColors.orange
-            dotView.layer.cornerRadius = 4.5
-            dotRingView.isHidden = true
-        } else {
-            // 2026-10-29 晚：pill 已整个去掉，只留图标本体——私密＝锁，固定灰 #8e8e93（v3 值）；
-            // 圆点口径不动（私密蓝边见下）。
-            pillIconView.image = BearyIconImages.image(named: "icon_lock", pointSize: 14)
-            pillIconView.tintColor = BearyColors.iconSubtle
-            // 私密圆点即统一口径（9pt 空心 + 12pt 环，蓝边）；已公开只换边色为橙。
-            dotSizeConstraint?.constant = 9
-            dotRingSizeConstraint?.constant = 12
-            dotView.backgroundColor = BearyColors.bg
-            dotView.layer.borderWidth = 2.5
-            dotView.layer.bearyDynamicBorderColor = BearyColors.blue
-            dotView.layer.cornerRadius = 4.5
-            dotRingView.isHidden = true
-        }
-        metaStack.addArrangedSubview(pillIconView)
+        // 竖线圆点统一口径（9pt 空心 + 12pt 环，蓝边）。
+        dotSizeConstraint?.constant = 9
+        dotRingSizeConstraint?.constant = 12
+        dotView.backgroundColor = BearyColors.bg
+        dotView.layer.borderWidth = 2.5
+        dotView.layer.bearyDynamicBorderColor = BearyColors.blue
+        dotView.layer.cornerRadius = 4.5 // beary-lint: allow — 圆点 9pt 直径的一半，几何必需值
+        dotRingView.isHidden = true
         // 对称分割线式：内容列无实线边。
         cardView.layer.borderWidth = 0
-        // 展示审计 G1-06（规范 v28 §九表）：meta 行只留时间＋可见性图标＋•••；
+        // 展示审计 G1-06（规范 v28 §九表）：meta 行只留时间＋•••；
         // 天气并回底行右端（位置左＋天气右）；底层静态 icon_wx_* 图作回退，
         // 上面盖彩色 Lottie 层（2026-12-08 Li 定全站统一彩色动图：逐行播，
         // 不再只落点行播）；心情行整段删除——心情只在正文内联出现，不再单独占一行。
