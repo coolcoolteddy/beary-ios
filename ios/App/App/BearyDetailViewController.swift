@@ -2517,15 +2517,14 @@ final class BearyDetailViewController: UIViewController {
         // 分享隐藏时留 24pt 槽位占位（首页 shareSlotSpacer 同款），行尾槽位不随分享显隐变化。
         // 注意：非作者的非公开互动按钮不禁用（首页卡片禁用），点按仍走详情原有拒绝动效 + toast
         // （审计 P2-11 口径），有明确反馈而非静默无反应。
-        // 展示审计 G4-08：作者私密篇给诚实态——作者本人＋isPublic==false 时点赞／收藏
-        // 禁用＋置灰，不再先放行、点后等服务端 404 回滚。
+        // 2026-12-06 点赞是给自己的个人标记：作者本人点自己私密日记上的点赞／收藏
+        // 与公开篇同款可用（服务端已放行作者本人点自己私密篇），不再禁用＋置灰。
         let publicOK = entry.isPublic == true
         let interactOK = publicOK || isAuthor
-        let authorPrivate = isAuthor && entry.isPublic == false
-        likeButton.isEnabled = !authorPrivate
-        bookmarkButton.isEnabled = !authorPrivate
-        likeButton.alpha = (interactOK && !authorPrivate) ? 1.0 : 0.4
-        bookmarkButton.alpha = (interactOK && !authorPrivate) ? 1.0 : 0.4
+        likeButton.isEnabled = true
+        bookmarkButton.isEnabled = true
+        likeButton.alpha = interactOK ? 1.0 : 0.4
+        bookmarkButton.alpha = interactOK ? 1.0 : 0.4
         shareButton.isHidden = !publicOK
         shareSlotSpacer.isHidden = !shareButton.isHidden
     }
@@ -2778,10 +2777,6 @@ final class BearyDetailViewController: UIViewController {
     /// 在途点按只记最新意图，回包后按意图补发；过期回包丢弃。
     private func chooseEmote(key: String) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
-        if !canPostEmote {
-            BearyToast.show(in: view, message: "公开后才能回应")
-            return
-        }
         if !SessionManager.shared.isLoggedIn {
             onRequireLogin?()
             return
@@ -3280,10 +3275,6 @@ final class BearyDetailViewController: UIViewController {
     @objc private func emoteAddTapped() {
         if isGuest {
             onRequireLogin?()
-            return
-        }
-        if !canPostEmote {
-            BearyToast.show(in: view, message: "公开后才能回应")
             return
         }
         if !SessionManager.shared.isLoggedIn {
