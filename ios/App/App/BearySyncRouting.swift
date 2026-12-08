@@ -37,6 +37,14 @@ enum BearySyncRouter {
 
     // MARK: - Pure selection (unit-tested, no I/O)
 
+    /// Server reachability, as a hook rather than a direct reference:
+    /// BearyReachability lives in BearyNativeCommon.swift, which the test
+    /// target does not compile — this file (and BearyEntrySync) must never
+    /// name it directly. The app wires it at launch (SceneDelegate) to
+    /// BearyReachability.shared.isOnline. Defaults to true, matching
+    /// BearyReachability before its first path report.
+    static var serverReachable: () -> Bool = { true }
+
     /// The road for one round. Server first: a logged-in user syncs over
     /// the server whenever it is reachable. LAN is only the offline
     /// fallback — it still needs both a connected peer and an explicitly

@@ -672,7 +672,7 @@ final class BearyEntrySync {
         let kind = BearySyncRouter.selectTransportKind(
             lanAvailable: lanAvailable,
             firstSyncConfirmed: firstSyncConfirmed,
-            serverReachable: BearyReachability.shared.isOnline
+            serverReachable: BearySyncRouter.serverReachable()
         )
         return kind == .lan ? (.lan, lan) : (.cloud, nil)
     }

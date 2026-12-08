@@ -1494,7 +1494,7 @@ final class BearyPublishCenter {
             // 有已连接的 peer 即走 LAN（门只拦静默自动全量同步，不拦
             // 用户点的发布）。LAN 发出去的篇仍由 reconciler 在下一次
             // 服务器轮次后推上服务器（按 client_req 去重，不会重复）。
-            if !BearyReachability.shared.isOnline,
+            if !BearySyncRouter.serverReachable(),
                let accountId = job.snapshot.accountId,
                let lan = BearySyncRouter.lanTransport(for: accountId),
                lan.isAvailable {

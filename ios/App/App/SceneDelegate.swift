@@ -60,6 +60,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 预取器复用同一份，不再自起。离线横幅由容器订阅变化驱动，
         // 见 BearyChromeViewController.buildOfflineBanner）。
         BearyReachability.shared.start()
+        // 服务器同步默认开启（2026-12-08）：选路按联网状态定路，
+        // 在线走服务器、断网才走局域网兜底（见 BearySyncRouter）。
+        BearySyncRouter.serverReachable = { BearyReachability.shared.isOnline }
         // 冷启动生物识别锁（2026-10-31）：开关开着时在建窗后立即挂窗口级锁屏，
         // 同 runloop 内盖住首帧内容；解锁后补跑被推迟的 veil 起播（见容器）。
         if let chrome = window?.rootViewController as? BearyChromeViewController, let window = window {
@@ -2977,7 +2980,15 @@ final class BearyChromeViewController: UIViewController {
 
     private func ensureSearchVC() -> BearySearchViewController {
         if let vc = searchVC { return vc }
-        let vc = BearySearchViewController(onOpenEntry: { [weak self] entry in
+        let vc = BearySearchViewController(onOpenUser: { [weak self] user in
+            // 验证组⑤：搜索跳转优先用 id（搜索 handle 不保证非空，旧 handle 优先在改名后会走偏）；
+            // 无 id 时才回退 handle。
+            if let userId = user.id {
+                self?.presentUserProfile(userId: userId)
+            } else if let handle = user.handle, !handle.isEmpty {
+                self?.presentUserProfile(handle: handle)
+            }
+        }, onOpenEntry: { [weak self] entry in
             // 搜索行手头已有整条 Entry，直接即时开页、后台补齐（缓存优先，
             // 与卡片入口同款）；返回锚点照旧记（关键词＋行 id＋视口偏移），
             // 关闭时回原行原位，见 presentDetail / restoreDetailReturnPosition。

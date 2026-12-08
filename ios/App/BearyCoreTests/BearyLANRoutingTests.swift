@@ -37,6 +37,7 @@ final class BearyLANRoutingTests: XCTestCase {
     override func tearDown() {
         BearyEntrySync.shared.testTransportOverride = nil
         BearySyncRouter.onCloudDiaryRoundFinished = nil
+        BearySyncRouter.serverReachable = { true }
         SessionManager.shared.currentUser = nil
         UserDefaults.standard.removeObject(forKey: "beary.lan.first-sync-confirmed")
         BearyEntrySync.shared.noteLoggedOut()
@@ -60,6 +61,14 @@ final class BearyLANRoutingTests: XCTestCase {
         XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: true, firstSyncConfirmed: false, serverReachable: false), .cloud)
         XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: false, firstSyncConfirmed: true, serverReachable: false), .cloud)
         XCTAssertEqual(BearySyncRouter.selectTransportKind(lanAvailable: false, firstSyncConfirmed: false, serverReachable: false), .cloud)
+    }
+
+    func testServerReachableHookDefaultsOnline() {
+        // BearyReachability defaults true before its first path report;
+        // the router hook must match, so a cold-start round goes cloud.
+        // (The hook exists because BearyNativeCommon is not in the test
+        // target — BearyEntrySync must never name BearyReachability.)
+        XCTAssertTrue(BearySyncRouter.serverReachable())
     }
 
     // MARK: lan-<uuid> id mapping
