@@ -20,17 +20,22 @@ extension BearyTimelineViewController {
     }
 
     /// 置顶区数据源（与 #3099 的 allPinEntries 同款三处、新鲜优先）：
-    /// 当日面板 → 时间线 → 日缓存，取第一个 isPinned。日缓存兜底让已看过
-    /// 的旧置顶篇在打开时即出现，不必等分页翻到它那天。三处都没有时不建
+    /// 当日面板 → 时间线 → 日缓存，收齐全部 isPinned，去重后按 pinnedAt
+    /// 倒序、最多 3 篇（2026-12-08 Li 定上限）。日缓存兜底让已看过的
+    /// 旧置顶篇在打开时即出现，不必等分页翻到它那天。三处都没有时不建
     /// 置顶区（等分页加载到它那天再出现）。注意：归档（#3103）合入后，
     /// 此处须再跳过已归档篇（Entry 尚无 archived 字段，本基底写不了该判断）。
-    func pinnedEntryForTimelineSection() -> Entry? {
-        if let entry = dayEntries.first(where: { $0.isPinned }) { return entry }
-        if let entry = timelineEntries.first(where: { $0.isPinned }) { return entry }
-        for entries in dayEntriesCache.values {
-            if let entry = entries.first(where: { $0.isPinned }) { return entry }
+    func pinnedEntriesForTimelineSection() -> [Entry] {
+        var seen: Set<String> = []
+        var pinned: [Entry] = []
+        for entry in dayEntries + timelineEntries + dayEntriesCache.values.flatMap({ $0 }) {
+            guard entry.isPinned, let id = entry.id, !id.isEmpty, !seen.contains(id) else { continue }
+            seen.insert(id)
+            pinned.append(entry)
         }
-        return nil
+        // 按置顶时间倒序，最新置顶的在最前；pinnedAt 缺失排最后；只留前 3 篇。
+        pinned.sort { ($0.pinnedAt ?? 0) > ($1.pinnedAt ?? 0) }
+        return Array(pinned.prefix(BearyDiaryPin.maxPinnedCount))
     }
 
     func buildSections() -> [DaySection] {
@@ -38,9 +43,10 @@ extension BearyTimelineViewController {
         // 置顶区（2026-12-07 Li 定）：置顶篇排在时间线最前面，日历卡下方、
         // 日期分区上方；沿现有分区结构走，不另起布局。无置顶篇时不建分区、
         // 不占位置；只有一篇也不加标题（前端第一原则，布局自己解释）。
-        let pinned = pinnedEntryForTimelineSection()
-        if let pinned = pinned {
-            sections.append(DaySection(dayKey: Self.pinnedSectionDayKey, title: "", entries: [pinned]))
+        // 最多 3 篇，按 pinnedAt 倒序（2026-12-08 Li 定上限）。
+        let pinned = pinnedEntriesForTimelineSection()
+        if !pinned.isEmpty {
+            sections.append(DaySection(dayKey: Self.pinnedSectionDayKey, title: "", entries: pinned))
         }
         // TL-7：当日面板是第一个分区，时间线分区紧随其后，不替换时间线。
         // 归档只藏时间线：已归档的篇不进当日面板与时间线分区；搜索／日历／
@@ -66,9 +72,10 @@ extension BearyTimelineViewController {
         // 置顶篇只在置顶区出现：从当日面板／日期分区里摘掉；摘空的日期组
         // 整个去掉（当日面板恒留位，写一笔行住在里面）。后置摘除不改上方
         // 追加行与循环内 guard 的原文，与归档（#3103）的同函数改动零重叠。
-        if let pinnedId = pinned?.id, !pinnedId.isEmpty {
+        if !pinned.isEmpty {
+            let pinnedIds = Set(pinned.compactMap { $0.id })
             for index in sections.indices where sections[index].dayKey != Self.pinnedSectionDayKey {
-                sections[index].entries.removeAll { $0.id == pinnedId }
+                sections[index].entries.removeAll { $0.id.map { pinnedIds.contains($0) } == true }
             }
             sections.removeAll { $0.entries.isEmpty && $0.dayKey != Self.pinnedSectionDayKey && $0.dayKey != selectedDayKey }
         }

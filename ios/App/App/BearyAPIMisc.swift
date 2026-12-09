@@ -5,8 +5,8 @@ import UIKit
 
 extension BearyAPI {
 
-    /// 置顶：POST /beary/api/entries/:id/pin（无 body）。单槽位：服务端替换旧置顶篇；
-    /// App 端替换先经 BearyDiaryPin.confirmReplacement 确认，取消时绝不调本接口。
+    /// 置顶：POST /beary/api/entries/:id/pin（无 body）。最多 3 篇（2026-12-08
+    /// Li 定上限）：已满时服务端回 pin_limit；App 端满 3 篇只弹 toast，不调本接口。
     func pinEntry(id: String, completion: @escaping (Result<PinResponse, APIError>) -> Void) {
         let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         request("/beary/api/entries/\(safe)/pin", method: "POST", completion: completion)

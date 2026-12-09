@@ -4,63 +4,45 @@ import UIKit
 
 extension BearyTimelineViewController {
 
-    // MARK: - 日记置顶（单槽位，乐观更新总口径；2026-12-07 由个人页卡片菜单搬来）
+    // MARK: - 日记置顶（最多 3 篇，乐观更新总口径；2026-12-07 由个人页卡片菜单搬来）
 
-    /// 时间线三处模型里的全部副本（首屏／当日面板／日缓存）——置顶记忆
-    /// （existingPinnedId / 旧置顶篇查找）以它为准。
+    /// 时间线三处模型里的全部副本（首屏／当日面板／日缓存）——置顶上限判断
+    /// （BearyDiaryPin.isAtPinLimit）以它为准。
     var allPinEntries: [Entry] {
         timelineEntries + dayEntries + dayEntriesCache.values.flatMap { $0 }
     }
 
-    /// 菜单置顶入口：只对本人篇；已有另一置顶篇时先弹替换确认，取消则什么都不做、
-    /// 不调接口、不改本地态；无旧置顶时直接置顶；已置顶篇点按即取消置顶（不弹确认）。
-    /// 1.0 上线期第二篇起点按只弹 coming-soon toast（见 BearyPlusGate.requirePlus）。
+    /// 菜单置顶入口：只对本人篇；已置顶篇点按即取消置顶（不弹确认）。
+    /// 未置顶篇：已满 3 篇时只弹 toast“最多置顶 3 篇”，不调接口、不改本地态；
+    /// 未满直接置顶。置顶 3 篇人人可用，不走 Plus 门（2026-12-08 改定；
+    /// 旧的“第二篇起走 Plus 门／替换确认”随单槽位一起作废）。
     func handlePinToggle(entry: Entry) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         guard BearyDiaryPin.isOwn(entry) else { return }
         guard !pinBusy else { return }
         if entry.isPinned {
-            performPinToggle(entry: entry, pinning: false, previousPinnedId: nil)
-        } else if let oldId = BearyDiaryPin.existingPinnedId(excluding: entryId, in: allPinEntries) {
-            // 第二篇起是 Plus 档。1.0 上线期默认非 Plus，点按只弹 coming-soon
-            // toast；Plus 上线后走原替换确认（真实 Plus／非 Plus 确认后服务端兜底）。
-            let confirmAndPin = { [weak self] in
-                guard let self = self else { return }
-                BearyDiaryPin.confirmReplacement(from: self) { [weak self] confirmed in
-                    guard confirmed else { return }
-                    self?.performPinToggle(entry: entry, pinning: true, previousPinnedId: oldId)
-                }
-            }
-            if BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: view, fallback: confirmAndPin) {
-                confirmAndPin()
-            }
+            performPinToggle(entry: entry, pinning: false)
+        } else if BearyDiaryPin.isAtPinLimit(excluding: entryId, in: allPinEntries) {
+            BearyToast.show(in: view, message: NSLocalizedString("diary_pin.limit_reached", comment: ""))
         } else {
-            performPinToggle(entry: entry, pinning: true, previousPinnedId: nil)
+            performPinToggle(entry: entry, pinning: true)
         }
     }
 
-    func performPinToggle(entry: Entry, pinning: Bool, previousPinnedId: String?) {
+    func performPinToggle(entry: Entry, pinning: Bool) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         // 第九轮 01：发起时捕获账号，回包先复核仍是同一账号——切号后旧号的
         // 置顶回包不得改新号页面的列表与置顶记忆。
         let requestAccountId = SessionManager.shared.currentUser?.id
         pinBusy = true
         let originalTarget = entry
-        let originalPrevious = previousPinnedId.flatMap { id in allPinEntries.first(where: { $0.id == id }) }
         var optimistic = entry
         optimistic.pinned = pinning ? 1 : 0
         optimistic.pinnedAt = pinning ? Date.nowMs : nil
         updatePinInModels(entry: optimistic)
-        if let prev = originalPrevious {
-            var cleared = prev
-            cleared.pinned = 0
-            cleared.pinnedAt = nil
-            updatePinInModels(entry: cleared)
-        }
         if BearyConnectivity.isOffline {
             // 无网：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
-            // pinBusy 复位，否则置顶钮永久卡住。旧置顶篇的清除由服务端
-            // 单槽位语义兜底（新置顶成功即旧篇失置顶），不另排一条。
+            // pinBusy 复位，否则置顶钮永久卡住。
             pinBusy = false
             BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
             BearyToast.show(in: view, message: NSLocalizedString("offline.toast.queued", comment: ""))
@@ -76,12 +58,6 @@ extension BearyTimelineViewController {
                     var updated = optimistic
                     if let pinned = resp.pinned { updated.pinned = pinned ? 1 : 0 }
                     if let pinnedAt = resp.pinnedAt { updated.pinnedAt = pinnedAt } else if !pinning { updated.pinnedAt = nil }
-                    if updated.isPinned {
-                        // 第九轮 06：成功后以本次置顶为准统一整页状态——服务端单槽位，
-                        // 本次置顶成功即表示目标篇是唯一置顶篇，把列表里其他残留的
-                        // 置顶标识一并清掉（旧记忆缺失／并发残留都收敛到这里）。
-                        strongSelf.clearOtherPinnedEntries(except: entryId)
-                    }
                     strongSelf.updatePinInModels(entry: updated)
                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
                 case .failure(let err):
@@ -92,9 +68,6 @@ extension BearyTimelineViewController {
                         BearyToast.show(in: strongSelf.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
                     } else {
                         strongSelf.updatePinInModels(entry: originalTarget)
-                        if let prev = originalPrevious {
-                            strongSelf.updatePinInModels(entry: prev)
-                        }
                         if case .unauthorized = err {
                             // 401 对齐通用规则（数据同步审阅 c）：只回滚，不弹 toast、
                             // 不摇头——全局 onUnauthorized 已清态并走统一登录门。
@@ -112,18 +85,12 @@ extension BearyTimelineViewController {
                                     var updated = optimistic
                                     updated.pinned = server.isPinned ? 1 : 0
                                     updated.pinnedAt = server.pinnedAt
-                                    if updated.isPinned {
-                                        strongSelf.clearOtherPinnedEntries(except: entryId)
-                                    }
                                     strongSelf.updatePinInModels(entry: updated)
                                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
                                     // 复核成功即静默保留成功态（审阅 #6「不提示」）：
                                     // 成功 toast 是正常回包路径的反馈，复核路径不补。
                                 } else {
                                     strongSelf.updatePinInModels(entry: originalTarget)
-                                    if let prev = originalPrevious {
-                                        strongSelf.updatePinInModels(entry: prev)
-                                    }
                                     BearyToast.show(in: strongSelf.view, message: BearyDiaryPin.errorMessage(for: err, pinning: pinning))
                                     // 可见行摇头（下一 runloop 再取，布局落定后才找得到行）。
                                     DispatchQueue.main.async {
@@ -140,20 +107,6 @@ extension BearyTimelineViewController {
             BearyAPI.shared.pinEntry(id: entryId, completion: completion)
         } else {
             BearyAPI.shared.unpinEntry(id: entryId, completion: completion)
-        }
-    }
-
-    /// 第九轮 06：清掉除目标篇外所有列表里的置顶标识。服务端单槽位，
-    /// 一次置顶成功即表示目标篇是唯一置顶篇；旧记忆缺失或并发残留导致的
-    /// 多置顶显示都收敛到这里。先快照再清（updatePinInModels 会改三处模型，
-    /// 循环内不直接改正在遍历的表）；同一篇出现在多处时重复清是等值操作，无害。
-    func clearOtherPinnedEntries(except entryId: String) {
-        let snapshot = allPinEntries
-        for entry in snapshot where entry.id != entryId && entry.isPinned {
-            var cleared = entry
-            cleared.pinned = 0
-            cleared.pinnedAt = nil
-            updatePinInModels(entry: cleared)
         }
     }
 
