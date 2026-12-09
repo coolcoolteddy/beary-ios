@@ -42,8 +42,8 @@ extension BearyEditProfileViewController {
     /// “未登录”或“加载失败”分别提示，不静默。
     func refreshLinkRowFromMe(thenCopy: Bool = false) {
         // 取态收口：走 SessionManager.refreshPlusStatus（在途合并，/me 回包
-        // 同时写回 currentUser；此前直调 BearyAPI.fetchMe 不写 currentUser，
-        // fetchedPlus 与共享态是两份值）。未取到时按旧口径记 meFetchFailed。
+        // 同时写回 currentUser；此前直调 BearyAPI.fetchMe 不写 currentUser）。
+        // 未取到时按旧口径记 meFetchFailed。
         SessionManager.shared.refreshPlusStatus { [weak self] isPlus, user in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
@@ -56,7 +56,6 @@ extension BearyEditProfileViewController {
                 }
                 strongSelf.meFetchFailed = false
                 strongSelf.fetchedUserId = user?.id
-                strongSelf.fetchedPlus = isPlus
                 strongSelf.updateLinkRow()
                 strongSelf.fetchInitialSignature()
                 strongSelf.fillBirthdayInitialFromMe(user)

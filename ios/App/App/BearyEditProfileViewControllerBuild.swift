@@ -8,7 +8,6 @@ extension BearyEditProfileViewController {
         copyLinkButton.layer.bearyDynamicBorderColor = BearyColors.line
         // 头像圈色与个人主页同款（bg；动态色，深浅切换时重赋）。
         avatarImageView.layer.bearyDynamicBorderColor = BearyColors.bg
-        updateBannerDim()
     }
 
     /// F15：表单标签（网页 ed-rlabel 口径：宽 58、15/600）。
@@ -74,7 +73,7 @@ extension BearyEditProfileViewController {
         topRow.translatesAutoresizingMaskIntoConstraints = false
         topRow.axis = .horizontal
         topRow.alignment = .center
-        // F14：头像包容器（80 头像 + 相机角标），封面下半压 28；头像点按钮
+        // F14：头像包容器（80 头像 + 相机角标）；头像点按钮
         // 改为 scrollView 级覆盖层（见本函数末尾），不放在 wrap 内。
         avatarWrap.translatesAutoresizingMaskIntoConstraints = false
         avatarWrap.addSubview(avatarImageView)
@@ -220,7 +219,7 @@ extension BearyEditProfileViewController {
             copyLinkButton.heightAnchor.constraint(equalToConstant: 44),
         ])
         // C4：跳设置页的「账户与安全」行已删除（设置页入口现为个人主页齿轮
-        // 直达，不再经编辑页中转；本页只保留 [封面与头像][昵称][用户名 @handle]
+        // 直达，不再经编辑页中转；本页只保留 [头像][昵称][用户名 @handle]
         // [主页链接复制]）。
         contentStack.addArrangedSubview(topRow)
         // 1-8：圈转贴在保存钮左侧钮外空隙（不挤占 44 宽标题）。
@@ -236,12 +235,9 @@ extension BearyEditProfileViewController {
         contentStack.addArrangedSubview(avatarWrap)
         contentStack.addArrangedSubview(formStack)
         contentStack.addArrangedSubview(linkWrap)
-        // 封面已移出内容列（scrollView 级通栏，见下方 coverImageView 约束，不再吃
-        // 内容列左右 20 内边距）；头像半压封面改由顶行后 168 间距实现
-        // （180 封面高 + 16 行距 − 28 半压，与个人主页 -28 同口径）。
-        // F14：头像半压封面（网页 ed-ava-row margin-top:-28 口径），
-        // 封面已在内容列外，故这里直接给定行后间距。
-        contentStack.setCustomSpacing(168, after: topRow)
+        // 顶行后留 16 间距再放头像（2026-12-09 Li 定：封面带已拿掉，
+        // 旧 168 间距是给 180 高封面留的半压位，不再需要）。
+        contentStack.setCustomSpacing(16, after: topRow)
         // F12：表单→链接行距 0（链接包容器自带 14 上边距 = 网页 margin-top:14）；
         // C4：链接行已为末行，旧「链接行→账户行距 26」随账户行一并删除。
         contentStack.setCustomSpacing(0, after: formStack)
@@ -260,45 +256,15 @@ extension BearyEditProfileViewController {
             contentStack.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -20),
             closeButton.widthAnchor.constraint(equalToConstant: 44),
             saveButton.widthAnchor.constraint(equalToConstant: 44),
-            coverImageView.heightAnchor.constraint(equalToConstant: BearyProfileCover.height),
             // U7：三输入框高度改最小 28（默认档外观不变），大字号时随字长高、不裁字。
             nameField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
             signatureField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
             birthdayField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
             handleField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
         ])
-        // 封面通栏 + 点按：封面挂 scrollView、左右贴 frameLayoutGuide（与个人主页
-        // 封面同款通栏）；点封面弹选择框（图库／景深背景，见 presentCoverSourcePicker）。
-        // 头像按钮后加（层级在封面之上），故头像区点按仍走换头像、不与封面冲突。
-        coverImageView.isUserInteractionEnabled = true
-        coverImageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(presentCoverSourcePicker)))
-        // F9：封面上传进度条——贴封面底边（coverImageView clipsToBounds，条全宽
-        // 可见；封面点按钮是透明覆盖层，条在其下、不挡点按）。平时隐藏，不占位。
-        coverImageView.addSubview(coverUploadProgressView)
-        NSLayoutConstraint.activate([
-            coverUploadProgressView.leadingAnchor.constraint(equalTo: coverImageView.leadingAnchor),
-            coverUploadProgressView.trailingAnchor.constraint(equalTo: coverImageView.trailingAnchor),
-            coverUploadProgressView.bottomAnchor.constraint(equalTo: coverImageView.bottomAnchor),
-            coverUploadProgressView.heightAnchor.constraint(equalToConstant: 3),
-        ])
-        scrollView.addSubview(coverImageView)
-        // 头像半压封面：封面后加会盖住头像的上半 28pt（内容列先加、封面后加，
-        // 层级上封面在内容列之上），故内容列须提至封面之上，头像整圆才可见；
-        // 点按按钮在其后加入、仍保持最上层，换头像点按不受影响。
-        scrollView.bringSubviewToFront(contentStack)
-        // 2026-10-29 第 14 项：封面点按钮贴整幅封面、层级在内容列之上、
-        // 头像钮之下——间隙区点按走换封面，头像区仍走换头像；封面原手势保留作兜底
-        // （按钮盖住整幅封面时手势实际不触发）。
-        scrollView.addSubview(coverTapButton)
+        // 头像点按钮后加（层级最上），换头像点按不受影响。
         scrollView.addSubview(avatarTapButton)
         NSLayoutConstraint.activate([
-            coverImageView.topAnchor.constraint(equalTo: topRow.bottomAnchor, constant: 16),
-            coverImageView.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor),
-            coverImageView.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor),
-            coverTapButton.topAnchor.constraint(equalTo: coverImageView.topAnchor),
-            coverTapButton.leadingAnchor.constraint(equalTo: coverImageView.leadingAnchor),
-            coverTapButton.trailingAnchor.constraint(equalTo: coverImageView.trailingAnchor),
-            coverTapButton.bottomAnchor.constraint(equalTo: coverImageView.bottomAnchor),
             avatarTapButton.topAnchor.constraint(equalTo: avatarImageView.topAnchor),
             avatarTapButton.leadingAnchor.constraint(equalTo: avatarImageView.leadingAnchor),
             avatarTapButton.trailingAnchor.constraint(equalTo: avatarImageView.trailingAnchor),

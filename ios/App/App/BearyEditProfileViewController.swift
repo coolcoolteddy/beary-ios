@@ -4,17 +4,17 @@ import PhotosUI
 // ===== beary 原生编辑资料页（只此一文件；不改 BearyAPI.swift、不改 SceneDelegate、不改 pbxproj）=====
 // 对照源（均已先读核实，以服务端为准）：
 // - 网页站内编辑页 ~/workspace/teddy_site/beary.html openEditPage / edSaveAll：
-//   表单 = 头像 / 封面 / 名字 / handle；保存顺序先 handle、后名字。
+//   表单 = 头像 / 名字 / handle；保存顺序先 handle、后名字。
+//   （2026-12-09 Li 定：景深封面功能下掉，编辑页不再提供换封面入口。）
 // - 账户 Worker ~/workspace/teddy_accounts_v2/worker.js：
 //   POST /api/account/handle：body {handle}，格式 ^[a-z0-9_]{3,20}$，7 天冷却
 //   （首次改名免冷却：服务端仅当已有 handle 且在冷却内才拦；占用返回 taken）。
-//   PUT /api/account/profile：body 按需带 display_name / avatar / cover，
+//   PUT /api/account/profile：body 按需带 display_name / avatar，
 //   名字 ≤30 字且非空时至少含一个文字；头像须为 data:image/*;base64 且
-//   长度 ≤200000；封面可为 null（移除）或 data:image/*;base64 且 ≤400000。
-//   注意：头像 / 封面没有独立上传端点，网页 edUploadCover / 头像上传同样走
+//   长度 ≤200000。
+//   注意：头像没有独立上传端点，网页头像上传同样走
 //   PUT /api/account/profile 的 dataURL 字段，本页与之一致。
-// - 图片压缩口径照网页：头像居中裁正方形 → 256px JPEG 0.85；
-//   封面按 [1280/0.8, 1024/0.72, 880/0.62] 逐档试，取首个 ≤400000 的结果。
+// - 图片压缩口径照网页：头像居中裁正方形 → 256px JPEG 0.85。
 // 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，
 // 不用 if-let 简写；颜色只走 BearyColors；不新增玻璃效果；无 force unwrap；
 // 本页不自己 dismiss，保存 / 取消 / 登录失效一律走回调，容器决定去向与刷新。
@@ -40,13 +40,11 @@ class BearyEditProfileViewController: UIViewController {
     let initialDisplayName: String?
     let initialHandle: String?
     let initialAvatarUrl: String?
-    let initialCoverUrl: String?
 
-    init(displayName: String?, handle: String?, avatarUrl: String?, coverUrl: String?, userId: Int? = nil, signature: String? = nil, birthdayYear: Int? = nil, birthdayMonth: Int? = nil, birthdayDay: Int? = nil, country: String? = nil, region: String? = nil, city: String? = nil) {
+    init(displayName: String?, handle: String?, avatarUrl: String?, userId: Int? = nil, signature: String? = nil, birthdayYear: Int? = nil, birthdayMonth: Int? = nil, birthdayDay: Int? = nil, country: String? = nil, region: String? = nil, city: String? = nil) {
         self.initialDisplayName = displayName
         self.initialHandle = handle
         self.initialAvatarUrl = avatarUrl
-        self.initialCoverUrl = coverUrl
         // A7：入口同时带已确认的账号 ID 与本人主页已有的签名（首屏直接带初值，
         // 见 viewDidLoad）；签名缺失时按已知 ID 补查，不等 /me。
         self.fetchedUserId = userId
@@ -67,23 +65,6 @@ class BearyEditProfileViewController: UIViewController {
 
     var pendingAvatarDataURL: String?
     var avatarChanged = false
-    var pendingCoverDataURL: String?
-    var coverChanged = false
-    var coverRemoved = false
-    /// 横幅当前贴的主题视图（个人页 profileCoverView／festivalWallpaperView
-    /// 同款）：主题态时盖住 coverImageView 的位置，.none 时撤掉。
-    var bannerCoverView: ProfileCoverView?
-    var bannerWallpaperView: BearyFestivalWallpaperView?
-    var bannerDimView: UIView?
-    /// initialCoverUrl 只拉一次（主题态进页不拉图；切回 .none 时现取）。
-    var didLoadInitialCover = false
-    /// 本次选图目标：打开相册时固定（见 avatarButtonTapped / coverTapped），
-    /// 之后随 didFinishPicking 的读取闭包与裁剪确认闭包传递，不再重读可变状态。
-    enum PickTarget {
-        case avatar
-        case cover
-    }
-    var pendingPickTarget: PickTarget?
     var isSaving = false
     /// 第八轮审计 06：裁剪确认后的压缩在后台跑，期间的并发守门。
     /// 压缩是异步的，确认回调返回后、压缩完成前存在窗口：保存点按会读到
@@ -109,9 +90,6 @@ class BearyEditProfileViewController: UIViewController {
         let nameChanged: Bool
         let avatarDataURL: String?
         let avatarChanged: Bool
-        let coverDataURL: String?
-        let coverChanged: Bool
-        let coverRemoved: Bool
         let signatureValue: String
         let signatureChanged: Bool
         let birthdayYear: Int?
@@ -129,8 +107,6 @@ class BearyEditProfileViewController: UIViewController {
     /// currentUser 里（/me 不下发、初值走公开资料口），无本地快照可写——
     /// 与名字/头像同款乐观：点按即调 onSaved、不等回包 echo，echo 核对仍在
     /// finishSavingSuccess 里做，未确认走 verifySignatureAfterSave 复核。
-    /// 封面同样不在 currentUser 里（只有 coverVer），乐观写不进快照，成功后
-    /// 仍由 refreshMe 同步新 ver（见 finishSavingSuccess）。
     struct OptimisticProfileBackup {
         let displayName: String
         let handle: String
@@ -249,9 +225,9 @@ class BearyEditProfileViewController: UIViewController {
     /// 故标题恒为“保存”，不再改“保存中…”而被裁字）。
     let savingSpinner = BearyRefreshIconView()
 
-    /// F9：头像／封面上传行内进度——保存 PUT 的上传字节进度（接线见 saveProfile
+    /// F9：头像上传行内进度——保存 PUT 的上传字节进度（接线见 saveProfile
     /// 的 uploadProgress，传输层 BearyAPI.request 已有该回调）。只在本次保存
-    /// 改了头像／封面时亮对应行；纯文字保存不亮，仍只走保存钮旁转圈兜底。
+    /// 改了头像时亮对应行；纯文字保存不亮，仍只走保存钮旁转圈兜底。
     /// 进度封顶 0.95（字节发完、等回包期间不先满格），成功／失败回包即撤。
     let avatarUploadProgressView: UIProgressView = {
         let progressViewValue = UIProgressView(progressViewStyle: .default)
@@ -264,16 +240,6 @@ class BearyEditProfileViewController: UIViewController {
         return progressViewValue
     }()
 
-    let coverUploadProgressView: UIProgressView = {
-        let progressViewValue = UIProgressView(progressViewStyle: .default)
-        progressViewValue.translatesAutoresizingMaskIntoConstraints = false
-        progressViewValue.progressTintColor = BearyColors.orange
-        progressViewValue.trackTintColor = UIColor(white: 1, alpha: 0.4)
-        progressViewValue.progress = 0
-        progressViewValue.isHidden = true
-        progressViewValue.accessibilityLabel = NSLocalizedString("editprofile.uploading_cover", comment: "")
-        return progressViewValue
-    }()
 
     /// 上传字节进度已展示到的最大值（单调递增，防回包抖动回退）。
     var uploadProgressValue: Float = 0
@@ -288,20 +254,9 @@ class BearyEditProfileViewController: UIViewController {
         return labelValue
     }()
 
-    let coverImageView: UIImageView = {
-        let imageViewValue = UIImageView()
-        imageViewValue.translatesAutoresizingMaskIntoConstraints = false
-        imageViewValue.backgroundColor = BearyColors.surface2
-        imageViewValue.contentMode = .scaleAspectFill
-        imageViewValue.clipsToBounds = true
-        // F14：网页 ed-banner 口径——180 高、无圆角。
-        imageViewValue.layer.cornerRadius = 0
-        return imageViewValue
-    }()
 
-    /// F14：头像包容器（80 头像 + 相机角标），封面下半压 28；头像点按钮
-    /// 为 scrollView 级覆盖层（约束锚头像框、后加层级在封面之上，见 buildLayout 末尾），
-    /// 故头像区点按仍走换头像、不与封面点按冲突。
+    /// F14：头像包容器（80 头像 + 相机角标）；头像点按钮
+    /// 为 scrollView 级覆盖层（约束锚头像框，见 buildLayout 末尾）。
     let avatarWrap = UIView()
 
     let avatarImageView: UIImageView = {
@@ -340,17 +295,6 @@ class BearyEditProfileViewController: UIViewController {
         return badge
     }()
 
-    /// 2026-10-29 第 14 项：封面透明点按钮（avatarTapButton 同款模式）——
-    /// 封面区被提到最上层的内容列间隙盖住时，点按仍能走到换封面。
-    /// 2026-11-06 改令：点封面先弹选择框（图库／景深背景），不再直进图库。
-    lazy var coverTapButton: UIButton = {
-        let buttonValue = UIButton(type: .custom)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.addTarget(self, action: #selector(presentCoverSourcePicker), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        buttonValue.accessibilityLabel = "更换封面"
-        return buttonValue
-    }()
 
     /// F14：头像本身就是更换入口（网页 edAvaBtn 口径）；旧并排「更换头像」文字钮取消。
     lazy var avatarTapButton: UIButton = {
@@ -539,8 +483,6 @@ class BearyEditProfileViewController: UIViewController {
 
     /// /me 补到的用户 id（主页链接优先 @handle、无 handle 才回退 /beary/u/<id>）。
     var fetchedUserId: Int?
-    /// /me 补到的 Plus 态（景深背景门控用；未到按非 Plus 计）。
-    var fetchedPlus = false
     /// 5-4：/me 加载失败标记（与“未登录”区分：失败=success(nil) 之外的 failure）。
     var meFetchFailed = false
 
@@ -577,10 +519,6 @@ class BearyEditProfileViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // 景深背景门控初值：走统一门 BearyPlusGate（现在全开）。
-        // 此前初值 false，且正常入口（带 userId）从不走 refreshLinkRowFromMe
-        // 的 /me 补写，Plus 用户进页即被判非 Plus，封面行全锁“Plus 专属”。
-        fetchedPlus = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
         view.backgroundColor = BearyColors.bg
         buildLayout()
         // U3：输入框 Return 收起/切换 + 滑动收键盘 + 键盘顶起时调 inset
@@ -613,11 +551,6 @@ class BearyEditProfileViewController: UIViewController {
                 avatarImageView.bearySetImage(url: avatarURLValue, placeholder: nil)
             }
         }
-        // 横幅按当前生效封面贴：主题非 .none 贴主题活展示，否则显自定义上传图
-        //（个人页 applyFestivalTheme 同款口径）。
-        applyCoverBanner()
-        // F14：网页编辑页本就没有移除封面入口，移除钮整组删除（保存逻辑的
-        // cover=null 路径保留作将来入口复用，但本页不再提供移除操作）。
         updateDynamicLayerColors()
         // A7：入口同时带已确认的账号 ID 与本人主页已有的签名——首屏直接带初值，
         // 签名和链接一起显示，不等 /me；签名缺失时按已知 ID 立即补查；
@@ -751,10 +684,10 @@ class BearyEditProfileViewController: UIViewController {
 
     // MARK: - 动作
 
-    /// U1：未保存改动 = 头像/封面动过，或名字/handle 文本与基线（或已提交 handle）不一致。
+    /// U1：未保存改动 = 头像动过，或名字/handle 文本与基线（或已提交 handle）不一致。
     /// 名字基线是 committedDisplayName（初始值，成功后更新为已提交值）。
     var hasUnsavedChanges: Bool {
-        if avatarChanged || coverChanged {
+        if avatarChanged {
             return true
         }
         let nameValue = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -777,11 +710,6 @@ class BearyEditProfileViewController: UIViewController {
         return false
     }
 
-    /// 景深背景存量键（个人页同款：UserDefaults 按当前账号 id 分键；
-    /// /me 未到时落单键 -1，与个人页兜底一致）。
-    var festivalThemeDefaultsKey: String {
-        "beary.festivalTheme.\(fetchedUserId ?? -1)"
-    }
 
     /// 后台结果的 toast 落点：乐观关页后贴底层 view，未关页仍贴本页 view。
     var backgroundToastContainer: UIView {
