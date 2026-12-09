@@ -1,0 +1,321 @@
+import Foundation
+import UIKit
+
+// O-2 拆分：日记／标签／搜索／账户等数据模型（自 BearyAPI.swift 纯搬移，零行为变化）
+
+// MARK: - 数据模型
+
+struct EmoteCount: Codable {
+    var emote: String?
+    var count: Int?
+    var mine: Bool?
+}
+
+struct Quote: Codable {
+    var id: String?
+    var content: String?
+    var images: [String]?
+    /// 被引用篇自己的图片尺寸（直传引用分支用它，不再误用宿主 entry.imgDims）。
+    /// 实测：工作区 worker 的 attachQuotes 目前不返回 img_dims（直传 quote 只有 id/author/content/images/
+    /// created_at/is_public/gone/locked），故本字段现阶段恒为 nil；字段先行补位，待服务端透传后直接可用。
+    /// 当前引用缩略图已固定 42x42，不依赖本字段（旧 stripW 的 153 兜底宽已随 strip 函数一并删除）。
+    var imgDims: [String: [Int]]?
+    var createdAt: Int?
+    var isPublic: Bool?
+    /// 服务端 attachQuotes 直传的引用态（F3 收尾补解码）：gone=原篇已删，locked=原篇未公开。
+    var gone: Bool?
+    var locked: Bool?
+    var authorName: String?
+    var authorAvatar: String?
+    var authorPlus: Int?
+    /// iCity viewer 判定用：被引篇作者 id / 是否为当前查看者本人（服务端按 viewer 下发；
+    /// 缺失时调用方按 fail-closed 处理，不凭正文非空推断作者身份）。
+    /// 默认 nil：本地构造引用体（如编辑器回传）可省略，解码缺失时同为 nil。
+    var authorId: Int? = nil
+    var isMine: Bool? = nil
+    /// 引用规则简化（2026-10-31）：后端直传的被引篇作者 handle（来源行用）与
+    /// 最近一次公开时间（locked 体区分曾公开/从未公开用；毫秒，nil 即从未公开）。
+    var authorHandle: String? = nil
+    var publishedAt: Int? = nil
+    /// 好友第一期：被引篇可见性三档（private/friends/public；服务端未透传时 nil，
+    /// 调用方按旧 locked/isPublic 口径兜底，绝不凭缺失推断为仅好友）。
+    var visibility: String? = nil
+    /// 被引篇的日记时区（服务端 attachQuotes 透传 tz_name；缺失回落 Asia/Shanghai）。
+    var tzName: String? = nil
+    /// 被引篇展示用时区（来源行日期用）。
+    var diaryTimeZone: TimeZone { BearyBeijingDay.timeZone(tzName: tzName) }
+
+    /// 引用有效公开态：公开即 true；仅好友/私密一律 false（fail-closed）。
+    /// 本文件双 target 编译，直接实现。
+    var isEffectivelyPublic: Bool {
+        return isPublic == true
+    }
+}
+
+/// 全量同步落盘用：Entry 加 Encodable（只补编码能力，不改字段语义；
+/// 解码仍走 convertFromSnakeCase，编码配 convertToSnakeCase 往返）。
+/// 32 注销口径：后端下发的“已注销用户”在 App 界面原样显示
+/// （个人页／卡片／详情／时间线／引用卡／@ 行／通知同口径；
+/// Li 2026-11-23 定统一显“已注销用户”。函数保留供各调用点复用，不再映射。）
+func bearyDeletedAuthorDisplayName(_ raw: String?) -> String? {
+    raw
+}
+
+/// 视频日记新建／编辑载荷（Codable，convertFromSnakeCase 直解）：
+/// key = 服务端视频 key，posterKey = 首帧封面图片 key，
+/// duration = 秒数（≤60）。新建非 nil 才发 video 键；编辑三态见
+/// BearyAPI.updateEntry（非 nil 发对象、clearVideo 发显式 null、都无则省略）。
+struct EntryVideo: Codable {
+    var key: String
+    var posterKey: String
+    var duration: Int
+}
+
+struct Entry: Codable {
+    var id: String?
+    var authorId: Int?
+    var authorName: String?
+    var authorAvatar: String?
+    var authorCover: String?
+    var authorPlus: Int?
+    var content: String?
+    /// A4-App（App 端标题，不依赖卡片渲染子项）：服务端 title 字段透传用；
+    /// 卡片渲染与空标题占位均未定，本处只做模型字段，不做任何展示回退。
+    var title: String?
+    /// 搜索命中片段（服务端 /beary/api/search 下发；未部署前为 nil，行内由
+    /// BearySearchSnippet 就地从全文算——只做模型字段，不做展示回退）。
+    var snippet: String?
+    var images: [String]?
+    /// 实况映射（服务端 live_videos，convertFromSnakeCase 直解）：静态图 key →
+    /// 视频 key（视频 key = 静态图 key + "_live"）；nil/空 = 旧纯静态图，按无
+    /// 实况处理。无实况的图不出现在映射里。
+    var liveVideos: [String: String]?
+    /// 视频日记（服务端 video_key / video_poster_key / video_duration /
+    /// video_url / video_poster_url，convertFromSnakeCase 直解）：单段最长
+    /// 60 秒的视频日记，nil = 无视频；poster 是图片 key，封面走现有图片
+    /// 加载器；video_url 是约 24 小时有效的签名链接。
+    var videoKey: String?
+    var videoPosterKey: String?
+    var videoDuration: Int?
+    var videoUrl: String?
+    var videoPosterUrl: String?
+    var imgDims: [String: [Int]]?
+    /// 日记标签（2026-11-18 标签完整版）：服务端 beary_entry_tags 关联表下发，
+    /// convertFromSnakeCase 直解；无标签为空数组（富化恒给字段），旧数据缺字段时 nil 按无标签处理。
+    var tags: [String]?
+    var weather: String?
+    /// 天气气温（摄氏度整数，后端 temperature_c；字段未上线时服务端不回传即 nil，卡片不显示气温）。
+    var temperatureC: Int?
+    /// 批 E 日记位置（2026-11-14 Li 改版：地点改存经纬度，推翻方案 A 只存文本口径；
+    /// 服务端字段 location_name / location_district / location_lat / location_lng
+    /// 经 convertFromSnakeCase 直解；服务端未透传时为 nil，展示层按无位置处理）。
+    var locationName: String?
+    var locationDistrict: String?
+    /// 日记地点经纬度（2026-11-14 Li 定，见 BearyLocation.swift；旧日记无本字段时为 nil，
+    /// 只显示原存地名）。
+    var locationLatitude: Double?
+    var locationLongitude: Double?
+    /// 2026-11-19 七组版：定位地址精度分级字段（服务端 entries 列
+    /// location_country / location_region / location_city / location_street，
+    /// convertFromSnakeCase 直解；后端未部署前不回传即 nil，显示层向粗回退）。
+    var locationCountry: String?
+    var locationRegion: String?
+    var locationCity: String?
+    var locationStreet: String?
+    var quoteId: String?
+    var quote: Quote?
+    var createdAt: Int?
+    var publishAt: Int?
+    var editDeadline: Int?
+    /// 冲突清单第 4 条：最后一次编辑时刻（毫秒，后端 updated_at；未编辑过为 nil）。
+    /// 公开内容凭它显示「编辑于 X」；卡片不加「已修订」标记。
+    var updatedAt: Int?
+    var isPublic: Bool?
+    /// iCity：最近一次公开时间（毫秒；私密态为 nil；服务端按 24 小时冷却刷新）。
+    var publishedAt: Int?
+    /// 好友第一期：可见性三档（private/friends/public；旧行缺失时 nil，调用方
+    /// 按 isPublic 兜底：true=公开、其余=私密，不把缺失误标为仅好友）。
+    var visibility: String?
+
+    /// 引用规则简化来源行：被引篇作者 handle（后端直传时才有；缺失时来源行不编造）。
+    var authorHandle: String? = nil
+    /// 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识
+    /// （服务端 tz_name；旧行缺失时 nil，展示与分组回落 Asia/Shanghai）。
+    /// 写在异地、发在异地时以创建草稿时的设备时区为准，之后编辑/发布都不改。
+    var tzName: String? = nil
+    /// 展示用时区：有值用写下时的时区标识，缺失回落 Asia/Shanghai（存量行保持现有显示不变）。
+    var diaryTimeZone: TimeZone { BearyBeijingDay.timeZone(tzName: tzName) }
+    /// 展示用日历（公历、周一起始，与 BearyBeijingDay 同口径）。
+    var diaryCalendar: Calendar { BearyBeijingDay.calendar(tzName: tzName) }
+    /// iCity @：被 @ 者 id（可空）与显示名（卡片/详情 @ 标签用）。
+    var mentionedUserId: Int?
+    var mentionedName: String?
+    var isLocked: Bool?
+    var isMine: Bool?
+    /// 日记置顶（后端并行施工中）：个人页 scope=author 列表下发 pinned 0/1 与
+    /// pinned_at（毫秒，null = 未置顶）；广场／时间线／搜索等其他列表不带置顶排序。
+    var pinned: Int?
+    var pinnedAt: Int?
+    /// 置顶判定：只认显式 1；缺失／其他值一律不算（fail-closed）。
+    var isPinned: Bool { pinned == 1 }
+    /// 日记归档（2026-12-07）：列表下发 archived 0/1 与 archived_at
+    /// （毫秒，null = 未归档）；旧回包缺字段时 nil，按未归档算。
+    var archived: Int?
+    var archivedAt: Int?
+    /// 归档判定：只认显式 1；缺失／其他值一律不算（fail-closed，与 isPinned 同口径）。
+    var isArchived: Bool { archived == 1 }
+    /// iCity 私密占位：服务端对非作者的私密单篇只下发 {placeholder: true, id, published: 0}，
+    /// 详情页凭此只显一句“该日记已设为私密”，不带标题／封面／时间／作者名。
+    var placeholder: Bool?
+    /// 拉黑双向提示（2026-11-28）：单篇占位回包带两个方向标记——
+    /// blocked_by_author（对方拉黑了我）／blocked_by_me（我拉黑了对方），
+    /// 可能同时为 true；可见回包不带这两个字段（恒为 false，省略）。
+    /// convertFromSnakeCase 直解；旧回包缺字段时为 nil，按无拉黑处理。
+    var blockedByAuthor: Bool?
+    var blockedByMe: Bool?
+    /// 占位文案（服务端 message 字段；详情占位展示仍走本地文案口径，
+    /// 见 BearyDetailViewController.showPlaceholder，本字段只作模型透传）。
+    var message: String?
+    var likeCount: Int?
+    var likedByMe: Bool?
+    var recipientId: Int?
+    var recipientName: String?
+    var emotes: [EmoteCount]?
+}
+
+/// 标签完整版（2026-11-18）：GET /beary/api/tags 的单条——标签名 + 该标签的本人篇数。
+struct BearyTag: Decodable {
+    var tag: String
+    var count: Int?
+}
+
+/// GET /beary/api/tags 回包：{tags: [BearyTag]}。
+struct MyTagsResponse: Decodable {
+    var tags: [BearyTag]?
+}
+
+struct TlCounts: Decodable {
+    var total: Int?
+    var priv: Int?
+    var pub: Int?
+    var nextPub: Int?
+}
+
+struct EntryList: Decodable {
+    var entries: [Entry]?
+    // W12 立规矩：mailboxCount 里的 "mailbox" 是内部标识符（与服务端
+    // 字段口径对齐），不得进入任何用户侧字符串；字段名一律不改
+    // （测试与服务端口径在用）。用户侧文案已 grep 确认无“信箱”“出土”，
+    // 后续新增文案也不得复用该标识作展示文案。
+    var mailboxCount: Int?
+    var trashCount: Int?
+    var tlCounts: TlCounts?
+    var deliveredTotal: Int?
+    /// 旧广场附加字段（iCity 已删模块：客户端不再渲染它；字段仅保留解码兼容，
+    /// 服务端停发后自然为 nil）。
+    var recentPublished: [Entry]?
+}
+
+
+
+/// 与过去的自己对话响应：列表 / 创建 / 撤回（模型见 BearyPastSelf.swift）。
+struct PastSelfListResponse: Decodable {
+    var messages: [PastSelfMessage]?
+}
+
+struct PastSelfCreateResponse: Decodable {
+    var ok: Bool?
+    var message: PastSelfMessage?
+}
+
+struct PastSelfOkResponse: Decodable {
+    var ok: Bool?
+}
+
+/// iCity 回收站恢复响应：服务端返回恢复后的实际可见性（published 0/1 或 is_public 二选一，
+/// 均缺失时调用方按“已恢复”通用文案 + 时间线重拉为准，不猜原态）。
+struct RestoreResponse: Decodable {
+    var ok: Bool?
+    var published: Int?
+    var isPublic: Bool?
+    /// 好友第一期：恢复后的实际可见性三档（服务端透传时调用方按它分流文案）。
+    var visibility: String?
+}
+
+
+
+struct SearchUser: Codable {
+    var id: Int?
+    var displayName: String?
+    var handle: String?
+    var avatarUrl: String?
+    var coverUrl: String?
+    /// Plus 会员（/beary/api/search 用户出参 `plus`；服务端未下发时为 nil，
+    /// 行内皇冠只按字段存在才显，不因缺失误亮——见 G3-S1 服务端备件）。
+    var plus: Bool?
+}
+
+struct SearchResult: Decodable {
+    var users: [SearchUser]?
+    var entries: [Entry]?
+    var mine: [Entry]?
+}
+
+
+struct MeUser: Decodable {
+    var id: Int?
+    var email: String?
+    var displayName: String?
+    var handle: String?
+    var avatar: String?
+    var coverVer: Int?
+    var createdAt: Int?
+    var plus: Bool?
+    var plusUntil: Int?
+    var plusFree: Bool?
+    var isAdmin: Bool?
+    /// F 批账号页补充（模型字段补充，BearyAPI.swift 不新增方法）：服务端旧版 /me 曾下发
+    /// serial_id（TD-000001 式），现行 /me 不再下发；字段留作可选，服务端将来恢复下发时
+    /// 账号页 ID 行直接显示它，未下发时账号页按 @handle / 数字 id 回退，绝不编造。
+    var serialId: String?
+    /// 2026-11-19 七组版：ID 卡背面数据（服务端 diff 在
+    /// ~/workspace/settings-reorg-server-diff/，只备不部署——后端未部署前
+    /// /me 不下发这三项，均为 nil，ID 卡上显“–”，绝不编造）。
+    /// accountRegion：最近一次登录会话的地区；handleChangeCount：改名次数
+    /// （handle_history 计数）；handleChangedAt：上次改名时间（毫秒时间戳）。
+    var accountRegion: String?
+    var handleChangeCount: Int?
+    var handleChangedAt: Int?
+    /// 生日服务端同步（2026-11-20）：/me 下发生日年月日（未填为 null；decoder 用
+    /// convertFromSnakeCase，birthday_year / birthday_month / birthday_day 自动映射）。
+    /// 年份用来算周岁年龄（公开资料只回 age，不回出生日期）；只有月日没有年份时
+    /// 年龄算不出，等用户在编辑资料页补年份。
+    var birthdayYear: Int?
+    var birthdayMonth: Int?
+    var birthdayDay: Int?
+    /// 城市服务端同步（2026-11-20）：/me 下发 ID 卡三级选的国家/地区/市
+    ///（未填为 null；字段名与服务端列名相同，直接映射）。
+    var country: String?
+    var region: String?
+    var city: String?
+}
+
+struct MeResponse: Decodable {
+    var user: MeUser?
+}
+
+
+/// 验码完整响应体（accounts /api/account/verify）。
+/// 成功：ok=true，另带 isNew；
+/// 注销冷静期：HTTP 200 但 ok 缺失，pendingDelete=true + deleteAt（毫秒时间戳），
+/// 调用方须二次确认后再带 confirmCancel 重调；失败体：error/message 由本文件
+/// verify() 转成 .server(展示文案)，不走通用 mapStatus（避免 401 清用户态）。
+
+struct VerifyResponse: Decodable {
+    var ok: Bool?
+    var pendingDelete: Bool?
+    var deleteAt: Int?
+    var isNew: Bool?
+    var error: String?
+    var message: String?
+}
