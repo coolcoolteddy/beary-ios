@@ -378,6 +378,18 @@
 		3EF9170195C5EE17FA75FE41 /* BearyProfileViewControllerPhotos.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1896B182C55F6FD4104C59 /* BearyProfileViewControllerPhotos.swift */; };
 		31D4CD13C14FF80CF8560254 /* BearyProfileViewControllerApply.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD3A7F7DD1949750E8025451 /* BearyProfileViewControllerApply.swift */; };
 		F3BC02439AD67E59333DAE6D /* BearyProfilePhotosViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F902BC2C341B403A94B5BA58 /* BearyProfilePhotosViewController.swift */; };
+		7A1CB84DC548BEFDC445DC63 /* BearyProfilePhotosViewControllerCollection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F9EFF305D0FFF1BEF46E2BF /* BearyProfilePhotosViewControllerCollection.swift */; };
+		2C59770E0E7AE9C88C5E827A /* BearyProfilePhotoCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86D7818712DA54132F26D394 /* BearyProfilePhotoCell.swift */; };
+		190360FFAAABD4DAAA9B6C13 /* BearyProfilePhotosMonthHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28F0F54002F86B2408741588 /* BearyProfilePhotosMonthHeaderView.swift */; };
+		378CFA202A728321BA7C1076 /* BearyProfilePhotosLoadMoreFooterCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9CA0BC38C297FC1C46EE0A8 /* BearyProfilePhotosLoadMoreFooterCell.swift */; };
+		C7B463C0F89CF7A33A354DC7 /* BearyProfilePhotosCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F0BDC1B468A92D18C872A0A /* BearyProfilePhotosCache.swift */; };
+		89752E7C57A3A9C9BD5B5012 /* BearyProfilePhotosViewControllerLightbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAD062B5AF6177C4D2755195 /* BearyProfilePhotosViewControllerLightbox.swift */; };
+		7CB959D02E8CEB89DFC518DE /* BearyProfilePhotosViewControllerSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB5D1DEECF1D600326970F9F /* BearyProfilePhotosViewControllerSnapshot.swift */; };
+		FDC6C6F66428A7CD4B294651 /* BearyProfilePhotosViewControllerPermissions.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED22ED018D162C6B5976F154 /* BearyProfilePhotosViewControllerPermissions.swift */; };
+		C05AA58D048F56597D52CF6F /* BearyProfilePhotosViewControllerUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8B07140436D197692745EC1 /* BearyProfilePhotosViewControllerUI.swift */; };
+		9B42732A627A5B7DCCC34DB5 /* BearyProfilePhotosViewControllerLoad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 483BE6A0BF95C74F96D8E40F /* BearyProfilePhotosViewControllerLoad.swift */; };
+		A0539539F068C0AE6B346B81 /* BearyProfilePhotosViewControllerDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B60966FC4525BA7A6CF122 /* BearyProfilePhotosViewControllerDetail.swift */; };
+		19DB06A2FEA6FCC606303262 /* BearyProfilePhotosViewControllerPaging.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC46117AD1F368FE5E8927AB /* BearyProfilePhotosViewControllerPaging.swift */; };
 		8E5F5FBB04744ECC9487F297 /* BearyInlineImageGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882EE888493E4171853FECD3 /* BearyInlineImageGridView.swift */; };
 		0AE5D01B1CC24189AE94E211 /* BearyProfilePersonalModules.swift in Sources */ = {isa = PBXBuildFile; fileRef = E18E3AA4468E4150B9EBCC3D /* BearyProfilePersonalModules.swift */; };
 		2E8196B98A259984EC93E07F /* BearyWordprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 995FC7BC3C031094E46BD8D6 /* BearyWordprint.swift */; };
@@ -1360,6 +1372,18 @@
 		AB1896B182C55F6FD4104C59 /* BearyProfileViewControllerPhotos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfileViewControllerPhotos.swift; sourceTree = "<group>"; };
 		BD3A7F7DD1949750E8025451 /* BearyProfileViewControllerApply.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfileViewControllerApply.swift; sourceTree = "<group>"; };
 		F902BC2C341B403A94B5BA58 /* BearyProfilePhotosViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotosViewController.swift; sourceTree = "<group>"; };
+		0F9EFF305D0FFF1BEF46E2BF /* BearyProfilePhotosViewControllerCollection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotosViewControllerCollection.swift; sourceTree = "<group>"; };
+		86D7818712DA54132F26D394 /* BearyProfilePhotoCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotoCell.swift; sourceTree = "<group>"; };
+		28F0F54002F86B2408741588 /* BearyProfilePhotosMonthHeaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotosMonthHeaderView.swift; sourceTree = "<group>"; };
+		A9CA0BC38C297FC1C46EE0A8 /* BearyProfilePhotosLoadMoreFooterCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotosLoadMoreFooterCell.swift; sourceTree = "<group>"; };
+		3F0BDC1B468A92D18C872A0A /* BearyProfilePhotosCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotosCache.swift; sourceTree = "<group>"; };
+		DAD062B5AF6177C4D2755195 /* BearyProfilePhotosViewControllerLightbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotosViewControllerLightbox.swift; sourceTree = "<group>"; };
+		BB5D1DEECF1D600326970F9F /* BearyProfilePhotosViewControllerSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotosViewControllerSnapshot.swift; sourceTree = "<group>"; };
+		ED22ED018D162C6B5976F154 /* BearyProfilePhotosViewControllerPermissions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotosViewControllerPermissions.swift; sourceTree = "<group>"; };
+		F8B07140436D197692745EC1 /* BearyProfilePhotosViewControllerUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotosViewControllerUI.swift; sourceTree = "<group>"; };
+		483BE6A0BF95C74F96D8E40F /* BearyProfilePhotosViewControllerLoad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotosViewControllerLoad.swift; sourceTree = "<group>"; };
+		F1B60966FC4525BA7A6CF122 /* BearyProfilePhotosViewControllerDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotosViewControllerDetail.swift; sourceTree = "<group>"; };
+		FC46117AD1F368FE5E8927AB /* BearyProfilePhotosViewControllerPaging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePhotosViewControllerPaging.swift; sourceTree = "<group>"; };
 		882EE888493E4171853FECD3 /* BearyInlineImageGridView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyInlineImageGridView.swift; sourceTree = "<group>"; };
 		E18E3AA4468E4150B9EBCC3D /* BearyProfilePersonalModules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfilePersonalModules.swift; sourceTree = "<group>"; };
 		995FC7BC3C031094E46BD8D6 /* BearyWordprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWordprint.swift; sourceTree = "<group>"; };
@@ -2328,6 +2352,18 @@
 				AB1896B182C55F6FD4104C59 /* BearyProfileViewControllerPhotos.swift */,
 				BD3A7F7DD1949750E8025451 /* BearyProfileViewControllerApply.swift */,
 				F902BC2C341B403A94B5BA58 /* BearyProfilePhotosViewController.swift */,
+				0F9EFF305D0FFF1BEF46E2BF /* BearyProfilePhotosViewControllerCollection.swift */,
+				86D7818712DA54132F26D394 /* BearyProfilePhotoCell.swift */,
+				28F0F54002F86B2408741588 /* BearyProfilePhotosMonthHeaderView.swift */,
+				A9CA0BC38C297FC1C46EE0A8 /* BearyProfilePhotosLoadMoreFooterCell.swift */,
+				3F0BDC1B468A92D18C872A0A /* BearyProfilePhotosCache.swift */,
+				DAD062B5AF6177C4D2755195 /* BearyProfilePhotosViewControllerLightbox.swift */,
+				BB5D1DEECF1D600326970F9F /* BearyProfilePhotosViewControllerSnapshot.swift */,
+				ED22ED018D162C6B5976F154 /* BearyProfilePhotosViewControllerPermissions.swift */,
+				F8B07140436D197692745EC1 /* BearyProfilePhotosViewControllerUI.swift */,
+				483BE6A0BF95C74F96D8E40F /* BearyProfilePhotosViewControllerLoad.swift */,
+				F1B60966FC4525BA7A6CF122 /* BearyProfilePhotosViewControllerDetail.swift */,
+				FC46117AD1F368FE5E8927AB /* BearyProfilePhotosViewControllerPaging.swift */,
 				882EE888493E4171853FECD3 /* BearyInlineImageGridView.swift */,
 				E18E3AA4468E4150B9EBCC3D /* BearyProfilePersonalModules.swift */,
 				995FC7BC3C031094E46BD8D6 /* BearyWordprint.swift */,
@@ -4016,6 +4052,18 @@
 				3EF9170195C5EE17FA75FE41 /* BearyProfileViewControllerPhotos.swift in Sources */,
 				31D4CD13C14FF80CF8560254 /* BearyProfileViewControllerApply.swift in Sources */,
 				F3BC02439AD67E59333DAE6D /* BearyProfilePhotosViewController.swift in Sources */,
+				7A1CB84DC548BEFDC445DC63 /* BearyProfilePhotosViewControllerCollection.swift in Sources */,
+				2C59770E0E7AE9C88C5E827A /* BearyProfilePhotoCell.swift in Sources */,
+				190360FFAAABD4DAAA9B6C13 /* BearyProfilePhotosMonthHeaderView.swift in Sources */,
+				378CFA202A728321BA7C1076 /* BearyProfilePhotosLoadMoreFooterCell.swift in Sources */,
+				C7B463C0F89CF7A33A354DC7 /* BearyProfilePhotosCache.swift in Sources */,
+				89752E7C57A3A9C9BD5B5012 /* BearyProfilePhotosViewControllerLightbox.swift in Sources */,
+				7CB959D02E8CEB89DFC518DE /* BearyProfilePhotosViewControllerSnapshot.swift in Sources */,
+				FDC6C6F66428A7CD4B294651 /* BearyProfilePhotosViewControllerPermissions.swift in Sources */,
+				C05AA58D048F56597D52CF6F /* BearyProfilePhotosViewControllerUI.swift in Sources */,
+				9B42732A627A5B7DCCC34DB5 /* BearyProfilePhotosViewControllerLoad.swift in Sources */,
+				A0539539F068C0AE6B346B81 /* BearyProfilePhotosViewControllerDetail.swift in Sources */,
+				19DB06A2FEA6FCC606303262 /* BearyProfilePhotosViewControllerPaging.swift in Sources */,
 				8E5F5FBB04744ECC9487F297 /* BearyInlineImageGridView.swift in Sources */,
 				0AE5D01B1CC24189AE94E211 /* BearyProfilePersonalModules.swift in Sources */,
 				2E8196B98A259984EC93E07F /* BearyWordprint.swift in Sources */,

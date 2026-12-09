@@ -1,0 +1,214 @@
+import UIKit
+
+// O-2 拆分：照片格子（自 BearyProfilePhotosViewController.swift 纯搬移，零行为变化）
+
+final class BearyProfilePhotoCell: UICollectionViewCell {
+
+    private let photoImageView: UIImageView = {
+        let imageViewValue = UIImageView()
+        imageViewValue.translatesAutoresizingMaskIntoConstraints = false
+        imageViewValue.contentMode = .scaleAspectFill
+        imageViewValue.clipsToBounds = true
+        imageViewValue.layer.cornerRadius = BearyCorners.single
+        imageViewValue.backgroundColor = BearyColors.surface2
+        return imageViewValue
+    }()
+
+    private var loadingKey: String?
+
+    /// r13-#5：读屏用的照片序号（1 起，由 cellForItemAt 传入）。
+    private var photoIndex: Int = 0
+
+    /// r13-#9：缩略图逐次请求代次——每次 configure 递增；完成回调除
+    /// key 比较外再核代次。prepareForReuse 不重置（单调递增，旧回包
+    /// 永不与新请求同代）；复用／重新配置／点击重试都走 configure，
+    /// 三路递增都在此处。
+    private var loadGeneration = 0
+
+    /// 灯箱先显缩略图：只读露出当前格已显示的图（未加载出为 nil）。
+    var displayedThumbnail: UIImage? { photoImageView.image }
+
+    /// 单张三态（加载中／成功／失败）：失败格不留淡色空白，见 configure。
+    /// VC 的 didSelectItemAt 读它判定“失败格点按重试、不进灯箱”。
+    private(set) var isFailed = false
+
+    /// 本次请求代次的完整图是否已显示：小图回调凭它决定贴不贴占位。
+    private var fullImageShownGeneration = 0
+
+    private let failedLabel: UILabel = {
+        let labelValue = UILabel()
+        labelValue.translatesAutoresizingMaskIntoConstraints = false
+        labelValue.font = BearyDynamicType.captionFont()
+        labelValue.adjustsFontForContentSizeCategory = true
+        labelValue.textColor = BearyColors.gray
+        labelValue.textAlignment = .center
+        labelValue.numberOfLines = 2
+        labelValue.text = NSLocalizedString("common.load_failed", comment: "")
+        labelValue.isHidden = true
+        return labelValue
+    }()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        // r13-#5：整格即一个无障碍元素（按钮）：序号＋状态进读屏名，
+        // 操作进读屏提示；子视图不单独进读屏树，防焦点碎成多段。
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        photoImageView.isAccessibilityElement = false
+        failedLabel.isAccessibilityElement = false
+        contentView.addSubview(photoImageView)
+        contentView.addSubview(failedLabel)
+        NSLayoutConstraint.activate([
+            photoImageView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            photoImageView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            photoImageView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            photoImageView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            failedLabel.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            failedLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            failedLabel.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 4),
+            failedLabel.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -4),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    /// r22-A10：照片格按下即时视觉反馈——手指落下时照片轻缩 0.95
+    /// （micro 0.18s，与按钮 pressDownVisual 同档同幅），抬手／取消回弹。
+    /// 九宫格与个人照片页共用本 cell，修在 cell 侧一次到位；只动
+    /// photoImageView，不动 cell 本体（错峰入场动的就是 cell transform）。
+    /// 减动效时直达终值；抬手后的震动与打开／重试逻辑不动。
+    override var isHighlighted: Bool {
+        didSet {
+            guard isHighlighted != oldValue else { return }
+            let pressed = CGAffineTransform(scaleX: 0.95, y: 0.95)
+            guard BearyMotion.animated(true) else {
+                photoImageView.transform = isHighlighted ? pressed : .identity
+                return
+            }
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
+                self.photoImageView.transform = self.isHighlighted ? pressed : .identity
+            })
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        loadingKey = nil
+        isFailed = false
+        photoIndex = 0
+        accessibilityLabel = nil
+        accessibilityHint = nil
+        photoImageView.image = nil
+        // r22-A10：按压残留态一并复位（见上方 isHighlighted）；淡入
+        // 动画残留态（alpha/transform）也一并复位，防残留到下一格。
+        photoImageView.transform = .identity
+        photoImageView.alpha = 1
+        photoImageView.layer.removeAllAnimations()
+        failedLabel.isHidden = true
+        // 审计动效组：错峰入场动的是 cell 本体（alpha/transform），复用时同步
+        // 复位本体并清掉在途（含延迟未起播）动画，防残留到下一格。
+        layer.removeAllAnimations()
+        alpha = 1
+        transform = .identity
+    }
+
+    /// r13-#5：读屏内容随三态同步更新——加载中／成功／失败各有明确
+    /// 的名称与操作提示（序号 1 起）；r13-#9：每次配置递增请求代次。
+    private func updateAccessibility() {
+        guard photoIndex > 0 else {
+            accessibilityLabel = nil
+            accessibilityHint = nil
+            return
+        }
+        if isFailed {
+            accessibilityLabel = "第\(photoIndex)张照片，加载失败"
+            accessibilityHint = "双击重试"
+        } else if photoImageView.image != nil {
+            accessibilityLabel = "第\(photoIndex)张照片"
+            accessibilityHint = "双击查看大图"
+        } else {
+            accessibilityLabel = "第\(photoIndex)张照片，正在加载"
+            accessibilityHint = nil
+        }
+    }
+
+    /// 照片墙缩略图去转圈（2026-11-22 定版口径）：格内不再挂居中转圈，
+    /// 改与大图同一套模糊占位＋淡入——先拉 32px 小图放大当模糊占位
+    /// （与原图共用一份磁盘字节，不另起下载），原图到后模糊变清晰、
+    /// 同时 1.04→1 缩放＋ BearyMotion.normal 淡入；瞬时命中缓存时直设不闪。
+    /// 小图失败不挡原图；小图只在完整图未到、未失败时才贴（防后到的小图
+    /// 盖掉完整图、或盖在失败占位上）。代次守卫与原来一致。
+    func configure(imageKey: String, index: Int) {
+        loadingKey = imageKey
+        photoIndex = index
+        isFailed = false
+        photoImageView.image = nil
+        photoImageView.alpha = 1
+        photoImageView.transform = .identity
+        photoImageView.layer.removeAllAnimations()
+        failedLabel.isHidden = true
+        updateAccessibility()
+        loadGeneration += 1
+        let requestGeneration = loadGeneration
+        // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不置失败态。
+        if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
+            isFailed = false
+            failedLabel.isHidden = true
+            photoImageView.image = localImage
+            updateAccessibility()
+            return
+        }
+        guard let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) else {
+            // 地址无效也是失败态：不直接 return 留淡色空白，显失败占位、可点按重试。
+            isFailed = true
+            failedLabel.isHidden = false
+            updateAccessibility()
+            return
+        }
+        let startedAt = Date()
+        let downsampleWidth = (bounds.width > 0 ? bounds.width : 120) * UIScreen.main.scale
+        BearyImageLoader.shared.load(url: url, downsampleToWidth: 32) { [weak self] tinyImage in
+            guard let strongSelf = self, strongSelf.loadingKey == imageKey, requestGeneration == strongSelf.loadGeneration,
+                  strongSelf.fullImageShownGeneration != requestGeneration, !strongSelf.isFailed, let tinyImage else { return }
+            strongSelf.photoImageView.image = tinyImage
+            strongSelf.updateAccessibility()
+        }
+        BearyImageLoader.shared.load(url: url, downsampleToWidth: downsampleWidth) { [weak self] imageValue in
+            guard let strongSelf = self, strongSelf.loadingKey == imageKey, requestGeneration == strongSelf.loadGeneration else { return }
+            if let imageValue {
+                strongSelf.fullImageShownGeneration = requestGeneration
+                strongSelf.isFailed = false
+                strongSelf.failedLabel.isHidden = true
+                let slowLoad = Date().timeIntervalSince(startedAt) >= 0.15
+                if slowLoad && strongSelf.photoImageView.alpha == 1 && BearyMotion.animated(true) {
+                    strongSelf.photoImageView.image = imageValue
+                    strongSelf.photoImageView.alpha = 0
+                    strongSelf.photoImageView.transform = CGAffineTransform(scaleX: 1.04, y: 1.04)
+                    UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: {
+                        strongSelf.photoImageView.alpha = 1
+                        strongSelf.photoImageView.transform = .identity
+                    })
+                } else {
+                    strongSelf.photoImageView.transform = .identity
+                    strongSelf.photoImageView.alpha = 1
+                    strongSelf.photoImageView.image = imageValue
+                }
+            } else {
+                // 加载失败：保留原格尺寸（只换格内占位，不改布局），显失败占位。
+                strongSelf.isFailed = true
+                strongSelf.photoImageView.image = nil
+                strongSelf.failedLabel.isHidden = false
+            }
+            strongSelf.updateAccessibility()
+        }
+    }
+
+    /// 失败格点按重试：只重新加载本格同一 key，不进灯箱、不碰其他格。
+    /// 重新配置即递增请求代次（见 configure），序号沿用本格序号。
+    func retryLoading() {
+        guard isFailed, let key = loadingKey else { return }
+        configure(imageKey: key, index: photoIndex)
+    }
+}
