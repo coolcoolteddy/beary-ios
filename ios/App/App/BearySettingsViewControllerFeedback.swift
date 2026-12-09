@@ -18,8 +18,8 @@ extension BearySettingsViewController {
         developerModeSeparator?.isHidden = hidden
     }
 
-    /// 2026-11-19 七组版：反馈与建议卡——反馈与改进／功能许愿墙／开发者模式
-    /// 三行，另加诊断日志折叠（记录诊断日志开关、诊断日志查看；原在通用组，
+    /// 2026-11-19 七组版：反馈与建议卡——反馈与改进／开发者模式两行，
+    /// 另加诊断日志折叠（记录诊断日志开关、诊断日志查看；原在通用组，
     /// 随本支搬到这里，开关与跳转行为一字不动）。
 
     func buildDataFeedbackSection() {
@@ -27,11 +27,6 @@ extension BearySettingsViewController {
         let feedbackButton = UIButton(type: .custom)
         feedbackButton.accessibilityLabel = "反馈与改进"
         feedbackButton.addTarget(self, action: #selector(openFeedbackPage), for: .touchUpInside)
-        // 补缺第 21 项：功能许愿墙入口（反馈相邻行；官方包 icon_sparkles，右箭头走 tappableRow 既有口径）。
-        let wishContent = makeRow(title: "功能许愿墙", iconName: "icon_sparkles", showChevron: true)
-        let wishButton = UIButton(type: .custom)
-        wishButton.accessibilityLabel = "功能许愿墙"
-        wishButton.addTarget(self, action: #selector(openWishWallPage), for: .touchUpInside)
         let devDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         devDetail.text = "已开启"
         let devContent = makeRow(title: "开发者模式", detailLabel: devDetail, iconName: "icon_sliders")
@@ -41,11 +36,7 @@ extension BearySettingsViewController {
         let devRow = makeSettingsTappableRow(content: devContent, button: devButton)
         devRow.isHidden = !BearyDeveloperMode.shared.isEnabled
         developerModeRow = devRow
-        // 远程开关：wishwall 关掉时不建许愿墙行（入口隐藏）；点按拦截仍在 openWishWallPage 兜底。
         var rows: [UIView] = [makeSettingsTappableRow(content: feedbackContent, button: feedbackButton)]
-        if !BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
-            rows.append(makeSettingsTappableRow(content: wishContent, button: wishButton))
-        }
         rows.append(devRow)
         let group = BearySettingsUI.makeGroupCard(title: "反馈与建议", rows: rows)
         dataFeedbackWrap.addArrangedSubview(group.card)
@@ -85,8 +76,9 @@ extension BearySettingsViewController {
         presentSettingsPage(vc)
     }
 
-    /// 补缺第 21 项：功能许愿墙列表页。原生页（2026-12-08 Li 定按 App 干净风做，
-    /// 功能与网页版 1:1；匿名、不走 Plus 门）。
+    /// 功能许愿墙列表页（休眠入口：2026-12-09 Li 定 1.0 不带许愿墙，挪到以后独立模块；
+    /// 顶栏星星钮与设置页行已藏，本方法与 presentWishWall 仅供独立模块回来时复用）。
+    /// 原生页（2026-12-08 Li 定按 App 干净风做，功能与网页版 1:1；匿名、不走 Plus 门）。
     @objc func openWishWallPage() {
         // 远程开关（2026-11-19）：wishwall 关掉时入口仍可见，点按只 toast、不跳转。
         if BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {

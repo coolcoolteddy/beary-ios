@@ -216,17 +216,14 @@ extension BearyChromeViewController {
         let search = makeTopIconButton(imageName: "IconSearch", officialFallback: "icon_search", tint: gray, action: #selector(didTapSearch))
         search.accessibilityLabel = "搜索"
         searchButton = search
-        let wishWall = makeTopIconButton(imageName: "emote_wish", officialFallback: "emote_wish", tint: BearyColors.deepOrangeText, action: #selector(didTapWishWall))
-        wishWall.accessibilityLabel = NSLocalizedString("carousel.wishwall.title", comment: "")
-        wishWallButton = wishWall
         // 2026-11-03（Li 定）：首页顶栏铃铛已去除，消息入口只剩底栏消息段；
-        // 顶栏右钮剩登录／许愿墙／搜索三钮，trailing 锚不变、三钮自动右移贴右边缘。
+        // 顶栏右钮剩登录／搜索两钮，trailing 锚不变、两钮自动右移贴右边缘。
         let spacer = UIView()
-        // 顶栏钮间距 8（规范 §3）：右侧登录／许愿墙／搜索三钮另建 8pt 水平栈；
+        // 顶栏钮间距 8（规范 §3）：右侧登录／搜索两钮另建 8pt 水平栈；
         // logo 与操作组之间只留弹性 spacer 吸宽，不再按屏宽改写整条栈间距。
-        // 320pt 宽核算：安全区内宽 288，固定项 logo 79＋登录约 60＋许愿墙 40＋搜索 40
-        // ＝约 219，组内两档 8pt 共 16，合计约 235 ≤ 288，spacer 吸约 53，不溢出。
-        let actionsStack = UIStackView(arrangedSubviews: [login, wishWall, search])
+        // 320pt 宽核算：安全区内宽 288，固定项 logo 79＋登录约 60＋搜索 40
+        // ＝约 179，组内一档 8pt，合计约 187 ≤ 288，spacer 吸约 101，不溢出。
+        let actionsStack = UIStackView(arrangedSubviews: [login, search])
         actionsStack.axis = .horizontal
         actionsStack.alignment = .center
         actionsStack.spacing = BearySpace.sm
@@ -577,12 +574,11 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 顶栏操作组间距：许愿墙钮藏时 UIStackView 仍保留其两侧各 8pt 间距，
-    /// 登录→搜索会变成 16pt；藏时把登录后的间距改 0（0＋8＝8），显时恢复 8。
-    /// 登录钮藏时（已登录）登录后的间距落在组首沿、无视觉影响，故只按许愿墙钮态取值。
+    /// 顶栏操作组间距：登录→搜索固定 8pt（许愿墙钮已随 1.0 撤出，不再有藏钮补间距的逻辑）。
+    /// 登录钮藏时（已登录）登录后的间距落在组首沿、无视觉影响。
     func syncActionsStackSpacing() {
         guard let actionsStack = topActionsStack, let loginButton = loginButton else { return }
-        actionsStack.setCustomSpacing(wishWallButton?.isHidden == true ? 0 : 8, after: loginButton)
+        actionsStack.setCustomSpacing(8, after: loginButton)
     }
 
     /// F5 回顶：我页/搜索页均无公开回顶方法（不编方法名），容器内 BFS 找页级滚动视图——
@@ -721,16 +717,12 @@ extension BearyChromeViewController {
     func setChromeHidden(_ hidden: Bool, animated: Bool) { setBarsVisible(!hidden, animated: animated) }
 
     /// 登录态 → 顶栏：已登录藏登录钮；未登录反之。
-    /// 许愿墙钮不分登录态，只看 wishwall 远程开关（网页匿名，不走 Plus 门）。
     /// M21：显隐走 alpha 动画（setTopButtonVisible，减动效直设终值）。
     func applyLoginState(_ user: MeUser?) {
         // G26：登录态未知（网络失败）时保持旧顶栏，不按未登录渲染。
         // 401 与显式退出都会先清 authUnknown，故此守卫不影响真实登出/过期路径。
         if user == nil && SessionManager.shared.authUnknown { return }
         setTopButtonVisible(loginButton, visible: user == nil)
-        // 许愿墙入口不走登录与 Plus 门（网页匿名，见 #3045）：只看 wishwall 远程开关；
-        // 关掉时钮隐藏，点按拦截仍在 presentWishWall 兜底。
-        setTopButtonVisible(wishWallButton, visible: !BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall))
         // 本地免登（2026-12-07 Li 定）：搜索搜自己的本地日记，不登录也能用，
         // 顶栏搜索入口常显；authUnknown 守卫在上方已拦住未证实态，冷启动不闪隐。
         setTopButtonVisible(searchButton, visible: true)
@@ -744,10 +736,9 @@ extension BearyChromeViewController {
     }
 
     @objc func didTapLogo() { showPage(.timeline) }
-    // 顶栏入口：登录弹原生登录页，搜索走 tab 页；许愿墙弹原生许愿墙页（见 presentWishWall）。
+    // 顶栏入口：登录弹原生登录页，搜索走 tab 页。
     @objc func didTapLogin() { presentLogin() }
     @objc func didTapSearch() { showPage(.search) }
-    @objc func didTapWishWall() { presentWishWall() }
 
     @objc func didTapTimeline() { navigator.goTab("timeline") }
     @objc func didTapMe() { navigator.goTab("me") }
