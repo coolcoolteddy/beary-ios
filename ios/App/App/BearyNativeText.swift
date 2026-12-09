@@ -1,0 +1,893 @@
+import UIKit
+
+// O-2 拆分：时间与名字／正文／天气／标题（自 BearyNativeCommon.swift 纯搬移，零行为变化）
+
+
+// MARK: - 时间与名字
+
+/// 日期完全本地化（2026-11-21）：相对时间跟 App 语言，绝对日期／数字／周起始日跟 region（本地化规范 v4 §二）。
+/// 时区不由本支定：各处沿用既有口径——写死 GMT+8 的地方调用方仍传 GMT+8，
+/// 没写过时区的地方跟设备（timeZone 传 nil，即不设）；日记时区（按写入时
+/// 设备时区记录、展示用该时区，2026-11-21 15:01 Li 定，取代“时区永远北京
+/// 时间”）另开一支做，不在本支里。
+/// 中文当原文：语言为中文时沿用既有格式串，输出与改前逐字节一致；非中文走系统模板
+/// （setLocalizedDateFormatFromTemplate／RelativeDateTimeFormatter），英文输出以系统
+/// 模板实际输出为准，是草稿、待 Li 定稿。@handle 不本地化，不归这里管。
+/// 2026-11-25 日记时间改版（Li 定）：日记绝对日期改“/”格式（见 slashDateString／
+/// slashDateTimeString），时分只在详情页显示；日记时间走 BearyVisibilityText
+/// .diaryTimeString；时区参数已留口（nil = 设备时区），日记时区由 #2094 接线。
+/// 语言切换重建根界面（见 BearyAppLanguage.didChangeNotification），formatter 按
+/// 当前语言缓存、语言变了下次调用重建；调用方只在主线程做行渲染
+/// （DateFormatter 非线程安全，与既有静态 formatter 同约束）。
+enum BearyLocalizedDate {
+    /// App 有效 locale（本地化规范 v4 §二）：language 与 region 分开。
+    /// language：中国大陆档→zh-Hans；English 档→en；跟随系统→系统首选语言属于 {zh, en} 时用它，否则用 en。
+    /// region：中国大陆档→CN；其余→系统地区。日期／数字／周起始日一律按 region 生成，不再用 Locale.current 混算。
+    static var locale: Locale {
+        let language: String
+        switch BearyAppLanguage.mode {
+        case .mainland:
+            language = "zh-Hans"
+        case .english:
+            language = "en"
+        case .system:
+            let preferred = Locale.preferredLanguages.first ?? "en"
+            let code = Locale(identifier: preferred).languageCode ?? "en"
+            language = (code == "zh" || code == "en") ? languagePart(of: preferred) : "en"
+        }
+        let region: String
+        switch BearyAppLanguage.mode {
+        case .mainland:
+            region = "CN"
+        default:
+            region = Locale.current.regionCode ?? "US"
+        }
+        return Locale(identifier: "\(language)_\(region)")
+    }
+
+    /// preferredLanguages 条目（如 zh-Hans-CN／en-US）去掉末尾地区码，只留语言（＋书写体）。
+    private static func languagePart(of identifier: String) -> String {
+        let parts = identifier.split(separator: "-")
+        guard parts.count > 1, parts.last?.count == 2 else { return identifier }
+        return parts.dropLast().joined(separator: "-")
+    }
+    /// 部署目标仍为 iOS 15（升 16 的 #2054 未合），不用 iOS 16 才有的
+    /// Locale.Language API；languageCode 在 15 上可用。
+    static var isChinese: Bool { locale.languageCode == "zh" }
+
+    /// 既有写死时区（与原有各处 GMT+8 同值；本支不新定口径，只是把原来
+    /// 散在各处的 `TimeZone(secondsFromGMT: 8 * 3600)` 收到一处）。
+    static var gmt8: TimeZone {
+        TimeZone(secondsFromGMT: 8 * 3600) ?? .current
+    }
+    /// 既有写死时区（照片页原来用的 Asia/Shanghai，与 GMT+8 同值）。
+    static var shanghai: TimeZone {
+        TimeZone(identifier: "Asia/Shanghai") ?? gmt8
+    }
+
+    /// 一周首日（1=周日 … 7=周六），跟 region 走：语言行
+    /// “中国大陆”固定周一（2）；否则取设备日历的首日（美国 1=周日，
+    /// 欧洲多数地区 2=周一）。只影响时间线周条／月历的列对齐，不动时区口径。
+    static var firstWeekday: Int {
+        if BearyAppLanguage.mode == .mainland { return 2 }
+        return Calendar.current.firstWeekday
+    }
+
+    /// 星期单字头（veryShortWeekdaySymbols），按首日起排，供月历表头用：
+    /// 中文为 ["一"…"日"]，与改前写死值一致；非中文取系统单字（如 "S" "M" …）。
+    static var orderedVeryShortWeekdaySymbols: [String] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.locale = locale
+        let symbols = cal.veryShortWeekdaySymbols // 周日开头，索引 0=周日
+        let start = firstWeekday - 1
+        guard start > 0, start < symbols.count else { return symbols }
+        return Array(symbols[start...] + symbols[..<start])
+    }
+
+    /// 星期短名（shortWeekdaySymbols），按首日起排，供热力图星期列用：
+    /// 中文为 ["周日"…"周六"]，与改前写死值一致；非中文取系统短名（如 "Sun" "Mon" …）。
+    /// 日期类文案走系统本地化，不进 String Catalog（本地化规范 v7：日期完全本地化）。
+    static var orderedShortWeekdaySymbols: [String] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.locale = locale
+        let symbols = cal.shortWeekdaySymbols // 周日开头，索引 0=周日
+        let start = firstWeekday - 1
+        guard start > 0, start < symbols.count else { return symbols }
+        return Array(symbols[start...] + symbols[..<start])
+    }
+
+    private static var cachedLocaleID: String?
+    private static var cachedFormatters: [String: DateFormatter] = [:]
+    private static var cachedRelativeFormatter: RelativeDateTimeFormatter?
+    private static var cachedRelativeLocaleID: String?
+
+    private static func resetCacheIfNeeded() {
+        let id = locale.identifier
+        if cachedLocaleID != id {
+            cachedLocaleID = id
+            cachedFormatters.removeAll()
+            cachedRelativeFormatter = nil
+            cachedRelativeLocaleID = nil
+        }
+    }
+
+    /// 与 timeZone 对应的日历（nil = 设备日历）。
+    static func calendar(for timeZone: TimeZone?) -> Calendar {
+        guard let timeZone = timeZone else { return Calendar.current }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        return cal
+    }
+
+    /// 由年月日拼 Date：与格式化用同一时区（nil = 设备），中午 12 点拼，
+    /// 跨时区也不挪日。供插值型日期（那年今日／与过去的自己对话／周标题／
+    /// ID 卡生日）非中文分支用。
+    static func dateFromComponents(year: Int, month: Int, day: Int, timeZone: TimeZone? = nil) -> Date? {
+        var comps = DateComponents()
+        comps.year = year; comps.month = month; comps.day = day; comps.hour = 12
+        return calendar(for: timeZone).date(from: comps)
+    }
+
+    /// 中文用既有格式串（输出与改前一致），非中文用系统模板。
+    /// timeZone：nil = 跟设备（不设，沿用各处原来没写时区的行为）；
+    /// 传值 = 该处原来写死的时区。
+    static func formatter(template: String, zhFormat: String, timeZone: TimeZone? = nil) -> DateFormatter {
+        resetCacheIfNeeded()
+        let key = template + "|" + zhFormat + "|" + (timeZone?.identifier ?? "device")
+        if let f = cachedFormatters[key] { return f }
+        let f = DateFormatter()
+        f.locale = locale
+        if let timeZone = timeZone { f.timeZone = timeZone }
+        if isChinese { f.dateFormat = zhFormat } else { f.setLocalizedDateFormatFromTemplate(template) }
+        cachedFormatters[key] = f
+        return f
+    }
+
+    /// H:mm（小时不补零，卡片／详情／通知同口径）。
+    static func timeString(from date: Date, timeZone: TimeZone? = nil) -> String {
+        formatter(template: "jmm", zhFormat: "H:mm", timeZone: timeZone).string(from: date)
+    }
+    /// HH:mm（小时补零，草稿箱／时间线行内时间同口径）。
+    static func timeStringPadded(from date: Date, timeZone: TimeZone? = nil) -> String {
+        formatter(template: "jmm", zhFormat: "HH:mm", timeZone: timeZone).string(from: date)
+    }
+    /// M月d日 H:mm（小时不补零）。
+    static func monthDayTimeString(from date: Date, timeZone: TimeZone? = nil) -> String {
+        formatter(template: "MMMMdjmm", zhFormat: "M月d日 H:mm", timeZone: timeZone).string(from: date)
+    }
+    /// yyyy年M月d日。
+    static func yearMonthDayString(from date: Date, timeZone: TimeZone? = nil) -> String {
+        formatter(template: "yyyyMMMMd", zhFormat: "yyyy年M月d日", timeZone: timeZone).string(from: date)
+    }
+    /// M月d日。
+    static func monthDayString(from date: Date, timeZone: TimeZone? = nil) -> String {
+        formatter(template: "MMMMd", zhFormat: "M月d日", timeZone: timeZone).string(from: date)
+    }
+    /// 月日插值（如 ID 卡生日“11月3日”）：走共享 formatter（中文 M月d日，非中文按模板）。
+    static func monthDayString(month: Int, day: Int, timeZone: TimeZone? = nil) -> String {
+        let year = calendar(for: timeZone).component(.year, from: Date())
+        guard let date = dateFromComponents(year: year, month: month, day: day, timeZone: timeZone) else { return "\(month)/\(day)" }
+        return monthDayString(from: date, timeZone: timeZone)
+    }
+    /// yyyy年M月。
+    static func yearMonthString(from date: Date, timeZone: TimeZone? = nil) -> String {
+        formatter(template: "yyyyMMMM", zhFormat: "yyyy年M月", timeZone: timeZone).string(from: date)
+    }
+    /// yyyy/M/d（Plus 有效期／注销倒计时里的短日期）。
+    static func shortDateString(from date: Date, timeZone: TimeZone? = nil) -> String {
+        formatter(template: "yyyyMd", zhFormat: "yyyy/M/d", timeZone: timeZone).string(from: date)
+    }
+    /// yyyy/M/d HH:mm（注销倒计时括号里的短日期时间）。
+    static func shortDateTimeString(from date: Date, timeZone: TimeZone? = nil) -> String {
+        formatter(template: "yyyyMdjmm", zhFormat: "yyyy/M/d HH:mm", timeZone: timeZone).string(from: date)
+    }
+    /// 日记“/”绝对日期（2026-11-25 Li 定，取代 M月d日 H:mm）：
+    /// 同年只写月日、跨年带年，月日顺序跟地区走（中文／美式 11/25、英式 25/11），
+    /// 不带时分；年份判定与显示走传入时区（nil = 设备时区，日记时区由 #2094 接线）。
+    static func slashDateString(from date: Date, timeZone: TimeZone? = nil) -> String {
+        let year = calendar(for: timeZone).component(.year, from: date)
+        let currentYear = calendar(for: timeZone).component(.year, from: Date())
+        if year == currentYear {
+            return formatter(template: "Md", zhFormat: "M/d", timeZone: timeZone).string(from: date)
+        }
+        return formatter(template: "yMd", zhFormat: "yyyy/M/d", timeZone: timeZone).string(from: date)
+    }
+    /// 日记详情页时间（2026-11-25 Li 定）：日期＋时刻；同年 M/d H:mm、
+    /// 跨年 yyyy/M/d H:mm；英文时刻跟系统 12/24 小时制（模板 jmm）。
+    /// 时分只在详情页显示，卡片等处用 slashDateString。
+    static func slashDateTimeString(from date: Date, timeZone: TimeZone? = nil) -> String {
+        let year = calendar(for: timeZone).component(.year, from: date)
+        let currentYear = calendar(for: timeZone).component(.year, from: Date())
+        if year == currentYear {
+            return formatter(template: "Mdhmm", zhFormat: "M/d H:mm", timeZone: timeZone).string(from: date)
+        }
+        return formatter(template: "yMdhmm", zhFormat: "yyyy/M/d H:mm", timeZone: timeZone).string(from: date)
+    }
+    /// yyyy年M月d日 HH:mm（账号类日期时间）。
+    static func yearMonthDayTimeString(from date: Date, timeZone: TimeZone? = nil) -> String {
+        yearMonthDayString(from: date, timeZone: timeZone) + " " + timeStringPadded(from: date, timeZone: timeZone)
+    }
+
+    /// RelativeDateTimeFormatter：locale 跟 App 语言；不另 pin 日历／时区
+    /// （相对时间原来就是纯秒数差，不跟任何日历走）。
+    static func relativeFormatter() -> RelativeDateTimeFormatter {
+        resetCacheIfNeeded()
+        if cachedRelativeLocaleID != locale.identifier {
+            let f = RelativeDateTimeFormatter()
+            f.locale = locale
+            f.unitsStyle = .full
+            cachedRelativeFormatter = f
+            cachedRelativeLocaleID = locale.identifier
+        }
+        return cachedRelativeFormatter!
+    }
+
+    /// 1 分钟内：文案走 catalog（date.relative.justNow：中文“刚刚”，英文 now，Li 2026-11-21 定稿）。
+    static func justNowString(date: Date) -> String {
+        NSLocalizedString("date.relative.justNow", comment: "")
+    }
+    /// X 分钟前：中文走 catalog（date.relative.minutesAgo），非中文如 5 minutes ago。
+    /// 私信／通知用；日记去“前”走 diaryMinutesString。
+    static func minutesAgoString(_ value: Int) -> String {
+        if isChinese { return String(format: NSLocalizedString("date.relative.minutesAgo", comment: ""), value) }
+        let ref = Date().addingTimeInterval(TimeInterval(-value * 60))
+        return relativeFormatter().localizedString(for: ref, relativeTo: Date())
+    }
+    /// X 小时前：中文走 catalog（date.relative.hoursAgo），非中文如 2 hours ago。
+    /// 私信／通知用；日记去“前”走 diaryHoursString。
+    static func hoursAgoString(_ value: Int) -> String {
+        if isChinese { return String(format: NSLocalizedString("date.relative.hoursAgo", comment: ""), value) }
+        let ref = Date().addingTimeInterval(TimeInterval(-value * 3600))
+        return relativeFormatter().localizedString(for: ref, relativeTo: Date())
+    }
+    /// X 天前：中文走 catalog（date.relative.daysAgo），非中文如 3 days ago（1 天为 yesterday）。
+    /// 私信／通知用；日记去“前”走 diaryDaysString。
+    static func daysAgoString(_ value: Int) -> String {
+        if isChinese { return String(format: NSLocalizedString("date.relative.daysAgo", comment: ""), value) }
+        let ref = Date().addingTimeInterval(TimeInterval(-value * 24 * 3600))
+        return relativeFormatter().localizedString(for: ref, relativeTo: Date())
+    }
+
+    /// 日记相对时间（2026-11-25 Li 定去“前”）：X 分钟／X 小时／X 天，中英文都走
+    /// catalog（date.relative.minutes／hours／days），不带“前”／"ago"。
+    /// 刚刚／昨天／前天不动（前天是一个词，不是后缀）。
+    static func diaryMinutesString(_ value: Int) -> String {
+        String(format: NSLocalizedString("date.relative.minutes", comment: ""), value)
+    }
+    static func diaryHoursString(_ value: Int) -> String {
+        String(format: NSLocalizedString("date.relative.hours", comment: ""), value)
+    }
+    static func diaryDaysString(_ value: Int) -> String {
+        String(format: NSLocalizedString("date.relative.days", comment: ""), value)
+    }
+
+    /// “今天／昨天”：中文走 catalog（date.relative.today／yesterday），非中文走 doesRelativeDateFormatting（如 Today／Yesterday）。
+    /// timeZone 与调用方判定今天／昨天用的日历一致（卡片／草稿箱／回收站三处原来都是 GMT+8）。
+    static func todayWord(timeZone: TimeZone? = nil) -> String { relativeDayWord(for: Date(), timeZone: timeZone) }
+    static func yesterdayWord(timeZone: TimeZone? = nil) -> String {
+        let yesterday = calendar(for: timeZone).date(byAdding: .day, value: -1, to: Date()) ?? Date()
+        return relativeDayWord(for: yesterday, timeZone: timeZone)
+    }
+    private static func relativeDayWord(for date: Date, timeZone: TimeZone? = nil) -> String {
+        if isChinese {
+            let key = calendar(for: timeZone).isDateInToday(date) ? "date.relative.today" : "date.relative.yesterday"
+            return NSLocalizedString(key, comment: "")
+        }
+        let f = DateFormatter()
+        f.locale = locale
+        if let timeZone = timeZone { f.timeZone = timeZone }
+        f.dateStyle = .medium
+        f.timeStyle = .none
+        f.doesRelativeDateFormatting = true
+        return f.string(from: date)
+    }
+
+    /// “Plus 至 <短日期>”后缀：走 catalog（plus.untilSuffix；英文为草稿，待 Li 定稿）。
+    static func plusUntilSuffix(untilMs: Int, timeZone: TimeZone? = nil) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(untilMs) / 1000.0)
+        return String(format: NSLocalizedString("plus.untilSuffix", comment: ""), shortDateString(from: date, timeZone: timeZone))
+    }
+}
+
+
+enum BearyText {
+    /// 邀请码格式：8 位大写字母或数字；邀请面板与登录页共用同一口径，
+    /// 格式一改只改此处（此前两处逐字重复，一端改漏即一端放行、一端拦截）。
+    static func isValidInviteCode(_ code: String) -> Bool {
+        return code.range(of: "^[A-Z0-9]{8}$", options: .regularExpression) != nil
+    }
+
+    /// 审计-性能：逐行新建 DateFormatter 改静态复用（每种格式一个静态实例，
+    /// 不复用同一实例改 dateFormat；调用方只在主线程做行渲染，不跨线程用）。
+    /// 2026-11-21 日期完全本地化：formatter 跟 App 语言（见 BearyLocalizedDate），
+    /// 按语言缓存、语言切换后下次调用重建；中文输出与改前逐字节一致。
+    /// 审计四轮 14：月日时分静态复用——聊天页行渲染与 timeString 共用，
+    /// 只在主线程用（DateFormatter 非线程安全，不跨线程用）。
+    static var monthDayHourMinuteFormatter: DateFormatter {
+        BearyLocalizedDate.formatter(template: "MMMMdjmm", zhFormat: "M月d日 H:mm", timeZone: BearyLocalizedDate.gmt8)
+    }
+    /// 北京时区（存量口径：无篇场景与旧签名回落用）。
+    static var beijingTimeZone: TimeZone { BearyBeijingDay.timeZone(tzName: nil) }
+
+    /// 跨年绝对日期（规范 §12）：同年不带年份，跨年「yyyy年M月d日」
+    /// （不带时刻，与回收站 createdLabel 同口径）；显示走北京时区。
+    static var yearMonthDayFormatter: DateFormatter {
+        BearyLocalizedDate.formatter(template: "yyyyMMMMd", zhFormat: "yyyy年M月d日", timeZone: BearyLocalizedDate.gmt8)
+    }
+
+    /// 7 天外绝对时间：同年「M月d日 H:mm」，跨年「yyyy年M月d日」；
+    /// 年份判定与显示均走传入时区的日历/时区。
+    /// 无篇场景（旧签名）回落北京；日记面一律走带时区的重载。
+    static func absoluteDateString(from date: Date) -> String {
+        absoluteDateString(from: date, timeZone: beijingTimeZone)
+    }
+    static func absoluteDateString(from date: Date, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let year = calendar.component(.year, from: date)
+        let currentYear = calendar.component(.year, from: Date())
+        if year == currentYear {
+            return BearyLocalizedDate.formatter(template: "MMMMdjmm", zhFormat: "M月d日 H:mm", timeZone: timeZone).string(from: date)
+        }
+        return BearyLocalizedDate.formatter(template: "yyyyMMMMd", zhFormat: "yyyy年M月d日", timeZone: timeZone).string(from: date)
+    }
+
+    /// [24] 小项 6：统一为项目主流口径——今天 → H:mm；昨天 → 昨天 H:mm；
+    /// 否则 M月d日 H:mm（小时不补零，与卡片/详情/通知/时间线引用一致），
+    /// 跨年「yyyy年M月d日」（规范 §12）。
+    /// 今天/昨天判定与显示走传入时区；无篇场景（旧签名）走查看设备时区——
+    /// 私信与通知行共用本函数，它们没有日记时区（2026-11-21 日记时区口径）。
+    /// created_at 是毫秒时间戳。
+    static func timeString(ms: Int) -> String {
+        timeString(ms: ms, timeZone: .current)
+    }
+    static func timeString(ms: Int, timeZone: TimeZone) -> String {
+        let date = Date(millisecondsSince1970: ms)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        if cal.isDateInToday(date) {
+            return BearyLocalizedDate.formatter(template: "jmm", zhFormat: "H:mm", timeZone: timeZone).string(from: date)
+        }
+        if cal.isDateInYesterday(date) {
+            return BearyLocalizedDate.yesterdayWord(timeZone: timeZone) + " " + BearyLocalizedDate.formatter(template: "jmm", zhFormat: "H:mm", timeZone: timeZone).string(from: date)
+        }
+        return absoluteDateString(from: date, timeZone: timeZone)
+    }
+
+    /// 心情 key → 名字（32 只熊脸＋8 只物件走 String Catalog mood.*，节日 200 款仍为中文硬编码；与网页 MOOD_DEFS 的 40 种不同集，
+    /// 节日款是 App 侧新增、网页暂无同款名，见 bearMoodKeys 注释）。
+    static let moodNames: [String: String] = [
+        "agree": NSLocalizedString("mood.agree", comment: ""), "happy": NSLocalizedString("mood.happy", comment: ""), "applause": NSLocalizedString("mood.applause", comment: ""), "cheer": NSLocalizedString("mood.cheer", comment: ""),
+        "comfort": NSLocalizedString("mood.comfort", comment: ""), "confused": NSLocalizedString("mood.confused", comment: ""), "love": NSLocalizedString("mood.love", comment: ""), "determined": NSLocalizedString("mood.determined", comment: ""),
+        "facepalm": NSLocalizedString("mood.facepalm", comment: ""), "shy": NSLocalizedString("mood.shy", comment: ""), "goodnight": NSLocalizedString("mood.goodnight", comment: ""), "hug": NSLocalizedString("mood.hug", comment: ""),
+        "wink": NSLocalizedString("mood.wink", comment: ""), "idea": NSLocalizedString("mood.idea", comment: ""), "kiss": NSLocalizedString("mood.kiss", comment: ""), "thinking": NSLocalizedString("mood.thinking", comment: ""),
+        "listening": NSLocalizedString("mood.listening", comment: ""), "lonely": NSLocalizedString("mood.lonely", comment: ""), "speechless": NSLocalizedString("mood.speechless", comment: ""), "nope": NSLocalizedString("mood.nope", comment: ""),
+        "surprised": NSLocalizedString("mood.surprised", comment: ""), "pat": NSLocalizedString("mood.pat", comment: ""), "peek": NSLocalizedString("mood.peek", comment: ""), "sleepy": NSLocalizedString("mood.sleepy", comment: ""),
+        "proud": NSLocalizedString("mood.proud", comment: ""), "shrug": NSLocalizedString("mood.shrug", comment: ""), "sorry": NSLocalizedString("mood.sorry", comment: ""), "cry": NSLocalizedString("mood.cry", comment: ""),
+        "angry": NSLocalizedString("mood.angry", comment: ""), "thanks": NSLocalizedString("mood.thanks", comment: ""), "zap": NSLocalizedString("mood.zap", comment: ""), "wave": NSLocalizedString("mood.wave", comment: ""),
+        "candle": NSLocalizedString("mood.candle", comment: ""), "flower": NSLocalizedString("mood.flower", comment: ""), "letter": NSLocalizedString("mood.letter", comment: ""), "paperplane": NSLocalizedString("mood.paperplane", comment: ""),
+        "sprout": NSLocalizedString("mood.sprout", comment: ""), "tea": NSLocalizedString("mood.tea", comment: ""), "umbrella": NSLocalizedString("mood.umbrella", comment: ""), "wish": NSLocalizedString("mood.wish", comment: ""),
+        "pumpkin": "南瓜灯", "ghost": "小幽灵", "bat": "蝙蝠", "witchhat": "女巫帽",
+        "candy": "糖果", "spider": "蜘蛛", "lantern": "红灯笼", "redenvelope": "红包",
+        "dumpling": "饺子", "firecracker": "鞭炮", "liondance": "舞狮", "ingot": "元宝",
+        "clockstrikesmidnight": "零点", "calendarflips": "日历", "partypopper": "彩带筒", "newyearclink": "碰杯",
+        "sparklerstar": "星光棒", "countdownskyburst": "花火", "hourglassturn": "沙漏", "partyhattip": "派对帽",
+        "newyeardiarypage": "新日记", "instantphotoejects": "拍立得", "balloonpair": "气球", "firstnewyearsunrise": "日出",
+        "openanewdoor": "开门", "partyblowerunrolls": "吹卷", "ribbonspool": "彩缎", "threecountdownlights": "倒数",
+        "startflagunfurls": "起步旗", "midnightticket": "票根", "newyearcitywindows": "亮窗", "starwishjar": "星愿瓶",
+        "foldingfan": "折扇", "dragondance": "游龙", "festivaldrum": "年鼓", "newyearfirework": "烟花",
+        "mandarinoranges": "双橘", "plumblossom": "梅花", "koiswim": "锦鲤", "candiedhawthorn": "糖葫芦",
+        "chineseknot": "中国结", "windowpapercut": "窗花", "festivejacket": "新衣", "teapour": "敬茶",
+        "reuniondoors": "迎春", "steamedprosperitycake": "发糕", "revolvinglantern": "走马灯", "yuanxiaoinspoon": "汤圆",
+        "rabbitpaperlantern": "兔灯", "goldfishlantern": "金鱼灯", "lotuslampopens": "莲花灯", "riddleslip": "灯谜",
+        "lanternsonwire": "灯串", "prismlantern": "六角灯", "rollyuanxiao": "滚元宵", "sesameyuanxiaosplit": "芝麻汤圆",
+        "sugarrabbit": "糖兔", "bearcarrieslantern": "提灯熊", "lanternwick": "灯芯", "lanterntasselunwind": "彩穗",
+        "lanternknot": "灯结", "lanternfairgate": "灯市", "paperlanternunfold": "纸灯", "flouroveryuanxiao": "糯米粉",
+        "floatinglanternreflection": "灯影", "fairpinwheellantern": "转灯", "chickhatching": "破壳", "eggdyedip": "染蛋",
+        "eggroll": "彩蛋滚", "egghiddeningrass": "找彩蛋", "easterbasket": "彩蛋篮", "rabbitbehindfence": "兔耳",
+        "rabbitleaps": "跳兔", "chocolaterabbitcrack": "巧克力兔", "carrottug": "拔萝卜", "ribboneggunwinds": "缎带",
+        "chickfirststeps": "小鸡", "daffodilopens": "水仙", "springeggnest": "鸟巢", "paintedeasteregg": "彩绘蛋",
+        "egghuntlens": "放大镜", "paperrabbitbunting": "纸兔旗", "hotcrossbun": "热面包", "bunnyfootprinttrail": "兔脚印",
+        "littlespringlamb": "小羊", "eastereggcarton": "蛋盒", "paperplanebanks": "纸飞机", "blowandpopbubbles": "泡泡",
+        "bearjackinbox": "盒子熊", "fourbladepinwheel": "风车", "spinningtop": "陀螺", "kitepullsline": "风筝",
+        "balloondog": "气球狗", "playgroundswing": "秋千", "sidewalkchalk": "粉笔画", "skippingrope": "跳绳",
+        "toytrainrolls": "小火车", "stackedblocksfall": "积木", "paperboatwaves": "纸船", "blanketpeekaboo": "躲猫猫",
+        "yoyoreturns": "悠悠球", "hopscotchstone": "跳格子", "toybinoculars": "望远镜", "puzzlepiecesclick": "拼图",
+        "windupduck": "发条鸭", "icecreamtilts": "冰淇淋", "magpiesbuildbridge": "鹊桥", "milkywaytwoshores": "银河",
+        "threadtheneedle": "穿针", "weavingshuttle": "织梭", "qiaoguoonplate": "巧果", "weaverhairpin": "簪穗",
+        "cowherdstrawhat": "斗笠", "cowbyriver": "老牛", "starsanswer": "双星", "magpiebeyondwindow": "夜鹊",
+        "brocadescroll": "织锦", "embroideryhoop": "绣绷", "floatingneedle": "浮针", "dewonsilk": "露珠",
+        "grapetrellis": "葡萄架", "silkthreadsknot": "丝结", "magpiefeatheroverwater": "鹊羽", "magpielands": "落鹊",
+        "qixistarmap": "星图", "fruitofferingslice": "瓜果", "moonbehindcloud": "满月", "splitmooncake": "半月饼",
+        "jaderabbitpestle": "玉兔", "osmanthusinbreeze": "桂花", "moonthroughwindow": "月光", "mooncakepress": "月饼花",
+        "osmanthustea": "桂花茶", "moonphases": "月相", "rabbithugsmoon": "接月兔", "bridgeundermoon": "月桥",
+        "moononwater": "水月", "vasewithosmanthus": "桂花瓶", "persimmononbranch": "秋柿", "pomeloopen": "柚子",
+        "silkmoonfan": "团扇", "mooncakedrawer": "月饼盒", "moonlitletter": "家书", "clayrabbitnod": "兔儿爷",
+        "rabbitswatchmoon": "望月", "moonindiary": "月入册", "hauntedcandle": "鬼火", "potionbottle": "药水",
+        "cauldron": "坩埚", "hauntedhouse": "鬼屋", "creakycoffin": "棺材", "chatteringskull": "骷髅",
+        "witchbroom": "扫帚", "werewolfmoon": "狼人", "mummyunwrapped": "木乃伊", "vampirebear": "吸血熊",
+        "monsterhand": "怪手", "blackcat": "黑猫", "crystalball": "水晶球", "scarecrow": "稻草人",
+        "marigoldbloom": "万寿菊", "pathofpetals": "花瓣路", "marigoldarch": "花拱", "ofrendacandles": "供烛",
+        "papelpicadogarland": "剪纸旗", "sugarskullflowerlines": "糖骷髅", "pandemuerto": "亡灵面包", "offeringwater": "清水",
+        "copalwarmsmoke": "柯巴香", "remembranceframe": "相框", "basketofmarigolds": "花篮", "papelpicadounfolds": "剪纸",
+        "marigoldflowercrown": "花冠", "clayjugpours": "陶罐", "candiedpumpkin": "糖南瓜", "butterflyovermarigold": "夜蝶",
+        "catrinaflowerhat": "花帽", "flowersonofrenda": "供花", "altarclothunrolls": "供桌布", "leaveamarigold": "留菊",
+        "christmastree": "圣诞树", "snowglobe": "雪景球", "surprisegift": "礼物盒", "jinglereindeer": "驯鹿",
+        "santachimney": "圣诞老人", "christmasstocking": "圣诞袜", "candycanes": "拐杖糖", "christmaswreath": "圣诞花环",
+        "gingerbreadbear": "姜饼熊", "glassbauble": "彩球", "snowmanhat": "雪人", "snowflakecrystal": "雪花",
+        "snowycabin": "雪屋", "santasleigh": "雪橇", "twinchristmasbells": "双铃", "woolenmittens": "手套",
+        "mistletoe": "槲寄生", "nutcracker": "胡桃夹子", "hotcocoa": "热可可", "christmaspostbox": "圣诞信箱",
+    ]
+
+    /// 节日心情 key：只有 LottieEmotes/ 下深浅 JSON，无 PNG 静态图；
+    /// 不进资产检查（只认 PNG）、不进回应侧 BearyEmoteKeys.all；
+    /// 内联渲染走 Lottie 静态帧（见 inlineAttachment），不走 PNG 口径；
+    /// 现阶段不做领取门禁，人人可见可用。
+    static let newyearMoodKeys: [String] = [
+        "clockstrikesmidnight", "calendarflips", "partypopper", "newyearclink",
+        "sparklerstar", "countdownskyburst", "hourglassturn", "partyhattip",
+        "newyeardiarypage", "instantphotoejects", "balloonpair", "firstnewyearsunrise",
+        "openanewdoor", "partyblowerunrolls", "ribbonspool", "threecountdownlights",
+        "startflagunfurls", "midnightticket", "newyearcitywindows", "starwishjar"
+    ]
+    static let springMoodKeys: [String] = [
+        "lantern", "redenvelope", "dumpling", "firecracker",
+        "liondance", "ingot", "foldingfan", "dragondance",
+        "festivaldrum", "newyearfirework", "mandarinoranges", "plumblossom",
+        "koiswim", "candiedhawthorn", "chineseknot", "windowpapercut",
+        "festivejacket", "teapour", "reuniondoors", "steamedprosperitycake"
+    ]
+    static let lanternMoodKeys: [String] = [
+        "revolvinglantern", "yuanxiaoinspoon", "rabbitpaperlantern", "goldfishlantern",
+        "lotuslampopens", "riddleslip", "lanternsonwire", "prismlantern",
+        "rollyuanxiao", "sesameyuanxiaosplit", "sugarrabbit", "bearcarrieslantern",
+        "lanternwick", "lanterntasselunwind", "lanternknot", "lanternfairgate",
+        "paperlanternunfold", "flouroveryuanxiao", "floatinglanternreflection", "fairpinwheellantern"
+    ]
+    static let easterMoodKeys: [String] = [
+        "chickhatching", "eggdyedip", "eggroll", "egghiddeningrass",
+        "easterbasket", "rabbitbehindfence", "rabbitleaps", "chocolaterabbitcrack",
+        "carrottug", "ribboneggunwinds", "chickfirststeps", "daffodilopens",
+        "springeggnest", "paintedeasteregg", "egghuntlens", "paperrabbitbunting",
+        "hotcrossbun", "bunnyfootprinttrail", "littlespringlamb", "eastereggcarton"
+    ]
+    static let childrenMoodKeys: [String] = [
+        "paperplanebanks", "blowandpopbubbles", "bearjackinbox", "fourbladepinwheel",
+        "spinningtop", "kitepullsline", "balloondog", "playgroundswing",
+        "sidewalkchalk", "skippingrope", "toytrainrolls", "stackedblocksfall",
+        "paperboatwaves", "blanketpeekaboo", "yoyoreturns", "hopscotchstone",
+        "toybinoculars", "puzzlepiecesclick", "windupduck", "icecreamtilts"
+    ]
+    static let qixiMoodKeys: [String] = [
+        "magpiesbuildbridge", "milkywaytwoshores", "threadtheneedle", "weavingshuttle",
+        "qiaoguoonplate", "weaverhairpin", "cowherdstrawhat", "cowbyriver",
+        "starsanswer", "magpiebeyondwindow", "brocadescroll", "embroideryhoop",
+        "floatingneedle", "dewonsilk", "grapetrellis", "silkthreadsknot",
+        "magpiefeatheroverwater", "magpielands", "qixistarmap", "fruitofferingslice"
+    ]
+    static let midautumnMoodKeys: [String] = [
+        "moonbehindcloud", "splitmooncake", "jaderabbitpestle", "osmanthusinbreeze",
+        "moonthroughwindow", "mooncakepress", "osmanthustea", "moonphases",
+        "rabbithugsmoon", "bridgeundermoon", "moononwater", "vasewithosmanthus",
+        "persimmononbranch", "pomeloopen", "silkmoonfan", "mooncakedrawer",
+        "moonlitletter", "clayrabbitnod", "rabbitswatchmoon", "moonindiary"
+    ]
+    static let halloweenMoodKeys: [String] = [
+        "pumpkin", "ghost", "bat", "witchhat",
+        "candy", "spider", "hauntedcandle", "potionbottle",
+        "cauldron", "hauntedhouse", "creakycoffin", "chatteringskull",
+        "witchbroom", "werewolfmoon", "mummyunwrapped", "vampirebear",
+        "monsterhand", "blackcat", "crystalball", "scarecrow"
+    ]
+    static let dayofthedeadMoodKeys: [String] = [
+        "marigoldbloom", "pathofpetals", "marigoldarch", "ofrendacandles",
+        "papelpicadogarland", "sugarskullflowerlines", "pandemuerto", "offeringwater",
+        "copalwarmsmoke", "remembranceframe", "basketofmarigolds", "papelpicadounfolds",
+        "marigoldflowercrown", "clayjugpours", "candiedpumpkin", "butterflyovermarigold",
+        "catrinaflowerhat", "flowersonofrenda", "altarclothunrolls", "leaveamarigold"
+    ]
+    static let christmasMoodKeys: [String] = [
+        "christmastree", "snowglobe", "surprisegift", "jinglereindeer",
+        "santachimney", "christmasstocking", "candycanes", "christmaswreath",
+        "gingerbreadbear", "glassbauble", "snowmanhat", "snowflakecrystal",
+        "snowycabin", "santasleigh", "twinchristmasbells", "woolenmittens",
+        "mistletoe", "nutcracker", "hotcocoa", "christmaspostbox"
+    ]
+    static let festivalMoodKeys: [String] = newyearMoodKeys + springMoodKeys + lanternMoodKeys + easterMoodKeys + childrenMoodKeys + qixiMoodKeys + midautumnMoodKeys + halloweenMoodKeys + dayofthedeadMoodKeys + christmasMoodKeys
+
+    /// 内联心情记号（编辑器熊脸图 ↔ 落库纯文本的中间层）：
+    /// 编辑器里心情是图片附件，正文/标题落库与后端都只存纯文本，故附件在
+    /// 发出/存草稿时转成记号 `[mood:<key>]`，读回编辑器/卡片/详情时再转回图。
+    /// 前 32 只熊脸＋后 8 只物件（2026-11-20 Li 定：编辑器统一表情入口
+    /// 可插全部 40 只，8 只物件重进记号集）＋节日 200 款；
+    /// 前 32 只即旧编辑器默认组（2026-11-18 选择器已删，不再另抄一份）；
+    /// 节日款只进本集与 moodNames（资产检查只认 PNG）。
+    /// 未知 key 的记号原样当文字，不凭空变图。用户手打的同形文字也会在读回时变图，
+    /// 这是记号方案固有的撞形口径，已在交回说明里写明。
+    static let bearMoodKeys: [String] = [
+        "agree", "happy", "applause", "cheer", "comfort", "confused", "love", "determined",
+        "facepalm", "shy", "goodnight", "hug", "wink", "idea", "kiss", "thinking",
+        "listening", "lonely", "speechless", "nope", "surprised", "pat", "peek", "sleepy",
+        "proud", "shrug", "sorry", "cry", "angry", "thanks", "zap", "wave",
+        "candle", "flower", "letter", "paperplane", "sprout", "tea", "umbrella", "wish",
+        "pumpkin", "ghost", "bat", "witchhat", "candy", "spider",
+        "lantern", "redenvelope", "dumpling", "firecracker", "liondance", "ingot",
+        "clockstrikesmidnight", "calendarflips", "partypopper", "newyearclink",
+        "sparklerstar", "countdownskyburst", "hourglassturn", "partyhattip",
+        "newyeardiarypage", "instantphotoejects", "balloonpair", "firstnewyearsunrise",
+        "openanewdoor", "partyblowerunrolls", "ribbonspool", "threecountdownlights",
+        "startflagunfurls", "midnightticket", "newyearcitywindows", "starwishjar",
+        "foldingfan", "dragondance", "festivaldrum", "newyearfirework",
+        "mandarinoranges", "plumblossom", "koiswim", "candiedhawthorn",
+        "chineseknot", "windowpapercut", "festivejacket", "teapour",
+        "reuniondoors", "steamedprosperitycake", "revolvinglantern", "yuanxiaoinspoon",
+        "rabbitpaperlantern", "goldfishlantern", "lotuslampopens", "riddleslip",
+        "lanternsonwire", "prismlantern", "rollyuanxiao", "sesameyuanxiaosplit",
+        "sugarrabbit", "bearcarrieslantern", "lanternwick", "lanterntasselunwind",
+        "lanternknot", "lanternfairgate", "paperlanternunfold", "flouroveryuanxiao",
+        "floatinglanternreflection", "fairpinwheellantern", "chickhatching", "eggdyedip",
+        "eggroll", "egghiddeningrass", "easterbasket", "rabbitbehindfence",
+        "rabbitleaps", "chocolaterabbitcrack", "carrottug", "ribboneggunwinds",
+        "chickfirststeps", "daffodilopens", "springeggnest", "paintedeasteregg",
+        "egghuntlens", "paperrabbitbunting", "hotcrossbun", "bunnyfootprinttrail",
+        "littlespringlamb", "eastereggcarton", "paperplanebanks", "blowandpopbubbles",
+        "bearjackinbox", "fourbladepinwheel", "spinningtop", "kitepullsline",
+        "balloondog", "playgroundswing", "sidewalkchalk", "skippingrope",
+        "toytrainrolls", "stackedblocksfall", "paperboatwaves", "blanketpeekaboo",
+        "yoyoreturns", "hopscotchstone", "toybinoculars", "puzzlepiecesclick",
+        "windupduck", "icecreamtilts", "magpiesbuildbridge", "milkywaytwoshores",
+        "threadtheneedle", "weavingshuttle", "qiaoguoonplate", "weaverhairpin",
+        "cowherdstrawhat", "cowbyriver", "starsanswer", "magpiebeyondwindow",
+        "brocadescroll", "embroideryhoop", "floatingneedle", "dewonsilk",
+        "grapetrellis", "silkthreadsknot", "magpiefeatheroverwater", "magpielands",
+        "qixistarmap", "fruitofferingslice", "moonbehindcloud", "splitmooncake",
+        "jaderabbitpestle", "osmanthusinbreeze", "moonthroughwindow", "mooncakepress",
+        "osmanthustea", "moonphases", "rabbithugsmoon", "bridgeundermoon",
+        "moononwater", "vasewithosmanthus", "persimmononbranch", "pomeloopen",
+        "silkmoonfan", "mooncakedrawer", "moonlitletter", "clayrabbitnod",
+        "rabbitswatchmoon", "moonindiary", "hauntedcandle", "potionbottle",
+        "cauldron", "hauntedhouse", "creakycoffin", "chatteringskull",
+        "witchbroom", "werewolfmoon", "mummyunwrapped", "vampirebear",
+        "monsterhand", "blackcat", "crystalball", "scarecrow",
+        "marigoldbloom", "pathofpetals", "marigoldarch", "ofrendacandles",
+        "papelpicadogarland", "sugarskullflowerlines", "pandemuerto", "offeringwater",
+        "copalwarmsmoke", "remembranceframe", "basketofmarigolds", "papelpicadounfolds",
+        "marigoldflowercrown", "clayjugpours", "candiedpumpkin", "butterflyovermarigold",
+        "catrinaflowerhat", "flowersonofrenda", "altarclothunrolls", "leaveamarigold",
+        "christmastree", "snowglobe", "surprisegift", "jinglereindeer",
+        "santachimney", "christmasstocking", "candycanes", "christmaswreath",
+        "gingerbreadbear", "glassbauble", "snowmanhat", "snowflakecrystal",
+        "snowycabin", "santasleigh", "twinchristmasbells", "woolenmittens",
+        "mistletoe", "nutcracker", "hotcocoa", "christmaspostbox",
+    ]
+    /// 心情统计用白名单：前 32 只熊脸（旧 entry.mood 的取值域，也是服务端
+    /// MOOD_KEYS 的 32 key）。节日 200 款是装饰贴纸，不进心情统计。
+    static let baseMoodKeys: Set<String> = Set(bearMoodKeys.prefix(32))
+    /// 正文首枚心情记号：取正文里第一个白名单内的 [mood:<key>] 记号；
+    /// 白名单外的记号（未知 key、节日贴纸）不计，继续往后找。每篇只算一票。
+    /// 与渲染侧同款正则（inlineAttributedText），不另起一套。
+    static func firstMoodKey(in plain: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: []) else { return nil }
+        let ns = plain as NSString
+        for match in regex.matches(in: plain, options: [], range: NSRange(location: 0, length: ns.length)) {
+            if match.range(at: 1).location != NSNotFound {
+                let key = ns.substring(with: match.range(at: 1))
+                if baseMoodKeys.contains(key) { return key }
+            }
+        }
+        return nil
+    }
+    static let inlineMoodKeyAttribute = NSAttributedString.Key(rawValue: "BearyInlineMoodKey")
+    static func inlineMoodToken(for key: String) -> String? {
+        guard bearMoodKeys.contains(key) else { return nil }
+        return "[mood:\(key)]"
+    }
+    /// 内联 GIF 记号属性（附件上存 rand，解析时按 rand 在 gifImageKeys 里找回完整 key）。
+    static let inlineGifKeyAttribute = NSAttributedString.Key(rawValue: "BearyInlineGifKey")
+    static func inlineGIFToken(for randKey: String) -> String? {
+        guard !randKey.isEmpty, randKey.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789").contains($0) }) else { return nil }
+        return "[gif:\(randKey)]"
+    }
+    /// 附件 → 记号：附件字符本身是 U+FFFC，绝不能原样落库；无记号属性的
+    /// 未知附件直接跳过，不让占位符污染正文。
+    static func inlinePlainText(from attributed: NSAttributedString?) -> String {
+        guard let attributed = attributed, attributed.length > 0 else { return "" }
+        var out = ""
+        let str = attributed.string as NSString
+        attributed.enumerateAttributes(in: NSRange(location: 0, length: attributed.length), options: []) { attrs, range, _ in
+            if let rand = attrs[inlineGifKeyAttribute] as? String, let token = inlineGIFToken(for: rand) {
+                out += token
+            } else if let key = attrs[inlineMoodKeyAttribute] as? String, let token = inlineMoodToken(for: key) {
+                out += token
+            } else if attrs[.attachment] == nil {
+                out += str.substring(with: range)
+            }
+        }
+        return out
+    }
+    /// 记号 → 附件：尺寸为传入字号的 1.875 倍（正文 17pt 时约 31.9pt，
+    /// 2026-11-22 Li 定全站放大），基线按 descender 对齐；1.875 倍已超过
+    /// 系统字体 ascent+descent（约 1.196 倍），有表情的行会被顶高、行距
+    /// 不匀，Li 已接受（贴纸式显示）。
+    static func inlineAttachment(for key: String, font: UIFont, dark: Bool) -> NSAttributedString? {
+        guard bearMoodKeys.contains(key) else { return nil }
+        let emoteSize = font.pointSize * 1.875
+        let image: UIImage?
+        if BearyText.festivalMoodKeys.contains(key) {
+            // 节日款无 PNG：不走 BearyEmoteImages（深色缺失会进 C3 上报），
+            // 直接渲染 Lottie 循环段末帧当静态图。
+            image = BearyEmoteView.renderedStaticImage(for: key, dark: dark, size: CGSize(width: emoteSize, height: emoteSize))
+        } else {
+            image = BearyEmoteImages.image(for: key, dark: dark)
+        }
+        guard let image = image else { return nil }
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        attachment.bounds = CGRect(x: 0, y: font.descender, width: emoteSize, height: emoteSize)
+        attachment.accessibilityLabel = moodNames[key]
+        let result = NSMutableAttributedString(attachment: attachment)
+        result.addAttribute(inlineMoodKeyAttribute, value: key, range: NSRange(location: 0, length: 1))
+        result.addAttribute(.font, value: font, range: NSRange(location: 0, length: 1))
+        return result
+    }
+    /// 记号 → GIF 附件：尺寸与心情同款（字号 1.875 倍、descender 基线）；
+    /// image 是首帧（有缓存首帧时用它，否则 surface2 圆角占位）；动画不走
+    /// 附件——卡片/详情/时间线与编辑器正文/标题都走覆盖层播动画。
+    static func inlineGIFAttachment(randKey: String, font: UIFont, firstFrame: UIImage? = nil) -> NSAttributedString? {
+        guard inlineGIFToken(for: randKey) != nil else { return nil }
+        let emoteSize = font.pointSize * 1.875
+        let attachment = NSTextAttachment()
+        attachment.image = firstFrame ?? inlineGIFPlaceholderImage(size: emoteSize)
+        attachment.bounds = CGRect(x: 0, y: font.descender, width: emoteSize, height: emoteSize)
+        let result = NSMutableAttributedString(attachment: attachment)
+        result.addAttribute(inlineGifKeyAttribute, value: randKey, range: NSRange(location: 0, length: 1))
+        result.addAttribute(.font, value: font, range: NSRange(location: 0, length: 1))
+        return result
+    }
+
+    /// GIF 占位：surface2 圆角矩形（首帧未到时露底，不留空白）。
+    static func inlineGIFPlaceholderImage(size: CGFloat) -> UIImage? {
+        let side = max(1, size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
+        return renderer.image { _ in
+            BearyColors.surface2.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: side, height: side), cornerRadius: side * 0.2).fill()
+        }
+    }
+
+    // MARK: - 正文仅表情放大（2026-11-18 Li 定）
+
+    /// 仅表情放大倍数：与写日记页同款 ×2（参考图实测放大后约 2.2 倍，取 2 倍）。
+    static let emojiOnlyFontScale: CGFloat = 2
+
+    /// 正文是否“仅含 ≤3 个表情”：除空白外只剩表情、个数 1...3。
+    /// 空白（空格/换行）不计；[mood:]/[gif:] 记号各算一个表情（2026-11-22
+    /// Li 定）：先把记号换成单个表情占位再数，正则与 inlineAttributedText
+    /// 的记号正则相同。
+    /// 口径与写日记页 BearyComposerViewController 的同名私有实现一字相同
+    /// （两处在表情放大支里同步改）；#1964 合入后两处统一到这里，删作曲侧
+    /// 的私有副本。
+    static func isEmojiOnlyBodyText(_ plain: String) -> Bool {
+        let replaced: String
+        if let regex = try? NSRegularExpression(pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: []) {
+            let ns = plain as NSString
+            replaced = regex.stringByReplacingMatches(in: plain, options: [], range: NSRange(location: 0, length: ns.length), withTemplate: "🙂")
+        } else {
+            replaced = plain
+        }
+        let meaningful = replaced.filter { !$0.isWhitespace }
+        guard (1...3).contains(meaningful.count) else { return false }
+        return meaningful.allSatisfy { isEmojiCluster($0) }
+    }
+
+    /// 一个字素簇是否表情：至少一个“表情呈现”码点（或 VS16 序列），
+    /// 且全部码点都是表情相关。Swift 的 Unicode.Scalar.Properties 没有
+    /// Emoji_Component 一项，组件类码点改按值认：ZWJ、VS15/VS16、键帽
+    /// （20E3 与 0-9/#/*）、标签字符（E0020–E007F，地区旗）。
+    /// 这样纯数字、字母、“#”等不算表情；组合表情（ZWJ 全家、肤色、❤️、1️⃣）算一个。
+    private static func isEmojiCluster(_ ch: Character) -> Bool {
+        let scalars = ch.unicodeScalars
+        guard scalars.contains(where: { $0.properties.isEmojiPresentation || $0.value == 0xFE0F }) else { return false }
+        return scalars.allSatisfy { s in
+            s.properties.isEmoji || s.properties.isEmojiModifier
+                || s.value == 0x200D || s.value == 0xFE0F || s.value == 0xFE0E || s.value == 0x20E3
+                || (0x30...0x39).contains(s.value) || s.value == 0x23 || s.value == 0x2A
+                || (0xE0020...0xE007F).contains(s.value)
+        }
+    }
+
+    /// 正文生效字号：仅表情（≤3 个、无其他文字，[mood:]/[gif:] 记号算表情）时基准字号 ×2，否则基准字号。
+    /// 与写日记页同款算法（bodyFont.withSize(pointSize × 2））。
+    static func effectiveBodyFont(_ baseFont: UIFont, for plain: String) -> UIFont {
+        isEmojiOnlyBodyText(plain) ? baseFont.withSize(baseFont.pointSize * emojiOnlyFontScale) : baseFont
+    }
+
+    /// 记号 → 富文本：心情与 GIF 共用同一正则分派；未解析到的记号留原文
+    /// （未知心情 key、无对应 image key 的 GIF、旧客户端的手打文本都留原文，不崩）。
+    /// gifImageKeys：本篇 images 里的完整 key（解析 [gif:] 时按 rand 找回）；
+    /// gifFirstFrames：rand → 已缓存的首帧（编辑器回填时用，缺了即占位）。
+    static func inlineAttributedText(from plain: String, font: UIFont, color: UIColor, paragraphStyle: NSParagraphStyle?, dark: Bool, gifImageKeys: [String]? = nil, gifFirstFrames: [String: UIImage]? = nil) -> NSAttributedString {
+        var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        if let paragraphStyle = paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
+        guard let regex = try? NSRegularExpression(pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: []) else {
+            return NSAttributedString(string: plain, attributes: attrs)
+        }
+        let ns = plain as NSString
+        let result = NSMutableAttributedString()
+        var cursor = 0
+        for match in regex.matches(in: plain, options: [], range: NSRange(location: 0, length: ns.length)) {
+            let range = match.range
+            if range.location > cursor {
+                result.append(NSAttributedString(string: ns.substring(with: NSRange(location: cursor, length: range.location - cursor)), attributes: attrs))
+            }
+            if match.range(at: 1).location != NSNotFound {
+                let key = ns.substring(with: match.range(at: 1))
+                if let attachment = inlineAttachment(for: key, font: font, dark: dark) {
+                    result.append(attachment)
+                } else {
+                    result.append(NSAttributedString(string: ns.substring(with: range), attributes: attrs))
+                }
+            } else {
+                let rand = ns.substring(with: match.range(at: 2))
+                if let keys = gifImageKeys, BearyGIF.fullKey(for: rand, in: keys) != nil,
+                   let gifAttachment = inlineGIFAttachment(randKey: rand, font: font, firstFrame: gifFirstFrames?[rand]) {
+                    result.append(gifAttachment)
+                } else {
+                    result.append(NSAttributedString(string: ns.substring(with: range), attributes: attrs))
+                }
+            }
+            cursor = range.location + range.length
+        }
+        if cursor < ns.length {
+            result.append(NSAttributedString(string: ns.substring(from: cursor), attributes: attrs))
+        }
+        return result
+    }
+    /// 可见字数：一个记号只算 1 字（图占 1 格），供草稿箱字数等纯文本面用；
+    /// 编辑器内直接用 attributed 长度（附件本就是 1 格），不用本函数。
+    static func inlineVisibleCount(of plain: String) -> Int {
+        guard let regex = try? NSRegularExpression(pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: []) else { return plain.count }
+        let ns = plain as NSString
+        var count = plain.count
+        for match in regex.matches(in: plain, options: [], range: NSRange(location: 0, length: ns.length)) {
+            if match.range(at: 1).location != NSNotFound {
+                let key = ns.substring(with: match.range(at: 1))
+                if bearMoodKeys.contains(key) { count -= (match.range.length - 1) }
+            } else {
+                count -= (match.range.length - 1)
+            }
+        }
+        return count
+    }
+
+    /// 截断文本尾部的半截记号：服务端摘要按字切片，可能正好切在
+    /// [mood:]/[gif:] 记号中间，残段无法匹配、渲染时会原文露出；
+    /// 渲染前去掉。完整记号以 ] 结尾，不会被本正则误伤。
+    static func stripTrailingPartialInlineToken(_ text: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: "\\[(mood|gif):[a-z0-9]*$", options: []) else { return text }
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
+    }
+
+    /// 分享／纯文本面：去掉完整的 [mood:]/[gif:] 记号，只留文字。
+    /// 与 inlineAttributedText 同一记号正则（渲染时留原文的未知 key／
+    /// 大写等，这里同样保留）。未闭合的手打残段不在此处理——
+    /// 截断后再走 stripTrailingPartialInlineToken 去尾部残段。
+    static func plainTextWithoutInlineTokens(_ text: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: "\\[mood:([a-z]+)\\]|\\[gif:([a-z0-9]+)\\]", options: []) else { return text }
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
+    }
+
+    /// 天气 key → 中文名（与网页 WX_DEFS 同集 9 种）。
+    static let weatherNames: [String: String] = [
+        "sun": "晴", "cloud": "多云", "cloudy": "阴", "rain": "雨", "snow": "雪",
+        "fog": "雾", "thunder": "雷阵雨", "wind": "风", "night": "夜晚",
+    ]
+
+    /// 天气 key → Lottie 资源 key：night 对应 LottieWeather/moon；其余直通
+    /// （drizzle/hail/overcast 也有对应 json）。
+    static func weatherLottieKey(for weatherKey: String) -> String {
+        weatherKey == "night" ? "moon" : weatherKey
+    }
+
+    /// 天气 key → 就近静态图 key：drizzle→rain、hail→snow、overcast→cloudy；
+    /// 其余直通。三种只有 Lottie、没有 icon_wx_* 静态图，静态回退用就近图。
+    static func weatherStaticKey(for weatherKey: String) -> String {
+        switch weatherKey {
+        case "drizzle": return "rain"
+        case "hail": return "snow"
+        case "overcast": return "cloudy"
+        default: return weatherKey
+        }
+    }
+
+    /// iCity：可见性切换无需确认（选择本身即确认，翻回即撤销），旧公开确认框常量已删除。
+}
+
+
+/// 天气 Lottie 覆盖层播／停（卡片落点行与详情页共用；原两处各写一套）。
+/// 统一行为取详情版：已有覆盖层须仍挂在图标视图上且同 key 才重播；
+/// 图标无底层静态图（fallback 为 nil）时不建覆盖层；无天气 key 或图标
+/// 隐藏时停掉旧层。映射走 BearyText.weatherLottieKey（卡片原私有副本已删）。
+enum BearyWeatherLottie {
+    /// 播：天气 key 非空且图标可见时建／重播覆盖层；否则停旧层。
+    static func play(weatherKey: String?, iconView: UIImageView, overlay: inout BearyEmoteView?) {
+        guard let weatherKey = weatherKey, !weatherKey.isEmpty, iconView.isHidden == false else {
+            stop(overlay: &overlay)
+            return
+        }
+        let lottieKey = BearyText.weatherLottieKey(for: weatherKey)
+        if let existing = overlay, existing.superview === iconView, existing.emoteKey == lottieKey {
+            existing.play()
+            return
+        }
+        stop(overlay: &overlay)
+        guard let fallback = iconView.image else { return }
+        let view = BearyEmoteView(key: lottieKey, animated: true, fallbackImage: fallback)
+        view.isUserInteractionEnabled = false
+        view.translatesAutoresizingMaskIntoConstraints = false
+        iconView.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: iconView.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: iconView.trailingAnchor),
+            view.topAnchor.constraint(equalTo: iconView.topAnchor),
+            view.bottomAnchor.constraint(equalTo: iconView.bottomAnchor),
+        ])
+        overlay = view
+    }
+
+    /// 停：停播并摘掉覆盖层，底层 wx 静态图即恢复。
+    static func stop(overlay: inout BearyEmoteView?) {
+        overlay?.stop()
+        overlay?.removeFromSuperview()
+        overlay = nil
+    }
+}
+
+
+// MARK: - 日记展示用标题
+
+/// 展示用标题（离线保存／广场轮播共用，2026-11-22 Li 定可复用抽取第 9 项）：
+/// 标题非空即用标题（不截），否则取正文行，再无即“无标题日记”。
+/// 两处调用点原有行为除 fallback 文案外一律保留：
+/// 离线 maxLength 24、只取首行；广场 maxLength 30、跳过空行取首个非空行。
+/// 截断口落在记号中间时去掉半截记号（main 的新口径，BearyInlineToken.stripTrailingPartial）。
+enum BearyEntryTitle {
+    static func displayTitle(for entry: Entry, maxLength: Int, skipEmptyLines: Bool) -> String {
+        if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            return title
+        }
+        if skipEmptyLines {
+            guard let content = entry.content else { return NSLocalizedString("entry.untitled", comment: "") }
+            for line in content.components(separatedBy: .newlines) {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return BearyInlineToken.stripTrailingPartial(String(trimmed.prefix(maxLength))) }
+            }
+        } else if let content = entry.content?.trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty {
+            let firstLine = content.components(separatedBy: .newlines).first ?? content
+            let trimmed = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return BearyInlineToken.stripTrailingPartial(String(trimmed.prefix(maxLength))) }
+        }
+        return NSLocalizedString("entry.untitled", comment: "")
+    }
+}
+
+
+/// 复制按钮「已复制」闪回：邀请码／诊断日志／主页链接三处共用。
+/// 口径：统一闪 1.5 秒后恢复原标题，三处都有 VoiceOver 播报。
+enum BearyCopyFlash {
+    /// 三处统一的闪回时长。
+    static let defaultDuration: TimeInterval = 1.5
+
+    /// 点复制后按钮改「已复制」、播报、到时恢复原标题。
+    static func flashCopied(on button: UIButton, originalTitle: String, duration: TimeInterval = defaultDuration, announce: String) {
+        button.setTitle(NSLocalizedString("common.copied", comment: ""), for: .normal)
+        UIAccessibility.post(notification: .announcement, argument: announce)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak button] in
+            button?.setTitle(originalTitle, for: .normal)
+        }
+    }
+}

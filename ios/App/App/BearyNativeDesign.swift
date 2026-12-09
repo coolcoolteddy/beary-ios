@@ -1,0 +1,711 @@
+import UIKit
+
+// O-2 拆分：导航／阴影／动效／键盘／Sheet／玻璃／44pt 热区（自 BearyNativeCommon.swift 纯搬移，零行为变化）
+
+
+/// 导航栏左返回钮（地图／星图两页共用）：有图用 icon_back 图、无图用「返回」文字；
+/// 图标 fallback 口径只定这一处，两页不再各写一份 if/else。
+enum BearyNavigation {
+    static func backItem(target: Any?, action: Selector) -> UIBarButtonItem {
+        if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 24) {
+            let item = UIBarButtonItem(image: backImage, style: .plain, target: target, action: action)
+            item.tintColor = BearyColors.ink
+            return item
+        }
+        let item = UIBarButtonItem(title: NSLocalizedString("topbar.back", comment: ""), style: .plain, target: target, action: action)
+        item.tintColor = BearyColors.ink
+        return item
+    }
+}
+
+
+/// 阴影 token（视觉清单 Grok 项 2）：hairline 用于搜索框、callout；
+/// raised 用于 FAB、新内容条、居中弹层、底 sheet。只改数值一档，
+/// 不新增阴影层；弹层本身的两档数值（#519 视觉不变前提）本支不动。
+enum BearyShadow {
+    static func applyHairline(to layer: CALayer) {
+        layer.shadowColor = BearySheetChrome.shadowColor
+        layer.shadowOpacity = 0.08
+        layer.shadowRadius = 4
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+    }
+    static func applyRaised(to layer: CALayer) {
+        layer.shadowColor = BearySheetChrome.shadowColor
+        layer.shadowOpacity = 0.12
+        layer.shadowRadius = 8
+        layer.shadowOffset = CGSize(width: 0, height: 2)
+    }
+    /// 聚焦阴影（2026-11-07 微明度定版：聚焦态不再画蓝边，改走本档外阴影，
+    /// 比 raised 强一档；与 applyRaised／applyHairline 同形）。
+    static func applyFocused(to layer: CALayer) {
+        layer.shadowColor = BearySheetChrome.shadowColor
+        layer.shadowOpacity = 0.16
+        layer.shadowRadius = 12
+        layer.shadowOffset = CGSize(width: 0, height: 4)
+    }
+}
+
+
+/// 6-10 减动效门控 helper（全修批统一口径，签名固定）：调用点把
+/// `animated: true` 改成 `animated: BearyMotion.animated(true)`；开启系统
+/// 减动效时一律返回 false，present/dismiss 即瞬时落终值。
+enum BearyMotion {
+    static func animated(_ animated: Bool) -> Bool { UIAccessibility.isReduceMotionEnabled ? false : animated }
+    /// 三档动效 token（规范 §6，第十轮定版）：micro 0.18s——按压、图标切换、
+    /// 选中态、局部状态、数字淡变、图片 crossfade、chip 出入、点赞／收藏爆点；
+    /// normal 0.26s——卡片展开、页面内位移、入场错峰、通用转场／模态、Toast
+    /// 淡入淡出、列表新行、日历切换、下拉刷新、拖拽收尾弹簧；screen 0.38s——
+    /// 页面进出、sheet 出现／消失、启动揭开、下拉刷新进入／收回、拒绝摇头、
+    /// 表情 chip-in。弹簧阻尼统一 0.7。
+    /// Pass 9 收口（2026-12-05）：三档之外不再新增时长；入场只保留一种——短淡入＋
+    /// 上移 6–12pt（BearyEntranceConfig：0.26s／8pt／步进 0.03／封顶 0.24）。
+    /// 仍在三档外的数值均为已定版例外，不收：按压按下 0.1s（Li 2026-11-21 定）、
+    /// 解锁皇冠 0.8s（v32 定版）、视差进页 0.35s（Threads 实测，Li 2026-11-30 定）、
+    /// 键盘跟随取系统通知时长、DM 命中行高亮 0.3s 进／0.6s 出（lint 放行 0.6）、
+    /// 粒子爆点随机 0.45–0.72s、骨架扫光 1.5s 与三点 0.45s 循环、切日定向滑入 ±24pt
+    /// （方向本身表意，改单向等于重设计）、随机卡换篇闪烁 0.09s（遮挡式换篇 blink，
+    /// 翻倍即改手感）、解锁星光 0.6s（v32 定版同款）、定位高亮回落 0.6s（lint 放行）。
+    /// 已收口：Toast／灯箱 0.25→normal、引导标题 0.3→normal、九宫格与交叉溶解
+    /// 0.18→micro、拖拽收尾弹簧 0.30→normal、退出闪烁 0.14→micro、新行入场 -24→+8。
+    static let micro: TimeInterval = 0.18
+    static let normal: TimeInterval = 0.26
+    static let screen: TimeInterval = 0.38
+    static let springDamping: CGFloat = 0.7
+    /// 弹簧动画统一入口：与 `UIView.animate(withDuration: normal, delay: 0,
+    /// usingSpringWithDamping: springDamping, initialSpringVelocity: 0,
+    /// options: [], animations:)` 同形；duration／options 不同时作参数传。
+    static func springAnimate(duration: TimeInterval = normal, options: UIView.AnimationOptions = [], animations: @escaping () -> Void, completion: ((Bool) -> Void)? = nil) {
+        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: springDamping, initialSpringVelocity: 0, options: options, animations: animations, completion: completion)
+    }
+    /// 局部状态动效统一时长（规格附录第 3 项已定）：开关、选中等小反馈取 micro。
+    /// 拒绝摇头 0.38s 是拒绝动效、不是局部状态动效，不走本值。
+    static let localStateDuration: TimeInterval = micro
+    /// 通知卡片动画共用缓动曲线（三次贝塞尔 0.32/0.72 → 0.35/1）：错峰入场、
+    /// 卡片展开、收起快照三处共用；曲线一改三处同改，防三段手感分裂。
+    static let cardCurve = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.32, y: 0.72), controlPoint2: CGPoint(x: 0.35, y: 1))
+}
+
+
+/// 116 数据填入动效共享版（Label 文字淡入）：换文字时同值不重播 →
+/// 减动效／未进窗口直设终值 → 否则 alpha 0 再淡入到 1；纯显隐淡入
+/// （无换文字）走同一形状，见 fadeIn。
+enum BearyLabelFade {
+    /// 换文字并淡入：同值不赋值不重播。
+    static func setText(_ text: String?, on label: UILabel, duration: TimeInterval) {
+        guard label.text != text else { return }
+        label.text = text
+        fadeIn(label, duration: duration)
+    }
+
+    /// 纯显隐淡入变体（无换文字）：已可见时不重播，只直设 alpha。
+    static func fadeIn(_ view: UIView, duration: TimeInterval) {
+        guard !UIAccessibility.isReduceMotionEnabled, view.window != nil else {
+            view.alpha = 1
+            return
+        }
+        view.alpha = 0
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+            view.alpha = 1
+        })
+    }
+}
+
+
+/// 键盘遮挡滚动区的共享口径（原 Feedback／Login 两份 keyboardWillShow 近乎逐字相同）：
+/// 先判键盘帧与输入框是否相交，再算重叠 bottom（键盘顶到视图底、扣安全区底），
+/// duration／curve 取通知 userInfo，动画块里同时改 contentInset.bottom 与
+/// verticalScrollIndicatorInsets.bottom。ComposerPickers 的 applyKeyboardFrame 与
+/// EditProfile 的 setEditKeyboardInset 是变体（各留自己的 iPad／滚动部分），不在此合。
+/// 私信页已改走 keyboardLayoutGuide，不动。
+enum KeyboardInset {
+    /// 键盘帧与输入框是否相交（空帧不算相交；浮动键盘停在中部未碰输入框时不垫）。
+    static func overlaps(keyboardFrame: CGRect, inputFrame: CGRect) -> Bool {
+        keyboardFrame.isEmpty == false && keyboardFrame.intersects(inputFrame)
+    }
+
+    /// 键盘与输入框重叠时应垫的 bottom inset；不重叠为 0。
+    /// keyboardFrame／inputFrame 须已转到同一视图坐标（调用方 view.convert）。
+    static func bottom(forKeyboardFrame keyboardFrame: CGRect, inputFrame: CGRect, in view: UIView) -> CGFloat {
+        guard overlaps(keyboardFrame: keyboardFrame, inputFrame: inputFrame) else { return 0 }
+        return max(0, view.bounds.maxY - view.safeAreaInsets.bottom - keyboardFrame.minY)
+    }
+
+    /// 按通知的系统时长／曲线，把 scrollView 两处 bottom inset 改到重叠量；
+    /// inputFrame 为 nil（无当前输入框）时垫 0。additionalAnimations 在同一动画块内跑
+    ///（如登录页把输入框滚到键盘上方 12pt）。
+    static func apply(to scrollView: UIScrollView, keyboardFrame: CGRect, inputFrame: CGRect?, in view: UIView, note: Notification, additionalAnimations: (() -> Void)? = nil) {
+        let bottom = inputFrame.map { Self.bottom(forKeyboardFrame: keyboardFrame, inputFrame: $0, in: view) } ?? 0
+        animate(note: note) {
+            scrollView.contentInset.bottom = bottom
+            scrollView.verticalScrollIndicatorInsets.bottom = bottom
+            additionalAnimations?()
+        }
+    }
+
+    /// 带系统动画的复位（反馈页 keyboardWillHide 同款：时长／曲线取通知）。
+    static func reset(_ scrollView: UIScrollView, note: Notification) {
+        animate(note: note) {
+            scrollView.contentInset.bottom = 0
+            scrollView.verticalScrollIndicatorInsets.bottom = 0
+        }
+    }
+
+    private static func animate(note: Notification, animations: @escaping () -> Void) {
+        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let curveRaw = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
+        UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, UIView.AnimationOptions(rawValue: curveRaw << 16)], animations: animations)
+    }
+}
+
+
+// MARK: - 登录成功／取消收尾共享
+
+/// 登录成功／取消收尾共享（可复用资源第十六批第 5 项）：
+/// 登录页 onLoggedIn 原在四处各写一套同一组收尾——关登录页 →
+/// refreshMe 立新态 → 主线程跑各页后续动作；onCancelled 原在五处各写同一行
+/// （关登录页）。各页差异只在三处，本 helper 不动它们：
+/// - refreshMe 是否等 dismiss 完成再发：设置页／主登录路等，盲盒／许愿墙与 dismiss 并行；
+/// - 邀请绑定 toast 的落点与时机：各页自己的 view／showToast／拼串／暂存；
+/// - 后续动作（loadInitial／补投／意图消费／引导）作闭包传入。
+/// 引导页上的登录变体（presentLoginOverOnboarding）时序不同——dismiss 不播动画、
+/// 先写引导 seen、toast 暂存——不走本 helper 的成功收尾，只取消回调走 cancel(loginVC:)。
+enum BearyLoginFinish {
+    /// 登录成功收尾。followUp 在 refreshMe 回包后主线程跑，两入参为登录页带来的
+    /// 邀请绑定原文与拼好的 toast 文案（无邀请绑定时两入参均为 nil；toast 文案
+    /// 的 Plus 到期日补全在 refreshMe 回包后、currentUser 已立新态时算）。
+    /// loginVC 已释放时只跳过 dismiss，其余三步照走（与原各页 `self?.dismiss` 为
+    /// 空操作时 refreshMe 仍跑一致）。
+    static func finish(
+        loginVC: UIViewController?,
+        referralText: String?,
+        refreshAfterDismiss: Bool = false,
+        followUp: @escaping (_ referralText: String?, _ toastText: String?) -> Void
+    ) {
+        let refresh = {
+            SessionManager.shared.refreshMe { _ in
+                DispatchQueue.main.async {
+                    let toastText: String?
+                    if let text = referralText, !text.isEmpty {
+                        toastText = text
+                    } else {
+                        toastText = nil
+                    }
+                    followUp(referralText, toastText)
+                }
+            }
+        }
+        guard let loginVC = loginVC else {
+            refresh()
+            return
+        }
+        if refreshAfterDismiss {
+            loginVC.dismiss(animated: BearyMotion.animated(true), completion: refresh)
+        } else {
+            loginVC.dismiss(animated: BearyMotion.animated(true), completion: nil)
+            refresh()
+        }
+    }
+
+    /// 登录取消收尾：只关登录页。
+    /// loginVC 已释放时是空操作。
+    static func cancel(loginVC: UIViewController?) {
+        loginVC?.dismiss(animated: BearyMotion.animated(true), completion: nil)
+    }
+}
+
+
+/// 新卡片入场统一配置（审计 r16 第 10 项，Li 定版 2026-11-06，规范 §6）：
+/// 首屏／筛子切换 60ms 步进、8pt 上移；分页追加 30ms 步进、8pt 上移；
+/// motion.normal 0.26s、封顶 0.24s、可交互。广场（BearyFeedViewController.
+/// staggerFadeCells）与时间线（BearyTimelineViewController willDisplay
+/// M2 块）两处共用；减动效时调用方不播。
+/// 分页档 30ms／8pt（2026-11-11 定版）；切日 N3 行仍走
+/// 旧 0.03s／6pt（见时间线 N3 注释），不在本配置内。
+/// 骨架交接：数据到达后骨架 0.26s 交叉溶解淡出，内容随即按首屏档错峰进入。
+enum BearyEntranceConfig {
+    enum Kind {
+        case firstLoad
+        case pagination
+    }
+    static let duration: TimeInterval = BearyMotion.normal
+    static let maxDelay: TimeInterval = 0.24
+    static func delayStep(for kind: Kind) -> TimeInterval {
+        switch kind {
+        case .firstLoad: return 0.06
+        case .pagination: return 0.03
+        }
+    }
+    static func yOffset(for kind: Kind) -> CGFloat {
+        switch kind {
+        case .firstLoad: return 8
+        case .pagination: return 8
+        }
+    }
+    static func delay(for kind: Kind, order: Int) -> TimeInterval {
+        min(Double(order) * delayStep(for: kind), maxDelay)
+    }
+}
+
+
+/// 视口锚点恢复共用数学（可复用资源第十六批第 1 项）：
+/// 详情返回五处（广场／搜索／照片墙／标签／时间线）与重渲染恢复两处
+/// （标签整表 reload、许愿墙）原先各写一套相同的钳制——行顶减视口偏移、
+/// ±1pt 守卫、钳到 [-topInset, max(…, contentSize - bounds + bottomInset)]。
+/// 锚点捕获（首可见行／首可见愿望）与已删回落各留自己的，不进本 helper。
+enum BearyScrollAnchor {
+    /// 行顶放到视口偏移处后的钳制偏移 y。
+    /// - Parameters:
+    ///   - scrollView: 要恢复滚动位置的滚动视图。
+    ///   - rowTop: 行顶在内容坐标系里的 y（tableView rectForRow origin.y／
+    ///     行视图 convert 后 frame.minY／collectionView layoutAttributes frame.minY）。
+    ///   - viewportOffset: 行顶相对视口顶的目标偏移（详情打开时记下的值）。
+    ///   - contentInset: 钳制用的内边距——详情返回传 scrollView.contentInset，
+    ///     重渲染恢复传 scrollView.adjustedContentInset（与原地行为一致）。
+    static func clampedOffsetY(in scrollView: UIScrollView, rowTop: CGFloat, viewportOffset: CGFloat, contentInset: UIEdgeInsets) -> CGFloat {
+        let targetY = rowTop - viewportOffset
+        let minY = -contentInset.top
+        let maxY = max(minY, scrollView.contentSize.height - scrollView.bounds.height + contentInset.bottom)
+        return min(max(targetY, minY), maxY)
+    }
+
+    /// 详情关闭时把该行放回打开时的视口位置；已在原位（±1pt）时不动（x 置 0）。
+    static func restoreDetailReturn(in scrollView: UIScrollView, rowTop: CGFloat, viewportOffset: CGFloat) {
+        let targetY = rowTop - viewportOffset
+        guard abs(targetY - scrollView.contentOffset.y) >= 1 else { return }
+        scrollView.contentOffset = CGPoint(x: 0, y: clampedOffsetY(in: scrollView, rowTop: rowTop, viewportOffset: viewportOffset, contentInset: scrollView.contentInset))
+    }
+}
+
+
+// MARK: - Sheet/居中模态统一口径（B 批）
+
+/// 底 sheet 与居中模态的共享 chrome：顶部圆角固定 38pt（2026-11-30 Li 定，Threads 实测值）、抓手 40×4（顶距 10、圆角 2）、
+/// 遮罩 scrim 0.45。B 批前四处各写各的数值（恰好同值），改一处即全跟走，防再分裂。
+/// 2026-10-28 Li 令：回应 Sheet 与草稿箱 Sheet 统一走本 chrome（此前草稿箱遮罩全透明、
+/// 回应 Sheet 圆角 22 / 抓手 38×4 的例外一律撤销）；遮罩出现时 0.26s 淡入。
+/// 注意：CenteredModal 旧值 UIColor(white: 0, alpha: 0.45) 与 scrimColor 等值
+/// （scrim 本就是 white 0，withAlphaComponent 只换 alpha），改写后视觉不变。
+/// 面板阴影（2026-11-01 清理批：此前各面板自写两组数值，现统一于此，视觉不变）：
+/// 底 sheet（手机布局、Composer 底 sheet、草稿箱 sheet）0.22 / radius 16 / offset (0, -12)。
+/// CALayer radius 取 CSS blur 一半（网页 32 → 16），不要照 CSS 值直写。
+/// 注意（2026-11-02 样式定版第 2 组，Li 定）：旧 0.30 / radius 30 / offset (0, 24) 档
+/// 已废弃并删除——@ 选人 iPad 卡片改走 raised（BearyShadow.applyRaised），
+/// 草稿箱 sheet 改走底 sheet 档；居中卡片此前已走 raised（见 BearyCenteredModal），不变。
+enum BearySheetChrome {
+    /// 底 sheet 顶圆角跟屏幕圆角一致（2026-12-08 Li 定，推翻 2026-11-30 Threads 38pt
+    /// 定版；2026-11-27“跟屏幕圆角一致”口径恢复）。值按机型查表，
+    /// 见 BearyScreenCornerRadius（iPhone 17 Pro 62pt，查不到的机型回落 38pt）。
+    static var topCornerRadius: CGFloat { BearyScreenCornerRadius.current }
+
+    static let grabberWidth: CGFloat = 40
+    static let grabberHeight: CGFloat = 4
+    static let grabberTop: CGFloat = 10
+    static let grabberCornerRadius: CGFloat = 2
+    /// 列表式底部 sheet 统一间距（2026-11-18 定，时间线筛选 sheet 起，见规范 §1）：
+    /// 行上下内边距 8、顶留白 6、底留白 10、行内元素间距 8、无分隔线。
+    /// 只适用于纯选项列表型 sheet（时间线筛选、标签、快照、上传方式、@ 选人）；
+    /// 抓手本身仍走 grabberTop 10 的通用 chrome——列表 sheet 的顶留白 6
+    /// 指抓手到 sheet 顶边的距离，调用方按本值约束抓手顶，不改 grabberTop。
+    static let listRowVerticalPadding: CGFloat = 8
+    static let listTopPadding: CGFloat = 6
+    static let listBottomPadding: CGFloat = 10
+    static let listRowElementSpacing: CGFloat = 8
+    static let scrimAlpha: CGFloat = 0.45
+    static var scrimColor: UIColor { BearyColors.scrim.withAlphaComponent(scrimAlpha) }
+    static var shadowColor: CGColor { UIColor.black.cgColor }
+}
+
+
+// MARK: - sheet 内滚动视图钉位（第九遍扫查第 3 条）
+
+/// sheet 内滚动视图的标准钉位（原 Input／Location／Tag／Announcement 四份逐字相同）：
+/// scrollView 上／左／右钉容器 view、底边取调用方传入的约束；内容列上／下／左／右钉
+/// scrollView 的 contentLayoutGuide、宽钉 frameLayoutGuide。
+/// 底边由调用方传入——贴按钮组顶边的三处（Input／Tag／Announcement）带 999 优先级
+/// （容器封顶压短时先断底边、保按钮可见），LocationPicker 直钉 view.bottom。
+/// 只收钉位，不动各页抓手／标题等其余约束。
+enum SheetScrollPin {
+    static func pin(scrollView: UIScrollView, contentView: UIView, in container: UIView, bottom: NSLayoutConstraint) {
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: container.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            bottom,
+
+            contentView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            contentView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            contentView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            contentView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            contentView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+        ])
+    }
+}
+
+
+// MARK: - 抓手拖动统一口径（2026-10-30 抓手批）
+
+/// 抓手热区透传视图：透明覆盖在抓手行上方时，只把 passthroughView
+/// （如右上角关闭钮）那一块的触摸放过去，其余触摸归自己（挂在其上的
+/// pan 手势接管）。视觉不动：本视图自身不画任何东西。
+final class BearyGrabHitView: UIView {
+    weak var passthroughView: UIView?
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if let target = passthroughView, let parent = superview {
+            let pointInParent = convert(point, to: parent)
+            if target.frame.contains(pointInParent) { return nil }
+        }
+        return super.hitTest(point, with: event)
+    }
+}
+
+
+/// 审计第 9 项：滚动取消共享类——抽取首页（BearyFeedTableView）、个人页
+/// （BearyProfileTableView）已有的滚动取消策略。背景：滚动容器 delaysContentTouches=false 时，UIKit 默认
+/// touchesShouldCancel 对 UIControl 返回 false，从按钮上起滑时按钮会一直占住
+/// 触摸、滚动视图抢不到 pan；返回 true 则拖动时按钮收到 touchCancel（各页已有的
+/// touchCancel 回弹/复位照常走），点按不动仍走 touchUpInside。
+/// 普通按钮一律取消；输入框（UITextField/UITextView）保留各自处理（不取消，
+/// 避免打断光标/选区/键盘交互——搜索页与选人页的输入框本就不在滚动区内，
+/// 此处是防御性口径，防以后移入滚动区时行为突变）；其余控件走系统默认。
+final class BearyCancellableScrollView: UIScrollView {
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        if view is UITextField || view is UITextView { return false }
+        if view is UIButton { return true }
+        return super.touchesShouldCancel(in: view)
+    }
+}
+
+
+/// 抓手跟手位移统一口径：下滑 80pt 以内原样跟手，超过 80pt 后阻尼渐增
+///（橡皮筋：多拖的距离按渐减比例跟进，拖得越远、单位距离跟进越少，
+/// 额外跟进量封顶约 120pt；2026-11-17 Li 定，弹窗拒绝手感统一——
+/// 拉抓手要有阻力感）；上滑不动（不扩高、不关闭、也不上浮，弹窗始终贴底，
+/// 往上拉底部不再空出来）。
+/// 2026-11-19 改：此前上滑按 0.25 阻尼跟手微移、上限 24pt，弹窗上浮脱底、
+/// 底部露出一截遮罩后页面，Li 截图报“往上拉时底部会空出来”。
+enum BearySheetDrag {
+    /// 下滑关闭阈值（规范 §6：拖动关闭统一位移 ＞80pt，与
+    /// BearyBottomSheet.dismissDistance 同值）。
+    static let dismissDistance: CGFloat = 80
+    /// 超阈值橡皮筋常数：超过 80pt 后额外跟进量 = 120x／(120＋x)，
+    /// x 为超阈值多拖的距离；x 越大、单位距离跟进越少，额外跟进渐近 120pt。
+    static let overshootRubberBand: CGFloat = 120
+
+    static func offset(for translationY: CGFloat) -> CGFloat {
+        if translationY >= 0 {
+            if translationY <= dismissDistance { return translationY }
+            let extra = translationY - dismissDistance
+            return dismissDistance + overshootRubberBand * extra / (overshootRubberBand + extra)
+        }
+        return 0
+    }
+
+    /// 审计第 14 项：拖动进度到遮罩透明度的统一映射——与登录弹窗
+    /// （BearyLoginSheet 抓手拖动）原口径一致：下滑位移占
+    /// 面板高比例线性变淡，上滑/未拖动时保持 1；面板高 ≤0 时返回 1，
+    /// 避免除零。拖动面板的各处 .changed 与取消恢复均走此函数。
+    static func scrimAlpha(forDragOffset offset: CGFloat, sheetHeight: CGFloat) -> CGFloat {
+        guard sheetHeight > 0 else { return 1 }
+        return max(0, 1 - max(0, offset) / sheetHeight)
+    }
+
+    /// 拖拽收尾统一弹簧初速度（规格 §6：快甩松手把手势结束速度归一化后传
+    /// initialSpringVelocity，慢拖为 0）：回弹从 offset 回 0，动画方向与拖动
+    /// 方向相反，故沿动画方向的速度为 -velocity，再按行程归一化（UIKit 口径：
+    /// 1.0 = 一秒走完全部行程）；慢拖速度小、算出值自然接近 0；行程 ≤1pt
+    /// 时归 0；行程极小而速度大时封顶 ±2，防弹簧冲过头。取消/失败无有效
+    /// 松手速度，调用方传 0。
+    static func restoreSpringVelocity(velocity: CGFloat, offset: CGFloat) -> CGFloat {
+        guard abs(offset) > 1 else { return 0 }
+        return max(-2, min(2, -velocity / offset))
+    }
+}
+
+
+// MARK: - 液态玻璃（与 SceneDelegate.makeGlassView 同配方，勿另起 tint）
+
+/// 玻璃适用范围 Token（视觉清单第 12 项）：系统材质（UIGlassEffect /
+/// systemMaterial 降级）只允许在栏与菜单区域使用——顶栏、底栏衬底、顶栏内
+/// 登录 pill、菜单卡（BearyGlass.effectView）、私信聊天页输入条＋输入框盒子
+/// （Li 2026-11-30 定：跟 Muse 输入栏一样的系统液态玻璃；条整条玻璃、
+/// 盒子另落一块玻璃，列表从条底伸上来透出来）——以及底部弹窗（Li 2026-11-25 新定：
+/// 底部弹窗要不带颜色的液态玻璃效果，覆盖本条对弹窗的限制；2026-11-27 修：
+/// 弹窗背板改走 .systemUltraThinMaterial（无色、无亮面），盖住系统液态玻璃
+/// 自带的颜色与上下亮边，见 BearySystemSheet.installGlassBackdrop）。
+/// 其余窗口 / 弹窗 / Toast / 浮动按钮
+/// 一律不用系统材质，改走实色底（见各调用点注释）。
+/// 注意：本令推翻 Li 2026-10-26“所有窗口弹窗与全 App 按钮都用官方玻璃”
+/// 的旧令，可逆——恢复旧令 = 把本支删掉的玻璃背板原样贴回（见 PR 描述清单）。
+/// 本 Token 为口径声明 + 调用点收敛，不拦编译；新增玻璃调用点须先对上本表。
+/// 玻璃配方唯一口径：iOS 26+ 为 UIGlassEffect，低版本降级系统毛玻璃；
+/// tint 只用两档：中性 bg 52%（与顶栏/底栏同款）、主操作橙（顶栏登录 pill 同款）。
+/// SceneDelegate.makeGlassView 与本 helper 同配方，调用点按需任选其一，不新增配方。
+/// 部署目标 iOS 15.0：分支内 #available 兜底，不抬部署目标，不引新依赖。
+/// 例外（Li 2026-11-02 批准）：登录底 sheet 弹窗（BearyLoginSheet）是最早一例，
+/// 用本配方中性玻璃（顶栏同款）；2026-11-25 起该口径扩至全部底部弹窗。
+/// 不要把底部弹窗的玻璃“统一”回实色底，其余窗口/弹窗仍走实色底。
+enum BearyGlass {
+    static func effectView(tint: UIColor? = nil) -> UIVisualEffectView {
+        // M1+M8 减弱透明度：回退实色——有 tint 时取 tint 的不透明版
+        //（栏＝实色 bg＝surface0；登录 pill＝实色 ink），无 tint 时取 surface1；
+        // UIVisualEffectView(effect: nil) 只剩 contentView 实色底，不再模糊。
+        if UIAccessibility.isReduceTransparencyEnabled {
+            let view = UIVisualEffectView(effect: nil)
+            if let tint = tint {
+                view.contentView.backgroundColor = UIColor { t in tint.resolvedColor(with: t).withAlphaComponent(1) }
+            } else {
+                view.contentView.backgroundColor = BearyColors.surface1
+            }
+            view.isUserInteractionEnabled = false
+            return view
+        }
+        let view: UIVisualEffectView
+        if #available(iOS 26.0, *) {
+            let effect = UIGlassEffect()
+            effect.tintColor = tint
+            view = UIVisualEffectView(effect: effect)
+        } else {
+            view = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+            view.contentView.backgroundColor = tint
+        }
+        // 撤回批（2026-10-27，76 包死钮根因）：UIVisualEffectView 默认可交互，命中测试
+        // 落在玻璃层上即吞掉触摸；经此 helper 出来的玻璃一律只做视觉（栏衬底与栏内按钮玻璃），
+        // 触摸由上层内容/按钮本体接管，故永不参与触摸。
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    /// 中性玻璃 tint：bg 52%（顶栏/底栏同款）。
+    static var neutralTint: UIColor { BearyColors.alpha(BearyColors.bg, 0.52) }
+}
+
+
+/// 渐进模糊（规范 §6 滚动交界）：毛玻璃＋渐变遮罩，模糊从贴体处最强、向内容方向渐弱至透明。
+/// 强度取轻量（超薄材质，内容隐约可见、不断层；2026-11-19 起不用液态玻璃——
+/// 无 tint 的 UIGlassEffect 在深色下自带亮面、整条垫片泛白，见本类 init 注释）。
+/// 现行只剩底栏一处垫片（.up）：自屏幕底缘向上整高平滑渐变，底部满强度、顶端完全透明
+/// （2026-11-14 Li 定；此前满强度保持到距顶边 12pt 处再淡，整块均匀厚模糊，见 #903）。
+/// 其余 10 处垫片已随 125 移除，不再新增。
+/// 垫片永不拦截触摸（与 BearyGlass 同口径）；遮罩只用白／透明，不缓存主题色；
+/// 尺寸变化（转屏／大字号）时 layoutSubviews 重算遮罩，不依赖调用点手动刷新。
+/// 124 实证（iOS 27 真机）：渐变遮罩绝不能直接挂毛玻璃自己身上——layer.mask 不裁
+/// UIVisualEffectView 的 backdrop 模糊，垫片整块硬边显示（顶栏条／底栏条／FAB 方块）；
+/// 本类改普通容器包毛玻璃、遮罩挂容器层上，容器遮罩裁的是合成后的整棵子树，渐变才生效。
+enum BearyProgressiveBlur {
+    /// 垫片顶缘在衬底顶沿上方的距离（规范 8–20pt，统一取 12）；不再是渐变带宽——
+    /// 渐变现为整高平滑过渡（2026-11-14 Li 定）。
+    static let band: CGFloat = 12
+
+    enum Fade {
+        /// 贴体边在下、向上方内容渐弱（底栏的上沿）。现行唯一方向。
+        case up
+    }
+
+    static func pad(fade: Fade) -> BearyProgressiveBlurView {
+        BearyProgressiveBlurView(fade: fade)
+    }
+}
+
+
+/// 渐进模糊垫片：普通容器 UIView 包一层毛玻璃，渐变遮罩挂容器层上。
+/// 结构不可改回毛玻璃子类（见上方 124 实证：遮罩挂毛玻璃身上不生效）。
+final class BearyProgressiveBlurView: UIView {
+    let fade: BearyProgressiveBlur.Fade
+    private let maskLayer = CAGradientLayer()
+    private let effectView: UIVisualEffectView
+
+    init(fade: BearyProgressiveBlur.Fade) {
+        self.fade = fade
+        // 2026-11-19 Li 定：垫片只要纯渐变模糊、不带任何颜色。
+        // 无 tint 的 UIGlassEffect 在深色下自带亮面、整条垫片泛白（iOS 27 实机），
+        // 故全版本统一用 .systemUltraThinMaterial（随深浅自适应、无 tint、无亮面），
+        // 与低版本分支及 init(coder:) 同口径；渐变遮罩与强度口径不动。
+        let effectView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        effectView.isUserInteractionEnabled = false
+        self.effectView = effectView
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        pinEffectView()
+        layer.mask = maskLayer
+    }
+
+    required init?(coder: NSCoder) {
+        self.fade = .up
+        let effectView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        effectView.isUserInteractionEnabled = false
+        self.effectView = effectView
+        super.init(coder: coder)
+        isUserInteractionEnabled = false
+        pinEffectView()
+        layer.mask = maskLayer
+    }
+
+    private func pinEffectView() {
+        addSubview(effectView)
+        effectView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            effectView.topAnchor.constraint(equalTo: topAnchor),
+            effectView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            effectView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            effectView.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let size = bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        maskLayer.frame = bounds
+        // 2026-11-14 Li 定：整高平滑渐变——底部满强度、向上渐弱、顶端完全透明；
+        // 不再满强度保持到顶边 12pt 处再淡（那版整块均匀厚模糊，见 #903）。
+        maskLayer.colors = [UIColor.white.cgColor, UIColor.clear.cgColor]
+        maskLayer.locations = [0, 1]
+        switch fade {
+        case .up:
+            maskLayer.type = .axial
+            maskLayer.startPoint = CGPoint(x: 0.5, y: 1)
+            maskLayer.endPoint = CGPoint(x: 0.5, y: 0)
+        }
+    }
+}
+
+
+/// 玻璃按钮：BearyHit44Button + 背部玻璃底。只换按钮底质，不动图标/文字/尺寸/44pt 热区；
+/// 点亮色、描边、边框等上层样式一律不动。圆角取半高（44×44 图标钮为圆、宽钮为 pill 形，与预览一致）。
+/// 玻璃视图插在 index 0，位于 imageView/titleLabel 之下；backgroundColor 必须保持 clear，
+/// 否则实色底会盖住玻璃——转换点须同步把原实色底改 clear（边框/描边不动）。
+/// 范围（视觉清单第 12 项）：本类只允许用在栏内按钮，唯一调用点是顶栏登录 pill；
+/// 页内按钮一律不用本类（不用系统材质），不要再把它推广到全 App 按钮。
+/// UIButton(type:) 在子类上调用仍走本类实例，现有 BearyHit44Button(type:) 调用点只改类名即可。
+final class BearyGlassButton: BearyHit44Button {
+    private var glassView: UIVisualEffectView?
+
+    /// 玻璃 tint：默认中性 bg 52%；顶栏登录 pill 置 BearyColors.ink（2026-11-04 黑白灰，橙玻璃已删）。
+    var glassTint: UIColor? = BearyGlass.neutralTint {
+        didSet { rebuildGlass() }
+    }
+
+    private func rebuildGlass() {
+        glassView?.removeFromSuperview()
+        let gv = BearyGlass.effectView(tint: glassTint)
+        gv.translatesAutoresizingMaskIntoConstraints = false
+        insertSubview(gv, at: 0)
+        NSLayoutConstraint.activate([
+            gv.topAnchor.constraint(equalTo: topAnchor),
+            gv.bottomAnchor.constraint(equalTo: bottomAnchor),
+            gv.leadingAnchor.constraint(equalTo: leadingAnchor),
+            gv.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        glassView = gv
+        setNeedsLayout()
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        rebuildGlass()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        backgroundColor = .clear
+        rebuildGlass()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        glassView?.layer.cornerRadius = bounds.height / 2
+        glassView?.clipsToBounds = true
+    }
+}
+
+
+// MARK: - 44pt 热区（B 组：只扩触摸帧，视觉帧一律不动）
+// 口径（规格附录第 7 项已定）：默认优先扩到 44；排得很密的场景可例外不扩，
+// 但默认仍扩到 44。扩热区逻辑本身不动。
+// BearyHit44Button / BearyHit44SegmentedControl：point(inside:) 向外扩到至少 44x44，
+// 小于 44 的轴按 (44-边长)/2 向两侧扩，已达 44 的轴不扩；不改约束、不改图标、不改布局。
+// 先例：SceneDelegate 的 BearyHitExpandingButton（32 视觉扩 4pt 至 40）；本类是其通用版。
+// final 已摘：BearyGlassButton 继承此类（玻璃批 CI 报错 inheritance from a final class 的修法；除继承外无其他影响）。
+class BearyHit44Button: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let dx: CGFloat = bounds.width < 44 ? (44 - bounds.width) / 2 : 0
+        let dy: CGFloat = bounds.height < 44 ? (44 - bounds.height) / 2 : 0
+        if dx == 0 && dy == 0 { return super.point(inside: point, with: event) }
+        return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
+    }
+}
+
+
+final class BearyHit44SegmentedControl: UISegmentedControl {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let dx: CGFloat = bounds.width < 44 ? (44 - bounds.width) / 2 : 0
+        let dy: CGFloat = bounds.height < 44 ? (44 - bounds.height) / 2 : 0
+        if dx == 0 && dy == 0 { return super.point(inside: point, with: event) }
+        return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
+    }
+
+    /// 底栏填色跟滑块（Li 2026-11-28 定）：手指在栏上拖动时的实时 x（控件坐标），
+    /// 供 SceneDelegate 让填色跟着滑块走；手指离开／取消时回 nil（滑块回到已选段）。
+    /// 只上报位置，不改控件自身的触摸与选中行为（super 照常调）；默认 nil，别的
+    /// 调用点（如首页“广场／正在关注”分段器）不受影响。
+    var trackingXChanged: ((CGFloat?) -> Void)?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        if let x = touches.first?.location(in: self).x { trackingXChanged?(x) }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesMoved(touches, with: event)
+        if let x = touches.first?.location(in: self).x { trackingXChanged?(x) }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        trackingXChanged?(nil)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        trackingXChanged?(nil)
+    }
+
+    /// 重拍回调：点按已选段抬起时触发，传抬起落点的段号。
+    /// 底栏重拍走这条——与 valueChanged 同一条 UIControl 触摸管线
+    ///（beginTracking/endTracking），不依赖分段器上的 UITapGestureRecognizer
+    /// 与 .touchDown 事件：分段器默认点按动作会抢手势识别、且不发 .touchDown
+    ///（见 SceneDelegate bottomSegmentChanged 的 W6 注释），#457 起挂在分段器
+    /// 上的那只重拍手势在真机上从不触发，touchDown 快照恒为 -1、守卫恒失败，
+    /// 重拍自上线起就没通过。未设回调时（首页顶栏分段器）行为与原来完全一致。
+    var onRetapCurrentSegment: ((Int) -> Void)?
+    private var retapTouchDownIndex: Int = -1
+    private var retapTouchDownLocation: CGPoint = .zero
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        retapTouchDownIndex = selectedSegmentIndex
+        retapTouchDownLocation = touch.location(in: self)
+        return super.beginTracking(touch, with: event)
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        super.endTracking(touch, with: event)
+        guard let touch = touch else { return }
+        let location = touch.location(in: self)
+        guard bounds.width > 0, bounds.contains(location) else { return }
+        // 只认点按：抬起位置离按下位置超过 10pt 视为拖动，不算重拍
+        //（与 UITapGestureRecognizer 的位移容差同口径）。
+        guard abs(location.x - retapTouchDownLocation.x) <= 10,
+              abs(location.y - retapTouchDownLocation.y) <= 10 else { return }
+        let count = max(1, numberOfSegments)
+        let segmentWidth = bounds.width / CGFloat(count)
+        let tapped = min(count - 1, max(0, Int(location.x / segmentWidth)))
+        guard tapped == retapTouchDownIndex else { return }
+        onRetapCurrentSegment?(tapped)
+    }
+
+    override func cancelTracking(with event: UIEvent?) {
+        super.cancelTracking(with: event)
+        retapTouchDownIndex = -1
+    }
+}

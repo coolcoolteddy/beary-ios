@@ -1,0 +1,338 @@
+import UIKit
+import Network
+
+// O-2 拆分：离线连接与 outbox／网络可达性（自 BearyNativeCommon.swift 纯搬移，零行为变化）
+
+
+// MARK: - 离线连接状态与离线 outbox（数据同步审阅 #3）
+// 幂等开关类（赞／藏／关注／置顶）在无网时落盘排队、联网后只发最后一次；
+// 非幂等（删除／改资料）不进队，调用点直接 toast「无网络」且不改界面。
+// 预检（isOffline）只是快路：监控首报到达前、或在途中断网时，
+// 仍由各写点失败分支的 .network 分流兜底进队。
+
+/// NWPathMonitor 驱动的在线状态：只在主线程读写；首次 path 回调前按在线算
+/// （监控通常立即回第一次 path；误判由在途 .network 分流兜底）。
+enum BearyConnectivity {
+    private static let monitor = NWPathMonitor()
+    private static var started = false
+    private static var offline = false
+    /// 首报是否已到；未到前按弱网保守处理（只拉缩略图），
+    /// 与图片预热口径一致：绝不在 monitor 首报前按 Wi-Fi 放量。
+    private static var pathKnown = false
+    private static var onWiFi = false
+    /// 低数据模式（isConstrained）：系统级省流信号，Wi-Fi 下也按弱网算。
+    private static var constrained = false
+    /// 离线→在线时回调一次（供 outbox 补发）；在线→离线不回调。
+    static var onBecameOnline: (() -> Void)?
+
+    static var isOffline: Bool {
+        startIfNeeded()
+        return offline
+    }
+
+    /// 弱网档：蜂窝、低数据模式、离线，或首报未到。只按系统信号分档，
+    /// 不自己测速；只影响列表/详情的图片档位，点开大图仍拉原图。
+    static var isWeakNetwork: Bool {
+        startIfNeeded()
+        return offline || !pathKnown || !onWiFi || constrained
+    }
+
+    /// 列表/详情是否只拉缩略图：流量节省程序开，或当前网络是弱网档，
+    /// 或高画质图片设置不允许在当前网络拉原图。弱网档优先于该设置。
+    static var shouldLoadThumbnailOnly: Bool {
+        BearyDataSaver.isEnabled || isWeakNetwork || !BearyHiResImagePolicy.allowsOriginalOnCurrentNetwork
+    }
+
+    static func startIfNeeded() {
+        guard !started else { return }
+        started = true
+        monitor.pathUpdateHandler = { path in
+            DispatchQueue.main.async {
+                let nowOffline = path.status != .satisfied
+                let wasOffline = offline
+                offline = nowOffline
+                pathKnown = true
+                onWiFi = path.usesInterfaceType(.wifi)
+                constrained = path.isConstrained
+                if wasOffline && !nowOffline {
+                    onBecameOnline?()
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "beary.connectivity"))
+    }
+}
+
+
+/// 离线 outbox：幂等开关类写意图的持久队列。
+/// 文件 beary_offline_outbox_<accountId>.json，Application Support 目录，
+/// DM 待发同款落盘口径（整文件 JSON、原子写）；同键只留最后一次
+/// （key = kind + entryId／userId）。文件损坏时丢弃旧队、不阻塞。
+/// 补发：在线变化或回前台时触发；逐条串行；收到任何服务端回包（成功或
+/// HTTP／业务失败）即删条、继续下一条——服务端已裁决，重试无意义，
+/// 界面以下次拉取为准对齐；只有传输层失败（.network）才保留并停链等下次。
+enum BearyOfflineOutbox {
+    struct QueuedWrite: Codable {
+        var kind: String // like / follow / pin
+        var entryId: String?
+        var userId: Int?
+        var liked: Bool?
+        var followTarget: String? // following / mutual / followedBy / none
+        var pinned: Bool?
+        var enqueuedAtMs: Int
+    }
+
+    private enum FlushOutcome {
+        case drop // 删条，继续下一条
+        case keepStop // 保留，停链
+    }
+
+    private static var flushing = false
+
+    /// 冷启动接线（SceneDelegate willConnectTo 调一次）：起监控，
+    /// 离线→在线时自动补发。
+    static func start() {
+        BearyConnectivity.onBecameOnline = { BearyOfflineOutbox.flush() }
+        BearyConnectivity.startIfNeeded()
+    }
+
+    static func enqueueLike(entryId: String, liked: Bool) {
+        enqueue(QueuedWrite(kind: "like", entryId: entryId, userId: nil, liked: liked, followTarget: nil, pinned: nil, enqueuedAtMs: nowMs()))
+    }
+
+    static func enqueuePin(entryId: String, pinned: Bool) {
+        enqueue(QueuedWrite(kind: "pin", entryId: entryId, userId: nil, liked: nil, followTarget: nil, pinned: pinned, enqueuedAtMs: nowMs()))
+    }
+
+    static func flush() {
+        guard !flushing else { return }
+        guard !BearyConnectivity.isOffline,
+              let accountId = SessionManager.shared.currentUser?.id else { return }
+        let list = load(accountId: accountId)
+        guard !list.isEmpty else { return }
+        flushing = true
+        flushNext(list, accountId: accountId)
+    }
+
+    // MARK: - 内部
+
+    private static func nowMs() -> Int {
+        Int(Date().timeIntervalSince1970 * 1000)
+    }
+
+    private static func key(of write: QueuedWrite) -> String {
+        if let entryId = write.entryId { return write.kind + ":" + entryId }
+        if let userId = write.userId { return write.kind + ":u\(userId)" }
+        return write.kind
+    }
+
+    private static func fileURL(accountId: Int) -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        if !FileManager.default.fileExists(atPath: base.path) {
+            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
+        }
+        return base.appendingPathComponent("beary_offline_outbox_\(accountId).json")
+    }
+
+    private static func load(accountId: Int) -> [QueuedWrite] {
+        guard let url = fileURL(accountId: accountId),
+              let data = try? Data(contentsOf: url),
+              let list = try? JSONDecoder().decode([QueuedWrite].self, from: data) else { return [] }
+        return list
+    }
+
+    private static func save(_ list: [QueuedWrite], accountId: Int) {
+        guard let url = fileURL(accountId: accountId),
+              let data = try? JSONEncoder().encode(list) else { return }
+        let tmp = url.appendingPathExtension("tmp")
+        do {
+            try data.write(to: tmp, options: .atomic)
+            if FileManager.default.fileExists(atPath: url.path) {
+                _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
+            } else {
+                try FileManager.default.moveItem(at: tmp, to: url)
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: tmp)
+        }
+    }
+
+    private static func enqueue(_ write: QueuedWrite) {
+        guard let accountId = SessionManager.shared.currentUser?.id else { return }
+        var list = load(accountId: accountId)
+        list.removeAll(where: { key(of: $0) == key(of: write) })
+        list.append(write)
+        save(list, accountId: accountId)
+    }
+
+    private static func remove(_ write: QueuedWrite, accountId: Int) {
+        var list = load(accountId: accountId)
+        list.removeAll(where: { key(of: $0) == key(of: write) })
+        save(list, accountId: accountId)
+    }
+
+    /// 逐条串行补发：remain 按入队时间排序。
+    private static func flushNext(_ remain: [QueuedWrite], accountId: Int) {
+        guard let first = remain.first else {
+            flushing = false
+            return
+        }
+        let rest = Array(remain.dropFirst())
+        send(first) { outcome in
+            DispatchQueue.main.async {
+                switch outcome {
+                case .drop:
+                    remove(first, accountId: accountId)
+                    flushNext(rest, accountId: accountId)
+                case .keepStop:
+                    flushing = false
+                }
+            }
+        }
+    }
+
+    /// 发一条：任何服务端回包（成功或 HTTP／业务失败）都算已裁决→删条；
+    /// 只有传输层失败（.network）保留→停链等下次。
+    private static func send(_ write: QueuedWrite, completion: @escaping (FlushOutcome) -> Void) {
+        switch write.kind {
+        case "like":
+            guard let entryId = write.entryId, let liked = write.liked else { completion(.drop); return }
+            BearyAPI.shared.toggleLike(id: entryId, liked: liked) { result in
+                completion(outcome(of: result))
+            }
+        case "pin":
+            guard let entryId = write.entryId, let pinned = write.pinned else { completion(.drop); return }
+            if pinned {
+                BearyAPI.shared.pinEntry(id: entryId) { result in completion(outcome(of: result)) }
+            } else {
+                BearyAPI.shared.unpinEntry(id: entryId) { result in completion(outcome(of: result)) }
+            }
+        default:
+            completion(.drop)
+        }
+    }
+
+    private static func outcome<T>(of result: Result<T, APIError>) -> FlushOutcome {
+        switch result {
+        case .success: return .drop
+        case .failure(let err):
+            if case .network = err { return .keepStop }
+            return .drop
+        }
+    }
+}
+
+
+
+// MARK: - 回滚前复核（数据同步审阅 #6）
+// 乐观写失败后、回滚前拉一次实体：若服务端态等于用户意图，说明写操作
+// 其实已落地（回包丢了、或另一设备已按同一意图写过），静默保留成功态，
+// 不回滚、不提示；否则按原样回滚＋失败反馈。只用于非 401 失败；
+// 401 走登录门，不复核。复核本身失败（拉取失败、或服务端态不等于意图）
+// 一律走回滚分支，不多弹提示。
+enum BearyRollbackRefetch {
+    /// fetch 拉实体；matches 判断服务端态是否等于用户意图。
+    /// 相等时 completion 带服务端值（调用点静默保留成功态）；
+    /// 否则 completion 带 nil（调用点按原样回滚＋失败反馈）。
+    static func refetch<T>(fetch: @escaping (@escaping (Result<T, APIError>) -> Void) -> Void,
+                           matches: @escaping (T) -> Bool,
+                           completion: @escaping (T?) -> Void) {
+        fetch { result in
+            DispatchQueue.main.async {
+                if case .success(let value) = result, matches(value) {
+                    completion(value)
+                } else {
+                    completion(nil)
+                }
+            }
+        }
+    }
+}
+
+
+// MARK: - App 级网络可达性（P0-3：从 BearyImagePrefetcher 抽取的共享入口）
+
+/// App 级网络可达性：全 App 共用的一份 NWPathMonitor（此前只活在
+/// BearyImagePrefetcher 里；各处自起 monitor 会重复监听、首报口径分裂）。
+/// 唯一事实源：isOnline、isPathKnown、isConstrained、isWiFi 均由同一份
+/// path 快照导出；变化时主队列发 bearyReachabilityDidChange，
+/// userInfo 带 isOnline。
+/// 首报前口径：isOnline 初值 true——未确认前不报离线，离线横幅只在首报
+/// 确认不通后才出现，不闪一下；预取预算仍按“未知即零”算（见
+/// BearyImagePrefetcher，与抽取前一致），两者不共用初值。
+/// retryOnceWhenOnline 是“失败首拉联网重试一次”的唯一入口：已在线且
+/// 首报已到时下一 runloop 跑一次；离线或首报未到时排队，等下一次回到
+/// 在线才跑一次，跑完即弃，永不重复。
+final class BearyReachability {
+    static let shared = BearyReachability()
+
+    private let lock = NSLock()
+    private var monitor: NWPathMonitor?
+    private var monitorStarted = false
+    private var pendingRetries: [() -> Void] = []
+    private let queue = DispatchQueue(label: "com.beary.reachability", qos: .utility)
+
+    /// 首报未到前为 true：不误报离线。首报后按 path.status 实况。
+    private(set) var isOnline = true
+    /// 首报是否已到。首报前预取预算为零、重试排队，均以此为准。
+    private(set) var isPathKnown = false
+    /// 低数据模式：仍算在线（横幅不出现），只影响预取预算。
+    private(set) var isConstrained = false
+    /// 当前路径是否走 Wi-Fi（预取预算分档用）。
+    private(set) var isWiFi = false
+
+    private init() {}
+
+    /// 幂等启动：App 启动（SceneDelegate）与首次预取（BearyImagePrefetcher）
+    /// 谁先到谁启动，只起一份 monitor。
+    func start() {
+        lock.lock()
+        let started = monitorStarted
+        lock.unlock()
+        if started { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            guard let self = self else { return }
+            self.lock.lock()
+            self.isPathKnown = true
+            let online = path.status == .satisfied
+            self.isOnline = online
+            self.isConstrained = path.isConstrained
+            self.isWiFi = path.usesInterfaceType(.wifi)
+            // 回到在线才放行排队重试：离线期间的排队项至此一次清掉，
+            // 不再留到下一次；在线首报同样触发（冷启动首报未到前排队的重试）。
+            let retries = online ? self.pendingRetries : []
+            if online { self.pendingRetries = [] }
+            self.lock.unlock()
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .bearyReachabilityDidChange, object: self, userInfo: ["isOnline": online])
+                for retry in retries { retry() }
+            }
+        }
+        monitor.start(queue: queue)
+        lock.lock()
+        self.monitor = monitor
+        monitorStarted = true
+        lock.unlock()
+    }
+
+    /// 失败首拉的联网重试一次（P0-3）：work 恒在主队列跑一次。
+    /// 已在线（且首报已到）时下一 runloop 即跑；离线或首报未到时排队，
+    /// 等下一次回到在线才跑，跑完即弃；多次注册各跑一次，调用方自己
+    /// 用标志位保证每轮失败只注册一次。
+    func retryOnceWhenOnline(_ work: @escaping () -> Void) {
+        lock.lock()
+        let known = isPathKnown
+        let online = isOnline
+        if known && online {
+            lock.unlock()
+            DispatchQueue.main.async { work() }
+            return
+        }
+        pendingRetries.append(work)
+        lock.unlock()
+        // 首报未到也可能 monitor 尚未启动（极早期调用）：补启动，
+        // 否则排队项永远等不到首报。
+        start()
+    }
+}
