@@ -58,14 +58,14 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     // MARK: - 状态
 
-    private var entry: Entry
+    var entry: Entry
     /// 内联 GIF 覆盖层（正文＋标题各一）：按 label 实际排版贴动画 GIF；
     /// 详情页滚动出屏后仍播（只按页显隐，不跟滚动），长按 GIF 弹「添加表情」。
-    private let bodyGIFOverlay = BearyInlineGIFOverlay()
-    private let titleGIFOverlay = BearyInlineGIFOverlay()
+    let bodyGIFOverlay = BearyInlineGIFOverlay()
+    let titleGIFOverlay = BearyInlineGIFOverlay()
     /// 作者身份不快照：登录后按当前账号重算（本人篇的 ⋯ 菜单、
     /// 分享门控、私密自互动才跟得上新身份）。
-    private var isAuthor: Bool {
+    var isAuthor: Bool {
         if let authorId = entry.authorId {
             let viewerId = SessionManager.shared.currentUser?.id
             return viewerId != nil && authorId == viewerId
@@ -75,7 +75,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     /// R22-A1：详情落盘桶——进页时按当时账号钉住，不跟随后来的切号走；
     /// 旧账号回包已由容器复核丢弃，此处再钉一次桶，防写盘时账号已变。
-    private let snapshotBucket: String
+    let snapshotBucket: String
     /// 快连点代次（2026-10-29 及时性口径）：点按不再锁按钮丢点按，每次
     /// 点按代次 +1 并立即按本次点按态渲染；在途回包代次落后于最新代次
     /// 时直接丢弃，不得覆盖更新的点按态；失败回滚到最后确认态。
@@ -83,78 +83,70 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 回包后按最新意图补发，先前成功的回包不再被并行请求丢弃。
     /// 确认态快照＋代次（共享协议，见 BearyNativeCommon.BearyConfirmedState）：
     /// 点赞 liked＋count；失败回滚到这里，不滚到中间态。
-    private var likeState = BearyConfirmedState(confirmed: BearyLikeState(liked: false, count: 0))
-    private var likeInFlight = false
-    private var pendingLikeTarget: Bool?
-    private var navigationThrottle = TapThrottle()
-    private var lastNavigationAt: Date?
-    private var lastImageViewerAt: Date?
+    var likeState = BearyConfirmedState(confirmed: BearyLikeState(liked: false, count: 0))
+    var likeInFlight = false
+    var pendingLikeTarget: Bool?
+    var navigationThrottle = TapThrottle()
+    var lastNavigationAt: Date?
+    var lastImageViewerAt: Date?
     /// 回应串行提交器（点赞 submitLike 同款：每次点按都落地、带代次、
     /// 过期回包丢弃；在途点按只记最新意图，回包后按意图补发）。
-    private let emoteSubmitter = BearyEmoteSerialSubmitter()
+    let emoteSubmitter = BearyEmoteSerialSubmitter()
     /// 回应是否在途（补拉合并守卫用：有在途请求时护乐观字段）。
-    private var isEmoteBusy: Bool { emoteSubmitter.isBusy }
+    var isEmoteBusy: Bool { emoteSubmitter.isBusy }
 
     /// 回应点按门（2026-12-06 本地优先收窄）：回应只给自己的日记贴，
     /// 详情页上全是自己的日记——有 id 即可贴，不再按公开／仅好友／互关设门。
-    private var canPostEmote: Bool {
+    var canPostEmote: Bool {
         !(entry.id ?? "").isEmpty
     }
-
-    /// 2026-12-06 本地优先收窄：互关裁决已删，本函数为空壳——
-    /// SceneDelegate 的补拉链路仍在调它（互关结论已恒为 false），
-    /// 接线方清理后删。
-    func noteMutualFriend(_ mutual: Bool, forEntryId id: String?) {
-        _ = mutual
-        _ = id
-    }
-    private var dwellStart: Date?
-    private var dwellReported = false
-    private var dismissedFired = false
-    private var chipKeys: [String] = []
+    var dwellStart: Date?
+    var dwellReported = false
+    var dismissedFired = false
+    var chipKeys: [String] = []
     /// 审计三轮第三批 26：上次 renderEmotes 渲染的排序后签名（key:count:mine 串），
     /// 相等即无变化、直接返回，不重建 chip；nil 表示尚未渲染过一次。
-    private var renderedEmoteSignature: String?
-    private var lastFlowWidth: CGFloat = 0
+    var renderedEmoteSignature: String?
+    var lastFlowWidth: CGFloat = 0
     /// 详情页重做（2026-10-30 预览定版，Li 点头）：单层内容列，两分支互斥。
     /// 宽 ≤820：leading = view 安全区 leading＋16、trailing = view 安全区 trailing−16
     /// （required 等式，宽 = 安全区宽−32；竖屏横向 inset 为 0，393 宽即 361pt 不变），不靠 centerX＋
     /// 不等式护栏、不靠 750 优先级补丁等式，内容内在宽不再反推列宽。
     /// 宽 ≥821：宽 600 居中。两组约束只激活一组，切换时在
     /// viewDidLayoutSubviews 里整组开关，状态不变不开关，避免布局循环。
-    private var columnNarrowLeading: NSLayoutConstraint?
-    private var columnNarrowTrailing: NSLayoutConstraint?
-    private var columnWideWidth: NSLayoutConstraint?
-    private var columnWideCenterX: NSLayoutConstraint?
-    private var columnIsWide = false
+    var columnNarrowLeading: NSLayoutConstraint?
+    var columnNarrowTrailing: NSLayoutConstraint?
+    var columnWideWidth: NSLayoutConstraint?
+    var columnWideCenterX: NSLayoutConstraint?
+    var columnIsWide = false
 
     // MARK: - 视图
 
-    private let scrollView = UIScrollView()
-    private let contentColumnView = UIView()
+    let scrollView = UIScrollView()
+    let contentColumnView = UIView()
     /// 头行栈（2026-12-06 Li 定：详情页不要头像昵称）：只放 @ 行、时间行、
     /// 标题；正文一律在下方的 bodyStack 全宽排布。
     /// 头行顶：@ 行藏时 16、显时 17（见 updateDiaryStackSpacing）。
-    private let headerStack = UIStackView()
+    let headerStack = UIStackView()
     /// 批 B 正文栈：正文、图片条、引用卡、位置行、操作行、
     /// 回应行一律全宽（左右与内容列齐平）。
-    private let bodyStack = BearyPassThroughStackView()
-    private var headerStackTopConstraint: NSLayoutConstraint?
+    let bodyStack = BearyPassThroughStackView()
+    var headerStackTopConstraint: NSLayoutConstraint?
     /// 标题行零高约束：标题藏时用 required 把它压到 0 高（卡片 #1443 同款：
     /// 隐藏行仍占约 12pt 高会把头行往下顶）。
-    private var titleZeroHeightConstraint: NSLayoutConstraint?
+    var titleZeroHeightConstraint: NSLayoutConstraint?
     /// 正文栈顶：头行底 + 6（紧贴时间行／标题下方，取规范标题→正文档 6；
     /// 原 16 有标题／14 无标题，见规范 §3；该槽位改动须走规范同步）。
     /// 一条 required ≥ 约束定下限。
-    private var bodyStackTopFromHeaderConstraint: NSLayoutConstraint?
-    private let separatorView = UIView()
+    var bodyStackTopFromHeaderConstraint: NSLayoutConstraint?
+    let separatorView = UIView()
     // 返回钮：icon_back 图标钮、顶栏高 44（全站 modal 顶栏同款，见个人页顶栏）；
     // Hit44 扩热区，视觉不动。
-    private let closeButton = BearyHit44Button(type: .custom)
+    let closeButton = BearyHit44Button(type: .custom)
     /// @ 行：首页 recipientRow 同款（13 图标 + 12 粗体橙，间距 5）；点按走 mentionTapped。
     /// 112 视觉扫查：@ 行文案是“@名”，图标须用 icon_at（编辑器 @ 钮、草稿箱 @ chip、
     /// 消息页 @ 角标同款）；此前误用 icon_mail 信封（系统信件图标），与 @ 语义不符。
-    private let recipientIconView: UIImageView = {
+    let recipientIconView: UIImageView = {
         let v = UIImageView()
         v.translatesAutoresizingMaskIntoConstraints = false
         v.image = BearyFeedIconCache.image(named: "icon_at", pointSize: 13)
@@ -162,7 +154,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         v.contentMode = .scaleAspectFit
         return v
     }()
-    private let recipientLabel: UILabel = {
+    let recipientLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
         // 113：底数 12 粗体不动，只加 scaledFont + adjusts（#322/#324 同款做法）。
@@ -176,14 +168,14 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// accessibilityActivate，故用小型私有子类承载——VoiceOver 双击走
     /// accessibilityActivate，默认不触发 UITapGestureRecognizer，须由它调用
     /// 与点按同一方法 openMentionedUser（同款模式见 BearyQuoteCardView）。
-    private final class BearyDetailRecipientRowView: UIStackView {
+    final class BearyDetailRecipientRowView: UIStackView {
         var onActivate: (() -> Bool)?
 
         override func accessibilityActivate() -> Bool {
             onActivate?() ?? false
         }
     }
-    private lazy var recipientRow: BearyDetailRecipientRowView = {
+    lazy var recipientRow: BearyDetailRecipientRowView = {
         let st = BearyDetailRecipientRowView(arrangedSubviews: [recipientIconView, recipientLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
@@ -196,7 +188,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     // 109：详情时间行与卡片同口径（13pt 灰 + 动态字号跟随；此前仅
     // UILabel() 默认，实为 17pt 默认色，与文件头“时间 13 灰”注释不符）。
     // 2026-12-06 Li 定：头行只留时间一行（日期＋时分），不放头像昵称皇冠。
-    private let timeLabel: UILabel = {
+    let timeLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
         lb.font = BearyDynamicType.secondaryFont()
@@ -205,11 +197,11 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         lb.numberOfLines = 1
         return lb
     }()
-    private let weatherImageView: UIImageView = BearyIconImageView.make(isHidden: true)
+    let weatherImageView: UIImageView = BearyIconImageView.make(isHidden: true)
     /// 天气图标的 15×15 盒：图标在盒内居中；盒与气温标签同在左下角天气行。
     /// （原在作者行 timeLabel 旁做基线对齐，2026-11-10 移入正文区下面的天气行，
     /// 盒改为固定 15 高，不再与 timeLabel 等高。）
-    private let weatherWrapLabel: UILabel = {
+    let weatherWrapLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
         lb.font = BearyDynamicType.secondaryFont()
@@ -218,10 +210,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         return lb
     }()
     /// 详情天气动态图标覆盖层（卡片落点行同款；底层静态图作 fallback）。
-    private var weatherEmoteView: BearyEmoteView?
+    var weatherEmoteView: BearyEmoteView?
     /// 详情定位行气温（卡片同款口径：有后端 temperature_c 且有天气类型才显，
     /// 无值隐藏、不留空位；详情此前只显天气图标、气温丢了，卡片/详情不一致）。
-    private let weatherTempLabel: UILabel = {
+    let weatherTempLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
         lb.font = BearyDynamicType.secondaryFont()
@@ -235,7 +227,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     }()
     /// 详情中文天气名（BearyText.weatherNames：晴／多云／阴……；无 key 或查不到
     /// 映射时隐藏、不留空位，与气温同款 13pt 动态字号灰字）。
-    private let weatherNameLabel: UILabel = {
+    let weatherNameLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
         lb.font = BearyDynamicType.secondaryFont()
@@ -249,7 +241,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     }()
     /// 天气组（图标 15 + 中文名 + 气温，间距 6，与旧天气行同款；并进地址行后
     /// 仍是独立一组，三个子视图各自显隐、全藏时整组不占位）。
-    private lazy var weatherGroup: UIStackView = {
+    lazy var weatherGroup: UIStackView = {
         let st = UIStackView(arrangedSubviews: [weatherWrapLabel, weatherNameLabel, weatherTempLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
@@ -260,12 +252,12 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 右上角 ⋯ 钮：时间线 moreButton 同款（21pt 灰色、28 框、44 热区），
     /// 挂顶栏右上角、与返回钮同一中心线（2026-11-12 Li 定：从作者行挪上来）；
     /// 作者行不再给 ⋯ 留位。
-    private let moreButton = BearyHit44Button(type: .custom)
-    private let bodyLabel = UILabel()
+    let moreButton = BearyHit44Button(type: .custom)
+    let bodyLabel = UILabel()
     /// 审计 P2-12：详情补标题行（卡片同款 16.5 粗体，空标题不占位）。
     /// 审计 P1-1（推翻 P2-12 单行决定，仅详情标题这一处）：标题自然换行，
     /// 不再单行截断；时间线日历 FLIP 例外不动。
-    private let titleLabel: UILabel = {
+    let titleLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
         lb.font = BearyDynamicType.cardTitleFont()
@@ -278,14 +270,14 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     }()
     /// 视频日记播放区（第一媒体位，图片条之前）：封面＋播放钮＋时长角标，
     /// 点按用系统播放器播签名 URL；无 video_key/video_url 时隐藏（见 renderVideo）。
-    private let videoPlayerView = BearyVideoPlayerView()
+    let videoPlayerView = BearyVideoPlayerView()
     /// 语音日记播放区（视频区之后）：共用播放条，播本地录音文件；
     /// 语音库里无该篇录音时隐藏（见 renderVoice）。
-    private let voicePlayerView = BearyVoicePlayerView()
+    let voicePlayerView = BearyVoicePlayerView()
 
     /// 横向 216 图片条：首页 imagesScrollView + imagesStack 同款（间距 8、
     /// 高只由 imageHeightConstraint 驱动：216 有图 / 0 无图；9 只槽位复用）。
-    private let imagesScrollView: UIScrollView = {
+    let imagesScrollView: UIScrollView = {
         let sv = UIScrollView()
         sv.translatesAutoresizingMaskIntoConstraints = false
         sv.showsHorizontalScrollIndicator = false
@@ -293,7 +285,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         sv.isHidden = true
         return sv
     }()
-    private let imagesStack: UIStackView = {
+    let imagesStack: UIStackView = {
         let st = UIStackView()
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
@@ -302,49 +294,30 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         st.distribution = .fill
         return st
     }()
-    private var imageHeightConstraint: NSLayoutConstraint?
-    private var imageSlots: [UIImageView] = []
-    private var imageSlotWidthConstraints: [NSLayoutConstraint] = []
-    private var imageSlotRetryButtons: [BearyFeedRetryButton] = []
+    var imageHeightConstraint: NSLayoutConstraint?
+    var imageSlots: [UIImageView] = []
+    var imageSlotWidthConstraints: [NSLayoutConstraint] = []
+    var imageSlotRetryButtons: [BearyFeedRetryButton] = []
     /// 实况覆盖层与长按手势（卡片同款：平时隐藏、长按播实况、点按进灯箱不动）。
-    private var imageSlotLiveViews: [BearyLivePhotoView] = []
-    private var imageSlotLivePresses: [UILongPressGestureRecognizer?] = []
+    var imageSlotLiveViews: [BearyLivePhotoView] = []
+    var imageSlotLivePresses: [UILongPressGestureRecognizer?] = []
 
     /// 图片条捏合拼图：双指捏合把间距 8 → 0、圆角 12 → 0（图贴在一起且无圆角），张开恢复 8 / 12。
     /// 只动 imagesStack.spacing 与槽位圆角，不动槽宽/高，不缩放单张图；灯箱自带的
     /// 单图捏合缩放不在此改动范围。状态机见共享 BearyImageStripPinch（BearyDiaryCardCell.swift）。
-    private let stripPinch = BearyImageStripPinch()
+    let stripPinch = BearyImageStripPinch()
 
     /// 轮播圆点行（图片排版第三档）：放进 bodyStack、紧贴图片条下方；
     /// 只在轮播档多图时显，隐藏时栈自动塌掉不占位。
-    private lazy var carouselDotsView = BearyImageCarouselDotsView()
+    lazy var carouselDotsView = BearyImageCarouselDotsView()
 
     /// 图片轮播控制器（卡片／详情／时间线同款，状态机见 BearyDiaryCardCell.swift 顶部）。
-    private let imageCarousel = BearyImageCarousel()
-
-    private func installImageStripPinch() {
-        stripPinch.install(target: self, action: #selector(imageStripPinched(_:)), delegate: self, on: imagesScrollView)
-    }
-
-    /// 捏合跟手圆角（共享状态机入口）。
-    private func applyImageStripCornerRadius(progress: CGFloat) {
-        stripPinch.applyCornerRadius(imageSlots, progress: progress)
-    }
-
-    @objc private func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
-        // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。
-        guard !imageCarousel.isActive else { return }
-        stripPinch.handle(gesture, slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView, visibleCount: imageSlots.filter { !$0.isHidden }.count, settleDuration: BearyMotion.normal)
-    }
-
-    private func resetImageStripPinch() {
-        stripPinch.reset(slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView)
-    }
+    let imageCarousel = BearyImageCarousel()
 
     /// 内联九宫格（图片排版选九宫格时多图日记直接嵌 3×3 网格，不再走图片条；
     /// 单图不受影响；点格走 inlineGridCellTapped，与图片条同款分发）。
     /// 九宫格入口 pill 已随设置里的图片排版行删掉（2026-12-07 Li 定）。
-    private lazy var inlineGridView: BearyInlineImageGridView = {
+    lazy var inlineGridView: BearyInlineImageGridView = {
         let view = BearyInlineImageGridView()
         view.isHidden = true
         view.onCellTapped = { [weak self] index, frame, thumbnail in
@@ -355,9 +328,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 批 E 详情位置行：官方 icon_location 13 灰 + 位置文案；公开篇作者本人
     /// 也只看区级（与他人视角一致），不再另附提示行。无位置/他人视角无区级/
     /// 公开篇无区级时整组隐藏，不留空行（与卡片同口径）。
-    private let detailLocationIconView: UIImageView =
+    let detailLocationIconView: UIImageView =
         BearyIconImageView.make(image: BearyLocationIcon.image(pointSize: 13))
-    private let detailLocationLabel: UILabel = {
+    let detailLocationLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
         // 扫查组：此前裸 13pt，大字号下位置行不跟随；单行截断，栈高自适应。
@@ -370,7 +343,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     }()
     /// 地址与天气之间的间隔（宽 4，与栈间距 4 合计 12pt；无地址时与地址组
     /// 同藏，天气顶到左边缘；固定宽，不被栈拉伸）。
-    private let detailLocationWeatherSpacer: UIView = {
+    let detailLocationWeatherSpacer: UIView = {
         let v = UIView()
         v.translatesAutoresizingMaskIntoConstraints = false
         v.isHidden = true
@@ -379,7 +352,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 行尾吸余 spacer：满宽行富余宽度全由它吸掉（横向抱紧／抗压均为 1），
     /// 天气组贴在地址右侧、不被顶到右边缘；无地址时它仍在行尾，天气顶左。
     /// 不接手势，不挡详情点按。
-    private let detailLocationTrailingSpacer: UIView = {
+    let detailLocationTrailingSpacer: UIView = {
         let v = UIView()
         v.translatesAutoresizingMaskIntoConstraints = false
         v.isUserInteractionEnabled = false
@@ -391,7 +364,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 地址组与间隔同藏，天气组顶到左边缘；地址与天气全无时整行由
     /// updateDetailBottomRowVisibility 藏起、不占位。行尾
     /// detailLocationTrailingSpacer 吸掉富余宽度，天气组贴地址、不顶右缘。
-    private lazy var detailLocationLineRow: UIStackView = {
+    lazy var detailLocationLineRow: UIStackView = {
         let st = UIStackView(arrangedSubviews: [detailLocationIconView, detailLocationLabel, detailLocationWeatherSpacer, weatherGroup, detailLocationTrailingSpacer])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
@@ -399,7 +372,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         st.alignment = .center
         return st
     }()
-    private lazy var detailLocationStack: UIStackView = {
+    lazy var detailLocationStack: UIStackView = {
         let st = UIStackView(arrangedSubviews: [detailLocationLineRow])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .vertical
@@ -409,7 +382,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     }()
     /// 标签行（卡片同款：chip 高 28、圆角 14、gray 字色、无底、13pt 字；
     /// 无标签时整行隐藏、不占位）。落点 = 位置行之后、操作行之前，与卡片同序。
-    private lazy var detailTagsStack: UIStackView = {
+    lazy var detailTagsStack: UIStackView = {
         let st = UIStackView()
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
@@ -419,10 +392,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     }()
     /// 标签行可视高度约束（28pt）：只在有标签时启用；无标签时停用，
     /// 让 bodyStack 把隐藏的整行压为 0（与卡片同款口径）。
-    private lazy var detailTagsScrollViewHeightConstraint: NSLayoutConstraint = {
+    lazy var detailTagsScrollViewHeightConstraint: NSLayoutConstraint = {
         detailTagsScrollView.heightAnchor.constraint(equalToConstant: 28)
     }()
-    private lazy var detailTagsScrollView: UIScrollView = {
+    lazy var detailTagsScrollView: UIScrollView = {
         let sv = UIScrollView()
         sv.translatesAutoresizingMaskIntoConstraints = false
         sv.showsHorizontalScrollIndicator = false
@@ -437,68 +410,68 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         ])
         return sv
     }()
-    private let quoteView = BearyQuoteCardView(frame: .zero)
+    let quoteView = BearyQuoteCardView(frame: .zero)
     /// 操作行：首页 actionStack 同款（赞左、收藏紧邻赞右，
     /// 点赞—收藏间距 BearySpace.xxl（24，规范 §3）；无回应钮）。
-    private let actionStack = UIStackView()
-    private let likeButton = BearyHit44Button(type: .custom)
+    let actionStack = UIStackView()
+    let likeButton = BearyHit44Button(type: .custom)
     /// 赞钮显式宽约束（卡片同款）：按钮固有宽不含标题边距，栈按固有宽给帧时
     /// 标题框只剩边距差，数字会被裁成左半弧（115 详情页 0 赞残影实证）；
     /// 故宽度一律显式算：图标宽（0 赞时）或图标宽 + 6 + 标题宽（有赞时）。
-    private var likeButtonWidthConstraint: NSLayoutConstraint?
-    private let emoteFlowView = BearyEmoteFlowView()
-    private var emoteFlowHeight: NSLayoutConstraint?
+    var likeButtonWidthConstraint: NSLayoutConstraint?
+    let emoteFlowView = BearyEmoteFlowView()
+    var emoteFlowHeight: NSLayoutConstraint?
     /// 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑）。
     /// 仅作者本人可见（isAuthor），别人没有入口也不拉数据。
-    private let commentsSectionStack = UIStackView()
-    private let commentsTitleLabel = UILabel()
-    private let commentsListStack = UIStackView()
-    private let commentsEmptyLabel = UILabel()
-    private let commentInputTextView = UITextView()
-    private let commentPlaceholderLabel = UILabel()
-    private let commentSendButton = BearyHit44Button(type: .custom)
+    let commentsSectionStack = UIStackView()
+    let commentsTitleLabel = UILabel()
+    let commentsListStack = UIStackView()
+    let commentsEmptyLabel = UILabel()
+    let commentInputTextView = UITextView()
+    let commentPlaceholderLabel = UILabel()
+    let commentSendButton = BearyHit44Button(type: .custom)
     /// 底部悬浮回复条（2026-12-06 Li 定 Threads 式：输入框＋发送箭头贴底，
     /// 不加头像、不加图片/GIF 钮；键盘顶起时底约束跟键盘顶边走）。
-    private let commentReplyBar = UIView()
+    let commentReplyBar = UIView()
     /// 输入框 trailing 两条约束（搜索框清空钮同款切换）：没字时钉条右缘−16
     /// （满宽），有字时钉发送钮左缘−8（给发送钮让位）。
-    private var commentInputToBarTrailing: NSLayoutConstraint?
-    private var commentInputToSendLeading: NSLayoutConstraint?
+    var commentInputToBarTrailing: NSLayoutConstraint?
+    var commentInputToSendLeading: NSLayoutConstraint?
     /// 输入框高度约束：跟内容走（空态一行、上限 5 行，见 updateCommentInputHeight）。
-    private var commentInputHeightConstraint: NSLayoutConstraint?
+    var commentInputHeightConstraint: NSLayoutConstraint?
     /// 占位顶距约束：字号变时跟上下内边距一起刷新（见 updateCommentInputHeight）。
-    private var commentPlaceholderTopConstraint: NSLayoutConstraint?
+    var commentPlaceholderTopConstraint: NSLayoutConstraint?
     /// 评论输入框单行高（Li 定搜索框口径 50 高）。
-    private static let commentInputSingleLineHeight: CGFloat = 50
+    static let commentInputSingleLineHeight: CGFloat = 50
     /// 输入框单行上下内边距：单行时框高 50、文字垂直居中（(50 − 行高) / 2）。
-    private var commentInputVerticalPad: CGFloat {
+    var commentInputVerticalPad: CGFloat {
         let lineHeight = (commentInputTextView.font ?? BearyDynamicType.fieldFont()).lineHeight
         return max(BearySpace.sm, (Self.commentInputSingleLineHeight - lineHeight) / 2)
     }
-    private var commentReplyBarBottomConstraint: NSLayoutConstraint?
-    private var commentReplyBarNarrowLeading: NSLayoutConstraint?
-    private var commentReplyBarNarrowTrailing: NSLayoutConstraint?
-    private var commentReplyBarWideWidth: NSLayoutConstraint?
-    private var commentReplyBarWideCenterX: NSLayoutConstraint?
+    var commentReplyBarBottomConstraint: NSLayoutConstraint?
+    var commentReplyBarNarrowLeading: NSLayoutConstraint?
+    var commentReplyBarNarrowTrailing: NSLayoutConstraint?
+    var commentReplyBarWideWidth: NSLayoutConstraint?
+    var commentReplyBarWideCenterX: NSLayoutConstraint?
     /// 键盘与滚动区底边的实际遮挡高（编辑资料页同款口径）；底边总内边距 =
     /// 键盘遮挡 + 回复条高 + 16，滑到底最后一行评论不被条盖住。
-    private var commentKeyboardInset: CGFloat = 0
-    private var comments: [BearyAPI.DiaryNote] = []
-    private var commentsLoadedKey: String?
-    private var commentTempId = -1
+    var commentKeyboardInset: CGFloat = 0
+    var comments: [BearyAPI.DiaryNote] = []
+    var commentsLoadedKey: String?
+    var commentTempId = -1
     /// 回应行末 + 钮：首页 feedAddButton 同款（34 虚线圆、16 + 号、灰色），
     /// 复用一个实例挂进 emoteFlowView，不随 renderEmotes 重建。
-    private var emoteAddButton: BearyDiaryCardDashedAddButton?
+    var emoteAddButton: BearyDiaryCardDashedAddButton?
     /// 审计 P2-18（详情部分）：详情占位迁入已有 BearyStateView，不新建组件；
     /// 无插图（iconName 为 nil 时图标圆整行隐藏），不强迫所有空态用相同插图。
     /// 失败态与占位共用本视图布局，一并受益（P1-2），不另起一套。
-    private let placeholderStateView = BearyStateView()
+    let placeholderStateView = BearyStateView()
 
     /// 展示审计 G4-14：失败提示改 toast（见 showStaleBanner），标题上方不再
     /// 常驻横幅；staleBannerRetrying 只拦重试连点。
-    private var staleBannerRetrying = false
+    var staleBannerRetrying = false
 
-    private var imageKeys: [String] = []
+    var imageKeys: [String] = []
 
     init(entry: Entry) {
         self.entry = entry
@@ -552,27 +525,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
-    }
-
-    /// 图片排版切档：重绘图片区（renderImages 按新档排版，阅读位置不动）。
-    @objc private func handleImageLayoutChanged() {
-        renderImages()
-    }
-
-    /// 登录后原页刷新（.bearyUserDidChange）：容器只在用户 id 真变时发
-    /// 本通知（重复 /me 不发），到这里即身份已变。⋯ 显隐只认身份不认取数，
-    /// 先立即刷一次（登录瞬间即出现）；点赞／收藏／回应状态须问服务端
-    /// （游客期取到的 likedByMe 全是空），走既有补拉
-    /// retryFetchDetail——回包经 update(with:) 合并、按阅读锚点恢复位置，
-    /// 操作栏与回应行原位替换，不重开页面、不跳滚动。补拉失败走既有失败态
-    /// （旧内容＋横幅重试），不提前翻操作栏（旧态点按会反向切换）。
-    @objc private func handleUserChangedNotification() {
-        guard isViewLoaded, view.window != nil else { return }
-        refreshAuthorActions()
-        // 游客本地日记：只在本地 −1 桶、服务端无此 id，登录后不补拉——
-        // 否则 fetch 本地 id 必 404，走 showBecameInvisible 撤下全文。
-        guard entry.authorId != BearySampleDiaries.guestAccountId else { return }
-        retryFetchDetail()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -656,993 +608,19 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         emoteFlowHeight?.constant = emoteFlowView.height(forWidth: width)
     }
 
-    // MARK: - 布局
-
-    private func buildLayout() {
-        // 顶栏：只剩左上文字“关闭”（15pt 墨字），右侧不放任何图标。
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        // 全屏页左上角统一左箭头：此前是文字“关闭”，现改 icon_back 图标钮
-        // （行为仍是 closeTapped 关页）。顶栏高 44（全站 modal 顶栏同款，见个人页
-        // 顶栏）：52 是文字“关闭”时代的遗留，图标钮中心比底层页面低 4pt，滑动返回
-        // 时两个返回箭头不在一条线（01:26 截图实证）。
-        closeButton.setTitle(nil, for: .normal)
-        closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = "返回"
-        closeButton.adjustsImageWhenHighlighted = false
-        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        closeButton.bearyAddPressFeedback()
-        view.addSubview(closeButton)
-
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.showsVerticalScrollIndicator = false
-        // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
-        scrollView.delaysContentTouches = false
-        view.addSubview(scrollView)
-
-        contentColumnView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.addSubview(contentColumnView)
-
-        headerStack.translatesAutoresizingMaskIntoConstraints = false
-        headerStack.axis = .vertical
-        headerStack.spacing = 0
-        headerStack.alignment = .fill
-        headerStack.distribution = .fill
-        contentColumnView.addSubview(headerStack)
-
-        bodyStack.translatesAutoresizingMaskIntoConstraints = false
-        bodyStack.axis = .vertical
-        bodyStack.spacing = 0
-        bodyStack.alignment = .fill
-        bodyStack.distribution = .fill
-        // 清单 18：中间栈透传回应行扩后热区（只认 emoteFlowView 内钮，其他行不动）。
-        bodyStack.passThroughRoot = emoteFlowView
-        contentColumnView.addSubview(bodyStack)
-
-        separatorView.translatesAutoresizingMaskIntoConstraints = false
-        separatorView.backgroundColor = BearyColors.line
-        contentColumnView.addSubview(separatorView)
-
-        // 详情重做（#213 保留）：单层内容列，一条 required 等式钉死列宽，不用
-        // centerX＋≥/≤ 不等式护栏，不用 750 优先级补丁等式。
-        // scrollView 本身全宽，不加左右 contentInset；列宽分支：
-        // ≤820 安全区宽−32（竖屏横向 inset 为 0，393 宽即 361pt 不变），≥821 宽 600 居中。
-        // 窄屏列改锚 view 安全区（此前锚 scrollView frame 边缘，横屏刘海/灵动岛一侧
-        // 会侵入正文列左侧 16pt 边距内）：安全区随横竖屏自动变化，无需在
-        // viewDidLayoutSubviews 里另算；scrollView 已先 addSubview 到 view，
-        // contentColumnView 已先挂进 scrollView，激活时已有共同祖先 view，
-        // 不触 #106 式无共同祖先激活崩溃。宽屏 600 居中分支与关闭钮（已用安全区）不动。
-        columnNarrowLeading = contentColumnView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16)
-        columnNarrowTrailing = contentColumnView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16)
-        columnWideWidth = contentColumnView.widthAnchor.constraint(equalToConstant: 600)
-        columnWideCenterX = contentColumnView.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor)
-        columnWideWidth?.isActive = false
-        columnWideCenterX?.isActive = false
-        // 详情闪退加固（2026-10-30 审计）：本段此前用 4 处强制解包激活约束；
-        // 约束确在上一行刚赋值、正常路径不可能为空，但进页链路是全入口共用、
-        // 一旦某一路异常即全崩，故改本地常量激活、彻底去掉强制解包，行为不变。
-        let narrowLeading = columnNarrowLeading
-        let narrowTrailing = columnNarrowTrailing
-        // 头行顶：无 @ 行时 16、有 @ 行时 17（见 updateDiaryStackSpacing，
-        // @ 行显隐的 1pt 差值保留）。头行左右与内容列齐平：
-        // ⋯ 已挪到顶栏（与返回钮平行），头行不再给 ⋯ 留位；
-        // 正文栈左右与内容列齐平、右缩进恒 0。
-        let headerTop = headerStack.topAnchor.constraint(equalTo: contentColumnView.topAnchor, constant: 16)
-        let headerLeading = headerStack.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor)
-        let headerTrailing = headerStack.trailingAnchor.constraint(equalTo: contentColumnView.trailingAnchor, constant: 0)
-        headerStackTopConstraint = headerTop
-        // 正文栈顶（2026-11-05 日记布局统一）：头行底 + 间距。
-        // 初始间距按无标题 14 取，render 时经 updateDiaryStackSpacing 按标题显隐重定；
-        // 一条 required ≥ 定下限，正文顶即头行底 + 间距。
-        let bodyTopFromHeader = bodyStack.topAnchor.constraint(greaterThanOrEqualTo: headerStack.bottomAnchor, constant: 14)
-        bodyStackTopFromHeaderConstraint = bodyTopFromHeader
-        guard let narrowLeading = narrowLeading, let narrowTrailing = narrowTrailing else { return }
-        NSLayoutConstraint.activate([
-            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            closeButton.heightAnchor.constraint(equalToConstant: 44),
-            scrollView.topAnchor.constraint(equalTo: closeButton.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-            contentColumnView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            contentColumnView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-            narrowLeading,
-            narrowTrailing,
-            headerTop,
-            headerLeading,
-            headerTrailing,
-            bodyStack.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor),
-            bodyStack.trailingAnchor.constraint(equalTo: contentColumnView.trailingAnchor),
-            bodyTopFromHeader,
-            // 2026-11-08 底线 2→1 与卡片统一（Li 定，T3-D1）：线高减 1pt，顶距 16→17 守恒，
-            // 内容列总高不变；底距 -24 不动。
-            separatorView.topAnchor.constraint(equalTo: bodyStack.bottomAnchor, constant: 17),
-            separatorView.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor),
-            separatorView.trailingAnchor.constraint(equalTo: contentColumnView.trailingAnchor),
-            separatorView.heightAnchor.constraint(equalToConstant: 0.5),
-            separatorView.bottomAnchor.constraint(equalTo: contentColumnView.bottomAnchor, constant: -24),
-        ])
-
-        buildCardHeader()
-        buildBody()
-        buildImages()
-        buildAttachments()
-        buildQuote()
-        buildLocation()
-        buildTags()
-        buildActionRow()
-        buildEmoteRow()
-        buildComments()
-        buildPlaceholderState()
-        // 2026-10-31：长按上下文菜单已归并进右上角 ⋯ 菜单（时间线风格），不再挂
-        // UIContextMenuInteraction；管理类操作一律走 ⋯，点赞／收藏／分享仍在操作行。
-    }
-
-    /// 头行（2026-12-06 Li 定）：@ 行（有 @ 才显）＋时间行＋标题；⋯ 钮不进头行，
-    /// 挂顶栏右上角、与返回钮同一中心线（见下）。
-    private func buildCardHeader() {
-        // @ 行：有 mentionedName 才显（见 renderHeaderMeta），点按进被 @ 者主页。
-        recipientRow.isUserInteractionEnabled = true
-        recipientRow.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(mentionTapped)))
-        recipientRow.bearyAddRowPressFeedback()
-        headerStack.addArrangedSubview(recipientRow)
-
-        // 头行只剩时间一行（2026-12-06 Li 定）：@ 行在前（有 @ 才显）、
-        // 时间行居中、标题在后；⋯ 钮不进头行，挂顶栏（见下）。
-        headerStack.addArrangedSubview(timeLabel)
-        headerStack.addArrangedSubview(titleLabel)
-        titleZeroHeightConstraint = titleLabel.heightAnchor.constraint(equalToConstant: 0)
-
-        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // 天气图标在包内居中（15×15 盒固定，图标在盒内居中；盒不再与
-        // timeLabel 等高，天气行高由气温标签字号定）。
-        weatherWrapLabel.addSubview(weatherImageView)
-        NSLayoutConstraint.activate([
-            weatherImageView.centerXAnchor.constraint(equalTo: weatherWrapLabel.centerXAnchor),
-            weatherImageView.centerYAnchor.constraint(equalTo: weatherWrapLabel.centerYAnchor),
-            weatherImageView.widthAnchor.constraint(equalToConstant: 15),
-            weatherImageView.heightAnchor.constraint(equalToConstant: 15),
-        ])
-        weatherWrapLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // 隐藏子视图的固定尺寸用 999 优先级，避免与 stack 压零冲突（首页同款）。
-        let recipientIconHeight = recipientIconView.heightAnchor.constraint(equalToConstant: 13)
-        recipientIconHeight.priority = UILayoutPriority(999)
-        let weatherWidth = weatherWrapLabel.widthAnchor.constraint(equalToConstant: 15)
-        weatherWidth.priority = UILayoutPriority(999)
-        let weatherWrapHeight = weatherWrapLabel.heightAnchor.constraint(equalToConstant: 15)
-        weatherWrapHeight.priority = UILayoutPriority(999)
-        NSLayoutConstraint.activate([
-            recipientIconView.widthAnchor.constraint(equalToConstant: 13),
-            recipientIconHeight,
-            weatherWidth,
-            weatherWrapHeight,
-        ])
-        // 右上角 ⋯ 钮：时间线 moreButton 同款（21pt 灰色、28 框、44 热区），图标恒为三点。
-        // 2026-11-12：从作者行挪到顶栏——挂 view（不跟内容滚动），右缘与返回钮
-        // 左缘对称（安全区 ±16），中心线与返回钮（closeButton，44 高）对齐。
-        moreButton.translatesAutoresizingMaskIntoConstraints = false
-        moreButton.setImage(BearyFeedIconCache.image(named: "icon_more", pointSize: 24), for: .normal)
-        moreButton.tintColor = BearyColors.gray
-        moreButton.adjustsImageWhenHighlighted = false
-        moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
-        moreButton.accessibilityLabel = "更多操作"
-        moreButton.bearyAddPressFeedback()
-        view.addSubview(moreButton)
-        NSLayoutConstraint.activate([
-            moreButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            moreButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
-            moreButton.widthAnchor.constraint(equalToConstant: 28),
-            moreButton.heightAnchor.constraint(equalToConstant: 28),
-        ])
-
-    }
-
-    private func buildBody() {
-        bodyLabel.translatesAutoresizingMaskIntoConstraints = false
-        bodyLabel.numberOfLines = 0
-        bodyLabel.lineBreakMode = .byCharWrapping
-        bodyLabel.textColor = BearyColors.ink
-        bodyStack.addArrangedSubview(bodyLabel)
-    }
-
     /// 附件区容器（图片条之后、引用卡之前）：标题＋每文件一行，见 buildAttachments。
-    private let detailAttachmentsStack = UIStackView()
+    let detailAttachmentsStack = UIStackView()
     /// 附件行容器（标题之下的纵向栈，渲染时只重建这里，标题不动）。
-    private let detailAttachmentRowsStack = UIStackView()
+    let detailAttachmentRowsStack = UIStackView()
     /// 附件区标题（「附件」，灰色小字；无附件时随整区隐藏）。
-    private let detailAttachmentsTitleLabel = UILabel()
+    let detailAttachmentsTitleLabel = UILabel()
     /// 附件区当前列（renderAttachments 从 sidecar 读回的单源事实；预览数据源同读这里）。
-    private var detailAttachments: [BearyDiaryAttachment] = []
-
-    private func buildImages() {
-        bodyStack.addArrangedSubview(videoPlayerView)
-        bodyStack.addArrangedSubview(voicePlayerView)
-        bodyStack.addArrangedSubview(imagesScrollView)
-        bodyStack.addArrangedSubview(carouselDotsView)
-        bodyStack.addArrangedSubview(inlineGridView)
-        imagesScrollView.addSubview(imagesStack)
-        let imageHeight = imagesScrollView.heightAnchor.constraint(equalToConstant: 0)
-        imageHeightConstraint = imageHeight
-        NSLayoutConstraint.activate([
-            imageHeight,
-            imagesStack.topAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.topAnchor),
-            imagesStack.bottomAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.bottomAnchor),
-            imagesStack.leadingAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.leadingAnchor),
-            imagesStack.trailingAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.trailingAnchor),
-            imagesStack.heightAnchor.constraint(equalTo: imagesScrollView.frameLayoutGuide.heightAnchor),
-        ])
-        makeImageSlots()
-    }
-
-    /// 附件区（图片条之后、引用卡之前；无附件时整区隐藏、不占位，标签行同款口径）：
-    /// 标题行「附件」＋每文件一行（图标＋文件名＋大小＋作者可见的移除钮）。
-    private func buildAttachments() {
-        detailAttachmentsTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailAttachmentsTitleLabel.text = NSLocalizedString("attachment.title", comment: "")
-        detailAttachmentsTitleLabel.font = BearyDynamicType.secondaryFont()
-        detailAttachmentsTitleLabel.textColor = BearyColors.gray
-        detailAttachmentsStack.axis = .vertical
-        detailAttachmentsStack.spacing = BearySpace.sm
-        detailAttachmentsStack.alignment = .fill
-        detailAttachmentsStack.translatesAutoresizingMaskIntoConstraints = false
-        detailAttachmentsStack.isHidden = true
-        detailAttachmentRowsStack.axis = .vertical
-        detailAttachmentRowsStack.spacing = BearySpace.sm
-        detailAttachmentRowsStack.alignment = .fill
-        detailAttachmentRowsStack.translatesAutoresizingMaskIntoConstraints = false
-        detailAttachmentsStack.addArrangedSubview(detailAttachmentsTitleLabel)
-        detailAttachmentsStack.addArrangedSubview(detailAttachmentRowsStack)
-        bodyStack.addArrangedSubview(detailAttachmentsStack)
-    }
-
-    /// 附件区刷新（标签行同款）：读日记 sidecar meta.json，只留磁盘上还在
-    /// 的文件（文件不在即丢项，不谎称有）；无附件时整区隐藏、不占位。
-    private func renderAttachments() {
-        for view in detailAttachmentRowsStack.arrangedSubviews {
-            detailAttachmentRowsStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        let accountId = BearyDraftStore.currentAccountId
-        guard let entryId = entry.id, !entryId.isEmpty else {
-            detailAttachments = []
-            detailAttachmentsStack.isHidden = true
-            bodyStack.setCustomSpacing(0, after: detailAttachmentsStack)
-            return
-        }
-        detailAttachments = BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: accountId).filter { item in
-            guard let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) else { return false }
-            return FileManager.default.fileExists(atPath: url.path)
-        }
-        guard !detailAttachments.isEmpty else {
-            detailAttachmentsStack.isHidden = true
-            bodyStack.setCustomSpacing(0, after: detailAttachmentsStack)
-            return
-        }
-        for (index, item) in detailAttachments.enumerated() {
-            // 行分两段：内容段（图标＋文件名＋大小，点按进系统预览）与移除钮；
-            // 移除钮在行外，点按不进预览手势，不用手势代理拦。
-            let row = UIStackView()
-            row.axis = .horizontal
-            row.spacing = BearySpace.sm
-            row.alignment = .center
-            let contentStack = UIStackView()
-            contentStack.axis = .horizontal
-            contentStack.spacing = BearySpace.sm
-            contentStack.alignment = .center
-            contentStack.isUserInteractionEnabled = true
-            contentStack.tag = index
-            contentStack.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(detailAttachmentTapped(_:))))
-            let icon = UIImageView(image: BearyIconImages.image(named: "icon_attachment", pointSize: 20))
-            icon.tintColor = BearyColors.ink
-            icon.translatesAutoresizingMaskIntoConstraints = false
-            icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
-            icon.heightAnchor.constraint(equalToConstant: 20).isActive = true
-            let nameLabel = UILabel()
-            nameLabel.text = item.fileName
-            nameLabel.font = BearyDynamicType.diaryBodyFont()
-            nameLabel.textColor = BearyColors.ink
-            nameLabel.lineBreakMode = .byTruncatingTail
-            // 文件名先压缩（大小与移除钮不截尾、不被挤出）。
-            nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let sizeLabel = UILabel()
-            sizeLabel.text = BearyStorageMeter.formatted(bytes: Int64(item.size))
-            sizeLabel.font = BearyDynamicType.captionFont()
-            sizeLabel.textColor = BearyColors.gray
-            sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
-            contentStack.addArrangedSubview(icon)
-            contentStack.addArrangedSubview(nameLabel)
-            contentStack.addArrangedSubview(sizeLabel)
-            row.addArrangedSubview(contentStack)
-            if isAuthor {
-                let removeButton = UIButton(type: .system)
-                removeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 15), for: .normal)
-                removeButton.tintColor = BearyColors.gray
-                removeButton.accessibilityLabel = NSLocalizedString("attachment.delete", comment: "")
-                removeButton.tag = index
-                removeButton.addTarget(self, action: #selector(detailAttachmentDeleteTapped(_:)), for: .touchUpInside)
-                removeButton.translatesAutoresizingMaskIntoConstraints = false
-                removeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
-                removeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
-                row.addArrangedSubview(removeButton)
-            }
-            detailAttachmentRowsStack.addArrangedSubview(row)
-        }
-        detailAttachmentsStack.isHidden = false
-        bodyStack.setCustomSpacing(14, after: detailAttachmentsStack)
-    }
-
-    /// 附件内容段点按：系统预览打开（QLPreviewController，数据源见下）。
-    @objc private func detailAttachmentTapped(_ sender: UITapGestureRecognizer) {
-        guard let index = sender.view?.tag, detailAttachments.indices.contains(index) else { return }
-        let preview = QLPreviewController()
-        preview.dataSource = self
-        preview.currentPreviewItemIndex = index
-        present(preview, animated: BearyMotion.animated(true))
-    }
-
-    /// 附件行移除钮（仅作者可见）：危险操作走确认底 sheet（删除后无法恢复）。
-    /// 确认后先重写 meta.json、再删盘、再刷新；空列时整目录随 meta 一起清掉。
-    @objc private func detailAttachmentDeleteTapped(_ sender: UIButton) {
-        let index = sender.tag
-        guard detailAttachments.indices.contains(index), let entryId = entry.id, !entryId.isEmpty else { return }
-        let item = detailAttachments[index]
-        let accountId = BearyDraftStore.currentAccountId
-        BearyConfirmSheet.show(
-            from: self,
-            title: NSLocalizedString("attachment.delete_confirm_title", comment: ""),
-            message: item.fileName,
-            actions: [
-                BearyConfirmSheet.Action(title: NSLocalizedString("attachment.delete", comment: ""), style: .destructive) { [weak self] in
-                    guard let self = self else { return }
-                    var remaining = self.detailAttachments
-                    remaining.remove(at: index)
-                    BearyDiaryAttachmentStore.saveEntryAttachments(remaining, entryId: entryId, accountId: accountId)
-                    if let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) {
-                        try? FileManager.default.removeItem(at: url)
-                    }
-                    self.renderAttachments()
-                },
-                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
-            ]
-        )
-    }
-
-    // MARK: - QLPreviewControllerDataSource（附件预览）
-
-    func numberOfPreviewItems(in controller: QLPreviewController) -> Int {
-        detailAttachments.count
-    }
-
-    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
-        let item = detailAttachments[index]
-        let accountId = BearyDraftStore.currentAccountId
-        if let entryId = entry.id, let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) {
-            return url as QLPreviewItem
-        }
-        // 文件已不在（渲染时已过滤，理论不可达）：仍回一个 URL，预览层报错，不崩。
-        return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(item.storedName) as QLPreviewItem
-    }
-
-    /// 首页 94 包槽位复用：9 只槽位一次建好（条目图片上限 9 张），renderImages
-    /// 只改图／宽／显隐，不销毁重建；每槽位带 Feed 口径重试钮。
-    private func makeImageSlots() {
-        guard imageSlots.isEmpty else { return }
-        for index in 0..<9 {
-            let slot = UIImageView()
-            slot.translatesAutoresizingMaskIntoConstraints = false
-            slot.backgroundColor = BearyColors.line
-            slot.contentMode = .scaleAspectFill
-            slot.clipsToBounds = true
-            slot.layer.cornerRadius = BearyCorners.single
-            slot.isUserInteractionEnabled = true
-            slot.tag = index
-            slot.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(imageTapped(_:))))
-            slot.isHidden = true
-            let liveView = BearyLivePhotoView(contentMode: .aspectFill)
-            slot.addSubview(liveView)
-            NSLayoutConstraint.activate([
-                liveView.topAnchor.constraint(equalTo: slot.topAnchor),
-                liveView.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
-                liveView.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
-                liveView.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
-            ])
-            imageSlotLiveViews.append(liveView)
-            imageSlotLivePresses.append(nil)
-            imagesStack.addArrangedSubview(slot)
-            let widthConstraint = slot.widthAnchor.constraint(equalToConstant: 280)
-            // 隐藏槽位时 UIStackView 的 UISV-hiding 约束需压过槽位宽度：
-            // 宽约束降到 999（仍主导宽度、捏合改 constant 不受影响），
-            // 高度约束不动。
-            widthConstraint.priority = UILayoutPriority(999)
-            imageSlotWidthConstraints.append(widthConstraint)
-            NSLayoutConstraint.activate([
-                widthConstraint,
-                slot.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
-            ])
-            let retry = bearyFeedRetryButton(target: self, action: #selector(detailImageRetryTapped(_:)))
-            slot.addSubview(retry)
-            NSLayoutConstraint.activate([
-                retry.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
-                retry.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
-                retry.widthAnchor.constraint(equalToConstant: 28),
-                retry.heightAnchor.constraint(equalToConstant: 28),
-            ])
-            imageSlotRetryButtons.append(retry)
-            imageSlots.append(slot)
-        }
-        imagesScrollView.delegate = self
-        installImageStripPinch()
-    }
-
-    private func buildQuote() {
-        quoteView.translatesAutoresizingMaskIntoConstraints = false
-        // 引用卡点按走共享卡 onTapped（卡片内手势 + 来源行按钮同一路，见 BearyQuoteCardView）；
-        // gone/locked 不导航的守卫仍在 quoteTapped 内，不凭渲染快照放行。
-        quoteView.onTapped = { [weak self] in self?.quoteTapped() }
-        quoteView.onExpansionChanged = { [weak self] in self?.notifyQuoteExpanded() }
-        bodyStack.addArrangedSubview(quoteView)
-    }
-
-    /// 批 E 详情位置行（rebase 落点：新骨架正文栈 bodyStack，天气行之后、操作行之前；
-    /// 旧详情挂在 chips 行后、引用卡之前，批 B 已删 chips 行与旧 stackView，故改挂正文栈）：
-    /// 官方 icon_location 13 灰 + 位置文案；公开篇作者本人也只看区级，不再另附提示行；
-    /// 无位置/他人视角无区级/公开篇无区级时整组隐藏，不留空行（与卡片同口径）。
-    private func buildLocation() {
-        bodyStack.addArrangedSubview(detailLocationStack)
-        NSLayoutConstraint.activate([
-            detailLocationIconView.widthAnchor.constraint(equalToConstant: 13),
-            detailLocationIconView.heightAnchor.constraint(equalToConstant: 13),
-        ])
-        // 地址与天气的间隔固定 4 宽（与栈间距合计 12pt）；隐藏时栈自动压零。
-        let spacerWidth = detailLocationWeatherSpacer.widthAnchor.constraint(equalToConstant: 4)
-        spacerWidth.priority = UILayoutPriority(999)
-        spacerWidth.isActive = true
-    }
-
-    /// 详情标签行（卡片 refreshTagsRow 同款口径）：位置行之后、操作行之前；
-    /// 无标签（nil 或空组）时整行隐藏、不占位。
-    private func buildTags() {
-        bodyStack.addArrangedSubview(detailTagsScrollView)
-    }
-
-    /// 标签行刷新（卡片同款）：有标签时每枚 chip 显示“#标签”，点按走 onOpenTag。
-    private func renderTags() {
-        for view in detailTagsStack.arrangedSubviews {
-            detailTagsStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        guard let tags = entry.tags, !tags.isEmpty else {
-            detailTagsScrollView.isHidden = true
-            detailTagsScrollViewHeightConstraint.isActive = false
-            bodyStack.setCustomSpacing(0, after: detailTagsScrollView)
-            return
-        }
-        let chipHeight: CGFloat = 28
-        for tag in tags {
-            let chip = BearyTagChip.make(
-                tag: tag,
-                cornerRadius: 14, // beary-lint: allow
-                contentInsets: UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10), // beary-lint: allow
-                target: self,
-                action: #selector(detailTagChipTapped(_:))
-            )
-            chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
-            chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
-            detailTagsStack.addArrangedSubview(chip)
-        }
-        detailTagsScrollView.isHidden = false
-        detailTagsScrollViewHeightConstraint.isActive = true
-        bodyStack.setCustomSpacing(14, after: detailTagsScrollView)
-    }
-
-    @objc private func detailTagChipTapped(_ sender: UIButton) {
-        guard let title = sender.title(for: .normal) else { return }
-        let tag = title.hasPrefix("#") ? String(title.dropFirst()) : title
-        onOpenTag?(tag)
-    }
-
-    private func buildActionRow() {
-        actionStack.translatesAutoresizingMaskIntoConstraints = false
-        actionStack.axis = .horizontal
-        actionStack.spacing = 16
-        actionStack.alignment = .center
-
-        likeButton.translatesAutoresizingMaskIntoConstraints = false
-        likeButton.titleLabel?.font = BearyDynamicType.tabularDigitsFont(ofSize: 14)
-        // 扫查组：此前 scaledFont 却缺 adjusts，档位变化时赞数字号不跟、
-        // 显式宽也不重算；补 adjusts，宽重算见 traitCollectionDidChange。
-        likeButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        likeButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
-        likeButton.adjustsImageWhenHighlighted = false
-        likeButton.addTarget(self, action: #selector(likeTapped), for: .touchUpInside)
-        likeButton.addTarget(self, action: #selector(likePressDown), for: .touchDown)
-        likeButton.bearyAddPressFeedback()
-        // 显式宽约束（卡片同款，见 likeButtonWidthConstraint 注释）：初始只图标宽，
-        // refreshActionRow 按赞数重算；不靠按钮固有宽，防数字被裁成左半弧。
-        let likeWidth = likeButton.widthAnchor.constraint(equalToConstant: 24)
-        likeWidth.isActive = true
-        likeButtonWidthConstraint = likeWidth
-
-        NSLayoutConstraint.activate([
-        ])
-
-        // 操作行只剩点赞一钮（首页 actionStack 同款）：顺序 [点赞， spacer]。
-        // 中部 spacer 吸掉全部剩余宽度。
-        // 均为 24，BearyHit44Button 各向外扩 10，24 间距留 4pt 热区间隙、
-        // 严格不交（详情栈是普通 UIStackView、没有卡片的 hitTest 兜底，
-        // 更不能用 16）；其余间距仍栈 spacing 16，被 spacer 吸收。
-        let actionSpacer = UIView()
-        actionSpacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
-        actionSpacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
-        actionStack.addArrangedSubview(likeButton)
-        actionStack.addArrangedSubview(actionSpacer)
-        actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
-        bodyStack.addArrangedSubview(actionStack)
-
-    }
-
-    private func buildEmoteRow() {
-        // 回应行：首页同款——操作行下方流式 chip 行 + 行末 34 虚线 + 钮，
-        // 不再设“回应”标题行与“写回应…”实心钮；行高由 emoteFlowHeight 驱动。
-        emoteFlowView.translatesAutoresizingMaskIntoConstraints = false
-        bodyStack.addArrangedSubview(emoteFlowView)
-        emoteFlowHeight = emoteFlowView.heightAnchor.constraint(equalToConstant: 0)
-        emoteFlowHeight?.isActive = true
-    }
-
-    // MARK: - 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑）
-
-    private func buildComments() {
-        commentsSectionStack.translatesAutoresizingMaskIntoConstraints = false
-        commentsSectionStack.axis = .vertical
-        commentsSectionStack.spacing = BearySpace.md
-        commentsSectionStack.alignment = .fill
-        commentsTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        commentsTitleLabel.font = BearyDynamicType.sectionTitleFont()
-        commentsTitleLabel.textColor = BearyColors.ink
-        commentsTitleLabel.text = NSLocalizedString("detail.comments.title", comment: "")
-        commentsListStack.translatesAutoresizingMaskIntoConstraints = false
-        commentsListStack.axis = .vertical
-        commentsListStack.spacing = BearySpace.md
-        commentsEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        commentsEmptyLabel.font = BearyDynamicType.secondaryFont()
-        commentsEmptyLabel.textColor = BearyColors.gray
-        commentsEmptyLabel.text = NSLocalizedString("detail.comments.empty", comment: "")
-        commentsSectionStack.addArrangedSubview(commentsTitleLabel)
-        commentsSectionStack.addArrangedSubview(commentsEmptyLabel)
-        commentsSectionStack.addArrangedSubview(commentsListStack)
-        bodyStack.addArrangedSubview(commentsSectionStack)
-        buildCommentReplyBar()
-    }
-
-    /// 底部悬浮回复条：输入框＋发送箭头，不加头像（2026-12-06 Li 定）。
-    /// 输入框按搜索框口径（2026-12-06 Li 定）：50 高、surface2 底、圆角 25
-    /// 胶囊、capped 16、灰占位；发送箭头放胶囊外面右边。条本身不另画底色＋
-    /// 分隔线——胶囊就是条的主体。
-    /// 多行自适应（2026-12-06 Li 定 Threads 式）：字少时 50 高一行，字多了
-    /// 框向上抬高、随内容长高，最多 5 行封顶、再多框内滚动；发送钮贴输入框
-    /// 底部右边对齐。私信输入框 updateInputTextViewHeight 同款口径。
-    /// UITextView 没有 BearySearchField 工厂：字号/颜色/占位按工厂同款手写
-    /// （capped 16、墨色字、灰占位），占位用盖在框内的 label（私信同款）；
-    /// 回车改换行（单行时回车发送随 UITextField 一起去掉），发送只走纸飞机钮。
-    /// 长度行为同搜索框清空钮（2026-12-06 Li 定）：默认满宽，有字时发送钮
-    /// 出现、输入框收窄让位，字删光恢复满宽，两条 trailing 约束切换。
-    private func buildCommentReplyBar() {
-        commentReplyBar.translatesAutoresizingMaskIntoConstraints = false
-        commentReplyBar.backgroundColor = .clear
-        // r7 test05：cappedFont 内部会再走一次 UIFontMetrics.scaledFont——
-        // 传已缩放过的字体（fieldFont() 本身就是 scaledFont 的产物）会在
-        // scaledFontForFont:maximumPointSize: 里抛异常，详情页打开即崩
-        // （SIGABRT，见 r7 xcresult 两份 ips，pid 9988）。
-        // 传原始字体（同文件游客提示条同款），capped 16 口径不变。
-        let commentFont = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16)) // beary-lint: allow（cappedFont 内再缩放，传已缩放字体会崩，须传原始字体）
-        commentInputTextView.translatesAutoresizingMaskIntoConstraints = false
-        commentInputTextView.font = commentFont
-        commentInputTextView.adjustsFontForContentSizeCategory = true
-        commentInputTextView.textColor = BearyColors.ink
-        commentInputTextView.backgroundColor = BearyColors.surface2
-        commentInputTextView.layer.borderWidth = 0
-        commentInputTextView.layer.cornerRadius = 25 // beary-lint: allow（搜索框 50 高胶囊半高圆角同款，Li 定）
-        commentInputTextView.layer.masksToBounds = false
-        commentInputTextView.delegate = self
-        commentInputTextView.isScrollEnabled = true
-        commentInputTextView.returnKeyType = .default
-        commentInputTextView.autocorrectionType = .default
-        commentInputTextView.textContainer.lineFragmentPadding = 0
-        commentInputTextView.textContainerInset = UIEdgeInsets(top: commentInputVerticalPad, left: BearySpace.lg, bottom: commentInputVerticalPad, right: BearySpace.lg)
-        commentPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = false
-        commentPlaceholderLabel.font = commentFont
-        commentPlaceholderLabel.adjustsFontForContentSizeCategory = true
-        commentPlaceholderLabel.textColor = BearyColors.gray
-        commentPlaceholderLabel.text = NSLocalizedString("detail.comments.placeholder", comment: "")
-        commentInputTextView.addSubview(commentPlaceholderLabel)
-        commentPlaceholderTopConstraint = commentPlaceholderLabel.topAnchor.constraint(equalTo: commentInputTextView.topAnchor, constant: commentInputVerticalPad)
-        NSLayoutConstraint.activate([
-            commentPlaceholderTopConstraint,
-            commentPlaceholderLabel.leadingAnchor.constraint(equalTo: commentInputTextView.leadingAnchor, constant: BearySpace.lg),
-            commentPlaceholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: commentInputTextView.trailingAnchor, constant: -BearySpace.lg),
-        ].compactMap { $0 })
-        commentInputHeightConstraint = commentInputTextView.heightAnchor.constraint(equalToConstant: Self.commentInputSingleLineHeight)
-        commentInputHeightConstraint?.isActive = true
-        commentSendButton.translatesAutoresizingMaskIntoConstraints = false
-        commentSendButton.setImage(BearyFeedIconCache.image(named: "icon_send", pointSize: 24), for: .normal)
-        commentSendButton.tintColor = BearyColors.ink
-        commentSendButton.accessibilityLabel = NSLocalizedString("detail.comments.send", comment: "")
-        commentSendButton.addTarget(self, action: #selector(commentSendTapped), for: .touchUpInside)
-        commentSendButton.bearyAddPressFeedback()
-        commentReplyBar.addSubview(commentInputTextView)
-        commentReplyBar.addSubview(commentSendButton)
-        view.addSubview(commentReplyBar)
-        commentReplyBarBottomConstraint = commentReplyBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
-        commentReplyBarNarrowLeading = commentReplyBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16)
-        commentReplyBarNarrowTrailing = commentReplyBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16)
-        commentReplyBarWideWidth = commentReplyBar.widthAnchor.constraint(equalToConstant: 600)
-        commentReplyBarWideCenterX = commentReplyBar.centerXAnchor.constraint(equalTo: view.centerXAnchor)
-        commentReplyBarWideWidth?.isActive = false
-        commentReplyBarWideCenterX?.isActive = false
-        // 输入框右缘：发送钮出现时贴发送钮左缘−8、无发送钮时贴条右缘−16（两条约束互斥切换，搜索框清空钮同款）。
-        commentInputToBarTrailing = commentInputTextView.trailingAnchor.constraint(equalTo: commentReplyBar.trailingAnchor, constant: -BearySpace.md)
-        commentInputToSendLeading = commentInputTextView.trailingAnchor.constraint(equalTo: commentSendButton.leadingAnchor, constant: -BearySpace.sm)
-        commentInputToBarTrailing?.isActive = true
-        commentInputToSendLeading?.isActive = false
-        NSLayoutConstraint.activate([
-            commentSendButton.widthAnchor.constraint(equalToConstant: 24),
-            commentSendButton.heightAnchor.constraint(equalToConstant: 24),
-            commentSendButton.trailingAnchor.constraint(equalTo: commentReplyBar.trailingAnchor, constant: -BearySpace.md),
-            // 发送钮贴输入框底部右边对齐（多行时跟最后一行走，不居中）：钮高 24、
-            // 单行框高 50 时底缘 −13 正好让钮中心落在单行文字中心上。
-            commentSendButton.bottomAnchor.constraint(equalTo: commentInputTextView.bottomAnchor, constant: -13),
-            commentInputTextView.leadingAnchor.constraint(equalTo: commentReplyBar.leadingAnchor, constant: BearySpace.md),
-            commentInputTextView.topAnchor.constraint(equalTo: commentReplyBar.topAnchor, constant: BearySpace.sm),
-            commentInputTextView.bottomAnchor.constraint(equalTo: commentReplyBar.bottomAnchor, constant: -BearySpace.sm),
-            commentReplyBarBottomConstraint,
-            commentReplyBarNarrowLeading,
-            commentReplyBarNarrowTrailing,
-        ].compactMap { $0 })
-        commentReplyBar.isHidden = true
-        updateCommentSendButton()
-    }
-
-    /// 评论区显隐与加载：仅作者本人可见；别人不拉数据、整区隐藏不占位。
-    /// 加载键含看者 id，账号切换后同一篇要重拉。
-    private func updateCommentsSection() {
-        guard isAuthor, let entryId = entry.id else {
-            commentsSectionStack.isHidden = true
-            commentReplyBar.isHidden = true
-            commentKeyboardInset = 0
-            commentReplyBarBottomConstraint?.constant = 0
-            applyCommentBottomInsets()
-            return
-        }
-        commentsSectionStack.isHidden = false
-        commentReplyBar.isHidden = false
-        let viewerId = SessionManager.shared.currentUser?.id ?? -1
-        let loadKey = entryId + "|" + String(viewerId)
-        if commentsLoadedKey != loadKey {
-            commentsLoadedKey = loadKey
-            loadComments(entryId: entryId)
-        }
-        renderComments()
-        applyCommentBottomInsets()
-    }
-
-    private func loadComments(entryId: String) {
-        BearyAPI.shared.fetchDiaryNotes(entryId: entryId) { [weak self] result in
-            guard let self = self else { return }
-            switch result {
-            case .success(let resp):
-                self.comments = resp.notes ?? []
-                self.renderComments()
-            case .failure:
-                BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-            }
-        }
-    }
-
-    private func renderComments() {
-        for view in commentsListStack.arrangedSubviews {
-            commentsListStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        for note in comments {
-            commentsListStack.addArrangedSubview(makeCommentRow(note: note))
-        }
-        commentsListStack.isHidden = comments.isEmpty
-        commentsEmptyLabel.isHidden = !comments.isEmpty
-    }
-
-    private func makeCommentRow(note: BearyAPI.DiaryNote) -> UIView {
-        let row = UIStackView()
-        row.axis = .horizontal
-        row.spacing = BearySpace.sm
-        row.alignment = .top
-        let textStack = UIStackView()
-        textStack.axis = .vertical
-        textStack.spacing = BearySpace.xs
-        textStack.alignment = .fill
-        let contentLabel = UILabel()
-        contentLabel.font = BearyDynamicType.diaryBodyFont()
-        contentLabel.textColor = BearyColors.ink
-        contentLabel.numberOfLines = 0
-        contentLabel.text = note.content
-        let timeLabel = UILabel()
-        timeLabel.font = BearyDynamicType.secondaryFont()
-        timeLabel.textColor = BearyColors.gray
-        timeLabel.text = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(note.createdAt) / 1000.0), timeZone: entry.diaryTimeZone)
-        textStack.addArrangedSubview(contentLabel)
-        textStack.addArrangedSubview(timeLabel)
-        let deleteButton = BearyHit44Button(type: .custom)
-        deleteButton.setImage(BearyFeedIconCache.image(named: "icon_trash", pointSize: 20), for: .normal)
-        deleteButton.tintColor = BearyColors.destructiveText
-        deleteButton.accessibilityLabel = NSLocalizedString("detail.comments.delete", comment: "")
-        deleteButton.tag = note.id
-        deleteButton.addTarget(self, action: #selector(commentDeleteTapped(_:)), for: .touchUpInside)
-        deleteButton.bearyAddPressFeedback()
-        NSLayoutConstraint.activate([
-            deleteButton.widthAnchor.constraint(equalToConstant: 24),
-            deleteButton.heightAnchor.constraint(equalToConstant: 24),
-        ])
-        row.addArrangedSubview(textStack)
-        row.addArrangedSubview(deleteButton)
-        return row
-    }
-
-    /// 发送钮显隐、占位显隐与输入框右缘约束同步切换（搜索框清空钮同款）：
-    /// 没字时发送钮藏、输入框钉条右缘满宽；有字时发送钮出现、输入框钉发送钮
-    /// 左缘收窄让位。
-    private func updateCommentSendButton() {
-        let hasText = !(commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        commentSendButton.isHidden = !hasText
-        commentPlaceholderLabel.isHidden = hasText
-        commentInputToBarTrailing?.isActive = !hasText
-        commentInputToSendLeading?.isActive = hasText
-    }
-
-    /// 输入框高度跟内容走（私信输入框 updateInputTextViewHeight 同款口径）：
-    /// 空态一行 50，随输入长高，到 5 行封顶后框内滚动（isScrollEnabled 已开）。
-    /// 只在高度变化时改约束，避免布局往复；长高时若已滑到底，offset 同量跟进、
-    /// 最后一行评论钉在原地（不在底部时不碰 offset，阅读位置保留）。
-    /// 框高变化后重算滚动区底内边距，最后一行不被条盖住。
-    private func updateCommentInputHeight() {
-        // 字号变了（Dynamic Type）先刷新上下内边距与占位顶距，再量高。
-        let verticalPad = commentInputVerticalPad
-        if commentInputTextView.textContainerInset.top != verticalPad || commentInputTextView.textContainerInset.bottom != verticalPad {
-            commentInputTextView.textContainerInset = UIEdgeInsets(top: verticalPad, left: BearySpace.lg, bottom: verticalPad, right: BearySpace.lg)
-            commentPlaceholderTopConstraint?.constant = verticalPad
-        }
-        let width = commentInputTextView.bounds.width
-        guard width > 0 else { return }
-        let font = commentInputTextView.font ?? BearyDynamicType.fieldFont()
-        let insets = commentInputTextView.textContainerInset.top + commentInputTextView.textContainerInset.bottom
-        let minHeight = Self.commentInputSingleLineHeight
-        let maxHeight = font.lineHeight * 5 + insets
-        let fitting = commentInputTextView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let height = min(max(fitting, minHeight), maxHeight)
-        guard let constraint = commentInputHeightConstraint, constraint.constant != height else { return }
-        let delta = height - constraint.constant
-        let maxOffsetBefore = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
-        let atBottom = scrollView.contentOffset.y >= maxOffsetBefore - 1
-        constraint.constant = height
-        view.layoutIfNeeded()
-        applyCommentBottomInsets()
-        if atBottom {
-            let maxOffsetAfter = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
-            scrollView.contentOffset.y = min(max(0, scrollView.contentOffset.y + delta), maxOffsetAfter)
-        }
-    }
-
-    @objc private func commentSendTapped() {
-        sendComment()
-    }
-
-    private func sendComment() {
-        guard let entryId = entry.id else { return }
-        let text = (commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        commentInputTextView.text = ""
-        updateCommentSendButton()
-        updateCommentInputHeight()
-        commentInputTextView.resignFirstResponder()
-        // 乐观更新：先落行，失败回滚（与点赞同款口径）。
-        commentTempId -= 1
-        let temp = BearyAPI.DiaryNote(id: commentTempId, content: text, createdAt: Int(Date().timeIntervalSince1970 * 1000))
-        comments.append(temp)
-        renderComments()
-        BearyAPI.shared.createDiaryNote(entryId: entryId, content: text) { [weak self] result in
-            guard let self = self else { return }
-            switch result {
-            case .success(let resp):
-                if let note = resp.note, let idx = self.comments.firstIndex(where: { $0.id == temp.id }) {
-                    self.comments[idx] = note
-                    self.renderComments()
-                }
-            case .failure:
-                self.comments.removeAll(where: { $0.id == temp.id })
-                self.renderComments()
-                BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-            }
-        }
-    }
-
-    @objc private func commentDeleteTapped(_ sender: UIButton) {
-        let noteId = sender.tag
-        guard let idx = comments.firstIndex(where: { $0.id == noteId }) else { return }
-        let removed = comments[idx]
-        comments.remove(at: idx)
-        renderComments()
-        BearyAPI.shared.deleteDiaryNote(noteId: noteId) { [weak self] result in
-            guard let self = self else { return }
-            if case .failure = result {
-                self.comments.insert(removed, at: min(idx, self.comments.count))
-                self.renderComments()
-                BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-            }
-        }
-    }
-
-    // 回复条跟键盘走（编辑资料页同款口径：只算键盘与滚动区底边的实际遮挡）：
-    // 条底约束上抬遮挡高；滚动区底内边距 = 遮挡 + 条高 + 16，滑到底最后一行
-    // 评论不被条盖住；键盘弹起时滚到底，让最新一条评论露在条上方。
-    @objc private func commentKeyboardWillShow(_ note: Notification) {
-        guard commentInputTextView.isFirstResponder,
-              let value = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
-        applyCommentKeyboard(note: note, keyboardFrame: view.convert(value.cgRectValue, from: nil))
-    }
-
-    @objc private func commentKeyboardWillChangeFrame(_ note: Notification) {
-        guard commentInputTextView.isFirstResponder,
-              let value = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
-        applyCommentKeyboard(note: note, keyboardFrame: view.convert(value.cgRectValue, from: nil))
-    }
-
-    private func applyCommentKeyboard(note: Notification, keyboardFrame: CGRect) {
-        let scrollBottom = scrollView.frame.maxY
-        let reachesBottom = keyboardFrame.maxY >= scrollBottom && keyboardFrame.minY < scrollBottom
-        commentKeyboardInset = reachesBottom ? max(0, scrollBottom - keyboardFrame.minY) : 0
-        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? BearyMotion.normal
-        let curveValue = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? UIView.AnimationCurve.easeInOut.rawValue
-        let options = UIView.AnimationOptions(rawValue: UInt(curveValue << 16))
-        UIView.animate(withDuration: duration, delay: 0, options: [options, .beginFromCurrentState], animations: {
-            self.commentReplyBarBottomConstraint?.constant = -self.commentKeyboardInset
-            self.view.layoutIfNeeded()
-            self.applyCommentBottomInsets()
-            let bottomOffset = max(0, self.scrollView.contentSize.height - self.scrollView.bounds.height + self.scrollView.contentInset.bottom)
-            self.scrollView.setContentOffset(CGPoint(x: 0, y: bottomOffset), animated: false)
-        })
-    }
-
-    @objc private func commentKeyboardWillHide(_ note: Notification) {
-        commentKeyboardInset = 0
-        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? BearyMotion.normal
-        let curveValue = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? UIView.AnimationCurve.easeInOut.rawValue
-        let options = UIView.AnimationOptions(rawValue: UInt(curveValue << 16))
-        UIView.animate(withDuration: duration, delay: 0, options: [options, .beginFromCurrentState], animations: {
-            self.commentReplyBarBottomConstraint?.constant = 0
-            self.view.layoutIfNeeded()
-            self.applyCommentBottomInsets()
-        })
-    }
-
-    /// 滚动区底内边距唯一写点：键盘遮挡 + 回复条高 + 16（条可见时）。
-    private func applyCommentBottomInsets() {
-        let barReserve: CGFloat = commentReplyBar.isHidden ? 0 : commentReplyBarHeight + BearySpace.md
-        let total = commentKeyboardInset + barReserve
-        scrollView.contentInset.bottom = total
-        scrollView.verticalScrollIndicatorInsets.bottom = total
-    }
+    var detailAttachments: [BearyDiaryAttachment] = []
 
     /// 回复条实测高（未布局时按版式值算：上下各 8＋输入框 50）。
-    private var commentReplyBarHeight: CGFloat {
+    var commentReplyBarHeight: CGFloat {
         let measured = commentReplyBar.bounds.height
         return measured > 0 ? measured : BearySpace.sm * 2 + 50
-    }
-
-    /// 头行间距对照表（2026-12-06 头行只剩时间一行后）：
-    /// @→时间 4、时间→标题 6；头行→正文栈 6（紧贴标题下方，取规范标题→正文档 6；
-    /// 原 16 有标题／14 无标题，该槽位改动须走规范同步），由正文栈顶
-    /// required ≥ 约束定（见 buildLayout）；
-    /// 正文→图片 14、图片→引用 12、引用→定位 12、定位→标签 12、标签→操作行 14、操作行→回应行 12；
-    /// 批 E 位置行插在引用卡与操作行之间（无位置时整组隐藏、不留空行）；
-    /// 头行顶：@ 行藏时 16、显时 17。
-    private func updateDiaryStackSpacing() {
-        // @ 行显隐的 1pt 差值保留（16／17），只改基线不改相对行为。
-        let titleInHeader = !titleLabel.isHidden
-        if recipientRow.isHidden {
-            if recipientRow.superview != nil {
-                headerStack.removeArrangedSubview(recipientRow)
-                recipientRow.removeFromSuperview()
-            }
-            headerStackTopConstraint?.isActive = true
-            headerStackTopConstraint?.constant = 16
-        } else {
-            if recipientRow.superview == nil {
-                headerStack.insertArrangedSubview(recipientRow, at: 0)
-            }
-            headerStack.setCustomSpacing(4, after: recipientRow)
-            headerStackTopConstraint?.isActive = true
-            headerStackTopConstraint?.constant = 17
-        }
-        titleZeroHeightConstraint?.isActive = titleLabel.isHidden
-        if titleLabel.superview == headerStack {
-            headerStack.setCustomSpacing(titleInHeader ? 6 : 0, after: timeLabel)
-        }
-        // 正文紧贴头行下方：头行→正文栈间距取规范标题→正文档 6（原 16 有标题／
-        // 14 无标题，见规范 §3；该槽位改动须走规范同步）。正文顶即头行底 + 6。
-        let headerBodyGap: CGFloat = 6
-        bodyStackTopFromHeaderConstraint?.constant = headerBodyGap
-        // 正文→图片 14（ChatGPT 间距跟进，#904 为 10）：正文与图片条直接相邻。
-        bodyStack.setCustomSpacing(14, after: bodyLabel)
-        // 图片→定位 12（ChatGPT 间距跟进）：图片条与定位行中间隔着引用卡，
-        // 两段相邻间距（图片→引用、引用→定位）各取 12（天气已并进定位行）；
-        // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
-        // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
-        bodyStack.setCustomSpacing(imageCarousel.isActive ? BearyImageCarousel.dotsTopSpacing : BearySpace.md, after: imagesScrollView)
-        bodyStack.setCustomSpacing(BearySpace.md, after: carouselDotsView)
-        // 视频→语音 12（与图片条→定位行同款；视频隐藏时栈自动忽略该间距，不留空隙）。
-        bodyStack.setCustomSpacing(12, after: videoPlayerView)
-        // 语音→图片条 12（同款；语音隐藏时栈自动忽略该间距，不留空隙）。
-        bodyStack.setCustomSpacing(12, after: voicePlayerView)
-        bodyStack.setCustomSpacing(12, after: inlineGridView)
-        bodyStack.setCustomSpacing(12, after: quoteView)
-        // 定位→标签行 12、标签行→操作行 14（卡片同款对照表；任一行隐藏时栈自动忽略间距）。
-        bodyStack.setCustomSpacing(12, after: detailLocationStack)
-        // 操作行→回应行 12（ChatGPT 间距跟进，#904 为 10）。
-        bodyStack.setCustomSpacing(12, after: actionStack)
-        // 回应行→评论区 20（评论区仅作者本人可见，藏时栈自动压零）。
-        bodyStack.setCustomSpacing(BearySpace.xl, after: emoteFlowView)
-    }
-
-    /// 内容区（头行 + 正文栈 + 小地球 + 底线）整体显隐：占位／失败态整藏，
-    /// 恢复时 ⋯ 显隐由 refreshAuthorActions 重算（不由本函数定）。
-    private func setContentVisible(_ visible: Bool) {
-        headerStack.isHidden = !visible
-        bodyStack.isHidden = !visible
-        if visible {
-            refreshAuthorActions()
-            separatorView.isHidden = false
-            updateDiaryStackSpacing()
-        } else {
-            moreButton.isHidden = true
-            separatorView.isHidden = true
-        }
-    }
-
-    private func buildPlaceholderState() {
-        placeholderStateView.translatesAutoresizingMaskIntoConstraints = false
-        placeholderStateView.isHidden = true
-        // 占位不进右列：整页居中只显一句（mock 私密占位屏同款）。
-        // 审计 P1-2：左右各留至少 24pt 边界、多行居中，锚在安全区内居中；
-        // BearyStateView 副文案本身多行居中（numberOfLines = 0）。
-        // 失败态与占位共用本视图布局，一并受益，不另起一套。
-        view.addSubview(placeholderStateView)
-        let safeArea = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            placeholderStateView.centerXAnchor.constraint(equalTo: safeArea.centerXAnchor),
-            placeholderStateView.centerYAnchor.constraint(equalTo: safeArea.centerYAnchor),
-            placeholderStateView.leadingAnchor.constraint(greaterThanOrEqualTo: safeArea.leadingAnchor, constant: 24),
-            placeholderStateView.trailingAnchor.constraint(lessThanOrEqualTo: safeArea.trailingAnchor, constant: -24),
-        ])
-    }
-
-    // MARK: - 渲染
-
-    /// 审计 2026-11-02 第十节：占位文案按回包 visibility 区分——private 显私密句；
-    /// 无字段（nil）时显通用占位“该日记不可见”，不误标为私密。
-    /// 2026-12-06 本地优先收窄：拉黑双向提示分支整段删掉（举报／拉黑已删）。
-    private func showPlaceholder(visibility: String? = "private") {
-        // 私密占位：仅一句文案，不带标题／封面／时间／作者名；内容栈整藏。
-        // 文案每次显式配齐：同一视图多态共用，配齐防串味。
-        // 副文案灰色多行居中（原 16pt 灰字 → 组件 12.5pt 灰色副文案，统一组件口径）；
-        // 无插图、无动作钮（关闭重进即重试的约定不变）。
-        let subtitle: String
-        switch visibility {
-        case nil: subtitle = "该日记不可见"
-        default: subtitle = "该日记已设为私密"
-        }
-        placeholderStateView.configure(kind: .empty, title: nil, subtitle: subtitle, iconName: nil, actionTitle: nil)
-        setContentVisible(false)
-        placeholderStateView.isHidden = false
     }
 
     /// 2026-11-05 Li 定（推翻 2026-10-29「失败清内容」）：后台补齐失败时
@@ -1661,358 +639,11 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         case keepContent
     }
 
-    /// B1：取数失败分流——明确无权限/找不到即已不可见（撤下全文）；
-    /// 其余（弱网/服务端错/解码失败）沿用旧内容（见 showFetchFailed）。
-    /// 401 不在此列：会话失效走全局未登录处理，旧内容先保留。
-    static func isExplicitlyGone(_ error: APIError) -> Bool {
-        if case .notFound = error { return true }
-        return error.isPermissionDenied
-    }
-
-    /// B1：详情取数成功回包的统一裁决（首开补拉 gotoEntryImmediately 与
-    /// 手动重试 retryFetchDetail 共用；与 routeFetchedEntry 同口径）：
-    /// 作者直更、占位直更；其余（非本人）一律转占位，不再区分公开／仅好友。
-    static func decideFetchedDetail(_ fetched: Entry, completion: @escaping (DetailFetchDecision) -> Void) {
-        let viewerId = SessionManager.shared.currentUser?.id
-        // R22-A1（#1108）：authorId 在时以它为准；isMine 只在缺作者 ID 时兜底——
-        // 旧会话的 isMine=true 绝不能给新账号放行私密篇。
-        let viewerIsAuthor: Bool
-        if let authorId = fetched.authorId {
-            viewerIsAuthor = viewerId != nil && authorId == viewerId
-        } else {
-            viewerIsAuthor = fetched.isMine == true
-        }
-        if viewerIsAuthor {
-            completion(.show(fetched, isMutualFriend: false))
-            return
-        }
-        if fetched.placeholder == true {
-            completion(.show(fetched, isMutualFriend: false))
-            return
-        }
-        var placeholderEntry = fetched
-        placeholderEntry.placeholder = true
-        completion(.showPlaceholder(placeholderEntry))
-    }
-
-    func showFetchFailed() {
-        if entry.placeholder != true {
-            showStaleBanner()
-            return
-        }
-        // G7 失败态统一：无内容可留时不再只弹 4 秒即消失的 toast，改页内
-        // BearyStateView 错误态＋重试钮（与各页失败态同一套）；占位视图
-        // 本就是屏中居中布局（见 buildPlaceholderState），与占位共用。
-        placeholderStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.load_failed_subtitle", comment: ""), iconName: "icon_wifi_off", actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.retryFetchDetail() })
-        setContentVisible(false)
-        placeholderStateView.isHidden = false
-    }
-
-    /// B1：回包/失败已明确本篇不可见（无权限/找不到）时撤下全文：
-    /// 模型立占位旗、内容栈整藏、显过渡占位“这篇日记现在看不到了”。
-    /// 弱网失败不走这里（见 showFetchFailed，保留旧内容）。
-    func showBecameInvisible() {
-        entry.placeholder = true
-        placeholderStateView.configure(kind: .empty, title: nil, subtitle: "这篇日记现在看不到了", iconName: nil, actionTitle: nil)
-        setContentVisible(false)
-        placeholderStateView.isHidden = false
-    }
-
-    /// 展示审计 G4-14：失败提示改轻量形式——标题上方不再常驻横幅，改 toast
-    /// “显示的是上次的内容”＋“重试”动作；重试中只拦连点，正文与其它区域
-    /// 一字不动；成功后 toast 自带消失，无需 hide。重试失败回来时
-    /// showFetchFailed 再调本方法，届时重试旗已落定，重新弹出 toast。
-    private func showStaleBanner() {
-        guard entry.placeholder != true else { return }
-        setStaleBannerRetrying(false)
-        BearyToast.show(in: view, message: NSLocalizedString("common.showing_previous_content", comment: ""), actionTitle: NSLocalizedString("common.retry", comment: ""), action: { [weak self] in self?.staleBannerRetryTapped() })
-    }
-
-    /// 展示审计 G4-14：横幅已撤，只剩重试旗——回包明确不可见或补齐成功时清掉，
-    /// 避免重试失败后 toast 不再弹出。
-    private func clearStaleRetryState() {
-        setStaleBannerRetrying(false)
-    }
-
-    /// 第 22 轮 C2：横幅重试——重试中只更新这条（按钮置灰、“重试中”），
-    /// 正文与其它区域一字不动；成功由 update(with:) 收横幅，失败回横幅可点按态。
-    @objc private func staleBannerRetryTapped() {
-        guard !staleBannerRetrying else { return }
-        setStaleBannerRetrying(true)
-        retryFetchDetail()
-    }
-
-    private func setStaleBannerRetrying(_ retrying: Bool) {
-        staleBannerRetrying = retrying
-    }
-
-    /// 详情失败重试：与 SceneDelegate 后台补齐同一可见性门（作者直更、
-    /// 占位直更、拉黑转占位、公开且作者可定直更、公开但定不出作者不动、
-                        // 轻提示，toast 重试钮仍在。
-    /// 内容始终保留，不回全页失败态。
-    private func retryFetchDetail() {
-        guard let entryId = entry.id, !entryId.isEmpty else {
-            showFetchFailed()
-            return
-        }
-        // R22-A1：发起时固定账号与会话代次（只读 BearyAPI.shared.authEpoch／
-        // authAccountId，不动 SessionManager 私有成员；传输层不丢弃成功回包，
-        // 比对只在调用方做）。回包先复核会话与日记 ID 再展示／落盘。
-        let requestEpoch = BearyAPI.shared.authEpoch
-        let requestAccountId = BearyAPI.shared.authAccountId
-        // B3：发补拉时记下各互动字段当前值；回包合并时只合并期间没有变化的字段。
-        let retryBaseline = captureSupplementBaseline()
-        BearyAPI.shared.fetchEntry(id: entryId) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                // R22-A1：切号后旧回包直接丢弃，不更新、不写盘、不 toast。
-                guard requestEpoch == BearyAPI.shared.authEpoch,
-                      requestAccountId == BearyAPI.shared.authAccountId,
-                      requestAccountId == SessionManager.shared.currentUser?.id else { return }
-                switch result {
-                case .failure(let error):
-                    // B1：明确无权限/找不到即撤下全文；弱网等失败保留旧内容＋轻提示。
-                    if Self.isExplicitlyGone(error) {
-                        self.showBecameInvisible()
-                    } else {
-                        self.showFetchFailed()
-                    }
-                    return
-                case .success(let fetched):
-                    guard fetched.id == entryId else { return }
-                    // B1：与首开补拉同一裁决（本人直更，非本人占位）。
-                    Self.decideFetchedDetail(fetched) { [weak self] decision in
-                        guard let self = self else { return }
-                        // R22-A1：互关校验是异步回包，裁决到达时再验一次会话；
-                        // 旧会话的结论不得写进新账号页面。
-                        guard requestEpoch == BearyAPI.shared.authEpoch,
-                              requestAccountId == BearyAPI.shared.authAccountId,
-                              requestAccountId == SessionManager.shared.currentUser?.id else { return }
-                        switch decision {
-                        case .show(let updatedEntry, _):
-                            self.update(with: updatedEntry, baseline: retryBaseline)
-                        case .showPlaceholder(let placeholderEntry):
-                            self.update(with: placeholderEntry, baseline: retryBaseline)
-                        case .keepContent:
-                            // 公开但定不出作者：保留旧内容，回到失败轻提示，toast 重试钮仍在。
-                            self.showFetchFailed()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func renderAll() {
-        setContentVisible(true)
-        renderHeaderMeta()
-        refreshVisibilityViews()
-        separatorView.isHidden = false
-        refreshAuthorActions()
-
-        // 审计 P2-12：标题行（卡片同款，空标题不占位；详情全文页放开换行，
-        // 首页单行截断是唯一偏离，见文件头）。
-        let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
-        titleLabel.isHidden = trimmedTitle.isEmpty
-
-        // 正文 17pt（diaryBodyFont 即 scaled 17），行距 lineHeight×0.6（首页卡片口径）。
-        // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2（见 detailBodyAttributedText）。
-        // 旧心情改位：心情缀正文末尾（见 detailBodyAttributedText）。
-        bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: 17)
-        bodyLabel.isHidden = (entry.content ?? "").isEmpty
-
-        renderImages()
-        renderAttachments()
-        // 视频日记：第一媒体位（图片条之前），见 renderVideo。
-        renderVideo()
-        // 语音日记：视频区之后，见 renderVoice。
-        renderVoice()
-        renderLocation()
-        renderTags()
-        renderQuote()
-        refreshActionRow()
-        renderEmotes()
-        updateCommentsSection()
-        updateDiaryStackSpacing()
-    }
-
-    /// 正文 attributed 串：内联 [mood:]/[gif:] 记号转图。
-    /// 旧日记心情改位：心情不再单独贴在作者行，改跟在正文最后一个字
-    /// 后面——用静态熊图附件直接缀在正文 attributed 串末尾（紧贴末字、
-    /// 无空格）；无心情时原样返回；正文为空且有心情时只显附件。
-    /// 深浅变体按当前 trait 取，主题切换时由 trait handler 重建正文。
-    private func detailBodyAttributedText(_ content: String, fontSize: CGFloat = 17) -> NSAttributedString {
-        // 正文仅表情放大：1–3 个表情（含 [mood:]/[gif:] 记号）时字号 ×2（与写日记页 #1964、卡片同口径）；
-        // 行间距 font.lineHeight × 0.6 跟字号走（行 pitch 与 1.6 倍同值，首行顶不垫空白）。
-        let font = BearyText.effectiveBodyFont(BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: fontSize)), for: content)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = font.lineHeight * 0.6
-        paragraph.lineBreakMode = .byCharWrapping
-        // 内联心情：正文里的记号先转回熊脸附件（与编辑器同一中间层）。
-        // 内联 GIF 同款：记号按 entry.images 解析，动画走覆盖层播（见 refreshGIFOverlays）。
-        return BearyText.inlineAttributedText(from: content, font: font, color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
-    }
-
-    /// 内联 GIF 覆盖层刷新：正文/标题各配一个，label 宽变或文本重建后
-    /// 跟帧刷新；长按回 fullKey（按 rand 在 entry.images 里找回）。
-    private func refreshGIFOverlays() {
-        let keys = entry.images ?? []
-        bodyGIFOverlay.attach(
-            to: bodyLabel,
-            gifKeys: keys,
-            onLongPressGIF: { [weak self] rand in
-                guard let self = self,
-                      let fullKey = BearyGIF.fullKey(for: rand, in: self.entry.images ?? []) else { return }
-                BearyGIFAddPresenter.presentAddGIF(from: self.view, fullKey: fullKey)
-            }
-        )
-        titleGIFOverlay.attach(
-            to: titleLabel,
-            gifKeys: keys,
-            onLongPressGIF: { [weak self] rand in
-                guard let self = self,
-                      let fullKey = BearyGIF.fullKey(for: rand, in: self.entry.images ?? []) else { return }
-                BearyGIFAddPresenter.presentAddGIF(from: self.view, fullKey: fullKey)
-            }
-        )
-    }
-
     /// @ 行有效 ID 口径（审计 ①-P2 伴生收敛）：与跳转守卫同口径——只有
     /// 正数 ID 才算可跳转；nil／≤0（后端未回／脏数据）均不可跳转。
-    private var hasValidMentionedUserId: Bool {
+    var hasValidMentionedUserId: Bool {
         if let mentionedId = entry.mentionedUserId, mentionedId > 0 { return true }
         return false
-    }
-
-    /// @ 行无障碍口径（审计 ①-P2）：与跳转守卫同口径——仅有效 ID 时为
-    /// button 元素（VoiceOver 双击走 accessibilityActivate，与点按同调
-    /// openMentionedUser）；无有效 ID 时仅作静态文本呈现，不宣称可点，
-    /// 手势亦关闭（有名无 ID 时行可见但点按静默 no-op 的缺口一并收敛）。
-    /// 已注销者仍显“@已注销用户”，ID 在时仍可点（不在审计范围内，不动）。
-    private func setRecipientRowAccessibility(tappable: Bool) {
-        recipientRow.isAccessibilityElement = tappable
-        recipientRow.accessibilityTraits = tappable ? .button : []
-        recipientRow.accessibilityLabel = tappable ? recipientLabel.text : nil
-        recipientRow.isUserInteractionEnabled = tappable
-    }
-
-    private func renderHeaderMeta() {
-        if let createdAt = entry.createdAt {
-            // 冲突清单第 4 条：公开内容显示「编辑于 X」（编辑过才显；私密不显）。
-            // 详情页时间（2026-11-25 Li 定）：日期＋时刻（11/25 14:20；英文跟系统
-            // 12/24 小时制），见 BearyLocalizedDate.slashDateTimeString；时分只在详情页显示。
-            // 日记时区（2026-11-21 v20 §二）：创建时间与编辑时间均按本篇时区显示。
-            let createdText = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0), timeZone: entry.diaryTimeZone)
-            if entry.isPublic == true,
-               let updatedAt = entry.updatedAt, updatedAt > createdAt {
-                let editedText = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(updatedAt) / 1000.0), timeZone: entry.diaryTimeZone)
-                timeLabel.text = "\(createdText) · 编辑于 \(editedText)"
-            } else {
-                timeLabel.text = createdText
-            }
-        } else {
-            timeLabel.text = nil
-        }
-        if let mentioned = entry.mentionedName, !mentioned.isEmpty {
-            recipientRow.isHidden = false
-            // 32 注销口径：被 @ 者已注销时显“@已注销用户”。
-            recipientLabel.text = "@" + (bearyDeletedAuthorDisplayName(mentioned) ?? mentioned)
-            setRecipientRowAccessibility(tappable: hasValidMentionedUserId)
-        } else {
-            recipientRow.isHidden = true
-            recipientLabel.text = nil
-            setRecipientRowAccessibility(tappable: false)
-        }
-        renderWeatherTemp()
-    }
-
-    /// 天气动态图标：底层静态图作 fallback（卡片落点行 playWeatherLottie 同款）。
-    private func playWeatherLottie() {
-        BearyWeatherLottie.play(weatherKey: entry.weather, iconView: weatherImageView, overlay: &weatherEmoteView)
-    }
-
-    private func stopWeatherLottie() {
-        BearyWeatherLottie.stop(overlay: &weatherEmoteView)
-    }
-
-    /// 天气图标 + 气温标签（renderHeaderMeta 的一部分，审计 4/11 抽出）：
-    /// 只变天气/气温时，后台补齐路径只调这里，不重走整段头部。
-    private func renderWeatherTemp() {
-        // 复用／重刷先停旧播放器（卡片 configure 同款），再按新天气重建。
-        stopWeatherLottie()
-        if let weatherKey = entry.weather, !weatherKey.isEmpty,
-           let weatherImage = BearyFeedIconCache.image(named: "icon_wx_" + BearyText.weatherStaticKey(for: weatherKey), pointSize: 15) {
-            weatherImageView.image = weatherImage
-            weatherImageView.isHidden = false
-            weatherWrapLabel.isHidden = false
-            // 天气图标改动态 Lottie（卡片落点行同款）。
-            playWeatherLottie()
-        } else {
-            weatherImageView.image = nil
-            weatherImageView.isHidden = true
-            weatherWrapLabel.isHidden = true
-        }
-        // 中文天气名（BearyText.weatherNames）：有映射才显，无 key 或查不到
-        // 映射时隐藏、不留空位。
-        if let weatherKey = entry.weather, !weatherKey.isEmpty, let weatherName = BearyText.weatherNames[weatherKey] {
-            weatherNameLabel.text = weatherName
-            weatherNameLabel.isHidden = false
-        } else {
-            weatherNameLabel.text = nil
-            weatherNameLabel.isHidden = true
-        }
-        // 气温跟天气图标走同一处（卡片同款门：有气温且有天气类型才显）。
-        // #427 的气温显示保留。
-        if let temp = entry.temperatureC, entry.weather != nil, !entry.weather!.isEmpty {
-            weatherTempLabel.text = "\(temp)°"
-            weatherTempLabel.isHidden = false
-        } else {
-            weatherTempLabel.text = nil
-            weatherTempLabel.isHidden = true
-        }
-        // 底行显隐跟图标／中文名／气温走：三者全无时整行隐藏、不占位
-        // （地址行随后 renderLocation 再结算一次）。
-        updateDetailBottomRowVisibility()
-    }
-
-
-    /// 2026-10-29 第 17 项：后台补齐入口——卡片点按即时呈现后，后台 fetch 回包调它。
-    /// 只更新变化处（字段级比对，变了才刷对应区），不重建栈、不重播已有元素的
-    /// 动效、不闪 skeleton；弱网/失败时不调本函数，改走 showFetchFailed（保留旧内容＋轻提示）。
-    /// 审计三轮第二批 10：按字段合并，不再整体覆盖——在途乐观互动的字段
-    /// （点赞 likedByMe/likeCount、回应 emotes、
-    /// 可见性 isPublic/publishedAt）保留本地值，模型不再被回包
-    /// 冲掉；第二条刷新路径（互动成功回包、onInteractionChanged 同步等）读到的
-    /// 仍是先行态，而非已被覆盖的服务端旧值。字段级比对以合并后模型为准，
-    /// 在途字段天然与旧值相等、不会误刷对应区；私密占位切换（内容→占位）
-    /// 不受在途保护限制，隐私优先。id 不符的回包直接忽略（防御）。
-    /// 116 数据填入动效：后台补齐导致文案变化时只淡入该元素本身
-    /// （alpha 0→1、0.18s，不动 transform／布局、不重建节点、不缩放
-    /// 弹一下）；减动效或未进窗口时直设终值。本函数只在 update(with:)
-    /// 的变化分支里调用——初始 renderAll（首帧）与点赞操作行（已有
-    /// 爆点／即时反馈）不走这里，避免首帧延迟与操作反馈冲突。
-    private func fadeLabel(_ label: UILabel?) {
-        guard let label = label else { return }
-        guard !UIAccessibility.isReduceMotionEnabled, label.window != nil else {
-            label.alpha = 1
-            return
-        }
-        label.alpha = 0
-        UIView.animate(withDuration: BearyMotion.localStateDuration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
-            label.alpha = 1
-        })
-    }
-
-    private func fadeView(_ view: UIView) {
-        guard !UIAccessibility.isReduceMotionEnabled, view.window != nil else {
-            view.alpha = 1
-            return
-        }
-        view.alpha = 0
-        UIView.animate(withDuration: BearyMotion.localStateDuration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
-            view.alpha = 1
-        })
     }
 
     /// B3 补拉基线：发补拉时记下各互动字段的当前值；回包合并时只合并
@@ -2028,1595 +659,13 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         let publishedAt: Int?
     }
 
-    /// 发补拉前调用，记下各互动字段当前值（见 SupplementBaseline）。
-    func captureSupplementBaseline() -> SupplementBaseline {
-        SupplementBaseline(
-            likedByMe: entry.likedByMe,
-            likeCount: entry.likeCount,
-            emotesSignature: BearyEmoteOrder.signature(entry.emotes),
-            isPublic: entry.isPublic,
-            visibility: entry.visibility,
-            publishedAt: entry.publishedAt
-        )
-    }
-
     /// 第 22 轮 C3：后台补齐时的阅读锚点——屏上可见的正文块／引用卡／
     /// 图片（记 key）及其相对视口顶的偏移；补齐后布局落定再恢复，读到的
     /// 位置不被上方高度变化顶走。只对实际变化的元素播已有淡入（见各分支
     /// 的 fadeLabel/fadeView），锚点恢复本身不动 alpha、不播动效。
-    private struct ReadingAnchor {
+    struct ReadingAnchor {
         let view: UIView
         let key: String?
         let offsetFromVisibleTop: CGFloat
-    }
-
-    /// 阅读顺序的锚点候选：标题、正文、首张可见图、引用卡。
-    private func readingAnchorCandidates() -> [(view: UIView, key: String?)] {
-        var candidates: [(view: UIView, key: String?)] = []
-        if !titleLabel.isHidden { candidates.append((titleLabel, nil)) }
-        if !bodyLabel.isHidden { candidates.append((bodyLabel, nil)) }
-        if let imageSlot = firstVisibleImageSlot() { candidates.append(imageSlot) }
-        if !quoteView.isHidden { candidates.append((quoteView, nil)) }
-        return candidates
-    }
-
-    /// 首张可见图片槽位及其 key（横向条内可见的第一格；无图时为 nil）。
-    private func firstVisibleImageSlot() -> (view: UIView, key: String?)? {
-        guard !imagesScrollView.isHidden else { return nil }
-        for (index, slot) in imageSlots.enumerated() {
-            guard !slot.isHidden else { continue }
-            let frameInStrip = slot.convert(slot.bounds, to: imagesScrollView)
-            guard frameInStrip.maxX > 0, frameInStrip.minX < imagesScrollView.bounds.width else { continue }
-            let key = index < imageKeys.count ? imageKeys[index] : nil
-            return (slot, key)
-        }
-        return nil
-    }
-
-    /// 更新前记住屏上最靠上的可见块及其相对视口顶的偏移；未进窗口、
-    /// 正在拖动／减速中、或无可见块时不锚（手势拥有 offset）。
-    private func captureReadingAnchor() -> ReadingAnchor? {
-        guard isViewLoaded, view.window != nil,
-              !scrollView.isDragging, !scrollView.isDecelerating else { return nil }
-        view.layoutIfNeeded()
-        let visibleTop = scrollView.contentOffset.y
-        let visibleBottom = visibleTop + scrollView.bounds.height
-        for candidate in readingAnchorCandidates() {
-            let frame = candidate.view.convert(candidate.view.bounds, to: contentColumnView)
-            guard frame.maxY > visibleTop, frame.minY < visibleBottom else { continue }
-            return ReadingAnchor(view: candidate.view, key: candidate.key, offsetFromVisibleTop: frame.minY - visibleTop)
-        }
-        return nil
-    }
-
-    /// 布局落定后把锚点放回同一屏上位置（只改 offset）；图片锚点按 key
-    /// 找现槽位，图被撤时退回整条图片区、再无则不动。
-    private func restoreReadingAnchor(_ anchor: ReadingAnchor?) {
-        guard let anchor = anchor else { return }
-        guard isViewLoaded, view.window != nil,
-              !scrollView.isDragging, !scrollView.isDecelerating else { return }
-        view.layoutIfNeeded()
-        let target: UIView?
-        if let key = anchor.key {
-            if let slotIndex = imageKeys.firstIndex(of: key), slotIndex < imageSlots.count {
-                target = imageSlots[slotIndex]
-            } else {
-                target = imagesScrollView.isHidden ? nil : imagesScrollView
-            }
-        } else {
-            target = anchor.view
-        }
-        guard let targetView = target, !targetView.isHidden else { return }
-        let frame = targetView.convert(targetView.bounds, to: contentColumnView)
-        let maxOffset = max(0, scrollView.contentSize.height - scrollView.bounds.height)
-        scrollView.contentOffset.y = min(max(0, frame.minY - anchor.offsetFromVisibleTop), maxOffset)
-    }
-
-    func update(with fetched: Entry, baseline: SupplementBaseline? = nil) {
-        guard fetched.id == entry.id else { return }
-        let old = entry
-        if fetched.placeholder == true {
-            // 占位优先：只立占位旗，不整体覆盖模型（在途先行态不受占位回包冲掉；
-            // 内容栈已整藏，占位期间模型其余字段不可见；后续内容回包再按合并恢复）。
-            // B1：曾有内容在屏时，回包明确不可见即撤下全文并显过渡占位
-            // “这篇日记现在看不到了”；已是占位时仍走 visibility 文案。
-            if entry.placeholder != true {
-                showBecameInvisible()
-            } else {
-                entry.placeholder = true
-                showPlaceholder(visibility: fetched.visibility)
-            }
-            // 展示审计 G4-14：回包明确不可见，重试态一并清掉（toast 只留给弱网旧内容）。
-            clearStaleRetryState()
-            return
-        }
-        // 第 22 轮 C3：记住屏上可见块再合并——上方内容高度变化时，补齐后按锚点恢复位置。
-        let readingAnchor = captureReadingAnchor()
-        // 按字段合并：先取服务端全量，再把在途字段写回本地值。
-        var merged = fetched
-        // 及时性口径：代次未确认（有在途请求）时护乐观字段；在途请求全部
-        // 落定（代次已确认）时，合并后的服务端值即新确认态。
-        // B3：基线在补拉发出时记下（见 captureSupplementBaseline）；字段在
-        // 补拉期间变化过（当前值 ≠ 发出时值）即视为已确认的新态，不取回包
-        // 旧值——操作先成功、旧回包后到时，确认值不再被覆盖。
-        let likeChangedDuringFetch = baseline.map { $0.likedByMe != old.likedByMe || $0.likeCount != old.likeCount } ?? false
-        if likeState.hasUnconfirmedRequest(changedDuringFetch: likeChangedDuringFetch) {
-            merged.likedByMe = old.likedByMe
-            merged.likeCount = old.likeCount
-        } else {
-            likeState.adopt(BearyLikeState(liked: merged.likedByMe ?? false, count: merged.likeCount ?? 0))
-        }
-        let emotesChangedDuringFetch = baseline.map { $0.emotesSignature != BearyEmoteOrder.signature(old.emotes) } ?? false
-        if isEmoteBusy || emotesChangedDuringFetch {
-            merged.emotes = old.emotes
-        }
-        let visibilityChangedDuringFetch = baseline.map { $0.isPublic != old.isPublic || $0.visibility != old.visibility || $0.publishedAt != old.publishedAt } ?? false
-        if visibilityChangedDuringFetch {
-            merged.isPublic = old.isPublic
-            merged.visibility = old.visibility
-            merged.publishedAt = old.publishedAt
-        }
-        entry = merged
-        // 补拉到的服务端回应即新确认态（在途时 sync 不生效，确认态不动）。
-        emoteSubmitter.sync(baseline: entry.emotes ?? [])
-        // 单篇快照：后台补齐的新鲜数据即写盘（占位/拉黑态不写，见 saveDetailSnapshot）。
-        saveDetailSnapshot()
-        // 内容页本身被占位过时（本路径不会发生：卡片数据恒为内容态），先恢复内容区。
-        setContentVisible(true)
-        placeholderStateView.isHidden = true
-        // 审计 4/11：头部按元素判定。天气/气温单独成支——只变气温时不
-        // 再因缺 temperatureC 的分支条件漏刷，也不再整段重走头部；
-        // 心情不参与头部渲染（#421 后心情只缀正文末尾），不再列入头部
-        // 触发条件；淡入只给真正变化的文字。
-        let timeChanged = old.createdAt != merged.createdAt
-        let recipientChanged = old.mentionedName != merged.mentionedName
-        let weatherChanged = old.weather != merged.weather || old.temperatureC != merged.temperatureC
-        let headerMetaChanged = timeChanged || recipientChanged || old.mentionedUserId != merged.mentionedUserId
-        if headerMetaChanged {
-            renderHeaderMeta()
-            // 116：头信息文案变化时只淡入真正变化的元素（天气图标为图片，
-            // 到达即显，不在此淡入；气温是文字，变了才淡入）。
-            if timeChanged { fadeLabel(timeLabel) }
-            if recipientChanged { fadeLabel(recipientLabel) }
-            if weatherChanged && !weatherTempLabel.isHidden { fadeLabel(weatherTempLabel) }
-        } else if weatherChanged {
-            renderWeatherTemp()
-            if !weatherTempLabel.isHidden { fadeLabel(weatherTempLabel) }
-        }
-        if old.title != merged.title {
-            let trimmedTitle = (merged.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: merged.images)
-            titleLabel.isHidden = trimmedTitle.isEmpty
-            if !trimmedTitle.isEmpty { fadeLabel(titleLabel) }
-        }
-        if old.content != merged.content {
-            // 必须走 detailBodyAttributedText（内联记号转图），
-            // 不能退回纯文本，否则记号原串会直接露出来。
-            bodyLabel.attributedText = detailBodyAttributedText(merged.content ?? "", fontSize: 17)
-            bodyLabel.isHidden = (merged.content ?? "").isEmpty
-            // 116：后台补齐文案变化时只淡入文案元素。
-            if !bodyLabel.isHidden { fadeLabel(bodyLabel) }
-        }
-        // 审计 8：图片条按 key、尺寸、实况映射分别比对。只变尺寸或实况
-        // 时不重走 renderImages（它会重下全部图片），只更新变化槽位的
-        // 宽约束与实况覆盖层；key 变了（增删换图）才整条重建。
-        let oldImageKeys = Array((old.images ?? []).filter { !$0.isEmpty }.prefix(9))
-        let newImageKeys = Array((merged.images ?? []).filter { !$0.isEmpty }.prefix(9))
-        let imageKeysChanged = oldImageKeys != newImageKeys
-        let imageDimsChanged = (old.imgDims ?? [:]) != (merged.imgDims ?? [:])
-        let liveMapChanged = (old.liveVideos ?? [:]) != (merged.liveVideos ?? [:])
-        if imageKeysChanged || imageSlots.isEmpty {
-            renderImages()
-        } else if imageDimsChanged || liveMapChanged {
-            for (slotIndex, imageKey) in newImageKeys.enumerated() {
-                guard slotIndex < imageSlots.count, slotIndex < imageSlotWidthConstraints.count else { continue }
-                if imageDimsChanged {
-                    imageSlotWidthConstraints[slotIndex].constant = bearyStripWidth(forKey: imageKey, dims: merged.imgDims, height: BearyImageStrip.height)
-                }
-                if liveMapChanged {
-                    setLiveOverlay(index: slotIndex, staticKey: imageKey, liveKey: merged.liveVideos?[imageKey])
-                }
-            }
-        }
-        // 批 E：位置字段或可见性变化时位置行重算（公开翻私密恢复精确，反之脱敏）。
-        if old.locationName != merged.locationName || old.locationDistrict != merged.locationDistrict || old.locationLatitude != merged.locationLatitude || old.locationLongitude != merged.locationLongitude || old.isPublic != merged.isPublic {
-            renderLocation()
-        }
-        let oldQuote = old.quote
-        let newQuote = merged.quote
-        // 引用卡更新判定：覆盖 renderQuote 实际使用的全部字段。只比 id/正文/
-        // 删除/锁定/公开时会漏掉图片、作者信息与占位字段，导致后台补齐后
-        // 旧卡仍停留在界面上。imgDims 目前服务端不下发（恒 nil），仍纳入
-        // 判定，服务端透传后直接生效，不必再改条件。
-        let quoteChanged = oldQuote?.id != newQuote?.id
-            || oldQuote?.content != newQuote?.content
-            || oldQuote?.gone != newQuote?.gone
-            || oldQuote?.locked != newQuote?.locked
-            || oldQuote?.isPublic != newQuote?.isPublic
-            || (oldQuote?.images ?? []) != (newQuote?.images ?? [])
-            || (oldQuote?.imgDims ?? [:]) != (newQuote?.imgDims ?? [:])
-            || oldQuote?.authorName != newQuote?.authorName
-            || oldQuote?.authorAvatar != newQuote?.authorAvatar
-            || oldQuote?.authorHandle != newQuote?.authorHandle
-            || oldQuote?.createdAt != newQuote?.createdAt
-            || oldQuote?.visibility != newQuote?.visibility
-            || oldQuote?.authorId != newQuote?.authorId
-            || oldQuote?.isMine != newQuote?.isMine
-            || oldQuote?.publishedAt != newQuote?.publishedAt
-        if quoteChanged {
-            renderQuote()
-            // 116：引用卡内容变化时只淡入卡片本身。
-            if !quoteView.isHidden { fadeView(quoteView) }
-        }
-        // 元组数组无 Equatable，逐项比对（nil 与空均视作无回应，渲染同态，不多刷）。
-        // 在途字段已在合并时保留本地值，故此处比对天然跳过在途区，无需另设 busy 门控。
-        let oldEmoteList = old.emotes ?? []
-        let newEmoteList = merged.emotes ?? []
-        let emotesChanged = oldEmoteList.count != newEmoteList.count || zip(oldEmoteList, newEmoteList).contains { $0.emote != $1.emote || $0.count != $1.count || $0.mine != $1.mine }
-        if old.likedByMe != merged.likedByMe || old.likeCount != merged.likeCount || emotesChanged {
-            refreshActionRow()
-            renderEmotes()
-        }
-        // B3：可见性档位直接比对——私密与仅好友都可能是 isPublic == false，
-        // 只比 isPublic 会漏掉私密↔仅好友的翻转，操作行/引用卡/小地球停在旧态。
-        if old.isPublic != merged.isPublic || old.visibility != merged.visibility || old.publishedAt != merged.publishedAt {
-            refreshVisibilityViews()
-            refreshAuthorActions()
-            // 有效公开态同时决定操作行压暗／分享显隐与引用卡占位态，
-            // 可见性变化时一并刷这两处，否则小地球文案已变、私密门控仍停在旧态。
-            refreshActionRow()
-            renderQuote()
-        }
-        // 标题／@ 行显隐变化时重算头行／正文栈间距与顶距（标题隐藏时其后间距置 0、
-        // @ 行显隐改顶距 22/23），其余字段变化不影响间距。
-        updateDiaryStackSpacing()
-        // 第 22 轮 C3：布局落定后按锚点恢复阅读位置（只动 offset，不重播已有淡入）。
-        restoreReadingAnchor(readingAnchor)
-        // 展示审计 G4-14：补齐成功，重试态清掉（toast 自带消失）。
-        clearStaleRetryState()
-    }
-
-    /// 单篇磁盘快照写盘：占位/拉黑态与无 id 的篇不写（快照只存看过的内容态），
-    /// 桶用进页时钉住的 snapshotBucket，不按写盘时当前账号取桶。
-    /// 确认态写盘：只在后台补齐的新鲜数据到达时调（见 update(with:)）。
-    private func saveDetailSnapshot() {
-        BearyDetailCache.save(bucket: snapshotBucket, entry: entry)
-    }
-
-    /// 浏览记次：进页只刷新快照的上次浏览，确认时间与正文不动；
-    /// 回看旧快照不再换成新的保存时间。
-    /// 桶用进页时钉住的 snapshotBucket；进页后已切号时拒绝这次写入，
-    /// 不把浏览记到切换后的账号桶里。
-    private func markDetailSnapshotViewed() {
-        guard BearyDetailCache.bucket() == snapshotBucket else { return }
-        BearyDetailCache.markViewed(bucket: snapshotBucket, entry: entry)
-    }
-
-    /// 2026-10-31：⋯ 钮图标恒为三点。
-    /// 注意：旧详情的锁／地球双图标 + 盒装 pill 已随本批删除，私密态在视觉上
-    /// 不再有锁图标可认——与首页卡片一致，属有意对齐（待真机验确认 Li 接受）。
-    private func refreshVisibilityViews() {
-        // 2026-10-31：⋯ 钮图标恒为三点，不再按公开态换文案；
-        // 2026-12-06 本地优先收窄：可见性切换（菜单“修改权限”）已删。
-        moreButton.accessibilityLabel = "更多操作"
-    }
-
-    private func refreshAuthorActions() {
-        // 2026-10-31：⋯ 显隐——本人卡（编辑／快照／删除）显；
-        // 2026-12-06 本地优先收窄：他人公开卡的举报／拉黑菜单已删，⋯ 只给本人显；
-        // 占位态无菜单项，藏。
-        // 2026-11-12：⋯ 已在顶栏，显隐只改 moreButton，作者行不再缩进。
-        let showMore = isAuthor
-        moreButton.isHidden = !showMore
-    }
-
-    /// 首页图片条同款（F5）：高 216、间距 8、圆角 12、槽底色 line、横向滚动、
-    /// 宽按宽高比（0.55–2.22 倍高夹取，无尺寸老图默认 280）、无图高度压 0；
-    /// 槽位复用（上限 9 张；超 9 张只显前 9 张，旧详情纵向无上限，见 PR 说明）。
-    /// 条内走 thumb 图（首页同款），点图进灯箱仍按原图 key 打开。
-    /// 视频日记区（卡片 renderVideo 同款）：只在有 video_key 且有
-    /// video_url 时显示（否则与旧版一致，整区隐藏、不占位）；封面优先用
-    /// 服务端下发的 video_poster_url，没有时用 poster key 走现有图片
-    /// 加载器；长宽比取封面图实际尺寸，回落 16:9（见 BearyVideoPlayerView）。
-    private func renderVideo() {
-        guard let videoKey = entry.videoKey, !videoKey.isEmpty,
-              let videoURLString = entry.videoUrl, let videoURL = URL(string: videoURLString) else {
-            videoPlayerView.clear()
-            return
-        }
-        let posterURL: URL?
-        if let posterURLString = entry.videoPosterUrl, let url = URL(string: posterURLString) {
-            posterURL = url
-        } else if let posterKey = entry.videoPosterKey {
-            posterURL = BearyImageURLs.imageURL(key: posterKey, thumb: false)
-        } else {
-            posterURL = nil
-        }
-        let duration = entry.videoDuration.map { TimeInterval($0) }
-        videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration)
-    }
-
-    /// 语音日记区（视频区之后）：本地有该篇录音才显示（否则整区隐藏、
-    /// 不占位）；播本地文件，不走服务端（见 BearyVoiceStore）。
-    private func renderVoice() {
-        guard let entryId = entry.id, !entryId.isEmpty,
-              let url = BearyVoiceStore.audioURL(forEntryId: entryId, accountId: BearyDraftStore.currentAccountId),
-              voicePlayerView.configure(fileURL: url, name: voiceRecordingName()) else {
-            voicePlayerView.clear()
-            return
-        }
-    }
-
-    /// 详情页录音名：有标题用标题，没有用默认名「录音」。
-    private func voiceRecordingName() -> String {
-        if let title = entry.title, !title.isEmpty {
-            return title
-        }
-        return NSLocalizedString("composer.voice.default_name", comment: "")
-    }
-
-    private func renderImages() {
-        resetImageStripPinch()
-        // 内联图不进图条（与卡片同款：已插进正文/标题里播，再进图条
-        // 会同一张图出现两次）；图条只放照片。
-        let allKeys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
-        imageKeys = allKeys
-        let keys = Array(allKeys.prefix(9))
-        // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
-        // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
-        // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
-        let useGrid = BearyImageLayout.current == .grid && keys.count > 1
-        let useCarousel = BearyImageLayout.current == .carousel && keys.count > 1
-        inlineGridView.isHidden = !useGrid
-        if useGrid {
-            imagesScrollView.isHidden = true
-            imageHeightConstraint?.constant = 0
-            imageCarousel.deactivate(scrollView: imagesScrollView)
-            inlineGridView.configure(imageKeys: keys)
-            return
-        }
-        if imageSlots.isEmpty { makeImageSlots() }
-        if keys.isEmpty {
-            imagesScrollView.isHidden = true
-            imageHeightConstraint?.constant = 0
-            imageCarousel.deactivate(scrollView: imagesScrollView)
-            for (slotIndex, slot) in imageSlots.enumerated() {
-                slot.bearySetImage(url: nil)
-                slot.isHidden = true
-                if slotIndex < imageSlotRetryButtons.count {
-                    imageSlotRetryButtons[slotIndex].isHidden = true
-                    imageSlotRetryButtons[slotIndex].retryURL = nil
-                }
-                setLiveOverlay(index: slotIndex, staticKey: nil, liveKey: nil)
-            }
-            return
-        }
-        imagesScrollView.isHidden = false
-        imageHeightConstraint?.constant = BearyImageStrip.height
-        // 轮播档：条改整页滚动、槽间距 0；横列档：整页滚动关（间距 8 由顶部
-        // resetImageStripPinch 恢复）。槽宽：轮播＝条宽（未落位先按条宽估），横列＝按图宽高比。
-        let pageWidth = imagesScrollView.bounds.width
-        if useCarousel {
-            imagesScrollView.isPagingEnabled = true
-            imagesStack.spacing = 0
-        } else {
-            imagesScrollView.isPagingEnabled = false
-        }
-        for (imageIndex, imageKey) in keys.enumerated() {
-            // 详情闪退加固：槽位池、重试钮池、宽约束池须同下标，任一池短了都跳过该图、
-            // 不下标越界（正常路径三池同为 9，守卫只防池化异常，不改渲染）。
-            guard imageIndex < imageSlots.count, imageIndex < imageSlotRetryButtons.count,
-                  imageIndex < imageSlotWidthConstraints.count else { continue }
-            let slot = imageSlots[imageIndex]
-            slot.tag = imageIndex
-            let strip = bearyStripWidth(forKey: imageKey, dims: entry.imgDims, height: BearyImageStrip.height)
-            let slotWidth = useCarousel ? (pageWidth > 0 ? pageWidth : strip) : strip
-            // 卡片糊同款：详情条也是 216 高，直接走全尺寸图（缩略图 480px 在 3× 机上要拉大到 1438px）。
-            // 图到后按实测尺寸纠宽（imgDims 恒 nil，初宽恒 280 会裁竖图）；
-            // 缓存已命中时加载层直接返回不回调，同步按现图纠一次。
-            // 流量节省程序开、或当前网络是弱网档（蜂窝／低数据模式）时
-            // 只加载缩略图、不加载原图（画质下降换流量），点开大图才加载原图；
-            // blurUp 也随之关掉（否则 blurUp 会接着拉原图）。
-            // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不挂重试钮。
-            if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
-                slot.image = localImage
-                imageSlotRetryButtons[imageIndex].isHidden = true
-                imageSlotRetryButtons[imageIndex].retryURL = nil
-                imageSlotWidthConstraints[imageIndex].constant = slotWidth
-                applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: localImage)
-                slot.isHidden = false
-                setLiveOverlay(index: imageIndex, staticKey: imageKey, liveKey: nil)
-                continue
-            }
-            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: BearyConnectivity.shouldLoadThumbnailOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly, onSuccess: { [weak self] image in
-                self?.applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: image)
-            })
-            imageSlotWidthConstraints[imageIndex].constant = slotWidth
-            if let shownImage = slot.image {
-                applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: shownImage)
-            }
-            slot.isHidden = false
-            setLiveOverlay(index: imageIndex, staticKey: imageKey, liveKey: entry.liveVideos?[imageKey])
-        }
-        for (slotIndex, slot) in imageSlots.dropFirst(keys.count).enumerated() {
-            slot.bearySetImage(url: nil)
-            slot.isHidden = true
-            let retryIndex = keys.count + slotIndex
-            if retryIndex < imageSlotRetryButtons.count {
-                imageSlotRetryButtons[retryIndex].isHidden = true
-                imageSlotRetryButtons[retryIndex].retryURL = nil
-            }
-            setLiveOverlay(index: retryIndex, staticKey: nil, liveKey: nil)
-        }
-        if useCarousel {
-            imageCarousel.activate(scrollView: imagesScrollView, pageCount: keys.count, dotsView: carouselDotsView) { [weak self] width in
-                guard let self = self else { return }
-                for index in 0..<keys.count where index < self.imageSlotWidthConstraints.count {
-                    self.imageSlotWidthConstraints[index].constant = width
-                }
-            }
-        } else {
-            imageCarousel.deactivate(scrollView: imagesScrollView)
-        }
-    }
-
-    /// 实况覆盖层开关（卡片同款；静态槽不挂长按手势，点按无延迟）。
-    private func setLiveOverlay(index: Int, staticKey: String?, liveKey: String?) {
-        BearyLiveLongPress.setLiveOverlay(index: index, staticKey: staticKey, liveKey: liveKey,
-                                          liveViews: imageSlotLiveViews, slots: imageSlots,
-                                          presses: &imageSlotLivePresses,
-                                          target: self, action: #selector(liveLongPressed(_:)))
-    }
-
-    @objc private func liveLongPressed(_ sender: UILongPressGestureRecognizer) {
-        BearyLiveLongPress.handleLongPress(sender, liveViews: imageSlotLiveViews)
-    }
-
-    /// 图到后按实测尺寸纠槽宽（卡片同款，见 bearyStripWidth 注释：
-    /// imgDims 恒 nil，初宽恒 280，竖图会被 aspectFill 裁掉近半）。
-    /// 只改宽约束 constant，高 216 与行高一字不动，不跳动；差值 ≤0.5pt
-    /// 不动；槽位须仍属本 key，迟到回调直接丢弃。
-    private func applyStripWidthCorrection(imageIndex: Int, imageKey: String, image: UIImage) {
-        // 轮播档不按图宽纠槽宽（槽恒为整页宽，图到后也不改）。
-        guard !imageCarousel.isActive else { return }
-        guard imageIndex >= 0, imageIndex < imageKeys.count,
-              imageKeys[imageIndex] == imageKey,
-              imageIndex < imageSlotWidthConstraints.count else { return }
-        let target = bearyStripWidth(forImageSize: image.size, height: BearyImageStrip.height)
-        let constraint = imageSlotWidthConstraints[imageIndex]
-        guard abs(target - constraint.constant) > 0.5 else { return }
-        constraint.constant = target
-    }
-
-    /// 批 E 详情位置行渲染：刷新点为 renderAll 与字段合并路径（批 B 已删 chips 行，
-    /// 位置行改挂正文栈，见 buildLocation）。
-    private func renderLocation() {
-        guard BearyBottomRow.refreshLocationRow(entry: entry, locationLabel: detailLocationLabel, updateVisibility: { self.updateDetailBottomRowVisibility() }) else { return }
-        // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
-        let entryId = entry.id
-        BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
-            guard let self = self, let resolved = resolved, self.entry.id == entryId else { return }
-            BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.detailLocationLabel, locationLineRow: self.detailLocationLineRow, updateVisibility: { self.updateDetailBottomRowVisibility() })
-        }
-    }
-
-    /// 底行（地址＋天气）显隐：地址与天气任一有内容即显，全无即整行隐藏、
-    /// 不占位；无地址时地址组与间隔同藏，天气顶到左边缘。
-    private func updateDetailBottomRowVisibility() {
-        BearyBottomRow.updateVisibility(locationLabel: detailLocationLabel, locationIconView: detailLocationIconView, weatherSpacer: detailLocationWeatherSpacer, locationStack: detailLocationStack, weatherWrapLabel: weatherWrapLabel, weatherNameLabel: weatherNameLabel, weatherTempLabel: weatherTempLabel)
-    }
-
-
-    /// 引用卡 viewer 实时判定走 BearyQuoteGate 共享判定表（卡片／时间线同口径）：
-    /// 作者本人或当前有效公开才显全文，否则占位；gone → 已删除，
-    /// locked／未公开 → 引用规则简化占位文案（曾公开“该日记已设为私密”＋提醒句，
-    /// 从未公开“该日记未公开”，见 BearyQuoteGate.placeholderText）。
-    private func renderQuote() {
-        guard let quote = entry.quote, let quoteId = quote.id, !quoteId.isEmpty else {
-            quoteView.isHidden = true
-            return
-        }
-        // A2：与广场卡片共用同一份视图外展开键（宿主 + 引用）。
-        let detailExpandKey = BearyQuoteExpandState.key(hostId: entry.id, quoteId: quoteId)
-        let content = quote.content ?? ""
-        // 引用判定走 BearyQuoteGate 共享判定表（卡片／时间线同一份顺序）。
-        let showPlaceholderForQuote = {
-            let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: false, visibility: quote.visibility)
-            self.quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt, sourceTimeZone: quote.diaryTimeZone)
-            self.quoteView.isHidden = false
-        }
-        switch BearyQuoteGate.quoteVisibility(quote: quote) {
-        case .deleted:
-            // A2：已删除为终态占位，忘掉该键的展开态。
-            BearyQuoteExpandState.forget(key: detailExpandKey)
-            quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
-            quoteView.isHidden = false
-        case .lockedPlaceholder(let locked):
-            // A2：锁定／未公开占位为终态，忘掉该键的展开态。
-            BearyQuoteExpandState.forget(key: detailExpandKey)
-            let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: locked, visibility: quote.visibility)
-            quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt, sourceTimeZone: quote.diaryTimeZone)
-            quoteView.isHidden = false
-        case .full:
-            quoteView.configure(
-                authorName: quote.authorName ?? "",
-                authorAvatar: quote.authorAvatar,
-                content: content,
-                images: quote.images ?? [],
-                dims: quote.imgDims,
-                createdAt: quote.createdAt,
-                allowThumbs: quote.isEffectivelyPublic || BearyQuoteGate.sourceIsMine(quote: quote),
-                authorHandle: quote.authorHandle,
-                sourceTappable: true,
-                quoteId: quote.id,
-                hostId: entry.id,
-                sourceTimeZone: quote.diaryTimeZone
-            )
-            quoteView.isHidden = false
-        }
-    }
-
-    // MARK: - 操作行
-
-    /// D1（审计五轮第 6 项，规范 §6）：点赞数变化时 0.18s opacity 交叉淡变
-    /// （BearyMotion.localStateDuration，站内 contentLabel 同款 transitionCrossDissolve）；
-    /// 数字未变、减动效开、或按钮未进窗口时直设终值；宽度与数字同 0.18s 走——
-    /// 约束先改终值，再在同 dur 的 animate 里 layoutIfNeeded，栈内邻钮
-    /// （收藏/分享）平滑滑到终位，不再瞬间横移；0 仍走现行分支
-    /// （setTitle(nil)＋宽只剩图标宽），语义不动。
-    private func setLikeTitle(_ title: String?, width: CGFloat) {
-        let oldWidth = likeButtonWidthConstraint?.constant ?? width
-        likeButtonWidthConstraint?.constant = width
-        guard likeButton.title(for: .normal) != title,
-              !UIAccessibility.isReduceMotionEnabled,
-              likeButton.window != nil else {
-            likeButton.setTitle(title, for: .normal)
-            return
-        }
-        UIView.transition(with: likeButton, duration: BearyMotion.localStateDuration, options: .transitionCrossDissolve, animations: {
-            self.likeButton.setTitle(title, for: .normal)
-        })
-        // 宽度变化与数字淡变同 0.18s：约束已是终值，layoutIfNeeded 把栈内
-        // 邻钮平滑推到终位；宽未变（同位数）时不另启动画。
-        if oldWidth != width, let stackView = likeButton.superview {
-            UIView.animate(withDuration: BearyMotion.localStateDuration, animations: {
-                stackView.layoutIfNeeded()
-            })
-        }
-    }
-
-
-    /// 点赞点亮走红色，与现有先行反馈口径；数字只 setTitle，不重建行。
-    /// 批 B 操作行（首页同款）：赞左、分享钉右缘，无回应钮。
-    /// 2026-12-06 本地优先收窄：点赞计数全删，只留爱心开关（图标宽即按钮宽）。
-    private func refreshActionRow() {
-        actionStack.isHidden = false
-
-        let liked = entry.likedByMe ?? false
-        let heartImage = BearyFeedIconCache.image(named: liked ? "icon_heart_fill" : "icon_heart", pointSize: 24)
-            ?? BearyFeedIconCache.image(named: "icon_heart", pointSize: 24)
-        likeButton.setImage(heartImage, for: .normal)
-        // 计数已删：setTitle(nil) 后宽度只剩图标宽，不占数字位、不留残影。
-        let imageWidth = heartImage?.size.width ?? 24
-        setLikeTitle(nil, width: imageWidth)
-        likeButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
-        likeButton.tintColor = liked ? BearyColors.likeRed : BearyColors.gray
-        // H4：已赞计数走 destructiveText #C92A2A（卡片同款；爱心填色留 likeRed）。
-        likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .normal)
-        likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .highlighted)
-
-        let labels = BearyActionAccessibility.labels(liked: liked)
-        likeButton.accessibilityLabel = labels
-
-        // 卡片互动门控同口径：2026-10-31 私密自互动口径——点赞为“公开 或 作者本人”
-        // 时正常显示，非作者看非公开篇仍压暗。
-        // 注意：非作者的非公开互动按钮不禁用（首页卡片禁用），点按仍走详情原有拒绝动效 + toast
-        // （审计 P2-11 口径），有明确反馈而非静默无反应。
-        // 2026-12-06 点赞是给自己的个人标记：作者本人点自己私密日记上的点赞
-        // 与公开篇同款可用（服务端已放行作者本人点自己私密篇），不再禁用＋置灰。
-        let publicOK = entry.isPublic == true
-        let interactOK = publicOK || isAuthor
-        likeButton.isEnabled = true
-        likeButton.alpha = interactOK ? 1.0 : 0.4
-    }
-
-    private func playDenyShake(on button: UIButton) {
-        BearyIconMotion.playDenyShake(on: button, key: "bearyDetailDenyShake")
-    }
-
-    // MARK: - 回应行
-
-    /// 审计三轮第三批 26：详情回应 chip 按 key 复用，不再全删全建。
-    /// 旧实现每次先删全部 subviews 再逐个新建 chip：乐观先行、失败回滚与
-    /// update 变化都会触发重建（成功路径虽有 signature 门控，乐观与失败
-    /// 路径没有），chip 播放器从 0 帧重画、target 重挂。现改为：
-    /// - 排序后签名（key:count:mine 串）与上次渲染一致时直接返回，什么都不动；
-    /// - 已在场的 chip 按 key 复用，只调 render 更新计数与选中态（同 key 时
-    ///   播放器不重播，只在停播时恢复），不重建、不重挂 target；
-    /// - 新增 chip 从 transform 缩放＋opacity 淡入，删除 chip 先 transform
-    ///   缩放＋opacity 淡出、动画结束再移出（减动效时直设终值／直删）；
-    /// - 排序变化只调 subviews 顺序（依次置顶），不动 chip 本身；
-    /// - 首渲染与旧实现一致即时出现，不播入场动画。
-    /// 外观、排序（count 降序）、点按行为（tag 对齐 chipKeys）一律不变；
-    /// 占位口径不动（占位时内容栈整藏，本函数不碰占位逻辑）。
-    /// 2026-12-06 本地优先收窄：回应留着给自己用——作者本人也可贴／撤，
-    /// 不再只读；+ 钮始终在行末，chip 点按一律走 emoteChipTapped。
-    private func renderEmotes() {
-        // 批 B：只显示熊脸（小熊回应墙同款 BearyEmoteKeys.bearFaceKeys 过滤，
-        // 仅显示层过滤、服务端模型不动）；空 key 不建 chip；同 key 只留首个
-        // （模型侧 merged／BearyEmoteOrder.delta 已按 key 去重，防重复 key 建出双 chip）。
-        var seenKeys = Set<String>()
-        var list: [EmoteCount] = []
-        for item in (entry.emotes ?? []).sorted(by: { ($0.count ?? 0) > ($1.count ?? 0) }) {
-            guard let key = item.emote, !key.isEmpty, !seenKeys.contains(key),
-                  BearyEmoteKeys.bearFaceKeys.contains(key) else { continue }
-            seenKeys.insert(key)
-            list.append(item)
-        }
-        let newSignature = BearyEmoteOrder.signature(list)
-        if newSignature == renderedEmoteSignature {
-            // 签名一致直接返回（+ 钮已在首渲染时挂进 flow，不在此重建）；
-            // 防御：+ 钮若不在场（不应发生），补挂一次，防行末无入口。
-            if let add = emoteAddButton, add.superview == nil {
-                emoteFlowView.addSubview(add)
-            }
-            return
-        }
-        let isFirstRender = renderedEmoteSignature == nil
-        let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        // 现存 chip：在场 chip 以播放器 key 为准（淡出中的 chip 已不在
-        // chipKeys 里，仍凭播放器 key 认回、可复活）；播放器为空时回退
-        // 旧 chipKeys＋tag 对齐。重复 key 只留首个，其余按孤 chip 处理。
-        var allChips: [BearyEmoteChipView] = []
-        var existing: [String: BearyEmoteChipView] = [:]
-        for sub in emoteFlowView.subviews {
-            guard let chip = sub as? BearyEmoteChipView else { continue }
-            allChips.append(chip)
-            if let key = chip.player?.emoteKey, !key.isEmpty {
-                if existing[key] == nil { existing[key] = chip }
-            } else if chip.overlayButton.tag >= 0, chip.overlayButton.tag < chipKeys.count {
-                let key = chipKeys[chip.overlayButton.tag]
-                if existing[key] == nil { existing[key] = chip }
-            }
-        }
-        // 新增／复用：复用 chip 只更新计数与选中态，不重挂 target；新 chip
-        // 建后先置 transform／opacity 起态再入场（首渲染与减动效直设终值）。
-        var placed: [BearyEmoteChipView] = []
-        for (index, item) in list.enumerated() {
-            guard let key = item.emote, !key.isEmpty else { continue }
-            if let chip = existing[key] {
-                // 淡出中复活：先恢复可点按，再从当前态播回正态
-                // （beginFromCurrentState 防跳变）；常态复用 transform／alpha
-                // 已是终值，不播无用动画。
-                chip.overlayButton.isEnabled = true
-                if chip.transform != .identity || chip.alpha != 1.0 {
-                    if reduceMotion {
-                        chip.transform = .identity
-                        chip.alpha = 1.0
-                    } else {
-                        UIView.animate(withDuration: BearyMotion.screen, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
-                            chip.transform = .identity
-                            chip.alpha = 1.0
-                        }
-                    }
-                }
-                chip.render(key: key, count: item.count ?? 0, mine: item.mine ?? false)
-                chip.overlayButton.tag = index
-                placed.append(chip)
-            } else {
-                let chip = BearyEmoteChipView()
-                chip.render(key: key, count: item.count ?? 0, mine: item.mine ?? false)
-                chip.overlayButton.tag = index
-                // 点 chip 贴／撤回应（作者本人同款）。
-                chip.overlayButton.addTarget(self, action: #selector(emoteChipTapped(_:)), for: .touchUpInside)
-                chip.overlayButton.bearyAddPressFeedback()
-                if isFirstRender || reduceMotion {
-                    chip.transform = .identity
-                    chip.alpha = 1.0
-                } else {
-                    chip.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
-                    chip.alpha = 0
-                }
-                emoteFlowView.addSubview(chip)
-                placed.append(chip)
-                if !isFirstRender && !reduceMotion {
-                    UIView.animateKeyframes(withDuration: BearyMotion.screen, delay: 0, options: [], animations: {
-                        UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.6) {
-                            chip.transform = CGAffineTransform(scaleX: 1.12, y: 1.12)
-                            chip.alpha = 1.0
-                        }
-                        UIView.addKeyframe(withRelativeStartTime: 0.6, relativeDuration: 0.4) {
-                            chip.transform = .identity
-                            chip.alpha = 1.0
-                        }
-                    }, completion: nil)
-                    if let emoteView = chip.player {
-                        UIView.animateKeyframes(withDuration: BearyMotion.screen, delay: 0, options: [], animations: {
-                            UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.3) {
-                                emoteView.transform = CGAffineTransform(rotationAngle: -0.1745).scaledBy(x: 1.3, y: 1.3)
-                            }
-                            UIView.addKeyframe(withRelativeStartTime: 0.3, relativeDuration: 0.3) {
-                                emoteView.transform = CGAffineTransform(rotationAngle: 0.1396).scaledBy(x: 1.15, y: 1.15)
-                            }
-                            UIView.addKeyframe(withRelativeStartTime: 0.6, relativeDuration: 0.4) {
-                                emoteView.transform = .identity
-                            }
-                        }, completion: nil)
-                    }
-                }
-            }
-        }
-        // 位置移动（重排位移）：记下本轮复用 chip 与复用 + 钮重排前的中心，
-        // 重排后对位移者用 transform 平移回旧位再滑到新位（见下）。
-        // 新 chip（本轮刚建、frame 仍为 .zero）不在此列，入场关键帧自理；
-        // allChips 是本轮开始前就在场的 chip，复用判定以它为准。
-        var reorderPreviousCenters: [ObjectIdentifier: CGPoint] = [:]
-        for chip in allChips where placed.contains(where: { $0 === chip }) {
-            reorderPreviousCenters[ObjectIdentifier(chip)] = chip.center
-        }
-        if let previousAdd = emoteAddButton, previousAdd.superview != nil {
-            reorderPreviousCenters[ObjectIdentifier(previousAdd)] = previousAdd.center
-        }
-        // 排序：只调 subviews 顺序，不动 chip 本身（依次置顶即得新顺序）。
-        for chip in placed {
-            emoteFlowView.bringSubviewToFront(chip)
-        }
-        // 行末 + 钮：首页 feedAddButton 同款（34 虚线圆、16 + 号、灰色），
-        // 复用一个实例；必须在 chip 置顶后再置顶一次——flow 按 subviews 顺序
-        // 换行布局，chip 置顶会把先挂的 + 钮挤到行首，不补这一步 + 钮就跑到
-        // chip 前面去了（本批实测逻辑点，见 PR 说明）。
-        let addButton: BearyDiaryCardDashedAddButton
-        if let reused = emoteAddButton {
-            addButton = reused
-        } else {
-            let made = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
-            made.addTarget(self, action: #selector(emoteAddTapped), for: .touchUpInside)
-            emoteAddButton = made
-            addButton = made
-        }
-        if addButton.superview == nil {
-            emoteFlowView.addSubview(addButton)
-        }
-        emoteFlowView.bringSubviewToFront(addButton)
-        // 重排位移：新顺序已定（chip 与 + 钮均已置顶），先把 flow 按新顺序
-        // 落位（行高变化先结算，防动画中途布局重算把 chip 帧位重置），再把
-        // 位移的在场 chip／+ 钮用 transform 平移回旧位、0.26s 滑到新位。
-        // 只走 transform（§6 页面内位移 normal 0.26s），不重播已有 chip 的
-        // 入场动效；新 chip 入场关键帧不动；首渲染、减动效、行宽为 0 时直落终值。
-        if !isFirstRender, !reduceMotion, emoteFlowView.bounds.width > 0 {
-            let flowWidth = bodyStack.bounds.width
-            if flowWidth > 0, let heightConstraint = emoteFlowHeight {
-                let newFlowHeight = emoteFlowView.height(forWidth: flowWidth)
-                if heightConstraint.constant != newFlowHeight {
-                    heightConstraint.constant = newFlowHeight
-                    view.layoutIfNeeded()
-                }
-            }
-            emoteFlowView.layoutIfNeeded()
-            var sliding: [UIView] = []
-            for chip in placed {
-                guard let oldCenter = reorderPreviousCenters[ObjectIdentifier(chip)],
-                      chip.transform == .identity else { continue }
-                let newCenter = chip.center
-                if oldCenter != newCenter {
-                    chip.transform = CGAffineTransform(translationX: oldCenter.x - newCenter.x, y: oldCenter.y - newCenter.y)
-                    sliding.append(chip)
-                }
-            }
-            if let add = emoteAddButton, add.transform == .identity,
-               let oldCenter = reorderPreviousCenters[ObjectIdentifier(add)] {
-                let newCenter = add.center
-                if oldCenter != newCenter {
-                    add.transform = CGAffineTransform(translationX: oldCenter.x - newCenter.x, y: oldCenter.y - newCenter.y)
-                    sliding.append(add)
-                }
-            }
-            if !sliding.isEmpty {
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
-                    for view in sliding { view.transform = .identity }
-                }
-            }
-        }
-        chipKeys = list.map { $0.emote ?? "" }
-        renderedEmoteSignature = newSignature
-        // 删除：未被本轮留用的现存 chip（含孤 chip）走 transform／opacity
-        // 淡出，结束再移出；淡出期间先禁点按，防旧 tag 错指新 chipKeys。
-        // 移出时若该 key 已复活（chipKeys 又含它）则不动。减动效直删。
-        // 批 B：flow 恒显（含 + 钮），chip 全空时也不藏行（旧实现
-        // list 为空即藏行，+ 钮入口随之消失；现由 + 钮兜底回应入口）。
-        // 例外：只读模式没有 + 钮，list 为空时已在前面提前藏行返回，不到这里。
-        let departing = allChips.filter { chip in
-            !placed.contains(where: { $0 === chip })
-        }
-        emoteFlowView.isHidden = false
-        if departing.isEmpty {
-            // 无 departing 时上面一行已定显，无需再动。
-        } else if reduceMotion {
-            for chip in departing { chip.removeFromSuperview() }
-        } else {
-            for chip in departing {
-                chip.overlayButton.isEnabled = false
-                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .curveEaseIn], animations: {
-                    chip.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
-                    chip.alpha = 0
-                }, completion: { [weak self] _ in
-                    guard let self = self else { return }
-                    // 动画期内复活过的 chip 不动（chipKeys 已含该 key 即复活）。
-                    if let key = chip.player?.emoteKey, !key.isEmpty, self.chipKeys.contains(key) {
-                        return
-                    }
-                    chip.removeFromSuperview()
-                    // 移出改变行高：强制下次布局重算（旧实现 render 末尾同款）。
-                    self.lastFlowWidth = 0
-                    self.view.setNeedsLayout()
-                })
-            }
-        }
-        lastFlowWidth = 0
-        view.setNeedsLayout()
-    }
-
-    /// 选回应（chip 点按取下／picker 选定贴上共用）：先行增量 → POST → 成功对齐服务端值，
-    /// 失败回滚＋拒绝动效；未登录走登录提示（先行态复原）。
-    /// 点赞串行同款：写请求一次只发一个，在途点按只记最新意图，回包后按最新意图补发。
-    /// 串行提交（点赞 submitLike 同款）：每次点按都立即按本次点按后的态渲染，
-    /// 在途点按只记最新意图，回包后按意图补发；过期回包丢弃。
-    private func chooseEmote(key: String) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        if !SessionManager.shared.isLoggedIn {
-            onRequireLogin?()
-            return
-        }
-        let mine = (entry.emotes ?? []).first(where: { $0.emote == key })?.mine ?? false
-        let optimistic = BearyEmoteOrder.delta(entry.emotes ?? [], key: key, added: !mine)
-        entry.emotes = optimistic
-        renderEmotes()
-        refreshActionRow()
-        switch emoteSubmitter.tap(key: key, displayedMine: mine) {
-        case .send(let seq, let sendKey, _):
-            submitEmote(entryId: entryId, key: sendKey, seq: seq)
-        case .settled:
-            // 意图与确认态已一致（两次点按互相抵消）：显示即确认态，无需发请求。
-            break
-        case .pending, .failed, .stale:
-            break
-        }
-    }
-
-    /// 发一次回应切换请求（串行：调用前须确认无在途请求）。回包后若期间有
-    /// 更新的点按意图，按最新意图再发一次；意图与已确认态相同（两次点按
-    /// 互相抵消）时不发，只把界面刷回已确认态。对齐只在收敛时做——
-    /// BearyEmoteOrder.merged 会丢掉不在服务端列表里的 key，未发送的先行
-    /// 意图绝不能在中途被一次对齐抹掉。
-    private func submitEmote(entryId: String, key: String, seq: Int) {
-        BearyAPI.shared.postEmote(id: entryId, emote: key) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                switch self.emoteSubmitter.response(seq: seq, key: key, result: result.map { $0.emotes }) {
-                case .send(let nextSeq, let nextKey, _):
-                    self.submitEmote(entryId: entryId, key: nextKey, seq: nextSeq)
-                case .settled:
-                    let merged = BearyEmoteOrder.merged(previous: self.entry.emotes, server: self.emoteSubmitter.baseline)
-                    if BearyEmoteOrder.signature(merged) != BearyEmoteOrder.signature(self.entry.emotes) {
-                        self.entry.emotes = merged
-                        self.renderEmotes()
-                    }
-                    self.refreshActionRow()
-                case .failed(let unauthorized):
-                    // 失败只丢弃本次请求的意图：后来的点按意图仍保留，先行态
-                    // 按期望重放（一次渲染），再按最新意图补发（点赞 submitLike 同款）。
-                    let restored = self.emoteSubmitter.rollbackList(displayed: self.entry.emotes ?? [])
-                    let desired = BearyEmoteOrder.merged(previous: restored, server: self.emoteSubmitter.desiredList())
-                    self.entry.emotes = desired
-                    self.renderEmotes()
-                    self.refreshActionRow()
-                    if unauthorized {
-                        self.onRequireLogin?()
-                    } else {
-                        // 批 B：旧回应钮已删，拒绝动效落在行末 + 钮（无 + 钮时落赞钮）。
-                        if let add = self.emoteAddButton {
-                            self.playDenyShake(on: add)
-                        } else {
-                            self.playDenyShake(on: self.likeButton)
-                        }
-                        BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
-                    }
-                    // 未登录不补发（补发必再 401）；保留的意图随下一次点按发出。
-                    if !unauthorized {
-                        switch self.emoteSubmitter.startNextSend() {
-                        case .send(let nextSeq, let nextKey, _):
-                            self.submitEmote(entryId: entryId, key: nextKey, seq: nextSeq)
-                        case .settled, .pending, .failed, .stale:
-                            break
-                        }
-                    }
-                case .pending, .stale:
-                    break
-                }
-            }
-        }
-    }
-
-    private func presentEmotePicker() {
-        if presentedViewController != nil { return }
-        let sheet = BearyEmotePickerSheetViewController()
-        sheet.onPick = { [weak self] pickedKey in
-            self?.dismiss(animated: BearyMotion.animated(true)) {
-                self?.chooseEmote(key: pickedKey)
-            }
-        }
-        BearySystemSheet.present(sheet, from: self)
-    }
-
-    // MARK: - 停留埋点
-
-    private func reportDwell() {
-        guard !dwellReported, let start = dwellStart, let entryId = entry.id, !entryId.isEmpty else { return }
-        dwellReported = true
-        // 共享 plumbing（BearyDwell）：App 保持无门槛直报，minimumMs 默认 0；
-        // 网页 ≥1000ms 才报，与 App 已分叉，不统一门槛。
-        BearyDwell.report(entryId: entryId, since: start)
-    }
-
-    // MARK: - 动作
-
-    @objc private func closeTapped() {
-        dismiss(animated: BearyMotion.animated(true), completion: nil)
-    }
-
-    /// @ 行跳转唯一入口（审计 ①-P2）：点按手势 mentionTapped 与 VoiceOver
-    /// 双击 accessibilityActivate 共用——有效 ID 守卫（>0）与 0.8s 防重复
-    /// 导航节流只在此一处，返回是否真的发起了跳转。
-    private func openMentionedUser() -> Bool {
-        guard let mentionedId = entry.mentionedUserId, mentionedId > 0 else { return false }
-        guard navigationThrottle.tryFire(interval: 0.8) else { return false }
-        onAuthorTapped?(mentionedId)
-        return true
-    }
-
-    @objc private func mentionTapped() {
-        _ = openMentionedUser()
-    }
-
-    @objc private func moreTapped() {
-        presentDetailMoreMenu()
-    }
-
-    /// 2026-11-11 详情 ⋯ 菜单迁底部弹窗（BearyConfirmSheet；原 actionSheet 文案/
-    /// 顺序/语义全保留）：本人篇 编辑／快照／删除。未登录无菜单（⋯ 已藏）。
-    /// 2026-12-06 本地优先收窄：举报／拉黑与“修改权限”整段删掉（可见性已死）。
-    /// 点赞／收藏／分享是互动，仍在底部操作行，不进菜单。
-    /// 编辑不限时（2026-12-08 Li 定去掉发布后 1 小时限制）；菜单项本身不置灰。
-    private func presentDetailMoreMenu() {
-        var actions: [BearyConfirmSheet.Action] = []
-        if isAuthor {
-            actions.append(BearyConfirmSheet.Action(title: "编辑", style: .default) { [weak self] in
-                guard let self = self else { return }
-                self.onEdit?(self.entry)
-            })
-            // 冲突清单第 4 条：快照入口（仅作者本人），进快照列表。
-            actions.append(BearyConfirmSheet.Action(title: "快照", style: .default) { [weak self] in
-                guard let self = self else { return }
-                self.presentSnapshotList()
-            })
-            actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
-                guard let self = self else { return }
-                self.onDelete?(self.entry)
-            })
-        }
-        // 2026-11-17 底部弹窗取消行去掉：关闭走抓手下滑／点外收起，不再垫底放“取消”。
-        // 审计 2026-11-02 弹窗组：present 不写死 animated，走减动效口径
-        // （BearyConfirmSheet.show 内部已走 BearyMotion.animated）。
-        BearyConfirmSheet.show(from: self, title: "", message: nil, actions: actions)
-    }
-
-    /// 冲突清单第 4 条：快照列表（2026-11-14 Li 定版：底部弹窗两层，不再走全屏 modal 导航栈）。
-    /// 「恢复到编辑器」经 onRestoreSnapshotToEditor 交容器开编辑器（快照文字预填、手动保存）。
-    private func presentSnapshotList() {
-        guard entry.id?.isEmpty == false else { return }
-        BearySnapshotListViewController.show(from: self, entry: entry) { [weak self] snapshot in
-            guard let self = self else { return }
-            self.onRestoreSnapshotToEditor?(self.entry, snapshot)
-        }
-    }
-
-    @objc private func likePressDown() {
-        // 2026-11-19 震动精简：touchDown 只 prepare，不再发 press 轻震；
-        // likeTap 在抬起确认时恒播一次（与卡片页同款）。
-        BearyHaptics.prepareLike()
-    }
-
-    @objc private func likeTapped() {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        if !SessionManager.shared.isLoggedIn {
-            onRequireLogin?()
-            return
-        }
-        // 2026-10-29 及时性口径：快连点不再丢点按——每次点按都立即按本次
-        // 点按后的态渲染；写请求串行发，在途点按只记最新意图，回包后补发。
-        let currentlyLiked = entry.likedByMe ?? false
-        let originalCount = entry.likeCount ?? 0
-        let targetLiked = !currentlyLiked
-        // 先行反馈（卡片口径）：点赞即填亮红＋计数 +1，取消即褪色＋计数 −1；
-        // 液体炸开与填色同起——点按确认时即播，不再等服务端回包。
-        // 审计动效组：确认时恒播 likeTap（touchDown 已不再发 press 轻震，
-        // 不会双震；与卡片页 feedLikeTapped 同款）。
-        BearyHaptics.likeTap()
-        // 点赞音随点按立即播（不等回包）；回包成功不再重播，失败只回滚、不补播。
-        BearySoundPlayer.play(targetLiked ? .likePop : .unlikeSoft)
-        entry.likedByMe = targetLiked
-        entry.likeCount = max(0, originalCount + (currentlyLiked ? -1 : 1))
-        refreshActionRow()
-        if targetLiked {
-            BearyIconMotion.playLikeBurst(on: likeButton)
-            BearyBurstParticles.burstLike(from: likeButton)
-        } else {
-            BearyIconMotion.clearLikeBurst(on: likeButton)
-            BearyBurstParticles.clear(from: likeButton)
-        }
-        // 串行提交：一次只发一个写请求；在途时只记最新意图，不并行发请求，
-        // 回包后再按最新意图补发——先前成功的回包不再被后发的请求丢弃。
-        if likeInFlight {
-            pendingLikeTarget = targetLiked
-            return
-        }
-        submitLike(entryId: entryId, targetLiked: targetLiked)
-    }
-
-    /// 发一次点赞写请求（串行：调用前须确认无在途请求）。回包后若期间有
-    /// 更新的点按意图，按最新意图再发一次；意图与已确认态相同（两次点按
-    /// 互相抵消）时不发，只把界面刷回已确认态。
-    private func submitLike(entryId: String, targetLiked: Bool) {
-        if BearyConnectivity.isOffline {
-            // 无网：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
-            BearyOfflineOutbox.enqueueLike(entryId: entryId, liked: targetLiked)
-            BearyToast.show(in: view, message: NSLocalizedString("offline.toast.queued", comment: ""))
-            return
-        }
-        let reqSeq = likeState.beginRequest()
-        likeInFlight = true
-        BearyPendingVisual.begin(for: likeButton)
-        BearyAPI.shared.toggleLike(id: entryId, liked: targetLiked) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                // 代次守卫：已有更新点按时，过期回包直接丢弃。
-                guard self.likeState.isCurrent(reqSeq) else {
-                    BearyPendingVisual.end(for: self.likeButton)
-                    return
-                }
-                self.likeState.markConfirmed(reqSeq)
-                BearyIconMotion.animateIconScale(on: self.likeButton, to: 1)
-                // 复核分支自己结算（清在途＋补发）：失败复核是异步的，
-                // switch 后的公共尾巴只给成功／401 走。
-                var deferSettle = false
-                switch result {
-                case .success(let resp):
-                    let newLiked = resp.liked ?? targetLiked
-                    self.entry.likedByMe = newLiked
-                    if let count = resp.count {
-                        self.entry.likeCount = count
-                    }
-                    self.likeState.confirm(reqSeq, value: BearyLikeState(liked: newLiked, count: self.entry.likeCount ?? 0))
-                    self.refreshActionRow()
-                    // 炸开已在点按时播过，成功回包不再重播；取消点赞不炸。
-                case .failure(let err):
-                    if case .network = err {
-                        // 在途中断网：意图落盘排队，不回滚，先行态保留；
-                        // 有更新的点按意图时落盘该意图（更新的优先），否则落盘在途目标。
-                        // 联网后补发最后一次（补发时仍走本函数，先行态已在点按时给过）。
-                        if let pending = self.pendingLikeTarget {
-                            self.pendingLikeTarget = nil
-                            BearyOfflineOutbox.enqueueLike(entryId: entryId, liked: pending)
-                        } else {
-                            BearyOfflineOutbox.enqueueLike(entryId: entryId, liked: targetLiked)
-                        }
-                        BearyToast.show(in: self.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
-                        // 结算即结束待定态（意图已落盘排队，本次请求不再补发）。
-                        BearyPendingVisual.end(for: self.likeButton)
-                        self.likeInFlight = false
-                        return
-                    } else {
-                        if case .unauthorized = err {
-                            // 401 走登录门：回滚＋登录入口，不复核。
-                            self.entry.likedByMe = self.likeState.confirmed.liked
-                            self.entry.likeCount = self.likeState.confirmed.count
-                            self.refreshActionRow()
-                            // 回滚到未填色：在飞的点赞微粒一并清掉。
-                            BearyIconMotion.clearLikeBurst(on: self.likeButton)
-                            BearyBurstParticles.clear(from: self.likeButton)
-                            self.onRequireLogin?()
-                        } else {
-                            // 回滚前复核一次：服务端若已是目标态（回包丢了／别处
-                            // 已写），静默保留成功态，不回滚、不提示；否则回滚＋
-                            // 原失败反馈；结算等复核结果回来再做。
-                            deferSettle = true
-                            BearyRollbackRefetch.refetch(
-                                fetch: { completion in BearyAPI.shared.fetchEntry(id: entryId, completion: completion) },
-                                matches: { $0.likedByMe == targetLiked }
-                            ) { [weak self] server in
-                                guard let self = self, self.likeState.isCurrent(reqSeq) else { return }
-                                if let server = server {
-                                    self.entry.likedByMe = server.likedByMe ?? targetLiked
-                                    if let count = server.likeCount { self.entry.likeCount = count }
-                                    self.likeState.confirm(reqSeq, value: BearyLikeState(liked: self.entry.likedByMe ?? targetLiked, count: self.entry.likeCount ?? 0))
-                                    self.refreshActionRow()
-                                } else {
-                                    // 失败回滚到最后服务端确认态（不是本次点按前的中间态）。
-                                    self.entry.likedByMe = self.likeState.confirmed.liked
-                                    self.entry.likeCount = self.likeState.confirmed.count
-                                    self.refreshActionRow()
-                                    // 回滚到未填色：在飞的点赞微粒一并清掉。
-                                    BearyIconMotion.clearLikeBurst(on: self.likeButton)
-                                    BearyBurstParticles.clear(from: self.likeButton)
-                                    self.playDenyShake(on: self.likeButton)
-                                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-                                }
-                                // 复核回来再结算：待定态到这里才结束，放在补发之前。
-                                BearyPendingVisual.end(for: self.likeButton)
-                                self.likeInFlight = false
-                                if let pending = self.pendingLikeTarget {
-                                    self.pendingLikeTarget = nil
-                                    if pending != self.likeState.confirmed.liked {
-                                        // 按最新意图补发：先行反馈已在点按时给过，这里只同步
-                                        // 字段与计数，不重播动效与音效。
-                                        self.entry.likedByMe = pending
-                                        self.entry.likeCount = max(0, self.likeState.confirmed.count + (pending ? 1 : -1))
-                                        self.refreshActionRow()
-                                        self.submitLike(entryId: entryId, targetLiked: pending)
-                                    } else {
-                                        self.entry.likedByMe = self.likeState.confirmed.liked
-                                        self.entry.likeCount = self.likeState.confirmed.count
-                                        self.refreshActionRow()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if !deferSettle {
-                    // 结算即结束待定态——放在补发之前，补发会重新 begin，
-                    // 不被本次的 end 取消。
-                    BearyPendingVisual.end(for: self.likeButton)
-                    self.likeInFlight = false
-                    if let pending = self.pendingLikeTarget {
-                        self.pendingLikeTarget = nil
-                        if pending != self.likeState.confirmed.liked {
-                            // 按最新意图补发：先行反馈已在点按时给过，这里只同步
-                            // 字段与计数，不重播动效与音效。
-                            self.entry.likedByMe = pending
-                            self.entry.likeCount = max(0, self.likeState.confirmed.count + (pending ? 1 : -1))
-                            self.refreshActionRow()
-                            self.submitLike(entryId: entryId, targetLiked: pending)
-                        } else {
-                            self.entry.likedByMe = self.likeState.confirmed.liked
-                            self.entry.likeCount = self.likeState.confirmed.count
-                            self.refreshActionRow()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-
-    /// 批 B：回应入口只剩行末 + 钮（首页 feedAddButton 同款）；旧“写回应…”
-    /// 实心钮与操作行回应钮已删，本函数即 + 钮动作。
-    @objc private func emoteAddTapped() {
-        if !SessionManager.shared.isLoggedIn {
-            onRequireLogin?()
-            return
-        }
-        if !SessionManager.shared.isLoggedIn {
-            onRequireLogin?()
-            return
-        }
-        presentEmotePicker()
-    }
-
-    @objc private func emoteChipTapped(_ sender: UIButton) {
-        let index = sender.tag
-        guard index >= 0, index < chipKeys.count else { return }
-        chooseEmote(key: chipKeys[index])
-    }
-
-    /// 审计 P2-14：图片重试（广场同款 bearyFeedPerformRetry）。
-    @objc private func detailImageRetryTapped(_ sender: BearyFeedRetryButton) {
-        bearyFeedPerformRetry(sender)
-    }
-
-    @objc private func imageTapped(_ sender: UITapGestureRecognizer) {
-        let index = sender.view?.tag ?? 0
-        // 实况长按后的抬手点按：压住一次，不进灯箱（卡片同款 suppressTapUntil）。
-        if index >= 0, index < imageSlotLiveViews.count,
-           let until = imageSlotLiveViews[index].suppressTapUntil, until > Date() {
-            return
-        }
-        openImageViewer(index: index, thumbnail: (sender.view as? UIImageView)?.image, originFrame: sender.view.map { $0.convert($0.bounds, to: nil) }, focusReturnElement: sender.view)
-    }
-
-    /// 内联九宫格点格：与图片条 imageTapped 同款开灯箱（只差原处来自格子）。
-    private func inlineGridCellTapped(index: Int, frame: CGRect?, thumbnail: UIImage?) {
-        openImageViewer(index: index, thumbnail: thumbnail, originFrame: frame, focusReturnElement: nil)
-    }
-
-    /// 点图开灯箱（图片条／内联网格共用）：下标取 imageKeys 全量；无障碍：
-    /// 关闭后焦点回被点的缩略图。关场回当前图原处——九宫格档取网格格子，
-    /// 横列档取图片条槽位，槽位被图片条横向滚出视口时返回 nil、走淡出兜底。
-    private func openImageViewer(index: Int, thumbnail: UIImage?, originFrame: CGRect?, focusReturnElement: UIView?) {
-        guard !imageKeys.isEmpty, index >= 0, index < imageKeys.count else { return }
-        if presentedViewController != nil { return }
-        // 默认示例日记：bundle: 图走本地图模式直显，不拼服务端 URL。
-        if let localImage = BearySampleDiaries.bundledImage(forKey: imageKeys[index]) {
-            presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame) { viewer in
-                viewer.focusReturnElement = focusReturnElement
-                viewer.dismissOriginProvider = { [weak self] index in
-                    guard let self = self else { return nil }
-                    if !self.inlineGridView.isHidden {
-                        return self.inlineGridView.origin(at: index)
-                    }
-                    guard index >= 0, index < self.imageSlots.count else { return nil }
-                    let slot = self.imageSlots[index]
-                    guard !slot.isHidden else { return nil }
-                    let frame = slot.convert(slot.bounds, to: nil)
-                    let visible = self.imagesScrollView.convert(self.imagesScrollView.bounds, to: nil)
-                    guard frame.intersects(visible) else { return nil }
-                    return (frame: frame, element: slot)
-                }
-            }
-            return
-        }
-        presentImageViewer(imageKeys: imageKeys, liveVideos: entry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame) { viewer in
-            viewer.focusReturnElement = focusReturnElement
-            viewer.dismissOriginProvider = { [weak self] index in
-                guard let self = self else { return nil }
-                // 九宫格档：原处在内联网格里（图片条已隐藏）。
-                if !self.inlineGridView.isHidden {
-                    return self.inlineGridView.origin(at: index)
-                }
-                guard index >= 0, index < self.imageSlots.count else { return nil }
-                let slot = self.imageSlots[index]
-                guard !slot.isHidden else { return nil }
-                let frame = slot.convert(slot.bounds, to: nil)
-                let visible = self.imagesScrollView.convert(self.imagesScrollView.bounds, to: nil)
-                guard frame.intersects(visible) else { return nil }
-                return (frame: frame, element: slot)
-            }
-        }
-    }
-
-    @objc private func quoteTapped() {
-        guard let quote = entry.quote, let quoteId = quote.id, !quoteId.isEmpty else { return }
-        // gone/locked 卡不导航；其余一律经容器先校验可见性再放行（私密显占位）。
-        if quote.gone == true || quote.locked == true { return }
-        guard navigationThrottle.tryFire(interval: 0.8) else { return }
-        onQuoteTapped?(quoteId)
-    }
-
-    /// 引用卡展开后重算滚动内容高（审计第十轮第 4 项）：卡片在 bodyStack 内，
-    /// 行数放开后 intrinsic 高变大。A5：开启减少动态效果时直接落终态，
-    /// 不播视觉动画；A6：不再用 layoutIfNeeded 插值布局——先无动画结算
-    /// 最终布局，再对引用卡做 0.26s transform/opacity 视觉过渡。
-    private func notifyQuoteExpanded() {
-        // A5：减动效直接落终态。
-        if UIAccessibility.isReduceMotionEnabled {
-            UIView.performWithoutAnimation {
-                self.view.layoutIfNeeded()
-            }
-            return
-        }
-        // A6：先结算最终布局（无插值），再播视觉过渡。
-        UIView.performWithoutAnimation {
-            self.view.layoutIfNeeded()
-        }
-        quoteView.transform = CGAffineTransform(translationX: 0, y: 4)
-        quoteView.alpha = 0.75
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
-            self.quoteView.transform = .identity
-            self.quoteView.alpha = 1
-        }, completion: { [weak self] _ in
-            self?.quoteView.transform = .identity
-            self?.quoteView.alpha = 1
-        })
-    }
-}
-
-extension BearyDetailViewController: UIScrollViewDelegate {
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView === imagesScrollView else { return }
-        imageCarousel.scrollViewDidScroll(scrollView)
-    }
-}
-
-extension BearyDetailViewController: UIGestureRecognizerDelegate {
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        // 只放行本图片条捏合与条自身滚动平移的共存：捏合 began 即禁了条的
-        // 滚动，故自家平移本就滑不动；外层列表/详情页的竖滑若也放行，
-        // 两指捏合时手指稍带竖向漂移就会一边捏合一边滚页。先识别意图者胜：
-        // 捏合先成立则外层平移失败，竖滑先成立则捏合失败，不再双轨并行。
-        // 该 delegate 只挂在捏合手势上，不影响点赞、点图等其他手势。
-        return otherGestureRecognizer is UIPanGestureRecognizer
-            && otherGestureRecognizer.view === imagesScrollView
-    }
-}
-
-// MARK: - 单篇详情磁盘缓存（与原首页缓存同口径）
-///
-/// 看过单篇的正文按账号分桶、按篇分文件；id 直达（搜索/消息/深链/引用卡）
-/// 网络拉不到时先显这份旧正文。占位/拉黑态不写盘；进详情的可见性门仍由
-/// routeFetchedEntry 把关（仅好友篇离线直达时仍重验互关、失败落占位）。
-/// 退出/401 时由 SessionManager 清桶。
-/// 每桶另有一份浏览时间索引（beary_detail_cache_<bucket>.index.json，
-/// 键为 entryKey、值为 lastViewedAt）：判限只读索引，不再全量解码快照；
-/// 索引缺失的旧文件才回落解码一次。
-enum BearyDetailCache {
-    private static let filePrefix = "beary_detail_cache_"
-
-    struct Snapshot: Codable {
-        /// 保留字段：旧文件只有它；新写盘时与 confirmedAt 同值（旧读者仍可读到确认时间）。
-        var savedAt: TimeInterval
-        /// 上次服务端确认（后台补齐／重试成功时刷新；浏览不刷新）。
-        /// 旧文件缺失时回落 savedAt。
-        var confirmedAt: TimeInterval? = nil
-        /// 上次浏览（进页只刷新它；清理按它挑最久未看的快照）。
-        /// 旧文件缺失时回落 savedAt。
-        var lastViewedAt: TimeInterval? = nil
-        var entry: Entry
-
-        /// 有效确认时间（旧文件 confirmedAt 缺失时取 savedAt）。
-        var effectiveConfirmedAt: TimeInterval { confirmedAt ?? savedAt }
-        /// 有效上次浏览（旧文件 lastViewedAt 缺失时取 savedAt）。
-        var effectiveLastViewedAt: TimeInterval { lastViewedAt ?? savedAt }
-    }
-
-    /// 桶：登录账号 id，未登录记 local 桶（未登录看过的公开篇也能离线再看）。
-    static func bucket() -> String {
-        if let uid = SessionManager.shared.currentUser?.id { return "\(uid)" }
-        return "local"
-    }
-
-    private static func safeEntryId(_ id: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        return id.unicodeScalars.map { allowed.contains($0) ? String($0) : "_" }.joined()
-    }
-
-    private static func fileURL(bucket: String, entryId: String) -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
-        return base.appendingPathComponent("\(filePrefix)\(bucket)_\(safeEntryId(entryId)).json")
-    }
-
-    /// 浏览时间索引：每桶一份，键为 entryKey、值为 lastViewedAt。
-    /// 判限只读它，不再逐文件解码快照。
-    private static func indexURL(bucket: String) -> URL? {
-        guard let base = FileManager.appSupportDirectory else { return nil }
-        return base.appendingPathComponent("\(filePrefix)\(bucket).index.json")
-    }
-
-    /// 从快照文件名取 entryKey（safeEntryId 后的部分，去掉 .json 后缀）；
-    /// 名字不合格式（索引文件本身等）返回 nil。
-    private static func entryKey(fromFileName name: String, bucket: String) -> String? {
-        let prefix = "\(filePrefix)\(bucket)_"
-        guard name.hasPrefix(prefix), name.hasSuffix(".json") else { return nil }
-        let key = name.dropFirst(prefix.count).dropLast(".json".count)
-        return key.isEmpty ? nil : String(key)
-    }
-
-    /// 读索引（ioQueue 内同步用；缺失或损坏即空表，不抛）。
-    private static func loadIndex(bucket: String) -> [String: TimeInterval] {
-        guard let url = indexURL(bucket: bucket),
-              let data = try? Data(contentsOf: url) else { return [:] }
-        return (try? JSONDecoder().decode([String: TimeInterval].self, from: data)) ?? [:]
-    }
-
-    /// 写索引（ioQueue 内同步用；编码失败即跳过，不抛）。
-    private static func saveIndex(_ index: [String: TimeInterval], bucket: String) {
-        guard let url = indexURL(bucket: bucket),
-              let data = try? JSONEncoder().encode(index) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
-    }
-
-    private static let ioQueue = DispatchQueue(label: "beary.detailCache.io", qos: .utility)
-
-    private static let generationLock = NSLock()
-    private static var generations: [String: UInt64] = [:]
-
-    private static func generation(for bucket: String) -> UInt64 {
-        generationLock.lock()
-        defer { generationLock.unlock() }
-        return generations[bucket] ?? 0
-    }
-
-    private static func bumpGeneration(for bucket: String) {
-        generationLock.lock()
-        generations[bucket, default: 0] += 1
-        generationLock.unlock()
-    }
-
-    static func load(bucket: String, entryId: String, completion: @escaping (Snapshot?) -> Void) {
-        let capturedGeneration = generation(for: bucket)
-        ioQueue.async {
-            var snap: Snapshot?
-            if let url = fileURL(bucket: bucket, entryId: entryId), let data = try? Data(contentsOf: url) {
-                let decoder = JSONDecoder()
-                decoder.keyDecodingStrategy = .convertFromSnakeCase
-                snap = try? decoder.decode(Snapshot.self, from: data)
-            }
-            let result = capturedGeneration == generation(for: bucket) ? snap : nil
-            DispatchQueue.main.async { completion(result) }
-        }
-    }
-
-    /// 只写内容态：占位/无 id 的篇不写盘。
-    /// 确认态写盘（后台补齐／重试成功时调）：刷新确认时间与正文；上次浏览
-    /// 原样保留（后台补齐未必是用户在看，浏览时间只由 markViewed 刷新）。
-    static func save(bucket: String, entry: Entry) {
-        guard let entryId = entry.id, !entryId.isEmpty, entry.placeholder != true else { return }
-        let capturedGeneration = generation(for: bucket)
-        ioQueue.async {
-            guard capturedGeneration == generation(for: bucket) else { return }
-            guard let url = fileURL(bucket: bucket, entryId: entryId) else { return }
-            let now = Date().timeIntervalSince1970
-            let lastViewed = loadSnapshot(at: url)?.effectiveLastViewedAt ?? now
-            let snap = Snapshot(savedAt: now, confirmedAt: now, lastViewedAt: lastViewed, entry: entry)
-            writeSnapshot(snap, to: url)
-            var index = loadIndex(bucket: bucket)
-            index[safeEntryId(entryId)] = lastViewed
-            saveIndex(index, bucket: bucket)
-            enforceLimits(bucket: bucket)
-        }
-    }
-
-    /// 浏览记次（进页时调）：只刷新上次浏览，确认时间与正文一字不动；
-    /// 无快照时才建一份（首看即确认时间，之后再看只动 lastViewedAt）。
-    static func markViewed(bucket: String, entry: Entry) {
-        guard let entryId = entry.id, !entryId.isEmpty, entry.placeholder != true else { return }
-        let capturedGeneration = generation(for: bucket)
-        ioQueue.async {
-            guard capturedGeneration == generation(for: bucket) else { return }
-            guard let url = fileURL(bucket: bucket, entryId: entryId) else { return }
-            let now = Date().timeIntervalSince1970
-            var isNew = false
-            if var existing = loadSnapshot(at: url) {
-                existing.lastViewedAt = now
-                writeSnapshot(existing, to: url)
-            } else {
-                let snap = Snapshot(savedAt: now, confirmedAt: now, lastViewedAt: now, entry: entry)
-                writeSnapshot(snap, to: url)
-                isNew = true
-            }
-            var index = loadIndex(bucket: bucket)
-            index[safeEntryId(entryId)] = now
-            saveIndex(index, bucket: bucket)
-            if isNew {
-                enforceLimits(bucket: bucket)
-            }
-        }
-    }
-
-    /// 读盘解码（ioQueue 内同步用；失败即 nil，不抛）。
-    private static func loadSnapshot(at url: URL) -> Snapshot? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(Snapshot.self, from: data)
-    }
-
-    /// 编码写盘（ioQueue 内同步用）。
-    private static func writeSnapshot(_ snap: Snapshot, to url: URL) {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        guard let data = try? encoder.encode(snap) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
-    }
-
-    /// 单账号桶上限：200 篇／20MB；超限先清最久未看的快照（按
-    /// lastViewedAt 升序删，直到计数与体积都回落到上限内）。
-    static let maxSnapshotsPerBucket = 200
-    static let maxSnapshotBytesPerBucket = 20 * 1024 * 1024
-
-    /// 桶内清理（只在 ioQueue 内调用，与 save/markViewed 同队列串行）。
-    /// 判限只读浏览时间索引：索引缺失的旧文件才回落解码一次（解出的值顺手
-    /// 回填索引，下次不再解码），再回落文件修改时间；淘汰后把已删键与已
-    /// 不存在文件的键从索引里清掉并写回。删除失败不扣账：字节与条数只按
-    /// 实际删掉的算（㉗）。
-    private static func enforceLimits(bucket: String) {
-        guard let base = FileManager.appSupportDirectory else { return }
-        let prefix = "\(filePrefix)\(bucket)_"
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
-        var index = loadIndex(bucket: bucket)
-        var files: [(url: URL, key: String, size: Int, lastViewed: TimeInterval)] = []
-        var totalBytes = 0
-        var indexDirty = false
-        for name in names where name.hasPrefix(prefix) {
-            guard let key = entryKey(fromFileName: name, bucket: bucket) else { continue }
-            let url = base.appendingPathComponent(name)
-            let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-            let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
-            let lastViewed: TimeInterval
-            if let known = index[key] {
-                lastViewed = known
-            } else {
-                lastViewed = loadSnapshot(at: url)?.effectiveLastViewedAt
-                    ?? (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-                index[key] = lastViewed
-                indexDirty = true
-            }
-            files.append((url: url, key: key, size: size, lastViewed: lastViewed))
-            totalBytes += size
-        }
-        guard files.count > maxSnapshotsPerBucket || totalBytes > maxSnapshotBytesPerBucket else {
-            if indexDirty { saveIndex(index, bucket: bucket) }
-            return
-        }
-        files.sort { $0.lastViewed < $1.lastViewed }
-        var remainingCount = files.count
-        var cursor = 0
-        while (remainingCount > maxSnapshotsPerBucket || totalBytes > maxSnapshotBytesPerBucket) && cursor < files.count {
-            let victim = files[cursor]
-            do {
-                try FileManager.default.removeItem(at: victim.url)
-                totalBytes -= victim.size
-                remainingCount -= 1
-                index.removeValue(forKey: victim.key)
-            } catch {
-                // 删除失败：账目不动，只跳过该文件继续往后删（㉗）。
-            }
-            cursor += 1
-        }
-        // 索引只保留仍在盘上的文件：删掉已不存在文件的过期键。
-        let liveKeys = Set(files.map { $0.key })
-        let staleKeys = index.keys.filter { !liveKeys.contains($0) }
-        for key in staleKeys {
-            index.removeValue(forKey: key)
-        }
-        saveIndex(index, bucket: bucket)
-    }
-
-    /// 清某账号桶下全部单篇快照（按文件名前缀枚举删除）。
-    static func purge(bucket: String) {
-        bumpGeneration(for: bucket)
-        ioQueue.async {
-            guard let base = FileManager.appSupportDirectory else { return }
-            let prefix = "\(filePrefix)\(bucket)_"
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
-            for name in names where name.hasPrefix(prefix) {
-                try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
-            }
-            if let indexURL = indexURL(bucket: bucket) {
-                try? FileManager.default.removeItem(at: indexURL)
-            }
-        }
-    }
-
-    /// R22-B2：单篇失效——删除成功后按账号＋日记 ID 删该篇快照；代次＋1 使
-    /// 删除前已排队的写盘／读盘一律作废（写盘不再把旧正文写回来），恢复后
-    /// 新回包经 save 重建快照；与 purge 同走串行 ioQueue，删与写顺序有保证。
-    static func invalidate(bucket: String, entryId: String) {
-        bumpGeneration(for: bucket)
-        ioQueue.async {
-            guard let url = fileURL(bucket: bucket, entryId: entryId) else { return }
-            try? FileManager.default.removeItem(at: url)
-            var index = loadIndex(bucket: bucket)
-            index.removeValue(forKey: safeEntryId(entryId))
-            saveIndex(index, bucket: bucket)
-        }
-    }
-}
-
-// MARK: - UITextViewDelegate（详情页评论输入框）
-
-extension BearyDetailViewController: UITextViewDelegate {
-    func textViewDidChange(_ textView: UITextView) {
-        guard textView === commentInputTextView else { return }
-        updateCommentSendButton()
-        updateCommentInputHeight()
-    }
-
-    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-        guard textView === commentInputTextView else { return true }
-        let current = textView.text ?? ""
-        guard let swiftRange = Range(range, in: current) else { return true }
-        return current.replacingCharacters(in: swiftRange, with: text).count <= 5000
     }
 }

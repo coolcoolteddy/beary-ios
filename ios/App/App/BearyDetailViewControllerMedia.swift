@@ -1,0 +1,252 @@
+import UIKit
+
+// O-2 拆分：视频/语音/图片渲染＋定位/引用渲染（自 BearyDetailViewController.swift 纯搬移，零行为变化）
+
+extension BearyDetailViewController {
+
+    /// 首页图片条同款（F5）：高 216、间距 8、圆角 12、槽底色 line、横向滚动、
+    /// 宽按宽高比（0.55–2.22 倍高夹取，无尺寸老图默认 280）、无图高度压 0；
+    /// 槽位复用（上限 9 张；超 9 张只显前 9 张，旧详情纵向无上限，见 PR 说明）。
+    /// 条内走 thumb 图（首页同款），点图进灯箱仍按原图 key 打开。
+    /// 视频日记区（卡片 renderVideo 同款）：只在有 video_key 且有
+    /// video_url 时显示（否则与旧版一致，整区隐藏、不占位）；封面优先用
+    /// 服务端下发的 video_poster_url，没有时用 poster key 走现有图片
+    /// 加载器；长宽比取封面图实际尺寸，回落 16:9（见 BearyVideoPlayerView）。
+    func renderVideo() {
+        guard let videoKey = entry.videoKey, !videoKey.isEmpty,
+              let videoURLString = entry.videoUrl, let videoURL = URL(string: videoURLString) else {
+            videoPlayerView.clear()
+            return
+        }
+        let posterURL: URL?
+        if let posterURLString = entry.videoPosterUrl, let url = URL(string: posterURLString) {
+            posterURL = url
+        } else if let posterKey = entry.videoPosterKey {
+            posterURL = BearyImageURLs.imageURL(key: posterKey, thumb: false)
+        } else {
+            posterURL = nil
+        }
+        let duration = entry.videoDuration.map { TimeInterval($0) }
+        videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration)
+    }
+
+    /// 语音日记区（视频区之后）：本地有该篇录音才显示（否则整区隐藏、
+    /// 不占位）；播本地文件，不走服务端（见 BearyVoiceStore）。
+    func renderVoice() {
+        guard let entryId = entry.id, !entryId.isEmpty,
+              let url = BearyVoiceStore.audioURL(forEntryId: entryId, accountId: BearyDraftStore.currentAccountId),
+              voicePlayerView.configure(fileURL: url, name: voiceRecordingName()) else {
+            voicePlayerView.clear()
+            return
+        }
+    }
+
+    /// 详情页录音名：有标题用标题，没有用默认名「录音」。
+    func voiceRecordingName() -> String {
+        if let title = entry.title, !title.isEmpty {
+            return title
+        }
+        return NSLocalizedString("composer.voice.default_name", comment: "")
+    }
+
+    func renderImages() {
+        resetImageStripPinch()
+        // 内联图不进图条（与卡片同款：已插进正文/标题里播，再进图条
+        // 会同一张图出现两次）；图条只放照片。
+        let allKeys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
+        imageKeys = allKeys
+        let keys = Array(allKeys.prefix(9))
+        // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
+        // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
+        // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
+        let useGrid = BearyImageLayout.current == .grid && keys.count > 1
+        let useCarousel = BearyImageLayout.current == .carousel && keys.count > 1
+        inlineGridView.isHidden = !useGrid
+        if useGrid {
+            imagesScrollView.isHidden = true
+            imageHeightConstraint?.constant = 0
+            imageCarousel.deactivate(scrollView: imagesScrollView)
+            inlineGridView.configure(imageKeys: keys)
+            return
+        }
+        if imageSlots.isEmpty { makeImageSlots() }
+        if keys.isEmpty {
+            imagesScrollView.isHidden = true
+            imageHeightConstraint?.constant = 0
+            imageCarousel.deactivate(scrollView: imagesScrollView)
+            for (slotIndex, slot) in imageSlots.enumerated() {
+                slot.bearySetImage(url: nil)
+                slot.isHidden = true
+                if slotIndex < imageSlotRetryButtons.count {
+                    imageSlotRetryButtons[slotIndex].isHidden = true
+                    imageSlotRetryButtons[slotIndex].retryURL = nil
+                }
+                setLiveOverlay(index: slotIndex, staticKey: nil, liveKey: nil)
+            }
+            return
+        }
+        imagesScrollView.isHidden = false
+        imageHeightConstraint?.constant = BearyImageStrip.height
+        // 轮播档：条改整页滚动、槽间距 0；横列档：整页滚动关（间距 8 由顶部
+        // resetImageStripPinch 恢复）。槽宽：轮播＝条宽（未落位先按条宽估），横列＝按图宽高比。
+        let pageWidth = imagesScrollView.bounds.width
+        if useCarousel {
+            imagesScrollView.isPagingEnabled = true
+            imagesStack.spacing = 0
+        } else {
+            imagesScrollView.isPagingEnabled = false
+        }
+        for (imageIndex, imageKey) in keys.enumerated() {
+            // 详情闪退加固：槽位池、重试钮池、宽约束池须同下标，任一池短了都跳过该图、
+            // 不下标越界（正常路径三池同为 9，守卫只防池化异常，不改渲染）。
+            guard imageIndex < imageSlots.count, imageIndex < imageSlotRetryButtons.count,
+                  imageIndex < imageSlotWidthConstraints.count else { continue }
+            let slot = imageSlots[imageIndex]
+            slot.tag = imageIndex
+            let strip = bearyStripWidth(forKey: imageKey, dims: entry.imgDims, height: BearyImageStrip.height)
+            let slotWidth = useCarousel ? (pageWidth > 0 ? pageWidth : strip) : strip
+            // 卡片糊同款：详情条也是 216 高，直接走全尺寸图（缩略图 480px 在 3× 机上要拉大到 1438px）。
+            // 图到后按实测尺寸纠宽（imgDims 恒 nil，初宽恒 280 会裁竖图）；
+            // 缓存已命中时加载层直接返回不回调，同步按现图纠一次。
+            // 流量节省程序开、或当前网络是弱网档（蜂窝／低数据模式）时
+            // 只加载缩略图、不加载原图（画质下降换流量），点开大图才加载原图；
+            // blurUp 也随之关掉（否则 blurUp 会接着拉原图）。
+            // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不挂重试钮。
+            if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
+                slot.image = localImage
+                imageSlotRetryButtons[imageIndex].isHidden = true
+                imageSlotRetryButtons[imageIndex].retryURL = nil
+                imageSlotWidthConstraints[imageIndex].constant = slotWidth
+                applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: localImage)
+                slot.isHidden = false
+                setLiveOverlay(index: imageIndex, staticKey: imageKey, liveKey: nil)
+                continue
+            }
+            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: BearyConnectivity.shouldLoadThumbnailOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly, onSuccess: { [weak self] image in
+                self?.applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: image)
+            })
+            imageSlotWidthConstraints[imageIndex].constant = slotWidth
+            if let shownImage = slot.image {
+                applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: shownImage)
+            }
+            slot.isHidden = false
+            setLiveOverlay(index: imageIndex, staticKey: imageKey, liveKey: entry.liveVideos?[imageKey])
+        }
+        for (slotIndex, slot) in imageSlots.dropFirst(keys.count).enumerated() {
+            slot.bearySetImage(url: nil)
+            slot.isHidden = true
+            let retryIndex = keys.count + slotIndex
+            if retryIndex < imageSlotRetryButtons.count {
+                imageSlotRetryButtons[retryIndex].isHidden = true
+                imageSlotRetryButtons[retryIndex].retryURL = nil
+            }
+            setLiveOverlay(index: retryIndex, staticKey: nil, liveKey: nil)
+        }
+        if useCarousel {
+            imageCarousel.activate(scrollView: imagesScrollView, pageCount: keys.count, dotsView: carouselDotsView) { [weak self] width in
+                guard let self = self else { return }
+                for index in 0..<keys.count where index < self.imageSlotWidthConstraints.count {
+                    self.imageSlotWidthConstraints[index].constant = width
+                }
+            }
+        } else {
+            imageCarousel.deactivate(scrollView: imagesScrollView)
+        }
+    }
+
+    /// 实况覆盖层开关（卡片同款；静态槽不挂长按手势，点按无延迟）。
+    func setLiveOverlay(index: Int, staticKey: String?, liveKey: String?) {
+        BearyLiveLongPress.setLiveOverlay(index: index, staticKey: staticKey, liveKey: liveKey,
+                                          liveViews: imageSlotLiveViews, slots: imageSlots,
+                                          presses: &imageSlotLivePresses,
+                                          target: self, action: #selector(liveLongPressed(_:)))
+    }
+
+    @objc func liveLongPressed(_ sender: UILongPressGestureRecognizer) {
+        BearyLiveLongPress.handleLongPress(sender, liveViews: imageSlotLiveViews)
+    }
+
+    /// 图到后按实测尺寸纠槽宽（卡片同款，见 bearyStripWidth 注释：
+    /// imgDims 恒 nil，初宽恒 280，竖图会被 aspectFill 裁掉近半）。
+    /// 只改宽约束 constant，高 216 与行高一字不动，不跳动；差值 ≤0.5pt
+    /// 不动；槽位须仍属本 key，迟到回调直接丢弃。
+    func applyStripWidthCorrection(imageIndex: Int, imageKey: String, image: UIImage) {
+        // 轮播档不按图宽纠槽宽（槽恒为整页宽，图到后也不改）。
+        guard !imageCarousel.isActive else { return }
+        guard imageIndex >= 0, imageIndex < imageKeys.count,
+              imageKeys[imageIndex] == imageKey,
+              imageIndex < imageSlotWidthConstraints.count else { return }
+        let target = bearyStripWidth(forImageSize: image.size, height: BearyImageStrip.height)
+        let constraint = imageSlotWidthConstraints[imageIndex]
+        guard abs(target - constraint.constant) > 0.5 else { return }
+        constraint.constant = target
+    }
+
+    /// 批 E 详情位置行渲染：刷新点为 renderAll 与字段合并路径（批 B 已删 chips 行，
+    /// 位置行改挂正文栈，见 buildLocation）。
+    func renderLocation() {
+        guard BearyBottomRow.refreshLocationRow(entry: entry, locationLabel: detailLocationLabel, updateVisibility: { self.updateDetailBottomRowVisibility() }) else { return }
+        // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
+        let entryId = entry.id
+        BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
+            guard let self = self, let resolved = resolved, self.entry.id == entryId else { return }
+            BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.detailLocationLabel, locationLineRow: self.detailLocationLineRow, updateVisibility: { self.updateDetailBottomRowVisibility() })
+        }
+    }
+
+    /// 底行（地址＋天气）显隐：地址与天气任一有内容即显，全无即整行隐藏、
+    /// 不占位；无地址时地址组与间隔同藏，天气顶到左边缘。
+    func updateDetailBottomRowVisibility() {
+        BearyBottomRow.updateVisibility(locationLabel: detailLocationLabel, locationIconView: detailLocationIconView, weatherSpacer: detailLocationWeatherSpacer, locationStack: detailLocationStack, weatherWrapLabel: weatherWrapLabel, weatherNameLabel: weatherNameLabel, weatherTempLabel: weatherTempLabel)
+    }
+
+
+    /// 引用卡 viewer 实时判定走 BearyQuoteGate 共享判定表（卡片／时间线同口径）：
+    /// 作者本人或当前有效公开才显全文，否则占位；gone → 已删除，
+    /// locked／未公开 → 引用规则简化占位文案（曾公开“该日记已设为私密”＋提醒句，
+    /// 从未公开“该日记未公开”，见 BearyQuoteGate.placeholderText）。
+    func renderQuote() {
+        guard let quote = entry.quote, let quoteId = quote.id, !quoteId.isEmpty else {
+            quoteView.isHidden = true
+            return
+        }
+        // A2：与广场卡片共用同一份视图外展开键（宿主 + 引用）。
+        let detailExpandKey = BearyQuoteExpandState.key(hostId: entry.id, quoteId: quoteId)
+        let content = quote.content ?? ""
+        // 引用判定走 BearyQuoteGate 共享判定表（卡片／时间线同一份顺序）。
+        let showPlaceholderForQuote = {
+            let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: false, visibility: quote.visibility)
+            self.quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt, sourceTimeZone: quote.diaryTimeZone)
+            self.quoteView.isHidden = false
+        }
+        switch BearyQuoteGate.quoteVisibility(quote: quote) {
+        case .deleted:
+            // A2：已删除为终态占位，忘掉该键的展开态。
+            BearyQuoteExpandState.forget(key: detailExpandKey)
+            quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+            quoteView.isHidden = false
+        case .lockedPlaceholder(let locked):
+            // A2：锁定／未公开占位为终态，忘掉该键的展开态。
+            BearyQuoteExpandState.forget(key: detailExpandKey)
+            let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: locked, visibility: quote.visibility)
+            quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt, sourceTimeZone: quote.diaryTimeZone)
+            quoteView.isHidden = false
+        case .full:
+            quoteView.configure(
+                authorName: quote.authorName ?? "",
+                authorAvatar: quote.authorAvatar,
+                content: content,
+                images: quote.images ?? [],
+                dims: quote.imgDims,
+                createdAt: quote.createdAt,
+                allowThumbs: quote.isEffectivelyPublic || BearyQuoteGate.sourceIsMine(quote: quote),
+                authorHandle: quote.authorHandle,
+                sourceTappable: true,
+                quoteId: quote.id,
+                hostId: entry.id,
+                sourceTimeZone: quote.diaryTimeZone
+            )
+            quoteView.isHidden = false
+        }
+    }
+}
