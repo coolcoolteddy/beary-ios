@@ -385,6 +385,12 @@ extension BearySettingsViewController {
         dataFeedbackWrap.alignment = .fill
         buildDataFeedbackSection()
 
+        aboutWrap.translatesAutoresizingMaskIntoConstraints = false
+        aboutWrap.axis = .vertical
+        aboutWrap.spacing = BearySpace.xl
+        aboutWrap.alignment = .fill
+        buildAboutSection()
+
         buildAccountActionSection()
         buildVersionFooter()
 
@@ -397,6 +403,7 @@ extension BearySettingsViewController {
         contentStack.addArrangedSubview(accountSecurityWrap)
         contentStack.addArrangedSubview(dataFeedbackWrap)
         contentStack.addArrangedSubview(accountActionWrap)
+        contentStack.addArrangedSubview(aboutWrap)
         contentStack.addArrangedSubview(versionFooterWrap)
         // 2026-10-29 第 10 项：版本只留页底脚注一处（通用组版本行已删，
         // 见 buildGeneralSection；同值同格式，避免同一页出现两个版本号）。
@@ -588,6 +595,25 @@ extension BearySettingsViewController {
             makeSettingsTappableRow(content: securityContent, button: securityButton),
         ])
         accountSecurityWrap.addArrangedSubview(group.card)
+    }
+
+    /// 关于：只留「致谢」一行，点进致谢页（见 BearyAcknowledgementsViewController）。
+    func buildAboutSection() {
+        let acknowledgementsContent = makeRow(title: NSLocalizedString("settings.acknowledgements.title", comment: ""), iconName: "icon_info", showChevron: true)
+        let acknowledgementsButton = UIButton(type: .custom)
+        acknowledgementsButton.accessibilityLabel = NSLocalizedString("settings.acknowledgements.title", comment: "")
+        acknowledgementsButton.addTarget(self, action: #selector(acknowledgementsRowTapped), for: .touchUpInside)
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.about.title", comment: ""), rows: [
+            makeSettingsTappableRow(content: acknowledgementsContent, button: acknowledgementsButton),
+        ])
+        aboutWrap.addArrangedSubview(group.card)
+    }
+
+    @objc func acknowledgementsRowTapped() {
+        let vc = BearyAcknowledgementsViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        presentSettingsPage(vc)
     }
 
     /// 隐私子页：隐私遮罩、自动获取定位、定位地址精度、自动获取天气、
