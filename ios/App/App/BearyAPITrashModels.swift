@@ -28,6 +28,11 @@ struct TrashItem: Codable {
     var title: String? = nil
     /// 回收站原篇图片 keys（服务端透传；App 只取数量，不下载旧图）。
     var imageKeys: [String]? = nil
+    /// 暗格遮罩（2026-12-09 暗格）：纯本地标记，服务端 trash 列表不带；
+    /// 删帖进桶时由原 Entry 的 isArchived 透传（见 BearyEntrySyncStore
+    /// .prependDeleted），回收站行据此只显示占位、不露标题正文图；
+    /// 局域网同步下发时同样透传（见 BearyLANLocalStoreServer.serveFetchTrash）。
+    var isVaulted: Bool = false
 
     // CodingKeys 取 camelCase 名：BearyAPI 的 decoder 用 convertFromSnakeCase，
     // 会把服务端 created_at/publish_at/deleted_at/days_left 转成这些名再匹配；
@@ -44,6 +49,7 @@ struct TrashItem: Codable {
         case tzName
         case title
         case imageKeys = "images"
+        case isVaulted
     }
 
     init(from decoder: Decoder) throws {
@@ -70,6 +76,9 @@ struct TrashItem: Codable {
         tzName = try container.decodeIfPresent(String.self, forKey: .tzName)
         title = try container.decodeIfPresent(String.self, forKey: .title)
         imageKeys = try container.decodeIfPresent([String].self, forKey: .imageKeys)
+        // 暗格遮罩是纯本地标记：服务端 trash 列表不带本键，旧缓存同样缺键，
+        // 缺失即 false（旧行按非暗格处理，由下次删帖进桶／同步合并纠正）。
+        isVaulted = try container.decodeIfPresent(Bool.self, forKey: .isVaulted) ?? false
     }
 
     /// 本地构造（删帖进回收站桶）：id 即 entryIdentifier；deletedAt 为删除时刻毫秒，
@@ -79,7 +88,7 @@ struct TrashItem: Codable {
     /// 标题与图片数，离线重读后 trashSummary 只能回落到正文/“无文字”）。
     /// 质保三轮 T3-C1：published 也随 Entry 原值带上（共四字段），彻底删除后
     /// 图片缓存精确逐出才有效；缺失时按 nil 由服务端纠正。
-    init(id: String, content: String?, createdAt: Int?, publishAt: Int?, deletedAt: Int?, daysLeft: Int?, published: Int? = nil, visibility: String? = nil, title: String? = nil, imageKeys: [String]? = nil, tzName: String? = nil) {
+    init(id: String, content: String?, createdAt: Int?, publishAt: Int?, deletedAt: Int?, daysLeft: Int?, published: Int? = nil, visibility: String? = nil, title: String? = nil, imageKeys: [String]? = nil, tzName: String? = nil, isVaulted: Bool = false) {
         self.id = id
         self.content = content
         self.createdAt = createdAt
@@ -91,6 +100,7 @@ struct TrashItem: Codable {
         self.title = title
         self.imageKeys = imageKeys
         self.tzName = tzName
+        self.isVaulted = isVaulted
     }
 
     /// 落盘编码：id 固定写 String（解码端 String 分支命中）；其余字段与解码同名，
@@ -111,6 +121,9 @@ struct TrashItem: Codable {
         try container.encodeIfPresent(tzName, forKey: .tzName)
         try container.encodeIfPresent(title, forKey: .title)
         try container.encodeIfPresent(imageKeys, forKey: .imageKeys)
+        // 暗格遮罩写回 trash.json 与局域网透传：旧版 App 解码时未知键直接忽略，
+        // 不影响旧缓存读取；新版读旧缓存缺键时按 false 解码。
+        try container.encode(isVaulted, forKey: .isVaulted)
     }
 }
 

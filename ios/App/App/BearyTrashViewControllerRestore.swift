@@ -102,8 +102,18 @@ extension BearyTrashViewController {
         let restoredMessage = NSLocalizedString("trash.restored.generic", comment: "")
         // 恢复后行已乐观移除、唯一一篇时随即变空态：toast 上挂「查看日记」，
         // 点了才打开刚恢复的那篇（不点则留在列表，连续恢复多篇不受影响）。
+        // 暗格篇（2026-12-09 暗格）：点「查看日记」先走 Face ID 门，通过才开；
+        // 恢复本身不设门（恢复回暗格，不露内容）。
         self.showToast(message: restoredMessage, actionTitle: NSLocalizedString("trash.restored.view_entry", comment: "")) { [weak self] in
-            self?.onOpenEntry?(identifier)
+            guard let self = self else { return }
+            if trashValue.isVaulted {
+                BearyDiaryVaultGate.requestAccess { [weak self] granted in
+                    guard granted else { return }
+                    self?.onOpenEntry?(identifier)
+                }
+            } else {
+                self.onOpenEntry?(identifier)
+            }
         }
         // 防回插：先在主线程记下本轮已移除 id（静默终态检查时
         // 后台落盘写可能尚未执行、代际尚未 +1，只靠代际会漏网），

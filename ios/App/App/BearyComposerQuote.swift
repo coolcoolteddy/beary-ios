@@ -547,6 +547,8 @@ extension BearyComposerViewController {
                     if let selfId = self.editingEntry?.id, !selfId.isEmpty {
                         entries = entries.filter { $0.id != selfId }
                     }
+                    // 暗格篇不进引用面板（2026-12-09 暗格）：暗格内不提供引用入口。
+                    entries = entries.filter { !$0.isArchived }
                     self.quotePanelCachedEntries = entries
                     self.quotePanelFailed = false
                     // 面板已关闭时只缓存不渲染（回包晚到不顶回已关闭的面板）。

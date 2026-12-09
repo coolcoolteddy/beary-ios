@@ -1,13 +1,16 @@
 import UIKit
 
-// ===== 已归档列表页（2026-12-07 Li 定）=====
-// 整理抽屉「已归档」行的落点：列出已归档的日记，每篇可取消归档、回到时间线。
+// ===== 暗格列表页（2026-12-09 暗格；原已归档列表改名）=====
+// 整理抽屉「暗格」行的落点：列出暗格里的日记，每篇可移出暗格、回到时间线。
 // 视觉复用回收站页（BearyTrashViewController）：同款顶栏（返回钮＋标题）、
 // 同款 surface1 卡片行（摘要＋写于日期＋描边操作钮）、同款 BearyStateView 空态、
 // 同款列宽（宽 ≥821 取 600 居中、其余全宽减 32）。不另造一套视觉。
 // 数据走本地：BearyEntrySyncStore.loadAllEntries（全量同步已把 archived 字段
 // 整行 upsert 下来，iPhone 归档后 iPad 同步后这里同样列出）；不发网络请求，
-// 离线也能看。取消归档走 POST /unarchive，乐观从列表移除、失败插回＋toast。
+// 离线也能看。移出暗格走 POST /unarchive，乐观从列表移除、失败插回＋toast。
+// 进页先过 Face ID 门（容器 presentArchived 里验，见 BearyChromePostRegistration）；
+// 行点按开详情（容器 presentDetail，走本地 Entry，离线可用）；切后台即关，
+// 回来须重新验证才进（详情页暗格篇同款重锁）。
 // 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
 final class BearyArchivedViewController: UIViewController {
@@ -19,6 +22,9 @@ final class BearyArchivedViewController: UIViewController {
     /// 取消归档成功后通知容器（容器应刷新时间线，让该篇重新出现；与回收站
     /// onRestored → refreshAfterDetailChange 同口径）。
     var onUnarchived: ((Entry) -> Void)?
+    /// 行点按开详情（容器 presentDetail，走本地 Entry，离线可用）；
+    /// 列表打开已由容器 presentArchived 的 Face ID 门控住，行点按不再二次验证。
+    var onOpenEntry: ((Entry) -> Void)?
 
     // MARK: - 状态
 
@@ -50,6 +56,19 @@ final class BearyArchivedViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
         buildViews()
         buildConstraints()
+        // 暗格重锁（2026-12-09 暗格）：暗格列表切后台即关，回来须重新
+        // 走 Face ID 门；Face ID 提示出现在 present 之前，此时列表页尚未建，
+        // 不会误触发。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleVaultWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    /// 暗格列表切后台即关（回来重新验证才进暗格）。
+    @objc private func handleVaultWillResignActive() {
+        closeTapped()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -309,7 +328,23 @@ final class BearyArchivedViewController: UIViewController {
         ])
         unarchiveButtons.append((button: unarchiveButton, entry: entry))
         rowViewsByIdentifier[entryId] = rowView
+        // 行点按开详情（2026-12-09 暗格）：容器 presentDetail，走本地 Entry；
+        // 点在「移出暗格」钮上时由按钮自己处理，行手势不重复开详情。
+        let tap = UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:)))
+        rowView.addGestureRecognizer(tap)
         return rowView
+    }
+
+    @objc private func rowTapped(_ gesture: UITapGestureRecognizer) {
+        guard let rowView = gesture.view,
+              let entryId = rowViewsByIdentifier.first(where: { $0.value === rowView })?.key,
+              let entry = archivedEntries.first(where: { $0.id == entryId }) else { return }
+        let location = gesture.location(in: rowView)
+        if let button = unarchiveButtons.first(where: { $0.entry.id == entryId })?.button {
+            let buttonFrame = button.convert(button.bounds, to: rowView)
+            if buttonFrame.contains(location) { return }
+        }
+        onOpenEntry?(entry)
     }
 
     /// 行摘要（回收站 trashSummary 同款：标题优先 → 正文 → 图片数 → 无文字）。

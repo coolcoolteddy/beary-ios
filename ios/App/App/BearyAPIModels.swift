@@ -164,6 +164,13 @@ struct Entry: Codable {
     var archivedAt: Int?
     /// 归档判定：只认显式 1；缺失／其他值一律不算（fail-closed，与 isPinned 同口径）。
     var isArchived: Bool { archived == 1 }
+    /// 只留在这台手机（2026-12-09 暗格）：纯本地标记，服务端没有这列；
+    /// convertFromSnakeCase 直解（device_only），服务端回包不带即 nil。
+    /// 打开后这篇不同步到其他设备；同步合并与落盘时以本地值为准，
+    /// 服务端版不覆盖（见 BearyEntrySyncStore.saveDay）。
+    var deviceOnly: Bool?
+    /// 只留本机判定：只认显式 true；缺失／false 一律不算（fail-closed）。
+    var isDeviceOnly: Bool { deviceOnly == true }
     /// iCity 私密占位：服务端对非作者的私密单篇只下发 {placeholder: true, id, published: 0}，
     /// 详情页凭此只显一句“该日记已设为私密”，不带标题／封面／时间／作者名。
     var placeholder: Bool?

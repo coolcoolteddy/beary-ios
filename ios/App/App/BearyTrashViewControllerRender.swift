@@ -209,13 +209,16 @@ extension BearyTrashViewController {
         summaryLabel.lineBreakMode = .byCharWrapping
         // 摘要是日记正文原文，含 [mood:]/[gif:] 记号：走卡片同款渲染，
         // 行高 1.6、字符断行口径与原来一致。
+        // 暗格遮罩（2026-12-09 暗格）：暗格篇不传图 keys——摘要已是占位，
+        // 行内 GIF 覆盖层也不得把暗格图的首帧画出来。
+        let displayImageKeys: [String]? = trashValue.isVaulted ? [] : trashValue.imageKeys
         let summaryStyle = NSMutableParagraphStyle()
         summaryStyle.lineHeightMultiple = 1.6
         summaryStyle.lineBreakMode = .byCharWrapping
-        summaryLabel.attributedText = BearyText.inlineAttributedText(from: trashSummary(trashValue), font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: summaryStyle, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: trashValue.imageKeys)
+        summaryLabel.attributedText = BearyText.inlineAttributedText(from: trashSummary(trashValue), font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: summaryStyle, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: displayImageKeys)
         // 摘要内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
         let gifOverlay = BearyInlineGIFOverlay()
-        gifOverlay.attach(to: summaryLabel, gifKeys: trashValue.imageKeys ?? [])
+        gifOverlay.attach(to: summaryLabel, gifKeys: displayImageKeys ?? [])
         rowGIFOverlays[ObjectIdentifier(rowView)] = gifOverlay
 
         let metaLabel = UILabel()
@@ -457,7 +460,10 @@ extension BearyTrashViewController {
     }
 
     /// 回收站摘要兜底（与草稿箱同款链）：标题优先 → 正文摘要 → 图片数量 → 无文字。
+    /// 暗格遮罩（2026-12-09 暗格）：暗格日记删进回收站后，行里只显示占位，
+    /// 标题正文图都不显示；彻底删除确认框里的摘要同样走这里。
     func trashSummary(_ trashValue: TrashItem) -> String {
+        if trashValue.isVaulted { return NSLocalizedString("vault.deleted_placeholder", comment: "") }
         let title = (trashValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { return title }
         let body = (trashValue.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -480,7 +486,10 @@ extension BearyTrashViewController {
     }
 
     /// 命名顺序本体：标题 → 净化后正文前 20 字 →「这篇日记」。
+    /// 暗格遮罩（2026-12-09 暗格）：恢复／彻底删除钮的读屏 label 走这里，
+    /// 暗格篇的标题正文不得经读屏漏出去。
     func trashRowTitleBase(_ trashValue: TrashItem) -> String {
+        if trashValue.isVaulted { return NSLocalizedString("vault.deleted_placeholder", comment: "") }
         let title = sanitizedTrashLabelText(trashValue.title ?? "")
         if !title.isEmpty { return title }
         let body = sanitizedTrashLabelText(trashValue.content ?? "")
