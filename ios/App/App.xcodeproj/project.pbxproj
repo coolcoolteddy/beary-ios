@@ -226,6 +226,8 @@
 		B96C50B5370DAF32939F03D1 /* BearyTrashViewControllerRestore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E84825B1E8A16CB537682BC3 /* BearyTrashViewControllerRestore.swift */; };
 		73297BB9D099E57DF6EE875A /* BearyTrashViewControllerToast.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6727CD7B6E556401465B94B /* BearyTrashViewControllerToast.swift */; };
 		A9B57906F750EDDDBAB5A03F /* BearyArchivedViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C309CE34486780FF3C270B26 /* BearyArchivedViewController.swift */; };
+		48BE0B74CF74C026E6A75585 /* BearyDiaryVaultGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4575954796492018AA4DDEFB /* BearyDiaryVaultGate.swift */; };
+		FA8325CF740CFD546B4B8144 /* BearyDiaryVaultSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BD01ECC21AEFE0465538971 /* BearyDiaryVaultSheetViewController.swift */; };
 		D7AE6A4F95C29198DC6174A5 /* BearyRowButtonLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8FE08194D26021B188A3C2A /* BearyRowButtonLookup.swift */; };
 		3843F17FBF0D34C698F51780 /* BearyEditProfileViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13DFF27B056E1598E555E5A2 /* BearyEditProfileViewController.swift */; };
 		421DAB2ABD95C4E957D07BE3 /* BearyHandleUpdateResponse.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4AB8909A3E8BB5D22694590 /* BearyHandleUpdateResponse.swift */; };
@@ -1252,6 +1254,8 @@
 		E84825B1E8A16CB537682BC3 /* BearyTrashViewControllerRestore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashViewControllerRestore.swift; sourceTree = "<group>"; };
 		A6727CD7B6E556401465B94B /* BearyTrashViewControllerToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashViewControllerToast.swift; sourceTree = "<group>"; };
 		C309CE34486780FF3C270B26 /* BearyArchivedViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyArchivedViewController.swift; sourceTree = "<group>"; };
+		4575954796492018AA4DDEFB /* BearyDiaryVaultGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryVaultGate.swift; sourceTree = "<group>"; };
+		9BD01ECC21AEFE0465538971 /* BearyDiaryVaultSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryVaultSheetViewController.swift; sourceTree = "<group>"; };
 		E8FE08194D26021B188A3C2A /* BearyRowButtonLookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyRowButtonLookup.swift; sourceTree = "<group>"; };
 		13DFF27B056E1598E555E5A2 /* BearyEditProfileViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditProfileViewController.swift; sourceTree = "<group>"; };
 		E4AB8909A3E8BB5D22694590 /* BearyHandleUpdateResponse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyHandleUpdateResponse.swift; sourceTree = "<group>"; };
@@ -2251,6 +2255,8 @@
 				E84825B1E8A16CB537682BC3 /* BearyTrashViewControllerRestore.swift */,
 				A6727CD7B6E556401465B94B /* BearyTrashViewControllerToast.swift */,
 				C309CE34486780FF3C270B26 /* BearyArchivedViewController.swift */,
+				4575954796492018AA4DDEFB /* BearyDiaryVaultGate.swift */,
+				9BD01ECC21AEFE0465538971 /* BearyDiaryVaultSheetViewController.swift */,
 				E8FE08194D26021B188A3C2A /* BearyRowButtonLookup.swift */,
 				13DFF27B056E1598E555E5A2 /* BearyEditProfileViewController.swift */,
 				E4AB8909A3E8BB5D22694590 /* BearyHandleUpdateResponse.swift */,
@@ -3972,6 +3978,8 @@
 				B96C50B5370DAF32939F03D1 /* BearyTrashViewControllerRestore.swift in Sources */,
 				73297BB9D099E57DF6EE875A /* BearyTrashViewControllerToast.swift in Sources */,
 				A9B57906F750EDDDBAB5A03F /* BearyArchivedViewController.swift in Sources */,
+				48BE0B74CF74C026E6A75585 /* BearyDiaryVaultGate.swift in Sources */,
+				FA8325CF740CFD546B4B8144 /* BearyDiaryVaultSheetViewController.swift in Sources */,
 				D7AE6A4F95C29198DC6174A5 /* BearyRowButtonLookup.swift in Sources */,
 				3843F17FBF0D34C698F51780 /* BearyEditProfileViewController.swift in Sources */,
 				421DAB2ABD95C4E957D07BE3 /* BearyHandleUpdateResponse.swift in Sources */,

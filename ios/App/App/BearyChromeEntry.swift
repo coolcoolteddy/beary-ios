@@ -249,6 +249,17 @@ extension BearyChromeViewController {
                 self?.confirmAndDeleteEntry(entry)
             }
         }
+        detail.onVaultChanged = { [weak self, weak detail] updated in
+            // 暗格隐私页变化（2026-12-09 暗格）：时间线按新态刷新（放进暗格即
+            // 从时间线拿走、移出即回来；只留本机开关只改标记不离时间线）、
+            // 个人页重刷（统计与照片墙不再含暗格篇）；放进暗格后关详情
+            // （本篇已离时间线；隐私 sheet 随详情一起收掉）。
+            self?.timelineVC?.applyVaultChanged(updated)
+            self?.profileVC?.reloadProfile()
+            if updated.isArchived {
+                detail?.dismiss(animated: BearyMotion.animated(true))
+            }
+        }
         detail.onAuthorTapped = { [weak self, weak detail] userId in
             // 游客本地日记：作者 id 为游客桶 −1，无个人页可进，直接忽略。
             guard userId > 0 else { return }

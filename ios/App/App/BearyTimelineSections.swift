@@ -23,13 +23,13 @@ extension BearyTimelineViewController {
     /// 当日面板 → 时间线 → 日缓存，收齐全部 isPinned，去重后按 pinnedAt
     /// 倒序、最多 3 篇（2026-12-08 Li 定上限）。日缓存兜底让已看过的
     /// 旧置顶篇在打开时即出现，不必等分页翻到它那天。三处都没有时不建
-    /// 置顶区（等分页加载到它那天再出现）。注意：归档（#3103）合入后，
-    /// 此处须再跳过已归档篇（Entry 尚无 archived 字段，本基底写不了该判断）。
+    /// 置顶区（等分页加载到它那天再出现）。暗格篇跳过（2026-12-09 暗格）：
+    /// 放进暗格的篇从时间线拿走，置顶区也不得再把它顶出来。
     func pinnedEntriesForTimelineSection() -> [Entry] {
         var seen: Set<String> = []
         var pinned: [Entry] = []
         for entry in dayEntries + timelineEntries + dayEntriesCache.values.flatMap({ $0 }) {
-            guard entry.isPinned, let id = entry.id, !id.isEmpty, !seen.contains(id) else { continue }
+            guard entry.isPinned, !entry.isArchived, let id = entry.id, !id.isEmpty, !seen.contains(id) else { continue }
             seen.insert(id)
             pinned.append(entry)
         }
@@ -350,6 +350,41 @@ extension BearyTimelineViewController {
                 cacheDayEntries(key: key, entries: list)
             }
         }
+    }
+
+    /// 暗格隐私页变化同步（2026-12-09 暗格；applyArchiveLocally 同款三副本
+    /// 口径）：时间线／当日面板／日缓存里的副本就地改 archived／archivedAt／
+    /// deviceOnly；改动的日缓存同步写落盘，冷启动快照不复活旧态。改完重建
+    /// 分区（放进暗格即从时间线拿走、移出即回来；只留本机开关只改标记
+    /// 不离时间线）。容器在详情页隐私开关变化时调（放进暗格后容器另关详情）。
+    func applyVaultChanged(_ updated: Entry) {
+        guard let entryId = updated.id, !entryId.isEmpty else { return }
+        for index in timelineEntries.indices where timelineEntries[index].id == entryId {
+            timelineEntries[index].archived = updated.archived
+            timelineEntries[index].archivedAt = updated.archivedAt
+            timelineEntries[index].deviceOnly = updated.deviceOnly
+        }
+        for index in dayEntries.indices where dayEntries[index].id == entryId {
+            dayEntries[index].archived = updated.archived
+            dayEntries[index].archivedAt = updated.archivedAt
+            dayEntries[index].deviceOnly = updated.deviceOnly
+        }
+        for key in dayEntriesCache.keys {
+            var list = dayEntriesCache[key] ?? []
+            var changed = false
+            for index in list.indices where list[index].id == entryId {
+                list[index].archived = updated.archived
+                list[index].archivedAt = updated.archivedAt
+                list[index].deviceOnly = updated.deviceOnly
+                changed = true
+            }
+            if changed {
+                dayEntriesCache[key] = list
+                cacheDayEntries(key: key, entries: list)
+            }
+        }
+        cachedSections = nil
+        tableView.reloadData()
     }
 
     /// 2026-11-11 改版：卡片右上角 ⋯ 菜单迁底部弹窗（BearyConfirmSheet；原文案/

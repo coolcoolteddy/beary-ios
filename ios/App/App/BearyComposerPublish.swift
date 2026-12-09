@@ -907,6 +907,12 @@ extension BearyComposerViewController {
         let requestOriginAccountId = editCheckpointAccountId()
         isPublishing = true
         updatePublishState()
+        // 只留本机不发服务端 PUT（2026-12-09 暗格）：这篇不上云，编辑直接
+        // 走本地保存（与服务端成功同款收尾）；服务端仍留有旧副本时 v1 不删。
+        if editingEntry?.isDeviceOnly == true {
+            finishLocalUpdate(entryId: entryId, trimmed: trimmed, requestOriginAccountId: requestOriginAccountId)
+            return
+        }
         // 109：编辑 PUT 带输入框标题（清空发显式空串，服务端归一化为 NULL 即清标题；
         // 有值发值；本支不再用“nil 省略保留原值”绕过清空——清空就是清标题）。
         // 批 E：编辑位置——与原快照比对，未动省略、改选两键算清（有值发值、无值发 null）、清除两键皆 null。
@@ -932,65 +938,7 @@ extension BearyComposerViewController {
                 self.updatePublishState()
                 switch result {
                 case .success:
-                    self.deleteEditLocalFiles()
-                    self.commitVoiceEdit(entryId: entryId)
-                    self.commitEditAttachments()
-                    self.commitPendingRemoval()
-                    // 审计四轮增量 09：提交成功，检查点已无意义，清掉。第三轮审计
-                    // 第 5 项：按发出 PUT 时的原账号清，不按回包时刻的当前账号。
-                    self.editConflictCheckpointKept = false
-                    BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: requestOriginAccountId)
-                    // 在途切号：PUT 已按原账号落盘，不把结果回传给容器（当前账号
-                    // 已不是原账号），冻结编辑器并提示切回原账号查看。
-                    if self.isEditOriginMismatch() {
-                        self.refreshEditOriginFreeze()
-                        return
-                    }
-                    // D2：把编辑器终态写回原 Entry 副本传给容器（引用已清时 quoteId/quote
-                    /// 均为 nil，容器据此清行内引用卡；已删引用不按正常 quote 回传）。
-                    if var updated = self.editingEntry {
-                        updated.content = trimmed
-                        // 冲突清单第 4 条：编辑成功即本地记一笔编辑时刻（服务端 PUT 同步写
-                        // updated_at；列表行不靠重拉即显「编辑于 X」，重拉后以服务端值为准）。
-                        updated.updatedAt = Date.nowMs
-                        // 编辑冲突基线随成功同步刷新：同一会话内再保存时按新版比对。
-                        self.editBaselineUpdatedAt = updated.updatedAt
-                        // 109：本地副本跟随输入框标题（空 = nil，与服务端归一化一致）。
-                        updated.title = self.headlineText.isEmpty ? nil : self.headlineText
-                        updated.images = self.uploadedImageKeys()
-                        updated.liveVideos = self.uploadedLiveVideos().isEmpty ? nil : self.uploadedLiveVideos()
-                        updated.weather = self.selectedWeather
-                        // 标签完整版（2026-11-18）：编辑成功后本地副本跟随标签终态。
-                        updated.tags = self.selectedTags
-                        updated.temperatureC = self.selectedTemperature
-                        // 批 E：编辑成功后本地副本跟随位置终态，列表行不靠重拉才变。
-                        updated.locationName = self.selectedLocation?.name
-                        updated.locationDistrict = self.selectedLocation?.district
-                        updated.locationLatitude = self.selectedLocation?.latitude
-                        updated.locationLongitude = self.selectedLocation?.longitude
-                        updated.quoteId = self.lockedQuote?.entryId
-                        if let locked = self.lockedQuote, locked.isDeleted == false {
-                            updated.quote = Quote(
-                                id: locked.entryId,
-                                content: locked.content,
-                                images: locked.images,
-                                imgDims: locked.imgDims,
-                                createdAt: locked.createdAt,
-                                isPublic: locked.isPublic,
-                                gone: nil,
-                                locked: nil,
-                                authorName: locked.authorName,
-                                authorAvatar: locked.authorAvatar,
-                                authorPlus: nil,
-                                authorId: locked.authorId,
-                                isMine: locked.isMine,
-                                authorHandle: locked.authorHandle
-                            )
-                        } else {
-                            updated.quote = nil
-                        }
-                        self.onUpdated?(updated)
-                    }
+                    self.finishLocalUpdate(entryId: entryId, trimmed: trimmed, requestOriginAccountId: requestOriginAccountId)
                 case .failure(let error):
                     // 编辑冲突先分流（见 presentEditConflictSheet）：409 edit_conflict
                     // 弹底 sheet 让用户选，不走通用「保存失败」。
@@ -1007,6 +955,75 @@ extension BearyComposerViewController {
                     }
                 }
             }
+        }
+    }
+
+    /// 本地保存收尾（2026-12-09 暗格）：服务端 PUT 成功分支原样抽出——
+    /// 清检查点、提交本地附件与语音、建 updated Entry 交容器落盘；
+    /// 只留本机篇的编辑走这里（不发服务端 PUT），与 PUT 成功共用同一收尾。
+    /// 注意：updated 副本的 deviceOnly 随 editingEntry 原样带回（不改标记），
+    /// 容器落盘时 saveDay 的显式值覆盖口径兜住它。
+    private func finishLocalUpdate(entryId: String, trimmed: String, requestOriginAccountId: Int?) {
+        isPublishing = false
+        updatePublishState()
+        deleteEditLocalFiles()
+        commitVoiceEdit(entryId: entryId)
+        commitEditAttachments()
+        commitPendingRemoval()
+        // 审计四轮增量 09：提交成功，检查点已无意义，清掉。第三轮审计
+        // 第 5 项：按发出 PUT 时的原账号清，不按回包时刻的当前账号。
+        editConflictCheckpointKept = false
+        BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: requestOriginAccountId)
+        // 在途切号：PUT 已按原账号落盘，不把结果回传给容器（当前账号
+        // 已不是原账号），冻结编辑器并提示切回原账号查看。
+        if isEditOriginMismatch() {
+            refreshEditOriginFreeze()
+            return
+        }
+        // D2：把编辑器终态写回原 Entry 副本传给容器（引用已清时 quoteId/quote
+        /// 均为 nil，容器据此清行内引用卡；已删引用不按正常 quote 回传）。
+        if var updated = editingEntry {
+            updated.content = trimmed
+            // 冲突清单第 4 条：编辑成功即本地记一笔编辑时刻（服务端 PUT 同步写
+            // updated_at；列表行不靠重拉即显「编辑于 X」，重拉后以服务端值为准）。
+            updated.updatedAt = Date.nowMs
+            // 编辑冲突基线随成功同步刷新：同一会话内再保存时按新版比对。
+            editBaselineUpdatedAt = updated.updatedAt
+            // 109：本地副本跟随输入框标题（空 = nil，与服务端归一化一致）。
+            updated.title = headlineText.isEmpty ? nil : headlineText
+            updated.images = uploadedImageKeys()
+            updated.liveVideos = uploadedLiveVideos().isEmpty ? nil : uploadedLiveVideos()
+            updated.weather = selectedWeather
+            // 标签完整版（2026-11-18）：编辑成功后本地副本跟随标签终态。
+            updated.tags = selectedTags
+            updated.temperatureC = selectedTemperature
+            // 批 E：编辑成功后本地副本跟随位置终态，列表行不靠重拉才变。
+            updated.locationName = selectedLocation?.name
+            updated.locationDistrict = selectedLocation?.district
+            updated.locationLatitude = selectedLocation?.latitude
+            updated.locationLongitude = selectedLocation?.longitude
+            updated.quoteId = lockedQuote?.entryId
+            if let locked = lockedQuote, locked.isDeleted == false {
+                updated.quote = Quote(
+                    id: locked.entryId,
+                    content: locked.content,
+                    images: locked.images,
+                    imgDims: locked.imgDims,
+                    createdAt: locked.createdAt,
+                    isPublic: locked.isPublic,
+                    gone: nil,
+                    locked: nil,
+                    authorName: locked.authorName,
+                    authorAvatar: locked.authorAvatar,
+                    authorPlus: nil,
+                    authorId: locked.authorId,
+                    isMine: locked.isMine,
+                    authorHandle: locked.authorHandle
+                )
+            } else {
+                updated.quote = nil
+            }
+            onUpdated?(updated)
         }
     }
 

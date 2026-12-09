@@ -116,20 +116,29 @@ extension BearyChromeViewController {
         present(vc, animated: BearyMotion.animated(true))
     }
 
-    /// 已归档列表（2026-12-07）：回收站同款全屏 modal + EdgeDismiss 边缘右滑；
-    /// 取消归档成功后刷新时间线，让该篇重新出现（统计计数不变，不动个人页）。
+    /// 暗格列表（2026-12-09 暗格；原“已归档”列表改名）：回收站同款全屏 modal +
+    /// EdgeDismiss 边缘右滑；进页先走 Face ID 门（App 锁同款，失败走设备密码，
+    /// 取消无跳过），验证失败／取消不进页；列表本身读本地、不发网络。
+    /// 移出暗格成功后刷新时间线，让该篇重新出现（统计计数不变，不动个人页）。
+    /// 行点按开详情走本地 Entry（离线可用）；详情页变化经 onVaultChanged 刷新时间线。
     func presentArchived() {
-        let vc = BearyArchivedViewController()
-        vc.modalPresentationStyle = .fullScreen
-        let archivedEdgeDismiss = BearyEdgeDismissController()
-        archivedEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = archivedEdgeDismiss
-        self.archivedEdgeDismiss = archivedEdgeDismiss
-        vc.onClose = { [weak self] in self?.dismiss(animated: BearyMotion.animated(true)) }
-        vc.onUnarchived = { [weak self] _ in
-            self?.timelineVC?.refreshAfterDetailChange()
+        BearyDiaryVaultGate.requestAccess { [weak self] granted in
+            guard granted, let self = self else { return }
+            let vc = BearyArchivedViewController()
+            vc.modalPresentationStyle = .fullScreen
+            let archivedEdgeDismiss = BearyEdgeDismissController()
+            archivedEdgeDismiss.attach(to: vc)
+            vc.transitioningDelegate = archivedEdgeDismiss
+            self.archivedEdgeDismiss = archivedEdgeDismiss
+            vc.onClose = { [weak self] in self?.dismiss(animated: BearyMotion.animated(true)) }
+            vc.onUnarchived = { [weak self] _ in
+                self?.timelineVC?.refreshAfterDetailChange()
+            }
+            vc.onOpenEntry = { [weak self] entry in
+                _ = self?.presentDetail(entry: entry)
+            }
+            self.present(vc, animated: BearyMotion.animated(true))
         }
-        present(vc, animated: BearyMotion.animated(true))
     }
 
     /// 他人主页入口漏斗（审计 #4：他人主页已删）：本人走 .me，他人走 .user 占位页。

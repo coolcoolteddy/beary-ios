@@ -797,6 +797,9 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             if $0.createdAt != $1.createdAt { return ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             return ($0.id ?? "") > ($1.id ?? "")
         }
+        // 只留本机不下发（2026-12-09 暗格）：这篇不上云也不走局域网；
+        // 已归档的要正常下发（带 archived=1 过去，对方才藏得起来）。
+        entries = entries.filter { !$0.isDeviceOnly }
         if let before {
             entries = entries.filter { entry in
                 guard let created = entry.createdAt else { return false }
@@ -815,6 +818,11 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
 
     func serveFetchEntry(id: String, completion: @escaping (Result<Entry, APIError>) -> Void) {
         guard let found = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: Set([id]))?.first else {
+            completion(.failure(.notFound))
+            return
+        }
+        // 只留本机不下发（2026-12-09 暗格）：单篇直取同样挡一道。
+        guard !found.isDeviceOnly else {
             completion(.failure(.notFound))
             return
         }
@@ -844,7 +852,17 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
                 return item.id < (beforeId ?? "")
             }
         }
-        let pageItems = Array(items.prefix(BearySyncTransportDefaults.pageLimit))
+        let pageItems = Array(items.prefix(BearySyncTransportDefaults.pageLimit)).map { item -> TrashItem in
+            // 暗格遮罩（2026-12-09 暗格）：暗格条目下发前把标题／正文／图 keys 置空，
+            // 只留 id／日期／剩余天数供对方对账；isVaulted 随编解码往返，
+            // 对方行同样只显示占位。
+            guard item.isVaulted else { return item }
+            var masked = item
+            masked.title = nil
+            masked.content = nil
+            masked.imageKeys = []
+            return masked
+        }
         let hasMore = items.count > pageItems.count
         guard let dicts = BearyLANJSON.array(from: pageItems),
               let page = BearyLANJSON.decode(TrashPage.self, from: ["items": dicts, "has_more": hasMore]) else {
@@ -856,6 +874,10 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
 
     func servePublishEntry(body: [String: Any], completion: @escaping (Result<BearyPublishResult, APIError>) -> Void) {
         var dict = body
+        // 只留本机是纯本地标记（2026-12-09 暗格）：远端发来的 publish 绝不能
+        // 给本机种上这个标记——对方的只留本机篇本就不该发过来，万一发了
+        // 也在这里摘掉（落盘时 saveDay 的 nil 沿用旧值兜底）。
+        dict.removeValue(forKey: "device_only")
         // Piece 2: the lan id is deterministic in the client_req (see the
         // BearyLANIdMap header for the full rule). A retried publish of the
         // same entry therefore gets the same lan id and upserts instead of
@@ -903,6 +925,9 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         if let liveVideos = body["live_videos"] as? [String: String] {
             dict["live_videos"] = liveVideos
         }
+        // 只留本机是纯本地标记（2026-12-09 暗格）：远端 update 绝不能给本机
+        // 种上这个标记（本机旧值由 saveDay 的 nil 沿用旧值兜底，不丢）。
+        dict.removeValue(forKey: "device_only")
         dict["updated_at"] = Int(Date().timeIntervalSince1970 * 1000)
         guard let entry = BearyLANJSON.decode(Entry.self, from: dict),
               BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else {

@@ -77,24 +77,29 @@ final class BearyMineSearchIndex {
         var partialArchive = storedPartialArchive() ?? false
         if storedRevision() != revision {
             if let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
-                if rebuildIfNeeded(entries: entries) {
+                // 暗格篇不进索引（2026-12-09 暗格）：先滤再建索引，指纹随之变，
+                // 放进暗格即触发重建；结果循环里再滤一道，防陈旧索引漏暗格篇。
+                let visibleEntries = entries.filter { !$0.isArchived }
+                if rebuildIfNeeded(entries: visibleEntries) {
                     storeRevision(revision)
                     storePartialArchive(false)
                     partialArchive = false
                 }
-                loadedEntries = entries
+                loadedEntries = visibleEntries
             } else if let partialEntries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) {
                 // 部分归档：全量读盘失败，但标记账号相符且至少一日可读——
                 // 只对可读日建索引（坏日排除在索引外、不参与计数），不复用
                 // loadAllEntries「总数对不上即整体 nil」的口径；归档损坏
                 // （无可读日）时 loadReadableEntries 返回 nil，仍走空结果
                 // fail-closed。
-                if rebuildIfNeeded(entries: partialEntries) {
+                // 暗格篇不进索引（2026-12-09 暗格）：先滤再建索引（与完整态同口径）。
+                let visiblePartialEntries = partialEntries.filter { !$0.isArchived }
+                if rebuildIfNeeded(entries: visiblePartialEntries) {
                     storeRevision(revision)
                     storePartialArchive(true)
                     partialArchive = true
                 }
-                loadedEntries = partialEntries
+                loadedEntries = visiblePartialEntries
             } else {
                 return ([], false)
             }
@@ -179,6 +184,9 @@ final class BearyMineSearchIndex {
             // 后面的有效匹配。
             for id in pageIds {
                 if let entry = pageById[id] {
+                    // 暗格篇不进搜索结果（2026-12-09 暗格）：陈旧索引里可能
+                    // 还留着放进暗格前的行，查询时再挡一道；不占 offset 名额。
+                    if entry.isArchived { continue }
                     // 搜索去重（issue 7）：同一 id 在索引里出现多次时只收一次。
                     if seenIds.contains(id) { continue }
                     // 翻页 offset 只计有效命中：先跳过前面 offset 条，再收一页。

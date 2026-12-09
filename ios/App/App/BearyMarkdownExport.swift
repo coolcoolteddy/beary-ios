@@ -17,7 +17,8 @@ enum BearyMarkdownExport {
     /// 正文里不留它的引用；图片全失败也不影响正文导出。
     static func exportAll(accountId: Int, completion: @escaping (Result<URL, Error>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let entries = BearyDiaryBookStore.localEntries(accountId: accountId)
+            // 暗格篇不进导出（2026-12-09 暗格）：导出是整库打包，暗格内容不得混进去。
+            let entries = BearyDiaryBookStore.localEntries(accountId: accountId).filter { !$0.isArchived }
             guard !entries.isEmpty else {
                 DispatchQueue.main.async { completion(.failure(ExportError.empty)) }
                 return

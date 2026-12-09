@@ -53,10 +53,13 @@ enum BearyProfilePersonalLogic {
     /// 本人：全部非占位日记（公开 + 私密）；他人：有效公开篇。
     /// 草稿 / 回收站条目服务端 author scope 本就不下发；本地若混入无 id 条目一律排除。
     /// 服务端 scope 口径仍需抓包核对，App 侧不依赖服务端单点过滤。
+    /// 暗格篇一律排除（2026-12-09 暗格）：热力图、写得最久的一段、最近四周
+    /// 的节奏、年度回顾、那年今日、PastSelf、随机回顾都经此处取数。
     static func visibleEntries(_ entries: [Entry], isOwn: Bool, isMutualFriend: Bool = false) -> [Entry] {
         entries.filter { entry in
             guard let id = entry.id, !id.isEmpty else { return false }
             guard entry.placeholder != true else { return false }
+            guard !entry.isArchived else { return false }
             if isOwn { return true }
             // 他人态只认公开篇。
             // 当前调用链（个人模块语料仅本人页拉取、他人页模块不拉语料；作者

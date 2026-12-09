@@ -312,11 +312,27 @@ enum BearyEntrySyncStore {
     @discardableResult
     static func saveDay(accountId: Int, dayKey: String, entries: [Entry]) -> Bool {
         guard dayFileURL(accountId: accountId, dayKey: dayKey) != nil else { return false }
-        let oldCount = loadDay(accountId: accountId, dayKey: dayKey)?.count ?? 0
-        guard saveDayToDirectory(dayKey: dayKey, entries: entries, directory: accountDir(accountId: accountId)) else { return false }
+        let oldEntries = loadDay(accountId: accountId, dayKey: dayKey)
+        let oldCount = oldEntries?.count ?? 0
+        // 只留本机是纯本地标记（服务端没有这列）：入盘版 deviceOnly 为 nil
+        // 即“调用方没带这个标记”，沿用旧盘同篇的值；显式 true/false 才覆盖。
+        // 否则一次服务端同步就会把标记洗掉、这篇下次又被同步出去。
+        // 本方法是全部日文件写盘的收口（mergeDayPage／upsertEntry／
+        // commitFullSync 都走这里），一处守住即全覆盖。
+        var resolved = entries
+        if let old = oldEntries {
+            var oldById: [String: Entry] = [:]
+            for entry in old { if let id = entry.id { oldById[id] = entry } }
+            for index in resolved.indices {
+                if let id = resolved[index].id, resolved[index].deviceOnly == nil {
+                    resolved[index].deviceOnly = oldById[id]?.deviceOnly
+                }
+            }
+        }
+        guard saveDayToDirectory(dayKey: dayKey, entries: resolved, directory: accountDir(accountId: accountId)) else { return false }
         // 回读校验：id 序列与写入一致才算成功。
         guard let roundTripped = loadDay(accountId: accountId, dayKey: dayKey),
-              roundTripped.map({ $0.id }) == entries.map({ $0.id }) else { return false }
+              roundTripped.map({ $0.id }) == resolved.map({ $0.id }) else { return false }
         // 完整性标记计数随该日新旧篇数差维护（无标记时不建标记）。
         let delta = entries.count - oldCount
         if delta != 0 { adjustCompletionCount(accountId: accountId, delta: delta) }
@@ -688,6 +704,8 @@ enum BearyEntrySyncStore {
     /// 注意：本机未提交编辑没有其他可查标记（本地归档只存服务端回显，见
     /// BearySearchViewController.mergedMine），检查点是唯一标记。
     private static func preserveConflictSnapshotIfNeeded(accountId: Int, entryId: String, local: Entry, server: Entry) {
+        // 暗格篇不进快照（2026-12-09 白名单）：输掉的本地版是暗格内容，不存冲突快照。
+        guard !local.isArchived && !server.isArchived else { return }
         guard (server.updatedAt ?? 0) > (local.updatedAt ?? 0) else { return }
         guard let checkpoint = BearyDraftStore.loadEditCheckpoint(entryId: entryId, forAccount: accountId) else { return }
         let serverContent = server.content ?? ""
@@ -1247,7 +1265,13 @@ enum BearyTrashSyncStore {
         let existing = loadAll(accountId: accountId) ?? []
         var byId: [String: TrashItem] = [:]
         for item in existing { byId[item.id] = item }
-        for item in items { byId[item.id] = item }
+        for item in items {
+            // 暗格遮罩是纯本地标记（服务端 trash 列表不带）：服务端版覆盖时
+            // 把本地值带回来，否则一次回收站同步就把遮罩洗掉、暗格内容漏出来。
+            var merged = item
+            if let local = byId[item.id], local.isVaulted { merged.isVaulted = true }
+            byId[item.id] = merged
+        }
         var merged = Array(byId.values)
         merged.sort { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
         return writeTrashFile(accountId: accountId, items: merged, noteWrite: false) ? .done : .failed
@@ -1358,7 +1382,7 @@ enum BearyTrashSyncStore {
         // 不接收这三个字段，本地删帖进桶的条目从构造时就没有标题与图片数，
         // 即便编码补齐也无从恢复；质保三轮 T3-C1：published 取 isPublic
         //（nil 按私密 0，fail-closed），恢复文案走 visibility。
-        let item = TrashItem(id: entryId, content: entry.content, createdAt: entry.createdAt, publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: 30, published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility, title: entry.title, imageKeys: entry.images, tzName: entry.tzName)
+        let item = TrashItem(id: entryId, content: entry.content, createdAt: entry.createdAt, publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: 30, published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility, title: entry.title, imageKeys: entry.images, tzName: entry.tzName, isVaulted: entry.isArchived)
         items.insert(item, at: 0)
         noteTrashWrite()
         return publishTrashFileAtomically(accountId: accountId, items: items)

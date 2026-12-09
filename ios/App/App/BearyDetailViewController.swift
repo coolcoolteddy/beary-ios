@@ -47,6 +47,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var onRestoreSnapshotToEditor: ((Entry, BearyEntrySnapshot) -> Void)?
     /// 本人菜单：删除 → 容器先关详情再走确认删除流程。
     var onDelete: ((Entry) -> Void)?
+    /// 隐私页变化 → 容器刷新时间线；放进暗格后容器关详情（本篇已离时间线）。
+    var onVaultChanged: ((Entry) -> Void)?
     /// @ chip 点按 → 容器先关详情再开被 @ 者主页。
     var onAuthorTapped: ((Int) -> Void)?
     /// 引用卡点按 → 容器先关详情再走 gotoEntry（防 modal 叠 modal）。
@@ -516,6 +518,17 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        // 暗格重锁（2026-12-09 暗格）：暗格日记的详情页切后台即关，回来须重新
+        // 走 Face ID 门（暗格列表页同款）；非暗格篇不处理。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleVaultWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    /// 暗格详情页切后台即关（回来重新验证才进暗格）；非暗格篇不关。
+    /// 注意：Face ID 弹框本身不经过这里——验证在进暗格列表前完成，
+    /// 详情页打开时不弹验证，不会误关。
+    @objc private func handleVaultWillResignActive() {
+        guard entry.isArchived else { return }
+        dismiss(animated: false, completion: nil)
     }
 
     deinit {
@@ -525,6 +538,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
     }
 
     override func viewDidAppear(_ animated: Bool) {

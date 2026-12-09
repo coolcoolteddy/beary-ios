@@ -179,7 +179,8 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
 
     init(initialEntries: [Entry], onOpenEntry: ((Entry) -> Void)?) {
         self.viewerIdAtOpen = SessionManager.shared.currentUser?.id
-        self.allEntries = initialEntries
+        // 暗格篇不进地图（2026-12-09 暗格）：调用方传进来的旧快照也滤一道。
+        self.allEntries = initialEntries.filter { !$0.isArchived }
         self.onOpenEntry = onOpenEntry
         super.init(nibName: nil, bundle: nil)
         title = "日记地图"
