@@ -210,15 +210,7 @@ extension BearyProfileViewController {
             return
         }
         yearCard.isHidden = false
-        var writtenDays = Set<Date>()
-        for entry in visible {
-            if let createdAt = entry.createdAt,
-               let dayStart = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: Self.beijingCalendar) {
-                writtenDays.insert(dayStart)
-            }
-        }
-        let streak = BearyProfilePersonalLogic.currentStreak(from: Date(), writtenDays: writtenDays, calendar: Self.beijingCalendar)
-        yearSummaryLabel.text = "今年已写 \(yearEntries.count) 篇 · 连续 \(streak) 天"
+        yearSummaryLabel.text = String(format: NSLocalizedString("profile.year_summary", comment: ""), yearEntries.count)
         yearCard.accessibilityLabel = "\(year) 年度回顾"
     }
 }

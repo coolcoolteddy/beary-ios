@@ -767,9 +767,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     private func buildRhythmSection(data: FancyYearData) -> UIView {
         let title = sectionTitle("year_review.fancy.rhythm_title")
+        // 留灯：只留平均节奏一栏，最久空缺（断了几天）不再显示。
         let row = statsRow(columns: [
             statColumn(number: oneDecimalString(data.averageDaysPerEntry), unitKey: "year_review.fancy.unit_days", label: NSLocalizedString("year_review.fancy.rhythm_avg_label", comment: "")),
-            statColumn(number: "\(data.longestGap)", unitKey: "year_review.fancy.unit_days", label: NSLocalizedString("year_review.fancy.rhythm_gap_label", comment: "")),
         ])
         let stack = UIStackView(arrangedSubviews: [title, row])
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -1417,7 +1417,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let hourCounts: [Int]
         let bestHour: Int?
         let averageDaysPerEntry: Double
-        let longestGap: Int
         let mostWrittenDay: DayCount?
         let lateNight: LateNight?
         let totalChars: Int
@@ -1473,15 +1472,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 daysInYear = 365
             }
             averageDaysPerEntry = total > 0 ? Double(daysInYear) / Double(total) : 0
-
-            // 最久空缺：连续两个写作日之间没写的天数（不含年首／年末的未开始段）。
-            let sortedDays = days.sorted()
-            var gap = 0
-            for index in 1..<sortedDays.count {
-                let diff = calendar.dateComponents([.day], from: sortedDays[index - 1], to: sortedDays[index]).day ?? 0
-                gap = max(gap, diff - 1)
-            }
-            longestGap = max(0, gap)
 
             // 写得最多的一天：北京时间日计数；平手取最早一天。
             var dayCounts: [Date: Int] = [:]

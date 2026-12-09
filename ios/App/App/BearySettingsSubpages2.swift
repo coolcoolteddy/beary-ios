@@ -977,6 +977,7 @@ extension BearySecuritySettingsViewController: ASAuthorizationControllerPresenta
 /// 通知权限未开启提示（设置主页同款逻辑整段搬过来）。
 final class BearyNotificationSettingsViewController: BearySettingsSubpageViewController {
     private var notificationSwitches: [BearyLocalNotifications.Kind: UISwitch] = [:]
+    private var pauseSwitch: UISwitch?
     private var hintRow: UIView?
 
     init() { super.init(title: "通知") }
@@ -1013,6 +1014,12 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             notificationSwitches[item.kind] = toggle
             rows.append(row)
         }
+        // 留灯·暂停开关：紧跟写日记提醒行之后；主开关关时置灰（不与 Kind 共用 tag 映射）。
+        let (pauseRow, pauseToggle) = bearySettingsSwitchContent(title: NSLocalizedString("local_notifications.daily_reminder.pause_title", comment: ""), detail: NSLocalizedString("local_notifications.daily_reminder.pause_detail", comment: ""), isOn: BearyLocalNotifications.shared.isDailyReminderPaused, target: self, action: #selector(pauseSwitchChanged(_:)))
+        pauseToggle.accessibilityLabel = NSLocalizedString("local_notifications.daily_reminder.pause_title", comment: "")
+        pauseToggle.isEnabled = BearyLocalNotifications.shared.isEnabled(.dailyReminder)
+        pauseSwitch = pauseToggle
+        rows.insert(pauseRow, at: 1)
         let hintButton = UIButton(type: .custom)
         hintButton.accessibilityLabel = "通知权限未开启，去系统设置里打开"
         hintButton.addTarget(self, action: #selector(hintTapped), for: .touchUpInside)
@@ -1028,6 +1035,9 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
         guard kinds.indices.contains(sender.tag) else { return }
         let kind = kinds[sender.tag]
         BearyLocalNotifications.shared.setEnabled(sender.isOn, for: kind)
+        if kind == .dailyReminder {
+            pauseSwitch?.isEnabled = sender.isOn
+        }
         // 权限被拒时开关照常记偏好，只提示一次：进系统打开后即生效。
         if sender.isOn {
             BearyLocalNotifications.shared.fetchAuthorizationStatus { [weak self] status in
@@ -1050,6 +1060,10 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
                 }
             }
         }
+    }
+
+    @objc private func pauseSwitchChanged(_ sender: UISwitch) {
+        BearyLocalNotifications.shared.setDailyReminderPaused(sender.isOn)
     }
 
     @objc private func hintTapped() {

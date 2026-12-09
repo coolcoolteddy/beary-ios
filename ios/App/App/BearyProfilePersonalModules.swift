@@ -82,7 +82,10 @@ enum BearyProfilePersonalLogic {
         /// 平手取最早时段（稳定、不随字典序抖动）。
         /// 须领先桶至少 2 篇且严格领先第二名，否则为 nil（样本不足或并列时不宣称“最常”）。
         var bestSlotStartHour: Int?
-        var currentStreakDays: Int
+        /// 写得最久的一段（天数）：全部可见篇里的最长连续写作天数，不算当前连续。
+        var longestStreakDays: Int
+        /// 最近四周的节奏：近 28 天内写过的天数 ÷ 4（平均每周写几天）。
+        var rhythmDaysPerWeek: Double
         var topMoodKey: String?
         var topWeatherKey: String?
     }
@@ -128,7 +131,8 @@ enum BearyProfilePersonalLogic {
             total: total,
             totalChars: totalChars,
             bestSlotStartHour: bestSlot,
-            currentStreakDays: currentStreak(from: now, writtenDays: writtenDays, calendar: calendar),
+            longestStreakDays: longestStreak(writtenDays: writtenDays, calendar: calendar),
+            rhythmDaysPerWeek: rhythmDaysPerWeek(writtenDays: writtenDays, now: now, calendar: calendar),
             // 2026-11-21 最常心情改从正文 [mood:] 记号里算：每篇取正文首枚
             // 白名单内记号算一票（BearyText.firstMoodKey），不再依赖 entry.mood。
             topMoodKey: topKey(moodCounts),
@@ -151,30 +155,16 @@ enum BearyProfilePersonalLogic {
         return bestKey
     }
 
-    /// 当前连续天数：今天已写则从今天往回数，否则昨天已写则从昨天往回数，
-    /// 两天皆无则为 0（「今天还没写不算断」与「断了就是 0」分开处理，避免把
-    /// 今天未写误判为连续中断、也避免把昨天断档误算进今天）。
-    static func currentStreak(from now: Date, writtenDays: Set<Date>, calendar: Calendar) -> Int {
+    /// 最近四周的节奏：近 28 天内（相对 now，同一 calendar）写过的天数 ÷ 4，
+    /// 即平均每周写几天；无篇时为 0。窗口取今天往前 27 天（含今天共 28 天）。
+    static func rhythmDaysPerWeek(writtenDays: Set<Date>, now: Date, calendar: Calendar) -> Double {
         let today = calendar.startOfDay(for: now)
-        var cursor: Date?
-        if writtenDays.contains(today) {
-            cursor = today
-        } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: today),
-                  writtenDays.contains(yesterday) {
-            cursor = yesterday
-        } else {
-            return 0
-        }
-        var streak = 0
-        var day = cursor
-        while let current = day, writtenDays.contains(current) {
-            streak += 1
-            day = calendar.date(byAdding: .day, value: -1, to: current)
-        }
-        return streak
+        guard let windowStart = calendar.date(byAdding: .day, value: -27, to: today) else { return 0 }
+        let days = writtenDays.filter { $0 >= windowStart && $0 <= today }.count
+        return Double(days) / 4.0
     }
 
-    /// 最长连续天数（年报首屏用）：对去重后的本地日集合从小到大扫一遍。
+    /// 最长连续天数（年报首屏与写作统计共用）：对去重后的本地日集合从小到大扫一遍。
     static func longestStreak(writtenDays: Set<Date>, calendar: Calendar) -> Int {
         let sorted = writtenDays.sorted()
         var best = 0
@@ -497,14 +487,14 @@ enum BearyProfilePersonalLogic {
     // MARK: - 写作统计后台计算与缓存（审计 08，与词汇指纹同款口径）
     //
     // 问题：renderStats 在主线程同步调 writingStats()，逐篇 reduce 算字符数
-    // ＋ 2 小时桶／心情／天气／连续天数，日记多时进个人页会卡住界面。本节只动
+    // ＋ 2 小时桶／心情／天气／写作节奏，日记多时进个人页会卡住界面。本节只动
     // 线程与缓存，同步 writingStats() 一字不动——口径的唯一事实来源仍是它；
     // 后台算的是同一个函数、同一输入顺序，故结果与同步计算完全一致。
     // 缓存键 = 账号 + isOwn + 当日起点 + 语料指纹。指纹喂影响结果的全部字段
     // （可见条目的 id / createdAt / 正文 / 心情 / 天气 / 可见性字段）：内容改、
     // 可见性翻转、删篇、恢复都会换键；点赞／收藏字段（likeCount /
     // likedByMe）不参与统计，故不喂入——
-    // 点赞／收藏变化不重新统计。连续天数依赖“今天”，故键内另含当日起点，
+    // 点赞／收藏变化不重新统计。写作节奏依赖“今天”，故键内另含当日起点，
     // 跨天后旧缓存不再命中。指纹只做 Hasher 哈希，不存正文、不写库、不落盘。
     // 完成回调一律回主线程；缓存命中时同步回调（调用方在主线程时即本次渲染
     // 内回填，无闪烁）。调用方另以代次号丢弃过期回调——本层不替调用方判定
@@ -1094,7 +1084,7 @@ final class BearyYearReviewViewController: UIViewController {
             }
         }
         let longest = BearyProfilePersonalLogic.longestStreak(writtenDays: writtenDays, calendar: calendar)
-        let summary = "\(year) 年共写 \(yearEntriesValue.count) 篇 · 最长连续 \(longest) 天"
+        let summary = String(format: NSLocalizedString("year_review.mini.summary", comment: ""), year, yearEntriesValue.count, longest)
         return YearReviewAggregate(
             summaryText: summary,
             monthlyChars: BearyProfilePersonalLogic.monthlyChars(entries: yearEntriesValue, calendar: calendar)
