@@ -1,0 +1,168 @@
+import UIKit
+
+// O-2 拆分：详情回锚／脚部刷新／模块页搭建／滚动层（自 BearyProfileViewController.swift 纯搬移，零行为变化）
+
+extension BearyProfileViewController {
+
+
+    /// 详情打开时记下该篇相对视口的位置：日记列表已撤，无行可锚，恒返回 nil
+    /// （关闭时不恢复，保留签名只为容器调用点不动）。
+    func detailReturnAnchor(for entryId: String) -> CGFloat? {
+        return nil
+    }
+
+
+    /// 照片墙来源的详情返回锚点：问照片页要该篇首张照片的视口位置；
+    /// 照片页不在栈上时返回 nil（关闭时不恢复）。
+    func photosDetailReturnAnchor(for entryId: String) -> CGFloat? {
+        presentedPhotosVC?.detailReturnAnchor(for: entryId)
+    }
+
+    /// 照片墙来源的详情关闭恢复：把该篇首张照片放回打开时的视口位置。
+    func restorePhotosDetailReturnAnchor(entryId: String, viewportOffset: CGFloat) {
+        presentedPhotosVC?.restoreDetailReturnAnchor(entryId: entryId, viewportOffset: viewportOffset)
+    }
+
+    /// 详情关闭时把该篇放回打开时的视口位置：日记列表已撤，无行可恢复——no-op
+    /// （保留签名只为容器调用点不动）。
+    func restoreDetailReturnAnchor(entryId: String, viewportOffset: CGFloat) {
+    }
+
+    /// 模块层装配（本页唯一“脚部”）：模块组 → 照片墙 → 地图行，顺序与旧脚部一致；
+    /// 状态脚部（加载／空态／失败）已随日记列表撤掉，失败态由模块重试行承载。
+    func refreshFooter() {
+        guard isViewLoaded, viewerUserIdValue != nil else { return }
+        let footerWidth = headerWidthValue > 0 ? headerWidthValue : moduleScrollView.bounds.width
+        guard footerWidth > 0 else { return }
+        let photosView = makePhotosFooterView()
+        if !mapEntryInternalConstraintsActivated {
+            mapEntryRow.addSubview(mapEntryIconView)
+            mapEntryRow.addSubview(mapEntryLabel)
+            mapEntryRow.addSubview(mapEntryChevronView)
+            mapEntryRow.addSubview(mapEntryButton)
+            NSLayoutConstraint.activate([
+                mapEntryIconView.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor, constant: 14),
+                mapEntryIconView.centerYAnchor.constraint(equalTo: mapEntryRow.centerYAnchor),
+                mapEntryIconView.widthAnchor.constraint(equalToConstant: 20),
+                mapEntryIconView.heightAnchor.constraint(equalToConstant: 20),
+                mapEntryLabel.leadingAnchor.constraint(equalTo: mapEntryIconView.trailingAnchor, constant: 10),
+                mapEntryLabel.centerYAnchor.constraint(equalTo: mapEntryRow.centerYAnchor),
+                mapEntryChevronView.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor, constant: -14),
+                mapEntryChevronView.centerYAnchor.constraint(equalTo: mapEntryRow.centerYAnchor),
+                mapEntryChevronView.widthAnchor.constraint(equalToConstant: 16),
+                mapEntryChevronView.heightAnchor.constraint(equalToConstant: 16),
+                mapEntryButton.topAnchor.constraint(equalTo: mapEntryRow.topAnchor),
+                mapEntryButton.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor),
+                mapEntryButton.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor),
+                mapEntryButton.bottomAnchor.constraint(equalTo: mapEntryRow.bottomAnchor),
+            ])
+            mapEntryInternalConstraintsActivated = true
+        }
+        // 脚部用 frame 落位（与照片区同机制）：行自身走 frame，
+        // 行内子视图仍走上面一次激活的约束（按行 bounds 排布）。
+        mapEntryRow.translatesAutoresizingMaskIntoConstraints = true
+        layoutModuleLayer(photosView: photosView, footerWidth: footerWidth)
+        // 审计-个人页设置：照片墙首次出现补与空态同款 0.26s 淡入（只淡照片区
+        // 本身，不整层淡入；缓存视图复用时签名不变不重播；模块组淡入已由
+        // renderModules 的 fadeInViewIfAppearing 覆盖，本处不重复加）。
+        if let photosView = photosView, cachedPhotosFooterSignature != lastPhotosFooterFadeSignature,
+           UIAccessibility.isReduceMotionEnabled == false {
+            lastPhotosFooterFadeSignature = cachedPhotosFooterSignature
+            photosView.alpha = 0
+            UIView.animate(withDuration: BearyMotion.normal, animations: {
+                photosView.alpha = 1
+            })
+        }
+    }
+
+
+    /// 模块页搭建：页眉（齿轮）＋模块滚动层。抽屉手势已随日记列表一起撤掉，
+    /// 模块层即本页本身，不再藏在日记层之下；模块栈约束与卡片搭建一次落位。
+    func buildModulesPage() {
+        view.addSubview(pageHeaderView)
+        pageHeaderView.addSubview(gearButton)
+        NSLayoutConstraint.activate([
+            pageHeaderView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            pageHeaderLeadingConstraint,
+            pageHeaderTrailingConstraint,
+            pageHeaderView.heightAnchor.constraint(equalToConstant: 44),
+        ])
+        NSLayoutConstraint.activate([
+            gearButton.trailingAnchor.constraint(equalTo: pageHeaderView.trailingAnchor, constant: -16),
+            gearButton.centerYAnchor.constraint(equalTo: pageHeaderView.centerYAnchor),
+        ])
+        view.addSubview(moduleScrollView)
+        NSLayoutConstraint.activate([
+            moduleScrollView.topAnchor.constraint(equalTo: pageHeaderView.bottomAnchor),
+            moduleLeadingConstraint,
+            moduleTrailingConstraint,
+            moduleScrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        updateModuleScrollInsets()
+        modulesContainer.addSubview(modulesStack)
+        NSLayoutConstraint.activate([
+            modulesStack.topAnchor.constraint(equalTo: modulesContainer.topAnchor),
+            modulesStack.leadingAnchor.constraint(equalTo: modulesContainer.leadingAnchor),
+            modulesStack.trailingAnchor.constraint(equalTo: modulesContainer.trailingAnchor),
+            modulesStack.bottomAnchor.constraint(equalTo: modulesContainer.bottomAnchor),
+        ])
+        buildPersonalModuleCards()
+    }
+
+    /// 模块滚动层内边距：底按底栏口径（与旧抽屉铬同值），顶为 0（页眉在滚动层之外）。
+    func updateModuleScrollInsets() {
+        let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
+        if moduleScrollView.contentInset.top != 0 || moduleScrollView.contentInset.bottom != bottom {
+            moduleScrollView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0)
+            moduleScrollView.scrollIndicatorInsets = moduleScrollView.contentInset
+        }
+    }
+
+    /// 模块层装配（refreshFooter 调）：
+    /// 本人页的模块组／照片区／地图行改装进模块层，与脚部同几何
+    /// （模块宽、16 间隔、入口行 12＋48、状态脚部不进模块层）；
+    /// 地图行内约束已由 refreshFooter 在本轮先行激活。
+    func layoutModuleLayer(photosView: UIView?, footerWidth: CGFloat) {
+        guard footerWidth > 0 else { return }
+        // 模块约束先关掉再重建（与脚部同款，免得残留）。
+        modulesFooterTopConstraint?.isActive = false
+        modulesFooterLeadingConstraint?.isActive = false
+        modulesFooterWidthConstraint?.isActive = false
+        modulesFooterHeightConstraint?.isActive = false
+        moduleContentView.subviews.forEach { $0.removeFromSuperview() }
+        var totalHeight: CGFloat = 0
+        if !modulesContainer.isHidden {
+            let modulesWidth = isDesktopColumn ? footerWidth : max(footerWidth - 32, 0)
+            let modulesX = (footerWidth - modulesWidth) / 2
+            moduleContentView.addSubview(modulesContainer)
+            let modulesHeight = modulesContainer.systemLayoutSizeFitting(
+                CGSize(width: modulesWidth, height: 0),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+            modulesFooterTopConstraint = modulesContainer.topAnchor.constraint(equalTo: moduleContentView.topAnchor)
+            modulesFooterLeadingConstraint = modulesContainer.leadingAnchor.constraint(equalTo: moduleContentView.leadingAnchor, constant: modulesX)
+            modulesFooterWidthConstraint = modulesContainer.widthAnchor.constraint(equalToConstant: modulesWidth)
+            modulesFooterHeightConstraint = modulesContainer.heightAnchor.constraint(equalToConstant: modulesHeight)
+            NSLayoutConstraint.activate([
+                modulesFooterTopConstraint!,
+                modulesFooterLeadingConstraint!,
+                modulesFooterWidthConstraint!,
+                modulesFooterHeightConstraint!,
+            ])
+            modulesContainer.frame = CGRect(x: modulesX, y: 0, width: modulesWidth, height: modulesHeight)
+            totalHeight += modulesHeight
+        }
+        if let photosView = photosView {
+            let photosY = totalHeight > 0 ? totalHeight + 16 : 0
+            photosView.frame = CGRect(x: 0, y: photosY, width: footerWidth, height: photosView.frame.height)
+            moduleContentView.addSubview(photosView)
+            totalHeight = photosY + photosView.frame.height
+        }
+        mapEntryRow.frame = CGRect(x: 20, y: totalHeight + 12, width: max(footerWidth - 40, 0), height: 48)
+        moduleContentView.addSubview(mapEntryRow)
+        totalHeight += 12 + 48
+        moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
+        moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)
+    }
+}

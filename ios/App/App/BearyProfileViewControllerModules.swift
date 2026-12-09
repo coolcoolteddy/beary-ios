@@ -1,0 +1,467 @@
+import UIKit
+
+// O-2 拆分：模块卡搭建／语料／渲染／重试（自 BearyProfileViewController.swift 纯搬移，零行为变化）
+
+extension BearyProfileViewController {
+
+
+    /// 头像加载（含失败回退）：起手先藏重试图标 + 藏首字母（与旧行为一致，
+    /// 加载中只露 surface2 底）；bearySetImage 成功时无回调，图标保持隐藏即
+    /// “成功后图标消失”；失败时 onFailure 显式恢复首字母并出重试图标。
+    /// 层级注意：本文件先加头像视图后加首字母 label，失败时必须显式把
+    /// label.isHidden 置回 false，否则 label 仍被加载前的隐藏态盖住。
+
+
+    /// 邮箱行：1:1 复刻后本人主页也不显示邮箱行（网页个人主页无邮箱行），
+    /// 他人同样不显示。统计行恒贴 handle 下 13，不再被邮箱行下推。
+
+
+    // MARK: - 批 D：个性化模块（签名 / 月历 / 统计 / 那年今日 / 随机漫步 / 年度回顾）
+    //
+    // 语料策略（防「半截语料撒谎」）：模块不用日记 tab 已加载的分页（那只是前 50 篇），
+    // 而是独立走作者 scope 全量分页（limit 50 游标递进，与日记 tab 同游标口径），
+    // 全部页到齐才置 modulesCorpusComplete 并渲染；未到齐前模块容器整体隐藏
+    // （不画「空白 = 没写那天」这种假空白），失败则保留旧语料。
+    // 刷新触发点：scheduleModulesRefresh（首屏／重试／账号切换／
+    // 可见性翻转）；点赞 / 回应不改日记语料，不触发。
+    // 切账号 / 换目标：modulesProfileId 变化时语料、随机上一次 id、月历月份、展开态全复位。
+
+    func buildPersonalModuleCards() {
+        // —— 写作统计：2×2 数字 + 最常用心情 / 天气行（数字直接排在卡底，
+        // 横竖各一根 0.5pt 细线隔开，不再用 surface2 小方块）。
+        func makeStatTile(valueLabel: UILabel, keyText: String) -> UIView {
+            let tile = UIView()
+            tile.translatesAutoresizingMaskIntoConstraints = false
+            let stack = UIStackView(arrangedSubviews: [valueLabel, BearyProfilePersonalModulesCard.statKeyLabel(text: keyText)])
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            stack.axis = .vertical
+            stack.spacing = 2 // beary-lint: allow
+            tile.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: tile.topAnchor, constant: 12),
+                stack.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 12),
+                stack.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -12),
+                stack.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -12),
+            ])
+            return tile
+        }
+        let statsRowTop = UIStackView(arrangedSubviews: [
+            makeStatTile(valueLabel: statsTotalValueLabel, keyText: "总篇数"),
+            makeStatTile(valueLabel: statsCharsValueLabel, keyText: NSLocalizedString("profile.stats.total_characters", comment: "")),
+        ])
+        statsRowTop.axis = .horizontal
+        statsRowTop.distribution = .fillEqually
+        statsRowTop.spacing = 10 // beary-lint: allow
+        statsGridRowTop = statsRowTop
+        let statsRowBottom = UIStackView(arrangedSubviews: [
+            makeStatTile(valueLabel: statsSlotValueLabel, keyText: "最常写时段"),
+            makeStatTile(valueLabel: statsStreakValueLabel, keyText: "当前连续写作"),
+        ])
+        statsRowBottom.axis = .horizontal
+        statsRowBottom.distribution = .fillEqually
+        statsRowBottom.spacing = 10 // beary-lint: allow
+        statsGridRowBottom = statsRowBottom
+        // 网格分隔线：横线夹在两行之间、竖线居中纵贯整格，均为 0.5pt 细线
+        //（BearyColors.line，系统设置式）；数字直接排在卡底（surface1）上。
+        let statsHorizontalDivider = UIView()
+        statsHorizontalDivider.translatesAutoresizingMaskIntoConstraints = false
+        statsHorizontalDivider.backgroundColor = BearyColors.line
+        statsHorizontalDivider.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+        statsGridHorizontalDivider = statsHorizontalDivider
+        let statsVerticalDivider = UIView()
+        statsVerticalDivider.translatesAutoresizingMaskIntoConstraints = false
+        statsVerticalDivider.backgroundColor = BearyColors.line
+        statsGridVerticalDivider = statsVerticalDivider
+        let statsGridStack = UIStackView(arrangedSubviews: [statsRowTop, statsHorizontalDivider, statsRowBottom])
+        statsGridStack.axis = .vertical
+        statsGridStack.spacing = 0
+        statsGridStack.translatesAutoresizingMaskIntoConstraints = false
+        let statsGridContainer = UIView()
+        statsGridContainer.translatesAutoresizingMaskIntoConstraints = false
+        statsGridContainer.addSubview(statsGridStack)
+        statsGridContainer.addSubview(statsVerticalDivider)
+        NSLayoutConstraint.activate([
+            statsGridStack.topAnchor.constraint(equalTo: statsGridContainer.topAnchor),
+            statsGridStack.leadingAnchor.constraint(equalTo: statsGridContainer.leadingAnchor),
+            statsGridStack.trailingAnchor.constraint(equalTo: statsGridContainer.trailingAnchor),
+            statsGridStack.bottomAnchor.constraint(equalTo: statsGridContainer.bottomAnchor),
+            statsVerticalDivider.topAnchor.constraint(equalTo: statsGridContainer.topAnchor),
+            statsVerticalDivider.bottomAnchor.constraint(equalTo: statsGridContainer.bottomAnchor),
+            statsVerticalDivider.centerXAnchor.constraint(equalTo: statsGridContainer.centerXAnchor),
+            statsVerticalDivider.widthAnchor.constraint(equalToConstant: 0.5),
+        ])
+        statsCard.contentStack.addArrangedSubview(statsGridContainer)
+        statsCard.contentStack.addArrangedSubview(statsMoodWeatherLabel)
+        statsCard.contentStack.addArrangedSubview(statsWordprintView)
+        updateStatsGridLayout()
+
+        // —— 写作热力图：格子 + 月份名/星期名/图例/提示都在视图内；点某天走 onOpenTimelineDay 到时间线该日。
+        heatmapView.onSelectDay = { [weak self] dayKey in self?.onOpenTimelineDay?(dayKey) }
+
+        // —— 那年今日：内容栈（点按进主显篇）+ 展开钮 + 同年多篇列表（展开钮在内容栈外，
+        // 避免手势与按钮双触发）。
+        thisDayContentStack.addArrangedSubview(thisDayMetaLabel)
+        thisDayContentStack.addArrangedSubview(thisDayTitleLabel)
+        thisDayContentStack.addArrangedSubview(thisDayBodyLabel)
+        let thisDayTap = UITapGestureRecognizer(target: self, action: #selector(thisDayContentTapped))
+        thisDayContentStack.addGestureRecognizer(thisDayTap)
+        thisDayContentStack.bearyAddRowPressFeedback()
+        thisDayCard.contentStack.addArrangedSubview(thisDayContentStack)
+        thisDayCard.contentStack.addArrangedSubview(thisDayTagsScrollView)
+        thisDayCard.contentStack.addArrangedSubview(thisDayExpandButton)
+        thisDayCard.contentStack.addArrangedSubview(thisDayExpandStack)
+        // —— 过去的自己对话（卡内留话区；仅本人渲染，见 renderPastSelf）：
+        // 入口行 + 输入区 + 已留话态 + 送达提示，四态互斥，由 renderPastSelf 开关。
+        pastSelfEntryRow.addArrangedSubview(pastSelfEntryIconView)
+        pastSelfEntryRow.addArrangedSubview(pastSelfEntryButton)
+        pastSelfComposeButtonsRow.addArrangedSubview(pastSelfComposeSubmitButton)
+        pastSelfComposeButtonsRow.addArrangedSubview(pastSelfComposeCancelButton)
+        pastSelfComposeSection.addArrangedSubview(pastSelfComposeView)
+        pastSelfComposeSection.addArrangedSubview(pastSelfComposeHintLabel)
+        pastSelfComposeSection.addArrangedSubview(pastSelfComposeButtonsRow)
+        pastSelfWaitingStatusRow.addArrangedSubview(pastSelfWaitingStatusIconView)
+        pastSelfWaitingStatusRow.addArrangedSubview(pastSelfWaitingStatusLabel)
+        pastSelfWaitingSection.addArrangedSubview(pastSelfWaitingStatusRow)
+        pastSelfWaitingSection.addArrangedSubview(pastSelfSyncPendingLabel)
+        pastSelfWaitingSection.addArrangedSubview(pastSelfSyncRetryButton)
+        pastSelfWaitingSection.addArrangedSubview(pastSelfWaitingBodyLabel)
+        pastSelfWaitingSection.addArrangedSubview(pastSelfRevokeButton)
+        pastSelfThisDaySection.addArrangedSubview(pastSelfEntryRow)
+        pastSelfThisDaySection.addArrangedSubview(pastSelfComposeSection)
+        pastSelfThisDaySection.addArrangedSubview(pastSelfWaitingSection)
+        pastSelfThisDaySection.addArrangedSubview(pastSelfDueNoteLabel)
+        thisDayCard.contentStack.addArrangedSubview(pastSelfThisDaySection)
+        NSLayoutConstraint.activate([
+            pastSelfComposeSubmitButton.heightAnchor.constraint(equalToConstant: 44),
+            pastSelfComposeCancelButton.heightAnchor.constraint(equalToConstant: 44),
+            pastSelfRevokeButton.heightAnchor.constraint(equalToConstant: 44),
+        ])
+        pastSelfComposeView.onTextChange = { [weak self] text in
+            self?.pastSelfThisDayDraft = text
+        }
+
+        // —— 过去的自己对话（送达卡；模块栈顶，见 renderPastSelfDelivery）。
+        pastSelfDeliveryCard.contentStack.addArrangedSubview(pastSelfDeliveryStack)
+        NSLayoutConstraint.activate([
+            thisDayExpandButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
+        ])
+
+        // —— 随机漫步：内容栈（点按进抽到的篇）+ 换一篇按钮（只换卡片不跳转）。
+        randomContentStack.addArrangedSubview(randomMetaLabel)
+        randomContentStack.addArrangedSubview(randomTitleLabel)
+        randomContentStack.addArrangedSubview(randomBodyLabel)
+        let randomTap = UITapGestureRecognizer(target: self, action: #selector(randomContentTapped))
+        randomContentStack.addGestureRecognizer(randomTap)
+        randomContentStack.bearyAddRowPressFeedback()
+        randomCard.contentStack.addArrangedSubview(randomContentStack)
+        randomCard.contentStack.addArrangedSubview(randomTagsScrollView)
+        randomCard.contentStack.addArrangedSubview(randomShuffleButton)
+        NSLayoutConstraint.activate([
+            randomShuffleButton.heightAnchor.constraint(equalToConstant: 44),
+        ])
+
+        // —— 年度回顾入口：当年累计行 + 进入年报最小版的钮。
+        yearCard.contentStack.addArrangedSubview(yearSummaryLabel)
+        yearCard.contentStack.addArrangedSubview(yearOpenButton)
+        NSLayoutConstraint.activate([
+            yearOpenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+
+        modulesStack.addArrangedSubview(pastSelfDeliveryCard)
+        modulesStack.addArrangedSubview(heatmapView)
+        modulesStack.addArrangedSubview(statsCard)
+        modulesStack.addArrangedSubview(thisDayCard)
+        modulesStack.addArrangedSubview(randomCard)
+        modulesStack.addArrangedSubview(yearCard)
+        modulesStack.addArrangedSubview(modulesRetryRow)
+    }
+
+    /// 超大字号单列：辅助功能字号档（accessibility sizes）下 2×2 网格改单列，
+    /// 每格全宽、上下排布；常规字号档恢复两行 fillEqually。信息顺序（总篇数／
+    /// 总字符数／最常写时段／当前连续写作）一字不动；单列时竖分隔线隐藏、横线
+    /// 仍隔开上下两组。本函数只改两行 stack 的 axis / distribution 与分隔线显隐。
+    /// 字号档变化时由 traitCollectionDidChange 复核（见该函数内调用）。
+    func updateStatsGridLayout() {
+        guard let top = statsGridRowTop, let bottom = statsGridRowBottom else { return }
+        let singleColumn = traitCollection.preferredContentSizeCategory >= .accessibilityMedium
+        for row in [top, bottom] {
+            row.axis = singleColumn ? .vertical : .horizontal
+            // 纵向时不用 fillEqually：各格按内容定高，字大换行不被等高裁掉。
+            row.distribution = singleColumn ? .fill : .fillEqually
+        }
+        // 单列时竖线无意义（格子上下排布），隐藏；横线仍隔开上下两组。
+        statsGridVerticalDivider?.isHidden = singleColumn
+        statsGridHorizontalDivider?.isHidden = false
+    }
+
+    /// r17-C7：北京时间日期串（yyyy-MM-dd）——快照存它，跨日失效凭它比对。
+    static func beijingDateString(from date: Date) -> String {
+        let parts = beijingCalendar.dateComponents([.year, .month, .day], from: date)
+        guard let year = parts.year, let month = parts.month, let day = parts.day else { return "" }
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    /// 查看设备时区日期串（yyyy-MM-dd，.current）——那年今日锚点与快照
+    /// 失效走它（日记时区 v20 §二）；写作统计与 streak 仍走北京时间串。
+    static func deviceDateString(from date: Date) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        guard let year = parts.year, let month = parts.month, let day = parts.day else { return "" }
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    func scheduleModulesRefresh() {
+        // 本页只显本人模块：语料按当前登录账号拉作者 scope 全量分页。
+        guard let profileId = viewerUserIdValue else { return }
+        // 14：本轮加载中（含首次加载）置加载旗，加载行据此显“加载中…”；
+        // 完成 / 失败时 loadModulesPage 各分支复位。renderModules 未到齐
+        // 分支据此先显容器＋加载行，不整组隐藏。
+        modulesRetrying = true
+        if modulesProfileId != profileId {
+            // 切账号 / 换目标：语料、随机上一次 id、展开态全复位，
+            // 旧目标的随机卡绝不带到新目标首帧。113：失败态一并复位。
+            modulesProfileId = profileId
+            modulesCorpus = []
+            modulesCorpusComplete = false
+            modulesCorpusPartial = false
+            modulesLoadFailed = false
+            // 14：新目标加载紧随其后即开始，加载旗保持 true（不复位为 false），
+            // 下方 renderModules 的未到齐分支才显“加载中…”而非失败文案。
+            modulesRetrying = true
+            currentWalkEntry = nil
+            lastWalkId = nil
+            thisDayExpanded = false
+            pastSelfComposingThisDay = false
+            pastSelfThisDayDraft = ""
+            pastSelfReplyingChainId = nil
+            pastSelfReplyDrafts = [:]
+            pastSelfKnownDeliveredIds = []
+            pastSelfDeliveredChainIds = []
+            renderModules()
+        }
+        modulesGeneration += 1
+        loadModulesPage(before: nil, beforeId: nil, accumulated: [], seenIds: [], generation: modulesGeneration)
+        // 新一轮 06：缓存快照先显——网络已先踢出（不被读盘拖慢），本地已同步
+        // 日记随后在后台读到、屏上无语料时先画模块，后台网络核对。只在当前
+        // 无任何语料可显时读（同目标刷新时旧全量语料仍在屏上，不必再读快照）。
+        showModulesCacheSnapshotIfNeeded(generation: modulesGeneration, profileId: profileId)
+    }
+
+    /// 新一轮 06：读本地已同步日记快照（BearyEntrySyncStore 全量日文件），
+    /// 首次进个人页且屏上无语料时先画模块。快照以最近一次完整同步为准
+    /// （C3 门控：不认半截盘，不完整时不返回）；可能滞后于服务端，置部分态、
+    /// 重试行明示未完整；网络全量到齐后替换。读盘走后台，落地时凭代次 /
+    /// 目标 / 未到齐三重守卫，网络已到齐时快照直接丢弃；网络先失败时快照仍可显
+    /// （失败分支继续渲染它＋重试行）。
+    func showModulesCacheSnapshotIfNeeded(generation: Int, profileId: Int) {
+        guard modulesCorpus.isEmpty else { return }
+        guard let accountId = SessionManager.shared.currentUser?.id, accountId == profileId else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let snapshot = BearyEntrySyncStore.loadAllEntries(accountId: accountId) else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let strongSelf = self,
+                      generation == strongSelf.modulesGeneration,
+                      profileId == strongSelf.modulesProfileId,
+                      !strongSelf.modulesCorpusComplete,
+                      !snapshot.isEmpty else { return }
+                strongSelf.modulesCorpus = snapshot
+                BearyDiaryPin.noteEntries(snapshot)
+                strongSelf.modulesCorpusPartial = true
+                strongSelf.renderModules()
+            }
+        }
+    }
+
+    func loadModulesPage(before: Int?, beforeId: String?, accumulated: [Entry], seenIds: Set<String>, generation: Int) {
+        guard let profileId = modulesProfileId, generation == modulesGeneration else { return }
+        BearyAPI.shared.fetchEntries(scope: .author(profileId), limit: 50, before: before, beforeId: beforeId) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self,
+                      generation == strongSelf.modulesGeneration,
+                      profileId == strongSelf.modulesProfileId else { return }
+                switch result {
+                case .success(let listValue):
+                    let fresh = listValue.entries ?? []
+                    // 11：seenIds 跨页复用，不再每页从头重建全量集合；
+                    // 与 accumulated 同步维护（只进新页条目），代次守卫不动。
+                    var seenIds = seenIds
+                    var merged = accumulated
+                    for entry in fresh {
+                        if let id = entry.id, !seenIds.contains(id) {
+                            seenIds.insert(id)
+                            merged.append(entry)
+                        }
+                    }
+                    if fresh.count < 50 {
+                        // 末页（不足 50 即无更多）：语料到齐才渲染，半截不画。
+                        strongSelf.modulesCorpus = merged
+                        BearyDiaryPin.noteEntries(merged)
+                        strongSelf.modulesCorpusComplete = true
+                        strongSelf.modulesCorpusPartial = false
+                        strongSelf.modulesLoadFailed = false
+                        strongSelf.modulesRetrying = false
+                        strongSelf.modulesAutoRetryUsed = false
+                        strongSelf.renderModules()
+                        // r17-C7：确认到尾才覆盖快照（失败/部分语料分支不调）。
+                        strongSelf.saveStatsSnapshotIfNeeded(entries: merged)
+                        strongSelf.pastSelfSyncFromServer(generation: generation)
+                    } else if let last = fresh.last, let lastCreatedAt = last.createdAt, let lastId = last.id {
+                        strongSelf.loadModulesPage(before: lastCreatedAt, beforeId: lastId, accumulated: merged, seenIds: seenIds, generation: generation)
+                    } else {
+                        // 新一轮 06：末页游标缺失——不再静默标“已完整”：已加载
+                        // 的页只是“部分语料”，置部分态、渲染已有卡＋重试行明示
+                        // 未完整（文案沿用 #923「只加载了部分日记，请重试」），
+                        // 不冒充全量聚合；游标缺失本身仍是服务端异常形态。
+                        strongSelf.modulesCorpus = merged
+                        BearyDiaryPin.noteEntries(merged)
+                        strongSelf.modulesCorpusComplete = false
+                        strongSelf.modulesCorpusPartial = true
+                        strongSelf.modulesLoadFailed = false
+                        strongSelf.modulesRetrying = false
+                        strongSelf.modulesAutoRetryUsed = false
+                        strongSelf.renderModules()
+                        // r17-C7：本分支是部分语料，不覆盖快照——快照只认上一次
+                        // 到齐的聚合（见 saveStatsSnapshotIfNeeded），半截聚合不写回。
+                        strongSelf.pastSelfSyncFromServer(generation: generation)
+                    }
+                case .failure(let error):
+                    // 113：失败不再静默全灭——本轮已拉到的页进语料（旧全量语料在
+                    // accumulated 为空时原样保留），置失败旗并渲染：已有语料照常显
+                    // + 重试行，从未拉到页时只显重试行；重试行由 renderModules 管显隐。
+                    strongSelf.modulesRetrying = false
+                    strongSelf.modulesLoadFailed = true
+                    strongSelf.modulesCorpusPartial = false
+                    if !accumulated.isEmpty {
+                        strongSelf.modulesCorpus = accumulated
+                        BearyDiaryPin.noteEntries(accumulated)
+                    }
+                    strongSelf.modulesCorpusComplete = false
+                    // 自动重试一次（模块语料）：错误可追试时静默重拉一轮（与点按
+                    // 重试同路径）；离线不追试。失败行照常渲染——重试在途时显
+                    // “加载中…”、重试钮禁用；再失败则停在失败行等点按。
+                    if !strongSelf.modulesAutoRetryUsed, strongSelf.shouldAutoRetryLoad(error: error) {
+                        strongSelf.modulesAutoRetryUsed = true
+                        strongSelf.scheduleModulesRefresh()
+                    }
+                    strongSelf.renderModules()
+                }
+            }
+        }
+    }
+
+    // MARK: 批 D —— 模块渲染
+
+    func renderModules() {
+        if modulesLoadFailed || modulesCorpusPartial {
+            // 113 失败态 / 新一轮 06 部分态：已有语料（本轮已拉页、旧全量、
+            // 缓存快照、游标缺失截断）照常渲染各卡 + 重试行；从未拉到页时
+            // 各卡全藏、只留重试行——不再整组静默消失。部分语料下的统计等
+            // 数字是“已加载部分”的聚合，重试行文案明示未完整，不冒充全量
+            // （旧“半截不画”是防撒谎，现以明示替代隐藏）。加载中时重试行
+            // 显“加载中…”、钮禁用；停稳后显“只加载了部分日记，请重试”。
+            // r17-C7：从未拉到页但有快照时快照卡继续显（数字是上次的，文案标明），
+            // 不清空；部分语料到齐时新聚合覆盖快照（见下）。
+            if modulesCorpus.isEmpty {
+                if !showingCachedStats {
+                    for card in [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
+                        card.isHidden = true
+                    }
+                }
+            } else {
+                showingCachedStats = false
+                cachedStatsSnapshot = nil
+                let visible = BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
+                renderHeatmap(visible: visible)
+                renderStats(visible: visible)
+                renderThisDay(visible: visible)
+                renderPastSelf(visible: visible)
+                renderRandom(visible: visible)
+                renderYear(visible: visible)
+            }
+            updateModulesRetryRow()
+            modulesRetryRow.isHidden = false
+            // 失败态容器恒显：有语料时装各卡 + 重试行，无语料时只装重试行。
+            let modulesWasHidden = modulesContainer.isHidden
+            modulesContainer.isHidden = false
+            modulesHeightConstraint.isActive = false
+            if headerWidthValue > 0 {
+                layoutHeaderForced(widthValue: headerWidthValue)
+            }
+            refreshFooter()
+            // 淡入须在 refreshFooter 把容器接进脚部之后（此前容器未进窗口，
+            // window 守卫会直接置终值、播不出动画）。
+            fadeInViewIfAppearing(modulesContainer, wasHidden: modulesWasHidden)
+            return
+        }
+        modulesRetryRow.isHidden = true
+        guard modulesCorpusComplete else {
+            // 14：首次加载先显容器＋加载行，不整组隐藏；各卡无数据仍藏，
+            // 只留加载行占位。半截统计不画——数字只在语料到齐后填。
+            // 模块组无独立组标题行，各卡标题随数据到齐一起出现，不画空卡。
+            for card in [pastSelfDeliveryCard, statsCard, thisDayCard, randomCard, yearCard] {
+                card.isHidden = true
+            }
+            updateModulesRetryRow()
+            modulesRetryRow.isHidden = false
+            let modulesWasHidden = modulesContainer.isHidden
+            modulesContainer.isHidden = false
+            modulesHeightConstraint.isActive = false
+            if headerWidthValue > 0 {
+                layoutHeaderForced(widthValue: headerWidthValue)
+            }
+            refreshFooter()
+            fadeInViewIfAppearing(modulesContainer, wasHidden: modulesWasHidden)
+            return
+        }
+        // r17-C7：新语料到齐，快照使命结束；记下今日北京时间日期供跨日比对。
+        showingCachedStats = false
+        cachedStatsSnapshot = nil
+        lastBeijingDateRendered = Self.beijingDateString(from: Date())
+        lastDeviceDateRendered = Self.deviceDateString(from: Date())
+        let visible = BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
+        renderHeatmap(visible: visible)
+        renderStats(visible: visible)
+        renderThisDay(visible: visible)
+        renderPastSelf(visible: visible)
+        renderRandom(visible: visible)
+        renderYear(visible: visible)
+        let anyVisible = [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
+        let modulesWasHidden = modulesContainer.isHidden
+        modulesContainer.isHidden = !anyVisible
+        modulesHeightConstraint.isActive = !anyVisible
+        if headerWidthValue > 0 {
+            layoutHeaderForced(widthValue: headerWidthValue)
+        }
+        // 模块组住在脚部（不在 header）：显隐变化时脚部也要重算，
+        // 否则语料到齐后模块仍不出现在表格行下方。refreshFooter
+        // 不回调 renderModules，无递归。
+        refreshFooter()
+        // 116：模块组语料到齐首次出现时只淡入容器（须在 refreshFooter
+        // 接进脚部之后播，否则容器未进窗口、播不出）；已有卡片内容
+        // 变化时各卡只改文案，不重播本动画（wasHidden 守卫）。
+        fadeInViewIfAppearing(modulesContainer, wasHidden: modulesWasHidden)
+    }
+
+    /// 113 失败重试行文案与钮态：加载中显加载态、钮禁用；失败显重试。
+    /// 部分语料文案明示“未完整”，不冒充全量聚合。
+    func updateModulesRetryRow() {
+        if modulesRetrying {
+            modulesRetryLabel.text = BearyRepeatedCopy.loading
+            modulesRetryButton.isEnabled = false
+        } else if modulesCorpus.isEmpty {
+            // r17-C7：有旧结果且刷新失败时标“显示的是上次的数据”，不清空；
+            // 无快照时才显加载失败。
+            modulesRetryLabel.text = showingCachedStats ? NSLocalizedString("common.showing_previous_content", comment: "") : NSLocalizedString("profile.modules.load_failed_retry", comment: "")
+            modulesRetryButton.isEnabled = true
+        } else {
+            modulesRetryLabel.text = NSLocalizedString("common.partially_loaded", comment: "")
+            modulesRetryButton.isEnabled = true
+        }
+    }
+
+    @objc func modulesRetryTapped() {
+        guard !modulesRetrying else { return }
+        modulesRetrying = true
+        updateModulesRetryRow()
+        scheduleModulesRefresh()
+    }
+}
