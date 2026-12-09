@@ -4,6 +4,7 @@ import UIKit
 
 /// 留灯·回来卡片：离上一篇超过 7 天时在时间线表头顶部轻轻放一张。
 /// 标题「你回来了」＋「上次写是 M 月 d 日」＋上一篇最后一句（带引号）；
+/// 锚点与引用只取非暗格篇（Li 2026-12-09 21:10 定：原话引用只留 App 内回来卡片，且绝不引暗格的）。
 /// 点卡片进那篇旧日记（onTap），右上角 × 关掉（onDismiss）。
 /// 无障碍：整卡为一个按钮元素（点按进详情），关闭走自定义操作。
 final class BearyWelcomeBackCardView: UIView, UIGestureRecognizerDelegate {
@@ -623,9 +624,14 @@ extension BearyTimelineViewController {
             return
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId),
-                  let latest = entries.first,
-                  let createdAt = latest.createdAt else { return }
+            guard let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) else { return }
+            // 锚点取最新一篇非暗格日记：暗格篇不做锚点、不引用（Li 2026-12-09 21:10 定；
+            // 原话引用只留 App 内回来卡片，且绝不引暗格的）。无可引用的上一篇时卡片藏起。
+            guard let latest = entries.first(where: { !$0.isArchived }),
+                  let createdAt = latest.createdAt else {
+                DispatchQueue.main.async { [weak self] in self?.hideWelcomeBackCard() }
+                return
+            }
             let latestDate = Date(millisecondsSince1970: createdAt)
             let calendar = latest.diaryCalendar
             let latestDay = calendar.startOfDay(for: latestDate)
@@ -656,7 +662,8 @@ extension BearyTimelineViewController {
     }
 
     private func showWelcomeBackCard(entry: Entry, date: Date) {
-        guard let id = entry.id else { return }
+        // 暗格篇绝不进卡片（fail-closed；正常只由已过滤的锚点调入）。
+        guard !entry.isArchived, let id = entry.id else { return }
         if welcomeBackEntry?.id == id, welcomeBackCardView?.isHidden == false { return }
         let calendar = entry.diaryCalendar
         let timeZone = calendar.timeZone

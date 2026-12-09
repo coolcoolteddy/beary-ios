@@ -434,9 +434,9 @@ final class BearyLocalNotifications: NSObject {
         }
         var desired: [DesiredRequest] = []
 
-        // 留灯：21:00 提醒正文只引用一句过去写过的原话（最新可引用的那篇的
-        // 最后一句，带引号）；无可引用的旧句子时回退到固定文案。
-        let dailyReminderBody = Self.dailyReminderBody(from: entries)
+        // 21:00 提醒正文固定通用文案（Li 2026-12-09 21:10 定：改回通用文案，
+        // 不再引用原话）；原话引用只留在 App 内回来卡片里，不上锁屏。
+        let dailyReminderBody = NSLocalizedString("local_notifications.daily_reminder.body", comment: "")
 
         // 1. 每晚写日记提醒：接下来 7 晚 21:00（本地时间），每天一条独立标识；
         // 当天已写的那晚不排，已过的 21:00 不排。提前排满一周，不再只排
@@ -636,18 +636,6 @@ final class BearyLocalNotifications: NSObject {
             && existing.hour == wanted.hour
             && existing.minute == wanted.minute
             && existing.second == wanted.second
-    }
-
-    /// 21:00 提醒正文：最新可引用的那篇的最后一句（带中文引号）；没有一句
-    /// 可引用的旧话时回退到固定文案（Li 2026-11-19 定版）。
-    /// entries 已按 createdAt 降序（loadAllEntries 口径），首个可引用的即最新。
-    private static func dailyReminderBody(from entries: [Entry]) -> String {
-        for entry in entries {
-            if let sentence = BearyText.lastSentence(of: entry.content ?? "") {
-                return "“\(sentence)”"
-            }
-        }
-        return NSLocalizedString("local_notifications.daily_reminder.body", comment: "")
     }
 
     // MARK: - 日期
