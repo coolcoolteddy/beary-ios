@@ -1,0 +1,197 @@
+import UIKit
+
+// O-2 拆分：诊断日志专门页（private 放宽）（自 BearySettingsViewController.swift 纯搬移，零行为变化）
+
+
+// 94 包：诊断日志专门页（设置页通用分区进入；显示 DiagFile 全部保留日志，
+// 打开时重读最新；复制全部进剪贴板，清空需二次确认）。
+final class BearyDiagnosticsViewController: UIViewController {
+    private let textView = UITextView()
+    // 审计-个人页设置：诊断页复制/清空钮改 BearyHit44Button——视觉（字号/
+    // 颜色/间距）不动，仅热区扩到 44pt（旧约 20pt 高）。
+    private let copyButton = BearyHit44Button(type: .system)
+    private let clearButton = BearyHit44Button(type: .system)
+    /// 审计第 2 项：顶栏与正文列共用同一等值宽度约束，宽度由
+    /// updateSubpageColumnWidths 按当前屏宽算出（见 columnWidth(forViewWidth:)）。
+    private var topBarColumnWidth: NSLayoutConstraint?
+    private var contentColumnWidth: NSLayoutConstraint?
+    /// 116 子页空白守卫（同 BearySettingsSubpages.swift 守卫说明）。
+    private let subpageLayoutGuard = BearySubpageLayoutGuard()
+    private var topBarView: UIView?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BearyColors.bg
+
+        let closeButton = BearyHit44Button(type: .system)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.setTitle(nil, for: .normal)
+        closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
+        closeButton.tintColor = BearyColors.ink
+        closeButton.accessibilityLabel = "返回"
+        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        closeButton.bearyAddPressFeedback()
+
+        let titleLabel = UILabel()
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = BearyDynamicType.pageTitleFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        titleLabel.textAlignment = .center
+        titleLabel.text = "诊断日志"
+
+        let topBar = UIView()
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(closeButton)
+        topBar.addSubview(titleLabel)
+        NSLayoutConstraint.activate([
+            closeButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 0),
+            closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
+            closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
+            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
+            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
+        ] + BearySubpageTopBarHeight.constraints(for: topBar, titleLabel: titleLabel))
+
+        copyButton.translatesAutoresizingMaskIntoConstraints = false
+        copyButton.setTitle("复制全部", for: .normal)
+        copyButton.setTitleColor(BearyColors.ink, for: .normal)
+        // 第十轮审计文案 g：未读到日志前先隐藏，reloadLog 按有无日志决定显隐；
+        // 按钮标题恒为「复制全部」，不把说明文字塞进操作按钮。
+        copyButton.isHidden = true
+        copyButton.titleLabel?.font = BearyDynamicType.smallActionFont()
+        copyButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        copyButton.addTarget(self, action: #selector(copyTapped), for: .touchUpInside)
+        copyButton.bearyAddPressFeedback()
+        clearButton.translatesAutoresizingMaskIntoConstraints = false
+        clearButton.setTitle("清空", for: .normal)
+        clearButton.setTitleColor(BearyColors.destructiveText, for: .normal)
+        clearButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        clearButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
+        clearButton.bearyAddPressFeedback()
+        let actionRow = UIStackView(arrangedSubviews: [copyButton, clearButton])
+        actionRow.translatesAutoresizingMaskIntoConstraints = false
+        actionRow.axis = .horizontal
+        actionRow.spacing = BearySpace.xxl
+        actionRow.alignment = .center
+
+        textView.translatesAutoresizingMaskIntoConstraints = false
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.font = UIFont.monospacedSystemFont(ofSize: 12, weight: .regular) // beary-lint: allow
+        textView.textColor = BearyColors.ink
+        textView.backgroundColor = .clear
+        textView.textContainerInset = UIEdgeInsets(top: BearySpace.md, left: BearySpace.lg, bottom: BearySpace.md, right: BearySpace.lg)
+
+        view.addSubview(topBar)
+        view.addSubview(actionRow)
+        view.addSubview(textView)
+        topBarView = topBar
+        // 审计第 2 项：顶栏与正文列同宽居中，宽度由 updateSubpageColumnWidths
+        // 经 columnWidth(forViewWidth:) 统一算出，不再用全宽（priority 750）
+        // ＋ ≤600（必需）两约束协商——后者在 601…820pt 区间会把两列都提前
+        // 卡在 600pt；操作行跟顶栏左缘 +20 不变。
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            actionRow.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
+            actionRow.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 20),
+            textView.topAnchor.constraint(equalTo: actionRow.bottomAnchor, constant: 8),
+            textView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            textView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+        ])
+        topBarColumnWidth = topBar.widthAnchor.constraint(equalToConstant: 0)
+        topBarColumnWidth?.isActive = true
+        contentColumnWidth = textView.widthAnchor.constraint(equalToConstant: 0)
+        contentColumnWidth?.isActive = true
+        updateSubpageColumnWidths()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        subpageLayoutGuard.resetForAppearance()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateSubpageColumnWidths()
+        subpageLayoutGuard.applyIfNeeded(page: "诊断日志", view: view, topView: topBarView, contentViews: [textView], presentation: "fullScreen+fadeRise")
+    }
+
+    /// 列宽唯一计算入口：BearySettingsSubpages.updateSubpageColumnWidths
+    /// 同款 ≥821 门禁——仅 iPad 且宽 ≥821 锁 600 居中，其余全宽减 32（规范 §3 内容列）。
+    /// 本页顶栏与正文列原即同宽居中，故共用此值；600 上限不再以独立约束形式存在。
+    private func columnWidth(forViewWidth w: CGFloat) -> CGFloat {
+        BearyDesktop.isWide(w) ? 600 : max(w - 32, 0)
+    }
+
+    /// 列宽只由 view.bounds 定；顶栏与正文列在同一入口算出同一目标值、
+    /// 写入各自等值约束；bounds 为 0 时跳过不钉死；值不变时不写，避免布局环。
+    /// viewDidLayoutSubviews 每轮调用，故分屏 / 旋转改宽时两列同步跟进。
+    private func updateSubpageColumnWidths() {
+        let w = view.bounds.width
+        guard w > 0 else { return }
+        let target = columnWidth(forViewWidth: w)
+        if topBarColumnWidth?.constant != target {
+            topBarColumnWidth?.constant = target
+        }
+        if contentColumnWidth?.constant != target {
+            contentColumnWidth?.constant = target
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // 117 终态偏离兜底：动画结束后的最终帧再校一次。
+        subpageLayoutGuard.applyAfterAppearance(page: "诊断日志", view: view, topView: topBarView, contentViews: [textView], presentation: "fullScreen+fadeRise")
+        reloadLog()
+    }
+
+    private func reloadLog() {
+        DiagFile.linesAsync { [weak self] lines in
+            guard let self = self else { return }
+            if lines.isEmpty {
+                self.textView.text = "暂无诊断日志"
+                self.textView.textColor = BearyColors.gray
+                // 第十轮审计文案 g：无日志时隐藏「复制全部」钮（规范 §12），
+                // 空态说明只由正文区「暂无诊断日志」承担，不把说明文字塞进操作按钮。
+                self.copyButton.isHidden = true
+            } else {
+                self.textView.text = lines.joined(separator: "\n")
+                self.textView.textColor = BearyColors.ink
+                self.copyButton.isHidden = false
+            }
+        }
+    }
+
+    @objc private func closeTapped() {
+        dismiss(animated: BearyMotion.animated(true))
+    }
+
+    @objc private func copyTapped() {
+        DiagFile.linesAsync { [weak self] lines in
+            // 第十轮审计文案 g：无日志时按钮已隐藏，此处仅防异步竞态——
+            // 不写剪贴板（不清空用户原有剪贴内容），也不改按钮标题。
+            guard !lines.isEmpty else {
+                return
+            }
+            UIPasteboard.general.string = lines.joined(separator: "\n")
+            if let copyButton = self?.copyButton {
+                BearyCopyFlash.flashCopied(on: copyButton, originalTitle: NSLocalizedString("common.copy_all", comment: ""), announce: NSLocalizedString("settings.diagnostics_log_copied", comment: ""))
+            }
+        }
+    }
+
+    @objc private func clearTapped() {
+        // 第四轮审计 12：居中 Alert 改底部弹窗（文案与清空流程不变）。
+        BearyConfirmSheet.show(from: self, title: "确定清空诊断日志？", message: "清空后无法恢复。", actions: [
+            BearyConfirmSheet.Action(title: "清空", style: .destructive, handler: { [weak self] in
+                DiagFile.clear()
+                self?.reloadLog()
+            }),
+        ])
+    }
+}

@@ -1,0 +1,537 @@
+import UIKit
+
+// O-2 拆分：导出我的数据（自 BearySettingsViewController.swift 纯搬移，零行为变化）
+
+extension BearySettingsViewController {
+
+    /// 导出账号是否已变（主线程调用）：epoch 变化（切换/退出/新登录/
+    /// 401 清态都会推 epoch）即变；currentUser 已存在且与钉住 id 不
+    /// 同也算变。currentUser 为 nil 时不以 id 判（导出开始时可能尚未
+    /// 刷新，epoch 已覆盖切换/退出情形），避免误杀。
+    func exportPinChanged(_ pin: BearyExportPin) -> Bool {
+        if BearyAPI.shared.authEpoch != pin.epoch { return true }
+        if let pinnedId = pin.userId, let currentId = SessionManager.shared.currentUser?.id, currentId != pinnedId {
+            return true
+        }
+        return false
+    }
+
+    /// 账号变化取消整次导出：只 toast、不拼文件、不出分享面板。
+    /// 调用时导出链尚未产生文件（文件只在 buildAndShareExport 写盘，
+    /// 该处取消另行删已写文件，见该方法）；分享面板尚未 present，
+    /// 故无“停止分享”动作可做——已 present 的分享不在导出进行中，
+    /// 不属本取消口径（见 PR 残留风险）。
+    func cancelExportForAccountChange() {
+        isExporting = false
+        exportRowButton.isEnabled = true
+        setExportProgress(nil)
+        showToast(message: NSLocalizedString("settings.export.cancelled_account_switched", comment: ""))
+    }
+
+    @objc func exportButtonTapped() {
+        guard !isExporting else { return }
+        // 账号隔离改造：导出全程固定导出账号与凭据。旧流程开头用共享
+        // cookie 的 /me 拿 user，之后分页全走共享 cookie——中途切号
+        // 会让 profile 是 A、entries 是 B。本流程：先读当前会话 token
+        // 并钉住 epoch，再用该 token 走隔离 /me 确认账号；之后会话、
+        // 我的、信箱、赞过四步全走该 token 的隔离请求，任一步（主线程
+        // 边界）发现 epoch/账号变化即取消整单、不出文件。
+        // 无当前会话 token 时不启动导出、直接走登录门（旧流程此时会
+        // 先 toast“正在导出…”再失败+弹登录，本处直接弹登录、不留
+        // “导出失败”的误导 toast）。
+        guard let token = SessionManager.shared.currentSessionToken(), !token.isEmpty else {
+            onRequireLogin?()
+            return
+        }
+        let startEpoch = BearyAPI.shared.authEpoch
+        isExporting = true
+        exportRowButton.isEnabled = false
+        showToast(message: NSLocalizedString("settings.export.exporting", comment: ""))
+        setExportProgress("正在导出…")
+        BearyAPI.shared.fetchMeWithToken(token) { [weak self] result in
+            guard let self = self else { return }
+            DispatchQueue.main.async {
+                // 隔离 /me 在途时切号/退出都会推 epoch：先判变化再认回包。
+                if BearyAPI.shared.authEpoch != startEpoch {
+                    self.cancelExportForAccountChange()
+                    return
+                }
+                switch result {
+                case .success(let user):
+                    guard let userValue = user, let userId = userValue.id else {
+                        self.finishExportFailed()
+                        self.onRequireLogin?()
+                        return
+                    }
+                    self.exportWithUser(userValue, pin: (userId: userId, token: token, epoch: startEpoch))
+                case .failure(let error):
+                    self.finishExportFailed()
+                    if case .unauthorized = error { self.onRequireLogin?() }
+                }
+            }
+        }
+    }
+
+    func finishExportFailed() {
+        isExporting = false
+        exportRowButton.isEnabled = true
+        setExportProgress(nil)
+        showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
+    }
+
+    /// 2026-10-29（P2-13）：导出进度提示——串行四阶段在行副文案上轮换，结束（失败/触顶确认前）复原；
+    /// 只改副文案文字，不重建行、不播动效；nil = 清空（无静态副文案）。
+    /// 审计三轮第 24 项：直出成功路径不再于四阶段结束时复原，buildAndShareExport
+    /// 置“正在生成文件…”、文件写完（成功 present 前 / 失败 toast 前）才复原。
+    func setExportProgress(_ text: String?) {
+        DispatchQueue.main.async { [weak self] in
+            self?.exportDetailLabel?.text = text ?? ""
+        }
+    }
+
+    /// Markdown 导出点按：本地日记打包 zip 分享。无登录门——未登录读 -1 号
+    /// 游客桶（#3096 落地前该桶为空，即“没有可导出的日记”）；导出态与
+    /// 失败 toast 沿用 JSON 导出口径，空库单独提示。
+    @objc func exportMarkdownButtonTapped() {
+        guard !isMarkdownExporting else { return }
+        isMarkdownExporting = true
+        markdownExportButton.isEnabled = false
+        markdownExportDetailLabel.text = NSLocalizedString("settings.export.exporting", comment: "")
+        let accountId = SessionManager.shared.currentUser?.id ?? -1
+        BearyMarkdownExport.exportAll(accountId: accountId) { [weak self] result in
+            guard let self = self else { return }
+            self.isMarkdownExporting = false
+            self.markdownExportButton.isEnabled = true
+            self.markdownExportDetailLabel.text = ""
+            switch result {
+            case .success(let zipURL):
+                let activity = UIActivityViewController(activityItems: [zipURL], applicationActivities: nil)
+                BearyShareSheet.present(activity, from: self, sourceView: self.markdownExportButton, sourceRect: self.markdownExportButton.bounds) { _, _, _, _ in
+                    try? FileManager.default.removeItem(at: zipURL)
+                }
+            case .failure(let error):
+                if let exportError = error as? BearyMarkdownExport.ExportError, exportError == .empty {
+                    self.showToast(message: NSLocalizedString("settings.markdown_export.empty", comment: ""))
+                } else {
+                    self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
+                }
+            }
+        }
+    }
+
+    func exportWithUser(_ user: MeUser, pin: BearyExportPin) {
+        var sessionsResp: BearyAccountSessionsResponse?
+        var mineEntries: [Entry] = []
+        // 第 7 项：分页结果不再静默丢弃——任一 scope 失败即整单 fail-closed，
+        // 任一 scope 触顶即整单走部分导出标注；失败优先于触顶（先判失败）。
+        var exportFailedReason: String?
+        var exportTruncated = false
+        // 第四轮审计 #41：触顶时原因与 scope 不再只折成布尔——记下触顶的
+        // scope 名与原因，随后传进 buildAndShareExport 写进 JSON。
+        var exportTruncatedScopes: [String] = []
+        var exportTruncatedReason: String?
+        var sessionsFailed = false
+        // 账号隔离改造：分页中途发现账号变化时 fetchScopePage 以
+        // reason="账号已切换" 回包（见该方法）；各 scope 边界的主线程
+        // 检查（下）在下一步开始前就停链（账号变化或本步已失败均停，
+        // 不等整条链跑完），finish 处的 exportPinChanged 复查兜底
+        // 最后一 scope 回包后才变的情形。
+        // 审计 B 批：2 路并行回调改串行汇集——会话 → 我的依次
+        // 拉取，共享变量只在同一串行链上写，不再并发；判定口径不变（失败
+        // 优先于触顶；分页失败与触顶同现时以失败为准，不出文件）。
+        let applyScopeResult: (BearyExportPageResult, inout [Entry], String) -> Void = { result, entries, scopeName in
+            entries = result.entries
+            if !result.complete {
+                if result.reason == "已达 20 页上限" || result.reason == "游标不完整" || result.reason == "游标未推进" {
+                    exportTruncated = true
+                    exportTruncatedScopes.append(scopeName)
+                    if exportTruncatedReason == nil {
+                        exportTruncatedReason = result.reason
+                    }
+                } else {
+                    exportFailedReason = result.reason ?? "分页失败"
+                }
+            }
+        }
+        let finish: () -> Void = { [weak self] in
+            guard let self = self else { return }
+            // 账号变化取消优先于失败/触顶：只 toast 取消、不拼 JSON、
+            // 不出文件、不出分享面板；无残留文件（文件只在
+            // buildAndShareExport 写盘，本处根本没进该方法）。
+            if self.exportPinChanged(pin) {
+                self.cancelExportForAccountChange()
+                return
+            }
+            // 失败 fail-closed：只 toast、不拼 JSON、不出文件、不出分享面板。
+            if sessionsFailed {
+                self.isExporting = false
+                self.exportRowButton.isEnabled = true
+                self.setExportProgress(nil)
+                self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
+                return
+            }
+            if exportFailedReason != nil {
+                self.isExporting = false
+                self.exportRowButton.isEnabled = true
+                self.setExportProgress(nil)
+                self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
+                return
+            }
+            // 触顶：分享前先弹明确标注，用户点“继续分享”才拼文件、出分享面板；
+            // 点取消则不出文件。N = 我的日记已取篇数（即文件内总篇数）。
+            // 确认前先复原（与旧口径一致）；确认后 buildAndShareExport 会重新
+            // 置“正在生成文件…”并在文件写完后复原，取消则保持复原态。
+            if exportTruncated {
+                self.isExporting = false
+                self.exportRowButton.isEnabled = true
+                self.setExportProgress(nil)
+                let totalCount = mineEntries.count
+                // 第四轮审计 12：居中 Alert 改底部弹窗（文案不变；点“继续分享”
+                // 先关 sheet 再拼文件出分享面板，不叠层）。
+                BearyConfirmSheet.show(from: self, title: "部分导出", message: "本次仅导出 \(totalCount) 篇，未包含全部数据。文件包含账户资料、私密日记与登录设备信息，请只分享给可信的对象。是否继续分享这部分数据？", actions: [
+                    BearyConfirmSheet.Action(title: "继续分享", style: .default, handler: { [weak self] in
+                        self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries, sensitiveNoticeShown: true, truncated: true, truncatedScopes: exportTruncatedScopes, truncatedReason: exportTruncatedReason)
+                    }),
+                ])
+                return
+            }
+            self.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries)
+        }
+        setExportProgress(NSLocalizedString("settings.export.step1_sessions", comment: ""))
+        // 账号隔离改造：会话步走钉住 token 的隔离请求；回包先回主线程
+        // 查钉住账号，变了即取消停链、不进下一步。我的日记 scope
+        // 同理：fetchAllEntries 全程用钉住 token，scope 回包先回主线程
+        // 查一次再进下一步；分页内部另有 epoch 检查（见 fetchScopePage）。
+        BearyAPI.shared.fetchAccountSessionsWithToken(pin.token) { [weak self] result in
+            guard let self = self else { return }
+            DispatchQueue.main.async {
+                if self.exportPinChanged(pin) {
+                    self.cancelExportForAccountChange()
+                    return
+                }
+                // 审计 P1-23：会话拉取失败不得静默丢弃 sessions 让 JSON 看似完整——
+                // 整单 fail-closed，只 toast、不拼 JSON、不出文件（与我的日记 scope 同口径）。
+                if case .success(let resp) = result {
+                    sessionsResp = resp
+                } else {
+                    sessionsFailed = true
+                }
+                // 审计 18 轮㉒：设备拉取失败即停链——之前失败只在链尾
+                // finish() 结算，失败后仍白拉日记；直接 finish()，
+                // 由它出失败 toast（切号检查在 finish() 内优先）。
+                if sessionsFailed {
+                    finish()
+                    return
+                }
+                self.setExportProgress(NSLocalizedString("settings.export.step2_mine", comment: ""))
+                self.fetchAllEntries(scope: .mine, pin: pin) { result in
+                    DispatchQueue.main.async {
+                        if self.exportPinChanged(pin) || result.reason == "账号已切换" {
+                            self.cancelExportForAccountChange()
+                            return
+                        }
+                        applyScopeResult(result, &mineEntries, "我的日记")
+                        // 审计 18 轮㉒：本 scope 分页失败即停链；失败在
+                        // finish() 结算出失败 toast。触顶（exportTruncated）
+                        // 不是失败，finish() 仍可部分导出。
+                        if exportFailedReason != nil {
+                            finish()
+                            return
+                        }
+                        finish()
+                    }
+                }
+            }
+        }
+    }
+
+    /// 导出文件拼装 + 分享面板（原 exportWithUser 内 group.notify 后半段原样挪出，
+    /// JSON/写文件两处“导出失败，请重试”文案与触发条件均不动；仅调用点改为
+    /// 成功直出、触顶经用户确认后出，失败路径根本不进本方法）。
+    /// 审计三轮第 24 项：字典映射、JSONSerialization、String 转码、fileData.write
+    /// 全移后台队列（userInitiated），主线程只做进度文案、复原与 present 分享面板；
+    /// 后台失败回主线程走原失败分支（同文案 toast + 复原），成功回主线程复原后 present。
+    /// 拼装函数只读传入的模型值（export*Dict 均为纯字典映射，不碰 UI），可安全离主线程。
+    func buildAndShareExport(user: MeUser, pin: BearyExportPin, sessionsResp: BearyAccountSessionsResponse?, mineEntries: [Entry], sensitiveNoticeShown: Bool = false, truncated: Bool = false, truncatedScopes: [String] = [], truncatedReason: String? = nil) {
+        // 主线程：进入生成阶段——直出路径沿用已置的 isExporting/禁用态，触顶确认
+        // 路径在此重新置位；两种路径都在文件写完后统一复原。
+        // 账号隔离改造：生成前（触顶确认后才进本方法，确认到生成之间
+        // 可能已切号）先查钉住账号，变了即取消、不写文件；写盘后、
+        // present 分享面板前再查一次，变了即删已写文件、不 present。
+        if exportPinChanged(pin) {
+            cancelExportForAccountChange()
+            return
+        }
+        // 第十轮审计 #9：分享前提示敏感内容——文件含账户资料、私密日记与
+        // 登录设备信息。直出路径在此先弹一次确认再生成；触顶路径已在
+        // “部分导出”确认里带过同一句，不再重复弹。取消／直接关闭只复原
+        // 导出态、不出文件、不出分享面板（不 toast，用户主动取消）。
+        if !sensitiveNoticeShown {
+            BearyConfirmSheet.show(from: self, title: "导出包含敏感内容", message: "文件包含账户资料、私密日记与登录设备信息，请只分享给可信的对象。", actions: [
+                BearyConfirmSheet.Action(title: "继续分享", style: .default, handler: { [weak self] in
+                    self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries, sensitiveNoticeShown: true, truncated: truncated, truncatedScopes: truncatedScopes, truncatedReason: truncatedReason)
+                }),
+            ], onDismissWithoutAction: { [weak self] in
+                guard let self = self else { return }
+                self.isExporting = false
+                self.exportRowButton.isEnabled = true
+                self.setExportProgress(nil)
+            })
+            return
+        }
+        isExporting = true
+        exportRowButton.isEnabled = false
+        setExportProgress("正在生成文件…")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            var data: [String: Any] = [:]
+            data["exported_at"] = ISO8601DateFormatter().string(from: Date())
+            data["site"] = "teddyhn.com"
+            data["profile"] = self.exportProfileDict(user: user)
+            if let resp = sessionsResp, let list = resp.sessions {
+                data["sessions"] = list.map { self.exportSessionDict(session: $0) }
+            }
+            // 第四轮审计 #41：文件自带完整性——complete 区分完整/截断导出；
+            // counts 按组计数；截断时另记触顶 scope 与原因。
+            data["complete"] = !truncated
+            var counts: [String: Any] = [:]
+            counts["diaries"] = mineEntries.count
+            if let resp = sessionsResp, let list = resp.sessions {
+                counts["sessions"] = list.count
+            }
+            data["counts"] = counts
+            if truncated {
+                data["truncated_scopes"] = truncatedScopes
+                if let reason = truncatedReason {
+                    data["truncation_reason"] = reason
+                }
+            }
+            data["diaries"] = mineEntries.map { self.exportEntryDict(entry: $0, isPrivate: false) }
+            guard let jsonData = try? JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted, .sortedKeys]) else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    self.isExporting = false
+                    self.exportRowButton.isEnabled = true
+                    self.setExportProgress(nil)
+                    self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
+                }
+                return
+            }
+            let fmt = DateFormatter()
+            fmt.locale = Locale(identifier: "en_US_POSIX")
+            fmt.dateFormat = "yyyy-MM-dd-HHmmss"
+            // 审计 P2：文件名加时间戳 + UUID 后缀，分享面板未收起时再导出不互相覆盖/删除。
+            let fileName = "teddyhn-data-" + fmt.string(from: Date()) + "-" + String(UUID().uuidString.prefix(8)) + ".json"
+            let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+            // 第 18 轮㉓：流式写 BOM＋JSON 字节，不再经 String 中转整份复制；
+            // 任何一步失败都走导出失败，不产出只含 BOM 的空文件。
+            let exportWriteSucceeded: Bool = {
+                guard FileManager.default.createFile(atPath: fileURL.path, contents: nil) else { return false }
+                do {
+                    let handle = try FileHandle(forWritingTo: fileURL)
+                    defer { try? handle.close() }
+                    try handle.write(contentsOf: Data([0xEF, 0xBB, 0xBF]))
+                    try handle.write(contentsOf: jsonData)
+                    return true
+                } catch {
+                    return false
+                }
+            }()
+            guard exportWriteSucceeded else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    self.isExporting = false
+                    self.exportRowButton.isEnabled = true
+                    self.setExportProgress(nil)
+                    self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
+                }
+                return
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                // 生成期间切号：删刚写的文件、不出分享面板（分享面板
+                // 一旦 present 即不在导出进行中，见 cancel 说明）。
+                if self.exportPinChanged(pin) {
+                    try? FileManager.default.removeItem(at: fileURL)
+                    self.cancelExportForAccountChange()
+                    return
+                }
+                self.isExporting = false
+                self.exportRowButton.isEnabled = true
+                self.setExportProgress(nil)
+                let activity = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+                // S3：分享结束即删本次临时文件——完成、取消、失败路径都清，
+                // 不留导出 JSON 在 tmp 里；完成回调在分享面板收起后才跑，活动方已读完文件。
+                BearyShareSheet.present(activity, from: self, sourceView: self.exportRowButton, sourceRect: self.exportRowButton.bounds) { [weak self] _, _, _, _ in
+                    try? FileManager.default.removeItem(at: fileURL)
+                }
+            }
+        }
+    }
+
+    /// 分页拉全一个 scope：limit=50、guard 20 页（网页 fetchAll 同口径），
+    /// 游标 before + before_id（App fetchEntries 既有口径，服务端 created_at DESC, id DESC）。
+    /// 账号隔离改造：分页全程走钉住 token 的隔离请求；每页发出前与回包
+    /// 后各查一次 epoch——切换/退出/401 都会推 epoch，故 epoch 变化即
+    /// 账号变化，以 reason="账号已切换" 回包，调用方（主线程边界）据
+    /// 此取消整单。epoch 读取走 BearyAPI 的串行队列，分页后台线程读
+    /// 安全；id 比对留给主线程边界（exportPinChanged），不在此做。
+    /// complete=false 另有情形——账号已切换（reason 如上），
+    /// 调用方不得把它当失败/触顶处理（见 exportWithUser 链）。
+    /// 审计 18 轮⑲：游标校验——空 before_id 由 fetchEntriesWithToken
+    /// 滤掉不再发出；下一页游标与本页游标相同即按截断处理
+    /// （reason="游标未推进"，见 fetchScopePage 四轮审计 #42 守卫）。
+    func fetchAllEntries(scope: BearyAPI.Scope, pin: BearyExportPin, completion: @escaping (BearyExportPageResult) -> Void) {
+        fetchScopePage(scope: scope, pin: pin, before: nil, beforeId: nil, accumulated: [], depth: 0, completion: completion)
+    }
+
+    func fetchScopePage(scope: BearyAPI.Scope, pin: BearyExportPin, before: Int?, beforeId: String?, accumulated: [Entry], depth: Int, completion: @escaping (BearyExportPageResult) -> Void) {
+        if depth >= 20 {
+            completion((entries: accumulated, complete: false, reason: "已达 20 页上限"))
+            return
+        }
+        if BearyAPI.shared.authEpoch != pin.epoch {
+            completion((entries: accumulated, complete: false, reason: "账号已切换"))
+            return
+        }
+        // 第四轮审计 #42：半个游标不发请求——before 与 before_id 须同时
+        // 为空（首屏）或同时齐全（续屏）；缺一即按截断回包，不发请求。
+        if (before == nil) != (beforeId == nil || beforeId?.isEmpty == true) {
+            completion((entries: accumulated, complete: false, reason: "游标不完整"))
+            return
+        }
+        BearyAPI.shared.fetchEntriesWithToken(pin.token, scope: scope, limit: 50, before: before, beforeId: beforeId) { [weak self] result in
+            guard let self = self else {
+                completion((entries: accumulated, complete: false, reason: "第 \(depth + 1) 页失败"))
+                return
+            }
+            if BearyAPI.shared.authEpoch != pin.epoch {
+                completion((entries: accumulated, complete: false, reason: "账号已切换"))
+                return
+            }
+            switch result {
+            case .success(let list):
+                // 第 7 项（审计三轮）：entries 键缺失 ≠ 空页——服务端回包结构异常，
+                // 视同本页失败（reason="第 X 页失败"），调用方 fail-closed 整单
+                // 不出文件；不得以 `?? []` 视为空页出“完整”备份。
+                guard let entries = list.entries else {
+                    completion((entries: accumulated, complete: false, reason: "第 \(depth + 1) 页失败"))
+                    return
+                }
+                let all = accumulated + entries
+                // 第四轮审计 #42：短页判完整的前提是本次请求游标完整
+                // （首屏无游标、续屏双游标齐全，见入口守卫）。
+                if entries.count < 50 {
+                    completion((entries: all, complete: true, reason: nil))
+                    return
+                }
+                // 第 7 项（审计三轮）：满 50 条且末条缺 createdAt 时无游标可续翻，
+                // 视同本页失败、整单 fail-closed；与日记腿／回收站腿
+                // （BearyEntrySync.fetchDiaryPage／fetchTrashPage）“游标缺失中止且不写盘”同口径，
+                // 不得当完整页收尾出文件。
+                guard let last = entries.last, let lastCreated = last.createdAt else {
+                    completion((entries: all, complete: false, reason: "第 \(depth + 1) 页失败"))
+                    return
+                }
+                // 第四轮审计 #42：续翻游标须双字段齐全——末条缺 id 即不续翻，
+                // 按截断处理，不发半个游标（缺 before_id 的请求会丢同毫秒余项）。
+                guard let lastId = last.id, !lastId.isEmpty else {
+                    completion((entries: all, complete: false, reason: "游标不完整"))
+                    return
+                }
+                // 第四轮审计 #42：游标须向前推进——末条与本次请求游标相同
+                // （或比游标更新）即未推进，停链按截断处理，不拿同一页反复请求。
+                if let before = before, let beforeId = beforeId, lastCreated > before || (lastCreated == before && lastId == beforeId) {
+                    completion((entries: all, complete: false, reason: "游标未推进"))
+                    return
+                }
+                self.fetchScopePage(scope: scope, pin: pin, before: lastCreated, beforeId: lastId, accumulated: all, depth: depth + 1, completion: completion)
+            case .failure:
+                completion((entries: accumulated, complete: false, reason: "第 \(depth + 1) 页失败"))
+            }
+        }
+    }
+
+    func exportProfileDict(user: MeUser) -> [String: Any] {
+        var dict: [String: Any] = [:]
+        if let value = user.id { dict["id"] = value }
+        if let value = user.email { dict["email"] = value }
+        if let value = user.displayName { dict["display_name"] = value }
+        if let value = user.handle { dict["handle"] = value }
+        if let avatar = user.avatar {
+            // 网页口径：data: 头像只留 [avatar] 标记，不把 base64 体积带进导出文件。
+            dict["avatar"] = avatar.hasPrefix("data:") ? "[avatar]" : avatar
+        }
+        if let value = user.coverVer { dict["cover_ver"] = value }
+        if let value = user.createdAt { dict["created_at"] = value }
+        if let value = user.plus { dict["plus"] = value }
+        if let value = user.plusUntil { dict["plus_until"] = value }
+        if let value = user.plusFree { dict["plus_free"] = value }
+        return dict
+    }
+
+    func exportSessionDict(session: BearyAccountSession) -> [String: Any] {
+        var dict: [String: Any] = [:]
+        if let value = session.sessionIdValue { dict["id"] = value }
+        if let value = session.isCurrent { dict["is_current"] = value }
+        if let value = session.createdAt { dict["created_at"] = value }
+        if let value = session.expiresAt { dict["expires_at"] = value }
+        if let value = session.expired { dict["expired"] = value }
+        if let value = session.ua { dict["ua"] = value }
+        if let value = session.device { dict["device"] = value }
+        if let value = session.ip { dict["ip"] = value }
+        if let value = session.region { dict["region"] = value }
+        if let value = session.lastActive { dict["last_active"] = value }
+        return dict
+    }
+
+    func exportEntryDict(entry: Entry, isPrivate: Bool) -> [String: Any] {
+        var dict: [String: Any] = [:]
+        if let value = entry.id { dict["id"] = value }
+        if let value = entry.authorId { dict["author_id"] = value }
+        if let value = entry.authorName { dict["author_name"] = value }
+        if let avatar = entry.authorAvatar {
+            dict["author_avatar"] = avatar.hasPrefix("data:") ? "[avatar]" : avatar
+        }
+        if let value = entry.content { dict["content"] = value }
+        if let value = entry.title { dict["title"] = value }
+        if let images = entry.images {
+            dict["images"] = images.map { key in
+                BearyImageURLs.imageURL(key: key, thumb: false)?.absoluteString
+                    ?? (BearyImageURLs.base + "/beary/api/images/" + (key.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? key))
+            }
+        }
+        if let liveVideos = entry.liveVideos, !liveVideos.isEmpty {
+            // 实况：静图 key → 视频 key 的配对须原样保留，两边都按 images 同款拼完整 URL。
+            dict["live_videos"] = liveVideos.map { stillKey, videoKey in
+                return [
+                    "image": BearyImageURLs.imageURL(key: stillKey, thumb: false)?.absoluteString
+                        ?? (BearyImageURLs.base + "/beary/api/images/" + (stillKey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? stillKey)),
+                    "video": BearyImageURLs.imageURL(key: videoKey, thumb: false)?.absoluteString
+                        ?? (BearyImageURLs.base + "/beary/api/images/" + (videoKey.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? videoKey)),
+                ] as [String: Any]
+            }
+        }
+        if let value = entry.weather { dict["weather"] = value }
+        if let value = entry.temperatureC { dict["temperature_c"] = value }
+        if let value = entry.locationName { dict["location_name"] = value }
+        if let value = entry.locationDistrict { dict["location_district"] = value }
+        if let value = BearyAccountText.isoString(ms: entry.createdAt) { dict["created_at"] = value }
+        if let value = BearyAccountText.isoString(ms: entry.publishAt) { dict["publish_at"] = value }
+        if let value = BearyAccountText.isoString(ms: entry.editDeadline) { dict["edit_deadline"] = value }
+        if let value = entry.isPublic { dict["is_public"] = value }
+        if let value = entry.likeCount { dict["like_count"] = value }
+        if let value = entry.likedByMe { dict["liked_by_me"] = value }
+        if let emotes = entry.emotes {
+            dict["emotes"] = emotes.map { item -> [String: Any] in
+                var emoteDict: [String: Any] = [:]
+                if let value = item.emote { emoteDict["emote"] = value }
+                if let value = item.count { emoteDict["count"] = value }
+                if let value = item.mine { emoteDict["mine"] = value }
+                return emoteDict
+            }
+        }
+        dict["is_private"] = isPrivate
+        return dict
+    }
+}
