@@ -167,18 +167,6 @@ extension BearySearchViewController {
 
         metaStack.addArrangedSubview(dateLabel)
 
-        // iCity 已举报态：搜索是刻意搜索例外，行保留（不删除），标“· 已举报”；
-        // 行仍可点进详情重新查看，不置灰（R13 (a) 定版）。
-        if BearyReportedStore.isReported(entryId: entryId) {
-            let reportedLabel = UILabel()
-            reportedLabel.translatesAutoresizingMaskIntoConstraints = false
-            reportedLabel.font = BearyDynamicType.secondaryFont()
-            reportedLabel.adjustsFontForContentSizeCategory = true
-            reportedLabel.textColor = BearyColors.gray
-            reportedLabel.text = NSLocalizedString("search.reported", comment: "")
-            metaStack.addArrangedSubview(reportedLabel)
-        }
-
         var columnViews: [UIView] = [metaStack, titleLabel, bodyRow]
         if let tagsScrollView = tagsScrollView {
             columnViews.append(tagsScrollView)
