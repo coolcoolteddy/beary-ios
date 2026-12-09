@@ -1,4 +1,5 @@
 import UIKit
+import PhotosUI
 
 // O-2 拆分：评论区搭建＋加载/渲染/发送/键盘（自 BearyDetailViewController.swift 纯搬移，零行为变化）
 
@@ -30,6 +31,9 @@ extension BearyDetailViewController {
     }
 
     /// 底部悬浮回复条：输入框＋发送箭头，不加头像（2026-12-06 Li 定）。
+    /// 发图钮（2026-12-09 Li 定加上）：编辑器图片钮同款 icon_image 24pt，钉输入框
+    /// 左侧、与发送钮同款贴输入框底部对齐；单张，选完先在输入框上方出 72 高预览
+    /// （可移除），点发送时先上传拿 key 再建评论；GIF 钮仍不加。
     /// 输入框按搜索框口径（2026-12-06 Li 定）：50 高、surface2 底、圆角 25
     /// 胶囊、capped 16、灰占位；发送箭头放胶囊外面右边。条本身不另画底色＋
     /// 分隔线——胶囊就是条的主体。
@@ -84,6 +88,33 @@ extension BearyDetailViewController {
         commentSendButton.accessibilityLabel = NSLocalizedString("detail.comments.send", comment: "")
         commentSendButton.addTarget(self, action: #selector(commentSendTapped), for: .touchUpInside)
         commentSendButton.bearyAddPressFeedback()
+        // 发图钮：编辑器图片钮同款 icon_image 24pt＋Hit44＋按压反馈，钉输入框左侧。
+        commentImageButton.translatesAutoresizingMaskIntoConstraints = false
+        commentImageButton.setImage(BearyFeedIconCache.image(named: "icon_image", pointSize: 24), for: .normal)
+        commentImageButton.tintColor = BearyColors.ink
+        commentImageButton.accessibilityLabel = NSLocalizedString("detail.comments.add_image", comment: "")
+        commentImageButton.addTarget(self, action: #selector(commentImageTapped), for: .touchUpInside)
+        commentImageButton.bearyAddPressFeedback()
+        // 待发配图预览行：72 高缩略图＋移除钮；无图时高 0、间距 0，不占位（见
+        // updateCommentImagePreview）。
+        commentImagePreviewContainer.translatesAutoresizingMaskIntoConstraints = false
+        commentImagePreviewContainer.isHidden = true
+        commentImagePreviewImageView.translatesAutoresizingMaskIntoConstraints = false
+        commentImagePreviewImageView.contentMode = .scaleAspectFill
+        commentImagePreviewImageView.clipsToBounds = true
+        commentImagePreviewImageView.layer.cornerRadius = BearyCorners.single
+        commentImageRemoveButton.translatesAutoresizingMaskIntoConstraints = false
+        commentImageRemoveButton.setImage(BearyFeedIconCache.image(named: "icon_close", pointSize: 20), for: .normal)
+        commentImageRemoveButton.tintColor = BearyColors.ink
+        commentImageRemoveButton.accessibilityLabel = NSLocalizedString("detail.comments.remove_image", comment: "")
+        commentImageRemoveButton.addTarget(self, action: #selector(commentImageRemoveTapped), for: .touchUpInside)
+        commentImageRemoveButton.bearyAddPressFeedback()
+        commentImagePreviewContainer.addSubview(commentImagePreviewImageView)
+        commentImagePreviewContainer.addSubview(commentImageRemoveButton)
+        commentImagePreviewHeightConstraint = commentImagePreviewContainer.heightAnchor.constraint(equalToConstant: 0)
+        commentImagePreviewSpacingConstraint = commentImagePreviewContainer.bottomAnchor.constraint(equalTo: commentInputTextView.topAnchor, constant: 0)
+        commentReplyBar.addSubview(commentImagePreviewContainer)
+        commentReplyBar.addSubview(commentImageButton)
         commentReplyBar.addSubview(commentInputTextView)
         commentReplyBar.addSubview(commentSendButton)
         view.addSubview(commentReplyBar)
@@ -106,8 +137,27 @@ extension BearyDetailViewController {
             // 发送钮贴输入框底部右边对齐（多行时跟最后一行走，不居中）：钮高 24、
             // 单行框高 50 时底缘 −13 正好让钮中心落在单行文字中心上。
             commentSendButton.bottomAnchor.constraint(equalTo: commentInputTextView.bottomAnchor, constant: -13),
-            commentInputTextView.leadingAnchor.constraint(equalTo: commentReplyBar.leadingAnchor, constant: BearySpace.md),
-            commentInputTextView.topAnchor.constraint(equalTo: commentReplyBar.topAnchor, constant: BearySpace.sm),
+            // 发图钮钉输入框左侧，与发送钮同款贴输入框底部对齐。
+            commentImageButton.widthAnchor.constraint(equalToConstant: 24),
+            commentImageButton.heightAnchor.constraint(equalToConstant: 24),
+            commentImageButton.leadingAnchor.constraint(equalTo: commentReplyBar.leadingAnchor, constant: BearySpace.md),
+            commentImageButton.bottomAnchor.constraint(equalTo: commentInputTextView.bottomAnchor, constant: -13),
+            // 预览行钉条顶（无图时高 0、与输入框间距 0，不占位）；输入框顶改钉
+            // 预览行底（间距约束见 commentImagePreviewSpacingConstraint）。
+            commentImagePreviewContainer.topAnchor.constraint(equalTo: commentReplyBar.topAnchor, constant: BearySpace.sm),
+            commentImagePreviewContainer.leadingAnchor.constraint(equalTo: commentReplyBar.leadingAnchor, constant: BearySpace.md),
+            commentImagePreviewContainer.trailingAnchor.constraint(equalTo: commentReplyBar.trailingAnchor, constant: -BearySpace.md),
+            commentImagePreviewHeightConstraint,
+            commentImagePreviewSpacingConstraint,
+            commentImagePreviewImageView.topAnchor.constraint(equalTo: commentImagePreviewContainer.topAnchor),
+            commentImagePreviewImageView.bottomAnchor.constraint(equalTo: commentImagePreviewContainer.bottomAnchor),
+            commentImagePreviewImageView.leadingAnchor.constraint(equalTo: commentImagePreviewContainer.leadingAnchor),
+            commentImagePreviewImageView.widthAnchor.constraint(equalTo: commentImagePreviewImageView.heightAnchor),
+            commentImageRemoveButton.widthAnchor.constraint(equalToConstant: 24),
+            commentImageRemoveButton.heightAnchor.constraint(equalToConstant: 24),
+            commentImageRemoveButton.leadingAnchor.constraint(equalTo: commentImagePreviewImageView.trailingAnchor, constant: BearySpace.sm),
+            commentImageRemoveButton.centerYAnchor.constraint(equalTo: commentImagePreviewContainer.centerYAnchor),
+            commentInputTextView.leadingAnchor.constraint(equalTo: commentImageButton.trailingAnchor, constant: BearySpace.sm),
             commentInputTextView.bottomAnchor.constraint(equalTo: commentReplyBar.bottomAnchor, constant: -BearySpace.sm),
             commentReplyBarBottomConstraint,
             commentReplyBarNarrowLeading,
@@ -165,6 +215,21 @@ extension BearyDetailViewController {
         commentsEmptyLabel.isHidden = !comments.isEmpty
     }
 
+    /// 评论配图 URL：优先服务端回包的签名链接（image_url／thumb_url，23–24 小时有效），
+    /// 弱网只取缩略图时 thumb 优先，否则原图优先；无签名链接时退回 key 现算
+    ///（BearyImageURLs.imageURL，同日记图口径）。
+    private func commentImageURL(for note: BearyAPI.DiaryNote) -> URL? {
+        if BearyConnectivity.shouldLoadThumbnailOnly {
+            if let thumb = note.thumbUrl, let url = URL(string: thumb) { return url }
+            if let full = note.imageUrl, let url = URL(string: full) { return url }
+        } else {
+            if let full = note.imageUrl, let url = URL(string: full) { return url }
+            if let thumb = note.thumbUrl, let url = URL(string: thumb) { return url }
+        }
+        guard let key = note.imageKey, !key.isEmpty else { return nil }
+        return BearyImageURLs.imageURL(key: key, thumb: BearyConnectivity.shouldLoadThumbnailOnly)
+    }
+
     func makeCommentRow(note: BearyAPI.DiaryNote) -> UIView {
         let row = UIStackView()
         row.axis = .horizontal
@@ -184,6 +249,34 @@ extension BearyDetailViewController {
         timeLabel.textColor = BearyColors.gray
         timeLabel.text = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(note.createdAt) / 1000.0), timeZone: entry.diaryTimeZone)
         textStack.addArrangedSubview(contentLabel)
+        // 配图（2026-12-09 Li 定）：单张，日记图片条同款——模糊占位＋淡入
+        // （bearyFeedLoadImage blurUp）、失败亮重试钮；乐观行先画本地原图，
+        // 服务端回包带签名链接（image_url／thumb_url）后改走 URL 加载，
+        // 无签名链接时退回 key 现算（BearyImageURLs.imageURL，同日记图口径）。
+        let hasImage = !(note.imageKey?.isEmpty ?? true) || !(note.imageUrl?.isEmpty ?? true) || !(note.thumbUrl?.isEmpty ?? true)
+        if hasImage || commentLocalImages[note.id] != nil {
+            let imageView = UIImageView()
+            imageView.translatesAutoresizingMaskIntoConstraints = false
+            imageView.contentMode = .scaleAspectFill
+            imageView.clipsToBounds = true
+            imageView.layer.cornerRadius = BearyCorners.single
+            imageView.isUserInteractionEnabled = true
+            NSLayoutConstraint.activate([
+                imageView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
+            ])
+            textStack.addArrangedSubview(imageView)
+            if let localImage = commentLocalImages[note.id] {
+                imageView.image = localImage
+            } else if let url = commentImageURL(for: note) {
+                let retryButton = bearyFeedRetryButton(target: self, action: #selector(commentImageRetryTapped(_:)))
+                imageView.addSubview(retryButton)
+                NSLayoutConstraint.activate([
+                    retryButton.centerXAnchor.constraint(equalTo: imageView.centerXAnchor),
+                    retryButton.centerYAnchor.constraint(equalTo: imageView.centerYAnchor),
+                ])
+                bearyFeedLoadImage(into: imageView, url: url, retryButton: retryButton, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly)
+            }
+        }
         textStack.addArrangedSubview(timeLabel)
         let deleteButton = BearyHit44Button(type: .custom)
         deleteButton.setImage(BearyFeedIconCache.image(named: "icon_trash", pointSize: 20), for: .normal)
@@ -202,14 +295,26 @@ extension BearyDetailViewController {
     }
 
     /// 发送钮显隐、占位显隐与输入框右缘约束同步切换（搜索框清空钮同款）：
-    /// 没字时发送钮藏、输入框钉条右缘满宽；有字时发送钮出现、输入框钉发送钮
-    /// 左缘收窄让位。
+    /// 没字且没图时发送钮藏、输入框钉条右缘满宽；有字或有图时发送钮出现、输入框
+    /// 钉发送钮左缘收窄让位。占位只跟文字走：只选了图没写字时占位仍显示。
     func updateCommentSendButton() {
         let hasText = !(commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        commentSendButton.isHidden = !hasText
+        let hasImage = commentPendingImage != nil
+        let canSend = hasText || hasImage
+        commentSendButton.isHidden = !canSend
         commentPlaceholderLabel.isHidden = hasText
-        commentInputToBarTrailing?.isActive = !hasText
-        commentInputToSendLeading?.isActive = hasText
+        commentInputToBarTrailing?.isActive = !canSend
+        commentInputToSendLeading?.isActive = canSend
+    }
+
+    /// 待发配图预览行显隐：有图时 72 高缩略图＋与输入框 8 间距，无图时高 0、
+    /// 间距 0，回复条回到无图时的高度（见 buildCommentReplyBar）。
+    func updateCommentImagePreview() {
+        let hasImage = commentPendingImage != nil
+        commentImagePreviewImageView.image = commentPendingImage
+        commentImagePreviewContainer.isHidden = !hasImage
+        commentImagePreviewHeightConstraint?.constant = hasImage ? 72 : 0
+        commentImagePreviewSpacingConstraint?.constant = hasImage ? -BearySpace.sm : 0
     }
 
     /// 输入框高度跟内容走（私信输入框 updateInputTextViewHeight 同款口径）：
@@ -249,33 +354,88 @@ extension BearyDetailViewController {
         sendComment()
     }
 
+    /// 发送：有图时先走现行日记图片上传口径（BearyImageUploadAttempt：压缩图
+    /// 长边 1600＋480 缩略图）拿 R2 key，成功后再建评论；上传失败只 toast、文字
+    /// 与待发图都留在条里（行还没落下，无可回滚），点发送可重试。无图时直发。
+    /// 纯图评论（没写字只有图）也放行，content 发空串——须服务端放行
+    /// content 为空＋image_key 有值的创建（见 createDiaryNote）。
     func sendComment() {
         guard let entryId = entry.id else { return }
         let text = (commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let pendingImage = commentPendingImage
+        guard !text.isEmpty || pendingImage != nil else { return }
+        guard let image = pendingImage else {
+            postComment(entryId: entryId, text: text, imageKey: nil, localImage: nil)
+            return
+        }
+        guard let full = BearyImagePrep.jpegData(image), let thumb = BearyImagePrep.thumbData(image) else {
+            BearyToast.show(in: view, message: NSLocalizedString("detail.comments.image_read_failed", comment: ""))
+            return
+        }
+        BearyImageUploadAttempt.upload(full: full, thumbData: thumb) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch result {
+                case .success(let ok):
+                    self.postComment(entryId: entryId, text: text, imageKey: ok.key, localImage: image)
+                case .failure:
+                    BearyToast.show(in: self.view, message: NSLocalizedString("detail.comments.image_upload_failed", comment: ""))
+                }
+            }
+        }
+    }
+
+    /// 建评论本体：先清条（文字＋待发图＋预览），再乐观落行，失败回滚＋toast
+    /// （与点赞同款口径）；成功时服务端回包替换临时行、本地图改走 URL 加载。
+    func postComment(entryId: String, text: String, imageKey: String?, localImage: UIImage?) {
         commentInputTextView.text = ""
+        commentPendingImage = nil
+        updateCommentImagePreview()
         updateCommentSendButton()
         updateCommentInputHeight()
         commentInputTextView.resignFirstResponder()
         // 乐观更新：先落行，失败回滚（与点赞同款口径）。
         commentTempId -= 1
-        let temp = BearyAPI.DiaryNote(id: commentTempId, content: text, createdAt: Int(Date().timeIntervalSince1970 * 1000))
+        let temp = BearyAPI.DiaryNote(id: commentTempId, content: text, imageKey: imageKey, imageUrl: nil, thumbUrl: nil, createdAt: Int(Date().timeIntervalSince1970 * 1000))
         comments.append(temp)
+        if let localImage { commentLocalImages[temp.id] = localImage }
         renderComments()
-        BearyAPI.shared.createDiaryNote(entryId: entryId, content: text) { [weak self] result in
+        BearyAPI.shared.createDiaryNote(entryId: entryId, content: text, imageKey: imageKey) { [weak self] result in
             guard let self = self else { return }
             switch result {
             case .success(let resp):
+                self.commentLocalImages.removeValue(forKey: temp.id)
                 if let note = resp.note, let idx = self.comments.firstIndex(where: { $0.id == temp.id }) {
                     self.comments[idx] = note
                     self.renderComments()
                 }
             case .failure:
+                self.commentLocalImages.removeValue(forKey: temp.id)
                 self.comments.removeAll(where: { $0.id == temp.id })
                 self.renderComments()
                 BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
             }
         }
+    }
+
+    @objc func commentImageTapped() {
+        var config = PHPickerConfiguration()
+        config.selectionLimit = 1
+        config.filter = .images
+        config.selection = .ordered
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: BearyMotion.animated(true))
+    }
+
+    @objc func commentImageRemoveTapped() {
+        commentPendingImage = nil
+        updateCommentImagePreview()
+        updateCommentSendButton()
+    }
+
+    @objc func commentImageRetryTapped(_ sender: BearyFeedRetryButton) {
+        bearyFeedPerformRetry(sender)
     }
 
     @objc func commentDeleteTapped(_ sender: UIButton) {
@@ -343,5 +503,31 @@ extension BearyDetailViewController {
         let total = commentKeyboardInset + barReserve
         scrollView.contentInset.bottom = total
         scrollView.verticalScrollIndicatorInsets.bottom = total
+    }
+}
+
+// MARK: - PHPickerViewControllerDelegate（评论发图：单张静态图，编辑器选图同款）
+
+extension BearyDetailViewController: PHPickerViewControllerDelegate {
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: BearyMotion.animated(true))
+        guard let result = results.first else { return }
+        let provider = result.itemProvider
+        guard provider.canLoadObject(ofClass: UIImage.self) else {
+            BearyToast.show(in: view, message: NSLocalizedString("detail.comments.image_read_failed", comment: ""))
+            return
+        }
+        provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard let image = object as? UIImage else {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("detail.comments.image_read_failed", comment: ""))
+                    return
+                }
+                self.commentPendingImage = image
+                self.updateCommentImagePreview()
+                self.updateCommentSendButton()
+            }
+        }
     }
 }
