@@ -1554,7 +1554,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     /// 发布失败重试（草稿箱入口）：中心有失败原任务且草稿未被改过时一键
     /// 重跑（原日记已公开即只重试新篇），随后退箱、进度看 Chrome 上的胶囊；
     /// 中心无原任务（如重启后）或草稿已改过时改走正常打开编辑器再点发布——
-    /// 编辑器读草稿持久标记后仍跳过门禁与 setVisibility，只发新篇。
+    /// 编辑器读草稿持久标记后只发新篇。
     @objc private func retryPublishTapped(_ sender: UIButton) {
         guard let draftValue = retryEntries.value(for: sender) else { return }
         if BearyPublishCenter.shared.isPublishing(draftId: draftValue.draftId) {

@@ -1641,19 +1641,7 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     /// removeRow）：toast 上挂「查看日记」，点按打开刚恢复的那篇；随后记
     /// 防回插、清桶、回调 onRestored。
     private func handleRestoreTrashSuccess(identifier: String, trashValue: TrashItem, resp: RestoreResponse, requestAccountId: Int?) {
-        // iCity：恢复回原可见性——服务端返回 published/isPublic 时按其分流，
-        // 均缺失时用通用文案，时间线重拉为准，不猜原态。
-        // 好友第一期：visibility=friends 时显“仅好友”文案（恢复回仅好友）。
-        let restoredMessage: String
-        if BearyVisibility.isFriendsOnlyValue(resp.visibility) {
-            restoredMessage = NSLocalizedString("trash.restored.friends_only", comment: "")
-        } else if resp.published == 1 || resp.isPublic == true {
-            restoredMessage = NSLocalizedString("trash.restored.public", comment: "")
-        } else if resp.published == 0 || resp.isPublic == false {
-            restoredMessage = NSLocalizedString("trash.restored.private", comment: "")
-        } else {
-            restoredMessage = NSLocalizedString("trash.restored.generic", comment: "")
-        }
+        let restoredMessage = NSLocalizedString("trash.restored.generic", comment: "")
         // 恢复后行已乐观移除、唯一一篇时随即变空态：toast 上挂「查看日记」，
         // 点了才打开刚恢复的那篇（不点则留在列表，连续恢复多篇不受影响）。
         self.showToast(message: restoredMessage, actionTitle: NSLocalizedString("trash.restored.view_entry", comment: "")) { [weak self] in

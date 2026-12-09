@@ -259,19 +259,10 @@ class BearyProfileViewController: UIViewController {
     /// 单篇是否计入“最新 3 篇 / 照片区”：排除私密占位、纯心情未写字项
     /// （无正文、无标题、无图、无引用）；他人页只计公开篇（服务端已过滤，
     /// 这里再守一道，isPublic 缺失按非公开算）。
-    /// 审计-个人页设置（与脚部模块 visibleEntries 统一口径）：非作者视角下
-    /// 仅好友篇只在互关时放行（isMutualFriend 恒为 false，见本页同名属性；
-    /// 2026-12-06 本地优先收窄：关注／好友全删，互关不再存在）。
     /// 服务端 scope 口径仍需抓包核对，App 侧不依赖服务端单点过滤。
     static func isProfileDiaryDisplayable(entry: Entry, isOwnProfile: Bool, isMutualFriend: Bool = false) -> Bool {
         if entry.placeholder == true { return false }
-        if isOwnProfile == false {
-            if entry.isFriendsOnly {
-                if !isMutualFriend { return false }
-            } else if entry.isPublic != true {
-                return false
-            }
-        }
+        if isOwnProfile == false, entry.isPublic != true { return false }
         let textValue = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let titleValue = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let hasImages = (entry.images ?? []).contains(where: { !$0.isEmpty })
@@ -296,13 +287,12 @@ class BearyProfileViewController: UIViewController {
     }
 
     /// 照片项：按所属日记时间倒序，同日记多图按原顺序；无图日记跳过。
-    /// 他人相册按公开态过滤；本人相册按作者权限处理，不过滤；
-    /// 仅好友篇只按互关门控。
+    /// 他人相册按公开态过滤；本人相册按作者权限处理，不过滤。
     /// 日记筛选（isProfileDiaryDisplayable）一字不动。
     static func profilePhotoItems(from entries: [Entry], isOwnProfile: Bool, isMutualFriend: Bool = false) -> [BearyProfilePhotoItem] {
         var items: [BearyProfilePhotoItem] = []
         for entryValue in sortedDisplayableDiaryEntries(from: entries, isOwnProfile: isOwnProfile, isMutualFriend: isMutualFriend) {
-            if !isOwnProfile, !entryValue.isFriendsOnly, entryValue.isPublic != true { continue }
+            if !isOwnProfile, entryValue.isPublic != true { continue }
             for imageKey in entryValue.images ?? [] {
                 if imageKey.isEmpty == false {
                     items.append(BearyProfilePhotoItem(entry: entryValue, imageKey: imageKey))
@@ -2072,11 +2062,6 @@ class BearyProfileViewController: UIViewController {
         // 2026-11-21 日期完全本地化：走共享 helper（中文 M月d日，与卡片同口径）。
         let metaDate = BearyLocalizedDate.dateFromComponents(year: history.year, month: month, day: day, timeZone: BearyLocalizedDate.gmt8) ?? Date()
         var meta = BearyLocalizedDate.yearMonthDayString(from: metaDate, timeZone: BearyLocalizedDate.gmt8)
-        if isOwnProfile {
-            // 可见性三档实标：仅好友不再误标私密。
-            let visValue = BearyVisibility.current(for: main)
-            meta += " · \(BearyVisibility.title(for: visValue))"
-        }
         thisDayMetaLabel.text = meta
         // 标题行已去掉口径：空标题时整行标题不渲染（不再用 personalTitle 的正文
         // 摘要回退充当标题、与下方正文摘要重复）；有标题的旧日记照常显示。
@@ -3238,10 +3223,6 @@ class BearyProfileViewController: UIViewController {
 
     private func applyRandomEntryContent(_ entry: Entry) {
         var meta = personalDateString(timestampMs: entry.createdAt)
-        if isOwnProfile {
-            // 可见性三档实标（与那年今日主卡同口径，不再用公开／私密二值）。
-            meta += " · " + BearyVisibility.title(for: BearyVisibility.current(for: entry))
-        }
         randomMetaLabel.text = meta
         // 空标题时整行标题不渲染（同那年今日主卡；不再用摘要回退充当标题）。
         let randomTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

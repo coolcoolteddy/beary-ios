@@ -810,7 +810,6 @@
 		E5EFF4398F06520C236D172A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5A4E69B83441E8B29B21503B /* Assets.xcassets */; };
 		CCECB1355AF6AB84F9668483 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */; };
 		2C888AE2C2115A6B18D05C7E /* BearyWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = D337B057B64881D42849F6C7 /* BearyWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		D4152C0143B196EAD2128D27 /* BearyDiaryShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0611D58A9DC2D1FB1B26C0 /* BearyDiaryShare.swift */; };
 		CE7CE2050E8E4C70B1246883 /* BearyScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BA44B3676864BF6AEE3E8B0 /* BearyScreenshotTests.swift */; };
 		0FF5A36CD86F4AFFB4619A6F /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1184567EDCC8BB2976BDBED4 /* XCTest.framework */; };
 		4B0F3054D22947E89916186D /* BearyScreenshotSeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = B216EE9BDA334917911284CB /* BearyScreenshotSeed.swift */; };
@@ -1617,7 +1616,6 @@
 		5A4E69B83441E8B29B21503B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		5504CC9426EF8A0D1B8E410A /* sample-diary-photo.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = sample-diary-photo.jpg; sourceTree = "<group>"; };
 		D337B057B64881D42849F6C7 /* BearyWidget.appex */ = {isa = PBXFileReference; explicitFileType = "com.apple.product-type.app-extension"; includeInIndex = 0; path = BearyWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		2A0611D58A9DC2D1FB1B26C0 /* BearyDiaryShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryShare.swift; sourceTree = "<group>"; };
 		5A464AE9C1C1446DB2B594BF /* BearyScreenshotTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BearyScreenshotTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8BA44B3676864BF6AEE3E8B0 /* BearyScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyScreenshotTests.swift; sourceTree = "<group>"; };
 		B216EE9BDA334917911284CB /* BearyScreenshotSeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyScreenshotSeed.swift; sourceTree = "<group>"; };
@@ -2422,7 +2420,6 @@
 				700BCB7FD3714D819FF46A5B /* marigold-petal-2.png */,
 				83F9E849A8524DB6B1B70A05 /* marigold-petal-3.png */,
 				6D27C7127DA84CBEA31FF651 /* marigold-petal-4.png */,
-				2A0611D58A9DC2D1FB1B26C0 /* BearyDiaryShare.swift */,
 				B216EE9BDA334917911284CB /* BearyScreenshotSeed.swift */,
 			);
 			path = App;
@@ -3364,7 +3361,6 @@
 				AEA9D9D3FBCB5ACEDC623626 /* BearyProfileCoverView.swift in Sources */,
 				A7C616D334ADF66F1A8EE3B9 /* BearyWidgetShared.swift in Sources */,
 				480399D8474BC82C1631441A /* BearyWidgetSnapshotWriter.swift in Sources */,
-				D4152C0143B196EAD2128D27 /* BearyDiaryShare.swift in Sources */,
 				BFD175EE3CFA8329470CEAF4 /* BearySyncRouting.swift in Sources */,
 				C17C5C39CCF84593D268DF36 /* BearyCloudKitMapping.swift in Sources */,
 				7E67B1ED5955D35BDF692D8B /* BearyLANIdMap.swift in Sources */,

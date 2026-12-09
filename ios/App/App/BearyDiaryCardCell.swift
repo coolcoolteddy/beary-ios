@@ -61,13 +61,13 @@ enum BearyFeedIconCache {
 
 // MARK: - 操作行无障碍标签（详情页与卡片共用）
 
-/// 操作行两钮的读屏标签：点赞只读状态（“点赞”/“已点赞”，不读计数，
-/// 2026-12-06 本地优先收窄：点赞计数全删）；分享为功能标签。
+/// 操作行读屏标签：点赞只读状态（“点赞”/“已点赞”，不读计数，
+/// 2026-12-06 本地优先收窄：点赞计数全删）。
 /// 文案走 action_a11y.* 语义 key。口径只定这一处，详情页与卡片共用。
 enum BearyActionAccessibility {
-    static func labels(liked: Bool) -> (like: String, share: String) {
+    static func labels(liked: Bool) -> String {
         let like = NSLocalizedString(liked ? "action_a11y.liked" : "action_a11y.like", comment: "")
-        return (like: like, share: NSLocalizedString("action_a11y.share", comment: ""))
+        return like
     }
 }
 
@@ -724,16 +724,11 @@ class BearyDiaryCardCell: UITableViewCell {
     var onActionFailed: (() -> Void)?
     /// 回应失败后回传（控制器弹 toast；点赞/收藏失败仍走 onActionFailed 的 alert，不混用）。
     var onEmoteFailed: (() -> Void)?
-    var onShareRequested: ((Entry) -> Void)?
-    /// 可见性切换（⋯ 菜单“修改权限”触发）：本人卡片公开↔私密，目标态由控制器按当前模型算。
-    /// 2026-12-06 本地优先收窄：可见性已死；本属性只留作容器接线口，卡片内不触发。
-    var onPublishTapped: (() -> Void)?
     /// 卡片菜单举报：仅他人公开卡出现，控制器走 BearyReportFlow。
     /// 2026-12-06 本地优先收窄：举报已死；本属性只留作容器接线口，卡片内不触发。
     var onReportRequested: ((Entry) -> Void)?
     /// 2026-10-31 卡片 ⋯ 菜单（时间线风格）：控制器弹 actionSheet，管理类操作
-    /// （编辑／修改权限／删除／举报）走原 onPublishTapped／onContextMenuEdit／
-    /// onContextMenuDelete／onReportRequested 同一路；点赞／收藏／分享是互动，
+    /// （编辑／删除）走 onContextMenuEdit／onContextMenuDelete 同一路；点赞／收藏是互动，
     /// 仍留在底部操作行，不进菜单。2026-12-06 本地优先收窄：修改权限与举报已死，
     /// 各容器接线随其收窄支清理。
     var onMoreRequested: ((Entry, UIView) -> Void)?
@@ -758,7 +753,6 @@ class BearyDiaryCardCell: UITableViewCell {
     // MARK: 个人主页模式回调（cell 只转发，API 归控制器）
 
     var onLike: (() -> Void)?
-    var onShare: (() -> Void)?
     var onEmoteTap: ((String) -> Void)?
     var onEmoteAdd: (() -> Void)?
     var onQuoteTap: (() -> Void)?
@@ -1288,7 +1282,7 @@ class BearyDiaryCardCell: UITableViewCell {
     private lazy var titleStack: UIStackView = {
         // 2026-11-25 Li 定：时间贴昵称／皇冠右侧（垫片挪到时间组之后吸掉剩余
         // 宽度），不再钉右缘；间距仍统一 6。
-        let st = UIStackView(arrangedSubviews: [nameLabel, crownWrapView, timeLabel, visibilityIconView, titleSpacerLabel])
+        let st = UIStackView(arrangedSubviews: [nameLabel, crownWrapView, timeLabel, titleSpacerLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         // 姓名→皇冠间距 6（2026-11-05 ChatGPT 间距跟进；徽章已下线摘掉，
@@ -1415,31 +1409,6 @@ class BearyDiaryCardCell: UITableViewCell {
     }()
 
 
-    private lazy var shareButton: UIButton = {
-        let btn = BearyHit44Button(type: .system)
-        btn.translatesAutoresizingMaskIntoConstraints = false
-        btn.setImage(BearyFeedIconCache.image(named: "icon_share", pointSize: 24), for: .normal)
-        btn.tintColor = BearyColors.gray
-        btn.addTarget(self, action: #selector(shareButtonTapped), for: .touchUpInside)
-        // W6：同收藏钮，改通用按压（缩 .84 + .light）。
-        btn.bearyAddPressFeedback()
-        return btn
-    }()
-
-    /// 分享钮隐藏时的槽位占位：非公开卡没有分享钮，栈尾留一个与分享钮同
-    /// 框 24pt 的空位，行尾槽位不随分享显隐变化。收藏改到点赞右边当邻居
-    /// 后不再依赖它定位（见 actionStack）。空白 UIView 默认不拦截触摸、
-    /// 不进无障碍；只占位，不画任何东西。
-    private lazy var shareSlotSpacer: UIView = {
-        let v = UIView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.isHidden = true
-        v.isAccessibilityElement = false
-        v.widthAnchor.constraint(equalToConstant: 24).isActive = true
-        v.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        return v
-    }()
-
     // MARK: 回应行（网页 .emote-row 口径：chip + 行末 + 钮，自动换行；两页统一流式）
 
     private let emoteFlowView: BearyEmoteFlowView = {
@@ -1455,7 +1424,7 @@ class BearyDiaryCardCell: UITableViewCell {
 
     /// 2026-10-31 卡片 ⋯ 菜单钮（时间线风格）：官方 icon_more 横向三点 21pt 灰色、
     /// 28×28 帧（BearyHit44Button 扩后热区仍 44），挂 contentView 右上角、对齐标题行；
-    /// 本人卡与他人公开卡均显（本人：编辑／修改权限／删除；他人：举报），其余藏。
+    /// 本人卡与他人公开卡均显（本人：编辑／删除；他人：举报），其余藏。
     /// 标题行末的 titleMoreSpacer（28 宽 + 8 间距）给 ⋯ 留位，头行右缩进恒 −16，
     /// 操作行不再随本人／他人左移（旧小地球 −52 口径随本批废止）。
     private lazy var moreButton: UIButton = {
@@ -1483,8 +1452,8 @@ class BearyDiaryCardCell: UITableViewCell {
     }()
 
     private lazy var actionStack: BearyActionStackView = {
-        // 收藏挪到点赞右边当邻居：点赞留左，收藏紧邻其右，分享仍钉右缘。
-        // 顺序 [点赞， 收藏， spacer， 分享， 占位 spacer]。
+        // 收藏挪到点赞右边当邻居：点赞留左，收藏紧邻其右。
+        // 顺序 [点赞， 收藏， spacer]。
         // 中部 spacer（最低 hugging / 最低抗压）吸掉全部剩余宽度，分享位置一字不动。
         // 两模式共用同一 actionStack（广场 .feed / 个人页 .profile 均走此栈），改一处
         // 即全覆盖，无分叉面。
@@ -1494,12 +1463,12 @@ class BearyDiaryCardCell: UITableViewCell {
         // 间距 16 时两 44pt 热区重叠 10+10-16 = 4pt；间距 24 时留
         // 24-10-10 = 4pt 间隙、严格不交。点赞有数时框更宽、外扩更小、间隙
         // 更大，最坏情况即 0 赞图标-only。视觉尺寸不动：收藏仍 21 视觉、
-        // 24 框，行尾右沿仍钉在右列右缘；分享隐藏时占位 spacer 仍占分享槽位。
-        // 操作行间距（点赞—分享）一律 xxl（2026-11-30 Li 定均分）。
+        // 24 框，行尾右沿仍钉在右列右缘。
+        // 操作行只剩点赞一钮，后接 spacer 吸掉剩余宽度。
         let actionSpacer = UIView()
         actionSpacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
         actionSpacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
-        let st = BearyActionStackView(arrangedSubviews: [likeButton, actionSpacer, shareButton, shareSlotSpacer])
+        let st = BearyActionStackView(arrangedSubviews: [likeButton, actionSpacer])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         st.spacing = 16
@@ -1554,21 +1523,6 @@ class BearyDiaryCardCell: UITableViewCell {
         return v
     }()
 
-    /// 本人个人页可见性图标（2026-11-30 Li 定；2026-12-06 本地优先收窄已删
-    /// 显示逻辑：全部日记都是私密，再无可见性可区分，本视图恒藏、只留占位
-    /// 不动布局）。13×13 灰，跟时间同色。
-    private let visibilityIconView: UIImageView = {
-        let v = UIImageView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.contentMode = .scaleAspectFit
-        v.tintColor = BearyColors.gray
-        v.isHidden = true
-        v.widthAnchor.constraint(equalToConstant: 13).isActive = true
-        v.heightAnchor.constraint(equalToConstant: 13).isActive = true
-        v.setContentHuggingPriority(.required, for: .horizontal)
-        v.setContentCompressionResistancePriority(.required, for: .horizontal)
-        return v
-    }()
 
     /// 置顶标识行（卡片最上方，仅个人页显示）：官方 icon_pin 15（模板图＋deepOrangeText tint，
     /// 2026-12-05 三套审查 L5：橙 tint 白底仅 2.20:1；BearyFeedIconCache 同款缓存口径）＋ 12 semibold 文案；文案色走 deepOrangeText
@@ -1838,10 +1792,8 @@ class BearyDiaryCardCell: UITableViewCell {
         recipientRowZeroHeightConstraint = recipientRow.heightAnchor.constraint(equalToConstant: 0)
         var extraConstraints: [NSLayoutConstraint] = []
         if cardMode == .profile {
-            // 个人主页口径：点赞高 22、收藏/分享 21×21（原 required 约束）。
+            // 个人主页口径：点赞高 22、收藏 21×21（原 required 约束）。
             extraConstraints.append(likeButton.heightAnchor.constraint(equalToConstant: 24))
-            extraConstraints.append(shareButton.widthAnchor.constraint(equalToConstant: 24))
-            extraConstraints.append(shareButton.heightAnchor.constraint(equalToConstant: 24))
             extraConstraints.append(recipientIconView.widthAnchor.constraint(equalToConstant: 13))
             extraConstraints.append(recipientIconView.heightAnchor.constraint(equalToConstant: 13))
             extraConstraints.append(crownView.widthAnchor.constraint(equalToConstant: 19))
@@ -1851,12 +1803,10 @@ class BearyDiaryCardCell: UITableViewCell {
             extraConstraints.append(weatherWrapLabel.widthAnchor.constraint(equalToConstant: 15))
             extraConstraints.append(weatherWrapLabel.heightAnchor.constraint(equalToConstant: 15))
         } else {
-            // fixall-cell 8-12：首页收藏/分享与个人页同款 21×21 尺寸约束，
+            // fixall-cell 8-12：首页收藏与个人页同款 21×21 尺寸约束，
             // 原 2pt 内边距依赖删除（内边距 + 无约束曾使图标框随内容浮动）。
             // 标题行内可隐藏子视图的固定尺寸用 999 优先级，避免与 stack 的
             // 零尺寸约束冲突出警告。
-            extraConstraints.append(shareButton.widthAnchor.constraint(equalToConstant: 24))
-            extraConstraints.append(shareButton.heightAnchor.constraint(equalToConstant: 24))
             let recipientIconHeight = recipientIconView.heightAnchor.constraint(equalToConstant: 13)
             recipientIconHeight.priority = UILayoutPriority(999)
             let crownWidth = crownView.widthAnchor.constraint(equalToConstant: 19)
@@ -2087,7 +2037,6 @@ class BearyDiaryCardCell: UITableViewCell {
         separatorHeightConstraint?.constant = 0.5
         avatarTopConstraint?.constant = 14
         // 可见性图标恒藏（2026-12-06 本地优先收窄：可见性图标已删）。
-        visibilityIconView.isHidden = true
         // 置顶标识行复位，防上一行置顶串位到下一行。
         pinRow.isHidden = true
         // 批 E：位置行复位，防上一行位置串位到下一行。
@@ -2113,8 +2062,6 @@ class BearyDiaryCardCell: UITableViewCell {
         onEmoteAddRequested = nil
         onRequireLogin = nil
         onActionFailed = nil
-        onShareRequested = nil
-        onPublishTapped = nil
         onMoreRequested = nil
         onReportRequested = nil
         onAuthorTapped = nil
@@ -2129,7 +2076,6 @@ class BearyDiaryCardCell: UITableViewCell {
         onContextMenuEdit = nil
         onContextMenuDelete = nil
         onLike = nil
-        onShare = nil
         onEmoteTap = nil
         onEmoteAdd = nil
         onQuoteTap = nil
@@ -2291,8 +2237,8 @@ class BearyDiaryCardCell: UITableViewCell {
     }
 
     /// R9 A 卡片部分：只补无障碍标签，不改视觉与热区。点赞只读状态
-    /// （“点赞”/“已点赞”，不读计数）；分享为功能标签“分享”。来源按模式取：feed 走
-    /// currentEntry，profile 走 cellLikedByMe。两行标签现走共享 BearyActionAccessibility.labels，口径只定一处。
+    /// （“点赞”/“已点赞”，不读计数）。来源按模式取：feed 走
+    /// currentEntry，profile 走 cellLikedByMe。标签现走共享 BearyActionAccessibility.labels，口径只定一处。
     private func refreshActionAccessibility() {
         let liked: Bool
         if cardMode == .profile {
@@ -2301,8 +2247,7 @@ class BearyDiaryCardCell: UITableViewCell {
             liked = currentEntry?.likedByMe ?? false
         }
         let labels = BearyActionAccessibility.labels(liked: liked)
-        likeButton.accessibilityLabel = labels.like
-        shareButton.accessibilityLabel = labels.share
+        likeButton.accessibilityLabel = labels
     }
 
     /// 空名回退一律为“beary 用户”（不再以 Li 的 handle "teddy" 充当他人名，避免错归属）。
@@ -2641,7 +2586,7 @@ class BearyDiaryCardCell: UITableViewCell {
         updateLikeButton()
         updateActionInteractivity()
         refreshMoreRow()
-        refreshVisibilityAndSeparator(entry: entry)
+        refreshSeparator()
         // 回应行：操作行下方、行上边距 10（见 updateDiaryStackSpacing）。
         renderEmotes()
         updateDiaryStackSpacing()
@@ -2767,10 +2712,6 @@ class BearyDiaryCardCell: UITableViewCell {
         // 与公开篇同款可用（服务端已放行作者本人点自己私密篇），不再禁用＋置灰。
         likeButton.isEnabled = !interactionDisabled
         likeButton.alpha = 1.0
-        shareButton.isEnabled = !interactionDisabled
-        let publicOK = entry.isPublic == true
-        shareButton.isHidden = publicOK == false
-        shareSlotSpacer.isHidden = !shareButton.isHidden
         // 2026-10-29 100 包反馈第 4 项根因 A：个人页 configure 此前从未调
         // refreshMoreRow，而 prepareForReuse 把 moreButton 藏起，导致本人
         // 卡在个人页上根本没有地球切换钮（广场 configure 有此调用，故只坏
@@ -2780,7 +2721,7 @@ class BearyDiaryCardCell: UITableViewCell {
         // 展示审计 G1-07：游客提示整行已删，游客展开态也不再藏操作行与回应行——
         // 各操作点按本身走 onRequireLogin 弹登录门，行保持可见；非展开、登录态行为不动。
         // Feed 的 configure(with:) 不走本分支，行为不动。
-        refreshVisibilityAndSeparator(entry: entry)
+        refreshSeparator()
         updateDiaryStackSpacing()
     }
 
@@ -3107,15 +3048,6 @@ class BearyDiaryCardCell: UITableViewCell {
             quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: authorHandle, sourceDateMs: createdAt, sourceTimeZone: quoteTimeZone)
             quoteView.isHidden = false
             return
-        case .friendsPending:
-            quoteTapGoneOrLocked = true
-            let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quotePublishedAt, locked: false, visibility: quoteVisibility)
-            quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: authorHandle, sourceDateMs: createdAt, sourceTimeZone: quoteTimeZone)
-            quoteView.isHidden = false
-            // 2026-12-06 本地优先收窄：仅好友档已死（引用只引自己的旧日记，
-            // 不再有他人仅好友引用可看），互关确认通道整段删掉；此占位为终态。
-            BearyQuoteExpandState.forget(key: expandKey)
-            return
         case .full:
             break
         }
@@ -3410,12 +3342,11 @@ class BearyDiaryCardCell: UITableViewCell {
             return
         }
         // iCity viewer 判定（个人主页模式同款）：作者本人或当前有效公开才全文，否则占位。
-        // （仅好友档互关通道本模式暂不接——维持现行占位 fail-closed，不放宽；
-        // 个人页组如需接通可复用 BearyQuoteGate.resolveQuoteFullAccess。）
+        // （维持现行占位 fail-closed，不放宽。）
         let viewerId = SessionManager.shared.currentUser?.id
         let viewerIsAuthor = quoteValue.isMine == true || (quoteValue.authorId != nil && viewerId != nil && quoteValue.authorId == viewerId)
         guard viewerIsAuthor || quoteValue.isEffectivelyPublic else {
-            // A2：仅好友档互关通道本模式暂不接，此占位为终态，忘掉该键的展开态。
+            // A2：此占位为终态，忘掉该键的展开态。
             BearyQuoteExpandState.forget(key: profileExpandKey)
             let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quoteValue.publishedAt, locked: false, visibility: quoteValue.visibility)
             quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quoteValue.authorHandle, sourceDateMs: quoteValue.createdAt, sourceTimeZone: quoteValue.diaryTimeZone)
@@ -3549,14 +3480,10 @@ class BearyDiaryCardCell: UITableViewCell {
         let interactOK = publicOK || (currentEntry.map(isEntryAuthor) ?? false)
         likeButton.isEnabled = interactOK
         likeButton.alpha = interactOK ? 1.0 : 0.4
-        // 网页口径：shBtn 仅 is_public 时输出——非公开卡直接没有分享钮（不禁用占位）。
-        shareButton.isHidden = publicOK == false
-        shareSlotSpacer.isHidden = !shareButton.isHidden
     }
 
     /// 拒绝动效（首页模式；网页 .deny shakeX .4s 同口径）：左右小幅抖动，reduced-motion 时跳过。
-    /// 可见性切换失败的拒绝动效：摇头 + warning 震动（playDenyShake 内含），
-    /// 控制器回滚本地态后调用，toast 由控制器发。
+    /// 摇头 + warning 震动（playDenyShake 内含），控制器回滚本地态后调用，toast 由控制器发。
     func playPublishDenyShake() {
         playDenyShake(on: moreButton)
     }
@@ -3579,14 +3506,9 @@ class BearyDiaryCardCell: UITableViewCell {
     }
     /// 卡片底线：只在“更多日记”行衔接时塌掉（suppressBottomSeparator），
     /// 其余一律显。
-    /// 2026-12-06 本地优先收窄：可见性图标整个删掉（全部日记都是私密，
-    /// 再无可见性可区分；仅好友锁 icon_friends_lock 与私密锁 icon_lock
-    /// 一并去掉）。visibilityIconView 仍留在头行栈内、恒藏，不动布局。
-    private func refreshVisibilityAndSeparator(entry: Entry) {
-        _ = entry
+    private func refreshSeparator() {
         separatorView.isHidden = suppressBottomSeparator
         separatorHeightConstraint?.constant = suppressBottomSeparator ? 0 : 0.5
-        visibilityIconView.isHidden = true
         setNeedsLayout()
     }
 
@@ -3605,7 +3527,7 @@ class BearyDiaryCardCell: UITableViewCell {
             titleMoreSpacer.isHidden = true
             return
         }
-        // ⋯ 常驻条件：本人卡（编辑／修改权限／删除）或他人公开卡（举报）；
+        // ⋯ 常驻条件：本人卡（编辑／删除）或他人公开卡（举报）；
         // 他人私密卡无菜单项，钮与垫片同藏，标题行恢复满宽。
         let show = entry.isMine == true || entry.isPublic == true
         moreButton.isHidden = !show
@@ -3666,14 +3588,6 @@ class BearyDiaryCardCell: UITableViewCell {
         // 门控须与 configure 同口径。
         likeButton.isEnabled = !interactionDisabled
         likeButton.alpha = 1.0
-        shareButton.isEnabled = !interactionDisabled
-        // 2026-10-29 100 包反馈第 4 项根因 B：就地同步此前不跟可见性走——
-        // 个人页原地翻公开/私密后，分享钮显隐仍停在旧态（私密→公开仍藏、
-        // 公开→私密仍显），失败回滚后文案也停在目标态（⋯ 菜单内无文案态可停）。
-        // 此处按新 entry 的有效态同步两处（与 profile configure 同款口径；
-        // 控制器失败回滚同样走本方法，文案随之回到原态）。
-        shareButton.isHidden = entry.isPublic != true
-        shareSlotSpacer.isHidden = !shareButton.isHidden
         refreshMoreRow()
         // 批 E 补漏：就地同步此前不刷位置行——可见行经本方法同步新模型
         // （如详情编辑回传带定位的 entry）后，位置行仍停在旧 configure 态，
@@ -4013,18 +3927,6 @@ class BearyDiaryCardCell: UITableViewCell {
         }
     }
 
-
-    @objc private func shareButtonTapped() {
-        if cardMode == .profile {
-            onShare?()
-            return
-        }
-        // 分享用原生分享 sheet（控制器侧 present，payload 见 presentShareSheet）。
-        if !(currentEntry.map({ $0.isPublic == true }) ?? false) { return }
-        if let entryValue = currentEntry {
-            onShareRequested?(entryValue)
-        }
-    }
 
     // MARK: - 回应行（网页 .emote-row 口径；两页统一流式换行）
 

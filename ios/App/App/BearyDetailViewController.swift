@@ -53,10 +53,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var onQuoteTapped: ((String) -> Void)?
     /// 标签 chip 点按 → 容器走统一标签路由（presentTagPage 自成 modal）。
     var onOpenTag: ((String) -> Void)?
-    /// 可见性切换成功后：容器同步各列表（首页定向刷新 + 时间线重拉 + 我页重载）。
-    /// 2026-12-06 本地优先收窄：可见性已死（全部日记私密），本回调不再由
-    /// 详情页内触发，只留声明供 SceneDelegate 的接线编译通过；接线方清理后删。
-    var onVisibilityChanged: ((Entry) -> Void)?
     /// 游客态互动点按 → 容器弹登录提示。
     var onRequireLogin: (() -> Void)?
 
@@ -442,25 +438,14 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         return sv
     }()
     private let quoteView = BearyQuoteCardView(frame: .zero)
-    /// 操作行：首页 actionStack 同款（赞左、收藏紧邻赞右、分享钉右缘，
-    /// 点赞—收藏间距 BearySpace.xxl（24，规范 §3）；无回应钮；分享非公开
-    /// 隐藏时 shareSlotSpacer 占位 24pt，行尾槽位不随分享显隐变化）。
+    /// 操作行：首页 actionStack 同款（赞左、收藏紧邻赞右，
+    /// 点赞—收藏间距 BearySpace.xxl（24，规范 §3）；无回应钮）。
     private let actionStack = UIStackView()
     private let likeButton = BearyHit44Button(type: .custom)
     /// 赞钮显式宽约束（卡片同款）：按钮固有宽不含标题边距，栈按固有宽给帧时
     /// 标题框只剩边距差，数字会被裁成左半弧（115 详情页 0 赞残影实证）；
     /// 故宽度一律显式算：图标宽（0 赞时）或图标宽 + 6 + 标题宽（有赞时）。
     private var likeButtonWidthConstraint: NSLayoutConstraint?
-    private let shareButton = BearyHit44Button(type: .custom)
-    private lazy var shareSlotSpacer: UIView = {
-        let v = UIView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.isHidden = true
-        v.isAccessibilityElement = false
-        v.widthAnchor.constraint(equalToConstant: 24).isActive = true
-        v.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        return v
-    }()
     private let emoteFlowView = BearyEmoteFlowView()
     private var emoteFlowHeight: NSLayoutConstraint?
     /// 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑）。
@@ -1179,20 +1164,11 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         likeWidth.isActive = true
         likeButtonWidthConstraint = likeWidth
 
-        shareButton.translatesAutoresizingMaskIntoConstraints = false
-        shareButton.adjustsImageWhenHighlighted = false
-        shareButton.setImage(BearyFeedIconCache.image(named: "icon_share", pointSize: 24), for: .normal)
-        shareButton.tintColor = BearyColors.gray
-        shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
-        shareButton.bearyAddPressFeedback()
         NSLayoutConstraint.activate([
-            shareButton.widthAnchor.constraint(equalToConstant: 24),
-            shareButton.heightAnchor.constraint(equalToConstant: 24),
         ])
 
-        // 分享钉右缘（首页 actionStack 同款）：顺序 [点赞，
-        // spacer， 分享， 占位 spacer]。中部 spacer 吸掉全部剩余宽度，分享仍钉右缘。
-        // 点赞—分享间距 BearySpace.xxl（24，规范 §3）：两钮框
+        // 操作行只剩点赞一钮（首页 actionStack 同款）：顺序 [点赞， spacer]。
+        // 中部 spacer 吸掉全部剩余宽度。
         // 均为 24，BearyHit44Button 各向外扩 10，24 间距留 4pt 热区间隙、
         // 严格不交（详情栈是普通 UIStackView、没有卡片的 hitTest 兜底，
         // 更不能用 16）；其余间距仍栈 spacing 16，被 spacer 吸收。
@@ -1201,8 +1177,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         actionSpacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
         actionStack.addArrangedSubview(likeButton)
         actionStack.addArrangedSubview(actionSpacer)
-        actionStack.addArrangedSubview(shareButton)
-        actionStack.addArrangedSubview(shareSlotSpacer)
         actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
         bodyStack.addArrangedSubview(actionStack)
 
@@ -2515,9 +2489,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     }
 
     /// 批 E 详情位置行渲染：刷新点为 renderAll 与字段合并路径（批 B 已删 chips 行，
-    /// 位置行改挂正文栈，见 buildLocation），
-    /// 可见性翻转时位置行随 isPublic 变化同步变（作者本人：公开→区级、私密→精确；
-    /// 他人视角恒为区级）。
+    /// 位置行改挂正文栈，见 buildLocation）。
     private func renderLocation() {
         guard BearyBottomRow.refreshLocationRow(entry: entry, locationLabel: detailLocationLabel, updateVisibility: { self.updateDetailBottomRowVisibility() }) else { return }
         // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
@@ -2534,17 +2506,12 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         BearyBottomRow.updateVisibility(locationLabel: detailLocationLabel, locationIconView: detailLocationIconView, weatherSpacer: detailLocationWeatherSpacer, locationStack: detailLocationStack, weatherWrapLabel: weatherWrapLabel, weatherNameLabel: weatherNameLabel, weatherTempLabel: weatherTempLabel)
     }
 
-    /// 引用渲染代次：每次 renderQuote 即 +1。仅好友异步补全回调到达时须与
-    /// 发起时代次一致，否则说明期间已有更新的渲染，旧回调一律丢弃，不得
-    /// 用闭包捕获的旧快照覆盖新卡（同 ID 内容更新也会触发新渲染）。
-    private var quoteRenderSeq = 0
 
     /// 引用卡 viewer 实时判定走 BearyQuoteGate 共享判定表（卡片／时间线同口径）：
     /// 作者本人或当前有效公开才显全文，否则占位；gone → 已删除，
     /// locked／未公开 → 引用规则简化占位文案（曾公开“该日记已设为私密”＋提醒句，
     /// 从未公开“该日记未公开”，见 BearyQuoteGate.placeholderText）。
     private func renderQuote() {
-        quoteRenderSeq += 1
         guard let quote = entry.quote, let quoteId = quote.id, !quoteId.isEmpty else {
             quoteView.isHidden = true
             return
@@ -2552,9 +2519,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         // A2：与广场卡片共用同一份视图外展开键（宿主 + 引用）。
         let detailExpandKey = BearyQuoteExpandState.key(hostId: entry.id, quoteId: quoteId)
         let content = quote.content ?? ""
-        // 引用判定走 BearyQuoteGate 共享判定表（卡片／时间线同一份顺序）；
-        // 仅好友档先占位、state 回包确认互关后再补全文（回包到达时若引用已换篇
-        // 或已有更新的渲染则丢弃，fail-closed）；其余一律占位。
+        // 引用判定走 BearyQuoteGate 共享判定表（卡片／时间线同一份顺序）。
         let showPlaceholderForQuote = {
             let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: false, visibility: quote.visibility)
             self.quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt, sourceTimeZone: quote.diaryTimeZone)
@@ -2588,27 +2553,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
                 sourceTimeZone: quote.diaryTimeZone
             )
             quoteView.isHidden = false
-        case .friendsPending:
-            showPlaceholderForQuote()
-            let renderSeq = quoteRenderSeq
-            BearyQuoteGate.resolveQuoteFullAccess(quote: quote) { [weak self] canView in
-                guard let self = self, canView, renderSeq == self.quoteRenderSeq, self.entry.quote?.id == quoteId else { return }
-                self.quoteView.configure(
-                    authorName: quote.authorName ?? "",
-                    authorAvatar: quote.authorAvatar,
-                    content: content,
-                    images: quote.images ?? [],
-                    dims: quote.imgDims,
-                    createdAt: quote.createdAt,
-                    allowThumbs: true,
-                    authorHandle: quote.authorHandle,
-                    sourceTappable: true,
-                    quoteId: quote.id,
-                    hostId: self.entry.id,
-                    sourceTimeZone: quote.diaryTimeZone
-                )
-                self.quoteView.isHidden = false
-            }
         }
     }
 
@@ -2662,12 +2606,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         likeButton.setTitleColor(liked ? BearyColors.destructiveText : BearyColors.gray, for: .highlighted)
 
         let labels = BearyActionAccessibility.labels(liked: liked)
-        likeButton.accessibilityLabel = labels.like
-        shareButton.accessibilityLabel = labels.share
+        likeButton.accessibilityLabel = labels
 
         // 卡片互动门控同口径：2026-10-31 私密自互动口径——点赞为“公开 或 作者本人”
-        // 时正常显示，非作者看非公开篇仍压暗；分享不动，仍仅公开才有（私密不交出正文与链接），
-        // 分享隐藏时留 24pt 槽位占位（首页 shareSlotSpacer 同款），行尾槽位不随分享显隐变化。
+        // 时正常显示，非作者看非公开篇仍压暗。
         // 注意：非作者的非公开互动按钮不禁用（首页卡片禁用），点按仍走详情原有拒绝动效 + toast
         // （审计 P2-11 口径），有明确反馈而非静默无反应。
         // 2026-12-06 点赞是给自己的个人标记：作者本人点自己私密日记上的点赞
@@ -2676,8 +2618,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         let interactOK = publicOK || isAuthor
         likeButton.isEnabled = true
         likeButton.alpha = interactOK ? 1.0 : 0.4
-        shareButton.isHidden = !publicOK
-        shareSlotSpacer.isHidden = !shareButton.isHidden
     }
 
     private func playDenyShake(on button: UIButton) {
@@ -3008,14 +2948,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         BearySystemSheet.present(sheet, from: self)
     }
 
-    // MARK: - 分享
-
-    private func presentShareSheet() {
-        // 门控／拼链／组 items／兜底／popover 全在共享入口 BearyDiaryShare
-        // 里一次写好；此处只定锚点（view 中心）与占用态 toast 文案。
-        BearyDiaryShare.present(entry: entry, from: self, anchor: .centered(in: view), occupiedMessage: NSLocalizedString("share.link_copied", comment: ""))
-    }
-
     // MARK: - 停留埋点
 
     private func reportDwell() {
@@ -3266,10 +3198,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         }
     }
 
-
-    @objc private func shareTapped() {
-        presentShareSheet()
-    }
 
     /// 批 B：回应入口只剩行末 + 钮（首页 feedAddButton 同款）；旧“写回应…”
     /// 实心钮与操作行回应钮已删，本函数即 + 钮动作。

@@ -2438,7 +2438,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         setSearchFooter(failed: false)
     }
 
-    /// “我的”组收录口径（离线搜索第 3 项）：私密／仅好友照旧；
+    /// “我的”组收录口径（离线搜索第 3 项）：私密照旧；
     /// 本地 FTS 命中的本人日记（含已公开篇）同样收——离线搜自己已公开的
     /// 日记不能被 isPublic 过滤挡掉。本地来源按 entry id 认
     /// （ftsMineEntryIds，见 runSearch）；已过期篇不进本组。
@@ -2477,7 +2477,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         var seenMineIds = Set<String>()
         if let mine = data.mine {
             for entry in mine {
-                // 我的组按三档收——私密与仅好友照旧。
+                // 我的组收私密篇。
                 // 离线搜索第 3 项：本地 FTS 命中的本人日记（含已公开篇）同样
                 // 收，见 isMineSearchEntry。开关关时已归档的篇不收。
                 if isMineSearchEntry(entry) && !isSearchArchivedHidden(entry) {
@@ -2578,7 +2578,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
             firstImage,
             entry.authorName ?? "",
             isSelf ? "self" : "",
-            entry.isFriendsOnly ? "friends" : "",
             entry.isPublic == true ? "public" : "",
             reported ? "reported" : "",
             // 标签行：标签变化即判为变化，否则同内容签名的行复用会保留旧标签。
@@ -3170,7 +3169,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         row.bearyAddRowPressFeedback()
         // r13-3：读屏串只拼实际存在的信息——日记，标题，作者，日期，可见范围，
         // 正文摘要，图片数量；正文截断为摘要，不把全文塞进 label。
-        // 可见范围与行内 pill 同口径：仅好友／私密（我的组）／公开。
+        // 可见范围与行内 pill 同口径：私密（我的组）／公开。
         var entryA11yParts: [String] = ["日记"]
         if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             entryA11yParts.append("标题：" + title)
@@ -3181,9 +3180,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         if let created = entry.createdAt {
             entryA11yParts.append(searchDateString(ms: created, timeZone: entry.diaryTimeZone))
         }
-        if entry.isFriendsOnly {
-            entryA11yParts.append("仅好友")
-        } else if entry.isPublic == true {
+        if entry.isPublic == true {
             entryA11yParts.append("公开")
         } else {
             entryA11yParts.append("私密")
