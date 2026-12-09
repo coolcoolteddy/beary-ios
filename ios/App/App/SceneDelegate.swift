@@ -475,12 +475,9 @@ final class BearyChromeViewController: UIViewController {
     var lastRetapTime = Date.distantPast
     var lastRetapDidScrollToTop = false
     var loginButton: UIButton!
-    var wishWallButton: UIButton!
     /// 顶栏搜索钮（buildChrome 内建；显隐见 applyLoginState）。
     var searchButton: UIButton!
-    /// 顶栏右侧操作组（登录／许愿墙／搜索，间距 8）：许愿墙钮藏时 UIStackView 仍保留其两侧
-    /// 各 8pt 间距，登录→搜索会变成 16pt；syncActionsStackSpacing 在许愿墙钮显隐翻转时
-    /// 把登录后的间距改 0（0＋8＝8）、显时恢复 8。
+    /// 顶栏右侧操作组（登录／搜索，间距 8）。
     var topActionsStack: UIStackView?
     /// 顶栏 logo 钮（buildChrome 内建，veil 揭开时自身淡入）。
     var topLogoButton: UIButton?
@@ -633,13 +630,7 @@ final class BearyChromeViewController: UIViewController {
         if SessionManager.shared.hasCachedSession {
             loginButton.isHidden = true
             loginButton.alpha = 0
-            wishWallButton.isHidden = true
-        } else {
-            wishWallButton.isHidden = true
         }
-        // 首帧许愿墙钮即藏（开关未确认前）：同步操作组间距，
-        // 否则登录→搜索残留许愿墙钮两侧各 8pt、共 16pt。
-        syncActionsStackSpacing()
         // 冷启动快照先行恢复（2026-11-04）：本地有会话残留（活 cookie 或钥匙串
         // 快照）时，首帧即恢复已登录态，不再等 /me 回包才翻态；弱网/断网时
         // /me 回不来也不退登，旧内容照常从本地缓存出。后台 /me 仍按原口径
