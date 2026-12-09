@@ -213,6 +213,16 @@
 		0DC956B6AC65237C3DCE1E16 /* BearyGoogleSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34CA849ED7E1B63373575C35 /* BearyGoogleSignIn.swift */; };
 		BFB44A087D425B5428173C4A /* BearyLoadingUX.swift in Sources */ = {isa = PBXBuildFile; fileRef = 422F818D96F64171D4D9A052 /* BearyLoadingUX.swift */; };
 		869B426E9AA42A1CE7EA84B1 /* BearyTrashViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8090F5EEA8A6BD0781318309 /* BearyTrashViewController.swift */; };
+		2B979CB5DF4101B7E47E3483 /* BearyTrashText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FEEC14A81BBD0897BBB6FF8 /* BearyTrashText.swift */; };
+		062F6CFE573DE78B9C1FD966 /* BearyTrashItemExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BD6644CD8E16198B8082282 /* BearyTrashItemExtension.swift */; };
+		F40B6D3A5AE6DEEBAD0C786D /* BearyTrashSkeletonRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4C6556B920C8AB0347DDC0C /* BearyTrashSkeletonRowView.swift */; };
+		0B4671D4B91B634AF79DFE26 /* BearyTrashViewControllerLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7860542B4473A5A09E52862 /* BearyTrashViewControllerLifecycle.swift */; };
+		DF6F7005992676E76C82C8CA /* BearyTrashViewControllerBuild.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D5CBB2C60BD7C442341270 /* BearyTrashViewControllerBuild.swift */; };
+		16EFA4832935A896CFF2AE09 /* BearyTrashViewControllerActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D70B2DD1913D718C9A54DBEA /* BearyTrashViewControllerActions.swift */; };
+		49B41F3F134133735173A0E8 /* BearyTrashViewControllerLoad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05BCF1FAD1538D4596EDCA37 /* BearyTrashViewControllerLoad.swift */; };
+		DF3D2A5FDA45AD70BDA49D56 /* BearyTrashViewControllerRender.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E3509A4AE512303ACCF7E38 /* BearyTrashViewControllerRender.swift */; };
+		B96C50B5370DAF32939F03D1 /* BearyTrashViewControllerRestore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E84825B1E8A16CB537682BC3 /* BearyTrashViewControllerRestore.swift */; };
+		73297BB9D099E57DF6EE875A /* BearyTrashViewControllerToast.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6727CD7B6E556401465B94B /* BearyTrashViewControllerToast.swift */; };
 		A9B57906F750EDDDBAB5A03F /* BearyArchivedViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C309CE34486780FF3C270B26 /* BearyArchivedViewController.swift */; };
 		D7AE6A4F95C29198DC6174A5 /* BearyRowButtonLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8FE08194D26021B188A3C2A /* BearyRowButtonLookup.swift */; };
 		3843F17FBF0D34C698F51780 /* BearyEditProfileViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13DFF27B056E1598E555E5A2 /* BearyEditProfileViewController.swift */; };
@@ -1201,6 +1211,16 @@
 		34CA849ED7E1B63373575C35 /* BearyGoogleSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyGoogleSignIn.swift; sourceTree = "<group>"; };
 		422F818D96F64171D4D9A052 /* BearyLoadingUX.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLoadingUX.swift; sourceTree = "<group>"; };
 		8090F5EEA8A6BD0781318309 /* BearyTrashViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashViewController.swift; sourceTree = "<group>"; };
+		9FEEC14A81BBD0897BBB6FF8 /* BearyTrashText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashText.swift; sourceTree = "<group>"; };
+		6BD6644CD8E16198B8082282 /* BearyTrashItemExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashItemExtension.swift; sourceTree = "<group>"; };
+		C4C6556B920C8AB0347DDC0C /* BearyTrashSkeletonRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashSkeletonRowView.swift; sourceTree = "<group>"; };
+		C7860542B4473A5A09E52862 /* BearyTrashViewControllerLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashViewControllerLifecycle.swift; sourceTree = "<group>"; };
+		D1D5CBB2C60BD7C442341270 /* BearyTrashViewControllerBuild.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashViewControllerBuild.swift; sourceTree = "<group>"; };
+		D70B2DD1913D718C9A54DBEA /* BearyTrashViewControllerActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashViewControllerActions.swift; sourceTree = "<group>"; };
+		05BCF1FAD1538D4596EDCA37 /* BearyTrashViewControllerLoad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashViewControllerLoad.swift; sourceTree = "<group>"; };
+		2E3509A4AE512303ACCF7E38 /* BearyTrashViewControllerRender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashViewControllerRender.swift; sourceTree = "<group>"; };
+		E84825B1E8A16CB537682BC3 /* BearyTrashViewControllerRestore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashViewControllerRestore.swift; sourceTree = "<group>"; };
+		A6727CD7B6E556401465B94B /* BearyTrashViewControllerToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashViewControllerToast.swift; sourceTree = "<group>"; };
 		C309CE34486780FF3C270B26 /* BearyArchivedViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyArchivedViewController.swift; sourceTree = "<group>"; };
 		E8FE08194D26021B188A3C2A /* BearyRowButtonLookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyRowButtonLookup.swift; sourceTree = "<group>"; };
 		13DFF27B056E1598E555E5A2 /* BearyEditProfileViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditProfileViewController.swift; sourceTree = "<group>"; };
@@ -2162,6 +2182,16 @@
 				34CA849ED7E1B63373575C35 /* BearyGoogleSignIn.swift */,
 				422F818D96F64171D4D9A052 /* BearyLoadingUX.swift */,
 				8090F5EEA8A6BD0781318309 /* BearyTrashViewController.swift */,
+				9FEEC14A81BBD0897BBB6FF8 /* BearyTrashText.swift */,
+				6BD6644CD8E16198B8082282 /* BearyTrashItemExtension.swift */,
+				C4C6556B920C8AB0347DDC0C /* BearyTrashSkeletonRowView.swift */,
+				C7860542B4473A5A09E52862 /* BearyTrashViewControllerLifecycle.swift */,
+				D1D5CBB2C60BD7C442341270 /* BearyTrashViewControllerBuild.swift */,
+				D70B2DD1913D718C9A54DBEA /* BearyTrashViewControllerActions.swift */,
+				05BCF1FAD1538D4596EDCA37 /* BearyTrashViewControllerLoad.swift */,
+				2E3509A4AE512303ACCF7E38 /* BearyTrashViewControllerRender.swift */,
+				E84825B1E8A16CB537682BC3 /* BearyTrashViewControllerRestore.swift */,
+				A6727CD7B6E556401465B94B /* BearyTrashViewControllerToast.swift */,
 				C309CE34486780FF3C270B26 /* BearyArchivedViewController.swift */,
 				E8FE08194D26021B188A3C2A /* BearyRowButtonLookup.swift */,
 				13DFF27B056E1598E555E5A2 /* BearyEditProfileViewController.swift */,
@@ -3845,6 +3875,16 @@
 				0DC956B6AC65237C3DCE1E16 /* BearyGoogleSignIn.swift in Sources */,
 				BFB44A087D425B5428173C4A /* BearyLoadingUX.swift in Sources */,
 				869B426E9AA42A1CE7EA84B1 /* BearyTrashViewController.swift in Sources */,
+				2B979CB5DF4101B7E47E3483 /* BearyTrashText.swift in Sources */,
+				062F6CFE573DE78B9C1FD966 /* BearyTrashItemExtension.swift in Sources */,
+				F40B6D3A5AE6DEEBAD0C786D /* BearyTrashSkeletonRowView.swift in Sources */,
+				0B4671D4B91B634AF79DFE26 /* BearyTrashViewControllerLifecycle.swift in Sources */,
+				DF6F7005992676E76C82C8CA /* BearyTrashViewControllerBuild.swift in Sources */,
+				16EFA4832935A896CFF2AE09 /* BearyTrashViewControllerActions.swift in Sources */,
+				49B41F3F134133735173A0E8 /* BearyTrashViewControllerLoad.swift in Sources */,
+				DF3D2A5FDA45AD70BDA49D56 /* BearyTrashViewControllerRender.swift in Sources */,
+				B96C50B5370DAF32939F03D1 /* BearyTrashViewControllerRestore.swift in Sources */,
+				73297BB9D099E57DF6EE875A /* BearyTrashViewControllerToast.swift in Sources */,
 				A9B57906F750EDDDBAB5A03F /* BearyArchivedViewController.swift in Sources */,
 				D7AE6A4F95C29198DC6174A5 /* BearyRowButtonLookup.swift in Sources */,
 				3843F17FBF0D34C698F51780 /* BearyEditProfileViewController.swift in Sources */,
