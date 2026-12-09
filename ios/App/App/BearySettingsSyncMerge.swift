@@ -19,7 +19,6 @@ struct BearySettingsSyncEntry: Equatable {
 /// beary_image_layout：图片排版偏好已在 App 落地（横列／九宫格／轮播三档），
 /// BearySettingsSync 的快照与应用里均已接线，改档即记账同步。
 /// 不在此列的键：
-//   - 已在别处同步：beary_location_precision（日记 Worker 的 location-precision 端点）；
 //   - 设备绑定：push token、设备 id、通知授权／迁移标记、后台刷新记账、角标水位；
 //   - 设备安全：beary_biometric_lock_enabled（生物识别锁）、beary_privacy_mask_enabled（隐私遮罩）；
 //   - 本机状态：开发者模式、诊断开关、引导已看、公告已读、缓存／草稿／法律文本、Plus 权益缓存、

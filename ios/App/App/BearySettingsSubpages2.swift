@@ -516,7 +516,7 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
 
 // MARK: - 隐私页
 
-/// 隐私：隐私遮罩、自动获取定位、定位地址精度、自动获取天气。
+/// 隐私：隐私遮罩、自动获取定位、自动获取天气。
 final class BearyPrivacySettingsViewController: BearySettingsSubpageViewController {
     init() { super.init(title: "隐私") }
 
@@ -525,7 +525,6 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
     override func viewDidLoad() {
         super.viewDidLoad()
         render()
-        syncPrecisionFromServer()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -539,12 +538,8 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         }
         let (maskRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.mask_title", comment: ""), detail: nil, isOn: BearyAppLockSettings.isMaskEnabled, target: self, action: #selector(maskSwitchChanged(_:)))
         let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isLocationEnabled, target: self, action: #selector(autoLocationSwitchChanged(_:)))
-        let precisionButton = UIButton(type: .custom)
-        precisionButton.accessibilityLabel = "定位地址精度"
-        precisionButton.addTarget(self, action: #selector(precisionRowTapped), for: .touchUpInside)
-        let precisionRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.location_precision.title", comment: ""), detail: BearyLocationPrecision.current.title), button: precisionButton)
         let (autoWeatherRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_weather_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isWeatherEnabled, target: self, action: #selector(autoWeatherSwitchChanged(_:)))
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow, precisionRow, autoWeatherRow]))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow, autoWeatherRow]))
     }
 
     @objc private func maskSwitchChanged(_ sender: UISwitch) {
@@ -559,38 +554,8 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         BearyAutoFetch.setWeatherEnabled(sender.isOn)
     }
 
-
-    // MARK: 定位地址精度
-
-    @objc private func precisionRowTapped() {
-        let current = BearyLocationPrecision.current
-        var actions: [BearyConfirmSheet.Action] = BearyLocationPrecision.allCases.map { precision in
-            BearyConfirmSheet.Action(title: precision.title, style: .default, handler: { [weak self] in
-                BearyLocationPrecision.setCurrent(precision)
-                self?.render()
-            }, isSelected: precision == current)
-        }
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.location_precision.title", comment: ""), message: NSLocalizedString("settings.location_precision.message", comment: ""), actions: actions)
-    }
-
-    /// 进页时从服务端同步一次精度（跨设备改过时以服务端为准；失败不报错、不覆盖本地）。
-    private func syncPrecisionFromServer() {
-        guard SessionManager.shared.isLoggedIn else { return }
-        BearyAPI.shared.fetchLocationPrecision { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard case .success(let resp) = result,
-                      let raw = resp.precision,
-                      let server = BearyLocationPrecision(rawValue: raw),
-                      server != BearyLocationPrecision.current else { return }
-                UserDefaults.standard.set(server.rawValue, forKey: BearyLocationPrecision.key)
-                self.render()
-            }
-        }
-    }
-
-
 }
+
 
 // MARK: - 安全页
 

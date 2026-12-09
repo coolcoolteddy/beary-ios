@@ -223,67 +223,6 @@ enum BearySearchArchived {
     }
 }
 
-/// 定位地址精度（隐私页，六档，默认区县）。
-/// 档位按精度级别叫，国外按当地同级对应（区县档国外对应郡/区，街道档对应街名）。
-/// 精度只在写日记取定位时限制：后端写时按精度截断存储；展示一律按
-/// 入库值原样显示，不再按精度封顶（2026-12-01 Li 定，见服务端 diff）。
-enum BearyLocationPrecision: String, CaseIterable {
-    /// 地区/大洲：只显示大区一级（省/州）。
-    case region = "region"
-    /// 国家：只显示国家。
-    case country = "country"
-    /// 城市：只显示城市。
-    case city = "city"
-    /// 区县：只显示到区县（默认）。
-    case district = "district"
-    /// 街道：只显示到街道（街名）。
-    case street = "street"
-    /// 详细地址：完整地点名。
-    case detail = "detail"
-
-    static let key = "beary_location_precision"
-
-    static var current: BearyLocationPrecision {
-        guard let raw = UserDefaults.standard.string(forKey: key) else { return .district }
-        // 旧地球档已删（2026-12-01）：本地还存着 earth 时就近按最粗的地区/大洲算，
-        // 与服务端 earth→region 迁移一致。
-        if raw == "earth" { return .region }
-        guard let value = BearyLocationPrecision(rawValue: raw) else { return .district }
-        return value
-    }
-
-    static func setCurrent(_ value: BearyLocationPrecision) {
-        UserDefaults.standard.set(value.rawValue, forKey: key)
-        // 精度偏好须同步到服务端（后端写时按它截断存储）；
-        // 离线/失败时只记本地，下次进隐私页重发（见隐私子页）。
-        BearyAPI.shared.saveLocationPrecision(value.rawValue) { _ in }
-    }
-
-    var title: String {
-        switch self {
-        case .region: return "地区/大洲"
-        case .country: return "国家"
-        case .city: return "城市"
-        case .district: return "区县"
-        case .street: return "街道"
-        case .detail: return "详细地址"
-        }
-    }
-
-    /// 精度级别（越小越粗）：比较用。地区/大洲 0 … 详细地址 5。
-    var level: Int {
-        switch self {
-        case .region: return 0
-        case .country: return 1
-        case .city: return 2
-        case .district: return 3
-        case .street: return 4
-        case .detail: return 5
-        }
-    }
-
-}
-
 /// 语言（通用 → 语言子页）：跟随系统 / 中国大陆（强制简体中文）/ English（强制英文）。
 /// 实现：Bundle 子类覆盖 localizedString，切换后重建根界面即时生效，
 /// 不靠重启、不靠退出重进。String Catalog（.xcstrings）编译后走

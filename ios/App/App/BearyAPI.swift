@@ -327,18 +327,8 @@ final class BearyAPI {
     }
 
 
-    /// 定位地址精度（2026-12-01 六档）：GET/POST /beary/api/account/location-precision
-    /// → {precision}；precision 为六档字符串（region/country/city/district/street/detail）。
-    /// 服务端 diff 在 ~/workspace/settings-reorg-server-diff/，只备不部署——后端未部署前
-    /// GET 404，调用方按默认区县（district）处理；POST 失败时本地档位照常生效，下次进页再同步。
-    struct LocationPrecisionResponse: Decodable {
-        var ok: Bool?
-        var precision: String?
-    }
-
     // MARK: - 设置同步（2026-12-07）：GET/POST /api/account/settings（账号 Worker）
-    // 与定位精度不同：定位精度走日记 Worker 的 /beary/api/account/*，设置同步走账号
-    // Worker 的 /api/account/settings（per-user key-value，per-key LWW）。
+    // per-user key-value，per-key LWW。
 
     struct UserSettingsEntry: Decodable {
         var key: String?
