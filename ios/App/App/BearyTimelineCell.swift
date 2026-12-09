@@ -1,0 +1,1063 @@
+import UIKit
+
+// O-2 拆分：时间线时间线行（自 BearyTimelineViewController.swift 纯搬移，零行为变化）
+
+// MARK: - 时间线行（网页 .tl-card：边框 1 line、圆角 14、padding 12/14；正文 16.5/1.75）
+
+final class BearyTimelineCell: UITableViewCell {
+    static let reuseIdentifier = "BearyTimelineCell"
+
+    private let cardView = UIView()
+    /// 对称分割线式（2026-10-31 Li 点头预览后施工，取代 #254 卡片式与
+    /// #251 非对称分割线）：cardView 只作内容列容器，不再有卡片外框
+    /// （无边线、无阴影、无圆角、底色即页面底 bg）；行间分隔只靠底缘的
+    /// dividerView 横线——左右留白各 36pt 对称：左起内容列左缘 36pt
+    /// （竖线轨道留出，绝不碰竖线与圆点）、右沿屏边减 36pt。
+    private let dividerView: UIView = {
+        let v = UIView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.backgroundColor = BearyColors.line
+        v.isUserInteractionEnabled = false
+        return v
+    }()
+    private let metaStack = UIStackView()
+    private let timeLabel = UILabel()
+    private let weatherLabel = UILabel()
+    /// E3：天气 Lottie 覆盖层的锚图标（锚点为底行天气图标 bottomWeatherIconView；
+    /// 2026-12-08 Li 定全站统一彩色动图：configure 逐行播 Lottie，不再只落点行播）。
+    private var weatherIconView: UIImageView?
+    private var weatherEmoteView: BearyEmoteView?
+    /// 底行天气图标（展示审计 G1-06：天气从 meta 行并回底行右端；底层静态图作 Lottie 回退，上面盖彩色 Lottie 层）。
+    private let bottomWeatherIconView: UIImageView = {
+        let v = UIImageView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.tintColor = BearyColors.gray
+        v.contentMode = .scaleAspectFit
+        v.isHidden = true
+        v.setContentHuggingPriority(.required, for: .horizontal)
+        v.setContentCompressionResistancePriority(.required, for: .horizontal)
+        NSLayoutConstraint.activate([
+            v.widthAnchor.constraint(equalToConstant: 14),
+            v.heightAnchor.constraint(equalToConstant: 14),
+        ])
+        return v
+    }()
+    /// 底行中段吸宽 spacer（位置左、天气右；无位置时同藏、天气顶左）。
+    private let bottomWeatherSpacer: UIView = {
+        let v = UIView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return v
+    }()
+    private let recipientLabel = UILabel()
+    private let contentLabel = UILabel()
+    /// 审计 P2-12：时间线补标题行（卡片同款 16.5 粗体、空标题不占位）。
+    /// 展示审计 G1-10：与卡片一致放宽到 2 行截断（规范 v28 §九表：时间线标题 2 行截断）。
+    private let titleLabel: UILabel = {
+        let lb = UILabel()
+        lb.translatesAutoresizingMaskIntoConstraints = false
+        lb.font = BearyDynamicType.cardTitleFont()
+        lb.adjustsFontForContentSizeCategory = true
+        lb.textColor = BearyColors.ink
+        lb.numberOfLines = 2
+        lb.lineBreakMode = .byTruncatingTail
+        lb.isHidden = true
+        return lb
+    }()
+    private let thumbsScrollView = UIScrollView()
+    private let thumbsStack = UIStackView()
+    /// 批 E 补漏（2026-10-30 定位卡片 bug）：时间线卡片此前根本没有位置行，
+    /// 批 E 只做了 BearyDiaryCardCell（首页/个人页）与详情，时间线漏网——
+    /// 作者在时间线看自己带定位的日记时位置行恒不出现，与字段/脱敏无关。
+    /// 本组与卡片同款：官方 icon_location 13 灰 + 13 灰文案；公开篇作者本人
+    /// 也只看区级，不再另附提示行；文案与脱敏全走 BearyLocationDisplay。
+    private let timelineLocationIconView: UIImageView =
+        BearyIconImageView.make(image: BearyLocationIcon.image(pointSize: 13))
+    private let timelineLocationLabel: UILabel = {
+        let lb = UILabel()
+        lb.translatesAutoresizingMaskIntoConstraints = false
+        lb.font = BearyDynamicType.secondaryFont()
+        lb.adjustsFontForContentSizeCategory = true
+        lb.textColor = BearyColors.gray
+        lb.numberOfLines = 1
+        lb.lineBreakMode = .byTruncatingTail
+        return lb
+    }()
+    private lazy var timelineLocationLineRow: UIStackView = {
+        // 底行＝位置左＋天气右（2026-11-11 定版）；天气图标＋文案有天气才显，
+        // 无地址时地址组同藏、天气顶到左边缘；显隐由 configure／refreshTimelineLocationRow 定。
+        let st = UIStackView(arrangedSubviews: [timelineLocationIconView, timelineLocationLabel, bottomWeatherSpacer, bottomWeatherIconView, weatherLabel])
+        st.translatesAutoresizingMaskIntoConstraints = false
+        st.axis = .horizontal
+        st.spacing = 4
+        st.alignment = .center
+        return st
+    }()
+    private lazy var timelineLocationStack: UIStackView = {
+        let st = UIStackView(arrangedSubviews: [timelineLocationLineRow])
+        st.translatesAutoresizingMaskIntoConstraints = false
+        st.axis = .vertical
+        st.spacing = 2
+        st.isHidden = true
+        return st
+    }()
+    /// 标签行（卡片同款：chip 高 28、圆角 14、gray 字色、无底、13pt 字；
+    /// 无标签时整行隐藏、不占位）。落点 = 位置行之后、足行之前，与卡片同序。
+    private lazy var timelineTagsStack: UIStackView = {
+        let st = UIStackView()
+        st.translatesAutoresizingMaskIntoConstraints = false
+        st.axis = .horizontal
+        st.spacing = BearySpace.sm
+        st.alignment = .center
+        return st
+    }()
+    /// 标签行可视高度约束（28pt）：只在有标签时启用；无标签时停用，
+    /// 让 cardStack 把隐藏的整行压为 0（与卡片同款口径）。
+    private lazy var timelineTagsScrollViewHeightConstraint: NSLayoutConstraint = {
+        timelineTagsScrollView.heightAnchor.constraint(equalToConstant: 28)
+    }()
+    private lazy var timelineTagsScrollView: UIScrollView = {
+        let sv = UIScrollView()
+        sv.translatesAutoresizingMaskIntoConstraints = false
+        sv.showsHorizontalScrollIndicator = false
+        sv.isHidden = true
+        sv.addSubview(timelineTagsStack)
+        NSLayoutConstraint.activate([
+            timelineTagsStack.topAnchor.constraint(equalTo: sv.contentLayoutGuide.topAnchor),
+            timelineTagsStack.bottomAnchor.constraint(equalTo: sv.contentLayoutGuide.bottomAnchor),
+            timelineTagsStack.leadingAnchor.constraint(equalTo: sv.contentLayoutGuide.leadingAnchor),
+            timelineTagsStack.trailingAnchor.constraint(equalTo: sv.contentLayoutGuide.trailingAnchor),
+            timelineTagsStack.heightAnchor.constraint(equalToConstant: 28),
+        ])
+        return sv
+    }()
+    /// 置顶标识行（卡片最上方，卡片同款）：官方 icon_pin 15（模板图＋deepOrangeText tint）
+    /// ＋ 12 semibold 文案“置顶”；非置顶整组隐藏，不留空行（UIStackView 自动塌掉）。
+    private let pinIconView: UIImageView = {
+        let v = UIImageView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.image = BearyFeedIconCache.image(named: "icon_pin", pointSize: 15)
+        v.tintColor = BearyColors.deepOrangeText
+        v.contentMode = .scaleAspectFit
+        return v
+    }()
+
+    private let pinLabel: UILabel = {
+        let l = UILabel()
+        l.translatesAutoresizingMaskIntoConstraints = false
+        l.font = BearyDynamicType.captionSemiboldFont()
+        l.adjustsFontForContentSizeCategory = true
+        l.textColor = BearyColors.deepOrangeText
+        l.text = "置顶"
+        return l
+    }()
+
+    private lazy var pinRow: UIStackView = {
+        let st = UIStackView(arrangedSubviews: [pinIconView, pinLabel])
+        st.translatesAutoresizingMaskIntoConstraints = false
+        st.axis = .horizontal
+        st.spacing = BearySpace.xs
+        st.alignment = .center
+        st.isHidden = true
+        return st
+    }()
+
+    private let footStack = UIStackView()
+    private var thumbsHeightConstraint: NSLayoutConstraint?
+    private weak var cardStackReference: UIStackView?
+    private var thumbImageViews: [UIImageView] = []
+    /// 轮播档槽宽约束（与 thumbImageViews 同下标；复用时随缩略图一并清空）。
+    private var thumbWidthConstraints: [NSLayoutConstraint] = []
+
+    /// 轮播圆点行（图片排版第三档）：放进 cardStack、紧贴图片条下方；
+    /// 只在轮播档多图时显，隐藏时栈自动塌掉不占位。
+    private lazy var carouselDotsView = BearyImageCarouselDotsView()
+
+    /// 图片轮播控制器（卡片／详情／时间线同款，状态机见 BearyDiaryCardCell.swift 顶部）。
+    private let imageCarousel = BearyImageCarousel()
+
+    /// 内联九宫格（图片排版选九宫格时多图日记直接嵌 3×3 网格，不再走图片条；
+    /// 单图不受影响；点格走 onTapImages，与图片条同款签名，VC 开灯箱）。
+    /// 九宫格入口 pill 已随设置里的图片排版行删掉（2026-12-07 Li 定）。
+    private lazy var inlineGridView: BearyInlineImageGridView = {
+        let view = BearyInlineImageGridView()
+        view.isHidden = true
+        view.onCellTapped = { [weak self] index, frame, thumbnail in
+            guard let self = self, let entry = self.currentEntry else { return }
+            // 与 didTapThumb 同口径重算 keys（去空、去内联图），下标才对得上。
+            let keys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
+            guard index >= 0 && index < keys.count else { return }
+            self.onTapImages?(keys, index, frame, thumbnail)
+        }
+        return view
+    }()
+
+    // TL-1 竖线 + 圆点：线 x=11 宽 2（与 .tl:before 一致）；圆点中心 x=12 与线对齐，
+    // 9pt 空心圆（configure 统一口径：公开橙边／私密蓝边，2.5pt 边、bg 填充）。
+    // 第 14 项 B + 2026-10-31 Li 定（同日竖线不要断）：竖线按日通长连续
+    // （网页 .tl:before 口径：每个日期组容器一条线，组头 .date-h 在组外、线不穿头）。
+    // 原生无组容器，改为按行拼线：首行 top 0（线顶抵 cell 顶缘）、末行
+    // bottom -8、中间行 top/bottom 均为 0——相邻行的线在 cell 交界处恰好
+    // 相接，同日各篇之间连续贯通、不按行分段留缺口；末行 -8 只停在组头之前，
+    // 跨日组间断开是分组本身（组头处不穿头），不是同日断线。
+    // 边距由 VC 在 cellForRowAt 按行在组内的位置设定（setTimelineLineEdges），
+    // 分页向同组追加行时旧末行由 updateChrome 的可见行重刷改回中间行边距。
+    private let timelineLineView = UIView()
+    private var timelineLineTopConstraint: NSLayoutConstraint?
+    private var timelineLineBottomConstraint: NSLayoutConstraint?
+    private let dotRingView = UIView()
+    private let dotView = UIView()
+    private var dotSizeConstraint: NSLayoutConstraint?
+    private var dotRingSizeConstraint: NSLayoutConstraint?
+    private var dotCenterYConstraint: NSLayoutConstraint?
+    // TL-3 引用卡与私密操作行：C4 起复用公共 BearyQuoteCardView，
+    // 自绘卡（标题 11.5 不缩放、正文限 2 行、每 configure 新建缩略图视图）已删。
+    private let quoteCard = BearyQuoteCardView()
+    private var currentEntry: Entry?
+    /// 内联 GIF 覆盖层（正文＋标题各一）：按 label 实际排版贴动画 GIF，
+    /// 只播可见的；长按 GIF 弹「添加表情」进我的库。
+    private let bodyGIFOverlay = BearyInlineGIFOverlay()
+    private let titleGIFOverlay = BearyInlineGIFOverlay()
+    var onEditEntry: ((Entry) -> Void)?
+    var onDeleteEntry: ((Entry) -> Void)?
+    var onQuoteEntry: ((String) -> Void)?
+    /// N7 时间线图片灯箱：主图条点按回调（keys=本条过滤后图 key，index=点按位置），
+    /// VC 侧复用独立文件内的 BearyEntryImageViewerViewController 全屏弹出；
+    /// 另传被点缩略图已显示的 UIImage，灯箱打开先显它。
+    /// 引用卡小图不走此路（点按引用卡仍走 onQuoteEntry 打开被引用日记）。
+    var onTapImages: (([String], Int, CGRect?, UIImage?) -> Void)?
+    // 时间线卡片 ⋯ 菜单钮（2026-10-29 改版）：卡片顶行右端（meta 行末），
+    // 官方 icon_more 横向三点 21pt 灰色，44pt 热区由 BearyHit44Button 的 28 帧扩后保证；
+    // 点开菜单：编辑内容／删除（原 meta 行末地球切换钮与右下角删除钮均已摘除，
+    // 删除走菜单“删除”，回调与原按钮同一路）。
+    private let moreButton = BearyHit44Button(type: .custom)
+    var onMoreEntry: ((Entry, UIView) -> Void)?
+    /// 标签 chip 点按：容器接线（统一标签路由 presentTagPage）。
+    var onTagTapped: ((String) -> Void)?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        backgroundColor = BearyColors.bg
+        contentView.backgroundColor = BearyColors.bg
+
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        // 2026-10-31 对称分割线式：#254 卡片外框整组去掉——无边线、无阴影、
+        // 无圆角，底色即页面底（bg），行间分隔只靠底缘的 dividerView 横线
+        // （线宽 0.5pt、线色 BearyColors.line 动态色，浅 #dbdbdb／深 #3a3a40，
+        // 深浅切换自动跟随，无需手动重刷）。
+        cardView.backgroundColor = BearyColors.bg
+        cardView.layer.borderWidth = 0
+        cardView.layer.cornerRadius = 0
+        cardView.layer.masksToBounds = true
+
+        // 8-3：meta 时间（正文类）走 scaledFont + adjusts。
+        timeLabel.font = BearyDynamicType.secondaryFont()
+        timeLabel.adjustsFontForContentSizeCategory = true
+        timeLabel.textColor = BearyColors.gray
+        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // 6A pill 左 packed：时间横向抗拉伸同样提到 required，否则时间会吸 slack。
+        timeLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        // 8-3：天气（正文类）走 scaledFont + adjusts。
+        weatherLabel.font = BearyDynamicType.secondaryFont()
+        weatherLabel.adjustsFontForContentSizeCategory = true
+        weatherLabel.textColor = BearyColors.gray
+        // 2026-10-28 Li 定：天气文字一律单行（多行换行会把两字词挤成竖排）；空间不足时由写给（单行截断）承接挤压，时间不动。
+        weatherLabel.numberOfLines = 1
+        weatherLabel.lineBreakMode = .byTruncatingTail
+        weatherLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        // 底行天气文案默认隐藏（configure 有天气时才显；见 G1-06）。
+        weatherLabel.isHidden = true
+        // 112 视觉扫查：同行时间/天气均已走 scaledFont（见上方 8-3），@ 行此前独漏；
+        // 默认档仍为 12 粗体，仅跟随系统字号，170 上限与单行截断口径不动。
+        recipientLabel.font = BearyDynamicType.smallBoldFont()
+        recipientLabel.adjustsFontForContentSizeCategory = true
+        recipientLabel.textColor = BearyColors.ink
+        // B-G12 (web .tl-to): max-width 170 + single-line ellipsis, never wrap.
+        recipientLabel.numberOfLines = 1
+        recipientLabel.lineBreakMode = .byTruncatingTail
+        recipientLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        recipientLabel.setContentHuggingPriority(.required, for: .horizontal)
+        recipientLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 170).isActive = true
+
+        metaStack.translatesAutoresizingMaskIntoConstraints = false
+        metaStack.axis = .horizontal
+        metaStack.spacing = 8
+        metaStack.alignment = .center
+
+        contentLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentLabel.font = BearyDynamicType.diaryBodyFont()
+        contentLabel.adjustsFontForContentSizeCategory = true
+        contentLabel.textColor = BearyColors.ink
+        contentLabel.numberOfLines = 0
+        contentLabel.lineBreakMode = .byCharWrapping
+        // 2026-12-05 三套审查 L-02：标点避头尾——“。”等标点不再单独占一行成孤字（卡片同款）。
+        contentLabel.lineBreakStrategy = .pushOut
+        contentLabel.attributedText = nil
+
+        thumbsScrollView.translatesAutoresizingMaskIntoConstraints = false
+        thumbsScrollView.showsHorizontalScrollIndicator = false
+        thumbsScrollView.delaysContentTouches = false
+        thumbsScrollView.delegate = self
+        thumbsStack.translatesAutoresizingMaskIntoConstraints = false
+        thumbsStack.axis = .horizontal
+        // 主图条：网页 tl-item grabrow / 广场卡口径——216 高、间距 8、圆角 12、
+        // 按宽高比定宽（见 configure 内 timelineStripWidth），不再是 74 方块。
+        thumbsStack.spacing = 8
+        thumbsScrollView.addSubview(thumbsStack)
+        NSLayoutConstraint.activate([
+            thumbsStack.topAnchor.constraint(equalTo: thumbsScrollView.topAnchor),
+            thumbsStack.leadingAnchor.constraint(equalTo: thumbsScrollView.leadingAnchor),
+            thumbsStack.trailingAnchor.constraint(equalTo: thumbsScrollView.trailingAnchor),
+            thumbsStack.bottomAnchor.constraint(equalTo: thumbsScrollView.bottomAnchor),
+            thumbsStack.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
+        ])
+
+        footStack.translatesAutoresizingMaskIntoConstraints = false
+        footStack.axis = .horizontal
+        footStack.spacing = 16
+        footStack.alignment = .center
+
+        timelineLineView.translatesAutoresizingMaskIntoConstraints = false
+        timelineLineView.backgroundColor = BearyColors.line
+        dotRingView.translatesAutoresizingMaskIntoConstraints = false
+        dotRingView.backgroundColor = BearyColors.line
+        dotRingView.layer.masksToBounds = true
+        dotView.translatesAutoresizingMaskIntoConstraints = false
+        dotView.layer.masksToBounds = true
+
+        quoteCard.translatesAutoresizingMaskIntoConstraints = false
+        // 点按走共享卡 onTapped（卡片手势 + 来源行按钮同一路）；gone/locked
+        // 不导航的守卫仍在 quoteTapped 内，不凭渲染快照放行。
+        quoteCard.onTapped = { [weak self] in self?.quoteTapped() }
+        quoteCard.onExpansionChanged = { [weak self] in self?.notifyQuoteExpanded() }
+        moreButton.translatesAutoresizingMaskIntoConstraints = false
+        // 2026-10-29 改版：⋯ 菜单钮接替原 meta 行末地球钮的位置，
+        // 21pt 灰色图标、28×28 帧（BearyHit44Button 扩后热区仍 44）。
+        if let moreImage = BearyIconImages.image(named: "icon_more", pointSize: 24) {
+            moreButton.setImage(moreImage, for: .normal)
+        }
+        moreButton.tintColor = BearyColors.gray
+        moreButton.imageView?.contentMode = .scaleAspectFit
+        moreButton.accessibilityLabel = "更多操作"
+        moreButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        moreButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
+        moreButton.bearyAddPressFeedback()
+
+        // 批 E 补漏：位置行落点 = 图片条 → 引用卡 → 位置行 → 足行（操作行一带），与卡片
+        // “图片条之后、操作行之前”同序；图片条后的动态间距（configure 内按有图
+        // 9 / 无图 0）现为图片条→引用卡间距，位置行隐藏时栈自动塌掉不留空行。
+        let cardStack = UIStackView(arrangedSubviews: [pinRow, metaStack, titleLabel, contentLabel, thumbsScrollView, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
+        cardStack.translatesAutoresizingMaskIntoConstraints = false
+        cardStack.axis = .vertical
+        cardStack.spacing = 0
+        // 时间行→正文 0：28pt 高的时间行已把 13pt 时间字垂直居中，时间字下方
+        // 自带约 9pt 留白，这 9pt 即充当 meta→正文间距；再加 12pt 栈间距是
+        // 时间行→正文空白三段之一。
+        cardStack.setCustomSpacing(6, after: pinRow)
+        cardStack.setCustomSpacing(0, after: metaStack)
+        // 标题→正文 6（2026-11-05 ChatGPT 间距跟进，与卡片/详情一致，#904 为 4）。
+        cardStack.setCustomSpacing(6, after: titleLabel)
+        cardStack.setCustomSpacing(14, after: contentLabel)
+        cardStack.setCustomSpacing(12, after: thumbsScrollView)
+        cardStack.setCustomSpacing(12, after: carouselDotsView)
+        // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
+        cardStack.setCustomSpacing(12, after: inlineGridView)
+        cardStack.setCustomSpacing(12, after: quoteCard)
+        cardStack.setCustomSpacing(14, after: timelineLocationStack)
+        cardStack.setCustomSpacing(12, after: footStack)
+        cardStackReference = cardStack
+        cardView.addSubview(cardStack)
+        contentView.addSubview(cardView)
+        contentView.addSubview(dividerView)
+        contentView.addSubview(timelineLineView)
+        contentView.addSubview(dotRingView)
+        contentView.addSubview(dotView)
+        dotSizeConstraint = dotView.widthAnchor.constraint(equalToConstant: 14)
+        dotRingSizeConstraint = dotRingView.widthAnchor.constraint(equalToConstant: 17)
+        dotCenterYConstraint = dotView.centerYAnchor.constraint(equalTo: metaStack.centerYAnchor)
+        timelineLineTopConstraint = timelineLineView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 0)
+        timelineLineBottomConstraint = timelineLineView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8)
+        NSLayoutConstraint.activate([
+            timelineLineView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 11),
+            timelineLineView.widthAnchor.constraint(equalToConstant: 2),
+            dotRingView.centerXAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
+            dotRingView.centerYAnchor.constraint(equalTo: dotView.centerYAnchor),
+            dotView.centerXAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
+        ])
+        // 可选约束逐条激活（不可直接放进 activate 数组，类型不匹配）。
+        dotCenterYConstraint?.isActive = true
+        timelineLineTopConstraint?.isActive = true
+        timelineLineBottomConstraint?.isActive = true
+        dotSizeConstraint?.isActive = true
+        dotRingSizeConstraint?.isActive = true
+        dotView.heightAnchor.constraint(equalTo: dotView.widthAnchor).isActive = true
+        dotRingView.heightAnchor.constraint(equalTo: dotRingView.widthAnchor).isActive = true
+        NSLayoutConstraint.activate([
+            // 对称分割线式：内容列上下 6 / 8、左右 36 / 16 不动（现行时间线口径，
+            // 115 批：内容到底线顶留白由 20pt 改 12pt（与首页 12pt 对齐），只改栈底
+            // 14 → 6：内容到底线顶留白 = 栈底 6 + 列底 8 − 线高 1 = 13pt（线改细后 +1）；
+            // 分割线钉 cell 底缘、
+            // 只定左右与高，不参与行高计算（行高仍由内容列底缘 -8 定）。
+            // 分割线左右留白各 36pt 对称：左 36 = 内容列左缘（竖线轨道留出，
+            // 绝不碰竖线与圆点），右 -36（#251 右到屏边那支不再保留）；
+            // 每行底缘都留线（含同日末行——组间分隔同样靠它，见预览 §2）。
+            cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 36),
+            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+            dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 36),
+            dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -36),
+            dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            dividerView.heightAnchor.constraint(equalToConstant: 0.5),
+            cardStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 14),
+            cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
+            cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
+            cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -6),
+        ])
+        // 批 E 补漏：位置图标固定 13（详情同款），不靠图片固有尺寸撑行高。
+        NSLayoutConstraint.activate([
+            timelineLocationIconView.widthAnchor.constraint(equalToConstant: 13),
+            timelineLocationIconView.heightAnchor.constraint(equalToConstant: 13),
+        ])
+        // 无图时把图片条高度约束压到 0（只靠 hidden 不够：显式高度约束仍会撑开 stack）。
+        thumbsHeightConstraint = thumbsScrollView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height)
+        thumbsHeightConstraint?.isActive = true
+        installImageStripPinch()
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    /// 审计-时间线：320pt 下天气/心情行隐藏为已知取舍（有意降级，非 bug），不另做双行搬运。
+    /// 2-1 降级（不折行）：metaStack 是单行横向 UIStackView，本身无换行
+    /// 能力；改双行需按实测宽在布局时搬运天气/心情行，复用 + 旋转下
+    /// 易震荡且本机无法验真机，故按简报降级为窄屏隐藏。窄屏判定用
+    /// meta 实测宽 < 260（卡片左右各 16 内边距：320 屏 meta 约 236、
+    /// 375 屏约 291，阈值卡在两者之间；iPad 600 居中列远高于阈值，
+    /// 永不触发）。窄屏只藏天气/心情行，时间 + pill + 写给全保；
+    /// 宽屏/旋转回宽时恢复显示。只改 isHidden（栈自动排除隐藏项），
+    /// 不改约束、不碰滚动回调；isHidden 不变时不重复写，避免布局循环。
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
+        imageCarousel.syncLayout()
+        // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
+        refreshGIFOverlays()
+        // 虚线边框不再在此手工重画 path：BearyDashedBorderView 自身按
+        // 约束后的 cardView bounds 重画，引用卡进栈后框高自动跟上。
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // 离屏即停播（cell 复用池离树时动画不空转）；入窗后刷新（可见才播）。
+        let visible = window != nil
+        bodyGIFOverlay.setVisible(visible)
+        titleGIFOverlay.setVisible(visible)
+        if visible { refreshGIFOverlays() }
+    }
+
+    /// 内联 GIF 覆盖层刷新：正文/标题各配一个，label 宽变或文本重建后
+    /// 跟帧刷新；长按回 fullKey（按 rand 在 entry.images 里找回）。
+    private func refreshGIFOverlays() {
+        let keys = currentEntry?.images ?? []
+        bodyGIFOverlay.attach(
+            to: contentLabel,
+            gifKeys: keys,
+            onLongPressGIF: { [weak self] rand in
+                guard let self = self,
+                      let fullKey = BearyGIF.fullKey(for: rand, in: self.currentEntry?.images ?? []) else { return }
+                BearyGIFAddPresenter.presentAddGIF(from: self, fullKey: fullKey)
+            }
+        )
+        titleGIFOverlay.attach(
+            to: titleLabel,
+            gifKeys: keys,
+            onLongPressGIF: { [weak self] rand in
+                guard let self = self,
+                      let fullKey = BearyGIF.fullKey(for: rand, in: self.currentEntry?.images ?? []) else { return }
+                BearyGIFAddPresenter.presentAddGIF(from: self, fullKey: fullKey)
+            }
+        )
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // 对称分割线式：内容列底色与分割线均走动态色（bg / line），
+        // 深浅切换自动跟随，无外框 chrome 可刷。
+        timelineLineView.backgroundColor = BearyColors.line
+        dotRingView.backgroundColor = BearyColors.line
+        // C1：圆点边框按当前态重设（统一蓝边；可见性已删，不再按公开态分色），
+        // 不得无条件写 bg（否则主题切换后蓝圈变隐形）。
+        if currentEntry != nil {
+            dotView.backgroundColor = BearyColors.bg
+            dotView.layer.bearyDynamicBorderColor = BearyColors.blue
+        } else {
+            dotView.layer.bearyDynamicBorderColor = BearyColors.bg
+        }
+    }
+
+    /// 2026-11-14 Li 定：点按／长按不再给内容列变色——原 U14 的
+    /// setHighlighted（高亮时 cardView 改 surface2）已删；点按仍进详情
+    /// （didSelectRowAt 不动），定位落点闪一下走 flashHighlight（不动）。
+
+    /// E3：天气标播 Lottie（共享 BearyWeatherLottie，卡片／详情同款；
+    /// 映射走 BearyText.weatherLottieKey，night→moon）。
+    /// 2026-12-08 Li 定全站统一彩色动图：configure 逐行调用，所有带天气的行都播；
+    /// 落点时再调一次只重播（同 key 覆盖层不重建）。覆盖层贴在 14px 天气图标上，
+    /// 停播摘层即回到底层静态图。
+    func playWeatherLottie() {
+        guard let iconView = weatherIconView else {
+            stopWeatherLottie()
+            return
+        }
+        BearyWeatherLottie.play(weatherKey: currentEntry?.weather, iconView: iconView, overlay: &weatherEmoteView)
+    }
+
+    /// E3：停播天气 Lottie 并摘掉覆盖层。复用、重配、滑出可视区
+    /// （播放器离窗自停 + 复用/重配摘层）时均走此路。
+    func stopWeatherLottie() {
+        BearyWeatherLottie.stop(overlay: &weatherEmoteView)
+    }
+
+    /// 6A 定位高亮：内容列 surface2 闪一下再回 bg（减动效下只滚动不闪）。
+    /// 复用安全：prepareForReuse 已复位 bg；完成时再核对仍是同一篇才复位。
+    func flashHighlight() {
+        guard UIAccessibility.isReduceMotionEnabled == false else { return }
+        let flashedId = currentEntry?.id
+        cardView.backgroundColor = BearyColors.surface2
+        UIView.animate(withDuration: 0.6, delay: 0.5, options: [], animations: {
+            self.cardView.backgroundColor = BearyColors.bg
+        }, completion: { _ in
+            if self.currentEntry?.id == flashedId {
+                self.cardView.backgroundColor = BearyColors.bg
+            }
+        })
+    }
+
+    /// 第 14 项 B + 2026-10-31 Li 定（同日竖线不要断）：按行在日组内的位置
+    /// 定竖线边距，同日各篇之间竖线连续贯通——首行 top 0（线顶抵 cell 顶缘，
+    /// 组头与首行之间不留缺口）、中间行 top/bottom 均为 0（相邻行的线在
+    /// cell 交界处恰好相接）、末行 bottom -8（线停在组头之前，跨日组间
+    /// 断开是分组本身、组头处不穿头，不是同日断线）；单行组 top 0、bottom -8。
+    /// VC 在 cellForRowAt 设定，复用前 prepareForReuse 复位为 0/-8，
+    /// 防中间行状态漏到单行组；分页追加时 updateChrome 重刷可见行边距，
+    /// 旧末行改回中间行 0/0，组内恢复通长。
+    /// isFirstInDay 保留供调用方语义（顶边现已恒为 0，不再按首行区分）。
+    func setTimelineLineEdges(isFirstInDay: Bool, isLastInDay: Bool) {
+        timelineLineTopConstraint?.constant = 0
+        timelineLineBottomConstraint?.constant = isLastInDay ? -8 : 0
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        // 审计-时间线：复用前清全部行回调，防旧回调串到下一行（间接持有链未证实，清回调本身是安全小修）；
+        // VC 侧新回调在 cellForRowAt 重设，闭包本身已是 [weak self]（见 cellForRowAt 与日历卡接线）。
+        onEditEntry = nil
+        onDeleteEntry = nil
+        onQuoteEntry = nil
+        onMoreEntry = nil
+        onTagTapped = nil
+        onTapImages = nil
+        inlineGridView.configure(imageKeys: [])
+        inlineGridView.isHidden = true
+        resetImageStripPinch()
+        // 内联 GIF 覆盖层复用时清理（动画停播、图层摘掉，防串位到下一行）。
+        bodyGIFOverlay.clear()
+        titleGIFOverlay.clear()
+        stopWeatherLottie()
+        weatherIconView = nil
+        // 80 包 A4/A2-3④：错峰改 cell.alpha/transform，对称复位，防复用残留。
+        alpha = 1
+        transform = .identity
+        setTimelineLineEdges(isFirstInDay: true, isLastInDay: true)
+        currentEntry = nil
+        titleLabel.text = nil
+        titleLabel.isHidden = true
+        // 批 E 补漏：位置行复用复位，防上一行位置串到下一行无定位日记（#252 口径保留）。
+        timelineLocationStack.isHidden = true
+        timelineLocationLabel.text = nil
+        // 标签行复用复位，防上一行标签串到下一行无标签日记（与位置行同款口径）。
+        timelineTagsScrollView.isHidden = true
+        timelineTagsScrollViewHeightConstraint.isActive = false
+        for view in timelineTagsStack.arrangedSubviews {
+            timelineTagsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        // 对称分割线式复位：内容列回页面底 bg、无实线边；
+        // 分割线是静态约束 + 动态线色，无需复位。
+        cardView.backgroundColor = BearyColors.bg
+        cardView.layer.borderWidth = 0
+        quoteCard.clear()
+        quoteCard.isHidden = true
+        imageCarousel.deactivate(scrollView: thumbsScrollView)
+        for imageView in thumbImageViews {
+            imageView.bearySetImage(url: nil)
+            imageView.removeFromSuperview()
+        }
+        thumbImageViews = []
+        thumbWidthConstraints = []
+        for arranged in footStack.arrangedSubviews {
+            footStack.removeArrangedSubview(arranged)
+            arranged.removeFromSuperview()
+        }
+        for arranged in metaStack.arrangedSubviews {
+            metaStack.removeArrangedSubview(arranged)
+            arranged.removeFromSuperview()
+        }
+        // 底行天气复位（G1-06）：图标＋文案默认藏，configure 有天气时才显。
+        bottomWeatherIconView.isHidden = true
+        bottomWeatherIconView.image = nil
+        weatherLabel.isHidden = true
+        weatherLabel.text = nil
+    }
+
+    /// 批 E 补漏：时间线位置行刷新，卡片 refreshLocationRow 同款口径
+    /// （display 返回 nil 时整组隐藏，不留空行；公开篇作者本人也只看区级，不再附提示行；
+    /// 非公开篇作者本人看精确名；他人只到区级、无区级不显示）。
+    /// 位置行刷新走 BearyBottomRow 共享 helper（第十六批第 2 条，卡片／详情同款）；
+    /// 时间线是简化变体：无 0.18s 局部过渡（applyResolvedLine 传 animateTransition: false）、
+    /// 无底行显隐联动（updateVisibility 只做本行显隐＋间距 0／14 直设）。
+    /// 底行（2026-11-11 定版）：位置左＋天气右；无地址时天气顶到左边缘
+    /// （地址组同藏）；两者皆无才整组隐藏（间距归零），其一在即显示。
+    private func refreshTimelineLocationRow(entry: Entry) {
+        guard BearyBottomRow.refreshLocationRow(entry: entry, locationLabel: timelineLocationLabel, updateVisibility: { self.updateTimelineLocationVisibility() }) else { return }
+        // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
+        // 复用守卫以 currentEntry 为准（configure 已先赋值；复用后旧回调凭 id 不符丢弃）。
+        let entryId = entry.id
+        BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
+            guard let self = self, let resolved = resolved, self.currentEntry?.id == entryId else { return }
+            BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.timelineLocationLabel, locationLineRow: self.timelineLocationStack, updateVisibility: { self.updateTimelineLocationVisibility() }, animateTransition: false)
+        }
+    }
+
+    /// 标签行刷新（卡片 refreshTagsRow 同款口径）：无标签（nil 或空组）时
+    /// 整行隐藏、不占位；有标签时每枚 chip 显示“#标签”，点按走 onTagTapped。
+    private func refreshTagsRow(entry: Entry) {
+        for view in timelineTagsStack.arrangedSubviews {
+            timelineTagsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        guard let tags = entry.tags, !tags.isEmpty else {
+            timelineTagsScrollView.isHidden = true
+            timelineTagsScrollViewHeightConstraint.isActive = false
+            cardStackReference?.setCustomSpacing(0, after: timelineTagsScrollView)
+            return
+        }
+        let chipHeight: CGFloat = 28
+        for tag in tags {
+            let chip = BearyTagChip.make(
+                tag: tag,
+                cornerRadius: 14, // beary-lint: allow
+                contentInsets: UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10), // beary-lint: allow
+                target: self,
+                action: #selector(timelineTagChipTapped(_:))
+            )
+            chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
+            chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
+            timelineTagsStack.addArrangedSubview(chip)
+        }
+        timelineTagsScrollView.isHidden = false
+        timelineTagsScrollViewHeightConstraint.isActive = true
+        cardStackReference?.setCustomSpacing(14, after: timelineTagsScrollView)
+    }
+
+    @objc private func timelineTagChipTapped(_ sender: UIButton) {
+        guard let title = sender.title(for: .normal) else { return }
+        let tag = title.hasPrefix("#") ? String(title.dropFirst()) : title
+        onTagTapped?(tag)
+    }
+
+    /// 时间线位置行显隐（共享 helper 的 updateVisibility 闭包）：
+    /// 有行文即显、无行文整组隐藏；隐藏时其后间距置 0、可见时恢复 14，直设无过渡。
+    /// （与标题行同款口径；不归零会多 14pt，与 :1144 注释「栈自动塌掉不留空行」相左，
+    /// 以卡片 126 真机实测为准；14 是 #1250 定版，与卡片/详情对齐。）
+    /// 2026-11-11 定版：无地址时天气顶到左边缘——地址组（图标＋文案＋中段
+    /// spacer）随无行文同藏，天气组贴左；有地址时位置左＋天气右。
+    /// （2026-12-06 Li 报：无定位的日记底行只剩一个定位小图标、地址空白——
+    ///  G1-06“天气无位置时仍顶右”口径下图标常驻，改回 11-11 口径。）
+    private func updateTimelineLocationVisibility() {
+        let hasLocation = !(timelineLocationLabel.text ?? "").isEmpty
+        let hasWeather = !bottomWeatherIconView.isHidden
+        timelineLocationIconView.isHidden = !hasLocation
+        timelineLocationLabel.isHidden = !hasLocation
+        bottomWeatherSpacer.isHidden = !hasLocation
+        let hidden = !hasLocation && !hasWeather
+        timelineLocationStack.isHidden = hidden
+        cardStackReference?.setCustomSpacing(hidden ? 0 : 14, after: timelineLocationStack)
+    }
+
+    /// 主图条定宽：广场卡 stripWidth 同口径（网页 stripW）——0.55–2.22 倍高夹取，
+    /// 无尺寸老图默认 280。仅时间线主图条用；引用卡 74 小图不走此路。
+    private func timelineStripWidth(forKey key: String, dims: [String: [Int]]?, height: CGFloat) -> CGFloat {
+        if let dims = dims, let d = dims[key], d.count >= 2, d[0] > 0, d[1] > 0 {
+            let raw = height * CGFloat(d[0]) / CGFloat(d[1])
+            let low = height * 0.55
+            let high = height * 2.22
+            return round(max(low, min(high, raw)))
+        }
+        return 280
+    }
+
+    /// 图片条捏合拼图（#429 卡片/详情同款口径）：双指捏合把间距 8 → 0、圆角 12 → 0
+    /// （图贴在一起且无圆角），张开恢复 8 / 12。只动 thumbsStack.spacing 与缩略图圆角，
+    /// 不动图宽/高，不缩放单张图。状态机见共享 BearyImageStripPinch（BearyDiaryCardCell.swift）。
+    private let stripPinch = BearyImageStripPinch()
+
+    private func installImageStripPinch() {
+        stripPinch.install(target: self, action: #selector(imageStripPinched(_:)), delegate: self, on: thumbsScrollView)
+    }
+
+    /// 捏合跟手圆角（共享状态机入口）。
+    private func applyImageStripCornerRadius(progress: CGFloat) {
+        stripPinch.applyCornerRadius(thumbImageViews, progress: progress)
+    }
+
+    @objc private func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
+        // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。
+        guard !imageCarousel.isActive else { return }
+        stripPinch.handle(gesture, slots: thumbImageViews, stack: thumbsStack, scrollView: thumbsScrollView, visibleCount: thumbImageViews.count, settleDuration: BearyMotion.normal)
+    }
+
+    private func resetImageStripPinch() {
+        stripPinch.reset(slots: thumbImageViews, stack: thumbsStack, scrollView: thumbsScrollView)
+    }
+
+    /// C4：时间线引用占位/来源行已并入公共 BearyQuoteCardView（showGone /
+    /// configure 来源行）；自绘 timelineSourceTitle / applyTimelinePlaceholder
+    /// 一并删除，不再另维护一套。
+
+    func configure(entry: Entry) {
+        stopWeatherLottie()
+        weatherIconView = nil
+        currentEntry = entry
+        pinRow.isHidden = !entry.isPinned
+        for arranged in metaStack.arrangedSubviews {
+            metaStack.removeArrangedSubview(arranged)
+            arranged.removeFromSuperview()
+        }
+        if let createdMs = entry.createdAt {
+            // 日记时间（2026-12-06 Li 定，改 11-30 口径的单点）：时间线行内 meta 改显示
+            // 创建时分（分区头已有日期，行内日期重复）；时区仍按日记 IANA 时区，
+            // 格式走既有 timeStringPadded（中文 HH:mm、英文模板 jmm 如 9:20 PM）。
+            // 时间线按日分组，meta 行以时间开头（13 号灰字）。
+            timeLabel.text = BearyLocalizedDate.timeStringPadded(from: Date(millisecondsSince1970: createdMs), timeZone: entry.diaryTimeZone)
+        } else {
+            timeLabel.text = ""
+        }
+        metaStack.addArrangedSubview(timeLabel)
+        // 竖线圆点统一口径（9pt 空心 + 12pt 环，蓝边）。
+        dotSizeConstraint?.constant = 9
+        dotRingSizeConstraint?.constant = 12
+        dotView.backgroundColor = BearyColors.bg
+        dotView.layer.borderWidth = 2.5
+        dotView.layer.bearyDynamicBorderColor = BearyColors.blue
+        dotView.layer.cornerRadius = 4.5 // beary-lint: allow — 圆点 9pt 直径的一半，几何必需值
+        dotRingView.isHidden = true
+        // 对称分割线式：内容列无实线边。
+        cardView.layer.borderWidth = 0
+        // 展示审计 G1-06（规范 v28 §九表）：meta 行只留时间＋•••；
+        // 天气并回底行右端（位置左＋天气右）；底层静态 icon_wx_* 图作回退，
+        // 上面盖彩色 Lottie 层（2026-12-08 Li 定全站统一彩色动图：逐行播，
+        // 不再只落点行播）；心情行整段删除——心情只在正文内联出现，不再单独占一行。
+        if let weatherKey = entry.weather, let weatherName = BearyText.weatherNames[weatherKey] {
+            weatherLabel.text = weatherName
+            if let weatherImage = BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weatherKey))", pointSize: 14) {
+                bottomWeatherIconView.image = weatherImage
+                bottomWeatherIconView.isHidden = false
+                weatherLabel.isHidden = false
+                // 本图标即 Lottie 锚点：逐行播彩色动图（同 key 覆盖层只重播、不重建；
+                // 解析中／失败时仍显底层静态图，不留空白）。
+                self.weatherIconView = bottomWeatherIconView
+                playWeatherLottie()
+            } else {
+                bottomWeatherIconView.isHidden = true
+                weatherLabel.isHidden = true
+            }
+        } else {
+            bottomWeatherIconView.isHidden = true
+            weatherLabel.isHidden = true
+        }
+        if let mentionedName = entry.mentionedName, !mentionedName.isEmpty {
+            // 32 注销口径：被 @ 者已注销时显“@已注销用户”。
+            recipientLabel.text = "@\(bearyDeletedAuthorDisplayName(mentionedName) ?? mentionedName)"
+            metaStack.addArrangedSubview(recipientLabel)
+        }
+        // 6A pill 左 packed：行末 defaultLow 吸宽 spacer（足行 footSpacer 同款口径），
+        // 是 meta 行唯一低抗拉伸项，独吞全部 slack，整行左 packed、pill 永远紧贴时间。
+        // configure 开头与 prepareForReuse 的全清循环会一并移除，不叠加。
+        let metaSpacer = UIView()
+        metaSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        metaSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        metaStack.addArrangedSubview(metaSpacer)
+        // 2026-10-29 改版：⋯ 菜单钮在卡片顶行右端——meta 行末 spacer 之后追加，
+        // 即顶到右端（原地球钮已摘除，位置由 ⋯ 接替；时间线行均为本人行，菜单常驻）。
+        metaStack.addArrangedSubview(moreButton)
+        // 8-13 保留 1.75（不统一 1.6）：网页版时间线正文 .tl-text 即
+        // 16.5px/1.75（worker.js 前端快照 :435，2026-10-27 版，与本行
+        // 16.5/1.75 同值；首页卡片 1.6 是另一口径，不混用）。
+        // lineSpacing 代替 lineHeightMultiple：行距 pitch 与 1.75 倍同值
+        // （19.1＋14.3＝33.4pt），但只加行间距离、不垫首行顶——
+        // lineHeightMultiple 会在首行顶上垫约 17pt，是时间行→正文空白三段之一。
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = BearyDynamicType.diaryBodyFont().lineHeight * 0.75
+        paragraph.lineBreakMode = .byCharWrapping
+        // 2026-12-05 三套审查 L-02：标点避头尾（卡片 attributedBody 同款）。
+        paragraph.lineBreakStrategy = .pushOut
+        let body = entry.content ?? ""
+        // 审计 P2-12：标题行（卡片同款，空标题不占位；stack 里隐藏行不占高）。
+        let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        titleLabel.isHidden = trimmedTitle.isEmpty
+        // 标题隐藏时其后间距置 0，正文直接贴头行间距（卡片／详情同款口径；
+        // UIStackView 会把 setCustomSpacing 的值算在隐藏行之后，不归零会多 6pt）。
+        cardStackReference?.setCustomSpacing(trimmedTitle.isEmpty ? 0 : 6, after: titleLabel)
+        // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2，与卡片/详情同口径。
+        contentLabel.attributedText = BearyText.inlineAttributedText(from: body, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        // TL-3 引用卡（C4 起复用公共 BearyQuoteCardView，不再自绘）：
+        // 引用日记在时间线里必须有痕迹，卡内附 42px 引用缩略图行，无图不占位。
+        // B-G2 (privacy, server fields first): Quote.gone/locked ARE decoded
+        // (BearyAPI.swift); read them before any heuristic - gone -> deleted state,
+        // locked -> locked state, neither leaks body/images, neither is tappable.
+        // Missing fields fall back to the old heuristic. A visibility gate also applies:
+        // a non-public quote on someone else's entry never shows body, even if the
+        // server passed body through (fail-closed, see below).
+        // 判定顺序与旧自绘卡一字不动，只把渲染交给公共卡：占位一律 showGone
+        // （点按由公共卡 isGoneState 拦住，allowGoneTap 保持 false，与旧禁用按钮
+        // 等价）；正常态走 configure（来源行 12、正文 13.5 限 3 行可展开、图标 15、
+        // 缩略图池化，均为公共卡口径）。占位文案一字不动。
+        quoteCard.clear()
+        quoteCard.isHidden = true
+        if entry.quote == nil, entry.quoteId != nil {
+            quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+            quoteCard.isHidden = false
+        } else if let quote = entry.quote {
+            // 引用判定走 BearyQuoteGate 共享判定表（详情／卡片同一份顺序）。
+            let quoteBody = (quote.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            switch BearyQuoteGate.quoteVisibility(quote: quote) {
+            case .deleted:
+                quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+                quoteCard.isHidden = false
+            case .lockedPlaceholder(let locked):
+                let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: locked, visibility: quote.visibility)
+                quoteCard.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt)
+                quoteCard.isHidden = false
+            case .full:
+                // 正常态：缩略图门控与旧自绘卡 F2 一致——仅当前有效公开引用或 viewer
+                // 是被引作者时出图（allowThumbs），无图不占位；池化由公共卡内做。
+                quoteCard.configure(
+                    authorName: quote.authorName ?? "",
+                    authorAvatar: quote.authorAvatar,
+                    content: quoteBody,
+                    images: quote.images ?? [],
+                    dims: quote.imgDims,
+                    createdAt: quote.createdAt,
+                    allowThumbs: quote.isEffectivelyPublic || BearyQuoteGate.sourceIsMine(quote: quote),
+                    authorHandle: quote.authorHandle,
+                    sourceTappable: true,
+                    quoteId: quote.id
+                )
+                quoteCard.isHidden = false
+            }
+        }
+        // 内联图不进缩略图条（与卡片/详情同款：已插进正文/标题里播，
+        // 再进图条会同一张图出现两次）；图条只放照片。
+        let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
+        resetImageStripPinch()
+        // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
+        // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
+        // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
+        let useGrid = BearyImageLayout.current == .grid && imageKeys.count > 1
+        let useCarousel = BearyImageLayout.current == .carousel && imageKeys.count > 1
+        inlineGridView.isHidden = !useGrid
+        thumbsScrollView.isHidden = useGrid || imageKeys.isEmpty
+        thumbsHeightConstraint?.constant = (useGrid || imageKeys.isEmpty) ? 0 : BearyImageStrip.height
+        // 轮播档：图片条→圆点行 8、圆点行→引用卡 12；其余档图片条→引用卡仍 12。
+        cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : (useCarousel ? BearyImageCarousel.dotsTopSpacing : 12), after: thumbsScrollView)
+        cardStackReference?.setCustomSpacing(BearySpace.md, after: carouselDotsView)
+        for (thumbIndex, key) in (useGrid ? [] : imageKeys).enumerated() {
+            let imageView = UIImageView()
+            imageView.translatesAutoresizingMaskIntoConstraints = false
+            imageView.contentMode = .scaleAspectFill
+            imageView.clipsToBounds = true
+            imageView.layer.cornerRadius = BearyCorners.single
+            imageView.backgroundColor = BearyColors.surface2
+            // N7：主图条点按接灯箱（UIImageView 默认不接收触摸，必须显式开启；
+            // 手势会截获此次点按，行点按进详情不再触发）。tag 记下标，
+            // didTapThumb 再从 currentEntry 重算 keys（与本循环同一过滤口径）。
+            imageView.isUserInteractionEnabled = true
+            imageView.tag = thumbIndex
+            imageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(didTapThumb(_:))))
+            thumbsStack.addArrangedSubview(imageView)
+            // 216 图片条：宽按原图宽高比定（广场 bearyStripWidth 同口径），高固定 216；
+            // 轮播档槽宽＝条宽（未落位先按条宽估，layoutSubviews 里同步）。
+            let strip = bearyStripWidth(forKey: key, dims: entry.imgDims, height: BearyImageStrip.height)
+            let pageWidth = thumbsScrollView.bounds.width
+            let slotWidth = useCarousel ? (pageWidth > 0 ? pageWidth : strip) : strip
+            let widthConstraint = imageView.widthAnchor.constraint(equalToConstant: slotWidth)
+            thumbWidthConstraints.append(widthConstraint)
+            NSLayoutConstraint.activate([
+                widthConstraint,
+                imageView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
+            ])
+            thumbImageViews.append(imageView)
+            // 审计 P2-14：主图条补广场同款失败重试钮（居中 28pt 圆盘，失败时亮；
+            // 复用时 imageView 连同重试钮一并移除，无残留）。
+            let thumbRetry = bearyFeedRetryButton(target: self, action: #selector(timelineThumbRetryTapped(_:)))
+            imageView.addSubview(thumbRetry)
+            NSLayoutConstraint.activate([
+                thumbRetry.centerXAnchor.constraint(equalTo: imageView.centerXAnchor),
+                thumbRetry.centerYAnchor.constraint(equalTo: imageView.centerYAnchor),
+                thumbRetry.widthAnchor.constraint(equalToConstant: 28),
+                thumbRetry.heightAnchor.constraint(equalToConstant: 28),
+            ])
+            // 卡片糊同款：时间线条也是 216 高，直接走全尺寸图（缩略图 480px 在 3× 机上要拉大到 1438px）。
+            // 流量节省程序开、或当前网络是弱网档、或高画质图片设置不允许
+            // 在当前网络拉原图时只加载缩略图；blurUp 也随之关掉（否则
+            // blurUp 会接着拉原图）；「关闭」档点开大图也不拉原图。
+            if let url = BearyImageURLs.imageURL(key: key, thumb: BearyConnectivity.shouldLoadThumbnailOnly) {
+                bearyFeedLoadImage(into: imageView, url: url, retryButton: thumbRetry, downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly)
+            }
+        }
+        // 轮播档：条改整页滚动、槽间距 0；横列档：整页滚动关（间距 8 由顶部
+        // resetImageStripPinch 恢复）。
+        if useCarousel {
+            thumbsScrollView.isPagingEnabled = true
+            thumbsStack.spacing = 0
+            imageCarousel.activate(scrollView: thumbsScrollView, pageCount: imageKeys.count, dotsView: carouselDotsView) { [weak self] width in
+                guard let self = self else { return }
+                for constraint in self.thumbWidthConstraints { constraint.constant = width }
+            }
+        } else {
+            thumbsScrollView.isPagingEnabled = false
+            imageCarousel.deactivate(scrollView: thumbsScrollView)
+        }
+        if useGrid {
+            inlineGridView.configure(imageKeys: imageKeys)
+        }
+        // 批 E 补漏：位置行（图片条 → 引用卡 → 位置行 → 足行）；无位置、或他人视角下
+        // 无区级时整组隐藏，不留空行（文案与脱敏走 BearyLocationDisplay，
+        // 与首页/个人页卡片、详情同一函数，时间线本只列本人日记，故实效为
+        // 私密精确、公开精确 + 橙色提示两态，他人态由 display 兜底）。
+        refreshTimelineLocationRow(entry: entry)
+        refreshTagsRow(entry: entry)
+        footStack.isHidden = true
+        // 与 metaStack 在 configure 开头先清后加一致：foot 行只靠
+        // prepareForReuse 清理时，configure 重跑会把足行与 spacer 叠加。
+        for arranged in footStack.arrangedSubviews {
+            footStack.removeArrangedSubview(arranged)
+            arranged.removeFromSuperview()
+        }
+        // 2026-12-06 本地优先收窄：点赞计数全删——足行三项（点赞／回应／收藏数）
+        // 整个拿掉，不再渲染。footStack 保持隐藏、整行塌掉，不留空行。
+    }
+
+    /// 展示审计 G7-07：灯箱关场回当前图——按下标取缩略图在 window 下的矩形与焦点视图；
+    /// 下标越界（格已复用）或被图片条横向滚出视口时返回 nil，走淡出兜底。
+    func thumbOrigin(at index: Int) -> (frame: CGRect, element: UIView?)? {
+        // 九宫格档：原处在内联网格里（图片条已隐藏），走网格的同款回位。
+        if !inlineGridView.isHidden {
+            return inlineGridView.origin(at: index)
+        }
+        guard index >= 0, index < thumbImageViews.count else { return nil }
+        let thumb = thumbImageViews[index]
+        guard !thumb.isHidden else { return nil }
+        let frame = thumb.convert(thumb.bounds, to: nil)
+        let visible = thumbsScrollView.convert(thumbsScrollView.bounds, to: nil)
+        guard frame.intersects(visible) else { return nil }
+        return (frame: frame, element: thumb)
+    }
+
+    /// N7 主图条点按：下标取自 imageView.tag，keys 从 currentEntry 按
+    /// configure 同一过滤口径（去空）重算；复用后手势随旧 imageView 一并移除，
+    /// configure 重建时重新挂接，不留跨条目残留回调。
+    /// 审计 P2-14：主图条重试（广场同款 bearyFeedPerformRetry）。
+    @objc private func timelineThumbRetryTapped(_ sender: BearyFeedRetryButton) {
+        bearyFeedPerformRetry(sender)
+    }
+
+    @objc private func didTapThumb(_ sender: UITapGestureRecognizer) {
+        guard let entry = currentEntry else { return }
+        // 与缩略图条同口径过滤（内联图不进图条，index 才对得上）。
+        let keys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
+        let index = sender.view?.tag ?? 0
+        guard index >= 0 && index < keys.count else { return }
+        onTapImages?(keys, index, sender.view.map { $0.convert($0.bounds, to: nil) }, (sender.view as? UIImageView)?.image)
+    }
+
+    @objc private func moreTapped() {
+        guard let entry = currentEntry else { return }
+        onMoreEntry?(entry, moreButton)
+    }
+
+    /// 可见性切换失败的拒绝动效：⋯ 钮摇头 + warning 震动（与卡片
+    /// playDenyShake 同口径：减动效只跳视觉抖动，震动照常给；
+    /// 原 globe 钮已摘除，摇头目标改为 ⋯ 菜单钮，调用点与音效/震动不变）。
+    func playPublishDenyShake() {
+        BearyIconMotion.playDenyShake(on: moreButton, key: "bearyDenyShake")
+    }
+
+    @objc private func quoteTapped() {
+        guard let entry = currentEntry, let quoteId = entry.quote?.id else { return }
+        // iCity：gone/locked 卡不导航；其余一律转发 id，容器先 fetchEntry 校验再放行。
+        if entry.quote?.gone == true || entry.quote?.locked == true { return }
+        onQuoteEntry?(quoteId)
+    }
+
+    /// 引用卡展开后通知表格重算行高（审计第十轮第 4 项）：卡片内部只改行数，
+    /// 行高归表格所有；begin/end 更新走 motion.normal（0.26s）平滑过渡。
+    /// 找不到表（卡未挂表）时不做事。
+    private func notifyQuoteExpanded() {
+        var tableView: UITableView?
+        var view = superview
+        while let current = view {
+            if let table = current as? UITableView { tableView = table; break }
+            view = current.superview
+        }
+        guard let tableView = tableView else { return }
+        UIView.animate(withDuration: BearyMotion.normal) {
+            tableView.beginUpdates()
+            tableView.endUpdates()
+        }
+    }
+}
+
+// UITableViewCell 在新 SDK 下已自带 UIGestureRecognizerDelegate 遵循，
+// 故此处不再重复声明协议、方法改 override；行为与卡片 #429 原意一致。
+extension BearyTimelineCell {
+    override func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // 只放行本图片条捏合与条自身滚动平移的共存：捏合 began 即禁了条的
+        // 滚动，故自家平移本就滑不动；外层列表的竖滑若也放行，两指捏合时
+        // 手指稍带竖向漂移就会一边捏合一边滚页。先识别意图者胜。
+        return otherGestureRecognizer is UIPanGestureRecognizer
+            && otherGestureRecognizer.view === thumbsScrollView
+    }
+
+    /// 时间线多图卡片捏合优先于外层列表竖滑：落在图片条上的双指捏合，
+    /// 要求外层滚动视图的平移等它先失败——捏合一旦成立，外层平移随之失败；
+    /// 单指滑动时捏合无从成立，直接放行，不拖慢列表滚动。只认外层滚动视图
+    /// 的平移（UITableView 的竖滑），条自身平移仍走上面的共存口径；详情页
+    /// 不走这条，不动。两指同向平移（双指滚页）时捏合始终不成立，外层竖滑
+    /// 须等手指抬起、捏合失败后才认，是本修法的已知取舍。
+    override func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer.view === thumbsScrollView,
+              otherGestureRecognizer is UIPanGestureRecognizer,
+              let otherScrollView = otherGestureRecognizer.view as? UIScrollView,
+              otherScrollView !== thumbsScrollView,
+              gestureRecognizer.numberOfTouches >= 2,
+              thumbImageViews.count >= 2 else { return false }
+        return true
+    }
+}
+
+
+extension BearyTimelineCell: UIScrollViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === thumbsScrollView else { return }
+        imageCarousel.scrollViewDidScroll(scrollView)
+    }
+}

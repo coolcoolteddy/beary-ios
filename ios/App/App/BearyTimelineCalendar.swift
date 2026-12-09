@@ -1,0 +1,1109 @@
+import UIKit
+
+// O-2 拆分：时间线日历模型与日历卡（自 BearyTimelineViewController.swift 纯搬移，零行为变化）
+
+// MARK: - 日历接口模型（BearyAPI.request + convertFromSnakeCase 解码）
+
+struct BearyCalendarDayCount: Codable {
+    var pub: Int?
+    var priv: Int?
+}
+
+struct BearyCalendarMonthResponse: Codable {
+    var month: String?
+    var days: [String: BearyCalendarDayCount]?
+    var monthTotal: Int?
+    var streak: Int?
+}
+
+extension BearyAPI {
+    /// GET /beary/api/calendar?month=YYYY-MM。month 传空即服务端默认当月（北京月）。
+    func fetchCalendar(month: String, completion: @escaping (Result<BearyCalendarMonthResponse, APIError>) -> Void) {
+        var query: [String: String] = [:]
+        if !month.isEmpty { query["month"] = month }
+        request("/beary/api/calendar", query: query, completion: completion)
+    }
+
+    /// 当日列表：scope=timeline + date=YYYY-MM-DD（北京日）。复用 EntryList 解码
+    /// （entries / trash_count / tl_counts 同列表口径；当日模式下调用方只用 entries）。
+    /// vis 与 date 可叠加（时间线筛子口径）；vis 为 nil 时不发参数（= 缺省全部）。
+    func fetchTimelineDay(date: String, vis: String? = nil, completion: @escaping (Result<EntryList, APIError>) -> Void) {
+        var query: [String: String] = ["scope": "timeline", "date": date, "limit": "200"]
+        if let v = vis, !v.isEmpty { query["vis"] = v }
+        request("/beary/api/entries", query: query, completion: completion)
+    }
+
+    /// 秒开·首屏再瘦：时间线首屏专用取数（scope=timeline + limit=12 + slim=1）。
+    /// 不走 BearyAPI.fetchEntries（其 limit 封顶 50 且无 slim 参数；本文件既有
+    /// 日历/当日方法同款 extension 写法，走既有 BearyAPI.request 通用请求）。
+    /// slim=1 在后端 patch 上线前被服务端忽略（回包不变，首屏照常 12 条），
+    /// 上线后只裁卡片不渲染的字段，卡片渲染字段与计数一律保留（见文件头注释）。
+    /// vis 为 nil 时不发参数（= 缺省全部，默认请求与旧请求一字不差）。
+    func fetchTimelineFirstPage(vis: String? = nil, completion: @escaping (Result<EntryList, APIError>) -> Void) {
+        var query: [String: String] = ["scope": "timeline", "limit": "12", "slim": "1"]
+        if let v = vis, !v.isEmpty { query["vis"] = v }
+        request("/beary/api/entries", query: query, completion: completion)
+    }
+}
+
+// MARK: - 日历几何标记（网页 calMarksHtml 口径，原样移植）
+
+enum BearyCalendarMarkColor {
+    case published
+    case unpublished
+
+    var uiColor: UIColor {
+        switch self {
+        case .published: return BearyColors.orange
+        case .unpublished: return BearyColors.blue
+        }
+    }
+}
+
+enum BearyCalendarMarkKind {
+    case dot
+    case triangle
+    case square
+    case pentagon
+}
+
+struct BearyCalendarMark {
+    var kind: BearyCalendarMarkKind
+    var color: BearyCalendarMarkColor
+    var size: CGFloat
+}
+
+enum BearyCalendarMarks {
+    /// 时间线改版 v14：几何编码整段删除——圆点数与每天篇数一一对应，
+    /// 两色：公开橙、私密蓝。
+    /// 顺序：公开 → 私密；单日总共最多 5 点
+    /// （格宽约 41pt，5 点 × 6pt + 间距刚好放下；超 5 篇的日子只画前 5 点，
+    /// 篇数仍以当日面板标题为准）。
+    static func marks(published: Int, unpublished: Int) -> [BearyCalendarMark] {
+        var out: [BearyCalendarMark] = []
+        for _ in 0..<max(published, 0) { out.append(BearyCalendarMark(kind: .dot, color: .published, size: 6)) }
+        for _ in 0..<max(unpublished, 0) { out.append(BearyCalendarMark(kind: .dot, color: .unpublished, size: 6)) }
+        return Array(out.prefix(5))
+    }
+}
+
+/// 一行几何标记：横向 gap 2、高 13（网页 .cal-dots 口径），用 UIBezierPath 实心绘制。
+final class BearyCalendarMarkView: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        // 黑圈根因之一：本视图从未设过背景。UIView 默认不透明，nil 背景
+        // 在不透明图层上会画成黑块（沙漏 BearyHourglassView 同款教训，已在
+        // 其 init 里用 .clear + isOpaque=false 修过）；此处照抄该 fix：
+        // 显式透明底 + 非不透明，标记行只剩几何图形本身。
+        backgroundColor = .clear
+        isOpaque = false
+        // P1-9：窄屏双状态高篇数日标记总宽可能超过格宽，超宽部分必须
+        // 裁在本格内、不侵入相邻格；居中绘制见 draw（未超宽时与旧左对齐
+        // 等价，因格内 markView 本就居中且宽 = 总宽）。
+        clipsToBounds = true
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    var marks: [BearyCalendarMark] = [] {
+        didSet { invalidateIntrinsicContentSize(); setNeedsDisplay() }
+    }
+
+    override var intrinsicContentSize: CGSize {
+        var width: CGFloat = 0
+        for (index, mark) in marks.enumerated() {
+            if index > 0 { width += 2 }
+            width += mark.size
+        }
+        return CGSize(width: width, height: 13)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        setNeedsDisplay()
+    }
+
+    override func draw(_ rect: CGRect) {
+        super.draw(rect)
+        // P1-9：居中绘制——总宽 <= 框宽时起点与旧左对齐等价（框宽即总宽
+        // 或框居中）；总宽 > 框宽（日历格宽上限裁剪）时左右对称裁剪，
+        // 不偏向一侧侵入相邻格。几何/颜色/尺寸/间距口径一律不动。
+        var totalWidth: CGFloat = 0
+        for (index, mark) in marks.enumerated() {
+            if index > 0 { totalWidth += 2 }
+            totalWidth += mark.size
+        }
+        var cursor: CGFloat = (rect.width - totalWidth) / 2
+        for mark in marks {
+            let top = (13 - mark.size) / 2
+            let box = CGRect(x: cursor, y: top, width: mark.size, height: mark.size)
+            let path: UIBezierPath
+            switch mark.kind {
+            case .dot:
+                path = UIBezierPath(ovalIn: box)
+            case .triangle:
+                let size = mark.size
+                path = UIBezierPath()
+                path.move(to: CGPoint(x: box.minX + size / 2, y: box.minY + 0.8))
+                path.addLine(to: CGPoint(x: box.minX + size - 0.7, y: box.minY + size - 0.8))
+                path.addLine(to: CGPoint(x: box.minX + 0.7, y: box.minY + size - 0.8))
+                path.close()
+            case .square:
+                path = UIBezierPath(rect: CGRect(x: box.minX + 0.5, y: box.minY + 0.5, width: mark.size - 1, height: mark.size - 1))
+            case .pentagon:
+                let center = CGPoint(x: box.midX, y: box.midY)
+                let radius = mark.size / 2 - 0.4
+                path = UIBezierPath()
+                for index in 0..<5 {
+                    let angle = -Double.pi / 2 + Double(index) * (2 * Double.pi / 5)
+                    let point = CGPoint(x: center.x + radius * CGFloat(cos(angle)), y: center.y + radius * CGFloat(sin(angle)))
+                    if index == 0 {
+                        path.move(to: point)
+                    } else {
+                        path.addLine(to: point)
+                    }
+                }
+                path.close()
+            }
+            mark.color.uiColor.resolvedColor(with: traitCollection).setFill()
+            path.fill()
+            cursor += mark.size + 2
+        }
+    }
+}
+
+// MARK: - 日历格子模型
+
+struct BearyCalendarDay {
+    var year: Int
+    var month: Int
+    var day: Int
+    var isOffMonth: Bool
+    var isFuture: Bool
+    var isToday: Bool
+    var isSelected: Bool
+    var published: Int
+    var unpublished: Int
+    var dataLoaded: Bool
+    var dataFailed: Bool
+
+    var key: String {
+        return BearyBeijingDay.dayKey(year: year, month: month, day: day)
+    }
+
+    /// 网页口径（calCellBtn）：缓存缺省即 {pub:0,priv:0}，空日禁用；未来日禁用；
+    /// 跨月占位格禁用。未加载月份的格子因此也是禁用态，待月份补拉到达、
+    /// renderCalendar 重渲后才启用（与网页 calPatchDots 到达后启用一致）。
+    var isEnabled: Bool {
+        if isOffMonth || isFuture { return false }
+        return published + unpublished > 0
+    }
+}
+
+// MARK: - 日历格子按钮（数字圆 30 + 标记行 13，格高 50，网页 .cal-d 口径）
+
+final class BearyCalendarDayButton: UIButton {
+    private let numberLabel = UILabel()
+    private let markView = BearyCalendarMarkView()
+    private(set) var dayValue: BearyCalendarDay?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        // 黑圈根因之二：见 configure 注释。数字 label 同样显式非不透明，
+        // 避免 nil/.clear 背景在不透明图层上被画成黑底。
+        numberLabel.isOpaque = false
+        numberLabel.translatesAutoresizingMaskIntoConstraints = false
+        numberLabel.textAlignment = .center
+        // 8-3 例外：日历格数字钉在 30pt 圆 / 50pt 格里，缩放会撑破格几何，不缩放。
+        numberLabel.font = UIFont.systemFont(ofSize: 15)
+        markView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(numberLabel)
+        addSubview(markView)
+        NSLayoutConstraint.activate([
+            numberLabel.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            numberLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+            numberLabel.widthAnchor.constraint(equalToConstant: 30),
+            numberLabel.heightAnchor.constraint(equalToConstant: 30),
+            markView.topAnchor.constraint(equalTo: numberLabel.bottomAnchor, constant: 1),
+            markView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            markView.heightAnchor.constraint(equalToConstant: 13),
+            // P1-9：标记行宽上限 = 本格宽（fillEqually 均分后的格宽，随屏宽走，
+            // 不写死 pt 值，避免窄屏 320 下 37pt 格被 42pt+ 双状态标记撑出、
+            // 宽屏下又无谓裁剪）；超宽部分由 markView 居中裁剪消化。
+            markView.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
+            // 审计-时间线：320pt 下格宽约 41.1pt（(320-32)/7），小于 44pt 热区标准，为已知局限；只加注释，不改数值。
+            heightAnchor.constraint(equalToConstant: 50),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    /// 网页 .cal-d.dis .n 口径：color-mix(in srgb, var(--gray) 55%, transparent)，
+    /// 即 gray 降到 55% 透明度，不是满值 gray。必须用 trait 闭包从 BearyColors.gray
+    /// 现取再降透明度：浅色取 #737373、深色取 #a8a8a8，各自再取 55%，深色下也不错。
+    private static var disabledTextColor: UIColor {
+        return UIColor { trait in
+            BearyColors.gray.resolvedColor(with: trait).withAlphaComponent(0.55)
+        }
+    }
+
+    func configure(day: BearyCalendarDay) {
+        dayValue = day
+        numberLabel.text = "\(day.day)"
+        // F3：格子补网页 aria 口径无障碍文案（空日“无日记”）。
+        // P2：跨月占位格文案与视觉一致——视觉侧占位格标记被清（marks=[],
+        // 见下）、选中态被 isOffMonth 分支压掉、且 isEnabled=false，
+        // 故文案不得报篇数（即使该日邻月本身有篇，当前占位格也未呈现）。
+        // 审计-时间线：三态区分——未加载/失败不再谎报“无日记”（重试入口在失败悬浮条与统计行，不在本格）；
+        // 占位格报“非本月”，不报篇数；今天/已选中补 trait 与 label 后缀。
+        if day.isOffMonth {
+            accessibilityLabel = "\(day.month)月\(day.day)日，非本月"
+        } else if !day.dataLoaded {
+            accessibilityLabel = day.dataFailed ? "\(day.month)月\(day.day)日，日历加载失败" : "\(day.month)月\(day.day)日，加载中"
+        } else if day.published + day.unpublished > 0 {
+            accessibilityLabel = String(format: NSLocalizedString("timeline.day.accessibility", comment: ""), day.month, day.day, day.published + day.unpublished)
+        } else {
+            accessibilityLabel = "\(day.month)月\(day.day)日，无日记"
+        }
+        var dayTraits: UIAccessibilityTraits = [.button]
+        if day.isSelected { dayTraits.insert(.selected) }
+        accessibilityTraits = dayTraits
+        if day.isToday { accessibilityLabel = (accessibilityLabel ?? "") + "，今天" }
+        if day.isSelected { accessibilityLabel = (accessibilityLabel ?? "") + "，已选中" }
+        markView.marks = day.isOffMonth ? [] : BearyCalendarMarks.marks(published: day.published, unpublished: day.unpublished)
+        // 标记行背景每格都显式清透明（init 已设，此处防复用残留）。
+        markView.backgroundColor = .clear
+        isEnabled = day.isEnabled
+        numberLabel.layer.cornerRadius = 15
+        numberLabel.layer.masksToBounds = true
+        numberLabel.layer.borderWidth = 0
+        // 黑圈根因（截图 19-24 日全黑、25 日正常已证实）：选中判定本身是对的
+        // （只有 25 日是白字，即只有它走了 isSelected 分支；24 日灰字、19-23 日
+        // 墨字也都符合各自文字分支）——错在背景侧：选中分支是全函数唯一设实色
+        // 的地方，其余分支全写 nil 背景；nil 不是透明，在不透明图层上会画成
+        // 黑底，于是非选中日也顶着墨色圆、文字（墨/灰）糊在上面；
+        // 标记行更是从未设过背景，整行宽都黑。上一批只改了禁用文字灰度，没动
+        // 背景，所以漏了这一处。修复：非选中分支一律显式 .clear（配合 init 的
+        // isOpaque=false，才是真透明），选中分支保持墨底白字不变；几何标记不动。
+        if day.isOffMonth {
+            // L-09：跨月日期提至 #666666（旧 line #DBDBDB 白底仅 1.38:1）。
+            numberLabel.textColor = BearyColors.timelineOffMonthText
+            numberLabel.font = UIFont.systemFont(ofSize: 15)
+            numberLabel.backgroundColor = .clear
+        } else if day.isSelected {
+            // 时间线改版 v14：选中日改橙色描边圆圈（墨底白字废止）。
+            numberLabel.textColor = BearyColors.deepOrangeText
+            numberLabel.font = UIFont.boldSystemFont(ofSize: 15)
+            numberLabel.backgroundColor = .clear
+            numberLabel.layer.borderWidth = 1.5
+            // H-02：选中环描边走 deepOrangeText（橙描边白底仅 2.2:1）。
+            numberLabel.layer.bearyDynamicBorderColor = BearyColors.deepOrangeText
+        } else if day.isToday {
+            // 今天（未选中）只橙字、不描边，与选中日的橙圈区分。
+            numberLabel.textColor = BearyColors.deepOrangeText
+            numberLabel.font = BearyDynamicType.smallActionFont()
+            numberLabel.backgroundColor = .clear
+        } else if !day.isEnabled {
+            numberLabel.textColor = BearyCalendarDayButton.disabledTextColor
+            numberLabel.font = UIFont.systemFont(ofSize: 15)
+            numberLabel.backgroundColor = .clear
+        } else {
+            numberLabel.textColor = BearyColors.ink
+            numberLabel.font = UIFont.systemFont(ofSize: 15)
+            numberLabel.backgroundColor = .clear
+        }
+    }
+}
+
+/// 年月标题里的数字把手（时间线改版 v14）：年份数字与月份数字各一个，
+/// 点按聚焦（橙字）后按上下方向键调整（上 +1、下 -1）。长按拖动的
+/// 手势由卡片挂在 label 上，不在本类里。
+final class BearyCalendarTitleNumberLabel: UILabel {
+    var onStep: ((Int) -> Void)?
+    /// 聚焦/亮起态：橙字；平时墨字。长按 0.4 秒亮起与点按聚焦共用本态。
+    var isTitleFocused: Bool = false {
+        didSet {
+            textColor = isTitleFocused ? BearyColors.deepOrangeText : BearyColors.ink
+        }
+    }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        [
+            UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(stepUp)),
+            UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(stepDown)),
+        ]
+    }
+
+    @objc private func stepUp() { onStep?(1) }
+    @objc private func stepDown() { onStep?(-1) }
+}
+
+// MARK: - 日历卡（网页 .cal-card：边框 1 line、圆角 14、padding 16、底色 bg（与页面背景同色））
+
+final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
+    enum ViewMode {
+        case week
+        case month
+    }
+
+    var onSelectDay: ((BearyCalendarDay) -> Void)?
+    var onToggleView: (() -> Void)?
+    /// 周/月内前后步进（左滑 +1、右滑 -1；周模式 ±7 天、月模式 ±1 月，VC 内换算）。
+    var onStepCalendar: ((Int) -> Void)?
+    var onGoToday: (() -> Void)?
+    /// 年月数字把手步进（VC 内换算：年 ±1 年、月 ±1 月跨年）。
+    var onStepYear: ((Int) -> Void)?
+    var onStepMonth: ((Int) -> Void)?
+    /// R15-L1：日历失败重试入口（卡内行，见 setLoadFailed）。旧口径在统计行
+    /// 与顶部悬浮条各放一处，本支收掉两处、只留卡内一处。
+    var onRetry: (() -> Void)?
+
+    private let yearNumberLabel = BearyCalendarTitleNumberLabel()
+    private let monthNumberLabel = BearyCalendarTitleNumberLabel()
+    private let titleTextStack = UIStackView()
+    private let titleRow = UIStackView()
+    private let todayButton = BearyHit44Button(type: .system)
+    /// 展开/收起钮（2026-12-08 Li 定：拖拽展开改按钮）：年月标题右侧小箭头，
+    /// 周视图朝下（点开展开整月）、月视图朝上（点回收起回周条）；28×28 帧、
+    /// Hit44 扩热区到 44；箭头方向由 render 的 updateToggleChevron 按模式刷。
+    private let toggleButton = BearyHit44Button(type: .custom)
+    /// 当前视图模式（render 时更新；展开/收起钮箭头按它指方向）。
+    private(set) var currentMode: ViewMode = .week
+    /// 跟手横滑识别器（只管横向切周/切月；纵向拖拽展开/收起已随按钮化去掉）。
+    private lazy var calendarPan: UIPanGestureRecognizer = {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleCalendarPan(_:)))
+        pan.delegate = self
+        return pan
+    }()
+    /// 本次拖拽是否已锁定为横向（横向即切周/切月的手势）。
+    private var calendarPanLockedHorizontal = false
+    /// 跟手横滑阈值（28pt）：减动效时松手按它离散提交；列表滚动的小抖动不误触。
+    private let calendarDragThreshold: CGFloat = 28
+    /// 快速甩动的速度门（600pt/s）：横滑同向甩动即切页。
+    private let calendarDragFlickVelocity: CGFloat = 600
+    /// 年月长按拖动的锚点 y（手势起始触点）与已消耗量（30pt 一步，步进后扣掉）。
+    private var titleDragAnchorY: CGFloat = 0
+    private var titleDragConsumedY: CGFloat = 0
+    private let gridStack = UIStackView()
+    /// 跟手横滑视口（clipsToBounds）：包 gridStack 与 incomingGridStack，
+    /// 横滑时两栈只动 transform（新旧两月同时可见、像翻页）；视口替
+    /// gridStack 挂进 outer，高度仍由 gridStack 内容定。
+    private let gridViewport = UIView()
+    /// 跟手横滑的 incoming 网格：与 gridStack 同尺寸，平时藏在视口外；
+    /// 里面的按钮是全新实例（不进 buttonByKey、不挂点按），拖拽结束即丢——
+    /// 月视图前后月有重叠格（如下月前导的上月末几天），复用同一个钮会
+    /// 把当前网格的钮偷走。
+    private let incomingGridStack = UIStackView()
+    /// 跟手横滑预览回调（VC 注入）：按方向算邻周/邻月格子（不改状态、
+    /// 不拉数，缓存未到按加载态画）；nil = 此方向不可翻（已到本周/本月）。
+    var onPreviewStepDays: ((Int) -> [BearyCalendarDay]?)?
+    /// 跟手横滑落点：滑过一半即切（与详情页右滑返回同款过半规则）。
+    private let horizontalStepCommitProgress: CGFloat = 0.5
+    /// 跟手横滑状态：idle / 跟手中 / 此方向不可翻 / 减动效离散模式。
+    private enum HorizontalDragState {
+        case idle
+        case dragging
+        case blocked
+        case reduceMotion
+    }
+    private var horizontalDragState: HorizontalDragState = .idle
+    /// 跟手横滑方向（+1 下一周/月、-1 上一周/月）与当前位移（已夹取到一页宽内）。
+    private var horizontalDragDirection: Int = 0
+    private var horizontalDragOffset: CGFloat = 0
+    /// 跟手收尾动画代次：新拖拽开始即 +1，在途收尾动画的 completion
+    /// 代次对不上即作废，不再提交翻页。
+    private var horizontalDragGeneration = 0
+    /// R15-L1：日历失败行（文案 + 文字重试钮），默认隐藏；失败时由 VC 经
+    /// setLoadFailed 显隐。行内重试钮是 BearyHit44Button，视觉小、热区 44。
+    private let calendarFailedLabel = UILabel()
+    private let calendarFailedRetryButton = BearyButton.retryInline()
+    private let calendarFailedRow = UIStackView()
+    private var dayButtons: [BearyCalendarDayButton] = []
+    /// 按日期 key 复用的日期按钮（网页 calReuseGrid 口径）：切换视图/数据刷新时
+    /// 只移动/新建格子，不整表重建；复用节点不重播月格入场错峰。
+    private var buttonByKey: [String: BearyCalendarDayButton] = [:]
+    /// 审计-时间线：上次渲染的格子签名（月份回包增量用；签名不变时 render 直接返回，不重建网格行）。
+    private var lastRenderedDaysSignature: String?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        // 周/月视图日历卡底色均与页面背景同色（见 render 处注释）。
+        backgroundColor = BearyColors.bg
+        layer.cornerRadius = BearyCorners.single
+        layer.masksToBounds = true
+
+        // 年月标题常驻：年份数字与月份数字是两个分开的把手（各管各的），
+        // 其间“年”“月”两字是静态文本；标题行右侧是“回到今天”小药丸。
+        yearNumberLabel.translatesAutoresizingMaskIntoConstraints = false
+        yearNumberLabel.font = BearyDynamicType.cardTitleFont()
+        yearNumberLabel.adjustsFontForContentSizeCategory = true
+        yearNumberLabel.textColor = BearyColors.ink
+        yearNumberLabel.isUserInteractionEnabled = true
+        yearNumberLabel.accessibilityHint = NSLocalizedString("timeline.handle.adjust_hint", comment: "")
+        monthNumberLabel.translatesAutoresizingMaskIntoConstraints = false
+        monthNumberLabel.font = BearyDynamicType.cardTitleFont()
+        monthNumberLabel.adjustsFontForContentSizeCategory = true
+        monthNumberLabel.textColor = BearyColors.ink
+        monthNumberLabel.isUserInteractionEnabled = true
+        monthNumberLabel.accessibilityHint = NSLocalizedString("timeline.handle.adjust_hint", comment: "")
+        let yearSuffixLabel = UILabel()
+        yearSuffixLabel.translatesAutoresizingMaskIntoConstraints = false
+        yearSuffixLabel.font = BearyDynamicType.cardTitleFont()
+        yearSuffixLabel.adjustsFontForContentSizeCategory = true
+        yearSuffixLabel.textColor = BearyColors.ink
+        yearSuffixLabel.text = NSLocalizedString("timeline.title.year_suffix", comment: "")
+        let monthSuffixLabel = UILabel()
+        monthSuffixLabel.translatesAutoresizingMaskIntoConstraints = false
+        monthSuffixLabel.font = BearyDynamicType.cardTitleFont()
+        monthSuffixLabel.adjustsFontForContentSizeCategory = true
+        monthSuffixLabel.textColor = BearyColors.ink
+        monthSuffixLabel.text = NSLocalizedString("timeline.title.month_suffix", comment: "")
+        titleTextStack.translatesAutoresizingMaskIntoConstraints = false
+        titleTextStack.axis = .horizontal
+        titleTextStack.alignment = .center
+        titleTextStack.spacing = 2 // beary-lint: allow
+        titleTextStack.addArrangedSubview(yearNumberLabel)
+        titleTextStack.addArrangedSubview(yearSuffixLabel)
+        titleTextStack.addArrangedSubview(monthNumberLabel)
+        titleTextStack.addArrangedSubview(monthSuffixLabel)
+        // 年月把手手势：点按聚焦（方向键调整）、长按 0.4 秒亮起后上下拖动
+        // （30pt 一步）；点按须等长按失败，免得一次长按拖动又聚焦。
+        let yearTap = UITapGestureRecognizer(target: self, action: #selector(didTapYearNumber))
+        let yearLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleYearLongPress(_:)))
+        yearLongPress.minimumPressDuration = 0.4
+        yearLongPress.allowableMovement = .greatestFiniteMagnitude
+        yearTap.require(toFail: yearLongPress)
+        yearNumberLabel.addGestureRecognizer(yearTap)
+        yearNumberLabel.addGestureRecognizer(yearLongPress)
+        yearNumberLabel.onStep = { [weak self] delta in self?.onStepYear?(delta) }
+        let monthTap = UITapGestureRecognizer(target: self, action: #selector(didTapMonthNumber))
+        let monthLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleMonthLongPress(_:)))
+        monthLongPress.minimumPressDuration = 0.4
+        monthLongPress.allowableMovement = .greatestFiniteMagnitude
+        monthTap.require(toFail: monthLongPress)
+        monthNumberLabel.addGestureRecognizer(monthTap)
+        monthNumberLabel.addGestureRecognizer(monthLongPress)
+        monthNumberLabel.onStep = { [weak self] delta in self?.onStepMonth?(delta) }
+
+        // “回到今天”小药丸：surface2 底、圆角 14、高 28，默认隐藏；
+        // 显隐只由 VC 的 setTodayButtonVisible 控制（选中日非今天时浮现）。
+        let todayButtonHeight: CGFloat = 28
+        todayButton.translatesAutoresizingMaskIntoConstraints = false
+        todayButton.backgroundColor = BearyColors.surface2
+        todayButton.layer.cornerRadius = todayButtonHeight / 2
+        todayButton.titleLabel?.font = BearyDynamicType.smallBoldFont()
+        todayButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        todayButton.setTitleColor(BearyColors.ink, for: .normal)
+        todayButton.setTitle(NSLocalizedString("timeline.today_button", comment: ""), for: .normal)
+        todayButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: BearySpace.md)
+        todayButton.accessibilityLabel = NSLocalizedString("timeline.today_button", comment: "")
+        todayButton.addTarget(self, action: #selector(didTapToday), for: .touchUpInside)
+        todayButton.bearyAddPressFeedback()
+        todayButton.isHidden = true
+        todayButton.alpha = 0
+
+        // 展开/收起钮：官方包 icon_chevron_down 16pt 灰（设置页同款），点按走
+        // 已有的 onToggleView（VC 的 toggleCalendarView）；箭头初态朝下（周视图），
+        // render 时按模式刷方向。
+        toggleButton.translatesAutoresizingMaskIntoConstraints = false
+        toggleButton.setImage(BearyIconImages.image(named: "icon_chevron_down", pointSize: 16), for: .normal)
+        toggleButton.tintColor = BearyColors.gray
+        toggleButton.imageView?.contentMode = .scaleAspectFit
+        toggleButton.accessibilityLabel = NSLocalizedString("timeline.hint.expand_week", comment: "")
+        toggleButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        toggleButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        toggleButton.addTarget(self, action: #selector(didTapToggle), for: .touchUpInside)
+        toggleButton.bearyAddPressFeedback()
+
+        titleRow.translatesAutoresizingMaskIntoConstraints = false
+        titleRow.axis = .horizontal
+        titleRow.alignment = .center
+        let titleSpacer = UIView()
+        titleSpacer.translatesAutoresizingMaskIntoConstraints = false
+        // 年月标题左缘对齐时间线左侧 36pt：卡片在表头栈内左偏 16pt，
+        // outer 内边距 lg=16pt，标题行再补 xs=4pt → 16+16+4=36，
+        // 与日记卡左缘（36pt）与日分隔头（36pt）齐平；星期头行与
+        // 日期网格不动。
+        let titleLeadingSpacer = UIView()
+        titleLeadingSpacer.translatesAutoresizingMaskIntoConstraints = false
+        titleLeadingSpacer.widthAnchor.constraint(equalToConstant: BearySpace.xs).isActive = true
+        titleRow.addArrangedSubview(titleLeadingSpacer)
+        titleRow.addArrangedSubview(titleTextStack)
+        titleRow.addArrangedSubview(toggleButton)
+        titleRow.addArrangedSubview(titleSpacer)
+        titleRow.addArrangedSubview(todayButton)
+
+        // 星期头行按 locale 取首日重排（#2092 同口径，不写死周一）：
+        // veryShortWeekdaySymbols 本就是周日起排，按 firstWeekday 旋转；
+        // 取不到 7 个符号时回落中文周一起始（不裸奔）。
+        let weekdayRow = UIStackView()
+        weekdayRow.translatesAutoresizingMaskIntoConstraints = false
+        weekdayRow.axis = .horizontal
+        weekdayRow.distribution = .fillEqually
+        let symbols = Calendar.current.veryShortWeekdaySymbols
+        let weekdayNames: [String] = symbols.count == 7 ? symbols : [NSLocalizedString("timeline.weekday.sun", comment: ""), NSLocalizedString("timeline.weekday.mon", comment: ""), NSLocalizedString("timeline.weekday.tue", comment: ""), NSLocalizedString("timeline.weekday.wed", comment: ""), NSLocalizedString("timeline.weekday.thu", comment: ""), NSLocalizedString("timeline.weekday.fri", comment: ""), NSLocalizedString("timeline.weekday.sat", comment: "")]
+        let firstWeekday = BearyBeijingDay.localeFirstWeekday
+        for offset in 0..<7 {
+            let label = UILabel()
+            label.text = weekdayNames[(firstWeekday - 1 + offset) % 7]
+            // N2/M5：星期单字改走语义入口、跟随系统字号（8-3 例外已废止）。
+            label.font = BearyDynamicType.captionFont()
+            label.adjustsFontForContentSizeCategory = true
+            label.textColor = BearyColors.gray
+            label.textAlignment = .center
+            weekdayRow.addArrangedSubview(label)
+        }
+
+        gridStack.translatesAutoresizingMaskIntoConstraints = false
+        gridStack.axis = .vertical
+        // 跟手横滑视口：两栈同框、同尺寸叠放，横滑时各移动 transform；
+        // 视口裁剪，滑出的一边不画到卡外。incoming 平时隐藏、不占位。
+        gridViewport.translatesAutoresizingMaskIntoConstraints = false
+        gridViewport.clipsToBounds = true
+        incomingGridStack.translatesAutoresizingMaskIntoConstraints = false
+        incomingGridStack.axis = .vertical
+        incomingGridStack.isHidden = true
+        gridViewport.addSubview(gridStack)
+        gridViewport.addSubview(incomingGridStack)
+        NSLayoutConstraint.activate([
+            gridStack.topAnchor.constraint(equalTo: gridViewport.topAnchor),
+            gridStack.leadingAnchor.constraint(equalTo: gridViewport.leadingAnchor),
+            gridStack.trailingAnchor.constraint(equalTo: gridViewport.trailingAnchor),
+            gridStack.bottomAnchor.constraint(equalTo: gridViewport.bottomAnchor),
+            incomingGridStack.topAnchor.constraint(equalTo: gridViewport.topAnchor),
+            incomingGridStack.leadingAnchor.constraint(equalTo: gridViewport.leadingAnchor),
+            incomingGridStack.trailingAnchor.constraint(equalTo: gridViewport.trailingAnchor),
+            incomingGridStack.bottomAnchor.constraint(equalTo: gridViewport.bottomAnchor),
+        ])
+
+        let outer = UIStackView(arrangedSubviews: [titleRow, weekdayRow, gridViewport])
+        outer.translatesAutoresizingMaskIntoConstraints = false
+        outer.axis = .vertical
+        outer.spacing = 0
+        outer.setCustomSpacing(8, after: titleRow)
+        outer.setCustomSpacing(BearySpace.sm, after: weekdayRow)
+        outer.setCustomSpacing(8, after: gridViewport)
+        addSubview(outer)
+        NSLayoutConstraint.activate([
+            outer.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.lg),
+            outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.lg),
+            outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.lg),
+            outer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.lg),
+            todayButton.heightAnchor.constraint(equalToConstant: todayButtonHeight),
+        ])
+
+        // 横滑切周/切月走跟手拖拽识别器（calendarPan，见 handleCalendarPan）：
+        // 轻扫识别器是离散触发、手指离开后才换页；跟手要 1:1 全程驱动，
+        // 不能再由轻扫认，故轻扫识别器不再装，只留 calendarPan 这一路。
+        // 纵向拖拽展开/收起已随按钮化去掉（见 toggleButton），竖向拖动
+        // 只算列表滚动。
+        addGestureRecognizer(calendarPan)
+
+        // R15-L1：失败行挂在网格下方（卡内最后一行），默认隐藏、不占位；
+        // 显隐只由 setLoadFailed 改，render 的格子签名不管它。
+        calendarFailedLabel.translatesAutoresizingMaskIntoConstraints = false
+        calendarFailedLabel.font = BearyDynamicType.secondaryFont()
+        calendarFailedLabel.adjustsFontForContentSizeCategory = true
+        calendarFailedLabel.textColor = BearyColors.gray
+        calendarFailedLabel.text = "日历加载失败"
+        calendarFailedLabel.setContentHuggingPriority(.required, for: .horizontal)
+        calendarFailedRetryButton.translatesAutoresizingMaskIntoConstraints = false
+        calendarFailedRetryButton.addTarget(self, action: #selector(didTapCalendarRetry), for: .touchUpInside)
+        calendarFailedRetryButton.bearyAddPressFeedback()
+        calendarFailedRetryButton.accessibilityLabel = "日历加载失败，重试"
+        calendarFailedRow.translatesAutoresizingMaskIntoConstraints = false
+        calendarFailedRow.axis = .horizontal
+        calendarFailedRow.spacing = 8
+        calendarFailedRow.alignment = .center
+        calendarFailedRow.addArrangedSubview(calendarFailedLabel)
+        calendarFailedRow.addArrangedSubview(calendarFailedRetryButton)
+        calendarFailedRow.addArrangedSubview(UIView())
+        calendarFailedRow.isHidden = true
+        outer.addArrangedSubview(calendarFailedRow)
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    /// 年月标题只在值变化时更新：同月内切日期标题值不变时不重复赋值、
+    /// 不重排；fadeTitleForDaySwitch 只在标题真变了时才淡入，同值切日期
+    /// 不再先置 0 再淡回（即此前“标题闪一下”的来源）。
+    private var titleChangedSinceSet = false
+
+    /// 年月标题常驻（周/月视图同一块日历，标题只写年月）：年份与月份
+    /// 数字分开设值（各是独立的长按把手），值不变时不重复赋值。
+    func setYearMonth(year: Int, month: Int) {
+        let yearText = "\(year)"
+        let monthText = "\(month)"
+        guard yearNumberLabel.text != yearText || monthNumberLabel.text != monthText else {
+            titleChangedSinceSet = false
+            return
+        }
+        yearNumberLabel.text = yearText
+        monthNumberLabel.text = monthText
+        yearNumberLabel.accessibilityLabel = String(format: NSLocalizedString("timeline.handle.year_accessibility", comment: ""), year)
+        monthNumberLabel.accessibilityLabel = String(format: NSLocalizedString("timeline.handle.month_accessibility", comment: ""), month)
+        titleChangedSinceSet = true
+    }
+
+    /// N3：换日时日历标题淡入（0.18s、只动 alpha；减动效时调用方不调本方法）。
+    /// 标题是卡内常驻节点，不重建、不重播其他元素；标题值未变时直接
+    /// 返回，不播淡入。
+    func fadeTitleForDaySwitch() {
+        guard titleChangedSinceSet else { return }
+        titleChangedSinceSet = false
+        titleTextStack.alpha = 0
+        UIView.animate(withDuration: BearyMotion.micro, animations: {
+            self.titleTextStack.alpha = 1
+        })
+    }
+
+    /// “回到今天”小药丸显隐（VC 在每次 renderCalendar 末尾重算）：
+    /// 浮现淡入＋回弹缩放（0.35s、阻尼 0.7）、隐藏淡出后才 isHidden
+    /// （栈内不占位）；减动效直设终值。重复调用同态时直接返回，不重播。
+    func setTodayButtonVisible(_ visible: Bool) {
+        if visible {
+            guard todayButton.isHidden || todayButton.alpha < 1 else { return }
+            todayButton.isHidden = false
+            if UIAccessibility.isReduceMotionEnabled {
+                todayButton.alpha = 1
+                todayButton.transform = .identity
+            } else {
+                todayButton.alpha = 0
+                todayButton.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
+                UIView.animate(withDuration: BearyMotion.screen, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0.5, options: [.beginFromCurrentState], animations: {
+                    self.todayButton.alpha = 1
+                    self.todayButton.transform = .identity
+                }, completion: nil)
+            }
+        } else {
+            guard !todayButton.isHidden else { return }
+            if UIAccessibility.isReduceMotionEnabled {
+                todayButton.alpha = 0
+                todayButton.isHidden = true
+            } else {
+                UIView.animate(withDuration: BearyMotion.micro, animations: {
+                    self.todayButton.alpha = 0
+                    self.todayButton.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+                }, completion: { _ in
+                    self.todayButton.isHidden = true
+                    self.todayButton.transform = .identity
+                })
+            }
+        }
+    }
+
+    /// R15-L1：日历失败行显隐（任一可视月份失败即显，见 VC
+    /// updateStatsLine；成功/切走即藏）。返回是否真的改了显隐——VC 据此
+    /// 决定要不要重算表头高度（行高约 20pt，显隐即表头高度变化）。
+    /// r17-C1：文案三态由调用方按失败/缓存组合传入（无数据「日历加载失败」、
+    /// 有旧快照「显示的是上次的数据」、只到一部分「只加载了一部分」）；
+    /// 文案只在显行时写，藏行时不动（下次显时再写）。
+    @discardableResult
+    func setLoadFailed(_ failed: Bool, text: String = "日历加载失败") -> Bool {
+        let shouldHide = !failed
+        if failed {
+            calendarFailedLabel.text = text
+            calendarFailedRetryButton.accessibilityLabel = text + "，重试"
+        }
+        guard calendarFailedRow.isHidden != shouldHide else { return false }
+        calendarFailedRow.isHidden = shouldHide
+        return true
+    }
+
+    @objc private func didTapCalendarRetry() {
+        onRetry?()
+    }
+
+    /// weekKeys：月视图入场错峰时要跳过的本周日期 key（网页 calStaggerMonthCells
+    /// 口径：本周格子不加 .cal-in）。周视图下本参数无用。
+    func render(days: [BearyCalendarDay], mode: ViewMode, weekKeys: Set<String> = []) {
+        currentMode = mode
+        updateToggleChevron()
+        // 审计-时间线：月份回包增量——格子签名不变时不重建网格行（复用格子不重播错峰）；
+        // 签名含 key/跨月/未来/今天/选中/篇数/加载态/失败态，任一变化即重建。
+        let daysSignature = "\(mode)|" + days.map { "\($0.key)|\($0.isOffMonth)|\($0.isFuture)|\($0.isToday)|\($0.isSelected)|\($0.published)|\($0.unpublished)|\($0.dataLoaded)|\($0.dataFailed)" }.joined(separator: ";")
+        if daysSignature == lastRenderedDaysSignature { return }
+        lastRenderedDaysSignature = daysSignature
+        // 日历卡底色与页面背景同色：周/月视图卡填充均走 BearyColors.bg（动态色，
+        // 浅色白、深色纯黑，深浅自动跟随），与页面底无色差；卡片边线与圆角不动，
+        // 日记卡等其他卡片一律不动。（#410 只改了月视图，周视图仍走 surface
+        // 深灰，本支补齐周视图。）
+        backgroundColor = BearyColors.bg
+        let wantedKeys = Set(days.map { $0.key })
+        for key in Array(buttonByKey.keys) {
+            if !wantedKeys.contains(key) {
+                if let stale = buttonByKey[key] {
+                    stale.removeFromSuperview()
+                }
+                buttonByKey[key] = nil
+            }
+        }
+        dayButtons = []
+        // 6-5：快速连点翻页时先清掉在途错峰动画，再起新错峰，避免新旧格
+        // 动画叠加残影（UIView 动画的模型值已是终值，清动画即落终值，
+        // 复用格下方还会显式复位 alpha/transform）。
+        for button in buttonByKey.values {
+            button.layer.removeAllAnimations()
+        }
+        buildGridRows(days: days, mode: mode, weekKeys: weekKeys, into: gridStack, reuseButtons: true)
+    }
+
+    /// 网格行构建（render 与跟手横滑的 incoming 共用）：按 days 建 7 列行
+    /// 挂进指定栈，先清掉该栈旧行。reuseButtons=true 时走复用＋错峰
+    /// （render 本路，钮进 buttonByKey、挂点按、复用格不重播错峰）；
+    /// false 时用全新按钮（incoming 路，不进 buttonByKey、不挂点按，
+    /// 不播错峰，拖拽结束即丢）。
+    private func buildGridRows(days: [BearyCalendarDay], mode: ViewMode, weekKeys: Set<String>, into stack: UIStackView, reuseButtons: Bool) {
+        for row in stack.arrangedSubviews {
+            stack.removeArrangedSubview(row)
+            row.removeFromSuperview()
+        }
+        let staggerEnabled = reuseButtons && !UIAccessibility.isReduceMotionEnabled
+        // 本批 4b：错峰不再只限月视图——周视图切周时新格子此前静默弹出，
+        // 现与月视图同口径（0.26s、每格 0.03s 错峰、封顶 0.24s、curveEaseOut；
+        // 复用格子仍不重播，见下方 isNewButton 分支）。
+        var staggerIndex = 0
+        var index = 0
+        while index < days.count {
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.distribution = .fillEqually
+            for _ in 0..<7 {
+                if index < days.count {
+                    let day = days[index]
+                    let isNewButton = buttonByKey[day.key] == nil
+                    let button: BearyCalendarDayButton
+                    if reuseButtons, let reused = buttonByKey[day.key] {
+                        button = reused
+                        button.alpha = 1
+                        button.transform = .identity
+                    } else if reuseButtons {
+                        // 注意：不用 (type: .system)——UIButton 的 type 初始化会绕过子类的
+                        // init(frame:) 自定义搭建（已知坑），frame 初始化才是 custom 型且必走搭建。
+                        button = BearyCalendarDayButton(frame: .zero)
+                        button.addTarget(self, action: #selector(didTapDay(_:)), for: .touchUpInside)
+                        button.bearyAddPressFeedback()
+                        buttonByKey[day.key] = button
+                    } else {
+                        button = BearyCalendarDayButton(frame: .zero)
+                    }
+                    button.configure(day: day)
+                    button.removeFromSuperview()
+                    row.addArrangedSubview(button)
+                    if reuseButtons {
+                        dayButtons.append(button)
+                    }
+                    if staggerEnabled && isNewButton && !weekKeys.contains(day.key) {
+                        let delay = min(Double(staggerIndex) * 0.03, 0.24)
+                        staggerIndex += 1
+                        button.alpha = 0
+                        button.transform = CGAffineTransform(translationX: 0, y: 6)
+                        UIView.animate(withDuration: BearyMotion.normal, delay: delay, options: .curveEaseOut, animations: {
+                            button.alpha = 1
+                            button.transform = .identity
+                        }, completion: nil)
+                    }
+                    index += 1
+                } else {
+                    let spacer = UIView()
+                    row.addArrangedSubview(spacer)
+                }
+            }
+            stack.addArrangedSubview(row)
+        }
+    }
+
+    @objc private func didTapToggle() {
+        resignYearMonthFocus()
+        onToggleView?()
+    }
+
+    /// 展开/收起钮箭头方向：周视图朝下（点开展开整月）、月视图朝上（点回收起回周条）。
+    /// 资产库只有 icon_chevron_down，月视图用 180° 旋转指向上；读屏文案走既有的
+    /// timeline.hint.* key（旧拖拽提示已无引用，值随本支改成按钮口径）。
+    private func updateToggleChevron() {
+        let expanded = currentMode == .month
+        toggleButton.imageView?.transform = expanded ? CGAffineTransform(rotationAngle: .pi) : .identity
+        toggleButton.accessibilityLabel = NSLocalizedString(expanded ? "timeline.hint.collapse_month" : "timeline.hint.expand_week", comment: "")
+    }
+
+    @objc private func didTapToday() {
+        onGoToday?()
+    }
+
+    /// 横滑切周/切月（跟手 1:1）。
+    /// 手指横向拖动时新旧两月同时可见、像翻页；松手按进度（过半切、
+    /// 没过弹回）或同向甩速（≥600pt/s）落点，与详情页右滑返回同款规则。
+    /// 纵向拖拽展开/收起已随按钮化去掉（见 toggleButton）：竖向拖动
+    /// 不再展开/收起，只算列表滚动。横竖方向在 .changed 里锁定，互不干扰。
+    @objc private func handleCalendarPan(_ gesture: UIPanGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            // 新拖拽开始：作废在途的收尾动画（代次失效，其 completion 不再提交），
+            // 视口复位到当前月——提交尚未发生，状态仍是旧月。
+            horizontalDragGeneration += 1
+            calendarPanLockedHorizontal = false
+            resetHorizontalDragVisuals()
+            horizontalDragState = .idle
+        case .changed:
+            let translation = gesture.translation(in: self)
+            if !calendarPanLockedHorizontal, abs(translation.x) > abs(translation.y) {
+                calendarPanLockedHorizontal = true
+                beginHorizontalDrag(translationX: translation.x)
+            }
+            if calendarPanLockedHorizontal {
+                updateHorizontalDrag(translationX: translation.x)
+            }
+        case .ended:
+            if calendarPanLockedHorizontal {
+                endHorizontalDrag(velocityX: gesture.velocity(in: self).x)
+                return
+            }
+            // 未锁定横向即竖向为主的拖动：展开/收起已走按钮，竖向拖动
+            // 不再触发任何事，只算列表滚动。
+            return
+        case .cancelled, .failed:
+            if calendarPanLockedHorizontal, horizontalDragState == .dragging {
+                cancelHorizontalDrag()
+            }
+            horizontalDragState = .idle
+        default:
+            break
+        }
+    }
+
+    /// 横向锁定时进入跟手：方向由首个横向位移定（左滑 +1 下一周/月、
+    /// 右滑 -1 上一周/月）；减动效时不做跟手，松手按阈值离散提交。
+    private func beginHorizontalDrag(translationX: CGFloat) {
+        resignYearMonthFocus()
+        let direction = translationX < 0 ? 1 : -1
+        horizontalDragDirection = direction
+        if UIAccessibility.isReduceMotionEnabled {
+            horizontalDragState = .reduceMotion
+            return
+        }
+        guard let days = onPreviewStepDays?(direction) else {
+            // 此方向不可翻（已到本周/本月）：横滑不做任何事，纵向判定也不管它。
+            horizontalDragState = .blocked
+            return
+        }
+        horizontalDragState = .dragging
+        buildGridRows(days: days, mode: currentMode, weekKeys: [], into: incomingGridStack, reuseButtons: false)
+        incomingGridStack.isHidden = false
+    }
+
+    /// 横向跟手驱动：只动 transform。方向中途反悔（越过 0 到另一边）时
+    /// 为新方向重备 incoming；位移夹取到一页宽内，不滑出第二页。
+    private func updateHorizontalDrag(translationX: CGFloat) {
+        let width = gridViewport.bounds.width
+        guard width > 0 else { return }
+        let dx = max(-width, min(width, translationX))
+        horizontalDragOffset = dx
+        if horizontalDragState != .dragging {
+            // 减动效时方向跟随最终位移，松手按它提交；此方向不可翻时
+            // （blocked），方向中途反悔到另一边时再试一次。
+            if translationX != 0 {
+                horizontalDragDirection = translationX < 0 ? 1 : -1
+                if horizontalDragState == .blocked {
+                    beginHorizontalDrag(translationX: translationX)
+                }
+            }
+            guard horizontalDragState == .dragging else { return }
+        }
+        let direction = translationX < 0 ? 1 : -1
+        if direction != horizontalDragDirection, translationX != 0 {
+            horizontalDragDirection = direction
+            if let days = onPreviewStepDays?(direction) {
+                buildGridRows(days: days, mode: currentMode, weekKeys: [], into: incomingGridStack, reuseButtons: false)
+            } else {
+                // 反向也不可翻：卡在 0，不跟过去。
+                horizontalDragOffset = 0
+                gridStack.transform = .identity
+                incomingGridStack.transform = CGAffineTransform(translationX: CGFloat(direction) * width, y: 0)
+                return
+            }
+        }
+        gridStack.transform = CGAffineTransform(translationX: dx, y: 0)
+        // incoming 跟着走：dir +1 时从 +width 滑向 0，-1 时从 -width 滑向 0。
+        incomingGridStack.transform = CGAffineTransform(translationX: dx + CGFloat(horizontalDragDirection) * width, y: 0)
+    }
+
+    /// 横滑松手落点：过半切、没过弹回；同向甩速（方向与位移一致）也算切，
+    /// 反向甩是刹车，不算。减动效时无跟手，松手过 28pt 即离散提交。
+    private func endHorizontalDrag(velocityX: CGFloat) {
+        let state = horizontalDragState
+        horizontalDragState = .idle
+        switch state {
+        case .idle, .blocked:
+            return
+        case .reduceMotion:
+            guard abs(horizontalDragOffset) >= calendarDragThreshold else { return }
+            onStepCalendar?(horizontalDragDirection)
+        case .dragging:
+            let width = gridViewport.bounds.width
+            guard width > 0 else { return }
+            let progress = abs(horizontalDragOffset) / width
+            let flicked = abs(velocityX) >= calendarDragFlickVelocity && (velocityX < 0) == (horizontalDragDirection > 0)
+            if progress > horizontalStepCommitProgress || flicked {
+                commitHorizontalDrag()
+            } else {
+                cancelHorizontalDrag()
+            }
+        }
+    }
+
+    /// 横滑提交：弹簧到终点（当前网格滑出、incoming 落位），再调
+    /// onStepCalendar 提交翻页；VC 同步重建网格后复位视口。
+    /// 代次守卫：中途新拖拽开始即作废本次提交。
+    private func commitHorizontalDrag() {
+        let direction = horizontalDragDirection
+        let width = gridViewport.bounds.width
+        guard width > 0 else { return }
+        horizontalDragGeneration += 1
+        let generation = horizontalDragGeneration
+        BearyMotion.springAnimate(options: [.beginFromCurrentState], animations: {
+            self.gridStack.transform = CGAffineTransform(translationX: -CGFloat(direction) * width, y: 0)
+            self.incomingGridStack.transform = .identity
+        }, completion: { [weak self] _ in
+            guard let self, self.horizontalDragGeneration == generation else { return }
+            self.onStepCalendar?(direction)
+            // 提交后 VC 已同步重建网格（复用钮不重播错峰）；清掉滑入时
+            // 可能起的错峰动画，免得新网格又淡入一次。
+            for button in self.dayButtons {
+                button.layer.removeAllAnimations()
+                button.alpha = 1
+                button.transform = .identity
+            }
+            self.resetHorizontalDragVisuals()
+        })
+    }
+
+    /// 横滑取消：弹簧回位后复位视口。代次守卫同提交。
+    private func cancelHorizontalDrag() {
+        horizontalDragGeneration += 1
+        let generation = horizontalDragGeneration
+        BearyMotion.springAnimate(options: [.beginFromCurrentState], animations: {
+            self.gridStack.transform = .identity
+            self.incomingGridStack.transform = CGAffineTransform(translationX: CGFloat(self.horizontalDragDirection) * self.gridViewport.bounds.width, y: 0)
+        }, completion: { [weak self] _ in
+            guard let self, self.horizontalDragGeneration == generation else { return }
+            self.resetHorizontalDragVisuals()
+        })
+    }
+
+    /// 跟手视口复位：两栈回正、incoming 藏起并清行（临时按钮拖拽结束即丢）。
+    /// 先清掉两栈在途的 transform 动画（新拖拽中途抓住收尾动画时，
+    /// 直接改模型值会被在途动画的 presentation 层顶掉一帧）。
+    private func resetHorizontalDragVisuals() {
+        gridStack.layer.removeAllAnimations()
+        incomingGridStack.layer.removeAllAnimations()
+        gridStack.transform = .identity
+        incomingGridStack.transform = .identity
+        incomingGridStack.isHidden = true
+        for row in incomingGridStack.arrangedSubviews {
+            incomingGridStack.removeArrangedSubview(row)
+            row.removeFromSuperview()
+        }
+        horizontalDragOffset = 0
+        horizontalDragDirection = 0
+    }
+
+    // MARK: - UIGestureRecognizerDelegate（日历拖拽）
+
+    /// 拖拽开始守卫：标题行（年月把手）已有自己的长按拖动手势，不从这里开始。
+    /// 只认横向为主的拖动（切周/切月不依赖表位置，横向拖动也不滚动列表）；
+    /// 纵向为主的拖动属于列表滚动，不从这里开始（展开/收起已走按钮）。
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === calendarPan else { return true }
+        let location = pan.location(in: self)
+        let titleFrame = titleRow.convert(titleRow.bounds, to: self)
+        if titleFrame.contains(location) { return false }
+        let velocity = pan.velocity(in: self)
+        return abs(velocity.x) > abs(velocity.y)
+    }
+
+    /// 与列表滚动并行：横滑跟踪不抢滚动。
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        return gestureRecognizer === calendarPan
+    }
+
+    /// 年月数字点按聚焦：成为第一响应者（方向键可用）并亮起；
+    /// 另一数字聚焦时先收回。切日/切视图/翻页时收回（见 didTapDay 与横滑提交）。
+    @objc private func didTapYearNumber() {
+        focusYearMonthLabel(yearNumberLabel)
+    }
+
+    @objc private func didTapMonthNumber() {
+        focusYearMonthLabel(monthNumberLabel)
+    }
+
+    private func focusYearMonthLabel(_ label: BearyCalendarTitleNumberLabel) {
+        for other in [yearNumberLabel, monthNumberLabel] where other !== label {
+            other.isTitleFocused = false
+            other.resignFirstResponder()
+        }
+        label.isTitleFocused = true
+        _ = label.becomeFirstResponder()
+    }
+
+    /// 收回年月聚焦（切日/切视图/翻页时调，不改标题值）。
+    func resignYearMonthFocus() {
+        for label in [yearNumberLabel, monthNumberLabel] {
+            label.isTitleFocused = false
+            label.resignFirstResponder()
+        }
+    }
+
+    /// 年月长按拖动（0.4 秒亮起后上下拖，30pt 一步）：下拖 +1、上拖 -1；
+    /// 年只换年、月只换月（拖过 12 月自动跨年由 VC 的 shiftedMonth 处理）。
+    @objc private func handleYearLongPress(_ gesture: UILongPressGestureRecognizer) {
+        handleTitleLongPress(gesture, isYear: true)
+    }
+
+    @objc private func handleMonthLongPress(_ gesture: UILongPressGestureRecognizer) {
+        handleTitleLongPress(gesture, isYear: false)
+    }
+
+    private func handleTitleLongPress(_ gesture: UILongPressGestureRecognizer, isYear: Bool) {
+        let label = isYear ? yearNumberLabel : monthNumberLabel
+        switch gesture.state {
+        case .began:
+            label.isTitleFocused = true
+            titleDragAnchorY = gesture.location(in: label).y
+            titleDragConsumedY = 0
+        case .changed:
+            let deltaY = gesture.location(in: label).y - titleDragAnchorY - titleDragConsumedY
+            let steps = Int(deltaY / 30)
+            guard steps != 0 else { return }
+            titleDragConsumedY += CGFloat(steps) * 30
+            if isYear {
+                onStepYear?(steps)
+            } else {
+                onStepMonth?(steps)
+            }
+        case .ended, .cancelled, .failed:
+            label.isTitleFocused = false
+            titleDragAnchorY = 0
+            titleDragConsumedY = 0
+        default:
+            break
+        }
+    }
+
+    @objc private func didTapDay(_ sender: BearyCalendarDayButton) {
+        guard let day = sender.dayValue else { return }
+        // 5-22 第二道守卫：跨月占位格即使上层 isEnabled 漏算仍不可点，
+        // 此处直接返回，不进 selectDay。
+        guard !day.isOffMonth else { return }
+        resignYearMonthFocus()
+        onSelectDay?(day)
+    }
+}
