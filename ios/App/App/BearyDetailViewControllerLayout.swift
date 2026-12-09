@@ -1,0 +1,533 @@
+import UIKit
+import QuickLook
+
+// O-2 拆分：布局搭建＋图片/附件/引用/定位/标签/操作行搭建（自 BearyDetailViewController.swift 纯搬移，零行为变化）
+
+extension BearyDetailViewController {
+
+    // MARK: - 布局
+
+    func buildLayout() {
+        // 顶栏：只剩左上文字“关闭”（15pt 墨字），右侧不放任何图标。
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        // 全屏页左上角统一左箭头：此前是文字“关闭”，现改 icon_back 图标钮
+        // （行为仍是 closeTapped 关页）。顶栏高 44（全站 modal 顶栏同款，见个人页
+        // 顶栏）：52 是文字“关闭”时代的遗留，图标钮中心比底层页面低 4pt，滑动返回
+        // 时两个返回箭头不在一条线（01:26 截图实证）。
+        closeButton.setTitle(nil, for: .normal)
+        closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
+        closeButton.tintColor = BearyColors.ink
+        closeButton.accessibilityLabel = "返回"
+        closeButton.adjustsImageWhenHighlighted = false
+        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        closeButton.bearyAddPressFeedback()
+        view.addSubview(closeButton)
+
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.showsVerticalScrollIndicator = false
+        // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
+        scrollView.delaysContentTouches = false
+        view.addSubview(scrollView)
+
+        contentColumnView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(contentColumnView)
+
+        headerStack.translatesAutoresizingMaskIntoConstraints = false
+        headerStack.axis = .vertical
+        headerStack.spacing = 0
+        headerStack.alignment = .fill
+        headerStack.distribution = .fill
+        contentColumnView.addSubview(headerStack)
+
+        bodyStack.translatesAutoresizingMaskIntoConstraints = false
+        bodyStack.axis = .vertical
+        bodyStack.spacing = 0
+        bodyStack.alignment = .fill
+        bodyStack.distribution = .fill
+        // 清单 18：中间栈透传回应行扩后热区（只认 emoteFlowView 内钮，其他行不动）。
+        bodyStack.passThroughRoot = emoteFlowView
+        contentColumnView.addSubview(bodyStack)
+
+        separatorView.translatesAutoresizingMaskIntoConstraints = false
+        separatorView.backgroundColor = BearyColors.line
+        contentColumnView.addSubview(separatorView)
+
+        // 详情重做（#213 保留）：单层内容列，一条 required 等式钉死列宽，不用
+        // centerX＋≥/≤ 不等式护栏，不用 750 优先级补丁等式。
+        // scrollView 本身全宽，不加左右 contentInset；列宽分支：
+        // ≤820 安全区宽−32（竖屏横向 inset 为 0，393 宽即 361pt 不变），≥821 宽 600 居中。
+        // 窄屏列改锚 view 安全区（此前锚 scrollView frame 边缘，横屏刘海/灵动岛一侧
+        // 会侵入正文列左侧 16pt 边距内）：安全区随横竖屏自动变化，无需在
+        // viewDidLayoutSubviews 里另算；scrollView 已先 addSubview 到 view，
+        // contentColumnView 已先挂进 scrollView，激活时已有共同祖先 view，
+        // 不触 #106 式无共同祖先激活崩溃。宽屏 600 居中分支与关闭钮（已用安全区）不动。
+        columnNarrowLeading = contentColumnView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16)
+        columnNarrowTrailing = contentColumnView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16)
+        columnWideWidth = contentColumnView.widthAnchor.constraint(equalToConstant: 600)
+        columnWideCenterX = contentColumnView.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor)
+        columnWideWidth?.isActive = false
+        columnWideCenterX?.isActive = false
+        // 详情闪退加固（2026-10-30 审计）：本段此前用 4 处强制解包激活约束；
+        // 约束确在上一行刚赋值、正常路径不可能为空，但进页链路是全入口共用、
+        // 一旦某一路异常即全崩，故改本地常量激活、彻底去掉强制解包，行为不变。
+        let narrowLeading = columnNarrowLeading
+        let narrowTrailing = columnNarrowTrailing
+        // 头行顶：无 @ 行时 16、有 @ 行时 17（见 updateDiaryStackSpacing，
+        // @ 行显隐的 1pt 差值保留）。头行左右与内容列齐平：
+        // ⋯ 已挪到顶栏（与返回钮平行），头行不再给 ⋯ 留位；
+        // 正文栈左右与内容列齐平、右缩进恒 0。
+        let headerTop = headerStack.topAnchor.constraint(equalTo: contentColumnView.topAnchor, constant: 16)
+        let headerLeading = headerStack.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor)
+        let headerTrailing = headerStack.trailingAnchor.constraint(equalTo: contentColumnView.trailingAnchor, constant: 0)
+        headerStackTopConstraint = headerTop
+        // 正文栈顶（2026-11-05 日记布局统一）：头行底 + 间距。
+        // 初始间距按无标题 14 取，render 时经 updateDiaryStackSpacing 按标题显隐重定；
+        // 一条 required ≥ 定下限，正文顶即头行底 + 间距。
+        let bodyTopFromHeader = bodyStack.topAnchor.constraint(greaterThanOrEqualTo: headerStack.bottomAnchor, constant: 14)
+        bodyStackTopFromHeaderConstraint = bodyTopFromHeader
+        guard let narrowLeading = narrowLeading, let narrowTrailing = narrowTrailing else { return }
+        NSLayoutConstraint.activate([
+            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            closeButton.heightAnchor.constraint(equalToConstant: 44),
+            scrollView.topAnchor.constraint(equalTo: closeButton.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            contentColumnView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            contentColumnView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            narrowLeading,
+            narrowTrailing,
+            headerTop,
+            headerLeading,
+            headerTrailing,
+            bodyStack.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor),
+            bodyStack.trailingAnchor.constraint(equalTo: contentColumnView.trailingAnchor),
+            bodyTopFromHeader,
+            // 2026-11-08 底线 2→1 与卡片统一（Li 定，T3-D1）：线高减 1pt，顶距 16→17 守恒，
+            // 内容列总高不变；底距 -24 不动。
+            separatorView.topAnchor.constraint(equalTo: bodyStack.bottomAnchor, constant: 17),
+            separatorView.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor),
+            separatorView.trailingAnchor.constraint(equalTo: contentColumnView.trailingAnchor),
+            separatorView.heightAnchor.constraint(equalToConstant: 0.5),
+            separatorView.bottomAnchor.constraint(equalTo: contentColumnView.bottomAnchor, constant: -24),
+        ])
+
+        buildCardHeader()
+        buildBody()
+        buildImages()
+        buildAttachments()
+        buildQuote()
+        buildLocation()
+        buildTags()
+        buildActionRow()
+        buildEmoteRow()
+        buildComments()
+        buildPlaceholderState()
+        // 2026-10-31：长按上下文菜单已归并进右上角 ⋯ 菜单（时间线风格），不再挂
+        // UIContextMenuInteraction；管理类操作一律走 ⋯，点赞／收藏／分享仍在操作行。
+    }
+
+    /// 头行（2026-12-06 Li 定）：@ 行（有 @ 才显）＋时间行＋标题；⋯ 钮不进头行，
+    /// 挂顶栏右上角、与返回钮同一中心线（见下）。
+    func buildCardHeader() {
+        // @ 行：有 mentionedName 才显（见 renderHeaderMeta），点按进被 @ 者主页。
+        recipientRow.isUserInteractionEnabled = true
+        recipientRow.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(mentionTapped)))
+        recipientRow.bearyAddRowPressFeedback()
+        headerStack.addArrangedSubview(recipientRow)
+
+        // 头行只剩时间一行（2026-12-06 Li 定）：@ 行在前（有 @ 才显）、
+        // 时间行居中、标题在后；⋯ 钮不进头行，挂顶栏（见下）。
+        headerStack.addArrangedSubview(timeLabel)
+        headerStack.addArrangedSubview(titleLabel)
+        titleZeroHeightConstraint = titleLabel.heightAnchor.constraint(equalToConstant: 0)
+
+        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // 天气图标在包内居中（15×15 盒固定，图标在盒内居中；盒不再与
+        // timeLabel 等高，天气行高由气温标签字号定）。
+        weatherWrapLabel.addSubview(weatherImageView)
+        NSLayoutConstraint.activate([
+            weatherImageView.centerXAnchor.constraint(equalTo: weatherWrapLabel.centerXAnchor),
+            weatherImageView.centerYAnchor.constraint(equalTo: weatherWrapLabel.centerYAnchor),
+            weatherImageView.widthAnchor.constraint(equalToConstant: 15),
+            weatherImageView.heightAnchor.constraint(equalToConstant: 15),
+        ])
+        weatherWrapLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // 隐藏子视图的固定尺寸用 999 优先级，避免与 stack 压零冲突（首页同款）。
+        let recipientIconHeight = recipientIconView.heightAnchor.constraint(equalToConstant: 13)
+        recipientIconHeight.priority = UILayoutPriority(999)
+        let weatherWidth = weatherWrapLabel.widthAnchor.constraint(equalToConstant: 15)
+        weatherWidth.priority = UILayoutPriority(999)
+        let weatherWrapHeight = weatherWrapLabel.heightAnchor.constraint(equalToConstant: 15)
+        weatherWrapHeight.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            recipientIconView.widthAnchor.constraint(equalToConstant: 13),
+            recipientIconHeight,
+            weatherWidth,
+            weatherWrapHeight,
+        ])
+        // 右上角 ⋯ 钮：时间线 moreButton 同款（21pt 灰色、28 框、44 热区），图标恒为三点。
+        // 2026-11-12：从作者行挪到顶栏——挂 view（不跟内容滚动），右缘与返回钮
+        // 左缘对称（安全区 ±16），中心线与返回钮（closeButton，44 高）对齐。
+        moreButton.translatesAutoresizingMaskIntoConstraints = false
+        moreButton.setImage(BearyFeedIconCache.image(named: "icon_more", pointSize: 24), for: .normal)
+        moreButton.tintColor = BearyColors.gray
+        moreButton.adjustsImageWhenHighlighted = false
+        moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
+        moreButton.accessibilityLabel = "更多操作"
+        moreButton.bearyAddPressFeedback()
+        view.addSubview(moreButton)
+        NSLayoutConstraint.activate([
+            moreButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            moreButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            moreButton.widthAnchor.constraint(equalToConstant: 28),
+            moreButton.heightAnchor.constraint(equalToConstant: 28),
+        ])
+
+    }
+
+    func buildBody() {
+        bodyLabel.translatesAutoresizingMaskIntoConstraints = false
+        bodyLabel.numberOfLines = 0
+        bodyLabel.lineBreakMode = .byCharWrapping
+        bodyLabel.textColor = BearyColors.ink
+        bodyStack.addArrangedSubview(bodyLabel)
+    }
+
+    func buildImages() {
+        bodyStack.addArrangedSubview(videoPlayerView)
+        bodyStack.addArrangedSubview(voicePlayerView)
+        bodyStack.addArrangedSubview(imagesScrollView)
+        bodyStack.addArrangedSubview(carouselDotsView)
+        bodyStack.addArrangedSubview(inlineGridView)
+        imagesScrollView.addSubview(imagesStack)
+        let imageHeight = imagesScrollView.heightAnchor.constraint(equalToConstant: 0)
+        imageHeightConstraint = imageHeight
+        NSLayoutConstraint.activate([
+            imageHeight,
+            imagesStack.topAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.topAnchor),
+            imagesStack.bottomAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.bottomAnchor),
+            imagesStack.leadingAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.leadingAnchor),
+            imagesStack.trailingAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.trailingAnchor),
+            imagesStack.heightAnchor.constraint(equalTo: imagesScrollView.frameLayoutGuide.heightAnchor),
+        ])
+        makeImageSlots()
+    }
+
+    /// 附件区（图片条之后、引用卡之前；无附件时整区隐藏、不占位，标签行同款口径）：
+    /// 标题行「附件」＋每文件一行（图标＋文件名＋大小＋作者可见的移除钮）。
+    func buildAttachments() {
+        detailAttachmentsTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        detailAttachmentsTitleLabel.text = NSLocalizedString("attachment.title", comment: "")
+        detailAttachmentsTitleLabel.font = BearyDynamicType.secondaryFont()
+        detailAttachmentsTitleLabel.textColor = BearyColors.gray
+        detailAttachmentsStack.axis = .vertical
+        detailAttachmentsStack.spacing = BearySpace.sm
+        detailAttachmentsStack.alignment = .fill
+        detailAttachmentsStack.translatesAutoresizingMaskIntoConstraints = false
+        detailAttachmentsStack.isHidden = true
+        detailAttachmentRowsStack.axis = .vertical
+        detailAttachmentRowsStack.spacing = BearySpace.sm
+        detailAttachmentRowsStack.alignment = .fill
+        detailAttachmentRowsStack.translatesAutoresizingMaskIntoConstraints = false
+        detailAttachmentsStack.addArrangedSubview(detailAttachmentsTitleLabel)
+        detailAttachmentsStack.addArrangedSubview(detailAttachmentRowsStack)
+        bodyStack.addArrangedSubview(detailAttachmentsStack)
+    }
+
+    /// 附件区刷新（标签行同款）：读日记 sidecar meta.json，只留磁盘上还在
+    /// 的文件（文件不在即丢项，不谎称有）；无附件时整区隐藏、不占位。
+    func renderAttachments() {
+        for view in detailAttachmentRowsStack.arrangedSubviews {
+            detailAttachmentRowsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        let accountId = BearyDraftStore.currentAccountId
+        guard let entryId = entry.id, !entryId.isEmpty else {
+            detailAttachments = []
+            detailAttachmentsStack.isHidden = true
+            bodyStack.setCustomSpacing(0, after: detailAttachmentsStack)
+            return
+        }
+        detailAttachments = BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: accountId).filter { item in
+            guard let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) else { return false }
+            return FileManager.default.fileExists(atPath: url.path)
+        }
+        guard !detailAttachments.isEmpty else {
+            detailAttachmentsStack.isHidden = true
+            bodyStack.setCustomSpacing(0, after: detailAttachmentsStack)
+            return
+        }
+        for (index, item) in detailAttachments.enumerated() {
+            // 行分两段：内容段（图标＋文件名＋大小，点按进系统预览）与移除钮；
+            // 移除钮在行外，点按不进预览手势，不用手势代理拦。
+            let row = UIStackView()
+            row.axis = .horizontal
+            row.spacing = BearySpace.sm
+            row.alignment = .center
+            let contentStack = UIStackView()
+            contentStack.axis = .horizontal
+            contentStack.spacing = BearySpace.sm
+            contentStack.alignment = .center
+            contentStack.isUserInteractionEnabled = true
+            contentStack.tag = index
+            contentStack.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(detailAttachmentTapped(_:))))
+            let icon = UIImageView(image: BearyIconImages.image(named: "icon_attachment", pointSize: 20))
+            icon.tintColor = BearyColors.ink
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
+            icon.heightAnchor.constraint(equalToConstant: 20).isActive = true
+            let nameLabel = UILabel()
+            nameLabel.text = item.fileName
+            nameLabel.font = BearyDynamicType.diaryBodyFont()
+            nameLabel.textColor = BearyColors.ink
+            nameLabel.lineBreakMode = .byTruncatingTail
+            // 文件名先压缩（大小与移除钮不截尾、不被挤出）。
+            nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let sizeLabel = UILabel()
+            sizeLabel.text = BearyStorageMeter.formatted(bytes: Int64(item.size))
+            sizeLabel.font = BearyDynamicType.captionFont()
+            sizeLabel.textColor = BearyColors.gray
+            sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
+            contentStack.addArrangedSubview(icon)
+            contentStack.addArrangedSubview(nameLabel)
+            contentStack.addArrangedSubview(sizeLabel)
+            row.addArrangedSubview(contentStack)
+            if isAuthor {
+                let removeButton = UIButton(type: .system)
+                removeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 15), for: .normal)
+                removeButton.tintColor = BearyColors.gray
+                removeButton.accessibilityLabel = NSLocalizedString("attachment.delete", comment: "")
+                removeButton.tag = index
+                removeButton.addTarget(self, action: #selector(detailAttachmentDeleteTapped(_:)), for: .touchUpInside)
+                removeButton.translatesAutoresizingMaskIntoConstraints = false
+                removeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+                removeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+                row.addArrangedSubview(removeButton)
+            }
+            detailAttachmentRowsStack.addArrangedSubview(row)
+        }
+        detailAttachmentsStack.isHidden = false
+        bodyStack.setCustomSpacing(14, after: detailAttachmentsStack)
+    }
+
+    /// 附件内容段点按：系统预览打开（QLPreviewController，数据源见下）。
+    @objc func detailAttachmentTapped(_ sender: UITapGestureRecognizer) {
+        guard let index = sender.view?.tag, detailAttachments.indices.contains(index) else { return }
+        let preview = QLPreviewController()
+        preview.dataSource = self
+        preview.currentPreviewItemIndex = index
+        present(preview, animated: BearyMotion.animated(true))
+    }
+
+    /// 附件行移除钮（仅作者可见）：危险操作走确认底 sheet（删除后无法恢复）。
+    /// 确认后先重写 meta.json、再删盘、再刷新；空列时整目录随 meta 一起清掉。
+    @objc func detailAttachmentDeleteTapped(_ sender: UIButton) {
+        let index = sender.tag
+        guard detailAttachments.indices.contains(index), let entryId = entry.id, !entryId.isEmpty else { return }
+        let item = detailAttachments[index]
+        let accountId = BearyDraftStore.currentAccountId
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("attachment.delete_confirm_title", comment: ""),
+            message: item.fileName,
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("attachment.delete", comment: ""), style: .destructive) { [weak self] in
+                    guard let self = self else { return }
+                    var remaining = self.detailAttachments
+                    remaining.remove(at: index)
+                    BearyDiaryAttachmentStore.saveEntryAttachments(remaining, entryId: entryId, accountId: accountId)
+                    if let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                    self.renderAttachments()
+                },
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+            ]
+        )
+    }
+
+    // MARK: - QLPreviewControllerDataSource（附件预览）
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int {
+        detailAttachments.count
+    }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+        let item = detailAttachments[index]
+        let accountId = BearyDraftStore.currentAccountId
+        if let entryId = entry.id, let url = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId) {
+            return url as QLPreviewItem
+        }
+        // 文件已不在（渲染时已过滤，理论不可达）：仍回一个 URL，预览层报错，不崩。
+        return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(item.storedName) as QLPreviewItem
+    }
+
+    /// 首页 94 包槽位复用：9 只槽位一次建好（条目图片上限 9 张），renderImages
+    /// 只改图／宽／显隐，不销毁重建；每槽位带 Feed 口径重试钮。
+    func makeImageSlots() {
+        guard imageSlots.isEmpty else { return }
+        for index in 0..<9 {
+            let slot = UIImageView()
+            slot.translatesAutoresizingMaskIntoConstraints = false
+            slot.backgroundColor = BearyColors.line
+            slot.contentMode = .scaleAspectFill
+            slot.clipsToBounds = true
+            slot.layer.cornerRadius = BearyCorners.single
+            slot.isUserInteractionEnabled = true
+            slot.tag = index
+            slot.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(imageTapped(_:))))
+            slot.isHidden = true
+            let liveView = BearyLivePhotoView(contentMode: .aspectFill)
+            slot.addSubview(liveView)
+            NSLayoutConstraint.activate([
+                liveView.topAnchor.constraint(equalTo: slot.topAnchor),
+                liveView.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+                liveView.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+                liveView.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
+            ])
+            imageSlotLiveViews.append(liveView)
+            imageSlotLivePresses.append(nil)
+            imagesStack.addArrangedSubview(slot)
+            let widthConstraint = slot.widthAnchor.constraint(equalToConstant: 280)
+            // 隐藏槽位时 UIStackView 的 UISV-hiding 约束需压过槽位宽度：
+            // 宽约束降到 999（仍主导宽度、捏合改 constant 不受影响），
+            // 高度约束不动。
+            widthConstraint.priority = UILayoutPriority(999)
+            imageSlotWidthConstraints.append(widthConstraint)
+            NSLayoutConstraint.activate([
+                widthConstraint,
+                slot.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
+            ])
+            let retry = bearyFeedRetryButton(target: self, action: #selector(detailImageRetryTapped(_:)))
+            slot.addSubview(retry)
+            NSLayoutConstraint.activate([
+                retry.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+                retry.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
+                retry.widthAnchor.constraint(equalToConstant: 28),
+                retry.heightAnchor.constraint(equalToConstant: 28),
+            ])
+            imageSlotRetryButtons.append(retry)
+            imageSlots.append(slot)
+        }
+        imagesScrollView.delegate = self
+        installImageStripPinch()
+    }
+
+    func buildQuote() {
+        quoteView.translatesAutoresizingMaskIntoConstraints = false
+        // 引用卡点按走共享卡 onTapped（卡片内手势 + 来源行按钮同一路，见 BearyQuoteCardView）；
+        // gone/locked 不导航的守卫仍在 quoteTapped 内，不凭渲染快照放行。
+        quoteView.onTapped = { [weak self] in self?.quoteTapped() }
+        quoteView.onExpansionChanged = { [weak self] in self?.notifyQuoteExpanded() }
+        bodyStack.addArrangedSubview(quoteView)
+    }
+
+    /// 批 E 详情位置行（rebase 落点：新骨架正文栈 bodyStack，天气行之后、操作行之前；
+    /// 旧详情挂在 chips 行后、引用卡之前，批 B 已删 chips 行与旧 stackView，故改挂正文栈）：
+    /// 官方 icon_location 13 灰 + 位置文案；公开篇作者本人也只看区级，不再另附提示行；
+    /// 无位置/他人视角无区级/公开篇无区级时整组隐藏，不留空行（与卡片同口径）。
+    func buildLocation() {
+        bodyStack.addArrangedSubview(detailLocationStack)
+        NSLayoutConstraint.activate([
+            detailLocationIconView.widthAnchor.constraint(equalToConstant: 13),
+            detailLocationIconView.heightAnchor.constraint(equalToConstant: 13),
+        ])
+        // 地址与天气的间隔固定 4 宽（与栈间距合计 12pt）；隐藏时栈自动压零。
+        let spacerWidth = detailLocationWeatherSpacer.widthAnchor.constraint(equalToConstant: 4)
+        spacerWidth.priority = UILayoutPriority(999)
+        spacerWidth.isActive = true
+    }
+
+    /// 详情标签行（卡片 refreshTagsRow 同款口径）：位置行之后、操作行之前；
+    /// 无标签（nil 或空组）时整行隐藏、不占位。
+    func buildTags() {
+        bodyStack.addArrangedSubview(detailTagsScrollView)
+    }
+
+    /// 标签行刷新（卡片同款）：有标签时每枚 chip 显示“#标签”，点按走 onOpenTag。
+    func renderTags() {
+        for view in detailTagsStack.arrangedSubviews {
+            detailTagsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        guard let tags = entry.tags, !tags.isEmpty else {
+            detailTagsScrollView.isHidden = true
+            detailTagsScrollViewHeightConstraint.isActive = false
+            bodyStack.setCustomSpacing(0, after: detailTagsScrollView)
+            return
+        }
+        let chipHeight: CGFloat = 28
+        for tag in tags {
+            let chip = BearyTagChip.make(
+                tag: tag,
+                cornerRadius: 14, // beary-lint: allow
+                contentInsets: UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10), // beary-lint: allow
+                target: self,
+                action: #selector(detailTagChipTapped(_:))
+            )
+            chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
+            chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
+            detailTagsStack.addArrangedSubview(chip)
+        }
+        detailTagsScrollView.isHidden = false
+        detailTagsScrollViewHeightConstraint.isActive = true
+        bodyStack.setCustomSpacing(14, after: detailTagsScrollView)
+    }
+
+    @objc func detailTagChipTapped(_ sender: UIButton) {
+        guard let title = sender.title(for: .normal) else { return }
+        let tag = title.hasPrefix("#") ? String(title.dropFirst()) : title
+        onOpenTag?(tag)
+    }
+
+    func buildActionRow() {
+        actionStack.translatesAutoresizingMaskIntoConstraints = false
+        actionStack.axis = .horizontal
+        actionStack.spacing = BearySpace.lg
+        actionStack.alignment = .center
+
+        likeButton.translatesAutoresizingMaskIntoConstraints = false
+        likeButton.titleLabel?.font = BearyDynamicType.tabularDigitsFont(ofSize: 14)
+        // 扫查组：此前 scaledFont 却缺 adjusts，档位变化时赞数字号不跟、
+        // 显式宽也不重算；补 adjusts，宽重算见 traitCollectionDidChange。
+        likeButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        likeButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
+        likeButton.adjustsImageWhenHighlighted = false
+        likeButton.addTarget(self, action: #selector(likeTapped), for: .touchUpInside)
+        likeButton.addTarget(self, action: #selector(likePressDown), for: .touchDown)
+        likeButton.bearyAddPressFeedback()
+        // 显式宽约束（卡片同款，见 likeButtonWidthConstraint 注释）：初始只图标宽，
+        // refreshActionRow 按赞数重算；不靠按钮固有宽，防数字被裁成左半弧。
+        let likeWidth = likeButton.widthAnchor.constraint(equalToConstant: 24)
+        likeWidth.isActive = true
+        likeButtonWidthConstraint = likeWidth
+
+        NSLayoutConstraint.activate([
+        ])
+
+        // 操作行只剩点赞一钮（首页 actionStack 同款）：顺序 [点赞， spacer]。
+        // 中部 spacer 吸掉全部剩余宽度。
+        // 均为 24，BearyHit44Button 各向外扩 10，24 间距留 4pt 热区间隙、
+        // 严格不交（详情栈是普通 UIStackView、没有卡片的 hitTest 兜底，
+        // 更不能用 16）；其余间距仍栈 spacing 16，被 spacer 吸收。
+        let actionSpacer = UIView()
+        actionSpacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
+        actionSpacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
+        actionStack.addArrangedSubview(likeButton)
+        actionStack.addArrangedSubview(actionSpacer)
+        actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
+        bodyStack.addArrangedSubview(actionStack)
+
+    }
+
+    func buildEmoteRow() {
+        // 回应行：首页同款——操作行下方流式 chip 行 + 行末 34 虚线 + 钮，
+        // 不再设“回应”标题行与“写回应…”实心钮；行高由 emoteFlowHeight 驱动。
+        emoteFlowView.translatesAutoresizingMaskIntoConstraints = false
+        bodyStack.addArrangedSubview(emoteFlowView)
+        emoteFlowHeight = emoteFlowView.heightAnchor.constraint(equalToConstant: 0)
+        emoteFlowHeight?.isActive = true
+    }
+}
