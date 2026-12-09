@@ -1,0 +1,799 @@
+import UIKit
+
+// O-2 拆分：与过去的自己对话（渲染／撰写／回复）（自 BearyProfileViewController.swift 纯搬移，零行为变化）
+
+extension BearyProfileViewController {
+
+    // MARK: 批 D —— 与过去的自己对话（不新开页，不走 AI）
+    //
+    // 两处 UI，同一存储（PastSelfStore，按 viewer 用户 id 隔离）：
+    // - 那年今日卡内：入口 / 输入 / 已留话 / 撤回 / 送达提示（仅本人、仅主显篇在时）。
+    // - 模块栈顶送达卡：明年同一天并排推送（左原篇、右留话）+ 「再回一句」成年份链。
+    // 送达只由留话驱动：无留话不推；送达日未打开不丢（deliverOn <= 今天即送达态，
+    // 直到「再回一句」才进入下一年的等待态）。原篇删除 / 私密翻转不删存储行，
+    // 可见性每渲染重算（见 PastSelfVisibility），回收站恢复后串自动重现。
+
+    func pastSelfStore() -> PastSelfStore? {
+        guard let userId = viewerUserIdValue ?? SessionManager.shared.currentUser?.id else { return nil }
+        return PastSelfStore(userId: userId)
+    }
+
+    func pastSelfToday() -> String {
+        // 开发者模式时间旅行（仅内存）：读路径跟假日；写路径 pastSelfNowMs() 保持真实。
+        // r25-44：留话送达日按北京时间算，与送达提醒排程（BearyBeijingDay.calendar）
+        // 同一口径；设备时区≠北京时，页面送达态与提醒不再各判各的“今天”。
+        PastSelfLogic.localDateString(from: BearyDevPreviewState.fakeTodayDate() ?? Date(), calendar: Self.beijingCalendar)
+    }
+
+    func pastSelfNowMs() -> Int {
+        Date.nowMs
+    }
+
+    /// 2026-11-21 日期完全本地化：中文沿用既有插值，非中文走共享 helper。
+    func pastSelfDisplayDate(_ yyyyMMdd: String) -> String {
+        let parts = yyyyMMdd.split(separator: "-")
+        guard parts.count == 3,
+              let month = Int(parts[1]), let day = Int(parts[2]) else { return yyyyMMdd }
+        if !BearyLocalizedDate.isChinese, let year = Int(parts[0]),
+           let date = BearyLocalizedDate.dateFromComponents(year: year, month: month, day: day) {
+            return BearyLocalizedDate.yearMonthDayString(from: date)
+        }
+        return "\(parts[0]) 年 \(month) 月 \(day) 日"
+    }
+
+    func pastSelfDisplayMonthDay(_ yyyyMMdd: String) -> String {
+        let parts = yyyyMMdd.split(separator: "-")
+        guard parts.count == 3,
+              let month = Int(parts[1]), let day = Int(parts[2]) else { return yyyyMMdd }
+        if !BearyLocalizedDate.isChinese, let year = Int(parts[0]),
+           let date = BearyLocalizedDate.dateFromComponents(year: year, month: month, day: day) {
+            return BearyLocalizedDate.monthDayString(from: date)
+        }
+        return "\(month) 月 \(day) 日"
+    }
+
+    func pastSelfYearWord(for yyyyMMdd: String) -> String {
+        // 等待态年份口径（第 25 轮 45）：目标年与当年比较，跨年后自动变“今年”。
+        guard let year = Int(yyyyMMdd.prefix(4)) else { return "明年" }
+        return year <= Calendar.current.component(.year, from: Date()) ? "今年" : "明年"
+    }
+
+    func pastSelfRefreshLayout() {
+        if headerWidthValue > 0 { layoutHeaderForced(widthValue: headerWidthValue) }
+        // 01：留话区 / 那年今日卡住在脚部容器内，只重算表头会让旧脚部
+        // 高度钉住（见 2922 行注释）——变化后重算脚部。
+        refreshFooterPreservingInputFocus()
+    }
+
+    /// 脚部容器内正在输入的文本框（那年今日留话框 / 送达卡回复框）：
+    /// 递归找 firstResponder 的 UITextView；没有则返回 nil。
+    func firstResponderTextView(in view: UIView) -> UITextView? {
+        if view.isFirstResponder, let textView = view as? UITextView {
+            return textView
+        }
+        for subview in view.subviews {
+            if let found = firstResponderTextView(in: subview) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    /// 脚部重建会把模块容器摘到新容器（短暂离窗），正在输入的框会被迫
+    /// resign：先记下焦点与选区，重建后恢复，键盘不断。
+    func refreshFooterPreservingInputFocus() {
+        let editingTextView = firstResponderTextView(in: modulesContainer)
+        let editingSelection = editingTextView?.selectedRange
+        refreshFooter()
+        if let editingTextView = editingTextView,
+           let selection = editingSelection,
+           editingTextView.window != nil {
+            editingTextView.becomeFirstResponder()
+            // r25-47：NSRange 按 UTF-16 计，须用 utf16.count 截断；用 Swift 字符数
+            // .count 时，含组合字符/表情的文本会把光标截到错误位置。
+            let length = (editingTextView.text ?? "").utf16.count
+            let location = min(selection.location, length)
+            editingTextView.selectedRange = NSRange(location: location, length: min(selection.length, max(length - location, 0)))
+        }
+    }
+
+    func pastSelfDenyShake(_ view: UIView) {
+        BearyIconMotion.denyShake(on: view, key: "pastSelfDenyShake")
+    }
+
+    func pastSelfVisibleEntries() -> [Entry] {
+        BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
+    }
+
+    func renderPastSelf(visible: [Entry]) {
+        guard modulesCorpusComplete, isOwnProfile, pastSelfStore() != nil else {
+            pastSelfDeliveryCard.isHidden = true
+            pastSelfThisDaySection.isHidden = true
+            return
+        }
+        renderPastSelfThisDay(visible: visible)
+        renderPastSelfDelivery(visible: visible)
+    }
+
+    func renderPastSelfThisDay(visible: [Entry]) {
+        pastSelfEntryRow.isHidden = true
+        pastSelfComposeSection.isHidden = true
+        pastSelfWaitingSection.isHidden = true
+        pastSelfSyncPendingLabel.isHidden = true
+        pastSelfSyncRetryButton.isHidden = true
+        pastSelfDueNoteLabel.isHidden = true
+        // 无主显篇 = 往年今天没写：不留入口、不硬推（一年没写不推的客户端一侧）。
+        // 开发者模式假篇（dev- 前缀）同样不留入口：留话会写真实存储，不能挂假篇上。
+        guard let main = thisDayMainEntry, let mainId = main.id, !mainId.isEmpty,
+              !mainId.hasPrefix("dev-"), let store = pastSelfStore() else {
+            pastSelfThisDaySection.isHidden = true
+            return
+        }
+        pastSelfThisDaySection.isHidden = false
+        let all = store.loadAll()
+        let today = pastSelfToday()
+        switch PastSelfLogic.threadState(all, chainId: mainId, today: today) {
+        case .none:
+            if pastSelfComposingThisDay {
+                pastSelfComposeSection.isHidden = false
+                // 09：只在草稿真变了时重设 text——打字中触发渲染时重设会扰动光标。
+                if pastSelfComposeView.text != pastSelfThisDayDraft {
+                    pastSelfComposeView.text = pastSelfThisDayDraft
+                }
+                pastSelfComposeHintLabel.text = "明年同一天（\(pastSelfDisplayDate(pastSelfThisDayDeliverOn))，北京时间）会和这篇日记一起送达。在此之前仅你可见。"
+            } else {
+                pastSelfEntryRow.isHidden = false
+            }
+        case .waiting(let message):
+            pastSelfWaitingSection.isHidden = false
+            // r25-48：未同步（localOnly）时标明仅保存在本机；服务端创建回包一到
+            // 即去 localOnly 化，重渲染后该后缀自动消失。提交 toast 文案不动。
+            // 年份词走 main 的 pastSelfYearWord（#1648 动态今年/明年），不写死“明年”。
+            pastSelfWaitingStatusLabel.text = "已留话 · \(pastSelfYearWord(for: message.deliverOn)) \(pastSelfDisplayMonthDay(message.deliverOn))见" + (message.localOnly ? " · 仅保存在本机，等待同步" : "")
+            pastSelfWaitingBodyLabel.text = message.body
+            // 等待态按 localOnly 区分：仅本设备行显「仅保存在本设备，等待同步」，
+            // 已同步行只留原句（原句即已同步态，不另加字样）；网络/5xx 创建
+            // 失败过的行改显「同步失败，点按重试」，点按重发创建（见
+            // pastSelfSyncRetryTapped）。业务码拒绝不给重试，只显等待同步。
+            if message.localOnly {
+                pastSelfSyncPendingLabel.text = NSLocalizedString("profile.local_only_pending_sync", comment: "")
+                let failed = pastSelfCreateFailedLocalIds.contains(message.id)
+                pastSelfSyncPendingLabel.isHidden = failed
+                pastSelfSyncRetryButton.isHidden = !failed
+            } else {
+                pastSelfSyncPendingLabel.isHidden = true
+                pastSelfSyncRetryButton.isHidden = true
+            }
+        case .due:
+            pastSelfDueNoteLabel.isHidden = false
+            pastSelfDueNoteLabel.text = NSLocalizedString("pastself.due.note", comment: "")
+        case .answered(let waiting, _):
+            pastSelfDueNoteLabel.isHidden = false
+            // r25-48：同上，未同步时标明仅保存在本机；年份词走 main 的 pastSelfYearWord。
+            pastSelfDueNoteLabel.text = String(format: NSLocalizedString("pastself.answered.note_format", comment: ""), pastSelfYearWord(for: waiting.deliverOn), pastSelfDisplayMonthDay(waiting.deliverOn)) + (waiting.localOnly ? NSLocalizedString("pastself.answered.local_only", comment: "") : "")
+        }
+        pastSelfRefreshLayout()
+    }
+
+    @objc func pastSelfEntryTapped() {
+        guard thisDayMainEntry?.id != nil, pastSelfStore() != nil else { return }
+        guard let deliverOn = PastSelfLogic.nextYearDateString(fromMs: pastSelfNowMs(), calendar: Self.beijingCalendar) else {
+            BearyToast.show(in: view, message: NSLocalizedString("pastself.date_failed_try_another_day", comment: ""))
+            return
+        }
+        pastSelfThisDayDeliverOn = deliverOn
+        pastSelfThisDayDraft = ""
+        pastSelfComposingThisDay = true
+        renderPastSelf(visible: pastSelfVisibleEntries())
+    }
+
+    @objc func pastSelfComposeCancelTapped() {
+        // r25-46：无内容直接收起；有内容先确认，防误触丢字（叉叉/下滑关 sheet
+        // 不跑回调，草稿原样保留，下次打开还在）。
+        let hasContent = !pastSelfThisDayDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !(pastSelfComposeView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasContent else {
+            pastSelfComposingThisDay = false
+            pastSelfThisDayDraft = ""
+            renderPastSelf(visible: pastSelfVisibleEntries())
+            return
+        }
+        BearyConfirmSheet.show(from: self, title: "放弃这句话？", message: "已写的内容会清空。", actions: [
+            BearyConfirmSheet.Action(title: "放弃", style: .destructive) { [weak self] in
+                guard let strongSelf = self else { return }
+                strongSelf.pastSelfComposingThisDay = false
+                strongSelf.pastSelfThisDayDraft = ""
+                strongSelf.renderPastSelf(visible: strongSelf.pastSelfVisibleEntries())
+            },
+            BearyConfirmSheet.Action(title: "继续写", style: .cancel),
+        ])
+    }
+
+    @objc func pastSelfComposeSubmitTapped() {
+        guard let main = thisDayMainEntry, let mainId = main.id, let store = pastSelfStore() else { return }
+        // 开发者模式假篇（dev- 前缀）：纵深防御，留话不写真实存储。
+        guard !mainId.hasPrefix("dev-") else {
+            BearyToast.show(in: view, message: "预览数据，不能留话")
+            return
+        }
+        let text = pastSelfComposeView.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            BearyHaptics.rejectionWarning()
+            pastSelfDenyShake(pastSelfComposeSubmitButton)
+            BearyToast.show(in: view, message: "先写一句话")
+            return
+        }
+        guard text.count <= PastSelfLogic.maxBodyLength else {
+            BearyHaptics.rejectionWarning()
+            pastSelfDenyShake(pastSelfComposeSubmitButton)
+            BearyToast.show(in: view, message: "一句话最多 \(PastSelfLogic.maxBodyLength) 字")
+            return
+        }
+        guard let message = store.add(originEntryId: mainId, body: text, createdAtMs: pastSelfNowMs(), calendar: Self.beijingCalendar) else {
+            BearyHaptics.rejectionWarning()
+            pastSelfDenyShake(pastSelfComposeSubmitButton)
+            // 审计登录杂项：等待中超限时拒绝新留话并行内提示（不关编辑器、不清草稿，
+            // 用户撤回一句或等送达后可再写）；其余拒绝（该链已有等待中）沿用旧文案。
+            if store.lastRejection == .waitingCapped {
+                BearyToast.show(in: view, message: "留话已满 200 条，等待中的留话不能丢，撤回一句或等送达后再写")
+                return
+            }
+            // 审计新一轮 05：本地存储读不出来，旧留话还保留着，先别写新的。
+            if store.lastRejection == .storeCorrupt {
+                BearyToast.show(in: view, message: "留话暂时读不出来，旧的还留着，等恢复后再写")
+                return
+            }
+            pastSelfComposingThisDay = false
+            renderPastSelf(visible: pastSelfVisibleEntries())
+            return
+        }
+        pastSelfComposingThisDay = false
+        pastSelfThisDayDraft = ""
+        // 裁剪发生时给一次提示（不是只说“满了”）：旧留话仍在服务端，
+        // 换设备登录可恢复。未裁剪时沿用旧的成功提示；新 toast 会清掉
+        // 旧 toast，两者只取其一。计数在 add 刚返回时立刻读走——后续
+        // 的创建回包还会走 save，读晚了计数会被清零。
+        let trimmed = store.takeTrimmedCount()
+        pastSelfPushCreate(message)
+        BearyHaptics.publishSuccess()
+        if trimmed > 0 {
+            BearyToast.show(in: view, message: "已保留最近 200 条，旧留话仍在服务端，换设备登录可恢复")
+        } else {
+        }
+        // 本地通知：新留话排一条送达日早上 9:00 的提醒。
+        BearyLocalNotifications.shared.refreshAll(force: true)
+        renderPastSelf(visible: pastSelfVisibleEntries())
+    }
+
+    @objc func pastSelfRevokeTapped() {
+        guard let main = thisDayMainEntry, let mainId = main.id, let store = pastSelfStore() else { return }
+        let today = pastSelfToday()
+        guard let waiting = PastSelfLogic.waitingMessage(store.loadAll(), chainId: mainId, today: today) else {
+            renderPastSelf(visible: pastSelfVisibleEntries())
+            return
+        }
+        if store.revoke(messageId: waiting.id, nowMs: pastSelfNowMs(), today: today) {
+            if waiting.localOnly {
+                // 服务端从未签发该 id：不拿本地 ps_… id 发撤回（无行可撤），
+                // 先记待撤回；创建回包一到即按服务端 id 补发（见 pastSelfPushCreate）。
+                // 界面先收起留话（见下 render），只提示正在同步，不谎称已撤回。
+                pastSelfPendingRevokeLocalIds.insert(waiting.id)
+                BearyToast.show(in: view, message: "正在同步撤回")
+            } else {
+                // 服务端已知行：先记待确认，撤回确认回包到了才提示「已撤回」，
+                // 不在发请求前谎称已撤回；失败在 pastSelfPushRevoke 里明示。
+                // r25-49 点按处语义已由 main 的待确认集实现，PR 的回调版不再另加
+                // （与待确认集机制重复弹「已撤回」）；直接点按仍报“正在同步撤回”。
+                pastSelfPendingRevokeLocalIds.insert(waiting.id)
+                pastSelfPushRevoke(waiting.id)
+                BearyToast.show(in: view, message: "正在同步撤回")
+            }
+            // 本地通知：撤回即取消该留话的送达提醒。
+            BearyLocalNotifications.shared.refreshAll(force: true)
+        } else {
+            BearyToast.show(in: view, message: "这句话已送达，撤回不了了")
+        }
+        renderPastSelf(visible: pastSelfVisibleEntries())
+    }
+
+    /// 等待态同步失败重试：只重发当前这条等待中的留话创建（走留话自己的
+    /// pastSelfPushCreate，不复用日记/回收站的 kickForCurrentUser）。
+    /// 点按即把行切回「仅保存在本设备，等待同步」（在途守卫防重复提交；
+    /// 再失败时回包会把重试钮带回来，成功则行变已同步态）。
+    @objc func pastSelfSyncRetryTapped() {
+        guard let main = thisDayMainEntry, let mainId = main.id, let store = pastSelfStore() else { return }
+        let today = pastSelfToday()
+        guard let waiting = PastSelfLogic.waitingMessage(store.loadAll(), chainId: mainId, today: today),
+              waiting.localOnly else { return }
+        pastSelfCreateFailedLocalIds.remove(waiting.id)
+        pastSelfPushCreate(waiting)
+        renderPastSelf(visible: pastSelfVisibleEntries())
+    }
+
+    /// 单链的送达节数据：有已送达行才返回；纯等待串返回 nil（只在那年今日卡内出现）。
+    /// 全量渲染与回前台定点插入共用同一份算口，不各写一套状态机。
+    func pastSelfDeliveredSectionData(chainId: String, all: [PastSelfMessage], today: String, visible: [Entry]) -> (messages: [PastSelfMessage], latestDelivered: PastSelfMessage, origin: Entry?, visibility: PastSelfContentVisibility, isAnswered: Bool, waiting: PastSelfMessage?)? {
+        let state = PastSelfLogic.threadState(all, chainId: chainId, today: today)
+        let messages: [PastSelfMessage]
+        let isAnswered: Bool
+        let waiting: PastSelfMessage?
+        switch state {
+        case .due(let chainMessages, _):
+            messages = chainMessages
+            isAnswered = false
+            waiting = nil
+        case .answered(let waitingMessage, let chainMessages):
+            messages = chainMessages
+            isAnswered = true
+            waiting = waitingMessage
+        case .none, .waiting:
+            return nil
+        }
+        // 送达卡只放已送达过的串；纯等待串只在那年今日卡内出现。
+        let delivered = messages.filter { PastSelfLogic.isDue(deliverOn: $0.deliverOn, today: today) }
+        guard let latestDelivered = delivered.last else { return nil }
+        // 原篇在到齐语料里找不到 = 已删（占位态，不渲染任何正文与留话）。
+        let origin = visible.first { $0.id == chainId }
+        let visibility = PastSelfVisibility.viewerVisibility(origin: origin, viewerIsAuthor: true, corpusComplete: true) ?? .deleted
+        return (messages, latestDelivered, origin, visibility, isAnswered, waiting)
+    }
+
+    func renderPastSelfDelivery(visible: [Entry]) {
+        // 09：重建前记下正在输入的串与选区——各节重建会把输入框摘出
+        // 窗口（丢焦点），重建后凭缓存的同一个框恢复。
+        let editingChainId = pastSelfReplyingChainId
+        var editingSelection: NSRange?
+        if let editingChainId = editingChainId,
+           let editingCompose = pastSelfReplyComposeViews[editingChainId],
+           editingCompose.textView.isFirstResponder {
+            editingSelection = editingCompose.textView.selectedRange
+        }
+        for arrangedView in pastSelfDeliveryStack.arrangedSubviews {
+            pastSelfDeliveryStack.removeArrangedSubview(arrangedView)
+            arrangedView.removeFromSuperview()
+        }
+        // 送达卡全量重建：旧节连同旧 bodyLabel 一起丢弃，先清掉各链的
+        // 原篇 GIF 覆盖视图，防旧覆盖视图泄漏；重建后只留仍有节的链。
+        for overlay in pastSelfOriginGIFOverlays.values { overlay.clear() }
+        guard let store = pastSelfStore() else {
+            pastSelfDeliveryCard.isHidden = true
+            pastSelfDeliveredChainIds = []
+            pastSelfOriginGIFOverlays = [:]
+            return
+        }
+        var all = store.loadAll()
+        let today = pastSelfToday()
+        // 开发者模式模拟送达卡（仅内存）：在栈顶插一句今天送达的假留话；
+        // chainId 取首篇可见原篇 id，回复提交时凭它拦截写操作。
+        if BearyDevPreviewState.pastSelfDeliveryPreview,
+           let originId = visible.first?.id, !originId.isEmpty {
+            all.append(BearyDeveloperMode.shared.makeFakePastSelfMessage(chainId: originId, today: today))
+            BearyDevPreviewState.fakePastSelfChainId = originId
+        } else {
+            BearyDevPreviewState.fakePastSelfChainId = nil
+        }
+        var chainIds: [String] = []
+        for message in all where !chainIds.contains(message.chainId) {
+            chainIds.append(message.chainId)
+        }
+        var sections: [UIView] = []
+        var sectionChainIds: [String] = []
+        for chainId in chainIds {
+            guard let data = pastSelfDeliveredSectionData(chainId: chainId, all: all, today: today, visible: visible) else { continue }
+            sections.append(pastSelfDeliverySection(
+                chainId: chainId, messages: data.messages, latestDelivered: data.latestDelivered,
+                origin: data.origin, visibility: data.visibility, isAnswered: data.isAnswered, waiting: data.waiting))
+            sectionChainIds.append(chainId)
+            // 已送达基线：全量重建时见过的到期行都记下，回前台复核时只有
+            // 新到期的行才滑入，旧行不再重复动画。
+            for message in data.messages where PastSelfLogic.isDue(deliverOn: message.deliverOn, today: today) {
+                pastSelfKnownDeliveredIds.insert(message.id)
+            }
+        }
+        for section in sections {
+            pastSelfDeliveryStack.addArrangedSubview(section)
+        }
+        pastSelfDeliveredChainIds = sectionChainIds
+        pastSelfOriginGIFOverlays = pastSelfOriginGIFOverlays.filter { sectionChainIds.contains($0.key) }
+        pastSelfDeliveryCard.isHidden = sections.isEmpty
+        pastSelfRefreshLayout()
+        // 09：输入框已随新节回到窗口（同一对象），焦点与选区恢复；
+        // 串已不在（删串 / 已回过）时不恢复。缓存只留仍有节的串。
+        if let editingChainId = editingChainId,
+           let selection = editingSelection,
+           let compose = pastSelfReplyComposeViews[editingChainId],
+           compose.window != nil {
+            compose.textView.becomeFirstResponder()
+            // r25-47：同上，NSRange 按 UTF-16 计。
+            let length = (compose.textView.text ?? "").utf16.count
+            let location = min(selection.location, length)
+            compose.textView.selectedRange = NSRange(location: location, length: min(selection.length, max(length - location, 0)))
+        }
+        pastSelfReplyComposeViews = pastSelfReplyComposeViews.filter { sectionChainIds.contains($0.key) }
+    }
+
+    /// 送达卡原篇栏 GIF 覆盖层跟帧刷新：建节时 bodyLabel 尚未落位（宽为
+    /// 0，attach 内部直接短路），布局落位后按当前文本 / 宽度重算矩形；
+    /// 签名未变时内部短路，不重载。只刷原篇栏，右栏留话不配覆盖层。
+    func refreshPastSelfOriginGIFs() {
+        for overlay in pastSelfOriginGIFOverlays.values { overlay.update() }
+    }
+
+    // MARK: 过去的自己对话 —— 回前台 / 时间显著变化时复核送达日
+    //
+    // 此前 renderPastSelfDelivery 是全量销毁重建（每次渲染重读日期、重建已送达
+    // 列表），回前台或系统时间显著变化时从不复核日期（viewWillAppear /
+    // pageDidReturn 均不调 renderModules / renderPastSelf），跨过送达日回来
+    // 也不会出现那句话。此处只复核日期：按留话 id 找出刚到期的那条，定点插入
+    // 它的节并 0.25 秒短距滑入；其余节不动，正在「再回一句」的串留在原位。
+
+    @objc func pastSelfRecheckDue(_ notification: Notification) {
+        guard modulesCorpusComplete, isOwnProfile, let store = pastSelfStore() else { return }
+        let all = store.loadAll()
+        let today = pastSelfToday()
+        // 刚到期：今天已送达、且此前从未在送达卡里出现过的留话 id。
+        let newlyDue = all.filter { PastSelfLogic.isDue(deliverOn: $0.deliverOn, today: today) && !pastSelfKnownDeliveredIds.contains($0.id) }
+        guard !newlyDue.isEmpty else { return }
+        for message in newlyDue { pastSelfKnownDeliveredIds.insert(message.id) }
+        // 那年今日卡的状态也可能翻了（等待中 → 已送达提示），一并重算；
+        // 送达卡本身只定点插新节 / 原位换旧节，不整栈重建。
+        renderPastSelfThisDay(visible: pastSelfVisibleEntries())
+        let visible = pastSelfVisibleEntries()
+        var chainIds: [String] = []
+        for message in all where !chainIds.contains(message.chainId) {
+            chainIds.append(message.chainId)
+        }
+        // 已送达链的顺序与全量渲染一致（首次出现序）；新节按此顺序插到栈内对应位置。
+        var deliveredChainIds: [String] = []
+        for chainId in chainIds {
+            guard pastSelfDeliveredSectionData(chainId: chainId, all: all, today: today, visible: visible) != nil else { continue }
+            deliveredChainIds.append(chainId)
+        }
+        var newlyDueChainIds: [String] = []
+        for message in newlyDue where !newlyDueChainIds.contains(message.chainId) {
+            newlyDueChainIds.append(message.chainId)
+        }
+        for chainId in newlyDueChainIds {
+            guard let data = pastSelfDeliveredSectionData(chainId: chainId, all: all, today: today, visible: visible) else { continue }
+            let section = pastSelfDeliverySection(
+                chainId: chainId, messages: data.messages, latestDelivered: data.latestDelivered,
+                origin: data.origin, visibility: data.visibility, isAnswered: data.isAnswered, waiting: data.waiting)
+            if let existingIndex = pastSelfDeliveredChainIds.firstIndex(of: chainId) {
+                // 该串已在卡内（再回一句的跟进到期）：只换本节，旧节原位替换，
+                // 其余串不动；草稿仍在 pastSelfReplyDrafts 里，重建时恢复。
+                let old = pastSelfDeliveryStack.arrangedSubviews[existingIndex]
+                pastSelfDeliveryStack.removeArrangedSubview(old)
+                old.removeFromSuperview()
+                pastSelfDeliveryStack.insertArrangedSubview(section, at: existingIndex)
+            } else {
+                let index = deliveredChainIds.firstIndex(of: chainId) ?? pastSelfDeliveryStack.arrangedSubviews.count
+                let clamped = min(index, pastSelfDeliveryStack.arrangedSubviews.count)
+                pastSelfDeliveryStack.insertArrangedSubview(section, at: clamped)
+                pastSelfDeliveredChainIds.insert(chainId, at: clamped)
+            }
+            // 刚到期那条单节滑入：0.25 秒短距（只走 transform / opacity 合成层，
+            // 不触发布局）；减动效开启时直接出现，不做位移动画。
+            if UIAccessibility.isReduceMotionEnabled {
+                section.alpha = 1
+            } else {
+                section.alpha = 0
+                section.transform = CGAffineTransform(translationX: 0, y: 8)
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut], animations: {
+                    section.alpha = 1
+                    section.transform = .identity
+                })
+            }
+        }
+        pastSelfDeliveryCard.isHidden = pastSelfDeliveryStack.arrangedSubviews.isEmpty
+        // 送达卡从空变有、且模块容器此前因各卡全空而塌掉时，把容器一并恢复，
+        // 否则新节插进了隐藏的容器里、用户仍看不见（与 renderModules 的显隐口径一致）。
+        if !pastSelfDeliveryCard.isHidden, modulesContainer.isHidden {
+            modulesContainer.isHidden = false
+            modulesHeightConstraint.isActive = false
+            if headerWidthValue > 0 { layoutHeaderForced(widthValue: headerWidthValue) }
+        }
+        pastSelfRefreshLayout()
+    }
+
+    func pastSelfSideColumn(title: String, body: NSAttributedString, barColor: UIColor) -> UIView {
+        pastSelfSideColumnWithBodyLabel(title: title, body: body, barColor: barColor).view
+    }
+
+    func pastSelfSideColumnWithBodyLabel(title: String, body: NSAttributedString, barColor: UIColor) -> (view: UIView, bodyLabel: UILabel) {
+        let container = UIView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.backgroundColor = BearyColors.surface2
+        container.layer.cornerRadius = BearyCorners.single
+        container.clipsToBounds = true
+        let bar = UIView()
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.backgroundColor = barColor
+        container.addSubview(bar)
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.spacing = 6 // beary-lint: allow
+        let titleLabel = UILabel()
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = BearyDynamicType.captionFont()
+        titleLabel.textColor = BearyColors.gray
+        titleLabel.text = title
+        let bodyLabel = UILabel()
+        bodyLabel.translatesAutoresizingMaskIntoConstraints = false
+        bodyLabel.font = UIFont.systemFont(ofSize: 13) // beary-lint: allow
+        bodyLabel.textColor = BearyColors.ink
+        bodyLabel.numberOfLines = 0
+        bodyLabel.attributedText = body
+        stack.addArrangedSubview(titleLabel)
+        stack.addArrangedSubview(bodyLabel)
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: container.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            bar.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            bar.widthAnchor.constraint(equalToConstant: 3),
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -10),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
+        ])
+        return (container, bodyLabel)
+    }
+
+    func pastSelfMetaLabel() -> UILabel {
+        let labelValue = UILabel()
+        labelValue.translatesAutoresizingMaskIntoConstraints = false
+        labelValue.font = BearyDynamicType.captionFont()
+        labelValue.adjustsFontForContentSizeCategory = true
+        labelValue.textColor = BearyColors.gray
+        labelValue.numberOfLines = 0
+        return labelValue
+    }
+
+    func pastSelfDeliverySection(chainId: String, messages: [PastSelfMessage], latestDelivered: PastSelfMessage, origin: Entry?, visibility: PastSelfContentVisibility, isAnswered: Bool, waiting: PastSelfMessage?) -> UIView {
+        let section = UIStackView()
+        section.translatesAutoresizingMaskIntoConstraints = false
+        section.axis = .vertical
+        section.spacing = 10 // beary-lint: allow
+        // 推送头：compare 图标（待注册时为占位标注）+ 送达日期。
+        let headerRow = UIStackView()
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        headerRow.axis = .horizontal
+        headerRow.spacing = BearySpace.sm
+        headerRow.alignment = .center
+        headerRow.addArrangedSubview(PastSelfIconView(imagesetName: "icon_compare", pointSize: 20))
+        let headerLabel = pastSelfMetaLabel()
+        headerLabel.text = "\(pastSelfDisplayDate(latestDelivered.deliverOn)) · 一年前的对话回来了"
+        headerRow.addArrangedSubview(headerLabel)
+        section.addArrangedSubview(headerRow)
+        // 原篇已删：整节只留占位，不渲染原篇正文与留话内容（存储行保留，
+        // 回收站恢复后原篇重回语料，串自动重现）。
+        if visibility == .deleted {
+            let deletedRow = UIStackView()
+            deletedRow.translatesAutoresizingMaskIntoConstraints = false
+            deletedRow.axis = .horizontal
+            deletedRow.spacing = BearySpace.sm
+            deletedRow.alignment = .center
+            let trashView = UIImageView(image: BearyIconImages.image(named: "icon_trash", pointSize: 20))
+            trashView.translatesAutoresizingMaskIntoConstraints = false
+            trashView.tintColor = BearyColors.gray
+            deletedRow.addArrangedSubview(trashView)
+            let deletedLabel = UILabel()
+            deletedLabel.translatesAutoresizingMaskIntoConstraints = false
+            deletedLabel.font = BearyDynamicType.sectionTitleFont()
+            deletedLabel.adjustsFontForContentSizeCategory = true
+            deletedLabel.textColor = BearyColors.ink
+            deletedLabel.text = "原篇已删除"
+            deletedRow.addArrangedSubview(deletedLabel)
+            section.addArrangedSubview(deletedRow)
+            let deletedNote = pastSelfMetaLabel()
+            deletedNote.text = "对话已隐藏，隐藏期间不展示正文。恢复日记后，对话会再次出现。"
+            section.addArrangedSubview(deletedNote)
+            return section
+        }
+        // 原篇翻回私密：作者仍看全文，但带「仅你可见」提示（他人永远看不到本卡）。
+        if visibility == .privateNote {
+            let privateRow = UIStackView()
+            privateRow.translatesAutoresizingMaskIntoConstraints = false
+            privateRow.axis = .horizontal
+            privateRow.spacing = BearySpace.sm
+            privateRow.alignment = .center
+            let eyeView = UIImageView(image: BearyIconImages.image(named: "icon_eye_off", pointSize: 16))
+            eyeView.translatesAutoresizingMaskIntoConstraints = false
+            eyeView.tintColor = BearyColors.gray
+            privateRow.addArrangedSubview(eyeView)
+            let privateLabel = pastSelfMetaLabel()
+            privateLabel.text = "原篇已设为私密，仅你可见"
+            privateRow.addArrangedSubview(privateLabel)
+            section.addArrangedSubview(privateRow)
+        }
+        // 并排对照：左边去年原篇、右边今年留话。
+        let sideRow = UIStackView()
+        sideRow.translatesAutoresizingMaskIntoConstraints = false
+        sideRow.axis = .horizontal
+        sideRow.spacing = 10 // beary-lint: allow
+        sideRow.distribution = .fillEqually
+        sideRow.alignment = .top
+        let originDate = origin.map { personalDateString(timestampMs: $0.createdAt) }
+        let originBody = origin.map { personalExcerptAttributed(entry: $0, limit: 200, font: UIFont.systemFont(ofSize: 13)) } ?? NSAttributedString(string: "") // beary-lint: allow
+        let originText = originBody.length == 0 ? (origin.map { personalTitleAttributed(entry: $0, font: UIFont.systemFont(ofSize: 13)) } ?? NSAttributedString(string: "")) : originBody // beary-lint: allow
+        // 外层括号只为让标题行与原行逐字节一致：存量文案不动，
+        // i18n-guard 只扫新增行，右栏「今年留话」行同款未动。
+        let originColumn = (pastSelfSideColumnWithBodyLabel(
+            title: "去年原篇 · \(originDate ?? "")", body: originText, barColor: BearyColors.gray))
+        sideRow.addArrangedSubview(originColumn.view)
+        // 去年原篇栏的 [gif:] 动图：UILabel 附件只剩首帧，覆盖层逐帧播；
+        // 右栏今年留话没有图片 key，不配。单节重建（回前台复核原位换节）
+        // 时先清掉旧覆盖视图再绑新 label，防旧视图串位到新节。
+        let originGIFOverlay = pastSelfOriginGIFOverlays[chainId] ?? BearyInlineGIFOverlay()
+        pastSelfOriginGIFOverlays[chainId] = originGIFOverlay
+        originGIFOverlay.clear()
+        originGIFOverlay.attach(to: originColumn.bodyLabel, gifKeys: origin?.images ?? [], onLongPressGIF: nil)
+        let writtenDate = pastSelfDisplayDate(PastSelfLogic.localDateString(fromMs: latestDelivered.createdAtMs, calendar: Self.beijingCalendar))
+        sideRow.addArrangedSubview(pastSelfSideColumn(
+            title: "今年留话 · 写于 \(writtenDate)", body: BearyText.inlineAttributedText(from: latestDelivered.body, font: UIFont.systemFont(ofSize: 13), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark), barColor: BearyColors.gray)) // beary-lint: allow
+        section.addArrangedSubview(sideRow)
+        // 年份链：原篇年 + 每条留话的送达年（已撤回行已在 liveChainMessages 里排除）。
+        var chainParts: [String] = []
+        if let createdAt = origin?.createdAt {
+            let year = Self.beijingCalendar.component(.year, from: Date(millisecondsSince1970: createdAt))
+            chainParts.append("\(year) 原篇")
+        }
+        for message in messages {
+            chainParts.append("\(message.deliverOn.prefix(4)) 留话")
+        }
+        if !chainParts.isEmpty {
+            let chainLabel = pastSelfMetaLabel()
+            chainLabel.text = chainParts.joined(separator: " → ")
+            section.addArrangedSubview(chainLabel)
+        }
+        // 下方动作：未回过 → 「再回一句」；已回过 → 明年见提示，不再出按钮。
+        if isAnswered, let waiting = waiting {
+            let answeredNote = pastSelfMetaLabel()
+            // r25-48：同上，未同步时标明仅保存在本机；年份词走 main 的 pastSelfYearWord。
+            answeredNote.text = String(format: NSLocalizedString("pastself.answered.note_format", comment: ""), pastSelfYearWord(for: waiting.deliverOn), pastSelfDisplayMonthDay(waiting.deliverOn)) + (waiting.localOnly ? NSLocalizedString("pastself.answered.local_only", comment: "") : "")
+            section.addArrangedSubview(answeredNote)
+        } else if pastSelfReplyingChainId == chainId {
+            // 09：按 chainId 复用输入框——服务端回包重建各节时不再新建
+            // （新建会丢焦点与选区）；复用时只在草稿真变了时重设 text，
+            // 避免重设扰动光标。焦点与选区由 renderPastSelfDelivery 在
+            // 重建前后恢复。
+            let compose: PastSelfComposeView
+            if let cached = pastSelfReplyComposeViews[chainId] {
+                compose = cached
+            } else {
+                compose = PastSelfComposeView(placeholder: "再回一句，给明年的自己…")
+                pastSelfReplyComposeViews[chainId] = compose
+            }
+            compose.accessibilityIdentifier = chainId
+            let draft = pastSelfReplyDrafts[chainId] ?? ""
+            if compose.text != draft {
+                compose.text = draft
+            }
+            compose.onTextChange = { [weak self] text in
+                self?.pastSelfReplyDrafts[chainId] = text
+            }
+            section.addArrangedSubview(compose)
+            let buttonsRow = UIStackView()
+            buttonsRow.translatesAutoresizingMaskIntoConstraints = false
+            buttonsRow.axis = .horizontal
+            buttonsRow.spacing = 10 // beary-lint: allow
+            let submitButton = BearyButton.make(style: .primaryPill(.ink), title: "再回一句")
+            submitButton.translatesAutoresizingMaskIntoConstraints = false
+            submitButton.accessibilityIdentifier = chainId
+            submitButton.addTarget(self, action: #selector(pastSelfReplySubmitTapped(_:)), for: .touchUpInside)
+            submitButton.bearyAddPressFeedback()
+            let cancelButton = BearyButton.make(style: .secondaryOutline(.regular), title: "取消")
+            cancelButton.translatesAutoresizingMaskIntoConstraints = false
+            cancelButton.accessibilityIdentifier = chainId
+            cancelButton.addTarget(self, action: #selector(pastSelfReplyCancelTapped(_:)), for: .touchUpInside)
+            cancelButton.bearyAddPressFeedback()
+            buttonsRow.addArrangedSubview(submitButton)
+            buttonsRow.addArrangedSubview(cancelButton)
+            NSLayoutConstraint.activate([
+                submitButton.heightAnchor.constraint(equalToConstant: 44),
+                cancelButton.heightAnchor.constraint(equalToConstant: 44),
+            ])
+            section.addArrangedSubview(buttonsRow)
+        } else {
+            let replyButton = BearyButton.make(style: .primaryPill(.ink), title: "再回一句")
+            replyButton.translatesAutoresizingMaskIntoConstraints = false
+            replyButton.accessibilityIdentifier = chainId
+            replyButton.addTarget(self, action: #selector(pastSelfReplyTapped(_:)), for: .touchUpInside)
+            replyButton.bearyAddPressFeedback()
+            section.addArrangedSubview(replyButton)
+            NSLayoutConstraint.activate([
+                replyButton.heightAnchor.constraint(equalToConstant: 44),
+            ])
+        }
+        return section
+    }
+
+    @objc func pastSelfReplyTapped(_ sender: UIButton) {
+        guard let chainId = sender.accessibilityIdentifier, !chainId.isEmpty else { return }
+        pastSelfReplyingChainId = chainId
+        renderPastSelf(visible: pastSelfVisibleEntries())
+    }
+
+    @objc func pastSelfReplyCancelTapped(_ sender: UIButton) {
+        // r25-46：同留话输入取消——无内容直接收起，有内容先确认再清草稿。
+        guard let chainId = sender.accessibilityIdentifier, !chainId.isEmpty else {
+            pastSelfReplyingChainId = nil
+            renderPastSelf(visible: pastSelfVisibleEntries())
+            return
+        }
+        let draft = pastSelfReplyDrafts[chainId] ?? ""
+        guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            pastSelfReplyDrafts[chainId] = nil
+            pastSelfReplyingChainId = nil
+            renderPastSelf(visible: pastSelfVisibleEntries())
+            return
+        }
+        BearyConfirmSheet.show(from: self, title: "放弃这句话？", message: "已写的内容会清空。", actions: [
+            BearyConfirmSheet.Action(title: "放弃", style: .destructive) { [weak self] in
+                guard let strongSelf = self else { return }
+                strongSelf.pastSelfReplyDrafts[chainId] = nil
+                strongSelf.pastSelfReplyingChainId = nil
+                strongSelf.renderPastSelf(visible: strongSelf.pastSelfVisibleEntries())
+            },
+            BearyConfirmSheet.Action(title: "继续写", style: .cancel),
+        ])
+    }
+
+    @objc func pastSelfReplySubmitTapped(_ sender: UIButton) {
+        guard let chainId = sender.accessibilityIdentifier, !chainId.isEmpty,
+              let store = pastSelfStore() else { return }
+        // 开发者模式模拟送达卡：假串的回复不写库（假留话只在内存里）。
+        if BearyDevPreviewState.pastSelfDeliveryPreview,
+           let fakeChainId = BearyDevPreviewState.fakePastSelfChainId,
+           chainId == fakeChainId {
+            BearyToast.show(in: view, message: "预览数据，不能回复")
+            return
+        }
+        let text = (pastSelfReplyDrafts[chainId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            BearyHaptics.rejectionWarning()
+            pastSelfDenyShake(sender)
+            BearyToast.show(in: view, message: "先写一句话")
+            return
+        }
+        guard text.count <= PastSelfLogic.maxBodyLength else {
+            BearyHaptics.rejectionWarning()
+            pastSelfDenyShake(sender)
+            BearyToast.show(in: view, message: "一句话最多 \(PastSelfLogic.maxBodyLength) 字")
+            return
+        }
+        guard let message = store.add(originEntryId: chainId, body: text, createdAtMs: pastSelfNowMs(), calendar: Self.beijingCalendar) else {
+            BearyHaptics.rejectionWarning()
+            pastSelfDenyShake(sender)
+            // 审计登录杂项：同上，等待中超限时只提示、不清回复态与草稿。
+            if store.lastRejection == .waitingCapped {
+                BearyToast.show(in: view, message: "留话已满 200 条，等待中的留话不能丢，撤回一句或等送达后再写")
+                return
+            }
+            // 审计新一轮 05：本地存储读不出来，旧留话还保留着，先别写新的。
+            if store.lastRejection == .storeCorrupt {
+                BearyToast.show(in: view, message: "留话暂时读不出来，旧的还留着，等恢复后再写")
+                return
+            }
+            pastSelfReplyingChainId = nil
+            pastSelfReplyDrafts[chainId] = nil
+            renderPastSelf(visible: pastSelfVisibleEntries())
+            return
+        }
+        pastSelfReplyingChainId = nil
+        pastSelfReplyDrafts[chainId] = nil
+        // 同上：裁剪发生时给一次提示，旧留话仍在服务端；计数在 add 刚返回时
+        // 立刻读走，后续的创建回包还会走 save，读晚了计数会被清零。
+        let trimmed = store.takeTrimmedCount()
+        pastSelfPushCreate(message)
+        BearyHaptics.publishSuccess()
+        if trimmed > 0 {
+            BearyToast.show(in: view, message: "已保留最近 200 条，旧留话仍在服务端，换设备登录可恢复")
+        } else {
+        }
+        // 本地通知：续一年留话排一条新送达日早上 9:00 的提醒。
+        BearyLocalNotifications.shared.refreshAll(force: true)
+        renderPastSelf(visible: pastSelfVisibleEntries())
+    }
+}
