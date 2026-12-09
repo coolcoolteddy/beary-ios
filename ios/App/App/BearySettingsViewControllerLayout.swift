@@ -616,7 +616,7 @@ extension BearySettingsViewController {
         presentSettingsPage(vc)
     }
 
-    /// 隐私子页：隐私遮罩、自动获取定位、定位地址精度、自动获取天气、
+    /// 隐私子页：隐私遮罩、自动获取定位、自动获取天气、
     /// 已拉黑用户、谁可以私信我（三档新口径：没有人／plus用户／所有人，
     /// 你关注的人始终可以发私信）。
     @objc func openPrivacySettingsPage() {

@@ -30,14 +30,6 @@ extension BearyAPI {
         request("/beary/api/entries/\(safe)/unarchive", method: "POST", completion: completion)
     }
 
-    func fetchLocationPrecision(completion: @escaping (Result<LocationPrecisionResponse, APIError>) -> Void) {
-        request("/beary/api/account/location-precision", completion: completion)
-    }
-
-    func saveLocationPrecision(_ precision: String, completion: @escaping (Result<LocationPrecisionResponse, APIError>) -> Void) {
-        request("/beary/api/account/location-precision", method: "POST", jsonBody: ["precision": precision], completion: completion)
-    }
-
     func fetchSettings(completion: @escaping (Result<UserSettingsResponse, APIError>) -> Void) {
         request("/api/account/settings", completion: completion)
     }
