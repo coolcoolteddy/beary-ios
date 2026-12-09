@@ -1,0 +1,131 @@
+import UIKit
+
+// O-2 拆分：标题／空态／月份跳转（自 BearyProfilePhotosViewController.swift 纯搬移，零行为变化）
+
+extension BearyProfilePhotosViewController {
+
+    /// 08：网格宽按实宽定——仅 iPad 且页面宽度 ≥821 时 600 居中、其余时全宽，与全站
+    /// iPad 口径一致；只在目标宽变化时改约束并失效布局，不反复触发。
+    func updatePhotosGridWidth() {
+        let targetWidth: CGFloat = BearyDesktop.isWide(view.bounds.width) ? 600 : view.bounds.width
+        guard collectionViewWidthConstraint?.constant != targetWidth else { return }
+        collectionViewWidthConstraint?.constant = targetWidth
+        collectionView.collectionViewLayout.invalidateLayout()
+    }
+
+    /// 116：续拉新格错峰滑入（仅本页新增格、alpha＋y+6、0.26s、
+    /// 0.03 步进封顶 0.24s；已有格不重播；减动效直显）。
+    func staggerNewCells(from oldCount: Int) {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        collectionView.layoutIfNeeded()
+        let newPaths = collectionView.indexPathsForVisibleItems
+            .filter { $0.section < photoSections.count && flatIndex(for: $0) >= oldCount }
+            .sorted { flatIndex(for: $0) < flatIndex(for: $1) }
+        var delay: TimeInterval = 0
+        for path in newPaths {
+            guard let cell = collectionView.cellForItem(at: path) else { continue }
+            cell.alpha = 0
+            cell.transform = CGAffineTransform(translationX: 0, y: 6)
+            UIView.animate(withDuration: BearyMotion.normal, delay: min(delay, 0.24), options: [.curveEaseOut], animations: {
+                cell.alpha = 1
+                cell.transform = .identity
+            })
+            delay += 0.03
+        }
+    }
+
+    /// 03：空态按状态分流渲染——照片为 0 时：
+    /// 加载期（切号重拉中／仍有下一页）显 D5 的 3 列灰色缩略图占位，
+    /// 不写「加载中…」文字、不套日记卡骨架；失败显“照片没加载出来”
+    /// ＋空态重试按钮；确认取尽（无更多页）才显“还没有照片”。
+    /// 失败分支也要调本函数，不能只往隐藏的网格里插重试节。
+    func updateTitleAndEmpty() {
+        setTitleTextFaded("照片 · \(photosValue.count) 张")
+        // 月份节一变即重算跳转条（本函数是各路数据写回后的公共出口）。
+        updateMonthJumpStrip()
+        guard photosValue.isEmpty else {
+            emptyLabel.isHidden = true
+            emptyRetryButton.isHidden = true
+            photosLoadingPlaceholderView.isHidden = true
+            collectionView.isHidden = false
+            return
+        }
+        collectionView.isHidden = true
+        // r24-#2：切号重拉进行中显加载占位，不把“正在拉新账号照片”画成“没有照片”。
+        if isReloadingPhotos {
+            emptyLabel.isHidden = true
+            emptyRetryButton.isHidden = true
+            photosLoadingPlaceholderView.isHidden = false
+        } else if photosEmptyLoadFailed {
+            photosLoadingPlaceholderView.isHidden = true
+            emptyLabel.isHidden = false
+            emptyLabel.text = "照片没加载出来"
+            emptyRetryButton.isHidden = false
+        } else if photosHasMore {
+            emptyLabel.isHidden = true
+            emptyRetryButton.isHidden = true
+            photosLoadingPlaceholderView.isHidden = false
+        } else {
+            photosLoadingPlaceholderView.isHidden = true
+            emptyLabel.isHidden = false
+            emptyLabel.text = "还没有照片"
+            emptyRetryButton.isHidden = true
+        }
+    }
+
+    /// 体验检查第 11 项：按当前月份节重建跳转条——多于 1 个月节时显
+    /// 横向月份 chip（高度 40），单月／无照片时塌到 0 不占位；节 key
+    /// 串不变不重建，保跳转条滚动位置（updateTitleAndEmpty 是各路
+    /// 数据写回后的公共出口，故跳转条在此处重算）。
+    func updateMonthJumpStrip() {
+        let sections = photoSections
+        let keys = sections.map { $0.key }.joined(separator: ",")
+        guard sections.count > 1 else {
+            monthJumpScrollView.isHidden = true
+            monthJumpHeightConstraint?.constant = 0
+            lastMonthJumpKeys = keys
+            return
+        }
+        monthJumpScrollView.isHidden = false
+        monthJumpHeightConstraint?.constant = 40
+        guard keys != lastMonthJumpKeys else { return }
+        lastMonthJumpKeys = keys
+        monthJumpStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (index, section) in sections.enumerated() {
+            let chip = UIButton(type: .custom)
+            chip.translatesAutoresizingMaskIntoConstraints = false
+            chip.setTitle(section.title, for: .normal)
+            chip.setTitleColor(BearyColors.ink, for: .normal)
+            chip.titleLabel?.font = BearyDynamicType.buttonSmallFont()
+            chip.titleLabel?.adjustsFontForContentSizeCategory = true
+            chip.backgroundColor = BearyColors.surface2
+            chip.layer.cornerRadius = 14 // beary-lint: allow
+            chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.pillHorizontalInset, bottom: 0, right: BearySpacing.pillHorizontalInset)
+            chip.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            chip.tag = index
+            chip.accessibilityLabel = "跳转到\(section.title)"
+            chip.addTarget(self, action: #selector(monthJumpChipTapped(_:)), for: .touchUpInside)
+            chip.bearyAddPressFeedback()
+            monthJumpStackView.addArrangedSubview(chip)
+        }
+    }
+
+    @objc func monthJumpChipTapped(_ sender: UIButton) {
+        scrollToMonthSection(sender.tag)
+    }
+
+    /// 点按月份 chip 滚到对应月份节头——按节 header 的布局位置定
+    /// 偏移（不用 scrollToItem，节头会顶到可视区顶沿、header 不被盖住）；
+    /// 取不到 header 布局时退回 scrollToItem。
+    func scrollToMonthSection(_ section: Int) {
+        guard section >= 0, section < photoSections.count else { return }
+        collectionView.layoutIfNeeded()
+        let indexPath = IndexPath(item: 0, section: section)
+        if let attributes = collectionView.layoutAttributesForSupplementaryElement(ofKind: UICollectionView.elementKindSectionHeader, at: indexPath) {
+            let topInset = collectionView.adjustedContentInset.top
+            collectionView.setContentOffset(CGPoint(x: 0, y: max(attributes.frame.minY - topInset, -topInset)), animated: BearyMotion.animated(true))
+        } else {
+            collectionView.scrollToItem(at: indexPath, at: .top, animated: BearyMotion.animated(true))
+        }
+    }
+}
