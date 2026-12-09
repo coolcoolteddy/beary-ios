@@ -434,10 +434,6 @@ final class BearyLocalNotifications: NSObject {
         }
         var desired: [DesiredRequest] = []
 
-        // 21:00 提醒正文固定通用文案（Li 2026-12-09 21:10 定：改回通用文案，
-        // 不再引用原话）；原话引用只留在 App 内回来卡片里，不上锁屏。
-        let dailyReminderBody = NSLocalizedString("local_notifications.daily_reminder.body", comment: "")
-
         // 1. 每晚写日记提醒：接下来 7 晚 21:00（本地时间），每天一条独立标识；
         // 当天已写的那晚不排，已过的 21:00 不排。提前排满一周，不再只排
         // 最近一晚——久未打开的 App 后台刷新会被系统节流，最需要提醒的人
@@ -447,6 +443,7 @@ final class BearyLocalNotifications: NSObject {
         // “今天已写”与标识里的日 key 都按本地日历（那年今日同款取法），
         // 与提醒同一时钟，否则跨时区会错判。
         // 留灯：暂停期间不排 21:00 提醒；期望集里没有当晚，差分提交自动清掉已排的。
+        // 21:00 提醒正文：固定文案（Li 2026-12-09 定：原话引用只留 App 内回来卡片，不上锁屏）。
         if enabled[.dailyReminder] == true && !isDailyReminderPaused {
             // 已写本地日的集合：每晚提醒只排还没写的日子。
             let writtenDayKeys: Set<String> = Set(entries.compactMap { entry in
@@ -466,7 +463,7 @@ final class BearyLocalNotifications: NSObject {
                 guard let evening = Self.dateOf(dayKey: dayKey, hour: Self.dailyHour, calendar: localCalendar),
                       evening > now,
                       !writtenDayKeys.contains(dayKey) else { continue }
-                desired.append(DesiredRequest(identifier: Self.dailyIdentifier(forDayKey: dayKey), fireDate: evening, body: dailyReminderBody, kind: .dailyReminder, userInfo: ["kind": Kind.dailyReminder.rawValue, "accountId": accountId]))
+                desired.append(DesiredRequest(identifier: Self.dailyIdentifier(forDayKey: dayKey), fireDate: evening, body: NSLocalizedString("local_notifications.daily_reminder.body", comment: ""), kind: .dailyReminder, userInfo: ["kind": Kind.dailyReminder.rawValue, "accountId": accountId]))
                 collected += 1
             }
         }
