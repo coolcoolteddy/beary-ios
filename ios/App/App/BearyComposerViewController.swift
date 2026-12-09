@@ -67,7 +67,7 @@ import CoreText
 /// 差约 1.7pt（带降部的字母约 2.5pt），输入瞬间即见下移；基线在三态一致，改按
 /// 基线锚定（顶 = 片段顶 + ascender × (倍数 − 1)，与 #853 公式同值）后空行/
 /// 组词/落字同一顶；墨水探针整段删除，占位顶与光标顶同值，空态两者对齐。
-private final class BearyBodyTextView: UITextView {
+final class BearyBodyTextView: UITextView {
     /// 正文编辑器恒定的行高倍数，由 Composer 在 buildTextArea 里与 typingAttributes
     /// 用同一个 bodyParagraph 一并设定；本类只用于正文编辑器，倍数恒定。
     var fixedLineHeightMultiple: CGFloat?
@@ -272,7 +272,7 @@ private final class BearyBodyTextView: UITextView {
 /// D6：向外（朝屏幕边缘）的扩量钳制在工具行边界内，不超出屏幕边缘；
 /// 向内（朝工具行中心）的扩量不变；cap（间距/2）不动。首钮左侧、末钮右侧
 /// 贴行边时该侧扩量收为行边到钮边的距离（首钮为 0），其余钮不受影响。
-private final class BearyComposerToolButton: BearyHit44Button {
+final class BearyComposerToolButton: BearyHit44Button {
     /// 横向单侧最大扩量，由 setToolbarToolRowSpacing 随工具行间距同步；
     /// 默认 8 = 默认间距 16 的一半。
     var maxSideExpansion: CGFloat = 8

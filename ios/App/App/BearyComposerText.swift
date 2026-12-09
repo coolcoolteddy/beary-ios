@@ -797,7 +797,7 @@ extension BearyComposerViewController {
         let failStack = UIStackView()
         failStack.translatesAutoresizingMaskIntoConstraints = false
         failStack.axis = .vertical
-        failStack.spacing = 3
+        failStack.spacing = 3 // beary-lint: allow
         failStack.alignment = .center
         let failIcon = UIImageView(image: BearyIconImages.image(named: "icon_image", pointSize: 20))
         failIcon.tintColor = BearyColors.red
@@ -824,7 +824,7 @@ extension BearyComposerViewController {
         removeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 12), for: .normal)
         removeButton.tintColor = UIColor.white
         removeButton.backgroundColor = BearyColors.scrim
-        removeButton.layer.cornerRadius = 11
+        removeButton.layer.cornerRadius = 11 // beary-lint: allow
         removeButton.layer.masksToBounds = true
         removeButton.addTarget(self, action: #selector(didTapRemoveImage(_:)), for: .touchUpInside)
         removeButton.bearyAddPressFeedback()

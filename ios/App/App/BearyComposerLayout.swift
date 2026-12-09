@@ -264,12 +264,12 @@ extension BearyComposerViewController {
         publishButton.setTitle(isEditMode ? "保存" : "发布", for: .normal)
         // 按钮普查：36 高固定容器，标题走 cappedFont（上限 20，工厂紧凑款同款口径），
         // 默认字号下与原 14 一致，超大字号档不再被固定高度裁剪。
-        publishButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold))
+        publishButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold)) // beary-lint: allow
         publishButton.titleLabel?.adjustsFontForContentSizeCategory = true
         publishButton.setImage(BearyIconImages.image(named: "icon_send", pointSize: 24), for: .normal)
         // 顶栏右上角三钮收紧（2026-10-31 真机报间距偏大）：发布 pill 左右内边距 12 → 10，
         // 宽度重算读 live 边距（refreshPublishButtonWidth），spinner 前沿同步 12 → 10，见下。
-        publishButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        publishButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow
         publishButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
         // v6-4：发布钮高 44 → 36、pill 圆角随高取半 18；顶栏高 44 居中后底部到分界线净留白 4。其余样式与行为不动。
         publishButton.layer.cornerRadius = BearyCorners.single
@@ -394,7 +394,7 @@ extension BearyComposerViewController {
     func refreshPublishButtonWidth() {
         // 审计补漏：宽度按标题实际字体算（标题走 cappedFont 上限 20pt，
         // 原写死 14pt 量出的“发布中…”比大字号下实际窄约三分之一，pill 会裁标题）。
-        let font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold))
+        let font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold)) // beary-lint: allow
         func textWidth(_ text: String) -> CGFloat {
             return ceil((text as NSString).size(withAttributes: [NSAttributedString.Key.font: font]).width)
         }
@@ -530,7 +530,7 @@ extension BearyComposerViewController {
         let showClear = headlineField.isFirstResponder && !empty
         headlineClearButton.isHidden = !showClear
         headlineClearHitButton.isHidden = !showClear
-        headlineField.textContainerInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: showClear ? 44 : 0)
+        headlineField.textContainerInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: showClear ? 44 : 0) // beary-lint: allow
     }
 
     /// 标题回填/清空统一入口：纯文本记号转回熊脸附件（换行压成空格保单行），

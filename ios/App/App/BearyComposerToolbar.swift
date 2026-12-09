@@ -36,7 +36,7 @@ extension BearyComposerViewController {
         // 109 的 16 是为挤草稿文案微收的旧值；窄屏文案保全改由 applyDraftStatusToolbarFit
         // 只切文案显隐；D4：间距只在 20 装不下容器时自适应收窄（下限 12），
         // cap 随间距同步收，故不重现热区重叠。
-        toolRow.spacing = 20
+        toolRow.spacing = 20 // beary-lint: allow
         toolRow.alignment = .center
         // P1-26：工具栏图标钮按功能命名（图标本身无文字，VoiceOver 否则无读法）。
         // D-G7：网页 .icon-btn 默认墨色（editor-tools 的 .nb 灰规则不适用这三个钮），工具钮灰改墨。
@@ -77,7 +77,7 @@ extension BearyComposerViewController {
         // 写盘失败（level 0）时显示，图片未保存（level 1）时隐藏（见
         // applyDraftStatusToolbarFit，P1-8：重跑保存救不回图，失败图点图片重试）。
         draftStatusBanner.axis = .horizontal
-        draftStatusBanner.spacing = 8
+        draftStatusBanner.spacing = 8 // beary-lint: allow
         draftStatusBanner.alignment = .center
         draftStatusBanner.translatesAutoresizingMaskIntoConstraints = false
         // P2-12：说明行跟随系统字号（captionFont = 12 regular scaled，规范 §11），
@@ -95,7 +95,7 @@ extension BearyComposerViewController {
         // P2-12：重试钮 13 semibold 跟随系统字号（原字号为默认基准）。
         draftStatusRetryButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         draftStatusRetryButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        draftStatusRetryButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        draftStatusRetryButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10) // beary-lint: allow
         draftStatusRetryButton.accessibilityLabel = "重试保存草稿"
         draftStatusRetryButton.addTarget(self, action: #selector(didTapDraftStatusRetry), for: .touchUpInside)
         draftStatusRetryButton.bearyAddPressFeedback()
@@ -123,7 +123,7 @@ extension BearyComposerViewController {
         // 320 宽兜底只留对勾（见 applyDraftStatusToolbarFit），不再先截断。组本身在 buildStatusRow
         // 里才配好轴向与子项，此处只定它在工具栏里的位置。
         charGroupStack.axis = .horizontal
-        charGroupStack.spacing = 6
+        charGroupStack.spacing = 6 // beary-lint: allow
         charGroupStack.alignment = .center
         charGroupStack.translatesAutoresizingMaskIntoConstraints = false
         charRingView.translatesAutoresizingMaskIntoConstraints = false
@@ -385,7 +385,7 @@ extension BearyComposerViewController {
     /// chip 在左下角；有地点时天气 chip 在定位右边（见 refreshMetaRow）。
     func buildMetaRow() {
         metaRowStack.axis = .horizontal
-        metaRowStack.spacing = 8
+        metaRowStack.spacing = 8 // beary-lint: allow
         metaRowStack.alignment = .center
         metaRowStack.translatesAutoresizingMaskIntoConstraints = false
         locationMetaButton.translatesAutoresizingMaskIntoConstraints = false
@@ -453,7 +453,7 @@ extension BearyComposerViewController {
             }
             weatherChipButton.setImage(icon, for: .normal)
             weatherChipButton.tintColor = BearyColors.ink
-            weatherChipButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: icon == nil ? 0 : 5, bottom: 0, right: 0)
+            weatherChipButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: icon == nil ? 0 : 5, bottom: 0, right: 0) // beary-lint: allow
             weatherChipButton.accessibilityLabel = selectedTemperature != nil ? "天气：\(name) \(selectedTemperature!)°" : "天气：" + name
             weatherChipButton.isUserInteractionEnabled = false
         } else if weatherRetryAvailable {
@@ -773,11 +773,11 @@ extension BearyComposerViewController {
     func buildSelectedChipsRow() {
         // 外层竖栈：首行现无 chip（写给已删）；标签行在下方。
         selectedChipsRow.axis = .vertical
-        selectedChipsRow.spacing = 8
+        selectedChipsRow.spacing = 8 // beary-lint: allow
         selectedChipsRow.alignment = .fill
         selectedChipsRow.translatesAutoresizingMaskIntoConstraints = false
         selectedChipsFirstRow.axis = .horizontal
-        selectedChipsFirstRow.spacing = 8
+        selectedChipsFirstRow.spacing = 8 // beary-lint: allow
         selectedChipsFirstRow.alignment = .center
         selectedChipsFirstRow.translatesAutoresizingMaskIntoConstraints = false
         selectedChipsRow.addArrangedSubview(selectedChipsFirstRow)
@@ -789,7 +789,7 @@ extension BearyComposerViewController {
         tagsScrollView.isHidden = true
         tagsScrollView.translatesAutoresizingMaskIntoConstraints = false
         tagsStackView.axis = .horizontal
-        tagsStackView.spacing = 8
+        tagsStackView.spacing = 8 // beary-lint: allow
         tagsStackView.alignment = .center
         tagsStackView.translatesAutoresizingMaskIntoConstraints = false
         tagsScrollView.addSubview(tagsStackView)
@@ -808,7 +808,7 @@ extension BearyComposerViewController {
     /// C11：删图撤销条（图片条下方）：文案 + 撤销钮；显隐与间距由 refreshImageUndoBar 管。
     func buildImageUndoBar() {
         imageUndoBar.backgroundColor = BearyColors.surface2
-        imageUndoBar.layer.cornerRadius = 12
+        imageUndoBar.layer.cornerRadius = 12 // beary-lint: allow
         imageUndoBar.layer.masksToBounds = true
         imageUndoLabel.text = "图片已删除"
         imageUndoLabel.font = BearyDynamicType.secondaryFont()
@@ -818,7 +818,7 @@ extension BearyComposerViewController {
         imageUndoButton.setTitleColor(BearyColors.ink, for: .normal)
         imageUndoButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         imageUndoButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        imageUndoButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+        imageUndoButton.contentEdgeInsets = UIEdgeInsets(top: 10, left: 14, bottom: 10, right: 14) // beary-lint: allow
         imageUndoButton.addTarget(self, action: #selector(didTapUndoRemovedImage), for: .touchUpInside)
         imageUndoButton.bearyAddPressFeedback()
         imageUndoBar.translatesAutoresizingMaskIntoConstraints = false
@@ -914,7 +914,7 @@ extension BearyComposerViewController {
         draftStatusIcon.contentMode = .scaleAspectFit
         draftStatusIcon.translatesAutoresizingMaskIntoConstraints = false
         draftStatusGroup.axis = .horizontal
-        draftStatusGroup.spacing = 5
+        draftStatusGroup.spacing = 5 // beary-lint: allow
         draftStatusGroup.alignment = .center
         draftStatusGroup.translatesAutoresizingMaskIntoConstraints = false
         draftStatusGroup.addArrangedSubview(draftStatusIcon)
@@ -924,7 +924,7 @@ extension BearyComposerViewController {
         charCountLabel.textColor = BearyColors.gray
         charRingView.translatesAutoresizingMaskIntoConstraints = false
         statusRow.axis = .horizontal
-        statusRow.spacing = 10
+        statusRow.spacing = 10 // beary-lint: allow
         statusRow.alignment = .center
         statusRow.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(statusRow)

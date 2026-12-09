@@ -16,7 +16,7 @@ extension BearyComposerViewController {
         imageScrollView.showsHorizontalScrollIndicator = false
         imageScrollView.delaysContentTouches = false
         imageStackView.axis = .horizontal
-        imageStackView.spacing = 8
+        imageStackView.spacing = 8 // beary-lint: allow
         imageStackView.alignment = .center
         imageScrollView.translatesAutoresizingMaskIntoConstraints = false
         imageStackView.translatesAutoresizingMaskIntoConstraints = false

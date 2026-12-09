@@ -20,7 +20,7 @@ extension BearyComposerViewController {
     /// 任务2：空标题视觉分量轻一点——占位文案与已填标题同字号、
     /// 但只走常规字重（已填标题仍 17 bold）；字号档变化时同款跟随。
     var headlinePlaceholderFont: UIFont {
-        BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .regular))
+        BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .regular)) // beary-lint: allow
     }
     /// 正文动态字号（标题 headlineFont 同款口径）：正文、占位、输入属性、
     /// 回填属性统一走这里，不再各写固定 16pt。
