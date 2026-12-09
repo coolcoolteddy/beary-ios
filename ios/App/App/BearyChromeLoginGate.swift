@@ -63,20 +63,11 @@ extension BearyChromeViewController {
     }
 
     /// P11：编辑资料页（modal 全屏；保存/取消只关本页，保存后刷新我页与首页）。
-    /// 封面初值（审计 N6 调用侧）：按网页口径由当前用户 id 与 coverVer 拼
-    /// /beary/api/users/:id/cover?v=<coverVer> 并加 teddyhn.com 前缀；
-    /// coverVer 为空或 0（或无 id）时仍传 nil，页内封面预览初始为空；
-    /// 换封面/移除封面仍可走保存流程，保存只发改动字段。
+    /// （2026-12-09 Li 定：景深封面功能下掉，编辑页不再传封面初值。）
     /// A7：账号 ID 一并传入；签名传 nil，页内按已知 ID 补查（编辑页自拉签名）。
     func presentEditProfile() {
         let user = SessionManager.shared.currentUser
-        let coverUrl: String?
-        if let id = user?.id, let ver = user?.coverVer, ver != 0 {
-            coverUrl = BearyImageURLs.base + "/beary/api/users/\(id)/cover?v=\(ver)"
-        } else {
-            coverUrl = nil
-        }
-        let vc = BearyEditProfileViewController(displayName: user?.displayName, handle: user?.handle, avatarUrl: user?.avatar, coverUrl: coverUrl, userId: user?.id, signature: nil, birthdayYear: user?.birthdayYear, birthdayMonth: user?.birthdayMonth, birthdayDay: user?.birthdayDay, country: user?.country, region: user?.region, city: user?.city)
+        let vc = BearyEditProfileViewController(displayName: user?.displayName, handle: user?.handle, avatarUrl: user?.avatar, userId: user?.id, signature: nil, birthdayYear: user?.birthdayYear, birthdayMonth: user?.birthdayMonth, birthdayDay: user?.birthdayDay, country: user?.country, region: user?.region, city: user?.city)
         vc.modalPresentationStyle = .fullScreen
         vc.onSaved = { [weak self, weak vc] in
             vc?.dismiss(animated: BearyMotion.animated(true)) {

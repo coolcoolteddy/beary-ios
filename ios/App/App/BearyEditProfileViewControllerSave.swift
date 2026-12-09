@@ -39,8 +39,8 @@ extension BearyEditProfileViewController {
             BearyToast.show(in: view, message: NSLocalizedString("offline.toast.no_network", comment: ""))
             return
         }
-        // 三件套第 2 项：点按时一次性定格完整提交快照（名字、签名、头像、
-        // 封面全在此时取值），后续两步只读快照；校验用的也是同一批点按时读到的值。
+        // 三件套第 2 项：点按时一次性定格完整提交快照（名字、签名、头像
+        // 全在此时取值），后续两步只读快照；校验用的也是同一批点按时读到的值。
         let snapshot = SaveSnapshot(
             displayName: nameValue,
             handle: handleValue,
@@ -48,9 +48,6 @@ extension BearyEditProfileViewController {
             nameChanged: nameValue != (committedDisplayName ?? ""),
             avatarDataURL: avatarChanged ? pendingAvatarDataURL : nil,
             avatarChanged: avatarChanged,
-            coverDataURL: coverChanged ? pendingCoverDataURL : nil,
-            coverChanged: coverChanged,
-            coverRemoved: coverRemoved,
             signatureValue: signatureValue,
             signatureChanged: signatureHasChange,
             birthdayYear: birthdayYear,
@@ -172,7 +169,7 @@ extension BearyEditProfileViewController {
     /// M14 改（1-8）：保存进行态标题恒为“保存”，只加左侧圈转指示；
     /// 旧“保存中…”4 字在 44 宽钮内会被裁字，故不再改标题，另加禁用。
     /// 三件套第 2 项冻结：保存期间除保存钮外，名字 / 签名 / 用户名输入框
-    /// 与头像 / 封面换图入口一并禁用（旧口径只禁保存钮，弱网等待中继续
+    /// 与头像换图入口一并禁用（旧口径只禁保存钮，弱网等待中继续
     /// 编辑会与快照脱节）；关闭钮不禁用，点按走统一退出判断（保存中弹提示，
     /// 见 requestExit），不静默无反应；复制链接是只读操作，不冻结。
     func updateSaveButtonState() {
@@ -185,7 +182,6 @@ extension BearyEditProfileViewController {
         cityButton.isEnabled = !isSaving
         handleField.isEnabled = !isSaving
         avatarTapButton.isEnabled = !isSaving
-        coverTapButton.isEnabled = !isSaving
         if isSaving {
             savingSpinner.startSpinning()
         } else {
@@ -193,13 +189,11 @@ extension BearyEditProfileViewController {
         }
     }
 
-    /// F9：保存 PUT 发起时，只亮本次改了的行（头像／封面）；都没改不亮条。
+    /// F9：保存 PUT 发起时，只亮本次改了的行（头像）；没改不亮条。
     func showUploadProgress(for snapshot: SaveSnapshot) {
         uploadProgressValue = 0
         avatarUploadProgressView.setProgress(0, animated: false)
-        coverUploadProgressView.setProgress(0, animated: false)
         avatarUploadProgressView.isHidden = !snapshot.avatarChanged
-        coverUploadProgressView.isHidden = !snapshot.coverChanged
     }
 
     /// F9：上传字节进度回调（URLSession delegate 线程，非主线程）——
@@ -211,7 +205,6 @@ extension BearyEditProfileViewController {
             guard let self, self.isSaving, value > self.uploadProgressValue else { return }
             self.uploadProgressValue = value
             self.avatarUploadProgressView.setProgress(value, animated: true)
-            self.coverUploadProgressView.setProgress(value, animated: true)
         }
     }
 
@@ -220,9 +213,7 @@ extension BearyEditProfileViewController {
     func hideUploadProgress() {
         uploadProgressValue = 0
         avatarUploadProgressView.isHidden = true
-        coverUploadProgressView.isHidden = true
         avatarUploadProgressView.setProgress(0, animated: false)
-        coverUploadProgressView.setProgress(0, animated: false)
     }
 
     /// 第二步资料保存：只读点按时定格的快照，不读输入框、不读待存标记。
@@ -234,7 +225,7 @@ extension BearyEditProfileViewController {
         if snapshot.avatarChanged, let avatarDataURL = snapshot.avatarDataURL {
             body["avatar"] = avatarDataURL
         }
-        // 批 D 签名：与名字/头像/封面同走 PUT /api/account/profile，字段名
+        // 批 D 签名：与名字/头像同走 PUT /api/account/profile，字段名
         // signature，清空发 null（与原个人页弹框口径一致）；只在有改动时发，
         // 未改动不发，避免无意义写。服务端已存 signature（2026-10-31 批）：
         // PUT 写 users.signature、回包前回读当前行原样 echo；回包未原样带回
@@ -270,22 +261,11 @@ extension BearyEditProfileViewController {
             body["region"] = region
             body["city"] = city
         }
-        if snapshot.coverChanged {
-            // 5-15 死分支标注：coverRemoved 当前不可达——移除入口已删
-            // （见 viewDidLoad F14 注释），全文件没有任何地方置 true，
-            // 仅在裁剪确认时复位 false；保留作将来移除入口复用，
-            // 清理时须连同本分支的 cover = NSNull() 一起处理。
-            if snapshot.coverRemoved {
-                body["cover"] = NSNull()
-            } else if let coverDataURL = snapshot.coverDataURL {
-                body["cover"] = coverDataURL
-            }
-        }
         if body.isEmpty {
             finishSavingSuccess()
             return
         }
-        // F9：头像／封面随 PUT 一起发——发前亮对应行内进度条（保存逻辑与
+        // F9：头像随 PUT 一起发——发前亮对应行内进度条（保存逻辑与
         // 失败态不动，回包仍走 finishSavingSuccess／finishSavingWithError）。
         showUploadProgress(for: snapshot)
         requestProfileSave(body: body, snapshot: snapshot)
@@ -356,7 +336,7 @@ extension BearyEditProfileViewController {
         // 处理并调 onSaved，核对不上/读失败才提示——不再让用户回个人页确认。
         // 乐观保存已在点按时调过 onSaved（页已关），这里的 onSaved 是成功后
         // 的再次刷新，不再是关页的唯一触发点。
-        // 名字 / 头像 / 封面仍按原口径写已提交态（不在本条审计范围内）。
+        // 名字 / 头像仍按原口径写已提交态（不在本条审计范围内）。
         if let snapshot = savingSnapshot {
             // 静态性能修复：头像替换落库成功即逐出旧头像的本机缓存（此前只靠
             // 24 小时 TTL 自然过期）。initialAvatarUrl 在本页仍是保存前的值，
@@ -423,23 +403,11 @@ extension BearyEditProfileViewController {
                 cityEdited = false
             }
             avatarChanged = false
-            coverChanged = false
-            coverRemoved = false
             pendingAvatarDataURL = nil
-            pendingCoverDataURL = nil
             SessionManager.shared.applyEditedProfile(
                 displayName: snapshot.displayName,
                 handle: snapshot.handle,
                 avatarDataURL: snapshot.avatarChanged ? snapshot.avatarDataURL : nil)
-            // 第八轮审计 05：封面改动后立即刷新 /me 同步 coverVer——
-            // PUT 回包不下发新 ver，applyEditedProfile 也碰不到封面，
-            // 不刷的话下次进编辑页仍按旧 ver 拼封面 URL、显示旧封面。
-            // 只在封面真改动时刷一次（名字 / 头像 / 签名保存不触发）；
-            // refreshMe 成功即写回 currentUser（含新 coverVer）＋快照，
-            // 失败不影响已保存的资料（下次 refreshMe 再同步）。
-            if snapshot.coverChanged || snapshot.coverRemoved {
-                SessionManager.shared.refreshMe()
-            }
             savingSnapshot = nil
             isSaving = false
             hideUploadProgress()
@@ -570,8 +538,7 @@ extension BearyEditProfileViewController {
             // 旧口径没映射这两个码，一律只显示“保存失败，请重试”。
             case "avatar_upload_failed": return "头像上传失败，请重试"
             case "invalid_avatar": return "头像格式不正确，换一张图试试"
-            case "cover_too_large": return "这张图太大了，换一张小一点的吧"
-            // 存储已满（服务端 413 storage_quota_exceeded）：头像／封面
+            // 存储已满（服务端 413 storage_quota_exceeded）：头像
             // 上传被拦，文案与各上传入口共用同一 key（草稿，待 Li 定稿）。
             case "storage_quota_exceeded": return NSLocalizedString("server_error.storage_quota_exceeded", comment: "")
             default: return "保存失败，请重试"
