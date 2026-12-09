@@ -173,6 +173,8 @@
 		7CD4A3418CC34B6E9DA3ABF2 /* BearyTemplatePickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B229B500C71403694521967 /* BearyTemplatePickerSheet.swift */; };
 		066CEC295BF848CEB6075D4D /* BearyBookSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62515112B71B4B308A938759 /* BearyBookSync.swift */; };
 		EDE3E5E4168B5FD2D80220DC /* BearyDiaryBooksViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A97E90572F459641C48A4107 /* BearyDiaryBooksViewController.swift */; };
+		99F577835E4EE19324E6F0F4 /* BearyCollectionsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A324F4A98D27E72C01736C41 /* BearyCollectionsViewController.swift */; };
+		F2FDD5BE80DD9C67652DCBE6 /* BearyTagListViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F74DC089BEEC3E14894AB6EC /* BearyTagListViewController.swift */; };
 		93417AED5032D20C166E2366 /* BearyDiaryBookEntriesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FAF5DBE8E591419DF3255AE /* BearyDiaryBookEntriesViewController.swift */; };
 		D77E03CEA881BEDCE5C6C9A3 /* BearyDiaryBookEditViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB950FF41C079AC7A1FF2740 /* BearyDiaryBookEditViewController.swift */; };
 		33682D1F43521B7B51E6FF30 /* BearyDiaryPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10390C7D70B53CA0EAC36E09 /* BearyDiaryPin.swift */; };
@@ -1181,6 +1183,8 @@
 		7B229B500C71403694521967 /* BearyTemplatePickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTemplatePickerSheet.swift; sourceTree = "<group>"; };
 		62515112B71B4B308A938759 /* BearyBookSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBookSync.swift; sourceTree = "<group>"; };
 		A97E90572F459641C48A4107 /* BearyDiaryBooksViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryBooksViewController.swift; sourceTree = "<group>"; };
+		A324F4A98D27E72C01736C41 /* BearyCollectionsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCollectionsViewController.swift; sourceTree = "<group>"; };
+		F74DC089BEEC3E14894AB6EC /* BearyTagListViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTagListViewController.swift; sourceTree = "<group>"; };
 		0FAF5DBE8E591419DF3255AE /* BearyDiaryBookEntriesViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryBookEntriesViewController.swift; sourceTree = "<group>"; };
 		CB950FF41C079AC7A1FF2740 /* BearyDiaryBookEditViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryBookEditViewController.swift; sourceTree = "<group>"; };
 		10390C7D70B53CA0EAC36E09 /* BearyDiaryPin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryPin.swift; sourceTree = "<group>"; };
@@ -2167,6 +2171,8 @@
 				7B229B500C71403694521967 /* BearyTemplatePickerSheet.swift */,
 				62515112B71B4B308A938759 /* BearyBookSync.swift */,
 				A97E90572F459641C48A4107 /* BearyDiaryBooksViewController.swift */,
+				A324F4A98D27E72C01736C41 /* BearyCollectionsViewController.swift */,
+				F74DC089BEEC3E14894AB6EC /* BearyTagListViewController.swift */,
 				0FAF5DBE8E591419DF3255AE /* BearyDiaryBookEntriesViewController.swift */,
 				CB950FF41C079AC7A1FF2740 /* BearyDiaryBookEditViewController.swift */,
 				10390C7D70B53CA0EAC36E09 /* BearyDiaryPin.swift */,
@@ -3872,6 +3878,8 @@
 				7CD4A3418CC34B6E9DA3ABF2 /* BearyTemplatePickerSheet.swift in Sources */,
 				066CEC295BF848CEB6075D4D /* BearyBookSync.swift in Sources */,
 				EDE3E5E4168B5FD2D80220DC /* BearyDiaryBooksViewController.swift in Sources */,
+				99F577835E4EE19324E6F0F4 /* BearyCollectionsViewController.swift in Sources */,
+				F2FDD5BE80DD9C67652DCBE6 /* BearyTagListViewController.swift in Sources */,
 				93417AED5032D20C166E2366 /* BearyDiaryBookEntriesViewController.swift in Sources */,
 				D77E03CEA881BEDCE5C6C9A3 /* BearyDiaryBookEditViewController.swift in Sources */,
 				33682D1F43521B7B51E6FF30 /* BearyDiaryPin.swift in Sources */,

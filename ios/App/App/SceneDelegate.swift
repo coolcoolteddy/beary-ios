@@ -345,8 +345,8 @@ final class BearyChromeViewController: UIViewController {
     var profileSetupEdgeDismiss: BearyEdgeDismissController?
     /// 标签聚合页 modal 的 EdgeDismiss 强持有（见 presentTagPage）。
     var tagPageEdgeDismiss: BearyEdgeDismissController?
-    /// 日记本列表 modal 的 EdgeDismiss 强持有（见 presentDiaryBooks）。
-    var booksEdgeDismiss: BearyEdgeDismissController?
+    /// 合集页 modal 的 EdgeDismiss 强持有（见 presentCollections）。
+    var collectionsEdgeDismiss: BearyEdgeDismissController?
     /// 详情只读返回的定位上下文：只记来源列表＋该篇在打开时的视口内位置；
     /// 关闭时仅恢复来源列表，不再向各来源列表广播 scrollToRow(.middle)。
     /// 来源不明（深链/引用卡/通知等）时为 nil，关闭时什么都不做。

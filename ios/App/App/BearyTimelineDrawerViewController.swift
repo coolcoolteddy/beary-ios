@@ -5,12 +5,11 @@ import UIKit
 // 面板＋遮罩＋头行（关闭钮＋标题 label），无内容行、无快捷 pill。
 // 标题：Li 定 2026-12-07 写「整理」两个字（xcstrings key timeline.drawer.title）。
 // 后续改标题只改 catalog 值，或由调用方给 drawerTitle 赋值，不用改本文件结构。
-// 内容行：回收站／日记本已落进 bodyView（2026-12-07 Li 定：时间线头行
-// 两 pill 挪进来，点按走原 presentTrash／presentDiaryBooks，回收站在前、
-// 日记本在后）；草稿箱与已归档行已落进 bodyView（草稿箱点按走现成
-// presentDraftBoxFromChrome，已归档行不带篇数）；标签／写日记后续再落，
-// 另开支做，不在本支塞；年度回顾与设置不放进抽屉（我的页里本来就有，
-// 避免重复）。
+// 内容行：合集／草稿箱／回收站／已归档四行（2026-12-09 Li 定：合集在最上面，
+// 点按走 presentCollections；原日记本行改成合集行，回收站在后；草稿箱点按
+// 走现成 presentDraftBoxFromChrome，已归档行不带篇数）；标签／写日记行已删
+// （2026-12-09 v2 定版），不落抽屉；年度回顾与设置不放进抽屉（我的页里
+// 本来就有，避免重复）。
 // 手势：打开由宿主（Chrome）的左边缘 pan 驱动（begin／update／finish 三段）；
 // 关闭由面板上的左滑 pan、遮罩点按、头行关闭钮触发；1:1 跟手，滑过抽屉宽
 // 1/3 或一甩即完成，不够回弹；减动效时只淡入淡出（与全页视差同口径）。
@@ -60,8 +59,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 回收站行点按（宿主接线：打开回收站页；与时间线旧 pill 同口径，
     /// 本文件只定义回调，不做页面跳转）。
     var onOpenTrash: (() -> Void)?
-    /// 日记本行点按（宿主接线：打开日记本列表；与 onOpenTrash 同口径）。
-    var onOpenBooks: (() -> Void)?
+    /// 合集行点按（宿主接线：打开合集页；与 onOpenTrash 同口径）。
+    var onOpenCollections: (() -> Void)?
 
     /// 草稿箱行点按（宿主接线：打开草稿箱页；与 onOpenTrash 同口径，
     /// 本文件只定义回调，不做页面跳转）。
@@ -188,10 +187,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
     }
 
     private func buildBody() {
-        // 内容区：回收站／日记本／草稿箱／已归档四行（2026-12-07 Li 定；
-        // 回收站／日记本是时间线头行两 pill 挪进来，回收站在前、日记本在后；
-        // 草稿箱点按走现成 presentDraftBoxFromChrome，已归档行不带篇数）；
-        // 标签／写日记后续落在这里，另开支做；年度回顾与设置不放（我的页里已有）。
+        // 内容区：合集／草稿箱／回收站／已归档四行（2026-12-09 Li 定；
+        // 合集在最上面，点按走 presentCollections；草稿箱点按走现成
+        // presentDraftBoxFromChrome，已归档行不带篇数）；标签／写日记行已删，
+        // 不落抽屉；年度回顾与设置不放（我的页里已有）。
         bodyView.translatesAutoresizingMaskIntoConstraints = false
         panelView.addSubview(bodyView)
         NSLayoutConstraint.activate([
@@ -201,9 +200,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
             bodyView.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
         ])
         let stack = UIStackView(arrangedSubviews: [
-            makeRow(iconName: "icon_trash", titleKey: "timeline.drawer.trash", action: #selector(didTapTrashRow)),
-            makeRow(iconName: "icon_list", titleKey: "books.title", action: #selector(didTapBooksRow)),
+            makeRow(iconName: "icon_layers", titleKey: "collections.title", action: #selector(didTapCollectionsRow)),
             makeRow(iconName: "icon_tray", titleKey: "timeline.drawer.drafts", action: #selector(didTapDraftsRow)),
+            makeRow(iconName: "icon_trash", titleKey: "timeline.drawer.trash", action: #selector(didTapTrashRow)),
             makeRow(iconName: "icon_archive", titleKey: "drawer.archived", action: #selector(didTapArchivedRow)),
         ])
         stack.axis = .vertical
@@ -242,8 +241,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
         onOpenTrash?()
     }
 
-    @objc private func didTapBooksRow() {
-        onOpenBooks?()
+    @objc private func didTapCollectionsRow() {
+        onOpenCollections?()
     }
 
     @objc private func didTapDraftsRow() {
