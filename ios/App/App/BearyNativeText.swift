@@ -577,6 +577,23 @@ enum BearyText {
         }
         return nil
     }
+    /// 正文最后一句：去 [mood:]/[gif:] 记号后按 。！？!? 与换行分句，取最后一句
+    /// 非空句（句末标点保留）；无可引用的句子时为 nil。留灯引用句与回来卡片共用：
+    /// 21:00 提醒取最新可引用的那篇，回来卡片只取最新一篇的最后一句。
+    /// 过长截断约 100 字，截断处补 … 表示未完。
+    static func lastSentence(of content: String) -> String? {
+        let stripped = content
+            .replacingOccurrences(of: "\\[mood:[a-z]+\\]", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\\[gif:[a-z0-9]+\\]", with: "", options: .regularExpression)
+        guard let regex = try? NSRegularExpression(pattern: "[^。！？!?\\n]+[。！？!]?", options: []) else { return nil }
+        let ns = stripped as NSString
+        let sentences = regex.matches(in: stripped, options: [], range: NSRange(location: 0, length: ns.length))
+            .map { ns.substring(with: $0.range).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard var last = sentences.last else { return nil }
+        if last.count > 100 { last = String(last.prefix(100)) + "…" }
+        return last
+    }
     static let inlineMoodKeyAttribute = NSAttributedString.Key(rawValue: "BearyInlineMoodKey")
     static func inlineMoodToken(for key: String) -> String? {
         guard bearMoodKeys.contains(key) else { return nil }

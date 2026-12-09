@@ -28,7 +28,10 @@ enum BearyProfileStatsCache {
         var total: Int
         var totalChars: Int
         var bestSlotStartHour: Int?
-        var currentStreakDays: Int
+        /// 写得最久的一段（天数）；旧快照无此字段时为 0。
+        var longestStreakDays: Int = 0
+        /// 最近四周的节奏（平均每周写几天）；旧快照无此字段时为 0。
+        var rhythmDaysPerWeek: Double = 0
         var topMoodKey: String?
         var topWeatherKey: String?
         /// 年度分组：年份 → 当年篇数。

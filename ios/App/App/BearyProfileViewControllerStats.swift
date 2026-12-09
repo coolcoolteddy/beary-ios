@@ -177,7 +177,14 @@ extension BearyProfileViewController {
         } else {
             statsSlotValueLabel.text = "—"
         }
-        statsStreakValueLabel.text = "连续 \(stats.currentStreakDays) 天"
+        statsStreakValueLabel.text = String(format: NSLocalizedString("profile.stats.longest_streak_value", comment: ""), stats.longestStreakDays)
+        let rhythmNumber: String
+        if stats.rhythmDaysPerWeek.truncatingRemainder(dividingBy: 1) == 0 {
+            rhythmNumber = "\(Int(stats.rhythmDaysPerWeek))"
+        } else {
+            rhythmNumber = String(format: "%.1f", stats.rhythmDaysPerWeek)
+        }
+        statsRhythmValueLabel.text = String(format: NSLocalizedString("profile.stats.rhythm_value", comment: ""), rhythmNumber)
         var parts: [String] = []
         if let moodKey = stats.topMoodKey, let moodName = BearyText.moodNames[moodKey] {
             parts.append("最常用心情：\(moodName)")

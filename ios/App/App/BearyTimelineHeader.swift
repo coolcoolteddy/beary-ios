@@ -2,6 +2,106 @@ import UIKit
 
 // O-2 拆分：时间线表头搭建／统计行（自 BearyTimelineViewController.swift 纯搬移，零行为变化）
 
+/// 留灯·回来卡片：离上一篇超过 7 天时在时间线表头顶部轻轻放一张。
+/// 标题「你回来了」＋「上次写是 M 月 d 日」＋上一篇最后一句（带引号）；
+/// 点卡片进那篇旧日记（onTap），右上角 × 关掉（onDismiss）。
+/// 无障碍：整卡为一个按钮元素（点按进详情），关闭走自定义操作。
+final class BearyWelcomeBackCardView: UIView, UIGestureRecognizerDelegate {
+    var onTap: (() -> Void)?
+    var onDismiss: (() -> Void)?
+
+    private let dateLabel = UILabel()
+    private let quoteLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = BearyColors.surface2
+        layer.cornerRadius = BearyCorners.single
+        clipsToBounds = true
+
+        let titleLabel = UILabel()
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.font = BearyDynamicType.cardTitleFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        titleLabel.text = NSLocalizedString("timeline.welcome_back.title", comment: "")
+
+        dateLabel.translatesAutoresizingMaskIntoConstraints = false
+        dateLabel.font = BearyDynamicType.secondaryFont()
+        dateLabel.adjustsFontForContentSizeCategory = true
+        dateLabel.textColor = BearyColors.gray
+
+        quoteLabel.translatesAutoresizingMaskIntoConstraints = false
+        quoteLabel.font = BearyDynamicType.smallBodyFont()
+        quoteLabel.adjustsFontForContentSizeCategory = true
+        quoteLabel.textColor = BearyColors.ink
+        quoteLabel.numberOfLines = 0
+
+        let closeButton = BearyHit44Button(type: .system)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
+        closeButton.tintColor = BearyColors.gray
+        closeButton.accessibilityLabel = NSLocalizedString("common.close", comment: "")
+        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+
+        let textStack = UIStackView(arrangedSubviews: [titleLabel, dateLabel, quoteLabel])
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        textStack.axis = .vertical
+        textStack.spacing = BearySpace.sm
+        addSubview(textStack)
+        addSubview(closeButton)
+        NSLayoutConstraint.activate([
+            textStack.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            textStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            textStack.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
+            textStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            closeButton.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            closeButton.widthAnchor.constraint(equalToConstant: 44),
+            closeButton.heightAnchor.constraint(equalToConstant: 44),
+        ])
+        // 点按反馈与点按进详情：× 钮的触摸不进卡片手势（见 gestureRecognizer(_:shouldReceive:)）。
+        bearyAddRowPressFeedback()
+        let tap = UITapGestureRecognizer(target: self, action: #selector(cardTapped))
+        tap.delegate = self
+        addGestureRecognizer(tap)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(dateText: String, quote: String?) {
+        dateLabel.text = dateText
+        quoteLabel.text = quote.map { "“\($0)”" }
+        quoteLabel.isHidden = quote == nil
+        var labelParts = [NSLocalizedString("timeline.welcome_back.title", comment: ""), dateText]
+        if let quote { labelParts.append(quote) }
+        accessibilityLabel = labelParts.joined(separator: "，")
+        accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: NSLocalizedString("common.close", comment: ""), target: self, selector: #selector(closeViaAccessibilityAction))
+        ]
+    }
+
+    override func accessibilityActivate() -> Bool {
+        onTap?()
+        return true
+    }
+
+    @objc private func cardTapped() { onTap?() }
+    @objc private func closeTapped() { onDismiss?() }
+    @objc private func closeViaAccessibilityAction() -> Bool {
+        onDismiss?()
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // × 钮自己消费触摸，不触发卡片点按。
+        if let touched = touch.view, touched is UIButton { return false }
+        return true
+    }
+}
+
 extension BearyTimelineViewController {
 
     // MARK: - 表头搭建
@@ -321,15 +421,27 @@ extension BearyTimelineViewController {
         }
 
         // 表头顺序（v14 改版；标题 2026-12-07 Li 定摘掉，pill 组随 #3090
-        // 撤掉、整行消失）：合并统计行（共 X 篇／
-        // 私密／公开／连续天数／本月，本月计数只在统计行留）→ 日历
-        // → 日记；写一笔速写器 2026-12-01 改版后不再挂表头，改为当日
-        // 面板第 0 行（分组标题正下方）。≥821pt 居中列 / ≤820pt 全宽列
-        // 与左右各 16 边距一律不动（见下方约束与 SceneDelegate 宽度口径）。
-        let stack = UIStackView(arrangedSubviews: [countsLabel, calendarCard])
+        // 撤掉、整行消失）：留灯回来卡片（有需要时才显示）→ 合并统计行
+        // （本月篇数，本月计数只在统计行留）→ 日历 → 日记；写一笔速写器
+        // 2026-12-01 改版后不再挂表头，改为当日面板第 0 行（分组标题正下方）。
+        // ≥821pt 居中列 / ≤820pt 全宽列与左右各 16 边距一律不动
+        // （见下方约束与 SceneDelegate 宽度口径）。
+        // 留灯·回来卡片：默认隐藏；离上一篇超过 7 天时由 refreshWelcomeBackCard
+        // 填内容并显示（隐藏的 arrangedSubview 不占高度，见 UIStackView 口径）。
+        let welcomeBackCard = BearyWelcomeBackCardView()
+        welcomeBackCard.translatesAutoresizingMaskIntoConstraints = false
+        welcomeBackCard.isHidden = true
+        welcomeBackCard.onTap = { [weak self] in
+            guard let self, let entry = self.welcomeBackEntry else { return }
+            self.onOpenEntry?(entry)
+        }
+        welcomeBackCard.onDismiss = { [weak self] in self?.hideWelcomeBackCard() }
+        welcomeBackCardView = welcomeBackCard
+        let stack = UIStackView(arrangedSubviews: [welcomeBackCard, countsLabel, calendarCard])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = 0
+        stack.setCustomSpacing(12, after: welcomeBackCard)
         stack.setCustomSpacing(2, after: countsLabel)
         headerContainer.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -444,29 +556,19 @@ extension BearyTimelineViewController {
     /// 切日期、翻页、删除、恢复均不调本方法（删除/恢复走强制重拉 + 签名比对）。
     func invalidateStatsLine() {
         lastStatsLineSignature = nil
-        lastStatsStreak = nil
         lastStatsMonthTotal = nil
         for key in monthKeysForCurrentView() {
             calendarCache.removeValue(forKey: key)
-            // r17-C1：落盘恢复的旧数据标记随缓存一起摘（统计不再认旧）；
-            // calendarSnapshotRestoreTried 故意不清——删缓存后走网络重拉，
+            // r17-C1：calendarSnapshotRestoreTried 故意不清——删缓存后走网络重拉，
             // 不得用旧落盘把刚失效的缓存顶回去。
-            calendarStreakUnknownKeys.remove(key)
         }
     }
 
     // MARK: - 统计行与日历失败态（R15-L1：悬浮条已收掉，重试只留卡内）
 
-    /// 连续写作行：网页 .cal-stats（13.5 灰、数字墨色加粗、16pt 橙色火苗图标）。
-    /// 火苗图为本批新建的 icon_fire 资产（beary.html #beary-fire sprite 路径渲染）。
-    /// R15-L1：日历失败重试只留卡内一处（BearyCalendarCardView.setLoadFailed，
-    /// 重试走 didTapStats）；统计行失败时只留空、不再变重试入口（旧 G14
-    /// 统计行重试与 113 顶部悬浮条随本支一并收掉）。在途/缺失月份不出加载态
-    ///（无“日历加载中…”）。
     /// 合并统计行（v14 改版：statsButton 已删，统计退到标题下方一行小字）：
-    /// “共 X 篇 · 私密 X · 公开 X”＋streak>0 时“ · 已连续写 X 天”＋
-    /// “ · 本月共 X 篇”；streak 0 天整项不显示；日历失败/未知态时只出
-    /// counts 部分。updateCountsLabel 与 updateStatsLine 都走本函数；
+    /// 只留“本月共 X 篇”（2026-12-09 留灯：连续天数不再报）；日历失败/
+    /// 未知态时只出 counts 部分。updateCountsLabel 与 updateStatsLine 都走本函数；
     /// 文案不变时不重写（签名守卫）。
     func updateMergedStatsLine() {
         // 卡内失败行先于签名守卫更新——切月/重试后失败态可能已变，显隐每次重算
@@ -490,21 +592,11 @@ extension BearyTimelineViewController {
         // 2026-12-06 本地优先收窄：篇数统计行不再分私密／公开（全部日记
         // 均为私密，timeline.stats.summary 的「公开 %d」恒为 0、已过期）；
         // 总篇数显示待后续 xcstrings 支补一个「共 %d 篇」单 key 再恢复，
-        // 本支先去掉整段计数，只留连续天数与本月篇数。
+        // 本支先去掉整段计数。2026-12-09 留灯：连续天数也不再报，只留本月篇数。
         let anyVisibleFailed = visibleKeys.contains { calendarFailed.contains($0) && calendarCache[$0] == nil }
         if !anyVisibleFailed, let primaryKey = primaryStatsMonthKey(), let data = calendarCache[primaryKey] {
             let monthTotal = data.monthTotal ?? 0
-            if data.streak == nil, calendarStreakUnknownKeys.contains(primaryKey) {
-                // r17-C1：跨日恢复的 streak 未重新确认（nil）时不报连续天数，
-                // 只报本月篇数；刷新到达后恢复完整行。
-                parts.append(String(format: NSLocalizedString("timeline.stats.month_total", comment: ""), monthTotal))
-            } else {
-                let streak = data.streak ?? 0
-                if streak > 0 {
-                    parts.append(String(format: NSLocalizedString("timeline.stats.streak", comment: ""), streak))
-                }
-                parts.append(String(format: NSLocalizedString("timeline.stats.month_total", comment: ""), monthTotal))
-            }
+            parts.append(String(format: NSLocalizedString("timeline.stats.month_total", comment: ""), monthTotal))
         }
         let text = parts.joined(separator: " · ")
         guard text != lastStatsLineSignature else { return }
@@ -515,6 +607,78 @@ extension BearyTimelineViewController {
     /// 旧统计行入口（statsButton 已删）：统一走合并统计行。
     func updateStatsLine() {
         updateMergedStatsLine()
+    }
+
+    // MARK: - 留灯·回来卡片
+
+    /// 回来卡片已展示过的日记 id（UserDefaults）：展示即记，写新日记前不再重复显示。
+    private static let welcomeBackShownEntryIdKey = "beary.welcomeBack.shownForEntryId"
+
+    /// 评估是否显示回来卡片：后台读本地日记库，最新一篇距今天超过 7 天、
+    /// 且未对这篇展示过时显示；读盘失败保持现状（不闪现、不闪藏）。
+    /// 入口：viewDidLoad、viewWillAppear、发布新日记落盘后（写了新日记卡即消失）。
+    func refreshWelcomeBackCard() {
+        guard let accountId = SessionManager.shared.currentUser?.id else {
+            hideWelcomeBackCard()
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId),
+                  let latest = entries.first,
+                  let createdAt = latest.createdAt else { return }
+            let latestDate = Date(millisecondsSince1970: createdAt)
+            let calendar = latest.diaryCalendar
+            let latestDay = calendar.startOfDay(for: latestDate)
+            let today = calendar.startOfDay(for: Date())
+            let gap = calendar.dateComponents([.day], from: latestDay, to: today).day ?? 0
+            let shownId = UserDefaults.standard.string(forKey: Self.welcomeBackShownEntryIdKey)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                guard gap > 7, let id = latest.id else {
+                    self.hideWelcomeBackCard()
+                    return
+                }
+                if id == shownId {
+                    // 已展示过：正显示着同一篇就留着不动（回页不闪藏）；
+                    // 否则（重建后回来、或已 × 关掉）不再重复显示。
+                    if self.welcomeBackEntry?.id != id {
+                        self.hideWelcomeBackCard()
+                    }
+                    return
+                }
+                self.showWelcomeBackCard(entry: latest, date: latestDate)
+            }
+        }
+    }
+
+    @objc func handlePublishedEntryLanded() {
+        refreshWelcomeBackCard()
+    }
+
+    private func showWelcomeBackCard(entry: Entry, date: Date) {
+        guard let id = entry.id else { return }
+        if welcomeBackEntry?.id == id, welcomeBackCardView?.isHidden == false { return }
+        let calendar = entry.diaryCalendar
+        let timeZone = calendar.timeZone
+        let year = calendar.component(.year, from: date)
+        let currentYear = calendar.component(.year, from: Date())
+        let dateString = year == currentYear
+            ? BearyLocalizedDate.monthDayString(from: date, timeZone: timeZone)
+            : BearyLocalizedDate.yearMonthDayString(from: date, timeZone: timeZone)
+        let dateText = String(format: NSLocalizedString("timeline.welcome_back.last_wrote", comment: ""), dateString)
+        let quote = BearyText.lastSentence(of: entry.content ?? "")
+        welcomeBackEntry = entry
+        welcomeBackCardView?.configure(dateText: dateText, quote: quote)
+        welcomeBackCardView?.isHidden = false
+        UserDefaults.standard.set(id, forKey: Self.welcomeBackShownEntryIdKey)
+        refreshHeaderHeight()
+    }
+
+    func hideWelcomeBackCard() {
+        guard welcomeBackCardView?.isHidden == false else { return }
+        welcomeBackCardView?.isHidden = true
+        welcomeBackEntry = nil
+        refreshHeaderHeight()
     }
 
     func primaryStatsMonthKey() -> String? {

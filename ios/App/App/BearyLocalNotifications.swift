@@ -125,13 +125,14 @@ final class BearyLocalNotifications: NSObject {
 
     // MARK: - 开关
 
-    /// 开关默认值：无已存值时，回收站到期提醒默认开（Li 2026-12-08 定），
-    /// 其余三项一律关（2026-11-21 首篇弹窗改法：弹窗只问写作提醒，
-    /// 其余三项不再默认开启，留给用户在设置里按需打开）。已存值一律不动，不重置、
+    /// 开关默认值：无已存值时，回收站到期提醒与 21:00 写日记提醒默认开
+    /// （回收站 Li 2026-12-08 定；21:00 提醒 Li 2026-12-09 定默认开），
+    /// 其余两项一律关（2026-11-21 首篇弹窗改法：弹窗只问写作提醒，
+    /// 其余两项不再默认开启，留给用户在设置里按需打开）。已存值一律不动，不重置、
     /// 不覆盖；老用户之前手动改过的开关保持原样。
     func isEnabled(_ kind: Kind) -> Bool {
         if UserDefaults.standard.object(forKey: kind.defaultsKey) == nil {
-            return kind == .trashExpiry
+            return kind == .trashExpiry || kind == .dailyReminder
         }
         return UserDefaults.standard.bool(forKey: kind.defaultsKey)
     }
@@ -139,6 +140,20 @@ final class BearyLocalNotifications: NSObject {
     func setEnabled(_ enabled: Bool, for kind: Kind) {
         UserDefaults.standard.set(enabled, forKey: kind.defaultsKey)
         BearySettingsSync.shared.noteLocalChange(key: kind.defaultsKey)
+        refreshAll(force: true)
+    }
+
+    /// 21:00 提醒暂停开关（留灯）：暂停＝取消已排提醒，恢复时重排。
+    /// 单独的 UserDefaults 键，不占 Kind 位；与开关同款同步（noteLocalChange）。
+    private static let dailyReminderPausedKey = "beary.localNotifications.dailyReminderPaused"
+
+    var isDailyReminderPaused: Bool {
+        UserDefaults.standard.bool(forKey: Self.dailyReminderPausedKey)
+    }
+
+    func setDailyReminderPaused(_ paused: Bool) {
+        UserDefaults.standard.set(paused, forKey: Self.dailyReminderPausedKey)
+        BearySettingsSync.shared.noteLocalChange(key: Self.dailyReminderPausedKey)
         refreshAll(force: true)
     }
 
@@ -419,6 +434,10 @@ final class BearyLocalNotifications: NSObject {
         }
         var desired: [DesiredRequest] = []
 
+        // 留灯：21:00 提醒正文只引用一句过去写过的原话（最新可引用的那篇的
+        // 最后一句，带引号）；无可引用的旧句子时回退到固定文案。
+        let dailyReminderBody = Self.dailyReminderBody(from: entries)
+
         // 1. 每晚写日记提醒：接下来 7 晚 21:00（本地时间），每天一条独立标识；
         // 当天已写的那晚不排，已过的 21:00 不排。提前排满一周，不再只排
         // 最近一晚——久未打开的 App 后台刷新会被系统节流，最需要提醒的人
@@ -427,7 +446,8 @@ final class BearyLocalNotifications: NSObject {
         // 回前台时窗口前移，补足后续日期。
         // “今天已写”与标识里的日 key 都按本地日历（那年今日同款取法），
         // 与提醒同一时钟，否则跨时区会错判。
-        if enabled[.dailyReminder] == true {
+        // 留灯：暂停期间不排 21:00 提醒；期望集里没有当晚，差分提交自动清掉已排的。
+        if enabled[.dailyReminder] == true && !isDailyReminderPaused {
             // 已写本地日的集合：每晚提醒只排还没写的日子。
             let writtenDayKeys: Set<String> = Set(entries.compactMap { entry in
                 guard let createdAt = entry.createdAt else { return nil }
@@ -446,7 +466,7 @@ final class BearyLocalNotifications: NSObject {
                 guard let evening = Self.dateOf(dayKey: dayKey, hour: Self.dailyHour, calendar: localCalendar),
                       evening > now,
                       !writtenDayKeys.contains(dayKey) else { continue }
-                desired.append(DesiredRequest(identifier: Self.dailyIdentifier(forDayKey: dayKey), fireDate: evening, body: NSLocalizedString("local_notifications.daily_reminder.body", comment: ""), kind: .dailyReminder, userInfo: ["kind": Kind.dailyReminder.rawValue, "accountId": accountId]))
+                desired.append(DesiredRequest(identifier: Self.dailyIdentifier(forDayKey: dayKey), fireDate: evening, body: dailyReminderBody, kind: .dailyReminder, userInfo: ["kind": Kind.dailyReminder.rawValue, "accountId": accountId]))
                 collected += 1
             }
         }
@@ -616,6 +636,18 @@ final class BearyLocalNotifications: NSObject {
             && existing.hour == wanted.hour
             && existing.minute == wanted.minute
             && existing.second == wanted.second
+    }
+
+    /// 21:00 提醒正文：最新可引用的那篇的最后一句（带中文引号）；没有一句
+    /// 可引用的旧话时回退到固定文案（Li 2026-11-19 定版）。
+    /// entries 已按 createdAt 降序（loadAllEntries 口径），首个可引用的即最新。
+    private static func dailyReminderBody(from entries: [Entry]) -> String {
+        for entry in entries {
+            if let sentence = BearyText.lastSentence(of: entry.content ?? "") {
+                return "“\(sentence)”"
+            }
+        }
+        return NSLocalizedString("local_notifications.daily_reminder.body", comment: "")
     }
 
     // MARK: - 日期

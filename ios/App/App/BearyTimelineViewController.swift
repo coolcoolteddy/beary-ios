@@ -221,9 +221,6 @@ class BearyTimelineViewController: UIViewController {
     var calendarCache: [String: BearyCalendarMonthResponse] = [:]
     var calendarFetching: Set<String> = []
     var calendarFailed: Set<String> = []
-    /// r17-C1：跨日恢复的月份 key——落盘 streak 是服务端按落盘当天算的，
-    /// 跨日后未重新确认，统计行不报该 streak（只报本月篇数），直至刷新到达。
-    var calendarStreakUnknownKeys: Set<String> = []
     /// r17-C1：已尝试过落盘恢复的月份 key（无文件时不再重复读盘；
     /// 账号切换清掉；invalidateStatsLine 不清——删缓存后走网络重拉，
     /// 不得用旧落盘把刚失效的缓存顶回去）。
@@ -347,7 +344,6 @@ class BearyTimelineViewController: UIViewController {
         // 切号后恢复走新号自己的落盘（见 fetchCalendarMonthsForCurrentView）。
         calendarCache.removeAll()
         calendarFailed.removeAll()
-        calendarStreakUnknownKeys.removeAll()
         calendarSnapshotRestoreTried.removeAll()
     }
     /// 相邻日预取在途集合（key=北京日）：独立通道专用，与正向单槽
@@ -480,6 +476,11 @@ class BearyTimelineViewController: UIViewController {
     /// 字号变化时在 traitCollectionDidChange 里随新字号重算。
     var countsLabelMinHeightConstraint: NSLayoutConstraint?
     let calendarCard = BearyCalendarCardView()
+    /// 留灯·回来卡片：离上一篇超过 7 天时在表头顶部轻轻放一张
+    /// （视图见 BearyTimelineHeader.BearyWelcomeBackCardView，
+    /// 评估见 refreshWelcomeBackCard）；点卡片进那篇，× 关掉。
+    var welcomeBackCardView: BearyWelcomeBackCardView?
+    var welcomeBackEntry: Entry?
     /// 写一笔速写器（v14 改版）：写选中那天的日记；2026-12-01 改版后
     /// 不再挂在表头，改为当日面板第 0 行（分组标题正下方）。
     let inlineComposer = BearyInlineComposerView()
@@ -553,6 +554,8 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
         // 图片排版切档时重刷各行（设置里改完当场生效，含老日记）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleImageLayoutChanged), name: BearyImageLayout.didChangeNotification, object: nil)
+        // 留灯·回来卡片：发布新日记落盘后重评估（写了新日记卡即消失）。
+        NotificationCenter.default.addObserver(self, selector: #selector(handlePublishedEntryLanded), name: .bearyPublishedEntryDidLand, object: nil)
         // G15 toast 已委托 B 批统一 BearyToast（见 showTimelineToast），
         // 此处不再建常驻 toast 容器。
         // v14 改版：写一笔键盘处理——聚焦时底部内边距顶起键盘高、把速写器
@@ -566,6 +569,7 @@ class BearyTimelineViewController: UIViewController {
         pendingEntryJumpCheck = true
         initialLoadStarted = true
         loadTimelineCachedOrRefresh()
+        refreshWelcomeBackCard()
     }
 
     override func viewDidLayoutSubviews() {
@@ -625,6 +629,8 @@ class BearyTimelineViewController: UIViewController {
         super.viewWillAppear(animated)
         // 游客态隐藏写一笔速写器（2026-12-01 Li 定）：回页时按当前登录态重算。
         updateInlineComposerVisibility()
+        // 留灯·回来卡片：回页时重评估（已展示过的同一篇留着不动，不闪藏）。
+        refreshWelcomeBackCard()
         // 回到本页时栏恢复可见（不带动画，避免进页先闪一下栏）。
         // setChromeHidden 由容器 lane 在 SceneDelegate.swift 提供，本文件只调用。
         // 下滑藏栏已拆除（第 11 项）：底栏分段器与 FAB 常驻，不再按滚动方向藏栏。
@@ -723,7 +729,6 @@ class BearyTimelineViewController: UIViewController {
     var headerHeightNeedsRefresh = false
     var lastStatsLineSignature: String?
     /// 统计行上次渲染的数值（与签名分离：数值段替换时也要同步，供下次比对）。
-    var lastStatsStreak: Int?
     var lastStatsMonthTotal: Int?
 
     // MARK: - 统计行与日历失败态（R15-L1：悬浮条已收掉，重试只留卡内）

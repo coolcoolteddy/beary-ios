@@ -89,7 +89,8 @@ extension BearyProfileViewController {
             total: snap.total,
             totalChars: snap.totalChars,
             bestSlotStartHour: snap.bestSlotStartHour,
-            currentStreakDays: snap.currentStreakDays,
+            longestStreakDays: snap.longestStreakDays,
+            rhythmDaysPerWeek: snap.rhythmDaysPerWeek,
             topMoodKey: snap.topMoodKey,
             topWeatherKey: snap.topWeatherKey
         )
@@ -98,7 +99,7 @@ extension BearyProfileViewController {
         statsWordprintYear = nil
     }
 
-    /// 快照渲染年度回顾入口（今年篇数取年度分组，连续天数取统计 streak，与 renderYear 同源）。
+    /// 快照渲染年度回顾入口（今年篇数取年度分组，与 renderYear 同源）。
     func renderYearFromSnapshot(_ snap: BearyProfileStatsCache.Snapshot) {
         guard isOwnProfile else {
             yearCard.isHidden = true
@@ -111,7 +112,7 @@ extension BearyProfileViewController {
             return
         }
         yearCard.isHidden = false
-        yearSummaryLabel.text = "今年已写 \(count) 篇 · 连续 \(snap.currentStreakDays) 天"
+        yearSummaryLabel.text = String(format: NSLocalizedString("profile.year_summary", comment: ""), count)
         yearCard.accessibilityLabel = "\(year) 年度回顾"
     }
 
@@ -152,7 +153,8 @@ extension BearyProfileViewController {
             total: stats.total,
             totalChars: stats.totalChars,
             bestSlotStartHour: stats.bestSlotStartHour,
-            currentStreakDays: stats.currentStreakDays,
+            longestStreakDays: stats.longestStreakDays,
+            rhythmDaysPerWeek: stats.rhythmDaysPerWeek,
             topMoodKey: stats.topMoodKey,
             topWeatherKey: stats.topWeatherKey,
             yearCounts: yearCounts,

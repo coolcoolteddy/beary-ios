@@ -335,6 +335,7 @@ class BearyProfileViewController: UIViewController {
     let statsCharsValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
     let statsSlotValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
     let statsStreakValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
+    let statsRhythmValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
     let statsMoodWeatherLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false

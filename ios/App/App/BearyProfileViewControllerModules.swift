@@ -27,8 +27,8 @@ extension BearyProfileViewController {
     // 切账号 / 换目标：modulesProfileId 变化时语料、随机上一次 id、月历月份、展开态全复位。
 
     func buildPersonalModuleCards() {
-        // —— 写作统计：2×2 数字 + 最常用心情 / 天气行（数字直接排在卡底，
-        // 横竖各一根 0.5pt 细线隔开，不再用 surface2 小方块）。
+        // —— 写作统计：2×2 数字 + 最近四周的节奏行 + 最常用心情 / 天气行
+        // （数字直接排在卡底，横竖各一根 0.5pt 细线隔开，不再用 surface2 小方块）。
         func makeStatTile(valueLabel: UILabel, keyText: String) -> UIView {
             let tile = UIView()
             tile.translatesAutoresizingMaskIntoConstraints = false
@@ -55,7 +55,7 @@ extension BearyProfileViewController {
         statsGridRowTop = statsRowTop
         let statsRowBottom = UIStackView(arrangedSubviews: [
             makeStatTile(valueLabel: statsSlotValueLabel, keyText: "最常写时段"),
-            makeStatTile(valueLabel: statsStreakValueLabel, keyText: "当前连续写作"),
+            makeStatTile(valueLabel: statsStreakValueLabel, keyText: NSLocalizedString("profile.stats.longest_streak", comment: "")),
         ])
         statsRowBottom.axis = .horizontal
         statsRowBottom.distribution = .fillEqually
@@ -91,6 +91,21 @@ extension BearyProfileViewController {
             statsVerticalDivider.widthAnchor.constraint(equalToConstant: 0.5),
         ])
         statsCard.contentStack.addArrangedSubview(statsGridContainer)
+        // —— 最近四周的节奏：网格下方单独一行（标签左、数值右），与 2×2 网格
+        // 以一根横线隔开；超大字号下仍保持横向（标签可换行，数值不换行）。
+        let statsRhythmDivider = UIView()
+        statsRhythmDivider.translatesAutoresizingMaskIntoConstraints = false
+        statsRhythmDivider.backgroundColor = BearyColors.line
+        statsRhythmDivider.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+        let statsRhythmKeyLabel = BearyProfilePersonalModulesCard.statKeyLabel(text: NSLocalizedString("profile.stats.rhythm", comment: ""))
+        statsRhythmKeyLabel.numberOfLines = 0
+        statsRhythmKeyLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        statsRhythmValueLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let statsRhythmRow = UIStackView(arrangedSubviews: [statsRhythmKeyLabel, statsRhythmValueLabel])
+        statsRhythmRow.axis = .horizontal
+        statsRhythmRow.spacing = BearySpace.sm
+        statsCard.contentStack.addArrangedSubview(statsRhythmDivider)
+        statsCard.contentStack.addArrangedSubview(statsRhythmRow)
         statsCard.contentStack.addArrangedSubview(statsMoodWeatherLabel)
         statsCard.contentStack.addArrangedSubview(statsWordprintView)
         updateStatsGridLayout()
@@ -178,8 +193,9 @@ extension BearyProfileViewController {
 
     /// 超大字号单列：辅助功能字号档（accessibility sizes）下 2×2 网格改单列，
     /// 每格全宽、上下排布；常规字号档恢复两行 fillEqually。信息顺序（总篇数／
-    /// 总字符数／最常写时段／当前连续写作）一字不动；单列时竖分隔线隐藏、横线
-    /// 仍隔开上下两组。本函数只改两行 stack 的 axis / distribution 与分隔线显隐。
+    /// 总字符数／最常写时段／写得最久的一段）一字不动；单列时竖分隔线隐藏、横线
+    /// 仍隔开上下两组。节奏行恒横向（标签左、数值右），不参与单列切换。
+    /// 本函数只改两行 stack 的 axis / distribution 与分隔线显隐。
     /// 字号档变化时由 traitCollectionDidChange 复核（见该函数内调用）。
     func updateStatsGridLayout() {
         guard let top = statsGridRowTop, let bottom = statsGridRowBottom else { return }

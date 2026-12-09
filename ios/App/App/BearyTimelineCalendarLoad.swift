@@ -60,15 +60,7 @@ extension BearyTimelineViewController {
                 guard SessionManager.shared.currentUser?.id == uid,
                       SessionManager.shared.currentSessionGeneration == generation else { return }
                 guard self.calendarCache[key] == nil else { return }
-                let todayKey = BearyBeijingDay.todayComponents().map { BearyBeijingDay.dayKey(year: $0.year, month: $0.month, day: $0.day) }
-                var response = snapshot.response
-                if snapshot.savedDayKey != todayKey {
-                    // 跨日：streak 未重新确认，丢掉（统计行只报本月篇数）；
-                    // 日计数与月总数是历史事实，保留。
-                    response.streak = nil
-                    self.calendarStreakUnknownKeys.insert(key)
-                }
-                self.calendarCache[key] = response
+                self.calendarCache[key] = snapshot.response
                 self.renderCalendar()
                 self.updateStatsLine()
                 // 恢复即强制刷新确认（失败则留旧圆点 + 卡内失败行写上次的数据）。
@@ -93,9 +85,8 @@ extension BearyTimelineViewController {
                 case .success(let data):
                     strongSelf.calendarCache[key] = data
                     strongSelf.calendarFailed.remove(key)
-                    // r17-C1：成功即落盘（原样存服务端响应，streak 不重算）；
-                    // 刷新到达后该月不再是「上次的数据」，streak 未知态一并摘掉。
-                    strongSelf.calendarStreakUnknownKeys.remove(key)
+                    // r17-C1：成功即落盘（原样存服务端响应）；
+                    // 刷新到达后该月不再是「上次的数据」。
                     if let uid = requestUid {
                         BearyCalendarSnapshotStore.save(accountId: uid, monthKey: key, response: data)
                     }
