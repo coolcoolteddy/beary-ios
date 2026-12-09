@@ -705,41 +705,38 @@ final class BearyYearReviewFancyViewController: UIViewController {
             statColumn(number: "\(data.longestStreak)", unitKey: "year_review.fancy.unit_days", label: NSLocalizedString("year_review.fancy.stat_streak_label", comment: "")),
         ])
 
-        var yoyText: String
-        let split = String(
-            format: NSLocalizedString("year_review.fancy.visibility_split", comment: ""),
-            "\(data.publicCount)", "\(data.privateCount)"
-        )
+        var yoyText: String?
         if let prevTotal = data.prevYearTotal, prevTotal != data.total {
-            let comparison: String
             if data.total > prevTotal {
-                comparison = String(
+                yoyText = String(
                     format: NSLocalizedString("year_review.fancy.yoy_more", comment: ""),
                     "\(selectedYear - 1)", "\(data.total - prevTotal)"
                 )
             } else {
-                comparison = String(
+                yoyText = String(
                     format: NSLocalizedString("year_review.fancy.yoy_less", comment: ""),
                     "\(selectedYear - 1)", "\(prevTotal - data.total)"
                 )
             }
-            yoyText = comparison + " · " + split
         } else if let prevTotal = data.prevYearTotal, prevTotal == data.total {
-            let comparison = String(
+            yoyText = String(
                 format: NSLocalizedString("year_review.fancy.yoy_same", comment: ""),
                 "\(selectedYear - 1)"
             )
-            yoyText = comparison + " · " + split
-        } else {
-            yoyText = split
         }
-        let yoy = UILabel()
-        yoy.translatesAutoresizingMaskIntoConstraints = false
-        yoy.font = BearyDynamicType.captionFont()
-        yoy.adjustsFontForContentSizeCategory = true
-        yoy.textColor = BearyColors.gray
-        yoy.text = yoyText
-        yoy.numberOfLines = 0
+        let yoy: UILabel?
+        if let yoyText {
+            let label = UILabel()
+            label.translatesAutoresizingMaskIntoConstraints = false
+            label.font = BearyDynamicType.captionFont()
+            label.adjustsFontForContentSizeCategory = true
+            label.textColor = BearyColors.gray
+            label.text = yoyText
+            label.numberOfLines = 0
+            yoy = label
+        } else {
+            yoy = nil
+        }
 
         let heatmap = BearyYearReviewMiniHeatmapView()
         heatmap.translatesAutoresizingMaskIntoConstraints = false
@@ -750,12 +747,21 @@ final class BearyYearReviewFancyViewController: UIViewController {
         )
         heatmap.isAccessibilityElement = false
 
-        let stack = UIStackView(arrangedSubviews: [title, row, yoy, heatmap])
+        var stackItems: [UIView] = [title, row]
+        if let yoy {
+            stackItems.append(yoy)
+        }
+        stackItems.append(heatmap)
+        let stack = UIStackView(arrangedSubviews: stackItems)
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.setCustomSpacing(28, after: title)
-        stack.setCustomSpacing(18, after: row)
-        stack.setCustomSpacing(32, after: yoy)
+        if let yoy {
+            stack.setCustomSpacing(18, after: row)
+            stack.setCustomSpacing(32, after: yoy)
+        } else {
+            stack.setCustomSpacing(32, after: row)
+        }
         return stack
     }
 
@@ -1407,8 +1413,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let total: Int
         let writtenDays: Set<Date>
         let longestStreak: Int
-        let publicCount: Int
-        let privateCount: Int
         let prevYearTotal: Int?
         let hourCounts: [Int]
         let bestHour: Int?
@@ -1446,9 +1450,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
             }
             writtenDays = days
             longestStreak = BearyProfilePersonalLogic.longestStreak(writtenDays: days, calendar: calendar)
-
-            publicCount = yearEntries.filter { $0.isPublic == true }.count
-            privateCount = total - publicCount
 
             let prevCount = BearyProfilePersonalLogic.yearEntries(entries: entries, year: year - 1, calendar: calendar).count
             prevYearTotal = prevCount > 0 ? prevCount : nil

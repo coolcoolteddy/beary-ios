@@ -90,12 +90,11 @@ enum BearyLocationDisplay {
     static func display(entry: Entry) -> String? {
         return display(
             location: DiaryLocation(entry: entry),
-            isPublic: entry.isPublic == true,
             viewerIsAuthor: viewerIsAuthor(entry: entry)
         )
     }
 
-    static func display(location: DiaryLocation, isPublic: Bool, viewerIsAuthor: Bool) -> String? {
+    static func display(location: DiaryLocation, viewerIsAuthor: Bool) -> String? {
         if location.isEmpty { return nil }
         if viewerIsAuthor {
             // 作者本人：入库值原样，最细字段优先（精确名也在内）。
@@ -268,7 +267,6 @@ enum BearyLocationDisplayNames {
             let line = BearyLocationDisplay.display(
                 location: DiaryLocation(name: names.name, district: names.district, latitude: entry.locationLatitude, longitude: entry.locationLongitude,
                                         country: names.country, region: names.region, city: names.city, street: names.street),
-                isPublic: entry.isPublic == true,
                 viewerIsAuthor: BearyLocationDisplay.viewerIsAuthor(entry: entry))
             completion(line)
         }
@@ -285,7 +283,6 @@ enum BearyLocationDisplayNames {
         return BearyLocationDisplay.display(
             location: DiaryLocation(name: names.name, district: names.district, latitude: lat, longitude: lng,
                                     country: names.country, region: names.region, city: names.city, street: names.street),
-            isPublic: entry.isPublic == true,
             viewerIsAuthor: BearyLocationDisplay.viewerIsAuthor(entry: entry))
     }
 }

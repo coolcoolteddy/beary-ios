@@ -271,12 +271,10 @@ enum BearyLANReconciler {
             locationStreet: entry.locationStreet,
             temperature: entry.temperatureC,
             liveVideos: resolved.liveVideos,
-            visibility: visibility,
             tags: entry.tags,
             date: date,
             timeZoneName: entry.tzName,
             video: resolved.video,
-            publishQuote: false
         ) { publishResult in
             result = publishResult
             semaphore.signal()

@@ -54,34 +54,6 @@ private enum OnboardingAnim {
     static let cursorBlinkHalfPeriod: TimeInterval = 0.55
 }
 
-// MARK: - 圆角 pill 容器（pill 共用：圆角恒为半高，深浅与字号变化时自动跟随）
-
-private final class OnboardingPillView: UIView {
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        layer.cornerRadius = bounds.height / 2
-    }
-}
-
-// MARK: - 可见范围演示态（第 2 页静态列表用；发布只走私密）
-
-private enum OnboardingVisibilityDemo: Int, CaseIterable {
-    case `private` = 0
-
-    /// 官方图标资产名（beary-ui，仓库已核实）。
-    var iconName: String { "icon_lock" }
-
-    var title: String { "私密" }
-
-    /// 副文案。
-    var subtitle: String { "仅自己可见" }
-
-    /// 状态标签：私密蓝 pill。
-    var pillColor: UIColor { BearyColors.blue }
-
-    var explain: String { subtitle }
-}
-
 // MARK: - 引导容器
 
 final class BearyOnboardingViewController: UIViewController, UIGestureRecognizerDelegate {
@@ -501,16 +473,9 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     }
 
     /// 1px 细线分隔（深浅跟随 BearyColors.line）。
-    private func makeDivider() -> UIView {
-        let divider = UIView()
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.backgroundColor = BearyColors.line
-        divider.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
-        return divider
-    }
 
-    /// 演示卡顶行：左侧当天日期（12pt 灰）＋右侧可见性胶囊。
-    private func makeDateRow(capsule: UIView) -> UIStackView {
+    /// 演示卡顶行：左侧当天日期（12pt 灰）。
+    private func makeDateRow() -> UIStackView {
         let row = UIStackView()
         row.axis = .horizontal
         row.spacing = 6
@@ -522,47 +487,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         row.addArrangedSubview(dateLabel)
         row.addArrangedSubview(spacer)
-        row.addArrangedSubview(capsule)
         return row
-    }
-
-    /// 可见性胶囊（官方图标＋11pt semibold 文字，1px 描边 pill，预览口径）。
-    private func makeCapsule(demo: OnboardingVisibilityDemo) -> (pill: OnboardingPillView, iconView: UIImageView, label: UILabel) {
-        let pill = OnboardingPillView()
-        pill.translatesAutoresizingMaskIntoConstraints = false
-        // 贴紧度 required（搜索 pill #1869 同款）：演示卡顶行是默认 .fill，
-        // spacer 与胶囊贴紧度并列 250 时剩余宽度被两者均分，1px 描边框被
-        // 拉成宽矩形；胶囊贴紧后剩余宽度全进 spacer，只取内容宽。
-        pill.setContentHuggingPriority(.required, for: .horizontal)
-        pill.layer.borderWidth = 1
-        pill.layer.bearyDynamicBorderColor = BearyColors.alpha(demo.pillColor, 0.45)
-        let inner = UIStackView()
-        inner.translatesAutoresizingMaskIntoConstraints = false
-        inner.axis = .horizontal
-        inner.spacing = 4
-        inner.alignment = .center
-        let iconView = UIImageView()
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.image = BearyIconImages.image(named: demo.iconName, pointSize: 12)
-        iconView.tintColor = BearyColors.ink
-        let label = UILabel()
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = scaledFont(size: 11, weight: .semibold)
-        label.textColor = demo == .private ? BearyColors.blue : BearyColors.deepOrangeText
-        label.text = demo.title
-        label.adjustsFontForContentSizeCategory = true
-        inner.addArrangedSubview(iconView)
-        inner.addArrangedSubview(label)
-        pill.addSubview(inner)
-        NSLayoutConstraint.activate([
-            iconView.widthAnchor.constraint(equalToConstant: 12),
-            iconView.heightAnchor.constraint(equalToConstant: 12),
-            inner.topAnchor.constraint(equalTo: pill.topAnchor, constant: 3),
-            inner.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 8),
-            inner.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -8),
-            inner.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -3),
-        ])
-        return (pill, iconView, label)
     }
 
     /// 占位灰线（高 5pt，宽为内容宽的指定比例，左对齐，surface2）。
@@ -633,8 +558,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         let (card, content) = makeDemoCard()
         pageOneCard = card
         demoCards.append(card)
-        let (pill, _, _) = makeCapsule(demo: .private)
-        let dateRow = makeDateRow(capsule: pill)
+        let dateRow = makeDateRow()
         content.addArrangedSubview(dateRow)
         // 卡内提示（20 semibold 衬线，预览同款；规范衬线 11 处只含页标题，此处跟预览走）。
         let prompt = makeLabel(size: 20, weight: .semibold, color: BearyColors.ink)
@@ -673,7 +597,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
     // MARK: - 第 2 页
 
-    /// 第 2 页：演示日记卡＋静态可见性三行（私密选中，预览口径：列表为静态演示）。
+    /// 第 2 页：演示日记卡。
     private func buildPageTwo() -> UIView {
         let page = UIView()
         let stack = UIStackView()
@@ -690,82 +614,15 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
         let (card, content) = makeDemoCard()
         demoCards.append(card)
-        let (pill, _, _) = makeCapsule(demo: .private)
-        let dateRow = makeDateRow(capsule: pill)
+        let dateRow = makeDateRow()
         content.addArrangedSubview(dateRow)
         let line1 = makePlaceholderLine(fraction: 1.0)
         let line2 = makePlaceholderLine(fraction: 0.6)
         content.addArrangedSubview(line1)
         content.addArrangedSubview(line2)
-        // 可见性列表（行高 54：17pt 上下内边距；行间 1px 细线，首行顶边同色）。
-        let list = UIStackView()
-        list.axis = .vertical
-        list.alignment = .fill
-        list.spacing = 0
-        for (index, demo) in OnboardingVisibilityDemo.allCases.enumerated() {
-            if index == 0 {
-                list.addArrangedSubview(makeDivider())
-            }
-            list.addArrangedSubview(makeVisibilityRow(demo: demo, selected: demo == .private))
-            list.addArrangedSubview(makeDivider())
-        }
-        content.addArrangedSubview(list)
         content.setCustomSpacing(12, after: dateRow)
-        content.setCustomSpacing(16, after: line2)
         stack.addArrangedSubview(card)
         return page
-    }
-
-    /// 可见性静态行：官方图标 20pt＋「标题 — 副文案」同一行；选中行右侧 ✓。
-    private func makeVisibilityRow(demo: OnboardingVisibilityDemo, selected: Bool) -> UIView {
-        let row = UIView()
-        row.translatesAutoresizingMaskIntoConstraints = false
-        let iconView = UIImageView()
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.image = BearyIconImages.image(named: demo.iconName, pointSize: 20)
-        iconView.tintColor = selected ? BearyColors.ink : BearyColors.gray
-        let textLabel = UILabel()
-        textLabel.translatesAutoresizingMaskIntoConstraints = false
-        textLabel.numberOfLines = 0
-        let text = NSMutableAttributedString(string: demo.title, attributes: [
-            .font: scaledFont(size: 15, weight: .semibold),
-            .foregroundColor: selected ? BearyColors.ink : BearyColors.gray,
-        ])
-        text.append(NSAttributedString(string: " — \(demo.subtitle)", attributes: [
-            .font: scaledFont(size: 13),
-            .foregroundColor: BearyColors.gray,
-        ]))
-        textLabel.attributedText = text
-        textLabel.adjustsFontForContentSizeCategory = true
-        row.addSubview(iconView)
-        row.addSubview(textLabel)
-        var constraints: [NSLayoutConstraint] = [
-            iconView.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            iconView.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 20),
-            iconView.heightAnchor.constraint(equalToConstant: 20),
-            textLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 12),
-            textLabel.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 54),
-        ]
-        if selected {
-            let checkView = UIImageView()
-            checkView.translatesAutoresizingMaskIntoConstraints = false
-            checkView.image = BearyIconImages.image(named: "icon_check", pointSize: 17)
-            checkView.tintColor = BearyColors.ink
-            row.addSubview(checkView)
-            constraints += [
-                checkView.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-                checkView.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-                checkView.widthAnchor.constraint(equalToConstant: 17),
-                checkView.heightAnchor.constraint(equalToConstant: 17),
-            ]
-            constraints.append(textLabel.trailingAnchor.constraint(equalTo: checkView.leadingAnchor, constant: -12))
-        } else {
-            constraints.append(textLabel.trailingAnchor.constraint(equalTo: row.trailingAnchor))
-        }
-        NSLayoutConstraint.activate(constraints)
-        return row
     }
 
     // MARK: - 第 3 页
@@ -788,8 +645,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
         let (card, content) = makeDemoCard()
         demoCards.append(card)
-        let (pill, _, _) = makeCapsule(demo: .private)
-        let dateRow = makeDateRow(capsule: pill)
+        let dateRow = makeDateRow()
         content.addArrangedSubview(dateRow)
         let line1 = makePlaceholderLine(fraction: 1.0)
         let line2 = makePlaceholderLine(fraction: 0.6)
@@ -837,7 +693,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         return page
     }
 
-
     // MARK: - 第 4 页
 
     /// 第 4 页：庆祝熊＋带闪烁光标的演示日记卡（点主钮盖橙色印章）。
@@ -876,8 +731,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
         let (card, content) = makeDemoCard()
         demoCards.append(card)
-        let (pill, _, _) = makeCapsule(demo: .private)
-        let dateRow = makeDateRow(capsule: pill)
+        let dateRow = makeDateRow()
         content.addArrangedSubview(dateRow)
         // 输入态：闪烁光标＋44% 占位线。
         let inputRow = UIView()
@@ -950,7 +804,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private func pageTitle(_ page: Int) -> String {
         switch page {
         case 0: return NSLocalizedString("onboarding.title.page1", comment: "")
-        case 1: return NSLocalizedString("visibility.private", comment: "")
+        case 1: return NSLocalizedString("onboarding.title.page2", comment: "")
         case 2: return NSLocalizedString("onboarding.title.page3", comment: "")
         default: return NSLocalizedString("onboarding.title.page4", comment: "")
         }
@@ -959,7 +813,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private func pageSubtitle(_ page: Int) -> String {
         switch page {
         case 0: return NSLocalizedString("onboarding.subtitle.page1", comment: "")
-        case 1: return ""
+        case 1: return NSLocalizedString("onboarding.subtitle.page2", comment: "")
         case 2: return "" // 第 3 页无副标题：与标题重复（2026-11-14 第 19 轮审计 B5 定版）。
         default: return NSLocalizedString("onboarding.subtitle.page4", comment: "")
         }
@@ -1366,8 +1220,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
             }
         }, completion: nil)
     }
-
-
 
     // MARK: - 第 4 页光标与印章
 

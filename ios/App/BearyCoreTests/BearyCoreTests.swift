@@ -38,7 +38,7 @@ final class BearyRouteTests: XCTestCase {
     }
 
     func testWebURLs() {
-        XCTAssertEqual(BearyRoute.entry("b_x").webURL?.absoluteString, "https://teddyhn.com/beary/d/b_x")
+        XCTAssertNil(BearyRoute.entry("b_x").webURL)
         XCTAssertEqual(BearyRoute.userByHandle("lele").webURL?.absoluteString, "https://teddyhn.com/beary/@lele")
         XCTAssertEqual(BearyRoute.userById(27).webURL?.absoluteString, "https://teddyhn.com/beary/u/27")
     }

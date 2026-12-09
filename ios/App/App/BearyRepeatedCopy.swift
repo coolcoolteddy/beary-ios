@@ -19,8 +19,6 @@ enum BearyRepeatedCopy {
     static let blindBoxAlreadySwappedToday = NSLocalizedString("repeated.blindbox.already_swapped_today", comment: "")
     /// 盲盒加载失败：两处错误文案映射的默认分支＋404 分支共 4 处。
     static let blindBoxLoadFailed = NSLocalizedString("repeated.blindbox.load_failed", comment: "")
-    /// 公开失败且原日记恢复失败：详情／广场／个人页／时间线四处 Toast 共 4 处。
-    static let publishFailedRestoreFailed = NSLocalizedString("repeated.publish.restore_failed", comment: "")
 
     // MARK: - 整句 toast／错误／空态文案（2026-11-22 Li 定收口）
     // 同一整句散在多文件各写一份，改一处漏一处；此处单点定义，调用点只引 key。
@@ -39,8 +37,6 @@ enum BearyRepeatedCopy {
     static let tooFrequentRetryLater = NSLocalizedString("repeated.too_frequent_retry_later", comment: "")
     /// 登录已过期：盲盒／编辑资料／设置／SceneDelegate 共 8 处。
     static let sessionExpiredRelogin = NSLocalizedString("repeated.session_expired_relogin", comment: "")
-    /// 原日记公开失败：编辑器／详情／广场／个人页／发布中心／时间线共 7 处。
-    static let originalPublishFailedRetry = NSLocalizedString("repeated.original_publish_failed_retry", comment: "")
     /// 加载失败：盲盒／编辑资料／邀请／个人页／设置／标签／时间线共 7 处。
     static let loadFailedRetry = NSLocalizedString("repeated.load_failed_retry", comment: "")
     /// 删除失败：私信会话／草稿箱／表情选择器／通知／回收站／SceneDelegate 共 7 处。

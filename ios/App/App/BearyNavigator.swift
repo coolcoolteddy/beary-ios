@@ -85,7 +85,9 @@ enum BearyRoute: Equatable {
         // entry/handle/id 三支的 webURL，本支改 nil 不影响测试。
         case .editor: return nil
         case .plus: return nil
-        case .entry(let id): return URL(string: "https://teddyhn.com/beary/d/\(id)")
+        // 可见性已删：/beary/d/<id> 分享链已死（自 2026-12-05 起 301 到 /app 宣传页），
+        // 不再拼出可分享的公开链接。
+        case .entry: return nil
         case .userByHandle(let handle): return URL(string: "https://teddyhn.com/beary/@\(handle)")
         case .userById(let id): return URL(string: "https://teddyhn.com/beary/u/\(id)")
         }
