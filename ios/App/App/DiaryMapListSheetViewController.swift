@@ -1,0 +1,113 @@
+import UIKit
+import MapKit
+import CoreLocation
+
+// O-2 拆分：日记列表底部弹窗（自 BearyDiaryMapViewController.swift 纯搬移，零行为变化）
+
+/// 日记列表底部弹窗（2026-12-01 地图改版）：只承载地图页现成的
+/// tableView 与 statusStackView，数据源／代理仍是地图页（BearyDiaryMapViewController），
+/// 选中／重试逻辑一字不动。走 BearySystemSheet：单 custom detent＝内容高、
+/// 封顶 88% 容器高、圆角 38pt、抓手下滑／点外收起、无叉叉。
+/// 布局：状态行顶 6、左右 16；列表在其下 8、左右贴边、底贴 sheet 底。
+/// 内容高变化后由地图页调 refreshListSheetSizing 重算 detent。
+final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetSizing {
+    private let tableView: UITableView
+    private let statusStackView: UIStackView
+    private var sheetConstraints: [NSLayoutConstraint] = []
+    /// sheet 被收起时的回调（下滑／点外／dismiss）：地图页据此把
+    /// 地图上的「日记列表」入口钮重新显出来。
+    var onDismiss: (() -> Void)?
+
+    init(tableView: UITableView, statusStackView: UIStackView) {
+        self.tableView = tableView
+        self.statusStackView = statusStackView
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BearyColors.bg
+        attachContentViews()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 同一 sheet 实例可多次 present：上次 dismiss 时两个视图已交回，
+        // viewDidLoad 不重跑，在这里按需重新挂载。
+        if tableView.superview == nil {
+            attachContentViews()
+        }
+    }
+
+    /// 把地图页的两个现成视图挂进 sheet 并布好约束（每次挂载新建约束，
+    /// 旧约束随上次 dismiss 一并撤掉，不复用）。
+    private func attachContentViews() {
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        statusStackView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(statusStackView)
+        view.addSubview(tableView)
+        sheetConstraints = [
+            // unslop 26：快照 sheet 同款——状态行顶留抓手避让（顶距＝列表顶留白 6
+            // ＋抓手高 4＋16），抓手不再压在状态行文字中间。
+            statusStackView.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + 16),
+            statusStackView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            statusStackView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            tableView.topAnchor.constraint(equalTo: statusStackView.bottomAnchor, constant: BearySpace.sm),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ]
+        NSLayoutConstraint.activate(sheetConstraints)
+        updatePreferredContentSize(extraBottomInset: view.safeAreaInsets.bottom)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // 首帧后才有真实 contentSize：高度变了就同步一次 detent。
+        updatePreferredContentSize(extraBottomInset: view.safeAreaInsets.bottom)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // sheet 被收起：把两个视图交回地图页（它仍是数据源／代理，
+        // 下次弹出再由本 sheet 重新承载；视图不留野父视图）。
+        if isBeingDismissed || isMovingFromParent {
+            NSLayoutConstraint.deactivate(sheetConstraints)
+            sheetConstraints = []
+            tableView.removeFromSuperview()
+            statusStackView.removeFromSuperview()
+            onDismiss?()
+        }
+    }
+
+    /// 内容高＝顶留白（含抓手避让 6＋4＋16）＋状态行高＋8 间距＋列表内容高
+    /// ＋10 底边距＋安全区底边（BearySystemSheet 单 detent 取
+    /// preferredContentSize 高，封顶 88% 容器高；tableView 自身不滚动，
+    /// 整张 sheet 按内容长）。
+    func updatePreferredContentSize(extraBottomInset: CGFloat) {
+        tableView.layoutIfNeeded()
+        var listHeight = tableView.contentSize.height
+        // 空态：0 行时 contentSize 为 0，backgroundView 的统一空态会被压到 0 高；
+        // 给空态留出固定展示高（熊脸 44＋标题＋CTA 约 150，上下留白后取 220），
+        // sheet 不塌成一条缝。
+        if tableView.backgroundView != nil {
+            listHeight = max(listHeight, 220)
+        }
+        let contentHeight = BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + 16
+            + statusStackView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height
+            + BearySpace.sm
+            + listHeight
+            + BearySheetChrome.listBottomPadding
+        let newSize = CGSize(width: view.bounds.width, height: contentHeight + extraBottomInset)
+        // r7 test26：只在尺寸真变时写 preferredContentSize——viewDidLayoutSubviews
+        // 每轮布局都调本方法，无条件写回会让 custom detent 反复重算、sheet 反复
+        // 布局，主线程转圈、截图查询 30s 超时（r7 实证：快照请求挂住 30 秒）。
+        // 尺寸不变时不碰，断掉布局↔detent 反馈环；0.5pt 容差防浮点噪声抖动。
+        if abs(newSize.height - preferredContentSize.height) > 0.5 || newSize.width != preferredContentSize.width {
+            preferredContentSize = newSize
+        }
+    }
+}

@@ -277,6 +277,18 @@
 		DE8DD7C89DF232FC3DB4875B /* BearyVoiceDiary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B91F6E2E9DAE97EA1472797 /* BearyVoiceDiary.swift */; };
 		89C3C81A21AAA90C750829DC /* BearyLocationPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02763A6E9B117474CCEE8630 /* BearyLocationPickerSheet.swift */; };
 		8F7E729083AD880ED7E12DD4 /* BearyDiaryMapViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A47FC5684A4899214A70CB3 /* BearyDiaryMapViewController.swift */; };
+		4DB8D0F85C71EC4308A0A37C /* DiaryMapAnnotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = D03E194315936549F78557A5 /* DiaryMapAnnotation.swift */; };
+		7D82BC2C8188879545122E98 /* DiaryMapListSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE7347C9E4E3084A9076D0E7 /* DiaryMapListSheetViewController.swift */; };
+		446D8D4693BF64C73A5D4718 /* BearyDiaryMapViewControllerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8CB45A8186046E3DA0D6E33 /* BearyDiaryMapViewControllerSheet.swift */; };
+		C0FE31CA93EE0602373DA4A9 /* BearyDiaryMapViewControllerUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = E33759AEB63728E879CC3B02 /* BearyDiaryMapViewControllerUI.swift */; };
+		4507C7F93D4FE5F38A1AFA6B /* BearyDiaryMapViewControllerLoad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D7963EDFAAAD3989FB096E6 /* BearyDiaryMapViewControllerLoad.swift */; };
+		E48B2E95B135B77058E5396B /* BearyDiaryMapViewControllerSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D33612DFE7831E861357960 /* BearyDiaryMapViewControllerSync.swift */; };
+		195C880D12BFA5E39F47E469 /* BearyDiaryMapViewControllerGrouping.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FC2001658058643C06F92BD /* BearyDiaryMapViewControllerGrouping.swift */; };
+		896440E3043DE6F52C83F1F7 /* BearyDiaryMapViewControllerGeocode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49972E5B06B5142F789EE445 /* BearyDiaryMapViewControllerGeocode.swift */; };
+		6E5A0424807C49C0561BA943 /* BearyDiaryMapViewControllerAnnotations.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3BB09694C8C51D719BE2E61 /* BearyDiaryMapViewControllerAnnotations.swift */; };
+		03BAE2C9B6B341DC7C3CD9DB /* BearyDiaryMapViewControllerMapDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D472F555404BEC8CBA5D234F /* BearyDiaryMapViewControllerMapDelegate.swift */; };
+		61D20594FD33EA87E7A92027 /* BearyDiaryMapViewControllerTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECAECD339FA9357DD3A56957 /* BearyDiaryMapViewControllerTable.swift */; };
+		CC092CBDB07AD71C5D60B3B9 /* BearyDiaryMapViewControllerPullRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C018568FD78CB44FDE14598 /* BearyDiaryMapViewControllerPullRefresh.swift */; };
 		0784198F166F926746DBBD8F /* BearyDynamicBorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F0056EF4785D1AB4F29064A /* BearyDynamicBorder.swift */; };
 
 		A293773BB5954D87B34F6907 /* BearyAppLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21955294922741C28B91ED0E /* BearyAppLock.swift */; };
@@ -1271,6 +1283,18 @@
 		8B91F6E2E9DAE97EA1472797 /* BearyVoiceDiary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVoiceDiary.swift; sourceTree = "<group>"; };
 		02763A6E9B117474CCEE8630 /* BearyLocationPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLocationPickerSheet.swift; sourceTree = "<group>"; };
 		7A47FC5684A4899214A70CB3 /* BearyDiaryMapViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewController.swift; sourceTree = "<group>"; };
+		D03E194315936549F78557A5 /* DiaryMapAnnotation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryMapAnnotation.swift; sourceTree = "<group>"; };
+		BE7347C9E4E3084A9076D0E7 /* DiaryMapListSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryMapListSheetViewController.swift; sourceTree = "<group>"; };
+		A8CB45A8186046E3DA0D6E33 /* BearyDiaryMapViewControllerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewControllerSheet.swift; sourceTree = "<group>"; };
+		E33759AEB63728E879CC3B02 /* BearyDiaryMapViewControllerUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewControllerUI.swift; sourceTree = "<group>"; };
+		0D7963EDFAAAD3989FB096E6 /* BearyDiaryMapViewControllerLoad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewControllerLoad.swift; sourceTree = "<group>"; };
+		5D33612DFE7831E861357960 /* BearyDiaryMapViewControllerSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewControllerSync.swift; sourceTree = "<group>"; };
+		7FC2001658058643C06F92BD /* BearyDiaryMapViewControllerGrouping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewControllerGrouping.swift; sourceTree = "<group>"; };
+		49972E5B06B5142F789EE445 /* BearyDiaryMapViewControllerGeocode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewControllerGeocode.swift; sourceTree = "<group>"; };
+		E3BB09694C8C51D719BE2E61 /* BearyDiaryMapViewControllerAnnotations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewControllerAnnotations.swift; sourceTree = "<group>"; };
+		D472F555404BEC8CBA5D234F /* BearyDiaryMapViewControllerMapDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewControllerMapDelegate.swift; sourceTree = "<group>"; };
+		ECAECD339FA9357DD3A56957 /* BearyDiaryMapViewControllerTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewControllerTable.swift; sourceTree = "<group>"; };
+		8C018568FD78CB44FDE14598 /* BearyDiaryMapViewControllerPullRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewControllerPullRefresh.swift; sourceTree = "<group>"; };
 		8F0056EF4785D1AB4F29064A /* BearyDynamicBorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDynamicBorder.swift; sourceTree = "<group>"; };
 
 		21955294922741C28B91ED0E /* BearyAppLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAppLock.swift; sourceTree = "<group>"; };
@@ -2256,6 +2280,18 @@
 				8B91F6E2E9DAE97EA1472797 /* BearyVoiceDiary.swift */,
 				02763A6E9B117474CCEE8630 /* BearyLocationPickerSheet.swift */,
 				7A47FC5684A4899214A70CB3 /* BearyDiaryMapViewController.swift */,
+				D03E194315936549F78557A5 /* DiaryMapAnnotation.swift */,
+				BE7347C9E4E3084A9076D0E7 /* DiaryMapListSheetViewController.swift */,
+				A8CB45A8186046E3DA0D6E33 /* BearyDiaryMapViewControllerSheet.swift */,
+				E33759AEB63728E879CC3B02 /* BearyDiaryMapViewControllerUI.swift */,
+				0D7963EDFAAAD3989FB096E6 /* BearyDiaryMapViewControllerLoad.swift */,
+				5D33612DFE7831E861357960 /* BearyDiaryMapViewControllerSync.swift */,
+				7FC2001658058643C06F92BD /* BearyDiaryMapViewControllerGrouping.swift */,
+				49972E5B06B5142F789EE445 /* BearyDiaryMapViewControllerGeocode.swift */,
+				E3BB09694C8C51D719BE2E61 /* BearyDiaryMapViewControllerAnnotations.swift */,
+				D472F555404BEC8CBA5D234F /* BearyDiaryMapViewControllerMapDelegate.swift */,
+				ECAECD339FA9357DD3A56957 /* BearyDiaryMapViewControllerTable.swift */,
+				8C018568FD78CB44FDE14598 /* BearyDiaryMapViewControllerPullRefresh.swift */,
 				8F0056EF4785D1AB4F29064A /* BearyDynamicBorder.swift */,
 
 				21955294922741C28B91ED0E /* BearyAppLock.swift */,
@@ -3963,6 +3999,18 @@
 				DE8DD7C89DF232FC3DB4875B /* BearyVoiceDiary.swift in Sources */,
 				89C3C81A21AAA90C750829DC /* BearyLocationPickerSheet.swift in Sources */,
 				8F7E729083AD880ED7E12DD4 /* BearyDiaryMapViewController.swift in Sources */,
+				4DB8D0F85C71EC4308A0A37C /* DiaryMapAnnotation.swift in Sources */,
+				7D82BC2C8188879545122E98 /* DiaryMapListSheetViewController.swift in Sources */,
+				446D8D4693BF64C73A5D4718 /* BearyDiaryMapViewControllerSheet.swift in Sources */,
+				C0FE31CA93EE0602373DA4A9 /* BearyDiaryMapViewControllerUI.swift in Sources */,
+				4507C7F93D4FE5F38A1AFA6B /* BearyDiaryMapViewControllerLoad.swift in Sources */,
+				E48B2E95B135B77058E5396B /* BearyDiaryMapViewControllerSync.swift in Sources */,
+				195C880D12BFA5E39F47E469 /* BearyDiaryMapViewControllerGrouping.swift in Sources */,
+				896440E3043DE6F52C83F1F7 /* BearyDiaryMapViewControllerGeocode.swift in Sources */,
+				6E5A0424807C49C0561BA943 /* BearyDiaryMapViewControllerAnnotations.swift in Sources */,
+				03BAE2C9B6B341DC7C3CD9DB /* BearyDiaryMapViewControllerMapDelegate.swift in Sources */,
+				61D20594FD33EA87E7A92027 /* BearyDiaryMapViewControllerTable.swift in Sources */,
+				CC092CBDB07AD71C5D60B3B9 /* BearyDiaryMapViewControllerPullRefresh.swift in Sources */,
 				0784198F166F926746DBBD8F /* BearyDynamicBorder.swift in Sources */,
 
 				A293773BB5954D87B34F6907 /* BearyAppLock.swift in Sources */,
