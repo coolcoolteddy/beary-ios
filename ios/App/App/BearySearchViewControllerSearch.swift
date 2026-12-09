@@ -1,0 +1,250 @@
+import UIKit
+
+// O-2 拆分：执行搜索＋状态机＋快照横幅＋开发模式（自 BearySearchViewController.swift 纯搬移，零行为变化）
+
+extension BearySearchViewController {
+
+    func runSearch(query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        lastQuery = trimmed
+        // 序号防旧请求：每次执行序号 +1，在途回包凭序号失效（与网页 srchSeq 同口径）。
+        searchSeq += 1
+        let seq = searchSeq
+        // S10：旧回包由序号守卫丢弃（本地 FTS 无在途任务可取消）。
+        // sweep32-2：新一轮搜索作废上一批的翻页态与在途翻页请求。
+        resetSearchPagination()
+        if trimmed.isEmpty {
+            setBoxBusy(false)
+            showInitialState()
+            return
+        }
+        // 网页口径：已有结果时保持结果区、框内圈转（2026-10-29 第 21 项：框下“正在搜索…”行已删，搜索进行时不再显示尾行）；
+        // 无结果时结果区改加载态（含登录提示）。
+        if showingResults {
+            setBoxBusy(true)
+            // 109：新一轮搜索开始即清失败尾行（setSearchFooter 注释口径：搜索进行时
+            // 不显示尾行，只转框内圈）；失败回包仍可经 showFailedStateKeepingResults 再亮。
+            // 旧回包另有 searchSeq 序号守卫，不会把旧失败亮回新一轮。
+            setSearchFooter(failed: false)
+        } else {
+            showLoadingState()
+        }
+        // 本地优先：只搜本机 FTS（BearyMineSearchIndex），不再发服务端搜索。
+        // 后台算、回主线程交结果；旧轮回包凭 searchSeq 丢弃。
+        DispatchQueue.global(qos: .userInitiated).async {
+            let mineResult = BearyMineSearchIndex.shared.searchMine(query: trimmed)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                if seq != self.searchSeq { return }
+                self.setBoxBusy(false)
+                self.searchLocalMineEntries = mineResult.entries
+                self.searchMineLocalOffset = mineResult.entries.count
+                self.searchMineLocalHasMore = BearyPagination.hasMoreByPage(count: mineResult.entries.count, pageSize: 20)
+                self.ftsMineEntryIds = Set(mineResult.entries.compactMap { $0.id })
+                self.partialArchiveNotice = mineResult.partialArchive
+                self.searchMineLocalOnly = true
+                let localOnly = SearchResult(users: nil, entries: nil, mine: self.searchLocalMineEntries)
+                self.renderResults(data: localOnly, query: trimmed)
+                if self.searchMineLocalHasMore {
+                    self.loadMoreFailed = false
+                    self.searchFooterRetryIsLoadMore = false
+                    self.updateSearchFooter()
+                }
+            }
+        }
+    }
+
+    /// 框内圈：加载时以转圈替换放大镜（网页 srchSetIconBusy 同款语义）。
+    /// （2026-10-29 第 21 项：框下“正在搜索…”行已删，只留框内圈；
+    /// sweep32-2：尾行另有“加载更多”与翻页失败重试态，见 updateSearchFooter。）
+    func setBoxBusy(_ busy: Bool) {
+        searchIconView.isHidden = busy
+        boxRingView.isHidden = !busy
+        if busy {
+            BearyIconMotion.startSpin(on: boxRingView, duration: BearyIconMotion.officialSpinDuration, key: "bearyBoxSpin")
+        } else {
+            BearyIconMotion.stopSpin(on: boxRingView, key: "bearyBoxSpin")
+            // 搜索轮次结束（见 runSearch）：收下拉指示器。
+            endCustomPullRefresh()
+        }
+    }
+
+    // MARK: - 状态渲染（网页 srchStateHtml 四态口径）
+
+    func showState(title: String?, sub: String?, showRetry: Bool, loading: Bool, emptyActionTitle: String? = nil, onEmptyAction: (() -> Void)? = nil) {
+        // 8-6：非错误态一律藏起错误 wrap（stack arranged subview，隐藏即塌掉）。
+        errorStateWrap.isHidden = true
+        errorStateWrap.alpha = 1
+        let wasStateHidden = stateWrap.isHidden
+        showingResults = false
+        resultsStack.isHidden = true
+        setSearchFooter(failed: false)
+        // Q9：最近搜索只属于初始态，其他状态一律隐藏（初始态由 showInitialState 重亮）。
+        recentWrap.isHidden = true
+        clearResultRows()
+        stateWrap.isHidden = false
+        stateTitleLabel.text = title
+        stateTitleLabel.isHidden = (title == nil)
+        stateSubLabel.text = sub
+        stateSubLabel.isHidden = (sub == nil)
+        retryButton.isHidden = !showRetry
+        stateIconView.isHidden = loading
+        stateRingView.isHidden = !loading
+        // 空态（审查 G16）：CTA 在时藏起 54 圆＋放大镜，改亮 44pt 裸熊脸＋CTA；
+        // 其余态 CTA 恒藏、熊脸恒藏。
+        let isNoneState = emptyActionTitle != nil
+        stateCircle.isHidden = isNoneState
+        stateBearIconView.isHidden = !isNoneState
+        emptyActionButton.isHidden = !isNoneState
+        if let emptyActionTitle = emptyActionTitle {
+            emptyActionButton.setTitle(emptyActionTitle, for: .normal)
+        }
+        self.emptyActionHandler = onEmptyAction
+        if loading {
+            BearyIconMotion.startSpin(on: stateRingView, duration: BearyIconMotion.spinDuration, key: "bearyStateSpin")
+        } else {
+            BearyIconMotion.stopSpin(on: stateRingView, key: "bearyStateSpin")
+        }
+        // 新规矩 (b)：状态区首次出现淡入（同态内文案更换不重播；减动效直显）。
+        if wasStateHidden && !UIAccessibility.isReduceMotionEnabled {
+            stateWrap.alpha = 0
+            UIView.animate(withDuration: BearyMotion.micro, animations: {
+                self.stateWrap.alpha = 1
+            })
+        } else {
+            stateWrap.alpha = 1
+        }
+    }
+
+    @objc func emptyActionTapped() {
+        self.emptyActionHandler?()
+    }
+
+    func showInitialState() {
+        // 网页 init 态：放大镜圆 + 仅登录态一句“你的私密日记只有你自己能搜到”。
+        let sub: String?
+        if SessionManager.shared.isLoggedIn {
+            sub = "你的私密日记只有你自己能搜到"
+        } else {
+            sub = nil
+        }
+        showState(title: nil, sub: sub, showRetry: false, loading: false)
+        // Q9：初始态补最近搜索（无记录时整区隐藏）。
+        renderRecentSearches()
+        // 开发者模式强制态（仅内存）：初始态即按强制态渲染。
+        if BearyDevPreviewState.forcedSearch != .none {
+            applyDevForcedSearch()
+        }
+    }
+
+    /// C-P1-6：冷启读盘——初始态下读最近一条搜索快照并渲染（框内预填
+    /// 该词，不触发搜索；回车即按该词重搜）。只在 viewDidLoad / 切号后
+    /// 调一次；切 tab 不重读（pageDidReturn 只保位）。回包守卫：flag
+    /// 仍开、序号未变、框仍空、未在展示其他结果，否则丢弃。
+    func loadLatestSearchSnapshot() {
+        guard BearySnapshotFlags.isDiskSnapshotEnabled else { return }
+        guard (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, showingResults == false else { return }
+        let seq = searchSeq
+        let bucket = BearySearchCache.bucket(userId: SessionManager.shared.currentUser?.id ?? BearySearchCache.lastKnownUserId())
+        BearySearchCache.load(bucket: bucket) { [weak self] history in
+            guard let strongSelf = self else { return }
+            guard BearySnapshotFlags.isDiskSnapshotEnabled,
+                  seq == strongSelf.searchSeq,
+                  (strongSelf.searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  strongSelf.showingResults == false,
+                  let snap = history.first, !snap.query.isEmpty else { return }
+            strongSelf.searchField.text = snap.query
+            strongSelf.updateClearButtonVisibility()
+            // lastQuery 与快照词一致，stale 横幅（「下方是「q」的结果」）不误亮。
+            strongSelf.lastQuery = snap.query
+            strongSelf.showingSearchSnapshot = true
+            strongSelf.searchSnapshotSavedAt = Date(timeIntervalSince1970: snap.savedAt)
+            let data = SearchResult(users: snap.users, entries: snap.entries, mine: snap.mine)
+            strongSelf.renderResults(data: data, query: snap.query)
+            // 重放时拉黑/过期过滤可能滤空三组：renderResults 已走无结果态，
+            // 快照标注随之失效，清掉标志（无结果态本身已是诚实显示）。
+            if strongSelf.showingResults == false {
+                strongSelf.showingSearchSnapshot = false
+                strongSelf.searchSnapshotSavedAt = nil
+            }
+        }
+    }
+
+    /// C-P1-6：快照标注横幅——当前结果来自磁盘快照时在 resultsStack 首位
+    /// 亮「上次数据·X 前」（13pt 灰字，同本地横幅样式）；新搜索 / 切号 /
+    /// 清结果时摘掉。renderResults 与 showFailedStateKeepingResults 末尾
+    /// 随三横幅一并刷新。
+    func updateSnapshotStaleBanner() {
+        guard showingResults, showingSearchSnapshot,
+              let savedAt = searchSnapshotSavedAt else {
+            removeSnapshotStaleBanner()
+            return
+        }
+        let ms = Int(savedAt.timeIntervalSince1970 * 1000)
+        guard let relative = BearyVisibilityText.publishedRelativeString(publishedAtMs: ms) else {
+            removeSnapshotStaleBanner()
+            return
+        }
+        let format = NSLocalizedString("snapshot.stale_data", comment: "")
+        let text = String(format: format, relative)
+        if let banner = snapshotStaleBanner, banner.superview == resultsStack,
+           let label = banner.subviews.first as? UILabel {
+            label.text = text
+            return
+        }
+        removeSnapshotStaleBanner()
+        let wrap = UIView()
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = BearyDynamicType.secondaryFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.gray
+        label.numberOfLines = 0
+        label.text = text
+        wrap.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 12),
+            label.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 6),
+            label.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -6),
+            label.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -4),
+        ])
+        snapshotStaleBanner = wrap
+        resultsStack.insertArrangedSubview(wrap, at: 0)
+    }
+
+    func removeSnapshotStaleBanner() {
+        guard let banner = snapshotStaleBanner else { return }
+        snapshotStaleBanner = nil
+        resultsStack.removeArrangedSubview(banner)
+        banner.removeFromSuperview()
+    }
+
+    /// 开发者模式变化：强制态切换直接置态渲染；清除后回初始态。
+    @objc func handleDevModeChanged(_ note: Notification) {
+        let kind = (note.userInfo?["kind"] as? String) ?? ""
+        guard kind == "forcedSearch" || kind == "account" else { return }
+        if kind == "account" {
+            // 账号切换：用缓存数据重渲染搜索行（只改显示）。
+            if let data = lastRenderedData, let query = lastRenderedQuery {
+                renderResults(data: data, query: query)
+            }
+            return
+        }
+        applyDevForcedSearch()
+    }
+
+    /// 开发者模式搜索强制态（仅内存）：error / empty / loading 直接渲染，不发请求。
+    func applyDevForcedSearch() {
+        switch BearyDevPreviewState.forcedSearch {
+        case .none:
+            showInitialState()
+        case .error:
+            showFailedState()
+        case .empty:
+            showState(title: NSLocalizedString("search.empty.no_results.title", comment: ""), sub: NSLocalizedString("search.empty.no_results.subtitle", comment: ""), showRetry: false, loading: false, emptyActionTitle: NSLocalizedString("search.empty.action", comment: ""), onEmptyAction: { [weak self] in self?.onCompose?() })
+        case .loading:
+            showLoadingState()
+        }
+    }
+}
