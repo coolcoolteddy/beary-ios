@@ -7,8 +7,10 @@ import UIKit
 // 做实时预览，动画只在当前卡开、滑走关（与个人页 header 同款省电口径）；
 // 页只留当前±1 在内存里，其余拆掉。卡上只放干净的主题图，不叠头像名字
 // （2026-11-30 Li 纠正；背景个人页自己的头像名字不动）。
-// 拥有口径：Plus 拥有全部非默认款（含六张封面）；非 Plus 款卡上挂「Plus 专属」
+// 拥有口径（Plus 上线后）：Plus 拥有全部非默认款（含六张封面）；非 Plus 款卡上挂「Plus 专属」
 // 角标、预览照常看，点 CTA 进 Plus 页（入口③）、不应用；默认档人人可回；
+// 1.0 真全藏（2026-12-09 Li 定）：选择器只显示默认款，其余 15 款不显示、
+// 不留角标与占位（见 themesValue）；恢复时只改 themesValue 这一处。
 // 当前档点 CTA 直接关闭。节日款带「节日限定」标记。
 // 深色压暗与 header 同值（黑遮罩 0.35，封面款不压）；减动效沿用包内 freeze。
 
@@ -33,7 +35,14 @@ final class BearyDepthBackgroundViewController: UIViewController, BearySystemShe
     /// Plus 页的 EdgeDismiss 强持有（仅窄屏全屏路用，见 presentPlusPage）。
     private var plusPageEdgeDismiss: BearyEdgeDismissController?
 
-    private let themesValue: [Theme] = [.none, .halloween, .spring, .china, .usa, .japan, .germany, .canada, .korea, .qixi, .christmas, .newyear, .easter, .lantern, .midautumn, .muertos]
+    /// 选择器显示的主题：1.0 真全藏（2026-12-09 Li 定）只显示默认款，其余 15 款
+    /// 不显示、不留角标与占位；Plus 上线后（hidePlusForLaunch 关）恢复 16 款。
+    /// 锁定态判定（isCurrentThemeLocked／角标／解锁 CTA）随列表走，单默认款时恒不锁定。
+    private var themesValue: [Theme] {
+        BearyPlusGate.hidePlusForLaunch
+            ? [.none]
+            : [.none, .halloween, .spring, .china, .usa, .japan, .germany, .canada, .korea, .qixi, .christmas, .newyear, .easter, .lantern, .midautumn, .muertos]
+    }
 
     /// 当前页下标（init 时按当前主题定位）。
     private var currentIndex = 0
