@@ -1,0 +1,120 @@
+import UIKit
+
+// O-2 拆分：折叠（自 BearyDiaryCardCell.swift 纯搬移，零行为变化）
+
+extension BearyDiaryCardCell {
+
+    // MARK: - 折叠（首页实测溢出，各保各的）
+
+    /// F5：只按行判定折叠——实测行数：≤6 行摘按钮（网页 pruneFolds 同口径；
+    /// 网页 .txt-fold 10.5em ÷ 1.6 行高 ≈ 6 行）。展示审计 G4-07：
+    /// 旧 300 字前置门槛已去掉，短文超 6 行也折叠（规范：超 6 行折叠＋展开全文）。
+    /// 行高取实测（16pt、行距 lineHeight×0.6 段落样式），不硬编码 24，避免字体度量偏差。
+    func measuredFoldOverflow(contentWidth: CGFloat) -> Bool {
+        let fullText = currentEntry?.content ?? ""
+        if fullText.isEmpty || contentWidth <= 0 { return false }
+        // 折叠量算与显示同字号（仅表情放大时也用放大字号量，缓存键带字号）。
+        let foldCacheKey = "\(currentEntry?.id ?? "")|\(Int(contentWidth.rounded()))|\(currentBodyFontSize)|\(traitCollection.preferredContentSizeCategory.rawValue)|\(fullText.count)|\(fullText.hashValue)"
+        if let cached = foldOverflowCache[foldCacheKey] { return cached }
+        let full = attributedBody(fullText, fontSize: currentBodyFontSize)
+        let fullHeight = full.boundingRect(
+            with: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        ).height
+        let singleHeight = attributedBody("X", fontSize: currentBodyFontSize).boundingRect(
+            with: CGSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        ).height
+        if singleHeight <= 0 { return false }
+        // lineSpacing 口径：行间距离只加在行与行之间，单行高不含间距；
+        // 直接 full/single 会把 (n−1) 份间距算进行数（6 行量成 9 行），
+        // 须按 (full + spacing) / (single + spacing) 计（与 estimatedCardHeight 同口径）。
+        let spacing = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize)).lineHeight * 0.6
+        let lines = Int(ceil((fullHeight + spacing) / (singleHeight + spacing) - 0.01))
+        let overflow = lines > 6
+        if foldOverflowCache.count > 200 { foldOverflowCache.removeAll() }
+        foldOverflowCache[foldCacheKey] = overflow
+        return overflow
+    }
+
+    /// M7：折叠箭头与编辑器附加栏同口径——0.18s 旋转动画；变换未变时不播（复用/重渲染不闪）。
+    /// 折叠正文无透明度动画是刻意选择（与网页一致），不补。
+    func animateFoldArrow(expanded: Bool) {
+        let target = expanded ? CGAffineTransform(rotationAngle: CGFloat.pi) : .identity
+        guard foldButton.imageView?.transform != target else { return }
+        if UIAccessibility.isReduceMotionEnabled {
+            foldButton.imageView?.transform = target
+        } else {
+            UIView.animate(withDuration: BearyMotion.micro) { self.foldButton.imageView?.transform = target }
+        }
+    }
+
+    func applyFoldVisibility(overflow: Bool) {
+        contentLabel.numberOfLines = isExpanded ? 0 : (overflow ? 6 : 0)
+        if overflow {
+            foldButton.isHidden = false
+            foldButton.setTitle(isExpanded ? "收起" : "展开全文", for: .normal)
+            animateFoldArrow(expanded: isExpanded)
+        } else {
+            foldButton.isHidden = true
+        }
+    }
+
+    func updateContentAndFold() {
+        let fullText = currentEntry?.content ?? ""
+        contentLabel.attributedText = attributedBody(fullText, fontSize: currentBodyFontSize)
+        let width = contentLabel.bounds.width > 0 ? contentLabel.bounds.width : bodyColumnWidthEstimate()
+        let overflow = measuredFoldOverflow(contentWidth: width)
+        foldOverflow = overflow
+        applyFoldVisibility(overflow: overflow)
+    }
+
+    /// 收起锚点：折叠钮中心在指定视图坐标系里的 Y（传表即内容坐标）。
+    /// 控制器在收起时用它锚定滚动——钮在屏幕上的位置不动，日记就不被顶到上面。
+    /// 钮隐藏时返回 nil，调用方回落原口径。
+    func foldButtonCenterY(in view: UIView) -> CGFloat? {
+        guard !foldButton.isHidden else { return nil }
+        let center = CGPoint(x: foldButton.bounds.midX, y: foldButton.bounds.midY)
+        return foldButton.convert(center, to: view).y
+    }
+
+    /// L21（91 包，个人主页模式）：展开/收起显示切换（标题/箭头/行数三件与 configure 原口径一致）。
+    /// animated 时正文 0.22s 交叉淡入，行高由控制器 performBatchUpdates 平滑伸缩。
+    func setFoldDisplay(expanded: Bool, animated: Bool) {
+        guard foldApplies else { return }
+        let apply = {
+            self.foldButton.setTitle(expanded ? "收起" : "展开全文", for: .normal)
+            self.foldButton.imageView?.transform = expanded ? CGAffineTransform(rotationAngle: CGFloat.pi) : .identity
+            self.contentLabel.numberOfLines = expanded ? 0 : 6
+        }
+        if animated {
+            UIView.transition(with: contentLabel, duration: BearyMotion.normal, options: .transitionCrossDissolve, animations: apply)
+        } else {
+            apply()
+        }
+    }
+
+    @objc func foldButtonTapped() {
+        if cardMode == .profile {
+            onFoldToggle?()
+            return
+        }
+        // F6：展开/收起平滑切换（91 包 L21，已推翻即时切换定版）：正文 0.22s 交叉淡入，
+        // 行高由控制器 performBatchUpdates 平滑伸缩；引用异步落位仍走 onNeedsRowReload。
+        guard let entryIdValue = cellEntryId else { return }
+        if isExpanded {
+            BearyDiaryCardCell.expandedEntryIds.remove(entryIdValue)
+            isExpanded = false
+        } else {
+            BearyDiaryCardCell.expandedEntryIds.insert(entryIdValue)
+            isExpanded = true
+        }
+        UIView.transition(with: contentLabel, duration: BearyMotion.normal, options: .transitionCrossDissolve, animations: {
+            self.updateContentAndFold()
+        })
+        updateDiaryStackSpacing()
+        onNeedsFoldAnimation?()
+    }
+}

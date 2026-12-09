@@ -125,6 +125,21 @@
 		8B953B521BC24EF1807184F7 /* BearyAvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A147B76F8584FBF96D83CFD /* BearyAvatarView.swift */; };
 		E717A782DC11E3C55F4FE939 /* BearyUserRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9882282D61F0978F87732BFA /* BearyUserRowView.swift */; };
 		5FF297D2E2804166BA8159B5 /* BearyDiaryCardCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0D12B066C04B3780DCF797 /* BearyDiaryCardCell.swift */; };
+		264D4470D606278B95B0EC61 /* BearyDiaryCardTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD641BB7B5F4BD69C9D88F0E /* BearyDiaryCardTypes.swift */; };
+		9505EC8F90DE0E5D12BEB756 /* BearyFeedRetryButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = E879B2185233249AF7853665 /* BearyFeedRetryButton.swift */; };
+		C7E465D0ED4398B8E728957C /* BearyImageStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EF005694B6DDC234F8E6BAA /* BearyImageStrip.swift */; };
+		A192277DB012B8BB8E9F1F3C /* BearyActionStackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBDA13C152518762AFB7CCFB /* BearyActionStackView.swift */; };
+		F3702A89A960BADFF6B4716F /* BearyEmoteChipView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B982D61AEC3EDDE81AC27EFE /* BearyEmoteChipView.swift */; };
+		1CB1D1F70956947B10050B19 /* BearyDiaryCardDashedAddButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4883470A3C31A20FE0F2DFA1 /* BearyDiaryCardDashedAddButton.swift */; };
+		064AB134F91F74C234E8F85A /* BearyDiaryCardCellBuild.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06187CAA6747BF3188BFB684 /* BearyDiaryCardCellBuild.swift */; };
+		C9D16F64AE721CF57EE33DAE /* BearyDiaryCardCellHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84C0E9AEB941123DB983E514 /* BearyDiaryCardCellHelpers.swift */; };
+		659A32366B10EA46847539C6 /* BearyDiaryCardCellConfigure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37F3FD3A06611D57F9A3D6B5 /* BearyDiaryCardCellConfigure.swift */; };
+		D94D88776FE7E382CDD6FA00 /* BearyDiaryCardCellImages.swift in Sources */ = {isa = PBXBuildFile; fileRef = D385B94CAC5A5FA5D6E33139 /* BearyDiaryCardCellImages.swift */; };
+		9DBF1DC3E6C3474A000A856E /* BearyDiaryCardCellFold.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9789BB14DD20313CAF2A7E4 /* BearyDiaryCardCellFold.swift */; };
+		DC3B7157064E6185648BB76D /* BearyDiaryCardCellQuote.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7BE01646F56ADAF267F4BAB /* BearyDiaryCardCellQuote.swift */; };
+		15E2264A3D39693DB407E7BE /* BearyDiaryCardCellLike.swift in Sources */ = {isa = PBXBuildFile; fileRef = F304955387B5A1F60F98ABD4 /* BearyDiaryCardCellLike.swift */; };
+		3C2844278089A7619EDE7AC5 /* BearyDiaryCardCellInteract.swift in Sources */ = {isa = PBXBuildFile; fileRef = B74BD37B6F794174A25F5533 /* BearyDiaryCardCellInteract.swift */; };
+		9DCBA2EB5371CB4B20C7386C /* BearyDiaryCardCellEmote.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA257501F3FE2E9DADDA6D31 /* BearyDiaryCardCellEmote.swift */; };
 		FFA3CE81CEECC642F5B26FC0 /* BearyDiaryBookStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50291B980C23514B17FAB267 /* BearyDiaryBookStore.swift */; };
 		1D1AF58C57304337BD789F1F /* BearyDiaryTemplateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E88B94098ED401AA6F47979 /* BearyDiaryTemplateStore.swift */; };
 		7CD4A3418CC34B6E9DA3ABF2 /* BearyTemplatePickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B229B500C71403694521967 /* BearyTemplatePickerSheet.swift */; };
@@ -1000,6 +1015,21 @@
 		1A147B76F8584FBF96D83CFD /* BearyAvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAvatarView.swift; sourceTree = "<group>"; };
 		9882282D61F0978F87732BFA /* BearyUserRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyUserRowView.swift; sourceTree = "<group>"; };
 		BD0D12B066C04B3780DCF797 /* BearyDiaryCardCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardCell.swift; sourceTree = "<group>"; };
+		AD641BB7B5F4BD69C9D88F0E /* BearyDiaryCardTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardTypes.swift; sourceTree = "<group>"; };
+		E879B2185233249AF7853665 /* BearyFeedRetryButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyFeedRetryButton.swift; sourceTree = "<group>"; };
+		6EF005694B6DDC234F8E6BAA /* BearyImageStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyImageStrip.swift; sourceTree = "<group>"; };
+		FBDA13C152518762AFB7CCFB /* BearyActionStackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyActionStackView.swift; sourceTree = "<group>"; };
+		B982D61AEC3EDDE81AC27EFE /* BearyEmoteChipView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEmoteChipView.swift; sourceTree = "<group>"; };
+		4883470A3C31A20FE0F2DFA1 /* BearyDiaryCardDashedAddButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardDashedAddButton.swift; sourceTree = "<group>"; };
+		06187CAA6747BF3188BFB684 /* BearyDiaryCardCellBuild.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardCellBuild.swift; sourceTree = "<group>"; };
+		84C0E9AEB941123DB983E514 /* BearyDiaryCardCellHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardCellHelpers.swift; sourceTree = "<group>"; };
+		37F3FD3A06611D57F9A3D6B5 /* BearyDiaryCardCellConfigure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardCellConfigure.swift; sourceTree = "<group>"; };
+		D385B94CAC5A5FA5D6E33139 /* BearyDiaryCardCellImages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardCellImages.swift; sourceTree = "<group>"; };
+		D9789BB14DD20313CAF2A7E4 /* BearyDiaryCardCellFold.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardCellFold.swift; sourceTree = "<group>"; };
+		A7BE01646F56ADAF267F4BAB /* BearyDiaryCardCellQuote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardCellQuote.swift; sourceTree = "<group>"; };
+		F304955387B5A1F60F98ABD4 /* BearyDiaryCardCellLike.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardCellLike.swift; sourceTree = "<group>"; };
+		B74BD37B6F794174A25F5533 /* BearyDiaryCardCellInteract.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardCellInteract.swift; sourceTree = "<group>"; };
+		DA257501F3FE2E9DADDA6D31 /* BearyDiaryCardCellEmote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryCardCellEmote.swift; sourceTree = "<group>"; };
 		50291B980C23514B17FAB267 /* BearyDiaryBookStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryBookStore.swift; sourceTree = "<group>"; };
 		0E88B94098ED401AA6F47979 /* BearyDiaryTemplateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryTemplateStore.swift; sourceTree = "<group>"; };
 		7B229B500C71403694521967 /* BearyTemplatePickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTemplatePickerSheet.swift; sourceTree = "<group>"; };
@@ -1853,6 +1883,21 @@
 				1A147B76F8584FBF96D83CFD /* BearyAvatarView.swift */,
 				9882282D61F0978F87732BFA /* BearyUserRowView.swift */,
 				BD0D12B066C04B3780DCF797 /* BearyDiaryCardCell.swift */,
+				AD641BB7B5F4BD69C9D88F0E /* BearyDiaryCardTypes.swift */,
+				E879B2185233249AF7853665 /* BearyFeedRetryButton.swift */,
+				6EF005694B6DDC234F8E6BAA /* BearyImageStrip.swift */,
+				FBDA13C152518762AFB7CCFB /* BearyActionStackView.swift */,
+				B982D61AEC3EDDE81AC27EFE /* BearyEmoteChipView.swift */,
+				4883470A3C31A20FE0F2DFA1 /* BearyDiaryCardDashedAddButton.swift */,
+				06187CAA6747BF3188BFB684 /* BearyDiaryCardCellBuild.swift */,
+				84C0E9AEB941123DB983E514 /* BearyDiaryCardCellHelpers.swift */,
+				37F3FD3A06611D57F9A3D6B5 /* BearyDiaryCardCellConfigure.swift */,
+				D385B94CAC5A5FA5D6E33139 /* BearyDiaryCardCellImages.swift */,
+				D9789BB14DD20313CAF2A7E4 /* BearyDiaryCardCellFold.swift */,
+				A7BE01646F56ADAF267F4BAB /* BearyDiaryCardCellQuote.swift */,
+				F304955387B5A1F60F98ABD4 /* BearyDiaryCardCellLike.swift */,
+				B74BD37B6F794174A25F5533 /* BearyDiaryCardCellInteract.swift */,
+				DA257501F3FE2E9DADDA6D31 /* BearyDiaryCardCellEmote.swift */,
 				50291B980C23514B17FAB267 /* BearyDiaryBookStore.swift */,
 				0E88B94098ED401AA6F47979 /* BearyDiaryTemplateStore.swift */,
 				7B229B500C71403694521967 /* BearyTemplatePickerSheet.swift */,
@@ -3425,6 +3470,21 @@
 				8B953B521BC24EF1807184F7 /* BearyAvatarView.swift in Sources */,
 				E717A782DC11E3C55F4FE939 /* BearyUserRowView.swift in Sources */,
 				5FF297D2E2804166BA8159B5 /* BearyDiaryCardCell.swift in Sources */,
+				264D4470D606278B95B0EC61 /* BearyDiaryCardTypes.swift in Sources */,
+				9505EC8F90DE0E5D12BEB756 /* BearyFeedRetryButton.swift in Sources */,
+				C7E465D0ED4398B8E728957C /* BearyImageStrip.swift in Sources */,
+				A192277DB012B8BB8E9F1F3C /* BearyActionStackView.swift in Sources */,
+				F3702A89A960BADFF6B4716F /* BearyEmoteChipView.swift in Sources */,
+				1CB1D1F70956947B10050B19 /* BearyDiaryCardDashedAddButton.swift in Sources */,
+				064AB134F91F74C234E8F85A /* BearyDiaryCardCellBuild.swift in Sources */,
+				C9D16F64AE721CF57EE33DAE /* BearyDiaryCardCellHelpers.swift in Sources */,
+				659A32366B10EA46847539C6 /* BearyDiaryCardCellConfigure.swift in Sources */,
+				D94D88776FE7E382CDD6FA00 /* BearyDiaryCardCellImages.swift in Sources */,
+				9DBF1DC3E6C3474A000A856E /* BearyDiaryCardCellFold.swift in Sources */,
+				DC3B7157064E6185648BB76D /* BearyDiaryCardCellQuote.swift in Sources */,
+				15E2264A3D39693DB407E7BE /* BearyDiaryCardCellLike.swift in Sources */,
+				3C2844278089A7619EDE7AC5 /* BearyDiaryCardCellInteract.swift in Sources */,
+				9DCBA2EB5371CB4B20C7386C /* BearyDiaryCardCellEmote.swift in Sources */,
 				FFA3CE81CEECC642F5B26FC0 /* BearyDiaryBookStore.swift in Sources */,
 				1D1AF58C57304337BD789F1F /* BearyDiaryTemplateStore.swift in Sources */,
 				7CD4A3418CC34B6E9DA3ABF2 /* BearyTemplatePickerSheet.swift in Sources */,

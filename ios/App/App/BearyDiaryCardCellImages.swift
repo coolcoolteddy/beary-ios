@@ -1,0 +1,253 @@
+import UIKit
+
+// O-2 拆分：图片条捏合／槽位／渲染（自 BearyDiaryCardCell.swift 纯搬移，零行为变化）
+
+extension BearyDiaryCardCell {
+
+    func installImageStripPinch() {
+        stripPinch.install(target: self, action: #selector(imageStripPinched(_:)), delegate: self, on: imagesScrollView)
+    }
+
+    /// 捏合跟手圆角（共享状态机入口）。
+    func applyImageStripCornerRadius(progress: CGFloat) {
+        stripPinch.applyCornerRadius(imageSlots, progress: progress)
+    }
+
+    /// 展示审计 G7-07：灯箱关场回当前图——按下标取槽位在 window 下的矩形与焦点视图；
+    /// 槽位隐藏（未用）或被图片条横向滚出视口时返回 nil，走淡出兜底。
+    func imageSlotOrigin(at index: Int) -> (frame: CGRect, element: UIView?)? {
+        // 九宫格档：原处在内联网格里（图片条已隐藏），走网格的同款回位。
+        if !inlineGridView.isHidden {
+            return inlineGridView.origin(at: index)
+        }
+        guard index >= 0, index < imageSlots.count else { return nil }
+        let slot = imageSlots[index]
+        guard !slot.isHidden else { return nil }
+        let frame = slot.convert(slot.bounds, to: nil)
+        let visible = imagesScrollView.convert(imagesScrollView.bounds, to: nil)
+        guard frame.intersects(visible) else { return nil }
+        return (frame: frame, element: slot)
+    }
+
+    @objc func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
+        // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。
+        guard !imageCarousel.isActive else { return }
+        stripPinch.handle(gesture, slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView, visibleCount: imageSlots.filter { !$0.isHidden }.count, settleDuration: BearyMotion.normal)
+    }
+
+    func resetImageStripPinch() {
+        stripPinch.reset(slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView)
+    }
+
+    /// 内联九宫格点格：与图片条 imageTapped 同款分发——feed 走 onImageTapped，
+    /// 个人页走 onTapImages（下标与 keys 均与图片条同一口径，容器开灯箱）。
+    func inlineGridCellTapped(index: Int, frame: CGRect?, thumbnail: UIImage?) {
+        guard index >= 0, index < currentImageKeys.count else { return }
+        if cardMode == .feed {
+            onImageTapped?(index, frame, thumbnail)
+        } else {
+            onTapImages?(currentImageKeys, index, frame, thumbnail)
+        }
+    }
+
+    func makeImageSlots() {
+        guard imageSlots.isEmpty else { return }
+        for index in 0..<9 {
+            let slot = UIImageView()
+            slot.translatesAutoresizingMaskIntoConstraints = false
+            // 槽底色各保各的：首页 line、个人主页 surface2。
+            slot.backgroundColor = cardMode == .feed ? BearyColors.line : BearyColors.surface2
+            slot.contentMode = .scaleAspectFill
+            slot.clipsToBounds = true
+            slot.layer.cornerRadius = BearyCorners.single
+            slot.isUserInteractionEnabled = true
+            slot.tag = index
+            slot.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(imageTapped(_:))))
+            slot.isHidden = true
+            let liveView = BearyLivePhotoView(contentMode: .aspectFill)
+            slot.addSubview(liveView)
+            NSLayoutConstraint.activate([
+                liveView.topAnchor.constraint(equalTo: slot.topAnchor),
+                liveView.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+                liveView.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+                liveView.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
+            ])
+            imageSlotLiveViews.append(liveView)
+            imageSlotLivePresses.append(nil)
+            imagesStack.addArrangedSubview(slot)
+            let widthConstraint = slot.widthAnchor.constraint(equalToConstant: 280)
+            // 隐藏槽位时 UIStackView 的 UISV-hiding 约束需压过槽位宽度：
+            // 宽约束降到 999（仍主导宽度、捏合改 constant 不受影响），
+            // 高度约束不动。
+            widthConstraint.priority = UILayoutPriority(999)
+            imageSlotWidthConstraints.append(widthConstraint)
+            NSLayoutConstraint.activate([
+                widthConstraint,
+                slot.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
+            ])
+            let retry = bearyFeedRetryButton(target: self, action: #selector(feedRetryTapped(_:)))
+            slot.addSubview(retry)
+            NSLayoutConstraint.activate([
+                retry.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+                retry.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
+                retry.widthAnchor.constraint(equalToConstant: 28),
+                retry.heightAnchor.constraint(equalToConstant: 28),
+            ])
+            imageSlotRetryButtons.append(retry)
+            imageSlots.append(slot)
+        }
+        imagesScrollView.delegate = self
+        installImageStripPinch()
+    }
+
+    // MARK: - 图片条（94 包槽位复用，两页同款；失败重试 Feed 口径）
+
+    /// 实况：调用方传本条 entry.liveVideos；无实况的图映射里无项，覆盖层
+    /// 即清掉（旧静态图、纯静态新图一律走这里，不动原静态加载）。
+    func renderImages(keys: [String], dims: [String: [Int]]?, liveVideos: [String: String]? = nil) {
+        resetImageStripPinch()
+        // 内联图不进图条：已插进正文/标题里播，再进图条会同一张图
+        // 出现两次（正文动画＋图条静态）；图条只放照片。
+        // 112：卡片图片条上限 9 张（详情侧同款 Array(allKeys.prefix(9))）。
+        // 脏数据超 9 张时先截断再渲染，灯箱 keys 同步取截断后列表，
+        // 第 10 张起既不渲染也不进灯箱；逐项再 guard 三池下标，防池化异常越界。
+        let keys = Array(keys.filter { BearyGIF.isInlineImageKey($0, content: currentEntry?.content ?? "", title: currentEntry?.title ?? "") == false }.prefix(9))
+        currentImageKeys = keys
+        // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
+        // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
+        // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
+        let useGrid = BearyImageLayout.current == .grid && keys.count > 1
+        let useCarousel = BearyImageLayout.current == .carousel && keys.count > 1
+        inlineGridView.isHidden = !useGrid
+        if useGrid {
+            imagesScrollView.isHidden = true
+            imageHeightConstraint?.constant = 0
+            imageCarousel.deactivate(scrollView: imagesScrollView)
+            inlineGridView.configure(imageKeys: keys)
+            return
+        }
+        if imageSlots.isEmpty { makeImageSlots() }
+        if keys.isEmpty {
+            imagesScrollView.isHidden = true
+            imageHeightConstraint?.constant = 0
+            imageCarousel.deactivate(scrollView: imagesScrollView)
+            for (slotIndex, slot) in imageSlots.enumerated() {
+                slot.bearySetImage(url: nil)
+                slot.isHidden = true
+                if slotIndex < imageSlotRetryButtons.count {
+                    imageSlotRetryButtons[slotIndex].isHidden = true
+                    imageSlotRetryButtons[slotIndex].retryURL = nil
+                }
+                setLiveOverlay(index: slotIndex, staticKey: nil, liveKey: nil)
+            }
+            return
+        }
+        imagesScrollView.isHidden = false
+        imageHeightConstraint?.constant = BearyImageStrip.height
+        // 轮播档：条改整页滚动、槽间距 0；横列档：整页滚动关（间距 8 由顶部
+        // resetImageStripPinch 恢复）。槽宽：轮播＝条宽（未落位先按条宽估），横列＝按图宽高比。
+        let pageWidth = imagesScrollView.bounds.width
+        if useCarousel {
+            imagesScrollView.isPagingEnabled = true
+            imagesStack.spacing = 0
+        } else {
+            imagesScrollView.isPagingEnabled = false
+        }
+        for (imageIndex, imageKey) in keys.enumerated() {
+            // 详情侧同款守卫：槽位池、重试钮池、宽约束池须同下标，任一池短了都跳过该图、不下标越界。
+            guard imageIndex < imageSlots.count, imageIndex < imageSlotRetryButtons.count,
+                  imageIndex < imageSlotWidthConstraints.count else { continue }
+            let slot = imageSlots[imageIndex]
+            slot.tag = imageIndex
+            let strip = bearyStripWidth(forKey: imageKey, dims: dims, height: BearyImageStrip.height)
+            let slotWidth = useCarousel ? (pageWidth > 0 ? pageWidth : strip) : strip
+            // 卡片糊修复：216 条直接走全尺寸图——缩略图长边只有 480px，
+            // 3× 机上宽图条要 1438px，缩略图拉大 3 倍必糊；全尺寸 1600px 够用。
+            // 图到后按实测尺寸纠宽（imgDims 恒 nil，初宽恒 280 会裁竖图）；
+            // 缓存已命中时加载层直接返回不回调，同步按现图纠一次。
+            // 流量节省程序开、或当前网络是弱网档（蜂窝／低数据模式）时
+            // 只加载缩略图、不加载原图（画质下降换流量），点开大图才加载原图；
+            // blurUp 也随之关掉（否则 blurUp 会接着拉原图）。
+            // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不挂重试钮。
+            if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
+                slot.image = localImage
+                imageSlotRetryButtons[imageIndex].isHidden = true
+                imageSlotRetryButtons[imageIndex].retryURL = nil
+                imageSlotWidthConstraints[imageIndex].constant = slotWidth
+                applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: localImage)
+                slot.isHidden = false
+                setLiveOverlay(index: imageIndex, staticKey: imageKey, liveKey: nil)
+                continue
+            }
+            bearyFeedLoadImage(into: slot, url: BearyImageURLs.imageURL(key: imageKey, thumb: BearyConnectivity.shouldLoadThumbnailOnly), retryButton: imageSlotRetryButtons[imageIndex], downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly, onSuccess: { [weak self] image in
+                self?.applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: image)
+            })
+            imageSlotWidthConstraints[imageIndex].constant = slotWidth
+            if let shownImage = slot.image {
+                applyStripWidthCorrection(imageIndex: imageIndex, imageKey: imageKey, image: shownImage)
+            }
+            slot.isHidden = false
+            setLiveOverlay(index: imageIndex, staticKey: imageKey, liveKey: liveVideos?[imageKey])
+        }
+        for (slotIndex, slot) in imageSlots.dropFirst(keys.count).enumerated() {
+            slot.bearySetImage(url: nil)
+            slot.isHidden = true
+            let retryIndex = keys.count + slotIndex
+            if retryIndex < imageSlotRetryButtons.count {
+                imageSlotRetryButtons[retryIndex].isHidden = true
+                imageSlotRetryButtons[retryIndex].retryURL = nil
+            }
+            setLiveOverlay(index: retryIndex, staticKey: nil, liveKey: nil)
+        }
+        if useCarousel {
+            imageCarousel.activate(scrollView: imagesScrollView, pageCount: keys.count, dotsView: carouselDotsView) { [weak self] width in
+                guard let self = self else { return }
+                for index in 0..<keys.count where index < self.imageSlotWidthConstraints.count {
+                    self.imageSlotWidthConstraints[index].constant = width
+                }
+            }
+        } else {
+            imageCarousel.deactivate(scrollView: imagesScrollView)
+        }
+    }
+
+    /// 视频日记区：只在有 video_key 且有 video_url 时显示（否则与旧版一致，
+    /// 整区隐藏、不占位）；封面优先用服务端下发的 video_poster_url，
+    /// 没有时用 poster key 走现有图片加载器；长宽比取封面图实际尺寸，
+    /// 回落 16:9（见 BearyVideoPlayerView）。
+    func renderVideo(entry: Entry) {
+        guard let videoKey = entry.videoKey, !videoKey.isEmpty,
+              let videoURLString = entry.videoUrl, let videoURL = URL(string: videoURLString) else {
+            videoPlayerView.clear()
+            return
+        }
+        let posterURL: URL?
+        if let posterURLString = entry.videoPosterUrl, let url = URL(string: posterURLString) {
+            posterURL = url
+        } else if let posterKey = entry.videoPosterKey {
+            posterURL = BearyImageURLs.imageURL(key: posterKey, thumb: false)
+        } else {
+            posterURL = nil
+        }
+        let duration = entry.videoDuration.map { TimeInterval($0) }
+        videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration)
+    }
+
+    /// 实况覆盖层开关：有 liveKey 时配覆盖层并给槽位挂长按手势（只挂实况槽，
+    /// 静态槽不挂、点按无延迟）；无 liveKey 时清覆盖层并摘长按手势。
+    func setLiveOverlay(index: Int, staticKey: String?, liveKey: String?) {
+        BearyLiveLongPress.setLiveOverlay(index: index, staticKey: staticKey, liveKey: liveKey,
+                                          liveViews: imageSlotLiveViews, slots: imageSlots,
+                                          presses: &imageSlotLivePresses,
+                                          target: self, action: #selector(liveLongPressed(_:)))
+    }
+
+    @objc func liveLongPressed(_ sender: UILongPressGestureRecognizer) {
+        BearyLiveLongPress.handleLongPress(sender, liveViews: imageSlotLiveViews)
+    }
+
+    /// 图片重试（头像与图片条共用）：先藏图标再重载，成功保持隐藏、再失败重新亮起。
+    @objc func feedRetryTapped(_ sender: BearyFeedRetryButton) {
+        bearyFeedPerformRetry(sender)
+    }
+}
