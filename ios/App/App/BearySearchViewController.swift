@@ -30,31 +30,6 @@ import CoreText
 // 行外（与下一行 8pt 间距内）时不会转发；本行重写 point(inside:)/hitTest，
 // 把清除钮扩后矩形内的点也认作行内并转发给钮，视觉帧与行高一字不动。
 // 行上方的扩出部分仍在父栈 hit 路径之外（容器边界所限），不虚报 44。
-final class BearySearchRecentHeaderRow: UIStackView {
-    weak var clearButton: UIButton?
-
-    private func expandedClearRect() -> CGRect? {
-        guard let button = clearButton else { return nil }
-        let dx: CGFloat = button.bounds.width < 44 ? (44 - button.bounds.width) / 2 : 0
-        let dy: CGFloat = button.bounds.height < 44 ? (44 - button.bounds.height) / 2 : 0
-        return button.frame.insetBy(dx: -dx, dy: -dy)
-    }
-
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        if super.point(inside: point, with: event) { return true }
-        guard let rect = expandedClearRect() else { return false }
-        return rect.contains(point)
-    }
-
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if let button = clearButton, let rect = expandedClearRect(), rect.contains(point) {
-            let local = convert(point, to: button)
-            if button.point(inside: local, with: event) { return button }
-        }
-        return super.hitTest(point, with: event)
-    }
-}
-
 final class BearySearchViewController: UIViewController, UITextFieldDelegate, UIScrollViewDelegate {
 
     // MARK: - 对外 API（容器按此接线，勿改名）
