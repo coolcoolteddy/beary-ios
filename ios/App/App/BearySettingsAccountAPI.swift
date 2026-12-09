@@ -45,10 +45,9 @@ extension BearyAPI {
         request("/api/account/session-device", method: "POST", jsonBody: ["dev": ["model": model]], completion: completion)
     }
 
-    /// POST /api/account/delete（注销发起；服务端返回 delete_at = 发起 + 7 天冷静期；
+    /// POST /api/account/delete（注销：一次确认后立即删除，2026-12-09 Li 定；
     /// 管理员 403 admin_cannot_delete，调用方须透传该判定，不得在客户端另造禁注销规则）。
-    /// keep_public 下发服务端，默认 false（全部日记随注销删除）。
-    func requestAccountDelete(keepPublic: Bool = false, completion: @escaping (Result<BearyAccountDeleteResponse, APIError>) -> Void) {
-        request("/api/account/delete", method: "POST", jsonBody: ["keep_public": keepPublic], completion: completion)
+    func requestAccountDelete(completion: @escaping (Result<BearyAccountDeleteResponse, APIError>) -> Void) {
+        request("/api/account/delete", method: "POST", completion: completion)
     }
 }
