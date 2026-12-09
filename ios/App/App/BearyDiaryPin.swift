@@ -1,59 +1,76 @@
 import UIKit
 
-/// 日记置顶共享口径（2026-11-03 Li 定，单槽位；显示与入口 2026-11-03 Li 再纠正；
+/// 日记置顶共享口径（2026-11-03 Li 定；2026-12-08 Li 改定最多 3 篇，覆盖单槽位口径；
 ///   2026-12-07 个人页重构：入口与徽标随个人页头部撤掉，搬到时间线）：
-/// - 置顶排序只在时间线生效：置顶篇带图钉＋橙色“置顶”标识；广场顺序不动。
+/// - 置顶排序只在时间线生效：置顶篇带图钉＋橙色“置顶”标识，置顶区排在时间线最前面；
+///   广场顺序不动。
 /// - 置顶／取消置顶入口只留时间线卡片 ⋯ 菜单：未置顶显“置顶”，已置顶显“取消置顶”，只对本人日记出现，点按即时生效（乐观更新）。
 /// - 置顶标识：时间线卡片与详情／搜索等卡片均画图钉与“置顶”文字（卡片徽标按 isPinned，不再限 .profile 模式）。
-/// - 最多 1 个：置顶新篇时旧篇自动取消；App 端替换先弹确认（见 confirmReplacement），取消时绝不调 pin 接口。
-///   1.0 上线总开关（BearyPlusGate.hidePlusForLaunch）开时默认非 Plus：第二篇起
-///   点按只弹 coming-soon toast（见 BearyPlusGate.requirePlus）；开关关闭后
-///   （Plus 上线）恢复原替换确认流程。
+/// - 最多 3 篇：已满 3 篇时点按第 4 篇只弹 toast“最多置顶 3 篇”，不调接口、不改本地态；
+///   取消一篇后才能再置顶。服务端同上限（pinMax == 3），满了回 pin_limit 码兜底。
+///   置顶 3 篇人人可用，不走 Plus 门（2026-12-08 改定无 Plus 区分；
+///   旧的“第二篇起走 Plus 门／替换确认”随单槽位一起作废）。
 /// - 仅本人可置顶自己的日记（菜单行门禁＋服务端作者校验）。
 /// - 图标走官方 icon_pin（BearyFeedIconCache／BearyIconImages 同款缓存口径），不得自绘。
-/// - 本文件只放 App target（依赖 SessionManager／BearyToast 等 App 内类型，与 BearyFriends.swift 同例，不进测试 target）。
+/// - 本文件在 App target 与 BearyCoreTests target 都编（#1037 起进测试 target；
+///   依赖的 SessionManager／BearyConfirmSheet 在测试包内用最小替身，见 BearyCoreTests.swift）。
 enum BearyDiaryPin {
 
-    /// 本账号最近一次在时间线见到的置顶篇 id。
-    /// 供时间线“当前列表未必含置顶篇”时判断替换确认用：
-    /// 有记忆且与目标不同 → 弹确认；无记忆 → 直接置顶（后端单槽位仍会替换，见 PR 已知缺口）。
-    /// 只在“见到置顶篇”时写入，缺失不清除（列表未必含置顶篇，缺失 ≠ 未置顶）。
+    /// 置顶上限（2026-12-08 Li 定）。
+    static let maxPinnedCount = 3
+
+    /// 本账号的置顶记忆：已知的置顶篇 id 集合（最多 3 个）。
+    /// 供时间线“当前列表未必含全部置顶篇”时判断上限用：列表里没有的置顶篇
+    /// 靠记忆补数；服务端仍是最终依据，记忆只作上限判断用。
+    /// 只在“见到置顶篇”时写入，缺失不清除（列表未必含全部置顶篇，缺失 ≠ 未置顶）。
     /// 第九轮 01：按用户 id 分桶保存（草稿桶 BearyDraftStore.setAccount 同款口径，
     /// 内存态不跨账号）。切号即重置：快照读的是当前登录账号的分桶，换号后读到
-    /// 的是新号的分桶（初始为空），A 的置顶 id 再也不会在 B 账号下弹替换确认；
-    /// 旧号分桶保留、切回即恢复。服务端仍是最终依据，记忆只作确认提示用。
-    private static var pinnedEntryIdByUserId: [Int: String] = [:]
+    /// 的是新号的分桶（初始为空），A 的置顶 id 再也不会在 B 账号下计入上限；
+    /// 旧号分桶保留、切回即恢复。
+    private static var pinnedEntryIdsByUserId: [Int: Set<String>] = [:]
 
-    /// 当前登录账号的置顶记忆；未登录时读 nil、写丢弃。
-    static var currentPinnedEntryId: String? {
+    /// 当前登录账号的置顶记忆；未登录时读空集、写丢弃。
+    static var currentPinnedEntryIds: Set<String> {
         get {
-            guard let userId = SessionManager.shared.currentUser?.id else { return nil }
-            return pinnedEntryIdByUserId[userId]
+            guard let userId = SessionManager.shared.currentUser?.id else { return [] }
+            return pinnedEntryIdsByUserId[userId] ?? []
         }
         set {
             guard let userId = SessionManager.shared.currentUser?.id else { return }
-            if let id = newValue {
-                pinnedEntryIdByUserId[userId] = id
+            if newValue.isEmpty {
+                pinnedEntryIdsByUserId.removeValue(forKey: userId)
             } else {
-                pinnedEntryIdByUserId.removeValue(forKey: userId)
+                pinnedEntryIdsByUserId[userId] = newValue
             }
         }
     }
 
-    /// 从时间线列表同步记忆：只认 isPinned 的篇。
+    /// 从列表同步记忆：把列表里全部 isPinned 的篇并进记忆；列表里已不置顶的篇
+    /// 从记忆里去掉——列表是最新的事实来源（另一台设备取消置顶后，记忆不
+    /// 再占名额）。删掉的日记不会再出现在列表里，残留的记忆 id 只在本次
+    /// 启动内有效（内存态，重启即清），服务端仍是最终依据。
     static func noteEntries(_ entries: [Entry]) {
-        if let pinned = entries.first(where: { $0.isPinned }), let id = pinned.id {
-            currentPinnedEntryId = id
+        var ids = currentPinnedEntryIds
+        for entry in entries {
+            guard let id = entry.id, !id.isEmpty else { continue }
+            if entry.isPinned {
+                ids.insert(id)
+            } else {
+                ids.remove(id)
+            }
         }
+        currentPinnedEntryIds = ids
     }
 
     /// 置顶／取消置顶成功后同步记忆。
     static func notePinResult(entryId: String, pinned: Bool) {
+        var ids = currentPinnedEntryIds
         if pinned {
-            currentPinnedEntryId = entryId
-        } else if currentPinnedEntryId == entryId {
-            currentPinnedEntryId = nil
+            ids.insert(entryId)
+        } else {
+            ids.remove(entryId)
         }
+        currentPinnedEntryIds = ids
     }
 
     /// 本人判定（isMine 或 authorId == 当前登录用户）。
@@ -61,32 +78,21 @@ enum BearyDiaryPin {
         entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id)
     }
 
-    /// 除目标篇外已知的另一置顶篇 id：先查本页列表，再查共享记忆；都没有则 nil。
-    static func existingPinnedId(excluding entryId: String, in entries: [Entry]) -> String? {
-        if let local = entries.first(where: { $0.id != entryId && $0.isPinned })?.id {
-            return local
-        }
-        if let known = currentPinnedEntryId, known != entryId {
-            return known
-        }
-        return nil
+    /// 除目标篇外已知的置顶篇 id 集合：本页列表里的置顶篇＋共享记忆，并集去重。
+    static func pinnedIds(excluding entryId: String, in entries: [Entry]) -> Set<String> {
+        var ids = Set(entries.filter { $0.id != entryId && $0.isPinned }.compactMap { $0.id })
+        ids.formUnion(currentPinnedEntryIds.filter { $0 != entryId })
+        return ids
     }
 
-    /// 替换旧置顶篇的确认：共享确认底 sheet（BearyConfirmSheet，审计 r16
-    /// 第 16 项；原系统 UIAlertController .alert，标题/正文/按钮文案一字不动；
-    /// 行顺序按底 sheet 口径：确认行在上、取消行单独在下）。取消只调
-    /// completion(false)，调用方此时绝不发请求、不改本地态；叉叉/遮罩/下滑
-    /// 关闭与点“取消”同义（走 onDismissWithoutAction）。
-    static func confirmReplacement(from vc: UIViewController, completion: @escaping (Bool) -> Void) {
-        BearyConfirmSheet.show(
-            from: vc,
-            title: "置顶这篇日记？",
-            message: "已有置顶日记，置顶这篇会取消上一篇的置顶。",
-            actions: [
-                BearyConfirmSheet.Action(title: "置顶", style: .default) { completion(true) },
-            ],
-            onDismissWithoutAction: { completion(false) }
-        )
+    /// 除目标篇外已置顶的篇数（列表＋记忆并集）。
+    static func pinnedCount(excluding entryId: String, in entries: [Entry]) -> Int {
+        pinnedIds(excluding: entryId, in: entries).count
+    }
+
+    /// 是否已满 3 篇（目标篇除外）：满了再置顶只弹 toast，不调接口。
+    static func isAtPinLimit(excluding entryId: String, in entries: [Entry]) -> Bool {
+        pinnedCount(excluding: entryId, in: entries) >= maxPinnedCount
     }
 
     /// 置顶失败 toast 文案：401／404／403／503 按接口口径分流，其余走通用失败文案；
@@ -106,8 +112,9 @@ enum BearyDiaryPin {
         case .server(let code, _) where code == "rate_limited":
             return BearyRepeatedCopy.tooFrequentRetryLater
         case .server(let code, _) where code == "pin_limit":
-            // pin_limit 只在置顶已满 3 篇时回（服务端 pinMax == 3，Plus 生效或免费期）；
-            // 免费用户收不到此码，不另写一版。英文为 agent 译法，待 Li 纠正。
+            // pin_limit 只在置顶已满 3 篇时回（服务端 pinMax == 3）；
+            // 文案走 diary_pin.limit_reached（Li 定版“最多置顶 3 篇”）。
+            // 英文为 agent 译法，待 Li 纠正。
             return NSLocalizedString("diary_pin.limit_reached", comment: "")
         case .http(let status, _) where status == 429:
             return BearyRepeatedCopy.tooFrequentRetryLater

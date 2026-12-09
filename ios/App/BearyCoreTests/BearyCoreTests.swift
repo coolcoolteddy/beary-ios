@@ -735,18 +735,17 @@ final class BearyAccountLoadStalenessTests: XCTestCase {
 // 测试 target 不带宿主 App：为编进被测生产文件，本 PR 把 BearyDraftFiles.swift、
 // BearyEntrySync.swift、BearyDiaryPin.swift 加进 BearyCoreTests target（与
 // BearyAPI.swift 同款做法，见 project.pbxproj）；其余生产文件不动。
-// 上述三文件在 App target 内依赖的 SessionManager / DiagFile /
-// BearyConfirmSheet 不进测试 target，原因：SessionManager 是登录中枢
-// （signOut 时清十余个缓存与页面类型），整文件编进测试包会把近全 App 拖进来；
-// DiagFile 在 SceneDelegate.swift 内，BearyConfirmSheet 依赖底 sheet 容器与
-// 按钮工厂，同样整文件进包即近全 App。故本节给这三个符号各立一个最小测试替身，
+// 上述三文件在 App target 内依赖的 SessionManager / DiagFile 不进测试
+// target，原因：SessionManager 是登录中枢（signOut 时清十余个缓存与页面类型），
+// 整文件编进测试包会把近全 App 拖进来；DiagFile 在 SceneDelegate.swift 内，
+// 同样整文件进包即近全 App。故本节给这两个符号各立一个最小测试替身，
 // 只镜像被测文件实际用到的 API 口径：
 //   - SessionManager.shared.currentUser（MeUser?，可写；生产侧为 private(set)，
 //     测试直接赋值模拟切号——替身口径与生产不一致时，被测文件随替身一起
 //     编译失败，不会静默通过）；
-//   - DiagFile.mark(_:)（空实现；被测路径只在有残留旧图时记诊断日志）；
-//   - BearyConfirmSheet.show(from:title:message:actions:)（空实现；只被不测的
-//     confirmReplacement 用，替身须与生产 API 同签名，否则被测文件编不过）。
+//   - DiagFile.mark(_:)（空实现；被测路径只在有残留旧图时记诊断日志）。
+// 2026-12-09 置顶改最多 3 篇：BearyDiaryPin 的替换确认（confirmReplacement）
+// 已删，BearyConfirmSheet 替身随之撤掉（生产侧不再依赖它）。
 // BearyBeijingDay 已是独立文件且已编进测试包（第四轮审计 17），不用替身。
 // 2026-11-10 变基适配（主线已变，被测口径以现行主线为准）：#933 把 saveDay /
 // commitFullSync / TrashSyncStore.saveAll 由 Result 改成 Bool；#941 起回收站
@@ -785,24 +784,6 @@ final class SessionManager {
 /// 有残留旧图时记一条诊断日志；替身空实现，不参与断言。
 enum DiagFile {
     static func mark(_ stage: String) {}
-}
-
-/// 生产 BearyConfirmSheet（BearyConfirmSheet.swift，不进测试 target）的最小口径：
-/// 只含 BearyDiaryPin.confirmReplacement 用到的 show + Action；空实现，不弹 sheet。
-/// 签名须与生产一致（含 onDismissWithoutAction 可选参数，#1046），否则被测文件编不过。
-enum BearyConfirmSheet {
-    struct Action {
-        enum Style { case `default`, cancel, destructive }
-        let title: String
-        let style: Style
-        let handler: (() -> Void)?
-        init(title: String, style: Style = .default, handler: (() -> Void)? = nil) {
-            self.title = title
-            self.style = style
-            self.handler = handler
-        }
-    }
-    static func show(from presenter: UIViewController, title: String, message: String?, actions: [Action], onDismissWithoutAction: (() -> Void)? = nil) {}
 }
 
 // MARK: - 第 18 项测试辅助
@@ -1146,62 +1127,86 @@ final class BearyDiaryPinAccountTests: XCTestCase {
 
     private func clearPin(for userId: Int) throws {
         try setUser(userId)
-        BearyDiaryPin.currentPinnedEntryId = nil
+        BearyDiaryPin.currentPinnedEntryIds = []
     }
 
     func testPinnedMemoryIsIsolatedPerAccount() throws {
         defer { try? clearPin(for: 1); try? clearPin(for: 27); SessionManager.shared.currentUser = nil }
         try setUser(1)
-        BearyDiaryPin.currentPinnedEntryId = "b_pinA"
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryId, "b_pinA")
-        // 切到 B：读不到 A 的记忆，不弹 A 的替换确认。
+        BearyDiaryPin.currentPinnedEntryIds = ["b_pinA"]
+        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
+        // 切到 B：读不到 A 的记忆，不计入 B 的上限。
         try setUser(27)
-        XCTAssertNil(BearyDiaryPin.currentPinnedEntryId)
-        XCTAssertNil(BearyDiaryPin.existingPinnedId(excluding: "b_other", in: []))
-        BearyDiaryPin.currentPinnedEntryId = "b_pinB"
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryId, "b_pinB")
+        XCTAssertTrue(BearyDiaryPin.currentPinnedEntryIds.isEmpty)
+        XCTAssertTrue(BearyDiaryPin.pinnedIds(excluding: "b_other", in: []).isEmpty)
+        BearyDiaryPin.currentPinnedEntryIds = ["b_pinB"]
+        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinB"])
         // 切回 A：A 的记忆还在。
         try setUser(1)
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryId, "b_pinA")
-        XCTAssertEqual(BearyDiaryPin.existingPinnedId(excluding: "b_other", in: []), "b_pinA")
+        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
+        XCTAssertEqual(BearyDiaryPin.pinnedIds(excluding: "b_other", in: []), ["b_pinA"])
         try setUser(27)
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryId, "b_pinB")
+        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinB"])
     }
 
     func testNoteEntriesOnlyAffectsCurrentAccount() throws {
         defer { try? clearPin(for: 1); try? clearPin(for: 27); SessionManager.shared.currentUser = nil }
         try setUser(1)
         BearyDiaryPin.noteEntries([try bearyTestEntry(id: "b_pinA", createdAt: 1761000000000, pinned: 1)])
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryId, "b_pinA")
+        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
         try setUser(27)
-        XCTAssertNil(BearyDiaryPin.currentPinnedEntryId)
+        XCTAssertTrue(BearyDiaryPin.currentPinnedEntryIds.isEmpty)
         BearyDiaryPin.noteEntries([try bearyTestEntry(id: "b_pinB", createdAt: 1761000000000, pinned: 1)])
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryId, "b_pinB")
+        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinB"])
         try setUser(1)
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryId, "b_pinA")
+        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
     }
 
     func testPinMemoryNotReadOrWrittenWhileLoggedOut() throws {
         defer { try? clearPin(for: 1); SessionManager.shared.currentUser = nil }
         try setUser(1)
-        BearyDiaryPin.currentPinnedEntryId = "b_pinA"
+        BearyDiaryPin.currentPinnedEntryIds = ["b_pinA"]
         SessionManager.shared.currentUser = nil
-        XCTAssertNil(BearyDiaryPin.currentPinnedEntryId)
-        BearyDiaryPin.currentPinnedEntryId = "b_nope"
+        XCTAssertTrue(BearyDiaryPin.currentPinnedEntryIds.isEmpty)
+        BearyDiaryPin.currentPinnedEntryIds = ["b_nope"]
         try setUser(1)
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryId, "b_pinA")
+        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
     }
 
     func testUnpinClearsOnlyCurrentAccount() throws {
         defer { try? clearPin(for: 1); try? clearPin(for: 27); SessionManager.shared.currentUser = nil }
         try setUser(1)
-        BearyDiaryPin.currentPinnedEntryId = "b_pinA"
+        BearyDiaryPin.currentPinnedEntryIds = ["b_pinA"]
         try setUser(27)
-        BearyDiaryPin.currentPinnedEntryId = "b_pinB"
+        BearyDiaryPin.currentPinnedEntryIds = ["b_pinB"]
         BearyDiaryPin.notePinResult(entryId: "b_pinB", pinned: false)
-        XCTAssertNil(BearyDiaryPin.currentPinnedEntryId)
+        XCTAssertTrue(BearyDiaryPin.currentPinnedEntryIds.isEmpty)
         try setUser(1)
-        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryId, "b_pinA")
+        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
+    }
+
+    func testPinLimitCountsListAndMemoryTogether() throws {
+        defer { try? clearPin(for: 1); SessionManager.shared.currentUser = nil }
+        try setUser(1)
+        // 列表里 2 篇置顶＋记忆里 1 篇（当前列表未含）＝ 3 篇，已满。
+        BearyDiaryPin.currentPinnedEntryIds = ["b_mem"]
+        let entries = [
+            try bearyTestEntry(id: "b_a", createdAt: 1761000000000, pinned: 1),
+            try bearyTestEntry(id: "b_b", createdAt: 1761000000000, pinned: 1),
+            try bearyTestEntry(id: "b_c", createdAt: 1761000000000),
+        ]
+        XCTAssertEqual(BearyDiaryPin.pinnedCount(excluding: "b_c", in: entries), 3)
+        XCTAssertTrue(BearyDiaryPin.isAtPinLimit(excluding: "b_c", in: entries))
+        // 目标篇本身已置顶不计入：对已置顶篇取消置顶不限。
+        XCTAssertFalse(BearyDiaryPin.isAtPinLimit(excluding: "b_a", in: entries))
+        // 记忆清掉后只剩列表里 2 篇，未满。
+        BearyDiaryPin.currentPinnedEntryIds = []
+        XCTAssertEqual(BearyDiaryPin.pinnedCount(excluding: "b_c", in: entries), 2)
+        XCTAssertFalse(BearyDiaryPin.isAtPinLimit(excluding: "b_c", in: entries))
+        // 列表里出现的不置顶篇会把记忆里的同 id 清掉（另一台设备取消后不占名额）。
+        BearyDiaryPin.currentPinnedEntryIds = ["b_a"]
+        BearyDiaryPin.noteEntries([try bearyTestEntry(id: "b_a", createdAt: 1761000000000)])
+        XCTAssertTrue(BearyDiaryPin.currentPinnedEntryIds.isEmpty)
     }
 }
 
