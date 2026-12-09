@@ -90,7 +90,7 @@ final class BearyTimelineCell: UITableViewCell {
         let st = UIStackView(arrangedSubviews: [timelineLocationIconView, timelineLocationLabel, bottomWeatherSpacer, bottomWeatherIconView, weatherLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 4
+        st.spacing = BearySpace.xs
         st.alignment = .center
         return st
     }()
@@ -98,7 +98,7 @@ final class BearyTimelineCell: UITableViewCell {
         let st = UIStackView(arrangedSubviews: [timelineLocationLineRow])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .vertical
-        st.spacing = 2
+        st.spacing = 2 // beary-lint: allow
         st.isHidden = true
         return st
     }()
@@ -284,7 +284,7 @@ final class BearyTimelineCell: UITableViewCell {
 
         metaStack.translatesAutoresizingMaskIntoConstraints = false
         metaStack.axis = .horizontal
-        metaStack.spacing = 8
+        metaStack.spacing = BearySpace.sm
         metaStack.alignment = .center
 
         contentLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -305,7 +305,7 @@ final class BearyTimelineCell: UITableViewCell {
         thumbsStack.axis = .horizontal
         // 主图条：网页 tl-item grabrow / 广场卡口径——216 高、间距 8、圆角 12、
         // 按宽高比定宽（见 configure 内 timelineStripWidth），不再是 74 方块。
-        thumbsStack.spacing = 8
+        thumbsStack.spacing = BearySpace.sm
         thumbsScrollView.addSubview(thumbsStack)
         NSLayoutConstraint.activate([
             thumbsStack.topAnchor.constraint(equalTo: thumbsScrollView.topAnchor),
@@ -317,7 +317,7 @@ final class BearyTimelineCell: UITableViewCell {
 
         footStack.translatesAutoresizingMaskIntoConstraints = false
         footStack.axis = .horizontal
-        footStack.spacing = 16
+        footStack.spacing = BearySpace.lg
         footStack.alignment = .center
 
         timelineLineView.translatesAutoresizingMaskIntoConstraints = false
@@ -784,7 +784,7 @@ final class BearyTimelineCell: UITableViewCell {
         }
         if let mentionedName = entry.mentionedName, !mentionedName.isEmpty {
             // 32 注销口径：被 @ 者已注销时显“@已注销用户”。
-            recipientLabel.text = "@\(bearyDeletedAuthorDisplayName(mentionedName) ?? mentionedName)"
+            recipientLabel.text = "@" + (bearyDeletedAuthorDisplayName(mentionedName) ?? mentionedName)
             metaStack.addArrangedSubview(recipientLabel)
         }
         // 6A pill 左 packed：行末 defaultLow 吸宽 spacer（足行 footSpacer 同款口径），

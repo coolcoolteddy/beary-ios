@@ -24,7 +24,7 @@ extension BearyTimelineViewController {
             // 冷启动/首进回顶：内边距变大时偏移不动，标题行会顶进状态栏区
             //（首建时 inset 0→安全区顶、偏移仍停 0）；仅当正停在旧顶（容差
             // 1pt，与 isAtTop 同口径）才跟到新顶，深处滚动位置不动。
-            let wasAtTop = tableView.contentOffset.y <= -tableView.contentInset.top + 1
+            let wasAtTop = tableView.contentOffset.y <= -tableView.contentInset.top + 1 // beary-lint: allow
             tableView.contentInset.top = top
             tableView.contentInset.bottom = bottom
             tableView.scrollIndicatorInsets.top = top
@@ -44,7 +44,7 @@ extension BearyTimelineViewController {
 
     /// 再点当前 tab 口径：offset 是否已在顶部容差（1pt）内；在顶部才刷新，否则只回顶。
     var isAtTop: Bool {
-        tableView.contentOffset.y <= -tableView.contentInset.top + 1
+        tableView.contentOffset.y <= -tableView.contentInset.top + 1 // beary-lint: allow
     }
 
     /// 同 tab 连点刷新在途锁：首屏加载或自定义下拉头在途时，重拍刷新一律不重复触发

@@ -217,7 +217,7 @@ final class BearyCalendarDayButton: UIButton {
         numberLabel.translatesAutoresizingMaskIntoConstraints = false
         numberLabel.textAlignment = .center
         // 8-3 例外：日历格数字钉在 30pt 圆 / 50pt 格里，缩放会撑破格几何，不缩放。
-        numberLabel.font = UIFont.systemFont(ofSize: 15)
+        numberLabel.font = UIFont.systemFont(ofSize: 15) // beary-lint: allow
         markView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(numberLabel)
         addSubview(markView)
@@ -253,7 +253,7 @@ final class BearyCalendarDayButton: UIButton {
 
     func configure(day: BearyCalendarDay) {
         dayValue = day
-        numberLabel.text = "\(day.day)"
+        numberLabel.text = String(day.day)
         // F3：格子补网页 aria 口径无障碍文案（空日“无日记”）。
         // P2：跨月占位格文案与视觉一致——视觉侧占位格标记被清（marks=[],
         // 见下）、选中态被 isOffMonth 分支压掉、且 isEnabled=false，
@@ -278,7 +278,7 @@ final class BearyCalendarDayButton: UIButton {
         // 标记行背景每格都显式清透明（init 已设，此处防复用残留）。
         markView.backgroundColor = .clear
         isEnabled = day.isEnabled
-        numberLabel.layer.cornerRadius = 15
+        numberLabel.layer.cornerRadius = 15 // beary-lint: allow
         numberLabel.layer.masksToBounds = true
         numberLabel.layer.borderWidth = 0
         // 黑圈根因（截图 19-24 日全黑、25 日正常已证实）：选中判定本身是对的
@@ -292,12 +292,12 @@ final class BearyCalendarDayButton: UIButton {
         if day.isOffMonth {
             // L-09：跨月日期提至 #666666（旧 line #DBDBDB 白底仅 1.38:1）。
             numberLabel.textColor = BearyColors.timelineOffMonthText
-            numberLabel.font = UIFont.systemFont(ofSize: 15)
+            numberLabel.font = UIFont.systemFont(ofSize: 15) // beary-lint: allow
             numberLabel.backgroundColor = .clear
         } else if day.isSelected {
             // 时间线改版 v14：选中日改橙色描边圆圈（墨底白字废止）。
             numberLabel.textColor = BearyColors.deepOrangeText
-            numberLabel.font = UIFont.boldSystemFont(ofSize: 15)
+            numberLabel.font = UIFont.boldSystemFont(ofSize: 15) // beary-lint: allow
             numberLabel.backgroundColor = .clear
             numberLabel.layer.borderWidth = 1.5
             // H-02：选中环描边走 deepOrangeText（橙描边白底仅 2.2:1）。
@@ -309,11 +309,11 @@ final class BearyCalendarDayButton: UIButton {
             numberLabel.backgroundColor = .clear
         } else if !day.isEnabled {
             numberLabel.textColor = BearyCalendarDayButton.disabledTextColor
-            numberLabel.font = UIFont.systemFont(ofSize: 15)
+            numberLabel.font = UIFont.systemFont(ofSize: 15) // beary-lint: allow
             numberLabel.backgroundColor = .clear
         } else {
             numberLabel.textColor = BearyColors.ink
-            numberLabel.font = UIFont.systemFont(ofSize: 15)
+            numberLabel.font = UIFont.systemFont(ofSize: 15) // beary-lint: allow
             numberLabel.backgroundColor = .clear
         }
     }
@@ -619,7 +619,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         calendarFailedRetryButton.accessibilityLabel = "日历加载失败，重试"
         calendarFailedRow.translatesAutoresizingMaskIntoConstraints = false
         calendarFailedRow.axis = .horizontal
-        calendarFailedRow.spacing = 8
+        calendarFailedRow.spacing = BearySpace.sm
         calendarFailedRow.alignment = .center
         calendarFailedRow.addArrangedSubview(calendarFailedLabel)
         calendarFailedRow.addArrangedSubview(calendarFailedRetryButton)

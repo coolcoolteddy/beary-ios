@@ -170,7 +170,7 @@ class BearyTimelineViewController: UIViewController {
         container.backgroundColor = BearyColors.bg
         let stack = UIStackView()
         stack.axis = .vertical
-        stack.spacing = 12
+        stack.spacing = BearySpace.md
         stack.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
         NSLayoutConstraint.activate([

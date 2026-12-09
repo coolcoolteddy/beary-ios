@@ -28,7 +28,7 @@ extension BearyTimelineViewController {
         stickyHeaderView.backgroundColor = BearyColors.bg
         stickyHeaderView.isUserInteractionEnabled = false
         stickyHeaderLabel.translatesAutoresizingMaskIntoConstraints = false
-        stickyHeaderLabel.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 13))
+        stickyHeaderLabel.font = BearyDynamicType.daySectionHeaderFont()
         stickyHeaderLabel.adjustsFontForContentSizeCategory = true
         stickyHeaderLabel.textColor = BearyColors.gray
         stickyHeaderLabel.numberOfLines = 1
