@@ -1,0 +1,584 @@
+import UIKit
+
+// O-2 拆分：时间线日历拉取与渲染（自 BearyTimelineViewController.swift 纯搬移，零行为变化）
+
+extension BearyTimelineViewController {
+
+    // MARK: - 日历拉取与渲染
+
+
+    func fetchCalendarMonthsForCurrentView() {
+        // 截图测试种子：日历只画本地周格，不发网络——种子态离线必失败，失败
+        // 行「日历加载失败」会挂在日历卡里；周格由 renderCalendar 本地算。
+        // 只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
+        if BearyScreenshotSeed.isSeedEnabled { return }
+        let keys = monthKeysForCurrentView()
+        // r17-C1：进页先恢复落盘圆点、再刷新当前月——内存未命中且未尝试过
+        // 恢复的月份先走落盘（恢复体里按需强制刷新，见 restoreCalendarSnapshots）。
+        restoreCalendarSnapshots(keys: keys)
+        for key in keys {
+            fetchCalendarMonth(key: key)
+        }
+        renderCalendar()
+    }
+
+    func monthKeysForCurrentView() -> [String] {
+        switch calendarMode {
+        case .week:
+            guard let anchor = calendarAnchor else { return [] }
+            guard let weekStart = BearyBeijingDay.weekStartOf(year: anchor.year, month: anchor.month, day: anchor.day) else { return [] }
+            var keys: [String] = []
+            for offset in 0..<7 {
+                guard let day = BearyBeijingDay.shifted(year: weekStart.year, month: weekStart.month, day: weekStart.day, byDays: offset) else { continue }
+                let key = BearyBeijingDay.monthKey(year: day.year, month: day.month)
+                if !keys.contains(key) { keys.append(key) }
+            }
+            return keys
+        case .month:
+            guard let displayed = calendarDisplayedMonth else { return [] }
+            return [BearyBeijingDay.monthKey(year: displayed.year, month: displayed.month)]
+        }
+    }
+
+    /// r17-C1 月历落盘恢复：对未命中内存且未尝试过的月份读落盘（见
+    /// BearyCalendarSnapshotStore）。恢复只填内存空缺——网络已先到时不覆盖；
+    /// 恢复当月（savedDayKey == 今天）原样用服务端响应；跨日恢复只用日计数
+    /// 与月总数，streak 丢掉待刷新确认（服务端 streak 按当天算，本地不重算）。
+    /// 恢复后立即强制刷新该月（SWR：先画上次的圆点，再用网络确认），刷新
+    /// 在途时 fetchCalendarMonth 的 calendarFetching 守卫会挡下重复请求。
+    /// 账号/会话代次校验在 store 的回包处做（见 load 的 completion 守卫），
+    /// 这里再验一次 uid 与代次——恢复期间切号则丢弃，不把旧号圆点画到新号页上。
+    func restoreCalendarSnapshots(keys: [String]) {
+        guard let uid = SessionManager.shared.currentUser?.id else { return }
+        let generation = SessionManager.shared.currentSessionGeneration
+        for key in keys {
+            guard calendarCache[key] == nil, !calendarSnapshotRestoreTried.contains(key) else { continue }
+            calendarSnapshotRestoreTried.insert(key)
+            BearyCalendarSnapshotStore.load(accountId: uid, monthKey: key, sessionGeneration: generation) { [weak self] snapshot in
+                guard let self = self else { return }
+                guard let snapshot = snapshot else { return }
+                guard SessionManager.shared.currentUser?.id == uid,
+                      SessionManager.shared.currentSessionGeneration == generation else { return }
+                guard self.calendarCache[key] == nil else { return }
+                let todayKey = BearyBeijingDay.todayComponents().map { BearyBeijingDay.dayKey(year: $0.year, month: $0.month, day: $0.day) }
+                var response = snapshot.response
+                if snapshot.savedDayKey != todayKey {
+                    // 跨日：streak 未重新确认，丢掉（统计行只报本月篇数）；
+                    // 日计数与月总数是历史事实，保留。
+                    response.streak = nil
+                    self.calendarStreakUnknownKeys.insert(key)
+                }
+                self.calendarCache[key] = response
+                self.renderCalendar()
+                self.updateStatsLine()
+                // 恢复即强制刷新确认（失败则留旧圆点 + 卡内失败行写上次的数据）。
+                self.fetchCalendarMonth(key: key, force: true)
+            }
+        }
+    }
+
+    func fetchCalendarMonth(key: String, force: Bool = false) {
+        if !force && calendarCache[key] != nil { return }
+        if calendarFetching.contains(key) { return }
+        calendarFetching.insert(key)
+        let requestUid = SessionManager.shared.currentUser?.id
+        BearyAPI.shared.fetchCalendar(month: key) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                strongSelf.calendarFetching.remove(key)
+                // r17-C1：回包时账号已变（切号/登出）即丢弃——旧号月历不得写进
+                // 新号内存缓存，更不得落进新号的盘（落盘按 uid 分桶，见成功分支）。
+                guard SessionManager.shared.currentUser?.id == requestUid else { return }
+                switch result {
+                case .success(let data):
+                    strongSelf.calendarCache[key] = data
+                    strongSelf.calendarFailed.remove(key)
+                    // r17-C1：成功即落盘（原样存服务端响应，streak 不重算）；
+                    // 刷新到达后该月不再是「上次的数据」，streak 未知态一并摘掉。
+                    strongSelf.calendarStreakUnknownKeys.remove(key)
+                    if let uid = requestUid {
+                        BearyCalendarSnapshotStore.save(accountId: uid, monthKey: key, response: data)
+                    }
+                case .failure(let error):
+                    strongSelf.calendarFailed.insert(key)
+                    // 翻页失败清挂起：残留 pendingStepFollow 不得在之后某次
+                    // 月份到达时把用户新点选的日子意外移走（网页失败恢复原选区
+                    // 同口径；App 选区在跟随落定前本就未动，故只清挂起、不动选区）。
+                    strongSelf.pendingStepFollow = false
+                }
+                strongSelf.updateStatsLine()
+                // 审计-时间线：月份回包只重建该月网格——到达月不在当前视图内时不重渲日历、不重算表头高度（统计行自身有签名守卫，不受影响）。
+                if strongSelf.monthKeysForCurrentView().contains(key) {
+                    strongSelf.renderCalendar()
+                    strongSelf.refreshHeaderHeight()
+                }
+                // 第 3/4 项：月份到达后先解翻页跟随（若仍挂起则跳过守卫，
+                // 避免守卫动选区），跟随落定后再跑 calFixSel 守卫。
+                if strongSelf.pendingStepFollow {
+                    if strongSelf.tryStepFollowSelection() && strongSelf.pendingFixSelCheck {
+                        _ = strongSelf.checkFixSelForSelectedDay()
+                    }
+                } else if strongSelf.pendingFixSelCheck {
+                    _ = strongSelf.checkFixSelForSelectedDay()
+                } else if strongSelf.pendingEntryJumpCheck {
+                    // 第 2 项 A：初次进入 / 下拉刷新守卫在月份回包处消费。
+                    // 翻页跟随挂起时走上一分支，本分支不抢翻页选区。
+                    _ = strongSelf.checkEntryJumpForSelectedDay()
+                }
+            }
+        }
+    }
+
+    func calendarDayCounts(year: Int, month: Int, day: Int) -> (published: Int, unpublished: Int, loaded: Bool) {
+        let key = BearyBeijingDay.monthKey(year: year, month: month)
+        guard let data = calendarCache[key] else { return (0, 0, false) }
+        let info = data.days?["\(day)"]
+        let published = info?.pub ?? 0
+        let unpublished = info?.priv ?? 0
+        return (published, unpublished, true)
+    }
+
+    func makeCalendarDay(year: Int, month: Int, day: Int, isOffMonth: Bool) -> BearyCalendarDay {
+        let counts = calendarDayCounts(year: year, month: month, day: day)
+        let todayNumber = BearyBeijingDay.todayNumber()
+        let dayNumber = BearyBeijingDay.dayNumber(year: year, month: month, day: day)
+        let isFuture: Bool
+        if let todayNumber = todayNumber, let dayNumber = dayNumber {
+            isFuture = dayNumber > todayNumber
+        } else {
+            isFuture = false
+        }
+        var isToday = false
+        if let today = BearyBeijingDay.todayComponents(timeZone: .current) {
+            isToday = (today.year == year && today.month == month && today.day == day)
+        }
+        let key = BearyBeijingDay.dayKey(year: year, month: month, day: day)
+        let monthKey = BearyBeijingDay.monthKey(year: year, month: month)
+        let monthFailed = calendarFailed.contains(monthKey) && calendarCache[monthKey] == nil
+        return BearyCalendarDay(
+            year: year, month: month, day: day,
+            isOffMonth: isOffMonth, isFuture: isFuture, isToday: isToday,
+            isSelected: (selectedDayKey == key),
+            published: counts.published, unpublished: counts.unpublished,
+            dataLoaded: counts.loaded, dataFailed: monthFailed
+        )
+    }
+
+    func renderCalendar() {
+        guard let days = buildCalendarDays(mode: calendarMode, anchor: calendarAnchor, displayed: calendarDisplayedMonth) else { return }
+        switch calendarMode {
+        case .week:
+            // v14 改版：周/月同一块日历，标题只写年月（周模式用锚点所在年月，
+            // 不再写“x月x日 – x月x日”周范围标题）；年月数字是两个分开的把手。
+            guard let anchor = calendarAnchor else { return }
+            calendarCard.setYearMonth(year: anchor.year, month: anchor.month)
+            calendarCard.render(days: days, mode: .week)
+        case .month:
+            // v14 改版：标题只写年月（周/月同一块日历）。
+            guard let displayed = calendarDisplayedMonth else { return }
+            calendarCard.setYearMonth(year: displayed.year, month: displayed.month)
+            calendarCard.render(days: days, mode: .month, weekKeys: currentWeekKeys())
+        }
+        updateStatsLine()
+        updateCalendarTodayButton()
+    }
+
+    /// 日历格子纯构建：按给定锚点/月份与模式算出格子数组（不改状态、不拉数）。
+    /// renderCalendar 与跟手横滑预览共用；缓存未到的月份按加载态画。
+    func buildCalendarDays(mode: BearyCalendarCardView.ViewMode, anchor: (year: Int, month: Int, day: Int)?, displayed: (year: Int, month: Int)?) -> [BearyCalendarDay]? {
+        switch mode {
+        case .week:
+            guard let anchor = anchor else { return nil }
+            guard let weekStart = BearyBeijingDay.weekStartOf(year: anchor.year, month: anchor.month, day: anchor.day) else { return nil }
+            var days: [BearyCalendarDay] = []
+            for offset in 0..<7 {
+                guard let day = BearyBeijingDay.shifted(year: weekStart.year, month: weekStart.month, day: weekStart.day, byDays: offset) else { continue }
+                days.append(makeCalendarDay(year: day.year, month: day.month, day: day.day, isOffMonth: false))
+            }
+            guard days.first != nil else { return nil }
+            return days
+        case .month:
+            guard let displayed = displayed else { return nil }
+            guard let dim = BearyBeijingDay.daysInMonth(year: displayed.year, month: displayed.month) else { return nil }
+            guard let firstDate = BearyBeijingDay.date(year: displayed.year, month: displayed.month, day: 1) else { return nil }
+            let firstWeekday = BearyBeijingDay.calendar.component(.weekday, from: firstDate)
+            // 月视图前导空格按 locale 首日算（周一基 (firstWeekday + 5) % 7 已废）。
+            let leading = (firstWeekday - BearyBeijingDay.localeFirstWeekday + 7) % 7
+            var days: [BearyCalendarDay] = []
+            if leading > 0 {
+                guard let prevMonth = BearyBeijingDay.shiftedMonth(year: displayed.year, month: displayed.month, byMonths: -1) else { return nil }
+                guard let prevDim = BearyBeijingDay.daysInMonth(year: prevMonth.year, month: prevMonth.month) else { return nil }
+                for day in (prevDim - leading + 1)...prevDim {
+                    days.append(makeCalendarDay(year: prevMonth.year, month: prevMonth.month, day: day, isOffMonth: true))
+                }
+            }
+            for day in 1...dim {
+                days.append(makeCalendarDay(year: displayed.year, month: displayed.month, day: day, isOffMonth: false))
+            }
+            // 月视图恒占 6 行（42 格）：此前按当月周数补齐，4/5/6 行的月份
+            // 卡片高度各差一整行；回到今天切到行数不同的月份时图框高度
+            // 跟着跳。补齐后月视图高度恒定，回到今天只切选中日、不动图框
+            // 高度；多出的尾格均为跨月占位（灰色、不可点）。
+            let trailing = 42 - days.count
+            if trailing > 0 {
+                guard let nextMonth = BearyBeijingDay.shiftedMonth(year: displayed.year, month: displayed.month, byMonths: 1) else { return nil }
+                for day in 1...trailing {
+                    days.append(makeCalendarDay(year: nextMonth.year, month: nextMonth.month, day: day, isOffMonth: true))
+                }
+            }
+            return days
+        }
+    }
+
+    /// 跟手横滑预览：算出往 delta 方向切一步后的日历格子（不改状态、
+    /// 不拉数）；nil = 此方向不可翻。卡片在横滑锁定时调。
+    func calendarDaysPreviewingStep(delta: Int) -> [BearyCalendarDay]? {
+        guard let target = steppedCalendarTarget(delta: delta) else { return nil }
+        return buildCalendarDays(mode: calendarMode, anchor: target.anchor, displayed: target.displayed)
+    }
+
+    func isCurrentWeek(weekStart: (year: Int, month: Int, day: Int)) -> Bool {
+        guard let today = BearyBeijingDay.todayComponents() else { return false }
+        guard let currentWeekStart = BearyBeijingDay.weekStartOf(year: today.year, month: today.month, day: today.day) else { return false }
+        return currentWeekStart.year == weekStart.year && currentWeekStart.month == weekStart.month && currentWeekStart.day == weekStart.day
+    }
+
+    func isCurrentMonth(displayed: (year: Int, month: Int)) -> Bool {
+        guard let today = BearyBeijingDay.todayComponents(timeZone: .current) else { return false }
+        return today.year == displayed.year && today.month == displayed.month
+    }
+
+    func toggleCalendarView() {
+        // G9：切换视图后对缺失月份补拉一次（fetchCalendarMonthsForCurrentView
+        // 只发未缓存/未在途的月份）；在途时统计行不出加载态。
+        // 不再长期停留在“全灰假装无日记”。此前严格零请求的注释已作废。
+        var targetMode = calendarMode
+        var targetDisplayed = calendarDisplayedMonth
+        var targetAnchor = calendarAnchor
+        switch calendarMode {
+        case .week:
+            targetMode = .month
+            if let selected = selectedDayKey {
+                let parts = selected.split(separator: "-")
+                if parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]) {
+                    targetDisplayed = (year, month)
+                }
+            } else if let anchor = calendarAnchor {
+                targetDisplayed = (anchor.year, anchor.month)
+            }
+        case .month:
+            targetMode = .week
+            if let selected = selectedDayKey {
+                let parts = selected.split(separator: "-")
+                if parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) {
+                    targetAnchor = (year, month, day)
+                }
+            } else if let displayed = calendarDisplayedMonth, let today = BearyBeijingDay.todayComponents(timeZone: .current), today.year == displayed.year && today.month == displayed.month {
+                targetAnchor = today
+            }
+        }
+        performCalendarTransition { [weak self] in
+            guard let strongSelf = self else { return }
+            strongSelf.calendarMode = targetMode
+            strongSelf.calendarDisplayedMonth = targetDisplayed
+            strongSelf.calendarAnchor = targetAnchor
+            strongSelf.renderCalendar()
+            // G9：目标视图的缺失月份在此补拉（renderCalendar 先出加载态）。
+            strongSelf.fetchCalendarMonthsForCurrentView()
+        }
+    }
+
+    /// 第 3 项翻周/翻月选区跟随（网页 calFlipPending 口径）：
+    /// 在新周/月内先找锚点日，再全部往前、再全部往后（与 calFixSel 的
+    /// 先往前再往后一致，不按距离交替）找最近有篇日，找到即重定选区并
+    /// 重拉当日面板；新视图月份缓存未到齐时返回 false、挂起待月份到达后重试；
+    /// 新视图内全无有篇日时返回 true（落定、保留原选区，不清选区）。
+    /// 锚点：周模式 = 新锚点日；月模式 = 原选中日的“日号”落到新月（超月长则截断）。
+    func tryStepFollowSelection() -> Bool {
+        guard selectedDayKey != nil else {
+            pendingStepFollow = false
+            return true
+        }
+        var candidateDays: [(year: Int, month: Int, day: Int)] = []
+        switch calendarMode {
+        case .week:
+            guard let anchor = calendarAnchor else { pendingStepFollow = false; return true }
+            guard let weekStart = BearyBeijingDay.weekStartOf(year: anchor.year, month: anchor.month, day: anchor.day) else { pendingStepFollow = false; return true }
+            var weekDays: [(year: Int, month: Int, day: Int)] = []
+            for offset in 0..<7 {
+                guard let day = BearyBeijingDay.shifted(year: weekStart.year, month: weekStart.month, day: weekStart.day, byDays: offset) else { continue }
+                weekDays.append(day)
+            }
+            // 缓存未到齐（周跨两月时两月都要有）则挂起。
+            for day in weekDays {
+                if calendarCache[BearyBeijingDay.monthKey(year: day.year, month: day.month)] == nil { return false }
+            }
+            guard let anchorIndex = weekDays.firstIndex(where: { $0.year == anchor.year && $0.month == anchor.month && $0.day == anchor.day }) else { pendingStepFollow = false; return true }
+            candidateDays.append(weekDays[anchorIndex])
+            // 网页口径：先全部往前（锚点前一日 → 周首日），再全部往后
+            // （锚点后一日 → 周末日），不按距离交替。
+            var backwardIndex = anchorIndex - 1
+            while backwardIndex >= 0 {
+                candidateDays.append(weekDays[backwardIndex])
+                backwardIndex -= 1
+            }
+            var forwardIndex = anchorIndex + 1
+            while forwardIndex < weekDays.count {
+                candidateDays.append(weekDays[forwardIndex])
+                forwardIndex += 1
+            }
+        case .month:
+            guard let displayed = calendarDisplayedMonth else { pendingStepFollow = false; return true }
+            guard calendarCache[BearyBeijingDay.monthKey(year: displayed.year, month: displayed.month)] != nil else { return false }
+            guard let dim = BearyBeijingDay.daysInMonth(year: displayed.year, month: displayed.month) else { pendingStepFollow = false; return true }
+            var anchorDay = calendarAnchor?.day ?? 1
+            if let selected = selectedDayKey {
+                let parts = selected.split(separator: "-")
+                if parts.count == 3, let day = Int(parts[2]) { anchorDay = day }
+            }
+            anchorDay = min(max(anchorDay, 1), dim)
+            candidateDays.append((displayed.year, displayed.month, anchorDay))
+            // 网页口径：先全部往前（锚点日前一日 → 1 日），再全部往后
+            // （锚点日后一日 → 月末日），不按距离交替。
+            var backwardDay = anchorDay - 1
+            while backwardDay >= 1 {
+                candidateDays.append((displayed.year, displayed.month, backwardDay))
+                backwardDay -= 1
+            }
+            var forwardDay = anchorDay + 1
+            while forwardDay <= dim {
+                candidateDays.append((displayed.year, displayed.month, forwardDay))
+                forwardDay += 1
+            }
+        }
+        for day in candidateDays {
+            let counts = calendarDayCounts(year: day.year, month: day.month, day: day.day)
+            if counts.published + counts.unpublished > 0 {
+                pendingStepFollow = false
+                selectDay(key: BearyBeijingDay.dayKey(year: day.year, month: day.month, day: day.day))
+                return true
+            }
+        }
+        pendingStepFollow = false
+        return true
+    }
+
+    /// 第 4 项 calFixSel 通用守卫：选中日当月计数为 null（days 缺该日）
+    /// 或 0 时不再触发跳转/取消（2026-11-04 不跳日口径：只清挂起、返回 false，
+    /// 调用方走正常重载，面板显示该天空态）；计数 > 0 时不触发并清挂起。
+    /// 月份缓存缺失时挂起并补拉，到达后由 fetchCalendarMonth 回包重试。
+    /// 返回值现恒为 false（历史跳转/取消语义已随不跳日口径删除）。
+    @discardableResult
+    func checkFixSelForSelectedDay() -> Bool {
+        guard let key = selectedDayKey else {
+            pendingFixSelCheck = false
+            return false
+        }
+        let parts = key.split(separator: "-")
+        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else {
+            pendingFixSelCheck = false
+            return false
+        }
+        let monthKey = BearyBeijingDay.monthKey(year: year, month: month)
+        guard calendarCache[monthKey] != nil else {
+            // 月份已失败则不再补拉（避免失败回包 → 守卫 → 再补拉的死循环）：
+            // 挂起清掉、保留选区，统计行重试入口会重新拉取该月。
+            if calendarFailed.contains(monthKey) {
+                pendingFixSelCheck = false
+                return false
+            }
+            pendingFixSelCheck = true
+            fetchCalendarMonth(key: monthKey)
+            return false
+        }
+        let counts = calendarDayCounts(year: year, month: month, day: day)
+        if counts.published + counts.unpublished > 0 {
+            pendingFixSelCheck = false
+            return false
+        }
+        // 2026-11-04 不跳日口径：空日不跳转、不清选区，只清挂起、返回 false。
+        pendingFixSelCheck = false
+        return false
+    }
+
+    /// 第 2 项 A 初次进入 / 下拉刷新守卫（checkFixSel 的同月口径、
+    /// 但走独立挂起标志 pendingEntryJumpCheck，不碰 pendingFixSelCheck）：
+    /// 2026-11-04 不跳日口径：选中日当月计数 0 时不再跳转/取消，只清挂起、
+    /// 返回 false（调用方走正常重载，面板显示该天空态）；计数 > 0 不动。
+    /// 缓存缺失时挂起并补拉该月，到达后由 fetchCalendarMonth 回包的本守卫
+    /// 分支重试；月份已失败时清挂起、保留选区（与 checkFixSel 同口径，
+    /// 防失败回包 → 守卫 → 再补拉死循环）。返回值现恒为 false。
+    /// 翻页路径永不调用本函数（翻页全空保留原选区）。
+    @discardableResult
+    func checkEntryJumpForSelectedDay() -> Bool {
+        guard let key = selectedDayKey else {
+            pendingEntryJumpCheck = false
+            return false
+        }
+        let parts = key.split(separator: "-")
+        guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else {
+            pendingEntryJumpCheck = false
+            return false
+        }
+        let monthKey = BearyBeijingDay.monthKey(year: year, month: month)
+        guard calendarCache[monthKey] != nil else {
+            if calendarFailed.contains(monthKey) {
+                pendingEntryJumpCheck = false
+                return false
+            }
+            pendingEntryJumpCheck = true
+            fetchCalendarMonth(key: monthKey)
+            return false
+        }
+        let counts = calendarDayCounts(year: year, month: month, day: day)
+        if counts.published + counts.unpublished > 0 {
+            pendingEntryJumpCheck = false
+            return false
+        }
+        // 2026-11-04 不跳日口径：空日不跳转、不清选区，只清挂起、返回 false。
+        pendingEntryJumpCheck = false
+        return false
+    }
+
+    /// 翻页目标：按模式与步长算出目标锚点/月份（含不翻进未来的守卫），
+    /// 不改状态；stepCalendar 与跟手横滑预览共用。nil = 此方向不可翻。
+    func steppedCalendarTarget(delta: Int) -> (anchor: (year: Int, month: Int, day: Int)?, displayed: (year: Int, month: Int)?)? {
+        var targetAnchor = calendarAnchor
+        var targetDisplayed = calendarDisplayedMonth
+        switch calendarMode {
+        case .week:
+            // 翻周锚点 = 点选日 + 7 天（网页 calFlip 以 calAnchor 为基；
+            // 点选已同步 calendarAnchor，见 selectDay，但直接赋值选区/
+            // 守卫路径可能让两者脱节，故翻周以点选日为准，点选缺失
+            // 时才回落 calendarAnchor）。
+            var base = calendarAnchor
+            if let selected = selectedDayKey {
+                let parts = selected.split(separator: "-")
+                if parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) {
+                    base = (year, month, day)
+                }
+            }
+            guard let base = base else { return nil }
+            // 下一周不许翻进未来：已是本周时 next 按钮本身已禁用，此处再拦一道。
+            if delta > 0 {
+                guard let weekStart = BearyBeijingDay.weekStartOf(year: base.year, month: base.month, day: base.day) else { return nil }
+                if isCurrentWeek(weekStart: weekStart) { return nil }
+            }
+            guard let moved = BearyBeijingDay.shifted(year: base.year, month: base.month, day: base.day, byDays: delta * 7) else { return nil }
+            targetAnchor = moved
+        case .month:
+            guard let displayed = calendarDisplayedMonth else { return nil }
+            if delta > 0 && isCurrentMonth(displayed: displayed) { return nil }
+            guard let moved = BearyBeijingDay.shiftedMonth(year: displayed.year, month: displayed.month, byMonths: delta) else { return nil }
+            targetDisplayed = moved
+        }
+        return (targetAnchor, targetDisplayed)
+    }
+
+    func stepCalendar(delta: Int) {
+        guard let target = steppedCalendarTarget(delta: delta) else { return }
+        // 64 包反馈修（第 7 项）：翻页不再走 performCalendarTransition——旧路径先整卡
+        // 淡出 + 横移、再淡回并重挂 tableHeaderView，表头整块（时间线顶部到日历图底部）
+        // 肉眼可见闪一下；翻页只外科更新日历网格内容：锚点/月份直改、网格重渲（复用
+        // 的日期钮不重播动效）、表头高度同步直设（refreshHeaderHeight 本就无动画），
+        // 头部、统计、日历容器节点不重建、不重播动效。视图切换（周/月）仍走过渡动画。
+        calendarAnchor = target.anchor
+        calendarDisplayedMonth = target.displayed
+        // 第 3 项：锚点改完即挂起跟随；缓存已齐时当场跟随，
+        // 未齐时月份到达后在 fetchCalendarMonth 回包里跟随。
+        if selectedDayKey != nil {
+            pendingStepFollow = true
+        }
+        fetchCalendarMonthsForCurrentView()
+        if pendingStepFollow {
+            _ = tryStepFollowSelection()
+        }
+        refreshHeaderHeight()
+    }
+
+    /// 年月把手步进（v14 改版）：长按年份数字拖动／方向键只换年，
+    /// 月份和号数不动（选中日与锚点只改年份）。
+    func stepCalendarYear(delta: Int) {
+        guard delta != 0 else { return }
+        switch calendarMode {
+        case .week:
+            guard let anchor = calendarAnchor else { return }
+            let targetYear = anchor.year + delta
+            let dim = BearyBeijingDay.daysInMonth(year: targetYear, month: anchor.month) ?? 28
+            calendarAnchor = (year: targetYear, month: anchor.month, day: min(anchor.day, dim))
+        case .month:
+            guard let displayed = calendarDisplayedMonth else { return }
+            calendarDisplayedMonth = (year: displayed.year + delta, month: displayed.month)
+        }
+        fetchCalendarMonthsForCurrentView()
+        refreshHeaderHeight()
+    }
+
+    /// 年月把手步进（v14 改版）：长按月份数字拖动／方向键只换月，
+    /// 拖过 12 月自动跨年（shiftedMonth 处理）；选中日保留号数，
+    /// 超月长时截断到月末（同月模式翻页口径）。
+    func stepCalendarMonth(delta: Int) {
+        guard delta != 0 else { return }
+        switch calendarMode {
+        case .week:
+            guard let anchor = calendarAnchor else { return }
+            guard let moved = BearyBeijingDay.shiftedMonth(year: anchor.year, month: anchor.month, byMonths: delta) else { return }
+            let dim = BearyBeijingDay.daysInMonth(year: moved.year, month: moved.month) ?? 28
+            calendarAnchor = (year: moved.year, month: moved.month, day: min(anchor.day, dim))
+        case .month:
+            guard let displayed = calendarDisplayedMonth else { return }
+            guard let moved = BearyBeijingDay.shiftedMonth(year: displayed.year, month: displayed.month, byMonths: delta) else { return }
+            calendarDisplayedMonth = moved
+        }
+        fetchCalendarMonthsForCurrentView()
+        refreshHeaderHeight()
+    }
+
+    /// C10 “今”钮显隐：显示月份/周不含今天，或选中日不是今天时浮现；
+    /// 回到今天后 renderCalendar 重算即隐藏。只读 anchor/displayed/
+    /// selected，不改任何已有状态；renderCalendar 是唯一漏斗（翻页、
+    /// 切换视图、月份回包、点选日全经此），故挂在末尾即全覆盖。
+    func updateCalendarTodayButton() {
+        guard let today = BearyBeijingDay.todayComponents(timeZone: .current) else {
+            calendarCard.setTodayButtonVisible(false)
+            return
+        }
+        let todayKey = BearyBeijingDay.dayKey(year: today.year, month: today.month, day: today.day)
+        let containsToday: Bool
+        switch calendarMode {
+        case .week:
+            if let anchor = calendarAnchor,
+               let weekStart = BearyBeijingDay.weekStartOf(year: anchor.year, month: anchor.month, day: anchor.day) {
+                containsToday = isCurrentWeek(weekStart: weekStart)
+            } else {
+                containsToday = false
+            }
+        case .month:
+            if let displayed = calendarDisplayedMonth {
+                containsToday = isCurrentMonth(displayed: displayed)
+            } else {
+                containsToday = false
+            }
+        }
+        calendarCard.setTodayButtonVisible(!containsToday || selectedDayKey != todayKey)
+    }
+
+    /// C10 回到今天：先把锚点与显示月归到今天（月视图下 selectDay
+    /// 的同日分支不碰 displayed 月，光调它回不到当月；周视图下
+    /// selectDay 本就同步锚点，此处同值无害），再复用 selectDay 切日
+    /// + 补拉当月圆点，不另写切日路径。切日动效即现有口径：网格复用
+    /// 钮不重播错峰、新格子走既有 0.26s / 0.03 步进错峰，不另加转场动画（翻页
+    /// 64 包反馈修已定“只外科更新网格、不整卡转场”）。
+    /// 手动点“今”作废翻页跟随挂起（与手动点选日作废定位挂起同口径），
+    /// 防在途月份回包把选区跟回旧视图；reload 守卫挂起不动，与点选
+    /// 当日格子同语义（见未决风险）。
+    func goToToday() {
+        guard let today = BearyBeijingDay.todayComponents(timeZone: .current) else { return }
+        pendingStepFollow = false
+        calendarAnchor = (year: today.year, month: today.month, day: today.day)
+        calendarDisplayedMonth = (year: today.year, month: today.month)
+        selectDay(key: BearyBeijingDay.dayKey(year: today.year, month: today.month, day: today.day))
+        fetchCalendarMonthsForCurrentView()
+        restoreChromeAfterTimelineAction()
+    }
+}

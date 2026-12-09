@@ -1,0 +1,530 @@
+import UIKit
+
+// O-2 拆分：时间线表头搭建／统计行（自 BearyTimelineViewController.swift 纯搬移，零行为变化）
+
+extension BearyTimelineViewController {
+
+    // MARK: - 表头搭建
+
+
+    /// 追加项二：悬浮日期头搭建。样式与现有时间线组头一致（13 粗体灰、
+    /// 左缩进 36、上下边距 18/8）；不透明底（BearyColors.bg 动态色）；
+    /// 落在安全区下方（top 锚 safeAreaLayoutGuide）；本身不拦截触摸。
+    func setupStickyHeader() {
+        // 容器钉在安全区顶沿、裁掉上滑出界的部分；显隐统一走容器，
+        // 吸顶条自身不再单独 isHidden（容器藏即全藏）。
+        stickyHeaderContainer.translatesAutoresizingMaskIntoConstraints = false
+        stickyHeaderContainer.backgroundColor = .clear
+        stickyHeaderContainer.isUserInteractionEnabled = false
+        stickyHeaderContainer.clipsToBounds = true
+        stickyHeaderContainer.isHidden = true
+        view.addSubview(stickyHeaderContainer)
+        NSLayoutConstraint.activate([
+            stickyHeaderContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            stickyHeaderContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stickyHeaderContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        stickyHeaderView.translatesAutoresizingMaskIntoConstraints = false
+        stickyHeaderView.backgroundColor = BearyColors.bg
+        stickyHeaderView.isUserInteractionEnabled = false
+        stickyHeaderLabel.translatesAutoresizingMaskIntoConstraints = false
+        stickyHeaderLabel.font = BearyDynamicType.daySectionHeaderFont()
+        stickyHeaderLabel.adjustsFontForContentSizeCategory = true
+        stickyHeaderLabel.textColor = BearyColors.gray
+        stickyHeaderLabel.numberOfLines = 1
+        stickyHeaderLabel.isUserInteractionEnabled = false
+        stickyHeaderView.addSubview(stickyHeaderLabel)
+        stickyHeaderContainer.addSubview(stickyHeaderView)
+        NSLayoutConstraint.activate([
+            stickyHeaderView.topAnchor.constraint(equalTo: stickyHeaderContainer.topAnchor),
+            stickyHeaderView.leadingAnchor.constraint(equalTo: stickyHeaderContainer.leadingAnchor),
+            stickyHeaderView.trailingAnchor.constraint(equalTo: stickyHeaderContainer.trailingAnchor),
+            stickyHeaderView.bottomAnchor.constraint(equalTo: stickyHeaderContainer.bottomAnchor),
+            stickyHeaderLabel.topAnchor.constraint(equalTo: stickyHeaderView.topAnchor, constant: 18),
+            stickyHeaderLabel.leadingAnchor.constraint(equalTo: stickyHeaderView.leadingAnchor, constant: 36),
+            stickyHeaderLabel.trailingAnchor.constraint(equalTo: stickyHeaderView.trailingAnchor, constant: -16),
+            stickyHeaderLabel.bottomAnchor.constraint(equalTo: stickyHeaderView.bottomAnchor, constant: -8),
+        ])
+        statusBarBgView.translatesAutoresizingMaskIntoConstraints = false
+        statusBarBgView.backgroundColor = BearyColors.bg
+        statusBarBgView.isUserInteractionEnabled = false
+        statusBarBgView.isHidden = false
+        view.insertSubview(statusBarBgView, belowSubview: stickyHeaderContainer)
+        // 层级钉死：底色恒在表之上、吸顶容器之下，后续再加覆盖层也不至于把它压到表后。
+        view.bringSubviewToFront(statusBarBgView)
+        view.bringSubviewToFront(stickyHeaderContainer)
+        NSLayoutConstraint.activate([
+            statusBarBgView.topAnchor.constraint(equalTo: view.topAnchor),
+            statusBarBgView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            statusBarBgView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            statusBarBgView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+        ])
+    }
+
+    /// 追加项二：悬浮日期头跟随。位置跟随只走 transform、不做 UIView 动画
+    /// （减动效下同样是跟随，无需分支）；日期变化时的新旧交替走
+    /// animateStickyDateChange（同一 label 两段衔接，只动 transform/opacity，
+    /// 减动效下直接换字）。顶替位移同样只动 transform，滚动回调不改约束、
+    /// 不调 layoutIfNeeded，滑出部分由容器裁掉。
+    /// 当前分区 = 组头已越过悬浮区顶沿、且分区底仍在顶沿下方的最末分区；
+    /// 当日面板分区是当前分区时悬浮头全程不出现（面板组头可见时不重复，
+    /// 面板行仍占顶时也不抢；面板整体滚出、后续分区接管时才出现）。
+    /// 112：组头可见时悬浮头不叠加——current 只看组头顶沿是否越过悬浮区
+    /// 顶沿，但组头本身仍占悬浮区时（组头正滑出悬浮区，或 rectForHeader
+    /// 估算位置与实测位置有差、悬浮头提前亮起），悬浮头与组头会同屏显示
+    /// 同一日期（如顶部悬浮“10 月 31 日”下方组头又显一次“10 月 31 日”）。
+    /// 故加实测门控：能拿到 headerView 时用其 frame，否则回落
+    /// rectForHeader；组头底沿仍在悬浮区顶沿下方（即组头仍与悬浮区重叠）
+    /// 时隐藏悬浮头，组头底沿滑出悬浮区顶沿后悬浮头再接替显示（组头残影
+    /// 若落在状态栏区，由随悬浮头同显的状态栏底色盖住）。日期文案与
+    /// 分组/排序/分页逻辑不动，悬浮头本身不删。
+    /// 下一分区组头顶进悬浮区时，吸顶条 transform.ty 随之变负、被顶上去
+    /// （标准顶替；滑出容器顶沿的部分被裁掉，不改高度、不改约束）。
+    func updateStickyHeader() {
+        // 刷新失败条在屏时吸顶日期头让位：两者同占内容顶区，叠加会重叠且错位；
+        // 条收起后 updateStickyHeader 重入即恢复。
+        if refreshFailedBanner.isBannerVisible { hideStickyHeader(); return }
+        guard tableView.window != nil else { hideStickyHeader(); return }
+        let sections = currentSections()
+        let count = min(tableView.numberOfSections, sections.count)
+        guard count > 0 else { hideStickyHeader(); return }
+        let top = tableView.contentOffset.y + view.safeAreaInsets.top
+        // 顶替贴合点取吸顶条实测高度（布局后即准），未布局时回落字体算式。
+        let headerHeight = stickyHeaderView.bounds.height > 0
+            ? stickyHeaderView.bounds.height
+            : 18 + ceil(stickyHeaderLabel.font.lineHeight) + 8
+        let bottom = top + headerHeight
+        var current: Int?
+        for index in 0..<count {
+            let headerTop = tableView.rectForHeader(inSection: index).minY
+            let sectionBottom = tableView.rect(forSection: index).maxY
+            if headerTop <= top && sectionBottom > top {
+                current = index
+            }
+        }
+        guard let current = current, current < sections.count else { hideStickyHeader(); return }
+        // 当日面板分区永不进悬浮头；置顶区无标题，也不进悬浮头。
+        if isDayPanelSection(current, in: sections) || isPinnedSection(current, in: sections) { hideStickyHeader(); return }
+        // 112 组头可见门控：当前分区自己的组头仍与悬浮区重叠时不亮悬浮头，
+        // 组头底沿滑出悬浮区顶沿后才接替。实测 frame 优先（headerView 仅在
+        // 组头真实显示时返回，不受估算行高影响）；取不到时回落 rectForHeader。
+        // 坐标均为表内容坐标：top 即悬浮区顶沿对应的内容坐标。
+        let currentHeaderRect: CGRect
+        if let headerView = tableView.headerView(forSection: current) {
+            currentHeaderRect = headerView.frame
+        } else {
+            currentHeaderRect = tableView.rectForHeader(inSection: current)
+        }
+        if currentHeaderRect.maxY > top {
+            hideStickyHeader()
+            return
+        }
+        let title = sections[current].title
+        if stickyHeaderCurrentSection != current || stickyHeaderCurrentTitle != title {
+            animateStickyDateChange(to: title)
+            stickyHeaderCurrentSection = current
+            stickyHeaderCurrentTitle = title
+        }
+        var offset: CGFloat = 0
+        let next = current + 1
+        if next < count {
+            let nextHeaderTop = tableView.rectForHeader(inSection: next).minY
+            if nextHeaderTop < bottom {
+                offset = nextHeaderTop - bottom
+            }
+        }
+        // 顶替只动 transform：立即生效、不触发布局，滚动回调不改约束；
+        // 滑出容器顶沿的部分由容器裁掉，不进状态栏区。换日时旧条已被全裁
+        // （不可见），位移归零无可见跳变。
+        if stickyHeaderView.transform.ty != offset {
+            stickyHeaderView.transform = CGAffineTransform(translationX: 0, y: offset)
+        }
+        if stickyHeaderContainer.isHidden {
+            stickyHeaderContainer.isHidden = false
+        }
+    }
+
+    /// 吸顶日期换日动效：旧日期上滑淡出、新日期从下方滑入淡入，同时走、
+    /// 吸顶日期换日动效：同一 label 两段衔接、只动 transform/opacity。
+    /// 旧日期上滑淡出（motion.micro 0.18s easeIn）→ 在 alpha=0 时换字 → 新日期从下方
+    /// 滑入淡入（motion.micro 0.18s easeOut），总时长 0.36s；任何时刻只显示一个日期，
+    /// 相邻日期文案仅差一字时也不再出现双字重影。快速连续换日时新退场以
+    /// beginFromCurrentState 从当前呈现态平滑反向（不 snap）；只有最后一段
+    /// 退场完成时才换字，中途被取代的退场 completion 以 finished=false 回调、
+    /// 跳过换字，不闪中间日期。减动效下直接换字。
+    func animateStickyDateChange(to title: String) {
+        let wasHidden = stickyHeaderContainer.isHidden
+        if UIAccessibility.isReduceMotionEnabled {
+            stickyHeaderLabel.layer.removeAllAnimations()
+            stickyHeaderLabel.transform = .identity
+            stickyHeaderLabel.alpha = 1
+            stickyHeaderLabel.text = title
+            return
+        }
+        if wasHidden {
+            // 首次出现（刚从隐藏恢复）：容器尚不可见，打断复位无可见 snap；
+            // 只有出场（从下方滑入淡入），无旧日期可退。
+            stickyHeaderLabel.layer.removeAllAnimations()
+            stickyHeaderLabel.transform = .identity
+            stickyHeaderLabel.alpha = 1
+            stickyHeaderLabel.text = title
+            stickyHeaderLabel.transform = CGAffineTransform(translationX: 0, y: 8)
+            stickyHeaderLabel.alpha = 0
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut]) {
+                self.stickyHeaderLabel.transform = .identity
+                self.stickyHeaderLabel.alpha = 1
+            }
+            return
+        }
+        // 可见态换日：不 removeAllAnimations（那会把呈现态 snap 回模型态），
+        // 新退场直接从当前呈现态起手；被取代的旧退场 completion 以
+        // finished=false 回调、跳过换字。
+        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
+            self.stickyHeaderLabel.transform = CGAffineTransform(translationX: 0, y: -8)
+            self.stickyHeaderLabel.alpha = 0
+        } completion: { finished in
+            guard finished else { return }
+            // 此时 alpha=0：换字与 transform 复位（上滑终态 -8 → 下方 +8）
+            // 均不可见，入场从 +8 滑回静止态，静止 frame 与基线与换日前一致。
+            self.stickyHeaderLabel.text = title
+            self.stickyHeaderLabel.transform = CGAffineTransform(translationX: 0, y: 8)
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                self.stickyHeaderLabel.transform = .identity
+                self.stickyHeaderLabel.alpha = 1
+            }
+        }
+    }
+
+    func hideStickyHeader() {
+        if stickyHeaderContainer.isHidden == false {
+            stickyHeaderContainer.isHidden = true
+        }
+        // 注意：此处不再藏 statusBarBgView——换日交接时吸顶头藏起的那几帧，
+        // 正是真实组头滑进状态栏区的时刻，底色必须留着盖住它。
+        stickyHeaderCurrentSection = nil
+        stickyHeaderCurrentTitle = nil
+        // 隐藏时在途动效一律打断并复位（此时容器不可见，无 snap 可见），
+        // 顶替位移同步归零，不留残影与残位移给下次出现。
+        stickyHeaderLabel.layer.removeAllAnimations()
+        stickyHeaderLabel.transform = .identity
+        stickyHeaderLabel.alpha = 1
+        stickyHeaderView.transform = .identity
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === tableView else { return }
+        updateCustomPullIndicator()
+        updateStickyHeader()
+        // 加载三件套·加载更多：滑到离底部一屏时预加载下一页（复用现有
+        // loadTimelineNextPage；loading/失败/无更多时守卫拦住）。
+        if !timelineLoadingMore, timelineHasMore, !timelinePageFailed, !timelineEntries.isEmpty {
+            let y = scrollView.contentOffset.y
+            let remaining = scrollView.contentSize.height - (y + scrollView.bounds.height - scrollView.adjustedContentInset.bottom)
+            if remaining <= scrollView.bounds.height {
+                loadTimelineNextPage()
+            }
+        }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        guard scrollView === tableView else { return }
+        // 自定义下拉触发（消息页同款）：手指原始行程满 140pt 松手才刷新。
+        // M12（91 包）：触发给一次轻触觉；程序触发的刷新不走这里。
+        let panTranslation = scrollView.panGestureRecognizer.translation(in: scrollView).y
+        let fingerRaw = max(0, panTranslation - (pullEngageTranslation ?? panTranslation))
+        pullEngageTranslation = nil
+        if fingerRaw >= 140 && timelineState != .loading && !isCustomPullRefreshing {
+            BearyHaptics.press()
+            beginCustomPullRefresh()
+        }
+        // 秒开批·图片预热：不减速即已停稳，直接预热下一屏。
+        if !decelerate { prefetchNextScreen() }
+    }
+
+    /// 秒开批·图片预热：滚动停稳时预热下一屏；滚动开始时取消在途预热，
+    /// 不与当前屏抢连接。
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        guard scrollView === tableView else { return }
+        prefetchNextScreen()
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        guard scrollView === tableView else { return }
+        BearyImagePrefetcher.shared.cancel()
+    }
+
+    func buildHeader() {
+        headerContainer.backgroundColor = BearyColors.bg
+
+
+        countsLabel.translatesAutoresizingMaskIntoConstraints = false
+        // R8：统计行文字（正文类）走 scaledFont + adjusts。
+        countsLabel.font = BearyDynamicType.captionFont()
+        countsLabel.adjustsFontForContentSizeCategory = true
+        countsLabel.textColor = BearyColors.gray
+        // 跳动修：计数行恒占一行高。首屏 fitted 时计数为空，空文本 label 在
+        // fitting 下高度塌掉，表头算短；计数写入后重算长出一行，整列瞬间下跳。
+        // 行高钉死一行（≥ 行高：有文案时内在高度若略大仍以其为准，不裁剪），
+        // 首帧即按有计数的高度搭，计数写入不再改表头高。字号变化时约束常量
+        // 在 traitCollectionDidChange 里随新字号重算。
+        let countsMinHeight = countsLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: countsLabel.font.lineHeight)
+        countsMinHeight.isActive = true
+        countsLabelMinHeightConstraint = countsMinHeight
+
+        calendarCard.translatesAutoresizingMaskIntoConstraints = false
+        calendarCard.onSelectDay = { [weak self] day in
+            self?.didSelectCalendarDay(day)
+        }
+        calendarCard.onToggleView = { [weak self] in
+            self?.toggleCalendarView()
+        }
+        // 横滑切周/切月、年月长按/方向键步进：步长由 VC 按模式换算。
+        calendarCard.onStepCalendar = { [weak self] delta in
+            self?.stepCalendar(delta: delta)
+        }
+        // 跟手横滑预览：卡片横滑锁定时问 VC 要邻周/邻月格子（不改状态、不拉数）。
+        calendarCard.onPreviewStepDays = { [weak self] delta in
+            self?.calendarDaysPreviewingStep(delta: delta)
+        }
+        calendarCard.onStepYear = { [weak self] delta in
+            self?.stepCalendarYear(delta: delta)
+        }
+        calendarCard.onStepMonth = { [weak self] delta in
+            self?.stepCalendarMonth(delta: delta)
+        }
+        calendarCard.onGoToday = { [weak self] in
+            self?.goToToday()
+        }
+        // R15-L1：日历失败重试只留卡内一处（didTapStats 重拉全部可视失败月份）。
+        calendarCard.onRetry = { [weak self] in
+            self?.didTapStats()
+        }
+
+        // 写一笔速写器：写选中那天的日记，见 BearyInlineComposerView；
+        // 发布回调走 publishInlineComposer。
+        inlineComposer.translatesAutoresizingMaskIntoConstraints = false
+        inlineComposer.presenter = self
+        inlineComposer.onToast = { [weak self] message in
+            self?.showTimelineToast(message: message)
+        }
+        inlineComposer.onHeightChanged = { [weak self] in
+            self?.refreshComposerRowHeight()
+        }
+        inlineComposer.onPublish = { [weak self] snapshot in
+            self?.publishInlineComposer(snapshot)
+        }
+        inlineComposer.onFocusChanged = { [weak self] focused in
+            self?.inlineComposerFocused = focused
+        }
+        inlineComposer.onRequireLogin = { [weak self] in
+            self?.onRequireLogin?()
+        }
+
+        // 表头顺序（v14 改版；标题 2026-12-07 Li 定摘掉，pill 组随 #3090
+        // 撤掉、整行消失）：合并统计行（共 X 篇／
+        // 私密／公开／连续天数／本月，本月计数只在统计行留）→ 日历
+        // → 日记；写一笔速写器 2026-12-01 改版后不再挂表头，改为当日
+        // 面板第 0 行（分组标题正下方）。≥821pt 居中列 / ≤820pt 全宽列
+        // 与左右各 16 边距一律不动（见下方约束与 SceneDelegate 宽度口径）。
+        let stack = UIStackView(arrangedSubviews: [countsLabel, calendarCard])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.spacing = 0
+        stack.setCustomSpacing(2, after: countsLabel)
+        headerContainer.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: 14),
+            stack.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -16),
+            stack.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
+        ])
+        tableView.tableHeaderView = headerContainer
+        // 游客态隐藏写一笔速写器（2026-12-01 Li 定）：表头初建即按当前登录态算一次。
+        updateInlineComposerVisibility()
+    }
+
+    func refreshHeaderHeight() {
+        let width = tableView.bounds.width
+        guard width > 0 else {
+            headerHeightNeedsRefresh = true
+            return
+        }
+        headerHeightNeedsRefresh = false
+        lastHeaderWidth = width
+        headerContainer.frame = CGRect(x: 0, y: 0, width: width, height: 0)
+        let size = headerContainer.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        if headerContainer.frame.height != size.height {
+            headerContainer.frame = CGRect(x: 0, y: 0, width: width, height: size.height)
+            tableView.tableHeaderView = headerContainer
+        }
+    }
+
+    func fittingHeaderHeight() -> CGFloat {
+        let width = tableView.bounds.width
+        guard width > 0 else { return headerContainer.frame.height }
+        headerContainer.frame = CGRect(x: 0, y: 0, width: width, height: 0)
+        let size = headerContainer.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        return size.height
+    }
+
+    /// TL-4 翻页/切换动效（审计 14 重构）：目标切换与补拉请求先行——
+    /// mutate（含 renderCalendar 与 fetchCalendarMonthsForCurrentView）
+    /// 在动画开始前同步执行，请求不再等 0.18s 淡出才发起；视觉只剩
+    /// 一次 0.22s 交接（淡入 + 表头高度 FLIP），合计约 0.22s（原 0.18 淡出
+    /// + 0.24 淡回 ≈ 0.42s）。同一 runloop 内先 mutate 再把卡片置为淡出初态，
+    /// 下一帧才开始呈现，故用户看不到未过动画的新内容闪现；减动效时仍直接
+    /// 变更、无动效。
+    /// 周/月切换卡片不再横移：旧口径淡入 + 横移 8pt 回位，切换时卡片先偏右
+    /// 8pt 再滑回原位，观感即“左右漂移”；现只剩淡入，卡片位置与宽度纹丝
+    /// 不动，只有里面的日期内容变。翻页（stepCalendar）早已不走本过渡。
+    /// 6-3 例外（日历高度部分，定版不改 transform）：表头高度本身就是
+    /// tableHeaderView 的布局高度，表体各行必须随高度差整体平移——只对
+    /// calendarCard 做 scaleY 会把格子/日期圆压扁（30pt 圆、50pt 行高失真），
+    /// 只做平移 + 裁剪则新月多出的行会被裁掉、或与表体行重叠；高度差只能
+    /// 由 frame + layoutIfNeeded 带过去。卡片自身的淡入仍只动 alpha，不在此例外内。删行高度收起不在本文件（回收站
+    /// 文件，#5 批已定例外），此处不动。
+    func performCalendarTransition(mutate: @escaping () -> Void) {
+        if UIAccessibility.isReduceMotionEnabled {
+            mutate()
+            refreshHeaderHeight()
+            return
+        }
+        let oldHeight = headerContainer.frame.height
+        mutate()
+        let newHeight = fittingHeaderHeight()
+        calendarCard.alpha = 0
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .curveEaseOut], animations: {
+            self.calendarCard.alpha = 1
+            if abs(newHeight - oldHeight) >= 1 {
+                self.headerContainer.frame = CGRect(x: 0, y: 0, width: self.tableView.bounds.width, height: newHeight)
+                self.tableView.tableHeaderView = self.headerContainer
+                self.tableView.layoutIfNeeded()
+            }
+        }, completion: { [weak self] _ in self?.refreshHeaderHeight() })
+    }
+
+
+    /// 月视图错峰时要跳过的本周日期 key（网页 calStaggerMonthCells 口径）。
+    func currentWeekKeys() -> Set<String> {
+        guard let anchor = calendarAnchor else { return [] }
+        guard let weekStart = BearyBeijingDay.weekStartOf(year: anchor.year, month: anchor.month, day: anchor.day) else { return [] }
+        var keys: Set<String> = []
+        for offset in 0..<7 {
+            guard let day = BearyBeijingDay.shifted(year: weekStart.year, month: weekStart.month, day: weekStart.day, byDays: offset) else { continue }
+            keys.insert(BearyBeijingDay.dayKey(year: day.year, month: day.month, day: day.day))
+        }
+        return keys
+    }
+
+
+    /// 116 数据填入动效：文案／数字变化时只淡入该元素本身（alpha 0→1、
+    /// 0.26s，不动 transform／布局、不重建节点、不缩放弹一下）；同值不赋值
+    /// 不重播；减动效或未进窗口时直设终值。按钮只淡入 titleLabel，图标
+    /// （火苗／回收站图标）不动，符合“数字只动数字本身”。
+    func setLabelTextFaded(_ label: UILabel, _ text: String) {
+        BearyLabelFade.setText(text, on: label, duration: BearyMotion.normal)
+    }
+
+    /// 计数行入口（v14 改版）：统计已并入标题下方一行小字，统一走
+    /// updateMergedStatsLine（116：文案不变时不重写、不重播淡入）。
+    func updateCountsLabel() {
+        updateMergedStatsLine()
+    }
+
+    /// 64 包反馈修（第 3 项）：写新日记后统计行失效——清已渲染签名并丢掉当前视图月份缓存，
+    /// 使随后 reloadTimeline 的非强制月份拉取真正走网络（否则缓存命中、统计恒旧）。
+    /// 切日期、翻页、删除、恢复均不调本方法（删除/恢复走强制重拉 + 签名比对）。
+    func invalidateStatsLine() {
+        lastStatsLineSignature = nil
+        lastStatsStreak = nil
+        lastStatsMonthTotal = nil
+        for key in monthKeysForCurrentView() {
+            calendarCache.removeValue(forKey: key)
+            // r17-C1：落盘恢复的旧数据标记随缓存一起摘（统计不再认旧）；
+            // calendarSnapshotRestoreTried 故意不清——删缓存后走网络重拉，
+            // 不得用旧落盘把刚失效的缓存顶回去。
+            calendarStreakUnknownKeys.remove(key)
+        }
+    }
+
+    // MARK: - 统计行与日历失败态（R15-L1：悬浮条已收掉，重试只留卡内）
+
+    /// 连续写作行：网页 .cal-stats（13.5 灰、数字墨色加粗、16pt 橙色火苗图标）。
+    /// 火苗图为本批新建的 icon_fire 资产（beary.html #beary-fire sprite 路径渲染）。
+    /// R15-L1：日历失败重试只留卡内一处（BearyCalendarCardView.setLoadFailed，
+    /// 重试走 didTapStats）；统计行失败时只留空、不再变重试入口（旧 G14
+    /// 统计行重试与 113 顶部悬浮条随本支一并收掉）。在途/缺失月份不出加载态
+    ///（无“日历加载中…”）。
+    /// 合并统计行（v14 改版：statsButton 已删，统计退到标题下方一行小字）：
+    /// “共 X 篇 · 私密 X · 公开 X”＋streak>0 时“ · 已连续写 X 天”＋
+    /// “ · 本月共 X 篇”；streak 0 天整项不显示；日历失败/未知态时只出
+    /// counts 部分。updateCountsLabel 与 updateStatsLine 都走本函数；
+    /// 文案不变时不重写（签名守卫）。
+    func updateMergedStatsLine() {
+        // 卡内失败行先于签名守卫更新——切月/重试后失败态可能已变，显隐每次重算
+        //（不靠签名守卫）；显隐真变时重算表头高度（失败行约 20pt）。
+        let visibleKeys = monthKeysForCurrentView()
+        let failedUncached = visibleKeys.filter { calendarFailed.contains($0) && calendarCache[$0] == nil }
+        let failedStale = visibleKeys.filter { calendarFailed.contains($0) && calendarCache[$0] != nil }
+        let anyVisibleCached = visibleKeys.contains { calendarCache[$0] != nil }
+        let failedText: String
+        if !failedUncached.isEmpty, anyVisibleCached {
+            failedText = "只加载了一部分"
+        } else if !failedStale.isEmpty, failedUncached.isEmpty {
+            failedText = NSLocalizedString("common.showing_previous_content", comment: "")
+        } else {
+            failedText = "日历加载失败"
+        }
+        if calendarCard.setLoadFailed(!failedUncached.isEmpty || !failedStale.isEmpty, text: failedText) {
+            refreshHeaderHeight()
+        }
+        var parts: [String] = []
+        // 2026-12-06 本地优先收窄：篇数统计行不再分私密／公开（全部日记
+        // 均为私密，timeline.stats.summary 的「公开 %d」恒为 0、已过期）；
+        // 总篇数显示待后续 xcstrings 支补一个「共 %d 篇」单 key 再恢复，
+        // 本支先去掉整段计数，只留连续天数与本月篇数。
+        let anyVisibleFailed = visibleKeys.contains { calendarFailed.contains($0) && calendarCache[$0] == nil }
+        if !anyVisibleFailed, let primaryKey = primaryStatsMonthKey(), let data = calendarCache[primaryKey] {
+            let monthTotal = data.monthTotal ?? 0
+            if data.streak == nil, calendarStreakUnknownKeys.contains(primaryKey) {
+                // r17-C1：跨日恢复的 streak 未重新确认（nil）时不报连续天数，
+                // 只报本月篇数；刷新到达后恢复完整行。
+                parts.append(String(format: NSLocalizedString("timeline.stats.month_total", comment: ""), monthTotal))
+            } else {
+                let streak = data.streak ?? 0
+                if streak > 0 {
+                    parts.append(String(format: NSLocalizedString("timeline.stats.streak", comment: ""), streak))
+                }
+                parts.append(String(format: NSLocalizedString("timeline.stats.month_total", comment: ""), monthTotal))
+            }
+        }
+        let text = parts.joined(separator: " · ")
+        guard text != lastStatsLineSignature else { return }
+        lastStatsLineSignature = text
+        setLabelTextFaded(countsLabel, text)
+    }
+
+    /// 旧统计行入口（statsButton 已删）：统一走合并统计行。
+    func updateStatsLine() {
+        updateMergedStatsLine()
+    }
+
+    func primaryStatsMonthKey() -> String? {
+        switch calendarMode {
+        case .week:
+            guard let anchor = calendarAnchor else { return nil }
+            return BearyBeijingDay.monthKey(year: anchor.year, month: anchor.month)
+        case .month:
+            guard let displayed = calendarDisplayedMonth else { return nil }
+            return BearyBeijingDay.monthKey(year: displayed.year, month: displayed.month)
+        }
+    }
+}

@@ -1,0 +1,582 @@
+import UIKit
+
+// O-2 拆分：时间线时间线拉取（自 BearyTimelineViewController.swift 纯搬移，零行为变化）
+
+extension BearyTimelineViewController {
+
+    // MARK: - 时间线拉取
+
+
+    /// 开发者模式变化：日期 / 假日记改动走整页重拉（锚点按假日重算）；
+    /// 强制态直接置态渲染；字号只重载表（字号在 configure 时重算）。
+    @objc func handleDevModeChanged(_ note: Notification) {
+        let kind = (note.userInfo?["kind"] as? String) ?? ""
+        switch kind {
+        case "date", "fakeEntries":
+            reloadTimeline(keepSelectedDay: false)
+        case "forcedTimeline":
+            applyDevForcedTimeline()
+        case "font":
+            tableView.reloadData()
+        default:
+            break
+        }
+    }
+
+    /// 开发者模式时间线强制态（仅内存）：error / empty / loading 直接置态渲染，不发请求；
+    /// 清除后走一次正常重拉。
+    func applyDevForcedTimeline() {
+        switch BearyDevPreviewState.forcedTimeline {
+        case .none:
+            reloadTimeline(keepSelectedDay: false)
+        case .error:
+            timelineState = .failed
+            timelineUnauthorized = false
+            timelineEntries = []
+            dayEntries = []
+            tableView.reloadData()
+            updateChrome()
+        case .empty:
+            timelineState = .loaded
+            timelineEntries = []
+            dayEntries = []
+            tableView.reloadData()
+            updateChrome()
+        case .loading:
+            timelineState = .loading
+            timelineEntries = []
+            dayEntries = []
+            tableView.reloadData()
+            updateChrome()
+        }
+    }
+
+    func loadTimelineFirstPage(completion: (() -> Void)? = nil, force: Bool = false) {
+        // 截图测试种子：只画缓存快照，不发首拉——种子态网络模拟为离线，首拉必失败，
+        // 失败态会顶掉已落表的种子内容；静默对齐／下拉／重载都走这里，种子态一律跳过。
+        // 只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
+        if BearyScreenshotSeed.isSeedEnabled {
+            completion?()
+            return
+        }
+        // 账号隔离：任何一次真实取数即结束首帧身份待确认态（见 identityPendingFirstLoad）。
+        identityPendingFirstLoad = false
+        // 112：在途跳过（force 除外）——跳过时不 bump seq、不改状态，
+        // 在途回包自会渲染；completion 暂存、在途匹配完成时补调。
+        if timelineFirstPageInFlight && force == false {
+            if let completion = completion {
+                timelineFirstPagePendingCompletions.append(completion)
+            }
+            return
+        }
+        // 本次刷新真正启动：旧失败条收起，本次结果自会再定。
+        setRefreshFailedBannerVisible(false)
+        // 开发者模式强制态（仅内存）：不发请求，按强制态渲染。
+        if BearyDevPreviewState.forcedTimeline != .none {
+            applyDevForcedTimeline()
+            completion?()
+            return
+        }
+        timelineFirstPageSeq += 1
+        // 审计 r16 第 17 项：首拉重开即清分页退避（新一轮分页从头计）。
+        timelinePageFailureCount = 0
+        timelinePageRetryNotBefore = nil
+        let seq = timelineFirstPageSeq
+        timelineFirstPageInFlight = true
+        timelineState = .loading
+        updateChrome()
+        // M2：已有行只更新变化行——刷新前记下旧分区，成功后若分区结构（日期键序列）
+        // 不变则按行 diff 插删改，否则回落整表 reloadData（首屏旧表为空时同样 reloadData）。
+        let oldSections = currentSections()
+        let hadOldRows = timelineEntries.isEmpty == false
+        // 113：常规刷新（force 除外、已有行）先走 since 增量——新篇前插、
+        // 旧篇不动、不跳顶；空表、force、游标取不到时走全量。
+        if force == false,
+           let head = timelineEntries.first,
+           let cursor = head.createdAt,
+           let headId = head.id, !headId.isEmpty {
+            loadTimelineSince(
+                seq: seq, oldSections: oldSections, hadOldRows: hadOldRows,
+                cursor: cursor, headId: headId, completion: completion
+            )
+        } else {
+            fetchTimelineFirstPageFull(
+                seq: seq, oldSections: oldSections, hadOldRows: hadOldRows, completion: completion
+            )
+        }
+    }
+
+    /// 113：首屏全量取数（原 loadTimelineFirstPage 的取数体，不动口径；
+    /// since 失败/无新条目时同一 seq/在途标记内续发本函数，不再过在途守卫）。
+    func fetchTimelineFirstPageFull(seq: Int, oldSections: [DaySection], hadOldRows: Bool, completion: (() -> Void)? = nil) {
+        // A4：回包处理（自发请求与接手预取共用；BearyAPI 回调不在主线程，
+        // 先回主线程；旧回包凭 seq 丢弃，丢弃时仍结束刷新指示）。
+        let handleResult: (Result<EntryList, APIError>) -> Void = { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                // 旧回包直接丢弃（见 timelineFirstPageSeq 注释）：表与模型均已由新加载接管。
+                // 卡死路径修法：丢弃时仍结束刷新指示（只跳过模型更新），不让
+                // “旧请求被取代”等于“刷新头永不结束”；后续新加载的完成分支
+                // 因旗标已清而 no-op，不会二次复位。
+                // 112：在途标记归新请求所有，丢弃分支不动标记（新请求完成时清）；
+                // 暂存的 completion 同样归新请求完成时补调，此处不补调。
+                guard seq == strongSelf.timelineFirstPageSeq else {
+                    strongSelf.refreshIconView.stopSpinning()
+                    strongSelf.endCustomPullRefresh()
+                    return
+                }
+                strongSelf.timelineFirstPageInFlight = false
+                // 开发者模式强制态（仅内存）：真实回包（成功或失败）一律不接受，按强制态渲染。
+                if BearyDevPreviewState.forcedTimeline != .none {
+                    strongSelf.applyDevForcedTimeline()
+                    strongSelf.finishTimelineFirstPage(diffEligible: false, oldSections: oldSections, hadOldRows: hadOldRows, completion: completion)
+                    return
+                }
+                switch result {
+                case .success(let list):
+                    strongSelf.timelineEntries = list.entries ?? []
+                    // B-G7: patch the day-panel copy from the fresh timeline copy
+                    // before diff/reload, so both copies render the same state.
+                    strongSelf.dayEntries = strongSelf.patchedEntries(strongSelf.dayEntries, withFresh: strongSelf.timelineEntries)
+                    strongSelf.trashCountValue = list.trashCount ?? 0
+                    strongSelf.trashCountKnown = true
+                    strongSelf.countsValue = list.tlCounts
+                    strongSelf.timelineHasMore = (list.entries ?? []).count >= strongSelf.firstPageLimit
+                    // 110：首屏成功即写时间线缓存（下次冷启动缓存优先；
+                    // 只在已登录时写，避免游客态写 guest 桶；失败不写）。
+                    if let uid = SessionManager.shared.currentUser?.id {
+                        BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: strongSelf.timelineEntries, hasMore: strongSelf.timelineHasMore, trashCount: strongSelf.trashCountValue, counts: strongSelf.countsValue)
+                    }
+                    // 开发者模式 1000 篇假日记（仅内存）：快照已存真实首屏，
+                    // 此处再替换内存模型、停分页；当日面板随假模型派生（不写日缓存，见 derive 内守卫）。
+                    if BearyDevPreviewState.fakeEntriesEnabled {
+                        strongSelf.timelineEntries = BearyDeveloperMode.shared.makeFakeEntries(count: 1000)
+                        strongSelf.timelineHasMore = false
+                        if let key = strongSelf.selectedDayKey {
+                            strongSelf.deriveDayPanelFromFirstPageIfCovered(key: key)
+                        }
+                    }
+                    strongSelf.lastTimelineFirstPageSuccessAt = Date()
+                    // 112：keepDay 刷新的增量当日面板——首屏已覆盖选中日时
+                    // 直接派生，不再另发当日请求；未覆盖或失败时回落正向拉取。
+                    if let deferredKey = strongSelf.deferredDayKeyForFirstPage {
+                        strongSelf.deferredDayKeyForFirstPage = nil
+                        strongSelf.deriveDayPanelFromFirstPageIfCovered(key: deferredKey)
+                    }
+                    strongSelf.timelineState = .loaded
+                    strongSelf.timelinePageFailed = false
+                    strongSelf.updateCountsLabel()
+                    // 同上：计数写入后重算表头高度，防统计行被压缩裁剪。
+                    strongSelf.refreshHeaderHeight()
+                case .failure(let error):
+                    // 游客本地日记：从未登录过的游客首拉 401 不算失败——本地行
+                    // 已在表里（见 applyGuestLocalTimeline），或 reloadTimeline 清表
+                    // 后可从本地 −1 桶恢复（见 restoreGuestLocalTimelineIfNeeded），
+                    // 不亮失败条、不置失败态、不清已有行（与 fetchDayEntries
+                    // 的游客口径一致）；无本地日记的游客仍走旧失败态。
+                    if SessionManager.shared.currentUser == nil,
+                       !SessionManager.shared.hasPriorSession {
+                        strongSelf.restoreGuestLocalTimelineIfNeeded()
+                    }
+                    if SessionManager.shared.currentUser == nil,
+                       !SessionManager.shared.hasPriorSession,
+                       !strongSelf.timelineEntries.isEmpty {
+                        strongSelf.timelineState = .loaded
+                        strongSelf.timelinePageFailed = false
+                        strongSelf.refreshHeaderHeight()
+                    } else {
+                        strongSelf.timelineState = .failed
+                        // 已有内容时首拉失败不 toast、不清列表，改由列表顶的原位失败条提示
+                        //（私信会话列表／广场同款）；空表仍走 updateChrome 的居中失败态。
+                        if hadOldRows {
+                            strongSelf.setRefreshFailedBannerVisible(true)
+                        }
+                    }
+                    if case .unauthorized = error {
+                        strongSelf.timelineUnauthorized = true
+                    }
+                    // 112：首屏失败时暂存的当日面板仍需刷新——回落正向拉取，
+                    // 面板失败态与旧口径一致（面板不被首屏失败拖空）。
+                    // 选区已切走时不回落（新日的正向拉取自有面板归属）。
+                    if let deferredKey = strongSelf.deferredDayKeyForFirstPage {
+                        strongSelf.deferredDayKeyForFirstPage = nil
+                        if strongSelf.selectedDayKey == deferredKey {
+                            strongSelf.fetchDayEntries(key: deferredKey, clear: false)
+                        }
+                    }
+                }
+                let diffEligible: Bool
+                if case .success = result { diffEligible = true } else { diffEligible = false }
+                strongSelf.finishTimelineFirstPage(
+                    diffEligible: diffEligible, oldSections: oldSections,
+                    hadOldRows: hadOldRows, completion: completion
+                )
+            }
+        }
+        // A4：接手在途预取——同账号的首屏请求已在途时
+        // 不再另发一份，复用同一份回包走同一套首拉渲染；seq 与在途标记
+        // 归本函数所有，预取回包到时按首拉口径渲染并清标记。
+        if let uid = SessionManager.shared.currentUser?.id,
+           BearyTimelinePrefetch.adoptFirstPageIfInFlight(userId: uid, vis: nil, completion: handleResult) {
+            return
+        }
+        BearyAPI.shared.fetchTimelineFirstPage(completion: handleResult)
+    }
+
+    /// 113：首屏收尾（原 loadTimelineFirstPage 的尾巴，全量与 since 共用）——
+    /// diff 成功即插删改、否则整表重载；结束下拉头/菊花；补调 completion
+    /// 与在途暂存的 completion。
+    func finishTimelineFirstPage(diffEligible: Bool, oldSections: [DaySection], hadOldRows: Bool, completion: (() -> Void)?) {
+        if diffEligible, hadOldRows, tableView.window != nil,
+           applyFirstPageDiff(oldSections: oldSections) {
+            // diff 已插删改，跳过整表重载。
+        } else {
+            tableView.reloadData()
+            if didShowTimelineSkeleton && hasShownTimelineRows {
+                // 加载三件套·骨架淡出后内容入场：首屏行从上到下每块错开 60ms、
+                // 依次淡入并上移 8px（骨架背景视图由 updateChrome 0.26s 淡出）。
+                tableView.layoutIfNeeded()
+                let cells = (tableView.indexPathsForVisibleRows ?? []).sorted().compactMap { tableView.cellForRow(at: $0) }
+                BearyLoadingUX.staggerIn(cells: cells, delayStep: 0.06, yOffset: 8)
+            }
+        }
+        // 首屏已落表：之后重载恢复 60ms/8px 入场错峰；本次是否错峰
+        // 由上面分支在置位前判定，故首进直接落位、之后仍错峰。
+        if !timelineEntries.isEmpty || !dayEntries.isEmpty {
+            hasShownTimelineRows = true
+        }
+        updateChrome()
+        if isCustomPullRefreshing {
+            // 自定义下拉回包到即收回（第 2 项后无 0.5 秒最低展示，消息页同款已同步去掉）。
+            self.endCustomPullRefresh()
+        } else {
+            refreshIconView.stopSpinning()
+        }
+        completion?()
+        // 112：在途跳过时暂存的 completion 在此补调（匹配完成才调；
+        // 失败同样补调——调用方按失败快照处理，不静默吞掉）。
+        let pendingFirstPageCompletions = timelineFirstPagePendingCompletions
+        timelineFirstPagePendingCompletions.removeAll()
+        for pendingCompletion in pendingFirstPageCompletions {
+            pendingCompletion()
+        }
+        // 刷新跑完后栏回到可见（下拉刷新/首拉均经此收口）。
+        restoreChromeAfterTimelineAction()
+    }
+
+    /// 113 since 增量刷新：只拉比首条新的时间线条目，前插合并，不动
+    /// hasMore、不重置滚动位置（diff 插行在顶部，旧行下推不跳顶）。
+    /// 失败或无新条目时同一 seq/在途标记内回落全量；计数只在回包带值时
+    /// 更新（since 回包不含 recent_published，计数仍在）。
+    func loadTimelineSince(seq: Int, oldSections: [DaySection], hadOldRows: Bool, cursor: Int, headId: String, completion: (() -> Void)? = nil) {
+        let knownIds = Set(timelineEntries.compactMap { $0.id })
+        BearyAPI.shared.fetchEntriesSince(
+            scope: .timeline, since: cursor, sinceId: headId,
+            sortKey: { $0.createdAt }, knownIds: knownIds,
+        ) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                // 旧回包直接丢弃（全量同款）：只结束刷新指示，不动模型。
+                guard seq == strongSelf.timelineFirstPageSeq else {
+                    strongSelf.refreshIconView.stopSpinning()
+                    strongSelf.endCustomPullRefresh()
+                    return
+                }
+                // 开发者模式强制态（仅内存）：在途增量回包不接受，按强制态渲染。
+                if BearyDevPreviewState.forcedTimeline != .none {
+                    strongSelf.timelineFirstPageInFlight = false
+                    strongSelf.applyDevForcedTimeline()
+                    strongSelf.finishTimelineFirstPage(diffEligible: false, oldSections: oldSections, hadOldRows: hadOldRows, completion: completion)
+                    return
+                }
+                switch result {
+                case .failure:
+                    strongSelf.fetchTimelineFirstPageFull(
+                        seq: seq, oldSections: oldSections, hadOldRows: hadOldRows, completion: completion
+                    )
+                case .success(let result):
+                    // 补拉带缺口：不谎报成功，走失败同款回落全量首拉。
+                    if result.hasGap {
+                        strongSelf.fetchTimelineFirstPageFull(
+                            seq: seq, oldSections: oldSections, hadOldRows: hadOldRows, completion: completion
+                        )
+                        return
+                    }
+                    let fresh = result.entries
+                    let firstList = result.firstList
+                    // 开发者模式 1000 篇假日记：增量前插不混入假模型，走全量由注入点统一处理。
+                    if BearyDevPreviewState.fakeEntriesEnabled {
+                        strongSelf.fetchTimelineFirstPageFull(
+                            seq: seq, oldSections: oldSections, hadOldRows: hadOldRows, completion: completion
+                        )
+                        return
+                    }
+                    // 发布后插顶竞态：静默 since 请求发出后、回包前，refreshAfterPublish
+                    // 的单篇回包可能已把新篇插进模型；knownIds 是请求发出时拍的，不含它，
+                    // 服务端会把它再吐回来——此处凭当前模型二次去重，否则模型里出现重复行
+                    //（diff 的 newIndexById 守卫会回落 reloadData，但重复行本身已进模型）。
+                    let currentIds = Set(strongSelf.timelineEntries.compactMap { $0.id })
+                    let newItems = fresh.filter { entry in
+                        guard let entryId = entry.id else { return false }
+                        return !knownIds.contains(entryId) && !currentIds.contains(entryId)
+                    }
+                    if newItems.isEmpty {
+                        // 无新条目：仍走全量 diff 口径对齐一次互动态等字段，
+                        // 模型与表结构不变（diff 无变化即不动表），故不闪、不丢。
+                        strongSelf.fetchTimelineFirstPageFull(
+                            seq: seq, oldSections: oldSections, hadOldRows: hadOldRows, completion: completion
+                        )
+                        return
+                    }
+                    strongSelf.timelineFirstPageInFlight = false
+                    strongSelf.timelineEntries = newItems + strongSelf.timelineEntries
+                    // B-G7 同款：先 patch 当日面板的旧行互动态，再前插选中日新篇。
+                    strongSelf.dayEntries = strongSelf.patchedEntries(strongSelf.dayEntries, withFresh: strongSelf.timelineEntries)
+                    if let selectedKey = strongSelf.selectedDayKey, strongSelf.dayEntriesKey == selectedKey {
+                        let dayNew = newItems.filter { entry in
+                            guard let created = entry.createdAt else { return false }
+                            return BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName) == selectedKey
+                        }
+                        if !dayNew.isEmpty {
+                            let dayKnown = Set(strongSelf.dayEntries.compactMap { $0.id })
+                            let dayFresh = dayNew.filter { entry in
+                                guard let entryId = entry.id else { return false }
+                                return !dayKnown.contains(entryId)
+                            }
+                            if !dayFresh.isEmpty {
+                                strongSelf.dayEntries = dayFresh + strongSelf.dayEntries
+                                if let cachedDay = strongSelf.dayEntriesCache[selectedKey] {
+                                    strongSelf.cacheDayEntries(key: selectedKey, entries: dayFresh + cachedDay)
+                                }
+                            }
+                        }
+                    }
+                    if let trashCount = firstList.trashCount {
+                        strongSelf.trashCountValue = trashCount
+                        strongSelf.trashCountKnown = true
+                    }
+                    if let counts = firstList.tlCounts { strongSelf.countsValue = counts }
+                    // hasMore 不动：since 只补头部，旧页分页游标不受影响。
+                    if let uid = SessionManager.shared.currentUser?.id {
+                        BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: strongSelf.timelineEntries, hasMore: strongSelf.timelineHasMore, trashCount: strongSelf.trashCountValue, counts: strongSelf.countsValue)
+                    }
+                    strongSelf.lastTimelineFirstPageSuccessAt = Date()
+                    // 112 keepDay 同款：首屏已覆盖选中日时直接派生当日面板。
+                    if let deferredKey = strongSelf.deferredDayKeyForFirstPage {
+                        strongSelf.deferredDayKeyForFirstPage = nil
+                        strongSelf.deriveDayPanelFromFirstPageIfCovered(key: deferredKey)
+                    }
+                    strongSelf.timelineState = .loaded
+                    strongSelf.timelinePageFailed = false
+                    strongSelf.updateCountsLabel()
+                    strongSelf.refreshHeaderHeight()
+                    strongSelf.finishTimelineFirstPage(
+                        diffEligible: true, oldSections: oldSections,
+                        hadOldRows: hadOldRows, completion: completion
+                    )
+                }
+            }
+        }
+    }
+
+    /// 首屏刷新行 diff：分区键序列必须全等、每行必须有唯一 id，
+    /// 任一异常即返回 false 由调用方回落 reloadData，绝不带病插删。
+    func applyFirstPageDiff(oldSections: [DaySection]) -> Bool {
+        // 纵深校验：diff 的前提是表当前仍显示 oldSections。首屏加载与分页追加/
+        // 选日重载交错时，模型新旧快照可能一致但表已被改写（计数对不上即
+        // Invalid_Batch_Updates）；计数不符一律回落 reloadData，绝不带病批更新。
+        // numberOfSections/numberOfRows 取表当前已渲染态（非数据源实时查询），
+        // 故能反映 reloadData/批更新后的表状态。
+        guard tableView.numberOfSections == oldSections.count else { return false }
+        for section in 0..<oldSections.count {
+            guard tableView.numberOfRows(inSection: section) == expectedRowCount(for: section, entriesCount: oldSections[section].entries.count) else { return false }
+        }
+        let newSections = currentSections()
+        guard newSections.count == oldSections.count else { return false }
+        for index in 0..<oldSections.count {
+            guard oldSections[index].dayKey == newSections[index].dayKey else { return false }
+        }
+        var deletes: [IndexPath] = []
+        var inserts: [IndexPath] = []
+        var reloads: [IndexPath] = []
+        for section in 0..<oldSections.count {
+            let oldRows = oldSections[section].entries
+            let newRows = newSections[section].entries
+            var oldIndexById: [String: Int] = [:]
+            var newIndexById: [String: Int] = [:]
+            for (row, entry) in oldRows.enumerated() {
+                guard let entryId = entry.id, oldIndexById[entryId] == nil else { return false }
+                oldIndexById[entryId] = row
+            }
+            for (row, entry) in newRows.enumerated() {
+                guard let entryId = entry.id, newIndexById[entryId] == nil else { return false }
+                newIndexById[entryId] = row
+            }
+            for (entryId, oldRow) in oldIndexById {
+                if newIndexById[entryId] == nil {
+                    deletes.append(tableIndexPath(forEntryRow: oldRow, section: section))
+                }
+            }
+            for (entryId, newRow) in newIndexById {
+                if let oldRow = oldIndexById[entryId] {
+                    if entrySignature(oldRows[oldRow]) != entrySignature(newRows[newRow]) {
+                        reloads.append(tableIndexPath(forEntryRow: oldRow, section: section))
+                    }
+                } else {
+                    inserts.append(tableIndexPath(forEntryRow: newRow, section: section))
+                }
+            }
+        }
+        if deletes.isEmpty && inserts.isEmpty && reloads.isEmpty { return true }
+        // 80 包 A2-3①：首屏 diff 新增行同样走错峰队列（willDisplay 起播），故插行
+        // 动画用 .none、由 willDisplay 统一入场；减动效时保持 .fade。
+        let staggerFirstPage = UIAccessibility.isReduceMotionEnabled == false && !inserts.isEmpty
+        if staggerFirstPage {
+            staggerInsertOrder = Dictionary(uniqueKeysWithValues: inserts.enumerated().map { ($0.element, $0.offset) })
+            // 审计 r16 第 10 项：首屏 diff 新增行按首屏档入场（60ms／8pt）。
+            staggerInsertFirstLoad = true
+            staggerQueueGeneration = staggerGeneration
+        }
+        tableView.performBatchUpdates({
+            if !deletes.isEmpty { self.tableView.deleteRows(at: deletes, with: .fade) }
+            if !inserts.isEmpty { self.tableView.insertRows(at: inserts, with: staggerFirstPage ? .none : .fade) }
+            if !reloads.isEmpty { self.tableView.reloadRows(at: reloads, with: .fade) }
+        }, completion: nil)
+        return true
+    }
+
+    /// 行内容签名：用于 diff 判定“变化行”。须覆盖行实际绘制的全部字段，
+    /// 审计 5：此前只含正文/公开态/互动/定位——只改图片/尺寸/天气/气温/
+    /// 心情/标题/引用/作者时会被判“无变化”而跳过重载，行恒显旧值。
+    /// 变化行的更新仍走既有批更新（delete/insert/reloadRows）：未变化
+    /// 的行不动表、不整表 reloadData，滚动位置不受影响；本函数只修
+    /// “判不判得出变化”这一环，不另起更新机制。
+    // 审计-时间线：签名计入 visibility（仅好友与私密的 isPublic 同为 false，缺它则切换后 diff 判无变化）。
+    func entrySignature(_ entry: Entry) -> String {
+        var emoteParts: [String] = []
+        for emote in entry.emotes ?? [] {
+            emoteParts.append("\(emote.emote ?? ""):\(emote.count ?? 0):\(emote.mine ?? false)")
+        }
+        let images = (entry.images ?? []).joined(separator: ",")
+        // 审计第 8 轮补正（时间线同款）：标签参与卡片绘制（BearyDiaryCardCell 按 entry.tags 出标签行），仅标签变化时签名必须变化，否则 applyFirstPageDiff / dayUnchanged / timelinePatchChanged 均判无变化、卡片恒显旧标签。顺序即服务端顺序，换序亦判为变化（与个人页 #1955 同口径）。
+        let tagsPart = (entry.tags ?? []).joined(separator: ",")
+        let dims = (entry.imgDims ?? [:]).map { "\($0.key):\($0.value.map(String.init).joined(separator: "x"))" }.sorted().joined(separator: ",")
+        let live = (entry.liveVideos ?? [:]).map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ",")
+        let quote = entry.quote
+        // 引用签名须覆盖全部参与引用卡绘制的字段：只比 id/正文/删除/锁定/
+        // 公开时，引用只换图片、作者信息或可见性会被 dayUnchanged 误判为没变
+        // （与详情页、个人页回填的签名覆盖口径一致；imgDims 现阶段服务端
+        // 恒为 nil，仍先行纳入，透传后直接生效）。
+        let quoteImages = (quote?.images ?? []).joined(separator: ",")
+        let quoteDims = (quote?.imgDims ?? [:]).map { "\($0.key):\($0.value.map(String.init).joined(separator: "x"))" }.sorted().joined(separator: ",")
+        let quotePart = "\(entry.quoteId ?? "")|\(quote?.id ?? "")|\(quote?.content ?? "")|\(quote?.gone ?? false)|\(quote?.locked ?? false)|\(quote?.isPublic ?? false)|\(quoteImages)|\(quoteDims)|\(quote?.authorName ?? "")|\(quote?.authorAvatar ?? "")|\(quote?.authorHandle ?? "")|\(quote?.visibility ?? "")|\(quote?.publishedAt ?? 0)"
+        return "\(entry.content ?? "")|\(entry.isPublic ?? false)|\(entry.visibility ?? "")|\(entry.likeCount ?? 0)|\(entry.likedByMe ?? false)|\(emoteParts.joined(separator: ","))|\(entry.locationName ?? "")|\(entry.locationDistrict ?? "")|\(images)|\(tagsPart)|\(dims)|\(live)|\(entry.weather ?? "")|\(entry.temperatureC.map(String.init) ?? "")|\(entry.title ?? "")|\(quotePart)|\(entry.authorName ?? "")|\(entry.authorAvatar ?? "")|\(entry.authorPlus ?? 0)|\(entry.mentionedName ?? "")|\(entry.createdAt ?? 0)|\(entry.publishedAt ?? 0)"
+    }
+
+    func loadTimelineNextPage(manual: Bool = false) {
+        if timelineLoadingMore || !timelineHasMore { return }
+        // 审计 r16 第 17 项：失败退避窗口内不发新请求（自动触发与手动重试同拦，
+        // 防低速网络下滑动中连续触发分页；窗口到时自动恢复）。
+        if let notBefore = timelinePageRetryNotBefore, ProcessInfo.processInfo.systemUptime < notBefore {
+            // 手动点按被拦时给一句提示；自动触发被拦时静默，不刷 toast。
+            if manual { showTimelineToast(message: NSLocalizedString("common.network_seems_slow", comment: "")) }
+            return
+        }
+        guard let last = timelineEntries.last else { return }
+        guard let lastEntryIdValue = last.id, let lastCreated = last.createdAt else { return }
+        timelineLoadingMore = true
+        timelinePageFailed = false
+        updateChrome()
+        // M2：分页新增行走 insertRows + 错峰滑入（willDisplay 起播），不再整表 reloadData。
+        let oldSections = currentSections()
+        // 80 包 A3：分页代际（首屏 timelineFirstPageSeq 同口径）——首屏重拉即作废在途分页。
+        let nextPageSeq = timelineFirstPageSeq
+        BearyAPI.shared.fetchEntries(scope: .timeline, limit: pageLimit, before: lastCreated, beforeId: lastEntryIdValue) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                strongSelf.timelineLoadingMore = false
+                // 80 包 A3：离页（容器切页改 isHidden）或首屏已重拉时丢弃分页回包，
+                // 只复位 loading 标记，不动模型与表。
+                guard strongSelf.view.window != nil, strongSelf.view.isHidden == false,
+                      nextPageSeq == strongSelf.timelineFirstPageSeq else { return }
+                switch result {
+                case .success(let list):
+                    let fresh = list.entries ?? []
+                    var known: Set<String> = []
+                    for entry in strongSelf.timelineEntries {
+                        if let entryIdValue = entry.id { known.insert(entryIdValue) }
+                    }
+                    for entry in fresh {
+                        guard let entryIdValue = entry.id, !known.contains(entryIdValue) else { continue }
+                        strongSelf.timelineEntries.append(entry)
+                        known.insert(entryIdValue)
+                    }
+                    strongSelf.timelineHasMore = fresh.count >= strongSelf.pageLimit
+                    strongSelf.timelinePageFailed = false
+                    // 审计 r16 第 17 项：分页成功即清退避计数与窗口。
+                    strongSelf.timelinePageFailureCount = 0
+                    strongSelf.timelinePageRetryNotBefore = nil
+                    if let diff = strongSelf.appendedPageDiff(oldSections: oldSections),
+                       strongSelf.tableView.window != nil {
+                        // 减动效时不排错峰队列，直接插行终值。
+                        if UIAccessibility.isReduceMotionEnabled == false {
+                            strongSelf.staggerInsertOrder = Dictionary(uniqueKeysWithValues: diff.stagger.enumerated().map { ($0.element, $0.offset) })
+                            // 审计 r16 第 10 项：分页追加行按分页档入场（50ms／24pt）。
+                            strongSelf.staggerInsertFirstLoad = false
+                            strongSelf.staggerQueueGeneration = strongSelf.staggerGeneration
+                        }
+                        strongSelf.tableView.performBatchUpdates({
+                            if !diff.sections.isEmpty { strongSelf.tableView.insertSections(diff.sections, with: .none) }
+                            if !diff.rows.isEmpty { strongSelf.tableView.insertRows(at: diff.rows, with: .none) }
+                        }, completion: nil)
+                    } else {
+                        strongSelf.tableView.reloadData()
+                    }
+                case .failure:
+                    // G15：分页失败 toast，并保持脚部可重试（hasMore 不动、
+                    // updateFooter 出“加载失败，重试”）。
+                    strongSelf.timelinePageFailed = true
+                    // 审计 r16 第 17 项：指数退避 2s 起、翻倍、上限 30s。
+                    strongSelf.timelinePageFailureCount += 1
+                    let backoff = min(2.0 * pow(2.0, Double(strongSelf.timelinePageFailureCount - 1)), 30.0)
+                    strongSelf.timelinePageRetryNotBefore = ProcessInfo.processInfo.systemUptime + backoff
+                    strongSelf.showTimelineToast(message: "加载失败")
+                }
+                strongSelf.updateChrome()
+            }
+        }
+    }
+
+    /// 分页追加的行 diff：追加页只能出现在尾部分区（旧分区键序列必须是新分区的前缀，
+    /// 旧分区内旧行 id 顺序不变且新增行只在分区尾部），否则返回 nil 回落 reloadData。
+    /// 分页追加 diff：返回旧分区尾部追加行 + 新增分区 + 全部新增行（供错峰映射）。
+    /// 88 包 H3：新分区必须先插区、其行随区而来，不再单独插行——只插行属非法更新。
+    func appendedPageDiff(oldSections: [DaySection]) -> (rows: [IndexPath], sections: IndexSet, stagger: [IndexPath])? {
+        let newSections = currentSections()
+        guard newSections.count >= oldSections.count else { return nil }
+        var rows: [IndexPath] = []
+        var stagger: [IndexPath] = []
+        for section in 0..<oldSections.count {
+            guard oldSections[section].dayKey == newSections[section].dayKey else { return nil }
+            let oldRows = oldSections[section].entries
+            let newRows = newSections[section].entries
+            guard newRows.count >= oldRows.count else { return nil }
+            for row in 0..<oldRows.count {
+                guard oldRows[row].id != nil, oldRows[row].id == newRows[row].id else { return nil }
+            }
+            for row in oldRows.count..<newRows.count {
+                let ip = tableIndexPath(forEntryRow: row, section: section)
+                rows.append(ip)
+                stagger.append(ip)
+            }
+        }
+        var sections = IndexSet()
+        for section in oldSections.count..<newSections.count {
+            sections.insert(section)
+            for row in 0..<newSections[section].entries.count {
+                stagger.append(tableIndexPath(forEntryRow: row, section: section))
+            }
+        }
+        return (rows, sections, stagger)
+    }
+}
