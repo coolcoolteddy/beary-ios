@@ -21,7 +21,7 @@ extension BearyChromeViewController {
         drawer.didMove(toParent: self)
         drawer.onOpenStateChanged = { [weak self] _ in self?.updateTabSelection() }
         drawer.onOpenTrash = { [weak self] in self?.presentTrash() }
-        drawer.onOpenBooks = { [weak self] in self?.presentDiaryBooks() }
+        drawer.onOpenCollections = { [weak self] in self?.presentCollections() }
         drawer.onOpenArchived = { [weak self] in self?.presentArchived() }
         drawer.onOpenDrafts = { [weak self] in self?.presentDraftBoxFromChrome() }
         timelineDrawerVC = drawer

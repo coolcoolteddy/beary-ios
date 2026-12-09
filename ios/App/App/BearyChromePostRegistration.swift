@@ -214,12 +214,13 @@ extension BearyChromeViewController {
         gotoEntryImmediately(entry: entry, source: .tag)
     }
 
-    /// 日记本列表（标签页同款全屏 nav modal）：根页是本列表，点本在同 nav 内
-    /// push 本内日记列表；本内卡片进详情不记返回锚点（source nil）——
-    /// 列表本身不重拉，关详情后原位不动。
-    func presentDiaryBooks() {
-        let page = BearyDiaryBooksViewController()
-        let (nav, booksEdgeDismiss) = presentFullscreenNav(root: page, from: topmostViewController()) { edgeDismiss, nav in
+    /// 合集页（标签页同款全屏 nav modal）：根页是合集（日记本＋日常笺），
+    /// 点本在同 nav 内 push 本内日记列表，点标签行 push 标签聚合页、再 push
+    /// 单标签页；本内卡片进详情不记返回锚点（source nil）——列表本身不重拉，
+    /// 关详情后原位不动。
+    func presentCollections() {
+        let page = BearyCollectionsViewController()
+        let (nav, collectionsEdgeDismiss) = presentFullscreenNav(root: page, from: topmostViewController()) { edgeDismiss, nav in
             edgeDismiss.shouldAllowInteractiveDismiss = { [weak nav] in
                 nav?.viewControllers.count == 1
             }
@@ -241,7 +242,36 @@ extension BearyChromeViewController {
             }
             nav.pushViewController(entriesPage, animated: BearyMotion.animated(true))
         }
-        self.booksEdgeDismiss = booksEdgeDismiss
+        page.onOpenTagList = { [weak self, weak nav] in
+            guard let self = self, let nav = nav else { return }
+            let listPage = BearyTagListViewController()
+            listPage.onBack = { [weak nav] in
+                nav?.popViewController(animated: true)
+            }
+            listPage.onOpenTag = { [weak self, weak nav] tag in
+                guard let self = self, let nav = nav else { return }
+                let tagPage = BearyTagEntriesViewController(tag: tag)
+                tagPage.onOpenEntry = { [weak self, weak tagPage] entry in
+                    self?.openTagEntry(entry, from: tagPage)
+                }
+                // 标签页内点作者头像：走 SceneDelegate presentUserProfile 漏斗
+                // （本人走 .me，他人走 .user 占位页；不留未接线的裸 push）。
+                tagPage.onOpenUser = { [weak self] userId in
+                    // 游客本地日记：作者 id 为游客桶 −1，无个人页可进，直接忽略。
+                    guard userId > 0 else { return }
+                    self?.presentUserProfile(userId: userId)
+                }
+                tagPage.onRequireLogin = { [weak self] in
+                    self?.presentLoginGate()
+                }
+                tagPage.onBack = { [weak nav] in
+                    nav?.popViewController(animated: true)
+                }
+                nav.pushViewController(tagPage, animated: BearyMotion.animated(true))
+            }
+            nav.pushViewController(listPage, animated: BearyMotion.animated(true))
+        }
+        self.collectionsEdgeDismiss = collectionsEdgeDismiss
     }
 
     func captureDetailFetchRequest(entryId: String) -> DetailFetchRequest {
