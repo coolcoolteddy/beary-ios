@@ -157,4 +157,8 @@
 "vault.sheet.subtitle":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Only affects this diary."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"只影响这一篇。"}}}},
 "vault.sheet.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Privacy"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"隐私"}}}},
 "vault.unlock.failed":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Verification failed. The Vault stays locked."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"验证失败，暗格打不开"}}}},
-"vault.unlock.reason":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Verify to open the Vault"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"打开暗格需要验证"}}}}},"version":"1.0"}
+"vault.unlock.reason":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Verify to open the Vault"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"打开暗格需要验证"}}}},
+"detail.comments.add_image":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Add image"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"添加图片"}}}},
+"detail.comments.image_read_failed":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Couldn't read the image. Please try again."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"图片读取失败，请重试"}}}},
+"detail.comments.image_upload_failed":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Couldn't send the image. Please try again."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"图片发送失败，请重试"}}}},
+"detail.comments.remove_image":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Remove image"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"移除图片"}}}}},"version":"1.0"}

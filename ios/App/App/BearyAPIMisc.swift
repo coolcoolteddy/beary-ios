@@ -53,9 +53,15 @@ extension BearyAPI {
         request("/beary/api/entries/\(safe)/notes", completion: completion)
     }
 
-    func createDiaryNote(entryId: String, content: String, completion: @escaping (Result<DiaryNoteCreateResponse, APIError>) -> Void) {
+    /// 建评论：POST /beary/api/entries/:id/notes {content, image_key?}。
+    /// imageKey 为单张配图的 R2 key（先走现行日记图片上传口径 POST /beary/api/images/upload
+    /// 拿 key 再随创建提交）；无图时不发该字段，纯文字行为与原来一字相同。
+    /// 纯图评论（content 为空串＋image_key 有值）须服务端放行，见详情页 sendComment。
+    func createDiaryNote(entryId: String, content: String, imageKey: String? = nil, completion: @escaping (Result<DiaryNoteCreateResponse, APIError>) -> Void) {
         let safe = entryId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entryId
-        request("/beary/api/entries/\(safe)/notes", method: "POST", jsonBody: ["content": content], completion: completion)
+        var jsonBody: [String: Any] = ["content": content]
+        if let imageKey, !imageKey.isEmpty { jsonBody["image_key"] = imageKey }
+        request("/beary/api/entries/\(safe)/notes", method: "POST", jsonBody: jsonBody, completion: completion)
     }
 
     func deleteDiaryNote(noteId: Int, completion: @escaping (Result<Void, APIError>) -> Void) {

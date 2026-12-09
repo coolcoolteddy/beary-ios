@@ -432,8 +432,22 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let commentInputTextView = UITextView()
     let commentPlaceholderLabel = UILabel()
     let commentSendButton = BearyHit44Button(type: .custom)
+    /// 评论发图钮（2026-12-09 Li 定加上；2026-12-06「输入条上不放图片/GIF 钮」
+    /// 的限制随之取消，GIF 钮仍不加）：编辑器图片钮同款 icon_image 24pt，钉输入框
+    /// 左侧、与发送钮同款贴输入框底部对齐；单张。
+    let commentImageButton = BearyHit44Button(type: .custom)
+    /// 待发配图预览行（输入框上方）：72 高缩略图＋移除钮；无图时高 0、不占位。
+    let commentImagePreviewContainer = UIView()
+    let commentImagePreviewImageView = UIImageView()
+    let commentImageRemoveButton = BearyHit44Button(type: .custom)
+    /// 待发送的配图原图（选完先存本地，点发送时先上传拿 key 再建评论）。
+    var commentPendingImage: UIImage?
+    var commentImagePreviewHeightConstraint: NSLayoutConstraint?
+    var commentImagePreviewSpacingConstraint: NSLayoutConstraint?
+    /// 乐观行的本地配图（key 为临时 id；服务端回包带 image key 后改走 URL 加载并清掉）。
+    var commentLocalImages: [Int: UIImage] = [:]
     /// 底部悬浮回复条（2026-12-06 Li 定 Threads 式：输入框＋发送箭头贴底，
-    /// 不加头像、不加图片/GIF 钮；键盘顶起时底约束跟键盘顶边走）。
+    /// 不加头像；2026-12-09 Li 定加发图钮，GIF 钮仍不加；键盘顶起时底约束跟键盘顶边走）。
     let commentReplyBar = UIView()
     /// 输入框 trailing 两条约束（搜索框清空钮同款切换）：没字时钉条右缘−16
     /// （满宽），有字时钉发送钮左缘−8（给发送钮让位）。

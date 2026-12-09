@@ -360,6 +360,14 @@ final class BearyAPI {
     struct DiaryNote: Codable, Equatable {
         let id: Int
         let content: String
+        /// 评论配图：单张，R2 key（与日记 images 同款 key，走现行日记图片上传口径拿 key；
+        /// 服务端 notes 回包字段 `image_key`，建评论 body 同名字段，无图时字段缺省或为空）。
+        /// 全局解码器 convertFromSnakeCase，故 image_key 直解为 imageKey。
+        let imageKey: String?
+        /// 列表回包的签名原图链接（`image_url`，23–24 小时有效），有图时服务端必给。
+        let imageUrl: String?
+        /// 列表回包的签名缩略图链接（`thumb_url`，与 image_url 同口径）。
+        let thumbUrl: String?
         let createdAt: Int
     }
 
