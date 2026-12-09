@@ -358,6 +358,24 @@ final class BearySettingsViewController: UIViewController {
     var versionTapCount = 0
     var versionTapWindowStart: Date?
 
+    @objc func versionFooterTapped() {
+        let now = Date()
+        if let start = versionTapWindowStart, now.timeIntervalSince(start) > 2.0 {
+            versionTapCount = 0
+        }
+        if versionTapCount == 0 {
+            versionTapWindowStart = now
+        }
+        versionTapCount += 1
+        guard versionTapCount >= 5 else { return }
+        versionTapCount = 0
+        versionTapWindowStart = nil
+        BearyDeveloperMode.shared.setEnabled(true, window: view.window)
+        refreshDeveloperModeRow()
+        openDeveloperModePage()
+    }
+    #endif
+
     // 开发者模式行（仅开启时可见）：开着时在「反馈与建议」组内出现，点按进开发者模式页。
     var developerModeRow: UIView?
     /// 开发者模式行的包容器与其前分隔线（随开发者模式行同隐同显）。

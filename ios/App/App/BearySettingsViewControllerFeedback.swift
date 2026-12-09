@@ -4,24 +4,6 @@ import UIKit
 
 extension BearySettingsViewController {
 
-    @objc func versionFooterTapped() {
-        let now = Date()
-        if let start = versionTapWindowStart, now.timeIntervalSince(start) > 2.0 {
-            versionTapCount = 0
-        }
-        if versionTapCount == 0 {
-            versionTapWindowStart = now
-        }
-        versionTapCount += 1
-        guard versionTapCount >= 5 else { return }
-        versionTapCount = 0
-        versionTapWindowStart = nil
-        BearyDeveloperMode.shared.setEnabled(true, window: view.window)
-        refreshDeveloperModeRow()
-        openDeveloperModePage()
-    }
-    #endif
-
     @objc func openDeveloperModePage() {
         let vc = BearyDeveloperModeViewController()
         vc.modalPresentationStyle = .fullScreen
