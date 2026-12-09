@@ -412,7 +412,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     // MARK: - 状态
 
-    private static let maxImages = 9
+    static let maxImages = 9
 
 
     /// 标签完整版（2026-11-18）：本篇选中的标签列（原序保留）；编辑回填、
@@ -494,7 +494,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var pendingUndoTimer: Timer?
     /// C11：撤销保留时长（秒）。到期未撤销即彻底删除：本地文件删除、key 丢弃（不调
     /// 服务端，与旧直接删除同款孤 key 口径），撤销入口随之消失。
-    private static let imageUndoSeconds: TimeInterval = 10
+    static let imageUndoSeconds: TimeInterval = 10
     /// 草稿 pill 的 present 在途标记（与 presentedViewController 守卫并用，防连点叠页）。
     var isDraftBoxPresenting = false
     /// 图片编码走的后台串行队列（主线程只更新 UI）。
@@ -836,7 +836,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// pendingChoiceAwaiting：准备未完成（压缩落盘＋原图取文件未都 settled）
     /// 的项；pendingChoiceBatchItems：本批全部新选图（收尾时起传用）。
     /// 两批先后选图时合并为一批处理（后一批 settled 前不收尾）。
-    private static let maxOriginalBytes = 5 * 1024 * 1024
+    static let maxOriginalBytes = 5 * 1024 * 1024
     var pendingChoiceAwaiting: [ComposerImageItem] = []
     var pendingChoiceBatchItems: [ComposerImageItem] = []
     var plusPageEdgeDismiss: BearyEdgeDismissController?
@@ -921,7 +921,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var headlineHeightConstraint: NSLayoutConstraint?
     let headlineRule = UIView()
     /// 正文仅表情放大倍数：参考图实测放大后约 2.2 倍，取 2 倍。
-    private static let emojiOnlyFontScale: CGFloat = 2
+    static let emojiOnlyFontScale: CGFloat = 2
     /// 当前正文是否处于“仅表情放大”态（textViewDidChange / 回填时更新）。
     var bodyEmojiOnlyEnlarged = false
     /// 正文显式走 TextKit 1 栈：132 真机实证——默认 TextKit 2 下 caretRect
@@ -1013,7 +1013,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 5-21：发布中 spinner 位宽（发布中态 title 左边距）：spinner 图 18 + 与标题间隙 6。
     /// 赋值点（refreshPublishBusyState）与宽度重算注释（refreshPublishButtonWidth）两处同引本常量，
     /// 不再各自写死 24；宽度重算本身仍读 live 的 titleEdgeInsets（常态 6 / 发布中态本常量）。
-    private static let publishSpinnerTitleInset: CGFloat = 24
+    static let publishSpinnerTitleInset: CGFloat = 24
     var draftPillWidthConstraint: NSLayoutConstraint?
     let toolbarSeparator = UIView()
     /// 窄屏 5 项之 3：草稿状态独立行（工具栏上方、工具行之上），任务2 改为
