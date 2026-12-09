@@ -1,0 +1,571 @@
+import UIKit
+
+// O-2 拆分：6A gotoEntry（自 SceneDelegate.swift 纯搬移，零行为变化）
+
+extension BearyChromeViewController {
+
+    // MARK: - 6A gotoEntry（卡片点开的唯一落点）
+    /// 2026-10-29 第 17 项：卡片点按即时呈现——用卡片已有数据（作者、正文、
+    /// 图片、计数）先渲染详情页，后台静默拉取最新数据补齐（回应、计数对齐），
+    /// 数据到了只更新变化处（detail.update(with:)）、不重播已有元素动效、
+    /// 不闪 skeleton；2026-11-05 Li 定推翻 2026-10-29 失败口径：弱网/失败时
+    /// 保留卡片旧内容＋轻提示（showFetchFailed）。
+    /// 后台可见性门（与 routeFetchedEntry 同口径）：回包为私密非作者时切详情
+    /// 私密占位（不带标题/封面/时间/作者名）；公开但定不出作者时保持卡片页
+    /// （不比旧“不存在”toast 更差，且不丢用户刚点开的内容）。
+    /// id-only 入口（消息/深链/引用卡）无卡片数据，走缓存优先的
+    /// gotoEntry(entryId:)（有快照先开页、无快照才 fetch-first）；搜索结果行
+    /// 手头已有整条 Entry，直接走本函数；旧 fetch-first 的 gotoEntry(entry:)
+    /// 已随本项退役。
+    func gotoEntryImmediately(entry: Entry, skipSupplement: Bool = false, source: DetailReturnSource? = nil) {
+        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        // R22-A1：发起时固定账号、会话代次与日记 ID，回包逐一复核。
+        let request = captureDetailFetchRequest(entryId: entryId)
+        if skipSupplement {
+            // 提速：调用方刚为可见性校验拉过同一单篇，详情直接用这份新鲜数据渲染，
+            // 不再后台补拉一次（计数 / 回应无需再等一次往返对齐）。
+            guard presentDetail(entry: entry, source: source) != nil else { return }
+            return
+        }
+        guard let detail = presentDetail(entry: entry, source: source) else { return }
+        // B3：发补拉时记下各互动字段当前值；回包合并时只合并期间没有变化的字段。
+        let supplementBaseline = detail.captureSupplementBaseline()
+        BearyAPI.shared.fetchEntry(id: entryId) { [weak self, weak detail] result in
+            DispatchQueue.main.async {
+                guard let self = self, let detail = detail else { return }
+                // R22-A1：慢网切号后旧账号回包直接丢弃——失败态也不 toast，
+                // 不更新、不写快照，卡片旧内容原样保留。
+                guard self.isStillSameDetailSession(request) else { return }
+                switch result {
+                case .failure(let error):
+                    // B1：明确无权限/找不到即撤下全文；弱网等失败保留卡片旧内容＋轻提示。
+                    if BearyDetailViewController.isExplicitlyGone(error) {
+                        detail.showBecameInvisible()
+                    } else {
+                        detail.showFetchFailed()
+                    }
+                    return
+                case .success(let fetched):
+                    guard fetched.id == request.entryId else { return }
+                    // B1：与手动重试同一裁决（见 BearyDetailViewController.decideFetchedDetail）。
+                    BearyDetailViewController.decideFetchedDetail(fetched) { [weak self, weak detail] decision in
+                        guard let self = self, let detail = detail else { return }
+                        // R22-A1：互关校验回包同样复核会话与日记 ID，旧会话的
+                        // 互关结论不得把旧篇放进新账号页面。
+                        guard fetched.id == request.entryId, self.isStillSameDetailSession(request) else { return }
+                        switch decision {
+                        case .show(let updatedEntry, let isMutualFriend):
+                            detail.noteMutualFriend(isMutualFriend, forEntryId: updatedEntry.id)
+                            detail.update(with: updatedEntry, baseline: supplementBaseline)
+                        case .showPlaceholder(let placeholderEntry):
+                            detail.update(with: placeholderEntry, baseline: supplementBaseline)
+                        case .keepContent:
+                            // 公开但定不出作者：保持卡片页（不更新、不 toast）。
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 只有 id 时（消息/深链/引用卡等无整条 Entry 的入口）：先读磁盘快照，
+    /// 有快照即走 gotoEntryImmediately 同款链路先开页、后台补齐；无快照才
+    /// 走 fetch-first（先拉单篇，再走同一可见性门；拉不到时 toast，不跳页）。
+    /// 快照读盘回调已在主线程（见 BearyDetailCache.load），命中时不弹「正在打开…」。
+    func gotoEntry(entryId: String, source: DetailReturnSource? = nil) {
+        guard !entryId.isEmpty else { return }
+        // R22-A1：发起时固定账号、会话代次、日记 ID 与快照桶，回包逐一复核。
+        let request = captureDetailFetchRequest(entryId: entryId)
+        // 缓存优先：磁盘快照先开页、后台补齐；无快照才 fetch-first。
+        BearyDetailCache.load(bucket: request.bucket, entryId: entryId) { [weak self] snap in
+            guard let self = self else { return }
+            // R22-A1：读盘回包展示前同样复核会话——慢网切号后旧桶快照不得进新账号页面。
+            guard self.isStillSameDetailSession(request) else { return }
+            if let cached = snap?.entry, cached.id == entryId {
+                self.gotoEntryImmediately(entry: cached, source: source)
+                return
+            }
+            self.fetchFirstEntry(entryId: entryId, request: request, source: source)
+        }
+    }
+
+    /// fetch-first 兜底（无快照时）：先拉单篇，再走同一可见性门；
+    /// 拉不到时按错分流：已删/无权报不存在 toast，临时故障（5xx 等）报网络不顺 toast，
+    /// 不跳页；网络失败时再试一次快照。
+    func fetchFirstEntry(entryId: String, request: DetailFetchRequest, source: DetailReturnSource? = nil) {
+        showToast(message: NSLocalizedString("common.opening", comment: ""))
+        BearyAPI.shared.fetchEntry(id: entryId) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                // R22-A1：切号后旧请求整单丢弃——不路由、不读快照、不 toast。
+                guard self.isStillSameDetailSession(request) else { return }
+                switch result {
+                case .success(let fetched):
+                    self.routeFetchedEntry(fetched, request: request, source: source)
+                case .failure(let apiError):
+                    if case .network = apiError {
+                        // 网络失败：先试磁盘快照（看过的旧正文先显），无快照才 toast。
+                        // 桶用发起时钉住的桶，不按回包时当前账号取桶。
+                        BearyDetailCache.load(bucket: request.bucket, entryId: entryId) { [weak self] snap in
+                            guard let self = self else { return }
+                            // R22-A1：磁盘回包展示前同样复核会话——慢网切号后
+                            // 旧桶快照不得进新账号页面。
+                            guard isStillSameDetailSession(request) else { return }
+                            if let cached = snap?.entry {
+                                self.routeFetchedEntry(cached, request: request, source: source)
+                            } else {
+                                self.showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
+                            }
+                        }
+                    } else if BearyDetailViewController.isExplicitlyGone(apiError) {
+                        // 服务端明确确认内容不存在（404／无权限）才报删除——与
+                        // gotoEntryImmediately 补拉／retryFetchDetail 同一分流。
+                        self.showToast(message: "这篇日记不存在或已被删除")
+                    } else {
+                        // 临时故障（5xx 等）：服务端未确认内容不存在，不报"不存在"；
+                        // 该入口无行可标重试，给中性提示、用户可再点一次。
+                        self.showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
+                    }
+                }
+            }
+        }
+    }
+
+    /// fetch 后的统一路由（可见性门）：作者判定优先 authorId，缺失时回退 isMine。
+    /// 2026-10-28 详情页批：全部入口进详情（替代现行定位＋高亮）；私密非作者进
+    /// 详情私密占位（原 presentPrivatePlaceholder 子页随之停用）。
+    /// R22-A1：request 为发起时钉住的身份——日记 ID 与会话任一失配即静默丢弃
+    /// （不 toast：用户可能已切号，旧请求的“不存在”提示不属于新账号）；
+    /// authorId 在时以它为准，isMine 只在同一已验证会话且缺作者 ID 时兜底。
+    func routeFetchedEntry(_ fetched: Entry, request: DetailFetchRequest, source: DetailReturnSource? = nil) {
+        guard let entryId = fetched.id, !entryId.isEmpty else {
+            showToast(message: "这篇日记不存在或已被删除")
+            return
+        }
+        guard fetched.id == request.entryId, isStillSameDetailSession(request) else { return }
+        let viewerIsAuthor = isAuthorOfEntry(fetched, viewerId: request.accountId)
+        if viewerIsAuthor {
+            presentDetail(entry: fetched, source: source)
+            return
+        }
+        // 审计 P0-1：通知/深链/引用卡直达拉黑作者——只出占位，不出全文。
+        if BearyBlockedStore.isBlockedAuthor(fetched) {
+            var placeholderEntry = fetched
+            placeholderEntry.placeholder = true
+            presentDetail(entry: placeholderEntry, source: source)
+            return
+        }
+        // 审计 2026-11-02 第十节：详情门判定——作者本人全见、有效公开全见、
+        // 私密占位；服务端视角改写口径须抓包核对（见 PR 未做项）。
+        if fetched.isPublic == true, fetched.authorId != nil {
+            presentDetail(entry: fetched, source: source)
+            return
+        }
+        // 服务端已占位化的 payload 直接进占位（不再为仅好友占位体多拉一次 state）。
+        if fetched.placeholder == true {
+            presentDetail(entry: fetched, source: source)
+            return
+        }
+        if fetched.isPublic == true {
+            // 公开但定不出作者：无法署名作者行，按不存在处理（不递归）。
+            // （含 stored 公开但已过期且定不出作者的篇：有效态为私密，同样不存在处理。）
+            showToast(message: "这篇日记不存在或已被删除")
+            return
+        }
+        // 非占位 payload 的私密非作者篇：同样进详情占位（详情只认 placeholder 显占位；
+        // 正常私密 payload 在此分支外已由服务端占位化，此处为防御性兜底）。
+        var placeholderEntry = fetched
+        placeholderEntry.placeholder = true
+        presentDetail(entry: placeholderEntry, source: source)
+    }
+
+    /// 日记详情页（2026-10-28 v5 mock 定版）：全屏 EdgeDismiss 模态；回调接线：
+    /// 关闭后只恢复来源列表在打开时记下的视口位置（其余列表不动、已可见的行不动）；
+    /// 编辑／删除先关详情再走既有流程；作者／引用点按先关详情再路由（防 modal 叠 modal）；
+    /// 可见性与互动变化同步各列表。
+
+    @discardableResult
+    func presentDetail(entry: Entry, source: DetailReturnSource? = nil) -> BearyDetailViewController? {
+        // 开发者模式假日记（仅内存）：点进详情被拦截——假篇没有真实后端记录，详情页的点赞等互动会发带假 id 的请求。
+        if entry.id?.hasPrefix("dev-") == true {
+            BearyToast.show(in: view.window ?? view, message: "预览数据，无法打开详情")
+            return nil
+        }
+        if topmostViewController() is BearyDetailViewController { return nil }
+        // 详情打开时记下来源列表＋该篇的视口内位置，供关闭时恢复；来源不明或该篇
+        // 不在来源列表里时不记（关闭时什么都不做）。每次打开都重记，旧上下文作废。
+        if let source = source, let entryId = entry.id, let offset = detailReturnAnchor(for: source, entryId: entryId) {
+            // 搜索多记一份关键词：关闭时换过词就不恢复旧位置（行可能已是另一批）。
+            let searchQuery = source == .search ? searchVC?.renderedQueryForReturn : nil
+            pendingDetailReturn = DetailReturnContext(source: source, entryId: entryId, viewportOffset: offset, searchQuery: searchQuery)
+        } else {
+            pendingDetailReturn = nil
+        }
+        // 审计 P0-1：拉黑作者的卡片数据不得出全文——进详情前先转占位。
+        var entry = entry
+        if BearyBlockedStore.isBlockedAuthor(entry) {
+            entry.placeholder = true
+        }
+        let detail = BearyDetailViewController(entry: entry)
+        detail.modalPresentationStyle = .fullScreen
+        // 全站返回手势补齐：详情此前只有 fadeRise、没有左边缘右滑；改走
+        // EdgeDismiss（视差右滑入 + 跟手 dismiss；详情关闭无副作用，onDismissed
+        // 由 viewDidDisappear 的 isBeingDismissed 分支照常触发）。
+        let detailEdgeDismiss = BearyEdgeDismissController()
+        detailEdgeDismiss.attach(to: detail)
+        // 全页视差过渡（2026-11-30 Li 定，Threads 同款；22:27 再定所有页
+        // 都这样改）：进页前页从右滑入、后页跟着往左挪约 11% 屏宽并暗约
+        // 4.5%；右滑返回跟手、过半完成。视差现为全部全屏 modal 的默认
+        // 过渡，不再按页开开关。
+        detail.transitioningDelegate = detailEdgeDismiss
+        self.detailEdgeDismiss = detailEdgeDismiss
+        // 审计 7-6：来源列表在第一次被露出前预恢复锚点——边缘拖动开拖插底层
+        // 画面时、正式退场动画起播前各恢复一次（不消费上下文）；正式的消费型
+        // 恢复仍由 viewDidDisappear 的 onDismissed 走，上下文一次只消费一次。
+        if let entryId = entry.id, !entryId.isEmpty {
+            detailEdgeDismiss.onSourceViewWillReveal = { [weak self] in
+                self?.prepareDetailReturnPosition(entryId: entryId)
+            }
+        }
+        // 详情闪退诊断：present 前留一条（与详情 viewDidLoad/rendered 两条对照，
+        // 可定位崩在 present 前、进页中、还是渲染后）。
+        DiagFile.mark("detail.present id=\(entry.id ?? "?")")
+        detail.onDismissed = { [weak self] entryId in
+            self?.restoreDetailReturnPosition(entryId: entryId)
+        }
+        detail.onEdit = { [weak self, weak detail] entry in
+            detail?.dismiss(animated: BearyMotion.animated(true)) {
+                self?.presentComposerForEdit(entry: entry)
+            }
+        }
+        detail.onRestoreSnapshotToEditor = { [weak self, weak detail] entry, snapshot in
+            detail?.dismiss(animated: BearyMotion.animated(true)) {
+                self?.presentComposerForEdit(entry: entry, restoredSnapshot: snapshot)
+            }
+        }
+        detail.onDelete = { [weak self, weak detail] entry in
+            detail?.dismiss(animated: BearyMotion.animated(true)) {
+                self?.confirmAndDeleteEntry(entry)
+            }
+        }
+        detail.onAuthorTapped = { [weak self, weak detail] userId in
+            // 游客本地日记：作者 id 为游客桶 −1，无个人页可进，直接忽略。
+            guard userId > 0 else { return }
+            detail?.dismiss(animated: BearyMotion.animated(true)) {
+                self?.presentUserProfile(userId: userId)
+            }
+        }
+        detail.onQuoteTapped = { [weak self, weak detail] quoteId in
+            detail?.dismiss(animated: BearyMotion.animated(true)) {
+                self?.gotoEntry(entryId: quoteId)
+            }
+        }
+        detail.onOpenTag = { [weak self] tag in
+            self?.presentTagPage(tag: tag)
+        }
+        detail.onRequireLogin = { [weak self] in self?.presentLoginGate() }
+        topmostViewController().present(detail, animated: BearyMotion.animated(true))
+        return detail
+    }
+
+    /// 详情打开时问来源列表要该篇的视口内位置（行顶相对可见区顶）；该篇不在
+    /// 来源列表里时返回 nil（关闭时不恢复）。
+    func detailReturnAnchor(for source: DetailReturnSource, entryId: String) -> CGFloat? {
+        switch source {
+        case .timeline: return timelineVC?.detailReturnAnchor(for: entryId)
+        case .profile: return profileVC?.detailReturnAnchor(for: entryId)
+        case .tag: return detailReturnTagPage?.detailReturnAnchor(for: entryId)
+        case .search: return searchVC?.detailReturnAnchor(for: entryId)
+        case .photos: return profileVC?.photosDetailReturnAnchor(for: entryId)
+        }
+    }
+
+    /// 详情只读返回的预恢复（不消费上下文）：只把来源列表放回打开时的视口
+    /// 位置；上下文留给 viewDidDisappear 的消费型恢复一次消费。拖动取消后
+    /// 来源列表已在正确位置，后续正式关闭时消费型恢复因 ±1pt 守卫不再动。
+    func prepareDetailReturnPosition(entryId: String) {
+        guard let context = pendingDetailReturn, context.entryId == entryId else { return }
+        applyDetailReturnPosition(context)
+    }
+
+
+    /// 详情只读返回：只把来源列表里该篇放回打开时的视口位置；上下文已消费
+    /// （一次有效）、id 对不上、或该篇已不在列表里时什么都不做——其余列表
+    /// 全程不动，已在原位的行也不动。
+    func restoreDetailReturnPosition(entryId: String) {
+        guard let context = pendingDetailReturn else { return }
+        pendingDetailReturn = nil
+        guard context.entryId == entryId else { return }
+        applyDetailReturnPosition(context)
+    }
+
+    /// 三路恢复口径（feed／timeline／profile）不变，只按上下文定向恢复来源列表。
+    func applyDetailReturnPosition(_ context: DetailReturnContext) {
+        switch context.source {
+        case .timeline: timelineVC?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset)
+        case .profile: profileVC?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset)
+        case .tag: detailReturnTagPage?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset)
+        case .search: searchVC?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset, query: context.searchQuery)
+        case .photos: profileVC?.restorePhotosDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset)
+        }
+    }
+
+
+    /// 录屏批 (a)：编辑器已在栈上时不再叠 present——编辑器 view 是 clear 底 +
+    /// 玻璃背板，两层全屏编辑器叠加会把下半区（附加选项/字数/引用/说明）透印成
+    /// 两套错位重叠；编辑器内各区经 grep 只挂载一次，叠 present 是唯一能把整页
+    /// 下半区渲染两遍的路径（连点写入口/空态 CTA 与写入口同一触摸已互斥，但两次
+    /// 独立触摸在首个 present 动画未完成时仍能叠上）。正常流程里编辑器之上
+    /// 不会再开编辑器，守卫不影响登录后补开等路径（那时栈上无编辑器）。
+    func isComposerPresented() -> Bool {
+        var top: UIViewController = self
+        while let next = top.presentedViewController {
+            if next is BearyComposerViewController { return true }
+            top = next
+        }
+        return false
+    }
+
+    /// 远程开关（2026-11-19）：publish 关掉时写新入口不进编辑器，点按只 toast、
+    /// 不跳转；编辑旧日记（presentComposerForEdit）与草稿箱不受影响。silent
+    /// 只给首启自动开编辑器那一处用（无用户点按，关掉时静默跳过、不弹 toast）。
+    func presentComposer(openingDraft: BearyDraft? = nil, presetQuoteEntry: Entry? = nil, silentDisabled: Bool = false) {
+        if isComposerPresented() { return }
+        if BearyForceUpdateCenter.shared.isFeatureDisabled(.publish) {
+            if !silentDisabled { showToast(message: NSLocalizedString("common.feature_maintenance", comment: "")) }
+            return
+        }
+        // 闪退诊断打点（容器侧，只记日志不改行为）：本文件此前无日志，循仓内
+        // BearyLog.debug(tag:message:) 惯例（BearyEmotePlayer 等同款），每调用一次记一行。
+        BearyLog.debug(tag: "Diag", message: "presentComposer-enter")
+        // 临时诊断（81 包，定根因后删除）：文件级埋点，与 NSLog 点一一对应（用户无 Mac 看不到控制台，改走文件）。
+        DiagFile.mark("presentComposer-enter")
+        // 本地免登（2026-12-07 Li 定）：未登录也能写日记，草稿存本地 -1 桶；
+        // 发布仍走服务端，编辑器内发布时未登录会走登录门（见 BearyPublishCenter /
+        // didTapPublish），草稿先本地存好、登录后随账号迁移。
+        // P1-1：启动期首个 /me 未回包且本地有有效会话 cookie 时，currentUser
+        // 仍为 nil 不能断定是未登录——等一次 refreshMe 回包再判，避免把已登录
+        // 用户误当未登录；无 cookie 时按未登录直走编辑器，不多等。
+        if !SessionManager.shared.isLoggedIn {
+            // 已在等回包时再点写入口：直接返回，不叠等。
+            if composerMeWaitPending { return }
+            if !startupMeResolved && SessionManager.shared.hasCachedSession {
+                composerMeWaitPending = true
+                SessionManager.shared.refreshMe { [weak self] _ in
+                    DispatchQueue.main.async { [weak self] in self?.resumePendingComposerAfterMe() }
+                }
+                return
+            }
+        }
+        // 临时诊断（86 包，定根因后删除）：登录守卫已过。
+        DiagFile.mark("presentComposer-authed")
+        let c = BearyComposerViewController()
+        let publishToken = UUID()
+        latestPublishToken = publishToken
+        c.publishToken = publishToken
+        c.onPublished = { [weak self] entryId, token in
+            guard let self = self else { return }
+            // 列表刷新与落盘：新旧发布都做（新篇已落盘，列表须更新；pill
+            // 已显示「已发布」，此处不再另弹提示）。
+            self.timelineVC?.invalidateStatsLine()
+            // 发布成功不硬重载：reloadTimeline 先清表再走网络，落时间线必闪骨架屏；
+            // refreshAfterPublish 先画本地缓存、单篇插顶新篇，远端只在后台静默对齐。
+            self.timelineVC?.refreshAfterPublish(entryId: entryId)
+            // 发布成功落盘：单篇拉取后 upsert 到该北京日文件（失败静默，
+            // 下次同步/切日刷新纠正）；内存日缓存由切日静默刷新接管，不在此处碰。
+            // 本地通知：落盘完成后重算（当天已写则取消今晚提醒）；回前台刷新是兜底。
+            if let uid = SessionManager.shared.currentUser?.id {
+                BearyEntrySync.shared.upsertPublished(entryId: entryId, accountId: uid) {
+                    BearyLocalNotifications.shared.refreshAll(force: true)
+                }
+                // 本地通知：服务端已确认落库，发布成功即撤当晚提醒，不等本地补拉；
+                // 补拉落盘成功时再撤一次、落盘完成即重算校正全量排程，闭合补拉竞态。
+                // 日 key 取本地日，与每晚提醒标识同口径。
+                if let dayKey = BearyBeijingDay.dayKey(ofMs: Int(Date().timeIntervalSince1970 * 1000), tzName: TimeZone.current.identifier) {
+                    BearyLocalNotifications.shared.cancelDailyReminder(forDayKey: dayKey, accountId: uid)
+                }
+            }
+            // 只有最新一次发布、且顶层无其他 modal 时，才退场并切时间线；
+            // 否则用户已在用后来打开的页面（下一篇编辑器、详情页等），
+            // 不 dismiss、不切页，也不在别人页上弹首篇通知权限提示。
+            guard token == self.latestPublishToken, self.presentedViewController == nil else { return }
+            self.dismiss(animated: BearyMotion.animated(true)) {
+                // 发帖落点是原生时间线。
+                self.showPage(.timeline)
+                // 门槛 4：写完第一篇日记后再问通知权限（先弹自建说明卡，点了「好」才调系统框）。
+                BearyLocalNotifications.shared.promptAfterFirstEntryIfNeeded(from: self)
+            }
+        }
+        c.onCancelled = { [weak c] in c?.dismiss(animated: BearyMotion.animated(true)) }
+        c.onRequireLogin = { [weak self] in
+            self?.presentLoginGate()
+        }
+        // 第 25 轮 18 项：发布失败“打开草稿重试”入口——编辑器已退场时由容器打开草稿箱。
+        c.onOpenDraft = { [weak self] in
+            self?.presentDraftBoxFromChrome()
+        }
+        configureComposerPresentation(c, forEdit: false)
+        // 临时诊断（86 包，定根因后删除）：present 调用之前。
+        DiagFile.mark("presentComposer-willPresent")
+        present(c, animated: BearyMotion.animated(true)) { [weak c] in
+            // 第 25 轮 18 项：容器侧草稿箱选篇后载入该篇。
+            if let draft = openingDraft {
+                c?.openDraftFromBox(draft)
+            }
+            // 时间线卡片右滑「引用」：新编辑器预挂该日记为引用卡（见 presetQuote）；
+            // 与 openingDraft 不同时出现。此时视图已加载，画卡安全。
+            if let quoteEntry = presetQuoteEntry {
+                c?.presetQuote(from: quoteEntry)
+            }
+        }
+        // 临时诊断（81 包，定根因后删除）：present 调用已返回（动画是异步的，返回只证明调用本身没堵住）。
+        DiagFile.mark("present-returned")
+    }
+
+    /// 第 25 轮 18 项：发布失败“打开草稿重试”入口——编辑器已退场，草稿箱由容器
+    /// 直接呈现；选篇后开新编辑器并载入该篇（与编辑器内草稿箱 onOpen 同路径），
+    /// 新建则走普通写入口。本地免登：未登录时草稿箱直接打开本地 -1 桶。
+    /// 已有编辑器在栈时 presentComposer 按旧口径直接返回，草稿仍留在箱里，
+    /// 用户可从编辑器内草稿 pill 再开。
+    func presentDraftBoxFromChrome() {
+        let box = BearyDraftBoxViewController(
+            onNew: { [weak self] in self?.presentComposer() },
+            onOpen: { [weak self] draft in self?.presentComposer(openingDraft: draft) }
+        )
+        BearySystemSheet.present(box, from: topmostViewController())
+    }
+
+    /// P1-1：写入口等 /me 回包后的再判（复用我页延迟三重复核口径的语义，不用
+    /// 固定 1.2s 定时——回包本身即权威判定，定时反而可能早于/晚于回包）：
+    /// ① 已登录 → 开编辑器；② authUnknown（网络失败未证实未登录）→ 不弹登录页，
+    /// 只留 onNetworkUnstable 的 toast；③ 仍未登录且无编辑器在栈、无 modal 在前
+    /// → 直接开编辑器（本地免登）；已有 modal 在前则放弃本次，不叠弹。
+    func resumePendingComposerAfterMe() {
+        guard composerMeWaitPending else { return }
+        composerMeWaitPending = false
+        startupMeResolved = true
+        if SessionManager.shared.isLoggedIn {
+            presentComposer()
+        } else if SessionManager.shared.authUnknown {
+            // G26：网络失败不按未登录处理，onNetworkUnstable 已 toast，此处不再弹登录页。
+            // 会话确认失败（authUnknown）时只 toast、不弹登录页的现有行为不动。
+        } else if !isComposerPresented() && presentedViewController == nil {
+            // /me 已确认未登录：本地免登，直接开编辑器。
+            presentComposer()
+        }
+    }
+
+    /// 92 包：新建与编辑共用整页——iPhone 与 iPad 一律 .fullScreen + 系统默认上滑过渡，
+    /// 不再按宽分流、不再用底 sheet 与居中卡片两套自定义转场（底 sheet 转场在 iPhone 上
+    /// 有主线程卡死问题，90 包修法未生效，整页直接绕开该路径）。iPad 列居中由编辑器
+    /// 自身 updateColumnConstraints 定（宽 ≥821 时 640 居中），不在此定宽。forEdit 仅保留
+    /// 参数位（两模式同路径）。底 sheet/居中卡片类本身保留，邀请弹窗仍在用，不要删。
+    func configureComposerPresentation(_ composer: BearyComposerViewController, forEdit: Bool) {
+        composer.modalPresentationStyle = .fullScreen
+        // 全站返回手势补齐（完成模式，见 BearyEdgeDismiss）：编辑器取消不能由
+        // 手势直接 dismiss——新建态要先存草稿、编辑态要先清临时文件，且发布在途
+        // 只 toast、引用面板开着只退面板；故边缘滑过阈值后走 didTapCancel 原流程，
+        // 由它存草稿/清文件后再经 onCancelled 关页。审计 M2：开拖先过
+        // canBeginEdgeCancel 预检，允许时视图按手指 1:1 跟手；松手时取消被拒
+        // （拖动中途状态变了，或草稿保存失败），视图滑回原位。
+        let composerEdgeDismiss = BearyEdgeDismissController()
+        composerEdgeDismiss.attach(to: composer)
+        composerEdgeDismiss.shouldAllowCompletionSwipe = { [weak composer] in
+            composer?.canBeginEdgeCancel() ?? false
+        }
+        // R14 P2-13：边缘返回改走 didTapCancelFromEdgeSwipe——松手过阈值后
+        // 先立“保存中…”状态行＋转圈再进原取消流程；拖动开始时底层画面已由
+        // BearyEdgeDismiss 提前准备（见 prepareUnderlyingView）。
+        composerEdgeDismiss.onEdgeSwipeCompleted = { [weak composer] in
+            composer?.didTapCancelFromEdgeSwipe() ?? false
+        }
+        composer.transitioningDelegate = composerEdgeDismiss
+        self.composerEdgeDismiss = composerEdgeDismiss
+    }
+
+    /// 沿 presentedViewController 链走到最上层：编辑器从详情 nav 上 present，而不是从根 VC 起，
+    /// 否则详情会被盖在编辑器下面、关闭顺序错乱。
+    /// U22：链上遇 UIAlertController 即停在它的 presenting 方（不以 alert 为 presenting 方弹新页；
+    /// presentLogin 另在弹前先 dismiss 顶层 alert）。
+    func topmostViewController() -> UIViewController {
+        var top: UIViewController = self
+        while let next = top.presentedViewController {
+            if next is UIAlertController { break }
+            top = next
+        }
+        return top
+    }
+
+    /// Y6：沿 presented 链找正在编辑的编辑器——alert 盖在编辑器上时顶层不是
+    /// 编辑器，也要找到；找不到返回 nil（没有正在编辑的编辑器）。SceneDelegate
+    /// 切语言换根前经此找编辑器冲刷草稿。
+    func presentedComposer() -> BearyComposerViewController? {
+        var current: UIViewController? = view.window?.rootViewController
+        while let vc = current {
+            if let composer = vc as? BearyComposerViewController { return composer }
+            current = vc.presentedViewController
+        }
+        return nil
+    }
+
+    /// 编辑模式入口：详情“编辑”钮 → 编辑器（从详情 nav 上 present）。
+    /// 未登录先弹登录页；保存成功 → 关编辑器 → 详情重拉单篇 + 列表定向刷新该行
+    /// + 时间线/我页刷新；取消（含编辑期到点）→ 只关编辑器，不刷新任何列表
+    ///（112 返回未改不刷新：取消没有保存，服务端未动；旧 C4 网页 closeEditor +
+    /// loadFeed 同口径的无条件重拉已删）；发布时登录失效 →
+    /// 登录页盖在编辑器上层，编辑器不关（D7）。
+    /// restoredSnapshot：快照预览「恢复到编辑器」时带入，快照文字预填进编辑器、
+    /// 手动保存才落盘（保存时服务端先把恢复前版本存为快照）；平时为 nil。
+    func presentComposerForEdit(entry: Entry, restoredSnapshot: BearyEntrySnapshot? = nil) {
+        if isComposerPresented() { return }
+        guard SessionManager.shared.isLoggedIn else {
+            presentLoginGate()
+            return
+        }
+        // 编辑不限时（2026-12-08 Li 定去掉发布后 1 小时限制）：本函数是全部编辑入口的
+        // 唯一汇合点（详情 ⋯ 菜单、时间线／个人页卡片菜单、快照恢复），不再按发布时间拦。
+        let c = BearyComposerViewController(entry: entry)
+        if let snapshot = restoredSnapshot {
+            c.restoredSnapshotText = (title: snapshot.title, content: snapshot.content ?? "")
+        }
+        c.onUpdated = { [weak self, weak c] updated in
+            guard let self = self else { return }
+            c?.dismiss(animated: BearyMotion.animated(true)) {
+                // C4：编辑保存按 id 定向同步各列表（时间线/个人页 + 子页），
+                // 不再整页重拉；落盘仍走下面的 upsertEdited。
+                self.timelineVC?.applyEditedEntry(updated)
+                self.profileVC?.applyEditedEntry(updated)
+                // 编辑成功落盘：完整 Entry 直接 upsert 到该北京日文件。
+                if let uid = SessionManager.shared.currentUser?.id {
+                    BearyEntrySync.shared.upsertEdited(entry: updated, accountId: uid)
+                }
+            }
+        }
+        c.onCancelled = { [weak c] in
+            // 112 返回未改不刷新：取消（含编辑倒计时到点自动关闭）没有保存，
+            // 服务端内容一字未动，故只关编辑器，不刷新首页、不重拉时间线；
+            // 以前这里无条件 refreshFeed + reloadTimeline，正是“没改也刷新”的
+            // 一路。保存成功走上面的 onUpdated 定向同步，不受影响。
+            c?.dismiss(animated: BearyMotion.animated(true))
+        }
+        c.onRequireLogin = { [weak self] in
+            self?.presentLoginGate()
+        }
+        configureComposerPresentation(c, forEdit: true)
+        topmostViewController().present(c, animated: BearyMotion.animated(true))
+    }
+
+    /// 时间线卡片右滑「引用」（2026-12-07 Li 定）：开一篇新编辑器并预挂该日记
+    /// 为引用卡，用户写新正文后发布（发布时传 quote_id，见 Composer）。
+    /// 走 presentComposer 的新建流程与登录门，不走编辑路径——引用是写新篇，
+    /// 不受 1 小时编辑门限制；只认自己的日记（时间线右滑守卫已拦，本地版
+    /// 引用只引自己的，服务端也会再校验）。
+    func presentComposerForQuote(entry: Entry) {
+        guard SessionManager.shared.isLoggedIn else {
+            presentLoginGate()
+            return
+        }
+        presentComposer(presetQuoteEntry: entry)
+    }
+}

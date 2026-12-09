@@ -1,0 +1,838 @@
+import UIKit
+
+// O-2 拆分：顶栏／横幅／登录态／点按（自 SceneDelegate.swift 纯搬移，零行为变化）
+
+extension BearyChromeViewController {
+    /// 邀请绑定文案持久化键（按用户分键）：链路中途被杀时，下次冷启动凭它补弹。
+    static func referralToastKey(userId: Int) -> String {
+        "beary_post_registration_referral_toast_\(userId)"
+    }
+    /// 邀请绑定文案暂存（内存＋UserDefaults 双份）：资料页链路走完再 toast。
+    func stashReferralToast(_ text: String, userId: Int) {
+        let toastText = text
+        pendingReferralToast = toastText
+        UserDefaults.standard.set(toastText, forKey: Self.referralToastKey(userId: userId))
+    }
+    /// 资料页（登录改版 2026-11-26，取代 ID 卡引导）：新注册用户登录完只进一次。
+    /// seen／pending 按用户分键（冷启动补触发用，与 ID 卡链路的键各自独立）。
+    static func profileSetupSeenKey(userId: Int) -> String {
+        "beary.profileSetupSeen.\(userId)"
+    }
+    static func profileSetupPendingKey(userId: Int) -> String {
+        "beary.profileSetupPending.\(userId)"
+    }
+    static func isProfileSetupSeen(userId: Int) -> Bool {
+        UserDefaults.standard.bool(forKey: profileSetupSeenKey(userId: userId))
+    }
+    static func isProfileSetupPending(userId: Int) -> Bool {
+        UserDefaults.standard.bool(forKey: profileSetupPendingKey(userId: userId))
+    }
+    static func markProfileSetupPending(userId: Int) {
+        UserDefaults.standard.set(true, forKey: profileSetupPendingKey(userId: userId))
+    }
+    static func markProfileSetupSeen(userId: Int) {
+        UserDefaults.standard.set(true, forKey: profileSetupSeenKey(userId: userId))
+        UserDefaults.standard.removeObject(forKey: profileSetupPendingKey(userId: userId))
+    }
+
+    // 栏内颜色一律走 BearyColors（§0 单一来源，顶栏不再自带旧的 blue/line 近似值）。
+    var ink: UIColor { BearyColors.ink }
+    var gray: UIColor { BearyColors.gray }
+
+    /// 玻璃本体：iOS 26+ 为 UIGlassEffect，低版本降级系统毛玻璃；调用点一律不新增玻璃视图。
+    /// 范围（视觉清单第 12 项）：本 helper 只允许用在栏（顶栏 / 底栏衬底），不再用于其他地方。
+    /// tint 只给顶栏传：网页 .nav 底色为 bg 52%（color-mix），tint 为 nil 时与旧调用完全一致
+    /// （底栏已改系统分段器，不再调用 makeGlassView）。低版本分支无 tint 参数，
+    /// 故同值以 contentView 底色叠加在毛玻璃上，复现网页 52% 底色口径。
+    /// 注意（2026-10-25 顶栏发灰复查）：灰色根因不是 tint 不足——顶栏玻璃帧内没有任何页面
+    /// 内容（各页顶距均为安全区+60，内容从玻璃下方才开始），玻璃只能透出容器/窗口底色；
+    /// 容器与窗口底色此前均未设（空底色透出即发灰的灰渐变），故上一轮只加 52% tint 无效：
+    /// iOS 26+ 分支的 tintColor 不是一层实色底，只给玻璃折射/高光着色，空底色上无白可透。
+    /// 修复在 viewDidLoad / scene willConnectTo 补 bg 底色，tint 保持网页口径 52% 不动，勿再靠加 tint 掩盖。
+    func makeGlassView(tint: UIColor? = nil) -> UIVisualEffectView {
+        // M1+M8 减弱透明度：回退实色——有 tint 时取 tint 的不透明版
+        //（顶栏／底栏＝实色 bg＝surface0），无 tint 时取 surface1；
+        // UIVisualEffectView(effect: nil) 只剩 contentView 实色底，不再模糊。
+        if UIAccessibility.isReduceTransparencyEnabled {
+            let view = UIVisualEffectView(effect: nil)
+            if let tint = tint {
+                view.contentView.backgroundColor = UIColor { t in tint.resolvedColor(with: t).withAlphaComponent(1) }
+            } else {
+                view.contentView.backgroundColor = BearyColors.surface1
+            }
+            view.isUserInteractionEnabled = false
+            return view
+        }
+        let view: UIVisualEffectView
+        if #available(iOS 26.0, *) {
+            let effect = UIGlassEffect()
+            effect.tintColor = tint
+            view = UIVisualEffectView(effect: effect)
+        } else {
+            view = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+            view.contentView.backgroundColor = tint
+        }
+        // 撤回批（2026-10-27，76 包死钮根因）：经此 helper 出来的玻璃只做视觉（顶栏/
+        // 底栏衬底），永不拦截触摸；调用点原有的显式 false 保留，与此一致。
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    /// 顶栏图标 imageView 显式 24×24（资产 1x 图 25×25，无约束会显示 25pt；网页 .icon 为 24）。
+    func constrainButtonIcon(_ button: UIButton) {
+        guard let imageView = button.imageView else { return }
+        imageView.contentMode = .scaleAspectFit
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            imageView.widthAnchor.constraint(equalToConstant: 24),
+            imageView.heightAnchor.constraint(equalToConstant: 24),
+        ])
+    }
+
+    /// I17 改（视觉清单第 10 项）：顶栏图标资产缺失回退——资产图优先，缺失时
+    /// 用同语义官方资源（小写 icon_*），不再用 SF Symbol 顶替；两源皆空时返回 nil，
+    /// 不生成、不绘制任何替代图标（按钮热区与无障碍文案仍在，图标位留空，见 PR 残留风险）。
+    /// 映射：IconSearch→icon_search、emote_wish→emote_wish（官方手绘包，无小写 icon_* 同名资产）、
+    /// IconHome→icon_home、IconUser→icon_user、IconPlus→icon_plus；
+    /// IconTimeline 无小写同名资产，同语义取 icon_calendar（与旧 SF calendar 同义）。
+    /// 开发环境下两源皆空记一行缺图告警（正式包无日志、无用户可见变化）。
+    func topIconImage(named: String, officialFallback: String) -> UIImage? {
+        if let img = UIImage(named: named)?.withRenderingMode(.alwaysTemplate) { return img }
+        if let img = UIImage(named: officialFallback)?.withRenderingMode(.alwaysTemplate) { return img }
+        #if DEBUG
+        BearyLog.debug(tag: "BearyIconMissing", "top icon asset missing: %@ (official fallback %@ also missing)", named, officialFallback)
+        #endif
+        return nil
+    }
+
+    /// 底栏分段图标：与旧钮同源（资产优先、官方资源回退），统一缩到 24pt（旧钮图标尺寸），
+    /// template 模式不变；两源皆空时返回空白图以保三段不断——空白只是空位，
+    /// 不是绘制的替代图标（缺图时该段图标位留空，见 PR 残留风险）。
+    func segmentIcon(named: String, officialFallback: String) -> UIImage {
+        let src = topIconImage(named: named, officialFallback: officialFallback) ?? UIImage()
+        let size = CGSize(width: 24, height: 24)
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        format.scale = traitCollection.displayScale
+        let rendered = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            src.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return rendered.withRenderingMode(.alwaysTemplate)
+    }
+
+    /// F24：顶栏头像回退——网页口径（beary.html:163 .avatar-btn；1909-1912）：
+    /// 无头像图时显示首字母，不用用户图标。取 display_name，空则取 email，
+    /// 皆空则取 '—'，首字符大写；字号 14、字重 semibold、颜色 ink，与网页一致。
+    /// 画成 32×32 图（alwaysOriginal）走原有 setImage 路径：按钮 imageView 已钉
+    /// 32×32 + scaleAspectFill，改 title 方案会被空 imageView 挤占，画图最稳。
+
+    func makeTopIconButton(imageName: String, officialFallback: String, tint: UIColor, action: Selector) -> UIButton {
+        // 顶栏三个钮去玻璃（Li 2026-10-27 令）：回 51a572d 原版 BearyHit44Button；登录 pill 不动。
+        let b = BearyHit44Button(type: .custom)
+        b.setImage(topIconImage(named: imageName, officialFallback: officialFallback), for: .normal)
+        b.tintColor = tint
+        b.layer.cornerRadius = BearyCorners.single
+        b.addTarget(self, action: action, for: .touchUpInside)
+        b.bearyAddPressFeedback()
+        b.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            b.widthAnchor.constraint(equalToConstant: 40),
+            b.heightAnchor.constraint(equalToConstant: 40),
+        ])
+        constrainButtonIcon(b)
+        return b
+    }
+
+    func buildChrome() {
+        // ---- 顶栏：整宽玻璃，logo 行 60pt 贴安全区下方（首页切换行已随广场页删除，
+        // 玻璃总高 = 安全区顶 + 60）。
+        // 顶栏玻璃 tint：网页 .nav 底色 bg 52%，与下方白色内容同色系（浅色为白玻璃）；
+        // 只改本调用的参数；底栏已改系统分段器，无玻璃调用；不加边框与阴影（网页 .nav 亦无，见 parity_values §7）。
+        let top = makeGlassView(tint: BearyColors.alpha(BearyColors.bg, 0.52))
+        top.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(top)
+        topGlass = top
+        top.alpha = 0
+        top.isUserInteractionEnabled = false
+        // 22(b) Plan A：顶栏高恒为安全区顶 + 60（viewDidLayoutSubviews 按真实安全区纠正），
+        // 显隐不再塌高（收起只上移 + 淡出，见 setHeaderVisible）；内容栈在玻璃内，裁剪防溢出。
+        // 顶边推出屏外 topGlassTopOvershoot：玻璃顶边自带高光落在屏幕顶边即白线，
+        // 推出的量由高度同步补回，底边仍为安全区顶 + 60、内容栈锚底边不动。
+        top.clipsToBounds = true
+        let topHeight = top.heightAnchor.constraint(equalToConstant: 60)
+        topHeightConstraint = topHeight
+        let topTop = top.topAnchor.constraint(equalTo: view.topAnchor, constant: -topGlassTopOvershoot)
+        topTopConstraint = topTop
+        NSLayoutConstraint.activate([
+            topTop,
+            top.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            top.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topHeight,
+        ])
+        // R9-A：logo 图-only、高仅 28（宽 79 已超 44，只扩竖向）：换 Hit44 后
+        // 热区竖向扩到 44（上下各 8pt），仍落在 60 高顶栏栈内、不被裁剪；
+        // 右侧为弹性 spacer，无邻钮重叠；视觉帧 79×28 不动。
+        let logo = BearyHit44Button(type: .custom)
+        logo.setImage(UIImage(named: BearyAssets.logoHorizontal), for: .normal)
+        logo.imageView?.contentMode = .scaleAspectFit
+        logo.addTarget(self, action: #selector(didTapLogo), for: .touchUpInside)
+        logo.bearyAddPressFeedback()
+        logo.accessibilityLabel = "beary 首页"
+        logo.translatesAutoresizingMaskIntoConstraints = false
+        topLogoButton = logo
+        NSLayoutConstraint.activate([
+            logo.widthAnchor.constraint(equalToConstant: 79),
+            logo.heightAnchor.constraint(equalToConstant: 28),
+        ])
+        // 时间线抽屉入口（2026-12-07 Li 定做空壳子）：顶栏 logo 左侧菜单钮，与左边缘
+        // 右滑双入口。图标走新画的纯三横线 icon_menu（2026-12-08 Li 定，2pt）。
+        // 三条杠与搜索 tint 走 gray（iconSecondary，浅 #666／深自适应，2026-12-08 Li 定）；
+        // 许愿墙星星仍走深橙，不动。只在时间线页显示（见 updateTabSelection）。
+        let drawerMenu = makeTopIconButton(imageName: "icon_menu", officialFallback: "icon_menu", tint: gray, action: #selector(didTapDrawerMenu))
+        drawerMenu.accessibilityLabel = NSLocalizedString("timeline.drawer.menu", comment: "")
+        drawerMenuButton = drawerMenu
+        // 栏内按钮：顶栏登录 pill，玻璃范围 Token 允许（栏内），点亮橙色与功能不动。
+        let login = BearyGlassButton(type: .custom)
+        login.glassTint = BearyColors.ink
+        login.setTitle("登录", for: .normal)
+        // 网页登录 pill：14 semibold，走 buttonCompactFont，跟随系统字号缩放（L7/N4）。
+        login.titleLabel?.font = BearyDynamicType.buttonCompactFont()
+        login.titleLabel?.adjustsFontForContentSizeCategory = true
+        login.setTitleColor(BearyColors.bg, for: .normal)
+        login.backgroundColor = .clear
+        login.layer.cornerRadius = BearyCorners.single
+        login.addTarget(self, action: #selector(didTapLogin), for: .touchUpInside)
+        login.bearyAddPressFeedback()
+        login.translatesAutoresizingMaskIntoConstraints = false
+        login.sizeToFit()
+        // 高度扫查：登录 pill 与同行许愿墙／搜索图标钮（makeTopIconButton，40×40）
+        // 同处 actionsStack，旧 32 比邻钮矮 8pt、一边高一边矮；改 40 与邻钮等高
+        //（个人页头行编辑 pill／齿轮钮同为 40 的同款口径）；字号／圆角／宽度不动。
+        NSLayoutConstraint.activate([
+            login.heightAnchor.constraint(equalToConstant: 40),
+            login.widthAnchor.constraint(greaterThanOrEqualToConstant: login.bounds.width + 30),
+        ])
+        loginButton = login
+        let search = makeTopIconButton(imageName: "IconSearch", officialFallback: "icon_search", tint: gray, action: #selector(didTapSearch))
+        search.accessibilityLabel = "搜索"
+        searchButton = search
+        let wishWall = makeTopIconButton(imageName: "emote_wish", officialFallback: "emote_wish", tint: BearyColors.deepOrangeText, action: #selector(didTapWishWall))
+        wishWall.accessibilityLabel = NSLocalizedString("carousel.wishwall.title", comment: "")
+        wishWallButton = wishWall
+        // 2026-11-03（Li 定）：首页顶栏铃铛已去除，消息入口只剩底栏消息段；
+        // 顶栏右钮剩登录／许愿墙／搜索三钮，trailing 锚不变、三钮自动右移贴右边缘。
+        let spacer = UIView()
+        // 顶栏钮间距 8（规范 §3）：右侧登录／许愿墙／搜索三钮另建 8pt 水平栈；
+        // logo 与操作组之间只留弹性 spacer 吸宽，不再按屏宽改写整条栈间距。
+        // 320pt 宽核算：安全区内宽 288，固定项 logo 79＋登录约 60＋许愿墙 40＋搜索 40
+        // ＝约 219，组内两档 8pt 共 16，合计约 235 ≤ 288，spacer 吸约 53，不溢出。
+        let actionsStack = UIStackView(arrangedSubviews: [login, wishWall, search])
+        actionsStack.axis = .horizontal
+        actionsStack.alignment = .center
+        actionsStack.spacing = BearySpace.sm
+        topActionsStack = actionsStack
+        let topStack = UIStackView(arrangedSubviews: [drawerMenu, logo, spacer, actionsStack])
+        topStack.setCustomSpacing(BearySpace.sm, after: drawerMenu)
+        topStack.axis = .horizontal
+        topStack.alignment = .center
+        topStack.spacing = 0
+        topStack.translatesAutoresizingMaskIntoConstraints = false
+        top.contentView.addSubview(topStack)
+        // logo 行锚安全区顶（不再锚玻璃底边）：玻璃加高后 logo 行仍贴安全区顶，
+        // 切换行落在其下方；旧底边锚在 60 高玻璃下与此等价。
+        // V7：横向锚 view 水平 safeArea（非玻璃 contentView 边），横屏刘海/圆角侧
+        // safeArea 不为 0 时内容仍留 16pt 内边距；纵向锚不动。
+        NSLayoutConstraint.activate([
+            topStack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
+            topStack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
+            topStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            topStack.heightAnchor.constraint(equalToConstant: 60),
+        ])
+        // ---- 底栏：官方分段选择器（Li 2026-10-26 纠正：55 包的自绘 pill 不是官方分段器）----
+        // 时间线筛选条已在复刻批拆除，线上已无可抄的筛选条配置；本控件口径：
+        // 系统默认外观（iOS 27 自绘玻璃与选中 pill，不设背景色/选中色；
+        // Li 2026-10-26 定底栏也加 52 tint：分段器本身无整条玻璃 tint 槽，
+        // tint 落在它后面的模糊衬底 contentView 上，与顶栏同值统一颜色）；
+        // BearyHit44SegmentedControl 是筛选条用过的同款热区扩类（仅扩触摸帧）；
+        // 四段等宽（apportionsSegmentWidthsByContent=false），图标与旧钮同源、
+        // 统一缩到 24pt；布局常量与旧 pill 1:1：宽 288、高 58、底距安全区 12。
+        // 模糊衬底（Li 2026-10-26：分段器太透）：systemMaterial 随深浅自适应；
+        // 与分段器同尺寸（288×58、圆角 29）：加 52 tint 后大一圈的光晕显形，
+        // 故衬底不再比控件大，只盖住分段器本身；
+        // 永不拦截触摸，藏显与位移只跟 setBarsVisible；层级在分段器之下
+        // （bringChromeToFront 里 blur 先于分段器提至最前，防后挂页盖住它）。
+        let blur = makeGlassView(tint: BearyColors.alpha(BearyColors.bg, 0.52))
+        blur.layer.cornerRadius = 29 // beary-lint: allow
+        blur.clipsToBounds = true
+        blur.isUserInteractionEnabled = false
+        // Li 2026-10-26 定：底栏也加 52 tint，与顶栏统一颜色。
+        // 67 包反馈修：底栏衬底改走与顶栏同一只 makeGlassView（真液态玻璃 + bg 52%），
+        // 之前是 systemMaterial 旧模糊 + contentView 平铺 0.60/0.18 近似色，两层叠出来发灰，
+        // 加上分段器自身默认底色透出来，选中格就比顶栏灰一截；玻璃 tint 由 effect 自带，
+        // contentView 不再另铺色。选中格见下方 selectedSegmentTintColor（深色 bg 52%、浅色墨 12%）。
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(blur)
+        bottomBlurView = blur
+        blur.alpha = 0
+        NSLayoutConstraint.activate([
+            blur.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            blur.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+            blur.widthAnchor.constraint(equalToConstant: 288),
+            blur.heightAnchor.constraint(equalToConstant: 58),
+        ])
+        // 渐进模糊（规范 §6，2026-11-05 Li 定：自屏幕底缘向上渐弱）：全宽毛玻璃带，
+        // 底缘贴 view 底边（屏幕底缘，不走安全区）、顶缘在衬底顶沿上方 12pt；
+        // 渐变仍 .up（底强顶弱）；垫片在衬底之下（见 bringChromeToFront），分段器本身不动。
+        // 垫片为衬底的兄弟视图，显隐与衬底同进退（见 setBarsVisible）。
+        let bottomPad = BearyProgressiveBlur.pad(fade: .up)
+        bottomPad.translatesAutoresizingMaskIntoConstraints = false
+        bottomPad.alpha = 0
+        view.addSubview(bottomPad)
+        bottomFadePad = bottomPad
+        NSLayoutConstraint.activate([
+            bottomPad.topAnchor.constraint(equalTo: blur.topAnchor, constant: -BearyProgressiveBlur.band),
+            bottomPad.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            bottomPad.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bottomPad.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        // 消息页（Li 2026-11-03 定）：底栏第 3 段由“好友”改叫“消息”、图标换气泡
+        //（icon_comment）。底栏顺序（第十轮审计 VI，规范第 157 行）：
+        // 时间线、首页、消息、我的。
+        // 好友列表页仍保留，由消息页顶栏用户列表钮进入。
+        let seg = BearyHit44SegmentedControl(items: tabOutlineIcons.map { segmentIcon(named: $0.0, officialFallback: $0.1) })
+        seg.apportionsSegmentWidthsByContent = false
+        // 67 包反馈修：分段器自身底色显式 clear——之前没设，系统默认灰底透出来，
+        // 选中格 bg 52% 盖在灰底上就是截图里那截灰；clear 后选中格直接落在玻璃衬底上，
+        // 与顶栏同一块玻璃，颜色一致。
+        seg.backgroundColor = .clear
+        // 图标明暗统一（2026-12-08）：未选段图标显式次级灰，不再继承 window tint。
+        seg.tintColor = BearyColors.gray
+        // 选中格：深色保持 bg 52% 不动；浅色改墨 12%——原 bg 52% 在浅色下近白、选中态看不清。
+        // 自绘胶囊与该色共用一处（见 bottomSelectedTintColor）。
+        seg.selectedSegmentTintColor = Self.bottomSelectedTintColor
+        // 系统指示器盖掉（1×1 透明图，公开 API）：胶囊自绘跟手指，系统指示器
+        // 只在提交时才动，留着会与自绘胶囊重影。
+        seg.setBackgroundImage(Self.clearPixelImage(), for: .selected, barMetrics: .default)
+        seg.selectedSegmentIndex = 0
+        // 审计第三轮无障碍：整栏单名“底栏”改为每段各一名（时间线/写日记/我的），
+        // 当前段带 .selected；分段器本身不再作为读屏元素，避免与代理重复。
+        seg.isAccessibilityElement = false
+        let segmentNames = ["时间线", "写日记", "我的"]
+        seg.accessibilityElements = segmentNames.enumerated().map { index, name in
+            let element = BottomSegmentAccessibilityElement(accessibilityContainer: seg)
+            element.segmentIndex = index
+            element.segmentName = name
+            element.segmentControl = seg
+            element.onActivate = { [weak self] tapped in self?.activateBottomSegment(tapped) }
+            return element
+        }
+        // 初始 alpha 0（栏藏起），元素同步隐藏，随 setBarsVisible 翻转。
+        seg.accessibilityElementsHidden = true
+        seg.addTarget(self, action: #selector(bottomSegmentChanged), for: .valueChanged)
+        // 胶囊与填色跟手指：手指拖动时分段器实时上报 x，胶囊与填色一起跟着手指走（见 bottomSegmentTrackingChanged）。
+        seg.trackingXChanged = { [weak self] x in self?.bottomSegmentTrackingChanged(x) }
+        // 重拍：点已选段不发 valueChanged，故走分段器自身的 begin/endTracking
+        //（BearyHit44SegmentedControl.onRetapCurrentSegment）；此前挂在分段器上的
+        // UITapGestureRecognizer + .touchDown 快照在真机上从不触发，见该类注释。
+        seg.onRetapCurrentSegment = { [weak self] index in self?.retapBottomSegment(index) }
+        seg.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(seg)
+        bottomSegmented = seg
+        // 自绘选中胶囊（Threads 式）：与系统指示器同色同几何（宽 93、纵向 inset
+        // 约 1.5、全圆角，实测见 updateBottomFillMasks），位置与填色遮罩共用
+        // capsuleSliderX 一个驱动值；挂在分段器最底层（图标与填色覆盖层都在其上），
+        // 不拦截触摸，随栏同显隐、同位移。初帧按标称栏尺寸（288×58）摆，首布局后
+        // 由 updateBottomFillMasks 按实际 bounds 重算。
+        let capsule = UIView()
+        capsule.backgroundColor = Self.bottomSelectedTintColor
+        capsule.isUserInteractionEnabled = false
+        capsule.frame = CGRect(x: (capsuleSliderX ?? 48) - capsuleHalfWidth, y: 1.5, width: capsuleHalfWidth * 2, height: 55)
+        capsule.layer.cornerRadius = capsule.bounds.height / 2
+        seg.insertSubview(capsule, at: 0)
+        bottomCapsuleView = capsule
+        setupBottomFillOverlays()
+        seg.alpha = 0
+        seg.isUserInteractionEnabled = false
+        NSLayoutConstraint.activate([
+            seg.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            seg.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+            seg.widthAnchor.constraint(equalToConstant: 288),
+            seg.heightAnchor.constraint(equalToConstant: 58),
+        ])
+        // 开发者模式横幅（2026-11-08 新增）：36pt 橙条，平时隐藏；见 buildDevBanner。
+        buildDevBanner()
+        // P0-3：离线横幅与开发者横幅同挂点，见 buildOfflineBanner。
+        buildOfflineBanner()
+        // 时间线抽屉（空壳子）：装 child VC 并挂左边缘手势，见 installTimelineDrawerIfNeeded。
+        installTimelineDrawerIfNeeded()
+    }
+
+    /// 离线横幅（P0-3）：36pt 全宽轻条，文案“当前离线，显示缓存”，无按钮
+    ///（联网后自动重拉一次，见 BearyFeedViewController 失败首拉重试，
+    /// 不用人手点）。样式复用广场失败条（BearyFeedViewController
+    /// refreshFailedBanner）：红底 12%＋墨字 14pt，非弹框、非 toast；
+    /// 显隐只由 handleReachabilityChanged 按 isOnline 驱动，首报前不出现。
+    /// 全屏 modal（如设置页）会盖住它，与开发者横幅同口径、可接受。
+    func buildOfflineBanner() {
+        let banner = UIView()
+        banner.backgroundColor = BearyColors.alpha(BearyColors.red, 0.12)
+        banner.isHidden = true
+        banner.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(banner)
+        offlineBannerView = banner
+
+        let label = UILabel()
+        label.text = NSLocalizedString("offline.banner_showing_cached", comment: "")
+        label.font = BearyDynamicType.buttonRegularFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.ink
+        label.translatesAutoresizingMaskIntoConstraints = false
+        banner.addSubview(label)
+        banner.isAccessibilityElement = true
+        banner.accessibilityLabel = NSLocalizedString("offline.banner_showing_cached", comment: "")
+
+        let top = banner.topAnchor.constraint(equalTo: view.topAnchor, constant: view.safeAreaInsets.top + (headerVisible ? 108 : 0) + BearyDeveloperMode.shared.devBannerInset)
+        offlineBannerTopConstraint = top
+        NSLayoutConstraint.activate([
+            top,
+            banner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            banner.heightAnchor.constraint(equalToConstant: 36),
+            label.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 16),
+            label.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
+        ])
+    }
+
+    /// 离线横幅位置：顶栏显示时贴顶栏下方，收起时贴安全区顶；开发者横幅
+    /// 开着时再往下叠 36pt（与各页 devBannerInset 同值，不与橙条重叠）。
+    func updateOfflineBannerPosition(animated: Bool = false) {
+        guard let top = offlineBannerTopConstraint else { return }
+        let offset = view.safeAreaInsets.top + (headerVisible ? 108 : 0) + BearyDeveloperMode.shared.devBannerInset
+        guard top.constant != offset else { return }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                top.constant = offset
+                self.view.layoutIfNeeded()
+            }
+        } else {
+            top.constant = offset
+            view.layoutIfNeeded()
+        }
+    }
+
+    /// 离线横幅显隐（P0-3）：只由 handleReachabilityChanged 按 isOnline 驱动。
+    func setOfflineBannerVisible(_ visible: Bool) {
+        offlineBannerView?.isHidden = !visible
+    }
+
+    /// P0-3：离线横幅跟 App 级 reachability 走；广播恒在主队列发出，
+    /// 此处直接改显隐。首报前 isOnline 为 true，不误报。
+    @objc func handleReachabilityChanged(_ note: Notification) {
+        let online = note.userInfo?["isOnline"] as? Bool ?? BearyReachability.shared.isOnline
+        setOfflineBannerVisible(!online)
+    }
+
+    /// 开发者模式横幅：36pt 全宽橙条，文案「开发者模式已开启」＋「进入」按钮＋关闭 ×。
+    /// 「进入」打开开发者模式页；× 直接退出开发者模式（清模拟态、恢复外观）。
+    /// 显隐与位置由 handleDevModeChanged / setHeaderVisible / viewDidLayoutSubviews 驱动；
+    /// 全屏 modal（如设置页）会盖住它，可接受（开发者模式页内自显开关态）。
+    func buildDevBanner() {
+        let banner = UIView()
+        banner.backgroundColor = BearyColors.orange
+        banner.isHidden = !BearyDeveloperMode.shared.isEnabled
+        banner.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(banner)
+        devBannerView = banner
+
+        let label = UILabel()
+        label.text = "开发者模式已开启"
+        label.font = BearyDynamicType.buttonCompactFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.onBrand
+        label.translatesAutoresizingMaskIntoConstraints = false
+        banner.addSubview(label)
+
+        let enterButton = UIButton(type: .system)
+        enterButton.setTitle("进入", for: .normal)
+        enterButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
+        enterButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        enterButton.setTitleColor(BearyColors.onBrand, for: .normal)
+        enterButton.addTarget(self, action: #selector(devBannerEnterTapped), for: .touchUpInside)
+        enterButton.translatesAutoresizingMaskIntoConstraints = false
+        banner.addSubview(enterButton)
+
+        let closeButton = BearyHit44Button(type: .system)
+        closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
+        closeButton.tintColor = BearyColors.onBrand
+        closeButton.accessibilityLabel = "关闭开发者模式"
+        closeButton.addTarget(self, action: #selector(devBannerCloseTapped), for: .touchUpInside)
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        banner.addSubview(closeButton)
+
+        let top = banner.topAnchor.constraint(equalTo: view.topAnchor, constant: view.safeAreaInsets.top + (headerVisible ? 60 : 0))
+        devBannerTopConstraint = top
+        NSLayoutConstraint.activate([
+            top,
+            banner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            banner.heightAnchor.constraint(equalToConstant: 36),
+            label.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 16),
+            label.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
+            enterButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
+            enterButton.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
+            closeButton.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -8),
+            closeButton.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: 36),
+            closeButton.heightAnchor.constraint(equalToConstant: 36),
+        ])
+    }
+
+    /// 开发者模式变化：横幅显隐＋位置＋各页内边距同步（各页的 devBannerInset 跟总开关走）。
+    @objc func handleDevModeChanged(_ note: Notification) {
+        devBannerView?.isHidden = !BearyDeveloperMode.shared.isEnabled
+        updateDevBannerPosition()
+        updateOfflineBannerPosition()
+        applyHeaderTopInsets()
+    }
+
+
+    /// 开发者模式横幅位置：顶栏显示时贴顶栏下方，收起时贴安全区顶。
+    func updateDevBannerPosition(animated: Bool = false) {
+        guard let top = devBannerTopConstraint else { return }
+        let offset = view.safeAreaInsets.top + (headerVisible ? 60 : 0)
+        guard top.constant != offset else { return }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                top.constant = offset
+                self.view.layoutIfNeeded()
+            }
+        } else {
+            top.constant = offset
+            view.layoutIfNeeded()
+        }
+    }
+
+    @objc func devBannerEnterTapped() {
+        let vc = BearyDeveloperModeViewController()
+        vc.modalPresentationStyle = .fullScreen
+        // 全站返回手势补齐：dev banner 入口直 present、全屏 + fadeRise，
+        // 没有左边缘右滑；改走 EdgeDismiss（slide 右滑入 + 跟手 dismiss；
+        // 关闭即原路 dismiss）。对照：设置页内入口走 presentSettingsPage，
+        // 已有手势。
+        let developerModeEdgeDismiss = BearyEdgeDismissController()
+        developerModeEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = developerModeEdgeDismiss
+        self.developerModeEdgeDismiss = developerModeEdgeDismiss
+        present(vc, animated: true)
+    }
+
+    @objc func devBannerCloseTapped() {
+        BearyDeveloperMode.shared.exit(window: view.window)
+    }
+
+
+    /// L3：挂页后把栏覆盖层一次提齐——页 view 在栏之后加入会盖住栏，
+    /// 顺序须为：页 < 顶栏 < 底部渐变垫片 < 模糊衬底 < 底栏分段器。
+    /// 垫片在衬底之下，防双重模糊（2026-11-05 底部渐变改全宽后）。
+    func bringChromeToFront() {
+        if let top = topGlass { view.bringSubviewToFront(top) }
+        if let banner = devBannerView { view.bringSubviewToFront(banner) }
+        if let bottomPad = bottomFadePad { view.bringSubviewToFront(bottomPad) }
+        if let blur = bottomBlurView { view.bringSubviewToFront(blur) }
+        if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
+        // 时间线抽屉在最上层（盖住页与顶栏；关着时视图 hidden，不挡触摸）。
+        if let drawerView = timelineDrawerVC?.view { view.bringSubviewToFront(drawerView) }
+    }
+
+    /// M21：顶栏钮登录态显隐走 alpha 动画（减动效直设终值）；状态未变时不重播。
+    func setTopButtonVisible(_ button: UIButton, visible: Bool) {
+        if visible {
+            let wasHidden = button.isHidden
+            button.isHidden = false
+            syncActionsStackSpacing()
+            if UIAccessibility.isReduceMotionEnabled {
+                button.alpha = 1
+                return
+            }
+            if wasHidden { button.alpha = 0 }
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState], animations: {
+                button.alpha = 1
+            })
+        } else {
+            if button.isHidden { return }
+            if UIAccessibility.isReduceMotionEnabled {
+                button.alpha = 0
+                button.isHidden = true
+                syncActionsStackSpacing()
+                return
+            }
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState], animations: {
+                button.alpha = 0
+            }) { [weak self] _ in
+                if button.alpha == 0 {
+                    button.isHidden = true
+                    self?.syncActionsStackSpacing()
+                }
+            }
+        }
+    }
+
+    /// 顶栏操作组间距：许愿墙钮藏时 UIStackView 仍保留其两侧各 8pt 间距，
+    /// 登录→搜索会变成 16pt；藏时把登录后的间距改 0（0＋8＝8），显时恢复 8。
+    /// 登录钮藏时（已登录）登录后的间距落在组首沿、无视觉影响，故只按许愿墙钮态取值。
+    func syncActionsStackSpacing() {
+        guard let actionsStack = topActionsStack, let loginButton = loginButton else { return }
+        actionsStack.setCustomSpacing(wishWallButton?.isHidden == true ? 0 : 8, after: loginButton)
+    }
+
+    /// F5 回顶：我页/搜索页均无公开回顶方法（不编方法名），容器内 BFS 找页级滚动视图——
+    /// 页级滚动视图（Profile 的 tableView、Search 的 scrollView）均为 view 的直接子视图，
+    /// 嵌套的横向小滚动条在更深层，故 BFS 首个命中的即页级滚动视图。
+    func scrollPageToTop(_ vc: UIViewController?) {
+        guard let scrollView = pageScrollView(vc) else { return }
+        scrollView.setContentOffset(CGPoint(x: 0, y: -scrollView.contentInset.top), animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    /// 再点当前 tab 口径：页级滚动视图 offset 是否已在顶部容差（1pt）内；
+    /// 找不到滚动视图时返回 false（走回顶分支，无害 no-op）。
+    func isPageAtTop(_ vc: UIViewController?) -> Bool {
+        guard let scrollView = pageScrollView(vc) else { return false }
+        return scrollView.contentOffset.y <= -scrollView.contentInset.top + 1 // beary-lint: allow
+    }
+
+    /// F5 回顶共用：BFS 找页级滚动视图（原 scrollPageToTop 内联逻辑抽出，行为不变）。
+    func pageScrollView(_ vc: UIViewController?) -> UIScrollView? {
+        guard let root = vc?.view else { return nil }
+        var queue: [UIView] = [root]
+        var index = 0
+        while index < queue.count {
+            let candidate = queue[index]
+            index += 1
+            if let scrollView = candidate as? UIScrollView, candidate !== root {
+                return scrollView
+            }
+            queue.append(contentsOf: candidate.subviews)
+        }
+        return nil
+    }
+
+    /// 状态栏跟随系统深浅：深色 → 浅字，浅色 → 深字。
+    func updateStatusBarFromTrait() {
+        let style: UIStatusBarStyle = (traitCollection.userInterfaceStyle == .dark) ? .lightContent : .darkContent
+        if currentStatusBarStyle != style {
+            currentStatusBarStyle = style
+            setNeedsStatusBarAppearanceUpdate()
+        }
+    }
+
+    /// 22(b) Plan A：header 只在时间线出现（调用点不变：showPage 只在时间线传 true，
+    /// setBarsVisible 的 headerTarget 同样只在首页为真），显隐只改顶栏自身的
+    /// transform + alpha——显示 = 位移归零 + alpha 1，收起 = 整块上移自身高度 +
+    /// alpha 0 + 不可点。高度约束恒为安全区顶 + 60 不再动，显隐不再改各页
+    /// contentInset，动画块里不再 layoutIfNeeded：动画期间零布局，内容不跳，
+    /// 也不再有每帧改 inset 触发的重新布局开销。顶栏是覆盖层（页框本就贴
+    /// view.top），恒占位不挤页。减动效分支保留：直设终值。
+    /// 注意：本函数不再调 applyHeaderTopInsets；布局纠正（旋转/分屏/首建）
+    /// 仍走 viewDidLayoutSubviews 与各页懒建初值，各页顶距只认各自恒定态，
+    /// 真机须复核首访他页顶距是否在交叉淡入内干净收敛（见提交说明）。
+    func setHeaderVisible(_ visible: Bool, animated: Bool) {
+        headerVisible = visible
+        // 上移量取顶栏自身当前高度（布局后即安全区顶 + 60）；未布局时
+        // bounds 仍为 buildChrome 初值 60，退回安全区顶 + 60 换算。
+        let hideOffset = topGlass.bounds.height > 0 ? topGlass.bounds.height : view.safeAreaInsets.top + 60
+        let targetTransform = visible ? CGAffineTransform.identity : CGAffineTransform(translationX: 0, y: -hideOffset)
+        topGlass.isUserInteractionEnabled = visible
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+                self.topGlass.transform = targetTransform
+                self.topGlass.alpha = visible ? 1 : 0
+            })
+        } else {
+            topGlass.transform = targetTransform
+            topGlass.alpha = visible ? 1 : 0
+        }
+        // 开发者模式横幅：跟顶栏显隐走（显示时贴顶栏下方，收起时贴安全区顶）。
+        updateDevBannerPosition(animated: animated)
+        // P0-3：离线横幅位置跟顶栏显隐走（同上，另叠开发者横幅 36pt）。
+        updateOfflineBannerPosition(animated: animated)
+    }
+
+    /// 顶栏透度批：各页顶距只认各自的恒定态，与当前选中页无关——时间线恒显示态
+    /// （内容区预留顶栏 60pt），他页恒收起态 0（顶栏只在时间线出现，从不盖在他页上）。
+    /// 此前向所有已建页广播当前页的值（`visible: page == .timeline`），切页时会把正在
+    /// 淡出的离场页顶距翻掉（消息页 0→60 瞬间下移，顶栏与列表一起跳；反向首页的
+    /// contentInset 也会在淡出中塌掉 60pt）。故只在布局纠正点（旋转/分屏、开发者
+    /// 横幅开关）把各页收敛到各自恒定态；切页时只准备入场页，见 applyHeaderTopInsetForPage。
+    /// 只发已建页（常驻/已懒建），未建页在 ensure* 创建时按各自恒定态取初值。
+    /// 占位页无滚动视图、内容居中，不发内边距（其居中偏移见 BearyPlaceholderViewController）。
+    func applyHeaderTopInsets() {
+        timelineVC?.applyHeaderTopInset(visible: true)
+        profileVC?.applyHeaderTopInset(visible: false)
+        searchVC?.applyHeaderTopInset(visible: false)
+    }
+
+    /// 切页入场准备：只给入场页发一次顶距（首页显示态、他页收起态），在淡入开始前
+    /// 把它的布局定好；离场页保持原样直到淡出结束，不碰。
+    func applyHeaderTopInsetForPage(_ page: ContainerPage) {
+        switch page {
+        case .timeline: timelineVC?.applyHeaderTopInset(visible: true)
+        case .me: profileVC?.applyHeaderTopInset(visible: false)
+        case .search: searchVC?.applyHeaderTopInset(visible: false)
+        case .user: break // 占位页无滚动视图，不发内边距。
+        }
+    }
+
+
+    /// 栏显隐：动画可中断、可交互，reduced-motion 下直接设终值（与原栏动画同口径）。
+    func setBarsVisible(_ visible: Bool, animated: Bool) {
+        // 52 批：header 高度走 setHeaderVisible——时间线才显示、他页恒收起（各页 setChromeHidden(false)
+        // 强制显示调用至此即按新规则收敛：他页只恢复底栏分段器，不恢复 header；
+        // A1-1（搜索回首页不打断顶栏动画）：若再以 animated:false 调 setHeaderVisible，
+        // 会立即 layoutIfNeeded 把 showPage 刚启动的 0.26s 顶栏动画首帧硬切到终态；
+        // 目标与当前 headerVisible 一致时跳过（动画继续走完），底栏恢复仍按原口径走。
+        let headerTarget = visible && currentPage == .timeline
+        if headerTarget != headerVisible {
+            setHeaderVisible(headerTarget, animated: animated)
+        }
+        let applyBars = {
+            if let seg = self.bottomSegmented {
+                seg.alpha = visible ? 1 : 0
+                seg.accessibilityElementsHidden = !visible
+                seg.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
+            }
+            self.bottomBlurView?.alpha = visible ? 1 : 0
+            self.bottomBlurView?.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
+            self.bottomFadePad?.alpha = visible ? 1 : 0
+            self.bottomFadePad?.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
+        }
+        if !animated || UIAccessibility.isReduceMotionEnabled {
+            applyBars()
+        } else {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: applyBars)
+        }
+        bottomSegmented?.isUserInteractionEnabled = visible
+        // 模糊衬底永不参与触摸（isUserInteractionEnabled 恒 false），不在此同步，
+        // 否则衬底会在显示时吞掉下方内容的触摸。
+    }
+
+
+    /// 栏显隐容器 API（清单第 2 项容器侧）：时间线／个人主页的滚动回调调此方法；
+    /// 52 批：hidden=false 时底栏分段器恢复，header 只在时间线恢复（他页恒收起）；hidden=true 时 header 高度塌掉 + 底栏藏起。
+    func setChromeHidden(_ hidden: Bool, animated: Bool) { setBarsVisible(!hidden, animated: animated) }
+
+    /// 登录态 → 顶栏：已登录藏登录钮；未登录反之。
+    /// 许愿墙钮不分登录态，只看 wishwall 远程开关（网页匿名，不走 Plus 门）。
+    /// M21：显隐走 alpha 动画（setTopButtonVisible，减动效直设终值）。
+    func applyLoginState(_ user: MeUser?) {
+        // G26：登录态未知（网络失败）时保持旧顶栏，不按未登录渲染。
+        // 401 与显式退出都会先清 authUnknown，故此守卫不影响真实登出/过期路径。
+        if user == nil && SessionManager.shared.authUnknown { return }
+        setTopButtonVisible(loginButton, visible: user == nil)
+        // 许愿墙入口不走登录与 Plus 门（网页匿名，见 #3045）：只看 wishwall 远程开关；
+        // 关掉时钮隐藏，点按拦截仍在 presentWishWall 兜底。
+        setTopButtonVisible(wishWallButton, visible: !BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall))
+        // 本地免登（2026-12-07 Li 定）：搜索搜自己的本地日记，不登录也能用，
+        // 顶栏搜索入口常显；authUnknown 守卫在上方已拦住未证实态，冷启动不闪隐。
+        setTopButtonVisible(searchButton, visible: true)
+        if user == nil {
+            // 审计 P0-1：退出后清拉黑缓存（防漏到下个账号；下次登录时 refresh 重拉）。
+            BearyBlockedStore.clear()
+            return
+        }
+        // 审计 P0-1：登录后拉全量拉黑表，供详情/主页入口同步比对（点按路径不发网络）。
+        BearyBlockedStore.refresh()
+    }
+
+    @objc func didTapLogo() { showPage(.timeline) }
+    // 顶栏入口：登录弹原生登录页，搜索走 tab 页；许愿墙弹原生许愿墙页（见 presentWishWall）。
+    @objc func didTapLogin() { presentLogin() }
+    @objc func didTapSearch() { showPage(.search) }
+    @objc func didTapWishWall() { presentWishWall() }
+
+    @objc func didTapTimeline() { navigator.goTab("timeline") }
+    @objc func didTapMe() { navigator.goTab("me") }
+    /// 底栏中间段“＋”：写日记动作入口（Li 2026-12-06 定 3 段：时间线／＋／我的）。
+    /// 不是一页：点按直接开编辑器（与旧 FAB 同去向：音效＋presentComposer 内含登录门），
+    /// 不改 currentPage、不留选中态；分段器选段随即由 updateTabSelection 恢复到当前页。
+    func didTapCompose() {
+        BearySoundPlayer.play(.fabPop)
+        presentComposer()
+    }
+
+    /// 底栏分段切换：只在选段变化时触发（点已选段不触发）；中间段是写日记动作
+    /// 不切页（见 bottomSegmentChanged 内注释），其余两段沿用旧钮的导航调用。
+    @objc func bottomSegmentChanged() {
+        let selected = bottomSegmented.selectedSegmentIndex
+        // 中间段是动作不是页：开编辑器，选段与滑块恢复到当前页，不留选中态。
+        if selected == 1 {
+            updateTabSelection()
+            didTapCompose()
+            return
+        }
+        animateCapsuleFill(to: selected == UISegmentedControl.noSegment ? nil : selected)
+        switch selected {
+        case 0: didTapTimeline()
+        case 2: didTapMe()
+        default: break
+        }
+    }
+
+
+    /// 底栏读屏代理点按：与点分段器同路——切段走 valueChanged，点已选段走重拍。
+    func activateBottomSegment(_ index: Int) {
+        guard let seg = bottomSegmented else { return }
+        // 中间段是动作不是页：读屏点按直接开编辑器，不改选段。
+        if index == 1 {
+            didTapCompose()
+            return
+        }
+        if seg.selectedSegmentIndex == index {
+            switch index {
+            case 0: didTapTimeline()
+            case 2: didTapMe()
+            default: break
+            }
+        } else {
+            seg.selectedSegmentIndex = index
+            bottomSegmentChanged()
+        }
+    }
+
+    /// 底栏重拍：点已选段（valueChanged 不发）回顶／刷新，入口见
+    /// BearyHit44SegmentedControl.onRetapCurrentSegment；切段时不触发，
+    /// 切换只由 valueChanged 处理一次。重拍路径与旧钮完全一致
+    ///（didTap* → showPage/goTab 的重拍分支：回顶再刷新）。
+    func retapBottomSegment(_ index: Int) {
+        // W6：重拍（点已选段）补 .light；切段时本分支不触发，不与上条重叠。
+        BearyHaptics.press()
+        switch index {
+        case 0: didTapTimeline()
+        case 1: didTapCompose()
+        case 2: didTapMe()
+        default: break
+        }
+    }
+
+    // F4 深链入口（SceneDelegate 调用）：BearyRoute.parse 命中则 navigator.open，
+    // 未命中返回 false 由调用方走旧桥。parse 签名见 BearyNavigator.swift（static func parse(url: URL) -> BearyRoute?）。
+    func handleDeepLink(url: URL) -> Bool {
+        guard let route = BearyRoute.parse(url: url) else { return false }
+        navigator.open(route)
+        return true
+    }
+
+    /// 第 25 轮 60：本地通知点按落点（BearyLocalNotifications 的 delegate 回调）。
+    /// 账号已在 delegate 侧校验；单篇仍走 gotoEntry 的拉取＋可见性门。
+    func openLocalNotificationTarget(_ target: BearyLocalNotifications.NotificationTarget) {
+        switch target {
+        case .dailyReminder:
+            navigator.open(.editor)
+        case .entry(let entryId):
+            navigator.open(.entry(entryId))
+        case .pastDay:
+            navigator.open(.profile)
+        case .trash:
+            presentTrash()
+        }
+    }
+}

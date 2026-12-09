@@ -49,6 +49,18 @@
 		59C6778EEFAEC6629770AD96 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 59B3786A24FEFF632E1621F3 /* WebKit.framework */; };
 		9F64B84E58D114FEDA76ED6E /* XCTest.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1184567EDCC8BB2976BDBED4 /* XCTest.framework */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
+		09F5BB868E798DB5544CB706 /* BearyChromeTopBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 939B19BFAEC567605B2505D3 /* BearyChromeTopBar.swift */; };
+		2C04CF954379DBD1D2AAED80 /* BearyChromeBottomBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 843BA59AC106CD79182076E4 /* BearyChromeBottomBar.swift */; };
+		AB6F72B4957676B2DCB778CF /* BearyChromeLaunchVeil.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7BC21FADDFECA758A8A328 /* BearyChromeLaunchVeil.swift */; };
+		458FDB4C9DDB6A76E01171AB /* BearyChromePages.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1DB58155B1DF7EACA1DE230 /* BearyChromePages.swift */; };
+		062016D7D331F60BE3F6E928 /* BearyChromeLoginGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABF7164CBB8A2DD98CD9B40E /* BearyChromeLoginGate.swift */; };
+		EE827847F4E2BEED4F452DA2 /* BearyChromePostRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D36D1DD10DFB8988101DDE2F /* BearyChromePostRegistration.swift */; };
+		4CEA19CC41CE827618787919 /* BearyChromeEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84BD29FC13C2C14A1DB761E4 /* BearyChromeEntry.swift */; };
+		0C657761A5099ABA2CE88648 /* BearyChromeDrawer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5394624F93CE9333F7770C54 /* BearyChromeDrawer.swift */; };
+		16760474DC8B24F3B99FA6DC /* BearyChromeDelegates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C6E6E6053FECB14B422DC76 /* BearyChromeDelegates.swift */; };
+		AEACE720C87A35E7A946968B /* BearyComposerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21D4C8160C98030C47E35D2D /* BearyComposerSheet.swift */; };
+		F8AC4C641D060BF1A488B122 /* BearyFadeRise.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95BC02C4446BEC1F9B4EA8FC /* BearyFadeRise.swift */; };
+		4648B06B6E087BEC09040828 /* BearyChromeDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B751A25E1F47AA44A2CF04B /* BearyChromeDiagnostics.swift */; };
 		FCE851521BDA875B32CD7A84 /* BearyNavigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86D18B2BF4591827760F0894 /* BearyNavigator.swift */; };
 		0A5C1A516A0841A9DBC6A722 /* SessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB603D97ED6DBB5EB3F8E3B8 /* SessionManager.swift */; };
 		6C0B3118064804F9010301DD /* BearyAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = AECBDBF45A4EEB200061613F /* BearyAPI.swift */; };
@@ -902,6 +914,18 @@
 		59B3786A24FEFF632E1621F3 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = WebKit.framework; sourceTree = SDKROOT; };
 		1184567EDCC8BB2976BDBED4 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = XCTest.framework; sourceTree = SDKROOT; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		939B19BFAEC567605B2505D3 /* BearyChromeTopBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeTopBar.swift; sourceTree = "<group>"; };
+		843BA59AC106CD79182076E4 /* BearyChromeBottomBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeBottomBar.swift; sourceTree = "<group>"; };
+		CA7BC21FADDFECA758A8A328 /* BearyChromeLaunchVeil.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeLaunchVeil.swift; sourceTree = "<group>"; };
+		D1DB58155B1DF7EACA1DE230 /* BearyChromePages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromePages.swift; sourceTree = "<group>"; };
+		ABF7164CBB8A2DD98CD9B40E /* BearyChromeLoginGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeLoginGate.swift; sourceTree = "<group>"; };
+		D36D1DD10DFB8988101DDE2F /* BearyChromePostRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromePostRegistration.swift; sourceTree = "<group>"; };
+		84BD29FC13C2C14A1DB761E4 /* BearyChromeEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeEntry.swift; sourceTree = "<group>"; };
+		5394624F93CE9333F7770C54 /* BearyChromeDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeDrawer.swift; sourceTree = "<group>"; };
+		6C6E6E6053FECB14B422DC76 /* BearyChromeDelegates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeDelegates.swift; sourceTree = "<group>"; };
+		21D4C8160C98030C47E35D2D /* BearyComposerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerSheet.swift; sourceTree = "<group>"; };
+		95BC02C4446BEC1F9B4EA8FC /* BearyFadeRise.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyFadeRise.swift; sourceTree = "<group>"; };
+		9B751A25E1F47AA44A2CF04B /* BearyChromeDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChromeDiagnostics.swift; sourceTree = "<group>"; };
 		86D18B2BF4591827760F0894 /* BearyNavigator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyNavigator.swift; sourceTree = "<group>"; };
 		EB603D97ED6DBB5EB3F8E3B8 /* SessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionManager.swift; sourceTree = "<group>"; };
 		AECBDBF45A4EEB200061613F /* BearyAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAPI.swift; sourceTree = "<group>"; };
@@ -1756,6 +1780,18 @@
 				5F509C857697461EBD1A11F9 /* BearyEntryImageViewerViewController.swift */,
 				63F0D2A36DBF483901F63C49 /* BearySampleDiaries.swift */,
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
+				939B19BFAEC567605B2505D3 /* BearyChromeTopBar.swift */,
+				843BA59AC106CD79182076E4 /* BearyChromeBottomBar.swift */,
+				CA7BC21FADDFECA758A8A328 /* BearyChromeLaunchVeil.swift */,
+				D1DB58155B1DF7EACA1DE230 /* BearyChromePages.swift */,
+				ABF7164CBB8A2DD98CD9B40E /* BearyChromeLoginGate.swift */,
+				D36D1DD10DFB8988101DDE2F /* BearyChromePostRegistration.swift */,
+				84BD29FC13C2C14A1DB761E4 /* BearyChromeEntry.swift */,
+				5394624F93CE9333F7770C54 /* BearyChromeDrawer.swift */,
+				6C6E6E6053FECB14B422DC76 /* BearyChromeDelegates.swift */,
+				21D4C8160C98030C47E35D2D /* BearyComposerSheet.swift */,
+				95BC02C4446BEC1F9B4EA8FC /* BearyFadeRise.swift */,
+				9B751A25E1F47AA44A2CF04B /* BearyChromeDiagnostics.swift */,
 				86D18B2BF4591827760F0894 /* BearyNavigator.swift */,
 				EB603D97ED6DBB5EB3F8E3B8 /* SessionManager.swift */,
 				AECBDBF45A4EEB200061613F /* BearyAPI.swift */,
@@ -3318,6 +3354,18 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				BA3F5E5D71FCD1DE5EC32EC8 /* BearySampleDiaries.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
+				09F5BB868E798DB5544CB706 /* BearyChromeTopBar.swift in Sources */,
+				2C04CF954379DBD1D2AAED80 /* BearyChromeBottomBar.swift in Sources */,
+				AB6F72B4957676B2DCB778CF /* BearyChromeLaunchVeil.swift in Sources */,
+				458FDB4C9DDB6A76E01171AB /* BearyChromePages.swift in Sources */,
+				062016D7D331F60BE3F6E928 /* BearyChromeLoginGate.swift in Sources */,
+				EE827847F4E2BEED4F452DA2 /* BearyChromePostRegistration.swift in Sources */,
+				4CEA19CC41CE827618787919 /* BearyChromeEntry.swift in Sources */,
+				0C657761A5099ABA2CE88648 /* BearyChromeDrawer.swift in Sources */,
+				16760474DC8B24F3B99FA6DC /* BearyChromeDelegates.swift in Sources */,
+				AEACE720C87A35E7A946968B /* BearyComposerSheet.swift in Sources */,
+				F8AC4C641D060BF1A488B122 /* BearyFadeRise.swift in Sources */,
+				4648B06B6E087BEC09040828 /* BearyChromeDiagnostics.swift in Sources */,
 				FCE851521BDA875B32CD7A84 /* BearyNavigator.swift in Sources */,
 				0A5C1A516A0841A9DBC6A722 /* SessionManager.swift in Sources */,
 				6C0B3118064804F9010301DD /* BearyAPI.swift in Sources */,
