@@ -69,6 +69,17 @@
 		D99C0BBD0E6CC4F987463C74 /* BearyDiaryAttachmentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81C74BBD7F1C71273D230C4F /* BearyDiaryAttachmentsTests.swift */; };
 		6478C2F11C1A6DE7BC97B3BA /* BearyCoreTestHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34930AFD7C1E2A5DDE9C7F10 /* BearyCoreTestHelpers.swift */; };
 		18A6452B1F1FB1587C13CB37 /* BearyComposerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77AD3CB98561B2E60A48412C /* BearyComposerViewController.swift */; };
+		5F5A2F3EE1AE3219B50BD35F /* BearyComposerTitle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 119F1F955D027F0BAB57D689 /* BearyComposerTitle.swift */; };
+		AC506743D6BD668540883DFB /* BearyComposerLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92899A17970C5DED7FDAA31 /* BearyComposerLayout.swift */; };
+		A006CC1A57F4469F4B5DF721 /* BearyComposerQuote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A3D07E399BAF64DDF9EC5D6 /* BearyComposerQuote.swift */; };
+		ADA7E0AC363E1EC064DA1837 /* BearyComposerMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DAECBE566623A7FCC28604C /* BearyComposerMedia.swift */; };
+		87A5F7319EC25CBC859D996E /* BearyComposerToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1A2ABA53DFD6C981B2C8A31 /* BearyComposerToolbar.swift */; };
+		DDE5C4C8BAB9D0E33DDD62BE /* BearyComposerText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C50F2B2BAE81A67FC122262 /* BearyComposerText.swift */; };
+		475EC65917AC743FE1DD0271 /* BearyComposerCrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1518BD9018DBE00E519D768 /* BearyComposerCrop.swift */; };
+		0EC6327F37E62966D887282D /* BearyComposerDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13C8EE1B50BA2CD8E3CBD67C /* BearyComposerDraft.swift */; };
+		3035B4693A6BAE2EB2CEF719 /* BearyComposerPublish.swift in Sources */ = {isa = PBXBuildFile; fileRef = E17EC6851D0B589A9516768D /* BearyComposerPublish.swift */; };
+		8D240DBA5256B429ED6F07F2 /* BearyComposerKeyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7929E4EE3CA11B17D6BD324D /* BearyComposerKeyboard.swift */; };
+		FF6449531BA5B5812B3A4F93 /* BearyComposerItems.swift in Sources */ = {isa = PBXBuildFile; fileRef = D95D3461235A7CEC90750B8D /* BearyComposerItems.swift */; };
 		A46569900EDF7A6299450A3E /* BearyDraftFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55657C85F900B6AAC4EBF6D1 /* BearyDraftFiles.swift */; };
 		6D2ED5E7396A8DD4C0A20632 /* BearyDiaryAttachments.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB92E138EA6FF0A2E5EE6ACB /* BearyDiaryAttachments.swift */; };
 		CDEA4F8096EE68D320D6B2FC /* BearyEntrySync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93AA4EE6DE8A068A6BC825BB /* BearyEntrySync.swift */; };
@@ -888,6 +899,17 @@
 		34930AFD7C1E2A5DDE9C7F10 /* BearyCoreTestHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCoreTestHelpers.swift; sourceTree = "<group>"; };
 		70360B71AA82341659B32CAD /* BearyLANSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLANSyncTests.swift; sourceTree = "<group>"; };
 		77AD3CB98561B2E60A48412C /* BearyComposerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerViewController.swift; sourceTree = "<group>"; };
+		119F1F955D027F0BAB57D689 /* BearyComposerTitle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerTitle.swift; sourceTree = "<group>"; };
+		E92899A17970C5DED7FDAA31 /* BearyComposerLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerLayout.swift; sourceTree = "<group>"; };
+		5A3D07E399BAF64DDF9EC5D6 /* BearyComposerQuote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerQuote.swift; sourceTree = "<group>"; };
+		6DAECBE566623A7FCC28604C /* BearyComposerMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerMedia.swift; sourceTree = "<group>"; };
+		B1A2ABA53DFD6C981B2C8A31 /* BearyComposerToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerToolbar.swift; sourceTree = "<group>"; };
+		8C50F2B2BAE81A67FC122262 /* BearyComposerText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerText.swift; sourceTree = "<group>"; };
+		C1518BD9018DBE00E519D768 /* BearyComposerCrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerCrop.swift; sourceTree = "<group>"; };
+		13C8EE1B50BA2CD8E3CBD67C /* BearyComposerDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerDraft.swift; sourceTree = "<group>"; };
+		E17EC6851D0B589A9516768D /* BearyComposerPublish.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerPublish.swift; sourceTree = "<group>"; };
+		7929E4EE3CA11B17D6BD324D /* BearyComposerKeyboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerKeyboard.swift; sourceTree = "<group>"; };
+		D95D3461235A7CEC90750B8D /* BearyComposerItems.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerItems.swift; sourceTree = "<group>"; };
 		55657C85F900B6AAC4EBF6D1 /* BearyDraftFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDraftFiles.swift; sourceTree = "<group>"; };
 		DB92E138EA6FF0A2E5EE6ACB /* BearyDiaryAttachments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryAttachments.swift; sourceTree = "<group>"; };
 		93AA4EE6DE8A068A6BC825BB /* BearyEntrySync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntrySync.swift; sourceTree = "<group>"; };
@@ -1700,6 +1722,17 @@
 				A100020ADC8E74B08CDBAE83 /* BearyPublishCenter.swift */,
 				0A68AB24CC8441039D8A909D /* BearyServerErrorMessages.swift */,
 				77AD3CB98561B2E60A48412C /* BearyComposerViewController.swift */,
+				119F1F955D027F0BAB57D689 /* BearyComposerTitle.swift */,
+				E92899A17970C5DED7FDAA31 /* BearyComposerLayout.swift */,
+				5A3D07E399BAF64DDF9EC5D6 /* BearyComposerQuote.swift */,
+				6DAECBE566623A7FCC28604C /* BearyComposerMedia.swift */,
+				B1A2ABA53DFD6C981B2C8A31 /* BearyComposerToolbar.swift */,
+				8C50F2B2BAE81A67FC122262 /* BearyComposerText.swift */,
+				C1518BD9018DBE00E519D768 /* BearyComposerCrop.swift */,
+				13C8EE1B50BA2CD8E3CBD67C /* BearyComposerDraft.swift */,
+				E17EC6851D0B589A9516768D /* BearyComposerPublish.swift */,
+				7929E4EE3CA11B17D6BD324D /* BearyComposerKeyboard.swift */,
+				D95D3461235A7CEC90750B8D /* BearyComposerItems.swift */,
 				55657C85F900B6AAC4EBF6D1 /* BearyDraftFiles.swift */,
 				DB92E138EA6FF0A2E5EE6ACB /* BearyDiaryAttachments.swift */,
 				93AA4EE6DE8A068A6BC825BB /* BearyEntrySync.swift */,
@@ -3225,6 +3258,17 @@
 				32D5C6A6B80973A6B4C90DE6 /* BearyPublishCenter.swift in Sources */,
 				782ECBF103174CE5A52A9CDC /* BearyServerErrorMessages.swift in Sources */,
 				18A6452B1F1FB1587C13CB37 /* BearyComposerViewController.swift in Sources */,
+				5F5A2F3EE1AE3219B50BD35F /* BearyComposerTitle.swift in Sources */,
+				AC506743D6BD668540883DFB /* BearyComposerLayout.swift in Sources */,
+				A006CC1A57F4469F4B5DF721 /* BearyComposerQuote.swift in Sources */,
+				ADA7E0AC363E1EC064DA1837 /* BearyComposerMedia.swift in Sources */,
+				87A5F7319EC25CBC859D996E /* BearyComposerToolbar.swift in Sources */,
+				DDE5C4C8BAB9D0E33DDD62BE /* BearyComposerText.swift in Sources */,
+				475EC65917AC743FE1DD0271 /* BearyComposerCrop.swift in Sources */,
+				0EC6327F37E62966D887282D /* BearyComposerDraft.swift in Sources */,
+				3035B4693A6BAE2EB2CEF719 /* BearyComposerPublish.swift in Sources */,
+				8D240DBA5256B429ED6F07F2 /* BearyComposerKeyboard.swift in Sources */,
+				FF6449531BA5B5812B3A4F93 /* BearyComposerItems.swift in Sources */,
 				A46569900EDF7A6299450A3E /* BearyDraftFiles.swift in Sources */,
 				87E86C3E35EC2241301ED6BD /* BearyDiaryAttachments.swift in Sources */,
 				CDEA4F8096EE68D320D6B2FC /* BearyEntrySync.swift in Sources */,

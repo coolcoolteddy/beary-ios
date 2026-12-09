@@ -1,0 +1,1093 @@
+import UIKit
+import CoreLocation
+import Photos
+import PhotosUI
+import UniformTypeIdentifiers
+import CoreText
+
+// O-2 拆分：编辑器引用（自 BearyComposerViewController.swift 纯搬移，零行为变化）
+
+extension BearyComposerViewController {
+
+    // MARK: - 引用 lite 卡（网页 diaryCardLite：头像 40 + 名 + 正文 + 图片 +
+
+
+
+
+
+
+    // 外层 ×（fixall-composer：卡已复用共享卡，× 在 wrap 层）；
+    // 编辑模式引用可改可删，× 同样显示）
+
+    func buildQuoteSection() {
+        quoteSection.axis = .vertical
+        quoteSection.spacing = 0
+        // 2-4+8-10：引用区复用共享 BearyQuoteCardView，自绘卡（圆角 14 单线框、
+        // 正文 16.5、日期 14、图条高 118）已删；字号 13.5 / 图高 42 / 圆角 8 /
+        // 左 3pt 线 / surface2 底随共享卡走。头像/名不加回（lite 卡去头像名口径不变）。
+        // 移除钮作为外层叠加：放在 wrap 层、不进共享卡内部；编辑模式引用仍可删
+        // （PUT 清 quote_id，见 didTapRemoveQuote），引用面板入口在编辑态仍锁定
+        // （见工具栏守卫），不动。位置注意：共享卡日期在行内右上角，若 × 叠在卡内
+        // 右上（原自绘卡 top 8 / right 8）会压住日期尾字，故卡右缩 36（钮宽 28 + 间隙 8），
+        // × 落在卡右侧条带、仍顶右对齐，卡内日期/正文/图条零遮挡。
+        // 编辑器内引用卡不导航：卡本身交互关闭（onTapped/onRetryTapped 均不接），
+        // 移除钮是 wrap 的兄弟视图，故关卡交互不影响移除点按。
+        quoteCard.isUserInteractionEnabled = false
+        quoteCardRemoveButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 15), for: .normal)
+        quoteCardRemoveButton.tintColor = BearyColors.gray
+        quoteCardRemoveButton.addTarget(self, action: #selector(didTapRemoveQuote), for: .touchUpInside)
+        quoteCardRemoveButton.bearyAddPressFeedback()
+        for v in [quoteSection, quoteCardWrap, quoteCard, quoteCardRemoveButton, quoteDeletedRow, quoteDeletedLabel, quoteDeletedRemoveButton, quoteUnavailableRow, quoteUnavailableLabel, quoteUnavailableRemoveButton, quoteFetchFailedRow, quoteFetchFailedLabel, quoteFetchFailedRetryButton] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+        }
+        // 已删态行（恢复用）：灰字 + “移除”钮，默认隐藏；见 refreshQuoteSection。
+        quoteDeletedRow.axis = .horizontal
+        quoteDeletedRow.spacing = 8
+        quoteDeletedRow.alignment = .center
+        quoteDeletedRow.isLayoutMarginsRelativeArrangement = true
+        quoteDeletedRow.layoutMargins = UIEdgeInsets(top: 16, left: 2, bottom: 14, right: 2)
+        quoteDeletedLabel.text = BearyRepeatedCopy.quotedEntryDeleted
+        quoteDeletedLabel.font = BearyDynamicType.secondaryFont()
+        quoteDeletedLabel.adjustsFontForContentSizeCategory = true
+        quoteDeletedLabel.textColor = BearyColors.gray
+        quoteDeletedRemoveButton.setTitle("移除", for: .normal)
+        quoteDeletedRemoveButton.setTitleColor(BearyColors.ink, for: .normal)
+        // 按钮普查：裸 13pt 改 scaledFont，跟随系统字号。
+        quoteDeletedRemoveButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        quoteDeletedRemoveButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        quoteDeletedRemoveButton.addTarget(self, action: #selector(didTapRemoveQuote), for: .touchUpInside)
+        quoteDeletedRemoveButton.bearyAddPressFeedback()
+        quoteDeletedRow.addArrangedSubview(quoteDeletedLabel)
+        let deletedSpacer = UIView()
+        quoteDeletedRow.addArrangedSubview(deletedSpacer)
+        quoteDeletedRow.addArrangedSubview(quoteDeletedRemoveButton)
+        quoteDeletedRow.isHidden = true
+        // 暂时看不到行（B6，已删行同款布局）：灰字 + “移除”钮，默认隐藏；见 refreshQuoteSection。
+        quoteUnavailableRow.axis = .horizontal
+        quoteUnavailableRow.spacing = 8
+        quoteUnavailableRow.alignment = .center
+        quoteUnavailableRow.isLayoutMarginsRelativeArrangement = true
+        quoteUnavailableRow.layoutMargins = UIEdgeInsets(top: 16, left: 2, bottom: 14, right: 2)
+        quoteUnavailableLabel.text = "引用的日记暂时看不到"
+        quoteUnavailableLabel.font = BearyDynamicType.secondaryFont()
+        quoteUnavailableLabel.adjustsFontForContentSizeCategory = true
+        quoteUnavailableLabel.textColor = BearyColors.gray
+        quoteUnavailableRemoveButton.setTitle("移除", for: .normal)
+        quoteUnavailableRemoveButton.setTitleColor(BearyColors.ink, for: .normal)
+        quoteUnavailableRemoveButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
+        quoteUnavailableRemoveButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        quoteUnavailableRemoveButton.addTarget(self, action: #selector(didTapRemoveQuote), for: .touchUpInside)
+        quoteUnavailableRemoveButton.bearyAddPressFeedback()
+        quoteUnavailableRow.addArrangedSubview(quoteUnavailableLabel)
+        let unavailableSpacer = UIView()
+        quoteUnavailableRow.addArrangedSubview(unavailableSpacer)
+        quoteUnavailableRow.addArrangedSubview(quoteUnavailableRemoveButton)
+        quoteUnavailableRow.isHidden = true
+        // 补拉失败行（已删行同款布局）：灰字 + “重试”钮，默认隐藏；见 refreshQuoteSection。
+        quoteFetchFailedRow.axis = .horizontal
+        quoteFetchFailedRow.spacing = 8
+        quoteFetchFailedRow.alignment = .center
+        quoteFetchFailedRow.isLayoutMarginsRelativeArrangement = true
+        quoteFetchFailedRow.layoutMargins = UIEdgeInsets(top: 16, left: 2, bottom: 14, right: 2)
+        quoteFetchFailedLabel.text = "引用的日记加载失败"
+        quoteFetchFailedLabel.font = BearyDynamicType.secondaryFont()
+        quoteFetchFailedLabel.adjustsFontForContentSizeCategory = true
+        quoteFetchFailedLabel.textColor = BearyColors.gray
+        quoteFetchFailedRetryButton.setTitle("重试", for: .normal)
+        quoteFetchFailedRetryButton.setTitleColor(BearyColors.ink, for: .normal)
+        quoteFetchFailedRetryButton.titleLabel?.font = UIFont.systemFont(ofSize: 13)
+        quoteFetchFailedRetryButton.addTarget(self, action: #selector(didTapRetryEditQuoteFetch), for: .touchUpInside)
+        quoteFetchFailedRetryButton.bearyAddPressFeedback()
+        quoteFetchFailedRow.addArrangedSubview(quoteFetchFailedLabel)
+        let fetchFailedSpacer = UIView()
+        quoteFetchFailedRow.addArrangedSubview(fetchFailedSpacer)
+        quoteFetchFailedRow.addArrangedSubview(quoteFetchFailedRetryButton)
+        quoteFetchFailedRow.isHidden = true
+        // 引用区放图片块后面（2026-11-27 Li 定：图片是自己的内容在前，引用是外部的在后，
+        // 与发布后卡片顺序一致——卡片栈：标题、正文、图片、九宫格、引用卡、定位、标签）。
+        // 改以图片块定位插入点，不依赖固定下标；图片块不在栈内时兜底追加。
+        if let imageIndex = contentStack.arrangedSubviews.firstIndex(of: imageScrollView) {
+            contentStack.insertArrangedSubview(quoteSection, at: imageIndex + 1)
+        } else {
+            contentStack.addArrangedSubview(quoteSection)
+        }
+        quoteSection.addArrangedSubview(quoteCardWrap)
+        quoteSection.addArrangedSubview(quoteDeletedRow)
+        quoteSection.addArrangedSubview(quoteUnavailableRow)
+        quoteSection.addArrangedSubview(quoteFetchFailedRow)
+        quoteCardWrap.addSubview(quoteCard)
+        quoteCardWrap.addSubview(quoteCardRemoveButton)
+        NSLayoutConstraint.activate([
+            quoteCard.topAnchor.constraint(equalTo: quoteCardWrap.topAnchor),
+            quoteCard.leadingAnchor.constraint(equalTo: quoteCardWrap.leadingAnchor),
+            // 卡右缩 36 给外层移除钮留条带（见上注：卡内叠 × 会压日期），钮仍顶右。
+            quoteCard.trailingAnchor.constraint(equalTo: quoteCardWrap.trailingAnchor, constant: -36),
+            quoteCard.bottomAnchor.constraint(equalTo: quoteCardWrap.bottomAnchor),
+            quoteCardRemoveButton.topAnchor.constraint(equalTo: quoteCardWrap.topAnchor, constant: 8),
+            quoteCardRemoveButton.trailingAnchor.constraint(equalTo: quoteCardWrap.trailingAnchor, constant: -8),
+            quoteCardRemoveButton.widthAnchor.constraint(equalToConstant: 28),
+            quoteCardRemoveButton.heightAnchor.constraint(equalToConstant: 28),
+        ])
+        refreshQuoteSection()
+        // 卡片在标题与正文之间：卡后留 12pt（与正文后间距同节奏），不贴正文。
+        contentStack.setCustomSpacing(12, after: quoteSection)
+    }
+
+    /// 引用区状态：stack 内的隐藏项高塌掉，但区后自定义间距不塌（见函数内 defer），
+    /// 空区时须把间距归 0，否则正文被多顶下 12pt（2026-11-22 纵向位置修）。
+    /// 新建未选 → 挑按钮；新建已选 → 共享卡 + 右上 15px ×（网页 quoteChipX 口径，点即清除引用）；
+    /// 编辑 → 锁定的共享卡（面板入口锁定，× 仍可删）或都不显示。
+    /// 共享卡口径变化（相对原自绘卡）：正文 13.5 且最多 3 行（原不限行 16.5）、
+    /// 图条 42（原 118）、日期走共享卡 feedTimeString（原 BearyText.timeString）。
+    func refreshQuoteSection() {
+        // 2026-11-22 纵向位置修（问题 A）：引用区插在图片块后面（见 buildQuoteSection），
+        // 无引用时四行全藏、区高塌为 0，但 setCustomSpacing(12, after: quoteSection) 的 12pt
+        // 仍照算——UIStackView 里塌掉的 arranged 子项两侧间距照算，下面的内容被多顶下 12pt
+        // （旧位置 134 实测：标题分隔线→正文首行 36pt，设计值约 24pt）。
+        // 故区空时间距归 0、有内容时才留 12；defer 使四条返回路径都走同一口径。
+        defer {
+            let sectionVisible = !quoteCardWrap.isHidden || !quoteDeletedRow.isHidden || !quoteUnavailableRow.isHidden || !quoteFetchFailedRow.isHidden
+            contentStack.setCustomSpacing(sectionVisible ? 12 : 0, after: quoteSection)
+            // 引用卡/状态行显隐改内容栈高（选引用、清引用、删引用、验权回包都走这里）：
+            // 正文高按旧 othersHeight 滞留，底部留空；defer 使四条返回路径都重算。
+            updateTextViewHeight()
+        }
+        let quote = isEditMode ? lockedQuote : selectedQuote
+        // C6：编辑模式引用可改可删（有引用露共享卡 + ×，无引用则本区塌掉）；
+        // 引用改走工具栏引用钮；@ 改走工具栏 @ 钮。
+        guard let shown = quote else {
+            quoteCardWrap.isHidden = true
+            quoteDeletedRow.isHidden = true
+            quoteUnavailableRow.isHidden = true
+            // 补拉失败态（lockedQuote 尚未回填）才露失败行；在途时暂隐防重复点按，
+            // 非失败态（新建未选 / 编辑已删引用已清）本行塌掉不留空位。
+            quoteFetchFailedRow.isHidden = !(editQuoteFetchFailed && !editQuoteFetchInFlight)
+            updatePreferredContentSize()
+            return
+        }
+        if shown.isDeleted {
+            // 已删态：不画共享卡（无作者/正文/图片可信），只留灰字行 + “移除”钮；
+            // 已删引用仍占槽位（清除后才可经工具栏引用钮再选）。
+            quoteCardWrap.isHidden = true
+            quoteDeletedRow.isHidden = false
+            quoteFetchFailedRow.isHidden = true
+            quoteUnavailableRow.isHidden = true
+            updatePreferredContentSize()
+            return
+        }
+        if shown.isUnavailable || shown.isPendingVerification {
+            // B6 暂时看不到 / 审计 26-2 未验权占位：不画共享卡（旧预览正文/缩略图
+            // 不渲染），只留灰字行 + “移除”钮；isUnavailable 是旧预览已清，
+            // isPendingVerification 是快照未验权（旧正文/缩略图在内存里、验权
+            // 通过前不显示，验权失败也不误判丢失）；两种态引用 ID 都仍占槽位
+            // （清除后才可经工具栏引用钮再选；下次恢复重新校验，可恢复）。
+            quoteCardWrap.isHidden = true
+            quoteDeletedRow.isHidden = true
+            quoteFetchFailedRow.isHidden = true
+            quoteUnavailableRow.isHidden = false
+            updatePreferredContentSize()
+            return
+        }
+        quoteDeletedRow.isHidden = true
+        quoteUnavailableRow.isHidden = true
+        quoteFetchFailedRow.isHidden = true
+        quoteCardWrap.isHidden = false
+        // 审计 26-2：allowThumbs 不再恒 true——与列表/详情同门（D8c）：
+        // 只当来源公开或本人时出图；非公开的引用不再出旧缩略图。未验权快照到不了这里（占位分支先返回）。
+        quoteCard.configure(authorName: shown.authorName ?? "", authorAvatar: shown.authorAvatar, content: shown.content, images: shown.images, dims: shown.imgDims, createdAt: shown.createdAt, allowThumbs: shown.isPublic == true || shown.isMine == true, authorHandle: shown.authorHandle, sourceTappable: false, quoteId: shown.entryId)
+        updatePreferredContentSize()
+    }
+
+    /// C1：引用入口为工具栏引用钮（见 didTapQuoteTool）与时间线卡片右滑「引用」（见 presetQuote）；正文中部挑钮已删。
+
+    /// lite 卡右上 × / 已删行“移除”：清除已选引用（网页 quoteChipX 口径；C6：编辑模式
+    /// 同样可删，PUT 时 lockedQuote 为空即清旧引用；新建模式清除后立即落盘）。
+    @objc func didTapRemoveQuote() {
+        if isEditMode {
+            lockedQuote = nil
+            clearPendingCheckpointQuoteRetry()
+        } else {
+            selectedQuote = nil
+            saveDraftNow()
+        }
+        refreshQuoteSection()
+        updatePublishState()
+    }
+
+    // MARK: - 引用面板 qp-mode（网页 qpEnterMode/qpExitMode 同款整编形态：
+
+    // 打开时只留面板、发布钮隐藏、取消变“返回”只退面板、进出保存/恢复滚动位置）
+
+    func buildQuotePanel() {
+        quotePanel.translatesAutoresizingMaskIntoConstraints = false
+        quotePanelSpinner.translatesAutoresizingMaskIntoConstraints = false
+        quotePanelLoadingLabel.translatesAutoresizingMaskIntoConstraints = false
+        quotePanelLoadingLabel.font = BearyDynamicType.secondaryFont()
+        quotePanelLoadingLabel.adjustsFontForContentSizeCategory = true
+        quotePanelLoadingLabel.textColor = BearyColors.gray
+        quotePanelLoadingLabel.textAlignment = .center
+        quotePanelLoadingLabel.numberOfLines = 0
+        quotePanelLoadingLabel.text = "正在加载可引用的日记…"
+        quotePanelLoadingLabel.isHidden = true
+        quotePanelEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        // 第一轮 11：裸 15pt 改 scaledFont，跟随系统字号（重试钮同口径）。
+        quotePanelEmptyLabel.font = BearyDynamicType.smallBodyFont()
+        quotePanelEmptyLabel.adjustsFontForContentSizeCategory = true
+        quotePanelEmptyLabel.textColor = BearyColors.gray
+        quotePanelEmptyLabel.textAlignment = .center
+        quotePanelEmptyLabel.numberOfLines = 0
+        quotePanelEmptyLabel.text = "还没有可引用的日记"
+        quotePanelEmptyLabel.isHidden = true
+        quotePanelRetryButton.translatesAutoresizingMaskIntoConstraints = false
+        quotePanelRetryButton.setTitle(NSLocalizedString("common.load_failed", comment: ""), for: .normal)
+        quotePanelRetryButton.setTitleColor(BearyColors.ink, for: .normal)
+        // 按钮普查：裸 15pt 改 scaledFont，跟随系统字号。
+        quotePanelRetryButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        quotePanelRetryButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        quotePanelRetryButton.isHidden = true
+        quotePanelRetryButton.addTarget(self, action: #selector(didTapQuotePanelRetry), for: .touchUpInside)
+        quotePanelRetryButton.bearyAddPressFeedback()
+        // 审计 R9 A：三态（加载／空／失败）收进互斥状态容器——容器纵向参与
+        // 布局，有数据时行栈撑高、三态时状态容器撑高，不再各自绝对定位；
+        // 转圈只在加载态出现（stopSpinning 只置 alpha 不藏视图，包一层按
+        // 加载文案显隐收起，停转后不占 20pt 高）。
+        quotePanelStateStack.translatesAutoresizingMaskIntoConstraints = false
+        quotePanelStateStack.axis = .vertical
+        quotePanelStateStack.alignment = .fill
+        quotePanelStateStack.spacing = 8
+        quotePanelStateStack.isHidden = true
+        quotePanelSpinnerWrap.translatesAutoresizingMaskIntoConstraints = false
+        quotePanelRows.translatesAutoresizingMaskIntoConstraints = false
+        quotePanelRows.axis = .vertical
+        quotePanelRows.spacing = 0
+        // 列表栈与面板同一面背板：面板已搬进系统底 sheet（通顶底 sheet），
+        // sheet 按 2026-11-25 Li 定走无色液态玻璃（BearySystemSheet 铺的
+        // systemUltraThinMaterial）；列表栈与面板一律透明，整弹只露同一层玻璃，
+        // 不再各铺 surface1、与 sheet 顶区拼色。行底同理见 renderQuotePanelRows。
+        quotePanelRows.backgroundColor = .clear
+        contentStack.addArrangedSubview(quotePanel)
+        // 通顶底 sheet：记下面板在内容栈里的原位置，关闭时插回此处。
+        quotePanelStackIndex = contentStack.arrangedSubviews.firstIndex(of: quotePanel) ?? 0
+        quotePanel.addSubview(quotePanelRows)
+        quotePanel.addSubview(quotePanelStateStack)
+        quotePanelStateStack.addArrangedSubview(quotePanelSpinnerWrap)
+        quotePanelSpinnerWrap.addSubview(quotePanelSpinner)
+        quotePanelStateStack.addArrangedSubview(quotePanelLoadingLabel)
+        quotePanelStateStack.addArrangedSubview(quotePanelEmptyLabel)
+        quotePanelStateStack.addArrangedSubview(quotePanelRetryButton)
+        quotePanelRowsBottomConstraint = quotePanelRows.bottomAnchor.constraint(equalTo: quotePanel.bottomAnchor)
+        quotePanelStateTopToPanelConstraint = quotePanelStateStack.topAnchor.constraint(equalTo: quotePanel.topAnchor, constant: 16)
+        quotePanelStateTopToRowsConstraint = quotePanelStateStack.topAnchor.constraint(equalTo: quotePanelRows.bottomAnchor, constant: 12)
+        quotePanelStateBottomConstraint = quotePanelStateStack.bottomAnchor.constraint(equalTo: quotePanel.bottomAnchor, constant: -16)
+        NSLayoutConstraint.activate([
+            // 2026-10-29 第 26 项：列表顶贴导航栏、无顶隙——tab 条顶距面板顶 0
+            //（原 10）、行顶距 tab 条底 0（原 4）；左右 16 仍由 contentStack 边距提供，
+            // 容器在面板内居中（网页 qp-seg justify-content:center）。
+            quotePanelSpinner.centerXAnchor.constraint(equalTo: quotePanelSpinnerWrap.centerXAnchor),
+            quotePanelSpinner.centerYAnchor.constraint(equalTo: quotePanelSpinnerWrap.centerYAnchor),
+            quotePanelSpinner.widthAnchor.constraint(equalToConstant: 20),
+            quotePanelSpinner.heightAnchor.constraint(equalToConstant: 20),
+            quotePanelSpinnerWrap.heightAnchor.constraint(equalToConstant: 20),
+            // 审计 R9 A：重试钮实高 44pt——命中区完整落在按钮自身 bounds
+            // 内，不靠 point(inside:) 外扩越过面板底。
+            quotePanelRetryButton.heightAnchor.constraint(equalToConstant: 44),
+            quotePanelRows.topAnchor.constraint(equalTo: quotePanel.topAnchor, constant: 0),
+            quotePanelRows.leadingAnchor.constraint(equalTo: quotePanel.leadingAnchor),
+            quotePanelRows.trailingAnchor.constraint(equalTo: quotePanel.trailingAnchor),
+            quotePanelStateStack.leadingAnchor.constraint(equalTo: quotePanel.leadingAnchor),
+            quotePanelStateStack.trailingAnchor.constraint(equalTo: quotePanel.trailingAnchor),
+        ])
+        quotePanelRowsBottomConstraint?.isActive = true
+        quotePanelStateTopToPanelConstraint?.isActive = true
+        // 审计 R9 A：面板不再让三态提示画在 0 高容器外——内容全部收进
+        // 有高度的容器内，溢出直接裁掉。
+        quotePanel.clipsToBounds = true
+        // 引用面板背板透明（2026-11-25 Li 定：底部弹窗走无色液态玻璃）：
+        // 面板已搬进系统底 sheet，底色由 BearySystemSheet 的无色玻璃背板提供；
+        // 2026-11-17 定的 surface1 是面板还在页内时的口径，搬进 sheet 后作废，
+        // 再铺实色会把玻璃盖住、与 sheet 顶区拼色。tab 条仍为独立控制行、未动。
+        quotePanel.backgroundColor = .clear
+        quotePanel.isHidden = true
+        // 面板关着（isHidden）时 16pt 间距照算，底部多一段空；藏起来归 0（同 refreshQuoteSection 口径）。
+        contentStack.setCustomSpacing(quotePanel.isHidden ? 0 : 16, after: quotePanel)
+    }
+
+    /// 审计 R9 A：状态容器与行栈互斥撑高——任一状态可见时状态容器参与
+    /// 纵向布局（底锚面板底）；有缓存行又有失败态时状态区落到行下方，
+    /// 不覆盖行；无状态时只留行栈撑高。凡改动三态显隐处都要调一次。
+    func refreshQuotePanelStateLayout() {
+        let loadingVisible = !quotePanelLoadingLabel.isHidden
+        quotePanelSpinnerWrap.isHidden = !loadingVisible
+        let stateVisible = loadingVisible || !quotePanelEmptyLabel.isHidden || !quotePanelRetryButton.isHidden
+        quotePanelStateStack.isHidden = !stateVisible
+        quotePanelStateBottomConstraint?.isActive = stateVisible
+        let hasRows = !quotePanelRows.arrangedSubviews.isEmpty
+        quotePanelStateTopToPanelConstraint?.isActive = stateVisible && !hasRows
+        quotePanelStateTopToRowsConstraint?.isActive = stateVisible && hasRows
+        quotePanelRowsBottomConstraint?.isActive = !(stateVisible && hasRows)
+    }
+
+    /// 选择引用现为通顶底部弹窗（2026-11-17 Li 定：内嵌面板改底 sheet）：
+    /// 内容（行列表＋加载/空态/重试）仍是编辑器自有的 quotePanel 视图，打开时装进 BearyQuoteSheetViewController 呈现，
+    /// 关闭时搬回原位；行渲染／加载／选行逻辑全不动。编辑器 chrome 不再因
+    /// 面板开关而隐藏／恢复（旧 qp-mode 整编态已删）；标题不再改“选择引用”
+    ///（sheet 自带标题）。#1756 的内嵌面板开关动画随呈现方式走 sheet 转场，
+    /// 合入变基时再对。编辑模式同样可用（C6），不再早退。
+    func setQuotePanelOpen(_ open: Bool) {
+        if open == quotePanelOpen {
+            return
+        }
+        if quoteSheetTransitioning {
+            return
+        }
+        if open {
+            guard presentedViewController == nil else { return }
+            // 审计 P2-24：面板新开时入场键集清零（关闭重开再播）。
+            quotePanelAnimatedRowKeys.removeAll()
+            view.endEditing(true)
+            // 天气 callout 与定位 popover 在 #1985 已删（天气自动显示、
+            // 定位走底 sheet，受 presentedViewController == nil 守卫），无可收。
+            let sheet = BearyQuoteSheetViewController()
+            sheet.onRequestClose = { [weak self] in self?.setQuotePanelOpen(false) }
+            sheet.loadViewIfNeeded()
+            installQuotePanel(into: sheet)
+            quoteSheet = sheet
+            quotePanelOpen = true
+            quoteSheetTransitioning = true
+            // 系统 sheet 呈现（见 BearySystemSheet）：present 即置 presentedViewController，
+            // 重入仍由上方守卫挡住，在途标记随即清掉。
+            BearySystemSheet.present(sheet, from: self)
+            quoteSheetTransitioning = false
+            loadQuotePanelTab()
+        } else {
+            quotePanelOpen = false
+            // 录屏批 (b/e) 同款：关闭即停转圈、藏加载文案（在途请求的回包另有面板守卫，
+            // 不会把转圈顶回已关闭的面板）。
+            quotePanelSpinner.stopSpinning()
+            quotePanelLoadingLabel.isHidden = true
+            refreshQuotePanelStateLayout()
+            // 面板关闭：行天气播放器停播摘掉（isHidden 不离窗，播放器自身不停）。
+            clearQuoteWeatherEmotes()
+            guard let sheet = quoteSheet else {
+                quoteSheetTransitioning = false
+                return
+            }
+            quoteSheetTransitioning = true
+            if sheet.presentingViewController == nil {
+                // 系统手势／点外已关掉 sheet（didDismiss 已回编辑器）：无须再 dismiss，直接卸载。
+                uninstallQuotePanelFromSheet()
+                quoteSheet = nil
+                quoteSheetTransitioning = false
+                return
+            }
+            sheet.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
+                self?.uninstallQuotePanelFromSheet()
+                self?.quoteSheet = nil
+                self?.quoteSheetTransitioning = false
+            }
+        }
+    }
+
+    /// 打开：把 quotePanel 装进 sheet 的面板滚动区；视图内部约束不动
+    /// （面板在内容栈里的位置记下，关闭时原样搬回）。
+    /// 2026-12-06 本地优先收窄：tab 条已删（赞过／收藏 tab 随社交死），
+    /// 面板只列本人日记，不再装 tab 条进 sheet。
+    func installQuotePanel(into sheet: BearyQuoteSheetViewController) {
+        // 面板：从内容栈摘下，挂进 sheet 滚动区（宽跟滚动区走，高由行／状态内在高定）。
+        quotePanelStackIndex = contentStack.arrangedSubviews.firstIndex(of: quotePanel) ?? quotePanelStackIndex
+        contentStack.removeArrangedSubview(quotePanel)
+        quotePanel.removeFromSuperview()
+        quotePanel.isHidden = false
+        sheet.panelScrollView.addSubview(quotePanel)
+        quotePanel.translatesAutoresizingMaskIntoConstraints = false
+        quotePanelSheetConstraints = [
+            quotePanel.topAnchor.constraint(equalTo: sheet.panelScrollView.contentLayoutGuide.topAnchor),
+            quotePanel.leadingAnchor.constraint(equalTo: sheet.panelScrollView.contentLayoutGuide.leadingAnchor),
+            quotePanel.trailingAnchor.constraint(equalTo: sheet.panelScrollView.contentLayoutGuide.trailingAnchor),
+            quotePanel.bottomAnchor.constraint(equalTo: sheet.panelScrollView.contentLayoutGuide.bottomAnchor),
+            quotePanel.widthAnchor.constraint(equalTo: sheet.panelScrollView.frameLayoutGuide.widthAnchor),
+        ]
+        NSLayoutConstraint.activate(quotePanelSheetConstraints)
+    }
+
+    /// 关闭完成：把面板搬回编辑器原位（插回内容栈原位置、栈间距补回、
+    /// 隐藏），sheet 实例随后丢弃。
+    func uninstallQuotePanelFromSheet() {
+        NSLayoutConstraint.deactivate(quotePanelSheetConstraints)
+        quotePanelSheetConstraints = []
+        quotePanel.removeFromSuperview()
+        quotePanel.isHidden = true
+        contentStack.insertArrangedSubview(quotePanel, at: min(quotePanelStackIndex, contentStack.arrangedSubviews.count))
+        // 面板已关回栈里仍是隐藏态，16pt 间距照算即底部多一段空；藏起来归 0（同 buildQuotePanel）。
+        contentStack.setCustomSpacing(quotePanel.isHidden ? 0 : 16, after: quotePanel)
+    }
+
+    /// C1：scrollView 底锚——准备发布行已删，滚动区底恒锚选择条顶
+    /// （条高恒为 0，即工具栏顶）。
+    func updateScrollBottomAnchoring() {
+        scrollBottomToStripConstraint?.isActive = true
+        scrollBottomToViewConstraint?.isActive = false
+    }
+
+
+
+
+
+
+
+
+    /// 日记本菜单：未分类＋各本（当前本打勾）＋新建日记本；菜单随本列表重建。
+    func makeBookMenu() -> UIMenu {
+        let accountId = SessionManager.shared.currentUser?.id ?? -1
+        let books = BearyDiaryBookStore.loadBooks(accountId: accountId)
+        var actions: [UIAction] = []
+        actions.append(UIAction(title: NSLocalizedString("books.uncategorized", comment: ""), state: selectedBookId == nil ? .on : .off) { [weak self] _ in
+            self?.selectedBookId = nil
+            self?.noteLastUsedBook(nil)
+            self?.refreshBookMenu()
+        })
+        for book in books {
+            actions.append(UIAction(title: book.name, state: book.id == selectedBookId ? .on : .off) { [weak self] _ in
+                self?.selectedBookId = book.id
+                self?.noteLastUsedBook(book.id)
+                self?.refreshBookMenu()
+            })
+        }
+        actions.append(UIAction(title: NSLocalizedString("books.create", comment: "")) { [weak self] _ in
+            self?.presentCreateBookSheet()
+        })
+        return UIMenu(title: NSLocalizedString("books.title", comment: ""), children: actions)
+    }
+
+    /// 日记本钮菜单重建：新建／删本／改名后菜单里的本列表会变，调用方在
+    /// 新建 sheet 回调里调一次；选本后也调一次（打勾跟上）。
+    func refreshBookMenu() {
+        bookButton.menu = makeBookMenu()
+    }
+
+    /// 菜单里的新建日记本：弹新建 sheet，建好即选进这本、菜单打勾跟上。
+    func presentCreateBookSheet() {
+        guard presentedViewController == nil else { return }
+        let sheet = BearyDiaryBookEditViewController(book: nil)
+        sheet.onSaved = { [weak self] book in
+            self?.selectedBookId = book.id
+            self?.noteLastUsedBook(book.id)
+            self?.refreshBookMenu()
+        }
+        BearySystemSheet.present(sheet, from: self)
+    }
+
+    @objc func didTapQuotePanelRetry() {
+        quotePanelCachedEntries = nil
+        loadQuotePanelTab()
+    }
+
+    func loadQuotePanelTab() {
+        // 录屏批 (e)：面板已关时不启动加载指示（关闭淡出中误点重试也不起转圈，
+        // 转圈只活在打开的面板里）；缓存分支也要停转圈——旧代码缓存返回时不 stop，
+        // 上一次未缓存加载的转圈会残留到缓存行上。
+        guard quotePanelOpen else {
+            quotePanelSpinner.stopSpinning()
+            quotePanelLoadingLabel.isHidden = true
+            return
+        }
+        if let cached = quotePanelCachedEntries {
+            quotePanelLoading = false
+            quotePanelFailed = false
+            quotePanelSpinner.stopSpinning()
+            quotePanelLoadingLabel.isHidden = true
+            renderQuotePanelRows(entries: cached)
+            return
+        }
+        quotePanelLoading = true
+        quotePanelFailed = false
+        quotePanelSpinner.startSpinning()
+        quotePanelLoadingLabel.isHidden = false
+        quotePanelEmptyLabel.isHidden = true
+        quotePanelRetryButton.isHidden = true
+        for arranged in quotePanelRows.arrangedSubviews {
+            quotePanelRows.removeArrangedSubview(arranged)
+            arranged.removeFromSuperview()
+        }
+        refreshQuotePanelStateLayout()
+        quotePanelSeq += 1
+        let seq = quotePanelSeq
+        // 静态性能修复：引用面板回包补账号代次校验（通知页／#759 同款口径，
+        // 只读 BearyAPI.shared.authEpoch／authAccountId，不动 SessionManager 私有成员）。
+        // 中央 API 路径只门控 401 通知与重试、不丢弃成功回包，切号后到达的旧回包
+        // 原先会进回调写缓存；现先校验代次与账号，失配整单丢弃、不渲染、不写缓存。
+        let requestEpoch = BearyAPI.shared.authEpoch
+        let requestAccountId = BearyAPI.shared.authAccountId
+        // 2026-12-06 本地优先收窄：面板只列本人日记（.timeline），赞过／收藏
+        // tab 已删（scope=liked／saved 服务端分支随社交死）。
+        BearyAPI.shared.fetchEntries(scope: .timeline, limit: 50) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                // 已有新请求在途时转圈归新请求管，旧回包直接丢弃、不抢清。
+                guard seq == self.quotePanelSeq else { return }
+                // 账号代次变了、但旧请求仍占着转圈：主动作废并收起加载态，
+                // 旧账号缓存一并清掉，不渲染旧账号数据；面板回到当前账号空闲态，
+                // 由用户点重试按新账号重拉。
+                if requestEpoch != BearyAPI.shared.authEpoch ||
+                    requestAccountId != BearyAPI.shared.authAccountId {
+                    self.quotePanelSpinner.stopSpinning()
+                    self.quotePanelLoadingLabel.isHidden = true
+                    self.quotePanelLoading = false
+                    self.quotePanelCachedEntries = nil
+                    self.refreshQuotePanelStateLayout()
+                    return
+                }
+                self.quotePanelSpinner.stopSpinning()
+                self.quotePanelLoadingLabel.isHidden = true
+                self.quotePanelLoading = false
+                switch result {
+                case .success(let list):
+                    // 网页 qpLoad 同款：排除正在编的那篇自身（编辑模式）；新建模式无自身可排。
+                    var entries = list.entries ?? []
+                    if let selfId = self.editingEntry?.id, !selfId.isEmpty {
+                        entries = entries.filter { $0.id != selfId }
+                    }
+                    self.quotePanelCachedEntries = entries
+                    self.quotePanelFailed = false
+                    // 面板已关闭时只缓存不渲染（回包晚到不顶回已关闭的面板）。
+                    if self.quotePanelOpen {
+                        self.renderQuotePanelRows(entries: entries)
+                    }
+                case .failure(let error):
+                    self.quotePanelFailed = true
+                    // 引用面板 401 分流：此前失败分支不分错误，面板内既无登录
+                    // 回退、重试也只会再撞 401。401（含 /me 专用的 authFailure）
+                    // 走统一登录入口 onRequireLogin（与发布 401 同入口，不另起
+                    // 登录 UI）；登录后不自动重拉——由用户点面板重试钮重试当前面板，
+                    // 避免换号后自动把别号的列表顶进当前面板。
+                    // 普通网络/业务错误沿用面板重试钮，不弹登录。
+                    let loginExpired: Bool
+                    switch error {
+                    case .unauthorized, .authFailure:
+                        loginExpired = true
+                    default:
+                        loginExpired = false
+                    }
+                    if loginExpired {
+                        self.quotePanelEmptyLabel.text = "登录已失效，请重新登录后重试"
+                        self.quotePanelEmptyLabel.isHidden = false
+                        self.quotePanelRetryButton.isHidden = false
+                        self.onRequireLogin?()
+                    } else {
+                        self.quotePanelRetryButton.isHidden = false
+                    }
+                    self.refreshQuotePanelStateLayout()
+                }
+            }
+        }
+    }
+
+    /// 面板行空态文案：面板只列本人日记，无 tab 之分。
+    /// 2026-12-06 本地优先收窄：赞过／收藏 tab 已删，空态只剩这一句。
+    func quotePanelEmptyText() -> String {
+        return "还没有可引用的日记"
+    }
+
+    /// 面板行：完整 lite 卡（网页 diaryCardLite 同款：头像 40 + 名 + 日期 + 全文 +
+    /// 118 图片条 + 天气图标；名截断优先；Plus 皇冠已按清单取消显示；iCity：无 pill）。
+    /// 112：行内无动作行（无赞/收藏/分享入口），唯一点按目标是整行选引用；
+    /// 头行 stack 与分隔线设不可交互、图条点按走同一选篇路径，行内不留
+    /// 第二触摸目标（看不见又能点的半截热区）。
+    func renderQuotePanelRows(entries: [Entry]) {
+        // 第一轮 19：按 ID 复用行——旧行先按 id 建表；新列表同 id 且可见字段、
+        // 选中态均未变者复用行视图（不重建、不重载图、不重播入场）；字段变了、
+        // 选中态翻了、无 id 者重建；旧列表多余的行在循环后摘掉并停掉它的天气动效。
+        // （缓存→网络交接、预览→网络补齐、取消选中重渲染三路都走这里。）
+        var oldRowsById: [String: (button: UIButton, entry: Entry)] = [:]
+        for (index, button) in quotePanelRowButtons.enumerated() where index < quotePanelRowEntries.count {
+            if let id = quotePanelRowEntries[index].id {
+                oldRowsById[id] = (button, quotePanelRowEntries[index])
+            }
+        }
+        let previousButtons = quotePanelRowButtons
+        quotePanelRowEntries = []
+        quotePanelRowButtons = []
+        // 录屏批 (e/f)：行渲染即加载结束，转圈与加载文案到此为止，不留残影。
+        quotePanelSpinner.stopSpinning()
+        quotePanelLoadingLabel.isHidden = true
+        quotePanelEmptyLabel.text = quotePanelEmptyText()
+        quotePanelEmptyLabel.isHidden = !entries.isEmpty
+        quotePanelRetryButton.isHidden = !quotePanelFailed
+        // 预览选中态（重进面板时淡橙底 + 右侧对勾；编辑态比 lockedQuote，
+        // 新建态比 selectedQuote），循环内共用同一值。
+        let currentSelectedQuoteId = isEditMode ? lockedQuote?.entryId : selectedQuote?.entryId
+        for entry in entries {
+            // 第一轮 19：同 id 行复用——可见字段与选中态均未变者只调换栈内位置，
+            // 不重建、不重载图、不重播入场；字段变了、选中态翻了、无 id 者走下建行。
+            let isSelectedRow = currentSelectedQuoteId != nil && entry.id == currentSelectedQuoteId
+            if let id = entry.id, let old = oldRowsById[id],
+               !quotePanelRowNeedsRebuild(old: old.entry, new: entry),
+               old.button.isSelected == isSelectedRow {
+                oldRowsById.removeValue(forKey: id)
+                quotePanelRows.removeArrangedSubview(old.button)
+                quotePanelRows.addArrangedSubview(old.button)
+                quotePanelRowEntries.append(entry)
+                quotePanelRowButtons.append(old.button)
+                // 复用行底色同步刷：建行时才设底色，复用不重建；底色口径改后
+                // （bg→透明）旧行须跟新口径走，否则黑底残留、与 sheet 拼色。
+                old.button.backgroundColor = isSelectedRow ? BearyColors.alpha(BearyColors.ink, 0.08) : .clear
+                continue
+            }
+            // 审计 P0-2：选择引用加卡片同款 viewer 门控——他人日记不得出全文：
+            // 只显占位行、不可选（作者本人或有效公开才出全文行）。
+            // 审计 26-12：仅好友档无例外——本地版面板只进本人日记，非作者非公开行
+            // 一律只显占位行、不可选（fail-closed），不再走互关校验。
+            // 占位主句与引用卡新口径一致（私密档“该日记已设为私密”；仅好友档走 10a 定版
+            // “该日记仅好友可见”；picker 行无 published_at 可靠区分，不挂“已转”提醒句）。
+            let viewerId = SessionManager.shared.currentUser?.id
+            let quoteIsAuthor = entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId)
+            if !quoteIsAuthor && entry.isPublic != true {
+                let lockedButton = UIButton(type: .custom)
+                lockedButton.translatesAutoresizingMaskIntoConstraints = false
+                lockedButton.isEnabled = false
+                // 占位行底色透明：与可选行一致，整列表只露同一层 sheet 玻璃。
+                lockedButton.backgroundColor = .clear
+                let lockedLabel = UILabel()
+                lockedLabel.translatesAutoresizingMaskIntoConstraints = false
+                lockedLabel.font = BearyDynamicType.smallBodyFont()
+                lockedLabel.adjustsFontForContentSizeCategory = true
+                lockedLabel.textColor = BearyColors.gray
+                lockedLabel.text = "该日记已设为私密"
+                let lockedSeparator = UIView()
+                lockedSeparator.translatesAutoresizingMaskIntoConstraints = false
+                lockedSeparator.backgroundColor = BearyColors.line
+                lockedButton.addSubview(lockedLabel)
+                lockedButton.addSubview(lockedSeparator)
+                NSLayoutConstraint.activate([
+                    lockedLabel.topAnchor.constraint(equalTo: lockedButton.topAnchor, constant: 16),
+                    lockedLabel.leadingAnchor.constraint(equalTo: lockedButton.leadingAnchor, constant: 16),
+                    lockedLabel.trailingAnchor.constraint(equalTo: lockedButton.trailingAnchor, constant: -16),
+                    lockedSeparator.topAnchor.constraint(equalTo: lockedLabel.bottomAnchor, constant: 16),
+                    lockedSeparator.leadingAnchor.constraint(equalTo: lockedButton.leadingAnchor, constant: 16),
+                    lockedSeparator.trailingAnchor.constraint(equalTo: lockedButton.trailingAnchor, constant: -16),
+                    lockedSeparator.heightAnchor.constraint(equalToConstant: 0.5),
+                    lockedSeparator.bottomAnchor.constraint(equalTo: lockedButton.bottomAnchor),
+                ])
+                quotePanelRows.addArrangedSubview(lockedButton)
+                // 平行映射保持对齐（占位行无点按目标，绝不触发选择；入场动画同行）。
+                quotePanelRowEntries.append(entry)
+                quotePanelRowButtons.append(lockedButton)
+                continue
+            }
+            // 预览选中态见循环顶（isSelectedRow 已算好）：选中行淡橙底 + 右侧对勾，
+            // 未选行仍走页面底色。
+            let rowButton = UIButton(type: .custom)
+            rowButton.translatesAutoresizingMaskIntoConstraints = false
+            // 行底色透明：面板已在系统底 sheet 里，整列表只露同一层无色玻璃；
+            // 旧口径走页面底色 bg（深色 11,11,13 近纯黑）是面板还在页内时的写法，
+            // 搬进 sheet 后每行一块黑、与 sheet 顶区灰底拼色。选中行仍是 8% 墨色半透明，
+            // 在玻璃上照常显选中态。作者、时间、正文、行内边距、分割线、点按行为均不动。
+            rowButton.backgroundColor = isSelectedRow ? BearyColors.alpha(BearyColors.ink, 0.08) : .clear
+            let authorName = entry.authorName ?? "用户"
+            let avatarView = UIImageView()
+            avatarView.translatesAutoresizingMaskIntoConstraints = false
+            avatarView.contentMode = .scaleAspectFill
+            avatarView.clipsToBounds = true
+            avatarView.layer.cornerRadius = 20
+            avatarView.layer.masksToBounds = true
+            let avatarFallback = UILabel()
+            avatarFallback.translatesAutoresizingMaskIntoConstraints = false
+            avatarFallback.font = UIFont.boldSystemFont(ofSize: 16)
+            avatarFallback.textColor = BearyColors.gray
+            avatarFallback.backgroundColor = BearyColors.surface2
+            avatarFallback.textAlignment = .center
+            avatarFallback.layer.cornerRadius = 20
+            avatarFallback.layer.masksToBounds = true
+            if let avatarPath = entry.authorAvatar, let url = BearyImageURLs.avatarURL(avatarPath) {
+                avatarView.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 40 * UIScreen.main.scale)
+                avatarView.isHidden = false
+                avatarFallback.isHidden = true
+            } else {
+                avatarView.isHidden = true
+                avatarFallback.isHidden = false
+                avatarFallback.text = String(authorName.prefix(1)).uppercased()
+            }
+            // 头行：名（截断优先）+ 皇冠 + 日期 + 天气，横向 stack（iCity：无 pill）。
+            let headerStack = UIStackView()
+            headerStack.translatesAutoresizingMaskIntoConstraints = false
+            headerStack.axis = .horizontal
+            headerStack.spacing = 8
+            headerStack.alignment = .center
+            // 112：UIStackView 默认可交互，挂在行钮里会截留名/日期区的点按
+            // （点按落到 stack 本身、行钮收不到，行内出现点按无反应的半截区）；
+            // 行内唯一点按目标是选引用，故头行 stack 本身不可交互，点按透传行钮。
+            headerStack.isUserInteractionEnabled = false
+            let nameLabel = UILabel()
+            nameLabel.translatesAutoresizingMaskIntoConstraints = false
+            nameLabel.font = BearyDynamicType.cardTitleFont()
+            nameLabel.textColor = BearyColors.ink
+            nameLabel.numberOfLines = 1
+            nameLabel.lineBreakMode = .byTruncatingTail
+            nameLabel.text = authorName
+            nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            headerStack.addArrangedSubview(nameLabel)
+            // 崩溃 2（21:38 引用面板 mutuallyExclusiveConstraints）：此前这里建一个
+            // isHidden=true 的皇冠图，加进横向 headerStack 后再激活 required 宽 19。
+            // UIStackView 给隐藏 arranged 子项激活 required 的 'UISV-hiding' 宽 0 约束，
+            // 再激活宽 19 即与系统约束互斥抛错（栈帧：直接 activate ← renderQuotePanelRows，
+            // 无 UIStackView 帧，因冲突约束在 addArrangedSubview 时已激活）。
+            // 皇冠按清单本就一律隐藏（零像素贡献），故直接不建该视图——资产与
+            // authorPlus 数据不动，只删这个永不显示的视图；显式尺寸 + 隐藏入栈
+            // 的组合今后也不许再出现（要藏就别入栈，要入栈就别给 required 尺寸）。
+            // 22:44 订正：皇冠删后 71 包仍同栈崩，证实真因不在皇冠——是下方
+            // separator 只创建未挂载（见 rowButton.addSubview(separator) 处注释）。
+            let dateLabel = UILabel()
+            dateLabel.translatesAutoresizingMaskIntoConstraints = false
+            // 第一轮 11：裸 13pt 改 scaledFont，跟随系统字号。
+            dateLabel.font = BearyDynamicType.secondaryFont()
+            dateLabel.adjustsFontForContentSizeCategory = true
+            dateLabel.textColor = BearyColors.gray
+            dateLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+            if let ms = entry.createdAt {
+                dateLabel.text = quoteRowDate(ms: ms, timeZone: entry.diaryTimeZone)
+            } else {
+                dateLabel.text = nil
+            }
+            headerStack.addArrangedSubview(dateLabel)
+            if let weather = entry.weather {
+                let weatherView = UIImageView()
+                weatherView.translatesAutoresizingMaskIntoConstraints = false
+                weatherView.image = BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weather))", pointSize: 15)
+                weatherView.tintColor = BearyColors.gray
+                weatherView.contentMode = .scaleAspectFit
+                weatherView.setContentCompressionResistancePriority(.required, for: .horizontal)
+                headerStack.addArrangedSubview(weatherView)
+                NSLayoutConstraint.activate([
+                    weatherView.widthAnchor.constraint(equalToConstant: 15),
+                    weatherView.heightAnchor.constraint(equalToConstant: 15),
+                ])
+                // 引用行天气图标贴动态 Lottie（底层静态图作 fallback；面板关闭／
+                // 行重渲染时由 clearQuoteWeatherEmotes 统一停播摘掉）。
+                if let staticImage = weatherView.image {
+                    let overlay = BearyEmoteView(key: BearyText.weatherLottieKey(for: weather), animated: true, fallbackImage: staticImage)
+                    overlay.translatesAutoresizingMaskIntoConstraints = false
+                    weatherView.addSubview(overlay)
+                    NSLayoutConstraint.activate([
+                        overlay.topAnchor.constraint(equalTo: weatherView.topAnchor),
+                        overlay.leadingAnchor.constraint(equalTo: weatherView.leadingAnchor),
+                        overlay.trailingAnchor.constraint(equalTo: weatherView.trailingAnchor),
+                        overlay.bottomAnchor.constraint(equalTo: weatherView.bottomAnchor),
+                    ])
+                    quoteWeatherEmoteViews.append(overlay)
+                }
+            }
+            // iCity 倒计时 pill 已废，但 112 v2 起选篇行挂状态 pill（见头行 statusPill，
+            // 非倒计时）；私密与公开行此前无 pill，现按真实可见性补齐三态。
+            let contentLabel = UILabel()
+            contentLabel.translatesAutoresizingMaskIntoConstraints = false
+            contentLabel.numberOfLines = 0
+            contentLabel.font = BearyDynamicType.diaryBodyFont()
+            contentLabel.textColor = BearyColors.ink
+            let panelParagraph = NSMutableParagraphStyle()
+            panelParagraph.lineHeightMultiple = 1.75
+            // 2026-11-14 引用行表情修：此前纯文本 NSAttributedString 不解析
+            // [mood:xxx] 记号，行里直接露出原文；改走卡片／详情同款共享解析器
+            // BearyText.inlineAttributedText，记号转回小熊表情（节日款走 Lottie
+            // 静态帧，GIF 记号按本篇 images 找回 key、首帧占位由覆盖层播动画）。
+            contentLabel.attributedText = BearyText.inlineAttributedText(from: entry.content ?? "", font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: panelParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+            // 引用行正文内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
+            let quoteRowGIFOverlay = BearyInlineGIFOverlay()
+            quoteRowGIFOverlay.attach(to: contentLabel, gifKeys: entry.images ?? [])
+            quotePanelRowGIFOverlays[ObjectIdentifier(rowButton)] = quoteRowGIFOverlay
+            let separator = UIView()
+            separator.translatesAutoresizingMaskIntoConstraints = false
+            separator.backgroundColor = BearyColors.line
+            // 112：同头行 stack——普通 UIView 默认可交互，2pt 分隔线带会截留点按；
+            // 行内唯一点按目标是选引用，分隔线不可交互，点按透传行钮。
+            separator.isUserInteractionEnabled = false
+            rowButton.addSubview(avatarView)
+            rowButton.addSubview(avatarFallback)
+            rowButton.addSubview(headerStack)
+            rowButton.addSubview(contentLabel)
+            // 22:44 引用闪退真因：separator 此前只创建未挂载，约束却锚向 rowButton 子树，
+            // 无公共祖先致 activate 在首行当场抛错（与条目内容、Plus、天气、图片全无关）；
+            // 必须先挂载再激活，否则每渲染必崩。
+            rowButton.addSubview(separator)
+            if isSelectedRow {
+                let checkView = UIView()
+                checkView.translatesAutoresizingMaskIntoConstraints = false
+                checkView.backgroundColor = BearyColors.ink
+                checkView.layer.cornerRadius = 12
+                checkView.layer.masksToBounds = true
+                checkView.isUserInteractionEnabled = false
+                // r21-A13 跟进：引用行选中徽标改官方 icon_check，不再用文字“✓”
+                //（与通知复选同口径：底是 ink、对勾取反色 bg）。
+                let checkImageView = UIImageView()
+                checkImageView.translatesAutoresizingMaskIntoConstraints = false
+                checkImageView.contentMode = .scaleAspectFit
+                checkImageView.tintColor = BearyColors.bg
+                checkImageView.image = BearyIconImages.image(named: "icon_check", pointSize: 14)
+                checkView.addSubview(checkImageView)
+                rowButton.addSubview(checkView)
+                NSLayoutConstraint.activate([
+                    checkView.topAnchor.constraint(equalTo: rowButton.topAnchor, constant: 16),
+                    checkView.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -2),
+                    checkView.widthAnchor.constraint(equalToConstant: 24),
+                    checkView.heightAnchor.constraint(equalToConstant: 24),
+                    checkImageView.centerXAnchor.constraint(equalTo: checkView.centerXAnchor),
+                    checkImageView.centerYAnchor.constraint(equalTo: checkView.centerYAnchor),
+                ])
+            }
+            var lastBottomAnchor: NSLayoutYAxisAnchor = contentLabel.bottomAnchor
+            var lastBottomConstant: CGFloat = 14
+            let entryImages = entry.images ?? []
+            if !entryImages.isEmpty {
+                let imagesScrollView = UIScrollView()
+                imagesScrollView.translatesAutoresizingMaskIntoConstraints = false
+                imagesScrollView.showsHorizontalScrollIndicator = false
+                // 112：图条是行钮的子视图 UIScrollView，点按默认被滑条截留、
+                // 落不到行钮（图区点按无反应）；补点按手势走同一选篇路径，
+                // 横滑仍由 pan 手势接管，点按与滑动不冲突——行内从此只有
+                // 一个点按结果：选引用，不存在第二触摸目标。
+                let stripTap = UITapGestureRecognizer(target: self, action: #selector(didTapQuotePanelImageStrip(_:)))
+                imagesScrollView.addGestureRecognizer(stripTap)
+                let imagesStack = UIStackView()
+                imagesStack.translatesAutoresizingMaskIntoConstraints = false
+                imagesStack.axis = .horizontal
+                imagesStack.spacing = 8
+                imagesStack.alignment = .center
+                rowButton.addSubview(imagesScrollView)
+                imagesScrollView.addSubview(imagesStack)
+                for key in entryImages {
+                    let imageView = UIImageView()
+                    imageView.translatesAutoresizingMaskIntoConstraints = false
+                    imageView.contentMode = .scaleAspectFill
+                    imageView.clipsToBounds = true
+                    imageView.layer.cornerRadius = BearyCorners.single
+                    imageView.layer.masksToBounds = true
+                    if let url = BearyImageURLs.imageURL(key: key, thumb: true) {
+                        // B3-2：面板行图与引用条同规格（高 118、宽 65–262），取上限 262。
+                        imageView.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 262 * UIScreen.main.scale)
+                    }
+                    imagesStack.addArrangedSubview(imageView)
+                    // 高 118、宽按原图比例（网页 stripW 口径：65–262 夹取）；无尺寸时兜底 153。
+                    var thumbWidth: CGFloat = 153
+                    if let dims = entry.imgDims, let pair = dims[key], pair.count >= 2, pair[0] > 0, pair[1] > 0 {
+                        thumbWidth = min(262, max(65, round(118 * CGFloat(pair[0]) / CGFloat(pair[1]))))
+                    }
+                    imageView.widthAnchor.constraint(equalToConstant: thumbWidth).isActive = true
+                    imageView.heightAnchor.constraint(equalToConstant: 118).isActive = true
+                }
+                NSLayoutConstraint.activate([
+                    imagesScrollView.topAnchor.constraint(equalTo: contentLabel.bottomAnchor, constant: 10),
+                    imagesScrollView.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 54),
+                    imagesScrollView.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -2),
+                    imagesScrollView.heightAnchor.constraint(equalToConstant: 118),
+                    imagesStack.topAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.topAnchor),
+                    imagesStack.bottomAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.bottomAnchor),
+                    imagesStack.leadingAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.leadingAnchor),
+                    imagesStack.trailingAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.trailingAnchor),
+                    imagesStack.heightAnchor.constraint(equalTo: imagesScrollView.frameLayoutGuide.heightAnchor),
+                ])
+                lastBottomAnchor = imagesScrollView.bottomAnchor
+                lastBottomConstant = 14
+            }
+            NSLayoutConstraint.activate([
+                avatarView.topAnchor.constraint(equalTo: rowButton.topAnchor, constant: 16),
+                avatarView.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 2),
+                avatarView.widthAnchor.constraint(equalToConstant: 40),
+                avatarView.heightAnchor.constraint(equalToConstant: 40),
+                avatarFallback.topAnchor.constraint(equalTo: rowButton.topAnchor, constant: 16),
+                avatarFallback.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 2),
+                avatarFallback.widthAnchor.constraint(equalToConstant: 40),
+                avatarFallback.heightAnchor.constraint(equalToConstant: 40),
+                headerStack.topAnchor.constraint(equalTo: rowButton.topAnchor, constant: 16),
+                headerStack.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 54),
+                headerStack.trailingAnchor.constraint(lessThanOrEqualTo: rowButton.trailingAnchor, constant: isSelectedRow ? -34 : -2),
+                contentLabel.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 4),
+                contentLabel.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 54),
+                contentLabel.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: isSelectedRow ? -34 : -2),
+                separator.topAnchor.constraint(equalTo: lastBottomAnchor, constant: lastBottomConstant),
+                // R7(c)：分隔线 leading 与正文左边缘对齐：正文/头行 leading 均为 54
+                //（头像 40 + 左距 2 + 间距 12），此前分隔线从头像左边缘（2）起。
+                separator.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 54),
+                separator.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -2),
+                // 2026-10-29 第 26 项：行间分隔线按详情页口径用 2pt（原 1pt）；
+                // leading/trailing 不动（行内内容：头像、名字、时间、正文一字不动）。
+                // 第二轮增量审计第 10 项：统一为 1pt（Li 点选）；只改高度，其余不动。
+                // 2026-11-21 全站分隔线统一 0.5pt（Li 定），此行随之改 0.5。
+                separator.heightAnchor.constraint(equalToConstant: 0.5),
+                separator.bottomAnchor.constraint(equalTo: rowButton.bottomAnchor),
+            ])
+            rowButton.addTarget(self, action: #selector(didTapQuotePanelRow(_:)), for: .touchUpInside)
+            // 审计 R9 ⑤：候选行无障碍名按「作者、标题、正文摘要、图片数量」组成，
+            // 纯图片无正文的日记也不再是空名；选中态同步读屏（isSelected + .selected 特征）。
+            rowButton.isSelected = isSelectedRow
+            if isSelectedRow {
+                rowButton.accessibilityTraits.insert(.selected)
+            } else {
+                rowButton.accessibilityTraits.remove(.selected)
+            }
+            rowButton.accessibilityLabel = quoteRowAccessibilityLabel(entry: entry, authorName: authorName, imageCount: entryImages.count)
+            rowButton.accessibilityHint = "选择这篇日记作为引用"
+            quotePanelRows.addArrangedSubview(rowButton)
+            // 行与日记的并行映射：渲染时同步重建，点行时按按钮身份取对应日记。
+            quotePanelRowEntries.append(entry)
+            quotePanelRowButtons.append(rowButton)
+        }
+        // 第一轮 19：摘掉旧列表里多余的行（无新 id、字段变了重建、选中态翻了
+        // 重建所产生的旧钮），只停掉这些行的天气动效，复用行的动效不动。
+        for oldButton in previousButtons where !quotePanelRowButtons.contains(where: { $0 === oldButton }) {
+            quotePanelRows.removeArrangedSubview(oldButton)
+            oldButton.removeFromSuperview()
+            clearQuoteWeatherEmotes(in: oldButton)
+            quotePanelRowGIFOverlays[ObjectIdentifier(oldButton)]?.clear()
+            quotePanelRowGIFOverlays[ObjectIdentifier(oldButton)] = nil
+        }
+        // M6：行入场错峰淡入＋8pt 上滑（减动效跳过；审计 P2-24：只播新 key 行——换 tab
+        // 重建时已播过的行不重播，错峰序号按本轮新行动，不按绝对行号）。
+        if UIAccessibility.isReduceMotionEnabled == false {
+            var animIndex = 0
+            for (index, button) in quotePanelRowButtons.enumerated() {
+                let key = index < quotePanelRowEntries.count ? (quotePanelRowEntries[index].id ?? "row-\(index)") : "row-\(index)"
+                guard !quotePanelAnimatedRowKeys.contains(key) else { continue }
+                quotePanelAnimatedRowKeys.insert(key)
+                button.alpha = 0
+                button.transform = CGAffineTransform(translationX: 0, y: 8)
+                UIView.animate(withDuration: BearyMotion.normal, delay: min(Double(animIndex) * 0.03, 0.24), options: [], animations: {
+                    button.alpha = 1
+                    button.transform = .identity
+                }, completion: nil)
+                animIndex += 1
+            }
+        }
+        // 审计 R9 A：行全部落栈后再定状态区位置——有行又有失败态时状态区
+        // 落到行下方（行底约束随之停用），不覆盖行。
+        refreshQuotePanelStateLayout()
+        updatePreferredContentSize()
+    }
+
+    /// 第一轮 19：引用行复用判定——行渲染读到的可见字段任一不同即重建该行。
+    /// （选中态另由调用处比对：行钮 isSelected 翻了也重建。）
+    func quotePanelRowNeedsRebuild(old: Entry, new: Entry) -> Bool {
+        old.authorId != new.authorId
+            || old.authorName != new.authorName
+            || old.authorAvatar != new.authorAvatar
+            || old.content != new.content
+            || old.images != new.images
+            || old.imgDims != new.imgDims
+            || old.weather != new.weather
+            || old.createdAt != new.createdAt
+            || old.visibility != new.visibility
+            || old.isPublic != new.isPublic
+            || old.isMine != new.isMine
+    }
+
+    /// 第一轮 19：只停掉某行内的天气动效（行复用时其余行的动效不动；
+    /// 面板关闭仍走全量 clearQuoteWeatherEmotes）。
+    func clearQuoteWeatherEmotes(in rowButton: UIButton) {
+        var remaining: [BearyEmoteView] = []
+        remaining.reserveCapacity(quoteWeatherEmoteViews.count)
+        for overlay in quoteWeatherEmoteViews {
+            if overlay.isDescendant(of: rowButton) {
+                overlay.stop()
+                overlay.removeFromSuperview()
+            } else {
+                remaining.append(overlay)
+            }
+        }
+        quoteWeatherEmoteViews = remaining
+    }
+
+    /// 112：图条点按 → 按宿主行钮走同一选篇路径（图条是 UIScrollView 子视图，
+    /// 点按默认落不到行钮；横滑仍由 pan 接管，点按与滑动不冲突）。
+    @objc func didTapQuotePanelImageStrip(_ gesture: UITapGestureRecognizer) {
+        guard let strip = gesture.view, let rowButton = strip.superview as? UIButton else { return }
+        selectQuotePanelRow(rowButton)
+    }
+
+    @objc func didTapQuotePanelRow(_ sender: UIButton) {
+        selectQuotePanelRow(sender)
+    }
+
+    /// 引用行唯一点按结果：选引用。行内不挂赞/收藏/分享等任何动作入口
+    /// （lite 行本来就没有动作行；头行 stack 与分隔线另设不可交互，见渲染处，
+    /// 点按不再被行内子视图截留或分流）。
+    func selectQuotePanelRow(_ button: UIButton) {
+        var picked: Entry?
+        for index in 0..<quotePanelRowButtons.count {
+            if index < quotePanelRowEntries.count && quotePanelRowButtons[index] == button {
+                picked = quotePanelRowEntries[index]
+            }
+        }
+        guard let entry = picked, let entryId = entry.id, let content = entry.content else { return }
+        // 预览“再点取消”口径：点已选中的行即取消引用、留在面板里可另选；
+        // 点未选中的行仍走现行唯一路径（应用 + 关面板）。不改行内动作（行内本无赞/收藏钮）。
+        let currentSelectedQuoteId = isEditMode ? lockedQuote?.entryId : selectedQuote?.entryId
+        if currentSelectedQuoteId != nil && entryId == currentSelectedQuoteId {
+            if isEditMode {
+                lockedQuote = nil
+                clearPendingCheckpointQuoteRetry()
+            } else {
+                selectedQuote = nil
+                saveDraftNow()
+            }
+            refreshQuoteSection()
+            updatePublishState()
+            if let cached = quotePanelCachedEntries {
+                renderQuotePanelRows(entries: cached)
+            } else {
+                loadQuotePanelTab()
+            }
+            return
+        }
+        let quote = SelectedQuote(entryId: entryId, content: content, createdAt: entry.createdAt, authorName: entry.authorName, authorAvatar: entry.authorAvatar, authorId: entry.authorId, isMine: entry.isMine, authorHandle: entry.authorHandle, images: entry.images ?? [], isPublic: entry.isPublic == true, publishAt: entry.publishAt, imgDims: entry.imgDims, isDeleted: false, visibility: entry.visibility)
+        if isEditMode {
+            lockedQuote = quote
+            clearPendingCheckpointQuoteRetry()
+        } else {
+            selectedQuote = quote
+            // 网页选篇后 saveDraftQuiet 立即落盘，不走防抖。
+            saveDraftNow()
+        }
+        setQuotePanelOpen(false)
+        refreshQuoteSection()
+        updatePublishState()
+    }
+
+    /// 时间线卡片右滑「引用」（2026-12-07 Li 定）：新建编辑器预挂指定日记为引用卡。
+    /// 与工具栏引用钮选篇同款（见 selectQuotePanelRow），只差来源——不走选篇面板，
+    /// 直接按整条 Entry 构造 SelectedQuote；id 或正文缺失时不挂（与选篇守卫同口径）。
+    /// 调用方在 present 完成后调（见 SceneDelegate.presentComposer），此时视图已加载，
+    /// refreshQuoteSection 可直接画卡；随后立即落盘，与选篇后同款。
+    func presetQuote(from entry: Entry) {
+        guard !isEditMode, let entryId = entry.id, let content = entry.content else { return }
+        selectedQuote = SelectedQuote(entryId: entryId, content: content, createdAt: entry.createdAt, authorName: entry.authorName, authorAvatar: entry.authorAvatar, authorId: entry.authorId, isMine: entry.isMine, authorHandle: entry.authorHandle, images: entry.images ?? [], isPublic: entry.isPublic == true, publishAt: entry.publishAt, imgDims: entry.imgDims, isDeleted: false, visibility: entry.visibility)
+        saveDraftNow()
+        refreshQuoteSection()
+        updatePublishState()
+    }
+
+    /// 审计 R9 ⑤：引用候选行无障碍名，按「作者、标题、正文摘要、图片数量」
+    /// 顺序组成；正文只读摘要（换行压平、前 60 字，超长截断加省略号），
+    /// 不全文读出；无标题／无正文的段直接跳过，纯图片行仍有作者＋图片数。
+    func quoteRowAccessibilityLabel(entry: Entry, authorName: String, imageCount: Int) -> String {
+        var parts: [String] = [authorName]
+        if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            parts.append(title)
+        }
+        if let content = entry.content?.trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty {
+            let flattened = content.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+            parts.append(flattened.count > 60 ? String(flattened.prefix(60)) + "…" : flattened)
+        }
+        if imageCount > 0 {
+            parts.append("\(imageCount)张图片")
+        }
+        return parts.joined(separator: "，")
+    }
+
+    /// 面板行日期（2026-11-30 Li 定，广场外一律绝对）：一律“/”绝对日期（见 BearyVisibilityText.diaryAbsoluteTimeString）。
+    /// 2026-11-21 日期完全本地化：走共享 helper，跟 App 语言；兜底沿用
+    /// 原来的“/”绝对日期（不带年时分）；时区按被引篇的日记时区显示。
+    func quoteRowDate(ms: Int, timeZone: TimeZone? = nil) -> String {
+        if let absolute = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: ms, timeZone: timeZone) {
+            return absolute
+        }
+        return BearyDiaryCardCell.feedTimeString(ms: ms, timeZone: timeZone)
+    }
+}
