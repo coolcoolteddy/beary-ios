@@ -14,14 +14,6 @@ extension BearyProfileViewController {
         let availableYears = BearyProfilePersonalLogic.availableYears(entries: visible, isOwn: isOwnProfile, calendar: BearyBeijingDay.deviceCalendar)
         guard let resolvedYear = availableYears.contains(currentYear) ? currentYear : availableYears.first else { return false }
         guard presentedViewController == nil else { return false }
-        // 精美版年报是 Plus 门（2026-11-26 Li 定）：1.0 上线期默认非 Plus，
-        // 点按只弹 coming-soon toast；Plus 上线后非 Plus 进最小版（基础数据人人可见）。
-        guard BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: view, fallback: { [weak self] in
-            guard let self = self else { return }
-            let basic = BearyYearReviewViewController(year: resolvedYear, allEntries: visible, isOwn: self.isOwnProfile)
-            basic.modalPresentationStyle = .pageSheet
-            self.present(basic, animated: BearyMotion.animated(true), completion: nil)
-        }) else { return false }
         let sheet = BearyYearReviewFancyViewController(year: resolvedYear, allEntries: visible, isOwn: isOwnProfile)
         sheet.onOpenEntry = { [weak self] entry in self?.onOpenEntry?(entry) }
         sheet.modalPresentationStyle = .pageSheet
