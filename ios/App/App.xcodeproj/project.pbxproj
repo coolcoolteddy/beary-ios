@@ -10,6 +10,14 @@
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		925D172940F3988068B7F344 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1E35E2E363DA1FD3B0941CE4 /* PrivacyInfo.xcprivacy */; };
 		99060793831946979576E79C /* BearyEntryImageViewerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F509C857697461EBD1A11F9 /* BearyEntryImageViewerViewController.swift */; };
+		47261F1FCD8BA97360E911B9 /* BearyEntryImageViewerZoomAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A09E5A6CFDC778D03DD895F /* BearyEntryImageViewerZoomAnimator.swift */; };
+		E5A76D86ABDB156BDB88B5EA /* BearyEntryImageViewerReturnAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73BE8B00DE328F256304858C /* BearyEntryImageViewerReturnAnimator.swift */; };
+		35B3F713456AC0D10DEE7CF9 /* BearyEntryImageViewerPresent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C8AA006ED03BFDE0C7DF631 /* BearyEntryImageViewerPresent.swift */; };
+		8CEDD2696E9657883D6DC974 /* BearyEntryImageViewerViewControllerLoad.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5325A5522B61B236147B1A84 /* BearyEntryImageViewerViewControllerLoad.swift */; };
+		34CD416B7863CE8A5F177182 /* BearyEntryImageViewerViewControllerPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30DC20DC4A4B36541E819AF4 /* BearyEntryImageViewerViewControllerPages.swift */; };
+		64A939CE6210643BC71D3740 /* BearyEntryImageViewerViewControllerUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4FA0161471B705085688E23 /* BearyEntryImageViewerViewControllerUI.swift */; };
+		1BAFB85D5860266FB20DCEDD /* BearyEntryImageViewerViewControllerGestures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78CFA85204C30671DDD21DE6 /* BearyEntryImageViewerViewControllerGestures.swift */; };
+		EFB5B611D29742757F3A3FDA /* BearyEntryImageViewerViewControllerDismiss.swift in Sources */ = {isa = PBXBuildFile; fileRef = E65CF9E894C824C234165CC9 /* BearyEntryImageViewerViewControllerDismiss.swift */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		504EC30D1FED79650016851F /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
@@ -2033,6 +2041,14 @@
 		D71FED10C8283242D7CCA681 /* wind.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieWeather/wind.json; sourceTree = "<group>"; };
 		6B04F15CD20E4F1195CD5362 /* wind_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieWeather/wind_dark.json; sourceTree = "<group>"; };
 		5F509C857697461EBD1A11F9 /* BearyEntryImageViewerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryImageViewerViewController.swift; sourceTree = "<group>"; };
+		9A09E5A6CFDC778D03DD895F /* BearyEntryImageViewerZoomAnimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryImageViewerZoomAnimator.swift; sourceTree = "<group>"; };
+		73BE8B00DE328F256304858C /* BearyEntryImageViewerReturnAnimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryImageViewerReturnAnimator.swift; sourceTree = "<group>"; };
+		9C8AA006ED03BFDE0C7DF631 /* BearyEntryImageViewerPresent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryImageViewerPresent.swift; sourceTree = "<group>"; };
+		5325A5522B61B236147B1A84 /* BearyEntryImageViewerViewControllerLoad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryImageViewerViewControllerLoad.swift; sourceTree = "<group>"; };
+		30DC20DC4A4B36541E819AF4 /* BearyEntryImageViewerViewControllerPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryImageViewerViewControllerPages.swift; sourceTree = "<group>"; };
+		B4FA0161471B705085688E23 /* BearyEntryImageViewerViewControllerUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryImageViewerViewControllerUI.swift; sourceTree = "<group>"; };
+		78CFA85204C30671DDD21DE6 /* BearyEntryImageViewerViewControllerGestures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryImageViewerViewControllerGestures.swift; sourceTree = "<group>"; };
+		E65CF9E894C824C234165CC9 /* BearyEntryImageViewerViewControllerDismiss.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryImageViewerViewControllerDismiss.swift; sourceTree = "<group>"; };
 		073AE0417A7BFF6FD0034CE0 /* BearyEmotePlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEmotePlayer.swift; sourceTree = "<group>"; };
 		4504AE28999244BFB8ECE420 /* fab_pop.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = Sounds/fab_pop.wav; sourceTree = "<group>"; };
 		7E317F55140C45E3A494F8C3 /* publish_success.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = Sounds/publish_success.wav; sourceTree = "<group>"; };
@@ -2124,6 +2140,14 @@
 			children = (
 				073AE0417A7BFF6FD0034CE0 /* BearyEmotePlayer.swift */,
 				5F509C857697461EBD1A11F9 /* BearyEntryImageViewerViewController.swift */,
+				9A09E5A6CFDC778D03DD895F /* BearyEntryImageViewerZoomAnimator.swift */,
+				73BE8B00DE328F256304858C /* BearyEntryImageViewerReturnAnimator.swift */,
+				9C8AA006ED03BFDE0C7DF631 /* BearyEntryImageViewerPresent.swift */,
+				5325A5522B61B236147B1A84 /* BearyEntryImageViewerViewControllerLoad.swift */,
+				30DC20DC4A4B36541E819AF4 /* BearyEntryImageViewerViewControllerPages.swift */,
+				B4FA0161471B705085688E23 /* BearyEntryImageViewerViewControllerUI.swift */,
+				78CFA85204C30671DDD21DE6 /* BearyEntryImageViewerViewControllerGestures.swift */,
+				E65CF9E894C824C234165CC9 /* BearyEntryImageViewerViewControllerDismiss.swift */,
 				63F0D2A36DBF483901F63C49 /* BearySampleDiaries.swift */,
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				939B19BFAEC567605B2505D3 /* BearyChromeTopBar.swift */,
@@ -3862,6 +3886,14 @@
 			files = (
 				79F247252364A4DF73EEBDA2 /* BearyEmotePlayer.swift in Sources */,
 				99060793831946979576E79C /* BearyEntryImageViewerViewController.swift in Sources */,
+				47261F1FCD8BA97360E911B9 /* BearyEntryImageViewerZoomAnimator.swift in Sources */,
+				E5A76D86ABDB156BDB88B5EA /* BearyEntryImageViewerReturnAnimator.swift in Sources */,
+				35B3F713456AC0D10DEE7CF9 /* BearyEntryImageViewerPresent.swift in Sources */,
+				8CEDD2696E9657883D6DC974 /* BearyEntryImageViewerViewControllerLoad.swift in Sources */,
+				34CD416B7863CE8A5F177182 /* BearyEntryImageViewerViewControllerPages.swift in Sources */,
+				64A939CE6210643BC71D3740 /* BearyEntryImageViewerViewControllerUI.swift in Sources */,
+				1BAFB85D5860266FB20DCEDD /* BearyEntryImageViewerViewControllerGestures.swift in Sources */,
+				EFB5B611D29742757F3A3FDA /* BearyEntryImageViewerViewControllerDismiss.swift in Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				BA3F5E5D71FCD1DE5EC32EC8 /* BearySampleDiaries.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
