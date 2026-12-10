@@ -56,15 +56,14 @@ extension BearyAPI {
         return "iPhone"
     }
 
-    /// 验码：返回完整响应体（含 pending_delete 冷静期），不只看状态码。
-    /// body 与网页 lgVerify 同口径：恒带 dev（设备信号，能取到的字段才带）；confirmCancel 仅二次确认时带 true。
+    /// 验码：返回完整响应体，不只看状态码。
+    /// body 与网页 lgVerify 同口径：恒带 dev（设备信号，能取到的字段才带）。
     /// 本方法不走通用 mapStatus、不触发 onUnauthorized（登录请求不该清用户态）。
     /// 失败时 .server 携带服务端 message 展示文案；完成回调不在主线程发。
     @discardableResult
-    func verify(email: String, code: String, dev: [String: Any]?, confirmCancel: Bool, completion: @escaping (Result<VerifyResponse, APIError>) -> Void) -> URLSessionDataTask? {
+    func verify(email: String, code: String, dev: [String: Any]?, completion: @escaping (Result<VerifyResponse, APIError>) -> Void) -> URLSessionDataTask? {
         var body: [String: Any] = ["email": email, "code": code]
         if let dev = dev, !dev.isEmpty { body["dev"] = dev }
-        if confirmCancel { body["confirm_cancel"] = true }
         // 登录与设备信息（2026-11-20）：method 固定 email；app_version 为 ShortVersion(build)；
         // os_version 为系统版本。Apple / Google 登录落地时同口径带这三个字段（method 改 apple / google）。
         body["method"] = "email"
@@ -85,7 +84,6 @@ extension BearyAPI {
                 return
             }
             if let data = data, let resp = try? self.decoder.decode(VerifyResponse.self, from: data) {
-                if resp.pendingDelete == true { completion(.success(resp)); return }
                 if resp.ok == true { completion(.success(resp)); return }
                 let message = resp.message ?? resp.error ?? "验证失败"
                 completion(.failure(.server(message, nil)))
@@ -99,17 +97,16 @@ extension BearyAPI {
         }
     }
 
-    /// 密码登录（demo 账号专用）：POST /api/account/login-password {email, password, dev?, confirm_cancel?}。
-    /// 响应沿用 VerifyResponse 解码（含 pending_delete 冷静期）；成功即与验码同一套会话 cookie
+    /// 密码登录（demo 账号专用）：POST /api/account/login-password {email, password, dev?}。
+    /// 响应沿用 VerifyResponse 解码；成功即与验码同一套会话 cookie
     ///（共享 URLSession 存入），不另建会话。服务端只放行 is_demo=1 且 password_hash 非空的账号，
     /// 其余一律泛化失败；客户端只展示服务端回的泛化文案，不自己区分失败原因。
     /// 本方法不走通用 mapStatus、不触发 onUnauthorized（登录请求不该清用户态）。
     /// 失败时 .server 携带服务端 message 展示文案；完成回调不在主线程发。
     @discardableResult
-    func loginPassword(email: String, password: String, dev: [String: Any]?, confirmCancel: Bool, completion: @escaping (Result<VerifyResponse, APIError>) -> Void) -> URLSessionDataTask? {
+    func loginPassword(email: String, password: String, dev: [String: Any]?, completion: @escaping (Result<VerifyResponse, APIError>) -> Void) -> URLSessionDataTask? {
         var body: [String: Any] = ["email": email, "password": password]
         if let dev = dev, !dev.isEmpty { body["dev"] = dev }
-        if confirmCancel { body["confirm_cancel"] = true }
         return perform("/api/account/login-password", method: "POST", jsonBody: body) { [weak self] data, status, error in
             guard let self = self else { return }
             if let e = error as NSError?, e.code == NSURLErrorCancelled {
@@ -121,7 +118,6 @@ extension BearyAPI {
                 return
             }
             if let data = data, let resp = try? self.decoder.decode(VerifyResponse.self, from: data) {
-                if resp.pendingDelete == true { completion(.success(resp)); return }
                 if resp.ok == true { completion(.success(resp)); return }
                 let message = resp.message ?? resp.error ?? ""
                 completion(.failure(.server(message, nil)))
@@ -135,17 +131,16 @@ extension BearyAPI {
         }
     }
 
-    /// Apple 登录：POST /api/account/apple-login {identity_token, nonce, full_name?, email?, dev?, confirm_cancel?}。
-    /// 响应沿用 VerifyResponse 解码（含 pending_delete 冷静期），不只看状态码。
+    /// Apple 登录：POST /api/account/apple-login {identity_token, nonce, full_name?, email?, dev?}。
+    /// 响应沿用 VerifyResponse 解码，不只看状态码。
     /// identityToken 只发一次、不存；本方法不走通用 mapStatus、不触发 onUnauthorized（登录请求不该清用户态）。
     /// 失败时 .server 携带服务端 message 展示文案；完成回调不在主线程发。
     @discardableResult
-    func appleLogin(identityToken: String, nonce: String, fullName: String?, email: String?, dev: [String: Any]?, confirmCancel: Bool, completion: @escaping (Result<VerifyResponse, APIError>) -> Void) -> URLSessionDataTask? {
+    func appleLogin(identityToken: String, nonce: String, fullName: String?, email: String?, dev: [String: Any]?, completion: @escaping (Result<VerifyResponse, APIError>) -> Void) -> URLSessionDataTask? {
         var body: [String: Any] = ["identity_token": identityToken, "nonce": nonce]
         if let fullName = fullName, !fullName.isEmpty { body["full_name"] = fullName }
         if let email = email, !email.isEmpty { body["email"] = email }
         if let dev = dev, !dev.isEmpty { body["dev"] = dev }
-        if confirmCancel { body["confirm_cancel"] = true }
         return perform("/api/account/apple-login", method: "POST", jsonBody: body) { [weak self] data, status, error in
             guard let self = self else { return }
             if let e = error as NSError?, e.code == NSURLErrorCancelled {
@@ -157,7 +152,6 @@ extension BearyAPI {
                 return
             }
             if let data = data, let resp = try? self.decoder.decode(VerifyResponse.self, from: data) {
-                if resp.pendingDelete == true { completion(.success(resp)); return }
                 if resp.ok == true { completion(.success(resp)); return }
                 let message = resp.message ?? resp.error ?? NSLocalizedString("login.welcome.apple_failed", comment: "")
                 completion(.failure(.server(message, nil)))

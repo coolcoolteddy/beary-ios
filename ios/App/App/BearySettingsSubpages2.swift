@@ -849,7 +849,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
     @objc private func passkeyDeleteTapped(_ sender: UIButton) {
         guard let credentialId = sender.accessibilityIdentifier, !credentialId.isEmpty else { return }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.security.passkey_delete_confirm_title", comment: ""), message: NSLocalizedString("settings.security.passkey_delete_confirm_message", comment: ""), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("login.welcome.pending_delete_cancel", comment: ""), style: .cancel),
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.security.passkey_delete", comment: ""), style: .default) { [weak self] in
                 guard let self = self else { return }
                 BearyAPI.shared.passkeyDelete(credentialId: credentialId) { [weak self] result in

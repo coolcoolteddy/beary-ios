@@ -147,22 +147,18 @@ final class BearyWelcomeViewController: UIViewController {
 
     private var isPasskeySigningIn = false
     private var passkeyLoginTask: URLSessionDataTask?
-    /// 注销冷静期暂存的断言（确认后带 confirm_cancel=true 再调一次，与 Apple 同款）。
-    private var pendingPasskeyAssertion: PasskeyLoginAssertion?
 
     // MARK: - Apple 登录状态（旧 BearyLoginViewController 原样搬来）
 
     private var isAppleSigningIn = false
     private var appleNonce: String?
     private var appleLoginTask: URLSessionDataTask?
-    private var pendingAppleCredential: (token: String, nonce: String, fullName: String?, email: String?)?
     private var legalTextEdgeDismiss: BearyEdgeDismissController?
 
     // MARK: - Google 登录状态（#2061：接线自旧登录页移植，按钮已在本页）
 
     private var isGoogleSigningIn = false
     private var googleLoginTask: URLSessionDataTask?
-    private var pendingGoogleCredential: (idToken: String, fullName: String?)?
 
     // MARK: - 生命周期
 
@@ -924,7 +920,7 @@ final class BearyWelcomeViewController: UIViewController {
                 guard let strongSelf = self else { return }
                 switch result {
                 case .success(let token):
-                    strongSelf.googleLogin(idToken: token.idToken, fullName: token.fullName, confirmCancel: false)
+                    strongSelf.googleLogin(idToken: token.idToken, fullName: token.fullName)
                 case .failure(.cancelled):
                     strongSelf.isGoogleSigningIn = false
                     strongSelf.googleButton.isEnabled = true
@@ -941,15 +937,13 @@ final class BearyWelcomeViewController: UIViewController {
         }
     }
 
-    /// Google 登录服务端请求：与 Apple 登录同一套会话／响应处理；成功走 onLoggedIn?(nil)＋loginChime，
-    /// 注销冷静期复用确认流程（确认后用存下的凭证再调一次，confirm_cancel=true）。
+    /// Google 登录服务端请求：与 Apple 登录同一套会话／响应处理；成功走 onLoggedIn?(nil)＋loginChime。
     /// 失败走 toast（本页无输入框，无字段级错误可标）。
-    private func googleLogin(idToken: String, fullName: String?, confirmCancel: Bool) {
+    private func googleLogin(idToken: String, fullName: String?) {
         googleLoginTask = BearyAPI.shared.loginWithGoogle(
             idToken: idToken,
             fullName: fullName,
-            dev: deviceSignals(),
-            confirmCancel: confirmCancel
+            dev: deviceSignals()
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
@@ -958,16 +952,7 @@ final class BearyWelcomeViewController: UIViewController {
                 strongSelf.googleButton.isEnabled = true
                 switch result {
                 case .success(let resp):
-                    if resp.pendingDelete == true {
-                        if confirmCancel {
-                            strongSelf.showGoogleError(NSLocalizedString("login.welcome.google_failed", comment: ""))
-                        } else {
-                            strongSelf.pendingGoogleCredential = (idToken: idToken, fullName: fullName)
-                            strongSelf.presentGooglePendingDeleteConfirm(deleteAt: resp.deleteAt)
-                        }
-                    } else if resp.ok == true {
-                        UserDefaults.standard.removeObject(forKey: "bearyPendingDeleteAt")
-                        strongSelf.pendingGoogleCredential = nil
+                    if resp.ok == true {
                         strongSelf.loggedInIsNew = resp.isNew ?? false
                         BearySoundPlayer.play(.loginChime)
                         strongSelf.onLoggedIn?(nil)
@@ -990,19 +975,6 @@ final class BearyWelcomeViewController: UIViewController {
     private func showGoogleError(_ message: String) {
         BearyHaptics.rejectionWarning()
         BearyToast.show(in: view, message: message)
-    }
-
-    /// Google 登录的注销冷静期确认：文案与 Apple 登录同款，确认后用存下的凭证再调一次 googleLogin（confirm_cancel=true）。
-    private func presentGooglePendingDeleteConfirm(deleteAt: Int?) {
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("login.welcome.pending_delete_title", comment: ""), message: pendingDeleteMessage(deleteAt: deleteAt), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("login.welcome.pending_delete_cancel", comment: ""), style: .cancel),
-            BearyConfirmSheet.Action(title: NSLocalizedString("login.welcome.pending_delete_continue", comment: ""), style: .default) { [weak self] in
-                guard let strongSelf = self, let cred = strongSelf.pendingGoogleCredential else { return }
-                strongSelf.isGoogleSigningIn = true
-                strongSelf.googleButton.isEnabled = false
-                strongSelf.googleLogin(idToken: cred.idToken, fullName: cred.fullName, confirmCancel: true)
-            },
-        ])
     }
 
     // MARK: - Passkey 登录（平台验证器，RP teddyhn.com；服务端 2026-12-01 已上线）
@@ -1059,24 +1031,14 @@ final class BearyWelcomeViewController: UIViewController {
     }
 
     /// 断言回包发给服务端验签；成功走 onLoggedIn?(nil)＋loginChime（与 Apple 同款）。
-    private func passkeyLogin(assertion: PasskeyLoginAssertion, confirmCancel: Bool) {
-        passkeyLoginTask = BearyAPI.shared.passkeyLogin(assertion: assertion, dev: deviceSignals(), confirmCancel: confirmCancel) { [weak self] result in
+    private func passkeyLogin(assertion: PasskeyLoginAssertion) {
+        passkeyLoginTask = BearyAPI.shared.passkeyLogin(assertion: assertion, dev: deviceSignals()) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 strongSelf.passkeyLoginTask = nil
                 switch result {
                 case .success(let resp):
-                    if resp.pendingDelete == true {
-                        if confirmCancel {
-                            strongSelf.finishPasskeySignIn()
-                            strongSelf.showPasskeyError(NSLocalizedString("login.welcome.passkey_failed", comment: ""))
-                        } else {
-                            strongSelf.pendingPasskeyAssertion = assertion
-                            strongSelf.presentPasskeyPendingDeleteConfirm(deleteAt: resp.deleteAt)
-                        }
-                    } else if resp.ok == true {
-                        UserDefaults.standard.removeObject(forKey: "bearyPendingDeleteAt")
-                        strongSelf.pendingPasskeyAssertion = nil
+                    if resp.ok == true {
                         strongSelf.loggedInIsNew = resp.isNew ?? false
                         BearySoundPlayer.play(.loginChime)
                         strongSelf.finishPasskeySignIn()
@@ -1109,17 +1071,6 @@ final class BearyWelcomeViewController: UIViewController {
     private func showPasskeyError(_ message: String) {
         BearyHaptics.rejectionWarning()
         BearyToast.show(in: view, message: message)
-    }
-
-    /// Passkey 登录的注销冷静期确认：文案与 Apple 登录同款，确认后用存下的断言再调一次。
-    private func presentPasskeyPendingDeleteConfirm(deleteAt: Int?) {
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("login.welcome.pending_delete_title", comment: ""), message: pendingDeleteMessage(deleteAt: deleteAt), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("login.welcome.pending_delete_cancel", comment: ""), style: .cancel),
-            BearyConfirmSheet.Action(title: NSLocalizedString("login.welcome.pending_delete_continue", comment: ""), style: .default) { [weak self] in
-                guard let strongSelf = self, let assertion = strongSelf.pendingPasskeyAssertion else { return }
-                strongSelf.passkeyLogin(assertion: assertion, confirmCancel: true)
-            },
-        ])
     }
 
     // MARK: - 法律行（旧 BearyLoginViewController 原样搬来，文案顺序按本页定版）
@@ -1261,17 +1212,15 @@ final class BearyWelcomeViewController: UIViewController {
         return ["w": Int(bounds.width), "h": Int(bounds.height), "d": Double(view.traitCollection.displayScale), "model": BearyAPI.deviceModelName()]
     }
 
-    /// Apple 登录服务端请求：与验码同一套会话／响应处理；成功走 onLoggedIn?(nil)＋loginChime，
-    /// 注销冷静期复用确认流程（确认后用存下的凭证再调一次，confirm_cancel=true）。
+    /// Apple 登录服务端请求：与验码同一套会话／响应处理；成功走 onLoggedIn?(nil)＋loginChime。
     /// 失败走 toast（本页无输入框，无字段级错误可标）。
-    private func appleLogin(identityToken: String, nonce: String, fullName: String?, email: String?, confirmCancel: Bool) {
+    private func appleLogin(identityToken: String, nonce: String, fullName: String?, email: String?) {
         appleLoginTask = BearyAPI.shared.appleLogin(
             identityToken: identityToken,
             nonce: nonce,
             fullName: fullName,
             email: email,
-            dev: deviceSignals(),
-            confirmCancel: confirmCancel
+            dev: deviceSignals()
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
@@ -1280,16 +1229,7 @@ final class BearyWelcomeViewController: UIViewController {
                 strongSelf.appleButton.isEnabled = true
                 switch result {
                 case .success(let resp):
-                    if resp.pendingDelete == true {
-                        if confirmCancel {
-                            strongSelf.showAppleError(NSLocalizedString("login.welcome.apple_failed", comment: ""))
-                        } else {
-                            strongSelf.pendingAppleCredential = (token: identityToken, nonce: nonce, fullName: fullName, email: email)
-                            strongSelf.presentApplePendingDeleteConfirm(deleteAt: resp.deleteAt)
-                        }
-                    } else if resp.ok == true {
-                        UserDefaults.standard.removeObject(forKey: "bearyPendingDeleteAt")
-                        strongSelf.pendingAppleCredential = nil
+                    if resp.ok == true {
                         strongSelf.loggedInIsNew = resp.isNew ?? false
                         BearySoundPlayer.play(.loginChime)
                         strongSelf.onLoggedIn?(nil)
@@ -1312,46 +1252,6 @@ final class BearyWelcomeViewController: UIViewController {
     private func showAppleError(_ message: String) {
         BearyHaptics.rejectionWarning()
         BearyToast.show(in: view, message: message)
-    }
-
-    /// Apple 登录的注销冷静期确认：文案与邮箱登录同款（见 pendingDeleteMessage），
-    /// 确认后用存下的凭证再调一次 appleLogin（confirm_cancel=true）。
-    private func presentApplePendingDeleteConfirm(deleteAt: Int?) {
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("login.welcome.pending_delete_title", comment: ""), message: pendingDeleteMessage(deleteAt: deleteAt), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("login.welcome.pending_delete_cancel", comment: ""), style: .cancel),
-            BearyConfirmSheet.Action(title: NSLocalizedString("login.welcome.pending_delete_continue", comment: ""), style: .default) { [weak self] in
-                guard let strongSelf = self, let cred = strongSelf.pendingAppleCredential else { return }
-                strongSelf.isAppleSigningIn = true
-                strongSelf.appleButton.isEnabled = false
-                strongSelf.appleLogin(identityToken: cred.token, nonce: cred.nonce, fullName: cred.fullName, email: cred.email, confirmCancel: true)
-            },
-        ])
-    }
-
-    /// 注销冷静期文案（网页端 lgDelCfm 同款口径）：邮箱登录与 Apple 登录共用。
-    private func pendingDeleteMessage(deleteAt: Int?) -> String {
-        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
-        var message = NSLocalizedString("login.welcome.pending_delete_body", comment: "")
-        if let deleteAt = deleteAt {
-            let msPerMinute = 60 * 1000
-            let msPerHour = 60 * msPerMinute
-            let msPerDay = 24 * msPerHour
-            let remainingMs = max(0, deleteAt - nowMs)
-            let days = remainingMs / msPerDay
-            let hours = (remainingMs % msPerDay) / msPerHour
-            let minutes = (remainingMs % msPerHour) / msPerMinute
-            var leftText = ""
-            if remainingMs < msPerMinute {
-                leftText = NSLocalizedString("login.welcome.pending_delete_less_than_minute", comment: "")
-            } else {
-                if days > 0 { leftText += String(format: NSLocalizedString("login.welcome.pending_delete_days", comment: ""), days) }
-                if hours > 0 { leftText += String(format: NSLocalizedString("login.welcome.pending_delete_hours", comment: ""), hours) }
-                leftText += String(format: NSLocalizedString("login.welcome.pending_delete_minutes", comment: ""), minutes)
-            }
-            let dateText = BearyLocalizedDate.shortDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(deleteAt) / 1000.0))
-            message = String(format: NSLocalizedString("login.welcome.pending_delete_body_with_date", comment: ""), leftText, dateText)
-        }
-        return message
     }
 }
 
@@ -1384,7 +1284,7 @@ extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
                 signature: signature.base64URLEncodedString(),
                 userHandle: assertion.userID?.base64URLEncodedString()
             )
-            passkeyLogin(assertion: loginAssertion, confirmCancel: false)
+            passkeyLogin(assertion: loginAssertion)
             return
         }
         guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
@@ -1401,7 +1301,7 @@ extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
             let formatter = PersonNameComponentsFormatter()
             fullName = formatter.string(from: personName)
         }
-        appleLogin(identityToken: identityToken, nonce: nonce, fullName: fullName, email: credential.email, confirmCancel: false)
+        appleLogin(identityToken: identityToken, nonce: nonce, fullName: fullName, email: credential.email)
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
