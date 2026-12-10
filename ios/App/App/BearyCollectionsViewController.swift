@@ -141,6 +141,12 @@ final class BearyCollectionsViewController: UIViewController {
 
     private func reload() {
         accountId = SessionManager.shared.currentUser?.id ?? -1
+        // 默认两本播种（2026-12-09 Li 定，2026-12-10 Li 改补播口径）：
+        // 首次打开合集页时按名字补齐缺的生活／工作，幂等，标记置位后不再播种。
+        BearyDiaryBookStore.ensureDefaultBooksSeeded(
+            accountId: accountId,
+            lifeName: NSLocalizedString("books.default.life", comment: ""),
+            workName: NSLocalizedString("books.default.work", comment: ""))
         let state = BearyDiaryBookStore.loadState(accountId: accountId)
         books = state.books
         assignments = state.assignments
