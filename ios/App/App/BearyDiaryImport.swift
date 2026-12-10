@@ -11,6 +11,8 @@ import UIKit
 /// 手动对字段与 AI 识别是 PR-B，本文件只做识别层 1–3。
 /// 通用 HTML 归档（Apple 日记等，Entries/*.html）：去标签取正文，日期先试
 /// 文件名、再试 HTML 内的日期串；都不认就判未识别，落到 PR-B 的手动／AI 认。
+/// 标题优先 <title>、其次第一个 <h1>、都没有取正文第一行；照片认 <img src>
+/// 相对引用、按 HTML 所在目录去包内找图（图片扩展名不限路径）。
 enum BearyDiaryImport {
 
     enum SourceKind {
@@ -61,6 +63,16 @@ enum BearyDiaryImport {
     static let maxPhotoBytes = 20 * 1024 * 1024
     static let maxImageSide: CGFloat = 1600
 
+    /// 包内认作图片的扩展名（不限路径）：Day One 的 photos/<md5>.<type>、
+    /// Markdown 的 images/... 都在里面；Apple 导出包的照片常在 Entries/ 或
+    /// 别的目录下，不限前缀才能找得到。非图片文件不收进来。
+    private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "heic", "heif", "webp"]
+
+    private static func isImageFile(_ lowercasedName: String) -> Bool {
+        let ext = (lowercasedName as NSString).pathExtension
+        return !ext.isEmpty && imageExtensions.contains(ext)
+    }
+
     // MARK: - 入口
 
     /// 按文件类型分流：zip 走包内识别；单个 .md／.csv／.json 走通用猜。
@@ -97,7 +109,7 @@ enum BearyDiaryImport {
             let lower = file.name.lowercased()
             guard !lower.hasSuffix("/") else { continue }
             guard !lower.hasPrefix("__macosx/") else { continue }
-            if lower.hasPrefix("images/") || lower.hasPrefix("photos/") {
+            if isImageFile(lower) {
                 imageFiles[lower] = file.data
             }
             textFiles.append((file.name, file.data))
@@ -146,19 +158,21 @@ enum BearyDiaryImport {
         if !htmlFiles.isEmpty {
             var entries: [ImportEntry] = []
             var skipped = 0
+            var skippedMedia = 0
             for file in htmlFiles {
                 guard let text = String(data: file.data, encoding: .utf8) else {
                     skipped += 1
                     continue
                 }
-                if let entry = parseHTML(text: text, fileName: file.name) {
+                if let entry = parseHTML(text: text, fileName: file.name, imageFiles: imageFiles) {
                     entries.append(entry)
+                    skippedMedia += entry.skippedMedia
                 } else {
                     skipped += 1
                 }
             }
             guard !entries.isEmpty else { return nil }
-            return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: 0)
+            return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
         }
         // 3a. 通用猜 CSV：含日期列与正文列。
         for file in textFiles where file.name.lowercased().hasSuffix(".csv") {
@@ -455,9 +469,12 @@ enum BearyDiaryImport {
 
     /// 一篇 HTML：去标签取正文；日期先试文件名里的日期、再试 HTML 内的
     /// 日期串；都找不到返回 nil（判未识别，落到 PR-B 的手动对字段／AI 认）。
-    /// 不猜 HTML 内部结构：标题不取，照片暂不导（<img> 随标签一并去掉）。
+    /// 标题优先 <title>，其次第一个 <h1>，都没有取正文第一行非空行；
+    /// 实在没有留空，不编造。取到的标题行不留在正文里。
+    /// 照片认 <img src> 相对引用，按 HTML 所在目录去包内找图文件附上
+    /// （每篇最多 9 张、单张 20MB，超了记 skippedMedia）。
     /// 文件名里的日期只认 YYYY-MM-DD 与 YYYYMMDD 两种写法。
-    private static func parseHTML(text: String, fileName: String) -> ImportEntry? {
+    private static func parseHTML(text: String, fileName: String, imageFiles: [String: Data]) -> ImportEntry? {
         let tz = TimeZone.current
         var date: Date?
         let base = (fileName as NSString).lastPathComponent
@@ -468,19 +485,179 @@ enum BearyDiaryImport {
             let dashed = match.prefix(4) + "-" + match.dropFirst(4).prefix(2) + "-" + match.dropFirst(6).prefix(2)
             date = parseDate(String(dashed), timeZone: tz)
         }
-        let plainText = htmlToPlainText(text)
+        // 标题：<title> → 第一个 <h1>；取到的那块从 HTML 里去掉，不进正文。
+        var html = text
+        var title = ""
+        let headTitle = takeFirstTagContent(in: html, tag: "title")
+        if let found = headTitle.content {
+            title = found
+            html = headTitle.html
+        } else {
+            let h1 = takeFirstTagContent(in: html, tag: "h1")
+            if let found = h1.content {
+                title = found
+                html = h1.html
+            }
+        }
+        // 照片：先认 <img src>，再去标签（引用本身不留在正文里）。
+        let extractedPhotos = extractHTMLImages(from: html, htmlFileName: fileName, imageFiles: imageFiles)
+        let plainText = htmlToPlainText(html)
         if date == nil {
             date = firstDate(in: plainText, timeZone: tz)
         }
         guard let resolvedDate = date else { return nil }
-        let content = plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var lines = plainText.components(separatedBy: "\n")
+        if title.isEmpty {
+            // 正文第一行非空行作标题，并从正文里去掉；只剩一行时不取，
+            // 那行就是正文、标题留空（单行篇目不因此丢掉）。
+            let nonEmptyCount = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+            if nonEmptyCount >= 2,
+               let first = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                title = lines[first].trimmingCharacters(in: .whitespaces)
+                lines.remove(at: first)
+            }
+        } else if let first = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+                  lines[first].trimmingCharacters(in: .whitespaces) == title {
+            // 标题已在 <title>/<h1> 里取到，正文首行又是同一句时去掉，不重复。
+            lines.remove(at: first)
+        }
+        let content = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !content.isEmpty else { return nil }
         return ImportEntry(
             createdAtMs: Int(resolvedDate.timeIntervalSince1970 * 1000),
-            tzName: tz.identifier, title: "", content: content, tags: [],
+            tzName: tz.identifier, title: title, content: content, tags: [],
             locationName: nil, locationDistrict: nil, locationRegion: nil,
             locationCountry: nil, latitude: nil, longitude: nil,
-            photos: [], skippedMedia: 0)
+            photos: extractedPhotos.photos, skippedMedia: extractedPhotos.skippedMedia)
+    }
+
+    /// 取 HTML 里第一个 <tag>...</tag> 的纯文本（去内层标签、解实体、去空白），
+    /// 同时返回去掉该整块后的 HTML。没有或内容为空时 content 为 nil、html 原样返回。
+    private static func takeFirstTagContent(in html: String, tag: String) -> (content: String?, html: String) {
+        let pattern = "<" + tag + "(?:\\s[^>]*)?>(.*?)</" + tag + "\\s*>"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]),
+              let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+              let contentRange = Range(match.range(at: 1), in: html),
+              let fullRange = Range(match.range, in: html) else {
+            return (nil, html)
+        }
+        let raw = String(html[contentRange])
+        let clean = decodeHTMLEntities(stripHTMLTags(raw)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return (nil, html) }
+        var rest = html
+        rest.replaceSubrange(fullRange, with: "")
+        return (clean, rest)
+    }
+
+    /// 去掉字符串里的全部标签（标题里可能嵌 <span> 等内层标签）。
+    private static func stripHTMLTags(_ text: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: "<[^>]+>", options: [.caseInsensitive]) else { return text }
+        return regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
+    }
+
+    /// 还原 HTML 常见实体（与 htmlToPlainText 同款表，顺序固定、不依赖字典序）。
+    private static func decodeHTMLEntities(_ text: String) -> String {
+        var result = text
+        for (entity, replacement) in [("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'")] {
+            result = result.replacingOccurrences(of: entity, with: replacement)
+        }
+        return result
+    }
+
+    /// HTML 里的 <img src> 引用：按 HTML 所在目录去包内找图文件，附到 photos。
+    /// 远端地址（http/https/data:）与空引用不导、计入 skippedMedia；包内找不到、
+    /// 超 9 张、超 20MB 同样计入。顺序按 <img> 在文档里出现的顺序。
+    private static func extractHTMLImages(from html: String, htmlFileName: String, imageFiles: [String: Data]) -> (photos: [Data], skippedMedia: Int) {
+        var photos: [Data] = []
+        var skippedMedia = 0
+        guard let regex = try? NSRegularExpression(
+            pattern: "<img\\b[^>]*?(?<![-\\w])src\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))",
+            options: [.caseInsensitive]) else {
+            return ([], 0)
+        }
+        let matches = regex.matches(in: html, range: NSRange(html.startIndex..., in: html))
+        for match in matches {
+            var src: String?
+            for group in 1...3 {
+                if let range = Range(match.range(at: group), in: html) {
+                    src = String(html[range])
+                    break
+                }
+            }
+            guard let rawSrc = src?.trimmingCharacters(in: .whitespacesAndNewlines), !rawSrc.isEmpty else {
+                skippedMedia += 1
+                continue
+            }
+            let lowerSrc = rawSrc.lowercased()
+            if lowerSrc.hasPrefix("http://") || lowerSrc.hasPrefix("https://") || lowerSrc.hasPrefix("data:") {
+                skippedMedia += 1
+                continue
+            }
+            guard let data = lookupHTMLImage(src: rawSrc, htmlFileName: htmlFileName, imageFiles: imageFiles) else {
+                skippedMedia += 1
+                continue
+            }
+            if photos.count >= maxPhotosPerEntry {
+                skippedMedia += 1
+            } else if data.count <= maxPhotoBytes {
+                photos.append(data)
+            } else {
+                skippedMedia += 1
+            }
+        }
+        return (photos, skippedMedia)
+    }
+
+    /// <img src> 相对路径 → 包内文件：先按 HTML 所在目录拼相对路径，再按
+    /// 包内绝对路径，最后按文件名在包内唯一匹配兜底（Apple 导出包的引用
+    /// 写法不固定，三种都认）。只认图片扩展名，不附带其他文件。
+    private static func lookupHTMLImage(src: String, htmlFileName: String, imageFiles: [String: Data]) -> Data? {
+        // 百分号转义还原（%20 等），还原失败用原文；还原后与原文都试一遍。
+        let decoded = src.removingPercentEncoding ?? src
+        for candidate in [decoded, src] {
+            if let data = resolveImagePath(candidate, htmlFileName: htmlFileName, imageFiles: imageFiles) {
+                return data
+            }
+            if candidate == src { break }
+        }
+        return nil
+    }
+
+    private static func resolveImagePath(_ src: String, htmlFileName: String, imageFiles: [String: Data]) -> Data? {
+        // 去掉 #fragment 与 ?query（包内文件名不带它们）。
+        let clean = src.components(separatedBy: "#").first?
+            .components(separatedBy: "?").first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !clean.isEmpty else { return nil }
+        let lowerClean = clean.lowercased()
+        guard isImageFile(lowerClean) else { return nil }
+        // 1. 绝对包内路径（以 / 开头时去掉）。
+        var candidate = lowerClean
+        if candidate.hasPrefix("/") { candidate = String(candidate.dropFirst()) }
+        // 2. 相对 HTML 所在目录拼出来，.. 与 . 段规整掉。
+        let dir = (htmlFileName as NSString).deletingLastPathComponent
+        let joined = dir.isEmpty ? candidate : normalizePath(dir + "/" + candidate)
+        if let data = imageFiles[normalizePath(joined)] { return data }
+        if let data = imageFiles[normalizePath(candidate)] { return data }
+        // 3. 文件名兜底：包内同名图片文件唯一时认它。
+        let fileName = (candidate as NSString).lastPathComponent
+        let sameName = imageFiles.filter { ($0.key as NSString).lastPathComponent == fileName }
+        if sameName.count == 1, let data = sameName.values.first { return data }
+        return nil
+    }
+
+    /// 路径规整：空段与 . 段去掉，.. 段退一级（退到顶就停住，不越界）。
+    private static func normalizePath(_ path: String) -> String {
+        var parts: [String] = []
+        for part in path.components(separatedBy: "/") {
+            if part.isEmpty || part == "." { continue }
+            if part == ".." {
+                if !parts.isEmpty { parts.removeLast() }
+                continue
+            }
+            parts.append(part)
+        }
+        return parts.joined(separator: "/")
     }
 
     /// 去标签取纯文本：script／style 整块去掉，块级标签断行，其余标签去掉，
