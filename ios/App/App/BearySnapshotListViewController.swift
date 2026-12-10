@@ -290,8 +290,8 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
 
 extension BearySnapshotListViewController {
     static func show(from presenter: UIViewController, entry: Entry, onRestoreSnapshotToEditor: ((BearyEntrySnapshot) -> Void)?) {
-        // 暗格篇不进快照（2026-12-09 白名单）：任何入口都不得为暗格篇打开快照列表。
-        guard !entry.isArchived else { return }
+        // 暗格篇照常用快照（2026-12-10 Li 定）：看内容先过 Face ID，
+        // 门在打开日记那一步（暗格列表／回收站恢复均走 BearyDiaryVaultGate），此处不再二次拦。
         let sheet = BearySnapshotListViewController(entry: entry)
         sheet.onRestoreSnapshotToEditor = onRestoreSnapshotToEditor
         BearySystemSheet.present(sheet, from: presenter)
