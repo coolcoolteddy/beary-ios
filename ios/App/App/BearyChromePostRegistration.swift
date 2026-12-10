@@ -211,6 +211,18 @@ extension BearyChromeViewController {
         page.onOpenEntry = { [weak self, weak page] entry in
             self?.openTagEntry(entry, from: page)
         }
+        // 卡片菜单接线（2026-12-10 Li 定：所有日记卡片菜单统一）：
+        // 编辑／删除走时间线同款容器流程；删除含本页摘行（确认后退场、
+        // 失败按原位插回）；置顶／归档成功后页退出时刷新时间线。
+        page.onEditEntry = { [weak self] entry in
+            self?.presentComposerForEdit(entry: entry)
+        }
+        page.onDeleteEntry = { [weak self, weak page] entry in
+            self?.confirmAndDeleteEntry(entry, listPageRemoval: { page?.removeDeletedEntry(entryId: entry.id ?? "") })
+        }
+        page.onEntriesChanged = { [weak self] in
+            self?.timelineVC?.refreshAfterDetailChange()
+        }
         // 标签页内点作者头像：走 SceneDelegate presentUserProfile 漏斗
         // （本人走 .me，他人走 .user 占位页；不留未接线的裸 push）。
         page.onOpenUser = { [weak self] userId in
@@ -264,6 +276,18 @@ extension BearyChromeViewController {
             entriesPage.onOpenEntryById = { [weak self] entryId in
                 self?.gotoEntry(entryId: entryId)
             }
+            // 卡片菜单接线（2026-12-10 Li 定：所有日记卡片菜单统一）：
+            // 编辑／删除走时间线同款容器流程；删除含本页摘行；置顶／归档
+            // 成功后页退出时刷新时间线。
+            entriesPage.onEditEntry = { [weak self] entry in
+                self?.presentComposerForEdit(entry: entry)
+            }
+            entriesPage.onDeleteEntry = { [weak self, weak entriesPage] entry in
+                self?.confirmAndDeleteEntry(entry, listPageRemoval: { entriesPage?.removeDeletedEntry(entryId: entry.id ?? "") })
+            }
+            entriesPage.onEntriesChanged = { [weak self] in
+                self?.timelineVC?.refreshAfterDetailChange()
+            }
             entriesPage.onBack = { [weak nav] in
                 nav?.popViewController(animated: true)
             }
@@ -280,6 +304,18 @@ extension BearyChromeViewController {
                 let tagPage = BearyTagEntriesViewController(tag: tag)
                 tagPage.onOpenEntry = { [weak self, weak tagPage] entry in
                     self?.openTagEntry(entry, from: tagPage)
+                }
+                // 卡片菜单接线（2026-12-10 Li 定：所有日记卡片菜单统一）：
+                // 编辑／删除走时间线同款容器流程；删除含本页摘行；置顶／归档
+                // 成功后页退出时刷新时间线。
+                tagPage.onEditEntry = { [weak self] entry in
+                    self?.presentComposerForEdit(entry: entry)
+                }
+                tagPage.onDeleteEntry = { [weak self, weak tagPage] entry in
+                    self?.confirmAndDeleteEntry(entry, listPageRemoval: { tagPage?.removeDeletedEntry(entryId: entry.id ?? "") })
+                }
+                tagPage.onEntriesChanged = { [weak self] in
+                    self?.timelineVC?.refreshAfterDetailChange()
                 }
                 // 标签页内点作者头像：走 SceneDelegate presentUserProfile 漏斗
                 // （本人走 .me，他人走 .user 占位页；不留未接线的裸 push）。

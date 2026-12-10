@@ -454,7 +454,10 @@ extension BearyChromeViewController {
         }
     }
 
-    func confirmAndDeleteEntry(_ entry: Entry) {
+    /// 删除确认＋执行（C6/C7 共用路径）：listPageRemoval 由日记本／标签
+    /// 列表页的接线传入——点确认后行立即退场，失败时按原位插回；
+    /// 不传时只处理时间线／个人页／搜索（原有调用方一字不动）。
+    func confirmAndDeleteEntry(_ entry: Entry, listPageRemoval: (() -> ListPageDeleteRemoval?)? = nil) {
         guard let entryId = entry.id else { return }
         // 审计 P2-23：删除是作者动作——非作者不弹确认（服务端同样校验作者，客户端先拦）。
         let viewerId = SessionManager.shared.currentUser?.id
@@ -487,12 +490,14 @@ extension BearyChromeViewController {
             let deleteBucket = BearyDetailCache.bucket()
             // 乐观删除（本批 ①）：点确认后行立即退场——先调各页现成的
             // removeDeletedEntry 摘行（时间线行级退场、首页／个人页／搜索
-            // 按 id 摘篇）；行已不在时各 helper 自行 no-op。删帖复活修口径
-            // 不变：模型与广场快照在此处同步清掉，重拉只是后续对齐。
+            // 按 id 摘篇，日记本／标签列表页由接线传入摘行）；行已不在时
+            // 各 helper 自行 no-op。删帖复活修口径不变：模型与广场快照
+            // 在此处同步清掉，重拉只是后续对齐。
             let removal = OptimisticDeleteRemoval(
                 timeline: self.timelineVC?.removeDeletedEntry(entry),
                 profile: self.profileVC?.removeDeletedEntry(entryId: entryId),
-                search: self.searchVC?.removeDeletedEntry(entryId: entryId)
+                search: self.searchVC?.removeDeletedEntry(entryId: entryId),
+                listPage: listPageRemoval?()
             )
             self.requestDeleteEntry(entry: entry, entryId: entryId, removal: removal, deleteBucket: deleteBucket, accountId: viewerId, retryUsed: false)
                 },
@@ -633,7 +638,8 @@ extension BearyChromeViewController {
     }
 
     /// 乐观删除失败回滚（本批 ①）：把该篇按原位插回时间线／个人页／
-    /// 搜索（各页 restore 内含“已在则不动”守卫，重复回滚不插重）。
+    /// 搜索／日记本或标签列表页（各页 restore 内含“已在则不动”守卫，
+    /// 重复回滚不插重）。
     func restoreEntryAfterDeleteFailed(_ entry: Entry, removal: OptimisticDeleteRemoval) {
         if let timelineRemoval = removal.timeline {
             timelineVC?.restoreDeletedEntry(entry, removal: timelineRemoval)
@@ -644,6 +650,7 @@ extension BearyChromeViewController {
         if let searchRemoval = removal.search {
             searchVC?.restoreDeletedEntry(entry, removal: searchRemoval)
         }
+        removal.listPage?.restore()
     }
 
     func ensureTimelineVC() -> BearyTimelineViewController {
