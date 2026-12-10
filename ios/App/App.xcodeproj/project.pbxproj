@@ -56,6 +56,7 @@
 		047C02F81446199925AC3A3D /* BearyAPISearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20527A91B3C92B4C58D34F0A /* BearyAPISearch.swift */; };
 		5ECE1F0A88660AF53D0B7B46 /* BearyAPIAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 460C9D45953486B5041A66CB /* BearyAPIAccount.swift */; };
 		3A13EC789FF97166B162D983 /* BearyAPIPasskey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C7C18CA49012F01D67E1FA1 /* BearyAPIPasskey.swift */; };
+		1B50DA7B9E7F15A31D20D4B0 /* BearyAPIMCP.swift in Sources */ = {isa = PBXBuildFile; fileRef = F538275B14AB4D66579B1248 /* BearyAPIMCP.swift */; };
 		722625DB58B39914CB0979E7 /* BearyAPIMisc.swift in Sources */ = {isa = PBXBuildFile; fileRef = 619977E3B7DA1B41F9870C28 /* BearyAPIMisc.swift */; };
 		46A75137107D74DC8B449314 /* BearyPastSelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = A57E941A106787A04C8C1EAA /* BearyPastSelf.swift */; };
 		8A1420F6FBFE89D95C582248 /* BearyDynamicBorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F0056EF4785D1AB4F29064A /* BearyDynamicBorder.swift */; };
@@ -91,6 +92,7 @@
 		FDAA39A482FBE906C95E8DDC /* BearyAPISearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20527A91B3C92B4C58D34F0A /* BearyAPISearch.swift */; };
 		A5C1B8C1FF8675DD9AF5B47A /* BearyAPIAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 460C9D45953486B5041A66CB /* BearyAPIAccount.swift */; };
 		E1FFD6F2764B2BC6F897FEC8 /* BearyAPIPasskey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C7C18CA49012F01D67E1FA1 /* BearyAPIPasskey.swift */; };
+		702755AC352FEFA0B3AACAFE /* BearyAPIMCP.swift in Sources */ = {isa = PBXBuildFile; fileRef = F538275B14AB4D66579B1248 /* BearyAPIMCP.swift */; };
 		9DC19B52E464E085381A9DCE /* BearyAPIMisc.swift in Sources */ = {isa = PBXBuildFile; fileRef = 619977E3B7DA1B41F9870C28 /* BearyAPIMisc.swift */; };
 		521E56F5F2DAA7D36ED1DDD7 /* BearyNativeCommon.swift in Sources */ = {isa = PBXBuildFile; fileRef = F22580FBE9BDF051BF0B217E /* BearyNativeCommon.swift */; };
 		CFC0CB502B46B19CAC5C7DC6 /* BearyNativeDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3613AA7B50BF54C545667AEA /* BearyNativeDesign.swift */; };
@@ -312,6 +314,7 @@
 		53AFC00F70D71F1911FB91BA /* BearySettingsPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = C014A6682DE7917B023E5DC1 /* BearySettingsPreferences.swift */; };
 		CDF477EC6E1785967F6F7A9C /* BearySettingsStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8EFF9AAD77CAA11F999115E /* BearySettingsStorage.swift */; };
 		F608EB181590FA961077F15A /* BearySettingsSubpages2.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8275FED7DF5F0A2F4E491DF /* BearySettingsSubpages2.swift */; };
+		EA1AD0E08FB6680601A4F795 /* BearyMCPSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30624E072C2109D87E075254 /* BearyMCPSettingsViewController.swift */; };
 		4286499B01B2367CADFE02E3 /* BearyCrownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8489888CCB412D0007221576 /* BearyCrownView.swift */; };
 		B2C3D4E5F6478190ABCDEF01 /* BearyWebRingSpinnerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6478190ABCDEF /* BearyWebRingSpinnerView.swift */; };
 		0DF17DFC39734CBE9118F087 /* BearyDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B7C99F453D645B0BBF9896F /* BearyDetailViewController.swift */; };
@@ -1107,6 +1110,7 @@
 		20527A91B3C92B4C58D34F0A /* BearyAPISearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAPISearch.swift; sourceTree = "<group>"; };
 		460C9D45953486B5041A66CB /* BearyAPIAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAPIAccount.swift; sourceTree = "<group>"; };
 		4C7C18CA49012F01D67E1FA1 /* BearyAPIPasskey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAPIPasskey.swift; sourceTree = "<group>"; };
+		F538275B14AB4D66579B1248 /* BearyAPIMCP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAPIMCP.swift; sourceTree = "<group>"; };
 		619977E3B7DA1B41F9870C28 /* BearyAPIMisc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAPIMisc.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		F22580FBE9BDF051BF0B217E /* BearyNativeCommon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyNativeCommon.swift; sourceTree = "<group>"; };
@@ -1325,6 +1329,7 @@
 		C014A6682DE7917B023E5DC1 /* BearySettingsPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsPreferences.swift; sourceTree = "<group>"; };
 		D8EFF9AAD77CAA11F999115E /* BearySettingsStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsStorage.swift; sourceTree = "<group>"; };
 		F8275FED7DF5F0A2F4E491DF /* BearySettingsSubpages2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsSubpages2.swift; sourceTree = "<group>"; };
+		30624E072C2109D87E075254 /* BearyMCPSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMCPSettingsViewController.swift; sourceTree = "<group>"; };
 		8489888CCB412D0007221576 /* BearyCrownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCrownView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6478190ABCDEF /* BearyWebRingSpinnerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWebRingSpinnerView.swift; sourceTree = "<group>"; };
 		0B7C99F453D645B0BBF9896F /* BearyDetailViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDetailViewController.swift; sourceTree = "<group>"; };
@@ -2124,6 +2129,7 @@
 				20527A91B3C92B4C58D34F0A /* BearyAPISearch.swift */,
 				460C9D45953486B5041A66CB /* BearyAPIAccount.swift */,
 				4C7C18CA49012F01D67E1FA1 /* BearyAPIPasskey.swift */,
+				F538275B14AB4D66579B1248 /* BearyAPIMCP.swift */,
 				619977E3B7DA1B41F9870C28 /* BearyAPIMisc.swift */,
 				F22580FBE9BDF051BF0B217E /* BearyNativeCommon.swift */,
 				3613AA7B50BF54C545667AEA /* BearyNativeDesign.swift */,
@@ -2323,6 +2329,7 @@
 				C014A6682DE7917B023E5DC1 /* BearySettingsPreferences.swift */,
 				D8EFF9AAD77CAA11F999115E /* BearySettingsStorage.swift */,
 				F8275FED7DF5F0A2F4E491DF /* BearySettingsSubpages2.swift */,
+				30624E072C2109D87E075254 /* BearyMCPSettingsViewController.swift */,
 				8489888CCB412D0007221576 /* BearyCrownView.swift */,
 				A1B2C3D4E5F6478190ABCDEF /* BearyWebRingSpinnerView.swift */,
 				0B7C99F453D645B0BBF9896F /* BearyDetailViewController.swift */,
@@ -3849,6 +3856,7 @@
 				FDAA39A482FBE906C95E8DDC /* BearyAPISearch.swift in Sources */,
 				A5C1B8C1FF8675DD9AF5B47A /* BearyAPIAccount.swift in Sources */,
 				E1FFD6F2764B2BC6F897FEC8 /* BearyAPIPasskey.swift in Sources */,
+				702755AC352FEFA0B3AACAFE /* BearyAPIMCP.swift in Sources */,
 				9DC19B52E464E085381A9DCE /* BearyAPIMisc.swift in Sources */,
 				521E56F5F2DAA7D36ED1DDD7 /* BearyNativeCommon.swift in Sources */,
 				CFC0CB502B46B19CAC5C7DC6 /* BearyNativeDesign.swift in Sources */,
@@ -4041,6 +4049,7 @@
 				53AFC00F70D71F1911FB91BA /* BearySettingsPreferences.swift in Sources */,
 				CDF477EC6E1785967F6F7A9C /* BearySettingsStorage.swift in Sources */,
 				F608EB181590FA961077F15A /* BearySettingsSubpages2.swift in Sources */,
+				EA1AD0E08FB6680601A4F795 /* BearyMCPSettingsViewController.swift in Sources */,
 				4286499B01B2367CADFE02E3 /* BearyCrownView.swift in Sources */,
 				B2C3D4E5F6478190ABCDEF01 /* BearyWebRingSpinnerView.swift in Sources */,
 				0DF17DFC39734CBE9118F087 /* BearyDetailViewController.swift in Sources */,
@@ -4217,6 +4226,7 @@
 				047C02F81446199925AC3A3D /* BearyAPISearch.swift in Sources */,
 				5ECE1F0A88660AF53D0B7B46 /* BearyAPIAccount.swift in Sources */,
 				3A13EC789FF97166B162D983 /* BearyAPIPasskey.swift in Sources */,
+				1B50DA7B9E7F15A31D20D4B0 /* BearyAPIMCP.swift in Sources */,
 				722625DB58B39914CB0979E7 /* BearyAPIMisc.swift in Sources */,
 				2CBF1CE1903EE4D32504EF25 /* BearySearchSnippet.swift in Sources */,
 				3559D1F6960C4F91B865030B /* BearyInlineToken.swift in Sources */,
