@@ -184,4 +184,6 @@
 "settings.security.mcp_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"MCP"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"MCP"}}}},
 "settings.data_status.diary_last_sync_with_road":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%@ · %@ · Last synced %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"%@ · %@ · 上次同步 %@"}}}},
 "settings.sync_status.road_icloud":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"iCloud"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"iCloud"}}}},
-"settings.sync_status.road_lan":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"LAN"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"局域网"}}}}},"version":"1.0"}
+"settings.sync_status.road_lan":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"LAN"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"局域网"}}}},
+"books.default.life":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Life"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"生活"}}}},
+"books.default.work":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Work"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"工作"}}}}},"version":"1.0"}

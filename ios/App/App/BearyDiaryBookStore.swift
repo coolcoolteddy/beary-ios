@@ -11,6 +11,10 @@ import UIKit
 // 自定义封面（2026-12-08 Li 定）：图片（系统选图、方形裁切、存本地
 // beary_diary_book_covers_<uid>/<bookId>.jpg）与纯色（#RRGGBB 存模型），
 // 只存本地、不走同步；显示优先级：自定义图片 ＞ 自定义纯色 ＞ 主题 ＞ 默认占位。
+// 默认两本（2026-12-09 Li 定，2026-12-10 Li 改补播口径）：首次打开合集页时
+// 按名字补齐缺的生活／工作（已有本的用户也补）；封面从 15 款有图主题里
+// 随机抽（排除 none），两本默认本封面不同；defaultsSeeded 持久标记，
+// 补完置位，删本后不重播。
 // 测试 target 只编本文件＋少数存储文件：本文件只认 rawValue 字符串与
 // 调用方传入的 accountId，不碰 FestivalTheme／SessionManager（两者都不在
 // 测试 target 里）；封面取图与当前账号 id 的拼装都在 App 侧。
@@ -47,6 +51,9 @@ enum BearyDiaryBookStore {
         /// entry_id → 映射最后改动（毫秒；解绑也记一笔，同步时按它推墓碑）。
         /// 老文件无此字段时缺省空字典（同步按“本地无改动”处理，只拉不推）。
         var assignmentUpdatedAt: [String: Int64] = [:]
+        /// 默认两本已播种标记（2026-12-09 Li 定）：置位后不再播种；
+        /// 删掉默认本也不重建。老文件无此字段时缺省 false。
+        var defaultsSeeded: Bool = false
     }
 
     static func fileURL(accountId: Int) -> URL? {
@@ -133,6 +140,48 @@ enum BearyDiaryBookStore {
         // 日记本同步：本地改动成功落盘即记一笔，防抖后推上服务端。
         BearyBookSync.shared.noteLocalChange(accountId: accountId)
         return book
+    }
+
+    /// 默认两本播种（2026-12-09 Li 定，2026-12-10 Li 改补播口径）：
+    /// 首次打开合集页时按名字查，缺生活／工作哪本补哪本（已有本的用户也补，
+    /// 不再只限空列表）；补完置标记，只播种一次，删本也不重建。
+    /// 封面从 15 款有图主题里随机抽（抽池排除 "none" 纯底色占位；节日款也是
+    /// 景深封面，全在池里），抽完存下来，每次打开不重新随机；
+    /// 补播的那本随机抽时排除已被占用的封面（另一本默认本的封面一定在其中），
+    /// 两本默认本永不重封面。名字由调用方按 catalog 传入，本文件不碰本地化。
+    /// 封面渲染复用现有静态裁图路径（BearyDiaryBookCoverView），不加视差。
+    @discardableResult
+    static func ensureDefaultBooksSeeded(accountId: Int, lifeName: String, workName: String) -> Bool {
+        var state = loadState(accountId: accountId)
+        guard state.defaultsSeeded == false else { return true }
+        let existingNames = Set(state.books.map { $0.name })
+        var missing: [String] = []
+        if !existingNames.contains(lifeName) { missing.append(lifeName) }
+        if !existingNames.contains(workName) { missing.append(workName) }
+        if !missing.isEmpty {
+            // 抽池排除 "none"；已被占用的封面也排除（另一本默认本的封面一定在其中，
+            // 两本默认本永不重封面）。15 款全被占满的极端情况回落到只排除另一本
+            // 默认本的封面，不让补播卡住。
+            let usedCovers = Set(state.books.map { $0.coverTheme })
+            var pool = allThemeRawValues.filter { $0 != "none" && !usedCovers.contains($0) }
+            if pool.isEmpty {
+                let otherName = missing[0] == lifeName ? workName : lifeName
+                if let otherCover = state.books.first(where: { $0.name == otherName })?.coverTheme {
+                    pool = allThemeRawValues.filter { $0 != "none" && $0 != otherCover }
+                } else {
+                    pool = allThemeRawValues.filter { $0 != "none" }
+                }
+            }
+            for name in missing {
+                guard let theme = pool.randomElement() else { return false }
+                pool.removeAll { $0 == theme }
+                guard createBook(accountId: accountId, name: name, coverTheme: theme) != nil else { return false }
+            }
+            // createBook 每次都重读重写；重读一次再置标记，别覆盖它刚写的状态。
+            state = loadState(accountId: accountId)
+        }
+        state.defaultsSeeded = true
+        return saveState(accountId: accountId, state: state)
     }
 
     @discardableResult
