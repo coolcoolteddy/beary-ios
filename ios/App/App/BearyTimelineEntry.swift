@@ -793,15 +793,20 @@ extension BearyTimelineViewController {
         if let uid = SessionManager.shared.currentUser?.id {
             BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
         }
-        // 可见行足数重渲（applyInteraction 同款）：模型已改，滑回显示时
-        // configure 取新值，不整表重载、不动滚动位置。
+        // 行高重算（2026-12-10 详情往返截断修）：模型已改，但只重配可见
+        // cell 不会让表重算 automaticDimension 缓存的行高——正文变长
+        // 后行仍按旧高排版，正文会被截断（详情页是新页、重新排版，
+        // 故显示正常）。reloadRows 重配 cell 并重算该行行高，可见与
+        // 离屏行都清缓存；.none 不动画、不动滚动位置。
         let sections = currentSections()
+        var reloads: [IndexPath] = []
         for sectionIndex in sections.indices {
             for rowIndex in sections[sectionIndex].entries.indices where sections[sectionIndex].entries[rowIndex].id == entryId {
-                if let cell = tableView.cellForRow(at: tableIndexPath(forEntryRow: rowIndex, section: sectionIndex)) as? BearyTimelineCell {
-                    cell.configure(entry: sections[sectionIndex].entries[rowIndex])
-                }
+                reloads.append(tableIndexPath(forEntryRow: rowIndex, section: sectionIndex))
             }
+        }
+        if !reloads.isEmpty {
+            tableView.reloadRows(at: reloads, with: .none)
         }
     }
 
@@ -839,15 +844,18 @@ extension BearyTimelineViewController {
             }
         }
         guard updated else { return }
-        // 可见行足数重渲（详情模态仍在前台，行不可见时此循环自然为空；
-        // 模型已改，滑回/关详情后 configure 取新值，不另整表重载）。
+        // 行高重算（同 applyEditedEntry）：点赞/回应数变化会让足行
+        // 出现或消失，行高跟着变；只重配可见 cell 不清缓存行高，
+        // 足行会被截。reloadRows 重算该行行高，.none 不动滚动位置。
         let sections = currentSections()
+        var reloads: [IndexPath] = []
         for sectionIndex in sections.indices {
             for rowIndex in sections[sectionIndex].entries.indices where sections[sectionIndex].entries[rowIndex].id == entryId {
-                if let cell = tableView.cellForRow(at: tableIndexPath(forEntryRow: rowIndex, section: sectionIndex)) as? BearyTimelineCell {
-                    cell.configure(entry: sections[sectionIndex].entries[rowIndex])
-                }
+                reloads.append(tableIndexPath(forEntryRow: rowIndex, section: sectionIndex))
             }
+        }
+        if !reloads.isEmpty {
+            tableView.reloadRows(at: reloads, with: .none)
         }
     }
 
