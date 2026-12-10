@@ -630,8 +630,10 @@ extension BearyProfileViewController {
         originGIFOverlay.clear()
         originGIFOverlay.attach(to: originColumn.bodyLabel, gifKeys: origin?.images ?? [], onLongPressGIF: nil)
         let writtenDate = pastSelfDisplayDate(PastSelfLogic.localDateString(fromMs: latestDelivered.createdAtMs, calendar: Self.beijingCalendar))
+        let deliveredParagraph = NSMutableParagraphStyle()
+        deliveredParagraph.lineHeightMultiple = 1.36
         sideRow.addArrangedSubview(pastSelfSideColumn(
-            title: "今年留话 · 写于 \(writtenDate)", body: BearyText.inlineAttributedText(from: latestDelivered.body, font: UIFont.systemFont(ofSize: 13), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark), barColor: BearyColors.gray)) // beary-lint: allow
+            title: "今年留话 · 写于 \(writtenDate)", body: BearyText.inlineAttributedText(from: latestDelivered.body, font: UIFont.systemFont(ofSize: 13), color: BearyColors.ink, paragraphStyle: deliveredParagraph, dark: traitCollection.userInterfaceStyle == .dark), barColor: BearyColors.gray)) // beary-lint: allow
         section.addArrangedSubview(sideRow)
         // 年份链：原篇年 + 每条留话的送达年（已撤回行已在 liveChainMessages 里排除）。
         var chainParts: [String] = []

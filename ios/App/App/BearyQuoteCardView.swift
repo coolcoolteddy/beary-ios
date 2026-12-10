@@ -229,7 +229,7 @@ final class BearyQuoteCardView: UIView {
         let st = UIStackView(arrangedSubviews: [sourceButton, rowStack, goneRowStack])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .vertical
-        st.spacing = 4
+        st.spacing = BearySpace.md
         st.alignment = .fill
         st.distribution = .fill
         return st
@@ -710,7 +710,7 @@ final class BearyQuoteCardView: UIView {
         } else {
             contentLabel.isHidden = false
             let paragraph = NSMutableParagraphStyle()
-            paragraph.lineHeightMultiple = 1.55
+            paragraph.lineHeightMultiple = 1.36
             // P3-3：引用正文富文本同步按字符断行（字号行高不动）。
             paragraph.lineBreakMode = .byCharWrapping
             // 正文里的 [mood:]/[gif:] 记号走卡片同款渲染（原先纯文本直显，

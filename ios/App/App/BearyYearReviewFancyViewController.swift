@@ -1491,7 +1491,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         bodyLabel.numberOfLines = 3
         let quoteFont = BearyDynamicType.yearReviewQuoteFont()
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = quoteFont.lineHeight * 0.8
+        paragraph.lineSpacing = quoteFont.lineHeight * 0.36
         bodyLabel.attributedText = BearyText.inlineAttributedText(
             from: content,
             font: quoteFont,

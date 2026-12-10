@@ -786,7 +786,7 @@ extension BearyComposerViewController {
             contentLabel.font = BearyDynamicType.diaryBodyFont()
             contentLabel.textColor = BearyColors.ink
             let panelParagraph = NSMutableParagraphStyle()
-            panelParagraph.lineHeightMultiple = 1.75
+            panelParagraph.lineHeightMultiple = 1.36
             // 2026-11-14 引用行表情修：此前纯文本 NSAttributedString 不解析
             // [mood:xxx] 记号，行里直接露出原文；改走卡片／详情同款共享解析器
             // BearyText.inlineAttributedText，记号转回小熊表情（节日款走 Lottie
