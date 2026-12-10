@@ -14,13 +14,25 @@ import Foundation
 // MARK: - 线路类型
 
 /// 服务端 beary_diary_books 行（GET /beary/api/books 回包 books 元素；updatedAt 为毫秒）。
+/// coverImageKey / coverColorHex 为自定义封面（图片 R2 key／纯色 #RRGGBB），
+/// 老服务端回包缺失即 nil（Decodable 可选字段缺省）。
 struct BearyBookSyncRecord: Decodable {
     var bookId: String
     var name: String
     var coverTheme: String
+    var coverImageKey: String? = nil
+    var coverColorHex: String? = nil
     var sortOrder: Int
     var updatedAt: Int64
     var deleted: Int
+}
+
+/// POST /beary/api/images/upload 回包（只取 key；url/thumb_url 不用）。
+private struct BookCoverUploadResponse: Decodable {
+    var key: String?
+    var url: String?
+    var thumbUrl: String?
+    enum CodingKeys: String, CodingKey { case key, url, thumbUrl = "thumb_url" }
 }
 
 /// 服务端 beary_book_assignments 行（GET /beary/api/books 回包 assignments 元素；
@@ -126,9 +138,26 @@ final class BearyBookSync {
             name: record.name,
             coverTheme: record.coverTheme,
             createdAt: TimeInterval(record.updatedAt) / 1000)
+        book.customCoverImageKey = record.coverImageKey
+        book.customCoverColorHex = record.coverColorHex
         book.updatedAt = TimeInterval(record.updatedAt) / 1000
         book.sortOrder = record.sortOrder
         return book
+    }
+
+    /// 自定义封面图上传（POST /beary/api/images/upload，复用日记图上传契约）：
+    /// 512px JPEG 走 base64 dataUrl；成功回 R2 key，失败（未登录／断网／服务端拒）
+    /// 回 nil——调用方按本地封面处理，不拦保存、不弹错（下轮同步自愈重传）。
+    static func uploadCoverImageData(_ data: Data, completion: @escaping (String?) -> Void) {
+        guard SessionManager.shared.currentUser != nil else { completion(nil); return }
+        let dataUrl = "data:image/jpeg;base64," + data.base64EncodedString()
+        let body: [String: Any] = ["dataUrl": dataUrl, "w": 512, "h": 512]
+        BearyAPI.shared.request("/beary/api/images/upload", method: "POST", jsonBody: body) { (result: Result<BookCoverUploadResponse, APIError>) in
+            switch result {
+            case .success(let resp): completion(resp.key)
+            case .failure: completion(nil)
+            }
+        }
     }
 
     /// 远端本 + 远端映射与本地 state 合并（last-write-wins 按 updatedAt 毫秒；
@@ -385,7 +414,10 @@ final class BearyBookSync {
             let state = self.loadState(accountId: accountId)
             // 顺序取本在完整本地列表里的下标（不是脏列表里的下标），推上服务端。
             let dirty = localState.books.enumerated().compactMap { (offset, book) -> BearyDiaryBook? in
-                guard BearyBookSync.updatedAtMs(of: book) > state.lastPushMs || forcePushIds.contains(book.id) else { return nil }
+                // 脏 = 时间戳比水位新／强制推／本地有封面图文件但无 R2 key
+                // （离线保存或旧客户端封面：推本时先上传拿 key 再推）。
+                let needsCoverUpload = book.customCoverImageFileName != nil && book.customCoverImageKey == nil
+                guard BearyBookSync.updatedAtMs(of: book) > state.lastPushMs || forcePushIds.contains(book.id) || needsCoverUpload else { return nil }
                 var ordered = book
                 ordered.sortOrder = offset
                 return ordered
@@ -408,8 +440,33 @@ final class BearyBookSync {
             return
         }
         let book = books[index]
+        // 自愈：本地有封面图文件但无 R2 key（离线保存／旧客户端封面）时，
+        // 先上传拿 key、落盘（改名即刷新 updatedAt、记一笔，key 随即能传播），
+        // 再推本；上传失败不拦推本，下轮再试。
+        if book.customCoverImageFileName != nil, book.customCoverImageKey == nil,
+           let fileName = book.customCoverImageFileName,
+           let data = BearyDiaryBookStore.loadCoverImageData(accountId: accountId, fileName: fileName) {
+            BearyBookSync.uploadCoverImageData(data) { [weak self] key in
+                guard let self = self else { return }
+                var bookToPush = book
+                if let key = key,
+                   BearyDiaryBookStore.renameBook(accountId: accountId, bookId: book.id, name: book.name, coverTheme: book.coverTheme, customCoverImageFileName: fileName, customCoverImageKey: key, customCoverColorHex: book.customCoverColorHex),
+                   var refreshed = BearyDiaryBookStore.loadBooks(accountId: accountId).first(where: { $0.id == book.id }) {
+                    // 重读会带回库里的旧 sortOrder；推本的顺序以脏列表下标为准，补回去。
+                    refreshed.sortOrder = book.sortOrder
+                    bookToPush = refreshed
+                }
+                self.upsertBookAndContinue(bookToPush, books: books, index: index, accountId: accountId, pushedMaxMs: pushedMaxMs, completion: completion)
+            }
+            return
+        }
+        upsertBookAndContinue(book, books: books, index: index, accountId: accountId, pushedMaxMs: pushedMaxMs, completion: completion)
+    }
+
+    /// 推一本并继续下一本（upsert 用书上最新的 key/color；失败整轮记不成功）。
+    private func upsertBookAndContinue(_ book: BearyDiaryBook, books: [BearyDiaryBook], index: Int, accountId: Int, pushedMaxMs: Int64, completion: @escaping (Bool) -> Void) {
         let ms = BearyBookSync.updatedAtMs(of: book)
-        BearyAPI.shared.upsertBook(bookId: book.id, name: book.name, coverTheme: book.coverTheme, sortOrder: book.sortOrder, updatedAtMs: ms) { [weak self] result in
+        BearyAPI.shared.upsertBook(bookId: book.id, name: book.name, coverTheme: book.coverTheme, coverImageKey: book.customCoverImageKey, coverColorHex: book.customCoverColorHex, sortOrder: book.sortOrder, updatedAtMs: ms) { [weak self] result in
             guard let self = self else { return }
             switch result {
             case .success:

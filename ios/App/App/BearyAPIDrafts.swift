@@ -57,15 +57,21 @@ extension BearyAPI {
     }
 
     /// upsert 一本（last-write-wins 在服务端按 updated_at 判定）。
+    /// coverImageKey / coverColorHex 恒传（有值传值、无值传 null）：
+    /// 服务端只在字段 present 时覆盖，null 即显式清除自定义封面。
     func upsertBook(
         bookId: String,
         name: String,
         coverTheme: String,
+        coverImageKey: String? = nil,
+        coverColorHex: String? = nil,
         sortOrder: Int,
         updatedAtMs: Int64,
         completion: @escaping (Result<BearyBookSyncOkResponse, APIError>) -> Void
     ) {
-        let body: [String: Any] = ["book_id": bookId, "name": name, "cover_theme": coverTheme, "sort_order": sortOrder, "updated_at": updatedAtMs]
+        var body: [String: Any] = ["book_id": bookId, "name": name, "cover_theme": coverTheme, "sort_order": sortOrder, "updated_at": updatedAtMs]
+        body["cover_image_key"] = coverImageKey ?? NSNull()
+        body["cover_color_hex"] = coverColorHex ?? NSNull()
         request("/beary/api/books", method: "POST", jsonBody: body, completion: completion)
     }
 

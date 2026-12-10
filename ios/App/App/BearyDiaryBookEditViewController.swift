@@ -4,8 +4,10 @@ import UIKit
 // ===== 新建／重命名日记本（2026-12-06 Li 定，本地优先改造）=====
 // 底部 sheet：名字输入框＋封面网格（自定义图片、自定义纯色在前，16 款
 // 封面主题在后，只裁不新画，见 BearyDiaryBookCoverView）＋保存钮。
-// 自定义图片走系统图片选择器（编辑资料同款 PHPicker），按封面方形中心
-// 裁切、缩到 512px 存本地；自定义纯色走系统颜色选择器，#RRGGBB 存模型。
+// 自定义图片走系统图片选择器（编辑资料同款 PHPicker）＋ Mantis 固定 1:1
+// 裁剪（App 唯一裁剪实现），缩到 512px 存本地；保存后后台上传 R2 拿 key
+// 随本同步（失败不拦保存，下轮同步自愈）；自定义纯色走系统颜色选择器，
+// #RRGGBB 存模型，随本同步。
 // 输入框在页面里竖滚，与 Messages 同款标准做法；键盘升起时只垫 scrollView 底 inset。
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
@@ -32,8 +34,16 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     private var selectedChoice: CoverChoice
     /// 待存自定义图片（选图后裁好、未落盘）；nil = 未选或已清掉。
     private var pendingCoverImage: UIImage?
+    /// 待存图是否由本次选图新裁出（是才在保存后上传拿 key；只改名未重选图时
+    /// 沿用旧 key，不重传）。
+    private var pendingCoverImageChanged = false
     /// 待存自定义纯色（#RRGGBB）；nil = 未选或已清掉。
     private var pendingCoverColorHex: String?
+    /// Mantis 裁剪回调转接（delegate 是 weak，须强持有到回调跑完）。
+    private var mantisCropHandler: BearyMantisCropHandler?
+    /// 待裁剪原图与选图退场门（两者都齐才呈现裁剪页，防退场中 presented 检查误杀）。
+    private var pickedCoverImage: UIImage?
+    private var coverPickerDismissed = false
 
     /// 封面选项：自定义图片、自定义纯色在前，16 款主题在后。
     private var coverChoices: [CoverChoice] {
@@ -227,26 +237,37 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
 
     /// 重命名：按当前选择定自定义字段；自定义图片先落盘再改记录，
     /// 落盘失败留旧图、不拦保存（封面退回主题／纯色兜底）。
+    /// 新裁的图保存后后台上传拿 R2 key、补写进本随同步走；上传失败
+    /// key 留空，本地封面照常用，下轮同步自愈重传。
     private func saveEditedBook(_ book: BearyDiaryBook, name: String, accountId: Int) {
         var fileName = book.customCoverImageFileName
+        var key = book.customCoverImageKey
         var hex = book.customCoverColorHex
+        var coverData: Data?
         switch selectedChoice {
         case .customImage:
             if let image = pendingCoverImage, let data = image.jpegData(compressionQuality: Self.coverImageJPEGQuality) {
                 if let saved = BearyDiaryBookStore.saveCoverImage(accountId: accountId, bookId: book.id, data: data) {
                     fileName = saved
+                    // 本次新裁的图才重传拿 key；只改名未重选图时沿用旧 key。
+                    if pendingCoverImageChanged {
+                        key = nil
+                        coverData = data
+                    }
                 }
             }
             hex = nil
         case .customColor:
             hex = pendingCoverColorHex ?? book.customCoverColorHex
             fileName = nil
+            key = nil
         case .theme(let theme):
             selectedTheme = theme
             fileName = nil
             hex = nil
+            key = nil
         }
-        guard BearyDiaryBookStore.renameBook(accountId: accountId, bookId: book.id, name: name, coverTheme: selectedTheme.rawValue, customCoverImageFileName: fileName, customCoverColorHex: hex) else {
+        guard BearyDiaryBookStore.renameBook(accountId: accountId, bookId: book.id, name: name, coverTheme: selectedTheme.rawValue, customCoverImageFileName: fileName, customCoverImageKey: key, customCoverColorHex: hex) else {
             BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
             return
         }
@@ -254,9 +275,26 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         updated.name = name
         updated.coverTheme = selectedTheme.rawValue
         updated.customCoverImageFileName = fileName
+        updated.customCoverImageKey = key
         updated.customCoverColorHex = hex
+        if let data = coverData {
+            uploadCoverImageKey(data: data, bookId: book.id, fileName: fileName)
+        }
         dismiss(animated: BearyMotion.animated(true)) { [weak self] in
             self?.onSaved?(updated)
+        }
+    }
+
+    /// 新裁的封面图后台上传拿 key、补写进本（改名即刷新 updatedAt、记一笔，
+    /// 同步随即把 key 推上服务端）。上传失败不做任何事：本地封面照常用，
+    /// 下轮同步轮次自愈重传；期间本被删／封面又被换掉时也不写（按当前本核对）。
+    private func uploadCoverImageKey(data: Data, bookId: String, fileName: String?) {
+        BearyBookSync.uploadCoverImageData(data) { uploadedKey in
+            guard let uploadedKey = uploadedKey else { return }
+            let accountId = SessionManager.shared.currentUser?.id ?? -1
+            guard let current = BearyDiaryBookStore.loadBooks(accountId: accountId).first(where: { $0.id == bookId }),
+                  current.customCoverImageFileName == fileName else { return }
+            _ = BearyDiaryBookStore.renameBook(accountId: accountId, bookId: bookId, name: current.name, coverTheme: current.coverTheme, customCoverImageFileName: current.customCoverImageFileName, customCoverImageKey: uploadedKey, customCoverColorHex: current.customCoverColorHex)
         }
     }
 
@@ -279,6 +317,8 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
            let saved = BearyDiaryBookStore.saveCoverImage(accountId: accountId, bookId: created.id, data: data),
            BearyDiaryBookStore.renameBook(accountId: accountId, bookId: created.id, name: name, coverTheme: selectedTheme.rawValue, customCoverImageFileName: saved, customCoverColorHex: nil) {
             created.customCoverImageFileName = saved
+            // 新图后台上传拿 key（同重命名口径：失败不拦、同步自愈）。
+            uploadCoverImageKey(data: data, bookId: created.id, fileName: saved)
         }
         dismiss(animated: BearyMotion.animated(true)) { [weak self] in
             self?.onSaved?(created)
@@ -311,20 +351,15 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         present(picker, animated: BearyMotion.animated(true))
     }
 
-    /// 封面是方形：原图中心裁方形、缩到 512px；方向跟原图走。
-    private static func squareCroppedCoverImage(_ image: UIImage) -> UIImage? {
-        guard let cgImage = image.cgImage else { return nil }
-        let width = CGFloat(cgImage.width)
-        let height = CGFloat(cgImage.height)
-        let side = min(width, height)
-        let rect = CGRect(x: (width - side) / 2, y: (height - side) / 2, width: side, height: side)
-        guard let cropped = cgImage.cropping(to: rect) else { return nil }
+    /// 封面是方形：Mantis 已按 1:1 裁好，这里只缩到 512px；方向跟原图走。
+    private static func resizedCoverImage(_ image: UIImage) -> UIImage? {
+        guard image.cgImage != nil else { return nil }
         let targetSize = CGSize(width: coverImagePixelSize, height: coverImagePixelSize)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         return renderer.image { _ in
-            UIImage(cgImage: cropped, scale: 1, orientation: image.imageOrientation).draw(in: CGRect(origin: .zero, size: targetSize))
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
         }
     }
 
@@ -527,6 +562,7 @@ extension BearyDiaryBookEditViewController: UICollectionViewDataSource, UICollec
             selectedTheme = theme
             selectedChoice = .theme(theme)
             pendingCoverImage = nil
+            pendingCoverImageChanged = false
             pendingCoverColorHex = nil
             collectionView.reloadData()
         case .customImage:
@@ -540,29 +576,59 @@ extension BearyDiaryBookEditViewController: UICollectionViewDataSource, UICollec
 extension BearyDiaryBookEditViewController: PHPickerViewControllerDelegate {
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        picker.dismiss(animated: BearyMotion.animated(true))
-        guard let result = results.first else { return }
+        pickedCoverImage = nil
+        coverPickerDismissed = false
+        guard let result = results.first else {
+            picker.dismiss(animated: BearyMotion.animated(true))
+            return
+        }
         let provider = result.itemProvider
         guard provider.canLoadObject(ofClass: UIImage.self) else {
+            picker.dismiss(animated: BearyMotion.animated(true))
             BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
             return
         }
+        // 退场与读图并行：两者都完成才呈现裁剪页（编辑资料同款，防退场中
+        // presented 检查误杀）；读图失败 toast，不动选择。
+        picker.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
+            self?.coverPickerDismissed = true
+            self?.maybePresentCoverCropEditor()
+        }
         provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
-            guard let image = object as? UIImage, let cropped = Self.squareCroppedCoverImage(image) else {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self else { return }
-                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-                }
-                return
-            }
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
-                self.pendingCoverImage = cropped
+                guard let image = object as? UIImage else {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+                    return
+                }
+                self.pickedCoverImage = image
+                self.maybePresentCoverCropEditor()
+            }
+        }
+    }
+
+    /// 选图退场＋读图都完成才呈现 Mantis 裁剪页（固定 1:1，与封面方形存盘一致）；
+    /// 确认后缩到 512px 存待存图、切到自定义图片档；取消不动选择。
+    private func maybePresentCoverCropEditor() {
+        guard coverPickerDismissed, let image = pickedCoverImage, presentedViewController == nil else { return }
+        pickedCoverImage = nil
+        coverPickerDismissed = false
+        let handler = BearyMantisCropHandler(
+            onCrop: { [weak self] cropped in
+                guard let self = self, let resized = Self.resizedCoverImage(cropped) else { return }
+                self.pendingCoverImage = resized
+                self.pendingCoverImageChanged = true
                 self.pendingCoverColorHex = nil
                 self.selectedChoice = .customImage
                 self.collectionView.reloadData()
-            }
-        }
+            },
+            onFinished: { [weak self] in
+                self?.mantisCropHandler = nil
+            })
+        mantisCropHandler = handler
+        let cropViewController = BearyMantisCrop.makeCropViewController(image: image, aspectRatio: 1)
+        cropViewController.delegate = handler
+        present(cropViewController, animated: BearyMotion.animated(true))
     }
 }
 
@@ -571,6 +637,7 @@ extension BearyDiaryBookEditViewController: UIColorPickerViewControllerDelegate 
     func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
         pendingCoverColorHex = BearyDiaryBookCoverView.hexString(from: viewController.selectedColor)
         pendingCoverImage = nil
+        pendingCoverImageChanged = false
         selectedChoice = .customColor
         collectionView.reloadData()
     }
