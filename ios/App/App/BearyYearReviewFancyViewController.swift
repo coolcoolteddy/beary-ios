@@ -1,13 +1,90 @@
 import UIKit
 
-/// 年度回顾精美版（v11，2026-12-04 Li 定按 v11 做）。
+/// 年度回顾完整版（v12，2026-12-10 Li 定“不错”）。
 ///
 /// 与最小版（BearyYearReviewViewController）并存：入口 openYearReview 改走本页，
-/// 最小版文件不动。Plus 门先不开（2026-11-24 定版“功能照常做照常合、门先不开”）。
-/// 版式只跟 v11 设计稿的方向与间距走，不照抄 mockup 的结构；字号／颜色／圆角
+/// 最小版文件不动。Plus 门已拆（2026-12-10 Li 定：年报入口直接不拦，完整版 1.0 也上）。
+/// 版式只跟 v12 设计稿的方向与间距走，不照抄 mockup 的结构；字号／颜色／圆角
 /// 一律走样式 token（字号不足的两处新增语义入口见 BearyDynamicType）。
-/// 没有心情分布节，没有背景装饰，没有橙色，没有徽章／火焰／游戏化元素。
+/// 暖米白纸面（#FBF5EA）＋ burnt orange（#E86A2C），四季各一色；
+/// 封面小太阳＋波浪线、深夜月亮＋小星、页脚四角星四处小装饰。
+/// 没有心情分布节，没有徽章／火焰／游戏化元素。
 /// 图里数字全是示意数据——本页每一处数字都由当年真实日记算出来。
+/// v11 的“安静黑白、没有橙色、没有背景装饰”口径 2026-12-10 已作废（Li：“这个也不精美啊”“死气沉沉的”）。
+/// 2026-12-10 07:38 Li 定：以后不说“精美版”，只说“完整版”；年度回顾与年度报告是两个功能，年度报告还没做。
+/// v12 配色（2026-12-10 Li 定“不错”）：暖米白纸面＋ burnt orange，mockup 精确值
+/// 见 year-review-fancy-v12.html。浅色值与 mockup 一致；深色取同色系暖暗值
+/// （mockup 只有浅色）。集中一处，本文件内不散写 hex；文字仍走 BearyColors.ink / .gray。
+/// 不进 BearyColors——这套暖纸面只属于年报这一页，不做全站 token。
+private enum FancyV12 {
+    /// 纸面：浅 #FBF5EA / 深暖 #211B13。
+    static var paper: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark
+            ? UIColor(red: 33 / 255, green: 27 / 255, blue: 19 / 255, alpha: 1)
+            : UIColor(red: 251 / 255, green: 245 / 255, blue: 234 / 255, alpha: 1)
+    } }
+    /// 卡片底：浅 #FFFDF8 / 深暖 #2D251A。
+    static var card: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark
+            ? UIColor(red: 45 / 255, green: 37 / 255, blue: 26 / 255, alpha: 1)
+            : UIColor(red: 255 / 255, green: 253 / 255, blue: 248 / 255, alpha: 1)
+    } }
+    /// 卡片描边：浅 #F3E7D3 / 深 #4A3D28。
+    static var cardBorder: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark
+            ? UIColor(red: 74 / 255, green: 61 / 255, blue: 40 / 255, alpha: 1)
+            : UIColor(red: 243 / 255, green: 231 / 255, blue: 211 / 255, alpha: 1)
+    } }
+    /// 分隔线：浅 #EADFCB / 深 #3A2F1E。
+    static var divider: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark
+            ? UIColor(red: 58 / 255, green: 47 / 255, blue: 30 / 255, alpha: 1)
+            : UIColor(red: 234 / 255, green: 223 / 255, blue: 203 / 255, alpha: 1)
+    } }
+    /// 轨道底（标签条／热力空点／常写词 0 档）：浅 #F0E6D2 / 深 #3A2F1E。
+    static var track: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark
+            ? UIColor(red: 58 / 255, green: 47 / 255, blue: 30 / 255, alpha: 1)
+            : UIColor(red: 240 / 255, green: 230 / 255, blue: 210 / 255, alpha: 1)
+    } }
+    /// 淡条（柱状图未高亮档）：浅 #EFD9B8 / 深 #4A3A24。
+    static var paleBar: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark
+            ? UIColor(red: 74 / 255, green: 58 / 255, blue: 36 / 255, alpha: 1)
+            : UIColor(red: 239 / 255, green: 217 / 255, blue: 184 / 255, alpha: 1)
+    } }
+    /// 主橙：mockup #E86A2C，深浅同值。
+    static let orange = UIColor(red: 232 / 255, green: 106 / 255, blue: 44 / 255, alpha: 1)
+    /// 浅橙：mockup #F2A65E，深浅同值。
+    static let orangeLight = UIColor(red: 242 / 255, green: 166 / 255, blue: 94 / 255, alpha: 1)
+    /// 热力 1 档：mockup #F6C89F。
+    static let heat1 = UIColor(red: 246 / 255, green: 200 / 255, blue: 159 / 255, alpha: 1)
+    /// 热力 4 档：mockup #B4471F。
+    static let heat4 = UIColor(red: 180 / 255, green: 71 / 255, blue: 31 / 255, alpha: 1)
+    /// 春粉：mockup #DE7D9B。
+    static let springPink = UIColor(red: 222 / 255, green: 125 / 255, blue: 155 / 255, alpha: 1)
+    /// 秋金：mockup #C98A2B。
+    static let autumnGold = UIColor(red: 201 / 255, green: 138 / 255, blue: 43 / 255, alpha: 1)
+    /// 冬蓝：mockup #7A9BB5。
+    static let winterBlue = UIColor(red: 122 / 255, green: 155 / 255, blue: 181 / 255, alpha: 1)
+    /// 空照片格虚线：浅 #D8C9AE / 深 #5A4A33。
+    static var emptyBorder: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark
+            ? UIColor(red: 90 / 255, green: 74 / 255, blue: 51 / 255, alpha: 1)
+            : UIColor(red: 216 / 255, green: 201 / 255, blue: 174 / 255, alpha: 1)
+    } }
+    /// 热力档位（0–4）→ 暖色：空点用轨道底，1→蜜桃、2→浅橙、3→主橙、4→深陶土。
+    static func heatColor(forLevel level: Int) -> UIColor {
+        switch level {
+        case 0: return track
+        case 1: return heat1
+        case 2: return orangeLight
+        case 3: return orange
+        default: return heat4
+        }
+    }
+}
+
 final class BearyYearReviewFancyViewController: UIViewController {
 
     // MARK: - 输入与年份
@@ -155,7 +232,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.bg
+        view.backgroundColor = FancyV12.paper
         setupTopBar()
         setupContentScrollView()
         render()
@@ -306,7 +383,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
         addSection(buildTagsSection(data: data))
         addSection(buildCitiesSection(data: data))
         addSection(buildPhotosSection(data: data))
-        addSection(buildMostLikedSection(data: data))
         addSection(buildOneEntrySection(data: data))
 
         let ending = UILabel()
@@ -319,6 +395,21 @@ final class BearyYearReviewFancyViewController: UIViewController {
         if addedSection {
             contentStack.addArrangedSubview(spacer(height: 64))
         }
+        // v12：结尾句上方一颗 18pt 橙色四角星，居中。
+        let starWrap = UIView()
+        starWrap.translatesAutoresizingMaskIntoConstraints = false
+        starWrap.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        let star = SparkleView(size: 18, color: FancyV12.orange)
+        star.translatesAutoresizingMaskIntoConstraints = false
+        starWrap.addSubview(star)
+        NSLayoutConstraint.activate([
+            star.centerXAnchor.constraint(equalTo: starWrap.centerXAnchor),
+            star.centerYAnchor.constraint(equalTo: starWrap.centerYAnchor),
+            star.widthAnchor.constraint(equalToConstant: 18),
+            star.heightAnchor.constraint(equalToConstant: 18),
+        ])
+        contentStack.addArrangedSubview(starWrap)
+        contentStack.addArrangedSubview(spacer(height: 12))
         contentStack.addArrangedSubview(ending)
         contentStack.addArrangedSubview(spacer(height: 56))
     }
@@ -367,7 +458,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
                     if index > 0 {
                         let divider = UIView()
                         divider.translatesAutoresizingMaskIntoConstraints = false
-                        divider.backgroundColor = BearyColors.line
+                        divider.backgroundColor = FancyV12.divider
                         divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
                         rowsStack.addArrangedSubview(divider)
                     }
@@ -531,23 +622,74 @@ final class BearyYearReviewFancyViewController: UIViewController {
         return view
     }
 
-    private func sectionTitle(_ key: String) -> UILabel {
-        let label = UILabel()
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.sectionTitleFont()
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = BearyColors.ink
-        label.text = NSLocalizedString(key, comment: "")
-        return label
+    /// 章节标题（v12）：7×7 橙圆点＋墨色标题一行。返回整行容器（不再是 UILabel），
+    /// 调用方不要再标 `let title: UILabel`。
+    private func sectionTitle(_ key: String) -> UIView {
+        sectionTitleView(text: NSLocalizedString(key, comment: ""))
     }
 
-    private func sectionTitle(formatKey: String, _ arg: String) -> UILabel {
+    private func sectionTitle(formatKey: String, _ arg: String) -> UIView {
+        sectionTitleView(text: String(format: NSLocalizedString(formatKey, comment: ""), arg))
+    }
+
+    private func sectionTitleView(text: String) -> UIView {
+        let dot = UIView()
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        dot.backgroundColor = FancyV12.orange
+        dot.layer.cornerRadius = 3.5 // beary-lint: allow
+        dot.widthAnchor.constraint(equalToConstant: 7).isActive = true
+        dot.heightAnchor.constraint(equalToConstant: 7).isActive = true
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         label.font = BearyDynamicType.sectionTitleFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
-        label.text = String(format: NSLocalizedString(formatKey, comment: ""), arg)
+        label.text = text
+        let row = UIStackView(arrangedSubviews: [dot, label])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = BearySpace.sm
+        return row
+    }
+
+    /// 注解数字橙色加粗（v12）：“最常写在 21 点”“比 2025 多写了 9 篇”里
+    /// 的数字标橙加粗，其余参数走正文灰。格式串里 %@ 的个数与 args 对不上时
+    /// 退回纯文本（不标色、不崩）。
+    private func highlightedCaption(formatKey: String, args: [String], highlighted: Set<Int>) -> NSAttributedString {
+        let format = NSLocalizedString(formatKey, comment: "")
+        let parts = format.components(separatedBy: "%@")
+        let base: [NSAttributedString.Key: Any] = [.font: BearyDynamicType.captionFont(), .foregroundColor: BearyColors.gray]
+        let highlight: [NSAttributedString.Key: Any] = [.font: boldCaptionFont(), .foregroundColor: FancyV12.orange]
+        guard parts.count == args.count + 1 else {
+            return NSAttributedString(string: String(format: format, arguments: args), attributes: base)
+        }
+        let result = NSMutableAttributedString()
+        for (index, part) in parts.enumerated() {
+            result.append(NSAttributedString(string: part, attributes: base))
+            if index < args.count {
+                result.append(NSAttributedString(string: args[index], attributes: highlighted.contains(index) ? highlight : base))
+            }
+        }
+        return result
+    }
+
+    /// captionFont 的加粗版（Dynamic Type 缩放后的字号不变）。
+    private func boldCaptionFont() -> UIFont {
+        let font = BearyDynamicType.captionFont()
+        guard let descriptor = font.fontDescriptor.withSymbolicTraits(.traitBold) else { return font }
+        return UIFont(descriptor: descriptor, size: 0)
+    }
+
+    /// 富文本注解行：attributes 已带字体与颜色，label 上的 font／textColor 只是兜底。
+    private func attributedCaptionLabel(_ attributed: NSAttributedString) -> UILabel {
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = BearyDynamicType.captionFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.gray
+        label.attributedText = attributed
+        label.numberOfLines = 0
         return label
     }
 
@@ -598,7 +740,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             if index > 0 {
                 let divider = UIView()
                 divider.translatesAutoresizingMaskIntoConstraints = false
-                divider.backgroundColor = BearyColors.line
+                divider.backgroundColor = FancyV12.divider
                 divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
                 stack.addArrangedSubview(divider)
                 stack.setCustomSpacing(0, after: columns[index - 1])
@@ -642,6 +784,14 @@ final class BearyYearReviewFancyViewController: UIViewController {
     // MARK: - 各节
 
     private func buildCover(data: FancyYearData) -> UIView {
+        // v12：keyword 上方小太阳（手绘包 icon_sun，染橙，46pt），下方波浪线。
+        let sun = UIImageView(image: BearyIconImages.image(named: "icon_sun", pointSize: 46))
+        sun.translatesAutoresizingMaskIntoConstraints = false
+        sun.tintColor = FancyV12.orange
+        sun.contentMode = .scaleAspectFit
+        sun.widthAnchor.constraint(equalToConstant: 46).isActive = true
+        sun.heightAnchor.constraint(equalToConstant: 46).isActive = true
+
         let keyword = UILabel()
         keyword.translatesAutoresizingMaskIntoConstraints = false
         keyword.font = BearyDynamicType.heroNameFont()
@@ -650,6 +800,11 @@ final class BearyYearReviewFancyViewController: UIViewController {
         keyword.textAlignment = .center
         keyword.isHidden = true
         keywordLabel = keyword
+
+        let wave = CoverWaveView()
+        wave.translatesAutoresizingMaskIntoConstraints = false
+        wave.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        wave.heightAnchor.constraint(equalToConstant: 12).isActive = true
 
         let sub = UILabel()
         sub.translatesAutoresizingMaskIntoConstraints = false
@@ -662,17 +817,19 @@ final class BearyYearReviewFancyViewController: UIViewController {
             "\(data.total)", "\(selectedYear)"
         )
 
-        let stack = UIStackView(arrangedSubviews: [keyword, sub])
+        let stack = UIStackView(arrangedSubviews: [sun, keyword, wave, sub])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.alignment = .center
-        stack.setCustomSpacing(24, after: keyword)
+        stack.setCustomSpacing(10, after: sun)
+        stack.setCustomSpacing(6, after: keyword)
+        stack.setCustomSpacing(22, after: wave)
         return stack
     }
 
     private func buildHourSection(data: FancyYearData) -> UIView? {
         guard let bestHour = data.bestHour else { return nil }
-        let title: UILabel
+        let title: UIView
         switch bestHour {
         case 0..<6:
             title = sectionTitle(formatKey: "year_review.fancy.most_common_hour_title", NSLocalizedString("year_review.fancy.period_late_night", comment: ""))
@@ -683,10 +840,17 @@ final class BearyYearReviewFancyViewController: UIViewController {
         default:
             title = sectionTitle(formatKey: "year_review.fancy.most_common_hour_title", NSLocalizedString("year_review.fancy.period_evening", comment: ""))
         }
-        let bars = buildBarChart(counts: data.hourCounts, maxBarHeight: 105, barColor: { _, _ in BearyColors.ink }, gap: BearySpace.xs)
-        let caption = captionLabel(String(
-            format: NSLocalizedString("year_review.fancy.most_common_hour", comment: ""),
-            hourLabel(bestHour)
+        // v12：最佳小时深橙，同 6 小时时段内其余小时浅橙，其余淡条。
+        let periodStart = (bestHour / 6) * 6
+        let bars = buildBarChart(counts: data.hourCounts, maxBarHeight: 105, barColor: { _, index in
+            if index == bestHour { return FancyV12.orange }
+            if (periodStart..<(periodStart + 6)).contains(index) { return FancyV12.orangeLight }
+            return FancyV12.paleBar
+        }, gap: BearySpace.xs, cornerRadius: 4) // beary-lint: allow
+        let caption = attributedCaptionLabel(highlightedCaption(
+            formatKey: "year_review.fancy.most_common_hour",
+            args: [hourLabel(bestHour)],
+            highlighted: [0]
         ))
 
         let stack = UIStackView(arrangedSubviews: [title, bars, caption])
@@ -705,33 +869,23 @@ final class BearyYearReviewFancyViewController: UIViewController {
             statColumn(number: "\(data.longestStreak)", unitKey: "year_review.fancy.unit_days", label: NSLocalizedString("year_review.fancy.stat_streak_label", comment: "")),
         ])
 
-        var yoyText: String?
+        // v12：差值数字标橙加粗（“比 2025 多写了 9 篇”里的 9）。
+        var yoyAttributed: NSAttributedString?
         if let prevTotal = data.prevYearTotal, prevTotal != data.total {
-            if data.total > prevTotal {
-                yoyText = String(
-                    format: NSLocalizedString("year_review.fancy.yoy_more", comment: ""),
-                    "\(selectedYear - 1)", "\(data.total - prevTotal)"
-                )
-            } else {
-                yoyText = String(
-                    format: NSLocalizedString("year_review.fancy.yoy_less", comment: ""),
-                    "\(selectedYear - 1)", "\(prevTotal - data.total)"
-                )
-            }
+            let key = data.total > prevTotal ? "year_review.fancy.yoy_more" : "year_review.fancy.yoy_less"
+            let diff = "\(abs(data.total - prevTotal))"
+            yoyAttributed = highlightedCaption(formatKey: key, args: ["\(selectedYear - 1)", diff], highlighted: [1])
         } else if let prevTotal = data.prevYearTotal, prevTotal == data.total {
-            yoyText = String(
-                format: NSLocalizedString("year_review.fancy.yoy_same", comment: ""),
-                "\(selectedYear - 1)"
-            )
+            yoyAttributed = highlightedCaption(formatKey: "year_review.fancy.yoy_same", args: ["\(selectedYear - 1)"], highlighted: [])
         }
         let yoy: UILabel?
-        if let yoyText {
+        if let yoyAttributed {
             let label = UILabel()
             label.translatesAutoresizingMaskIntoConstraints = false
             label.font = BearyDynamicType.captionFont()
             label.adjustsFontForContentSizeCategory = true
             label.textColor = BearyColors.gray
-            label.text = yoyText
+            label.attributedText = yoyAttributed
             label.numberOfLines = 0
             yoy = label
         } else {
@@ -799,18 +953,54 @@ final class BearyYearReviewFancyViewController: UIViewController {
             format: NSLocalizedString("year_review.fancy.late_night_time", comment: ""),
             BearyLocalizedDate.timeString(from: lateNight.date, timeZone: lateNight.entry.diaryTimeZone)
         )
+        // v12：时间右侧月亮＋小星（手绘包 icon_moon 染橙 34pt，右上 10pt 四角星）。
+        let moon = moonDecoration()
+        let timeRow = UIStackView(arrangedSubviews: [bigLine, moon])
+        timeRow.translatesAutoresizingMaskIntoConstraints = false
+        timeRow.axis = .horizontal
+        timeRow.alignment = .center
+        timeRow.spacing = 10 // beary-lint: allow
         let caption = captionLabel(String(
             format: NSLocalizedString("year_review.fancy.late_night_caption", comment: ""),
             monthDayString(from: lateNight.date, timeZone: lateNight.entry.diaryTimeZone),
             "\(lateNight.lateDays)"
         ))
 
-        let stack = UIStackView(arrangedSubviews: [title, bigLine, caption])
+        let stack = UIStackView(arrangedSubviews: [title, timeRow, caption])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.setCustomSpacing(28, after: title)
-        stack.setCustomSpacing(BearySpace.xl, after: bigLine)
+        stack.setCustomSpacing(BearySpace.xl, after: timeRow)
         return stack
+    }
+
+    /// 月亮装饰：icon_moon 染橙＋右上一颗 10pt 四角星，34×34。
+    private func moonDecoration() -> UIView {
+        let container = UIView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        container.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        let moon = UIImageView(image: BearyIconImages.image(named: "icon_moon", pointSize: 34))
+        moon.translatesAutoresizingMaskIntoConstraints = false
+        moon.tintColor = FancyV12.orange
+        moon.contentMode = .scaleAspectFit
+        container.addSubview(moon)
+        NSLayoutConstraint.activate([
+            moon.topAnchor.constraint(equalTo: container.topAnchor),
+            moon.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            moon.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            moon.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        let star = SparkleView(size: 10, color: FancyV12.orange)
+        star.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(star)
+        NSLayoutConstraint.activate([
+            star.widthAnchor.constraint(equalToConstant: 10),
+            star.heightAnchor.constraint(equalToConstant: 10),
+            star.topAnchor.constraint(equalTo: container.topAnchor, constant: 1),
+            star.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -1),
+        ])
+        return container
     }
 
     private func buildCharsSection(data: FancyYearData) -> UIView {
@@ -846,11 +1036,19 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private func buildMonthsSection(data: FancyYearData) -> UIView? {
         guard let bestMonth = data.bestMonth else { return nil }
         let title = sectionTitle(formatKey: "year_review.fancy.most_month_title", monthName(bestMonth))
+        // v12：写得最多的月深橙，次多浅橙，其余淡条。
+        let maxCount = data.monthCounts.max() ?? 0
+        let secondMax = data.monthCounts.filter { $0 < maxCount }.max()
         let bars = buildBarChart(
             counts: data.monthCounts,
             maxBarHeight: 90,
-            barColor: { _, index in index + 1 == bestMonth ? BearyColors.ink : BearyColors.alpha(BearyColors.ink, 0.35) },
-            gap: BearySpace.xs
+            barColor: { count, _ in
+                if count == maxCount, maxCount > 0 { return FancyV12.orange }
+                if let secondMax, count == secondMax, secondMax > 0 { return FancyV12.orangeLight }
+                return FancyV12.paleBar
+            },
+            gap: BearySpace.xs,
+            cornerRadius: BearyCorners.badge
         )
         bars.isAccessibilityElement = false
 
@@ -871,9 +1069,10 @@ final class BearyYearReviewFancyViewController: UIViewController {
             label.text = monthName(month)
             labelsStack.addArrangedSubview(label)
         }
-        let caption = captionLabel(String(
-            format: NSLocalizedString("year_review.fancy.most_month_caption", comment: ""),
-            monthName(bestMonth), "\(data.monthCounts[bestMonth - 1])"
+        let caption = attributedCaptionLabel(highlightedCaption(
+            formatKey: "year_review.fancy.most_month_caption",
+            args: [monthName(bestMonth), "\(data.monthCounts[bestMonth - 1])"],
+            highlighted: [1]
         ))
 
         let stack = UIStackView(arrangedSubviews: [title, bars, labelsStack, caption])
@@ -923,13 +1122,24 @@ final class BearyYearReviewFancyViewController: UIViewController {
             wordLabel.adjustsFontForContentSizeCategory = true
             wordLabel.adjustsFontSizeToFitWidth = true
             wordLabel.minimumScaleFactor = 0.7
-            wordLabel.textColor = BearyColors.ink
+            // v12：四季各一色——春粉、夏橙、秋金、冬蓝。
+            wordLabel.textColor = seasonWordColor(season)
             wordLabel.textAlignment = .center
             wordLabel.text = word
             stack.addArrangedSubview(wordLabel)
             stack.setCustomSpacing(10, after: seasonLabel)
         }
         return stack
+    }
+
+    /// 季节词颜色（v12 mockup）：春粉、夏橙、秋金、冬蓝。
+    private func seasonWordColor(_ season: Season) -> UIColor {
+        switch season {
+        case .spring: return FancyV12.springPink
+        case .summer: return FancyV12.orange
+        case .autumn: return FancyV12.autumnGold
+        case .winter: return FancyV12.winterBlue
+        }
     }
 
     private func buildTopWordsSection() -> UIView {
@@ -976,9 +1186,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
             let cell = UIView()
             cell.translatesAutoresizingMaskIntoConstraints = false
             cell.backgroundColor = wordStripColor(forCount: item.monthDocCounts[month] ?? 0)
-            cell.layer.cornerRadius = 2
-            cell.widthAnchor.constraint(equalToConstant: 9).isActive = true
-            cell.heightAnchor.constraint(equalToConstant: 18).isActive = true
+            cell.layer.cornerRadius = 4 // beary-lint: allow
+            cell.widthAnchor.constraint(equalToConstant: 8).isActive = true
+            cell.heightAnchor.constraint(equalToConstant: 8).isActive = true
             strip.addArrangedSubview(cell)
         }
 
@@ -990,13 +1200,13 @@ final class BearyYearReviewFancyViewController: UIViewController {
         return row
     }
 
-    /// 常写词月分布条灰阶：0 篇空、1 篇淡、2 篇中、3+ 篇实墨（v11 口径）。
+    /// 常写词月分布条暖色：0 篇空、1 篇蜜桃、2 篇浅橙、3+ 篇主橙（v12 口径）。
     private func wordStripColor(forCount count: Int) -> UIColor {
         switch count {
-        case 0: return BearyColors.surface2
-        case 1: return BearyColors.alpha(BearyColors.ink, 0.25)
-        case 2: return BearyColors.alpha(BearyColors.ink, 0.55)
-        default: return BearyColors.ink
+        case 0: return FancyV12.track
+        case 1: return FancyV12.heat1
+        case 2: return FancyV12.orangeLight
+        default: return FancyV12.orange
         }
     }
 
@@ -1027,14 +1237,28 @@ final class BearyYearReviewFancyViewController: UIViewController {
             countLabel.text = String(format: NSLocalizedString("year_review.fancy.word_doc_count", comment: ""), "\(tag.count)")
             countLabel.widthAnchor.constraint(equalToConstant: 40).isActive = true
 
-            let bar = UIView()
-            bar.translatesAutoresizingMaskIntoConstraints = false
-            bar.backgroundColor = BearyColors.ink
-            bar.layer.cornerRadius = 2
-            bar.widthAnchor.constraint(equalToConstant: max(2, CGFloat(tag.count) / CGFloat(maxCount) * 120)).isActive = true
-            bar.heightAnchor.constraint(equalToConstant: 6).isActive = true
+            // v12：淡色轨道＋橙色渐变填充（浅橙→主橙），按占比宽，最小 4pt 可见。
+            let track = UIView()
+            track.translatesAutoresizingMaskIntoConstraints = false
+            track.backgroundColor = FancyV12.track
+            track.layer.cornerRadius = 4 // beary-lint: allow
+            track.heightAnchor.constraint(equalToConstant: 8).isActive = true
+            let fill = OrangeGradientView()
+            fill.translatesAutoresizingMaskIntoConstraints = false
+            fill.layer.cornerRadius = 4 // beary-lint: allow
+            fill.clipsToBounds = true
+            track.addSubview(fill)
+            let fillWidth = fill.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: CGFloat(tag.count) / CGFloat(maxCount))
+            fillWidth.priority = .defaultHigh
+            fillWidth.isActive = true
+            fill.widthAnchor.constraint(greaterThanOrEqualToConstant: 4).isActive = true
+            NSLayoutConstraint.activate([
+                fill.topAnchor.constraint(equalTo: track.topAnchor),
+                fill.bottomAnchor.constraint(equalTo: track.bottomAnchor),
+                fill.leadingAnchor.constraint(equalTo: track.leadingAnchor),
+            ])
 
-            let row = UIStackView(arrangedSubviews: [tagLabel, countLabel, UIView(), bar])
+            let row = UIStackView(arrangedSubviews: [tagLabel, countLabel, track])
             row.translatesAutoresizingMaskIntoConstraints = false
             row.axis = .horizontal
             row.alignment = .center
@@ -1182,8 +1406,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
         if let photo = photo, let key = photo.imageKey, let url = BearyImageURLs.imageURL(key: key, thumb: true) {
             let button = UIButton(type: .custom)
             button.translatesAutoresizingMaskIntoConstraints = false
-            button.backgroundColor = BearyColors.surface1
-            button.layer.cornerRadius = 8
+            button.backgroundColor = FancyV12.card
+            button.layer.cornerRadius = 10 // beary-lint: allow
             button.clipsToBounds = true
             button.heightAnchor.constraint(equalTo: button.widthAnchor).isActive = true
             button.accessibilityLabel = String(format: NSLocalizedString("year_review.fancy.photo_month_accessibility", comment: ""), monthName(month))
@@ -1214,12 +1438,11 @@ final class BearyYearReviewFancyViewController: UIViewController {
             bearyFeedLoadImage(into: imageView, url: url, retryButton: retry, downsampleToWidth: 160)
             cell.addArrangedSubview(button)
         } else {
-            let empty = UIView()
+            // v12：空月是卡片底＋虚线框（mockup 的 2 月格），不是实线描边。
+            let empty = DashedBorderView()
             empty.translatesAutoresizingMaskIntoConstraints = false
-            empty.backgroundColor = BearyColors.bg
-            empty.layer.cornerRadius = 8
-            empty.layer.borderWidth = 1
-            empty.layer.borderColor = BearyColors.line.cgColor
+            empty.backgroundColor = FancyV12.card
+            empty.layer.cornerRadius = 10 // beary-lint: allow
             empty.heightAnchor.constraint(equalTo: empty.widthAnchor).isActive = true
             empty.isAccessibilityElement = true
             empty.accessibilityLabel = String(format: NSLocalizedString("year_review.fancy.photo_month_empty_accessibility", comment: ""), monthName(month))
@@ -1228,22 +1451,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
         cell.addArrangedSubview(monthLabel)
         cell.setCustomSpacing(6, after: cell.arrangedSubviews[0])
         return cell
-    }
-
-    private func buildMostLikedSection(data: FancyYearData) -> UIView? {
-        guard let entry = data.mostLikedEntry, let likeCount = entry.likeCount, likeCount > 0 else { return nil }
-        let title = sectionTitle("year_review.fancy.most_liked_title")
-        let meta = String(
-            format: NSLocalizedString("year_review.fancy.most_liked_meta", comment: ""),
-            "\(likeCount)",
-            monthDayString(from: Date(millisecondsSince1970: entry.createdAt ?? 0), timeZone: entry.diaryTimeZone)
-        )
-        guard let card = quoteCard(entry: entry, meta: meta) else { return nil }
-        let stack = UIStackView(arrangedSubviews: [title, card])
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .vertical
-        stack.setCustomSpacing(28, after: title)
-        return stack
     }
 
     private func buildOneEntrySection(data: FancyYearData) -> UIView? {
@@ -1264,9 +1471,16 @@ final class BearyYearReviewFancyViewController: UIViewController {
         guard let content = entry.content, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let button = UIButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.backgroundColor = BearyColors.surface1
-        button.layer.cornerRadius = BearyCorners.single
-        button.clipsToBounds = true
+        button.backgroundColor = FancyV12.card
+        button.layer.cornerRadius = 18 // beary-lint: allow
+        button.layer.borderWidth = 1
+        button.layer.borderColor = FancyV12.cardBorder.cgColor
+        // v12：暖色柔影（mockup：0 8 26 rgba(180,120,60,.10)），阴影要露出来所以不裁剪。
+        button.layer.shadowColor = UIColor(red: 180 / 255, green: 120 / 255, blue: 60 / 255, alpha: 0.10).cgColor
+        button.layer.shadowOffset = CGSize(width: 0, height: 8)
+        button.layer.shadowRadius = 12
+        button.layer.shadowOpacity = 1
+        button.clipsToBounds = false
         button.accessibilityLabel = NSLocalizedString("year_review.fancy.open_entry", comment: "")
         button.accessibilityIdentifier = entry.id ?? ""
         button.addTarget(self, action: #selector(entryCardTapped(_:)), for: .touchUpInside)
@@ -1294,9 +1508,17 @@ final class BearyYearReviewFancyViewController: UIViewController {
         metaLabel.textColor = BearyColors.gray
         metaLabel.text = meta
 
-        let inner = UIStackView(arrangedSubviews: [bodyLabel, metaLabel])
+        // v12：卡片顶一行 44pt 橙色引号（mockup 的 “）。
+        let quoteLabel = UILabel()
+        quoteLabel.translatesAutoresizingMaskIntoConstraints = false
+        quoteLabel.font = quoteFont.withSize(44)
+        quoteLabel.textColor = FancyV12.orange
+        quoteLabel.text = "“"
+
+        let inner = UIStackView(arrangedSubviews: [quoteLabel, bodyLabel, metaLabel])
         inner.translatesAutoresizingMaskIntoConstraints = false
         inner.axis = .vertical
+        inner.setCustomSpacing(12, after: quoteLabel)
         inner.setCustomSpacing(BearySpace.lg, after: bodyLabel)
         button.addSubview(inner)
         NSLayoutConstraint.activate([
@@ -1312,7 +1534,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     /// 24 小时条／12 月份条共用：等宽条底对齐，最高条 105／90pt，
     /// 零值留 2pt 短桩，底部 1pt 基线。
-    private func buildBarChart(counts: [Int], maxBarHeight: CGFloat, barColor: (Int, Int) -> UIColor, gap: CGFloat) -> UIView {
+    private func buildBarChart(counts: [Int], maxBarHeight: CGFloat, barColor: (Int, Int) -> UIColor, gap: CGFloat, cornerRadius: CGFloat = 2) -> UIView {
         let maxCount = counts.max() ?? 0
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
@@ -1320,7 +1542,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
         let baseline = UIView()
         baseline.translatesAutoresizingMaskIntoConstraints = false
-        baseline.backgroundColor = BearyColors.line
+        baseline.backgroundColor = FancyV12.divider
         container.addSubview(baseline)
         NSLayoutConstraint.activate([
             baseline.leadingAnchor.constraint(equalTo: container.leadingAnchor),
@@ -1352,7 +1574,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             let bar = UIView()
             bar.translatesAutoresizingMaskIntoConstraints = false
             bar.backgroundColor = barColor(count, index)
-            bar.layer.cornerRadius = 2
+            bar.layer.cornerRadius = cornerRadius
             bar.heightAnchor.constraint(equalToConstant: height).isActive = true
             barsStack.addArrangedSubview(bar)
         }
@@ -1431,7 +1653,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let mostPhotosEntry: PhotoCount?
         let monthlyPhotos: [Int: MonthPhoto]
         let emptyPhotoMonths: [Int]
-        let mostLikedEntry: Entry?
         let firstEntryWithContent: Entry?
 
         init(entries: [Entry], year: Int) {
@@ -1617,24 +1838,111 @@ final class BearyYearReviewFancyViewController: UIViewController {
             monthlyPhotos = monthly
             emptyPhotoMonths = emptyMonths
 
-            // 引用卡只取写了字的篇：被点赞最多（平手取最近）、今年的第一篇（最早一篇）。
+            // 引用卡只取写了字的篇：今年的第一篇（最早一篇）。
             // “今年的一篇”选当年最早一篇——这一年从它开始；无已定规则，见 PR 说明。
             let contentEntries = yearEntries.filter { !(($0.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
-            mostLikedEntry = contentEntries.max(by: { a, b in
-                let aLikes = a.likeCount ?? 0
-                let bLikes = b.likeCount ?? 0
-                if aLikes != bLikes { return aLikes < bLikes }
-                return (a.createdAt ?? 0) < (b.createdAt ?? 0)
-            })
             firstEntryWithContent = contentEntries.min(by: { ($0.createdAt ?? 0) < ($1.createdAt ?? 0) })
         }
     }
 }
 
-/// 迷你热力图：只画圆点，不带标题／月份名／图例（v11 §3 那一小片点阵）。
+/// 封面波浪线（v12）：keyword 下那条橙色波浪，mockup 里 150×12 的 SVG 路径逐点换算。
+private final class CoverWaveView: UIView {
+    private let shapeLayer = CAShapeLayer()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        shapeLayer.fillColor = UIColor.clear.cgColor
+        shapeLayer.strokeColor = FancyV12.orange.cgColor
+        shapeLayer.lineWidth = 3
+        shapeLayer.lineCap = .round
+        layer.addSublayer(shapeLayer)
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        shapeLayer.frame = bounds
+        // mockup 150×12 坐标等比缩放到 bounds。
+        let sx = bounds.width / 150, sy = bounds.height / 12
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 3 * sx, y: 8 * sy))
+        path.addQuadCurve(to: CGPoint(x: 30 * sx, y: 7 * sy), controlPoint: CGPoint(x: 16 * sx, y: 2 * sy))
+        path.addQuadCurve(to: CGPoint(x: 58 * sx, y: 7 * sy), controlPoint: CGPoint(x: 44 * sx, y: 12 * sy))
+        path.addQuadCurve(to: CGPoint(x: 86 * sx, y: 7 * sy), controlPoint: CGPoint(x: 72 * sx, y: 2 * sy))
+        path.addQuadCurve(to: CGPoint(x: 114 * sx, y: 7 * sy), controlPoint: CGPoint(x: 100 * sx, y: 12 * sy))
+        path.addQuadCurve(to: CGPoint(x: 147 * sx, y: 6 * sy), controlPoint: CGPoint(x: 128 * sx, y: 2 * sy))
+        shapeLayer.path = path.cgPath
+    }
+}
+
+/// 四角星（v12）：页脚与月亮旁的小星，mockup 的 ✦ 形，纯色填充。
+private final class SparkleView: UIView {
+    private let shapeLayer = CAShapeLayer()
+    private let color: UIColor
+    init(size: CGFloat, color: UIColor) {
+        self.color = color
+        super.init(frame: CGRect(x: 0, y: 0, width: size, height: size))
+        shapeLayer.fillColor = color.cgColor
+        layer.addSublayer(shapeLayer)
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        shapeLayer.frame = bounds
+        shapeLayer.fillColor = color.cgColor
+        let r = min(bounds.width, bounds.height) / 2
+        let cx = bounds.midX, cy = bounds.midY
+        let inner = r * 0.25
+        let k: CGFloat = 0.7071
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: cx, y: cy - r))
+        path.addLine(to: CGPoint(x: cx + inner * k, y: cy - inner * k))
+        path.addLine(to: CGPoint(x: cx + r, y: cy))
+        path.addLine(to: CGPoint(x: cx + inner * k, y: cy + inner * k))
+        path.addLine(to: CGPoint(x: cx, y: cy + r))
+        path.addLine(to: CGPoint(x: cx - inner * k, y: cy + inner * k))
+        path.addLine(to: CGPoint(x: cx - r, y: cy))
+        path.addLine(to: CGPoint(x: cx - inner * k, y: cy - inner * k))
+        path.close()
+        shapeLayer.path = path.cgPath
+    }
+}
+
+/// 虚线圆角框（v12 空照片格）：mockup 是 1.5pt 虚线，CALayer 边框画不出虚线，走 shape。
+private final class DashedBorderView: UIView {
+    private let shapeLayer = CAShapeLayer()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        shapeLayer.fillColor = UIColor.clear.cgColor
+        shapeLayer.strokeColor = FancyV12.emptyBorder.cgColor
+        shapeLayer.lineWidth = 1.5
+        shapeLayer.lineDashPattern = [4, 3]
+        layer.addSublayer(shapeLayer)
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        shapeLayer.frame = bounds
+        shapeLayer.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 10).cgPath // beary-lint: allow
+    }
+}
+
+/// 橙色渐变条（v12 标签条）：浅橙 → 主橙，layerClass 自带渐变，bounds 变自动跟。
+private final class OrangeGradientView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        guard let gradient = layer as? CAGradientLayer else { return }
+        gradient.colors = [FancyV12.orangeLight.cgColor, FancyV12.orange.cgColor]
+        gradient.startPoint = CGPoint(x: 0, y: 0.5)
+        gradient.endPoint = CGPoint(x: 1, y: 0.5)
+    }
+    required init?(coder: NSCoder) { return nil }
+}
+
+/// 迷你热力图：只画圆点，不带标题／月份名／图例（年报里那一小片点阵）。
 /// 窗口算法与 BearyHeatmapView 同款（最早数据周起、最少 12 周、最多 26 周），
 /// 终点改成年末所在周（看旧年时不画到来年的空格子），当年则截到本周。
-/// 颜色直接复用 BearyHeatmapView 的墨色五档。
+/// 颜色走 FancyV12 的暖色五档（蜜桃→浅橙→主橙→深陶土），不复用 BearyHeatmapView 的墨色五档。
 private final class BearyYearReviewMiniHeatmapView: UIView {
 
     private static let maxColumns = 26
@@ -1721,7 +2029,7 @@ private final class BearyYearReviewMiniHeatmapView: UIView {
                 }
                 let key = BearyBeijingDay.dayKey(year: cell.year, month: cell.month, day: cell.day)
                 let count = dayCounts[key] ?? 0
-                dotView.backgroundColor = BearyHeatmapView.color(forLevel: BearyHeatmapView.level(forCount: count))
+                dotView.backgroundColor = FancyV12.heatColor(forLevel: BearyHeatmapView.level(forCount: count))
                 dotView.layer.cornerRadius = dot / 2
                 dotView.frame = CGRect(x: CGFloat(col) * (dot + Self.gap), y: CGFloat(row) * (dot + Self.gap), width: dot, height: dot)
                 dotView.isHidden = false
