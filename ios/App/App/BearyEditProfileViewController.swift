@@ -7,8 +7,8 @@ import PhotosUI
 //   表单 = 头像 / 名字 / handle；保存顺序先 handle、后名字。
 //   （2026-12-09 Li 定：景深封面功能下掉，编辑页不再提供换封面入口。）
 // - 账户 Worker ~/workspace/teddy_accounts_v2/worker.js：
-//   POST /api/account/handle：body {handle}，格式 ^[a-z0-9_]{3,20}$，7 天冷却
-//   （首次改名免冷却：服务端仅当已有 handle 且在冷却内才拦；占用返回 taken）。
+//   POST /api/account/handle：body {handle}，格式 ^[a-z0-9_]{3,20}$，无改名冷却；
+//   占用返回 taken。
 //   PUT /api/account/profile：body 按需带 display_name / avatar，
 //   名字 ≤30 字且非空时至少含一个文字；头像须为 data:image/*;base64 且
 //   长度 ≤200000。
@@ -438,21 +438,8 @@ class BearyEditProfileViewController: UIViewController {
     let cityPickerTableView = UITableView(frame: .zero, style: .plain)
     var cityPickerTableHeightConstraint: NSLayoutConstraint?
 
-    /// F15：网页 ed-subnote 口径——12 灰、仅「修改后 7 天内不能更改」一行；
-    /// 旧三规则合并长提示取消（格式规则改由占位文案 + 保存校验承担）。
-    let hintLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.captionFont()
-        labelValue.textColor = BearyColors.gray
-        labelValue.numberOfLines = 0
-        labelValue.lineBreakMode = .byCharWrapping
-        labelValue.text = "修改后 7 天内不能更改"
-        return labelValue
-    }()
-
-    /// 改昵称内联提示（数据同步审阅 #10）：名字行下方的内联提示，与
-    /// handle 行下方的 hintWrap 同款位置（标签 58＋间隙 14 对齐输入框）；
+    /// 改昵称内联提示（数据同步审阅 #10）：名字行下方的内联提示
+    /// （标签 58＋间隙 14 对齐输入框）；
     /// 预检命中／上次保存失败复现时显示，其余时间整行隐藏（stack 会收起）。
     let nameHintLabel: UILabel = {
         let labelValue = UILabel()

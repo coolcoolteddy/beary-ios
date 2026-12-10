@@ -138,7 +138,7 @@ extension BearyEditProfileViewController {
     }
 
     /// 第一步改名（POST /api/account/handle）：抽出来供 5xx/超时重试复用。
-    /// 同 handle 重发安全（服务端已是该 handle 时直接回 ok，不触发冷却）。
+    /// 同 handle 重发安全（服务端已是该 handle 时直接回 ok）。
     func requestHandleChange(handleValue: String, snapshot: SaveSnapshot) {
         BearyAPI.shared.request("/api/account/handle", method: "POST", jsonBody: ["handle": handleValue]) { [weak self] (result: Result<BearyHandleUpdateResponse, APIError>) in
             DispatchQueue.main.async {
@@ -512,7 +512,6 @@ extension BearyEditProfileViewController {
         case .server(let code, _):
             switch code {
             case "taken": return "这个用户名已被占用"
-            case "cooldown": return "用户名修改后，7 天内不能再改"
             case "bad_handle": return "用户名需 3–20 位小写字母、数字或下划线"
             default: return "用户名修改失败，请重试"
             }
