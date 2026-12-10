@@ -213,4 +213,27 @@ extension BearyProfileViewController {
         yearSummaryLabel.text = String(format: NSLocalizedString("profile.year_summary", comment: ""), yearEntries.count)
         yearCard.accessibilityLabel = "\(year) 年度回顾"
     }
+
+    // MARK: 批 D —— 年度报告入口
+
+    @objc func annualReportTapped() {
+        openAnnualReport()
+    }
+
+    func renderReport(visible: [Entry]) {
+        // 只本人可见；今年 0 篇时整卡隐藏（与年度回顾卡同口径）。
+        guard isOwnProfile else {
+            reportCard.isHidden = true
+            return
+        }
+        let year = BearyBeijingDay.deviceCalendar.component(.year, from: Date())
+        let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: visible, year: year, calendar: BearyBeijingDay.deviceCalendar)
+        guard !yearEntries.isEmpty else {
+            reportCard.isHidden = true
+            return
+        }
+        reportCard.isHidden = false
+        reportSummaryLabel.text = String(format: NSLocalizedString("profile.year_summary", comment: ""), yearEntries.count)
+        reportCard.accessibilityLabel = String(format: NSLocalizedString("annual_report.card_accessibility", comment: ""), year)
+    }
 }

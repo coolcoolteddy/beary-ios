@@ -21,6 +21,28 @@ extension BearyProfileViewController {
         return true
     }
 
+    // MARK: 年度报告入口（只本人可见；无 Plus 门）
+
+    @discardableResult
+    func openAnnualReport() -> Bool {
+        let visible = BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
+        let currentYear = BearyBeijingDay.deviceCalendar.component(.year, from: Date())
+        let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: visible, year: currentYear, calendar: BearyBeijingDay.deviceCalendar)
+        guard !yearEntries.isEmpty else { return false }
+        guard presentedViewController == nil else { return false }
+        let accountKey: String
+        if let authorId = visible.compactMap({ $0.authorId }).first {
+            accountKey = "author:\(authorId)"
+        } else {
+            accountKey = "own:unknown"
+        }
+        let data = AnnualReportData(entries: visible, year: currentYear)
+        let report = BearyAnnualReportViewController(data: data, entries: visible, accountKey: accountKey)
+        report.modalPresentationStyle = .fullScreen
+        present(report, animated: BearyMotion.animated(true), completion: nil)
+        return true
+    }
+
     // MARK: 批 D —— 那年今日
 
     @objc func thisDayContentTapped() {
