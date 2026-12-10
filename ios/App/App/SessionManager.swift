@@ -407,9 +407,8 @@ final class SessionManager {
     /// 显式退出：服务端会话已清后调（登出接口成功后），清本地用户态并通知界面。
     /// 同步递增 meSeq：在途旧 /me 成功回包到达时 seq 已变、被守卫丢弃，
     /// 不得把旧用户写回（登录路径本就靠 refreshMe 调用递增，不动）。
-    /// 审计 P2-22：退出/注销时清该账号服务端派生落盘（广场快照、时间线快照、
-    /// 日记缓存、回收站缓存、图片缓存）；草稿桶刻意保留——草稿是用户未发布的本地作品，退出即删
-    /// 属丢数据，且草稿按账号分桶、换号不可见，留存情况在设置页账号操作卡下明示。
+    /// 2026-12-10 Li 定：退出只清保管库凭据，本机日记、回收站、图片缓存、
+    /// 快照缓存、草稿全部保留，重登同一账号即回；注销仍走删除流程，不走这里。
     func signOutLocally() {
         // 主线程收敛：非主线程调用整段重派主线程再跑。
         guard Thread.isMainThread else {
@@ -426,8 +425,9 @@ final class SessionManager {
                 _ = BearyAccountVault.shared.markUnrecoverable(userId: id)
             }
         }
-        purgeImageCacheForCurrentAccount()
-        purgeLocalSnapshotsForCurrentAccount()
+        // 退出不清日记（2026-12-10 Li 定）：本机数据全留，只清凭据。
+        // 冷启动桶提示仍清掉，避免下次冷启动先画旧号桶。
+        BearyLocalBucket.forgetUserId()
         sessionGeneration += 1
         meSeq += 1
         api.bumpAuthEpoch()
@@ -450,9 +450,10 @@ final class SessionManager {
     }
 
     /// 第七轮审计 03：登出回包账号绑定——发起账号已切走时的定向清理。
-    /// 只清发起账号自己的保管库项与落盘（图片/实况缓存、日记快照、盲盒桶），
-    /// 不碰当前账号、不清共享 cookie、不翻转登录态、不 bump 代次；
-    /// 冷启动桶提示（forgetUserId）也不清——当前账号仍在，提示仍有效。
+    /// 只清发起账号自己的保管库项；本机日记、缓存一律保留
+    /// （2026-12-10 Li 定：退出不清日记），不碰当前账号、不清共享 cookie、
+    /// 不翻转登录态、不 bump 代次；冷启动桶提示（forgetUserId）也不清——
+    /// 当前账号仍在，提示仍有效。
     /// 服务端会话已由登出 POST 清掉，本地残留的死 token 仍按原账号定向删掉。
     /// 须在主线程调用（两条登出入口的回调
     /// 本就先回主线程）；非主线程重派主线程再跑，与 signOutLocally 同口径。
@@ -462,8 +463,6 @@ final class SessionManager {
             return
         }
         BearyAccountVault.shared.remove(userId: id)
-        purgeImageCache(forAccountId: id)
-        purgeLocalSnapshots(forAccountId: id)
     }
     /// 登出回包共享骨架（第十九遍扫查第 2 条；容器 vc.onLogout 用）：发起时捕获账号 ID＋authEpoch → BearyAPI.logout →
     /// 回主线程 → isCurrentAuthSession 校验；已不是发起账号只定向清发起账号
@@ -499,81 +498,6 @@ final class SessionManager {
                 }
             }
         }
-    }
-
-
-    /// 账号隔离 4 号：显式退出清态时清掉该账号的图片缓存（内存全清 +
-    /// 该账号磁盘目录删除）。
-    private func purgeImageCacheForCurrentAccount() {
-        guard let id = currentUser?.id else {
-            // 无当前账号时仍清共享 URLCache（旧行为）；账号定向缓存无账号可清。
-            URLCache.shared.removeAllCachedResponses()
-            return
-        }
-        purgeImageCache(forAccountId: id)
-    }
-
-    /// 账号定向的图片/实况缓存清理（第七轮审计 03：清理须明确指定原账号，
-    /// 不得再按调用时刻的当前账号推断）。共享 URLCache 的清理与账号无关、
-    /// 任何调用路径都做（见旧注释）；账号定向的两桶只清传入的账号。
-    private func purgeImageCache(forAccountId id: Int) {
-        // 秒开-网络层：先清共享 URLCache（与当前用户无关，任何调用路径都清）。
-        // API 与图片会话现已 urlCache=nil，理论上不再向它写；但历史版本 /
-        // 其他 .shared 调用仍可能留有私密体，退出时一并清掉，杜绝
-        // 账号无关的共享缓存层在换号后命中旧图。
-        URLCache.shared.removeAllCachedResponses()
-        BearyImageLoader.shared.purgeAccount(id)
-        // 审计-性能：实况磁盘桶与图片桶同口径，退出时一并清掉。
-        BearyLivePhotoLoader.shared.purgeAccount(id)
-    }
-
-    /// 秒开-本地持久化：显式退出清态时清掉该账号的全部日记快照，
-    /// 与图片缓存同口径。
-    /// 清单（缺一即私密内容留盘）：广场快照、时间线快照（含私密日记，
-    /// 此前无 purge 入口是本批补的缺口）、日落盘、回收站落盘、月历快照
-    /// （r17-C1：按账号+年月落盘，含私密计数），另加
-    /// 冷启动桶提示（forgetUserId，避免下次冷启动先画旧号桶）。
-    /// 2026-11-10 新口径：401 不再走这里（见 init 内 onUnauthorized，
-    /// 只清登录态、本地快照保留、重登后可重同步）；物理清理只走显式
-    /// 退出与定向登出清理。保管库 token 仍只在显式退出时删（见
-    /// signOutLocally 注释），重登时仍能用它恢复。
-    private func purgeLocalSnapshotsForCurrentAccount() {
-        guard let id = currentUser?.id else { return }
-        purgeLocalSnapshots(forAccountId: id)
-        BearyLocalBucket.forgetUserId()
-    }
-
-    /// 账号定向的日记快照清理（第七轮审计 03：清理须明确指定原账号）。
-    /// 冷启动桶提示（forgetUserId）不在这里——只在当前账号显式退出时清，
-    /// 发起账号已不是当前账号的定向清理不碰它（当前账号仍在，提示仍有效）。
-    private func purgeLocalSnapshots(forAccountId id: Int) {
-        // 退出清理代次：先令该账号排队写盘失效，再删文件——退出前已入队、
-        // 退出后才执行的写盘在执行时复核代次后丢弃，不重建已清缓存。
-        // 本函数是两条清理路径的唯一汇合点（显式退出、定向清理），
-        // 在此递增即两路全覆盖；按账号分桶，定向清 A 不影响 B。
-        BearyEntrySync.shared.bumpPurgeGeneration(forAccountId: id)
-        // 标签页按标签分桶的快照是独立桶，退出时同清，不留旧身份行。
-        BearyTagCache.purgeTagBuckets(userId: id)
-        // C-P1-6：搜索首屏快照同桶同清，不留旧身份的上次搜索结果。
-        BearySearchCache.purge(bucket: "\(id)")
-        BearyTimelineCache.purge(bucket: "\(id)")
-        BearyProfileCache.purge(bucket: "\(id)")
-        // 他人页分桶（"\(id)_t*"）退出时同清，不留旧观看者的他人页快照。
-        BearyProfileCache.purgeViewerBuckets(viewerId: id)
-        // r17-C7：个人页统计卡快照同样在退出时清掉该账号槽位。
-        BearyProfileStatsCache.purge(bucket: "\(id)")
-        // r17-C6：本人相册首屏照片索引快照同样在退出时清掉该账号槽位。
-        BearyProfilePhotosCache.purge(bucket: "\(id)")
-        BearyDetailCache.purge(bucket: "\(id)")
-        BearyEntrySyncStore.purgeAccount(accountId: id)
-        BearyTrashSyncStore.purgeAccount(accountId: id)
-        // 同步冲突快照（本机）随退出同清，不留旧号的输掉版本。
-        BearySyncConflictSnapshotStore.purgeAccount(accountId: id)
-        // r17-C1：月历快照同口径清该账号的桶（只清当前账号，其他账号不动）。
-        BearyCalendarSnapshotStore.purge(accountId: id)
-        // C3：地图共用入口的内存短缓存与在途表只活内存，退出时同口径清掉；
-        // 盘上按日存档走上面的 BearyEntrySyncStore.purgeAccount。
-        BearySharedEntryLoader.shared.invalidateAll()
     }
 
     private func isBearyCookie(_ cookie: HTTPCookie) -> Bool {

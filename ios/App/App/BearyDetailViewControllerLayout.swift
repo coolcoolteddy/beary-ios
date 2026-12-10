@@ -125,7 +125,7 @@ extension BearyDetailViewController {
         buildComments()
         buildPlaceholderState()
         // 2026-10-31：长按上下文菜单已归并进右上角 ⋯ 菜单（时间线风格），不再挂
-        // UIContextMenuInteraction；管理类操作一律走 ⋯，点赞／收藏／分享仍在操作行。
+        // UIContextMenuInteraction；管理类操作一律走 ⋯，操作行只剩点赞一钮。
     }
 
     /// 头行（2026-12-06 Li 定）：@ 行（有 @ 才显）＋时间行＋标题；⋯ 钮不进头行，
