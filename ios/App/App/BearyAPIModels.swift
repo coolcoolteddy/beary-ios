@@ -183,8 +183,6 @@ struct Entry: Codable {
     /// 占位文案（服务端 message 字段；详情占位展示仍走本地文案口径，
     /// 见 BearyDetailViewController.showPlaceholder，本字段只作模型透传）。
     var message: String?
-    var likeCount: Int?
-    var likedByMe: Bool?
     var recipientId: Int?
     var recipientName: String?
     var emotes: [EmoteCount]?

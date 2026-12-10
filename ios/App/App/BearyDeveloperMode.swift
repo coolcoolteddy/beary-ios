@@ -7,6 +7,9 @@ extension Notification.Name {
     /// enabled / date / font / appearance / fakeEntries /
     /// forcedTimeline / forcedTrash / forcedSearch / forcedMap / account / preview / plus。
     static let bearyDeveloperModeChanged = Notification.Name("bearyDeveloperModeChanged")
+
+    /// 收藏（书签）变化广播；收藏列表监听重读，object 为 nil。
+    static let bearyBookmarksChanged = Notification.Name("bearyBookmarksChanged")
 }
 
 /// 开发者模式外观（2026-11-08 新增，app target only）：
@@ -122,7 +125,6 @@ final class BearyDeveloperMode {
             e.isPublic = true
             e.visibility = "public"
             e.isMine = true
-            e.likeCount = i % 7
             return e
         }
     }

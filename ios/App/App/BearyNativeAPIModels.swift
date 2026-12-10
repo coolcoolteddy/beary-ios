@@ -5,24 +5,11 @@ import UIKit
 
 // MARK: - 写接口响应模型（BearyAPI 用 convertFromSnakeCase 解码）
 
-struct LikeResponse: Decodable {
-    var ok: Bool?
-    var liked: Bool?
-    var count: Int?
-}
-
 
 /// 乐观计数共享协议（第十五遍第 7 条）：确认态快照＋代次校验＋失败回滚。
 /// 详情／卡片／个人页／许愿墙此前各写一套，现共用同一小 helper；
 /// 各页的合并时机（详情整 Entry 合并 vs 卡片逐字段同步）各留自己的。
-/// 点赞计数的确认态用 `BearyLikeState`（liked＋count），投票用
-/// `BearyVoteState`（vote＋up＋down）。
-struct BearyLikeState: Equatable {
-    var liked: Bool
-    var count: Int
-}
-
-
+/// 投票的确认态用 `BearyVoteState`（vote＋up＋down）。
 struct BearyVoteState: Equatable {
     /// 当前票：1 赞成／-1 反对／nil 无票。
     var vote: Int?
@@ -216,16 +203,15 @@ enum BearyEmoteOrder {
 /// 回应串行提交器（四处共用：卡片／详情／个人页／盲盒）。
 ///
 /// postEmote 是“同只 POST 即切换”，不能并行发：2026-11-21 定口径要求
-/// “回应快连点与点赞同款：每次点按都落地、带代次、过期回包丢弃”。
+/// “回应快连点：每次点按都落地、带代次、过期回包丢弃”。
 /// 提交器只负责“发哪只、什么时候发、回包后下一步”——调用方仍做自己的
 /// 先行渲染／动效／回滚：
 /// - 点按：按显示态取反记下意图（期望的 mine 集）；空闲且意图与确认态
 ///   有差时立即发，否则只排队（不吞点按、不并行发请求）。
 /// - 回包：代次对不上在途请求即过期回包，直接丢弃；成功时按回包 emotes
 ///   更新确认态，再按期望与确认态的差逐只补发；失败时只丢弃本次请求的
-///   意图（点赞 submitLike 同款：后来的点按意图仍保留，调用方按确认态
-///   回滚、先行态按期望重放、再按最新意图补发），调用方按确认态回滚并
-///   提示（失败的切换是否已在服务端生效无法判定，沿用现有单次点按的
+///   意图（后来的点按意图仍保留），调用方按确认态回滚、先行态按期望重放
+///   并提示（失败的切换是否已在服务端生效无法判定，沿用现有单次点按的
 ///   回滚口径，不静默重试本次请求）。
 /// - 对齐只在收敛（settled）时做：BearyEmoteOrder.merged 会丢掉不在服务
 ///   端列表里的 key，未发送的先行意图绝不能在中途被一次对齐抹掉。
@@ -325,8 +311,8 @@ final class BearyEmoteSerialSubmitter {
             }
             return startNextSend()
         case .failure(let err):
-            // 只丢弃本次请求的意图：其他 key 上后来点按的意图一律保留
-            // （点赞 submitLike 同款）。同一 key 后来的点按若与本次请求同向，
+            // 只丢弃本次请求的意图：其他 key 上后来点按的意图一律保留。
+            // 同一 key 后来的点按若与本次请求同向，
             // 与本次意图无法区分——不静默重试（失败的切换是否已在服务端生效
             // 无法判定，重发可能把已生效的切换再切回去）；失败 toast 已提示用户重试。
             desiredMine.removeValue(forKey: key)
@@ -514,13 +500,6 @@ struct CreateResponse: Decodable {
 // MARK: - BearyAPI 写接口扩展（端点均已在 teddy_beary/worker.js 后端核实）
 
 extension BearyAPI {
-    /// 点赞：liked=true 发 POST，liked=false 发 DELETE；响应带权威计数，前端一律以它覆盖本地计数。
-    /// 未公开日记会 404；未登录 401（走 onUnauthorized）。
-    func toggleLike(id: String, liked: Bool, completion: @escaping (Result<LikeResponse, APIError>) -> Void) {
-        let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        request("/beary/api/entries/\(safe)/like", method: liked ? "POST" : "DELETE", completion: completion)
-    }
-
     /// 回应：POST 同一 emote 即撤下；响应带聚合后的 emotes，前端一律以它覆盖。
     /// 产品规则（2026-10-26 多选定版）：每人每篇可贴多种回应；点新回应只直接
     /// POST 新增，点已贴过的只撤那只，不摘另一只。

@@ -49,8 +49,6 @@ enum BearyRepeatedCopy {
     static let saving = NSLocalizedString("repeated.saving", comment: "")
     /// 空态：还没有公开的日记（广场 2 处、个人页 2 处）。
     static let emptyNoPublicEntries = NSLocalizedString("repeated.empty.no_public_entries", comment: "")
-    /// 空态：还没有赞过的日记（编辑器引用面板 1 处、个人页 2 处）。
-    static let emptyNoLikedEntries = NSLocalizedString("repeated.empty.no_liked_entries", comment: "")
     /// 空态：还没有收藏的日记（编辑器引用面板 1 处、个人页 2 处）。
     static let emptyNoSavedEntries = NSLocalizedString("repeated.empty.no_saved_entries", comment: "")
 }

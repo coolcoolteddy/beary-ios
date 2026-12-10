@@ -5,7 +5,7 @@ import XCTest
 //
 // Pure translation only (no CloudKit network calls): every test builds a
 // model, maps it to a CKRecord, maps it back, and compares the fields the
-// mapping owns. Fields the mapping deliberately drops (author, likes,
+// mapping owns. Fields the mapping deliberately drops (author,
 // visibility, server-only windows) are asserted absent on the record.
 
 final class BearyCloudKitMappingTests: XCTestCase {
@@ -57,7 +57,6 @@ final class BearyCloudKitMappingTests: XCTestCase {
         // Server-only fields are never written.
         XCTAssertNil(record["authorName"])
         XCTAssertNil(record["isPublic"])
-        XCTAssertNil(record["likeCount"])
         XCTAssertNil(record["visibility"])
         // Archived fields ride the record (#3103 landed): the flag travels
         // so another device archives the same entry; originalPending marks

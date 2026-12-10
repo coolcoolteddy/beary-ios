@@ -11,23 +11,22 @@
 // （放开换行）→正文 17（行距 lineHeight×0.36），标题与正文同左缘、同宽，
 // 左右与内容列齐平。
 // 引用卡（BearyQuoteCardView，viewer 实时判定）；横向 216 图片条（间距 8、圆角 12、
-// 宽按宽高比 0.55–2.22 倍高夹取、无尺寸默认 280、无图高 0）；操作行赞左、收藏紧邻赞右、分享钉右缘
-// （无回应钮）；回应在下方流式 chip 行（BearyEmoteFlowView + 34 虚线 + 钮，
+// 宽按宽高比 0.55–2.22 倍高夹取、无尺寸默认 280、无图高 0）；回应在下方流式 chip 行（BearyEmoteFlowView + 34 虚线 + 钮，
 // 仅熊脸 key 显示，服务端数据不动）；篇末一条 2pt 全宽线收尾。
 // 右上角 ⋯ 钮 21pt 灰色（28 框、44 热区，挂顶栏、与返回钮同一中心线；
 // 头行不再给 ⋯ 留位，正文栈右缩进恒 0）；
 // 编辑／删除走长按系统上下文菜单（C6 同款，卡片内无 ⋯ 钮，关闭钮保留）。
 // 纵向间距（头行 + 正文栈，2026-11-05 ChatGPT 间距跟进）：@→时间 4、
 // 时间→标题 6、头行→正文栈 12、标题→正文 12、正文→图片 14、
-// 图片→引用 12、引用→定位 12、定位→操作行 14、操作行→回应行 12、
+// 图片→引用 12、引用→定位 12、定位→回应行 14、
 // 正文栈底→底线 16、底线下 24 留白；头行顶：无 @ 行 16、有 @ 行 17。
 // 旧详情口径的差异（本批改掉）：心情／天气／@ 不再用 faint 底 chip 行（天气
 // 进定位行、@ 独占首行）；操作行不再左置四钮（回应钮删除、收藏去中文标签、
 // 分享非公开隐藏时留 21pt 槽位占位）；回应不再用“回应”标题 + “写回应…”实心钮；
 // 可见性不再用盒装 pill（锁／地球图标 + pill 行已删，图标即切换钮本身）。
 // 不变：失败态（清为无正文居中提示）／占位态（私密占位优先于失败态，拉黑／举报
-// 钉死占位）／dwell／引用 viewer 实时判定／已赞红 #ff3b30／
-// 快连点代次守卫／先行反馈失败回滚＋拒绝动效；未登录只读全文与图片，互动点按走登录门。
+// 钉死占位）／dwell／引用 viewer 实时判定／回应快连点代次守卫／
+// 先行反馈失败回滚＋拒绝动效；未登录只读全文与图片，互动点按走登录门。
 // 动画只走 transform／opacity；数字文案只动数字本身（只 setTitle，不重建行）；
 // 新交互面禁用 tap 高亮与焦点描边。
 
@@ -66,7 +65,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let bodyGIFOverlay = BearyInlineGIFOverlay()
     let titleGIFOverlay = BearyInlineGIFOverlay()
     /// 作者身份不快照：登录后按当前账号重算（本人篇的 ⋯ 菜单、
-    /// 分享门控、私密自互动才跟得上新身份）。
+    /// 私密自互动才跟得上新身份）。
     var isAuthor: Bool {
         if let authorId = entry.authorId {
             let viewerId = SessionManager.shared.currentUser?.id
@@ -78,21 +77,11 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// R22-A1：详情落盘桶——进页时按当时账号钉住，不跟随后来的切号走；
     /// 旧账号回包已由容器复核丢弃，此处再钉一次桶，防写盘时账号已变。
     let snapshotBucket: String
-    /// 快连点代次（2026-10-29 及时性口径）：点按不再锁按钮丢点按，每次
-    /// 点按代次 +1 并立即按本次点按态渲染；在途回包代次落后于最新代次
-    /// 时直接丢弃，不得覆盖更新的点按态；失败回滚到最后确认态。
-    /// 串行提交（第 18 轮审计）：写请求一次只发一个，在途点按只记最新意图，
-    /// 回包后按最新意图补发，先前成功的回包不再被并行请求丢弃。
-    /// 确认态快照＋代次（共享协议，见 BearyNativeCommon.BearyConfirmedState）：
-    /// 点赞 liked＋count；失败回滚到这里，不滚到中间态。
-    var likeState = BearyConfirmedState(confirmed: BearyLikeState(liked: false, count: 0))
-    var likeInFlight = false
-    var pendingLikeTarget: Bool?
     var navigationThrottle = TapThrottle()
     var lastNavigationAt: Date?
     var lastImageViewerAt: Date?
-    /// 回应串行提交器（点赞 submitLike 同款：每次点按都落地、带代次、
-    /// 过期回包丢弃；在途点按只记最新意图，回包后按意图补发）。
+    /// 回应串行提交器（每次点按都落地、带代次、过期回包丢弃；
+    /// 在途点按只记最新意图，回包后按意图补发）。
     let emoteSubmitter = BearyEmoteSerialSubmitter()
     /// 回应是否在途（补拉合并守卫用：有在途请求时护乐观字段）。
     var isEmoteBusy: Bool { emoteSubmitter.isBusy }
@@ -413,14 +402,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         return sv
     }()
     let quoteView = BearyQuoteCardView(frame: .zero)
-    /// 操作行：首页 actionStack 同款（赞左、收藏紧邻赞右，
-    /// 点赞—收藏间距 BearySpace.xxl（24，规范 §3）；无回应钮）。
-    let actionStack = UIStackView()
-    let likeButton = BearyHit44Button(type: .custom)
-    /// 赞钮显式宽约束（卡片同款）：按钮固有宽不含标题边距，栈按固有宽给帧时
-    /// 标题框只剩边距差，数字会被裁成左半弧（115 详情页 0 赞残影实证）；
-    /// 故宽度一律显式算：图标宽（0 赞时）或图标宽 + 6 + 标题宽（有赞时）。
-    var likeButtonWidthConstraint: NSLayoutConstraint?
     let emoteFlowView = BearyEmoteFlowView()
     var emoteFlowHeight: NSLayoutConstraint?
     /// 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑）。
@@ -491,8 +472,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     init(entry: Entry) {
         self.entry = entry
-        // 传入的 entry 来自服务端数据，即初始确认态。
-        self.likeState = BearyConfirmedState(confirmed: BearyLikeState(liked: entry.likedByMe ?? false, count: entry.likeCount ?? 0))
         // R22-A1：落盘桶按进页时账号钉住（let 属性须在 super.init 前初始化）。
         self.snapshotBucket = BearyDetailCache.bucket()
         super.init(nibName: nil, bundle: nil)
@@ -592,17 +571,12 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 心情附件需换深浅变体，否则旧心情图停留在旧色貌。
     // 深浅与字号档位变化合一（#435 与 #421 各加了一个同名 override，
     // Swift 不允许多个，合为一个）：深浅变时重建正文内联心情附件的
-    // 深浅变体；字号档位变时赞数显式宽按新字号重算（refreshActionRow
-    // 按 live 字体算标题宽），否则大字号下数字被旧宽裁掉；正文/标题富文本
-    // 字号仍按卡片同款口径只在下次 configure 更新，不在此重排（会丢滚动位）。
+    // 深浅变体；正文/标题富文本字号仍按卡片同款口径只在下次 configure 更新，
+    // 不在此重排（会丢滚动位）。
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: 17)
-        }
-        guard isViewLoaded else { return }
-        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            refreshActionRow()
         }
     }
 
@@ -679,8 +653,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 不再被旧回包覆盖。seq 守卫只拦仍在途的操作，基线补的是“操作先
     /// 成功、旧回包后到”的缺口；不另增代次字段（见 update(with:)）。
     struct SupplementBaseline {
-        let likedByMe: Bool?
-        let likeCount: Int?
         let emotesSignature: String
         let isPublic: Bool?
         let visibility: String?

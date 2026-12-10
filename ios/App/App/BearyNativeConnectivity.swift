@@ -5,7 +5,7 @@ import Network
 
 
 // MARK: - 离线连接状态与离线 outbox（数据同步审阅 #3）
-// 幂等开关类（赞／藏／关注／置顶）在无网时落盘排队、联网后只发最后一次；
+// 幂等开关类（置顶）在无网时落盘排队、联网后只发最后一次；
 // 非幂等（删除／改资料）不进队，调用点直接 toast「无网络」且不改界面。
 // 预检（isOffline）只是快路：监控首报到达前、或在途中断网时，
 // 仍由各写点失败分支的 .network 分流兜底进队。
@@ -73,10 +73,9 @@ enum BearyConnectivity {
 /// 界面以下次拉取为准对齐；只有传输层失败（.network）才保留并停链等下次。
 enum BearyOfflineOutbox {
     struct QueuedWrite: Codable {
-        var kind: String // like / follow / pin
+        var kind: String // follow / pin
         var entryId: String?
         var userId: Int?
-        var liked: Bool?
         var followTarget: String? // following / mutual / followedBy / none
         var pinned: Bool?
         var enqueuedAtMs: Int
@@ -96,12 +95,8 @@ enum BearyOfflineOutbox {
         BearyConnectivity.startIfNeeded()
     }
 
-    static func enqueueLike(entryId: String, liked: Bool) {
-        enqueue(QueuedWrite(kind: "like", entryId: entryId, userId: nil, liked: liked, followTarget: nil, pinned: nil, enqueuedAtMs: nowMs()))
-    }
-
     static func enqueuePin(entryId: String, pinned: Bool) {
-        enqueue(QueuedWrite(kind: "pin", entryId: entryId, userId: nil, liked: nil, followTarget: nil, pinned: pinned, enqueuedAtMs: nowMs()))
+        enqueue(QueuedWrite(kind: "pin", entryId: entryId, userId: nil, followTarget: nil, pinned: pinned, enqueuedAtMs: nowMs()))
     }
 
     static func flush() {
@@ -195,11 +190,6 @@ enum BearyOfflineOutbox {
     /// 只有传输层失败（.network）保留→停链等下次。
     private static func send(_ write: QueuedWrite, completion: @escaping (FlushOutcome) -> Void) {
         switch write.kind {
-        case "like":
-            guard let entryId = write.entryId, let liked = write.liked else { completion(.drop); return }
-            BearyAPI.shared.toggleLike(id: entryId, liked: liked) { result in
-                completion(outcome(of: result))
-            }
         case "pin":
             guard let entryId = write.entryId, let pinned = write.pinned else { completion(.drop); return }
             if pinned {

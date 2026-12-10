@@ -28,12 +28,17 @@ enum BearyConfirmSheet {
         /// 官方 icon_check 图标＋标题加粗（r21-A13：文字勾号“✓”改官方图标，
         /// 文字与选中状态分别表达）；其余确认弹窗不受影响。
         let isSelected: Bool
-        init(title: String, style: Style = .default, handler: (() -> Void)? = nil, isEnabled: Bool = true, isSelected: Bool = false) {
+        /// 行首图标名（默认 nil）：菜单项用，收藏项传 icon_bookmark／
+        /// icon_bookmark_fill（21pt，ink 色）；与 isSelected 的行尾
+        /// icon_check 互斥——isSelected 为 true 时不渲染行首图标。
+        let iconName: String?
+        init(title: String, style: Style = .default, handler: (() -> Void)? = nil, isEnabled: Bool = true, isSelected: Bool = false, iconName: String? = nil) {
             self.title = title
             self.style = style
             self.handler = handler
             self.isEnabled = isEnabled
             self.isSelected = isSelected
+            self.iconName = iconName
         }
     }
 
@@ -209,6 +214,11 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                     button.imageEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 6)
                     button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
                 }
+            } else if let iconName = only.iconName, let icon = BearyIconImages.image(named: iconName, pointSize: 21) {
+                // 行首图标（收藏项单操作分支）：与选中态的 icon_check 互斥。
+                button.setImage(icon, for: .normal)
+                button.imageEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: BearySpacing.iconTextGap)
+                button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
             }
             // 禁用项另降 alpha（站内同款 0.4），见原循环分支注释。
             button.alpha = only.isEnabled ? 1.0 : 0.4
@@ -220,7 +230,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             let card = BearySheetCardView()
             for (index, action) in orderedActions.enumerated() {
                 let textColor: UIColor = action.style == .destructive ? BearyColors.destructiveText : BearyColors.ink
-                let row = BearySheetCardView.makeActionRow(title: action.title, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled)
+                let row = BearySheetCardView.makeActionRow(title: action.title, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled, iconName: action.iconName)
                 row.tag = index
                 row.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
                 row.bearyAddPressFeedback()

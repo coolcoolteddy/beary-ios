@@ -141,6 +141,24 @@ extension BearyChromeViewController {
         }
     }
 
+    /// 收藏列表（2026-12-10 Li 定）：回收站同款全屏 modal＋EdgeDismiss
+    /// 边缘右滑；不走 Face ID 门；列表本身读本地、不发网络。
+    /// 行点按开详情走本地 Entry（离线可用）；详情页变化经
+    /// refreshAfterDetailChange 刷新时间线。
+    func presentFavorites() {
+        let vc = BearyFavoritesViewController()
+        vc.modalPresentationStyle = .fullScreen
+        let favoritesEdgeDismiss = BearyEdgeDismissController()
+        favoritesEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = favoritesEdgeDismiss
+        self.favoritesEdgeDismiss = favoritesEdgeDismiss
+        vc.onClose = { [weak self] in self?.dismiss(animated: BearyMotion.animated(true)) }
+        vc.onOpenEntry = { [weak self] entry in
+            _ = self?.presentDetail(entry: entry)
+        }
+        self.present(vc, animated: BearyMotion.animated(true))
+    }
+
     /// 他人主页入口漏斗（审计 #4：他人主页已删）：本人走 .me，他人走 .user 占位页。
     /// P1-13：目标是本人时不建 modal，改走 .me（网页“自己 @ 链直达换址到
     /// /beary/profile”同口径）；未登录时 currentUser 为 nil，自查恒为假，不影响未登录路径。

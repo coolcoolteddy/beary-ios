@@ -162,7 +162,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
     }
 
     /// 卡片互动接线（标签页同款子集：作者行是本人，不接 onAuthorTapped；
-    /// 点赞／回应只改本页模型与可见行，不刷整表）。
+    /// 回应只改本页模型与可见行，不刷整表）。
     private func wireCell(_ cell: BearyDiaryCardCell, entry: Entry) {
         cell.onQuoteSelected = { [weak self] quoteId in
             self?.onOpenEntryById?(quoteId)
@@ -170,23 +170,20 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         cell.onImageTapped = { [weak self] _, _, _ in
             self?.onOpenEntry?(entry)
         }
+        // 卡片 ⋯ 菜单（2026-12-10 Li 定：收藏只进 ⋯ 菜单，不做可见钮）：
+        // 本页只放收藏一项，点按切收藏态（书签图标，收藏／取消收藏切换）。
         cell.onMoreRequested = { [weak self] _, _ in
-            self?.onOpenEntry?(entry)
-        }
-        cell.onInteractionChanged = { [weak self] changedEntryId, likeCount, likedByMe in
-            guard let self = self,
-                  let index = self.entries.firstIndex(where: { $0.id == changedEntryId }) else { return }
-            if let v = likeCount { self.entries[index].likeCount = v }
-            if let v = likedByMe { self.entries[index].likedByMe = v }
-            guard let visible = self.tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? BearyDiaryCardCell else { return }
-            visible.syncInteraction(entryId: changedEntryId, likeCount: likeCount, likedByMe: likedByMe, emotes: nil)
+            guard let self = self else { return }
+            BearyConfirmSheet.show(from: self, title: "", message: nil, actions: [
+                BearyBookmarkStore.menuAction(for: entry, in: self),
+            ])
         }
         cell.onEmoteChanged = { [weak self] changedEntryId, emotes in
             guard let self = self,
                   let index = self.entries.firstIndex(where: { $0.id == changedEntryId }),
                   let visible = self.tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? BearyDiaryCardCell else { return }
             self.entries[index].emotes = emotes
-            visible.syncInteraction(entryId: changedEntryId, likeCount: nil, likedByMe: nil, emotes: emotes)
+            visible.syncInteraction(entryId: changedEntryId, emotes: emotes)
         }
         cell.onEmoteAddRequested = { [weak self] in
             self?.onOpenEntry?(entry)

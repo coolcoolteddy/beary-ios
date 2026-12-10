@@ -120,12 +120,11 @@ extension BearyDetailViewController {
         buildQuote()
         buildLocation()
         buildTags()
-        buildActionRow()
         buildEmoteRow()
         buildComments()
         buildPlaceholderState()
         // 2026-10-31：长按上下文菜单已归并进右上角 ⋯ 菜单（时间线风格），不再挂
-        // UIContextMenuInteraction；管理类操作一律走 ⋯，操作行只剩点赞一钮。
+        // UIContextMenuInteraction；管理类操作一律走 ⋯。
     }
 
     /// 头行（2026-12-06 Li 定）：@ 行（有 @ 才显）＋时间行＋标题；⋯ 钮不进头行，
@@ -482,48 +481,8 @@ extension BearyDetailViewController {
         onOpenTag?(tag)
     }
 
-    func buildActionRow() {
-        actionStack.translatesAutoresizingMaskIntoConstraints = false
-        actionStack.axis = .horizontal
-        actionStack.spacing = BearySpace.lg
-        actionStack.alignment = .center
-
-        likeButton.translatesAutoresizingMaskIntoConstraints = false
-        likeButton.titleLabel?.font = BearyDynamicType.tabularDigitsFont(ofSize: 14)
-        // 扫查组：此前 scaledFont 却缺 adjusts，档位变化时赞数字号不跟、
-        // 显式宽也不重算；补 adjusts，宽重算见 traitCollectionDidChange。
-        likeButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        likeButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
-        likeButton.adjustsImageWhenHighlighted = false
-        likeButton.addTarget(self, action: #selector(likeTapped), for: .touchUpInside)
-        likeButton.addTarget(self, action: #selector(likePressDown), for: .touchDown)
-        likeButton.bearyAddPressFeedback()
-        // 显式宽约束（卡片同款，见 likeButtonWidthConstraint 注释）：初始只图标宽，
-        // refreshActionRow 按赞数重算；不靠按钮固有宽，防数字被裁成左半弧。
-        let likeWidth = likeButton.widthAnchor.constraint(equalToConstant: 24)
-        likeWidth.isActive = true
-        likeButtonWidthConstraint = likeWidth
-
-        NSLayoutConstraint.activate([
-        ])
-
-        // 操作行只剩点赞一钮（首页 actionStack 同款）：顺序 [点赞， spacer]。
-        // 中部 spacer 吸掉全部剩余宽度。
-        // 均为 24，BearyHit44Button 各向外扩 10，24 间距留 4pt 热区间隙、
-        // 严格不交（详情栈是普通 UIStackView、没有卡片的 hitTest 兜底，
-        // 更不能用 16）；其余间距仍栈 spacing 16，被 spacer 吸收。
-        let actionSpacer = UIView()
-        actionSpacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
-        actionSpacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
-        actionStack.addArrangedSubview(likeButton)
-        actionStack.addArrangedSubview(actionSpacer)
-        actionStack.setCustomSpacing(BearySpace.xxl, after: likeButton)
-        bodyStack.addArrangedSubview(actionStack)
-
-    }
-
     func buildEmoteRow() {
-        // 回应行：首页同款——操作行下方流式 chip 行 + 行末 34 虚线 + 钮，
+        // 回应行：首页同款——流式 chip 行 + 行末 34 虚线 + 钮，
         // 不再设“回应”标题行与“写回应…”实心钮；行高由 emoteFlowHeight 驱动。
         emoteFlowView.translatesAutoresizingMaskIntoConstraints = false
         bodyStack.addArrangedSubview(emoteFlowView)

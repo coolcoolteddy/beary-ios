@@ -70,6 +70,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 本文件只定义回调，不做页面跳转）。
     var onOpenArchived: (() -> Void)?
 
+    /// 收藏行点按（宿主接线：打开收藏列表；与 onOpenTrash 同口径，
+    /// 本文件只定义回调，不做页面跳转）。
+    var onOpenFavorites: (() -> Void)?
+
     /// 当前面板宽（窄屏 320／iPad 上限 340／不超过屏宽 80%）。
     var drawerWidth: CGFloat {
         let boundsWidth = view.bounds.width
@@ -187,10 +191,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
     }
 
     private func buildBody() {
-        // 内容区：合集／草稿箱／回收站／已归档四行（2026-12-09 Li 定；
-        // 合集在最上面，点按走 presentCollections；草稿箱点按走现成
-        // presentDraftBoxFromChrome，已归档行不带篇数）；标签／写日记行已删，
-        // 不落抽屉；年度回顾与设置不放（我的页里已有）。
+        // 内容区：合集／收藏／草稿箱／回收站／已归档五行（2026-12-09 Li 定；
+        // 合集在最上面，点按走 presentCollections；收藏在合集之后，点按走
+        // presentFavorites；草稿箱点按走现成 presentDraftBoxFromChrome，
+        // 已归档行不带篇数）；标签／写日记行已删，不落抽屉；年度回顾与设置不放（我的页里已有）。
         bodyView.translatesAutoresizingMaskIntoConstraints = false
         panelView.addSubview(bodyView)
         NSLayoutConstraint.activate([
@@ -201,6 +205,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         ])
         let stack = UIStackView(arrangedSubviews: [
             makeRow(iconName: "icon_layers", titleKey: "collections.title", action: #selector(didTapCollectionsRow)),
+            makeRow(iconName: "icon_bookmark", titleKey: "drawer.favorites", action: #selector(didTapFavoritesRow)),
             makeRow(iconName: "icon_tray", titleKey: "timeline.drawer.drafts", action: #selector(didTapDraftsRow)),
             makeRow(iconName: "icon_trash", titleKey: "timeline.drawer.trash", action: #selector(didTapTrashRow)),
             makeRow(iconName: "icon_archive", titleKey: "drawer.archived", action: #selector(didTapArchivedRow)),
@@ -251,6 +256,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     @objc private func didTapArchivedRow() {
         onOpenArchived?()
+    }
+
+    @objc private func didTapFavoritesRow() {
+        onOpenFavorites?()
     }
 
     // MARK: - 开／关

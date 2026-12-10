@@ -256,7 +256,6 @@ enum BearyScreenshotSeed {
         e1.isPublic = true
         e1.visibility = "public"
         e1.tzName = "Asia/Shanghai"
-        e1.likeCount = 12
         var e2 = Entry()
         e2.id = "seed-entry-2"
         e2.authorId = seedUserId
@@ -268,7 +267,6 @@ enum BearyScreenshotSeed {
         e2.isPublic = true
         e2.visibility = "public"
         e2.tzName = "Asia/Shanghai"
-        e2.likeCount = 5
         var e3 = Entry()
         e3.id = "seed-entry-3"
         e3.authorId = seedUserId
@@ -280,7 +278,6 @@ enum BearyScreenshotSeed {
         e3.isPublic = true
         e3.visibility = "public"
         e3.tzName = "Asia/Shanghai"
-        e3.likeCount = 8
         return [e1, e2, e3]
     }
 

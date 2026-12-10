@@ -27,15 +27,3 @@ enum BearyFeedIconCache {
         return made
     }
 }
-
-// MARK: - 操作行无障碍标签（详情页与卡片共用）
-
-/// 操作行读屏标签：点赞只读状态（“点赞”/“已点赞”，不读计数，
-/// 2026-12-06 本地优先收窄：点赞计数全删）。
-/// 文案走 action_a11y.* 语义 key。口径只定这一处，详情页与卡片共用。
-enum BearyActionAccessibility {
-    static func labels(liked: Bool) -> String {
-        let like = NSLocalizedString(liked ? "action_a11y.liked" : "action_a11y.like", comment: "")
-        return like
-    }
-}

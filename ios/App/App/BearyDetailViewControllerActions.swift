@@ -39,9 +39,9 @@ extension BearyDetailViewController {
     }
 
     /// 2026-11-11 详情 ⋯ 菜单迁底部弹窗（BearyConfirmSheet；原 actionSheet 文案/
-    /// 顺序/语义全保留）：本人篇 编辑／快照／删除。未登录无菜单（⋯ 已藏）。
+    /// 顺序/语义全保留）：本人篇 编辑／收藏／快照／删除。未登录无菜单（⋯ 已藏）。
     /// 2026-12-06 本地优先收窄：举报／拉黑与“修改权限”整段删掉（可见性已死）。
-    /// 点赞／收藏／分享是互动，仍在底部操作行，不进菜单。
+    /// 收藏不做可见钮（2026-12-10 Li 定）：只进 ⋯ 菜单，书签图标，收藏／取消收藏切换。
     /// 编辑不限时（2026-12-08 Li 定去掉发布后 1 小时限制）；菜单项本身不置灰。
     func presentDetailMoreMenu() {
         var actions: [BearyConfirmSheet.Action] = []
@@ -50,6 +50,7 @@ extension BearyDetailViewController {
                 guard let self = self else { return }
                 self.onEdit?(self.entry)
             })
+            actions.append(BearyBookmarkStore.menuAction(for: entry, in: self))
             // 冲突清单第 4 条：快照入口（仅作者本人），进快照列表。
             // 暗格篇不进快照（2026-12-09 白名单）：暗格篇不显示快照入口。
             if !entry.isArchived {
@@ -97,185 +98,6 @@ extension BearyDetailViewController {
             self.onVaultChanged?(updated)
         }
     }
-
-    @objc func likePressDown() {
-        // 2026-11-19 震动精简：touchDown 只 prepare，不再发 press 轻震；
-        // likeTap 在抬起确认时恒播一次（与卡片页同款）。
-        BearyHaptics.prepareLike()
-    }
-
-    @objc func likeTapped() {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        if !SessionManager.shared.isLoggedIn {
-            onRequireLogin?()
-            return
-        }
-        // 2026-10-29 及时性口径：快连点不再丢点按——每次点按都立即按本次
-        // 点按后的态渲染；写请求串行发，在途点按只记最新意图，回包后补发。
-        let currentlyLiked = entry.likedByMe ?? false
-        let originalCount = entry.likeCount ?? 0
-        let targetLiked = !currentlyLiked
-        // 先行反馈（卡片口径）：点赞即填亮红＋计数 +1，取消即褪色＋计数 −1；
-        // 液体炸开与填色同起——点按确认时即播，不再等服务端回包。
-        // 审计动效组：确认时恒播 likeTap（touchDown 已不再发 press 轻震，
-        // 不会双震；与卡片页 feedLikeTapped 同款）。
-        BearyHaptics.likeTap()
-        // 点赞音随点按立即播（不等回包）；回包成功不再重播，失败只回滚、不补播。
-        BearySoundPlayer.play(targetLiked ? .likePop : .unlikeSoft)
-        entry.likedByMe = targetLiked
-        entry.likeCount = max(0, originalCount + (currentlyLiked ? -1 : 1))
-        refreshActionRow()
-        if targetLiked {
-            BearyIconMotion.playLikeBurst(on: likeButton)
-            BearyBurstParticles.burstLike(from: likeButton)
-        } else {
-            BearyIconMotion.clearLikeBurst(on: likeButton)
-            BearyBurstParticles.clear(from: likeButton)
-        }
-        // 串行提交：一次只发一个写请求；在途时只记最新意图，不并行发请求，
-        // 回包后再按最新意图补发——先前成功的回包不再被后发的请求丢弃。
-        if likeInFlight {
-            pendingLikeTarget = targetLiked
-            return
-        }
-        submitLike(entryId: entryId, targetLiked: targetLiked)
-    }
-
-    /// 发一次点赞写请求（串行：调用前须确认无在途请求）。回包后若期间有
-    /// 更新的点按意图，按最新意图再发一次；意图与已确认态相同（两次点按
-    /// 互相抵消）时不发，只把界面刷回已确认态。
-    func submitLike(entryId: String, targetLiked: Bool) {
-        if BearyConnectivity.isOffline {
-            // 无网：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
-            BearyOfflineOutbox.enqueueLike(entryId: entryId, liked: targetLiked)
-            BearyToast.show(in: view, message: NSLocalizedString("offline.toast.queued", comment: ""))
-            return
-        }
-        let reqSeq = likeState.beginRequest()
-        likeInFlight = true
-        BearyPendingVisual.begin(for: likeButton)
-        BearyAPI.shared.toggleLike(id: entryId, liked: targetLiked) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                // 代次守卫：已有更新点按时，过期回包直接丢弃。
-                guard self.likeState.isCurrent(reqSeq) else {
-                    BearyPendingVisual.end(for: self.likeButton)
-                    return
-                }
-                self.likeState.markConfirmed(reqSeq)
-                BearyIconMotion.animateIconScale(on: self.likeButton, to: 1)
-                // 复核分支自己结算（清在途＋补发）：失败复核是异步的，
-                // switch 后的公共尾巴只给成功／401 走。
-                var deferSettle = false
-                switch result {
-                case .success(let resp):
-                    let newLiked = resp.liked ?? targetLiked
-                    self.entry.likedByMe = newLiked
-                    if let count = resp.count {
-                        self.entry.likeCount = count
-                    }
-                    self.likeState.confirm(reqSeq, value: BearyLikeState(liked: newLiked, count: self.entry.likeCount ?? 0))
-                    self.refreshActionRow()
-                    // 炸开已在点按时播过，成功回包不再重播；取消点赞不炸。
-                case .failure(let err):
-                    if case .network = err {
-                        // 在途中断网：意图落盘排队，不回滚，先行态保留；
-                        // 有更新的点按意图时落盘该意图（更新的优先），否则落盘在途目标。
-                        // 联网后补发最后一次（补发时仍走本函数，先行态已在点按时给过）。
-                        if let pending = self.pendingLikeTarget {
-                            self.pendingLikeTarget = nil
-                            BearyOfflineOutbox.enqueueLike(entryId: entryId, liked: pending)
-                        } else {
-                            BearyOfflineOutbox.enqueueLike(entryId: entryId, liked: targetLiked)
-                        }
-                        BearyToast.show(in: self.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
-                        // 结算即结束待定态（意图已落盘排队，本次请求不再补发）。
-                        BearyPendingVisual.end(for: self.likeButton)
-                        self.likeInFlight = false
-                        return
-                    } else {
-                        if case .unauthorized = err {
-                            // 401 走登录门：回滚＋登录入口，不复核。
-                            self.entry.likedByMe = self.likeState.confirmed.liked
-                            self.entry.likeCount = self.likeState.confirmed.count
-                            self.refreshActionRow()
-                            // 回滚到未填色：在飞的点赞微粒一并清掉。
-                            BearyIconMotion.clearLikeBurst(on: self.likeButton)
-                            BearyBurstParticles.clear(from: self.likeButton)
-                            self.onRequireLogin?()
-                        } else {
-                            // 回滚前复核一次：服务端若已是目标态（回包丢了／别处
-                            // 已写），静默保留成功态，不回滚、不提示；否则回滚＋
-                            // 原失败反馈；结算等复核结果回来再做。
-                            deferSettle = true
-                            BearyRollbackRefetch.refetch(
-                                fetch: { completion in BearyAPI.shared.fetchEntry(id: entryId, completion: completion) },
-                                matches: { $0.likedByMe == targetLiked }
-                            ) { [weak self] server in
-                                guard let self = self, self.likeState.isCurrent(reqSeq) else { return }
-                                if let server = server {
-                                    self.entry.likedByMe = server.likedByMe ?? targetLiked
-                                    if let count = server.likeCount { self.entry.likeCount = count }
-                                    self.likeState.confirm(reqSeq, value: BearyLikeState(liked: self.entry.likedByMe ?? targetLiked, count: self.entry.likeCount ?? 0))
-                                    self.refreshActionRow()
-                                } else {
-                                    // 失败回滚到最后服务端确认态（不是本次点按前的中间态）。
-                                    self.entry.likedByMe = self.likeState.confirmed.liked
-                                    self.entry.likeCount = self.likeState.confirmed.count
-                                    self.refreshActionRow()
-                                    // 回滚到未填色：在飞的点赞微粒一并清掉。
-                                    BearyIconMotion.clearLikeBurst(on: self.likeButton)
-                                    BearyBurstParticles.clear(from: self.likeButton)
-                                    self.playDenyShake(on: self.likeButton)
-                                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-                                }
-                                // 复核回来再结算：待定态到这里才结束，放在补发之前。
-                                BearyPendingVisual.end(for: self.likeButton)
-                                self.likeInFlight = false
-                                if let pending = self.pendingLikeTarget {
-                                    self.pendingLikeTarget = nil
-                                    if pending != self.likeState.confirmed.liked {
-                                        // 按最新意图补发：先行反馈已在点按时给过，这里只同步
-                                        // 字段与计数，不重播动效与音效。
-                                        self.entry.likedByMe = pending
-                                        self.entry.likeCount = max(0, self.likeState.confirmed.count + (pending ? 1 : -1))
-                                        self.refreshActionRow()
-                                        self.submitLike(entryId: entryId, targetLiked: pending)
-                                    } else {
-                                        self.entry.likedByMe = self.likeState.confirmed.liked
-                                        self.entry.likeCount = self.likeState.confirmed.count
-                                        self.refreshActionRow()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if !deferSettle {
-                    // 结算即结束待定态——放在补发之前，补发会重新 begin，
-                    // 不被本次的 end 取消。
-                    BearyPendingVisual.end(for: self.likeButton)
-                    self.likeInFlight = false
-                    if let pending = self.pendingLikeTarget {
-                        self.pendingLikeTarget = nil
-                        if pending != self.likeState.confirmed.liked {
-                            // 按最新意图补发：先行反馈已在点按时给过，这里只同步
-                            // 字段与计数，不重播动效与音效。
-                            self.entry.likedByMe = pending
-                            self.entry.likeCount = max(0, self.likeState.confirmed.count + (pending ? 1 : -1))
-                            self.refreshActionRow()
-                            self.submitLike(entryId: entryId, targetLiked: pending)
-                        } else {
-                            self.entry.likedByMe = self.likeState.confirmed.liked
-                            self.entry.likeCount = self.likeState.confirmed.count
-                            self.refreshActionRow()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
 
     /// 批 B：回应入口只剩行末 + 钮（首页 feedAddButton 同款）；旧“写回应…”
     /// 实心钮与操作行回应钮已删，本函数即 + 钮动作。

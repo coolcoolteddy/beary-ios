@@ -391,14 +391,17 @@ extension BearyTimelineViewController {
     /// 顺序/语义全保留）——编辑内容／删除。编辑永久可改，不再按
     /// 15 分钟门控（冲突清单第 4 条）。
     /// 删除走原删除回调同一路（容器确认流程不变）；iPad popover 锚点随迁移删去。
+    /// 收藏项（2026-12-10 Li 定：收藏只进 ⋯ 菜单，不做可见钮）：第 2 位，
+    /// 唯一带行首图标的项（书签空心／实心，按是否已收藏）。
     func presentTimelineMoreMenu(entry: Entry) {
         var actions: [BearyConfirmSheet.Action] = []
         // 置顶行（2026-12-07 头全撤：置顶入口由个人页卡片菜单搬来此处；
-        // 时间线行均为本人行；菜单行一律纯文字，图钉只出现在卡片置顶标识上）：
+        // 时间线行均为本人行；图钉只出现在卡片置顶标识上）：
         // 未置顶显“置顶”，已置顶显“取消置顶”。
         actions.append(BearyConfirmSheet.Action(title: entry.isPinned ? "取消置顶" : "置顶", style: .default) { [weak self] in
             self?.handlePinToggle(entry: entry)
         })
+        actions.append(BearyBookmarkStore.menuAction(for: entry, in: self))
         actions.append(BearyConfirmSheet.Action(title: "编辑内容", style: .default) { [weak self] in
             self?.onEditEntry?(entry)
         })

@@ -813,12 +813,10 @@ extension BearyTimelineViewController {
     /// 113 详情互动同步：详情 onInteractionChanged 此前只推 feed，本方法补时间线一路——
     /// timelineEntries / dayEntries / 日缓存三处模型同改，可见行足数重渲；
     /// 详情侧失败回滚口径不动（本方法只写详情传来的确认值，不参与代次/回滚）。
-    /// 点赞数/已赞态/回应行可即时同步。
-    func applyInteraction(entryId: String, likeCount: Int?, likedByMe: Bool?, emotes: [EmoteCount]?) {
+    /// 回应行可即时同步。
+    func applyInteraction(entryId: String, emotes: [EmoteCount]?) {
         func patched(_ entry: Entry) -> Entry {
             var copy = entry
-            if let value = likeCount { copy.likeCount = value }
-            if let value = likedByMe { copy.likedByMe = value }
             if let value = emotes { copy.emotes = BearyEmoteOrder.merged(previous: copy.emotes, server: value) }
             return copy
         }
@@ -863,7 +861,7 @@ extension BearyTimelineViewController {
     /// of the same entry (currentSections can show one id twice). After either
     /// source reloads, copy interaction/publication state into the other source so
     /// a copy whose own reload failed does not stay split from the fresh state.
-    /// Only interaction + publication fields are patched (like/emotes/
+    /// Only interaction + publication fields are patched (emotes/
     /// isPublic/publishAt/publishedAt); body and images still require a
     /// full reload. Calendar month counts are monthly aggregates that paginated
     /// lists cannot recompute, so they keep syncing via refreshAfterDetailChange's
@@ -876,8 +874,6 @@ extension BearyTimelineViewController {
         return target.map { old in
             guard let entryId = old.id, let freshEntry = freshById[entryId] else { return old }
             var merged = old
-            merged.likeCount = freshEntry.likeCount
-            merged.likedByMe = freshEntry.likedByMe
             // 表情排序批同款：重拉回包不直接覆盖已显示顺序（新贴追加末尾），
             // 否则顺序敏感的互动签名会误触发跨页同步、把刚贴的顶到前面；
             // 回包缺 emotes 字段时保留旧值，不清空。
@@ -910,7 +906,7 @@ extension BearyTimelineViewController {
             for emote in entry.emotes ?? [] {
                 emoteParts.append("\(emote.emote ?? ""):\(emote.count ?? 0):\(emote.mine ?? false)")
             }
-            snapshot[entryId] = "\(entry.likeCount ?? 0)|\(entry.likedByMe ?? false)|\(emoteParts.joined(separator: ","))"
+            snapshot[entryId] = "\(emoteParts.joined(separator: ","))"
         }
         return snapshot
     }
@@ -924,10 +920,10 @@ extension BearyTimelineViewController {
             for emote in entry.emotes ?? [] {
                 emoteParts.append("\(emote.emote ?? ""):\(emote.count ?? 0):\(emote.mine ?? false)")
             }
-            let signature = "\(entry.likeCount ?? 0)|\(entry.likedByMe ?? false)|\(emoteParts.joined(separator: ","))"
+            let signature = "\(emoteParts.joined(separator: ","))"
             if before[entryId] != signature {
                 fired.insert(entryId)
-                onInteractionChanged?(entryId, entry.likeCount, entry.likedByMe, entry.emotes)
+                onInteractionChanged?(entryId, entry.emotes)
             }
         }
     }

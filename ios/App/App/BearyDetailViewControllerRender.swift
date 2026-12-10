@@ -32,7 +32,6 @@ extension BearyDetailViewController {
         renderLocation()
         renderTags()
         renderQuote()
-        refreshActionRow()
         renderEmotes()
         updateCommentsSection()
         updateDiaryStackSpacing()
@@ -175,8 +174,7 @@ extension BearyDetailViewController {
     /// 只更新变化处（字段级比对，变了才刷对应区），不重建栈、不重播已有元素的
     /// 动效、不闪 skeleton；弱网/失败时不调本函数，改走 showFetchFailed（保留旧内容＋轻提示）。
     /// 审计三轮第二批 10：按字段合并，不再整体覆盖——在途乐观互动的字段
-    /// （点赞 likedByMe/likeCount、回应 emotes、
-    /// 可见性 isPublic/publishedAt）保留本地值，模型不再被回包
+    /// （回应 emotes、可见性 isPublic/publishedAt）保留本地值，模型不再被回包
     /// 冲掉；第二条刷新路径（互动成功回包、onInteractionChanged 同步等）读到的
     /// 仍是先行态，而非已被覆盖的服务端旧值。字段级比对以合并后模型为准，
     /// 在途字段天然与旧值相等、不会误刷对应区；私密占位切换（内容→占位）
@@ -184,8 +182,7 @@ extension BearyDetailViewController {
     /// 116 数据填入动效：后台补齐导致文案变化时只淡入该元素本身
     /// （alpha 0→1、0.18s，不动 transform／布局、不重建节点、不缩放
     /// 弹一下）；减动效或未进窗口时直设终值。本函数只在 update(with:)
-    /// 的变化分支里调用——初始 renderAll（首帧）与点赞操作行（已有
-    /// 爆点／即时反馈）不走这里，避免首帧延迟与操作反馈冲突。
+    /// 的变化分支里调用——初始 renderAll（首帧）不走这里，避免首帧延迟。
     func fadeLabel(_ label: UILabel?) {
         guard let label = label else { return }
         guard !UIAccessibility.isReduceMotionEnabled, label.window != nil else {
@@ -212,8 +209,6 @@ extension BearyDetailViewController {
     /// 发补拉前调用，记下各互动字段当前值（见 SupplementBaseline）。
     func captureSupplementBaseline() -> SupplementBaseline {
         SupplementBaseline(
-            likedByMe: entry.likedByMe,
-            likeCount: entry.likeCount,
             emotesSignature: BearyEmoteOrder.signature(entry.emotes),
             isPublic: entry.isPublic,
             visibility: entry.visibility,
