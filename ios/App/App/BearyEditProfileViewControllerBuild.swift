@@ -24,10 +24,9 @@ extension BearyEditProfileViewController {
     }
 
     /// F15：表单行包容器（网页 ed-row 口径：上下 15 内边距）。
-    /// 字段内联提示行（数据同步审阅 #10）：与 handle 行下方的 hintWrap
-    /// 同款位置与上下边距（文案左缘 72 = 标签 58＋间隙 14，与输入框左缘
-    /// 对齐）；默认隐藏，stack 会收起。约束只用 constant，不走 stack
-    /// spacing（lint 口径）。
+    /// 字段内联提示行（数据同步审阅 #10）：位置与上下边距走表单行同款
+    /// （文案左缘 72 = 标签 58＋间隙 14，与输入框左缘对齐）；默认隐藏，
+    /// stack 会收起。约束只用 constant，不走 stack spacing（lint 口径）。
     func makeFieldHintWrap(label: UILabel) -> UIView {
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
@@ -151,33 +150,10 @@ extension BearyEditProfileViewController {
         cityRow.axis = .horizontal
         cityRow.spacing = Self.formRowSpacing
         cityRow.alignment = .center
-        // F15：提示行与标签同宽占位（网页 ed-subnote 左 90 = 页边 18 + 标签 58 + 间隙 14；
-        // 本页内容列左 20，故占位取 58 + 间隙 14，与标签结构对齐）。
-        let hintSpacer = UIView()
-        hintSpacer.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            hintSpacer.widthAnchor.constraint(equalToConstant: 58),
-        ])
-        let hintRow = UIStackView(arrangedSubviews: [hintSpacer, hintLabel])
-        hintRow.translatesAutoresizingMaskIntoConstraints = false
-        hintRow.axis = .horizontal
-        hintRow.spacing = 14 // beary-lint: allow
-        hintRow.alignment = .center
-        let hintWrap = UIView()
-        hintWrap.translatesAutoresizingMaskIntoConstraints = false
-        hintRow.translatesAutoresizingMaskIntoConstraints = false
-        hintWrap.addSubview(hintRow)
-        NSLayoutConstraint.activate([
-            hintRow.topAnchor.constraint(equalTo: hintWrap.topAnchor, constant: 8),
-            hintRow.leadingAnchor.constraint(equalTo: hintWrap.leadingAnchor),
-            hintRow.trailingAnchor.constraint(equalTo: hintWrap.trailingAnchor),
-            // 提示行下垫 8pt：文案不再贴着下方的分隔线（原 bottom 0 直贴分隔线）。
-            hintRow.bottomAnchor.constraint(equalTo: hintWrap.bottomAnchor, constant: -8),
-        ])
         // C4：只读邮箱行已删除（标签 + 灰值 + 「不在这里修改」整行移除；
         // 邮箱仍在设置页 ID 卡呈现，不在这里改）。
         // 改昵称／签名内联提示行（数据同步审阅 #10）：各贴在自己行下方，
-        // 与 handle 行下方的 hintWrap 同款“行＋提示行＋分隔线”结构。
+        // 与表单行同款“行＋提示行＋分隔线”结构。
         let nameHintWrapValue = makeFieldHintWrap(label: nameHintLabel)
         nameHintWrap = nameHintWrapValue
         let signatureHintWrapValue = makeFieldHintWrap(label: signatureHintLabel)
@@ -199,7 +175,6 @@ extension BearyEditProfileViewController {
         formStack.addArrangedSubview(makeFormRowWrap(cityRow))
         formStack.addArrangedSubview(makeFormSeparator())
         formStack.addArrangedSubview(makeFormRowWrap(handleRow))
-        formStack.addArrangedSubview(hintWrap)
         formStack.addArrangedSubview(makeFormSeparator())
         // F12：主页链接行（网页 ed-linkrow 口径：灰文案 + 复制钮）。
         let linkRow = UIStackView(arrangedSubviews: [linkLabel, copyLinkButton])
