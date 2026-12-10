@@ -480,12 +480,22 @@ extension BearySettingsViewController {
         let markdownExportContent = makeRow(title: NSLocalizedString("settings.markdown_export.title", comment: ""), detailLabel: markdownExportDetailLabel, iconName: "icon_download")
         markdownExportButton.accessibilityLabel = NSLocalizedString("settings.markdown_export.title", comment: "")
         markdownExportButton.addTarget(self, action: #selector(exportMarkdownButtonTapped), for: .touchUpInside)
+        // 日记导入：Markdown 导出行之下，图标走官方包现成的 icon_upload。
+        diaryImportDetailLabel.font = BearyDynamicType.buttonRegularFont()
+        diaryImportDetailLabel.adjustsFontForContentSizeCategory = true
+        diaryImportDetailLabel.textColor = BearyColors.gray
+        diaryImportDetailLabel.numberOfLines = 0
+        diaryImportDetailLabel.textAlignment = .right
+        let diaryImportContent = makeRow(title: NSLocalizedString("settings.import.title", comment: ""), detailLabel: diaryImportDetailLabel, iconName: "icon_upload")
+        diaryImportButton.accessibilityLabel = NSLocalizedString("settings.import.title", comment: "")
+        diaryImportButton.addTarget(self, action: #selector(importDiaryButtonTapped), for: .touchUpInside)
         let group = BearySettingsUI.makeGroupCard(title: "存储与数据", rows: [
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: dataUsageContent, button: dataUsageButton),
             makeSettingsTappableRow(content: syncStatusContent, button: syncStatusButton),
             makeSettingsTappableRow(content: lanContent, button: lanButton),
             makeSettingsTappableRow(content: markdownExportContent, button: markdownExportButton),
+            makeSettingsTappableRow(content: diaryImportContent, button: diaryImportButton),
         ])
         storageDataWrap.addArrangedSubview(group.card)
     }

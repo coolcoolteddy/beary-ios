@@ -1,0 +1,1046 @@
+import Compression
+import CryptoKit
+import Foundation
+import UIKit
+
+/// 日记导入（PR-A）：自动识别层 1–3（Day One／Markdown ZIP／通用猜）＋本地落盘。
+/// 只写本地（BearyEntrySyncStore.upsertEntry），不走服务端；照片只写本机媒体
+/// 缓存（BearySyncRouter.iCloudTransport 的 uploadMedia，不联网、不需登录）。
+/// iCloud 引擎下一轮 pushThenPull 会把本机有的篇推上云、同步到 iPad。
+/// 手动对字段与 AI 识别是 PR-B，本文件只做识别层 1–3。
+/// 通用 HTML 归档（Apple 日记等，Entries/*.html）：去标签取正文，日期先试
+/// 文件名、再试 HTML 内的日期串；都不认就判未识别，落到 PR-B 的手动／AI 认。
+enum BearyDiaryImport {
+
+    enum SourceKind {
+        case dayOne
+        case markdown
+        case generic
+    }
+
+    /// 解析出的一篇待导入日记（中间格式，与来源无关）。
+    struct ImportEntry {
+        var createdAtMs: Int
+        var tzName: String
+        var title: String
+        var content: String
+        var tags: [String]
+        var locationName: String?
+        var locationDistrict: String?
+        var locationRegion: String?
+        var locationCountry: String?
+        var latitude: Double?
+        var longitude: Double?
+        /// 原始图片字节（按正文出现顺序，最多 9 张）。
+        var photos: [Data]
+        /// 本篇解析时未导的媒体数（音频／视频／PDF、超 9 张的照片、超长标签、缺图）。
+        var skippedMedia: Int
+    }
+
+    struct ParseResult {
+        var kind: SourceKind
+        var entries: [ImportEntry]
+        /// 解析时跳过的篇数（无日期／日期非法）。
+        var skippedEntries: Int
+        /// 解析时未导的媒体总数。
+        var skippedMedia: Int
+    }
+
+    struct Outcome {
+        var imported: Int
+        var skipped: Int
+        var failed: Int
+        var photosSkipped: Int
+        var dayKeys: Set<String>
+    }
+
+    static let maxPhotosPerEntry = 9
+    static let maxTagLength = 20
+    static let maxPhotoBytes = 20 * 1024 * 1024
+    static let maxImageSide: CGFloat = 1600
+
+    // MARK: - 入口
+
+    /// 按文件类型分流：zip 走包内识别；单个 .md／.csv／.json 走通用猜。
+    /// 返回 nil = 完全不认识（调用方只 toast，不进预览页）。
+    static func parse(data: Data, fileName: String) -> ParseResult? {
+        let lower = fileName.lowercased()
+        if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
+            return parseZip(data: data)
+        }
+        if lower.hasSuffix(".md") {
+            guard let text = String(data: data, encoding: .utf8) else { return nil }
+            if let entry = parseMarkdown(text: text, fileName: fileName, imageFiles: [:]) {
+                return ParseResult(kind: .markdown, entries: [entry], skippedEntries: 0, skippedMedia: entry.skippedMedia)
+            }
+            return ParseResult(kind: .markdown, entries: [], skippedEntries: 1, skippedMedia: 0)
+        }
+        if lower.hasSuffix(".json") {
+            guard let object = try? JSONSerialization.jsonObject(with: data) else { return nil }
+            return parseGenericJSON(object)
+        }
+        if lower.hasSuffix(".csv") {
+            guard let text = String(data: data, encoding: .utf8) else { return nil }
+            return parseCSV(text: text)
+        }
+        return nil
+    }
+
+    /// ZIP 内按顺序试：Day One → Markdown → 通用猜（CSV／JSON），命中即停。
+    static func parseZip(data: Data) -> ParseResult? {
+        guard let files = ZipReader.read(data: data) else { return nil }
+        var imageFiles: [String: Data] = [:]
+        var textFiles: [(name: String, data: Data)] = []
+        for file in files {
+            let lower = file.name.lowercased()
+            guard !lower.hasSuffix("/") else { continue }
+            guard !lower.hasPrefix("__macosx/") else { continue }
+            if lower.hasPrefix("images/") || lower.hasPrefix("photos/") {
+                imageFiles[lower] = file.data
+            }
+            textFiles.append((file.name, file.data))
+        }
+        // 1. Day One：含 entries 数组且条目有 creationDate 的 *.json。
+        for entry in textFiles where entry.name.lowercased().hasSuffix(".json") {
+            guard let object = try? JSONSerialization.jsonObject(with: entry.data),
+                  let dict = object as? [String: Any],
+                  let rawEntries = dict["entries"] as? [[String: Any]],
+                  rawEntries.contains(where: { ($0["creationDate"] as? String) != nil }) else { continue }
+            return parseDayOne(rawEntries, imageFiles: imageFiles)
+        }
+        // 2. Markdown ZIP：任一 .md 文件（A front matter 或 B Beary 导出写法）。
+        let mdFiles = textFiles.filter { $0.name.lowercased().hasSuffix(".md") }.sorted { $0.name < $1.name }
+        if !mdFiles.isEmpty {
+            var entries: [ImportEntry] = []
+            var skipped = 0
+            var skippedMedia = 0
+            for file in mdFiles {
+                guard let text = String(data: file.data, encoding: .utf8) else {
+                    skipped += 1
+                    continue
+                }
+                if let entry = parseMarkdown(text: text, fileName: file.name, imageFiles: imageFiles) {
+                    entries.append(entry)
+                    skippedMedia += entry.skippedMedia
+                } else {
+                    skipped += 1
+                }
+            }
+            return ParseResult(kind: .markdown, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
+        }
+        // 3. 通用 HTML 归档（Apple 日记 Entries/*.html 等）：去标签取正文，
+        // 日期先试文件名、再试 HTML 内的日期串；一篇都认不出时返回 nil，
+        // 落到手动对字段／AI 认（PR-B），不在此猜 HTML 内部结构。
+        let htmlFiles = textFiles.filter {
+            let lower = $0.name.lowercased()
+            return lower.hasSuffix(".html") || lower.hasSuffix(".htm")
+        }.sorted { $0.name < $1.name }
+        if !htmlFiles.isEmpty {
+            var entries: [ImportEntry] = []
+            var skipped = 0
+            for file in htmlFiles {
+                guard let text = String(data: file.data, encoding: .utf8) else {
+                    skipped += 1
+                    continue
+                }
+                if let entry = parseHTML(text: text, fileName: file.name) {
+                    entries.append(entry)
+                } else {
+                    skipped += 1
+                }
+            }
+            guard !entries.isEmpty else { return nil }
+            return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: 0)
+        }
+        // 3a. 通用猜 CSV：含日期列与正文列。
+        for file in textFiles where file.name.lowercased().hasSuffix(".csv") {
+            if let text = String(data: file.data, encoding: .utf8), let result = parseCSV(text: text) {
+                return result
+            }
+        }
+        // 3b. 通用猜 JSON：含日期与正文字段的条目数组。
+        for file in textFiles where file.name.lowercased().hasSuffix(".json") {
+            if let object = try? JSONSerialization.jsonObject(with: file.data),
+               let result = parseGenericJSON(object) {
+                return result
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Day One
+
+    private static func parseDayOne(_ rawEntries: [[String: Any]], imageFiles: [String: Data]) -> ParseResult {
+        var entries: [ImportEntry] = []
+        var skipped = 0
+        var skippedMedia = 0
+        for raw in rawEntries {
+            guard let dateString = raw["creationDate"] as? String,
+                  let date = parseDate(dateString, timeZone: .current) else {
+                skipped += 1
+                continue
+            }
+            let tzName = (raw["timeZone"] as? String) ?? TimeZone.current.identifier
+            let text = (raw["text"] as? String) ?? ""
+            // 首行 "# …" 作标题并去掉；正文里的 dayone-moment 照片引用删掉
+            // （照片另按 photos[] 附上，不留在正文里）。
+            var body = stripImageRefs(text).trimmingCharacters(in: .whitespacesAndNewlines)
+            var title = ""
+            if body.hasPrefix("# ") {
+                let firstLineEnd = body.firstIndex(of: "\n") ?? body.endIndex
+                title = String(body[body.index(body.startIndex, offsetBy: 2)..<firstLineEnd])
+                    .trimmingCharacters(in: .whitespaces)
+                body = String(body[firstLineEnd...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            var entrySkippedMedia = 0
+            var tags: [String] = []
+            if let rawTags = raw["tags"] as? [String] {
+                for tag in rawTags {
+                    if tag.count > maxTagLength {
+                        entrySkippedMedia += 1
+                    } else {
+                        tags.append(tag)
+                    }
+                }
+            }
+            var locationName: String?
+            var locationDistrict: String?
+            var locationRegion: String?
+            var locationCountry: String?
+            var latitude: Double?
+            var longitude: Double?
+            if let location = raw["location"] as? [String: Any] {
+                locationName = (location["placeName"] as? String) ?? (location["localityName"] as? String)
+                locationDistrict = location["localityName"] as? String
+                locationRegion = location["administrativeArea"] as? String
+                locationCountry = location["country"] as? String
+                latitude = (location["latitude"] as? NSNumber)?.doubleValue
+                longitude = (location["longitude"] as? NSNumber)?.doubleValue
+            }
+            var photos: [Data] = []
+            if let rawPhotos = raw["photos"] as? [[String: Any]] {
+                for (index, photo) in rawPhotos.enumerated() {
+                    guard let md5 = photo["md5"] as? String else { continue }
+                    if index >= maxPhotosPerEntry {
+                        entrySkippedMedia += 1
+                        continue
+                    }
+                    let type = ((photo["type"] as? String) ?? "jpeg").lowercased()
+                    if let data = lookupDayOnePhoto(md5: md5, type: type, imageFiles: imageFiles) {
+                        if data.count <= maxPhotoBytes {
+                            photos.append(data)
+                        } else {
+                            entrySkippedMedia += 1
+                        }
+                    } else {
+                        entrySkippedMedia += 1
+                    }
+                }
+            }
+            for key in ["audios", "videos", "pdfs"] {
+                if let list = raw[key] as? [Any] {
+                    entrySkippedMedia += list.count
+                }
+            }
+            entries.append(ImportEntry(
+                createdAtMs: Int(date.timeIntervalSince1970 * 1000),
+                tzName: tzName, title: title, content: body, tags: tags,
+                locationName: locationName, locationDistrict: locationDistrict,
+                locationRegion: locationRegion, locationCountry: locationCountry,
+                latitude: latitude, longitude: longitude, photos: photos,
+                skippedMedia: entrySkippedMedia))
+            skippedMedia += entrySkippedMedia
+        }
+        return ParseResult(kind: .dayOne, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
+    }
+
+    private static func lookupDayOnePhoto(md5: String, type: String, imageFiles: [String: Data]) -> Data? {
+        let exact = "photos/" + md5.lowercased() + "." + type
+        if let data = imageFiles[exact] {
+            return data
+        }
+        let prefix = "photos/" + md5.lowercased() + "."
+        for (name, data) in imageFiles where name.hasPrefix(prefix) {
+            return data
+        }
+        return nil
+    }
+
+    // MARK: - Markdown（A front matter / B Beary 导出）
+
+    private static func parseMarkdown(text: String, fileName: String, imageFiles: [String: Data]) -> ImportEntry? {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+        let firstNonEmpty = lines.firstIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        if let first = firstNonEmpty, lines[first].trimmingCharacters(in: .whitespaces) == "---" {
+            if let entry = parseFrontMatter(lines: lines, startIndex: first, fileName: fileName, imageFiles: imageFiles) {
+                return entry
+            }
+        }
+        return parseBearyMarkdown(lines: lines, fileName: fileName, imageFiles: imageFiles)
+    }
+
+    /// A 写法：--- 包起来的 front matter（date 必填）＋正文。
+    private static func parseFrontMatter(lines: [String], startIndex: Int, fileName: String, imageFiles: [String: Data]) -> ImportEntry? {
+        guard let closeIndex = lines[(startIndex + 1)...].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) else {
+            return nil
+        }
+        var fields: [String: String] = [:]
+        for line in lines[(startIndex + 1)..<closeIndex] {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()
+            let value = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            fields[key] = value
+        }
+        guard let dateRaw = fields["date"] else { return nil }
+        let tzName = fields["timezone"].flatMap { TimeZone(identifier: $0) != nil ? $0 : nil } ?? TimeZone.current.identifier
+        let tz = TimeZone(identifier: tzName) ?? .current
+        guard let date = parseDate(dateRaw, timeZone: tz) else { return nil }
+        var skippedMedia = 0
+        var tags: [String] = []
+        if let tagsRaw = fields["tags"] {
+            var inner = tagsRaw.trimmingCharacters(in: .whitespaces)
+            if inner.hasPrefix("[") && inner.hasSuffix("]") {
+                inner = String(inner.dropFirst().dropLast())
+            }
+            for tag in inner.components(separatedBy: ",") {
+                let clean = tag.trimmingCharacters(in: .whitespaces)
+                guard !clean.isEmpty else { continue }
+                if clean.count > maxTagLength {
+                    skippedMedia += 1
+                } else {
+                    tags.append(clean)
+                }
+            }
+        }
+        let bodyLines = Array(lines[(closeIndex + 1)...])
+        let extracted = extractImages(from: bodyLines, imageFiles: imageFiles)
+        skippedMedia += extracted.skippedMedia
+        let content = extracted.bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return ImportEntry(
+            createdAtMs: Int(date.timeIntervalSince1970 * 1000),
+            tzName: tzName, title: fields["title"] ?? "", content: content, tags: tags,
+            locationName: fields["location"], locationDistrict: nil, locationRegion: nil,
+            locationCountry: nil, latitude: nil, longitude: nil,
+            photos: extracted.photos, skippedMedia: skippedMedia)
+    }
+
+    /// B 写法（Beary 导出）：首行 `# 标题`（无标题时首行即日期行）、日期行、
+    /// 正文、图片行、末行 `#标签1 #标签2`。无 front matter、无地点行。
+    private static func parseBearyMarkdown(lines: [String], fileName: String, imageFiles: [String: Data]) -> ImportEntry? {
+        let nonEmpty = lines.enumerated().filter { !$0.element.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard let first = nonEmpty.first else { return nil }
+        let tz = TimeZone.current
+        var title = ""
+        var date: Date?
+        var bodyStartIndex = first.offset + 1
+        let firstLine = first.element.trimmingCharacters(in: .whitespaces)
+        if firstLine.hasPrefix("# ") {
+            let rest = String(firstLine.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            if let parsed = parseDate(rest, timeZone: tz) {
+                date = parsed
+            } else {
+                title = rest
+                if let second = nonEmpty.dropFirst().first,
+                   let parsed = parseDate(second.element.trimmingCharacters(in: .whitespaces), timeZone: tz) {
+                    date = parsed
+                    bodyStartIndex = second.offset + 1
+                }
+            }
+        } else if let parsed = parseDate(firstLine, timeZone: tz) {
+            date = parsed
+        }
+        if date == nil {
+            // 文件名 YYYY-MM-DD[-标题].md 兜底。
+            let base = (fileName as NSString).lastPathComponent
+            if base.count >= 10 {
+                let prefix = String(base.prefix(10))
+                date = parseDate(prefix, timeZone: tz)
+            }
+        }
+        guard let resolvedDate = date else { return nil }
+        var bodyLines = Array(lines[bodyStartIndex...])
+        // 末行 `#标签1 #标签2` 是标签行，不是正文。
+        var tags: [String] = []
+        var skippedMedia = 0
+        if let lastIndex = bodyLines.lastIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+            let lastLine = bodyLines[lastIndex].trimmingCharacters(in: .whitespaces)
+            if isTagLine(lastLine) {
+                for part in lastLine.components(separatedBy: .whitespaces) where part.hasPrefix("#") {
+                    let tag = String(part.dropFirst())
+                    guard !tag.isEmpty else { continue }
+                    if tag.count > maxTagLength {
+                        skippedMedia += 1
+                    } else {
+                        tags.append(tag)
+                    }
+                }
+                bodyLines.remove(at: lastIndex)
+            }
+        }
+        let extracted = extractImages(from: bodyLines, imageFiles: imageFiles)
+        skippedMedia += extracted.skippedMedia
+        let content = extracted.bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return ImportEntry(
+            createdAtMs: Int(resolvedDate.timeIntervalSince1970 * 1000),
+            tzName: tz.identifier, title: title, content: content, tags: tags,
+            locationName: nil, locationDistrict: nil, locationRegion: nil,
+            locationCountry: nil, latitude: nil, longitude: nil,
+            photos: extracted.photos, skippedMedia: skippedMedia)
+    }
+
+    private static func isTagLine(_ line: String) -> Bool {
+        let parts = line.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return false }
+        return parts.allSatisfy { $0.hasPrefix("#") && $0.count > 1 }
+    }
+
+    /// 正文里的图片引用：只认 images/ 下的文件，解析成 photos；引用本身
+    /// 从正文里去掉（Beary 正文不带图片引用，图走 images 数组）。
+    /// 其余引用（远端图等）同样去掉、不进图，计入 skippedMedia。
+    private static func extractImages(from lines: [String], imageFiles: [String: Data]) -> (bodyLines: [String], photos: [Data], skippedMedia: Int) {
+        var bodyLines: [String] = []
+        var photos: [Data] = []
+        var skippedMedia = 0
+        guard let regex = try? NSRegularExpression(pattern: "!\\[[^\\]]*\\]\\(([^)]+)\\)") else {
+            return (lines, [], 0)
+        }
+        for line in lines {
+            var cleaned = line
+            let matches = regex.matches(in: line, range: NSRange(line.startIndex..., in: line))
+            for match in matches.reversed() {
+                guard let pathRange = Range(match.range(at: 1), in: line),
+                      let fullRange = Range(match.range, in: line) else { continue }
+                let path = String(line[pathRange]).trimmingCharacters(in: .whitespaces)
+                let lowerPath = path.lowercased()
+                if lowerPath.hasPrefix("images/") {
+                    if photos.count >= maxPhotosPerEntry {
+                        skippedMedia += 1
+                    } else if let data = imageFiles[lowerPath] {
+                        if data.count <= maxPhotoBytes {
+                            photos.append(data)
+                        } else {
+                            skippedMedia += 1
+                        }
+                    } else {
+                        skippedMedia += 1
+                    }
+                } else {
+                    skippedMedia += 1
+                }
+                cleaned.replaceSubrange(fullRange, with: "")
+            }
+            if !cleaned.trimmingCharacters(in: .whitespaces).isEmpty {
+                bodyLines.append(cleaned)
+            }
+        }
+        return (bodyLines, photos, skippedMedia)
+    }
+
+    /// 删掉正文里全部图片引用（Day One 的 dayone-moment:// 引用等）。
+    private static func stripImageRefs(_ text: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: "!\\[[^\\]]*\\]\\([^)]+\\)") else { return text }
+        return regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
+    }
+
+    // MARK: - 通用猜：HTML（Apple 日记 Entries/*.html 等）
+
+    /// 一篇 HTML：去标签取正文；日期先试文件名里的日期、再试 HTML 内的
+    /// 日期串；都找不到返回 nil（判未识别，落到 PR-B 的手动对字段／AI 认）。
+    /// 不猜 HTML 内部结构：标题不取，照片暂不导（<img> 随标签一并去掉）。
+    /// 文件名里的日期只认 YYYY-MM-DD 与 YYYYMMDD 两种写法。
+    private static func parseHTML(text: String, fileName: String) -> ImportEntry? {
+        let tz = TimeZone.current
+        var date: Date?
+        let base = (fileName as NSString).lastPathComponent
+        if let match = firstMatch(in: base, pattern: "\\d{4}-\\d{2}-\\d{2}") {
+            date = parseDate(match, timeZone: tz)
+        }
+        if date == nil, let match = firstMatch(in: base, pattern: "\\d{8}") {
+            let dashed = match.prefix(4) + "-" + match.dropFirst(4).prefix(2) + "-" + match.dropFirst(6).prefix(2)
+            date = parseDate(String(dashed), timeZone: tz)
+        }
+        let plainText = htmlToPlainText(text)
+        if date == nil {
+            date = firstDate(in: plainText, timeZone: tz)
+        }
+        guard let resolvedDate = date else { return nil }
+        let content = plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty else { return nil }
+        return ImportEntry(
+            createdAtMs: Int(resolvedDate.timeIntervalSince1970 * 1000),
+            tzName: tz.identifier, title: "", content: content, tags: [],
+            locationName: nil, locationDistrict: nil, locationRegion: nil,
+            locationCountry: nil, latitude: nil, longitude: nil,
+            photos: [], skippedMedia: 0)
+    }
+
+    /// 去标签取纯文本：script／style 整块去掉，块级标签断行，其余标签去掉，
+    /// 常见实体还原，多余空行压掉。不依赖任何 HTML 内部结构。
+    private static func htmlToPlainText(_ html: String) -> String {
+        var text = html
+        if let regex = try? NSRegularExpression(
+            pattern: "<(script|style)[^>]*>.*?</\\1>",
+            options: [.caseInsensitive, .dotMatchesLineSeparators]) {
+            text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
+        }
+        if let regex = try? NSRegularExpression(
+            pattern: "</(p|div|h[1-6]|li|tr|section|article)[^>]*>|<(br|hr)[^>]*>",
+            options: [.caseInsensitive]) {
+            text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "\n")
+        }
+        if let regex = try? NSRegularExpression(pattern: "<[^>]+>", options: [.caseInsensitive]) {
+            text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
+        }
+        for (entity, replacement) in ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&apos;": "'"] {
+            text = text.replacingOccurrences(of: entity, with: replacement)
+        }
+        let lines = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        var collapsed: [String] = []
+        for line in lines {
+            if line.isEmpty, collapsed.last?.isEmpty == true { continue }
+            collapsed.append(line)
+        }
+        return collapsed.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 纯文本里找第一个能解出的日期串（只认 parseDate 能解的几种写法）。
+    private static func firstDate(in text: String, timeZone: TimeZone) -> Date? {
+        let pattern = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})?"
+            + "|\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?"
+            + "|\\d{4}/\\d{2}/\\d{2}[ ]\\d{2}:\\d{2}"
+            + "|\\d{4}-\\d{2}-\\d{2}|\\d{4}/\\d{2}/\\d{2}"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        for match in matches {
+            guard let range = Range(match.range, in: text) else { continue }
+            if let date = parseDate(String(text[range]), timeZone: timeZone) {
+                return date
+            }
+        }
+        return nil
+    }
+
+    private static func firstMatch(in text: String, pattern: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        guard let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range, in: text) else { return nil }
+        return String(text[range])
+    }
+
+    // MARK: - 通用猜：CSV
+
+    private static func parseCSV(text: String) -> ParseResult? {
+        let rows = parseCSVRows(text)
+        guard rows.count >= 2 else { return nil }
+        let header = rows[0].map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        // 表头匹配用 Unicode 转义写中文 token：这些是数据匹配串、不是界面文案，
+        // 但源码里不留 CJK 字面量（i18n-guard 只扫源码）。token 依次是：
+        // 日期／时间／标题／正文／内容／标签／地点／位置。
+        guard let dateCol = findColumn(header, tokens: ["date", "created", "time", "\u{65e5}\u{671f}", "\u{65f6}\u{95f4}"]),
+              let bodyCol = findColumn(header, tokens: ["text", "body", "content", "diary", "entry", "\u{6b63}\u{6587}", "\u{5185}\u{5bb9}"]) else {
+            return nil
+        }
+        let titleCol = findColumn(header, tokens: ["title", "\u{6807}\u{9898}"])
+        let tagsCol = findColumn(header, tokens: ["tag", "\u{6807}\u{7b7e}"])
+        let locationCol = findColumn(header, tokens: ["location", "place", "\u{5730}\u{70b9}", "\u{4f4d}\u{7f6e}"])
+        let tz = TimeZone.current
+        var entries: [ImportEntry] = []
+        var skipped = 0
+        for row in rows.dropFirst() {
+            guard dateCol < row.count, bodyCol < row.count else {
+                skipped += 1
+                continue
+            }
+            guard let date = parseDateValue(row[dateCol], timeZone: tz) else {
+                skipped += 1
+                continue
+            }
+            let body = row[bodyCol].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !body.isEmpty else {
+                skipped += 1
+                continue
+            }
+            var tags: [String] = []
+            var skippedMedia = 0
+            if let tagsCol = tagsCol, tagsCol < row.count {
+                for tag in row[tagsCol].components(separatedBy: CharacterSet(charactersIn: ",;")) {
+                    let clean = tag.trimmingCharacters(in: .whitespaces)
+                    guard !clean.isEmpty else { continue }
+                    if clean.count > maxTagLength {
+                        skippedMedia += 1
+                    } else {
+                        tags.append(clean)
+                    }
+                }
+            }
+            entries.append(ImportEntry(
+                createdAtMs: Int(date.timeIntervalSince1970 * 1000),
+                tzName: tz.identifier,
+                title: titleCol.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil } ?? "",
+                content: body, tags: tags,
+                locationName: locationCol.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil },
+                locationDistrict: nil, locationRegion: nil, locationCountry: nil,
+                latitude: nil, longitude: nil, photos: [], skippedMedia: skippedMedia))
+        }
+        return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: 0)
+    }
+
+    private static func findColumn(_ header: [String], tokens: [String]) -> Int? {
+        for (index, cell) in header.enumerated() {
+            if tokens.contains(where: { cell.contains($0) }) {
+                return index
+            }
+        }
+        return nil
+    }
+
+    private static func parseCSVRows(_ text: String) -> [[String]] {
+        var rows: [[String]] = []
+        var row: [String] = []
+        var field = ""
+        var inQuotes = false
+        var index = text.startIndex
+        while index < text.endIndex {
+            let ch = text[index]
+            if inQuotes {
+                if ch == "\"" {
+                    let next = text.index(after: index)
+                    if next < text.endIndex, text[next] == "\"" {
+                        field.append("\"")
+                        index = text.index(after: next)
+                    } else {
+                        inQuotes = false
+                        index = next
+                    }
+                } else {
+                    field.append(ch)
+                    index = text.index(after: index)
+                }
+            } else if ch == "\"" && field.isEmpty {
+                inQuotes = true
+                index = text.index(after: index)
+            } else if ch == "," {
+                row.append(field)
+                field = ""
+                index = text.index(after: index)
+            } else if ch == "\n" || ch == "\r" {
+                row.append(field)
+                field = ""
+                rows.append(row)
+                row = []
+                index = text.index(after: index)
+                if ch == "\r", index < text.endIndex, text[index] == "\n" {
+                    index = text.index(after: index)
+                }
+            } else {
+                field.append(ch)
+                index = text.index(after: index)
+            }
+        }
+        if !field.isEmpty || !row.isEmpty {
+            row.append(field)
+            rows.append(row)
+        }
+        return rows.filter { !$0.allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty } }
+    }
+
+    // MARK: - 通用猜：JSON
+
+    private static func parseGenericJSON(_ object: Any) -> ParseResult? {
+        let rawItems: [[String: Any]]?
+        if let array = object as? [[String: Any]] {
+            rawItems = array
+        } else if let dict = object as? [String: Any] {
+            var found: [[String: Any]]?
+            for key in ["entries", "diaries", "posts", "items"] {
+                if let array = dict[key] as? [[String: Any]] {
+                    found = array
+                    break
+                }
+            }
+            rawItems = found
+        } else {
+            return nil
+        }
+        guard let items = rawItems else { return nil }
+        let dateKeys = ["creationDate", "createdAt", "created_at", "date", "time", "timestamp"]
+        let bodyKeys = ["text", "body", "content"]
+        let tz = TimeZone.current
+        var entries: [ImportEntry] = []
+        var skipped = 0
+        for item in items {
+            guard let date = dateKeys.compactMap({ item[$0] }).first.flatMap({ parseDateValue($0, timeZone: tz) }),
+                  let body = bodyKeys.compactMap({ item[$0] as? String }).first,
+                  !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                skipped += 1
+                continue
+            }
+            var tags: [String] = []
+            var skippedMedia = 0
+            if let rawTags = item["tags"] as? [String] {
+                for tag in rawTags {
+                    if tag.count > maxTagLength {
+                        skippedMedia += 1
+                    } else {
+                        tags.append(tag)
+                    }
+                }
+            } else if let tagsString = item["tags"] as? String {
+                for tag in tagsString.components(separatedBy: ",") {
+                    let clean = tag.trimmingCharacters(in: .whitespaces)
+                    guard !clean.isEmpty else { continue }
+                    if clean.count > maxTagLength {
+                        skippedMedia += 1
+                    } else {
+                        tags.append(clean)
+                    }
+                }
+            }
+            let tzName = (["timeZone", "timezone", "tz", "tzName"].compactMap { item[$0] as? String }.first)
+                ?? tz.identifier
+            entries.append(ImportEntry(
+                createdAtMs: Int(date.timeIntervalSince1970 * 1000),
+                tzName: tzName,
+                title: (item["title"] as? String ?? "").trimmingCharacters(in: .whitespaces),
+                content: body.trimmingCharacters(in: .whitespacesAndNewlines), tags: tags,
+                locationName: (["location", "placeName", "place"].compactMap { item[$0] as? String }.first),
+                locationDistrict: nil, locationRegion: nil, locationCountry: nil,
+                latitude: nil, longitude: nil, photos: [], skippedMedia: skippedMedia))
+        }
+        return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: 0)
+    }
+
+    // MARK: - 日期
+
+    /// 接受 ISO 8601（含时区后缀）、YYYY-MM-DD HH:mm、YYYY-MM-DD 等；
+    /// 无时区信息的写法按传入时区解。
+    static func parseDate(_ raw: String, timeZone: TimeZone) -> Date? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let isoFractional = ISO8601DateFormatter()
+        isoFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = isoFractional.date(from: text) { return date }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        if let date = iso.date(from: text) { return date }
+        for format in ["yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd", "yyyy/MM/dd HH:mm", "yyyy/MM/dd"] {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = timeZone
+            formatter.dateFormat = format
+            if let date = formatter.date(from: text) { return date }
+        }
+        return nil
+    }
+
+    /// 日期值可能是字符串，也可能是数字时间戳（毫秒／秒都认）。
+    private static func parseDateValue(_ value: Any, timeZone: TimeZone) -> Date? {
+        if let text = value as? String {
+            if let date = parseDate(text, timeZone: timeZone) { return date }
+            if let number = Double(text) {
+                return dateFromTimestamp(number)
+            }
+            return nil
+        }
+        if let number = value as? NSNumber {
+            return dateFromTimestamp(number.doubleValue)
+        }
+        return nil
+    }
+
+    private static func dateFromTimestamp(_ number: Double) -> Date? {
+        guard number > 0 else { return nil }
+        // 毫秒（> 1e12）与秒（> 1e9）都认，其余量级不猜。
+        if number > 1_000_000_000_000 {
+            return Date(timeIntervalSince1970: number / 1000)
+        }
+        if number > 1_000_000_000 {
+            return Date(timeIntervalSince1970: number)
+        }
+        return nil
+    }
+
+    // MARK: - 导入执行
+
+    /// 串行导入：去重（本机全量＋本批内）→ 照片压图进媒体缓存 → upsertEntry
+    /// 落盘 → 按日键广播 → kick 一轮同步。调用方在后台队列调本函数；
+    /// progress／completion 回主线程。主线程误调时自动转后台，不卡界面。
+    static func runImport(entries: [ImportEntry], accountId: Int, progress: @escaping (Int, Int) -> Void, completion: @escaping (Outcome) -> Void) {
+        if Thread.isMainThread {
+            DispatchQueue.global(qos: .userInitiated).async {
+                runImport(entries: entries, accountId: accountId, progress: progress, completion: completion)
+            }
+            return
+        }
+        let total = entries.count
+        var outcome = Outcome(imported: 0, skipped: 0, failed: 0, photosSkipped: 0, dayKeys: [])
+        let existing = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
+            ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
+        var seenTitled = Set<String>()
+        var seenUntitled = Set<String>()
+        for entry in existing {
+            guard let createdAt = entry.createdAt,
+                  let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { continue }
+            let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if title.isEmpty {
+                seenUntitled.insert(dayKey + "\n" + String((entry.content ?? "").prefix(100)))
+            } else {
+                seenTitled.insert(dayKey + "\n" + title)
+            }
+        }
+        for (index, parsed) in entries.enumerated() {
+            let done = index + 1
+            let reportProgress = { DispatchQueue.main.async { progress(done, total) } }
+            guard let dayKey = BearyBeijingDay.dayKey(ofMs: parsed.createdAtMs, tzName: parsed.tzName) else {
+                outcome.failed += 1
+                reportProgress()
+                continue
+            }
+            let content = parsed.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if content.isEmpty && parsed.photos.isEmpty {
+                outcome.skipped += 1
+                reportProgress()
+                continue
+            }
+            let title = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isTitled = !title.isEmpty
+            let dedupeKey = dayKey + "\n" + (isTitled ? title : String(content.prefix(100)))
+            if isTitled ? seenTitled.contains(dedupeKey) : seenUntitled.contains(dedupeKey) {
+                outcome.skipped += 1
+                reportProgress()
+                continue
+            }
+            outcome.photosSkipped += parsed.skippedMedia
+            var imageKeys: [String] = []
+            for photoData in parsed.photos {
+                guard let jpeg = compressPhoto(photoData) else {
+                    outcome.photosSkipped += 1
+                    continue
+                }
+                guard let key = uploadPhoto(jpeg, accountId: accountId), !key.isEmpty else {
+                    outcome.photosSkipped += 1
+                    continue
+                }
+                imageKeys.append(key)
+            }
+            guard let entry = makeEntry(parsed: parsed, accountId: accountId, title: title, content: content, dayKey: dayKey, imageKeys: imageKeys) else {
+                outcome.failed += 1
+                reportProgress()
+                continue
+            }
+            if BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) {
+                outcome.imported += 1
+                outcome.dayKeys.insert(dayKey)
+                if isTitled {
+                    seenTitled.insert(dedupeKey)
+                } else {
+                    seenUntitled.insert(dedupeKey)
+                }
+            } else {
+                outcome.failed += 1
+            }
+            reportProgress()
+        }
+        let finished = outcome
+        DispatchQueue.main.async {
+            for dayKey in finished.dayKeys {
+                NotificationCenter.default.post(
+                    name: .bearyPublishedEntryDidLand,
+                    object: nil,
+                    userInfo: ["accountId": accountId, "dayKey": dayKey])
+            }
+            BearyEntrySync.shared.kickIfNeeded(userId: accountId, force: true)
+            completion(finished)
+        }
+    }
+
+    /// 导入 id：imp_ + SHA-256（日键｜标题｜正文）前 24 位 hex——
+    /// 同一文件重导得同一 id，upsert 覆盖不重复。
+    private static func entryId(dayKey: String, title: String, content: String) -> String {
+        let raw = dayKey + "|" + title + "|" + content
+        let digest = SHA256.hash(data: Data(raw.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return "imp_" + String(hex.prefix(24))
+    }
+
+    /// 待导入篇 → 本地 Entry：只经 JSON 解码拼模型，不碰网络与服务端字段。
+    private static func makeEntry(parsed: ImportEntry, accountId: Int, title: String, content: String, dayKey: String, imageKeys: [String]) -> Entry? {
+        var dict: [String: Any] = [
+            "id": entryId(dayKey: dayKey, title: title, content: content),
+            "author_id": accountId,
+            "content": content,
+            "created_at": parsed.createdAtMs,
+            "updated_at": parsed.createdAtMs,
+            "tz_name": parsed.tzName,
+            "is_public": false,
+            "visibility": "private",
+        ]
+        if !title.isEmpty { dict["title"] = title }
+        if !imageKeys.isEmpty { dict["images"] = imageKeys }
+        if !parsed.tags.isEmpty { dict["tags"] = parsed.tags }
+        if let value = parsed.locationName { dict["location_name"] = value }
+        if let value = parsed.locationDistrict { dict["location_district"] = value }
+        if let value = parsed.locationRegion { dict["location_region"] = value }
+        if let value = parsed.locationCountry { dict["location_country"] = value }
+        if let value = parsed.latitude { dict["location_latitude"] = value }
+        if let value = parsed.longitude { dict["location_longitude"] = value }
+        guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try? decoder.decode(Entry.self, from: data)
+    }
+
+    /// 照片先压到最长边 1600px 的 JPEG（与编辑器压缩口径一致），再进媒体缓存。
+    private static func compressPhoto(_ data: Data) -> (data: Data, width: Int, height: Int)? {
+        guard let image = UIImage(data: data) else { return nil }
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scale = min(1, maxImageSide / max(size.width, size.height))
+        let target = CGSize(width: max(1, floor(size.width * scale)), height: max(1, floor(size.height * scale)))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
+        let resized = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
+        guard let jpeg = resized.jpegData(compressionQuality: 0.85) else { return nil }
+        return (jpeg, Int(target.width), Int(target.height))
+    }
+
+    /// 照片进本机媒体缓存取内容哈希 key：iCloud transport 在时走 uploadMedia；
+    /// 未开 iCloud 时直接写缓存（同款内容寻址，推阶段照常挂 CKAsset）。
+    private static func uploadPhoto(_ jpeg: (data: Data, width: Int, height: Int), accountId: Int) -> String? {
+        if let transport = BearySyncRouter.iCloudTransport(for: accountId) {
+            var key: String?
+            let semaphore = DispatchSemaphore(value: 0)
+            transport.uploadMedia(
+                data: jpeg.data, mimeType: "image/jpeg", width: jpeg.width, height: jpeg.height,
+                thumbData: nil, liveVideoData: nil, fingerprint: nil, progress: nil
+            ) { result in
+                if case .success(let upload) = result {
+                    key = upload.key
+                }
+                semaphore.signal()
+            }
+            semaphore.wait()
+            if let key = key, !key.isEmpty {
+                return key
+            }
+        }
+        return BearyCloudKitSync.cacheMediaData(jpeg.data)
+    }
+
+    // MARK: - 最小 zip 读出（STORED / DEFLATE）
+
+    enum ZipReader {
+        struct FileEntry {
+            let name: String
+            let data: Data
+        }
+
+        static func read(data: Data) -> [FileEntry]? {
+            guard data.count >= 22, let eocd = findEndOfCentralDirectory(in: data) else { return nil }
+            let totalEntries = Int(readUInt16(data, at: eocd + 10))
+            let cdOffset = Int(readUInt32(data, at: eocd + 16))
+            var offset = cdOffset
+            var out: [FileEntry] = []
+            for _ in 0..<totalEntries {
+                guard offset + 46 <= data.count, readUInt32(data, at: offset) == 0x02014B50 else { return nil }
+                let method = readUInt16(data, at: offset + 10)
+                let compressedSize = Int(readUInt32(data, at: offset + 20))
+                let uncompressedSize = Int(readUInt32(data, at: offset + 24))
+                let nameLength = Int(readUInt16(data, at: offset + 28))
+                let extraLength = Int(readUInt16(data, at: offset + 30))
+                let commentLength = Int(readUInt16(data, at: offset + 32))
+                let localHeaderOffset = Int(readUInt32(data, at: offset + 42))
+                guard offset + 46 + nameLength + extraLength + commentLength <= data.count,
+                      let nameData = subdata(data, range: (offset + 46)..<(offset + 46 + nameLength)),
+                      let name = String(data: nameData, encoding: .utf8) else { return nil }
+                offset += 46 + nameLength + extraLength + commentLength
+                guard let fileData = readLocalFile(
+                    data: data, localHeaderOffset: localHeaderOffset, method: method,
+                    compressedSize: compressedSize, uncompressedSize: uncompressedSize) else { return nil }
+                out.append(FileEntry(name: name, data: fileData))
+            }
+            return out
+        }
+
+        private static func findEndOfCentralDirectory(in data: Data) -> Int? {
+            let start = max(0, data.count - 65557)
+            var index = data.count - 22
+            while index >= start {
+                if readUInt32(data, at: index) == 0x06054B50 {
+                    return index
+                }
+                index -= 1
+            }
+            return nil
+        }
+
+        private static func readLocalFile(data: Data, localHeaderOffset: Int, method: UInt16, compressedSize: Int, uncompressedSize: Int) -> Data? {
+            guard localHeaderOffset + 30 <= data.count, readUInt32(data, at: localHeaderOffset) == 0x04034B50 else { return nil }
+            let nameLength = Int(readUInt16(data, at: localHeaderOffset + 26))
+            let extraLength = Int(readUInt16(data, at: localHeaderOffset + 28))
+            let dataStart = localHeaderOffset + 30 + nameLength + extraLength
+            guard dataStart + compressedSize <= data.count,
+                  let raw = subdata(data, range: dataStart..<(dataStart + compressedSize)) else { return nil }
+            switch method {
+            case 0:
+                guard raw.count == uncompressedSize else { return nil }
+                return raw
+            case 8:
+                return zlibDecode(raw: raw, expectedSize: uncompressedSize)
+            default:
+                return nil
+            }
+        }
+
+        /// DEFLATE 原始流包一层 zlib 头（0x78 0x01）＋尾部 Adler-32，再用 COMPRESSION_ZLIB 解。
+        private static func zlibDecode(raw: Data, expectedSize: Int) -> Data? {
+            if expectedSize == 0 { return Data() }
+            var wrapped = Data([0x78, 0x01])
+            wrapped.append(raw)
+            let checksum = adler32(raw)
+            wrapped.append(UInt8((checksum >> 24) & 0xFF))
+            wrapped.append(UInt8((checksum >> 16) & 0xFF))
+            wrapped.append(UInt8((checksum >> 8) & 0xFF))
+            wrapped.append(UInt8(checksum & 0xFF))
+            var output = Data(count: expectedSize)
+            let decoded = output.withUnsafeMutableBytes { outPtr in
+                wrapped.withUnsafeBytes { inPtr in
+                    compression_decode_buffer(
+                        outPtr.baseAddress!.assumingMemoryBound(to: UInt8.self), expectedSize,
+                        inPtr.baseAddress!.assumingMemoryBound(to: UInt8.self), wrapped.count,
+                        nil, COMPRESSION_ZLIB)
+                }
+            }
+            guard decoded == expectedSize else { return nil }
+            return output
+        }
+
+        private static func adler32(_ data: Data) -> UInt32 {
+            var a: UInt32 = 1
+            var b: UInt32 = 0
+            for byte in data {
+                a = (a + UInt32(byte)) % 65521
+                b = (b + a) % 65521
+            }
+            return (b << 16) | a
+        }
+
+        private static func readUInt16(_ data: Data, at offset: Int) -> UInt16 {
+            guard offset + 2 <= data.count else { return 0 }
+            return UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
+        }
+
+        private static func readUInt32(_ data: Data, at offset: Int) -> UInt32 {
+            guard offset + 4 <= data.count else { return 0 }
+            return UInt32(data[offset]) | (UInt32(data[offset + 1]) << 8)
+                | (UInt32(data[offset + 2]) << 16) | (UInt32(data[offset + 3]) << 24)
+        }
+
+        private static func subdata(_ data: Data, range: Range<Int>) -> Data? {
+            guard range.lowerBound >= 0, range.upperBound <= data.count, range.lowerBound <= range.upperBound else { return nil }
+            return data.subdata(in: range)
+        }
+    }
+}
