@@ -5,8 +5,8 @@ import UIKit
 extension BearyDetailViewController {
 
     /// 头行间距对照表（2026-12-06 头行只剩时间一行后）：
-    /// @→时间 4、时间→标题 6；头行→正文栈 6（紧贴标题下方，取规范标题→正文档 6；
-    /// 原 16 有标题／14 无标题，该槽位改动须走规范同步），由正文栈顶
+    /// @→时间 4、时间→标题 6；头行→正文栈 12（紧贴标题下方，取规范标题→正文档 12；
+    /// 2026-12-10 Li 定，时间线同款；原 16 有标题／14 无标题，该槽位改动须走规范同步），由正文栈顶
     /// required ≥ 约束定（见 buildLayout）；
     /// 正文→图片 14、图片→引用 12、引用→定位 12、定位→标签 12、标签→操作行 14、操作行→回应行 12；
     /// 批 E 位置行插在引用卡与操作行之间（无位置时整组隐藏、不留空行）；
@@ -33,9 +33,9 @@ extension BearyDetailViewController {
         if titleLabel.superview == headerStack {
             headerStack.setCustomSpacing(titleInHeader ? 6 : 0, after: timeLabel)
         }
-        // 正文紧贴头行下方：头行→正文栈间距取规范标题→正文档 6（原 16 有标题／
-        // 14 无标题，见规范 §3；该槽位改动须走规范同步）。正文顶即头行底 + 6。
-        let headerBodyGap: CGFloat = 6
+        // 正文紧贴头行下方：头行→正文栈间距取规范标题→正文档 12（原 16 有标题／
+        // 14 无标题，见规范 §3；该槽位改动须走规范同步）。正文顶即头行底 + 12。
+        let headerBodyGap: CGFloat = 12
         bodyStackTopFromHeaderConstraint?.constant = headerBodyGap
         // 正文→图片 14（ChatGPT 间距跟进，#904 为 10）：正文与图片条直接相邻。
         bodyStack.setCustomSpacing(14, after: bodyLabel)
