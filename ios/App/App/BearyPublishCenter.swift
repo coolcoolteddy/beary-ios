@@ -308,7 +308,7 @@ final class BearyPublishCenter {
         // 文案认 RunningJob 的部分成功态，不再一律按未公开写。
         if let expected = job.snapshot.originAccountId,
            BearyAPI.shared.authAccountId != expected {
-            fail(runningJob, message: accountMismatchMessage(sourceAlreadyPublished: runningJob.sourcePublished))
+            fail(runningJob, message: accountMismatchMessage())
             return true
         }
         // 原日记已公开的重试（sourceAlreadyPublished）只发新篇。
@@ -333,7 +333,7 @@ final class BearyPublishCenter {
         // 部分成功态（原日记已公开）用部分成功口径。
         if let expected = job.snapshot.originAccountId,
            BearyAPI.shared.authAccountId != expected {
-            fail(runningJob, message: accountMismatchMessage(sourceAlreadyPublished: runningJob.sourcePublished))
+            fail(runningJob, message: accountMismatchMessage())
             return
         }
         // 已有服务端 key 的图不再上传（旧草稿、旧版已传完的图），直接记结果。
@@ -367,7 +367,7 @@ final class BearyPublishCenter {
             let image = job.images[index]
             if image.serverKey != nil { continue }
             guard image.localFile != nil else {
-                fail(runningJob, message: partialFailureMessage(Self.message(forPublishError: .server("image unavailable", nil)), runningJob: runningJob))
+                fail(runningJob, message: Self.message(forPublishError: .server("image unavailable", nil)))
                 return
             }
             runningJob.uploadInFlight += 1
@@ -387,7 +387,7 @@ final class BearyPublishCenter {
             guard let self = self, let runningJob = runningJob, !runningJob.finished else { return }
             guard let prepared = BearyDraftImageStore.existingPreparedJPEG(fullName: localFile, accountId: accountId) else {
                 DispatchQueue.main.async {
-                    self.fail(runningJob, message: self.partialFailureMessage(Self.message(forPublishError: .server("image unavailable", nil)), runningJob: runningJob))
+                    self.fail(runningJob, message: Self.message(forPublishError: .server("image unavailable", nil)))
                 }
                 return
             }
@@ -418,7 +418,7 @@ final class BearyPublishCenter {
                 if videoData == nil {
                     DispatchQueue.main.async {
                         // 实况视频已丢：与编辑器恢复态同口径，不静默降级为静态。
-                        self.fail(runningJob, message: self.partialFailureMessage(NSLocalizedString("live_photo.video_missing_reselect", comment: ""), runningJob: runningJob))
+                        self.fail(runningJob, message: NSLocalizedString("live_photo.video_missing_reselect", comment: ""))
                     }
                     return
                 }
@@ -577,7 +577,7 @@ final class BearyPublishCenter {
         // 并行版的组装入口在此补同一道校验）：切号后不发帖，草稿保留。
         if let expected = runningJob.job.snapshot.originAccountId,
            BearyAPI.shared.authAccountId != expected {
-            fail(runningJob, message: accountMismatchMessage(sourceAlreadyPublished: runningJob.sourcePublished))
+            fail(runningJob, message: accountMismatchMessage())
             return
         }
         let job = runningJob.job
@@ -619,13 +619,13 @@ final class BearyPublishCenter {
               let posterImage = UIImage(data: posterData),
               let fileSize = (try? FileManager.default.attributesOfItem(atPath: videoURL.path))?[.size] as? NSNumber,
               let duration = snapshot.video?.duration else {
-            fail(runningJob, message: partialFailureMessage(Self.message(forPublishError: .server("video unavailable", nil)), runningJob: runningJob))
+            fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
             return
         }
         let width = Int(posterImage.size.width)
         let height = Int(posterImage.size.height)
         guard width > 0, height > 0 else {
-            fail(runningJob, message: partialFailureMessage(Self.message(forPublishError: .server("video unavailable", nil)), runningJob: runningJob))
+            fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
             return
         }
         let mimeType = snapshot.videoLocalFiles[0].hasSuffix(".mov") ? "video/quicktime" : "video/mp4"
@@ -642,7 +642,7 @@ final class BearyPublishCenter {
                 switch result {
                 case .success(let uploaded):
                     guard let posterKey = uploaded.posterKey else {
-                        self.fail(runningJob, message: self.partialFailureMessage(Self.message(forPublishError: .server("video unavailable", nil)), runningJob: runningJob))
+                        self.fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
                         return
                     }
                     runningJob.lanVideo = EntryVideo(key: uploaded.key, posterKey: posterKey, duration: duration)
@@ -675,7 +675,7 @@ final class BearyPublishCenter {
                         self.succeed(runningJob, entryId: entryId)
                     } else {
                         // 成功回包无 id：按旧口径发布失败，草稿保留。
-                        self.fail(runningJob, message: self.partialFailureMessage("发布失败，请重试", runningJob: runningJob))
+                        self.fail(runningJob, message: "发布失败，请重试")
                     }
                 case .failure(let error):
                     self.fail(runningJob, error: error)
@@ -1039,22 +1039,10 @@ final class BearyPublishCenter {
         }
     }
 
-    /// 失败（带原始错误）：按旧 performPublish 分流——部分成功先行，
-    /// 网络给明确文案，401 走登录入口，其余走 message(forPublishError:)。
+    /// 失败（带原始错误）：网络给明确文案，401 走登录入口，
+    /// 其余走 message(forPublishError:)。
     private func fail(_ runningJob: RunningJob, error: APIError) {
         dispatchPrecondition(condition: .onQueue(.main))
-        if runningJob.sourcePublished {
-            // 部分成功：原日记已公开，不回滚；先说失败，不叫「成功一半」。
-            if case .unauthorized = error {
-                fail(runningJob, message: NSLocalizedString("publish.partial_failure_login_expired_retry_new_only", comment: ""))
-                runningJob.job.onRequireLogin?()
-            } else if case .network = error {
-                fail(runningJob, message: NSLocalizedString("publish.partial_failure_network_saved_retry_new_only", comment: ""))
-            } else {
-                fail(runningJob, message: NSLocalizedString("publish.partial_failure_retry_new_only_unpublished", comment: ""))
-            }
-            return
-        }
         if case .network = error {
             // 草稿交接前已确认落盘成功，故直接称已保存（旧口径按落盘成败分文案，
             // 本处落盘已是交接前提，不再分支）。
@@ -1355,27 +1343,9 @@ final class BearyPublishCenter {
         return "发布失败，请重试"
     }
 
-    /// 账号失配文案（编辑器 showPublishAccountMismatchAlert 原句）：
-    /// 部分成功态（原日记已公开）另加一句。
-    private func accountMismatchMessage(sourceAlreadyPublished: Bool) -> String {
-        if sourceAlreadyPublished {
-            return NSLocalizedString("publish.partial_failure_account_changed", comment: "")
-        }
+    /// 账号失配文案（编辑器 showPublishAccountMismatchAlert 原句）。
+    private func accountMismatchMessage() -> String {
         return NSLocalizedString("account.changed_publish", comment: "")
-    }
-
-    /// 部分成功失败文案：第 25 轮 13（收窄）：原日记已公开时，按 #2464 口径
-    /// 先说失败——“发布失败，引用的日记已公开，…”；未公开时原样返回。
-    /// 通用“发布失败，请重试”只改成“发布失败，引用的日记已公开，请只重试新篇”，
-    /// 其余 base 前加“发布失败，引用的日记已公开。”前缀。
-    /// 仅供上述四条分支用；fail(error:) 与账号失配
-    /// 分支已有部分成功口径，不走这里。
-    private func partialFailureMessage(_ base: String, runningJob: RunningJob) -> String {
-        guard runningJob.sourcePublished else { return base }
-        if base == "发布失败，请重试" {
-            return NSLocalizedString("publish.partial_failure_retry_new_only", comment: "")
-        }
-        return NSLocalizedString("publish.partial_failure_prefix", comment: "") + base
     }
 
     private func reportProgress(_ runningJob: RunningJob, value: Double) {

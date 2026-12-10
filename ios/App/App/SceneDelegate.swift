@@ -242,7 +242,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 本地通知：回前台按最新本地数据 + 开关重算待发送（5 分钟内只刷一次）。
         BearyLocalNotifications.shared.refreshAll()
         // 图标角标：消息页已删，无未读来源，回前台清零。
-        BearyAppIconBadge.sync(count: 0)
+        if #available(iOS 16.0, *) {
+            UNUserNotificationCenter.current().setBadgeCount(0) { _ in }
+        } else {
+            UIApplication.shared.applicationIconBadgeNumber = 0
+        }
         // 遮罩回前台无验证直接撤掉（回前台不锁的口径不变）。
         BearyAppLockManager.shared.removeShield()
         // fixall-sync 5-27 集成接线：被守卫挡下的同步在回前台时重跑（内部去重已覆盖已同步/在途）。
