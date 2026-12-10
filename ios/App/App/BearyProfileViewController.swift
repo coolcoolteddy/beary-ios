@@ -716,6 +716,9 @@ class BearyProfileViewController: UIViewController {
     /// 年度回顾入口卡：只本人可见；平时只显示今年已写篇数与连续天数，
     /// 点进年报最小版（BearyYearReviewViewController）。
     let yearCard = BearyProfilePersonalModulesCard(title: "年度回顾")
+    /// 年度报告入口卡：只本人可见；点进全屏故事式年度报告
+    ///（BearyAnnualReportViewController，无 Plus 门）。
+    let reportCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("annual_report.card_title", comment: ""))
     /// 113 模块分页失败重试行：surface2 底圆角行 + 灰字说明 + 现成重试 pill；
     /// 只在 modulesLoadFailed 时显，成功态永不进栈视觉（isHidden）。
     lazy var modulesRetryLabel: UILabel = {
@@ -764,6 +767,14 @@ class BearyProfileViewController: UIViewController {
         labelValue.textColor = BearyColors.ink
         return labelValue
     }()
+    let reportSummaryLabel: UILabel = {
+        let labelValue = UILabel()
+        labelValue.translatesAutoresizingMaskIntoConstraints = false
+        labelValue.font = BearyDynamicType.smallBodyFont()
+        labelValue.adjustsFontForContentSizeCategory = true
+        labelValue.textColor = BearyColors.ink
+        return labelValue
+    }()
     lazy var yearOpenButton: UIButton = {
         let buttonValue = UIButton(type: .system)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
@@ -775,6 +786,20 @@ class BearyProfileViewController: UIViewController {
         buttonValue.titleEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 6)
         buttonValue.contentHorizontalAlignment = .leading
         buttonValue.addTarget(self, action: #selector(yearReviewTapped), for: .touchUpInside)
+        buttonValue.bearyAddPressFeedback()
+        return buttonValue
+    }()
+    lazy var reportOpenButton: UIButton = {
+        let buttonValue = UIButton(type: .system)
+        buttonValue.translatesAutoresizingMaskIntoConstraints = false
+        buttonValue.setTitle(NSLocalizedString("annual_report.card_open", comment: ""), for: .normal)
+        buttonValue.setTitleColor(BearyColors.ink, for: .normal)
+        buttonValue.titleLabel?.font = BearyDynamicType.annualReportCardOpenFont()
+        buttonValue.setImage(BearyIconImages.image(named: "icon_chevron_right", pointSize: 14), for: .normal)
+        buttonValue.tintColor = BearyColors.ink
+        buttonValue.titleEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 6) // beary-lint: allow
+        buttonValue.contentHorizontalAlignment = .leading
+        buttonValue.addTarget(self, action: #selector(annualReportTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
         return buttonValue
     }()
