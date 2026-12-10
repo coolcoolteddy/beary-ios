@@ -1,0 +1,199 @@
+import Foundation
+
+// O-2 拆分：草稿模型 v3（自 BearyDraftFiles.swift 纯搬移，零行为变化）
+
+// MARK: - 草稿模型 v3
+
+/// 落盘的上传状态只有三态：上传中是内存态，杀 App 后重读一律按 pending 续传。
+/// unreadable 不是第四个落盘态：读库归一化时派生（本地文件在、但读不出图片头），
+/// 仅内存态；编码时按 .failed 写回，磁盘上永不出现 "unreadable"，旧版本读库
+/// 不会因未知 rawValue 丢整库；下次读库仍由文件重算。
+enum BearyDraftImageState: String, Codable {
+    case pending
+    case uploaded
+    case failed
+    case unreadable
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        // 内存态不落盘：写回时按 .failed，本地文件与 key 原样保留，
+        // 下次读库归一化重算可读性，仍派生为 .unreadable。
+        try container.encode(self == .unreadable ? BearyDraftImageState.failed.rawValue : rawValue)
+    }
+}
+
+struct BearyDraftImageItem: Codable {
+    var localFile: String?
+    var serverKey: String?
+    var state: BearyDraftImageState
+    /// 实况视频 key（已上传实况项才有；老草稿缺本键时按 nil 解码，即纯静态）。
+    var liveVideoKey: String? = nil
+    /// B1：待上传实况视频的本地 mov 文件名（与静图同 stem 的 <uuid>.mov，
+    /// 见 BearyDraftImageStore.videoFileName；老草稿缺本键时按 nil 解码）。
+    /// 上传成功后清掉（视频已在服务端，只留 liveVideoKey）；文件随
+    /// deletePair/sweep 与静图同生同灭。
+    var liveVideoFile: String? = nil
+    /// 原图上传方式（rawValue：original/compressed），nil=未确认或无需确认
+    ///（裁剪项/老草稿/已上传项）。老草稿缺本键时按 nil 解码。
+    var uploadMode: String? = nil
+    /// 原图本地文件名（与静图同 stem 的 <uuid>.orig；nil=无原图）。
+    var originalFile: String? = nil
+    /// 原图字节数（弹窗展示用；恢复时不重读文件）。老草稿缺本键时按 nil 解码。
+    var originalBytes: Int? = nil
+    /// 原图是否超 5MB 已自动回落压缩（弹窗脚注计数用；老草稿缺本键按 false）。
+    var originalOversize: Bool = false
+}
+
+/// 视频日记草稿项（单段，最长 60 秒）：localFile = 待传的压缩 mp4
+/// 本地文件名（<uuid>.mp4，见 BearyDraftImageStore.saveDiaryVideo）；
+/// 原图路 localFile = 待传的原图 mov/mp4 本地文件名
+/// （<uuid>.mov/.mp4，见 saveDiaryVideoOriginalFile），isOriginal 区分；
+/// posterFile = 首帧封面 JPEG 本地文件名（<uuid>_poster.jpg）；
+/// serverKey/posterKey = 已上传后的服务端 key；duration 秒数；
+/// state 与图片项同款三态（pending=待传、uploaded=已传、failed=失败，
+/// 杀 App 后重读一律按 pending 续传）。老草稿缺本键按 nil 解码，不用迁移。
+struct BearyDraftVideoItem: Codable {
+    var localFile: String? = nil
+    var serverKey: String? = nil
+    var posterKey: String? = nil
+    var posterFile: String? = nil
+    var duration: Int? = nil
+    /// 视频宽高（像素；续传时上传 body 用；老草稿缺键时按 nil 解码，
+    /// 恢复时以封面图像素尺寸回落）。
+    var width: Int? = nil
+    var height: Int? = nil
+    var state: BearyDraftImageState = .pending
+    /// 原图标记（true=原图直通文件，false=720p 压缩 mp4；老草稿缺键按 false）。
+    var isOriginal: Bool = false
+    /// 分片上传会话 id（原图续传用；nil=未建会话）。
+    var uploadId: String? = nil
+    /// 下一片序号（已确认的片不用重发；杀 App 后从这里续传）。
+    var nextPartIndex: Int = 0
+    /// 单片字节数（客户端按 originalPartBytes 定，5MB；续传时沿用，
+    /// 服务端 init 不回 part_size）。
+    var partSize: Int = 0
+    /// 总片数（init 时算出；续传时沿用）。
+    var totalParts: Int = 0
+    /// 已确认片的 etag（key=服务端片号，从 1 开始；complete 时原样交回；
+    /// 杀 App 续传时 etag 不能丢，否则 complete 会 400 part mismatch；
+    /// 老草稿缺键时按 [:] 解码）。
+    var partEtags: [Int: String] = [:]
+    /// 原图文件字节数（100MB 上限判定与进度用）。
+    var fileSize: Int? = nil
+    /// 原图 mime（video/quicktime / video/mp4；续传时上传 body 用）。
+    var mimeType: String? = nil
+}
+
+/// 语音日记草稿项：voiceId = 录音文件在语音库里的 id（录音时新取的
+/// UUID；发布成功后改名 entryId，见 BearyVoiceStore.adopt）；
+/// duration 秒数；fileExtension 录音文件扩展名（录音固定 m4a，
+/// 导入跟源文件走）。老草稿缺本键按 nil 解码，即无录音。
+/// 本 struct 放这里（不放 BearyVoiceDiary.swift）：BearyDraftFiles.swift
+/// 进测试 target 编译，BearyVoiceDiary.swift 不进——放那边测试 target
+/// 编 BearyDraft 时报 cannot find type 'BearyDraftVoiceItem' in scope
+/// （2026-12-08 v1 PR CI 实证，与 BearyDraftVideoItem 同款放法）。
+struct BearyDraftVoiceItem: Codable {
+    var voiceId: String
+    var duration: Int
+    var fileExtension: String = "m4a"
+}
+
+extension BearyDraft {
+    /// 清单 19：草稿卡字数 = 编辑器圆环口径（committedTextCount），两处口径
+    /// 以编辑器为准：拼音组词串（marked text）不计、首尾空白照计（不 trim；
+    /// trim 只用于发布 2000 上限判定 trimmedContent，不用于圆环）。
+    /// 落盘时 content 已是 committedContent（组词串在存时已去掉），故对现行
+    /// 草稿本值即 content.count；但口径以此函数为准，不再由卡片各自对原串
+    /// count——任一处改口径只改这里。注意：已存串本身不带 marked 区间信息，
+    /// P1-15 之前存的含组词串老草稿无法事后剥离，见本条 PR 说明。
+    var editorWordCount: Int {
+        return content.count
+    }
+}
+
+struct BearyDraft: Codable {
+    var draftId: String
+    var content: String
+    /// A4-App：编辑器标题（默认 nil，老草稿缺本键时按 nil 解码，旧构造点不用改）。
+    var title: String? = nil
+    var images: [BearyDraftImageItem]
+    /// 视频日记草稿项（单段；老草稿缺本键时按 nil 解码，即无视频）。
+    var video: BearyDraftVideoItem? = nil
+    /// 语音日记草稿项（单段；老草稿缺本键时按 nil 解码，即无录音；
+    /// 定义见本文件 BearyDraftVoiceItem）。
+    var voice: BearyDraftVoiceItem? = nil
+    /// 文件附件（存本地，不走服务端；nil=无附件，老草稿缺键按 nil 解码）。
+    var attachments: [BearyDiaryAttachment]? = nil
+    var clientReq: String
+    var updatedAt: TimeInterval
+    var weather: String?
+    /// 天气气温（摄氏度整数；老草稿缺本键时按 nil 解码，气温步进器不显示数值）。
+    var temperature: Int? = nil
+    /// 批 E 草稿位置（两段文本＋经纬度，2026-11-14 Li 定改存经纬度；老草稿缺本键时按 nil 解码，位置行不显示）。
+    var locationName: String? = nil
+    var locationDistrict: String? = nil
+    var locationLatitude: Double? = nil
+    var locationLongitude: Double? = nil
+    /// 2026-11-19 七组版：定位地址精度分级字段（随地点一起存，取自 placemark；
+    /// 老草稿缺本键时按 nil 解码，显示层向粗回退）。
+    var locationCountry: String? = nil
+    var locationRegion: String? = nil
+    var locationCity: String? = nil
+    var locationStreet: String? = nil
+    /// 草稿可见性分段 index（历史字段：0 私密 / 1 公开 / 2 仅好友；可见性已删，
+    /// 新草稿一律写 0；老草稿缺本键时按 0 解码）。
+    var visibilitySegmentIndex: Int = 0
+    /// 标签完整版（2026-11-18）：草稿里选中的标签列；老草稿缺本键时按 nil 解码，即无标签。
+    var tags: [String]? = nil
+    var recipientId: Int?
+    var recipientName: String?
+    var recipientAvatar: String?
+    var quoteId: String?
+    var quoteAuthorName: String?
+    var quoteAuthorAvatar: String?
+    var quoteCreatedAt: Int?
+    var quoteContent: String?
+    var quoteImages: [String]
+    var quoteIsPublic: Bool?
+    /// 审计 2026-11-02 第十节：引用来源三档（草稿往返保留；
+    /// 老草稿缺本键时按 nil 解码，还原口径与旧版一致，不凭空变档）。
+    var quoteVisibility: String? = nil
+    var quoteDeleted: Bool
+    /// 最近一次后台发布失败的文案（nil = 无失败记录）：发布中心失败时写，
+    /// 新一轮发布开始时清、成功后草稿随篇删除。草稿箱据此出失败行与重试入口；
+    /// 老草稿缺本键时按 nil 解码。重启后仍在，故“只重试新篇”不依赖内存态。
+    var lastPublishFailure: String? = nil
+    /// 最近一次失败时原日记是否已公开（部分成功态）：只重试新篇的依据；
+    /// 与 lastPublishFailure 同写同清，老草稿缺省 false。
+    var sourcePublished: Bool = false
+    /// 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识
+    /// （草稿创建时取一次，之后编辑/发布都不改；老草稿缺本键时按 nil 解码，
+    /// 发布时取设备时区作回落）。
+    var tzName: String? = nil
+
+    /// 有实质内容：空白篇（全空）不迁入、不展示为有效草稿。
+    /// （旧口径“只选心情、没写字的日记不保存”随 entry.mood 字段删除而作废。）
+    /// G19：写给口径与草稿箱摘要兜底统一——recipientId != nil 或
+    /// recipientName 非空即算有内容（只存了收信人快照、尚未写字也算）。
+    var hasContent: Bool {
+        if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        if weather != nil || recipientId != nil || quoteId != nil {
+            return true
+        }
+        if let name = recipientName, !name.isEmpty {
+            return true
+        }
+        if video != nil {
+            return true
+        }
+        if voice != nil {
+            return true
+        }
+        if !(attachments ?? []).isEmpty {
+            return true
+        }
+        return !images.isEmpty
+    }
+}

@@ -1,0 +1,578 @@
+import UIKit
+import ImageIO
+
+// ===== 原生编辑器草稿 v3（多槽）=====
+// v3 多槽按账号隔离：草稿文件与图片目录均按用户 ID 分桶
+//（beary_draft_v3_<uid>.json、beary_draft_images_<uid>/）；未登录时
+//（currentAccountId == nil）读空、写失败，不读不写任何账号的数据。
+// 旧全局文件（beary_draft_v3.json）与旧全局图片目录在 setAccount(_:) 时
+// 一次性迁移到当前账号名下，迁移后旧全局文件即消失；已分桶后不再动旧路径。
+// 退出只清内存态（本存储本身无内存态，调用方在内存的编辑中草稿由容器
+// 刷新接管），文件归属其账号、退出不删。
+// v3 = v2 字段（正文 + 心情 + 图片项数组（本地文件名 / 服务端 key / 上传状态
+// / 实况视频 key / 待传实况视频本地 mov 文件名，见 B1）
+// + clientReq（本篇草稿创建时生成一次，发布重试全程复用，拿到 entry id 才换）
+// + updatedAt）+ weather + recipientId + quoteId
+// + 引用展示快照（作者名 / 作者头像 / 日期 / 正文 / 图片 key / 是否公开 / 已删标记）
+// + 写给展示快照（收信人展示名 / 头像路径；只为恢复 chip 显示，不作身份依据）。
+// + 可见性分段 index（0 私密 / 1 公开；老草稿缺本键时按 0 私密解码）。
+// + tzName（创建草稿时的设备时区 IANA 标识；老草稿缺本键时按 nil 解码，发布时取设备时区回落）。
+// 排序：updatedAt 倒序（同秒按 draftId 升序兜底，保证顺序稳定）；草稿箱按此顺序列出全部。
+// 迁移：v3 文件不存在时，首次读取把旧 v2 单槽文件 beary_draft_v2.json 迁入 v3
+// （有实质内容才迁：正文非空，或心情、图片、引用、写给、天气任一非空；
+// 空白旧槽只删文件不建篇）；v3 写盘成功后删除旧 v2 文件，写盘失败则保留旧文件
+// 供下次启动重试。更早的 v1（UserDefaults beary_native_draft_v1）同口径迁入，
+// 成功后删 v1 键。迁移逻辑只在本文件内，旧 v2 类型不向外暴露。
+// 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
+
+// MARK: - 草稿文件存储（原子写 + v2/v1 迁移）
+
+enum BearyDraftStore {
+
+    /// E1-4：草稿整库读写后台队列（串行）。草稿箱删除/撤销走 saveAsync/deleteAsync，
+    /// 主线程只更新 UI；编辑器侧 save/delete 已改走本队列（ioQueue 串行，
+    /// 收尾已对齐；旧“暂未改走本队列”备注作废）。
+    static let ioQueue = DispatchQueue(label: "beary.draftStore.io", qos: .userInitiated)
+
+    /// G5：整库 read-modify-write 的互斥锁。ioQueue 已串行化队列内写，
+    /// 但 save/delete 也可能被队列外同步调用；锁保证“读库→改库→写库”
+    /// 全程不被另一路写插队。锁只包 save/delete 临界区，不包队列调度，
+    /// 故 ioQueue 内调 save/delete 不会死锁；loadAllResult 本身不加锁
+    /// （saveAll 是原子替换，读到旧整库或新整库，不会读到一半）。
+    static let writeLock = NSLock()
+
+    /// B5：最近一次已确认的整库快照——按「账号 + 成功提交版本」共享。
+    /// 草稿箱每次打开、编辑器写后回读确认都要整库解码；版本未变时直接复用
+    /// 上次已确认的列表，跳过 JSON 解码。缓存只存解码前的原始草稿，
+    /// 每次命中仍重跑 sortedNormalized（图片在盘与否重查），故图片被
+    /// sweep/删图清掉后不会拿旧引用冒充在盘。首次打开缓存为空，仍读正式文件；
+    /// 写盘失败不 bump 版本、不动缓存，lastLoadError 原样保留。
+    /// cacheLock 只包版本计数与缓存本身的短临界区，不包任何磁盘 I/O，
+    /// 与 writeLock 不嵌套（两把锁从不同时持有）。
+    private static let cacheLock = NSLock()
+    private static var committedVersion: UInt64 = 0
+    private static var cachedDraftsAccountId: Int?
+    private static var cachedDraftsVersion: UInt64 = 0
+    private static var cachedDraftsRaw: [BearyDraft]?
+
+    /// 成功提交一次写盘即 bump 版本——旧快照随即失效，下次读重新解码。
+    /// 所有 v3 文件变更点都要经过这里（saveAll 成功、删空清文件、
+    /// clear、清损坏库、setAccount 旧全局迁移落盘）。
+    static func noteCommittedWrite() {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        committedVersion += 1
+    }
+
+    private static func currentCommittedVersion() -> UInt64 {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return committedVersion
+    }
+
+    /// 命中则返回已确认的原始草稿（未归一化，调用方仍走 sortedNormalized）；
+    /// 未命中返回 nil，调用方读正式文件。
+    private static func cachedRawDrafts(forAccount accountId: Int?) -> [BearyDraft]? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        guard let raw = cachedDraftsRaw,
+              cachedDraftsAccountId == accountId,
+              cachedDraftsVersion == committedVersion else { return nil }
+        return raw
+    }
+
+    /// 缓存优先 18：同步试读内存缓存（草稿箱进页先画缓存用）——只读已确认
+    /// 的快照并重跑 sortedNormalized，不碰磁盘解码、不改读取代次与部分
+    /// 恢复记录；未命中返回 nil，调用方再走后台读盘对齐。
+    static func cachedDrafts(forAccount accountId: Int?) -> [BearyDraft]? {
+        guard let raw = cachedRawDrafts(forAccount: accountId) else { return nil }
+        return sortedNormalized(raw, forAccount: accountId)
+    }
+
+    /// 回填缓存：只有自本次读开始版本未变时才存（其间有写提交则丢弃本次结果，
+    /// 下次读重新解码，不拿旧数据冒充新版本）。
+    private static func storeCachedRawDrafts(_ drafts: [BearyDraft], forAccount accountId: Int?, readVersion: UInt64) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        guard committedVersion == readVersion else { return }
+        cachedDraftsAccountId = accountId
+        cachedDraftsVersion = readVersion
+        cachedDraftsRaw = drafts
+    }
+
+    /// 读失败时清缓存：损坏的库不得用旧快照冒充成功，下次读重新走正式文件。
+    private static func clearCachedDrafts() {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        cachedDraftsRaw = nil
+        cachedDraftsAccountId = nil
+        cachedDraftsVersion = 0
+    }
+
+    private static let fileName = "beary_draft_v3.json"
+    private static let legacyV2FileName = "beary_draft_v2.json"
+    static let v1Key = "beary_native_draft_v1"
+
+    /// 账号隔离 1 号：当前账号（容器 onUserChanged 写入）。nil = 未登录，
+    /// 此时 fileURL() 为 nil、loadAllResult() 直接返回空，不读任何账号文件。
+    static var currentAccountId: Int?
+
+    /// 引导试写旧写盘口 saveTrialDraftToLegacyGlobal 已删：试写屏现只计字数
+    /// （见 BearyOnboardingViewController），不再写旧全局文件；该函数已无调用点，
+    /// 审计追加清理即删。登录迁移（setAccount）只服务真实旧全局草稿。
+
+    static func fileURL() -> URL? {
+        return fileURL(for: currentAccountId)
+    }
+
+    /// 捕获账号版路径：后台写任务专用，目的目录只由入队时捕获的账号决定。
+    static func fileURL(for accountId: Int?) -> URL? {
+        guard let accountId = accountId else { return nil }
+        guard let base = FileManager.appSupportDirectory else { return nil }
+        if !FileManager.default.fileExists(atPath: base.path) {
+            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
+        }
+        return base.appendingPathComponent("beary_draft_v3_\(accountId).json")
+    }
+
+    /// 旧全局 v3 文件路径（仅迁移源，不再作为读写路径）。
+    static func legacyGlobalFileURL() -> URL? {
+        guard let base = FileManager.appSupportDirectory else { return nil }
+        return base.appendingPathComponent(fileName)
+    }
+
+    static func legacyV2FileURL() -> URL? {
+        guard let base = FileManager.appSupportDirectory else { return nil }
+        return base.appendingPathComponent(legacyV2FileName)
+    }
+
+    /// draftId 口径：新建篇时生成一次的 UUID，之后全程不变，是多槽的唯一键。
+    static func newDraftId() -> String {
+        return UUID().uuidString
+    }
+
+    /// clientReq 口径与服务端一致：^[A-Za-z0-9_-]{8,64}$；"n" + 32 位 hex = 33 位。
+    static func newClientReq() -> String {
+        return "n" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+    }
+
+    /// G4：草稿库读取失败类型。文件不存在不是错误（首启即无文件），
+    /// 只有文件存在却读不出/解不出才算失败，且绝不以空数组冒充无草稿。
+    enum LoadError: Error {
+        /// 损坏诊断（审计四轮 05）：只记备份地址不够——清库前须复核当时那份文件，
+        /// 故同时绑定诊断时的账号、文件 URL、文件指纹（大小＋修改时间）与读取代次。
+        case corruptStore(backupURL: URL?, accountId: Int?, fileURL: URL?, fingerprint: String?, generation: Int)
+        case legacyCorrupt(backupURL: URL?)
+        /// 部分恢复已读出好草稿、但回写失败：原文件与备份都在，好草稿随
+        /// 失败带回供草稿箱先预览，不把好草稿藏起来（见 A1）。
+        case partialSaveFailed(drafts: [BearyDraft], kept: Int, skipped: Int, backupURL: URL?)
+    }
+
+    /// G4：最近一次 loadAll/loadAllResult 的失败；成功读取后清零。
+    /// loadAll() 为兼容老调用方仍返回数组，失败时返回 [] 但同时置本标记；
+    /// 草稿箱等调用方须在 loadAll() 后检查本标记，失败时出“草稿读取失败”态，
+    /// 不得出“暂无草稿”空态；或直接改用 loadAllResult()（见 G4 交接说明）。
+    static var lastLoadError: LoadError?
+
+    /// 审计四轮 05：读取代次——每次 loadAllResult(forAccount:) 调用 +1，损坏诊断
+    /// 里记下当时代次；清除时复核诊断仍是最新一次读取留下的，旧诊断删不了新文件。
+    private static var loadGeneration = 0
+
+    /// 文件指纹（大小＋修改时间）：诊断时拍下，清除前重算比对——文件被重写过
+    /// （如已恢复写入健康内容）就指纹不符，拒绝删除。读不到属性时返回 nil，
+    /// 清除侧一律按无法复核处理。
+    static func fileFingerprint(at url: URL) -> String? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? NSNumber,
+              let mtime = attrs[.modificationDate] as? Date else { return nil }
+        return "\(size.intValue)-\(mtime.timeIntervalSince1970)"
+    }
+
+    /// A1：最近一次部分恢复的实际结果（kept = 找回的好草稿数，
+    /// skipped = 没读出来的坏条数）；本次读取非部分恢复时为 nil，
+    /// 草稿箱据此写实际结果，不报“全部找回”也不报“全部丢失”。
+    private(set) static var lastPartialRecovery: (kept: Int, skipped: Int)?
+
+    /// 读全部（带失败区分）：v3 文件优先（updatedAt 倒序）；无 v3 时走一次旧数据迁移。
+    /// 启动时首次读取即触发迁移，调用方无需另调迁移入口。
+    /// v3 文件存在却读不出/解不出时：原文件保留不动、另存一份备份、返回失败；
+    /// 旧源存在却解不出时同样返回失败（v2 备份同理，v1 在 UserDefaults 内无文件可备）。
+    static func loadAllResult() -> Result<[BearyDraft], LoadError> {
+        return loadAllResult(forAccount: currentAccountId)
+    }
+
+    /// 捕获账号版读库（后台写任务与草稿箱读取专用）：读路径与归一化一律用捕获账号，
+    /// 执行中不再重读 currentAccountId；迁移判定逻辑本身与读路径版一致
+    /// （v3 优先、无 v3 走旧源迁移、损坏保原文件并返回失败）。
+    /// 读路径 loadAll/loadAllResult() 保持现行语义（读当前账号），不受影响。
+    /// 审计四轮 06：草稿箱 loadDrafts 用本函数传捕获账号，不再读执行时刻的当前账号。
+    static func loadAllResult(forAccount accountId: Int?) -> Result<[BearyDraft], LoadError> {
+        // 审计四轮 05：每次读取代次 +1，损坏诊断记当时代次，供清除时复核。
+        loadGeneration += 1
+        // A1：本次读取先清部分恢复记录，只在本次真的走部分恢复时再置位，
+        // 不让上一次的找回数漏到下一次干净读取的文案里。
+        lastPartialRecovery = nil
+        // 账号隔离 1 号：未登录不读任何账号文件（也不触发 v2/v1 迁移，
+        // 迁移只在登录后的账号分桶里发生）。此处判的是入队时捕获的账号：
+        // 入队时未登录则写任务按失败处理（见 save/delete 捕获版），不因
+        // 执行时已登录而改写进新登录的账号。
+        guard accountId != nil else {
+            lastLoadError = nil
+            return .success([])
+        }
+        // B5：账号 + 成功提交版本未变时，复用最近一次已确认的列表，跳过整库解码。
+        let readVersion = currentCommittedVersion()
+        if let cached = cachedRawDrafts(forAccount: accountId) {
+            lastLoadError = nil
+            return .success(sortedNormalized(cached, forAccount: accountId))
+        }
+        if let url = fileURL(for: accountId), FileManager.default.fileExists(atPath: url.path) {
+            if let data = try? Data(contentsOf: url),
+               let drafts = try? JSONDecoder().decode([BearyDraft].self, from: data) {
+                storeCachedRawDrafts(drafts, forAccount: accountId, readVersion: readVersion)
+                lastLoadError = nil
+                return .success(sortedNormalized(drafts, forAccount: accountId))
+            }
+            // 单条坏数据不再拖垮整库：整库解码失败时逐条解码，好的留下、
+            // 坏的跳过；原文件先备份、好数据立即回写，坏数据只留在备份里。
+            // 回写失败或备份失败则落回原损坏路径（原文件与备份都在，不丢数据）。
+            if let data = try? Data(contentsOf: url),
+               let rawArray = try? JSONSerialization.jsonObject(with: data) as? [Any],
+               !rawArray.isEmpty {
+                let decoder = JSONDecoder()
+                var good: [BearyDraft] = []
+                var skipped = 0
+                for item in rawArray {
+                    guard let itemData = try? JSONSerialization.data(withJSONObject: item),
+                          let draft = try? decoder.decode(BearyDraft.self, from: itemData) else { skipped += 1; continue }
+                    good.append(draft)
+                }
+                if !good.isEmpty {
+                    // 第九轮 03：备份是部分恢复的前提——备份失败时绝不以部分
+                    // 数据覆盖原文件（被跳过草稿的原始数据只在备份里才有）。
+                    // A1：备份失败或回写失败都不再落回整库损坏——已读出的
+                    // 好草稿随 partialSaveFailed 带回供草稿箱先预览（见下）。
+                    lastPartialRecovery = (kept: good.count, skipped: skipped)
+                    let backup = backupCorruptFile(at: url)
+                    if backup != nil, saveAll(good, forAccount: accountId) {
+                        BearyLog.debug(tag: "BearyDraft", message: "partial v3 store recovered: kept \(good.count), skipped \(skipped), backup=\(backup?.path ?? "nil")")
+                        lastLoadError = nil
+                        return .success(sortedNormalized(good, forAccount: accountId))
+                    }
+                    // A1：回写失败——不落回“整库损坏、好草稿全藏”的旧口径。
+                    // 原文件与备份都在，不丢数据；已读出的好草稿随失败带回，
+                    // 草稿箱先预览，不把好草稿藏起来。
+                    BearyLog.debug(tag: "BearyDraft", message: "partial v3 store recovery save failed: kept \(good.count), skipped \(skipped), original kept")
+                    let err = LoadError.partialSaveFailed(drafts: sortedNormalized(good, forAccount: accountId), kept: good.count, skipped: skipped, backupURL: backup)
+                    lastLoadError = err
+                    return .failure(err)
+                }
+            }
+            let backup = backupCorruptFile(at: url)
+            BearyLog.debug(tag: "BearyDraft", message: "corrupt v3 store, original kept")
+            // 审计四轮 05：诊断绑定账号＋文件＋指纹＋代次，供清除时复核。
+            let err = LoadError.corruptStore(backupURL: backup, accountId: accountId, fileURL: url, fingerprint: fileFingerprint(at: url), generation: loadGeneration)
+            // B5：读失败时清缓存，损坏的库不得用旧快照冒充成功。
+            clearCachedDrafts()
+            lastLoadError = err
+            return .failure(err)
+        }
+        // S1：迁移窗口读穿——setAccount 的旧全局 v3 迁移在后台排队，窗口内
+        // 目标文件尚未建好时，直接读旧全局 v3 文件返回（只读不搬不删，搬文件
+        // 仍归后台迁移任务）；窗口外旧文件已搬走，本分支永不命中。v3 比 v2/v1
+        // 新，本分支在旧源迁移之前。旧文件损坏时与目标文件同口径：备份后返
+        // 回失败，不以空数组冒充无草稿。
+        if let legacyURL = legacyGlobalFileURL(), FileManager.default.fileExists(atPath: legacyURL.path) {
+            if let data = try? Data(contentsOf: legacyURL),
+               let drafts = try? JSONDecoder().decode([BearyDraft].self, from: data) {
+                lastLoadError = nil
+                return .success(sortedNormalized(drafts, forAccount: accountId))
+            }
+            let backup = backupCorruptFile(at: legacyURL)
+            BearyLog.debug(tag: "BearyDraft", message: "corrupt legacy global v3 store, original kept")
+            let err = LoadError.corruptStore(backupURL: backup, accountId: accountId, fileURL: legacyURL, fingerprint: fileFingerprint(at: legacyURL), generation: loadGeneration)
+            // B5：读失败时清缓存（与 v3 损坏路径同口径）。
+            clearCachedDrafts()
+            lastLoadError = err
+            return .failure(err)
+        }
+        let migrated = migrateLegacyDrafts()
+        if migrated.foundLegacy {
+            if migrated.drafts.isEmpty {
+                removeLegacySources()
+            } else if saveAll(migrated.drafts, forAccount: accountId) {
+                removeLegacySources()
+            }
+            // 写盘失败：保留旧源，下次启动重试迁移，不丢数据。
+            storeCachedRawDrafts(migrated.drafts, forAccount: accountId, readVersion: readVersion)
+            lastLoadError = nil
+            return .success(sortedNormalized(migrated.drafts, forAccount: accountId))
+        }
+        if let v2url = legacyV2FileURL(), FileManager.default.fileExists(atPath: v2url.path) {
+            let backup = backupCorruptFile(at: v2url)
+            BearyLog.debug(tag: "BearyDraft", message: "corrupt legacy v2 store, original kept")
+            let err = LoadError.legacyCorrupt(backupURL: backup)
+            clearCachedDrafts()
+            lastLoadError = err
+            return .failure(err)
+        }
+        if UserDefaults.standard.data(forKey: v1Key) != nil {
+            let err = LoadError.legacyCorrupt(backupURL: nil)
+            clearCachedDrafts()
+            lastLoadError = err
+            return .failure(err)
+        }
+        storeCachedRawDrafts([], forAccount: accountId, readVersion: readVersion)
+        lastLoadError = nil
+        return .success([])
+    }
+
+    /// 读全部（兼容老调用方）：失败时返回 []，但 lastLoadError 会置失败标记，
+    /// 调用方不得把该 [] 当成“无草稿”。
+    static func loadAll() -> [BearyDraft] {
+        switch loadAllResult() {
+        case .success(let drafts):
+            return drafts
+        case .failure:
+            return []
+        }
+    }
+
+    /// 捕获账号版整库读（编辑器直接 ioQueue 块专用）：与 loadAll() 同款失败返回 []，
+    /// 但读盘账号取入队时捕获值，执行中不再重读 currentAccountId。
+    static func loadAll(forAccount accountId: Int?) -> [BearyDraft] {
+        switch loadAllResult(forAccount: accountId) {
+        case .success(let drafts):
+            return drafts
+        case .failure:
+            return []
+        }
+    }
+
+    /// 损坏文件备份：复制一份（原文件保留不动），名如
+    /// beary_draft_v3.json.corrupt-<unix 秒>-<UUID>.bak；复制失败返回 nil 但原文件仍在。
+    /// A1：只认“备份成功”——复制后回读比对整份字节，读不出或不完整都算
+    /// 备份失败（坏备份不如没有，调用方凭 nil 决定不回写、原件留原处）。
+    /// R23-#4：文件名加 UUID，同一秒内重复备份也不覆盖旧备份；创建用
+    /// “目标已存在即换新 UUID 重试”，绝不先删同名文件；成功后裁剪同前缀
+    /// 旧备份（最多 maxCorruptBackups 份、总计 maxCorruptBackupTotalBytes），
+    /// 只删本文件的旧 .bak，不动其他账号或其他文件。
+    static func backupCorruptFile(at url: URL) -> URL? {
+        let stamp = Int(Date().timeIntervalSince1970)
+        let dir = url.deletingLastPathComponent()
+        let prefix = url.lastPathComponent + ".corrupt-"
+        // 不覆盖创建：UUID 撞名几无可能，仍以“已存在换新 UUID 重试”兜底。
+        var backupURL: URL?
+        for _ in 0..<3 {
+            let candidate = dir.appendingPathComponent(prefix + "\(stamp)-\(UUID().uuidString).bak")
+            guard !FileManager.default.fileExists(atPath: candidate.path) else { continue }
+            do {
+                try FileManager.default.copyItem(at: url, to: candidate)
+                backupURL = candidate
+                break
+            } catch {
+                // 复制失败：候选名是刚生成的 UUID、复制前确认不存在，失败后
+                // 若残留半份文件，删掉它，不留坏备份冒充备份成功。
+                try? FileManager.default.removeItem(at: candidate)
+                return nil
+            }
+        }
+        guard let backup = backupURL else { return nil }
+        guard let original = try? Data(contentsOf: url),
+              let copied = try? Data(contentsOf: backup),
+              copied == original else {
+            try? FileManager.default.removeItem(at: backup)
+            return nil
+        }
+        pruneCorruptBackups(in: dir, prefix: prefix, keeping: backup)
+        return backup
+    }
+
+    /// R23-#4：损坏备份上限——同文件前缀（同一账号同一库文件；其他账号
+    /// 文件名前缀不同，不会误删）最多保留 maxCorruptBackups 份、总计不超
+    /// maxCorruptBackupTotalBytes；超了删最旧的，本次新备份永留。
+    /// 只删同目录、同前缀的 .bak；清理尽力而为，失败不影响本次备份成功。
+    private static let maxCorruptBackups = 10
+    private static let maxCorruptBackupTotalBytes: UInt64 = 5 * 1024 * 1024
+
+    private static func pruneCorruptBackups(in dir: URL, prefix: String, keeping latest: URL) {
+        guard let items = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.creationDateKey, .contentModificationDateKey, .fileSizeKey]) else { return }
+        var entries: [(url: URL, date: Date, size: UInt64)] = []
+        var totalSize: UInt64 = 0
+        for item in items where item.lastPathComponent.hasPrefix(prefix) && item.pathExtension == "bak" {
+            guard let values = try? item.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey, .fileSizeKey]) else { continue }
+            let date = values.creationDate ?? values.contentModificationDate ?? Date.distantPast
+            let size = UInt64(max(0, values.fileSize ?? 0))
+            entries.append((url: item, date: date, size: size))
+            totalSize += size
+        }
+        entries.sort(by: { first, second in
+            if first.date != second.date { return first.date < second.date }
+            return first.url.lastPathComponent < second.url.lastPathComponent
+        })
+        var keptCount = entries.count
+        var keptSize = totalSize
+        for entry in entries {
+            guard keptCount > maxCorruptBackups || keptSize > maxCorruptBackupTotalBytes else { break }
+            guard entry.url != latest else { continue }
+            if (try? FileManager.default.removeItem(at: entry.url)) != nil {
+                keptCount -= 1
+                keptSize = keptSize >= entry.size ? keptSize - entry.size : 0
+            }
+        }
+    }
+
+    /// 归一化 + 倒序：本地文件已不在磁盘的项——有 key 则退为纯 key 项（走远程图），
+    /// 无 key 则转为失败态图项保留（localFile/serverKey 双空、state=.failed，
+    /// 草稿箱按此三元组识别并出“草稿保存失败，请重试”，不得直接丢弃，见 G6）；
+    /// 本地文件在、但读不出图片头（损坏/截断）且仍待上传的项派生为 .unreadable
+    /// （内存态，不落盘），草稿箱出“有图片无法恢复，请重新选择”；已上传项
+    /// （服务端已有副本）不因此改态，本地副本损坏不丢内容；
+    /// 同秒按 draftId 升序兜底。
+    private static func sortedNormalized(_ drafts: [BearyDraft]) -> [BearyDraft] {
+        return sortedNormalized(drafts, forAccount: currentAccountId)
+    }
+
+    private static func sortedNormalized(_ drafts: [BearyDraft], forAccount accountId: Int?) -> [BearyDraft] {
+        var out: [BearyDraft] = []
+        for draftValue in drafts {
+            out.append(normalized(draftValue, forAccount: accountId))
+        }
+        out.sort(by: { first, second in
+            if first.updatedAt != second.updatedAt {
+                return first.updatedAt > second.updatedAt
+            }
+            return first.draftId < second.draftId
+        })
+        return out
+    }
+
+    private static func normalized(_ draft: BearyDraft) -> BearyDraft {
+        return normalized(draft, forAccount: currentAccountId)
+    }
+
+    private static func normalized(_ draft: BearyDraft, forAccount accountId: Int?) -> BearyDraft {
+        var out = draft
+        var kept: [BearyDraftImageItem] = []
+        for item in draft.images {
+            if let name = item.localFile {
+                if let url = BearyDraftImageStore.fileURL(for: name, accountId: accountId),
+                   FileManager.default.fileExists(atPath: url.path) {
+                    // 可读性校验：文件在还不够，读不出图片头（损坏/截断）且仍待上传
+                    // 时派生为 .unreadable，不再按“已存本机，待上传”显示；已上传项
+                    // 服务端已有副本，本地副本损坏不改态、不丢内容。
+                    if (item.state == .pending || item.state == .failed),
+                       !BearyDraftImageStore.isImageReadable(at: url) {
+                        var unreadable = item
+                        unreadable.state = .unreadable
+                        kept.append(unreadable)
+                    } else {
+                        kept.append(item)
+                    }
+                } else if let key = item.serverKey {
+                    // B1：静图已丢但 key 还在时，实况视频文件若还在也一并保留
+                    //（上传成功过的 liveVideoKey 本就随本分支保留；待传视频
+                    // 文件还在即可续传，不因静图文件丢失而丢弃）。
+                    var keptVideoFile: String?
+                    if let videoName = item.liveVideoFile,
+                       let videoURL = BearyDraftImageStore.fileURL(for: videoName, accountId: accountId),
+                       FileManager.default.fileExists(atPath: videoURL.path) {
+                        keptVideoFile = videoName
+                    }
+                    kept.append(BearyDraftImageItem(localFile: nil, serverKey: key, state: .uploaded, liveVideoKey: item.liveVideoKey, liveVideoFile: keptVideoFile))
+                } else {
+                    // G6：本地文件已删且无服务端 key——转为失败态图项并保留提示，
+                    // 而非丢弃；草稿箱现有识别逻辑（state==.failed 且双空）可直接认出。
+                    kept.append(BearyDraftImageItem(localFile: nil, serverKey: nil, state: .failed))
+                }
+            } else {
+                kept.append(item)
+            }
+        }
+        out.images = kept
+        return out
+    }
+
+    /// 原子写：先把完整 JSON 写进临时文件，再替换目标文件；已有文件用 replaceItemAt
+    /// （替换本身原子），无文件直接移动；失败清临时文件，旧草稿不受损。返回成败，
+    /// 供迁移判断是否可删旧源；save 的 Bool 返回即源于此（日常调用方也可忽略返回值、
+    /// 靠回读验证，但失败时应优先用返回值出红字/toast）。
+    static func saveAll(_ drafts: [BearyDraft]) -> Bool {
+        return saveAll(drafts, forAccount: currentAccountId)
+    }
+
+    static func saveAll(_ drafts: [BearyDraft], forAccount accountId: Int?) -> Bool {
+        guard let url = fileURL(for: accountId), let data = try? JSONEncoder().encode(drafts) else { return false }
+        let tmp = url.appendingPathExtension("tmp")
+        do {
+            try data.write(to: tmp, options: .atomic)
+            if FileManager.default.fileExists(atPath: url.path) {
+                _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp)
+            } else {
+                try FileManager.default.moveItem(at: tmp, to: url)
+            }
+            // B5：写盘成功即新提交版本，旧快照失效。
+            noteCommittedWrite()
+            return true
+        } catch {
+            try? FileManager.default.removeItem(at: tmp)
+            return false
+        }
+    }
+
+    // MARK: - 编辑检查点（审计四轮增量 09）
+
+    /// 编辑中日记的本地临时检查点：只存未提交的修改，不进正常草稿箱、
+    /// 不改变服务器上的原文。崩溃/进程被杀后重进编辑器可恢复。
+    struct BearyEditCheckpoint: Codable {
+        var entryId: String
+        var accountId: Int
+        var content: String
+        var title: String?
+        var weather: String?
+        var temperature: Int?
+        /// 标签完整版（2026-11-18）：检查点里的标签列；老检查点缺本键时按 nil 解码，即无标签。
+        var tags: [String]? = nil
+        var locationName: String?
+        var locationDistrict: String?
+        var locationLatitude: Double?
+        var locationLongitude: Double?
+        /// 2026-11-19 七组版：定位地址精度分级字段；老检查点缺本键时按 nil 解码。
+        var locationCountry: String? = nil
+        var locationRegion: String? = nil
+        var locationCity: String? = nil
+        var locationStreet: String? = nil
+        var images: [BearyDraftImageItem]
+        var quoteId: String? = nil
+        var mentionedUserId: Int? = nil
+        var mentionCleared: Bool = false
+        var updatedAt: TimeInterval
+
+        /// 空检查点：标题与正文双空（去首尾空白后）。正文空时发布按钮禁用、
+        /// 提交走不到 performUpdate，这种快照没有任何可提交的修改，只会在
+        /// 下次打开编辑器时误弹恢复框、一点「恢复」就把原文盖空。
+        var isEmptyText: Bool {
+            content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    /// 编辑检查点损坏诊断（审计三轮 03）：解码失败或身份不符时登记——原始文件与
+    /// 损坏备份都保留，只有用户明确放弃或提交成功才清检查点（见 clearEditCheckpoint）。
+    /// loadEditCheckpoint 返 nil 时调用方可凭此区分“无检查点”与“检查点已损坏”。
+    enum EditCheckpointLoadError {
+        case corrupt(backupURL: URL?, accountId: Int?, fileURL: URL, entryId: String)
+        case identityMismatch(backupURL: URL?, accountId: Int?, fileURL: URL, entryId: String)
+
+        var entryId: String {
+            switch self {
+            case .corrupt(_, _, _, let entryId): return entryId
+            case .identityMismatch(_, _, _, let entryId): return entryId
+            }
+        }
+    }
+
+    /// 最近一次 loadEditCheckpoint 的损坏诊断；成功读到健康检查点后清零。
+    static var lastEditCheckpointError: EditCheckpointLoadError?
+
+}
