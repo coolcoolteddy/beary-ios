@@ -28,6 +28,10 @@ final class BearyDiaryBookCoverView: UIView {
 
     private var wallpaperPreview: UIView?
 
+    /// 当前在显本的身份（本 id＋封面 key／文件名）：异步下载完成时核对，
+    /// 复用错位（旧本的图贴到新本上）直接丢弃。
+    private var coverIdentity: String?
+
     /// 封面海报原图（只建对象不解码；52pt 级小图，解码量可忽略）。
     /// 有海报的 13 款走 <theme>-poster.png；默认／万圣节／春节无海报，返回 nil，
     /// 调用方按主题走纯底色占位或节日墙纸静态缩略图。
@@ -86,16 +90,37 @@ final class BearyDiaryBookCoverView: UIView {
 
     /// 自定义封面：图片优先、纯色其次、主题再次、默认纯底色占位；
     /// 图片文件读不到时退回纯色／主题，不拦点按。
+    /// 本地无图但有远端 key 时按 key 下载（走日记图现成加载器），成功落盘
+    /// 成本地封面文件再显示；失败留纯色／主题占位，不亮失败态。
     func configure(book: BearyDiaryBook, accountId: Int) {
         wallpaperPreview?.removeFromSuperview()
         wallpaperPreview = nil
         imageView.image = nil
         backgroundColor = BearyColors.surface2
+        coverIdentity = book.id + "|" + (book.customCoverImageKey ?? book.customCoverImageFileName ?? "")
         if let fileName = book.customCoverImageFileName,
            let data = BearyDiaryBookStore.loadCoverImageData(accountId: accountId, fileName: fileName),
            let image = UIImage(data: data) {
             imageView.image = image
             return
+        }
+        if let key = book.customCoverImageKey, let url = BearyImageURLs.imageURL(key: key, thumb: false) {
+            let identity = coverIdentity
+            BearyImageLoader.shared.fetchRawData(url: url) { [weak self] data in
+                // 回调在后台队列：这里只做解码与落盘，不碰视图（身份核对只在
+                // 主线程做，不跨线程读 coverIdentity）。
+                guard let data = data, let image = UIImage(data: data) else { return }
+                // 落盘前再核一次：本的 key 若已变（远端合并且／本地又换图），
+                // 这份旧图不再写盘；本已删也不写。
+                let currentKey = BearyDiaryBookStore.loadBooks(accountId: accountId).first(where: { $0.id == book.id })?.customCoverImageKey
+                guard currentKey == key else { return }
+                guard let fileName = BearyDiaryBookStore.saveCoverImage(accountId: accountId, bookId: book.id, data: data) else { return }
+                _ = BearyDiaryBookStore.setCoverImageFileName(accountId: accountId, bookId: book.id, fileName: fileName)
+                DispatchQueue.main.async {
+                    guard let self = self, self.coverIdentity == identity else { return }
+                    self.imageView.image = image
+                }
+            }
         }
         if let hex = book.customCoverColorHex, let color = Self.color(fromHex: hex) {
             backgroundColor = color

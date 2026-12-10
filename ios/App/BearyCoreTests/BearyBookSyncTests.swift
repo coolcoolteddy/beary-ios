@@ -36,8 +36,8 @@ final class BearyBookSyncTests: XCTestCase {
         return BearyDiaryBook(id: id, name: name, coverTheme: theme, createdAt: createdAt, updatedAt: updatedAt, sortOrder: sortOrder)
     }
 
-    private func makeBookRecord(id: String, name: String, theme: String = "none", order: Int = 0, updatedAt: Int64, deleted: Int = 0) -> BearyBookSyncRecord {
-        return BearyBookSyncRecord(bookId: id, name: name, coverTheme: theme, sortOrder: order, updatedAt: updatedAt, deleted: deleted)
+    private func makeBookRecord(id: String, name: String, theme: String = "none", order: Int = 0, updatedAt: Int64, deleted: Int = 0, coverImageKey: String? = nil, coverColorHex: String? = nil) -> BearyBookSyncRecord {
+        return BearyBookSyncRecord(bookId: id, name: name, coverTheme: theme, coverImageKey: coverImageKey, coverColorHex: coverColorHex, sortOrder: order, updatedAt: updatedAt, deleted: deleted)
     }
 
     private func makeAssignmentRecord(entryId: String, bookId: String?, updatedAt: Int64, deleted: Int = 0) -> BearyBookAssignmentRecord {
@@ -62,6 +62,15 @@ final class BearyBookSyncTests: XCTestCase {
         XCTAssertEqual(BearyBookSync.updatedAtMs(of: book), 1_700_000_000_000)
     }
 
+    func testBookFromRecordMapsCoverKeyAndColor() {
+        let book = BearyBookSync.book(from: makeBookRecord(id: "b1", name: "Work", updatedAt: 1_700_000_000_000, coverImageKey: "7/1700000000000_abcdef12.jpg", coverColorHex: "#112233"))
+        XCTAssertEqual(book.customCoverImageKey, "7/1700000000000_abcdef12.jpg")
+        XCTAssertEqual(book.customCoverColorHex, "#112233")
+        let plain = BearyBookSync.book(from: makeBookRecord(id: "b2", name: "Life", updatedAt: 1_700_000_000_000))
+        XCTAssertNil(plain.customCoverImageKey)
+        XCTAssertNil(plain.customCoverColorHex)
+    }
+
     // MARK: - 本合并
 
     func testMergeRemoteNewerBookWins() {
@@ -73,6 +82,17 @@ final class BearyBookSyncTests: XCTestCase {
         XCTAssertEqual(outcome.bookUpserts.count, 1)
         XCTAssertEqual(outcome.bookUpserts.first?.name, "Work CN")
         XCTAssertTrue(outcome.forcePushBookIds.isEmpty)
+    }
+
+    func testMergeRemoteNewerBookAdoptsCoverKey() {
+        let local = BearyDiaryBookStore.State(books: [makeBook(id: "b1", name: "Work", createdAt: 1000, updatedAt: 1000)], assignments: [:], assignmentUpdatedAt: [:])
+        let outcome = BearyBookSync.merge(
+            books: [makeBookRecord(id: "b1", name: "Work", updatedAt: 2_000_000, coverImageKey: "7/1700000000000_abcdef12.jpg", coverColorHex: "#112233")],
+            assignments: [],
+            localState: local)
+        XCTAssertEqual(outcome.bookUpserts.count, 1)
+        XCTAssertEqual(outcome.bookUpserts.first?.customCoverImageKey, "7/1700000000000_abcdef12.jpg")
+        XCTAssertEqual(outcome.bookUpserts.first?.customCoverColorHex, "#112233")
     }
 
     func testMergeLocalNewerBookForcePushes() {
