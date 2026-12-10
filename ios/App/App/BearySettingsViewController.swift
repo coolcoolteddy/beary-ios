@@ -201,6 +201,10 @@ final class BearySettingsViewController: UIViewController {
     var isMarkdownExporting = false
     let markdownExportButton = UIButton(type: .custom)
     let markdownExportDetailLabel = UILabel()
+    /// 日记导入（存储与数据组）：只读本机落盘，不走登录、不走服务端。
+    var isDiaryImporting = false
+    let diaryImportButton = UIButton(type: .custom)
+    let diaryImportDetailLabel = UILabel()
     /// 同步状态行已读到的上次整合同步时间（两腿都 complete 时较晚的
     /// updatedAt；离开已同步态即清掉，下次进已同步态重读）。
     var syncStatusLastSyncDate: Date?
