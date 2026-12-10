@@ -9,7 +9,7 @@ extension BearyDiaryCardCell {
     /// F5：只按行判定折叠——实测行数：≤6 行摘按钮（网页 pruneFolds 同口径；
     /// 网页 .txt-fold 10.5em ÷ 1.6 行高 ≈ 6 行）。展示审计 G4-07：
     /// 旧 300 字前置门槛已去掉，短文超 6 行也折叠（规范：超 6 行折叠＋展开全文）。
-    /// 行高取实测（16pt、行距 lineHeight×0.6 段落样式），不硬编码 24，避免字体度量偏差。
+    /// 行高取实测（17pt、行距 lineHeight×0.36 段落样式），不硬编码 24，避免字体度量偏差。
     func measuredFoldOverflow(contentWidth: CGFloat) -> Bool {
         let fullText = currentEntry?.content ?? ""
         if fullText.isEmpty || contentWidth <= 0 { return false }
@@ -31,7 +31,7 @@ extension BearyDiaryCardCell {
         // lineSpacing 口径：行间距离只加在行与行之间，单行高不含间距；
         // 直接 full/single 会把 (n−1) 份间距算进行数（6 行量成 9 行），
         // 须按 (full + spacing) / (single + spacing) 计（与 estimatedCardHeight 同口径）。
-        let spacing = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize)).lineHeight * 0.6
+        let spacing = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize)).lineHeight * 0.36
         let lines = Int(ceil((fullHeight + spacing) / (singleHeight + spacing) - 0.01))
         let overflow = lines > 6
         if foldOverflowCache.count > 200 { foldOverflowCache.removeAll() }

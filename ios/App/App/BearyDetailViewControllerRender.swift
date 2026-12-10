@@ -17,7 +17,7 @@ extension BearyDetailViewController {
         titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         titleLabel.isHidden = trimmedTitle.isEmpty
 
-        // 正文 17pt（diaryBodyFont 即 scaled 17），行距 lineHeight×0.6（首页卡片口径）。
+        // 正文 17pt（diaryBodyFont 即 scaled 17），行距 lineHeight×0.36（时间线同款，2026-12-10 Li 定；行 pitch 约 26pt）。
         // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2（见 detailBodyAttributedText）。
         // 旧心情改位：心情缀正文末尾（见 detailBodyAttributedText）。
         bodyLabel.attributedText = detailBodyAttributedText(entry.content ?? "", fontSize: 17)
@@ -45,10 +45,10 @@ extension BearyDetailViewController {
     /// 深浅变体按当前 trait 取，主题切换时由 trait handler 重建正文。
     func detailBodyAttributedText(_ content: String, fontSize: CGFloat = 17) -> NSAttributedString {
         // 正文仅表情放大：1–3 个表情（含 [mood:]/[gif:] 记号）时字号 ×2（与写日记页 #1964、卡片同口径）；
-        // 行间距 font.lineHeight × 0.6 跟字号走（行 pitch 与 1.6 倍同值，首行顶不垫空白）。
+        // 行间距 font.lineHeight × 0.36 跟字号走（行 pitch 与 1.36 倍同值，首行顶不垫空白）。
         let font = BearyText.effectiveBodyFont(BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: fontSize)), for: content)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = font.lineHeight * 0.6
+        paragraph.lineSpacing = font.lineHeight * 0.36
         paragraph.lineBreakMode = .byCharWrapping
         // 内联心情：正文里的记号先转回熊脸附件（与编辑器同一中间层）。
         // 内联 GIF 同款：记号按 entry.images 解析，动画走覆盖层播（见 refreshGIFOverlays）。
