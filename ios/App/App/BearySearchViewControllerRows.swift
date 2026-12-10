@@ -6,7 +6,7 @@ extension BearySearchViewController {
 
 
     /// 日记行：网页 .srch-entry——padding 14/16（Q1 行内边距统一）、底边 1 line；meta 行 gap 7（作者 14 bold、
-    /// 日期 13 gray）；正文 16、行高 1.6、最多 3 行；首图 44×44 圆角 12 居右。
+    /// 日期 13 gray）；正文 16、行高 1.36、最多 3 行；首图 44×44 圆角 12 居右。
     /// 私密组 meta 为“日期 + 私密 pill”（2-3：只留 pill，“· 未公开”文字已删）；
     /// 公开组 meta 为“作者 + 日期 + · 我的（本人时）”。
     func makeEntryRow(entry: Entry, query: String) -> UIButton? {
@@ -48,7 +48,7 @@ extension BearySearchViewController {
         // 横向栈内正文先让位：固定 44 宽缩略图不被挤，正文换行承接剩余宽度。
         contentLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         // 正文仅表情放大（2026-11-18 Li 定）：摘要为 1–3 个纯表情时字号 ×2，与卡片/详情同口径。
-        contentLabel.attributedText = highlightedMoodText(snippetText, query: query, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: snippetText), color: BearyColors.ink, lineHeightMultiple: 1.6, lineBreakMode: .byCharWrapping, gifImageKeys: entry.images)
+        contentLabel.attributedText = highlightedMoodText(snippetText, query: query, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: snippetText), color: BearyColors.ink, lineHeightMultiple: 1.36, lineBreakMode: .byCharWrapping, gifImageKeys: entry.images)
 
         // 第十三轮第 2 项：搜索结果行加标题（作者·日期 → 标题 → 正文 → 图片）。
         // 标题用卡片同款 16.5 粗体（cardTitleFont）、最多两行截尾；命中词走
@@ -176,10 +176,10 @@ extension BearySearchViewController {
         column.axis = .vertical
         column.spacing = 5 // beary-lint: allow
         if !titleLabel.isHidden {
-            // meta→标题 12（时间线行同款）、标题→正文 6（卡片／时间线同款）；
+            // meta→标题 12（时间线行同款）、标题→正文 12（卡片／时间线同款）；
             // 无标题时不设，沿用栈间距 5（meta→正文不变）。
             column.setCustomSpacing(12, after: metaStack)
-            column.setCustomSpacing(6, after: titleLabel)
+            column.setCustomSpacing(12, after: titleLabel)
         }
         if tagsScrollView != nil {
             // 正文→标签 12（卡片位置行→标签行同款）。

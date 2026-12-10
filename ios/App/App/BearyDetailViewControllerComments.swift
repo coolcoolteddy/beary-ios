@@ -243,7 +243,13 @@ extension BearyDetailViewController {
         contentLabel.font = BearyDynamicType.diaryBodyFont()
         contentLabel.textColor = BearyColors.ink
         contentLabel.numberOfLines = 0
-        contentLabel.text = note.content
+        let commentParagraph = NSMutableParagraphStyle()
+        commentParagraph.lineHeightMultiple = 1.36
+        contentLabel.attributedText = NSAttributedString(string: note.content, attributes: [
+            .font: BearyDynamicType.diaryBodyFont(),
+            .foregroundColor: BearyColors.ink,
+            .paragraphStyle: commentParagraph,
+        ])
         let timeLabel = UILabel()
         timeLabel.font = BearyDynamicType.secondaryFont()
         timeLabel.textColor = BearyColors.gray

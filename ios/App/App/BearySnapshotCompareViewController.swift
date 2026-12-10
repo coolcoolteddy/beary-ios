@@ -203,7 +203,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
     /// 正文富文本按当前字号生成（smallBodyFont 走 scaledFont，字号档变了须重算重赋）。
     private func applyContentText() {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineHeightMultiple = 1.6
+        paragraph.lineHeightMultiple = 1.36
         paragraph.lineBreakMode = .byCharWrapping
         // 快照正文里的 [mood:] 记号走卡片同款渲染（原先纯文本直显，
         // 记号原文会露出来）；行高/断行口径与原来一致。快照不存图片，

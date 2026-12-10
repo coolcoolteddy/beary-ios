@@ -22,7 +22,9 @@ extension BearyProfileViewController {
     func personalExcerptAttributed(entry: Entry, limit: Int, font: UIFont) -> NSAttributedString {
         let content = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !content.isEmpty else { return NSAttributedString(string: "") }
-        let rendered = BearyText.inlineAttributedText(from: content, font: font, color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = 1.36
+        let rendered = BearyText.inlineAttributedText(from: content, font: font, color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         guard rendered.string.count > limit else { return rendered }
         let prefixLength = rendered.string.prefix(limit).utf16.count
         let result = NSMutableAttributedString(attributedString: rendered.attributedSubstring(from: NSRange(location: 0, length: prefixLength)))

@@ -270,7 +270,7 @@ final class BearyArchivedViewController: UIViewController {
         summaryLabel.textColor = BearyColors.ink
         summaryLabel.lineBreakMode = .byCharWrapping
         let summaryStyle = NSMutableParagraphStyle()
-        summaryStyle.lineHeightMultiple = 1.6
+        summaryStyle.lineHeightMultiple = 1.36
         summaryStyle.lineBreakMode = .byCharWrapping
         summaryLabel.attributedText = BearyText.inlineAttributedText(from: archivedSummary(entry), font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: summaryStyle, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images ?? [])
         let gifOverlay = BearyInlineGIFOverlay()
