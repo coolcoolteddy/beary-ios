@@ -39,7 +39,7 @@ extension BearyComposerViewController {
         contentStack.setCustomSpacing(imageScrollView.isHidden ? 0 : 4, after: imageScrollView)
     }
 
-    // MARK: - 视频日记（单段，最长 60 秒，Plus 权益）
+    // MARK: - 视频日记（单段，最长 60 秒；入口已并进图片选择器）
 
 
     /// 视频行：图片条之后、内容栈内（无视频时隐藏、不占位）。
@@ -196,85 +196,10 @@ extension BearyComposerViewController {
         originalAttachments = attachmentItems
     }
 
-    /// 视频钮：先过 Plus 门（非 Plus 进 Plus 页，走 BearyPlusGate 唯一
-    /// 入口），再出 action sheet「拍摄／从相册选择」。单段口径：已有
-    /// 视频时不再接第二段（toast 说明，不静默替换）。
-    @objc func didTapAddVideo() {
-        if isPublishing {
-            showToast(message: NSLocalizedString(isEditMode ? "composer.video.save_in_progress" : "composer.video.publish_in_progress", comment: ""))
-            return
-        }
-        if videoItem != nil {
-            showToast(message: NSLocalizedString("composer.video.only_one", comment: ""))
-            return
-        }
-        // 视频日记是 Plus 权益（2026-11-26 Li 令）。1.0 上线期默认非 Plus，
-        // 点按只弹 coming-soon toast；Plus 上线后进 Plus 页。
-        guard BearyPlusGate.requirePlus(user: SessionManager.shared.currentUser, in: view, fallback: { [weak self] in
-            self?.presentPlusPage()
-        }) else { return }
-        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: NSLocalizedString("composer.video.shoot", comment: ""), style: .default) { [weak self] _ in
-            self?.presentVideoCameraPicker()
-        })
-        sheet.addAction(UIAlertAction(title: NSLocalizedString("composer.video.choose", comment: ""), style: .default) { [weak self] _ in
-            self?.presentVideoLibraryPicker()
-        })
-        sheet.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
-        if let popover = sheet.popoverPresentationController {
-            popover.sourceView = videoToolButton
-            popover.sourceRect = videoToolButton.bounds
-        }
-        present(sheet, animated: BearyMotion.animated(true))
-    }
-
-    /// 拍摄：系统拍摄器（sourceType .camera，mediaTypes 只收 mov，
-    /// videoMaximumDuration=60）。原图路用最高画质录制（4K HDR 原样进
-    /// 文件，之后直通不重编码）；压缩路沿用 medium（720p 压完用不上更高源）。
-    /// 麦克风权限见 Info.plist NSMicrophoneUsageDescription（有声视频拍摄用）。
-    func presentVideoCameraPicker() {
-        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-            showToast(message: NSLocalizedString("composer.video.no_camera", comment: ""))
-            return
-        }
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.mediaTypes = [UTType.movie.identifier]
-        picker.videoMaximumDuration = BearyVideoDiary.maxDuration
-        picker.videoQuality = wantsOriginalVideo ? .typeHigh : .typeMedium
-        picker.allowsEditing = false
-        picker.delegate = self
-        present(picker, animated: BearyMotion.animated(true))
-    }
-
-    /// 相册：PHPicker 只收视频、单选（仿 didTapAddImage 的 picker 分流，
-    /// 回调走 videoPickerActive 分支）。
-    func presentVideoLibraryPicker() {
-        var config = PHPickerConfiguration()
-        config.selectionLimit = 1
-        config.filter = .videos
-        config.selection = .ordered
-        videoPickerActive = true
-        let picker = PHPickerViewController(configuration: config)
-        picker.delegate = self
-        present(picker, animated: BearyMotion.animated(true))
-    }
-
-    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-        picker.dismiss(animated: BearyMotion.animated(true))
-        guard let url = info[.mediaURL] as? URL else { return }
-        handleVideoFile(url: url)
-    }
-
-    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-        picker.dismiss(animated: BearyMotion.animated(true))
-    }
-
-    /// 相册视频回调：loadFileRepresentation 取文件（给的是临时文件，
+    /// 相册视频单条处理（图片选择器混选分流用；picker 由调用方统一 dismiss，
+    /// 本处不再 dismiss）：loadFileRepresentation 取文件（给的是临时文件，
     /// 先拷一份到自有 tmp 再处理，防回调后被清）。
-    func handleVideoPickerResults(picker: PHPickerViewController, results: [PHPickerResult]) {
-        picker.dismiss(animated: BearyMotion.animated(true))
-        guard let result = results.first else { return }
+    func handleVideoPickerResult(_ result: PHPickerResult) {
         let provider = result.itemProvider
         guard provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) else {
             showToast(message: NSLocalizedString("composer.video.unsupported_format", comment: ""))
@@ -302,9 +227,9 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 本次选视频是否走原图路：设置选原图且当前仍是 Plus（Plus 过期兜底：
-    /// 静默按压缩走，不改设置值，与照片原图同款口径，见 startUpload；
-    /// 非 Plus 进不到这里——视频钮本身已过 Plus 门，设置行另有原图提示）。
+    /// 本次选视频是否走原图路：设置选原图且 Plus 门开着（1.0 全开期门恒开，
+    /// 见 BearyPlusGate.openAllFeaturesForLaunch；收 Plus 后按真实 Plus，
+    /// 过期兜底静默按压缩走，不改设置值，与照片原图同款口径，见 startUpload）。
     var wantsOriginalVideo: Bool {
         BearyUploadQuality.current == .original
             && BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)

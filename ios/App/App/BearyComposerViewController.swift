@@ -290,7 +290,7 @@ final class BearyComposerToolButton: BearyHit44Button {
     }
 }
 
-final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, UIGestureRecognizerDelegate, UIDocumentPickerDelegate {
+final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIGestureRecognizerDelegate, UIDocumentPickerDelegate {
 
     // MARK: - 公开接口
 
@@ -825,8 +825,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var voiceRecordingBarBottomToKeyboardConstraint: NSLayoutConstraint?
     /// 附件行容器（contentStack 内、视频行之后）：无附件时隐藏、不占位。
     let attachmentRowView = UIStackView()
-    /// 视频相册选择器在途标记（picker 回调分流用，与 gifPickerActive 同款）。
-    var videoPickerActive = false
     /// 语音导入选择器在途标记（与附件选择器共用 UIDocumentPickerDelegate 回包时分流用；
     /// presentVoiceImportPicker 置 true，回包与取消时清掉）。
     var voiceImportPickerActive = false
@@ -1034,13 +1032,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 模板钮：工具栏首位（先选模板再写，见 buildToolbarRow）；点按弹模板
     /// 选择底 sheet（BearyTemplatePicker），预置 5 套＋自定义。
     let templateToolButton = BearyComposerToolButton(type: .system)
-    /// 视频日记钮：工具栏左组第 2 位（图片右边，见 buildToolbarRow）；
-    /// 单段最长 60 秒，Plus 权益（非 Plus 点按进 Plus 页）。
-    let videoToolButton = BearyComposerToolButton(type: .system)
-    /// 语音日记钮：工具栏左组第 3 位（视频右边，见 buildToolbarRow）；
+    /// 语音日记钮：工具栏左组第 2 位（图片右边，见 buildToolbarRow）；
     /// icon_mic 在官方手绘包内已有；不走 Plus 门（1.0 人人能用）。
     let voiceToolButton = BearyComposerToolButton(type: .system)
-    /// 文件附件钮：工具栏左组第 4 位（语音右边，见 buildToolbarRow）；
+    /// 文件附件钮：工具栏左组第 3 位（语音右边，见 buildToolbarRow）；
     /// 点开系统文件选择器（见 didTapAddFile），只收文档（PDF/Word/表格等），
     /// 图片走照片入口、音频走语音路。
     let fileToolButton = BearyComposerToolButton(type: .system)
