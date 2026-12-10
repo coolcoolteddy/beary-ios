@@ -71,9 +71,6 @@ extension BearyDiaryCardCell {
         weatherWrapLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         let imageHeight = imagesScrollView.heightAnchor.constraint(equalToConstant: 0)
         imageHeightConstraint = imageHeight
-        let likeWidth = likeButton.widthAnchor.constraint(equalToConstant: 24)
-        likeWidth.isActive = true
-        likeButtonWidthConstraint = likeWidth
         let emoteHeight = emoteFlowView.heightAnchor.constraint(equalToConstant: 0)
         emoteRowHeightConstraint = emoteHeight
         let headerTop = headerStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 16)
@@ -93,8 +90,7 @@ extension BearyDiaryCardCell {
         recipientRowZeroHeightConstraint = recipientRow.heightAnchor.constraint(equalToConstant: 0)
         var extraConstraints: [NSLayoutConstraint] = []
         if cardMode == .profile {
-            // 个人主页口径：点赞高 22、收藏 21×21（原 required 约束）。
-            extraConstraints.append(likeButton.heightAnchor.constraint(equalToConstant: 24))
+            // 个人主页口径（原 required 约束）。
             extraConstraints.append(recipientIconView.widthAnchor.constraint(equalToConstant: 13))
             extraConstraints.append(recipientIconView.heightAnchor.constraint(equalToConstant: 13))
             extraConstraints.append(crownView.widthAnchor.constraint(equalToConstant: 19))

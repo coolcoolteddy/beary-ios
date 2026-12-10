@@ -291,9 +291,11 @@ final class BearySheetCardView: UIView {
     /// 走 ink，destructive 走 destructiveText 红字；选中行右侧官方
     /// icon_check（15pt，现行选中口径，不用文字 ✓）＋ .selected trait；
     /// 标题一律 buttonFont（16 semibold，无 16 bold 语义入口，不另立）。
+    /// iconName 有值时行首渲染该图标（21pt，字色 tint），label 左缘改
+    /// 图标右缘＋12；与 isSelected 的行尾 icon_check 互斥。
     /// 不挂回调：调用方按原有方式 addTarget（确认弹窗用 sender.tag 索引
     /// actions，流程不动）。
-    static func makeActionRow(title: String, textColor: UIColor, isSelected: Bool, isEnabled: Bool) -> UIButton {
+    static func makeActionRow(title: String, textColor: UIColor, isSelected: Bool, isEnabled: Bool, iconName: String? = nil) -> UIButton {
         let button = UIButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = title
@@ -308,9 +310,25 @@ final class BearySheetCardView: UIView {
         label.textColor = textColor
         button.addSubview(label)
         var constraints: [NSLayoutConstraint] = [
-            label.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 16),
             label.centerYAnchor.constraint(equalTo: button.centerYAnchor),
         ]
+        if let iconName = iconName, let iconImage = BearyIconImages.image(named: iconName, pointSize: 21) {
+            let iconView = UIImageView(image: iconImage)
+            iconView.translatesAutoresizingMaskIntoConstraints = false
+            iconView.contentMode = .scaleAspectFit
+            iconView.tintColor = textColor
+            iconView.isUserInteractionEnabled = false
+            button.addSubview(iconView)
+            constraints.append(contentsOf: [
+                iconView.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 16),
+                iconView.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+                iconView.widthAnchor.constraint(equalToConstant: 21),
+                iconView.heightAnchor.constraint(equalToConstant: 21),
+                label.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 12),
+            ])
+        } else {
+            constraints.append(label.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 16))
+        }
         if isSelected, let checkImage = BearyIconImages.image(named: "icon_check", pointSize: 15) {
             let checkView = UIImageView(image: checkImage)
             checkView.translatesAutoresizingMaskIntoConstraints = false

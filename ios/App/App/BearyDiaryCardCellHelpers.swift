@@ -82,20 +82,6 @@ extension BearyDiaryCardCell {
         }
     }
 
-    /// R9 A 卡片部分：只补无障碍标签，不改视觉与热区。点赞只读状态
-    /// （“点赞”/“已点赞”，不读计数）。来源按模式取：feed 走
-    /// currentEntry，profile 走 cellLikedByMe。标签现走共享 BearyActionAccessibility.labels，口径只定一处。
-    func refreshActionAccessibility() {
-        let liked: Bool
-        if cardMode == .profile {
-            liked = cellLikedByMe
-        } else {
-            liked = currentEntry?.likedByMe ?? false
-        }
-        let labels = BearyActionAccessibility.labels(liked: liked)
-        likeButton.accessibilityLabel = labels
-    }
-
     /// 空名回退一律为“beary 用户”（不再以 Li 的 handle "teddy" 充当他人名，避免错归属）。
     func displayAuthorName(_ rawName: String?) -> String {
         // 32 注销口径：后端 author_name 下发“已注销用户”，卡片与引用卡统一显“已注销用户”
@@ -199,12 +185,10 @@ extension BearyDiaryCardCell {
         bodyStack.setCustomSpacing(BearySpace.md, after: carouselDotsView)
         bodyStack.setCustomSpacing(12, after: inlineGridView)
         bodyStack.setCustomSpacing(12, after: quoteView)
-        // 批 E：位置行→标签行 12；标签行→操作行 14（标签完整版 2026-11-18）；
+        // 批 E：位置行→标签行 12；标签行→回应行 14（标签完整版 2026-11-18）；
         // 任一行隐藏时 stack 自动忽略该间距，不留空隙。
         bodyStack.setCustomSpacing(12, after: locationStack)
         bodyStack.setCustomSpacing(14, after: tagsScrollView)
-        // 操作行→回应行 12（ChatGPT 间距跟进，#904 为 10）。
-        bodyStack.setCustomSpacing(12, after: actionStack)
     }
 
     /// 正文列内容宽：左右各 16，共 32（2026-11-05 日记布局统一后标题/正文/

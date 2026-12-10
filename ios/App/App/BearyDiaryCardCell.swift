@@ -5,30 +5,26 @@ import Photos
 // 首页 BearyFeedCell 与个人主页 BearyProfileEntryCell 的合并体，两页共用一处
 // 实现。两页卡片骨架相同（2026-11-05 日记布局统一：头行独占一行——头像 40 +
 // 写给行 / 标题行；其下正文栈全宽——标题 / 正文 / 折叠 / 图片条 216 / 引用卡 /
-// 操作行 / 回应行 / 底线 1），但互动架构与若干视觉本就不同，合并时以 cardMode
+// 回应行 / 底线 1），但互动架构与若干视觉本就不同，合并时以 cardMode
 // 区分，不擅自统一：
 //  - 标题行对齐（Li 2026-10-27 定：两页统一 .firstBaseline，按文字基线对齐）。
-//  - 互动架构：feed 模式 cell 内直发 API（点赞/收藏/回应，成功失败路径
-//    就地同步）；profile 模式 cell 只转发回调（onLike/onEmoteTap
+//  - 互动架构：feed 模式 cell 内直发 API（回应，成功失败路径
+//    就地同步）；profile 模式 cell 只转发回调（onEmoteTap
 //    等），API 与就地同步归控制器（syncInteraction(entry:interactionDisabled:)）。
-//  - 视觉分歧点（各保各的）：正文字号 feed 16 / profile 15；0 赞时 feed
-//    显示“0”、profile 隐藏数字位；未赞色 feed 爱心 ink + 计数灰、profile
-//    爱心与计数同灰；取消赞预态 feed ink / profile 灰；写给行字号 feed
-//    12 粗体 / profile 13 常规；心情行间距 feed 3 / profile 4；操作行
-//    feed 右上角公开小地球、profile 同款（A-2 补齐）；折叠两模式同口径：
+//  - 视觉分歧点（各保各的）：正文字号 feed 16 / profile 15；写给行字号 feed
+//    12 粗体 / profile 13 常规；心情行间距 feed 3 / profile 4；折叠两模式同口径：
 //    只按实测行数判定（超 6 行折叠，展示审计 G4-07，300 字门槛已去掉）；图片槽底色 feed line / profile surface2。
 //  - 统一项：回应流一律 Feed 流式换行 BearyEmoteFlowView（profile 单行横滑
 //    emoteScrollView 废弃）；图片失败重试一律 Feed 口径（头像/主图均有重试钮，
 //    profile 主图槽位补重试）；引用卡一律共享 BearyQuoteCardView（profile
 //    圆角 12→8、补左侧线，内边距与字号不动）；回应 chip 一律 BearyEmoteChipView
-//    （自带 trait 重刷边框）；操作行一律 BearyActionStackView（point 透传，
-//    Hit44 热区不再被 22pt 高的操作行截掉）；回应 chip 点击层与 + 钮一律
+//    （自带 trait 重刷边框）；回应 chip 点击层与 + 钮一律
 //    BearyHit44Button（视觉尺寸不变，只扩热区）。
 // 必须保留的既有成果：94 包主图 9 槽位复用（两页都走槽位，复用即取消在途
 // 下载）；#67 互动就地同步（两套 syncInteraction 均保留，成功与失败路径不再
 // reload 换 cell）；#70 Profile 引用缩略图池化（已下沉到 BearyQuoteCardView
 // 内置 thumbPool）；69 批天气 Lottie 管控（本 cell 只用静态天气图标，不碰
-// 播放器）、点赞先行反馈口径与 pre-unlike/收藏先行例外（只搬运、不改语义）。
+// 播放器）、回应先行反馈口径（只搬运、不改语义）。
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
 /// 卡片模式：feed = 首页（广场），profile = 个人主页（三页签）。
@@ -48,22 +44,19 @@ class BearyDiaryCardCell: UITableViewCell {
     var onQuoteSelected: ((String) -> Void)?
     /// 标签完整版（2026-11-18）：卡片上标签 chip 点按，传标签原文；容器推聚合页。
     var onTagTapped: ((String) -> Void)?
-    /// 点赞成功后回传（控制器用 applyInteraction 同步模型并刷新该行）。
-    var onInteractionChanged: ((String, Int?, Bool?) -> Void)?
     /// 回应成功后回传聚合 emotes（控制器走现有 applyInteraction 只刷该行）。
     var onEmoteChanged: ((String, [EmoteCount]?) -> Void)?
     /// 回应行 + 号被点时转发（控制器弹出统一回应 Sheet）。
     var onEmoteAddRequested: (() -> Void)?
     var onRequireLogin: (() -> Void)?
-    var onActionFailed: (() -> Void)?
-    /// 回应失败后回传（控制器弹 toast；点赞/收藏失败仍走 onActionFailed 的 alert，不混用）。
+    /// 回应失败后回传（控制器弹 toast）。
     var onEmoteFailed: (() -> Void)?
     /// 卡片菜单举报：仅他人公开卡出现，控制器走 BearyReportFlow。
     /// 2026-12-06 本地优先收窄：举报已死；本属性只留作容器接线口，卡片内不触发。
     var onReportRequested: ((Entry) -> Void)?
     /// 2026-10-31 卡片 ⋯ 菜单（时间线风格）：控制器弹 actionSheet，管理类操作
-    /// （编辑／删除）走 onContextMenuEdit／onContextMenuDelete 同一路；点赞／收藏是互动，
-    /// 仍留在底部操作行，不进菜单。2026-12-06 本地优先收窄：修改权限与举报已死，
+    /// （编辑／删除）走 onContextMenuEdit／onContextMenuDelete 同一路；收藏是互动，
+    /// 进 ⋯ 菜单（2026-12-10 Li 定：收藏不做可见钮，只进菜单）。2026-12-06 本地优先收窄：修改权限与举报已死，
     /// 各容器接线随其收窄支清理。
     var onMoreRequested: ((Entry, UIView) -> Void)?
     /// 点头像或作者名：打开作者主页。
@@ -86,7 +79,6 @@ class BearyDiaryCardCell: UITableViewCell {
 
     // MARK: 个人主页模式回调（cell 只转发，API 归控制器）
 
-    var onLike: (() -> Void)?
     var onEmoteTap: ((String) -> Void)?
     var onEmoteAdd: (() -> Void)?
     var onQuoteTap: (() -> Void)?
@@ -128,21 +120,6 @@ class BearyDiaryCardCell: UITableViewCell {
     let bodyGIFOverlay = BearyInlineGIFOverlay()
     let titleGIFOverlay = BearyInlineGIFOverlay()
     var isExpanded = false
-    /// 快连点代次（首页模式，2026-10-29 及时性口径）：点按不再锁按钮丢点按，
-    /// 每次点按代次 +1 并立即按本次点按态渲染；在途回包代次落后于最新代次时
-    /// 直接丢弃，不得覆盖更新的点按态；个人主页模式由控制器持代次，cell 不用。
-    /// 最后服务端确认态（首页模式，共享协议，见 BearyNativeCommon.BearyConfirmedState）：
-    /// configure 与服务端同步（syncInteraction）时刷新；最新请求失败时回滚到这里，不回滚到中间态。
-    var likeState = BearyConfirmedState(confirmed: BearyLikeState(liked: false, count: 0))
-    /// 点赞／收藏串行（数据同步审阅 #4，详情页 submitLike 同款）：一次只发
-    /// 一个写请求；在途点按只记最新意图（带 entryId，复用换条后旧意图不补发），
-    /// 回包后按最新意图补发一次，抵消时不发。
-    var likeInFlight = false
-    var pendingLikeTarget: (entryId: String, target: Bool)?
-    /// 跟手批：按下已给过视觉预态（预取消赞），抬起确认时不再重播。
-    var likePressPreviewActive = false
-    /// 点赞钮显式宽约束：见 updateLikeButton / applyLikeButtonState 的宽度算法。
-    var likeButtonWidthConstraint: NSLayoutConstraint?
     /// 折叠溢出判定缓存（首页模式 nil = 未测）：实测超 6 行才溢出（展示审计 G4-07，300 字门槛已去掉）。
     var foldOverflow: Bool?
     /// 80 包 B12：折叠实测缓存（entryId + 宽度 + 字号 16 + 字号类别 + 字数 + 文本哈希），
@@ -236,14 +213,9 @@ class BearyDiaryCardCell: UITableViewCell {
     /// configure 时记下，供 setFoldDisplay 就地切换显示用，不再每次重算。
     var foldApplies = false
     /// 就地同步用已显示态（个人主页模式；configure 写入、syncInteraction 维护）：
-    /// 点赞数、收藏态、回应行显示签名，供判等与失败复原用，不另建模型副本。
-    var cellLikedByMe = false
-    var cellLikeCount = 0
-    /// 个人页控制器快连点时读取可见行最新点按态（不依赖 configure 时捕获的旧 entry；
-    /// cellLikedByMe/cellLikeCount 由就地同步维护，恒等于最后一次点按态）。
-    var profileLikeState: (liked: Bool, count: Int) { (cellLikedByMe, cellLikeCount) }
+    /// 回应行显示签名，供判等用，不另建模型副本。
     /// 个人页控制器读行内最新先行回应态（快连点下控制器收到的 entry 形参是
-    /// configure 时的旧快照，方向须按本值算；点赞同款 profileLikeState 口径）。
+    /// configure 时的旧快照，方向须按本值算）。
     var profileEmoteState: [EmoteCount] { currentEntry?.emotes ?? [] }
     var cellEmoteSignature = ""
     /// 回应行签名守卫有效标记：仅 renderEmotes 完成一次拆建后才置真，
@@ -383,7 +355,7 @@ class BearyDiaryCardCell: UITableViewCell {
         return st
     }()
 
-    /// 标签完整版（2026-11-18）：标签 chips 横向滚动行（位置行之后、操作行
+    /// 标签完整版（2026-11-18）：标签 chips 横向滚动行（位置行之后、回应行
     /// 之前）。横向滚动不换行：标签多时向右滑看全，不撑高卡片；行高固定 28，
     /// chip 高 28、圆角 14，点按走 onTagTapped。无标签时整行隐藏、不占位。
     lazy var tagsStack: UIStackView = {
@@ -634,23 +606,6 @@ class BearyDiaryCardCell: UITableViewCell {
         return st
     }()
 
-    lazy var likeButton: UIButton = {
-        let btn = BearyHit44Button(type: .system)
-        btn.translatesAutoresizingMaskIntoConstraints = false
-        btn.titleLabel?.font = BearyDynamicType.tabularDigitsFont(ofSize: 14)
-        btn.titleLabel?.adjustsFontForContentSizeCategory = true
-        btn.contentEdgeInsets = UIEdgeInsets.zero
-        btn.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
-        btn.addTarget(self, action: #selector(likeButtonTapped), for: .touchUpInside)
-        btn.addTarget(self, action: #selector(iconTouchDown(_:)), for: .touchDown)
-        btn.addTarget(self, action: #selector(iconTouchUp(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
-        // 跟手批：按下即预览、抬起在外/滚动取消即复原（API 只在抬起确认时发）。
-        btn.addTarget(self, action: #selector(likePressDown), for: .touchDown)
-        btn.addTarget(self, action: #selector(likePressCancelled), for: [.touchUpOutside, .touchCancel])
-        return btn
-    }()
-
-
     // MARK: 回应行（网页 .emote-row 口径：chip + 行末 + 钮，自动换行；两页统一流式）
 
     let emoteFlowView: BearyEmoteFlowView = {
@@ -667,8 +622,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 2026-10-31 卡片 ⋯ 菜单钮（时间线风格）：官方 icon_more 横向三点 21pt 灰色、
     /// 28×28 帧（BearyHit44Button 扩后热区仍 44），挂 contentView 右上角、对齐标题行；
     /// 本人卡与他人公开卡均显（本人：编辑／删除；他人：举报），其余藏。
-    /// 标题行末的 titleMoreSpacer（28 宽 + 8 间距）给 ⋯ 留位，头行右缩进恒 −16，
-    /// 操作行不再随本人／他人左移（旧小地球 −52 口径随本批废止）。
+    /// 标题行末的 titleMoreSpacer（28 宽 + 8 间距）给 ⋯ 留位，头行右缩进恒 −16。
     lazy var moreButton: UIButton = {
         let btn = BearyHit44Button(type: .custom)
         btn.translatesAutoresizingMaskIntoConstraints = false
@@ -693,35 +647,9 @@ class BearyDiaryCardCell: UITableViewCell {
         return lb
     }()
 
-    lazy var actionStack: BearyActionStackView = {
-        // 收藏挪到点赞右边当邻居：点赞留左，收藏紧邻其右。
-        // 顺序 [点赞， 收藏， spacer]。
-        // 中部 spacer（最低 hugging / 最低抗压）吸掉全部剩余宽度，分享位置一字不动。
-        // 两模式共用同一 actionStack（广场 .feed / 个人页 .profile 均走此栈），改一处
-        // 即全覆盖，无分叉面。
-        // 点赞—收藏间距单独 BearySpace.xxl（24，规范 §3）：栈 spacing 仍 16，
-        // 落在收藏—spacer 与 spacer—分享之间，被 spacer 宽度吸收。24 不是
-        // 16：两钮框均为 24，BearyHit44Button 各向外扩 (44-24)/2 = 10，
-        // 间距 16 时两 44pt 热区重叠 10+10-16 = 4pt；间距 24 时留
-        // 24-10-10 = 4pt 间隙、严格不交。点赞有数时框更宽、外扩更小、间隙
-        // 更大，最坏情况即 0 赞图标-only。视觉尺寸不动：收藏仍 21 视觉、
-        // 24 框，行尾右沿仍钉在右列右缘。
-        // 操作行只剩点赞一钮，后接 spacer 吸掉剩余宽度。
-        let actionSpacer = UIView()
-        actionSpacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
-        actionSpacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
-        let st = BearyActionStackView(arrangedSubviews: [likeButton, actionSpacer])
-        st.translatesAutoresizingMaskIntoConstraints = false
-        st.axis = .horizontal
-        st.spacing = 16
-        st.setCustomSpacing(BearySpace.xxl, after: likeButton)
-        st.alignment = .center
-        return st
-    }()
-
-    /// 展示审计 G1-07：卡内游客提示整行已删（原「登录后可点赞、回应、收藏 ›」
-    /// 44 高一行，游客展开态替掉操作行＋回应行）。游客点按操作时各操作
-    /// 本身走 onRequireLogin 弹登录门，提示行重复，故整删；操作行与回应行
+    /// 展示审计 G1-07：卡内游客提示整行已删（原「登录后可回应、收藏 ›」
+    /// 44 高一行，游客展开态替掉回应行）。游客点按操作时各操作
+    /// 本身走 onRequireLogin 弹登录门，提示行重复，故整删；回应行
     /// 在游客态下也正常显示（点按即弹登录门）。
     /// 注意：该行实为个人主页展开游客态才出，Feed 的 configure 从不碰它——
     /// 审计写的“首页广场卡片”位置有误，改法不变。
@@ -740,12 +668,12 @@ class BearyDiaryCardCell: UITableViewCell {
     }()
 
     /// 正文栈（2026-11-05 日记布局统一）：折叠正文、图片条、引用卡、位置行、
-    /// 操作行、回应行一律全宽——左缘与内容左缘齐平（16），不再缩进
+    /// 回应行一律全宽——左缘与内容左缘齐平（16），不再缩进
     /// 到昵称位置；顶缘取头像底与头行底较大者 + 间距（见 setupConstraints）。
     /// 标题已移到头行栈作者行上方（展示审计 G4-10），不在此栈。
     lazy var bodyStack: BearyPassThroughStackView = {
         quoteView.translatesAutoresizingMaskIntoConstraints = false
-        let st = BearyPassThroughStackView(arrangedSubviews: [contentLabel, foldButton, videoPlayerView, imagesScrollView, carouselDotsView, inlineGridView, quoteView, locationStack, tagsScrollView, actionStack, emoteFlowView])
+        let st = BearyPassThroughStackView(arrangedSubviews: [contentLabel, foldButton, videoPlayerView, imagesScrollView, carouselDotsView, inlineGridView, quoteView, locationStack, tagsScrollView, emoteFlowView])
         // 清单 18：中间栈透传回应行扩后热区（只认 emoteFlowView 内钮，其他行不动）。
         st.passThroughRoot = emoteFlowView
         st.translatesAutoresizingMaskIntoConstraints = false
@@ -980,25 +908,17 @@ class BearyDiaryCardCell: UITableViewCell {
         videoPlayerView.clear()
         onImageTapped = nil
         onQuoteSelected = nil
-        onInteractionChanged = nil
         onEmoteChanged = nil
         onEmoteAddRequested = nil
         onRequireLogin = nil
-        onActionFailed = nil
         onMoreRequested = nil
         onReportRequested = nil
         onAuthorTapped = nil
         onNeedsRowReload = nil
         onNeedsFoldAnimation = nil
         onNeedsEmoteRowAnimation = nil
-        // fixall-cell 6-12：复用时清点赞残留态——爆点微粒层与填充淡入
-        // （0.55s 动画窗口内复用曾使微粒串位到新篇按钮上）。
-        BearyIconMotion.clearLikeBurst(on: likeButton)
-        BearyIconMotion.clearFillFade(on: likeButton)
-        BearyBurstParticles.clear(from: likeButton)
         onContextMenuEdit = nil
         onContextMenuDelete = nil
-        onLike = nil
         onEmoteTap = nil
         onEmoteAdd = nil
         onQuoteTap = nil
@@ -1013,12 +933,8 @@ class BearyDiaryCardCell: UITableViewCell {
         bodyGIFOverlay.clear()
         titleGIFOverlay.clear()
         isExpanded = false
-        likeState.reset(to: BearyLikeState(liked: false, count: 0))
-        likePressPreviewActive = false
         foldOverflow = nil
         foldApplies = false
-        cellLikedByMe = false
-        cellLikeCount = 0
         cellEmoteSignature = ""
         cellEmoteSignatureValid = false
         profileDisabled = false
@@ -1049,16 +965,11 @@ class BearyDiaryCardCell: UITableViewCell {
             sub.removeFromSuperview()
         }
         emoteRowHeightConstraint?.constant = 0
-        likeButton.setTitle(nil, for: .normal)
         moreButton.isHidden = true
         titleMoreSpacer.isHidden = true
         headerStackTrailingConstraint?.constant = -16
-        // 游客态复位：操作行与回应行默认显（G1-07 提示条已删，游客点按操作即弹登录门）。
-        actionStack.isHidden = false
+        // 游客态复位：回应行默认显（G1-07 提示条已删，游客点按操作即弹登录门）。
         emoteFlowView.isHidden = false
-        likeButtonWidthConstraint?.constant = 24
-        likeButton.isEnabled = true
-        likeButton.imageView?.transform = .identity
         avatarImageView.bearySetImage(url: nil, placeholder: nil)
         avatarInitialLabel.text = nil
         avatarRetryButton.isHidden = true
@@ -1312,9 +1223,8 @@ extension BearyDiaryCardCell {
         }
         if hasQuote { height += 72 + 12 }                                // 引用卡（近似）+ 间距
         if hasLocation { height += 18 + 14 }                             // 位置行 + 间距
-        if hasTags { height += 28 + 14 }                                 // 标签行 28 + 标签行→操作行间距 14
-        height += 24   // 操作行（图标 24）
-        if hasEmotes { height += 12 + 30 }                               // 回应行（近似）+ 间距
+        if hasTags { height += 28 + 14 }                                 // 标签行 28 + 标签行→回应行间距 14
+        if hasEmotes { height += 30 }                                     // 回应行（近似）
         height += 18   // 底线 17 + 1
         return height
     }

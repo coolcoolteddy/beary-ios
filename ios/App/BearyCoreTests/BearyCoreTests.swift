@@ -52,7 +52,7 @@ final class BearyDecodingTests: XCTestCase {
         "images":["img1.jpg"],"img_dims":{"img1.jpg":[1200,900]},"weather":"sunny",
         "quote_id":null,"quote":null,"created_at":1761000000000,"publish_at":1761604800000,
         "edit_deadline":1761000900000,"is_public":true,"is_locked":true,"is_mine":false,
-        "like_count":5,"liked_by_me":true,"bookmarked_by_me":false,"recipient_id":null,
+        "bookmarked_by_me":false,"recipient_id":null,
         "recipient_name":null,"emotes":[{"emote":"love","count":2,"mine":true}]}
         """
         let e = try bearyDecoder().decode(Entry.self, from: Data(json.utf8))
@@ -60,8 +60,6 @@ final class BearyDecodingTests: XCTestCase {
         XCTAssertEqual(e.authorId, 27)
         XCTAssertEqual(e.images, ["img1.jpg"])
         XCTAssertEqual(e.imgDims?["img1.jpg"], [1200, 900])
-        XCTAssertEqual(e.likeCount, 5)
-        XCTAssertEqual(e.likedByMe, true)
         XCTAssertEqual(e.emotes?.first?.emote, "love")
         XCTAssertEqual(e.emotes?.first?.mine, true)
     }
@@ -70,11 +68,10 @@ final class BearyDecodingTests: XCTestCase {
         // 搜索返回的瘦条目只有 9 个字段，解码不能因为缺字段而失败
         let json = """
         {"id":"b_s1","content":"带猫的一天","images":[],"created_at":1761000000000,
-        "author_id":1,"author_name":"Teddy","author_avatar":null,"like_count":3}
+        "author_id":1,"author_name":"Teddy","author_avatar":null}
         """
         let e = try bearyDecoder().decode(Entry.self, from: Data(json.utf8))
         XCTAssertEqual(e.id, "b_s1")
-        XCTAssertEqual(e.likeCount, 3)
         XCTAssertNil(e.publishAt)
     }
 

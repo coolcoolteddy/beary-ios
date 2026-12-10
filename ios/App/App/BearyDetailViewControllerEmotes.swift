@@ -238,8 +238,7 @@ extension BearyDetailViewController {
 
     /// 选回应（chip 点按取下／picker 选定贴上共用）：先行增量 → POST → 成功对齐服务端值，
     /// 失败回滚＋拒绝动效；未登录走登录提示（先行态复原）。
-    /// 点赞串行同款：写请求一次只发一个，在途点按只记最新意图，回包后按最新意图补发。
-    /// 串行提交（点赞 submitLike 同款）：每次点按都立即按本次点按后的态渲染，
+    /// 串行提交：写请求一次只发一个，每次点按都立即按本次点按后的态渲染，
     /// 在途点按只记最新意图，回包后按意图补发；过期回包丢弃。
     func chooseEmote(key: String) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
@@ -251,7 +250,6 @@ extension BearyDetailViewController {
         let optimistic = BearyEmoteOrder.delta(entry.emotes ?? [], key: key, added: !mine)
         entry.emotes = optimistic
         renderEmotes()
-        refreshActionRow()
         switch emoteSubmitter.tap(key: key, displayedMine: mine) {
         case .send(let seq, let sendKey, _):
             submitEmote(entryId: entryId, key: sendKey, seq: seq)
@@ -281,23 +279,19 @@ extension BearyDetailViewController {
                         self.entry.emotes = merged
                         self.renderEmotes()
                     }
-                    self.refreshActionRow()
                 case .failed(let unauthorized):
                     // 失败只丢弃本次请求的意图：后来的点按意图仍保留，先行态
-                    // 按期望重放（一次渲染），再按最新意图补发（点赞 submitLike 同款）。
+                    // 按期望重放（一次渲染），再按最新意图补发。
                     let restored = self.emoteSubmitter.rollbackList(displayed: self.entry.emotes ?? [])
                     let desired = BearyEmoteOrder.merged(previous: restored, server: self.emoteSubmitter.desiredList())
                     self.entry.emotes = desired
                     self.renderEmotes()
-                    self.refreshActionRow()
                     if unauthorized {
                         self.onRequireLogin?()
                     } else {
-                        // 批 B：旧回应钮已删，拒绝动效落在行末 + 钮（无 + 钮时落赞钮）。
+                        // 批 B：旧回应钮已删，拒绝动效落在行末 + 钮；无 + 钮时不另找落点（toast 仍给反馈）。
                         if let add = self.emoteAddButton {
                             self.playDenyShake(on: add)
-                        } else {
-                            self.playDenyShake(on: self.likeButton)
                         }
                         BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
                     }

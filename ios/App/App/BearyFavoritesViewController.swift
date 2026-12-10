@@ -1,0 +1,329 @@
+import UIKit
+
+// ===== 收藏列表页（2026-12-10 Li 定）=====
+// 整理抽屉「收藏」行的落点：列出收藏的日记（书签，纯本地 UserDefaults，
+// 按收藏时间倒序），每篇点按进详情；取消收藏后该篇从列表消失。
+// 视觉复用暗格页（BearyArchivedViewController）：同款顶栏（返回钮＋标题）、
+// 同款 surface1 卡片行（摘要＋写于日期）、同款 BearyStateView 空态、
+// 同款列宽（宽 ≥821 取 600 居中、其余全宽减 32）。不另造一套视觉。
+// 数据走本地：BearyBookmarkStore.bookmarkedEntryIds 取收藏顺序，
+// BearyEntrySyncStore.loadEntries(accountId:byIds:) 按 id 取回 Entry
+// （失败回落 loadReadableEntries）；不发网络请求，离线也能看。
+// 行上不加取消收藏按钮（取消收藏走各页 ⋯ 菜单）；不走 Face ID 门；
+// 游客用 -1 桶（与本地同步桶一致）；viewWillAppear 重读＋监听收藏变更通知。
+// 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
+
+final class BearyFavoritesViewController: UIViewController {
+
+    // MARK: - 对外 API（调用方按此接线，勿改名）
+
+    /// 关闭钮回调；为 nil 时点按走默认 dismiss，不留无出口页（回收站同口径）。
+    var onClose: (() -> Void)?
+    /// 行点按开详情（容器 presentDetail，走本地 Entry，离线可用）。
+    var onOpenEntry: ((Entry) -> Void)?
+
+    // MARK: - 状态
+
+    private var favoriteEntries: [Entry] = []
+    private var favoritesLoading = false
+    private var rowViewsByIdentifier: [String: UIView] = [:]
+    /// 行摘要内联 GIF 覆盖层（卡片同款）：按行视图登记，行移除时一并清理。
+    private var rowGIFOverlays: [ObjectIdentifier: BearyInlineGIFOverlay] = [:]
+    private var favoritesColWidthConstraint: NSLayoutConstraint?
+
+    // MARK: - 视图
+
+    private let scrollView = UIScrollView()
+    private let contentWrap = UIView()
+    private let contentStack = UIStackView()
+    private let headerRow = UIStackView()
+    private let titleLabel = UILabel()
+    private let closeButton = BearyHit44Button(type: .custom)
+    private let listStack = UIStackView()
+    private let emptyStateView = BearyStateView()
+    private let emptyTopSpacer = UIView()
+
+    // MARK: - 生命周期
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BearyColors.bg
+        buildViews()
+        buildConstraints()
+        NotificationCenter.default.addObserver(self, selector: #selector(handleBookmarksChanged), name: .bearyBookmarksChanged, object: nil)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self, name: .bearyBookmarksChanged, object: nil)
+    }
+
+    /// 收藏变更（任一页 ⋯ 菜单切了收藏态）即重读，取消收藏的篇即时从列表消失。
+    @objc private func handleBookmarksChanged() {
+        loadFavorites()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        closeButton.isHidden = false
+        loadFavorites()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateColumnWidth()
+        for overlay in rowGIFOverlays.values { overlay.update() }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // CGColor 只在赋值时解析一次：深浅切换时重刷行框（暗格页同口径）。
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            for rowView in rowViewsByIdentifier.values {
+                rowView.layer.bearyDynamicBorderColor = BearyColors.line
+            }
+        }
+    }
+
+    // MARK: - 视图搭建
+
+    private func buildViews() {
+        scrollView.delaysContentTouches = false
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        contentWrap.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.axis = .vertical
+        contentStack.spacing = 0
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+
+        headerRow.axis = .horizontal
+        headerRow.alignment = .center
+        headerRow.spacing = BearySpace.sm
+        titleLabel.text = NSLocalizedString("drawer.favorites", comment: "")
+        titleLabel.font = BearyDynamicType.pageTitleFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        closeButton.isHidden = false
+        // 全站返回钮统一共享件规格——裸 chevron（icon_back 24pt、墨色、44×44，
+        // 无灰圆底；暗格页同款，资产缺失时补文字回退，不留空白热区）。
+        if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 24) {
+            closeButton.setImage(backImage, for: .normal)
+        } else {
+            closeButton.setTitle(NSLocalizedString("topbar.back", comment: ""), for: .normal)
+            closeButton.setTitleColor(BearyColors.ink, for: .normal)
+            closeButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+            closeButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        }
+        closeButton.tintColor = BearyColors.ink
+        closeButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
+        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        closeButton.bearyAddPressFeedback()
+
+        listStack.axis = .vertical
+        listStack.spacing = BearySpace.sm
+        listStack.translatesAutoresizingMaskIntoConstraints = false
+
+        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+        emptyStateView.configure(kind: .empty, title: BearyRepeatedCopy.emptyNoSavedEntries, subtitle: nil, iconName: "icon_bookmark", actionTitle: nil)
+        emptyStateView.isHidden = true
+
+        view.addSubview(scrollView)
+        scrollView.addSubview(contentWrap)
+        contentWrap.addSubview(contentStack)
+        let headerSpacer = UIView()
+        headerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        headerRow.addArrangedSubview(closeButton)
+        headerRow.addArrangedSubview(titleLabel)
+        headerRow.addArrangedSubview(headerSpacer)
+        contentStack.addArrangedSubview(headerRow)
+        contentStack.addArrangedSubview(listStack)
+        emptyTopSpacer.backgroundColor = .clear
+        emptyTopSpacer.translatesAutoresizingMaskIntoConstraints = false
+        emptyTopSpacer.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        emptyTopSpacer.isHidden = true
+        contentStack.addArrangedSubview(emptyTopSpacer)
+        contentStack.addArrangedSubview(emptyStateView)
+        contentStack.setCustomSpacing(BearySpace.xs, after: headerRow)
+        contentStack.setCustomSpacing(BearySpace.sm, after: listStack)
+    }
+
+    private func buildConstraints() {
+        closeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        closeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        headerRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        // 列宽 = 全宽减 32（两侧各 16），宽 ≥821 时取 600 居中；值由 updateColumnWidth
+        // 在 viewDidLayoutSubviews 里按 bounds 直派（必需约束，回收站／设置页同款）。
+        let favoritesColWidth = contentStack.widthAnchor.constraint(equalTo: contentWrap.widthAnchor, constant: -32)
+        favoritesColWidthConstraint = favoritesColWidth
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            contentWrap.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            contentWrap.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            contentWrap.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            contentWrap.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            contentWrap.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            contentStack.topAnchor.constraint(equalTo: contentWrap.topAnchor, constant: 0),
+            contentStack.bottomAnchor.constraint(equalTo: contentWrap.bottomAnchor, constant: -16),
+            contentStack.centerXAnchor.constraint(equalTo: contentWrap.centerXAnchor),
+            favoritesColWidth,
+            contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: contentWrap.leadingAnchor, constant: 16),
+            contentStack.trailingAnchor.constraint(lessThanOrEqualTo: contentWrap.trailingAnchor, constant: -16),
+        ])
+    }
+
+    /// 列宽直派：仅 iPad 且宽 ≥821 取 600 居中、其余取全宽减 32（回收站同款）。
+    private func updateColumnWidth() {
+        guard let widthConstraint = favoritesColWidthConstraint else { return }
+        let boundsWidth = view.bounds.width
+        guard boundsWidth > 0 else { return }
+        let constant: CGFloat = BearyDesktop.isWide(boundsWidth) ? 600 - boundsWidth : -32
+        if widthConstraint.constant != constant {
+            widthConstraint.constant = constant
+        }
+    }
+
+    // MARK: - 交互
+
+    @objc private func closeTapped() {
+        if let handler = onClose {
+            handler()
+        } else {
+            dismiss(animated: UIAccessibility.isReduceMotionEnabled == false, completion: nil)
+        }
+    }
+
+    // MARK: - 加载
+
+    /// 读本地收藏（同步读盘，放后台队列；游客用 -1 桶，删篇后 id 取不到即略过）。
+    private func loadFavorites() {
+        guard !favoritesLoading else { return }
+        let accountId = BearyBookmarkStore.accountId
+        let orderedIds = BearyBookmarkStore.bookmarkedEntryIds(accountId: accountId)
+        guard !orderedIds.isEmpty else {
+            favoriteEntries = []
+            renderList()
+            return
+        }
+        favoritesLoading = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let idSet = Set(orderedIds)
+            let loaded = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: idSet)
+                ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: idSet)
+                ?? []
+            // loadEntries 不保证顺序：按收藏时间倒序（bookmarkedEntryIds 的顺序）重排。
+            var byId: [String: Entry] = [:]
+            for entry in loaded {
+                if let entryId = entry.id { byId[entryId] = entry }
+            }
+            let ordered = orderedIds.compactMap { byId[$0] }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.favoritesLoading = false
+                self.favoriteEntries = ordered
+                self.renderList()
+            }
+        }
+    }
+
+    private func renderList() {
+        for rowView in listStack.arrangedSubviews {
+            listStack.removeArrangedSubview(rowView)
+            rowView.removeFromSuperview()
+        }
+        rowViewsByIdentifier.removeAll()
+        rowGIFOverlays.removeAll()
+        for entry in favoriteEntries {
+            guard let rowView = makeRowView(entry: entry) else { continue }
+            listStack.addArrangedSubview(rowView)
+        }
+        let hasItems = !favoriteEntries.isEmpty
+        listStack.isHidden = !hasItems
+        emptyStateView.isHidden = hasItems
+        emptyTopSpacer.isHidden = hasItems
+    }
+
+    /// 行卡片（暗格页 makeRowView 同款结构：摘要＋写于日期；无操作钮行，
+    /// 取消收藏走各页 ⋯ 菜单，不在行上放按钮）。
+    private func makeRowView(entry: Entry) -> UIView? {
+        guard let entryId = entry.id, !entryId.isEmpty else { return nil }
+        let rowView = UIView()
+        rowView.backgroundColor = BearyColors.surface1
+        rowView.layer.borderWidth = 0
+        rowView.layer.bearyDynamicBorderColor = BearyColors.line
+        rowView.layer.cornerRadius = BearyCorners.single
+        rowView.translatesAutoresizingMaskIntoConstraints = false
+
+        let innerStack = UIStackView()
+        innerStack.axis = .vertical
+        innerStack.spacing = 0
+        innerStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let summaryLabel = UILabel()
+        summaryLabel.numberOfLines = 2
+        summaryLabel.font = BearyDynamicType.diaryBodyFont()
+        summaryLabel.adjustsFontForContentSizeCategory = true
+        summaryLabel.textColor = BearyColors.ink
+        summaryLabel.lineBreakMode = .byCharWrapping
+        let summaryStyle = NSMutableParagraphStyle()
+        summaryStyle.lineHeightMultiple = 1.6
+        summaryStyle.lineBreakMode = .byCharWrapping
+        summaryLabel.attributedText = BearyText.inlineAttributedText(from: favoritesSummary(entry), font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: summaryStyle, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images ?? [])
+        let gifOverlay = BearyInlineGIFOverlay()
+        gifOverlay.attach(to: summaryLabel, gifKeys: entry.images ?? [])
+        rowGIFOverlays[ObjectIdentifier(rowView)] = gifOverlay
+
+        let metaLabel = UILabel()
+        metaLabel.numberOfLines = 0
+        metaLabel.font = BearyDynamicType.secondaryFont()
+        metaLabel.adjustsFontForContentSizeCategory = true
+        metaLabel.textColor = BearyColors.gray
+        metaLabel.text = favoritesMetaLine(entry: entry)
+
+        innerStack.addArrangedSubview(summaryLabel)
+        innerStack.addArrangedSubview(metaLabel)
+        innerStack.setCustomSpacing(BearySpace.xs, after: summaryLabel)
+        rowView.addSubview(innerStack)
+        NSLayoutConstraint.activate([
+            innerStack.topAnchor.constraint(equalTo: rowView.topAnchor, constant: BearySpace.md),
+            innerStack.bottomAnchor.constraint(equalTo: rowView.bottomAnchor, constant: -BearySpace.md),
+            innerStack.leadingAnchor.constraint(equalTo: rowView.leadingAnchor, constant: BearySpace.lg),
+            innerStack.trailingAnchor.constraint(equalTo: rowView.trailingAnchor, constant: -BearySpace.lg),
+        ])
+        rowViewsByIdentifier[entryId] = rowView
+        // 行点按开详情（容器 presentDetail，走本地 Entry，离线可用）。
+        let tap = UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:)))
+        rowView.addGestureRecognizer(tap)
+        return rowView
+    }
+
+    @objc private func rowTapped(_ gesture: UITapGestureRecognizer) {
+        guard let rowView = gesture.view,
+              let entryId = rowViewsByIdentifier.first(where: { $0.value === rowView })?.key,
+              let entry = favoriteEntries.first(where: { $0.id == entryId }) else { return }
+        onOpenEntry?(entry)
+    }
+
+    /// 行摘要（暗格页 archivedSummary 同款：标题优先 → 正文 → 图片数 → 无文字）。
+    private func favoritesSummary(_ entry: Entry) -> String {
+        let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty { return title }
+        let body = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !body.isEmpty { return body }
+        if let count = entry.images?.count, count > 0 {
+            return String(format: NSLocalizedString("diary.images_count", comment: ""), "\(count)")
+        }
+        return NSLocalizedString("diary.no_text", comment: "")
+    }
+
+    /// 行 meta：写于绝对日期（暗格页 archivedMetaLine 同款：同年 M/d、跨年带年，
+    /// 按篇时区；2026-11-30 Li 定广场外一律绝对日期）。
+    private func favoritesMetaLine(entry: Entry) -> String {
+        guard let createdAt = entry.createdAt else {
+            return String(format: NSLocalizedString("trash.meta.created", comment: ""), "—")
+        }
+        let date = Date(millisecondsSince1970: createdAt)
+        let label = BearyLocalizedDate.slashDateString(from: date, timeZone: entry.diaryTimeZone)
+        return String(format: NSLocalizedString("trash.meta.created", comment: ""), label)
+    }
+}

@@ -584,14 +584,6 @@ final class BearyTagEntriesViewController: UIViewController {
         }
     }
 
-    /// 卡片互动失败与首页同款：确认弹窗「操作失败，请重试」。
-    private func presentActionFailedAlert() {
-        if presentedViewController != nil { return }
-        BearyConfirmSheet.show(from: self, title: "", message: BearyRepeatedCopy.operationFailedRetry, actions: [
-            BearyConfirmSheet.Action(title: "确定", style: .default),
-        ])
-    }
-
     /// 引用卡点按：只给引用 id，先拉单篇再进详情；拉失败 toast，不进空详情。
     private func openQuotedEntry(quoteId: String) {
         BearyAPI.shared.fetchEntry(id: quoteId) { [weak self] result in
@@ -617,31 +609,20 @@ final class BearyTagEntriesViewController: UIViewController {
             self?.onOpenEntry?(entry)
         }
         cell.onMoreRequested = { [weak self] _, _ in
-            self?.onOpenEntry?(entry)
-        }
-        cell.onInteractionChanged = { [weak self] changedEntryId, likeCount, likedByMe in
-            guard let self = self,
-                  let index = self.entries.firstIndex(where: { $0.id == changedEntryId }) else { return }
-            // 只写回调中有值的字段（与首页 applyInteraction 同口径）：
-            // 点赞字段为 nil 时不写——全量赋值会把模型 likeCount 清成
-            // nil，滑走再回来 configure 按 ??0 显示，赞数消失。
-            if let v = likeCount { self.entries[index].likeCount = v }
-            if let v = likedByMe { self.entries[index].likedByMe = v }
-            guard let visible = self.tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? BearyDiaryCardCell else { return }
-            visible.syncInteraction(entryId: changedEntryId, likeCount: likeCount, likedByMe: likedByMe, emotes: nil)
+            guard let self = self else { return }
+            BearyConfirmSheet.show(from: self, title: "", message: nil, actions: [
+                BearyBookmarkStore.menuAction(for: entry, in: self),
+            ])
         }
         cell.onEmoteChanged = { [weak self] changedEntryId, emotes in
             guard let self = self,
                   let index = self.entries.firstIndex(where: { $0.id == changedEntryId }),
                   let visible = self.tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? BearyDiaryCardCell else { return }
             self.entries[index].emotes = emotes
-            visible.syncInteraction(entryId: changedEntryId, likeCount: nil, likedByMe: nil, emotes: emotes)
+            visible.syncInteraction(entryId: changedEntryId, emotes: emotes)
         }
         cell.onEmoteAddRequested = { [weak self] in
             self?.onOpenEntry?(entry)
-        }
-        cell.onActionFailed = { [weak self] in
-            self?.presentActionFailedAlert()
         }
         cell.onEmoteFailed = { [weak self] in
             guard let self = self else { return }

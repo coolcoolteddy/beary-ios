@@ -38,11 +38,10 @@ extension BearyDetailViewController {
 
     /// 登录后原页刷新（.bearyUserDidChange）：容器只在用户 id 真变时发
     /// 本通知（重复 /me 不发），到这里即身份已变。⋯ 显隐只认身份不认取数，
-    /// 先立即刷一次（登录瞬间即出现）；点赞／收藏／回应状态须问服务端
-    /// （游客期取到的 likedByMe 全是空），走既有补拉
+    /// 先立即刷一次（登录瞬间即出现）；回应状态须问服务端，走既有补拉
     /// retryFetchDetail——回包经 update(with:) 合并、按阅读锚点恢复位置，
-    /// 操作栏与回应行原位替换，不重开页面、不跳滚动。补拉失败走既有失败态
-    /// （旧内容＋横幅重试），不提前翻操作栏（旧态点按会反向切换）。
+    /// 回应行原位替换，不重开页面、不跳滚动。补拉失败走既有失败态
+    /// （旧内容＋横幅重试）。
     @objc func handleUserChangedNotification() {
         guard isViewLoaded, view.window != nil else { return }
         refreshAuthorActions()

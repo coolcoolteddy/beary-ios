@@ -8,7 +8,7 @@ extension BearyDetailViewController {
     /// @→时间 4、时间→标题 6；头行→正文栈 12（紧贴标题下方，取规范标题→正文档 12；
     /// 2026-12-10 Li 定，时间线同款；原 16 有标题／14 无标题，该槽位改动须走规范同步），由正文栈顶
     /// required ≥ 约束定（见 buildLayout）；
-    /// 正文→图片 14、图片→引用 12、引用→定位 12、定位→标签 12、标签→操作行 14、操作行→回应行 12；
+    /// 正文→图片 14、图片→引用 12、引用→定位 12、定位→标签 12、标签→回应行 14；
     /// 批 E 位置行插在引用卡与操作行之间（无位置时整组隐藏、不留空行）；
     /// 头行顶：@ 行藏时 16、显时 17。
     func updateDiaryStackSpacing() {
@@ -51,10 +51,8 @@ extension BearyDetailViewController {
         bodyStack.setCustomSpacing(12, after: voicePlayerView)
         bodyStack.setCustomSpacing(12, after: inlineGridView)
         bodyStack.setCustomSpacing(12, after: quoteView)
-        // 定位→标签行 12、标签行→操作行 14（卡片同款对照表；任一行隐藏时栈自动忽略间距）。
+        // 定位→标签行 12、标签行→回应行 14（卡片同款对照表；任一行隐藏时栈自动忽略间距）。
         bodyStack.setCustomSpacing(12, after: detailLocationStack)
-        // 操作行→回应行 12（ChatGPT 间距跟进，#904 为 10）。
-        bodyStack.setCustomSpacing(12, after: actionStack)
         // 回应行→评论区 20（评论区仅作者本人可见，藏时栈自动压零）。
         bodyStack.setCustomSpacing(BearySpace.xl, after: emoteFlowView)
     }

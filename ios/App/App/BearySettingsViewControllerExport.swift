@@ -520,8 +520,6 @@ extension BearySettingsViewController {
         if let value = BearyAccountText.isoString(ms: entry.publishAt) { dict["publish_at"] = value }
         if let value = BearyAccountText.isoString(ms: entry.editDeadline) { dict["edit_deadline"] = value }
         if let value = entry.isPublic { dict["is_public"] = value }
-        if let value = entry.likeCount { dict["like_count"] = value }
-        if let value = entry.likedByMe { dict["liked_by_me"] = value }
         if let emotes = entry.emotes {
             dict["emotes"] = emotes.map { item -> [String: Any] in
                 var emoteDict: [String: Any] = [:]

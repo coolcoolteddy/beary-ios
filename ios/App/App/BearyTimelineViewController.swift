@@ -7,7 +7,7 @@ import UIKit
 //   游标 before=created_at（毫秒）+ before_id=entry.id；服务端排序 created_at DESC, id DESC；
 //   响应含 entries、trash_count、tl_counts{total, priv, pub, next_pub}；单条 is_public = now >= publish_at。
 //   首屏另带 slim=1（后端 patch 未上线前服务端忽略该参数、回包不变；上线后仅裁
-//   卡片不渲染的死字段 author_cover/recipient_*/publish_pending_until，计数 likeCount、
+//   卡片不渲染的死字段 author_cover/recipient_*/publish_pending_until，
 //   回应 emotes、引用 quote、图片 images+imgDims 等卡片渲染字段一律保留，首帧不缺块、不补布局）。
 // - 日历：GET /beary/api/calendar?month=YYYY-MM（仅本人、需登录），按 created_at 北京日界
 //   聚合 days{日: {pub, priv}} + month_total + streak（今天没写则从昨天往前连续计数）。
@@ -47,8 +47,8 @@ class BearyTimelineViewController: UIViewController {
     var onDeleteEntry: ((Entry) -> Void)?
     var onQuoteEntry: ((String) -> Void)?
     /// TL-9 详情同款口径：时间线行互动字段在刷新后发生变化时通知容器
-    /// （id、点赞数、是否已赞、小熊回应列表）。容器接线由总协调收尾。
-    var onInteractionChanged: ((String, Int?, Bool?, [EmoteCount]?) -> Void)?
+    /// （id、小熊回应列表）。容器接线由总协调收尾。
+    var onInteractionChanged: ((String, [EmoteCount]?) -> Void)?
 
     enum LoadState {
         case idle

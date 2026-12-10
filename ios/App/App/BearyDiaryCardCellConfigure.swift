@@ -20,8 +20,6 @@ extension BearyDiaryCardCell {
         } else {
             emoteSubmitter.sync(baseline: entry.emotes ?? [])
         }
-        // 快连点确认态初值：configure 的 entry 来自服务端数据，即确认态。
-        likeState.adopt(BearyLikeState(liked: entry.likedByMe ?? false, count: entry.likeCount ?? 0))
         if let entryIdValue = entry.id {
             isExpanded = BearyDiaryCardCell.expandedEntryIds.contains(entryIdValue)
         } else {
@@ -122,18 +120,14 @@ extension BearyDiaryCardCell {
         renderImages(keys: entry.images ?? [], dims: entry.imgDims, liveVideos: entry.liveVideos)
         // 视频日记：第一媒体位（图片条之前），见 renderVideo。
         renderVideo(entry: entry)
-        // 批 E：位置行（图片条之后、操作行之前）。
+        // 批 E：位置行（图片条之后、回应行之前）。
         refreshLocationRow(entry: entry)
-        // 标签完整版（2026-11-18）：标签行（位置行之后、操作行之前）。
+        // 标签完整版（2026-11-18）：标签行（位置行之后、回应行之前）。
         refreshTagsRow(entry: entry)
 
-        // F7/F8：点赞、分享（按钮状态见 updateLikeButton；
-        // 互动门控见 updateActionInteractivity，与详情 isPublic == true 一致）。
-        updateLikeButton()
-        updateActionInteractivity()
         refreshMoreRow()
         refreshSeparator()
-        // 回应行：操作行下方、行上边距 10（见 updateDiaryStackSpacing）。
+        // 回应行：行上边距 10（见 updateDiaryStackSpacing）。
         renderEmotes()
         updateDiaryStackSpacing()
     }
@@ -142,7 +136,6 @@ extension BearyDiaryCardCell {
 
     func configure(entry: Entry, isExpanded: Bool, interactionDisabled: Bool) {
         stopWeatherLottie()
-        // 跟手批：记下本卡赞态，供按下预览与取消复原用（configure 是唯一写入点）。
         // 回应提交器：换篇硬复位（旧篇在途回包凭代次丢弃），同篇重配只在空闲时同步确认态。
         let previousEntryId = cellEntryId
         currentEntry = entry
@@ -154,8 +147,6 @@ extension BearyDiaryCardCell {
         } else {
             emoteSubmitter.sync(baseline: entry.emotes ?? [])
         }
-        cellLikedByMe = entry.likedByMe ?? false
-        cellLikeCount = entry.likeCount ?? 0
         profileDisabled = interactionDisabled
         self.isExpanded = isExpanded
         let authorNameValue = bearyDeletedAuthorDisplayName(entry.authorName) ?? NSLocalizedString("emote.posters.fallback_display_name", comment: "")
@@ -245,26 +236,17 @@ extension BearyDiaryCardCell {
         configureQuoteProfile(entry: entry)
         // 图片条 216 高、按宽高比定宽（原 stripW 口径；94 包槽位复用 + 合并后补重试）。
         renderImages(keys: entry.images ?? [], dims: entry.imgDims, liveVideos: entry.liveVideos)
-        // 批 E：位置行（个人页模式同款，图片条之后、操作行之前）。
+        // 批 E：位置行（个人页模式同款，图片条之后、回应行之前）。
         refreshLocationRow(entry: entry)
-        // 标签完整版（2026-11-18）：标签行（位置行之后、操作行之前）。
+        // 标签完整版（2026-11-18）：标签行（位置行之后、回应行之前）。
         refreshTagsRow(entry: entry)
-        // 点赞 / 分享（已赞为红色；忙时整行互动禁用）。
-        // 计数位宽度由显式约束定，不靠按钮固有宽：按钮固有宽不含标题边距，
-        // 栈按固有宽给帧时标题框只剩边距差，数字会被裁成左半弧。
-        // 0 赞隐藏数字位，只剩爱心；非 0 按实测字宽给足整段标题宽。
-        applyLikeButtonState(liked: entry.likedByMe ?? false, count: entry.likeCount ?? 0)
-        // 2026-12-06 点赞是给自己的个人标记：自己的私密日记上点赞
-        // 与公开篇同款可用（服务端已放行作者本人点自己私密篇），不再禁用＋置灰。
-        likeButton.isEnabled = !interactionDisabled
-        likeButton.alpha = 1.0
         // 2026-10-29 100 包反馈第 4 项根因 A：个人页 configure 此前从未调
         // refreshMoreRow，而 prepareForReuse 把 moreButton 藏起，导致本人
         // 卡在个人页上根本没有地球切换钮（广场 configure 有此调用，故只坏
         // 个人页一面）。此处补上，与广场 configure 同款。
         refreshMoreRow()
         renderEmotes()
-        // 展示审计 G1-07：游客提示整行已删，游客展开态也不再藏操作行与回应行——
+        // 展示审计 G1-07：游客提示整行已删，游客展开态也不再藏回应行——
         // 各操作点按本身走 onRequireLogin 弹登录门，行保持可见；非展开、登录态行为不动。
         // Feed 的 configure(with:) 不走本分支，行为不动。
         refreshSeparator()

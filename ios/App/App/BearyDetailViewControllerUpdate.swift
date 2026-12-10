@@ -31,13 +31,6 @@ extension BearyDetailViewController {
         // B3：基线在补拉发出时记下（见 captureSupplementBaseline）；字段在
         // 补拉期间变化过（当前值 ≠ 发出时值）即视为已确认的新态，不取回包
         // 旧值——操作先成功、旧回包后到时，确认值不再被覆盖。
-        let likeChangedDuringFetch = baseline.map { $0.likedByMe != old.likedByMe || $0.likeCount != old.likeCount } ?? false
-        if likeState.hasUnconfirmedRequest(changedDuringFetch: likeChangedDuringFetch) {
-            merged.likedByMe = old.likedByMe
-            merged.likeCount = old.likeCount
-        } else {
-            likeState.adopt(BearyLikeState(liked: merged.likedByMe ?? false, count: merged.likeCount ?? 0))
-        }
         let emotesChangedDuringFetch = baseline.map { $0.emotesSignature != BearyEmoteOrder.signature(old.emotes) } ?? false
         if isEmoteBusy || emotesChangedDuringFetch {
             merged.emotes = old.emotes
@@ -145,8 +138,7 @@ extension BearyDetailViewController {
         let oldEmoteList = old.emotes ?? []
         let newEmoteList = merged.emotes ?? []
         let emotesChanged = oldEmoteList.count != newEmoteList.count || zip(oldEmoteList, newEmoteList).contains { $0.emote != $1.emote || $0.count != $1.count || $0.mine != $1.mine }
-        if old.likedByMe != merged.likedByMe || old.likeCount != merged.likeCount || emotesChanged {
-            refreshActionRow()
+        if emotesChanged {
             renderEmotes()
         }
         // B3：可见性档位直接比对——私密与仅好友都可能是 isPublic == false，
@@ -154,9 +146,8 @@ extension BearyDetailViewController {
         if old.isPublic != merged.isPublic || old.visibility != merged.visibility || old.publishedAt != merged.publishedAt {
             refreshVisibilityViews()
             refreshAuthorActions()
-            // 有效公开态同时决定操作行压暗／分享显隐与引用卡占位态，
+            // 有效公开态同时决定分享显隐与引用卡占位态，
             // 可见性变化时一并刷这两处，否则小地球文案已变、私密门控仍停在旧态。
-            refreshActionRow()
             renderQuote()
         }
         // 标题／@ 行显隐变化时重算头行／正文栈间距与顶距（标题隐藏时其后间距置 0、
