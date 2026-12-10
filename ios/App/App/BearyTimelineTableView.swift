@@ -18,13 +18,13 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         return sections[section].entries.count
     }
 
-    /// 时间线行高估算（正文行距与 1.75 倍同值、lineSpacing 口径，不折叠，与卡片
-    /// 1.6/6 行封顶不同口径，见 configure 内 8-13 注释）。正文列宽按约束取：内容列左 36 + 栈左右各 16，
+    /// 时间线行高估算（正文行距 pitch 约 26pt、lineSpacing 口径，不折叠，与卡片
+    /// 1.6/6 行封顶不同口径，见 configure 内 2026-12-10 注释）。正文列宽按约束取：内容列左 36 + 栈左右各 16，
     /// 右 16，共 84。引用卡/足行等可变行取固定近似值，允许几十 pt 误差。
     func estimatedTimelineRowHeight(for entry: Entry, tableWidth: CGFloat) -> CGFloat {
         let contentWidth = max(0, tableWidth - 84)
         let text = entry.content ?? ""
-        let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.diaryBodyFont().lineHeight * 0.75, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text))
+        let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.diaryBodyFont().lineHeight * 0.36, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text))
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && !BearyGIF.isInlineImageKey($0, content: text, title: entry.title ?? "") }
         let hasImages = !imageKeys.isEmpty
         let hasTitle = !(entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -35,7 +35,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         var height: CGFloat = 6 + 14  // 列顶 + 栈顶
         height += 28   // meta 行（⋯钮 28）
         height += 12   // meta→正文
-        if hasTitle { height += 40 + 6 }                          // 标题行（最多 2 行，G1-10）+ 间距
+        if hasTitle { height += 40 + 12 }                         // 标题行（最多 2 行，G1-10）+ 标题→正文 12（2026-12-10 Li 定）
         height += textHeight
         height += 14   // 正文→下行
         if hasImages {
