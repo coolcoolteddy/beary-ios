@@ -10,6 +10,7 @@ enum BearyRoute: Equatable {
     case home
     case notifications
     case timeline
+    case memory
     case profile
     case search
     case trash
@@ -74,6 +75,8 @@ enum BearyRoute: Equatable {
         case .home: return URL(string: "https://teddyhn.com/beary")
         case .notifications: return URL(string: "https://teddyhn.com/beary/notifications")
         case .timeline: return URL(string: "https://teddyhn.com/beary/timeline")
+        // 记忆页无网页路由（底栏 tab 页，与编辑器同口径）。
+        case .memory: return nil
         case .profile: return URL(string: "https://teddyhn.com/beary/profile")
         case .search: return URL(string: "https://teddyhn.com/beary/search")
         case .trash: return URL(string: "https://teddyhn.com/beary/trash")
@@ -105,6 +108,7 @@ final class BearyNavigationCoordinator {
     func goTab(_ key: String) {
         switch key {
         case "timeline": handler(.timeline)
+        case "memory": handler(.memory)
         case "home": handler(.home)
         case "notif": handler(.notifications)
         case "me": handler(.profile)

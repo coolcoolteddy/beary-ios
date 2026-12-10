@@ -205,6 +205,16 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 28, weight: .semibold))
     }
 
+    /// 语义：记忆页大数字。定版值：64 bold，scaled（记忆页设计稿，2026-12-09）。
+    static func memoryBigNumberFont() -> UIFont {
+        scaledFont(for: UIFont.boldSystemFont(ofSize: 64))
+    }
+
+    /// 语义：记忆页大数字单位（“个雨天”）。定版值：22 regular，scaled（记忆页设计稿，2026-12-09）。
+    static func memoryBigNumberUnitFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 22))
+    }
+
     /// 语义：年度回顾精美版引用卡正文。定版值：18 衬线常规，scaled（v11 设计稿，
     /// 2026-12-04 Li 定按 v11 做；衬线只走系统衬线栈，不另装字体）。
     static func yearReviewQuoteFont() -> UIFont {

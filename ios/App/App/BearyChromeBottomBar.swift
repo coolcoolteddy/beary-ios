@@ -215,6 +215,7 @@ extension BearyChromeViewController {
         let index: Int
         switch currentPage {
         case .timeline: index = 0
+        case .memory: index = 1
         case .me: index = 2
         default: index = UISegmentedControl.noSegment
         }
