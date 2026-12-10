@@ -3,7 +3,8 @@ import CryptoKit
 import Foundation
 import UIKit
 
-/// 日记导入（PR-A）：自动识别层 1–3（Day One／Markdown ZIP／通用猜）＋本地落盘。
+/// 日记导入（PR-A）：自动识别层 1–3（Day One／Markdown ZIP／通用猜）＋
+/// 榴莲日记（.lld 数据库包，见 BearyDiaryImportDurian.swift）＋本地落盘。
 /// 只写本地（BearyEntrySyncStore.upsertEntry），不走服务端；照片只写本机媒体
 /// 缓存（BearySyncRouter.iCloudTransport 的 uploadMedia，不联网、不需登录）。
 /// iCloud 引擎下一轮 pushThenPull 会把本机有的篇推上云、同步到 iPad。
@@ -16,6 +17,7 @@ enum BearyDiaryImport {
         case dayOne
         case markdown
         case generic
+        case durian
     }
 
     /// 解析出的一篇待导入日记（中间格式，与来源无关）。
@@ -86,7 +88,7 @@ enum BearyDiaryImport {
         return nil
     }
 
-    /// ZIP 内按顺序试：Day One → Markdown → 通用猜（CSV／JSON），命中即停。
+    /// ZIP 内按顺序试：榴莲日记 → Day One → Markdown → 通用猜（CSV／JSON），命中即停。
     static func parseZip(data: Data) -> ParseResult? {
         guard let files = ZipReader.read(data: data) else { return nil }
         var imageFiles: [String: Data] = [:]
@@ -99,6 +101,12 @@ enum BearyDiaryImport {
                 imageFiles[lower] = file.data
             }
             textFiles.append((file.name, file.data))
+        }
+        // 0. 榴莲日记：ZIP 根下含 app_database.db（SQLite）＋ image/ 文件夹。
+        if textFiles.contains(where: { $0.name.lowercased() == "app_database.db" }) {
+            if let result = parseDurian(files: files) {
+                return result
+            }
         }
         // 1. Day One：含 entries 数组且条目有 creationDate 的 *.json。
         for entry in textFiles where entry.name.lowercased().hasSuffix(".json") {
