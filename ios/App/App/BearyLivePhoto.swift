@@ -349,6 +349,13 @@ final class BearyLivePhotoLoader {
     }
 
     private func download(url: URL, key: String, ext: String, bucket: String, generation gen: UInt64, mimePrefix: String, completion: @escaping (Data?) -> Void) {
+        // iCloud：内容寻址键先查 iCloud 媒体缓存——本机已有的字节不走网络
+        // （实况视频与静态图同款；见 BearyCloudKitSync.localMediaData(forKey:)）。
+        if let local = BearyCloudKitSync.localMediaData(forKey: key), !local.isEmpty,
+           isCurrentGeneration(gen, bucket: bucket) {
+            completion(local)
+            return
+        }
         var task: URLSessionDataTask?
         task = session.dataTask(with: url) { [weak self] data, response, _ in
             if let task = task { self?.untrackTask(task, bucket: bucket) }

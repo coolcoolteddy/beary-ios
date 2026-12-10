@@ -66,6 +66,38 @@ enum BearySyncRouter {
         epochLock.unlock()
     }
 
+    // MARK: - iCloud run identity
+
+    private static var _iCloudEpoch = 0
+
+    /// Current iCloud epoch. Same shape as the LAN epoch, separate counter:
+    /// only an Apple-ID change moves it (see invalidateICloudRuns).
+    /// beary 登出不碰它——iCloud 轮次不依赖 beary 登录。
+    static var iCloudEpoch: Int {
+        epochLock.lock()
+        defer { epochLock.unlock() }
+        return _iCloudEpoch
+    }
+
+    /// Drops every in-flight iCloud round: call only on Apple-ID change
+    /// (via the transport's onAccountChange). The next kick captures the
+    /// new epoch. beary 登出不调——登出不杀 iCloud 轮次。
+    static func invalidateICloudRuns() {
+        epochLock.lock()
+        _iCloudEpoch += 1
+        epochLock.unlock()
+    }
+
+    /// The epoch a round of this kind captures for its identity checks.
+    /// .cloud keeps the auth epoch (dormant road); .local has no rounds.
+    static func epoch(for kind: BearySyncTransportKind) -> Int {
+        switch kind {
+        case .lan: return lanEpoch
+        case .iCloud: return iCloudEpoch
+        default: return BearyAPI.shared.authEpoch
+        }
+    }
+
     // MARK: - LAN transport lifecycle (one per account)
 
     private static let transportLock = NSLock()
@@ -129,6 +161,64 @@ enum BearySyncRouter {
         for transport in transports {
             transport.stop()
         }
+    }
+
+    // MARK: - iCloud transport lifecycle (one per account)
+
+    private static var iCloudTransports: [Int: BearyCloudKitSync] = [:]
+
+    /// The iCloud transport for this account, creating it when iCloud sync
+    /// is enabled. Nil when the user turned iCloud sync off (the kill
+    /// switch in BearyCloudKitSync.isEnabled). Unlike LAN there is no
+    /// pairing and no first-sync gate: iCloud is the 1.0 default road
+    /// (Li 2026-12-09), so the transport exists from the first kick and
+    /// its availability probe decides whether a round can run.
+    /// The probe starts on first creation; when it flips to available, a
+    /// fresh round is kicked (same shape as the LAN hook).
+    static func iCloudTransport(for accountId: Int) -> BearyCloudKitSync? {
+        transportLock.lock()
+        if let existing = iCloudTransports[accountId] {
+            transportLock.unlock()
+            return existing
+        }
+        transportLock.unlock()
+        guard BearyCloudKitSync.isEnabled else {
+            return nil
+        }
+        let transport = BearyCloudKitSync(accountId: accountId)
+        transport.onAvailabilityChanged = { available in
+            guard available else { return }
+            DispatchQueue.main.async {
+                BearyEntrySync.shared.kickForCurrentUser()
+            }
+        }
+        transport.onAccountChange = {
+            // Apple ID 变了：在途 iCloud 轮次作废，丢弃本 transport，
+            // 下一轮 kick 重建（新账号的全量拉起）。
+            invalidateICloudRuns()
+            dropICloudTransport(for: accountId)
+        }
+        transportLock.lock()
+        if let raced = iCloudTransports[accountId] {
+            // Another thread created one first: keep the stored instance,
+            // stop the duplicate (it never served a round).
+            transportLock.unlock()
+            transport.stop()
+            return raced
+        }
+        iCloudTransports[accountId] = transport
+        transportLock.unlock()
+        transport.refreshAvailability()
+        return transport
+    }
+
+    /// Stops and drops the cached iCloud transport (Apple-ID change path).
+    /// The next kick recreates it. beary 登出不调——iCloud 不依赖 beary 登录。
+    static func dropICloudTransport(for accountId: Int) {
+        transportLock.lock()
+        let transport = iCloudTransports.removeValue(forKey: accountId)
+        transportLock.unlock()
+        transport?.stop()
     }
 
     // MARK: - Pairing revocation

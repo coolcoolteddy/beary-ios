@@ -511,31 +511,32 @@ extension BearySettingsViewController {
 
     /// 同步状态行刷新（存储与数据组）：行尾只显当前同步状态，不撒谎——
     /// 同步中显“正在同步…”，失败显失败腿（日记／回收站），已同步显
-    /// “已同步 · 上次同步 …”（上次时间后台读盘，读不到只显状态）；
-    /// 从未同步过显“使用本地内容”。有发布后补拉待办的天数时后缀
-    /// “N 天待同步”（pendingRefetchDayKeys，本启动的日记同步待办）。
-    /// 触发：进页（viewWillAppear）、状态变迁广播、待办变迁广播、切号。
+    /// “已同步 · iCloud · 上次同步 …”（有路名时插路名；上次时间后台读盘，
+    /// 读不到只显状态＋路名）；从未同步过显“使用本地内容”。有发布后补拉
+    /// 待办的天数时后缀“N 天待同步”（pendingRefetchDayKeys，本启动的日记
+    /// 同步待办）。触发：进页（viewWillAppear）、状态变迁广播、待办变迁
+    /// 广播、切号。
     func refreshSyncStatusRow() {
         let sync = BearyEntrySync.shared
         let state = sync.currentSyncState
         if state != .synced {
             syncStatusLastSyncDate = nil
         }
-        syncStatusDetailLabel.text = syncStatusText(state: state, lastSync: syncStatusLastSyncDate, pendingDays: sync.pendingRefetchDayKeys.count, failedLegs: sync.currentFailedLegTitles)
+        syncStatusDetailLabel.text = syncStatusText(state: state, lastSync: syncStatusLastSyncDate, pendingDays: sync.pendingRefetchDayKeys.count, failedLegs: sync.currentFailedLegTitles, road: sync.currentRoadKind)
         guard state == .synced, syncStatusLastSyncDate == nil else { return }
         sync.lastCombinedSyncDate { [weak self] lastSync in
             guard let self = self, let lastSync = lastSync else { return }
             // 旧回包守卫：回包时已离开已同步态即丢弃，不覆盖失败／同步中。
             guard BearyEntrySync.shared.currentSyncState == .synced else { return }
             self.syncStatusLastSyncDate = lastSync
-            self.syncStatusDetailLabel.text = self.syncStatusText(state: .synced, lastSync: lastSync, pendingDays: BearyEntrySync.shared.pendingRefetchDayKeys.count, failedLegs: BearyEntrySync.shared.currentFailedLegTitles)
+            self.syncStatusDetailLabel.text = self.syncStatusText(state: .synced, lastSync: lastSync, pendingDays: BearyEntrySync.shared.pendingRefetchDayKeys.count, failedLegs: BearyEntrySync.shared.currentFailedLegTitles, road: BearyEntrySync.shared.currentRoadKind)
         }
     }
 
-    /// 同步状态行尾文案（纯组合，不读盘）：状态文案＋（已同步时）上次
-    /// 同步时间＋（有待办天数时）待同步天数。失败腿为空时只显状态，
-    /// 不拼空腿名。
-    func syncStatusText(state: BearySyncState, lastSync: Date?, pendingDays: Int, failedLegs: [String]) -> String {
+    /// 同步状态行尾文案（纯组合，不读盘）：状态文案＋（已同步时）路名＋
+    /// 上次同步时间＋（有待办天数时）待同步天数。失败腿为空时只显状态，
+    /// 不拼空腿名；本地路／云端路无路名（只显状态）。
+    func syncStatusText(state: BearySyncState, lastSync: Date?, pendingDays: Int, failedLegs: [String], road: BearySyncTransportKind) -> String {
         let base: String
         switch state {
         case .syncing:
@@ -548,8 +549,22 @@ extension BearySettingsViewController {
                 base = String(format: NSLocalizedString("settings.sync_status.failed", comment: ""), legs)
             }
         case .synced:
+            let roadName: String? = {
+                switch road {
+                case .iCloud: return NSLocalizedString("settings.sync_status.road_icloud", comment: "")
+                case .lan: return NSLocalizedString("settings.sync_status.road_lan", comment: "")
+                default: return nil
+                }
+            }()
             if let lastSync = lastSync {
-                base = String(format: NSLocalizedString("settings.data_status.diary_last_sync", comment: ""), state.displayText, BearyText.monthDayHourMinuteFormatter.string(from: lastSync))
+                let time = BearyText.monthDayHourMinuteFormatter.string(from: lastSync)
+                if let roadName {
+                    base = String(format: NSLocalizedString("settings.data_status.diary_last_sync_with_road", comment: ""), state.displayText, roadName, time)
+                } else {
+                    base = String(format: NSLocalizedString("settings.data_status.diary_last_sync", comment: ""), state.displayText, time)
+                }
+            } else if let roadName {
+                base = state.displayText + " · " + roadName
             } else {
                 base = state.displayText
             }
