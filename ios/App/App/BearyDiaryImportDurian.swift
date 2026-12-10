@@ -1,0 +1,175 @@
+import Foundation
+import SQLite3
+
+/// 榴莲日记导入（.lld）：ZIP 根下 app_database.db（SQLite）＋ image/ 文件夹。
+/// 只读库表，不改库；照片按 image 表的 name 到 ZIP 内 image/ 取字节。
+/// 叠在 PR-A（feature/diary-import）上：检测在 BearyDiaryImport.parseZip
+/// 最先试，命中即停；解析结果走 PR-A 的 ImportEntry／预览页／导入管线，
+/// 去重与照片口径与 PR-A 完全一致（imp_ id、每篇最多 9 张、空篇跳过）。
+///
+/// 字段映射（2026-12-10 对真实导出文件核实）：
+/// - diary 表：title（本包全空，有值也照取）／content（纯文本）／
+///   create_time（毫秒）／address（短地名）／location（较长地址串）／
+///   deleted（=0 才导）／book_id（本包只有默认一本，不映射日记本）。
+/// - image 表：diary_id＋name，name 与 ZIP 内 image/ 文件名一一对应
+///   （实测 46/46 命中），按 create_time 排序取前 9 张。
+/// - tag 表＋relation_diary_tag：标签按篇挂上（超 20 字丢弃，PR-A 同款）。
+/// - weather／mood：榴莲的 weather 是未公开映射的整型代码、mood 全 -1，
+///   不猜映射，不导；comment／attachment 两表本包为空，不导。
+/// - images_grid 不是 JSON，不用；image 表是图片的唯一依据。
+///
+/// 时区口径（2026-12-10 对真实导出文件核实，见 verify_durian.py）：
+/// create_time 是真 UTC 毫秒——46 张图的 image.create_time 按
+/// Asia/Shanghai 解出的墙钟，与文件名里嵌的时间戳（yyyyMMddHHmmss）
+/// 全在 2 秒内，UTC 墙钟则差约 8 小时。写库时的本地时区就是
+/// Asia/Shanghai，所以 tzName 固定 "Asia/Shanghai"；日键按它算。
+extension BearyDiaryImport {
+
+    static func parseDurian(files: [ZipReader.FileEntry]) -> ParseResult? {
+        guard let dbEntry = files.first(where: { $0.name.lowercased() == "app_database.db" }),
+              let database = DurianDatabase(data: dbEntry.data) else { return nil }
+        var imageFiles: [String: Data] = [:]
+        for file in files {
+            let lower = file.name.lowercased()
+            if lower.hasPrefix("image/") {
+                imageFiles[lower] = file.data
+            }
+        }
+        var tagNames: [String: String] = [:]
+        for row in database.query("SELECT id, name FROM tag") {
+            if let id = row["id"] as? String, let name = row["name"] as? String {
+                tagNames[id] = name
+            }
+        }
+        var diaryTags: [String: [String]] = [:]
+        for row in database.query("SELECT diary_id, tag_id FROM relation_diary_tag") {
+            guard let diaryId = row["diary_id"] as? String,
+                  let tagId = row["tag_id"] as? String,
+                  let name = tagNames[tagId] else { continue }
+            diaryTags[diaryId, default: []].append(name)
+        }
+        var diaryPhotos: [String: [Data]] = [:]
+        var diarySkippedMedia: [String: Int] = [:]
+        for row in database.query("SELECT diary_id, name FROM image ORDER BY create_time ASC") {
+            guard let diaryId = row["diary_id"] as? String,
+                  let name = row["name"] as? String else { continue }
+            if diaryPhotos[diaryId, default: []].count >= maxPhotosPerEntry {
+                diarySkippedMedia[diaryId, default: 0] += 1
+                continue
+            }
+            guard let data = imageFiles["image/" + name.lowercased()],
+                  data.count <= maxPhotoBytes else {
+                diarySkippedMedia[diaryId, default: 0] += 1
+                continue
+            }
+            diaryPhotos[diaryId, default: []].append(data)
+        }
+        var entries: [ImportEntry] = []
+        var skippedMedia = 0
+        let diaryRows = database.query(
+            "SELECT id, title, content, create_time, address, location FROM diary " +
+            "WHERE deleted = 0 ORDER BY create_time ASC")
+        for row in diaryRows {
+            guard let id = row["id"] as? String,
+                  let createdAtMs = intValue(row["create_time"]) else { continue }
+            let title = (row["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let content = (row["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var tags: [String] = []
+            var entrySkipped = diarySkippedMedia[id] ?? 0
+            for tag in diaryTags[id] ?? [] {
+                if tag.count > maxTagLength {
+                    entrySkipped += 1
+                } else {
+                    tags.append(tag)
+                }
+            }
+            let address = (row["address"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let location = (row["location"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let locationName: String?
+            if !address.isEmpty {
+                locationName = address
+            } else if !location.isEmpty {
+                locationName = location
+            } else {
+                locationName = nil
+            }
+            entries.append(ImportEntry(
+                createdAtMs: Int(createdAtMs), tzName: "Asia/Shanghai", title: title, content: content,
+                tags: tags, locationName: locationName, locationDistrict: nil, locationRegion: nil,
+                locationCountry: nil, latitude: nil, longitude: nil,
+                photos: diaryPhotos[id] ?? [], skippedMedia: entrySkipped))
+            skippedMedia += entrySkipped
+        }
+        return ParseResult(kind: .durian, entries: entries, skippedEntries: 0, skippedMedia: skippedMedia)
+    }
+
+    private static func intValue(_ value: Any?) -> Int64? {
+        if let number = value as? Int64 { return number }
+        if let text = value as? String { return Int64(text) }
+        return nil
+    }
+}
+
+/// 榴莲数据库只读打开器：库字节先写临时文件，再 SQLITE_OPEN_READONLY 打开；
+/// 释放时关闭并删掉临时文件。库本身绝不写入。
+private final class DurianDatabase {
+    private var db: OpaquePointer?
+    private let tempURL: URL
+
+    init?(data: Data) {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("durian-import-\(UUID().uuidString).db")
+        do {
+            try data.write(to: url)
+        } catch {
+            return nil
+        }
+        tempURL = url
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK,
+              let opened = handle else {
+            sqlite3_close(handle)
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        db = opened
+    }
+
+    deinit {
+        if let db = db {
+            sqlite3_close(db)
+        }
+        try? FileManager.default.removeItem(at: tempURL)
+    }
+
+    /// 只读查询：返回行字典（TEXT→String，INTEGER→Int64，REAL→Double）。
+    func query(_ sql: String) -> [[String: Any]] {
+        guard let db = db else { return [] }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK,
+              let statement = stmt else { return [] }
+        defer { sqlite3_finalize(statement) }
+        var rows: [[String: Any]] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            var row: [String: Any] = [:]
+            for index in 0..<sqlite3_column_count(statement) {
+                guard let nameC = sqlite3_column_name(statement, index) else { continue }
+                let name = String(cString: nameC)
+                switch sqlite3_column_type(statement, index) {
+                case SQLITE_TEXT:
+                    if let textC = sqlite3_column_text(statement, index) {
+                        row[name] = String(cString: textC)
+                    }
+                case SQLITE_INTEGER:
+                    row[name] = sqlite3_column_int64(statement, index)
+                case SQLITE_FLOAT:
+                    row[name] = sqlite3_column_double(statement, index)
+                default:
+                    break
+                }
+            }
+            rows.append(row)
+        }
+        return rows
+    }
+}

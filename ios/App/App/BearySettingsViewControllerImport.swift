@@ -7,12 +7,13 @@ import UniformTypeIdentifiers
 
 extension BearySettingsViewController {
 
-    /// 导入行点按：系统文件选择器，只认 .zip／.md（通用猜的 CSV／JSON
-    /// 在 ZIP 包内识别，不单独选）。导入在途时不接新的点按。
+    /// 导入行点按：系统文件选择器，只认 .zip／.md／.lld（榴莲日记导出包）。
+    /// 导入在途时不接新的点按。
     @objc func importDiaryButtonTapped() {
         guard !isDiaryImporting else { return }
         let markdownType = UTType(filenameExtension: "md") ?? UTType.plainText
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.zip, markdownType], asCopy: true)
+        let durianType = UTType(tag: "lld", tagClass: .filenameExtension, conformingTo: .zip) ?? UTType.zip
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.zip, markdownType, durianType], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = false
         present(picker, animated: true)
