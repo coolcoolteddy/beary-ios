@@ -341,4 +341,8 @@
 "settings.import.manual_role_date":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Date"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"日期"}}}},
 "settings.import.manual_role_location":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Location"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"地点"}}}},
 "settings.import.manual_role_tags":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Tags"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"标签"}}}},
-"settings.import.manual_role_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Title"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"标题"}}}}},"version":"1.0"}
+"settings.import.manual_role_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Title"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"标题"}}}},
+"diary.delete":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Delete"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"删除"}}}},
+"diary.edit_content":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Edit content"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"编辑内容"}}}},
+"diary.pin":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Pin"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"置顶"}}}},
+"diary.unpin":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unpin"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"取消置顶"}}}}},"version":"1.0"}

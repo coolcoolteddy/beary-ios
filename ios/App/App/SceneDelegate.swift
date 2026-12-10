@@ -908,6 +908,13 @@ final class BearyChromeViewController: UIViewController {
         let timeline: BearyTimelineViewController.TimelineDeleteRemoval?
         let profile: BearyProfileViewController.ProfileDeleteRemoval?
         let search: BearySearchViewController.SearchDeleteRemoval?
+        let listPage: ListPageDeleteRemoval?
+    }
+
+    /// 单列列表页（日记本／标签列表）的乐观删除位点：失败回滚时调 restore
+    /// 把该篇插回原位；页已关时 restore 内部 no-op。
+    struct ListPageDeleteRemoval {
+        let restore: () -> Void
     }
 
 
