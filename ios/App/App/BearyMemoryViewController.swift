@@ -1,0 +1,684 @@
+import UIKit
+
+// 记忆页（2026-12-09 Li 定，底栏中间段）：天气与季节的记忆合集，最简版。
+// 本地计算：本地日记按天气 key／季节聚合；今天天气走 GET /api/weather
+//（不传经纬度、IP 回落、不弹定位权限），每天只取一次并缓存。
+// 大数字跟天气 pill 走；默认今天天气＋当季，列表显示两者交集；
+// 无统计图、无回信入口；海边不做（没有数据维度）。
+// 空态：本地一篇日记都没有时只写一句“写下第一篇，天气会自己记下来”。
+
+final class BearyMemoryViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+
+    // MARK: - 对外入口
+
+    var onOpenEntry: ((Entry) -> Void)?
+
+    /// 容器重拍当前 tab 口径：已在顶部才刷新，否则只回顶（与时间线同口径）。
+    var isAtTop: Bool {
+        tableView.contentOffset.y <= -tableView.contentInset.top + 1 // beary-lint: allow
+    }
+
+    /// 容器重拍当前 tab 口径：聚合重算进行中时不重复触发（与时间线同口径）。
+    var isRefreshingForRetap: Bool { isReloading }
+
+    func scrollToTop() {
+        tableView.setContentOffset(CGPoint(x: 0, y: -tableView.contentInset.top), animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    /// 容器切入本页时调：重算聚合＋今天天气（缓存命中不发网络）。
+    func pageDidEnter() {
+        reloadMemory()
+    }
+
+    /// 再点当前 tab 的刷新分支：重算聚合（今天天气走缓存，不重取）。
+    func reloadMemory() {
+        guard !isReloading else { return }
+        isReloading = true
+        let accountId = Self.currentAccountId()
+        workQueue.async { [weak self] in
+            let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
+            let aggregated = Self.aggregate(entries: entries)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.isReloading = false
+                // 聚合途中账号变了（登出／登入）：这份按旧号算的作废，按新号重算。
+                guard Self.currentAccountId() == accountId else {
+                    self.reloadMemory()
+                    return
+                }
+                self.data = aggregated
+                self.applyProvisionalDefault()
+                self.render()
+                self.todayWeatherIfNeeded()
+            }
+        }
+    }
+
+    /// 顶栏透度批（容器调用）：主滚动视图即 tableView，表框贴页顶 + .never，
+    /// 故属性内边距即视觉顶距。本页顶栏恒收起（只在时间线显示），visible 只在
+    /// 容器统一广播时走到这里，收起值即本页恒定态；底内边距按含 FAB 口径
+    /// （FAB 悬在右下角，末行须清出它），与时间线同值。
+    func applyHeaderTopInset(visible: Bool) {
+        let top = view.safeAreaInsets.top + (visible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
+        let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
+        if tableView.contentInset.top != top || tableView.contentInset.bottom != bottom {
+            let wasAtTop = tableView.contentOffset.y <= -tableView.contentInset.top + 1 // beary-lint: allow
+            tableView.contentInset.top = top
+            tableView.contentInset.bottom = bottom
+            tableView.scrollIndicatorInsets.top = top
+            tableView.scrollIndicatorInsets.bottom = bottom
+            if wasAtTop {
+                tableView.contentOffset = CGPoint(x: 0, y: -top)
+            }
+        }
+    }
+
+    /// 详情打开时记下该篇相对视口的位置（行顶相对可见区顶）；不在当前列表里时返回 nil。
+    func detailReturnAnchor(for entryId: String) -> CGFloat? {
+        guard let row = visibleEntries.firstIndex(where: { $0.id == entryId }) else { return nil }
+        tableView.layoutIfNeeded()
+        return tableView.rectForRow(at: IndexPath(row: row, section: 0)).origin.y - tableView.contentOffset.y
+    }
+
+    /// 详情关闭时把该篇放回打开时的视口位置；已在原位（±1pt）或不在当前列表里时不动。
+    func restoreDetailReturnAnchor(entryId: String, viewportOffset: CGFloat) {
+        guard let row = visibleEntries.firstIndex(where: { $0.id == entryId }) else { return }
+        tableView.layoutIfNeeded()
+        BearyScrollAnchor.restoreDetailReturn(in: tableView, rowTop: tableView.rectForRow(at: IndexPath(row: row, section: 0)).origin.y, viewportOffset: viewportOffset)
+    }
+
+    // MARK: - 数据
+
+    private enum Season: String, CaseIterable {
+        case spring, summer, autumn, winter
+    }
+
+    private struct Aggregated {
+        var entries: [Entry] = []
+        var weatherCounts: [String: Int] = [:]
+        var weatherEarliest: [String: Entry] = [:]
+        var seasonCounts: [Season: Int] = [:]
+    }
+
+    /// 天气 key 全集（Li 定 7 种，顺序即 pill 行顺序）。
+    private static let weatherKeys = ["sun", "cloud", "cloudy", "fog", "rain", "snow", "thunder"]
+
+    /// “最近几场”默认只露前几篇，点“全部”再展开。
+    private static let recentLimit = 5
+
+    /// 今天天气缓存：日期（设备本地 yyyy-MM-dd）＋天气 key（空串＝取回成功但
+    /// WMO 代码未映射到 7 种之一）；只记成功，失败不记、下次进页重试。
+    private static let weatherCacheDateKey = "beary.memory.weather.date"
+    private static let weatherCacheKeyKey = "beary.memory.weather.key"
+
+    private let workQueue = DispatchQueue(label: "beary.memory", qos: .userInitiated)
+
+    private var data: Aggregated?
+    private var selectedWeather: String?
+    private var selectedSeason: Season?
+    /// 用户点过 pill 后默认不再自动改选（重算只夹取仍有数的选中项）。
+    private var hasManualSelection = false
+    private var showingAll = false
+    private var isReloading = false
+    private var todayWeatherKey: String?
+
+    private static func currentAccountId() -> Int {
+        SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
+    }
+
+    private static func season(forMonth month: Int) -> Season {
+        switch month {
+        case 3...5: return .spring
+        case 6...8: return .summer
+        case 9...11: return .autumn
+        default: return .winter
+        }
+    }
+
+    private static func season(of entry: Entry) -> Season? {
+        guard let created = entry.createdAt,
+              let comps = BearyBeijingDay.components(ofMs: created, tzName: entry.tzName) else { return nil }
+        return season(forMonth: comps.month)
+    }
+
+    /// 聚合：归档（暗格前身）日记排除在外，不进统计、不进列表；
+    /// 天气只认 7 种 key，其余／缺失不计数；季节按日记自己的时区取月份。
+    private static func aggregate(entries: [Entry]) -> Aggregated {
+        var out = Aggregated()
+        let usable = entries.filter { !$0.isArchived }
+        out.entries = usable.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+        for entry in usable {
+            if let key = entry.weather, weatherKeys.contains(key) {
+                out.weatherCounts[key, default: 0] += 1
+                if let created = entry.createdAt, (out.weatherEarliest[key]?.createdAt ?? Int.max) > created {
+                    out.weatherEarliest[key] = entry
+                }
+            }
+            if let season = season(of: entry) {
+                out.seasonCounts[season, default: 0] += 1
+            }
+        }
+        return out
+    }
+
+    /// 当前列表：两者交集；都没选时即全部历史。
+    private var visibleEntries: [Entry] {
+        guard let data = data else { return [] }
+        var list = data.entries
+        if let weather = selectedWeather { list = list.filter { $0.weather == weather } }
+        if let season = selectedSeason { list = list.filter { Self.season(of: $0) == season } }
+        return showingAll ? list : Array(list.prefix(Self.recentLimit))
+    }
+
+    private var filteredTotalCount: Int {
+        guard let data = data else { return 0 }
+        var list = data.entries
+        if let weather = selectedWeather { list = list.filter { $0.weather == weather } }
+        if let season = selectedSeason { list = list.filter { Self.season(of: $0) == season } }
+        return list.count
+    }
+
+    /// 本地聚合刚落定时的默认：当季恒选；今天天气只在缓存／已取回且有数时才选
+    /// （无匹配不硬选，留给季节默认）；用户点过 pill 后不再自动改选。
+    private func applyProvisionalDefault() {
+        guard let data = data else { return }
+        if hasManualSelection {
+            if let weather = selectedWeather, (data.weatherCounts[weather] ?? 0) == 0 {
+                selectedWeather = nil
+            }
+            if let season = selectedSeason, (data.seasonCounts[season] ?? 0) == 0 {
+                selectedSeason = nil
+            }
+            return
+        }
+        let month = Calendar.current.component(.month, from: Date())
+        let currentSeason = Self.season(forMonth: month)
+        selectedSeason = (data.seasonCounts[currentSeason] ?? 0) > 0 ? currentSeason : nil
+        if let key = todayWeatherKey, (data.weatherCounts[key] ?? 0) > 0 {
+            selectedWeather = key
+        } else {
+            selectedWeather = nil
+        }
+    }
+
+    private static func todayDayKey() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = .current
+        return formatter.string(from: Date())
+    }
+
+    /// 今天天气：缓存命中直接用（不发网络）；无缓存才取一次；取回成功记当天
+    /// 已取（含未映射的空 key），失败静默——顶部保持中性（日期＋季节默认），
+    /// 大数字卡不出（没有选中的天气 pill），下次进页再试。
+    private func todayWeatherIfNeeded() {
+        let today = Self.todayDayKey()
+        if let cachedDate = UserDefaults.standard.string(forKey: Self.weatherCacheDateKey), cachedDate == today {
+            let cached = UserDefaults.standard.string(forKey: Self.weatherCacheKeyKey) ?? ""
+            todayWeatherKey = cached.isEmpty ? nil : cached
+            applyWeatherDefaultIfNeeded()
+            return
+        }
+        BearyAPI.shared.fetchLocalWeather { [weak self] result in
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                switch result {
+                case .success(let value):
+                    UserDefaults.standard.set(today, forKey: Self.weatherCacheDateKey)
+                    UserDefaults.standard.set(value.weatherKey ?? "", forKey: Self.weatherCacheKeyKey)
+                    self.todayWeatherKey = value.weatherKey
+                    self.applyWeatherDefaultIfNeeded()
+                case .failure:
+                    break
+                }
+            }
+        }
+    }
+
+    /// 取回今天天气后：用户没点过 pill、且今天天气有数时，补选上它并亮大数字卡。
+    private func applyWeatherDefaultIfNeeded() {
+        guard let data = data, !hasManualSelection,
+              let key = todayWeatherKey, (data.weatherCounts[key] ?? 0) > 0,
+              selectedWeather != key else { return }
+        selectedWeather = key
+        render()
+    }
+
+    // MARK: - 文案（catalog key，见 Localizable.xcstrings）
+
+    private static func weatherPillName(for key: String) -> String {
+        NSLocalizedString("memory.weather.\(key)", comment: "")
+    }
+
+    private static func weatherUnitName(for key: String) -> String {
+        NSLocalizedString("memory.weather_unit.\(key)", comment: "")
+    }
+
+    private static func seasonPillName(for season: Season) -> String {
+        NSLocalizedString("memory.season.\(season.rawValue)", comment: "")
+    }
+
+    private static func seasonUnitName(for season: Season) -> String {
+        NSLocalizedString("memory.season_unit.\(season.rawValue)", comment: "")
+    }
+
+    // MARK: - 视图
+
+    private let tableView = UITableView(frame: .zero, style: .plain)
+
+    private let headerView = UIView()
+    private let headerStack = UIStackView()
+    private let dateLabel = UILabel()
+    private let bigCard = UIView()
+    private let bigNumberLabel = UILabel()
+    private let bigEarliestLabel = UILabel()
+    private let weatherLabel = UILabel()
+    private let weatherScroll = UIScrollView()
+    private let weatherStack = UIStackView()
+    private let seasonLabel = UILabel()
+    private let seasonScroll = UIScrollView()
+    private let seasonStack = UIStackView()
+    private let sectionHeadStack = UIStackView()
+    private let recentTitleLabel = UILabel()
+    private let showAllButton = UIButton(type: .system)
+
+    private var weatherScrollHeight: NSLayoutConstraint?
+    private var seasonScrollHeight: NSLayoutConstraint?
+
+    private let emptyContainer = UIView()
+    private let emptyStateView = BearyStateView()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BearyColors.bg
+        buildTableView()
+        buildHeader()
+        buildEmptyState()
+        applyHeaderTopInset(visible: false)
+        reloadMemory()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        sizeHeaderToFit()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        // 日记文字走 inlineAttributedText（dark 参量随主题），主题切换后重渲。
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            tableView.reloadData()
+        }
+    }
+
+    private func buildTableView() {
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.separatorStyle = .none
+        tableView.contentInsetAdjustmentBehavior = .never
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 96
+        tableView.backgroundColor = BearyColors.bg
+        tableView.register(EntryCell.self, forCellReuseIdentifier: EntryCell.reuseId)
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tableView)
+        NSLayoutConstraint.activate([
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+    }
+
+    private func buildHeader() {
+        dateLabel.font = BearyDynamicType.smallBodyFont()
+        dateLabel.adjustsFontForContentSizeCategory = true
+        dateLabel.textColor = BearyColors.gray
+        dateLabel.numberOfLines = 1
+
+        bigNumberLabel.numberOfLines = 1
+        bigNumberLabel.adjustsFontForContentSizeCategory = true
+        bigEarliestLabel.font = BearyDynamicType.smallBodyFont()
+        bigEarliestLabel.adjustsFontForContentSizeCategory = true
+        bigEarliestLabel.textColor = BearyColors.gray
+        bigEarliestLabel.numberOfLines = 1
+        bigCard.backgroundColor = BearyColors.surface1
+        bigCard.layer.cornerRadius = BearyCorners.single
+        let bigStack = UIStackView(arrangedSubviews: [bigNumberLabel, bigEarliestLabel])
+        bigStack.axis = .vertical
+        bigStack.spacing = BearySpace.md
+        bigStack.translatesAutoresizingMaskIntoConstraints = false
+        bigCard.addSubview(bigStack)
+        NSLayoutConstraint.activate([
+            bigStack.topAnchor.constraint(equalTo: bigCard.topAnchor, constant: BearySpace.xxl),
+            bigStack.leadingAnchor.constraint(equalTo: bigCard.leadingAnchor, constant: BearySpace.xl),
+            bigStack.trailingAnchor.constraint(equalTo: bigCard.trailingAnchor, constant: -BearySpace.xl),
+            bigStack.bottomAnchor.constraint(equalTo: bigCard.bottomAnchor, constant: -BearySpace.xl),
+        ])
+
+        weatherLabel.font = BearyDynamicType.secondaryFont()
+        weatherLabel.adjustsFontForContentSizeCategory = true
+        weatherLabel.textColor = BearyColors.gray
+        weatherLabel.text = NSLocalizedString("memory.weather_label", comment: "")
+        seasonLabel.font = BearyDynamicType.secondaryFont()
+        seasonLabel.adjustsFontForContentSizeCategory = true
+        seasonLabel.textColor = BearyColors.gray
+        seasonLabel.text = NSLocalizedString("memory.season_label", comment: "")
+
+        for (scroll, stack) in [(weatherScroll, weatherStack), (seasonScroll, seasonStack)] {
+            scroll.showsHorizontalScrollIndicator = false
+            scroll.translatesAutoresizingMaskIntoConstraints = false
+            stack.axis = .horizontal
+            stack.spacing = BearySpace.sm
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            scroll.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+                stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+                stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+                stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+            ])
+        }
+
+        recentTitleLabel.font = BearyDynamicType.pageTitleFont()
+        recentTitleLabel.adjustsFontForContentSizeCategory = true
+        recentTitleLabel.textColor = BearyColors.ink
+        recentTitleLabel.text = NSLocalizedString("memory.recent", comment: "")
+        showAllButton.setTitle(NSLocalizedString("memory.all", comment: ""), for: .normal)
+        showAllButton.titleLabel?.font = BearyDynamicType.buttonRegularFont()
+        showAllButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        showAllButton.setTitleColor(BearyColors.gray, for: .normal)
+        showAllButton.addTarget(self, action: #selector(showAllTapped), for: .touchUpInside)
+        sectionHeadStack.axis = .horizontal
+        sectionHeadStack.distribution = .equalSpacing
+        sectionHeadStack.addArrangedSubview(recentTitleLabel)
+        sectionHeadStack.addArrangedSubview(showAllButton)
+
+        headerStack.axis = .vertical
+        headerStack.spacing = BearySpace.lg
+        headerStack.isLayoutMarginsRelativeArrangement = true
+        headerStack.layoutMargins = UIEdgeInsets(top: BearySpace.md, left: BearySpace.lg, bottom: BearySpace.md, right: BearySpace.lg)
+        headerStack.translatesAutoresizingMaskIntoConstraints = false
+        headerView.addSubview(headerStack)
+        NSLayoutConstraint.activate([
+            headerStack.topAnchor.constraint(equalTo: headerView.topAnchor),
+            headerStack.bottomAnchor.constraint(equalTo: headerView.bottomAnchor),
+            headerStack.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
+            headerStack.trailingAnchor.constraint(equalTo: headerView.trailingAnchor),
+        ])
+        for item in [dateLabel, bigCard, weatherLabel, weatherScroll, seasonLabel, seasonScroll, sectionHeadStack] as [UIView] {
+            headerStack.addArrangedSubview(item)
+        }
+        // 首渲前只露日期行，其余由 render() 按数据显隐（聚合是后台读盘，首帧不闪空行）。
+        bigCard.isHidden = true
+        weatherLabel.isHidden = true
+        weatherScroll.isHidden = true
+        seasonLabel.isHidden = true
+        seasonScroll.isHidden = true
+        sectionHeadStack.isHidden = true
+        headerStack.setCustomSpacing(BearySpace.lg, after: dateLabel)
+        headerStack.setCustomSpacing(BearySpace.xl, after: bigCard)
+        headerStack.setCustomSpacing(BearySpace.sm, after: weatherLabel)
+        headerStack.setCustomSpacing(BearySpace.xl, after: weatherScroll)
+        headerStack.setCustomSpacing(BearySpace.sm, after: seasonLabel)
+        headerStack.setCustomSpacing(BearySpace.xxl, after: seasonScroll)
+        tableView.tableHeaderView = headerView
+    }
+
+    private func buildEmptyState() {
+        emptyContainer.backgroundColor = BearyColors.bg
+        emptyContainer.isHidden = true
+        emptyContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(emptyContainer)
+        NSLayoutConstraint.activate([
+            emptyContainer.topAnchor.constraint(equalTo: view.topAnchor),
+            emptyContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            emptyContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            emptyContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+        emptyStateView.configure(kind: .empty, title: NSLocalizedString("memory.empty", comment: ""), subtitle: nil, iconName: nil, actionTitle: nil)
+        emptyContainer.addSubview(emptyStateView)
+        NSLayoutConstraint.activate([
+            emptyStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
+            emptyStateView.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.xl),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.xl),
+        ])
+    }
+
+    private func sizeHeaderToFit() {
+        guard let header = tableView.tableHeaderView else { return }
+        let width = tableView.bounds.width
+        guard width > 0 else { return }
+        if header.frame.width != width { header.frame.size.width = width }
+        header.setNeedsLayout()
+        header.layoutIfNeeded()
+        let height = header.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height
+        if header.frame.height != height {
+            header.frame.size.height = height
+            tableView.tableHeaderView = header
+        }
+    }
+
+    // MARK: - 渲染
+
+    private func render() {
+        guard let data = data else { return }
+        let hasEntries = !data.entries.isEmpty
+        tableView.isHidden = !hasEntries
+        emptyContainer.isHidden = hasEntries
+        guard hasEntries else { return }
+
+        // 顶部日期（今天，按设备时区）。
+        let today = Date()
+        let monthDay = BearyLocalizedDate.monthDayString(from: today, timeZone: .current)
+        let weekday = BearyLocalizedDate.formatter(template: "EEEE", zhFormat: "EEEE", timeZone: .current).string(from: today)
+        dateLabel.text = [monthDay, weekday].joined(separator: " · ")
+
+        // 大数字卡：只跟天气 pill 走；没选天气时不出卡。
+        if let key = selectedWeather, let count = data.weatherCounts[key], let earliest = data.weatherEarliest[key] {
+            bigCard.isHidden = false
+            let unit = Self.weatherUnitName(for: key)
+            let number = NSMutableAttributedString(string: "\(count)", attributes: [.font: BearyDynamicType.memoryBigNumberFont()])
+            number.append(NSAttributedString(string: " " + String(format: NSLocalizedString("memory.big_unit", comment: ""), unit), attributes: [.font: BearyDynamicType.memoryBigNumberUnitFont()]))
+            bigNumberLabel.attributedText = number
+            if let created = earliest.createdAt {
+                let yearMonth = BearyLocalizedDate.yearMonthString(from: Date(timeIntervalSince1970: TimeInterval(created) / 1000), timeZone: BearyBeijingDay.timeZone(tzName: earliest.tzName))
+                bigEarliestLabel.text = String(format: NSLocalizedString("memory.earliest", comment: ""), yearMonth)
+            } else {
+                bigEarliestLabel.text = nil
+            }
+        } else {
+            bigCard.isHidden = true
+        }
+
+        // 天气 pill 行：只显示有日记的 key；一个没有时整行藏起。
+        let weatherKeys = Self.weatherKeys.filter { (data.weatherCounts[$0] ?? 0) > 0 }
+        weatherLabel.isHidden = weatherKeys.isEmpty
+        weatherScroll.isHidden = weatherKeys.isEmpty
+        rebuildPills(in: weatherStack, scroll: weatherScroll, heightConstraint: &weatherScrollHeight, items: weatherKeys.map { key in
+            (title: "\(Self.weatherPillName(for: key)) \(data.weatherCounts[key] ?? 0)", selected: selectedWeather == key, action: #selector(weatherPillTapped(_:)), tag: key)
+        })
+
+        // 季节 pill 行：只显示有日记的季节。
+        let seasons = Season.allCases.filter { (data.seasonCounts[$0] ?? 0) > 0 }
+        seasonLabel.isHidden = seasons.isEmpty
+        seasonScroll.isHidden = seasons.isEmpty
+        rebuildPills(in: seasonStack, scroll: seasonScroll, heightConstraint: &seasonScrollHeight, items: seasons.map { season in
+            (title: "\(Self.seasonPillName(for: season)) \(data.seasonCounts[season] ?? 0)", selected: selectedSeason == season, action: #selector(seasonPillTapped(_:)), tag: season.rawValue)
+        })
+
+        // “全部”只在未展开且超过默认篇数时出现。
+        showAllButton.isHidden = showingAll || filteredTotalCount <= Self.recentLimit
+        sectionHeadStack.isHidden = false
+
+        tableView.reloadData()
+        sizeHeaderToFit()
+    }
+
+    private func rebuildPills(in stack: UIStackView, scroll: UIScrollView, heightConstraint: inout NSLayoutConstraint?, items: [(title: String, selected: Bool, action: Selector, tag: String)]) {
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        heightConstraint?.isActive = false
+        heightConstraint = nil
+        var firstButton: UIButton?
+        for item in items {
+            let button = UIButton(type: .system)
+            button.setTitle(item.title, for: .normal)
+            button.titleLabel?.font = BearyDynamicType.smallBodyFont()
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
+            button.contentEdgeInsets = BearySpacing.chipInsets
+            button.layer.cornerRadius = 999
+            button.backgroundColor = item.selected ? BearyColors.ink : BearyColors.surface1
+            button.setTitleColor(item.selected ? BearyColors.bg : BearyColors.ink, for: .normal)
+            button.accessibilityTraits = item.selected ? [.button, .selected] : .button
+            button.accessibilityIdentifier = item.tag
+            button.addTarget(self, action: item.action, for: .touchUpInside)
+            button.bearyAddPressFeedback()
+            stack.addArrangedSubview(button)
+            if firstButton == nil { firstButton = button }
+        }
+        // 滚动行高跟首个 pill 的内容高走（字号随 Dynamic Type 变化时不裁字）。
+        if let first = firstButton {
+            let constraint = scroll.heightAnchor.constraint(equalTo: first.heightAnchor)
+            constraint.isActive = true
+            heightConstraint = constraint
+        }
+    }
+
+    @objc private func weatherPillTapped(_ sender: UIButton) {
+        guard let key = sender.accessibilityIdentifier, !key.isEmpty else { return }
+        hasManualSelection = true
+        showingAll = false
+        // 再点已选中的 pill 即取消该天气筛选，回到只按季节看。
+        selectedWeather = (selectedWeather == key) ? nil : key
+        render()
+    }
+
+    @objc private func seasonPillTapped(_ sender: UIButton) {
+        guard let raw = sender.accessibilityIdentifier, let season = Season(rawValue: raw) else { return }
+        hasManualSelection = true
+        showingAll = false
+        selectedSeason = (selectedSeason == season) ? nil : season
+        render()
+    }
+
+    @objc private func showAllTapped() {
+        showingAll = true
+        render()
+    }
+
+    // MARK: - UITableViewDataSource / Delegate
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        guard let data = data, !data.entries.isEmpty else { return 0 }
+        let list = visibleEntries
+        // 交集为空时留一行说明（pill 本身都有数，空只发生在天气×季节交集上）。
+        return list.isEmpty ? 1 : list.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let list = visibleEntries
+        if list.isEmpty {
+            let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+            cell.selectionStyle = .none
+            cell.backgroundColor = BearyColors.bg
+            cell.textLabel?.text = NSLocalizedString("memory.empty_filter", comment: "")
+            cell.textLabel?.font = BearyDynamicType.secondaryFont()
+            cell.textLabel?.textColor = BearyColors.gray
+            cell.textLabel?.textAlignment = .center
+            return cell
+        }
+        guard let cell = tableView.dequeueReusableCell(withIdentifier: EntryCell.reuseId, for: indexPath) as? EntryCell else {
+            return UITableViewCell()
+        }
+        cell.configure(entry: list[indexPath.row], dark: traitCollection.userInterfaceStyle == .dark)
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let list = visibleEntries
+        guard indexPath.row < list.count else { return }
+        onOpenEntry?(list[indexPath.row])
+    }
+
+    // MARK: - 行
+
+    private final class EntryCell: UITableViewCell {
+        static let reuseId = "BearyMemoryEntryCell"
+
+        private let dateLabel = UILabel()
+        private let titleLabel = UILabel()
+        private let excerptLabel = UILabel()
+        private let divider = UIView()
+
+        override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+            super.init(style: style, reuseIdentifier: reuseIdentifier)
+            selectionStyle = .default
+            backgroundColor = BearyColors.bg
+            divider.backgroundColor = BearyColors.line
+            divider.translatesAutoresizingMaskIntoConstraints = false
+            contentView.addSubview(divider)
+            dateLabel.font = BearyDynamicType.buttonRegularFont()
+            dateLabel.adjustsFontForContentSizeCategory = true
+            dateLabel.textColor = BearyColors.gray
+            titleLabel.font = BearyDynamicType.pageTitleFont()
+            titleLabel.adjustsFontForContentSizeCategory = true
+            titleLabel.numberOfLines = 1
+            excerptLabel.font = BearyDynamicType.smallBodyFont()
+            excerptLabel.adjustsFontForContentSizeCategory = true
+            excerptLabel.textColor = BearyColors.gray
+            excerptLabel.numberOfLines = 2
+            let stack = UIStackView(arrangedSubviews: [dateLabel, titleLabel, excerptLabel])
+            stack.axis = .vertical
+            stack.spacing = BearySpace.xs
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            contentView.addSubview(stack)
+            NSLayoutConstraint.activate([
+                divider.topAnchor.constraint(equalTo: contentView.topAnchor),
+                divider.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
+                divider.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.lg),
+                divider.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+                stack.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: BearySpace.md),
+                stack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
+                stack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.lg),
+                stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -BearySpace.md),
+            ])
+        }
+
+        required init?(coder: NSCoder) { return nil }
+
+        /// 日记文字统一走 inlineAttributedText（[mood:]/[gif:] 记号转内联图，
+        /// 不许纯文本贴出）；标题缺失时取正文首行，摘要取下一行。
+        func configure(entry: Entry, dark: Bool) {
+            let tz = BearyBeijingDay.timeZone(tzName: entry.tzName)
+            if let created = entry.createdAt {
+                dateLabel.text = BearyLocalizedDate.slashDateString(from: Date(timeIntervalSince1970: TimeInterval(created) / 1000), timeZone: tz)
+            } else {
+                dateLabel.text = nil
+            }
+            let (title, excerpt) = Self.titleAndExcerpt(for: entry)
+            titleLabel.attributedText = BearyText.inlineAttributedText(from: title, font: BearyDynamicType.pageTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: dark)
+            if let excerpt = excerpt {
+                excerptLabel.isHidden = false
+                excerptLabel.attributedText = BearyText.inlineAttributedText(from: excerpt, font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, paragraphStyle: nil, dark: dark)
+            } else {
+                excerptLabel.isHidden = true
+            }
+        }
+
+        private static func titleAndExcerpt(for entry: Entry) -> (title: String, excerpt: String?) {
+            let rawTitle = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let lines = (entry.content ?? "").components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            if !rawTitle.isEmpty {
+                return (rawTitle, lines.first(where: { $0 != rawTitle }))
+            }
+            guard let first = lines.first else { return ("", nil) }
+            return (first, lines.dropFirst().first)
+        }
+    }
+}

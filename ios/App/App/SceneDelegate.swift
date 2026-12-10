@@ -357,7 +357,7 @@ final class BearyChromeViewController: UIViewController {
     /// T3：搜索亦为来源——从搜索结果进详情，关闭时放回该篇打开时的视口位置。
     /// 搜索与照片墙同样是来源列表：搜索记关键词＋行 id＋视口偏移，
     /// 照片墙记打开详情那张照片的篇 id＋视口偏移（见各页锚点方法）。
-    enum DetailReturnSource { case timeline, profile, tag, search, photos }
+    enum DetailReturnSource { case timeline, profile, tag, search, photos, memory }
     struct DetailReturnContext {
         let source: DetailReturnSource
         let entryId: String
@@ -459,19 +459,24 @@ final class BearyChromeViewController: UIViewController {
     /// 遮罩只裁横向：滑块高约 62pt、图标高 24pt，滑块纵向全盖图标，图标带内滑块
     /// 边缘近乎竖直（实测图标带内左缘 x 420→423、右缘 697→699，变化 <1pt）。
     var bottomFillOverlays: [UIImageView] = []
+    /// 悬浮写日记钮（2026-12-09 Li 定：＋ 不占段，改回右下角圆形橙色悬浮钮，
+    /// 跟 X 的发帖钮一样）：56 圆、橙底、onBrand ＋；点按与旧中间段同去向
+    /// （didTapCompose）；显隐与位移跟 setBarsVisible 走，圆角在
+    /// viewDidLayoutSubviews 按半高重算（旋转／分屏后 bounds 会变）。
+    var composeFabButton: UIButton?
     /// 系统玻璃滑块半宽（见上，实测 93pt / 2）。系统指示器几何若变，只改这一处。
     let capsuleHalfWidth: CGFloat = 46.5
-    /// 底栏三段图标名（描边版／填色版一一对应，顺序：时间线、写日记、我的）。
+    /// 底栏三段图标名（描边版／填色版一一对应，顺序：时间线、记忆、回顾）。
     /// 填色版是线条本身颜色的黑色剪影 template 图（tint 跟随主题：浅色黑、深色白），
     /// 外轮廓与描边版一致（我的身体涂满；时间线是折线加圆点、
     /// 无封闭面可填，填色即加粗）。
     let tabOutlineIcons: [(String, String)] = [
         ("IconTimeline", "icon_calendar"),
-        ("IconPlus", "icon_plus"),
+        ("icon_memory", "icon_memory"),
         ("IconUser", "icon_user"),
     ]
     let tabFilledIcons: [String] = [
-        "IconTimelineFilled", "IconPlus", "icon_user_filled",
+        "IconTimelineFilled", "icon_memory", "icon_user_filled",
     ]
     /// 同 tab 连点刷新：上一拍重拍的页、时间、上一拍是否只回了顶（未刷新）。
     /// 第二下在 0.35s 内点同 tab 时直接刷新，不等回顶动画走完（见 retapCurrentPage）。
@@ -521,12 +526,13 @@ final class BearyChromeViewController: UIViewController {
     var launchVeilLastResort: DispatchWorkItem?
     // 批一：原生页切换状态。currentPage 为 nil 表示尚未显示任何页（启动时 showPage(.timeline) 亮原生列表）。
     enum ContainerPage {
-        case timeline, me, search, user
+        case timeline, memory, me, search, user
     }
     var currentPage: ContainerPage?
     var placeholderVCs: [ContainerPage: UIViewController] = [:]
     // 一次性补齐：新页常驻 VC 与桌面式列约束（宽 ≥821 时内容列 600 居中，与 Feed 同口径）。
     var timelineVC: BearyTimelineViewController?
+    var memoryVC: BearyMemoryViewController?
     var profileVC: BearyProfileViewController?
     var searchVC: BearySearchViewController?
     var profileGated = false
@@ -584,6 +590,7 @@ final class BearyChromeViewController: UIViewController {
         // 通知页已删（本地优先改造）：该路由不再产生，兜底回时间线（与 openLocalNotificationTarget 同口径）。
         case .notifications: self.showPage(.timeline)
         case .timeline: self.showPage(.timeline)
+        case .memory: self.showPage(.memory)
         case .profile: self.showPage(.me)
         case .search: self.showPage(.search)
         case .editor: self.presentComposer()
@@ -871,6 +878,10 @@ final class BearyChromeViewController: UIViewController {
         // 底栏填色遮罩：首次布局后分段器 bounds 才有宽（搭建时为 0，遮罩算不出），
         // 旋转／分屏改 bounds 时段中心也变；此处每布局一次重算，是无害 no-op。
         updateBottomFillMasks()
+        // 悬浮写日记钮：56 固定尺寸，圆角取半高（布局后 bounds 已定，不写字面量）。
+        if let fab = composeFabButton {
+            fab.layer.cornerRadius = fab.bounds.height / 2
+        }
         // P0-3：离线横幅位置同上。
         updateOfflineBannerPosition()
         // 顶栏透度批：安全区顶变了，Feed/时间线的属性内边距（含安全区顶）必须跟变；

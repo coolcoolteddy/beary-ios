@@ -285,6 +285,7 @@ extension BearyChromeViewController {
     func detailReturnAnchor(for source: DetailReturnSource, entryId: String) -> CGFloat? {
         switch source {
         case .timeline: return timelineVC?.detailReturnAnchor(for: entryId)
+        case .memory: return memoryVC?.detailReturnAnchor(for: entryId)
         case .profile: return profileVC?.detailReturnAnchor(for: entryId)
         case .tag: return detailReturnTagPage?.detailReturnAnchor(for: entryId)
         case .search: return searchVC?.detailReturnAnchor(for: entryId)
@@ -315,6 +316,7 @@ extension BearyChromeViewController {
     func applyDetailReturnPosition(_ context: DetailReturnContext) {
         switch context.source {
         case .timeline: timelineVC?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset)
+        case .memory: memoryVC?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset)
         case .profile: profileVC?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset)
         case .tag: detailReturnTagPage?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset)
         case .search: searchVC?.restoreDetailReturnAnchor(entryId: context.entryId, viewportOffset: context.viewportOffset, query: context.searchQuery)

@@ -311,10 +311,14 @@ extension BearyChromeViewController {
         // 只在提交时才动，留着会与自绘胶囊重影。
         seg.setBackgroundImage(Self.clearPixelImage(), for: .selected, barMetrics: .default)
         seg.selectedSegmentIndex = 0
-        // 审计第三轮无障碍：整栏单名“底栏”改为每段各一名（时间线/写日记/我的），
+        // 审计第三轮无障碍：整栏单名“底栏”改为每段各一名（时间线/记忆/回顾），
         // 当前段带 .selected；分段器本身不再作为读屏元素，避免与代理重复。
         seg.isAccessibilityElement = false
-        let segmentNames = ["时间线", "写日记", "我的"]
+        let segmentNames = [
+            NSLocalizedString("memory.tab.timeline", comment: ""),
+            NSLocalizedString("memory.tab.memory", comment: ""),
+            NSLocalizedString("memory.tab.review", comment: ""),
+        ]
         seg.accessibilityElements = segmentNames.enumerated().map { index, name in
             let element = BottomSegmentAccessibilityElement(accessibilityContainer: seg)
             element.segmentIndex = index
@@ -355,6 +359,28 @@ extension BearyChromeViewController {
             seg.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
             seg.widthAnchor.constraint(equalToConstant: 288),
             seg.heightAnchor.constraint(equalToConstant: 58),
+        ])
+        // 悬浮写日记钮（2026-12-09 Li 定：＋ 不占段，改回右下角圆形橙色悬浮钮，
+        // 跟 X 的发帖钮一样）：56 圆、橙底、onBrand ＋（橙底前景走 onBrand，
+        // 与开发者横幅同口径，白字在橙底上对比不够）；位置在底栏右上 16pt；
+        // 初始 alpha 0＋不可点，随 setBarsVisible 翻转（与分段器同口径）。
+        let fab = BearyHit44Button(type: .system)
+        fab.backgroundColor = BearyColors.orange
+        fab.setImage(BearyIconImages.image(named: "icon_plus", pointSize: 28), for: .normal)
+        fab.tintColor = BearyColors.onBrand
+        fab.accessibilityLabel = NSLocalizedString("memory.compose", comment: "")
+        fab.addTarget(self, action: #selector(didTapCompose), for: .touchUpInside)
+        fab.bearyAddPressFeedback()
+        fab.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(fab)
+        composeFabButton = fab
+        fab.alpha = 0
+        fab.isUserInteractionEnabled = false
+        NSLayoutConstraint.activate([
+            fab.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
+            fab.bottomAnchor.constraint(equalTo: seg.topAnchor, constant: -BearySpace.lg),
+            fab.widthAnchor.constraint(equalToConstant: 56),
+            fab.heightAnchor.constraint(equalToConstant: 56),
         ])
         // 开发者模式横幅（2026-11-08 新增）：36pt 橙条，平时隐藏；见 buildDevBanner。
         buildDevBanner()
@@ -537,6 +563,7 @@ extension BearyChromeViewController {
         if let bottomPad = bottomFadePad { view.bringSubviewToFront(bottomPad) }
         if let blur = bottomBlurView { view.bringSubviewToFront(blur) }
         if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
+        if let fab = composeFabButton { view.bringSubviewToFront(fab) }
         // 时间线抽屉在最上层（盖住页与顶栏；关着时视图 hidden，不挡触摸）。
         if let drawerView = timelineDrawerVC?.view { view.bringSubviewToFront(drawerView) }
     }
@@ -663,6 +690,7 @@ extension BearyChromeViewController {
     /// 占位页无滚动视图、内容居中，不发内边距（其居中偏移见 BearyPlaceholderViewController）。
     func applyHeaderTopInsets() {
         timelineVC?.applyHeaderTopInset(visible: true)
+        memoryVC?.applyHeaderTopInset(visible: false)
         profileVC?.applyHeaderTopInset(visible: false)
         searchVC?.applyHeaderTopInset(visible: false)
     }
@@ -672,6 +700,7 @@ extension BearyChromeViewController {
     func applyHeaderTopInsetForPage(_ page: ContainerPage) {
         switch page {
         case .timeline: timelineVC?.applyHeaderTopInset(visible: true)
+        case .memory: memoryVC?.applyHeaderTopInset(visible: false)
         case .me: profileVC?.applyHeaderTopInset(visible: false)
         case .search: searchVC?.applyHeaderTopInset(visible: false)
         case .user: break // 占位页无滚动视图，不发内边距。
@@ -700,6 +729,9 @@ extension BearyChromeViewController {
             self.bottomBlurView?.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
             self.bottomFadePad?.alpha = visible ? 1 : 0
             self.bottomFadePad?.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
+            // 悬浮写日记钮随栏同显隐、同位移（与分段器同口径）。
+            self.composeFabButton?.alpha = visible ? 1 : 0
+            self.composeFabButton?.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
         }
         if !animated || UIAccessibility.isReduceMotionEnabled {
             applyBars()
@@ -707,6 +739,7 @@ extension BearyChromeViewController {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: applyBars)
         }
         bottomSegmented?.isUserInteractionEnabled = visible
+        composeFabButton?.isUserInteractionEnabled = visible
         // 模糊衬底永不参与触摸（isUserInteractionEnabled 恒 false），不在此同步，
         // 否则衬底会在显示时吞掉下方内容的触摸。
     }
@@ -741,28 +774,23 @@ extension BearyChromeViewController {
     @objc func didTapSearch() { showPage(.search) }
 
     @objc func didTapTimeline() { navigator.goTab("timeline") }
+    @objc func didTapMemory() { navigator.goTab("memory") }
     @objc func didTapMe() { navigator.goTab("me") }
-    /// 底栏中间段“＋”：写日记动作入口（Li 2026-12-06 定 3 段：时间线／＋／我的）。
-    /// 不是一页：点按直接开编辑器（与旧 FAB 同去向：音效＋presentComposer 内含登录门），
-    /// 不改 currentPage、不留选中态；分段器选段随即由 updateTabSelection 恢复到当前页。
-    func didTapCompose() {
+    /// 悬浮写日记钮：点按直接开编辑器（音效＋presentComposer 内含登录门），
+    /// 不改 currentPage、不留选中态。
+    @objc func didTapCompose() {
         BearySoundPlayer.play(.fabPop)
         presentComposer()
     }
 
-    /// 底栏分段切换：只在选段变化时触发（点已选段不触发）；中间段是写日记动作
-    /// 不切页（见 bottomSegmentChanged 内注释），其余两段沿用旧钮的导航调用。
+    /// 底栏分段切换：只在选段变化时触发（点已选段不触发）；三段都是页
+    ///（时间线／记忆／回顾），沿用旧钮的导航调用。
     @objc func bottomSegmentChanged() {
         let selected = bottomSegmented.selectedSegmentIndex
-        // 中间段是动作不是页：开编辑器，选段与滑块恢复到当前页，不留选中态。
-        if selected == 1 {
-            updateTabSelection()
-            didTapCompose()
-            return
-        }
         animateCapsuleFill(to: selected == UISegmentedControl.noSegment ? nil : selected)
         switch selected {
         case 0: didTapTimeline()
+        case 1: didTapMemory()
         case 2: didTapMe()
         default: break
         }
@@ -772,14 +800,10 @@ extension BearyChromeViewController {
     /// 底栏读屏代理点按：与点分段器同路——切段走 valueChanged，点已选段走重拍。
     func activateBottomSegment(_ index: Int) {
         guard let seg = bottomSegmented else { return }
-        // 中间段是动作不是页：读屏点按直接开编辑器，不改选段。
-        if index == 1 {
-            didTapCompose()
-            return
-        }
         if seg.selectedSegmentIndex == index {
             switch index {
             case 0: didTapTimeline()
+            case 1: didTapMemory()
             case 2: didTapMe()
             default: break
             }
@@ -798,7 +822,7 @@ extension BearyChromeViewController {
         BearyHaptics.press()
         switch index {
         case 0: didTapTimeline()
-        case 1: didTapCompose()
+        case 1: didTapMemory()
         case 2: didTapMe()
         default: break
         }

@@ -226,6 +226,8 @@ extension BearyChromeViewController {
             } else if page == .search {
                 // F5：重拍搜索页回顶——搜索页无下拉刷新入口，不硬加刷新。
                 scrollPageToTop(searchVC)
+            } else if page == .memory {
+                retapCurrentPage(.memory, pageVC: memoryVC, isAtTop: memoryVC?.isAtTop ?? false, isRefreshing: memoryVC?.isRefreshingForRetap ?? false, scrollToTop: { [weak self] in self?.memoryVC?.scrollToTop() }, refresh: { [weak self] in self?.memoryVC?.reloadMemory() })
             }
             return
         }
@@ -292,6 +294,11 @@ extension BearyChromeViewController {
             // 截图测试种子：导航进时间线页时补发快照——首载可能在种子文件
             // 落盘前读了空快照，导航时文件已落盘；只在启动参数下生效。
             timelineVC?.screenshotSeedRetrySnapshotIfNeeded()
+        }
+        // 记忆页进页重算聚合＋今天天气（缓存命中不发网络；聚合是后台读盘，
+        // 切走又切回时数据保持新鲜）。
+        if page == .memory {
+            memoryVC?.pageDidEnter()
         }
         // A5 返页表情恢复（容器侧）：每页只留一个恢复入口，不双调。
         // 时间线只调上方已有的 pageDidEnter（其内含 resumeVisibleEmotes），
@@ -377,10 +384,11 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 容器页解析：时间线/我/搜索走真实现；.user 他人主页已删（审计 #4），走占位页。
+    /// 容器页解析：时间线/记忆/我/搜索走真实现；.user 他人主页已删（审计 #4），走占位页。
     func pageView(for page: ContainerPage) -> UIViewController {
         switch page {
         case .timeline: return ensureTimelineVC()
+        case .memory: return ensureMemoryVC()
         case .me: return ensureProfileVC()
         case .search: return ensureSearchVC()
         case .user: return ensurePlaceholder(.user)
@@ -749,6 +757,21 @@ extension BearyChromeViewController {
         return vc
     }
 
+    /// 记忆页懒建（2026-12-09 底栏中间段）：行手头已有整条 Entry，直接即时开页、
+    /// 后台补齐（缓存优先，与卡片入口同款）；返回锚点照旧记（行 id＋视口偏移），
+    /// 关闭时回原行原位，见 presentDetail / restoreDetailReturnPosition。
+    func ensureMemoryVC() -> BearyMemoryViewController {
+        if let vc = memoryVC { return vc }
+        let vc = BearyMemoryViewController()
+        vc.onOpenEntry = { [weak self] entry in
+            self?.gotoEntryImmediately(entry: entry, source: .memory)
+        }
+        addPageVC(vc, page: .memory)
+        memoryVC = vc
+        vc.applyHeaderTopInset(visible: false)
+        return vc
+    }
+
 
     /// 许愿墙页（休眠入口：2026-12-09 Li 定 1.0 不带许愿墙，挪到以后独立模块；
     /// 用户入口已藏——顶栏星星钮与设置页行均已撤；本方法仅供截图测试 test27 与独立模块回来时复用）。
@@ -774,6 +797,7 @@ extension BearyChromeViewController {
         let message: String
         switch page {
         case .timeline: title = "时间线"; message = "这里还没有内容"
+        case .memory: title = NSLocalizedString("memory.tab.memory", comment: ""); message = NSLocalizedString("memory.empty", comment: "")
         case .me: title = "我"; message = "这里还没有内容"
         case .search: title = "搜索"; message = "这里还没有内容"
         case .user: title = "个人主页"; message = "用户不存在，请重试"
