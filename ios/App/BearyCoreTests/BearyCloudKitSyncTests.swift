@@ -1,0 +1,336 @@
+import CryptoKit
+import XCTest
+
+// ===== Beary iCloud sync engine tests (P1) =====
+//
+// CI 测试进程无 iCloud entitlement：任何 CloudKit API 调用都会杀掉
+// xctest host（见 icloud-p1/STATUS.md）。所以本文件绝不碰 CloudKit：
+//   - transport 构造、媒体缓存、哈希判定、上传缓存都是纯本地；
+//   - 可用性探针只认 ubiquityIdentityToken（CI 里为 nil，探针在
+//     accountStatus 之前即返回）；
+//   - 同步环路接线用 stub BearySyncTransport（transportKind == .iCloud，
+//     经 testTransportOverride 注入，与 LAN full-kick 测试同款），
+//     从不用真引擎。
+// SecTask* 在 iOS target 下编译不过，绝不用；CKContainer.default()
+// 测试里是 nil，一律不用。
+// 注意：本文件不测路由的 iCloudTransport(for:) 创建路径——创建即启动
+// 探针，真机上有 iCloud 账号时会异步触发 kick、进而建真引擎，测试进程
+// 无 entitlement 会崩；创建路径走真机验（见 PR 正文）。
+
+final class BearyCloudKitSyncTests: XCTestCase {
+
+    private let accountId = 987654331
+
+    override func setUp() {
+        super.setUp()
+        BearySyncTestHelpers.purgeSyncStores(accountId: accountId)
+        BearyEntrySync.shared.testTransportOverride = nil
+        UserDefaults.standard.removeObject(forKey: "beary.icloudSync.enabled")
+    }
+
+    override func tearDown() {
+        BearyEntrySync.shared.testTransportOverride = nil
+        BearySyncTestHelpers.purgeSyncStores(accountId: accountId)
+        UserDefaults.standard.removeObject(forKey: "beary.icloudSync.enabled")
+        SessionManager.shared.currentUser = nil
+        super.tearDown()
+    }
+
+    private func makeTestUser(id: Int) -> MeUser {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let response = try! decoder.decode(MeResponse.self, from: Data("{\"user\":{\"id\":\(id)}}".utf8))
+        return response.user!
+    }
+
+    // MARK: - Construction + availability (no CloudKit calls)
+
+    func testConstructionDoesNotTouchCloudKit() {
+        // 测试进程无 entitlement：构造 transport 绝不能调任何 CloudKit
+        // API（调了即杀 host）。本测试能跑完即是断言；isAvailable 在
+        // token 门控的探针跑过之前恒为 false（这里不跑探针）。
+        let transport = BearyCloudKitSync(accountId: accountId)
+        XCTAssertEqual(transport.transportKind, .iCloud)
+        XCTAssertFalse(transport.isAvailable)
+    }
+
+    func testIsEnabledDefaultsOnAndRoundTrips() {
+        UserDefaults.standard.removeObject(forKey: "beary.icloudSync.enabled")
+        XCTAssertTrue(BearyCloudKitSync.isEnabled)
+        BearyCloudKitSync.isEnabled = false
+        XCTAssertFalse(BearyCloudKitSync.isEnabled)
+        BearyCloudKitSync.isEnabled = true
+        XCTAssertTrue(BearyCloudKitSync.isEnabled)
+    }
+
+    func testRouterReturnsNilWhenICloudDisabled() {
+        BearyCloudKitSync.isEnabled = false
+        XCTAssertNil(BearySyncRouter.iCloudTransport(for: accountId))
+    }
+
+    func testICloudEpochBumpsOnInvalidate() {
+        let before = BearySyncRouter.iCloudEpoch
+        BearySyncRouter.invalidateICloudRuns()
+        XCTAssertEqual(BearySyncRouter.iCloudEpoch, before + 1)
+        XCTAssertEqual(BearySyncRouter.epoch(for: .iCloud), BearySyncRouter.iCloudEpoch)
+        XCTAssertEqual(BearySyncRouter.epoch(for: .lan), BearySyncRouter.lanEpoch)
+        XCTAssertEqual(BearySyncRouter.epoch(for: .cloud), BearyAPI.shared.authEpoch)
+    }
+
+    // MARK: - Media cache (content-addressed)
+
+    func testContentHashDetection() {
+        let emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        XCTAssertTrue(BearyCloudKitSync.isContentHash(emptyHash))
+        XCTAssertTrue(BearyCloudKitSync.isContentHash(String(repeating: "A", count: 64)))
+        XCTAssertFalse(BearyCloudKitSync.isContentHash(String(emptyHash.dropLast())))
+        XCTAssertFalse(BearyCloudKitSync.isContentHash(emptyHash + "0"))
+        XCTAssertFalse(BearyCloudKitSync.isContentHash("beary/img1.jpg"))
+        XCTAssertFalse(BearyCloudKitSync.isContentHash(String(repeating: "g", count: 64)))
+        XCTAssertFalse(BearyCloudKitSync.isContentHash(""))
+    }
+
+    func testMediaCacheRoundTrip() {
+        let data = Data("beary-icloud-media-test".utf8)
+        let key = BearyCloudKitSync.cacheMediaData(data)
+        var hasher = SHA256()
+        hasher.update(data: data)
+        let expected = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(key, expected)
+        XCTAssertTrue(BearyCloudKitSync.isContentHash(key))
+        XCTAssertEqual(BearyCloudKitSync.localMediaData(forKey: key), data)
+        // Second write dedups: same key, same bytes.
+        XCTAssertEqual(BearyCloudKitSync.cacheMediaData(data), key)
+        // Server keys never resolve from the media cache.
+        XCTAssertNil(BearyCloudKitSync.localMediaData(forKey: "beary/img1.jpg"))
+        XCTAssertNil(BearyCloudKitSync.localMediaFileURL(forKey: "beary/img1.jpg"))
+    }
+
+    func testLocalMediaLookupForImageURL() {
+        let data = Data("beary-icloud-image-url-test".utf8)
+        let key = BearyCloudKitSync.cacheMediaData(data)
+        XCTAssertEqual(
+            BearyCloudKitSync.localMediaData(forImageURL: URL(string: "https://teddyhn.com/beary/api/images/\(key)")!),
+            data)
+        XCTAssertEqual(
+            BearyCloudKitSync.localMediaData(forImageURL: URL(string: "https://teddyhn.com/beary/api/images/\(key)_t")!),
+            data)
+        XCTAssertNil(BearyCloudKitSync.localMediaData(
+            forImageURL: URL(string: "https://teddyhn.com/beary/api/images/beary/img1.jpg")!))
+        XCTAssertNil(BearyCloudKitSync.localMediaData(
+            forImageURL: URL(string: "https://example.com/beary/api/images/\(key)")!))
+        XCTAssertNil(BearyCloudKitSync.localMediaData(
+            forImageURL: URL(string: "https://teddyhn.com/beary/api/images/\(String(repeating: "0", count: 64))")!))
+    }
+
+    func testUploadMediaCachesByContentHash() {
+        let transport = BearyCloudKitSync(accountId: accountId)
+        let imageData = Data("beary-icloud-upload-image".utf8)
+        let liveData = Data("beary-icloud-upload-live".utf8)
+        let done = expectation(description: "uploadMedia completes")
+        transport.uploadMedia(
+            data: imageData, mimeType: "image/jpeg", width: 1600, height: 1200,
+            thumbData: nil, liveVideoData: liveData, fingerprint: nil, progress: nil
+        ) { result in
+            switch result {
+            case .success(let uploaded):
+                XCTAssertEqual(uploaded.key, BearyCloudKitSync.cacheMediaData(imageData))
+                XCTAssertEqual(uploaded.liveKey, BearyCloudKitSync.cacheMediaData(liveData))
+            case .failure(let error):
+                XCTFail("uploadMedia should succeed, got \(error)")
+            }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+    }
+
+    func testUploadMediaFileStreamsFromDisk() {
+        let transport = BearyCloudKitSync(accountId: accountId)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("beary-icloud-upload-test-\(UUID().uuidString).bin")
+        let bytes = Data(repeating: 0xAB, count: 3 * 1024 * 1024 + 123)
+        try! bytes.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let done = expectation(description: "uploadMediaFile completes")
+        var resumeState: BearyMediaResumeState?
+        transport.uploadMediaFile(
+            fileURL: url, mimeType: "video/mp4", duration: 42, width: 1280, height: 720,
+            fileSize: bytes.count, posterData: Data("poster".utf8),
+            resume: BearyMediaResumeState(),
+            progress: { _, _ in },
+            onResumeState: { state in resumeState = state },
+            isCancelled: { false }
+        ) { result in
+            switch result {
+            case .success(let uploaded):
+                XCTAssertTrue(BearyCloudKitSync.isContentHash(uploaded.key))
+                XCTAssertEqual(BearyCloudKitSync.localMediaData(forKey: uploaded.key), bytes)
+                XCTAssertNotNil(uploaded.posterKey)
+                XCTAssertEqual(resumeState?.nextPartIndex, 1)
+                XCTAssertEqual(resumeState?.totalParts, 1)
+            case .failure(let error):
+                XCTFail("uploadMediaFile should succeed, got \(error)")
+            }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+    }
+
+    // MARK: - Sync-loop wiring (stub transport, real BearyEntrySync loop)
+
+    func testICloudKickSkipsTrashLegAndSyncsDiary() {
+        let serverEntries = [
+            BearySyncTestHelpers.makeEntry(id: "e2", createdAtMs: 1735776000000),
+            BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000),
+        ]
+        let stub = StubICloudTransport(entries: serverEntries)
+        SessionManager.shared.currentUser = makeTestUser(id: accountId)
+        BearyEntrySync.shared.testTransportOverride = stub
+
+        let syncedExpectation = expectation(description: "iCloud kick reaches .synced")
+        let observer = NotificationCenter.default.addObserver(
+            forName: .bearySyncStateDidChange, object: nil, queue: .main
+        ) { _ in
+            if BearyEntrySync.shared.currentSyncState == .synced {
+                syncedExpectation.fulfill()
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        BearyEntrySync.shared.kickIfNeeded(userId: accountId)
+        // Full real sync loop through the diary leg only; 15s flakes on a
+        // loaded CI runner (same allowance as the LAN full-kick test).
+        wait(for: [syncedExpectation], timeout: 60)
+
+        let stored = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
+        XCTAssertEqual(stored?.map { $0.id }, ["e2", "e1"])
+        XCTAssertTrue(BearyEntrySyncStore.isArchiveComplete(accountId: accountId))
+        // Trash leg never ran on the iCloud road (P2): the stub's fetchTrash
+        // was never called, and the combined date is diary-only (not nil).
+        XCTAssertFalse(stub.fetchTrashCalled)
+        XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: accountId)?.count ?? 0, 0)
+        XCTAssertNotNil(BearyEntrySync.shared.lastCombinedSyncDate())
+        XCTAssertEqual(BearyEntrySync.shared.currentRoadKind, .iCloud)
+    }
+
+    func testLocalRoadKickStartsNoLegs() {
+        // No iCloud (disabled here), no LAN peer, no override: the kick must
+        // stay local — no legs run, no server request, state stays .usingLocal.
+        BearyCloudKitSync.isEnabled = false
+        SessionManager.shared.currentUser = makeTestUser(id: accountId)
+        BearyEntrySync.shared.kickIfNeeded(userId: accountId)
+        // The kick is async; give the sync queue a moment to settle, then
+        // assert no leg ran and the state never left .usingLocal.
+        let settled = expectation(description: "kick settles")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { settled.fulfill() }
+        wait(for: [settled], timeout: 5)
+        XCTAssertEqual(BearyEntrySync.shared.currentSyncState, .usingLocal)
+        XCTAssertNil(BearyEntrySync.shared.lastCombinedSyncDate())
+        XCTAssertEqual(BearyEntrySync.shared.currentRoadKind, .local)
+    }
+}
+
+// MARK: - Stub iCloud transport (in-memory entries, no CloudKit)
+
+private final class StubICloudTransport: BearySyncTransport {
+    var transportKind: BearySyncTransportKind { .iCloud }
+    var isAvailable: Bool { true }
+    let entries: [Entry]
+    var fetchTrashCalled = false
+
+    init(entries: [Entry]) {
+        self.entries = entries
+    }
+
+    func fetchEntries(
+        scope: BearyAPI.Scope, limit: Int, before: Int?, beforeId: String?,
+        since: Int?, sinceId: String?, vis: String?, forceRefresh: Bool,
+        completion: @escaping (Result<EntryList, APIError>) -> Void
+    ) {
+        completion(.success(EntryList(entries: entries, mailboxCount: nil, trashCount: nil,
+                                      tlCounts: nil, deliveredTotal: nil, recentPublished: nil)))
+    }
+
+    func fetchEntry(id: String, completion: @escaping (Result<Entry, APIError>) -> Void) {
+        if let entry = entries.first(where: { $0.id == id }) {
+            completion(.success(entry))
+        } else {
+            completion(.failure(.notFound))
+        }
+    }
+
+    func fetchTrash(before: String?, beforeId: String?, completion: @escaping (Result<TrashPage, APIError>) -> Void) {
+        fetchTrashCalled = true
+        completion(.failure(.network(NSError(domain: "BearyCloudKitSyncTests", code: 0, userInfo: nil))))
+    }
+
+    func publishEntry(
+        content: String, images: [String], weather: String?, quoteId: String?,
+        published: Int?, mentionedUserId: Int?, title: String?, clientReq: String,
+        locationName: String?, locationDistrict: String?,
+        locationLatitude: Double?, locationLongitude: Double?,
+        locationCountry: String?, locationRegion: String?, locationCity: String?,
+        locationStreet: String?, temperature: Int?,
+        liveVideos: [String: String]?, visibility: String?, tags: [String]?,
+        date: String?, timeZoneName: String?, video: EntryVideo?, publishQuote: Bool,
+        uploadProgress: ((Int64, Int64) -> Void)?,
+        completion: @escaping (Result<BearyPublishResult, APIError>) -> Void
+    ) {
+        completion(.success(BearyPublishResult(id: clientReq, publishAt: published, editDeadline: nil, deduped: false)))
+    }
+
+    func updateEntry(
+        id: String, content: String, images: [String], weather: String?,
+        quoteId: String?, title: String?, mentionedUserId: Int?,
+        clearMentioned: Bool, locationName: String?, locationDistrict: String?,
+        clearLocationName: Bool, clearLocationDistrict: Bool,
+        locationLatitude: Double?, locationLongitude: Double?,
+        clearLocationCoords: Bool, locationCountry: String?, locationRegion: String?,
+        locationCity: String?, locationStreet: String?, clearLocationDetail: Bool,
+        temperature: Int?, liveVideos: [String: String]?, tags: [String]?,
+        baselineUpdatedAt: Int?, force: Bool, silentImageSwap: Bool,
+        video: EntryVideo?, clearVideo: Bool,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        completion(.success(()))
+    }
+
+    func deleteEntry(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        completion(.success(()))
+    }
+
+    func purgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        completion(.success(()))
+    }
+
+    @discardableResult
+    func uploadImage(
+        dataUrl: String, width: Int, height: Int, thumbDataUrl: String?,
+        videoDataUrl: String?, fingerprint: String?,
+        uploadProgress: ((Int64, Int64) -> Void)?,
+        completion: @escaping (Result<BearyUploadResult, APIError>) -> Void
+    ) -> URLSessionDataTask? {
+        completion(.failure(.network(NSError(domain: "BearyCloudKitSyncTests", code: 0, userInfo: nil))))
+        return nil
+    }
+
+    func uploadMedia(
+        data: Data, mimeType: String, width: Int, height: Int,
+        thumbData: Data?, liveVideoData: Data?, fingerprint: String?,
+        progress: ((Int64, Int64) -> Void)?,
+        completion: @escaping (Result<BearyUploadResult, APIError>) -> Void
+    ) {
+        completion(.failure(.network(NSError(domain: "BearyCloudKitSyncTests", code: 0, userInfo: nil))))
+    }
+
+    func uploadMediaFile(
+        fileURL: URL, mimeType: String, duration: Int, width: Int, height: Int,
+        fileSize: Int, posterData: Data, resume: BearyMediaResumeState,
+        progress: @escaping (_ sentBytes: Int64, _ totalBytes: Int64) -> Void,
+        onResumeState: @escaping (_ state: BearyMediaResumeState) -> Void,
+        isCancelled: @escaping () -> Bool,
+        completion: @escaping (Result<BearyMediaUploadSuccess, APIError>) -> Void
+    ) {
+        completion(.failure(.network(NSError(domain: "BearyCloudKitSyncTests", code: 0, userInfo: nil))))
+    }
+}

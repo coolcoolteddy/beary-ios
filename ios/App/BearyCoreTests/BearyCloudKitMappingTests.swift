@@ -45,6 +45,8 @@ final class BearyCloudKitMappingTests: XCTestCase {
             "videoKey": "beary/vid1.mp4",
             "videoPosterKey": "beary/vid1_poster.jpg",
             "videoDuration": 42,
+            "archived": 1,
+            "archivedAt": 1735690000000,
         ])
         guard let record = BearyCloudKitRecord.record(for: entry) else {
             return XCTFail("entry should map to a record")
@@ -57,8 +59,12 @@ final class BearyCloudKitMappingTests: XCTestCase {
         XCTAssertNil(record["isPublic"])
         XCTAssertNil(record["likeCount"])
         XCTAssertNil(record["visibility"])
-        // Archived fields wait for #3103; they must not appear yet.
-        XCTAssertNil(record["isArchived"])
+        // Archived fields ride the record (#3103 landed): the flag travels
+        // so another device archives the same entry; originalPending marks
+        // the unsynced original video (videoKey present in 1.0).
+        XCTAssertEqual((record["archived"] as? NSNumber)?.intValue, 1)
+        XCTAssertEqual((record["archivedAt"] as? NSNumber)?.int64Value, 1735690000000)
+        XCTAssertEqual((record["originalPending"] as? NSNumber)?.intValue, 1)
         guard let back = BearyCloudKitRecord.entry(from: record) else {
             return XCTFail("record should map back to an entry")
         }
@@ -86,6 +92,52 @@ final class BearyCloudKitMappingTests: XCTestCase {
         XCTAssertEqual(back.videoKey, "beary/vid1.mp4")
         XCTAssertEqual(back.videoPosterKey, "beary/vid1_poster.jpg")
         XCTAssertEqual(back.videoDuration, 42)
+        XCTAssertTrue(back.isArchived)
+        XCTAssertEqual(back.archivedAt, 1735690000000)
+    }
+
+    func testEntryWithoutArchivedOmitsArchivedFields() {
+        let entry = makeEntry(["id": "entry-plain", "content": "Body", "createdAt": 1735689600000])
+        guard let record = BearyCloudKitRecord.record(for: entry) else {
+            return XCTFail("entry should map to a record")
+        }
+        XCTAssertNil(record["archived"])
+        XCTAssertNil(record["archivedAt"])
+        XCTAssertNil(record["originalPending"])
+        guard let back = BearyCloudKitRecord.entry(from: record) else {
+            return XCTFail("record should map back to an entry")
+        }
+        XCTAssertFalse(back.isArchived)
+    }
+
+    func testUpdateRecordInPlaceClearsStaleFields() {
+        // update(_:with:) 就地改同一条记录（带 server change token 的镜像
+        // 记录，就地改才不会报 serverRecordChanged）：新 Entry 没有的可选
+        // 字段清掉，旧 asset 字段不残留。
+        let entry = makeEntry([
+            "id": "entry-1", "content": "First", "title": "Old title",
+            "createdAt": 1735689600000, "images": ["beary/img1.jpg"],
+        ])
+        guard let record = BearyCloudKitRecord.record(for: entry) else {
+            return XCTFail("entry should map to a record")
+        }
+        record["image0"] = CKAsset(fileURL: URL(fileURLWithPath: "/tmp/beary-test-asset"))
+        let updated = makeEntry([
+            "id": "entry-1", "content": "Second",
+            "createdAt": 1735689600000, "updatedAt": 1735693200000,
+        ])
+        BearyCloudKitRecord.update(record, with: updated)
+        XCTAssertEqual(record["content"] as? String, "Second")
+        XCTAssertNil(record["title"])
+        XCTAssertNil(record["images"])
+        XCTAssertNil(record["image0"])
+        guard let back = BearyCloudKitRecord.entry(from: record) else {
+            return XCTFail("updated record should map back to an entry")
+        }
+        XCTAssertEqual(back.content, "Second")
+        XCTAssertEqual(back.updatedAt, 1735693200000)
+        XCTAssertNil(back.title)
+        XCTAssertNil(back.images)
     }
 
     func testEntryRoundTripMinimal() {

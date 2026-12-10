@@ -978,6 +978,21 @@ final class BearyImageLoader {
             let alive = self.inFlightRaw[key] === raw && !raw.subscribers.isEmpty && !raw.finishing
             self.inFlightRawLock.unlock()
             guard alive, task.state != .canceling, task.state != .completed else { return }
+            // iCloud：内容寻址键（64 位 hex）先查 iCloud 媒体缓存——
+            // 本机已有的字节不走网络（见 BearyCloudKitSync.localMediaData(forImageURL:)）。
+            if let local = BearyCloudKitSync.localMediaData(forImageURL: url),
+               Self.isDecodableImageData(local) {
+                self.inFlightRawLock.lock()
+                guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {
+                    self.inFlightRawLock.unlock()
+                    return
+                }
+                raw.finishing = true
+                self.inFlightRawLock.unlock()
+                // A5 同款：iCloud 缓存支沿用磁盘 TTL 口径，随原始字节一起交付。
+                self.finishRawDelivery(raw: raw, key: key, result: .success((local, Date().addingTimeInterval(Self.diskCacheMaxAge))))
+                return
+            }
             if let disk = self.diskData(for: url, bucket: bucket), Self.isDecodableImageData(disk.data) {
                 self.inFlightRawLock.lock()
                 guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {

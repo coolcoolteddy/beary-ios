@@ -181,4 +181,7 @@
 "settings.security.mcp_never_used":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Never used"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"从未使用"}}}},
 "settings.security.mcp_new_key":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"New key — shown only once"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"新 key，只显示一次"}}}},
 "settings.security.mcp_revoked":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Revoked"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已作废"}}}},
-"settings.security.mcp_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"MCP"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"MCP"}}}}},"version":"1.0"}
+"settings.security.mcp_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"MCP"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"MCP"}}}},
+"settings.data_status.diary_last_sync_with_road":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%@ · %@ · Last synced %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"%@ · %@ · 上次同步 %@"}}}},
+"settings.sync_status.road_icloud":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"iCloud"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"iCloud"}}}},
+"settings.sync_status.road_lan":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"LAN"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"局域网"}}}}},"version":"1.0"}
