@@ -393,7 +393,7 @@ class BearyDiaryCardCell: UITableViewCell {
     let nameLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
-        // 展示审计 G4-05：作者名 15 semibold（见 authorNameFont），与标题 16.5 bold 拉开层级。
+        // 展示审计 G4-05：作者名 15 semibold（见 authorNameFont），与标题 18 bold 拉开层级。
         lb.font = BearyDynamicType.authorNameFont()
         lb.adjustsFontForContentSizeCategory = true
         lb.textColor = BearyColors.ink
@@ -519,7 +519,7 @@ class BearyDiaryCardCell: UITableViewCell {
         return lb
     }()
 
-    /// R4 App：日记标题行（非作者行 titleStack）。16.5pt 粗体，走
+    /// R4 App：日记标题行（非作者行 titleStack）。18pt 粗体，走
     /// BearyDynamicType.cardTitleFont()（scaledFont）+ adjustsFontForContentSizeCategory；
     /// 两行截断（小屏及大字号下单行易截断，放宽至 2 行；仍截尾，不另发明文案）；空标题时
     /// isHidden，stack 不为其留高度、不留空行（见 updateEntryTitle）。

@@ -14,7 +14,11 @@ extension BearyDetailViewController {
         // 审计 P2-12：标题行（卡片同款，空标题不占位；详情全文页放开换行，
         // 首页单行截断是唯一偏离，见文件头）。
         let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带换行模式，否则默认换行会盖掉 label 的按字换行。
+        let titleParagraph = NSMutableParagraphStyle()
+        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.36
+        titleParagraph.lineBreakMode = .byCharWrapping
+        titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         titleLabel.isHidden = trimmedTitle.isEmpty
 
         // 正文 17pt（diaryBodyFont 即 scaled 17），行距 lineHeight×0.36（时间线同款，2026-12-10 Li 定；行 pitch 约 26pt）。

@@ -145,7 +145,10 @@ extension BearyProfileViewController {
         randomMetaLabel.text = meta
         // 空标题时整行标题不渲染（同那年今日主卡；不再用摘要回退充当标题）。
         let randomTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        randomTitleLabel.attributedText = randomTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: randomTitle, font: randomTitleLabel.font, color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        // 标题行距 pitch = 行高 ×1.36（与本页 personalExcerptAttributed 同款 lineHeightMultiple 机制，2026-12-10 Li 定）。
+        let titleParagraph = NSMutableParagraphStyle()
+        titleParagraph.lineHeightMultiple = 1.36
+        randomTitleLabel.attributedText = randomTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: randomTitle, font: randomTitleLabel.font, color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         randomTitleLabel.isHidden = randomTitle.isEmpty
         if randomTitle.isEmpty {
             randomTitleGIFOverlay.clear()

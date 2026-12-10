@@ -70,7 +70,11 @@ extension BearyDetailViewController {
         }
         if old.title != merged.title {
             let trimmedTitle = (merged.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: merged.images)
+            // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带换行模式，否则默认换行会盖掉 label 的按字换行。
+            let titleParagraph = NSMutableParagraphStyle()
+            titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.36
+            titleParagraph.lineBreakMode = .byCharWrapping
+            titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: merged.images)
             titleLabel.isHidden = trimmedTitle.isEmpty
             if !trimmedTitle.isEmpty { fadeLabel(titleLabel) }
         }
