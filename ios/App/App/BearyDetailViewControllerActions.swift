@@ -52,13 +52,12 @@ extension BearyDetailViewController {
             })
             actions.append(BearyBookmarkStore.menuAction(for: entry, in: self))
             // 冲突清单第 4 条：快照入口（仅作者本人），进快照列表。
-            // 暗格篇不进快照（2026-12-09 白名单）：暗格篇不显示快照入口。
-            if !entry.isArchived {
-                actions.append(BearyConfirmSheet.Action(title: "快照", style: .default) { [weak self] in
-                    guard let self = self else { return }
-                    self.presentSnapshotList()
-                })
-            }
+            // 暗格篇照常用快照（2026-12-10 Li 定）：看内容先过 Face ID，
+            // 门在打开日记那一步（暗格列表／回收站恢复均走 BearyDiaryVaultGate）。
+            actions.append(BearyConfirmSheet.Action(title: "快照", style: .default) { [weak self] in
+                guard let self = self else { return }
+                self.presentSnapshotList()
+            })
             // 暗格（2026-12-09）：隐私页（放进暗格／只留在这台手机两个开关），
             // 变化经 onVaultChanged 交容器刷新时间线；放进暗格后容器关详情。
             actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("vault.sheet.title", comment: ""), style: .default) { [weak self] in
@@ -79,8 +78,7 @@ extension BearyDetailViewController {
     /// 冲突清单第 4 条：快照列表（2026-11-14 Li 定版：底部弹窗两层，不再走全屏 modal 导航栈）。
     /// 「恢复到编辑器」经 onRestoreSnapshotToEditor 交容器开编辑器（快照文字预填、手动保存）。
     func presentSnapshotList() {
-        // 暗格篇不进快照（2026-12-09 白名单）：暗格篇不得打开快照列表。
-        guard !entry.isArchived else { return }
+        // 暗格篇照常用快照（2026-12-10 Li 定）：Face ID 门在打开日记那一步，此处不再二次拦。
         guard entry.id?.isEmpty == false else { return }
         BearySnapshotListViewController.show(from: self, entry: entry) { [weak self] snapshot in
             guard let self = self else { return }
