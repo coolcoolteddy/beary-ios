@@ -1051,4 +1051,276 @@ enum BearyDiaryImport {
             return data.subdata(in: range)
         }
     }
+
+    // MARK: - PR-B：未识别结构＋手动映射
+
+    /// 用户确认的字段映射：字段名是 CSV 列名或 JSON 键名；日期与正文必填。
+    struct FieldMapping {
+        var dateField: String?
+        var titleField: String?
+        var bodyField: String?
+        var tagsField: String?
+        var locationField: String?
+    }
+
+    /// 自动识别认不出、但结构可辨的文件（CSV 列／JSON 键），供手动对字段与
+    /// AI 识别用。rows／items 全量保留，确认映射后直接按它建待导入篇。
+    struct UnrecognizedStructure {
+        enum Kind {
+            case csv(columns: [String], rows: [[String]])
+            case json(keys: [String], items: [[String: Any]])
+        }
+
+        var fileKind: String
+        var kind: Kind
+
+        var fields: [String] {
+            switch kind {
+            case .csv(let columns, _): return columns
+            case .json(let keys, _): return keys
+            }
+        }
+
+        /// 供 AI 的结构描述：只含字段名。字段过多时只发前 100 个，
+        /// 与服务端 structure JSON ≤4000 字符的上限留余量。
+        var aiStructure: [String: Any] {
+            let capped = Array(fields.prefix(100))
+            return fileKind == "csv" ? ["columns": capped] : ["keys": capped]
+        }
+
+        /// 供 AI 的样本：≤3 条、各 ≤200 字；只含截断样本，不含全文。
+        var aiSamples: [String] {
+            switch kind {
+            case .csv(_, let rows):
+                return rows.dropFirst().prefix(3).map { row in
+                    String(row.joined(separator: " | ").prefix(200))
+                }
+            case .json(_, let items):
+                return items.prefix(3).compactMap { item in
+                    guard let data = try? JSONSerialization.data(withJSONObject: item),
+                          let text = String(data: data, encoding: .utf8) else { return nil }
+                    return String(text.prefix(200))
+                }
+            }
+        }
+
+        /// 某字段在首条样本里的取值（手动页展示用，截断到 60 字）。
+        func sampleValue(for field: String) -> String? {
+            switch kind {
+            case .csv(let columns, let rows):
+                guard let index = columns.firstIndex(of: field),
+                      let first = rows.dropFirst().first,
+                      index < first.count else { return nil }
+                let value = first[index].trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !value.isEmpty else { return nil }
+                return String(value.prefix(60))
+            case .json(_, let items):
+                guard let first = items.first else { return nil }
+                return BearyDiaryImport.stringValue(first[field]).map { String($0.prefix(60)) }
+            }
+        }
+    }
+
+    /// 未识别文件的结构探测：单个 .csv／.json，或 ZIP 里第一个 .csv／.json。
+    /// 只认带表头／键名的结构化数据；.md／HTML／无表头文件返回 nil（仍 toast）。
+    static func inspectUnrecognized(data: Data, fileName: String) -> UnrecognizedStructure? {
+        let lower = fileName.lowercased()
+        if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
+            guard let files = ZipReader.read(data: data) else { return nil }
+            let sorted = files
+                .filter { !$0.name.lowercased().hasSuffix("/") && !$0.name.lowercased().hasPrefix("__macosx/") }
+                .sorted { $0.name < $1.name }
+            for file in sorted where file.name.lowercased().hasSuffix(".csv") {
+                if let text = String(data: file.data, encoding: .utf8),
+                   let structure = csvStructure(text: text) {
+                    return structure
+                }
+            }
+            for file in sorted where file.name.lowercased().hasSuffix(".json") {
+                if let object = try? JSONSerialization.jsonObject(with: file.data),
+                   let structure = jsonStructure(object) {
+                    return structure
+                }
+            }
+            return nil
+        }
+        if lower.hasSuffix(".csv") {
+            guard let text = String(data: data, encoding: .utf8) else { return nil }
+            return csvStructure(text: text)
+        }
+        if lower.hasSuffix(".json") {
+            guard let object = try? JSONSerialization.jsonObject(with: data) else { return nil }
+            return jsonStructure(object)
+        }
+        return nil
+    }
+
+    private static func csvStructure(text: String) -> UnrecognizedStructure? {
+        let rows = parseCSVRows(text)
+        guard rows.count >= 2 else { return nil }
+        let columns = rows[0].map { $0.trimmingCharacters(in: .whitespaces) }
+        guard columns.contains(where: { !$0.isEmpty }) else { return nil }
+        return UnrecognizedStructure(fileKind: "csv", kind: .csv(columns: columns, rows: rows))
+    }
+
+    private static func jsonStructure(_ object: Any) -> UnrecognizedStructure? {
+        let rawItems: [[String: Any]]?
+        if let array = object as? [[String: Any]] {
+            rawItems = array
+        } else if let dict = object as? [String: Any] {
+            var found: [[String: Any]]?
+            for key in ["entries", "diaries", "posts", "items"] {
+                if let array = dict[key] as? [[String: Any]] {
+                    found = array
+                    break
+                }
+            }
+            rawItems = found
+        } else {
+            return nil
+        }
+        guard let items = rawItems, !items.isEmpty else { return nil }
+        var keys: [String] = []
+        for item in items {
+            for key in item.keys where !keys.contains(key) {
+                keys.append(key)
+            }
+        }
+        guard !keys.isEmpty else { return nil }
+        return UnrecognizedStructure(fileKind: "json", kind: .json(keys: keys.sorted(), items: items))
+    }
+
+    /// 按用户确认的映射把结构化数据转成待导入篇；日期或正文解不出的行计入跳过。
+    /// 映射缺日期或正文时返回空数组（调用方仍 toast，不进预览页）。
+    static func buildEntries(from structure: UnrecognizedStructure, mapping: FieldMapping) -> (entries: [ImportEntry], skipped: Int) {
+        switch structure.kind {
+        case .csv(let columns, let rows):
+            guard let dateField = mapping.dateField,
+                  let dateCol = columns.firstIndex(of: dateField),
+                  let bodyField = mapping.bodyField,
+                  let bodyCol = columns.firstIndex(of: bodyField) else {
+                return ([], 0)
+            }
+            let titleCol = mapping.titleField.flatMap { columns.firstIndex(of: $0) }
+            let tagsCol = mapping.tagsField.flatMap { columns.firstIndex(of: $0) }
+            let locationCol = mapping.locationField.flatMap { columns.firstIndex(of: $0) }
+            let tz = TimeZone.current
+            var entries: [ImportEntry] = []
+            var skipped = 0
+            for row in rows.dropFirst() {
+                guard dateCol < row.count, bodyCol < row.count,
+                      let date = parseDateValue(row[dateCol], timeZone: tz) else {
+                    skipped += 1
+                    continue
+                }
+                let body = row[bodyCol].trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !body.isEmpty else {
+                    skipped += 1
+                    continue
+                }
+                var tags: [String] = []
+                var skippedMedia = 0
+                if let tagsCol = tagsCol, tagsCol < row.count {
+                    let parsed = tagsFromDelimitedString(row[tagsCol], separators: ",;")
+                    tags = parsed.tags
+                    skippedMedia = parsed.skipped
+                }
+                entries.append(ImportEntry(
+                    createdAtMs: Int(date.timeIntervalSince1970 * 1000),
+                    tzName: tz.identifier,
+                    title: titleCol.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil } ?? "",
+                    content: body, tags: tags,
+                    locationName: locationCol.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil },
+                    locationDistrict: nil, locationRegion: nil, locationCountry: nil,
+                    latitude: nil, longitude: nil, photos: [], skippedMedia: skippedMedia))
+            }
+            return (entries, skipped)
+        case .json(_, let items):
+            guard let dateField = mapping.dateField, let bodyField = mapping.bodyField else {
+                return ([], 0)
+            }
+            let tz = TimeZone.current
+            var entries: [ImportEntry] = []
+            var skipped = 0
+            for item in items {
+                guard let rawDate = item[dateField],
+                      let date = parseDateValue(rawDate, timeZone: tz),
+                      let body = stringValue(item[bodyField]), !body.isEmpty else {
+                    skipped += 1
+                    continue
+                }
+                var tags: [String] = []
+                var skippedMedia = 0
+                if let tagsField = mapping.tagsField, let rawTags = item[tagsField] {
+                    let parsed = tagsFromValue(rawTags)
+                    tags = parsed.tags
+                    skippedMedia = parsed.skipped
+                }
+                let tzName = (["timeZone", "timezone", "tz", "tzName"].compactMap { stringValue(item[$0]) }.first)
+                    ?? tz.identifier
+                entries.append(ImportEntry(
+                    createdAtMs: Int(date.timeIntervalSince1970 * 1000),
+                    tzName: tzName,
+                    title: mapping.titleField.flatMap { stringValue(item[$0]) } ?? "",
+                    content: body, tags: tags,
+                    locationName: mapping.locationField.flatMap { stringValue(item[$0]) },
+                    locationDistrict: nil, locationRegion: nil, locationCountry: nil,
+                    latitude: nil, longitude: nil, photos: [], skippedMedia: skippedMedia))
+            }
+            return (entries, skipped)
+        }
+    }
+
+    /// 任意 JSON 值转展示／正文用的字符串：字符串原样、数字转十进制、
+    /// 字符串数组逗号拼；其余类型不认。
+    private static func stringValue(_ value: Any?) -> String? {
+        switch value {
+        case let text as String:
+            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.isEmpty ? nil : clean
+        case let number as NSNumber:
+            return number.stringValue
+        case let list as [String]:
+            let joined = list.joined(separator: ", ")
+            return joined.isEmpty ? nil : joined
+        default:
+            return nil
+        }
+    }
+
+    /// 分隔符切分的标签串 → 标签（超长单条丢弃并计数）。
+    private static func tagsFromDelimitedString(_ raw: String, separators: String) -> (tags: [String], skipped: Int) {
+        var tags: [String] = []
+        var skipped = 0
+        for tag in raw.components(separatedBy: CharacterSet(charactersIn: separators)) {
+            let clean = tag.trimmingCharacters(in: .whitespaces)
+            guard !clean.isEmpty else { continue }
+            if clean.count > maxTagLength {
+                skipped += 1
+            } else {
+                tags.append(clean)
+            }
+        }
+        return (tags, skipped)
+    }
+
+    /// JSON 里的标签值：数组或逗号分隔串都认；其他类型不认。
+    private static func tagsFromValue(_ raw: Any) -> (tags: [String], skipped: Int) {
+        if let list = raw as? [String] {
+            var tags: [String] = []
+            var skipped = 0
+            for tag in list {
+                if tag.count > maxTagLength {
+                    skipped += 1
+                } else {
+                    tags.append(tag)
+                }
+            }
+            return (tags, skipped)
+        }
+        if let text = raw as? String {
+            return tagsFromDelimitedString(text, separators: ",")
+        }
+        return ([], 0)
+    }
 }
