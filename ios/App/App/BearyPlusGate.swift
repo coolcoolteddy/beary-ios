@@ -23,16 +23,19 @@ import UIKit
 /// 本身继续读真实 plus（见 `isRealPlus`），门按非 Plus 来时皇冠也不跟着亮。
 enum BearyPlusGate {
 
-    /// 1.0 上线总开关（2026-12-05 Li 定藏展示面；2026-12-06 Li 再改，覆盖
-    /// 2026-12-05 22:51 门强制全开：默认所有人按非 Plus 来）。
-    /// 开（true）时：canUsePlusFeature 一律回 false（九宫格／原图上传／景深背景／
-    /// 编辑时限／许愿墙发起／视频日记／小组件锁态全锁住）；被锁住的点按只弹
-    /// coming-soon toast（见 `requirePlus`），不进 Plus 页。各展示面（皇冠、
-    /// 设置 Plus 入口、首页礼物钮、Plus 页入口、Plus 角标／文案、付费提示）
-    /// 另在调用处读本开关隐藏。
-    /// 恢复方法：Plus 上线时只改这一处为 false，展示面放回、门恢复真实 Plus 判断；
-    /// 各调用点传入 `requirePlus` 的 fallback 自动生效，不用改调用点。
+    /// 1.0 上线总开关（2026-12-05 Li 定藏展示面）：只藏展示面，不再锁功能门。
+    /// 开（true）时各展示面（皇冠、设置 Plus 入口、首页礼物钮、Plus 页入口、
+    /// Plus 角标／文案、付费提示）在调用处读本开关隐藏。功能门是否放行另由
+    /// `openAllFeaturesForLaunch` 定（见下）。
     static let hidePlusForLaunch = true
+
+    /// 1.0 功能全开（2026-12-10 Li 定：先让大家用，不管 Plus；测试过的人
+    /// 后续送会员）。开（true）时 `canUsePlusFeature` 一律回 true——原图
+    /// 上传、原图视频、小组件内容等功能门全开；`hidePlusForLaunch` 仍藏着
+    /// 展示面（皇冠、设置 Plus 入口、Plus 页），不跟着打开。
+    /// 恢复方法：收 Plus 时只改这一处为 false，门恢复真实 Plus 判断；
+    /// 各调用点传入 `requirePlus` 的 fallback 自动生效，不用改调用点。
+    static let openAllFeaturesForLaunch = true
 
     /// 测试版判定：Info.plist 的 BearyDistributionChannel 为 "appstore" 即商店版，其余
     /// （beta／缺失）即测试版（TF）。商店版打包时把该值改成 "appstore"。
@@ -60,12 +63,12 @@ enum BearyPlusGate {
         return BearyDeveloperMode.effectivePlus(realPlusState(user: user) ?? false)
     }
 
-    /// 功能门唯一入口：测试版与商店版都走真实 Plus 判断（2026-11-30 Li 定，
-    /// TF 测内购用服务端 24 小时测试有效期）。`hidePlusForLaunch` 开着时
-    /// 恒回 false（默认非 Plus，2026-12-06 Li 定）；未取到 /me（`user` 为
-    /// nil）时按非 Plus 计。
+    /// 功能门唯一入口：1.0 全开期（2026-12-10 Li 定）`openAllFeaturesForLaunch`
+    /// 开着时恒回 true，人人能用；收 Plus 后改回 false，走真实 Plus 判断
+    /// （2026-11-30 Li 定，TF 测内购用服务端 24 小时测试有效期）。未取到
+    /// /me（`user` 为 nil）时按非 Plus 计。
     static func canUsePlusFeature(user: MeUser?) -> Bool {
-        if hidePlusForLaunch { return false }
+        if openAllFeaturesForLaunch { return true }
         return isRealPlus(user: user)
     }
 
@@ -87,7 +90,7 @@ enum BearyPlusGate {
     /// 被锁住时的反馈：`hidePlusForLaunch` 开着（1.0 上线藏 Plus 期）只弹
     /// toast「小熊正在准备这个功能」；开关关闭后（Plus 已上线）走调用方
     /// 传入的 `fallback`（进 Plus 页或原拒绝文案）。
-    /// 恢复方法：Plus 上线时只把 `hidePlusForLaunch` 改回 false，各调用点
+    /// 恢复方法：收 Plus 时只把 `openAllFeaturesForLaunch` 改回 false，各调用点
     /// 传入的 fallback 自动生效，不用改调用点。
     /// 本函数只弹 toast、不震动：九宫格的拒绝震动留在各调用点的 fallback 里，
     /// 不得与 helper 叠加（见下方“Plus 门收口”注释）。

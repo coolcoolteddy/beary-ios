@@ -377,7 +377,6 @@ extension BearyComposerViewController {
         locationMetaButton.isEnabled = !frozen
         imageUndoButton.isEnabled = !frozen
         imageToolButton.isEnabled = !frozen
-        videoToolButton.isEnabled = !frozen
         templateToolButton.isEnabled = !frozen
         fileToolButton.isEnabled = !frozen
         // 附件行整体随冻结禁点按（行在 refreshAttachmentRow 里重建，容器级

@@ -43,17 +43,14 @@ extension BearyComposerViewController {
         // 模板钮：工具栏首位（先选模板再写；其余八钮内容顺序不动、表情仍最后）。
         configureToolButton(button: templateToolButton, icon: BearyIconImages.image(named: "icon_file_text", pointSize: 24), label: NSLocalizedString("template.composer.tool_label", comment: ""), action: #selector(didTapTemplateTool))
         configureToolButton(button: imageToolButton, icon: BearyIconImages.image(named: "icon_image", pointSize: 24), label: NSLocalizedString("timeline.composer.add_image", comment: ""), action: #selector(didTapAddImage))
-        // 视频日记：图片钮后第 2 位（icon_video 在官方手绘包内已有），
-        // 与图片钮同款 24pt＋Hit44＋按压反馈；点按先过 Plus 门（见 didTapAddVideo）。
-        configureToolButton(button: videoToolButton, icon: BearyIconImages.image(named: "icon_video", pointSize: 24), label: NSLocalizedString("composer.video.add", comment: ""), action: #selector(didTapAddVideo))
-        // 语音日记：视频钮后第 3 位（icon_mic 在官方手绘包内已有），
+        // 语音日记：图片钮后第 2 位（icon_mic 在官方手绘包内已有），
         // 与图片钮同款 24pt＋Hit44＋按压反馈；点按出「录音／从文件导入」
         // （见 didTapVoice），不走 Plus 门。
         configureToolButton(button: voiceToolButton, icon: BearyIconImages.image(named: "icon_mic", pointSize: 24), label: NSLocalizedString("composer.voice.add", comment: ""), action: #selector(didTapVoice))
-        // 文件附件：视频钮后第 4 位（icon_attachment 在官方手绘包内已有），
+        // 文件附件：语音钮后第 3 位（icon_attachment 在官方手绘包内已有），
         // 与图片钮同款 24pt＋Hit44＋按压反馈；只收文档（见 didTapAddFile）。
         configureToolButton(button: fileToolButton, icon: BearyIconImages.image(named: "icon_attachment", pointSize: 24), label: NSLocalizedString("attachment.add", comment: ""), action: #selector(didTapAddFile))
-        // 左组顺序：模板 → 图片 → 视频 → 语音 → 文件 → 引用 → 定位 → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；模板是落笔前的选择、放首位；天气钮已删，天气自动显示在底部元信息行）。
+        // 左组顺序：模板 → 图片 → 语音 → 文件 → 引用 → 定位 → 标签 → 表情（2026-11-27 Li 定：工具栏按内容顺序排，表情无对应内容区、放最后；模板是落笔前的选择、放首位；天气钮已删，天气自动显示在底部元信息行）。
         configureToolButton(button: locationToolButton, icon: BearyLocationIcon.image(pointSize: 24), label: NSLocalizedString("timeline.composer.add_location", comment: ""), action: #selector(didTapLocationTool))
         configureToolButton(button: emoteToolButton, icon: BearyIconImages.image(named: "icon_mood", pointSize: 24), label: NSLocalizedString("emote_picker.composer_title", comment: ""), action: #selector(didTapEmoteTool))
         configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
@@ -61,7 +58,7 @@ extension BearyComposerViewController {
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
         toolbarSeparator.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
-        for button in [templateToolButton, imageToolButton, videoToolButton, voiceToolButton, fileToolButton, quoteToolButton, locationToolButton, tagToolButton, emoteToolButton] {
+        for button in [templateToolButton, imageToolButton, voiceToolButton, fileToolButton, quoteToolButton, locationToolButton, tagToolButton, emoteToolButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             button.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -108,7 +105,6 @@ extension BearyComposerViewController {
         toolbarContainer.addSubview(toolRow)
         toolRow.addArrangedSubview(templateToolButton)
         toolRow.addArrangedSubview(imageToolButton)
-        toolRow.addArrangedSubview(videoToolButton)
         toolRow.addArrangedSubview(voiceToolButton)
         toolRow.addArrangedSubview(fileToolButton)
         toolRow.addArrangedSubview(quoteToolButton)
@@ -1107,8 +1103,8 @@ extension BearyComposerViewController {
     func setToolbarToolRowSpacing(_ spacing: CGFloat, in toolRow: UIStackView) {
         if toolRow.spacing != spacing { toolRow.spacing = spacing }
         let cap = max(0, spacing / 2)
-        // 热区 cap 只给除末钮外的 8 个钮：末钮右侧是字数圆环（不可点），左侧邻钮已 cap，两边都不叠。
-        for button in [templateToolButton, imageToolButton, videoToolButton, voiceToolButton, fileToolButton, quoteToolButton, locationToolButton, tagToolButton] {
+        // 热区 cap 只给除末钮外的 7 个钮：末钮右侧是字数圆环（不可点），左侧邻钮已 cap，两边都不叠。
+        for button in [templateToolButton, imageToolButton, voiceToolButton, fileToolButton, quoteToolButton, locationToolButton, tagToolButton] {
             button.maxSideExpansion = cap
         }
     }
