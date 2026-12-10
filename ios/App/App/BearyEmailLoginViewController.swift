@@ -570,16 +570,15 @@ final class BearyEmailLoginViewController: UIViewController {
         }
         isVerifying = true
         updateButtonStates()
-        verify(email: email, code: code, confirmCancel: false)
+        verify(email: email, code: code)
     }
 
-    private func verify(email: String, code: String, confirmCancel: Bool) {
+    private func verify(email: String, code: String) {
         loggedInIsNew = false
         verifyTask = BearyAPI.shared.verify(
             email: email,
             code: code,
-            dev: deviceSignals(),
-            confirmCancel: confirmCancel
+            dev: deviceSignals()
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
@@ -588,14 +587,7 @@ final class BearyEmailLoginViewController: UIViewController {
                 strongSelf.updateButtonStates()
                 switch result {
                 case .success(let resp):
-                    if resp.pendingDelete == true {
-                        if confirmCancel {
-                            strongSelf.showError(NSLocalizedString("login.email.verify_failed", comment: ""), field: .code)
-                        } else {
-                            strongSelf.presentPendingDeleteConfirm(email: email, code: code, deleteAt: resp.deleteAt)
-                        }
-                    } else if resp.ok == true {
-                        UserDefaults.standard.removeObject(forKey: "bearyPendingDeleteAt")
+                    if resp.ok == true {
                         strongSelf.loggedInIsNew = resp.isNew ?? false
                         strongSelf.onLoggedIn?(nil)
                         BearySoundPlayer.play(.loginChime)
@@ -615,19 +607,6 @@ final class BearyEmailLoginViewController: UIViewController {
         }
     }
 
-    /// 注销冷静期确认：确认后带 confirm_cancel=true 再调一次 verify。
-    private func presentPendingDeleteConfirm(email: String, code: String, deleteAt: Int?) {
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("login.email.pending_delete_title", comment: ""), message: pendingDeleteMessage(deleteAt: deleteAt), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("login.email.pending_delete_cancel", comment: ""), style: .cancel),
-            BearyConfirmSheet.Action(title: NSLocalizedString("login.email.pending_delete_continue", comment: ""), style: .default) { [weak self] in
-                guard let strongSelf = self else { return }
-                strongSelf.isVerifying = true
-                strongSelf.updateButtonStates()
-                strongSelf.verify(email: email, code: code, confirmCancel: true)
-            },
-        ])
-    }
-
     // MARK: - 密码登录（demo 账号专用）
 
     /// 密码登录入口：邮箱沿用验码同款前置校验；密码只判非空，
@@ -645,16 +624,15 @@ final class BearyEmailLoginViewController: UIViewController {
         }
         isPasswordLoggingIn = true
         updateButtonStates()
-        loginPassword(email: email, password: password, confirmCancel: false)
+        loginPassword(email: email, password: password)
     }
 
-    private func loginPassword(email: String, password: String, confirmCancel: Bool) {
+    private func loginPassword(email: String, password: String) {
         loggedInIsNew = false
         passwordLoginTask = BearyAPI.shared.loginPassword(
             email: email,
             password: password,
-            dev: deviceSignals(),
-            confirmCancel: confirmCancel
+            dev: deviceSignals()
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
@@ -663,14 +641,7 @@ final class BearyEmailLoginViewController: UIViewController {
                 strongSelf.updateButtonStates()
                 switch result {
                 case .success(let resp):
-                    if resp.pendingDelete == true {
-                        if confirmCancel {
-                            strongSelf.showError(NSLocalizedString("login.password.incorrect", comment: ""), field: .password)
-                        } else {
-                            strongSelf.presentPasswordPendingDeleteConfirm(email: email, password: password, deleteAt: resp.deleteAt)
-                        }
-                    } else if resp.ok == true {
-                        UserDefaults.standard.removeObject(forKey: "bearyPendingDeleteAt")
+                    if resp.ok == true {
                         strongSelf.loggedInIsNew = resp.isNew ?? false
                         BearySoundPlayer.play(.loginChime)
                         strongSelf.onLoggedIn?(nil)
@@ -688,44 +659,6 @@ final class BearyEmailLoginViewController: UIViewController {
                 }
             }
         }
-    }
-
-    private func presentPasswordPendingDeleteConfirm(email: String, password: String, deleteAt: Int?) {
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("login.password.pending_delete_title", comment: ""), message: pendingDeleteMessage(deleteAt: deleteAt), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("login.password.pending_delete_cancel", comment: ""), style: .cancel),
-            BearyConfirmSheet.Action(title: NSLocalizedString("login.password.pending_delete_continue", comment: ""), style: .default) { [weak self] in
-                guard let strongSelf = self else { return }
-                strongSelf.isPasswordLoggingIn = true
-                strongSelf.updateButtonStates()
-                strongSelf.loginPassword(email: email, password: password, confirmCancel: true)
-            },
-        ])
-    }
-
-    /// 注销冷静期文案（网页端 lgDelCfm 同款口径）：邮箱登录与密码登录共用。
-    private func pendingDeleteMessage(deleteAt: Int?) -> String {
-        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
-        var message = NSLocalizedString("login.email.pending_delete_body", comment: "")
-        if let deleteAt = deleteAt {
-            let msPerMinute = 60 * 1000
-            let msPerHour = 60 * msPerMinute
-            let msPerDay = 24 * msPerHour
-            let remainingMs = max(0, deleteAt - nowMs)
-            let days = remainingMs / msPerDay
-            let hours = (remainingMs % msPerDay) / msPerHour
-            let minutes = (remainingMs % msPerHour) / msPerMinute
-            var leftText = ""
-            if remainingMs < msPerMinute {
-                leftText = NSLocalizedString("login.email.pending_delete_less_than_minute", comment: "")
-            } else {
-                if days > 0 { leftText += String(format: NSLocalizedString("login.email.pending_delete_days", comment: ""), days) }
-                if hours > 0 { leftText += String(format: NSLocalizedString("login.email.pending_delete_hours", comment: ""), hours) }
-                leftText += String(format: NSLocalizedString("login.email.pending_delete_minutes", comment: ""), minutes)
-            }
-            let dateText = BearyLocalizedDate.shortDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(deleteAt) / 1000.0))
-            message = String(format: NSLocalizedString("login.email.pending_delete_body_with_date", comment: ""), leftText, dateText)
-        }
-        return message
     }
 
     // MARK: - 校验与文案

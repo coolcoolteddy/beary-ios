@@ -313,15 +313,11 @@ struct MeResponse: Decodable {
 
 
 /// 验码完整响应体（accounts /api/account/verify）。
-/// 成功：ok=true，另带 isNew；
-/// 注销冷静期：HTTP 200 但 ok 缺失，pendingDelete=true + deleteAt（毫秒时间戳），
-/// 调用方须二次确认后再带 confirmCancel 重调；失败体：error/message 由本文件
+/// 成功：ok=true，另带 isNew；失败体：error/message 由本文件
 /// verify() 转成 .server(展示文案)，不走通用 mapStatus（避免 401 清用户态）。
 
 struct VerifyResponse: Decodable {
     var ok: Bool?
-    var pendingDelete: Bool?
-    var deleteAt: Int?
     var isNew: Bool?
     var error: String?
     var message: String?
