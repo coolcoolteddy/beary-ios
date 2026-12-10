@@ -51,7 +51,7 @@ extension BearySearchViewController {
         contentLabel.attributedText = highlightedMoodText(snippetText, query: query, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: snippetText), color: BearyColors.ink, lineHeightMultiple: 1.36, lineBreakMode: .byCharWrapping, gifImageKeys: entry.images)
 
         // 第十三轮第 2 项：搜索结果行加标题（作者·日期 → 标题 → 正文 → 图片）。
-        // 标题用卡片同款 16.5 粗体（cardTitleFont）、最多两行截尾；命中词走
+        // 标题用卡片同款 18 粗体（cardTitleFont）、最多两行截尾；命中词走
         // highlightedText，与正文同款高亮；无标题时隐藏，stack 不留空行。
         let trimmedTitle = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let titleLabel = BearyRoundedMarkLabel()
@@ -65,7 +65,7 @@ extension BearySearchViewController {
         if trimmedTitle.isEmpty {
             titleLabel.isHidden = true
         } else {
-            titleLabel.attributedText = highlightedMoodText(trimmedTitle, query: query, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, lineBreakMode: .byTruncatingTail, gifImageKeys: entry.images)
+            titleLabel.attributedText = highlightedMoodText(trimmedTitle, query: query, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, lineHeightMultiple: 1.36, lineBreakMode: .byTruncatingTail, gifImageKeys: entry.images)
         }
 
         let bodyRow = UIStackView()

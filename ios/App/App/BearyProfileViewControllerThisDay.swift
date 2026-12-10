@@ -183,7 +183,10 @@ extension BearyProfileViewController {
         // 摘要回退充当标题、与下方正文摘要重复）；有标题的旧日记照常显示。
         // 展开列表行与去年的对话原篇栏仍用 personalTitleAttributed 作行文案（见该函数注释）。
         let thisDayTitle = (main.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        thisDayTitleLabel.attributedText = thisDayTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: thisDayTitle, font: thisDayTitleLabel.font, color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: main.images)
+        // 标题行距 pitch = 行高 ×1.36（与本页 personalExcerptAttributed 同款 lineHeightMultiple 机制，2026-12-10 Li 定）。
+        let titleParagraph = NSMutableParagraphStyle()
+        titleParagraph.lineHeightMultiple = 1.36
+        thisDayTitleLabel.attributedText = thisDayTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: thisDayTitle, font: thisDayTitleLabel.font, color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: main.images)
         thisDayTitleLabel.isHidden = thisDayTitle.isEmpty
         if thisDayTitle.isEmpty {
             thisDayTitleGIFOverlay.clear()

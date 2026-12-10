@@ -8,7 +8,7 @@ import UIKit
 // MARK: - C8/C9：Dynamic Type 与骨架屏（C 批视觉线）
 
 /// C8 审计口径（只此两处，不扩大）：
-/// - 日记正文 17pt、卡片标题 16.5pt 粗体：走 UIFontMetrics scaledFont，label 侧须配
+/// - 日记正文 17pt、卡片标题 18pt 粗体：走 UIFontMetrics scaledFont，label 侧须配
 ///   adjustsFontForContentSizeCategory = true；富文本 attributed 内的字号不随
 ///   adjustsFont 自动重解——日记卡片（BearyDiaryCardCell）在内容字号档变化时
 ///   经 traitCollectionDidChange 立即重建正文/标题富文本并通知行高重算
@@ -56,12 +56,12 @@ enum BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 17), textStyle: .body)
     }
 
-    /// 日记标题 16.5pt 粗体（卡片／详情日记标题；其余页面的名字行亦用本入口）。
+    /// 日记标题 18pt 粗体（卡片／详情日记标题；其余页面的名字行亦用本入口；2026-12-10 Li 定：标题须比正文 17pt 大）。
     static func cardTitleFont() -> UIFont {
-        scaledFont(for: UIFont.boldSystemFont(ofSize: 16.5))
+        scaledFont(for: UIFont.boldSystemFont(ofSize: 18))
     }
 
-    /// 作者名 15pt semibold（展示审计 G4-05：作者名降级，与日记标题 16.5pt 粗体
+    /// 作者名 15pt semibold（展示审计 G4-05：作者名降级，与日记标题 18pt 粗体
     /// 拉开层级，标题为每篇的第一视觉落点；只用于日记卡片／详情页作者行，
     /// 其余页面的名字仍走 cardTitleFont，不动）。
     static func authorNameFont() -> UIFont {

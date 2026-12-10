@@ -52,7 +52,7 @@ final class BearyTimelineCell: UITableViewCell {
     }()
     private let recipientLabel = UILabel()
     private let contentLabel = UILabel()
-    /// 审计 P2-12：时间线补标题行（卡片同款 16.5 粗体、空标题不占位）。
+    /// 审计 P2-12：时间线补标题行（卡片同款 18 粗体、空标题不占位）。
     /// 展示审计 G1-10：与卡片一致放宽到 2 行截断（规范 v28 §九表：时间线标题 2 行截断）。
     private let titleLabel: UILabel = {
         let lb = UILabel()
@@ -811,7 +811,11 @@ final class BearyTimelineCell: UITableViewCell {
         let body = entry.content ?? ""
         // 审计 P2-12：标题行（卡片同款，空标题不占位；stack 里隐藏行不占高）。
         let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带截断模式，否则默认换行会盖掉 label 的截尾。
+        let titleParagraph = NSMutableParagraphStyle()
+        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.36
+        titleParagraph.lineBreakMode = .byTruncatingTail
+        titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         titleLabel.isHidden = trimmedTitle.isEmpty
         // 标题隐藏时其后间距置 0，正文直接贴头行间距（卡片／详情同款口径；
         // UIStackView 会把 setCustomSpacing 的值算在隐藏行之后，不归零会多 12pt）。

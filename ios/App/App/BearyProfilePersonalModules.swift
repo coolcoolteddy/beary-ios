@@ -1388,11 +1388,12 @@ final class BearyProfilePersonalModulesCard: UIView {
         return nil
     }
 
-    // 04：四工厂全部改走 Dynamic Type 入口，字号数值一字不动。
-    // 12 / 15 有现成同值语义入口（captionFont / smallBodyFont）；16 bold
-    // 无同值语义入口，走卡片标题同款 scaledFont 保字号不变（不用 16.5 的
-    // cardTitleFont，避免悄悄改字号）。label 侧一律配
-    // adjustsFontForContentSizeCategory，字号档变化时自动跟随。
+    // 04：四工厂全部改走 Dynamic Type 入口。
+    // 12 / 15 有现成同值语义入口（captionFont / smallBodyFont）；statValue
+    // 16 bold 无同值语义入口，沿用卡片标题同款 scaledFont 保字号不变。
+    // entryTitleLabel 是日记标题（那年今日／随机回顾卡），走 cardTitleFont，
+    // 与卡片／详情标题同款 18pt 粗体（2026-12-10 Li 定：标题须比正文 17pt 大）。
+    // label 侧一律配 adjustsFontForContentSizeCategory，字号档变化时自动跟随。
     static func statValueLabel() -> UILabel {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -1424,7 +1425,7 @@ final class BearyProfilePersonalModulesCard: UIView {
     static func entryTitleLabel() -> UILabel {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.titleBoldFont()
+        label.font = BearyDynamicType.cardTitleFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
         label.numberOfLines = 0

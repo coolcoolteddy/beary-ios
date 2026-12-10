@@ -35,7 +35,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         var height: CGFloat = 6 + 14  // 列顶 + 栈顶
         height += 28   // meta 行（⋯钮 28）
         height += 12   // meta→正文
-        if hasTitle { height += 40 + 12 }                         // 标题行（最多 2 行，G1-10）+ 标题→正文 12（2026-12-10 Li 定）
+        if hasTitle { height += BearyDynamicType.cardTitleFont().lineHeight * 1.36 * 2 + 12 }  // 标题行（最多 2 行，G1-10；行 pitch 1.36，2026-12-10 Li 定）+ 标题→正文 12
         height += textHeight
         height += 14   // 正文→下行
         if hasImages {

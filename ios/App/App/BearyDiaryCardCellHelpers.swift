@@ -75,9 +75,13 @@ extension BearyDiaryCardCell {
             entryTitleLabel.attributedText = nil
             entryTitleLabel.isHidden = true
         } else {
-            // 标题里的记号同样转回熊脸附件（卡片标题 16.5 粗体）；GIF 同款按
+            // 标题里的记号同样转回熊脸附件（卡片标题 18 粗体）；GIF 同款按
             // entry.images 解析，动画走覆盖层播（见 refreshGIFOverlays）。
-            entryTitleLabel.attributedText = BearyText.inlineAttributedText(from: trimmed, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: currentEntry?.images)
+            // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带截断模式，否则默认换行会盖掉 label 的截尾。
+            let titleParagraph = NSMutableParagraphStyle()
+            titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.36
+            titleParagraph.lineBreakMode = .byTruncatingTail
+            entryTitleLabel.attributedText = BearyText.inlineAttributedText(from: trimmed, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: currentEntry?.images)
             entryTitleLabel.isHidden = false
         }
     }
