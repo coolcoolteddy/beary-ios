@@ -1,0 +1,246 @@
+import CryptoKit
+import Foundation
+import Network
+import Security
+import UIKit
+
+// O-2 拆分：分块媒体会话（自 BearyLANSync.swift 纯搬移，零行为变化）
+
+// MARK: - 分块媒体会话
+
+extension BearyLANSync {
+
+    // MARK: Chunked media session (init -> part -> complete, resumable)
+
+    /// Runs one chunked upload on the upload queue (NOT the connection queue:
+    /// part acks arrive on the connection queue, so blocking this queue on a
+    /// semaphore is safe). Mirrors BearyVideoChunkedUpload.upload's flow.
+    func runMediaSession(
+        totalSize: Int, mimeType: String, width: Int, height: Int,
+        fingerprint: String?, previewData: Data?,
+        readChunk: @escaping (Int, Int) -> Data?,
+        resume: BearyMediaResumeState,
+        progress: ((Int64, Int64) -> Void)?,
+        onResumeState: ((BearyMediaResumeState) -> Void)?,
+        isCancelled: @escaping () -> Bool,
+        completion: @escaping (Result<(key: String, previewKey: String?), APIError>) -> Void
+    ) {
+        uploadQueue.async { [weak self] in
+            guard let self else { return }
+            guard let connection = self.liveConnection() else {
+                completion(.failure(.network(URLError(.notConnectedToInternet))))
+                return
+            }
+            var state = resume
+            let isResume = state.uploadId != nil
+            let uploadId = state.uploadId ?? UUID().uuidString
+            // init (fresh or resume): the server answers with the next part
+            // index and the confirmed etags for this uploadId.
+            var initPayload: [String: Any] = [
+                "uploadId": uploadId,
+                "totalSize": totalSize,
+                "partSize": BearyLANConstants.mediaPartBytes,
+                "mimeType": mimeType,
+                "width": width,
+                "height": height,
+            ]
+            if let fingerprint { initPayload["fingerprint"] = fingerprint }
+            if !isResume, let previewData {
+                initPayload["previewBase64"] = previewData.base64EncodedString()
+            }
+            guard !isCancelled() else {
+                completion(.failure(.cancelled))
+                return
+            }
+            let initResult = self.sendRequestSync(connection: connection, op: Self.opMediaInit, payload: initPayload)
+            switch initResult {
+            case .failure(let error):
+                if case .http(404, _) = error {
+                    // Unknown session (peer restarted): start over fresh.
+                    self.runMediaSession(
+                        totalSize: totalSize, mimeType: mimeType, width: width, height: height,
+                        fingerprint: fingerprint, previewData: previewData, readChunk: readChunk,
+                        resume: BearyMediaResumeState(), progress: progress,
+                        onResumeState: onResumeState, isCancelled: isCancelled, completion: completion
+                    )
+                    return
+                }
+                completion(.failure(error))
+                return
+            case .success(let reply):
+                guard let payload = reply.payload,
+                      let serverUploadId = payload["uploadId"] as? String,
+                      let nextPartIndex = payload["nextPartIndex"] as? Int,
+                      let partSize = payload["partSize"] as? Int,
+                      let totalParts = payload["totalParts"] as? Int,
+                      partSize > 0, totalParts > 0 else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN media-init reply does not decode")))))
+                    return
+                }
+                state.uploadId = serverUploadId
+                state.partSize = partSize
+                state.totalParts = totalParts
+                state.nextPartIndex = nextPartIndex
+                if let confirmed = payload["confirmed"] as? [String: String] {
+                    for (key, sha) in confirmed {
+                        if let number = Int(key) {
+                            state.etags[number] = sha
+                        }
+                    }
+                }
+                if isResume {
+                    self.metrics.noteResume(
+                        uploadId: serverUploadId,
+                        fromOffset: resume.nextPartIndex * resume.partSize,
+                        toOffset: nextPartIndex * partSize
+                    )
+                }
+                onResumeState?(state)
+            }
+            guard let confirmedUploadId = state.uploadId,
+                  state.partSize > 0, state.totalParts > 0 else {
+                completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN media-init left no session")))))
+                return
+            }
+            let total = Int64(totalSize)
+            // Parts in order; each confirmed before the next is sent.
+            while state.nextPartIndex < state.totalParts {
+                guard !isCancelled() else {
+                    // No abort: the server session stays so the next
+                    // foreground resumes from nextPartIndex.
+                    completion(.failure(.cancelled))
+                    return
+                }
+                let index = state.nextPartIndex
+                let partNumber = index + 1
+                let offset = index * state.partSize
+                let length = min(state.partSize, totalSize - offset)
+                guard length > 0, let chunk = readChunk(offset, length) else {
+                    completion(.failure(.network(URLError(.fileDoesNotExist))))
+                    return
+                }
+                let sha = BearyCrypto.sha256Hex(chunk)
+                let header = BearyLANMediaPartHeader(
+                    uploadId: confirmedUploadId, partNumber: partNumber,
+                    offset: offset, length: length, sha256: sha
+                )
+                var partOK = false
+                var lastError: APIError?
+                for attempt in 1...BearyLANConstants.maxPartAttempts {
+                    guard !isCancelled() else { break }
+                    if attempt > 1 {
+                        self.metrics.noteRetry(partNumber: partNumber, attempt: attempt)
+                        Thread.sleep(forTimeInterval: 1)
+                    }
+                    let ack = self.sendPartSync(connection: connection, header: header, chunk: chunk)
+                    switch ack {
+                    case .success(let ackSha):
+                        if ackSha == sha {
+                            partOK = true
+                        } else {
+                            lastError = .http(400, nil)
+                        }
+                    case .failure(let error):
+                        // "mismatch" (400) means the bytes arrived corrupted:
+                        // re-read and resend the same part. Network errors
+                        // retry too; anything else fails fast.
+                        switch error {
+                        case .http(400, _), .network:
+                            lastError = error
+                        case .cancelled:
+                            lastError = error
+                            break
+                        default:
+                            lastError = error
+                        }
+                        if case .cancelled = error { break }
+                        if case .http(let status, _) = error, status != 400 {
+                            // Non-retryable HTTP error (e.g. unknown-upload
+                            // 404): do not burn the remaining attempts.
+                            if status == 404 {
+                                completion(.failure(error))
+                                return
+                            }
+                        }
+                    }
+                    if partOK { break }
+                    if case .cancelled = lastError { break }
+                }
+                guard !isCancelled() else {
+                    completion(.failure(.cancelled))
+                    return
+                }
+                guard partOK else {
+                    completion(.failure(lastError ?? .network(URLError(.timedOut))))
+                    return
+                }
+                state.etags[partNumber] = sha
+                state.nextPartIndex += 1
+                onResumeState?(state)
+                progress?(min(total, Int64(state.nextPartIndex * state.partSize)), total)
+            }
+            // Complete: hand the etags back for the server to verify.
+            guard !isCancelled() else {
+                completion(.failure(.cancelled))
+                return
+            }
+            let parts = state.etags.sorted(by: { $0.key < $1.key })
+                .map { ["partNumber": $0.key, "sha256": $0.value] as [String: Any] }
+            guard parts.count == state.totalParts else {
+                completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN media parts incomplete at complete")))))
+                return
+            }
+            let completeResult = self.sendRequestSync(
+                connection: connection, op: Self.opMediaComplete,
+                payload: ["uploadId": confirmedUploadId, "parts": parts]
+            )
+            switch completeResult {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let reply):
+                guard let payload = reply.payload,
+                      let key = payload["key"] as? String else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN media-complete reply does not decode")))))
+                    return
+                }
+                completion(.success((key: key, previewKey: payload["previewKey"] as? String)))
+            }
+        }
+    }
+
+    /// Synchronous request wrapper for the upload queue: blocks the upload
+    /// queue (never the connection queue) until the response arrives.
+    func sendRequestSync(
+        connection: BearyLANConnection, op: String, payload: [String: Any]
+    ) -> Result<BearyLANMessage, APIError> {
+        let semaphore = DispatchSemaphore(value: 0)
+        var result: Result<BearyLANMessage, APIError>?
+        let message = BearyLANMessage(
+            id: UUID().uuidString, kind: BearyLANMessage.Kind.request, op: op, payload: payload
+        )
+        connection.request(message) { outcome in
+            result = outcome
+            semaphore.signal()
+        }
+        _ = semaphore.wait(timeout: .now() + BearyLANConstants.partTimeoutSeconds)
+        return result ?? .failure(.network(URLError(.timedOut)))
+    }
+
+    /// Sends one part and waits for its ack (upload queue only).
+    func sendPartSync(
+        connection: BearyLANConnection, header: BearyLANMediaPartHeader, chunk: Data
+    ) -> Result<String, APIError> {
+        let semaphore = DispatchSemaphore(value: 0)
+        var result: Result<String, APIError>?
+        connection.awaitPartAck(uploadId: header.uploadId, partNumber: header.partNumber) { outcome in
+            result = outcome
+            semaphore.signal()
+        }
+        connection.sendMediaPart(header: header, bytes: chunk)
+        // Wait for the ack itself, which only arrives after the part was
+        // sent. If the send failed outright the ack times out and the caller
+        // retries.
+        _ = semaphore.wait(timeout: .now() + BearyLANConstants.partTimeoutSeconds)
+        return result ?? .failure(.network(URLError(.timedOut)))
+    }
+}

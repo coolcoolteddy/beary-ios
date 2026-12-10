@@ -1,0 +1,326 @@
+import CryptoKit
+import Foundation
+import Network
+import Security
+import UIKit
+
+// O-2 拆分：单连接（帧化、请求／响应）（自 BearyLANSync.swift 纯搬移，零行为变化）
+
+// MARK: - Connection (one NWConnection, framed, request/response)
+
+/// One framed connection. Either side may send requests; responses are
+/// matched by id; media-part frames arrive through onMediaPart and are
+/// acked with a response message (op "media-part-ack", id
+/// "<uploadId>:<partNumber>").
+final class BearyLANConnection {
+
+    let nwConnection: NWConnection
+    let isServer: Bool
+
+    /// Incoming non-response messages (requests on the server side, hello /
+    /// pairing messages on either side).
+    var onMessage: ((BearyLANMessage) -> Void)?
+    /// Incoming media-part frames (server side only in practice).
+    var onMediaPart: ((BearyLANMediaPartHeader, Data) -> Void)?
+    /// Fires once the TLS handshake is done and the socket is usable.
+    var onReady: (() -> Void)?
+    /// Fires on .failed / .cancelled (pending requests fail with .cancelled).
+    var onFailed: (() -> Void)?
+
+    /// Bytes moved, for the 1s throughput sampler.
+    var onThroughputSample: ((Int64, Int64) -> Void)?
+
+    private let queue = BearyLANSync.queue
+    private var decoder = BearyLANFrameDecoder()
+    private var pendingRequests: [String: (completion: (Result<BearyLANMessage, APIError>) -> Void, timeout: DispatchWorkItem)] = [:]
+    private var pendingPartAcks: [String: (completion: (Result<String, APIError>) -> Void, timeout: DispatchWorkItem)] = [:]
+    private let lock = NSLock()
+    private var closed = false
+    private var readyFired = false
+    private var failedFired = false
+    private var sampler: DispatchSourceTimer?
+    private var lastSampleSent: Int64 = 0
+    private var lastSampleReceived: Int64 = 0
+    private var bytesSent: Int64 = 0
+    private var bytesReceived: Int64 = 0
+    private let metrics = BearyLANMetrics()
+
+    var currentInterfaceDescription: String? {
+        BearyLANInterface.description(for: nwConnection)
+    }
+
+    init(nwConnection: NWConnection, isServer: Bool) {
+        self.nwConnection = nwConnection
+        self.isServer = isServer
+    }
+
+    func start() {
+        nwConnection.stateUpdateHandler = { [weak self] state in
+            self?.handleState(state)
+        }
+        nwConnection.start(queue: queue)
+        startSampler()
+    }
+
+    private func handleState(_ state: NWConnection.State) {
+        switch state {
+        case .ready:
+            lock.lock()
+            let fire = !readyFired
+            readyFired = true
+            lock.unlock()
+            if fire {
+                onReady?()
+                receiveNext()
+            }
+        case .failed, .cancelled:
+            failConnection()
+        case .waiting(let error):
+            // A TLS handshake failure (wrong PSK -> bad MAC) lands here,
+            // not in .failed: Network.framework parks the connection and
+            // would retry a handshake that can never succeed with the same
+            // key. Fail fast instead of hanging until a higher timeout.
+            // A .waiting with a path error stays retryable (transient).
+            if case .tls = error {
+                failConnection()
+            }
+        default:
+            break
+        }
+    }
+
+    /// Shared failure path for .failed / .cancelled / fatal .waiting.
+    /// Idempotent: whichever terminal state arrives first wins.
+    private func failConnection() {
+        failAllPending(with: .cancelled)
+        lock.lock()
+        let fire = !failedFired
+        failedFired = true
+        lock.unlock()
+        if fire {
+            stopSampler()
+            onFailed?()
+        }
+    }
+
+    private func failAllPending(with error: APIError) {
+        lock.lock()
+        let requests = pendingRequests
+        let acks = pendingPartAcks
+        pendingRequests.removeAll()
+        pendingPartAcks.removeAll()
+        lock.unlock()
+        for (_, pending) in requests {
+            pending.timeout.cancel()
+            pending.completion(.failure(error))
+        }
+        for (_, pending) in acks {
+            pending.timeout.cancel()
+            pending.completion(.failure(error))
+        }
+    }
+
+    // MARK: Sending
+
+    func sendMessage(_ message: BearyLANMessage, completion: ((Bool) -> Void)? = nil) {
+        guard let data = message.encode() else {
+            completion?(false)
+            return
+        }
+        sendFrame(.json(data), completion: completion)
+    }
+
+    /// Sends a request and matches the response by id. Times out with a
+    /// network error (the caller retries or surfaces failure; no silent retry
+    /// here -- write retries live in the operation layer).
+    func request(
+        _ message: BearyLANMessage,
+        timeout: TimeInterval = BearyLANConstants.requestTimeoutSeconds,
+        completion: @escaping (Result<BearyLANMessage, APIError>) -> Void
+    ) {
+        let timeoutItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let pending = self.pendingRequests.removeValue(forKey: message.id)
+            self.lock.unlock()
+            pending?.completion(.failure(.network(URLError(.timedOut))))
+        }
+        lock.lock()
+        pendingRequests[message.id] = (completion, timeoutItem)
+        lock.unlock()
+        queue.asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
+        sendMessage(message) { [weak self] ok in
+            guard let self else { return }
+            if !ok {
+                self.lock.lock()
+                let pending = self.pendingRequests.removeValue(forKey: message.id)
+                self.lock.unlock()
+                pending?.timeout.cancel()
+                pending?.completion(.failure(.network(URLError(.notConnectedToInternet))))
+            }
+        }
+    }
+
+    func sendMediaPart(header: BearyLANMediaPartHeader, bytes: Data, completion: ((Bool) -> Void)? = nil) {
+        guard let headerData = try? JSONSerialization.data(withJSONObject: header.dictionary) else {
+            completion?(false)
+            return
+        }
+        sendFrame(.mediaPart(header: headerData, bytes: bytes), completion: completion)
+    }
+
+    /// Registers an awaited part ack (id "<uploadId>:<partNumber>") before
+    /// the part is sent, so a fast ack cannot be missed.
+    func awaitPartAck(
+        uploadId: String,
+        partNumber: Int,
+        timeout: TimeInterval = BearyLANConstants.partTimeoutSeconds,
+        completion: @escaping (Result<String, APIError>) -> Void
+    ) {
+        let key = "\(uploadId):\(partNumber)"
+        let timeoutItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let pending = self.pendingPartAcks.removeValue(forKey: key)
+            self.lock.unlock()
+            pending?.completion(.failure(.network(URLError(.timedOut))))
+        }
+        lock.lock()
+        pendingPartAcks[key] = (completion, timeoutItem)
+        lock.unlock()
+        queue.asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
+    }
+
+    private func sendFrame(_ frame: BearyLANFrame, completion: ((Bool) -> Void)?) {
+        let data = BearyLANFrameCodec.encode(frame)
+        lock.lock()
+        bytesSent += Int64(data.count)
+        lock.unlock()
+        metrics.noteBytesSent(data.count)
+        nwConnection.send(content: data, completion: .contentProcessed { [weak self] error in
+            if error != nil {
+                self?.failAllPending(with: .network(URLError(.notConnectedToInternet)))
+            }
+            completion?(error == nil)
+        })
+    }
+
+    // MARK: Receiving
+
+    private func receiveNext() {
+        nwConnection.receive(minimumIncompleteLength: 1, maximumLength: BearyLANConstants.maxFrameBytes) { [weak self] data, _, _, error in
+            guard let self else { return }
+            if let data, !data.isEmpty {
+                self.lock.lock()
+                self.bytesReceived += Int64(data.count)
+                self.lock.unlock()
+                self.metrics.noteBytesReceived(data.count)
+                let frames = self.decoder.append(data)
+                for frame in frames {
+                    self.dispatchFrame(frame)
+                }
+                if self.decoder.isCorrupt {
+                    self.close()
+                    return
+                }
+            }
+            if error != nil {
+                self.failAllPending(with: .cancelled)
+                return
+            }
+            self.receiveNext()
+        }
+    }
+
+    private func dispatchFrame(_ frame: BearyLANFrame) {
+        switch frame {
+        case .json(let data):
+            guard let message = BearyLANMessage.decode(data) else { return }
+            dispatchMessage(message)
+        case .mediaPart(let headerData, let bytes):
+            guard let object = try? JSONSerialization.jsonObject(with: headerData),
+                  let dict = object as? [String: Any],
+                  let header = BearyLANMediaPartHeader.decode(dict) else {
+                return
+            }
+            onMediaPart?(header, bytes)
+        }
+    }
+
+    private func dispatchMessage(_ message: BearyLANMessage) {
+        if message.kind == BearyLANMessage.Kind.response {
+            // Part ack first (id "<uploadId>:<partNumber>").
+            if message.op == BearyLANSync.opMediaPartAck {
+                lock.lock()
+                let pending = pendingPartAcks.removeValue(forKey: message.id)
+                lock.unlock()
+                if let pending {
+                    pending.timeout.cancel()
+                    if let errorCode = message.errorCode {
+                        pending.completion(.failure(BearyLANSync.apiError(for: errorCode)))
+                    } else if let sha = (message.payload?["sha256"] as? String) {
+                        pending.completion(.success(sha))
+                    } else {
+                        pending.completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "media-part-ack without sha256")))))
+                    }
+                }
+                return
+            }
+            lock.lock()
+            let pending = pendingRequests.removeValue(forKey: message.id)
+            lock.unlock()
+            if let pending {
+                pending.timeout.cancel()
+                if let errorCode = message.errorCode {
+                    pending.completion(.failure(BearyLANSync.apiError(for: errorCode)))
+                } else {
+                    pending.completion(.success(message))
+                }
+            }
+            return
+        }
+        onMessage?(message)
+    }
+
+    // MARK: Throughput sampler (spike-1)
+
+    private func startSampler() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + BearyLANConstants.throughputSampleSeconds,
+                       repeating: BearyLANConstants.throughputSampleSeconds)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let sentDelta = self.bytesSent - self.lastSampleSent
+            let receivedDelta = self.bytesReceived - self.lastSampleReceived
+            self.lastSampleSent = self.bytesSent
+            self.lastSampleReceived = self.bytesReceived
+            self.lock.unlock()
+            guard sentDelta > 0 || receivedDelta > 0 else { return }
+            self.metrics.noteThroughputSample(sentBytes: sentDelta, receivedBytes: receivedDelta)
+            self.onThroughputSample?(sentDelta, receivedDelta)
+        }
+        timer.resume()
+        sampler = timer
+    }
+
+    private func stopSampler() {
+        sampler?.cancel()
+        sampler = nil
+    }
+
+    // MARK: Teardown
+
+    func close() {
+        lock.lock()
+        guard !closed else {
+            lock.unlock()
+            return
+        }
+        closed = true
+        lock.unlock()
+        stopSampler()
+        failAllPending(with: .cancelled)
+        nwConnection.cancel()
+    }
+}

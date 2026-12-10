@@ -1,0 +1,63 @@
+import CryptoKit
+import Foundation
+import Network
+import Security
+import UIKit
+
+// O-2 拆分：对端服务协议＋JSON 助手（自 BearyLANSync.swift 纯搬移，零行为变化）
+
+// MARK: - Peer serving (the listener side answers from the local store)
+
+/// Server half of the LAN protocol: answers a peer's requests from local
+/// data. The transport never merges anything itself; it only serves what the
+/// local store already holds, in the same JSON shapes the cloud serves.
+protocol BearyLANPeerServing: AnyObject {
+    func serveFetchEntries(
+        scope: BearyAPI.Scope, limit: Int, before: Int?, beforeId: String?,
+        completion: @escaping (Result<EntryList, APIError>) -> Void
+    )
+    func serveFetchEntry(id: String, completion: @escaping (Result<Entry, APIError>) -> Void)
+    func serveFetchTrash(
+        before: String?, beforeId: String?,
+        completion: @escaping (Result<TrashPage, APIError>) -> Void
+    )
+    func servePublishEntry(body: [String: Any], completion: @escaping (Result<BearyPublishResult, APIError>) -> Void)
+    func serveUpdateEntry(id: String, body: [String: Any], completion: @escaping (Result<Void, APIError>) -> Void)
+    func serveDeleteEntry(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
+    func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
+}
+
+/// JSON helpers shared by the store server: encode a Codable value to a
+/// plain dictionary (snake_case, like the cloud wire) and decode one back.
+/// Using dictionaries throughout avoids depending on any struct's memberwise
+/// initialiser.
+enum BearyLANJSON {
+    static func dictionary<T: Encodable>(from value: T) -> [String: Any]? {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        guard let data = try? encoder.encode(value),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let dict = object as? [String: Any] else {
+            return nil
+        }
+        return dict
+    }
+
+    static func array<T: Encodable>(from values: [T]) -> [[String: Any]]? {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        guard let data = try? encoder.encode(values),
+              let object = try? JSONSerialization.jsonObject(with: data),
+              let array = object as? [[String: Any]] else {
+            return nil
+        }
+        return array
+    }
+
+    static func decode<T: Decodable>(_ type: T.Type, from dict: [String: Any]) -> T? {
+        guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try? decoder.decode(type, from: data)
+    }
+}

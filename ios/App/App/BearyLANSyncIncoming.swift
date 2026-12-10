@@ -1,0 +1,259 @@
+import CryptoKit
+import Foundation
+import Network
+import Security
+import UIKit
+
+// O-2 拆分：入站消息（自 BearyLANSync.swift 纯搬移，零行为变化）
+
+// MARK: - 入站消息
+
+extension BearyLANSync {
+
+    // MARK: Incoming messages (server side)
+
+    func handleIncomingMessage(_ message: BearyLANMessage, from connection: BearyLANConnection) {
+        if message.kind == BearyLANMessage.Kind.request, message.op == Self.opHello {
+            guard let payload = message.payload,
+                  let peerDeviceId = payload["peerDeviceId"] as? String,
+                  let peerAccountId = payload["accountId"] as? Int,
+                  let proto = payload["proto"] as? Int,
+                  proto == BearyLANConstants.protocolVersion,
+                  pairingManager.isPairingValid(accountId: accountId, peerDeviceId: peerDeviceId, peerAccountId: peerAccountId) else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                dropPendingConnection(connection)
+                connection.close()
+                return
+            }
+            let key = ObjectIdentifier(connection)
+            lock.lock()
+            pendingHellos.removeValue(forKey: key)?.cancel()
+            pendingConnections.removeValue(forKey: key)
+            let alreadyConnected = currentConnection != nil
+            lock.unlock()
+            reply(to: message, payload: [
+                "peerDeviceId": pairingManager.localPeerID,
+                "peerDeviceName": pairingManager.localDeviceName,
+                "accountId": accountId,
+                "proto": BearyLANConstants.protocolVersion,
+            ], errorCode: nil, on: connection)
+            guard !alreadyConnected else {
+                // A second peer connected while one is live: answer the hello
+                // (so it knows we are here) but do not adopt it. Close after
+                // a beat so the reply flushes first.
+                Self.queue.asyncAfter(deadline: .now() + 1) {
+                    connection.close()
+                }
+                return
+            }
+            let peerDeviceName = payload["peerDeviceName"] as? String
+            lock.lock()
+            currentConnection = connection
+            let peer = PeerInfo(
+                peerDeviceId: peerDeviceId, peerDeviceName: peerDeviceName,
+                interfaceDescription: connection.currentInterfaceDescription
+            )
+            currentPeer = peer
+            lock.unlock()
+            stopBrowser()
+            metrics.noteSessionStarted(
+                direction: "incoming", peerID: peerDeviceId, peerName: peerDeviceName,
+                interfaceDescription: peer.interfaceDescription
+            )
+            onAvailabilityChanged?(true)
+            onPeerConnected?(peer)
+            return
+        }
+        guard message.kind == BearyLANMessage.Kind.request, let op = message.op else { return }
+        let payload = message.payload ?? [:]
+        switch op {
+        case Self.opFetchEntries:
+            let scope = scopeFromRaw(payload["scope"] as? String)
+            peerServer.serveFetchEntries(
+                scope: scope, limit: payload["limit"] as? Int ?? BearySyncTransportDefaults.pageLimit,
+                before: payload["before"] as? Int, beforeId: payload["beforeId"] as? String
+            ) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let list):
+                    guard let dicts = BearyLANJSON.array(from: list.entries ?? []) else {
+                        self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                        return
+                    }
+                    self.reply(to: message, payload: ["entries": dicts], errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
+        case Self.opFetchEntry:
+            guard let id = payload["id"] as? String else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            peerServer.serveFetchEntry(id: id) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let entry):
+                    self.reply(to: message, payload: BearyLANJSON.dictionary(from: entry), errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
+        case Self.opFetchTrash:
+            peerServer.serveFetchTrash(before: payload["before"] as? String, beforeId: payload["beforeId"] as? String) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let page):
+                    guard let dicts = BearyLANJSON.array(from: page.items) else {
+                        self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                        return
+                    }
+                    self.reply(to: message, payload: ["items": dicts, "has_more": page.hasMore], errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
+        case Self.opPublishEntry:
+            peerServer.servePublishEntry(body: payload) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let response):
+                    guard let id = response.id else {
+                        self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                        return
+                    }
+                    var payload: [String: Any] = ["id": id]
+                    if let publishAt = response.publishAt { payload["publish_at"] = publishAt }
+                    self.reply(to: message, payload: payload, errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
+        case Self.opUpdateEntry:
+            guard let id = payload["id"] as? String else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            peerServer.serveUpdateEntry(id: id, body: payload) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success:
+                    self.reply(to: message, payload: [:], errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
+        case Self.opDeleteEntry:
+            guard let id = payload["id"] as? String else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            peerServer.serveDeleteEntry(id: id) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success:
+                    self.reply(to: message, payload: [:], errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
+        case Self.opPurgeTrash:
+            guard let id = payload["id"] as? String else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            peerServer.servePurgeTrash(id: id) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success:
+                    self.reply(to: message, payload: [:], errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
+        case Self.opMediaInit:
+            guard let mediaStore,
+                  let replyPayload = mediaStore.handleInit(payload: payload) else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            reply(to: message, payload: replyPayload, errorCode: nil, on: connection)
+        case Self.opMediaComplete:
+            guard let mediaStore,
+                  let replyPayload = mediaStore.handleComplete(payload: payload) else {
+                reply(to: message, payload: nil, errorCode: "mismatch", on: connection)
+                return
+            }
+            reply(to: message, payload: replyPayload, errorCode: nil, on: connection)
+        case Self.opMediaAbort:
+            if let uploadId = payload["uploadId"] as? String {
+                mediaStore?.handleAbort(uploadId: uploadId)
+            }
+            reply(to: message, payload: [:], errorCode: nil, on: connection)
+        default:
+            reply(to: message, payload: nil, errorCode: "unknown-op", on: connection)
+        }
+    }
+
+    func handleIncomingMediaPart(header: BearyLANMediaPartHeader, bytes: Data, on connection: BearyLANConnection) {
+        guard let mediaStore else { return }
+        if let sha = mediaStore.handlePart(header: header, bytes: bytes) {
+            metrics.noteChunk(uploadId: header.uploadId, offset: header.offset, bytes: bytes.count, hashOK: true)
+            let ack = BearyLANMessage(
+                id: "\(header.uploadId):\(header.partNumber)",
+                kind: BearyLANMessage.Kind.response, op: Self.opMediaPartAck,
+                payload: ["partNumber": header.partNumber, "sha256": sha]
+            )
+            connection.sendMessage(ack)
+        } else {
+            metrics.noteChunk(uploadId: header.uploadId, offset: header.offset, bytes: bytes.count, hashOK: false)
+            let ack = BearyLANMessage(
+                id: "\(header.uploadId):\(header.partNumber)",
+                kind: BearyLANMessage.Kind.response, op: Self.opMediaPartAck,
+                payload: ["partNumber": header.partNumber], errorCode: "mismatch"
+            )
+            connection.sendMessage(ack)
+        }
+    }
+
+    func reply(to request: BearyLANMessage, payload: [String: Any]?, errorCode: String?, on connection: BearyLANConnection) {
+        let response = BearyLANMessage(
+            id: request.id, kind: BearyLANMessage.Kind.response,
+            op: nil, payload: payload, errorCode: errorCode
+        )
+        connection.sendMessage(response)
+    }
+
+    func scopeFromRaw(_ raw: String?) -> BearyAPI.Scope {
+        switch raw {
+        case "mine": return .mine
+        case "saved": return .saved
+        case "liked": return .liked
+        case "mailbox": return .mailbox
+        // Deleted social scopes (plaza/delivered/friends/following) fall through to .timeline.
+        default: return .timeline
+        }
+    }
+
+    // MARK: BearySyncTransport
+
+    func liveConnection() -> BearyLANConnection? {
+        lock.lock()
+        defer { lock.unlock() }
+        return currentConnection
+    }
+
+    func sendRequest(
+        op: String, payload: [String: Any],
+        completion: @escaping (Result<BearyLANMessage, APIError>) -> Void
+    ) {
+        guard let connection = liveConnection() else {
+            completion(.failure(.network(URLError(.notConnectedToInternet))))
+            return
+        }
+        let message = BearyLANMessage(
+            id: UUID().uuidString, kind: BearyLANMessage.Kind.request, op: op, payload: payload
+        )
+        connection.request(message, completion: completion)
+    }
+}

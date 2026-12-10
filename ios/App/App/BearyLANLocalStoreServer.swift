@@ -1,0 +1,249 @@
+import CryptoKit
+import Foundation
+import Network
+import Security
+import UIKit
+
+// O-2 拆分：本地库对端服务器（自 BearyLANSync.swift 纯搬移，零行为变化）
+
+/// Local-store-backed peer server. Reads come straight from
+/// BearyEntrySyncStore / BearyTrashSyncStore; writes apply through the same
+/// upsert/merge entry points the sync loop uses, so a peer's data lands in
+/// the same files the cloud path would have written.
+final class BearyLANLocalStoreServer: BearyLANPeerServing {
+
+    let accountId: Int
+    /// Trash retention in days (same 30-day rule the cloud trash uses).
+    static let trashRetentionDays = 30
+
+    init(accountId: Int) {
+        self.accountId = accountId
+    }
+
+    func serveFetchEntries(
+        scope: BearyAPI.Scope, limit: Int, before: Int?, beforeId: String?,
+        completion: @escaping (Result<EntryList, APIError>) -> Void
+    ) {
+        // Local-first: everything stored locally is mine, so the scope does
+        // not filter here; the sync loop pages with the same cursor it uses
+        // against the cloud (created_at DESC, id DESC).
+        guard var entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) else {
+            completion(.success(EntryList(entries: [], mailboxCount: nil, trashCount: nil, tlCounts: nil, deliveredTotal: nil, recentPublished: nil)))
+            return
+        }
+        entries.sort {
+            if $0.createdAt != $1.createdAt { return ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            return ($0.id ?? "") > ($1.id ?? "")
+        }
+        // 只留本机不下发（2026-12-09 暗格）：这篇不上云也不走局域网；
+        // 已归档的要正常下发（带 archived=1 过去，对方才藏得起来）。
+        entries = entries.filter { !$0.isDeviceOnly }
+        if let before {
+            entries = entries.filter { entry in
+                guard let created = entry.createdAt else { return false }
+                if created != before { return created < before }
+                return (entry.id ?? "") < (beforeId ?? "")
+            }
+        }
+        let page = Array(entries.prefix(max(limit, 1)))
+        guard let dicts = BearyLANJSON.array(from: page),
+              let list = BearyLANJSON.decode(EntryList.self, from: ["entries": dicts]) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "local entries do not re-decode")))))
+            return
+        }
+        completion(.success(list))
+    }
+
+    func serveFetchEntry(id: String, completion: @escaping (Result<Entry, APIError>) -> Void) {
+        guard let found = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: Set([id]))?.first else {
+            completion(.failure(.notFound))
+            return
+        }
+        // 只留本机不下发（2026-12-09 暗格）：单篇直取同样挡一道。
+        guard !found.isDeviceOnly else {
+            completion(.failure(.notFound))
+            return
+        }
+        completion(.success(found))
+    }
+
+    func serveFetchTrash(
+        before: String?, beforeId: String?,
+        completion: @escaping (Result<TrashPage, APIError>) -> Void
+    ) {
+        guard var items = BearyTrashSyncStore.loadAll(accountId: accountId) else {
+            guard let page = BearyLANJSON.decode(TrashPage.self, from: ["items": [[String: Any]](), "has_more": false]) else {
+                completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "empty trash page does not decode")))))
+                return
+            }
+            completion(.success(page))
+            return
+        }
+        items.sort {
+            if $0.deletedAt != $1.deletedAt { return ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
+            return $0.id > $1.id
+        }
+        if let before, let beforeMs = Int(before) {
+            items = items.filter { item in
+                guard let deleted = item.deletedAt else { return false }
+                if deleted != beforeMs { return deleted < beforeMs }
+                return item.id < (beforeId ?? "")
+            }
+        }
+        let pageItems = Array(items.prefix(BearySyncTransportDefaults.pageLimit)).map { item -> TrashItem in
+            // 暗格遮罩（2026-12-09 暗格）：暗格条目下发前把标题／正文／图 keys 置空，
+            // 只留 id／日期／剩余天数供对方对账；isVaulted 随编解码往返，
+            // 对方行同样只显示占位。
+            guard item.isVaulted else { return item }
+            var masked = item
+            masked.title = nil
+            masked.content = nil
+            masked.imageKeys = []
+            return masked
+        }
+        let hasMore = items.count > pageItems.count
+        guard let dicts = BearyLANJSON.array(from: pageItems),
+              let page = BearyLANJSON.decode(TrashPage.self, from: ["items": dicts, "has_more": hasMore]) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "local trash does not re-decode")))))
+            return
+        }
+        completion(.success(page))
+    }
+
+    func servePublishEntry(body: [String: Any], completion: @escaping (Result<BearyPublishResult, APIError>) -> Void) {
+        var dict = body
+        // 只留本机是纯本地标记（2026-12-09 暗格）：远端发来的 publish 绝不能
+        // 给本机种上这个标记——对方的只留本机篇本就不该发过来，万一发了
+        // 也在这里摘掉（落盘时 saveDay 的 nil 沿用旧值兜底）。
+        dict.removeValue(forKey: "device_only")
+        // Piece 2: the lan id is deterministic in the client_req (see the
+        // BearyLANIdMap header for the full rule). A retried publish of the
+        // same entry therefore gets the same lan id and upserts instead of
+        // duplicating; the receiver records lanId -> clientReq so the entry
+        // can later reconcile to its cloud id.
+        let clientReq = body["client_req"] as? String
+        let entryId = BearyLANIdMap.lanId(forClientReq: clientReq)
+        let createdAtMs = Self.createdAtMs(for: body)
+        dict["id"] = entryId
+        dict["created_at"] = createdAtMs
+        dict["publish_at"] = createdAtMs
+        dict.removeValue(forKey: "client_req")
+        dict.removeValue(forKey: "date")
+        dict.removeValue(forKey: "publish_quote")
+        guard let entry = BearyLANJSON.decode(Entry.self, from: dict),
+              BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry),
+              let response = BearyLANJSON.decode(BearyPublishResult.self, from: ["id": entryId, "publish_at": createdAtMs]) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN publish could not be stored")))))
+            return
+        }
+        BearyLANIdMap.notePublished(accountId: accountId, lanId: entryId, clientReq: clientReq)
+        completion(.success(response))
+    }
+
+    func serveUpdateEntry(id: String, body: [String: Any], completion: @escaping (Result<Void, APIError>) -> Void) {
+        guard let existing = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: Set([id]))?.first,
+              var dict = BearyLANJSON.dictionary(from: existing) else {
+            completion(.failure(.notFound))
+            return
+        }
+        // Overlay the caller's fields; explicit nulls clear (mirror the
+        // cloud update body: a null value means "remove this field").
+        for (key, value) in body {
+            if value is NSNull {
+                dict.removeValue(forKey: key)
+            } else {
+                dict[key] = value
+            }
+        }
+        if let video = body["video"] as? [String: Any] {
+            dict["video_key"] = video["key"]
+            dict["video_poster_key"] = video["poster_key"]
+            dict["video_duration"] = video["duration"]
+        }
+        if let liveVideos = body["live_videos"] as? [String: String] {
+            dict["live_videos"] = liveVideos
+        }
+        // 只留本机是纯本地标记（2026-12-09 暗格）：远端 update 绝不能给本机
+        // 种上这个标记（本机旧值由 saveDay 的 nil 沿用旧值兜底，不丢）。
+        dict.removeValue(forKey: "device_only")
+        dict["updated_at"] = Int(Date().timeIntervalSince1970 * 1000)
+        guard let entry = BearyLANJSON.decode(Entry.self, from: dict),
+              BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN update could not be stored")))))
+            return
+        }
+        completion(.success(()))
+    }
+
+    func serveDeleteEntry(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        guard let entry = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: Set([id]))?.first,
+              let createdAt = entry.createdAt,
+              let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName),
+              var dayEntries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) else {
+            completion(.failure(.notFound))
+            return
+        }
+        guard dayEntries.contains(where: { $0.id == id }) else {
+            completion(.failure(.notFound))
+            return
+        }
+        dayEntries.removeAll { $0.id == id }
+        guard BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries) else {
+            completion(.failure(.network(URLError(.cannotWriteToFile))))
+            return
+        }
+        var trash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
+        trash.removeAll { $0.id == id }
+        trash.append(TrashItem(
+            id: id, content: entry.content, createdAt: entry.createdAt,
+            publishAt: entry.publishAt,
+            deletedAt: Int(Date().timeIntervalSince1970 * 1000),
+            daysLeft: Self.trashRetentionDays,
+            published: entry.isPublic == true ? 1 : 0,
+            visibility: entry.visibility, title: entry.title,
+            imageKeys: entry.images, tzName: entry.tzName
+        ))
+        guard BearyTrashSyncStore.saveAll(accountId: accountId, items: trash) else {
+            completion(.failure(.network(URLError(.cannotWriteToFile))))
+            return
+        }
+        completion(.success(()))
+    }
+
+    func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        guard var items = BearyTrashSyncStore.loadAll(accountId: accountId),
+              items.contains(where: { $0.id == id }) else {
+            completion(.failure(.notFound))
+            return
+        }
+        items.removeAll { $0.id == id }
+        guard BearyTrashSyncStore.saveAll(accountId: accountId, items: items) else {
+            completion(.failure(.network(URLError(.cannotWriteToFile))))
+            return
+        }
+        completion(.success(()))
+    }
+
+    /// created_at for a LAN-published entry: the "date" field (YYYY-MM-DD)
+    /// keeps its day, at the current time of day in the entry's time zone;
+    /// without a date, now.
+    private static func createdAtMs(for body: [String: Any]) -> Int {
+        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        guard let dateString = body["date"] as? String else { return nowMs }
+        let tzName = body["tz_name"] as? String
+        let timeZone = TimeZone(identifier: tzName ?? "") ?? TimeZone(identifier: "Asia/Shanghai") ?? TimeZone.current
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = timeZone
+        guard let day = formatter.date(from: dateString) else { return nowMs }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let nowComponents = calendar.dateComponents([.hour, .minute, .second], from: Date())
+        let merged = calendar.date(
+            bySettingHour: nowComponents.hour ?? 0,
+            minute: nowComponents.minute ?? 0,
+            second: nowComponents.second ?? 0, of: day
+        ) ?? day
+        return Int(merged.timeIntervalSince1970 * 1000)
+    }
+}
