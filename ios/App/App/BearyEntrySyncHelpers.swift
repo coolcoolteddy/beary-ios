@@ -1,0 +1,236 @@
+import BackgroundTasks
+import Foundation
+import UIKit
+
+// O-2 拆分：写盘／状态发布／小工具（自 BearyEntrySync.swift 纯搬移，零行为变化）
+
+extension BearyEntrySync {
+
+    /// 数据状态页：两腿最近一次都 complete 的时间——各腿状态文件
+    /// （BearySyncStateStore，complete/partial）里的 updatedAt，取较晚者；
+    /// 任一腿缺失或为 partial 时，没有确认过的整合同步时间，返回 nil。
+    /// iCloud 路只认日记腿（回收站不同步，P2），日记 complete 即回时间。
+    /// 只读磁盘状态文件，不碰内存同步态。同步读盘：只在后台队列或测试里调；
+    /// 主线程调用方走下面的异步版。
+    func lastCombinedSyncDate() -> Date? {
+        guard let accountId = SessionManager.shared.currentUser?.id else { return nil }
+        guard let diary = BearySyncStateStore.load(stateURL: BearyEntrySyncStore.stateFileURL(accountId: accountId)),
+              diary.status == "complete" else { return nil }
+        if roadKind(for: accountId) == .iCloud {
+            return Date(timeIntervalSince1970: diary.updatedAt)
+        }
+        guard let trash = BearySyncStateStore.load(stateURL: BearyTrashSyncStore.stateFileURL(accountId: accountId)),
+              trash.status == "complete" else { return nil }
+        return Date(timeIntervalSince1970: max(diary.updatedAt, trash.updatedAt))
+    }
+
+    /// 异步版 lastCombinedSyncDate：两腿状态文件都在后台读，结果回主线程；
+    /// 任一腿缺失／partial／读失败即回 nil（与同步版同口径；iCloud 路
+    /// 只读日记腿）。
+    /// 第三轮 B 项：数据状态页原来在主线程同步读两腿状态文件，改走本函数。
+    func lastCombinedSyncDate(completion: @escaping (Date?) -> Void) {
+        guard let accountId = SessionManager.shared.currentUser?.id else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        let iCloudOnly = roadKind(for: accountId) == .iCloud
+        let group = DispatchGroup()
+        var diaryDate: TimeInterval?
+        var trashDate: TimeInterval?
+        group.enter()
+        BearySyncStateStore.loadAsync(stateURL: BearyEntrySyncStore.stateFileURL(accountId: accountId)) { record in
+            if let record = record, record.status == "complete" {
+                diaryDate = record.updatedAt
+            }
+            group.leave()
+        }
+        if !iCloudOnly {
+            group.enter()
+            BearySyncStateStore.loadAsync(stateURL: BearyTrashSyncStore.stateFileURL(accountId: accountId)) { record in
+                if let record = record, record.status == "complete" {
+                    trashDate = record.updatedAt
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            guard let diary = diaryDate else {
+                completion(nil)
+                return
+            }
+            if iCloudOnly {
+                completion(Date(timeIntervalSince1970: diary))
+                return
+            }
+            guard let trash = trashDate else {
+                completion(nil)
+                return
+            }
+            completion(Date(timeIntervalSince1970: max(diary, trash)))
+        }
+    }
+
+    /// 主线程落盘写统一投递口：JSON 编解码 + 写盘走同步串行队列，不卡主线程；
+    /// 调用方内存态已同步更新，落盘随后跟进（下次静默刷新/重跑自对齐）。
+    /// 退出清理代次：投递时捕获、执行时复核——退出前已入队、退出后才执行
+    /// 的写盘一律丢弃，不重建已清缓存（见 bumpPurgeGeneration）。
+    func runDiskWrite(accountId: Int, _ work: @escaping () -> Void) {
+        let generation = purgeGeneration(forAccountId: accountId)
+        queue.async { [weak self] in
+            guard let self = self, generation == self.purgeGeneration(forAccountId: accountId) else { return }
+            work()
+        }
+    }
+
+    /// 日记落盘写投递口：与 runDiskWrite 同款走同步队列，另记写盘代际，
+    /// 供全量同步提交守卫判断快照是否过期。退出清理代次同款复核。
+    func runDiaryDiskWrite(accountId: Int, _ work: @escaping () -> Void) {
+        let generation = purgeGeneration(forAccountId: accountId)
+        queue.async { [weak self] in
+            guard let self = self, generation == self.purgeGeneration(forAccountId: accountId) else { return }
+            self.diaryWriteSequence += 1
+            work()
+        }
+    }
+
+    /// 回收站落盘写投递口：走同步队列，不卡主线程。代际不在此记——
+    /// 各回收站写入口（prependDeleted／saveAll／removeItem）已在写锁内
+    /// 记一次（见 noteTrashWrite），本入口再记会重复计数（回收站页
+    /// 恢复写走 runDiskWrite 同款口径，见 BearyTrashViewController）。
+    /// 首个调用方：时间线删帖进桶（26-25）。
+    /// 退出清理代次同款复核。
+    func runTrashDiskWrite(accountId: Int, _ work: @escaping () -> Void) {
+        let generation = purgeGeneration(forAccountId: accountId)
+        queue.async { [weak self] in
+            guard let self = self, generation == self.purgeGeneration(forAccountId: accountId) else { return }
+            work()
+        }
+    }
+
+    /// 第四轮审计 15：按当前账号算组合状态并推到主线程快照＋广播。
+    /// 在同步串行队列上调用；切号后到达的旧账号状态不覆盖新账号快照。
+    func publishCombinedSyncState(for accountId: Int) {
+        let state: BearySyncState
+        if syncingAccountId == accountId || trashSyncingAccountId == accountId {
+            state = .syncing
+        } else if diaryFailedAccountId == accountId || trashFailedAccountId == accountId {
+            state = .failed
+        } else if syncedAccountIdThisLaunch == accountId
+                    && (roadKind(for: accountId) == .iCloud || trashSyncedAccountIdThisLaunch == accountId) {
+            // iCloud 路的回收站腿不跑（P2）：已同步只认日记腿。
+            state = .synced
+        } else {
+            state = .usingLocal
+        }
+        lastCombinedSyncState = state
+        // LAN piece 2: a manual round finished — complete its background
+        // task (success = synced). Only when the state leaves .syncing.
+        if state != .syncing, let task = manualBackgroundTask {
+            manualBackgroundTask = nil
+            let success = state == .synced
+            if #available(iOS 26.0, *), let continued = task as? BGContinuedProcessingTask {
+                continued.progress.completedUnitCount = BearyLANBackgroundSync.progressTotalUnitCount
+            }
+            DispatchQueue.main.async { task.setTaskCompleted(success: success) }
+        }
+        // 失败腿在同步串行队列上算好、随状态一起推到主线程（主线程不直接读
+        // 两腿失败账号，避免与队列写竞态）；状态不变只换腿时也要更新标题，
+        // 故标题赋值放在状态去重守卫之前。
+        let failedLegTitles: [String] = [
+            diaryFailedAccountId == accountId ? "日记" : nil,
+            trashFailedAccountId == accountId ? "回收站" : nil,
+        ].compactMap { $0 }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            // LAN piece 2: manual sync fallback task — the round is over,
+            // release the background time (before the account guard: the
+            // task belongs to the finished round, not to the current user).
+            if self.manualFallbackTaskId != .invalid {
+                UIApplication.shared.endBackgroundTask(self.manualFallbackTaskId)
+                self.manualFallbackTaskId = .invalid
+            }
+            guard SessionManager.shared.currentUser?.id == accountId else { return }
+            self.currentFailedLegTitles = failedLegTitles
+            guard self.currentSyncState != state else { return }
+            self.currentSyncState = state
+            NotificationCenter.default.post(name: .bearySyncStateDidChange, object: nil)
+        }
+    }
+
+    /// 游客局域网身份守卫：登录用户须 id 对得上；游客轮次（accountId == -1）
+    /// 须当前仍是未登录态——登录后 -1 轮次即旧身份，不提交。
+    static func accountMatchesCurrentUser(_ accountId: Int) -> Bool {
+        if accountId == BearyGuestLANIdentity.accountId {
+            return SessionManager.shared.currentUser == nil
+        }
+        return SessionManager.shared.currentUser?.id == accountId
+    }
+
+    /// r17-C2 中断记 partial（已在同步队列上调用）：仍有可读旧数据时把状态记为
+    /// partial（盘上是上一份完整版本，仍可读；无可读数据时不记状态，下次 kick 从头跑）。
+    func markDiaryPartial(accountId: Int) {
+        guard let count = BearyEntrySyncStore.readableDataSummary(accountId: accountId) else { return }
+        _ = BearySyncStateStore.save(stateURL: BearyEntrySyncStore.stateFileURL(accountId: accountId), status: "partial", itemCount: count)
+    }
+
+    func markTrashPartial(accountId: Int) {
+        guard let count = BearyTrashSyncStore.readableDataSummary(accountId: accountId) else { return }
+        _ = BearySyncStateStore.save(stateURL: BearyTrashSyncStore.stateFileURL(accountId: accountId), status: "partial", itemCount: count)
+    }
+
+    /// 发布成功：onPublished 只给 entryId，单篇拉取后 upsert 落盘。
+    /// 第三批体验检查第 1 项：拉取失败或落盘写失败不再静默丢弃——记入
+    /// 持久化补拉待办，下次 kick / 回前台时重拉并落盘；落盘成功即摘待办。
+    /// completion 在落盘完成后调（第 25 轮 54：调用方据此重算提醒，不再固定等 2 秒）；
+    /// 拉取失败／账号已变时也调（落盘不会再发生）；写盘被新代际丢弃时不调，
+    /// 该情形由切号／同步的重算兜底。
+    func upsertPublished(entryId: String, accountId: Int, completion: (() -> Void)? = nil) {
+        fetchEntryOnRoad(id: entryId, accountId: accountId) { result in
+            // 回调线程不固定；账号守卫在主线程做（与全站 currentUser 读取口径一致），
+            // 落盘写走同步队列（不卡主线程，同时记写盘代际供提交守卫判断）。
+            DispatchQueue.main.async {
+                guard SessionManager.shared.currentUser?.id == accountId else { completion?(); return }
+                switch result {
+                case .failure:
+                    BearyEntrySync.shared.enqueuePendingRefetch(entryId: entryId, accountId: accountId)
+                    completion?()
+                case .success(let entry):
+                    BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+                        // r17-C2：落盘写返回结果，失败记日志并记待办（下次 kick 重拉）。
+                        let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
+                        if ok {
+                            BearyEntrySync.shared.dequeuePendingRefetch(entryId: entryId, accountId: accountId)
+                            // 本地通知：单篇已落盘，广播本篇本地日——
+                            // 发布成功时已撤过，但落盘完成前的重算若跑过可能暂补回，
+                            // 本地通知收到广播再撤一次闭合竞态（用服务端条目的
+                            // createdAt 定日，不用今天）。不直接调 BearyLocalNotifications：
+                            // 该文件不在测试 target 清单里，直接引用会让 test 构建红，故走广播解耦。
+                            if let createdAt = entry.createdAt,
+                               let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: TimeZone.current.identifier) {
+                                NotificationCenter.default.post(
+                                    name: .bearyPublishedEntryDidLand,
+                                    object: nil,
+                                    userInfo: ["accountId": accountId, "dayKey": dayKey])
+                            }
+                        } else {
+                            BearyLog.debug(tag: "BearyEntrySync", "upsertEntry failed account=%d entry=%@", accountId, entry.id ?? "-")
+                            BearyEntrySync.shared.enqueuePendingRefetch(entryId: entryId, accountId: accountId)
+                        }
+                        DispatchQueue.main.async { completion?() }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 编辑成功：onUpdated 直接给完整 Entry，upsert 落盘。
+    func upsertEdited(entry: Entry, accountId: Int) {
+        DispatchQueue.main.async {
+            guard SessionManager.shared.currentUser?.id == accountId else { return }
+            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+                let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
+                if !ok { BearyLog.debug(tag: "BearyEntrySync", "upsertEntry failed account=%d entry=%@", accountId, entry.id ?? "-") }
+            }
+        }
+    }
+}

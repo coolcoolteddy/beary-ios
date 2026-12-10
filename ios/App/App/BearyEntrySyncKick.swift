@@ -1,0 +1,246 @@
+import BackgroundTasks
+import Foundation
+import UIKit
+
+// O-2 拆分：登录／同步入口编排（自 BearyEntrySync.swift 纯搬移，零行为变化）
+
+extension BearyEntrySync {
+
+    /// 5-27 重跑入口：前台恢复 / 时间线下拉刷新时调本方法即可补一次 kick。
+    /// 内部去重已覆盖：已同步（synced 标志）→ 不跑；在途 → 不重复；
+    /// 曾被写盘守卫挡下（未置 synced）→ 重跑。未登录时只走局域网（哨兵 -1），
+    /// 没连上配对对端即不跑，不发云请求。
+    /// 接线（须在主线程调；currentUser 读取口径与全站一致）：
+    ///   SceneDelegate.sceneWillEnterForeground 内加一行：
+    ///       BearyEntrySync.shared.kickForCurrentUser()
+    ///   BearyTimelineViewController.pullToRefresh 内加一行：同上。
+    /// 接线点在他人文件内，本支不改，待协调人转交 W10 / W2。
+    func kickForCurrentUser() {
+        // 游客也走局域网同步（Li 2026-12-08 定）：无账号用哨兵 -1；
+        // 云路在 kickIfNeeded 里对游客直接拦掉，绝不发无会话的云请求。
+        let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
+        kickIfNeeded(userId: uid)
+    }
+
+    /// Manual "立即同步" (user-tapped, settings page): forces a fresh round
+    /// even when this launch already synced. The tap itself is the first-
+    /// sync confirmation for the connected peer, so the gate in resolveRoad
+    /// does not block a manual sync. On the LAN road the round also runs
+    /// under a BGContinuedProcessingTask probe (falls back to
+    /// beginBackgroundTask when the system refuses the submission) so the
+    /// transfer survives the user backgrounding the app mid-round. The round
+    /// itself always starts immediately in the foreground — the task is only
+    /// a keep-alive, never the trigger.
+    /// Must be called on the main thread (currentUser read + background task).
+    func syncNow() {
+        // 游客手动同步也走哨兵 -1；没连上对端时 kickIfNeeded 内直接拦掉，不走云。
+        let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
+        // Manual sync bypasses the first-sync gate: check availability on
+        // the raw transport (override first in tests), confirm the peer,
+        // then let the forced kick resolve the road (now confirmed).
+        let lan: BearyLANSync?
+        if let override = testTransportOverride as? BearyLANSync {
+            lan = override
+        } else {
+            lan = BearySyncRouter.lanTransport(for: uid)
+        }
+        if let lan, lan.isAvailable, let peerId = lan.connectedPeerDeviceId {
+            BearyLANPairingManager.shared.markFirstSyncConfirmed(peerDeviceId: peerId)
+            let submitted = BearyLANBackgroundSync.runManualSync { [weak self] task in
+                self?.attachManualBackgroundTask(task)
+            }
+            if !submitted {
+                attachManualBackgroundTaskFallback()
+            }
+        }
+        kickIfNeeded(userId: uid, force: true)
+    }
+
+    /// Attaches a continued task to the in-flight manual round (called from
+    /// the BG launch handler, any thread). If no round is in flight (the
+    /// round already finished before the handler fired), the task completes
+    /// immediately with the last known outcome instead of lingering.
+    /// Takes the base BGTask type (iOS 26 continued type is only touched
+    /// behind #available, see BearyLANBackgroundSync).
+    func attachManualBackgroundTask(_ task: BGTask) {
+        queue.async { [weak self] in
+            guard let self = self else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            if self.syncingAccountId == nil && self.trashSyncingAccountId == nil {
+                task.setTaskCompleted(success: self.lastCombinedSyncState == .synced)
+                return
+            }
+            task.expirationHandler = { [weak self] in
+                self?.queue.async { [weak self] in
+                    guard let self = self else { return }
+                    self.manualBackgroundTask = nil
+                }
+                task.setTaskCompleted(success: false)
+            }
+            self.manualBackgroundTask = task
+        }
+    }
+
+    /// Fallback when the system refused the continued task: a plain
+    /// beginBackgroundTask (~30s) keeps the round alive briefly. Main thread
+    /// only (UIApplication). The id is released when the combined state is
+    /// published (see publishCombinedSyncState) or on expiry.
+    func attachManualBackgroundTaskFallback() {
+        var taskId: UIBackgroundTaskIdentifier = .invalid
+        taskId = UIApplication.shared.beginBackgroundTask {
+            UIApplication.shared.endBackgroundTask(taskId)
+        }
+        manualFallbackTaskId = taskId
+    }
+
+    func kickIfNeeded(userId: Int, force: Bool = false) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            // LAN piece 2: the road is resolved ONCE per kick and both legs
+            // keep it for the whole round (never switched mid-round).
+            // `force` (manual sync) clears the synced-this-launch flags
+            // first so the round re-runs even when this launch already
+            // synced.
+            if force {
+                self.syncedAccountIdThisLaunch = nil
+                self.trashSyncedAccountIdThisLaunch = nil
+            }
+            let road = self.resolveRoad(accountId: userId)
+            // 记下本轮的路：组合态与上次同步时间据此判断回收站腿是否参与。
+            self.roadKindLock.lock()
+            self.roadKindByAccount[userId] = road.kind
+            self.roadKindLock.unlock()
+            // 游客只有局域网一路：没连上配对对端就不跑，绝不 fallback 到云
+            // （无会话的云请求只会 401）。路在每轮开头定死，之后对端断开
+            // 也只会让 LAN 拉取失败，不会中途切到云。
+            if userId == BearyGuestLANIdentity.accountId && road.transport == nil { return }
+            // 本地路不发任何服务端请求：两条腿都不跑；补拉待办照常排空
+            // （本地数据已在盘上）、组合态照常更新（显“使用本地内容”）。
+            // iCloud 路不跑回收站腿（P2）：旧回收站失败态不带进本轮，
+            // 否则一次 LAN 回收站失败会让之后所有 iCloud 轮次都显失败。
+            if road.kind == .iCloud {
+                self.trashFailedAccountId = nil
+            }
+            // 日记腿（守卫口径与原来完全一致：同一启动同一账号只跑一次，在途不重复）。
+            if road.kind != .local && self.syncingAccountId != userId && self.syncedAccountIdThisLaunch != userId {
+                self.syncingAccountId = userId
+                // 重跑清掉上次的失败态，状态行先显“正在同步”。
+                self.diaryFailedAccountId = nil
+                // 提交守卫基线：记下拉取开始时的写盘代际。
+                self.diarySyncStartSequence[userId] = self.diaryWriteSequence
+                // r17-C2：换盘中途崩溃的恢复（活盘缺失且 .bak 存在即搬回）。
+                BearyEntrySyncStore.recoverIfNeeded(accountId: userId)
+                // 第四轮增量 11：kick 时捕获各路自己的 epoch 与任务代次。
+                // LAN 轮次捕获 lanEpoch、iCloud 轮次捕获 iCloudEpoch——
+                // 云端 401 / 登出 / 切号不杀别路的轮次；Apple ID 变更时
+                // iCloudEpoch 递增，旧 iCloud 回包丢弃。进度恢复只认同路
+                // 的 epoch：换路后旧游标作废、从头重拉（合并是 additive，
+                // 正确但多一轮）。
+                self.diarySyncGeneration += 1
+                let diaryEpoch = BearySyncRouter.epoch(for: road.kind)
+                let diaryIdentity = BearySyncTaskIdentity(epoch: diaryEpoch, generation: self.diarySyncGeneration)
+                self.diarySyncIdentity[userId] = diaryIdentity
+                let diaryRun = DiarySyncRun(accountId: userId, identity: diaryIdentity, transportKind: road.kind, transport: road.transport)
+                diaryRun.purgeGeneration = self.purgeGeneration(forAccountId: userId)
+                // 第四轮增量 01：可恢复游标——同 epoch、其间无本地写盘且同启动
+                // 才续跑，否则丢弃旧进度从头拉（快照已过期，续跑会丢新发布/
+                // 复活已删帖）。审计新一轮 P1-1：epoch 与 writeSequence 都是
+                // 内存计数，重启后归零重取，单凭它们会误认跨重启的旧进度，
+                // 故再核 launchToken——跨启动一律作废、从第一页重核。
+                if let progress = BearyEntrySyncStore.loadDiaryProgress(accountId: userId),
+                   progress.epoch == diaryIdentity.epoch,
+                   progress.writeSequence == self.diaryWriteSequence,
+                   progress.launchToken == BearySyncLaunchIdentity.token {
+                    diaryRun.before = progress.before
+                    diaryRun.beforeId = progress.beforeId
+                    diaryRun.pageCount = progress.pageCount
+                    diaryRun.totalFetched = progress.totalFetched
+                    diaryRun.seenDayKeys = Set(progress.seenDayKeys)
+                    for (dayKey, ids) in progress.entryIdsByDay { diaryRun.entryIdsByDay[dayKey] = Set(ids) }
+                } else {
+                    BearyEntrySyncStore.clearDiaryProgress(accountId: userId)
+                }
+                self.diaryRuns[userId] = diaryRun
+                self.fetchDiaryPage(run: diaryRun)
+            }
+            // 回收站腿：同批触发，失败不拖日记腿，下次 kick 独立重跑。
+            // 本地路不跑；iCloud 路不跑（回收站同步是 P2，iCloud 的
+            // fetchTrash 直接失败，跑了只会记失败态）。
+            if road.kind != .local && road.kind != .iCloud && self.trashSyncingAccountId != userId && self.trashSyncedAccountIdThisLaunch != userId {
+                self.trashSyncingAccountId = userId
+                self.trashFailedAccountId = nil
+                // 5-26 提交守卫基线：记下拉取开始时的回收站写盘代际。
+                self.trashSyncStartSequence[userId] = BearyTrashSyncStore.currentWriteSequence()
+                // 第四轮增量 11：同日记腿，捕获各路自己的 epoch 与任务代次。
+                self.trashSyncGeneration += 1
+                let trashEpoch = BearySyncRouter.epoch(for: road.kind)
+                let trashIdentity = BearySyncTaskIdentity(epoch: trashEpoch, generation: self.trashSyncGeneration)
+                self.trashSyncIdentity[userId] = trashIdentity
+                let trashRun = TrashSyncRun(accountId: userId, identity: trashIdentity, transportKind: road.kind, transport: road.transport)
+                trashRun.purgeGeneration = self.purgeGeneration(forAccountId: userId)
+                if let progress = BearyTrashSyncStore.loadTrashProgress(accountId: userId),
+                   progress.epoch == trashIdentity.epoch,
+                   progress.writeSequence == BearyTrashSyncStore.currentWriteSequence(),
+                   progress.launchToken == BearySyncLaunchIdentity.token {
+                    trashRun.before = progress.before
+                    trashRun.beforeId = progress.beforeId
+                    trashRun.pageCount = progress.pageCount
+                    trashRun.totalFetched = progress.totalFetched
+                    trashRun.seenIds = Set(progress.seenIds)
+                } else {
+                    BearyTrashSyncStore.clearTrashProgress(accountId: userId)
+                }
+                self.trashRuns[userId] = trashRun
+                self.fetchTrashPage(run: trashRun)
+            }
+            // 发布后补拉待办：与全量同步守卫无关——本启动已同步过也照样重拉
+            // （回前台 / 下拉刷新都经 kickForCurrentUser 进这里）；先推主线
+            // 程快照（跨启动残留的待办也要在当日面板标“同步中”），再重拉。
+            self.publishPendingRefetch(accountId: userId)
+            self.drainPendingRefetch(accountId: userId)
+            self.publishCombinedSyncState(for: userId)
+        }
+    }
+
+    func noteLoggedOut() {
+        // LAN piece 2：登出即失效在途 LAN 轮次——必须在调用时立刻做，
+        // 不能排进同步队列等排空：队列里若还积压着上一轮的活，bump 会
+        // 滞后落到下一轮里（测试里 tearDown 的 logout bump 落到下个测试，
+        // testUnpairBumpsLANEpoch 由此多 +2；生产里同理，登出后旧轮次
+        // 回包可能在 bump 前到达并通过身份校验提交）。invalidateLANRuns
+        // 自带锁，任意线程调用都安全；其余清态仍在队列上做。
+        BearySyncRouter.invalidateLANRuns()
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.syncingAccountId = nil
+            self.syncedAccountIdThisLaunch = nil
+            self.trashSyncingAccountId = nil
+            self.trashSyncedAccountIdThisLaunch = nil
+            self.diaryFailedAccountId = nil
+            self.trashFailedAccountId = nil
+            self.diarySyncStartSequence.removeAll()
+            self.trashSyncStartSequence.removeAll()
+            // 第四轮增量 11：退出时令全部在途同步任务整体失效——已发请求的
+            // 回包到达时凭任务身份校验丢弃，不提交、不记已同步。
+            self.diaryRuns.removeAll()
+            self.trashRuns.removeAll()
+            self.diarySyncIdentity.removeAll()
+            self.trashSyncIdentity.removeAll()
+            // LAN piece 2：登出即停全部 LAN 连接（轮次失效已在调用时做过）。
+            BearySyncRouter.stopAllLANTransports()
+            // 发布后补拉待办：退出即停整轮重拉（在途回包由主线程账号守卫拦下）；
+            // 待办文件随账号桶由 purgeAccount 清掉，主线程快照同步清空。
+            self.refetchDrainingAccountIds.removeAll()
+            DispatchQueue.main.async {
+                self.currentFailedLegTitles = []
+                self.pendingRefetchAccountId = nil
+                self.pendingRefetchDayKeys = []
+                guard self.currentSyncState != .usingLocal else { return }
+                self.currentSyncState = .usingLocal
+                NotificationCenter.default.post(name: .bearySyncStateDidChange, object: nil)
+            }
+        }
+    }
+}
