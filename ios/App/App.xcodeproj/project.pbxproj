@@ -211,6 +211,12 @@
 		36B62A1F0BA9CB203426A93C /* BearyDebouncer.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAE6CF4B30A8E089C1E0633D /* BearyDebouncer.swift */; };
 		365ECEB94E8DFA642DB3CFF7 /* BearyCalloutPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88E0548E916380286E9CA221 /* BearyCalloutPicker.swift */; };
 		E312AC32EA7088A2062A9321 /* BearyDraftBoxViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D6C94421FC75DA02227F95C /* BearyDraftBoxViewController.swift */; };
+		45DBBCFC573691431DC46816 /* BearyDraftBoxViewControllerActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6454236AC7328622C5DE1D5 /* BearyDraftBoxViewControllerActions.swift */; };
+		C5FE3BE3B1C20899F1DA2968 /* BearyDraftBoxViewControllerDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = 345694D6CD46432554859306 /* BearyDraftBoxViewControllerDrag.swift */; };
+		B86408F4B8B7C8DF95B78D28 /* BearyDraftBoxViewControllerLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4DFD8D8F897BE180D476CAD /* BearyDraftBoxViewControllerLayout.swift */; };
+		52DFA8D39305418988DC0EFD /* BearyDraftBoxViewControllerPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B175D7D21D57BA2B145CBDC2 /* BearyDraftBoxViewControllerPresentation.swift */; };
+		99E3A731E5284F205C430F51 /* BearyDraftBoxViewControllerRender.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3CAE29310811126FE0CE92B /* BearyDraftBoxViewControllerRender.swift */; };
+		1BA03EFF6D4F3CABC6670351 /* BearyDraftMetaFlowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 801503F495FF4FCCB99AA89B /* BearyDraftMetaFlowView.swift */; };
 		1B40E48C5F63F3FCDEDD4C2A /* BearyOnboardingViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E31FD4CC9E050D5BB9ADFC7 /* BearyOnboardingViewController.swift */; };
 		5DF22013B7454CEFB891BE14 /* BearyViewSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = C43C1ADD0B6442B286F41E65 /* BearyViewSnapshot.swift */; };
 		1A6A3DFC295DF7B7A6538DD4 /* BearyCityData.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA32A7524D97E03846DEBC21 /* BearyCityData.swift */; };
@@ -1290,6 +1296,12 @@
 		DAE6CF4B30A8E089C1E0633D /* BearyDebouncer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDebouncer.swift; sourceTree = "<group>"; };
 		88E0548E916380286E9CA221 /* BearyCalloutPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCalloutPicker.swift; sourceTree = "<group>"; };
 		1D6C94421FC75DA02227F95C /* BearyDraftBoxViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDraftBoxViewController.swift; sourceTree = "<group>"; };
+		C6454236AC7328622C5DE1D5 /* BearyDraftBoxViewControllerActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDraftBoxViewControllerActions.swift; sourceTree = "<group>"; };
+		345694D6CD46432554859306 /* BearyDraftBoxViewControllerDrag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDraftBoxViewControllerDrag.swift; sourceTree = "<group>"; };
+		B4DFD8D8F897BE180D476CAD /* BearyDraftBoxViewControllerLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDraftBoxViewControllerLayout.swift; sourceTree = "<group>"; };
+		B175D7D21D57BA2B145CBDC2 /* BearyDraftBoxViewControllerPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDraftBoxViewControllerPresentation.swift; sourceTree = "<group>"; };
+		D3CAE29310811126FE0CE92B /* BearyDraftBoxViewControllerRender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDraftBoxViewControllerRender.swift; sourceTree = "<group>"; };
+		801503F495FF4FCCB99AA89B /* BearyDraftMetaFlowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDraftMetaFlowView.swift; sourceTree = "<group>"; };
 		5E31FD4CC9E050D5BB9ADFC7 /* BearyOnboardingViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyOnboardingViewController.swift; sourceTree = "<group>"; };
 		C43C1ADD0B6442B286F41E65 /* BearyViewSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyViewSnapshot.swift; sourceTree = "<group>"; };
 		EA32A7524D97E03846DEBC21 /* BearyCityData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCityData.swift; sourceTree = "<group>"; };
@@ -2339,6 +2351,12 @@
 				DAE6CF4B30A8E089C1E0633D /* BearyDebouncer.swift */,
 				88E0548E916380286E9CA221 /* BearyCalloutPicker.swift */,
 				1D6C94421FC75DA02227F95C /* BearyDraftBoxViewController.swift */,
+				C6454236AC7328622C5DE1D5 /* BearyDraftBoxViewControllerActions.swift */,
+				345694D6CD46432554859306 /* BearyDraftBoxViewControllerDrag.swift */,
+				B4DFD8D8F897BE180D476CAD /* BearyDraftBoxViewControllerLayout.swift */,
+				B175D7D21D57BA2B145CBDC2 /* BearyDraftBoxViewControllerPresentation.swift */,
+				D3CAE29310811126FE0CE92B /* BearyDraftBoxViewControllerRender.swift */,
+				801503F495FF4FCCB99AA89B /* BearyDraftMetaFlowView.swift */,
 				5E31FD4CC9E050D5BB9ADFC7 /* BearyOnboardingViewController.swift */,
 				C43C1ADD0B6442B286F41E65 /* BearyViewSnapshot.swift */,
 				EA32A7524D97E03846DEBC21 /* BearyCityData.swift */,
@@ -4102,6 +4120,12 @@
 				36B62A1F0BA9CB203426A93C /* BearyDebouncer.swift in Sources */,
 				365ECEB94E8DFA642DB3CFF7 /* BearyCalloutPicker.swift in Sources */,
 				E312AC32EA7088A2062A9321 /* BearyDraftBoxViewController.swift in Sources */,
+				45DBBCFC573691431DC46816 /* BearyDraftBoxViewControllerActions.swift in Sources */,
+				C5FE3BE3B1C20899F1DA2968 /* BearyDraftBoxViewControllerDrag.swift in Sources */,
+				B86408F4B8B7C8DF95B78D28 /* BearyDraftBoxViewControllerLayout.swift in Sources */,
+				52DFA8D39305418988DC0EFD /* BearyDraftBoxViewControllerPresentation.swift in Sources */,
+				99E3A731E5284F205C430F51 /* BearyDraftBoxViewControllerRender.swift in Sources */,
+				1BA03EFF6D4F3CABC6670351 /* BearyDraftMetaFlowView.swift in Sources */,
 				1B40E48C5F63F3FCDEDD4C2A /* BearyOnboardingViewController.swift in Sources */,
 				5DF22013B7454CEFB891BE14 /* BearyViewSnapshot.swift in Sources */,
 				1A6A3DFC295DF7B7A6538DD4 /* BearyCityData.swift in Sources */,
