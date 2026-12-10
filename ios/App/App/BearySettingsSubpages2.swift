@@ -577,6 +577,10 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
     private var passkeys: [PasskeyCredentialItem]?
     private var passkeysFailed = false
     private var passkeyListTask: URLSessionDataTask?
+    /// MCP key 列表（nil = 还没拉到；空数组 = 已确认没有）。
+    private var mcpKeys: [MCPKeyItem]?
+    private var mcpKeysFailed = false
+    private var mcpKeyListTask: URLSessionDataTask?
     /// 注册在途（防重复点按）。
     private var isRegisteringPasskey = false
 
@@ -613,6 +617,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
             }
         }
         refreshPasskeys()
+        refreshMCPKeys()
         render()
     }
 
@@ -628,6 +633,24 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                     self.passkeysFailed = false
                 case .failure:
                     self.passkeysFailed = true
+                }
+                self.render()
+            }
+        }
+    }
+
+    /// 拉 MCP key 列表（进页与返回时都刷新；失败只记态、不弹 toast，行尾显失败文案）。
+    private func refreshMCPKeys() {
+        mcpKeyListTask = BearyAPI.shared.mcpKeyList { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.mcpKeyListTask = nil
+                switch result {
+                case .success(let resp):
+                    self.mcpKeys = resp.keys ?? []
+                    self.mcpKeysFailed = false
+                case .failure:
+                    self.mcpKeysFailed = true
                 }
                 self.render()
             }
@@ -746,6 +769,23 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
             }
         }
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.passkey_title", comment: ""), rows: passkeyRows))
+
+        // MCP：点进行子页管理 key（2026-12-09 Li 定，服务端已上线）。
+        let mcpDetail: String?
+        if mcpKeysFailed {
+            mcpDetail = NSLocalizedString("settings.security.mcp_list_failed", comment: "")
+        } else if let mcpKeys = mcpKeys {
+            mcpDetail = mcpKeys.isEmpty
+                ? NSLocalizedString("settings.security.mcp_empty", comment: "")
+                : String(format: NSLocalizedString("settings.security.mcp_count", comment: ""), mcpKeys.count)
+        } else {
+            mcpDetail = nil
+        }
+        let mcpButton = UIButton(type: .custom)
+        mcpButton.accessibilityLabel = NSLocalizedString("settings.security.mcp_title", comment: "")
+        mcpButton.addTarget(self, action: #selector(mcpRowTapped), for: .touchUpInside)
+        let mcpRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.security.mcp_title", comment: ""), detail: mcpDetail), button: mcpButton)
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [mcpRow]))
     }
 
     @objc private func devicesRowTapped() {
@@ -765,6 +805,17 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         vc.modalPresentationStyle = .fullScreen
         // 全页视差过渡：此前是 fadeRise、无左边缘右滑；改走 EdgeDismiss
         // （设置页 presentSettingsPage 同款集中口径）。
+        let subpageEdgeDismiss = BearyEdgeDismissController()
+        subpageEdgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = subpageEdgeDismiss
+        self.subpageEdgeDismiss = subpageEdgeDismiss
+        present(vc, animated: BearyMotion.animated(true))
+    }
+
+    @objc private func mcpRowTapped() {
+        let vc = BearyMCPSettingsViewController()
+        vc.modalPresentationStyle = .fullScreen
+        // 全页视差过渡：devicesRowTapped 同款，走 EdgeDismiss。
         let subpageEdgeDismiss = BearyEdgeDismissController()
         subpageEdgeDismiss.attach(to: vc)
         vc.transitioningDelegate = subpageEdgeDismiss
