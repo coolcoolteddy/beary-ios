@@ -9,12 +9,10 @@ import UIKit
 ///     （两腿状态文件都 complete 时较晚的 updatedAt，任一腿 partial/缺失
 ///     即无确认过的整合同步时间，只显状态文案）；
 ///   - 草稿：登录时随账号同步，未登录仅保存在本设备；
-///   - 私信：更早的记录保存在本设备（服务端私信只存 7 天，独立拉取，
-///     不写同步状态）；
 ///   - 同步失败：只在组合状态为失败时出现，列失败腿（日记/回收站）＋
 ///     “重新同步”钮（走现有 kickForCurrentUser 重试入口）。
 /// 页脚一句定范围：“已同步”指日记与回收站已在所列时间同步完成，
-/// 不包括草稿与私信。
+/// 不包括草稿。
 final class BearyDataStatusViewController: UIViewController {
     private let closeButton = BearyHit44Button(type: .system)
     private let titleLabel = UILabel()
@@ -61,26 +59,6 @@ final class BearyDataStatusViewController: UIViewController {
         let diaryRow = makeStatusRow(title: "日记与回收站", detail: stateText)
         diaryDetailLabel = diaryRow.detailLabel
         rows.append(diaryRow.row)
-        // 后台刷新（C3）：上次跑完的一轮＋结果，只在埋点总闸开时显示；
-        // 从未跑完过只显“未运行”。文案走 catalog，与日记行“状态 · 上次 …”同口径。
-        if BearyBackgroundRefresh.lastRunTelemetryEnabled {
-            let backgroundDetail: String
-            if let lastRun = BearyBackgroundRefresh.lastRun {
-                let time = BearyText.monthDayHourMinuteFormatter.string(from: lastRun.date)
-                if lastRun.succeeded {
-                    if lastRun.hadNewHeadline {
-                        backgroundDetail = String(format: NSLocalizedString("settings.data_status.background_refresh.succeeded_with_new_headline", comment: ""), time)
-                    } else {
-                        backgroundDetail = String(format: NSLocalizedString("settings.data_status.background_refresh.succeeded", comment: ""), time)
-                    }
-                } else {
-                    backgroundDetail = String(format: NSLocalizedString("settings.data_status.background_refresh.failed", comment: ""), time)
-                }
-            } else {
-                backgroundDetail = NSLocalizedString("settings.data_status.background_refresh.never_run", comment: "")
-            }
-            rows.append(makeStatusRow(title: NSLocalizedString("settings.data_status.background_refresh.title", comment: ""), detail: backgroundDetail).row)
-        }
         // 留话：未同步条数（localOnly 行；含已撤回未同步行，撤回本身也未同步）。
         // 0 条即全部已同步；有未同步时提醒换设备前先打开个人页同步——留话
         // 同步只在个人页语料加载完成时触发，不走本页「重新同步」的日记/
@@ -99,7 +77,6 @@ final class BearyDataStatusViewController: UIViewController {
             ? NSLocalizedString("settings.data_status.draft_account_sync", comment: "")
             : NSLocalizedString("settings.data_status.draft_local_only", comment: "")
         rows.append(makeStatusRow(title: "草稿", detail: draftDetail).row)
-        rows.append(makeStatusRow(title: "私信", detail: "更早的记录保存在本设备").row)
         // 失败行只在组合状态为失败时出现（失败腿标题与状态同批更新，
         // 状态非失败时不认残留标题，避免切号后的旧失败腿误显）。
         let isFailed = state == .failed && !failedLegs.isEmpty
@@ -132,7 +109,7 @@ final class BearyDataStatusViewController: UIViewController {
         footnoteLabel.adjustsFontForContentSizeCategory = true
         footnoteLabel.textColor = BearyColors.gray
         footnoteLabel.numberOfLines = 0
-        footnoteLabel.text = "「已同步」指日记与回收站已在所列时间同步完成，不包括草稿与私信。"
+        footnoteLabel.text = NSLocalizedString("settings.data_status.footnote", comment: "")
 
         let contentStack = UIStackView(arrangedSubviews: [card, footnoteLabel])
         contentStack.translatesAutoresizingMaskIntoConstraints = false

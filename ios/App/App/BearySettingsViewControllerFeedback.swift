@@ -76,18 +76,6 @@ extension BearySettingsViewController {
         presentSettingsPage(vc)
     }
 
-    /// 功能许愿墙列表页（休眠入口：2026-12-09 Li 定 1.0 不带许愿墙，挪到以后独立模块；
-    /// 顶栏星星钮与设置页行已藏，本方法与 presentWishWall 仅供独立模块回来时复用）。
-    /// 原生页（2026-12-08 Li 定按 App 干净风做，功能与网页版 1:1；匿名、不走 Plus 门）。
-    @objc func openWishWallPage() {
-        // 远程开关（2026-11-19）：wishwall 关掉时入口仍可见，点按只 toast、不跳转。
-        if BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
-            showToast(message: NSLocalizedString("common.feature_maintenance", comment: ""))
-            return
-        }
-        BearySystemSheet.present(BearyWishWallViewController(), from: self)
-    }
-
     @objc func editProfileTapped() {
         onEditProfile?()
     }

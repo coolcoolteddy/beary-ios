@@ -80,48 +80,20 @@ enum BearyLivePhotoAutoplay {
     }
 }
 
-/// 自动获取定位 / 自动获取天气（隐私页，默认开，现行行为不变）。
-/// 关了之后：天气钮不再自动取数（只开选择器手动选）；定位流程不再发 GPS
-/// 请求（天气回落走 IP 链路，地点选择器“当前位置”行隐藏，搜地名仍可用）。
+/// 自动获取定位（隐私页，默认开，现行行为不变）。
+/// 关了之后定位流程不再发 GPS 请求（天气回落走 IP 链路，
+/// 地点选择器“当前位置”行隐藏，搜地名仍可用）。
 enum BearyAutoFetch {
     private static let locationKey = "beary_auto_fetch_location_enabled"
-    private static let weatherKey = "beary_auto_fetch_weather_enabled"
 
     /// 未写过档时默认开（现行行为）；写过档按档走。
     static var isLocationEnabled: Bool {
         UserDefaults.standard.object(forKey: locationKey) as? Bool ?? true
     }
 
-    static var isWeatherEnabled: Bool {
-        UserDefaults.standard.object(forKey: weatherKey) as? Bool ?? true
-    }
-
     static func setLocationEnabled(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: locationKey)
         BearySettingsSync.shared.noteLocalChange(key: locationKey)
-    }
-
-    static func setWeatherEnabled(_ enabled: Bool) {
-        UserDefaults.standard.set(enabled, forKey: weatherKey)
-        BearySettingsSync.shared.noteLocalChange(key: weatherKey)
-    }
-}
-
-/// 搜索归档日记（通用组，2026-12-07）：开时搜索结果包含已归档日记，关时不出现；
-/// 默认开（未写过档时按开算，与 BearyAutoFetch 的 object(forKey:) as? Bool ?? true
-/// 同款口径）。只门控搜索结果展示，不动搜索索引本身；日历不受开关影响。
-/// 开关状态走设置同步通道（服务端白名单已加 beary_search_archived_enabled）。
-enum BearySearchArchived {
-    static let key = "beary_search_archived_enabled"
-
-    /// 未写过档时默认开；写过档按档走。
-    static var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: key) as? Bool ?? true
-    }
-
-    static func setEnabled(_ enabled: Bool) {
-        UserDefaults.standard.set(enabled, forKey: key)
-        BearySettingsSync.shared.noteLocalChange(key: key)
     }
 }
 

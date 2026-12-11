@@ -354,24 +354,22 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         bar.clipsToBounds = true
         NSLayoutConstraint.activate([bar.heightAnchor.constraint(equalToConstant: 8)])
         // 用量条按「已使用／设备总量」填充（0.0002% 应几乎全空）；条内各色段
-        // 仍按 App 内四类排布，条下标明「App 内部分类占比」。
+        // 仍按 App 内三类排布，条下标明「App 内部分类占比」。
         if let m = m, m.appTotal > 0 {
             // 分母优先设备总量；取不到设备总量时回退 App 内合计（旧口径）。
             let total = CGFloat(m.deviceTotal > 0 ? m.deviceTotal : m.appTotal)
             bar.setSegments([
                 (BearyColors.blue, CGFloat(m.media) / total),
-                (BearyColors.green, CGFloat(m.network) / total),
                 (BearyColors.orange, CGFloat(m.data) / total),
                 (BearyColors.gray, CGFloat(m.other) / total),
             ])
         }
         let legend = legendRow(segments: [
             ("媒体存储", BearyColors.blue),
-            ("网络缓存", BearyColors.green),
             ("数据", BearyColors.orange),
             ("其他", BearyColors.gray),
-        ], bytes: [m?.media ?? 0, m?.network ?? 0, m?.data ?? 0, m?.other ?? 0])
-        // 条下标：色段的相对比例是 App 内四类的占比，不是设备总量的占比。
+        ], bytes: [m?.media ?? 0, m?.data ?? 0, m?.other ?? 0])
+        // 条下标：色段的相对比例是 App 内三类的占比，不是设备总量的占比。
         let shareCaption = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
         shareCaption.text = NSLocalizedString("settings.storage.in_app_share", comment: "")
         let topStack = UIStackView(arrangedSubviews: [usedRow, bar, shareCaption, legend])
@@ -394,7 +392,6 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         contentStack.addArrangedSubview(topCard)
         let rows: [UIView] = [
             sizeRow(title: "媒体存储", sizeText: m.map { BearyStorageMeter.formatted(bytes: $0.media) } ?? "–"),
-            sizeRow(title: "网络缓存", sizeText: m.map { BearyStorageMeter.formatted(bytes: $0.network) } ?? "–"),
             sizeRow(title: "数据", sizeText: m.map { BearyStorageMeter.formatted(bytes: $0.data) } ?? "–"),
             sizeRow(title: "其他", sizeText: m.map { BearyStorageMeter.formatted(bytes: $0.other) } ?? "–"),
         ]
@@ -417,7 +414,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
     }
 
     /// 图例：bytes 与 segments 一一对应；零占比分类不进图例，全零
-    /// （测量未出）时四类全列，避免空图例。
+    /// （测量未出）时三类全列，避免空图例。
     private func legendRow(segments: [(title: String, color: UIColor)], bytes: [Int64]) -> UIStackView {
         var items: [UIView] = []
         let shown = zip(segments, bytes).filter { $0.1 > 0 }.map { $0.0 }
@@ -562,8 +559,7 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         }
         let (maskRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.mask_title", comment: ""), detail: nil, isOn: BearyAppLockSettings.isMaskEnabled, target: self, action: #selector(maskSwitchChanged(_:)))
         let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isLocationEnabled, target: self, action: #selector(autoLocationSwitchChanged(_:)))
-        let (autoWeatherRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_weather_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isWeatherEnabled, target: self, action: #selector(autoWeatherSwitchChanged(_:)))
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow, autoWeatherRow]))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow]))
     }
 
     @objc private func maskSwitchChanged(_ sender: UISwitch) {
@@ -572,10 +568,6 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
 
     @objc private func autoLocationSwitchChanged(_ sender: UISwitch) {
         BearyAutoFetch.setLocationEnabled(sender.isOn)
-    }
-
-    @objc private func autoWeatherSwitchChanged(_ sender: UISwitch) {
-        BearyAutoFetch.setWeatherEnabled(sender.isOn)
     }
 
 }
