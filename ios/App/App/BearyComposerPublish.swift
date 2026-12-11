@@ -643,7 +643,8 @@ extension BearyComposerViewController {
             showToast(message: editQuoteFetchFailed ? "引用的日记还没加载成功，点引用区“重试”后再保存" : "引用的日记正在加载，稍后再保存")
             return
         }
-        if !SessionManager.shared.isLoggedIn {
+        // 只留本机篇跳过登录门——游客本来就只写本地，登录不是只存本地的前提。
+        if !SessionManager.shared.isLoggedIn && !composerDeviceOnly {
             // G26：登录态未知（网络失败）时不弹登录页，改给网络不稳定提示。
             if SessionManager.shared.authUnknown {
                 showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
@@ -663,17 +664,20 @@ extension BearyComposerViewController {
         }
         // 决议第 5 项 A：有上传失败的图片时拦截不发（网页 beary.html 编辑器发布口径，
         // 文案逐字取自网页拦截 toast），出 toast 并停留在编辑器，不发请求。
-        if hasFailedImage() {
+        // 只留本机篇不拦：本地字节在，失败的只是预上传，发布照走本地。
+        if !composerDeviceOnly, hasFailedImage() {
             showToast(message: "有图片上传失败，点失败的图重试或移除后再发布")
             return
         }
         // 视频日记发布门（仿失败图口径）：视频上传中／失败时拦截不发
         //（视频不走发布中心后台上传，须等传完再发；失败点视频行重试或移除后再发布）。
-        if hasVideoUploading() {
+        // 只留本机篇不拦：视频本地文件在，上传中只是预上传未完成。
+        if !composerDeviceOnly, hasVideoUploading() {
             showToast(message: NSLocalizedString("composer.video.uploading_block_publish", comment: ""))
             return
         }
-        if hasFailedVideo() {
+        // 只留本机篇不拦：失败的只是预上传，本地视频文件仍在。
+        if !composerDeviceOnly, hasFailedVideo() {
             showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
             return
         }
@@ -952,7 +956,12 @@ extension BearyComposerViewController {
             onPublished: wrappedOnPublished,
             onRequireLogin: onRequireLogin,
             onOpenDraft: onOpenDraft)
-        guard BearyPublishCenter.shared.start(job: job) else {
+        // 只留本机篇不走三条路：本地-only 发布与 start() 同款返回值
+        //（false = 同一草稿已有在途任务），后续解冻/提示/dismiss 共用。
+        let started = snapshot.deviceOnly
+            ? BearyPublishCenter.shared.publishLocalOnly(job: job)
+            : BearyPublishCenter.shared.start(job: job)
+        guard started else {
             // 同一草稿已有在途任务：留页、解冻，提示发布中。
             isPublishing = false
             updatePublishState()
@@ -1020,7 +1029,7 @@ extension BearyComposerViewController {
         updatePublishState()
         // 只留本机不发服务端 PUT（2026-12-09 暗格）：这篇不上云，编辑直接
         // 走本地保存（与服务端成功同款收尾）；服务端仍留有旧副本时 v1 不删。
-        if editingEntry?.isDeviceOnly == true {
+        if editingEntry?.isDeviceOnly == true || composerDeviceOnly {
             finishLocalUpdate(entryId: entryId, trimmed: trimmed, requestOriginAccountId: requestOriginAccountId)
             return
         }
@@ -1098,12 +1107,26 @@ extension BearyComposerViewController {
             // 冲突清单第 4 条：编辑成功即本地记一笔编辑时刻（服务端 PUT 同步写
             // updated_at；列表行不靠重拉即显「编辑于 X」，重拉后以服务端值为准）。
             updated.updatedAt = Date.nowMs
+            // 只留本机编辑：开关开着时落盘标记 deviceOnly = true（新开的
+            // 只留本机篇编辑保存也走这里，标记须跟着开关走）。
+            if composerDeviceOnly { updated.deviceOnly = true }
             // 编辑冲突基线随成功同步刷新：同一会话内再保存时按新版比对。
             editBaselineUpdatedAt = updated.updatedAt
             // 109：本地副本跟随输入框标题（空 = nil，与服务端归一化一致）。
             updated.title = headlineText.isEmpty ? nil : headlineText
-            updated.images = uploadedImageKeys()
-            updated.liveVideos = uploadedLiveVideos().isEmpty ? nil : uploadedLiveVideos()
+            // 只留本机编辑保存：新加的图没经过预上传、item.key 为 nil，
+            // uploadedImageKeys 会把它们丢掉——本地文件进内容缓存、按
+            // 内容哈希 key 引用（与本地-only 发布同款口径）；已有 key 的
+            // 项（旧图/内联 GIF）原样保留。视频日记同款重指。
+            if composerDeviceOnly {
+                let media = deviceOnlyEditMedia()
+                updated.images = media.images
+                updated.liveVideos = media.liveVideos.isEmpty ? nil : media.liveVideos
+                applyDeviceOnlyEditVideo(to: &updated)
+            } else {
+                updated.images = uploadedImageKeys()
+                updated.liveVideos = uploadedLiveVideos().isEmpty ? nil : uploadedLiveVideos()
+            }
             updated.weather = selectedWeather
             // 标签完整版（2026-11-18）：编辑成功后本地副本跟随标签终态。
             updated.tags = selectedTags
@@ -1236,5 +1259,66 @@ extension BearyComposerViewController {
         editQuoteFetchInFlight = false
         editCheckpointPromptShown = true
         setupEditContent()
+    }
+}
+
+// MARK: - 只留本机编辑：本地媒体重指内容哈希 key（2026-12-11）
+
+extension BearyComposerViewController {
+
+    /// 只留本机编辑保存时的图片 key 列与实况映射：有 server key 的项原样
+    /// 保留；无 key 但有本地文件的项把文件流式进内容缓存、按内容哈希引用；
+    /// 缓存失败的项丢掉（无 key 又无本地字节，引用它只会断图）。内联 GIF
+    /// key 照常附在末尾（见 uploadedImageKeys）。
+    func deviceOnlyEditMedia() -> (images: [String], liveVideos: [String: String]) {
+        var keys: [String] = []
+        var live: [String: String] = [:]
+        var seen = Set<String>()
+        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        for item in imageItems {
+            var imageKey = item.key
+            if imageKey == nil, let name = item.localFile,
+               let fileURL = BearyDraftImageStore.fileURL(for: name, accountId: accountId),
+               let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber)?.int64Value,
+               let hashKey = try? BearyCloudKitSync.cacheMediaFile(at: fileURL, totalBytes: size, progress: nil, isCancelled: { false }) {
+                imageKey = hashKey
+            }
+            guard let imageKey = imageKey, !imageKey.isEmpty, !seen.contains(imageKey) else { continue }
+            seen.insert(imageKey)
+            keys.append(imageKey)
+            if let liveKey = item.liveVideoKey, !liveKey.isEmpty {
+                live[imageKey] = liveKey
+            } else if let liveFile = item.liveVideoFile,
+                      let liveURL = BearyDraftImageStore.fileURL(for: liveFile, accountId: accountId),
+                      let liveSize = (try? FileManager.default.attributesOfItem(atPath: liveURL.path)[.size] as? NSNumber)?.int64Value,
+                      let liveHash = try? BearyCloudKitSync.cacheMediaFile(at: liveURL, totalBytes: liveSize, progress: nil, isCancelled: { false }) {
+                live[imageKey] = liveHash
+            }
+        }
+        keys.append(contentsOf: referencedGifKeys())
+        return (keys, live)
+    }
+
+    /// 只留本机编辑保存时的视频日记重指：新加的视频（有本地文件、无
+    /// server key）进内容缓存按哈希引用，封面同款；已有 server key 的
+    /// 项不动（编辑时没换视频）。无视频时不碰原值。
+    func applyDeviceOnlyEditVideo(to updated: inout Entry) {
+        guard let video = videoItem, video.localFile != nil, video.serverKey == nil else { return }
+        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        if let name = video.localFile,
+           let fileURL = BearyDraftImageStore.diaryVideoFileURL(for: name, accountId: accountId),
+           let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber)?.int64Value,
+           let hashKey = try? BearyCloudKitSync.cacheMediaFile(at: fileURL, totalBytes: size, progress: nil, isCancelled: { false }) {
+            updated.videoKey = hashKey
+            updated.videoUrl = nil
+            updated.videoDuration = video.duration
+        }
+        if let posterName = video.posterFile,
+           let posterURL = BearyDraftImageStore.fileURL(for: posterName, accountId: accountId),
+           let posterSize = (try? FileManager.default.attributesOfItem(atPath: posterURL.path)[.size] as? NSNumber)?.int64Value,
+           let posterHash = try? BearyCloudKitSync.cacheMediaFile(at: posterURL, totalBytes: posterSize, progress: nil, isCancelled: { false }) {
+            updated.videoPosterKey = posterHash
+            updated.videoPosterUrl = nil
+        }
     }
 }

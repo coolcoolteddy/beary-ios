@@ -594,6 +594,8 @@ extension BearyComposerViewController {
 
     /// 上传入口（重试/续传）：主线程只置上传态，编码 + base64 + 上传序列化走后台队列。
     func startUpload(for item: ComposerImageItem, image: UIImage) {
+        // 只留本机开着不预上传服务端（照片/原图/DNG 全拦；见编辑器开关）。
+        if composerDeviceOnly { return }
         // B1：实况视频已丢的项不起传——无视频重传会把实况静默降级为静态，
         // 须用户重新选择；续传入口已跳过本态，此处是点图重试的第二道守卫。
         if item.liveVideoMissing {
@@ -649,6 +651,18 @@ extension BearyComposerViewController {
     /// 在上传锁内原子完成，取消无法插进两者之间；代次认领改在发起时
     /// （issueUploadToken），此处不再递增。
     func uploadPrepared(for item: ComposerImageItem?, token: (generation: Int, accountId: Int?), full: (data: Data, w: Int, h: Int), thumbData: Data, image: UIImage, liveVideoData: Data? = nil, mimeType: String = "image/jpeg") {
+        // 只留本机最后一道门：编辑态裁剪直接调本函数、开关中途打开时编码
+        // 可能已在途，须在此拦下（代次不一定已失效，不能只靠代次守卫）。
+        if composerDeviceOnly {
+            if let item = item {
+                DispatchQueue.main.async {
+                    self.markUploadIdle(item)
+                    self.saveDraftNow()
+                    self.updatePublishState()
+                }
+            }
+            return
+        }
         guard let item = item else { return }
         // dataURL 三件套的备齐见下文 BearyImageUploadAttempt.upload。
         // 门控 + 建任务原子段：锁内校验令牌与当前鉴权账号，通过才建任务
@@ -948,6 +962,8 @@ extension BearyComposerViewController {
     /// 同款）：准备期间删图／裁剪推高代次，后台完成后的 uploadPrepared 凭
     /// 令牌校验作废，不起传。
     func startOriginalUpload(for item: ComposerImageItem) {
+        // 只留本机开着不预上传原图到服务端。
+        if composerDeviceOnly { return }
         if item.liveVideoMissing {
             showToast(message: NSLocalizedString("composer.livephoto.reselect", comment: ""))
             return

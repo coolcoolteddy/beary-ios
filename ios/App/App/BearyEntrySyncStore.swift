@@ -324,8 +324,24 @@ enum BearyEntrySyncStore {
             var oldById: [String: Entry] = [:]
             for entry in old { if let id = entry.id { oldById[id] = entry } }
             for index in resolved.indices {
-                if let id = resolved[index].id, resolved[index].deviceOnly == nil {
-                    resolved[index].deviceOnly = oldById[id]?.deviceOnly
+                guard let id = resolved[index].id, let old = oldById[id] else { continue }
+                let incomingDeviceOnlyNil = resolved[index].deviceOnly == nil
+                if incomingDeviceOnlyNil {
+                    resolved[index].deviceOnly = old.deviceOnly
+                }
+                // 只留本机篇的本地媒体引用同款保护：服务端版没有本地内容
+                // 哈希 key，入盘版若是只留本机篇，沿用旧盘的媒体字段——
+                // 否则一次服务端同步就会把隐私页重指后的哈希 key 盖回
+                // 已删的 server key，图就断了（见隐私页转换流程）。
+                if incomingDeviceOnlyNil, old.isDeviceOnly {
+                    resolved[index].images = old.images
+                    resolved[index].liveVideos = old.liveVideos
+                    resolved[index].videoKey = old.videoKey
+                    resolved[index].videoPosterKey = old.videoPosterKey
+                    resolved[index].videoDuration = old.videoDuration
+                    resolved[index].videoUrl = old.videoUrl
+                    resolved[index].videoPosterUrl = old.videoPosterUrl
+                    resolved[index].imgDims = old.imgDims
                 }
             }
             // 上锁是纯本地＋同步标记（服务端没有这列）：入盘版 faceLocked 为 nil

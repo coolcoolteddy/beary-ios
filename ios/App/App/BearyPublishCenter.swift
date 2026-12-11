@@ -65,6 +65,12 @@ struct PublishSnapshot {
     /// 文件附件（点按时刻的附件列；只存本地，成功后由 succeed 搬进
     /// 日记 sidecar，见 adoptDraftAttachments；须是 var，见上方 video 同款说明）。
     var attachments: [BearyDiaryAttachment] = []
+    /// 只留在这台手机：开着时发布只存本地，不走 iCloud/LAN/服务端任何一路。
+    /// 须是 var，见上方 video 同款说明。
+    var deviceOnly: Bool = false
+    /// 视频日记时长（秒）：本地-only 发布时 snapshot.video 为 nil（未预传），
+    /// 凭本字段＋videoLocalFiles 重建视频引用。须是 var，同上。
+    var videoDuration: Int? = nil
 }
 
 /// 交接给发布中心的图片（按编辑器图片条顺序）：已有服务端 key 的
@@ -1485,5 +1491,221 @@ final class BearyPublishCenter {
             // 新版发布不再单独设公开；后者起跑即为 true。
             self.sourcePublished = job.sourceAlreadyPublished
         }
+    }
+}
+
+// MARK: - 只留本机：本地-only 发布（2026-12-11）
+
+extension BearyPublishCenter {
+
+    /// 只留本机发布：三条路全跳过——媒体字节进内容寻址缓存、条目只写
+    /// 本机日文件。返回值与 start() 同款（false = 同一草稿已有在途任务）。
+    /// 验收（2026-12-11 13:54）：发布不走服务器，媒体须本地可读——
+    /// 缓存命中即读本地，不挂转圈、不等服务器下载。
+    func publishLocalOnly(job: BearyPublishJob) -> Bool {
+        if !Thread.isMainThread {
+            var result = false
+            DispatchQueue.main.sync { result = publishLocalOnly(job: job) }
+            return result
+        }
+        let key = job.snapshot.draftId ?? job.snapshot.clientReq
+        guard running[key] == nil else { return false }
+        let runningJob = RunningJob(job: job)
+        running[key] = runningJob
+        if failedJobs[key] != nil {
+            failedJobs.removeValue(forKey: key)
+            clearPublishFailureMark(draftId: job.snapshot.draftId, accountId: job.snapshot.accountId)
+        }
+        if let host = job.hostView {
+            let pill = BearyPublishPill.show(in: host)
+            currentPill = pill
+            runningJob.pill = pill
+            pill.setTapHandler { [weak self] in self?.presentStatusSheet() }
+            refreshPillTitle()
+        }
+        // 游客（originAccountId 为 nil）不校验；登录态失配仍拦。
+        if let expected = job.snapshot.originAccountId,
+           BearyAPI.shared.authAccountId != expected {
+            fail(runningJob, message: accountMismatchMessage())
+            return true
+        }
+        // 媒体进缓存是磁盘 IO（视频可达 100MB），走后台队列；落盘完成
+        // 后再 succeed——succeed 的 onPublished 会读本机日文件，落盘
+        // 须先于它完成（故 succeed 排进 runDiaryDiskWrite 的 work 尾部）。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let snapshot = job.snapshot
+            guard let built = self.buildLocalOnlyEntry(snapshot: snapshot, images: job.images) else {
+                DispatchQueue.main.async {
+                    self.fail(runningJob, message: NSLocalizedString("publish.failed_retry", comment: ""))
+                }
+                return
+            }
+            let diskAccountId = snapshot.accountId ?? SessionManager.localAccountId
+            BearyEntrySync.shared.runDiaryDiskWrite(accountId: diskAccountId) {
+                _ = BearyEntrySyncStore.upsertEntry(accountId: diskAccountId, entry: built.entry)
+                // 已进本地缓存的旧 server key 随后删除（fire-and-forget；
+                // 本篇从未发过服务端，entryId 传 nil，不碰服务端条目）。
+                if !built.keysToDelete.isEmpty {
+                    BearyAPI.shared.deleteImages(keys: built.keysToDelete, entryId: nil) { _ in }
+                }
+                DispatchQueue.main.async {
+                    self.succeed(runningJob, entryId: built.entry.id ?? snapshot.clientReq)
+                }
+            }
+        }
+        return true
+    }
+
+    /// 本地-only 条目组装（后台队列）：图片/实况/视频本地文件流式进内容
+    /// 缓存、按内容哈希引用；key-only 项（旧草稿/内联 GIF）从 CDN 取回
+    /// 字节再进缓存。返回 nil 仅当条目解码失败（不应发生）。
+    private func buildLocalOnlyEntry(snapshot: PublishSnapshot, images: [BearyPublishImage]) -> (entry: Entry, keysToDelete: [String])? {
+        let accountId = snapshot.accountId
+        var imageKeys: [String] = []
+        var liveVideos: [String: String] = [:]
+        var imgDims: [String: [Int]] = [:]
+        var keysToDelete: [String] = []
+        for img in images {
+            var imageKey = img.serverKey
+            if let localFile = img.localFile,
+               let fileURL = BearyDraftImageStore.fileURL(for: localFile, accountId: accountId),
+               let size = Self.fileSize(of: fileURL),
+               let hashKey = try? BearyCloudKitSync.cacheMediaFile(at: fileURL, totalBytes: size, progress: nil, isCancelled: { false }) {
+                if let oldKey = img.serverKey { keysToDelete.append(oldKey) }
+                imageKey = hashKey
+                if let uiImage = BearyDraftImageStore.image(for: localFile, accountId: accountId) {
+                    imgDims[hashKey] = [Int(uiImage.size.width), Int(uiImage.size.height)]
+                }
+            } else if let serverKey = img.serverKey,
+                      let url = BearyImageURLs.imageURL(key: serverKey, thumb: false),
+                      let data = Self.loadImageBytes(url: url) {
+                keysToDelete.append(serverKey)
+                imageKey = BearyCloudKitSync.cacheMediaData(data)
+                if let uiImage = UIImage(data: data) {
+                    imgDims[imageKey!] = [Int(uiImage.size.width), Int(uiImage.size.height)]
+                }
+            }
+            guard let imageKey = imageKey, !imageKey.isEmpty else { continue }
+            imageKeys.append(imageKey)
+            // 实况：本地 mov/内存 mov 优先进缓存；只有 server key 时从 CDN 取。
+            if let liveData = img.liveVideoData, !liveData.isEmpty {
+                liveVideos[imageKey] = BearyCloudKitSync.cacheMediaData(liveData)
+            } else if let liveFile = img.liveVideoFile,
+                      let liveURL = BearyDraftImageStore.fileURL(for: liveFile, accountId: accountId),
+                      let liveSize = Self.fileSize(of: liveURL),
+                      let liveHash = try? BearyCloudKitSync.cacheMediaFile(at: liveURL, totalBytes: liveSize, progress: nil, isCancelled: { false }) {
+                liveVideos[imageKey] = liveHash
+                if let liveKey = img.liveVideoKey, !liveKey.isEmpty { keysToDelete.append(liveKey) }
+            } else if let liveKey = img.liveVideoKey, !liveKey.isEmpty,
+                      let liveURL = BearyImageURLs.liveVideoURL(liveKey: liveKey),
+                      let liveData = Self.downloadData(from: liveURL) {
+                liveVideos[imageKey] = BearyCloudKitSync.cacheMediaData(liveData)
+                keysToDelete.append(liveKey)
+            } else if let liveKey = img.liveVideoKey, !liveKey.isEmpty {
+                // 实况视频取不到：静态图已本地化，实况 key 暂留（服务端副本
+                // 随后不删——删了实况就丢了；见 SUMMARY 缺口）。
+                liveVideos[imageKey] = liveKey
+            }
+        }
+        // 视频日记：本地文件进缓存按哈希引用；无本地文件时沿用已上传的
+        // server key（取不到签名链接、无法本地化，见 SUMMARY 缺口）。
+        var videoKey: String? = snapshot.video?.key
+        var videoPosterKey: String? = snapshot.video?.posterKey
+        var videoDuration: Int? = snapshot.video?.duration ?? snapshot.videoDuration
+        let videoFiles = snapshot.videoLocalFiles
+        if let videoFile = videoFiles.first,
+           let videoURL = BearyDraftImageStore.diaryVideoFileURL(for: videoFile, accountId: accountId),
+           let videoSize = Self.fileSize(of: videoURL),
+           let videoHash = try? BearyCloudKitSync.cacheMediaFile(at: videoURL, totalBytes: videoSize, progress: nil, isCancelled: { false }) {
+            if let oldKey = snapshot.video?.key { keysToDelete.append(oldKey) }
+            videoKey = videoHash
+            if videoFiles.count > 1, let posterFile = videoFiles.dropFirst().first,
+               let posterURL = BearyDraftImageStore.fileURL(for: posterFile, accountId: accountId),
+               let posterSize = Self.fileSize(of: posterURL),
+               let posterHash = try? BearyCloudKitSync.cacheMediaFile(at: posterURL, totalBytes: posterSize, progress: nil, isCancelled: { false }) {
+                if let oldPoster = snapshot.video?.posterKey { keysToDelete.append(oldPoster) }
+                videoPosterKey = posterHash
+            }
+        }
+        let createdAt = Self.localOnlyCreatedAtMs(snapshot: snapshot)
+        var dict: [String: Any] = [
+            "id": snapshot.clientReq, "content": snapshot.content, "images": imageKeys,
+            "createdAt": createdAt, "updatedAt": createdAt,
+        ]
+        if let title = snapshot.title { dict["title"] = title }
+        if let weather = snapshot.weather { dict["weather"] = weather }
+        if snapshot.weather != nil, let temperature = snapshot.temperature { dict["temperatureC"] = temperature }
+        if let locationName = snapshot.locationName { dict["locationName"] = locationName }
+        if let locationDistrict = snapshot.locationDistrict { dict["locationDistrict"] = locationDistrict }
+        if let locationLatitude = snapshot.locationLatitude { dict["locationLatitude"] = locationLatitude }
+        if let locationLongitude = snapshot.locationLongitude { dict["locationLongitude"] = locationLongitude }
+        if let locationCountry = snapshot.locationCountry { dict["locationCountry"] = locationCountry }
+        if let locationRegion = snapshot.locationRegion { dict["locationRegion"] = locationRegion }
+        if let locationCity = snapshot.locationCity { dict["locationCity"] = locationCity }
+        if let locationStreet = snapshot.locationStreet { dict["locationStreet"] = locationStreet }
+        if let quoteId = snapshot.quoteId { dict["quoteId"] = quoteId }
+        if let tags = snapshot.tags, !tags.isEmpty { dict["tags"] = tags }
+        if !liveVideos.isEmpty { dict["liveVideos"] = liveVideos }
+        if let tzName = snapshot.tzName { dict["tzName"] = tzName }
+        if let videoKey { dict["videoKey"] = videoKey }
+        if let videoPosterKey { dict["videoPosterKey"] = videoPosterKey }
+        if let videoDuration { dict["videoDuration"] = videoDuration }
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              var entry = try? JSONDecoder().decode(Entry.self, from: data) else { return nil }
+        entry.deviceOnly = true
+        entry.authorId = snapshot.accountId
+        entry.isMine = true
+        if let user = SessionManager.shared.currentUser {
+            entry.authorName = user.displayName
+            entry.authorHandle = user.handle
+        }
+        if !imgDims.isEmpty { entry.imgDims = imgDims }
+        return (entry, keysToDelete)
+    }
+
+    /// 本地-only 创建时间：写一笔日期正午（条目时区），否则现在。
+    private static func localOnlyCreatedAtMs(snapshot: PublishSnapshot) -> Int {
+        if let date = snapshot.date {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd"
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = BearyBeijingDay.timeZone(tzName: snapshot.tzName)
+            if let day = formatter.date(from: date) {
+                return Int(day.timeIntervalSince1970 * 1000) + 12 * 60 * 60 * 1000
+            }
+        }
+        return Int(Date().timeIntervalSince1970 * 1000)
+    }
+
+    private static func fileSize(of url: URL) -> Int64? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+    }
+
+    /// 图片加载器取字节（缓存优先、会话 cookie；后台队列上信号量等回包）。
+    private static func loadImageBytes(url: URL) -> Data? {
+        var result: Data?
+        let sem = DispatchSemaphore(value: 0)
+        BearyImageLoader.shared.loadImageData(url: url) { r in
+            if case .success(let data) = r { result = data }
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + 60)
+        return result
+    }
+
+    /// URLSession 取字节（实况视频 ≤10MB；共享 cookie，60 秒超时）。
+    private static func downloadData(from url: URL) -> Data? {
+        var result: Data?
+        let sem = DispatchSemaphore(value: 0)
+        let task = URLSession.shared.dataTask(with: url) { data, response, _ in
+            if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                result = data
+            }
+            sem.signal()
+        }
+        task.resume()
+        _ = sem.wait(timeout: .now() + 60)
+        return result
     }
 }

@@ -504,6 +504,8 @@ extension BearyComposerViewController {
     /// 起传门控与回包认领仿 uploadPrepared（令牌代次＋发起账号双校验；
     /// 删视频／切号后过期回包一律丢弃，不回写 key）。
     func startVideoUpload(for item: ComposerVideoItem) {
+        // 只留本机开着不预上传视频到服务端（压缩与原图分片同拦）。
+        if composerDeviceOnly { return }
         let token = issueVideoUploadToken(for: item)
         let accountId = token.accountId
         markVideoUploading(item)
