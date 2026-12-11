@@ -47,6 +47,8 @@ final class BearyCollectionsViewController: UIViewController {
     private var createFirstBookLabel: UILabel?
     private var allCountLabel: UILabel?
     private var tagSubtitleLabel: UILabel?
+    private weak var allRowButton: BearyHit44Button?
+    private weak var tagRowButton: BearyHit44Button?
 
     private var accountId = -1
     private var books: [BearyDiaryBook] = []
@@ -158,7 +160,11 @@ final class BearyCollectionsViewController: UIViewController {
             bookCounts[bookId, default: 0] += 1
         }
         countsByBookId = bookCounts
-        allCountLabel?.text = String(format: NSLocalizedString("books.count", comment: ""), totalCount)
+        let allCountText = String(format: NSLocalizedString("books.count", comment: ""), totalCount)
+        allCountLabel?.text = allCountText
+        allRowButton?.accessibilityLabel = String(
+            format: NSLocalizedString("collections.row_accessibility_format", comment: ""),
+            NSLocalizedString("collections.all_diaries", comment: ""), allCountText)
         rebuildGrid()
         rebuildTagSubtitle()
     }
@@ -176,6 +182,7 @@ final class BearyCollectionsViewController: UIViewController {
             subtitleLabel: countLabel)
         button.addTarget(self, action: #selector(allRowTapped), for: .touchUpInside)
         button.accessibilityLabel = NSLocalizedString("collections.all_diaries", comment: "")
+        allRowButton = button
         return button
     }
 
@@ -283,6 +290,20 @@ final class BearyCollectionsViewController: UIViewController {
         button.addTarget(self, action: #selector(bookCellTapped(_:)), for: .touchUpInside)
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(bookCellLongPressed(_:)))
         button.addGestureRecognizer(longPress)
+        // VoiceOver 到不了长按菜单：重命名／删除同时挂自定义操作（删除仍走二次确认）。
+        button.accessibilityHint = NSLocalizedString("collections.book_actions_hint", comment: "")
+        button.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: NSLocalizedString("books.rename", comment: "")) { [weak self] _ in
+                guard let self = self else { return false }
+                self.presentEditSheet(book: book)
+                return true
+            },
+            UIAccessibilityCustomAction(name: NSLocalizedString("books.delete", comment: "")) { [weak self] _ in
+                guard let self = self else { return false }
+                self.confirmDelete(book: book)
+                return true
+            },
+        ]
         return button
     }
 
@@ -424,19 +445,25 @@ final class BearyCollectionsViewController: UIViewController {
             subtitleLabel: subtitleLabel)
         button.addTarget(self, action: #selector(tagRowTapped), for: .touchUpInside)
         button.accessibilityLabel = NSLocalizedString("collections.tags", comment: "")
+        tagRowButton = button
         section.addArrangedSubview(button)
         return section
     }
 
     private func rebuildTagSubtitle() {
         let stats = BearyTagListViewController.tagStats(accountId: accountId)
+        let subtitle: String
         if stats.isEmpty {
-            tagSubtitleLabel?.text = NSLocalizedString("collections.tags_empty", comment: "")
-            return
+            subtitle = NSLocalizedString("collections.tags_empty", comment: "")
+        } else {
+            subtitle = String(
+                format: NSLocalizedString("collections.tags_summary", comment: ""),
+                stats.count, stats[0].tag)
         }
-        tagSubtitleLabel?.text = String(
-            format: NSLocalizedString("collections.tags_summary", comment: ""),
-            stats.count, stats[0].tag)
+        tagSubtitleLabel?.text = subtitle
+        tagRowButton?.accessibilityLabel = String(
+            format: NSLocalizedString("collections.row_accessibility_format", comment: ""),
+            NSLocalizedString("collections.tags", comment: ""), subtitle)
     }
 
     @objc private func tagRowTapped() {
@@ -464,6 +491,8 @@ final class BearyCollectionsViewController: UIViewController {
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.text = title
+        titleLabel.numberOfLines = 0
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         let textStack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
         textStack.axis = .vertical
         textStack.spacing = BearySpace.xs
@@ -473,14 +502,18 @@ final class BearyCollectionsViewController: UIViewController {
         subtitleLabel.font = BearyDynamicType.captionFont()
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
+        subtitleLabel.numberOfLines = 0
+        subtitleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
         chevron.tintColor = BearyColors.gray
         chevron.translatesAutoresizingMaskIntoConstraints = false
         button.addSubview(leftView)
         button.addSubview(textStack)
         button.addSubview(chevron)
+        // 64 是最小高度：大字号下标题／副标题多行，文本栈上下留白撑高整行。
         NSLayoutConstraint.activate([
-            button.heightAnchor.constraint(equalToConstant: BearyCollectionsMetrics.rowHeight),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyCollectionsMetrics.rowHeight),
+            button.heightAnchor.constraint(greaterThanOrEqualTo: textStack.heightAnchor, constant: BearySpace.lg),
             leftView.leadingAnchor.constraint(equalTo: button.leadingAnchor),
             leftView.centerYAnchor.constraint(equalTo: button.centerYAnchor),
             leftView.widthAnchor.constraint(equalToConstant: BearyCollectionsMetrics.rowCoverSize),
@@ -488,6 +521,8 @@ final class BearyCollectionsViewController: UIViewController {
             textStack.leadingAnchor.constraint(equalTo: leftView.trailingAnchor, constant: BearySpace.md),
             textStack.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -BearySpace.sm),
             textStack.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            textStack.topAnchor.constraint(greaterThanOrEqualTo: button.topAnchor, constant: BearySpace.sm),
+            textStack.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.sm),
             chevron.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             chevron.centerYAnchor.constraint(equalTo: button.centerYAnchor),
         ])

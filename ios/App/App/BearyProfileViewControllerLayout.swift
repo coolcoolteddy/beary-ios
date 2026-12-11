@@ -107,24 +107,35 @@ extension BearyProfileViewController {
         nameStack.spacing = BearyProfileIdentityMetrics.nameHandleGap
         nameStack.translatesAutoresizingMaskIntoConstraints = false
         topRow.addSubview(nameStack)
+        // 大字号下名字栈可能高过头像：顶行高取两者较大者，名字栈上下不出界、
+        // 与头像同以顶行中线居中，签名随顶行撑高下移，不被名字盖住。
         NSLayoutConstraint.activate([
             identityAvatarView.leadingAnchor.constraint(equalTo: topRow.leadingAnchor),
-            identityAvatarView.topAnchor.constraint(equalTo: topRow.topAnchor),
+            identityAvatarView.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
             identityAvatarView.widthAnchor.constraint(equalToConstant: BearyProfileIdentityMetrics.avatarDiameter),
             identityAvatarView.heightAnchor.constraint(equalToConstant: BearyProfileIdentityMetrics.avatarDiameter),
-            identityAvatarView.bottomAnchor.constraint(equalTo: topRow.bottomAnchor),
+            identityAvatarView.topAnchor.constraint(greaterThanOrEqualTo: topRow.topAnchor),
+            identityAvatarView.bottomAnchor.constraint(lessThanOrEqualTo: topRow.bottomAnchor),
             nameStack.leadingAnchor.constraint(equalTo: identityAvatarView.trailingAnchor, constant: BearyProfileIdentityMetrics.avatarNameGap),
             nameStack.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
-            nameStack.centerYAnchor.constraint(equalTo: identityAvatarView.centerYAnchor),
+            nameStack.centerYAnchor.constraint(equalTo: topRow.centerYAnchor),
+            nameStack.topAnchor.constraint(greaterThanOrEqualTo: topRow.topAnchor),
+            nameStack.bottomAnchor.constraint(lessThanOrEqualTo: topRow.bottomAnchor),
+            topRow.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyProfileIdentityMetrics.avatarDiameter),
+            topRow.heightAnchor.constraint(greaterThanOrEqualTo: nameStack.heightAnchor),
         ])
         identityNameLabel.font = BearyDynamicType.heroNameFont()
+        identityNameLabel.adjustsFontForContentSizeCategory = true
         identityNameLabel.textColor = BearyColors.ink
-        identityNameLabel.numberOfLines = 1
+        identityNameLabel.numberOfLines = 2
         identityNameLabel.lineBreakMode = .byTruncatingTail
+        identityNameLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         identityHandleLabel.font = BearyDynamicType.secondaryFont()
+        identityHandleLabel.adjustsFontForContentSizeCategory = true
         identityHandleLabel.textColor = BearyColors.gray
-        identityHandleLabel.numberOfLines = 1
+        identityHandleLabel.numberOfLines = 2
         identityHandleLabel.lineBreakMode = .byTruncatingTail
+        identityHandleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         identitySignatureLabel.font = BearyDynamicType.secondaryFont()
         identitySignatureLabel.textColor = BearyColors.gray
         identitySignatureLabel.numberOfLines = 2
