@@ -54,6 +54,14 @@ final class BearyLANRoutingTests: XCTestCase {
         XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: false, firstSyncConfirmed: false), .local)
     }
 
+    func testSelectTransportKindPreferLANBeatsICloud() {
+        // 手动同步/对端连上时优先 LAN：iCloud 可用也不饿死 LAN 对端。
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: true, lanAvailable: true, firstSyncConfirmed: true, preferLAN: true), .lan)
+        // 首轮未确认时 preferLAN 不绕过确认门。
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: true, lanAvailable: true, firstSyncConfirmed: false, preferLAN: true), .iCloud)
+        XCTAssertEqual(BearySyncRouter.selectTransportKind(iCloudAvailable: false, lanAvailable: false, firstSyncConfirmed: false, preferLAN: true), .local)
+    }
+
     // MARK: lan-<uuid> id mapping
 
     func testLANIdIsDeterministicInClientReq() {

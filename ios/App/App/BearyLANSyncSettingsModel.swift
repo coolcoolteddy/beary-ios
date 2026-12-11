@@ -386,6 +386,10 @@ final class BearyLANSyncViewModel {
             session.start(accountId: effectiveAccountId)
         } else {
             session.stop()
+            // 路由层自建的 LAN transport 是另一份实例：关开关须一并停掉，
+            // 否则监听/浏览/自动同步照常（流程断点 10-3）。lanTransport
+            // 本身也查开关，这里是立即停、不等下一轮 kick。
+            BearySyncRouter.stopLANTransport(for: effectiveAccountId)
         }
         emitStateChanged()
     }
@@ -421,17 +425,33 @@ final class BearyLANSyncViewModel {
 
     // MARK: - 立即同步
 
-    /// 手动触发：走现有同步重跑入口（路由片接手后同一入口优先走 LAN；
-    /// 本片不另起调度器、不碰后台任务）。
+    /// 手动触发：走 EntrySync.syncNow——点按即首轮同步确认、强制重跑
+    /// （绕过去重）、本轮优先走 LAN。旧实现只调 kickForCurrentUser：
+    /// 不写确认标记，resolveRoad 的首轮门永远不开，配对后点立即同步
+    /// 只弹 toast、一轮都不跑（流程断点 10-1）。
     func syncNow() {
-        BearyEntrySync.shared.kickForCurrentUser()
+        BearyEntrySync.shared.syncNow()
     }
 
     // MARK: - 显示方：亮码
 
     /// 生成新码并开监听：旧码即作废（generateCode 的语义），
     /// 监听只接受拿新码来握手的对端。
+    /// 终态（已配对/码作废/失败）复位回闲态：sheet 关掉后调，
+    /// 同页再配一台不被 idle guard 静默挡下（流程断点 10-5）。
+    func resetTerminalFlow() {
+        switch flow {
+        case .paired, .codeVoided, .failed:
+            stopJoinBrowser()
+            flow = .idle
+            emitStateChanged()
+        default:
+            break
+        }
+    }
+
     func startDisplaying() {
+        resetTerminalFlow()
         guard flow == .idle else { return }
         let code = pairingManager.generateCode()
         guard let session = pairingManager.startDisplaying(accountId: effectiveAccountId) else { return }
@@ -478,6 +498,7 @@ final class BearyLANSyncViewModel {
     // MARK: - 加入方：找设备、输码
 
     func startJoining() {
+        resetTerminalFlow()
         guard flow == .idle else { return }
         let browser = browserFactory()
         self.browser = browser
@@ -557,7 +578,16 @@ final class BearyLANSyncViewModel {
     /// 输码配对：码形不对（非 6 位数字）即报 malformed，不建连接；
     /// 码形对即停浏览、建握手，结果回主线程改状态。
     func join(code: String) {
-        guard case .enteringCode = flow,
+        // 失败态也认：输错码/超时/握手失败后主按钮恢复可点，
+        // 同一 sheet 内改码重试须真能再跑（流程断点 10-4）；
+        // 选中的设备在失败后仍保留，直接复用。
+        let retryable: Bool = {
+            switch flow {
+            case .enteringCode, .failed: return true
+            default: return false
+            }
+        }()
+        guard retryable,
               let endpoint = selectedJoinEndpoint else { return }
         guard BearyLANPairingPolicy.isWellFormedCode(code) else {
             flow = .failed(.malformedCode)

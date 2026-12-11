@@ -4,25 +4,6 @@ import UIKit
 // 铁律：新功能都要真功能，不能写死假值。本文件只存偏好键与读取口径，
 // 真实行为由各调用点实现（图片加载、GIF、实况、定位/天气、语言、主题）。
 
-/// 局域网同步开关（局域网同步页，总开关，默认关）。
-/// 本机偏好，不同设备各开各的：不记 BearySettingsSync、不调服务端
-/// （开关本身不同步；设置同步白名单也不收它）。开后局域网同步页起停
-/// BearyLANSync 会话；启动时接线（冷启动/登录后起会话）归路由片。
-enum BearyLANSyncEnabled {
-    private static let key = "beary_lan_sync_enabled"
-    static let didChangeNotification = Notification.Name("bearyLANSyncEnabledDidChange")
-
-    static var isEnabled: Bool {
-        UserDefaults.standard.bool(forKey: key)
-    }
-
-    static func setEnabled(_ enabled: Bool) {
-        guard enabled != isEnabled else { return }
-        UserDefaults.standard.set(enabled, forKey: key)
-        NotificationCenter.default.post(name: didChangeNotification, object: nil)
-    }
-}
-
 /// 上传画质（数据用量页）：新图与新视频按此档定上传方式。照片原图人人可用
 ///（2026-12-08 Li 定去掉 Plus 门）；原图视频仍走 Plus 门（见 wantsOriginalVideo）。
 /// 单张原图超 5MB 仍自动按压缩上传，单段原图视频超 100MB 仍自动按 720p 压缩上传。

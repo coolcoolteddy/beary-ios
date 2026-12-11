@@ -1233,6 +1233,81 @@ final class BearyLANSyncSettingsTests: XCTestCase {
         XCTAssertTrue(viewModel.pairedDevices.isEmpty)
     }
 
+    func testJoinRetryAfterFailureInSameSheet() {
+        let browser = BearyLANTestPairingBrowser()
+        browser.cannedEndpoints = [
+            BearyLANPairingEndpoint(
+                endpoint: .service(name: "Display iPhone", type: "_beary-pair._tcp", domain: "local.", interface: nil)
+            ),
+        ]
+        var attempts = 0
+        let manager = makeManager(peerId: "join-peer-retry")
+        let runner: BearyLANJoinRunner = { _, _, accountId, completion in
+            attempts += 1
+            if attempts == 1 {
+                completion(.failure(.handshakeFailed))
+            } else {
+                _ = manager.savePairing(
+                    accountId: accountId, peerDeviceId: "display-peer",
+                    peerDeviceName: "Display iPhone", peerAccountId: accountId,
+                    psk: BearyLANPairingManager.generatePSK()
+                )
+                completion(.success(BearyLANPairingResult(
+                    peerDeviceId: "display-peer",
+                    peerDeviceName: "Display iPhone",
+                    peerAccountId: accountId
+                )))
+            }
+        }
+        let viewModel = makeViewModel(manager: manager, browser: browser, joinRunner: runner)
+        viewModel.startJoining()
+        viewModel.join(code: "123456")
+        XCTAssertEqual(viewModel.flow, .failed(.handshakeFailed))
+        // 同一 sheet 内改码重试：失败态须能再跑，不用关页重开。
+        viewModel.join(code: "654321")
+        XCTAssertEqual(attempts, 2)
+        guard case .paired = viewModel.flow else {
+            XCTFail("expected paired after retry, got \(viewModel.flow)")
+            return
+        }
+    }
+
+    func testStartJoiningAfterPairedResetsTerminalFlow() {
+        let browser = BearyLANTestPairingBrowser()
+        browser.cannedEndpoints = [
+            BearyLANPairingEndpoint(
+                endpoint: .service(name: "Display iPhone", type: "_beary-pair._tcp", domain: "local.", interface: nil)
+            ),
+        ]
+        let manager = makeManager(peerId: "join-peer-again")
+        let runner: BearyLANJoinRunner = { _, _, accountId, completion in
+            _ = manager.savePairing(
+                accountId: accountId, peerDeviceId: "display-peer",
+                peerDeviceName: "Display iPhone", peerAccountId: accountId,
+                psk: BearyLANPairingManager.generatePSK()
+            )
+            completion(.success(BearyLANPairingResult(
+                peerDeviceId: "display-peer",
+                peerDeviceName: "Display iPhone",
+                peerAccountId: accountId
+            )))
+        }
+        let viewModel = makeViewModel(manager: manager, browser: browser, joinRunner: runner)
+        viewModel.startJoining()
+        viewModel.join(code: "123456")
+        guard case .paired = viewModel.flow else {
+            XCTFail("expected paired, got \(viewModel.flow)")
+            return
+        }
+        // 同页再配一台：终态自动复位，不被 idle guard 静默挡下。
+        viewModel.startJoining()
+        guard case .enteringCode = viewModel.flow else {
+            XCTFail("expected enteringCode on second pairing, got \(viewModel.flow)")
+            return
+        }
+        viewModel.cancelJoining()
+    }
+
     // MARK: - Unpair
 
     func testUnpairRemovesDeviceAndClearsStatus() {
