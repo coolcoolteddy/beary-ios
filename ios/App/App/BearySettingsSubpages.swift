@@ -323,7 +323,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
                 }
             }
         } else if let sharedLoad = sharedLoad, !loadFailed {
-            // 缓存优先第 19 条：已画快照／已传数据时先画出来，再接同一份
+            // 已传数据时先画出来，再接同一份
             // 共享加载静默刷新——成功换新列表，失败留旧列表、不弹失败态。
             sharedLoad.load { [weak self] result in
                 guard let self = self else { return }
@@ -498,7 +498,6 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
                         self.sessions = resp.sessions ?? []
                         self.countText = resp.deviceCountText
                         self.loadFailed = false
-                        BearyAccountSessionsSnapshot.save(resp, accountId: BearyAPI.shared.authAccountId)
                         self.render()
                     }
                 }
@@ -580,7 +579,6 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
                 self.sessions = resp.sessions ?? []
                 self.countText = resp.deviceCountText
                 self.loadFailed = false
-                BearyAccountSessionsSnapshot.save(resp, accountId: BearyAPI.shared.authAccountId)
                 self.render()
             }
         }
@@ -607,7 +605,6 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
                     self.sessions = resp.sessions ?? []
                     self.countText = resp.deviceCountText
                     self.loadFailed = false
-                    BearyAccountSessionsSnapshot.save(resp, accountId: BearyAPI.shared.authAccountId)
                 case .failure:
                     self.loadFailed = true
                 }

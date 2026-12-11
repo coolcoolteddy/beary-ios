@@ -3,12 +3,12 @@ import UIKit
 // O-2 拆分：数据状态分项页（private 放宽）（自 BearySettingsViewController.swift 纯搬移，零行为变化）
 
 
-/// 设置页存储与数据组“数据状态”行点开的分项页（与法律文字页同款全屏子页）：
+/// 设置页存储与数据组“同步状态”行点开的分项页（与法律文字页同款全屏子页）：
 /// 只列范围、不暗示全设备一致——
 ///   - 日记与回收站：组合状态（日记腿与回收站腿共同决定）＋上次同步时间
 ///     （两腿状态文件都 complete 时较晚的 updatedAt，任一腿 partial/缺失
 ///     即无确认过的整合同步时间，只显状态文案）；
-///   - 草稿：仅保存在本设备（纯本机文件，无服务端同步）；
+///   - 草稿：登录时随账号同步，未登录仅保存在本设备；
 ///   - 私信：更早的记录保存在本设备（服务端私信只存 7 天，独立拉取，
 ///     不写同步状态）；
 ///   - 同步失败：只在组合状态为失败时出现，列失败腿（日记/回收站）＋
@@ -43,7 +43,7 @@ final class BearyDataStatusViewController: UIViewController {
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
-        titleLabel.text = "数据状态"
+        titleLabel.text = NSLocalizedString("settings.sync_status.title", comment: "")
 
         let topBar = UIView()
         topBar.translatesAutoresizingMaskIntoConstraints = false
@@ -93,7 +93,12 @@ final class BearyDataStatusViewController: UIViewController {
             ? "全部已同步"
             : "\(pastSelfUnsynced) 条未同步，换设备前请先打开个人页同步"
         rows.append(makeStatusRow(title: "留话", detail: pastSelfDetail).row)
-        rows.append(makeStatusRow(title: "草稿", detail: "仅保存在本设备").row)
+        // 草稿同步已在跑（BearyDraftSync 按账号同步）：登录显随账号
+        // 同步，游客无账号才显仅保存在本设备，不再一律写死旧文案。
+        let draftDetail = SessionManager.shared.currentUser != nil
+            ? NSLocalizedString("settings.data_status.draft_account_sync", comment: "")
+            : NSLocalizedString("settings.data_status.draft_local_only", comment: "")
+        rows.append(makeStatusRow(title: "草稿", detail: draftDetail).row)
         rows.append(makeStatusRow(title: "私信", detail: "更早的记录保存在本设备").row)
         // 失败行只在组合状态为失败时出现（失败腿标题与状态同批更新，
         // 状态非失败时不认残留标题，避免切号后的旧失败腿误显）。

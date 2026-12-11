@@ -307,7 +307,7 @@ private final class BearyStorageBarView: UIView {
 }
 
 /// 管理存储：顶部“已使用 / 总容量”＋彩色存储条＋图例，下面带真实大小的行，
-/// 最下面红色“清除所有存储”（点按有后果确认，清除真清对应缓存，
+/// 最下面红色“清除缓存”（点按有后果确认，清除真清对应缓存，
 /// 草稿与日记数据不受影响）。
 final class BearyStorageSettingsViewController: BearySettingsSubpageViewController {
     private var measurement: BearyStorageMeter.Measurement?
@@ -401,7 +401,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
         let clearButton = BearyHit44Button(type: .system)
         clearButton.translatesAutoresizingMaskIntoConstraints = false
-        clearButton.setTitle("清除所有存储", for: .normal)
+        clearButton.setTitle(NSLocalizedString("settings.storage.clear_all_title", comment: ""), for: .normal)
         clearButton.setTitleColor(BearyColors.destructiveText, for: .normal)
         clearButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         clearButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -608,6 +608,10 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
     /// 注册在途（防重复点按）。
     private var isRegisteringPasskey = false
 
+    /// 未登录只显生物识别锁（纯本机功能）；登录设备/Passkey/MCP
+    /// 是账号相关行，未登录时藏起来（2026-12-11 死 UI 二档）。
+    private var isLoggedIn: Bool { SessionManager.shared.currentUser != nil }
+
     init() { super.init(title: "安全") }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -622,7 +626,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         // 从设备页回来时经共享加载刷新设备数与列表（与设置页同一份在途
         // 结果共用；退出其他设备后设置页已 force 重拉，这里接同一份回包
         // 更新行尾；已有缓存时直接回缓存，不另发请求）。
-        if let sharedLoad = sessionsLoad {
+        if isLoggedIn, let sharedLoad = sessionsLoad {
             sharedLoad.load { [weak self] result in
                 guard let self = self else { return }
                 switch result {
@@ -632,7 +636,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                     self.sessionsFailed = false
                     self.sessionsCountText = resp.deviceCountText
                 case .failure:
-                    // 缓存优先第 19 条：已有快照行时刷新失败留行，不置失败态。
+                    // 已有列表时刷新失败留行，不置失败态。
                     if (self.sessions ?? []).isEmpty {
                         self.sessionsFailed = true
                     }
@@ -640,8 +644,10 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                 self.render()
             }
         }
-        refreshPasskeys()
-        refreshMCPKeys()
+        if isLoggedIn {
+            refreshPasskeys()
+            refreshMCPKeys()
+        }
         render()
     }
 
@@ -725,7 +731,8 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         lockRow.axis = .horizontal
         lockRow.spacing = 12
         lockRow.alignment = .center
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [deviceRow, lockRow]))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: isLoggedIn ? [deviceRow, lockRow] : [lockRow]))
+        guard isLoggedIn else { return }
 
         // Passkey：添加行＋已绑列表（2026-12-01 Li 定，设置页“添加 Passkey”）。
         var passkeyRows: [UIView] = []

@@ -1,7 +1,7 @@
 import UIKit
 
 // ===== 局域网同步设置专页（LAN piece 3）=====
-// 设置 → 存储与数据 → 局域网同步：总开关、日记同步状态（局域网/云分开标）、
+// 设置 → 存储与数据 → 局域网同步：总开关、上次局域网同步、
 // 已配对设备（左滑取消配对）、配对新设备（亮码/输码）、立即同步。
 // 只显示日记同步状态：草稿/日记本/设置同步还没落地，不建死行。
 // 配对与状态逻辑在 BearyLANSyncViewModel（BearyLANSyncSettingsModel.swift），
@@ -17,11 +17,6 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
 
     private var viewModel: BearyLANSyncViewModel!
     private var accountId: Int? { SessionManager.shared.currentUser?.id }
-
-    /// 上次云同步（BearyEntrySync.lastCombinedSyncDate，后台读盘后补）：
-    /// 路由片落地前 LAN 还没接进来，combined 即云；路由片接手后这里要改读
-    /// 云腿单独的时间戳，不能再拿 combined 当云（见 PR 说明）。
-    private var lastCloudSyncDate: Date?
 
     /// 当前左滑露出的设备行（同一时间只露一行；重刷即复位）。
     private weak var revealedDeviceRow: BearyLANDeviceRowView?
@@ -54,7 +49,6 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         }
         viewModel.refreshDevices()
         viewModel.ensureSessionStartedIfEnabled(isOn: BearyLANSyncEnabled.isEnabled)
-        refreshLastCloudSyncDate()
         render()
     }
 
@@ -71,21 +65,12 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     }
 
     @objc private func syncStateChanged() {
-        refreshLastCloudSyncDate()
         render()
     }
 
     @objc private func lanSwitchChangedElsewhere() {
         viewModel.ensureSessionStartedIfEnabled(isOn: BearyLANSyncEnabled.isEnabled)
         render()
-    }
-
-    private func refreshLastCloudSyncDate() {
-        BearyEntrySync.shared.lastCombinedSyncDate { [weak self] lastSync in
-            guard let self else { return }
-            self.lastCloudSyncDate = lastSync
-            self.render()
-        }
     }
 
     // MARK: - 渲染（全量重建，数据用量页同款）
@@ -106,7 +91,6 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
 
     private func renderSwitchCard() {
         // 游客也能用局域网同步（Li 2026-12-08 定）：开关不置灰，说明与登录用户一致。
-        // 云同步那行仍只读 lastCombinedSyncDate——游客无会话即显示“尚未同步”，不撒谎。
         let detail = NSLocalizedString("settings.lan_sync.switch_detail", comment: "")
         let (switchRow, _) = bearySettingsSwitchContent(
             title: NSLocalizedString("settings.lan_sync.title", comment: ""),
@@ -127,13 +111,6 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         rows.append(makeStatusRow(
             title: NSLocalizedString("settings.lan_sync.last_lan_sync", comment: ""),
             detail: lastLANText
-        ))
-        let lastCloudText = lastCloudSyncDate.map {
-            BearyText.monthDayHourMinuteFormatter.string(from: $0)
-        } ?? BearyLANSyncStatusText.neverSynced()
-        rows.append(makeStatusRow(
-            title: NSLocalizedString("settings.lan_sync.last_cloud_sync", comment: ""),
-            detail: lastCloudText
         ))
         // 同步中且对端在线：正在走局域网同步（进度未接路由片时不带百分比）。
         if sync.currentSyncState == .syncing && viewModel.isPeerOnline {

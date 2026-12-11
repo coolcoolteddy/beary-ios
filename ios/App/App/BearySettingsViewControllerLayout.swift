@@ -450,7 +450,7 @@ extension BearySettingsViewController {
 
     /// 2026-11-19 七组版：存储与数据卡——管理存储／数据用量，各点进新页面。
     /// 管理存储页顶部“已使用 / 总容量”＋彩色存储条＋图例，下面带真实大小的
-    /// 四行＋红色“清除所有存储”；数据用量页是上传画质／自动播放实况。
+    /// 四行＋红色“清除缓存”；数据用量页是上传画质／自动播放实况。
     func buildStorageDataSection() {
         let storageContent = makeRow(title: "管理存储", iconName: "icon_device", showChevron: true)
         let storageButton = UIButton(type: .custom)
@@ -647,27 +647,14 @@ extension BearySettingsViewController {
     }
 
     /// 安全子页：邮箱验证码登录、登录设备、生物识别锁。
-    /// 登录设备行尾取设备数（loadSessions 刷 deviceCountLabel）；设备页内
-    /// 退出其他设备成功后经 onSessionsChanged 调 loadSessions(force:) 重拉。
+    /// 登录设备不在设置页打开时预拉、回包不落盘：进安全页才经共享
+    /// 加载拉取（2026-12-11 死 UI 三档）；设备页内退出其他设备成功后
+    /// 经 onSessionsChanged 调 loadSessions(force:) 重拉。
     @objc func openSecuritySettingsPage() {
         let vc = BearySecuritySettingsViewController()
-        // 缓存优先第 19 条：本轮还没拉到时先画快照（sessions＋计数文案），
-        // 再由安全页的共享加载静默刷新；有快照行时失败态也不盖行。
-        var sessionsForSecurity = accountSessions
-        var countTextForSecurity = deviceCountLabel.text
-        var failedForSecurity = sessionsLoadFailed
-        if sessionsForSecurity.isEmpty, let snapshot = BearyAccountSessionsSnapshot.load() {
-            sessionsForSecurity = snapshot.sessions ?? []
-            if countTextForSecurity == nil {
-                countTextForSecurity = snapshot.deviceCountText
-            }
-            if !sessionsForSecurity.isEmpty {
-                failedForSecurity = false
-            }
-        }
-        vc.sessions = sessionsForSecurity
-        vc.sessionsFailed = failedForSecurity
-        vc.sessionsCountText = countTextForSecurity
+        vc.sessions = accountSessions.isEmpty ? nil : accountSessions
+        vc.sessionsFailed = sessionsLoadFailed
+        vc.sessionsCountText = deviceCountLabel.text
         vc.sessionsLoad = accountSessionsLoad
         vc.onSessionsChanged = { [weak self] in self?.loadSessions(force: true) }
         vc.modalPresentationStyle = .fullScreen
