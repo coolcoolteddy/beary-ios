@@ -27,6 +27,18 @@ extension BearyDiaryCardCell {
         contentView.addSubview(avatarContainer)
         contentView.addSubview(headerStack)
         contentView.addSubview(bodyStack)
+        // 日记上锁遮罩：挂 contentView、盖标题／正文区（约束见下；••• 另由
+        // layoutSubviews 提到最前，不被遮罩拦截）。
+        lockBlurView.translatesAutoresizingMaskIntoConstraints = false
+        lockBlurView.isHidden = true
+        contentView.addSubview(lockBlurView)
+        // 日记上锁标识：进标题行、时间字之后、垫片之前（与名字／时间同行）。
+        titleStack.insertArrangedSubview(lockIconView, at: 3)
+        let lockIconWidth = lockIconView.widthAnchor.constraint(equalToConstant: 13)
+        lockIconWidth.priority = UILayoutPriority(999)
+        let lockIconHeight = lockIconView.heightAnchor.constraint(equalToConstant: 13)
+        lockIconHeight.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([lockIconWidth, lockIconHeight])
         imagesScrollView.addSubview(imagesStack)
         contentView.addSubview(separatorView)
         // 2026-10-31：长按上下文菜单已归并进右上角 ⋯ 菜单（时间线风格），本行不再挂
@@ -196,6 +208,11 @@ extension BearyDiaryCardCell {
             // 2026-12-10：feed 头行左缘即 16，正文栈随之取 16。
             bodyStack.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
             bodyStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            // 日记上锁遮罩：自标题顶盖到正文栈底、左贴正文栈左缘、右贴内容右缘。
+            lockBlurView.topAnchor.constraint(equalTo: entryTitleLabel.topAnchor),
+            lockBlurView.leadingAnchor.constraint(equalTo: bodyStack.leadingAnchor),
+            lockBlurView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            lockBlurView.bottomAnchor.constraint(equalTo: bodyStack.bottomAnchor),
             bodyTopFromAvatar,
             bodyTopFromHeader,
             bodyTopPin,

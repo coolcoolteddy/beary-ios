@@ -16,6 +16,7 @@ import Foundation
 //
 // 字段口径按设计稿 §4（DESIGN.md），以下三处与设计稿不同，原因写在原地：
 //   1. 日记带 archived / archivedAt（#3103 已合入，Entry 已有字段；
+//      日记上锁 faceLocked / faceLockedAt（2026-12-11）：照 archived 同款走。
 //      暗格照常上云，见 BearyCloudKitSync）。
 //   2. 日记不带 clientReq：本地 Entry 模型本身没有 clientReq 字段（它是
 //      发布时现生成的去重键）；iCloud 去重靠确定性 recordName，不靠它。
@@ -89,7 +90,7 @@ enum BearyCloudKitRecord {
                     "locationCountry", "locationRegion", "locationCity", "locationStreet",
                     "quoteId", "tzName", "images", "imageDims", "liveVideos",
                     "videoKey", "videoPosterHash", "videoDuration",
-                    "archived", "archivedAt", "originalPending"] {
+                    "archived", "archivedAt", "faceLocked", "faceLockedAt", "originalPending"] {
             record[key] = nil
         }
         for index in 0..<12 {
@@ -103,8 +104,8 @@ enum BearyCloudKitRecord {
 
     /// Entry 各字段写进记录（record(for:) 与 update(_:with:) 共用）。
     /// 必填字段（entryId／createdAt／updatedAt／content）恒写；可选字段有值
-    /// 才写；暗格标记（archived／archivedAt）与原图待补标记
-    /// （originalPending）随 Entry 走。
+    /// 才写；暗格标记（archived／archivedAt）、上锁标记（faceLocked／
+    /// faceLockedAt）与原图待补标记（originalPending）随 Entry 走。
     private static func writeEntryFields(_ entry: Entry, into record: CKRecord) {
         guard let entryId = entry.id, !entryId.isEmpty,
               let createdAt = entry.createdAt else { return }
@@ -143,6 +144,9 @@ enum BearyCloudKitRecord {
         // 暗格标记：archived=1 的篇照常同步（Li 2026-12-09 20:55 定）。
         if let archived = entry.archived, archived != 0 { record["archived"] = Int64(1) as CKRecordValue }
         if let archivedAt = entry.archivedAt { record["archivedAt"] = Int64(archivedAt) as CKRecordValue }
+        // 上锁标记：照 archived 同款随 Entry 走（Li 2026-12-11 定：锁了换设备也锁）。
+        if let faceLocked = entry.faceLocked, faceLocked != 0 { record["faceLocked"] = Int64(1) as CKRecordValue }
+        if let faceLockedAt = entry.faceLockedAt { record["faceLockedAt"] = Int64(faceLockedAt) as CKRecordValue }
         // 原图视频 1.0 不同步：videoKey 在即原图待补；Entry 没有这个字段，
         // entry(from:) 不读它，标记只供别的设备识别。
         if entry.videoKey != nil { record["originalPending"] = Int64(1) as CKRecordValue }
@@ -185,6 +189,8 @@ enum BearyCloudKitRecord {
         if let videoDuration = int64(record, "videoDuration") { dict["videoDuration"] = videoDuration }
         if let archived = int64(record, "archived") { dict["archived"] = archived }
         if let archivedAt = int64(record, "archivedAt") { dict["archivedAt"] = archivedAt }
+        if let faceLocked = int64(record, "faceLocked") { dict["faceLocked"] = faceLocked }
+        if let faceLockedAt = int64(record, "faceLockedAt") { dict["faceLockedAt"] = faceLockedAt }
         guard let data = try? JSONSerialization.data(withJSONObject: dict),
               let entry = try? JSONDecoder().decode(Entry.self, from: data) else { return nil }
         return entry

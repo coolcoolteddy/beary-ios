@@ -48,6 +48,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var onDelete: ((Entry) -> Void)?
     /// 隐私页变化 → 容器刷新时间线；放进暗格后容器关详情（本篇已离时间线）。
     var onVaultChanged: ((Entry) -> Void)?
+    /// 上锁变化 → 容器刷新时间线（上锁不离时间线，只换模糊＋小锁；详情不关页）。
+    var onLockChanged: ((Entry) -> Void)?
     /// @ chip 点按 → 容器先关详情再开被 @ 者主页。
     var onAuthorTapped: ((Int) -> Void)?
     /// 引用卡点按 → 容器先关详情再走 gotoEntry（防 modal 叠 modal）。

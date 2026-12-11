@@ -17,7 +17,18 @@ extension BearyChromeViewController {
     /// gotoEntry(entryId:)（有快照先开页、无快照才 fetch-first）；搜索结果行
     /// 手头已有整条 Entry，直接走本函数；旧 fetch-first 的 gotoEntry(entry:)
     /// 已随本项退役。
+    /// 卡片点开的唯一落点——日记上锁门（2026-12-11）：已上锁的篇先过 Face ID，
+    /// 通过才进详情；取消／失败留在原页、不跳页。每次点开都验，不做会话内免验。
+    /// 锁态以本机日文件为准（BearyDiaryLock.isLocked），不只信传入的 flag。
     func gotoEntryImmediately(entry: Entry, skipSupplement: Bool = false, source: DetailReturnSource? = nil) {
+        BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
+            guard let self = self, granted else { return }
+            self.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source)
+        }
+    }
+
+    /// gotoEntryImmediately 本体（验锁后的落点；原函数体一字不动）。
+    private func gotoEntryImmediatelyVerified(entry: Entry, skipSupplement: Bool = false, source: DetailReturnSource? = nil) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         // R22-A1：发起时固定账号、会话代次与日记 ID，回包逐一复核。
         let request = captureDetailFetchRequest(entryId: entryId)
@@ -138,7 +149,17 @@ extension BearyChromeViewController {
     /// R22-A1：request 为发起时钉住的身份——日记 ID 与会话任一失配即静默丢弃
     /// （不 toast：用户可能已切号，旧请求的“不存在”提示不属于新账号）；
     /// authorId 在时以它为准，isMine 只在同一已验证会话且缺作者 ID 时兜底。
+    /// fetch 后的统一路由——日记上锁门（2026-12-11）：服务端回包没有 faceLocked
+    /// 列，锁态只看本机日文件；已上锁先过 Face ID，通过才走可见性门进详情。
     func routeFetchedEntry(_ fetched: Entry, request: DetailFetchRequest, source: DetailReturnSource? = nil) {
+        BearyDiaryLock.requestAccessIfLocked(entry: fetched) { [weak self] granted in
+            guard let self = self, granted else { return }
+            self.routeFetchedEntryVerified(fetched, request: request, source: source)
+        }
+    }
+
+    /// routeFetchedEntry 本体（验锁后的落点；原函数体一字不动）。
+    private func routeFetchedEntryVerified(_ fetched: Entry, request: DetailFetchRequest, source: DetailReturnSource? = nil) {
         guard let entryId = fetched.id, !entryId.isEmpty else {
             showToast(message: "这篇日记不存在或已被删除")
             return
@@ -248,6 +269,12 @@ extension BearyChromeViewController {
             detail?.dismiss(animated: BearyMotion.animated(true)) {
                 self?.confirmAndDeleteEntry(entry)
             }
+        }
+        detail.onLockChanged = { [weak self] updated in
+            // 日记上锁变化（2026-12-11）：时间线按新态重刷（上锁不离时间线，
+            // 只换模糊＋小锁）、个人页重刷；详情不关页（开详情时已验过一次）。
+            self?.timelineVC?.applyLockChanged(updated)
+            self?.profileVC?.reloadProfile()
         }
         detail.onVaultChanged = { [weak self, weak detail] updated in
             // 暗格隐私页变化（2026-12-09 暗格）：时间线按新态刷新（放进暗格即
@@ -530,7 +557,17 @@ extension BearyChromeViewController {
     /// 登录页盖在编辑器上层，编辑器不关（D7）。
     /// restoredSnapshot：快照预览「恢复到编辑器」时带入，快照文字预填进编辑器、
     /// 手动保存才落盘（保存时服务端先把恢复前版本存为快照）；平时为 nil。
+    /// 全部编辑入口的唯一汇合点——日记上锁门（2026-12-11）：已上锁的篇编辑前
+    /// 先过 Face ID（不然从菜单就能绕过锁）；取消／失败不开编辑器。
     func presentComposerForEdit(entry: Entry, restoredSnapshot: BearyEntrySnapshot? = nil) {
+        BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
+            guard let self = self, granted else { return }
+            self.presentComposerForEditVerified(entry: entry, restoredSnapshot: restoredSnapshot)
+        }
+    }
+
+    /// presentComposerForEdit 本体（验锁后的落点；原函数体一字不动）。
+    private func presentComposerForEditVerified(entry: Entry, restoredSnapshot: BearyEntrySnapshot? = nil) {
         if isComposerPresented() { return }
         guard SessionManager.shared.isLoggedIn else {
             presentLoginGate()
@@ -574,7 +611,17 @@ extension BearyChromeViewController {
     /// 走 presentComposer 的新建流程与登录门，不走编辑路径——引用是写新篇，
     /// 不受 1 小时编辑门限制；只认自己的日记（时间线右滑守卫已拦，本地版
     /// 引用只引自己的，服务端也会再校验）。
+    /// 时间线卡片右滑「引用」——日记上锁门（2026-12-11）：已上锁的篇被引用会
+    /// 把内容嵌进新日记，须先过 Face ID；取消／失败不开编辑器。
     func presentComposerForQuote(entry: Entry) {
+        BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
+            guard let self = self, granted else { return }
+            self.presentComposerForQuoteVerified(entry: entry)
+        }
+    }
+
+    /// presentComposerForQuote 本体（验锁后的落点；原函数体一字不动）。
+    private func presentComposerForQuoteVerified(entry: Entry) {
         guard SessionManager.shared.isLoggedIn else {
             presentLoginGate()
             return

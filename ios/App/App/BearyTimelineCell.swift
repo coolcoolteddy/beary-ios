@@ -163,6 +163,23 @@ final class BearyTimelineCell: UITableViewCell {
         return st
     }()
 
+    /// 上锁标识（2026-12-11 日记上锁）：时间行时间字右侧的小锁，包内现成
+    /// icon_lock，13pt 灰；configure 按锁态显隐，复用时随 metaStack 全清。
+    private let lockIconView: UIImageView = {
+        let v = UIImageView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.image = BearyFeedIconCache.image(named: "icon_lock", pointSize: 13)
+        v.tintColor = BearyColors.gray
+        v.contentMode = .scaleAspectFit
+        v.isHidden = true
+        v.accessibilityLabel = NSLocalizedString("diary.locked.accessibility_label", comment: "")
+        return v
+    }()
+
+    /// 上锁遮罩（2026-12-11 日记上锁）：盖住标题／正文／图片／引用／位置／
+    /// 标签区；configure 按锁态显隐，layoutSubviews 里提到最前，复位时藏起。
+    private let lockBlurView = BearyDiaryLockBlurView()
+
     private let footStack = UIStackView()
     private var thumbsHeightConstraint: NSLayoutConstraint?
     private weak var cardStackReference: UIStackView?
@@ -372,6 +389,10 @@ final class BearyTimelineCell: UITableViewCell {
         cardStack.setCustomSpacing(12, after: footStack)
         cardStackReference = cardStack
         cardView.addSubview(cardStack)
+        // 日记上锁遮罩：后加即在 cardStack 之上（layoutSubviews 里再提到最前）。
+        lockBlurView.translatesAutoresizingMaskIntoConstraints = false
+        lockBlurView.isHidden = true
+        cardView.addSubview(lockBlurView)
         contentView.addSubview(cardView)
         contentView.addSubview(dividerView)
         contentView.addSubview(timelineLineView)
@@ -418,6 +439,11 @@ final class BearyTimelineCell: UITableViewCell {
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
             cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -6),
+            // 日记上锁遮罩：自标题顶盖到栈底、左右贴卡片边（meta 行与置顶行露在外面）。
+            lockBlurView.topAnchor.constraint(equalTo: titleLabel.topAnchor),
+            lockBlurView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
+            lockBlurView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
+            lockBlurView.bottomAnchor.constraint(equalTo: cardStack.bottomAnchor),
         ])
         // 批 E 补漏：位置图标固定 13（详情同款），不靠图片固有尺寸撑行高。
         NSLayoutConstraint.activate([
@@ -447,6 +473,11 @@ final class BearyTimelineCell: UITableViewCell {
         super.layoutSubviews()
         // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
         imageCarousel.syncLayout()
+        // 日记上锁：遮罩须一直在 cardStack 之上（GIF 覆盖层等后加的子视图
+        // 可能盖住它）；未上锁时 isHidden，不占位、不拦截点按。
+        if !lockBlurView.isHidden {
+            cardView.bringSubviewToFront(lockBlurView)
+        }
         // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
         refreshGIFOverlays()
         // 虚线边框不再在此手工重画 path：BearyDashedBorderView 自身按
@@ -610,6 +641,17 @@ final class BearyTimelineCell: UITableViewCell {
             metaStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
+        // 日记上锁复位：遮罩藏起、锁图标藏起、VoiceOver 隐藏全清（configure 按新篇重设）。
+        lockBlurView.isHidden = true
+        lockIconView.isHidden = true
+        titleLabel.accessibilityElementsHidden = false
+        contentLabel.accessibilityElementsHidden = false
+        thumbsScrollView.accessibilityElementsHidden = false
+        carouselDotsView.accessibilityElementsHidden = false
+        inlineGridView.accessibilityElementsHidden = false
+        quoteCard.accessibilityElementsHidden = false
+        timelineLocationStack.accessibilityElementsHidden = false
+        timelineTagsScrollView.accessibilityElementsHidden = false
         // 底行天气复位（G1-06）：图标＋文案默认藏，configure 有天气时才显。
         bottomWeatherIconView.isHidden = true
         bottomWeatherIconView.image = nil
@@ -751,6 +793,11 @@ final class BearyTimelineCell: UITableViewCell {
             timeLabel.text = ""
         }
         metaStack.addArrangedSubview(timeLabel)
+        // 日记上锁（2026-12-11）：时间字右侧小锁；未上锁时不进栈、不占位。
+        lockIconView.isHidden = !entry.isFaceLocked
+        if entry.isFaceLocked {
+            metaStack.addArrangedSubview(lockIconView)
+        }
         // 竖线圆点统一口径（9pt 空心 + 12pt 环，蓝边）。
         dotSizeConstraint?.constant = 9
         dotRingSizeConstraint?.constant = 12
@@ -834,7 +881,13 @@ final class BearyTimelineCell: UITableViewCell {
         // 缩略图池化，均为公共卡口径）。占位文案一字不动。
         quoteCard.clear()
         quoteCard.isHidden = true
-        if entry.quote == nil, entry.quoteId != nil {
+        // 日记上锁（2026-12-11）：被引日记在本机已上锁时不露引用正文——引用
+        // 内容是发布时嵌进宿主篇的快照，锁后仍会残留；以本机锁态为准。
+        // 占位卡不导航（quoteTapped 的 gone/locked 守卫），点按不进详情。
+        if let quoteId = entry.quoteId, BearyDiaryLock.isEntryLocked(id: quoteId) {
+            quoteCard.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock", sourceDateMs: entry.quote?.createdAt)
+            quoteCard.isHidden = false
+        } else if entry.quote == nil, entry.quoteId != nil {
             quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
             quoteCard.isHidden = false
         } else if let quote = entry.quote {
@@ -956,6 +1009,29 @@ final class BearyTimelineCell: UITableViewCell {
         }
         // 2026-12-06 本地优先收窄：点赞计数全删——足行三项（点赞／回应／收藏数）
         // 整个拿掉，不再渲染。footStack 保持隐藏、整行塌掉，不留空行。
+        // 日记上锁（2026-12-11）：遮罩＋VoiceOver 同步锁态（放最后：标题／正文／
+        // 引用卡都已配好，遮罩盖在它们之上）。
+        applyLockAppearance(entry: entry)
+    }
+
+    /// 日记上锁（2026-12-11）：遮罩显隐＋VoiceOver 隐藏。遮罩盖住标题／正文／
+    /// 图片／引用／位置／标签区（自标题顶至栈底）；meta 行（时间＋小锁＋•••）
+    /// 与置顶行露在遮罩之上。模糊只是视觉：锁住的内容同时对 VoiceOver 隐藏，
+    /// 否则读屏仍能读出标题正文。
+    private func applyLockAppearance(entry: Entry) {
+        let locked = entry.isFaceLocked
+        lockBlurView.isHidden = !locked
+        if locked {
+            cardView.bringSubviewToFront(lockBlurView)
+        }
+        titleLabel.accessibilityElementsHidden = locked
+        contentLabel.accessibilityElementsHidden = locked
+        thumbsScrollView.accessibilityElementsHidden = locked
+        carouselDotsView.accessibilityElementsHidden = locked
+        inlineGridView.accessibilityElementsHidden = locked
+        quoteCard.accessibilityElementsHidden = locked
+        timelineLocationStack.accessibilityElementsHidden = locked
+        timelineTagsScrollView.accessibilityElementsHidden = locked
     }
 
     /// 展示审计 G7-07：灯箱关场回当前图——按下标取缩略图在 window 下的矩形与焦点视图；

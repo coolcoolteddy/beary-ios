@@ -274,6 +274,7 @@
 		E78B788E389DABDEB8ED73E2 /* BearyBookmarkStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3EF71B7F88708CDF2CA6675 /* BearyBookmarkStore.swift */; };
 		85C043D672A962673A642A48 /* BearyFavoritesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39F6385D6C247FCD6E1B7059 /* BearyFavoritesViewController.swift */; };
 		48BE0B74CF74C026E6A75585 /* BearyDiaryVaultGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4575954796492018AA4DDEFB /* BearyDiaryVaultGate.swift */; };
+		71FDD4B42DADB46080656C72 /* BearyDiaryLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B2E9F5A74684F74A51B8F5 /* BearyDiaryLock.swift */; };
 		FA8325CF740CFD546B4B8144 /* BearyDiaryVaultSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BD01ECC21AEFE0465538971 /* BearyDiaryVaultSheetViewController.swift */; };
 		D7AE6A4F95C29198DC6174A5 /* BearyRowButtonLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8FE08194D26021B188A3C2A /* BearyRowButtonLookup.swift */; };
 		3843F17FBF0D34C698F51780 /* BearyEditProfileViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13DFF27B056E1598E555E5A2 /* BearyEditProfileViewController.swift */; };
@@ -1374,6 +1375,7 @@
 		C3EF71B7F88708CDF2CA6675 /* BearyBookmarkStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBookmarkStore.swift; sourceTree = "<group>"; };
 		39F6385D6C247FCD6E1B7059 /* BearyFavoritesViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyFavoritesViewController.swift; sourceTree = "<group>"; };
 		4575954796492018AA4DDEFB /* BearyDiaryVaultGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryVaultGate.swift; sourceTree = "<group>"; };
+		E2B2E9F5A74684F74A51B8F5 /* BearyDiaryLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryLock.swift; sourceTree = "<group>"; };
 		9BD01ECC21AEFE0465538971 /* BearyDiaryVaultSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryVaultSheetViewController.swift; sourceTree = "<group>"; };
 		E8FE08194D26021B188A3C2A /* BearyRowButtonLookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyRowButtonLookup.swift; sourceTree = "<group>"; };
 		13DFF27B056E1598E555E5A2 /* BearyEditProfileViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditProfileViewController.swift; sourceTree = "<group>"; };
@@ -2444,6 +2446,7 @@
 				C3EF71B7F88708CDF2CA6675 /* BearyBookmarkStore.swift */,
 				39F6385D6C247FCD6E1B7059 /* BearyFavoritesViewController.swift */,
 				4575954796492018AA4DDEFB /* BearyDiaryVaultGate.swift */,
+				E2B2E9F5A74684F74A51B8F5 /* BearyDiaryLock.swift */,
 				9BD01ECC21AEFE0465538971 /* BearyDiaryVaultSheetViewController.swift */,
 				E8FE08194D26021B188A3C2A /* BearyRowButtonLookup.swift */,
 				13DFF27B056E1598E555E5A2 /* BearyEditProfileViewController.swift */,
@@ -4230,6 +4233,7 @@
 				E78B788E389DABDEB8ED73E2 /* BearyBookmarkStore.swift in Sources */,
 				85C043D672A962673A642A48 /* BearyFavoritesViewController.swift in Sources */,
 				48BE0B74CF74C026E6A75585 /* BearyDiaryVaultGate.swift in Sources */,
+				71FDD4B42DADB46080656C72 /* BearyDiaryLock.swift in Sources */,
 				FA8325CF740CFD546B4B8144 /* BearyDiaryVaultSheetViewController.swift in Sources */,
 				D7AE6A4F95C29198DC6174A5 /* BearyRowButtonLookup.swift in Sources */,
 				3843F17FBF0D34C698F51780 /* BearyEditProfileViewController.swift in Sources */,

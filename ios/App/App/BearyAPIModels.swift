@@ -164,6 +164,15 @@ struct Entry: Codable {
     var archivedAt: Int?
     /// 归档判定：只认显式 1；缺失／其他值一律不算（fail-closed，与 isPinned 同口径）。
     var isArchived: Bool { archived == 1 }
+    /// 日记上锁（2026-12-11）：face_locked 0/1 与 face_locked_at（毫秒，
+    /// null = 未上锁）；纯本地＋同步标记，服务端没有这列（convertFromSnakeCase
+    /// 直解；旧回包／旧同步记录缺字段时 nil，按未上锁算）。
+    /// 注意：Entry 另有服务端字段 isLocked（原篇未公开的可见性标记），与
+    /// 本地上锁无关，不要混用。
+    var faceLocked: Int?
+    var faceLockedAt: Int?
+    /// 上锁判定：只认显式 1；缺失／其他值一律不算（fail-closed，与 isArchived 同口径）。
+    var isFaceLocked: Bool { faceLocked == 1 }
     /// 只留在这台手机（2026-12-09 暗格）：纯本地标记，服务端没有这列；
     /// convertFromSnakeCase 直解（device_only），服务端回包不带即 nil。
     /// 打开后这篇不同步到其他设备；同步合并与落盘时以本地值为准，

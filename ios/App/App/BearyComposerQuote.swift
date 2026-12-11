@@ -549,6 +549,8 @@ extension BearyComposerViewController {
                     }
                     // 暗格篇不进引用面板（2026-12-09 暗格）：暗格内不提供引用入口。
                     entries = entries.filter { !$0.isArchived }
+                    // 上锁篇不进引用面板（2026-12-11 日记上锁）：引用会把内容嵌进新日记。
+                    entries = entries.filter { !$0.isFaceLocked }
                     self.quotePanelCachedEntries = entries
                     self.quotePanelFailed = false
                     // 面板已关闭时只缓存不渲染（回包晚到不顶回已关闭的面板）。

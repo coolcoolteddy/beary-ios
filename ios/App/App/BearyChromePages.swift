@@ -454,10 +454,21 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 删除确认＋执行（C6/C7 共用路径）：listPageRemoval 由日记本／标签
-    /// 列表页的接线传入——点确认后行立即退场，失败时按原位插回；
-    /// 不传时只处理时间线／个人页／搜索（原有调用方一字不动）。
+    /// 删除确认——日记上锁门（2026-12-11）：已上锁的篇删除前先过 Face ID
+    /// （确认 sheet 之前验，免得点了删除才被拦）；取消／失败不弹确认。
+    /// listPageRemoval 由日记本／标签列表页的接线传入（C6/C7 共用路径），
+    /// 验锁通过后原样转交本体。
     func confirmAndDeleteEntry(_ entry: Entry, listPageRemoval: (() -> ListPageDeleteRemoval?)? = nil) {
+        BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
+            guard let self = self, granted else { return }
+            self.confirmAndDeleteEntryVerified(entry, listPageRemoval: listPageRemoval)
+        }
+    }
+
+    /// confirmAndDeleteEntry 本体（验锁后的落点）：点确认后行立即退场，
+    /// 失败时按原位插回；不传 listPageRemoval 时只处理时间线／个人页／
+    /// 搜索（原有调用方一字不动）。
+    private func confirmAndDeleteEntryVerified(_ entry: Entry, listPageRemoval: (() -> ListPageDeleteRemoval?)? = nil) {
         guard let entryId = entry.id else { return }
         // 审计 P2-23：删除是作者动作——非作者不弹确认（服务端同样校验作者，客户端先拦）。
         let viewerId = SessionManager.shared.currentUser?.id

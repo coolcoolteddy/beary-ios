@@ -539,6 +539,25 @@ class BearyDiaryCardCell: UITableViewCell {
         return lb
     }()
 
+    /// 上锁标识（2026-12-11 日记上锁）：标题行时间字右侧的小锁，包内现成
+    /// icon_lock，13pt 灰；build() 里插进 titleStack（时间字之后、垫片之前），
+    /// configure 按锁态显隐。
+    let lockIconView: UIImageView = {
+        let v = UIImageView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.image = BearyFeedIconCache.image(named: "icon_lock", pointSize: 13)
+        v.tintColor = BearyColors.gray
+        v.contentMode = .scaleAspectFit
+        v.isHidden = true
+        v.accessibilityLabel = NSLocalizedString("diary.locked.accessibility_label", comment: "")
+        return v
+    }()
+
+    /// 上锁遮罩（2026-12-11 日记上锁）：盖住标题／正文区，重模糊＋底色纱；
+    /// build() 里挂 contentView、configure 按锁态显隐，layoutSubviews 里把
+    /// ••• 提到最前（遮罩不拦截菜单点按）。
+    let lockBlurView = BearyDiaryLockBlurView()
+
     let contentLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
@@ -817,6 +836,11 @@ class BearyDiaryCardCell: UITableViewCell {
         }
         // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
         refreshGIFOverlays()
+        // 日记上锁：遮罩显隐时 ••• 须一直在最前（遮罩挂 contentView，默认会
+        // 盖住后加的 moreButton）；未上锁时不做事。
+        if !lockBlurView.isHidden {
+            contentView.bringSubviewToFront(moreButton)
+        }
     }
 
     override func didMoveToWindow() {
@@ -894,6 +918,11 @@ class BearyDiaryCardCell: UITableViewCell {
         // 可见性图标恒藏（2026-12-06 本地优先收窄：可见性图标已删）。
         // 置顶标识行复位，防上一行置顶串位到下一行。
         pinRow.isHidden = true
+        // 日记上锁复位：遮罩藏起、锁图标藏起、VoiceOver 隐藏全清（configure 按新篇重设）。
+        lockBlurView.isHidden = true
+        lockIconView.isHidden = true
+        entryTitleLabel.accessibilityElementsHidden = false
+        bodyStack.accessibilityElementsHidden = false
         // 批 E：位置行复位，防上一行位置串位到下一行。
         locationStack.isHidden = true
         locationLabel.text = nil

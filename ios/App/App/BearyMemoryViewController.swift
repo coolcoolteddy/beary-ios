@@ -143,9 +143,10 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
 
     /// 聚合：归档（暗格前身）日记排除在外，不进统计、不进列表；
     /// 天气只认 7 种 key，其余／缺失不计数；季节按日记自己的时区取月份。
+    /// 上锁日记同样排除在外（2026-12-11 日记上锁）：记忆页不得露锁住的内容。
     private static func aggregate(entries: [Entry]) -> Aggregated {
         var out = Aggregated()
-        let usable = entries.filter { !$0.isArchived }
+        let usable = entries.filter { !$0.isArchived && !$0.isFaceLocked }
         out.entries = usable.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
         for entry in usable {
             if let key = entry.weather, weatherKeys.contains(key) {

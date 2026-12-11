@@ -371,4 +371,10 @@
 "plus.paywall.per_day_under_dime":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"≈less than a dime a day"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"≈每天不到 1 毛钱"}}}},
 "plus.paywall.renew_note":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Renews at %@ · cancel anytime, benefits last until expiry"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"续费同价 %@ · 随时取消，权益用到期"}}}},
 "plus.paywall.save_yearly":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Yearly · save %@ vs monthly"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"包年 · 比包月省 %@"}}}},
-"plus.paywall.terms":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Terms of Service"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"服务条款"}}}}},"version":"1.0"}
+"plus.paywall.terms":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Terms of Service"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"服务条款"}}}},
+"diary.lock":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Lock"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"上锁"}}}},
+"diary.lock.change_reason":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Verify to change this diary's lock"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"验证身份以更改这篇日记的上锁状态"}}}},
+"diary.lock.view_reason":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Verify to view this locked diary"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"验证身份以查看这篇已上锁的日记"}}}},
+"diary.locked.accessibility_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Locked"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已上锁"}}}},
+"diary.locked.quote_placeholder":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This diary is locked"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这篇日记已上锁"}}}},
+"diary.unlock":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unlock"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"取消上锁"}}}}},"version":"1.0"}
