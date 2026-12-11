@@ -42,20 +42,113 @@ enum BearyDiaryImportAnalyze {
     /// 低于此置信度不采信 AI 建议，改走纯手动对字段。
     static let lowConfidenceThreshold = 0.7
 
+    /// segment 切篇结果：entries 是行号区间（1-based 闭区间，指原文行），
+    /// mapping 与 map 模式同形（值是行种类名）；isUsable 只要求有切篇，
+    /// 置信度由调用方按 lowConfidenceThreshold 另行判断（与 map 模式同口径）。
+    struct SegmentEntry {
+        var startLine: Int
+        var endLine: Int
+        var date: String?
+        var title: String?
+    }
+
+    struct SegmentResult {
+        var entries: [SegmentEntry]
+        var mapping: Mapping
+
+        var isUsable: Bool { !entries.isEmpty }
+    }
+
     static func analyze(
         fileKind: String,
         structure: [String: Any],
         samples: [String],
         completion: @escaping (Result<Mapping, Failure>) -> Void
     ) {
+        post(fileKind: fileKind, mode: nil, structure: structure, samples: samples) { result in
+            switch result {
+            case .failure(let failure):
+                completion(.failure(failure))
+            case .success(let json):
+                guard let rawMapping = json["mapping"] as? [String: Any] else {
+                    completion(.failure(.invalidResponse))
+                    return
+                }
+                completion(.success(parseMapping(rawMapping, confidenceJSON: json)))
+            }
+        }
+    }
+
+    /// segment 模式：只发脱敏后的结构与截断样本；回切篇位置＋字段映射。
+    /// entries 行号非法（倒置／越界／重叠由服务端先拦一道，客户端再验一道）
+    /// 的整条丢弃；date／title 只采信非空串（服务端已验是结构里的子串）。
+    static func segment(
+        fileKind: String,
+        structure: [String: Any],
+        samples: [String],
+        completion: @escaping (Result<SegmentResult, Failure>) -> Void
+    ) {
+        post(fileKind: fileKind, mode: "segment", structure: structure, samples: samples) { result in
+            switch result {
+            case .failure(let failure):
+                completion(.failure(failure))
+            case .success(let json):
+                guard let rawMapping = json["mapping"] as? [String: Any] else {
+                    completion(.failure(.invalidResponse))
+                    return
+                }
+                let mapping = parseMapping(rawMapping, confidenceJSON: json)
+                var entries: [SegmentEntry] = []
+                if let rawEntries = json["entries"] as? [[String: Any]] {
+                    for raw in rawEntries.prefix(200) {
+                        guard let start = (raw["startLine"] as? NSNumber)?.intValue,
+                              let end = (raw["endLine"] as? NSNumber)?.intValue,
+                              start >= 1, end >= start else { continue }
+                        let date = (raw["date"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                        let title = (raw["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                        entries.append(SegmentEntry(startLine: start, endLine: end, date: date, title: title))
+                    }
+                }
+                completion(.success(SegmentResult(entries: entries, mapping: mapping)))
+            }
+        }
+    }
+
+    private static func parseMapping(_ rawMapping: [String: Any], confidenceJSON json: [String: Any]) -> Mapping {
+        let pick = { (key: String) -> String? in
+            guard let value = rawMapping[key] as? String, !value.isEmpty else { return nil }
+            return value
+        }
+        var confidence = (json["confidence"] as? NSNumber)?.doubleValue ?? 0.5
+        if !confidence.isFinite { confidence = 0.5 }
+        confidence = max(0, min(1, confidence))
+        return Mapping(
+            dateField: pick("dateField"),
+            titleField: pick("titleField"),
+            bodyField: pick("bodyField"),
+            tagsField: pick("tagsField"),
+            locationField: pick("locationField"),
+            confidence: confidence)
+    }
+
+    /// 原始请求：POST /api/import/analyze，body 含 mode（nil 时不发，即 map
+    /// 模式老契约）；200 解 JSON，其余状态码按既定分流。
+    private static func post(
+        fileKind: String,
+        mode: String?,
+        structure: [String: Any],
+        samples: [String],
+        completion: @escaping (Result<[String: Any], Failure>) -> Void
+    ) {
         let clippedSamples = samples
             .prefix(maxSamples)
             .map { String($0.prefix(maxSampleLength)) }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "fileKind": String(fileKind.prefix(64)),
             "structure": structure,
             "samples": clippedSamples,
         ]
+        if let mode = mode { body["mode"] = mode }
         // perform 返回的 task 不需要保留：请求已 resume，回调里收结果。
         _ = BearyAPI.shared.perform(
             "/api/import/analyze", method: "POST", jsonBody: body, timeout: 20
@@ -90,25 +183,11 @@ enum BearyDiaryImportAnalyze {
                 return
             }
             guard let data = data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let rawMapping = json["mapping"] as? [String: Any] else {
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 completion(.failure(.invalidResponse))
                 return
             }
-            let pick = { (key: String) -> String? in
-                guard let value = rawMapping[key] as? String, !value.isEmpty else { return nil }
-                return value
-            }
-            var confidence = (json["confidence"] as? NSNumber)?.doubleValue ?? 0.5
-            if !confidence.isFinite { confidence = 0.5 }
-            confidence = max(0, min(1, confidence))
-            completion(.success(Mapping(
-                dateField: pick("dateField"),
-                titleField: pick("titleField"),
-                bodyField: pick("bodyField"),
-                tagsField: pick("tagsField"),
-                locationField: pick("locationField"),
-                confidence: confidence)))
+            completion(.success(json))
         }
     }
 }

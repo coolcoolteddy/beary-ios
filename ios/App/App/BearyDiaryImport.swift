@@ -9,6 +9,9 @@ import UIKit
 /// 缓存（BearySyncRouter.iCloudTransport 的 uploadMedia，不联网、不需登录）。
 /// iCloud 引擎下一轮 pushThenPull 会把本机有的篇推上云、同步到 iPad。
 /// 手动对字段与 AI 识别是 PR-B，本文件只做识别层 1–3。
+/// 脱敏切篇是脱敏 AI 客户端：未识别的纯文本（.md）先本地脱敏、调 segment
+/// 模式切篇，再按行号回本地原文建篇（buildEntriesFromSegments）；切篇
+/// 不可用时回落手动对字段（文本结构，日期行即分界）。
 /// 通用 HTML 归档（Apple 日记等，Entries/*.html）：去标签取正文，日期先试
 /// 文件名、再试 HTML 内的日期串；都不认就判未识别，落到 PR-B 的手动／AI 认。
 /// 标题优先 <title>、其次第一个 <h1>、都没有取正文第一行；照片认 <img src>
@@ -1240,32 +1243,60 @@ enum BearyDiaryImport {
         var locationField: String?
     }
 
-    /// 自动识别认不出、但结构可辨的文件（CSV 列／JSON 键），供手动对字段与
-    /// AI 识别用。rows／items 全量保留，确认映射后直接按它建待导入篇。
+    /// 自动识别认不出、但结构可辨的文件（CSV 列／JSON 键／纯文本行），供手动
+    /// 对字段与 AI 识别用。rows／items／lines 全量保留，确认映射后直接按它建
+    /// 待导入篇。text 是脱敏 AI 的结构：原文行全量保留，脱敏只在发请求时算。
     struct UnrecognizedStructure {
         enum Kind {
             case csv(columns: [String], rows: [[String]])
             case json(keys: [String], items: [[String: Any]])
+            case text(lines: [String])
         }
 
         var fileKind: String
         var kind: Kind
 
+        /// 文本结构才为真：一个行种类可同时承担两个角色（标题行既是日期
+        /// 又是标题），手动页不隐藏已被占用的字段；CSV/JSON 仍一行一列。
+        var allowsSharedFields: Bool {
+            if case .text = kind { return true }
+            return false
+        }
+
+        /// 文本结构的原文行；CSV/JSON 为 nil。
+        var textLines: [String]? {
+            if case .text(let lines) = kind { return lines }
+            return nil
+        }
+
         var fields: [String] {
             switch kind {
             case .csv(let columns, _): return columns
             case .json(let keys, _): return keys
+            case .text(let lines):
+                let present = Set(lines.compactMap { BearyDiaryImportDesensitize.classify($0) })
+                return BearyDiaryImportDesensitize.LineKind.allCases
+                    .filter { present.contains($0) }
+                    .map { $0.rawValue }
             }
         }
 
-        /// 供 AI 的结构描述：只含字段名。字段过多时只发前 100 个，
-        /// 与服务端 structure JSON ≤4000 字符的上限留余量。
+        /// 供 AI 的结构描述：CSV 只含字段名；JSON 只含键名；文本是脱敏后
+        /// 的行结构（lineCount＋行，JSON ≤4000 字符，超了从尾部截行）。
+        /// 字段过多时只发前 100 个，与服务端上限留余量。
         var aiStructure: [String: Any] {
-            let capped = Array(fields.prefix(100))
-            return fileKind == "csv" ? ["columns": capped] : ["keys": capped]
+            switch kind {
+            case .csv(let columns, _):
+                return ["columns": Array(columns.prefix(100))]
+            case .json(let keys, _):
+                return ["keys": Array(keys.prefix(100))]
+            case .text(let lines):
+                return BearyDiaryImportDesensitize.desensitize(lines: lines).structure
+            }
         }
 
         /// 供 AI 的样本：≤3 条、各 ≤200 字；只含截断样本，不含全文。
+        /// 文本是脱敏样本（只含结构与占位）。
         var aiSamples: [String] {
             switch kind {
             case .csv(_, let rows):
@@ -1278,10 +1309,13 @@ enum BearyDiaryImport {
                           let text = String(data: data, encoding: .utf8) else { return nil }
                     return String(text.prefix(200))
                 }
+            case .text(let lines):
+                return BearyDiaryImportDesensitize.desensitize(lines: lines).samples
             }
         }
 
         /// 某字段在首条样本里的取值（手动页展示用，截断到 60 字）。
+        /// 文本结构取该行种类的首行原文；正文行只给占位，不贴真实正文。
         func sampleValue(for field: String) -> String? {
             switch kind {
             case .csv(let columns, let rows):
@@ -1294,12 +1328,20 @@ enum BearyDiaryImport {
             case .json(_, let items):
                 guard let first = items.first else { return nil }
                 return BearyDiaryImport.stringValue(first[field]).map { String($0.prefix(60)) }
+            case .text(let lines):
+                guard let kind = BearyDiaryImportDesensitize.LineKind(rawValue: field) else { return nil }
+                if kind == .bodyLine { return BearyDiaryImportDesensitize.bodyPlaceholder }
+                guard let line = lines.first(where: { BearyDiaryImportDesensitize.classify($0) == kind }) else { return nil }
+                let value = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !value.isEmpty else { return nil }
+                return String(value.prefix(60))
             }
         }
     }
 
-    /// 未识别文件的结构探测：单个 .csv／.json，或 ZIP 里第一个 .csv／.json。
-    /// 只认带表头／键名的结构化数据；.md／HTML／无表头文件返回 nil（仍 toast）。
+    /// 未识别文件的结构探测：单个 .csv／.json／.md，或 ZIP 里第一个
+    /// .csv／.json、只有一个 .md。只认带表头／键名／标题·日期行的结构化
+    /// 数据；纯正文 .md／HTML／无表头文件返回 nil（仍 toast）。
     static func inspectUnrecognized(data: Data, fileName: String) -> UnrecognizedStructure? {
         let lower = fileName.lowercased()
         if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
@@ -1319,6 +1361,11 @@ enum BearyDiaryImport {
                     return structure
                 }
             }
+            let mdFiles = sorted.filter { $0.name.lowercased().hasSuffix(".md") }
+            if mdFiles.count == 1,
+               let text = String(data: mdFiles[0].data, encoding: .utf8) {
+                return textStructure(text: text)
+            }
             return nil
         }
         if lower.hasSuffix(".csv") {
@@ -1329,7 +1376,23 @@ enum BearyDiaryImport {
             guard let object = try? JSONSerialization.jsonObject(with: data) else { return nil }
             return jsonStructure(object)
         }
+        if lower.hasSuffix(".md") {
+            guard let text = String(data: data, encoding: .utf8) else { return nil }
+            return textStructure(text: text)
+        }
         return nil
+    }
+
+    /// 纯文本结构探测：须至少有一行标题或日期，否则无分界可言，仍判不认识。
+    /// 多个 .md 的 ZIP 不走这里（每个 .md 已是 Beary 格式的一篇，走解析层）。
+    private static func textStructure(text: String) -> UnrecognizedStructure? {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.components(separatedBy: "\n")
+        guard lines.contains(where: {
+            BearyDiaryImportDesensitize.classify($0) == .heading ||
+            BearyDiaryImportDesensitize.extractDateComponents($0) != nil
+        }) else { return nil }
+        return UnrecognizedStructure(fileKind: "md", kind: .text(lines: lines))
     }
 
     private static func csvStructure(text: String) -> UnrecognizedStructure? {
@@ -1445,7 +1508,196 @@ enum BearyDiaryImport {
                     latitude: nil, longitude: nil, photos: [], skippedMedia: skippedMedia))
             }
             return (entries, skipped)
+        case .text(let lines):
+            // 手动对字段（文本）：按日期角色行切篇；缺年日期用上文最近的
+            // 年份标题补年；只有年月、无日的行只更新年份、不切篇。
+            // 首个日期行之前的行（目录、年月标题）直接丢弃。
+            guard let dateField = mapping.dateField,
+                  let dateKind = BearyDiaryImportDesensitize.LineKind(rawValue: dateField),
+                  mapping.bodyField.flatMap({ BearyDiaryImportDesensitize.LineKind(rawValue: $0) }) != nil else {
+                return ([], 0)
+            }
+            let tz = TimeZone.current
+            var entries: [ImportEntry] = []
+            var skipped = 0
+            var currentYear: Int?
+            var chunkLines: [String] = []
+            var chunkYear: Int?
+            func flushChunk() {
+                guard !chunkLines.isEmpty else { return }
+                if let entry = entryFromTextChunk(
+                    lines: chunkLines, mapping: mapping,
+                    explicitDate: nil, explicitTitle: nil,
+                    defaultYear: chunkYear, timeZone: tz) {
+                    entries.append(entry)
+                } else {
+                    skipped += 1
+                }
+                chunkLines = []
+                chunkYear = nil
+            }
+            for line in lines {
+                let kind = BearyDiaryImportDesensitize.classify(line)
+                if kind == .heading || kind == .dateLine,
+                   let year = BearyDiaryImportDesensitize.extractYear(line) {
+                    currentYear = year
+                }
+                if kind == dateKind,
+                   let components = BearyDiaryImportDesensitize.extractDateComponents(line, defaultYear: currentYear) {
+                    flushChunk()
+                    chunkLines = [line]
+                    chunkYear = components.year
+                } else if !chunkLines.isEmpty {
+                    chunkLines.append(line)
+                }
+            }
+            flushChunk()
+            return (entries, skipped)
         }
+    }
+
+    /// segment 切篇建篇：只用回的结构（行号、字段名、日期）去本地原文行
+    /// 取内容；行号超出已发送行数的整条丢弃（模型没看到那些行，不采信）；
+    /// 日期解不出或正文为空的篇计入跳过，绝不编造日期。
+    static func buildEntriesFromSegments(
+        lines: [String],
+        segments: [BearyDiaryImportAnalyze.SegmentEntry],
+        mapping: BearyDiaryImportAnalyze.Mapping,
+        visibleLineCount: Int,
+        timeZone: TimeZone = .current
+    ) -> (entries: [ImportEntry], skipped: Int) {
+        let fieldMapping = mapping.fieldMapping
+        var entries: [ImportEntry] = []
+        var skipped = 0
+        for segment in segments {
+            guard segment.startLine >= 1, segment.endLine >= segment.startLine,
+                  segment.endLine <= visibleLineCount, segment.endLine <= lines.count else {
+                skipped += 1
+                continue
+            }
+            let chunk = Array(lines[(segment.startLine - 1)...(segment.endLine - 1)])
+            if let entry = entryFromTextChunk(
+                lines: chunk, mapping: fieldMapping,
+                explicitDate: segment.date, explicitTitle: segment.title,
+                defaultYear: nil, timeZone: timeZone) {
+                entries.append(entry)
+            } else {
+                skipped += 1
+            }
+        }
+        return (entries, skipped)
+    }
+
+    /// 一篇的原文行 → ImportEntry；日期解不出或正文为空时返回 nil（调用方
+    /// 计跳过）。explicitDate／explicitTitle 是 segment 回的值（无则从行
+    /// 里找）；defaultYear 供缺年日期补年。无日期时间时默认当天 12:00
+    /// （本地时区，避免跨时区把日键推到前一天）。
+    /// 引用行（> 开头）不进正文：Beary 没有引用导入字段，直接丢弃、不计数。
+    private static func entryFromTextChunk(
+        lines: [String],
+        mapping: FieldMapping,
+        explicitDate: String?,
+        explicitTitle: String?,
+        defaultYear: Int?,
+        timeZone: TimeZone
+    ) -> ImportEntry? {
+        let kindOf = { (line: String) in BearyDiaryImportDesensitize.classify(line) }
+        let kindFor = { (field: String?) -> BearyDiaryImportDesensitize.LineKind? in
+            field.flatMap { BearyDiaryImportDesensitize.LineKind(rawValue: $0) }
+        }
+        // 1. 日期：segment 回的优先；否则找日期角色行，再退到任意含日期的行。
+        // 缺年时先用调用方给的年份，拿不到就用段内最近的年份行补
+        // （segment 段可能从 `# 2026 年` 起，段内自带年份）。
+        let resolvedYear = defaultYear ?? lines.compactMap { BearyDiaryImportDesensitize.extractYear($0) }.last
+        var date: Date?
+        if let explicit = explicitDate {
+            date = dateFromLine(explicit, defaultYear: resolvedYear, timeZone: timeZone)
+        }
+        if date == nil {
+            let dateKind = kindFor(mapping.dateField)
+            let dateLine = lines.first(where: { dateKind != nil && kindOf($0) == dateKind })
+                ?? lines.first(where: { BearyDiaryImportDesensitize.extractDateComponents($0, defaultYear: resolvedYear) != nil })
+            if let dateLine = dateLine {
+                date = dateFromLine(dateLine, defaultYear: resolvedYear, timeZone: timeZone)
+            }
+        }
+        guard let resolvedDate = date else { return nil }
+        // 2. 时间：time-line 行的 HH:mm，没有默认 12:00。
+        var hour = 12
+        var minute = 0
+        if let timeLine = lines.first(where: { kindOf($0) == .timeLine }),
+           let time = BearyDiaryImportDesensitize.extractTime(timeLine) {
+            hour = time.hour
+            minute = time.minute
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        var components = calendar.dateComponents([.year, .month, .day], from: resolvedDate)
+        components.hour = hour
+        components.minute = minute
+        components.second = 0
+        guard let dateTime = calendar.date(from: components) else { return nil }
+        // 3. 标题：segment 回的优先（去日期后为空的算无标题）；否则取标题
+        // 角色行——与日期同种行时去掉其中的日期串。
+        var title = ""
+        let cleanTitle = { (raw: String) -> String in
+            let cleaned = BearyDiaryImportDesensitize.titleText(from: raw)
+            return cleaned
+        }
+        if let explicit = explicitTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            title = cleanTitle(explicit)
+        } else if let titleKind = kindFor(mapping.titleField),
+                  let titleLine = lines.first(where: { kindOf($0) == titleKind }) {
+            title = cleanTitle(titleLine)
+        }
+        // 4. 正文：正文角色行拼起来；为空的篇跳过。
+        let bodyKind = kindFor(mapping.bodyField) ?? .bodyLine
+        let body = lines.filter { kindOf($0) == bodyKind }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return nil }
+        // 5. 标签／地点：对应角色行里取。
+        var tags: [String] = []
+        var skippedMedia = 0
+        if let tagsKind = kindFor(mapping.tagsField) {
+            for line in lines where kindOf(line) == tagsKind {
+                let stripped = BearyDiaryImportDesensitize.stripHeadingMarkers(line)
+                    .replacingOccurrences(of: "#", with: " ")
+                for part in stripped.components(separatedBy: CharacterSet(charactersIn: ",; \t")) {
+                    let tag = part.trimmingCharacters(in: .whitespaces)
+                    guard !tag.isEmpty else { continue }
+                    if tag.count > maxTagLength {
+                        skippedMedia += 1
+                    } else {
+                        tags.append(tag)
+                    }
+                }
+            }
+        }
+        var locationName: String?
+        if let locationKind = kindFor(mapping.locationField) {
+            for line in lines where kindOf(line) == locationKind {
+                let value = BearyDiaryImportDesensitize.locationText(from: line)
+                guard !value.isEmpty else { continue }
+                locationName = value
+                break
+            }
+        }
+        return ImportEntry(
+            createdAtMs: Int(dateTime.timeIntervalSince1970 * 1000),
+            tzName: timeZone.identifier, title: title, content: body, tags: tags,
+            locationName: locationName, locationDistrict: nil, locationRegion: nil,
+            locationCountry: nil, latitude: nil, longitude: nil,
+            photos: [], skippedMedia: skippedMedia)
+    }
+
+    /// 行里的日期串 → Date；缺年时用 defaultYear 补，补不上返回 nil。
+    private static func dateFromLine(_ line: String, defaultYear: Int?, timeZone: TimeZone) -> Date? {
+        guard let components = BearyDiaryImportDesensitize.extractDateComponents(line, defaultYear: defaultYear) else {
+            return nil
+        }
+        let text = String(format: "%04d/%02d/%02d", components.year, components.month, components.day)
+        return parseDate(text, timeZone: timeZone)
     }
 
     /// 任意 JSON 值转展示／正文用的字符串：字符串原样、数字转十进制、
