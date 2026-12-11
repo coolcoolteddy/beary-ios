@@ -615,7 +615,8 @@ extension BearyComposerViewController {
               !autoLocationFillInFlight, !autoLocationFillAttempted else { return }
         autoLocationFillAttempted = true
         autoLocationFillInFlight = true
-        BearyOneShotLocation.request { [weak self] locationResult in
+        // 挂日记地点走精确模式（2026-12-11 定位不准修）：地名要对。
+        BearyOneShotLocation.request(mode: .precise) { [weak self] locationResult in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.autoLocationFillInFlight = false
@@ -644,7 +645,7 @@ extension BearyComposerViewController {
                     self.refreshWeatherForLocation(latitude: latitude, longitude: longitude)
                     return
                 }
-                let place = DiaryLocation(name: BearyLocationDisplay.name(from: placemark), district: BearyLocationDisplay.district(from: placemark), latitude: latitude, longitude: longitude)
+                let place = DiaryLocation(name: BearyLocationDisplay.nameForCurrentLocation(from: placemark), district: BearyLocationDisplay.district(from: placemark), latitude: latitude, longitude: longitude)
                 guard !place.isEmpty else {
                     self.refreshWeatherForLocation(latitude: latitude, longitude: longitude)
                     return
