@@ -496,6 +496,13 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 20, weight: .medium))
     }
 
+    /// 语义：Plus paywall 大标题（2026-12-11 截图版：“开通 👑Plus，
+    /// 日记写得更尽兴。”两行左对齐）。定版值：30 bold，scaled
+    /// （.largeTitle 曲线；超大字号档下标题换行，不撑破）。
+    static func plusPaywallTitleFont() -> UIFont {
+        scaledFont(for: UIFont.boldSystemFont(ofSize: 30), textStyle: .largeTitle)
+    }
+
     /// 语义：套餐卡主价（¥12 / ¥48 / ¥148）。定版值：22 bold，scaled。
     static func plusPlanPriceFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 22, weight: .bold))

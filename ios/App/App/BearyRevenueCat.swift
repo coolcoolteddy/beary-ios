@@ -171,6 +171,51 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
 
     // MARK: - 商品与购买（Plus 页用；1.0 已藏）
 
+    /// 默认 Offering（Plus 页用）：取 offerings.current 的三档包，按
+    /// packageType 映射到 BearyPlusProduct；包内商品一并写进缓存，
+    /// 供 product(for:) 与 purchase(_:) 用。取不到或无包时回
+    /// .productsUnavailable，由调用方回落 loadProducts。
+    func loadOfferingPackages(completion: @escaping (Result<[BearyPlusProduct: Package], BearyRevenueCatError>) -> Void) {
+        guard isConfigured else { completion(.failure(.productsUnavailable)); return }
+        Task {
+            do {
+                let offerings = try await Purchases.shared.offerings()
+                guard let current = offerings.current else {
+                    await MainActor.run { completion(.failure(.productsUnavailable)) }
+                    return
+                }
+                var byPlan: [BearyPlusProduct: Package] = [:]
+                for package in current.availablePackages {
+                    let plan: BearyPlusProduct?
+                    switch package.packageType {
+                    case .monthly: plan = .monthly
+                    case .annual: plan = .yearly
+                    case .lifetime: plan = .lifetime
+                    default: plan = BearyPlusProduct.allCases.first { $0.productID == package.storeProduct.productIdentifier }
+                    }
+                    if let plan { byPlan[plan] = package }
+                }
+                await MainActor.run {
+                    var byId = self.cachedProducts
+                    var skById = self.cachedSKProducts
+                    for package in current.availablePackages {
+                        byId[package.storeProduct.productIdentifier] = package.storeProduct
+                        if let sk = package.storeProduct.sk2Product { skById[sk.id] = sk }
+                    }
+                    self.cachedProducts = byId
+                    self.cachedSKProducts = skById
+                    guard !byPlan.isEmpty else {
+                        completion(.failure(.productsUnavailable))
+                        return
+                    }
+                    completion(.success(byPlan))
+                }
+            } catch {
+                await MainActor.run { completion(.failure(.productsUnavailable)) }
+            }
+        }
+    }
+
     /// 拉三件 Plus 商品＋早鸟免费档（StoreKit Product，供 Plus 页渲染价格）。
     /// 拉不到任何一件回 .productsUnavailable。
     func loadProducts(completion: @escaping (Result<[Product], BearyRevenueCatError>) -> Void) {
