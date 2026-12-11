@@ -676,6 +676,15 @@ extension BearyComposerViewController {
             showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
             return
         }
+        // 视频免费档统一规则（2026-12-11 Li 定）：免费用户视频须同时满足
+        // ≤60 秒且 ≤100MB；超了也能选进编辑器，保存/发布时弹提示。
+        // 放在视频上传中/失败门之后：上传中或失败时已有各自的拦截 toast，
+        // 不重复弹。Plus 不限（门走 canUsePlusFeature，1.0 全开期恒开）。
+        if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser),
+           let overage = videoFreeLimitOverage() {
+            presentVideoFreeLimitPrompt(overage: overage)
+            return
+        }
         // 语音日记发布门：录音中时拦截不发（先停表再发布，免得
         // 录音一半的日记发出去、录音文件没归属）。
         if voiceRecorder != nil {
@@ -735,6 +744,107 @@ extension BearyComposerViewController {
             self.handOverToPublishCenter(snapshot: snapshot, generation: generation)
         }
         persistPublishSnapshot(snapshot: snapshot, generation: generation, snapshotVersion: snapshotVersion, attempt: 0, proceedAfterPersist: proceedAfterPersist)
+    }
+
+    /// 视频免费档超限明细（2026-12-11 Li 定统一规则）。
+    struct VideoFreeLimitOverage {
+        var overDuration: Bool
+        var overSize: Bool
+        /// 本地原文件还在，可走 [压成 720p 传]。
+        var canCompress: Bool
+    }
+
+    /// 视频免费档检查：有视频且免费用户时，判时长/大小是否超限。
+    /// 时长取视频项的 duration（发布时带的秒数）；大小取原图项的 fileSize，
+    /// 压缩项或恢复项取本地文件实测；本地文件已不在且无 fileSize 时按不超
+    /// 计（已上传过的项，服务端在上传时已按 Plus 分档验过）。都没超回 nil。
+    /// 调用方在 didTapPublish 的视频上传中/失败门之后调。
+    func videoFreeLimitOverage() -> VideoFreeLimitOverage? {
+        guard let item = videoItem else { return nil }
+        let overDuration = item.duration > Int(BearyVideoDiary.maxDuration)
+        var size = item.fileSize
+        if size <= 0, let localFile = item.localFile,
+           let url = BearyDraftImageStore.diaryVideoFileURL(for: localFile, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId),
+           let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let fileSize = attrs[.size] as? Int {
+            size = fileSize
+        }
+        let overSize = size > BearyVideoDiary.maxOriginalBytes
+        guard overDuration || overSize else { return nil }
+        return VideoFreeLimitOverage(overDuration: overDuration, overSize: overSize, canCompress: item.localFile != nil)
+    }
+
+    /// 视频免费档超限提示（2026-12-11 Li 定）：点名超了哪一项。
+    /// [压成 720p 传] 只在仅大小超、且本地文件还在时出现（时长超了压
+    /// 720p 解决不了，不给这个按钮）；[开通 Plus 传原视频] 直接开 Plus
+    /// 页（超限提示本身就是入口，1.0 藏 Plus 期也直接开）；[取消] 留在
+    /// 编辑器。文案 key 见 composer.video.over_free_limit*。
+    func presentVideoFreeLimitPrompt(overage: VideoFreeLimitOverage) {
+        let messageKey: String
+        if overage.overDuration && overage.overSize {
+            messageKey = "composer.video.over_free_limit_both"
+        } else if overage.overDuration {
+            messageKey = "composer.video.over_free_limit_duration"
+        } else {
+            messageKey = "composer.video.over_free_limit"
+        }
+        let alert = UIAlertController(title: nil, message: NSLocalizedString(messageKey, comment: ""), preferredStyle: .alert)
+        if overage.overSize && !overage.overDuration && overage.canCompress {
+            alert.addAction(UIAlertAction(title: NSLocalizedString("composer.video.over_free_limit_compress", comment: ""), style: .default) { [weak self] _ in
+                self?.compressCurrentVideoForLimit()
+            })
+        }
+        alert.addAction(UIAlertAction(title: NSLocalizedString("composer.video.over_free_limit_plus", comment: ""), style: .default) { [weak self] _ in
+            self?.presentPlusPageForVideoLimit()
+        })
+        alert.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
+        present(alert, animated: BearyMotion.animated(true))
+    }
+
+    /// 超限提示里的 [压成 720p 传]：把当前视频压成 720p，替换视频项后
+    /// 重新起传；压完不自动续发——新项上传中，发布门会拦住，提示用户
+    /// 上传完成后点发布再试。旧项在途上传先取消、本地文件清掉（不走
+    /// removeVideoItem：编辑态移除会记 editVideoRemoved，换片不是移除）。
+    /// 压失败按失败 toast 留在编辑器。
+    func compressCurrentVideoForLimit() {
+        guard let item = videoItem, let localFile = item.localFile,
+              let sourceURL = BearyDraftImageStore.diaryVideoFileURL(for: localFile, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId) else {
+            showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
+            return
+        }
+        BearyVideoDiary.compressVideo(sourceURL: sourceURL) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .failure(let error):
+                self.showToast(message: self.videoErrorMessage(error))
+            case .success(let compressed):
+                guard self.videoItem === item else { return }
+                self.cancelVideoUpload(for: item, abortServerSession: true)
+                BearyDraftImageStore.deleteDiaryVideo(videoFile: item.localFile, posterFile: item.posterFile, accountId: self.composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+                self.finishPickedVideo(compressed: compressed)
+                self.showToast(message: NSLocalizedString("composer.video.uploading_block_publish", comment: ""))
+            }
+        }
+    }
+
+    /// 超限提示里的开 Plus 入口：直接开 Plus 页，不走 hidePlusForLaunch 门
+    /// （2026-12-11 Li 定：超限提示本身就是开 Plus 的入口，1.0 藏 Plus 期
+    /// 也直接开；与 #3231 待推的同名方法一致，合入时以先合入的一份为准）。
+    /// alert 的 action 回调时 alert 还没完全消失，先异步一跳再开，否则
+    /// presentedViewController 非空会被守卫挡住。
+    func presentPlusPageForVideoLimit() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.presentedViewController == nil else { return }
+            let page = BearyPlusPageViewController(isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
+            if self.traitCollection.horizontalSizeClass == .compact {
+                page.modalPresentationStyle = .fullScreen
+                let edgeDismiss = BearyEdgeDismissController()
+                edgeDismiss.attach(to: page)
+                page.transitioningDelegate = edgeDismiss
+                self.plusPageEdgeDismiss = edgeDismiss
+            }
+            self.present(page, animated: BearyMotion.animated(true))
+        }
     }
 
     /// #43：发布写盘＋版本复核（saveDraftVersionedForExit 同款模式）：
