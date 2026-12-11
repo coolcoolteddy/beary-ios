@@ -21,7 +21,10 @@ extension BearyDetailViewController {
     /// 占位口径不动（占位时内容栈整藏，本函数不碰占位逻辑）。
     /// 2026-12-06 本地优先收窄：回应留着给自己用——作者本人也可贴／撤，
     /// 不再只读；+ 钮始终在行末，chip 点按一律走 emoteChipTapped。
+    /// 2026-12-11 死 UI 二档：游客态藏 + 钮（点了只弹登录门，是死路）；
+    /// 登录用户照常显示；已有回应 chip 照常显示，回应功能本身不动。
     func renderEmotes() {
+        let showAddButton = SessionManager.shared.isLoggedIn
         // 批 B：只显示熊脸（小熊回应墙同款 BearyEmoteKeys.bearFaceKeys 过滤，
         // 仅显示层过滤、服务端模型不动）；空 key 不建 chip；同 key 只留首个
         // （模型侧 merged／BearyEmoteOrder.delta 已按 key 去重，防重复 key 建出双 chip）。
@@ -36,10 +39,26 @@ extension BearyDetailViewController {
         let newSignature = BearyEmoteOrder.signature(list)
         if newSignature == renderedEmoteSignature {
             // 签名一致直接返回（+ 钮已在首渲染时挂进 flow，不在此重建）；
-            // 防御：+ 钮若不在场（不应发生），补挂一次，防行末无入口。
-            if let add = emoteAddButton, add.superview == nil {
-                emoteFlowView.addSubview(add)
+            // 只同步 + 钮与登录态：游客摘掉、登录补挂（防御不在场），
+            // 显隐变化后强制下次布局重算行高；无 chip 且无 + 钮时整行藏。
+            if showAddButton {
+                if emoteAddButton == nil {
+                    // 游客首渲染没建 + 钮、登录后签名未变走到这里：补建补挂。
+                    let made = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
+                    made.addTarget(self, action: #selector(emoteAddTapped), for: .touchUpInside)
+                    emoteAddButton = made
+                }
+                if let add = emoteAddButton, add.superview == nil {
+                    emoteFlowView.addSubview(add)
+                    lastFlowWidth = 0
+                    view.setNeedsLayout()
+                }
+            } else if let add = emoteAddButton, add.superview != nil {
+                add.removeFromSuperview()
+                lastFlowWidth = 0
+                view.setNeedsLayout()
             }
+            emoteFlowView.isHidden = list.isEmpty && !showAddButton
             return
         }
         let isFirstRender = renderedEmoteSignature == nil
@@ -145,19 +164,24 @@ extension BearyDetailViewController {
         // 复用一个实例；必须在 chip 置顶后再置顶一次——flow 按 subviews 顺序
         // 换行布局，chip 置顶会把先挂的 + 钮挤到行首，不补这一步 + 钮就跑到
         // chip 前面去了（本批实测逻辑点，见 PR 说明）。
-        let addButton: BearyDiaryCardDashedAddButton
-        if let reused = emoteAddButton {
-            addButton = reused
-        } else {
-            let made = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
-            made.addTarget(self, action: #selector(emoteAddTapped), for: .touchUpInside)
-            emoteAddButton = made
-            addButton = made
+        // 游客态不挂 + 钮（已挂的摘掉，实例留着登录后复用）。
+        if showAddButton {
+            let addButton: BearyDiaryCardDashedAddButton
+            if let reused = emoteAddButton {
+                addButton = reused
+            } else {
+                let made = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
+                made.addTarget(self, action: #selector(emoteAddTapped), for: .touchUpInside)
+                emoteAddButton = made
+                addButton = made
+            }
+            if addButton.superview == nil {
+                emoteFlowView.addSubview(addButton)
+            }
+            emoteFlowView.bringSubviewToFront(addButton)
+        } else if let add = emoteAddButton, add.superview != nil {
+            add.removeFromSuperview()
         }
-        if addButton.superview == nil {
-            emoteFlowView.addSubview(addButton)
-        }
-        emoteFlowView.bringSubviewToFront(addButton)
         // 重排位移：新顺序已定（chip 与 + 钮均已置顶），先把 flow 按新顺序
         // 落位（行高变化先结算，防动画中途布局重算把 chip 帧位重置），再把
         // 位移的在场 chip／+ 钮用 transform 平移回旧位、0.26s 滑到新位。
@@ -217,15 +241,17 @@ extension BearyDetailViewController {
         // 移出时若该 key 已复活（chipKeys 又含它）则不动。减动效直删。
         // 批 B：flow 恒显（含 + 钮），chip 全空时也不藏行（旧实现
         // list 为空即藏行，+ 钮入口随之消失；现由 + 钮兜底回应入口）。
-        // 例外：只读模式没有 + 钮，list 为空时已在前面提前藏行返回，不到这里。
+        // 例外：游客态没有 + 钮，chip 也全空时整行藏（不留空行）；
+        // 退场 chip 动画期间先不藏，动画结束再按此口径结算。
         let departing = allChips.filter { chip in
             !placed.contains(where: { $0 === chip })
         }
-        emoteFlowView.isHidden = false
+        emoteFlowView.isHidden = list.isEmpty && !showAddButton && departing.isEmpty
         if departing.isEmpty {
             // 无 departing 时上面一行已定显，无需再动。
         } else if reduceMotion {
             for chip in departing { chip.removeFromSuperview() }
+            emoteFlowView.isHidden = list.isEmpty && !showAddButton
         } else {
             for chip in departing {
                 chip.overlayButton.isEnabled = false
@@ -239,6 +265,10 @@ extension BearyDetailViewController {
                         return
                     }
                     chip.removeFromSuperview()
+                    // 游客态 chip 退完且无 + 钮：整行藏，不留空行。
+                    if self.chipKeys.isEmpty && !SessionManager.shared.isLoggedIn {
+                        self.emoteFlowView.isHidden = true
+                    }
                     // 移出改变行高：强制下次布局重算（旧实现 render 末尾同款）。
                     self.lastFlowWidth = 0
                     self.view.setNeedsLayout()
