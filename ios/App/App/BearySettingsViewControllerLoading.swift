@@ -72,9 +72,10 @@ extension BearySettingsViewController {
         meLoadGeneration += 1
         let meGeneration = meLoadGeneration
         // A2：新一轮 loadAll 丢弃上一轮的 Plus/设备缓存结果（账号变化后
-        // 不复用旧号数据）；本轮内 loadPlusDetail/loadSessions 的两次调用点
+        // 不复用旧号数据）；本轮内 loadPlusDetail 的两次调用点
         // （缓存路径先拉 + /me 成功后再拉）共用 loader 的同一份在途结果，
-        // 各只发一次请求。
+        // 各只发一次请求。登录设备不在设置页打开时预拉，进安全页才拉
+        // （2026-12-11 死 UI 三档）。
         plusDetailLoad.invalidate()
         accountSessionsLoad.invalidate()
         // 缓存优先：登录态下本机已有同一份用户信息（SessionManager.currentUser），
@@ -89,7 +90,6 @@ extension BearySettingsViewController {
             plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
             accountActionWrap.isHidden = false
             loadPlusDetail()
-            loadSessions()
             BearyAPI.shared.fetchMe { [weak self] result in
                 DispatchQueue.main.async {
                     guard let self = self else { return }
@@ -106,7 +106,6 @@ extension BearySettingsViewController {
                         }
                         self.meUser = userValue
                         self.loadPlusDetail()
-                        self.loadSessions()
                         // 账号卡跟随用户信息刷新（首次进页时 viewWillAppear 已跑
                         // 在异步 /me 之前，缓存路径靠 viewWillAppear、非缓存
                         // 路径靠这里，否则卡片首屏缺失）。
@@ -144,6 +143,10 @@ extension BearySettingsViewController {
                 case .success(let user):
                     guard let userValue = user else {
                         self.loginWrap.isHidden = false
+                        // 隐私与安全组不设登录门：隐私遮罩/生物识别锁/
+                        // 自动获取定位是纯本机功能，游客也要能改
+                        // （2026-12-11 死 UI 二档；账号相关行在安全页内藏）。
+                        self.accountSecurityWrap.isHidden = false
                         return
                     }
                     self.meUser = userValue
@@ -161,11 +164,12 @@ extension BearySettingsViewController {
                     // 注销入口常显（含管理员账号）：客户端不写 id 判定、不隐藏；
                     // 服务端 403 admin_cannot_delete 仍是最终判定（见 delete 失败映射）。
                     self.loadPlusDetail()
-                    self.loadSessions()
                 case .failure(let error):
                     if case .cancelled = error {
                         return
                     }
+                    // 拉不到账号也不藏隐私与安全组：组内本机行不依赖网络。
+                    self.accountSecurityWrap.isHidden = false
                     self.failureStateView.isHidden = false
                 }
             }
@@ -267,8 +271,6 @@ extension BearySettingsViewController {
                 let list = resp.sessions ?? []
                 self.accountSessions = list
                 self.auxDataAccountId = requestAccountId
-                // 缓存优先第 19 条：成功回包即落盘快照，供下次冷开先画。
-                BearyAccountSessionsSnapshot.save(resp, accountId: requestAccountId)
                 self.sessionsLoadFailed = false
                 // 全修 4-4（二选一取“计数文案标活跃、列表不过滤”）：/api/account/sessions
                 // 下发 activeCount（与 sessions 全量分开的字段，过期行以 expired 另标灰化），
