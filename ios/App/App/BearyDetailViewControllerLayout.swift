@@ -3,6 +3,57 @@ import QuickLook
 
 // O-2 拆分：布局搭建＋图片/附件/引用/定位/标签/操作行搭建（自 BearyDetailViewController.swift 纯搬移，零行为变化）
 
+/// 附件内容段无障碍激活：整段是一个按钮元素（文件名＋大小进标签），
+/// VoiceOver 双击与点按手势走同一预览入口。
+private final class BearyDetailAttachmentContentStackView: UIStackView {
+    var onActivate: (() -> Void)?
+
+    override func accessibilityActivate() -> Bool {
+        guard let onActivate = onActivate else { return false }
+        onActivate()
+        return true
+    }
+}
+
+/// 图片槽无障碍元素：与槽内重试钮并列暴露（槽本身作元素会把重试钮
+/// 吞掉）；实况子视图不单独进读屏树。激活与点按手势走同一开灯箱入口。
+private final class BearyDetailImageAccessibilityElement: UIAccessibilityElement {
+    var onActivate: (() -> Void)?
+
+    override func accessibilityActivate() -> Bool {
+        guard let onActivate = onActivate else { return false }
+        onActivate()
+        return true
+    }
+}
+
+private final class BearyDetailImageSlotView: UIImageView {
+    private var imageAccessibilityElement: BearyDetailImageAccessibilityElement?
+
+    var onActivate: (() -> Void)? {
+        didSet { imageAccessibilityElement?.onActivate = onActivate }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        imageAccessibilityElement?.accessibilityFrameInContainerSpace = bounds
+    }
+
+    /// 序号标签＋与重试钮并列的无障碍元素表（重试钮隐藏时系统自动跳过）。
+    func configureAccessibility(index: Int, retryButton: UIView) {
+        let element = BearyDetailImageAccessibilityElement(accessibilityContainer: self)
+        element.accessibilityTraits = .button
+        element.accessibilityLabel = String(
+            format: NSLocalizedString("detail.image.accessibility_label", comment: ""),
+            Int32(index + 1)
+        )
+        element.onActivate = onActivate
+        element.accessibilityFrameInContainerSpace = bounds
+        imageAccessibilityElement = element
+        accessibilityElements = [element, retryButton]
+    }
+}
+
 extension BearyDetailViewController {
 
     // MARK: - 布局
@@ -87,8 +138,11 @@ extension BearyDetailViewController {
         bodyStackTopFromHeaderConstraint = bodyTopFromHeader
         guard let narrowLeading = narrowLeading, let narrowTrailing = narrowTrailing else { return }
         NSLayoutConstraint.activate([
-            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            // 帧宽补 44（此前只高 44、宽靠 24 图标固有宽）：leading 16→6，
+            // 图标居中后左缘仍停在安全区 +16，视觉不动、命中与读屏框同为 44。
+            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 6),
             closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: 44),
             closeButton.heightAnchor.constraint(equalToConstant: 44),
             scrollView.topAnchor.constraint(equalTo: closeButton.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -165,7 +219,7 @@ extension BearyDetailViewController {
             weatherWidth,
             weatherWrapHeight,
         ])
-        // 右上角 ⋯ 钮：时间线 moreButton 同款（21pt 灰色、28 框、44 热区），图标恒为三点。
+        // 右上角 ⋯ 钮：时间线 moreButton 同款图标，帧 44×44（图标 24 居中），图标恒为三点。
         // 2026-11-12：从作者行挪到顶栏——挂 view（不跟内容滚动），右缘与返回钮
         // 左缘对称（安全区 ±16），中心线与返回钮（closeButton，44 高）对齐。
         moreButton.translatesAutoresizingMaskIntoConstraints = false
@@ -177,10 +231,12 @@ extension BearyDetailViewController {
         moreButton.bearyAddPressFeedback()
         view.addSubview(moreButton)
         NSLayoutConstraint.activate([
-            moreButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            // trailing -16→-8：旧 28 框中心在安全区 -30，44 框右缘停 -8
+            // 中心不变，图标位置不动、只扩命中与读屏框。
+            moreButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
             moreButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
-            moreButton.widthAnchor.constraint(equalToConstant: 28),
-            moreButton.heightAnchor.constraint(equalToConstant: 28),
+            moreButton.widthAnchor.constraint(equalToConstant: 44),
+            moreButton.heightAnchor.constraint(equalToConstant: 44),
         ])
 
     }
@@ -264,13 +320,25 @@ extension BearyDetailViewController {
             row.axis = .horizontal
             row.spacing = BearySpace.sm
             row.alignment = .center
-            let contentStack = UIStackView()
+            let contentStack = BearyDetailAttachmentContentStackView()
             contentStack.axis = .horizontal
             contentStack.spacing = BearySpace.sm
             contentStack.alignment = .center
             contentStack.isUserInteractionEnabled = true
             contentStack.tag = index
             contentStack.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(detailAttachmentTapped(_:))))
+            // 整段一个按钮元素：标签含文件名与大小，子视图不单独进读屏树；
+            // 双击激活与点按手势走同一预览入口（下标在渲染时定死）。
+            contentStack.isAccessibilityElement = true
+            contentStack.accessibilityTraits = .button
+            contentStack.accessibilityLabel = String(
+                format: NSLocalizedString("attachment.preview.accessibility_label", comment: ""),
+                item.fileName,
+                BearyStorageMeter.formatted(bytes: Int64(item.size))
+            )
+            contentStack.onActivate = { [weak self] in
+                self?.openDetailAttachment(index: index)
+            }
             let icon = UIImageView(image: BearyIconImages.image(named: "icon_attachment", pointSize: 20))
             icon.tintColor = BearyColors.ink
             icon.translatesAutoresizingMaskIntoConstraints = false
@@ -288,6 +356,9 @@ extension BearyDetailViewController {
             sizeLabel.font = BearyDynamicType.captionFont()
             sizeLabel.textColor = BearyColors.gray
             sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
+            icon.isAccessibilityElement = false
+            nameLabel.isAccessibilityElement = false
+            sizeLabel.isAccessibilityElement = false
             contentStack.addArrangedSubview(icon)
             contentStack.addArrangedSubview(nameLabel)
             contentStack.addArrangedSubview(sizeLabel)
@@ -296,7 +367,10 @@ extension BearyDetailViewController {
                 let removeButton = UIButton(type: .system)
                 removeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 15), for: .normal)
                 removeButton.tintColor = BearyColors.gray
-                removeButton.accessibilityLabel = NSLocalizedString("attachment.delete", comment: "")
+                removeButton.accessibilityLabel = String(
+                    format: NSLocalizedString("attachment.delete.accessibility_label", comment: ""),
+                    item.fileName
+                )
                 removeButton.tag = index
                 removeButton.addTarget(self, action: #selector(detailAttachmentDeleteTapped(_:)), for: .touchUpInside)
                 removeButton.translatesAutoresizingMaskIntoConstraints = false
@@ -312,7 +386,13 @@ extension BearyDetailViewController {
 
     /// 附件内容段点按：系统预览打开（QLPreviewController，数据源见下）。
     @objc func detailAttachmentTapped(_ sender: UITapGestureRecognizer) {
-        guard let index = sender.view?.tag, detailAttachments.indices.contains(index) else { return }
+        guard let index = sender.view?.tag else { return }
+        openDetailAttachment(index: index)
+    }
+
+    /// 附件预览入口（点按手势与 VoiceOver 激活共用）。
+    func openDetailAttachment(index: Int) {
+        guard detailAttachments.indices.contains(index) else { return }
         let preview = QLPreviewController()
         preview.dataSource = self
         preview.currentPreviewItemIndex = index
@@ -367,7 +447,7 @@ extension BearyDetailViewController {
     func makeImageSlots() {
         guard imageSlots.isEmpty else { return }
         for index in 0..<9 {
-            let slot = UIImageView()
+            let slot = BearyDetailImageSlotView(frame: .zero)
             slot.translatesAutoresizingMaskIntoConstraints = false
             slot.backgroundColor = BearyColors.line
             slot.contentMode = .scaleAspectFill
@@ -399,13 +479,34 @@ extension BearyDetailViewController {
                 slot.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
             ])
             let retry = bearyFeedRetryButton(target: self, action: #selector(detailImageRetryTapped(_:)))
+            // 帧扩到 44×44，视觉圆盘保持 28：按钮底色改透明，28 圆盘作
+            // 不拦截点按的子视图垫在图标下（工厂原底色/圆角即圆盘口径）。
+            retry.backgroundColor = .clear
+            retry.clipsToBounds = false
+            let retryDisc = UIView()
+            retryDisc.translatesAutoresizingMaskIntoConstraints = false
+            retryDisc.backgroundColor = BearyColors.bg
+            retryDisc.layer.cornerRadius = BearyCorners.single
+            retryDisc.clipsToBounds = true
+            retryDisc.isUserInteractionEnabled = false
+            retryDisc.isAccessibilityElement = false
+            retry.insertSubview(retryDisc, at: 0)
             slot.addSubview(retry)
             NSLayoutConstraint.activate([
                 retry.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
                 retry.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
-                retry.widthAnchor.constraint(equalToConstant: 28),
-                retry.heightAnchor.constraint(equalToConstant: 28),
+                retry.widthAnchor.constraint(equalToConstant: 44),
+                retry.heightAnchor.constraint(equalToConstant: 44),
+                retryDisc.centerXAnchor.constraint(equalTo: retry.centerXAnchor),
+                retryDisc.centerYAnchor.constraint(equalTo: retry.centerYAnchor),
+                retryDisc.widthAnchor.constraint(equalToConstant: 28),
+                retryDisc.heightAnchor.constraint(equalToConstant: 28),
             ])
+            slot.configureAccessibility(index: index, retryButton: retry)
+            slot.onActivate = { [weak self, weak slot] in
+                guard let self = self, let slot = slot else { return }
+                self.detailImageActivated(index: index, slot: slot)
+            }
             imageSlotRetryButtons.append(retry)
             imageSlots.append(slot)
         }
@@ -456,7 +557,10 @@ extension BearyDetailViewController {
             bodyStack.setCustomSpacing(0, after: detailTagsScrollView)
             return
         }
-        let chipHeight: CGFloat = 28
+        // chip 底色透明、文字居中：帧高 28→44 只扩命中区，视觉不变；
+        // 行高同步 44（见 detailTagsScrollView），下方间距 14→6 抵掉
+        // 居中多出的 8，chip 下缘到下一行的视觉间距不变。
+        let chipHeight: CGFloat = 44
         for tag in tags {
             let chip = BearyTagChip.make(
                 tag: tag,
@@ -466,12 +570,14 @@ extension BearyDetailViewController {
                 action: #selector(detailTagChipTapped(_:))
             )
             chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
+            // 短标签宽也不足 44：一并补最小宽，文字居中、底色透明，视觉不变。
+            chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
             detailTagsStack.addArrangedSubview(chip)
         }
         detailTagsScrollView.isHidden = false
         detailTagsScrollViewHeightConstraint.isActive = true
-        bodyStack.setCustomSpacing(14, after: detailTagsScrollView)
+        bodyStack.setCustomSpacing(6, after: detailTagsScrollView)
     }
 
     @objc func detailTagChipTapped(_ sender: UIButton) {

@@ -160,13 +160,18 @@ extension BearyDetailViewController {
     }
 
     @objc func imageTapped(_ sender: UITapGestureRecognizer) {
-        let index = sender.view?.tag ?? 0
+        guard let slot = sender.view as? UIImageView else { return }
+        detailImageActivated(index: slot.tag, slot: slot)
+    }
+
+    /// 图片激活入口（点按手势与 VoiceOver 双击共用）。
+    func detailImageActivated(index: Int, slot: UIImageView) {
         // 实况长按后的抬手点按：压住一次，不进灯箱（卡片同款 suppressTapUntil）。
         if index >= 0, index < imageSlotLiveViews.count,
            let until = imageSlotLiveViews[index].suppressTapUntil, until > Date() {
             return
         }
-        openImageViewer(index: index, thumbnail: (sender.view as? UIImageView)?.image, originFrame: sender.view.map { $0.convert($0.bounds, to: nil) }, focusReturnElement: sender.view)
+        openImageViewer(index: index, thumbnail: slot.image, originFrame: slot.convert(slot.bounds, to: nil), focusReturnElement: slot)
     }
 
     /// 内联九宫格点格：与图片条 imageTapped 同款开灯箱（只差原处来自格子）。
