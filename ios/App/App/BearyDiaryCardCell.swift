@@ -1234,7 +1234,6 @@ extension BearyDiaryCardCell {
         let hasTitle = !(entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasQuote = entry.quote != nil || entry.quoteId != nil
         let hasLocation = !(entry.locationName ?? "").isEmpty || !(entry.locationDistrict ?? "").isEmpty
-        let hasEmotes = (entry.emotes ?? []).contains { ($0.count ?? 0) > 0 }
         let hasTags = !(entry.tags ?? []).isEmpty
 
         var height: CGFloat = (mode == .profile && firstRow) ? 30 : 16  // 顶距（个人页首卡 30）
@@ -1261,7 +1260,6 @@ extension BearyDiaryCardCell {
         if hasQuote { height += 72 + 12 }                                // 引用卡（近似）+ 间距
         if hasLocation { height += 18 + 14 }                             // 位置行 + 间距
         if hasTags { height += 28 + 14 }                                 // 标签行 28 + 标签行→回应行间距 14
-        if hasEmotes { height += 30 }                                     // 回应行（近似）
         height += 18   // 底线 17 + 1
         return height
     }

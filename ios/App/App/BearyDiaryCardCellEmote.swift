@@ -125,6 +125,12 @@ extension BearyDiaryCardCell {
     /// animatedLayout：用户动作（先行贴/摘、回滚）时 + 钮与已存 chip 随新布局平滑移位
     /// （flow 帧动画，只动位置，不重播已有 chip）；服务端对齐与初始渲染走瞬时。
     func renderEmotes(animatedLayout: Bool = false) {
+        // 2026-12-11 Li 定砍回应：入口与回应行不再渲染（样式代码已存档
+        // tmp-checks/emote-response-archive，历史数据服务端保留）。
+        for sub in emoteFlowView.subviews { sub.removeFromSuperview() }
+        emoteFlowView.isHidden = true
+        emoteRowHeightConstraint?.constant = 0
+        return
         // 2026-12-06 本地优先收窄：回应留着给自己用——自己的日记也显示
         // 回应行（时间线卡片保持原来样式，只加回应行；自己给自己的日记贴熊脸）。
         let list = (currentEntry?.emotes ?? []).sorted(by: { ($0.count ?? 0) > ($1.count ?? 0) })

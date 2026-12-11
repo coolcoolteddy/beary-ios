@@ -36,6 +36,12 @@ extension BearyDetailViewController {
     /// 2026-12-11 死 UI 二档：游客态藏 + 钮（点了只弹登录门，是死路）；
     /// 登录用户照常显示；已有回应 chip 照常显示，回应功能本身不动。
     func renderEmotes() {
+        // 2026-12-11 Li 定砍回应：入口与回应行不再渲染（样式代码已存档
+        // tmp-checks/emote-response-archive，历史数据服务端保留）。
+        for sub in emoteFlowView.subviews { sub.removeFromSuperview() }
+        emoteFlowView.isHidden = true
+        emoteFlowHeight?.constant = 0
+        return
         let showAddButton = SessionManager.shared.isLoggedIn
         // 批 B：只显示熊脸（小熊回应墙同款 BearyEmoteKeys.bearFaceKeys 过滤，
         // 仅显示层过滤、服务端模型不动）；空 key 不建 chip；同 key 只留首个
