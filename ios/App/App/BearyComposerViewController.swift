@@ -1440,8 +1440,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 //    视为已删，不回填、保存时即丢弃（与网页编辑同款）。
 // 3. 编辑模式：init(entry:) 进入；正文/心情/天气/图片/引用/@ 可改；不读不写 beary_draft_v3（
 //    scheduleDraftSave/saveDraftNow 在编辑模式直接 return）；取消时不删原日记，直接关（决议第 4 项 B）；
-//    保存走 PUT，编辑不限时（2026-12-08 Li 定去掉发布后 1 小时限制；
-//    服务端 PUT 的 edit_expired 校验另由服务端支去掉），与可见性无关；
+//    保存走 PUT，编辑不限时（2026-12-08 Li 定去掉发布后 1 小时限制，
+//    服务端 PUT 亦无时限校验），与可见性无关；
 //    成功后删本轮新选图的本地文件（原日记的图 localFile 为 nil，不受影响），失败不删、留着重试。
 // 4. 草稿 v3 多槽：正文/心情/图片/天气/@/引用全部进草稿，杀 App 后原样恢复；
 //    发布成功与丢弃只清本篇（currentDraftId），不碰其他篇。

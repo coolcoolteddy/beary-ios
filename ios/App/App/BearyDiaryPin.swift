@@ -8,10 +8,10 @@ import UIKit
 ///   列表三处同款，2026-12-10 Li 定菜单统一）：未置顶显“置顶”，已置顶
 ///   显“取消置顶”，只对本人日记出现，点按即时生效（乐观更新）。
 /// - 置顶标识：时间线卡片与详情／搜索等卡片均画图钉与“置顶”文字（卡片徽标按 isPinned，不再限 .profile 模式）。
-/// - 最多 3 篇：已满 3 篇时点按第 4 篇只弹 toast“最多置顶 3 篇”，不调接口、不改本地态；
-///   取消一篇后才能再置顶。服务端同上限（pinMax == 3），满了回 pin_limit 码兜底。
-///   置顶 3 篇人人可用，不走 Plus 门（2026-12-08 改定无 Plus 区分；
-///   旧的“第二篇起走 Plus 门／替换确认”随单槽位一起作废）。
+/// - 上限接统一门（2026-12-11 Li 定，覆盖 2026-12-08「不走 Plus 门」）：
+///   1.0 全开期不限；Plus 正式开启后免费最多 3 篇、Plus 不限，免费档已满
+///   3 篇时点按第 4 篇只弹 toast“最多置顶 3 篇”，不调接口、不改本地态。
+///   服务端 pinMax 仍为 3、满了回 pin_limit 码兜底，全开期服务端上限待同步放开。
 /// - 仅本人可置顶自己的日记（菜单行门禁＋服务端作者校验）。
 /// - 图标走官方 icon_pin（BearyFeedIconCache／BearyIconImages 同款缓存口径），不得自绘。
 /// - 本文件在 App target 与 BearyCoreTests target 都编（#1037 起进测试 target；
@@ -92,9 +92,12 @@ enum BearyDiaryPin {
         pinnedIds(excluding: entryId, in: entries).count
     }
 
-    /// 是否已满 3 篇（目标篇除外）：满了再置顶只弹 toast，不调接口。
+    /// 是否已满上限（目标篇除外）：满了再置顶只弹 toast，不调接口。
+    /// 上限接统一门（2026-12-11 Li 定）：1.0 全开期不限；Plus 正式开启后
+    /// 免费 3 篇、Plus 不限，toast「最多置顶 3 篇」只在真拦时弹。
     static func isAtPinLimit(excluding entryId: String, in entries: [Entry]) -> Bool {
-        pinnedCount(excluding: entryId, in: entries) >= maxPinnedCount
+        if BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) { return false }
+        return pinnedCount(excluding: entryId, in: entries) >= maxPinnedCount
     }
 
     /// 置顶失败 toast 文案：401／404／403／503 按接口口径分流，其余走通用失败文案；

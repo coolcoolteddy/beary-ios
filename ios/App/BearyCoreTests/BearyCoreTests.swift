@@ -777,6 +777,13 @@ final class SessionManager {
     var currentUser: MeUser?
 }
 
+/// 生产 BearyPlusGate（BearyPlusGate.swift，不进测试 target）的最小口径：
+/// BearyDiaryPin.isAtPinLimit 接统一门后需要 canUsePlusFeature。替身恒回
+/// false（免费档），置顶上限测试按免费 3 篇口径断言，不受全开期影响。
+enum BearyPlusGate {
+    static func canUsePlusFeature(user: MeUser?) -> Bool { false }
+}
+
 /// 生产 DiagFile.mark（SceneDelegate.swift，不进测试 target）：被测路径只在
 /// 有残留旧图时记一条诊断日志；替身空实现，不参与断言。
 enum DiagFile {

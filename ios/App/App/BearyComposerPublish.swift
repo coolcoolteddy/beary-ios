@@ -1145,10 +1145,6 @@ extension BearyComposerViewController {
             switch code {
             case "invalid image ownership":
                 return "图片归属异常，请重新添加"
-            case "edit_expired":
-                // 编辑时限（2026-11-18 Li 定版）：编辑器打开时在 1 小时内、保存时已过 1 小时，
-                // 服务端 PUT 同样校验并回本码，按此码弹 Plus 提示，不走通用「保存失败」。
-                return "发布超过 1 小时，仅 Plus 会员可继续编辑"
             default:
                 return "保存失败，请重试"
             }
