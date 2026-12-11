@@ -343,11 +343,18 @@ final class BearyLocalNotifications: NSObject {
                 return
             }
             DispatchQueue.main.async {
-                guard let accountId = SessionManager.shared.currentUser?.id else {
-                    self.setLatestAccountId(nil)
-                    self.removeAllLocalPending(center: center, generation: gen)
+                // 游客同路排程（2026-12-11 Li 定）：本地通知不需登录，
+                // 未登录用本地分桶哨兵 -1（与草稿／日记同一桶）重算，
+                // 开关拨了即生效，不再只记偏好等登录。
+                // 身份未确认且有缓存会话时本轮跳过、不清待发送：可能是
+                // 已登录用户冷启动 /me 未回，此时按游客重算会把已排提醒
+                // 换成游客桶的；/me 回包后 notifyUserChanged 触发强制重算。
+                if SessionManager.shared.currentUser == nil,
+                   !SessionManager.shared.identityResolved,
+                   SessionManager.shared.hasCachedSession {
                     return
                 }
+                let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
                 self.setLatestAccountId(accountId)
                 let enabled = Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0, self.isEnabled($0)) })
                 DispatchQueue.global(qos: .utility).async {
@@ -376,7 +383,8 @@ final class BearyLocalNotifications: NSObject {
     /// 当天算写完，提醒不该再弹；本地同步完成后的重算再校正全量排程。
     /// 账号守卫：切号后旧账号的调用直接丢弃。离线只存草稿时不调（草稿不算写完）。
     func cancelDailyReminder(forDayKey dayKey: String, accountId: Int) {
-        guard SessionManager.shared.currentUser?.id == accountId else { return }
+        // 游客桶 -1 同样认（游客发布后撤当晚提醒走同一守卫）。
+        guard (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == accountId else { return }
         UNUserNotificationCenter.current().removePendingNotificationRequests(
             withIdentifiers: [Self.dailyIdentifier(forDayKey: dayKey)])
     }
@@ -418,7 +426,17 @@ final class BearyLocalNotifications: NSObject {
         // 存档读盘失败则本轮不重算（保留已排提醒，下次重算补上）；
         // 主线 loadAllEntries 自 #1069 起返回可选（读盘失败为 nil）。
         // 注意：已关种类的取消在上面已做完，不受这次 return 影响（第 4 项）。
-        guard let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) else { return }
+        // 游客桶例外：纯本地游客没跑过同步轮、桶里没有完整性标记，
+        // loadAllEntries 恒 nil；直接扫日文件读（损坏的日文件跳过），
+        // 否则游客开关拨了也永远排不上。登录桶仍按完整存档口径。
+        let entries: [Entry]
+        if let loaded = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
+            entries = loaded
+        } else if accountId == SessionManager.localAccountId {
+            entries = Self.loadLocalBucketEntries(accountId: accountId)
+        } else {
+            return
+        }
         // 留话读盘区分“没有留话”和“读取失败”（loadOutcome）：损坏时本轮
         // 不重算、不差分，保留已排提醒，下次重算补上——损坏不是撤回。
         let pastSelfStore = PastSelfStore(userId: accountId)
@@ -533,6 +551,27 @@ final class BearyLocalNotifications: NSObject {
         }
     }
 
+    /// 游客桶日文件直读（无完整性标记时的兜底）：枚举活盘与备份盘
+    /// 的日文件、逐日 loadDay（自带备份回落），读不到的日子跳过。
+    /// 只供通知重算判「哪天写过／往年今天有没有」，不作完整存档用。
+    private static func loadLocalBucketEntries(accountId: Int) -> [Entry] {
+        var dayKeys = Set<String>()
+        for dir in [BearyEntrySyncStore.accountDir(accountId: accountId),
+                    BearyEntrySyncStore.backupDir(accountId: accountId)] {
+            guard let dir = dir else { continue }
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            for name in names where name.hasSuffix(".json") {
+                let dayKey = String(name.dropLast(".json".count))
+                let parts = dayKey.split(separator: "-")
+                guard parts.count == 3,
+                      parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+                      parts.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { continue }
+                dayKeys.insert(dayKey)
+            }
+        }
+        return dayKeys.flatMap { BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: $0) ?? [] }
+    }
+
     /// 取消指定种类的全部待发送（第 4 项：不依赖归档，先行取消）。
     /// 单条与前缀两种口径：每晚提醒与那年今日按日分条（前缀），
     /// 留话按前缀。
@@ -622,8 +661,11 @@ final class BearyLocalNotifications: NSObject {
     /// 各种类期望标题为空；旧待发送与新期望标题不同即视为不同条、重排。
     private static func isSameReminder(_ request: UNNotificationRequest, as item: DesiredRequest, calendar: Calendar) -> Bool {
         let expectedTitle = ""
+        // 账号也参与比对：游客排的提醒登录后标识／时刻／正文都不变，
+        // 不重排的话 userInfo 里还是游客桶 -1，点按会被账号守卫挡掉。
         guard request.content.body == item.body,
               request.content.title == expectedTitle,
+              (request.content.userInfo["accountId"] as? Int) == (item.userInfo["accountId"] as? Int),
               let trigger = request.trigger as? UNCalendarNotificationTrigger else { return false }
         let wanted = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.fireDate)
         let existing = trigger.dateComponents
@@ -671,8 +713,8 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
               let kind = Kind(rawValue: kindRaw),
               let accountId = info["accountId"] as? Int else { return }
         // 账号校验：排程时的账号与当前账号不一致时不路由
-        // （切号后点旧通知不得进新账号内容）。
-        guard SessionManager.shared.currentUser?.id == accountId else {
+        // （切号后点旧通知不得进新账号内容；游客桶 -1 与未登录态同认）。
+        guard (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == accountId else {
             BearyLog.debug(tag: "BearyLocalNotifications", message: "notification tap ignored: account mismatch")
             return
         }
