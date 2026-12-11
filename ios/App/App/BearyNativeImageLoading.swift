@@ -755,6 +755,13 @@ final class BearyImageLoader {
     /// 最长边 + 方向变换 + 立即缓存），不再直接返回懒解码的 UIImage(data:)——
     /// 否则回主线程首次渲染时仍会在主线程解压整图；属性读不到时回退旧行为。
     private static func decodedImage(data: Data, downsampleToWidth: CGFloat?) -> UIImage? {
+        // DNG 原图（2026-12-11 ProRAW/DNG 支持）：ImageIO 缩略图不保证解
+        // DNG，走 CIRAWFilter 解 RAW 出预览（BearyRAWImage）；卡片走
+        // _t 缩略图不进这里，详情/灯箱取 DNG 原图 key 时进这里。
+        // DNG 无增益图，HDR 分支返 nil，顺序不冲突，DNG 分支放前面更清晰。
+        if let raw = BearyRAWImage.decodedImage(data: data, downsampleToWidth: downsampleToWidth.map { Int($0) } ?? 1600) {
+            return raw
+        }
         // HDR 原图：ImageIO 缩略图 CGImage 带不上增益图，屏上永远 SDR；
         // 带增益图的数据改走 UIImage(data:) + preparingThumbnail（WWDC 2023 正路），
         // 屏上才真亮起来。SDR 数据 helper 返 nil，走下面旧路，一字不动。

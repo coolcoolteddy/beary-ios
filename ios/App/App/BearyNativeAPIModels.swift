@@ -429,6 +429,38 @@ struct VideoUploadAbortResponse: Decodable {
     var aborted: Bool?
 }
 
+
+/// DNG 原图分片上传 init 回包（POST /beary/api/images/upload-init，
+/// 2026-12-11 ProRAW/DNG 支持）：upload_id 为本次上传会话 id；
+/// key/thumb_key 为合成后的 R2 key；url/thumb_url 为签名链接。
+/// 服务端不回 part_size，单片大小由客户端按
+/// BearyVideoDiary.originalPartBytes（5MB）定。
+struct ImageUploadInitResponse: Decodable {
+    var uploadId: String?
+    var key: String?
+    var url: String?
+    var thumbKey: String?
+    var thumbUrl: String?
+}
+
+
+/// DNG 原图分片上传 part 回包（POST /beary/api/images/upload-part）：
+/// body 为一片原始字节，服务端回 {part_number, etag, size}；
+/// 片上传按 (upload_id, part) 幂等，重发同片号覆盖；part 从 1 开始编号。
+struct ImageUploadPartResponse: Decodable {
+    var partNumber: Int?
+    var etag: String?
+    var size: Int?
+}
+
+
+/// DNG 原图分片上传 abort 回包（POST /beary/api/images/upload-abort）：
+/// {ok, aborted}；会话已不存在时回 {ok: true, aborted: false}（幂等）。
+struct ImageUploadAbortResponse: Decodable {
+    var ok: Bool?
+    var aborted: Bool?
+}
+
 /// 单图一次上传尝试（编辑器 `uploadPrepared` 与发布中心 `uploadOne` 共用）：
 /// 备三件套 dataURL → 调 `uploadImage` → 校验回包。
 /// 校验口径（两处原先逐字一致）：key 缺失按失败；附带实况视频时 liveKey 缺失／
@@ -641,6 +673,53 @@ extension BearyAPI {
     @discardableResult
     func uploadVideoAbort(uploadId: String, completion: @escaping (Result<VideoUploadAbortResponse, APIError>) -> Void) -> URLSessionDataTask? {
         return request("/beary/api/videos/upload-abort", method: "POST", jsonBody: ["upload_id": uploadId], completion: completion)
+    }
+
+    /// DNG 原图分片上传 init：POST /beary/api/images/upload-init，body
+    /// {ext: "dng", size, w, h, thumb}（thumb 为 480px JPEG dataUrl，
+    /// ≤2MB；size 1..500MB，产品口径上不限制大小）。回 {upload_id,
+    /// key, url, thumb_key, thumb_url}；服务端不回 part_size，单片
+    /// 大小由客户端按 originalPartBytes 定。404 即接口未部署
+    /// （见 BearyImageChunkedUpload）。
+    @discardableResult
+    func uploadImageInit(size: Int, width: Int, height: Int, thumb: String, completion: @escaping (Result<ImageUploadInitResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        let body: [String: Any] = ["ext": "dng", "size": size, "w": width, "h": height, "thumb": thumb]
+        return request("/beary/api/images/upload-init", method: "POST", jsonBody: body, timeout: BearyVideoDiary.partTimeout, completion: completion)
+    }
+
+    /// DNG 原图分片上传 part：POST /beary/api/images/upload-part
+    /// ?upload_id=..&part=N，body 为一片原始字节（不是 base64 JSON；
+    /// App 用 5MB 一片，服务端单片封顶 10MB、除最后一片外不得小于
+    /// 5MiB；第 1 片须验出 DNG）。回 {part_number, etag, size}；
+    /// 片上传按 (upload_id, part) 幂等，重发同片号覆盖；part 从 1 开始编号。
+    @discardableResult
+    func uploadImagePart(uploadId: String, part: Int, data: Data, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<ImageUploadPartResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        return request("/beary/api/images/upload-part", query: ["upload_id": uploadId, "part": "\(part)"], method: "POST", rawBody: data, contentType: "application/octet-stream", timeout: BearyVideoDiary.partTimeout, uploadProgress: uploadProgress, completion: completion)
+    }
+
+    /// DNG 原图分片上传 complete：POST /beary/api/images/upload-complete，
+    /// body {upload_id, parts: [{part_number, etag}], videoDataUrl?}——etag 须与
+    /// 服务端已存记录逐片一致（否则 400 part mismatch）、总字节须等于申报
+    /// size（否则 400 incomplete upload）、除最后一片外每片 ≥5MiB
+    /// （否则 400 part too small）。videoDataUrl 仅编辑器路实况照片传
+    /// （mov base64，≤20MB；补传路不传，实况已随压缩版上过）。
+    /// 回 {key, url, thumb_key, thumb_url, live_key?, live_url?, size}
+    ///（key/live_key 按 UploadResponse 解）。
+    @discardableResult
+    func uploadImageComplete(uploadId: String, parts: [(partNumber: Int, etag: String)], liveVideoData: Data? = nil, completion: @escaping (Result<UploadResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        var body: [String: Any] = ["upload_id": uploadId, "parts": parts.map { ["part_number": $0.partNumber, "etag": $0.etag] }]
+        if let liveVideoData = liveVideoData {
+            body["videoDataUrl"] = BearyLivePhoto.videoDataURL(liveVideoData)
+        }
+        return request("/beary/api/images/upload-complete", method: "POST", jsonBody: body, timeout: BearyVideoDiary.partTimeout, completion: completion)
+    }
+
+    /// DNG 原图分片上传 abort：POST /beary/api/images/upload-abort，
+    /// body {upload_id}。回 {ok, aborted}；会话已不存在时
+    /// {ok: true, aborted: false}（幂等）。调用方 fire-and-forget。
+    @discardableResult
+    func uploadImageAbort(uploadId: String, completion: @escaping (Result<ImageUploadAbortResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        return request("/beary/api/images/upload-abort", method: "POST", jsonBody: ["upload_id": uploadId], completion: completion)
     }
 
     /// 个人 GIF 库：GET /beary/api/gif-library，返回本人库 key 列表（最新在前，上限 100）。
