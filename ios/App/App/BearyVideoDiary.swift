@@ -4,8 +4,8 @@ import AVKit
 
 // ===== 视频日记 App 端 =====
 // 口径（待 Li 定，见 PR 正文）：单段最长 60 秒，只收 HEVC/H.264 的
-// mov/mp4；上传前压缩到 720p H.264 mp4，首帧作封面；视频是 Plus 权益
-// （门走 BearyPlusGate.canUsePlusFeature，见编辑器调用点）。
+// mov/mp4；压缩路上传前压缩到 720p H.264 mp4，首帧作封面；原图路人人可用
+// （2026-12-11 Li 定；免费版单段上限 100MB、Plus 不限，见编辑器调用点）。
 // 服务端契约：POST /beary/api/videos/upload {dataUrl, poster, duration, w, h}
 // 回 {key, url, poster_key, poster_url}；entries 读写 video 字段
 // （见 BearyAPI.EntryVideo）。服务端 diff 另备，本文件只做 App 端。
@@ -65,8 +65,8 @@ enum BearyVideoDiary {
     static let posterMaxSide: CGFloat = 1280
     /// 压缩等待上限：720p 重编码通常数秒内完成，超时按失败处理。
     static let exportTimeout: TimeInterval = 120
-    /// 原图单段上限 100MB（Li 2026-11-30 23:50 定，先按 100MB 上线，用户
-    /// 有需求再走许愿墙提）：1080p 30 帧整段 60 秒能原图，1080p 60 帧刚好
+    /// 原图单段上限 100MB（免费版；Plus 不限。2026-12-11 Li 定原图上传
+    /// 永久人人可用）：1080p 30 帧整段 60 秒能原图，1080p 60 帧刚好
     /// 卡线、超了回落，4K 基本回落 720p 压缩路。改数只改这一行＋文案一行。
     static let maxOriginalBytes = 100 * 1024 * 1024
     /// 分片上传单片字节数：5MB（服务端口径：除最后一片外每片不得小于
@@ -342,7 +342,7 @@ enum BearyVideoDiary {
     }
 }
 
-/// 视频原图分片上传（Plus 专属，单段上限 100MB）：
+/// 视频原图分片上传（人人可用；免费版单段上限 100MB、Plus 不限）：
 /// 单次 POST 走不通——服务端 /beary/api/videos/upload 只收解码后 ≤50MB，
 /// Worker 请求体上限 100MB，100MB 的 base64 JSON（约 133MB）两处全超；
 /// 故分片传：init 建上传会话 → 每片 5MB 原始字节顺序传（单片失败重试

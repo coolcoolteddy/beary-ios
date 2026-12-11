@@ -227,16 +227,15 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 本次选视频是否走原图路：设置选原图且 Plus 门开着（1.0 全开期门恒开，
-    /// 见 BearyPlusGate.openAllFeaturesForLaunch；收 Plus 后按真实 Plus，
-    /// 过期兜底静默按压缩走，不改设置值，与照片原图同款口径，见 startUpload）。
+    /// 本次选视频是否走原图路：设置选原图即走原图（2026-12-11 Li 定原图
+    /// 上传永久人人可用）。免费版单段超 100MB、Plus 不限，超限在
+    /// handleVideoFile 里回落 720p 压缩路，不改设置值。
     var wantsOriginalVideo: Bool {
         BearyUploadQuality.current == .original
-            && BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
     }
 
-    /// 接一段视频文件：原图路（Plus＋设置选原图）先直通、不重编码，
-    /// 超 100MB 或直通失败回落 720p 压缩路并 toast；其余一律压缩到
+    /// 接一段视频文件：原图路（设置选原图，人人可用）先直通、不重编码，
+    /// 免费版超 100MB 或直通失败回落 720p 压缩路并 toast（Plus 不限）；其余一律压缩到
     /// 720p H.264 mp4＋首帧封面（后台做，主线程只收结果）；超 60 秒／
     /// 非 HEVC/H.264／无视频轨等失败直接 toast，不静默截断或转码。
     /// 源 tmp 文件处理完即删。
@@ -266,8 +265,9 @@ extension BearyComposerViewController {
                     self.showToast(message: self.videoErrorMessage(error))
                 }
             case .success(let original):
-                if original.fileSize > BearyVideoDiary.maxOriginalBytes {
-                    // 超 100MB 不传原图：回落 720p 压缩路并告诉用户。
+                if !BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser)
+                    && original.fileSize > BearyVideoDiary.maxOriginalBytes {
+                    // 免费版超 100MB 不传原图：回落 720p 压缩路并告诉用户（Plus 不限）。
                     try? FileManager.default.removeItem(at: original.fileURL)
                     self.showToast(message: NSLocalizedString("composer.video.original_too_large", comment: ""))
                     self.compressPickedVideo(url: url)
