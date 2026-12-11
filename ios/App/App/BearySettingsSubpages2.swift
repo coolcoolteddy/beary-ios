@@ -618,7 +618,7 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
 
 // MARK: - 安全页
 
-/// 安全：邮箱验证码登录、登录设备、生物识别锁、Passkey。
+/// 安全：登录设备、生物识别锁、Passkey。
 /// Passkey：添加／列表／删除（2026-12-01 Li 定，服务端已上线）。
 final class BearySecuritySettingsViewController: BearySettingsSubpageViewController {
     /// 子页（登录设备页）的 EdgeDismiss 强持有（transitioningDelegate
@@ -721,17 +721,6 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        let codeTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
-        codeTitle.text = "邮箱验证码登录"
-        let codeTextStack = UIStackView(arrangedSubviews: [codeTitle])
-        codeTextStack.axis = .vertical
-        codeTextStack.spacing = 2
-        codeTextStack.alignment = .fill
-        let codeRow = UIStackView(arrangedSubviews: [codeTextStack])
-        codeRow.translatesAutoresizingMaskIntoConstraints = false
-        codeRow.axis = .horizontal
-        codeRow.spacing = 12
-        codeRow.alignment = .center
         let deviceDetail = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         deviceDetail.text = sessionsCountText
         let deviceTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
@@ -771,7 +760,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         lockRow.axis = .horizontal
         lockRow.spacing = 12
         lockRow.alignment = .center
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [codeRow, deviceRow, lockRow]))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [deviceRow, lockRow]))
 
         // Passkey：添加行＋已绑列表（2026-12-01 Li 定，设置页“添加 Passkey”）。
         var passkeyRows: [UIView] = []
