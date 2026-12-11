@@ -59,15 +59,16 @@ struct BearyOriginalVideo {
 }
 
 enum BearyVideoDiary {
-    /// 单段最长 60 秒（待 Li 定）。
+    /// 免费档时长上限 60 秒（2026-12-11 Li 定统一规则：免费视频须同时满足
+    /// ≤60 秒且 ≤100MB；检查在保存/发布时，不在选视频时拦）。
     static let maxDuration: TimeInterval = 60
     /// 封面 JPEG 长边上限（仿图片缩略图尺寸口径放宽到 1280，见 PR 正文）。
     static let posterMaxSide: CGFloat = 1280
     /// 压缩等待上限：720p 重编码通常数秒内完成，超时按失败处理。
     static let exportTimeout: TimeInterval = 120
-    /// 原图单段上限 100MB（Li 2026-11-30 23:50 定，先按 100MB 上线，用户
-    /// 有需求再走许愿墙提）：1080p 30 帧整段 60 秒能原图，1080p 60 帧刚好
-    /// 卡线、超了回落，4K 基本回落 720p 压缩路。改数只改这一行＋文案一行。
+    /// 免费档大小上限 100MB（2026-12-11 Li 定统一规则：免费视频须同时满足
+    /// ≤60 秒且 ≤100MB，检查在保存/发布时；超了弹提示，不静默回落或压缩）。
+    /// 改数只改这一行＋文案一行。
     static let maxOriginalBytes = 100 * 1024 * 1024
     /// 分片上传单片字节数：5MB（服务端口径：除最后一片外每片不得小于
     /// 5MiB、单片封顶 10MB；part 以原始字节发，单请求 5MB，
@@ -113,7 +114,8 @@ enum BearyVideoDiary {
     /// 位置元数据随压缩剥掉（只留非位置项，与 BearyLivePhoto
     /// videoDataByStrippingLocation 同口径；重编码本身不带 GPS 轨，
     /// 这里再把文件级位置项过滤掉，不把经纬度发上服务端）。
-    /// 超 60 秒／非 HEVC/H.264／无视频轨时直接失败，不静默截断或转码。
+    /// 非 HEVC/H.264／无视频轨时直接失败，不静默截断或转码（时长不在这里拦，
+    /// 免费档统一规则在保存时检查）。
     /// 回调在主线程；成功时 fileURL 在 tmp 目录，调用方须尽快落盘。
     static func compressVideo(sourceURL: URL, completion: @escaping (Result<BearyCompressedVideo, BearyVideoDiaryError>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
@@ -135,10 +137,6 @@ enum BearyVideoDiary {
             let seconds = CMTimeGetSeconds(asset.duration)
             guard seconds.isFinite, seconds > 0 else {
                 DispatchQueue.main.async { completion(.failure(.readFailed)) }
-                return
-            }
-            guard seconds <= maxDuration else {
-                DispatchQueue.main.async { completion(.failure(.tooLong)) }
                 return
             }
             guard let videoTrack = asset.tracks(withMediaType: .video).first else {
@@ -194,9 +192,9 @@ enum BearyVideoDiary {
     /// 原图直通＋封面：源 mov/mp4 → 无损直通（AVAssetExportPresetPassthrough，
     /// 只重封装、不重编码，HEVC 的杜比视界／HLG 增益信息原样保留）＋ 0 秒帧
     /// 封面 JPEG。位置元数据用 compressVideo 同款过滤（只留非位置项）；
-    /// 时长／编码校验与 compressVideo 同款口径，超 60 秒／非 HEVC/H.264／
-    /// 无视频轨直接失败，不静默截断或转码；直通本身失败返回 .prepareFailed，
-    /// 调用方回落 720p。回调在主线程；成功时 fileURL 在 tmp 目录，调用方
+    /// 时长／编码校验与 compressVideo 同款口径，非 HEVC/H.264／无视频轨直接
+    /// 失败，不静默截断或转码（时长不在这里拦，免费档统一规则在保存时检查）；
+    /// 直通本身失败返回 .prepareFailed，调用方回落 720p。回调在主线程；成功时 fileURL 在 tmp 目录，调用方
     /// 须尽快落盘。
     static func prepareOriginal(sourceURL: URL, completion: @escaping (Result<BearyOriginalVideo, BearyVideoDiaryError>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
@@ -218,10 +216,6 @@ enum BearyVideoDiary {
             let seconds = CMTimeGetSeconds(asset.duration)
             guard seconds.isFinite, seconds > 0 else {
                 DispatchQueue.main.async { completion(.failure(.readFailed)) }
-                return
-            }
-            guard seconds <= maxDuration else {
-                DispatchQueue.main.async { completion(.failure(.tooLong)) }
                 return
             }
             guard let videoTrack = asset.tracks(withMediaType: .video).first else {

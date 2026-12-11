@@ -236,10 +236,11 @@ extension BearyComposerViewController {
     }
 
     /// 接一段视频文件：原图路（Plus＋设置选原图）先直通、不重编码，
-    /// 超 100MB 或直通失败回落 720p 压缩路并 toast；其余一律压缩到
-    /// 720p H.264 mp4＋首帧封面（后台做，主线程只收结果）；超 60 秒／
-    /// 非 HEVC/H.264／无视频轨等失败直接 toast，不静默截断或转码。
-    /// 源 tmp 文件处理完即删。
+    /// 直通失败回落 720p 压缩路并 toast；超 100MB 不在这里拦（原图直接
+    /// 进编辑器，免费档统一规则在保存/发布时检查、弹提示，2026-12-11
+    /// Li 定）；其余一律压缩到 720p H.264 mp4＋首帧封面（后台做，主线程
+    /// 只收结果）；非 HEVC/H.264／无视频轨等失败直接 toast，不静默截断
+    /// 或转码。源 tmp 文件处理完即删。
     func handleVideoFile(url: URL) {
         guard videoItem == nil else {
             try? FileManager.default.removeItem(at: url)
@@ -266,14 +267,9 @@ extension BearyComposerViewController {
                     self.showToast(message: self.videoErrorMessage(error))
                 }
             case .success(let original):
-                if original.fileSize > BearyVideoDiary.maxOriginalBytes {
-                    // 超 100MB 不传原图：回落 720p 压缩路并告诉用户。
-                    try? FileManager.default.removeItem(at: original.fileURL)
-                    self.showToast(message: NSLocalizedString("composer.video.original_too_large", comment: ""))
-                    self.compressPickedVideo(url: url)
-                } else {
-                    self.finishPickedOriginalVideo(original: original, sourceURL: url)
-                }
+                // 大小不在选视频时拦：原图直接进编辑器，免费档统一规则
+                // （≤60 秒且 ≤100MB）在保存/发布时检查、弹提示（2026-12-11 Li 定）。
+                self.finishPickedOriginalVideo(original: original, sourceURL: url)
             }
         }
     }
