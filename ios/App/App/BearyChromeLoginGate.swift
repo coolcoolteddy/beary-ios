@@ -127,6 +127,11 @@ extension BearyChromeViewController {
         // C2：设置页通用组内「使用指南」行 → 教程重播页（原齿轮菜单项迁移）。
         vc.onShowTutorial = { [weak self] in self?.presentOnboarding(mode: .replay) }
         vc.onAccountDeleted = { [weak self, weak vc] in
+            // 注销清本机该账号数据（审计 C8-5）：须在 signOutLocally
+            // 清掉 currentUser 之前拿到账号 id。
+            if let accountId = SessionManager.shared.currentUser?.id {
+                SessionManager.shared.clearLocalDataForDeletedAccount(accountId: accountId)
+            }
             SessionManager.shared.clearLocalCookies()
             SessionManager.shared.signOutLocally()
             vc?.dismiss(animated: BearyMotion.animated(true)) {
