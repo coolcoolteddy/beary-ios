@@ -155,7 +155,7 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 引导页弹出（v3 四页版）：引导 UI 在 BearyOnboardingViewController.swift
+    /// 引导页弹出（v3 三页版）：引导 UI 在 BearyOnboardingViewController.swift
     /// 内定义；容器只负责全屏模态弹出与三个回调的接线。seen 标记归属（审计登录
     /// 杂项复核结论，2026-11-02）：闭包已设置时 VC 不写 seen、不 dismiss，全部由
     /// 容器负责——下方三个回调（compose / browse / login）与
