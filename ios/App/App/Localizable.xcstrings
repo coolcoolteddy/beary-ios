@@ -400,4 +400,5 @@
 "collections.row_accessibility_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%@, %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"%@，%@"}}}},
 "attachment.delete.accessibility_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Delete %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"删除%@"}}}},
 "attachment.preview.accessibility_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Preview attachment %@, %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"预览附件%@，%@"}}}},
-"detail.image.accessibility_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Photo %d"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"第%d张图片"}}}}},"version":"1.0"}
+"detail.image.accessibility_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Photo %d"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"第%d张图片"}}}},
+"snapshot_list.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Snapshots"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"快照"}}}}},"version":"1.0"}

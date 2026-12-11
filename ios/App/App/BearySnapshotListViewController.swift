@@ -59,7 +59,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         view.layer.masksToBounds = true
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = "云端快照"
+        titleLabel.text = NSLocalizedString("snapshot_list.title", comment: "")
         titleLabel.font = BearyDynamicType.smallActionFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
