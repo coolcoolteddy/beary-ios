@@ -53,7 +53,7 @@ jobs:
         run: |
           DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
           echo "Using simulator device: $DEVICE"
-          xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test
+          xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" -derivedDataPath build CODE_SIGNING_ALLOWED=NO test
 
   # 打包解耦（2026-12-08 Li 定，按 dsh 三步走）：sideload 不再每个 main commit 都打，
   # 改每天 22:00 定时一次＋workflow_dispatch 按需打（发版时手动打）。main CI 只剩
@@ -145,7 +145,7 @@ jobs:
             DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
           fi
           echo "Using simulator device: $DEVICE"
-          xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" -derivedDataPath build-screenshots -resultBundlePath build-screenshots/BearyScreenshotTests.xcresult CODE_SIGNING_ALLOWED=NO test
+          xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" -derivedDataPath build -resultBundlePath build-screenshots/BearyScreenshotTests.xcresult CODE_SIGNING_ALLOWED=NO test
 
       # 导出步（r7 教训）：截图只以 XCTAttachment 附在 xcresult 里，
       # 测试写 SCREENSHOT_OUTPUT_DIR 基本写不出去（UI 测试跑在模拟器内
