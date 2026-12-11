@@ -23,8 +23,17 @@ extension BearyDetailViewController {
         commentsEmptyLabel.font = BearyDynamicType.secondaryFont()
         commentsEmptyLabel.textColor = BearyColors.gray
         commentsEmptyLabel.text = NSLocalizedString("detail.comments.empty", comment: "")
+        commentsRetryButton.translatesAutoresizingMaskIntoConstraints = false
+        commentsRetryButton.setTitle(NSLocalizedString("profile.modules.load_failed_retry", comment: ""), for: .normal)
+        commentsRetryButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        commentsRetryButton.setTitleColor(BearyColors.gray, for: .normal)
+        commentsRetryButton.contentHorizontalAlignment = .leading
+        commentsRetryButton.isHidden = true
+        commentsRetryButton.addTarget(self, action: #selector(commentsRetryTapped), for: .touchUpInside)
+        commentsRetryButton.bearyAddPressFeedback()
         commentsSectionStack.addArrangedSubview(commentsTitleLabel)
         commentsSectionStack.addArrangedSubview(commentsEmptyLabel)
+        commentsSectionStack.addArrangedSubview(commentsRetryButton)
         commentsSectionStack.addArrangedSubview(commentsListStack)
         // 评论区与日记间的分割线：回应行与评论标题之间，App 标准 line 色、1pt。
         commentSectionDividerView.translatesAutoresizingMaskIntoConstraints = false
@@ -210,10 +219,14 @@ extension BearyDetailViewController {
             guard let self = self else { return }
             switch result {
             case .success(let resp):
+                self.commentsLoadFailed = false
                 self.comments = resp.notes ?? []
                 self.renderComments()
             case .failure:
-                BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+                // 失败亮常驻重试行替代空态，不再只 toast 一次就装作没评论；
+                // commentsLoadedKey 已写入防自动重拉，重试走重试行点按。
+                self.commentsLoadFailed = true
+                self.renderComments()
             }
         }
     }
@@ -227,7 +240,15 @@ extension BearyDetailViewController {
             commentsListStack.addArrangedSubview(makeCommentRow(note: note))
         }
         commentsListStack.isHidden = comments.isEmpty
-        commentsEmptyLabel.isHidden = !comments.isEmpty
+        commentsEmptyLabel.isHidden = !comments.isEmpty || commentsLoadFailed
+        commentsRetryButton.isHidden = !commentsLoadFailed
+    }
+
+    @objc func commentsRetryTapped() {
+        guard let entryId = entry.id else { return }
+        commentsLoadFailed = false
+        renderComments()
+        loadComments(entryId: entryId)
     }
 
     /// 评论配图 URL：优先服务端回包的签名链接（image_url／thumb_url，23–24 小时有效），
@@ -434,6 +455,17 @@ extension BearyDetailViewController {
                 self.commentLocalImages.removeValue(forKey: temp.id)
                 self.comments.removeAll(where: { $0.id == temp.id })
                 self.renderComments()
+                // 原文与待发图还回输入条（与配图上传失败同口径），长评论不用重打；
+                // 用户已在写新一条时不覆盖新输入。
+                if (self.commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.commentInputTextView.text = text
+                }
+                if self.commentPendingImage == nil, let localImage {
+                    self.commentPendingImage = localImage
+                    self.updateCommentImagePreview()
+                }
+                self.updateCommentSendButton()
+                self.updateCommentInputHeight()
                 BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
             }
         }

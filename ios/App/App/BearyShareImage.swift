@@ -232,6 +232,25 @@ enum BearyShareImageRenderer {
         }
     }
 
+    /// 照片区应进图里却不在缓存里的张数（与 photoImages 同口径过滤）：
+    /// 开关页点分享前据此提示，不许未缓存照片悄悄缺席。
+    static func missingPhotoCount(for entry: Entry) -> Int {
+        let contentWidth = BearyShareImageMetrics.canvasWidth - BearyShareImageMetrics.horizontalMargin * 2
+        let keys = (entry.images ?? []).filter {
+            !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false
+        }
+        var missing = 0
+        for key in keys.prefix(BearyShareImageMetrics.maxPhotos) {
+            if BearySampleDiaries.bundledImage(forKey: key) != nil { continue }
+            guard let url = BearyImageURLs.imageURL(key: key, thumb: false) else { missing += 1; continue }
+            if BearyImageLoader.shared.cachedImageIncludingDisk(
+                url: url, downsampleToWidth: contentWidth * BearyShareImageMetrics.renderScale) == nil {
+                missing += 1
+            }
+        }
+        return missing
+    }
+
     /// 照片取图：示例日记走 bundle 图，其余只取缓存里已有的（不走网络）；
     /// 内联图（已插进正文／标题里播）不进照片区，空 key 跳过，最多 9 张。
     private static func photoImages(for entry: Entry, contentWidth: CGFloat) -> [UIImage] {
@@ -265,6 +284,8 @@ final class BearyShareImageOptionsViewController: UIViewController {
     private let dateString: String?
     private var options = BearyShareImageOptions()
     private var isRendering = false
+    /// 缺图已提示过一次：再点分享即按缺图版继续，不把用户堵死在开关页。
+    private var missingPhotosWarned = false
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
@@ -479,6 +500,14 @@ final class BearyShareImageOptionsViewController: UIViewController {
     /// 渲染失败 toast（用现成图片保存失败文案，不新增 key）。
     @objc private func shareTapped() {
         guard !isRendering else { return }
+        // 未缓存照片不进分享图：先提示缺几张，再点一次才按缺图版分享，
+        // 不许分享出去才发现少图。
+        let missing = BearyShareImageRenderer.missingPhotoCount(for: entry)
+        if missing > 0, !missingPhotosWarned {
+            missingPhotosWarned = true
+            BearyToast.show(in: view, message: String(format: NSLocalizedString("share_image.missing_photos_warning", comment: ""), missing))
+            return
+        }
         isRendering = true
         shareButton.isEnabled = false
         let entry = self.entry
