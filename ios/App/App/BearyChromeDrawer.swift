@@ -1,11 +1,43 @@
 import UIKit
 
 // O-2 拆分：时间线左滑抽屉（自 SceneDelegate.swift 纯搬移，零行为变化）
+// 2026-12-11 新形态（Li 定，按预览 v5 第 2 项）：抽屉压在时间线下面，
+// 时间线右滑露出抽屉、无遮罩；左滑或点时间线收回。抽屉视图沉在内容下面，
+// 面板静止不动，进度由宿主把内容（顶栏＋各页）右移面板宽来呈现。
+
+/// 抽屉新形态度量（与 BearyTimelineDrawerViewController 侧同值，见该文件）。
+private enum BearyChromeDrawerMetrics {
+    /// 抽屉与内容交界的柔影宽（pt）。
+    static let edgeShadowWidth: CGFloat = 16
+    /// 交界柔影最深 alpha（内容左缘处，向左淡出）。
+    static let edgeShadowAlpha: CGFloat = 0.12
+    /// 柔影渐变层高（横向渐变与高度无关，取远大于任何屏幕的值，免得旋转重算）。
+    static let edgeShadowGradientHeight: CGFloat = 3000
+}
 
 extension BearyChromeViewController {
 
+    /// 抽屉滑出的内容位移（面板宽 × 进度）。
+    var drawerSlideOffsetX: CGFloat {
+        (timelineDrawerVC?.drawerWidth ?? 0) * drawerSlideProgress
+    }
+
+    /// 内容 transform：抽屉进度（X）与顶栏显隐（Y）叠加。setHeaderVisible
+    /// 与抽屉进度都走这里，免得各自直写 transform 互相盖掉。
+    func applyChromeContentTransforms() {
+        let dx = drawerSlideOffsetX
+        if let top = topGlass {
+            top.transform = chromeTopBarTransform()
+        }
+        for child in children where child !== timelineDrawerVC {
+            child.view.transform = CGAffineTransform(translationX: dx, y: 0)
+        }
+        drawerEdgeShadowView?.transform = CGAffineTransform(translationX: dx, y: 0)
+        drawerEdgeShadowView?.alpha = drawerSlideProgress
+    }
+
     /// 装抽屉 child VC 并挂左边缘手势（buildChrome 末尾调一次）。
-    /// 视图挂 Chrome 最前（见 bringChromeToFront）；关着时视图 hidden，不挡触摸。
+    /// 抽屉视图沉在内容下面（见 bringChromeToFront）；关着时视图 hidden，不挡触摸。
     func installTimelineDrawerIfNeeded() {
         guard timelineDrawerVC == nil else { return }
         let drawer = BearyTimelineDrawerViewController()
@@ -19,7 +51,18 @@ extension BearyChromeViewController {
             drawer.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         drawer.didMove(toParent: self)
+        // 抽屉在内容下面：视图沉底（bringChromeToFront 里同样沉底，页切换不翻上来）。
+        view.sendSubviewToBack(drawer.view)
+        // 抽屉与内容交界的柔影：贴内容左缘，随内容平移；关着时 alpha 0。
+        let shadow = makeDrawerEdgeShadowView()
+        view.insertSubview(shadow, aboveSubview: drawer.view)
+        drawerEdgeShadowView = shadow
         drawer.onOpenStateChanged = { [weak self] _ in self?.updateTabSelection() }
+        drawer.onProgressChanged = { [weak self] progress in
+            self?.drawerSlideProgress = progress
+            self?.drawerCloseTap?.isEnabled = progress > 0
+            self?.applyChromeContentTransforms()
+        }
         drawer.onOpenTrash = { [weak self] in self?.presentTrash() }
         drawer.onOpenCollections = { [weak self] in self?.presentCollections() }
         drawer.onOpenFavorites = { [weak self] in self?.presentFavorites() }
@@ -32,7 +75,52 @@ extension BearyChromeViewController {
         edgePan.delegate = self
         view.addGestureRecognizer(edgePan)
         drawerEdgePan = edgePan
+        // 内容左滑收抽屉（抽屉开着时才放行；与时间线表竖滑的仲裁见
+        // wireDrawerClosePanPriority，表竖滑时收抽屉手势先败）。
+        let closePan = UIPanGestureRecognizer(target: self, action: #selector(handleDrawerClosePan(_:)))
+        closePan.delegate = self
+        view.addGestureRecognizer(closePan)
+        drawerClosePan = closePan
+        // 点时间线收抽屉（只在抽屉开着时启用，点按不落到底层控件）。
+        let closeTap = UITapGestureRecognizer(target: self, action: #selector(didTapDrawerContent))
+        closeTap.delegate = self
+        closeTap.isEnabled = false
+        view.addGestureRecognizer(closeTap)
+        drawerCloseTap = closeTap
         updateTabSelection()
+    }
+
+    /// 交界柔影：左清右深的横向渐变，贴内容左缘；平时藏在屏左外、alpha 0。
+    private func makeDrawerEdgeShadowView() -> UIView {
+        let shadow = UIView()
+        shadow.translatesAutoresizingMaskIntoConstraints = false
+        shadow.isUserInteractionEnabled = false
+        shadow.alpha = 0
+        let gradient = CAGradientLayer()
+        gradient.colors = [
+            UIColor.clear.cgColor,
+            UIColor.black.withAlphaComponent(BearyChromeDrawerMetrics.edgeShadowAlpha).cgColor,
+        ]
+        gradient.startPoint = CGPoint(x: 0, y: 0.5)
+        gradient.endPoint = CGPoint(x: 1, y: 0.5)
+        gradient.frame = CGRect(x: 0, y: 0, width: BearyChromeDrawerMetrics.edgeShadowWidth, height: BearyChromeDrawerMetrics.edgeShadowGradientHeight)
+        shadow.layer.addSublayer(gradient)
+        NSLayoutConstraint.activate([
+            shadow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: -BearyChromeDrawerMetrics.edgeShadowWidth),
+            shadow.widthAnchor.constraint(equalToConstant: BearyChromeDrawerMetrics.edgeShadowWidth),
+            shadow.topAnchor.constraint(equalTo: view.topAnchor),
+            shadow.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        return shadow
+    }
+
+    /// 内容左滑收抽屉时，时间线表的竖滑手势须等收抽屉手势先败——否则表
+    /// 先认出手势，内容上的左滑永远抢不过表。只在抽屉打开入口（左缘手势
+    /// ／菜单钮）调一次即可；表重建后下一次打开入口再接一次。
+    func wireDrawerClosePanPriority() {
+        guard let closePan = drawerClosePan,
+              let tablePan = timelineVC?.tableView.panGestureRecognizer else { return }
+        tablePan.require(toFail: closePan)
     }
 
     /// 顶栏菜单钮：开／关抽屉（只在时间线页显示，见 updateTabSelection）。
@@ -41,6 +129,7 @@ extension BearyChromeViewController {
         if drawer.isOpen {
             drawer.close(animated: true)
         } else {
+            wireDrawerClosePanPriority()
             drawer.open(animated: true)
         }
     }
@@ -50,12 +139,12 @@ extension BearyChromeViewController {
     /// 只在 modal 里起手，两边不同时生效）。打开中途：模态页已开时
     /// drawerEdgePan 仍在，但 present 覆写已在开页前收抽屉，抽屉此刻是关的；
     /// modal 盖在上面时手指碰不到 Chrome 的左缘，手势实收不到事件。
-    /// 另有两层兜底：手势 delegate 只放行时间线页；打开后 open() 仍会把
-    /// 未 present 完的流程挡在抽屉后面（抽屉视图在最前）。
+    /// 另有兜底：手势 delegate 只放行时间线页。
     @objc func handleDrawerEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
         guard let drawer = timelineDrawerVC else { return }
         switch pan.state {
         case .began:
+            wireDrawerClosePanPriority()
             drawer.beginInteractiveOpen()
         case .changed:
             drawer.updateInteractiveOpen(translationX: pan.translation(in: view).x)
@@ -64,5 +153,27 @@ extension BearyChromeViewController {
         default:
             break
         }
+    }
+
+    /// 内容左滑收抽屉（1:1 跟手；滑回超 1/3 或向左一甩即关，不够弹回打开态）。
+    /// 位移取 Chrome view 坐标系，与抽屉视图同尺寸同原点，数值可直接用。
+    @objc func handleDrawerClosePan(_ pan: UIPanGestureRecognizer) {
+        guard let drawer = timelineDrawerVC else { return }
+        switch pan.state {
+        case .began:
+            drawer.beginInteractiveClose()
+        case .changed:
+            drawer.updateInteractiveClose(translationX: pan.translation(in: view).x)
+        case .ended, .cancelled, .failed:
+            drawer.updateInteractiveClose(translationX: pan.translation(in: view).x)
+            drawer.finishInteractiveClose(velocity: pan.velocity(in: view).x)
+        default:
+            break
+        }
+    }
+
+    /// 点时间线收抽屉（点按不落到底层控件，见 closeTap 的放行条件）。
+    @objc func didTapDrawerContent() {
+        timelineDrawerVC?.close(animated: true)
     }
 }

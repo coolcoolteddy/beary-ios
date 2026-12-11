@@ -11,6 +11,21 @@ extension BearyChromeViewController: UIGestureRecognizerDelegate {
         if gestureRecognizer === drawerEdgePan {
             return currentPage == .timeline
         }
+        if gestureRecognizer === drawerClosePan {
+            // 内容左滑收抽屉：只在抽屉开着、时间线页、触点落在内容上（面板
+            // 区域的左滑由面板自己的手势接）、且左滑横向主导时放行；竖滑留给时间线表。
+            guard let drawer = timelineDrawerVC, drawer.isOpen, currentPage == .timeline else { return false }
+            guard gestureRecognizer.location(in: view).x >= drawer.drawerWidth else { return false }
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let translation = pan.translation(in: view)
+            return translation.x < 0 && abs(translation.x) > abs(translation.y)
+        }
+        if gestureRecognizer === drawerCloseTap {
+            // 点时间线收抽屉：只在抽屉开着、时间线页、触点落在内容上时放行；
+            // 面板区域的点按留给抽屉行。
+            guard let drawer = timelineDrawerVC, drawer.isOpen, currentPage == .timeline else { return false }
+            return gestureRecognizer.location(in: view).x >= drawer.drawerWidth
+        }
         return true
     }
 }

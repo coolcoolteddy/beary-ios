@@ -510,6 +510,14 @@ final class BearyChromeViewController: UIViewController {
     var drawerMenuButton: UIButton?
     /// 左边缘右滑开抽屉的手势（只认左缘起手，不抢卡片右滑与日历手势）。
     var drawerEdgePan: UIScreenEdgePanGestureRecognizer?
+    /// 抽屉滑出进度（0 关 → 1 开，宿主据此平移内容；见 BearyChromeDrawer）。
+    var drawerSlideProgress: CGFloat = 0
+    /// 内容左滑收抽屉的手势（抽屉开着时才放行，见 BearyChromeDelegates）。
+    var drawerClosePan: UIPanGestureRecognizer?
+    /// 点时间线收抽屉的手势（只在抽屉开着时启用）。
+    var drawerCloseTap: UITapGestureRecognizer?
+    /// 抽屉与内容交界的柔影（贴内容左缘，随内容平移；关着时 alpha 0）。
+    var drawerEdgeShadowView: UIView?
     /// 文字启动图 veil（v3 接线，取代旧熊图 veil）：系统 LaunchScreen.storyboard
     /// 本身已是纯色空白（文件保留、无熊无字，见 Base.lproj/LaunchScreen.storyboard），
     /// 侧载覆盖安装时 iOS 常缓存旧启动图、且冷启动快时一闪而过，App 内 veil 作保底：

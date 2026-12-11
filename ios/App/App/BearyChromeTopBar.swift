@@ -564,8 +564,8 @@ extension BearyChromeViewController {
         if let blur = bottomBlurView { view.bringSubviewToFront(blur) }
         if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
         if let fab = composeFabButton { view.bringSubviewToFront(fab) }
-        // 时间线抽屉在最上层（盖住页与顶栏；关着时视图 hidden，不挡触摸）。
-        if let drawerView = timelineDrawerVC?.view { view.bringSubviewToFront(drawerView) }
+        // 时间线抽屉在最下层（压在内容下面；关着时视图 hidden，不挡触摸）。
+        if let drawerView = timelineDrawerVC?.view { view.sendSubviewToBack(drawerView) }
     }
 
     /// M21：顶栏钮登录态显隐走 alpha 动画（减动效直设终值）；状态未变时不重播。
@@ -648,6 +648,17 @@ extension BearyChromeViewController {
         }
     }
 
+    /// 顶栏最终 transform：抽屉滑出的 X 位移 ＋ 顶栏收起的 Y 上移，两者叠加
+    /// （抽屉新形态 2026-12-11：内容右滑时顶栏跟着右移；setHeaderVisible
+    /// 与抽屉进度都走这里拼，不再各自直写 transform，免得互相盖掉）。
+    func chromeTopBarTransform() -> CGAffineTransform {
+        // 上移量取顶栏自身当前高度（布局后即安全区顶 + 60）；未布局时
+        // bounds 仍为 buildChrome 初值 60，退回安全区顶 + 60 换算。
+        let height = topGlass?.bounds.height ?? 0
+        let hideOffset: CGFloat = height > 0 ? height : view.safeAreaInsets.top + 60
+        return CGAffineTransform(translationX: drawerSlideOffsetX, y: headerVisible ? 0 : -hideOffset)
+    }
+
     /// 22(b) Plan A：header 只在时间线出现（调用点不变：showPage 只在时间线传 true，
     /// setBarsVisible 的 headerTarget 同样只在首页为真），显隐只改顶栏自身的
     /// transform + alpha——显示 = 位移归零 + alpha 1，收起 = 整块上移自身高度 +
@@ -660,18 +671,14 @@ extension BearyChromeViewController {
     /// 真机须复核首访他页顶距是否在交叉淡入内干净收敛（见提交说明）。
     func setHeaderVisible(_ visible: Bool, animated: Bool) {
         headerVisible = visible
-        // 上移量取顶栏自身当前高度（布局后即安全区顶 + 60）；未布局时
-        // bounds 仍为 buildChrome 初值 60，退回安全区顶 + 60 换算。
-        let hideOffset = topGlass.bounds.height > 0 ? topGlass.bounds.height : view.safeAreaInsets.top + 60
-        let targetTransform = visible ? CGAffineTransform.identity : CGAffineTransform(translationX: 0, y: -hideOffset)
         topGlass.isUserInteractionEnabled = visible
         if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
-                self.topGlass.transform = targetTransform
+                self.applyChromeContentTransforms()
                 self.topGlass.alpha = visible ? 1 : 0
             })
         } else {
-            topGlass.transform = targetTransform
+            applyChromeContentTransforms()
             topGlass.alpha = visible ? 1 : 0
         }
         // 开发者模式横幅：跟顶栏显隐走（显示时贴顶栏下方，收起时贴安全区顶）。
