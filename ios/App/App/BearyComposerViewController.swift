@@ -572,12 +572,19 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 宿主＋key 签名短路，重复调不重建。
     var bodyGIFOverlay = BearyInlineGIFOverlay()
     var headlineGIFOverlay = BearyInlineGIFOverlay()
+    /// 编辑器心情表情覆盖层：[mood:] 附件只画静态图，Lottie 动画靠
+    /// 覆盖层贴 BearyEmoteView 播（小熊/节日同款，与 GIF overlay 同机制）。
+    var bodyMoodOverlay = BearyInlineMoodOverlay()
+    var headlineMoodOverlay = BearyInlineMoodOverlay()
 
     /// 正文／标题 GIF 覆盖层刷新：打字、回填、换字号、布局落位后调；
     /// 附件矩形变化时重算、删记号时清掉覆盖视图、滚出屏的切首帧。
     func refreshEditorGIFOverlays() {
         bodyGIFOverlay.attach(to: textView, gifKeys: inlineGifKeys)
         headlineGIFOverlay.attach(to: headlineField, gifKeys: inlineGifKeys)
+        let dark = traitCollection.userInterfaceStyle == .dark
+        bodyMoodOverlay.attach(to: textView, dark: dark)
+        headlineMoodOverlay.attach(to: headlineField, dark: dark)
     }
     /// 相册 GIF 选择器在途标记：picker 回调到时凭它分流进 GIF 路
     /// （见 picker 代理开头的 gifPickerActive 判断）；置位放在 present
@@ -1321,6 +1328,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // GIF 覆盖层：宽变（旋转/分屏/居中列切换）后附件位置重算。
         bodyGIFOverlay.update()
         headlineGIFOverlay.update()
+        bodyMoodOverlay.update()
+        headlineMoodOverlay.update()
         // 引用面板行正文 GIF 跟帧刷新（行宽落位后算附件矩形，签名未变时内部短路）。
         for overlay in quotePanelRowGIFOverlays.values { overlay.update() }
     }
@@ -1341,6 +1350,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // GIF 覆盖层：页面回来时恢复播（viewWillDisappear 暂停过才有效）。
         bodyGIFOverlay.setVisible(true)
         headlineGIFOverlay.setVisible(true)
+        bodyMoodOverlay.setVisible(true)
+        headlineMoodOverlay.setVisible(true)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -1352,6 +1363,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // GIF 覆盖层：页面真走时停播（被 modal 盖住时不停）。
             bodyGIFOverlay.setVisible(false)
             headlineGIFOverlay.setVisible(false)
+            bodyMoodOverlay.setVisible(false)
+            headlineMoodOverlay.setVisible(false)
         }
         // draftTimer 是 0.4s 一次性防抖，到点自释，不在这里失效（否则会丢
         // 一笔待保存的草稿）；deinit 仍保留作兜底。

@@ -51,6 +51,7 @@ extension BearyComposerViewController {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === textView else { return }
         bodyGIFOverlay.updateVisibility()
+        bodyMoodOverlay.updateVisibility()
     }
 
     /// 已落字正文：全文去掉拼音组合串（marked range）后的部分。只作快照读取，
