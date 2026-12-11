@@ -25,8 +25,6 @@ struct BearySettingsSyncEntry: Equatable {
 //     appconfig（服务端下发）、私信未读提醒开关（私信已随本地版删除）。
 enum BearySettingsSyncKeys {
     static let syncable: Set<String> = [
-        "beary_data_saver_enabled",
-        "beary_hires_image_policy",
         "beary_upload_quality",
         "beary_live_photo_autoplay_enabled",
         "beary_auto_fetch_location_enabled",

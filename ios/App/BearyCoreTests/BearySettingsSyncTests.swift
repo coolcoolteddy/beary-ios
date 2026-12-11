@@ -8,7 +8,7 @@ final class BearySettingsSyncTests: XCTestCase {
         BearySettingsSyncEntry(key: key, value: value, updatedAtMs: at)
     }
 
-    private let saverKey = "beary_data_saver_enabled"
+    private let autoplayKey = "beary_live_photo_autoplay_enabled"
     private let qualityKey = "beary_upload_quality"
     private let languageKey = "beary_app_language"
     private let searchArchivedKey = "beary_search_archived_enabled"
@@ -26,9 +26,9 @@ final class BearySettingsSyncTests: XCTestCase {
 
     func testRemoteNewerApplies() {
         let plan = BearySettingsSyncMerge.plan(
-            local: [entry(saverKey, "false", 100)],
-            remote: [entry(saverKey, "true", 200)])
-        XCTAssertEqual(plan.toApply, [entry(saverKey, "true", 200)])
+            local: [entry(autoplayKey, "false", 100)],
+            remote: [entry(autoplayKey, "true", 200)])
+        XCTAssertEqual(plan.toApply, [entry(autoplayKey, "true", 200)])
         XCTAssertTrue(plan.toUpload.isEmpty)
     }
 
@@ -50,17 +50,17 @@ final class BearySettingsSyncTests: XCTestCase {
 
     func testEqualTimestampSameValueNoop() {
         let plan = BearySettingsSyncMerge.plan(
-            local: [entry(saverKey, "true", 100)],
-            remote: [entry(saverKey, "true", 100)])
+            local: [entry(autoplayKey, "true", 100)],
+            remote: [entry(autoplayKey, "true", 100)])
         XCTAssertTrue(plan.toApply.isEmpty)
         XCTAssertTrue(plan.toUpload.isEmpty)
     }
 
     func testLocalOnlyUploads() {
         let plan = BearySettingsSyncMerge.plan(
-            local: [entry(saverKey, "true", 100)],
+            local: [entry(autoplayKey, "true", 100)],
             remote: [])
-        XCTAssertEqual(plan.toUpload, [entry(saverKey, "true", 100)])
+        XCTAssertEqual(plan.toUpload, [entry(autoplayKey, "true", 100)])
         XCTAssertTrue(plan.toApply.isEmpty)
     }
 
@@ -76,17 +76,17 @@ final class BearySettingsSyncTests: XCTestCase {
         // 本地从未同步过（updatedAtMs == 0）：远端有值即采用远端，
         // 不拿本地默认值去盖别的设备上特意改过的值。
         let plan = BearySettingsSyncMerge.plan(
-            local: [entry(saverKey, "false", 0)],
-            remote: [entry(saverKey, "true", 100)])
-        XCTAssertEqual(plan.toApply, [entry(saverKey, "true", 100)])
+            local: [entry(autoplayKey, "false", 0)],
+            remote: [entry(autoplayKey, "true", 100)])
+        XCTAssertEqual(plan.toApply, [entry(autoplayKey, "true", 100)])
         XCTAssertTrue(plan.toUpload.isEmpty)
     }
 
     func testUnstampedLocalWithoutRemoteUploads() {
         let plan = BearySettingsSyncMerge.plan(
-            local: [entry(saverKey, "false", 0)],
+            local: [entry(autoplayKey, "false", 0)],
             remote: [])
-        XCTAssertEqual(plan.toUpload, [entry(saverKey, "false", 0)])
+        XCTAssertEqual(plan.toUpload, [entry(autoplayKey, "false", 0)])
         XCTAssertTrue(plan.toApply.isEmpty)
     }
 
@@ -101,16 +101,16 @@ final class BearySettingsSyncTests: XCTestCase {
     func testMixedPlanSplitsPerKey() {
         let plan = BearySettingsSyncMerge.plan(
             local: [
-                entry(saverKey, "true", 300),
+                entry(autoplayKey, "true", 300),
                 entry(qualityKey, "compressed", 100),
                 entry(languageKey, "system", 100),
             ],
             remote: [
-                entry(saverKey, "false", 100),
+                entry(autoplayKey, "false", 100),
                 entry(qualityKey, "original", 200),
                 entry(languageKey, "system", 100),
             ])
-        XCTAssertEqual(plan.toUpload, [entry(saverKey, "true", 300)])
+        XCTAssertEqual(plan.toUpload, [entry(autoplayKey, "true", 300)])
         XCTAssertEqual(plan.toApply, [entry(qualityKey, "original", 200)])
     }
 

@@ -168,14 +168,6 @@ final class BearySettingsSync {
     @discardableResult
     private static func applyLocal(_ entry: BearySettingsSyncEntry) -> Bool {
         switch entry.key {
-        case "beary_data_saver_enabled":
-            guard let enabled = boolValue(entry.value) else { return false }
-            BearyDataSaver.setEnabled(enabled)
-            return true
-        case "beary_hires_image_policy":
-            guard let value = BearyHiResImagePolicy(rawValue: entry.value) else { return false }
-            BearyHiResImagePolicy.setCurrent(value)
-            return true
         case "beary_upload_quality":
             guard let value = BearyUploadQuality(rawValue: entry.value) else { return false }
             BearyUploadQuality.setCurrent(value)
@@ -242,8 +234,6 @@ final class BearySettingsSync {
     private static func localSnapshot() -> [BearySettingsSyncEntry] {
         let meta = UserDefaults.standard.dictionary(forKey: metaDefaultsKey) as? [String: Double] ?? [:]
         let values: [(key: String, value: String)] = [
-            ("beary_data_saver_enabled", BearyDataSaver.isEnabled ? "true" : "false"),
-            ("beary_hires_image_policy", BearyHiResImagePolicy.current.rawValue),
             ("beary_upload_quality", BearyUploadQuality.current.rawValue),
             ("beary_live_photo_autoplay_enabled", BearyLivePhotoAutoplay.isEnabled ? "true" : "false"),
             ("beary_auto_fetch_location_enabled", BearyAutoFetch.isLocationEnabled ? "true" : "false"),

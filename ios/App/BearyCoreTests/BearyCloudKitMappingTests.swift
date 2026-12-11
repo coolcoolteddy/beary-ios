@@ -303,11 +303,9 @@ final class BearyCloudKitMappingTests: XCTestCase {
     // MARK: - Setting
 
     func testSettingRoundTripAllWhitelistedKeys() {
-        // The 11 keys the app syncs today (PLAN §二.5; beary_image_layout
+        // The 9 keys the app syncs today (PLAN §二.5; beary_image_layout
         // waits for #3108 and is not in this list).
         let keys = [
-            "beary_data_saver_enabled",
-            "beary_hires_image_policy",
             "beary_upload_quality",
             "beary_live_photo_autoplay_enabled",
             "beary_auto_fetch_location_enabled",

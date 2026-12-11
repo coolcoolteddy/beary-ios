@@ -172,9 +172,6 @@ final class BearyImagePrefetcher {
     ///（无可见行时传 -1，即从头预热）；viewerId 为当前登录用户 id，
     ///游客传 nil（此时只预热公开篇）。
     func prefetch(entries: [Entry], lastVisibleIndex: Int, viewerId: Int?) {
-        // 流量节省程序开时不预加载后面的图片（只加载当前可见内容，
-        // 滑到哪加载到哪，不提前拉原图）。
-        guard !BearyDataSaver.isEnabled else { return }
         ensureMonitor()
         let budget = currentBudget()
         guard budget.maxURLs > 0 else {

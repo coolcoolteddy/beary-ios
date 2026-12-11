@@ -139,10 +139,9 @@ extension BearyEntryImageViewerViewController {
         updateLoadingSpinner()
     }
 
-    /// 灯箱取图口径：高画质图片设为「关闭」时只取缩略图，点开也不拉原图；
-    /// 其余档位（包括弱网）点开仍拉原图（与 #2825 口径一致）。
+    /// 灯箱取图口径：点开大图拉原图（弱网也拉，与 #2825 口径一致）。
     func viewerImageURL(key: String) -> URL? {
-        BearyImageURLs.imageURL(key: key, thumb: BearyHiResImagePolicy.current == .off)
+        BearyImageURLs.imageURL(key: key, thumb: false)
     }
 
     /// E-G3 相邻图预取：前后各一张（回绕也算相邻，与本页循环翻页一致），
@@ -181,8 +180,6 @@ extension BearyEntryImageViewerViewController {
     /// 回包丢弃且不拉低 zoomHiResWidth 水位，画面不再重新变糊。
     func maybeUpgradeZoomResolution() {
         guard scale > 1, localImages.isEmpty, currentIndex >= 0, currentIndex < imageKeys.count else { return }
-        // 高画质图片设为「关闭」时不拉原图：缩放升级也不拉（缩略图已是最高档）。
-        guard BearyHiResImagePolicy.current != .off else { return }
         let key = imageKeys[currentIndex]
         let baseWidth = pageWidthValue() * UIScreen.main.scale
         let targetWidth = min(baseWidth * scale, 3072)
