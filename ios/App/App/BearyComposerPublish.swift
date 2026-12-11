@@ -653,9 +653,10 @@ extension BearyComposerViewController {
             return
         }
         let trimmed = trimmedContent()
-        if trimmed.isEmpty {
+        if trimmed.isEmpty && !hasPublishableImage() {
             // 空正文安全网：按钮现为真禁用（见 updatePublishState），正常流程到不了
-            // 这里；仅防启用态竞态下仍能点到，拦住不发请求。
+            // 这里；仅防启用态竞态下仍能点到，拦住不发请求。有图时放行（2026-12-11
+            // Li 定去限制：只加图、不打字也能发布），无图无字才拦。
             showToast(message: "先写点什么")
             updatePublishState()
             return
