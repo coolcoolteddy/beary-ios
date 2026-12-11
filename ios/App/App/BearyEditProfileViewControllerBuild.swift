@@ -5,7 +5,6 @@ import UIKit
 extension BearyEditProfileViewController {
 
     func updateDynamicLayerColors() {
-        copyLinkButton.layer.bearyDynamicBorderColor = BearyColors.line
         // 头像圈色与个人主页同款（bg；动态色，深浅切换时重赋）。
         avatarImageView.layer.bearyDynamicBorderColor = BearyColors.bg
     }
@@ -121,35 +120,6 @@ extension BearyEditProfileViewController {
         signatureRow.axis = .horizontal
         signatureRow.spacing = 14 // beary-lint: allow
         signatureRow.alignment = .center
-        // 生日行（2026-11-20 服务端同步）：位置在签名行下方、用户名行上方；
-        // 与名字/用户名行同款 58 标签 + 输入框结构。
-        let birthdayRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.birthday", comment: "")), birthdayField])
-        birthdayRow.translatesAutoresizingMaskIntoConstraints = false
-        birthdayRow.axis = .horizontal
-        birthdayRow.spacing = Self.formRowSpacing
-        birthdayRow.alignment = .center
-        // 城市行（P1：编辑资料页补城市行）：位置在生日行下方、用户名行上方；
-        // 与名字/用户名行同款 58 标签 + 按钮结构（按钮只读，点按弹三级级联选择器）。
-        let cityRowContent = UIView()
-        cityRowContent.translatesAutoresizingMaskIntoConstraints = false
-        cityRowContent.addSubview(cityButton)
-        cityRowContent.addSubview(cityChevron)
-        NSLayoutConstraint.activate([
-            cityButton.leadingAnchor.constraint(equalTo: cityRowContent.leadingAnchor),
-            cityButton.trailingAnchor.constraint(equalTo: cityRowContent.trailingAnchor),
-            cityButton.topAnchor.constraint(equalTo: cityRowContent.topAnchor),
-            cityButton.bottomAnchor.constraint(equalTo: cityRowContent.bottomAnchor),
-            cityChevron.trailingAnchor.constraint(equalTo: cityRowContent.trailingAnchor),
-            cityChevron.centerYAnchor.constraint(equalTo: cityRowContent.centerYAnchor),
-            cityChevron.widthAnchor.constraint(equalToConstant: 14),
-            cityChevron.heightAnchor.constraint(equalToConstant: 14),
-            cityButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
-        ])
-        let cityRow = UIStackView(arrangedSubviews: [makeFormLabel(NSLocalizedString("editprofile.city", comment: "")), cityRowContent])
-        cityRow.translatesAutoresizingMaskIntoConstraints = false
-        cityRow.axis = .horizontal
-        cityRow.spacing = Self.formRowSpacing
-        cityRow.alignment = .center
         // C4：只读邮箱行已删除（标签 + 灰值 + 「不在这里修改」整行移除；
         // 邮箱仍在设置页 ID 卡呈现，不在这里改）。
         // 改昵称／签名内联提示行（数据同步审阅 #10）：各贴在自己行下方，
@@ -170,32 +140,8 @@ extension BearyEditProfileViewController {
         formStack.addArrangedSubview(makeFormRowWrap(signatureRow))
         formStack.addArrangedSubview(signatureHintWrapValue)
         formStack.addArrangedSubview(makeFormSeparator())
-        formStack.addArrangedSubview(makeFormRowWrap(birthdayRow))
-        formStack.addArrangedSubview(makeFormSeparator())
-        formStack.addArrangedSubview(makeFormRowWrap(cityRow))
-        formStack.addArrangedSubview(makeFormSeparator())
         formStack.addArrangedSubview(makeFormRowWrap(handleRow))
         formStack.addArrangedSubview(makeFormSeparator())
-        // F12：主页链接行（网页 ed-linkrow 口径：灰文案 + 复制钮）。
-        let linkRow = UIStackView(arrangedSubviews: [linkLabel, copyLinkButton])
-        linkRow.translatesAutoresizingMaskIntoConstraints = false
-        linkRow.axis = .horizontal
-        linkRow.spacing = 10 // beary-lint: allow
-        linkRow.alignment = .center
-        let linkWrap = UIView()
-        linkWrap.translatesAutoresizingMaskIntoConstraints = false
-        linkRow.translatesAutoresizingMaskIntoConstraints = false
-        linkWrap.addSubview(linkRow)
-        NSLayoutConstraint.activate([
-            linkRow.topAnchor.constraint(equalTo: linkWrap.topAnchor, constant: 14),
-            linkRow.leadingAnchor.constraint(equalTo: linkWrap.leadingAnchor),
-            linkRow.trailingAnchor.constraint(equalTo: linkWrap.trailingAnchor),
-            linkRow.bottomAnchor.constraint(equalTo: linkWrap.bottomAnchor),
-            copyLinkButton.heightAnchor.constraint(equalToConstant: 44),
-        ])
-        // C4：跳设置页的「账户与安全」行已删除（设置页入口现为个人主页齿轮
-        // 直达，不再经编辑页中转；本页只保留 [头像][昵称][用户名 @handle]
-        // [主页链接复制]）。
         contentStack.addArrangedSubview(topRow)
         // 1-8：圈转贴在保存钮左侧钮外空隙（不挤占 44 宽标题）。
         // 保存处理转圈与下拉/加载同款 icon_refresh（#224 误用 icon_restore 已回退）。
@@ -209,13 +155,9 @@ extension BearyEditProfileViewController {
         ])
         contentStack.addArrangedSubview(avatarWrap)
         contentStack.addArrangedSubview(formStack)
-        contentStack.addArrangedSubview(linkWrap)
         // 顶行后留 16 间距再放头像（2026-12-09 Li 定：封面带已拿掉，
         // 旧 168 间距是给 180 高封面留的半压位，不再需要）。
         contentStack.setCustomSpacing(16, after: topRow)
-        // F12：表单→链接行距 0（链接包容器自带 14 上边距 = 网页 margin-top:14）；
-        // C4：链接行已为末行，旧「链接行→账户行距 26」随账户行一并删除。
-        contentStack.setCustomSpacing(0, after: formStack)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -234,7 +176,6 @@ extension BearyEditProfileViewController {
             // U7：三输入框高度改最小 28（默认档外观不变），大字号时随字长高、不裁字。
             nameField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
             signatureField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
-            birthdayField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
             handleField.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
         ])
         // 头像点按钮后加（层级最上），换头像点按不受影响。

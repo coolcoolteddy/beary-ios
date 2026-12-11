@@ -1,6 +1,6 @@
 import UIKit
 
-// O-2 拆分：初值拉取＋主页链接行＋签名初值（自 BearyEditProfileViewController.swift 纯搬移，零行为变化）
+// O-2 拆分：初值拉取＋签名初值（自 BearyEditProfileViewController.swift 纯搬移，零行为变化）
 
 extension BearyEditProfileViewController {
 
@@ -37,58 +37,17 @@ extension BearyEditProfileViewController {
         }
     }
 
-    /// F12：/me 刷新链接行（首启与复制重试共用）：成功记 id、失败记
-    /// meFetchFailed；thenCopy 时拿到 handle/id 即补复制，否则按
-    /// “未登录”或“加载失败”分别提示，不静默。
-    func refreshLinkRowFromMe(thenCopy: Bool = false) {
+    /// /me 补账号 id（入口没带 ID 时）：成功记 id 并拉签名初值；
+    /// 失败不提示——签名初值拉不到时占位保留，现打非空内容仍可发。
+    func refreshInitialFromMe() {
         // 取态收口：走 SessionManager.refreshPlusStatus（在途合并，/me 回包
         // 同时写回 currentUser；此前直调 BearyAPI.fetchMe 不写 currentUser）。
-        // 未取到时按旧口径记 meFetchFailed。
         SessionManager.shared.refreshPlusStatus { [weak self] isPlus, user in
             DispatchQueue.main.async {
-                guard let strongSelf = self else { return }
-                guard let isPlus = isPlus else {
-                    strongSelf.meFetchFailed = true
-                    if thenCopy {
-                        strongSelf.presentSimpleAlert(message: NSLocalizedString("common.load_failed", comment: ""))
-                    }
-                    return
-                }
-                strongSelf.meFetchFailed = false
+                guard let strongSelf = self, isPlus != nil else { return }
                 strongSelf.fetchedUserId = user?.id
-                strongSelf.updateLinkRow()
                 strongSelf.fetchInitialSignature()
-                strongSelf.fillBirthdayInitialFromMe(user)
-                strongSelf.fillCityInitialFromMe(user)
-                if thenCopy {
-                    if !strongSelf.effectiveHandle.isEmpty || strongSelf.fetchedUserId != nil {
-                        strongSelf.copyLinkButtonTapped()
-                    } else {
-                        strongSelf.presentSimpleAlert(message: NSLocalizedString("common.login_first", comment: ""))
-                    }
-                }
             }
-        }
-    }
-
-    /// F12：主页链接文案（@handle 优先口径：有 handle 用 @handle，无 handle
-    /// 才回退 /u/id，再无回退 @用户名；与个人主页分享、设置页隐私文案一致）。
-    /// 116 数据填入动效：链接行文案随 /me 到达或改名成功变化时只淡入
-    /// 该 label 本身（alpha 0→1、0.26s，不动 transform／布局、不重建
-    /// 节点、不缩放弹一下）；同值不赋值不重播；减动效或未进窗口时
-    /// 直设终值。签名输入框内容为可编辑文档，不做淡入（与编辑器
-    /// 表单回填同口径）。
-    func setLinkLabelTextFaded(_ text: String) {
-        BearyLabelFade.setText(text, on: linkLabel, duration: BearyMotion.localStateDuration)
-    }
-
-    func updateLinkRow() {
-        if !effectiveHandle.isEmpty {
-            setLinkLabelTextFaded("主页链接 teddyhn.com/beary/@\(effectiveHandle)")
-        } else if let id = fetchedUserId {
-            setLinkLabelTextFaded("主页链接 teddyhn.com/beary/u/\(id)")
-        } else {
-            setLinkLabelTextFaded("主页链接 teddyhn.com/beary/@用户名")
         }
     }
 
@@ -97,7 +56,7 @@ extension BearyEditProfileViewController {
     /// 只取一次；回包前用户已动手输入时不覆盖已打内容（以 signatureEdited 为准）。
     /// 拉取失败不锁死：占位保留，用户现打的非空内容仍可按改动发。
     /// 13：id 优先取本地会话（SessionManager.shared.currentUser），不等 /me；
-    /// 本地无 id 时仍等 /me 补齐（refreshLinkRowFromMe 成功后会再调一次本函数）。
+    /// 本地无 id 时仍等 /me 补齐（refreshInitialFromMe 成功后会再调一次本函数）。
     func fetchInitialSignature() {
         guard !signatureFetchStarted else { return }
         guard let id = fetchedUserId ?? SessionManager.shared.currentUser?.id else { return }

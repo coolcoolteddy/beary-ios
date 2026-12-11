@@ -64,7 +64,7 @@ extension BearyChromeViewController {
     /// A7：账号 ID 一并传入；签名传 nil，页内按已知 ID 补查（编辑页自拉签名）。
     func presentEditProfile() {
         let user = SessionManager.shared.currentUser
-        let vc = BearyEditProfileViewController(displayName: user?.displayName, handle: user?.handle, avatarUrl: user?.avatar, userId: user?.id, signature: nil, birthdayYear: user?.birthdayYear, birthdayMonth: user?.birthdayMonth, birthdayDay: user?.birthdayDay, country: user?.country, region: user?.region, city: user?.city)
+        let vc = BearyEditProfileViewController(displayName: user?.displayName, handle: user?.handle, avatarUrl: user?.avatar, userId: user?.id, signature: nil)
         vc.modalPresentationStyle = .fullScreen
         vc.onSaved = { [weak self, weak vc] in
             vc?.dismiss(animated: BearyMotion.animated(true)) {
