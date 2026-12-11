@@ -5,7 +5,7 @@ import UIKit
 // 设计稿：Li 2026-12-11 12:35 定的截图，1:1 还原。
 // 结构（自上而下）：顶行（左 X＋右恢复购买）→ 左对齐大标题＋副标题 →
 // 三档切换（包月／包年／永久，默认包年）→ 价格卡（气泡＋皇冠＋Beary Plus＋
-// 大价＋划线＋日均行＋省钱行，右虚线分隔＋自动续费）→ 5 格权益 →
+// 大价＋划线＋日均行＋省钱行，右虚线分隔＋自动续费）→ 6 格权益 →
 // “全部 12 项权益 ›”（进展开页）→ “把这一年，好好留下来。” →
 // 橙色 CTA（价格跟档位）→ 续费行 → 隐私政策 · 服务条款 · 恢复购买。
 // 免费版那行按 Li 2026-12-11 决定去掉（截图里有，本页不要）。
@@ -223,6 +223,7 @@ final class BearyPlusPageViewController: UIViewController {
         close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
         close.tintColor = BearyColors.ink
         close.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
+        close.accessibilityLabel = NSLocalizedString("common.close", comment: "")
         close.bearyAddPressFeedback()
         let restore = UIButton(type: .custom)
         restore.translatesAutoresizingMaskIntoConstraints = false
@@ -238,10 +239,11 @@ final class BearyPlusPageViewController: UIViewController {
             wrap.heightAnchor.constraint(equalToConstant: 44),
             close.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             close.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
-            close.widthAnchor.constraint(equalToConstant: 32),
-            close.heightAnchor.constraint(equalToConstant: 32),
+            close.widthAnchor.constraint(equalToConstant: 44),
+            close.heightAnchor.constraint(equalToConstant: 44),
             restore.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             restore.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            restore.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
         closeButton = close
         topRestoreButton = restore
@@ -329,7 +331,7 @@ final class BearyPlusPageViewController: UIViewController {
             container.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxxl),
             container.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             container.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
-            container.heightAnchor.constraint(equalToConstant: 48),
+            container.heightAnchor.constraint(equalToConstant: 52),
             container.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
             stack.topAnchor.constraint(equalTo: container.topAnchor, constant: BearySpace.xs),
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: BearySpace.xs),
@@ -371,6 +373,7 @@ final class BearyPlusPageViewController: UIViewController {
             let selected = plan == selectedPlan
             button.backgroundColor = selected ? BearyColors.bg : .clear
             button.setTitleColor(selected ? BearyColors.ink : BearyColors.gray, for: .normal)
+            button.accessibilityTraits = selected ? [.button, .selected] : .button
             if selected {
                 button.layer.shadowColor = UIColor.black.cgColor
                 button.layer.shadowOpacity = 0.08
@@ -411,10 +414,12 @@ final class BearyPlusPageViewController: UIViewController {
         bubble.layer.cornerRadius = BearyCorners.badge
         bubble.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.sm, bottom: 0, right: BearySpace.sm)
         bubble.transform = CGAffineTransform(rotationAngle: -0.06)
+        bubble.isAccessibilityElement = false
         // 小熊涂鸦：右上，半个身子压在卡片顶边外。
         let bear = UIImageView(image: UIImage(named: "emote_happy"))
         bear.translatesAutoresizingMaskIntoConstraints = false
         bear.contentMode = .scaleAspectFit
+        bear.isAccessibilityElement = false
         wrap.addSubview(card)
         wrap.addSubview(bubble)
         wrap.addSubview(bear)
@@ -454,6 +459,7 @@ final class BearyPlusPageViewController: UIViewController {
         let crownImageView = UIImageView(image: UIImage(named: "crown"))
         crownImageView.translatesAutoresizingMaskIntoConstraints = false
         crownImageView.contentMode = .scaleAspectFit
+        crownImageView.isAccessibilityElement = false
         NSLayoutConstraint.activate([
             crownImageView.widthAnchor.constraint(equalToConstant: 24),
             crownImageView.heightAnchor.constraint(equalToConstant: 24),
@@ -678,7 +684,7 @@ final class BearyPlusPageViewController: UIViewController {
         priceSaveLabel.text = String(format: NSLocalizedString("plus.paywall.save_yearly", comment: ""), formatPrice(savings, for: .yearly))
     }
 
-    // MARK: - 权益区（白底 5 格＋“全部 12 项权益 ›”居中入口）
+    // MARK: - 权益区（白底 6 格＋“全部 12 项权益 ›”居中入口）
 
     /// 权益区视图（服务端刷新时按原位重建用）。
     private var benefitSectionViews: [UIView] = []
@@ -702,8 +708,8 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     private func buildBenefitSection(insertIndex: Int? = nil) {
-        // 取可见权益前 5 条；不足 5 条有几条画几条，全隐藏时整区不建。
-        let visibleBenefits = Array(BearyPlusBenefitsStore.shared.visibleBenefits.prefix(5))
+        // 取可见权益前 6 条（3×2）；不足 6 条有几条画几条，全隐藏时整区不建。
+        let visibleBenefits = Array(BearyPlusBenefitsStore.shared.visibleBenefits.prefix(6))
         guard !visibleBenefits.isEmpty else { return }
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
@@ -748,7 +754,7 @@ final class BearyPlusPageViewController: UIViewController {
         for item in items {
             row.addArrangedSubview(benefitGridItem(icon: item.icon, name: item.name))
         }
-        // 不满 3 格的行用空位补齐 3 列，格宽与满行一致（5 格时第二行 2 格＋1 空位）。
+        // 不满 3 格的行用空位补齐 3 列，格宽与满行一致。
         while row.arrangedSubviews.count < 3 {
             row.addArrangedSubview(UIView())
         }
@@ -766,6 +772,7 @@ final class BearyPlusPageViewController: UIViewController {
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.tintColor = BearyColors.ink
         iconView.contentMode = .scaleAspectFit
+        iconView.isAccessibilityElement = false
         NSLayoutConstraint.activate([
             iconView.widthAnchor.constraint(equalToConstant: 26),
             iconView.heightAnchor.constraint(equalToConstant: 26),
@@ -778,8 +785,11 @@ final class BearyPlusPageViewController: UIViewController {
         nameLabel.textAlignment = .center
         nameLabel.numberOfLines = 0
         nameLabel.text = name
+        nameLabel.isAccessibilityElement = false
         item.addArrangedSubview(iconView)
         item.addArrangedSubview(nameLabel)
+        item.isAccessibilityElement = true
+        item.accessibilityLabel = name
         return item
     }
 
@@ -817,8 +827,11 @@ final class BearyPlusPageViewController: UIViewController {
         let button = UIButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(self, action: #selector(benefitsEntryTapped), for: .touchUpInside)
+        button.accessibilityLabel = label.text
         button.bearyAddPressFeedback()
-        return tappableRow(content: content, button: button)
+        let rowWrap = tappableRow(content: content, button: button)
+        rowWrap.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        return rowWrap
     }
 
     /// 可点行（设置页 makeSettingsTappableRow 同款）：内容视图＋覆盖整行的
@@ -976,6 +989,9 @@ final class BearyPlusPageViewController: UIViewController {
             legalLinksRow.topAnchor.constraint(equalTo: renewNoteLabel.bottomAnchor, constant: BearySpace.sm),
             legalLinksRow.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
             legalLinksRow.bottomAnchor.constraint(equalTo: foot.bottomAnchor, constant: -30),
+            legalPrivacyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            legalTermsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            restoreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
         contentStack.addArrangedSubview(foot)
     }

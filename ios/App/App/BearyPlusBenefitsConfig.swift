@@ -59,7 +59,7 @@ final class BearyPlusBenefitsStore {
     /// 当前清单（已按 order 排好，含隐藏项）；初始化时先读缓存。
     private(set) var benefits: [PlusBenefit] = BearyPlusBenefitsStore.defaultBenefits
 
-    /// Plus 页 3×2 网格用的可见权益（按 order）。
+    /// Plus 页可见权益（按 order；paywall 取前 6 条做 3×2 网格）。
     var visibleBenefits: [PlusBenefit] {
         benefits.filter { $0.visible }
     }
@@ -137,10 +137,9 @@ private struct PlusBenefitsResponse: Decodable {
 }
 
 extension BearyPlusBenefitsStore {
-    /// 内置默认＝服务端现行 12 项逐 id 对齐（2026-12-11 截图版 paywall 清单：
-    /// 前 5 项是 paywall 5 格，全部可见）。支持Beary持续发展文案是 agent
-    /// 拟稿、非 Li 定版；优先内测文案 Li 2026-11-30 定版。
-    /// 文案走 xcstrings（与现行 Plus 页同一批 key），顺序与图标与服务端一致。
+    /// 内置默认＝定版 12 项（2026-12-11 Li 定：paywall 前 6 项 3×2，
+    /// 支持 Beary 持续发展放最后）。文案走 xcstrings；服务端配置若仍是
+    /// 旧顺序／旧文案，须同步到这份定版后下发。
     static let defaultBenefits: [PlusBenefit] = [
         PlusBenefit(id: "video_size", title: NSLocalizedString("plus.benefit.video_size", comment: ""), desc: NSLocalizedString("plus.benefit.video_size_desc", comment: ""), icon: "icon_video", order: 1, visible: true),
         PlusBenefit(id: "image", title: NSLocalizedString("plus.benefit.image", comment: ""), desc: NSLocalizedString("plus.benefit.image_desc", comment: ""), icon: "icon_image", order: 2, visible: true),
@@ -151,8 +150,8 @@ extension BearyPlusBenefitsStore {
         PlusBenefit(id: "trash", title: NSLocalizedString("plus.benefit.trash", comment: ""), desc: NSLocalizedString("plus.benefit.trash_desc", comment: ""), icon: "icon_trash", order: 7, visible: true),
         PlusBenefit(id: "beta", title: NSLocalizedString("plus.benefit.beta", comment: ""), desc: NSLocalizedString("plus.benefit.beta_desc", comment: ""), icon: "icon_bolt", order: 8, visible: true),
         PlusBenefit(id: "snapshot_retention", title: NSLocalizedString("plus.benefit.snapshot_retention", comment: ""), desc: NSLocalizedString("plus.benefit.snapshot_retention_desc", comment: ""), icon: "icon_history", order: 9, visible: true),
-        PlusBenefit(id: "support", title: NSLocalizedString("plus.benefit.support", comment: ""), desc: NSLocalizedString("plus.benefit.support_desc", comment: ""), icon: "icon_heart", order: 10, visible: true),
-        PlusBenefit(id: "diary_books", title: NSLocalizedString("plus.benefit.diary_books", comment: ""), desc: NSLocalizedString("plus.benefit.diary_books_desc", comment: ""), icon: "icon_diary", order: 11, visible: true),
-        PlusBenefit(id: "mcp", title: NSLocalizedString("plus.benefit.mcp", comment: ""), desc: NSLocalizedString("plus.benefit.mcp_desc", comment: ""), icon: "icon_key", order: 12, visible: true),
+        PlusBenefit(id: "diary_books", title: NSLocalizedString("plus.benefit.diary_books", comment: ""), desc: NSLocalizedString("plus.benefit.diary_books_desc", comment: ""), icon: "icon_diary", order: 10, visible: true),
+        PlusBenefit(id: "mcp", title: NSLocalizedString("plus.benefit.mcp", comment: ""), desc: NSLocalizedString("plus.benefit.mcp_desc", comment: ""), icon: "icon_key", order: 11, visible: true),
+        PlusBenefit(id: "support", title: NSLocalizedString("plus.benefit.support", comment: ""), desc: NSLocalizedString("plus.benefit.support_desc", comment: ""), icon: "icon_heart", order: 12, visible: true),
     ]
 }
