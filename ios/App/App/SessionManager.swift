@@ -162,6 +162,7 @@ final class SessionManager {
                 self.authUnknown = false
                 self.notifyUserChanged(nil)
                 self.notifyUnauthorized()
+                self.syncRevenueCatIdentity()
             }
         }
     }
@@ -255,6 +256,12 @@ final class SessionManager {
         startMeRequest()
     }
 
+    /// RevenueCat 身份同步（2026-12-11 全替）：登录态变迁后把 beary 账号 id
+    /// 绑到 RevenueCat（游客回匿名）。幂等，id 不变不重复调。
+    private func syncRevenueCatIdentity() {
+        BearyRevenueCat.shared.syncIdentity(userId: currentUser?.id)
+    }
+
     /// 两页取态收口（Plus 状态判定共享入口）：走已有 refreshMe
     ///（在途合并，不另发 /me），回包按统一门 BearyPlusGate 真实 Plus 口径派生
     /// isPlus（plus／plusFree／plusUntil 三字段，Li 2026-11-30 定版）；值翻转时
@@ -265,6 +272,8 @@ final class SessionManager {
     /// - user 原样透传：编辑资料页取 id；未登录（user 为 nil）时按非 Plus 计
     ///   （completion(false, nil)），与旧口径一致。
     func refreshPlusStatus(completion: @escaping (_ effectivePlus: Bool?, _ user: MeUser?) -> Void) {
+        // RevenueCat 权益与 /me 并行刷新：缓存翻转时广播 bearyPlusStatusChanged。
+        BearyRevenueCat.shared.refreshEntitlement()
         let previous = isPlus
         refreshMe { [weak self] result in
             guard let self else { completion(nil, nil); return }
@@ -318,6 +327,7 @@ final class SessionManager {
                     self.snapshotCurrentAccount(confirmed: true)
                 }
                 self.notifyUserChanged(user)
+                self.syncRevenueCatIdentity()
                 completion?(.success(user))
             case .failure(let e):
                 switch e {
@@ -344,6 +354,7 @@ final class SessionManager {
                     self.api.setAuthAccountId(nil)
                     self.currentUser = nil
                     self.notifyUserChanged(nil)
+                    self.syncRevenueCatIdentity()
                 case .cancelled:
                     break
                 case .http(let status, _):
@@ -431,6 +442,7 @@ final class SessionManager {
         currentUser = nil
         authUnknown = false
         notifyUserChanged(nil)
+        syncRevenueCatIdentity()
     }
 
     /// 第七轮审计 03：登出回包是否仍属于当前账号。两条登出入口（设置页

@@ -64,9 +64,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                 chrome.cleanupResumedDelete(entryId: entryId)
             })
         }
-        // 内购交易监听（2026-11-25）：冷启动挂一次，处理订阅续订与
-        // 购买中途崩溃后未完成交易的重投递（验单＋finish）；只认三件 Plus 商品。
-        BearyPlusStore.shared.startObservingTransactions()
+        // RevenueCat 全替（2026-12-11 Li 定）：冷启动配好 SDK 并按当前登录态
+        // 绑身份；续订／退款／过期由 RevenueCat 服务端推到 SDK，权益经 delegate
+        // 更新，不再自搭 StoreKit 交易监听与服务端验单。
+        BearyRevenueCat.configure()
         // P0-3：App 级 reachability 随场景启动（唯一一份 NWPathMonitor；
         // 预取器复用同一份，不再自起。离线横幅由容器订阅变化驱动，
         // 见 BearyChromeViewController.buildOfflineBanner）。

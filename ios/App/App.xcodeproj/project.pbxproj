@@ -222,7 +222,7 @@
 		7F3CD1F5F73446F7AB40BCD8 /* BearyPlusBenefitsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FB6440B6ACE46C5B3E5B1D7 /* BearyPlusBenefitsViewController.swift */; };
 		B30807E92EF6099862DDCE93 /* BearyPlusBenefitsConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59C73B6D10B630BD429030D6 /* BearyPlusBenefitsConfig.swift */; };
 		21D90F881235BD97CA4571F9 /* BearyPlusPageViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A756EAE0222F1D95AC0CE2 /* BearyPlusPageViewController.swift */; };
-		56299020233D5047D025E030 /* BearyPlusStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16FE44B1FAC7E420263545F4 /* BearyPlusStore.swift */; };
+		FEB229A66573FCFE7EB28740 /* BearyRevenueCat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3879EEA745288E742CAEA1E6 /* BearyRevenueCat.swift */; };
 		6C65B8DF43D34F89AD646817 /* BearyBurstParticles.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1E246323514001B47C4821 /* BearyBurstParticles.swift */; };
 		AEA9D9D3FBCB5ACEDC623626 /* BearyProfileCoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E759B4A0FB236185ECACFD00 /* BearyProfileCoverView.swift */; };
 		5CD0ACC7665FEC6310F8023D /* BearyFestivalWallpaperView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D041B25C74C0DEB0BECC18CC /* BearyFestivalWallpaperView.swift */; };
@@ -1319,7 +1319,7 @@
 		3FB6440B6ACE46C5B3E5B1D7 /* BearyPlusBenefitsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusBenefitsViewController.swift; sourceTree = "<group>"; };
 		59C73B6D10B630BD429030D6 /* BearyPlusBenefitsConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusBenefitsConfig.swift; sourceTree = "<group>"; };
 		A2A756EAE0222F1D95AC0CE2 /* BearyPlusPageViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusPageViewController.swift; sourceTree = "<group>"; };
-		16FE44B1FAC7E420263545F4 /* BearyPlusStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusStore.swift; sourceTree = "<group>"; };
+		3879EEA745288E742CAEA1E6 /* BearyRevenueCat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyRevenueCat.swift; sourceTree = "<group>"; };
 		AF1E246323514001B47C4821 /* BearyBurstParticles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBurstParticles.swift; sourceTree = "<group>"; };
 		E759B4A0FB236185ECACFD00 /* BearyProfileCoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfileCoverView.swift; sourceTree = "<group>"; };
 		F61DF01274DB03D3F0AB6FE0 /* china-poster.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ProfileCovers/china-poster.png; sourceTree = "<group>"; };
@@ -2392,7 +2392,7 @@
 				3FB6440B6ACE46C5B3E5B1D7 /* BearyPlusBenefitsViewController.swift */,
 				59C73B6D10B630BD429030D6 /* BearyPlusBenefitsConfig.swift */,
 				A2A756EAE0222F1D95AC0CE2 /* BearyPlusPageViewController.swift */,
-				16FE44B1FAC7E420263545F4 /* BearyPlusStore.swift */,
+				3879EEA745288E742CAEA1E6 /* BearyRevenueCat.swift */,
 				AF1E246323514001B47C4821 /* BearyBurstParticles.swift */,
 				D041B25C74C0DEB0BECC18CC /* BearyFestivalWallpaperView.swift */,
 				C69BECF80F639F3B86A1C5F7 /* BearyFestivalWallpapers.json */,
@@ -3320,6 +3320,7 @@
 				87E933BE17F8980AC09B76C6 /* Lottie */,
 				F21509B8043C63DCC45389BE /* Mantis */,
 				E4A3D7A5CDFDC1CA70CA2C7E /* GoogleSignIn */,
+				F4B98B9C1F71AD041225ED7A /* RevenueCat */,
 			);
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
@@ -3417,6 +3418,7 @@
 				E86E5ADBF2D28EAEFCAB8A79 /* XCRemoteSwiftPackageReference "lottie-ios" */,
 				91308C669890C453D04C4062 /* XCRemoteSwiftPackageReference "Mantis-spm" */,
 				4D9B69B9A2B9793D04570BEC /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
+				AF090D8686AB8FC01F0B8FE1 /* XCRemoteSwiftPackageReference "purchases-ios-spm" */,
 			);
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
 			projectDirPath = "";
@@ -4177,7 +4179,7 @@
 				7F3CD1F5F73446F7AB40BCD8 /* BearyPlusBenefitsViewController.swift in Sources */,
 				B30807E92EF6099862DDCE93 /* BearyPlusBenefitsConfig.swift in Sources */,
 				21D90F881235BD97CA4571F9 /* BearyPlusPageViewController.swift in Sources */,
-				56299020233D5047D025E030 /* BearyPlusStore.swift in Sources */,
+				FEB229A66573FCFE7EB28740 /* BearyRevenueCat.swift in Sources */,
 				6C65B8DF43D34F89AD646817 /* BearyBurstParticles.swift in Sources */,
 				5CD0ACC7665FEC6310F8023D /* BearyFestivalWallpaperView.swift in Sources */,
 				1476E40C4B0A489082D4F060 /* BearyQuoteCardView.swift in Sources */,
@@ -4952,6 +4954,14 @@
 				minimumVersion = 9.0.0;
 			};
 		};
+		AF090D8686AB8FC01F0B8FE1 /* XCRemoteSwiftPackageReference "purchases-ios-spm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/RevenueCat/purchases-ios-spm";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 5.108.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 
@@ -4970,6 +4980,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 4D9B69B9A2B9793D04570BEC /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
 			productName = GoogleSignIn;
+		};
+		F4B98B9C1F71AD041225ED7A /* RevenueCat */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AF090D8686AB8FC01F0B8FE1 /* XCRemoteSwiftPackageReference "purchases-ios-spm" */;
+			productName = RevenueCat;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

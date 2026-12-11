@@ -90,18 +90,6 @@ struct BearyPlusDetailResponse: Decodable {
     var grants: [BearyPlusGrant]?
 }
 
-/// POST /api/account/plus-verify 回包（内购验单）：ok:true 带 plus／plusUntil／
-/// permanent／productId／alreadyVerified；ok:false 带 error 码。
-struct BearyPlusVerifyResponse: Decodable {
-    var ok: Bool
-    var plus: Bool?
-    var plusUntil: Int?
-    var permanent: Bool?
-    var productId: String?
-    var alreadyVerified: Bool?
-    var error: String?
-}
-
 struct BearyAccountOkResponse: Decodable {
     var ok: Bool?
 }
