@@ -1,26 +1,8 @@
-import Network
 import UIKit
 
 // ===== 设置页重组（2026-11-19 Li 定版，七组）：新偏好集中存放 =====
 // 铁律：新功能都要真功能，不能写死假值。本文件只存偏好键与读取口径，
 // 真实行为由各调用点实现（图片加载、GIF、实况、定位/天气、语言、主题）。
-
-/// 流量节省程序（数据用量页，总开关，默认关）。
-/// 开了之后：时间线与详情的图片只加载缩略图（见卡片/详情渲染点）、
-/// 不预加载后面的图片（见 BearyImagePrefetcher）、GIF 只显示第一帧
-/// （见 BearyInlineGIFOverlay）、实况照片不自动播（见 BearyLivePhotoView）。
-enum BearyDataSaver {
-    private static let key = "beary_data_saver_enabled"
-
-    static var isEnabled: Bool {
-        UserDefaults.standard.bool(forKey: key)
-    }
-
-    static func setEnabled(_ enabled: Bool) {
-        UserDefaults.standard.set(enabled, forKey: key)
-        BearySettingsSync.shared.noteLocalChange(key: key)
-    }
-}
 
 /// 局域网同步开关（局域网同步页，总开关，默认关）。
 /// 本机偏好，不同设备各开各的：不记 BearySettingsSync、不调服务端
@@ -38,41 +20,6 @@ enum BearyLANSyncEnabled {
         guard enabled != isEnabled else { return }
         UserDefaults.standard.set(enabled, forKey: key)
         NotificationCenter.default.post(name: didChangeNotification, object: nil)
-    }
-}
-
-/// 高画质图片（数据用量页）：在什么网络下拉原图。
-/// cellularOrWifi = 使用蜂窝或无线网络；wifiOnly = 仅无线网络；off = 关闭。
-/// 关闭时时间线/详情只下缩略图（与流量节省程序同款缩略图路径），点开大图也不下原图。
-enum BearyHiResImagePolicy: String {
-    case cellularOrWifi = "cellular_or_wifi"
-    case wifiOnly = "wifi_only"
-    case off = "off"
-
-    private static let key = "beary_hires_image_policy"
-
-    static var current: BearyHiResImagePolicy {
-        guard let raw = UserDefaults.standard.string(forKey: key),
-              let value = BearyHiResImagePolicy(rawValue: raw) else { return .cellularOrWifi }
-        return value
-    }
-
-    static func setCurrent(_ value: BearyHiResImagePolicy) {
-        UserDefaults.standard.set(value.rawValue, forKey: key)
-        BearySettingsSync.shared.noteLocalChange(key: key)
-    }
-
-    /// 当前网络下是否允许拉原图（只看网络类型，不看流量节省程序；
-    /// 调用点先判流量节省程序，再判本策略）。
-    static var allowsOriginalOnCurrentNetwork: Bool {
-        switch current {
-        case .cellularOrWifi:
-            return true
-        case .wifiOnly:
-            return BearyNetworkReachability.isOnWiFi
-        case .off:
-            return false
-        }
     }
 }
 
@@ -131,35 +78,9 @@ enum BearyImageLayout: String {
     }
 }
 
-/// 当前是否 Wi-Fi（只读系统状态，不写档）。
-/// NWPathMonitor 在主线程外回调，状态经串行队列同步读；首报未到前按非 Wi-Fi
-/// 保守处理（流量策略向省取严）。
-enum BearyNetworkReachability {
-    private static let monitor = NWPathMonitor()
-    private static let queue = DispatchQueue(label: "com.beary.network-reachability")
-    private static var started = false
-    private static var onWiFi = false
-
-    static func startIfNeeded() {
-        queue.sync {
-            guard !started else { return }
-            started = true
-            monitor.pathUpdateHandler = { path in
-                queue.async { onWiFi = path.usesInterfaceType(.wifi) }
-            }
-            monitor.start(queue: queue)
-        }
-    }
-
-    static var isOnWiFi: Bool {
-        startIfNeeded()
-        return queue.sync { onWiFi }
-    }
-}
-
 /// 自动播放实况（数据用量页，默认关）。
 /// 开了之后时间线卡片与详情页里的实况照片就绪后自动播一次；
-/// 关了只走长按播放（现行行为）。流量节省程序开了时强制不自动播。
+/// 关了只走长按播放（现行行为）。
 enum BearyLivePhotoAutoplay {
     private static let key = "beary_live_photo_autoplay_enabled"
 
@@ -172,9 +93,9 @@ enum BearyLivePhotoAutoplay {
         BearySettingsSync.shared.noteLocalChange(key: key)
     }
 
-    /// 实际是否自动播：开关开且流量节省程序关。
+    /// 实际是否自动播：开关开即播。
     static var shouldAutoplay: Bool {
-        isEnabled && !BearyDataSaver.isEnabled
+        isEnabled
     }
 }
 

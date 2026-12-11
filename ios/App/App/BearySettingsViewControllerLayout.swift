@@ -450,8 +450,7 @@ extension BearySettingsViewController {
 
     /// 2026-11-19 七组版：存储与数据卡——管理存储／数据用量，各点进新页面。
     /// 管理存储页顶部“已使用 / 总容量”＋彩色存储条＋图例，下面带真实大小的
-    /// 四行＋红色“清除所有存储”；数据用量页是流量节省程序／高画质图片／
-    /// 自动播放实况。
+    /// 四行＋红色“清除所有存储”；数据用量页是上传画质／自动播放实况。
     func buildStorageDataSection() {
         let storageContent = makeRow(title: "管理存储", iconName: "icon_device", showChevron: true)
         let storageButton = UIButton(type: .custom)

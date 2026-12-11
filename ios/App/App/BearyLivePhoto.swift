@@ -826,8 +826,7 @@ final class BearyLivePhotoView: UIView {
             if let photo = photo {
                 self.liveView.livePhoto = photo
                 self.loadFailed = false
-                // 自动播放实况：开关开且流量节省程序关时，就绪后播一次
-                // （默认关；流量节省开时不自动播，长按仍可随时播）。
+                // 自动播放实况：开关开时就绪后播一次（默认关，长按仍可随时播）。
                 if BearyLivePhotoAutoplay.shouldAutoplay {
                     self.liveView.startPlayback(with: .full)
                 }

@@ -526,8 +526,6 @@ final class BearyInlineGIFOverlay: NSObject {
     private var lastSignature: String = ""
     private var lastWidth: CGFloat = 0
     private var visible: Bool = true
-    /// 流量节省程序开时用户点按播过的 GIF（点一下才动；再点暂停回首帧）。
-    private var playingKeys: Set<String> = []
     /// 长按 GIF 时的回调（randKey → 调用方弹“添加表情”）；读屏
     /// “添加到我的表情”自定义操作（第 25 轮 70 项）走同一回调。
     var onLongPressGIF: ((String) -> Void)?
@@ -554,7 +552,7 @@ final class BearyInlineGIFOverlay: NSObject {
         retryFailedGIFs()
     }
 
-    /// 按当前减动效/可见/流量节省状态重刷全部覆盖视图的图；有限循环 GIF 在此
+    /// 按当前减动效/可见状态重刷全部覆盖视图的图；有限循环 GIF 在此
     /// （重）新计时，播完停在末帧。textView 宿主末尾再按可见区刷每张图的
     /// 播／停（滚出屏的仍切首帧）。
     private func refreshViewImages() {
@@ -637,14 +635,10 @@ final class BearyInlineGIFOverlay: NSObject {
         lastWidth = 0
     }
 
-    /// 当前该 GIF 该显示的图：减动效或不可见时首帧；流量节省开时只显
-    /// 首帧，用户点一下后（playingKeys）才动；其余情况播动画（未解出
-    /// 时先用首帧）。
+    /// 当前该 GIF 该显示的图：减动效或不可见时首帧；其余情况播动画
+    /// （未解出时先用首帧）。
     private func effectiveImage(for rand: String) -> UIImage? {
         if UIAccessibility.isReduceMotionEnabled || !visible {
-            return firstFrames[rand]
-        }
-        if BearyDataSaver.isEnabled && !playingKeys.contains(rand) {
             return firstFrames[rand]
         }
         return animatedImages[rand] ?? firstFrames[rand]
@@ -701,11 +695,6 @@ final class BearyInlineGIFOverlay: NSObject {
             let press = UILongPressGestureRecognizer(target: self, action: #selector(overlayLongPressed(_:)))
             press.minimumPressDuration = 0.5
             view.addGestureRecognizer(press)
-            // 流量节省开时点一下才动（手势只在流量节省开时接管点按，
-            // 见 gestureRecognizer(_:shouldReceive:)；关时点按照常落到卡片/详情）。
-            let tap = UITapGestureRecognizer(target: self, action: #selector(overlayTapped(_:)))
-            tap.delegate = self
-            view.addGestureRecognizer(tap)
             applyGIFAccessibility(to: view, rand: rand, index: offset + 1)
             label.addSubview(view)
             views[id] = view
@@ -849,22 +838,6 @@ final class BearyInlineGIFOverlay: NSObject {
         }
     }
 
-    /// 流量节省开时点按 GIF：播／暂停切换（再点回首帧）。
-    @objc private func overlayTapped(_ sender: UITapGestureRecognizer) {
-        guard BearyDataSaver.isEnabled, let view = sender.view else { return }
-        for (id, candidate) in views where candidate === view {
-            let rand = id.components(separatedBy: "#").first ?? ""
-            guard !rand.isEmpty else { return }
-            if playingKeys.contains(rand) {
-                playingKeys.remove(rand)
-            } else {
-                playingKeys.insert(rand)
-            }
-            candidate.image = effectiveImage(for: rand)
-            return
-        }
-    }
-
     /// 第 25 轮 70 项：正文 GIF 附件的读屏入口——按正文顺序编号区分，
     /// “添加到我的表情”自定义操作与长按同一路（弹确认底 sheet 再入库）。
     private func applyGIFAccessibility(to view: UIImageView, rand: String, index: Int) {
@@ -972,14 +945,6 @@ final class BearyInlineGIFOverlay: NSObject {
                 }
             }
         }
-    }
-}
-
-// MARK: - 点按手势只在流量节省开时接管
-extension BearyInlineGIFOverlay: UIGestureRecognizerDelegate {
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        // 流量节省关时不接管点按（GIF 按可见性自动播，点按照常落到卡片/详情）。
-        BearyDataSaver.isEnabled
     }
 }
 

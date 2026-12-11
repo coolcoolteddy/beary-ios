@@ -484,9 +484,9 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
 
 // MARK: - 数据用量页
 
-/// 数据用量：流量节省程序开关默认关，高画质图片行，
-/// 上传画质行（照片与视频共用一档；照片原图人人可用，原图视频仍仅 Plus），自动播放实况开关。
-/// 高画质视频／自动播放视频／1080p 视频上传／离线视频／网页存储一律不放。
+/// 数据用量：上传画质行（照片与视频共用一档；照片原图人人可用，原图视频仍仅 Plus），
+/// 自动播放实况开关。流量节省程序／高画质图片两行 2026-12-11 Li 定删（媒体全本地，
+/// 服务器时代残留）；高画质视频／自动播放视频／1080p 视频上传／离线视频／网页存储一律不放。
 final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewController {
     init() { super.init(title: "数据用量") }
 
@@ -502,18 +502,6 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        let saverOn = BearyDataSaver.isEnabled
-        let (saverRow, _) = bearySettingsSwitchContent(title: "流量节省程序", detail: "启用后图片质量下降，实况照片不会自动播放", isOn: saverOn, target: self, action: #selector(saverSwitchChanged(_:)))
-        let hiresDetail: String
-        switch BearyHiResImagePolicy.current {
-        case .cellularOrWifi: hiresDetail = "使用蜂窝或无线网络"
-        case .wifiOnly: hiresDetail = "仅无线网络"
-        case .off: hiresDetail = "关闭"
-        }
-        let hiresButton = UIButton(type: .custom)
-        hiresButton.accessibilityLabel = "高画质图片"
-        hiresButton.addTarget(self, action: #selector(hiresRowTapped), for: .touchUpInside)
-        let hiresRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: "高画质图片", detail: hiresDetail), button: hiresButton)
         let qualityDetail = BearyUploadQuality.current == .original
             ? NSLocalizedString("settings.upload_quality.original", comment: "")
             : NSLocalizedString("settings.upload_quality.compressed", comment: "")
@@ -522,35 +510,12 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
         qualityButton.addTarget(self, action: #selector(uploadQualityRowTapped), for: .touchUpInside)
         let qualityRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detail: qualityDetail), button: qualityButton)
         let autoplayOn = BearyLivePhotoAutoplay.isEnabled
-        let autoplayDetail = saverOn ? NSLocalizedString("settings.livephoto_autoplay_disabled_by_saver", comment: "") : NSLocalizedString("settings.livephoto_autoplay_detail", comment: "")
-        let (autoplayRow, autoplaySwitch) = bearySettingsSwitchContent(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: autoplayDetail, isOn: autoplayOn, target: self, action: #selector(autoplaySwitchChanged(_:)))
-        autoplaySwitch.isEnabled = !saverOn
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [saverRow, hiresRow, qualityRow, autoplayRow]))
-    }
-
-    @objc private func saverSwitchChanged(_ sender: UISwitch) {
-        BearyDataSaver.setEnabled(sender.isOn)
-        render()
+        let (autoplayRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: autoplayOn, target: self, action: #selector(autoplaySwitchChanged(_:)))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [qualityRow, autoplayRow]))
     }
 
     @objc private func autoplaySwitchChanged(_ sender: UISwitch) {
         BearyLivePhotoAutoplay.setEnabled(sender.isOn)
-    }
-
-    @objc private func hiresRowTapped() {
-        let current = BearyHiResImagePolicy.current
-        let options: [(value: BearyHiResImagePolicy, title: String)] = [
-            (.cellularOrWifi, "使用蜂窝或无线网络"),
-            (.wifiOnly, "仅无线网络"),
-            (.off, "关闭"),
-        ]
-        var actions: [BearyConfirmSheet.Action] = options.map { option in
-            BearyConfirmSheet.Action(title: option.title, style: .default, handler: { [weak self] in
-                BearyHiResImagePolicy.setCurrent(option.value)
-                self?.render()
-            }, isSelected: option.value == current)
-        }
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.hires.title", comment: ""), message: NSLocalizedString("settings.hires.load_network", comment: ""), actions: actions)
     }
 
     @objc private func uploadQualityRowTapped() {
