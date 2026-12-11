@@ -346,4 +346,9 @@
 "diary.edit_content":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Edit content"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"编辑内容"}}}},
 "diary.pin":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Pin"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"置顶"}}}},
 "diary.unpin":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unpin"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"取消置顶"}}}},
-"onboarding.a11y.page_of_total":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Page %d of %d"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"第 %d 页，共 %d 页"}}}}},"version":"1.0"}
+"onboarding.a11y.page_of_total":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Page %d of %d"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"第 %d 页，共 %d 页"}}}},
+"diary.save_image":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Save as Image"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"保存为图片"}}}},
+"share_image.avatar_name":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Avatar and Nickname"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"头像与昵称"}}}},
+"share_image.date":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Date"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"日期"}}}},
+"share_image.logo":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Beary Logo"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Beary 标志"}}}},
+"share_image.share_button":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Share Image"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"分享图片"}}}}},"version":"1.0"}
