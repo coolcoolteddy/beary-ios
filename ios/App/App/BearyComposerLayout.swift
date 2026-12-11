@@ -228,6 +228,10 @@ extension BearyComposerViewController {
         // 玻璃批：顶栏实色 surface 底会盖住 view 的玻璃背板，改 clear 让玻璃透出来；分隔线不动。
         topBar.backgroundColor = UIColor.clear
         topSeparator.backgroundColor = BearyColors.line
+        // 分隔线纯装饰、不吞点：保存钮视觉高 36 居中于 44 高顶栏，靠
+        // BearyGlassButton 父类 BearyHit44Button 上下各扩 4 把命中补到 44；
+        // 本线在保存钮之后加入、压在扩区底边 0.5pt 上，不关交互会截掉那条。
+        topSeparator.isUserInteractionEnabled = false
         // 全屏页左上角统一左箭头：此前是 plain X 叉叉，现改 icon_back 24pt
         // 墨色（深色反白走 ink 动态色）、44pt 热区；VoiceOver 读“返回”。
         // 行为不变：引用面板打开时本钮只退面板（面板现为通顶底 sheet，退面板即
@@ -357,6 +361,8 @@ extension BearyComposerViewController {
             draftPillButton.heightAnchor.constraint(equalToConstant: 44),
             publishButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -16),
             publishButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            // 视觉高 36、玻璃不变；命中框 44 由 BearyHit44Button 扩区保证
+            // （上下各 4，恰填满 44 高顶栏，见 topSeparator 不吞点注释）。
             publishButton.heightAnchor.constraint(equalToConstant: 36),
             topSeparator.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             topSeparator.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
