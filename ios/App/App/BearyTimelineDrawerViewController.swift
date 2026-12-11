@@ -1,19 +1,21 @@
 import UIKit
 
-// ===== 时间线左滑抽屉（空壳子）=====
-// 左边缘右滑＋顶栏菜单钮双入口打开的抽屉面板，现阶段只有壳子：
-// 面板＋遮罩＋头行（关闭钮＋标题 label），无内容行、无快捷 pill。
-// 标题：Li 定 2026-12-07 写「整理」两个字（xcstrings key timeline.drawer.title）。
-// 后续改标题只改 catalog 值，或由调用方给 drawerTitle 赋值，不用改本文件结构。
-// 内容行：合集／收藏／草稿箱／回收站／已归档五行（2026-12-09 Li 定：合集在最上面，
-// 点按走 presentCollections；原日记本行改成合集行，回收站在后；草稿箱点按
-// 走现成 presentDraftBoxFromChrome，已归档行不带篇数）；标签／写日记行已删
-// （2026-12-09 v2 定版），不落抽屉；年度回顾不放进抽屉（我的页里
-// 本来就有，避免重复）；设置行贴底（2026-12-10 Li 定：设置入口挪到抽屉，
-// 回顾页齿轮已撤），与上面五行隔一条线。
+// ===== 时间线抽屉：压在时间线下面 =====
+// 2026-12-11 新形态（Li 定，按预览 v5 第 2 项）：抽屉压在时间线下面，
+// 时间线右滑露出抽屉、无遮罩；左滑或点时间线收回。
+// 结构：抽屉视图沉在 Chrome 内容下面（宿主插到底层，见 BearyChromeDrawer）；
+// 面板静止在抽屉位不动，进度只通知宿主把内容（顶栏＋各页）右移面板宽。
+// 头行：只有「整理」纯文字（左上，约 22pt），不再放关闭钮；关闭靠面板左滑、
+// 内容左滑、点时间线、顶栏菜单钮。
+// 内容行：合集／收藏／草稿箱／回收站／暗格五行（2026-12-09 Li 定顺序；
+// 合集在最上面，点按走 presentCollections；草稿箱点按走现成
+// presentDraftBoxFromChrome，暗格行不带篇数）；标签／写日记行已删
+// （2026-12-09 v2 定版），不落抽屉；年度回顾不放进抽屉（回顾页里本来就有）。
+// 底部贴底一行「设置」（2026-12-10 Li 定：设置入口挪到抽屉；与上面五行
+// 隔一条线，图标走官方手绘包设置图标，点按走 presentSettings）。
 // 手势：打开由宿主（Chrome）的左边缘 pan 驱动（begin／update／finish 三段）；
-// 关闭由面板上的左滑 pan、遮罩点按、头行关闭钮触发；1:1 跟手，滑过抽屉宽
-// 1/3 或一甩即完成，不够回弹；减动效时只淡入淡出（与全页视差同口径）。
+// 关闭由面板上的左滑 pan、宿主内容上的左滑 pan、点时间线触发；1:1 跟手，
+// 滑过抽屉宽 1/3 或一甩即完成，不够回弹；减动效时位移动画 duration 0 瞬时到位。
 // 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await。
 
 /// 时间线抽屉度量（裸数值一律收这里，不散落各处）。
@@ -22,20 +24,16 @@ private enum BearyTimelineDrawerMetrics {
     static let phoneWidth: CGFloat = 320
     static let padWidth: CGFloat = 340
     static let widthRatio: CGFloat = 0.8
-    /// 面板右缘圆角（只圆右侧两角；20 与底 sheet 顶圆角同档，lint 放行值）。
-    static let panelEdgeRadius: CGFloat = 20
-    /// 遮罩最深 alpha（底部弹窗遮罩口径约 40%）。
-    static let dimAlpha: CGFloat = 0.4
     /// 跟手完成阈值：滑过抽屉宽 1/3 即开／关（开比关容易，见 SCOPE §5）。
     static let completionThreshold: CGFloat = 1.0 / 3.0
     /// 一甩即开／关的松手速度（pt/s）。
     static let flickVelocity: CGFloat = 500
-    /// 标题行高（与顶栏 60pt 同高，关闭钮落在与顶栏菜单钮同一位置）。
+    /// 标题行高（与顶栏 60pt 同高，标题落在与顶栏 logo 行同一高度）。
     static let headerHeight: CGFloat = 60
+    /// 标题字号（约 22pt，Threads 截图折算；走 title2 缩放曲线跟系统字号）。
+    static let titleFontSize: CGFloat = 22
     /// 内容行高（44pt 命中目标之上，留 8pt 余量）。
     static let rowHeight: CGFloat = 52
-    /// 标题行关闭钮尺寸（与顶栏钮 40×40 同款）。
-    static let headerButtonSize: CGFloat = 40
     /// 抽屉底设置行分隔线高（1pt 细线，BearyColors.line）。
     static let settingsSeparatorHeight: CGFloat = 1
     /// 进度下限（关）／上限（开）。
@@ -43,7 +41,8 @@ private enum BearyTimelineDrawerMetrics {
     static let progressOpen: CGFloat = 1
 }
 
-/// 时间线左滑抽屉（空壳子）：面板＋遮罩＋头行，无内容。
+/// 时间线抽屉（压在时间线下面）：面板＋头行＋内容行，面板自身不动，
+/// 进度由宿主把内容右移来呈现。
 final class BearyTimelineDrawerViewController: UIViewController {
 
     /// 抽屉标题（Li 定 2026-12-07：写「整理」，走 xcstrings key
@@ -58,6 +57,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     /// 打开完成／关闭完成时通知宿主（宿主据此同步入口状态）。
     var onOpenStateChanged: ((Bool) -> Void)?
+
+    /// 进度变化时通知宿主（宿主据此平移内容＋交界柔影；交互跟手时每帧调一次，
+    /// 动画时在动画块内调一次、与内容位移动画同拍）。
+    var onProgressChanged: ((CGFloat) -> Void)?
 
     /// 回收站行点按（宿主接线：打开回收站页；与时间线旧 pill 同口径，
     /// 本文件只定义回调，不做页面跳转）。
@@ -100,7 +103,6 @@ final class BearyTimelineDrawerViewController: UIViewController {
     private var interactiveStartProgress: CGFloat = BearyTimelineDrawerMetrics.progressClosed
     private var closePanStartProgress: CGFloat = BearyTimelineDrawerMetrics.progressOpen
 
-    private let dimView = UIView()
     private let panelView = UIView()
     private let headerView = UIView()
     private let titleLabel = UILabel()
@@ -116,7 +118,6 @@ final class BearyTimelineDrawerViewController: UIViewController {
         view.isHidden = true
         // 读屏：抽屉打开时焦点留在抽屉内，不读到后面被遮住的 feed。
         view.accessibilityViewIsModal = true
-        buildDimView()
         buildPanel()
         buildHeader()
         buildBody()
@@ -130,26 +131,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     // MARK: - 搭建
 
-    private func buildDimView() {
-        dimView.backgroundColor = .black
-        dimView.alpha = BearyTimelineDrawerMetrics.progressClosed
-        dimView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(dimView)
-        NSLayoutConstraint.activate([
-            dimView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            dimView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            dimView.topAnchor.constraint(equalTo: view.topAnchor),
-            dimView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
-        let tap = UITapGestureRecognizer(target: self, action: #selector(didTapDim))
-        dimView.addGestureRecognizer(tap)
-    }
-
     private func buildPanel() {
+        // 面板：静止在抽屉位（左缘贴屏左、全高），自身不滑、不圆角——
+        // 内容右移后露出的就是它，右缘与内容左缘贴合为一条直线。
         panelView.backgroundColor = BearyColors.bg
-        panelView.layer.cornerRadius = BearyTimelineDrawerMetrics.panelEdgeRadius
-        panelView.layer.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
-        panelView.clipsToBounds = true
         panelView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(panelView)
         panelWidthConstraint = panelView.widthAnchor.constraint(equalToConstant: drawerWidth)
@@ -164,8 +149,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
     }
 
     private func buildHeader() {
-        // 头行：关闭钮＋标题 label。关闭钮与顶栏菜单钮同一位置（安全区顶＋60 行、
-        // 左 16），抽屉打开时它接手菜单钮的关闭动作；标题写「整理」。
+        // 头行：只有「整理」纯文字（左上，约 22pt），不再放关闭钮
+        // （2026-12-11 新形态：关闭靠左滑／点时间线／菜单钮）。
         headerView.translatesAutoresizingMaskIntoConstraints = false
         panelView.addSubview(headerView)
         NSLayoutConstraint.activate([
@@ -174,36 +159,24 @@ final class BearyTimelineDrawerViewController: UIViewController {
             headerView.topAnchor.constraint(equalTo: panelView.safeAreaLayoutGuide.topAnchor),
             headerView.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.headerHeight),
         ])
-        let closeButton = BearyHit44Button(type: .custom)
-        closeButton.setImage(BearyIconImages.image(named: "icon_list", pointSize: 24), for: .normal)
-        closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = NSLocalizedString("publish.status_sheet.close", comment: "")
-        closeButton.addTarget(self, action: #selector(didTapCloseButton), for: .touchUpInside)
-        closeButton.bearyAddPressFeedback()
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        headerView.addSubview(closeButton)
-        titleLabel.font = BearyDynamicType.pageTitleFont()
+        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: BearyTimelineDrawerMetrics.titleFontSize, weight: .bold), textStyle: .title2)
         titleLabel.textColor = BearyColors.ink
         titleLabel.text = drawerTitle
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         headerView.addSubview(titleLabel)
         NSLayoutConstraint.activate([
-            closeButton.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: BearySpace.lg),
-            closeButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.headerButtonSize),
-            closeButton.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.headerButtonSize),
-            titleLabel.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: BearySpace.sm),
+            titleLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: BearySpace.lg),
             titleLabel.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -BearySpace.lg),
             titleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
         ])
     }
 
     private func buildBody() {
-        // 内容区：合集／收藏／草稿箱／回收站／已归档五行（2026-12-09 Li 定；
+        // 内容区：合集／收藏／草稿箱／回收站／暗格五行（2026-12-09 Li 定；
         // 合集在最上面，点按走 presentCollections；收藏在合集之后，点按走
         // presentFavorites；草稿箱点按走现成 presentDraftBoxFromChrome，
-        // 已归档行不带篇数）；标签／写日记行已删，不落抽屉；年度回顾不放（我的页里已有）；
-        // 设置行贴底另放（见本函数末尾），不在本栈里。
+        // 暗格行不带篇数）；标签／写日记行已删，不落抽屉；年度回顾不放进抽屉（回顾页里本来就有）。
         bodyView.translatesAutoresizingMaskIntoConstraints = false
         panelView.addSubview(bodyView)
         NSLayoutConstraint.activate([
@@ -245,7 +218,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         ])
     }
 
-    /// 内容行：图标＋标题左对齐，整行可点；左 16 与头行关闭钮对齐。
+    /// 内容行：图标＋标题左对齐，整行可点；左 16 与标题对齐。
     private func makeRow(iconName: String, titleKey: String, action: Selector) -> UIButton {
         let button = BearyHit44Button(type: .system)
         button.setImage(BearyIconImages.image(named: iconName, pointSize: 24), for: .normal)
@@ -293,7 +266,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     // MARK: - 开／关
 
-    /// 打开抽屉（已打开时 no-op；减动效时瞬时到位，只淡入淡出）。
+    /// 打开抽屉（已打开时 no-op；减动效时 duration 0 瞬时到位）。
     func open(animated: Bool) {
         if isOpen && progress >= BearyTimelineDrawerMetrics.progressOpen { return }
         isOpen = true
@@ -343,20 +316,34 @@ final class BearyTimelineDrawerViewController: UIViewController {
         }
     }
 
+    /// 交互关闭开始（面板左滑／内容左滑的 .began）：记下起播进度。
+    func beginInteractiveClose() {
+        closePanStartProgress = progress
+    }
+
+    /// 交互关闭跟手（.changed）：进度＝起播进度＋手指位移／面板宽。
+    func updateInteractiveClose(translationX: CGFloat) {
+        let width = drawerWidth
+        guard width > BearyTimelineDrawerMetrics.progressClosed else { return }
+        progress = min(max(closePanStartProgress + translationX / width, BearyTimelineDrawerMetrics.progressClosed), BearyTimelineDrawerMetrics.progressOpen)
+        applyProgress()
+    }
+
+    /// 交互关闭松手（.ended）：滑回超 1/3 或向左一甩即关，不够弹回打开态。
+    func finishInteractiveClose(velocity: CGFloat) {
+        if progress < BearyTimelineDrawerMetrics.progressOpen - BearyTimelineDrawerMetrics.completionThreshold || velocity < -BearyTimelineDrawerMetrics.flickVelocity {
+            close(animated: true)
+        } else {
+            open(animated: true)
+        }
+    }
+
     // MARK: - 内部
 
-    /// 按当前进度摆面板与遮罩（减动效时面板原地淡入，不滑位置）。
+    /// 按当前进度摆内容（面板自身不动，静止在抽屉位；进度只通知宿主平移
+    /// 内容，减动效时动画 duration 已为 0，位移瞬时到位，不另分支）。
     private func applyProgress() {
-        let width = drawerWidth
-        if UIAccessibility.isReduceMotionEnabled {
-            panelView.transform = .identity
-            panelView.alpha = progress
-        } else {
-            panelView.alpha = BearyTimelineDrawerMetrics.progressOpen
-            panelView.transform = CGAffineTransform(
-                translationX: -width * (BearyTimelineDrawerMetrics.progressOpen - progress), y: 0)
-        }
-        dimView.alpha = BearyTimelineDrawerMetrics.dimAlpha * progress
+        onProgressChanged?(progress)
     }
 
     /// 进度动画（弹簧与全页退场同档；减动效时 duration 0 即瞬时到位）。
@@ -368,35 +355,17 @@ final class BearyTimelineDrawerViewController: UIViewController {
         }, completion: { _ in completion?() })
     }
 
-    @objc private func didTapDim() {
-        close(animated: true)
-    }
-
-    @objc private func didTapCloseButton() {
-        close(animated: true)
-    }
-
     /// 面板左滑关闭（1:1 跟手；滑回超 1/3 或向左一甩即关，不够弹回打开态）。
     /// 位移取在不动的容器 view 坐标系里量（与 BearyEdgeDismiss 同口径）。
     @objc private func handleClosePan(_ pan: UIPanGestureRecognizer) {
-        let width = drawerWidth
-        guard width > BearyTimelineDrawerMetrics.progressClosed else { return }
         switch pan.state {
         case .began:
-            closePanStartProgress = progress
+            beginInteractiveClose()
         case .changed:
-            let translation = pan.translation(in: view).x
-            progress = min(max(closePanStartProgress + translation / width, BearyTimelineDrawerMetrics.progressClosed), BearyTimelineDrawerMetrics.progressOpen)
-            applyProgress()
+            updateInteractiveClose(translationX: pan.translation(in: view).x)
         case .ended, .cancelled, .failed:
-            let translation = pan.translation(in: view).x
-            let velocity = pan.velocity(in: view).x
-            progress = min(max(closePanStartProgress + translation / width, BearyTimelineDrawerMetrics.progressClosed), BearyTimelineDrawerMetrics.progressOpen)
-            if progress < BearyTimelineDrawerMetrics.progressOpen - BearyTimelineDrawerMetrics.completionThreshold || velocity < -BearyTimelineDrawerMetrics.flickVelocity {
-                close(animated: true)
-            } else {
-                open(animated: true)
-            }
+            updateInteractiveClose(translationX: pan.translation(in: view).x)
+            finishInteractiveClose(velocity: pan.velocity(in: view).x)
         default:
             break
         }
