@@ -160,7 +160,7 @@ class BearySettingsSubpageViewController: UIViewController {
         contentStack.spacing = 20
         contentStack.alignment = .fill
         contentScrollView.addSubview(contentStack)
-        // 审计-个人页设置：子页壳 iPad 列宽与设置主页/法律/诊断/拉黑对齐——
+        // 审计-个人页设置：子页壳 iPad 列宽与设置主页/法律/诊断对齐——
         // ≥821 时顶栏与内容列同为 600 居中，≤820 时顶栏全宽、内容列全宽减 32
         // （壳原有 -32 内边距不变，不改主页 -40 口径）；宽度常量由
         // viewDidLayoutSubviews 按当前屏宽更新（见 updateSubpageColumnWidths）。
@@ -174,7 +174,7 @@ class BearySettingsSubpageViewController: UIViewController {
             contentScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             contentScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             // 审计-个人页设置：子页壳底部钉安全区（原 view.bottomAnchor，
-            // 末行内容会沉到 Home 指示条下；法律/诊断/拉黑页已是安全区口径）。
+            // 末行内容会沉到 Home 指示条下；法律/诊断页已是安全区口径）。
             contentScrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
             contentStack.topAnchor.constraint(equalTo: contentScrollView.contentLayoutGuide.topAnchor, constant: 16),
             contentStack.centerXAnchor.constraint(equalTo: contentScrollView.frameLayoutGuide.centerXAnchor),
