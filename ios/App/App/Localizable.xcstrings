@@ -379,4 +379,10 @@
 "diary.locked.quote_placeholder":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This diary is locked"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这篇日记已上锁"}}}},
 "diary.unlock":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unlock"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"取消上锁"}}}},
 "login.welcome.google_button":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Continue with Google"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"使用 Google 账号继续"}}}},
-"login.welcome.guest":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Continue without logging in"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"不登录也能写"}}}}},"version":"1.0"}
+"login.welcome.guest":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Continue without logging in"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"不登录也能写"}}}},
+"settings.personalize.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Personalize"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"个性化"}}}},
+"settings.sync.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Sync"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"同步"}}}},
+"settings.theme.dark_mode":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Dark Mode"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"深色模式"}}}},
+"settings.theme.follow_system":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Follow System"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"跟随系统"}}}},
+"settings.theme.light_mode":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Light Mode"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"浅色模式"}}}},
+"settings.theme.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Theme"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"主题"}}}}},"version":"1.0"}

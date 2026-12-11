@@ -350,7 +350,7 @@ extension BearySettingsViewController {
         loginWrap.isHidden = true
 
 
-        // 2026-11-19 七组版（从上往下）：通用 → 存储与数据 →
+        // 2026-11-19 七组版（从上往下）：通用 → 个性化 → 存储与数据 →
         // Plus 会员 → 隐私与安全 → 反馈与建议 → 账号；页脚版本号＋隐私／协议链接。
 
         generalNotifyWrap.translatesAutoresizingMaskIntoConstraints = false
@@ -358,6 +358,12 @@ extension BearySettingsViewController {
         generalNotifyWrap.spacing = BearySpace.xl
         generalNotifyWrap.alignment = .fill
         buildGeneralSection()
+
+        personalizeWrap.translatesAutoresizingMaskIntoConstraints = false
+        personalizeWrap.axis = .vertical
+        personalizeWrap.spacing = BearySpace.xl
+        personalizeWrap.alignment = .fill
+        buildPersonalizeSection()
 
         storageDataWrap.translatesAutoresizingMaskIntoConstraints = false
         storageDataWrap.axis = .vertical
@@ -398,6 +404,7 @@ extension BearySettingsViewController {
         contentStack.addArrangedSubview(failureStateView)
         contentStack.addArrangedSubview(loginWrap)
         contentStack.addArrangedSubview(generalNotifyWrap)
+        contentStack.addArrangedSubview(personalizeWrap)
         contentStack.addArrangedSubview(storageDataWrap)
         contentStack.addArrangedSubview(plusWrap)
         contentStack.addArrangedSubview(accountSecurityWrap)
@@ -454,22 +461,18 @@ extension BearySettingsViewController {
         let dataUsageButton = UIButton(type: .custom)
         dataUsageButton.accessibilityLabel = "数据用量"
         dataUsageButton.addTarget(self, action: #selector(openDataUsageSettingsPage), for: .touchUpInside)
-        // 同步状态行：行尾实时同步状态，点按进数据状态详情页
-        // （BearyDataStatusViewController，全屏子页同款）；重试走
-        // 详情页里的“重新同步”钮，本行不另做重试。
+        // 同步行：同步状态＋局域网同步合成一行（2026-12-11 Li 定），行尾实时
+        // 同步状态，点按进同步子页（同步状态／局域网同步两个入口；WebDAV 入口
+        // 由 #3216 跟进支补）；重试走数据状态详情页里的“重新同步”钮，本行不另做重试。
         syncStatusDetailLabel.font = BearyDynamicType.buttonRegularFont()
         syncStatusDetailLabel.adjustsFontForContentSizeCategory = true
         syncStatusDetailLabel.textColor = BearyColors.gray
         syncStatusDetailLabel.numberOfLines = 0
         syncStatusDetailLabel.textAlignment = .right
-        let syncStatusContent = makeRow(title: NSLocalizedString("settings.sync_status.title", comment: ""), detailLabel: syncStatusDetailLabel, iconName: "icon_refresh", showChevron: true)
-        let syncStatusButton = UIButton(type: .custom)
-        syncStatusButton.accessibilityLabel = NSLocalizedString("settings.sync_status.title", comment: "")
-        syncStatusButton.addTarget(self, action: #selector(openDataStatusPage), for: .touchUpInside)
-        let lanContent = makeRow(title: NSLocalizedString("settings.lan_sync.title", comment: ""), iconName: "icon_wifi", showChevron: true)
-        let lanButton = UIButton(type: .custom)
-        lanButton.accessibilityLabel = NSLocalizedString("settings.lan_sync.title", comment: "")
-        lanButton.addTarget(self, action: #selector(openLANSettingsPage), for: .touchUpInside)
+        let syncContent = makeRow(title: NSLocalizedString("settings.sync.title", comment: ""), detailLabel: syncStatusDetailLabel, iconName: "icon_refresh", showChevron: true)
+        let syncButton = UIButton(type: .custom)
+        syncButton.accessibilityLabel = NSLocalizedString("settings.sync.title", comment: "")
+        syncButton.addTarget(self, action: #selector(openSyncSettingsPage), for: .touchUpInside)
         // Markdown 导出：只读本地日记打包 zip 分享，不走登录、不走服务端；
         // 与 JSON 导出（账号更多里）不同，本行在恒可见的存储与数据组。
         markdownExportDetailLabel.font = BearyDynamicType.buttonRegularFont()
@@ -492,8 +495,7 @@ extension BearySettingsViewController {
         let group = BearySettingsUI.makeGroupCard(title: "存储与数据", rows: [
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: dataUsageContent, button: dataUsageButton),
-            makeSettingsTappableRow(content: syncStatusContent, button: syncStatusButton),
-            makeSettingsTappableRow(content: lanContent, button: lanButton),
+            makeSettingsTappableRow(content: syncContent, button: syncButton),
             makeSettingsTappableRow(content: markdownExportContent, button: markdownExportButton),
             makeSettingsTappableRow(content: diaryImportContent, button: diaryImportButton),
         ])
@@ -514,8 +516,12 @@ extension BearySettingsViewController {
         presentSettingsPage(vc)
     }
 
-    @objc func openLANSettingsPage() {
-        let vc = BearyLANSyncViewController()
+    /// 同步行点按：进同步子页（BearySyncSettingsViewController，同步状态／
+    /// 局域网同步两个入口；WebDAV 入口由 #3216 跟进支补）。
+    @objc func openSyncSettingsPage() {
+        let vc = BearySyncSettingsViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         presentSettingsPage(vc)
     }
 
@@ -583,16 +589,6 @@ extension BearySettingsViewController {
         }
         guard pendingDays > 0 else { return base }
         return base + " · " + String(format: NSLocalizedString("settings.sync_status.pending_days", comment: ""), pendingDays)
-    }
-
-    /// 同步状态行点按：进数据状态详情页（BearyDataStatusViewController，
-    /// 与管理存储／数据用量同款全屏子页）；重试走详情页里的“重新同步”钮，
-    /// 本行不另做重试、不重复 kick。
-    @objc func openDataStatusPage() {
-        let vc = BearyDataStatusViewController()
-        vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
-        presentSettingsPage(vc)
     }
 
     /// 同步状态变迁／待办变迁广播：行尾状态实时跟进（失败不弹提示，

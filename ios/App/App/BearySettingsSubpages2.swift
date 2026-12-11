@@ -164,6 +164,65 @@ func bearySettingsOptionContent(title: String, isSelected: Bool) -> UIStackView 
     return stack
 }
 
+// MARK: - 主题子页
+
+/// 主题：跟随系统开关默认开，关掉后下方出现浅色模式、深色模式两个选项。
+/// 与旧三段滑块同款持久化与应用路径（beary_theme_mode + 窗口 override）。
+final class BearyThemeSettingsViewController: BearySettingsSubpageViewController {
+    init() { super.init(title: NSLocalizedString("settings.theme.title", comment: "")) }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        render()
+    }
+
+    private func render() {
+        for view in contentStack.arrangedSubviews {
+            contentStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        let followOn = BearyTheme.mode == "system"
+        let (followRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.theme.follow_system", comment: ""), detail: nil, isOn: followOn, target: self, action: #selector(followSwitchChanged(_:)))
+        var rows: [UIView] = [followRow]
+        if !followOn {
+            let mode = BearyTheme.mode
+            rows.append(bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.theme.light_mode", comment: ""), isSelected: mode == "light"), button: optionButton(action: #selector(lightTapped))))
+            rows.append(bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.theme.dark_mode", comment: ""), isSelected: mode == "dark"), button: optionButton(action: #selector(darkTapped))))
+        }
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
+    }
+
+    private func optionButton(action: Selector) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.addTarget(self, action: action, for: .touchUpInside)
+        return button
+    }
+
+    @objc private func followSwitchChanged(_ sender: UISwitch) {
+        if sender.isOn {
+            BearyTheme.apply(mode: "system", window: view.window)
+        } else {
+            // 关掉跟随后默认落浅色（当前外观是深色时落深色，不闪变）。
+            let fallback = traitCollection.userInterfaceStyle == .dark ? "dark" : "light"
+            BearyTheme.apply(mode: fallback, window: view.window)
+        }
+        render()
+    }
+
+    @objc private func lightTapped() {
+        BearyTheme.apply(mode: "light", window: view.window)
+        render()
+    }
+
+    @objc private func darkTapped() {
+        BearyTheme.apply(mode: "dark", window: view.window)
+        render()
+    }
+}
+
+
 // MARK: - 语言子页
 
 /// 语言：跟随系统、中国大陆、English 三档；跟随系统即跟随系统语言，
