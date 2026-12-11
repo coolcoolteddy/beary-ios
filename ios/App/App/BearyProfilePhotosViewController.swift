@@ -29,37 +29,6 @@ final class BearyProfilePhotosViewController: UIViewController {
     /// 不得写回新身份的页面。
     var photosGeneration = 0
 
-    // 下拉刷新：通知页同款自定义下拉头，复用 #2044 的实现（固定高 116、
-    // 手指行程 ×0.48 阻尼、32pt 官方刷新图标），不用系统 UIRefreshControl。
-    /// 自定义下拉指示器图标（32pt 官方刷新图标、灰色；平时 alpha 0，
-    /// 下拉时淡入＋跟随旋转，刷新中常亮连续旋转）。
-    lazy var pullIconView = BearyRefreshIconView()
-
-    /// 自定义下拉指示器（通知页同款）：固定高 116、藏在表内容上方
-    /// （content y=-116..0），指示高按手指行程 ×0.48 阻尼（上限 116），
-    /// 不拦截触摸；刷新中改固定 84 高。
-    lazy var pullView: UIView = {
-        let pull = UIView()
-        pull.backgroundColor = BearyColors.bg
-        pull.isUserInteractionEnabled = false
-        pull.frame = CGRect(x: 0, y: -116, width: 0, height: 116)
-        pull.addSubview(pullIconView)
-        NSLayoutConstraint.activate([
-            pullIconView.centerXAnchor.constraint(equalTo: pull.centerXAnchor),
-            pullIconView.bottomAnchor.constraint(equalTo: pull.bottomAnchor, constant: -14),
-            pullIconView.widthAnchor.constraint(equalToConstant: 32),
-            pullIconView.heightAnchor.constraint(equalToConstant: 32),
-        ])
-        return pull
-    }()
-
-    var isCustomPullRefreshing = false
-    /// 下拉收回动画在途旗：收回动画全程仍持刷新旗，跟随侧不中途重写 pullView.frame。
-    var customPullEndInFlight = false
-    /// 一次拖动的 engage 锚点：只锁一次，中途不再凭 offset/inset 阈值清掉。
-    var pullEngageTranslation: CGFloat?
-    /// 下拉头拉入高度（指示固定 84 高，CustomPullRefreshController.pullInHeight 同款口径）。
-    static let pullInHeight: CGFloat = 84
     /// r24-#2：切号重拉进行中时空态显加载占位（D5 3 列灰色缩略图），
     /// 而非“还没有照片”。
     var isReloadingPhotos = false
@@ -327,7 +296,6 @@ final class BearyProfilePhotosViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
         view.addSubview(topBarView)
         view.addSubview(collectionView)
-        collectionView.addSubview(pullView)
         view.addSubview(emptyLabel)
         view.addSubview(emptyRetryButton)
         view.addSubview(photosLoadingPlaceholderView)
@@ -506,9 +474,6 @@ final class BearyProfilePhotosViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updatePhotosGridWidth()
-        if collectionView.bounds.width > 0 && pullView.frame.width != collectionView.bounds.width {
-            pullView.frame.size.width = collectionView.bounds.width
-        }
     }
 
     /// 乐观删除回滚位点（本批 ①）：remove 时记下的原位；失败时

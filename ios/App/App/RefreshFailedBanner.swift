@@ -1,12 +1,12 @@
 import UIKit
 
-/// 「刷新失败 · 重试」常驻横条：私信会话列表／广场／好友／时间线四页共用。
+/// 「刷新失败 · 重试」常驻横条：时间线用。
 /// 外观与各页旧自写版一致：底色 = bg 上叠 12% 语义红（不透明复合色，深浅模式
 /// 各自按当前 trait 混合，与旧“red 0.12 透在 bg 上”的观感一致；覆盖式须不透明，
 /// 否则列表内容会透过半透明条显出来）＋「刷新失败」14pt ink＋「重试」14 semibold ink。
 /// 各页自留：顶约束（钉在哪）与重试回调（重拉哪）；最小高 44 由本条自己定。
 final class RefreshFailedBanner: UIView {
-    /// 重试点按时调用，各页接自己的重拉（load／refreshAllInternal／reloadTimeline）。
+    /// 重试点按时调用，时间线接自己的重拉（reloadTimeline）。
     var onRetry: (() -> Void)?
 
     /// 条当前是否在屏（时间线吸顶头让位用）。
@@ -15,8 +15,8 @@ final class RefreshFailedBanner: UIView {
     private let messageLabel = UILabel()
     private let retryButton = UIButton(type: .system)
 
-    /// - Parameter retryAccessibilityHint: 重试钮的无障碍提示，各页写自己的重拉对象
-    ///   （如“重新拉取会话列表，不改变当前列表位置”）。
+    /// - Parameter retryAccessibilityHint: 重试钮的无障碍提示，写自己的重拉对象
+    ///   （如“重新拉取时间线，不改变当前列表位置”）。
     init(retryAccessibilityHint: String) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -67,8 +67,8 @@ final class RefreshFailedBanner: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// 显隐：覆盖式只淡入淡出（私信会话列表／好友旧口径）；`animated: false` 时直设终值
-    /// （广场／时间线旧口径：瞬时显隐，表顶约束由各页自己切换）。
+    /// 显隐：覆盖式只淡入淡出；`animated: false` 时直设终值
+    /// （瞬时显隐，表顶约束由本页自己切换）。
     /// 收起动画被新显隐打断时 completion 的 finished 为 false，不藏条，防新显的条
     /// 被旧收起动画的 completion 误藏。
     func setVisible(_ visible: Bool, animated: Bool = true) {

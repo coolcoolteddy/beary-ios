@@ -64,8 +64,6 @@ extension BearySearchViewController {
             BearyIconMotion.startSpin(on: boxRingView, duration: BearyIconMotion.officialSpinDuration, key: "bearyBoxSpin")
         } else {
             BearyIconMotion.stopSpin(on: boxRingView, key: "bearyBoxSpin")
-            // 搜索轮次结束（见 runSearch）：收下拉指示器。
-            endCustomPullRefresh()
         }
     }
 

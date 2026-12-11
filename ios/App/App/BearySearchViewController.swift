@@ -179,42 +179,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     // 从结果行按钮上起滑时滚动视图能抢到 pan，点按行为不变；搜索输入框不在本滚动区内。
     let scrollView = BearyCancellableScrollView()
 
-    // 下拉刷新：通知页同款自定义下拉头，复用 #2044 的实现（固定高 116、
-    // 手指行程 ×0.48 阻尼、32pt 官方刷新图标），不用系统 UIRefreshControl。
-    /// 自定义下拉指示器图标（32pt 官方刷新图标、灰色；平时 alpha 0，
-    /// 下拉时淡入＋跟随旋转，刷新中常亮连续旋转）。
-    lazy var pullIconView = BearyRefreshIconView()
-
-    /// 自定义下拉指示器（通知页同款）：固定高 116、藏在表内容上方
-    /// （content y=-116..0），指示高按手指行程 ×0.48 阻尼（上限 116），
-    /// 不拦截触摸；刷新中改固定 84 高。
-    lazy var pullView: UIView = {
-        let pull = UIView()
-        pull.backgroundColor = BearyColors.bg
-        pull.isUserInteractionEnabled = false
-        pull.frame = CGRect(x: 0, y: -116, width: 0, height: 116)
-        pull.addSubview(pullIconView)
-        NSLayoutConstraint.activate([
-            pullIconView.centerXAnchor.constraint(equalTo: pull.centerXAnchor),
-            pullIconView.bottomAnchor.constraint(equalTo: pull.bottomAnchor, constant: -14),
-            pullIconView.widthAnchor.constraint(equalToConstant: 32),
-            pullIconView.heightAnchor.constraint(equalToConstant: 32),
-        ])
-        return pull
-    }()
-
-    var isCustomPullRefreshing = false
-    /// 下拉收回动画在途旗：收回动画全程仍持刷新旗，跟随侧不中途重写 pullView.frame。
-    var customPullEndInFlight = false
-    /// 一次拖动的 engage 锚点：只锁一次，中途不再凭 offset/inset 阈值清掉。
-    var pullEngageTranslation: CGFloat?
-    /// 下拉头拉入高度（指示固定 84 高，CustomPullRefreshController.pullInHeight 同款口径）。
-    static let pullInHeight: CGFloat = 84
-
-    /// 下拉刷新收尾时恢复的顶内边距：与 applyHeaderTopInset 同口径（60/0＋devBannerInset）。
-    var pullBaseTopInset: CGFloat {
-        (headerTopInsetVisible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
-    }
     let contentStack = UIStackView()
     let columnWrap = UIView()
 
@@ -323,9 +287,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         super.viewDidLayoutSubviews()
         updateColumnLayout()
         updateStickyBoxPosition()
-        if scrollView.bounds.width > 0 && pullView.frame.width != scrollView.bounds.width {
-            pullView.frame.size.width = scrollView.bounds.width
-        }
         // 8-11：状态圆圆角走高/2（54 圆 -> 27），不再只靠手写 27；
         // bounds 在首次布局后才定，故此处跟随布局刷新（只动 layer，不改约束）。
         if stateCircle.bounds.height > 0 {
@@ -345,7 +306,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 视图走，原生返回手势同款是键盘随页收起）；行点按是点按不是滑动，
     /// 与本手势不冲突；滚动区竖滑不受影响（边缘手势只认从左边缘起的手势）。
     var edgeSwipeActive = false
-
 
     /// U4：仅首次出现聚焦输入框；从详情返回时不再重弹键盘。
     var searchFieldFocusedOnce = false
@@ -428,7 +388,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 三处旧 update*/remove* 入口保留作转发，供既有调用点与注释引用。
     var resultStatusBanner: UIView?
     var partialArchiveNotice = false
-
 
     /// 审计 P2-20：最近一次成功渲染的原始结果（供拉黑/举报广播过滤后重渲；重渲走
     /// 同 query 的 lastResultRowKeys，行入场不重播）。

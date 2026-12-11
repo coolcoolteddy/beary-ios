@@ -11,7 +11,6 @@ extension BearyProfilePhotosViewController {
         photosFetching = true
         BearyAPI.shared.fetchEntries(scope: .author(authorId), limit: 50) { [weak self] result in
             DispatchQueue.main.async {
-                self?.endCustomPullRefresh()
                 guard let strongSelf = self, generation == strongSelf.photosGeneration else { return }
                 strongSelf.photosFetching = false
                 strongSelf.isReloadingPhotos = false

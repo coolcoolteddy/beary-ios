@@ -150,7 +150,6 @@ extension BearyDiaryMapViewController {
             updateMapFooter()
         }
         isLoadingEntries = false
-        endCustomPullRefresh()
         guard let load = load else {
             // 失败静默自动重试一次：首败重拉同一批（游标／页码不动），
             // 再败才落失败态；已重试过或会话已变时不重试。

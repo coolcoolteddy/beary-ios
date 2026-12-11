@@ -25,7 +25,6 @@ extension BearySearchViewController {
                 loadMore()
             }
         }
-        updateCustomPullIndicator()
     }
 
 
@@ -34,15 +33,6 @@ extension BearySearchViewController {
         if !entryGIFRows.isEmpty {
             lastGIFVisibleRefreshOffsetY = scrollView.contentOffset.y
             updateVisibleEntryGIFs()
-        }
-        // 自定义下拉触发：手指原始行程满 140pt 松手才刷新。
-        let panTranslation = scrollView.panGestureRecognizer.translation(in: scrollView).y
-        let fingerRaw = max(0, panTranslation - (pullEngageTranslation ?? panTranslation))
-        pullEngageTranslation = nil
-        if fingerRaw >= 140 && !isCustomPullRefreshing && !lastQuery.isEmpty {
-            // 自定义下拉触发（满 140pt 松手）给一次轻触觉；程序触发的刷新不走这里。
-            BearyHaptics.press()
-            beginCustomPullRefresh()
         }
     }
 
