@@ -160,7 +160,7 @@ extension BearyChromeViewController {
                 isMutualFriendProvider: { false }
             ))
         case .profilesetup:
-            presentProfileSetupAfterRegistration()
+            break // 完善资料页已删除
         case .letter:
             break // 系统信整页已随本地版删除
         case .tagpicker:
@@ -870,29 +870,9 @@ extension BearyChromeViewController {
             BearyLoginFinish.cancel(loginVC: vc)
         }
         vc.onLoggedIn = { [weak self, weak vc] referralText in
-            // dismiss 前先取新注册标志（dismiss 后登录页可能释放）。
-            let isNewRegistration = vc?.loggedInIsNew ?? false
-            BearyLoginFinish.finish(loginVC: vc, referralText: referralText, refreshAfterDismiss: true) { [weak self] referralText, toastText in
+            BearyLoginFinish.finish(loginVC: vc, referralText: referralText, refreshAfterDismiss: true) { [weak self] _, toastText in
                 guard let self = self else { return }
-                // 新注册：走注册后资料页（登录改版 2026-11-26，取代 ID 卡引导；
-                // 只给新注册用户、只弹一次）。
-                // 邀请绑定文案暂存，等资料页走完再 toast
-                //（资料页全屏盖住主页时 toast 不可读，故不立即弹）。
-                if isNewRegistration, let userId = SessionManager.shared.currentUser?.id, SessionManager.shared.isLoggedIn,
-                    !Self.isProfileSetupSeen(userId: userId) {
-                    // 先立 pending、暂存 toast，再看有没有 modal——modal 在前时
-                    // 本轮不弹，pending 已立，下次冷启动／modal 清掉后凭它恢复，
-                    // 不再丢资料页；toast 也不走通用路，等资料页走完再弹。
-                    if let text = referralText, !text.isEmpty {
-                        self.stashReferralToast(text, userId: userId)
-                    }
-                    Self.markProfileSetupPending(userId: userId)
-                    if self.presentedViewController == nil {
-                        self.presentProfileSetupAfterRegistration()
-                    }
-                    return
-                }
-                // 其余登录：原有行为（邀请绑定 toast）。
+                // 登录成功：邀请绑定 toast（新注册同口径，完善资料页已删）。
                 if let text = toastText {
                     self.showToast(message: text)
                 }

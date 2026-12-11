@@ -300,12 +300,6 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "32-profilephotos")
     }
 
-    func test33ProfileSetup() {
-        let app = launch(page: "profilesetup", seeded: true)
-        waitFor(app, textContaining(app, "完善你的个人资料"), name: "33-profilesetup", timeout: 60)
-        capture(app, name: "33-profilesetup")
-    }
-
     func test35TagPicker() {
         let app = launch(page: "tagpicker", seeded: true)
         waitFor(app, textContaining(app, "标签"), name: "35-tagpicker", timeout: 60)

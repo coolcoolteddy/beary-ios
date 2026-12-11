@@ -334,11 +334,8 @@ extension BearyChromeViewController {
         launchVeilView = nil
         launchVeilSloganView = nil
         launchVeilSloganAnimation = nil
-        // veil 完成点（正常揭开／减动效／兜底三路汇合）：viewDidAppear 里因
-        // veil 仍在而未触发的注册后引导待办，在此补触发；重复调用由
-        // presentedViewController == nil 与 seen/pending 守卫挡下。
-        maybePresentPendingPostRegistrationOnboarding()
-        // App 公告栏：与自动引导同一点触发，拉取每进程只发一次、重复调用走缓存。
+        // veil 完成点（正常揭开／减动效／兜底三路汇合）：App 公告栏在此触发，
+        // 拉取每进程只发一次、重复调用走缓存。
         BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
     }
 }
