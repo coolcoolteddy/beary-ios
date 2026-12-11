@@ -9,12 +9,6 @@ workflows:
     max_build_duration: 60
     environment:
       xcode: latest
-    triggering:
-      events:
-        - push
-      branch_patterns:
-        - pattern: main
-          include: true
     scripts:
       - name: Install dependencies
         script: npm ci
