@@ -202,7 +202,7 @@ struct BearyCalendarDay {
     }
 }
 
-// MARK: - 日历格子按钮（数字圆 30 + 标记行 13，格高 50，网页 .cal-d 口径）
+// MARK: - 日历格子按钮（数字圆 30 + 标记行 13，格高 44；320pt 宽下格宽仍是既有例外）
 
 final class BearyCalendarDayButton: UIButton {
     private let numberLabel = UILabel()
@@ -216,17 +216,17 @@ final class BearyCalendarDayButton: UIButton {
         numberLabel.isOpaque = false
         numberLabel.translatesAutoresizingMaskIntoConstraints = false
         numberLabel.textAlignment = .center
-        // 8-3 例外：日历格数字钉在 30pt 圆 / 50pt 格里，缩放会撑破格几何，不缩放。
+        // 8-3 例外：日历格数字钉在 30pt 圆 / 44pt 格里，缩放会撑破格几何，不缩放。
         numberLabel.font = UIFont.systemFont(ofSize: 15) // beary-lint: allow
         markView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(numberLabel)
         addSubview(markView)
         NSLayoutConstraint.activate([
-            numberLabel.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            numberLabel.topAnchor.constraint(equalTo: topAnchor, constant: 1), // beary-lint: allow
             numberLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             numberLabel.widthAnchor.constraint(equalToConstant: 30),
             numberLabel.heightAnchor.constraint(equalToConstant: 30),
-            markView.topAnchor.constraint(equalTo: numberLabel.bottomAnchor, constant: 1),
+            markView.topAnchor.constraint(equalTo: numberLabel.bottomAnchor),
             markView.centerXAnchor.constraint(equalTo: centerXAnchor),
             markView.heightAnchor.constraint(equalToConstant: 13),
             // P1-9：标记行宽上限 = 本格宽（fillEqually 均分后的格宽，随屏宽走，
@@ -234,7 +234,7 @@ final class BearyCalendarDayButton: UIButton {
             // 宽屏下又无谓裁剪）；超宽部分由 markView 居中裁剪消化。
             markView.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
             // 审计-时间线：320pt 下格宽约 41.1pt（(320-32)/7），小于 44pt 热区标准，为已知局限；只加注释，不改数值。
-            heightAnchor.constraint(equalToConstant: 50),
+            heightAnchor.constraint(equalToConstant: 44),
         ])
     }
 
@@ -368,6 +368,8 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private let monthNumberLabel = BearyCalendarTitleNumberLabel()
     private let titleTextStack = UIStackView()
     private let titleRow = UIStackView()
+    /// 本月篇数统计（2026-12-12 收紧：并入年月标题行右侧，不再单独占一行）。
+    let statsLabel = UILabel()
     private let todayButton = BearyHit44Button(type: .system)
     /// 展开/收起钮（2026-12-08 Li 定：拖拽展开改按钮）：年月标题右侧小箭头，
     /// 周视图朝下（点开展开整月）、月视图朝上（点回收起回周条）；28×28 帧、
@@ -537,6 +539,16 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         titleRow.addArrangedSubview(titleTextStack)
         titleRow.addArrangedSubview(toggleButton)
         titleRow.addArrangedSubview(titleSpacer)
+        statsLabel.translatesAutoresizingMaskIntoConstraints = false
+        statsLabel.font = BearyDynamicType.captionFont()
+        statsLabel.adjustsFontForContentSizeCategory = true
+        statsLabel.textColor = BearyColors.gray
+        statsLabel.setContentHuggingPriority(.required, for: .horizontal)
+        statsLabel.lineBreakMode = .byTruncatingTail
+        statsLabel.setContentCompressionResistancePriority(.init(500), for: .horizontal)
+        titleTextStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        todayButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        titleRow.addArrangedSubview(statsLabel)
         titleRow.addArrangedSubview(todayButton)
 
         // 星期头行按 locale 取首日重排（#2092 同口径，不写死周一）：
@@ -586,17 +598,17 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         outer.translatesAutoresizingMaskIntoConstraints = false
         outer.axis = .vertical
         outer.spacing = 0
-        outer.setCustomSpacing(8, after: titleRow)
-        outer.setCustomSpacing(BearySpace.sm, after: weekdayRow)
+        outer.setCustomSpacing(BearySpace.xs, after: titleRow)
+        outer.setCustomSpacing(BearySpace.xs, after: weekdayRow)
         outer.setCustomSpacing(8, after: gridViewport)
         addSubview(outer)
-        // 时间线收紧（2026-12-11 Li 定，五项第 1 项）：日历卡上下内边距 16→12；
-        // 标题→星期 8、星期→日期 8 已是目标值不动，左右 16 不动。
+        // 时间线再收紧（2026-12-12 Li 定）：日历卡上下内边距 12→8，
+        // 标题→星期、星期→日期 8→4，左右 16 不动。
         NSLayoutConstraint.activate([
-            outer.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.md),
+            outer.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.sm),
             outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.lg),
             outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.lg),
-            outer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.md),
+            outer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.sm),
             todayButton.heightAnchor.constraint(equalToConstant: todayButtonHeight),
         ])
 

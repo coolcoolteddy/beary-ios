@@ -219,7 +219,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             retryButton.accessibilityLabel = "当日列表加载失败，重试"
             holder.addSubview(retryButton)
             NSLayoutConstraint.activate([
-                label.topAnchor.constraint(equalTo: holder.topAnchor, constant: 16),
+                label.topAnchor.constraint(equalTo: holder.topAnchor, constant: BearySpace.sm),
                 label.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: leading),
                 label.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -16),
                 retryButton.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 8),
@@ -229,7 +229,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             ])
         } else {
             NSLayoutConstraint.activate([
-                label.topAnchor.constraint(equalTo: holder.topAnchor, constant: isDayPanel ? BearySpace.md : 18),
+                label.topAnchor.constraint(equalTo: holder.topAnchor, constant: isDayPanel ? BearySpace.sm : 18),
                 label.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: leading),
                 label.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -16),
                 bottomView.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: bottomConstant),

@@ -473,10 +473,6 @@ class BearyTimelineViewController: UIViewController {
     var stickyHeaderCurrentSection: Int?
     var stickyHeaderCurrentTitle: String?
     let headerContainer = UIView()
-    let countsLabel = UILabel()
-    /// 计数行最小高度约束（跳动修）：行高钉死一行，见 buildHeader 内注释；
-    /// 字号变化时在 traitCollectionDidChange 里随新字号重算。
-    var countsLabelMinHeightConstraint: NSLayoutConstraint?
     let calendarCard = BearyCalendarCardView()
     /// 留灯·回来卡片：离上一篇超过 7 天时在表头顶部轻轻放一张
     /// （视图见 BearyTimelineHeader.BearyWelcomeBackCardView，
@@ -507,10 +503,10 @@ class BearyTimelineViewController: UIViewController {
         inlineComposer.translatesAutoresizingMaskIntoConstraints = false
         cell.contentView.addSubview(inlineComposer)
         NSLayoutConstraint.activate([
-            inlineComposer.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 12),
+            inlineComposer.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: BearySpace.sm),
             inlineComposer.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 16),
             inlineComposer.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
-            inlineComposer.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -12),
+            inlineComposer.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -BearySpace.sm),
         ])
         return cell
     }()
@@ -734,14 +730,6 @@ class BearyTimelineViewController: UIViewController {
     var lastStatsMonthTotal: Int?
 
     // MARK: - 统计行与日历失败态（R15-L1：悬浮条已收掉，重试只留卡内）
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            // 跳动修：计数行最小高度随新字号重算（否则大字号下行高钉死旧值、文案被裁）。
-            countsLabelMinHeightConstraint?.constant = countsLabel.font.lineHeight
-        }
-    }
 
     // MARK: - 列表分区与空态/脚部
 
