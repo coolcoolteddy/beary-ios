@@ -6,7 +6,7 @@
 // 旧账户组四行已按 C4 删除）] → [隐私与协议]；
 // 退出登录为独立居中常规钮（BearyButton 工厂），注销账户下沉至页底弱化灰字，
 // 两者行为一字不动；齿轮直达本页，不再经 ActionSheet / 外观 Popover 中转。
-// 新增行一律真实能力：外观跟随系统（主题子页已删）、
+// 新增行一律真实能力：主题（跟随系统／浅色／深色，个性化组）、
 // 版本行（Bundle 实值）；全修 3-4 已删“系统通知设置”行
 // （全仓无通知调用，系统通知开关对本 App 无效，不留无效入口）、
 // 隐私政策 / 用户协议（方案一：服务器下发文字、App 内原生排版，不开网页；
@@ -141,9 +141,10 @@ final class BearySettingsViewController: UIViewController {
     /// C2：登录态相关容器。plusWrap = [Plus 会员]；
     /// accountSecurityWrap = [隐私与安全]；accountActionWrap = [账号]；
     /// 三者未登录 / 加载失败时隐藏。generalNotifyWrap = [通用]、
-    /// storageDataWrap = [存储与数据]、dataFeedbackWrap = [反馈与建议]
-    /// 登录态无关，恒可见。
+    /// personalizeWrap = [个性化]、storageDataWrap = [存储与数据]、
+    /// dataFeedbackWrap = [反馈与建议] 登录态无关，恒可见。
     let generalNotifyWrap = UIStackView()
+    let personalizeWrap = UIStackView()
     let storageDataWrap = UIStackView()
     let plusWrap = UIStackView()
     let accountSecurityWrap = UIStackView()
@@ -173,7 +174,9 @@ final class BearySettingsViewController: UIViewController {
     let plusEntryLabel = UILabel()
     /// 通用卡行尾文案（语言子页返回后 viewWillAppear 刷新，见 refreshGeneralRowDetails）。
     var languageDetailLabel: UILabel?
-    /// 通用卡行尾文案（图片排版，选完当场刷新，见 imageLayoutRowTapped）。
+    /// 个性化卡行尾文案（主题子页返回后 viewWillAppear 刷新，见 refreshPersonalizeRowDetails）。
+    var themeDetailLabel: UILabel?
+    /// 个性化卡行尾文案（图片排版，选完当场刷新，见 imageLayoutRowTapped）。
     var imageLayoutDetailLabel: UILabel?
     /// 通用卡搜索归档开关（远端同步应用后 viewWillAppear 刷新，见 refreshGeneralRowDetails）。
     var searchArchivedSwitch: UISwitch?
@@ -242,6 +245,7 @@ final class BearySettingsViewController: UIViewController {
         settingsLayoutLogged = false
         refreshAccountCard()
         refreshGeneralRowDetails()
+        refreshPersonalizeRowDetails()
         refreshDeveloperModeRow()
         refreshSyncStatusRow()
     }

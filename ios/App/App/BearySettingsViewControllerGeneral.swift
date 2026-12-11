@@ -6,7 +6,6 @@ extension BearySettingsViewController {
 
     // MARK: - 设置页新增三区（2026-10-26，第二阶段）
 
-    // （主题子页已删：外观跟随系统，不做 App 级深浅覆写，本处不留主题代码。）
 
     /// 内层可点行包容器（沿用退出登录行的 wrap 口径：内容 + 全幅透明按钮）。
     /// 2026-10-29 第 7、11 项：行尾官方包右箭头（icon_chevron_right 16pt 灰，
@@ -52,7 +51,7 @@ extension BearySettingsViewController {
     }
 
 
-    /// 2026-11-19 七组版：通用卡——语言／使用指南／音效／通知（主题子页已删，外观跟随系统）。
+    /// 2026-11-19 七组版：通用卡——语言／使用指南／音效／通知。
     /// 语言点进子页（行尾文案随子页返回在 viewWillAppear 刷新）；
     /// 通知点进通知子页（四项开关＋权限未开启提示）；诊断日志已移到
     /// 反馈与建议卡的折叠里。
@@ -99,6 +98,31 @@ extension BearySettingsViewController {
         let notificationButton = UIButton(type: .custom)
         notificationButton.accessibilityLabel = "通知"
         notificationButton.addTarget(self, action: #selector(openNotificationSettingsPage), for: .touchUpInside)
+        // 2026-10-29 第 10 项：通用组版本行已删，版本只留页底脚注一处
+        // （见 buildVersionFooter，Bundle 动态读，不写死）。
+        let rows: [UIView] = [
+            makeSettingsTappableRow(content: languageContent, button: languageButton),
+            makeSettingsTappableRow(content: tutorialContent, button: tutorialButton),
+            soundSwitchRow,
+            searchArchivedSwitchRow,
+            makeSettingsTappableRow(content: notificationContent, button: notificationButton),
+        ]
+        let group = BearySettingsUI.makeGroupCard(title: "通用", rows: rows)
+        generalNotifyWrap.addArrangedSubview(group.card)
+    }
+
+    /// 个性化卡——主题／图片排版（2026-12-11 Li 定：新开一级大类，与通用同级，
+    /// 放在通用之后；主题子页恢复，图片排版行由通用组搬来）。
+    func buildPersonalizeSection() {
+        // 主题行：点进主题子页（跟随系统／浅色／深色三档）。
+        // 图标用官方包的 theme_auto（半明半暗圆＝跟随系统，删除前旧实现同款）。
+        let themeDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
+        themeDetail.text = themeRowDetailText()
+        themeDetailLabel = themeDetail
+        let themeContent = makeRow(title: NSLocalizedString("settings.theme.title", comment: ""), detailLabel: themeDetail, iconName: "icon_theme_auto", showChevron: true)
+        let themeButton = UIButton(type: .custom)
+        themeButton.accessibilityLabel = NSLocalizedString("settings.theme.title", comment: "")
+        themeButton.addTarget(self, action: #selector(openThemeSettingsPage), for: .touchUpInside)
         // 图片排版行：点开选横列／九宫格／轮播（2026-12-07 Li 定全局生效，多图日记
         // 含老篇一律按此档排版；轮播档 2026-12-07 Li 定加）；图标用官方包的网格 icon_grid。
         let imageLayoutDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
@@ -108,18 +132,21 @@ extension BearySettingsViewController {
         let imageLayoutButton = UIButton(type: .custom)
         imageLayoutButton.accessibilityLabel = NSLocalizedString("settings.image_layout.title", comment: "")
         imageLayoutButton.addTarget(self, action: #selector(imageLayoutRowTapped), for: .touchUpInside)
-        // 2026-10-29 第 10 项：通用组版本行已删，版本只留页底脚注一处
-        // （见 buildVersionFooter，Bundle 动态读，不写死）。
         let rows: [UIView] = [
-            makeSettingsTappableRow(content: languageContent, button: languageButton),
-            makeSettingsTappableRow(content: tutorialContent, button: tutorialButton),
-            soundSwitchRow,
-            searchArchivedSwitchRow,
-            makeSettingsTappableRow(content: notificationContent, button: notificationButton),
+            makeSettingsTappableRow(content: themeContent, button: themeButton),
             makeSettingsTappableRow(content: imageLayoutContent, button: imageLayoutButton),
         ]
-        let group = BearySettingsUI.makeGroupCard(title: "通用", rows: rows)
-        generalNotifyWrap.addArrangedSubview(group.card)
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.personalize.title", comment: ""), rows: rows)
+        personalizeWrap.addArrangedSubview(group.card)
+    }
+
+    /// 主题行尾文案（与主题子页选项同词：跟随系统／浅色模式／深色模式）。
+    func themeRowDetailText() -> String {
+        switch BearyTheme.mode {
+        case "light": return NSLocalizedString("settings.theme.light_mode", comment: "")
+        case "dark": return NSLocalizedString("settings.theme.dark_mode", comment: "")
+        default: return NSLocalizedString("settings.theme.follow_system", comment: "")
+        }
     }
 
     /// 语言行尾文案（与语言子页选项同词：跟随系统／中国大陆／English）。
@@ -134,11 +161,16 @@ extension BearySettingsViewController {
     /// 子页返回后刷新通用卡行尾文案（语言在子页里改，回来即跟上）。
     func refreshGeneralRowDetails() {
         languageDetailLabel?.text = languageRowDetailText()
-        imageLayoutDetailLabel?.text = imageLayoutRowDetailText()
         // 远端同步可能在别处改了搜索归档开关：回页时按当前档位同步开关态。
         if let searchArchivedSwitch = searchArchivedSwitch {
             searchArchivedSwitch.isOn = BearySearchArchived.isEnabled
         }
+    }
+
+    /// 子页返回后刷新个性化卡行尾文案（主题在子页里改，回来即跟上；图片排版同）。
+    func refreshPersonalizeRowDetails() {
+        themeDetailLabel?.text = themeRowDetailText()
+        imageLayoutDetailLabel?.text = imageLayoutRowDetailText()
     }
 
     /// 图片排版行尾文案（与选择器选项同词：横列／九宫格／轮播）。
@@ -169,6 +201,13 @@ extension BearySettingsViewController {
             }, isSelected: current == .carousel),
         ]
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.image_layout.title", comment: ""), message: NSLocalizedString("settings.image_layout.choose_message", comment: ""), actions: actions)
+    }
+
+    @objc func openThemeSettingsPage() {
+        let vc = BearyThemeSettingsViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        presentSettingsPage(vc)
     }
 
     @objc func openLanguageSettingsPage() {

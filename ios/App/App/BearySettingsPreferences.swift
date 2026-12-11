@@ -223,6 +223,29 @@ enum BearySearchArchived {
     }
 }
 
+/// 主题（个性化 → 主题子页）：跟随系统（默认开）＋浅色/深色。
+/// 与旧三段滑块同款持久化与应用路径（beary_theme_mode + 窗口 override）。
+enum BearyTheme {
+    static let defaultsKey = "beary_theme_mode"
+
+    static var mode: String {
+        UserDefaults.standard.string(forKey: defaultsKey) ?? "system"
+    }
+
+    static func apply(mode: String, window: UIWindow?) {
+        UserDefaults.standard.set(mode, forKey: defaultsKey)
+        // 与 SceneDelegate.bearyUserInterfaceStyle 同款映射（该函数是
+        // SceneDelegate 私有，本文件内联同一份三行映射，不另起口径）。
+        let style: UIUserInterfaceStyle
+        switch mode {
+        case "light": style = .light
+        case "dark": style = .dark
+        default: style = .unspecified
+        }
+        window?.overrideUserInterfaceStyle = style
+    }
+}
+
 /// 语言（通用 → 语言子页）：跟随系统 / 中国大陆（强制简体中文）/ English（强制英文）。
 /// 实现：Bundle 子类覆盖 localizedString，切换后重建根界面即时生效，
 /// 不靠重启、不靠退出重进。String Catalog（.xcstrings）编译后走
