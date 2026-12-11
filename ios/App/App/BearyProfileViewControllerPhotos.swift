@@ -1,6 +1,7 @@
 import UIKit
 
-// O-2 拆分：照片墙脚部／灯箱／地图／登录／齿轮（自 BearyProfileViewController.swift 纯搬移，零行为变化）
+// O-2 拆分：照片墙脚部／灯箱／地图／登录（自 BearyProfileViewController.swift 纯搬移，零行为变化）
+// 2026-12-10：齿轮已撤（设置只从抽屉进），本文件不再有齿轮动作。
 
 extension BearyProfileViewController {
 
@@ -339,12 +340,4 @@ extension BearyProfileViewController {
     }
 
 
-    /// C2：齿轮不再弹 ActionSheet，直接打开设置页（BearySettingsViewController，
-    /// 容器经 onOpenAccountSettings 接线）。使用指南 / 外观切换 / 退出登录
-    /// 改由设置页内入口承载，不再经本页菜单中转。
-    // MARK: - 页眉动作
-
-    @objc func gearButtonTapped() {
-        onOpenAccountSettings?()
-    }
 }

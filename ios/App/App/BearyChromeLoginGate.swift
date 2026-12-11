@@ -56,10 +56,7 @@ extension BearyChromeViewController {
             self?.showPage(.timeline)
             self?.timelineVC?.openDay(key: dayKey)
         }
-        // C2：齿轮不再弹菜单，直接开设置页；教程与外观改由设置页内入口承载
-        // （设置页通用组：使用指南行走 onShowTutorial、主题三档行；外观 Popover
-        // 已随 G3 删除，齿轮路径不再触发）。
-        vc.onOpenAccountSettings = { [weak self] in self?.presentSettings() }
+        // 2026-12-10：回顾页齿轮已撤，设置只从抽屉进；本处不再给回顾页接设置回调。
     }
 
     /// P11：编辑资料页（modal 全屏；保存/取消只关本页，保存后刷新我页与首页）。

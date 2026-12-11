@@ -6,6 +6,8 @@ import UIKit
 // 只留模块区（去年的对话／写作热力／写作统计／那年今日／随机漫步／年度回顾／
 // 加载失败重试行）＋照片墙＋日记地图行。置顶入口已搬到时间线卡片 ••• 菜单，
 // 收藏功能已删（审计 #12），编辑资料已挪进设置页。
+// 2026-12-10 Li 定：身份顶栏加回（紧凑版）：头像＋名字＋@handle 在上，
+// 签名和加入日期小字在下，模块区在它下面；2026-12-07「头全撤」就此作废。
 // - 后端 ~/workspace/teddy_beary/worker.js（以它为准，见下方接口对照）。
 // 批 C（2026-10-30）：三 tab 原位不动；日记 tab 只显最新 3 篇 + “更多日记”按钮
 // （本人页跳时间线页；他人页无本人时间线可跳，故不显示该按钮，见 diaryMoreButtonVisible）；
@@ -22,12 +24,13 @@ import UIKit
 //   diary_count, likes_received, emotes_received, emotes_total, plus, plus_free,
 //   signature, city, age}；by-handle 另可能带 moved_from / moved_to（30 天内改名信号）。
 //   两接口均为公开数据、免登录；查不到人返回 404。
-// - 模块页（2026-12-07 Li 定：头全撤，只留模块）：模块区（去年的对话、
-//   写作热力、写作统计、那年今日、随机漫步、年度回顾、加载失败重试行）
-//   ＋照片墙＋日记地图行；页眉只放齿轮（onOpenAccountSettings 进设置页）；
+// - 模块页（2026-12-10 Li 定：身份顶栏加回紧凑版，模块区在身份块下面）：
+//   身份块＋模块区（去年的对话、写作热力、写作统计、那年今日、随机漫步、
+//   年度回顾、加载失败重试行）＋照片墙＋日记地图行；页眉已随齿轮
+//   一起撤掉，设置只从抽屉进。
 //   编辑资料在设置页内；他人主页已删（审计 #4），本页恒为本人。
 // - 回调约定（容器接线，本文件只定义）：模块卡点按走 onOpenEntry；
-//   未登录时走 onRequireLogin；齿轮走 onOpenAccountSettings 打开设置页。
+//   未登录时走 onRequireLogin；设置只从抽屉进。
 // - BearyAPI 回调不在主线程：本文件所有碰 UI 的回调一律 DispatchQueue.main.async。
 
 
@@ -80,10 +83,6 @@ class BearyProfileViewController: UIViewController {
     /// applyEditedEntry/removeDeletedEntry 时，本页再按 id 转发给照片页——
     /// 容器不持有照片页（与地图同款）。
     weak var presentedPhotosVC: BearyProfilePhotosViewController?
-
-
-    /// C2：齿轮直达设置页，容器接线到设置页（presentSettings）。
-    var onOpenAccountSettings: (() -> Void)?
 
 
     // MARK: - 目标与观看者
@@ -157,6 +156,35 @@ class BearyProfileViewController: UIViewController {
     var thisDayExpandCollapsedTitle = ""
     /// 本页只显本人模块：他人主页已删（审计 #4），恒为本人。
     var isOwnProfile: Bool { true }
+
+    // MARK: - 身份顶栏（2026-12-10 Li 定加回，紧凑版）
+
+    /// 身份资料（GET /beary/api/users/:id/profile）；未加载／游客／失败／
+    /// 已注销时为 nil，身份块 0 高不占位、模块组仍顶格。
+    var identityProfile: BearyUserProfile?
+    /// 身份资料所属 viewer id；与当前 viewer 不一致即重拉。
+    var identityLoadedUserId: Int?
+    /// 身份拉取代次：在途旧回包凭此丢弃（切账号后旧页不覆盖新身份）。
+    var identityGeneration = 0
+    /// 身份拉取在途：同 id 重复触发不重复发请求。
+    var identityLoadInFlight = false
+    /// 身份顶栏容器（layoutModuleLayer 内按模块列宽落位）。
+    let identityHeaderView = UIView()
+    /// 身份头像（64pt，BearyAvatarView：首字母占位＋加载失败留占位）。
+    let identityAvatarView = BearyAvatarView(diameter: BearyProfileIdentityMetrics.avatarDiameter)
+    /// 身份名字（个人页姓名展示字，24 heavy 衬线）。
+    let identityNameLabel = UILabel()
+    /// 身份 @handle（user.handle_format，即 @%@）。
+    let identityHandleLabel = UILabel()
+    /// 身份签名（全文，13pt 次要灰；未设整行塌掉）。
+    let identitySignatureLabel = UILabel()
+    /// 身份加入日期（profile.joined_on，即“于 %@ 加入”；createdAt 为空时整行塌掉）。
+    let identityJoinedLabel = UILabel()
+    /// 身份顶栏布局约束（layoutModuleLayer 每轮先关再重建，与模块组同款）。
+    var identityTopConstraint: NSLayoutConstraint?
+    var identityLeadingConstraint: NSLayoutConstraint?
+    var identityWidthConstraint: NSLayoutConstraint?
+    var identityHeightConstraint: NSLayoutConstraint?
 
     /// 审计-个人页设置：互关判定（主列表 / 照片区 / 脚部模块过滤共用）。
     /// 2026-12-06 本地优先收窄：关注／好友全删，互关不再存在，恒为 false；
@@ -262,40 +290,6 @@ class BearyProfileViewController: UIViewController {
 
     /// 2026-12-06 本地优先收窄：拉黑已死，本回调不再触发，只留作容器接线口
     /// （SceneDelegate.swift:3735、4568 仍赋值）；SceneDelegate 清理后可删。
-
-    // MARK: - 头像行动作：齿轮（仅本人）；头像行分享已按 1:1 去掉，modal 态走顶栏分享
-
-    lazy var gearButton: UIButton = {
-        // R9-A：齿轮图-only、40×40（图标 19pt）：换 Hit44 后热区扩到 44
-        // （每侧 2pt）。
-        let buttonValue = BearyHit44Button(type: .system)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        // 2026-10-28 Li 令：设置钮图标语义换回齿轮（icon_settings），不再用三点
-        // （此前 I1 按网页 pfGearBtn 的 beary-more 用 icon_more；现以 Li 口径为准）。
-        buttonValue.setImage(BearyIconImages.image(named: "icon_settings", pointSize: 24), for: .normal)
-        buttonValue.tintColor = BearyColors.ink
-        buttonValue.accessibilityLabel = "设置"
-        buttonValue.layer.borderWidth = 1
-        buttonValue.layer.cornerRadius = BearyCorners.single
-        buttonValue.addTarget(self, action: #selector(gearButtonTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
-
-    /// 模块页最小页眉：只放齿轮（进设置页），高 44，列宽与模块层同款
-    /// （≤820 全宽、≥821 居中 600）。
-    let pageHeaderView: UIView = {
-        let viewValue = UIView()
-        viewValue.translatesAutoresizingMaskIntoConstraints = false
-        viewValue.backgroundColor = BearyColors.bg
-        return viewValue
-    }()
-
-    lazy var pageHeaderLeadingConstraint: NSLayoutConstraint = pageHeaderView.leadingAnchor.constraint(equalTo: view.leadingAnchor)
-    lazy var pageHeaderTrailingConstraint: NSLayoutConstraint = pageHeaderView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
-    lazy var pageHeaderCenterXConstraint: NSLayoutConstraint = pageHeaderView.centerXAnchor.constraint(equalTo: view.centerXAnchor)
-    lazy var pageHeaderWidthConstraint: NSLayoutConstraint = pageHeaderView.widthAnchor.constraint(equalToConstant: 600)
-
 
     // MARK: - 小熊回应墙（emotes_total > 0 才显示）
 
@@ -908,6 +902,8 @@ class BearyProfileViewController: UIViewController {
         // r17-C7：冷开先显上次的统计数字（语料未到齐前的快照首屏）。
         loadStatsSnapshot()
         scheduleModulesRefresh()
+        // 2026-12-10：身份顶栏加回——viewer 有值才拉本人资料。
+        loadIdentityProfile()
     }
 
 

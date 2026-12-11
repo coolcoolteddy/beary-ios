@@ -351,4 +351,6 @@
 "share_image.avatar_name":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Avatar and Nickname"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"头像与昵称"}}}},
 "share_image.date":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Date"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"日期"}}}},
 "share_image.logo":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Beary Logo"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Beary 标志"}}}},
-"share_image.share_button":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Share Image"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"分享图片"}}}}},"version":"1.0"}
+"share_image.share_button":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Share Image"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"分享图片"}}}},
+"drawer.settings":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Settings"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"设置"}}}},
+"profile.joined_on":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Joined on %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"于 %@ 加入"}}}}},"version":"1.0"}

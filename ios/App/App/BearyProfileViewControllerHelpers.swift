@@ -97,15 +97,11 @@ extension BearyProfileViewController {
 
     func updateColumnLayout() {
         let desktop = isDesktopColumn
-        // 模块层与页眉同列宽（iPad 600 居中、窄屏全宽）。
+        // 模块层列宽（iPad 600 居中、窄屏全宽；2026-12-10 页眉已撤）。
         moduleLeadingConstraint.isActive = !desktop
         moduleTrailingConstraint.isActive = !desktop
         moduleCenterXConstraint.isActive = desktop
         moduleWidthConstraint.isActive = desktop
-        pageHeaderLeadingConstraint.isActive = !desktop
-        pageHeaderTrailingConstraint.isActive = !desktop
-        pageHeaderCenterXConstraint.isActive = desktop
-        pageHeaderWidthConstraint.isActive = desktop
     }
 
 
@@ -151,6 +147,87 @@ extension BearyProfileViewController {
     func reloadProfile() {
         loadStatsSnapshot()
         scheduleModulesRefresh()
+        loadIdentityProfile()
+    }
+
+    /// 身份顶栏拉取（2026-12-10 加回）：viewer 有值才拉本人资料；
+    /// 同 id 已拉到不再重复发；切账号／失败时 identityProfile 为 nil，
+    /// 身份块隐藏、模块组顶格（不留空行、不留占位）。
+    func loadIdentityProfile() {
+        guard let viewerId = viewerUserIdValue else { return }
+        if identityLoadedUserId == viewerId, identityProfile != nil {
+            renderIdentity()
+            return
+        }
+        guard !identityLoadInFlight else { return }
+        identityLoadInFlight = true
+        identityGeneration += 1
+        let generation = identityGeneration
+        BearyAPI.shared.fetchUserProfile(userIdValue: viewerId) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self, generation == self.identityGeneration else { return }
+                self.identityLoadInFlight = false
+                switch result {
+                case .success(let profile):
+                    self.identityLoadedUserId = viewerId
+                    self.identityProfile = profile.isDeletedAccount ? nil : profile
+                case .failure:
+                    self.identityProfile = nil
+                }
+                self.renderIdentity()
+            }
+        }
+    }
+
+    /// 身份顶栏渲染：有资料填头像／名字／@handle／签名／加入日期，
+    /// 无签名／无加入日期时对应行塌掉；无资料整块隐藏并重算模块层。
+    func renderIdentity() {
+        guard let profile = identityProfile, !profile.isDeletedAccount else {
+            identityHeaderView.isHidden = true
+            return
+        }
+        identityHeaderView.isHidden = false
+        identityAvatarView.configure(
+            displayName: profile.displayName ?? "",
+            avatarURL: profile.avatarUrl.flatMap(URL.init(string:)),
+            ownerID: profile.profileIdValue
+        )
+        let fallbackName = NSLocalizedString("emote.posters.fallback_display_name", comment: "")
+        var displayName = fallbackName
+        if let name = profile.displayName, !name.isEmpty {
+            displayName = name
+        }
+        identityNameLabel.text = displayName
+        if let handle = profile.handle, !handle.isEmpty {
+            identityHandleLabel.text = String(
+                format: NSLocalizedString("user.handle_format", comment: ""),
+                handle
+            )
+            identityHandleLabel.isHidden = false
+        } else {
+            identityHandleLabel.isHidden = true
+        }
+        if let signature = profile.signature, !signature.isEmpty {
+            identitySignatureLabel.text = signature
+            identitySignatureLabel.isHidden = false
+        } else {
+            identitySignatureLabel.isHidden = true
+        }
+        if let createdAt = profile.createdAt {
+            let joinedDate = Date(millisecondsSince1970: createdAt)
+            let joinedText = BearyLocalizedDate.yearMonthDayString(
+                from: joinedDate,
+                timeZone: BearyLocalizedDate.gmt8
+            )
+            identityJoinedLabel.text = String(
+                format: NSLocalizedString("profile.joined_on", comment: ""),
+                joinedText
+            )
+            identityJoinedLabel.isHidden = false
+        } else {
+            identityJoinedLabel.isHidden = true
+        }
+        refreshFooter()
     }
 
 
