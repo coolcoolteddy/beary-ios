@@ -15,7 +15,7 @@ final class BearyTagListViewController: UIViewController {
     /// 标签统计：按篇数降序、同篇数按名字升序。合集页的标签行副标题共用。
     static func tagStats(accountId: Int) -> [(tag: String, count: Int)] {
         var counts: [String: Int] = [:]
-        for entry in BearyDiaryBookStore.localEntries(accountId: accountId) {
+        for entry in BearyDiaryBookStore.visibleLocalEntries(accountId: accountId) {
             guard let tags = entry.tags else { continue }
             for tag in Set(tags) {
                 counts[tag, default: 0] += 1

@@ -150,7 +150,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
 
     private func reload() {
         let accountId = SessionManager.shared.currentUser?.id ?? -1
-        let all = BearyDiaryBookStore.localEntries(accountId: accountId)
+        let all = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
         switch filter {
         case .all:
             entries = all

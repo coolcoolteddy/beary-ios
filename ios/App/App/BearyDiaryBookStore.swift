@@ -353,4 +353,12 @@ enum BearyDiaryBookStore {
         }
         return BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
     }
+
+    /// 展示用本地日记：过滤暗格（isArchived）与上锁（isFaceLocked）篇，
+    /// 与记忆页、搜索的过滤口径一致。合集计数、本内列表、标签统计走
+    /// 这里，暗格/上锁篇的正文与篇数都不在这些页面露出；导出等需要
+    /// 全量的路径仍走 localEntries 自行决定口径。
+    static func visibleLocalEntries(accountId: Int) -> [Entry] {
+        localEntries(accountId: accountId).filter { !$0.isArchived && !$0.isFaceLocked }
+    }
 }
