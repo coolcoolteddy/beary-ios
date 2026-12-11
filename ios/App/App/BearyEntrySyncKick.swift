@@ -15,11 +15,11 @@ extension BearyEntrySync {
     ///       BearyEntrySync.shared.kickForCurrentUser()
     ///   BearyTimelineViewController.pullToRefresh 内加一行：同上。
     /// 接线点在他人文件内，本支不改，待协调人转交 W10 / W2。
-    func kickForCurrentUser() {
+    func kickForCurrentUser(preferLAN: Bool = false, force: Bool = false) {
         // 游客也走局域网同步（Li 2026-12-08 定）：无账号用哨兵 -1；
         // 云路在 kickIfNeeded 里对游客直接拦掉，绝不发无会话的云请求。
         let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
-        kickIfNeeded(userId: uid)
+        kickIfNeeded(userId: uid, force: force, preferLAN: preferLAN)
     }
 
     /// Manual "立即同步" (user-tapped, settings page): forces a fresh round
@@ -53,7 +53,9 @@ extension BearyEntrySync {
                 attachManualBackgroundTaskFallback()
             }
         }
-        kickIfNeeded(userId: uid, force: true)
+        // 局域网页的手动同步本轮优先走 LAN：iCloud 可用时普通选路恒选
+        // iCloud，点「立即同步」对端却收不到（流程断点 10-2）。
+        kickIfNeeded(userId: uid, force: true, preferLAN: true)
     }
 
     /// Attaches a continued task to the in-flight manual round (called from
@@ -95,7 +97,7 @@ extension BearyEntrySync {
         manualFallbackTaskId = taskId
     }
 
-    func kickIfNeeded(userId: Int, force: Bool = false) {
+    func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false) {
         queue.async { [weak self] in
             guard let self = self else { return }
             // LAN piece 2: the road is resolved ONCE per kick and both legs
@@ -108,7 +110,7 @@ extension BearyEntrySync {
                 self.trashSyncedAccountIdThisLaunch = nil
                 self.bookmarkSyncedAccountIdThisLaunch = nil
             }
-            let road = self.resolveRoad(accountId: userId)
+            let road = self.resolveRoad(accountId: userId, preferLAN: preferLAN)
             // 记下本轮的路：组合态与上次同步时间据此判断回收站腿是否参与。
             self.roadKindLock.lock()
             self.roadKindByAccount[userId] = road.kind

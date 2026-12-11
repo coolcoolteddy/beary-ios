@@ -18,7 +18,7 @@ extension BearyEntrySync {
     /// Test override wins; otherwise BearySyncRouter.selectTransportKind
     /// 定路：iCloud（1.0 默认路）> LAN（须配对对端已连且首轮同步已确认）
     /// > 本地路。.cloud 永不返回（服务器同步已停）。
-    func resolveRoad(accountId: Int) -> (kind: BearySyncTransportKind, transport: BearySyncTransport?) {
+    func resolveRoad(accountId: Int, preferLAN: Bool = false) -> (kind: BearySyncTransportKind, transport: BearySyncTransport?) {
         if let override = testTransportOverride {
             return (override.transportKind, override)
         }
@@ -36,7 +36,8 @@ extension BearyEntrySync {
         let kind = BearySyncRouter.selectTransportKind(
             iCloudAvailable: iCloudAvailable,
             lanAvailable: lanReady,
-            firstSyncConfirmed: lanReady)
+            firstSyncConfirmed: lanReady,
+            preferLAN: preferLAN)
         switch kind {
         case .iCloud: return (.iCloud, iCloudTransport)
         case .lan: return (.lan, lanTransport)

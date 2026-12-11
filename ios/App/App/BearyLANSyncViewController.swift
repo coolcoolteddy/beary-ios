@@ -716,6 +716,10 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             viewModel.cancelDisplaying()
         case .browsingJoin, .enteringCode, .joining, .failed:
             viewModel.cancelJoining()
+        case .paired, .codeVoided:
+            // 终态复位：不复位同页再配一台会被 idle guard 静默挡下
+            // （流程断点 10-5）。
+            viewModel.resetTerminalFlow()
         default:
             break
         }

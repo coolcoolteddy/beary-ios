@@ -1,5 +1,24 @@
 import Foundation
 
+/// 局域网同步开关（局域网同步页，总开关，默认关）。
+/// 本机偏好，不同设备各开各的：不记 BearySettingsSync、不调服务端
+/// （开关本身不同步；设置同步白名单也不收它）。开后局域网同步页起停
+/// BearyLANSync 会话；启动时接线（冷启动/登录后起会话）归路由片。
+enum BearyLANSyncEnabled {
+    private static let key = "beary_lan_sync_enabled"
+    static let didChangeNotification = Notification.Name("bearyLANSyncEnabledDidChange")
+
+    static var isEnabled: Bool {
+        UserDefaults.standard.bool(forKey: key)
+    }
+
+    static func setEnabled(_ enabled: Bool) {
+        guard enabled != isEnabled else { return }
+        UserDefaults.standard.set(enabled, forKey: key)
+        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+    }
+}
+
 // ===== LAN sync piece 2: per-round transport selection =====
 //
 // One rule, decided once per sync round (never per page: switching roads
@@ -39,7 +58,12 @@ enum BearySyncRouter {
     /// then LAN (needs both a connected peer and an explicitly confirmed
     /// first sync), otherwise local-only. The server road (.cloud) is
     /// dormant and never returned.
-    static func selectTransportKind(iCloudAvailable: Bool, lanAvailable: Bool, firstSyncConfirmed: Bool) -> BearySyncTransportKind {
+    static func selectTransportKind(iCloudAvailable: Bool, lanAvailable: Bool, firstSyncConfirmed: Bool, preferLAN: Bool = false) -> BearySyncTransportKind {
+        // preferLAN：局域网页手动同步、配对对端刚连上时置真。iCloud
+        // 可用就恒选 iCloud 会把 LAN 整路饿死——安卓对端只能走 LAN，
+        // 配对了却永远收不到一轮（流程断点 10-2）。普通自动轮次仍
+        // iCloud 优先（1.0 默认路）。
+        if preferLAN && lanAvailable && firstSyncConfirmed { return .lan }
         if iCloudAvailable { return .iCloud }
         if lanAvailable && firstSyncConfirmed { return .lan }
         return .local
@@ -109,6 +133,13 @@ enum BearySyncRouter {
     /// Starts the listener + browser on first creation; when the peer
     /// connects, a fresh round is kicked (see the header note).
     static func lanTransport(for accountId: Int) -> BearyLANSync? {
+        // 开关关了就真停：不建、不起监听/浏览，已建的也停掉丢弃
+        // （流程断点 10-3；旧实现只查配对记录，关开关后仍可被发现、
+        // 仍自动同步）。
+        guard BearyLANSyncEnabled.isEnabled else {
+            stopLANTransport(for: accountId)
+            return nil
+        }
         transportLock.lock()
         if let existing = lanTransports[accountId] {
             transportLock.unlock()
@@ -126,7 +157,10 @@ enum BearySyncRouter {
         transport.onAvailabilityChanged = { available in
             guard available else { return }
             DispatchQueue.main.async {
-                BearyEntrySync.shared.kickForCurrentUser()
+                // 对端连上即跑一轮 LAN（强制、优先 LAN）：两个 App 都开
+                // 时自动同步的口径；iCloud 可用时普通 kick 恒走 iCloud，
+                // 不强制 LAN 对端永远等不到（流程断点 10-2）。
+                BearyEntrySync.shared.kickForCurrentUser(preferLAN: true, force: true)
             }
         }
         transportLock.lock()
