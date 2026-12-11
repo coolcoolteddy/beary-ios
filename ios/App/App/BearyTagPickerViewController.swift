@@ -67,6 +67,10 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     private let tagsAreaView = UIView()
     private let tagsTableView = UITableView(frame: .zero, style: .plain)
     private let emptyLabel = BearyEmptyLabel.make(text: NSLocalizedString("tag_picker.empty.no_used_tags", comment: ""), font: BearyDynamicType.smallBodyFont())
+    /// 历史标签拉取失败态：与「从没用过标签」空态分开，失败行可点重试，
+    /// 不许静默装空。本地行还在时失败行排在列表下方（见 refreshTagList）。
+    private var loadFailed = false
+    private let loadRetryButton = BearyHit44Button(type: .system)
     private let buttonStack = UIStackView()
     private let confirmButton = BearyButton(style: .primaryPill(.ink))
     private var tagsAreaHeightConstraint: NSLayoutConstraint?
@@ -149,6 +153,16 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 
         tagsAreaView.addSubview(emptyLabel)
 
+        loadRetryButton.translatesAutoresizingMaskIntoConstraints = false
+        loadRetryButton.setTitle(NSLocalizedString("profile.modules.load_failed_retry", comment: ""), for: .normal)
+        loadRetryButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        loadRetryButton.setTitleColor(BearyColors.gray, for: .normal)
+        loadRetryButton.contentHorizontalAlignment = .leading
+        loadRetryButton.isHidden = true
+        loadRetryButton.addTarget(self, action: #selector(loadRetryTapped), for: .touchUpInside)
+        loadRetryButton.bearyAddPressFeedback()
+        tagsAreaView.addSubview(loadRetryButton)
+
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         buttonStack.axis = .vertical
         buttonStack.spacing = 8
@@ -206,6 +220,11 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             emptyLabel.leadingAnchor.constraint(equalTo: tagsAreaView.leadingAnchor),
             emptyLabel.trailingAnchor.constraint(equalTo: tagsAreaView.trailingAnchor),
 
+            loadRetryButton.leadingAnchor.constraint(equalTo: tagsAreaView.leadingAnchor),
+            loadRetryButton.trailingAnchor.constraint(equalTo: tagsAreaView.trailingAnchor),
+            loadRetryButton.bottomAnchor.constraint(equalTo: tagsAreaView.bottomAnchor),
+            loadRetryButton.heightAnchor.constraint(equalToConstant: Self.rowHeight),
+
             buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             buttonBottom,
@@ -256,6 +275,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             DispatchQueue.main.async {
                 switch result {
                 case .success(let tags):
+                    self.loadFailed = false
                     self.serverTags = tags
                     // 服务端已有的本地行不再单存（服务端行带篇数）；服务端没有的
                     // 已选标签补进本地行，面板里有行可点才能取消选中。
@@ -270,8 +290,9 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
                     }
                     self.rebuildMyTags()
                 case .failure:
-                    // 失败保留本地行（回包前新建的标签还在首位），只刷新显示。
-                    break
+                    // 失败保留本地行（回包前新建的标签还在首位），并亮失败重试行，
+                    // 与「从没用过标签」空态分开，不静默装空。
+                    self.loadFailed = true
                 }
                 self.refreshTagList()
             }
@@ -290,11 +311,20 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     private func refreshTagList() {
         tagsTableView.reloadData()
         let count = myTags.count
-        emptyLabel.isHidden = count != 0
+        // 失败时空态文案让位给重试行；有本地行时重试行排在列表下方多占一行。
+        emptyLabel.isHidden = count != 0 || loadFailed
+        loadRetryButton.isHidden = !loadFailed
         tagsTableView.isHidden = count == 0
         tagsTableView.isScrollEnabled = count > Self.maxVisibleRows
-        tagsAreaHeightConstraint?.constant = count == 0 ? Self.rowHeight : CGFloat(min(count, Self.maxVisibleRows)) * Self.rowHeight
+        let listRows = count == 0 ? 1 : min(count, Self.maxVisibleRows)
+        tagsAreaHeightConstraint?.constant = CGFloat(listRows + (loadFailed && count != 0 ? 1 : 0)) * Self.rowHeight
         updatePreferredContentSize()
+    }
+
+    @objc private func loadRetryTapped() {
+        loadFailed = false
+        refreshTagList()
+        loadMyTags()
     }
 
     /// 已选计数刷新：按钮文案恒为「确定」（viewDidLoad 已设），计数只显在标题行。

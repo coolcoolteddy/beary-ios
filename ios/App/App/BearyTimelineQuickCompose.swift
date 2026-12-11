@@ -162,9 +162,17 @@ extension BearyTimelineViewController {
             onRequireLogin: { [weak self] in
                 self?.onRequireLogin?()
             },
-            onOpenDraft: nil
+            onOpenDraft: nil,
+            onFailed: { [weak self] in
+                // 失败只复位发布中状态，文字与图片留在速写器里可改可重发；
+                // 不走 reset()（那是成功清框）。失败原因由发布中心 pill／toast 说。
+                self?.inlineComposer.isPublishing = false
+            }
         )
-        BearyPublishCenter.shared.start(job: job)
+        if !BearyPublishCenter.shared.start(job: job) {
+            // 同 key 已有在途任务被拒收：同样复位，别让速写器永久灰死。
+            inlineComposer.isPublishing = false
+        }
     }
 
     /// 审计 P2-20：拉黑/举报广播到后即时清行——内存三处（timelineEntries/dayEntries/
