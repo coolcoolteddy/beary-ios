@@ -445,6 +445,37 @@ final class SessionManager {
         syncRevenueCatIdentity()
     }
 
+    /// 注销成功后清本机该账号数据（流程断点审计 C8-5）：日记桶
+    /// （活盘/staging/.bak/同步状态）、草稿与草稿图、日记本与封面、
+    /// 冲突快照、收藏标记。只走注销路径；退出登录不清日记的口径
+    /// 不变（signOutLocally 不调本函数）。共享缓存（局域网媒体等
+    /// 不分账号的 Caches）与用户自己 iCloud 里的数据不在此清，
+    /// 注销 toast 文案已按此收口，不再说全部删除。
+    func clearLocalDataForDeletedAccount(accountId: Int) {
+        guard let base = FileManager.appSupportDirectory else { return }
+        let names = [
+            "beary_entry_sync_\(accountId)",
+            "beary_entry_sync_\(accountId).staging",
+            "beary_entry_sync_\(accountId).bak",
+            "beary_entry_sync_\(accountId)_state.json",
+            "beary_draft_v3_\(accountId).json",
+            "beary_draft_images_\(accountId)",
+            "beary_diary_books_\(accountId).json",
+            "beary_diary_book_covers_\(accountId)",
+            "beary_sync_conflict_snapshots_\(accountId)",
+        ]
+        for name in names {
+            try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
+        }
+        // 草稿损坏备份（beary_draft_v3_<id>.json.corrupt-*.bak）同清。
+        let corruptPrefix = "beary_draft_v3_\(accountId).json.corrupt-"
+        let existing = (try? FileManager.default.contentsOfDirectory(atPath: base.path)) ?? []
+        for name in existing where name.hasPrefix(corruptPrefix) {
+            try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
+        }
+        UserDefaults.standard.removeObject(forKey: "beary.v2.bookmarks.\(accountId)")
+    }
+
     /// 第七轮审计 03：登出回包是否仍属于当前账号。两条登出入口（设置页
     /// logoutButtonTapped、容器 vc.onLogout）发起登出时捕获账号 ID＋authEpoch，
     /// 回包先调本方法：两者均与当前一致才返回 true；退出/401 任一都会
