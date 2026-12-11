@@ -590,11 +590,13 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         outer.setCustomSpacing(BearySpace.sm, after: weekdayRow)
         outer.setCustomSpacing(8, after: gridViewport)
         addSubview(outer)
+        // 时间线收紧（2026-12-11 Li 定，五项第 1 项）：日历卡上下内边距 16→12；
+        // 标题→星期 8、星期→日期 8 已是目标值不动，左右 16 不动。
         NSLayoutConstraint.activate([
-            outer.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.lg),
+            outer.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.md),
             outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.lg),
             outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.lg),
-            outer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.lg),
+            outer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.md),
             todayButton.heightAnchor.constraint(equalToConstant: todayButtonHeight),
         ])
 

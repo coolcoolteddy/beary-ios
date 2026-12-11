@@ -229,7 +229,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             ])
         } else {
             NSLayoutConstraint.activate([
-                label.topAnchor.constraint(equalTo: holder.topAnchor, constant: isDayPanel ? 16 : 18),
+                label.topAnchor.constraint(equalTo: holder.topAnchor, constant: isDayPanel ? BearySpace.md : 18),
                 label.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: leading),
                 label.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -16),
                 bottomView.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: bottomConstant),
