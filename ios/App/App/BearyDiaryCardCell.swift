@@ -119,6 +119,8 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 只播可见的；长按 GIF 弹「添加表情」进我的库。
     let bodyGIFOverlay = BearyInlineGIFOverlay()
     let titleGIFOverlay = BearyInlineGIFOverlay()
+    let bodyMoodOverlay = BearyInlineMoodOverlay()
+    let titleMoodOverlay = BearyInlineMoodOverlay()
     var isExpanded = false
     /// 折叠溢出判定缓存（首页模式 nil = 未测）：实测超 6 行才溢出（展示审计 G4-07，300 字门槛已去掉）。
     var foldOverflow: Bool?
@@ -849,6 +851,8 @@ class BearyDiaryCardCell: UITableViewCell {
         let visible = window != nil
         bodyGIFOverlay.setVisible(visible)
         titleGIFOverlay.setVisible(visible)
+        bodyMoodOverlay.setVisible(visible)
+        titleMoodOverlay.setVisible(visible)
         if visible { refreshGIFOverlays() }
     }
 
@@ -965,6 +969,8 @@ class BearyDiaryCardCell: UITableViewCell {
         // 内联 GIF 覆盖层复用时清理（动画停播、图层摘掉，防串位到下一行）。
         bodyGIFOverlay.clear()
         titleGIFOverlay.clear()
+        bodyMoodOverlay.clear()
+        titleMoodOverlay.clear()
         isExpanded = false
         foldOverflow = nil
         foldApplies = false

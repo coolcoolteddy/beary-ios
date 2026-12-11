@@ -1098,23 +1098,39 @@ public final class BearyEmoteView: UIView {
     }
 }
 
-// MARK: - 编辑器内联心情表情动画覆盖层
+// MARK: - 内联心情表情动画覆盖层（编辑器 / 详情 / 卡片）
 
-/// 编辑器正文/标题里 [mood:] 附件只画静态图（小熊 PNG／节日 Lottie
+/// 正文/标题里 [mood:] 附件只画静态图（小熊 PNG／节日 Lottie
 /// 静态帧），动画靠本覆盖层贴 BearyEmoteView 在附件矩形上播，与
-/// BearyInlineGIFOverlay 同机制。覆盖视图不收触摸，点按/选区/滚动
-/// 全走 textView；滚出可见区停播、滚回恢复；减动效由 BearyEmoteView
-/// 自身处理（静帧）。
+/// BearyInlineGIFOverlay 同机制。宿主二选一：编辑器 UITextView（滚出
+/// 可见区停播、滚回恢复）或详情/卡片 UILabel（整 label 一起显隐，
+/// 复用/离屏由调用方 clear/setVisible）。覆盖视图不收触摸；减动效
+/// 由 BearyEmoteView 自身处理（静帧）。
 final class BearyInlineMoodOverlay {
     private weak var textView: UITextView?
+    private weak var label: UILabel?
     private var views: [String: BearyEmoteView] = [:]
     private var dark: Bool?
     private var visible = true
+    private var lastLabelSignature = ""
 
     func attach(to textView: UITextView, dark: Bool) {
         if self.textView !== textView || self.dark != dark {
             clear()
             self.textView = textView
+            self.label = nil
+            self.dark = dark
+        }
+        update()
+    }
+
+    /// 绑 UILabel（详情/卡片正文与标题）；宽变/文本重建/深浅切换后
+    /// 重复调，签名未变时内部短路（layoutSubviews 每帧调也不重算）。
+    func attach(to label: UILabel, dark: Bool) {
+        if self.label !== label || self.dark != dark {
+            clear()
+            self.label = label
+            self.textView = nil
             self.dark = dark
         }
         update()
@@ -1126,6 +1142,7 @@ final class BearyInlineMoodOverlay {
             view.removeFromSuperview()
         }
         views.removeAll()
+        lastLabelSignature = ""
     }
 
     func setVisible(_ visible: Bool) {
@@ -1139,6 +1156,10 @@ final class BearyInlineMoodOverlay {
     }
 
     func update() {
+        if label != nil {
+            updateLabel()
+            return
+        }
         guard let textView = textView, let attributed = textView.attributedText,
               attributed.length > 0, textView.bounds.width > 0 else {
             clear()
@@ -1194,9 +1215,83 @@ final class BearyInlineMoodOverlay {
         updateVisibility()
     }
 
+    /// UILabel 宿主版 update：label 无公开 layoutManager，自建
+    /// NSTextStorage 按 label 实际排版（宽/行数/截断）算附件矩形，
+    /// 与 BearyInlineGIFOverlay 的 label 版同口径；折叠行外、截断掉
+    /// 的表情不贴。签名（文本/宽/行数/深浅）未变直接返回。
+    private func updateLabel() {
+        guard let label = label, let attributed = label.attributedText,
+              attributed.length > 0, label.bounds.width > 0 else {
+            clear()
+            return
+        }
+        let signature = "\(attributed.string.hashValue)#\(label.bounds.width)#\(label.bounds.height)#\(label.numberOfLines)#\(label.font.pointSize)#\(dark == true)"
+        if signature == lastLabelSignature { return }
+        lastLabelSignature = signature
+        let storage = NSTextStorage(attributedString: attributed)
+        let layout = NSLayoutManager()
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: CGSize(width: label.bounds.width, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.maximumNumberOfLines = label.numberOfLines
+        container.lineBreakMode = label.lineBreakMode
+        layout.addTextContainer(container)
+        let textRect = label.textRect(forBounds: label.bounds, limitedToNumberOfLines: label.numberOfLines)
+        var seen: Set<String> = []
+        var occurrence: [String: Int] = [:]
+        var index = 0
+        while index < attributed.length {
+            var effective = NSRange(location: index, length: 0)
+            let value = attributed.attribute(BearyText.inlineMoodKeyAttribute, at: index, effectiveRange: &effective)
+            guard let key = value as? String, !key.isEmpty else {
+                index = max(effective.location + effective.length, index + 1)
+                continue
+            }
+            let range = NSRange(location: index, length: 1)
+            index += 1
+            let glyphRange = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            guard glyphRange.location != NSNotFound, glyphRange.length > 0 else { continue }
+            var rect = layout.boundingRect(forGlyphRange: glyphRange, in: container)
+            rect = rect.offsetBy(dx: textRect.origin.x, dy: textRect.origin.y)
+            guard rect.width > 0, rect.height > 0, textRect.intersects(rect) else { continue }
+            let side = rect.width
+            let frame = CGRect(x: rect.minX, y: rect.midY - side / 2, width: side, height: side)
+            let nth = occurrence[key, default: 0]
+            occurrence[key] = nth + 1
+            let id = "\(key)#\(nth)"
+            seen.insert(id)
+            if let view = views[id] {
+                if view.frame != frame { view.frame = frame }
+                continue
+            }
+            let view = BearyEmoteView(key: key, animated: true)
+            view.isUserInteractionEnabled = false
+            view.frame = frame
+            label.addSubview(view)
+            views[id] = view
+        }
+        for (id, view) in views where seen.contains(id) == false {
+            view.stop()
+            view.removeFromSuperview()
+            views.removeValue(forKey: id)
+        }
+        updateVisibility()
+    }
+
     /// 滚动时刷：可见区内播、区外停；顺带置顶（UITextView 内部画布
     /// 布局后可能盖住覆盖层，静态附件图不透明会遮住动画）。
+    /// UILabel 宿主整 label 一起显隐：visible 时全播、否则全停。
     func updateVisibility() {
+        if label != nil {
+            for view in views.values {
+                if visible {
+                    if !view.isPlayingNow { view.play() }
+                } else if view.isPlayingNow {
+                    view.stop()
+                }
+            }
+            return
+        }
         guard let textView = textView else { return }
         let visibleRect = CGRect(origin: textView.contentOffset, size: textView.bounds.size).insetBy(dx: 0, dy: -80)
         for view in views.values {

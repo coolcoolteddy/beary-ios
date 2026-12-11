@@ -26,6 +26,9 @@ extension BearyDiaryCardCell {
                 BearyGIFAddPresenter.presentAddGIF(from: self, fullKey: fullKey)
             }
         )
+        let dark = traitCollection.userInterfaceStyle == .dark
+        bodyMoodOverlay.attach(to: contentLabel, dark: dark)
+        titleMoodOverlay.attach(to: entryTitleLabel, dark: dark)
     }
 
     // MARK: - 文案与样式 helpers
