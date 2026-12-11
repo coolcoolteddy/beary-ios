@@ -81,17 +81,18 @@ final class BearyTimelineCell: UITableViewCell {
     private let metaStack = UIStackView()
     private let timeLabel = UILabel()
     private let weatherLabel = UILabel()
-    /// E3：天气 Lottie 覆盖层的锚图标（锚点为底行天气图标 bottomWeatherIconView；
+    /// E3：天气 Lottie 覆盖层的锚图标（锚点为 meta 行天气图标 metaWeatherIconView；
     /// 2026-12-08 Li 定全站统一彩色动图：configure 逐行播 Lottie，不再只落点行播）。
     private var weatherIconView: UIImageView?
     private var weatherEmoteView: BearyEmoteView?
-    /// 底行天气图标（展示审计 G1-06：天气从 meta 行并回底行右端；底层静态图作 Lottie 回退，上面盖彩色 Lottie 层）。
-    private let bottomWeatherIconView: UIImageView = {
+    /// meta 行天气图标（2026-12-11 Li 定：天气回 meta 行、跟在时间后面；
+    /// 底层静态 icon_wx_* 图作回退，上面盖彩色 Lottie 层）。
+    private let metaWeatherIconView: UIImageView = {
         let v = UIImageView()
         v.translatesAutoresizingMaskIntoConstraints = false
         v.tintColor = BearyColors.gray
         v.contentMode = .scaleAspectFit
-        v.isHidden = true
+        // 显隐由外层 metaWeatherStack 一处管，图标本身不单独藏（组藏即全藏）。
         v.setContentHuggingPriority(.required, for: .horizontal)
         v.setContentCompressionResistancePriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
@@ -100,13 +101,16 @@ final class BearyTimelineCell: UITableViewCell {
         ])
         return v
     }()
-    /// 底行中段吸宽 spacer（位置左、天气右；无位置时同藏、天气顶左）。
-    private let bottomWeatherSpacer: UIView = {
-        let v = UIView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        v.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return v
+    /// meta 行天气组（图标＋温度／天气名）：有天气才显，无天气整组隐藏、不占宽；
+    /// 图标与文案间距 xs，组与时间之间走 metaStack 的 sm 间距。
+    private lazy var metaWeatherStack: UIStackView = {
+        let st = UIStackView(arrangedSubviews: [metaWeatherIconView, weatherLabel])
+        st.translatesAutoresizingMaskIntoConstraints = false
+        st.axis = .horizontal
+        st.spacing = BearySpace.xs
+        st.alignment = .center
+        st.isHidden = true
+        return st
     }()
     private let recipientLabel = UILabel()
     private let contentLabel = UILabel()
@@ -143,9 +147,9 @@ final class BearyTimelineCell: UITableViewCell {
         return lb
     }()
     private lazy var timelineLocationLineRow: UIStackView = {
-        // 底行＝位置左＋天气右（2026-11-11 定版）；天气图标＋文案有天气才显，
-        // 无地址时地址组同藏、天气顶到左边缘；显隐由 configure／refreshTimelineLocationRow 定。
-        let st = UIStackView(arrangedSubviews: [timelineLocationIconView, timelineLocationLabel, bottomWeatherSpacer, bottomWeatherIconView, weatherLabel])
+        // 底行只剩位置（2026-12-11 Li 定：天气回 meta 行，底行右端不再放天气）；
+        // 无地址时整组隐藏，显隐由 configure／refreshTimelineLocationRow 定。
+        let st = UIStackView(arrangedSubviews: [timelineLocationIconView, timelineLocationLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         st.spacing = BearySpace.xs
@@ -345,7 +349,7 @@ final class BearyTimelineCell: UITableViewCell {
         weatherLabel.numberOfLines = 1
         weatherLabel.lineBreakMode = .byTruncatingTail
         weatherLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        // 底行天气文案默认隐藏（configure 有天气时才显；见 G1-06）。
+        // meta 行天气文案默认隐藏（configure 有天气时才显）。
         weatherLabel.isHidden = true
         // 112 视觉扫查：同行时间/天气均已走 scaledFont（见上方 8-3），@ 行此前独漏；
         // 默认档仍为 12 粗体，仅跟随系统字号，170 上限与单行截断口径不动。
@@ -719,11 +723,12 @@ final class BearyTimelineCell: UITableViewCell {
         quoteCard.accessibilityElementsHidden = false
         timelineLocationStack.accessibilityElementsHidden = false
         timelineTagsScrollView.accessibilityElementsHidden = false
-        // 底行天气复位（G1-06）：图标＋文案默认藏，configure 有天气时才显。
-        bottomWeatherIconView.isHidden = true
-        bottomWeatherIconView.image = nil
+        // meta 行天气复位（2026-12-11：天气在 meta 行）：图标清图、文案清文、
+        // 组默认藏，configure 有天气时才显。
+        metaWeatherIconView.image = nil
         weatherLabel.isHidden = true
         weatherLabel.text = nil
+        metaWeatherStack.isHidden = true
     }
 
     /// 批 E 补漏：时间线位置行刷新，卡片 refreshLocationRow 同款口径
@@ -732,8 +737,7 @@ final class BearyTimelineCell: UITableViewCell {
     /// 位置行刷新走 BearyBottomRow 共享 helper（第十六批第 2 条，卡片／详情同款）；
     /// 时间线是简化变体：无 0.18s 局部过渡（applyResolvedLine 传 animateTransition: false）、
     /// 无底行显隐联动（updateVisibility 只做本行显隐＋间距 0／14 直设）。
-    /// 底行（2026-11-11 定版）：位置左＋天气右；无地址时天气顶到左边缘
-    /// （地址组同藏）；两者皆无才整组隐藏（间距归零），其一在即显示。
+    /// 底行只剩位置（2026-12-11 Li 定：天气回 meta 行）；无地址即整组隐藏（间距归零）。
     private func refreshTimelineLocationRow(entry: Entry) {
         guard BearyBottomRow.refreshLocationRow(entry: entry, locationLabel: timelineLocationLabel, updateVisibility: { self.updateTimelineLocationVisibility() }) else { return }
         // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
@@ -789,19 +793,13 @@ final class BearyTimelineCell: UITableViewCell {
     /// 有行文即显、无行文整组隐藏；隐藏时其后间距置 0、可见时恢复 14，直设无过渡。
     /// （与标题行同款口径；不归零会多 14pt，与 :1144 注释「栈自动塌掉不留空行」相左，
     /// 以卡片 126 真机实测为准；14 是 #1250 定版，与卡片/详情对齐。）
-    /// 2026-11-11 定版：无地址时天气顶到左边缘——地址组（图标＋文案＋中段
-    /// spacer）随无行文同藏，天气组贴左；有地址时位置左＋天气右。
-    /// （2026-12-06 Li 报：无定位的日记底行只剩一个定位小图标、地址空白——
-    ///  G1-06“天气无位置时仍顶右”口径下图标常驻，改回 11-11 口径。）
+    /// 2026-12-11 Li 定：天气回 meta 行，底行只剩位置——无地址即整组隐藏。
     private func updateTimelineLocationVisibility() {
         let hasLocation = !(timelineLocationLabel.text ?? "").isEmpty
-        let hasWeather = !bottomWeatherIconView.isHidden
         timelineLocationIconView.isHidden = !hasLocation
         timelineLocationLabel.isHidden = !hasLocation
-        bottomWeatherSpacer.isHidden = !hasLocation
-        let hidden = !hasLocation && !hasWeather
-        timelineLocationStack.isHidden = hidden
-        cardStackReference?.setCustomSpacing(hidden ? 0 : 14, after: timelineLocationStack)
+        timelineLocationStack.isHidden = !hasLocation
+        cardStackReference?.setCustomSpacing(!hasLocation ? 0 : 14, after: timelineLocationStack)
     }
 
     /// 主图条定宽：广场卡 stripWidth 同口径（网页 stripW）——0.55–2.22 倍高夹取，
@@ -878,27 +876,32 @@ final class BearyTimelineCell: UITableViewCell {
         dotRingView.isHidden = true
         // 对称分割线式：内容列无实线边。
         cardView.layer.borderWidth = 0
-        // 展示审计 G1-06（规范 v28 §九表）：meta 行只留时间＋•••；
-        // 天气并回底行右端（位置左＋天气右）；底层静态 icon_wx_* 图作回退，
-        // 上面盖彩色 Lottie 层（2026-12-08 Li 定全站统一彩色动图：逐行播，
-        // 不再只落点行播）；心情行整段删除——心情只在正文内联出现，不再单独占一行。
+        // 2026-12-11 Li 定：天气回 meta 行、跟在时间后面（逆转展示审计 G1-06
+        // 「天气并回底行」那次搬移）；图标＋温度跟时间同字号、同灰色，组与时间
+        // 之间走 metaStack 的 sm 间距；底层静态 icon_wx_* 图作回退，上面盖彩色
+        // Lottie 层（2026-12-08 Li 定全站统一彩色动图：逐行播，不再只落点行播）；
+        // 心情行整段删除——心情只在正文内联出现，不再单独占一行。
+        // 有气温显温度（卡片同款 "18°"），无气温回落天气名；无天气整组隐藏、不占宽。
+        metaStack.addArrangedSubview(metaWeatherStack)
         if let weatherKey = entry.weather, let weatherName = BearyText.weatherNames[weatherKey] {
-            weatherLabel.text = weatherName
+            weatherLabel.text = entry.temperatureC.map { "\($0)°" } ?? weatherName
             if let weatherImage = BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: weatherKey))", pointSize: 14) {
-                bottomWeatherIconView.image = weatherImage
-                bottomWeatherIconView.isHidden = false
+                metaWeatherIconView.image = weatherImage
                 weatherLabel.isHidden = false
+                metaWeatherStack.isHidden = false
                 // 本图标即 Lottie 锚点：逐行播彩色动图（同 key 覆盖层只重播、不重建；
                 // 解析中／失败时仍显底层静态图，不留空白）。
-                self.weatherIconView = bottomWeatherIconView
+                self.weatherIconView = metaWeatherIconView
                 playWeatherLottie()
             } else {
-                bottomWeatherIconView.isHidden = true
+                metaWeatherIconView.image = nil
                 weatherLabel.isHidden = true
+                metaWeatherStack.isHidden = true
             }
         } else {
-            bottomWeatherIconView.isHidden = true
+            metaWeatherIconView.image = nil
             weatherLabel.isHidden = true
+            metaWeatherStack.isHidden = true
         }
         // 2026-12-10 昵称清理：时间线卡片藏掉旧 @ 数据——mentionedName 是社交期
         // 残留，不再把 recipientLabel 加进 meta 行（build 里仍建，永不挂载）。
