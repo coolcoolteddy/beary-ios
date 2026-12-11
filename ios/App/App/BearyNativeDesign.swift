@@ -574,8 +574,9 @@ final class BearyProgressiveBlurView: UIView {
 /// 点亮色、描边、边框等上层样式一律不动。圆角取半高（44×44 图标钮为圆、宽钮为 pill 形，与预览一致）。
 /// 玻璃视图插在 index 0，位于 imageView/titleLabel 之下；backgroundColor 必须保持 clear，
 /// 否则实色底会盖住玻璃——转换点须同步把原实色底改 clear（边框/描边不动）。
-/// 范围（视觉清单第 12 项）：本类只允许用在栏内按钮，唯一调用点是顶栏登录 pill；
-/// 页内按钮一律不用本类（不用系统材质），不要再把它推广到全 App 按钮。
+/// 范围（视觉清单第 12 项）：本类只允许用在栏内按钮，调用点是顶栏登录 pill
+/// 与编辑器顶栏发布钮（2026-12-10 Li 定改玻璃胶囊）；页内按钮一律不用本类
+/// （不用系统材质），不要再把它推广到全 App 按钮。
 /// UIButton(type:) 在子类上调用仍走本类实例，现有 BearyHit44Button(type:) 调用点只改类名即可。
 final class BearyGlassButton: BearyHit44Button {
     private var glassView: UIVisualEffectView?
