@@ -377,4 +377,6 @@
 "diary.lock.view_reason":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Verify to view this locked diary"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"验证身份以查看这篇已上锁的日记"}}}},
 "diary.locked.accessibility_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Locked"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已上锁"}}}},
 "diary.locked.quote_placeholder":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This diary is locked"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这篇日记已上锁"}}}},
-"diary.unlock":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unlock"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"取消上锁"}}}}},"version":"1.0"}
+"diary.unlock":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unlock"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"取消上锁"}}}},
+"login.welcome.google_button":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Continue with Google"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"使用 Google 账号继续"}}}},
+"login.welcome.guest":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Continue without logging in"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"不登录也能写"}}}}},"version":"1.0"}

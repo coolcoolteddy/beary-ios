@@ -200,7 +200,8 @@ final class BearyScreenshotTests: XCTestCase {
         // 模拟器跳过（2026-12-09 变基核实，run 47975039667：点「使用邮箱继续」
         // 后 203s 邮箱页始终没出现，欢迎页仍在）：真机待 Li 验证。
         try XCTSkipIf(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] != nil, "模拟器上邮箱登录页点按无反应，真机待验证")
-        // 游客态登录页 → 拖起卡片 → 点「使用邮箱继续」进邮箱登录页。
+        // 游客态登录页 → 点「使用邮箱继续」进邮箱登录页（2026-12-11 改版：
+        // 拖拽抽屉已拆，邮箱按钮直接可见，不用先点拖钮抬卡）。
         // 邮箱页标题就是「使用邮箱继续」（2026-11-30 定版），与欢迎页按钮
         // 同文、不能当进页信号；「使用邮箱登录」这串字邮箱页上根本没有。
         // 改等邮箱输入框（占位「邮箱地址」，欢迎页没有）。
@@ -212,7 +213,7 @@ final class BearyScreenshotTests: XCTestCase {
         waitFor(app, app.otherElements["screenshot.login"], name: "22-emaillogin", timeout: 60)
         // 定位授权弹窗会打断点按（r7 实证：拖钮点按被弹窗吞掉，默认处理器
         // 约 4 秒后才处理完）：先挂中断监控、主动点一下屏幕触发它处理掉，
-        // 再点拖钮；中断监控只在测试做点按动作时才会触发，轮询等不到它。
+        // 再点邮箱钮；中断监控只在测试做点按动作时才会触发，轮询等不到它。
         let locationMonitor = addUIInterruptionMonitor(withDescription: "Location permission") { alert in
             if alert.buttons["Don’t Allow"].exists {
                 alert.buttons["Don’t Allow"].tap()
@@ -223,9 +224,6 @@ final class BearyScreenshotTests: XCTestCase {
         defer { removeUIInterruptionMonitor(locationMonitor) }
         app.tap()
         sleep(2)
-        let dragButton = app.buttons["上滑查看登录方式"]
-        waitForHittable(app, dragButton, name: "22-emaillogin-drag")
-        dragButton.tap()
         let emailButton = app.buttons["使用邮箱继续"]
         waitForHittable(app, emailButton, name: "22-emaillogin")
         emailButton.tap()
@@ -399,17 +397,13 @@ final class BearyScreenshotTests: XCTestCase {
         // screenshot.login 这个 identifier 在闪屏阶段就已存在（欢迎页
         // view 已加载进层级、veil 还盖着），只等它出现会在闪屏阶段误命中；
         // 改等登录页主按钮可点——veil 盖住时按钮点不到，可点即登录页真到了。
-        // 欢迎页初始态卡片全盖住登录区（cardLift=0），邮箱按钮被整张卡盖住、
-        // 永远点不到；真实流程是点拖钮（「上滑查看登录方式」）把卡片抬起、
-        // 露出登录区，再等邮箱按钮可点。
+        // 2026-12-11 改版：雨当底、登录固定模块，拖拽抽屉已拆——邮箱按钮
+        // 直接可见可点，不用先点拖钮抬卡。
         let app = launch(page: "login", seeded: false)
         let loginButton = app.buttons["登录"]
         waitForHittable(app, loginButton, name: "02-login-button")
         loginButton.tap()
         waitFor(app, app.otherElements["screenshot.login"], name: "02-login")
-        let dragButton = app.buttons["上滑查看登录方式"]
-        waitForHittable(app, dragButton, name: "02-login-drag")
-        dragButton.tap()
         waitForHittable(app, app.buttons["使用邮箱继续"], name: "02-login")
         capture(app, name: "02-login")
     }
