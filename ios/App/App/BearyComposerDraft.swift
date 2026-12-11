@@ -141,6 +141,12 @@ extension BearyComposerViewController {
         updatePublishState()
         // 审计四轮增量 09：回填完成后查一次编辑检查点（引用缺失补拉时提前
         // return，钩子只在完整回填后跑；每实例只弹一次见 maybeOfferEditCheckpointRestore）。
+        // 只留本机：编辑进入时按条目值初始化开关（用户已亲手拨过时不覆盖）；
+        // 已是只留本机篇时开关锁死在开态（关回去须走隐私页删除流程）。
+        if !didUserToggleDeviceOnly {
+            composerDeviceOnly = entry.isDeviceOnly
+        }
+        applyDeviceOnlySwitchSilently()
         maybeOfferEditCheckpointRestore()
     }
 
@@ -669,7 +675,8 @@ extension BearyComposerViewController {
             quoteIsPublic: selectedQuote?.isPublic,
             quoteVisibility: selectedQuote?.visibility,
             quoteDeleted: selectedQuote?.isDeleted ?? false,
-            tzName: draftTimeZoneName)
+            tzName: draftTimeZoneName,
+            deviceOnly: composerDeviceOnly)
         // 快照里的图片在途态拍在主线程（内存态），整库写 + 回读验证走后台队列。
         var hasUnsavedImageSnapshot = false
         for item in imageItems {
@@ -798,6 +805,9 @@ extension BearyComposerViewController {
                 self.clearedCurrentDraftId = nil
                 self.draftClientReq = draft.clientReq
                 self.draftTimeZoneName = draft.tzName
+                // 只留本机：草稿恢复只同步开关 UI，不触碰在途上传、不调删除接口。
+                self.composerDeviceOnly = draft.deviceOnly
+                self.applyDeviceOnlySwitchSilently()
                 // 内联图预填：先从 draft.images 里分出内联图片键（只进 inlineGifKeys，
                 // 不进图片条；[gif:] 记号引用的才是内联图，见 BearyGIF.isInlineImageKey），
                 // 再 setBody/setHeadline——否则首渲时 [gif:] 解析不到 key。
@@ -1310,6 +1320,9 @@ extension BearyComposerViewController {
         currentDraftId = draft.draftId
         draftClientReq = draft.clientReq
         draftTimeZoneName = draft.tzName
+        // 只留本机：箱内切篇只同步开关 UI（静默应用，无副作用）。
+        composerDeviceOnly = draft.deviceOnly
+        applyDeviceOnlySwitchSilently()
         // 内联图预填：先从 draft.images 里分出内联图片键（只进 inlineGifKeys，
         // 不进图片条；[gif:] 记号引用的才是内联图，见 BearyGIF.isInlineImageKey），
         // 再 setBody/setHeadline——否则首渲时 [gif:] 解析不到 key。

@@ -171,6 +171,10 @@ struct BearyDraft: Codable {
     /// 发布时取设备时区作回落）。
     var tzName: String? = nil
 
+    /// 只留在这台手机：开着时不预上传服务端、不走任何同步路，发布只存本地
+    /// （草稿 v3 新字段，旧草稿解码缺省为 false；见 BearyComposerViewController）。
+    var deviceOnly: Bool = false
+
     /// 有实质内容：空白篇（全空）不迁入、不展示为有效草稿。
     /// （旧口径“只选心情、没写字的日记不保存”随 entry.mood 字段删除而作废。）
     /// G19：写给口径与草稿箱摘要兜底统一——recipientId != nil 或

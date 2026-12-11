@@ -13,8 +13,25 @@ extension BearyDetailViewController {
     /// 服务端下发的 video_poster_url，没有时用 poster key 走现有图片
     /// 加载器；长宽比取封面图实际尺寸，回落 16:9（见 BearyVideoPlayerView）。
     func renderVideo() {
-        guard let videoKey = entry.videoKey, !videoKey.isEmpty,
-              let videoURLString = entry.videoUrl, let videoURL = URL(string: videoURLString) else {
+        guard let videoKey = entry.videoKey, !videoKey.isEmpty else {
+            videoPlayerView.clear()
+            return
+        }
+        // 只留本机：内容哈希 key 且本地有字节时播本地文件，不等服务器
+        //（验收 2026-12-11 13:54：看图读本地）；封面走图片加载器、
+        // 哈希 key 同样先查本地缓存。
+        if let localFileURL = BearyCloudKitSync.localMediaFileURL(forKey: videoKey) {
+            let posterURL: URL?
+            if let posterKey = entry.videoPosterKey {
+                posterURL = BearyImageURLs.imageURL(key: posterKey, thumb: false)
+            } else {
+                posterURL = nil
+            }
+            let duration = entry.videoDuration.map { TimeInterval($0) }
+            videoPlayerView.configure(posterURL: posterURL, videoURL: localFileURL, duration: duration)
+            return
+        }
+        guard let videoURLString = entry.videoUrl, let videoURL = URL(string: videoURLString) else {
             videoPlayerView.clear()
             return
         }

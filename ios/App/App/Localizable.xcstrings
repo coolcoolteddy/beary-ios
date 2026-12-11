@@ -401,4 +401,6 @@
 "attachment.delete.accessibility_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Delete %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"删除%@"}}}},
 "attachment.preview.accessibility_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Preview attachment %@, %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"预览附件%@，%@"}}}},
 "detail.image.accessibility_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Photo %d"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"第%d张图片"}}}},
-"snapshot_list.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Snapshots"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"快照"}}}}},"version":"1.0"}
+"snapshot_list.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Snapshots"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"快照"}}}},
+"vault.device_only.delete_skipped":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Some server copies remain (still referenced by other diaries)."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"部分服务端副本还在（仍被其他日记引用）"}}}},
+"vault.device_only.local_bytes_missing":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This media isn't on this device yet, so the server copy stays for now."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"本地还没有这份媒体的字节，服务端副本先留着"}}}}},"version":"1.0"}

@@ -570,6 +570,21 @@ extension BearyAPI {
         return send(completion)
     }
 
+    /// 只留本机删服务器副本：POST /beary/api/images/delete，body
+    /// {keys, entry_id}；只删调用者自己的、且不被其他日记引用的 key。
+    /// 失败只剩孤 key（fail-closed），调用方不重试（见编辑器开关／隐私页）。
+    struct ImageDeleteResponse: Decodable {
+        var deleted: [String]?
+        var skipped: [String: String]?
+    }
+
+    @discardableResult
+    func deleteImages(keys: [String], entryId: String?, completion: @escaping (Result<ImageDeleteResponse, APIError>) -> Void) -> URLSessionDataTask? {
+        var body: [String: Any] = ["keys": keys]
+        if let entryId { body["entry_id"] = entryId }
+        return request("/beary/api/images/delete", method: "POST", jsonBody: body, completion: completion)
+    }
+
     /// 视频日记上传：POST /beary/api/videos/upload，body 与图片上传同款
     /// JSON dataUrl 思路——dataUrl 为 data:video/mp4;base64,...（或
     /// data:video/quicktime;base64,...），poster 为首帧 JPEG dataUrl

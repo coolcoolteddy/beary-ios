@@ -6,7 +6,8 @@ import UIKit
 // 是独立开关，打开后这篇不上云；两个开关可叠加，也可单独使用；不用进暗格
 // 也能只留本机。已归档日记留在云上，只改名叫暗格。
 // 开关即时生效：放进暗格走服务端 archive/unarchive（乐观先改本地＋落盘，
-// 失败回滚＋toast）；只留本机是纯本地标记，只写本机日文件，不发任何请求。
+// 失败回滚＋toast）；只留本机是纯本地标记，只写本机日文件；打开时先把
+// 服务端媒体副本搬到本地、再调删除接口删服务器副本（见 setDeviceOnly）。
 // 容器（详情页）接 onChanged：更新本页 entry、刷新时间线；放进暗格后容器关详情。
 // 呈现走 BearySystemSheet（快照列表同款底 sheet）；部署目标 iOS 15.0、
 // Swift 5.0——只用闭包回调，不用 async/await。
@@ -24,6 +25,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
 
     private var entry: Entry
     private var archiveBusy = false
+    private var deviceOnlyBusy = false
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
@@ -279,12 +281,81 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         }
     }
 
-    /// 只留在这台手机：纯本地标记，只写本机日文件，不发任何请求。
+    /// 只留在这台手机：打开时先把服务端媒体副本搬到本地（字节进内容缓存、
+    /// 引用改成本地哈希 key）再调删除接口；本地重指做不到时只设标记、不删
+    ///（删了就看不了图）。关闭时只改标记（服务端副本不恢复，见 SUMMARY 缺口）。
+    /// 验收（2026-12-11 13:54）：转换后的篇看图读本地、不等服务器下载。
     private func setDeviceOnly(_ target: Bool) {
-        entry.deviceOnly = target
+        if target {
+            convertToDeviceOnly()
+            return
+        }
+        entry.deviceOnly = false
         persistLocally()
         onChanged?(entry)
         refreshWarningVisibility()
+    }
+
+    /// 打开只留本机：转换中开关禁用；无服务端媒体时直接设标记。
+    private func convertToDeviceOnly() {
+        guard !deviceOnlyBusy else { return }
+        deviceOnlyBusy = true
+        deviceOnlySwitch.isEnabled = false
+        let imageHasServerKey = (entry.images ?? []).contains { !BearyCloudKitSync.isContentHash($0) }
+        let liveHasServerKey = (entry.liveVideos ?? [:]).values.contains { !BearyCloudKitSync.isContentHash($0) }
+        let videoHasServerKey = (entry.videoKey.map { !BearyCloudKitSync.isContentHash($0) } ?? false)
+            || (entry.videoPosterKey.map { !BearyCloudKitSync.isContentHash($0) } ?? false)
+        if !imageHasServerKey && !liveHasServerKey && !videoHasServerKey {
+            finishDeviceOnlyOn(convertedEntry: entry)
+            return
+        }
+        let snapshot = entry
+        BearyDeviceOnlyConverter.convert(entry: snapshot) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch result {
+                case .success(let outcome):
+                    self.finishDeviceOnlyOn(convertedEntry: outcome.entry)
+                    if !outcome.keysToDelete.isEmpty {
+                        BearyAPI.shared.deleteImages(keys: outcome.keysToDelete, entryId: snapshot.id) { [weak self] deleteResult in
+                            DispatchQueue.main.async {
+                                guard let self = self else { return }
+                                var skipped = false
+                                if case .success(let resp) = deleteResult, let s = resp.skipped, !s.isEmpty {
+                                    skipped = true
+                                } else if case .failure = deleteResult {
+                                    skipped = true
+                                }
+                                if skipped {
+                                    self.showToast(message: NSLocalizedString("vault.device_only.delete_skipped", comment: ""))
+                                }
+                            }
+                        }
+                    }
+                case .failure:
+                    // 本地重指做不到：标记仍设（不再同步语义成立），服务端
+                    // 副本留着，toast 说明。
+                    self.entry.deviceOnly = true
+                    self.persistLocally()
+                    self.onChanged?(self.entry)
+                    self.refreshWarningVisibility()
+                    self.deviceOnlyBusy = false
+                    self.deviceOnlySwitch.isEnabled = true
+                    self.showToast(message: NSLocalizedString("vault.device_only.local_bytes_missing", comment: ""))
+                }
+            }
+        }
+    }
+
+    /// 打开只留本机收尾（转换成功或无服务端媒体时）：设标记、落盘、通知容器。
+    private func finishDeviceOnlyOn(convertedEntry: Entry) {
+        entry = convertedEntry
+        entry.deviceOnly = true
+        persistLocally()
+        onChanged?(entry)
+        refreshWarningVisibility()
+        deviceOnlyBusy = false
+        deviceOnlySwitch.isEnabled = true
     }
 
     private func refreshWarningVisibility() {
@@ -319,5 +390,153 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         let sheet = BearyDiaryVaultSheetViewController(entry: entry)
         sheet.onChanged = onChanged
         BearySystemSheet.present(sheet, from: presenter)
+    }
+}
+
+/// 只留本机转换（隐私页专用，文件内私有）：先保证本地有字节、把引用改成
+/// 本地哈希 key，再由调用方删服务端副本。顺序不可换——先删再下，断网就丢图。
+private struct BearyDeviceOnlyConverter {
+    struct Outcome {
+        var entry: Entry
+        var keysToDelete: [String]
+    }
+
+    enum Failure: Error {
+        case localBytesUnavailable
+    }
+
+    /// 转换：图片/实况/视频逐项取本地字节（缓存命中直接用，否则下载），
+    /// 进内容缓存后改引用。任一项取不到字节即整体失败（不删任何东西）。
+    static func convert(entry: Entry, completion: @escaping (Result<Outcome, Failure>) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            var converted = entry
+            var keysToDelete: [String] = []
+            var oldToNewImageKey: [String: String] = [:]
+            var newImages: [String] = []
+            for key in entry.images ?? [] {
+                guard let hash = Self.localImageHash(for: key) else {
+                    completion(.failure(.localBytesUnavailable))
+                    return
+                }
+                oldToNewImageKey[key] = hash
+                newImages.append(hash)
+                if hash != key { keysToDelete.append(key) }
+            }
+            converted.images = newImages
+            var newLive: [String: String] = [:]
+            for (imageKey, liveKey) in entry.liveVideos ?? [:] {
+                guard let newImageKey = oldToNewImageKey[imageKey] else { continue }
+                guard let liveHash = Self.localLiveHash(for: liveKey) else {
+                    completion(.failure(.localBytesUnavailable))
+                    return
+                }
+                newLive[newImageKey] = liveHash
+                if liveHash != liveKey { keysToDelete.append(liveKey) }
+            }
+            converted.liveVideos = newLive.isEmpty ? nil : newLive
+            if let videoKey = entry.videoKey, !videoKey.isEmpty {
+                guard let videoHash = Self.localVideoHash(entry: entry) else {
+                    completion(.failure(.localBytesUnavailable))
+                    return
+                }
+                converted.videoKey = videoHash
+                converted.videoUrl = nil
+                if videoHash != videoKey { keysToDelete.append(videoKey) }
+                // 封面取不到不整体失败（视频本体已本地化，封面缺了只影响首帧图）。
+                if let posterKey = entry.videoPosterKey, !posterKey.isEmpty,
+                   let posterHash = Self.localImageHash(for: posterKey) {
+                    converted.videoPosterKey = posterHash
+                    converted.videoPosterUrl = nil
+                    if posterHash != posterKey { keysToDelete.append(posterKey) }
+                }
+            }
+            converted.deviceOnly = true
+            completion(.success(Outcome(entry: converted, keysToDelete: keysToDelete)))
+        }
+    }
+
+    /// 图片 key → 本地内容哈希：已是哈希且字节在缓存即原样；否则下载后进缓存。
+    private static func localImageHash(for key: String) -> String? {
+        if BearyCloudKitSync.isContentHash(key),
+           BearyCloudKitSync.localMediaFileURL(forKey: key) != nil {
+            return key
+        }
+        guard let url = BearyImageURLs.imageURL(key: key, thumb: false),
+              let data = loadImageBytes(url: url) else { return nil }
+        return BearyCloudKitSync.cacheMediaData(data)
+    }
+
+    /// 实况视频 key → 本地内容哈希（≤10MB，全量进内存无妨）。
+    private static func localLiveHash(for liveKey: String) -> String? {
+        if BearyCloudKitSync.isContentHash(liveKey),
+           BearyCloudKitSync.localMediaFileURL(forKey: liveKey) != nil {
+            return liveKey
+        }
+        guard let url = BearyImageURLs.liveVideoURL(liveKey: liveKey),
+              let data = downloadData(from: url) else { return nil }
+        return BearyCloudKitSync.cacheMediaData(data)
+    }
+
+    /// 视频日记 key → 本地内容哈希：签名链接下载到临时文件、流式进缓存。
+    private static func localVideoHash(entry: Entry) -> String? {
+        guard let videoKey = entry.videoKey, !videoKey.isEmpty else { return nil }
+        if BearyCloudKitSync.isContentHash(videoKey),
+           BearyCloudKitSync.localMediaFileURL(forKey: videoKey) != nil {
+            return videoKey
+        }
+        guard let urlString = entry.videoUrl, let url = URL(string: urlString),
+              let tempURL = downloadToTempFile(from: url) else { return nil }
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        guard let size = fileSize(of: tempURL),
+              let hash = try? BearyCloudKitSync.cacheMediaFile(at: tempURL, totalBytes: size, progress: nil, isCancelled: { false }) else { return nil }
+        return hash
+    }
+
+    /// 图片加载器取字节（缓存优先、会话 cookie；后台队列上信号量等回包）。
+    private static func loadImageBytes(url: URL) -> Data? {
+        var result: Data?
+        let sem = DispatchSemaphore(value: 0)
+        BearyImageLoader.shared.loadImageData(url: url) { r in
+            if case .success(let data) = r { result = data }
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + 60)
+        return result
+    }
+
+    /// URLSession 取字节（实况视频 ≤10MB；共享 cookie，60 秒超时）。
+    private static func downloadData(from url: URL) -> Data? {
+        var result: Data?
+        let sem = DispatchSemaphore(value: 0)
+        let task = URLSession.shared.dataTask(with: url) { data, response, _ in
+            if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                result = data
+            }
+            sem.signal()
+        }
+        task.resume()
+        _ = sem.wait(timeout: .now() + 60)
+        return result
+    }
+
+    /// URLSession 下载到临时文件（视频日记可达 100MB，不进内存）。
+    private static func downloadToTempFile(from url: URL) -> URL? {
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("beary-deviceonly-\(UUID().uuidString).tmp")
+        var result: URL?
+        let sem = DispatchSemaphore(value: 0)
+        let task = URLSession.shared.downloadTask(with: url) { location, response, _ in
+            defer { sem.signal() }
+            guard let location = location,
+                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return }
+            try? FileManager.default.moveItem(at: location, to: tempURL)
+            result = tempURL
+        }
+        task.resume()
+        _ = sem.wait(timeout: .now() + 300)
+        return result
+    }
+
+    private static func fileSize(of url: URL) -> Int64? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
     }
 }

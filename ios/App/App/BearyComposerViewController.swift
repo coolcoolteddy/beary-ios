@@ -631,6 +631,16 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 又只在首次点发布时才定，故编辑态另用本绑定；#1009 合入后变基时与
     /// 它统一成同一绑定（见 isEditOriginMismatch 注释）。
     var composerOriginAccountId: Int?
+
+    /// 只留在这台手机：编辑器开关状态（草稿持久化，见 BearyDraft.deviceOnly）。
+    /// 开着时照片/视频/原图一律不预上传服务端，发布只存本地。
+    var composerDeviceOnly: Bool = false
+    /// 用户是否亲手拨过本篇的只留本机开关——setupEditContent 二次调用时不
+    /// 再用条目值覆盖用户选择（见 applyDeviceOnlySwitch）。
+    var didUserToggleDeviceOnly: Bool = false
+    /// 只留本机开关行与控件（buildDeviceOnlyRow 建，见文件末尾扩展）。
+    var deviceOnlyRowView: UIView?
+    var deviceOnlySwitch: UISwitch?
     /// 发布账号口径：登录态 id 优先，取不到时退回草稿分桶 id（两者正常
     /// 情况下一致，登录切换时由容器 setAccount 同步）。
     func currentAccountIdForPublish() -> Int? {
@@ -763,7 +773,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // didTapPublish 的视频门拦住，到不了这里）；本地文件随成功清理。
             video: uploadedVideo(),
             videoLocalFiles: videoLocalFiles(),
-            attachments: attachmentItems)
+            attachments: attachmentItems,
+            deviceOnly: composerDeviceOnly,
+            videoDuration: videoItem?.duration)
     }
     var didAutoFocus = false
     // 标题行已去掉：进页拉回旗标与 ensureTitleRowVisibleOnEntry 已整段删除
@@ -1186,6 +1198,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         buildVideoRow()
         buildVoiceRow()
         buildAttachmentRow()
+        buildDeviceOnlyRow()
         buildImageUndoBar()
         buildToolbarRow()
         buildStatusRow()
@@ -1468,3 +1481,173 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 //    已保存为草稿，联网后可重试”，失败一律保留草稿。
 // 7. 第四项：键盘跟随 WillChangeFrame（旋转/表情键盘/悬浮键盘拖动）；打开编辑器自动聚焦一次，
 //    有草稿时光标置末尾；选图按选择顺序占位插入（.ordered + 先建项后填图），读图失败直接移除占位项。
+
+// MARK: - 只留在这台手机（编辑器开关，2026-12-11）
+
+/// 只留本机开关行度量（隐私页 BearyDiaryVaultSheetMetrics.rowMinHeight 同款 52pt）。
+enum BearyComposerDeviceOnlyMetrics {
+    static let rowMinHeight: CGFloat = 52
+}
+
+extension BearyComposerViewController {
+
+    /// 只留本机开关行：附件行之后、工具栏之前，与隐私页同款样式——标题 +
+    /// 描述在左、开关在右，整行可点。标题/描述复用隐私页 xcstrings
+    ///（vault.device_only / vault.device_only.desc），不新增 key；字体与
+    /// 颜色照抄隐私页 makeSwitchRow（diaryBodyFont/ink、secondaryFont/gray）。
+    func buildDeviceOnlyRow() {
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = BearySpace.md
+        row.isLayoutMarginsRelativeArrangement = true
+        row.layoutMargins = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.md, bottom: BearySpace.sm, right: BearySpace.md)
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let textStack = UIStackView()
+        textStack.axis = .vertical
+        textStack.spacing = BearySpace.xs
+        let titleLabel = UILabel()
+        titleLabel.text = NSLocalizedString("vault.device_only", comment: "")
+        titleLabel.font = BearyDynamicType.diaryBodyFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        let descLabel = UILabel()
+        descLabel.text = NSLocalizedString("vault.device_only.desc", comment: "")
+        descLabel.font = BearyDynamicType.secondaryFont()
+        descLabel.adjustsFontForContentSizeCategory = true
+        descLabel.textColor = BearyColors.gray
+        descLabel.numberOfLines = 0
+        textStack.addArrangedSubview(titleLabel)
+        textStack.addArrangedSubview(descLabel)
+
+        let toggle = UISwitch()
+        toggle.isOn = composerDeviceOnly
+        toggle.addTarget(self, action: #selector(deviceOnlySwitchChanged(_:)), for: .valueChanged)
+        toggle.accessibilityLabel = NSLocalizedString("vault.device_only", comment: "")
+        row.addArrangedSubview(textStack)
+        row.addArrangedSubview(toggle)
+        row.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(deviceOnlyRowTapped(_:))))
+        deviceOnlyRowView = row
+        deviceOnlySwitch = toggle
+        contentStack.addArrangedSubview(row)
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyComposerDeviceOnlyMetrics.rowMinHeight).isActive = true
+    }
+
+    @objc func deviceOnlyRowTapped(_ gesture: UITapGestureRecognizer) {
+        guard let row = deviceOnlyRowView, let toggle = deviceOnlySwitch else { return }
+        // 点在开关上时由开关自己处理，行手势不重复拨动（隐私页同款守卫）。
+        let location = gesture.location(in: row)
+        if toggle.frame.contains(location) { return }
+        toggle.setOn(!toggle.isOn, animated: true)
+        deviceOnlySwitchChanged(toggle)
+    }
+
+    @objc func deviceOnlySwitchChanged(_ sender: UISwitch) {
+        // 已发布的只留本机篇在编辑器里开关锁死——关回去须走隐私页删除流程
+        //（见 BearyDiaryVaultSheetViewController），编辑器里不提供反悔路。
+        if editingEntry?.isDeviceOnly == true {
+            sender.setOn(true, animated: true)
+            return
+        }
+        didUserToggleDeviceOnly = true
+        composerDeviceOnly = sender.isOn
+        applyDeviceOnlySwitch()
+    }
+
+    /// 开关状态静默应用：恢复草稿/切篇/进入编辑时用——只同步开关 UI 与
+    /// 上传门，不触碰在途上传、不调删除接口（副作用只在用户亲手拨开关时）。
+    func applyDeviceOnlySwitchSilently() {
+        deviceOnlySwitch?.setOn(composerDeviceOnly, animated: false)
+        deviceOnlySwitch?.isEnabled = editingEntry?.isDeviceOnly != true
+    }
+
+    /// 用户亲手拨开关后的应用：开 → 取消在途上传、清掉本篇已拿到的
+    /// server key（有本地文件才清，key-only 项留着）；关 → 恢复预上传。
+    func applyDeviceOnlySwitch() {
+        applyDeviceOnlySwitchSilently()
+        if composerDeviceOnly {
+            cancelUploadsForDeviceOnly()
+            clearServerKeysForDeviceOnly()
+        } else {
+            resumeUploadsForDeviceOnlyOff()
+        }
+        saveDraftNow()
+        updatePublishState()
+    }
+
+    /// 开关打开：取消在途的图片/视频上传（视频不 abort 服务端分片会话，
+    /// 草稿还凭它续传；见 BearyComposerMedia.cancelVideoUpload）。
+    /// cancelUpload 只取消任务、不碰 UI 态——在途（尚无 key）的项须在此
+    /// 停转圈，否则圈永久转、发布钮被 hasUploadingImage 一直锁死（验收
+    /// 标准 2026-12-11 13:54：开关打开后选图须立刻能用，不等上传）。
+    func cancelUploadsForDeviceOnly() {
+        for item in imageItems where item.uploading {
+            cancelUpload(for: item)
+            markUploadIdle(item)
+        }
+        if let video = videoItem, video.uploading {
+            cancelVideoUpload(for: video, abortServerSession: false)
+            video.uploading = false
+            video.spinner.stopAnimating()
+            video.statusLabel.isHidden = true
+            video.retryButton.isHidden = true
+        }
+    }
+
+    /// 开关打开：清掉本篇已预上传拿到的 server key 并调删除接口——只清
+    /// 有本地文件的项（本地字节还在，删了服务端副本仍看得到图）；key-only
+    /// 项（旧草稿/恢复的编辑项）留着 key，删了就丢图。删除 fire-and-forget，
+    /// 拒删只剩孤 key，可接受（fail-closed，见 BearyAPI.deleteImages）。
+    /// 实况视频 key 同款：本地 mov 还在（liveVideoFile）才清，否则留着。
+    func clearServerKeysForDeviceOnly() {
+        var keysToDelete: [String] = []
+        for item in imageItems {
+            guard let key = item.key, !key.isEmpty, item.localFile != nil else { continue }
+            keysToDelete.append(key)
+            item.key = nil
+            item.failed = false
+            markUploadIdle(item)
+            if let liveKey = item.liveVideoKey, !liveKey.isEmpty, item.liveVideoFile != nil {
+                keysToDelete.append(liveKey)
+                item.liveVideoKey = nil
+            }
+        }
+        if let video = videoItem, let key = video.serverKey, !key.isEmpty, video.localFile != nil {
+            keysToDelete.append(key)
+            if let posterKey = video.posterKey, !posterKey.isEmpty {
+                keysToDelete.append(posterKey)
+            }
+            video.serverKey = nil
+            video.posterKey = nil
+            video.failed = false
+        }
+        guard !keysToDelete.isEmpty else { return }
+        BearyAPI.shared.deleteImages(keys: keysToDelete, entryId: nil) { _ in }
+    }
+
+    /// 开关再关回去：有本地文件、无 key、未失败的项恢复预上传（与
+    /// resumePendingUploads 同款筛选＋读图方式；新草稿也恢复）。
+    func resumeUploadsForDeviceOnlyOff() {
+        for item in imageItems where item.key == nil && !item.uploading && !item.failed && !item.liveVideoMissing {
+            if item.uploadMode == nil { continue }
+            guard let name = item.localFile else { continue }
+            let ownerAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+            imagePrepQueue.async { [weak self, weak item] in
+                let image = BearyDraftImageStore.image(for: name, accountId: ownerAccountId)
+                DispatchQueue.main.async {
+                    guard let self = self, let item = item else { return }
+                    guard self.imageItems.contains(where: { $0 === item }) else { return }
+                    if let image = image {
+                        self.startUpload(for: item, image: image)
+                    } else {
+                        self.markFailed(item)
+                    }
+                }
+            }
+        }
+        if let video = videoItem, video.localFile != nil, video.serverKey == nil, !video.failed {
+            startVideoUpload(for: video)
+        }
+    }
+}
