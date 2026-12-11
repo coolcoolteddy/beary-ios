@@ -227,7 +227,7 @@ extension BearySettingsViewController {
     func presentSettingsPage(_ vc: UIViewController) {
         guard !isPresentingSettingsPage, presentedViewController == nil else { return }
         isPresentingSettingsPage = true
-        // 全站返回手势补齐：设置子页（拉黑、诊断、反馈、许愿墙、Plus 明细、
+        // 全站返回手势补齐：设置子页（诊断、反馈、许愿墙、Plus 明细、
         // 设备、法律文字、设置页路编辑资料）此前全是 fadeRise、没有左边缘右滑；
         // 在此集中改走 EdgeDismiss，各开页处原先设的 fadeRise 在此被覆盖，
         // 子页自身的关闭钮行为一字不动。

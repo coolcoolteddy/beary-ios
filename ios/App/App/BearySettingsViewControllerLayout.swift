@@ -266,10 +266,14 @@ extension BearySettingsViewController {
             topBar.heightAnchor.constraint(lessThanOrEqualToConstant: 88),
             closeButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 0),
             closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            // 返回钮帧 44×44（图标保持 24 居中，与 BearyTopBar 同规格；
+            // 此前只靠 BearyHit44Button 扩触摸、帧只有 24，VoiceOver
+            // 焦点框也只有 24）。顶栏下界 44 恰好容下，不再给钮加上下
+            // 6pt 不等式，否则顶栏会被撑到 56。
+            closeButton.widthAnchor.constraint(equalToConstant: 44),
+            closeButton.heightAnchor.constraint(equalToConstant: 44),
             titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
             titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
-            closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
             titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
             titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
         ])
@@ -599,8 +603,8 @@ extension BearySettingsViewController {
     /// 2026-11-19 七组版：隐私与安全（账号与安全＋隐私合并，组名就叫隐私与安全）。
     /// 卡里两行“隐私”和“安全”，各点进新页面（见 BearyPrivacySettingsViewController /
     /// BearySecuritySettingsViewController）。旧安全组内行（邮箱验证码登录、
-    /// 登录设备、生物识别锁、隐私遮罩、退出其他设备）与旧隐私组（DM 档位、
-    /// 拉黑用户）全移到子页；导出行改在账号卡内建（见 buildAccountActionSection）。
+    /// 登录设备、生物识别锁、隐私遮罩、退出其他设备）全移到子页；
+    /// 导出行改在账号卡内建（见 buildAccountActionSection）。
     func buildPrivacySecuritySection() {
         let privacyContent = makeRow(title: "隐私", iconName: "icon_shield", showChevron: true)
         let privacyButton = UIButton(type: .custom)
@@ -636,9 +640,7 @@ extension BearySettingsViewController {
         presentSettingsPage(vc)
     }
 
-    /// 隐私子页：隐私遮罩、自动获取定位、自动获取天气、
-    /// 已拉黑用户、谁可以私信我（三档新口径：没有人／plus用户／所有人，
-    /// 你关注的人始终可以发私信）。
+    /// 隐私子页：隐私遮罩、自动获取定位、自动获取天气。
     @objc func openPrivacySettingsPage() {
         let vc = BearyPrivacySettingsViewController()
         vc.modalPresentationStyle = .fullScreen
