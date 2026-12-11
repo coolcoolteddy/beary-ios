@@ -3,8 +3,8 @@ import UIKit
 // ===== 登录改版（2026-11-26，Luma 式，预览 v3）：欢迎页＋底部登录卡 =====
 // 形态：全屏 modal（modalPresentationStyle = .fullScreen），欢迎页在上、
 // 登录区在卡片下方（拖动卡片上滑露出）；邮箱登录是单独一页
-//（BearyEmailLoginViewController），登录完新注册用户进资料页
-//（BearyProfileSetupViewController，由 SceneDelegate 接）。
+//（BearyEmailLoginViewController）。注册后完善资料页已于 2026-12-11 删除，
+// 新注册登录完直接回主页，头像／名字／签名在编辑资料里改。
 // 容器：BearyLoginSheet.make() 只建欢迎页、不 present；调用点按原样接回调后再 present
 //（与旧全页登录顺序一致，含 dismiss 调用方与会话守卫；关闭只关登录页自身）。
 // 名字保留 BearyLoginSheet.make()：全部调用点（设置页、个人页、盲盒、私信、回收站、

@@ -3,38 +3,6 @@ import UIKit
 // O-2 拆分：顶栏／横幅／登录态／点按（自 SceneDelegate.swift 纯搬移，零行为变化）
 
 extension BearyChromeViewController {
-    /// 邀请绑定文案持久化键（按用户分键）：链路中途被杀时，下次冷启动凭它补弹。
-    static func referralToastKey(userId: Int) -> String {
-        "beary_post_registration_referral_toast_\(userId)"
-    }
-    /// 邀请绑定文案暂存（内存＋UserDefaults 双份）：资料页链路走完再 toast。
-    func stashReferralToast(_ text: String, userId: Int) {
-        let toastText = text
-        pendingReferralToast = toastText
-        UserDefaults.standard.set(toastText, forKey: Self.referralToastKey(userId: userId))
-    }
-    /// 资料页（登录改版 2026-11-26，取代 ID 卡引导）：新注册用户登录完只进一次。
-    /// seen／pending 按用户分键（冷启动补触发用，与 ID 卡链路的键各自独立）。
-    static func profileSetupSeenKey(userId: Int) -> String {
-        "beary.profileSetupSeen.\(userId)"
-    }
-    static func profileSetupPendingKey(userId: Int) -> String {
-        "beary.profileSetupPending.\(userId)"
-    }
-    static func isProfileSetupSeen(userId: Int) -> Bool {
-        UserDefaults.standard.bool(forKey: profileSetupSeenKey(userId: userId))
-    }
-    static func isProfileSetupPending(userId: Int) -> Bool {
-        UserDefaults.standard.bool(forKey: profileSetupPendingKey(userId: userId))
-    }
-    static func markProfileSetupPending(userId: Int) {
-        UserDefaults.standard.set(true, forKey: profileSetupPendingKey(userId: userId))
-    }
-    static func markProfileSetupSeen(userId: Int) {
-        UserDefaults.standard.set(true, forKey: profileSetupSeenKey(userId: userId))
-        UserDefaults.standard.removeObject(forKey: profileSetupPendingKey(userId: userId))
-    }
-
     // 栏内颜色一律走 BearyColors（§0 单一来源，顶栏不再自带旧的 blue/line 近似值）。
     var ink: UIColor { BearyColors.ink }
     var gray: UIColor { BearyColors.gray }

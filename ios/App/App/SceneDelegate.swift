@@ -357,8 +357,6 @@ final class BearyChromeViewController: UIViewController {
     var editProfileEdgeDismiss: BearyEdgeDismissController?
     /// 日记详情页 modal 的 EdgeDismiss 强持有（见 presentDetail）。
     var detailEdgeDismiss: BearyEdgeDismissController?
-    /// 注册后资料页 modal 的 EdgeDismiss 强持有（见 presentProfileSetupAfterRegistration）。
-    var profileSetupEdgeDismiss: BearyEdgeDismissController?
     /// 标签聚合页 modal 的 EdgeDismiss 强持有（见 presentTagPage）。
     var tagPageEdgeDismiss: BearyEdgeDismissController?
     /// 合集页 modal 的 EdgeDismiss 强持有（见 presentCollections）。
@@ -569,9 +567,6 @@ final class BearyChromeViewController: UIViewController {
     var pageColumns: [ContainerPage: PageColumn] = [:]
     /// G27（S10 后）：门控取自 refreshMe 结果，不再单独拉取；refreshMe 失败时
     /// onUserChanged 不触发，旧 enabled 自然保留，不按关闭处理。
-    /// 注册后链路收尾：邀请绑定文案暂存，等资料页走完再 toast 一次
-    ///（资料页全屏盖住主页时 toast 不可读，故不立即弹）。
-    var pendingReferralToast: String?
     /// 登录循环修：自动弹登录定时器（401 后 1.2 秒延迟弹 + .me 门延迟弹）同一时刻
     /// 只排一个——排队时已有待触发的直接跳过，触发时先清标记再走原有守卫；显式
     /// 登录路径（顶栏 pill、onRequireLogin、编辑器未登录）不受影响。
@@ -871,8 +866,7 @@ final class BearyChromeViewController: UIViewController {
         // （已播过／兜底已清）直接触发。
         runLaunchVeilIfNeeded()
         if launchVeilView == nil {
-            maybePresentPendingPostRegistrationOnboarding()
-            // App 公告栏：veil 已去、注册后引导待办已触发（或已见过/无待办）后检查；拉取失败静默。
+            // App 公告栏：veil 已去后检查；拉取失败静默。
             BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
         }
     }

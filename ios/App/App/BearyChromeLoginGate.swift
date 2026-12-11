@@ -224,8 +224,6 @@ extension BearyChromeViewController {
             BearyLoginFinish.cancel(loginVC: vc)
         }
         vc.onLoggedIn = { [weak self, weak vc, weak onboarding] referralText in
-            // M9：dismiss 前先取新注册标志（dismiss 后登录页可能释放）。
-            let isNewRegistration = vc?.loggedInIsNew ?? false
             // 登录页瞬时撤掉（不播滑下，避免成功路径上引导页闪现两次动效），
             // 随后引导层淡出；seen 写在登录成功时（与 /me 成败无关）。
             // 引导层立即淡出（不等 /me），避免 /me 等待期间用户在引导页上
@@ -234,23 +232,6 @@ extension BearyChromeViewController {
                 guard let self = self else { return }
                 UserDefaults.standard.set(true, forKey: BearyOnboardingViewController.seenKey)
                 onboarding?.dismiss(animated: BearyMotion.animated(true))
-                // M9：这里注册的新号也走注册后资料页——先等 /me 回来再定身份
-                //（登录刚成功时 currentUser 还是旧号），toast 暂存不立即弹。
-                if isNewRegistration {
-                    SessionManager.shared.refreshMe { [weak self] _ in
-                        DispatchQueue.main.async { [weak self] in
-                            guard let self = self, SessionManager.shared.isLoggedIn,
-                                  let userId = SessionManager.shared.currentUser?.id,
-                                  !Self.isProfileSetupSeen(userId: userId) else { return }
-                            if let text = referralText, !text.isEmpty {
-                                self.stashReferralToast(text, userId: userId)
-                            }
-                            Self.markProfileSetupPending(userId: userId)
-                            self.presentProfileSetupAfterRegistration()
-                        }
-                    }
-                    return
-                }
                 // 审计登录杂项：邀请绑定反馈落点——引导层淡出、露出主页时 toast
                 // 一次基础文案（此时 refreshMe 尚未回包，Plus 到期日补全只在主
                 // 登录路径做；firstLaunch 随后开编辑器时 toast 会被全屏编辑器盖住，

@@ -1,74 +1,9 @@
 import UIKit
 
-// O-2 拆分：注册后资料页与链路收尾（自 SceneDelegate.swift 纯搬移，零行为变化）
+// O-2 拆分：Plus／回收站／暗格／收藏／他人主页／标签／合集等 modal 呈现
+//（自 SceneDelegate.swift 纯搬移；注册后完善资料页已于 2026-12-11 删除）
 
 extension BearyChromeViewController {
-
-    // MARK: - 注册后资料页与链路收尾（2026-11-26 登录改版，ID 卡链路已删）
-
-    /// 冷启动补触发（veil 完成后，见 viewDidAppear 与 removeLaunchVeil）：
-    /// 新注册登录时立 pending，中途被杀则下次冷启动凭它恢复资料页，只弹一次。
-    /// 已有 modal 在前时不弹（pending/seen 不动，下次冷启动再试）。
-    func maybePresentPendingPostRegistrationOnboarding() {
-        guard SessionManager.shared.isLoggedIn else { return }
-        guard let userId = SessionManager.shared.currentUser?.id else { return }
-        guard presentedViewController == nil else { return }
-        // 登录改版（2026-11-26）：资料页优先——登录时立了 pending、中途被杀，
-        // 下次冷启动凭它恢复资料页；只弹一次。
-        if Self.isProfileSetupPending(userId: userId) && !Self.isProfileSetupSeen(userId: userId) {
-            presentProfileSetupAfterRegistration()
-            return
-        }
-        // 链路已走完、但邀请绑定 toast 还没弹（资料页打开时被杀）：补弹一次。
-        if let text = UserDefaults.standard.string(forKey: Self.referralToastKey(userId: userId)) {
-            UserDefaults.standard.removeObject(forKey: Self.referralToastKey(userId: userId))
-            pendingReferralToast = nil
-            showToast(message: text)
-        }
-    }
-
-    /// 注册后资料页（登录改版 2026-11-26）：新注册登录完直接进简单资料页
-    /// （头像＋名字＋简介），取代旧的注册后引导＋ID 卡链路。
-    /// 只给新注册用户、只弹一次；存完（或未改动）后写 seen、关本页、补弹暂存的
-    /// 邀请绑定 toast。冷启动补触发走 maybePresentPendingPostRegistrationOnboarding。
-    func presentProfileSetupAfterRegistration() {
-        guard SessionManager.shared.isLoggedIn, let userId = SessionManager.shared.currentUser?.id else { return }
-        guard !Self.isProfileSetupSeen(userId: userId) else { return }
-        guard presentedViewController == nil else { return }
-        let vc = BearyProfileSetupViewController()
-        vc.modalPresentationStyle = .fullScreen
-        // 全页视差过渡（2026-11-30 Li 定所有页都这样改）：与详情页同款
-        // EdgeDismiss（进从右滑入、后页左移约 11%＋暗约 4.5%，右滑返回
-        // 跟手、过半完成）；此前是系统默认上滑、无左边缘右滑。
-        let profileSetupEdgeDismiss = BearyEdgeDismissController()
-        profileSetupEdgeDismiss.attach(to: vc)
-        vc.transitioningDelegate = profileSetupEdgeDismiss
-        self.profileSetupEdgeDismiss = profileSetupEdgeDismiss
-        vc.onFinished = { [weak self, weak vc] in
-            guard let strongSelf = self else { return }
-            Self.markProfileSetupSeen(userId: userId)
-            vc?.dismiss(animated: BearyMotion.animated(true)) {
-                strongSelf.finishPostRegistrationChain()
-            }
-        }
-        topmostViewController().present(vc, animated: BearyMotion.animated(true))
-    }
-
-    /// 注册后链路收尾：表单/卡片都关了之后，把暂存的邀请绑定文案 toast 一次。
-    func finishPostRegistrationChain() {
-        // 内存那份优先；被杀后只剩持久化那份（链路走完才清）。
-        var text = pendingReferralToast
-        pendingReferralToast = nil
-        if text == nil, let userId = SessionManager.shared.currentUser?.id {
-            text = UserDefaults.standard.string(forKey: Self.referralToastKey(userId: userId))
-        }
-        if let userId = SessionManager.shared.currentUser?.id {
-            UserDefaults.standard.removeObject(forKey: Self.referralToastKey(userId: userId))
-        }
-        if let text = text {
-            showToast(message: text)
-        }
-    }
 
     /// 回收站：全屏 modal，关闭钮由 TrashVC 自带（onClose 设置后才显示）。
     /// Plus 页（设置页 presentPlusPage 同款呈现：窄屏全屏＋左缘右滑、宽屏默认呈现）。
