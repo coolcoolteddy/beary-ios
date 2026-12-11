@@ -310,6 +310,18 @@ extension BearyComposerViewController {
         imageItems.filter { $0.key == nil }.count
     }
 
+    /// 发布门：有可发布的图即算有内容——只加图、不打字也能发布（2026-12-11 Li 定去限制）。
+    /// 与草稿落盘的空判定同口径（见 saveDraftNow）：已有服务端 key 或本地文件已落盘的图才算；
+    /// 连本地文件都没有的内存占位项（仍在读图／编码）不算，免得点发布时中心无图可传。
+    func hasPublishableImage() -> Bool {
+        for item in imageItems {
+            if item.key != nil || item.localFile != nil {
+                return true
+            }
+        }
+        return false
+    }
+
     func updatePublishState() {
         // C11：超长时发布钮保持可用（不禁用），点发布时 toast 报当前字数。
         // 2026-11-14（132 真机）：新建态上传中不再禁用发布钮——#1451 口径是点发布
@@ -318,7 +330,9 @@ extension BearyComposerViewController {
         // uploadedImageKeys()，没传完的图不在 keys 里，发出去会把这张图从日记里
         // 丢掉，故编辑态仍须等传完（或删图）再保存。
         // U13 改真禁用（2026-11-03 Li 定，旧“视觉置灰但可点、点按给‘先写点什么’”口径作废）：
-        // 去空白后正文为空时按钮真禁用，有图也一样；空态下点按无反应、无提示。
+        // 去空白后正文为空且无可发布的图时按钮真禁用；空态下点按无反应、无提示。
+        // 2026-12-11（Li 定去限制）：只加图、不打字也能发布——有图即算有内容，
+        // 不再只认文字；无图无字仍禁用（见 hasPublishableImage）。
         // 超长时保持可用的口径不动。
         // 补拉在途/失败时禁发：此时 lockedQuote 与图片条尚未回填，PUT 会把原引用
         // 与原图误清掉（lockedQuote 为空即清 quote_id 的口径，见 didTapRemoveQuote
@@ -330,7 +344,7 @@ extension BearyComposerViewController {
         // 任一改动即恢复可点；新建态不受此门限制。
         let uploadGate = isEditMode && (hasUploadingImage() || hasVideoUploading())
         let editDirty = !isEditMode || isEditDirtyVsOriginal()
-        publishButton.isEnabled = !isPublishing && !isClosing && !isDraftExitSaving && !uploadGate && !editQuoteFetchFailed && !editQuoteFetchInFlight && !editOriginFrozen && !trimmedContent().isEmpty && editDirty
+        publishButton.isEnabled = !isPublishing && !isClosing && !isDraftExitSaving && !uploadGate && !editQuoteFetchFailed && !editQuoteFetchInFlight && !editOriginFrozen && (!trimmedContent().isEmpty || hasPublishableImage()) && editDirty
         refreshPublishAppearance()
         refreshPublishBusyState()
         refreshPublishingInputFreeze()
