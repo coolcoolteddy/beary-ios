@@ -57,18 +57,16 @@ extension BearyDetailViewController {
         bodyStack.setCustomSpacing(BearySpace.xl, after: emoteFlowView)
     }
 
-    /// 内容区（头行 + 正文栈 + 小地球 + 底线）整体显隐：占位／失败态整藏，
+    /// 内容区（头行 + 正文栈）整体显隐：占位／失败态整藏，
     /// 恢复时 ⋯ 显隐由 refreshAuthorActions 重算（不由本函数定）。
     func setContentVisible(_ visible: Bool) {
         headerStack.isHidden = !visible
         bodyStack.isHidden = !visible
         if visible {
             refreshAuthorActions()
-            separatorView.isHidden = false
             updateDiaryStackSpacing()
         } else {
             moreButton.isHidden = true
-            separatorView.isHidden = true
         }
     }
 

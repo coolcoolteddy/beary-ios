@@ -35,12 +35,13 @@ extension BearyDetailViewController {
         commentsSectionStack.addArrangedSubview(commentsEmptyLabel)
         commentsSectionStack.addArrangedSubview(commentsRetryButton)
         commentsSectionStack.addArrangedSubview(commentsListStack)
-        // 评论区与日记间的分割线：回应行与评论标题之间，App 标准 line 色、1pt。
+        // 评论区与日记间的分割线：回应行下方、评论标题上方，App 标准 line 色、
+        // 0.5pt hairline（2026-12-11 Li 定变细；位置靠回应行高占满一行保证不穿加号）。
         commentSectionDividerView.translatesAutoresizingMaskIntoConstraints = false
         commentSectionDividerView.backgroundColor = BearyColors.line
         bodyStack.addArrangedSubview(commentSectionDividerView)
         NSLayoutConstraint.activate([
-            commentSectionDividerView.heightAnchor.constraint(equalToConstant: 1),
+            commentSectionDividerView.heightAnchor.constraint(equalToConstant: 0.5),
         ])
         bodyStack.setCustomSpacing(BearySpace.xl, after: commentSectionDividerView)
         bodyStack.addArrangedSubview(commentsSectionStack)

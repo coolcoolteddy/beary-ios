@@ -102,7 +102,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 审计三轮第三批 26：上次 renderEmotes 渲染的排序后签名（key:count:mine 串），
     /// 相等即无变化、直接返回，不重建 chip；nil 表示尚未渲染过一次。
     var renderedEmoteSignature: String?
-    var lastFlowWidth: CGFloat = 0
     /// 详情页重做（2026-10-30 预览定版，Li 点头）：单层内容列，两分支互斥。
     /// 宽 ≤820：leading = view 安全区 leading＋16、trailing = view 安全区 trailing−16
     /// （required 等式，宽 = 安全区宽−32；竖屏横向 inset 为 0，393 宽即 361pt 不变），不靠 centerX＋
@@ -134,7 +133,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 原 16 有标题／14 无标题，见规范 §3；该槽位改动须走规范同步）。
     /// 一条 required ≥ 约束定下限。
     var bodyStackTopFromHeaderConstraint: NSLayoutConstraint?
-    let separatorView = UIView()
     // 返回钮：icon_back 图标钮、顶栏高 44（全站 modal 顶栏同款，见个人页顶栏）；
     // Hit44 扩热区，视觉不动。
     let closeButton = BearyHit44Button(type: .custom)
@@ -399,8 +397,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑）。
     /// 仅作者本人可见（isAuthor），别人没有入口也不拉数据。
     let commentsSectionStack = UIStackView()
-    /// 评论区与日记间的分割线（2026-12-11 Li 定位置：加号行与「评论」标题之间）：
-    /// App 标准 line 色、1pt；随评论区同显隐（非作者时整区藏、线也藏）。
+    /// 评论区与日记间的分割线（2026-12-11 Li 定：回应行下方、「评论」标题上方，
+    /// 不穿加号）：App 标准 line 色、0.5pt hairline；随评论区同显隐（非作者时整区藏、线也藏）。
     let commentSectionDividerView = UIView()
     let commentsTitleLabel = UILabel()
     let commentsListStack = UIStackView()
@@ -603,12 +601,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         }
         // 输入框宽变了（旋转／iPad 居中切换）按新宽重算多行高度（私信同款）。
         updateCommentInputHeight()
-        // 批 B：回应行宽 = 正文栈宽（旧详情按整列宽算，右列窄 52pt 时会少算换行、
-        // 行高偏矮；现按 bodyStack 实测宽算，与首页卡片同口径）。
-        let width = bodyStack.bounds.width
-        guard width > 0, width != lastFlowWidth else { return }
-        lastFlowWidth = width
-        emoteFlowHeight?.constant = emoteFlowView.height(forWidth: width)
+        // 回应行高每次布局都结算（只在值变时写约束，不成环）：行高不只随宽变，
+        // chip／+ 钮增减也变；旧「宽没变就跳过」会让行高停在初始值，34pt 加号
+        // 溢出、评论分隔线穿过加号中心（2026-12-11 截图实证）。
+        settleEmoteFlowHeight()
     }
 
     /// 附件区容器（图片条之后、引用卡之前）：标题＋每文件一行，见 buildAttachments。

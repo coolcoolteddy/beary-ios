@@ -99,10 +99,6 @@ extension BearyDetailViewController {
         bodyStack.passThroughRoot = emoteFlowView
         contentColumnView.addSubview(bodyStack)
 
-        separatorView.translatesAutoresizingMaskIntoConstraints = false
-        separatorView.backgroundColor = BearyColors.line
-        contentColumnView.addSubview(separatorView)
-
         // 详情重做（#213 保留）：单层内容列，一条 required 等式钉死列宽，不用
         // centerX＋≥/≤ 不等式护栏，不用 750 优先级补丁等式。
         // scrollView 本身全宽，不加左右 contentInset；列宽分支：
@@ -158,13 +154,10 @@ extension BearyDetailViewController {
             bodyStack.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor),
             bodyStack.trailingAnchor.constraint(equalTo: contentColumnView.trailingAnchor),
             bodyTopFromHeader,
-            // 2026-11-08 底线 2→1 与卡片统一（Li 定，T3-D1）：线高减 1pt，顶距 16→17 守恒，
-            // 内容列总高不变；底距 -24 不动。
-            separatorView.topAnchor.constraint(equalTo: bodyStack.bottomAnchor, constant: 17),
-            separatorView.leadingAnchor.constraint(equalTo: contentColumnView.leadingAnchor),
-            separatorView.trailingAnchor.constraint(equalTo: contentColumnView.trailingAnchor),
-            separatorView.heightAnchor.constraint(equalToConstant: 0.5),
-            separatorView.bottomAnchor.constraint(equalTo: contentColumnView.bottomAnchor, constant: -24),
+            // 正文栈底到内容列底留白 41.5（原底线链 17＋0.5＋24 的总高守恒）：
+            // 2026-12-11 Li 定去掉评论区下方那条底线，只删线、留白不变，滚动到底
+            // 的空白与原来一致。
+            bodyStack.bottomAnchor.constraint(equalTo: contentColumnView.bottomAnchor, constant: -41.5),
         ])
 
         buildCardHeader()
@@ -590,8 +583,12 @@ extension BearyDetailViewController {
         // 回应行：首页同款——流式 chip 行 + 行末 34 虚线 + 钮，
         // 不再设“回应”标题行与“写回应…”实心钮；行高由 emoteFlowHeight 驱动。
         emoteFlowView.translatesAutoresizingMaskIntoConstraints = false
+        // 行高首帧即占一行 34（+ 钮同高）：初始 0 时加号溢出、评论分隔线穿过
+        // 加号中心（2026-12-11 截图实证）；多行时由 settleEmoteFlowHeight 按
+        // 实际行数改约束。抗压缩 required，防栈把行高压回去。
+        emoteFlowView.setContentCompressionResistancePriority(.required, for: .vertical)
         bodyStack.addArrangedSubview(emoteFlowView)
-        emoteFlowHeight = emoteFlowView.heightAnchor.constraint(equalToConstant: 0)
+        emoteFlowHeight = emoteFlowView.heightAnchor.constraint(equalToConstant: 34)
         emoteFlowHeight?.isActive = true
     }
 }

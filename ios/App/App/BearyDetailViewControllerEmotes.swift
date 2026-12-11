@@ -6,6 +6,18 @@ extension BearyDetailViewController {
 
     // MARK: - 回应行
 
+    /// 回应行高结算：按当前正文栈宽算 flow 高并写回约束（宽为 0 时不写，
+    /// 等布局落定后 viewDidLayoutSubviews 再算；已是正确值时不动，不成布局环）。
+    func settleEmoteFlowHeight() {
+        guard let heightConstraint = emoteFlowHeight else { return }
+        let flowWidth = bodyStack.bounds.width
+        guard flowWidth > 0 else { return }
+        let newFlowHeight = emoteFlowView.height(forWidth: flowWidth)
+        if heightConstraint.constant != newFlowHeight {
+            heightConstraint.constant = newFlowHeight
+        }
+    }
+
     /// 审计三轮第三批 26：详情回应 chip 按 key 复用，不再全删全建。
     /// 旧实现每次先删全部 subviews 再逐个新建 chip：乐观先行、失败回滚与
     /// update 变化都会触发重建（成功路径虽有 signature 门控，乐观与失败
@@ -50,15 +62,15 @@ extension BearyDetailViewController {
                 }
                 if let add = emoteAddButton, add.superview == nil {
                     emoteFlowView.addSubview(add)
-                    lastFlowWidth = 0
                     view.setNeedsLayout()
                 }
             } else if let add = emoteAddButton, add.superview != nil {
                 add.removeFromSuperview()
-                lastFlowWidth = 0
                 view.setNeedsLayout()
             }
             emoteFlowView.isHidden = list.isEmpty && !showAddButton
+            // 签名一致也结算行高：+ 钮刚补挂时行高可能还停在旧值。
+            settleEmoteFlowHeight()
             return
         }
         let isFirstRender = renderedEmoteSignature == nil
@@ -221,19 +233,9 @@ extension BearyDetailViewController {
                 }
             }
         }
-        // 首渲染也结算行高：行高平时只在宽变时由 viewDidLayoutSubviews 重算；
-        // 首渲染跳过上面那支、数据晚到时宽又不变，行高一直是初始 0，34pt 加号
-        // 溢出压到评论标题。渲染时按当前正文栈宽直接结算一次（宽为 0 时不写，
-        // 等布局落定后 viewDidLayoutSubviews 再算；已是正确值时不动）。
-        if let heightConstraint = emoteFlowHeight {
-            let flowWidth = bodyStack.bounds.width
-            if flowWidth > 0 {
-                let newFlowHeight = emoteFlowView.height(forWidth: flowWidth)
-                if heightConstraint.constant != newFlowHeight {
-                    heightConstraint.constant = newFlowHeight
-                }
-            }
-        }
+        // 首渲染也结算行高：首渲染跳过上面重排那支，渲染时按当前正文栈宽
+        // 直接结算一次，34pt 加号不溢出压评论区。
+        settleEmoteFlowHeight()
         chipKeys = list.map { $0.emote ?? "" }
         renderedEmoteSignature = newSignature
         // 删除：未被本轮留用的现存 chip（含孤 chip）走 transform／opacity
@@ -269,13 +271,11 @@ extension BearyDetailViewController {
                     if self.chipKeys.isEmpty && !SessionManager.shared.isLoggedIn {
                         self.emoteFlowView.isHidden = true
                     }
-                    // 移出改变行高：强制下次布局重算（旧实现 render 末尾同款）。
-                    self.lastFlowWidth = 0
+                    // 移出改变行高：下次布局 viewDidLayoutSubviews 重新结算。
                     self.view.setNeedsLayout()
                 })
             }
         }
-        lastFlowWidth = 0
         view.setNeedsLayout()
     }
 

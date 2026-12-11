@@ -8,7 +8,6 @@ extension BearyDetailViewController {
         setContentVisible(true)
         renderHeaderMeta()
         refreshVisibilityViews()
-        separatorView.isHidden = false
         refreshAuthorActions()
 
         // 审计 P2-12：标题行（卡片同款，空标题不占位；详情全文页放开换行，
