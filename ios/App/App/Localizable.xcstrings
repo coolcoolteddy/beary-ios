@@ -395,4 +395,6 @@
 "settings.data_status.draft_local_only":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Only on this device"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"仅保存在本设备"}}}},
 "share_image.missing_photos_warning":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%d photo(s) have not loaded yet and will be missing from the image. Tap share again to continue."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"有 %d 张照片还没加载好，分享图里会缺这几张。再点一次继续分享。"}}}},
 "login.welcome.google_short":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Google"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Google"}}}},
-"login.welcome.passkey_short":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Passkey"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Passkey"}}}}},"version":"1.0"}
+"login.welcome.passkey_short":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Passkey"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Passkey"}}}},
+"collections.book_actions_hint":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Rename or delete from the actions menu"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"可通过操作菜单重命名或删除"}}}},
+"collections.row_accessibility_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%@, %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"%@，%@"}}}}},"version":"1.0"}
