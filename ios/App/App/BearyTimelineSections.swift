@@ -389,6 +389,21 @@ extension BearyTimelineViewController {
         // 暗格篇不进快照（2026-12-09 白名单）：暗格篇不得打开快照列表。
         guard !entry.isArchived else { return }
         guard entry.id?.isEmpty == false else { return }
+        // 日记上锁（2026-12-11）：已上锁的篇看快照先过 Face ID，与详情页
+        // presentSnapshotList 同款门；取消／失败不打开。
+        if entry.isFaceLocked {
+            BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
+                guard let self = self else { return }
+                guard granted else { return }
+                self.presentSnapshotListVerified(entry: entry)
+            }
+            return
+        }
+        presentSnapshotListVerified(entry: entry)
+    }
+
+    /// 快照列表本体（presentSnapshotList 验锁后的落点）。
+    func presentSnapshotListVerified(entry: Entry) {
         BearySnapshotListViewController.show(from: self, entry: entry) { [weak self] snapshot in
             self?.dismiss(animated: BearyMotion.animated(true)) {
                 self?.onRestoreSnapshotToEditor?(entry, snapshot)
