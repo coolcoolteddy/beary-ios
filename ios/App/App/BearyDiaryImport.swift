@@ -149,7 +149,12 @@ enum BearyDiaryImport {
                     skipped += 1
                 }
             }
-            return ParseResult(kind: .markdown, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
+            // 一篇都认不出时不返回空结果：继续往下试 HTML／CSV／JSON，
+            // 全不中返回 nil，落到 inspectUnrecognized 的手动／AI 兜底，
+            // 不在此把多篇未知格式 .md 的包判死（流程断点 D11-4）。
+            if !entries.isEmpty {
+                return ParseResult(kind: .markdown, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
+            }
         }
         // 3. 通用 HTML 归档（Apple 日记 Entries/*.html 等）：去标签取正文，
         // 日期先试文件名、再试 HTML 内的日期串；一篇都认不出时返回 nil，
@@ -174,8 +179,11 @@ enum BearyDiaryImport {
                     skipped += 1
                 }
             }
-            guard !entries.isEmpty else { return nil }
-            return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
+            // 同上：一篇都认不出不判死，继续试 CSV／JSON，全不中返回
+            // nil 落手动／AI 兜底（D11-4）。
+            if !entries.isEmpty {
+                return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
+            }
         }
         // 3a. 通用猜 CSV：含日期列与正文列。
         for file in textFiles where file.name.lowercased().hasSuffix(".csv") {
@@ -1340,8 +1348,9 @@ enum BearyDiaryImport {
     }
 
     /// 未识别文件的结构探测：单个 .csv／.json／.md，或 ZIP 里第一个
-    /// .csv／.json、只有一个 .md。只认带表头／键名／标题·日期行的结构化
-    /// 数据；纯正文 .md／HTML／无表头文件返回 nil（仍 toast）。
+    /// .csv／.json、多篇 .md 拼接、HTML 去标签文本拼接。只认带表头／
+    /// 键名／标题·日期行的结构化数据；连标题·日期行都没有的纯正文
+    /// 返回 nil（仍 toast，绝不编造日期）。
     static func inspectUnrecognized(data: Data, fileName: String) -> UnrecognizedStructure? {
         let lower = fileName.lowercased()
         if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
@@ -1361,10 +1370,32 @@ enum BearyDiaryImport {
                     return structure
                 }
             }
+            // 多篇未知格式 .md：按文件名序拼接成一份文本结构，空行分隔，
+            // 交脱敏切篇／手动对字段按标题·日期行分界（D11-4）。
             let mdFiles = sorted.filter { $0.name.lowercased().hasSuffix(".md") }
-            if mdFiles.count == 1,
-               let text = String(data: mdFiles[0].data, encoding: .utf8) {
-                return textStructure(text: text)
+            if !mdFiles.isEmpty {
+                let texts = mdFiles.compactMap { String(data: $0.data, encoding: .utf8) }
+                if !texts.isEmpty, let structure = textStructure(text: texts.joined(separator: "\n\n")) {
+                    return structure
+                }
+            }
+            // HTML 归档（Apple 日记等）日期认不出：去标签取纯文本拼接，
+            // 同样进文本结构兜底，不再只 toast（D11-4）。照片引用在
+            // 去标签时丢弃，兜底路径只导文字。
+            let htmlFiles = sorted.filter {
+                let lower = $0.name.lowercased()
+                return lower.hasSuffix(".html") || lower.hasSuffix(".htm")
+            }
+            if !htmlFiles.isEmpty {
+                let texts = htmlFiles.compactMap { file -> String? in
+                    guard let raw = String(data: file.data, encoding: .utf8) else { return nil }
+                    let plain = htmlToPlainText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+                    return plain.isEmpty ? nil : plain
+                }
+                if !texts.isEmpty,
+                   let structure = textStructure(text: texts.joined(separator: "\n\n"), fileKind: "html") {
+                    return structure
+                }
             }
             return nil
         }
@@ -1384,15 +1415,15 @@ enum BearyDiaryImport {
     }
 
     /// 纯文本结构探测：须至少有一行标题或日期，否则无分界可言，仍判不认识。
-    /// 多个 .md 的 ZIP 不走这里（每个 .md 已是 Beary 格式的一篇，走解析层）。
-    private static func textStructure(text: String) -> UnrecognizedStructure? {
+    /// ZIP 内多篇未知格式 .md／HTML 去标签文本拼接后也走这里（D11-4）。
+    private static func textStructure(text: String, fileKind: String = "md") -> UnrecognizedStructure? {
         let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
         guard lines.contains(where: {
             BearyDiaryImportDesensitize.classify($0) == .heading ||
             BearyDiaryImportDesensitize.extractDateComponents($0) != nil
         }) else { return nil }
-        return UnrecognizedStructure(fileKind: "md", kind: .text(lines: lines))
+        return UnrecognizedStructure(fileKind: fileKind, kind: .text(lines: lines))
     }
 
     private static func csvStructure(text: String) -> UnrecognizedStructure? {
