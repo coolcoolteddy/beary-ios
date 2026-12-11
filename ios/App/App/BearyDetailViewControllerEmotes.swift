@@ -197,6 +197,19 @@ extension BearyDetailViewController {
                 }
             }
         }
+        // 首渲染也结算行高：行高平时只在宽变时由 viewDidLayoutSubviews 重算；
+        // 首渲染跳过上面那支、数据晚到时宽又不变，行高一直是初始 0，34pt 加号
+        // 溢出压到评论标题。渲染时按当前正文栈宽直接结算一次（宽为 0 时不写，
+        // 等布局落定后 viewDidLayoutSubviews 再算；已是正确值时不动）。
+        if let heightConstraint = emoteFlowHeight {
+            let flowWidth = bodyStack.bounds.width
+            if flowWidth > 0 {
+                let newFlowHeight = emoteFlowView.height(forWidth: flowWidth)
+                if heightConstraint.constant != newFlowHeight {
+                    heightConstraint.constant = newFlowHeight
+                }
+            }
+        }
         chipKeys = list.map { $0.emote ?? "" }
         renderedEmoteSignature = newSignature
         // 删除：未被本轮留用的现存 chip（含孤 chip）走 transform／opacity
