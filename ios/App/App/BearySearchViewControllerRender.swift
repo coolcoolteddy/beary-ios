@@ -23,8 +23,8 @@ extension BearySearchViewController {
             for entry in mine {
                 // 我的组收私密篇。
                 // 离线搜索第 3 项：本地 FTS 命中的本人日记（含已公开篇）同样
-                // 收，见 isMineSearchEntry。开关关时已归档的篇不收。
-                if isMineSearchEntry(entry) && !isSearchArchivedHidden(entry) {
+                // 收，见 isMineSearchEntry。
+                if isMineSearchEntry(entry) {
                     if let id = entry.id, seenMineIds.contains(id) { continue }
                     if let id = entry.id { seenMineIds.insert(id) }
                     mineEntries.append(entry)

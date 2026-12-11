@@ -4,14 +4,12 @@ import UIKit
 // 分类口径（全部实测，不写死、不估算）：
 // - 媒体存储：图片磁盘缓存（Caches/BearyImageCache，各账号桶合计）＋
 //   实况磁盘缓存（Caches/BearyLiveCache，各账号桶合计）。
-// - 网络缓存：URLCache.shared 当前磁盘占用（图片／API 会话均显式关掉了
-//   URLCache，实测常为 0 KB，照实显示，不凑数）。
 // - 数据：应用支持目录（草稿、同步本地库、私信本地库）＋文稿目录＋
 //   偏好设置文件——这是用户数据（草稿与未同步内容），清除时不动它。
 // - 其他：Caches 目录其余内容（媒体两目录之外的缓存文件）。
-// 顶部“已使用 / 总容量”：已使用 = 本 App 四类合计（X 管理存储页同款口径），
+// 顶部“已使用 / 总容量”：已使用 = 本 App 三类合计（X 管理存储页同款口径），
 // 总容量 = 设备总容量（FileManager 文件系统属性实测）。
-// 清除所有存储：只清缓存类（媒体＋网络＋其他），数据（草稿／日记本地库）
+// 清除所有存储：只清缓存类（媒体＋其他），数据（草稿／日记本地库）
 // 不清除——删了会丢未同步内容；确认弹窗里写清这一点。
 // 测量与清除都在后台队列跑，不占主线程；调用方回主线程刷 UI。
 
@@ -19,11 +17,10 @@ enum BearyStorageMeter {
 
     struct Measurement {
         var media: Int64 = 0
-        var network: Int64 = 0
         var data: Int64 = 0
         var other: Int64 = 0
-        /// 本 App 四类合计。
-        var appTotal: Int64 { media + network + data + other }
+        /// 本 App 三类合计。
+        var appTotal: Int64 { media + data + other }
         /// 设备总容量（字节），取不到为 0。
         var deviceTotal: Int64 = 0
         /// 设备剩余容量（字节），取不到为 0。
@@ -50,8 +47,6 @@ enum BearyStorageMeter {
         // 媒体：图片缓存＋实况缓存（各账号桶合计）。
         result.media += directorySize(caches.appendingPathComponent("BearyImageCache"))
         result.media += directorySize(caches.appendingPathComponent("BearyLiveCache"))
-        // 网络：共享 URLCache 磁盘占用（实测值，常为 0 KB）。
-        result.network = Int64(URLCache.shared.currentDiskUsage)
         // 数据：应用支持目录＋文稿目录＋偏好设置（用户数据，只量不清除）。
         if let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
             result.data += directorySize(support)
@@ -73,7 +68,7 @@ enum BearyStorageMeter {
         return result
     }
 
-    /// 清除全部缓存（媒体＋网络＋其他），不碰用户数据。
+    /// 清除全部缓存（媒体＋其他），不碰用户数据。
     /// 完成后回主线程调 completion（带清除后的新测量值）。
     static func clearAllCaches(completion: @escaping (Measurement) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {

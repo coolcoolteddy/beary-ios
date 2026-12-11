@@ -178,8 +178,6 @@ final class BearySettingsViewController: UIViewController {
     var themeDetailLabel: UILabel?
     /// 个性化卡行尾文案（图片排版，选完当场刷新，见 imageLayoutRowTapped）。
     var imageLayoutDetailLabel: UILabel?
-    /// 通用卡搜索归档开关（远端同步应用后 viewWillAppear 刷新，见 refreshGeneralRowDetails）。
-    var searchArchivedSwitch: UISwitch?
 
     // 设备分组
     let deviceCountLabel = UILabel()

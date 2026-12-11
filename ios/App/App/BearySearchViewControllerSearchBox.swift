@@ -117,7 +117,6 @@ extension BearySearchViewController {
                 var fresh: [Entry] = []
                 for entry in page {
                     guard let entryId = entry.id else { continue }
-                    guard !isSearchArchivedHidden(entry) else { continue }
                     if !seenMineEntryIds.contains(entryId) {
                         seenMineEntryIds.insert(entryId)
                         fresh.append(entry)

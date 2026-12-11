@@ -180,10 +180,6 @@ final class BearySettingsSync {
             guard let enabled = boolValue(entry.value) else { return false }
             BearyAutoFetch.setLocationEnabled(enabled)
             return true
-        case "beary_auto_fetch_weather_enabled":
-            guard let enabled = boolValue(entry.value) else { return false }
-            BearyAutoFetch.setWeatherEnabled(enabled)
-            return true
         case "beary_app_language":
             guard let mode = BearyAppLanguage.Mode(rawValue: entry.value) else { return false }
             BearyAppLanguage.setMode(mode)
@@ -199,10 +195,6 @@ final class BearySettingsSync {
         case "beary_sound_enabled":
             guard let enabled = boolValue(entry.value) else { return false }
             BearySoundPlayer.setEnabled(enabled)
-            return true
-        case "beary_search_archived_enabled":
-            guard let enabled = boolValue(entry.value) else { return false }
-            BearySearchArchived.setEnabled(enabled)
             return true
         case "beary_image_layout":
             guard let value = BearyImageLayout(rawValue: entry.value) else { return false }
@@ -237,14 +229,12 @@ final class BearySettingsSync {
             ("beary_upload_quality", BearyUploadQuality.current.rawValue),
             ("beary_live_photo_autoplay_enabled", BearyLivePhotoAutoplay.isEnabled ? "true" : "false"),
             ("beary_auto_fetch_location_enabled", BearyAutoFetch.isLocationEnabled ? "true" : "false"),
-            ("beary_auto_fetch_weather_enabled", BearyAutoFetch.isWeatherEnabled ? "true" : "false"),
             ("beary_app_language", BearyAppLanguage.mode.rawValue),
             ("beary.localNotifications.dailyReminder", BearyLocalNotifications.shared.isEnabled(.dailyReminder) ? "true" : "false"),
             ("beary.localNotifications.pastDay", BearyLocalNotifications.shared.isEnabled(.pastDay) ? "true" : "false"),
             ("beary.localNotifications.pastSelfDelivery", BearyLocalNotifications.shared.isEnabled(.pastSelfDelivery) ? "true" : "false"),
             ("beary.localNotifications.trashExpiry", BearyLocalNotifications.shared.isEnabled(.trashExpiry) ? "true" : "false"),
             ("beary_sound_enabled", BearySoundPlayer.isEnabled ? "true" : "false"),
-            ("beary_search_archived_enabled", BearySearchArchived.isEnabled ? "true" : "false"),
             ("beary_image_layout", BearyImageLayout.current.rawValue),
         ]
         return values.map { BearySettingsSyncEntry(key: $0.key, value: $0.value, updatedAtMs: Int64(meta[$0.key] ?? 0)) }

@@ -390,11 +390,4 @@ extension BearySearchViewController {
         if let entryId = entry.id, ftsMineEntryIds.contains(entryId) { return true }
         return entry.isPublic == false
     }
-
-    /// 搜索归档过滤（2026-12-07）：开关关时已归档的篇不出搜索结果，开（默认）
-    /// 时全部保留。只在结果合并后、渲染前过滤，不动 FTS 索引本身与翻页 offset
-    /// 口径（翻页仍按原始命中数计，过滤只挡展示）。
-    func isSearchArchivedHidden(_ entry: Entry) -> Bool {
-        !BearySearchArchived.isEnabled && entry.isArchived
-    }
 }
