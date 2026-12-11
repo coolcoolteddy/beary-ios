@@ -49,15 +49,7 @@ extension BearyEditProfileViewController {
             avatarDataURL: avatarChanged ? pendingAvatarDataURL : nil,
             avatarChanged: avatarChanged,
             signatureValue: signatureValue,
-            signatureChanged: signatureHasChange,
-            birthdayYear: birthdayYear,
-            birthdayMonth: birthdayMonth,
-            birthdayDay: birthdayDay,
-            birthdayChanged: birthdayHasChange,
-            cityCountry: cityCountry,
-            cityRegion: cityRegion,
-            cityCity: cityCity,
-            cityChanged: cityHasChange)
+            signatureChanged: signatureHasChange)
         savingSnapshot = snapshot
         // 在途改资料落盘（数据同步审阅 #7）：只记文字（不记图片 dataURL），
         // 仅文字有改动时记；保存成功才清——被杀或断网时下次进页恢复填回。
@@ -148,8 +140,6 @@ extension BearyEditProfileViewController {
                     // G3：handle 成功后立即记下已提交 handle；第二步资料失败时
                     // 重试以它为准，跳过已成功的 handle 步，不再重发同一 handle。
                     strongSelf.submittedHandle = handleValue
-                    // 5-3：改名成功后立即刷新链接行，否则复制新链、显示旧链分裂。
-                    strongSelf.updateLinkRow()
                     strongSelf.saveProfile(snapshot: snapshot)
                 case .failure(let err):
                     if strongSelf.isRetryableSaveError(err: err), !strongSelf.handleRetryUsed {
@@ -171,15 +161,13 @@ extension BearyEditProfileViewController {
     /// 三件套第 2 项冻结：保存期间除保存钮外，名字 / 签名 / 用户名输入框
     /// 与头像换图入口一并禁用（旧口径只禁保存钮，弱网等待中继续
     /// 编辑会与快照脱节）；关闭钮不禁用，点按走统一退出判断（保存中弹提示，
-    /// 见 requestExit），不静默无反应；复制链接是只读操作，不冻结。
+    /// 见 requestExit），不静默无反应。
     func updateSaveButtonState() {
         // 第八轮审计 06：压缩在途时保存钮也禁用（其余冻结项仍只看 isSaving）。
         saveButton.isEnabled = !isSaving && !isCompressingImage
         saveButton.setTitle("保存", for: .normal)
         nameField.isEnabled = !isSaving
         signatureField.isEnabled = !isSaving
-        birthdayField.isEnabled = !isSaving
-        cityButton.isEnabled = !isSaving
         handleField.isEnabled = !isSaving
         avatarTapButton.isEnabled = !isSaving
         if isSaving {
@@ -237,29 +225,6 @@ extension BearyEditProfileViewController {
             } else {
                 body["signature"] = snapshot.signatureValue
             }
-        }
-        // 生日（2026-11-20 服务端同步，年月日三件套）：成组发；清空发三个 null；
-        // 只在有改动时发，未改动不发，避免无意义写。
-        if snapshot.birthdayChanged {
-            if let month = snapshot.birthdayMonth, let day = snapshot.birthdayDay {
-                if let year = snapshot.birthdayYear { body["birthday_year"] = year }
-                body["birthday_month"] = month
-                body["birthday_day"] = day
-            } else {
-                body["birthday_year"] = NSNull()
-                body["birthday_month"] = NSNull()
-                body["birthday_day"] = NSNull()
-            }
-        }
-        // 城市（P1：编辑资料页补城市行）：国家/地区/市成组发；只在有改动时发，
-        // 未改动不发，避免无意义写。本页不提供清空入口，故不发三 null。
-        if snapshot.cityChanged,
-           let country = snapshot.cityCountry,
-           let region = snapshot.cityRegion,
-           let city = snapshot.cityCity {
-            body["country"] = country
-            body["region"] = region
-            body["city"] = city
         }
         if body.isEmpty {
             finishSavingSuccess()
@@ -355,52 +320,11 @@ extension BearyEditProfileViewController {
             } else {
                 signatureConfirmed = !snapshot.signatureChanged
             }
-            let birthdayConfirmed: Bool
-            if snapshot.birthdayChanged, let response = profileResponse {
-                if !response.birthdayKeyPresent {
-                    // P4 回退：老服务端 PUT 回包不 echo 生日字段；HTTP 2xx 即成功，
-                    // 用本次发送的快照值更新初值（与 echo 收到时同一更新路径）。
-                    // 有 echo 时仍以 echo 为准：echo 与快照不一致时保持未确认。
-                    birthdayConfirmed = true
-                } else {
-                    birthdayConfirmed = response.birthdayYear == snapshot.birthdayYear && response.birthdayMonth == snapshot.birthdayMonth && response.birthdayDay == snapshot.birthdayDay
-                }
-            } else {
-                birthdayConfirmed = !snapshot.birthdayChanged
-            }
-            let cityConfirmed: Bool
-            if snapshot.cityChanged, let response = profileResponse {
-                if !response.cityKeyPresent {
-                    // P1 回退（P4 生日回退同款）：老服务端 PUT 回包不 echo 城市字段；
-                    // HTTP 2xx 即成功，用本次发送的快照值更新初值与本地卡
-                    //（与 echo 收到时同一更新路径）。有 echo 时仍以 echo 为准：
-                    // echo 与快照不一致时保持未确认。
-                    cityConfirmed = true
-                } else {
-                    cityConfirmed = response.country == snapshot.cityCountry && response.region == snapshot.cityRegion && response.city == snapshot.cityCity
-                }
-            } else {
-                cityConfirmed = !snapshot.cityChanged
-            }
             committedDisplayName = snapshot.displayName
             if snapshot.signatureChanged && signatureConfirmed {
                 initialSignature = snapshot.signatureValue
                 signatureLoaded = true
                 signatureEdited = false
-            }
-            if snapshot.birthdayChanged && birthdayConfirmed {
-                initialBirthdayYear = snapshot.birthdayYear
-                initialBirthdayMonth = snapshot.birthdayMonth
-                initialBirthdayDay = snapshot.birthdayDay
-                birthdayLoaded = true
-                birthdayEdited = false
-            }
-            if snapshot.cityChanged && cityConfirmed {
-                initialCountry = snapshot.cityCountry
-                initialRegion = snapshot.cityRegion
-                initialCity = snapshot.cityCity
-                cityLoaded = true
-                cityEdited = false
             }
             avatarChanged = false
             pendingAvatarDataURL = nil
@@ -417,18 +341,6 @@ extension BearyEditProfileViewController {
                 return
             }
             optimisticSaveRetainer = nil
-            if snapshot.birthdayChanged && !birthdayConfirmed {
-                // 生日无公开读口可核对（不进公开资料）：只提示不确认落库，
-                // 输入框原样保留，可直接重试（签名 verifySignatureAfterSave 同款诚实口径）。
-                BearyToast.show(in: view, message: NSLocalizedString("editprofile.birthday_sync_unconfirmed", comment: ""))
-                return
-            }
-            if snapshot.cityChanged && !cityConfirmed {
-                // 只提示不确认落库，输入原样保留，可直接重试
-                //（生日未确认分支同款诚实口径）。
-                BearyToast.show(in: view, message: NSLocalizedString("editprofile.city_sync_unconfirmed", comment: ""))
-                return
-            }
             onSaved?()
             return
         }

@@ -41,7 +41,7 @@ class BearyEditProfileViewController: UIViewController {
     let initialHandle: String?
     let initialAvatarUrl: String?
 
-    init(displayName: String?, handle: String?, avatarUrl: String?, userId: Int? = nil, signature: String? = nil, birthdayYear: Int? = nil, birthdayMonth: Int? = nil, birthdayDay: Int? = nil, country: String? = nil, region: String? = nil, city: String? = nil) {
+    init(displayName: String?, handle: String?, avatarUrl: String?, userId: Int? = nil, signature: String? = nil) {
         self.initialDisplayName = displayName
         self.initialHandle = handle
         self.initialAvatarUrl = avatarUrl
@@ -49,12 +49,6 @@ class BearyEditProfileViewController: UIViewController {
         // 见 viewDidLoad）；签名缺失时按已知 ID 补查，不等 /me。
         self.fetchedUserId = userId
         self.initialSignature = signature
-        self.initialBirthdayYear = birthdayYear
-        self.initialBirthdayMonth = birthdayMonth
-        self.initialBirthdayDay = birthdayDay
-        self.initialCountry = country
-        self.initialRegion = region
-        self.initialCity = city
         self.committedDisplayName = displayName
         super.init(nibName: nil, bundle: nil)
     }
@@ -92,14 +86,6 @@ class BearyEditProfileViewController: UIViewController {
         let avatarChanged: Bool
         let signatureValue: String
         let signatureChanged: Bool
-        let birthdayYear: Int?
-        let birthdayMonth: Int?
-        let birthdayDay: Int?
-        let birthdayChanged: Bool
-        let cityCountry: String?
-        let cityRegion: String?
-        let cityCity: String?
-        let cityChanged: Bool
     }
     var savingSnapshot: SaveSnapshot?
     /// 乐观保存（2026-11-28 ②）：点保存时先把新值写进 currentUser 快照并调
@@ -137,26 +123,6 @@ class BearyEditProfileViewController: UIViewController {
     /// 非空输入仍按改动发。
     var initialSignature: String?
     var signatureLoaded = false
-    /// 生日初值（入口带服务端值；缺失时 viewDidLoad 读本地卡数据兜底，见下）。
-    var initialBirthdayYear: Int?
-    var initialBirthdayMonth: Int?
-    var initialBirthdayDay: Int?
-    /// 生日当前值与是否已确认初值（签名 initialSignature / signatureLoaded 同款口径）。
-    var birthdayYear: Int?
-    var birthdayMonth: Int?
-    var birthdayDay: Int?
-    var birthdayLoaded = false
-    var birthdayEdited = false
-    /// 城市初值（入口带服务端值；缺失时 viewDidLoad 读本地卡数据兜底，见下）。
-    var initialCountry: String?
-    var initialRegion: String?
-    var initialCity: String?
-    /// 城市当前值与是否已确认初值（生日 initialBirthdayYear / birthdayLoaded 同款口径）。
-    var cityCountry: String?
-    var cityRegion: String?
-    var cityCity: String?
-    var cityLoaded = false
-    var cityEdited = false
     var signatureEdited = false
     var signatureFetchStarted = false
     /// 改昵称防抖预检（数据同步审阅 #10）：输入停 0.6s 后调 search
@@ -359,85 +325,6 @@ class BearyEditProfileViewController: UIViewController {
         return fieldValue
     }()
 
-    /// 表单行标签与输入框间距（名字／handle／签名／生日／提示行同款 14，
-    /// BearySpace 无对应档，单列常量；与兄弟行同值，外观不变）。
-    static let formRowSpacing: CGFloat = 14
-
-    /// 生日行（2026-11-20 服务端同步，只月日）：与名字行同款单行输入（58 标签 + 16 字
-    /// 输入框）；只读文本框，点按弹日期选择器（ID 卡表单同款 wheels）；工具栏带
-    /// 「清除」可清空。生日行不配图标（表单行统一只有文字标签，不自绘、不补新图标）。
-    let birthdayField: UITextField = {
-        let fieldValue = UITextField()
-        fieldValue.translatesAutoresizingMaskIntoConstraints = false
-        // U7：字号跟随系统（默认档 = 16 不变），高度见下方最小高度约束。
-        fieldValue.font = BearyDynamicType.fieldFont()
-        fieldValue.adjustsFontForContentSizeCategory = true
-        fieldValue.textColor = BearyColors.ink
-        fieldValue.attributedPlaceholder = NSAttributedString(string: NSLocalizedString("idcard.birthday_placeholder", comment: ""), attributes: [
-            .foregroundColor: BearyColors.gray,
-            .font: BearyDynamicType.fieldFont(),
-        ])
-        fieldValue.borderStyle = .none
-        fieldValue.autocorrectionType = .no
-        return fieldValue
-    }()
-
-    let birthdayPicker: UIDatePicker = {
-        let picker = UIDatePicker()
-        picker.datePickerMode = .date
-        if #available(iOS 13.4, *) {
-            picker.preferredDatePickerStyle = .wheels
-        }
-        // 生日年份钳制：服务端只收 1900–今年（见 clampedBirthdayDate）。
-        picker.minimumDate = BearyEditProfileViewController.birthdayMinimumDate
-        picker.maximumDate = BearyEditProfileViewController.birthdayMaximumDate
-        return picker
-    }()
-
-    /// 城市行（P1：编辑资料页补城市行）：与生日行同款 58 标签 + 16 字
-    /// 输入外观；按钮只读，点按弹内嵌三级级联选择器（引导表单同款
-    /// 国家→地区→市，面包屑可回退，选到市即收起并填值）。
-    /// 城市行不配图标（表单行统一只有文字标签，不自绘、不补新图标）。
-    lazy var cityButton: UIButton = {
-        let buttonValue = UIButton(type: .custom)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.contentHorizontalAlignment = .left
-        buttonValue.contentEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: BearySpace.xl)
-        buttonValue.titleLabel?.font = BearyDynamicType.fieldFont()
-        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        // 三级全名长时缩字不截尾（引导表单同款「中国 · 内蒙古自治区 · 锡林郭勒盟」）。
-        buttonValue.titleLabel?.adjustsFontSizeToFitWidth = true
-        buttonValue.titleLabel?.minimumScaleFactor = 0.7
-        buttonValue.addTarget(self, action: #selector(cityButtonTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        buttonValue.accessibilityLabel = NSLocalizedString("editprofile.city", comment: "")
-        return buttonValue
-    }()
-
-    let cityChevron: UIImageView = {
-        let imageViewValue = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
-        imageViewValue.translatesAutoresizingMaskIntoConstraints = false
-        imageViewValue.tintColor = BearyColors.gray
-        imageViewValue.contentMode = .scaleAspectFit
-        // chevron 不接手势：整行点按都落到按钮上。
-        imageViewValue.isUserInteractionEnabled = false
-        return imageViewValue
-    }()
-
-    /// 城市级联选择器（引导表单 pickerContainer 同款，内嵌在本页，不新开文件）：
-    /// 全屏覆盖层，平时隐藏；标题＋面包屑＋列表（最高 46vh，可滚动）。
-    /// 样式走本页现有 token（BearyColors / BearyDynamicType），不用 BearyOnboardingPalette。
-    /// 城市选择器抓手高（半高圆角，height/2；抓手 40×5）。
-    static let cityPickerGrabberHeight: CGFloat = 5
-
-    var cityPickerLevel = 0 // 0 国家 / 1 地区 / 2 城市
-    var cityPickerShowing = false
-    let cityPickerContainer = UIView()
-    let cityPickerTitleLabel = UILabel()
-    let cityPickerCrumbLabel = UILabel()
-    let cityPickerTableView = UITableView(frame: .zero, style: .plain)
-    var cityPickerTableHeightConstraint: NSLayoutConstraint?
-
     /// 改昵称内联提示（数据同步审阅 #10）：名字行下方的内联提示
     /// （标签 58＋间隙 14 对齐输入框）；
     /// 预检命中／上次保存失败复现时显示，其余时间整行隐藏（stack 会收起）。
@@ -464,41 +351,8 @@ class BearyEditProfileViewController: UIViewController {
     }()
     var signatureHintWrap: UIView?
 
-    // MARK: - F12 行（主页链接；id 由 /me 补）
-    // C4：邮箱行与账户与安全行已删除，onOpenAccount 回调、emailLabel、
-    // accountRowButton、openAccountPage 一并移除（全仓 grep 确认无调用方）。
-
-    /// /me 补到的用户 id（主页链接优先 @handle、无 handle 才回退 /beary/u/<id>）。
+    /// 入口已确认的账号 id（签名初值拉取与在途恢复用；缺失时 /me 补）。
     var fetchedUserId: Int?
-    /// 5-4：/me 加载失败标记（与“未登录”区分：失败=success(nil) 之外的 failure）。
-    var meFetchFailed = false
-
-    let linkLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.secondaryFont()
-        labelValue.textColor = BearyColors.gray
-        labelValue.numberOfLines = 1
-        labelValue.lineBreakMode = .byTruncatingTail
-        labelValue.text = "主页链接 teddyhn.com/beary/@用户名"
-        return labelValue
-    }()
-
-    lazy var copyLinkButton: UIButton = {
-        let buttonValue = UIButton(type: .system)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle("复制", for: .normal)
-        buttonValue.setTitleColor(BearyColors.ink, for: .normal)
-        // 按钮普查：复制钮走 smallActionFont（15 bold scaled，规范 §11）。
-        buttonValue.titleLabel?.font = BearyDynamicType.smallActionFont()
-        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        buttonValue.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
-        buttonValue.layer.applyLineBorder()
-        buttonValue.layer.cornerRadius = BearyCorners.single
-        buttonValue.addTarget(self, action: #selector(copyLinkButtonTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
 
     deinit {
         NotificationCenter.default.removeObserver(self)
@@ -513,7 +367,6 @@ class BearyEditProfileViewController: UIViewController {
         nameField.delegate = self
         signatureField.delegate = self
         handleField.delegate = self
-        birthdayField.delegate = self
         nameField.returnKeyType = .next
         signatureField.returnKeyType = .next
         handleField.returnKeyType = .done
@@ -540,56 +393,23 @@ class BearyEditProfileViewController: UIViewController {
         }
         updateDynamicLayerColors()
         // A7：入口同时带已确认的账号 ID 与本人主页已有的签名——首屏直接带初值，
-        // 签名和链接一起显示，不等 /me；签名缺失时按已知 ID 立即补查；
-        // 两者皆无才走旧口径（/me 取 id 再串行拉签名；C4：邮箱行已删，
-        // /me 不再为本页补邮箱，邮箱只在设置页 ID 卡呈现）。
+        // 不等 /me；签名缺失时按已知 ID 立即补查；两者皆无才走旧口径
+        //（/me 取 id 再串行拉签名；C4：邮箱行已删，/me 不再为本页补邮箱，
+        // 邮箱只在设置页 ID 卡呈现）。
         if let signature = initialSignature {
             signatureField.text = signature
             signatureLoaded = true
         }
-        // 生日初值：入口带服务端值优先；没有时读本地卡数据兜底（未同步的迁移值）；
-        // 两者皆无时初值未知（birthdayLoaded=false），空着不发，防误删。
-        // 选择器与工具栏是 ID 卡表单同款（wheels + 完成／清除）。
-        birthdayPicker.addTarget(self, action: #selector(birthdayPickerChanged(_:)), for: .valueChanged)
-        birthdayField.inputView = birthdayPicker
-        let birthdayToolbar = UIToolbar()
-        birthdayToolbar.sizeToFit()
-        let birthdayClearItem = UIBarButtonItem(title: NSLocalizedString("common.clear", comment: ""), style: .plain, target: self, action: #selector(birthdayPickerClear))
-        let birthdayFlexibleItem = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
-        let birthdayDoneItem = UIBarButtonItem(title: NSLocalizedString("common.done", comment: ""), style: .done, target: self, action: #selector(birthdayPickerDone))
-        birthdayToolbar.items = [birthdayClearItem, birthdayFlexibleItem, birthdayDoneItem]
-        birthdayField.inputAccessoryView = birthdayToolbar
-        if let month = initialBirthdayMonth, let day = initialBirthdayDay {
-            birthdayYear = initialBirthdayYear
-            birthdayMonth = month
-            birthdayDay = day
-            birthdayLoaded = true
-        }
-        birthdayField.text = birthdayFieldText(year: birthdayYear, month: birthdayMonth, day: birthdayDay)
-        syncBirthdayPickerDate()
-        // 城市初值：入口带服务端值优先；没有时初值未知（cityLoaded=false），
-        // 空着不发，防误删。选择器是引导表单同款三级级联（国家→地区→市），
-        // 见 buildCityPicker。
-        if let country = initialCountry, let region = initialRegion, let city = initialCity {
-            cityCountry = country
-            cityRegion = region
-            cityCity = city
-            cityLoaded = true
-        }
-        refreshCityButton()
-        buildCityPicker()
         if fetchedUserId != nil {
-            // 已确认的 ID：链接行首屏即定稿（@handle 优先、否则 /u/id），
-            // 签名缺失时立即按已知 ID 补查。
-            updateLinkRow()
+            // 已确认的 ID：签名缺失时立即按已知 ID 补查。
             if initialSignature == nil {
                 fetchInitialSignature()
             }
         } else {
             // 13：本地已有当前账号 ID 时先用它拉签名初值，不等 /me；
-            // /me 回来再并行校正链接行（fetchInitialSignature 只取一次）。
+            // /me 回来补 id 后再拉一次（fetchInitialSignature 只取一次）。
             fetchInitialSignature()
-            refreshLinkRowFromMe()
+            refreshInitialFromMe()
         }
         // 在途改资料恢复（数据同步审阅 #7）：上次保存未落定即被杀时，
         // 基线未变就把未同步的文字填回并提示；基线已变则丢弃记录。
@@ -602,37 +422,6 @@ class BearyEditProfileViewController: UIViewController {
     /// 本页的账号 id（入口已确认的优先，否则本地会话）。
     var currentAccountId: Int? {
         return fetchedUserId ?? SessionManager.shared.currentUser?.id
-    }
-
-    /// 生日改动判定（年月日成对比较）：已拉到初值时与初值比；未拉到初值时
-    /// 只有选了日期才算改动——空输入不发，避免把未知的旧生日误删成空
-    ///（签名 signatureHasChange 同款口径）。
-    var birthdayHasChange: Bool {
-        if birthdayLoaded {
-            return birthdayYear != initialBirthdayYear || birthdayMonth != initialBirthdayMonth || birthdayDay != initialBirthdayDay
-        }
-        return birthdayMonth != nil && birthdayDay != nil
-    }
-
-    // 生日年份钳制：服务端只收 1900–今年，超出 PUT 回 400 bad_birthday。
-    // 上界取当年 12 月 31 日（不是今天）：当年内任何月日都合法，12 月生日在 11 月也须可选。
-    static let birthdayMinimumDate: Date = {
-        Calendar.current.date(from: DateComponents(year: 1900, month: 1, day: 1)) ?? Date(timeIntervalSince1970: 0)
-    }()
-
-    static var birthdayMaximumDate: Date {
-        let year = Calendar.current.component(.year, from: Date())
-        return Calendar.current.date(from: DateComponents(year: year, month: 12, day: 31)) ?? Date()
-    }
-
-    /// 城市改动判定（三级成组比较）：已拉到初值时与初值比；未拉到初值时
-    /// 只有选满三级才算改动——空输入不发，避免把未知的旧城市误删成空
-    ///（生日 birthdayHasChange 同款口径）。
-    var cityHasChange: Bool {
-        if cityLoaded {
-            return cityCountry != initialCountry || cityRegion != initialRegion || cityCity != initialCity
-        }
-        return cityCountry != nil && cityRegion != nil && cityCity != nil
     }
 
     /// 批 D 签名改动判定（trim 后比较）：已拉到初值时与初值比；未拉到初值时
@@ -686,12 +475,6 @@ class BearyEditProfileViewController: UIViewController {
             return true
         }
         if signatureHasChange {
-            return true
-        }
-        if birthdayHasChange {
-            return true
-        }
-        if cityHasChange {
             return true
         }
         return false

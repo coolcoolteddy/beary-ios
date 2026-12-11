@@ -91,8 +91,10 @@ enum BearyRoute: Equatable {
         // 可见性已删：/beary/d/<id> 分享链已死（自 2026-12-05 起 301 到 /app 宣传页），
         // 不再拼出可分享的公开链接。
         case .entry: return nil
-        case .userByHandle(let handle): return URL(string: "https://teddyhn.com/beary/@\(handle)")
-        case .userById(let id): return URL(string: "https://teddyhn.com/beary/u/\(id)")
+        // 主页直链已死（/beary/@handle 与 /beary/u/<id> 301 到 /app 宣传页），
+        // 与 .entry 同口径不再拼链；深链解析（parse）是进 App 的路，不受影响。
+        case .userByHandle: return nil
+        case .userById: return nil
         }
     }
 }

@@ -1,7 +1,7 @@
 import UIKit
 import PhotosUI
 
-// O-2 拆分：退出／键盘／头像／链接／选图（自 BearyEditProfileViewController.swift 纯搬移，零行为变化）
+// O-2 拆分：退出／键盘／头像／选图（自 BearyEditProfileViewController.swift 纯搬移，零行为变化）
 
 extension BearyEditProfileViewController {
 
@@ -16,12 +16,6 @@ extension BearyEditProfileViewController {
     /// 已有弹层时不再叠弹（返回 false 拦截本次退出）。
     @discardableResult
     func requestExit(interactive: Bool) -> Bool {
-        // 城市选择器打开时：先收起选择器，不触发退出判断（关闭钮被选择器盖住，
-        // 边缘右滑到这里时同样先收选择器）。
-        if cityPickerShowing {
-            showCityPicker(false)
-            return false
-        }
         if isSaving {
             if presentedViewController == nil {
                 presentSimpleAlert(message: NSLocalizedString("editprofile.saving_in_progress", comment: ""))
@@ -106,31 +100,6 @@ extension BearyEditProfileViewController {
         // 冻结期纵深防御：按钮已禁用，万一经其他路径触发仍直接拦住。
         guard !isSaving else { return }
         presentImagePicker()
-    }
-
-
-    /// F12：主页链接复制（@handle 优先口径：有 handle 复制 @handle 链，无 handle
-    /// 才回退 /u/id，两者皆无时请先登录；与个人主页分享口径一致）。
-    @objc func copyLinkButtonTapped() {
-        if !effectiveHandle.isEmpty {
-            UIPasteboard.general.string = BearyRoute.userByHandle(effectiveHandle).webURL?.absoluteString
-        } else if let id = fetchedUserId {
-            UIPasteboard.general.string = BearyRoute.userById(id).webURL?.absoluteString
-        } else if meFetchFailed {
-            // 5-4：已登录但 /me 加载失败时不误报“请先登录”，给重试
-            // （重新拉 /me 再刷新链接行，拿到 id/handle 即补复制）。
-            // 原 alert 无标题，底 sheet 标题传空（只显说明＋按钮，不另起文案）。
-            BearyConfirmSheet.show(from: self, title: "", message: "主页链接加载失败", actions: [
-                BearyConfirmSheet.Action(title: "重试", style: .default) { [weak self] in
-                    self?.refreshLinkRowFromMe(thenCopy: true)
-                },
-            ])
-            return
-        } else {
-            presentSimpleAlert(message: BearyRepeatedCopy.loginRequired)
-            return
-        }
-        BearyCopyFlash.flashCopied(on: copyLinkButton, originalTitle: NSLocalizedString("common.copy", comment: ""), announce: NSLocalizedString("editprofile.profile_link_copied", comment: ""))
     }
 
     /// 2026-10-29 第 13 项：老式 UIImagePickerController 进程内加载图库才出界面，
