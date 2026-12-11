@@ -401,6 +401,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let commentsTitleLabel = UILabel()
     let commentsListStack = UIStackView()
     let commentsEmptyLabel = UILabel()
+    /// 评论加载失败重试行：失败时替代空态文案，点按重拉，不许装作没评论。
+    let commentsRetryButton = BearyHit44Button(type: .system)
     let commentInputTextView = UITextView()
     let commentPlaceholderLabel = UILabel()
     let commentSendButton = BearyHit44Button(type: .custom)
@@ -449,6 +451,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var commentKeyboardInset: CGFloat = 0
     var comments: [BearyAPI.DiaryNote] = []
     var commentsLoadedKey: String?
+    var commentsLoadFailed = false
     var commentTempId = -1
     /// 回应行末 + 钮：首页 feedAddButton 同款（34 虚线圆、16 + 号、灰色），
     /// 复用一个实例挂进 emoteFlowView，不随 renderEmotes 重建。
