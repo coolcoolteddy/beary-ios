@@ -68,6 +68,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 详情页滚动出屏后仍播（只按页显隐，不跟滚动），长按 GIF 弹「添加表情」。
     let bodyGIFOverlay = BearyInlineGIFOverlay()
     let titleGIFOverlay = BearyInlineGIFOverlay()
+    let bodyMoodOverlay = BearyInlineMoodOverlay()
+    let titleMoodOverlay = BearyInlineMoodOverlay()
     /// 作者身份不快照：登录后按当前账号重算（本人篇的 ⋯ 菜单、
     /// 私密自互动才跟得上新身份）。
     var isAuthor: Bool {
@@ -538,6 +540,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         // 内联 GIF：入页即播（覆盖层按页显隐，不跟滚动）。
         bodyGIFOverlay.setVisible(true)
         titleGIFOverlay.setVisible(true)
+        bodyMoodOverlay.setVisible(true)
+        titleMoodOverlay.setVisible(true)
         refreshGIFOverlays()
         // 停留计时：只在首次出现时起计；其上再弹灯箱／picker 后回页不重置。
         if dwellStart == nil && !dwellReported {
@@ -550,6 +554,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         // 内联 GIF：离页即停（其上弹灯箱／picker 回页时 viewDidAppear 再起播）。
         bodyGIFOverlay.setVisible(false)
         titleGIFOverlay.setVisible(false)
+        bodyMoodOverlay.setVisible(false)
+        titleMoodOverlay.setVisible(false)
         // 只在详情本身被 dismiss 时上报与回调（其上弹灯箱／picker 不触发）。
         guard isBeingDismissed else { return }
         // 视频离页即停（其上弹系统播放器时本页 viewDidDisappear 不走本分支，

@@ -79,6 +79,9 @@ extension BearyDetailViewController {
                 BearyGIFAddPresenter.presentAddGIF(from: self.view, fullKey: fullKey)
             }
         )
+        let dark = traitCollection.userInterfaceStyle == .dark
+        bodyMoodOverlay.attach(to: bodyLabel, dark: dark)
+        titleMoodOverlay.attach(to: titleLabel, dark: dark)
     }
 
     func renderHeaderMeta() {

@@ -294,6 +294,8 @@ final class BearyTimelineCell: UITableViewCell {
     /// 只播可见的；长按 GIF 弹「添加表情」进我的库。
     private let bodyGIFOverlay = BearyInlineGIFOverlay()
     private let titleGIFOverlay = BearyInlineGIFOverlay()
+    private let bodyMoodOverlay = BearyInlineMoodOverlay()
+    private let titleMoodOverlay = BearyInlineMoodOverlay()
     var onEditEntry: ((Entry) -> Void)?
     var onDeleteEntry: ((Entry) -> Void)?
     var onQuoteEntry: ((String) -> Void)?
@@ -548,6 +550,8 @@ final class BearyTimelineCell: UITableViewCell {
         let visible = window != nil
         bodyGIFOverlay.setVisible(visible)
         titleGIFOverlay.setVisible(visible)
+        bodyMoodOverlay.setVisible(visible)
+        titleMoodOverlay.setVisible(visible)
         if visible { refreshGIFOverlays() }
     }
 
@@ -573,6 +577,9 @@ final class BearyTimelineCell: UITableViewCell {
                 BearyGIFAddPresenter.presentAddGIF(from: self, fullKey: fullKey)
             }
         )
+        let dark = traitCollection.userInterfaceStyle == .dark
+        bodyMoodOverlay.attach(to: contentLabel, dark: dark)
+        titleMoodOverlay.attach(to: titleLabel, dark: dark)
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -659,6 +666,8 @@ final class BearyTimelineCell: UITableViewCell {
         // 内联 GIF 覆盖层复用时清理（动画停播、图层摘掉，防串位到下一行）。
         bodyGIFOverlay.clear()
         titleGIFOverlay.clear()
+        bodyMoodOverlay.clear()
+        titleMoodOverlay.clear()
         stopWeatherLottie()
         weatherIconView = nil
         // 80 包 A4/A2-3④：错峰改 cell.alpha/transform，对称复位，防复用残留。
