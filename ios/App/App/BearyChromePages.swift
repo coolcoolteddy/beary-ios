@@ -676,6 +676,19 @@ extension BearyChromeViewController {
         vc.onEditEntry = { [weak self] entry in
             self?.presentComposerForEdit(entry: entry)
         }
+        // 快照恢复（时间线卡片 ⋯ 菜单快照行）：先关快照列表再开编辑器
+        // （快照文字预填、手动保存；详情页 onRestoreSnapshotToEditor 同款）。
+        // 关闭列表由时间线 presentSnapshotList 在回调前做，这里只开编辑器。
+        vc.onRestoreSnapshotToEditor = { [weak self] entry, snapshot in
+            self?.presentComposerForEdit(entry: entry, restoredSnapshot: snapshot)
+        }
+        // 隐私页变化（时间线卡片 ⋯ 菜单隐私行）：时间线按新态刷新（放进暗格即
+        // 从时间线拿走、移出即回来；只留本机开关只改标记不离时间线）、
+        // 个人页重刷（统计与照片墙不再含暗格篇）；详情页 onVaultChanged 同款。
+        vc.onVaultChanged = { [weak self] updated in
+            self?.timelineVC?.applyVaultChanged(updated)
+            self?.profileVC?.reloadProfile()
+        }
         vc.onComposeQuoteEntry = { [weak self] entry in
             self?.presentComposerForQuote(entry: entry)
         }

@@ -25,52 +25,160 @@ extension BearyDetailViewController {
     }
 
     /// 2026-11-11 详情 ⋯ 菜单迁底部弹窗（BearyConfirmSheet；原 actionSheet 文案/
-    /// 顺序/语义全保留）：本人篇 编辑／收藏／快照／删除。未登录无菜单（⋯ 已藏）。
+    /// 顺序/语义全保留）：本人篇 编辑内容／收藏／快照／删除。未登录无菜单（⋯ 已藏）。
     /// 2026-12-06 本地优先收窄：举报／拉黑与“修改权限”整段删掉（可见性已死）。
     /// 收藏不做可见钮（2026-12-10 Li 定）：只进 ⋯ 菜单，书签图标，收藏／取消收藏切换。
     /// 编辑不限时（2026-12-08 Li 定去掉发布后 1 小时限制）；菜单项本身不置灰。
+    /// 2026-12-11：菜单收进共用 builder（BearyDiaryMoreMenu），与时间线
+    /// 同一份 8 行，行与图标见该文件；本函数只给回调，顺序/语义不动；
+    /// 「编辑」随本次统一成「编辑内容」；置顶行随本次新增（时间线同款逻辑，
+    /// 见 handlePinToggle）。保存为图片行接 builder 预留回调（#3213 已在
+    /// main）；快照行暗格篇照常显示（2026-12-10 Li 定）。
     func presentDetailMoreMenu() {
         var actions: [BearyConfirmSheet.Action] = []
         if isAuthor {
-            actions.append(BearyConfirmSheet.Action(title: "编辑", style: .default) { [weak self] in
-                guard let self = self else { return }
-                self.onEdit?(self.entry)
-            })
-            actions.append(BearyBookmarkStore.menuAction(for: entry, in: self))
-            // 冲突清单第 4 条：快照入口（仅作者本人），进快照列表。
-            // 暗格篇照常用快照（2026-12-10 Li 定）：看内容先过 Face ID，
-            // 门在打开日记那一步（暗格列表／回收站恢复均走 BearyDiaryVaultGate）。
-            actions.append(BearyConfirmSheet.Action(title: "快照", style: .default) { [weak self] in
-                guard let self = self else { return }
-                self.presentSnapshotList()
-            })
-            // 分享成图 v11（2026-12-10 Li 定）：先开开关页（头像昵称／日期／logo），再离屏渲染走系统分享。
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.save_image", comment: ""), style: .default) { [weak self] in
-                guard let self = self else { return }
-                self.presentShareImageOptions()
-            })
-            // 暗格（2026-12-09）：隐私页（放进暗格／只留在这台手机两个开关），
-            // 变化经 onVaultChanged 交容器刷新时间线；放进暗格后容器关详情。
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("vault.sheet.title", comment: ""), style: .default) { [weak self] in
-                guard let self = self else { return }
-                self.presentVaultSheet()
-            })
-            // 日记上锁（2026-12-11）：隐私页之后、删除之前；已上锁显“取消上锁”。
-            // 行首图标照 2026-12-11 01:53 定版（上锁 icon_lock、取消上锁 icon_lock_open）。
-            // Action 的 handler 在 iconName 之后不能走尾随闭包，须显式传 handler:。
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isFaceLocked ? "diary.unlock" : "diary.lock", comment: ""), style: .default, handler: { [weak self] in
-                guard let self = self else { return }
-                self.toggleDiaryLock()
-            }, iconName: entry.isFaceLocked ? "icon_lock_open" : "icon_lock"))
-            actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
-                guard let self = self else { return }
-                self.onDelete?(self.entry)
-            })
+            actions = BearyDiaryMoreMenu.actions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
+                onPinToggle: { [weak self] in self?.handlePinToggle() },
+                onEdit: { [weak self] in
+                    guard let self = self else { return }
+                    self.onEdit?(self.entry)
+                },
+                // 暗格篇照常用快照（2026-12-10 Li 定，main 已落地）：门在打开
+                // 日记那一步，菜单行不按 isArchived 藏。
+                showSnapshot: true,
+                onSnapshot: { [weak self] in
+                    guard let self = self else { return }
+                    self.presentSnapshotList()
+                },
+                onVaultSheet: { [weak self] in
+                    guard let self = self else { return }
+                    self.presentVaultSheet()
+                },
+                // 上锁行（日记上锁已合入 main）：接 builder 预留的
+                // isLocked／onLockToggle，行序与上锁支定版一致（暗格之后）。
+                isLocked: entry.isFaceLocked,
+                onLockToggle: { [weak self] in self?.toggleDiaryLock() },
+                // 保存为图片（分享成图 v11，#3213 已合入 main）：接 builder
+                // 预留的 onSaveAsImage，先开开关页再离屏渲染走系统分享。
+                onSaveAsImage: { [weak self] in
+                    guard let self = self else { return }
+                    self.presentShareImageOptions()
+                },
+                onDelete: { [weak self] in
+                    guard let self = self else { return }
+                    self.onDelete?(self.entry)
+                }
+            ))
         }
         // 2026-11-17 底部弹窗取消行去掉：关闭走抓手下滑／点外收起，不再垫底放“取消”。
         // 审计 2026-11-02 弹窗组：present 不写死 animated，走减动效口径
         // （BearyConfirmSheet.show 内部已走 BearyMotion.animated）。
         BearyConfirmSheet.show(from: self, title: "", message: nil, actions: actions)
+    }
+
+    /// 菜单置顶入口（2026-12-11：详情页与时间线同一份菜单后新增；逻辑与
+    /// 时间线 handlePinToggle／performPinToggle 同款，只改作用域）：
+    /// 只对本人篇；已置顶篇点按即取消置顶（不弹确认）；未置顶篇已满 3 篇时
+    /// 只弹 toast“最多置顶 3 篇”，不调接口、不改本地态；未满直接置顶。
+    /// 上限判断走 BearyDiaryPin 共享记忆（列表＋记忆并集）：详情页只传本篇，
+    /// 其余置顶篇靠记忆补数。置顶 3 篇人人可用，不走 Plus 门。
+    func handlePinToggle() {
+        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        guard BearyDiaryPin.isOwn(entry) else { return }
+        guard !pinBusy else { return }
+        if entry.isPinned {
+            performPinToggle(pinning: false)
+        } else if BearyDiaryPin.isAtPinLimit(excluding: entryId, in: [entry]) {
+            BearyToast.show(in: view, message: NSLocalizedString("diary_pin.limit_reached", comment: ""))
+        } else {
+            performPinToggle(pinning: true)
+        }
+    }
+
+    /// 置顶执行（时间线 performPinToggle 同款流程，详情页作用域）：
+    /// 乐观更新本页 entry（菜单标题下次打开即翻转）＋经 onPinChanged 交容器
+    /// 刷新时间线模型；成功后以服务端回包为准再对一次；失败回滚原态＋toast。
+    /// 成功不弹 toast（时间线同款）；详情页无时间线行可摇头，失败只 toast。
+    func performPinToggle(pinning: Bool) {
+        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        // 第九轮 01：发起时捕获账号，回包先复核仍是同一账号——切号后旧号的
+        // 置顶回包不得改新号页面的列表与置顶记忆。
+        let requestAccountId = SessionManager.shared.currentUser?.id
+        pinBusy = true
+        let originalTarget = entry
+        var optimistic = entry
+        optimistic.pinned = pinning ? 1 : 0
+        optimistic.pinnedAt = pinning ? Date.nowMs : nil
+        entry = optimistic
+        onPinChanged?(optimistic)
+        if BearyConnectivity.isOffline {
+            // 无网：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
+            // pinBusy 复位，否则置顶钮永久卡住。
+            pinBusy = false
+            BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
+            BearyToast.show(in: view, message: NSLocalizedString("offline.toast.queued", comment: ""))
+            return
+        }
+        let completion: (Result<BearyAPI.PinResponse, APIError>) -> Void = { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                strongSelf.pinBusy = false
+                guard SessionManager.shared.currentUser?.id == requestAccountId else { return }
+                switch result {
+                case .success(let resp):
+                    var updated = optimistic
+                    if let pinned = resp.pinned { updated.pinned = pinned ? 1 : 0 }
+                    if let pinnedAt = resp.pinnedAt { updated.pinnedAt = pinnedAt } else if !pinning { updated.pinnedAt = nil }
+                    strongSelf.entry = updated
+                    BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
+                    strongSelf.onPinChanged?(updated)
+                case .failure(let err):
+                    if case .network = err {
+                        // 在途中断网：意图落盘排队，不回滚，先行态保留；
+                        // 联网后补发最后一次。
+                        BearyOfflineOutbox.enqueuePin(entryId: entryId, pinned: pinning)
+                        BearyToast.show(in: strongSelf.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
+                    } else {
+                        strongSelf.entry = originalTarget
+                        strongSelf.onPinChanged?(originalTarget)
+                        if case .unauthorized = err {
+                            // 401 对齐通用规则（数据同步审阅 c）：只回滚，不弹 toast、
+                            // 不摇头——全局 onUnauthorized 已清态并走统一登录门。
+                        } else {
+                            // 回滚前复核一次：服务端若已是目标态（回包丢了／别处
+                            // 已写），静默保留成功态，不回滚、不提示；否则回滚＋
+                            // 原失败反馈。
+                            BearyRollbackRefetch.refetch(
+                                fetch: { completion in BearyAPI.shared.fetchEntry(id: entryId, completion: completion) },
+                                matches: { $0.isPinned == pinning }
+                            ) { [weak strongSelf] server in
+                                guard let strongSelf = strongSelf,
+                                      SessionManager.shared.currentUser?.id == requestAccountId else { return }
+                                if let server = server {
+                                    var updated = optimistic
+                                    updated.pinned = server.isPinned ? 1 : 0
+                                    updated.pinnedAt = server.pinnedAt
+                                    strongSelf.entry = updated
+                                    BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
+                                    strongSelf.onPinChanged?(updated)
+                                    // 复核成功即静默保留成功态（审阅 #6「不提示」）：
+                                    // 成功 toast 是正常回包路径的反馈，复核路径不补。
+                                } else {
+                                    strongSelf.entry = originalTarget
+                                    strongSelf.onPinChanged?(originalTarget)
+                                    BearyToast.show(in: strongSelf.view, message: BearyDiaryPin.errorMessage(for: err, pinning: pinning))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if pinning {
+            BearyAPI.shared.pinEntry(id: entryId, completion: completion)
+        } else {
+            BearyAPI.shared.unpinEntry(id: entryId, completion: completion)
+        }
     }
 
     /// 冲突清单第 4 条：快照列表（2026-11-14 Li 定版：底部弹窗两层，不再走全屏 modal 导航栈）。

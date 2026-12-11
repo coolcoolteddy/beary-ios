@@ -287,6 +287,11 @@ extension BearyChromeViewController {
                 detail?.dismiss(animated: BearyMotion.animated(true))
             }
         }
+        detail.onPinChanged = { [weak self] updated in
+            // 菜单置顶变化（2026-12-11 详情页与时间线同一份菜单后新增）：
+            // 时间线按新态刷新置顶模型（置顶区 ↔ 日期分区换区、可见行重刷）。
+            self?.timelineVC?.updatePinInModels(entry: updated)
+        }
         detail.onQuoteTapped = { [weak self, weak detail] quoteId in
             detail?.dismiss(animated: BearyMotion.animated(true)) {
                 self?.gotoEntry(entryId: quoteId)

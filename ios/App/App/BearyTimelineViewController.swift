@@ -45,6 +45,10 @@ class BearyTimelineViewController: UIViewController {
     /// 右滑「引用」（容器接线：开新编辑器并预挂该日记为引用卡）。
     var onComposeQuoteEntry: ((Entry) -> Void)?
     var onDeleteEntry: ((Entry) -> Void)?
+    /// 快照恢复（时间线卡片 ⋯ 菜单快照行，容器接线：开编辑器并预填快照文字）。
+    var onRestoreSnapshotToEditor: ((Entry, BearyEntrySnapshot) -> Void)?
+    /// 隐私页变化（时间线卡片 ⋯ 菜单隐私行，容器接线：刷新时间线＋个人页）。
+    var onVaultChanged: ((Entry) -> Void)?
     var onQuoteEntry: ((String) -> Void)?
     /// TL-9 详情同款口径：时间线行互动字段在刷新后发生变化时通知容器
     /// （id、小熊回应列表）。容器接线由总协调收尾。
@@ -253,8 +257,6 @@ class BearyTimelineViewController: UIViewController {
     var pendingLocateDayKey: String?
     /// 6A：本次 selectDay 是否由定位触发（是则保留 pending，否则清掉）。
     var locateDaySelection = false
-    /// 归档在途去重（同篇重复点按只发一次请求）。
-    var archiveBusyIds: Set<String> = []
 
     var dayEntries: [Entry] = [] { didSet { cachedSections = nil } }
     var dayState = LoadState.idle

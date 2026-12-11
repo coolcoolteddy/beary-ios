@@ -1,0 +1,79 @@
+import UIKit
+
+// ===== 日记 ••• 菜单共用 builder（2026-12-11 Li 定）=====
+// 时间线卡片 ••• 与详情页 ••• 是同一份菜单：两边行数内容完全一样，
+// 都调 BearyDiaryMoreMenu.actions，不按页面开关行。
+// 8 行（固定顺序）：置顶／收藏／编辑内容／快照／暗格／上锁／保存为图片／删除。
+// 各行回调由调用方给；回调为 nil 的行不显示（上锁两边都没接线、行开关
+// 留着等上锁支；保存为图片详情页已接（#3213 已合入 main），时间线未接）。
+// 暗格行两边统一成进隐私页（放进暗格／只留在这台手机两个开关都在；
+// 时间线原来的一键放进随本次作废，handleArchiveEntry 已删，归档走隐私页）。
+// 文案统一成「编辑内容」（2026-12-10 卡片菜单定版用语；详情页原「编辑」
+// 随本次收敛过来）；暗格行标题为「隐私」（vault.sheet.title）。
+// 图标：全部官方手绘包，行首 21pt（BearyConfirmSheet.Action.iconName
+// 现成路子）：置顶 icon_pin、收藏 icon_bookmark(_fill)、编辑内容
+// icon_edit、快照 icon_camera、暗格 icon_shield、上锁 icon_lock、
+// 取消上锁 icon_lock_open、保存为图片 icon_image、删除 icon_trash。
+// 收藏图标按态着色：已收藏实心＋bookmarkGold（2026-11-21 Li 定收藏选中金），
+// 未收藏空心＋ink 不着色（见 BearyBookmarkStore.menuAction）。
+// 上锁行（日记上锁支 fix/diary-lock-faceid 接线用）：onLockToggle 为 nil 时
+// 不显示；该支合入后把它的上锁／取消上锁回调与 isLocked 接进来，
+// 不要另拼一份菜单；行文案走 diary.lock／diary.unlock（本支新建 key，
+// 该支复用，不要另建）。
+// 保存为图片行：onSaveAsImage 为 nil 时不显示；详情页已接
+// presentShareImageOptions（#3213 已合入 main），时间线未接、接时走同一
+// 回调，不要另拼一份菜单；行文案走 diary.save_image。
+
+enum BearyDiaryMoreMenu {
+
+    struct Config {
+        /// 置顶行：onPinToggle 为 nil 时不显示。
+        var onPinToggle: (() -> Void)?
+        /// 编辑内容回调。
+        var onEdit: (() -> Void)?
+        /// 快照行：showSnapshot 为 false 时不显示
+        /// （暗格篇照常用快照，2026-12-10 Li 定，调用方传 true）。
+        var showSnapshot: Bool = false
+        var onSnapshot: (() -> Void)?
+        /// 进隐私页（放进暗格／只留在这台手机两个开关）。
+        var onVaultSheet: (() -> Void)?
+        /// 上锁行（日记上锁支接线用）：onLockToggle 为 nil 时不显示；
+        /// isLocked 为 true 时显「取消上锁」＋ icon_lock_open，
+        /// 否则显「上锁」＋ icon_lock。
+        var isLocked: Bool = false
+        var onLockToggle: (() -> Void)?
+        /// 保存为图片行（详情页已接，时间线未接）：onSaveAsImage 为 nil 时不显示。
+        var onSaveAsImage: (() -> Void)?
+        /// 删除回调。
+        var onDelete: (() -> Void)?
+    }
+
+    /// 按 Config 拼出 ••• 菜单 action 列表（8 行固定顺序，见文件头注释）。
+    /// 收藏行直接复用 BearyBookmarkStore.menuAction（两页早已共用同一份）。
+    static func actions(for entry: Entry, in viewController: UIViewController, config: Config) -> [BearyConfirmSheet.Action] {
+        var actions: [BearyConfirmSheet.Action] = []
+        if let onPinToggle = config.onPinToggle {
+            actions.append(BearyConfirmSheet.Action(title: entry.isPinned ? "取消置顶" : "置顶", style: .default, handler: onPinToggle, iconName: "icon_pin"))
+        }
+        actions.append(BearyBookmarkStore.menuAction(for: entry, in: viewController))
+        if let onEdit = config.onEdit {
+            actions.append(BearyConfirmSheet.Action(title: "编辑内容", style: .default, handler: onEdit, iconName: "icon_edit"))
+        }
+        if config.showSnapshot, let onSnapshot = config.onSnapshot {
+            actions.append(BearyConfirmSheet.Action(title: "快照", style: .default, handler: onSnapshot, iconName: "icon_camera"))
+        }
+        if let onVaultSheet = config.onVaultSheet {
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("vault.sheet.title", comment: ""), style: .default, handler: onVaultSheet, iconName: "icon_shield"))
+        }
+        if let onLockToggle = config.onLockToggle {
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(config.isLocked ? "diary.unlock" : "diary.lock", comment: ""), style: .default, handler: onLockToggle, iconName: config.isLocked ? "icon_lock_open" : "icon_lock"))
+        }
+        if let onSaveAsImage = config.onSaveAsImage {
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.save_image", comment: ""), style: .default, handler: onSaveAsImage, iconName: "icon_image"))
+        }
+        if let onDelete = config.onDelete {
+            actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive, handler: onDelete, iconName: "icon_trash"))
+        }
+        return actions
+    }
+}

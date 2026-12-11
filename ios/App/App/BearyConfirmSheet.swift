@@ -32,13 +32,18 @@ enum BearyConfirmSheet {
         /// icon_bookmark_fill（21pt，ink 色）；与 isSelected 的行尾
         /// icon_check 互斥——isSelected 为 true 时不渲染行首图标。
         let iconName: String?
-        init(title: String, style: Style = .default, handler: (() -> Void)? = nil, isEnabled: Bool = true, isSelected: Bool = false, iconName: String? = nil) {
+        /// 行首图标着色（默认 nil）：nil 时图标随行字色 tint（原口径）；
+        /// 有值时图标单独按此色 tint、标题仍走行字色。收藏行用：
+        /// 已收藏传 bookmarkGold，未收藏传 nil（空心＋ink 不着色）。
+        let iconTintColor: UIColor?
+        init(title: String, style: Style = .default, handler: (() -> Void)? = nil, isEnabled: Bool = true, isSelected: Bool = false, iconName: String? = nil, iconTintColor: UIColor? = nil) {
             self.title = title
             self.style = style
             self.handler = handler
             self.isEnabled = isEnabled
             self.isSelected = isSelected
             self.iconName = iconName
+            self.iconTintColor = iconTintColor
         }
     }
 
@@ -220,6 +225,10 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                 button.imageEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: BearySpacing.iconTextGap)
                 button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
             }
+            // 图标单独着色（默认随按钮 tint；收藏已收藏态传 bookmarkGold）。
+            if let iconTintColor = only.iconTintColor {
+                button.tintColor = iconTintColor
+            }
             // 禁用项另降 alpha（站内同款 0.4），见原循环分支注释。
             button.alpha = only.isEnabled ? 1.0 : 0.4
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
@@ -230,7 +239,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             let card = BearySheetCardView()
             for (index, action) in orderedActions.enumerated() {
                 let textColor: UIColor = action.style == .destructive ? BearyColors.destructiveText : BearyColors.ink
-                let row = BearySheetCardView.makeActionRow(title: action.title, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled, iconName: action.iconName)
+                let row = BearySheetCardView.makeActionRow(title: action.title, textColor: textColor, isSelected: action.isSelected, isEnabled: action.isEnabled, iconName: action.iconName, iconTintColor: action.iconTintColor)
                 row.tag = index
                 row.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
                 row.bearyAddPressFeedback()
