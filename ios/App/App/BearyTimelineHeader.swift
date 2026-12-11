@@ -358,19 +358,8 @@ extension BearyTimelineViewController {
         headerContainer.backgroundColor = BearyColors.bg
 
 
-        countsLabel.translatesAutoresizingMaskIntoConstraints = false
-        // R8：统计行文字（正文类）走 scaledFont + adjusts。
-        countsLabel.font = BearyDynamicType.captionFont()
-        countsLabel.adjustsFontForContentSizeCategory = true
-        countsLabel.textColor = BearyColors.gray
-        // 跳动修：计数行恒占一行高。首屏 fitted 时计数为空，空文本 label 在
-        // fitting 下高度塌掉，表头算短；计数写入后重算长出一行，整列瞬间下跳。
-        // 行高钉死一行（≥ 行高：有文案时内在高度若略大仍以其为准，不裁剪），
-        // 首帧即按有计数的高度搭，计数写入不再改表头高。字号变化时约束常量
-        // 在 traitCollectionDidChange 里随新字号重算。
-        let countsMinHeight = countsLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: countsLabel.font.lineHeight)
-        countsMinHeight.isActive = true
-        countsLabelMinHeightConstraint = countsMinHeight
+        // 本月篇数统计已并入日历卡年月标题行右侧（2026-12-12 收紧），
+        // 不再单独占一行恒占位，表头高度不再随计数写入变化。
 
         calendarCard.translatesAutoresizingMaskIntoConstraints = false
         calendarCard.onSelectDay = { [weak self] day in
@@ -438,12 +427,11 @@ extension BearyTimelineViewController {
         }
         welcomeBackCard.onDismiss = { [weak self] in self?.hideWelcomeBackCard() }
         welcomeBackCardView = welcomeBackCard
-        let stack = UIStackView(arrangedSubviews: [welcomeBackCard, countsLabel, calendarCard])
+        let stack = UIStackView(arrangedSubviews: [welcomeBackCard, calendarCard])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = 0
         stack.setCustomSpacing(12, after: welcomeBackCard)
-        stack.setCustomSpacing(2, after: countsLabel)
         headerContainer.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: BearySpace.md),
@@ -500,7 +488,7 @@ extension BearyTimelineViewController {
     /// 不动，只有里面的日期内容变。翻页（stepCalendar）早已不走本过渡。
     /// 6-3 例外（日历高度部分，定版不改 transform）：表头高度本身就是
     /// tableHeaderView 的布局高度，表体各行必须随高度差整体平移——只对
-    /// calendarCard 做 scaleY 会把格子/日期圆压扁（30pt 圆、50pt 行高失真），
+    /// calendarCard 做 scaleY 会把格子/日期圆压扁（30pt 圆、44pt 行高失真），
     /// 只做平移 + 裁剪则新月多出的行会被裁掉、或与表体行重叠；高度差只能
     /// 由 frame + layoutIfNeeded 带过去。卡片自身的淡入仍只动 alpha，不在此例外内。删行高度收起不在本文件（回收站
     /// 文件，#5 批已定例外），此处不动。
@@ -602,7 +590,7 @@ extension BearyTimelineViewController {
         let text = parts.joined(separator: " · ")
         guard text != lastStatsLineSignature else { return }
         lastStatsLineSignature = text
-        setLabelTextFaded(countsLabel, text)
+        setLabelTextFaded(calendarCard.statsLabel, text)
     }
 
     /// 旧统计行入口（statsButton 已删）：统一走合并统计行。
