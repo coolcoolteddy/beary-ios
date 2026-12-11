@@ -77,6 +77,24 @@ final class BearyCloudKitSyncTests: XCTestCase {
         XCTAssertEqual(BearySyncRouter.epoch(for: .cloud), BearyAPI.shared.authEpoch)
     }
 
+    // MARK: - Device-only gate (never leaves the device)
+
+    func testDeviceOnlyEntriesNeverPush() {
+        // 只留本机不上云：三条写路都经 recordForPublish 组装记录，
+        // 这道门是唯一的放行判断；归档的篇照常同步（标记随 mapping 走）。
+        var deviceOnly = BearySyncTestHelpers.makeEntry(id: "e-device-only", createdAtMs: 1735689600000)
+        deviceOnly.deviceOnly = true
+        XCTAssertFalse(BearyCloudKitSync.shouldPushEntry(deviceOnly))
+
+        var archived = BearySyncTestHelpers.makeEntry(id: "e-archived", createdAtMs: 1735689600000)
+        archived.archived = 1
+        archived.archivedAt = 1735690000000
+        XCTAssertTrue(BearyCloudKitSync.shouldPushEntry(archived))
+
+        let plain = BearySyncTestHelpers.makeEntry(id: "e-plain", createdAtMs: 1735689600000)
+        XCTAssertTrue(BearyCloudKitSync.shouldPushEntry(plain))
+    }
+
     // MARK: - Media cache (content-addressed)
 
     func testContentHashDetection() {

@@ -908,11 +908,20 @@ extension BearyCloudKitSync {
         return Int(day.timeIntervalSince1970 * 1000) + 12 * 60 * 60 * 1000
     }
 
+    /// 只留本机不上云：deviceOnly 是纯本地标记（Entry 模型有字段，
+    /// CKRecord 映射里没有这列，也不该有）。三条写路（pushThenPull／
+    /// publishEntry／updateEntry）都经 recordForPublish 组装记录，
+    /// 这道门一处拦、处处拦。归档（archived）的篇照常同步，标记随
+    /// mapping 走（见 BearyCloudKitMapping）；LAN 同款口径（见
+    /// BearyLANSync serveFetchEntries 的 filter）。
+    static func shouldPushEntry(_ entry: Entry) -> Bool { !entry.isDeviceOnly }
+
     /// 建待发记录：镜像里已有（编辑／重推）就地改——带 server change
     /// token，否则每次编辑都报 serverRecordChanged；没有才建新的。
-    /// 返回 nil 仅当 entry 无 id／createdAt（无身份的篇不同步）。
+    /// 返回 nil 仅当 entry 无 id／createdAt（无身份的篇不同步）或
+    /// entry 只留本机（deviceOnly 不同步）。
     private func recordForPublish(entry: Entry) -> CKRecord? {
-        guard let entryId = entry.id, !entryId.isEmpty, entry.createdAt != nil else { return nil }
+        guard Self.shouldPushEntry(entry), let entryId = entry.id, !entryId.isEmpty, entry.createdAt != nil else { return nil }
         var mutable = entry
         if let images = mutable.images {
             var dims = mutable.imgDims ?? [:]
