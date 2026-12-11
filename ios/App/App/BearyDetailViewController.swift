@@ -228,7 +228,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         st.alignment = .center
         return st
     }()
-    /// 右上角 ⋯ 钮：时间线 moreButton 同款（21pt 灰色、28 框、44 热区），
+    /// 右上角 ⋯ 钮：时间线 moreButton 同款图标，帧 44×44、图标居中，
     /// 挂顶栏右上角、与返回钮同一中心线（2026-11-12 Li 定：从作者行挪上来）；
     /// 作者行不再给 ⋯ 留位。
     let moreButton = BearyHit44Button(type: .custom)
@@ -359,8 +359,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         st.isHidden = true
         return st
     }()
-    /// 标签行（卡片同款：chip 高 28、圆角 14、gray 字色、无底、13pt 字；
-    /// 无标签时整行隐藏、不占位）。落点 = 位置行之后、操作行之前，与卡片同序。
+    /// 标签行（chip 视觉同卡片：圆角 14、gray 字色、无底；帧高 44 扩命中区、
+    /// 文字居中视觉不变；无标签时整行隐藏、不占位）。落点 = 位置行之后、操作行之前。
     lazy var detailTagsStack: UIStackView = {
         let st = UIStackView()
         st.translatesAutoresizingMaskIntoConstraints = false
@@ -369,10 +369,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         st.alignment = .center
         return st
     }()
-    /// 标签行可视高度约束（28pt）：只在有标签时启用；无标签时停用，
+    /// 标签行高度约束（44pt 命中区）：只在有标签时启用；无标签时停用，
     /// 让 bodyStack 把隐藏的整行压为 0（与卡片同款口径）。
     lazy var detailTagsScrollViewHeightConstraint: NSLayoutConstraint = {
-        detailTagsScrollView.heightAnchor.constraint(equalToConstant: 28)
+        detailTagsScrollView.heightAnchor.constraint(equalToConstant: 44)
     }()
     lazy var detailTagsScrollView: UIScrollView = {
         let sv = UIScrollView()
@@ -385,7 +385,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
             detailTagsStack.bottomAnchor.constraint(equalTo: sv.contentLayoutGuide.bottomAnchor),
             detailTagsStack.leadingAnchor.constraint(equalTo: sv.contentLayoutGuide.leadingAnchor),
             detailTagsStack.trailingAnchor.constraint(equalTo: sv.contentLayoutGuide.trailingAnchor),
-            detailTagsStack.heightAnchor.constraint(equalToConstant: 28),
+            detailTagsStack.heightAnchor.constraint(equalToConstant: 44),
         ])
         return sv
     }()
