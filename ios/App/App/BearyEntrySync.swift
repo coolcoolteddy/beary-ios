@@ -122,6 +122,11 @@ final class BearyEntrySync {
     // 回收站腿（与日记腿同批触发、各自独立成败：日记已同步不影响回收站重试，反之亦然）。
     var trashSyncingAccountId: Int?
     var trashSyncedAccountIdThisLaunch: Int?
+    // 收藏腿（与日记腿同批触发、各自独立成败；单次往返、无分页。
+    // 刻意不接 publishCombinedSyncState 与失败腿标题：不引入新用户文案、
+    // 不动状态机；失败静默重试，见 DESIGN.md）。
+    var bookmarkSyncingAccountId: Int?
+    var bookmarkSyncedAccountIdThisLaunch: Int?
     /// 第四轮审计 15：各腿失败账号（拉取失败、写盘失败、超限、游标缺失时记；
     /// 重跑 kick 与提交成功时清）。只读状态模型据此算失败态。
     var diaryFailedAccountId: Int?
@@ -271,8 +276,10 @@ final class BearyEntrySync {
     /// 分页回调凭 diaryRuns / trashRuns 的对象身份 + 本表身份双重校验。
     var diarySyncGeneration = 0
     var trashSyncGeneration = 0
+    var bookmarkSyncGeneration = 0
     var diarySyncIdentity: [Int: BearySyncTaskIdentity] = [:]
     var trashSyncIdentity: [Int: BearySyncTaskIdentity] = [:]
+    var bookmarkSyncIdentity: [Int: BearySyncTaskIdentity] = [:]
     var diaryRuns: [Int: DiarySyncRun] = [:]
     var trashRuns: [Int: TrashSyncRun] = [:]
 

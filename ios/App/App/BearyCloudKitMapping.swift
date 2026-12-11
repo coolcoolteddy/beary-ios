@@ -44,6 +44,7 @@ enum BearyCloudKitRecord {
         static let book = "DiaryBook"
         static let assignment = "BookAssignment"
         static let setting = "Setting"
+        static let bookmark = "Bookmark"
     }
 
     /// 同步 zone ID（当前 iCloud 账号的私有数据库）。
@@ -57,6 +58,7 @@ enum BearyCloudKitRecord {
     static func bookRecordName(bookId: String) -> String { "book-\(bookId)" }
     static func assignmentRecordName(entryId: String) -> String { "assign-\(entryId)" }
     static func settingRecordName(key: String) -> String { "setting-\(key)" }
+    static func bookmarkRecordName(entryId: String) -> String { "bookmark-\(entryId)" }
 
     // MARK: - 日记 Entry
 
@@ -301,6 +303,40 @@ enum BearyCloudKitRecord {
               let value = string(record, "value"),
               let updatedAtMs = int64(record, "updatedAtMs") else { return nil }
         return BearySettingsSyncEntry(key: key, value: value, updatedAtMs: updatedAtMs)
+    }
+
+    // MARK: - 收藏 Bookmark
+
+    /// 收藏记录 -> CKRecord。entryId 为空时返回 nil（没有身份的收藏不同步）。
+    static func record(forBookmark bookmark: BearyBookmarkSyncRecord, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
+        guard !bookmark.entryId.isEmpty else { return nil }
+        let record = CKRecord(
+            recordType: RecordType.bookmark,
+            recordID: CKRecord.ID(recordName: bookmarkRecordName(entryId: bookmark.entryId), zoneID: zoneID))
+        record["entryId"] = bookmark.entryId as CKRecordValue
+        record["bookmarkedAt"] = bookmark.bookmarkedAt as CKRecordValue
+        record["deleted"] = Int64(bookmark.deleted) as CKRecordValue
+        return record
+    }
+
+    /// 已有记录就地更新（引擎推阶段用）：带 server change token；
+    /// 字段全量重写，调用方只在本地更新时调。
+    static func update(_ record: CKRecord, with bookmark: BearyBookmarkSyncRecord) {
+        guard record.recordType == RecordType.bookmark,
+              !bookmark.entryId.isEmpty else { return }
+        record["entryId"] = bookmark.entryId as CKRecordValue
+        record["bookmarkedAt"] = bookmark.bookmarkedAt as CKRecordValue
+        record["deleted"] = Int64(bookmark.deleted) as CKRecordValue
+    }
+
+    /// CKRecord -> 收藏记录。类型不对、entryId 缺失、bookmarkedAt 缺失时
+    /// 返回 nil；deleted 缺省 0（已收藏）。
+    static func bookmark(from record: CKRecord) -> BearyBookmarkSyncRecord? {
+        guard record.recordType == RecordType.bookmark,
+              let entryId = string(record, "entryId"), !entryId.isEmpty,
+              let bookmarkedAt = int64(record, "bookmarkedAt") else { return nil }
+        let deleted = int64(record, "deleted").map(Int.init) ?? 0
+        return BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: bookmarkedAt, deleted: deleted)
     }
 
     // MARK: - 取值小工具

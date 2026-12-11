@@ -65,6 +65,7 @@ final class BearyLANSync: BearySyncTransport {
     static let opUpdateEntry = "updateEntry"
     static let opDeleteEntry = "deleteEntry"
     static let opPurgeTrash = "purgeTrash"
+    static let opSyncBookmarks = "syncBookmarks"
     static let opMediaInit = "media-init"
     static let opMediaComplete = "media-complete"
     static let opMediaAbort = "media-abort"

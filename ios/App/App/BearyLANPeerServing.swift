@@ -25,6 +25,20 @@ protocol BearyLANPeerServing: AnyObject {
     func serveUpdateEntry(id: String, body: [String: Any], completion: @escaping (Result<Void, APIError>) -> Void)
     func serveDeleteEntry(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
     func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
+
+    /// One bookmark exchange: merge the caller's full set into this peer's
+    /// store and return this peer's merged full set. Both sides converge
+    /// in one round trip.
+    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void)
+}
+
+extension BearyLANPeerServing {
+
+    /// Default for peers that do not sync bookmarks (test fakes that only
+    /// serve entries): fail loudly instead of silently dropping the set.
+    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "bookmark sync is not supported by this peer"]))))
+    }
 }
 
 /// JSON helpers shared by the store server: encode a Codable value to a

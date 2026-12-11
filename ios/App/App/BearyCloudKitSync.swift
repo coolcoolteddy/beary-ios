@@ -121,6 +121,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.engine = nil
             self.engineZoneReady = false
             self.mirror = [:]
+            self.bookmarkMirror = [:]
             self.pendingSaves = [:]
             self.pendingDeletes = []
             self.lastSendErrors = [:]
@@ -243,6 +244,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 镜像：entry id -> 最新 zone 记录。只在 fetchChanges 回包后完整；
     /// 进程启动时为空，第一次 fetchEntries 即全量拉起。
     private var mirror: [String: CKRecord] = [:]
+
+    /// 收藏镜像：entry id -> 最新 zone 收藏记录，与 mirror 同生命周期。
+    private var bookmarkMirror: [String: CKRecord] = [:]
     private var pendingSaves: [CKRecord.ID: CKRecord] = [:]
     private var pendingDeletes: Set<CKRecord.ID> = []
     private var lastSendErrors: [CKRecord.ID: Error] = [:]
@@ -265,6 +269,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let name = recordID.recordName
         guard name.hasPrefix("entry-") else { return nil }
         return String(name.dropFirst("entry-".count))
+    }
+
+    private func bookmarkId(from recordID: CKRecord.ID) -> String? {
+        let name = recordID.recordName
+        guard name.hasPrefix("bookmark-") else { return nil }
+        return String(name.dropFirst("bookmark-".count))
     }
 
     /// 引擎就绪（懒建、token 门控）：无 iCloud 账号时抛 .network，调用方
@@ -508,6 +518,51 @@ extension BearyCloudKitSync {
         }
         try await sendPending()
         try await pullLatest()
+    }
+}
+
+// MARK: - BearySyncTransport: 收藏
+
+extension BearyCloudKitSync {
+
+    func syncBookmarks(_ local: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        Task {
+            do {
+                try await pushThenPullBookmarks(local)
+                let remote = stateLock.withLock { Array(bookmarkMirror.values) }
+                    .compactMap { BearyCloudKitRecord.bookmark(from: $0) }
+                completion(.success(remote))
+            } catch {
+                completion(.failure(Self.apiError(from: error)))
+            }
+        }
+    }
+
+    /// 收藏版先推后拉：本地记录逐条与镜像比对——镜像没有、或本地更新
+    /// （bookmarkedAt 更大）时入队；相等即已同步，不重复发。
+    private func pushThenPullBookmarks(_ local: [BearyBookmarkSyncRecord]) async throws {
+        try await ensureEngine()
+        try await pullLatest()
+        for bookmark in local {
+            guard let ckRecord = bookmarkRecord(for: bookmark) else { continue }
+            enqueueSave(ckRecord)
+        }
+        try await sendPending()
+        try await pullLatest()
+    }
+
+    /// 建待发收藏记录：镜像里有就地改（带 server change token），
+    /// 没有才新建；本地不比镜像新时返回 nil（不用发）。
+    private func bookmarkRecord(for bookmark: BearyBookmarkSyncRecord) -> CKRecord? {
+        if let existing = stateLock.withLock({ bookmarkMirror[bookmark.entryId] }) {
+            let remoteTime = (existing["bookmarkedAt"] as? NSNumber)?.int64Value ?? 0
+            let remoteDeleted = (existing["deleted"] as? NSNumber)?.int64Value ?? 0
+            if bookmark.bookmarkedAt < remoteTime { return nil }
+            if bookmark.bookmarkedAt == remoteTime && bookmark.deleted == Int(remoteDeleted) { return nil }
+            BearyCloudKitRecord.update(existing, with: bookmark)
+            return existing
+        }
+        return BearyCloudKitRecord.record(forBookmark: bookmark)
     }
 }
 
@@ -924,12 +979,18 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         case .fetchedRecordZoneChanges(let changes):
             stateLock.withLock {
                 for modification in changes.modifications {
-                    guard let entryId = entryId(from: modification.record.recordID) else { continue }
-                    mirror[entryId] = modification.record
+                    if let entryId = entryId(from: modification.record.recordID) {
+                        mirror[entryId] = modification.record
+                    } else if let bookmarkId = bookmarkId(from: modification.record.recordID) {
+                        bookmarkMirror[bookmarkId] = modification.record
+                    }
                 }
                 for deletion in changes.deletions {
-                    guard let entryId = entryId(from: deletion.recordID) else { continue }
-                    mirror.removeValue(forKey: entryId)
+                    if let entryId = entryId(from: deletion.recordID) {
+                        mirror.removeValue(forKey: entryId)
+                    } else if let bookmarkId = bookmarkId(from: deletion.recordID) {
+                        bookmarkMirror.removeValue(forKey: bookmarkId)
+                    }
                 }
             }
         case .sentRecordZoneChanges(let sent):
@@ -937,12 +998,16 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                 for record in sent.savedRecords {
                     if let entryId = entryId(from: record.recordID) {
                         mirror[entryId] = record
+                    } else if let bookmarkId = bookmarkId(from: record.recordID) {
+                        bookmarkMirror[bookmarkId] = record
                     }
                     pendingSaves.removeValue(forKey: record.recordID)
                 }
                 for recordID in sent.deletedRecordIDs {
                     if let entryId = entryId(from: recordID) {
                         mirror.removeValue(forKey: entryId)
+                    } else if let bookmarkId = bookmarkId(from: recordID) {
+                        bookmarkMirror.removeValue(forKey: bookmarkId)
                     }
                     pendingDeletes.remove(recordID)
                 }

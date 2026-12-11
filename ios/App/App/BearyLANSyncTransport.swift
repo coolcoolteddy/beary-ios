@@ -167,6 +167,26 @@ extension BearyLANSync {
         }
     }
 
+
+    func syncBookmarks(_ local: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        guard let dicts = BearyLANJSON.array(from: local) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncBookmarks local records do not encode")))))
+            return
+        }
+        sendRequest(op: Self.opSyncBookmarks, payload: ["bookmarks": dicts]) { result in
+            switch result {
+            case .success(let reply):
+                guard let list = reply.decodePayload(BearyBookmarkSyncList.self) else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncBookmarks reply does not decode")))))
+                    return
+                }
+                completion(.success(list.bookmarks))
+            case .failure(let error):
+                completion(.failure(error))
+            }
+        }
+    }
+
     @discardableResult
     func uploadImage(
         dataUrl: String, width: Int, height: Int, thumbDataUrl: String?,

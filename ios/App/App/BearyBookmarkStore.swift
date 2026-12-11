@@ -6,7 +6,11 @@ import UIKit
 // 存储：纯本地 UserDefaults，按账号分桶（key beary.v2.bookmarks.<accountId>，
 // 未登录游客用 -1 桶，与 BearyEntrySyncStore.accountDir(-1) 游客桶一致）；
 // 值 [entryId: bookmarkedAt 毫秒]，收藏列表按收藏时间倒序排。
-// 不走服务端、不进 iCloud 同步；服务端无 bookmarkedByMe 字段。
+// 不走服务端；随 iCloud 与局域网同步（同步状态在 BearyBookmarkSyncStore，
+// 见 BearySyncTransport.swift——测试 target 编 BearyEntrySync／BearyLANSync
+// 但不编本文件，同步读写须走双 target 可见的符号）。
+// 只留本机的日记不产生同步内容——其收藏不出本机；暗格的日记正常同步
+// （收藏记录只含 entryId＋时间，不含日记内容）。
 // 变更发 .bearyBookmarksChanged 通知，收藏列表据此重读。
 
 enum BearyBookmarkStore {
@@ -17,13 +21,12 @@ enum BearyBookmarkStore {
     }
 
     private static func key(accountId: Int) -> String {
-        "beary.v2.bookmarks.\(accountId)"
+        BearyBookmarkSyncStore.key(accountId: accountId)
     }
 
     /// 该账号的收藏表（entryId -> 收藏时间毫秒）。
     static func bookmarks(accountId: Int? = nil) -> [String: Int] {
-        let id = accountId ?? Self.accountId
-        return UserDefaults.standard.dictionary(forKey: key(accountId: id)) as? [String: Int] ?? [:]
+        BearyBookmarkSyncStore.bookmarks(accountId: accountId ?? Self.accountId)
     }
 
     static func isBookmarked(entryId: String, accountId: Int? = nil) -> Bool {
@@ -32,20 +35,12 @@ enum BearyBookmarkStore {
     }
 
     /// 切收藏态（已收藏则取消，未收藏则收藏），返回切后是否已收藏。
+    /// 取消时在墓碑表记一条（取消时间毫秒）：对端若还留着旧的收藏，
+    /// 墓碑的 LWW 能把它压下去；重新收藏时清墓碑。
     @discardableResult
     static func toggle(entryId: String, accountId: Int? = nil) -> Bool {
         guard !entryId.isEmpty else { return false }
-        let id = accountId ?? Self.accountId
-        var table = bookmarks(accountId: id)
-        let bookmarked: Bool
-        if table[entryId] != nil {
-            table.removeValue(forKey: entryId)
-            bookmarked = false
-        } else {
-            table[entryId] = Int(Date().timeIntervalSince1970 * 1000)
-            bookmarked = true
-        }
-        UserDefaults.standard.set(table, forKey: key(accountId: id))
+        let bookmarked = BearyBookmarkSyncStore.toggle(entryId: entryId, accountId: accountId ?? Self.accountId)
         NotificationCenter.default.post(name: .bearyBookmarksChanged, object: nil)
         return bookmarked
     }

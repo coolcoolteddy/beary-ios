@@ -313,6 +313,80 @@ final class BearyCloudKitMappingTests: XCTestCase {
         XCTAssertNil(BearyCloudKitRecord.setting(from: record))
     }
 
+    // MARK: - Bookmark
+
+    func testBookmarkRoundTrip() {
+        let bookmark = BearyBookmarkSyncRecord(entryId: "e1", bookmarkedAt: 1735689600000, deleted: 0)
+        let record = BearyCloudKitRecord.record(forBookmark: bookmark)
+        XCTAssertNotNil(record)
+        XCTAssertEqual(record?.recordType, "Bookmark")
+        XCTAssertEqual(record?.recordID.recordName, "bookmark-e1")
+        XCTAssertEqual(record?.recordID.zoneID, BearyCloudKitRecord.zoneID())
+        XCTAssertEqual(BearyCloudKitRecord.bookmark(from: record!), bookmark)
+    }
+
+    func testBookmarkTombstoneRoundTrip() {
+        let tombstone = BearyBookmarkSyncRecord(entryId: "e2", bookmarkedAt: 1735689601000, deleted: 1)
+        let record = BearyCloudKitRecord.record(forBookmark: tombstone)
+        XCTAssertEqual(BearyCloudKitRecord.bookmark(from: record!), tombstone)
+    }
+
+    func testBookmarkUpdateInPlaceRewritesFields() {
+        let live = BearyBookmarkSyncRecord(entryId: "e3", bookmarkedAt: 1735689600000, deleted: 0)
+        let record = BearyCloudKitRecord.record(forBookmark: live)!
+        let tombstone = BearyBookmarkSyncRecord(entryId: "e3", bookmarkedAt: 1735689602000, deleted: 1)
+        BearyCloudKitRecord.update(record, with: tombstone)
+        XCTAssertEqual(record.recordID.recordName, "bookmark-e3")
+        XCTAssertEqual(BearyCloudKitRecord.bookmark(from: record), tombstone)
+    }
+
+    func testBookmarkFromRecordMissingFieldReturnsNil() {
+        let record = CKRecord(recordType: "Bookmark", recordID: CKRecord.ID(recordName: "bookmark-e4"))
+        record["entryId"] = "e4" as CKRecordValue
+        XCTAssertNil(BearyCloudKitRecord.bookmark(from: record))
+    }
+
+    func testBookmarkFromWrongRecordTypeReturnsNil() {
+        let record = CKRecord(recordType: "DiaryEntry", recordID: CKRecord.ID(recordName: "entry-e5"))
+        record["entryId"] = "e5" as CKRecordValue
+        record["bookmarkedAt"] = 1735689600000 as CKRecordValue
+        XCTAssertNil(BearyCloudKitRecord.bookmark(from: record))
+    }
+
+    func testBookmarkRecordForEmptyEntryIdReturnsNil() {
+        XCTAssertNil(BearyCloudKitRecord.record(forBookmark: BearyBookmarkSyncRecord(entryId: "", bookmarkedAt: 1, deleted: 0)))
+    }
+
+    // MARK: - Bookmark merge (LWW)
+
+    func testBookmarkMergeLastWriterWins() {
+        let local = [BearyBookmarkSyncRecord(entryId: "e1", bookmarkedAt: 100, deleted: 0)]
+        let remote = [BearyBookmarkSyncRecord(entryId: "e1", bookmarkedAt: 200, deleted: 1)]
+        let merged = BearyBookmarkSyncRecord.merge(local: local, remote: remote)
+        XCTAssertEqual(merged, remote)
+    }
+
+    func testBookmarkMergeKeepsLocalWhenNewer() {
+        let local = [BearyBookmarkSyncRecord(entryId: "e1", bookmarkedAt: 300, deleted: 1)]
+        let remote = [BearyBookmarkSyncRecord(entryId: "e1", bookmarkedAt: 200, deleted: 0)]
+        let merged = BearyBookmarkSyncRecord.merge(local: local, remote: remote)
+        XCTAssertEqual(merged, local)
+    }
+
+    func testBookmarkMergeTombstoneBeatsLiveOnTie() {
+        let local = [BearyBookmarkSyncRecord(entryId: "e1", bookmarkedAt: 100, deleted: 0)]
+        let remote = [BearyBookmarkSyncRecord(entryId: "e1", bookmarkedAt: 100, deleted: 1)]
+        let merged = BearyBookmarkSyncRecord.merge(local: local, remote: remote)
+        XCTAssertEqual(merged, remote)
+    }
+
+    func testBookmarkMergeUnionsDisjointSets() {
+        let local = [BearyBookmarkSyncRecord(entryId: "e1", bookmarkedAt: 100, deleted: 0)]
+        let remote = [BearyBookmarkSyncRecord(entryId: "e2", bookmarkedAt: 200, deleted: 1)]
+        let merged = BearyBookmarkSyncRecord.merge(local: local, remote: remote)
+        XCTAssertEqual(Set(merged.map { $0.entryId }), ["e1", "e2"])
+    }
+
     // MARK: - Routing
 
     func testSelectTransportKindPrefersICloudThenLANThenLocal() {
