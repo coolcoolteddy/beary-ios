@@ -21,7 +21,7 @@ jobs:
   # 但占槽减半。测试命令与原 test job 一字不动，只是不再另起一个 job。
   build-test:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
@@ -60,7 +60,7 @@ jobs:
   # build-test；Release 打包出问题最晚第二天定时跑才发现，发版前务必手动打一次确认。
   sideload:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
@@ -125,7 +125,7 @@ jobs:
   # 合入后在主线看；PR 不跑、不卡合入。独立 job，与 build-test 并行。
   screenshot-tests:
     if: github.event_name == 'push'
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
