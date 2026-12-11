@@ -393,13 +393,12 @@ final class BearyPublishCenter {
             }
             // 两阶段上传（2026-11-29 Li 定）：原图档的图先发压缩版、发布立刻
             // 成功，原图在发布成功后后台补传、换 key（见 succeed 后的
-            // startOriginalSwap）。模式为原图且 .orig 可用（在盘、≤5MB、剥 GPS、
-            // 格式在集内、有尺寸，与旧原图路同口径）时先把它暂存一份到 tmp
+            // startOriginalSwap）。模式为原图且 .orig 可用（在盘、剥 GPS、
+            // 格式在集内、有尺寸；2026-12-11 Li 定：原图不限大小）时先把它暂存一份到 tmp
             //（succeed 的清稿会删原 .orig），记入本张的待补传；任一步失败
             // 沿用旧回落：只发压缩，不补传。
             if image.uploadMode == .original, let originalFile = image.originalFile,
                let rawData = BearyDraftImageStore.originalData(for: originalFile),
-               rawData.count <= 5 * 1024 * 1024,
                let strippedData = BearyImagePrep.strippedGPSData(rawData),
                let detectedMime = BearyImagePrep.mimeType(of: strippedData),
                BearyImagePrep.originalUploadMimeTypes.contains(detectedMime),
@@ -886,7 +885,6 @@ final class BearyPublishCenter {
                 return
             }
             guard let rawData = try? Data(contentsOf: stagedURL),
-                  rawData.count <= 5 * 1024 * 1024,
                   let stripped = BearyImagePrep.strippedGPSData(rawData),
                   let mime = BearyImagePrep.mimeType(of: stripped),
                   BearyImagePrep.originalUploadMimeTypes.contains(mime),
