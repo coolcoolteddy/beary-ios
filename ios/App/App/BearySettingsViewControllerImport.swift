@@ -5,6 +5,9 @@ import UniformTypeIdentifiers
 // 确认后后台串行导入。只写本地落盘，不走登录、不走服务端；游客读 -1 号桶
 // （与 Markdown 导出同口径）。认不出时先试 AI 识别，失败或置信度低时
 // 回落手动对字段页（PR-B）；AI 只做映射建议，导入只在用户确认之后开始。
+// 纯文本（.md，如一叶日记）走脱敏切篇：本地脱敏后调 segment 模式，
+// 按回的行号去本地原文建篇（本文件 analyzeThenSegment），切篇不可用时
+// 同样回落手动对字段页——手动页的角色对应的是行种类，日期行即分界。
 
 extension BearySettingsViewController {
 
@@ -34,8 +37,9 @@ extension BearySettingsViewController {
     }
 
     /// 选完文件：后台解析；认出了进预览页等用户确认（确认前不写盘）；
-    /// 没认出、但结构可辨（CSV 列／JSON 键）时先试 AI 识别，失败回落手动；
-    /// 连结构都没有只 toast、不进预览页。
+    /// 没认出、但结构可辨（CSV 列／JSON 键／纯文本行）时先试 AI 识别，
+    /// 失败回落手动；连结构都没有只 toast、不进预览页。
+    /// 纯文本走脱敏切篇（analyzeThenSegment），CSV/JSON 走字段映射（analyzeThenMap）。
     private func handleDiaryImportPicked(url: URL) {
         isDiaryImporting = true
         diaryImportButton.isEnabled = false
@@ -58,7 +62,11 @@ extension BearySettingsViewController {
                     self.showToast(message: NSLocalizedString("settings.import.empty", comment: ""))
                     return
                 }
-                self.analyzeThenMap(structure: structure, accountId: accountId)
+                if structure.textLines != nil {
+                    self.analyzeThenSegment(structure: structure, accountId: accountId)
+                } else {
+                    self.analyzeThenMap(structure: structure, accountId: accountId)
+                }
             }
         }
     }
@@ -99,6 +107,67 @@ extension BearySettingsViewController {
                     self.presentManualMapping(
                         structure: structure, suggestion: nil,
                         noteKey: nil, accountId: accountId)
+                case .failure(let failure):
+                    let noteKey: String? = {
+                        switch failure {
+                        case .unavailable, .modelError, .network:
+                            return "settings.import.ai_unavailable"
+                        case .rateLimited:
+                            return "settings.import.ai_rate_limited"
+                        default:
+                            return nil
+                        }
+                    }()
+                    self.presentManualMapping(
+                        structure: structure, suggestion: nil,
+                        noteKey: noteKey, accountId: accountId)
+                }
+            }
+        }
+    }
+
+    /// 纯文本（.md）认不出时：本地脱敏后调 segment 模式切篇；切篇可用
+    /// 且置信度够时，按回的行号去本地原文建篇，建出篇来进预览页等用户
+    /// 确认（预览里看到的是本地原文，不是 AI 回的内容）；切篇一篇都建
+    /// 不出来、低置信度、或 AI 不可用／限流／断网时，回落手动对字段页
+    /// （roles 可预填 segment 的映射建议，日期行即分界）。绝不编造日期。
+    private func analyzeThenSegment(structure: BearyDiaryImport.UnrecognizedStructure, accountId: Int) {
+        guard let textLines = structure.textLines else {
+            presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
+            return
+        }
+        setDiaryImportProgress(NSLocalizedString("settings.import.ai_analyzing", comment: ""))
+        let desensitized = BearyDiaryImportDesensitize.desensitize(lines: textLines)
+        BearyDiaryImportAnalyze.segment(
+            fileKind: structure.fileKind,
+            structure: desensitized.structure,
+            samples: desensitized.samples
+        ) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch result {
+                case .success(let segment)
+                    where segment.isUsable && segment.mapping.confidence >= BearyDiaryImportAnalyze.lowConfidenceThreshold:
+                    let built = BearyDiaryImport.buildEntriesFromSegments(
+                        lines: textLines, segments: segment.entries,
+                        mapping: segment.mapping, visibleLineCount: desensitized.sentLines.count)
+                    if built.entries.isEmpty {
+                        self.presentManualMapping(
+                            structure: structure, suggestion: segment.mapping.fieldMapping,
+                            noteKey: "settings.import.ai_suggestion", accountId: accountId)
+                    } else {
+                        let result = BearyDiaryImport.ParseResult(
+                            kind: .generic, entries: built.entries,
+                            skippedEntries: built.skipped, skippedMedia: 0)
+                        self.presentImportPreview(result: result, accountId: accountId)
+                    }
+                case .success(let segment):
+                    let suggestion = segment.mapping.confidence >= BearyDiaryImportAnalyze.lowConfidenceThreshold
+                        ? segment.mapping.fieldMapping : nil
+                    self.presentManualMapping(
+                        structure: structure, suggestion: suggestion,
+                        noteKey: suggestion == nil ? nil : "settings.import.ai_suggestion",
+                        accountId: accountId)
                 case .failure(let failure):
                     let noteKey: String? = {
                         switch failure {

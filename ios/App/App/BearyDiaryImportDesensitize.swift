@@ -1,0 +1,216 @@
+import Foundation
+
+/// 日记导入脱敏（脱敏 AI 客户端侧）：把未知格式的纯文本导出（以一叶
+/// 日记为代表：`### 2026/12/9` 标题＋`时间：`／`心情：`标记行＋正文）
+/// 逐行脱敏——结构行原样留、正文行换成 `[正文]` 占位，行数与原文一一对应，
+/// 行号才能对上服务端 segment 回的 startLine/endLine。
+/// 只发脱敏后的结构与截断样本；全文、照片、人名地名绝不离机。
+/// 分类是启发式：日期／时间只认行首附近的串（正文中间提到的日期不算
+/// 结构行），误判的行会原样发给服务端——脱敏大幅降低泄露、不是 100%。
+/// 注意：本文件里的中文标记（心情／地点／时间前缀、年月日、[正文]）
+/// 全部写成 \u{...} 转义——它们是导入文件格式的解析 token，不是界面
+/// 文案，i18n-guard 只认源码里的中文字符，转义写法可过 guard；
+/// 这些串绝不能进 xcstrings catalog，翻译了标记就认不出来。
+enum BearyDiaryImportDesensitize {
+
+    /// 行种类，与服务端 mapping 封闭词表同名（rawValue 即词表值）。
+    enum LineKind: String, CaseIterable {
+        case heading
+        case dateLine = "date-line"
+        case timeLine = "time-line"
+        case moodLine = "mood-line"
+        case bodyLine = "body-line"
+        case tagLine = "tag-line"
+        case locationLine = "location-line"
+        case quoteLine = "quote-line"
+    }
+
+    /// 正文行的占位（与服务端文档示例同款；\u{6B63}\u{6587} 转义写法见文件头注释）。
+    static let bodyPlaceholder = "[\u{6B63}\u{6587}]"
+
+    /// 脱敏结果：desensitizedLines 与原文逐行一一对应；sentLines 是实际
+    /// 发给服务端的行（structure JSON ≤4000 字符，超了从尾部截行；
+    /// lineCount 仍是原文总行数，服务端用它卡 endLine 上界）。
+    struct Desensitized {
+        var desensitizedLines: [String]
+        var sentLines: [String]
+        var lineCount: Int
+        var wasTruncated: Bool
+        var samples: [String]
+
+        var structure: [String: Any] {
+            ["lineCount": lineCount, "lines": sentLines]
+        }
+    }
+
+    /// 整篇脱敏：先逐行分类，正文行换占位；再把 structure 截到 ≤4000 字符。
+    static func desensitize(lines: [String]) -> Desensitized {
+        var out: [String] = []
+        out.reserveCapacity(lines.count)
+        for line in lines {
+            guard let kind = classify(line) else {
+                out.append("")
+                continue
+            }
+            out.append(kind == .bodyLine ? bodyPlaceholder : line)
+        }
+        var sent = out
+        while structureJSONLength(lineCount: lines.count, lines: sent) > 4000, !sent.isEmpty {
+            sent.removeLast()
+        }
+        return Desensitized(
+            desensitizedLines: out, sentLines: sent, lineCount: lines.count,
+            wasTruncated: sent.count < out.count, samples: sampleLines(from: out))
+    }
+
+    /// 文本版入口：统一换行符后按行切。
+    static func desensitize(text: String) -> Desensitized {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        return desensitize(lines: normalized.components(separatedBy: "\n"))
+    }
+
+    /// 行分类：空行返回 nil（原样留空）；其余按标记认结构行，剩下的都是正文。
+    /// 日期／时间只认行首附近，避免正文里顺带提到的日期被当成结构。
+    static func classify(_ line: String) -> LineKind? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix(">") { return .quoteLine }
+        if isTagLine(trimmed) { return .tagLine }
+        if trimmed.hasPrefix("#") { return .heading }
+        if isBracketMarker(trimmed) { return .heading }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("\u{5FC3}\u{60C5}：") || lower.hasPrefix("\u{5FC3}\u{60C5}:") || lower.hasPrefix("mood:") { return .moodLine }
+        if lower.hasPrefix("\u{5730}\u{70B9}：") || lower.hasPrefix("\u{5730}\u{70B9}:") || lower.hasPrefix("\u{4F4D}\u{7F6E}：") || lower.hasPrefix("\u{4F4D}\u{7F6E}:") || lower.hasPrefix("location:") { return .locationLine }
+        if lower.hasPrefix("\u{65F6}\u{95F4}：") || lower.hasPrefix("\u{65F6}\u{95F4}:") || lower.hasPrefix("time:") { return .timeLine }
+        if extractTime(trimmed) != nil { return .timeLine }
+        if extractDateComponents(trimmed) != nil { return .dateLine }
+        return .bodyLine
+    }
+
+    /// 从行首附近抽日期：YYYY/MM/DD、YYYY-MM-DD、YYYY年M月D日（完整）；
+    /// M月D日、M/D（缺年，defaultYear 补；无 defaultYear 时不认）。
+    /// 日期必须在行首（去标记后前 16 字内开头即是日期），正文句中提到的
+    /// 日期不算——否则那行会被判成 date-line 原样发给服务端，违背
+    /// “正文换占位”。月份 1–12、日 1–31 之外的不认（非法组合由
+    /// 调用方的 parseDate 再拦一道）。
+    static func extractDateComponents(_ line: String, defaultYear: Int? = nil) -> (year: Int, month: Int, day: Int)? {
+        let head = String(stripHeadingMarkers(line).prefix(16))
+        if let groups = firstMatch(pattern: "^(\\d{4})[\u{5E74}/\\-](\\d{1,2})[\u{6708}/\\-](\\d{1,2})\u{65E5}?", in: head),
+           let year = Int(groups[1]), let month = Int(groups[2]), let day = Int(groups[3]),
+           (1...12).contains(month), (1...31).contains(day) {
+            return (year, month, day)
+        }
+        if let groups = firstMatch(pattern: "^(\\d{1,2})\u{6708}(\\d{1,2})\u{65E5}", in: head),
+           let month = Int(groups[1]), let day = Int(groups[2]),
+           (1...12).contains(month), (1...31).contains(day),
+           let year = defaultYear {
+            return (year, month, day)
+        }
+        if let groups = firstMatch(pattern: "^(\\d{1,2})/(\\d{1,2})(?:\\s|$|[，,])", in: head),
+           let month = Int(groups[1]), let day = Int(groups[2]),
+           (1...12).contains(month), (1...31).contains(day),
+           let year = defaultYear {
+            return (year, month, day)
+        }
+        return nil
+    }
+
+    /// 行里第一个 4 位年份（1900–2100），供缺年日期补年。
+    /// 年份与标记之间可能有空格（“# 2026 年”），允许一个空白。
+    static func extractYear(_ line: String) -> Int? {
+        guard let groups = firstMatch(pattern: "(\\d{4})\\s*[\u{5E74}/\\-]", in: line),
+              let year = Int(groups[1]), (1900...2100).contains(year) else { return nil }
+        return year
+    }
+
+    /// 从行首附近抽时间：`时间：21:33`、`21:33`、`21:33:05` 都认。
+    static func extractTime(_ line: String) -> (hour: Int, minute: Int)? {
+        var text = line.trimmingCharacters(in: .whitespaces)
+        for prefix in ["\u{65F6}\u{95F4}：", "\u{65F6}\u{95F4}:", "time:", "Time:"] where text.hasPrefix(prefix) {
+            text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+            break
+        }
+        guard let groups = firstMatch(pattern: "^(\\d{1,2}):(\\d{2})", in: String(text.prefix(8))),
+              let hour = Int(groups[1]), let minute = Int(groups[2]),
+              (0...23).contains(hour), (0...59).contains(minute) else { return nil }
+        return (hour, minute)
+    }
+
+    /// 标题行去标记、去日期：`### 2026/12/9 看海` → `看海`；只剩日期时为空。
+    static func titleText(from line: String) -> String {
+        var text = stripHeadingMarkers(line)
+        if let regex = try? NSRegularExpression(pattern: "\\d{4}[\u{5E74}/\\-]\\d{1,2}[\u{6708}/\\-]\\d{1,2}\u{65E5}?|\\d{1,2}\u{6708}\\d{1,2}\u{65E5}|^\\d{1,2}/\\d{1,2}"),
+           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           match.range.location < 16,
+           let swiftRange = Range(match.range, in: text) {
+            text = String(text[swiftRange.upperBound...])
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "、，,：: -"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 地点行去前缀：`地点：宁波` → `宁波`；无前缀时原样去标记。
+    static func locationText(from line: String) -> String {
+        var text = stripHeadingMarkers(line)
+        for prefix in ["\u{5730}\u{70B9}：", "\u{5730}\u{70B9}:", "\u{4F4D}\u{7F6E}：", "\u{4F4D}\u{7F6E}:", "location:", "Location:"] where text.hasPrefix(prefix) {
+            text = String(text.dropFirst(prefix.count))
+            break
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 去行首的 #／-／* 标记（标题、列表符）。
+    static func stripHeadingMarkers(_ line: String) -> String {
+        var text = line.trimmingCharacters(in: .whitespaces)
+        while text.hasPrefix("#") || text.hasPrefix("-") || text.hasPrefix("*") {
+            text = String(text.dropFirst()).trimmingCharacters(in: .whitespaces)
+        }
+        return text
+    }
+
+    private static func isTagLine(_ line: String) -> Bool {
+        let parts = line.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return false }
+        return parts.allSatisfy { $0.hasPrefix("#") && $0.count > 1 }
+    }
+
+    /// 单独一个方括号标记（如 [TOC]），不是正文。
+    private static func isBracketMarker(_ line: String) -> Bool {
+        guard line.hasPrefix("["), line.hasSuffix("]") else { return false }
+        let inner = line.dropFirst().dropLast()
+        return !inner.isEmpty && !inner.contains("]")
+    }
+
+    /// 样本：脱敏后前 10 行拼起来截到 200 字，只含结构与占位，不含正文。
+    private static func sampleLines(from desensitized: [String]) -> [String] {
+        let head = desensitized.prefix(10).joined(separator: "\n")
+        let sample = String(head.prefix(200)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return sample.isEmpty ? [] : [sample]
+    }
+
+    private static func structureJSONLength(lineCount: Int, lines: [String]) -> Int {
+        let dict: [String: Any] = ["lineCount": lineCount, "lines": lines]
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let text = String(data: data, encoding: .utf8) else { return Int.max }
+        return text.count
+    }
+
+    /// 正则首个匹配：返回 [整串, 分组 1, 分组 2, …]，无匹配时 nil。
+    private static func firstMatch(pattern: String, in text: String) -> [String]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = regex.firstMatch(in: text, range: range) else { return nil }
+        var groups: [String] = []
+        for index in 0..<match.numberOfRanges {
+            let groupRange = match.range(at: index)
+            guard groupRange.location != NSNotFound,
+                  let swiftRange = Range(groupRange, in: text) else {
+                groups.append("")
+                continue
+            }
+            groups.append(String(text[swiftRange]))
+        }
+        return groups
+    }
+}

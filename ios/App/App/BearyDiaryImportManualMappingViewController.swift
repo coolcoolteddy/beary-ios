@@ -286,8 +286,10 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             message: nil,
             preferredStyle: .actionSheet)
         // 已被别的行占用的字段不再列出，避免同一列对应两个角色。
+        // 文本结构例外：一个行种类可同时承担两个角色（标题行既是日期
+        // 又是标题），这类结构不隐藏已被占用的字段。
         let taken = Set(selections.compactMap { $0.key == role ? nil : $0.value })
-        for field in structure.fields where field == selections[role] || !taken.contains(field) {
+        for field in structure.fields where field == selections[role] || structure.allowsSharedFields || !taken.contains(field) {
             sheet.addAction(UIAlertAction(title: field, style: .default) { [weak self] _ in
                 self?.selections[role] = field
                 self?.refreshRows()
