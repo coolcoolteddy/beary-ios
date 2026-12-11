@@ -2,9 +2,10 @@ import StoreKit
 import UIKit
 
 // ===== Plus 开通页（StoreKit 2 内购已接通）=====
-// 口径（2026-11-25 Li 定现在做）：三档套餐（包月／包年／永久）→
-// 点 CTA 走系统支付 → 服务端 POST /api/account/plus-verify 验单
-// 通过才解锁（BearyPlusStore）。价格与周期取自 StoreKit 商品、显示在页上，
+// 口径（RevenueCat 全替，2026-12-11 Li 定）：三档套餐（包月／包年／永久）→
+// 点 CTA 走 RevenueCat 购买 → SDK 直接结算、权益经 CustomerInfo 更新
+// （BearyRevenueCat；服务端 webhook 同步 plus_until 作兜底）。价格与周期
+// 取自 StoreKit 商品、显示在页上，
 // 订阅档另有一句自动续费说明（2026-11-29 上架合规 H5，覆盖“价格只在系统
 // 支付页出现”旧口径；Li 定审核要求优先、按审计修）。
 // A 方向重做（2026-11-29，按修正预览一比一）：皇冠 hero＋三张套餐卡并排
@@ -375,7 +376,7 @@ final class BearyPlusPageViewController: UIViewController {
             let selected = plan == selectedPlan
             card.layer.borderColor = selected ? BearyColors.ink.cgColor : BearyColors.line.cgColor
             card.layer.borderWidth = selected ? 1.5 : 1
-            if plan == .lifetime, let product = BearyPlusStore.shared.product(for: .lifetime) {
+            if plan == .lifetime, let product = BearyRevenueCat.shared.product(for: .lifetime) {
                 updateLifetimeSub(product: product)
             } else {
                 subLabel.textColor = selected ? BearyColors.deepOrangeText : BearyColors.gray
@@ -440,7 +441,7 @@ final class BearyPlusPageViewController: UIViewController {
         guard !planCardButtons.isEmpty else { return }
         for plan in BearyPlusProduct.allCases {
             guard let priceLabel = planCardPriceLabels[plan], let subLabel = planCardSubLabels[plan] else { continue }
-            guard let product = BearyPlusStore.shared.product(for: plan) else {
+            guard let product = BearyRevenueCat.shared.product(for: plan) else {
                 priceLabel.attributedText = nil
                 subLabel.text = nil
                 continue
@@ -468,7 +469,7 @@ final class BearyPlusPageViewController: UIViewController {
     /// 商品未拉到时先留取消提示（与旧版初始态一致）。
     private func updatePriceNote() {
         let cancelNote = NSLocalizedString("plus.cancel_note", comment: "")
-        guard !isPlusValue, let product = BearyPlusStore.shared.product(for: selectedPlan) else {
+        guard !isPlusValue, let product = BearyRevenueCat.shared.product(for: selectedPlan) else {
             priceNoteLabel.text = cancelNote
             return
         }
@@ -1110,7 +1111,7 @@ final class BearyPlusPageViewController: UIViewController {
         let isMonthly = currentSubscriptionPlan == .monthly
         rowView.isHidden = !isMonthly
         guard isMonthly, let priceLabel = upgradePriceLabel else { return }
-        if let product = BearyPlusStore.shared.product(for: .yearly) {
+        if let product = BearyRevenueCat.shared.product(for: .yearly) {
             if let intro = product.subscription?.introductoryOffer {
                 priceLabel.text = String(format: NSLocalizedString("plus.upgrade.first_year", comment: ""), intro.displayPrice)
             } else {
@@ -1119,21 +1120,13 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
-    /// 当前订阅档（Transaction.currentEntitlements）：包月才显升级行；
-    /// 包年／永久／无交易（免费期、邀请赠送）不显。包月与包年同时在期时
-    /// 以包年为准（已升级的用户不该再看到升级行）。
+    /// 当前订阅档（RevenueCat Plus 权益对应的商品）：包月才显升级行；
+    /// 包年／永久／无权益（免费期、邀请赠送）不显。
     private func refreshCurrentSubscription() {
         Task { [weak self] in
-            var plans: [BearyPlusProduct] = []
-            for await result in Transaction.currentEntitlements {
-                guard case .verified(let transaction) = result else { continue }
-                if let plan = BearyPlusProduct.allCases.first(where: { $0.productID == transaction.productID }), plan != .lifetime {
-                    plans.append(plan)
-                }
-            }
-            let found: BearyPlusProduct? = plans.contains(.yearly) ? .yearly : plans.first
+            let plan = await BearyRevenueCat.shared.fetchCurrentPlan()
             await MainActor.run { [weak self] in
-                self?.currentSubscriptionPlan = found
+                self?.currentSubscriptionPlan = plan
                 self?.renderUpgradeRow()
             }
         }
@@ -1144,11 +1137,11 @@ final class BearyPlusPageViewController: UIViewController {
         // 现有包月用户换档拿不到 intro offer，实际扣费以系统支付页为准，
         // 待服务端 promo offer 签名接上）。
         guard !isPurchasing, currentSubscriptionPlan == .monthly else { return }
-        guard let product = BearyPlusStore.shared.product(for: .yearly) else {
+        guard let product = BearyRevenueCat.shared.product(for: .yearly) else {
             // 商品还没拉到：先拉一次，拉到再买；拉不到给明确反馈，不静默。
             isPurchasing = true
             applyMainButtonState()
-            BearyPlusStore.shared.loadProducts { [weak self] result in
+            BearyRevenueCat.shared.loadProducts { [weak self] result in
                 guard let self = self else { return }
                 self.isPurchasing = false
                 self.applyMainButtonState()
@@ -1302,7 +1295,7 @@ final class BearyPlusPageViewController: UIViewController {
     /// 拉到后刷新套餐卡价格、CTA 价格行与升级行价格（复用本页已有的商品
     /// 加载路径，不另起一套）。
     private func preloadProducts() {
-        BearyPlusStore.shared.loadProducts { [weak self] _ in
+        BearyRevenueCat.shared.loadProducts { [weak self] _ in
             self?.updatePlanCards()
             self?.updatePriceNote()
             self?.renderUpgradeRow()
@@ -1311,11 +1304,11 @@ final class BearyPlusPageViewController: UIViewController {
 
     @objc private func purchaseButtonTapped() {
         guard !isPurchasing, !isPlusValue else { return }
-        guard let product = BearyPlusStore.shared.product(for: selectedPlan) else {
+        guard let product = BearyRevenueCat.shared.product(for: selectedPlan) else {
             // 商品还没拉到：先拉一次，拉到再买；拉不到给明确反馈，不静默。
             isPurchasing = true
             applyMainButtonState()
-            BearyPlusStore.shared.loadProducts { [weak self] result in
+            BearyRevenueCat.shared.loadProducts { [weak self] result in
                 guard let self = self else { return }
                 self.isPurchasing = false
                 self.applyMainButtonState()
@@ -1338,7 +1331,7 @@ final class BearyPlusPageViewController: UIViewController {
     private func startPurchase(_ product: Product) {
         isPurchasing = true
         applyMainButtonState()
-        BearyPlusStore.shared.purchase(product) { [weak self] result in
+        BearyRevenueCat.shared.purchase(product) { [weak self] result in
             guard let self = self else { return }
             self.isPurchasing = false
             switch result {
@@ -1373,7 +1366,7 @@ final class BearyPlusPageViewController: UIViewController {
     @objc private func restoreButtonTapped() {
         guard !isRestoring, !isPlusValue else { return }
         isRestoring = true
-        BearyPlusStore.shared.restorePurchases { [weak self] result in
+        BearyRevenueCat.shared.restorePurchases { [weak self] result in
             guard let self = self else { return }
             self.isRestoring = false
             switch result {

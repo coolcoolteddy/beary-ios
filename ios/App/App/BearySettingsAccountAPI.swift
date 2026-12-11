@@ -23,16 +23,6 @@ extension BearyAPI {
         request("/api/account/plus-detail", completion: completion)
     }
 
-    /// POST /api/account/plus-verify（内购验单，2026-11-25 Li 定现在做）：
-    /// body {jws: VerificationResult.jwsRepresentation}，服务端验 JWS 签名后发权益。
-    /// 200 回包两种：ok:true（plus／plus_until／permanent／product_id／
-    /// already_verified）与 ok:false（error 码：invalid_jws／bad_bundle／
-    /// bad_product→400；revoked／expired→200 带 ok:false）。
-    /// 服务端实现见 ~/workspace/plus-iap-server-diff/（只备 diff，不部署）。
-    func verifyPlusPurchase(jws: String, completion: @escaping (Result<BearyPlusVerifyResponse, APIError>) -> Void) {
-        request("/api/account/plus-verify", method: "POST", jsonBody: ["jws": jws], completion: completion)
-    }
-
     /// DELETE /api/account/sessions/others（退出当前设备之外的全部会话；当前会话服务端必保留）。
     func revokeOtherSessions(completion: @escaping (Result<BearyAccountOkResponse, APIError>) -> Void) {
         request("/api/account/sessions/others", method: "DELETE", completion: completion)

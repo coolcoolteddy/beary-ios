@@ -59,7 +59,13 @@ enum BearyPlusGate {
 
     /// 展示用真实 Plus（皇冠等）：未确认按 false 计；开发者模式覆盖仍走
     /// BearyDeveloperMode.effectivePlus，与旧口径一致。
+    /// 真实 Plus（RevenueCat 全替，2026-12-11 Li 定）：CustomerInfo 已同步
+    /// 过 → 以 RevenueCat plus 权益为准（服务端 webhook 同步的 plus_until
+    /// 只作兜底）；未同步过（冷启动首帧）→ 仍读 /me 三字段。
     static func isRealPlus(user: MeUser?) -> Bool {
+        if BearyRevenueCat.shared.hasSyncedEntitlement {
+            return BearyDeveloperMode.effectivePlus(BearyRevenueCat.shared.isPlusActive)
+        }
         return BearyDeveloperMode.effectivePlus(realPlusState(user: user) ?? false)
     }
 
