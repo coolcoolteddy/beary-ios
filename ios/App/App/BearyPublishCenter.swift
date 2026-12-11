@@ -124,6 +124,10 @@ struct BearyPublishJob {
     /// 第 25 轮 18 项：实况失败等“打开草稿重试”入口——编辑器已退场时由容器
     /// 打开草稿箱；nil 时失败只按 pill／toast 展示，不提供入口。
     let onOpenDraft: (() -> Void)?
+    /// 失败回调（含 401 走登录门）：速写器等交接方据此复位发布中状态、
+    /// 保留输入内容；nil 时失败只按 pill／toast 展示。var 带默认值，
+    /// 旧构造点不用改（同 sourceAlreadyPublished 口径）。
+    var onFailed: (() -> Void)? = nil
 }
 
 /// 发布进度：单调、不回退。按步骤（图片 0..<n、POST 为第 n 步）记账：
@@ -1014,6 +1018,7 @@ final class BearyPublishCenter {
         // 其反馈是登录入口本身，不另补音。
         BearyIconMotion.playDenyFeedback()
         recordFailure(runningJob, message: message)
+        runningJob.job.onFailed?()
         if runningJob.openDraftOnFailure, let openDraft = runningJob.job.onOpenDraft,
            let container = terminalToastContainer(for: runningJob) {
             // 第 25 轮 18 项：实况视频上传失败——编辑器已退场、pill 不可点，
@@ -1059,6 +1064,7 @@ final class BearyPublishCenter {
                 runningJob.pill?.dismiss()
                 currentPill = nil
             }
+            runningJob.job.onFailed?()
             runningJob.job.onRequireLogin?()
             return
         }
@@ -1125,7 +1131,8 @@ final class BearyPublishCenter {
             hostView: failed.job.hostView ?? Self.keyWindowRootView(),
             onPublished: failed.job.onPublished,
             onRequireLogin: failed.job.onRequireLogin,
-            onOpenDraft: failed.job.onOpenDraft)
+            onOpenDraft: failed.job.onOpenDraft,
+            onFailed: failed.job.onFailed)
         failedJobs.removeValue(forKey: draftId)
         clearPublishFailureMark(draftId: failed.job.snapshot.draftId, accountId: failed.job.snapshot.accountId)
         guard start(job: retryJob) else { return .alreadyRunning }
