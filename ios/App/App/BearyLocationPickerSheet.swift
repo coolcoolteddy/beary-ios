@@ -330,7 +330,8 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         }
         nearbyLoading = true
         refreshList()
-        BearyOneShotLocation.request { [weak self] result in
+        // 选地点走精确模式（2026-12-11 定位不准修）：当前位置卡片与附近排序要准。
+        BearyOneShotLocation.request(mode: .precise) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 switch result {
@@ -362,7 +363,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 guard let placemark = placemarks?.first else { return }
-                let name = BearyLocationDisplay.name(from: placemark)
+                let name = BearyLocationDisplay.nameForCurrentLocation(from: placemark)
                 let district = BearyLocationDisplay.district(from: placemark)
                 let place = DiaryLocation(name: name, district: district, latitude: coordinate.latitude, longitude: coordinate.longitude)
                 guard !place.isEmpty else { return }
