@@ -201,6 +201,10 @@ class BearyDiaryCardCell: UITableViewCell {
     var recipientRowZeroHeightConstraint: NSLayoutConstraint?
     /// 头行右缩进恒 −16；⋯ 留位走标题行末 titleMoreSpacer，不再按本人／他人改右缩进。
     var headerStackTrailingConstraint: NSLayoutConstraint?
+    /// 头行左缩进（2026-12-10 昵称行清理）：profile 钉头像右缘 +12；
+    /// feed 无头像昵称行，钉内容左缘 16（正文栈随头行左缘同移）。两条二选一激活。
+    var headerStackLeadingAvatarConstraint: NSLayoutConstraint?
+    var headerStackLeadingNoAvatarConstraint: NSLayoutConstraint?
     /// 正文栈顶：头行底 + 6（紧贴用户名下方，取规范标题→正文档 6）；
     /// 头像底约束保留但停用（见 updateDiaryStackSpacing：#1184 后正文栈左缘在名字列、
     /// 头像列下方无文字，头像底不再是下限）；两条 required ≥ 约束定下限，
@@ -1171,10 +1175,12 @@ extension BearyDiaryCardCell {
         ).height
     }
 
-    /// 卡片行高估算（首页/个人页共用）。正文列宽按约束取：左 68
-    /// （16 边距 + 头像 40 + 12 间距）、右 16；行距与卡片一致（lineSpacing 口径）。
+    /// 卡片行高估算（首页/个人页共用）。正文列宽按约束取：profile 左 68
+    /// （16 边距 + 头像 40 + 12 间距）、右 16；feed 无头像昵称行、左 16，
+    /// 列宽 tableWidth − 32；行距与卡片一致（lineSpacing 口径）。
     static func estimatedCardHeight(for entry: Entry, mode: BearyDiaryCardMode, expanded: Bool, firstRow: Bool, tableWidth: CGFloat) -> CGFloat {
-        let contentWidth = max(0, tableWidth - 84)
+        let isFeed = (mode == .feed)
+        let contentWidth = max(0, tableWidth - (isFeed ? 32 : 84))
         let text = entry.content ?? ""
         // 正文字号 16pt 与仅表情放大（×2）叠加，
         // 与显示（currentBodyFontSize 同口径）同字号量。
@@ -1204,7 +1210,9 @@ extension BearyDiaryCardCell {
 
         var height: CGFloat = (mode == .profile && firstRow) ? 30 : 16  // 顶距（个人页首卡 30）
         if mode == .profile && entry.isPinned { height += 25 }          // 置顶行 15 + 间距 10
-        height += 40   // 头行（头像 40）
+        // 2026-12-10 昵称行清理：feed 无头像昵称行，头行只剩时间行
+        // （secondaryFont 单行）；profile 仍为头像 40。
+        height += isFeed ? BearyDynamicType.secondaryFont().lineHeight : 40
         if (entry.mentionedName ?? "").isEmpty == false { height += 21 } // @ 行 17 + 间距 4
         height += 12   // 头行→正文（2026-12-10 Li 定，时间线同款）
         if hasTitle { height += 20 + 6 }                                 // 标题行 + 间距
@@ -1212,8 +1220,8 @@ extension BearyDiaryCardCell {
         if overflow { height += 6 + 20 + 14 } else { height += 14 }      // 折叠钮行 / 正文→下行
         if hasImages {
             if BearyImageLayout.current == .grid && imageKeys.count > 1 {
-                // 九宫格档：网格高（与内联视图同一公式，宽取正文列宽 tableWidth−84）+ 间距；单图仍走图片条。
-                height += BearyInlineImageGridView.height(forWidth: max(0, tableWidth - 84), count: imageKeys.count) + 12
+                // 九宫格档：网格高（与内联视图同一公式，宽取正文列宽 contentWidth）+ 间距；单图仍走图片条。
+                height += BearyInlineImageGridView.height(forWidth: contentWidth, count: imageKeys.count) + 12
             } else if BearyImageLayout.current == .carousel && imageKeys.count > 1 {
                 // 轮播档：图片条 216＋条→圆点 8＋圆点行 16＋圆点→下行 12；单图仍走图片条。
                 height += BearyImageStrip.height + BearyImageCarousel.dotsTopSpacing + BearyImageCarouselDotsView.rowHeight + BearySpace.md

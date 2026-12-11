@@ -143,6 +143,23 @@ extension BearyDiaryCardCell {
         if headerStackTrailingConstraint == nil {
             headerStackTrailingConstraint = headerStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16)
         }
+        // 2026-12-10 昵称行清理：feed（日记本/标签列表）无头像昵称行——
+        // 头像、作者名、皇冠一次藏掉（cardMode 实例内不变，build 期一次定死即可）；
+        // 头行左缘改钉内容左缘 16，正文栈随头行左缘同移；profile 一字不动。
+        // 约束按既有口径做 nil 守卫（build 只在 init 走一次，防重复建）。
+        if cardMode == .feed {
+            avatarContainer.isHidden = true
+            nameLabel.isHidden = true
+            crownWrapView.isHidden = true
+        }
+        if headerStackLeadingAvatarConstraint == nil {
+            headerStackLeadingAvatarConstraint = headerStack.leadingAnchor.constraint(equalTo: avatarContainer.trailingAnchor, constant: 12)
+        }
+        if headerStackLeadingNoAvatarConstraint == nil {
+            headerStackLeadingNoAvatarConstraint = headerStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16)
+        }
+        headerStackLeadingAvatarConstraint?.isActive = (cardMode != .feed)
+        headerStackLeadingNoAvatarConstraint?.isActive = (cardMode == .feed)
         // 正文栈顶（2026-11-05 日记布局统一）：取头像底与头行底较大者 + 间距。
         // 初始间距按无标题 14 取，configure 经 updateDiaryStackSpacing 按标题显隐重定；
         // 两条 required ≥ 定下限，999 的 = 把栈顶拉回头行底 + 间距（头像更高时该条自动断开）。
@@ -172,11 +189,11 @@ extension BearyDiaryCardCell {
             avatarRetryButton.widthAnchor.constraint(equalToConstant: 44),
             avatarRetryButton.heightAnchor.constraint(equalToConstant: 44),
             headerTop,
-            headerStack.leadingAnchor.constraint(equalTo: avatarContainer.trailingAnchor, constant: 12),
             headerStackTrailingConstraint!,
             // 2026-11-08 正文栈左缘对齐名字列：旧版取 16（与头像同左缘），正文/位置/
             // 操作行全落在头像列下方；改走 headerStack 左缘（头像右 + 12），头像列下方不再有文字。
             // 正文栈内图片、引用、回应行随栈同移，保持一列。
+            // 2026-12-10：feed 头行左缘即 16，正文栈随之取 16。
             bodyStack.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
             bodyStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             bodyTopFromAvatar,
