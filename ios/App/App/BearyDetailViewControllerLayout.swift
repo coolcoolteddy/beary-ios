@@ -130,10 +130,9 @@ extension BearyDetailViewController {
     /// 头行（2026-12-06 Li 定）：@ 行（有 @ 才显）＋时间行＋标题；⋯ 钮不进头行，
     /// 挂顶栏右上角、与返回钮同一中心线（见下）。
     func buildCardHeader() {
-        // @ 行：有 mentionedName 才显（见 renderHeaderMeta），点按进被 @ 者主页。
-        recipientRow.isUserInteractionEnabled = true
-        recipientRow.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(mentionTapped)))
-        recipientRow.bearyAddRowPressFeedback()
+        // @ 行：有 mentionedName 才显（见 renderHeaderMeta）；纯文本展示，
+        // 不可点（2026-12-11 Li 定：他人主页已删，点按只落占位页）。
+        recipientRow.isUserInteractionEnabled = false
         headerStack.addArrangedSubview(recipientRow)
 
         // 头行只剩时间一行（2026-12-06 Li 定）：@ 行在前（有 @ 才显）、

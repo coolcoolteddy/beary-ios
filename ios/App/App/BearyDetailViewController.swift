@@ -50,8 +50,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var onVaultChanged: ((Entry) -> Void)?
     /// 上锁变化 → 容器刷新时间线（上锁不离时间线，只换模糊＋小锁；详情不关页）。
     var onLockChanged: ((Entry) -> Void)?
-    /// @ chip 点按 → 容器先关详情再开被 @ 者主页。
-    var onAuthorTapped: ((Int) -> Void)?
     /// 引用卡点按 → 容器先关详情再走 gotoEntry（防 modal 叠 modal）。
     var onQuoteTapped: ((String) -> Void)?
     /// 标签 chip 点按 → 容器走统一标签路由（presentTagPage 自成 modal）。
@@ -136,7 +134,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     // 返回钮：icon_back 图标钮、顶栏高 44（全站 modal 顶栏同款，见个人页顶栏）；
     // Hit44 扩热区，视觉不动。
     let closeButton = BearyHit44Button(type: .custom)
-    /// @ 行：首页 recipientRow 同款（13 图标 + 12 粗体橙，间距 5）；点按走 mentionTapped。
+    /// @ 行：首页 recipientRow 同款（13 图标 + 12 粗体橙，间距 5）；纯文本展示。
     /// 112 视觉扫查：@ 行文案是“@名”，图标须用 icon_at（编辑器 @ 钮、草稿箱 @ chip、
     /// 消息页 @ 角标同款）；此前误用 icon_mail 信封（系统信件图标），与 @ 语义不符。
     let recipientIconView: UIImageView = {
@@ -157,25 +155,13 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         lb.numberOfLines = 1
         return lb
     }()
-    /// @ 行读屏跳转（审计 ①-P2）：裸 UIStackView 无法逐实例 override
-    /// accessibilityActivate，故用小型私有子类承载——VoiceOver 双击走
-    /// accessibilityActivate，默认不触发 UITapGestureRecognizer，须由它调用
-    /// 与点按同一方法 openMentionedUser（同款模式见 BearyQuoteCardView）。
-    final class BearyDetailRecipientRowView: UIStackView {
-        var onActivate: (() -> Bool)?
-
-        override func accessibilityActivate() -> Bool {
-            onActivate?() ?? false
-        }
-    }
-    lazy var recipientRow: BearyDetailRecipientRowView = {
-        let st = BearyDetailRecipientRowView(arrangedSubviews: [recipientIconView, recipientLabel])
+    lazy var recipientRow: UIStackView = {
+        let st = UIStackView(arrangedSubviews: [recipientIconView, recipientLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         st.spacing = 5
         st.alignment = .center
         st.isHidden = true
-        st.onActivate = { [weak self] in self?.openMentionedUser() ?? false }
         return st
     }()
     // 109：详情时间行与卡片同口径（13pt 灰 + 动态字号跟随；此前仅
@@ -647,13 +633,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         case show(Entry, isMutualFriend: Bool)
         case showPlaceholder(Entry)
         case keepContent
-    }
-
-    /// @ 行有效 ID 口径（审计 ①-P2 伴生收敛）：与跳转守卫同口径——只有
-    /// 正数 ID 才算可跳转；nil／≤0（后端未回／脏数据）均不可跳转。
-    var hasValidMentionedUserId: Bool {
-        if let mentionedId = entry.mentionedUserId, mentionedId > 0 { return true }
-        return false
     }
 
     /// B3 补拉基线：发补拉时记下各互动字段的当前值；回包合并时只合并
