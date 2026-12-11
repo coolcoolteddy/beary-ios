@@ -26,6 +26,10 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     var onConfirm: ((BearyDiaryImport.FieldMapping) -> Void)?
     var onCancel: (() -> Void)?
 
+    /// 是否已回报退出（确认／取消任一）：左边缘滑出不走关闭钮，
+    /// viewDidDisappear 靠它补报取消，防导入行锁死（D11-2）。
+    private var didReportExit = false
+
     private let structure: BearyDiaryImport.UnrecognizedStructure
     private let noteKey: String?
     private var selections: [Role: String] = [:]
@@ -311,12 +315,23 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     }
 
     @objc private func closeButtonTapped() {
+        didReportExit = true
         onCancel?()
         dismiss(animated: true)
     }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // 左边缘滑出绕过关闭钮：补报取消，设置页复位导入行（D11-2）。
+        if isBeingDismissed, !didReportExit {
+            didReportExit = true
+            onCancel?()
+        }
+    }
+
     @objc private func confirmButtonTapped() {
         guard selections[.date] != nil, selections[.body] != nil else { return }
+        didReportExit = true
         onConfirm?(BearyDiaryImport.FieldMapping(
             dateField: selections[.date],
             titleField: selections[.title],

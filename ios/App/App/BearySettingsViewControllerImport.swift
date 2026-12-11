@@ -199,8 +199,12 @@ extension BearySettingsViewController {
         manual.modalPresentationStyle = .fullScreen
         manual.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         manual.onConfirm = { [weak self, weak manual] mapping in
-            manual?.dismiss(animated: true)
-            self?.confirmManualMapping(structure: structure, mapping: mapping, accountId: accountId)
+            // 等 dismiss 动画完成再弹预览：动画期间 presentedViewController
+            // 仍是手动页，presentSettingsPage 的 guard 会把预览吞掉且
+            // 导入行锁死（D11-1）。
+            manual?.dismiss(animated: true) {
+                self?.confirmManualMapping(structure: structure, mapping: mapping, accountId: accountId)
+            }
         }
         manual.onCancel = { [weak self] in
             self?.resetDiaryImportState()
