@@ -287,13 +287,6 @@ extension BearyChromeViewController {
                 detail?.dismiss(animated: BearyMotion.animated(true))
             }
         }
-        detail.onAuthorTapped = { [weak self, weak detail] userId in
-            // 游客本地日记：作者 id 为游客桶 −1，无个人页可进，直接忽略。
-            guard userId > 0 else { return }
-            detail?.dismiss(animated: BearyMotion.animated(true)) {
-                self?.presentUserProfile(userId: userId)
-            }
-        }
         detail.onQuoteTapped = { [weak self, weak detail] quoteId in
             detail?.dismiss(animated: BearyMotion.animated(true)) {
                 self?.gotoEntry(entryId: quoteId)

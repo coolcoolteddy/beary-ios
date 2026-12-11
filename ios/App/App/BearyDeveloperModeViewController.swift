@@ -126,16 +126,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
                 BearyDevPreviewState.guestPreview = isOn
                 BearyDeveloperMode.shared.postChange(kind: "account")
             },
-            segmentedRow(title: "谁可以私信我", options: ["默认", "所有人", "仅关注我", "仅好友", "任何人不可"], selected: dmLevelIndex()) { index in
-                switch index {
-                case 1: BearyDevPreviewState.dmLevelOverride = "anyone"
-                case 2: BearyDevPreviewState.dmLevelOverride = "followers"
-                case 3: BearyDevPreviewState.dmLevelOverride = "friends"
-                case 4: BearyDevPreviewState.dmLevelOverride = "none"
-                default: BearyDevPreviewState.dmLevelOverride = nil
-                }
-                BearyDeveloperMode.shared.postChange(kind: "account")
-            },
         ]))
 
         contentStack.addArrangedSubview(makeGroupCard(title: "列表滑动", rows: [
@@ -300,16 +290,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         switch BearyDeveloperMode.shared.appearanceStyle {
         case .light: return 1
         case .dark: return 2
-        default: return 0
-        }
-    }
-
-    private func dmLevelIndex() -> Int {
-        switch BearyDevPreviewState.dmLevelOverride {
-        case "anyone": return 1
-        case "followers": return 2
-        case "friends": return 3
-        case "none": return 4
         default: return 0
         }
     }

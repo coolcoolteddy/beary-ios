@@ -1,6 +1,6 @@
 import UIKit
 
-// O-2 拆分：停留埋点＋关闭/提及/更多菜单/点赞/看图/引用动作（自 BearyDetailViewController.swift 纯搬移，零行为变化）
+// O-2 拆分：停留埋点＋关闭/更多菜单/点赞/看图/引用动作（自 BearyDetailViewController.swift 纯搬移，零行为变化）
 
 extension BearyDetailViewController {
 
@@ -18,20 +18,6 @@ extension BearyDetailViewController {
 
     @objc func closeTapped() {
         dismiss(animated: BearyMotion.animated(true), completion: nil)
-    }
-
-    /// @ 行跳转唯一入口（审计 ①-P2）：点按手势 mentionTapped 与 VoiceOver
-    /// 双击 accessibilityActivate 共用——有效 ID 守卫（>0）与 0.8s 防重复
-    /// 导航节流只在此一处，返回是否真的发起了跳转。
-    func openMentionedUser() -> Bool {
-        guard let mentionedId = entry.mentionedUserId, mentionedId > 0 else { return false }
-        guard navigationThrottle.tryFire(interval: 0.8) else { return false }
-        onAuthorTapped?(mentionedId)
-        return true
-    }
-
-    @objc func mentionTapped() {
-        _ = openMentionedUser()
     }
 
     @objc func moreTapped() {

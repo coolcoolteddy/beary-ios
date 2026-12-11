@@ -72,11 +72,6 @@ enum BearyDevPreviewState {
     /// 只能复现“页进不去 + 弹登录门”；页内仍是登录态。
     static var guestPreview = false
 
-    /// 自己私信档位速切（仅内存，nil = 真实）："anyone" / "followers" / "friends" / "none"。
-    /// 只改设置页档位行的文案；点按改档已禁，不调 saveDMLevel。
-    /// 随隐私页「谁可以私信我」整段删除（审计 #6，D 支）时一并删。
-    static var dmLevelOverride: String?
-
     // MARK: - 假数据预览（只放内存）
 
     /// 那年今日假数据预览（仅内存）：无往年日记时也亮一张假卡。
@@ -115,7 +110,6 @@ enum BearyDevPreviewState {
         fontScale = 1.0
         networkSimulation = .normal
         guestPreview = false
-        dmLevelOverride = nil
         pastDayPreview = false
         pastSelfDeliveryPreview = false
         fakePastSelfChainId = nil

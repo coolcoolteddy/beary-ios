@@ -82,18 +82,6 @@ extension BearyDetailViewController {
         )
     }
 
-    /// @ 行无障碍口径（审计 ①-P2）：与跳转守卫同口径——仅有效 ID 时为
-    /// button 元素（VoiceOver 双击走 accessibilityActivate，与点按同调
-    /// openMentionedUser）；无有效 ID 时仅作静态文本呈现，不宣称可点，
-    /// 手势亦关闭（有名无 ID 时行可见但点按静默 no-op 的缺口一并收敛）。
-    /// 已注销者仍显“@已注销用户”，ID 在时仍可点（不在审计范围内，不动）。
-    func setRecipientRowAccessibility(tappable: Bool) {
-        recipientRow.isAccessibilityElement = tappable
-        recipientRow.accessibilityTraits = tappable ? .button : []
-        recipientRow.accessibilityLabel = tappable ? recipientLabel.text : nil
-        recipientRow.isUserInteractionEnabled = tappable
-    }
-
     func renderHeaderMeta() {
         if let createdAt = entry.createdAt {
             // 冲突清单第 4 条：公开内容显示「编辑于 X」（编辑过才显；私密不显）。
@@ -115,11 +103,9 @@ extension BearyDetailViewController {
             recipientRow.isHidden = false
             // 32 注销口径：被 @ 者已注销时显“@已注销用户”。
             recipientLabel.text = "@" + (bearyDeletedAuthorDisplayName(mentioned) ?? mentioned)
-            setRecipientRowAccessibility(tappable: hasValidMentionedUserId)
         } else {
             recipientRow.isHidden = true
             recipientLabel.text = nil
-            setRecipientRowAccessibility(tappable: false)
         }
         renderWeatherTemp()
     }
