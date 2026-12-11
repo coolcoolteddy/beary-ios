@@ -48,49 +48,8 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     /// 每轮翻页首次失败先静默重拉同一页（游标/页码不动），再失败才亮尾部重试节；
     /// 新一轮翻页开始时清掉（滚动触发与点按重试同路），每轮各一次。
     var trashLoadMoreSilentRetried = false
-    var trashSilentRefreshing = false {
-        didSet {
-            // 下拉刷新终点：静默刷新链的任何终态（成功收尾／失败／过期／强制态）
-            // 都把本旗清掉，顺手收下拉指示器；未下拉时 completion 为 nil，无动作。
-            if !trashSilentRefreshing {
-                pullRefreshCompletion?()
-                pullRefreshCompletion = nil
-            }
-        }
-    }
-    var pullRefreshCompletion: (() -> Void)?
+    var trashSilentRefreshing = false
 
-    // 下拉刷新：通知页同款自定义下拉头，复用 #2044 的实现（固定高 116、
-    // 手指行程 ×0.48 阻尼、32pt 官方刷新图标），不用系统 UIRefreshControl。
-    /// 自定义下拉指示器图标（32pt 官方刷新图标、灰色；平时 alpha 0，
-    /// 下拉时淡入＋跟随旋转，刷新中常亮连续旋转）。
-    lazy var pullIconView = BearyRefreshIconView()
-
-    /// 自定义下拉指示器（通知页同款）：固定高 116、藏在表内容上方
-    /// （content y=-116..0），指示高按手指行程 ×0.48 阻尼（上限 116），
-    /// 不拦截触摸；刷新中改固定 84 高。
-    lazy var pullView: UIView = {
-        let pull = UIView()
-        pull.backgroundColor = BearyColors.bg
-        pull.isUserInteractionEnabled = false
-        pull.frame = CGRect(x: 0, y: -116, width: 0, height: 116)
-        pull.addSubview(pullIconView)
-        NSLayoutConstraint.activate([
-            pullIconView.centerXAnchor.constraint(equalTo: pull.centerXAnchor),
-            pullIconView.bottomAnchor.constraint(equalTo: pull.bottomAnchor, constant: -14),
-            pullIconView.widthAnchor.constraint(equalToConstant: 32),
-            pullIconView.heightAnchor.constraint(equalToConstant: 32),
-        ])
-        return pull
-    }()
-
-    var isCustomPullRefreshing = false
-    /// 下拉收回动画在途旗：收回动画全程仍持刷新旗，跟随侧不中途重写 pullView.frame。
-    var customPullEndInFlight = false
-    /// 一次拖动的 engage 锚点：只锁一次，中途不再凭 offset/inset 阈值清掉。
-    var pullEngageTranslation: CGFloat?
-    /// 下拉头拉入高度（指示固定 84 高，CustomPullRefreshController.pullInHeight 同款口径）。
-    static let pullInHeight: CGFloat = 84
     /// 静默刷新代次守卫（全量同步 trash 腿同款口径，见 BearyEntrySync）：
     /// 刷新开始时记下回收站写盘代际，终态提交前比对——期间发生过任何
     /// trash.json 写盘（恢复/彻底删除清桶、删帖进桶、全量同步提交），
@@ -216,9 +175,6 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         updateColumnWidth()
         // 行摘要 GIF 跟帧刷新（行宽落位后算附件矩形，签名未变时内部短路）。
         for overlay in rowGIFOverlays.values { overlay.update() }
-        if scrollView.bounds.width > 0 && pullView.frame.width != scrollView.bounds.width {
-            pullView.frame.size.width = scrollView.bounds.width
-        }
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

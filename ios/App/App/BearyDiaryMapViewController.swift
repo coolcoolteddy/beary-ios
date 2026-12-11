@@ -67,37 +67,6 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     /// 无图钉时默认视野只居中一次（切账号时重置，见 clearMapDataForIdentityChange）。
     var didCenterOnUserLocation = false
 
-    // 下拉刷新：通知页同款自定义下拉头，复用 #2044 的实现（固定高 116、
-    // 手指行程 ×0.48 阻尼、32pt 官方刷新图标），不用系统 UIRefreshControl。
-    /// 自定义下拉指示器图标（32pt 官方刷新图标、灰色；平时 alpha 0，
-    /// 下拉时淡入＋跟随旋转，刷新中常亮连续旋转）。
-    lazy var pullIconView = BearyRefreshIconView()
-
-    /// 自定义下拉指示器（通知页同款）：固定高 116、藏在表内容上方
-    /// （content y=-116..0），指示高按手指行程 ×0.48 阻尼（上限 116），
-    /// 不拦截触摸；刷新中改固定 84 高。
-    lazy var pullView: UIView = {
-        let pull = UIView()
-        pull.backgroundColor = BearyColors.bg
-        pull.isUserInteractionEnabled = false
-        pull.frame = CGRect(x: 0, y: -116, width: 0, height: 116)
-        pull.addSubview(pullIconView)
-        NSLayoutConstraint.activate([
-            pullIconView.centerXAnchor.constraint(equalTo: pull.centerXAnchor),
-            pullIconView.bottomAnchor.constraint(equalTo: pull.bottomAnchor, constant: -14),
-            pullIconView.widthAnchor.constraint(equalToConstant: 32),
-            pullIconView.heightAnchor.constraint(equalToConstant: 32),
-        ])
-        return pull
-    }()
-
-    var isCustomPullRefreshing = false
-    /// 下拉收回动画在途旗：收回动画全程仍持刷新旗，跟随侧不中途重写 pullView.frame。
-    var customPullEndInFlight = false
-    /// 一次拖动的 engage 锚点：只锁一次，中途不再凭 offset/inset 阈值清掉。
-    var pullEngageTranslation: CGFloat?
-    /// 下拉头拉入高度（指示固定 84 高，CustomPullRefreshController.pullInHeight 同款口径）。
-    static let pullInHeight: CGFloat = 84
     // 失败态走 BearyStateView（居中承载，标题＋常规描边重试钮，动作复用 didTapRetry；
     // 不作全屏约束——StateView 以内容定高，全屏约束会让栈内标题/按钮拉伸）。
     let failureStateView = BearyStateView()
@@ -176,7 +145,6 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     /// 无在途快照时）取，链尾 applyGeocodedGroups 消费后清空。
     var regionBeforeFirstGeocode: MKCoordinateRegion?
 
-
     init(initialEntries: [Entry], onOpenEntry: ((Entry) -> Void)?) {
         self.viewerIdAtOpen = SessionManager.shared.currentUser?.id
         // 暗格篇不进地图（2026-12-09 暗格）：调用方传进来的旧快照也滤一道。
@@ -235,7 +203,6 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         tableView.delaysContentTouches = false
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.addSubview(pullView)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "DiaryMapCell")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "DiaryMapGroupCell")
         tableView.register(BearySkeletonCell.self, forCellReuseIdentifier: BearySkeletonCell.reuseIdentifier)
@@ -465,11 +432,4 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         [.main]
     }
 
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        if tableView.bounds.width > 0 && pullView.frame.width != tableView.bounds.width {
-            pullView.frame.size.width = tableView.bounds.width
-        }
-    }
 }

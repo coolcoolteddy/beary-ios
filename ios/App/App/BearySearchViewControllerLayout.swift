@@ -11,8 +11,6 @@ extension BearySearchViewController {
     /// 本页无公开回顶方法、无 contentOffset 在顶判定（容器回顶走 BFS 的 -contentInset.top，收起态为 0）。
     func applyHeaderTopInset(visible: Bool) {
         headerTopInsetVisible = visible
-        // 下拉刷新进行中不改顶内边距（刷新占 84，收尾时 endCustomPullRefresh 按记录值恢复）。
-        guard !isCustomPullRefreshing else { return }
         let top: CGFloat = (visible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
         if scrollView.contentInset.top != top {
             scrollView.contentInset.top = top

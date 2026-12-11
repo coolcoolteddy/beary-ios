@@ -10,7 +10,6 @@ extension BearyTrashViewController {
         // 视觉清单第 12 项：模态玻璃背板已撤（玻璃范围 Token 只允许栏/菜单，
         // 全屏页不在内）；页底改 BearyColors.bg（整页标准底色），行卡片底不动。
         scrollView.delegate = self
-        scrollView.addSubview(pullView)
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         scrollView.delaysContentTouches = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
