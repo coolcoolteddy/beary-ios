@@ -16,6 +16,9 @@ import UIKit
 /// 见 year-review-fancy-v12.html。浅色值与 mockup 一致；深色取同色系暖暗值
 /// （mockup 只有浅色）。集中一处，本文件内不散写 hex；文字仍走 BearyColors.ink / .gray。
 /// 不进 BearyColors——这套暖纸面只属于年报这一页，不做全站 token。
+/// 结构重组（2026-12-10 Li 定）：基础版三样（总结一句、月度图、词汇指纹）在上，
+/// 中间一道分界线，完整版新增十节在下；完整版自己的月度图与常写的词两节去掉
+/// （与基础版重复）。1.0 全开，不做模糊、不做付费提示。
 private enum FancyV12 {
     /// 纸面：浅 #FBF5EA / 深暖 #211B13。
     static var paper: UIColor { UIColor { t in
@@ -115,9 +118,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private var seasonsStatusRow: UIStackView?
     private var seasonsStatusLabel: UILabel?
     private var seasonsRetryButton: UIButton?
-    private var topWordsStatusRow: UIStackView?
-    private var topWordsStatusLabel: UILabel?
-    private var topWordsRetryButton: UIButton?
+    private var heroWordprintStatusRow: UIStackView?
+    private var heroWordprintStatusLabel: UILabel?
+    private var heroWordprintRetryButton: UIButton?
     private var mainWordprint: BearyProfilePersonalLogic.Wordprint?
     private var seasonWords: [Season: String] = [:]
     private var seasonWordsArrived = 0
@@ -207,15 +210,15 @@ final class BearyYearReviewFancyViewController: UIViewController {
         return stack
     }()
 
-    /// 词汇指纹未到前藏起的部件：关键词行、四季节、常写词三处；
+    /// 词汇指纹未到前藏起的部件：关键词行、词汇指纹主视觉、四季节三处；
     /// 到达后填内容再淡入展开（下方内容平滑下移，不跳变）。
     private var keywordLabel: UILabel?
+    private var heroWordprintView: BearyWordprintView?
+    private var heroWordprintSection: UIView?
+    private var heroWordprintSpacer: UIView?
     private var seasonsSection: UIView?
     private var seasonsSpacer: UIView?
     private var seasonsRowsStack: UIStackView?
-    private var topWordsSection: UIView?
-    private var topWordsSpacer: UIView?
-    private var topWordsRowsStack: UIStackView?
 
     init(year: Int, allEntries: [Entry], isOwn: Bool) {
         self.filteredEntries = BearyProfilePersonalLogic.visibleEntries(allEntries, isOwn: isOwn)
@@ -331,7 +334,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
         updateWordSections(animated: false)
     }
 
-    /// 按 v11 顺序拼内容栈；每节之间 48pt 间隔。无数据的节整节不出现
+    /// 按重组后顺序拼内容栈：封面 → 基础段（总结一句、月度图、词汇指纹）
+    /// → 分界线 → 完整版新增十节；每节之间 48pt 间隔。无数据的节整节不出现
     /// （连同它前面的间隔一起省掉，不留空洞）。
     private func buildContent(data: FancyYearData) {
         for arranged in contentStack.arrangedSubviews {
@@ -339,12 +343,12 @@ final class BearyYearReviewFancyViewController: UIViewController {
             arranged.removeFromSuperview()
         }
         keywordLabel = nil
+        heroWordprintView = nil
+        heroWordprintSection = nil
+        heroWordprintSpacer = nil
         seasonsSection = nil
         seasonsSpacer = nil
         seasonsRowsStack = nil
-        topWordsSection = nil
-        topWordsSpacer = nil
-        topWordsRowsStack = nil
 
         var addedSection = false
         func addSection(_ section: UIView?) {
@@ -357,12 +361,29 @@ final class BearyYearReviewFancyViewController: UIViewController {
         }
 
         addSection(buildCover(data: data))
+        // 基础段（免费，人人可见）：总结一句、月度图、词汇指纹。
+        addSection(buildSummarySection(data: data))
+        addSection(buildBasicChartSection(data: data))
+
+        // 词汇指纹主视觉：先占位显「正在统计…」，到达后填内容再展开（同四季节做法）。
+        let hero = buildHeroWordprintSection()
+        heroWordprintSpacer = spacer(height: 48)
+        heroWordprintSection = hero
+        if addedSection { contentStack.addArrangedSubview(heroWordprintSpacer!) }
+        contentStack.addArrangedSubview(hero)
+        addedSection = true
+
+        // 分界线：基础段（上）与完整版新增十节（下）之间。
+        contentStack.addArrangedSubview(spacer(height: 48))
+        contentStack.addArrangedSubview(buildDivider())
+        contentStack.addArrangedSubview(spacer(height: 48))
+        addedSection = false
+
         addSection(buildHourSection(data: data))
         addSection(buildYearSection(data: data))
         addSection(buildRhythmSection(data: data))
         addSection(buildLateNightSection(data: data))
         addSection(buildCharsSection(data: data))
-        addSection(buildMonthsSection(data: data))
 
         // 四季节与常写词依赖词汇指纹：先占位藏起，到达后填内容再展开。
         // 四季节与常写词依赖词汇指纹：先显「正在统计…」占位，到达后填内容；
@@ -373,12 +394,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
         if addedSection { contentStack.addArrangedSubview(seasonsSpacer!) }
         contentStack.addArrangedSubview(seasons)
         addedSection = true
-
-        let topWords = buildTopWordsSection()
-        topWordsSpacer = spacer(height: 48)
-        topWordsSection = topWords
-        contentStack.addArrangedSubview(topWordsSpacer!)
-        contentStack.addArrangedSubview(topWords)
 
         addSection(buildTagsSection(data: data))
         addSection(buildCitiesSection(data: data))
@@ -426,23 +441,15 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 keywordLabel.attributedText = attributed
                 keywordLabel.isHidden = false
             }
-            if let rowsStack = self.topWordsRowsStack, let section = self.topWordsSection, let spacer = self.topWordsSpacer {
-                for arranged in rowsStack.arrangedSubviews {
-                    rowsStack.removeArrangedSubview(arranged)
-                    arranged.removeFromSuperview()
-                }
-                for (index, item) in wordprint.items.prefix(5).enumerated() {
-                    rowsStack.addArrangedSubview(self.wordRow(item: item, isFirst: index == 0))
-                    if index > 0 {
-                        rowsStack.setCustomSpacing(30, after: rowsStack.arrangedSubviews[index - 1])
-                    }
-                }
+            if let heroView = self.heroWordprintView, let section = self.heroWordprintSection, let spacer = self.heroWordprintSpacer {
                 if wordprint.items.isEmpty {
-                    // 本年无词：整节藏起（与旧口径一致），不是失败。
+                    // 本年无词：整节藏起（与最小版口径一致），不是失败。
                     section.isHidden = true
                     spacer.isHidden = true
                 } else {
-                    self.topWordsStatusRow?.isHidden = true
+                    heroView.configure(with: wordprint)
+                    heroView.isHidden = false
+                    self.heroWordprintStatusRow?.isHidden = true
                     section.isHidden = false
                     spacer.isHidden = false
                 }
@@ -491,8 +498,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
     /// 看门狗超时：未到的节改显「未能统计」＋重试（已到的节不动）。
     private func showWordprintFailed() {
         if mainWordprint == nil {
-            topWordsStatusLabel?.text = NSLocalizedString("year_review.fancy.wordprint_failed", comment: "")
-            topWordsRetryButton?.isHidden = false
+            heroWordprintStatusLabel?.text = NSLocalizedString("year_review.fancy.wordprint_failed", comment: "")
+            heroWordprintRetryButton?.isHidden = false
         }
         if seasonWordsArrived < Season.allCases.count {
             seasonsStatusLabel?.text = NSLocalizedString("year_review.fancy.wordprint_failed", comment: "")
@@ -505,21 +512,16 @@ final class BearyYearReviewFancyViewController: UIViewController {
         mainWordprint = nil
         seasonWords = [:]
         seasonWordsArrived = 0
-        if let rowsStack = topWordsRowsStack {
-            for arranged in rowsStack.arrangedSubviews {
-                rowsStack.removeArrangedSubview(arranged)
-                arranged.removeFromSuperview()
-            }
-        }
+        heroWordprintView?.isHidden = true
         if let rowsStack = seasonsRowsStack {
             for arranged in rowsStack.arrangedSubviews {
                 rowsStack.removeArrangedSubview(arranged)
                 arranged.removeFromSuperview()
             }
         }
-        topWordsStatusRow?.isHidden = false
-        topWordsStatusLabel?.text = NSLocalizedString("year_review.fancy.wordprint_loading", comment: "")
-        topWordsRetryButton?.isHidden = true
+        heroWordprintStatusRow?.isHidden = false
+        heroWordprintStatusLabel?.text = NSLocalizedString("year_review.fancy.wordprint_loading", comment: "")
+        heroWordprintRetryButton?.isHidden = true
         seasonsStatusRow?.isHidden = false
         seasonsStatusLabel?.text = NSLocalizedString("year_review.fancy.wordprint_loading", comment: "")
         seasonsRetryButton?.isHidden = true
@@ -827,6 +829,70 @@ final class BearyYearReviewFancyViewController: UIViewController {
         return stack
     }
 
+    /// 基础段之首：总结一句（与最小版年报同文案 year_review.mini.summary）。
+    private func buildSummarySection(data: FancyYearData) -> UIView {
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.numberOfLines = 0
+        label.font = BearyDynamicType.smallBodyFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.ink
+        label.text = String(
+            format: NSLocalizedString("year_review.mini.summary", comment: ""),
+            selectedYear, data.total, data.longestStreak
+        )
+        return label
+    }
+
+    /// 基础段之二：月度图（与最小版年报同款 BearyMonthlyCharsChartView）。
+    private func buildBasicChartSection(data: FancyYearData) -> UIView {
+        let title = sectionTitle("year_review.chart_title")
+        let chartView = BearyMonthlyCharsChartView()
+        chartView.translatesAutoresizingMaskIntoConstraints = false
+        chartView.configure(monthlyChars: BearyProfilePersonalLogic.monthlyChars(entries: data.yearEntries, calendar: Self.beijingCalendar))
+        let stack = UIStackView(arrangedSubviews: [title, chartView])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.setCustomSpacing(28, after: title)
+        return stack
+    }
+
+    /// 基础段之三：词汇指纹主视觉（与最小版年报同款 BearyWordprintView hero 模式）。
+    /// 未到前只显「正在统计…」占位行，主视觉藏起；到达后填内容再展开。
+    private func buildHeroWordprintSection() -> UIView {
+        let wordprintView = BearyWordprintView(mode: .hero)
+        wordprintView.translatesAutoresizingMaskIntoConstraints = false
+        wordprintView.isHidden = true
+        wordprintView.onSelect = { [weak self] item in
+            self?.presentWordDetail(item: item)
+        }
+        heroWordprintView = wordprintView
+        let statusRow = wordprintStatusRow(label: &heroWordprintStatusLabel, retryButton: &heroWordprintRetryButton)
+        heroWordprintStatusRow = statusRow
+        let stack = UIStackView(arrangedSubviews: [statusRow, wordprintView])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.setCustomSpacing(BearySpace.md, after: statusRow)
+        return stack
+    }
+
+    /// 基础段与完整版新增段之间的分界线。
+    private func buildDivider() -> UIView {
+        let line = UIView()
+        line.translatesAutoresizingMaskIntoConstraints = false
+        line.backgroundColor = FancyV12.divider
+        line.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        return line
+    }
+
+    /// 点词进详情（与最小版年报同款）。
+    private func presentWordDetail(item: BearyProfilePersonalLogic.WordprintItem) {
+        guard presentedViewController == nil else { return }
+        let detail = BearyWordprintDetailViewController(item: item, year: selectedYear)
+        detail.modalPresentationStyle = .pageSheet
+        present(detail, animated: BearyMotion.animated(true), completion: nil)
+    }
+
     private func buildHourSection(data: FancyYearData) -> UIView? {
         guard let bestHour = data.bestHour else { return nil }
         let title: UIView
@@ -1033,57 +1099,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
         return stack
     }
 
-    private func buildMonthsSection(data: FancyYearData) -> UIView? {
-        guard let bestMonth = data.bestMonth else { return nil }
-        let title = sectionTitle(formatKey: "year_review.fancy.most_month_title", monthName(bestMonth))
-        // v12：写得最多的月深橙，次多浅橙，其余淡条。
-        let maxCount = data.monthCounts.max() ?? 0
-        let secondMax = data.monthCounts.filter { $0 < maxCount }.max()
-        let bars = buildBarChart(
-            counts: data.monthCounts,
-            maxBarHeight: 90,
-            barColor: { count, _ in
-                if count == maxCount, maxCount > 0 { return FancyV12.orange }
-                if let secondMax, count == secondMax, secondMax > 0 { return FancyV12.orangeLight }
-                return FancyV12.paleBar
-            },
-            gap: BearySpace.xs,
-            cornerRadius: BearyCorners.badge
-        )
-        bars.isAccessibilityElement = false
-
-        let labelsStack = UIStackView()
-        labelsStack.translatesAutoresizingMaskIntoConstraints = false
-        labelsStack.axis = .horizontal
-        labelsStack.distribution = .fillEqually
-        labelsStack.spacing = BearySpace.xs
-        for month in 1...12 {
-            let label = UILabel()
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.font = BearyDynamicType.captionFont()
-            label.adjustsFontForContentSizeCategory = true
-            label.adjustsFontSizeToFitWidth = true
-            label.minimumScaleFactor = 0.75
-            label.textColor = BearyColors.gray
-            label.textAlignment = .center
-            label.text = monthName(month)
-            labelsStack.addArrangedSubview(label)
-        }
-        let caption = attributedCaptionLabel(highlightedCaption(
-            formatKey: "year_review.fancy.most_month_caption",
-            args: [monthName(bestMonth), "\(data.monthCounts[bestMonth - 1])"],
-            highlighted: [1]
-        ))
-
-        let stack = UIStackView(arrangedSubviews: [title, bars, labelsStack, caption])
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .vertical
-        stack.setCustomSpacing(28, after: title)
-        stack.setCustomSpacing(10, after: bars)
-        stack.setCustomSpacing(BearySpace.xl, after: labelsStack)
-        return stack
-    }
-
     private func buildSeasonsSection() -> UIView {
         let title = sectionTitle("year_review.fancy.seasons_title")
         let rowsStack = UIStackView()
@@ -1139,74 +1154,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
         case .summer: return FancyV12.orange
         case .autumn: return FancyV12.autumnGold
         case .winter: return FancyV12.winterBlue
-        }
-    }
-
-    private func buildTopWordsSection() -> UIView {
-        let title = sectionTitle("year_review.fancy.top_words_title")
-        let rowsStack = UIStackView()
-        rowsStack.translatesAutoresizingMaskIntoConstraints = false
-        rowsStack.axis = .vertical
-        topWordsRowsStack = rowsStack
-        let statusRow = wordprintStatusRow(label: &topWordsStatusLabel, retryButton: &topWordsRetryButton)
-        topWordsStatusRow = statusRow
-
-        let stack = UIStackView(arrangedSubviews: [title, statusRow, rowsStack])
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .vertical
-        stack.setCustomSpacing(28, after: title)
-        stack.setCustomSpacing(BearySpace.md, after: statusRow)
-        return stack
-    }
-
-    private func wordRow(item: BearyProfilePersonalLogic.WordprintItem, isFirst: Bool) -> UIView {
-        let wordLabel = UILabel()
-        wordLabel.translatesAutoresizingMaskIntoConstraints = false
-        wordLabel.font = BearyDynamicType.smallSemiboldFont()
-        wordLabel.adjustsFontForContentSizeCategory = true
-        wordLabel.adjustsFontSizeToFitWidth = true
-        wordLabel.minimumScaleFactor = 0.8
-        wordLabel.textColor = BearyColors.ink
-        wordLabel.text = item.word
-        wordLabel.widthAnchor.constraint(equalToConstant: 56).isActive = true
-
-        let countLabel = UILabel()
-        countLabel.translatesAutoresizingMaskIntoConstraints = false
-        countLabel.font = BearyDynamicType.secondaryFont()
-        countLabel.adjustsFontForContentSizeCategory = true
-        countLabel.textColor = BearyColors.gray
-        countLabel.text = String(format: NSLocalizedString("year_review.fancy.word_doc_count", comment: ""), "\(item.docCount)")
-        countLabel.widthAnchor.constraint(equalToConstant: 44).isActive = true
-
-        let strip = UIStackView()
-        strip.translatesAutoresizingMaskIntoConstraints = false
-        strip.axis = .horizontal
-        strip.spacing = BearySpace.xs
-        for month in 1...12 {
-            let cell = UIView()
-            cell.translatesAutoresizingMaskIntoConstraints = false
-            cell.backgroundColor = wordStripColor(forCount: item.monthDocCounts[month] ?? 0)
-            cell.layer.cornerRadius = 4 // beary-lint: allow
-            cell.widthAnchor.constraint(equalToConstant: 8).isActive = true
-            cell.heightAnchor.constraint(equalToConstant: 8).isActive = true
-            strip.addArrangedSubview(cell)
-        }
-
-        let row = UIStackView(arrangedSubviews: [wordLabel, countLabel, UIView(), strip])
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.axis = .horizontal
-        row.alignment = .center
-        row.spacing = BearySpace.sm
-        return row
-    }
-
-    /// 常写词月分布条暖色：0 篇空、1 篇蜜桃、2 篇浅橙、3+ 篇主橙（v12 口径）。
-    private func wordStripColor(forCount count: Int) -> UIColor {
-        switch count {
-        case 0: return FancyV12.track
-        case 1: return FancyV12.heat1
-        case 2: return FancyV12.orangeLight
-        default: return FancyV12.orange
         }
     }
 
@@ -1645,8 +1592,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let averageCharsPerEntry: Int
         let shortestChars: Int
         let longestEntry: LongestEntry?
-        let monthCounts: [Int]
-        let bestMonth: Int?
         let topTags: [TagCount]
         let cities: [CityCount]
         let totalPhotos: Int
@@ -1757,17 +1702,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
             } else {
                 longestEntry = nil
             }
-
-            // 月份分布：按各篇自身时区。
-            var months = [Int](repeating: 0, count: 12)
-            for entry in yearEntries {
-                guard let createdAt = entry.createdAt else { continue }
-                let date = Date(millisecondsSince1970: createdAt)
-                let month = entry.diaryCalendar.component(.month, from: date)
-                if (1...12).contains(month) { months[month - 1] += 1 }
-            }
-            monthCounts = months
-            bestMonth = total > 0 ? months.enumerated().max(by: { $0.element < $1.element }).map({ $0.offset + 1 }) : nil
 
             // 标签：按篇计（同一篇里同一标签只计一次）；平手按先出现。
             var tagCounts: [String: Int] = [:]
