@@ -3,11 +3,11 @@ import UIKit
 // ===== beary 新手引导 v4（预览简洁精致版，原生实现）=====
 // 设计基准：使用指南预览 Space（beary-shi-yong-zhi-nan-zhong-xin-she-ji-yu-lan，
 // 2026-11-16 05:44 构建，简洁精致版＋裁切已修；Li 2026-11-18 定按预览做 App 实现）。
-// 与 v3 的主要变化：顶栏四段细进度 → 四圆点（当前页 20pt 长胶囊）；底部圆角卡片
+// 与 v3 的主要变化：顶栏四段细进度 → 三圆点（当前页 20pt 长胶囊）；底部圆角卡片
 // 改为标题区（页码＋衬线标题＋副文案，左对齐）＋底部按钮区（墨色 99px 胶囊主钮
-// 56 高＋仅第 4 页的次钮）；演示卡改为预览同款（日期＋可见性胶囊＋占位灰线）；
-// 第 2 页可见性列表改为静态三行；第 3 页回应钮 56 圆＋分段切换联动胶囊；第 4 页
-// 庆祝熊＋闪烁光标＋点主钮盖橙色印章；「跳过」直达第 4 页（不再直接退出）。
+// 56 高＋仅第 3 页的次钮）；演示卡改为预览同款（日期＋可见性胶囊＋占位灰线）；
+// 第 2 页可见性列表改为静态三行；第 3 页庆祝熊＋闪烁光标＋点主钮盖橙色印章；
+// 「跳过」直达第 3 页（不再直接退出）。
 // 公开契约（与 v3 相同，SceneDelegate 不动）：
 // - final class BearyOnboardingViewController: UIViewController
 // - enum Mode { firstLaunch, replay }，init(mode: Mode)
@@ -16,17 +16,16 @@ import UIKit
 //   触发时只回调、不自行 dismiss，dismiss 由 SceneDelegate 控制；闭包未设置时才回退为
 //   写 seenKey + 自行 dismiss（兜底）。
 // - seenKey 归属：闭包已设置时写 key 是容器的责任；本页只在闭包未设置的兜底路径
-//   自己写。跳过不再写 key（只翻到第 4 页），退出只走第 4 页主／次钮回调（容器写 key）。
+//   自己写。跳过不再写 key（只翻到第 3 页），退出只走第 3 页主／次钮回调（容器写 key）。
 // - 下滑关闭不存在：isModalInPresentation = true 全程禁下滑关闭。
-// - 本页不调任何写接口、不改用户默认设置；第 2 页演示为静态，第 3 页只改本地演示态，
-//   不产生真实回应、不发布。
+// - 本页不调任何写接口、不改用户默认设置；演示均为静态，不产生真实回应、不发布。
 // - 演示卡日期为当天动态日期（北京时间，M月d日 · 星期X）；预览写死的 11月16日 只是示例。
 // - 图标一律官方资产（icon_lock／icon_globe／icon_clock／icon_check／icon_back），
 //   不用 emoji；小熊用 hug／cheer 官方表情资产，不自绘。
 // - 衬线只用于页标题（26 bold，规范已定）与第 1 页卡内提示（20 semibold，预览同款）；
 //   其余一律系统字体。
 // - 动效口径走规范 §6：翻页落点弹簧 0.26s／damping 0.7，拖过页宽 1/3 或速度 ＞600pt/s
-//   翻页；标题换页上浮淡入 0.3s；第 3 页回应钮点选 pop 0.5s；第 4 页盖章弹簧 0.35s。
+//   翻页；标题换页上浮淡入 0.3s；第 3 页盖章弹簧 0.35s。
 // - 小熊与印章不裁切：演示区容器不设 clipsToBounds，印章允许落在卡片角上。
 
 // MARK: - 动效与布局常量（文件内私有）
@@ -44,13 +43,11 @@ private enum OnboardingAnim {
     static let entranceDuration: TimeInterval = BearyMotion.normal
     /// 标题换页上浮淡入（入场单形：淡入＋上移 8pt，走 normal 0.26s；原预览口径 0.3s 已收口）。
     static let titleChangeDuration: TimeInterval = BearyMotion.normal
-    /// 第 3 页回应钮点选 pop（预览口径）：0.5s。
-    static let emotePopDuration: TimeInterval = 0.5
-    /// 第 4 页盖章回弹（预览口径）：0.35s。
+    /// 第 3 页盖章回弹（预览口径）：0.35s。
     static let stampDuration: TimeInterval = 0.35
-    /// 第 4 页盖章后停留再跳转：0.4s。
+    /// 第 3 页盖章后停留再跳转：0.4s。
     static let stampSettleDelay: TimeInterval = 0.4
-    /// 第 4 页光标闪烁半周期（预览口径周期 1.1s，往返半周期 0.55s）。
+    /// 第 3 页光标闪烁半周期（预览口径周期 1.1s，往返半周期 0.55s）。
     static let cursorBlinkHalfPeriod: TimeInterval = 0.55
 }
 
@@ -79,10 +76,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private var entrancePlayedPages: Set<Int> = []
     private var lastDotPage: Int?
 
-    // 第 3 页演示态（只记本地选择，不产生真实回应；默认抱抱选中，预览口径）。
-    private var selectedEmote: String = "hug"
-
-    // 第 4 页盖章态。
+    // 第 3 页盖章态。
     private var stampShown = false
     private var pageFourPrimaryPending = false
     private var cursorBlinking = false
@@ -117,7 +111,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private var titleCap: NSLayoutConstraint?
     private var actionsCap: NSLayoutConstraint?
 
-    // 四页视图及其边缘约束（同一时刻只激活当前页的一组，避免多页高度冲突）。
+    // 三页视图及其边缘约束（同一时刻只激活当前页的一组，避免多页高度冲突）。
     private var pageViews: [UIView] = []
     private var pageEdgeConstraints: [[NSLayoutConstraint]] = []
 
@@ -130,10 +124,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private var demoCards: [UIView] = []
 
     // 第 3 页元素。
-    private var emoteButtons: [String: UIButton] = [:]
-    private var emoteViews: [String: BearyEmoteView] = [:]
-
-    // 第 4 页元素。
     private var cheerBearHeight: NSLayoutConstraint?
     private var cursorView: UIView?
     private var stampView: UIView?
@@ -166,12 +156,11 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         playEntranceIfNeeded(0)
-        refreshPageFourCursor()
+        refreshPageThreeCursor()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        stopAllEmotes()
         stopCursorBlink()
     }
 
@@ -242,7 +231,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     // MARK: - 骨架搭建
 
     private func buildChrome() {
-        // 顶栏：返回（第 2 页起才可用，第 1 页占位透明，圆点保持居中）＋ 四圆点 ＋ 跳过。
+        // 顶栏：返回（第 2 页起才可用，第 1 页占位透明，圆点保持居中）＋ 三圆点 ＋ 跳过。
         backButton.translatesAutoresizingMaskIntoConstraints = false
         backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         backButton.tintColor = BearyColors.ink
@@ -255,8 +244,8 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         dotsStack.spacing = 7
         dotsStack.alignment = .center
         dotsStack.isAccessibilityElement = true
-        dotsStack.accessibilityLabel = "第 1 页，共 4 页"
-        for _ in 0..<4 {
+        dotsStack.accessibilityLabel = String(format: NSLocalizedString("onboarding.a11y.page_of_total", comment: ""), 1, 3)
+        for _ in 0..<3 {
             let dot = UIView()
             dot.translatesAutoresizingMaskIntoConstraints = false
             dot.layer.cornerRadius = 3
@@ -326,7 +315,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         titleStack.setCustomSpacing(9, after: titleLabel)
 
         // 底部按钮区：墨色主钮 56 高（single 12，与 BearyButton 三款同口径，unslop 02／21／22）
-        // ＋仅第 4 页的次钮（44 高占位，平时透明）。
+        // ＋仅第 3 页的次钮（44 高占位，平时透明）。
         actionsView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(actionsView)
         actionsStack.translatesAutoresizingMaskIntoConstraints = false
@@ -429,10 +418,10 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         ])
     }
 
-    // MARK: - 四页搭建（预览同款演示，不复制四套布局样式）
+    // MARK: - 三页搭建（预览同款演示，不复制三套布局样式）
 
     private func buildPages() {
-        pageViews = [buildPageOne(), buildPageTwo(), buildPageThree(), buildPageFour()]
+        pageViews = [buildPageOne(), buildPageTwo(), buildPageFour()]
         for page in pageViews {
             page.translatesAutoresizingMaskIntoConstraints = false
             page.isHidden = true
@@ -627,75 +616,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
     // MARK: - 第 3 页
 
-    /// 第 3 页：演示日记卡（可变胶囊＋回应钮）。
-    private func buildPageThree() -> UIView {
-        let page = UIView()
-        let stack = UIStackView()
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .vertical
-        stack.alignment = .fill
-        stack.spacing = 30
-        page.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: page.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: page.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: page.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: page.bottomAnchor),
-        ])
-
-        let (card, content) = makeDemoCard()
-        demoCards.append(card)
-        let dateRow = makeDateRow()
-        content.addArrangedSubview(dateRow)
-        let line1 = makePlaceholderLine(fraction: 1.0)
-        let line2 = makePlaceholderLine(fraction: 0.6)
-        content.addArrangedSubview(line1)
-        content.addArrangedSubview(line2)
-        // 回应钮行（卡内，上距 22）：3 个 56pt 圆钮，间距 12，居中。
-        let emoteRow = UIStackView()
-        emoteRow.axis = .horizontal
-        emoteRow.spacing = 12
-        emoteRow.alignment = .center
-        let emoteLabels = ["hug": "抱抱", "love": "喜欢", "cheer": "庆祝"]
-        for key in ["hug", "love", "cheer"] {
-            let button = BearyHit44Button(type: .system)
-            button.translatesAutoresizingMaskIntoConstraints = false
-            button.layer.cornerRadius = 28
-            button.layer.borderWidth = 0
-            button.accessibilityLabel = emoteLabels[key]
-            button.addTarget(self, action: #selector(emoteTapped(_:)), for: .touchUpInside)
-            button.bearyAddPressFeedback()
-            let emoteView = BearyEmoteView(key: key, animated: false)
-            emoteView.translatesAutoresizingMaskIntoConstraints = false
-            emoteView.isUserInteractionEnabled = false
-            button.addSubview(emoteView)
-            NSLayoutConstraint.activate([
-                button.widthAnchor.constraint(equalToConstant: 56),
-                button.heightAnchor.constraint(equalToConstant: 56),
-                emoteView.centerXAnchor.constraint(equalTo: button.centerXAnchor),
-                emoteView.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-                emoteView.widthAnchor.constraint(equalToConstant: 44),
-                emoteView.heightAnchor.constraint(equalToConstant: 44),
-            ])
-            emoteButtons[key] = button
-            emoteViews[key] = emoteView
-            emoteRow.addArrangedSubview(button)
-        }
-        let emoteWrap = UIStackView(arrangedSubviews: [emoteRow])
-        emoteWrap.axis = .horizontal
-        emoteWrap.alignment = .center
-        content.addArrangedSubview(emoteWrap)
-        content.setCustomSpacing(12, after: dateRow)
-        content.setCustomSpacing(22, after: line2)
-        stack.addArrangedSubview(card)
-
-        applyEmoteSelection()
-        return page
-    }
-
-    // MARK: - 第 4 页
-
-    /// 第 4 页：庆祝熊＋带闪烁光标的演示日记卡（点主钮盖橙色印章）。
+    /// 第 3 页：庆祝熊＋带闪烁光标的演示日记卡（点主钮盖橙色印章）。
     private func buildPageFour() -> UIView {
         let page = UIView()
         let stack = UIStackView()
@@ -798,14 +719,13 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     // MARK: - 文案（逐字定稿，与 v3 相同：引导标题 26 bold 衬线（规范已定），字号字重不变）
 
     private func pageNumberText(_ page: Int) -> String {
-        return String(format: "%02d — 04", page + 1)
+        return String(format: "%02d — 03", page + 1)
     }
 
     private func pageTitle(_ page: Int) -> String {
         switch page {
         case 0: return NSLocalizedString("onboarding.title.page1", comment: "")
         case 1: return NSLocalizedString("onboarding.title.page2", comment: "")
-        case 2: return NSLocalizedString("onboarding.title.page3", comment: "")
         default: return NSLocalizedString("onboarding.title.page4", comment: "")
         }
     }
@@ -814,7 +734,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         switch page {
         case 0: return NSLocalizedString("onboarding.subtitle.page1", comment: "")
         case 1: return NSLocalizedString("onboarding.subtitle.page2", comment: "")
-        case 2: return "" // 第 3 页无副标题：与标题重复（2026-11-14 第 19 轮审计 B5 定版）。
         default: return NSLocalizedString("onboarding.subtitle.page4", comment: "")
         }
     }
@@ -822,7 +741,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private func pagePrimaryTitle(_ page: Int) -> String {
         switch page {
         case 0: return "下一步"
-        case 1, 2: return "继续"
+        case 1: return "继续"
         default: return SessionManager.shared.isLoggedIn ? NSLocalizedString("onboarding.primary_button.write_first", comment: "") : NSLocalizedString("onboarding.primary_button.login_to_start", comment: "")
         }
     }
@@ -845,7 +764,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
             }
         }
         lastDotPage = currentPage
-        dotsStack.accessibilityLabel = "第 \(currentPage + 1) 页，共 4 页"
+        dotsStack.accessibilityLabel = String(format: NSLocalizedString("onboarding.a11y.page_of_total", comment: ""), currentPage + 1, pageViews.count)
         // 顶栏返回：第 2 页起才可用，第 1 页透明占位（只占位不占事件）。
         let showBack = currentPage >= 1
         backButton.alpha = showBack ? 1 : 0
@@ -856,7 +775,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         subtitleLabel.attributedText = kernedText(pageSubtitle(currentPage), font: scaledFont(size: 14), color: BearyColors.gray, kern: 0, lineHeightMultiple: 1.65)
         subtitleLabel.isHidden = pageSubtitle(currentPage).isEmpty
         setPrimaryTitle(pagePrimaryTitle(currentPage))
-        if currentPage == 3 {
+        if currentPage == 2 {
             secondaryButton.setTitle(pageSecondaryTitle(), for: .normal)
             secondaryButton.alpha = 1
             secondaryButton.isEnabled = true
@@ -866,7 +785,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
             secondaryButton.isEnabled = false
             secondaryButton.accessibilityElementsHidden = true
         }
-        refreshPageFourCursor()
+        refreshPageThreeCursor()
     }
 
     private func setPrimaryTitle(_ text: String) {
@@ -910,9 +829,8 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     }
 
     private func goTo(_ page: Int, animated: Bool) {
-        guard page >= 0, page < 4 else { return }
+        guard page >= 0, page < 3 else { return }
         guard !finished, page != currentPage, !isTransitioning else { return }
-        if currentPage == 3 { stopAllEmotes() }
         let target = page
         if !animated {
             showPageImmediately(target)
@@ -982,11 +900,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         }
     }
 
-    private func stopAllEmotes() {
-        for emoteView in emoteViews.values {
-            emoteView.stop()
-        }
-    }
 
     // MARK: - 互动翻页（UIPan 1:1 跟手）
 
@@ -1019,12 +932,11 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
             if dragTargetPage == nil, translation.x != 0 {
                 let direction = translation.x < 0 ? 1 : -1
                 let target = currentPage + direction
-                if target < 0 || target >= 4 {
+                if target < 0 || target >= 3 {
                     // 首尾页外拖：目标不存在，记为原地越界，拖动后回弹。
                     dragTargetPage = currentPage
                     return
                 }
-                if currentPage == 3 { stopAllEmotes() }
                 dragTargetPage = target
                 stageTargetPage(pageViews[target], direction: direction)
             }
@@ -1033,15 +945,14 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
                     // 首尾越界方向锁住后反向越过起点：改向相邻页，继续跟手。
                     if translation.x != 0 {
                         let newTarget = translation.x < 0 ? currentPage + 1 : currentPage - 1
-                        if newTarget >= 0, newTarget <= 3 {
-                            if currentPage == 3 { stopAllEmotes() }
+                        if newTarget >= 0, newTarget <= 2 {
                             dragTargetPage = newTarget
                             stageTargetPage(pageViews[newTarget], direction: newTarget > currentPage ? 1 : -1)
                             dragTarget = newTarget
                         }
                     }
                 } else if (dragTarget > currentPage && translation.x > 0 && currentPage > 0)
-                    || (dragTarget < currentPage && translation.x < 0 && currentPage < 3) {
+                    || (dragTarget < currentPage && translation.x < 0 && currentPage < 2) {
                     // 拖回起点外改向相邻目标页：手指继续移动时页面不停住，1:1 跟手不断。
                     let newTarget = dragTarget > currentPage ? currentPage - 1 : currentPage + 1
                     pageViews[dragTarget].isHidden = true
@@ -1167,64 +1078,10 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         }
     }
 
-    // MARK: - 第 3 页演示交互（只改本地演示态，不产生真实回应、不发布）
+    // MARK: - 第 3 页光标与印章
 
-    @objc private func emoteTapped(_ sender: UIButton) {
-        for (key, button) in emoteButtons where button == sender {
-            selectEmote(key)
-            return
-        }
-    }
-
-    private func selectEmote(_ key: String) {
-        for (otherKey, otherView) in emoteViews {
-            if otherKey != key { otherView.showStaticFrame() }
-        }
-        if let current = emoteViews[key] {
-            current.replayFromStart()
-            playEmotePop(current)
-        }
-        selectedEmote = key
-        applyEmoteSelection()
-    }
-
-    private func applyEmoteSelection() {
-        for (key, button) in emoteButtons {
-            let selected = key == selectedEmote
-            button.layer.borderWidth = selected ? 2 : 0
-            button.layer.bearyDynamicBorderColor = BearyColors.ink
-            button.backgroundColor = selected ? BearyColors.surface2 : .clear
-            button.accessibilityTraits = selected ? [.button, .selected] : [.button]
-        }
-    }
-
-    /// 点选 pop（预览口径）：0.5s，先缩 0.55 再 1.18／1.04／1.09 回 1，带摆动。
-    private func playEmotePop(_ view: UIView) {
-        guard BearyMotion.animated(true) else { return }
-        view.transform = .identity
-        UIView.animateKeyframes(withDuration: OnboardingAnim.emotePopDuration, delay: 0, options: [.beginFromCurrentState], animations: {
-            UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.15) {
-                view.transform = CGAffineTransform(scaleX: 0.55, y: 0.55)
-            }
-            UIView.addKeyframe(withRelativeStartTime: 0.15, relativeDuration: 0.25) {
-                view.transform = CGAffineTransform(scaleX: 1.18, y: 1.18).rotated(by: -7 * CGFloat.pi / 180)
-            }
-            UIView.addKeyframe(withRelativeStartTime: 0.4, relativeDuration: 0.2) {
-                view.transform = CGAffineTransform(scaleX: 1.04, y: 1.04).rotated(by: 6 * CGFloat.pi / 180)
-            }
-            UIView.addKeyframe(withRelativeStartTime: 0.6, relativeDuration: 0.2) {
-                view.transform = CGAffineTransform(scaleX: 1.09, y: 1.09).rotated(by: -3 * CGFloat.pi / 180)
-            }
-            UIView.addKeyframe(withRelativeStartTime: 0.8, relativeDuration: 0.2) {
-                view.transform = .identity
-            }
-        }, completion: nil)
-    }
-
-    // MARK: - 第 4 页光标与印章
-
-    private func refreshPageFourCursor() {
-        guard currentPage == 3, view.window != nil, !UIAccessibility.isReduceMotionEnabled else {
+    private func refreshPageThreeCursor() {
+        guard currentPage == 2, view.window != nil, !UIAccessibility.isReduceMotionEnabled else {
             stopCursorBlink()
             return
         }
@@ -1276,24 +1133,24 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         goTo(currentPage - 1, animated: true)
     }
 
-    /// 「跳过」直达第 4 页（预览口径），不写 seenKey、不退出。
+    /// 「跳过」直达第 3 页（预览口径），不写 seenKey、不退出。
     @objc private func skipTapped() {
-        goTo(3, animated: true)
+        goTo(2, animated: true)
     }
 
     @objc private func primaryTapped() {
-        if currentPage < 3 {
+        if currentPage < 2 {
             goTo(currentPage + 1, animated: true)
             return
         }
-        // 第 4 页：先盖章（预览口径），再走原有回调；已盖过章直接走回调。
+        // 第 3 页：先盖章（预览口径），再走原有回调；已盖过章直接走回调。
         guard !pageFourPrimaryPending else { return }
         if !stampShown {
             pageFourPrimaryPending = true
             showStamp { [weak self] in
                 guard let self = self else { return }
                 self.pageFourPrimaryPending = false
-                guard self.currentPage == 3, !self.finished else { return }
+                guard self.currentPage == 2, !self.finished else { return }
                 self.firePageFourPrimary()
             }
         } else {
@@ -1310,7 +1167,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     }
 
     @objc private func secondaryTapped() {
-        if currentPage == 3 {
+        if currentPage == 2 {
             if let action = onRequestBrowse { action() } else { finish() }
         }
     }
@@ -1322,7 +1179,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         finished = true
         // seenKey 只在兜底路径由本页写：闭包已设置时，写 key 是容器的责任。
         UserDefaults.standard.set(true, forKey: Self.seenKey)
-        stopAllEmotes()
         stopCursorBlink()
         dismiss(animated: true)
     }
@@ -1332,9 +1188,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private func refreshDynamicBorders() {
         for card in demoCards {
             card.layer.bearyDynamicBorderColor = BearyColors.line
-        }
-        for (_, button) in emoteButtons {
-            button.layer.bearyDynamicBorderColor = BearyColors.ink
         }
         // 印章描边为固定橙，不随深浅变，无需重刷。
     }
