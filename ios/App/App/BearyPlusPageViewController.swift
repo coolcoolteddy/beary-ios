@@ -15,8 +15,8 @@ import UIKit
 // 0 元走内购）：套餐卡下“免费领取”按钮，StoreKit 返回 plus_lifetime_free
 // 才显示，下架后自然消失；点按走同款购买＋验单流程，不显示 $0.00。展开态只列已上的 10 项（九宫格、标签
 // 不限量、编辑快照 30 天、快照四项没上，不列）。
-// 价格一律取自 StoreKit，不写死售价；永久档“限时价”只拿常规价 ¥198
-// （2026-11-24 Li 定）作对照，卖价仍取 StoreKit。
+// 价格一律取自 StoreKit，不写死售价；永久档不设划线原价
+// （2026-12-11 Li 定：副行只写“一次买断”）。
 // 解锁动效同 v32（皇冠轻跳＋星星飘散＋呼吸光晕）。
 // 页底一行小字法律链接（2026-11-27 1.0 审核合规：订阅页须有
 // EULA 与隐私政策入口）；Plus 会员服务协议
@@ -232,18 +232,6 @@ final class BearyPlusPageViewController: UIViewController {
     private var planCardButtons: [BearyPlusProduct: UIButton] = [:]
     private var planCardPriceLabels: [BearyPlusProduct: UILabel] = [:]
     private var planCardSubLabels: [BearyPlusProduct: UILabel] = [:]
-    /// 永久档定版常规价（2026-11-24 Li 定 ¥198）：只作划线原价对照，
-    /// 卖价一律取自 StoreKit，不写死。常规价按币种给：人民币 ¥198、
-    /// 美元 $27（¥198 换算，绝不是 $198）；其余币种没有已知的常规价
-    /// 定价，不猜汇率，返回 nil、不显示原价。
-    private static func regularLifetimePrice(for product: Product) -> Decimal? {
-        switch product.priceFormatStyle.locale.currencyCode {
-        case "CNY": return 198
-        case "USD": return 27
-        default: return nil
-        }
-    }
-
     private func buildPlanCards() {
         // 已开通不选套餐；未开通才显套餐卡。
         guard !isPlusValue else { return }
@@ -367,8 +355,8 @@ final class BearyPlusPageViewController: UIViewController {
         updatePriceNote()
     }
 
-    /// 选中卡黑框＋副行深橙，其余卡细线＋副行灰；永久档原价副行重建一次
-    /// （删除线那段不带颜色，走 label 当前色）。
+    /// 选中卡黑框＋副行深橙，其余卡细线＋副行灰；永久档副行重建一次
+    /// （副行颜色走 label 当前色）。
     private func applyPlanCardSelection() {
         for plan in BearyPlusProduct.allCases {
             guard let card = planCardButtons[plan], let subLabel = planCardSubLabels[plan] else { continue }
@@ -412,26 +400,13 @@ final class BearyPlusPageViewController: UIViewController {
         return String(format: NSLocalizedString("plus.plan.monthly_equiv", comment: ""), equiv)
     }
 
-    /// 永久副行：现价低于常规价时“原价 <常规价>”（常规价带删除线），
-    /// 否则“一次买断”；划线的永远是常规价，现价（主价行）绝不划线；
-    /// 没有真实限时价，不写“限时价”。颜色不写进属性串里，走 label
-    /// 当前色（选中深橙／未选灰）。
+    /// 永久副行：只写“一次买断”，不设划线原价（2026-12-11 Li 定）。
+    /// 颜色不写进属性串里，走 label 当前色（选中深橙／未选灰）。
     private func updateLifetimeSub(product: Product) {
         guard let subLabel = planCardSubLabels[.lifetime] else { return }
         let selected = selectedPlan == .lifetime
-        if let regular = Self.regularLifetimePrice(for: product), product.price < regular {
-            let regularText = product.priceFormatStyle.format(regular)
-            // 键名 lifetime_limited 是旧名：文案已去掉“限时价”，只留“原价”。
-            let text = String(format: NSLocalizedString("plus.plan.lifetime_limited", comment: ""), regularText)
-            let attributed = NSMutableAttributedString(string: text, attributes: [.font: BearyDynamicType.plusNoteFont()])
-            if let range = text.range(of: regularText) {
-                attributed.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(range, in: text))
-            }
-            subLabel.attributedText = attributed
-        } else {
-            subLabel.attributedText = nil
-            subLabel.text = NSLocalizedString("plus.plan.one_time", comment: "")
-        }
+        subLabel.attributedText = nil
+        subLabel.text = NSLocalizedString("plus.plan.one_time", comment: "")
         subLabel.textColor = selected ? BearyColors.deepOrangeText : BearyColors.gray
     }
 
