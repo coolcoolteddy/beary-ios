@@ -354,7 +354,7 @@ final class BearyDiaryBooksViewController: UIViewController {
         let state = BearyDiaryBookStore.loadState(accountId: accountId)
         books = state.books
         assignments = state.assignments
-        let entries = BearyDiaryBookStore.localEntries(accountId: accountId)
+        let entries = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
         totalCount = entries.count
         var bookCounts: [String: Int] = [:]
         for entry in entries {

@@ -216,7 +216,7 @@ final class BearyFavoritesViewController: UIViewController {
             for entry in loaded {
                 if let entryId = entry.id { byId[entryId] = entry }
             }
-            let ordered = orderedIds.compactMap { byId[$0] }
+            let ordered = orderedIds.compactMap { byId[$0] }.filter { !$0.isArchived && !$0.isFaceLocked }
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.favoritesLoading = false
