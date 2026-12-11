@@ -47,6 +47,8 @@ final class BearyCloudKitMappingTests: XCTestCase {
             "videoDuration": 42,
             "archived": 1,
             "archivedAt": 1735690000000,
+            "faceLocked": 1,
+            "faceLockedAt": 1735691000000,
         ])
         guard let record = BearyCloudKitRecord.record(for: entry) else {
             return XCTFail("entry should map to a record")
@@ -63,6 +65,8 @@ final class BearyCloudKitMappingTests: XCTestCase {
         // the unsynced original video (videoKey present in 1.0).
         XCTAssertEqual((record["archived"] as? NSNumber)?.intValue, 1)
         XCTAssertEqual((record["archivedAt"] as? NSNumber)?.int64Value, 1735690000000)
+        XCTAssertEqual((record["faceLocked"] as? NSNumber)?.intValue, 1)
+        XCTAssertEqual((record["faceLockedAt"] as? NSNumber)?.int64Value, 1735691000000)
         XCTAssertEqual((record["originalPending"] as? NSNumber)?.intValue, 1)
         guard let back = BearyCloudKitRecord.entry(from: record) else {
             return XCTFail("record should map back to an entry")
@@ -93,6 +97,21 @@ final class BearyCloudKitMappingTests: XCTestCase {
         XCTAssertEqual(back.videoDuration, 42)
         XCTAssertTrue(back.isArchived)
         XCTAssertEqual(back.archivedAt, 1735690000000)
+        XCTAssertTrue(back.isFaceLocked)
+        XCTAssertEqual(back.faceLockedAt, 1735691000000)
+    }
+
+    func testEntryWithoutFaceLockedOmitsFaceLockedFields() {
+        let entry = makeEntry(["id": "entry-plain", "content": "Body", "createdAt": 1735689600000])
+        guard let record = BearyCloudKitRecord.record(for: entry) else {
+            return XCTFail("entry should map to a record")
+        }
+        XCTAssertNil(record["faceLocked"])
+        XCTAssertNil(record["faceLockedAt"])
+        guard let back = BearyCloudKitRecord.entry(from: record) else {
+            return XCTFail("record should map back to an entry")
+        }
+        XCTAssertFalse(back.isFaceLocked)
     }
 
     func testEntryWithoutArchivedOmitsArchivedFields() {
@@ -130,6 +149,8 @@ final class BearyCloudKitMappingTests: XCTestCase {
         XCTAssertNil(record["title"])
         XCTAssertNil(record["images"])
         XCTAssertNil(record["image0"])
+        XCTAssertNil(record["faceLocked"])
+        XCTAssertNil(record["faceLockedAt"])
         guard let back = BearyCloudKitRecord.entry(from: record) else {
             return XCTFail("updated record should map back to an entry")
         }

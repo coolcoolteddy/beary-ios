@@ -387,6 +387,62 @@ extension BearyTimelineViewController {
         tableView.reloadData()
     }
 
+    /// 日记上锁切换（2026-12-11）：先验 Face ID（上锁与取消上锁都要验，应用锁
+    /// 开关同款），通过后写盘（BearyDiaryLock.setLocked：日文件就地改锁态＋
+    /// bump updatedAt，锁态随同步出境），成功后三副本同步＋重刷；写盘失败
+    /// 不改界面、只 toast。取消／失败静默留在原地。
+    func handleLockToggle(_ entry: Entry) {
+        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        // 审计 P2-23 同款纵深门控：上锁是作者动作——非作者不执行（时间线本只列
+        // 本人日记，此为纵深门控）。
+        let viewerId = SessionManager.shared.currentUser?.id
+        guard entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return }
+        let targetLocked = !entry.isFaceLocked
+        BearyDiaryLock.requestAccessToChange(entry: entry) { [weak self] granted in
+            guard let self = self else { return }
+            guard granted else { return }
+            guard let updated = BearyDiaryLock.setLocked(entry: entry, locked: targetLocked) else {
+                self.showTimelineToast(message: BearyRepeatedCopy.operationFailedRetry)
+                return
+            }
+            self.applyLockChanged(updated)
+        }
+    }
+
+    /// 上锁变化同步（2026-12-11 日记上锁；applyVaultChanged 同款三副本口径）：
+    /// 时间线／当日面板／日缓存里的副本就地改 faceLocked／faceLockedAt／
+    /// updatedAt；改动的日缓存同步写落盘，冷启动快照不复活旧态。改完重建分区
+    /// （上锁不离时间线，只换模糊＋小锁；解锁同理）。容器在详情页切换锁态时调。
+    func applyLockChanged(_ updated: Entry) {
+        guard let entryId = updated.id, !entryId.isEmpty else { return }
+        for index in timelineEntries.indices where timelineEntries[index].id == entryId {
+            timelineEntries[index].faceLocked = updated.faceLocked
+            timelineEntries[index].faceLockedAt = updated.faceLockedAt
+            timelineEntries[index].updatedAt = updated.updatedAt
+        }
+        for index in dayEntries.indices where dayEntries[index].id == entryId {
+            dayEntries[index].faceLocked = updated.faceLocked
+            dayEntries[index].faceLockedAt = updated.faceLockedAt
+            dayEntries[index].updatedAt = updated.updatedAt
+        }
+        for key in dayEntriesCache.keys {
+            var list = dayEntriesCache[key] ?? []
+            var changed = false
+            for index in list.indices where list[index].id == entryId {
+                list[index].faceLocked = updated.faceLocked
+                list[index].faceLockedAt = updated.faceLockedAt
+                list[index].updatedAt = updated.updatedAt
+                changed = true
+            }
+            if changed {
+                dayEntriesCache[key] = list
+                cacheDayEntries(key: key, entries: list)
+            }
+        }
+        cachedSections = nil
+        tableView.reloadData()
+    }
+
     /// 2026-11-11 改版：卡片右上角 ⋯ 菜单迁底部弹窗（BearyConfirmSheet；原文案/
     /// 顺序/语义全保留）——编辑内容／删除。编辑永久可改，不再按
     /// 15 分钟门控（冲突清单第 4 条）。
@@ -408,6 +464,13 @@ extension BearyTimelineViewController {
         actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.archive", comment: ""), style: .default) { [weak self] in
             self?.handleArchiveEntry(entry)
         })
+        // 日记上锁（2026-12-11）：放进暗格之后、删除之前；已上锁显“取消上锁”。
+        // 行首图标照 2026-12-11 01:53 定版（上锁 icon_lock、取消上锁 icon_lock_open）。
+        // Action 的 handler 在 iconName 之后不能走尾随闭包（编译器把它认成 iconName 的
+        // 参数），须显式传 handler:（BearyBookmarkStore.menuAction 同款写法）。
+        actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isFaceLocked ? "diary.unlock" : "diary.lock", comment: ""), style: .default, handler: { [weak self] in
+            self?.handleLockToggle(entry)
+        }, iconName: entry.isFaceLocked ? "icon_lock_open" : "icon_lock"))
         actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
             self?.onDeleteEntry?(entry)
         })

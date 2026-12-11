@@ -328,6 +328,15 @@ enum BearyEntrySyncStore {
                     resolved[index].deviceOnly = oldById[id]?.deviceOnly
                 }
             }
+            // 上锁是纯本地＋同步标记（服务端没有这列）：入盘版 faceLocked 为 nil
+            // 即“调用方没带这个标记”，沿用旧盘同篇的值；显式 0/1 才覆盖。
+            // 否则一次服务端同步就会把锁洗掉、上锁的日记又能直接点开。
+            for index in resolved.indices {
+                if let id = resolved[index].id, resolved[index].faceLocked == nil {
+                    resolved[index].faceLocked = oldById[id]?.faceLocked
+                    resolved[index].faceLockedAt = oldById[id]?.faceLockedAt
+                }
+            }
         }
         guard saveDayToDirectory(dayKey: dayKey, entries: resolved, directory: accountDir(accountId: accountId)) else { return false }
         // 回读校验：id 序列与写入一致才算成功。

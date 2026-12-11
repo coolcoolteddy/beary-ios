@@ -213,6 +213,15 @@ extension BearyDetailViewController {
         // A2：与广场卡片共用同一份视图外展开键（宿主 + 引用）。
         let detailExpandKey = BearyQuoteExpandState.key(hostId: entry.id, quoteId: quoteId)
         let content = quote.content ?? ""
+        // 日记上锁（2026-12-11）：被引日记在本机已上锁时不露引用正文——引用
+        // 内容是发布时嵌进宿主篇的快照，锁后仍会残留；以本机锁态为准。
+        // 占位卡点按走 onQuoteTapped → gotoEntry，仍有 Face ID 门，不漏内容。
+        if BearyDiaryLock.isEntryLocked(id: quoteId) {
+            BearyQuoteExpandState.forget(key: detailExpandKey)
+            quoteView.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock", sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt, sourceTimeZone: quote.diaryTimeZone)
+            quoteView.isHidden = false
+            return
+        }
         // 引用判定走 BearyQuoteGate 共享判定表（卡片／时间线同一份顺序）。
         let showPlaceholderForQuote = {
             let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: false, visibility: quote.visibility)

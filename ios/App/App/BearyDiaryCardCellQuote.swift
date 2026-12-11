@@ -120,6 +120,16 @@ extension BearyDiaryCardCell {
         let effectivelyPublic = isPublic == true
         let viewerId = SessionManager.shared.currentUser?.id
         let viewerIsAuthor = quoteIsMine == true || (quoteAuthorId != nil && viewerId != nil && quoteAuthorId == viewerId)
+        // 日记上锁（2026-12-11）：被引日记在本机已上锁时不露引用正文——引用
+        // 内容是发布时嵌进宿主篇的快照，锁后仍会残留；以本机锁态为准。
+        // 占位卡在首页不导航（quoteViewTapped 的 quoteTapGoneOrLocked 守卫）。
+        if let quoteIdValue = quoteId, BearyDiaryLock.isEntryLocked(id: quoteIdValue) {
+            quoteTapGoneOrLocked = true
+            BearyQuoteExpandState.forget(key: expandKey)
+            quoteView.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock", sourceHandle: authorHandle, sourceDateMs: createdAt, sourceTimeZone: quoteTimeZone)
+            quoteView.isHidden = false
+            return
+        }
         // 引用判定走 BearyQuoteGate 共享判定表（详情／时间线同一份顺序）。
         // .full 时落到下方 configure；其余态上面落卡并 return。
         switch BearyQuoteGate.quoteVisibility(gone: gone, locked: locked, content: content, isEffectivelyPublic: effectivelyPublic, viewerIsAuthor: viewerIsAuthor, visibility: quoteVisibility) {

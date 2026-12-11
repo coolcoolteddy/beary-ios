@@ -69,6 +69,13 @@ extension BearyDetailViewController {
                 guard let self = self else { return }
                 self.presentVaultSheet()
             })
+            // 日记上锁（2026-12-11）：隐私页之后、删除之前；已上锁显“取消上锁”。
+            // 行首图标照 2026-12-11 01:53 定版（上锁 icon_lock、取消上锁 icon_lock_open）。
+            // Action 的 handler 在 iconName 之后不能走尾随闭包，须显式传 handler:。
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isFaceLocked ? "diary.unlock" : "diary.lock", comment: ""), style: .default, handler: { [weak self] in
+                guard let self = self else { return }
+                self.toggleDiaryLock()
+            }, iconName: entry.isFaceLocked ? "icon_lock_open" : "icon_lock"))
             actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
                 guard let self = self else { return }
                 self.onDelete?(self.entry)
@@ -85,9 +92,43 @@ extension BearyDetailViewController {
     func presentSnapshotList() {
         // 暗格篇照常用快照（2026-12-10 Li 定）：Face ID 门在打开日记那一步，此处不再二次拦。
         guard entry.id?.isEmpty == false else { return }
+        // 日记上锁（2026-12-11）：已上锁的篇看快照先过 Face ID（2026-12-10 暗格
+        // 同款：已有快照不删，看之前过 Face ID）；取消／失败不打开。
+        if entry.isFaceLocked {
+            BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
+                guard let self = self else { return }
+                guard granted else { return }
+                self.presentSnapshotListVerified()
+            }
+            return
+        }
+        presentSnapshotListVerified()
+    }
+
+    /// 快照列表本体（presentSnapshotList 验锁后的落点）。
+    func presentSnapshotListVerified() {
         BearySnapshotListViewController.show(from: self, entry: entry) { [weak self] snapshot in
             guard let self = self else { return }
             self.onRestoreSnapshotToEditor?(self.entry, snapshot)
+        }
+    }
+
+    /// 日记上锁切换（2026-12-11）：先验 Face ID（上锁与取消上锁都要验），通过后
+    /// 写盘，成功后更新本页 entry、经 onLockChanged 交容器刷新时间线；写盘失败
+    /// 只 toast、不改界面。取消／失败静默留在原地。已上锁的详情页本身照常显示
+    /// 内容（开详情时已验过一次），不关页。
+    func toggleDiaryLock() {
+        guard entry.id?.isEmpty == false else { return }
+        let targetLocked = !entry.isFaceLocked
+        BearyDiaryLock.requestAccessToChange(entry: entry) { [weak self] granted in
+            guard let self = self else { return }
+            guard granted else { return }
+            guard let updated = BearyDiaryLock.setLocked(entry: self.entry, locked: targetLocked) else {
+                BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
+                return
+            }
+            self.entry = updated
+            self.onLockChanged?(updated)
         }
     }
 

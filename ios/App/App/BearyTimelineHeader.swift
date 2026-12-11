@@ -627,7 +627,8 @@ extension BearyTimelineViewController {
             guard let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) else { return }
             // 锚点取最新一篇非暗格日记：暗格篇不做锚点、不引用（Li 2026-12-09 21:10 定；
             // 原话引用只留 App 内回来卡片，且绝不引暗格的）。无可引用的上一篇时卡片藏起。
-            guard let latest = entries.first(where: { !$0.isArchived }),
+            // 上锁篇同样不做锚点、不引用（2026-12-11 日记上锁）：留灯卡片不得引锁住的原话。
+            guard let latest = entries.first(where: { !$0.isArchived && !$0.isFaceLocked }),
                   let createdAt = latest.createdAt else {
                 DispatchQueue.main.async { [weak self] in self?.hideWelcomeBackCard() }
                 return
@@ -663,7 +664,8 @@ extension BearyTimelineViewController {
 
     private func showWelcomeBackCard(entry: Entry, date: Date) {
         // 暗格篇绝不进卡片（fail-closed；正常只由已过滤的锚点调入）。
-        guard !entry.isArchived, let id = entry.id else { return }
+        // 上锁篇同样绝不进卡片（2026-12-11 日记上锁）。
+        guard !entry.isArchived, !entry.isFaceLocked, let id = entry.id else { return }
         if welcomeBackEntry?.id == id, welcomeBackCardView?.isHidden == false { return }
         let calendar = entry.diaryCalendar
         let timeZone = calendar.timeZone

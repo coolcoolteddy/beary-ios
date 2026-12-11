@@ -118,6 +118,8 @@ extension BearyDiaryCardCell {
         // 回应行：行上边距 10（见 updateDiaryStackSpacing）。
         renderEmotes()
         updateDiaryStackSpacing()
+        // 日记上锁（2026-12-11）：遮罩＋锁图标＋VoiceOver 同步锁态。
+        applyLockAppearance(entry: entry)
     }
 
     // MARK: - configure（个人主页模式）
@@ -239,6 +241,22 @@ extension BearyDiaryCardCell {
         // Feed 的 configure(with:) 不走本分支，行为不动。
         refreshSeparator()
         updateDiaryStackSpacing()
+        // 日记上锁（2026-12-11）：遮罩＋锁图标＋VoiceOver 同步锁态。
+        applyLockAppearance(entry: entry)
+    }
+
+    /// 日记上锁（2026-12-11）：遮罩＋锁图标＋VoiceOver 同步锁态。遮罩盖住标题／
+    /// 正文区（自标题顶至正文栈底）；作者行（名字／时间／小锁）与 ••• 露在外面。
+    /// 模糊只是视觉：锁住的标题／正文同时对 VoiceOver 隐藏。
+    func applyLockAppearance(entry: Entry) {
+        let locked = entry.isFaceLocked
+        lockIconView.isHidden = !locked
+        lockBlurView.isHidden = !locked
+        if locked {
+            contentView.bringSubviewToFront(moreButton)
+        }
+        entryTitleLabel.accessibilityElementsHidden = locked
+        bodyStack.accessibilityElementsHidden = locked
     }
 
     /// 皇冠显隐唯一入口：容器与皇冠同藏同显，容器留在栈内时不留 19pt 空位。

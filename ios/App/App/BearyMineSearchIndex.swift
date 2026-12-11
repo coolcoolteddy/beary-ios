@@ -79,7 +79,8 @@ final class BearyMineSearchIndex {
             if let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
                 // 暗格篇不进索引（2026-12-09 暗格）：先滤再建索引，指纹随之变，
                 // 放进暗格即触发重建；结果循环里再滤一道，防陈旧索引漏暗格篇。
-                let visibleEntries = entries.filter { !$0.isArchived }
+                // 上锁篇同样不进索引（2026-12-11 日记上锁）：搜索摘要不得露锁住的内容。
+                let visibleEntries = entries.filter { !$0.isArchived && !$0.isFaceLocked }
                 if rebuildIfNeeded(entries: visibleEntries) {
                     storeRevision(revision)
                     storePartialArchive(false)
@@ -93,7 +94,8 @@ final class BearyMineSearchIndex {
                 // （无可读日）时 loadReadableEntries 返回 nil，仍走空结果
                 // fail-closed。
                 // 暗格篇不进索引（2026-12-09 暗格）：先滤再建索引（与完整态同口径）。
-                let visiblePartialEntries = partialEntries.filter { !$0.isArchived }
+                // 上锁篇同样不进索引（2026-12-11 日记上锁）。
+                let visiblePartialEntries = partialEntries.filter { !$0.isArchived && !$0.isFaceLocked }
                 if rebuildIfNeeded(entries: visiblePartialEntries) {
                     storeRevision(revision)
                     storePartialArchive(true)
@@ -186,7 +188,9 @@ final class BearyMineSearchIndex {
                 if let entry = pageById[id] {
                     // 暗格篇不进搜索结果（2026-12-09 暗格）：陈旧索引里可能
                     // 还留着放进暗格前的行，查询时再挡一道；不占 offset 名额。
-                    if entry.isArchived { continue }
+                    // 上锁篇同样不进搜索结果（2026-12-11 日记上锁）：锁后索引
+                    // 重建前，陈旧索引里的行由这道挡住。
+                    if entry.isArchived || entry.isFaceLocked { continue }
                     // 搜索去重（issue 7）：同一 id 在索引里出现多次时只收一次。
                     if seenIds.contains(id) { continue }
                     // 翻页 offset 只计有效命中：先跳过前面 offset 条，再收一页。
