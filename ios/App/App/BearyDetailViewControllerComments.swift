@@ -26,14 +26,23 @@ extension BearyDetailViewController {
         commentsSectionStack.addArrangedSubview(commentsTitleLabel)
         commentsSectionStack.addArrangedSubview(commentsEmptyLabel)
         commentsSectionStack.addArrangedSubview(commentsListStack)
+        // 评论区与日记间的分割线：回应行与评论标题之间，App 标准 line 色、1pt。
+        commentSectionDividerView.translatesAutoresizingMaskIntoConstraints = false
+        commentSectionDividerView.backgroundColor = BearyColors.line
+        bodyStack.addArrangedSubview(commentSectionDividerView)
+        NSLayoutConstraint.activate([
+            commentSectionDividerView.heightAnchor.constraint(equalToConstant: 1),
+        ])
+        bodyStack.setCustomSpacing(BearySpace.xl, after: commentSectionDividerView)
         bodyStack.addArrangedSubview(commentsSectionStack)
         buildCommentReplyBar()
     }
 
     /// 底部悬浮回复条：输入框＋发送箭头，不加头像（2026-12-06 Li 定）。
-    /// 发图钮（2026-12-09 Li 定加上）：编辑器图片钮同款 icon_image 24pt，钉输入框
-    /// 左侧、与发送钮同款贴输入框底部对齐；单张，选完先在输入框上方出 72 高预览
-    /// （可移除），点发送时先上传拿 key 再建评论；GIF 钮仍不加。
+    /// 发图钮（2026-12-09 Li 定加上；2026-12-11 Li 定收进输入框里）：编辑器图片钮
+    /// 同款 icon_image 24pt，收进输入胶囊左侧、与发送钮同款贴输入框底部对齐；
+    /// 文字从图标后开始；单张，选完先在输入框上方出 72 高预览（可移除），点发送时
+    /// 先上传拿 key 再建评论；GIF 钮仍不加。
     /// 输入框按搜索框口径（2026-12-06 Li 定）：50 高、surface2 底、圆角 25
     /// 胶囊、capped 16、灰占位；发送箭头放胶囊外面右边。条本身不另画底色＋
     /// 分隔线——胶囊就是条的主体。
@@ -67,7 +76,7 @@ extension BearyDetailViewController {
         commentInputTextView.returnKeyType = .default
         commentInputTextView.autocorrectionType = .default
         commentInputTextView.textContainer.lineFragmentPadding = 0
-        commentInputTextView.textContainerInset = UIEdgeInsets(top: commentInputVerticalPad, left: BearySpace.lg, bottom: commentInputVerticalPad, right: BearySpace.lg)
+        commentInputTextView.textContainerInset = UIEdgeInsets(top: commentInputVerticalPad, left: commentInputTextLeftInset, bottom: commentInputVerticalPad, right: BearySpace.lg)
         commentPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = false
         commentPlaceholderLabel.font = commentFont
         commentPlaceholderLabel.adjustsFontForContentSizeCategory = true
@@ -77,7 +86,7 @@ extension BearyDetailViewController {
         commentPlaceholderTopConstraint = commentPlaceholderLabel.topAnchor.constraint(equalTo: commentInputTextView.topAnchor, constant: commentInputVerticalPad)
         NSLayoutConstraint.activate([
             commentPlaceholderTopConstraint,
-            commentPlaceholderLabel.leadingAnchor.constraint(equalTo: commentInputTextView.leadingAnchor, constant: BearySpace.lg),
+            commentPlaceholderLabel.leadingAnchor.constraint(equalTo: commentInputTextView.leadingAnchor, constant: commentInputTextLeftInset),
             commentPlaceholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: commentInputTextView.trailingAnchor, constant: -BearySpace.lg),
         ].compactMap { $0 })
         commentInputHeightConstraint = commentInputTextView.heightAnchor.constraint(equalToConstant: Self.commentInputSingleLineHeight)
@@ -117,6 +126,8 @@ extension BearyDetailViewController {
         commentReplyBar.addSubview(commentImageButton)
         commentReplyBar.addSubview(commentInputTextView)
         commentReplyBar.addSubview(commentSendButton)
+        // 发图钮叠在输入框上层：输入框后加，框会盖住收进胶囊里的图标。
+        commentReplyBar.bringSubviewToFront(commentImageButton)
         view.addSubview(commentReplyBar)
         commentReplyBarBottomConstraint = commentReplyBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         commentReplyBarNarrowLeading = commentReplyBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16)
@@ -137,10 +148,11 @@ extension BearyDetailViewController {
             // 发送钮贴输入框底部右边对齐（多行时跟最后一行走，不居中）：钮高 24、
             // 单行框高 50 时底缘 −13 正好让钮中心落在单行文字中心上。
             commentSendButton.bottomAnchor.constraint(equalTo: commentInputTextView.bottomAnchor, constant: -13),
-            // 发图钮钉输入框左侧，与发送钮同款贴输入框底部对齐。
+            // 发图钮收进输入胶囊左侧（图标左 12，文字从图标后开始，见
+            // commentInputTextLeftInset），与发送钮同款贴输入框底部对齐。
             commentImageButton.widthAnchor.constraint(equalToConstant: 24),
             commentImageButton.heightAnchor.constraint(equalToConstant: 24),
-            commentImageButton.leadingAnchor.constraint(equalTo: commentReplyBar.leadingAnchor, constant: BearySpace.md),
+            commentImageButton.leadingAnchor.constraint(equalTo: commentInputTextView.leadingAnchor, constant: BearySpace.md),
             commentImageButton.bottomAnchor.constraint(equalTo: commentInputTextView.bottomAnchor, constant: -13),
             // 预览行钉条顶（无图时高 0、与输入框间距 0，不占位）；输入框顶改钉
             // 预览行底（间距约束见 commentImagePreviewSpacingConstraint）。
@@ -157,7 +169,8 @@ extension BearyDetailViewController {
             commentImageRemoveButton.heightAnchor.constraint(equalToConstant: 24),
             commentImageRemoveButton.leadingAnchor.constraint(equalTo: commentImagePreviewImageView.trailingAnchor, constant: BearySpace.sm),
             commentImageRemoveButton.centerYAnchor.constraint(equalTo: commentImagePreviewContainer.centerYAnchor),
-            commentInputTextView.leadingAnchor.constraint(equalTo: commentImageButton.trailingAnchor, constant: BearySpace.sm),
+            // 输入胶囊满宽：左缘钉条左缘，图标叠在胶囊里面（见上，钮在框上层）。
+            commentInputTextView.leadingAnchor.constraint(equalTo: commentReplyBar.leadingAnchor, constant: BearySpace.md),
             commentInputTextView.bottomAnchor.constraint(equalTo: commentReplyBar.bottomAnchor, constant: -BearySpace.sm),
             commentReplyBarBottomConstraint,
             commentReplyBarNarrowLeading,
@@ -172,6 +185,7 @@ extension BearyDetailViewController {
     func updateCommentsSection() {
         guard isAuthor, let entryId = entry.id else {
             commentsSectionStack.isHidden = true
+            commentSectionDividerView.isHidden = true
             commentReplyBar.isHidden = true
             commentKeyboardInset = 0
             commentReplyBarBottomConstraint?.constant = 0
@@ -179,6 +193,7 @@ extension BearyDetailViewController {
             return
         }
         commentsSectionStack.isHidden = false
+        commentSectionDividerView.isHidden = false
         commentReplyBar.isHidden = false
         let viewerId = SessionManager.shared.currentUser?.id ?? -1
         let loadKey = entryId + "|" + String(viewerId)
@@ -332,7 +347,7 @@ extension BearyDetailViewController {
         // 字号变了（Dynamic Type）先刷新上下内边距与占位顶距，再量高。
         let verticalPad = commentInputVerticalPad
         if commentInputTextView.textContainerInset.top != verticalPad || commentInputTextView.textContainerInset.bottom != verticalPad {
-            commentInputTextView.textContainerInset = UIEdgeInsets(top: verticalPad, left: BearySpace.lg, bottom: verticalPad, right: BearySpace.lg)
+            commentInputTextView.textContainerInset = UIEdgeInsets(top: verticalPad, left: commentInputTextLeftInset, bottom: verticalPad, right: BearySpace.lg)
             commentPlaceholderTopConstraint?.constant = verticalPad
         }
         let width = commentInputTextView.bounds.width

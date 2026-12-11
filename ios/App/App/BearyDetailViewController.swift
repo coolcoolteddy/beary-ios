@@ -407,6 +407,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑）。
     /// 仅作者本人可见（isAuthor），别人没有入口也不拉数据。
     let commentsSectionStack = UIStackView()
+    /// 评论区与日记间的分割线（2026-12-11 Li 定位置：加号行与「评论」标题之间）：
+    /// App 标准 line 色、1pt；随评论区同显隐（非作者时整区藏、线也藏）。
+    let commentSectionDividerView = UIView()
     let commentsTitleLabel = UILabel()
     let commentsListStack = UIStackView()
     let commentsEmptyLabel = UILabel()
@@ -414,8 +417,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let commentPlaceholderLabel = UILabel()
     let commentSendButton = BearyHit44Button(type: .custom)
     /// 评论发图钮（2026-12-09 Li 定加上；2026-12-06「输入条上不放图片/GIF 钮」
-    /// 的限制随之取消，GIF 钮仍不加）：编辑器图片钮同款 icon_image 24pt，钉输入框
-    /// 左侧、与发送钮同款贴输入框底部对齐；单张。
+    /// 的限制随之取消，GIF 钮仍不加）：编辑器图片钮同款 icon_image 24pt，收进
+    /// 输入胶囊左侧、与发送钮同款贴输入框底部对齐；单张。
     let commentImageButton = BearyHit44Button(type: .custom)
     /// 待发配图预览行（输入框上方）：72 高缩略图＋移除钮；无图时高 0、不占位。
     let commentImagePreviewContainer = UIView()
@@ -445,6 +448,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         let lineHeight = (commentInputTextView.font ?? BearyDynamicType.fieldFont()).lineHeight
         return max(BearySpace.sm, (Self.commentInputSingleLineHeight - lineHeight) / 2)
     }
+    /// 评论输入框文字左内边距：发图钮收进胶囊后，文字从图标后开始
+    /// （图标左 12＋图标 24＋间距 8）；占位与 textContainerInset 同值。
+    var commentInputTextLeftInset: CGFloat { BearySpace.md + BearySpace.xxl + BearySpace.sm }
     var commentReplyBarBottomConstraint: NSLayoutConstraint?
     var commentReplyBarNarrowLeading: NSLayoutConstraint?
     var commentReplyBarNarrowTrailing: NSLayoutConstraint?
