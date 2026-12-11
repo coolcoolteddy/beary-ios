@@ -91,8 +91,11 @@ enum BearyImagePrep {
     }
 
     /// 按 magic bytes 认图片格式（与服务端 sniffImageFormat 同口径）：
-    /// jpeg / png / webp / heic；认不出返 nil（调用方回落压缩）。
+    /// jpeg / png / webp / heic / dng；认不出返 nil（调用方回落压缩）。
+    /// DNG 先认（TIFF magic ＋ IFD0 的 DNGVersion tag；只认 magic 会把
+    /// TIFF/CR2/NEF/ARW 也放进来；BearyRAWImage.isDNG 只读文件头）。
     static func mimeType(of data: Data) -> String? {
+        if BearyRAWImage.isDNG(data) { return "image/dng" }
         guard data.count >= 12 else { return nil }
         let bytes = [UInt8](data.prefix(12))
         if bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF { return "image/jpeg" }
@@ -106,11 +109,15 @@ enum BearyImagePrep {
     }
 
     /// 原图上传可接受的格式集（与服务端 /beary/api/images/upload 允许集同口径：
-    /// jpeg / png / webp / heic；TIFF/DNG 服务端不收、mimeType 也认不出，
-    /// 仍走起传时回落压缩。编辑器与发布中心两处起传共用，改一处即同步）。
-    static let originalUploadMimeTypes: Set<String> = ["image/jpeg", "image/png", "image/webp", "image/heic"]
+    /// jpeg / png / webp / heic ＋ dng（ProRAW，2026-12-11 Li 定做）；
+    /// DNG 走分片上传（BearyImageChunkedUpload），服务端只放 DNG、
+    /// 不放其他 RAW（TIFF/CR2/NEF/ARW 都拦，见 BearyRAWImage.isDNG）。
+    /// 编辑器与发布中心两处起传共用，改一处即同步）。
+    static let originalUploadMimeTypes: Set<String> = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/dng"]
 
     /// 原图像素尺寸（不解码像素，只读图片头；读不到返 nil）。
+    /// DNG 也走这条——IFD0 的宽高可能是预览图的尺寸，主 RAW 在
+    /// SubIFD，不要手解析 TIFF 取尺寸（见 BearyRAWImage）。
     static func pixelSize(of data: Data) -> (width: Int, height: Int)? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
@@ -125,12 +132,15 @@ enum BearyImagePrep {
     /// 新实现改走先解码再 AddImage，只删 GPS 字典，其余元数据原样保留，增益图显式加回去。
     /// 代价是像素重编码（仅有 GPS 的图走这条路，无 GPS 原样返回），质量取 1.0。
     /// HEIC 剥不了 GPS 时返 nil——调用方回落压缩，绝不发带定位的原图。
+    /// DNG 不走这条（先解码再重编码会丢 RAW）：走 BearyRAWImage 的
+    /// TIFF 层剥（指针条目＋GPS IFD＋外部数据清零，其余字节一字不动）。
     static func strippedGPSData(_ data: Data) -> Data? {
+        if BearyRAWImage.isDNG(data) { return BearyRAWImage.strippedGPSData(data) }
         // 实现见 BearyHDRGainMap.stripGPS：旧实现在这里既丢增益图
         // （AddImageFromSource 默认不带它），又没真删掉 GPS；
         // 新实现解码再写盘、增益图显式加回去，其余口径（只删 GPS、无 GPS 原样返回、
         // 剥失败返 nil）一字不动。
-        BearyHDRGainMap.stripGPS(data)
+        return BearyHDRGainMap.stripGPS(data)
     }
 }
 

@@ -403,16 +403,18 @@ final class BearyPublishCenter {
             }
             // 两阶段上传（2026-11-29 Li 定）：原图档的图先发压缩版、发布立刻
             // 成功，原图在发布成功后后台补传、换 key（见 succeed 后的
-            // startOriginalSwap）。模式为原图且 .orig 可用（在盘、剥 GPS、
-            // 格式在集内、有尺寸；2026-12-11 Li 定：原图不限大小）时先把它暂存一份到 tmp
+            // startOriginalSwap）。模式为原图且 .orig 可用（在盘、格式在集内、
+            // 有尺寸；2026-12-11 Li 定：原图不限大小）时先把它暂存一份到 tmp
             //（succeed 的清稿会删原 .orig），记入本张的待补传；任一步失败
-            // 沿用旧回落：只发压缩，不补传。
+            // 沿用旧回落：只发压缩，不补传。DNG（ProRAW）这里只验格式不剥
+            // GPS（剥 GPS 留到补传时做，见 uploadStagedOriginal）；其余格式
+            // 这里先剥 GPS 验一次（剥失败不暂存、只发压缩）。
             if image.uploadMode == .original, let originalFile = image.originalFile,
                let rawData = BearyDraftImageStore.originalData(for: originalFile),
-               let strippedData = BearyImagePrep.strippedGPSData(rawData),
-               let detectedMime = BearyImagePrep.mimeType(of: strippedData),
+               let detectedMime = BearyImagePrep.mimeType(of: rawData),
                BearyImagePrep.originalUploadMimeTypes.contains(detectedMime),
-               let pixelSize = BearyImagePrep.pixelSize(of: strippedData),
+               (detectedMime == "image/dng" || BearyImagePrep.strippedGPSData(rawData) != nil),
+               let pixelSize = BearyImagePrep.pixelSize(of: rawData),
                pixelSize.width > 0, pixelSize.height > 0,
                let stagedURL = Self.stageOriginalFile(originalFile: originalFile) {
                 runningJob.pendingOriginals[index] = stagedURL
@@ -886,12 +888,46 @@ final class BearyPublishCenter {
 
     /// 暂存原图走一次现有原图上传（剥 GPS、按实测格式发，与 startOriginalUpload
     /// 同口径）；视频不重传（实况已随压缩版上过、live key 已定）。
+    /// DNG（ProRAW，2026-12-11 Li 定做）走分片上传（云端、transport == nil
+    /// 时）：暂存文件就地剥 GPS → CIRAWFilter 生成 480 缩略图 → 分片上传，
+    /// 失败回 nil（留压缩版）；transport ＋ DNG 走旧路自然失败回 nil
+    /// （transport 没有 DNG 分片路）。
     /// completion 在主线程回 key（失败回 nil）；调用方只认 key。
     /// transport 非空时走 uploadMedia（raw 字节）。
     private func uploadStagedOriginal(stagedURL: URL, transport: BearySyncTransport?, completion: @escaping (String?) -> Void) {
         ioQueue.async { [weak self] in
             guard let self = self else {
                 DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            // DNG 分片路（云端）：暂存文件即 .orig 的副本，可就地剥 GPS；
+            // 剥失败／取尺寸失败／缩略图失败都回 nil（留压缩版）。
+            if transport == nil, BearyRAWImage.isDNGFile(stagedURL) {
+                guard BearyRAWImage.stripGPSInPlace(url: stagedURL),
+                      let attributes = try? FileManager.default.attributesOfItem(atPath: stagedURL.path),
+                      let fileSize = (attributes[.size] as? NSNumber)?.intValue,
+                      let dims = BearyRAWImage.pixelSize(ofFile: stagedURL),
+                      dims.width > 0, dims.height > 0,
+                      let thumb = BearyRAWImage.thumbJPEGData(fileURL: stagedURL, maxSide: 480) else {
+                    DispatchQueue.main.async { completion(nil) }
+                    return
+                }
+                BearyImageChunkedUpload.upload(
+                    fileURL: stagedURL, width: dims.width, height: dims.height,
+                    fileSize: fileSize, thumbData: thumb, liveVideoData: nil,
+                    progress: { _, _ in },
+                    onTask: { _ in },
+                    isCancelled: { false },
+                    completion: { result in
+                        DispatchQueue.main.async {
+                            switch result {
+                            case .success(let resp):
+                                completion(resp.key)
+                            case .failure:
+                                completion(nil)
+                            }
+                        }
+                    })
                 return
             }
             guard let rawData = try? Data(contentsOf: stagedURL),
