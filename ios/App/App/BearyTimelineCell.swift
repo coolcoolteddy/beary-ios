@@ -783,11 +783,9 @@ final class BearyTimelineCell: UITableViewCell {
             bottomWeatherIconView.isHidden = true
             weatherLabel.isHidden = true
         }
-        if let mentionedName = entry.mentionedName, !mentionedName.isEmpty {
-            // 32 注销口径：被 @ 者已注销时显“@已注销用户”。
-            recipientLabel.text = "@" + (bearyDeletedAuthorDisplayName(mentionedName) ?? mentionedName)
-            metaStack.addArrangedSubview(recipientLabel)
-        }
+        // 2026-12-10 昵称清理：时间线卡片藏掉旧 @ 数据——mentionedName 是社交期
+        // 残留，不再把 recipientLabel 加进 meta 行（build 里仍建，永不挂载）。
+        // configure 开头与 prepareForReuse 的全清循环仍会处理 meta 行，不叠加。
         // 6A pill 左 packed：行末 defaultLow 吸宽 spacer（足行 footSpacer 同款口径），
         // 是 meta 行唯一低抗拉伸项，独吞全部 slack，整行左 packed、pill 永远紧贴时间。
         // configure 开头与 prepareForReuse 的全清循环会一并移除，不叠加。

@@ -94,7 +94,7 @@ final class BearyQuoteCardView: UIView {
     }()
 
     /// 引用规则简化来源行（2026-10-31）：内容上方一行，12px 灰字（比正文 13 小一档），
-    /// 格式“引用自 @handle · 日期”（日期走共用相对时间口径，7 天内相对、7 天外绝对）。
+    /// 格式“引用自 日期”（日期走绝对口径；@handle 已于 2026-12-10 拿掉）。
     /// 可点条件由调用方按 viewer 权限给（sourceTappable）：有权限看原文时点按走 onTapped
     /// 进原日记详情；占位态（已私密/已删除）下只展示、不点按、不泄露正文。
     /// 本行即原尾部日期的归宿：尾部 dateLabel 随之删除，同一卡不再出现两次日期。
@@ -186,7 +186,7 @@ final class BearyQuoteCardView: UIView {
 
     private var quoteExpanded = false
 
-    /// 审计十轮第 5 项：VoiceOver 读屏文案的输入快照——作者（handle 优先）、
+    /// 审计十轮第 5 项：VoiceOver 读屏文案的输入快照——作者名、
     /// 显示中的缩略图数、是否超 3 行；refreshQuoteAccessibility() 由三者
     /// 拼 label，configure 末尾与展开后、布局算出超 3 行后各刷一次。
     private var quoteAuthorText = ""
@@ -460,22 +460,18 @@ final class BearyQuoteCardView: UIView {
         }
     }
 
-    /// 来源行文案组装（handle/日期皆无时返回 nil，调用方据此隐藏整行，不编造）。
-    /// deleted 时无可信 handle/日期，固定写“引用自已删除的日记”。
+    /// 来源行文案组装（日期无时返回 nil，调用方据此隐藏整行，不编造）。
+    /// deleted 时无可信日期，固定写“引用自已删除的日记”。
     /// 注意：dateText 为 String?，不得直接插值（会原样显示 Optional("...")）。
     /// 日记时区（2026-11-21 v20 §二）：来源行日期按被引篇时区；nil = 设备时区。
+    /// 日期走绝对口径（diaryAbsoluteTimeString，feedTimeString 兜底）。
+    /// 2026-12-10 昵称清理：@handle 已拿掉——handle 参数仅为调用点兼容保留，
+    /// 不再拼进文案（与 lite 卡 authorName/authorAvatar 参数同款口径）。
     private static func sourceRowText(handle: String?, dateMs: Int?, deleted: Bool, timeZone: TimeZone? = nil) -> String? {
         if deleted {
             return "引用自已删除的日记"
         }
-        let handleText = (handle ?? "").isEmpty ? nil : "@\(handle!)"
         let dateText = (dateMs ?? 0) > 0 ? (BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: dateMs, timeZone: timeZone) ?? BearyDiaryCardCell.feedTimeString(ms: dateMs!, timeZone: timeZone)) : nil
-        if let handleText = handleText, let dateText = dateText {
-            return "引用自 \(handleText) · \(dateText)"
-        }
-        if let handleText = handleText {
-            return "引用自 \(handleText)"
-        }
         if let dateText = dateText {
             return "引用自 \(dateText)"
         }
@@ -775,11 +771,11 @@ final class BearyQuoteCardView: UIView {
         // 条宽算到 flex 值，不必等 layoutSubviews；卡宽未落位（0）时
         // refresh 提前返回，仍由 layoutSubviews 首轮算出。
         refreshThumbsWidth()
-        // 审计十轮第 5 项：正常卡 VoiceOver 整卡为 button，label 带作者（handle 优先）
+        // 审计十轮第 5 项：正常卡 VoiceOver 整卡为 button，label 带作者名
         // ＋正文摘要＋图片数＋展开态，由 refreshQuoteAccessibility() 拼；
         // 图片数只计显示中的缩略图（allowThumbs 关时不计，不泄露未展示数）。
-        let quoteAuthor = (authorHandle ?? "").isEmpty ? authorName : "@\(authorHandle!)"
-        quoteAuthorText = quoteAuthor
+        // 2026-12-10 昵称清理：读屏文案同样不带 @handle，与可见来源行一致。
+        quoteAuthorText = authorName
         quoteImageCount = (keys.isEmpty || allowThumbs == false) ? 0 : keys.count
         setQuoteAccessibility(label: nil, isButton: true)
         refreshQuoteAccessibility()

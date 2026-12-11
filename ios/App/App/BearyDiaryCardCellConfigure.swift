@@ -26,18 +26,9 @@ extension BearyDiaryCardCell {
             isExpanded = false
         }
 
-        // F4：头像。无 URL 时 imageView 为空、背后首字母圆透出；有 URL 时照片盖住首字母。
-        // 失败时 avatarRetryButton 亮重试图标（无 URL 不算失败，不亮）。
-        let authorNameValue = displayAuthorName(entry.authorName)
-        avatarInitialLabel.text = String(authorNameValue.prefix(1)).uppercased()
-        if !authorTapInstalled {
-            authorTapInstalled = true
-            avatarImageView.isUserInteractionEnabled = true
-            nameLabel.isUserInteractionEnabled = true
-            avatarImageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(authorTapped)))
-            nameLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(authorTapped)))
-        }
-        bearyFeedLoadImage(into: avatarImageView, url: BearyImageURLs.avatarURL(entry.authorAvatar), retryButton: avatarRetryButton, downsampleToWidth: 40 * UIScreen.main.scale)
+        // 2026-12-10 昵称行清理：feed（日记本/标签列表）无头像昵称行——
+        // 不加载头像、不装作者点按、不写首字母；头像/名字/皇冠已在 build 期藏掉。
+        // （作者点按手势 authorTapped 与 authorTapInstalled 随之停用，留作死代码不动。）
 
         // iCity @ 标签：有 mentionedName 即显“@名”（替代旧“写给 X”文案），无则隐藏。
         if let mentioned = entry.mentionedName, !mentioned.isEmpty {
@@ -49,20 +40,17 @@ extension BearyDiaryCardCell {
             recipientLabel.text = nil
         }
 
-        // F2/F13：名 16.5 粗体。Plus 皇冠按网页复刻：authorPlus==1 时显示。
-        // 无残留空位：crownView 是 titleStack 的 arrangedSubview，隐藏后 stack 自动
-        // 将其尺寸压为 0，间距只算在可见项之间；19pt 宽约束是 999 优先级，不与压零冲突。
-        nameLabel.text = authorNameValue
-        setCrownHidden(BearyPlusGate.hidePlusForLaunch || (entry.authorPlus ?? 0) != 1 || !crownView.hasCrown)
+        // 2026-12-10 昵称行清理：feed 无作者名/皇冠行（见 build 期隐藏），
+        // 此处不再写 nameLabel、不再调 setCrownHidden。
 
-        // F3：日记时间（2026-11-25 Li 定）：7 天内相对、7 天外“/”绝对日期，不带时分；
-        // 见 BearyVisibilityText.diaryTimeString。广场卡有效公开且有 publishedAt 时
-        // 按发布时间，其余按创建时间。
-        // 日记时区（2026-11-21 v20 §二）：7 天外绝对回落按篇时区显示。
-        if entry.isPublic == true, let relative = BearyVisibilityText.diaryTimeString(publishedAtMs: entry.publishedAt, timeZone: entry.diaryTimeZone) {
-            timeLabel.text = relative
+        // F3：日记时间（2026-12-10 昵称行清理：feed 时间改绝对，与个人页同款
+        // diaryAbsoluteTimeString；相对口径只留广场，见 BearyVisibilityText）。
+        // 有效公开且有 publishedAt 时按发布时间，其余按创建时间。
+        // 日记时区（2026-11-21 v20 §二）：绝对日期按篇时区显示。
+        if entry.isPublic == true, let absolute = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: entry.publishedAt, timeZone: entry.diaryTimeZone) {
+            timeLabel.text = absolute
         } else {
-            timeLabel.text = BearyVisibilityText.diaryTimeString(publishedAtMs: entry.createdAt, timeZone: entry.diaryTimeZone) ?? BearyDiaryCardCell.feedTimeString(ms: entry.createdAt ?? 0, timeZone: entry.diaryTimeZone)
+            timeLabel.text = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: entry.createdAt, timeZone: entry.diaryTimeZone) ?? BearyDiaryCardCell.feedTimeString(ms: entry.createdAt ?? 0, timeZone: entry.diaryTimeZone)
         }
 
         // F10：天气图标 15px（icon_wx_<weatherKey>，取不到图时隐藏、不留空）。
