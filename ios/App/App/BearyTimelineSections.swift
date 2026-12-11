@@ -33,8 +33,10 @@ extension BearyTimelineViewController {
             seen.insert(id)
             pinned.append(entry)
         }
-        // 按置顶时间倒序，最新置顶的在最前；pinnedAt 缺失排最后；只留前 3 篇。
+        // 按置顶时间倒序，最新置顶的在最前；pinnedAt 缺失排最后。
+        // 显示上限与置顶上限同口径：全开期／Plus 不限，免费档只留前 3 篇。
         pinned.sort { ($0.pinnedAt ?? 0) > ($1.pinnedAt ?? 0) }
+        if BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) { return pinned }
         return Array(pinned.prefix(BearyDiaryPin.maxPinnedCount))
     }
 

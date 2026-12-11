@@ -29,7 +29,7 @@ struct BearyOriginalUploadSheetModel {
     let compressedBytes: Int
     /// 本批中原图超 5MB 已自动按压缩上传的张数（0 时不显示脚注）。
     let oversizeCount: Int
-    /// 当前账号是否 Plus（决定原图行点按后是选中还是走 Plus 提示）。
+    /// 当前账号是否 Plus（保留字段；原图门已改走 BearyPlusGate.canUsePlusFeature 统一门）。
     let isPlus: Bool
 }
 
@@ -109,10 +109,10 @@ final class BearyOriginalUploadSheetViewController: UIViewController, BearySyste
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(titleLabel)
 
-        configureOptionButton(originalButton, title: "原图", subtitle: "共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes)) · \(model.count) 张照片", showsCrown: !model.isPlus && !BearyPlusGate.hidePlusForLaunch)
+        configureOptionButton(originalButton, title: "原图", subtitle: "共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes)) · \(model.count) 张照片", showsCrown: !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) && !BearyPlusGate.hidePlusForLaunch)
         originalButton.addTarget(self, action: #selector(originalTapped), for: .touchUpInside)
         originalButton.bearyAddPressFeedback()
-        originalButton.accessibilityLabel = (model.isPlus || BearyPlusGate.hidePlusForLaunch) ? "原图，共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes))，\(model.count) 张照片" : "原图，仅 Plus 会员，共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes))，\(model.count) 张照片"
+        originalButton.accessibilityLabel = (BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) || BearyPlusGate.hidePlusForLaunch) ? "原图，共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes))，\(model.count) 张照片" : "原图，仅 Plus 会员，共 \(BearyOriginalUploadSheet.formattedSize(model.originalBytes))，\(model.count) 张照片"
 
         configureOptionButton(compressedButton, title: "压缩", subtitle: "约 \(BearyOriginalUploadSheet.formattedSize(model.compressedBytes)) · \(model.count) 张照片", showsCrown: false)
         compressedButton.addTarget(self, action: #selector(compressedTapped), for: .touchUpInside)
@@ -260,7 +260,7 @@ final class BearyOriginalUploadSheetViewController: UIViewController, BearySyste
         // 非 Plus 点原图：1.0 上线期只弹 coming-soon toast、不关闭弹窗（可改选压缩）；
         // Plus 上线后关弹窗后走 onShowPlus（进 Plus 页）。
         // （本弹窗当前在树内暂无调用方；门逻辑仍按 requirePlus 口径收敛，接回时直接可用。）
-        guard model.isPlus else {
+        guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
             if BearyPlusGate.hidePlusForLaunch {
                 BearyPlusGate.showComingSoon(in: view)
                 return

@@ -116,17 +116,9 @@ enum BearyPlusGate {
     /// SessionManager.isPlus（同口径）。各门保留自己的查态、只共用文案与拒绝反馈
     /// 的原因：编辑资料页景深门控是两档值（选择页 fresh 值优先、fetchedPlus
     /// 兜底）；`requirePlus` 只做“放行判断＋coming-soon toast／fallback”，不包办震动。
-    /// 仅 Plus 会员可使用景深背景
-    static let depthBackgroundMessage = NSLocalizedString("plus_gate.depth_background_message", comment: "")
-
     /// 拒绝反馈（调用方已判过态时用）：拒绝震动＋toast。
     static func deny(in view: UIView, message: String) {
         BearyHaptics.rejectionWarning()
-        BearyToast.show(in: view, message: message)
-    }
-
-    /// 服务端 not_plus 回包：只 toast，不震动。
-    static func showServerNotPlusToast(in view: UIView, message: String) {
         BearyToast.show(in: view, message: message)
     }
 }
