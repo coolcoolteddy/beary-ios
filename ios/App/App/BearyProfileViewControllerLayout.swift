@@ -2,6 +2,22 @@ import UIKit
 
 // O-2 拆分：详情回锚／脚部刷新／模块页搭建／滚动层（自 BearyProfileViewController.swift 纯搬移，零行为变化）
 
+/// 身份顶栏度量（裸数值一律收这里，不散落各处）。
+enum BearyProfileIdentityMetrics {
+    /// 头像直径（个人页顶栏，64pt）。
+    static let avatarDiameter: CGFloat = 64
+    /// 头像到名字列的间距。
+    static let avatarNameGap: CGFloat = 12
+    /// 名字到 @handle 的间距。
+    static let nameHandleGap: CGFloat = 2
+    /// 顶行（头像＋名字列）到签名的间距。
+    static let topRowSignatureGap: CGFloat = 10
+    /// 签名到加入日期的间距。
+    static let signatureJoinedGap: CGFloat = 4
+    /// 身份块到模块组的间距（与模块组到照片区的 16 同档）。
+    static let identityModulesGap: CGFloat = 16
+}
+
 extension BearyProfileViewController {
 
 
@@ -76,24 +92,67 @@ extension BearyProfileViewController {
     }
 
 
-    /// 模块页搭建：页眉（齿轮）＋模块滚动层。抽屉手势已随日记列表一起撤掉，
+    /// 身份顶栏搭建（2026-12-10 Li 定加回，紧凑版）：头像＋名字＋@handle 在上，
+    /// 签名和加入日期小字在下；未加载／游客／失败／已注销时整块 hidden，
+    /// layoutModuleLayer 内 0 高不占位。只建一次，内容由 renderIdentity 填。
+    func buildIdentityHeader() {
+        identityHeaderView.translatesAutoresizingMaskIntoConstraints = false
+        identityHeaderView.isHidden = true
+        let topRow = UIView()
+        topRow.translatesAutoresizingMaskIntoConstraints = false
+        identityAvatarView.translatesAutoresizingMaskIntoConstraints = false
+        topRow.addSubview(identityAvatarView)
+        let nameStack = UIStackView(arrangedSubviews: [identityNameLabel, identityHandleLabel])
+        nameStack.axis = .vertical
+        nameStack.spacing = BearyProfileIdentityMetrics.nameHandleGap
+        nameStack.translatesAutoresizingMaskIntoConstraints = false
+        topRow.addSubview(nameStack)
+        NSLayoutConstraint.activate([
+            identityAvatarView.leadingAnchor.constraint(equalTo: topRow.leadingAnchor),
+            identityAvatarView.topAnchor.constraint(equalTo: topRow.topAnchor),
+            identityAvatarView.widthAnchor.constraint(equalToConstant: BearyProfileIdentityMetrics.avatarDiameter),
+            identityAvatarView.heightAnchor.constraint(equalToConstant: BearyProfileIdentityMetrics.avatarDiameter),
+            identityAvatarView.bottomAnchor.constraint(equalTo: topRow.bottomAnchor),
+            nameStack.leadingAnchor.constraint(equalTo: identityAvatarView.trailingAnchor, constant: BearyProfileIdentityMetrics.avatarNameGap),
+            nameStack.trailingAnchor.constraint(equalTo: topRow.trailingAnchor),
+            nameStack.centerYAnchor.constraint(equalTo: identityAvatarView.centerYAnchor),
+        ])
+        identityNameLabel.font = BearyDynamicType.heroNameFont()
+        identityNameLabel.textColor = BearyColors.ink
+        identityNameLabel.numberOfLines = 1
+        identityNameLabel.lineBreakMode = .byTruncatingTail
+        identityHandleLabel.font = BearyDynamicType.secondaryFont()
+        identityHandleLabel.textColor = BearyColors.gray
+        identityHandleLabel.numberOfLines = 1
+        identityHandleLabel.lineBreakMode = .byTruncatingTail
+        identitySignatureLabel.font = BearyDynamicType.secondaryFont()
+        identitySignatureLabel.textColor = BearyColors.gray
+        identitySignatureLabel.numberOfLines = 2
+        identitySignatureLabel.lineBreakMode = .byTruncatingTail
+        identityJoinedLabel.font = BearyDynamicType.captionFont()
+        identityJoinedLabel.textColor = BearyColors.gray
+        identityJoinedLabel.numberOfLines = 1
+        let stack = UIStackView(arrangedSubviews: [topRow, identitySignatureLabel, identityJoinedLabel])
+        stack.axis = .vertical
+        stack.spacing = BearyProfileIdentityMetrics.topRowSignatureGap
+        stack.setCustomSpacing(BearyProfileIdentityMetrics.signatureJoinedGap, after: identitySignatureLabel)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        identityHeaderView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: identityHeaderView.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: identityHeaderView.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: identityHeaderView.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: identityHeaderView.bottomAnchor),
+        ])
+    }
+
+    /// 模块页搭建：模块滚动层（2026-12-10 齿轮与页眉一起撤掉，设置只从抽屉进）。
+    /// 抽屉手势已随日记列表一起撤掉，
     /// 模块层即本页本身，不再藏在日记层之下；模块栈约束与卡片搭建一次落位。
     func buildModulesPage() {
-        view.addSubview(pageHeaderView)
-        pageHeaderView.addSubview(gearButton)
-        NSLayoutConstraint.activate([
-            pageHeaderView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            pageHeaderLeadingConstraint,
-            pageHeaderTrailingConstraint,
-            pageHeaderView.heightAnchor.constraint(equalToConstant: 44),
-        ])
-        NSLayoutConstraint.activate([
-            gearButton.trailingAnchor.constraint(equalTo: pageHeaderView.trailingAnchor, constant: -16),
-            gearButton.centerYAnchor.constraint(equalTo: pageHeaderView.centerYAnchor),
-        ])
         view.addSubview(moduleScrollView)
         NSLayoutConstraint.activate([
-            moduleScrollView.topAnchor.constraint(equalTo: pageHeaderView.bottomAnchor),
+            moduleScrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             moduleLeadingConstraint,
             moduleTrailingConstraint,
             moduleScrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -107,6 +166,7 @@ extension BearyProfileViewController {
             modulesStack.bottomAnchor.constraint(equalTo: modulesContainer.bottomAnchor),
         ])
         buildPersonalModuleCards()
+        buildIdentityHeader()
     }
 
     /// 模块滚动层内边距：底按底栏口径（与旧抽屉铬同值），顶为 0（页眉在滚动层之外）。
@@ -131,16 +191,44 @@ extension BearyProfileViewController {
         modulesFooterHeightConstraint?.isActive = false
         moduleContentView.subviews.forEach { $0.removeFromSuperview() }
         var totalHeight: CGFloat = 0
+        // 身份顶栏（2026-12-10 加回）：有资料时放模块组上方，紧凑版；
+        // 未加载／游客／失败／已注销时 0 高不占位，模块组仍顶格。
+        identityTopConstraint?.isActive = false
+        identityLeadingConstraint?.isActive = false
+        identityWidthConstraint?.isActive = false
+        identityHeightConstraint?.isActive = false
+        let columnWidth = isDesktopColumn ? footerWidth : max(footerWidth - 32, 0)
+        let columnX = (footerWidth - columnWidth) / 2
+        if identityProfile != nil {
+            let identityHeight = identityHeaderView.systemLayoutSizeFitting(
+                CGSize(width: columnWidth, height: 0),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+            moduleContentView.addSubview(identityHeaderView)
+            identityTopConstraint = identityHeaderView.topAnchor.constraint(equalTo: moduleContentView.topAnchor)
+            identityLeadingConstraint = identityHeaderView.leadingAnchor.constraint(equalTo: moduleContentView.leadingAnchor, constant: columnX)
+            identityWidthConstraint = identityHeaderView.widthAnchor.constraint(equalToConstant: columnWidth)
+            identityHeightConstraint = identityHeaderView.heightAnchor.constraint(equalToConstant: identityHeight)
+            NSLayoutConstraint.activate([
+                identityTopConstraint!,
+                identityLeadingConstraint!,
+                identityWidthConstraint!,
+                identityHeightConstraint!,
+            ])
+            identityHeaderView.frame = CGRect(x: columnX, y: 0, width: columnWidth, height: identityHeight)
+            totalHeight += identityHeight + BearyProfileIdentityMetrics.identityModulesGap
+        }
         if !modulesContainer.isHidden {
-            let modulesWidth = isDesktopColumn ? footerWidth : max(footerWidth - 32, 0)
-            let modulesX = (footerWidth - modulesWidth) / 2
+            let modulesWidth = columnWidth
+            let modulesX = columnX
             moduleContentView.addSubview(modulesContainer)
             let modulesHeight = modulesContainer.systemLayoutSizeFitting(
                 CGSize(width: modulesWidth, height: 0),
                 withHorizontalFittingPriority: .required,
                 verticalFittingPriority: .fittingSizeLevel
             ).height
-            modulesFooterTopConstraint = modulesContainer.topAnchor.constraint(equalTo: moduleContentView.topAnchor)
+            modulesFooterTopConstraint = modulesContainer.topAnchor.constraint(equalTo: moduleContentView.topAnchor, constant: totalHeight)
             modulesFooterLeadingConstraint = modulesContainer.leadingAnchor.constraint(equalTo: moduleContentView.leadingAnchor, constant: modulesX)
             modulesFooterWidthConstraint = modulesContainer.widthAnchor.constraint(equalToConstant: modulesWidth)
             modulesFooterHeightConstraint = modulesContainer.heightAnchor.constraint(equalToConstant: modulesHeight)
@@ -150,7 +238,7 @@ extension BearyProfileViewController {
                 modulesFooterWidthConstraint!,
                 modulesFooterHeightConstraint!,
             ])
-            modulesContainer.frame = CGRect(x: modulesX, y: 0, width: modulesWidth, height: modulesHeight)
+            modulesContainer.frame = CGRect(x: modulesX, y: totalHeight, width: modulesWidth, height: modulesHeight)
             totalHeight += modulesHeight
         }
         if let photosView = photosView {

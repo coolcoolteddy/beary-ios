@@ -5,11 +5,12 @@ import UIKit
 // 面板＋遮罩＋头行（关闭钮＋标题 label），无内容行、无快捷 pill。
 // 标题：Li 定 2026-12-07 写「整理」两个字（xcstrings key timeline.drawer.title）。
 // 后续改标题只改 catalog 值，或由调用方给 drawerTitle 赋值，不用改本文件结构。
-// 内容行：合集／草稿箱／回收站／已归档四行（2026-12-09 Li 定：合集在最上面，
+// 内容行：合集／收藏／草稿箱／回收站／已归档五行（2026-12-09 Li 定：合集在最上面，
 // 点按走 presentCollections；原日记本行改成合集行，回收站在后；草稿箱点按
 // 走现成 presentDraftBoxFromChrome，已归档行不带篇数）；标签／写日记行已删
-// （2026-12-09 v2 定版），不落抽屉；年度回顾与设置不放进抽屉（我的页里
-// 本来就有，避免重复）。
+// （2026-12-09 v2 定版），不落抽屉；年度回顾不放进抽屉（我的页里
+// 本来就有，避免重复）；设置行贴底（2026-12-10 Li 定：设置入口挪到抽屉，
+// 回顾页齿轮已撤），与上面五行隔一条线。
 // 手势：打开由宿主（Chrome）的左边缘 pan 驱动（begin／update／finish 三段）；
 // 关闭由面板上的左滑 pan、遮罩点按、头行关闭钮触发；1:1 跟手，滑过抽屉宽
 // 1/3 或一甩即完成，不够回弹；减动效时只淡入淡出（与全页视差同口径）。
@@ -35,6 +36,8 @@ private enum BearyTimelineDrawerMetrics {
     static let rowHeight: CGFloat = 52
     /// 标题行关闭钮尺寸（与顶栏钮 40×40 同款）。
     static let headerButtonSize: CGFloat = 40
+    /// 抽屉底设置行分隔线高（1pt 细线，BearyColors.line）。
+    static let settingsSeparatorHeight: CGFloat = 1
     /// 进度下限（关）／上限（开）。
     static let progressClosed: CGFloat = 0
     static let progressOpen: CGFloat = 1
@@ -74,6 +77,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 本文件只定义回调，不做页面跳转）。
     var onOpenFavorites: (() -> Void)?
 
+    /// 设置行点按（2026-12-10 Li 定：设置入口挪到抽屉；宿主接线 presentSettings，
+    /// 与 onOpenTrash 同口径，本文件只定义回调，不做页面跳转）。
+    var onOpenSettings: (() -> Void)?
+
     /// 当前面板宽（窄屏 320／iPad 上限 340／不超过屏宽 80%）。
     var drawerWidth: CGFloat {
         let boundsWidth = view.bounds.width
@@ -98,6 +105,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
     private let headerView = UIView()
     private let titleLabel = UILabel()
     private let bodyView = UIView()
+    private let settingsSeparatorView = UIView()
     private var panelWidthConstraint: NSLayoutConstraint!
 
     // MARK: - 生命周期
@@ -194,7 +202,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
         // 内容区：合集／收藏／草稿箱／回收站／已归档五行（2026-12-09 Li 定；
         // 合集在最上面，点按走 presentCollections；收藏在合集之后，点按走
         // presentFavorites；草稿箱点按走现成 presentDraftBoxFromChrome，
-        // 已归档行不带篇数）；标签／写日记行已删，不落抽屉；年度回顾与设置不放（我的页里已有）。
+        // 已归档行不带篇数）；标签／写日记行已删，不落抽屉；年度回顾不放（我的页里已有）；
+        // 设置行贴底另放（见本函数末尾），不在本栈里。
         bodyView.translatesAutoresizingMaskIntoConstraints = false
         panelView.addSubview(bodyView)
         NSLayoutConstraint.activate([
@@ -217,6 +226,22 @@ final class BearyTimelineDrawerViewController: UIViewController {
             stack.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
             stack.topAnchor.constraint(equalTo: bodyView.topAnchor, constant: BearySpace.sm),
+        ])
+        // 设置行（2026-12-10 Li 定：设置入口挪到抽屉）：贴底、与上面五行
+        // 隔一条线（BearyColors.line 1pt）；点按走 onOpenSettings。
+        settingsSeparatorView.translatesAutoresizingMaskIntoConstraints = false
+        settingsSeparatorView.backgroundColor = BearyColors.line
+        bodyView.addSubview(settingsSeparatorView)
+        let settingsRow = makeRow(iconName: "icon_settings", titleKey: "drawer.settings", action: #selector(didTapSettingsRow))
+        bodyView.addSubview(settingsRow)
+        NSLayoutConstraint.activate([
+            settingsRow.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
+            settingsRow.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
+            settingsRow.bottomAnchor.constraint(equalTo: bodyView.safeAreaLayoutGuide.bottomAnchor),
+            settingsSeparatorView.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
+            settingsSeparatorView.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
+            settingsSeparatorView.bottomAnchor.constraint(equalTo: settingsRow.topAnchor),
+            settingsSeparatorView.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.settingsSeparatorHeight),
         ])
     }
 
@@ -260,6 +285,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     @objc private func didTapFavoritesRow() {
         onOpenFavorites?()
+    }
+
+    @objc private func didTapSettingsRow() {
+        onOpenSettings?()
     }
 
     // MARK: - 开／关

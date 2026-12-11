@@ -198,6 +198,12 @@ extension BearyProfileViewController {
     /// 模块语料按新账号重拉。
     @objc func handleProfileUserChanged() {
         guard isViewLoaded else { return }
+        // 身份顶栏同款兜底：旧身份清掉、在途回包凭代次丢弃；新账号的身份
+        // 由重建后的本页在 viewDidLoad 里拉，本处不按旧 viewer id 重拉。
+        identityGeneration += 1
+        identityProfile = nil
+        identityLoadedUserId = nil
+        identityHeaderView.isHidden = true
         // 切号即推模块语料代次，在途旧请求回包凭代次丢弃（见各回包守卫）；
         // 旧模块分页不再写回。
         modulesGeneration += 1
