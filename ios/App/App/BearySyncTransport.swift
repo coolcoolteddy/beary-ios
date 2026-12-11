@@ -81,6 +81,172 @@ struct BearyMediaResumeState {
     var etags: [Int: String] = [:]
 }
 
+// MARK: - 收藏同步记录 Bookmark
+
+/// One bookmark state for one diary, shared by the iCloud and LAN roads.
+/// `bookmarkedAt` is the last toggle time in milliseconds (the same clock
+/// BearyBookmarkStore writes); `deleted` is 0 for a live bookmark and 1 for
+/// an un-bookmark tombstone. A tombstone is kept durably on both sides: it
+/// is the only thing that stops a re-bookmark from resurrecting after the
+/// other side already forgot it. The record carries no diary content, so a
+/// tombstone for an entry the receiver no longer has is harmless.
+struct BearyBookmarkSyncRecord: Codable, Equatable {
+    var entryId: String
+    var bookmarkedAt: Int64
+    var deleted: Int
+
+    /// Merges two bookmark sets entry by entry, last writer wins on
+    /// bookmarkedAt; on an exact tie the tombstone wins, so an un-bookmark
+    /// is never resurrected by a same-millisecond bookmark.
+    static func merge(local: [BearyBookmarkSyncRecord], remote: [BearyBookmarkSyncRecord]) -> [BearyBookmarkSyncRecord] {
+        var byId: [String: BearyBookmarkSyncRecord] = [:]
+        for record in local { byId[record.entryId] = record }
+        for record in remote {
+            guard let existing = byId[record.entryId] else {
+                byId[record.entryId] = record
+                continue
+            }
+            if record.bookmarkedAt > existing.bookmarkedAt
+                || (record.bookmarkedAt == existing.bookmarkedAt && record.deleted != 0 && existing.deleted == 0) {
+                byId[record.entryId] = record
+            }
+        }
+        return Array(byId.values)
+    }
+}
+
+/// Wire wrapper: the LAN road moves the whole set in one message
+/// (bookmarks are few; no paging), the same shape the iCloud road reads
+/// back from its mirror.
+struct BearyBookmarkSyncList: Codable {
+    var bookmarks: [BearyBookmarkSyncRecord]
+}
+
+// MARK: - 收藏同步状态 BookmarkSyncStore
+
+/// The bookmark sync state both roads read and write: the live table plus
+/// the un-bookmark tombstone table, both in UserDefaults per account.
+/// Lives here (not in BearyBookmarkStore) because the test target compiles
+/// BearyEntrySync and BearyLANSync but not BearyBookmarkStore — this file
+/// is in both targets, and this type only touches symbols the test target
+/// already has (UserDefaults, BearyEntrySyncStore, the record above).
+/// BearyBookmarkStore (app target only) stays the UI-facing API and
+/// delegates its table reads/writes here; its menuAction keeps the
+/// BearyConfirmSheet/BearyToast UI that the test target never sees.
+enum BearyBookmarkSyncStore {
+
+    /// Notification name for bookmark changes. Same raw value as the
+    /// app-only `.bearyBookmarksChanged` (defined in BearyDeveloperMode.swift,
+    /// which the test target does not compile); Notification.Name compares
+    /// by raw value, so observers of either name see the post.
+    static let bookmarksChangedName = Notification.Name("bearyBookmarksChanged")
+
+    /// Live table key (entryId -> bookmarkedAt ms).
+    static func key(accountId: Int) -> String {
+        "beary.v2.bookmarks.\(accountId)"
+    }
+
+    /// Un-bookmark tombstone table key (entryId -> un-bookmarkedAt ms).
+    static func removedKey(accountId: Int) -> String {
+        "beary.v2.bookmarks.removed.\(accountId)"
+    }
+
+    /// That account's live table.
+    static func bookmarks(accountId: Int) -> [String: Int] {
+        UserDefaults.standard.dictionary(forKey: key(accountId: accountId)) as? [String: Int] ?? [:]
+    }
+
+    /// That account's tombstone table.
+    static func removedTable(accountId: Int) -> [String: Int] {
+        UserDefaults.standard.dictionary(forKey: removedKey(accountId: accountId)) as? [String: Int] ?? [:]
+    }
+
+    /// Flip the bookmark state (bookmark <-> un-bookmark), returning the new
+    /// state. Un-bookmarking writes a tombstone (un-bookmark time in ms) so
+    /// the other side's older bookmark loses the LWW; re-bookmarking clears
+    /// the tombstone. Writes tables only — the caller posts
+    /// .bearyBookmarksChanged.
+    @discardableResult
+    static func toggle(entryId: String, accountId: Int) -> Bool {
+        guard !entryId.isEmpty else { return false }
+        var table = bookmarks(accountId: accountId)
+        var removed = removedTable(accountId: accountId)
+        let now = Int(Date().timeIntervalSince1970 * 1000)
+        let bookmarked: Bool
+        if table[entryId] != nil {
+            table.removeValue(forKey: entryId)
+            removed[entryId] = now
+            bookmarked = false
+        } else {
+            table[entryId] = now
+            removed.removeValue(forKey: entryId)
+            bookmarked = true
+        }
+        UserDefaults.standard.set(table, forKey: key(accountId: accountId))
+        UserDefaults.standard.set(removed, forKey: removedKey(accountId: accountId))
+        return bookmarked
+    }
+
+    /// This device's full bookmark set (live + tombstones), without the
+    /// device-only filter.
+    static func allRecords(accountId: Int) -> [BearyBookmarkSyncRecord] {
+        var records: [BearyBookmarkSyncRecord] = []
+        for (entryId, at) in bookmarks(accountId: accountId) {
+            records.append(BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: Int64(at), deleted: 0))
+        }
+        for (entryId, at) in removedTable(accountId: accountId) {
+            records.append(BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: Int64(at), deleted: 1))
+        }
+        return records
+    }
+
+    /// Sync set (live + tombstones) for the iCloud/LAN roads:
+    /// “只留在这台手机” diaries produce no sync content — their bookmarks
+    /// never leave this device. Entries the store cannot find (not synced
+    /// here yet / deleted) are still sent; the peer stores them and the
+    /// favorites list simply does not show them. A corrupt day file
+    /// (loadEntries returns nil) fails closed: nothing is sent this round.
+    /// Call on a sync/LAN queue (loadEntries reads disk synchronously).
+    static func syncRecords(accountId: Int) -> [BearyBookmarkSyncRecord] {
+        let all = allRecords(accountId: accountId)
+        guard !all.isEmpty else { return [] }
+        let ids = Set(all.map { $0.entryId })
+        guard let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids) else { return [] }
+        let deviceOnlyIds = Set(entries.filter { $0.isDeviceOnly }.compactMap { $0.id })
+        guard !deviceOnlyIds.isEmpty else { return all }
+        return all.filter { !deviceOnlyIds.contains($0.entryId) }
+    }
+
+    /// Merge a peer's bookmark set into the local tables (LWW, see
+    /// BearyBookmarkSyncRecord.merge): winners go to the live/tombstone
+    /// tables; .bearyBookmarksChanged is posted (on the main thread) only
+    /// when something changed. The peer's set is already filtered on its
+    /// side (device-only never sent), so this merges as-is — a record only
+    /// carries entryId + time, no diary content.
+    @discardableResult
+    static func applyRemote(_ remote: [BearyBookmarkSyncRecord], accountId: Int) -> Bool {
+        let merged = BearyBookmarkSyncRecord.merge(local: allRecords(accountId: accountId), remote: remote)
+        let mergedMap = Dictionary(uniqueKeysWithValues: merged.map { ($0.entryId, $0) })
+        let oldMap = Dictionary(uniqueKeysWithValues: allRecords(accountId: accountId).map { ($0.entryId, $0) })
+        guard mergedMap != oldMap else { return false }
+        var live: [String: Int] = [:]
+        var removed: [String: Int] = [:]
+        for record in merged {
+            if record.deleted == 0 {
+                live[record.entryId] = Int(record.bookmarkedAt)
+            } else {
+                removed[record.entryId] = Int(record.bookmarkedAt)
+            }
+        }
+        UserDefaults.standard.set(live, forKey: key(accountId: accountId))
+        UserDefaults.standard.set(removed, forKey: removedKey(accountId: accountId))
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: Self.bookmarksChangedName, object: nil)
+        }
+        return true
+    }
+}
+
 protocol BearySyncTransport: AnyObject {
 
     /// Road this transport uses (routing + status display read this).
@@ -187,6 +353,15 @@ protocol BearySyncTransport: AnyObject {
     /// Permanently delete one trash item. Mirrors BearyAPI.purgeTrash.
     func purgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
 
+    // MARK: - Bookmarks
+
+    /// One bookmark exchange: hand the transport this device's full bookmark
+    /// set (live + tombstones, already filtered for device-only entries) and
+    /// get back the other side's merged full set; the caller merges it
+    /// locally with BearyBookmarkSyncStore.applyRemote. One round trip, no
+    /// paging — bookmark sets are small.
+    func syncBookmarks(_ local: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void)
+
     // MARK: - Media
 
     /// Upload one image (plus optional thumbnail / live-video bytes) using the
@@ -246,6 +421,13 @@ protocol BearySyncTransport: AnyObject {
 // MARK: - Defaults shared by every transport
 
 extension BearySyncTransport {
+
+    /// Default no-op for roads that do not sync bookmarks (server road):
+    /// a syncBookmarks call on such a road always fails loudly instead of
+    /// silently dropping the set, so the leg retries on a road that has it.
+    func syncBookmarks(_ local: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "bookmark sync is not supported by this transport"]))))
+    }
 
     /// fetchEntries with the same defaults as BearyAPI.fetchEntries, so call
     /// sites that only page (the sync loop) stay short.

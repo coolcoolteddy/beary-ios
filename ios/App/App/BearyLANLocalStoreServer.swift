@@ -224,6 +224,13 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         completion(.success(()))
     }
 
+    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        // 对端发来的已由对端过滤（只留本机不发出），本机照单合并；
+        // 回去的是本机全集（syncRecords 自带只留本机过滤）。
+        _ = BearyBookmarkSyncStore.applyRemote(records, accountId: accountId)
+        completion(.success(BearyBookmarkSyncStore.syncRecords(accountId: accountId)))
+    }
+
     /// created_at for a LAN-published entry: the "date" field (YYYY-MM-DD)
     /// keeps its day, at the current time of day in the entry's time zone;
     /// without a date, now.

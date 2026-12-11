@@ -106,6 +106,7 @@ extension BearyEntrySync {
             if force {
                 self.syncedAccountIdThisLaunch = nil
                 self.trashSyncedAccountIdThisLaunch = nil
+                self.bookmarkSyncedAccountIdThisLaunch = nil
             }
             let road = self.resolveRoad(accountId: userId)
             // 记下本轮的路：组合态与上次同步时间据此判断回收站腿是否参与。
@@ -195,6 +196,17 @@ extension BearyEntrySync {
                 self.trashRuns[userId] = trashRun
                 self.fetchTrashPage(run: trashRun)
             }
+            // 收藏腿：与日记腿同批触发，单次往返、无分页；失败不拖日记腿，
+            // 下次 kick 独立重跑。iCloud 与 LAN 都跑（两路都有实现）；本地路不跑。
+            if road.kind != .local && road.transport != nil && self.bookmarkSyncingAccountId != userId && self.bookmarkSyncedAccountIdThisLaunch != userId {
+                self.bookmarkSyncingAccountId = userId
+                // 第四轮增量 11：同日记腿，捕获各路自己的 epoch 与任务代次。
+                self.bookmarkSyncGeneration += 1
+                let bookmarkEpoch = BearySyncRouter.epoch(for: road.kind)
+                let bookmarkIdentity = BearySyncTaskIdentity(epoch: bookmarkEpoch, generation: self.bookmarkSyncGeneration)
+                self.bookmarkSyncIdentity[userId] = bookmarkIdentity
+                self.runBookmarkLeg(accountId: userId, identity: bookmarkIdentity, transportKind: road.kind, transport: road.transport)
+            }
             // 发布后补拉待办：与全量同步守卫无关——本启动已同步过也照样重拉
             // （回前台 / 下拉刷新都经 kickForCurrentUser 进这里）；先推主线
             // 程快照（跨启动残留的待办也要在当日面板标“同步中”），再重拉。
@@ -218,6 +230,8 @@ extension BearyEntrySync {
             self.syncedAccountIdThisLaunch = nil
             self.trashSyncingAccountId = nil
             self.trashSyncedAccountIdThisLaunch = nil
+            self.bookmarkSyncingAccountId = nil
+            self.bookmarkSyncedAccountIdThisLaunch = nil
             self.diaryFailedAccountId = nil
             self.trashFailedAccountId = nil
             self.diarySyncStartSequence.removeAll()
@@ -228,6 +242,7 @@ extension BearyEntrySync {
             self.trashRuns.removeAll()
             self.diarySyncIdentity.removeAll()
             self.trashSyncIdentity.removeAll()
+            self.bookmarkSyncIdentity.removeAll()
             // LAN piece 2：登出即停全部 LAN 连接（轮次失效已在调用时做过）。
             BearySyncRouter.stopAllLANTransports()
             // 发布后补拉待办：退出即停整轮重拉（在途回包由主线程账号守卫拦下）；

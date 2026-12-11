@@ -76,6 +76,7 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     var entries: [Entry]
     var publishedBodies: [[String: Any]] = []
     var deletedIds: [String] = []
+    var bookmarkRecords: [BearyBookmarkSyncRecord] = []
     private let lock = NSLock()
 
     init(entries: [Entry] = []) {
@@ -152,6 +153,14 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
 
     func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
         completion(.success(()))
+    }
+
+    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        lock.lock()
+        bookmarkRecords = BearyBookmarkSyncRecord.merge(local: bookmarkRecords, remote: records)
+        let merged = bookmarkRecords
+        lock.unlock()
+        completion(.success(merged))
     }
 }
 
@@ -530,6 +539,40 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertEqual(harness.serverPeer.publishedBodies.first?["content"] as? String, "loopback diary")
         XCTAssertEqual(harness.serverPeer.publishedBodies.first?["images"] as? [String], ["a/b.jpg"])
         XCTAssertEqual(harness.serverPeer.publishedBodies.first?["client_req"] as? String, "req-loopback-1")
+    }
+
+    func testBookmarkJSONRoundTrip() {
+        let records = [
+            BearyBookmarkSyncRecord(entryId: "e1", bookmarkedAt: 1735689600000, deleted: 0),
+            BearyBookmarkSyncRecord(entryId: "e2", bookmarkedAt: 1735689601000, deleted: 1),
+        ]
+        guard let dicts = BearyLANJSON.array(from: records) else {
+            XCTFail("bookmark records do not encode")
+            return
+        }
+        let list = BearyLANJSON.decode(BearyBookmarkSyncList.self, from: ["bookmarks": dicts])
+        XCTAssertEqual(list?.bookmarks, records)
+    }
+
+    func testLoopbackSyncBookmarksRoundTrip() {
+        let harness = makeLoopbackHarness(serverEntries: [])
+        defer { harness.teardown() }
+        harness.serverPeer.bookmarkRecords = [
+            BearyBookmarkSyncRecord(entryId: "server-e1", bookmarkedAt: 1735689600000, deleted: 0),
+        ]
+        let syncExpectation = expectation(description: "syncBookmarks round-trip")
+        var merged: [BearyBookmarkSyncRecord] = []
+        harness.client.syncBookmarks([
+            BearyBookmarkSyncRecord(entryId: "client-e1", bookmarkedAt: 1735689601000, deleted: 0),
+        ]) { result in
+            if case .success(let list) = result {
+                merged = list
+            }
+            syncExpectation.fulfill()
+        }
+        wait(for: [syncExpectation], timeout: 30)
+        XCTAssertEqual(Set(merged.map { $0.entryId }), ["server-e1", "client-e1"])
+        XCTAssertEqual(Set(harness.serverPeer.bookmarkRecords.map { $0.entryId }), ["server-e1", "client-e1"])
     }
 
     func testLoopbackMediaUploadWithResume() {
