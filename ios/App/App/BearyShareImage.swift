@@ -1,0 +1,512 @@
+import UIKit
+
+// ===== 分享成图 v11（2026-12-10 Li 定版）=====
+// 详情页 ⋯ 菜单「保存为图片」：先开开关页（头像昵称／日期／logo，默认全开），
+// 点「分享图片」后离屏 3 倍渲染、走系统分享；免费，不走 Plus 门。
+// 版式见 ~/workspace/tmp-checks/share-image-v9/preview-v11.html（mock，只看版式与颜色）：
+// 简洁、无白卡片；颜色按 App 详情页 token（BearyColors.bg/ink/gray，深色跟系统走）；
+// 顶部头像＋昵称一行（首字母占位圆），下面日期、标题 18pt 粗体、正文 17pt／行距 26pt；
+// 有图的日记照片放标题下面；右下角官方大写 Beary logo；不加品牌句、不加互动按钮；
+// 图片合成不得非等比拉伸；画布高度跟内容走、卡片顶部对齐；长文出长图。
+// 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await。
+
+/// 分享成图度量（裸数值一律收这里，不散落各处；数值取自 preview-v11）。
+private enum BearyShareImageMetrics {
+    /// 成图画布宽（iPhone 标准宽，与预览同值）。
+    static let canvasWidth: CGFloat = 393
+    /// 左右边距。
+    static let horizontalMargin: CGFloat = 24
+    /// 顶边距。
+    static let topInset: CGFloat = 28
+    /// 底边距。
+    static let bottomInset: CGFloat = 40
+    /// 头行到标题的间距。
+    static let headerTitleGap: CGFloat = 16
+    /// 标题到照片／正文的间距。
+    static let titleContentGap: CGFloat = 12
+    /// 照片到正文的间距。
+    static let photoBodyGap: CGFloat = 12
+    /// 正文到 logo 的间距。
+    static let bodyLogoGap: CGFloat = 28
+    /// 正文段间距（预览段落之间 18）。
+    static let bodyParagraphSpacing: CGFloat = 18
+    /// 头像直径。
+    static let avatarDiameter: CGFloat = 36
+    /// 头像与名字列的间距。
+    static let avatarNameGap: CGFloat = 10
+    /// 名字行与日期行的间距。
+    static let nameDateGap: CGFloat = 2
+    /// logo 宽（预览 120；官方 logo 原图 620×220，等比缩）。
+    static let logoWidth: CGFloat = 120
+    /// 照片圆角（App 图片条同值）。
+    static let photoCornerRadius: CGFloat = 12
+    /// 照片之间的间距。
+    static let photoGap: CGFloat = 12
+    /// 照片最多张数（详情图片条同上限）。
+    static let maxPhotos: Int = 9
+    /// 离屏渲染倍率。
+    static let renderScale: CGFloat = 3
+    /// 开关行最小高（44pt 命中目标之上，留余量；暗格页同档）。
+    static let rowMinHeight: CGFloat = 52
+    /// 分享钮高（BearyButton primaryPill 同档）。
+    static let shareButtonHeight: CGFloat = 44
+}
+
+/// 分享成图开关（默认全开）。
+struct BearyShareImageOptions {
+    var showAuthor = true
+    var showDate = true
+    var showLogo = true
+}
+
+/// 分享成图渲染器：纯函数，离屏 3 倍渲染；画布高度跟内容走。
+/// 调用方在主线程先算好 nickname／dateString 再传进来（DateFormatter 非线程安全，
+/// 渲染本身走后台队列）。
+enum BearyShareImageRenderer {
+
+    /// 渲染一张分享图；内容全空（无标题、无正文、无照片）时仍出头行＋logo，不回 nil。
+    static func render(entry: Entry, nickname: String?, dateString: String?, options: BearyShareImageOptions, isDark: Bool) -> UIImage? {
+        let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
+        let bg = BearyColors.bg.resolvedColor(with: traits)
+        let ink = BearyColors.ink.resolvedColor(with: traits)
+        let gray = BearyColors.gray.resolvedColor(with: traits)
+        let contentWidth = BearyShareImageMetrics.canvasWidth - BearyShareImageMetrics.horizontalMargin * 2
+
+        // 标题富文本（18pt 粗体，行距同正文口径 lineHeight×0.36）。
+        let titleFont = BearyDynamicType.shareImageTitleFont()
+        let titleParagraph = NSMutableParagraphStyle()
+        titleParagraph.lineSpacing = titleFont.lineHeight * 0.36
+        titleParagraph.lineBreakMode = .byWordWrapping
+        let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleText: NSAttributedString? = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(
+            from: trimmedTitle, font: titleFont, color: ink, paragraphStyle: titleParagraph, dark: isDark, gifImageKeys: entry.images)
+
+        // 正文富文本（详情页同款：17pt，行 pitch 约 26pt，段间距 18；内联 [mood:]/[gif:] 记号转附件）。
+        let bodyFont = BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: entry.content ?? "")
+        let bodyParagraph = NSMutableParagraphStyle()
+        bodyParagraph.lineSpacing = bodyFont.lineHeight * 0.36
+        bodyParagraph.paragraphSpacing = BearyShareImageMetrics.bodyParagraphSpacing
+        bodyParagraph.lineBreakMode = .byCharWrapping
+        let bodyContent = entry.content ?? ""
+        let bodyText: NSAttributedString? = bodyContent.isEmpty ? nil : BearyText.inlineAttributedText(
+            from: bodyContent, font: bodyFont, color: ink, paragraphStyle: bodyParagraph, dark: isDark, gifImageKeys: entry.images)
+
+        // 照片：只取缓存里已有的（不走网络）；示例日记走 bundle 图；内联图不进照片区。
+        let photos = photoImages(for: entry, contentWidth: contentWidth)
+
+        // logo：官方大写 Beary 版；资产缺失时整区不占位。
+        let logoImage = UIImage(named: BearyAssets.logoHorizontal)
+        let logoHeight: CGFloat = {
+            guard let logo = logoImage, logo.size.width > 0 else { return 0 }
+            return BearyShareImageMetrics.logoWidth * logo.size.height / logo.size.width
+        }()
+
+        // 量高：头行／标题／照片／正文／logo 五块，块间按定版间距。
+        let showAuthorRow = options.showAuthor && nickname != nil
+        let showDateLine = options.showDate && dateString != nil
+        let headerHeight: CGFloat = {
+            if showAuthorRow { return BearyShareImageMetrics.avatarDiameter }
+            if showDateLine { return BearyDynamicType.secondaryFont().lineHeight }
+            return 0
+        }()
+        let titleHeight = titleText.map { ceil($0.boundingRect(with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height) } ?? 0
+        let photosHeight: CGFloat = photos.reduce(0) { partial, photo in
+            partial + contentWidth * photo.size.height / max(photo.size.width, 1)
+        } + (photos.count > 1 ? CGFloat(photos.count - 1) * BearyShareImageMetrics.photoGap : 0)
+        let bodyHeight = bodyText.map { ceil($0.boundingRect(with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height) } ?? 0
+        let showLogo = options.showLogo && logoImage != nil
+
+        var totalHeight = BearyShareImageMetrics.topInset + BearyShareImageMetrics.bottomInset
+        var sectionCount = 0
+        for height in [headerHeight, titleHeight, photosHeight, bodyHeight, showLogo ? logoHeight : 0] where height > 0 {
+            totalHeight += height
+            sectionCount += 1
+        }
+        // 块间间距（量高与落笔共用同一组开关，免得两边算岔）：头行→标题 16、
+        // 标题→照片／正文 12、照片→正文 12、正文→logo 28。
+        let gapAfterHeader = headerHeight > 0 && (titleHeight > 0 || photosHeight > 0 || bodyHeight > 0 || showLogo)
+        let gapAfterTitle = titleHeight > 0 && (photosHeight > 0 || bodyHeight > 0)
+        let gapAfterPhotos = photosHeight > 0 && bodyHeight > 0
+        let gapBeforeLogo = showLogo && sectionCount > 1
+        if gapAfterHeader { totalHeight += BearyShareImageMetrics.headerTitleGap }
+        if gapAfterTitle { totalHeight += BearyShareImageMetrics.titleContentGap }
+        if gapAfterPhotos { totalHeight += BearyShareImageMetrics.photoBodyGap }
+        if gapBeforeLogo { totalHeight += BearyShareImageMetrics.bodyLogoGap }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = BearyShareImageMetrics.renderScale
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: BearyShareImageMetrics.canvasWidth, height: totalHeight), format: format)
+        return renderer.image { context in
+            let ctx = context.cgContext
+            ctx.setFillColor(bg.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: BearyShareImageMetrics.canvasWidth, height: totalHeight))
+            var y = BearyShareImageMetrics.topInset
+            let x = BearyShareImageMetrics.horizontalMargin
+
+            // 头行：头像＋昵称一行（日期在名字下面）；无昵称时只剩日期行。
+            if showAuthorRow, let nickname = nickname {
+                let avatarRect = CGRect(x: x, y: y, width: BearyShareImageMetrics.avatarDiameter, height: BearyShareImageMetrics.avatarDiameter)
+                ctx.setFillColor(ink.cgColor)
+                ctx.fillEllipse(in: avatarRect)
+                let initial = String(nickname.prefix(1))
+                let initialFont = BearyDynamicType.pageTitleFont()
+                let initialAttrs: [NSAttributedString.Key: Any] = [.font: initialFont, .foregroundColor: bg]
+                let initialSize = (initial as NSString).size(withAttributes: initialAttrs)
+                let initialOrigin = CGPoint(
+                    x: avatarRect.midX - initialSize.width / 2,
+                    y: avatarRect.midY - initialSize.height / 2)
+                (initial as NSString).draw(at: initialOrigin, withAttributes: initialAttrs)
+                let nameFont = BearyDynamicType.authorNameFont()
+                let nameAttrs: [NSAttributedString.Key: Any] = [.font: nameFont, .foregroundColor: ink]
+                let nameSize = (nickname as NSString).size(withAttributes: nameAttrs)
+                let textX = x + BearyShareImageMetrics.avatarDiameter + BearyShareImageMetrics.avatarNameGap
+                let nameY: CGFloat
+                if showDateLine, let dateString = dateString {
+                    let dateFont = BearyDynamicType.secondaryFont()
+                    let dateAttrs: [NSAttributedString.Key: Any] = [.font: dateFont, .foregroundColor: gray]
+                    let dateSize = (dateString as NSString).size(withAttributes: dateAttrs)
+                    let textHeight = nameSize.height + BearyShareImageMetrics.nameDateGap + dateSize.height
+                    nameY = y + (BearyShareImageMetrics.avatarDiameter - textHeight) / 2
+                    (nickname as NSString).draw(at: CGPoint(x: textX, y: nameY), withAttributes: nameAttrs)
+                    (dateString as NSString).draw(at: CGPoint(x: textX, y: nameY + nameSize.height + BearyShareImageMetrics.nameDateGap), withAttributes: dateAttrs)
+                } else {
+                    nameY = y + (BearyShareImageMetrics.avatarDiameter - nameSize.height) / 2
+                    (nickname as NSString).draw(at: CGPoint(x: textX, y: nameY), withAttributes: nameAttrs)
+                }
+                y += headerHeight
+                if gapAfterHeader { y += BearyShareImageMetrics.headerTitleGap }
+            } else if showDateLine, let dateString = dateString {
+                let dateFont = BearyDynamicType.secondaryFont()
+                let dateAttrs: [NSAttributedString.Key: Any] = [.font: dateFont, .foregroundColor: gray]
+                (dateString as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: dateAttrs)
+                y += headerHeight
+                if gapAfterHeader { y += BearyShareImageMetrics.headerTitleGap }
+            }
+
+            // 标题。
+            if let titleText = titleText {
+                titleText.draw(with: CGRect(x: x, y: y, width: contentWidth, height: titleHeight), options: [.usesLineFragmentOrigin], context: nil)
+                y += titleHeight
+                if gapAfterTitle {
+                    y += BearyShareImageMetrics.titleContentGap
+                }
+            }
+
+            // 照片：等比满宽，圆角 12，不拉伸、不裁剪。
+            for photo in photos {
+                let photoHeight = contentWidth * photo.size.height / max(photo.size.width, 1)
+                let photoRect = CGRect(x: x, y: y, width: contentWidth, height: photoHeight)
+                let clip = UIBezierPath(roundedRect: photoRect, cornerRadius: BearyShareImageMetrics.photoCornerRadius)
+                ctx.saveGState()
+                clip.addClip()
+                photo.draw(in: photoRect)
+                ctx.restoreGState()
+                y += photoHeight + BearyShareImageMetrics.photoGap
+            }
+            if gapAfterPhotos {
+                // 最后一张照片后多加的 photoGap 换成照片→正文间距。
+                y += BearyShareImageMetrics.photoBodyGap - BearyShareImageMetrics.photoGap
+            } else if photosHeight > 0 {
+                y -= BearyShareImageMetrics.photoGap
+            }
+
+            // 正文。
+            if let bodyText = bodyText {
+                bodyText.draw(with: CGRect(x: x, y: y, width: contentWidth, height: bodyHeight), options: [.usesLineFragmentOrigin], context: nil)
+                y += bodyHeight
+            }
+
+            // logo：右下角，120 宽等比。
+            if showLogo, let logo = logoImage {
+                if gapBeforeLogo {
+                    y += BearyShareImageMetrics.bodyLogoGap
+                }
+                let logoRect = CGRect(
+                    x: x + contentWidth - BearyShareImageMetrics.logoWidth,
+                    y: y,
+                    width: BearyShareImageMetrics.logoWidth,
+                    height: logoHeight)
+                logo.draw(in: logoRect)
+            }
+        }
+    }
+
+    /// 照片取图：示例日记走 bundle 图，其余只取缓存里已有的（不走网络）；
+    /// 内联图（已插进正文／标题里播）不进照片区，空 key 跳过，最多 9 张。
+    private static func photoImages(for entry: Entry, contentWidth: CGFloat) -> [UIImage] {
+        let keys = (entry.images ?? []).filter {
+            !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false
+        }
+        var images: [UIImage] = []
+        for key in keys.prefix(BearyShareImageMetrics.maxPhotos) {
+            if let local = BearySampleDiaries.bundledImage(forKey: key) {
+                images.append(local)
+                continue
+            }
+            guard let url = BearyImageURLs.imageURL(key: key, thumb: false) else { continue }
+            if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(
+                url: url, downsampleToWidth: contentWidth * BearyShareImageMetrics.renderScale) {
+                images.append(cached)
+            }
+        }
+        return images
+    }
+}
+
+// MARK: - 开关页
+
+/// 分享成图开关页：三个开关（默认全开）＋「分享图片」钮，走系统底 sheet（暗格页同款）。
+final class BearyShareImageOptionsViewController: UIViewController {
+
+    private let entry: Entry
+    private weak var detailVC: BearyDetailViewController?
+    private let nickname: String?
+    private let dateString: String?
+    private var options = BearyShareImageOptions()
+    private var isRendering = false
+
+    private let scrollView = UIScrollView()
+    private let contentStack = UIStackView()
+    private let titleLabel = UILabel()
+    private let cardView = UIView()
+    private let cardStack = UIStackView()
+    private let authorTitleLabel = UILabel()
+    private let authorSwitch = UISwitch()
+    private let dateTitleLabel = UILabel()
+    private let dateSwitch = UISwitch()
+    private let logoTitleLabel = UILabel()
+    private let logoSwitch = UISwitch()
+    private let shareButton = BearyButton.make(style: .primaryPill(.orange), title: NSLocalizedString("share_image.share_button", comment: ""))
+    private var lastMeasuredWidth: CGFloat = -1
+    private var lastMeasuredSafeAreaBottom: CGFloat = -1
+
+    init(entry: Entry, detailVC: BearyDetailViewController) {
+        self.entry = entry
+        self.detailVC = detailVC
+        self.nickname = Self.nickname(for: entry)
+        self.dateString = Self.dateString(for: entry)
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BearyColors.surface3
+        buildViews()
+        buildConstraints()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updatePreferredContentSize()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            lastMeasuredWidth = -1
+        }
+    }
+
+    // MARK: - 昵称与日期（主线程算好，渲染走后台时不再碰 DateFormatter）
+
+    /// 昵称：本篇作者名 → 当前账号昵称 → @handle；三者全无时不显头行。
+    static func nickname(for entry: Entry) -> String? {
+        let fromEntry = (entry.authorName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !fromEntry.isEmpty { return fromEntry }
+        let fromAccount = (SessionManager.shared.currentUser?.displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !fromAccount.isEmpty { return fromAccount }
+        let handle = (SessionManager.shared.currentUser?.handle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return handle.isEmpty ? nil : handle
+    }
+
+    /// 日期：yyyy年M月d日 星期X，按本篇时区（无创建时间时不显日期行）。
+    static func dateString(for entry: Entry) -> String? {
+        guard let createdAt = entry.createdAt else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(createdAt) / 1000.0)
+        return BearyLocalizedDate.formatter(template: "yyyyMMMMdEEEE", zhFormat: "yyyy年M月d日 EEEE", timeZone: entry.diaryTimeZone).string(from: date)
+    }
+
+    // MARK: - 视图搭建
+
+    private func buildViews() {
+        scrollView.delaysContentTouches = false
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.axis = .vertical
+        contentStack.spacing = BearySpace.md
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.text = NSLocalizedString("diary.save_image", comment: "")
+        titleLabel.font = BearyDynamicType.pageTitleFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+
+        cardView.backgroundColor = BearyColors.surface1
+        cardView.layer.cornerRadius = BearyCorners.single
+        cardView.translatesAutoresizingMaskIntoConstraints = false
+        cardStack.axis = .vertical
+        cardStack.spacing = BearySpace.md
+        cardStack.translatesAutoresizingMaskIntoConstraints = false
+
+        cardStack.addArrangedSubview(makeSwitchRow(
+            titleLabel: authorTitleLabel,
+            toggle: authorSwitch,
+            titleKey: "share_image.avatar_name",
+            isOn: nickname != nil,
+            isEnabled: nickname != nil,
+            action: #selector(authorSwitchChanged(_:))))
+        cardStack.addArrangedSubview(makeSwitchRow(
+            titleLabel: dateTitleLabel,
+            toggle: dateSwitch,
+            titleKey: "share_image.date",
+            isOn: dateString != nil,
+            isEnabled: dateString != nil,
+            action: #selector(dateSwitchChanged(_:))))
+        cardStack.addArrangedSubview(makeSwitchRow(
+            titleLabel: logoTitleLabel,
+            toggle: logoSwitch,
+            titleKey: "share_image.logo",
+            isOn: true,
+            isEnabled: true,
+            action: #selector(logoSwitchChanged(_:))))
+
+        shareButton.translatesAutoresizingMaskIntoConstraints = false
+        shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
+
+        view.addSubview(scrollView)
+        scrollView.addSubview(contentStack)
+        contentStack.addArrangedSubview(titleLabel)
+        contentStack.addArrangedSubview(cardView)
+        contentStack.addArrangedSubview(shareButton)
+        cardView.addSubview(cardStack)
+    }
+
+    private func buildConstraints() {
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySpace.lg),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
+            contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: BearySpace.lg),
+            contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
+            contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -BearySpace.lg * 2),
+            cardStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: BearySpace.lg),
+            cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.lg),
+            cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: BearySpace.lg),
+            cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -BearySpace.lg),
+            shareButton.heightAnchor.constraint(equalToConstant: BearyShareImageMetrics.shareButtonHeight),
+        ])
+        contentStack.setCustomSpacing(BearySpace.xs, after: titleLabel)
+    }
+
+    /// 开关行：标题左对齐、开关右对齐；行本身可点（点行身即拨开关，
+    /// 点开关本身由开关自己处理，行手势不重复触发；暗格页同款）。
+    private func makeSwitchRow(titleLabel: UILabel, toggle: UISwitch, titleKey: String, isOn: Bool, isEnabled: Bool, action: Selector) -> UIView {
+        let rowView = UIView()
+        titleLabel.text = NSLocalizedString(titleKey, comment: "")
+        titleLabel.font = BearyDynamicType.diaryBodyFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        toggle.isOn = isOn
+        toggle.isEnabled = isEnabled
+        toggle.addTarget(self, action: action, for: .valueChanged)
+        toggle.translatesAutoresizingMaskIntoConstraints = false
+        toggle.setContentHuggingPriority(.required, for: .horizontal)
+        rowView.addSubview(titleLabel)
+        rowView.addSubview(toggle)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: rowView.leadingAnchor),
+            titleLabel.topAnchor.constraint(equalTo: rowView.topAnchor),
+            titleLabel.bottomAnchor.constraint(equalTo: rowView.bottomAnchor),
+            toggle.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: BearySpace.md),
+            toggle.trailingAnchor.constraint(equalTo: rowView.trailingAnchor),
+            toggle.centerYAnchor.constraint(equalTo: rowView.centerYAnchor),
+            rowView.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyShareImageMetrics.rowMinHeight),
+        ])
+        let tap = UITapGestureRecognizer(target: self, action: #selector(switchRowTapped(_:)))
+        rowView.addGestureRecognizer(tap)
+        return rowView
+    }
+
+    @objc private func switchRowTapped(_ gesture: UITapGestureRecognizer) {
+        guard let rowView = gesture.view else { return }
+        let location = gesture.location(in: rowView)
+        guard let toggle = rowView.subviews.compactMap({ $0 as? UISwitch }).first else { return }
+        guard toggle.isEnabled, !toggle.frame.contains(location) else { return }
+        toggle.setOn(!toggle.isOn, animated: true)
+        toggle.sendActions(for: .valueChanged)
+    }
+
+    // MARK: - 内容高（底 sheet detent 用，暗格页同款口径）
+
+    private func updatePreferredContentSize() {
+        let width = view.bounds.width > 0 ? view.bounds.width : 375
+        let safeBottom = view.safeAreaInsets.bottom
+        guard width != lastMeasuredWidth || safeBottom != lastMeasuredSafeAreaBottom else { return }
+        let contentWidth = width - BearySpace.lg * 2
+        let target = CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height)
+        let stackSize = contentStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        let height = ceil(stackSize.height) + BearySpace.lg * 2 + safeBottom
+        lastMeasuredWidth = width
+        lastMeasuredSafeAreaBottom = safeBottom
+        let preferred = CGSize(width: width, height: height)
+        if preferredContentSize != preferred {
+            preferredContentSize = preferred
+            BearySystemSheet.refreshDetentsIfNeeded(for: self)
+        }
+    }
+
+    // MARK: - 开关与分享
+
+    @objc private func authorSwitchChanged(_ sender: UISwitch) {
+        options.showAuthor = sender.isOn
+    }
+
+    @objc private func dateSwitchChanged(_ sender: UISwitch) {
+        options.showDate = sender.isOn
+    }
+
+    @objc private func logoSwitchChanged(_ sender: UISwitch) {
+        options.showLogo = sender.isOn
+    }
+
+    /// 点「分享图片」：先关开关页，后台离屏渲染，好了走系统分享；
+    /// 渲染失败 toast（用现成图片保存失败文案，不新增 key）。
+    @objc private func shareTapped() {
+        guard !isRendering else { return }
+        isRendering = true
+        shareButton.isEnabled = false
+        let entry = self.entry
+        let nickname = self.nickname
+        let dateString = self.dateString
+        let options = self.options
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let detailVC = self.detailVC
+        dismiss(animated: true) {
+            DispatchQueue.global(qos: .userInitiated).async { [weak detailVC] in
+                let image = BearyShareImageRenderer.render(entry: entry, nickname: nickname, dateString: dateString, options: options, isDark: isDark)
+                DispatchQueue.main.async { [weak detailVC] in
+                    guard let detailVC = detailVC, detailVC.view.window != nil else { return }
+                    guard let image = image else {
+                        BearyToast.show(in: detailVC.view, message: NSLocalizedString("timeline.toast.image_save_failed", comment: ""))
+                        return
+                    }
+                    let activity = UIActivityViewController(activityItems: [image], applicationActivities: nil)
+                    BearyShareSheet.present(activity, from: detailVC, sourceView: detailVC.moreButton, sourceRect: detailVC.moreButton.bounds) { _, _, _, _ in }
+                }
+            }
+        }
+    }
+
+    // MARK: - 弹出
+
+    static func show(from detailVC: BearyDetailViewController, entry: Entry) {
+        let sheet = BearyShareImageOptionsViewController(entry: entry, detailVC: detailVC)
+        BearySystemSheet.present(sheet, from: detailVC)
+    }
+}

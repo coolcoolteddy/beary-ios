@@ -61,6 +61,12 @@ enum BearyDynamicType {
         scaledFont(for: UIFont.boldSystemFont(ofSize: 18))
     }
 
+    /// 分享成图标题 18pt 粗体（2026-12-10 Li 定：日记标题改 18pt 粗体；分享图不依赖
+    /// 卡片标题入口，直接走本值——#3190 把 cardTitleFont 改 18pt 后两者仍各自独立）。
+    static func shareImageTitleFont() -> UIFont {
+        scaledFont(for: UIFont.boldSystemFont(ofSize: 18))
+    }
+
     /// 作者名 15pt semibold（展示审计 G4-05：作者名降级，与日记标题 18pt 粗体
     /// 拉开层级，标题为每篇的第一视觉落点；只用于日记卡片／详情页作者行，
     /// 其余页面的名字仍走 cardTitleFont，不动）。

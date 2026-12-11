@@ -58,6 +58,11 @@ extension BearyDetailViewController {
                 guard let self = self else { return }
                 self.presentSnapshotList()
             })
+            // 分享成图 v11（2026-12-10 Li 定）：先开开关页（头像昵称／日期／logo），再离屏渲染走系统分享。
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.save_image", comment: ""), style: .default) { [weak self] in
+                guard let self = self else { return }
+                self.presentShareImageOptions()
+            })
             // 暗格（2026-12-09）：隐私页（放进暗格／只留在这台手机两个开关），
             // 变化经 onVaultChanged 交容器刷新时间线；放进暗格后容器关详情。
             actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("vault.sheet.title", comment: ""), style: .default) { [weak self] in
@@ -95,6 +100,11 @@ extension BearyDetailViewController {
             self.entry = updated
             self.onVaultChanged?(updated)
         }
+    }
+
+    /// 分享成图 v11：开开关页（头像昵称／日期／logo，默认全开）；渲染与系统分享在开关页内完成。
+    func presentShareImageOptions() {
+        BearyShareImageOptionsViewController.show(from: self, entry: entry)
     }
 
     /// 批 B：回应入口只剩行末 + 钮（首页 feedAddButton 同款）；旧“写回应…”
