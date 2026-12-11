@@ -1,28 +1,29 @@
 import UIKit
 import AuthenticationServices
-import CoreMotion
 import CryptoKit
 
-/// 登录改版（2026-12-11 Li 定，五项界面改动第 3 项，预览 v5）：
-/// 熊脸表情雨铺满全屏当底，登录是一个固定模块放在雨上面；可拖拽全盖的
-/// 抽屉拆掉（2026-11-26 Luma 式欢迎卡＋拖拽吸附作废）。
+/// 欢迎页改版（2026-12-11 Li 定，预览 v21 定版）：
+/// 背景是叠信塔——五摞横放信封（9/10/11/10/9 层浅拱形）铺满中部，
+/// 梯形透视＋层间柔和阴影、白与浅灰交替；入场一封封落下堆叠
+/// （stagger 约 0.1 秒/层、约 1.5 秒落稳带轻微回弹），落稳后整摞
+/// ±1 度错相位轻轻摇晃（周期约 2.6 秒，越靠塔顶幅度越大）。
+/// 只走 transform/opacity（CALayer 动画），减弱动效时静态呈现。
+/// 线条不突出、前后不矛盾：flap 线与侧缝全部裁在信封轮廓内，
+/// z 序中间摞最前、两侧逐级退后，阴影方向一致，摇晃不穿帮。
 ///
-/// 全屏容器：上方是 logo（beary 横版官方图）＋「把日子留在这里。」标语，
-/// 中间是表情雨（32 只熊脸表情从屏顶像下雨一样落下，雨在登录模块后面、
-/// 模块上下都看得见雨），下方是一个固定登录模块（白卡：邮箱黑钮＋官方
-/// Apple 钮／Google 胶囊＋「不登录也能写」小字链接＋法律行）。
-/// 表情雨用现有的熊脸表情图（[mood:] 那套手绘熊脸资产，不新画），从屏顶落下循环不断，
-/// 密度约四分之一屏；手机倾斜时雨横向漂移、下落速度微微变（CoreMotion 重力感应）；
-/// 雨落在登录模块后面，不盖按钮。减弱动效开启时不飘，雨滴静止散在区里。
-/// 模块固定不动，不可拖拽、不可收起。
+/// 顶部只留一个完整 Logo（大写 Beary 官方图）；品牌语
+/// 「把日子留在这里。」纯文字衬线加粗压正中央（柔和光晕垫底，
+/// 不用信封载体）。下方固定登录卡贴底（圆角 20＋阴影；现行代码
+/// 无拖拽抽屉，2026-12-11 改版已拆，本次不恢复）：邮箱
+/// 「使用邮箱继续」大按钮在上，Apple（官方小尺寸钮）／Google／
+/// Passkey 三个小胶囊一排在下等高对齐，再下「不登录也能写」
+/// 小字链接＋法律行。Passkey 走现有后端（RP teddyhn.com，
+/// 可发现凭证免输邮箱）；深色模式信封面色与线条随 token 调。
 ///
 /// 容器契约与旧 BearyLoginViewController 相同：onLoggedIn／onCancelled
 /// 两个回调＋loggedInIsNew 标志，本页不自己 dismiss。
 /// 邮箱登录走 BearyEmailLoginViewController（单独一页，本页 present）；
-/// Apple／Google 登录都在本页直做（Google 走 GoogleSignIn SDK＋服务端验签）
-/// （#2061 排队尾），按钮先给「即将推出」提示；手机号登录不做（Li 定）。
-/// Passkey 登录入口随本次改版从欢迎页拿掉（预览里只有三钮；后端与设置页
-/// 「添加 Passkey」不动，如需加回是一处改动）。
+/// Apple／Google／Passkey 登录都在本页直做。手机号登录不做（Li 定）。
 /// 「不登录也能写」走 onCancelled（容器 BearyLoginFinish.cancel 即 dismiss，
 /// 回到本地免登游客态）。
 final class BearyWelcomeViewController: UIViewController {
@@ -58,17 +59,15 @@ final class BearyWelcomeViewController: UIViewController {
     /// 取消钮（仅已有登录会话时显示，见 buildCancelButton）。
     private let cancelButton = BearyButton.closeButton()
 
-    /// 表情雨区（铺满全屏当底，裁剪；熊脸表情在里面从屏顶落下，登录模块浮在它上面）。
-    private let rainZone = UIView()
-    /// 屏顶淡出渐变（雨滴从屏顶落进来时在这里化入，不生切；与旧底部淡出
-    /// 同款渐变，方向相反；固定在屏顶，见 buildScreenTopFade）。
-    private let screenTopFadeView = UIView()
-    private var screenTopFadeLayer: CAGradientLayer?
-    /// 顶部头组：wordmark＋标语（2026-12-01 Li 定去掉「日子值得记得」大标题标语，
-    /// 只留「把日子留在这里。」一行）。
-    private let headerStack = UIStackView()
+    /// 叠信塔背景（铺满全屏当底，登录卡浮在它上面）。
+    private let stackView = BearyEnvelopeStackView()
+    /// 顶部完整 Logo（全页只此一个 Logo，不重复）。
     private let logoImageView = UIImageView()
-    private let loginTitleLabel = UILabel()
+    /// 品牌语（纯文字正中央，衬线加粗，光晕由 stackView 同层绘制垫底）。
+    private let sloganLabel = UILabel()
+    /// 次要登录行：Apple／Google／Passkey 三个小胶囊一排。
+    private let secondaryRow = UIStackView()
+    private let passkeyButton = BearyHit44Button()
 
     // MARK: - 模块列宽
 
@@ -76,52 +75,10 @@ final class BearyWelcomeViewController: UIViewController {
     private var loginWidthCap: NSLayoutConstraint?
     private var welcomeColumnIsWide = false
 
-    // MARK: - 表情雨（32 只熊脸从屏顶落下，循环不断，替掉已砍的广场飘卡）
+    // MARK: - Passkey 登录状态
 
-    /// 表情雨（2026-12-07 Li 定，2026-12-11 改版：雨铺满全屏当底）：不用静态假卡，
-    /// 现有的熊脸表情从屏顶像下雨一样落下来。雨在登录模块后面——rainZone 在
-    /// 登录模块之下，雨经过模块时被模块盖住，不盖按钮；模块上下都看得见雨。
-    /// 减弱动效开启时不飘，雨滴静止散在区里（与旧漂移 H7 同款）。性能：UIImageView
-    /// 池复用、同时在屏的数量按面积算（约四分之一屏），不每帧建 view、不加模糊；
-    /// CADisplayLink 30fps 驱动。
-
-    /// 雨滴：中心 x、上缘 y、尺寸、下落速度系数、表情 key。
-    private struct RainDrop {
-        var x: CGFloat
-        var y: CGFloat
-        var size: CGFloat
-        var fallFactor: CGFloat
-        var key: String
-    }
-    /// 雨滴标称边（表情在日记正文里约 30pt，雨里同款）。
-    private static let rainDropSize: CGFloat = 30
-    /// 雨滴尺寸抖动（看着不机械）。
-    private static let rainDropMinSize: CGFloat = 26
-    private static let rainDropMaxSize: CGFloat = 36
-    /// 下落基准速度（沿用旧漂移速度：1160pt 用 26s，约 44.6pt/s）。
-    private static let rainFallSpeed: CGFloat = 1160.0 / 26.0
-    /// 单滴速度系数抖动（旧漂移同款 0.85...1.2）。
-    private static let rainFallFactorRange: ClosedRange<CGFloat> = 0.85...1.2
-    /// 满倾斜时横向漂移速度上限（克制：只给一点横向跟手感）。
-    private static let rainMaxDriftSpeed: CGFloat = 60
-    /// 倾斜对下落速度的影响幅度（微微变：平放约 0.8 倍、竖直 1 倍）。
-    private static let rainTiltSpeedGain: CGFloat = 0.2
-    /// 同时在屏的雨滴盖住的面积占比（Li 定四分之一）。
-    private static let rainCoverage: CGFloat = 0.25
-    /// 雨滴池上限（402 宽屏按面积算约 95 滴，宽屏封顶 120，不再多建）。
-    private static let rainPoolCapacity = 120
-    /// 雨滴池（建一次复用，不随下落重建）与逐滴状态（一一对应）。
-    private var rainViews: [UIImageView] = []
-    private var rainDrops: [RainDrop] = []
-    /// 倾斜平滑值（屏坐标系重力 x／y，见 rainStep 的坐标换算）。
-    private var rainTilt = CGPoint.zero
-    private var rainDisplayLink: CADisplayLink?
-    private var rainLastTime: CFTimeInterval?
-    private let rainMotion = CMMotionManager()
-    private var rainActiveSize: CGSize = .zero
-    /// 雨动画激活时的减弱动态状态（H7：与尺寸一起做幂等守卫，
-    /// 减弱动态开关运行时翻转也能重起／定格，不被守卫拦住）。
-    private var rainActiveReduceMotion: Bool?
+    private var isPasskeySigningIn = false
+    private var passkeyLoginTask: URLSessionDataTask?
 
     // MARK: - Apple 登录状态（旧 BearyLoginViewController 原样搬来）
 
@@ -141,31 +98,42 @@ final class BearyWelcomeViewController: UIViewController {
         super.viewDidLoad()
         // 截图测试定位用（生产无感，VoiceOver 不读 identifier）。
         view.accessibilityIdentifier = "screenshot.login"
-        // 雨当底、模块在上：整屏底色走 bg（浅白／深 #0B0B0D），雨区铺满全屏。
         view.backgroundColor = BearyColors.bg
-        buildRainBackground()
+        buildStackBackground()
         buildHeader()
         buildLoginCard()
         buildCancelButton()
-        buildScreenTopFade()
-        NotificationCenter.default.addObserver(self, selector: #selector(rainAppStateChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(rainAppStateChanged), name: UIApplication.willResignActiveNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(rainAppStateChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(stackAppStateChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(stackAppStateChanged), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(stackAppStateChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
-        stopRainMotion()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        startRainIfNeeded()
+        stackView.startAnimationIfNeeded()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        stopRainMotion()
+        stackView.stopAnimation()
+    }
+
+    /// 前后台／减弱动效切换：退后台停摇晃，回前台续；减弱动效翻转重布静态态。
+    @objc private func stackAppStateChanged(_ notification: Notification) {
+        switch notification.name {
+        case UIApplication.didBecomeActiveNotification:
+            stackView.startAnimationIfNeeded()
+        case UIApplication.willResignActiveNotification:
+            stackView.stopAnimation()
+        case UIAccessibility.reduceMotionStatusDidChangeNotification:
+            stackView.refreshForReduceMotionChange()
+        default:
+            break
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -176,68 +144,66 @@ final class BearyWelcomeViewController: UIViewController {
             welcomeColumnIsWide = wide
             loginWidthCap?.isActive = wide
         }
-        layoutRain()
-        startRainIfNeeded()
         // 登录钮 single 12（unslop 02／21／22，与 BearyButton 三款同口径）；
         // Apple 钮的圆角走它自己的 cornerRadius 属性（installAppleButton 里设），不在这里改。
-        for button in [emailButton, googleButton] {
+        for button in [emailButton, googleButton, passkeyButton] {
             button.layer.cornerRadius = BearyCorners.single
         }
-        screenTopFadeLayer?.frame = screenTopFadeView.bounds
     }
 
-    // MARK: - 雨底
+    // MARK: - 叠信塔底
 
-    /// 表情雨区铺满全屏当底（登录模块浮在它上面；取消钮与屏顶淡出在其上）。
-    private func buildRainBackground() {
-        rainZone.translatesAutoresizingMaskIntoConstraints = false
-        rainZone.clipsToBounds = true
-        view.addSubview(rainZone)
+    /// 叠信塔铺满全屏当底（登录卡浮在它上面；取消钮在其上）。
+    private func buildStackBackground() {
+        stackView.translatesAutoresizingMaskIntoConstraints = false
+        stackView.isUserInteractionEnabled = false
+        stackView.isAccessibilityElement = false
+        view.addSubview(stackView)
         NSLayoutConstraint.activate([
-            rainZone.topAnchor.constraint(equalTo: view.topAnchor),
-            rainZone.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            rainZone.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            rainZone.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            stackView.topAnchor.constraint(equalTo: view.topAnchor),
+            stackView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stackView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        // 雨区初始留空：雨滴在 layoutRain 里按面积建池、散布（不放灰线占位）。
     }
 
-    // MARK: - 顶部头组
+    // MARK: - 顶部 Logo 与品牌语
 
-    /// logo＋标语（屏幕上方，雨上面；logo 用官方横版图，不排字冒充）。
+    /// 顶部完整 Logo（官方横版图，不排字冒充，全页只此一个）＋
+    /// 品牌语纯文字压屏幕正中央（衬线加粗；光晕在 stackView 里垫底，
+    /// 随入场尾声淡入，见 BearyEnvelopeStackView）。
     private func buildHeader() {
-        headerStack.translatesAutoresizingMaskIntoConstraints = false
-        headerStack.axis = .vertical
-        headerStack.alignment = .center
-        headerStack.spacing = BearySpace.md
-        view.addSubview(headerStack)
-
         logoImageView.translatesAutoresizingMaskIntoConstraints = false
         logoImageView.image = UIImage(named: "LogoHorizontal")
         logoImageView.contentMode = .scaleAspectFit
         logoImageView.accessibilityLabel = "beary"
-        headerStack.addArrangedSubview(logoImageView)
+        view.addSubview(logoImageView)
 
-        loginTitleLabel.text = NSLocalizedString("login.welcome.login_title", comment: "")
-        loginTitleLabel.font = BearyDynamicType.smallBodyFont()
-        loginTitleLabel.textColor = BearyColors.gray
-        loginTitleLabel.textAlignment = .center
-        loginTitleLabel.numberOfLines = 0
-        headerStack.addArrangedSubview(loginTitleLabel)
+        sloganLabel.translatesAutoresizingMaskIntoConstraints = false
+        sloganLabel.text = NSLocalizedString("login.welcome.login_title", comment: "")
+        sloganLabel.font = BearyDynamicType.serifDesign(for: BearyDynamicType.welcomeDisplayFont())
+        sloganLabel.adjustsFontForContentSizeCategory = true
+        sloganLabel.textColor = BearyColors.ink
+        sloganLabel.textAlignment = .center
+        sloganLabel.numberOfLines = 0
+        view.addSubview(sloganLabel)
+        stackView.sloganLabel = sloganLabel
 
         NSLayoutConstraint.activate([
             logoImageView.widthAnchor.constraint(equalToConstant: 92),
             logoImageView.heightAnchor.constraint(equalToConstant: 33),
-            headerStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 48),
-            headerStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            headerStack.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.xxl),
-            headerStack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.xxl),
+            logoImageView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.xxl),
+            logoImageView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            sloganLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            sloganLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -BearySpace.xxxl),
+            sloganLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.xxl),
+            sloganLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.xxl),
         ])
     }
 
     // MARK: - 登录模块
 
-    /// 固定登录模块（白卡，圆角 20＋阴影，贴在屏幕下方、雨上面；不可拖拽、不可收起）。
+    /// 固定登录模块（白卡，圆角 20＋阴影，贴在屏幕下方、叠信塔上面；不可拖拽、不可收起）。
     private func buildLoginCard() {
         loginCard.translatesAutoresizingMaskIntoConstraints = false
         loginCard.backgroundColor = BearyColors.bg
@@ -274,25 +240,34 @@ final class BearyWelcomeViewController: UIViewController {
         NSLayoutConstraint.activate([
             emailContent.centerXAnchor.constraint(equalTo: emailButton.centerXAnchor),
             emailContent.centerYAnchor.constraint(equalTo: emailButton.centerYAnchor),
-            emailButton.heightAnchor.constraint(equalToConstant: 54),
+            emailButton.heightAnchor.constraint(equalToConstant: 56),
         ])
         emailButton.addTarget(self, action: #selector(emailButtonTapped), for: .touchUpInside)
         loginStack.addArrangedSubview(emailButton)
 
-        // Apple 官方钮（全宽；浅色白框、深色白——模块是白卡，浅色黑钮会与邮箱黑钮
-        // 连成两块黑，见 installAppleButton）。
+        // 次要登录行：Apple／Google／Passkey 三个小胶囊一排等高（52，≥44 热区）。
+        secondaryRow.translatesAutoresizingMaskIntoConstraints = false
+        secondaryRow.axis = .horizontal
+        secondaryRow.alignment = .fill
+        secondaryRow.distribution = .fillEqually
+        secondaryRow.spacing = BearySpace.sm
+        loginStack.addArrangedSubview(secondaryRow)
+        secondaryRow.heightAnchor.constraint(equalToConstant: 52).isActive = true
+
+        // Apple 官方小尺寸钮（守品牌规范；浅色白框、深色白，见 installAppleButton）。
         installAppleButton()
 
         // Google：官方品牌资产（Google「G」标志，官方 SVG 转 PNG，
-        // 见 icon_google.imageset；不是手绘），全宽胶囊＋文字。
+        // 见 icon_google.imageset；不是手绘），小胶囊＋短名。
         googleButton.translatesAutoresizingMaskIntoConstraints = false
         googleButton.backgroundColor = BearyColors.surface2
         googleButton.bearyAddPressFeedback()
+        googleButton.accessibilityLabel = NSLocalizedString("login.welcome.google_button", comment: "")
         let googleContent = UIStackView()
         googleContent.translatesAutoresizingMaskIntoConstraints = false
         googleContent.axis = .horizontal
         googleContent.alignment = .center
-        googleContent.spacing = BearySpace.sm
+        googleContent.spacing = BearySpace.xs
         googleContent.isUserInteractionEnabled = false
         let googleIcon = UIImageView(image: UIImage(named: "icon_google"))
         googleIcon.translatesAutoresizingMaskIntoConstraints = false
@@ -300,20 +275,60 @@ final class BearyWelcomeViewController: UIViewController {
         googleIcon.isUserInteractionEnabled = false
         googleContent.addArrangedSubview(googleIcon)
         let googleTitle = UILabel()
-        googleTitle.text = NSLocalizedString("login.welcome.google_button", comment: "")
+        googleTitle.text = NSLocalizedString("login.welcome.google_short", comment: "")
         googleTitle.font = BearyDynamicType.buttonFont()
         googleTitle.textColor = BearyColors.ink
+        googleTitle.adjustsFontSizeToFitWidth = true
+        googleTitle.minimumScaleFactor = 0.8
         googleContent.addArrangedSubview(googleTitle)
         googleButton.addSubview(googleContent)
         NSLayoutConstraint.activate([
-            googleIcon.widthAnchor.constraint(equalToConstant: 24),
-            googleIcon.heightAnchor.constraint(equalToConstant: 24),
+            googleIcon.widthAnchor.constraint(equalToConstant: 20),
+            googleIcon.heightAnchor.constraint(equalToConstant: 20),
             googleContent.centerXAnchor.constraint(equalTo: googleButton.centerXAnchor),
             googleContent.centerYAnchor.constraint(equalTo: googleButton.centerYAnchor),
-            googleButton.heightAnchor.constraint(equalToConstant: 58),
+            googleContent.leadingAnchor.constraint(greaterThanOrEqualTo: googleButton.leadingAnchor, constant: BearySpace.xs),
+            googleContent.trailingAnchor.constraint(lessThanOrEqualTo: googleButton.trailingAnchor, constant: -BearySpace.xs),
         ])
         googleButton.addTarget(self, action: #selector(googleButtonTapped), for: .touchUpInside)
-        loginStack.addArrangedSubview(googleButton)
+        secondaryRow.addArrangedSubview(googleButton)
+
+        // Passkey：官方手绘包钥匙图标（icon_key），小胶囊＋短名，
+        // 接现有后端可发现凭证登录（见 passkeyButtonTapped）。
+        passkeyButton.translatesAutoresizingMaskIntoConstraints = false
+        passkeyButton.backgroundColor = BearyColors.surface2
+        passkeyButton.bearyAddPressFeedback()
+        passkeyButton.accessibilityLabel = NSLocalizedString("login.welcome.passkey", comment: "")
+        let passkeyContent = UIStackView()
+        passkeyContent.translatesAutoresizingMaskIntoConstraints = false
+        passkeyContent.axis = .horizontal
+        passkeyContent.alignment = .center
+        passkeyContent.spacing = BearySpace.xs
+        passkeyContent.isUserInteractionEnabled = false
+        let passkeyIcon = UIImageView(image: UIImage(named: "icon_key"))
+        passkeyIcon.translatesAutoresizingMaskIntoConstraints = false
+        passkeyIcon.contentMode = .scaleAspectFit
+        passkeyIcon.tintColor = BearyColors.ink
+        passkeyIcon.isUserInteractionEnabled = false
+        passkeyContent.addArrangedSubview(passkeyIcon)
+        let passkeyTitle = UILabel()
+        passkeyTitle.text = NSLocalizedString("login.welcome.passkey_short", comment: "")
+        passkeyTitle.font = BearyDynamicType.buttonFont()
+        passkeyTitle.textColor = BearyColors.ink
+        passkeyTitle.adjustsFontSizeToFitWidth = true
+        passkeyTitle.minimumScaleFactor = 0.8
+        passkeyContent.addArrangedSubview(passkeyTitle)
+        passkeyButton.addSubview(passkeyContent)
+        NSLayoutConstraint.activate([
+            passkeyIcon.widthAnchor.constraint(equalToConstant: 20),
+            passkeyIcon.heightAnchor.constraint(equalToConstant: 20),
+            passkeyContent.centerXAnchor.constraint(equalTo: passkeyButton.centerXAnchor),
+            passkeyContent.centerYAnchor.constraint(equalTo: passkeyButton.centerYAnchor),
+            passkeyContent.leadingAnchor.constraint(greaterThanOrEqualTo: passkeyButton.leadingAnchor, constant: BearySpace.xs),
+            passkeyContent.trailingAnchor.constraint(lessThanOrEqualTo: passkeyButton.trailingAnchor, constant: -BearySpace.xs),
+        ])
+        passkeyButton.addTarget(self, action: #selector(passkeyButtonTapped), for: .touchUpInside)
+        secondaryRow.addArrangedSubview(passkeyButton)
 
         // 不登录也能写（小字链接，走 onCancelled 回游客态）。
         guestButton.translatesAutoresizingMaskIntoConstraints = false
@@ -329,7 +344,7 @@ final class BearyWelcomeViewController: UIViewController {
         loginStack.addArrangedSubview(legalLabel)
 
         // 按钮到游客链接 20、链接到法律行 12（纵向节奏拉开）。
-        loginStack.setCustomSpacing(BearySpace.xl, after: googleButton)
+        loginStack.setCustomSpacing(BearySpace.xl, after: secondaryRow)
         loginStack.setCustomSpacing(BearySpace.md, after: guestButton)
 
         // C7：iPad 600 居中（反馈页同款；600 上限只在宽屏激活，见 viewDidLayoutSubviews）。
@@ -357,12 +372,13 @@ final class BearyWelcomeViewController: UIViewController {
         onCancelled?()
     }
 
-    /// Apple 登录钮（C1 拒审修，2026-12-05 Li 定改；预览 v3 的 logo-only 定版作废）：
-    /// 官方 ASAuthorizationAppleIDButton，自带 logo＋文字（按系统语言本地化）。
-    /// 样式随深浅模式走——浅色白框（模块是白卡，黑钮会与邮箱黑钮连成两块黑）、
-    /// 深色白；style 只在初始化时定，深浅切换时重建本钮（traitCollectionDidChange）。
-    /// 全宽（模块列宽），320 屏下限 140pt 兜底（恒 ≥ HIG 140pt 下限）；与 Google
-    /// 同高 58。圆角 single 12（与登录钮同口径，走钮自己的 cornerRadius 属性，不走 layer）。
+    /// Apple 登录钮（2026-12-11 Li 定小胶囊一排）：官方
+    /// ASAuthorizationAppleIDButton 小尺寸样式，自带 logo＋文字
+    /// （按系统语言本地化），守品牌规范不自绘。样式随深浅模式走
+    /// ——浅色白框（模块是白卡，黑钮会与邮箱黑钮连成两块黑）、
+    /// 深色白；style 只在初始化时定，深浅切换时重建本钮
+    /// （traitCollectionDidChange）。与 Google／Passkey 同高 52、
+    /// 三等分宽；圆角 single 12（走钮自己的 cornerRadius 属性）。
     private func installAppleButton() {
         if let old = appleButton {
             old.removeFromSuperview()
@@ -372,17 +388,14 @@ final class BearyWelcomeViewController: UIViewController {
         let button = ASAuthorizationAppleIDButton(authorizationButtonType: .signIn, authorizationButtonStyle: style)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.cornerRadius = BearyCorners.single
-        // 官方钮自带一条 required 宽约束（2019 beta 遗留，见 q42 实录），先停掉
-        // 再加自己的，否则与全宽约束打架；现行 iOS 上该约束一般已不存在，本循环只是防守。
+        // 官方钮自带一条 required 宽约束（2019 beta 遗留），先停掉
+        // 再进三等分行，否则与 fillEqually 打架；现行 iOS 上该约束
+        // 一般已不存在，本循环只是防守。
         for constraint in button.constraints where constraint.firstAttribute == .width {
             constraint.isActive = false
         }
         button.addTarget(self, action: #selector(appleLoginTapped), for: .touchUpInside)
-        loginStack.insertArrangedSubview(button, at: 1)
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 140),
-            button.heightAnchor.constraint(equalToConstant: 58),
-        ])
+        secondaryRow.insertArrangedSubview(button, at: 0)
         appleButton = button
     }
 
@@ -392,34 +405,7 @@ final class BearyWelcomeViewController: UIViewController {
         guard isViewLoaded, appleButton != nil,
               traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
         installAppleButton()
-        refreshRainImages()
-    }
-
-    /// 屏顶淡出渐变（雨滴从屏顶落进来时在这里化入，不生切；顶部实色、
-    /// 底部 12% 淡出，雨滴在屏顶约 80pt 内化掉）。
-    /// 挂在 VC 的 view 上，压在雨区之上、取消钮之下（buildCancelButton 后建，
-    /// 钮仍在最上层）；不拦截触摸。
-    private func buildScreenTopFade() {
-        screenTopFadeView.translatesAutoresizingMaskIntoConstraints = false
-        screenTopFadeView.isUserInteractionEnabled = false
-        view.addSubview(screenTopFadeView)
-        let fade = CAGradientLayer()
-        fade.colors = [
-            BearyColors.bg.withAlphaComponent(1).cgColor,
-            BearyColors.bg.withAlphaComponent(1).cgColor,
-            BearyColors.bg.withAlphaComponent(0).cgColor,
-        ]
-        fade.locations = [0, 0.88, 1]
-        fade.startPoint = CGPoint(x: 0.5, y: 0)
-        fade.endPoint = CGPoint(x: 0.5, y: 1)
-        screenTopFadeView.layer.addSublayer(fade)
-        screenTopFadeLayer = fade
-        NSLayoutConstraint.activate([
-            screenTopFadeView.topAnchor.constraint(equalTo: view.topAnchor),
-            screenTopFadeView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            screenTopFadeView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            screenTopFadeView.heightAnchor.constraint(equalToConstant: 80),
-        ])
+        stackView.refreshColors()
     }
 
     // MARK: - 取消钮
@@ -447,176 +433,6 @@ final class BearyWelcomeViewController: UIViewController {
     @objc private func cancelButtonTapped() {
         onCancelled?()
     }
-
-    // MARK: - 表情雨
-
-    /// 按当前雨区尺寸布雨：目标滴数＝雨区面积 × 覆盖占比 ÷ 标称滴面积；
-    /// 池不够时补建（只建一次）、多了的藏起来不销毁；滴位超出新尺寸的
-    /// 重散到区内。尺寸／减弱动效状态没变时不重复布。
-    private func layoutRain() {
-        let zoneSize = rainZone.bounds.size
-        guard zoneSize.width > 0, zoneSize.height > 0 else { return }
-        let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        if rainActiveSize == zoneSize, rainActiveReduceMotion == reduceMotion, !rainViews.isEmpty { return }
-        rainActiveSize = zoneSize
-        rainActiveReduceMotion = reduceMotion
-        let target = min(Self.rainPoolCapacity, max(0, Int(zoneSize.width * zoneSize.height * Self.rainCoverage / (Self.rainDropSize * Self.rainDropSize))))
-        while rainViews.count < target {
-            let view = UIImageView()
-            view.contentMode = .scaleAspectFit
-            view.isUserInteractionEnabled = false
-            view.isAccessibilityElement = false
-            rainZone.addSubview(view)
-            rainViews.append(view)
-            rainDrops.append(Self.makeRainDrop(in: zoneSize, scattered: true))
-        }
-        for index in rainViews.indices {
-            let view = rainViews[index]
-            if index < target {
-                view.isHidden = false
-                var drop = rainDrops[index]
-                if drop.x > zoneSize.width || drop.y > zoneSize.height {
-                    drop = Self.makeRainDrop(in: zoneSize, scattered: true)
-                    rainDrops[index] = drop
-                }
-                view.image = Self.rainImage(for: drop.key, dark: traitCollection.userInterfaceStyle == .dark)
-                view.bounds = CGRect(x: 0, y: 0, width: drop.size, height: drop.size)
-                view.center = CGPoint(x: drop.x, y: drop.y + drop.size / 2)
-            } else {
-                view.isHidden = true
-            }
-        }
-    }
-
-    /// 造一滴雨：x 随机、y 按 scattered 散在区内（首现即铺满）或藏在屏顶
-    /// 之上（循环补滴），尺寸／速度系数／表情 key 各随机。
-    private static func makeRainDrop(in size: CGSize, scattered: Bool) -> RainDrop {
-        let dropSize = CGFloat.random(in: rainDropMinSize...rainDropMaxSize)
-        let y: CGFloat
-        if scattered {
-            y = CGFloat.random(in: 0...max(0, size.height - dropSize))
-        } else {
-            y = -dropSize - CGFloat.random(in: 0...60)
-        }
-        return RainDrop(
-            x: CGFloat.random(in: dropSize / 2...max(dropSize / 2, size.width - dropSize / 2)),
-            y: y,
-            size: dropSize,
-            fallFactor: CGFloat.random(in: rainFallFactorRange),
-            key: BearyEmoteKeys.bearFaces.randomElement() ?? "happy"
-        )
-    }
-
-    /// 启动表情雨（尺寸变了或减弱动效翻转后才重起；减弱动效开启时只静止
-    /// 散布、不启动 displayLink 与重力更新，与旧漂移 H7 同款；页面不在
-    /// 窗里时不启动，见 viewDidAppear）。
-    private func startRainIfNeeded() {
-        let zoneSize = rainZone.bounds.size
-        guard zoneSize.width > 0, zoneSize.height > 0, !rainViews.isEmpty, view.window != nil else { return }
-        if UIAccessibility.isReduceMotionEnabled {
-            stopRainMotion()
-            return
-        }
-        guard rainDisplayLink == nil else { return }
-        rainLastTime = nil
-        if rainMotion.isDeviceMotionAvailable {
-            rainMotion.deviceMotionUpdateInterval = 1.0 / 40.0
-            rainMotion.startDeviceMotionUpdates()
-        }
-        let link = CADisplayLink(target: self, selector: #selector(rainStep(_:)))
-        link.preferredFramesPerSecond = 30
-        link.add(to: .main, forMode: .common)
-        rainDisplayLink = link
-    }
-
-    /// 停掉雨的动画与重力更新（减弱动效／退后台／页面消失时调）。
-    private func stopRainMotion() {
-        rainDisplayLink?.invalidate()
-        rainDisplayLink = nil
-        rainLastTime = nil
-        if rainMotion.isDeviceMotionActive {
-            rainMotion.stopDeviceMotionUpdates()
-        }
-    }
-
-    /// 前后台／减弱动效切换时重起或停雨（节日壁纸驱动同款：退后台停，
-    /// 回来重起；减弱动效翻转时走布局重布，见 layoutRain 的守卫）。
-    @objc private func rainAppStateChanged(_ notification: Notification) {
-        switch notification.name {
-        case UIApplication.didBecomeActiveNotification:
-            startRainIfNeeded()
-        case UIApplication.willResignActiveNotification:
-            stopRainMotion()
-        case UIAccessibility.reduceMotionStatusDidChangeNotification:
-            view.setNeedsLayout()
-        default:
-            break
-        }
-    }
-
-    /// 雨滴逐帧推进：重力读数 → 屏坐标（节日景深壁纸同款换算：竖屏默认
-    /// x 取 gravity.x、y 取 -gravity.y；横屏按方向换算；竖直时机身重力
-    /// 约 (0, -1, 0)，屏坐标重力约 (0, 1)，即指向屏下方）。倾斜先指数
-    /// 平滑再进位置，抖动不直接进画面。下落速度跟着倾斜微微变，横向
-    /// 漂移跟倾斜走；落到底的回屏顶、换一张脸、换个速度；横向出界的
-    /// 从另一边进来，滴数不变、雨不断。
-    @objc private func rainStep(_ link: CADisplayLink) {
-        let zoneSize = rainZone.bounds.size
-        guard zoneSize.width > 0, zoneSize.height > 0, !rainViews.isEmpty else { return }
-        let dt = min(0.075, max(0, link.timestamp - (rainLastTime ?? link.timestamp)))
-        rainLastTime = link.timestamp
-        guard dt > 0 else { return }
-        if let gravity = rainMotion.deviceMotion?.gravity,
-           let orientation = view.window?.windowScene?.interfaceOrientation {
-            let screenGravity: CGPoint
-            switch orientation {
-            case .landscapeLeft: screenGravity = CGPoint(x: -gravity.y, y: -gravity.x)
-            case .landscapeRight: screenGravity = CGPoint(x: gravity.y, y: gravity.x)
-            case .portraitUpsideDown: screenGravity = CGPoint(x: -gravity.x, y: gravity.y)
-            default: screenGravity = CGPoint(x: gravity.x, y: -gravity.y)
-            }
-            let rate = CGFloat(1 - exp(-dt * 8))
-            rainTilt.x += (screenGravity.x - rainTilt.x) * rate
-            rainTilt.y += (screenGravity.y - rainTilt.y) * rate
-        }
-        let fallSpeed = Self.rainFallSpeed * (1 + Self.rainTiltSpeedGain * (rainTilt.y - 1))
-        let driftSpeed = rainTilt.x * Self.rainMaxDriftSpeed
-        let dark = traitCollection.userInterfaceStyle == .dark
-        for index in rainViews.indices where !rainViews[index].isHidden {
-            var drop = rainDrops[index]
-            drop.y += fallSpeed * drop.fallFactor * CGFloat(dt)
-            drop.x += driftSpeed * CGFloat(dt)
-            if drop.x < -drop.size / 2 {
-                drop.x += zoneSize.width + drop.size
-            } else if drop.x > zoneSize.width + drop.size / 2 {
-                drop.x -= zoneSize.width + drop.size
-            }
-            if drop.y > zoneSize.height {
-                drop = Self.makeRainDrop(in: zoneSize, scattered: false)
-                rainDrops[index] = drop
-                rainViews[index].image = Self.rainImage(for: drop.key, dark: dark)
-                rainViews[index].bounds = CGRect(x: 0, y: 0, width: drop.size, height: drop.size)
-            } else {
-                rainDrops[index] = drop
-            }
-            rainViews[index].center = CGPoint(x: drop.x, y: drop.y + drop.size / 2)
-        }
-    }
-
-    /// 深浅切换时雨滴图换深色／浅色版（key 不变，只换图）。
-    private func refreshRainImages() {
-        let dark = traitCollection.userInterfaceStyle == .dark
-        for index in rainViews.indices where !rainViews[index].isHidden {
-            rainViews[index].image = Self.rainImage(for: rainDrops[index].key, dark: dark)
-        }
-    }
-
-    /// 雨滴图入口：[mood:] 那套手绘熊脸资产（浅色 emote_<key>／深色
-    /// emote_<key>_dark），深色缺失时返回 nil（该滴空白，不冒充浅色版）。
-    private static func rainImage(for key: String, dark: Bool) -> UIImage? {
-        BearyEmoteImages.image(for: key, dark: dark)
-    }
-
 
     // MARK: - 登录入口
 
@@ -651,6 +467,62 @@ final class BearyWelcomeViewController: UIViewController {
             vc?.dismiss(animated: BearyMotion.animated(true))
         }
         present(vc, animated: BearyMotion.animated(true))
+    }
+
+    /// Passkey 登录：先取 login-options（不传邮箱，走可发现凭证，
+    /// 系统弹账号选择器），再弹系统验证框；成功与 Apple／Google
+    /// 同一套会话处理。用户取消静默，其他失败走 toast。
+    @objc private func passkeyButtonTapped() {
+        guard !isPasskeySigningIn else { return }
+        isPasskeySigningIn = true
+        passkeyButton.isEnabled = false
+        passkeyLoginTask = BearyAPI.shared.passkeyLoginOptions(email: nil) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                switch result {
+                case .success(let resp):
+                    guard let options = resp.options,
+                          let challenge = options.challenge.flatMap({ Data(base64URLEncoded: $0) }) else {
+                        strongSelf.finishPasskey(error: NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+                        return
+                    }
+                    strongSelf.presentPasskeyAssertion(challenge: challenge, allowCredentials: options.allowCredentials ?? [])
+                case .failure(.cancelled):
+                    strongSelf.finishPasskey(error: nil)
+                case .failure(.server(let message, _)):
+                    strongSelf.finishPasskey(error: message)
+                case .failure(.network):
+                    strongSelf.finishPasskey(error: NSLocalizedString("login.welcome.network_error", comment: ""))
+                case .failure:
+                    strongSelf.finishPasskey(error: NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+                }
+            }
+        }
+    }
+
+    private func presentPasskeyAssertion(challenge: Data, allowCredentials: [PasskeyCredentialDescriptor]) {
+        let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: "teddyhn.com")
+        let request = provider.createCredentialAssertionRequest(challenge: challenge)
+        let descriptors = allowCredentials.compactMap { item -> ASAuthorizationPlatformPublicKeyCredentialDescriptor? in
+            guard let id = item.id, let data = Data(base64URLEncoded: id) else { return nil }
+            return ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: data)
+        }
+        if !descriptors.isEmpty {
+            request.allowedCredentials = descriptors
+        }
+        let controller = ASAuthorizationController(authorizationRequests: [request])
+        controller.delegate = self
+        controller.presentationContextProvider = self
+        controller.performRequests()
+    }
+
+    private func finishPasskey(error: String?) {
+        isPasskeySigningIn = false
+        passkeyButton.isEnabled = true
+        if let error {
+            BearyHaptics.rejectionWarning()
+            BearyToast.show(in: view, message: error)
+        }
     }
 
     @objc private func googleButtonTapped() {
@@ -917,6 +789,43 @@ extension BearyWelcomeViewController: UITextViewDelegate {
 
 extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
     func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+        if let assertion = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialAssertion {
+            let payload = PasskeyLoginAssertion(
+                id: assertion.credentialID.base64URLEncodedString(),
+                rawId: assertion.credentialID.base64URLEncodedString(),
+                authenticatorData: assertion.rawAuthenticatorData.base64URLEncodedString(),
+                clientDataJSON: assertion.rawClientDataJSON.base64URLEncodedString(),
+                signature: assertion.signature.base64URLEncodedString(),
+                userHandle: assertion.userID.isEmpty ? nil : assertion.userID.base64URLEncodedString()
+            )
+            passkeyLoginTask = BearyAPI.shared.passkeyLogin(assertion: payload, dev: deviceSignals()) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let strongSelf = self else { return }
+                    strongSelf.passkeyLoginTask = nil
+                    switch result {
+                    case .success(let resp):
+                        if resp.ok == true {
+                            strongSelf.isPasskeySigningIn = false
+                            strongSelf.passkeyButton.isEnabled = true
+                            strongSelf.loggedInIsNew = resp.isNew ?? false
+                            BearySoundPlayer.play(.loginChime)
+                            strongSelf.onLoggedIn?(nil)
+                        } else {
+                            strongSelf.finishPasskey(error: resp.message ?? resp.error ?? NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+                        }
+                    case .failure(.cancelled):
+                        strongSelf.finishPasskey(error: nil)
+                    case .failure(.server(let message, _)):
+                        strongSelf.finishPasskey(error: message)
+                    case .failure(.network):
+                        strongSelf.finishPasskey(error: NSLocalizedString("login.welcome.network_error", comment: ""))
+                    case .failure:
+                        strongSelf.finishPasskey(error: NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+                    }
+                }
+            }
+            return
+        }
         guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
               let tokenData = credential.identityToken,
               let identityToken = String(data: tokenData, encoding: .utf8),
@@ -935,10 +844,15 @@ extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
     }
 
     func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        let cancelled = (error as? ASAuthorizationError)?.code == .canceled
+        if isPasskeySigningIn {
+            // 用户在系统验证框里点了取消：静默，不弹失败提示。
+            finishPasskey(error: cancelled ? nil : NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+            return
+        }
         isAppleSigningIn = false
         appleButton.isEnabled = true
-        // 用户在系统授权框里点了取消：静默，不弹失败提示。
-        if (error as? ASAuthorizationError)?.code == .canceled { return }
+        if cancelled { return }
         showAppleError(NSLocalizedString("login.welcome.apple_failed", comment: ""))
     }
 }
@@ -946,5 +860,354 @@ extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
 extension BearyWelcomeViewController: ASAuthorizationControllerPresentationContextProviding {
     func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
         return view.window ?? UIWindow()
+    }
+}
+
+// MARK: - 叠信塔背景
+
+/// 叠信塔（2026-12-11 Li 定，预览 v21）：五摞横放信封
+/// 9/10/11/10/9 层浅拱形铺满中部。梯形透视（上边窄、下边宽＋
+/// 顶部厚度面），白与浅灰交替，层间柔和阴影。
+///
+/// 线条不突出、前后不矛盾（Li 特别强调）：
+/// - 每封信画进一张带内边距的位图，flap 线与侧缝先 clip 到信封
+///   正面轮廓内再画，绝不穿出轮廓；
+/// - z 序固定：外侧摞最后、中间摞最前（绘制顺序 0/4/1/3/2），
+///   同摞下层先、上层后，阴影一律向下投，摇晃时层间不穿帮；
+/// - 摇晃只转 ±1 度以内并带横向微移，幅度随层高渐增，
+///   相邻层相位差小，不会互相穿插。
+///
+/// 动效只走 transform/opacity（CALayer 动画，主线程不逐帧干活）：
+/// 入场一封封落下（stagger 约 0.1 秒/层、单封 0.42 秒、
+/// 约 1.5 秒落稳，贝塞尔过冲带轻微回弹），品牌语在尾声淡入；
+/// 落稳后整摞错相位轻轻摇晃（周期约 2.6 秒）。减弱动效时
+/// 直接静态呈现（信封就位、品牌语可见），不落不摇。
+/// 深色模式面色与线条随 token 调（bg #0B0B0D 上的 surface 系）。
+private final class BearyEnvelopeStackView: UIView {
+
+    /// 品牌语标签（宿主持有；入场尾声与光晕一起淡入）。
+    weak var sloganLabel: UILabel?
+
+    private struct Envelope {
+        var layer: CALayer
+        var stack: Int
+        var index: Int
+        var count: Int
+        var baseAngle: CGFloat
+        var phase: Double
+        var dropDelay: Double
+    }
+
+    private var envelopes: [Envelope] = []
+    private var haloLayer: CAGradientLayer?
+    private var builtSize: CGSize = .zero
+    private var builtDark: Bool?
+    private var hasPlayedEntrance = false
+    private var isSwaying = false
+
+    private static let counts = [9, 10, 11, 10, 9]
+    private static let totalFractions: [CGFloat] = [384.0 / 852.0, 402.0 / 852.0, 414.0 / 852.0, 402.0 / 852.0, 384.0 / 852.0]
+    private static let scales: [CGFloat] = [0.92, 0.98, 1.07, 0.98, 0.92]
+    private static let centerFractions: [CGFloat] = [49.0 / 393.0, 122.0 / 393.0, 196.5 / 393.0, 271.0 / 393.0, 344.0 / 393.0]
+    private static let lineAlphas: [CGFloat] = [34.0 / 255.0, 44.0 / 255.0, 58.0 / 255.0, 44.0 / 255.0, 34.0 / 255.0]
+    private static let drawOrder = [0, 4, 1, 3, 2]
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let dark = traitCollection.userInterfaceStyle == .dark
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        if builtSize != bounds.size || builtDark != dark {
+            rebuild(dark: dark)
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            setNeedsLayout()
+        }
+    }
+
+    /// 深浅切换时宿主调用：下一次布局按新外观重建位图。
+    func refreshColors() {
+        builtDark = nil
+        setNeedsLayout()
+    }
+
+    /// 减弱动效翻转：开则停摇晃定格静态，关则恢复摇晃。
+    func refreshForReduceMotionChange() {
+        if UIAccessibility.isReduceMotionEnabled {
+            stopAnimation()
+            sloganLabel?.alpha = 1
+            haloLayer?.opacity = 1
+        } else if window != nil {
+            startAnimationIfNeeded()
+        }
+    }
+
+    // MARK: 构建
+
+    private func rebuild(dark: Bool) {
+        builtSize = bounds.size
+        builtDark = dark
+        envelopes.forEach { $0.layer.removeFromSuperlayer() }
+        envelopes.removeAll()
+        haloLayer?.removeFromSuperlayer()
+        haloLayer = nil
+        isSwaying = false
+
+        let width = bounds.width
+        let height = bounds.height
+        let unit = width / 393.0
+        let envHeight = 44.0 * min(1.15, max(0.8, unit))
+        let bottom = height * (582.0 / 852.0)
+        var tileCache: [String: (image: UIImage, shadowPath: CGPath, size: CGSize)] = [:]
+
+        for (order, stack) in Self.drawOrder.enumerated() {
+            let count = Self.counts[stack]
+            let total = height * Self.totalFractions[stack]
+            let envWidth = 66.0 * Self.scales[stack] * unit
+            let step = count > 1 ? (total - envHeight) / CGFloat(count - 1) : 0
+            let top = bottom - total
+            for index in 0..<count {
+                // index 0 是最下层（先落、先画），往上逐层叠。
+                let layerFromTop = count - 1 - index
+                let parity = (layerFromTop + stack) % 2
+                let key = "\(stack)-\(parity)-\(dark)"
+                let tile: (image: UIImage, shadowPath: CGPath, size: CGSize)
+                if let cached = tileCache[key] {
+                    tile = cached
+                } else {
+                    tile = Self.makeTile(width: envWidth, height: envHeight, parity: parity, lineAlpha: Self.lineAlphas[stack], dark: dark)
+                    tileCache[key] = tile
+                }
+                let jitterX = Self.jitter(seed: stack * 31 + index * 7) * 2.2
+                let angle = Self.jitter(seed: stack * 57 + index * 13) * 0.9 * .pi / 180.0
+                let center = CGPoint(
+                    x: width * Self.centerFractions[stack] + jitterX,
+                    y: top + CGFloat(layerFromTop) * step + envHeight / 2
+                )
+                let layer = CALayer()
+                layer.bounds = CGRect(origin: .zero, size: tile.size)
+                layer.position = center
+                layer.contents = tile.image.cgImage
+                layer.contentsScale = traitCollection.displayScale
+                layer.shadowColor = UIColor.black.cgColor
+                layer.shadowOpacity = dark ? 0.35 : 0.12
+                layer.shadowRadius = 6
+                layer.shadowOffset = CGSize(width: 0, height: 3.5)
+                layer.shadowPath = tile.shadowPath
+                layer.zPosition = CGFloat(order * 100 + index)
+                layer.transform = CATransform3DMakeRotation(angle, 0, 0, 1)
+                self.layer.addSublayer(layer)
+                envelopes.append(Envelope(
+                    layer: layer,
+                    stack: stack,
+                    index: index,
+                    count: count,
+                    baseAngle: angle,
+                    phase: Double(stack) * 1.3 + Double(layerFromTop) * 0.45,
+                    dropDelay: 0.05 + Double(index) * 0.105 + Double(abs(stack - 2)) * 0.05
+                ))
+            }
+        }
+
+        // 品牌语光晕：径向渐变垫在信封之上、品牌语之下，
+        // 把正中央的线条柔和压下去，文字可读又不生切。
+        let halo = CAGradientLayer()
+        halo.type = .radial
+        let haloColor = BearyColors.bg.resolvedColor(with: traitCollection)
+        halo.colors = [
+            haloColor.withAlphaComponent(0.88).cgColor,
+            haloColor.withAlphaComponent(0.55).cgColor,
+            haloColor.withAlphaComponent(0).cgColor,
+        ]
+        halo.locations = [0, 0.55, 1]
+        halo.startPoint = CGPoint(x: 0.5, y: 0.5)
+        halo.endPoint = CGPoint(x: 1, y: 1)
+        let haloWidth = min(width * 0.92, 560)
+        halo.frame = CGRect(x: (width - haloWidth) / 2, y: height / 2 - 32 - 95, width: haloWidth, height: 190)
+        halo.zPosition = 1000
+        layer.addSublayer(halo)
+        haloLayer = halo
+
+        if UIAccessibility.isReduceMotionEnabled || hasPlayedEntrance {
+            sloganLabel?.alpha = 1
+            halo.opacity = 1
+        } else {
+            sloganLabel?.alpha = 0
+            halo.opacity = 0
+        }
+    }
+
+    /// 确定性抖动（-1...1）：同一信封每次重建位置角度一致，不跳。
+    private static func jitter(seed: Int) -> CGFloat {
+        let value = sin(Double(seed) * 12.9898) * 43758.5453
+        return CGFloat(value - floor(value)) * 2 - 1
+    }
+
+    /// 一封信的位图：梯形正面＋顶部厚度面＋纵向明暗＋flap 线＋侧缝。
+    /// 所有线条先 clip 到正面轮廓内再画，绝不穿出轮廓（Li 强调）。
+    private static func makeTile(width: CGFloat, height: CGFloat, parity: Int, lineAlpha: CGFloat, dark: Bool) -> (image: UIImage, shadowPath: CGPath, size: CGSize) {
+        let pad: CGFloat = 8
+        let size = CGSize(width: width + pad * 2, height: height + pad * 2)
+        let inset = min(8.0, width * 0.045)
+        let thick = min(6.0, height * 0.14)
+        let x0 = pad
+        let y0 = pad
+        let front = UIBezierPath()
+        front.move(to: CGPoint(x: x0 + inset, y: y0 + thick))
+        front.addLine(to: CGPoint(x: x0 + width - inset, y: y0 + thick))
+        front.addLine(to: CGPoint(x: x0 + width, y: y0 + height))
+        front.addLine(to: CGPoint(x: x0, y: y0 + height))
+        front.close()
+        let topFace = UIBezierPath()
+        topFace.move(to: CGPoint(x: x0 + inset + 3, y: y0))
+        topFace.addLine(to: CGPoint(x: x0 + width - inset - 3, y: y0))
+        topFace.addLine(to: CGPoint(x: x0 + width - inset, y: y0 + thick))
+        topFace.addLine(to: CGPoint(x: x0 + inset, y: y0 + thick))
+        topFace.close()
+
+        let fillA = dark ? UIColor(red: 24.0 / 255.0, green: 24.0 / 255.0, blue: 28.0 / 255.0, alpha: 1) : UIColor.white
+        let fillB = dark ? UIColor(red: 32.0 / 255.0, green: 32.0 / 255.0, blue: 39.0 / 255.0, alpha: 1) : UIColor(red: 241.0 / 255.0, green: 241.0 / 255.0, blue: 244.0 / 255.0, alpha: 1)
+        let topFill = dark ? UIColor(red: 35.0 / 255.0, green: 35.0 / 255.0, blue: 42.0 / 255.0, alpha: 1) : UIColor(red: 252.0 / 255.0, green: 252.0 / 255.0, blue: 253.0 / 255.0, alpha: 1)
+        let lineColor = (dark ? UIColor.white : UIColor.black).withAlphaComponent(dark ? lineAlpha * 0.8 : lineAlpha)
+        let flapColor = (dark ? UIColor.white : UIColor.black).withAlphaComponent(max(0.04, lineAlpha - 10.0 / 255.0) * (dark ? 0.8 : 1))
+        let seamColor = (dark ? UIColor.white : UIColor.black).withAlphaComponent(24.0 / 255.0 * (dark ? 0.8 : 1))
+
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let image = renderer.image { context in
+            let cg = context.cgContext
+            topFill.setFill()
+            topFace.fill()
+            lineColor.setStroke()
+            topFace.lineWidth = 1
+            topFace.stroke()
+            (parity == 0 ? fillA : fillB).setFill()
+            front.fill()
+            // 纵向明暗（下缘微沉），裁在正面轮廓内。
+            cg.saveGState()
+            front.addClip()
+            let colors = [UIColor.black.withAlphaComponent(0).cgColor, UIColor.black.withAlphaComponent(dark ? 0.18 : 0.10).cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                cg.drawLinearGradient(gradient, start: CGPoint(x: 0, y: y0 + thick), end: CGPoint(x: 0, y: y0 + height), options: [])
+            }
+            // flap 两线＋侧缝：全部在 clip 内，端点内缩，绝不穿出轮廓。
+            let tip = CGPoint(x: x0 + width / 2, y: y0 + thick + (height - thick) * 0.52)
+            flapColor.setStroke()
+            let flap = UIBezierPath()
+            flap.move(to: CGPoint(x: x0 + inset + 1.5, y: y0 + thick + 1.5))
+            flap.addLine(to: tip)
+            flap.addLine(to: CGPoint(x: x0 + width - inset - 1.5, y: y0 + thick + 1.5))
+            flap.lineWidth = 1
+            flap.stroke()
+            seamColor.setStroke()
+            let seams = UIBezierPath()
+            seams.move(to: CGPoint(x: x0 + 1.5, y: y0 + height - 1.5))
+            seams.addLine(to: CGPoint(x: x0 + width * 0.34, y: y0 + thick + (height - thick) * 0.50))
+            seams.move(to: CGPoint(x: x0 + width - 1.5, y: y0 + height - 1.5))
+            seams.addLine(to: CGPoint(x: x0 + width * 0.66, y: y0 + thick + (height - thick) * 0.50))
+            seams.lineWidth = 1
+            seams.stroke()
+            cg.restoreGState()
+            lineColor.setStroke()
+            front.lineWidth = 1
+            front.stroke()
+        }
+        return (image, front.cgPath, size)
+    }
+
+    // MARK: 动效
+
+    func startAnimationIfNeeded() {
+        guard window != nil, !envelopes.isEmpty else { return }
+        if UIAccessibility.isReduceMotionEnabled {
+            sloganLabel?.alpha = 1
+            haloLayer?.opacity = 1
+            return
+        }
+        let now = CACurrentMediaTime()
+        if !hasPlayedEntrance {
+            hasPlayedEntrance = true
+            for envelope in envelopes {
+                let drop = CABasicAnimation(keyPath: "transform.translation.y")
+                drop.fromValue = -260.0
+                drop.toValue = 0.0
+                drop.duration = 0.42
+                drop.beginTime = now + envelope.dropDelay
+                drop.fillMode = .backwards
+                // 贝塞尔过冲：落下带轻微回弹，落稳不生硬。
+                drop.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 1.35, 0.3, 1)
+                envelope.layer.add(drop, forKey: "drop")
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0.0
+                fade.toValue = 1.0
+                fade.duration = 0.15
+                fade.beginTime = now + envelope.dropDelay
+                fade.fillMode = .backwards
+                envelope.layer.add(fade, forKey: "dropFade")
+            }
+            // 品牌语与光晕在堆叠尾声淡入。
+            let sloganDelay = 1.15
+            if let sloganLabel, sloganLabel.alpha < 1 {
+                UIView.animate(withDuration: 0.6, delay: sloganDelay, options: [.curveEaseOut]) {
+                    sloganLabel.alpha = 1
+                }
+            }
+            if let haloLayer, haloLayer.opacity < 1 {
+                let haloFade = CABasicAnimation(keyPath: "opacity")
+                haloFade.fromValue = 0.0
+                haloFade.toValue = 1.0
+                haloFade.duration = 0.6
+                haloFade.beginTime = now + sloganDelay
+                haloFade.fillMode = .backwards
+                haloLayer.add(haloFade, forKey: "haloFade")
+                haloLayer.opacity = 1
+            }
+            startSway(beginAt: now + 1.5)
+        } else {
+            sloganLabel?.alpha = 1
+            haloLayer?.opacity = 1
+            startSway(beginAt: now)
+        }
+    }
+
+    /// 整摞轻轻摇晃：±1 度错相位、周期约 2.6 秒，越靠塔顶幅度越大；
+    /// 横向微移同相位。只走 transform，合成器驱动不占主线程。
+    private func startSway(beginAt: CFTimeInterval) {
+        guard !isSwaying else { return }
+        isSwaying = true
+        for envelope in envelopes {
+            let heightFactor = envelope.count > 1 ? CGFloat(envelope.index) / CGFloat(envelope.count - 1) : 0
+            let amplitude = (0.35 + 0.65 * heightFactor) * .pi / 180.0
+            let rotate = CABasicAnimation(keyPath: "transform.rotation.z")
+            rotate.fromValue = envelope.baseAngle - amplitude
+            rotate.toValue = envelope.baseAngle + amplitude
+            rotate.duration = 1.3
+            rotate.autoreverses = true
+            rotate.repeatCount = .infinity
+            rotate.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            rotate.beginTime = beginAt
+            rotate.timeOffset = (envelope.phase.truncatingRemainder(dividingBy: 2.6)) / 2.6 * 2.6
+            envelope.layer.add(rotate, forKey: "swayRotate")
+            let shift = CABasicAnimation(keyPath: "transform.translation.x")
+            shift.fromValue = -1.6 * (0.35 + 0.65 * heightFactor)
+            shift.toValue = 1.6 * (0.35 + 0.65 * heightFactor)
+            shift.duration = 1.3
+            shift.autoreverses = true
+            shift.repeatCount = .infinity
+            shift.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            shift.beginTime = beginAt
+            shift.timeOffset = ((envelope.phase - 0.6).truncatingRemainder(dividingBy: 2.6) + 2.6).truncatingRemainder(dividingBy: 2.6)
+            envelope.layer.add(shift, forKey: "swayShift")
+        }
+    }
+
+    func stopAnimation() {
+        isSwaying = false
+        for envelope in envelopes {
+            envelope.layer.removeAnimation(forKey: "swayRotate")
+            envelope.layer.removeAnimation(forKey: "swayShift")
+        }
     }
 }
