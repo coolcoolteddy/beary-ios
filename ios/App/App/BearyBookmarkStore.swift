@@ -54,6 +54,8 @@ enum BearyBookmarkStore {
 
     /// 三处 ••• 菜单共用的收藏项：标题按当前态取「收藏」／「取消收藏」，
     /// 图标书签空心／实心；点按切 store、按结果 toast。
+    /// 着色：已收藏实心＋bookmarkGold（2026-11-21 Li 定收藏选中金），
+    /// 未收藏空心＋ink 不着色（iconTintColor 传 nil，随行字色）。
     static func menuAction(for entry: Entry, in viewController: UIViewController) -> BearyConfirmSheet.Action {
         guard let entryId = entry.id, !entryId.isEmpty else {
             return BearyConfirmSheet.Action(title: NSLocalizedString("timeline.foot.bookmark", comment: ""), style: .default, isEnabled: false)
@@ -67,7 +69,8 @@ enum BearyBookmarkStore {
                 let nowBookmarked = toggle(entryId: entryId)
                 BearyToast.show(in: viewController.view, message: NSLocalizedString(nowBookmarked ? "timeline.foot.bookmarked" : "timeline.foot.unbookmarked", comment: ""))
             },
-            iconName: bookmarked ? "icon_bookmark_fill" : "icon_bookmark"
+            iconName: bookmarked ? "icon_bookmark_fill" : "icon_bookmark",
+            iconTintColor: bookmarked ? BearyColors.bookmarkGold : nil
         )
     }
 }

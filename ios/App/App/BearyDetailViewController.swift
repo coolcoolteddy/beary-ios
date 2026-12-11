@@ -48,6 +48,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var onDelete: ((Entry) -> Void)?
     /// 隐私页变化 → 容器刷新时间线；放进暗格后容器关详情（本篇已离时间线）。
     var onVaultChanged: ((Entry) -> Void)?
+    /// 菜单置顶变化 → 容器刷新时间线置顶模型（置顶区 ↔ 日期分区）。
+    var onPinChanged: ((Entry) -> Void)?
     /// 上锁变化 → 容器刷新时间线（上锁不离时间线，只换模糊＋小锁；详情不关页）。
     var onLockChanged: ((Entry) -> Void)?
     /// 引用卡点按 → 容器先关详情再走 gotoEntry（防 modal 叠 modal）。
@@ -60,6 +62,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     // MARK: - 状态
 
     var entry: Entry
+    /// 置顶在途去重（同篇重复点按只发一次请求；时间线 pinBusy 同款口径）。
+    var pinBusy = false
     /// 内联 GIF 覆盖层（正文＋标题各一）：按 label 实际排版贴动画 GIF；
     /// 详情页滚动出屏后仍播（只按页显隐，不跟滚动），长按 GIF 弹「添加表情」。
     let bodyGIFOverlay = BearyInlineGIFOverlay()

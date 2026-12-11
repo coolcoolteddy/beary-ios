@@ -293,9 +293,11 @@ final class BearySheetCardView: UIView {
     /// 标题一律 buttonFont（16 semibold，无 16 bold 语义入口，不另立）。
     /// iconName 有值时行首渲染该图标（21pt，字色 tint），label 左缘改
     /// 图标右缘＋12；与 isSelected 的行尾 icon_check 互斥。
+    /// iconTintColor 有值时图标单独按此色 tint、标题仍走字色
+    /// （收藏已收藏态传 bookmarkGold）；nil 时图标随字色。
     /// 不挂回调：调用方按原有方式 addTarget（确认弹窗用 sender.tag 索引
     /// actions，流程不动）。
-    static func makeActionRow(title: String, textColor: UIColor, isSelected: Bool, isEnabled: Bool, iconName: String? = nil) -> UIButton {
+    static func makeActionRow(title: String, textColor: UIColor, isSelected: Bool, isEnabled: Bool, iconName: String? = nil, iconTintColor: UIColor? = nil) -> UIButton {
         let button = UIButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = title
@@ -316,7 +318,7 @@ final class BearySheetCardView: UIView {
             let iconView = UIImageView(image: iconImage)
             iconView.translatesAutoresizingMaskIntoConstraints = false
             iconView.contentMode = .scaleAspectFit
-            iconView.tintColor = textColor
+            iconView.tintColor = iconTintColor ?? textColor
             iconView.isUserInteractionEnabled = false
             button.addSubview(iconView)
             constraints.append(contentsOf: [

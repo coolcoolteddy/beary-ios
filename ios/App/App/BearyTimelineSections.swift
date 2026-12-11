@@ -281,81 +281,8 @@ extension BearyTimelineViewController {
     }
 
 
-    /// 归档（2026-12-07）：时间线卡片 ••• 菜单「归档」，只藏时间线、不删除。
-    /// 乐观更新：先就地改 archived 字段、行即从时间线
-    /// 消失（buildSections 滤掉已归档篇），成功后以服务端回包为准再对一次；
-    /// 失败回滚原态 + toast。统计计数不变（归档不改公私、不改总量）。
-    func handleArchiveEntry(_ entry: Entry) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        // 审计 P2-23 同款纵深门控：归档是作者动作——非作者不执行（时间线本只列
-        // 本人日记，此为纵深门控）。
-        let viewerId = SessionManager.shared.currentUser?.id
-        guard entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return }
-        if archiveBusyIds.contains(entryId) { return }
-        archiveBusyIds.insert(entryId)
-        let originalArchived = entry.archived
-        let originalArchivedAt = entry.archivedAt
-        // 先行：目标态立即落地（模型 + 整表重刷，行即消失）。
-        applyArchiveLocally(entryId: entryId, archived: 1, archivedAt: Date.nowMs)
-        cachedSections = nil
-        tableView.reloadData()
-        BearyAPI.shared.archiveEntry(id: entryId) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let strongSelf = self else { return }
-                strongSelf.archiveBusyIds.remove(entryId)
-                switch result {
-                case .success(let resp):
-                    strongSelf.applyArchiveLocally(entryId: entryId, archived: resp.archived == true ? 1 : 0, archivedAt: resp.archivedAt)
-                    strongSelf.cachedSections = nil
-                    strongSelf.tableView.reloadData()
-                case .failure(let err):
-                    strongSelf.applyArchiveLocally(entryId: entryId, archived: originalArchived, archivedAt: originalArchivedAt)
-                    strongSelf.cachedSections = nil
-                    strongSelf.tableView.reloadData()
-                    strongSelf.showTimelineToast(message: Self.archiveErrorMessage(for: err))
-                }
-            }
-        }
-    }
-
-    /// 归档失败 toast 文案（仿 BearyDiaryPin.errorMessage 口径）：未登录走
-    /// 登录提示，其余走通用失败文案，不编造服务端码。
-    static func archiveErrorMessage(for error: APIError) -> String {
-        if case .unauthorized = error {
-            return BearyRepeatedCopy.loginRequired
-        }
-        return NSLocalizedString("diary.archive.failed", comment: "")
-    }
-
-    /// 归档本地同步（三副本口径，改的是归档字段
-    /// 不是可见性）：timeline/day 列表与日缓存里的副本就地改 archived／
-    /// archivedAt；改动的日缓存同步写落盘，冷启动快照不复活旧态。
-    func applyArchiveLocally(entryId: String, archived: Int?, archivedAt: Int?) {
-        for index in timelineEntries.indices where timelineEntries[index].id == entryId {
-            timelineEntries[index].archived = archived
-            timelineEntries[index].archivedAt = archivedAt
-        }
-        for index in dayEntries.indices where dayEntries[index].id == entryId {
-            dayEntries[index].archived = archived
-            dayEntries[index].archivedAt = archivedAt
-        }
-        for key in dayEntriesCache.keys {
-            var list = dayEntriesCache[key] ?? []
-            var changed = false
-            for index in list.indices where list[index].id == entryId {
-                list[index].archived = archived
-                list[index].archivedAt = archivedAt
-                changed = true
-            }
-            if changed {
-                dayEntriesCache[key] = list
-                cacheDayEntries(key: key, entries: list)
-            }
-        }
-    }
-
-    /// 暗格隐私页变化同步（2026-12-09 暗格；applyArchiveLocally 同款三副本
-    /// 口径）：时间线／当日面板／日缓存里的副本就地改 archived／archivedAt／
+    /// 暗格隐私页变化同步（2026-12-09 暗格）：时间线／当日面板／日缓存里的
+    /// 副本就地改 archived／archivedAt／
     /// deviceOnly；改动的日缓存同步写落盘，冷启动快照不复活旧态。改完重建
     /// 分区（放进暗格即从时间线拿走、移出即回来；只留本机开关只改标记
     /// 不离时间线）。容器在详情页隐私开关变化时调（放进暗格后容器另关详情）。
@@ -445,37 +372,58 @@ extension BearyTimelineViewController {
         tableView.reloadData()
     }
 
+    /// 归档失败 toast 文案（仿 BearyDiaryPin.errorMessage 口径；标签页／
+    /// 日记本页放进暗格失败共用）：未登录走登录提示，其余走通用失败
+    /// 文案，不编造服务端码。
+    static func archiveErrorMessage(for error: APIError) -> String {
+        if case .unauthorized = error {
+            return BearyRepeatedCopy.loginRequired
+        }
+        return NSLocalizedString("diary.archive.failed", comment: "")
+    }
+
+    /// 快照列表（与详情页同款入口）：暗格篇不进（白名单）；恢复到编辑器时
+    /// 先关快照列表再经 onRestoreSnapshotToEditor 交容器开编辑器
+    /// （快照文字预填、手动保存；详情页同款“先关再弹”口径）。
+    func presentSnapshotList(entry: Entry) {
+        // 暗格篇不进快照（2026-12-09 白名单）：暗格篇不得打开快照列表。
+        guard !entry.isArchived else { return }
+        guard entry.id?.isEmpty == false else { return }
+        BearySnapshotListViewController.show(from: self, entry: entry) { [weak self] snapshot in
+            self?.dismiss(animated: BearyMotion.animated(true)) {
+                self?.onRestoreSnapshotToEditor?(entry, snapshot)
+            }
+        }
+    }
+
+    /// 暗格隐私页（与详情页同款入口）：两个开关上下排；变化经
+    /// onVaultChanged 交容器刷新时间线＋个人页（放进暗格即从时间线拿走、
+    /// 移出即回来；只留本机开关只改标记不离时间线）。
+    func presentVaultSheet(entry: Entry) {
+        guard entry.id?.isEmpty == false else { return }
+        BearyDiaryVaultSheetViewController.show(from: self, entry: entry) { [weak self] updated in
+            self?.onVaultChanged?(updated)
+        }
+    }
+
     /// 2026-11-11 改版：卡片右上角 ⋯ 菜单迁底部弹窗（BearyConfirmSheet；原文案/
     /// 顺序/语义全保留）——编辑内容／删除。编辑永久可改，不再按
     /// 15 分钟门控（冲突清单第 4 条）。
     /// 删除走原删除回调同一路（容器确认流程不变）；iPad popover 锚点随迁移删去。
-    /// 收藏项（2026-12-10 Li 定：收藏只进 ⋯ 菜单，不做可见钮）：第 2 位，
-    /// 唯一带行首图标的项（书签空心／实心，按是否已收藏）。
+    /// 2026-12-11：菜单收进共用 builder（BearyDiaryMoreMenu），与详情页
+    /// 同一份 8 行，行与图标见该文件；本函数只给回调，顺序/语义不动。
+    /// 暗格行随本次统一成进隐私页（时间线原来的一键放进作废）。
     func presentTimelineMoreMenu(entry: Entry) {
-        var actions: [BearyConfirmSheet.Action] = []
-        // 置顶行（2026-12-07 头全撤：置顶入口由个人页卡片菜单搬来此处；
-        // 时间线行均为本人行；图钉只出现在卡片置顶标识上）：
-        // 未置顶显“置顶”，已置顶显“取消置顶”。
-        actions.append(BearyConfirmSheet.Action(title: entry.isPinned ? "取消置顶" : "置顶", style: .default) { [weak self] in
-            self?.handlePinToggle(entry: entry)
-        })
-        actions.append(BearyBookmarkStore.menuAction(for: entry, in: self))
-        actions.append(BearyConfirmSheet.Action(title: "编辑内容", style: .default) { [weak self] in
-            self?.onEditEntry?(entry)
-        })
-        actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.archive", comment: ""), style: .default) { [weak self] in
-            self?.handleArchiveEntry(entry)
-        })
-        // 日记上锁（2026-12-11）：放进暗格之后、删除之前；已上锁显“取消上锁”。
-        // 行首图标照 2026-12-11 01:53 定版（上锁 icon_lock、取消上锁 icon_lock_open）。
-        // Action 的 handler 在 iconName 之后不能走尾随闭包（编译器把它认成 iconName 的
-        // 参数），须显式传 handler:（BearyBookmarkStore.menuAction 同款写法）。
-        actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isFaceLocked ? "diary.unlock" : "diary.lock", comment: ""), style: .default, handler: { [weak self] in
-            self?.handleLockToggle(entry)
-        }, iconName: entry.isFaceLocked ? "icon_lock_open" : "icon_lock"))
-        actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
-            self?.onDeleteEntry?(entry)
-        })
+        let actions = BearyDiaryMoreMenu.actions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
+            onPinToggle: { [weak self] in self?.handlePinToggle(entry: entry) },
+            onEdit: { [weak self] in self?.onEditEntry?(entry) },
+            showSnapshot: !entry.isArchived,
+            onSnapshot: { [weak self] in self?.presentSnapshotList(entry: entry) },
+            onVaultSheet: { [weak self] in self?.presentVaultSheet(entry: entry) },
+            isLocked: entry.isFaceLocked,
+            onLockToggle: { [weak self] in self?.handleLockToggle(entry) },
+            onDelete: { [weak self] in self?.onDeleteEntry?(entry) }
+        ))
         // 审计-时间线：present 前统一守卫，已有弹窗时不叠页（筛子呈现留给 11b 气泡，本支不动）。
         guard presentedViewController == nil else { return }
         BearyConfirmSheet.show(from: self, title: "", message: nil, actions: actions)
