@@ -4,7 +4,7 @@
 //
 //  Plus 权益清单（服务端可配置）：标题／说明／图标／顺序／显隐由 admin 改，
 //  App 读 GET /api/account/plus-benefits；有缓存先画缓存、后台再刷新；
-//  没网／没拿到配置时用内置默认（12 项全量）兜底。价格与 Plus 门判断不在此。
+//  没网／没拿到配置时用内置默认（13 项全量）兜底。价格与 Plus 门判断不在此。
 //  （2026-11-30：Plus 页权益清单 admin 可配置）
 //
 
@@ -36,10 +36,10 @@ enum BearyPlusBenefitGroup: String, CaseIterable {
     }
 
     static func group(for id: String) -> BearyPlusBenefitGroup {
-        // 按定版 12 项映射（2026-12-11）：写日记 5／封面与外观 2／回顾与保障 5；
+        // 按定版 13 项映射（2026-12-12 加语音转文字）：写日记 6／封面与外观 2／回顾与保障 5；
         // 旧 id（upload／grid／calendar）已不在清单里，不再占映射。
         switch id {
-        case "video_size", "pin", "tags", "diary_books", "mcp":
+        case "video_size", "pin", "tags", "diary_books", "mcp", "transcribe":
             return .diary
         case "image", "privacy_shield":
             return .cover
@@ -49,7 +49,7 @@ enum BearyPlusBenefitGroup: String, CaseIterable {
     }
 }
 
-/// Plus 权益清单 store：内置 12 项默认；启动读缓存、后台拉服务端刷新。
+/// Plus 权益清单 store：内置 13 项默认；启动读缓存、后台拉服务端刷新。
 final class BearyPlusBenefitsStore {
     static let shared = BearyPlusBenefitsStore()
     /// 服务端刷新落地后发；Plus 页重建权益区。
@@ -139,8 +139,8 @@ private struct PlusBenefitsResponse: Decodable {
 }
 
 extension BearyPlusBenefitsStore {
-    /// 内置默认＝定版 12 项（2026-12-11 Li 定：paywall 前 6 项 3×2，
-    /// 支持 Beary 持续发展放最后）。文案走 xcstrings；服务端配置若仍是
+    /// 内置默认＝定版 13 项（2026-12-12 Li 定加第 13 项语音转文字；
+    /// paywall 前 6 项 3×2）。文案走 xcstrings；服务端配置若仍是
     /// 旧顺序／旧文案，须同步到这份定版后下发。
     static let defaultBenefits: [PlusBenefit] = [
         PlusBenefit(id: "video_size", title: NSLocalizedString("plus.benefit.video_size", comment: ""), desc: NSLocalizedString("plus.benefit.video_size_desc", comment: ""), icon: "icon_video", order: 1, visible: true),
@@ -155,5 +155,6 @@ extension BearyPlusBenefitsStore {
         PlusBenefit(id: "diary_books", title: NSLocalizedString("plus.benefit.diary_books", comment: ""), desc: NSLocalizedString("plus.benefit.diary_books_desc", comment: ""), icon: "icon_diary", order: 10, visible: true),
         PlusBenefit(id: "mcp", title: NSLocalizedString("plus.benefit.mcp", comment: ""), desc: NSLocalizedString("plus.benefit.mcp_desc", comment: ""), icon: "icon_key", order: 11, visible: true),
         PlusBenefit(id: "support", title: NSLocalizedString("plus.benefit.support", comment: ""), desc: NSLocalizedString("plus.benefit.support_desc", comment: ""), icon: "icon_heart", order: 12, visible: true),
+        PlusBenefit(id: "transcribe", title: NSLocalizedString("plus.benefit.transcribe", comment: ""), desc: NSLocalizedString("plus.benefit.transcribe_desc", comment: ""), icon: "icon_mic", order: 13, visible: true),
     ]
 }
