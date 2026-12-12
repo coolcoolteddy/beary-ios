@@ -16,6 +16,8 @@ final class BearyWishWallFormView: UIView {
 
     var onCancel: (() -> Void)?
     var onSubmit: ((String, String) -> Void)?
+    /// 错误提示显隐改变表单高时通知外层重测表头＋detent。
+    var onHeightChange: (() -> Void)?
 
     private let titleLabel = UILabel()
     private let titleContainer = UIView()
@@ -27,7 +29,7 @@ final class BearyWishWallFormView: UIView {
     private let detailPlaceholderLabel = UILabel()
     private let detailCountLabel = UILabel()
     private let cancelButton = BearyButton(style: .secondaryOutline(.regular))
-    private let submitButton = BearyButton(style: .primaryPill(.ink))
+    private let submitButton = BearyButton(style: .primaryPill(.orange))
     private let errorLabel = UILabel()
 
     override init(frame: CGRect) {
@@ -60,13 +62,18 @@ final class BearyWishWallFormView: UIView {
     }
 
     func showError(_ message: String) {
+        let wasHidden = errorLabel.isHidden
         errorLabel.text = message
         errorLabel.isHidden = false
+        if wasHidden { onHeightChange?() }
+        UIAccessibility.post(notification: .announcement, argument: message)
     }
 
     func hideError() {
+        let wasHidden = errorLabel.isHidden
         errorLabel.isHidden = true
         errorLabel.text = nil
+        if !wasHidden { onHeightChange?() }
     }
 
     func setSubmitting(_ submitting: Bool) {
@@ -82,16 +89,16 @@ final class BearyWishWallFormView: UIView {
         addSubview(stack)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.secondarySemiboldFont()
+        titleLabel.font = BearyDynamicType.sectionTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         let titleText = NSMutableAttributedString(
             string: NSLocalizedString("wishwall.wish_label", comment: ""),
-            attributes: [.font: BearyDynamicType.secondarySemiboldFont(), .foregroundColor: BearyColors.ink]
+            attributes: [.font: BearyDynamicType.sectionTitleFont(), .foregroundColor: BearyColors.ink]
         )
         titleText.append(NSAttributedString(
             string: " *",
-            attributes: [.font: BearyDynamicType.secondarySemiboldFont(), .foregroundColor: BearyColors.deepOrangeText]
+            attributes: [.font: BearyDynamicType.sectionTitleFont(), .foregroundColor: BearyColors.deepOrangeText]
         ))
         titleLabel.attributedText = titleText
         stack.addArrangedSubview(titleLabel)
@@ -100,13 +107,20 @@ final class BearyWishWallFormView: UIView {
         titleContainer.backgroundColor = BearyColors.surface2
         titleContainer.layer.cornerRadius = BearyCorners.single
         stack.addArrangedSubview(titleContainer)
-        titleContainer.heightAnchor.constraint(equalToConstant: Self.fieldHeight).isActive = true
+        titleContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.fieldHeight).isActive = true
 
         BearyFormField.configure(
             titleField,
             placeholder: NSLocalizedString("wishwall.wish_placeholder", comment: ""),
             delegate: self
         )
+        // 输入与占位走小号常规档 15（弹窗规范），覆盖工厂默认 16。
+        titleField.font = BearyDynamicType.smallBodyFont()
+        titleField.attributedPlaceholder = NSAttributedString(
+            string: NSLocalizedString("wishwall.wish_placeholder", comment: ""),
+            attributes: [.foregroundColor: BearyColors.gray, .font: BearyDynamicType.smallBodyFont()]
+        )
+        titleField.accessibilityLabel = NSLocalizedString("wishwall.wish_label", comment: "")
         titleField.returnKeyType = .next
         titleField.addTarget(self, action: #selector(titleChanged), for: .editingChanged)
         titleContainer.addSubview(titleField)
@@ -117,14 +131,14 @@ final class BearyWishWallFormView: UIView {
         ])
 
         titleCountLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleCountLabel.font = BearyDynamicType.captionFont()
+        titleCountLabel.font = BearyDynamicType.numberFont()
         titleCountLabel.adjustsFontForContentSizeCategory = true
         titleCountLabel.textColor = BearyColors.gray
         titleCountLabel.textAlignment = .right
         stack.addArrangedSubview(titleCountLabel)
 
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.font = BearyDynamicType.secondarySemiboldFont()
+        detailLabel.font = BearyDynamicType.sectionTitleFont()
         detailLabel.adjustsFontForContentSizeCategory = true
         detailLabel.textColor = BearyColors.ink
         detailLabel.text = NSLocalizedString("wishwall.detail_label", comment: "")
@@ -137,17 +151,19 @@ final class BearyWishWallFormView: UIView {
         detailContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.detailMinHeight).isActive = true
 
         detailTextView.translatesAutoresizingMaskIntoConstraints = false
-        detailTextView.font = BearyDynamicType.diaryBodyFont()
+        detailTextView.font = BearyDynamicType.smallBodyFont()
         detailTextView.adjustsFontForContentSizeCategory = true
         detailTextView.textColor = BearyColors.ink
         detailTextView.backgroundColor = .clear
         detailTextView.textContainerInset = .zero
         detailTextView.textContainer.lineFragmentPadding = 0
         detailTextView.delegate = self
+        detailTextView.accessibilityLabel = NSLocalizedString("wishwall.detail_label", comment: "")
         detailContainer.addSubview(detailTextView)
 
         detailPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailPlaceholderLabel.font = BearyDynamicType.diaryBodyFont()
+        detailPlaceholderLabel.font = BearyDynamicType.smallBodyFont()
+        detailPlaceholderLabel.isAccessibilityElement = false
         detailPlaceholderLabel.adjustsFontForContentSizeCategory = true
         detailPlaceholderLabel.textColor = BearyColors.gray
         detailPlaceholderLabel.text = NSLocalizedString("wishwall.detail_placeholder", comment: "")
@@ -165,7 +181,7 @@ final class BearyWishWallFormView: UIView {
         ])
 
         detailCountLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailCountLabel.font = BearyDynamicType.captionFont()
+        detailCountLabel.font = BearyDynamicType.numberFont()
         detailCountLabel.adjustsFontForContentSizeCategory = true
         detailCountLabel.textColor = BearyColors.gray
         detailCountLabel.textAlignment = .right
@@ -180,14 +196,14 @@ final class BearyWishWallFormView: UIView {
 
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
         cancelButton.setTitle(NSLocalizedString("wishwall.cancel", comment: ""), for: .normal)
-        cancelButton.heightAnchor.constraint(equalToConstant: BearyButtonStyle.secondaryOutline(.regular).height).isActive = true
+        cancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height).isActive = true
         cancelButton.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
         cancelButton.bearyAddPressFeedback()
         buttonsRow.addArrangedSubview(cancelButton)
 
         submitButton.translatesAutoresizingMaskIntoConstraints = false
         submitButton.setTitle(NSLocalizedString("wishwall.publish", comment: ""), for: .normal)
-        submitButton.heightAnchor.constraint(equalToConstant: BearyButtonStyle.primaryPill(.ink).height).isActive = true
+        submitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.primaryPill(.orange).height).isActive = true
         submitButton.addTarget(self, action: #selector(submitTapped), for: .touchUpInside)
         submitButton.bearyAddPressFeedback()
         buttonsRow.addArrangedSubview(submitButton)

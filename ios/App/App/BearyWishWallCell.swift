@@ -7,8 +7,8 @@ import UIKit
 final class BearyWishWallCell: UITableViewCell {
 
     /// 卡片左右边距（与页边距同值）与卡片内边距。
-    private static let cardMargin: CGFloat = 16
-    private static let cardPadding: CGFloat = 16
+    private static let cardMargin: CGFloat = BearySpace.lg
+    private static let cardPadding: CGFloat = BearySpace.lg
     /// 详情截断行数（网页版 -webkit-line-clamp: 3 同款）。
     private static let detailMaxLines = 3
     /// 请求中投票钮置灰（网页版 :disabled opacity .45 同款）。
@@ -25,8 +25,8 @@ final class BearyWishWallCell: UITableViewCell {
     private let detailLabel = UILabel()
     private let expandButton = UIButton(type: .system)
     private let metaLabel = UILabel()
-    private let upButton = BearyButton(style: .secondaryOutline(.compact))
-    private let downButton = BearyButton(style: .secondaryOutline(.compact))
+    private let upButton = BearyButton(style: .secondaryOutline(.regular))
+    private let downButton = BearyButton(style: .secondaryOutline(.regular))
     private let netLabel = UILabel()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -40,7 +40,7 @@ final class BearyWishWallCell: UITableViewCell {
         contentView.addSubview(cardView)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.cardTitleFont()
+        titleLabel.font = BearyDynamicType.smallActionFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.numberOfLines = 0
@@ -57,7 +57,7 @@ final class BearyWishWallCell: UITableViewCell {
         cardView.addSubview(resultLabel)
 
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.font = BearyDynamicType.diaryBodyFont()
+        detailLabel.font = BearyDynamicType.smallBodyFont()
         detailLabel.adjustsFontForContentSizeCategory = true
         detailLabel.textColor = BearyColors.ink
         detailLabel.numberOfLines = Self.detailMaxLines
@@ -68,6 +68,7 @@ final class BearyWishWallCell: UITableViewCell {
         expandButton.titleLabel?.adjustsFontForContentSizeCategory = true
         expandButton.setTitleColor(BearyColors.ink, for: .normal)
         expandButton.contentHorizontalAlignment = .left
+        expandButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height).isActive = true
         expandButton.addTarget(self, action: #selector(expandTapped), for: .touchUpInside)
         expandButton.bearyAddPressFeedback()
         cardView.addSubview(expandButton)
@@ -82,7 +83,7 @@ final class BearyWishWallCell: UITableViewCell {
         for button in [upButton, downButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: BearySpace.md)
-            button.heightAnchor.constraint(equalToConstant: BearyButtonStyle.secondaryOutline(.compact).height).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height).isActive = true
             button.bearyAddPressFeedback()
             cardView.addSubview(button)
         }
@@ -90,7 +91,7 @@ final class BearyWishWallCell: UITableViewCell {
         downButton.addTarget(self, action: #selector(downTapped), for: .touchUpInside)
 
         netLabel.translatesAutoresizingMaskIntoConstraints = false
-        netLabel.font = BearyDynamicType.buttonCompactFont()
+        netLabel.font = BearyDynamicType.buttonFont()
         netLabel.adjustsFontForContentSizeCategory = true
         netLabel.textColor = BearyColors.ink
         netLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -98,8 +99,8 @@ final class BearyWishWallCell: UITableViewCell {
 
         NSLayoutConstraint.activate([
             cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: BearySpace.sm),
-            cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.cardMargin),
-            cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Self.cardMargin),
+            cardView.leadingAnchor.constraint(equalTo: contentView.safeAreaLayoutGuide.leadingAnchor, constant: Self.cardMargin),
+            cardView.trailingAnchor.constraint(equalTo: contentView.safeAreaLayoutGuide.trailingAnchor, constant: -Self.cardMargin),
             cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -BearySpace.sm),
 
             titleLabel.topAnchor.constraint(equalTo: cardView.topAnchor, constant: Self.cardPadding),
@@ -192,25 +193,22 @@ final class BearyWishWallCell: UITableViewCell {
             downButton.setTitle(String(format: NSLocalizedString("wishwall.downvote_format", comment: ""), wish.downCount), for: .normal)
             upButton.applyVoteSelected(wish.myVote == 1)
             downButton.applyVoteSelected(wish.myVote == -1)
+            upButton.accessibilityTraits = wish.myVote == 1 ? [.button, .selected] : [.button]
+            downButton.accessibilityTraits = wish.myVote == -1 ? [.button, .selected] : [.button]
             upButton.isEnabled = !isVoteBusy
             downButton.isEnabled = !isVoteBusy
             upButton.alpha = isVoteBusy ? Self.voteBusyAlpha : 1
             downButton.alpha = isVoteBusy ? Self.voteBusyAlpha : 1
         }
         netLabel.text = String(format: NSLocalizedString("wishwall.net_format", comment: ""), signedNet(wish.netVotes))
-        if wish.netVotes == 0 {
-            netLabel.font = BearyDynamicType.secondaryFont()
-            netLabel.textColor = BearyColors.gray
-        } else {
-            netLabel.font = BearyDynamicType.buttonCompactFont()
-            netLabel.textColor = BearyColors.ink
-        }
+        netLabel.font = BearyDynamicType.buttonFont()
+        netLabel.textColor = BearyColors.ink
 
         // 详情空时 meta 顶到结果行／标题行：detailLabel 与 expandButton 隐藏后，
         // 约束链仍经它俩走（hidden 视图约束照常占位会留空）。把 meta 的顶锚改挂到
         // 最后一个可见视图上，避免空详情卡片多出一段空白。
         updateMetaTopAnchor(detailHidden: detailLabel.isHidden, expandHidden: expandButton.isHidden)
-        // done 态无投票行：投票钮 hidden 后仍占 36pt 高约束，卡片底不能再挂
+        // done 态无投票行：投票钮 hidden 后仍占高约束，卡片底不能再挂
         // upButton，否则已完成卡片底部多出一段空白。卡片底改挂最后一个可见视图。
         updateCardBottomAnchor(showVoteRow: showVoteRow)
     }
@@ -221,7 +219,7 @@ final class BearyWishWallCell: UITableViewCell {
 
     private func detailOverflows(_ detail: String?, textWidth: CGFloat) -> Bool {
         guard let detail, !detail.isEmpty, textWidth > 0 else { return false }
-        let font = BearyDynamicType.diaryBodyFont()
+        let font = BearyDynamicType.smallBodyFont()
         let size = (detail as NSString).boundingRect(
             with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],

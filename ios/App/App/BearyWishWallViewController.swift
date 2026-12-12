@@ -1,18 +1,17 @@
 import UIKit
 
 // 许愿墙原生列表页（2026-12-08）：App 干净风，功能与网页版 1:1。
-// 结构照快照列表同款底 sheet 口径：logo＋标题＋副标题＋发起钮＋表单在表头，
+// 结构照快照列表同款底 sheet 口径：标题＋副标题＋发起钮＋表单在表头，
 // 愿望卡片走表体，页脚只留一行说明文字（网页版三链接去掉，Li 2026-12-08 定，
 // App 不加载网页内容）；下拉刷新不做（网页版也没有，列表靠进页／发愿后重拉＋失败重试）。
 // 投票乐观更新＋失败回滚＋单条串行，照网页版逻辑；排序服务端定序，客户端不排序。
 final class BearyWishWallViewController: UIViewController, BearySystemSheetSizing {
 
-    /// 空态表高（快照列表同款：加载态即按此预留，面板打开就不以 0 高亮相）。
-    private static let emptyTableHeight: CGFloat = 76
-    /// 表体封顶高：最多露约 3 张卡，超出滚动；sheet 本身另有 88% 屏高封顶。
-    private static let maxTableHeight: CGFloat = 420
-    /// 头图宽（网页版 logo 148×52 同款尺寸，高等比）。
-    private static let logoWidth: CGFloat = 148
+    /// 空态行区高（快照列表同款：加载态即按此预留，面板打开就不以 0 高亮相）。
+    private static let emptyRowHeight: CGFloat = 76
+    /// 行区封顶高：最多露约 3 张卡，超出滚动；sheet 本身另有 88% 屏高封顶。
+    /// 表头与页脚不算进行区（2026-12-12 预览定版：sheet 高按内容撑开）。
+    private static let maxRowHeight: CGFloat = 420
 
     private var wishes: [BearyWish] = []
     private var isLoading = false
@@ -23,7 +22,6 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let headerView = UIView()
-    private let logoImageView = UIImageView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let startButton = BearyButton(style: .primaryPill(.orange))
@@ -32,17 +30,15 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     private let emptyLabel = BearyEmptyLabel.make(font: BearyDynamicType.secondaryFont())
     private let retryButton = BearyButton.retryPage()
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
-    private var tableHeightConstraint: NSLayoutConstraint?
     private var keyboardAvoidance: BearySheetKeyboardAvoidance?
+    private var emptyCenterYConstraint: NSLayoutConstraint?
+    private var loadingCenterYConstraint: NSLayoutConstraint?
 
-    /// 量高缓存（快照列表同款：viewDidLayoutSubviews 每轮都进，只有宽／表高／
-    /// 底安全区变了才重算 systemLayoutSizeFitting，动画帧不再整树量一遍）。
-    private var lastMeasuredWidth: CGFloat = -1
-    private var lastMeasuredTableHeight: CGFloat = -1
-    private var lastMeasuredSafeAreaBottom: CGFloat = -1
-    private var lastFittingHeight: CGFloat = 0
+    /// 表头／页脚实测高：detent 高显式相加（表头是 tableHeaderView 滚动内容，
+    /// 不进整 view 的 AutoLayout 量高，旧口径只量到行区把内容全裁掉）。
+    private var headerHeight: CGFloat = 0
+    private var footerHeight: CGFloat = 0
     private var lastHeaderWidth: CGFloat = -1
-    private var lastHeaderHeight: CGFloat = -1
     private var lastFooterWidth: CGFloat = -1
 
     override func viewDidLoad() {
@@ -78,29 +74,26 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
-            lastMeasuredWidth = -1
+            lastHeaderWidth = -1
+            lastFooterWidth = -1
+            updateHeaderView()
+            updateFooterView()
             tableView.reloadData()
+            tableView.layoutIfNeeded()
+            updatePreferredContentSize()
         }
     }
 
-    /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（快照列表同款缓存口径）。
+    /// detent 高显式相加：表头实测高＋行区高（封顶）＋页脚实测高＋底边距＋
+    /// 底安全区。表只钉顶／底，detent 决定高、表内滚动。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         let width = view.bounds.width > 0 ? view.bounds.width : 375
-        let tableHeight = tableHeightConstraint?.constant ?? 0
-        let safeBottom = view.safeAreaInsets.bottom
-        let fittingHeight: CGFloat
-        if width == lastMeasuredWidth && tableHeight == lastMeasuredTableHeight && safeBottom == lastMeasuredSafeAreaBottom {
-            fittingHeight = lastFittingHeight
-        } else {
-            let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-            let size = view.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-            fittingHeight = size.height
-            lastMeasuredWidth = width
-            lastMeasuredTableHeight = tableHeight
-            lastMeasuredSafeAreaBottom = safeBottom
-            lastFittingHeight = fittingHeight
-        }
-        let height = ceil(fittingHeight) + extraBottomInset
+        let rowHeight = currentRowHeight()
+        // 空态／加载锚到表头以下的行区，不再居中压在表头区。
+        emptyCenterYConstraint?.constant = headerHeight + Self.emptyRowHeight / 2
+        loadingCenterYConstraint?.constant = headerHeight + rowHeight / 2
+        let height = ceil(headerHeight + rowHeight + footerHeight
+            + BearySheetChrome.listBottomPadding + view.safeAreaInsets.bottom) + extraBottomInset
         let preferred = CGSize(width: width, height: height)
         if preferredContentSize != preferred {
             preferredContentSize = preferred
@@ -108,20 +101,27 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         }
     }
 
-    private func buildHeader() {
-        logoImageView.translatesAutoresizingMaskIntoConstraints = false
-        logoImageView.image = UIImage(named: "LogoHorizontal")
-        logoImageView.contentMode = .scaleAspectFit
-        logoImageView.accessibilityLabel = "Beary"
+    private func currentRowHeight() -> CGFloat {
+        if loadFailed {
+            return Self.emptyRowHeight + BearySpace.lg + BearyButton.retryPageStyle.height
+        }
+        if wishes.isEmpty {
+            return Self.emptyRowHeight
+        }
+        let rowsHeight = tableView.contentSize.height - headerHeight - footerHeight
+        return min(max(rowsHeight, Self.emptyRowHeight), Self.maxRowHeight)
+    }
 
+    private func buildHeader() {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.pageTitleFont()
+        titleLabel.font = BearyDynamicType.smallActionFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
+        titleLabel.numberOfLines = 0
         titleLabel.text = NSLocalizedString("wishwall.title", comment: "")
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        subtitleLabel.font = BearyDynamicType.diaryBodyFont()
+        subtitleLabel.font = BearyDynamicType.secondaryFont()
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.numberOfLines = 0
@@ -129,28 +129,30 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
         startButton.translatesAutoresizingMaskIntoConstraints = false
         startButton.setTitle(NSLocalizedString("wishwall.start", comment: ""), for: .normal)
-        startButton.heightAnchor.constraint(equalToConstant: BearyButtonStyle.primaryPill(.orange).height).isActive = true
+        startButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.primaryPill(.orange).height).isActive = true
         startButton.addTarget(self, action: #selector(startTapped), for: .touchUpInside)
         startButton.bearyAddPressFeedback()
 
         formView.isHidden = true
         formView.onCancel = { [weak self] in self?.setFormOpen(false) }
         formView.onSubmit = { [weak self] title, detail in self?.submitWish(title: title, detail: detail) }
+        formView.onHeightChange = { [weak self] in
+            self?.updateHeaderView()
+            self?.updatePreferredContentSize()
+        }
 
-        let stack = UIStackView(arrangedSubviews: [logoImageView, titleLabel, subtitleLabel, startButton, formView])
+        let stack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel, startButton, formView])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = BearySpace.sm
         stack.alignment = .fill
         stack.setCustomSpacing(BearySpace.xl, after: subtitleLabel)
-        stack.setCustomSpacing(BearySpace.md, after: startButton)
+        stack.setCustomSpacing(BearySpace.lg, after: startButton)
         headerView.addSubview(stack)
         NSLayoutConstraint.activate([
-            logoImageView.widthAnchor.constraint(equalToConstant: Self.logoWidth),
-            logoImageView.heightAnchor.constraint(equalTo: logoImageView.widthAnchor, multiplier: 220.0 / 620.0),
             stack.topAnchor.constraint(equalTo: headerView.topAnchor, constant: BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + BearySpace.lg),
-            stack.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: BearySpace.lg),
-            stack.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -BearySpace.lg),
+            stack.leadingAnchor.constraint(equalTo: headerView.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
+            stack.trailingAnchor.constraint(equalTo: headerView.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             stack.bottomAnchor.constraint(equalTo: headerView.bottomAnchor, constant: -BearySpace.sm),
         ])
 
@@ -158,7 +160,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         footerLabel.font = BearyDynamicType.captionFont()
         footerLabel.adjustsFontForContentSizeCategory = true
         footerLabel.textColor = BearyColors.gray
-        footerLabel.textAlignment = .center
+        footerLabel.textAlignment = .left
         footerLabel.numberOfLines = 0
         footerLabel.text = NSLocalizedString("wishwall.footer_note", comment: "")
     }
@@ -188,22 +190,23 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         loadingIndicator.hidesWhenStopped = true
         view.addSubview(loadingIndicator)
 
-        let tableHeight = tableView.heightAnchor.constraint(equalToConstant: Self.emptyTableHeight)
-        tableHeightConstraint = tableHeight
+        let emptyCenterY = emptyLabel.centerYAnchor.constraint(equalTo: view.topAnchor)
+        emptyCenterYConstraint = emptyCenterY
+        let loadingCenterY = loadingIndicator.centerYAnchor.constraint(equalTo: view.topAnchor)
+        loadingCenterYConstraint = loadingCenterY
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: view.topAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableHeight,
             tableView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySheetChrome.listBottomPadding),
 
             emptyLabel.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
-            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.xxxl),
-            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.xxxl),
+            emptyCenterY,
+            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.xxxl),
+            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.xxxl),
 
             loadingIndicator.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
-            loadingIndicator.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
+            loadingCenterY,
 
             retryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             retryButton.topAnchor.constraint(equalTo: emptyLabel.bottomAnchor, constant: BearySpace.lg),
@@ -225,8 +228,9 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
             verticalFittingPriority: .fittingSizeLevel
         ).height)
         headerView.frame.size.height = height
-        guard abs(height - lastHeaderHeight) > 0.5 else { return }
-        lastHeaderHeight = height
+        let changed = abs(height - headerHeight) > 0.5
+        headerHeight = height
+        guard changed || tableView.tableHeaderView == nil else { return }
         tableView.tableHeaderView = headerView
     }
 
@@ -236,8 +240,8 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         footer.addSubview(footerLabel)
         NSLayoutConstraint.activate([
             footerLabel.topAnchor.constraint(equalTo: footer.topAnchor, constant: BearySpace.lg),
-            footerLabel.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: BearySpace.xxxl),
-            footerLabel.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -BearySpace.xxxl),
+            footerLabel.leadingAnchor.constraint(equalTo: footer.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
+            footerLabel.trailingAnchor.constraint(equalTo: footer.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             footerLabel.bottomAnchor.constraint(equalTo: footer.bottomAnchor, constant: -BearySpace.sm),
         ])
         footer.setNeedsLayout()
@@ -248,6 +252,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
             verticalFittingPriority: .fittingSizeLevel
         ).height
         footer.frame.size.height = ceil(height)
+        footerHeight = footer.frame.size.height
         tableView.tableFooterView = footer
     }
 
@@ -307,7 +312,8 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                 }
                 self.refreshEmptyState()
                 self.tableView.reloadData()
-                self.updateTableHeight()
+                self.tableView.layoutIfNeeded()
+                self.updatePreferredContentSize()
             }
         }
     }
@@ -327,21 +333,6 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         } else {
             emptyLabel.isHidden = true
             retryButton.isHidden = true
-        }
-    }
-
-    private func updateTableHeight() {
-        let height: CGFloat
-        if loadFailed {
-            height = Self.emptyTableHeight + BearySpace.lg + BearyButton.retryPageStyle.height
-        } else if wishes.isEmpty {
-            height = Self.emptyTableHeight
-        } else {
-            tableView.layoutIfNeeded()
-            height = min(tableView.contentSize.height, Self.maxTableHeight)
-        }
-        if tableHeightConstraint?.constant != height {
-            tableHeightConstraint?.constant = height
         }
     }
 
@@ -447,12 +438,12 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         tableView.contentInset.bottom = overlap
         tableView.scrollIndicatorInsets.bottom = overlap
         guard overlap > 0, isFormOpen else { return }
-        let headerBottom = headerView.frame.maxY - tableView.contentOffset.y
-        let visibleBottom = tableView.bounds.height - overlap
-        if headerBottom > visibleBottom {
-            let target = tableView.contentOffset.y + (headerBottom - visibleBottom) + BearySpace.sm
-            tableView.setContentOffset(CGPoint(x: 0, y: target), animated: BearyMotion.animated(true))
-        }
+        // 表单在表头内：换算到表内容坐标，把整块表单滚进键盘上方可见区。
+        let formRect = formView.convert(formView.bounds, to: headerView)
+        tableView.scrollRectToVisible(
+            formRect.insetBy(dx: 0, dy: -BearySpace.sm),
+            animated: BearyMotion.animated(true)
+        )
     }
 }
 
@@ -486,7 +477,8 @@ extension BearyWishWallViewController: UITableViewDataSource, UITableViewDelegat
                 self.expandedWishIds.insert(wish.id)
             }
             self.tableView.reloadRows(at: [indexPath], with: .none)
-            self.updateTableHeight()
+            self.tableView.layoutIfNeeded()
+            self.updatePreferredContentSize()
         }
         return cell
     }
