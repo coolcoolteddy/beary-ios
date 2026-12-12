@@ -454,6 +454,8 @@ extension BearySettingsViewController {
         plusEntryContent.alignment = .center
         let plusEntryButton = UIButton(type: .custom)
         plusEntryButton.accessibilityLabel = "Plus 会员"
+        plusEntryButton.accessibilityValue = plusEntryLabel.text
+        plusEntryRowButton = plusEntryButton
         plusEntryButton.addTarget(self, action: #selector(openPlusPage), for: .touchUpInside)
         let plusEntryRow = makeSettingsTappableRow(content: plusEntryContent, button: plusEntryButton)
         // F4：标题入卡内（网页 Plus 会员 group-title 口径）；Plus 组网页行本身无图标，不补。
@@ -484,6 +486,7 @@ extension BearySettingsViewController {
         let syncContent = makeRow(title: NSLocalizedString("settings.sync.title", comment: ""), detailLabel: syncStatusDetailLabel, iconName: "icon_refresh", showChevron: true)
         let syncButton = UIButton(type: .custom)
         syncButton.accessibilityLabel = NSLocalizedString("settings.sync.title", comment: "")
+        syncRowButton = syncButton
         syncButton.addTarget(self, action: #selector(openSyncSettingsPage), for: .touchUpInside)
         // WebDAV 同步：同步行之下（图标走官方包现成的 icon_cloud）。
         let webdavContent = makeRow(title: NSLocalizedString("settings.webdav_sync.title", comment: ""), iconName: "icon_cloud", showChevron: true)
@@ -598,6 +601,7 @@ extension BearySettingsViewController {
             syncStatusLastSyncDate = nil
         }
         syncStatusDetailLabel.text = syncStatusText(state: state, lastSync: syncStatusLastSyncDate, pendingDays: sync.pendingRefetchDayKeys.count, failedLegs: sync.currentFailedLegTitles, road: sync.currentRoadKind)
+        syncRowButton?.accessibilityValue = syncStatusDetailLabel.text
         guard state == .synced, syncStatusLastSyncDate == nil else { return }
         sync.lastCombinedSyncDate { [weak self] lastSync in
             guard let self = self, let lastSync = lastSync else { return }
@@ -605,6 +609,7 @@ extension BearySettingsViewController {
             guard BearyEntrySync.shared.currentSyncState == .synced else { return }
             self.syncStatusLastSyncDate = lastSync
             self.syncStatusDetailLabel.text = self.syncStatusText(state: .synced, lastSync: lastSync, pendingDays: BearyEntrySync.shared.pendingRefetchDayKeys.count, failedLegs: BearyEntrySync.shared.currentFailedLegTitles, road: BearyEntrySync.shared.currentRoadKind)
+            self.syncRowButton?.accessibilityValue = self.syncStatusDetailLabel.text
         }
     }
 

@@ -27,6 +27,7 @@ extension BearySettingsViewController {
     private func setDiaryImportProgress(_ text: String?) {
         DispatchQueue.main.async { [weak self] in
             self?.diaryImportDetailLabel.text = text ?? ""
+            self?.diaryImportButton.accessibilityValue = text
         }
     }
 

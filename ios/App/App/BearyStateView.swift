@@ -17,6 +17,41 @@ import UIKit
 // 需调用方另给宽度约束，否则多行文案只按内容宽换行。
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
+/// Word-wrap fallback for spaceless runs (long English word, URL): UILabel
+/// word wrapping cuts such a run off instead of breaking it, so insert a
+/// zero-width spaces inside spaceless runs longer than 12 ASCII word
+/// characters, as break opportunities. Normal words and Chinese text are
+/// untouched; callers keep the original string for accessibility labels.
+private func bearyBreakableText(_ text: String?) -> String? {
+    guard let text = text else { return nil }
+    let wordChars = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~:/?#[]@!$&'()*+,;=%")
+    let chars = Array(text)
+    var result = ""
+    var index = 0
+    while index < chars.count {
+        if wordChars.contains(chars[index]) {
+            var end = index
+            while end < chars.count && wordChars.contains(chars[end]) { end += 1 }
+            let run = Array(chars[index..<end])
+            if run.count > 12 {
+                for (offset, char) in run.enumerated() {
+                    result.append(char)
+                    if (offset + 1) % 6 == 0 && offset + 1 < run.count {
+                        result.append("\u{200B}")
+                    }
+                }
+            } else {
+                result += String(run)
+            }
+            index = end
+        } else {
+            result.append(chars[index])
+            index += 1
+        }
+    }
+    return result
+}
+
 enum BearyStateKind {
     case empty
     case loading
@@ -45,6 +80,8 @@ final class BearyStateView: UIView {
     private var targetHidden = false
     /// 淡出动画是否在途（在途时 super.isHidden 仍为 false，不能只凭它判断显隐）。
     private var fadeOutInFlight = false
+    /// polish-p3-31：错误态播报去重（同一文案重复 configure 不重复播报）。
+    private var lastAnnouncedErrorText: String?
 
     /// 状态切换淡入淡出（视觉清单 Grok 项 5.2）：只动本视图 alpha（0.18s
     /// curveEaseOut，BearyMotion.localStateDuration），各页显隐条件一字不动。减动效时直接设终值。
@@ -124,6 +161,10 @@ final class BearyStateView: UIView {
         iconView.tintColor = BearyColors.ink
         iconView.contentMode = .scaleAspectFit
         iconView.translatesAutoresizingMaskIntoConstraints = false
+        // polish-p3-31：图标与转圈是装饰，不单独停靠（状态由标题＋副文案合并播报）。
+        iconCircle.isAccessibilityElement = false
+        iconView.isAccessibilityElement = false
+        spinner.isAccessibilityElement = false
 
         spinner.translatesAutoresizingMaskIntoConstraints = false
 
@@ -132,7 +173,7 @@ final class BearyStateView: UIView {
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 0
-        titleLabel.lineBreakMode = .byCharWrapping
+        titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         subtitleLabel.font = BearyDynamicType.captionFont()
@@ -140,7 +181,7 @@ final class BearyStateView: UIView {
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.textAlignment = .center
         subtitleLabel.numberOfLines = 0
-        subtitleLabel.lineBreakMode = .byCharWrapping
+        subtitleLabel.lineBreakMode = .byWordWrapping
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         actionButton.translatesAutoresizingMaskIntoConstraints = false
@@ -202,10 +243,35 @@ final class BearyStateView: UIView {
             spinner.isHidden = true
             spinner.stopSpinning()
         }
-        titleLabel.text = title
+        titleLabel.text = bearyBreakableText(title)
         titleLabel.isHidden = (title == nil)
-        subtitleLabel.text = subtitle
+        subtitleLabel.text = bearyBreakableText(subtitle)
         subtitleLabel.isHidden = (subtitle == nil)
+        // polish-p3-31：标题＋副文案合并为一个读屏停靠；错误态变化时播报。
+        // Word wrapping: English breaks at word boundaries and Chinese
+        // wraps as before; spaceless long runs get break opportunities
+        // from bearyBreakableText so they wrap instead of cutting off.
+        let combinedParts = [title, subtitle].compactMap { $0 }.filter { !$0.isEmpty }
+        let combinedText = combinedParts.count == 2
+            ? String(format: NSLocalizedString("state.combined.accessibility_label_format", comment: ""), combinedParts[0], combinedParts[1])
+            : (combinedParts.first ?? "")
+        if title != nil {
+            titleLabel.isAccessibilityElement = true
+            titleLabel.accessibilityLabel = combinedText.isEmpty ? nil : combinedText
+            subtitleLabel.isAccessibilityElement = false
+            subtitleLabel.accessibilityLabel = nil
+        } else {
+            titleLabel.isAccessibilityElement = false
+            titleLabel.accessibilityLabel = nil
+            subtitleLabel.isAccessibilityElement = true
+            subtitleLabel.accessibilityLabel = combinedText.isEmpty ? nil : combinedText
+        }
+        if kind == .error, !combinedText.isEmpty, combinedText != lastAnnouncedErrorText, window != nil {
+            lastAnnouncedErrorText = combinedText
+            UIAccessibility.post(notification: .announcement, argument: combinedText)
+        } else if kind != .error {
+            lastAnnouncedErrorText = nil
+        }
         self.actionHandler = onAction
         if let actionTitle = actionTitle, isLoading == false {
             if actionStyle != self.actionButtonStyle {
@@ -334,6 +400,8 @@ final class BearyEmptyStateView: UIView {
         iconView.tintColor = BearyColors.ink
         iconView.contentMode = .scaleAspectFit
         iconView.translatesAutoresizingMaskIntoConstraints = false
+        // polish-p3-31：熊脸图标是装饰，不单独停靠。
+        iconView.isAccessibilityElement = false
         if let bear = BearyIconImages.image(named: "icon_mood", pointSize: 44) {
             iconView.image = bear
         }
@@ -343,7 +411,7 @@ final class BearyEmptyStateView: UIView {
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 0
-        titleLabel.lineBreakMode = .byCharWrapping
+        titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         subtitleLabel.font = BearyDynamicType.secondaryFont()
@@ -351,11 +419,14 @@ final class BearyEmptyStateView: UIView {
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.textAlignment = .center
         subtitleLabel.numberOfLines = 0
-        subtitleLabel.lineBreakMode = .byCharWrapping
+        subtitleLabel.lineBreakMode = .byWordWrapping
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         subtitleButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         subtitleButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        subtitleButton.titleLabel?.numberOfLines = 0
+        subtitleButton.titleLabel?.lineBreakMode = .byWordWrapping
+        subtitleButton.titleLabel?.textAlignment = .center
         subtitleButton.setTitleColor(BearyColors.gray, for: .normal)
         subtitleButton.translatesAutoresizingMaskIntoConstraints = false
         subtitleButton.addTarget(self, action: #selector(subtitleTapped), for: .touchUpInside)
@@ -387,12 +458,23 @@ final class BearyEmptyStateView: UIView {
     /// 一次配齐：标题必有；副文案与 CTA 按有无显隐；subtitleAction 非空时
     /// 副文案本身可点（不另占一行 CTA）。
     func configure(title: String, subtitle: String? = nil, subtitleAction: (() -> Void)? = nil, actionTitle: String? = nil, onAction: (() -> Void)? = nil) {
-        titleLabel.text = title
-        subtitleLabel.text = subtitle
+        titleLabel.text = bearyBreakableText(title)
+        subtitleLabel.text = bearyBreakableText(subtitle)
         subtitleLabel.isHidden = subtitle == nil || subtitleAction != nil
+        // polish-p3-31：标题＋副文案合并为一个读屏停靠；副文案可点时它本身是按钮、单独停靠。
+        if subtitleAction == nil, let subtitle = subtitle, !subtitle.isEmpty {
+            titleLabel.isAccessibilityElement = true
+            titleLabel.accessibilityLabel = String(format: NSLocalizedString("state.combined.accessibility_label_format", comment: ""), title, subtitle)
+            subtitleLabel.isAccessibilityElement = false
+            subtitleLabel.accessibilityLabel = nil
+        } else {
+            titleLabel.isAccessibilityElement = true
+            titleLabel.accessibilityLabel = title
+        }
         subtitleButton.isHidden = subtitleAction == nil
         if let subtitle = subtitle, subtitleAction != nil {
-            subtitleButton.setTitle(subtitle, for: .normal)
+            subtitleButton.setTitle(bearyBreakableText(subtitle), for: .normal)
+            subtitleButton.accessibilityLabel = subtitle
         }
         self.subtitleHandler = subtitleAction
         self.actionHandler = onAction

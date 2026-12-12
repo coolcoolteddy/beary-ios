@@ -86,6 +86,7 @@ extension BearySettingsViewController {
     func setExportProgress(_ text: String?) {
         DispatchQueue.main.async { [weak self] in
             self?.exportDetailLabel?.text = text ?? ""
+            self?.exportRowButton.accessibilityValue = text
         }
     }
 
@@ -149,15 +150,18 @@ extension BearySettingsViewController {
         isMarkdownExporting = false
         markdownExportButton.isEnabled = true
         markdownExportDetailLabel.text = ""
+        markdownExportButton.accessibilityValue = nil
     }
 
     private func startMarkdownExport(accountId: Int) {
         markdownExportDetailLabel.text = NSLocalizedString("settings.export.exporting", comment: "")
+        markdownExportButton.accessibilityValue = markdownExportDetailLabel.text
         BearyMarkdownExport.exportAll(accountId: accountId) { [weak self] result in
             guard let self = self else { return }
             self.isMarkdownExporting = false
             self.markdownExportButton.isEnabled = true
             self.markdownExportDetailLabel.text = ""
+            self.markdownExportButton.accessibilityValue = nil
             switch result {
             case .success(let report):
                 let activity = UIActivityViewController(activityItems: [report.zipURL], applicationActivities: nil)

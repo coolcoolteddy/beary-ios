@@ -64,6 +64,8 @@ extension BearySettingsViewController {
         let languageContent = makeRow(title: "语言", detailLabel: languageDetail, iconName: "icon_language", showChevron: true)
         let languageButton = UIButton(type: .custom)
         languageButton.accessibilityLabel = "语言"
+        languageButton.accessibilityValue = languageDetail.text
+        languageRowButton = languageButton
         languageButton.addTarget(self, action: #selector(openLanguageSettingsPage), for: .touchUpInside)
         // C2：使用指南行（原齿轮菜单项，改由设置页承载；容器接线到教程重播页）。
         let tutorialContent = makeRow(title: "使用指南", iconName: "icon_help", showChevron: true)
@@ -73,6 +75,7 @@ extension BearySettingsViewController {
         // 2026-10-29 音效包接入：音效开关行（默认开，关后全部音效静默；只门控音效，不动震动）。
         // 图标走其余行同款 makeRow(iconName:)（icon_volume，手绘包现有款）。
         let soundSwitch = UISwitch()
+        soundSwitch.accessibilityLabel = NSLocalizedString("settings.sound.title", comment: "")
         soundSwitch.isOn = BearySoundPlayer.isEnabled
         soundSwitch.setContentHuggingPriority(.required, for: .horizontal)
         soundSwitch.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -110,6 +113,8 @@ extension BearySettingsViewController {
         let themeContent = makeRow(title: NSLocalizedString("settings.theme.title", comment: ""), detailLabel: themeDetail, iconName: "icon_theme_auto", showChevron: true)
         let themeButton = UIButton(type: .custom)
         themeButton.accessibilityLabel = NSLocalizedString("settings.theme.title", comment: "")
+        themeButton.accessibilityValue = themeDetail.text
+        themeRowButton = themeButton
         themeButton.addTarget(self, action: #selector(openThemeSettingsPage), for: .touchUpInside)
         // 图片排版行：点开选横列／九宫格／轮播（2026-12-07 Li 定全局生效，多图日记
         // 含老篇一律按此档排版；轮播档 2026-12-07 Li 定加）；图标用官方包的网格 icon_grid。
@@ -119,6 +124,8 @@ extension BearySettingsViewController {
         let imageLayoutContent = makeRow(title: NSLocalizedString("settings.image_layout.title", comment: ""), detailLabel: imageLayoutDetail, iconName: "icon_grid", showChevron: true)
         let imageLayoutButton = UIButton(type: .custom)
         imageLayoutButton.accessibilityLabel = NSLocalizedString("settings.image_layout.title", comment: "")
+        imageLayoutButton.accessibilityValue = imageLayoutDetail.text
+        imageLayoutRowButton = imageLayoutButton
         imageLayoutButton.addTarget(self, action: #selector(imageLayoutRowTapped), for: .touchUpInside)
         let rows: [UIView] = [
             makeSettingsTappableRow(content: themeContent, button: themeButton),
@@ -149,12 +156,15 @@ extension BearySettingsViewController {
     /// 子页返回后刷新通用卡行尾文案（语言在子页里改，回来即跟上）。
     func refreshGeneralRowDetails() {
         languageDetailLabel?.text = languageRowDetailText()
+        languageRowButton?.accessibilityValue = languageDetailLabel?.text
     }
 
     /// 子页返回后刷新个性化卡行尾文案（主题在子页里改，回来即跟上；图片排版同）。
     func refreshPersonalizeRowDetails() {
         themeDetailLabel?.text = themeRowDetailText()
         imageLayoutDetailLabel?.text = imageLayoutRowDetailText()
+        themeRowButton?.accessibilityValue = themeDetailLabel?.text
+        imageLayoutRowButton?.accessibilityValue = imageLayoutDetailLabel?.text
     }
 
     /// 图片排版行尾文案（与选择器选项同词：横列／九宫格／轮播）。
@@ -174,14 +184,17 @@ extension BearySettingsViewController {
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.image_layout.row", comment: ""), style: .default, handler: { [weak self] in
                 BearyImageLayout.setCurrent(.row)
                 self?.imageLayoutDetailLabel?.text = self?.imageLayoutRowDetailText()
+                self?.imageLayoutRowButton?.accessibilityValue = self?.imageLayoutDetailLabel?.text
             }, isSelected: current == .row),
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.image_layout.grid", comment: ""), style: .default, handler: { [weak self] in
                 BearyImageLayout.setCurrent(.grid)
                 self?.imageLayoutDetailLabel?.text = self?.imageLayoutRowDetailText()
+                self?.imageLayoutRowButton?.accessibilityValue = self?.imageLayoutDetailLabel?.text
             }, isSelected: current == .grid),
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.image_layout.carousel", comment: ""), style: .default, handler: { [weak self] in
                 BearyImageLayout.setCurrent(.carousel)
                 self?.imageLayoutDetailLabel?.text = self?.imageLayoutRowDetailText()
+                self?.imageLayoutRowButton?.accessibilityValue = self?.imageLayoutDetailLabel?.text
             }, isSelected: current == .carousel),
         ]
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.image_layout.title", comment: ""), message: NSLocalizedString("settings.image_layout.choose_message", comment: ""), actions: actions)

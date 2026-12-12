@@ -171,6 +171,8 @@ enum BearySettingsUI {
         textStack.spacing = 2 // beary-lint: allow
         textStack.alignment = .fill
         let toggle = UISwitch()
+        // polish-p3-1：开关工厂内绑标题，调用方丢弃 toggle 时读屏也报得出是哪个开关。
+        toggle.accessibilityLabel = title
         toggle.isOn = isOn
         toggle.setContentHuggingPriority(.required, for: .horizontal)
         toggle.setContentCompressionResistancePriority(.required, for: .horizontal)

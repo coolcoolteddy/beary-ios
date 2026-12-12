@@ -514,4 +514,9 @@
 "profile.this_day.accessibility_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"On this day, %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"那年今日，%@"}}}},
 "timeline.composer.accessibility_hint_guest":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Not signed in. Entries are saved on this phone"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"未登录，写下的日记保存在这台手机上"}}}},
 "timeline.composer.accessibility_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Write a note"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"写一笔"}}}},
-"timeline.drawer.close":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Close Organize"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"关闭整理"}}}}},"version":"1.0"}
+"timeline.drawer.close":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Close Organize"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"关闭整理"}}}},
+"settings.security.passkey_delete_named":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Delete %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"删除 %@"}}}},
+"settings.storage.data":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Data"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"数据"}}}},
+"settings.storage.media":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Media"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"媒体存储"}}}},
+"settings.storage.other":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Other"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"其他"}}}},
+"state.combined.accessibility_label_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%@, %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"%@，%@"}}}}},"version":"1.0"}

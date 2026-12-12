@@ -17,6 +17,7 @@ extension BearySettingsViewController {
             plusDetail = nil
             auxDataAccountId = nil
             plusEntryLabel.text = "–"
+            plusEntryRowButton?.accessibilityValue = plusEntryLabel.text
             accountSessions = []
             sessionsLoadFailed = false
             // 设备计数文案初始即空（未拉到时子页不渲染该行），清展示时
