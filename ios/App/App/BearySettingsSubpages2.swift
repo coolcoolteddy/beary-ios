@@ -353,11 +353,10 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         bar.layer.cornerRadius = 4
         bar.clipsToBounds = true
         NSLayoutConstraint.activate([bar.heightAnchor.constraint(equalToConstant: 8)])
-        // 用量条按「已使用／设备总量」填充（0.0002% 应几乎全空）；条内各色段
-        // 仍按 App 内三类排布，条下标明「App 内部分类占比」。
+        // 用量条按 App 内三类占比画满，与条下标注一致；「已使用」行仍报
+        // App 用量／设备总量。
         if let m = m, m.appTotal > 0 {
-            // 分母优先设备总量；取不到设备总量时回退 App 内合计（旧口径）。
-            let total = CGFloat(m.deviceTotal > 0 ? m.deviceTotal : m.appTotal)
+            let total = CGFloat(m.appTotal)
             bar.setSegments([
                 (BearyColors.blue, CGFloat(m.media) / total),
                 (BearyColors.orange, CGFloat(m.data) / total),
