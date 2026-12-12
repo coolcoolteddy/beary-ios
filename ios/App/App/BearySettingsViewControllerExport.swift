@@ -47,7 +47,7 @@ extension BearySettingsViewController {
         isExporting = true
         exportRowButton.isEnabled = false
         showToast(message: NSLocalizedString("settings.export.exporting", comment: ""))
-        setExportProgress("正在导出…")
+        setExportProgress(NSLocalizedString("settings.export.exporting", comment: ""))
         BearyAPI.shared.fetchMeWithToken(token) { [weak self] result in
             guard let self = self else { return }
             DispatchQueue.main.async {
@@ -258,8 +258,8 @@ extension BearySettingsViewController {
                 let totalCount = mineEntries.count
                 // 第四轮审计 12：居中 Alert 改底部弹窗（文案不变；点“继续分享”
                 // 先关 sheet 再拼文件出分享面板，不叠层）。
-                BearyConfirmSheet.show(from: self, title: "部分导出", message: "本次仅导出 \(totalCount) 篇，未包含全部数据。文件包含账户资料、私密日记与登录设备信息，请只分享给可信的对象。是否继续分享这部分数据？", actions: [
-                    BearyConfirmSheet.Action(title: "继续分享", style: .default, handler: { [weak self] in
+                BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.export.partial_title", comment: ""), message: String(format: NSLocalizedString("settings.export.partial_message", comment: ""), totalCount), actions: [
+                    BearyConfirmSheet.Action(title: NSLocalizedString("settings.export.continue_share", comment: ""), style: .default, handler: { [weak self] in
                         self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries, sensitiveNoticeShown: true, truncated: true, truncatedScopes: exportTruncatedScopes, truncatedReason: exportTruncatedReason)
                     }),
                 ])
@@ -337,8 +337,8 @@ extension BearySettingsViewController {
         // “部分导出”确认里带过同一句，不再重复弹。取消／直接关闭只复原
         // 导出态、不出文件、不出分享面板（不 toast，用户主动取消）。
         if !sensitiveNoticeShown {
-            BearyConfirmSheet.show(from: self, title: "导出包含敏感内容", message: "文件包含账户资料、私密日记与登录设备信息，请只分享给可信的对象。", actions: [
-                BearyConfirmSheet.Action(title: "继续分享", style: .default, handler: { [weak self] in
+            BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.export.sensitive_title", comment: ""), message: NSLocalizedString("settings.export.sensitive_message", comment: ""), actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("settings.export.continue_share", comment: ""), style: .default, handler: { [weak self] in
                     self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: mineEntries, sensitiveNoticeShown: true, truncated: truncated, truncatedScopes: truncatedScopes, truncatedReason: truncatedReason)
                 }),
             ], onDismissWithoutAction: { [weak self] in
@@ -351,7 +351,7 @@ extension BearySettingsViewController {
         }
         isExporting = true
         exportRowButton.isEnabled = false
-        setExportProgress("正在生成文件…")
+        setExportProgress(NSLocalizedString("settings.export.generating_file", comment: ""))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             var data: [String: Any] = [:]

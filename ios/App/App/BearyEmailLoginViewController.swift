@@ -344,7 +344,7 @@ final class BearyEmailLoginViewController: UIViewController {
             textContentType: .emailAddress,
             delegate: self,
             changeTarget: self,
-            changeAction: #selector(textChanged)
+            changeAction: #selector(textChanged(_:))
         )
         BearyFormField.configure(
             codeField,
@@ -354,7 +354,7 @@ final class BearyEmailLoginViewController: UIViewController {
             inputAccessoryView: codeAccessoryToolbar,
             delegate: self,
             changeTarget: self,
-            changeAction: #selector(textChanged)
+            changeAction: #selector(textChanged(_:))
         )
         BearyFormField.configure(
             passwordField,
@@ -364,8 +364,11 @@ final class BearyEmailLoginViewController: UIViewController {
             textContentType: .password,
             delegate: self,
             changeTarget: self,
-            changeAction: #selector(textChanged)
+            changeAction: #selector(textChanged(_:))
         )
+        emailField.accessibilityLabel = NSLocalizedString("login.email.email_placeholder", comment: "")
+        codeField.accessibilityLabel = NSLocalizedString("login.email.code_placeholder", comment: "")
+        passwordField.accessibilityLabel = NSLocalizedString("login.password.label", comment: "")
         passwordField.isSecureTextEntry = true
     }
 
@@ -442,7 +445,27 @@ final class BearyEmailLoginViewController: UIViewController {
         }
     }
 
-    @objc private func textChanged() {
+    @objc private func textChanged(_ sender: UITextField) {
+        // 改哪一格清哪一格的错误（改对了旧红字不留着）；其余格错误不动。
+        switch sender {
+        case emailField:
+            emailErrorLabel.text = nil
+            emailErrorLabel.isHidden = true
+            emailContainer.isError = false
+            emailField.accessibilityHint = nil
+        case codeField:
+            codeErrorLabel.text = nil
+            codeErrorLabel.isHidden = true
+            codeContainer.isError = false
+            codeField.accessibilityHint = nil
+        case passwordField:
+            passwordErrorLabel.text = nil
+            passwordErrorLabel.isHidden = true
+            passwordContainer.isError = false
+            passwordField.accessibilityHint = nil
+        default:
+            break
+        }
         updateButtonStates()
     }
 

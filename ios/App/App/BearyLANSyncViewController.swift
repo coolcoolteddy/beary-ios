@@ -903,6 +903,10 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
               endpoints.indices.contains(sender.tag) else { return }
         viewModel.selectJoinEndpoint(endpoints[sender.tag])
         refresh()
+        // 先填满码再选设备：选完即自动提交，与输满自动提交一致。
+        if (codeField.text ?? "").count == BearyLANPairingPolicy.codeLength {
+            actionTapped()
+        }
     }
 
     private func updatePairButtonState() {
@@ -923,6 +927,8 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             viewModel.cancelDisplaying()
             dismiss(animated: BearyMotion.animated(true))
         case .join:
+            // joining 在途防重：自动提交／回车／点按重复触发不重复 join。
+            if case .joining = viewModel.flow { return }
             if case .failed(let failure) = viewModel.flow, failure == .noDeviceFound {
                 actionButton.setTitle(NSLocalizedString("settings.lan_sync.pair_action", comment: ""), for: .normal)
                 viewModel.retryJoining()
@@ -972,7 +978,8 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
 
 extension BearyLANPairingSheetViewController: UITextFieldDelegate {
 
-    /// 只收数字、最多 6 位（粘贴带进的多余字符也拦）。
+    /// 只留数字、最多 6 位：粘贴带分隔符（空格／横线）自动过滤，
+    /// 输满 6 位且已选设备时自动提交，不用再点配对。
     func textField(
         _ textField: UITextField,
         shouldChangeCharactersIn range: NSRange,
@@ -981,8 +988,27 @@ extension BearyLANPairingSheetViewController: UITextFieldDelegate {
         let current = textField.text ?? ""
         guard let swiftRange = Range(range, in: current) else { return false }
         let next = current.replacingCharacters(in: swiftRange, with: string)
-        guard next.count <= BearyLANPairingPolicy.codeLength else { return false }
-        return next.allSatisfy { $0.isNumber }
+        let digits = String(next.filter { $0.isNumber }.prefix(BearyLANPairingPolicy.codeLength))
+        textField.text = digits
+        // 恢复插入点：直接赋值会把光标甩到末尾；按插入点之前
+        // 保留下来的数字位数落位（过滤分隔符／截断 6 位后仍对齐）。
+        let cursorUTF16 = range.location + (string as NSString).length
+        let nextNSString = next as NSString
+        let prefix = nextNSString.substring(to: min(cursorUTF16, nextNSString.length))
+        let cursorOffset = min(prefix.filter { $0.isNumber }.count, digits.count)
+        if let position = textField.position(from: textField.beginningOfDocument, offset: cursorOffset) {
+            textField.selectedTextRange = textField.textRange(from: position, to: position)
+        }
+        codeFieldChanged()
+        // 只在本次编辑带来新数字、且码随之变化时自动提交：已满
+        // 6 位再敲（被截断／分隔符）不重复提交。
+        let currentDigits = String(current.filter { $0.isNumber }.prefix(BearyLANPairingPolicy.codeLength))
+        if digits.count == BearyLANPairingPolicy.codeLength,
+           string.contains(where: { $0.isNumber }), digits != currentDigits,
+           mode == .join, viewModel.selectedJoinEndpoint != nil {
+            actionTapped()
+        }
+        return false
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {

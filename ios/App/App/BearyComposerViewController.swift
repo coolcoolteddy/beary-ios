@@ -292,6 +292,16 @@ final class BearyComposerToolButton: BearyHit44Button {
 
 final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIGestureRecognizerDelegate, UIDocumentPickerDelegate {
 
+    /// 硬件键盘 ⌘↩ 保存（iPad 键盘场景；保存钮禁用时不触发，与点按同门）。
+    override var keyCommands: [UIKeyCommand]? {
+        [UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(saveWithKeyboardShortcut))]
+    }
+
+    @objc private func saveWithKeyboardShortcut() {
+        guard publishButton.isEnabled else { return }
+        didTapPublish()
+    }
+
     // MARK: - 公开接口
 
 

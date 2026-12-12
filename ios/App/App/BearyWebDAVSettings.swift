@@ -211,6 +211,12 @@ final class BearyWebDAVInMemoryPasswordStore: BearyWebDAVPasswordStore {
 
 /// 测试连接失败原因（设置页按它给具体文案，不笼统报“失败”）。
 enum BearyWebDAVTestError: Error, Equatable {
+    /// 本地校验：地址格式不对（还没发请求，别报成路径不存在）。
+    case invalidAddress
+    /// 本地校验：账号为空（别报成账号或密码不对）。
+    case emptyAccount
+    /// 本地校验：密码为空。
+    case emptyPassword
     /// 401 / 403：账号密码错，或该套餐不支持 WebDAV（pCloud 免费的可能情形）。
     case authFailed
     /// 404：地址不对（根目录不存在）。

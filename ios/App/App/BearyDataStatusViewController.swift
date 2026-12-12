@@ -37,7 +37,7 @@ final class BearyDataStatusViewController: UIViewController {
         closeButton.setTitle(nil, for: .normal)
         closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = "返回"
+        closeButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -60,7 +60,7 @@ final class BearyDataStatusViewController: UIViewController {
         // 日记与回收站：状态文案先显，上次同步时间后台读到后再补进本行
         // （两腿状态文件不在主线程读盘；无确认过的整合同步时间时只显状态，
         // 与旧口径一致）。
-        let diaryRow = BearySettingsUI.makeStatusRow(title: "日记与回收站", detail: stateText, lines: 0, lineBreakMode: .byTruncatingTail)
+        let diaryRow = BearySettingsUI.makeStatusRow(title: NSLocalizedString("settings.data_status.diary_trash", comment: ""), detail: stateText, lines: 0, lineBreakMode: .byTruncatingTail)
         diaryDetailLabel = diaryRow.detailLabel
         rows.append(diaryRow.row)
         // 留话：未同步条数（localOnly 行；含已撤回未同步行，撤回本身也未同步）。
@@ -72,20 +72,20 @@ final class BearyDataStatusViewController: UIViewController {
             return PastSelfStore(userId: userId).unsyncedCount
         }()
         let pastSelfDetail = pastSelfUnsynced == 0
-            ? "全部已同步"
-            : "\(pastSelfUnsynced) 条未同步，换设备前请先打开个人页同步"
-        rows.append(BearySettingsUI.makeStatusRow(title: "留话", detail: pastSelfDetail, lines: 0, lineBreakMode: .byTruncatingTail).row)
+            ? NSLocalizedString("settings.data_status.notes_all_synced", comment: "")
+            : String(format: NSLocalizedString("settings.data_status.notes_unsynced", comment: ""), pastSelfUnsynced)
+        rows.append(BearySettingsUI.makeStatusRow(title: NSLocalizedString("settings.data_status.notes", comment: ""), detail: pastSelfDetail, lines: 0, lineBreakMode: .byTruncatingTail).row)
         // 草稿同步已在跑（BearyDraftSync 按账号同步）：登录显随账号
         // 同步，游客无账号才显仅保存在本设备，不再一律写死旧文案。
         let draftDetail = SessionManager.shared.currentUser != nil
             ? NSLocalizedString("settings.data_status.draft_account_sync", comment: "")
             : NSLocalizedString("settings.data_status.draft_local_only", comment: "")
-        rows.append(BearySettingsUI.makeStatusRow(title: "草稿", detail: draftDetail, lines: 0, lineBreakMode: .byTruncatingTail).row)
+        rows.append(BearySettingsUI.makeStatusRow(title: NSLocalizedString("settings.data_status.drafts", comment: ""), detail: draftDetail, lines: 0, lineBreakMode: .byTruncatingTail).row)
         // 失败行只在组合状态为失败时出现（失败腿标题与状态同批更新，
         // 状态非失败时不认残留标题，避免切号后的旧失败腿误显）。
         let isFailed = state == .failed && !failedLegs.isEmpty
         if isFailed {
-            rows.append(BearySettingsUI.makeStatusRow(title: "同步失败", detail: "\(failedLegs.joined(separator: "、"))同步未完成", lines: 0, lineBreakMode: .byTruncatingTail).row)
+            rows.append(BearySettingsUI.makeStatusRow(title: NSLocalizedString("settings.data_status.sync_failed", comment: ""), detail: String(format: NSLocalizedString("settings.data_status.sync_failed_detail", comment: ""), failedLegs.joined(separator: "、")), lines: 0, lineBreakMode: .byTruncatingTail).row)
         }
 
         let cardStack = UIStackView(arrangedSubviews: rows)
@@ -119,7 +119,7 @@ final class BearyDataStatusViewController: UIViewController {
         contentStack.layoutMargins = UIEdgeInsets(top: BearySpace.lg, left: 0, bottom: BearySpace.lg, right: 0)
         if isFailed {
             retryButton.translatesAutoresizingMaskIntoConstraints = false
-            retryButton.setTitle("重新同步", for: .normal)
+            retryButton.setTitle(NSLocalizedString("settings.data_status.resync", comment: ""), for: .normal)
             retryButton.setTitleColor(BearyColors.ink, for: .normal)
             retryButton.titleLabel?.font = BearyDynamicType.smallActionFont()
             retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -184,7 +184,7 @@ final class BearyDataStatusViewController: UIViewController {
         BearyEntrySync.shared.kickForCurrentUser()
         retryButton.isEnabled = false
         retryButton.alpha = BearyButton.disabledAlpha
-        BearyToast.show(in: view, message: "正在重新同步")
+        BearyToast.show(in: view, message: NSLocalizedString("settings.data_status.resyncing", comment: ""))
     }
 
     @objc private func syncStateChanged() {

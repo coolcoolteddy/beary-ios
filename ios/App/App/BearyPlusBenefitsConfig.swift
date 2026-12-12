@@ -36,10 +36,12 @@ enum BearyPlusBenefitGroup: String, CaseIterable {
     }
 
     static func group(for id: String) -> BearyPlusBenefitGroup {
+        // 按定版 12 项映射（2026-12-11）：写日记 5／封面与外观 2／回顾与保障 5；
+        // 旧 id（upload／grid／calendar）已不在清单里，不再占映射。
         switch id {
-        case "upload", "pin", "privacy_shield", "grid", "tags", "video_size", "diary_books", "mcp":
+        case "video_size", "pin", "tags", "diary_books", "mcp":
             return .diary
-        case "image", "calendar":
+        case "image", "privacy_shield":
             return .cover
         default:
             return .review
