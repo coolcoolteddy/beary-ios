@@ -609,22 +609,12 @@ final class BearyChromeViewController: UIViewController {
         guard let self = self else { return }
         switch route {
         case .home: self.showPage(.timeline)
-        // 通知页已删（本地优先改造）：该路由不再产生，兜底回时间线（与 openLocalNotificationTarget 同口径）。
-        case .notifications: self.showPage(.timeline)
         case .timeline: self.showPage(.timeline)
         case .memory: self.showPage(.memory)
         case .profile: self.showPage(.me)
         case .search: self.showPage(.search)
         case .editor: self.presentComposer()
         case .entry(let entryId): self.gotoEntry(entryId: entryId)
-        // P1-13：目标是本人时走 .me（网页“自己 @ 链直达换址到 /beary/profile”同口径）；
-        // 他人主页已删（审计 #4），他人目标一律走 .user 占位页（“用户不存在，请重试”）。
-        case .userByHandle(let handle):
-            if self.isSelfUser(userId: nil, handle: handle) { self.showPage(.me) }
-            else { self.showPage(.user) }
-        case .userById(let userId):
-            if self.isSelfUser(userId: userId, handle: nil) { self.showPage(.me) }
-            else { self.showPage(.user) }
         case .trash: self.presentTrash()
         case .plus: self.presentPlusPage()
         }
