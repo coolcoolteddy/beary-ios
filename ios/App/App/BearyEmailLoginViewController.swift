@@ -392,19 +392,21 @@ final class BearyEmailLoginViewController: UIViewController {
     }
 
     private func updateButtonStates() {
+        // 提交钮常开、点按报缺（各 tapped 内已有校验＋行内错误＋
+        // 聚焦首个问题字段）；只在请求在途时禁用防重复提交。
         let title: String
         var enabled = false
         if isPasswordMode {
             title = NSLocalizedString("login.email.login", comment: "")
-            enabled = !normalizedEmail().isEmpty && !(passwordField.text ?? "").isEmpty && !isPasswordLoggingIn
+            enabled = !isPasswordLoggingIn
         } else if step == .code {
             // 验证码步是新用户注册路：按钮不说「登录」，走新 key「继续」；
             // 密码模式仍是回头用户登录，沿用 login.email.login。
             title = NSLocalizedString("login.email.continue", comment: "")
-            enabled = !(codeField.text ?? "").isEmpty && !isVerifying
+            enabled = !isVerifying
         } else {
             title = NSLocalizedString("login.email.next", comment: "")
-            enabled = !normalizedEmail().isEmpty && !isSendingCode
+            enabled = !isSendingCode
         }
         actionButton.setTitle(title, for: .normal)
         actionButton.isEnabled = enabled

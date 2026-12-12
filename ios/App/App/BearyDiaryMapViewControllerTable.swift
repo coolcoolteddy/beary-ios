@@ -37,6 +37,7 @@ extension BearyDiaryMapViewController {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = BearyDynamicType.buttonSmallFont()
         titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.numberOfLines = 0
         titleLabel.textColor = BearyColors.ink
         titleLabel.text = "\(selected.key) · \(selected.count) 篇"
         let backButton = UIButton(type: .system)
@@ -51,7 +52,8 @@ extension BearyDiaryMapViewController {
         container.addSubview(backButton)
         NSLayoutConstraint.activate([
             titleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
-            titleLabel.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            titleLabel.topAnchor.constraint(equalTo: container.topAnchor, constant: 8),
+            titleLabel.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: backButton.leadingAnchor, constant: -8),
             backButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
             backButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
@@ -61,8 +63,13 @@ extension BearyDiaryMapViewController {
     }
 
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        if diaryMapSections[section] == .main, selectedGroup != nil { return 44 }
+        // 组头自适应高：长地名／大字号多行不截断（标题上下各 8，
+        // 单行时约 44，与旧写死高一致）。
         return UITableView.automaticDimension
+    }
+
+    func tableView(_ tableView: UITableView, estimatedHeightForHeaderInSection section: Int) -> CGFloat {
+        return 44
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -77,7 +84,13 @@ extension BearyDiaryMapViewController {
             } else {
                 let body = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 if body.isEmpty {
-                    config.text = ""  // 109：无标题又无正文不再显“日记”占位
+                    // 无标题无正文（纯图篇）：主行用日期占位，不留空行
+                    // 像坏行；副行只剩地点（下方 secondary 组装时去重）。
+                    if let created = entry.createdAt, created > 0 {
+                        config.text = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: created, timeZone: entry.diaryTimeZone) ?? BearyDiaryCardCell.feedTimeString(ms: created, timeZone: entry.diaryTimeZone)
+                    } else {
+                        config.text = BearyLocationDisplay.display(entry: entry) ?? ""
+                    }
                 } else {
                     // 先全文渲染再取前 24 个可见字：记号已是单个附件格，
                     // 不会在记号中间截断（先截 24 字再渲染会把记号切一半、原文露出）。
@@ -91,7 +104,10 @@ extension BearyDiaryMapViewController {
                 }
             }
             var secondary = ""
-            if let created = entry.createdAt, created > 0 {
+            // 主行已用日期占位时副行不再重复日期，只留地点。
+            let primaryIsDate = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if !primaryIsDate, let created = entry.createdAt, created > 0 {
                 secondary = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: created, timeZone: entry.diaryTimeZone) ?? BearyDiaryCardCell.feedTimeString(ms: created, timeZone: entry.diaryTimeZone)
             }
             if let line = BearyLocationDisplay.display(entry: entry) {
@@ -102,6 +118,7 @@ extension BearyDiaryMapViewController {
             }
             config.secondaryText = secondary.isEmpty ? nil : secondary
             cell.contentConfiguration = config
+            cell.accessoryView = nil
             cell.accessoryType = .disclosureIndicator
             return cell
         }
@@ -124,7 +141,18 @@ extension BearyDiaryMapViewController {
             config.secondaryText = "\(group.count) 篇"
         }
         cell.contentConfiguration = config
-        cell.accessoryType = .disclosureIndicator
+        if transientFailedGroups.contains(where: { $0.id == group.id }) {
+            // 暂时失败行点按是重试编码、不是进列表：箭头换重试图标，
+            // 不撒谎。
+            cell.accessoryType = .none
+            let retryIcon = UIImageView(image: BearyIconImages.image(named: "icon_refresh", pointSize: 16))
+            retryIcon.tintColor = BearyColors.gray
+            retryIcon.isAccessibilityElement = false
+            cell.accessoryView = retryIcon
+        } else {
+            cell.accessoryView = nil
+            cell.accessoryType = .disclosureIndicator
+        }
         return cell
     }
 

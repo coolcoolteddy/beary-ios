@@ -919,10 +919,10 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
     }
 
     private func updatePairButtonState() {
-        let codeReady = (codeField.text ?? "").count == BearyLANPairingPolicy.codeLength
-        let ready = viewModel.selectedJoinEndpoint != nil && codeReady
-        actionButton.isEnabled = ready
-        actionButton.alpha = ready ? 1 : 0.4
+        // 配对钮常开：码不满／没选设备时点按由 actionTapped 报缺，
+        // 不预禁用（在途 joining／searching 态仍由 refresh 禁用）。
+        actionButton.isEnabled = true
+        actionButton.alpha = 1
     }
 
     @objc private func codeFieldChanged() {
@@ -942,7 +942,13 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
                 viewModel.retryJoining()
                 return
             }
-            viewModel.join(code: codeField.text ?? "")
+            let code = codeField.text ?? ""
+            guard viewModel.selectedJoinEndpoint != nil, code.count == BearyLANPairingPolicy.codeLength else {
+                BearyToast.show(in: view, message: NSLocalizedString("settings.lan_sync.enter_code_message", comment: ""))
+                codeField.becomeFirstResponder()
+                return
+            }
+            viewModel.join(code: code)
         }
     }
 

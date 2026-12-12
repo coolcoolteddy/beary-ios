@@ -4,10 +4,18 @@ import UIKit
 // 铁律：新功能都要真功能，不能写死假值。本文件只存偏好键与读取口径，
 // 真实行为由各调用点实现（图片加载、GIF、实况、定位/天气、语言、主题）。
 
-/// 上传画质（数据用量页）：新图与新视频按此档定上传方式。照片原图人人可用
-///（2026-12-08 Li 定去掉 Plus 门）；原图视频仍走 Plus 门（见 wantsOriginalVideo）。
-/// 单张原图超 5MB 仍自动按压缩上传，单段原图视频超 100MB 仍自动按 720p 压缩上传。
-/// 默认压缩；设置同步会把它同步到服务端（2026-12-07），多设备保持一致。
+/// 上传方式标记（挂 ComposerImageItem 上，并持久化进草稿）：
+/// nil＝未确认。原确认 sheet 已删（死代码，旧 Plus 门／5MB 文案
+/// 与原图人人可用定版冲突），枚举随画质偏好留在此处。
+enum BearyUploadMode: String, Codable {
+    case original
+    case compressed
+}
+
+/// 上传画质（数据用量页）：新图按此档定上传方式。照片原图人人可用
+///（2026-12-08 Li 定去掉 Plus 门），媒体不走服务器、无 5MB 门；
+/// 默认原图（未设过档不静默降质），用户可在数据用量页改压缩。
+/// 设置同步会把它同步到服务端（2026-12-07），多设备保持一致。
 enum BearyUploadQuality: String {
     case original = "original"
     case compressed = "compressed"
@@ -16,7 +24,7 @@ enum BearyUploadQuality: String {
 
     static var current: BearyUploadQuality {
         guard let raw = UserDefaults.standard.string(forKey: key),
-              let value = BearyUploadQuality(rawValue: raw) else { return .compressed }
+              let value = BearyUploadQuality(rawValue: raw) else { return .original }
         return value
     }
 

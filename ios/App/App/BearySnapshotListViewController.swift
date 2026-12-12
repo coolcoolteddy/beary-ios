@@ -25,6 +25,8 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private let emptyLabel = BearyEmptyLabel.make(font: BearyDynamicType.secondaryFont())
     private let loadingIndicator = UIActivityIndicatorView(style: .medium)
     private var isLoading = false
+    /// 清空在途守卫：确认后到回包前不重复触发、不重复弹确认。
+    private var isClearing = false
     private var tableHeightConstraint: NSLayoutConstraint?
 
     /// 量高缓存（快照弹窗卡顿根因，见 updatePreferredContentSize）：
@@ -120,6 +122,8 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
 
             clearButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             clearButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            clearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: clearButton.leadingAnchor, constant: -8),
 
             descriptionLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
             descriptionLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
@@ -223,7 +227,16 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         }
     }
 
+    /// 清空钮只在有快照且不在途时可用：空态／加载／失败隐藏，
+    /// 清空在途禁用（忙碌态），不给假入口。
+    private func refreshClearButton() {
+        clearButton.isHidden = snapshots.isEmpty || isLoading || loadFailed
+        clearButton.isEnabled = !isClearing
+        clearButton.alpha = isClearing ? 0.4 : 1
+    }
+
     private func refreshEmptyState() {
+        refreshClearButton()
         if isLoading {
             emptyLabel.isHidden = true
             retryButton.isHidden = true
@@ -259,6 +272,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     }
 
     @objc private func clearTapped() {
+        guard !isClearing, !snapshots.isEmpty else { return }
         BearyConfirmSheet.show(from: self, title: "清空快照？", message: "将删除这篇日记的全部快照，包括已加星标的版本，此操作不可撤销。", actions: [
             BearyConfirmSheet.Action(title: "清空", style: .destructive, handler: { [weak self] in
                 self?.clearSnapshots()
@@ -267,10 +281,13 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     }
 
     private func clearSnapshots() {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        guard let entryId = entry.id, !entryId.isEmpty, !isClearing else { return }
+        isClearing = true
+        refreshClearButton()
         BearyAPI.shared.clearSnapshots(entryId: entryId) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                self.isClearing = false
                 switch result {
                 case .success:
                     self.loadFailed = false
@@ -279,6 +296,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                     self.updateTableHeight()
                     self.tableView.reloadData()
                 case .failure:
+                    self.refreshClearButton()
                     BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
                 }
             }

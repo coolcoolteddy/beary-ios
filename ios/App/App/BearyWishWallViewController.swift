@@ -271,8 +271,9 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         guard isFormOpen != open else { return }
         isFormOpen = open
         if !open {
+            // 收起／取消只藏表单、不清内容：写一半误点收起，重开
+            // 还在；发布成功后才 reset（submitWish 成功分支）。
             view.endEditing(true)
-            formView.reset()
         }
         startButton.setTitle(
             NSLocalizedString(open ? "wishwall.collapse" : "wishwall.start", comment: ""),
