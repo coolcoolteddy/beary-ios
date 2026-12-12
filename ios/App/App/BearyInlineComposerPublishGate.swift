@@ -144,6 +144,18 @@ enum BearyGuestPublishPolicy {
         deviceOnly || localBucket
     }
 
+    /// 待同步本地发布（媒体迁移片3）：登录态、非只留本机、且
+    /// 无可用同步路（WebDAV／iCloud／LAN 都没有）时，条目与
+    /// 图片视频全落本地、标记待同步，同步路可用后由同步轮次
+    /// 带走——绝不回落服务器上传／POST。与只留本机（用户亲手
+    /// 开的开关、永不同步）、游客本地桶（未登录、-1 桶）三者
+    /// 正交：待同步篇 deviceOnly 不置位、落发起账号自己的桶，
+    /// 同步轮次照常推它（localOrigin 标记只防收尾误删，拉回
+    /// 同 id 时清除）。
+    static func usesPendingSyncPublish(deviceOnly: Bool, localBucket: Bool, hasTransport: Bool) -> Bool {
+        !deviceOnly && !localBucket && !hasTransport
+    }
+
     /// 本地条目的 deviceOnly 标记：只随用户开关写；游客篇回
     /// nil（不写假值，saveDay「nil 沿用旧值」口径不洗已有
     /// 标记）。
