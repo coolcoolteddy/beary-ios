@@ -153,6 +153,50 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertNil(BearyEntrySyncStore.loadReadableEntries(accountId: testAccountId))
     }
 
+    func testLocalBucketSaveDayHealsCompletionMarker() {
+        // 游客/本地桶（-1）没有同步轮次写标记：saveDay 后标记自愈，
+        // loadAllEntries 能读回（否则合集/记忆/搜索恒空）。
+        let localId = BearyEntrySyncStore.localBucketAccountId
+        BearySyncTestHelpers.purgeSyncStores(accountId: localId)
+        defer { BearySyncTestHelpers.purgeSyncStores(accountId: localId) }
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localId, dayKey: "2025-01-01", entries: [BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000)]))
+        XCTAssertTrue(BearyEntrySyncStore.isArchiveComplete(accountId: localId))
+        XCTAssertEqual(BearyEntrySyncStore.loadAllEntries(accountId: localId)?.map({ $0.id }), ["e1"])
+        // 再写另一日：标记全量重扫对齐，总数跟上。
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localId, dayKey: "2025-01-02", entries: [BearySyncTestHelpers.makeEntry(id: "e2", createdAtMs: 1735776000000)]))
+        XCTAssertEqual(BearyEntrySyncStore.loadCompletion(accountId: localId)?.entryCount, 2)
+        XCTAssertEqual(BearyEntrySyncStore.loadAllEntries(accountId: localId)?.map({ $0.id }), ["e2", "e1"])
+    }
+
+    func testLocalBucketHealCountsPreexistingDays() {
+        // 存量游客数据：日文件已在盘上但无标记（旧版写进去的），
+        // 下一次任意 saveDay 自愈时总数含存量，不只算新写的那日。
+        let localId = BearyEntrySyncStore.localBucketAccountId
+        BearySyncTestHelpers.purgeSyncStores(accountId: localId)
+        defer { BearySyncTestHelpers.purgeSyncStores(accountId: localId) }
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localId, dayKey: "2025-01-01", entries: [BearySyncTestHelpers.makeEntry(id: "old", createdAtMs: 1735689600000)]))
+        BearyEntrySyncStore.removeCompletion(accountId: localId)
+        XCTAssertNil(BearyEntrySyncStore.loadAllEntries(accountId: localId))
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localId, dayKey: "2025-01-02", entries: [BearySyncTestHelpers.makeEntry(id: "new", createdAtMs: 1735776000000)]))
+        XCTAssertEqual(BearyEntrySyncStore.loadCompletion(accountId: localId)?.entryCount, 2)
+        XCTAssertEqual(BearyEntrySyncStore.loadAllEntries(accountId: localId)?.map({ $0.id }), ["new", "old"])
+    }
+
+    func testLocalBucketHealRefusesWhenDayUnreadable() {
+        // 本地桶有坏日文件时不建标记（fail-closed），不把坏盘误认完整。
+        let localId = BearyEntrySyncStore.localBucketAccountId
+        BearySyncTestHelpers.purgeSyncStores(accountId: localId)
+        defer { BearySyncTestHelpers.purgeSyncStores(accountId: localId) }
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localId, dayKey: "2025-01-01", entries: [BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000)]))
+        BearyEntrySyncStore.removeCompletion(accountId: localId)
+        let badURL = BearyEntrySyncStore.dayFileURL(accountId: localId, dayKey: "2025-01-02")!
+        try! FileManager.default.createDirectory(at: badURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try! Data("not json".utf8).write(to: badURL, options: .atomic)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: localId, dayKey: "2025-01-03", entries: [BearySyncTestHelpers.makeEntry(id: "e3", createdAtMs: 1735862400000)]))
+        XCTAssertFalse(BearyEntrySyncStore.isArchiveComplete(accountId: localId))
+        XCTAssertNil(BearyEntrySyncStore.loadAllEntries(accountId: localId))
+    }
+
     func testLoadReadableEntriesNilWhenNoDayReadable() {
         // 归档损坏：唯一一日不可恢复——部分读盘同样 nil，维持 fail-closed。
         XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [
