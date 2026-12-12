@@ -5,9 +5,14 @@ import UIKit
 // MARK: - 写一笔速写器（v14 改版）
 
 /// 写一笔交 VC 的草稿（点发布瞬间定格）：正文、图片、引用、标签、位置。
-/// 选中日期由 VC 在 publishInlineComposer 里按 selectedDayKey 填（nil = 今天）。
+/// 日期在点发布瞬间随草稿定格（opt-A11），VC 不再现取 selectedDayKey，
+/// 写一半换日不会把这篇静默发到另一天。
 struct BearyInlineComposerDraft {
     var text: String
+    /// 这篇所属的选中日（yyyy-MM-dd）；nil 时 VC 按今天走旧口径。
+    var dayKey: String? = nil
+    /// 点发布时的草稿账号（发布在途换号时，成功收尾只删这个账号的草稿）。
+    var accountId: Int? = nil
     /// 本次发布幂等键：失败后原样重发复用同一键（见
     /// BearyInlineComposerPublishGate.clientReq），本地
     /// upsert 同 id 替换、不重复两篇。
@@ -108,6 +113,14 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     private(set) var selectedDayKey: String?
     private var dayHasEntries = false
     private var isFutureDay = false
+
+    // opt-A11 速写草稿：按「账号＋选中日」隔离存本地文件。换日时旧日
+    // 文字存回旧日、新日只载自己的草稿，发布日期因此恒等于框里文字
+    // 所属那天；杀进程后回来仍在。只存正文（轻量化速写无工具，
+    // 图片／标签等 chip 无入口产生，不进草稿）。
+    private var draftAccountId: Int?
+    private var draftsByDay: [String: String] = [:]
+    private var draftsLoadedForAccountId: Int?
 
     // 内容
     private var imageItems: [(localFile: String, image: UIImage)] = []
@@ -244,7 +257,14 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     /// 选中日变化时同步提示语与可写态（未来日锁住写不了）；日期行已删，
     /// 日期只在当日面板组头出现。
     func updateDay(selectedDayKey: String?, hasEntries: Bool, isFuture: Bool) {
-        self.selectedDayKey = selectedDayKey
+        if Self.currentDraftAccountId() != draftAccountId || selectedDayKey != self.selectedDayKey {
+            // 换日／换号：当前文字先存回它所属的账号＋日（须在切账号前），
+            // 再载新日草稿，不把这一天的文字带到另一天发布（opt-A11）。
+            saveCurrentDraft()
+            syncDraftAccount()
+            self.selectedDayKey = selectedDayKey
+            loadDraftForCurrentDay()
+        }
         self.dayHasEntries = hasEntries
         self.isFutureDay = isFuture
         textView.isEditable = !isFuture
@@ -252,6 +272,127 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
             textView.resignFirstResponder()
         }
         updatePlaceholder()
+        updatePublishButton()
+        updateTextViewHeight()
+    }
+
+    /// 账号变化（登录／退出／切号，VC handleUserChanged 转调）：旧账号
+    /// 草稿存回旧账号，框里换成新账号同一天的草稿，不串号露字。
+    func handleAccountChanged() {
+        guard Self.currentDraftAccountId() != draftAccountId else { return }
+        saveCurrentDraft()
+        syncDraftAccount()
+        loadDraftForCurrentDay()
+        updatePlaceholder()
+        updatePublishButton()
+        updateTextViewHeight()
+    }
+
+    /// 草稿归属账号：登录态取用户 id；游客取 -1 桶（与本地发布同口径）；
+    /// 身份未证实（authUnknown）不认游客桶，返回 nil 时只走内存隔离、
+    /// 不落盘，避免把登录用户的字写进游客草稿。
+    private static func currentDraftAccountId() -> Int? {
+        if let userId = SessionManager.shared.currentUser?.id { return userId }
+        return SessionManager.shared.authUnknown ? nil : -1
+    }
+
+    /// 同步草稿账号；变化时先把内存草稿表切到新账号（旧表已在
+    /// saveCurrentDraft 时落盘）。返回账号是否变化。
+    @discardableResult
+    private func syncDraftAccount() -> Bool {
+        let accountId = Self.currentDraftAccountId()
+        guard accountId != draftAccountId else { return false }
+        draftAccountId = accountId
+        return true
+    }
+
+    private func ensureDraftsLoaded() {
+        guard draftsLoadedForAccountId != draftAccountId else { return }
+        let previousAccountId = draftsLoadedForAccountId
+        draftsLoadedForAccountId = draftAccountId
+        // 身份未证实期间只存内存；证实后把内存草稿并入该账号（文件里
+        // 已有同日草稿时以文件为准）。真换号（旧账号非 nil）不并，
+        // 防旧账号文字串进新账号。
+        let memoryDrafts = previousAccountId == nil ? draftsByDay : [:]
+        draftsByDay = [:]
+        if let accountId = draftAccountId,
+           let url = Self.draftFileURL(accountId: accountId),
+           let data = try? Data(contentsOf: url),
+           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            draftsByDay = decoded
+        }
+        for (dayKey, text) in memoryDrafts where draftsByDay[dayKey] == nil {
+            draftsByDay[dayKey] = text
+        }
+    }
+
+    /// 直接删某账号文件里某天的草稿（不经内存表，发布在途换号时用）。
+    private static func removePersistedDraft(dayKey: String, accountId: Int) {
+        guard let url = draftFileURL(accountId: accountId),
+              let data = try? Data(contentsOf: url),
+              var decoded = try? JSONDecoder().decode([String: String].self, from: data) else { return }
+        decoded.removeValue(forKey: dayKey)
+        if let encoded = try? JSONEncoder().encode(decoded) {
+            try? encoded.write(to: url, options: .atomic)
+        }
+    }
+
+    private func persistDrafts() {
+        guard let accountId = draftAccountId,
+              let url = Self.draftFileURL(accountId: accountId),
+              let data = try? JSONEncoder().encode(draftsByDay) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private static func draftFileURL(accountId: Int) -> URL? {
+        guard let base = FileManager.appSupportDirectory else { return nil }
+        if !FileManager.default.fileExists(atPath: base.path) {
+            try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true, attributes: nil)
+        }
+        return base.appendingPathComponent("beary_inline_draft_\(accountId).json")
+    }
+
+    /// 当前框里文字存回所属日（空字即删该日草稿）；账号未定或未选日
+    /// 时不落盘。注意换号路径须在 syncDraftAccount 前调用本函数存旧号，
+    /// 见 handleAccountChanged／updateDay 的调用顺序说明。
+    private func saveCurrentDraft() {
+        guard let dayKey = selectedDayKey else { return }
+        ensureDraftsLoaded()
+        let text = textView.text ?? ""
+        if text.isEmpty {
+            draftsByDay.removeValue(forKey: dayKey)
+        } else {
+            draftsByDay[dayKey] = text
+        }
+        persistDrafts()
+    }
+
+    private func loadDraftForCurrentDay() {
+        ensureDraftsLoaded()
+        textView.text = selectedDayKey.flatMap { draftsByDay[$0] } ?? ""
+    }
+
+    /// 发布成功收尾（VC 调）：发布那天仍是当前日且框里仍是发布快照时
+    /// 整框 reset；已换到别的日时只删发布那天的草稿，不动当前框。
+    func handlePublishSuccess(dayKey: String?, accountId: Int?, publishedFingerprint: BearyInlineComposerPublishGate.Fingerprint) {
+        // 发布在途换了号：只删发布账号那天的草稿，不碰当前账号的框与草稿。
+        if accountId != draftAccountId {
+            if let dayKey = dayKey, let accountId = accountId {
+                Self.removePersistedDraft(dayKey: dayKey, accountId: accountId)
+            }
+            return
+        }
+        if dayKey == selectedDayKey {
+            if BearyInlineComposerPublishGate.shouldClearComposer(
+                current: currentFingerprint, published: publishedFingerprint) {
+                reset()
+            }
+            return
+        }
+        guard let dayKey = dayKey else { return }
+        ensureDraftsLoaded()
+        draftsByDay.removeValue(forKey: dayKey)
+        persistDrafts()
     }
 
     private func parsedSelectedDay() -> (year: Int, month: Int, day: Int)? {
@@ -321,6 +462,8 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
         let text = textView.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let draft = BearyInlineComposerDraft(
             text: text,
+            dayKey: selectedDayKey,
+            accountId: draftAccountId,
             clientReq: publishGate.clientReq(for: currentFingerprint) { BearyDraftStore.newClientReq() },
             images: imageItems.map { BearyPublishImage(localFile: $0.localFile, serverKey: nil, liveVideoKey: nil, liveVideoFile: nil, liveVideoData: nil) },
             imageLocalFiles: imageItems.map { $0.localFile },
@@ -343,6 +486,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     func reset() {
         publishGate.clearPendingClientReq()
         textView.text = ""
+        saveCurrentDraft()
         imageItems = []
         gifKeys = []
         selectedLocation = nil
@@ -386,6 +530,8 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     }
 
     func textViewDidChange(_ textView: UITextView) {
+        // opt-A11：每改一字即落盘当前日草稿，杀进程不丢。
+        saveCurrentDraft()
         updatePlaceholder()
         updatePublishButton()
         updateTextViewHeight()

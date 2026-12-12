@@ -35,6 +35,20 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         guard !isReloading else { return }
         isReloading = true
         let accountId = Self.currentAccountId()
+        // opt-A9：账号变了（登出／换号／游客登录）先复位筛选与展开态，
+        // 不让旧账号的手动筛选套到新账号首屏（可能直接空交集）；旧列表
+        // 一并清掉，聚合回包前不露上一个账号的日记。
+        if let lastAccountId = lastAccountId, lastAccountId != accountId {
+            selectedWeather = nil
+            selectedSeason = nil
+            hasManualSelection = false
+            showingAll = false
+            data = nil
+            emptyContainer.isHidden = true
+            tableView.isHidden = false
+            tableView.reloadData()
+        }
+        lastAccountId = accountId
         workQueue.async { [weak self] in
             let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
             let aggregated = Self.aggregate(entries: entries)
@@ -121,6 +135,8 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     private var showingAll = false
     private var isReloading = false
     private var todayWeatherKey: String?
+    /// 上次聚合的账号（opt-A9 复位判定）；首次为 nil，不触发复位。
+    private var lastAccountId: Int?
 
     private static func currentAccountId() -> Int {
         SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
