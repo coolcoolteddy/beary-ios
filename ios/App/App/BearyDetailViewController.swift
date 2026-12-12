@@ -70,9 +70,17 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let titleGIFOverlay = BearyInlineGIFOverlay()
     let bodyMoodOverlay = BearyInlineMoodOverlay()
     let titleMoodOverlay = BearyInlineMoodOverlay()
+    /// 游客本地篇：未登录时写在本地 -1 桶的篇（authorId == localAccountId）。
+    /// 这篇就在本机、归本机游客所有，操作入口按本人给；登录后看 -1 篇
+    /// 不算（各本地 store 按当前账号分桶，混写会串桶，等登录合并片）。
+    var isGuestLocalEntry: Bool {
+        entry.authorId == SessionManager.localAccountId && !SessionManager.shared.isLoggedIn
+    }
+
     /// 作者身份不快照：登录后按当前账号重算（本人篇的 ⋯ 菜单、
-    /// 私密自互动才跟得上新身份）。
+    /// 私密自互动才跟得上新身份）。游客本地篇同为本人（见上）。
     var isAuthor: Bool {
+        if isGuestLocalEntry { return true }
         if let authorId = entry.authorId {
             let viewerId = SessionManager.shared.currentUser?.id
             return viewerId != nil && authorId == viewerId

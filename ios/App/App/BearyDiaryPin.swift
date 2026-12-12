@@ -31,14 +31,15 @@ enum BearyDiaryPin {
     /// 旧号分桶保留、切回即恢复。
     private static var pinnedEntryIdsByUserId: [Int: Set<String>] = [:]
 
-    /// 当前登录账号的置顶记忆；未登录时读空集、写丢弃。
+    /// 当前账号的置顶记忆：登录走用户 id，游客走本地 -1 桶（与收藏/
+    /// 上锁同口径）；两桶互不串，登录后读的是账号桶、游客桶原样保留。
     static var currentPinnedEntryIds: Set<String> {
         get {
-            guard let userId = SessionManager.shared.currentUser?.id else { return [] }
+            let userId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
             return pinnedEntryIdsByUserId[userId] ?? []
         }
         set {
-            guard let userId = SessionManager.shared.currentUser?.id else { return }
+            let userId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
             if newValue.isEmpty {
                 pinnedEntryIdsByUserId.removeValue(forKey: userId)
             } else {
@@ -75,9 +76,13 @@ enum BearyDiaryPin {
         currentPinnedEntryIds = ids
     }
 
-    /// 本人判定（isMine 或 authorId == 当前登录用户）。
+    /// 本人判定（isMine 或 authorId == 当前登录用户；游客本地篇
+    /// authorId == -1 且未登录同为本人，与详情页 isAuthor 同口径）。
     static func isOwn(_ entry: Entry) -> Bool {
-        entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id)
+        if entry.authorId == SessionManager.localAccountId && SessionManager.shared.currentUser == nil {
+            return true
+        }
+        return entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id)
     }
 
     /// 除目标篇外已知的置顶篇 id 集合：本页列表里的置顶篇＋共享记忆，并集去重。

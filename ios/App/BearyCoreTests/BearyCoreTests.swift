@@ -1166,15 +1166,23 @@ final class BearyDiaryPinAccountTests: XCTestCase {
         XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
     }
 
-    func testPinMemoryNotReadOrWrittenWhileLoggedOut() throws {
-        defer { try? clearPin(for: 1); SessionManager.shared.currentUser = nil }
+    func testPinMemoryGuestBucketIsolatedFromAccount() throws {
+        // 游客置顶记忆走本地 -1 桶（与收藏/上锁同口径）：游客写的不进
+        // 账号桶，账号的也不进游客桶；切回游客桶原样还在。
+        defer {
+            try? clearPin(for: 1)
+            SessionManager.shared.currentUser = nil
+            BearyDiaryPin.currentPinnedEntryIds = []
+        }
         try setUser(1)
         BearyDiaryPin.currentPinnedEntryIds = ["b_pinA"]
         SessionManager.shared.currentUser = nil
         XCTAssertTrue(BearyDiaryPin.currentPinnedEntryIds.isEmpty)
-        BearyDiaryPin.currentPinnedEntryIds = ["b_nope"]
+        BearyDiaryPin.currentPinnedEntryIds = ["b_guest"]
         try setUser(1)
         XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
+        SessionManager.shared.currentUser = nil
+        XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_guest"])
     }
 
     func testUnpinClearsOnlyCurrentAccount() throws {
