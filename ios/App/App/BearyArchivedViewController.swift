@@ -30,6 +30,8 @@ final class BearyArchivedViewController: UIViewController {
 
     private var archivedEntries: [Entry] = []
     private var archivedLoading = false
+    /// 本地读盘失败（文件在却读不出来）：显失败态＋重试，不冒充真空。
+    private var archivedLoadFailed = false
     private var unarchiveBusyIds: Set<String> = []
     private var unarchiveButtons: [(button: UIButton, entry: Entry)] = []
     private var rowViewsByIdentifier: [String: UIView] = [:]
@@ -47,6 +49,7 @@ final class BearyArchivedViewController: UIViewController {
     private let closeButton = BearyHit44Button(type: .custom)
     private let listStack = UIStackView()
     private let emptyStateView = BearyStateView()
+    private let failureStateView = BearyStateView()
     private let emptyTopSpacer = UIView()
 
     // MARK: - 生命周期
@@ -136,6 +139,10 @@ final class BearyArchivedViewController: UIViewController {
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
         emptyStateView.configure(kind: .empty, title: NSLocalizedString("archived.empty.title", comment: ""), subtitle: nil, iconName: "icon_archive", actionTitle: nil)
         emptyStateView.isHidden = true
+        // 失败态照回收站现行样式：.error＋icon_cloud_off＋带刷新图标的重试钮。
+        failureStateView.translatesAutoresizingMaskIntoConstraints = false
+        failureStateView.configure(kind: .error, title: NSLocalizedString("local.load_failed.title", comment: ""), subtitle: NSLocalizedString("local.load_failed.subtitle", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.loadArchived() })
+        failureStateView.isHidden = true
 
         view.addSubview(scrollView)
         scrollView.addSubview(contentWrap)
@@ -153,6 +160,7 @@ final class BearyArchivedViewController: UIViewController {
         emptyTopSpacer.isHidden = true
         contentStack.addArrangedSubview(emptyTopSpacer)
         contentStack.addArrangedSubview(emptyStateView)
+        contentStack.addArrangedSubview(failureStateView)
         contentStack.setCustomSpacing(BearySpace.xs, after: headerRow)
         contentStack.setCustomSpacing(BearySpace.sm, after: listStack)
     }
@@ -215,19 +223,23 @@ final class BearyArchivedViewController: UIViewController {
             ?? (SessionManager.shared.hasPriorSession ? nil : SessionManager.localAccountId)
         guard let accountId = accountId else {
             archivedEntries = []
+            archivedLoadFailed = false
             renderList()
             return
         }
         archivedLoading = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
+            let loaded = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
                 ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
-                ?? []
-            let archived = all.filter { $0.isArchived }
+            // 双 nil 且盘上有文件却读不出来是失败，不与真空（从未同步）混同。
+            let loadFailed = loaded == nil
+                && BearyEntrySyncStore.hasUnreadableLocalArchive(accountId: accountId, includeMissingMarker: true)
+            let archived = (loaded ?? []).filter { $0.isArchived }
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.archivedLoading = false
                 self.archivedEntries = archived
+                self.archivedLoadFailed = loadFailed
                 self.renderList()
             }
         }
@@ -247,7 +259,8 @@ final class BearyArchivedViewController: UIViewController {
         }
         let hasItems = !archivedEntries.isEmpty
         listStack.isHidden = !hasItems
-        emptyStateView.isHidden = hasItems
+        emptyStateView.isHidden = hasItems || archivedLoadFailed
+        failureStateView.isHidden = hasItems || archivedLoadFailed == false
         emptyTopSpacer.isHidden = hasItems
     }
 
@@ -431,7 +444,8 @@ final class BearyArchivedViewController: UIViewController {
         unarchiveButtons.removeAll { $0.entry.id == entryId }
         let hasItems = !archivedEntries.isEmpty
         listStack.isHidden = !hasItems
-        emptyStateView.isHidden = hasItems
+        emptyStateView.isHidden = hasItems || archivedLoadFailed
+        failureStateView.isHidden = hasItems || archivedLoadFailed == false
         emptyTopSpacer.isHidden = hasItems
     }
 
