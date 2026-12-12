@@ -330,6 +330,47 @@ final class BearyCalendarDayButton: UIButton {
 /// 手势由卡片挂在 label 上，不在本类里。
 final class BearyCalendarTitleNumberLabel: UILabel {
     var onStep: ((Int) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        // 读屏：年月把手是可调元素，上下滑动增减（与长按拖动同向：
+        // 下 +1、上 -1 的拖动口径在读屏侧对应 increment +1）。
+        isAccessibilityElement = true
+        accessibilityTraits = .adjustable
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    override func accessibilityIncrement() {
+        onStep?(1)
+    }
+
+    override func accessibilityDecrement() {
+        onStep?(-1)
+    }
+
+    /// 读屏焦点框扩到 44pt 高（与下方 point(inside:) 热区同口径，
+    /// 只动无障碍框、不动视觉与布局）。
+    override var accessibilityFrame: CGRect {
+        get {
+            let frame = super.accessibilityFrame
+            let minHitHeight: CGFloat = 44
+            guard frame.height > 0, frame.height < minHitHeight else { return frame }
+            return frame.insetBy(dx: 0, dy: -(minHitHeight - frame.height) / 2)
+        }
+        set { super.accessibilityFrame = newValue }
+    }
+
+    /// 热区扩到至少 44pt 高（视觉不动）：数字字高远小于 44，上下各补
+    /// 到 44；横向只各扩 BearySpace.xs，避免抢相邻后缀字与另一把手的
+    /// 点按（标题栈间距仅 2pt，横向扩多了两把手热区会重叠误触）。
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let minHitHeight: CGFloat = 44
+        let verticalInset = min(0, (bounds.height - minHitHeight) / 2)
+        return bounds.insetBy(dx: -BearySpace.xs, dy: verticalInset).contains(point)
+    }
     /// 聚焦/亮起态：橙字；平时墨字。长按 0.4 秒亮起与点按聚焦共用本态。
     var isTitleFocused: Bool = false {
         didSet {
@@ -466,12 +507,15 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         yearSuffixLabel.adjustsFontForContentSizeCategory = true
         yearSuffixLabel.textColor = BearyColors.ink
         yearSuffixLabel.text = NSLocalizedString("timeline.title.year_suffix", comment: "")
+        // 后缀字已并入把手的读屏名（「2026 年」），单独朗读是噪音。
+        yearSuffixLabel.isAccessibilityElement = false
         let monthSuffixLabel = UILabel()
         monthSuffixLabel.translatesAutoresizingMaskIntoConstraints = false
         monthSuffixLabel.font = BearyDynamicType.cardTitleFont()
         monthSuffixLabel.adjustsFontForContentSizeCategory = true
         monthSuffixLabel.textColor = BearyColors.ink
         monthSuffixLabel.text = NSLocalizedString("timeline.title.month_suffix", comment: "")
+        monthSuffixLabel.isAccessibilityElement = false
         titleTextStack.translatesAutoresizingMaskIntoConstraints = false
         titleTextStack.axis = .horizontal
         titleTextStack.alignment = .center
@@ -561,6 +605,9 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         // veryShortWeekdaySymbols 本就是周日起排，按 firstWeekday 旋转；
         // 取不到 7 个符号时回落中文周一起始（不裸奔）。
         let weekdayRow = UIStackView()
+        // 星期头行只是视觉参照：日期格已有完整日期文案，单字逐个朗读
+        // 是噪音，整行排除无障碍元素。
+        weekdayRow.accessibilityElementsHidden = true
         weekdayRow.translatesAutoresizingMaskIntoConstraints = false
         weekdayRow.axis = .horizontal
         weekdayRow.distribution = .fillEqually
@@ -575,6 +622,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             label.adjustsFontForContentSizeCategory = true
             label.textColor = BearyColors.gray
             label.textAlignment = .center
+            label.isAccessibilityElement = false
             weekdayRow.addArrangedSubview(label)
         }
 
@@ -670,6 +718,10 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         monthNumberLabel.text = monthText
         yearNumberLabel.accessibilityLabel = String(format: NSLocalizedString("timeline.handle.year_accessibility", comment: ""), year)
         monthNumberLabel.accessibilityLabel = String(format: NSLocalizedString("timeline.handle.month_accessibility", comment: ""), month)
+        // adjustable 元素靠 value 播报当前值：增减后标题重设值时同步，
+        // 读屏滑动调整后能听到新年月。
+        yearNumberLabel.accessibilityValue = yearText
+        monthNumberLabel.accessibilityValue = monthText
         titleChangedSinceSet = true
     }
 

@@ -378,8 +378,8 @@ class BearyProfileViewController: UIViewController {
     let thisDayBodyGIFOverlay = BearyInlineGIFOverlay()
     let randomTitleGIFOverlay = BearyInlineGIFOverlay()
     let randomBodyGIFOverlay = BearyInlineGIFOverlay()
-    let thisDayContentStack: UIStackView = {
-        let stackValue = UIStackView()
+    let thisDayContentStack: BearyAccessibleContentStackView = {
+        let stackValue = BearyAccessibleContentStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .vertical
         stackValue.spacing = 6
@@ -656,8 +656,8 @@ class BearyProfileViewController: UIViewController {
     let randomMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
     let randomTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
     let randomBodyLabel = BearyProfilePersonalModulesCard.bodyLabel()
-    let randomContentStack: UIStackView = {
-        let stackValue = UIStackView()
+    let randomContentStack: BearyAccessibleContentStackView = {
+        let stackValue = BearyAccessibleContentStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .vertical
         stackValue.spacing = 6

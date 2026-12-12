@@ -151,9 +151,12 @@ extension BearyProfileViewController {
             thisDayMetaLabel.isHidden = true
             thisDayTitleLabel.isHidden = true
             thisDayBodyLabel.isHidden = false
+            // 空态无主显篇：内容栈不是按钮，只报空态文案。
+            thisDayContentStack.accessibilityTraits = .staticText
             thisDayBodyLabel.textAlignment = .center
             thisDayBodyLabel.textColor = BearyColors.gray
             thisDayBodyLabel.text = "往年今天还没有日记。"
+            thisDayContentStack.accessibilityLabel = thisDayBodyLabel.text
             // 空态无主显篇：标签行藏起，不留旧篇标签。
             refreshModuleTagsRow(scrollView: thisDayTagsScrollView, stack: thisDayTagsStack, heightConstraint: thisDayTagsHeightConstraint, tags: nil)
             // 语料到齐：展开态列出已检查过的往年，各标「这一年没有」。
@@ -195,6 +198,10 @@ extension BearyProfileViewController {
         }
         let body = personalExcerptAttributed(entry: main, limit: 120, font: thisDayBodyLabel.font)
         thisDayBodyLabel.attributedText = body
+        // 读屏整组名称：卡名＋日期＋标题＋正文摘要（空标题/空正文不拼
+        // 空段）；整组已是按钮元素，三行 label 不再单独朗读。
+        thisDayContentStack.accessibilityTraits = .button
+        thisDayContentStack.accessibilityLabel = String(format: NSLocalizedString("profile.this_day.accessibility_label", comment: ""), [meta, thisDayTitle, body.string].filter { $0.isEmpty == false }.joined(separator: "，"))
         thisDayBodyLabel.isHidden = body.length == 0
         thisDayBodyGIFOverlay.attach(to: thisDayBodyLabel, gifKeys: main.images ?? [])
         refreshModuleTagsRow(scrollView: thisDayTagsScrollView, stack: thisDayTagsStack, heightConstraint: thisDayTagsHeightConstraint, tags: main.tags)

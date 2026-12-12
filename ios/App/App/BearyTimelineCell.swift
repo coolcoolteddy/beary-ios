@@ -62,6 +62,47 @@ private final class BearyTimelineTagsScrollView: UIScrollView {
     }
 }
 
+/// 时间线图片条单图（读屏）：整图即一个按钮元素，报第几张共几张，
+/// 双击进灯箱（与点按手势同路 onTapImages）。加载失败时重试钮在图内
+/// 居中亮起——整图已是无障碍元素、子钮不单独进读屏树，故失败态并入
+/// 本元素：名称带加载失败、双击改为重试，与九宫格失败格同口径。
+private final class BearyTimelineThumbImageView: UIImageView {
+    var onAccessibilityActivate: (() -> Void)?
+    weak var retryButton: UIButton?
+    private var baseAccessibilityLabel: String?
+    private var baseAccessibilityHint: String?
+
+    private var showsRetry: Bool {
+        guard let retryButton = retryButton else { return false }
+        return retryButton.isHidden == false
+    }
+
+    override var accessibilityLabel: String? {
+        get {
+            guard let base = baseAccessibilityLabel else { return nil }
+            return showsRetry ? base + NSLocalizedString("diary.image.accessibility_failed_suffix", comment: "") : base
+        }
+        set { baseAccessibilityLabel = newValue }
+    }
+
+    override var accessibilityHint: String? {
+        get {
+            showsRetry ? NSLocalizedString("diary.image.accessibility_hint_retry", comment: "") : baseAccessibilityHint
+        }
+        set { baseAccessibilityHint = newValue }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        if showsRetry, let retryButton = retryButton {
+            retryButton.sendActions(for: .touchUpInside)
+            return true
+        }
+        guard let onAccessibilityActivate = onAccessibilityActivate else { return false }
+        onAccessibilityActivate()
+        return true
+    }
+}
+
 final class BearyTimelineCell: UITableViewCell {
     static let reuseIdentifier = "BearyTimelineCell"
 
@@ -1008,7 +1049,7 @@ final class BearyTimelineCell: UITableViewCell {
         cardStackReference?.setCustomSpacing((useGrid || imageKeys.isEmpty) ? 0 : (useCarousel ? BearyImageCarousel.dotsTopSpacing : 12), after: thumbsScrollView)
         cardStackReference?.setCustomSpacing(BearySpace.md, after: carouselDotsView)
         for (thumbIndex, key) in (useGrid ? [] : imageKeys).enumerated() {
-            let imageView = UIImageView()
+            let imageView = BearyTimelineThumbImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false
             imageView.contentMode = .scaleAspectFill
             imageView.clipsToBounds = true
@@ -1020,6 +1061,16 @@ final class BearyTimelineCell: UITableViewCell {
             imageView.isUserInteractionEnabled = true
             imageView.tag = thumbIndex
             imageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(didTapThumb(_:))))
+            // 读屏：整图按钮元素（第几张共几张），双击与点按同路进灯箱；
+            // 下标与总数在 configure 时定格，复用重建不残留。
+            imageView.isAccessibilityElement = true
+            imageView.accessibilityTraits = .button
+            imageView.accessibilityLabel = String(format: NSLocalizedString("diary.image.accessibility_label_total", comment: ""), thumbIndex + 1, imageKeys.count)
+            imageView.accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
+            imageView.onAccessibilityActivate = { [weak self, weak imageView] in
+                guard let self = self, let imageView = imageView else { return }
+                self.openThumb(at: imageView.tag, sourceView: imageView)
+            }
             thumbsStack.addArrangedSubview(imageView)
             // 216 图片条：宽按原图宽高比定（广场 bearyStripWidth 同口径），高固定 216；
             // 轮播档槽宽＝条宽（未落位先按条宽估，layoutSubviews 里同步）。
@@ -1036,6 +1087,7 @@ final class BearyTimelineCell: UITableViewCell {
             // 审计 P2-14：主图条补广场同款失败重试钮（居中 28pt 圆盘，失败时亮；
             // 复用时 imageView 连同重试钮一并移除，无残留）。
             let thumbRetry = bearyFeedRetryButton(target: self, action: #selector(timelineThumbRetryTapped(_:)))
+            imageView.retryButton = thumbRetry
             imageView.addSubview(thumbRetry)
             NSLayoutConstraint.activate([
                 thumbRetry.centerXAnchor.constraint(equalTo: imageView.centerXAnchor),
@@ -1131,12 +1183,18 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     @objc private func didTapThumb(_ sender: UITapGestureRecognizer) {
+        guard let sourceView = sender.view as? UIImageView else { return }
+        openThumb(at: sourceView.tag, sourceView: sourceView)
+    }
+
+    /// 图片条打开灯箱（点按手势与读屏双击共用同一路）：下标取自
+    /// imageView.tag，keys 从 currentEntry 按 configure 同一过滤口径
+    /// （去空、去内联图）重算，复用后不残留跨条目回调。
+    private func openThumb(at index: Int, sourceView: UIImageView) {
         guard let entry = currentEntry else { return }
-        // 与缩略图条同口径过滤（内联图不进图条，index 才对得上）。
         let keys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
-        let index = sender.view?.tag ?? 0
         guard index >= 0 && index < keys.count else { return }
-        onTapImages?(keys, index, sender.view.map { $0.convert($0.bounds, to: nil) }, (sender.view as? UIImageView)?.image)
+        onTapImages?(keys, index, sourceView.convert(sourceView.bounds, to: nil), sourceView.image)
     }
 
     @objc private func moreTapped() {

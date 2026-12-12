@@ -157,6 +157,9 @@ extension BearyProfileViewController {
         }
         let body = personalExcerptAttributed(entry: entry, limit: 120, font: randomBodyLabel.font)
         randomBodyLabel.attributedText = body
+        // 读屏整组名称：卡名＋日期＋标题＋正文摘要（同那年今日口径）。
+        randomContentStack.accessibilityTraits = .button
+        randomContentStack.accessibilityLabel = String(format: NSLocalizedString("profile.random.accessibility_label", comment: ""), [meta, randomTitle, body.string].filter { $0.isEmpty == false }.joined(separator: "，"))
         randomBodyLabel.isHidden = body.length == 0
         randomBodyGIFOverlay.attach(to: randomBodyLabel, gifKeys: entry.images ?? [])
         refreshModuleTagsRow(scrollView: randomTagsScrollView, stack: randomTagsStack, heightConstraint: randomTagsHeightConstraint, tags: entry.tags)

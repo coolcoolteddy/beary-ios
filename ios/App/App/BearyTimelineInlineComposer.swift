@@ -171,6 +171,9 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
         placeholderLabel.adjustsFontForContentSizeCategory = true
         placeholderLabel.textColor = BearyColors.gray
         placeholderLabel.isUserInteractionEnabled = false
+        // 占位文字并入输入框的读屏提示（见 updatePlaceholder），不单独朗读。
+        placeholderLabel.isAccessibilityElement = false
+        textView.accessibilityLabel = NSLocalizedString("timeline.composer.accessibility_label", comment: "")
         boxView.translatesAutoresizingMaskIntoConstraints = false
         boxView.addSubview(focusedBackgroundView)
         boxView.addSubview(dashedBorderView)
@@ -418,6 +421,18 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
             placeholderLabel.text = NSLocalizedString("timeline.composer.placeholder_empty_day", comment: "")
         }
         placeholderLabel.isHidden = !textView.text.isEmpty
+        // 读屏：输入框恒有名（写一笔）；提示随状态走——未来日说明锁住
+        // 的原因、游客说明保存在本机、其余用当前占位语。未来日同时标
+        // notEnabled，读屏能听出这天写不了（isEditable=false 本身不播报）。
+        if isFutureDay {
+            textView.accessibilityHint = placeholderLabel.text
+            textView.accessibilityTraits.insert(.notEnabled)
+        } else {
+            textView.accessibilityTraits.remove(.notEnabled)
+            textView.accessibilityHint = Self.currentDraftAccountId() == -1
+                ? NSLocalizedString("timeline.composer.accessibility_hint_guest", comment: "")
+                : placeholderLabel.text
+        }
     }
 
     // MARK: - 发布

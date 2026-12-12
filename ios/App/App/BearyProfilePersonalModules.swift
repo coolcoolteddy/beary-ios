@@ -1341,6 +1341,21 @@ final class BearyYearReviewViewController: UIViewController {
 // 调用方（ProfileVC）只负责把卡片排进 modulesStack 并按显隐开关 isHidden；
 // 卡片自身不决定可见性（可见性由语料口径定，见 renderModules）。
 
+/// 模块卡内容栈（读屏）：整栈合成一个按钮元素（日期＋标题＋正文摘要
+/// 进一个名称，见各 render 赋值），双击与点按手势同路进详情；栈外
+/// 的标签行/展开钮/换一篇钮不在本元素内，照常单独可达。无主显篇
+/// （空态）时调用方把 traits 切回 staticText，handler 内亦守空。
+final class BearyAccessibleContentStackView: UIStackView {
+    var accessibilityActivateHandler: (() -> Bool)?
+
+    override func accessibilityActivate() -> Bool {
+        if let handler = accessibilityActivateHandler {
+            return handler()
+        }
+        return super.accessibilityActivate()
+    }
+}
+
 final class BearyProfilePersonalModulesCard: UIView {
 
     /// 05：VoiceOver 激活回调（统计卡：等价于点按整卡进年度回顾，由调用方注入；

@@ -665,7 +665,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         weatherLabel.isHidden = weatherKeys.isEmpty
         weatherScroll.isHidden = weatherKeys.isEmpty
         rebuildPills(in: weatherStack, scroll: weatherScroll, heightConstraint: &weatherScrollHeight, items: weatherKeys.map { key in
-            (title: "\(Self.weatherPillName(for: key)) \(data.weatherCounts[key] ?? 0)", selected: selectedWeather == key, action: #selector(weatherPillTapped(_:)), tag: key)
+            (name: Self.weatherPillName(for: key), count: data.weatherCounts[key] ?? 0, selected: selectedWeather == key, action: #selector(weatherPillTapped(_:)), tag: key)
         })
 
         // 季节 pill 行：只显示有日记的季节。
@@ -673,7 +673,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         seasonLabel.isHidden = seasons.isEmpty
         seasonScroll.isHidden = seasons.isEmpty
         rebuildPills(in: seasonStack, scroll: seasonScroll, heightConstraint: &seasonScrollHeight, items: seasons.map { season in
-            (title: "\(Self.seasonPillName(for: season)) \(data.seasonCounts[season] ?? 0)", selected: selectedSeason == season, action: #selector(seasonPillTapped(_:)), tag: season.rawValue)
+            (name: Self.seasonPillName(for: season), count: data.seasonCounts[season] ?? 0, selected: selectedSeason == season, action: #selector(seasonPillTapped(_:)), tag: season.rawValue)
         })
 
         // “全部”展开后按钮原位变「收起」，点按收回默认篇数（polish-p1-12）；
@@ -687,33 +687,76 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         sizeHeaderToFit()
     }
 
-    private func rebuildPills(in stack: UIStackView, scroll: UIScrollView, heightConstraint: inout NSLayoutConstraint?, items: [(title: String, selected: Bool, action: Selector, tag: String)]) {
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        heightConstraint?.isActive = false
-        heightConstraint = nil
+    /// pill 行更新（复用不重建）：按 tag 认领已有钮、原地更新标题与
+    /// 选中态，只移除消失的、新建新增的。每次渲染销毁重建会让读屏
+    /// 焦点掉回页首——点完一枚 pill 焦点必须留在原钮上。选中钮不在
+    /// 横滑可见区时滚入可见（默认选中的今天天气/当季可能排在屏外）。
+    private func rebuildPills(in stack: UIStackView, scroll: UIScrollView, heightConstraint: inout NSLayoutConstraint?, items: [(name: String, count: Int, selected: Bool, action: Selector, tag: String)]) {
+        var existingByTag: [String: UIButton] = [:]
+        for view in stack.arrangedSubviews {
+            if let button = view as? UIButton, let tag = button.accessibilityIdentifier {
+                existingByTag[tag] = button
+            }
+        }
         var firstButton: UIButton?
-        for item in items {
-            let button = UIButton(type: .system)
-            button.setTitle(item.title, for: .normal)
-            button.titleLabel?.font = BearyDynamicType.smallBodyFont()
-            button.titleLabel?.adjustsFontForContentSizeCategory = true
-            button.contentEdgeInsets = BearySpacing.chipInsets
-            button.layer.cornerRadius = 999
+        var selectedButton: UIButton?
+        for (index, item) in items.enumerated() {
+            let button: UIButton
+            if let existing = existingByTag.removeValue(forKey: item.tag) {
+                button = existing
+                // 顺序变化时挪位（insertArrangedSubview 对已在栈内的
+                // 视图即移动，不销毁，焦点不丢）。
+                if stack.arrangedSubviews.firstIndex(of: button) != index {
+                    stack.insertArrangedSubview(button, at: index)
+                }
+            } else {
+                button = UIButton(type: .system)
+                button.titleLabel?.font = BearyDynamicType.smallBodyFont()
+                button.titleLabel?.adjustsFontForContentSizeCategory = true
+                button.contentEdgeInsets = BearySpacing.chipInsets
+                button.layer.cornerRadius = 999
+                button.accessibilityIdentifier = item.tag
+                button.addTarget(self, action: item.action, for: .touchUpInside)
+                button.bearyAddPressFeedback()
+                stack.insertArrangedSubview(button, at: index)
+            }
+            button.setTitle(String(format: NSLocalizedString("memory.pill.title_format", comment: ""), item.name, item.count), for: .normal)
             button.backgroundColor = item.selected ? BearyColors.ink : BearyColors.surface1
             button.setTitleColor(item.selected ? BearyColors.bg : BearyColors.ink, for: .normal)
             button.accessibilityTraits = item.selected ? [.button, .selected] : .button
-            button.accessibilityIdentifier = item.tag
-            button.addTarget(self, action: item.action, for: .touchUpInside)
-            button.bearyAddPressFeedback()
-            stack.addArrangedSubview(button)
+            button.accessibilityLabel = String(format: NSLocalizedString("memory.pill.accessibility_label", comment: ""), item.name, item.count)
             if firstButton == nil { firstButton = button }
+            if item.selected { selectedButton = button }
+        }
+        // 消失的 pill 才移除（其余原地保留，见上方复用口径）。
+        for (_, stale) in existingByTag {
+            stack.removeArrangedSubview(stale)
+            stale.removeFromSuperview()
         }
         // 滚动行高跟首个 pill 的内容高走（字号随 Dynamic Type 变化时不裁字）。
+        heightConstraint?.isActive = false
+        heightConstraint = nil
         if let first = firstButton {
             let constraint = scroll.heightAnchor.constraint(equalTo: first.heightAnchor)
             constraint.isActive = true
             heightConstraint = constraint
         }
+        // 选中钮滚入可见：布局落位后量帧，未全露才滚（不打断已可见时
+        // 用户自己的横滑位置）。
+        if let selectedButton = selectedButton {
+            scroll.layoutIfNeeded()
+            let visibleRect = CGRect(x: scroll.contentOffset.x, y: 0, width: scroll.bounds.width, height: scroll.bounds.height)
+            if scroll.bounds.width > 0, selectedButton.frame.width > 0, visibleRect.contains(selectedButton.frame) == false {
+                scroll.scrollRectToVisible(selectedButton.frame, animated: false)
+            }
+        }
+    }
+
+    /// pill 点按后播报筛选结果篇数（焦点留在原钮，只补一句结果，
+    /// 不发 screenChanged 抢焦点）。
+    private func announceFilterResult(name: String, selected: Bool) {
+        let key = selected ? "memory.filter.selected_announcement" : "memory.filter.deselected_announcement"
+        UIAccessibility.post(notification: .announcement, argument: String(format: NSLocalizedString(key, comment: ""), name, filteredTotalCount))
     }
 
     @objc private func weatherPillTapped(_ sender: UIButton) {
@@ -723,6 +766,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         // 再点已选中的 pill 即取消该天气筛选，回到只按季节看。
         selectedWeather = (selectedWeather == key) ? nil : key
         render()
+        announceFilterResult(name: Self.weatherPillName(for: key), selected: selectedWeather == key)
     }
 
     @objc private func seasonPillTapped(_ sender: UIButton) {
@@ -731,6 +775,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         showingAll = false
         selectedSeason = (selectedSeason == season) ? nil : season
         render()
+        announceFilterResult(name: Self.seasonPillName(for: season), selected: selectedSeason == season)
     }
 
     @objc private func showAllTapped() {
