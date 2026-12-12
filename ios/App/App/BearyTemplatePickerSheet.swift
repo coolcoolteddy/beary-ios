@@ -113,17 +113,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         contentStack.addArrangedSubview(titleContainer)
         contentStack.setCustomSpacing(BearySpace.md, after: titleContainer)
 
-        presetSectionLabel.font = BearyDynamicType.captionFont()
-        presetSectionLabel.textColor = BearyColors.gray
-        presetSectionLabel.text = NSLocalizedString("template.picker.preset_section", comment: "")
-        presetSectionContainer.addSubview(presetSectionLabel)
-        presetSectionLabel.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            presetSectionLabel.leadingAnchor.constraint(equalTo: presetSectionContainer.leadingAnchor, constant: BearySpace.lg),
-            presetSectionLabel.trailingAnchor.constraint(equalTo: presetSectionContainer.trailingAnchor, constant: -BearySpace.lg),
-            presetSectionLabel.topAnchor.constraint(equalTo: presetSectionContainer.topAnchor),
-            presetSectionLabel.bottomAnchor.constraint(equalTo: presetSectionContainer.bottomAnchor),
-        ])
+        configureSection(presetSectionLabel, in: presetSectionContainer, titleKey: "template.picker.preset_section")
         contentStack.addArrangedSubview(presetSectionContainer)
         contentStack.setCustomSpacing(BearySpace.sm, after: presetSectionContainer)
 
@@ -134,17 +124,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         }
         contentStack.setCustomSpacing(BearySpace.lg, after: presetStack)
 
-        customSectionLabel.font = BearyDynamicType.captionFont()
-        customSectionLabel.textColor = BearyColors.gray
-        customSectionLabel.text = NSLocalizedString("template.picker.custom_section", comment: "")
-        customSectionContainer.addSubview(customSectionLabel)
-        customSectionLabel.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            customSectionLabel.leadingAnchor.constraint(equalTo: customSectionContainer.leadingAnchor, constant: BearySpace.lg),
-            customSectionLabel.trailingAnchor.constraint(equalTo: customSectionContainer.trailingAnchor, constant: -BearySpace.lg),
-            customSectionLabel.topAnchor.constraint(equalTo: customSectionContainer.topAnchor),
-            customSectionLabel.bottomAnchor.constraint(equalTo: customSectionContainer.bottomAnchor),
-        ])
+        configureSection(customSectionLabel, in: customSectionContainer, titleKey: "template.picker.custom_section")
         contentStack.addArrangedSubview(customSectionContainer)
         contentStack.setCustomSpacing(BearySpace.sm, after: customSectionContainer)
 
@@ -158,6 +138,21 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         saveRow.addAction(UIAction { [weak self] _ in self?.didTapSaveAsTemplate() }, for: .touchUpInside)
         saveRow.bearyAddPressFeedback()
         contentStack.addArrangedSubview(saveRow)
+    }
+
+    // audit batch3 H: section header single path (unchanged values)
+    private func configureSection(_ label: UILabel, in container: UIView, titleKey: String) {
+        label.font = BearyDynamicType.captionFont()
+        label.textColor = BearyColors.gray
+        label.text = NSLocalizedString(titleKey, comment: "")
+        container.addSubview(label)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: BearySpace.lg),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -BearySpace.lg),
+            label.topAnchor.constraint(equalTo: container.topAnchor),
+            label.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
     }
 
     /// 标题／分区头包一层容器：label 左 16（行内图标左 16 同口径）。

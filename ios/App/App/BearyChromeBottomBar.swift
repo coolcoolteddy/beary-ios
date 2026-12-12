@@ -41,7 +41,7 @@ extension BearyChromeViewController {
             NSLayoutConstraint.activate([
                 overlay.widthAnchor.constraint(equalToConstant: 24),
                 overlay.heightAnchor.constraint(equalToConstant: 24),
-                overlay.centerXAnchor.constraint(equalTo: seg.leadingAnchor, constant: (CGFloat(index) + 0.5) * 96),
+                overlay.centerXAnchor.constraint(equalTo: seg.leadingAnchor, constant: (CGFloat(index) + 0.5) * BearyChromeMetrics.bottomSegmentWidth),
                 overlay.centerYAnchor.constraint(equalTo: seg.centerYAnchor),
             ])
             let mask = CALayer()

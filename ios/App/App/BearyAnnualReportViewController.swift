@@ -1478,7 +1478,7 @@ private final class DotGridView: UIView {
         layer.borderWidth = 1
         layer.borderColor = AnnualReportPalette.dotCardBorder.cgColor
         layer.cornerRadius = AnnualReportMetrics.dotCardRadius
-        layer.shadowColor = UIColor(red: 180 / 255, green: 120 / 255, blue: 60 / 255, alpha: 1).cgColor
+        layer.shadowColor = BearyShadow.annualCardShadowColor
         layer.shadowOpacity = 0.08
         layer.shadowRadius = 9
         layer.shadowOffset = CGSize(width: 0, height: 6)
@@ -2111,7 +2111,7 @@ private final class TapeView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = AnnualReportPalette.orangeLight.withAlphaComponent(0.55)
-        layer.shadowColor = UIColor(red: 180 / 255, green: 120 / 255, blue: 60 / 255, alpha: 1).cgColor
+        layer.shadowColor = BearyShadow.annualCardShadowColor
         layer.shadowOpacity = 0.14
         layer.shadowRadius = 2.5
         layer.shadowOffset = CGSize(width: 0, height: 2)
@@ -2891,7 +2891,7 @@ private extension BearyAnnualReportViewController {
         card.layer.borderWidth = 1
         card.layer.borderColor = AnnualReportPalette.cardBorder.cgColor
         card.layer.cornerRadius = AnnualReportMetrics.bookCardRadius
-        card.layer.shadowColor = UIColor(red: 180 / 255, green: 120 / 255, blue: 60 / 255, alpha: 1).cgColor
+        card.layer.shadowColor = BearyShadow.annualCardShadowColor
         card.layer.shadowOpacity = 0.10
         card.layer.shadowRadius = 13
         card.layer.shadowOffset = CGSize(width: 0, height: 8)
@@ -3688,7 +3688,7 @@ private extension BearyAnnualReportViewController {
         card.layer.borderWidth = 1
         card.layer.borderColor = AnnualReportPalette.cardBorder.cgColor
         card.layer.cornerRadius = AnnualReportMetrics.bookCardRadius
-        card.layer.shadowColor = UIColor(red: 180 / 255, green: 120 / 255, blue: 60 / 255, alpha: 1).cgColor
+        card.layer.shadowColor = BearyShadow.annualCardShadowColor
         card.layer.shadowOpacity = 0.10
         card.layer.shadowRadius = 13
         card.layer.shadowOffset = CGSize(width: 0, height: 8)
@@ -3801,7 +3801,7 @@ private extension BearyAnnualReportViewController {
                 card.layer.borderWidth = 1
                 card.layer.borderColor = AnnualReportPalette.cardBorder.cgColor
                 card.layer.cornerRadius = AnnualReportMetrics.seasonCardRadius
-                card.layer.shadowColor = UIColor(red: 180 / 255, green: 120 / 255, blue: 60 / 255, alpha: 1).cgColor
+                card.layer.shadowColor = BearyShadow.annualCardShadowColor
                 card.layer.shadowOpacity = 0.08
                 card.layer.shadowRadius = 9
                 card.layer.shadowOffset = CGSize(width: 0, height: 6)
@@ -4065,7 +4065,7 @@ private extension BearyAnnualReportViewController {
         card.layer.borderWidth = 1
         card.layer.borderColor = AnnualReportPalette.cardBorder.cgColor
         card.layer.cornerRadius = AnnualReportMetrics.ticketRadius
-        card.layer.shadowColor = UIColor(red: 180 / 255, green: 120 / 255, blue: 60 / 255, alpha: 1).cgColor
+        card.layer.shadowColor = BearyShadow.annualCardShadowColor
         card.layer.shadowOpacity = 0.08
         card.layer.shadowRadius = 9
         card.layer.shadowOffset = CGSize(width: 0, height: 6)
@@ -4682,7 +4682,7 @@ private final class ChipView: UIView {
         layer.borderWidth = 1
         layer.borderColor = AnnualReportPalette.cardBorder.cgColor
         layer.cornerRadius = 999
-        layer.shadowColor = UIColor(red: 180 / 255, green: 120 / 255, blue: 60 / 255, alpha: 1).cgColor
+        layer.shadowColor = BearyShadow.annualCardShadowColor
         layer.shadowOpacity = 0.10
         layer.shadowRadius = 4
         layer.shadowOffset = CGSize(width: 0, height: 3)

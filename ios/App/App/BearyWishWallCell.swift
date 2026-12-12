@@ -28,7 +28,7 @@ final class BearyWishWallCell: UITableViewCell {
     )
     private let resultLabel = UILabel()
     private let detailLabel = UILabel()
-    private let expandButton = UIButton(type: .system)
+    private let expandButton = BearyButton.inlineText()
     private let metaLabel = UILabel()
     private let upButton = BearyButton(style: .secondaryOutline(.regular))
     private let downButton = BearyButton(style: .secondaryOutline(.regular))
@@ -68,11 +68,6 @@ final class BearyWishWallCell: UITableViewCell {
         detailLabel.numberOfLines = Self.detailMaxLines
         cardView.addSubview(detailLabel)
 
-        expandButton.translatesAutoresizingMaskIntoConstraints = false
-        expandButton.titleLabel?.font = BearyDynamicType.secondarySemiboldFont()
-        expandButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        expandButton.setTitleColor(BearyColors.ink, for: .normal)
-        expandButton.contentHorizontalAlignment = .left
         expandButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height).isActive = true
         expandButton.addTarget(self, action: #selector(expandTapped), for: .touchUpInside)
         expandButton.bearyAddPressFeedback()

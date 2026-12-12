@@ -63,9 +63,10 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
     /// 键入 [mood:xxx]，编辑器内此前无任何处提示；本处只加一处 info 图标，
     /// 点按才出气泡，不加常驻说明文字。
     private let moodTipButton = BearyHit44Button(type: .system)
-    private let moodTipBubble = UIView()
-    private let moodTipLabel = UILabel()
-    private var moodTipHideTimer: Timer?
+    private let moodTipBubble = BearyTooltipView(
+        text: NSLocalizedString("moodpicker.tip.bubble.text", comment: ""),
+        accessibilityText: NSLocalizedString("moodpicker.tip.bubble.accessibility", comment: "")
+    )
     private var emoteCollectionView: UICollectionView?
     private var collectionHeightConstraint: NSLayoutConstraint?
     private var lastLayoutWidth: CGFloat = 0
@@ -128,22 +129,6 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
         moodTipButton.bearyAddPressFeedback()
         view.addSubview(moodTipButton)
 
-        moodTipBubble.translatesAutoresizingMaskIntoConstraints = false
-        moodTipBubble.backgroundColor = BearyColors.ink
-        moodTipBubble.layer.cornerRadius = BearyCorners.single
-        moodTipBubble.layer.masksToBounds = true
-        moodTipBubble.isHidden = true
-        moodTipLabel.translatesAutoresizingMaskIntoConstraints = false
-        moodTipLabel.text = NSLocalizedString("moodpicker.tip.bubble.text", comment: "")
-        moodTipLabel.font = BearyDynamicType.secondaryFont()
-        moodTipLabel.adjustsFontForContentSizeCategory = true
-        moodTipLabel.textColor = BearyColors.bg
-        moodTipLabel.numberOfLines = 0
-        moodTipLabel.isAccessibilityElement = true
-        moodTipLabel.accessibilityLabel = NSLocalizedString("moodpicker.tip.bubble.accessibility", comment: "")
-        moodTipBubble.addSubview(moodTipLabel)
-        let moodTipTap = UITapGestureRecognizer(target: self, action: #selector(hideMoodTip))
-        moodTipBubble.addGestureRecognizer(moodTipTap)
         view.addSubview(moodTipBubble)
 
         let layout = UICollectionViewFlowLayout()
@@ -181,10 +166,6 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
             moodTipBubble.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
             moodTipBubble.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -18),
 
-            moodTipLabel.topAnchor.constraint(equalTo: moodTipBubble.topAnchor, constant: 10),
-            moodTipLabel.bottomAnchor.constraint(equalTo: moodTipBubble.bottomAnchor, constant: -10),
-            moodTipLabel.leadingAnchor.constraint(equalTo: moodTipBubble.leadingAnchor, constant: 14),
-            moodTipLabel.trailingAnchor.constraint(equalTo: moodTipBubble.trailingAnchor, constant: -14),
 
             collection.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
             collection.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -247,26 +228,12 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
     /// 展示审计 G5-08：info 图标点按开关 tooltip 气泡；气泡 5 秒后自动收起，
     /// 点气泡本身也收起；sheet 关闭时清掉定时器。
     @objc private func moodTipTapped() {
-        if moodTipBubble.isHidden {
-            moodTipBubble.isHidden = false
-            moodTipHideTimer?.invalidate()
-            moodTipHideTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
-                self?.hideMoodTip()
-            }
-        } else {
-            hideMoodTip()
-        }
-    }
-
-    @objc private func hideMoodTip() {
-        moodTipHideTimer?.invalidate()
-        moodTipHideTimer = nil
-        moodTipBubble.isHidden = true
+        moodTipBubble.toggle()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        hideMoodTip()
+        moodTipBubble.hide()
     }
 
     /// VoiceOver 双指 scrub（无障碍退出手势）：走同一关闭路径。

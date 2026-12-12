@@ -37,6 +37,17 @@ enum BearyShadow {
     }
     /// 聚焦阴影（2026-11-07 微明度定版：聚焦态不再画蓝边，改走本档外阴影，
     /// 比 raised 强一档；与 applyRaised／applyHairline 同形）。
+    // audit batch3 H: welcome login-card shadow (unchanged values)
+    static func applyCard(to layer: CALayer) {
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.12
+        layer.shadowRadius = 40
+        layer.shadowOffset = CGSize(width: 0, height: 12)
+    }
+    // audit batch3 H: annual-report card shadow color (unchanged value)
+    static var annualCardShadowColor: CGColor {
+        UIColor(red: 180 / 255, green: 120 / 255, blue: 60 / 255, alpha: 1).cgColor
+    }
     static func applyFocused(to layer: CALayer) {
         layer.shadowColor = BearySheetChrome.shadowColor
         layer.shadowOpacity = 0.16
@@ -446,7 +457,7 @@ enum BearySheetDrag {
 }
 
 
-// MARK: - 液态玻璃（与 SceneDelegate.makeGlassView 同配方，勿另起 tint）
+// MARK: - 液态玻璃
 
 /// 玻璃适用范围 Token（视觉清单第 12 项）：系统材质（UIGlassEffect /
 /// systemMaterial 降级）只允许在栏与菜单区域使用——顶栏、底栏衬底、顶栏内
@@ -466,7 +477,6 @@ enum BearySheetDrag {
 /// 本 Token 为口径声明 + 调用点收敛，不拦编译；新增玻璃调用点须先对上本表。
 /// 玻璃配方唯一口径：iOS 26+ 为 UIGlassEffect，低版本降级系统毛玻璃；
 /// tint 只用两档：中性 bg 52%（与顶栏/底栏同款）、主操作橙（顶栏登录 pill 同款）。
-/// SceneDelegate.makeGlassView 与本 helper 同配方，调用点按需任选其一，不新增配方。
 /// 部署目标 iOS 15.0：分支内 #available 兜底，不抬部署目标，不引新依赖。
 /// 例外（Li 2026-11-02 批准）：登录底 sheet 弹窗（BearyLoginSheet）是最早一例，
 /// 用本配方中性玻璃（顶栏同款）；2026-11-25 起该口径扩至全部底部弹窗。
@@ -791,5 +801,65 @@ enum BearyCapsuleTextInput {
         placeholderLabel.text = placeholder
         placeholderLabel.isAccessibilityElement = false
         textView.addSubview(placeholderLabel)
+    }
+}
+
+// audit batch3 H: shared page dot (callers keep their spacing/current-state values)
+enum BearyDotIndicator {
+    static let dotSize: CGFloat = 6
+    static func makeDot(color: UIColor, clipsToBounds: Bool = false) -> UIView {
+        let dot = UIView()
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        dot.backgroundColor = color
+        dot.layer.cornerRadius = dotSize / 2
+        dot.clipsToBounds = clipsToBounds
+        NSLayoutConstraint.activate([
+            dot.widthAnchor.constraint(equalToConstant: dotSize),
+            dot.heightAnchor.constraint(equalToConstant: dotSize),
+        ])
+        return dot
+    }
+}
+
+// audit batch3 H: shared tooltip bubble (mood picker spec, unchanged values)
+final class BearyTooltipView: UIView {
+    let label = UILabel()
+    private var hideTimer: Timer?
+    init(text: String, accessibilityText: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = BearyColors.ink
+        layer.cornerRadius = BearyCorners.single
+        layer.masksToBounds = true
+        isHidden = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.text = text
+        label.font = BearyDynamicType.secondaryFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.bg
+        label.numberOfLines = 0
+        label.isAccessibilityElement = true
+        label.accessibilityLabel = accessibilityText
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.md + 2),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(BearySpace.md + 2)),
+        ])
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(hide)))
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func toggle() {
+        if isHidden {
+            isHidden = false
+            hideTimer?.invalidate()
+            hideTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in self?.hide() }
+        } else { hide() }
+    }
+    @objc func hide() {
+        hideTimer?.invalidate()
+        hideTimer = nil
+        isHidden = true
     }
 }

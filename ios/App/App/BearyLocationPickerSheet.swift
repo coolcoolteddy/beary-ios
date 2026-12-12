@@ -82,7 +82,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     private let currentPinView = UIImageView()
     private let currentNameLabel = UILabel()
     private let currentSublineLabel = UILabel()
-    private let currentClearButton = BearyHit44Button(type: .system)
+    private let currentClearButton = BearyButton.compactPlainClear()
     private let listAreaView = UIView()
     private let listTableView = UITableView(frame: .zero, style: .plain)
     private let emptyLabel = BearyEmptyLabel.make(font: BearyDynamicType.smallBodyFont())
@@ -190,9 +190,6 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         currentCard.addSubview(currentSublineLabel)
         // 卡上 × 是全面板唯一的取消入口（编辑器底部位置行上没有 ×）：
         // 只在已有选地点时显，点按即清除已选地点并收起面板。
-        currentClearButton.translatesAutoresizingMaskIntoConstraints = false
-        currentClearButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
-        currentClearButton.tintColor = BearyColors.gray
         currentClearButton.accessibilityLabel = "清除位置"
         currentClearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
         currentCard.addSubview(currentClearButton)

@@ -400,6 +400,7 @@ class BearyProfileViewController: UIViewController {
         let scrollValue = UIScrollView()
         scrollValue.translatesAutoresizingMaskIntoConstraints = false
         scrollValue.showsHorizontalScrollIndicator = false
+        scrollValue.scrollsToTop = false
         scrollValue.isHidden = true
         scrollValue.addSubview(thisDayTagsStack)
         NSLayoutConstraint.activate([
@@ -677,6 +678,7 @@ class BearyProfileViewController: UIViewController {
         let scrollValue = UIScrollView()
         scrollValue.translatesAutoresizingMaskIntoConstraints = false
         scrollValue.showsHorizontalScrollIndicator = false
+        scrollValue.scrollsToTop = false
         scrollValue.isHidden = true
         scrollValue.addSubview(randomTagsStack)
         NSLayoutConstraint.activate([
@@ -1054,6 +1056,7 @@ class BearyProfileViewController: UIViewController {
         scroll.showsHorizontalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.delaysContentTouches = false
+        scroll.scrollsToTop = false
         scroll.addSubview(moduleContentView)
         return scroll
     }()

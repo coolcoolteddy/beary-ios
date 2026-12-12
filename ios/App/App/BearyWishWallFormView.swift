@@ -112,16 +112,11 @@ final class BearyWishWallFormView: UIView {
         BearyFormField.configure(
             titleField,
             placeholder: NSLocalizedString("wishwall.wish_placeholder", comment: ""),
+            pointSize: 15,
+            returnKeyType: .next,
             delegate: self
         )
-        // 输入与占位走小号常规档 15（弹窗规范），覆盖工厂默认 16。
-        titleField.font = BearyDynamicType.smallBodyFont()
-        titleField.attributedPlaceholder = NSAttributedString(
-            string: NSLocalizedString("wishwall.wish_placeholder", comment: ""),
-            attributes: [.foregroundColor: BearyColors.gray, .font: BearyDynamicType.smallBodyFont()]
-        )
         titleField.accessibilityLabel = NSLocalizedString("wishwall.wish_label", comment: "")
-        titleField.returnKeyType = .next
         titleField.addTarget(self, action: #selector(titleChanged), for: .editingChanged)
         titleContainer.addSubview(titleField)
         NSLayoutConstraint.activate([

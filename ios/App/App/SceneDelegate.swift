@@ -457,12 +457,12 @@ final class BearyChromeViewController: UIViewController {
     /// （分段器坐标，nil = 无滑块／三段全描边，对应 noSegment）；落稳后与
     /// selectedSegmentIndex 的段中心一致。读屏 .selected 仍以
     /// selectedSegmentIndex 为准，不跟滑块走（见 BottomSegmentAccessibilityElement）。
-    var capsuleSliderX: CGFloat? = 48
+    var capsuleSliderX: CGFloat? = BearyChromeMetrics.bottomSegmentWidth / 2
     /// 自绘选中胶囊（见上）：位置与几何只由 capsuleSliderX 驱动，与填色遮罩
     /// 同一驱动值；nil = 尚未搭建。
     var bottomCapsuleView: UIView?
 
-    var capsuleAnimFromX: CGFloat = 48
+    var capsuleAnimFromX: CGFloat = BearyChromeMetrics.bottomSegmentWidth / 2
     var capsuleAnimTo: Int = 0
     var capsuleAnimStart: CFTimeInterval = 0
     var capsuleDisplayLink: CADisplayLink?
@@ -478,7 +478,7 @@ final class BearyChromeViewController: UIViewController {
     /// viewDidLayoutSubviews 按半高重算（旋转／分屏后 bounds 会变）。
     var composeFabButton: UIButton?
     /// 系统玻璃滑块半宽（见上，实测 93pt / 2）。系统指示器几何若变，只改这一处。
-    let capsuleHalfWidth: CGFloat = 46.5
+    let capsuleHalfWidth: CGFloat = BearyChromeMetrics.capsuleHalfWidth
     /// 底栏三段图标名（描边版／填色版一一对应，顺序：时间线、记忆、回顾）。
     /// 填色版是线条本身颜色的黑色剪影 template 图（tint 跟随主题：浅色黑、深色白），
     /// 外轮廓与描边版一致（回顾的四格图标无单独填色版，填色复用同一图；

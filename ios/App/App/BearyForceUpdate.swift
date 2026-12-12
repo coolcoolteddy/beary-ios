@@ -1,5 +1,36 @@
 import UIKit
 
+// audit batch3 H: notes title/body single path (alignment kept per sheet)
+enum BearySheetNotes {
+    static func install(titleLabel: UILabel, bodyLabel: UILabel, notes: BearyAnnouncement, in contentView: UIView, centered: Bool) {
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.text = notes.title
+        titleLabel.font = BearyDynamicType.smallActionFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        if centered { titleLabel.textAlignment = .center }
+        titleLabel.numberOfLines = 0
+        contentView.addSubview(titleLabel)
+        bodyLabel.translatesAutoresizingMaskIntoConstraints = false
+        bodyLabel.text = notes.content
+        bodyLabel.font = BearyDynamicType.smallBodyFont()
+        bodyLabel.adjustsFontForContentSizeCategory = true
+        bodyLabel.textColor = BearyColors.gray
+        if centered { bodyLabel.textAlignment = .center }
+        bodyLabel.numberOfLines = 0
+        contentView.addSubview(bodyLabel)
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
+            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.lg),
+            bodyLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.sm),
+            bodyLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
+            bodyLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.lg),
+            bodyLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+    }
+}
+
 // ===== 强制更新 / 柔性提醒 / 远程开关（2026-11-19）=====
 // 后端 GET /beary/api/app-announcements 响应带 config 对象：
 // { min_build, force_message, update_url, latest_build, disabled_features }。
@@ -228,33 +259,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
             notesContentView.translatesAutoresizingMaskIntoConstraints = false
             notesScrollView.addSubview(notesContentView)
 
-            notesTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-            notesTitleLabel.text = notes.title
-            notesTitleLabel.font = BearyDynamicType.smallActionFont()
-            notesTitleLabel.adjustsFontForContentSizeCategory = true
-            notesTitleLabel.textColor = BearyColors.ink
-            notesTitleLabel.textAlignment = .center
-            notesTitleLabel.numberOfLines = 0
-            notesContentView.addSubview(notesTitleLabel)
-
-            notesBodyLabel.translatesAutoresizingMaskIntoConstraints = false
-            notesBodyLabel.text = notes.content
-            notesBodyLabel.font = BearyDynamicType.smallBodyFont()
-            notesBodyLabel.adjustsFontForContentSizeCategory = true
-            notesBodyLabel.textColor = BearyColors.gray
-            notesBodyLabel.textAlignment = .center
-            notesBodyLabel.numberOfLines = 0
-            notesContentView.addSubview(notesBodyLabel)
-
-            NSLayoutConstraint.activate([
-                notesTitleLabel.topAnchor.constraint(equalTo: notesContentView.topAnchor),
-                notesTitleLabel.leadingAnchor.constraint(equalTo: notesContentView.leadingAnchor, constant: 16),
-                notesTitleLabel.trailingAnchor.constraint(equalTo: notesContentView.trailingAnchor, constant: -16),
-                notesBodyLabel.topAnchor.constraint(equalTo: notesTitleLabel.bottomAnchor, constant: 8),
-                notesBodyLabel.leadingAnchor.constraint(equalTo: notesContentView.leadingAnchor, constant: 16),
-                notesBodyLabel.trailingAnchor.constraint(equalTo: notesContentView.trailingAnchor, constant: -16),
-                notesBodyLabel.bottomAnchor.constraint(equalTo: notesContentView.bottomAnchor),
-            ])
+            BearySheetNotes.install(titleLabel: notesTitleLabel, bodyLabel: notesBodyLabel, notes: notes, in: notesContentView, centered: true)
         }
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
@@ -382,31 +387,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
             notesContentView.translatesAutoresizingMaskIntoConstraints = false
             notesScrollView.addSubview(notesContentView)
 
-            notesTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-            notesTitleLabel.text = notes.title
-            notesTitleLabel.font = BearyDynamicType.smallActionFont()
-            notesTitleLabel.adjustsFontForContentSizeCategory = true
-            notesTitleLabel.textColor = BearyColors.ink
-            notesTitleLabel.numberOfLines = 0
-            notesContentView.addSubview(notesTitleLabel)
-
-            notesBodyLabel.translatesAutoresizingMaskIntoConstraints = false
-            notesBodyLabel.text = notes.content
-            notesBodyLabel.font = BearyDynamicType.smallBodyFont()
-            notesBodyLabel.adjustsFontForContentSizeCategory = true
-            notesBodyLabel.textColor = BearyColors.gray
-            notesBodyLabel.numberOfLines = 0
-            notesContentView.addSubview(notesBodyLabel)
-
-            NSLayoutConstraint.activate([
-                notesTitleLabel.topAnchor.constraint(equalTo: notesContentView.topAnchor),
-                notesTitleLabel.leadingAnchor.constraint(equalTo: notesContentView.leadingAnchor, constant: 16),
-                notesTitleLabel.trailingAnchor.constraint(equalTo: notesContentView.trailingAnchor, constant: -16),
-                notesBodyLabel.topAnchor.constraint(equalTo: notesTitleLabel.bottomAnchor, constant: 8),
-                notesBodyLabel.leadingAnchor.constraint(equalTo: notesContentView.leadingAnchor, constant: 16),
-                notesBodyLabel.trailingAnchor.constraint(equalTo: notesContentView.trailingAnchor, constant: -16),
-                notesBodyLabel.bottomAnchor.constraint(equalTo: notesContentView.bottomAnchor),
-            ])
+            BearySheetNotes.install(titleLabel: notesTitleLabel, bodyLabel: notesBodyLabel, notes: notes, in: notesContentView, centered: false)
         }
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false

@@ -107,15 +107,7 @@ extension BearyEntryImageViewerViewController {
         // （每追加一页都会重建全部，隐藏视图的分配与布局纯属浪费）。
         if totalCount <= 20 {
             for _ in 0..<totalCount {
-                let dot = UIView()
-                dot.translatesAutoresizingMaskIntoConstraints = false
-                dot.backgroundColor = UIColor(white: 1, alpha: 0.35)
-                dot.layer.cornerRadius = 3 // beary-lint: allow
-                dot.clipsToBounds = true
-                NSLayoutConstraint.activate([
-                    dot.widthAnchor.constraint(equalToConstant: 6),
-                    dot.heightAnchor.constraint(equalToConstant: 6),
-                ])
+                let dot = BearyDotIndicator.makeDot(color: UIColor(white: 1, alpha: 0.35), clipsToBounds: true)
                 dotsStack.addArrangedSubview(dot)
                 dotViews.append(dot)
             }

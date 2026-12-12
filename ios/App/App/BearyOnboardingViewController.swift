@@ -198,11 +198,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
     /// 衬线字体（展示型大标题与卡内提示用，UIFontDescriptor.withDesign(.serif)，不装字体）。
     private func serifFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        let base = UIFont.systemFont(ofSize: size, weight: weight)
-        if let serifDescriptor = base.fontDescriptor.withDesign(.serif) {
-            return BearyDynamicType.scaledFont(for: UIFont(descriptor: serifDescriptor, size: size))
-        }
-        return BearyDynamicType.scaledFont(for: base)
+        BearyDynamicType.serifDesign(for: scaledFont(size: size, weight: weight))
     }
 
     /// 字距＋可选行高的属性文案（页码、副文案、主钮标题用）。
@@ -246,16 +242,11 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         dotsStack.isAccessibilityElement = true
         dotsStack.accessibilityLabel = String(format: NSLocalizedString("onboarding.a11y.page_of_total", comment: ""), 1, 3)
         for _ in 0..<3 {
-            let dot = UIView()
-            dot.translatesAutoresizingMaskIntoConstraints = false
-            dot.layer.cornerRadius = 3
-            dot.backgroundColor = BearyColors.line
+            let dot = BearyDotIndicator.makeDot(color: BearyColors.line)
             dotsStack.addArrangedSubview(dot)
             dotViews.append(dot)
-            let width = dot.widthAnchor.constraint(equalToConstant: 6)
-            width.isActive = true
-            dotWidthConstraints.append(width)
-            dot.heightAnchor.constraint(equalToConstant: 6).isActive = true
+            let width = dot.constraints.first { $0.firstAttribute == .width }
+            if let width = width { dotWidthConstraints.append(width) }
         }
 
         skipButton.translatesAutoresizingMaskIntoConstraints = false
