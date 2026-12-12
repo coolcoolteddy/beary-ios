@@ -974,8 +974,7 @@ extension BearyChromeViewController {
         }
         let vc = BearyLoginSheet.make()
         vc.onCancelled = { [weak self, weak vc] in
-            // 添加账号会话守卫：从添加/过期重登进来的取消，在此恢复原会话；
-            // 未登录直登时守卫未 arm、cancel 是空操作，原有取消行为不动。
+            // 取消登录：关登录页自身，不动当前会话。
             BearyLoginFinish.cancel(loginVC: vc)
         }
         vc.onLoggedIn = { [weak self, weak vc] referralText in

@@ -225,9 +225,7 @@ extension BearyChromeViewController {
         guard !(onboarding.presentedViewController is BearyWelcomeViewController) else { return }
         let vc = BearyLoginSheet.make()
         vc.onCancelled = { [weak vc] in
-            // 添加账号会话守卫：守卫只在添加/过期重登流程 arm，此处正常
-            // 是空操作；补上是防迂回路径下守卫仍 armed 时，后续
-            // 一次取消把新号恢复成旧号。
+            // 取消登录：只关登录页，露出引导页。
             BearyLoginFinish.cancel(loginVC: vc)
         }
         vc.onLoggedIn = { [weak self, weak vc, weak onboarding] referralText in
