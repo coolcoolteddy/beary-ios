@@ -20,7 +20,12 @@ final class BearyWishWallCell: UITableViewCell {
 
     private let cardView = UIView()
     private let titleLabel = UILabel()
-    private let donePill = BearyWishWallDonePill()
+    private let donePill = BearyStatusPill(
+        text: NSLocalizedString("wishwall.done", comment: ""),
+        style: .done,
+        textColor: BearyColors.deepOrangeText,
+        borderColor: BearyColors.orange
+    )
     private let resultLabel = UILabel()
     private let detailLabel = UILabel()
     private let expandButton = UIButton(type: .system)
@@ -262,33 +267,3 @@ final class BearyWishWallCell: UITableViewCell {
     @objc private func expandTapped() { onToggleExpand?() }
 }
 
-/// “已完成”小 pill：橙字＋橙边＋半高圆角（网页版橙色 pill 的 App 口径版）。
-private final class BearyWishWallDonePill: UIView {
-    private let label = UILabel()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        translatesAutoresizingMaskIntoConstraints = false
-        layer.borderWidth = 1
-        layer.bearyDynamicBorderColor = BearyColors.orange
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.captionSemiboldFont()
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = BearyColors.deepOrangeText
-        label.text = NSLocalizedString("wishwall.done", comment: "")
-        addSubview(label)
-        NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.xs),
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.sm),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.sm),
-            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.xs),
-        ])
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        layer.cornerRadius = bounds.height / 2
-    }
-}

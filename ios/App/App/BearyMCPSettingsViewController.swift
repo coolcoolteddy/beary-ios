@@ -79,12 +79,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         keyRows.append(bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.security.mcp_create", comment: ""), detail: createDetail), button: createButton))
         if let keys = keys {
             for item in keys {
-                let nameLabel = UILabel()
-                nameLabel.translatesAutoresizingMaskIntoConstraints = false
-                nameLabel.font = BearyDynamicType.smallBodyFont()
-                nameLabel.adjustsFontForContentSizeCategory = true
-                nameLabel.textColor = BearyColors.ink
-                nameLabel.numberOfLines = 0
+                let nameLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
                 nameLabel.text = item.name ?? NSLocalizedString("settings.security.mcp_title", comment: "")
                 var details: [String] = []
                 if let prefix = item.keyPrefix, !prefix.isEmpty {
@@ -102,12 +97,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 if item.revokedAt != nil {
                     details.append(NSLocalizedString("settings.security.mcp_revoked", comment: ""))
                 }
-                let detailLabel = UILabel()
-                detailLabel.translatesAutoresizingMaskIntoConstraints = false
-                detailLabel.font = BearyDynamicType.captionFont()
-                detailLabel.adjustsFontForContentSizeCategory = true
-                detailLabel.textColor = BearyColors.gray
-                detailLabel.numberOfLines = 0
+                let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
                 detailLabel.text = details.joined(separator: "\n")
                 let textStack = UIStackView(arrangedSubviews: [nameLabel, detailLabel])
                 textStack.axis = .vertical

@@ -199,7 +199,7 @@ class BearySettingsSubpageViewController: UIViewController {
         let viewWidth = view.bounds.width
         guard viewWidth > 0 else { return }
         let topBarWidth = BearyDesktop.isWide(viewWidth) ? 600 : viewWidth
-        let contentWidth = BearyDesktop.isWide(viewWidth) ? 600 : max(viewWidth - 32, 0)
+        let contentWidth = BearySettingsUI.columnWidth(forViewWidth: viewWidth)
         if subpageTopBarWidthConstraint?.constant != topBarWidth {
             subpageTopBarWidthConstraint?.constant = topBarWidth
         }
@@ -232,8 +232,8 @@ class BearySettingsSubpageViewController: UIViewController {
     /// 标签走共享入口（见 BearySettingsUI）；子页无 alignment 参数，默认左对齐。
     /// code-d：调用方直接传 BearyDynamicType 语义入口（已缩放），本工厂
     /// 只接 adjusts，不再包 scaledFont，避免双倍缩放。
-    func makeLabel(font: UIFont, color: UIColor, lines: Int = 1) -> UILabel {
-        BearySettingsUI.makeLabel(font: font, color: color, lines: lines)
+    func makeLabel(font: UIFont, color: UIColor, lines: Int = 1, lineBreakMode: NSLineBreakMode = .byCharWrapping) -> UILabel {
+        BearySettingsUI.makeLabel(font: font, color: color, lines: lines, lineBreakMode: lineBreakMode)
     }
 
     /// 分组标题走共享入口（见 BearySettingsUI）。
@@ -429,8 +429,8 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         let devLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         devLabel.text = BearyAccountText.deviceName(session: session)
         var lineParts: [UIView] = [devLabel]
-        // 状态 pill 同款几何（11/700、1pt 边、圆角 8、内边距 1/7），
-        // 文字与边框同色走 token：当前深绿（#1320 对比度）、已过期灰。
+        // 状态 pill 走 BearyStatusPill .device 档（11/700、1pt 边、
+        // 圆角 8、内边距 1/sm）；文字与边框同色走 token。
         let makeStatusPill: (String, UIColor) -> UIView = { text, color in
             BearySettingsUI.makeStatusPill(text: text, color: color)
         }

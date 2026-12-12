@@ -13,7 +13,7 @@ enum BearySettingsUI {
 
     // MARK: - 标签
 
-    static func makeLabel(font: UIFont, color: UIColor, lines: Int = 1, alignment: NSTextAlignment = .left) -> UILabel {
+    static func makeLabel(font: UIFont, color: UIColor, lines: Int = 1, alignment: NSTextAlignment = .left, lineBreakMode: NSLineBreakMode = .byWordWrapping) -> UILabel {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         // P1-7：设置页正文 / 辅助 / 分组标题一律走动态字体入口（默认字号下
@@ -25,7 +25,7 @@ enum BearySettingsUI {
         label.textColor = color
         label.numberOfLines = lines
         label.textAlignment = alignment
-        label.lineBreakMode = .byWordWrapping // polish-p2-1
+        label.lineBreakMode = lineBreakMode
         return label
     }
 
@@ -531,6 +531,73 @@ enum BearySettingsUI {
         return row
     }
 
+    // MARK: - 列宽与状态行（审查批3 G组 96/99/101/106/107）
+
+    /// 内容列宽唯一口径：宽屏（≥821）锁 600 居中，其余屏宽 −32。
+    /// 设置子页壳／导入两页／数据状态页原各抄一份公式，现统一取本值。
+    static func columnWidth(forViewWidth width: CGFloat) -> CGFloat {
+        BearyDesktop.isWide(width) ? 600 : max(width - 32, 0)
+    }
+
+    /// 分项状态行：标题 15 左、说明 14 灰右、间距 md、居中对齐。
+    /// LAN／WebDAV／数据状态三页原各一份；行数与断行口径各保现行
+    /// （LAN／WebDAV 单行按字断，数据状态多行尾截，调用方传参）。
+    static func makeStatusRow(
+        title: String, detail: String,
+        lines: Int = 1, lineBreakMode: NSLineBreakMode = .byCharWrapping
+    ) -> (row: UIView, detailLabel: UILabel) {
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: lines, lineBreakMode: lineBreakMode)
+        titleLabel.text = title
+        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        let detailLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: lines, alignment: .right, lineBreakMode: lineBreakMode)
+        detailLabel.text = detail
+        let row = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .center
+        return (row, detailLabel)
+    }
+
+    /// 整行文案（提示／失败说明这类非键值行）：secondary 灰字、多行。
+    static func makeFullWidthRow(text: String) -> UIView {
+        let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
+        label.text = text
+        return label
+    }
+
+    /// 标题＋右值＋副行行（导入手动对字段行变体）：标题与右值同行
+    /// （14 regular，右值尾截、先于标题被压），副行 15 灰单行尾截。
+    /// 整行读屏成按钮元素；点按手势与文案刷新由调用方挂。
+    static func makeTitleValueSubtitleRow(
+        title: String
+    ) -> (row: UIView, valueLabel: UILabel, subtitleLabel: UILabel) {
+        let container = UIView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.isAccessibilityElement = true
+        container.accessibilityTraits = .button
+        let titleLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.ink, lineBreakMode: .byTruncatingTail)
+        titleLabel.text = title
+        let valueLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.ink, alignment: .right, lineBreakMode: .byTruncatingTail)
+        let subtitleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.gray, lineBreakMode: .byTruncatingTail)
+        container.addSubview(titleLabel)
+        container.addSubview(valueLabel)
+        container.addSubview(subtitleLabel)
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: container.topAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            valueLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            valueLabel.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: BearySpace.md),
+            valueLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.xs),
+            subtitleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            subtitleLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            subtitleLabel.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        valueLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return (container, valueLabel, subtitleLabel)
+    }
 }
 
 /// 子页行按压视觉反馈（审查批3条47 自 BearySettingsSubpages2 迁入共享工厂旁）：
@@ -543,5 +610,58 @@ final class BearySettingsRowPressTarget: NSObject {
     }
     @objc func pressUp(_ sender: UIButton) {
         UIView.animate(withDuration: BearyMotion.micro) { sender.superview?.alpha = 1 }
+    }
+
+}
+
+/// 状态 pill（审查批3 G组 98）：小号描边状态标的唯一实现。
+/// 两档几何各保现行、不强行统一：`.done` 许愿墙已实现标记
+/// （captionSemibold、内边距 xs/sm、半高圆角）；`.device` 设置
+/// 设备状态（statusPillFont、内边距 1/sm、圆角 8）。字色与边色
+/// 分开传（许愿墙橙边深橙字、设备同色）。
+final class BearyStatusPill: UIView {
+    enum Style {
+        case done
+        case device
+    }
+
+    private let style: Style
+    private let label = UILabel()
+
+    init(text: String, style: Style, textColor: UIColor, borderColor: UIColor) {
+        self.style = style
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        layer.borderWidth = 1
+        layer.bearyDynamicBorderColor = borderColor
+        clipsToBounds = true
+        setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        if style == .device {
+            layer.cornerRadius = 8
+        }
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = style == .done
+            ? BearyDynamicType.captionSemiboldFont()
+            : BearyDynamicType.statusPillFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = textColor
+        label.text = text
+        addSubview(label)
+        let verticalInset: CGFloat = style == .done ? BearySpace.xs : 1
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: topAnchor, constant: verticalInset),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.sm),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.sm),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -verticalInset),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if style == .done {
+            layer.cornerRadius = bounds.height / 2
+        }
     }
 }

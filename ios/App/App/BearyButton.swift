@@ -328,6 +328,17 @@ class BearyButton: BearyHit44Button {
         }
     }
 
+    /// 禁用／忙碌统一降透明口径（审查批3 G组 97）：全站工厂钮
+    /// 不可点时一律本值，调用方不再各写 alpha 字面量。
+    static let disabledAlpha: CGFloat = 0.4
+
+    /// 切可用态并同步视觉：禁用降到 disabledAlpha、可用恢复 1。
+    /// 只管 isEnabled＋alpha，标题／回调仍由调用方下。
+    func setEnabledVisual(_ enabled: Bool) {
+        isEnabled = enabled
+        alpha = enabled ? 1 : Self.disabledAlpha
+    }
+
     /// 底部弹窗里的单独主按钮（Threads 式分组口径，2026-11-30 Li 定）：
     /// surface2 底＋1pt ink 25% 描边。弹窗底是实色 surface3（浅 #F5F5F5），
     /// surface2 浅 #EAEAEA 与之仅约 1.10:1、无描边时钮框看不出来；描边

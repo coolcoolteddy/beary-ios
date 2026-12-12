@@ -23,6 +23,31 @@ func bearySettingsTappableRow(content: UIView, button: UIButton) -> UIView {
     BearySettingsUI.makeTappableRow(content: content, button: button, pressStyle: .buttonAlpha)
 }
 
+/// 可点行便捷重载（审查批3 G组 95）：覆盖钮在内部造，调用方只传
+/// 内容、读屏标签／值／traits、tag 与动作，不再各抄裸钮样板。
+/// 钮的形态与原手造一致（.custom、无标题），按压反馈由
+/// bearySettingsTappableRow 统一挂。
+func bearySettingsTappableRow(
+    content: UIView,
+    accessibilityLabel: String,
+    accessibilityValue: String? = nil,
+    accessibilityTraits: UIAccessibilityTraits? = nil,
+    tag: Int = 0,
+    target: Any?,
+    action: Selector
+) -> UIView {
+    let button = UIButton(type: .custom)
+    button.accessibilityLabel = accessibilityLabel
+    button.accessibilityValue = accessibilityValue
+    if let accessibilityTraits = accessibilityTraits {
+        button.accessibilityTraits = accessibilityTraits
+    }
+    button.tag = tag
+    button.addTarget(target, action: action, for: .touchUpInside)
+    return bearySettingsTappableRow(content: content, button: button)
+}
+
+/// 导航行内容（标题＋行尾文案＋右箭头），供各子页复用。
 func bearySettingsNavContent(title: String, detail: String?) -> UIStackView {
     BearySettingsUI.makeNavContent(title: title, detail: detail)
 }

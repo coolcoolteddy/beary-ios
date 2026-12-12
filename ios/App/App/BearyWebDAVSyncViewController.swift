@@ -41,7 +41,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
     /// 状态卡与立即同步钮的原地刷新引用：同步状态回包只换文案与
     /// 可用态，不全量重建打断正在输入的字段（丢焦点）。
     private weak var statusDetailLabel: UILabel?
-    private weak var syncNowButton: UIButton?
+    private weak var syncNowButton: BearyButton?
     private weak var syncNowReasonLabel: UILabel?
     private weak var passwordField: UITextField?
 
@@ -94,8 +94,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         if let button = syncNowButton {
             let isSyncing = BearyEntrySync.shared.currentSyncState == .syncing
             let enabled = BearyWebDAVEnabled.isEnabled && !isSyncing
-            button.isEnabled = enabled
-            button.alpha = enabled ? 1 : 0.4
+            button.setEnabledVisual(enabled)
             syncNowReasonLabel?.text = enabled ? nil : NSLocalizedString(
                 isSyncing
                     ? "settings.webdav_sync.sync_started"
@@ -144,21 +143,19 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
     private func renderProviderCard() {
         var rows: [UIView] = []
         for option in BearyWebDAVProvider.allCases {
-            let button = UIButton(type: .custom)
-            button.accessibilityLabel = NSLocalizedString(option.nameKey, comment: "")
-            button.accessibilityTraits = option == provider ? [.button, .selected] : [.button]
-            button.tag = BearyWebDAVProvider.allCases.firstIndex(of: option) ?? 0
-            button.addTarget(self, action: #selector(providerTapped(_:)), for: .touchUpInside)
             rows.append(bearySettingsTappableRow(
                 content: bearySettingsOptionContent(
                     title: NSLocalizedString(option.nameKey, comment: ""),
                     isSelected: option == provider
                 ),
-                button: button
+                accessibilityLabel: NSLocalizedString(option.nameKey, comment: ""),
+                accessibilityTraits: option == provider ? [.button, .selected] : [.button],
+                tag: BearyWebDAVProvider.allCases.firstIndex(of: option) ?? 0,
+                target: self, action: #selector(providerTapped(_:))
             ))
         }
         if let noteKey = provider.limitNoteKey {
-            rows.append(makeFullWidthRow(text: NSLocalizedString(noteKey, comment: "")))
+            rows.append(BearySettingsUI.makeFullWidthRow(text: NSLocalizedString(noteKey, comment: "")))
         }
         contentStack.addArrangedSubview(makeGroupCard(
             title: NSLocalizedString("settings.webdav_sync.provider_title", comment: ""),
@@ -195,7 +192,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
             changeAction: #selector(passwordChanged(_:))
         )
         var rows: [UIView] = [addressField, accountField, passwordField]
-        rows.append(makeFullWidthRow(text: NSLocalizedString("settings.webdav_sync.password_hint", comment: "")))
+        rows.append(BearySettingsUI.makeFullWidthRow(text: NSLocalizedString("settings.webdav_sync.password_hint", comment: "")))
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
     }
 
@@ -262,8 +259,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         )
         button.addTarget(self, action: #selector(testTapped), for: .touchUpInside)
         button.bearyAddPressFeedback()
-        button.isEnabled = testState != .testing
-        button.alpha = testState == .testing ? 0.4 : 1
+        button.setEnabledVisual(testState != .testing)
         button.heightAnchor.constraint(equalToConstant: button.style.height).isActive = true
         contentStack.addArrangedSubview(button)
     }
@@ -313,14 +309,14 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         let lastText = lastSyncDate.map {
             BearyText.monthDayHourMinuteFormatter.string(from: $0)
         } ?? NSLocalizedString("settings.webdav_sync.never_synced", comment: "")
-        let statusRow = makeStatusRow(
+        let statusRow = BearySettingsUI.makeStatusRow(
             title: NSLocalizedString("settings.webdav_sync.last_sync", comment: ""),
             detail: lastText
         )
         statusDetailLabel = statusRow.detailLabel
         rows.append(statusRow.row)
         if sync.currentSyncState == .failed {
-            rows.append(makeFullWidthRow(
+            rows.append(BearySettingsUI.makeFullWidthRow(
                 text: BearyLANSyncStatusText.failureHint(failedLegs: sync.currentFailedLegTitles)
             ))
         }
@@ -343,8 +339,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         // 同步中连点只会重复报“开始同步”，同样置灰并说明原因。
         let isSyncing = BearyEntrySync.shared.currentSyncState == .syncing
         let enabled = BearyWebDAVEnabled.isEnabled && !isSyncing
-        syncButton.isEnabled = enabled
-        syncButton.alpha = enabled ? 1 : 0.4
+        syncButton.setEnabledVisual(enabled)
         syncButton.heightAnchor.constraint(equalToConstant: syncButton.style.height).isActive = true
         syncNowButton = syncButton
         contentStack.addArrangedSubview(syncButton)
@@ -362,51 +357,25 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
     }
 
     private func renderDisconnectRow() {
-        let button = UIButton(type: .custom)
-        button.accessibilityLabel = NSLocalizedString("settings.webdav_sync.disconnect", comment: "")
-        button.addTarget(self, action: #selector(disconnectTapped), for: .touchUpInside)
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [
             bearySettingsTappableRow(
                 content: bearySettingsNavContent(
                     title: NSLocalizedString("settings.webdav_sync.disconnect", comment: ""),
                     detail: nil
                 ),
-                button: button
+                accessibilityLabel: NSLocalizedString("settings.webdav_sync.disconnect", comment: ""),
+                target: self, action: #selector(disconnectTapped)
             ),
         ]))
     }
 
     private func renderPrivacyNote() {
-        contentStack.addArrangedSubview(makeFullWidthRow(
+        contentStack.addArrangedSubview(BearySettingsUI.makeFullWidthRow(
             text: NSLocalizedString("settings.webdav_sync.privacy_note", comment: "")
         ))
     }
 
-    // MARK: - 行小件（LAN 专页同款字号口径）
-
-    /// 分项行：标题 15 左、说明 14 灰右，多行自撑高。
-    private func makeStatusRow(title: String, detail: String) -> (row: UIView, detailLabel: UILabel) {
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
-        titleLabel.text = title
-        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        let detailLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray)
-        detailLabel.text = detail
-        detailLabel.textAlignment = .right
-        let row = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.axis = .horizontal
-        row.spacing = BearySpace.md
-        row.alignment = .center
-        return (row, detailLabel)
-    }
-
-    /// 整行文案（限制说明／失败提示／隐私说明这类非键值行）：灰字、多行。
-    private func makeFullWidthRow(text: String) -> UIView {
-        let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
-        label.text = text
-        label.numberOfLines = 0
-        return label
-    }
+    // 行小件走 BearySettingsUI.makeStatusRow / makeFullWidthRow（审查批3 G组 96）。
 
     // MARK: - 动作
 

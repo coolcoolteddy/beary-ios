@@ -139,6 +139,35 @@ enum BearySystemSheet {
         refreshDetentsIfNeeded(for: vc)
     }
 
+    /// 内容高量高 helper（审查批3 G组 93）：各 sheet 原逐字复制的
+    /// 「按当前宽 fitting 各内容段、逐段 ceil 相加＋底边距＋安全区
+    /// ＋extraBottomInset、变了才写 preferredContentSize 并刷新
+    /// detent」收一处。普通滚动 sheet 传 [scrollContentView]、
+    /// 底边距 0；滚动＋底部按钮组传两段、底边距 contentBottomPadding。
+    /// 宽为 0 时的回落宽各保现行（多数 375，公告走 bearyFallbackWidth）。
+    static func applyFittingContentSize(
+        for vc: UIViewController,
+        contentViews: [UIView],
+        bottomPadding: CGFloat = 0,
+        fallbackWidth: CGFloat = 375,
+        extraBottomInset: CGFloat = 0
+    ) {
+        let width = vc.view.bounds.width > 0 ? vc.view.bounds.width : fallbackWidth
+        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
+        var height: CGFloat = 0
+        for contentView in contentViews {
+            height += ceil(contentView.systemLayoutSizeFitting(
+                target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+            ).height)
+        }
+        height += bottomPadding + vc.view.safeAreaInsets.bottom + extraBottomInset
+        let preferred = CGSize(width: width, height: height)
+        if vc.preferredContentSize != preferred {
+            vc.preferredContentSize = preferred
+            refreshDetentsIfNeeded(for: vc)
+        }
+    }
+
     /// 内容高变化后重算 detent（custom detent 用；未呈现／非系统 sheet 时无操作）。
     /// 各页在 preferredContentSize 真变时调一次（updatePreferredContentSize 内）。
     static func refreshDetentsIfNeeded(for vc: UIViewController) {
@@ -373,7 +402,7 @@ final class BearySheetCardView: UIView {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityLabel = title
         button.isEnabled = isEnabled
-        button.alpha = isEnabled ? 1.0 : 0.4
+        button.alpha = isEnabled ? 1.0 : BearyButton.disabledAlpha
         if isSelected { button.accessibilityTraits.insert(.selected) }
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false

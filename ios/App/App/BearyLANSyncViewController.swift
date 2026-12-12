@@ -164,19 +164,19 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         let lastLANText = lastLANDate.map {
             BearyText.monthDayHourMinuteFormatter.string(from: $0)
         } ?? BearyLANSyncStatusText.neverSynced()
-        rows.append(makeStatusRow(
+        rows.append(BearySettingsUI.makeStatusRow(
             title: NSLocalizedString("settings.lan_sync.last_lan_sync", comment: ""),
             detail: lastLANText
-        ))
+        ).row)
         // 同步中且对端在线：正在走局域网同步（进度未接路由片时不带百分比）。
         if displaySyncState == .syncing && viewModel.isPeerOnline {
-            rows.append(makeFullWidthRow(
+            rows.append(BearySettingsUI.makeFullWidthRow(
                 text: BearyLANSyncStatusText.syncingDetail(progress: viewModel.lanSyncProgress)
             ))
         }
         // 失败：失败腿 + 重试提示（重试即下面的立即同步，不另起入口）。
         if displaySyncState == .failed {
-            rows.append(makeFullWidthRow(
+            rows.append(BearySettingsUI.makeFullWidthRow(
                 text: BearyLANSyncStatusText.failureHint(failedLegs: displayFailedLegTitles)
             ))
         }
@@ -189,7 +189,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     private func renderDevicesCard() {
         var rows: [UIView] = []
         if viewModel.pairedDevices.isEmpty {
-            rows.append(makeFullWidthRow(
+            rows.append(BearySettingsUI.makeFullWidthRow(
                 text: NSLocalizedString("settings.lan_sync.no_devices", comment: "")
             ))
         } else {
@@ -225,15 +225,13 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     }
 
     private func renderPairCard() {
-        let pairButton = UIButton(type: .custom)
-        pairButton.accessibilityLabel = NSLocalizedString("settings.lan_sync.pair_new", comment: "")
-        pairButton.addTarget(self, action: #selector(pairRowTapped), for: .touchUpInside)
         let pairRow = bearySettingsTappableRow(
             content: bearySettingsNavContent(
                 title: NSLocalizedString("settings.lan_sync.pair_new", comment: ""),
                 detail: nil
             ),
-            button: pairButton
+            accessibilityLabel: NSLocalizedString("settings.lan_sync.pair_new", comment: ""),
+            target: self, action: #selector(pairRowTapped)
         )
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [pairRow]))
     }
@@ -251,8 +249,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         // 同步中连点只会重复报“正在同步”，都置灰并在下方说明原因。
         let isSyncing = displaySyncState == .syncing
         let canSync = BearyLANSyncEnabled.isEnabled && viewModel.isPeerOnline && !isSyncing
-        syncButton.isEnabled = canSync
-        syncButton.alpha = canSync ? 1 : 0.4
+        syncButton.setEnabledVisual(canSync)
         syncButton.heightAnchor.constraint(equalToConstant: syncButton.style.height).isActive = true
         contentStack.addArrangedSubview(syncButton)
         if !canSync {
@@ -264,37 +261,13 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             } else {
                 reasonKey = "settings.lan_sync.sync_now_offline_hint"
             }
-            contentStack.addArrangedSubview(makeFullWidthRow(
+            contentStack.addArrangedSubview(BearySettingsUI.makeFullWidthRow(
                 text: NSLocalizedString(reasonKey, comment: "")
             ))
         }
     }
 
-    // MARK: - 行小件（数据状态页同款字号口径）
-
-    /// 分项行：标题 15 左、说明 14 灰右，多行自撑高。
-    private func makeStatusRow(title: String, detail: String) -> UIView {
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
-        titleLabel.text = title
-        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        let detailLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray)
-        detailLabel.text = detail
-        detailLabel.textAlignment = .right
-        let row = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.axis = .horizontal
-        row.spacing = BearySpace.md
-        row.alignment = .center
-        return row
-    }
-
-    /// 整行文案（同步中/失败提示这类非键值行）：灰字、多行。
-    private func makeFullWidthRow(text: String) -> UIView {
-        let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
-        label.text = text
-        label.numberOfLines = 0
-        return label
-    }
+    // 行小件走 BearySettingsUI.makeStatusRow / makeFullWidthRow（审查批3 G组 96）。
 
     // MARK: - 动作
 
@@ -456,19 +429,9 @@ final class BearyLANDeviceRowView: UIView {
         deleteButton.isAccessibilityElement = false
         addSubview(deleteButton)
 
-        let nameLabel = UILabel()
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        nameLabel.font = BearyDynamicType.smallBodyFont()
-        nameLabel.adjustsFontForContentSizeCategory = true
-        nameLabel.textColor = BearyColors.ink
-        nameLabel.numberOfLines = 0
+        let nameLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byTruncatingTail)
         nameLabel.text = deviceName
-        let detailLabel = UILabel()
-        detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.font = BearyDynamicType.buttonRegularFont()
-        detailLabel.adjustsFontForContentSizeCategory = true
-        detailLabel.textColor = BearyColors.gray
-        detailLabel.numberOfLines = 0
+        let detailLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
         detailLabel.text = detail
         let textStack = UIStackView(arrangedSubviews: [nameLabel, detailLabel])
         textStack.translatesAutoresizingMaskIntoConstraints = false
@@ -673,24 +636,18 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         endpointStack.alignment = .fill
         contentStack.addArrangedSubview(endpointStack)
 
-        codeField.font = BearyDynamicType.fieldFont()
-        codeField.adjustsFontForContentSizeCategory = true
-        codeField.textColor = BearyColors.ink
-        codeField.keyboardType = .numberPad
-        codeField.textContentType = .oneTimeCode
-        codeField.accessibilityLabel = NSLocalizedString("settings.lan_sync.enter_code_title", comment: "")
-        codeField.autocorrectionType = .no
-        codeField.autocapitalizationType = .none
-        codeField.returnKeyType = .done
-        codeField.attributedPlaceholder = NSAttributedString(
-            string: NSLocalizedString("settings.lan_sync.enter_code_placeholder", comment: ""),
-            attributes: [
-                .foregroundColor: BearyColors.gray,
-                .font: BearyDynamicType.fieldFont(),
-            ]
+        BearyFormField.configure(
+            codeField,
+            placeholder: NSLocalizedString("settings.lan_sync.enter_code_placeholder", comment: ""),
+            keyboardType: .numberPad,
+            autocapitalizationType: .none,
+            returnKeyType: .done,
+            textContentType: .oneTimeCode,
+            delegate: self,
+            changeTarget: self,
+            changeAction: #selector(codeFieldChanged)
         )
-        codeField.delegate = self
-        codeField.addTarget(self, action: #selector(codeFieldChanged), for: .editingChanged)
+        codeField.accessibilityLabel = NSLocalizedString("settings.lan_sync.enter_code_title", comment: "")
         let fieldContainer = BearyInputContainer(content: codeField)
         fieldContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
         self.fieldContainer = fieldContainer
@@ -761,7 +718,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             // 占顶区，标题位置不动；一律不要 ×。
             contentStack.topAnchor.constraint(
                 equalTo: scrollContentView.topAnchor,
-                constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + BearySpace.lg
+                constant: BearySheetChrome.titleTopInset
             ),
             contentStack.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: BearySpace.lg),
             contentStack.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -BearySpace.lg),
@@ -820,20 +777,12 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
     }
 
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
-        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-        let contentHeight = scrollContentView.systemLayoutSizeFitting(
-            target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
-        ).height
-        let buttonsHeight = buttonStack.systemLayoutSizeFitting(
-            target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
-        ).height
-        let height = ceil(contentHeight) + ceil(buttonsHeight) + BearySystemSheet.contentBottomPadding + view.safeAreaInsets.bottom + extraBottomInset
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        BearySystemSheet.applyFittingContentSize(
+            for: self,
+            contentViews: [scrollContentView, buttonStack],
+            bottomPadding: BearySystemSheet.contentBottomPadding,
+            extraBottomInset: extraBottomInset
+        )
     }
 
     // MARK: - 刷新（父页在 view-model 状态变迁时调）
@@ -872,8 +821,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             statusLabel.isHidden = false
             statusLabel.text = NSLocalizedString("settings.lan_sync.pair_searching", comment: "")
             actionButton.setTitle(NSLocalizedString("settings.lan_sync.pair_action", comment: ""), for: .normal)
-            actionButton.isEnabled = false
-            actionButton.alpha = 0.4
+            actionButton.setEnabledVisual(false)
         case .enteringCode(let endpoints):
             rebuildEndpointRows(endpoints: endpoints)
             codeLabel.isHidden = true
@@ -901,8 +849,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             failuresLabel.isHidden = true
             statusLabel.isHidden = false
             statusLabel.text = NSLocalizedString("settings.lan_sync.joining", comment: "")
-            actionButton.isEnabled = false
-            actionButton.alpha = 0.4
+            actionButton.setEnabledVisual(false)
         case .failed(let failure):
             rebuildEndpointRows(endpoints: [])
             codeLabel.isHidden = true
@@ -912,8 +859,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             case .noDeviceFound:
                 statusLabel.text = NSLocalizedString("settings.lan_sync.pair_no_device", comment: "")
                 actionButton.setTitle(NSLocalizedString("settings.lan_sync.retry_search", comment: ""), for: .normal)
-                actionButton.isEnabled = true
-                actionButton.alpha = 1
+                actionButton.setEnabledVisual(true)
             case .codeVoided:
                 statusLabel.text = NSLocalizedString("settings.lan_sync.code_voided", comment: "")
                 actionButton.setTitle(NSLocalizedString("settings.lan_sync.pair_action", comment: ""), for: .normal)
@@ -939,16 +885,14 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         for endpoint in endpoints {
             let name = endpoint.deviceName
                 ?? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
-            let rowButton = UIButton(type: .custom)
-            rowButton.accessibilityLabel = name
-            rowButton.addTarget(self, action: #selector(endpointRowTapped(_:)), for: .touchUpInside)
-            rowButton.tag = endpoints.firstIndex(of: endpoint) ?? 0
             let row = bearySettingsTappableRow(
                 content: bearySettingsOptionContent(
                     title: name,
                     isSelected: viewModel.selectedJoinEndpoint == endpoint
                 ),
-                button: rowButton
+                accessibilityLabel: name,
+                tag: endpoints.firstIndex(of: endpoint) ?? 0,
+                target: self, action: #selector(endpointRowTapped(_:))
             )
             endpointStack.addArrangedSubview(row)
         }
@@ -964,8 +908,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
     private func updatePairButtonState() {
         // 配对钮常开：码不满／没选设备时点按由 actionTapped 报缺，
         // 不预禁用（在途 joining／searching 态仍由 refresh 禁用）。
-        actionButton.isEnabled = true
-        actionButton.alpha = 1
+        actionButton.setEnabledVisual(true)
     }
 
     @objc private func codeFieldChanged() {
