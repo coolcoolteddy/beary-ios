@@ -49,6 +49,19 @@ final class BearyAnnouncementCenter {
     private var fetchInFlight = false
     private var fetchWaiters: [([BearyAnnouncement]?) -> Void] = []
     private var cachedList: [BearyAnnouncement]?
+    /// B18：缓存时效——整进程不刷新会让新公告与强制更新配置
+    /// 永远拉不到；缓存超过 6 小时在下次 checkOnLaunch／fetchList
+    /// 时重拉（config 随重拉更新），失败后 15 分钟内不重试防打转。
+    private var cachedAt: Date?
+    private var lastFetchAttemptAt: Date?
+    private var cacheIsStale: Bool {
+        guard let cachedAt = cachedAt else { return true }
+        return Date().timeIntervalSince(cachedAt) > 6 * 60 * 60
+    }
+    private var canRetryFetch: Bool {
+        guard let last = lastFetchAttemptAt else { return true }
+        return Date().timeIntervalSince(last) > 15 * 60
+    }
 
     private init() {}
 
@@ -62,7 +75,7 @@ final class BearyAnnouncementCenter {
     /// 拉到后发 .bearyAnnouncementListDidChange；回调一律主线程。
     /// 在途去重：多次调用只发一条请求，回包分发给所有等在途者。
     func fetchList(completion: (([BearyAnnouncement]?) -> Void)? = nil) {
-        if let list = cachedList {
+        if let list = cachedList, !cacheIsStale || !canRetryFetch {
             if let completion = completion {
                 DispatchQueue.main.async { completion(list) }
             }
@@ -75,6 +88,7 @@ final class BearyAnnouncementCenter {
             return
         }
         fetchInFlight = true
+        lastFetchAttemptAt = Date()
         if let completion = completion {
             fetchWaiters.append(completion)
         }
@@ -89,18 +103,20 @@ final class BearyAnnouncementCenter {
                 switch result {
                 case .success(let response):
                     guard response.ok else {
-                        waiting.forEach { $0(nil) }
+                        waiting.forEach { $0(self.cachedList) }
                         return
                     }
                     if let config = response.config {
                         BearyForceUpdateCenter.shared.store(config: config)
                     }
                     self.cachedList = response.list
+                    self.cachedAt = Date()
                     NotificationCenter.default.post(name: .bearyAnnouncementListDidChange, object: nil)
                     waiting.forEach { $0(response.list) }
                 case .failure:
-                    // 弱网/失败静默：不记状态，下次再拉。
-                    waiting.forEach { $0(nil) }
+                    // 弱网/失败静默：有旧缓存先回旧缓存（公告不丢、
+                    // config 不动），没有才回 nil，下次再拉。
+                    waiting.forEach { $0(self.cachedList) }
                 }
             }
         }
@@ -110,7 +126,7 @@ final class BearyAnnouncementCenter {
     /// 拉取每进程只发一次，重复调用直接用缓存再试呈现）。
     /// 拉取失败静默，不弹、不记状态，下次启动再拉。
     func checkOnLaunch(from presenter: UIViewController) {
-        if let list = cachedList {
+        if let list = cachedList, !cacheIsStale || !canRetryFetch {
             tryPresent(list: list, from: presenter)
             return
         }
@@ -197,7 +213,9 @@ final class BearyAnnouncementCenter {
             }
             return
         }
-        // 先记已展示、再弹：弹过即结算，关掉后不再重弹。
+        // B18：先弹、确认 present 真发起了再记已展示——呈现守卫
+        // 吞掉时不记，下次 viewDidAppear 还能再试，不烧公告。
+        guard BearyAnnouncementSheet.show(from: presenter, announcement: ann) else { return }
         var nextShown = shown
         nextShown.insert(ann.id)
         UserDefaults.standard.set(Array(nextShown), forKey: shownIdsKey)
@@ -206,6 +224,5 @@ final class BearyAnnouncementCenter {
         if ann.isAfterUpdate {
             UserDefaults.standard.set(current, forKey: lastBuildKey)
         }
-        BearyAnnouncementSheet.show(from: presenter, announcement: ann)
     }
 }

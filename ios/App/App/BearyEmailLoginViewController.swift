@@ -73,6 +73,10 @@ final class BearyEmailLoginViewController: UIViewController {
     private var isSendingCode = false
     private var isVerifying = false
     private var isPasswordLoggingIn = false
+    /// B14：结论只认第一个——关闭后成功回调、成功后关闭都不再发。
+    private var didConclude = false
+    /// 验码／密码登录在途（欢迎页据此拦左边缘右滑关闭）。
+    var isLoginInFlight: Bool { isVerifying || isPasswordLoggingIn }
     private var countdownTimer: Timer?
     private var countdownSeconds = 0
     private var sendCodeTask: URLSessionDataTask?
@@ -230,6 +234,7 @@ final class BearyEmailLoginViewController: UIViewController {
         emailErrorLabel.font = BearyDynamicType.captionFont()
         emailErrorLabel.textColor = BearyColors.destructiveText
         emailErrorLabel.numberOfLines = 0
+        emailErrorLabel.adjustsFontForContentSizeCategory = true
         emailErrorLabel.isHidden = true
         contentStack.addArrangedSubview(emailErrorLabel)
 
@@ -259,6 +264,7 @@ final class BearyEmailLoginViewController: UIViewController {
         codeErrorLabel.font = BearyDynamicType.captionFont()
         codeErrorLabel.textColor = BearyColors.destructiveText
         codeErrorLabel.numberOfLines = 0
+        codeErrorLabel.adjustsFontForContentSizeCategory = true
         codeErrorLabel.isHidden = true
         contentStack.addArrangedSubview(codeErrorLabel)
 
@@ -269,6 +275,7 @@ final class BearyEmailLoginViewController: UIViewController {
         passwordErrorLabel.font = BearyDynamicType.captionFont()
         passwordErrorLabel.textColor = BearyColors.destructiveText
         passwordErrorLabel.numberOfLines = 0
+        passwordErrorLabel.adjustsFontForContentSizeCategory = true
         passwordErrorLabel.isHidden = true
         contentStack.addArrangedSubview(passwordErrorLabel)
 
@@ -411,6 +418,8 @@ final class BearyEmailLoginViewController: UIViewController {
     /// E1：右上 × 直接关本页。旧返回钮的分步回退（第二步回第一步、密码模式
     /// 退验证码模式）已被「更换邮箱」按钮与密码切换覆盖，不再需要。
     @objc private func closeButtonTapped() {
+        guard !didConclude, !isLoginInFlight else { return }
+        didConclude = true
         onCancelled?()
     }
 
@@ -582,6 +591,8 @@ final class BearyEmailLoginViewController: UIViewController {
                 case .success(let resp):
                     if resp.ok == true {
                         strongSelf.loggedInIsNew = resp.isNew ?? false
+                        guard !strongSelf.didConclude else { return }
+                        strongSelf.didConclude = true
                         strongSelf.onLoggedIn?(nil)
                         BearySoundPlayer.play(.loginChime)
                     } else {
@@ -637,6 +648,8 @@ final class BearyEmailLoginViewController: UIViewController {
                     if resp.ok == true {
                         strongSelf.loggedInIsNew = resp.isNew ?? false
                         BearySoundPlayer.play(.loginChime)
+                        guard !strongSelf.didConclude else { return }
+                        strongSelf.didConclude = true
                         strongSelf.onLoggedIn?(nil)
                     } else {
                         strongSelf.showError(resp.message ?? resp.error ?? NSLocalizedString("login.password.incorrect", comment: ""), field: .password)
@@ -699,12 +712,17 @@ final class BearyEmailLoginViewController: UIViewController {
         }
         // 错误出现时把对应框滚到可见处（键盘可能盖住它）。
         let target: UIView
+        let targetField: UITextField
         switch field {
-        case .email: target = emailContainer
-        case .code: target = codeContainer
-        case .password: target = passwordContainer
+        case .email: target = emailContainer; targetField = emailField
+        case .code: target = codeContainer; targetField = codeField
+        case .password: target = passwordContainer; targetField = passwordField
         }
         scrollView.scrollRectToVisible(target.frame, animated: BearyMotion.animated(true))
+        // p3-11：行内红字读屏感知不到——出现时播报一次，并把错误
+        // 挂到对应字段的 hint 上，滑到字段时能再听到是哪一格错了。
+        targetField.accessibilityHint = message
+        UIAccessibility.post(notification: .announcement, argument: message)
     }
 
     private func clearErrors() {
@@ -717,6 +735,9 @@ final class BearyEmailLoginViewController: UIViewController {
         passwordErrorLabel.text = nil
         passwordErrorLabel.isHidden = true
         passwordContainer.isError = false
+        emailField.accessibilityHint = nil
+        codeField.accessibilityHint = nil
+        passwordField.accessibilityHint = nil
     }
 
     // MARK: - 键盘
@@ -752,6 +773,16 @@ final class BearyEmailLoginViewController: UIViewController {
 // MARK: - UITextFieldDelegate
 
 extension BearyEmailLoginViewController: UITextFieldDelegate {
+    /// B15：验证码步邮箱只展示、不可编辑——验证用的是发码时的
+    /// submittedEmail，框里改了也不验新邮箱，所见与所验不一致；
+    /// 改邮箱只走「更换邮箱」回第一步。外观不变，只拦开始编辑。
+    func textFieldShouldBeginEditing(_ textField: UITextField) -> Bool {
+        if textField == emailField, step == .code, !isPasswordMode {
+            return false
+        }
+        return true
+    }
+
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         if textField == emailField {
             if isPasswordMode {
