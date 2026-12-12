@@ -437,6 +437,11 @@ extension BearyTimelineViewController {
             onVaultSheet: { [weak self] in self?.presentVaultSheet(entry: entry) },
             isLocked: entry.isFaceLocked,
             onLockToggle: { [weak self] in self?.handleLockToggle(entry) },
+            // 保存为图片（opt-A5）：与详情页同一开关页，时间线补接线凑齐 8 行。
+            onSaveAsImage: { [weak self] in
+                guard let self = self else { return }
+                BearyShareImageOptionsViewController.show(from: self, entry: entry)
+            },
             onDelete: { [weak self] in self?.onDeleteEntry?(entry) }
         ))
         // 审计-时间线：present 前统一守卫，已有弹窗时不叠页（筛子呈现留给 11b 气泡，本支不动）。

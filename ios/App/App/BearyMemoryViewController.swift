@@ -129,7 +129,6 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     private struct Aggregated {
         var entries: [Entry] = []
         var weatherCounts: [String: Int] = [:]
-        var weatherEarliest: [String: Entry] = [:]
         var seasonCounts: [Season: Int] = [:]
     }
 
@@ -192,9 +191,6 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         for entry in usable {
             if let key = entry.weather, weatherKeys.contains(key) {
                 out.weatherCounts[key, default: 0] += 1
-                if let created = entry.createdAt, (out.weatherEarliest[key]?.createdAt ?? Int.max) > created {
-                    out.weatherEarliest[key] = entry
-                }
             }
             if let season = season(of: entry) {
                 out.seasonCounts[season, default: 0] += 1
@@ -203,22 +199,21 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         return out
     }
 
-    /// 当前列表：两者交集；都没选时即全部历史。
-    private var visibleEntries: [Entry] {
+    /// 当前筛选交集（天气∩季节）；都没选时即全部历史。大数字、列表、
+    /// 篇数播报共用同一份（opt-A4），数字与列表不再对不上。
+    private var filteredEntries: [Entry] {
         guard let data = data else { return [] }
         var list = data.entries
         if let weather = selectedWeather { list = list.filter { $0.weather == weather } }
         if let season = selectedSeason { list = list.filter { Self.season(of: $0) == season } }
-        return showingAll ? list : Array(list.prefix(Self.recentLimit))
+        return list
     }
 
-    private var filteredTotalCount: Int {
-        guard let data = data else { return 0 }
-        var list = data.entries
-        if let weather = selectedWeather { list = list.filter { $0.weather == weather } }
-        if let season = selectedSeason { list = list.filter { Self.season(of: $0) == season } }
-        return list.count
+    private var visibleEntries: [Entry] {
+        showingAll ? filteredEntries : Array(filteredEntries.prefix(Self.recentLimit))
     }
+
+    private var filteredTotalCount: Int { filteredEntries.count }
 
     /// 本地聚合刚落定时的默认：当季恒选；今天天气只在缓存／已取回且有数时才选
     /// （无匹配不硬选，留给季节默认）；用户点过 pill 后不再自动改选。
@@ -644,14 +639,17 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
 
         dateLabel.text = todayDateText()
 
-        // 大数字卡：只跟天气 pill 走；没选天气时不出卡。
-        if let key = selectedWeather, let count = data.weatherCounts[key], let earliest = data.weatherEarliest[key] {
+        // 大数字卡：没选天气时不出卡；数字与最早一篇都按当前交集算
+        // （opt-A4：原按天气总数，与季节交集列表对不上）。
+        if let key = selectedWeather {
+            let filtered = filteredEntries
+            let earliest = filtered.min { ($0.createdAt ?? Int.max) < ($1.createdAt ?? Int.max) }
             bigCard.isHidden = false
             let unit = Self.weatherUnitName(for: key)
-            let number = NSMutableAttributedString(string: "\(count)", attributes: [.font: BearyDynamicType.memoryBigNumberFont()])
+            let number = NSMutableAttributedString(string: "\(filtered.count)", attributes: [.font: BearyDynamicType.memoryBigNumberFont()])
             number.append(NSAttributedString(string: " " + String(format: NSLocalizedString("memory.big_unit", comment: ""), unit), attributes: [.font: BearyDynamicType.memoryBigNumberUnitFont()]))
             bigNumberLabel.attributedText = number
-            if let created = earliest.createdAt {
+            if let earliest = earliest, let created = earliest.createdAt {
                 let yearMonth = BearyLocalizedDate.yearMonthString(from: Date(timeIntervalSince1970: TimeInterval(created) / 1000), timeZone: BearyBeijingDay.timeZone(tzName: earliest.tzName))
                 bigEarliestLabel.text = String(format: NSLocalizedString("memory.earliest", comment: ""), yearMonth)
             } else {

@@ -65,11 +65,31 @@ private enum BearyShareImageMetrics {
     static let initialFontSize: CGFloat = 17
 }
 
-/// 分享成图开关（默认全开）。
+/// 分享成图开关（默认全开；拨过后记住上次选择，opt-A18）。
 struct BearyShareImageOptions {
     var showAuthor = true
     var showDate = true
     var showLogo = true
+
+    private static let authorKey = "beary.shareImage.showAuthor"
+    private static let dateKey = "beary.shareImage.showDate"
+    private static let logoKey = "beary.shareImage.showLogo"
+
+    /// 读上次选择；从未拨过（无存值）保持默认全开。
+    static func load() -> BearyShareImageOptions {
+        let defaults = UserDefaults.standard
+        func stored(_ key: String) -> Bool {
+            defaults.object(forKey: key) == nil ? true : defaults.bool(forKey: key)
+        }
+        return BearyShareImageOptions(showAuthor: stored(authorKey), showDate: stored(dateKey), showLogo: stored(logoKey))
+    }
+
+    func save() {
+        let defaults = UserDefaults.standard
+        defaults.set(showAuthor, forKey: Self.authorKey)
+        defaults.set(showDate, forKey: Self.dateKey)
+        defaults.set(showLogo, forKey: Self.logoKey)
+    }
 }
 
 /// 分享成图渲染器：纯函数，离屏 3 倍渲染；画布高度跟内容走。
@@ -312,14 +332,14 @@ enum BearyShareImageRenderer {
 
 // MARK: - 开关页
 
-/// 分享成图开关页：三个开关（默认全开）＋「分享图片」钮，走系统底 sheet（暗格页同款）。
+/// 分享成图开关页：三个开关（默认全开、记住上次选择）＋「分享图片」钮，走系统底 sheet（暗格页同款）。
 final class BearyShareImageOptionsViewController: UIViewController {
 
     private let entry: Entry
-    private weak var detailVC: BearyDetailViewController?
+    private weak var presenter: UIViewController?
     private let nickname: String?
     private let dateString: String?
-    private var options = BearyShareImageOptions()
+    private var options = BearyShareImageOptions.load()
     private var isRendering = false
     /// 缺图已提示过一次：再点分享即按缺图版继续，不把用户堵死在开关页。
     private var missingPhotosWarned = false
@@ -339,9 +359,9 @@ final class BearyShareImageOptionsViewController: UIViewController {
     private var lastMeasuredWidth: CGFloat = -1
     private var lastMeasuredSafeAreaBottom: CGFloat = -1
 
-    init(entry: Entry, detailVC: BearyDetailViewController) {
+    init(entry: Entry, presenter: UIViewController) {
         self.entry = entry
-        self.detailVC = detailVC
+        self.presenter = presenter
         self.nickname = Self.nickname(for: entry)
         self.dateString = Self.dateString(for: entry)
         super.init(nibName: nil, bundle: nil)
@@ -412,7 +432,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             titleLabel: authorTitleLabel,
             toggle: authorSwitch,
             title: NSLocalizedString("share_image.avatar_name", comment: ""),
-            isOn: nickname != nil,
+            isOn: options.showAuthor && nickname != nil,
             isEnabled: nickname != nil,
             disabledHint: NSLocalizedString("share_image.avatar_name_unavailable_hint", comment: ""),
             minHeight: BearyShareImageMetrics.rowMinHeight,
@@ -422,7 +442,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             titleLabel: dateTitleLabel,
             toggle: dateSwitch,
             title: NSLocalizedString("share_image.date", comment: ""),
-            isOn: dateString != nil,
+            isOn: options.showDate && dateString != nil,
             isEnabled: dateString != nil,
             disabledHint: NSLocalizedString("share_image.date_unavailable_hint", comment: ""),
             minHeight: BearyShareImageMetrics.rowMinHeight,
@@ -432,7 +452,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             titleLabel: logoTitleLabel,
             toggle: logoSwitch,
             title: NSLocalizedString("share_image.logo", comment: ""),
-            isOn: true,
+            isOn: options.showLogo,
             isEnabled: true,
             minHeight: BearyShareImageMetrics.rowMinHeight,
             target: self,
@@ -492,14 +512,17 @@ final class BearyShareImageOptionsViewController: UIViewController {
 
     @objc private func authorSwitchChanged(_ sender: UISwitch) {
         options.showAuthor = sender.isOn
+        options.save()
     }
 
     @objc private func dateSwitchChanged(_ sender: UISwitch) {
         options.showDate = sender.isOn
+        options.save()
     }
 
     @objc private func logoSwitchChanged(_ sender: UISwitch) {
         options.showLogo = sender.isOn
+        options.save()
     }
 
     /// 点「分享图片」：缺图先自动补下载（opt-A17），补不齐才提示再点
@@ -559,23 +582,25 @@ final class BearyShareImageOptionsViewController: UIViewController {
         let dateString = self.dateString
         let options = self.options
         let isDark = traitCollection.userInterfaceStyle == .dark
-        let detailVC = self.detailVC
+        let presenter = self.presenter
         dismiss(animated: true) {
-            // polish-p2-24：渲染期间在详情页给进度 toast，完成弹系统分享
+            // polish-p2-24：渲染期间在呈现页给进度 toast，完成弹系统分享
             // 即撤（toast 自行到期，分享页盖在其上不冲突）。
-            if let detailVC = detailVC {
-                BearyToast.show(in: detailVC.view, message: NSLocalizedString("share_image.generating", comment: ""))
+            if let presenter = presenter {
+                BearyToast.show(in: presenter.view, message: NSLocalizedString("share_image.generating", comment: ""))
             }
-            DispatchQueue.global(qos: .userInitiated).async { [weak detailVC] in
+            DispatchQueue.global(qos: .userInitiated).async { [weak presenter] in
                 let image = BearyShareImageRenderer.render(entry: entry, nickname: nickname, dateString: dateString, options: options, isDark: isDark)
-                DispatchQueue.main.async { [weak detailVC] in
-                    guard let detailVC = detailVC, detailVC.view.window != nil else { return }
+                DispatchQueue.main.async { [weak presenter] in
+                    guard let presenter = presenter, presenter.view.window != nil else { return }
                     guard let image = image else {
-                        BearyToast.show(in: detailVC.view, message: NSLocalizedString("timeline.toast.image_save_failed", comment: ""))
+                        BearyToast.show(in: presenter.view, message: NSLocalizedString("timeline.toast.image_save_failed", comment: ""))
                         return
                     }
                     let activity = UIActivityViewController(activityItems: [image], applicationActivities: nil)
-                    BearyShareSheet.present(activity, from: detailVC, sourceView: detailVC.moreButton, sourceRect: detailVC.moreButton.bounds) { _, _, _, _ in }
+                    // iPad popover 锚点：详情页锚 ••• 钮，时间线等其余呈现页锚整页。
+                    let sourceView: UIView = (presenter as? BearyDetailViewController)?.moreButton ?? presenter.view
+                    BearyShareSheet.present(activity, from: presenter, sourceView: sourceView, sourceRect: sourceView.bounds) { _, _, _, _ in }
                 }
             }
         }
@@ -583,8 +608,8 @@ final class BearyShareImageOptionsViewController: UIViewController {
 
     // MARK: - 弹出
 
-    static func show(from detailVC: BearyDetailViewController, entry: Entry) {
-        let sheet = BearyShareImageOptionsViewController(entry: entry, detailVC: detailVC)
-        BearySystemSheet.present(sheet, from: detailVC)
+    static func show(from presenter: UIViewController, entry: Entry) {
+        let sheet = BearyShareImageOptionsViewController(entry: entry, presenter: presenter)
+        BearySystemSheet.present(sheet, from: presenter)
     }
 }

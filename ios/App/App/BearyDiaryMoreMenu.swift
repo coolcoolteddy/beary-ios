@@ -53,14 +53,14 @@ enum BearyDiaryMoreMenu {
     static func actions(for entry: Entry, in viewController: UIViewController, config: Config) -> [BearyConfirmSheet.Action] {
         var actions: [BearyConfirmSheet.Action] = []
         if let onPinToggle = config.onPinToggle {
-            actions.append(BearyConfirmSheet.Action(title: entry.isPinned ? "取消置顶" : "置顶", style: .default, handler: onPinToggle, iconName: "icon_pin"))
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isPinned ? "diary.unpin" : "diary.pin", comment: ""), style: .default, handler: onPinToggle, iconName: "icon_pin"))
         }
         actions.append(BearyBookmarkStore.menuAction(for: entry, in: viewController))
         if let onEdit = config.onEdit {
-            actions.append(BearyConfirmSheet.Action(title: "编辑内容", style: .default, handler: onEdit, iconName: "icon_edit"))
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.edit_content", comment: ""), style: .default, handler: onEdit, iconName: "icon_edit"))
         }
         if config.showSnapshot, let onSnapshot = config.onSnapshot {
-            actions.append(BearyConfirmSheet.Action(title: "快照", style: .default, handler: onSnapshot, iconName: "icon_camera"))
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("snapshot_list.title", comment: ""), style: .default, handler: onSnapshot, iconName: "icon_camera"))
         }
         if let onVaultSheet = config.onVaultSheet {
             actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("vault.sheet.title", comment: ""), style: .default, handler: onVaultSheet, iconName: "icon_shield"))
@@ -72,7 +72,7 @@ enum BearyDiaryMoreMenu {
             actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.save_image", comment: ""), style: .default, handler: onSaveAsImage, iconName: "icon_image"))
         }
         if let onDelete = config.onDelete {
-            actions.append(BearyConfirmSheet.Action(title: "删除", style: .destructive, handler: onDelete, iconName: "icon_trash"))
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""), style: .destructive, handler: onDelete, iconName: "icon_trash"))
         }
         return actions
     }

@@ -214,7 +214,33 @@ extension BearyDetailViewController {
             commentReplyBarNarrowTrailing,
         ].compactMap { $0 })
         commentReplyBar.isHidden = true
+        restoreCommentDraft()
         updateCommentSendButton()
+        updateCommentInputHeight()
+    }
+
+    // MARK: - 评论草稿（opt-A19：离开详情再回来，输入条文字还在）
+
+    private var commentDraftKey: String? {
+        guard let entryId = entry.id, !entryId.isEmpty else { return nil }
+        return "beary.commentDraft." + entryId
+    }
+
+    /// 输入变化即存本机（按篇）；清空即删存档，发送成功不复活。
+    func persistCommentDraft() {
+        guard let key = commentDraftKey else { return }
+        let text = commentInputTextView.text ?? ""
+        if text.isEmpty {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else {
+            UserDefaults.standard.set(text, forKey: key)
+        }
+    }
+
+    private func restoreCommentDraft() {
+        guard let key = commentDraftKey,
+              let draft = UserDefaults.standard.string(forKey: key), !draft.isEmpty else { return }
+        commentInputTextView.text = draft
     }
 
     /// 评论区显隐与加载：仅作者本人可见；别人不拉数据、整区隐藏不占位。
@@ -533,6 +559,7 @@ extension BearyDetailViewController {
     /// （与点赞同款口径）；成功时服务端回包替换临时行、本地图改走 URL 加载。
     func postComment(entryId: String, text: String, imageKey: String?, localImage: UIImage?) {
         commentInputTextView.text = ""
+        persistCommentDraft()
         commentPendingImage = nil
         updateCommentImagePreview()
         updateCommentSendButton()
@@ -563,6 +590,7 @@ extension BearyDetailViewController {
                 // 用户已在写新一条时不覆盖新输入。
                 if (self.commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     self.commentInputTextView.text = text
+                    self.persistCommentDraft()
                 }
                 if self.commentPendingImage == nil, let localImage {
                     self.commentPendingImage = localImage
@@ -677,6 +705,7 @@ extension BearyDetailViewController {
             case .failure:
                 if (self.commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     self.commentInputTextView.text = removed.content
+                    self.persistCommentDraft()
                     self.updateCommentSendButton()
                     self.updateCommentInputHeight()
                 }

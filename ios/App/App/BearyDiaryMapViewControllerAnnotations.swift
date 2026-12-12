@@ -21,14 +21,14 @@ extension BearyDiaryMapViewController {
             if let existing = locatedAnnotations[item.group.id] {
                 existing.coordinate = item.coordinate
                 existing.title = groupDisplayNames[item.group.id] ?? item.group.key
-                existing.subtitle = "\(item.group.count) 篇"
+                existing.subtitle = String(format: NSLocalizedString("books.count", comment: ""), item.group.count)
                 refreshGlyph(for: existing, count: item.group.count)
             } else {
                 let annotation = DiaryMapAnnotation()
                 annotation.groupId = item.group.id
                 annotation.coordinate = item.coordinate
                 annotation.title = groupDisplayNames[item.group.id] ?? item.group.key
-                annotation.subtitle = "\(item.group.count) 篇"
+                annotation.subtitle = String(format: NSLocalizedString("books.count", comment: ""), item.group.count)
                 locatedAnnotations[item.group.id] = annotation
                 newAnnotations.append(annotation)
             }

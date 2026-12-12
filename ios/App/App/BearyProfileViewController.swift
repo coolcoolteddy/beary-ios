@@ -837,7 +837,7 @@ class BearyProfileViewController: UIViewController {
         lb.font = BearyDynamicType.smallBodyFont()
         lb.adjustsFontForContentSizeCategory = true
         lb.textColor = BearyColors.ink
-        lb.text = "日记地图"
+        lb.text = NSLocalizedString("map.title", comment: "")
         return lb
     }()
 
@@ -847,7 +847,7 @@ class BearyProfileViewController: UIViewController {
     lazy var mapEntryButton: UIButton = {
         let button = UIButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.accessibilityLabel = "打开日记地图"
+        button.accessibilityLabel = NSLocalizedString("map.open_accessibility", comment: "")
         button.addTarget(self, action: #selector(openDiaryMap), for: .touchUpInside)
         button.bearyAddPressFeedback()
         return button

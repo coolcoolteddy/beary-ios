@@ -7,6 +7,7 @@ import UIKit
 extension BearyDetailViewController: UITextViewDelegate {
     func textViewDidChange(_ textView: UITextView) {
         guard textView === commentInputTextView else { return }
+        persistCommentDraft()
         updateCommentSendButton()
         updateCommentInputHeight()
     }

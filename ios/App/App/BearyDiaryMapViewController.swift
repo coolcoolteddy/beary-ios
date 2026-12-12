@@ -152,7 +152,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         self.allEntries = initialEntries.filter { !$0.isArchived && !$0.isFaceLocked }
         self.onOpenEntry = onOpenEntry
         super.init(nibName: nil, bundle: nil)
-        title = "日记地图"
+        title = NSLocalizedString("map.title", comment: "")
     }
 
     required init?(coder: NSCoder) {
@@ -262,11 +262,11 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 18) {
                 pushedBackButton.setImage(backImage, for: .normal)
             } else {
-                pushedBackButton.setTitle("返回", for: .normal)
+                pushedBackButton.setTitle(NSLocalizedString("topbar.back", comment: ""), for: .normal)
                 pushedBackButton.setTitleColor(BearyColors.ink, for: .normal)
             }
             pushedBackButton.tintColor = BearyColors.ink
-            pushedBackButton.accessibilityLabel = "返回"
+            pushedBackButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
             pushedBackButton.addTarget(self, action: #selector(didTapPushedBack), for: .touchUpInside)
             pushedBackButton.bearyAddPressFeedback()
             view.addSubview(pushedBackButton)

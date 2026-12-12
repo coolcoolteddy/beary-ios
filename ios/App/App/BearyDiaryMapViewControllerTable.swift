@@ -21,7 +21,7 @@ extension BearyDiaryMapViewController {
     }
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        if let selected = selectedGroup { return "\(selected.key) · \(selected.count) 篇" }
+        if let selected = selectedGroup { return String(format: NSLocalizedString("map.group_header_format", comment: ""), selected.key, selected.count) }
         return nil
     }
 
@@ -39,14 +39,14 @@ extension BearyDiaryMapViewController {
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.numberOfLines = 0
         titleLabel.textColor = BearyColors.ink
-        titleLabel.text = "\(selected.key) · \(selected.count) 篇"
+        titleLabel.text = String(format: NSLocalizedString("map.group_header_format", comment: ""), selected.key, selected.count)
         let backButton = UIButton(type: .system)
         backButton.translatesAutoresizingMaskIntoConstraints = false
-        backButton.setTitle("所有地点", for: .normal)
+        backButton.setTitle(NSLocalizedString("map.all_places", comment: ""), for: .normal)
         backButton.setTitleColor(BearyColors.ink, for: .normal)
         backButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
         backButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        backButton.accessibilityLabel = "所有地点"
+        backButton.accessibilityLabel = NSLocalizedString("map.all_places", comment: "")
         backButton.addTarget(self, action: #selector(didTapShowAllLocations), for: .touchUpInside)
         container.addSubview(titleLabel)
         container.addSubview(backButton)
@@ -138,7 +138,7 @@ extension BearyDiaryMapViewController {
         } else if unlocatedGroups.contains(where: { $0.id == group.id }) {
             config.secondaryText = String(format: NSLocalizedString("map.group_row.unlocated_format", comment: ""), group.count)
         } else {
-            config.secondaryText = "\(group.count) 篇"
+            config.secondaryText = String(format: NSLocalizedString("books.count", comment: ""), group.count)
         }
         cell.contentConfiguration = config
         if transientFailedGroups.contains(where: { $0.id == group.id }) {

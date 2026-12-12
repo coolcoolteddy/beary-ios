@@ -202,9 +202,9 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                     self.loadFailed = false
                     self.snapshots = snapshots
                 case .failure:
+                    // 失败只留内联空态＋重试钮（polish-p4-29）：不再叠 toast 双报。
                     self.loadFailed = true
                     self.snapshots = []
-                    BearyToast.show(in: self.view, message: NSLocalizedString("snapshot.load_failed_retry", comment: ""))
                 }
                 self.refreshEmptyState()
                 self.updateTableHeight()
