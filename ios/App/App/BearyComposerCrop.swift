@@ -1017,9 +1017,10 @@ extension BearyComposerViewController {
         options.isNetworkAccessAllowed = true
         PHAssetResourceManager.default().requestData(for: resource, options: options, dataReceivedHandler: { chunk in
             handle.write(chunk)
-        }, completionHandler: { _ in
+        }, completionHandler: { error in
             try? handle.close()
-            let data = try? Data(contentsOf: tempURL)
+            // 出错不回半截字节：回 nil 走回落。
+            let data: Data? = error == nil ? try? Data(contentsOf: tempURL) : nil
             try? FileManager.default.removeItem(at: tempURL)
             completion(data, false)
         })
