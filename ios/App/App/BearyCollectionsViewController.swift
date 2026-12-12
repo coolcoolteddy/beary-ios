@@ -63,6 +63,24 @@ final class BearyCollectionsViewController: UIViewController {
         buildScroll()
         buildStack()
         reload()
+        // 同步完成静默重算篇数（只认当前账号，游客 -1 同路）；不在屏上
+        // 时不刷，回页 viewWillAppear 自会 reload。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleSyncDidComplete(_:)),
+            name: .bearySyncDidComplete, object: nil)
+    }
+
+    @objc private func handleSyncDidComplete(_ note: Notification) {
+        let effectiveAccountId = SessionManager.shared.currentUser?.id ?? -1
+        guard note.userInfo?["accountId"] as? Int == effectiveAccountId,
+              note.userInfo?["diaryFailed"] as? Bool != true,
+              view.window != nil, !view.isHidden else { return }
+        let offset = scrollView.contentOffset
+        reload()
+        scrollView.layoutIfNeeded()
+        let maxOffsetY = max(-scrollView.adjustedContentInset.top,
+                             scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
+        scrollView.contentOffset = CGPoint(x: offset.x, y: min(offset.y, maxOffsetY))
     }
 
     override func viewWillAppear(_ animated: Bool) {

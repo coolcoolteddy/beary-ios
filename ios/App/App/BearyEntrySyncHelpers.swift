@@ -136,6 +136,7 @@ extension BearyEntrySync {
                 store.noteSyncFailed(accountId: accountId, peerDeviceId: peerId)
             }
         }
+        let previousCombinedSyncState = lastCombinedSyncState
         lastCombinedSyncState = state
         // LAN piece 2: a manual round finished — complete its background
         // task (success = synced). Only when the state leaves .syncing.
@@ -150,6 +151,7 @@ extension BearyEntrySync {
         // 失败腿在同步串行队列上算好、随状态一起推到主线程（主线程不直接读
         // 两腿失败账号，避免与队列写竞态）；状态不变只换腿时也要更新标题，
         // 故标题赋值放在状态去重守卫之前。
+        let diaryFailed = diaryFailedAccountId == accountId
         let failedLegTitles: [String] = [
             diaryFailedAccountId == accountId ? "日记" : nil,
             trashFailedAccountId == accountId ? "回收站" : nil,
@@ -177,6 +179,17 @@ extension BearyEntrySync {
                     "state": state.rawValue,
                     "failedLegTitles": failedLegTitles,
                 ])
+            // 同步完成广播先于 currentUser 守卫发出（带账号，接收方自行
+            // 过滤）：只在组合态离开 .syncing 时发一次，数据此时已落盘；
+            // 游客 -1 轮次靠它刷新时间线，旧广播与快照口径不变。
+            if previousCombinedSyncState == .syncing, state != .syncing {
+                NotificationCenter.default.post(
+                    name: .bearySyncDidComplete, object: nil,
+                    userInfo: [
+                        "accountId": accountId,
+                        "diaryFailed": diaryFailed,
+                    ])
+            }
             guard SessionManager.shared.currentUser?.id == accountId else { return }
             self.currentFailedLegTitles = failedLegTitles
             guard self.currentSyncState != state else { return }

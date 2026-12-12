@@ -484,6 +484,8 @@ class BearyTimelineViewController: UIViewController {
     let inlineComposer = BearyInlineComposerView()
     /// 写一笔速写器是否聚焦（键盘处理与写一笔行高度重算用）。
     var inlineComposerFocused = false
+    /// 同步完成时正在编辑/滚动：挂起自动刷新，停稳/失焦后消费一次。
+    var pendingSyncRefresh = false
     /// 写一笔行显隐（2026-12-01 Li 定：游客态隐藏写日记入口）：
     /// 与 updateInlineComposerVisibility 同步；行号换算一律走本组 helper。
     var composerRowVisible = true
@@ -550,6 +552,8 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleImageLayoutChanged), name: BearyImageLayout.didChangeNotification, object: nil)
         // 留灯·回来卡片：发布新日记落盘后重评估（写了新日记卡即消失）。
         NotificationCenter.default.addObserver(self, selector: #selector(handlePublishedEntryLanded), name: .bearyPublishedEntryDidLand, object: nil)
+        // 局域网/iCloud 同步完成：静默重拉本地数据，不用下拉（游客 -1 同路）。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleSyncDidComplete(_:)), name: .bearySyncDidComplete, object: nil)
         // G15 toast 已委托 B 批统一 BearyToast（见 showTimelineToast），
         // 此处不再建常驻 toast 容器。
         // v14 改版：写一笔键盘处理——聚焦时底部内边距顶起键盘高、把速写器

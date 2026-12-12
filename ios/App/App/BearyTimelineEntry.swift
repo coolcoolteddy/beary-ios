@@ -1087,4 +1087,84 @@ extension BearyTimelineViewController {
             fetchDayEntries(key: dayKey, clear: false)
         }
     }
+
+    /// 同步完成自动刷新：只认当前账号（游客为哨兵 -1）的广播，日记腿
+    /// 失败时盘上无新数据跳过。正在写一笔或滚动中先挂起，失焦/停稳
+    /// 后由 consumePendingSyncRefreshIfNeeded 消费，不打扰编辑与滚动。
+    @objc func handleSyncDidComplete(_ note: Notification) {
+        let effectiveAccountId = SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
+        guard note.userInfo?["accountId"] as? Int == effectiveAccountId,
+              note.userInfo?["diaryFailed"] as? Bool != true else { return }
+        if inlineComposerFocused || tableView.isDragging || tableView.isDecelerating {
+            pendingSyncRefresh = true
+            return
+        }
+        refreshTimelineFromLocalAfterSync(accountId: effectiveAccountId)
+    }
+
+    /// 消费挂起的同步刷新（写一笔失焦、滚动停稳时调）：仍在编辑或
+    /// 滚动中则继续挂起；账号已变则丢弃（切号自有重拉路）。
+    func consumePendingSyncRefreshIfNeeded() {
+        guard pendingSyncRefresh,
+              !inlineComposerFocused,
+              !tableView.isDragging,
+              !tableView.isDecelerating else { return }
+        pendingSyncRefresh = false
+        let effectiveAccountId = SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
+        refreshTimelineFromLocalAfterSync(accountId: effectiveAccountId)
+    }
+
+    /// 同步落盘后静默重读本地桶对齐时间线：不发网络、不转菊花，读盘
+    /// 失败静默保留现表。保留选中日与滚动位置；已翻页的行数不缩水
+    /// （本地全量取已显示条数与首屏条数的较大者），当日面板与日缓存
+    /// 同批对齐，删改篇不靠下拉才消失。
+    func refreshTimelineFromLocalAfterSync(accountId: Int) {
+        // 读盘走后台（loadReadableEntries 同步读盘口径），回主线程再落表；
+        // 读盘期间账号已变则丢弃，开始编辑/滚动则转挂起等停稳消费。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            // 可读日并集优先（坏日跳过）；同步删空时无可读日回 nil，
+            // 再认完整空档的空数组，两者都取不到才静默保留现表。
+            guard let local = BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
+                    ?? BearyEntrySyncStore.loadAllEntries(accountId: accountId) else { return }
+            let sorted = local.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                let effectiveAccountId = SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
+                guard effectiveAccountId == accountId else { return }
+                if strongSelf.inlineComposerFocused || strongSelf.tableView.isDragging || strongSelf.tableView.isDecelerating {
+                    strongSelf.pendingSyncRefresh = true
+                    return
+                }
+                strongSelf.applySyncedLocalTimeline(sorted)
+            }
+        }
+    }
+
+    /// 同步后本地全量落表（主线程）：保留选中日与滚动位置。
+    func applySyncedLocalTimeline(_ sorted: [Entry]) {
+        let shownCount = max(timelineEntries.count, firstPageLimit)
+        let offset = tableView.contentOffset
+        timelineEntries = Array(sorted.prefix(shownCount))
+        timelineHasMore = sorted.count > timelineEntries.count
+        timelineState = .loaded
+        timelinePageFailed = false
+        dayEntriesCache.removeAll()
+        if let key = selectedDayKey {
+            dayEntries = sorted.filter { entry in
+                guard let created = entry.createdAt else { return false }
+                return BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName) == key
+            }
+            dayEntriesKey = key
+            dayEntriesCache[key] = dayEntries
+            dayState = .loaded
+        }
+        tableView.reloadData()
+        tableView.layoutIfNeeded()
+        let maxOffsetY = max(-tableView.adjustedContentInset.top,
+                             tableView.contentSize.height - tableView.bounds.height + tableView.adjustedContentInset.bottom)
+        tableView.contentOffset = CGPoint(x: offset.x, y: min(offset.y, maxOffsetY))
+        updateCountsLabel()
+        refreshHeaderHeight()
+        updateChrome()
+    }
 }
