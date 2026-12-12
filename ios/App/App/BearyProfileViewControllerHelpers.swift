@@ -156,7 +156,7 @@ extension BearyProfileViewController {
     /// 同 id 已拉到不再重复发；切账号／失败时 identityProfile 为 nil，
     /// 身份块隐藏、模块组顶格（不留空行、不留占位）。
     func loadIdentityProfile() {
-        guard let viewerId = viewerUserIdValue else { return }
+        guard let viewerId = viewerUserIdValue, viewerId > 0 else { return }
         if identityLoadedUserId == viewerId, identityProfile != nil {
             renderIdentity()
             return

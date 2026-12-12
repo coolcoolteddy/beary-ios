@@ -35,6 +35,9 @@ extension BearyProfileViewController {
         let inCorpus = modulesCorpus.contains(where: { $0.id == entryId })
         if inCorpus {
             modulesCorpus = modulesCorpus.map { $0.id == entryId ? patched($0) : $0 }
+            // 两源同步打补丁，防下一次并集把旧版盖回来。
+            modulesServerCorpus = modulesServerCorpus.map { $0.id == entryId ? patched($0) : $0 }
+            modulesLocalCorpus = modulesLocalCorpus.map { $0.id == entryId ? patched($0) : $0 }
         }
         // 子页转发（在栈上才有，pop 后弱引用已空）。
         presentedMapVC?.applyEditedEntry(entry)
@@ -51,6 +54,8 @@ extension BearyProfileViewController {
         let mapRemoval = presentedMapVC?.removeDeletedEntry(entryId: entryId)
         let photosRemoval = presentedPhotosVC?.removeDeletedEntry(entryId: entryId)
         modulesCorpus.removeAll { $0.id == entryId }
+        modulesServerCorpus.removeAll { $0.id == entryId }
+        modulesLocalCorpus.removeAll { $0.id == entryId }
         guard isViewLoaded else {
             return ProfileDeleteRemoval(modulesIndex: modulesIndex, mapRemoval: mapRemoval, photosRemoval: photosRemoval)
         }
@@ -64,6 +69,9 @@ extension BearyProfileViewController {
         guard let entryId = entry.id else { return }
         if let idx = removal.modulesIndex, !modulesCorpus.contains(where: { $0.id == entryId }) {
             modulesCorpus.insert(entry, at: min(idx, modulesCorpus.count))
+            if !modulesLocalCorpus.contains(where: { $0.id == entryId }) {
+                modulesLocalCorpus.append(entry)
+            }
         }
         if let mapRemoval = removal.mapRemoval {
             presentedMapVC?.restoreDeletedEntry(entry, removal: mapRemoval)

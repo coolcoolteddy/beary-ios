@@ -234,17 +234,20 @@ extension BearyProfileViewController {
     }
 
     func scheduleModulesRefresh() {
-        // 本页只显本人模块：语料按当前登录账号拉作者 scope 全量分页。
+        // 本页只显本人模块：语料 = 本地桶（账号桶／游客 -1 桶）∪ 服务端
+        // author 全量分页。游客只读本地、不发网络。
         guard let profileId = viewerUserIdValue else { return }
         // 14：本轮加载中（含首次加载）置加载旗，加载行据此显“加载中…”；
-        // 完成 / 失败时 loadModulesPage 各分支复位。renderModules 未到齐
-        // 分支据此先显容器＋加载行，不整组隐藏。
+        // 完成 / 失败时各分支复位。renderModules 未到齐分支据此先显
+        // 容器＋加载行，不整组隐藏。
         modulesRetrying = true
         if modulesProfileId != profileId {
-            // 切账号 / 换目标：语料、随机上一次 id、展开态全复位，
+            // 切账号 / 换目标：语料两源、随机上一次 id、展开态全复位，
             // 旧目标的随机卡绝不带到新目标首帧。113：失败态一并复位。
             modulesProfileId = profileId
             modulesCorpus = []
+            modulesServerCorpus = []
+            modulesLocalCorpus = []
             modulesCorpusComplete = false
             modulesCorpusPartial = false
             modulesLoadFailed = false
@@ -263,35 +266,70 @@ extension BearyProfileViewController {
             renderModules()
         }
         modulesGeneration += 1
-        loadModulesPage(before: nil, beforeId: nil, accumulated: [], seenIds: [], generation: modulesGeneration)
-        // 新一轮 06：缓存快照先显——网络已先踢出（不被读盘拖慢），本地已同步
-        // 日记随后在后台读到、屏上无语料时先画模块，后台网络核对。只在当前
-        // 无任何语料可显时读（同目标刷新时旧全量语料仍在屏上，不必再读快照）。
-        showModulesCacheSnapshotIfNeeded(generation: modulesGeneration, profileId: profileId)
+        let generation = modulesGeneration
+        loadLocalModulesCorpus(generation: generation, profileId: profileId)
+        guard !isGuestProfile else { return }
+        loadModulesPage(before: nil, beforeId: nil, accumulated: [], seenIds: [], generation: generation)
     }
 
-    /// 新一轮 06：读本地已同步日记快照（BearyEntrySyncStore 全量日文件），
-    /// 首次进个人页且屏上无语料时先画模块。快照以最近一次完整同步为准
-    /// （C3 门控：不认半截盘，不完整时不返回）；可能滞后于服务端，置部分态、
-    /// 重试行明示未完整；网络全量到齐后替换。读盘走后台，落地时凭代次 /
-    /// 目标 / 未到齐三重守卫，网络已到齐时快照直接丢弃；网络先失败时快照仍可显
-    /// （失败分支继续渲染它＋重试行）。
-    func showModulesCacheSnapshotIfNeeded(generation: Int, profileId: Int) {
-        guard modulesCorpus.isEmpty else { return }
-        guard let accountId = SessionManager.shared.currentUser?.id, accountId == profileId else { return }
+    /// 本地源：读本地桶全量（DiaryBookStore.localEntries，与合集／标签
+    /// 同口径：完整快照优先、不完整退可读日并集）。无完整性标记时为空
+    /// ——标记自愈归本地桶完整性那片，本处不另建标记。读盘走后台，
+    /// 代次／目标守卫防切账号后旧桶回填。
+    func loadLocalModulesCorpus(generation: Int, profileId: Int) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let snapshot = BearyEntrySyncStore.loadAllEntries(accountId: accountId) else { return }
+            let local = BearyDiaryBookStore.localEntries(accountId: profileId)
             DispatchQueue.main.async { [weak self] in
                 guard let strongSelf = self,
                       generation == strongSelf.modulesGeneration,
-                      profileId == strongSelf.modulesProfileId,
-                      !strongSelf.modulesCorpusComplete,
-                      !snapshot.isEmpty else { return }
-                strongSelf.modulesCorpus = snapshot
-                BearyDiaryPin.noteEntries(snapshot)
-                strongSelf.modulesCorpusPartial = true
-                strongSelf.renderModules()
+                      profileId == strongSelf.modulesProfileId else { return }
+                strongSelf.modulesLocalCorpus = local
+                BearyDiaryPin.noteEntries(local)
+                strongSelf.mergeModulesCorpus()
+                if strongSelf.isGuestProfile {
+                    // 游客语料只有本地源：读完即到齐（空桶亦然，全卡隐藏、
+                    // 只剩地图行），不置失败／部分态、不给重试行。
+                    strongSelf.modulesCorpusComplete = true
+                    strongSelf.modulesCorpusPartial = false
+                    strongSelf.modulesLoadFailed = false
+                    strongSelf.modulesRetrying = false
+                    strongSelf.renderModules()
+                } else if strongSelf.modulesCorpusComplete {
+                    // 本地晚于服务端到齐：重并集后重渲染，本地独有篇补进
+                    // 各模块，快照随新聚合更新。
+                    strongSelf.renderModules()
+                    strongSelf.saveStatsSnapshotIfNeeded(entries: strongSelf.modulesCorpus)
+                } else if strongSelf.modulesLoadFailed || strongSelf.modulesCorpusPartial {
+                    strongSelf.renderModules()
+                } else if !strongSelf.modulesCorpus.isEmpty {
+                    // 服务端在途、本地先到：部分态先画本地语料，重试行
+                    // 明示未完整，服务端到齐后替换为并集全量。
+                    strongSelf.modulesCorpusPartial = true
+                    strongSelf.renderModules()
+                }
             }
+        }
+    }
+
+    /// 两源并集：按 id 去重，同篇取 updatedAt 新者、平局取本地版
+    /// （保 deviceOnly 等本地标记）；无 id 条目原样保留（visibleEntries
+    /// 渲染层会滤）。按 createdAt 倒序、id 倒序决胜，与本地读序一致。
+    func mergeModulesCorpus() {
+        var byId: [String: Entry] = [:]
+        var noId: [Entry] = []
+        for entry in modulesServerCorpus {
+            if let id = entry.id, !id.isEmpty { byId[id] = entry } else { noId.append(entry) }
+        }
+        for entry in modulesLocalCorpus {
+            guard let id = entry.id, !id.isEmpty else { noId.append(entry); continue }
+            if let existing = byId[id], (existing.updatedAt ?? 0) > (entry.updatedAt ?? 0) {
+                continue
+            }
+            byId[id] = entry
+        }
+        modulesCorpus = (Array(byId.values) + noId).sorted { a, b in
+            if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+            return (a.id ?? "") > (b.id ?? "")
         }
     }
 
@@ -317,8 +355,9 @@ extension BearyProfileViewController {
                     }
                     if fresh.count < 50 {
                         // 末页（不足 50 即无更多）：语料到齐才渲染，半截不画。
-                        strongSelf.modulesCorpus = merged
+                        strongSelf.modulesServerCorpus = merged
                         BearyDiaryPin.noteEntries(merged)
+                        strongSelf.mergeModulesCorpus()
                         strongSelf.modulesCorpusComplete = true
                         strongSelf.modulesCorpusPartial = false
                         strongSelf.modulesLoadFailed = false
@@ -326,7 +365,7 @@ extension BearyProfileViewController {
                         strongSelf.modulesAutoRetryUsed = false
                         strongSelf.renderModules()
                         // r17-C7：确认到尾才覆盖快照（失败/部分语料分支不调）。
-                        strongSelf.saveStatsSnapshotIfNeeded(entries: merged)
+                        strongSelf.saveStatsSnapshotIfNeeded(entries: strongSelf.modulesCorpus)
                         strongSelf.pastSelfSyncFromServer(generation: generation)
                     } else if let last = fresh.last, let lastCreatedAt = last.createdAt, let lastId = last.id {
                         strongSelf.loadModulesPage(before: lastCreatedAt, beforeId: lastId, accumulated: merged, seenIds: seenIds, generation: generation)
@@ -335,8 +374,9 @@ extension BearyProfileViewController {
                         // 的页只是“部分语料”，置部分态、渲染已有卡＋重试行明示
                         // 未完整（文案沿用 #923「只加载了部分日记，请重试」），
                         // 不冒充全量聚合；游标缺失本身仍是服务端异常形态。
-                        strongSelf.modulesCorpus = merged
+                        strongSelf.modulesServerCorpus = merged
                         BearyDiaryPin.noteEntries(merged)
+                        strongSelf.mergeModulesCorpus()
                         strongSelf.modulesCorpusComplete = false
                         strongSelf.modulesCorpusPartial = true
                         strongSelf.modulesLoadFailed = false
@@ -355,9 +395,11 @@ extension BearyProfileViewController {
                     strongSelf.modulesLoadFailed = true
                     strongSelf.modulesCorpusPartial = false
                     if !accumulated.isEmpty {
-                        strongSelf.modulesCorpus = accumulated
+                        strongSelf.modulesServerCorpus = accumulated
                         BearyDiaryPin.noteEntries(accumulated)
                     }
+                    // 失败也并本地源：离线时本地语料照常画（重试行明示失败）。
+                    strongSelf.mergeModulesCorpus()
                     strongSelf.modulesCorpusComplete = false
                     // 自动重试一次（模块语料）：错误可追试时静默重拉一轮（与点按
                     // 重试同路径）；离线不追试。失败行照常渲染——重试在途时显

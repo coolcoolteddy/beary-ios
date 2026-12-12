@@ -208,6 +208,8 @@ extension BearyProfileViewController {
         // 旧模块分页不再写回。
         modulesGeneration += 1
         modulesCorpus = []
+        modulesServerCorpus = []
+        modulesLocalCorpus = []
         modulesCorpusComplete = false
         modulesCorpusPartial = false
         modulesLoadFailed = false
