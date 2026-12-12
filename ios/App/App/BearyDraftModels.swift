@@ -96,6 +96,14 @@ struct BearyDraftVoiceItem: Codable {
     var voiceId: String
     var duration: Int
     var fileExtension: String = "m4a"
+    /// 语音转录独立字段（不进正文、字数统计不算）：转录文本镜像，
+    /// 状态机与分段进度在语音库 sidecar（BearyTranscriptStore）；
+    /// 老草稿缺本键按 nil 解码，即未转录。
+    var transcriptText: String? = nil
+    /// 转录状态 rawValue（none/transcribing/failed/done）镜像。
+    var transcriptState: String? = nil
+    /// 是否已插入正文镜像（老草稿缺键按 false）。
+    var transcriptInserted: Bool = false
 }
 
 extension BearyDraft {

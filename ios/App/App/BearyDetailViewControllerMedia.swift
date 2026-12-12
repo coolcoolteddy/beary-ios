@@ -54,8 +54,37 @@ extension BearyDetailViewController {
               let url = BearyVoiceStore.audioURL(forEntryId: entryId, accountId: BearyDraftStore.currentAccountId),
               voicePlayerView.configure(fileURL: url, name: voiceRecordingName()) else {
             voicePlayerView.clear()
+            transcriptRowView.clear()
             return
         }
+        let accountId = BearyDraftStore.currentAccountId
+        let duration = BearyVoiceStore.duration(of: url) ?? 0
+        transcriptRowView.onInsert = { [weak self] text in
+            guard let self = self else { return false }
+            // 详情无光标：插入即 append 到正文末尾并落本地归档，
+            // 展开区不收起、按钮变已插入（定版同款）。
+            let body = self.entry.content ?? ""
+            self.entry.content = body.isEmpty ? text : body + "\n" + text
+            self.entry.transcriptText = self.transcriptRowView.currentRecord.transcriptText
+            if let accountId = accountId {
+                BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: self.entry)
+            }
+            self.renderAll()
+            return true
+        }
+        transcriptRowView.onRecordChanged = { [weak self] record in
+            guard let self = self else { return }
+            // 转录独立字段镜像进 Entry 并落盘，本地搜索据此可搜。
+            self.entry.transcriptText = record.transcriptText
+            if let accountId = accountId {
+                BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: self.entry)
+            }
+        }
+        transcriptRowView.onRequireLogin = { [weak self] in
+            self?.onRequireLogin?()
+        }
+        transcriptRowView.configure(key: entryId, audioURL: url, durationSeconds: duration, accountId: accountId, presenter: self)
+        transcriptRowView.seedIfNeeded(transcriptText: entry.transcriptText, inserted: false)
     }
 
     /// 详情页录音名：有标题用标题，没有用默认名「录音」。

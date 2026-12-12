@@ -863,6 +863,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var editVoiceRemoved = false
     /// 语音行容器（contentStack 内、视频行之后）：无录音／不在录音时隐藏、不占位。
     let voiceRowView = UIStackView()
+    /// 转录入口行（录音条下固定一行，编辑器与详情同款；无录音时隐藏）。
+    let transcriptRowView = BearyTranscriptRowView()
     /// 在途录音器（非 nil=正在录音；录音中拦截发布，见 didTapPublish）。
     var voiceRecorder: BearyVoiceRecorder?
     /// 在途录音行（VoiceButton 五态，见 BearyVoiceRecordingView）。

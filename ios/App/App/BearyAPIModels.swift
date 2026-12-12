@@ -201,6 +201,11 @@ struct Entry: Codable {
     var recipientId: Int?
     var recipientName: String?
     var emotes: [EmoteCount]?
+    /// 语音转录独立字段（本地字段，服务端暂无此列；convertFromSnakeCase
+    /// 直解 transcript_text，服务端将来下发同名字段即自动对齐）。
+    /// 可编辑、进本地搜索；字数统计只算 content，不算本字段。
+    /// 同步落盘时入盘版为 nil 沿用旧盘（见 BearyEntrySyncStore.saveDay）。
+    var transcriptText: String? = nil
 }
 
 /// 标签完整版（2026-11-18）：GET /beary/api/tags 的单条——标签名 + 该标签的本人篇数。

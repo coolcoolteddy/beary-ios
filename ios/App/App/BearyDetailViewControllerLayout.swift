@@ -245,6 +245,7 @@ extension BearyDetailViewController {
     func buildImages() {
         bodyStack.addArrangedSubview(videoPlayerView)
         bodyStack.addArrangedSubview(voicePlayerView)
+        bodyStack.addArrangedSubview(transcriptRowView)
         bodyStack.addArrangedSubview(imagesScrollView)
         bodyStack.addArrangedSubview(carouselDotsView)
         bodyStack.addArrangedSubview(inlineGridView)

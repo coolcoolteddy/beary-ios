@@ -814,6 +814,25 @@ extension BearyComposerViewController {
         voiceRowView.translatesAutoresizingMaskIntoConstraints = false
         voiceRowView.isHidden = true
         contentStack.addArrangedSubview(voiceRowView)
+        // 转录入口行紧跟录音条下方（定版固定一行约 44pt）。
+        transcriptRowView.onInsert = { [weak self] text in
+            guard let self = self else { return false }
+            if let range = self.textView.selectedTextRange {
+                self.textView.replace(range, withText: text)
+            } else {
+                self.textView.text = (self.textView.text ?? "") + text
+            }
+            self.scheduleDraftSave()
+            self.updatePublishState()
+            return true
+        }
+        transcriptRowView.onRecordChanged = { [weak self] _ in
+            self?.scheduleDraftSave()
+        }
+        transcriptRowView.onRequireLogin = { [weak self] in
+            self?.showToast(message: NSLocalizedString("transcript.need_login", comment: ""))
+        }
+        contentStack.addArrangedSubview(transcriptRowView)
     }
 
     /// 语音行显隐：有录音项才显示；行高由内容撑起，不另钉高约束。
@@ -1029,6 +1048,14 @@ extension BearyComposerViewController {
         if let item = item {
             voiceRowView.addArrangedSubview(item.playerView)
             voiceRowView.addArrangedSubview(item.removeButton)
+            let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+            if let fileURL = BearyVoiceStore.fileURL(forVoiceId: item.voiceId, fileExtension: item.fileExtension, accountId: accountId) {
+                transcriptRowView.configure(key: item.voiceId, audioURL: fileURL, durationSeconds: Double(item.duration), accountId: accountId, presenter: self)
+            } else {
+                transcriptRowView.clear()
+            }
+        } else {
+            transcriptRowView.clear()
         }
         refreshVoiceRowVisibility()
     }
@@ -1041,7 +1068,9 @@ extension BearyComposerViewController {
         if isEditMode {
             editVoiceRemoved = true
         } else {
-            BearyVoiceStore.deleteVoiceId(item.voiceId, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+            let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+            BearyVoiceStore.deleteVoiceId(item.voiceId, accountId: accountId)
+            BearyTranscriptStore.delete(forKey: item.voiceId, accountId: accountId)
         }
         setVoiceItem(nil)
         scheduleDraftSave()
@@ -1064,6 +1093,7 @@ extension BearyComposerViewController {
         setVoiceRecordingBarVisible(false)
         guard let item = createVoiceItem(voiceId: draftVoice.voiceId, duration: draftVoice.duration, fileExtension: draftVoice.fileExtension) else { return }
         setVoiceItem(item)
+        transcriptRowView.seedIfNeeded(transcriptText: draftVoice.transcriptText, inserted: draftVoice.transcriptInserted)
     }
 
     /// 编辑回填录音：原篇在语音库里有文件即建项（voiceId 记 sanitized
@@ -1074,6 +1104,7 @@ extension BearyComposerViewController {
               let duration = BearyVoiceStore.duration(of: url) else { return }
         guard let item = createVoiceItem(voiceId: BearyVoiceStore.sanitizedId(entryId), duration: Int(duration.rounded()), fileExtension: url.pathExtension) else { return }
         setVoiceItem(item)
+        transcriptRowView.seedIfNeeded(transcriptText: entry.transcriptText, inserted: false)
     }
 
     /// 编辑态录音落盘（PUT 成功后调）：新录音改名 entryId、移除即删文件；
@@ -1085,12 +1116,14 @@ extension BearyComposerViewController {
             let target = BearyVoiceStore.sanitizedId(entryId)
             if item.voiceId != target {
                 BearyVoiceStore.adopt(voiceId: item.voiceId, toEntryId: entryId, accountId: accountId)
+                BearyTranscriptStore.adopt(voiceId: item.voiceId, toEntryId: entryId, accountId: accountId)
                 item.voiceId = target
             }
             return
         }
         if editVoiceRemoved {
             BearyVoiceStore.deleteVoice(forEntryId: entryId, accountId: accountId)
+            BearyTranscriptStore.delete(forKey: entryId, accountId: accountId)
         }
     }
 

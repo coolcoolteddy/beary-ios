@@ -451,7 +451,10 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         }
         let (maskRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.mask_title", comment: ""), detail: nil, isOn: BearyAppLockSettings.isMaskEnabled && BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser), target: self, action: #selector(maskSwitchChanged(_:)))
         let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isLocationEnabled, target: self, action: #selector(autoLocationSwitchChanged(_:)))
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow]))
+        // 语音转录同意：首次点转录弹独立同意框后在此可撤销；
+        // 关掉后下次点转录重新弹框，不再直接发送录音。
+        let (transcriptRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.transcript_title", comment: ""), detail: NSLocalizedString("settings.privacy.transcript_detail", comment: ""), isOn: BearyTranscriptConsent.hasConsented(accountId: SessionManager.shared.currentUser?.id), target: self, action: #selector(transcriptConsentSwitchChanged(_:)))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow, transcriptRow]))
     }
 
     @objc private func maskSwitchChanged(_ sender: UISwitch) {
@@ -467,6 +470,10 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
 
     @objc private func autoLocationSwitchChanged(_ sender: UISwitch) {
         BearyAutoFetch.setLocationEnabled(sender.isOn)
+    }
+
+    @objc private func transcriptConsentSwitchChanged(_ sender: UISwitch) {
+        BearyTranscriptConsent.setConsented(sender.isOn, accountId: SessionManager.shared.currentUser?.id)
     }
 
 }

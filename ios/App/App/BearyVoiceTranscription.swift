@@ -1,0 +1,836 @@
+import UIKit
+import AVFoundation
+
+// ===== 语音转录 App 端 =====
+// 界面定版（Li 批准）：录音条下固定一行约 44pt 入口，编辑器与详情同款，
+// 行内轮换状态：未转「转成文字·约X分钟」→ 转录中（无百分比、无取消）→
+// 失败「转录失败·重试」→ 已转好·查看；点查看展开可编辑转录区，底部
+// 「插入到光标处」人工确认进正文，插入后不收起、变已插入。
+// 配额：免费 30 分钟/月、单条 ≤10 分钟；Plus 180 分钟/月、单条 ≤60 分钟。
+// 首次点转录弹独立同意框（录音离开设备发送转录、我们不留存），设置里
+// 隐私页可撤销。结果独立字段 transcriptText（草稿 voice 项、Entry 与
+// 本地 sidecar 三处同名），可编辑、进本地搜索，字数统计只算正文不动。
+// 状态持久化：sidecar JSON 落在语音库目录（<key>.transcript.json，key 为
+// 草稿期 voiceId、发布后 entryId），保存离开/杀进程不丢；幂等键在首次
+// 发起前落盘，重试与杀进程后自动续跑都用同一键，不重复扣配额。
+// 切分（OpenCode 执行定版）：App 切 60 秒/片、转 16k 单声道 WAV，
+// 每片单独 POST 带 job_id + chunk_index 幂等键，服务端按字节算秒预扣；
+// 失败只重试失败片且同 job_id 同 chunk_index（已成功片文本落盘保留）。
+// 服务端契约（暂定，服务端子任务回报不同时以其为准）：
+// POST /api/transcribe，multipart：audio 文件（16k 单声道 WAV）+
+// job_id + chunk_index + chunk_count + duration_seconds +
+// idempotency_key（job_id-chunk_index）；登录态走现有会话
+// cookie（共享 HTTPCookieStorage）+ Origin 头，与 BearyAPI 同口径；
+// 回包 JSON 认 text / transcript / transcript_text 任一字段，
+// remaining_minutes 可选；错误认 error/code 里的 quota / too_long 语义。
+// 游客未登录：入口行直接说清需登录，不假装能用。
+
+/// 转录状态（落盘 rawValue；none 即未转）。
+enum BearyTranscriptState: String, Codable {
+    case none
+    case transcribing
+    case failed
+    case done
+}
+
+/// 转录记录（sidecar 落盘；transcriptText 为独立字段，不进正文）。
+struct BearyTranscriptRecord: Codable {
+    var transcriptText: String? = nil
+    var state: BearyTranscriptState = .none
+    /// 幂等键：首次发起前生成落盘，整段重试/续跑不变。
+    var idempotencyKey: String = UUID().uuidString
+    /// 分段文本（nil = 该段未成功，重试只补这些段）。
+    var segmentTexts: [String?] = []
+    /// 分段时长（秒，切分计划落盘后重试沿用，不重新切）。
+    var segmentDurations: [Double] = []
+    /// 是否已插入正文（插入后展开区不收起，按钮变已插入）。
+    var inserted: Bool = false
+    /// 失败语义码（quota / too_long / other），行内文案据此分流。
+    var failureCode: String? = nil
+    /// 源音频指纹（大小+时长）：录音被替换后旧转录作废，不张冠李戴。
+    var sourceFingerprint: String? = nil
+    var updatedAt: Double = Date().timeIntervalSince1970
+}
+
+/// 配额档位（免费/Plus 两档，单条上限与月配额）。
+enum BearyTranscriptQuota {
+    static func isPlus() -> Bool {
+        BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser)
+    }
+    static func monthlyMinutes(isPlus: Bool) -> Int { isPlus ? 180 : 30 }
+    static func singleLimitMinutes(isPlus: Bool) -> Int { isPlus ? 60 : 10 }
+    /// 计费分钟：不足 1 分钟按 1 分钟（与「约X分钟」展示同口径）。
+    static func billedMinutes(durationSeconds: Double) -> Int {
+        max(1, Int(ceil(durationSeconds / 60)))
+    }
+
+    // 上次服务端回包带回的剩余分钟（按账号+自然月存；没有就不预判，
+    // 等服务端拒了再在行内说清，不编造剩余量）。
+    private static func remainingKey(accountId: Int) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month], from: Date())
+        return "beary_transcript_remaining_\(accountId)_\(parts.year ?? 0)_\(parts.month ?? 0)"
+    }
+    static func knownRemainingMinutes(accountId: Int?) -> Int? {
+        guard let accountId = accountId else { return nil }
+        let key = remainingKey(accountId: accountId)
+        guard UserDefaults.standard.object(forKey: key) != nil else { return nil }
+        return UserDefaults.standard.integer(forKey: key)
+    }
+    static func storeRemainingMinutes(_ minutes: Int, accountId: Int?) {
+        guard let accountId = accountId else { return }
+        UserDefaults.standard.set(minutes, forKey: remainingKey(accountId: accountId))
+    }
+}
+
+/// 首次同意（按账号存；设置隐私页可撤销，撤销后下次点转录再弹）。
+enum BearyTranscriptConsent {
+    private static func key(accountId: Int) -> String {
+        "beary_transcript_consent_v1_\(accountId)"
+    }
+    static func hasConsented(accountId: Int?) -> Bool {
+        guard let accountId = accountId else { return false }
+        return UserDefaults.standard.bool(forKey: key(accountId: accountId))
+    }
+    static func setConsented(_ consented: Bool, accountId: Int?) {
+        guard let accountId = accountId else { return }
+        UserDefaults.standard.set(consented, forKey: key(accountId: accountId))
+    }
+}
+
+/// sidecar 存取：语音库目录内 <key>.transcript.json（扩展名 json 不在
+/// 语音支持列表里，audioURL 扫描不会误认）。
+enum BearyTranscriptStore {
+    private static func fileURL(forKey key: String, accountId: Int?) -> URL? {
+        guard let dir = BearyVoiceStore.directory(forAccount: accountId) else { return nil }
+        return dir.appendingPathComponent("\(BearyVoiceStore.sanitizedId(key)).transcript.json")
+    }
+
+    static func load(forKey key: String, accountId: Int?) -> BearyTranscriptRecord? {
+        guard let url = fileURL(forKey: key, accountId: accountId),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(BearyTranscriptRecord.self, from: data)
+    }
+
+    @discardableResult
+    static func save(_ record: BearyTranscriptRecord, forKey key: String, accountId: Int?) -> Bool {
+        guard let url = fileURL(forKey: key, accountId: accountId) else { return false }
+        var record = record
+        record.updatedAt = Date().timeIntervalSince1970
+        guard let data = try? JSONEncoder().encode(record) else { return false }
+        do {
+            try data.write(to: url, options: [.atomic])
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    static func delete(forKey key: String, accountId: Int?) {
+        guard let url = fileURL(forKey: key, accountId: accountId) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// 发布成功后随录音一起改名：voiceId → entryId（目标已存在先删，
+    /// 即重录覆盖旧转录，与 BearyVoiceStore.adopt 同口径）。
+    static func adopt(voiceId: String, toEntryId entryId: String, accountId: Int?) {
+        guard let source = fileURL(forKey: voiceId, accountId: accountId),
+              let dest = fileURL(forKey: entryId, accountId: accountId),
+              source != dest,
+              FileManager.default.fileExists(atPath: source.path) else { return }
+        try? FileManager.default.removeItem(at: dest)
+        try? FileManager.default.moveItem(at: source, to: dest)
+    }
+
+    /// 搜索索引取转录文本（Entry.transcriptText 缺失时的兜底）。
+    static func text(forKey key: String, accountId: Int?) -> String? {
+        let text = load(forKey: key, accountId: accountId)?.transcriptText?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text?.isEmpty == false) ? text : nil
+    }
+
+    /// 源音频指纹：文件大小 + 时长（秒，取整）。同文件改名指纹不变，
+    /// 换一段录音指纹必变（大小或时长至少一处不同；极端同大小同时长
+    /// 的替换认不出来，属可接受误差，行内可手动重转前先删录音）。
+    static func fingerprint(of url: URL, durationSeconds: Double) -> String {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+        return "\(size)-\(Int(durationSeconds.rounded()))"
+    }
+}
+
+/// 转录服务：切分 + 逐段上传。只补未成功段；任一段失败即停，
+/// 已成功段文本已落盘，下次重试从失败段继续。
+enum BearyTranscriptService {
+    enum Failure: Error {
+        case quotaExceeded
+        case tooLong
+        case unauthorized
+        case other
+    }
+
+    /// 在途键（防编辑器与详情同篇同时续跑、双发同幂等键）。
+    private static var inFlightKeys: Set<String> = []
+    private static let inFlightLock = NSLock()
+
+    static func isInFlight(key: String) -> Bool {
+        inFlightLock.lock()
+        defer { inFlightLock.unlock() }
+        return inFlightKeys.contains(key)
+    }
+
+    /// 跑完整转录（或续跑未完成段）。record 变更经 onRecordChanged
+    /// 逐次落盘回调（调用方负责存 sidecar + 刷 UI，主线程回调）。
+    static func transcribe(key: String,
+                           audioURL: URL,
+                           durationSeconds: Double,
+                           accountId: Int?,
+                           initialRecord: BearyTranscriptRecord,
+                           onRecordChanged: @escaping (BearyTranscriptRecord) -> Void,
+                           completion: @escaping (Result<BearyTranscriptRecord, Failure>) -> Void) {
+        inFlightLock.lock()
+        guard !inFlightKeys.contains(key) else {
+            inFlightLock.unlock()
+            completion(.failure(.other))
+            return
+        }
+        inFlightKeys.insert(key)
+        inFlightLock.unlock()
+
+        Task {
+            var record = initialRecord
+            func finish(_ result: Result<BearyTranscriptRecord, Failure>) {
+                inFlightLock.lock()
+                inFlightKeys.remove(key)
+                inFlightLock.unlock()
+                DispatchQueue.main.async { completion(result) }
+            }
+            func publish() {
+                let snapshot = record
+                DispatchQueue.main.async { onRecordChanged(snapshot) }
+            }
+
+            // 切分计划：已有落盘计划沿用（重试不重新切、段界不变，
+            // 已成功段文本才对得上）；没有才新切。
+            if record.segmentDurations.isEmpty {
+                record.segmentDurations = segmentPlan(audioURL: audioURL, durationSeconds: durationSeconds)
+                record.segmentTexts = Array(repeating: nil, count: record.segmentDurations.count)
+            }
+            if record.segmentTexts.count != record.segmentDurations.count {
+                record.segmentTexts = Array(repeating: nil, count: record.segmentDurations.count)
+            }
+            record.state = .transcribing
+            record.failureCode = nil
+            publish()
+
+            // 逐段导出 16k 单声道并上传，只补未成功段。
+            var start = 0.0
+            for index in record.segmentDurations.indices {
+                let segmentDuration = record.segmentDurations[index]
+                defer { start += segmentDuration }
+                if record.segmentTexts[index] != nil { continue }
+                let exportURL: URL
+                do {
+                    exportURL = try await exportSegment(audioURL: audioURL, start: start, duration: segmentDuration)
+                } catch {
+                    // 定版只传 16k 单声道 WAV：导出失败即失败态重试，
+                    // 不拿原格式直传（服务端按字节算秒，格式须一致）。
+                    record.state = .failed
+                    record.failureCode = "other"
+                    publish()
+                    finish(.failure(.other))
+                    return
+                }
+                let result = await uploadSegment(fileURL: exportURL,
+                                                 durationSeconds: segmentDuration,
+                                                 jobId: record.idempotencyKey,
+                                                 chunkIndex: index,
+                                                 chunkCount: record.segmentDurations.count,
+                                                 accountId: accountId)
+                try? FileManager.default.removeItem(at: exportURL)
+                switch result {
+                case .success(let text):
+                    record.segmentTexts[index] = text
+                    publish()
+                case .failure(let failure):
+                    record.state = .failed
+                    record.failureCode = failure == .quotaExceeded ? "quota" : (failure == .tooLong ? "too_long" : "other")
+                    publish()
+                    finish(.failure(failure))
+                    return
+                }
+            }
+
+            record.transcriptText = record.segmentTexts.compactMap { $0 }
+                .joined()
+            record.state = .done
+            record.failureCode = nil
+            publish()
+            finish(.success(record))
+        }
+    }
+
+    // MARK: - 切分计划
+
+    /// 60 秒/片（定版）：切点在整 60 秒 ±5 秒内找最安静的 0.5 秒窗
+    /// （读不到电平时按整 60 秒切）；末片不足 60 秒照常一片。
+    static func segmentPlan(audioURL: URL, durationSeconds: Double) -> [Double] {
+        guard durationSeconds > 60 else { return [durationSeconds] }
+        let rms = rmsWindows(audioURL: audioURL, windowSeconds: 0.5)
+        var cuts: [Double] = [0]
+        var target = 60.0
+        while target < durationSeconds - 5 {
+            var cut = target
+            if let rms = rms {
+                var bestValue = Float.greatestFiniteMagnitude
+                var candidate = max((cuts.last ?? 0) + 30, target - 5)
+                while candidate <= min(durationSeconds - 5, target + 5) {
+                    let window = Int(candidate / 0.5)
+                    if window >= 0, window < rms.count, rms[window] < bestValue {
+                        bestValue = rms[window]
+                        cut = candidate
+                    }
+                    candidate += 0.5
+                }
+            }
+            cuts.append(cut)
+            target = cut + 60
+        }
+        cuts.append(durationSeconds)
+        var durations: [Double] = []
+        for index in 1..<cuts.count {
+            durations.append(cuts[index] - cuts[index - 1])
+        }
+        return durations.filter { $0 > 0 }
+    }
+
+    /// 逐 0.5 秒窗 RMS 电平（只读不改文件；失败返回 nil）。
+    private static func rmsWindows(audioURL: URL, windowSeconds: Double) -> [Float]? {
+        guard let file = try? AVAudioFile(forReading: audioURL) else { return nil }
+        let format = file.processingFormat
+        let framesPerWindow = AVAudioFrameCount(format.sampleRate * windowSeconds)
+        guard framesPerWindow > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: framesPerWindow) else { return nil }
+        var windows: [Float] = []
+        while file.framePosition < file.length {
+            do {
+                try file.read(into: buffer, frameCount: framesPerWindow)
+            } catch {
+                break
+            }
+            let frames = Int(buffer.frameLength)
+            guard frames > 0, let channels = buffer.floatChannelData else { break }
+            var sum: Float = 0
+            let channelCount = Int(format.channelCount)
+            for channel in 0..<channelCount {
+                for frame in 0..<frames {
+                    let sample = channels[channel][frame]
+                    sum += sample * sample
+                }
+            }
+            windows.append(sqrt(sum / Float(frames * max(1, channelCount))))
+        }
+        return windows.isEmpty ? nil : windows
+    }
+
+    // MARK: - 16k 单声道导出
+
+    private enum ExportError: Error { case failed }
+
+    /// 把 [start, start+duration) 导出为 16kHz 单声道 WAV（16bit PCM，定版）。
+    /// 手写 WAV 头 + PCM 数据：字节数与秒数严格对应（服务端按字节算秒
+    /// 预扣），不走 AVAssetWriter 的时间戳对齐（帧边界会留空隙/拒样本）。
+    private static func exportSegment(audioURL: URL, start: Double, duration: Double) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) {
+            let file = try AVAudioFile(forReading: audioURL)
+            let inputFormat = file.processingFormat
+            guard let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                                                   sampleRate: 16000, channels: 1, interleaved: false),
+                  let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
+                throw ExportError.failed
+            }
+            file.framePosition = AVAudioFramePosition(start * inputFormat.sampleRate)
+            var remainingFrames = AVAudioFramePosition(duration * inputFormat.sampleRate)
+            var pcm = Data()
+            let chunkFrames: AVAudioFrameCount = 16384
+            while remainingFrames > 0 {
+                let framesToRead = AVAudioFrameCount(min(Int64(chunkFrames), remainingFrames))
+                guard let inputBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: framesToRead) else {
+                    throw ExportError.failed
+                }
+                try file.read(into: inputBuffer, frameCount: framesToRead)
+                if inputBuffer.frameLength == 0 { break }
+                remainingFrames -= AVAudioFramePosition(inputBuffer.frameLength)
+                let outputCapacity = AVAudioFrameCount(Double(inputBuffer.frameLength) * 16000 / inputFormat.sampleRate) + 1024
+                guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: outputCapacity) else {
+                    throw ExportError.failed
+                }
+                var supplied = false
+                var convertError: NSError?
+                let status = converter.convert(to: outputBuffer, error: &convertError) { _, outStatus in
+                    if supplied {
+                        outStatus.pointee = .noDataNow
+                        return nil
+                    }
+                    supplied = true
+                    outStatus.pointee = .haveData
+                    return inputBuffer
+                }
+                if status == .error { throw ExportError.failed }
+                Self.appendPCM16(from: outputBuffer, to: &pcm)
+            }
+            // 冲刷转换器尾巴（重采样延迟样本）。
+            if let tailBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: 4096) {
+                var convertError: NSError?
+                _ = converter.convert(to: tailBuffer, error: &convertError) { _, outStatus in
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+                Self.appendPCM16(from: tailBuffer, to: &pcm)
+            }
+            guard !pcm.isEmpty else { throw ExportError.failed }
+            let outputURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("beary-transcript-\(UUID().uuidString).wav")
+            try Self.wavData(pcm16: pcm).write(to: outputURL, options: [.atomic])
+            return outputURL
+        }.value
+    }
+
+    private static func appendPCM16(from buffer: AVAudioPCMBuffer, to data: inout Data) {
+        guard let channel = buffer.floatChannelData?[0] else { return }
+        for frame in 0..<Int(buffer.frameLength) {
+            let clamped = max(-1, min(1, channel[frame]))
+            var sample = Int16(clamped * Float(Int16.max)).littleEndian
+            withUnsafeBytes(of: &sample) { data.append(contentsOf: $0) }
+        }
+    }
+
+    /// 标准 44 字节 WAV 头（PCM、单声道、16kHz、16bit）。
+    private static func wavData(pcm16: Data) -> Data {
+        var data = Data()
+        func appendString(_ string: String) { data.append(string.data(using: .ascii)!) }
+        func appendUInt32(_ value: UInt32) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        func appendUInt16(_ value: UInt16) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        appendString("RIFF")
+        appendUInt32(UInt32(36 + pcm16.count))
+        appendString("WAVE")
+        appendString("fmt ")
+        appendUInt32(16)
+        appendUInt16(1)
+        appendUInt16(1)
+        appendUInt32(16000)
+        appendUInt32(32000)
+        appendUInt16(2)
+        appendUInt16(16)
+        appendString("data")
+        appendUInt32(UInt32(pcm16.count))
+        data.append(pcm16)
+        return data
+    }
+
+    // MARK: - 上传
+
+    private struct TranscribeResponse: Decodable {
+        var ok: Bool?
+        var text: String?
+        var transcript: String?
+        var transcriptText: String?
+        var remainingMinutes: Int?
+        var error: String?
+        var code: String?
+    }
+
+    private static func uploadSegment(fileURL: URL,
+                                      durationSeconds: Double,
+                                      jobId: String,
+                                      chunkIndex: Int,
+                                      chunkCount: Int,
+                                      accountId: Int?) async -> Result<String, Failure> {
+        // 幂等键 = job_id + chunk_index：失败重试同 job 同片，不重复扣。
+        let idempotencyKey = "\(jobId)-chunk-\(chunkIndex)"
+        guard let data = try? Data(contentsOf: fileURL) else { return .failure(.other) }
+        let boundary = "beary-\(UUID().uuidString)"
+        var body = Data()
+        func appendField(_ name: String, _ value: String) {
+            body.append("--\(boundary)\r\n".data(using: .utf8)!)
+            body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".data(using: .utf8)!)
+            body.append("\(value)\r\n".data(using: .utf8)!)
+        }
+        appendField("job_id", jobId)
+        appendField("chunk_index", String(chunkIndex))
+        appendField("chunk_count", String(chunkCount))
+        appendField("duration_seconds", String(Int(durationSeconds.rounded())))
+        appendField("idempotency_key", idempotencyKey)
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"audio\"; filename=\"\(fileURL.lastPathComponent)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: audio/wav\r\n\r\n".data(using: .utf8)!)
+        body.append(data)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+
+        var request = URLRequest(url: BearyAPI.baseURL.appendingPathComponent("api/transcribe"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 300
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.setValue("https://teddyhn.com", forHTTPHeaderField: "Origin")
+        request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+        request.httpBody = body
+
+        do {
+            // 登录态走共享 cookie 存储（与 BearyAPI 同口径）。
+            let (responseData, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let decoded = try? decoder.decode(TranscribeResponse.self, from: responseData)
+            if let remaining = decoded?.remainingMinutes {
+                BearyTranscriptQuota.storeRemainingMinutes(remaining, accountId: accountId)
+            }
+            if status == 401 || status == 403 {
+                return .failure(.unauthorized)
+            }
+            let errorCode = (decoded?.error ?? decoded?.code ?? "").lowercased()
+            if status == 402 || status == 429 || errorCode.contains("quota") {
+                return .failure(.quotaExceeded)
+            }
+            if errorCode.contains("too_long") || errorCode.contains("duration") {
+                return .failure(.tooLong)
+            }
+            guard (200..<300).contains(status), decoded?.ok != false,
+                  let text = decoded?.text ?? decoded?.transcript ?? decoded?.transcriptText else {
+                return .failure(.other)
+            }
+            return .success(text)
+        } catch {
+            return .failure(.other)
+        }
+    }
+}
+
+/// 转录入口行（编辑器与详情同款）：44pt 状态行 + 可展开编辑区。
+/// 调用方 configure 后行自理状态轮换；插入动作经 onInsert 交回调用方
+/// （编辑器插光标处、详情 append 正文），返回 true 才记已插入。
+final class BearyTranscriptRowView: UIView, UITextViewDelegate {
+    /// 插入回调：返回 true 表示已进正文（按钮变已插入、展开区不收起）。
+    var onInsert: ((String) -> Bool)?
+    /// 记录变更回调（落盘已由本行做；调用方同步草稿/Entry 镜像）。
+    var onRecordChanged: ((BearyTranscriptRecord) -> Void)?
+    /// 游客点入口：调用方走登录门（编辑器 toast、详情 onRequireLogin）。
+    var onRequireLogin: (() -> Void)?
+
+    private let rowButton = BearyHit44Button(type: .system)
+    private let rowLabel = UILabel()
+    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let chevronView = UIImageView()
+    private let expandStack = UIStackView()
+    private let textView = UITextView()
+    private let insertButton = BearyHit44Button(type: .system)
+
+    private weak var presenter: UIViewController?
+    private var key: String?
+    private var audioURL: URL?
+    private var durationSeconds: Double = 0
+    private var accountId: Int?
+    private var record = BearyTranscriptRecord()
+    private var expanded = false
+    private var saveWorkItem: DispatchWorkItem?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        isHidden = true
+
+        rowButton.translatesAutoresizingMaskIntoConstraints = false
+        rowButton.addTarget(self, action: #selector(didTapRow), for: .touchUpInside)
+        rowButton.bearyAddPressFeedback()
+        rowLabel.translatesAutoresizingMaskIntoConstraints = false
+        rowLabel.font = BearyDynamicType.secondaryFont()
+        rowLabel.adjustsFontForContentSizeCategory = true
+        rowLabel.textColor = BearyColors.ink
+        rowLabel.numberOfLines = 1
+        rowLabel.lineBreakMode = .byTruncatingTail
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.color = BearyColors.ink
+        spinner.hidesWhenStopped = true
+        chevronView.translatesAutoresizingMaskIntoConstraints = false
+        chevronView.image = BearyIconImages.image(named: "icon_chevron_right", pointSize: 16)
+        chevronView.tintColor = BearyColors.gray
+        chevronView.contentMode = .scaleAspectFit
+
+        let rowStack = UIStackView(arrangedSubviews: [rowLabel, spinner, UIView(), chevronView])
+        rowStack.translatesAutoresizingMaskIntoConstraints = false
+        rowStack.axis = .horizontal
+        rowStack.spacing = BearySpace.sm
+        rowStack.alignment = .center
+        rowStack.isUserInteractionEnabled = false
+
+        textView.translatesAutoresizingMaskIntoConstraints = false
+        textView.font = BearyDynamicType.diaryBodyFont()
+        textView.adjustsFontForContentSizeCategory = true
+        textView.textColor = BearyColors.ink
+        textView.backgroundColor = BearyColors.surface2
+        textView.layer.cornerRadius = BearyCorners.single
+        textView.textContainerInset = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.sm, bottom: BearySpace.sm, right: BearySpace.sm)
+        textView.delegate = self
+        textView.accessibilityLabel = NSLocalizedString("transcript.text_accessibility", comment: "")
+
+        insertButton.translatesAutoresizingMaskIntoConstraints = false
+        insertButton.setTitleColor(BearyColors.orange, for: .normal)
+        insertButton.setTitleColor(BearyColors.gray, for: .disabled)
+        insertButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        insertButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        insertButton.addTarget(self, action: #selector(didTapInsert), for: .touchUpInside)
+        insertButton.bearyAddPressFeedback()
+
+        expandStack.translatesAutoresizingMaskIntoConstraints = false
+        expandStack.axis = .vertical
+        expandStack.spacing = BearySpace.sm
+        expandStack.alignment = .fill
+        expandStack.isHidden = true
+        expandStack.addArrangedSubview(textView)
+        expandStack.addArrangedSubview(insertButton)
+
+        let stack = UIStackView(arrangedSubviews: [rowButton, expandStack])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.spacing = 0
+        stack.alignment = .fill
+        addSubview(stack)
+        rowButton.addSubview(rowStack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            rowButton.heightAnchor.constraint(equalToConstant: 44),
+            rowStack.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor),
+            rowStack.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor),
+            rowStack.centerYAnchor.constraint(equalTo: rowButton.centerYAnchor),
+            chevronView.widthAnchor.constraint(equalToConstant: 16),
+            chevronView.heightAnchor.constraint(equalToConstant: 16),
+            textView.heightAnchor.constraint(equalToConstant: 132),
+            insertButton.heightAnchor.constraint(equalToConstant: 44),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// 配一段录音：key 为 voiceId（草稿）或 entryId（详情）；
+    /// presenter 用于首次同意框。杀进程时转录中的记录在此自动续跑
+    /// （同幂等键、只补未成功段，不重复扣）。
+    func configure(key: String, audioURL: URL, durationSeconds: Double, accountId: Int?, presenter: UIViewController?) {
+        self.key = key
+        self.audioURL = audioURL
+        self.durationSeconds = durationSeconds
+        self.accountId = accountId
+        self.presenter = presenter
+        let fingerprint = BearyTranscriptStore.fingerprint(of: audioURL, durationSeconds: durationSeconds)
+        var loaded = BearyTranscriptStore.load(forKey: key, accountId: accountId) ?? BearyTranscriptRecord()
+        if let existing = loaded.sourceFingerprint, existing != fingerprint {
+            // 录音已被替换：旧转录作废，回到未转。
+            loaded = BearyTranscriptRecord()
+        }
+        loaded.sourceFingerprint = fingerprint
+        if key == self.key, record.state == .done, loaded.state == .done {
+            // 同篇重配（详情 renderAll）：保留展开态与未落盘的编辑文本，
+            // 插入后不收起（定版）。
+            loaded.transcriptText = record.transcriptText
+            loaded.inserted = record.inserted
+        } else if key != self.key {
+            expanded = false
+        }
+        record = loaded
+        isHidden = false
+        refresh()
+        if record.state == .transcribing, SessionManager.shared.isLoggedIn,
+           !BearyTranscriptService.isInFlight(key: key) {
+            startTranscription()
+        }
+    }
+
+    /// 草稿/Entry 镜像播种：sidecar 无记录但镜像有文本时补建
+    /// （换机/清 sidecar 后转录不丢；已有 sidecar 不覆盖）。
+    func seedIfNeeded(transcriptText: String?, inserted: Bool) {
+        guard let key = key, record.state == .none,
+              let text = transcriptText, !text.isEmpty else { return }
+        record.transcriptText = text
+        record.state = .done
+        record.inserted = inserted
+        persist()
+        refresh()
+    }
+
+    func clear() {
+        saveWorkItem?.cancel()
+        key = nil
+        audioURL = nil
+        expanded = false
+        isHidden = true
+    }
+
+    var currentRecord: BearyTranscriptRecord { record }
+
+    // MARK: - 状态文案
+
+    private var isPlus: Bool { BearyTranscriptQuota.isPlus() }
+    private var billedMinutes: Int { BearyTranscriptQuota.billedMinutes(durationSeconds: durationSeconds) }
+    private var singleLimit: Int { BearyTranscriptQuota.singleLimitMinutes(isPlus: isPlus) }
+    private var isTooLong: Bool { durationSeconds > Double(singleLimit * 60) }
+    private var isQuotaInsufficient: Bool {
+        if record.failureCode == "quota" { return true }
+        guard let remaining = BearyTranscriptQuota.knownRemainingMinutes(accountId: accountId) else { return false }
+        return remaining < billedMinutes
+    }
+
+    private func refresh() {
+        let text: String
+        var chevronHidden = true
+        var rowEnabled = true
+        if !SessionManager.shared.isLoggedIn {
+            text = NSLocalizedString("transcript.need_login", comment: "")
+        } else if record.state == .done {
+            text = NSLocalizedString("transcript.done_view", comment: "")
+            chevronHidden = false
+        } else if record.state == .transcribing {
+            text = NSLocalizedString("transcript.transcribing", comment: "")
+            rowEnabled = false
+        } else if isTooLong || record.failureCode == "too_long" {
+            text = String(format: NSLocalizedString(isPlus ? "transcript.too_long_plus" : "transcript.too_long_free", comment: ""), singleLimit)
+            rowEnabled = false
+        } else if isQuotaInsufficient {
+            text = String(format: NSLocalizedString(isPlus ? "transcript.quota_plus" : "transcript.quota_free", comment: ""),
+                          BearyTranscriptQuota.monthlyMinutes(isPlus: isPlus))
+            rowEnabled = record.state == .failed
+        } else if record.state == .failed {
+            text = NSLocalizedString("transcript.failed_retry", comment: "")
+        } else {
+            text = String(format: NSLocalizedString("transcript.convert_format", comment: ""), billedMinutes)
+        }
+        rowLabel.text = text
+        rowButton.accessibilityLabel = text
+        rowButton.isEnabled = rowEnabled
+        chevronView.isHidden = chevronHidden
+        if record.state == .transcribing {
+            spinner.startAnimating()
+        } else {
+            spinner.stopAnimating()
+        }
+        expandStack.isHidden = !(expanded && record.state == .done)
+        if record.state == .done, textView.text != (record.transcriptText ?? "") {
+            textView.text = record.transcriptText ?? ""
+        }
+        insertButton.setTitle(NSLocalizedString(record.inserted ? "transcript.inserted" : "transcript.insert", comment: ""), for: .normal)
+        insertButton.isEnabled = !record.inserted
+        insertButton.accessibilityLabel = insertButton.title(for: .normal)
+    }
+
+    private func persist() {
+        guard let key = key else { return }
+        BearyTranscriptStore.save(record, forKey: key, accountId: accountId)
+        onRecordChanged?(record)
+    }
+
+    // MARK: - 动作
+
+    @objc private func didTapRow() {
+        guard SessionManager.shared.isLoggedIn else {
+            onRequireLogin?()
+            return
+        }
+        switch record.state {
+        case .done:
+            expanded.toggle()
+            refresh()
+        case .transcribing:
+            break
+        case .none, .failed:
+            guard !isTooLong, record.failureCode != "too_long" else { return }
+            if BearyTranscriptConsent.hasConsented(accountId: accountId) {
+                startTranscription()
+            } else {
+                presentConsent()
+            }
+        }
+    }
+
+    /// 首次同意框：独立一框说清录音离开设备发送转录、我们不留存；
+    /// 同意才发起，取消不发起也不记同意。
+    private func presentConsent() {
+        guard let presenter = presenter else { return }
+        let alert = UIAlertController(
+            title: NSLocalizedString("transcript.consent_title", comment: ""),
+            message: NSLocalizedString("transcript.consent_message", comment: ""),
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: NSLocalizedString("transcript.consent_cancel", comment: ""), style: .cancel))
+        alert.addAction(UIAlertAction(title: NSLocalizedString("transcript.consent_agree", comment: ""), style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            BearyTranscriptConsent.setConsented(true, accountId: self.accountId)
+            self.startTranscription()
+        })
+        presenter.present(alert, animated: BearyMotion.animated(true))
+    }
+
+    private func startTranscription() {
+        guard let key = key, let audioURL = audioURL else { return }
+        // 幂等键与状态先落盘再发起：杀进程后靠它续跑、不重复扣。
+        record.state = .transcribing
+        record.failureCode = nil
+        persist()
+        refresh()
+        BearyTranscriptService.transcribe(
+            key: key,
+            audioURL: audioURL,
+            durationSeconds: durationSeconds,
+            accountId: accountId,
+            initialRecord: record,
+            onRecordChanged: { [weak self] updated in
+                guard let self = self, self.key == key else { return }
+                // 用户已编辑的文本不被分段回包盖掉：done 后以编辑版为准，
+                // 分段回包只在未 done 时更新记录。
+                if self.record.state == .done, updated.state != .done { return }
+                self.record = updated
+                self.persist()
+                self.refresh()
+            },
+            completion: { [weak self] _ in
+                guard let self = self, self.key == key else { return }
+                self.refresh()
+            })
+    }
+
+    @objc private func didTapInsert() {
+        let text = textView.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !record.inserted else { return }
+        record.transcriptText = textView.text
+        if onInsert?(text) == true {
+            record.inserted = true
+            persist()
+            refresh()
+        }
+    }
+
+    // MARK: - UITextViewDelegate（编辑转录文本，防抖落盘）
+
+    func textViewDidChange(_ textView: UITextView) {
+        saveWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.record.transcriptText = self.textView.text
+            self.persist()
+        }
+        saveWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+        saveWorkItem?.cancel()
+        record.transcriptText = textView.text
+        persist()
+    }
+}

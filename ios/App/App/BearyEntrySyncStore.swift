@@ -460,6 +460,15 @@ enum BearyEntrySyncStore {
                     resolved[index].faceLockedAt = oldById[id]?.faceLockedAt
                 }
             }
+            // 语音转录是本地独立字段（服务端暂无此列）：入盘版
+            // transcriptText 为 nil 即“调用方没带”，沿用旧盘同篇的值；
+            // 显式非 nil 才覆盖。否则一次服务端同步就把转录洗掉、
+            // 本地搜索也跟着搜不到。
+            for index in resolved.indices {
+                if let id = resolved[index].id, resolved[index].transcriptText == nil {
+                    resolved[index].transcriptText = oldById[id]?.transcriptText
+                }
+            }
         }
         guard saveDayToDirectory(dayKey: dayKey, entries: resolved, directory: accountDir(accountId: accountId)) else { return false }
         // 回读校验：id 序列与写入一致才算成功。

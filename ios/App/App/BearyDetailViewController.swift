@@ -279,6 +279,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 语音日记播放区（视频区之后）：共用播放条，播本地录音文件；
     /// 语音库里无该篇录音时隐藏（见 renderVoice）。
     let voicePlayerView = BearyVoicePlayerView()
+    /// 转录入口行（录音条下固定一行，与编辑器同款；无录音时隐藏）。
+    let transcriptRowView = BearyTranscriptRowView()
 
     /// 横向 216 图片条：首页 imagesScrollView + imagesStack 同款（间距 8、
     /// 高只由 imageHeightConstraint 驱动：216 有图 / 0 无图；9 只槽位复用）。
