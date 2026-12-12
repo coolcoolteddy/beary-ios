@@ -441,4 +441,6 @@
 "settings.webdav_sync.test_success":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Connected"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"连接成功"}}}},
 "settings.webdav_sync.test_unreachable":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Cannot reach the server. Check the address and your network."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"连不上服务器，请检查地址与网络。"}}}},
 "settings.webdav_sync.testing":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Testing…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在测试…"}}}},
-"settings.webdav_sync.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"WebDAV Sync"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"WebDAV 同步"}}}}},"version":"1.0"}
+"settings.webdav_sync.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"WebDAV Sync"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"WebDAV 同步"}}}},
+"local_notifications.permission_off_detail":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Tap to turn on"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"点按开启"}}}},
+"local_notifications.permission_off_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Notifications are off"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"通知权限未开启"}}}}},"version":"1.0"}

@@ -447,7 +447,9 @@ final class SessionManager {
 
     /// 注销成功后清本机该账号数据（流程断点审计 C8-5）：日记桶
     /// （活盘/staging/.bak/同步状态）、草稿与草稿图、日记本与封面、
-    /// 冲突快照、收藏标记。只走注销路径；退出登录不清日记的口径
+    /// 冲突快照、收藏标记、详情/搜索/个人页磁盘缓存（正文快照，
+    /// 走各自 purge 的代次屏障，排队中的写不会把已清缓存写回来）。
+    /// 只走注销路径；退出登录不清日记的口径
     /// 不变（signOutLocally 不调本函数）。共享缓存（局域网媒体等
     /// 不分账号的 Caches）与用户自己 iCloud 里的数据不在此清，
     /// 注销 toast 文案已按此收口，不再说全部删除。
@@ -474,6 +476,13 @@ final class SessionManager {
             try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
         }
         UserDefaults.standard.removeObject(forKey: "beary.v2.bookmarks.\(accountId)")
+        // 正文快照缓存按账号分桶（beary_detail_cache_<id>_*.json 等）：
+        // 此前注销不清，详情/搜索快照里的日记正文留在本机，与
+        // 「本机日记已删除」的提示不符（C8-5 残留）。
+        BearyDetailCache.purge(bucket: "\(accountId)")
+        BearySearchCache.purge(bucket: "\(accountId)")
+        BearyProfileCache.purge(bucket: "\(accountId)")
+        BearyProfileCache.purgeViewerBuckets(viewerId: accountId)
     }
 
     /// 第七轮审计 03：登出回包是否仍属于当前账号。两条登出入口（设置页
