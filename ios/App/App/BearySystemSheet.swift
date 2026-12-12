@@ -60,7 +60,7 @@ enum BearySystemSheet {
         sheet.view.backgroundColor = BearyColors.surface3
         sheet.loadViewIfNeeded()
         let presenterWidth = presenter.view.bounds.width
-        let sheetWidth: CGFloat = presenterWidth >= 821 ? min(600, presenterWidth - 32) : presenterWidth
+        let sheetWidth: CGFloat = presenterWidth >= 821 ? min(BearyDesktop.columnWidth, presenterWidth - 32) : presenterWidth
         sheet.view.frame = CGRect(x: 0, y: 0, width: max(sheetWidth, 1), height: 800)
         sheet.view.setNeedsLayout()
         sheet.view.layoutIfNeeded()
@@ -128,6 +128,15 @@ enum BearySystemSheet {
         spc.detents = detents(for: sheet)
         spc.selectedDetentIdentifier = spc.detents.first?.identifier
         spc.widthFollowsPreferredContentSizeWhenEdgeAttached = true
+    }
+
+    /// 量高结果落位（各 sheet 现行同款尾段）：preferredContentSize 真变
+    /// 才写入并刷新 detent，不变直接跳过防布局循环。各页量高公式不同
+    /// （滚动区＋按钮组／整体系 fitting／手工分段），只收这一段。
+    static func applyPreferredContentSize(_ preferred: CGSize, for vc: UIViewController) {
+        guard vc.preferredContentSize != preferred else { return }
+        vc.preferredContentSize = preferred
+        refreshDetentsIfNeeded(for: vc)
     }
 
     /// 内容高变化后重算 detent（custom detent 用；未呈现／非系统 sheet 时无操作）。

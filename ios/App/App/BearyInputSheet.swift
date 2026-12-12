@@ -108,20 +108,16 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         messageLabel.numberOfLines = 0
         scrollContentView.addSubview(messageLabel)
 
-        inputField.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16))
-        inputField.adjustsFontForContentSizeCategory = true
-        inputField.textColor = BearyColors.ink
-        inputField.keyboardType = fieldKeyboardType
+        // 字段规格与 BearyFormField 工厂等值（16 scaled／ink／灰占位），走工厂。
+        BearyFormField.configure(
+            inputField,
+            placeholder: fieldPlaceholder,
+            keyboardType: fieldKeyboardType,
+            autocapitalizationType: .none,
+            returnKeyType: .done,
+            delegate: self)
         inputField.accessibilityLabel = sheetTitle
-        inputField.autocorrectionType = .no
-        inputField.autocapitalizationType = .none
-        inputField.returnKeyType = .done
-        inputField.attributedPlaceholder = NSAttributedString(string: fieldPlaceholder, attributes: [
-            .foregroundColor: BearyColors.gray,
-            .font: BearyDynamicType.fieldFont(),
-        ])
         inputField.text = fieldInitialText
-        inputField.delegate = self
         let fieldContainer = BearyInputContainer(content: inputField)
         fieldContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
         self.fieldContainer = fieldContainer
@@ -228,16 +224,12 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
     /// 16 留白）＋按钮组高＋底边 8＋安全区底边分别相加；与改前总高一致，
     /// 超高时表单在滚动区内纵向滚动、按钮组贴底不动（系统 sheet 封顶 88%）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
+        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
         let contentHeight = scrollContentView.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
         let buttonsHeight = buttonStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
         let height = ceil(contentHeight) + ceil(buttonsHeight) + BearySystemSheet.contentBottomPadding + view.safeAreaInsets.bottom + extraBottomInset
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
     }
 
     @objc private func confirmTapped() {

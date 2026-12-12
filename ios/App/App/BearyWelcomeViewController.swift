@@ -417,7 +417,7 @@ final class BearyWelcomeViewController: UIViewController {
         cardLeading.priority = UILayoutPriority(999)
         let cardTrailing = loginCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.xxl)
         cardTrailing.priority = UILayoutPriority(999)
-        loginWidthCap = loginCard.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
+        loginWidthCap = loginCard.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         loginWidthCap?.isActive = false
         NSLayoutConstraint.activate([
             cardLeading,

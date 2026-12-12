@@ -109,6 +109,16 @@ enum BearySpacing {
 /// 影响为无：宽 ≥821 已排除 1/3 与 1/2 分屏及侧拉，唯一能过宽门槛的分屏是
 /// 13 寸 2/3（约 911pt），其 size class 为 regular，与现行判定结果一致。
 enum BearyDesktop {
+    /// iPad 宽屏内容列宽（各页现行值）：600 居中。各页约束写法不同
+    /// （上限开关／等式直派／双组切换），数值只从这里取。
+    static let columnWidth: CGFloat = 600
+
+    /// 列宽直派约束常量（暗格／收藏／回收站现行口径）：宽屏取
+    /// columnWidth 居中（相对全宽的负偏移），其余全宽减 32。
+    static func columnWidthConstant(boundsWidth: CGFloat) -> CGFloat {
+        isWide(boundsWidth) ? columnWidth - boundsWidth : -32
+    }
+
     static func isWide(_ width: CGFloat) -> Bool {
         UIDevice.current.userInterfaceIdiom == .pad && width >= 821
     }
@@ -118,7 +128,7 @@ enum BearyDesktop {
 /// （regular 600／compact 375），不再读 UIScreen.main.bounds。
 func bearyFallbackWidth(for view: UIView) -> CGFloat {
     if let windowWidth = view.window?.bounds.width, windowWidth > 0 { return windowWidth }
-    return view.traitCollection.horizontalSizeClass == .regular ? 600 : 375
+    return view.traitCollection.horizontalSizeClass == .regular ? BearyDesktop.columnWidth : 375
 }
 
 /// 三列网格格边长（九宫格／照片墙／个人页照片脚部共用）：主宽为 0 时回退到备用宽，

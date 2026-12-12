@@ -299,11 +299,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
         let size = view.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         let height = ceil(size.height) + extraBottomInset
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
     }
 
     @objc private func toggleValueChanged(_ sender: UISwitch) {

@@ -124,7 +124,7 @@ final class BearyCollectionsViewController: UIViewController {
         scrollView.addSubview(contentView)
         let width = contentView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor)
         width.priority = .defaultHigh
-        let cap = contentView.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
+        let cap = contentView.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         colWidth = width
         colCap = cap
         NSLayoutConstraint.activate([
@@ -555,9 +555,7 @@ final class BearyCollectionsViewController: UIViewController {
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.numberOfLines = 0
         subtitleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-        let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
-        chevron.tintColor = BearyColors.gray
-        chevron.translatesAutoresizingMaskIntoConstraints = false
+        let chevron = BearySettingsUI.makeChevron()
         button.addSubview(leftView)
         button.addSubview(textStack)
         button.addSubview(chevron)

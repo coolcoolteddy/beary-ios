@@ -197,7 +197,7 @@ final class BearyArchivedViewController: UIViewController {
         guard let widthConstraint = archivedColWidthConstraint else { return }
         let boundsWidth = view.bounds.width
         guard boundsWidth > 0 else { return }
-        let constant: CGFloat = BearyDesktop.isWide(boundsWidth) ? 600 - boundsWidth : -32
+        let constant = BearyDesktop.columnWidthConstant(boundsWidth: boundsWidth)
         if widthConstraint.constant != constant {
             widthConstraint.constant = constant
         }

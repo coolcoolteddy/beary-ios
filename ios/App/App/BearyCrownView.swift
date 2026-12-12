@@ -46,6 +46,30 @@ public final class BearyCrownView: UIView {
         }
     }
 
+    /// 静态皇冠图（Plus 价格卡用）：与动画版同源 crown.imageset 原图，
+    /// 不染色、装饰性不单独停靠读屏；尺寸由调用方约束。
+    static func makeStaticImageView() -> UIImageView {
+        let imageView = UIImageView(image: UIImage(named: BearyAssets.crown))
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.contentMode = .scaleAspectFit
+        imageView.isAccessibilityElement = false
+        return imageView
+    }
+
+    /// 文案内嵌皇冠附件（Plus 标题／CTA 用）：tint 非 nil 时染成指定色
+    /// （CTA 白字上的白皇冠），否则原图；附件下沉约 1/8 高贴字高中心。
+    /// 资产缺失回 nil，调用方保留原文不留空位。
+    static func makeTextAttachment(size: CGFloat, tint: UIColor? = nil) -> NSTextAttachment? {
+        guard var image = UIImage(named: BearyAssets.crown) else { return nil }
+        if let tint {
+            image = image.withTintColor(tint)
+        }
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        attachment.bounds = CGRect(x: 0, y: -size / 8, width: size, height: size)
+        return attachment
+    }
+
     /// 显示时调用：allowsAnimation 关着时恒停 0 帧；减动效停 0 帧，否则从 0 帧起循环播放。
     public func start() {
         applyPlayback()
