@@ -40,6 +40,26 @@ extension BearyTimelineViewController {
         optimistic.pinned = pinning ? 1 : 0
         optimistic.pinnedAt = pinning ? Date.nowMs : nil
         updatePinInModels(entry: optimistic)
+        if entry.authorId == SessionManager.localAccountId && SessionManager.shared.currentUser == nil {
+            // 游客本地篇置顶只落本地 -1 桶（详情页同款）：不调服务端、
+            // 不进离线 outbox（联网后会拿本地 id 去打服务端必 401）。
+            // 落盘失败回滚原态。
+            pinBusy = false
+            let accountId = SessionManager.localAccountId
+            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
+                let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: optimistic)
+                DispatchQueue.main.async {
+                    guard let self = self else { return }
+                    if ok {
+                        BearyDiaryPin.notePinResult(entryId: entryId, pinned: pinning)
+                    } else {
+                        self.updatePinInModels(entry: originalTarget)
+                        BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
+                    }
+                }
+            }
+            return
+        }
         if BearyConnectivity.isOffline {
             // 无网：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
             // pinBusy 复位，否则置顶钮永久卡住。

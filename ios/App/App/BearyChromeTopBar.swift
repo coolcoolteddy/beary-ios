@@ -800,8 +800,52 @@ extension BearyChromeViewController {
     // 未命中返回 false 由调用方走旧桥。parse 签名见 BearyNavigator.swift（static func parse(url: URL) -> BearyRoute?）。
     func handleDeepLink(url: URL) -> Bool {
         guard let route = BearyRoute.parse(url: url) else { return false }
-        navigator.open(route)
+        openRouteWhenReady(route)
         return true
+    }
+
+    /// 深链／通知落点门：冷启动锁未解先排队、解锁后执行（SceneDelegate
+    /// onUnlocked 调 flushPendingDeepLink）；已有 modal 时先收起再落点，
+    /// 不叠页、不静默吞。编辑器在栈时不强关（草稿在写）：排队等它
+    /// 关闭后由 flush 重试（presentComposer 自带已呈现守卫，.editor
+    /// 落点排队后执行也是 no-op，不叠第二层编辑器）。
+    private func openRouteWhenReady(_ route: BearyRoute) {
+        if BearyAppLockManager.shared.isColdLocked {
+            pendingDeepLinkRoute = route
+            return
+        }
+        if presentedViewController != nil {
+            if isComposerPresented() {
+                pendingDeepLinkRoute = route
+                schedulePendingDeepLinkRetry()
+                return
+            }
+            dismiss(animated: BearyMotion.animated(true)) { [weak self] in
+                self?.navigator.open(route)
+            }
+            return
+        }
+        navigator.open(route)
+    }
+
+    /// 解锁后／modal 关闭后执行排队的深链落点（只留最新一条）。
+    func flushPendingDeepLink() {
+        guard let route = pendingDeepLinkRoute else { return }
+        pendingDeepLinkRoute = nil
+        openRouteWhenReady(route)
+    }
+
+    private func schedulePendingDeepLinkRetry() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self = self, self.pendingDeepLinkRoute != nil else { return }
+            if self.presentedViewController == nil {
+                self.flushPendingDeepLink()
+            } else if self.isComposerPresented() {
+                self.schedulePendingDeepLinkRetry()
+            } else {
+                self.flushPendingDeepLink()
+            }
+        }
     }
 
     /// 第 25 轮 60：本地通知点按落点（BearyLocalNotifications 的 delegate 回调）。
@@ -809,13 +853,97 @@ extension BearyChromeViewController {
     func openLocalNotificationTarget(_ target: BearyLocalNotifications.NotificationTarget) {
         switch target {
         case .dailyReminder:
-            navigator.open(.editor)
+            // 今天已写就落时间线今日，不再无条件进空白编辑器
+            // （排程后在别处写了／锁屏迟点都覆盖）。
+            if hasWrittenToday() {
+                openRouteWhenReady(.timeline)
+            } else {
+                openRouteWhenReady(.editor)
+            }
         case .entry(let entryId):
-            navigator.open(.entry(entryId))
-        case .pastDay:
-            navigator.open(.profile)
+            openRouteWhenReady(.entry(entryId))
+        case .pastDay(let dayKey):
+            openPastDayEntry(dayKey: dayKey)
         case .trash:
-            presentTrash()
+            if BearyAppLockManager.shared.isColdLocked {
+                pendingDeepLinkRoute = .trash
+            } else if presentedViewController != nil && !isComposerPresented() {
+                dismiss(animated: BearyMotion.animated(true)) { [weak self] in
+                    self?.presentTrash()
+                }
+            } else if presentedViewController == nil {
+                presentTrash()
+            } else {
+                pendingDeepLinkRoute = .trash
+                schedulePendingDeepLinkRetry()
+            }
         }
+    }
+
+    /// 今天是否已写：读今天的日文件（登录桶／游客 -1 桶同口径，
+    /// 暗格／上锁篇也算写过——提醒的目的是写没写，不是露不露）。
+    private func hasWrittenToday() -> Bool {
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        let calendar = BearyBeijingDay.deviceCalendar
+        let parts = calendar.dateComponents([.year, .month, .day], from: Date())
+        guard let year = parts.year, let month = parts.month, let day = parts.day else { return false }
+        let dayKey = BearyBeijingDay.dayKey(year: year, month: month, day: day)
+        return !(BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) ?? []).isEmpty
+    }
+
+    /// 那年今日通知落点：带 dayKey 直达往年同日最近一年首篇详情；
+    /// 找不到（已删／暗格／上锁）回落回顾页，不丢弃通知承诺。
+    private func openPastDayEntry(dayKey: String?) {
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        let isGuest = SessionManager.shared.currentUser == nil
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let corpus = isGuest
+                ? Self.loadGuestBucketEntries(accountId: accountId)
+                : (BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? [])
+            let visible = corpus.filter { !$0.isFaceLocked && !$0.isArchived }
+            let anchor = Self.date(fromDayKey: dayKey) ?? Date()
+            let entryId = BearyProfilePersonalLogic.thisDayInHistory(
+                entries: visible, today: anchor, calendar: BearyBeijingDay.deviceCalendar
+            )?.entries.first?.id
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if let entryId = entryId, !entryId.isEmpty {
+                    self.openRouteWhenReady(.entry(entryId))
+                } else {
+                    self.openRouteWhenReady(.profile)
+                }
+            }
+        }
+    }
+
+    private static func date(fromDayKey dayKey: String?) -> Date? {
+        guard let dayKey = dayKey else { return nil }
+        let parts = dayKey.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return nil }
+        var comps = DateComponents()
+        comps.year = year
+        comps.month = month
+        comps.day = day
+        comps.hour = 12
+        return BearyBeijingDay.deviceCalendar.date(from: comps)
+    }
+
+    private static func loadGuestBucketEntries(accountId: Int) -> [Entry] {
+        var dayKeys = Set<String>()
+        for dir in [BearyEntrySyncStore.accountDir(accountId: accountId),
+                    BearyEntrySyncStore.backupDir(accountId: accountId)] {
+            guard let dir = dir else { continue }
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            for name in names where name.hasSuffix(".json") {
+                let dayKey = String(name.dropLast(".json".count))
+                let parts = dayKey.split(separator: "-")
+                guard parts.count == 3,
+                      parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+                      parts.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { continue }
+                dayKeys.insert(dayKey)
+            }
+        }
+        return dayKeys.flatMap { BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: $0) ?? [] }
     }
 }
