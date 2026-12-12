@@ -408,20 +408,22 @@ class BearyProfileViewController: UIViewController {
             thisDayTagsStack.bottomAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.bottomAnchor),
             thisDayTagsStack.leadingAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.leadingAnchor),
             thisDayTagsStack.trailingAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.trailingAnchor),
-            thisDayTagsStack.heightAnchor.constraint(equalToConstant: 28),
+            thisDayTagsStack.heightAnchor.constraint(equalToConstant: 44),
         ])
         return scrollValue
     }()
     lazy var thisDayTagsHeightConstraint: NSLayoutConstraint = {
-        thisDayTagsScrollView.heightAnchor.constraint(equalToConstant: 28)
+        thisDayTagsScrollView.heightAnchor.constraint(equalToConstant: 44)
     }()
     lazy var thisDayExpandButton: UIButton = {
-        let buttonValue = UIButton(type: .system)
+        // polish-p1-16：Hit44 扩命中至 44，帧高 32 视觉不变。
+        let buttonValue = BearyHit44Button(type: .system)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setImage(BearyIconImages.image(named: "icon_chevron_down", pointSize: 14), for: .normal)
         buttonValue.setTitleColor(BearyColors.gray, for: .normal)
         buttonValue.tintColor = BearyColors.gray
-        buttonValue.titleLabel?.font = UIFont.systemFont(ofSize: 13)
+        buttonValue.titleLabel?.font = BearyDynamicType.secondaryFont()
+        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
         buttonValue.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
         buttonValue.contentHorizontalAlignment = .leading
         buttonValue.addTarget(self, action: #selector(thisDayExpandTapped), for: .touchUpInside)
@@ -686,12 +688,12 @@ class BearyProfileViewController: UIViewController {
             randomTagsStack.bottomAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.bottomAnchor),
             randomTagsStack.leadingAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.leadingAnchor),
             randomTagsStack.trailingAnchor.constraint(equalTo: scrollValue.contentLayoutGuide.trailingAnchor),
-            randomTagsStack.heightAnchor.constraint(equalToConstant: 28),
+            randomTagsStack.heightAnchor.constraint(equalToConstant: 44),
         ])
         return scrollValue
     }()
     lazy var randomTagsHeightConstraint: NSLayoutConstraint = {
-        randomTagsScrollView.heightAnchor.constraint(equalToConstant: 28)
+        randomTagsScrollView.heightAnchor.constraint(equalToConstant: 44)
     }()
     lazy var randomShuffleButton: UIButton = {
         let buttonValue = UIButton(type: .system)

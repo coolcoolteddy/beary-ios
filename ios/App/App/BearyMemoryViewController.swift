@@ -317,10 +317,11 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     private let seasonStack = UIStackView()
     private let sectionHeadStack = UIStackView()
     private let recentTitleLabel = UILabel()
-    private let showAllButton = UIButton(type: .system)
+    // polish-p1-8：全部/收起钮 Hit44 扩命中，帧高靠文字视觉不变。
+    private let showAllButton = BearyHit44Button(type: .system)
 
-    private var weatherScrollHeight: NSLayoutConstraint?
-    private var seasonScrollHeight: NSLayoutConstraint?
+    private var weatherScrollHeight: [NSLayoutConstraint] = []
+    private var seasonScrollHeight: [NSLayoutConstraint] = []
 
     private let emptyContainer = UIView()
     private let emptyStateView = BearyStateView()
@@ -414,6 +415,8 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             scroll.showsHorizontalScrollIndicator = false
             scroll.translatesAutoresizingMaskIntoConstraints = false
             stack.axis = .horizontal
+            // polish-p1-8：行高扩 44 后 pill 视觉高居中不变。
+            stack.alignment = .center
             stack.spacing = BearySpace.sm
             stack.translatesAutoresizingMaskIntoConstraints = false
             scroll.addSubview(stack)
@@ -663,7 +666,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         let weatherKeys = Self.weatherKeys.filter { (data.weatherCounts[$0] ?? 0) > 0 }
         weatherLabel.isHidden = weatherKeys.isEmpty
         weatherScroll.isHidden = weatherKeys.isEmpty
-        rebuildPills(in: weatherStack, scroll: weatherScroll, heightConstraint: &weatherScrollHeight, items: weatherKeys.map { key in
+        rebuildPills(in: weatherStack, scroll: weatherScroll, heightConstraints: &weatherScrollHeight, items: weatherKeys.map { key in
             (name: Self.weatherPillName(for: key), count: data.weatherCounts[key] ?? 0, selected: selectedWeather == key, action: #selector(weatherPillTapped(_:)), tag: key)
         })
 
@@ -671,7 +674,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         let seasons = Season.allCases.filter { (data.seasonCounts[$0] ?? 0) > 0 }
         seasonLabel.isHidden = seasons.isEmpty
         seasonScroll.isHidden = seasons.isEmpty
-        rebuildPills(in: seasonStack, scroll: seasonScroll, heightConstraint: &seasonScrollHeight, items: seasons.map { season in
+        rebuildPills(in: seasonStack, scroll: seasonScroll, heightConstraints: &seasonScrollHeight, items: seasons.map { season in
             (name: Self.seasonPillName(for: season), count: data.seasonCounts[season] ?? 0, selected: selectedSeason == season, action: #selector(seasonPillTapped(_:)), tag: season.rawValue)
         })
 
@@ -690,7 +693,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     /// 选中态，只移除消失的、新建新增的。每次渲染销毁重建会让读屏
     /// 焦点掉回页首——点完一枚 pill 焦点必须留在原钮上。选中钮不在
     /// 横滑可见区时滚入可见（默认选中的今天天气/当季可能排在屏外）。
-    private func rebuildPills(in stack: UIStackView, scroll: UIScrollView, heightConstraint: inout NSLayoutConstraint?, items: [(name: String, count: Int, selected: Bool, action: Selector, tag: String)]) {
+    private func rebuildPills(in stack: UIStackView, scroll: UIScrollView, heightConstraints: inout [NSLayoutConstraint], items: [(name: String, count: Int, selected: Bool, action: Selector, tag: String)]) {
         var existingByTag: [String: UIButton] = [:]
         for view in stack.arrangedSubviews {
             if let button = view as? UIButton, let tag = button.accessibilityIdentifier {
@@ -709,7 +712,8 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
                     stack.insertArrangedSubview(button, at: index)
                 }
             } else {
-                button = UIButton(type: .system)
+                // polish-p1-8：pill Hit44 扩命中，视觉高不变。
+                button = BearyHit44Button(type: .system)
                 BearyPillButton.configureSelectable(button)
                 button.accessibilityIdentifier = item.tag
                 button.addTarget(self, action: item.action, for: .touchUpInside)
@@ -727,13 +731,16 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             stack.removeArrangedSubview(stale)
             stale.removeFromSuperview()
         }
-        // 滚动行高跟首个 pill 的内容高走（字号随 Dynamic Type 变化时不裁字）。
-        heightConstraint?.isActive = false
-        heightConstraint = nil
+        // 滚动行高至少 44（命中区不被横滑容器裁掉，polish-p1-8），
+        // 大字号 pill 高过 44 时跟 pill 内容高走、不裁字。
+        heightConstraints.forEach { $0.isActive = false }
+        heightConstraints = []
         if let first = firstButton {
-            let constraint = scroll.heightAnchor.constraint(equalTo: first.heightAnchor)
-            constraint.isActive = true
-            heightConstraint = constraint
+            let atLeastPill = scroll.heightAnchor.constraint(greaterThanOrEqualTo: first.heightAnchor)
+            let hitHeight = scroll.heightAnchor.constraint(equalToConstant: 44)
+            hitHeight.priority = UILayoutPriority(999)
+            NSLayoutConstraint.activate([atLeastPill, hitHeight])
+            heightConstraints = [atLeastPill, hitHeight]
         }
         // 选中钮滚入可见：布局落位后量帧，未全露才滚（不打断已可见时
         // 用户自己的横滑位置）。

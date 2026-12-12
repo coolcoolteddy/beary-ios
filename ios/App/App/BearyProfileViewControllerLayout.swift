@@ -137,12 +137,17 @@ extension BearyProfileViewController {
         identityHandleLabel.lineBreakMode = .byTruncatingTail
         identityHandleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         identitySignatureLabel.font = BearyDynamicType.secondaryFont()
+        identitySignatureLabel.adjustsFontForContentSizeCategory = true
         identitySignatureLabel.textColor = BearyColors.gray
-        identitySignatureLabel.numberOfLines = 2
-        identitySignatureLabel.lineBreakMode = .byTruncatingTail
+        // polish-p1-17：签名全文换行不截断，加入日期换行保年份完整；
+        // 两行均补 adjusts 跟随字号档（默认字号下视觉不变）。
+        identitySignatureLabel.numberOfLines = 0
+        identitySignatureLabel.lineBreakMode = .byWordWrapping
         identityJoinedLabel.font = BearyDynamicType.captionFont()
+        identityJoinedLabel.adjustsFontForContentSizeCategory = true
         identityJoinedLabel.textColor = BearyColors.gray
-        identityJoinedLabel.numberOfLines = 1
+        identityJoinedLabel.numberOfLines = 0
+        identityJoinedLabel.lineBreakMode = .byWordWrapping
         let stack = UIStackView(arrangedSubviews: [topRow, identitySignatureLabel, identityJoinedLabel])
         stack.axis = .vertical
         stack.spacing = BearyProfileIdentityMetrics.topRowSignatureGap
