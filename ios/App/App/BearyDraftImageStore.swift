@@ -51,7 +51,11 @@ enum BearyDraftImageStore {
     private static func isAllowedDraftFileName(_ name: String) -> Bool {
         // UUID：8-4-4-4-12 位十六进制（大小写均可，UUID().uuidString 为大写）。
         let uuid = "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
-        let pattern = "^(?:\(uuid)\\.jpg|\(uuid)_t\\.jpg|\(uuid)\\.mov|\(uuid)\\.orig)$"
+        // 媒体迁移片4：补视频日记的 .mp4 与 _poster.jpg——
+        // 缺这两项时 saveDiaryVideo／diaryVideoFileURL 恒返
+        // nil，本地组装（发布待同步／编辑保存）永远读不到
+        // 视频文件。
+        let pattern = "^(?:\(uuid)\\.jpg|\(uuid)_t\\.jpg|\(uuid)\\.mov|\(uuid)\\.mp4|\(uuid)_poster\\.jpg|\(uuid)\\.orig)$"
         return name.range(of: pattern, options: .regularExpression) != nil
     }
 

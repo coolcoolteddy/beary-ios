@@ -76,9 +76,17 @@ extension BearyComposerViewController {
         } else {
             quoteBodyMissing = entry.quoteId != nil
         }
-        // 游客本地篇不补拉：服务端无此 id，补拉必失败并禁发；引用体缺失
-        // 就缺失，保存时保留原 quoteId（见 finishLocalUpdate）。
-        if quoteBodyMissing && !editQuoteFetchAttempted && !isGuestLocalEdit, let entryId = entry.id, !entryId.isEmpty {
+        // 游客／只留本机／待同步篇不补拉：服务端无此 id（或
+        // 本篇不上云），补拉必失败并禁保存；引用体先查本机
+        // 桶，查不到就缺失，保存时保留原 quoteId（见
+        // commitEditSave 的引用保留口径）。
+        if quoteBodyMissing, isGuestLocalEdit || isPendingLocalEdit || entry.isDeviceOnly,
+           let quoteId = entry.quoteId ?? entry.quote?.id,
+           let localQuote = localQuoteEntry(quoteId: quoteId),
+           let content = localQuote.content {
+            lockedQuote = SelectedQuote(entryId: quoteId, content: content, createdAt: localQuote.createdAt, authorName: localQuote.authorName, authorAvatar: localQuote.authorAvatar, authorId: localQuote.authorId, isMine: localQuote.isMine, authorHandle: localQuote.authorHandle, images: localQuote.images ?? [], isPublic: localQuote.isPublic == true, publishAt: localQuote.publishAt, imgDims: localQuote.imgDims, isDeleted: false, visibility: localQuote.visibility)
+        }
+        if quoteBodyMissing && !editQuoteFetchAttempted && !isGuestLocalEdit && !isPendingLocalEdit && !entry.isDeviceOnly, let entryId = entry.id, !entryId.isEmpty {
             editQuoteFetchAttempted = true
             fetchEditEntryForMissingQuote(entryId: entryId)
             return
@@ -150,6 +158,15 @@ extension BearyComposerViewController {
         }
         applyDeviceOnlySwitchSilently()
         maybeOfferEditCheckpointRestore()
+    }
+
+    /// 本机桶查被引篇（媒体迁移片4）：待同步／只留本机／
+    /// 游客篇的引用体不走服务端补拉，先查本机日文件；查不
+    /// 到回 nil，保存时保留原 quoteId 不误清。
+    func localQuoteEntry(quoteId: String) -> Entry? {
+        let accountId = isGuestLocalEdit ? SessionManager.localAccountId : (composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+        guard let accountId = accountId else { return nil }
+        return BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [quoteId])?.first
     }
 
     /// 编辑回填补拉单篇（详情同款 fetchEntry），首次自动补拉与失败行“重试”共用：
@@ -686,10 +703,10 @@ extension BearyComposerViewController {
         // 快照里的图片在途态拍在主线程（内存态），整库写 + 回读验证走后台队列。
         var hasUnsavedImageSnapshot = false
         for item in imageItems {
-            // 新模型：本地文件完整的图是正常态（发布时才上传），不算未保存；
-            // 只有既无 key 又无本地文件（仍在读图/编码）的项才算未保存。
-            // 编辑模式沿旧口径：无 key 即未上传完。
-            if item.key == nil && (isEditMode || item.localFile == nil) {
+            // 媒体迁移片4：本地文件完整的图是正常态（保存／
+            // 发布时才组装），新建／编辑都不算未保存；只有既
+            // 无 key 又无本地文件（仍在读图／编码）才算。
+            if item.key == nil && item.localFile == nil {
                 hasUnsavedImageSnapshot = true
             }
         }
@@ -858,9 +875,10 @@ extension BearyComposerViewController {
                 for img in draft.images {
                     // 内联图不进图片条（只进 inlineGifKeys，见上）。
                     guard img.serverKey.map({ BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }) != true else { continue }
-                    // 新模型：旧版存下的 failed 项（上传失败态）归一化为待传——
-                    // 本地文件在，发布时由发布中心上传；编辑模式仍按 state 原样建项。
-                    let failed = self.isEditMode && (img.state == .failed)
+                    // 媒体迁移片4：旧版 failed 项（预上传失败态）有
+                    // 本地文件即归一化为闲置——保存／发布时统一
+                    // 组装；无本地文件才是真失败。
+                    let failed = img.state == .failed && img.localFile == nil && img.serverKey == nil
                     let item = self.createImageItem(localImage: nil, key: img.serverKey, uploading: false, localFile: img.localFile, failed: failed)
                     item.liveVideoKey = img.liveVideoKey
                     // B1：待传实况才带本地视频文件名（已上传项只留 liveVideoKey，
@@ -1364,9 +1382,9 @@ extension BearyComposerViewController {
         for img in draft.images {
             // 内联图不进图片条（只进 inlineGifKeys，见上）。
             guard img.serverKey.map({ BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }) != true else { continue }
-            // 新模型：旧版存下的 failed 项（上传失败态）归一化为待传——
-            // 本地文件在，发布时由发布中心上传；编辑模式仍按 state 原样建项。
-            let failed = isEditMode && (img.state == .failed)
+            // 媒体迁移片4：旧版 failed 项有本地文件即归一化为
+            // 闲置（同 restoreDraft 口径）；无本地文件才真失败。
+            let failed = img.state == .failed && img.localFile == nil && img.serverKey == nil
             let item = createImageItem(localImage: nil, key: img.serverKey, uploading: false, localFile: img.localFile, failed: failed)
             item.liveVideoKey = img.liveVideoKey
             // B1：待传实况才带本地视频文件名（已上传项只留 liveVideoKey，

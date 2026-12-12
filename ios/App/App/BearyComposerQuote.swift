@@ -205,6 +205,7 @@ extension BearyComposerViewController {
     @objc func didTapRemoveQuote() {
         if isEditMode {
             lockedQuote = nil
+            editQuoteClearedByUser = true
             clearPendingCheckpointQuoteRetry()
         } else {
             selectedQuote = nil
@@ -1026,6 +1027,7 @@ extension BearyComposerViewController {
         if currentSelectedQuoteId != nil && entryId == currentSelectedQuoteId {
             if isEditMode {
                 lockedQuote = nil
+                editQuoteClearedByUser = true
                 clearPendingCheckpointQuoteRetry()
             } else {
                 selectedQuote = nil
@@ -1043,6 +1045,7 @@ extension BearyComposerViewController {
         let quote = SelectedQuote(entryId: entryId, content: content, createdAt: entry.createdAt, authorName: entry.authorName, authorAvatar: entry.authorAvatar, authorId: entry.authorId, isMine: entry.isMine, authorHandle: entry.authorHandle, images: entry.images ?? [], isPublic: entry.isPublic == true, publishAt: entry.publishAt, imgDims: entry.imgDims, isDeleted: false, visibility: entry.visibility)
         if isEditMode {
             lockedQuote = quote
+            editQuoteClearedByUser = false
             clearPendingCheckpointQuoteRetry()
         } else {
             selectedQuote = quote

@@ -113,21 +113,13 @@ extension BearyComposerViewController {
                     self.showToast(message: "裁剪保存失败，原图未改")
                     return
                 }
-                if self.isEditMode {
-                    self.markUploading(item)
-                    self.saveDraftNow()
-                    self.updatePublishState()
-                    // R22-#6：裁剪重传同样先发令牌：编码期间删图作废令牌后，
-                    // 编码完成也不起传。
-                    let token = self.issueUploadToken(for: item)
-                    self.imagePrepQueue.async { [weak self, weak item] in
-                        self?.uploadPrepared(for: item, token: token, full: full, thumbData: thumb, image: cropped)
-                    }
-                } else {
-                    // 新模型：裁剪只换本地文件，不上传；发布时统一上传。
-                    self.saveDraftNow()
-                    self.updatePublishState()
-                }
+                // 媒体迁移片4：裁剪只换本地文件，新建／编辑都不
+                // 预上传；保存／发布时统一本地组装＋transport。
+                // 作废在途旧任务代次，旧回包不回写旧 key 盖裁剪。
+                self.cancelUpload(for: item)
+                self.markUploadIdle(item)
+                self.saveDraftNow()
+                self.updatePublishState()
             }
         }
     }
@@ -594,22 +586,12 @@ extension BearyComposerViewController {
 
     /// 上传入口（重试/续传）：主线程只置上传态，编码 + base64 + 上传序列化走后台队列。
     func startUpload(for item: ComposerImageItem, image: UIImage) {
-        // 只留本机开着／游客未登录不预上传服务端（照片/原图/
-        // DNG 全拦）：本地字节在，发布走本地；旧失败态只是预
-        // 上传失败，清掉不拦发布、不标新失败态。
+        // 媒体迁移片4：新建／编辑一律不预上传（照片／原图／
+        // DNG 全拦）——本地文件已落盘，保存／发布时统一本地
+        // 组装＋transport，选图不等上传。本地文件在时旧失败
+        // 态只是旧预上传失败，清掉不拦保存；字节真坏时保存
+        // 组装读盘失败会停单保留检查点，不静默丢图。
         if !BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: SessionManager.shared.isLoggedIn, deviceOnly: composerDeviceOnly) {
-            if item.localFile != nil { item.failed = false }
-            markUploadIdle(item)
-            saveDraftNow()
-            updatePublishState()
-            return
-        }
-        // 全本地媒体第一片（2026-12-12）：新建态选图不起传——本地文件已落盘，
-        // 发布时由发布中心按同步路统一处理，选图不等上传直接能用。编辑态
-        // 保存仍走 PUT 需 server key，预上传暂留（后续片）。本地文件在时
-        // 旧失败态只是预上传失败，清掉不拦发布；字节真坏时发布中心读盘
-        // 失败会停单保留草稿，不静默发坏图。
-        if !isEditMode {
             if item.localFile != nil { item.failed = false }
             markUploadIdle(item)
             saveDraftNow()
@@ -673,7 +655,7 @@ extension BearyComposerViewController {
     func uploadPrepared(for item: ComposerImageItem?, token: (generation: Int, accountId: Int?), full: (data: Data, w: Int, h: Int), thumbData: Data, image: UIImage, liveVideoData: Data? = nil, mimeType: String = "image/jpeg") {
         // 只留本机最后一道门：编辑态裁剪直接调本函数、开关中途打开时编码
         // 可能已在途，须在此拦下（代次不一定已失效，不能只靠代次守卫）。
-        if !BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: SessionManager.shared.isLoggedIn, deviceOnly: composerDeviceOnly) || !isEditMode {
+        if !BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: SessionManager.shared.isLoggedIn, deviceOnly: composerDeviceOnly) {
             if let item = item {
                 DispatchQueue.main.async {
                     if item.localFile != nil { item.failed = false }
@@ -857,40 +839,8 @@ extension BearyComposerViewController {
     /// 缩略图当原图上传）。
     /// 新模型：新建态不续传——本地图只存本地，发布时由发布中心统一上传。
     func resumePendingUploads() {
-        guard isEditMode else { return }
-        let pending = imageItems
-        for item in pending {
-            if item.key != nil || item.uploading || item.failed || item.liveVideoMissing {
-                continue
-            }
-            // 未定方式的项不自动续传——方式在选图收尾或草稿恢复时已定；
-            // 万一仍为 nil，跳过，等下次恢复定方式后再续传。
-            if item.uploadMode == nil {
-                continue
-            }
-            guard let name = item.localFile else { continue }
-            let ownerAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
-            imagePrepQueue.async { [weak self, weak item] in
-                let image = BearyDraftImageStore.image(for: name, accountId: ownerAccountId)
-                DispatchQueue.main.async {
-                    guard let self = self, let item = item else { return }
-                    var stillThere = false
-                    for existing in self.imageItems {
-                        if existing === item {
-                            stillThere = true
-                        }
-                    }
-                    if !stillThere {
-                        return
-                    }
-                    if let image = image {
-                        self.startUpload(for: item, image: image)
-                    } else {
-                        self.markFailed(item)
-                    }
-                }
-            }
-        }
+        // 媒体迁移片4：编辑态也不续传预上传——本地图保存时
+        // 统一组装。保留入口供恢复路径调用，恒为空操作。
     }
 
     // MARK: - 上传画质（选完图后按设置定方式；2026-11-29 Li 定）
@@ -986,7 +936,7 @@ extension BearyComposerViewController {
     func startOriginalUpload(for item: ComposerImageItem) {
         // 只留本机开着／游客未登录不预上传原图到服务端；新建
         // 态同停（见 startUpload）。
-        if !BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: SessionManager.shared.isLoggedIn, deviceOnly: composerDeviceOnly) || !isEditMode { return }
+        if !BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: SessionManager.shared.isLoggedIn, deviceOnly: composerDeviceOnly) { return }
         if item.liveVideoMissing {
             showToast(message: NSLocalizedString("composer.livephoto.reselect", comment: ""))
             return
