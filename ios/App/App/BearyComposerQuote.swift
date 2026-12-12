@@ -519,7 +519,7 @@ extension BearyComposerViewController {
         let requestEpoch = BearyAPI.shared.authEpoch
         let requestAccountId = BearyAPI.shared.authAccountId
         // 2026-12-06 本地优先收窄：面板只列本人日记（.timeline），赞过／收藏
-        // tab 已删（scope=liked／saved 服务端分支随社交死）。
+        // tab 已删（scope=liked／saved 仅留作本人数据导出／局域网同步口径，见 BearyAPI.Scope）。
         BearyAPI.shared.fetchEntries(scope: .timeline, limit: 50) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }

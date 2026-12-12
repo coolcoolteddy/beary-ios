@@ -4,7 +4,7 @@ import ObjectiveC
 
 // O-2 拆分：灯箱打开共享入口（自 BearyEntryImageViewerViewController.swift 纯搬移，零行为变化）
 
-// MARK: - 灯箱打开共享入口（第十一批第 1 项：详情／广场／时间线／照片墙／列表／头像／封面／九宫格／照片页十处共用）
+// MARK: - 灯箱打开共享入口（第十一批第 1 项：详情／时间线／照片墙／列表／头像／封面／照片页共用）
 
 /// 0.8s 节流时钟：经 associated object 挂各 presenting VC 身上，每 VC 独立
 ///（与进详情等动作的时钟分开；个人页五处原先共用同一个 lastImageViewerAt，合流后仍同一时钟）。

@@ -44,7 +44,7 @@ extension BearyDiaryCardCell {
         // 此处不再写 nameLabel、不再调 setCrownHidden。
 
         // F3：日记时间（2026-12-10 昵称行清理：feed 时间改绝对，与个人页同款
-        // diaryAbsoluteTimeString；相对口径只留广场，见 BearyVisibilityText）。
+        // diaryAbsoluteTimeString，见 BearyVisibilityText）。
         // 有效公开且有 publishedAt 时按发布时间，其余按创建时间。
         // 日记时区（2026-11-21 v20 §二）：绝对日期按篇时区显示。
         if entry.isPublic == true, let absolute = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: entry.publishedAt, timeZone: entry.diaryTimeZone) {
@@ -141,7 +141,7 @@ extension BearyDiaryCardCell {
         self.isExpanded = isExpanded
         let authorNameValue = bearyDeletedAuthorDisplayName(entry.authorName) ?? NSLocalizedString("emote.posters.fallback_display_name", comment: "")
         nameLabel.text = authorNameValue
-        // 我的页时间走绝对口径（2026-11-30 Li 定：广场外一律“/”绝对日期；
+        // 我的页时间走绝对口径（2026-11-30 Li 定：一律“/”绝对日期；
         // 有效公开取发布时间，否则取创建时间；见 BearyVisibilityText.diaryAbsoluteTimeString）。
         // 日记时区（2026-11-21 v20 §二）：绝对日期按篇时区显示。
         if entry.isPublic == true, let absolute = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: entry.publishedAt, timeZone: entry.diaryTimeZone) {
@@ -232,8 +232,7 @@ extension BearyDiaryCardCell {
         refreshTagsRow(entry: entry)
         // 2026-10-29 100 包反馈第 4 项根因 A：个人页 configure 此前从未调
         // refreshMoreRow，而 prepareForReuse 把 moreButton 藏起，导致本人
-        // 卡在个人页上根本没有地球切换钮（广场 configure 有此调用，故只坏
-        // 个人页一面）。此处补上，与广场 configure 同款。
+        // 卡在个人页上根本没有地球切换钮。此处补上，与 feed configure 同款。
         refreshMoreRow()
         renderEmotes()
         // 展示审计 G1-07：游客提示整行已删，游客展开态也不再藏回应行——

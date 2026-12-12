@@ -865,8 +865,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var draftStatusLevel: Int?
     /// 引用选择底 sheet 状态：本人日记列表缓存与加载序号。
     /// 面板现为通顶底 sheet（2026-11-17 Li 定），quotePanelOpen = sheet 已打开。
-    /// 2026-12-06 本地优先收窄：赞过／收藏 tab 已删（scope=liked／saved
-    /// 服务端分支随社交死），面板只列本人日记，无 tab。
+    /// 2026-12-06 本地优先收窄：赞过／收藏 tab 已删，面板只列本人日记，无 tab。
     var quotePanelOpen = false
     var quotePanelCachedEntries: [Entry]?
     var quotePanelSeq = 0

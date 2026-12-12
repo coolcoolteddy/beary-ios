@@ -158,14 +158,8 @@ extension BearyComposerViewController {
         scrollWidthConstraint?.isActive = centered
     }
 
-    /// 92 包注：编辑器已改整页，下述“呈现层取宽/取高”不再适用于编辑器（仅邀请弹窗仍走
-    /// 旧呈现层）；iPad 列宽现由本文件 updateColumnConstraints 定，preferredContentSize
-    /// 不再决定外框尺寸，仅保留计算。
-    /// L9 已确认：iPad 640 宽不在 preferredContentSize 里定——呈现层 BearyCenteredModal 的
-    /// frameOfPresentedViewInContainerView 已写死 min(640, 容器宽 - 80) 居中，preferredContentSize
-    /// 只被呈现层取高（宽由呈现层框定）；故本文件不另在呈现层定宽，宽口径以呈现层为准。
-    /// Sheet 高跟随内容：preferredContentSize.height = 顶栏 44 + 内容栈 fitting 高。
-    /// 呈现层（SceneDelegate 的底 sheet / 居中卡片，本文件不动它）把 preferred 当整页高、
+    /// 编辑器已改整页；iPad 列宽由本文件 updateColumnConstraints 定，
+    /// preferredContentSize 不再决定外框尺寸，仅保留计算。
     /// 再与 88%/80% 封顶取小，故只给栈高会少 44（顶栏高）、短内容仍需内滚 44；顶栏必须计入。
     /// 量取口径：contentStack.systemLayoutSizeFitting（给定当前宽、纵向压缩），
     /// 栈内隐藏的 arranged 子项自动塌掉，正文/已选 Chip 行/图片/状态行/
@@ -642,9 +636,6 @@ extension BearyComposerViewController {
 
     /// 正文区动态高度：随内容撑高（下限 140），上限按 sheet 可用高度封顶，
     /// 让工具栏始终可见、超长只在区内滚动。
-    /// 封顶依据（不拍脑袋）：呈现层封顶见 SceneDelegate.configureComposerPresentation
-    /// （宽 ≥821 居中卡）与 BearyCenteredModal.frameOfPresentedViewInContainerView
-    /// （卡高 = 容器高 × 0.80）；窄屏底 sheet 为容器高 × 0.88（同函数注释）。
     /// 容器高取 view.window bounds（未挂窗时回退屏高），窗口宽阈值 821 与呈现层分流一致。
     func updateTextViewHeight() {
         guard isViewLoaded, let heightConstraint = textViewHeightConstraint else { return }

@@ -163,7 +163,7 @@ enum BearyTimelinePrefetch {
     private static func fetchFirstPageForPrefetch(userId: Int, bucket: String) {
         let flight = InFlightFirstPage(userId: userId, vis: nil)
         // 预取自己的回包处理：成功写缓存、置 didPrefetch；失败不置位，
-        // 下次广场首拉成功时可再排队；接手方各按首拉口径自行处理成败。
+        // 下次首拉成功时可再排队；接手方各按首拉口径自行处理成败。
         flight.handlers.append { result in
             guard case .success(let list) = result, let entries = list.entries, !entries.isEmpty else { return }
             BearyTimelineCache.save(bucket: bucket, entries: entries, hasMore: BearyPagination.hasMoreByPage(count: entries.count, pageSize: 12), trashCount: list.trashCount ?? 0, counts: list.tlCounts)
@@ -208,11 +208,11 @@ enum BearyTimelinePrefetch {
                 markPrefetched()
                 return
             }
-            // 秒开-启动瘦身：此前在广场首拉成功当刻立即发时间线首拉，仍挤在
+            // 秒开-启动瘦身：此前在首屏首拉成功当刻立即发时间线首拉，仍挤在
             // 首屏窗口里；现改为空闲 2 秒后再发——首屏图片/动效已让出窗口，且
             // 触发点仍在首屏回包之后。触发时重查登录态与缓存新鲜度：期间用户
             // 已开时间线（取消）或缓存已新（命中）时不再发；失败不置 didPrefetch，
-            // 下次广场首拉成功时可再排队。取数口径跟随秒开·首屏再瘦（只拉 12 条，
+            // 下次首拉成功时可再排队。取数口径跟随秒开·首屏再瘦（只拉 12 条，
             // #456 原文 50 已过期，不跟），与时间线首屏同一轻量入口（slim=1），
             // hasMore 阈值同步 12。
             let item = DispatchWorkItem {
