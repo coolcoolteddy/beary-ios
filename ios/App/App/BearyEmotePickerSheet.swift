@@ -476,7 +476,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
             return UICollectionViewCell()
         }
         let key = emoteKeys(forPageSection: pageSections()[indexPath.section])[indexPath.item]
-        cell.configure(key: key)
+        cell.configure(key: key, isRecent: pageSections()[indexPath.section] == .recent)
         return cell
     }
 
@@ -635,10 +635,13 @@ final class BearyEmotePickerSheetCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         emoteView?.stop()
+        isAccessibilityElement = false
+        accessibilityLabel = nil
+        accessibilityTraits = []
     }
 
     /// G21：dark 死参数已从签名去掉（深浅由播放器内部处理）。
-    func configure(key: String) {
+    func configure(key: String, isRecent: Bool = false) {
         let name = BearyText.moodNames[key] ?? key
         if let current = emoteView, current.emoteKey == key {
             current.play()
@@ -661,6 +664,14 @@ final class BearyEmotePickerSheetCell: UICollectionViewCell {
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.textColor = BearyColors.gray
         nameLabel.text = name
+        isAccessibilityElement = true
+        accessibilityTraits = [.button]
+        accessibilityLabel = isRecent
+            ? String(format: NSLocalizedString("emote_picker.recent_accessibility_label", comment: ""), name)
+            : name
+        nameLabel.isAccessibilityElement = false
+        emoteSlot.isAccessibilityElement = false
+        emoteView?.isAccessibilityElement = false
     }
 }
 

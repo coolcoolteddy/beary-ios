@@ -408,6 +408,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             titleKey: "share_image.avatar_name",
             isOn: nickname != nil,
             isEnabled: nickname != nil,
+            disabledHintKey: "share_image.avatar_name_unavailable_hint",
             action: #selector(authorSwitchChanged(_:))))
         cardStack.addArrangedSubview(makeSwitchRow(
             titleLabel: dateTitleLabel,
@@ -415,6 +416,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             titleKey: "share_image.date",
             isOn: dateString != nil,
             isEnabled: dateString != nil,
+            disabledHintKey: "share_image.date_unavailable_hint",
             action: #selector(dateSwitchChanged(_:))))
         cardStack.addArrangedSubview(makeSwitchRow(
             titleLabel: logoTitleLabel,
@@ -457,17 +459,29 @@ final class BearyShareImageOptionsViewController: UIViewController {
 
     /// 开关行：标题左对齐、开关右对齐；行本身可点（点行身即拨开关，
     /// 点开关本身由开关自己处理，行手势不重复触发；暗格页同款）。
-    private func makeSwitchRow(titleLabel: UILabel, toggle: UISwitch, titleKey: String, isOn: Bool, isEnabled: Bool, action: Selector) -> UIView {
+    private func makeSwitchRow(titleLabel: UILabel, toggle: UISwitch, titleKey: String, isOn: Bool, isEnabled: Bool, disabledHintKey: String? = nil, action: Selector) -> UIView {
         let rowView = UIView()
         titleLabel.text = NSLocalizedString(titleKey, comment: "")
         titleLabel.font = BearyDynamicType.diaryBodyFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
+        titleLabel.numberOfLines = 0
+        titleLabel.lineBreakMode = .byWordWrapping
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         toggle.isOn = isOn
         toggle.isEnabled = isEnabled
+        titleLabel.isAccessibilityElement = false
+        toggle.accessibilityLabel = titleLabel.text
+        toggle.accessibilityHint = isEnabled ? nil : disabledHintKey.map { NSLocalizedString($0, comment: "") }
+        if isEnabled {
+            toggle.accessibilityTraits.remove(.notEnabled)
+        } else {
+            toggle.accessibilityTraits.insert(.notEnabled)
+        }
         toggle.addTarget(self, action: action, for: .valueChanged)
         toggle.translatesAutoresizingMaskIntoConstraints = false
         toggle.setContentHuggingPriority(.required, for: .horizontal)
+        toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
         rowView.addSubview(titleLabel)
         rowView.addSubview(toggle)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
