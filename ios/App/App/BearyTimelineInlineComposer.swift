@@ -50,7 +50,55 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
 
     private var composerFocused = false
     /// 发布在途（发布中心 pill 负责失败重试；成功回包后 VC 调 reset 清掉）。
+    /// 首次发布与旧任务重试共用同一标记：按 publishToken 记集合
+    /// （BearyInlineComposerPublishGate），重试起跑经 onStarted 置位、
+    /// 任一终态只摘自己那枚，防重试在途再点发布重复发、也防灰死。
     var isPublishing = false { didSet { updatePublishButton() } }
+    private var publishGate = BearyInlineComposerPublishGate()
+
+    /// 任务起跑（首次／重试同路）：记在途，发布钮灰、点按被拦。
+    func beginPublishing(token: UUID) {
+        publishGate.begin(token)
+        isPublishing = publishGate.isPublishing
+    }
+
+    /// 任务终态（成功／失败／401／放弃）：只摘自己那枚 token，
+    /// 其他在途任务仍在时发布钮保持灰。
+    func endPublishing(token: UUID) {
+        publishGate.end(token)
+        isPublishing = publishGate.isPublishing
+    }
+
+    /// 当前内容指纹（成功清框判定用，见 publishInlineComposer）。
+    var currentFingerprint: BearyInlineComposerPublishGate.Fingerprint {
+        BearyInlineComposerPublishGate.Fingerprint(
+            text: textView.text,
+            imageLocalFiles: imageItems.map { $0.localFile },
+            tags: selectedTags,
+            quoteId: selectedQuote?.id,
+            locationKey: Self.locationKey(selectedLocation))
+    }
+
+    /// 发布瞬间草稿的指纹，与 currentFingerprint 同口径组装。
+    static func fingerprint(for draft: BearyInlineComposerDraft) -> BearyInlineComposerPublishGate.Fingerprint {
+        BearyInlineComposerPublishGate.Fingerprint(
+            text: draft.text,
+            imageLocalFiles: draft.imageLocalFiles,
+            tags: draft.tags,
+            quoteId: draft.quoteId,
+            locationKey: locationKey(draft.location))
+    }
+
+    /// 位置键：地点各字段拼一串供指纹比对；无地点为 nil。
+    private static func locationKey(_ location: DiaryLocation?) -> String? {
+        guard let location = location else { return nil }
+        let parts = [location.name, location.district, location.country,
+                     location.region, location.city, location.street]
+            .map { $0 ?? "" }
+        let coords = [location.latitude, location.longitude]
+            .map { $0.map { String($0) } ?? "" }
+        return (parts + coords).joined(separator: "|")
+    }
 
     // 选中日状态（VC 每次选日／当日回包后调 updateDay 同步）。
     private(set) var selectedDayKey: String?
@@ -276,10 +324,17 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
             location: selectedLocation
         )
         isPublishing = true
-        onPublish?(draft)
+        guard let onPublish = onPublish else {
+            // 无交接方时不留发布中灰态（正常接线下不会走到）。
+            isPublishing = publishGate.isPublishing
+            return
+        }
+        onPublish(draft)
     }
 
-    /// 发布成功后 VC 调：清空全部内容，恢复闲置态。
+    /// 发布成功后 VC 调（仅当前内容仍与发布快照一致时，见
+    /// publishInlineComposer 的指纹判定）：清空全部内容，恢复闲置态。
+    /// 在途标记按门集合走：另有任务在途时不清其发布中状态。
     func reset() {
         textView.text = ""
         imageItems = []
@@ -287,7 +342,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
         selectedLocation = nil
         selectedTags = []
         selectedQuote = nil
-        isPublishing = false
+        isPublishing = publishGate.isPublishing
         textView.resignFirstResponder()
         focusedBackgroundView.alpha = 0
         rebuildChips()

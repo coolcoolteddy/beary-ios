@@ -1472,3 +1472,74 @@ final class BearyGetDedupCacheTests: XCTestCase {
         XCTAssertEqual(stubCount(), 2)
     }
 }
+
+// ===== 写一笔旧任务重试：清新文字＋重复发布（在途门与清框判定）=====
+
+final class BearyInlineComposerPublishGateTests: XCTestCase {
+
+    private func fingerprint(text: String = "旧文字",
+                               images: [String] = [],
+                               tags: [String] = [],
+                               quoteId: String? = nil,
+                               locationKey: String? = nil) -> BearyInlineComposerPublishGate.Fingerprint {
+        BearyInlineComposerPublishGate.Fingerprint(
+            text: text, imageLocalFiles: images, tags: tags,
+            quoteId: quoteId, locationKey: locationKey)
+    }
+
+    /// 场景一：失败后改了新文字，旧任务重试成功——不清框，新字保留。
+    func testChangedTextAfterFailureKeepsComposerOnRetrySuccess() {
+        XCTAssertFalse(BearyInlineComposerPublishGate.shouldClearComposer(
+            current: fingerprint(text: "改过的新文字"),
+            published: fingerprint(text: "旧文字")))
+    }
+
+    /// 场景四：改回原样（首尾空白差异不算改）——指纹一致，照常清框。
+    func testEditedBackToOriginalClearsComposer() {
+        XCTAssertTrue(BearyInlineComposerPublishGate.shouldClearComposer(
+            current: fingerprint(text: "  旧文字\n"),
+            published: fingerprint(text: "旧文字")))
+    }
+
+    /// 图／标签／引用／位置任一改动同样不清框。
+    func testChangedAttachmentsKeepComposer() {
+        let published = fingerprint()
+        XCTAssertFalse(BearyInlineComposerPublishGate.shouldClearComposer(
+            current: fingerprint(images: ["a.jpg"]), published: published))
+        XCTAssertFalse(BearyInlineComposerPublishGate.shouldClearComposer(
+            current: fingerprint(tags: ["日常"]), published: published))
+        XCTAssertFalse(BearyInlineComposerPublishGate.shouldClearComposer(
+            current: fingerprint(quoteId: "b_1"), published: published))
+        XCTAssertFalse(BearyInlineComposerPublishGate.shouldClearComposer(
+            current: fingerprint(locationKey: "宁波"), published: published))
+    }
+
+    /// 场景二：重试起跑置在途（发布钮被拦）；场景三：重试再失败
+    /// 摘标记后可再操作；同一 token 重复 begin 不叠计数。
+    func testRetryInFlightBlocksAndFailureReleases() {
+        var gate = BearyInlineComposerPublishGate()
+        let token = UUID()
+        XCTAssertFalse(gate.isPublishing)
+        gate.begin(token)
+        gate.begin(token)
+        XCTAssertTrue(gate.isPublishing)
+        gate.end(token)
+        XCTAssertFalse(gate.isPublishing)
+    }
+
+    /// 终态只摘自己那枚：旧任务终态不误清另一在途任务的标记，
+    /// 未知 token 的 end 无操作。
+    func testEndOnlyReleasesOwnToken() {
+        var gate = BearyInlineComposerPublishGate()
+        let oldToken = UUID()
+        let newToken = UUID()
+        gate.begin(oldToken)
+        gate.begin(newToken)
+        gate.end(oldToken)
+        XCTAssertTrue(gate.isPublishing)
+        gate.end(UUID())
+        XCTAssertTrue(gate.isPublishing)
+        gate.end(newToken)
+        XCTAssertFalse(gate.isPublishing)
+    }
+}

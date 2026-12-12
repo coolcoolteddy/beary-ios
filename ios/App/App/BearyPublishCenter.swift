@@ -134,6 +134,12 @@ struct BearyPublishJob {
     /// 保留输入内容；nil 时失败只按 pill／toast 展示。var 带默认值，
     /// 旧构造点不用改（同 sourceAlreadyPublished 口径）。
     var onFailed: (() -> Void)? = nil
+    /// 起跑回调：任务登记进 running 后、任何同步失败判定前调。
+    /// 速写器据此置发布中——旧任务一键重试复用原 job（含本回调），
+    /// 重试在途期间发布钮同样被拦，不再生成新 clientReq 重复发布；
+    /// 同步失败（账号失配等）随后走 onFailed 摘标记，顺序
+    /// begin→end 不会灰死。var 带默认值，旧构造点不用改。
+    var onStarted: (() -> Void)? = nil
 }
 
 /// 发布进度：单调、不回退。按步骤（图片 0..<n、POST 为第 n 步）记账：
@@ -292,6 +298,10 @@ final class BearyPublishCenter {
         guard running[key] == nil else { return false }
         let runningJob = RunningJob(job: job)
         running[key] = runningJob
+        // 起跑即通知交接方置发布中（速写器重试共用此标记防重复发布）；
+        // 须在下方账号校验等同步 fail() 之前，失败的 onFailed 才能
+        // 在 begin 之后摘标记。拒收（同 key 在途）上方已 return，不调。
+        job.onStarted?()
         // 两阶段上传：暂存目录里超过一天的残留原图（上次补传中途被杀 App
         // 剩下的），起飞时顺手清掉。
         Self.sweepStaleStagedOriginals()
@@ -802,6 +812,10 @@ final class BearyPublishCenter {
         // 仍按快照账号做（服务端已落盘），pill 照常显示已发布。
         if let expected = snapshot.originAccountId,
            BearyAPI.shared.authAccountId != expected {
+            // 不走 onPublished，但终态须解除交接方的在途标记
+            // （速写器发布中），否则发布钮永久灰死；输入内容保留，
+            // 与失败同款处理，故借 onFailed 只做摘标记。
+            runningJob.job.onFailed?()
             return
         }
         runningJob.job.onPublished?(entryId, runningJob.job.publishToken)
@@ -1174,7 +1188,8 @@ final class BearyPublishCenter {
             onPublished: failed.job.onPublished,
             onRequireLogin: failed.job.onRequireLogin,
             onOpenDraft: failed.job.onOpenDraft,
-            onFailed: failed.job.onFailed)
+            onFailed: failed.job.onFailed,
+            onStarted: failed.job.onStarted)
         failedJobs.removeValue(forKey: draftId)
         clearPublishFailureMark(draftId: failed.job.snapshot.draftId, accountId: failed.job.snapshot.accountId)
         guard start(job: retryJob) else { return .alreadyRunning }
@@ -1554,6 +1569,8 @@ extension BearyPublishCenter {
         guard running[key] == nil else { return false }
         let runningJob = RunningJob(job: job)
         running[key] = runningJob
+        // 与 start() 同款：起跑先置发布中，同步 fail() 的 onFailed 随后摘。
+        job.onStarted?()
         if failedJobs[key] != nil {
             failedJobs.removeValue(forKey: key)
             clearPublishFailureMark(draftId: job.snapshot.draftId, accountId: job.snapshot.accountId)
