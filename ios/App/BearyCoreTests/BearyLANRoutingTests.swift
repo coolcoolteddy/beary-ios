@@ -175,6 +175,46 @@ final class BearyLANRoutingTests: XCTestCase {
         statusStore.clear(accountId: kickAccountId, peerDeviceId: "server-peer")
     }
 
+    /// 游客轮次（accountId -1、无 currentUser）的组合态发布广播必须发得
+    /// 出来，局域网页靠它刷新上次同步时间；守卫后的主线程快照仍不被
+    /// 游客轮次改动（旧广播口径不变）。
+    func testGuestSyncStatePublishBroadcastsBeforeCurrentUserGuard() {
+        SessionManager.shared.currentUser = nil
+        let sync = BearyEntrySync.shared
+        // 上个测试 tearDown 的 noteLoggedOut 是异步的（同步队列→主线程
+        // 把 currentSyncState 重置为 usingLocal），不清干净会落进本测试
+        // 的 wait 里，把 stateBefore 的 synced 改掉造成假红。先排空
+        // 同步队列与主线程再取基线。
+        sync.queue.sync {}
+        let drained = expectation(description: "main queue drained")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 5)
+        let stateBefore = sync.currentSyncState
+        sync.syncingAccountId = BearyGuestLANIdentity.accountId
+        defer {
+            sync.syncingAccountId = nil
+            sync.lastCombinedSyncState = .usingLocal
+            sync.publishedSyncStates.removeValue(forKey: BearyGuestLANIdentity.accountId)
+            sync.publishedFailedLegTitles.removeValue(forKey: BearyGuestLANIdentity.accountId)
+        }
+
+        let published = expectation(description: "guest sync state published")
+        let observer = NotificationCenter.default.addObserver(
+            forName: .bearySyncStateDidPublish, object: nil, queue: .main
+        ) { note in
+            guard note.userInfo?["accountId"] as? Int == BearyGuestLANIdentity.accountId else { return }
+            XCTAssertEqual(note.userInfo?["state"] as? String, BearySyncState.syncing.rawValue)
+            published.fulfill()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        sync.publishCombinedSyncState(for: BearyGuestLANIdentity.accountId)
+        wait(for: [published], timeout: 5)
+        XCTAssertEqual(sync.currentSyncState, stateBefore)
+        // 按账号存的发布快照供局域网页直读，游客 -1 单独成键。
+        XCTAssertEqual(sync.publishedSyncStates[BearyGuestLANIdentity.accountId], .syncing)
+    }
+
     // MARK: LAN epoch + first-sync persistence
 
     func testUnpairBumpsLANEpoch() {

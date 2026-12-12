@@ -79,7 +79,7 @@ import UIKit
 /// 第四轮审计 15：只读同步状态模型——设置页据此展示四态，不弹打扰性提示。
 /// 状态由日记腿与回收站腿共同决定（取较差者）：任一腿在途即正在同步，
 /// 任一腿失败即同步失败，两腿都已提交成功才算已同步。
-enum BearySyncState {
+enum BearySyncState: String {
     /// 使用本地内容：本启动尚未同步成功过（首启、未登录、或同步从未跑完）。
     case usingLocal
     /// 正在同步：任一腿在途。
@@ -102,6 +102,13 @@ enum BearySyncState {
 extension Notification.Name {
     /// 第四轮审计 15：同步状态变迁广播（主线程发出；设置页据此刷新同步状态行）。
     static let bearySyncStateDidChange = Notification.Name("bearySyncStateDidChange")
+    /// 组合态发布广播（主线程发出，currentUser 守卫之前）：带账号与状态，
+    /// 局域网页据此直接刷新同步状态与上次同步时间——游客轮次 accountId
+    /// 为哨兵 -1，守卫后的 bearySyncStateDidChange 发不出来，页面只能靠
+    /// 这条按账号过滤的广播。守卫后的快照更新与旧广播口径不变。
+    /// userInfo: ["accountId": Int, "state": String（BearySyncState rawValue）,
+    /// "failedLegTitles": [String]]
+    static let bearySyncStateDidPublish = Notification.Name("bearySyncStateDidPublish")
     /// 发布后补拉待办变迁广播（主线程发出；时间线据此刷新当日面板）。
     /// userInfo: ["dayKey": String, "resolved": Bool]——resolved=true 指
     /// 该日待办已清干净（已落盘 / 已删 / 触顶摘除），时间线凭它决定是否
@@ -138,6 +145,12 @@ final class BearyEntrySync {
     /// 取值“日记”/“回收站”，空即两腿都未失败——失败原因只记到腿一级，
     /// 更细的原因（拉取/写盘/超限/游标）现行同步代码不存，不编造）。
     var currentFailedLegTitles: [String] = []
+    /// 各账号最近一次发布的组合态快照（主线程读写，publish 时在
+    /// currentUser 守卫之前更新）：局域网页按 effectiveAccountId 直读，
+    /// 游客 -1 与登录账号互不串扰，广播错过时进页也能读到终态。
+    /// 只存状态与失败腿标题，不存内容；切号不清（按账号键隔离）。
+    var publishedSyncStates: [Int: BearySyncState] = [:]
+    var publishedFailedLegTitles: [Int: [String]] = [:]
 
     /// 各账号最近一轮 kick 定下的路（只在同步串行队列上写，锁保护读）：
     /// 组合态与上次同步时间据此判断回收站腿是否参与（iCloud 路不跑
