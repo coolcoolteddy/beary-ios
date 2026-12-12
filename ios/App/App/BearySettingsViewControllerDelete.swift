@@ -38,6 +38,15 @@ extension BearySettingsViewController {
                         self.setDeleteBusy(false)
                         return
                     }
+                    // 本地清理同步先行（opt-B21）：先落待清理标记、立即清
+                    // 本机该账号数据、清完删标记；1.2 秒窗口内杀 App 也不
+                    // 残留，清理中途被杀则冷启动按标记补清。onAccountDeleted
+                    // 仍在 1.2 秒后走（清 cookie/退出/关页，重复清为空操作）。
+                    if let accountId = requestAccountId {
+                        SessionManager.shared.markPendingAccountDeletion(accountId: accountId)
+                        SessionManager.shared.clearLocalDataForDeletedAccount(accountId: accountId)
+                        SessionManager.shared.clearPendingAccountDeletion()
+                    }
                     // 网页口径：提示后 1.2 秒回首页；原生等价为提示后走 onAccountDeleted（容器清态并关闭本页）。
                     // 审计 P2：1.2 秒窗口内 isDeleting 保持 true，直至 onAccountDeleted 执行后才复位，
                     // 防止窗口内重复点注销。

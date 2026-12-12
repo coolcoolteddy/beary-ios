@@ -42,20 +42,32 @@ enum BearyToast {
     private static let dedupWindow: TimeInterval = 3
     private static var lastShownMessage: String?
     private static var lastShownAt: Date?
+    /// 去重只认仍在屏上的那条（opt-B19）：弱引用，旧条消失即失效。
+    private static weak var lastShownToast: BearyToastView?
 
     static func show(in container: UIView, message: String,
                      actionTitle: String? = nil, action: (() -> Void)? = nil) {
         if actionTitle == nil && action == nil {
             let now = Date()
             if lastShownMessage == message, let at = lastShownAt,
-               now.timeIntervalSince(at) < Self.dedupWindow {
+               now.timeIntervalSince(at) < Self.dedupWindow,
+               let shown = lastShownToast, shown.superview != nil, shown.alpha > 0 {
                 return
             }
             lastShownMessage = message
             lastShownAt = now
         }
-        for oldToast in container.subviews where oldToast is BearyToastView {
-            oldToast.removeFromSuperview()
+        // 带动作（撤销/重试）的旧条不被无动作新条顶掉（opt-B19）：
+        // 保留它，新条叠在它上方；其余旧条照旧清除。
+        let newHasAction = actionTitle != nil && action != nil
+        var keptActionToast: BearyToastView?
+        for oldToast in container.subviews {
+            guard let old = oldToast as? BearyToastView else { continue }
+            if !newHasAction, old.hasActionEntry {
+                keptActionToast = old
+            } else {
+                old.removeFromSuperview()
+            }
         }
         let toast = BearyToastView(message: message, actionTitle: actionTitle, action: action)
         // r27-10：动作入口是否真实存在（与 BearyToastView 建钮条件一致：
@@ -63,9 +75,12 @@ enum BearyToast {
         let hasAction = actionTitle != nil && action != nil
         container.addSubview(toast)
         container.bringSubviewToFront(toast)
+        if actionTitle == nil && action == nil { lastShownToast = toast }
+        // 有保留的动作条时新条落它上方 8pt，不遮撤销入口。
+        let stackOffset: CGFloat = keptActionToast.map { $0.bounds.height + 8 } ?? 0
         let bottomConstraint = toast.bottomAnchor.constraint(
             equalTo: container.safeAreaLayoutGuide.bottomAnchor,
-            constant: bottomConstant(for: container))
+            constant: bottomConstant(for: container) - stackOffset)
         NSLayoutConstraint.activate([
             toast.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             toast.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 20),
@@ -188,6 +203,8 @@ private final class BearyToastView: UIView {
     /// 视图外观与约束与旧版逐项一致。
     private var actionButton: UIButton?
     private var actionHandler: (() -> Void)?
+    /// 是否带动作入口（opt-B19：无动作新条不得顶掉它）。
+    var hasActionEntry: Bool { actionButton != nil }
 
     // MARK: - 键盘避让（审计第 10 项）
 

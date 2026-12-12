@@ -69,7 +69,13 @@ enum BearyConfirmSheet {
         // 有在途弹窗时不叠弹：presenter 已 present 另一弹窗时再 present 会被
         // 系统静默丢弃、点按无反应（草稿箱 exitWithUndoGuard 同款口径）；
         // 先到的弹窗为准，只跳过本次弹出，不动已有弹窗的关闭行为。
-        guard presenter.presentedViewController == nil else { return }
+        let presenter = BearyPlusGate.topPresenter(from: presenter)
+        guard presenter.presentedViewController == nil else {
+            presenter.transitionCoordinator?.animate(alongsideTransition: nil) { _ in
+                show(from: presenter, title: title, message: message, actions: actions, toggle: toggle, onDismissWithoutAction: onDismissWithoutAction)
+            }
+            return
+        }
         let sheet = BearyConfirmSheetViewController(title: title, message: message, actions: actions, toggle: toggle, onDismissWithoutAction: onDismissWithoutAction)
         BearySystemSheet.present(sheet, from: presenter)
     }

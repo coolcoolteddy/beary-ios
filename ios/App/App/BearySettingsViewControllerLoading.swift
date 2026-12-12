@@ -241,6 +241,9 @@ extension BearySettingsViewController {
             plusEntryText = "永久有效"
         } else if effective > now {
             plusEntryText = "至 " + BearyAccountText.dateString(ms: effective)
+        } else if BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser) {
+            // RC 已确认/限免期内功能已解锁，设置不显未开通（opt-B11）。
+            plusEntryText = NSLocalizedString("plus.cta.subscribed", comment: "")
         } else {
             plusEntryText = NSLocalizedString("plus.entry.open", comment: "")
         }

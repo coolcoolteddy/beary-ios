@@ -47,7 +47,14 @@ enum BearySystemSheet {
         // N6：有在途弹窗时不叠弹：presenter 已 present 另一弹窗时再 present 会被
         // 系统静默丢弃、点按无反应（BearyConfirmSheet.show:62 同款守卫）；
         // 先到的弹窗为准，只跳过本次弹出，不动已有弹窗的关闭行为。
-        guard presenter.presentedViewController == nil else { return false }
+        let presenter = BearyPlusGate.topPresenter(from: presenter)
+        guard presenter.presentedViewController == nil else {
+            // 链顶正在退场：等退场完补弹一次，不吞点按（opt-B13）。
+            presenter.transitionCoordinator?.animate(alongsideTransition: nil) { _ in
+                present(sheet, from: presenter, dismissable: dismissable, completion: completion)
+            }
+            return false
+        }
         // 面板实色不透底（2026-11-30 Li 定，作废 11-25 无色液态玻璃口径）：
         // 玻璃半透、透出背后内容；改走实色 surface3（浅 #F5F5F5／深 #18181C）。
         sheet.view.backgroundColor = BearyColors.surface3

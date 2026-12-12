@@ -489,4 +489,5 @@
 "settings.repair.step.check":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Checking diary file integrity"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"检查日记文件完整性"}}}},
 "settings.repair.step.index":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Rebuilding index"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"重建索引"}}}},
 "settings.repair.subtitle":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Check and repair local diary data"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"检查并修复本地日记数据"}}}},
-"settings.repair.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Repair Data"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"修复数据"}}}}},"version":"1.0"}
+"settings.repair.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Repair Data"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"修复数据"}}}},
+"plus.benefits.empty":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"No benefits yet"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"暂无权益"}}}}},"version":"1.0"}

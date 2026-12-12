@@ -251,6 +251,11 @@ final class BearySettingsViewController: UIViewController {
         refreshPersonalizeRowDetails()
         refreshDeveloperModeRow()
         refreshSyncStatusRow()
+        // 买完 Plus 返回即刷新（opt-B10）：先按统一门刷行尾，再 force 拉 detail 补到期日。
+        if SessionManager.shared.isLoggedIn {
+            if let detail = plusDetail { fillPlusDetail(detail: detail) }
+            loadPlusDetail(force: true)
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -398,14 +403,13 @@ final class BearySettingsViewController: UIViewController {
     /// Plus 页入口②：设置页 Plus 组首行点按进 Plus 展示页。状态与入口行尾同源
     /// （plusDetail 已到时用永久／有效期判定，未到时退回 /me 的 plus）。
     var isPlusMember: Bool {
-        let base: Bool
+        // 与功能门同一真相源（opt-B11）：RevenueCat/限免/plusUntil 走统一门，
+        // detail 只作补充（webhook 未到时 detail 先到也不漏）。
+        if BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser) { return true }
         if let detail = plusDetail {
-            let now = Date.nowMs
-            base = BearyDeveloperMode.effectivePlus(detail.permanent == true || (detail.effectiveUntil ?? 0) > now)
-        } else {
-            base = BearyDeveloperMode.effectivePlus(SessionManager.shared.currentUser?.plus == true)
+            return BearyDeveloperMode.effectivePlus(detail.permanent == true || (detail.effectiveUntil ?? 0) > Date.nowMs)
         }
-        return base
+        return false
     }
 }
 

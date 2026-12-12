@@ -233,6 +233,17 @@ final class BearyYearReviewFancyViewController: UIViewController {
         return nil
     }
 
+    /// 上次渲染时的 Plus 门态；买完返回翻转才重渲（opt-B10）。
+    private var lastRenderedPlusGate: Bool?
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        let gate = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+        if let last = lastRenderedPlusGate, last != gate {
+            render()
+        }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = FancyV12.paper
@@ -329,6 +340,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         prevYearButton.tintColor = prevYearButton.isEnabled ? BearyColors.ink : BearyColors.gray
         nextYearButton.tintColor = nextYearButton.isEnabled ? BearyColors.ink : BearyColors.gray
 
+        lastRenderedPlusGate = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
         let data = FancyYearData(entries: filteredEntries, year: selectedYear)
         buildContent(data: data)
         updateWordSections(animated: false)

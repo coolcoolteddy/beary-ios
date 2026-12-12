@@ -87,8 +87,18 @@ enum BearyPlusGate {
     static let freeTrashRetentionDays = 30
     static let plusTrashRetentionDays = 90
 
+    /// 呈现链顶：presenter 已有 modal 时改走链顶呈现，不静默吞点按（opt-B13）。
+    static func topPresenter(from presenter: UIViewController) -> UIViewController {
+        var top = presenter
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        return top
+    }
+
     /// 撞门直跳 Plus 页（2026-12-11 Li 定）：各门 fallback 统一走这里。
     static func presentPlusPage(from presenter: UIViewController) {
+        let presenter = topPresenter(from: presenter)
         guard presenter.presentedViewController == nil else { return }
         let page = BearyPlusPageViewController(isPlus: isRealPlus(user: SessionManager.shared.currentUser))
         if presenter.traitCollection.horizontalSizeClass == .compact {
