@@ -195,7 +195,7 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 截图测试专用：全屏 modal 子页（盲盒／那年今日／Plus 权益／全量照片／
+    /// 截图测试专用：全屏 modal 子页（那年今日／Plus 权益／全量照片／
     /// 设置子页）统一用 EdgeDismiss present；生产代码不调它。
     func presentScreenshotSubpage(_ vc: UIViewController) {
         vc.modalPresentationStyle = .fullScreen

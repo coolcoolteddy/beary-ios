@@ -153,7 +153,7 @@ struct Entry: Codable {
     var isLocked: Bool?
     var isMine: Bool?
     /// 日记置顶（后端并行施工中）：个人页 scope=author 列表下发 pinned 0/1 与
-    /// pinned_at（毫秒，null = 未置顶）；广场／时间线／搜索等其他列表不带置顶排序。
+    /// pinned_at（毫秒，null = 未置顶）；时间线／搜索等其他列表不带置顶排序。
     var pinned: Int?
     var pinnedAt: Int?
     /// 置顶判定：只认显式 1；缺失／其他值一律不算（fail-closed）。
@@ -225,7 +225,7 @@ struct EntryList: Decodable {
     var trashCount: Int?
     var tlCounts: TlCounts?
     var deliveredTotal: Int?
-    /// 旧广场附加字段（iCity 已删模块：客户端不再渲染它；字段仅保留解码兼容，
+    /// 旧附加字段（已删模块：客户端不再渲染它；字段仅保留解码兼容，
     /// 服务端停发后自然为 nil）。
     var recentPublished: [Entry]?
 }
