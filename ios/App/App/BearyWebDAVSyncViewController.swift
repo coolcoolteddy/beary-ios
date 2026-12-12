@@ -146,6 +146,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         for option in BearyWebDAVProvider.allCases {
             let button = UIButton(type: .custom)
             button.accessibilityLabel = NSLocalizedString(option.nameKey, comment: "")
+            button.accessibilityTraits = option == provider ? [.button, .selected] : [.button]
             button.tag = BearyWebDAVProvider.allCases.firstIndex(of: option) ?? 0
             button.addTarget(self, action: #selector(providerTapped(_:)), for: .touchUpInside)
             rows.append(bearySettingsTappableRow(

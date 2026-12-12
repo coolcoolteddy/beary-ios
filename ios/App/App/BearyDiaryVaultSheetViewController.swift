@@ -199,6 +199,11 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         descLabel.numberOfLines = 0
         toggle.isOn = isOn
         toggle.addTarget(self, action: action, for: .valueChanged)
+        // 读屏合并行：开关自带标题标签＋说明 hint，标题／说明不再单独停靠。
+        toggle.accessibilityLabel = titleLabel.text
+        toggle.accessibilityHint = desc
+        titleLabel.isAccessibilityElement = false
+        descLabel.isAccessibilityElement = false
         let textStack = UIStackView(arrangedSubviews: [titleLabel, descLabel])
         textStack.axis = .vertical
         textStack.spacing = BearySpace.xs

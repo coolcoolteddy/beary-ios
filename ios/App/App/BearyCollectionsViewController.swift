@@ -192,6 +192,18 @@ final class BearyCollectionsViewController: UIViewController {
     private func makeAllRow() -> UIView {
         let coverView = BearyDiaryBookCoverView()
         coverView.configure(theme: .none)
+        // 全部格不再是空白方块：官方手绘包日记本图标染橙居中（不用回顾的四宫格，形制明显区分；日常笺标签格同款摆法）。
+        let icon = UIImageView(image: BearyIconImages.image(named: "icon_diary", pointSize: BearyCollectionsMetrics.createPlusSize))
+        icon.tintColor = BearyColors.orange
+        icon.isAccessibilityElement = false
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        coverView.addSubview(icon)
+        NSLayoutConstraint.activate([
+            icon.centerXAnchor.constraint(equalTo: coverView.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: coverView.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: BearyCollectionsMetrics.createPlusSize),
+            icon.heightAnchor.constraint(equalToConstant: BearyCollectionsMetrics.createPlusSize),
+        ])
         let countLabel = UILabel()
         allCountLabel = countLabel
         let button = makeRowButton(
@@ -503,6 +515,8 @@ final class BearyCollectionsViewController: UIViewController {
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
         label.text = text
+        // 读屏分区头语义：标题导航可跳到本分区。
+        label.accessibilityTraits.insert(.header)
         return label
     }
 
