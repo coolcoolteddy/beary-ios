@@ -337,6 +337,81 @@ enum BearyEntrySyncStore {
         return includeMissingMarker && markerExists == false
     }
 
+    /// 「修复数据」第一步的结果（设置页存储与数据组，2026-12-12 Li 定）：
+    /// repairedEntryCount = 从 .bak 恢复回活盘的篇数；
+    /// unrecoverableDayCount = 活盘与 .bak 都读不出的天数（文件原样保留，
+    /// 不删——同步回来还能覆盖，删了就真丢了）；
+    /// markerHealed = 完整性标记计数与活盘实际篇数对齐过；
+    /// archiveIncomplete = 标记缺失/账号不符且本机无权补写（登录账号的
+    /// 标记只认整批同步收尾，本地补写会把半截盘误认完整），等同步恢复。
+    struct LocalArchiveRepairResult {
+        var repairedEntryCount = 0
+        var unrecoverableDayCount = 0
+        var markerHealed = false
+        var archiveIncomplete = false
+    }
+
+    /// 检查日记文件完整性并就地修复（同步读盘，调用方须在后台队列调）：
+    /// 活盘整目录缺失先走 recoverIfNeeded 搬回 .bak；逐日核活盘文件，
+    /// 活盘缺失/损坏而 .bak 可读的，把 .bak 那日写回活盘（走 saveDay
+    /// 收口，回读校验与修订号都照常）；两边都坏的天数只计数、不动文件。
+    /// 最后对齐完整性标记：本地桶（-1）无同步轮次、全部日文件可读时
+    /// 按实际篇数补写标记；登录账号只在标记已存在且账号相符、全部
+    /// 日文件可读时重算计数（标记缺失不补写，见结果类型注）。
+    static func repairLocalArchive(accountId: Int) -> LocalArchiveRepairResult {
+        var result = LocalArchiveRepairResult()
+        recoverIfNeeded(accountId: accountId)
+        guard let liveDir = accountDir(accountId: accountId) else {
+            result.archiveIncomplete = true
+            return result
+        }
+        let backup = backupDir(accountId: accountId)
+        var keys = Set(dayKeys(in: liveDir))
+        if let backup = backup {
+            keys.formUnion(dayKeys(in: backup))
+        }
+        for dayKey in keys.sorted() {
+            if loadDayFile(dayKey: dayKey, directory: liveDir) != nil { continue }
+            if let restored = loadDayFile(dayKey: dayKey, directory: backup),
+               saveDay(accountId: accountId, dayKey: dayKey, entries: restored) {
+                result.repairedEntryCount += restored.count
+            } else {
+                result.unrecoverableDayCount += 1
+            }
+        }
+        // 标记对齐只在全部日文件可读时做：有坏日时总数算不准，
+        // 写了标记反而把坏盘认成完整（fail-closed，与 healLocalBucket 同口径）。
+        guard result.unrecoverableDayCount == 0 else { return result }
+        var seenIds = Set<String>()
+        var total = 0
+        for dayKey in dayKeys(in: liveDir) {
+            guard let entries = loadDayFile(dayKey: dayKey, directory: liveDir) else { return result }
+            for entry in entries {
+                if let id = entry.id {
+                    if seenIds.contains(id) { continue }
+                    seenIds.insert(id)
+                }
+                total += 1
+            }
+        }
+        let marker = loadCompletion(accountId: accountId)
+        if let marker = marker, marker.accountId == accountId {
+            if marker.entryCount != total, writeCompletion(accountId: accountId, entryCount: total) {
+                result.markerHealed = true
+            }
+        } else if accountId == localBucketAccountId {
+            // 本地桶无标记且有日文件：读侧恒 nil（日记在合集/记忆/搜索
+            // 全看不到），补写标记即恢复可读；真空（无日文件）不建标记，
+            // 与「从未写过」保持可区分。
+            if total > 0 || !keys.isEmpty {
+                result.markerHealed = writeCompletion(accountId: accountId, entryCount: total)
+            }
+        } else if !keys.isEmpty {
+            result.archiveIncomplete = true
+        }
+        return result
+    }
+
     /// 写某日落盘（单日写透：时间线日拉取/预取成功、发布/编辑 upsert 均走这里）。
     /// 返回写盘是否成功：任一步失败或回读校验不过均为 false。
     @discardableResult

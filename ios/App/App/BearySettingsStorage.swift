@@ -106,3 +106,140 @@ enum BearyStorageMeter {
         }
     }
 }
+
+// ===== 修复数据（2026-12-12 Li 定，预览 settings-repair-data-preview-1212.png）=====
+// 设置页存储与数据组最后一行点按直接开始、不弹确认，进本页即跑三步：
+// 检查日记文件完整性（BearyEntrySyncStore.repairLocalArchive：活盘坏日
+// 从 .bak 恢复、完整性标记对齐）→ 重建索引（BearyMineSearchIndex
+// 强制重建）→ 清理缓存（BearyStorageMeter.clearAllCaches，与管理存储页
+// 「清除缓存」同口径，只清缓存不动用户数据）。修复中显示当前步骤、
+// 已完成步打勾；设置页行在修完前不可重复点（onFinished 回调解锁，
+// 本页中途返回也不解锁）。完成后汇报修了几篇 / 数据无异常；
+// 有无法修复的天数或本地数据不完整时在结果里如实写明，不报假成功。
+final class BearyRepairDataViewController: BearySettingsSubpageViewController {
+
+    /// 修完回调（设置页解锁修复行）；在修复完成时调，不等用户点「完成」。
+    var onFinished: (() -> Void)?
+
+    private let stateView = BearyStateView()
+    private var started = false
+    private var repairResult = BearyEntrySyncStore.LocalArchiveRepairResult()
+    private var indexRebuilt = false
+
+    init() {
+        super.init(title: NSLocalizedString("settings.repair.title", comment: ""))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        // 状态视图居中偏上（预览 B/C 版式）：顶部留白把图标+标题推到
+        // 屏幕上三分之一，步骤/结果走副文案多行居中。
+        let topSpacer = UIView()
+        topSpacer.translatesAutoresizingMaskIntoConstraints = false
+        topSpacer.heightAnchor.constraint(equalToConstant: 72).isActive = true
+        stateView.translatesAutoresizingMaskIntoConstraints = false
+        contentStack.addArrangedSubview(topSpacer)
+        contentStack.addArrangedSubview(stateView)
+        startRepairIfNeeded()
+    }
+
+    /// 步骤副文案：已完成步 ✓、当前与未开始步 …（预览 B 版式）。
+    private func stepsText(completedSteps: Int) -> String {
+        let steps = [
+            NSLocalizedString("settings.repair.step.check", comment: ""),
+            NSLocalizedString("settings.repair.step.index", comment: ""),
+            NSLocalizedString("settings.repair.step.cache", comment: ""),
+        ]
+        return steps.enumerated()
+            .map { index, step in (index < completedSteps ? "✓ " : "… ") + step }
+            .joined(separator: "\n")
+    }
+
+    private func showRunning(completedSteps: Int) {
+        stateView.configure(
+            kind: .loading,
+            title: NSLocalizedString("settings.repair.running", comment: ""),
+            subtitle: stepsText(completedSteps: completedSteps),
+            iconName: nil,
+            actionTitle: nil
+        )
+    }
+
+    private func startRepairIfNeeded() {
+        guard !started else { return }
+        started = true
+        showRunning(completedSteps: 0)
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        // 强引用 self 直到修完：用户中途返回设置页，修复链也不断、
+        // onFinished 照常解锁修复行（弱引用会让链在返回时断掉、行永久锁死）。
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = BearyEntrySyncStore.repairLocalArchive(accountId: accountId)
+            DispatchQueue.main.async {
+                self.repairResult = result
+                self.showRunning(completedSteps: 1)
+                self.rebuildIndexStep()
+            }
+        }
+    }
+
+    private func rebuildIndexStep() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let rebuilt = BearyMineSearchIndex.shared.rebuildIndexForRepair()
+            DispatchQueue.main.async {
+                self.indexRebuilt = rebuilt
+                self.showRunning(completedSteps: 2)
+                self.clearCacheStep()
+            }
+        }
+    }
+
+    private func clearCacheStep() {
+        // clearAllCaches 内部后台清、回主线程回调（与管理存储页同入口）。
+        BearyStorageMeter.clearAllCaches { _ in
+            self.showResult()
+            self.onFinished?()
+            self.onFinished = nil
+        }
+    }
+
+    private func showResult() {
+        let result = repairResult
+        var lines: [String] = []
+        let indexSuffix = indexRebuilt
+            ? NSLocalizedString("settings.repair.done.index_suffix", comment: "")
+            : ""
+        if result.repairedEntryCount > 0 {
+            lines.append(String(
+                format: NSLocalizedString("settings.repair.done.repaired", comment: ""),
+                result.repairedEntryCount
+            ) + indexSuffix)
+        } else if result.markerHealed {
+            lines.append(NSLocalizedString("settings.repair.done.marker", comment: "") + indexSuffix)
+        }
+        if result.unrecoverableDayCount > 0 {
+            lines.append(String(
+                format: NSLocalizedString("settings.repair.done.unrecoverable", comment: ""),
+                result.unrecoverableDayCount
+            ))
+        }
+        if result.archiveIncomplete {
+            lines.append(NSLocalizedString("settings.repair.done.incomplete", comment: ""))
+        }
+        if lines.isEmpty {
+            lines.append(NSLocalizedString("settings.repair.done.ok", comment: ""))
+        }
+        let fullyOK = result.unrecoverableDayCount == 0 && !result.archiveIncomplete
+        stateView.configure(
+            kind: .empty,
+            title: NSLocalizedString("settings.repair.done.title", comment: ""),
+            subtitle: lines.joined(separator: "\n"),
+            iconName: fullyOK ? "icon_check" : "icon_file_check",
+            actionTitle: NSLocalizedString("common.done", comment: ""),
+            onAction: { [weak self] in
+                self?.dismiss(animated: BearyMotion.animated(true), completion: nil)
+            }
+        )
+    }
+}

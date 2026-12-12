@@ -509,6 +509,26 @@ extension BearySettingsViewController {
         let diaryImportContent = makeRow(title: NSLocalizedString("settings.import.title", comment: ""), detailLabel: diaryImportDetailLabel, iconName: "icon_upload")
         diaryImportButton.accessibilityLabel = NSLocalizedString("settings.import.title", comment: "")
         diaryImportButton.addTarget(self, action: #selector(importDiaryButtonTapped), for: .touchUpInside)
+        // 修复数据：数据组最后一行（2026-12-12 Li 定，预览
+        // settings-repair-data-preview-1212.png）；标题下副文案说明用途，
+        // 图标走官方包现成的 icon_file_check；点按直接进修复页开始，
+        // 不弹确认，修复中不可重复点（见 openRepairDataPage）。
+        let repairTitleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        repairTitleLabel.text = NSLocalizedString("settings.repair.title", comment: "")
+        let repairSubtitleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+        repairSubtitleLabel.text = NSLocalizedString("settings.repair.subtitle", comment: "")
+        let repairTextStack = UIStackView(arrangedSubviews: [repairTitleLabel, repairSubtitleLabel])
+        repairTextStack.translatesAutoresizingMaskIntoConstraints = false
+        repairTextStack.axis = .vertical
+        repairTextStack.spacing = BearySpace.xs
+        repairTextStack.alignment = .fill
+        let repairContent = UIStackView(arrangedSubviews: [makeRowIcon("icon_file_check"), repairTextStack, makeRowSpacer(), makeRowChevron()])
+        repairContent.translatesAutoresizingMaskIntoConstraints = false
+        repairContent.axis = .horizontal
+        repairContent.spacing = BearySpace.md
+        repairContent.alignment = .center
+        repairDataButton.accessibilityLabel = NSLocalizedString("settings.repair.title", comment: "")
+        repairDataButton.addTarget(self, action: #selector(openRepairDataPage), for: .touchUpInside)
         let group = BearySettingsUI.makeGroupCard(title: "存储与数据", rows: [
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: dataUsageContent, button: dataUsageButton),
@@ -516,6 +536,7 @@ extension BearySettingsViewController {
             makeSettingsTappableRow(content: webdavContent, button: webdavButton),
             makeSettingsTappableRow(content: markdownExportContent, button: markdownExportButton),
             makeSettingsTappableRow(content: diaryImportContent, button: diaryImportButton),
+            makeSettingsTappableRow(content: repairContent, button: repairDataButton),
         ])
         storageDataWrap.addArrangedSubview(group.card)
     }
@@ -545,6 +566,21 @@ extension BearySettingsViewController {
 
     @objc func openWebDAVSettingsPage() {
         let vc = BearyWebDAVSyncViewController()
+        presentSettingsPage(vc)
+    }
+
+    /// 修复数据行点按：直接进修复页开始（不弹确认）；修复在途时
+    /// 不接重复点按，修完（onFinished）才解锁——修复页中途返回
+    /// 设置页，行仍保持禁用直到修完。
+    @objc func openRepairDataPage() {
+        guard !isRepairingData else { return }
+        isRepairingData = true
+        repairDataButton.isEnabled = false
+        let vc = BearyRepairDataViewController()
+        vc.onFinished = { [weak self] in
+            self?.isRepairingData = false
+            self?.repairDataButton.isEnabled = true
+        }
         presentSettingsPage(vc)
     }
 
