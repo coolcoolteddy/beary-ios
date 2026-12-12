@@ -219,7 +219,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     private var feedbackColumnIsWide = false
     private let statusLabel = UILabel()
     private let statusBadge = UIView()
-    private let typeSegmented = UISegmentedControl(items: ["问题反馈", "优化建议"])
+    // 审查批3条62：视觉保系统分段器现行（与 Plus pill 分段统一待预览），只换 Hit44 版扩热区到 44。
+    private let typeSegmented = BearyHit44SegmentedControl(items: ["问题反馈", "优化建议"])
     private let textView = UITextView()
     private let placeholderLabel = UILabel()
     private let attachLabelButton = UIButton(type: .custom)

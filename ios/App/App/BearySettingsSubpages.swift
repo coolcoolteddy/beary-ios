@@ -432,24 +432,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         // 状态 pill 同款几何（11/700、1pt 边、圆角 8、内边距 1/7），
         // 文字与边框同色走 token：当前深绿（#1320 对比度）、已过期灰。
         let makeStatusPill: (String, UIColor) -> UIView = { text, color in
-            let pillLabel = self.makeLabel(font: BearyDynamicType.statusPillFont(), color: color)
-            pillLabel.text = text
-            let pill = UIView()
-            pill.translatesAutoresizingMaskIntoConstraints = false
-            pill.layer.borderWidth = 1
-            pill.layer.bearyDynamicBorderColor = color
-            pill.layer.cornerRadius = 8
-            pill.clipsToBounds = true
-            pill.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-            pillLabel.translatesAutoresizingMaskIntoConstraints = false
-            pill.addSubview(pillLabel)
-            NSLayoutConstraint.activate([
-                pillLabel.topAnchor.constraint(equalTo: pill.topAnchor, constant: 1),
-                pillLabel.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 8),
-                pillLabel.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -8),
-                pillLabel.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -1),
-            ])
-            return pill
+            BearySettingsUI.makeStatusPill(text: text, color: color)
         }
         if session.isCurrent == true {
             lineParts.append(makeStatusPill("当前", BearyColors.deepGreenText))

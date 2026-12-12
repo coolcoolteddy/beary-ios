@@ -48,11 +48,11 @@ final class BearyWelcomeViewController: UIViewController {
     /// 登录模块（固定白卡，放在雨上面，不可拖拽、不可收起）。
     private let loginCard = UIView()
     private let loginStack = UIStackView()
-    private let emailButton = BearyHit44Button()
+    private let emailButton = BearyButton(style: .heroInk)
     /// Apple 登录钮（官方 ASAuthorizationAppleIDButton，见 installAppleButton）：
     /// 样式随深浅模式重建（浅色白框／深色白），故用 var。
     private var appleButton: ASAuthorizationAppleIDButton!
-    private let googleButton = BearyHit44Button()
+    private let googleButton = BearyButton(style: .heroSurface)
     /// 不登录也能写（小字链接，走 onCancelled 回游客态）。
     private let guestButton = BearyHit44Button()
     private let legalLabel = UITextView()
@@ -67,7 +67,7 @@ final class BearyWelcomeViewController: UIViewController {
     private let sloganLabel = UILabel()
     /// 次要登录行：Apple／Google／Passkey 三个小胶囊一排。
     private let secondaryRow = UIStackView()
-    private let passkeyButton = BearyHit44Button()
+    private let passkeyButton = BearyButton(style: .heroSurface)
 
     // MARK: - 模块列宽
 
@@ -193,11 +193,9 @@ final class BearyWelcomeViewController: UIViewController {
             welcomeColumnIsWide = wide
             loginWidthCap?.isActive = wide
         }
-        // 登录钮 single 12（unslop 02／21／22，与 BearyButton 三款同口径）；
-        // Apple 钮的圆角走它自己的 cornerRadius 属性（installAppleButton 里设），不在这里改。
-        for button in [emailButton, googleButton, passkeyButton] {
-            button.layer.cornerRadius = BearyCorners.single
-        }
+        // 登录钮圆角 single 12 由 BearyButton large 档（heroInk／heroSurface）
+        // 在工厂内设好（审查批3条58），不再逐帧刷；Apple 钮的圆角走它自己的
+        // cornerRadius 属性（installAppleButton 里设）。
     }
 
     // MARK: - 叠信塔底
@@ -271,7 +269,6 @@ final class BearyWelcomeViewController: UIViewController {
 
         // 邮箱登录黑钮：浅色黑底白字、深色白底墨字（ink／bg 互为反色）。
         emailButton.translatesAutoresizingMaskIntoConstraints = false
-        emailButton.backgroundColor = BearyColors.ink
         emailButton.bearyAddPressFeedback()
         emailButton.accessibilityLabel = NSLocalizedString("login.welcome.email_button", comment: "")
         let emailContent = UIStackView()
@@ -295,7 +292,7 @@ final class BearyWelcomeViewController: UIViewController {
             emailContent.centerYAnchor.constraint(equalTo: emailButton.centerYAnchor),
             emailContent.topAnchor.constraint(greaterThanOrEqualTo: emailButton.topAnchor, constant: BearySpace.md),
             emailContent.bottomAnchor.constraint(lessThanOrEqualTo: emailButton.bottomAnchor, constant: -BearySpace.md),
-            emailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
+            emailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.heroInk.height),
         ])
         emailButton.addTarget(self, action: #selector(emailButtonTapped), for: .touchUpInside)
         loginStack.addArrangedSubview(emailButton)
@@ -307,7 +304,7 @@ final class BearyWelcomeViewController: UIViewController {
         secondaryRow.distribution = .fillEqually
         secondaryRow.spacing = BearySpace.sm
         loginStack.addArrangedSubview(secondaryRow)
-        secondaryRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
+        secondaryRow.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.heroSurface.height).isActive = true
 
         // Apple 官方小尺寸钮（守品牌规范；浅色白框、深色白，见 installAppleButton）。
         installAppleButton()
@@ -315,7 +312,6 @@ final class BearyWelcomeViewController: UIViewController {
         // Google：官方品牌资产（Google「G」标志，官方 SVG 转 PNG，
         // 见 icon_google.imageset；不是手绘），小胶囊＋短名。
         googleButton.translatesAutoresizingMaskIntoConstraints = false
-        googleButton.backgroundColor = BearyColors.surface2
         googleButton.bearyAddPressFeedback()
         googleButton.accessibilityLabel = NSLocalizedString("login.welcome.google_button", comment: "")
         let googleContent = UIStackView()
@@ -356,7 +352,6 @@ final class BearyWelcomeViewController: UIViewController {
         // Passkey：官方手绘包钥匙图标（icon_key），小胶囊＋短名，
         // 接现有后端可发现凭证登录（见 passkeyButtonTapped）。
         passkeyButton.translatesAutoresizingMaskIntoConstraints = false
-        passkeyButton.backgroundColor = BearyColors.surface2
         passkeyButton.bearyAddPressFeedback()
         passkeyButton.accessibilityLabel = NSLocalizedString("login.welcome.passkey", comment: "")
         let passkeyContent = UIStackView()

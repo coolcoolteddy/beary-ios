@@ -8,162 +8,31 @@ import AuthenticationServices
 
 // MARK: - 子页共用小件
 
-/// 行按压视觉反馈（设置主页 settingsRowPressDown/Up 同款：只降透明度）。
-/// 两段时长与全站按压口径一致：按下 0.1s、抬手 0.18s（BearyMotion.micro），
-/// 与 ID 卡黑钮的 alpha 做法同款。
-final class BearySettingsRowPressTarget: NSObject {
-    static let shared = BearySettingsRowPressTarget()
-    @objc func pressDown(_ sender: UIButton) {
-        UIView.animate(withDuration: 0.1) { sender.superview?.alpha = 0.55 } // beary-lint: allow
-    }
-    @objc func pressUp(_ sender: UIButton) {
-        UIView.animate(withDuration: BearyMotion.micro) { sender.superview?.alpha = 1 }
-    }
-}
-
+/// 子页共用小件一律走 BearySettingsUI 共享工厂（审查批3条47/48/50）；
+/// 本文件只留同名薄委托，保各子页调用点不变。按压走 buttonAlpha 档
+/// （alpha 0.55 现行值），与主页 rowGesture 档统一待预览。
 func bearySettingsRowChevron() -> UIImageView {
-    let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
-    chevron.translatesAutoresizingMaskIntoConstraints = false
-    chevron.tintColor = BearyColors.gray
-    chevron.contentMode = .scaleAspectFit
-    NSLayoutConstraint.activate([
-        chevron.widthAnchor.constraint(equalToConstant: 16),
-        chevron.heightAnchor.constraint(equalToConstant: 16),
-    ])
-    return chevron
+    BearySettingsUI.makeRowChevron()
 }
 
 func bearySettingsRowSpacer() -> UIView {
-    let spacer = UIView()
-    spacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
-    spacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
-    return spacer
+    BearySettingsUI.makeRowSpacer()
 }
 
-/// 可点行包容器（设置主页 makeSettingsTappableRow 同款：内容＋全幅透明按钮，
-/// 点按只降透明度，不缩放整行）。
 func bearySettingsTappableRow(content: UIView, button: UIButton) -> UIView {
-    let wrap = UIView()
-    wrap.translatesAutoresizingMaskIntoConstraints = false
-    content.translatesAutoresizingMaskIntoConstraints = false
-    wrap.addSubview(content)
-    button.translatesAutoresizingMaskIntoConstraints = false
-    wrap.addSubview(button)
-    button.addTarget(BearySettingsRowPressTarget.shared, action: #selector(BearySettingsRowPressTarget.pressDown(_:)), for: .touchDown)
-    button.addTarget(BearySettingsRowPressTarget.shared, action: #selector(BearySettingsRowPressTarget.pressUp(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
-    NSLayoutConstraint.activate([
-        content.topAnchor.constraint(equalTo: wrap.topAnchor),
-        content.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-        content.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
-        content.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-        button.topAnchor.constraint(equalTo: wrap.topAnchor),
-        button.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-        button.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
-        button.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-    ])
-    return wrap
+    BearySettingsUI.makeTappableRow(content: content, button: button, pressStyle: .buttonAlpha)
 }
 
-/// 导航行内容（标题＋行尾文案＋右箭头），供各子页复用。
 func bearySettingsNavContent(title: String, detail: String?) -> UIStackView {
-    let titleLabel = UILabel()
-    titleLabel.translatesAutoresizingMaskIntoConstraints = false
-    titleLabel.font = BearyDynamicType.smallBodyFont()
-    titleLabel.adjustsFontForContentSizeCategory = true
-    titleLabel.textColor = BearyColors.ink
-    titleLabel.numberOfLines = 0
-    titleLabel.text = title
-    titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-    var parts: [UIView] = [titleLabel, bearySettingsRowSpacer()]
-    if let detail = detail {
-        let detailLabel = UILabel()
-        detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.font = BearyDynamicType.secondaryFont()
-        detailLabel.adjustsFontForContentSizeCategory = true
-        detailLabel.textColor = BearyColors.gray
-        detailLabel.numberOfLines = 0
-        detailLabel.textAlignment = .right
-        detailLabel.text = detail
-        parts.append(detailLabel)
-    }
-    parts.append(bearySettingsRowChevron())
-    let stack = UIStackView(arrangedSubviews: parts)
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    stack.axis = .horizontal
-    stack.spacing = 12
-    stack.alignment = .center
-    return stack
+    BearySettingsUI.makeNavContent(title: title, detail: detail)
 }
 
-/// 开关行内容（标题＋说明＋开关），供各子页复用。
 func bearySettingsSwitchContent(title: String, detail: String?, isOn: Bool, target: Any?, action: Selector) -> (row: UIStackView, toggle: UISwitch) {
-    let titleLabel = UILabel()
-    titleLabel.translatesAutoresizingMaskIntoConstraints = false
-    titleLabel.font = BearyDynamicType.smallBodyFont()
-    titleLabel.adjustsFontForContentSizeCategory = true
-    titleLabel.textColor = BearyColors.ink
-    titleLabel.numberOfLines = 0
-    titleLabel.text = title
-    var textParts: [UIView] = [titleLabel]
-    if let detail = detail {
-        let detailLabel = UILabel()
-        detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.font = BearyDynamicType.captionFont()
-        detailLabel.adjustsFontForContentSizeCategory = true
-        detailLabel.textColor = BearyColors.gray
-        detailLabel.numberOfLines = 0
-        detailLabel.text = detail
-        textParts.append(detailLabel)
-    }
-    let textStack = UIStackView(arrangedSubviews: textParts)
-    textStack.axis = .vertical
-    textStack.spacing = 2
-    textStack.alignment = .fill
-    let toggle = UISwitch()
-    // polish-p3-1：开关工厂内绑标题，调用方丢弃 toggle 时读屏也报得出是哪个开关。
-    toggle.accessibilityLabel = title
-    toggle.isOn = isOn
-    toggle.setContentHuggingPriority(.required, for: .horizontal)
-    toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
-    if let target = target {
-        toggle.addTarget(target, action: action, for: .valueChanged)
-    }
-    let row = UIStackView(arrangedSubviews: [textStack, toggle])
-    row.translatesAutoresizingMaskIntoConstraints = false
-    row.axis = .horizontal
-    row.spacing = 12
-    row.alignment = .center
-    return (row, toggle)
+    BearySettingsUI.makeSwitchRow(title: title, detail: detail, isOn: isOn, lineBreakMode: .byTruncatingTail, target: target, action: action)
 }
 
-/// 选项行内容（标题＋选中打勾），供主题／语言子页复用。
 func bearySettingsOptionContent(title: String, isSelected: Bool) -> UIStackView {
-    let titleLabel = UILabel()
-    titleLabel.translatesAutoresizingMaskIntoConstraints = false
-    titleLabel.font = BearyDynamicType.smallBodyFont()
-    titleLabel.adjustsFontForContentSizeCategory = true
-    titleLabel.textColor = BearyColors.ink
-    titleLabel.numberOfLines = 0
-    titleLabel.text = title
-    titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-    var parts: [UIView] = [titleLabel, bearySettingsRowSpacer()]
-    if isSelected {
-        let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 18))
-        check.translatesAutoresizingMaskIntoConstraints = false
-        check.tintColor = BearyColors.ink
-        check.contentMode = .scaleAspectFit
-        NSLayoutConstraint.activate([
-            check.widthAnchor.constraint(equalToConstant: 18),
-            check.heightAnchor.constraint(equalToConstant: 18),
-        ])
-        parts.append(check)
-    }
-    let stack = UIStackView(arrangedSubviews: parts)
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    stack.axis = .horizontal
-    stack.spacing = 12
-    stack.alignment = .center
-    return stack
+    BearySettingsUI.makeOptionContent(title: title, isSelected: isSelected)
 }
 
 // MARK: - 主题子页
@@ -197,11 +66,9 @@ final class BearyThemeSettingsViewController: BearySettingsSubpageViewController
     }
 
     private func optionButton(title: String, isSelected: Bool, action: Selector) -> UIButton {
-        let button = UIButton(type: .custom)
         // polish-p3-2：选项裸按钮绑标题标签，选中态加 selected trait（不只靠对勾）。
-        button.accessibilityLabel = title
+        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: title, target: self, action: action)
         button.accessibilityTraits = isSelected ? [.button, .selected] : [.button]
-        button.addTarget(self, action: action, for: .touchUpInside)
         return button
     }
 
@@ -264,11 +131,9 @@ final class BearyLanguageSettingsViewController: BearySettingsSubpageViewControl
     }
 
     private func optionButton(title: String, isSelected: Bool, action: Selector) -> UIButton {
-        let button = UIButton(type: .custom)
         // polish-p3-2：选项裸按钮绑标题标签，选中态加 selected trait（不只靠对勾）。
-        button.accessibilityLabel = title
+        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: title, target: self, action: action)
         button.accessibilityTraits = isSelected ? [.button, .selected] : [.button]
-        button.addTarget(self, action: action, for: .touchUpInside)
         return button
     }
 
@@ -442,27 +307,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         let visible = shown.isEmpty ? Array(segments.indices) : shown
         for index in visible {
             let segment = segments[index]
-            let dot = UIView()
-            dot.translatesAutoresizingMaskIntoConstraints = false
-            dot.backgroundColor = segment.color
-            dot.layer.cornerRadius = 4
-            NSLayoutConstraint.activate([
-                dot.widthAnchor.constraint(equalToConstant: 8),
-                dot.heightAnchor.constraint(equalToConstant: 8),
-            ])
-            let label = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-            label.text = segment.title
-            label.lineBreakMode = .byWordWrapping
-            let sizeLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-            sizeLabel.text = sizeTexts[index]
-            sizeLabel.textAlignment = .right
-            sizeLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-            sizeLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-            let row = UIStackView(arrangedSubviews: [dot, label, sizeLabel])
-            row.axis = .horizontal
-            row.spacing = BearySpace.sm
-            row.alignment = .center
-            rows.append(row)
+            rows.append(BearySettingsUI.makeLegendRow(title: segment.title, color: segment.color, sizeText: sizeTexts[index]))
         }
         let stack = UIStackView(arrangedSubviews: rows)
         stack.axis = .vertical
@@ -472,17 +317,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
     }
 
     private func sizeRow(title: String, sizeText: String) -> UIView {
-        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
-        titleLabel.text = title
-        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        let sizeLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0)
-        sizeLabel.text = sizeText
-        sizeLabel.textAlignment = .right
-        let row = UIStackView(arrangedSubviews: [titleLabel, sizeLabel])
-        row.axis = .horizontal
-        row.spacing = 12
-        row.alignment = .center
-        return row
+        BearySettingsUI.makeValueRow(title: title, sizeText: sizeText)
     }
 
     @objc private func clearButtonTapped() {
@@ -529,10 +364,7 @@ final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewContro
         let qualityDetail = BearyUploadQuality.current == .original
             ? NSLocalizedString("settings.upload_quality.original", comment: "")
             : NSLocalizedString("settings.upload_quality.compressed", comment: "")
-        let qualityButton = UIButton(type: .custom)
-        qualityButton.accessibilityLabel = NSLocalizedString("settings.upload_quality.title", comment: "")
-        qualityButton.accessibilityValue = qualityDetail
-        qualityButton.addTarget(self, action: #selector(uploadQualityRowTapped), for: .touchUpInside)
+        let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail, target: self, action: #selector(uploadQualityRowTapped))
         let qualityRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detail: qualityDetail), button: qualityButton)
         let autoplayOn = BearyLivePhotoAutoplay.isEnabled
         let (autoplayRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: autoplayOn, target: self, action: #selector(autoplaySwitchChanged(_:)))
@@ -734,39 +566,23 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         deviceTextStack.axis = .vertical
         deviceTextStack.spacing = 2
         deviceTextStack.alignment = .fill
-        let deviceContent = UIStackView(arrangedSubviews: [deviceTextStack, bearySettingsRowSpacer(), bearySettingsRowChevron()])
-        deviceContent.translatesAutoresizingMaskIntoConstraints = false
-        deviceContent.axis = .horizontal
-        deviceContent.spacing = 12
-        deviceContent.alignment = .center
-        let deviceButton = UIButton(type: .custom)
-        deviceButton.accessibilityLabel = "登录设备"
-        deviceButton.accessibilityValue = sessionsCountText
-        deviceButton.addTarget(self, action: #selector(devicesRowTapped), for: .touchUpInside)
+        let deviceContent = BearySettingsUI.makeNavContent(titleView: deviceTextStack)
+        let deviceButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "登录设备", accessibilityValue: sessionsCountText, target: self, action: #selector(devicesRowTapped))
         let deviceRow = bearySettingsTappableRow(content: deviceContent, button: deviceButton)
         // 生物识别锁（设置主页同款：开关默认关，未录入置灰并给原因；
         // 开启/关闭都要先验一次生物识别，验证失败开关视觉回滚）。
         let lockAvailability = BearyAppLockSettings.availability
-        let lockTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
-        lockTitle.text = "\(BearyAppLockSettings.biometryName)解锁"
-        let lockDetail = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-        lockDetail.text = BearyAppLockSettings.isEnabled ? NSLocalizedString("settings.security.lock_no_biometry_enabled", comment: "") : (lockAvailability.reason ?? NSLocalizedString("app_lock.biometry_unavailable", comment: ""))
-        let lockTextStack = UIStackView(arrangedSubviews: lockAvailability.available ? [lockTitle] : [lockTitle, lockDetail])
-        lockTextStack.axis = .vertical
-        lockTextStack.spacing = 2
-        lockTextStack.alignment = .fill
-        let lockSwitch = UISwitch()
-        lockSwitch.accessibilityLabel = lockTitle.text
-        lockSwitch.isOn = BearyAppLockSettings.isEnabled
-        lockSwitch.isEnabled = lockAvailability.available || BearyAppLockSettings.isEnabled
-        lockSwitch.setContentHuggingPriority(.required, for: .horizontal)
-        lockSwitch.setContentCompressionResistancePriority(.required, for: .horizontal)
-        lockSwitch.addTarget(self, action: #selector(lockSwitchChanged(_:)), for: .valueChanged)
-        let lockRow = UIStackView(arrangedSubviews: [lockTextStack, lockSwitch])
-        lockRow.translatesAutoresizingMaskIntoConstraints = false
-        lockRow.axis = .horizontal
-        lockRow.spacing = 12
-        lockRow.alignment = .center
+        let lockTitleText = "\(BearyAppLockSettings.biometryName)解锁"
+        let lockDetailText = BearyAppLockSettings.isEnabled ? NSLocalizedString("settings.security.lock_no_biometry_enabled", comment: "") : (lockAvailability.reason ?? NSLocalizedString("app_lock.biometry_unavailable", comment: ""))
+        let lockRow = BearySettingsUI.makeSwitchRow(
+            title: lockTitleText,
+            detail: lockAvailability.available ? nil : lockDetailText,
+            isOn: BearyAppLockSettings.isEnabled,
+            isEnabled: lockAvailability.available || BearyAppLockSettings.isEnabled,
+            titleLines: 1,
+            target: self,
+            action: #selector(lockSwitchChanged(_:))
+        ).row
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: isLoggedIn ? [deviceRow, lockRow] : [lockRow]))
         guard isLoggedIn else { return }
 
@@ -782,10 +598,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         } else {
             addDetail = nil
         }
-        let addButton = UIButton(type: .custom)
-        addButton.accessibilityLabel = NSLocalizedString("settings.security.passkey_add", comment: "")
-        addButton.accessibilityValue = addDetail
-        addButton.addTarget(self, action: #selector(passkeyAddTapped), for: .touchUpInside)
+        let addButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.passkey_add", comment: ""), accessibilityValue: addDetail, target: self, action: #selector(passkeyAddTapped))
         passkeyRows.append(bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.security.passkey_add", comment: ""), detail: addDetail), button: addButton))
         if let passkeys = passkeys {
             for item in passkeys {
@@ -844,10 +657,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         } else {
             mcpDetail = nil
         }
-        let mcpButton = UIButton(type: .custom)
-        mcpButton.accessibilityLabel = NSLocalizedString("settings.security.mcp_title", comment: "")
-        mcpButton.accessibilityValue = mcpDetail
-        mcpButton.addTarget(self, action: #selector(mcpRowTapped), for: .touchUpInside)
+        let mcpButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.mcp_title", comment: ""), accessibilityValue: mcpDetail, target: self, action: #selector(mcpRowTapped))
         let mcpRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.security.mcp_title", comment: ""), detail: mcpDetail), button: mcpButton)
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [mcpRow]))
     }
@@ -1100,10 +910,7 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
         pauseToggle.isEnabled = BearyLocalNotifications.shared.isEnabled(.dailyReminder)
         pauseSwitch = pauseToggle
         rows.insert(pauseRow, at: 1)
-        let hintButton = UIButton(type: .custom)
-        hintButton.accessibilityLabel = NSLocalizedString("local_notifications.permission_off_title", comment: "")
-        hintButton.accessibilityValue = NSLocalizedString("local_notifications.permission_off_detail", comment: "")
-        hintButton.addTarget(self, action: #selector(hintTapped), for: .touchUpInside)
+        let hintButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("local_notifications.permission_off_title", comment: ""), accessibilityValue: NSLocalizedString("local_notifications.permission_off_detail", comment: ""), target: self, action: #selector(hintTapped))
         let hintRowView = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("local_notifications.permission_off_title", comment: ""), detail: NSLocalizedString("local_notifications.permission_off_detail", comment: "")), button: hintButton)
         hintRowView.isHidden = true
         hintRow = hintRowView

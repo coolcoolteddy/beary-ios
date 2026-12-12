@@ -102,7 +102,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     private let subtitleLabel = UILabel()
     private let actionsView = UIView()
     private let actionsStack = UIStackView()
-    private let primaryButton = BearyHit44Button(type: .system)
+    private let primaryButton = BearyButton(style: .heroInk)
     private let secondaryButton = BearyHit44Button(type: .system)
 
     // 600 居中上限（宽 ≥821 才激活，≤820 停用；口径同 BearyDetailViewController）。
@@ -324,11 +324,6 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         actionsStack.spacing = 4
         actionsView.addSubview(actionsStack)
         primaryButton.translatesAutoresizingMaskIntoConstraints = false
-        primaryButton.backgroundColor = BearyColors.ink
-        primaryButton.setTitleColor(BearyColors.bg, for: .normal)
-        primaryButton.setTitleColor(BearyColors.bg, for: .highlighted)
-        primaryButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        primaryButton.layer.cornerRadius = BearyCorners.single
         primaryButton.addTarget(self, action: #selector(primaryTapped), for: .touchUpInside)
         primaryButton.bearyAddPressFeedback()
         actionsStack.addArrangedSubview(primaryButton)
@@ -413,7 +408,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
             actionsStack.leadingAnchor.constraint(equalTo: actionsView.leadingAnchor),
             actionsStack.trailingAnchor.constraint(equalTo: actionsView.trailingAnchor),
             actionsStack.bottomAnchor.constraint(equalTo: actionsView.bottomAnchor),
-            primaryButton.heightAnchor.constraint(equalToConstant: 56),
+            primaryButton.heightAnchor.constraint(equalToConstant: BearyButtonStyle.heroInk.height),
             secondaryButton.heightAnchor.constraint(equalToConstant: 44),
         ])
     }

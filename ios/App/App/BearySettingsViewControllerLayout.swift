@@ -10,70 +10,18 @@ extension BearySettingsViewController {
     /// 图标一律走 BearyIconImages（官方 sprite 渲染的黑色描边 PNG + alwaysTemplate），
     /// 不用 SF Symbol；iconName 为 nil 的行（网页本身无图标的 Plus/ID 卡行）不补图标。
     func makeRowIcon(_ iconName: String) -> UIView {
-        let container = UIView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.backgroundColor = BearyColors.bg
-        container.layer.cornerRadius = BearyCorners.single
-        container.clipsToBounds = true
-        let imageViewValue = UIImageView()
-        imageViewValue.translatesAutoresizingMaskIntoConstraints = false
-        imageViewValue.image = BearyIconImages.image(named: iconName, pointSize: 18)
-        imageViewValue.tintColor = BearyColors.gray
-        imageViewValue.contentMode = .scaleAspectFit
-        container.addSubview(imageViewValue)
-        NSLayoutConstraint.activate([
-            container.widthAnchor.constraint(equalToConstant: 36),
-            container.heightAnchor.constraint(equalToConstant: 36),
-            imageViewValue.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            imageViewValue.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            imageViewValue.widthAnchor.constraint(equalToConstant: 18),
-            imageViewValue.heightAnchor.constraint(equalToConstant: 18),
-        ])
-        return container
+        BearySettingsUI.makeRowIcon(iconName)
     }
 
     // 第十轮审计文案 a：可点行删「查看」二字——行标题＋行尾箭头已表达可进入。
     // detailLabel 传 nil 时不占位；showChevron 时行尾补官方右箭头（与 Plus
     // 入口行同款：spacer 吸剩余宽度、箭头顶到行尾）。
     func makeRow(title: String, detailLabel: UILabel? = nil, iconName: String? = nil, showChevron: Bool = false) -> UIStackView {
-        let titleLabelValue = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
-        titleLabelValue.text = title
-        // P1-7：行正文标题与行尾辅助文案均可多行，行高由栈自动撑开。
-        titleLabelValue.numberOfLines = 0
-        if let detailLabel = detailLabel {
-            detailLabel.numberOfLines = 0
-            detailLabel.textAlignment = .right
-        }
-        titleLabelValue.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        var parts: [UIView] = []
-        if let icon = iconName {
-            parts.append(makeRowIcon(icon))
-        }
-        parts.append(titleLabelValue)
-        if let detailLabel = detailLabel {
-            parts.append(detailLabel)
-        }
-        if showChevron {
-            parts.append(makeRowSpacer())
-            parts.append(makeRowChevron())
-        }
-        let row = UIStackView(arrangedSubviews: parts)
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.axis = .horizontal
-        row.spacing = BearySpace.md
-        row.alignment = .center
-        return row
+        BearySettingsUI.makeNavContent(title: title, detailLabel: detailLabel, iconName: iconName, showChevron: showChevron)
     }
 
     func makeCardView() -> UIView {
-        let card = UIView()
-        card.translatesAutoresizingMaskIntoConstraints = false
-        // 卡片底色走 surface1（页上卡片层；2026-11-07 微明度定版：1px 外框已去掉）。
-        card.backgroundColor = BearyColors.surface1
-        card.layer.borderWidth = 0
-        card.layer.cornerRadius = BearyCorners.single
-        card.clipsToBounds = true
-        return card
+        BearySettingsUI.makeCardView()
     }
 
     func makeCard(_ inner: UIStackView) -> UIView {
@@ -153,52 +101,9 @@ extension BearySettingsViewController {
             headerSeparator.heightAnchor.constraint(equalToConstant: 0.5),
         ])
         bodyStack.addArrangedSubview(headerSeparator)
-        var wrappers: [UIView] = []
-        var separators: [UIView] = []
-        for (index, row) in rows.enumerated() {
-            if index > 0 {
-                let separator = UIView()
-                separator.translatesAutoresizingMaskIntoConstraints = false
-                separator.backgroundColor = BearyColors.line
-                NSLayoutConstraint.activate([
-                    separator.heightAnchor.constraint(equalToConstant: 0.5),
-                ])
-                bodyStack.addArrangedSubview(separator)
-                separators.append(separator)
-            }
-            let wrap = UIView()
-            wrap.translatesAutoresizingMaskIntoConstraints = false
-            row.translatesAutoresizingMaskIntoConstraints = false
-            wrap.addSubview(row)
-            NSLayoutConstraint.activate([
-                row.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 14),
-                row.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 16),
-                row.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -16),
-                row.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -14),
-            ])
-            // 与 makeGroupCard 同款：整行覆盖钮改钉包容器四边。
-            let coverButtons = row.subviews.compactMap { $0 as? UIButton }.filter { button in
-                let edgeAttrs: [NSLayoutConstraint.Attribute] = [.top, .leading, .trailing, .bottom]
-                return edgeAttrs.allSatisfy { attr in
-                    row.constraints.contains { c in
-                        (c.firstItem as? UIButton) === button && c.firstAttribute == attr
-                            && (c.secondItem as? UIView) === row && c.constant == 0
-                    }
-                }
-            }
-            if coverButtons.count == 1, let button = coverButtons.first {
-                NSLayoutConstraint.deactivate(row.constraints.filter { ($0.firstItem as? UIButton) === button || ($0.secondItem as? UIButton) === button })
-                wrap.addSubview(button)
-                NSLayoutConstraint.activate([
-                    button.topAnchor.constraint(equalTo: wrap.topAnchor),
-                    button.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-                    button.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
-                    button.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-                ])
-            }
-            bodyStack.addArrangedSubview(wrap)
-            wrappers.append(wrap)
-        }
+        let grouped = BearySettingsUI.appendGroupRows(to: bodyStack, rows: rows, repinCoverButtons: true)
+        let wrappers = grouped.wrappers
+        let separators = grouped.separators
         stack.addArrangedSubview(bodyStack)
         return SettingsDisclosure(card: card, headerButton: headerButton, bodyStack: bodyStack, bodyWrappers: wrappers, bodySeparators: separators, chevron: chevron)
     }
@@ -452,11 +357,8 @@ extension BearySettingsViewController {
         plusEntryContent.axis = .horizontal
         plusEntryContent.spacing = BearySpace.md
         plusEntryContent.alignment = .center
-        let plusEntryButton = UIButton(type: .custom)
-        plusEntryButton.accessibilityLabel = "Plus 会员"
-        plusEntryButton.accessibilityValue = plusEntryLabel.text
+        let plusEntryButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "Plus 会员", accessibilityValue: plusEntryLabel.text, target: self, action: #selector(openPlusPage))
         plusEntryRowButton = plusEntryButton
-        plusEntryButton.addTarget(self, action: #selector(openPlusPage), for: .touchUpInside)
         let plusEntryRow = makeSettingsTappableRow(content: plusEntryContent, button: plusEntryButton)
         // F4：标题入卡内（网页 Plus 会员 group-title 口径）；Plus 组网页行本身无图标，不补。
         let plusGroup = BearySettingsUI.makeGroupCard(title: nil, rows: [plusEntryRow])
@@ -468,13 +370,9 @@ extension BearySettingsViewController {
     /// 四行＋红色“清除缓存”；数据用量页是上传画质／自动播放实况。
     func buildStorageDataSection() {
         let storageContent = makeRow(title: "管理存储", iconName: "icon_device", showChevron: true)
-        let storageButton = UIButton(type: .custom)
-        storageButton.accessibilityLabel = "管理存储"
-        storageButton.addTarget(self, action: #selector(openStorageSettingsPage), for: .touchUpInside)
+        let storageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "管理存储", target: self, action: #selector(openStorageSettingsPage))
         let dataUsageContent = makeRow(title: "数据用量", iconName: "icon_chart", showChevron: true)
-        let dataUsageButton = UIButton(type: .custom)
-        dataUsageButton.accessibilityLabel = "数据用量"
-        dataUsageButton.addTarget(self, action: #selector(openDataUsageSettingsPage), for: .touchUpInside)
+        let dataUsageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "数据用量", target: self, action: #selector(openDataUsageSettingsPage))
         // 同步行：同步状态＋局域网同步合成一行（2026-12-11 Li 定），行尾实时
         // 同步状态，点按进同步子页（同步状态／局域网同步两个入口；WebDAV 入口
         // 由 #3216 跟进支补）；重试走数据状态详情页里的“重新同步”钮，本行不另做重试。
@@ -484,15 +382,11 @@ extension BearySettingsViewController {
         syncStatusDetailLabel.numberOfLines = 0
         syncStatusDetailLabel.textAlignment = .right
         let syncContent = makeRow(title: NSLocalizedString("settings.sync.title", comment: ""), detailLabel: syncStatusDetailLabel, iconName: "icon_refresh", showChevron: true)
-        let syncButton = UIButton(type: .custom)
-        syncButton.accessibilityLabel = NSLocalizedString("settings.sync.title", comment: "")
+        let syncButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.sync.title", comment: ""), target: self, action: #selector(openSyncSettingsPage))
         syncRowButton = syncButton
-        syncButton.addTarget(self, action: #selector(openSyncSettingsPage), for: .touchUpInside)
         // WebDAV 同步：同步行之下（图标走官方包现成的 icon_cloud）。
         let webdavContent = makeRow(title: NSLocalizedString("settings.webdav_sync.title", comment: ""), iconName: "icon_cloud", showChevron: true)
-        let webdavButton = UIButton(type: .custom)
-        webdavButton.accessibilityLabel = NSLocalizedString("settings.webdav_sync.title", comment: "")
-        webdavButton.addTarget(self, action: #selector(openWebDAVSettingsPage), for: .touchUpInside)
+        let webdavButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.webdav_sync.title", comment: ""), target: self, action: #selector(openWebDAVSettingsPage))
         // Markdown 导出：只读本地日记打包 zip 分享，不走登录、不走服务端；
         // 与 JSON 导出（账号更多里）不同，本行在恒可见的存储与数据组。
         markdownExportDetailLabel.font = BearyDynamicType.buttonRegularFont()
@@ -669,13 +563,9 @@ extension BearySettingsViewController {
     /// 导出行改在账号卡内建（见 buildAccountActionSection）。
     func buildPrivacySecuritySection() {
         let privacyContent = makeRow(title: "隐私", iconName: "icon_shield", showChevron: true)
-        let privacyButton = UIButton(type: .custom)
-        privacyButton.accessibilityLabel = "隐私"
-        privacyButton.addTarget(self, action: #selector(openPrivacySettingsPage), for: .touchUpInside)
+        let privacyButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "隐私", target: self, action: #selector(openPrivacySettingsPage))
         let securityContent = makeRow(title: "安全", iconName: "icon_key", showChevron: true)
-        let securityButton = UIButton(type: .custom)
-        securityButton.accessibilityLabel = "安全"
-        securityButton.addTarget(self, action: #selector(openSecuritySettingsPage), for: .touchUpInside)
+        let securityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "安全", target: self, action: #selector(openSecuritySettingsPage))
         let group = BearySettingsUI.makeGroupCard(title: "隐私与安全", rows: [
             makeSettingsTappableRow(content: privacyContent, button: privacyButton),
             makeSettingsTappableRow(content: securityContent, button: securityButton),
@@ -686,9 +576,7 @@ extension BearySettingsViewController {
     /// 关于：只留「致谢」一行，点进致谢页（见 BearyAcknowledgementsViewController）。
     func buildAboutSection() {
         let acknowledgementsContent = makeRow(title: NSLocalizedString("settings.acknowledgements.title", comment: ""), iconName: "icon_info", showChevron: true)
-        let acknowledgementsButton = UIButton(type: .custom)
-        acknowledgementsButton.accessibilityLabel = NSLocalizedString("settings.acknowledgements.title", comment: "")
-        acknowledgementsButton.addTarget(self, action: #selector(acknowledgementsRowTapped), for: .touchUpInside)
+        let acknowledgementsButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.acknowledgements.title", comment: ""), target: self, action: #selector(acknowledgementsRowTapped))
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.about.title", comment: ""), rows: [
             makeSettingsTappableRow(content: acknowledgementsContent, button: acknowledgementsButton),
         ])

@@ -326,49 +326,43 @@ final class BearyEmailLoginViewController: UIViewController {
     }
 
     private func configureFields() {
-        emailField.font = BearyDynamicType.fieldFont()
-        emailField.adjustsFontForContentSizeCategory = true
-        emailField.textColor = BearyColors.ink
-        emailField.attributedPlaceholder = NSAttributedString(string: NSLocalizedString("login.email.email_placeholder", comment: ""), attributes: [
-            .foregroundColor: BearyColors.gray,
-            .font: BearyDynamicType.fieldFont(),
-        ])
-        emailField.keyboardType = .emailAddress
-        emailField.autocapitalizationType = .none
-        emailField.autocorrectionType = .no
-        emailField.textContentType = .emailAddress
-        emailField.returnKeyType = .next
-        emailField.delegate = self
-        emailField.addTarget(self, action: #selector(textChanged), for: .editingChanged)
-
-        codeField.font = BearyDynamicType.fieldFont()
-        codeField.adjustsFontForContentSizeCategory = true
-        codeField.textColor = BearyColors.ink
-        codeField.attributedPlaceholder = NSAttributedString(string: NSLocalizedString("login.email.code_placeholder", comment: ""), attributes: [
-            .foregroundColor: BearyColors.gray,
-            .font: BearyDynamicType.fieldFont(),
-        ])
-        codeField.keyboardType = .numberPad
-        codeField.autocorrectionType = .no
-        codeField.textContentType = .oneTimeCode
-        codeField.delegate = self
-        codeField.inputAccessoryView = codeAccessoryToolbar
-        codeField.addTarget(self, action: #selector(textChanged), for: .editingChanged)
-
-        passwordField.font = BearyDynamicType.fieldFont()
-        passwordField.adjustsFontForContentSizeCategory = true
-        passwordField.textColor = BearyColors.ink
-        passwordField.attributedPlaceholder = NSAttributedString(string: NSLocalizedString("login.email.password_placeholder", comment: ""), attributes: [
-            .foregroundColor: BearyColors.gray,
-            .font: BearyDynamicType.fieldFont(),
-        ])
+        // 审查批3条59：三字段走 BearyFormField 工厂。现行 fieldFont 即
+        // scaled 16，与工厂默认 pointSize 16／scaled 同值；占位灰、墨字、
+        // 关纠错、键盘／大小写／contentType／return 键逐项传现行值。
+        // codeField 现行未设大小写（默认 .sentences）、return 键默认，
+        // 工厂默认值与之相同；isSecureTextEntry 工厂不管，事后补设。
+        BearyFormField.configure(
+            emailField,
+            placeholder: NSLocalizedString("login.email.email_placeholder", comment: ""),
+            keyboardType: .emailAddress,
+            autocapitalizationType: .none,
+            returnKeyType: .next,
+            textContentType: .emailAddress,
+            delegate: self,
+            changeTarget: self,
+            changeAction: #selector(textChanged)
+        )
+        BearyFormField.configure(
+            codeField,
+            placeholder: NSLocalizedString("login.email.code_placeholder", comment: ""),
+            keyboardType: .numberPad,
+            textContentType: .oneTimeCode,
+            inputAccessoryView: codeAccessoryToolbar,
+            delegate: self,
+            changeTarget: self,
+            changeAction: #selector(textChanged)
+        )
+        BearyFormField.configure(
+            passwordField,
+            placeholder: NSLocalizedString("login.email.password_placeholder", comment: ""),
+            autocapitalizationType: .none,
+            returnKeyType: .go,
+            textContentType: .password,
+            delegate: self,
+            changeTarget: self,
+            changeAction: #selector(textChanged)
+        )
         passwordField.isSecureTextEntry = true
-        passwordField.autocapitalizationType = .none
-        passwordField.autocorrectionType = .no
-        passwordField.textContentType = .password
-        passwordField.returnKeyType = .go
-        passwordField.delegate = self
-        passwordField.addTarget(self, action: #selector(textChanged), for: .editingChanged)
     }
 
     // MARK: - 步骤与模式切换

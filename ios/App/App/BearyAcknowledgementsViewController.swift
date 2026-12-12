@@ -21,10 +21,8 @@ final class BearyAcknowledgementsViewController: BearySettingsSubpageViewControl
         for (index, entry) in BearyAcknowledgements.entries.enumerated() {
             let detail = "\(entry.licenseName)\n\(entry.copyright)\n\(entry.url)"
             let content = bearySettingsNavContent(title: entry.name, detail: detail)
-            let button = UIButton(type: .custom)
-            button.accessibilityLabel = entry.name
+            let button = BearySettingsUI.makeCoverButton(accessibilityLabel: entry.name, target: self, action: #selector(entryRowTapped(_:)))
             button.tag = index
-            button.addTarget(self, action: #selector(entryRowTapped(_:)), for: .touchUpInside)
             rows.append(bearySettingsTappableRow(content: content, button: button))
         }
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))

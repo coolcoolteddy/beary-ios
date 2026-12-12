@@ -11,43 +11,15 @@ extension BearySettingsViewController {
     /// 2026-10-29 第 7、11 项：行尾官方包右箭头（icon_chevron_right 16pt 灰，
     /// pickers/search 同款），不要自绘；配 makeRowSpacer 吸剩余宽度、把箭头顶到行尾。
     func makeRowChevron() -> UIImageView {
-        let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
-        chevron.translatesAutoresizingMaskIntoConstraints = false
-        chevron.tintColor = BearyColors.gray
-        chevron.contentMode = .scaleAspectFit
-        NSLayoutConstraint.activate([
-            chevron.widthAnchor.constraint(equalToConstant: 16),
-            chevron.heightAnchor.constraint(equalToConstant: 16),
-        ])
-        return chevron
+        BearySettingsUI.makeRowChevron()
     }
 
     func makeRowSpacer() -> UIView {
-        let spacer = UIView()
-        spacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
-        spacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
-        return spacer
+        BearySettingsUI.makeRowSpacer()
     }
 
     func makeSettingsTappableRow(content: UIView, button: UIButton) -> UIView {
-        let wrap = UIView()
-        wrap.translatesAutoresizingMaskIntoConstraints = false
-        content.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(content)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(button)
-        wrap.bearyAddRowPressFeedback()
-        NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: wrap.topAnchor),
-            content.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
-            content.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-            button.topAnchor.constraint(equalTo: wrap.topAnchor),
-            button.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-            button.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
-            button.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-        ])
-        return wrap
+        BearySettingsUI.makeTappableRow(content: content, button: button, pressStyle: .rowGesture)
     }
 
 
@@ -62,34 +34,19 @@ extension BearySettingsViewController {
         languageDetail.text = languageRowDetailText()
         languageDetailLabel = languageDetail
         let languageContent = makeRow(title: "语言", detailLabel: languageDetail, iconName: "icon_language", showChevron: true)
-        let languageButton = UIButton(type: .custom)
-        languageButton.accessibilityLabel = "语言"
-        languageButton.accessibilityValue = languageDetail.text
+        let languageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "语言", accessibilityValue: languageDetail.text, target: self, action: #selector(openLanguageSettingsPage))
         languageRowButton = languageButton
-        languageButton.addTarget(self, action: #selector(openLanguageSettingsPage), for: .touchUpInside)
         // C2：使用指南行（原齿轮菜单项，改由设置页承载；容器接线到教程重播页）。
         let tutorialContent = makeRow(title: "使用指南", iconName: "icon_help", showChevron: true)
-        let tutorialButton = UIButton(type: .custom)
-        tutorialButton.accessibilityLabel = "使用指南"
-        tutorialButton.addTarget(self, action: #selector(tutorialButtonTapped), for: .touchUpInside)
+        let tutorialButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "使用指南", target: self, action: #selector(tutorialButtonTapped))
         // 2026-10-29 音效包接入：音效开关行（默认开，关后全部音效静默；只门控音效，不动震动）。
         // 图标走其余行同款 makeRow(iconName:)（icon_volume，手绘包现有款）。
-        let soundSwitch = UISwitch()
-        soundSwitch.accessibilityLabel = NSLocalizedString("settings.sound.title", comment: "")
-        soundSwitch.isOn = BearySoundPlayer.isEnabled
-        soundSwitch.setContentHuggingPriority(.required, for: .horizontal)
-        soundSwitch.setContentCompressionResistancePriority(.required, for: .horizontal)
-        soundSwitch.addTarget(self, action: #selector(soundSwitchValueChanged(_:)), for: .valueChanged)
-        let soundSwitchRow = makeRow(title: NSLocalizedString("settings.sound.title", comment: ""), iconName: "icon_volume")
-        soundSwitchRow.addArrangedSubview(makeRowSpacer())
-        soundSwitchRow.addArrangedSubview(soundSwitch)
+        let soundSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.sound.title", comment: ""), detail: nil, isOn: BearySoundPlayer.isEnabled, iconName: "icon_volume", target: self, action: #selector(soundSwitchValueChanged(_:))).row
         // 通知行：点进通知子页（写日记提醒、那年今日、
         // 留给明年的自己三个开关＋通知权限未开启提示）。
         // 图标用官方包的 bell（铃铛）。
         let notificationContent = makeRow(title: "通知", iconName: "icon_bell", showChevron: true)
-        let notificationButton = UIButton(type: .custom)
-        notificationButton.accessibilityLabel = "通知"
-        notificationButton.addTarget(self, action: #selector(openNotificationSettingsPage), for: .touchUpInside)
+        let notificationButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "通知", target: self, action: #selector(openNotificationSettingsPage))
         // 2026-10-29 第 10 项：通用组版本行已删，版本只留页底脚注一处
         // （见 buildVersionFooter，Bundle 动态读，不写死）。
         let rows: [UIView] = [
@@ -111,22 +68,16 @@ extension BearySettingsViewController {
         themeDetail.text = themeRowDetailText()
         themeDetailLabel = themeDetail
         let themeContent = makeRow(title: NSLocalizedString("settings.theme.title", comment: ""), detailLabel: themeDetail, iconName: "icon_theme_auto", showChevron: true)
-        let themeButton = UIButton(type: .custom)
-        themeButton.accessibilityLabel = NSLocalizedString("settings.theme.title", comment: "")
-        themeButton.accessibilityValue = themeDetail.text
+        let themeButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.theme.title", comment: ""), accessibilityValue: themeDetail.text, target: self, action: #selector(openThemeSettingsPage))
         themeRowButton = themeButton
-        themeButton.addTarget(self, action: #selector(openThemeSettingsPage), for: .touchUpInside)
         // 图片排版行：点开选横列／九宫格／轮播（2026-12-07 Li 定全局生效，多图日记
         // 含老篇一律按此档排版；轮播档 2026-12-07 Li 定加）；图标用官方包的网格 icon_grid。
         let imageLayoutDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         imageLayoutDetail.text = imageLayoutRowDetailText()
         imageLayoutDetailLabel = imageLayoutDetail
         let imageLayoutContent = makeRow(title: NSLocalizedString("settings.image_layout.title", comment: ""), detailLabel: imageLayoutDetail, iconName: "icon_grid", showChevron: true)
-        let imageLayoutButton = UIButton(type: .custom)
-        imageLayoutButton.accessibilityLabel = NSLocalizedString("settings.image_layout.title", comment: "")
-        imageLayoutButton.accessibilityValue = imageLayoutDetail.text
+        let imageLayoutButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.image_layout.title", comment: ""), accessibilityValue: imageLayoutDetail.text, target: self, action: #selector(imageLayoutRowTapped))
         imageLayoutRowButton = imageLayoutButton
-        imageLayoutButton.addTarget(self, action: #selector(imageLayoutRowTapped), for: .touchUpInside)
         let rows: [UIView] = [
             makeSettingsTappableRow(content: themeContent, button: themeButton),
             makeSettingsTappableRow(content: imageLayoutContent, button: imageLayoutButton),

@@ -54,38 +54,12 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
             view.removeFromSuperview()
         }
         // 接口地址行（带复制按钮）。
-        let endpointLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
-        endpointLabel.text = NSLocalizedString("settings.security.mcp_endpoint", comment: "")
-        let endpointCopyButton = BearyHit44Button(type: .system)
-        endpointCopyButton.setTitle(NSLocalizedString("common.copy", comment: ""), for: .normal)
-        endpointCopyButton.setTitleColor(BearyColors.ink, for: .normal)
-        endpointCopyButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
-        endpointCopyButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        endpointCopyButton.accessibilityLabel = NSLocalizedString("common.copy", comment: "")
-        endpointCopyButton.addTarget(self, action: #selector(endpointCopyTapped(_:)), for: .touchUpInside)
-        let endpointRow = UIStackView(arrangedSubviews: [endpointLabel, bearySettingsRowSpacer(), endpointCopyButton])
-        endpointRow.translatesAutoresizingMaskIntoConstraints = false
-        endpointRow.axis = .horizontal
-        endpointRow.spacing = BearySpace.md
-        endpointRow.alignment = .center
+        let endpointRow = BearySettingsUI.makeCopyRow(text: NSLocalizedString("settings.security.mcp_endpoint", comment: ""), target: self, action: #selector(endpointCopyTapped(_:)))
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [endpointRow]))
 
         // 刚建好的完整 key（只显示一次，附复制按钮）。
         if let freshKey = freshKey {
-            let keyLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
-            keyLabel.text = freshKey
-            let keyCopyButton = BearyHit44Button(type: .system)
-            keyCopyButton.setTitle(NSLocalizedString("common.copy", comment: ""), for: .normal)
-            keyCopyButton.setTitleColor(BearyColors.ink, for: .normal)
-            keyCopyButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
-            keyCopyButton.titleLabel?.adjustsFontForContentSizeCategory = true
-            keyCopyButton.accessibilityLabel = NSLocalizedString("common.copy", comment: "")
-            keyCopyButton.addTarget(self, action: #selector(freshKeyCopyTapped(_:)), for: .touchUpInside)
-            let keyRow = UIStackView(arrangedSubviews: [keyLabel, bearySettingsRowSpacer(), keyCopyButton])
-            keyRow.translatesAutoresizingMaskIntoConstraints = false
-            keyRow.axis = .horizontal
-            keyRow.spacing = BearySpace.md
-            keyRow.alignment = .center
+            let keyRow = BearySettingsUI.makeCopyRow(text: freshKey, target: self, action: #selector(freshKeyCopyTapped(_:)))
             contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_new_key", comment: ""), rows: [keyRow]))
         }
 
@@ -101,9 +75,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         } else {
             createDetail = nil
         }
-        let createButton = UIButton(type: .custom)
-        createButton.accessibilityLabel = NSLocalizedString("settings.security.mcp_create", comment: "")
-        createButton.addTarget(self, action: #selector(createTapped), for: .touchUpInside)
+        let createButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.mcp_create", comment: ""), target: self, action: #selector(createTapped))
         keyRows.append(bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.security.mcp_create", comment: ""), detail: createDetail), button: createButton))
         if let keys = keys {
             for item in keys {

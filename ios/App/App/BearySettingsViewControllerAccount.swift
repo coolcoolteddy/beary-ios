@@ -177,9 +177,7 @@ extension BearySettingsViewController {
         // 2026-12-07 个人页重构：编辑资料入口随头部撤掉后挪进设置页账号组首行；
         // 点按走容器接线的 onEditProfile（SceneDelegate.presentSettings 已接线）。
         let editProfileContent = makeRow(title: "编辑资料", iconName: "icon_edit", showChevron: true)
-        let editProfileButton = UIButton(type: .custom)
-        editProfileButton.accessibilityLabel = "编辑资料"
-        editProfileButton.addTarget(self, action: #selector(editProfileTapped), for: .touchUpInside)
+        let editProfileButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "编辑资料", target: self, action: #selector(editProfileTapped))
         let editProfileRow = makeSettingsTappableRow(content: editProfileContent, button: editProfileButton)
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.account.title", comment: ""), rows: [editProfileRow, accountRowsContainer])
         group.card.translatesAutoresizingMaskIntoConstraints = false
