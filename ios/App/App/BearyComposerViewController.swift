@@ -327,12 +327,17 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     /// 非 nil 即编辑模式：回填正文/心情/天气/图片/@；引用可改可删。
     var editingEntry: Entry?
-    /// 编辑冲突基线：打开编辑器时服务端返回的 updated_at（毫秒）；保存时原样带上，
-    /// 服务端比对不上即回 409。补拉／看另一版后以新版值刷新；缺值（旧数据无值）即不比对。
+    /// 编辑基线：打开编辑器时条目的 updated_at（毫秒）；本地
+    /// 保存成功后以新值刷新（媒体迁移片4 起保存不走服务端，
+    /// 不再作冲突比对，仅留作同会话再保存的基线记录）。
     var editBaselineUpdatedAt: Int?
-    /// 冲突后已把当前版存进编辑检查点：回填后防抖／退出无改动时须留住它（不清检查点），
-    /// 下次打开才能经恢复提示找回；成功保存／明确丢弃时复位。
-    var editConflictCheckpointKept = false
+    /// 编辑保存代次（媒体迁移片4）：每次保存 +1，异步组装／
+    /// 上传／落盘回调只认本代次，超时看门狗与重入不串单。
+    var editSaveGeneration = 0
+    /// 用户亲手清掉编辑引用（媒体迁移片4）：本地篇保存时
+    /// lockedQuote 为空分不清「引用体没补拉」与「用户清了」，
+    /// 靠本旗标区分，后者不复活原 quoteId。
+    var editQuoteClearedByUser = false
     var isEditMode: Bool { editingEntry != nil }
     /// 快照恢复进编辑器：详情快照预览点「恢复到编辑器」时由容器置入；
     /// setupEditContent 首次回填后以快照文字（标题＋正文）覆盖回填，
@@ -657,6 +662,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 合并时不应被当成只留在这台手机。
     var isGuestLocalEdit: Bool {
         editingEntry?.authorId == SessionManager.localAccountId && !SessionManager.shared.isLoggedIn
+    }
+    /// 待同步篇编辑（媒体迁移片3／4）：条目只在本机、尚未被
+    /// 同步路拉回确认（localOrigin）。保存只走本地／
+    /// transport，绝不发服务端 PUT（服务端无此 id）。
+    var isPendingLocalEdit: Bool {
+        editingEntry?.isLocalOrigin == true
     }
     /// 游客新建本地发布（片1）：未登录、非编辑模式、身份已
     /// 证实为游客（authUnknown 不算，防登录用户误落 -1 桶）。

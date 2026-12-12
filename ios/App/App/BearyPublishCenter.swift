@@ -1517,7 +1517,7 @@ final class BearyPublishCenter {
     /// peer 即走 LAN（发布是用户主动动作，不受首次同步确认门控，
     /// 门只拦静默自动全量同步）；都没有回 .local——片3 起本地
     /// 待同步发布，不再回落服务器（.cloud 永不选）。
-    private static func selectTransport(accountId: Int?) -> (kind: BearySyncTransportKind, transport: BearySyncTransport?) {
+    static func selectTransport(accountId: Int?) -> (kind: BearySyncTransportKind, transport: BearySyncTransport?) {
         if let accountId = accountId,
            let webdav = BearySyncRouter.webdavTransport(for: accountId),
            webdav.isAvailable {

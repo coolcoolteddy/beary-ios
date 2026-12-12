@@ -268,14 +268,16 @@ extension BearyEntrySync {
     }
 
     /// 编辑成功：onUpdated 直接给完整 Entry，upsert 落盘。
+    /// 媒体迁移片4 起编辑保存是本地保存（无服务端 PUT 回包）：
+    /// localOrigin 待同步标记原样保留，同步路拉回同 id 时才
+    /// 清除（见 mergeDayPage），否则 pending 篇编辑后会被
+    /// 同步收尾当已删清掉。游客 -1 桶同认（accountMatches
+    /// CurrentUser 含游客哨兵口径）。
     func upsertEdited(entry: Entry, accountId: Int) {
         DispatchQueue.main.async {
-            guard SessionManager.shared.currentUser?.id == accountId else { return }
-            // 服务端编辑回包：本地独有标记显式清除（同 mergeDayPage）。
-            var pulled = entry
-            pulled.localOrigin = false
+            guard Self.accountMatchesCurrentUser(accountId) else { return }
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
-                let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: pulled)
+                let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
                 if !ok { BearyLog.debug(tag: "BearyEntrySync", "upsertEntry failed account=%d entry=%@", accountId, entry.id ?? "-") }
             }
         }

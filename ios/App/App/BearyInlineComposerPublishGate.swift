@@ -183,11 +183,33 @@ enum BearyGuestPublishPolicy {
         !localBucket
     }
 
-    /// 媒体预上传门：未登录不起传、不标失败态（本地字节在，
-    /// 发布走本地）；只留本机同拦。新建态图片现行本就不预
-    /// 上传，本门主要管视频与编辑态图片。
+    /// 媒体预上传门（媒体迁移片4）：新建／编辑、图片／视频
+    /// 一律不预上传服务端——本地字节在，保存／发布时由本地
+    /// 组装＋transport 统一处理（见编辑保存与发布中心）。
+    /// 参数保留供调用点口径不变，判定恒为不起传。
     static func shouldPreuploadMedia(isLoggedIn: Bool, deviceOnly: Bool) -> Bool {
-        isLoggedIn && !deviceOnly
+        _ = isLoggedIn
+        _ = deviceOnly
+        return false
+    }
+
+    /// 编辑保存是否先经 transport 上传新媒体（媒体迁移片4）：
+    /// 只留本机／游客本地篇永不上传；其余有可用同步路
+    /// （WebDAV／iCloud／LAN）时先传新图片／视频字节，再
+    /// 本地落盘并 kick 同步轮次推条目；无路时直接本地落盘
+    /// 待同步。pending（localOrigin）篇同此口径，绝不走
+    /// 服务端 PUT。
+    static func shouldUploadEditMedia(deviceOnly: Bool, guestLocalEdit: Bool, hasTransport: Bool) -> Bool {
+        !deviceOnly && !guestLocalEdit && hasTransport
+    }
+
+    /// 编辑落盘后是否标记待同步（localOrigin）：非只留本机、
+    /// 非游客本地篇的编辑在同步路拉回同 id 前都是本地独有
+    /// 新版，标记防同步收尾（finalize／cleanup）把它当已删
+    /// 清掉；同步轮次照常推它，拉回同 id 时清除标记。
+    /// 只留本机靠 deviceOnly 保留、游客靠 -1 桶，都不置位。
+    static func shouldMarkEditPendingSync(deviceOnly: Bool, guestLocalEdit: Bool) -> Bool {
+        !deviceOnly && !guestLocalEdit
     }
 
     /// 本地落盘结果是否可报成功：写盘失败必须走失败（草稿

@@ -447,6 +447,30 @@ final class BearyWebDAVSync: BearySyncTransport {
             pushNextEntry(client: client, entries: rest, box: box, completion: completion)
             return
         }
+        // 媒体迁移片4：条目 PUT 前先补传本机有的哈希媒体
+        // 字节（图片／实况／视频／封面）。本地待同步发布与
+        // 本地编辑保存的条目只引用哈希 key，推阶段不补传
+        // 媒体的话，对端拉到条目却取不到图（media/<sha>
+        // 404）。已在远端的 putMediaFileIfMissing 自行跳过；
+        // 本机没有字节的哈希 key（对端已传）跳过不拦。补传
+        // 失败整轮失败、条目不 PUT，下轮重试，不留缺图条目。
+        pushEntryMedia(client: client, entry: entry) { [weak self] mediaResult in
+            guard let self else { return }
+            switch mediaResult {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success:
+                self.putPushedEntry(client: client, entry: entry, id: id, data: data, rest: rest, box: box, completion: completion)
+            }
+        }
+    }
+
+    /// 推单篇条目 JSON 本体（媒体补传成功后）。
+    private func putPushedEntry(
+        client: BearyWebDAVClient, entry: Entry, id: String, data: Data,
+        rest: [Entry], box: EntryRoundBox,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
         client.put(path: "\(Self.entriesPath)/\(id)\(Self.fileSuffix)", data: data, mimeType: "application/json") { [weak self] result in
             guard let self else { return }
             switch result {
@@ -461,6 +485,52 @@ final class BearyWebDAVSync: BearySyncTransport {
                 )
                 self.saveState(box.state)
                 self.pushNextEntry(client: client, entries: rest, box: box, completion: completion)
+            }
+        }
+    }
+
+    /// 补传一篇条目引用的哈希媒体（本机缓存有字节才传，
+    /// 顺序逐件，任一失败即整轮失败）。旧 server key 不在
+    /// 此列（显示走服务端 CDN，历史副本迁移归后续片）。
+    private func pushEntryMedia(
+        client: BearyWebDAVClient, entry: Entry,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        var keys: [String] = []
+        var seen = Set<String>()
+        let candidates = (entry.images ?? [])
+            + Array((entry.liveVideos ?? [:]).values)
+            + [entry.videoKey, entry.videoPosterKey].compactMap { $0 }
+        for key in candidates where BearyCloudKitSync.isContentHash(key) && !seen.contains(key) {
+            seen.insert(key)
+            if BearyCloudKitSync.localMediaFileURL(forKey: key) != nil {
+                keys.append(key)
+            }
+        }
+        pushNextMedia(client: client, keys: keys, completion: completion)
+    }
+
+    private func pushNextMedia(
+        client: BearyWebDAVClient, keys: [String],
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard let key = keys.first else {
+            completion(.success(()))
+            return
+        }
+        var rest = keys
+        rest.removeFirst()
+        guard let fileURL = BearyCloudKitSync.localMediaFileURL(forKey: key) else {
+            pushNextMedia(client: client, keys: rest, completion: completion)
+            return
+        }
+        putMediaFileIfMissing(client: client, key: key, fileURL: fileURL, mimeType: "application/octet-stream", progress: { _, _ in }) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success:
+                self.pushNextMedia(client: client, keys: rest, completion: completion)
             }
         }
     }
