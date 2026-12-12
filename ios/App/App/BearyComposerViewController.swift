@@ -890,7 +890,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
 
     let topBar = UIView()
-    let cancelButton = UIButton(type: .system)
+    let cancelButton = BearyGlassButton.navCircle(type: .system)
     let titleLabel = UILabel()
     /// 顶栏主标题垂直居中约束。
     var titleLabelCenterYConstraint: NSLayoutConstraint?

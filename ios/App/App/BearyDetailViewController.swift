@@ -145,7 +145,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var bodyStackTopFromHeaderConstraint: NSLayoutConstraint?
     // 返回钮：icon_back 图标钮、顶栏高 44（全站 modal 顶栏同款，见个人页顶栏）；
     // Hit44 扩热区，视觉不动。
-    let closeButton = BearyHit44Button(type: .custom)
+    let closeButton = BearyGlassButton.navCircle(type: .custom)
     /// @ 行：首页 recipientRow 同款（13 图标 + 12 粗体橙，间距 5）；纯文本展示。
     /// 112 视觉扫查：@ 行文案是“@名”，图标须用 icon_at（编辑器 @ 钮、草稿箱 @ chip、
     /// 消息页 @ 角标同款）；此前误用 icon_mail 信封（系统信件图标），与 @ 语义不符。

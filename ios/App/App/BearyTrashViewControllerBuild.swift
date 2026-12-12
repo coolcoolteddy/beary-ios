@@ -27,8 +27,8 @@ extension BearyTrashViewController {
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         closeButton.isHidden = false
-        // L-04：全站返回钮统一共享件规格——裸 chevron（icon_back 24pt、
-        // 墨色、44×44，无灰圆底）；此前是 18pt 图标装 32pt 灰圆底。
+        // 返回玻璃圆（icon_back 24pt、墨色、44×44 玻璃圆，
+        // 2026-12-11 Li 定；此前裸 chevron 无圆底）。
         if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 24) {
             closeButton.setImage(backImage, for: .normal)
         } else {

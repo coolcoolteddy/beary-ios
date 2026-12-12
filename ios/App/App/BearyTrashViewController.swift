@@ -110,7 +110,7 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     let contentStack = UIStackView()
     let headerRow = UIStackView()
     let titleLabel = UILabel()
-    let closeButton = BearyHit44Button(type: .custom)
+    let closeButton = BearyGlassButton.navCircle(type: .custom)
     /// C-P1-6：离线标注行（13pt 灰字，同搜索页横幅样式；隐藏即塌掉）。
     let trashStaleLabel = UILabel()
     let listStack = UIStackView()

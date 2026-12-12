@@ -341,8 +341,8 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         view.addSubview(dotsStack)
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         // Li 2026-11-23 定（第三批第 46 题）：灯箱是全屏页，关闭走全屏口径——
-        // 左上角返回箭头（回收站页同款：圆钮 surface2 底与 32 尺寸不动，
-        // 只换 icon_back 18pt；资产缺失时文字“返回”兜底）。
+        // 左上角返回箭头（icon_back 18pt；资产缺失时文字“返回”兜底）。
+        // 2026-12-11 改返回玻璃圆：工厂关闭钮同款玻璃、尺寸 32 放大到 40。
         if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 18) {
             closeButton.setImage(backImage, for: .normal)
         } else {
@@ -411,8 +411,8 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
             dotsStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
             closeButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            closeButton.widthAnchor.constraint(equalToConstant: 32),
-            closeButton.heightAnchor.constraint(equalToConstant: 32),
+            closeButton.widthAnchor.constraint(equalToConstant: 40),
+            closeButton.heightAnchor.constraint(equalToConstant: 40),
         ])
         if hasViewEntry {
             // 审计 8 第 7 项：「查看日记」钮始终锚定同一个安全区位置——

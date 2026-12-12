@@ -40,7 +40,7 @@ final class BearyFavoritesViewController: UIViewController {
     private let contentStack = UIStackView()
     private let headerRow = UIStackView()
     private let titleLabel = UILabel()
-    private let closeButton = BearyHit44Button(type: .custom)
+    private let closeButton = BearyGlassButton.navCircle(type: .custom)
     private let listStack = UIStackView()
     private let emptyStateView = BearyStateView()
     private let failureStateView = BearyStateView()
@@ -105,8 +105,8 @@ final class BearyFavoritesViewController: UIViewController {
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         closeButton.isHidden = false
-        // 全站返回钮统一共享件规格——裸 chevron（icon_back 24pt、墨色、44×44，
-        // 无灰圆底；暗格页同款，资产缺失时补文字回退，不留空白热区）。
+        // 返回玻璃圆（icon_back 24pt、墨色、44×44 玻璃圆；暗格页同款，
+        // 资产缺失时补文字回退，不留空白热区）。
         if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 24) {
             closeButton.setImage(backImage, for: .normal)
         } else {

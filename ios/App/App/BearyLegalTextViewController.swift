@@ -11,7 +11,7 @@ final class BearyLegalTextViewController: UIViewController {
     private let pageText: String
     /// 已存的服务器更新日期（BearyLegalServerText.cachedUpdatedAt）；无值时该行不占高度。
     private var currentVersionText: String?
-    private let closeButton = BearyHit44Button(type: .system)
+    private let closeButton = BearyGlassButton.navCircle(type: .system)
     private let titleLabel = UILabel()
     private let textView = UITextView()
     /// 法律页版本行：顶栏与正文之间的小字灰行（“更新日期：…”），供用户比对版本。
@@ -96,8 +96,10 @@ final class BearyLegalTextViewController: UIViewController {
             closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
             titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
-            closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
+            closeButton.widthAnchor.constraint(equalToConstant: 44),
+            closeButton.heightAnchor.constraint(equalToConstant: 44),
+            closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 0),
+            closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: 0),
             titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
             titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
             versionTopConstraint!,

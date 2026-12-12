@@ -160,8 +160,8 @@ class BearyEditProfileViewController: UIViewController {
         return stackValue
     }()
 
-    lazy var closeButton: BearyHit44Button = {
-        let buttonValue = BearyHit44Button(type: .system)
+    lazy var closeButton: BearyGlassButton = {
+        let buttonValue = BearyGlassButton.navCircle(type: .system)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         // 全屏页左上角统一左箭头：此前是文字“关闭”，现改 icon_back 图标钮
         // （左上角位置与 44pt 热区不动，行为仍是 closeButtonTapped 走 requestExit）。

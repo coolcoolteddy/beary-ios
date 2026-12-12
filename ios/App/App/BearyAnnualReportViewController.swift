@@ -1651,7 +1651,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     private let scrollView = UIScrollView()
     private let topBar = UIView()
     private let topBarTitle = UILabel()
-    private let topBarCloseButton = UIButton(type: .system)
+    private let topBarCloseButton = BearyGlassButton.navCircle(type: .system)
     private var segRow: UIStackView?
     private var segFills: [UIView] = []
     private var currentIndex = 0
@@ -2468,7 +2468,7 @@ private extension BearyAnnualReportViewController {
             border.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -AnnualReportMetrics.postcardInset),
         ])
         // 封面 ×（顶 16、右 20，44pt 命中；顶栏只在第 2 页起显示，封面自带 ×）。
-        let closeButton = UIButton(type: .system)
+        let closeButton = BearyGlassButton.navCircle(type: .system)
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
         closeButton.tintColor = AnnualReportPalette.ink

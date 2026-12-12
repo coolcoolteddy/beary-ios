@@ -413,9 +413,9 @@ final class BearyWelcomeViewController: UIViewController {
     /// 取消钮（2026-11-28：已有登录会话时进登录页（过期重登）无处可退——欢迎页
     /// 没有关闭入口，唯一出口是游客链接（点了即游客态）。仅已有登录会话时
     /// 显示，未登录直登不加（游客链接即那里的出口）。
-    /// 样式走现成关闭圆钮（surface2 底 32 圆钮＋icon_close，与全站关闭口径一致，
+    /// 样式走关闭玻璃圆（40 圆钮＋icon_close，2026-12-11 Li 定整页叉在右上，
     /// 热区由父类扩到 44）；点按走容器 onCancelled（只关登录页，调用点已接好）。
-    /// 挂在容器 view 上（不在模块里）：钮在左上角，不随模块动。
+    /// 挂在容器 view 上（不在模块里）：钮在右上角，不随模块动。
     private func buildCancelButton() {
         guard SessionManager.shared.currentUser != nil else { return }
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
@@ -423,7 +423,7 @@ final class BearyWelcomeViewController: UIViewController {
         cancelButton.addTarget(self, action: #selector(cancelButtonTapped), for: .touchUpInside)
         view.addSubview(cancelButton)
         NSLayoutConstraint.activate([
-            cancelButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
+            cancelButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             cancelButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.sm),
             cancelButton.widthAnchor.constraint(equalToConstant: BearyButtonStyle.iconCircleClose.height),
             cancelButton.heightAnchor.constraint(equalToConstant: BearyButtonStyle.iconCircleClose.height),

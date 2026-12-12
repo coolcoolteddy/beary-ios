@@ -13,11 +13,13 @@ import UIKit
 //    （搜索页“清空搜索”44/22 同款；36/18 为其紧凑版）。
 //  .destructiveOutline：高 36/44、圆角 single（12）、1pt 45% 红边框 + 红字 + surface1 底
 //    （回收站“彻底删除”红字口径，边框按任务要求取 45% 红而非 line）。
-//  .iconCircleClose：视觉 32×32、圆角 16、surface2 底、icon_close 15 + ink tint；
-//    热区 44×44 由父类 BearyHit44Button 的 point(inside:) 自动扩（视觉帧不动）。
+//  .iconCircleClose：关闭玻璃圆的尺寸档——视觉 40×40（2026-12-11 Li 定
+//    返回／关闭玻璃圆，32 放大到 40）、icon_close 15 + ink tint；
+//    工厂 closeButton() 返回 BearyGlassButton.navCircle（无 tint 玻璃），
+//    本档只留 height 尺寸口径；热区 44×44 由 BearyHit44Button 自动扩。
 // 使用范围：只供后续与本批内新写处使用——各页已有按钮一律不动，不为统一而全量重写。
 // 约束约定：工厂只定视觉（底色/字色/边框/圆角/默认字号），不替调用方下尺寸约束；
-// 调用方按 style.height 下高约束（pill/outline 44 或 36；关闭钮 32×32）。
+// 调用方按 style.height 下高约束（pill/outline 44 或 36；关闭钮 40×40）。
 // 默认字号（调用方可事后改 titleLabel?.font 覆盖）：pill/outline 常规 16 semibold，
 // 紧凑 14 semibold（搜索 CTA 同款；U8 起三款均走 scaledFont 不封顶，见 titleFont）；
 // 关闭钮文字兜底 15。
@@ -43,7 +45,7 @@ enum BearyButtonStyle: Equatable {
     case destructiveOutline(BearyButtonSize)
     case iconCircleClose
 
-    /// 调用方下高约束时取本值；关闭钮取 32（视觉），热区由父类扩到 44。
+    /// 调用方下高约束时取本值；关闭钮取 40（视觉），热区由父类扩到 44。
     var height: CGFloat {
         switch self {
         case .primaryPill:
@@ -53,7 +55,7 @@ enum BearyButtonStyle: Equatable {
         case .destructiveOutline(let size):
             return size == .regular ? 44 : 36
         case .iconCircleClose:
-            return 32
+            return 40
         }
     }
 
@@ -66,7 +68,7 @@ enum BearyButtonStyle: Equatable {
         case .destructiveOutline(let size):
             return BearyCorners.single
         case .iconCircleClose:
-            return 16
+            return 20
         }
     }
 
@@ -121,10 +123,24 @@ class BearyButton: BearyHit44Button {
         return button
     }
 
-    /// 快捷构造：关闭圆钮（surface2 底 32 圆钮 + icon_close 15；资产缺失时“✕”文字兜底）。
-    /// 关闭口径（2026-11-04 定）：全屏页左上角左箭头返回、非全屏弹窗右上角叉叉关闭；本圆钮用于弹窗右上角关闭。
-    static func closeButton() -> BearyButton {
-        return BearyButton(style: .iconCircleClose)
+    /// 快捷构造：关闭玻璃圆（无 tint 玻璃 40 圆钮 + icon_close 15；资产缺失时“✕”文字兜底）。
+    /// 关闭口径（2026-11-04 定，2026-12-11 改玻璃圆）：全屏页左上角左箭头返回、
+    /// 整页任务页右上角叉叉关闭、底部弹窗无关闭钮；本圆钮用于整页右上角关闭
+    /// （灯箱全屏页借用本钮换 icon_back 左上返回，尺寸同走 40）。
+    static func closeButton() -> BearyGlassButton {
+        let button = BearyGlassButton.navCircle(type: .custom)
+        button.tintColor = BearyColors.ink
+        button.accessibilityLabel = NSLocalizedString("common.close", comment: "")
+        if let closeImage = BearyIconImages.image(named: "icon_close", pointSize: 15) {
+            button.setImage(closeImage, for: .normal)
+        } else {
+            // 资产缺失时文字兜底，保证关闭入口永在（与旧工厂同口径）。
+            button.setTitle("✕", for: .normal)
+            button.setTitleColor(BearyColors.ink, for: .normal)
+            button.titleLabel?.font = BearyButtonStyle.iconCircleClose.titleFont
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
+        }
+        return button
     }
 
     /// 重试类描边 pill 唯一档：常规描边款（44 高 / 圆角 12 / 14 semibold）。
