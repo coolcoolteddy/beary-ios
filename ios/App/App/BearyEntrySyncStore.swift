@@ -790,6 +790,20 @@ enum BearyEntrySyncStore {
         guard !local.isFaceLocked && !server.isFaceLocked else { return }
         guard !local.isDeviceOnly && !server.isDeviceOnly else { return }
         guard (server.updatedAt ?? 0) > (local.updatedAt ?? 0) else { return }
+        // 元操作（上锁／归档／置顶）与正文编辑共用 updatedAt 整篇胜负：
+        // 对端只改了元标记、却带着旧正文整篇覆盖时，本机正文会被静默
+        // 冲掉。元标记与正文同时不同即存本机版快照，不静默丢。
+        let metaDiffers = local.isArchived != server.isArchived
+            || local.isFaceLocked != server.isFaceLocked
+            || local.isPinned != server.isPinned
+        let bodyDiffers = (local.content ?? "") != (server.content ?? "")
+            || (local.title ?? "") != (server.title ?? "")
+        if metaDiffers && bodyDiffers {
+            _ = BearySyncConflictSnapshotStore.saveConflictSnapshot(
+                accountId: accountId, entryId: entryId,
+                content: local.content ?? "", title: local.title)
+            return
+        }
         guard let checkpoint = BearyDraftStore.loadEditCheckpoint(entryId: entryId, forAccount: accountId) else { return }
         let serverContent = server.content ?? ""
         let serverTitle = server.title ?? ""

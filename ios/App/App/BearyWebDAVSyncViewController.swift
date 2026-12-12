@@ -38,6 +38,13 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
     /// 重刷会丢输入框焦点）。
     private weak var testResultLabel: UILabel?
 
+    /// 状态卡与立即同步钮的原地刷新引用：同步状态回包只换文案与
+    /// 可用态，不全量重建打断正在输入的字段（丢焦点）。
+    private weak var statusDetailLabel: UILabel?
+    private weak var syncNowButton: UIButton?
+    private weak var syncNowReasonLabel: UILabel?
+    private weak var passwordField: UITextField?
+
     override func viewDidLoad() {
         super.viewDidLoad()
         if let saved = BearyWebDAVSettings.load() {
@@ -67,13 +74,36 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // 回页只刷新状态文案，不重建表单（输入内容与焦点都在字段里）。
         refreshLastSyncDate()
-        render()
+        refreshStatusInPlace()
     }
 
     @objc private func syncStateChanged() {
         refreshLastSyncDate()
-        render()
+        refreshStatusInPlace()
+    }
+
+    private func refreshStatusInPlace() {
+        guard isViewLoaded else { return }
+        if let label = statusDetailLabel {
+            label.text = lastSyncDate.map {
+                BearyText.monthDayHourMinuteFormatter.string(from: $0)
+            } ?? NSLocalizedString("settings.webdav_sync.never_synced", comment: "")
+        }
+        if let button = syncNowButton {
+            let isSyncing = BearyEntrySync.shared.currentSyncState == .syncing
+            let enabled = BearyWebDAVEnabled.isEnabled && !isSyncing
+            button.isEnabled = enabled
+            button.alpha = enabled ? 1 : 0.4
+            syncNowReasonLabel?.text = enabled ? nil : NSLocalizedString(
+                isSyncing
+                    ? "settings.webdav_sync.sync_started"
+                    : "settings.webdav_sync.sync_now_disabled_hint",
+                comment: ""
+            )
+            syncNowReasonLabel?.isHidden = enabled
+        }
     }
 
     @objc private func webdavSwitchChangedElsewhere() {
@@ -84,7 +114,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         BearyEntrySync.shared.lastCombinedSyncDate { [weak self] lastSync in
             guard let self else { return }
             self.lastSyncDate = lastSync
-            self.render()
+            self.refreshStatusInPlace()
         }
     }
 
@@ -177,6 +207,27 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         titleLabel.text = NSLocalizedString(titleKey, comment: "")
         let field = UITextField()
+        // 字段自带读屏标签：标题 label 与输入框无关联时读屏只报占位符。
+        field.accessibilityLabel = NSLocalizedString(titleKey, comment: "")
+        if isSecure {
+            passwordField = field
+            let eyeButton = UIButton(type: .system)
+            eyeButton.setImage(
+                BearyIconImages.image(named: "icon_eye", pointSize: 20),
+                for: .normal
+            )
+            eyeButton.tintColor = BearyColors.gray
+            eyeButton.accessibilityLabel = NSLocalizedString(
+                "settings.webdav_sync.password_show", comment: ""
+            )
+            eyeButton.addTarget(
+                self, action: #selector(passwordVisibilityTapped(_:)),
+                for: .touchUpInside
+            )
+            eyeButton.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+            field.rightView = eyeButton
+            field.rightViewMode = .always
+        }
         field.translatesAutoresizingMaskIntoConstraints = false
         field.text = text
         field.isSecureTextEntry = isSecure
@@ -187,7 +238,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
             keyboardType: keyboardType,
             autocapitalizationType: .none,
             textContentType: textContentType,
-            clearButtonMode: .whileEditing,
+            clearButtonMode: isSecure ? .never : .whileEditing,
             changeTarget: self,
             changeAction: changeAction
         )
@@ -261,10 +312,12 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         let lastText = lastSyncDate.map {
             BearyText.monthDayHourMinuteFormatter.string(from: $0)
         } ?? NSLocalizedString("settings.webdav_sync.never_synced", comment: "")
-        rows.append(makeStatusRow(
+        let statusRow = makeStatusRow(
             title: NSLocalizedString("settings.webdav_sync.last_sync", comment: ""),
             detail: lastText
-        ))
+        )
+        statusDetailLabel = statusRow.detailLabel
+        rows.append(statusRow.row)
         if sync.currentSyncState == .failed {
             rows.append(makeFullWidthRow(
                 text: BearyLANSyncStatusText.failureHint(failedLegs: sync.currentFailedLegTitles)
@@ -285,12 +338,26 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         )
         syncButton.addTarget(self, action: #selector(syncNowTapped), for: .touchUpInside)
         syncButton.bearyAddPressFeedback()
-        // WebDAV 没开时点它会走别的路（iCloud／LAN），不撒谎：直接置灰。
-        let enabled = BearyWebDAVEnabled.isEnabled
+        // WebDAV 没开时点它会走别的路（iCloud／LAN），不撒谎：直接置灰；
+        // 同步中连点只会重复报“开始同步”，同样置灰并说明原因。
+        let isSyncing = BearyEntrySync.shared.currentSyncState == .syncing
+        let enabled = BearyWebDAVEnabled.isEnabled && !isSyncing
         syncButton.isEnabled = enabled
         syncButton.alpha = enabled ? 1 : 0.4
         syncButton.heightAnchor.constraint(equalToConstant: syncButton.style.height).isActive = true
+        syncNowButton = syncButton
         contentStack.addArrangedSubview(syncButton)
+        let reasonLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
+        reasonLabel.numberOfLines = 0
+        reasonLabel.text = enabled ? nil : NSLocalizedString(
+            isSyncing
+                ? "settings.webdav_sync.sync_started"
+                : "settings.webdav_sync.sync_now_disabled_hint",
+            comment: ""
+        )
+        reasonLabel.isHidden = enabled
+        syncNowReasonLabel = reasonLabel
+        contentStack.addArrangedSubview(reasonLabel)
     }
 
     private func renderDisconnectRow() {
@@ -317,7 +384,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
     // MARK: - 行小件（LAN 专页同款字号口径）
 
     /// 分项行：标题 15 左、说明 14 灰右，多行自撑高。
-    private func makeStatusRow(title: String, detail: String) -> UIView {
+    private func makeStatusRow(title: String, detail: String) -> (row: UIView, detailLabel: UILabel) {
         let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         titleLabel.text = title
         titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
@@ -329,7 +396,7 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         row.axis = .horizontal
         row.spacing = BearySpace.md
         row.alignment = .center
-        return row
+        return (row, detailLabel)
     }
 
     /// 整行文案（限制说明／失败提示／隐私说明这类非键值行）：灰字、多行。
@@ -364,6 +431,24 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
     @objc private func accountChanged(_ sender: UITextField) {
         account = sender.text ?? ""
         resetTestState()
+    }
+
+    @objc private func passwordVisibilityTapped(_ sender: UIButton) {
+        guard let field = passwordField else { return }
+        field.isSecureTextEntry.toggle()
+        sender.setImage(
+            BearyIconImages.image(
+                named: field.isSecureTextEntry ? "icon_eye" : "icon_eye_off",
+                pointSize: 20
+            ),
+            for: .normal
+        )
+        sender.accessibilityLabel = NSLocalizedString(
+            field.isSecureTextEntry
+                ? "settings.webdav_sync.password_show"
+                : "settings.webdav_sync.password_hide",
+            comment: ""
+        )
     }
 
     @objc private func passwordChanged(_ sender: UITextField) {
@@ -464,6 +549,8 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
     }
 
     @objc private func syncNowTapped() {
+        guard BearyWebDAVEnabled.isEnabled,
+              BearyEntrySync.shared.currentSyncState != .syncing else { return }
         BearyEntrySync.shared.syncNow()
         BearyToast.show(
             in: view,

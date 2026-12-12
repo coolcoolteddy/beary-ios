@@ -39,9 +39,12 @@ extension BearyTrashViewController {
         let requestAuthEpoch = BearyAPI.shared.authEpoch
         // 只留本机条目服务端没有这篇：本地恢复（快照还原＋清桶），
         // 不发服务端请求。
-        if trashValue.isDeviceOnly {
+        // 游客没有服务端账号：本地同步路删的篇服务端根本没有，
+        // 与只留本机一样走本地恢复，不发注定失败的服务端请求。
+        if trashValue.isDeviceOnly || requestAccountId == nil {
             restoreDeviceOnlyLocally(identifier: identifier, trashValue: trashValue,
-                                     restoreIndex: restoreIndex, requestAccountId: requestAccountId)
+                                     restoreIndex: restoreIndex, requestAccountId: requestAccountId,
+                                     markDeviceOnly: trashValue.isDeviceOnly)
             return
         }
         requestRestoreTrash(identifier: identifier, trashValue: trashValue, restoreIndex: restoreIndex, requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch, retryUsed: false)
@@ -50,10 +53,11 @@ extension BearyTrashViewController {
     /// 只留本机条目本地恢复：快照（删帖进桶时存的完整 Entry）还原
     /// 落盘后清桶；无快照的旧条目按 TrashItem 字段拼一篇（标签／
     /// 地点等 TrashItem 没有的字段无从还原）。落盘失败行插回＋toast。
-    func restoreDeviceOnlyLocally(identifier: String, trashValue: TrashItem, restoreIndex: Int, requestAccountId: Int?) {
+    func restoreDeviceOnlyLocally(identifier: String, trashValue: TrashItem, restoreIndex: Int, requestAccountId: Int?, markDeviceOnly: Bool = true) {
         let accountId = requestAccountId ?? SessionManager.localAccountId
         var entry = trashValue.entrySnapshot ?? Self.entryFromTrashItem(trashValue)
-        entry.deviceOnly = true
+        // 游客本地恢复不打只留本机标记：登录后仍可随账号同步。
+        entry.deviceOnly = markDeviceOnly ? true : nil
         if trashValue.isVaulted { entry.archived = 1 }
         if trashValue.isFaceLocked { entry.faceLocked = 1 }
         entry.updatedAt = Date.nowMs
@@ -150,6 +154,15 @@ extension BearyTrashViewController {
                             }
                             self.requestRestoreTrash(identifier: identifier, trashValue: trashValue, restoreIndex: restoreIndex, requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch, retryUsed: true)
                         }
+                    } else if Self.isMissingOnServer(error) {
+                        // 本地同步路（局域网／WebDAV／iCloud）删的篇服务端
+                        // 没有副本：404／未授权不是恢复失败，改走本地恢复。
+                        self.restoreDeviceOnlyLocally(
+                            identifier: identifier, trashValue: trashValue,
+                            restoreIndex: restoreIndex,
+                            requestAccountId: requestAccountId,
+                            markDeviceOnly: trashValue.isDeviceOnly
+                        )
                     } else {
                         self.trashBusyIdentifiers.remove(identifier)
                         self.handleRestoreTrashFailure(identifier: identifier, trashValue: trashValue, restoreIndex: restoreIndex, error: error)
@@ -163,6 +176,19 @@ extension BearyTrashViewController {
     /// 丢失可重试一次；4xx、401、离线、取消、解析失败立刻回滚（离线重试必败，
     /// 不追试；重试 404 不按成功算——服务端恢复语义未核实，404 仍走失败回滚，
     /// 行插回后用户可点恢复重试，或走「重新检查」核对）。
+    /// 服务端查无此篇：只认 404（本地同步路删除、服务端无副本）；
+    /// 未授权只说明鉴权失效，不证明服务端没有，不走本地回退。
+    static func isMissingOnServer(_ error: APIError) -> Bool {
+        switch error {
+        case .server(_, let status):
+            return status == 404
+        case .http(let status, _):
+            return status == 404
+        default:
+            return false
+        }
+    }
+
     static func isRetryableRestoreError(_ error: APIError) -> Bool {
         switch error {
         case .server(_, let status):
@@ -425,10 +451,19 @@ extension BearyTrashViewController {
             }
             // 只留本机条目服务端没有这篇：本地彻底删除，不发请求。
             // 远端副本的待删 pending 不取消——彻底删除后更要删干净。
-            if trashValue.isDeviceOnly {
+            if trashValue.isDeviceOnly || requestAccountId == nil {
                 finishPurge(.success(()))
             } else {
-                BearyAPI.shared.purgeTrash(id: identifier, completion: finishPurge)
+                BearyAPI.shared.purgeTrash(id: identifier) { result in
+                    // 本地同步路删的篇服务端没有副本：404／未授权
+                    // 按本地彻底删除成功处理，不报删除失败。
+                    if case .failure(let error) = result,
+                       Self.isMissingOnServer(error) {
+                        finishPurge(.success(()))
+                    } else {
+                        finishPurge(result)
+                    }
+                }
             }
                 },
             ]
