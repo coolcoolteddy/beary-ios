@@ -301,7 +301,8 @@ final class BearyAppLockManager {
         // 2026-11-04 隐私遮罩开关：关了不显示遮罩（默认开，保持现行行为）。
         guard BearyAppLockSettings.isMaskEnabled else { return }
         // 隐私遮罩是 Plus 权益（2026-12-11 Li 定）：免费（含已开遮罩的存量
-        // 用户、游客）停遮罩；开关值保留，开通后自动恢复。
+        // 用户、游客）停遮罩；开关值保留，开通后自动恢复（存量保留口径，
+        // 设置隐私页同口径：进页/撞门都不清存储值，显示态为开关值 && Plus）。
         guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else { return }
         if let existing = shieldOverlay {
             if existing.window === window {

@@ -555,10 +555,12 @@ extension BearyChromeViewController {
     /// 落盘失败行插回＋toast；成功给撤销条（撤销即本地还原＋清桶）。
     private func finishGuestLocalDelete(entry: Entry, entryId: String, removal: OptimisticDeleteRemoval, deleteBucket: String) {
         let accountId = SessionManager.localAccountId
+        // 游客按免费档保留天数（门控口径，currentUser 为 nil）。
+        let retentionDays = BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
             let removed = BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: entryId)
             let trashed = BearyTrashSyncStore.prependDeleted(
-                accountId: accountId, entry: entry,
+                accountId: accountId, entry: entry, retentionDays: retentionDays,
                 createBucketIfMissing: true, forceLocalSnapshot: true)
             DispatchQueue.main.async {
                 guard let self = self else { return }

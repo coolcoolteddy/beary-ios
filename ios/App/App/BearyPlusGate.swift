@@ -87,6 +87,13 @@ enum BearyPlusGate {
     static let freeTrashRetentionDays = 30
     static let plusTrashRetentionDays = 90
 
+    /// 回收站保留天数（门控口径唯一出处）：Plus 90 天、免费（含游客）30 天。
+    /// 倒计时显示、本地过期清理、删帖进桶的 daysLeft 快照都走这里，
+    /// 不各自写死天数。
+    static func trashRetentionDays(user: MeUser?) -> Int {
+        canUsePlusFeature(user: user) ? plusTrashRetentionDays : freeTrashRetentionDays
+    }
+
     /// 呈现链顶：presenter 已有 modal 时改走链顶呈现，不静默吞点按（opt-B13）。
     static func topPresenter(from presenter: UIViewController) -> UIViewController {
         var top = presenter

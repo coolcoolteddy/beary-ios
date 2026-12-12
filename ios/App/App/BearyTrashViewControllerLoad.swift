@@ -73,9 +73,17 @@ extension BearyTrashViewController {
             ?? (SessionManager.shared.hasPriorSession ? nil : SessionManager.localAccountId)
         if let uid = bucketUid {
             let isGuestBucket = SessionManager.shared.currentUser == nil
+            // 本地过期清理（阶段3对表第7项）：加载本地桶时按门控保留
+            // 天数（免费 30／Plus 90）清已超保留期的条目。游客桶本地即
+            // 权威、整桶清；登录桶只清只留本机条目，服务端条目不动
+            // （真删归服务端，静默刷新随后对齐）。天数在主线程先取好
+            // 再进后台队列，免得切号后按新账号门态清旧桶。
+            let retentionDays = BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
             trashBucketLoading = true
             BearyEntrySync.shared.runDiskWrite(accountId: uid) { [weak self] in
-                let localItems = BearyTrashSyncStore.loadAll(accountId: uid)
+                let localItems = BearyTrashSyncStore.purgeExpiredLocalItems(
+                    accountId: uid, retentionDays: retentionDays,
+                    deviceOnlyOnly: !isGuestBucket, nowMs: Date.nowMs)
                 // C-P1-6：保存时间随桶同在后台读（文件属性，不占主线程）。
                 let bucketSavedAt = BearyTrashSyncStore.lastSavedAt(accountId: uid)
                 DispatchQueue.main.async { [weak self] in
