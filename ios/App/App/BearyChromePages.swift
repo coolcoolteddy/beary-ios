@@ -892,6 +892,8 @@ extension BearyChromeViewController {
         vc.onOpenEntry = { [weak self] entry in
             self?.gotoEntryImmediately(entry: entry, source: .memory)
         }
+        // 记忆页真空态「写一篇」与时间线空态同去向（polish-p1-11）。
+        vc.onCompose = { [weak self] in self?.presentComposer() }
         addPageVC(vc, page: .memory)
         memoryVC = vc
         vc.applyHeaderTopInset(visible: false)
