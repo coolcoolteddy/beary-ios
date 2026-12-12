@@ -3,6 +3,37 @@ import PhotosUI
 
 // O-2 拆分：评论区搭建＋加载/渲染/发送/键盘（自 BearyDetailViewController.swift 纯搬移，零行为变化）
 
+/// 评论配图无障碍元素：与图内重试钮并列暴露（图本身作元素会把重试钮
+/// 吞掉）；激活与点按手势走同一开灯箱入口。
+private final class BearyCommentImageAccessibilityElement: UIAccessibilityElement {
+    var onActivate: (() -> Void)?
+    override func accessibilityActivate() -> Bool {
+        guard let onActivate = onActivate else { return false }
+        onActivate()
+        return true
+    }
+}
+
+private final class BearyCommentImageView: UIImageView {
+    private var imageAccessibilityElement: BearyCommentImageAccessibilityElement?
+    var onActivate: (() -> Void)? {
+        didSet { imageAccessibilityElement?.onActivate = onActivate }
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        imageAccessibilityElement?.accessibilityFrameInContainerSpace = bounds
+    }
+    func configureAccessibility(retryButton: UIView?) {
+        let element = BearyCommentImageAccessibilityElement(accessibilityContainer: self)
+        element.accessibilityTraits = [.button, .image]
+        element.accessibilityLabel = NSLocalizedString("detail.comments.image_accessibility_label", comment: "")
+        element.onActivate = onActivate
+        element.accessibilityFrameInContainerSpace = bounds
+        imageAccessibilityElement = element
+        accessibilityElements = retryButton.map { [element, $0] } ?? [element]
+    }
+}
+
 extension BearyDetailViewController {
 
     // MARK: - 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑）
@@ -92,6 +123,8 @@ extension BearyDetailViewController {
         commentPlaceholderLabel.adjustsFontForContentSizeCategory = true
         commentPlaceholderLabel.textColor = BearyColors.gray
         commentPlaceholderLabel.text = NSLocalizedString("detail.comments.placeholder", comment: "")
+        commentPlaceholderLabel.isAccessibilityElement = false
+        commentInputTextView.accessibilityLabel = NSLocalizedString("detail.comments.input_accessibility_label", comment: "")
         commentInputTextView.addSubview(commentPlaceholderLabel)
         commentPlaceholderTopConstraint = commentPlaceholderLabel.topAnchor.constraint(equalTo: commentInputTextView.topAnchor, constant: commentInputVerticalPad)
         NSLayoutConstraint.activate([
@@ -313,20 +346,27 @@ extension BearyDetailViewController {
         // 无签名链接时退回 key 现算（BearyImageURLs.imageURL，同日记图口径）。
         let hasImage = !(note.imageKey?.isEmpty ?? true) || !(note.imageUrl?.isEmpty ?? true) || !(note.thumbUrl?.isEmpty ?? true)
         if hasImage || commentLocalImages[note.id] != nil {
-            let imageView = UIImageView()
+            let imageView = BearyCommentImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false
             imageView.contentMode = .scaleAspectFill
             imageView.clipsToBounds = true
             imageView.layer.cornerRadius = BearyCorners.single
             imageView.isUserInteractionEnabled = true
+            imageView.tag = note.id
+            imageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(commentAttachedImageTapped(_:))))
+            imageView.onActivate = { [weak self, weak imageView] in
+                self?.openCommentImage(note: note, imageView: imageView)
+            }
             NSLayoutConstraint.activate([
                 imageView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
             ])
             textStack.addArrangedSubview(imageView)
+            var commentRetryButton: UIView?
             if let localImage = commentLocalImages[note.id] {
                 imageView.image = localImage
             } else if let url = commentImageURL(for: note) {
                 let retryButton = bearyFeedRetryButton(target: self, action: #selector(commentImageRetryTapped(_:)))
+                commentRetryButton = retryButton
                 imageView.addSubview(retryButton)
                 NSLayoutConstraint.activate([
                     retryButton.centerXAnchor.constraint(equalTo: imageView.centerXAnchor),
@@ -334,12 +374,16 @@ extension BearyDetailViewController {
                 ])
                 bearyFeedLoadImage(into: imageView, url: url, retryButton: retryButton, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly)
             }
+            imageView.configureAccessibility(retryButton: commentRetryButton)
         }
         textStack.addArrangedSubview(timeLabel)
         let deleteButton = BearyHit44Button(type: .custom)
         deleteButton.setImage(BearyFeedIconCache.image(named: "icon_trash", pointSize: 20), for: .normal)
         deleteButton.tintColor = BearyColors.destructiveText
-        deleteButton.accessibilityLabel = NSLocalizedString("detail.comments.delete", comment: "")
+        let commentSummary = note.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        deleteButton.accessibilityLabel = commentSummary.isEmpty
+            ? NSLocalizedString("detail.comments.delete", comment: "")
+            : String(format: NSLocalizedString("detail.comments.delete_accessibility_label", comment: ""), String(commentSummary.prefix(30)))
         deleteButton.tag = note.id
         // opt-A14：乐观临时行（负 id）不给删除钮——服务端无此 id，删除必
         // 失败插回、创建成功后评论复活；等真行替换后删除钮自然出现。
@@ -521,6 +565,30 @@ extension BearyDetailViewController {
 
     @objc func commentImageRetryTapped(_ sender: BearyFeedRetryButton) {
         bearyFeedPerformRetry(sender)
+    }
+
+    @objc func commentAttachedImageTapped(_ gesture: UITapGestureRecognizer) {
+        guard let imageView = gesture.view as? BearyCommentImageView else { return }
+        // 图内重试钮可见时，点在钮上只重试、不开灯箱。
+        let location = gesture.location(in: imageView)
+        if imageView.subviews.contains(where: { $0 is UIControl && !$0.isHidden && $0.frame.contains(location) }) { return }
+        guard let note = comments.first(where: { $0.id == imageView.tag }) else { return }
+        openCommentImage(note: note, imageView: imageView)
+    }
+
+    /// 评论配图开灯箱（点按手势与 VoiceOver 双击共用）：有服务端 key 走
+    /// key 灯箱（原图），只有本地图／已加载图走本地图模式；关闭后焦点回配图。
+    func openCommentImage(note: BearyAPI.DiaryNote, imageView: UIImageView?) {
+        let originFrame = imageView.map { $0.convert($0.bounds, to: nil) }
+        if let key = note.imageKey, !key.isEmpty {
+            presentImageViewer(imageKeys: [key], startIndex: 0, thumbnail: imageView?.image, originFrame: originFrame) { viewer in
+                viewer.focusReturnElement = imageView
+            }
+        } else if let image = commentLocalImages[note.id] ?? imageView?.image {
+            presentImageViewer(startIndex: 0, localImages: [image], thumbnail: image, originFrame: originFrame) { viewer in
+                viewer.focusReturnElement = imageView
+            }
+        }
     }
 
     /// polish-p2-17：乐观删除保留（Li 定版），但给撤销 toast——误触红桶

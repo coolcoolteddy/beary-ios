@@ -451,6 +451,7 @@ extension BearyComposerViewController {
             weatherChipButton.tintColor = BearyColors.ink
             weatherChipButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: icon == nil ? 0 : 5, bottom: 0, right: 0) // beary-lint: allow
             weatherChipButton.accessibilityLabel = selectedTemperature != nil ? "天气：\(name) \(selectedTemperature!)°" : "天气：" + name
+            weatherChipButton.accessibilityTraits = .staticText
             weatherChipButton.isUserInteractionEnabled = false
         } else if weatherRetryAvailable {
             // 取数失败重试态：只有“重试”两字、无图标，点按按已选地点坐标重取
@@ -460,6 +461,7 @@ extension BearyComposerViewController {
             weatherChipButton.setImage(nil, for: .normal)
             weatherChipButton.titleEdgeInsets = .zero
             weatherChipButton.accessibilityLabel = NSLocalizedString("common.retry", comment: "")
+            weatherChipButton.accessibilityTraits = .button
             weatherChipButton.isUserInteractionEnabled = true
         } else {
             weatherChipButton.isHidden = true

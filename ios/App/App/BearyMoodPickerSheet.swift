@@ -480,7 +480,13 @@ final class BearyMoodPickerCell: UICollectionViewCell {
         currentKey = nil
         stopGIF()
         nameLabel.text = ""
+        isAccessibilityElement = true
+        accessibilityTraits = [.button]
+        accessibilityHint = nil
+        accessibilityCustomActions = nil
         accessibilityLabel = a11yLabel
+        nameLabel.isAccessibilityElement = false
+        emoteSlot.isAccessibilityElement = false
         if addImageView == nil {
             let imageView = UIImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false

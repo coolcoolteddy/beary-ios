@@ -7,6 +7,17 @@ import CoreText
 
 // O-2 拆分：编辑器正文与表情（自 BearyComposerViewController.swift 纯搬移，零行为变化）
 
+/// 图片条无障碍元素：与槽内删除钮并列暴露（容器本身作元素会把删除钮
+/// 吞掉）；激活与点按手势走同一入口（失败重试／进裁剪，见 activateImageItem）。
+private final class BearyComposerImageAccessibilityElement: UIAccessibilityElement {
+    var onActivate: (() -> Void)?
+    override func accessibilityActivate() -> Bool {
+        guard let onActivate = onActivate else { return false }
+        onActivate()
+        return true
+    }
+}
+
 extension BearyComposerViewController {
 
     // MARK: - 正文与字数
@@ -890,6 +901,12 @@ extension BearyComposerViewController {
             imageView.isHidden = true
         }
         let item = ComposerImageItem(key: key, uploading: uploading, localFile: localFile, failed: failed, container: container, imageView: imageView, spinner: spinner, progressView: progressView, failView: failView, removeButton: removeButton)
+        let imageElement = BearyComposerImageAccessibilityElement(accessibilityContainer: container)
+        imageElement.onActivate = { [weak self, weak item] in
+            guard let self = self, let item = item else { return }
+            self.activateImageItem(item)
+        }
+        container.accessibilityElements = [imageElement, removeButton]
         // 审计-编辑器详情：新建即上传态的项，× 同为取消入口。
         removeButton.accessibilityLabel = uploading ? "取消上传" : "删除图片"
         return item
@@ -977,13 +994,31 @@ extension BearyComposerViewController {
     func refreshAttachmentAccessibilityLabels() {
         for (index, item) in imageItems.enumerated() {
             item.removeButton.accessibilityLabel = item.uploading ? "取消上传 \(index + 1)" : "删除图片 \(index + 1)"
+            guard let element = item.container.accessibilityElements?.first as? BearyComposerImageAccessibilityElement else { continue }
+            element.accessibilityFrameInContainerSpace = item.container.bounds
+            if item.failed {
+                element.accessibilityLabel = String(format: NSLocalizedString("composer.image.failed_accessibility_label", comment: ""), Int32(index + 1))
+                element.accessibilityTraits = [.button, .image]
+            } else if item.uploading {
+                element.accessibilityLabel = String(format: NSLocalizedString("composer.image.uploading_accessibility_label", comment: ""), Int32(index + 1))
+                element.accessibilityTraits = [.staticText, .image]
+            } else {
+                element.accessibilityLabel = String(format: NSLocalizedString("composer.image.accessibility_label", comment: ""), Int32(index + 1))
+                element.accessibilityTraits = [.button, .image]
+            }
         }
     }
 
     @objc func didTapImageItem(_ gesture: UITapGestureRecognizer) {
         guard let tappedView = gesture.view else { return }
-        for item in imageItems {
-            if item.container === tappedView {
+        for item in imageItems where item.container === tappedView {
+            activateImageItem(item)
+            return
+        }
+    }
+
+    /// 图片条激活入口（点按手势与 VoiceOver 双击共用）：失败重试、上传中不动、其余进裁剪。
+    func activateImageItem(_ item: ComposerImageItem) {
                 if item.failed {
                     if let name = item.localFile {
                         // 失败图重试：读盘解码也走后台队列，解完回主线程再起上传。
@@ -1017,9 +1052,6 @@ extension BearyComposerViewController {
                 // 上传中不进（裁剪源未落定）。
                 if item.uploading { return }
                 openCropEditorForImageItem(item)
-                return
-            }
-        }
     }
 
     /// C11：裁剪源解析：优先本地原图，其次条内图。
