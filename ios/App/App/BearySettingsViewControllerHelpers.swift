@@ -18,12 +18,13 @@ extension BearySettingsViewController {
     /// ② 约束冲突时 solver 弃锚点导致 scrollView 可见高度归零。
     /// 只做帧复位 + 一次重布局，不整页重建、不重播动效、不改字号
     /// 跟随与 loadAll / 各分组 isHidden 口径。顶栏是 buildLayout 的
-    /// 局部变量，这里经 closeButton.superview 取到，不新增存储属性。
+    /// 局部变量（BearyTopBar 直接加在 view 上），这里经 view 子视图
+    /// 按类型取到，不新增存储属性。
     func applySettingsLayoutGuard() {
         guard !settingsFrameResetDone, let window = view.window else { return }
         let bounds = window.bounds
         guard bounds.width > 0, bounds.height > 0, view.bounds.width > 0 else { return }
-        let topBar = closeButton.superview
+        let topBar = view.subviews.first { $0 is BearyTopBar }
         let topBarMinY = topBar?.frame.minY ?? 0
         let safeTop = view.safeAreaInsets.top
         let viewFrameOff = abs(view.frame.origin.x) > 0.5 || abs(view.frame.origin.y) > 0.5
@@ -54,7 +55,7 @@ extension BearySettingsViewController {
     func logSettingsLayout(tag: String) {
         guard !settingsLayoutLogged || tag == "guard-reset" else { return }
         if tag == "appear" { settingsLayoutLogged = true }
-        let topBar = closeButton.superview
+        let topBar = view.subviews.first { $0 is BearyTopBar }
         BearyLog.debug(tag: "Diag", "settings-layout tag=%@ view=%@ topBar=%@ scrollView=%@ safeArea=%@",
               tag, NSCoder.string(for: view.frame),
               topBar.map { NSCoder.string(for: $0.frame) } ?? "nil",
