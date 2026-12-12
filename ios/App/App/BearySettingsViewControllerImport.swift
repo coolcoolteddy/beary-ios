@@ -82,17 +82,25 @@ extension BearySettingsViewController {
     }
 
     private func presentImportPreview(result: BearyDiaryImport.ParseResult, accountId: Int) {
-        let preview = BearyDiaryImportPreviewViewController(entries: result.entries)
-        preview.modalPresentationStyle = .fullScreen
-        preview.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
-        preview.onConfirm = { [weak self, weak preview] in
-            preview?.dismiss(animated: true)
-            self?.runDiaryImport(result: result, accountId: accountId)
+        // 预告要读本机全量日记算重复，走后台算完再弹预览，首帧数字即准；
+        // 顺序传 result.entries 原序，与 runImport 实际导入顺序一致。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let forecast = BearyDiaryImport.previewForecast(entries: result.entries, accountId: accountId)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                let preview = BearyDiaryImportPreviewViewController(entries: result.entries, forecast: forecast)
+                preview.modalPresentationStyle = .fullScreen
+                preview.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+                preview.onConfirm = { [weak self, weak preview] in
+                    preview?.dismiss(animated: true)
+                    self?.runDiaryImport(result: result, accountId: accountId)
+                }
+                preview.onCancel = { [weak self] in
+                    self?.resetDiaryImportState()
+                }
+                self.presentSettingsPage(preview)
+            }
         }
-        preview.onCancel = { [weak self] in
-            self?.resetDiaryImportState()
-        }
-        presentSettingsPage(preview)
     }
 
     /// 自动识别认不出、但结构可辨：先试 AI 拿映射建议；置信度低或映射

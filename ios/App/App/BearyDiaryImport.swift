@@ -64,6 +64,19 @@ enum BearyDiaryImport {
         var cancelledAccountSwitched: Bool = false
     }
 
+    /// 导入预览预告：按 runImport 同一去重口径预演一遍（本机已有＋本批内），
+    /// 不写盘。willImport＋duplicateSkipped＋otherSkipped = entries.count；
+    /// otherSkipped 是空篇／日键算不出这类非重复跳过。photos 只数将导入篇的
+    /// 照片，photosNotImported 只数将导入篇解析时未导的媒体（与 Outcome.
+    /// photosSkipped 同口径，运行时存图失败不在预告内）。
+    struct PreviewForecast {
+        var willImport: Int
+        var duplicateSkipped: Int
+        var otherSkipped: Int
+        var photos: Int
+        var photosNotImported: Int
+    }
+
     static let maxPhotosPerEntry = 9
     static let maxTagLength = 20
     /// ZIP 导入上限（防伪造 uncompressedSize 撑爆内存）：条目数、单文件、
@@ -1047,6 +1060,56 @@ enum BearyDiaryImport {
             BearyEntrySync.shared.kickIfNeeded(userId: accountId, force: true)
             completion(finished)
         }
+    }
+
+    /// 预览预告预演：顺序须与 runImport 实际导入顺序一致（调用方传
+    /// result.entries 原序，不要传预览页排序后的），谁先占去重键谁算导入。
+    /// 读本机全量日记走磁盘，调用方在后台队列调。去重口径与 runImport
+    /// 一致：键含正文哈希，另查导入 id 集合防重导覆盖已编辑版。
+    static func previewForecast(entries: [ImportEntry], accountId: Int) -> PreviewForecast {
+        var forecast = PreviewForecast(willImport: 0, duplicateSkipped: 0, otherSkipped: 0, photos: 0, photosNotImported: 0)
+        var seen = dedupeSeenSets(accountId: accountId)
+        for parsed in entries {
+            guard let dayKey = BearyBeijingDay.dayKey(ofMs: parsed.createdAtMs, tzName: parsed.tzName) else {
+                forecast.otherSkipped += 1
+                continue
+            }
+            let content = parsed.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if content.isEmpty && parsed.photos.isEmpty {
+                forecast.otherSkipped += 1
+                continue
+            }
+            let title = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = dedupeKey(dayKey: dayKey, title: title, content: content)
+            let id = entryId(dayKey: dayKey, title: title, content: content)
+            if seen.keys.contains(key) || seen.ids.contains(id) {
+                forecast.duplicateSkipped += 1
+                continue
+            }
+            seen.keys.insert(key)
+            seen.ids.insert(id)
+            forecast.willImport += 1
+            forecast.photos += parsed.photos.count
+            forecast.photosNotImported += parsed.skippedMedia
+        }
+        return forecast
+    }
+
+    /// 本机已有日记的去重键与 id 集合（与 runImport 同口径）。
+    private static func dedupeSeenSets(accountId: Int) -> (keys: Set<String>, ids: Set<String>) {
+        let existing = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
+            ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
+        var keys = Set<String>()
+        var ids = Set<String>()
+        for entry in existing {
+            if let id = entry.id, !id.isEmpty { ids.insert(id) }
+            guard let createdAt = entry.createdAt,
+                  let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { continue }
+            let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let content = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            keys.insert(dedupeKey(dayKey: dayKey, title: title, content: content))
+        }
+        return (keys, ids)
     }
 
     private static func dedupeKey(dayKey: String, title: String, content: String) -> String {

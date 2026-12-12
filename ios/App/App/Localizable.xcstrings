@@ -474,4 +474,6 @@
 "settings.webdav_sync.password_show":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Show password"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"显示密码"}}}},
 "settings.webdav_sync.sync_now_disabled_hint":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Turn on WebDAV sync to sync now."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"打开 WebDAV 同步开关后才能立即同步"}}}},
 "memory.collapse":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Collapse"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"收起"}}}},
-"memory.write":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Write an entry"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"写一篇"}}}}},"version":"1.0"}
+"memory.write":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Write an entry"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"写一篇"}}}},
+"settings.import.preview_forecast_entries":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Will import %1$d · skip %2$d duplicates"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"将导入 %1$d 篇 · 跳过重复 %2$d 篇"}}}},
+"settings.import.preview_forecast_photos":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%1$d photos (original) · %2$d not imported"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"照片 %1$d 张（原图）· %2$d 张未导入"}}}}},"version":"1.0"}
