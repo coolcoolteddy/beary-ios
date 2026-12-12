@@ -51,13 +51,9 @@ class BearyDiaryCardCell: UITableViewCell {
     var onRequireLogin: (() -> Void)?
     /// 回应失败后回传（控制器弹 toast）。
     var onEmoteFailed: (() -> Void)?
-    /// 卡片菜单举报：仅他人公开卡出现，控制器走 BearyReportFlow。
-    /// 2026-12-06 本地优先收窄：举报已死；本属性只留作容器接线口，卡片内不触发。
-    var onReportRequested: ((Entry) -> Void)?
     /// 2026-10-31 卡片 ⋯ 菜单（时间线风格）：控制器弹 actionSheet，管理类操作
     /// （编辑／删除）走 onContextMenuEdit／onContextMenuDelete 同一路；收藏是互动，
-    /// 进 ⋯ 菜单（2026-12-10 Li 定：收藏不做可见钮，只进菜单）。2026-12-06 本地优先收窄：修改权限与举报已死，
-    /// 各容器接线随其收窄支清理。
+    /// 进 ⋯ 菜单（2026-12-10 Li 定：收藏不做可见钮，只进菜单）。
     var onMoreRequested: ((Entry, UIView) -> Void)?
     /// 点头像或作者名：打开作者主页。
     var onAuthorTapped: (() -> Void)?
@@ -646,7 +642,7 @@ class BearyDiaryCardCell: UITableViewCell {
 
     /// 2026-10-31 卡片 ⋯ 菜单钮（时间线风格）：官方 icon_more 横向三点 21pt 灰色、
     /// 28×28 帧（BearyHit44Button 扩后热区仍 44），挂 contentView 右上角、对齐标题行；
-    /// 本人卡与他人公开卡均显（本人：编辑／删除；他人：举报），其余藏。
+    /// 本人卡显（编辑／删除），其余藏。
     /// 标题行末的 titleMoreSpacer（28 宽 + 8 间距）给 ⋯ 留位，头行右缩进恒 −16。
     lazy var moreButton: UIButton = {
         let btn = BearyHit44Button(type: .custom)
@@ -949,7 +945,6 @@ class BearyDiaryCardCell: UITableViewCell {
         onEmoteAddRequested = nil
         onRequireLogin = nil
         onMoreRequested = nil
-        onReportRequested = nil
         onAuthorTapped = nil
         onNeedsRowReload = nil
         onNeedsFoldAnimation = nil

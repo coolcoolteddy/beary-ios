@@ -204,7 +204,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     let clearButton = BearyHit44Button(type: .custom)
 
     // 结果区：换关键词时整体重建（行内高亮文案随 query 走，必须重建）；
-    // 同关键词重渲（拉黑/举报过滤）按 key 复用行节点（见 syncResultRowsReuse），
+    // 同关键词重渲按 key 复用行节点（见 syncResultRowsReuse），
     // 不再每次重渲都拆掉全部行重建；翻页改增量追加（见 appendResultRows）。
     let resultsStack = UIStackView()
 
@@ -251,10 +251,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         setupEdgeSwipeBack()
         // C-P1-6：冷启有快照先出上次结果（只读盘，不发网络）。
         loadLatestSearchSnapshot()
-        // 审计 P2-20：搜索页监听拉黑/举报即时清行并清 quoteCache。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidBlockUser, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidReportUser, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleReportedEntryNotification(_:)), name: .bearyDidReportEntry, object: nil)
         // 开发者模式变化：强制空态 / 报错态 / 加载态（见 handleDevModeChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
         // 审计：监听账号切换，切号时清空搜索结果与私密行（见 handleUserChanged）。
@@ -367,9 +363,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     deinit {
         searchDebouncer.cancel()
-        NotificationCenter.default.removeObserver(self, name: .bearyDidBlockUser, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .bearyDidReportUser, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .bearyDidReportEntry, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
@@ -389,7 +382,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     var resultStatusBanner: UIView?
     var partialArchiveNotice = false
 
-    /// 审计 P2-20：最近一次成功渲染的原始结果（供拉黑/举报广播过滤后重渲；重渲走
+    /// 审计 P2-20：最近一次成功渲染的原始结果（供同关键词重渲；重渲走
     /// 同 query 的 lastResultRowKeys，行入场不重播）。
     var lastRenderedData: SearchResult?
     var lastRenderedQuery: String?

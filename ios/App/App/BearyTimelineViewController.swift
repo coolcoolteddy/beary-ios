@@ -540,10 +540,6 @@ class BearyTimelineViewController: UIViewController {
         setupStickyHeader()
         // R15-L1：悬浮日历失败横幅已由卡内重试行取代，不再建横幅；
         // 旧 loadMoreButton 已由 BearyLoadMoreFooterView 取代（#924），此处不再配按钮样式。
-        // 审计 P2-20：时间线监听拉黑/举报即时清行并清 quoteCache。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidBlockUser, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleBlockedUserNotification(_:)), name: .bearyDidReportUser, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleReportedEntryNotification(_:)), name: .bearyDidReportEntry, object: nil)
         // 开发者模式变化：日期 / 假日记 / 强制态 / 字号（见 handleDevModeChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
         // 发布后补拉待办变迁（第三批体验检查第 1 项）：选中日有待办入队/落盘时刷新当日面板（表头“同步中”）。
@@ -711,9 +707,6 @@ class BearyTimelineViewController: UIViewController {
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self, name: .bearyDidBlockUser, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .bearyDidReportUser, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .bearyDidReportEntry, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)

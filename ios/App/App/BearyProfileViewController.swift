@@ -288,9 +288,6 @@ class BearyProfileViewController: UIViewController {
     }
 
 
-    /// 2026-12-06 本地优先收窄：拉黑已死，本回调不再触发，只留作容器接线口
-    /// （SceneDelegate.swift:3735、4568 仍赋值）；SceneDelegate 清理后可删。
-
     // MARK: - 小熊回应墙（emotes_total > 0 才显示）
 
 

@@ -734,13 +734,6 @@ extension BearyChromeViewController {
         // 本地免登（2026-12-07 Li 定）：搜索搜自己的本地日记，不登录也能用，
         // 顶栏搜索入口常显；authUnknown 守卫在上方已拦住未证实态，冷启动不闪隐。
         setTopButtonVisible(searchButton, visible: true)
-        if user == nil {
-            // 审计 P0-1：退出后清拉黑缓存（防漏到下个账号；下次登录时 refresh 重拉）。
-            BearyBlockedStore.clear()
-            return
-        }
-        // 审计 P0-1：登录后拉全量拉黑表，供详情/主页入口同步比对（点按路径不发网络）。
-        BearyBlockedStore.refresh()
     }
 
     @objc func didTapLogo() { showPage(.timeline) }
