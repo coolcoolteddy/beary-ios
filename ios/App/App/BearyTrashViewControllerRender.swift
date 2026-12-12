@@ -132,13 +132,7 @@ extension BearyTrashViewController {
             }
             listStack.insertArrangedSubview(rowView, at: index)
             if staggerEnabled {
-                let delay = min(Double(index) * 0.03, 0.24)
-                rowView.alpha = 0
-                rowView.transform = CGAffineTransform(translationX: 0, y: 6)
-                UIView.animate(withDuration: BearyMotion.normal, delay: delay, options: .curveEaseOut, animations: {
-                    rowView.alpha = 1
-                    rowView.transform = .identity
-                }, completion: nil)
+                BearyLoadingUX.staggerIn(rowView, delay: Double(index) * 0.03, yOffset: 6, allowUserInteraction: false)
             }
         }
     }
@@ -168,13 +162,7 @@ extension BearyTrashViewController {
             }
             listStack.addArrangedSubview(rowView)
             if staggerEnabled {
-                let delay = min(Double(index) * 0.03, 0.24)
-                rowView.alpha = 0
-                rowView.transform = CGAffineTransform(translationX: 0, y: 6)
-                UIView.animate(withDuration: BearyMotion.normal, delay: delay, options: .curveEaseOut, animations: {
-                    rowView.alpha = 1
-                    rowView.transform = .identity
-                }, completion: nil)
+                BearyLoadingUX.staggerIn(rowView, delay: Double(index) * 0.03, yOffset: 6, allowUserInteraction: false)
             }
         }
     }
@@ -342,14 +330,9 @@ extension BearyTrashViewController {
         return rowView
     }
 
-    /// 手势仲裁：只有左横滑才让行拖动手势接管；竖滑（|vy| ≥ |vx|）
-    /// 与右滑放行给 scrollView；滚动进行中（拖动/减速）不抢，
-    /// 避免手指刚松开滚势未消时误触一行把它拖偏。
+    /// 手势仲裁走 BearySwipeDrag 共享口径（与草稿箱同一份）。
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer is UIPanGestureRecognizer else { return true }
-        if scrollView.isDragging || scrollView.isDecelerating { return false }
-        let velocity = (gestureRecognizer as? UIPanGestureRecognizer)?.velocity(in: view) ?? .zero
-        return velocity.x < 0 && abs(velocity.x) > abs(velocity.y)
+        BearySwipeDrag.shouldBegin(gestureRecognizer, scrollView: scrollView, in: view)
     }
 
     @objc func trashCardDragged(_ sender: UIPanGestureRecognizer) {
@@ -367,17 +350,15 @@ extension BearyTrashViewController {
             // 不会闪回，手指接管后 transform 只由拖动写。
             rowView.layer.removeAllAnimations()
         case .changed:
-            let translation = sender.translation(in: view).x
-            let offset = max(-trashDragMaxOffset, min(0, translation))
+            let offset = BearySwipeDrag.clampedOffset(translationX: sender.translation(in: view).x)
             rowView.transform = CGAffineTransform(translationX: offset, y: 0)
         case .ended:
             trashDraggingRow = nil
             let offset = rowView.transform.tx
             // 未过阈值弹簧复位：松手速度归一化后传弹簧（松手速度 ÷ 回程
             // 距离），慢拖速度近 0 即约等于 0，快甩则带上真实松手速度（草稿箱同款）。
-            let distance = abs(offset)
-            let springVelocity = distance > 0 ? sender.velocity(in: view).x / distance : 0
-            if offset <= -trashDragMenuThreshold {
+            let springVelocity = BearySwipeDrag.springVelocity(offset: offset, velocityX: sender.velocity(in: view).x)
+            if offset <= -BearySwipeDrag.threshold {
                 resetTrashDragRow(rowView, initialSpringVelocity: springVelocity)
                 presentTrashActionMenu(identifier: identifier, rowView: rowView)
             } else {
@@ -401,15 +382,9 @@ extension BearyTrashViewController {
         }
     }
 
-    /// 拖动结束/取消后卡片归位：减动效直设，其余以弹簧弹回（只走 transform）。
+    /// 拖动结束/取消后卡片归位走 BearySwipeDrag.reset 共享口径。
     func resetTrashDragRow(_ rowView: UIView, initialSpringVelocity: CGFloat = 0) {
-        if UIAccessibility.isReduceMotionEnabled {
-            rowView.transform = .identity
-            return
-        }
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: initialSpringVelocity, options: .curveEaseOut, animations: {
-            rowView.transform = .identity
-        }, completion: nil)
+        BearySwipeDrag.reset(rowView, initialSpringVelocity: initialSpringVelocity)
     }
 
     /// 左滑菜单本体（原 trashCardSwiped 的弹菜单段原样抽出，触发方式

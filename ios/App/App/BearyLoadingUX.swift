@@ -596,19 +596,28 @@ enum BearyLoadingUX {
     /// 新内容入场：淡入 + 从下方 yOffset 处上移（transform + opacity）。
     /// delayStep 为每块错峰步进（首屏 60ms、分页 50ms）；减动效直接落终值。
     static func staggerIn(cells: [UIView], delayStep: TimeInterval, yOffset: CGFloat, duration: TimeInterval = BearyMotion.normal) {
+        for (order, cell) in cells.enumerated() {
+            staggerIn(cell, delay: Double(order) * delayStep, yOffset: yOffset, duration: duration, allowUserInteraction: true)
+        }
+    }
+
+    /// 单个新行错峰入场（批3 F组条79：搜索最近行/搜索结果/回收站/照片墙
+    /// 四个文件六个调用点手写收口到此）。delay 由调用方按各自序数算（步进 0.03、封顶
+    /// 0.24 在此统一封顶）；allowUserInteraction 显式传，迁移处保持原
+    /// 动画 options 不变（原四处均无此项，整表版有）。
+    static func staggerIn(_ cell: UIView, delay: TimeInterval, yOffset: CGFloat, duration: TimeInterval = BearyMotion.normal, allowUserInteraction: Bool) {
         guard BearyMotion.animated(true) else {
-            for cell in cells { cell.alpha = 1; cell.transform = .identity }
+            cell.alpha = 1
+            cell.transform = .identity
             return
         }
-        for (order, cell) in cells.enumerated() {
-            cell.alpha = 0
-            cell.transform = CGAffineTransform(translationX: 0, y: yOffset)
-            let delay = min(Double(order) * delayStep, 0.24)
-            UIView.animate(withDuration: duration, delay: delay, options: [.curveEaseOut, .allowUserInteraction], animations: {
-                cell.alpha = 1
-                cell.transform = .identity
-            }, completion: nil)
-        }
+        cell.alpha = 0
+        cell.transform = CGAffineTransform(translationX: 0, y: yOffset)
+        let options: UIView.AnimationOptions = allowUserInteraction ? [.curveEaseOut, .allowUserInteraction] : .curveEaseOut
+        UIView.animate(withDuration: duration, delay: min(delay, 0.24), options: options, animations: {
+            cell.alpha = 1
+            cell.transform = .identity
+        }, completion: nil)
     }
 
     /// 离屏 300px 预加载：把 indexPaths 里行顶已进入“可视底 + 300px”
@@ -640,5 +649,53 @@ enum BearyLoadingUX {
         } else {
             fallback()
         }
+    }
+}
+
+// MARK: - 左滑拖拽共享口径（批3 F组条91）
+
+/// 回收站 / 草稿箱左滑拖拽共用口径：阈值、最大偏移、手势仲裁、跟手
+/// 偏移、松手弹簧速度与复位只此一份；过阈值动作（出菜单 / 直接删）
+/// 仍由各页自己处理。
+enum BearySwipeDrag {
+    /// 松手触发动作的左滑距离。
+    static let threshold: CGFloat = 60
+    /// 手指跟手的最大左移量（再往左拖也不跟，防卡片被拖出屏）。
+    static let maxOffset: CGFloat = 140
+
+    /// 手势仲裁：只有左横滑才让卡片拖动手势接管；竖滑（|vy| ≥ |vx|）
+    /// 与右滑放行给滚动视图；滚动进行中（拖动/减速）不抢，避免手指刚
+    /// 松开滚势未消时误触一张卡把它拖偏。
+    static func shouldBegin(_ gestureRecognizer: UIGestureRecognizer, scrollView: UIScrollView, in view: UIView) -> Bool {
+        guard gestureRecognizer is UIPanGestureRecognizer else { return true }
+        if scrollView.isDragging || scrollView.isDecelerating { return false }
+        let velocity = (gestureRecognizer as? UIPanGestureRecognizer)?.velocity(in: view) ?? .zero
+        return velocity.x < 0 && abs(velocity.x) > abs(velocity.y)
+    }
+
+    /// 跟手偏移：只往左、封顶 maxOffset。
+    static func clampedOffset(translationX: CGFloat) -> CGFloat {
+        max(-maxOffset, min(0, translationX))
+    }
+
+    /// 松手弹簧初速：松手速度 ÷ 回程距离归一化；慢拖速度近 0 即约
+    /// 等于 0，快甩则带上真实松手速度。
+    static func springVelocity(offset: CGFloat, velocityX: CGFloat) -> CGFloat {
+        let distance = abs(offset)
+        return distance > 0 ? velocityX / distance : 0
+    }
+
+    /// 拖动结束/取消后卡片归位：减动效直设，其余以统一弹簧弹回
+    /// （只走 transform）。completion 在归位动画完成后调（减动效
+    /// 直接调），供拒删摇头等接在归位后。
+    static func reset(_ card: UIView, initialSpringVelocity: CGFloat = 0, completion: (() -> Void)? = nil) {
+        if UIAccessibility.isReduceMotionEnabled {
+            card.transform = .identity
+            completion?()
+            return
+        }
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: initialSpringVelocity, options: .curveEaseOut, animations: {
+            card.transform = .identity
+        }, completion: { _ in completion?() })
     }
 }

@@ -110,7 +110,7 @@ extension BearyDraftBoxViewController {
         undoWrap.isHidden = true
         undoWrap.translatesAutoresizingMaskIntoConstraints = false
         undoBar.backgroundColor = BearyColors.surface2
-        undoBar.layer.cornerRadius = 12 // beary-lint: allow
+        undoBar.layer.cornerRadius = BearyCorners.single
         undoBar.layer.masksToBounds = true
         undoBar.translatesAutoresizingMaskIntoConstraints = false
         undoLabel.text = "草稿已删除"

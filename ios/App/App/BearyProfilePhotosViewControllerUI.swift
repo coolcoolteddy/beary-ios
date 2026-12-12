@@ -24,12 +24,7 @@ extension BearyProfilePhotosViewController {
         var delay: TimeInterval = 0
         for path in newPaths {
             guard let cell = collectionView.cellForItem(at: path) else { continue }
-            cell.alpha = 0
-            cell.transform = CGAffineTransform(translationX: 0, y: 6)
-            UIView.animate(withDuration: BearyMotion.normal, delay: min(delay, 0.24), options: [.curveEaseOut], animations: {
-                cell.alpha = 1
-                cell.transform = .identity
-            })
+            BearyLoadingUX.staggerIn(cell, delay: delay, yOffset: 6, allowUserInteraction: false)
             delay += 0.03
         }
     }

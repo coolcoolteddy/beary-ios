@@ -391,22 +391,9 @@ extension BearyDraftBoxViewController {
         // 与发布失败重试钮同排），不再混在 meta 流 chip 里；样式与重试钮同款
         // （surface2 底 pill），操作与状态视觉区分。
         if hasUnrecoverableImage(for: draftValue) {
-            let lostButton = BearyHit44Button(type: .custom)
-            lostButton.setTitle("忽略丢失图片", for: .normal)
             // D-G13：网页 .df-chip.df-lost 为 faint 底 + 灰字 + 500 字重；
             // 原 App 红底红字 semibold 改齐。
-            lostButton.setTitleColor(BearyColors.gray, for: .normal)
-            lostButton.titleLabel?.font = BearyDynamicType.captionMediumFont()
-            lostButton.titleLabel?.adjustsFontForContentSizeCategory = true
-            lostButton.backgroundColor = BearyColors.surface2
-            lostButton.layer.cornerRadius = 999
-            lostButton.layer.masksToBounds = true
-            lostButton.contentEdgeInsets = UIEdgeInsets(top: 2.5, left: 9, bottom: 2.5, right: 9) // beary-lint: allow（草稿 pill 既定 2.5/9 内边距，与同行重试钮同款，无对应 BearySpace token）
-            lostButton.accessibilityLabel = "移除无法恢复的图片记录"
-            lostButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-            lostButton.addTarget(self, action: #selector(clearLostTapped(_:)), for: .touchUpInside)
-            lostButton.bearyAddPressFeedback()
-            lostButton.translatesAutoresizingMaskIntoConstraints = false
+            let lostButton = makeDraftPillButton(title: "忽略丢失图片", titleColor: BearyColors.gray, font: BearyDynamicType.captionMediumFont(), accessibilityLabel: "移除无法恢复的图片记录", action: #selector(clearLostTapped(_:)))
             statusRow.addArrangedSubview(lostButton)
             lostEntries.append(button: lostButton, value: draftValue)
         }
@@ -418,25 +405,11 @@ extension BearyDraftBoxViewController {
             statusLabel.text = failureMessage
             statusLabel.textColor = BearyColors.destructiveText
             statusLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-            let retryButton = BearyHit44Button(type: .custom)
-            retryButton.setTitle(draftValue.sourcePublished ? "只重试新篇" : "重试", for: .normal)
-            retryButton.setTitleColor(BearyColors.ink, for: .normal)
-            retryButton.titleLabel?.font = BearyDynamicType.captionSemiboldFont()
-            retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
-            retryButton.backgroundColor = BearyColors.surface2
-            retryButton.layer.cornerRadius = 999
-            retryButton.layer.masksToBounds = true
-            retryButton.contentEdgeInsets = UIEdgeInsets(top: 2.5, left: 9, bottom: 2.5, right: 9) // beary-lint: allow
-            retryButton.accessibilityLabel = draftValue.sourcePublished ? "只重试新篇，不再公开原日记" : "重试发布这篇草稿"
-            retryButton.setContentCompressionResistancePriority(.required, for: .horizontal)
             // 贴紧度 required（搜索 pill #1869 同款）：statusRow 是默认 .fill，
             // spacer 与钮贴紧度并列 250 时剩余宽度会被两者均分，pill 被拉宽；
             // 钮贴紧后剩余宽度全进 spacer，pill 只取内容宽。状态文案抗压仍
             // 是 defaultHigh（可截断），与本行不冲突。
-            retryButton.setContentHuggingPriority(.required, for: .horizontal)
-            retryButton.addTarget(self, action: #selector(retryPublishTapped(_:)), for: .touchUpInside)
-            retryButton.bearyAddPressFeedback()
-            retryButton.translatesAutoresizingMaskIntoConstraints = false
+            let retryButton = makeDraftPillButton(title: draftValue.sourcePublished ? "只重试新篇" : "重试", titleColor: BearyColors.ink, font: BearyDynamicType.captionSemiboldFont(), accessibilityLabel: draftValue.sourcePublished ? "只重试新篇，不再公开原日记" : "重试发布这篇草稿", action: #selector(retryPublishTapped(_:)), huggingRequired: true)
             statusRow.addArrangedSubview(retryButton)
             retryEntries.append(button: retryButton, value: draftValue)
         }
@@ -487,6 +460,31 @@ extension BearyDraftBoxViewController {
         }
         card.accessibilityLabel = nameParts.joined(separator: "，")
         return card
+    }
+
+    /// 草稿卡 pill 钮工厂（批3 F组条84）：「忽略丢失图片」与发布失败
+    /// 重试钮共用同一外壳（surface2 底、全圆角、2.5/9 内边距），只差
+    /// 标题/字色/字重与贴紧度；recipient chip 的外壳见 chipShell，
+    /// 内边距同为 2.5/9。
+    private func makeDraftPillButton(title: String, titleColor: UIColor, font: UIFont, accessibilityLabel: String, action: Selector, huggingRequired: Bool = false) -> BearyHit44Button {
+        let button = BearyHit44Button(type: .custom)
+        button.setTitle(title, for: .normal)
+        button.setTitleColor(titleColor, for: .normal)
+        button.titleLabel?.font = font
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.backgroundColor = BearyColors.surface2
+        button.layer.cornerRadius = 999
+        button.layer.masksToBounds = true
+        button.contentEdgeInsets = UIEdgeInsets(top: 2.5, left: 9, bottom: 2.5, right: 9) // beary-lint: allow（草稿 pill 既定 2.5/9 内边距，无对应 BearySpace token）
+        button.accessibilityLabel = accessibilityLabel
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        if huggingRequired {
+            button.setContentHuggingPriority(.required, for: .horizontal)
+        }
+        button.addTarget(self, action: action, for: .touchUpInside)
+        button.bearyAddPressFeedback()
+        button.translatesAutoresizingMaskIntoConstraints = false
+        return button
     }
 
     private func chipShell() -> UIView {

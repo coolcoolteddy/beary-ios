@@ -95,13 +95,7 @@ extension BearySearchViewController {
             // 首次出现（整区刚由隐藏变可见）时整块淡入已覆盖新行，此处直设终值，
             // 不叠加错峰；展开时整区已在屏上，新行才错峰滑入。
             if staggerEnabled && wasHidden == false {
-                let delay = min(Double(staggerIndex) * 0.03, 0.24)
-                button.alpha = 0
-                button.transform = CGAffineTransform(translationX: 0, y: 6)
-                UIView.animate(withDuration: BearyMotion.normal, delay: delay, options: .curveEaseOut, animations: {
-                    button.alpha = 1
-                    button.transform = .identity
-                }, completion: nil)
+                BearyLoadingUX.staggerIn(button, delay: Double(staggerIndex) * 0.03, yOffset: 6, allowUserInteraction: false)
             }
             staggerIndex += 1
         }
@@ -173,11 +167,22 @@ extension BearySearchViewController {
         return headerRow
     }
 
-    /// 最近搜索词条行（与展开/收起钮同款 44pt 行）。
+    /// 最近搜索词条行（与展开/收起钮同款 44pt 行，批3 F组条79 合一工厂）。
     func makeRecentTermButton(term: String) -> UIButton {
+        makeRecentRowButton(title: term, accessibilityLabel: "搜索" + term, action: #selector(recentSearchTapped(_:)))
+    }
+
+    /// 最近搜索展开/收起钮（与词条同款 44pt 行）。
+    func makeRecentExpandButton() -> UIButton {
+        let title = isRecentSearchesExpanded ? "收起最近搜索" : "展开最近搜索"
+        return makeRecentRowButton(title: title, accessibilityLabel: title, action: #selector(toggleRecentSearchesExpanded))
+    }
+
+    /// 最近搜索行工厂：词条与展开/收起钮共用同一外壳，只差标题与动作。
+    private func makeRecentRowButton(title: String, accessibilityLabel: String, action: Selector) -> UIButton {
         let button = UIButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.setTitle(term, for: .normal)
+        button.setTitle(title, for: .normal)
         button.setTitleColor(BearyColors.ink, for: .normal)
         button.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 15)) // beary-lint: allow
         button.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -187,30 +192,10 @@ extension BearySearchViewController {
         button.contentHorizontalAlignment = .left
         button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.wideHorizontalInset, bottom: 0, right: BearySpacing.wideHorizontalInset)
         button.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        button.accessibilityLabel = "搜索" + term
-        button.addTarget(self, action: #selector(recentSearchTapped(_:)), for: .touchUpInside)
+        button.accessibilityLabel = accessibilityLabel
+        button.addTarget(self, action: action, for: .touchUpInside)
         button.bearyAddPressFeedback()
         return button
-    }
-
-    /// 最近搜索展开/收起钮（与词条同款 44pt 行）。
-    func makeRecentExpandButton() -> UIButton {
-        let expandButton = UIButton(type: .custom)
-        expandButton.translatesAutoresizingMaskIntoConstraints = false
-        expandButton.setTitle(isRecentSearchesExpanded ? "收起最近搜索" : "展开最近搜索", for: .normal)
-        expandButton.setTitleColor(BearyColors.ink, for: .normal)
-        expandButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 15)) // beary-lint: allow
-        expandButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        expandButton.backgroundColor = BearyColors.surface2
-        expandButton.layer.cornerRadius = BearyCorners.single
-        expandButton.layer.masksToBounds = true
-        expandButton.contentHorizontalAlignment = .left
-        expandButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.wideHorizontalInset, bottom: 0, right: BearySpacing.wideHorizontalInset)
-        expandButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        expandButton.accessibilityLabel = isRecentSearchesExpanded ? "收起最近搜索" : "展开最近搜索"
-        expandButton.addTarget(self, action: #selector(toggleRecentSearchesExpanded), for: .touchUpInside)
-        expandButton.bearyAddPressFeedback()
-        return expandButton
     }
 
     /// R13 (c)：展开/收起最近搜索，只改展示，不改存储；复用已有行，只增删变化的词条，高度变化一次协调布局。
