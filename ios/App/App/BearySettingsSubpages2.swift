@@ -435,12 +435,10 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // 买完 Plus 返回即刷新（opt-B10）；到期则清存储值（opt-B12），
-        // 开关所见即所得、续费不自动复活。
-        if SessionManager.shared.isLoggedIn, BearyAppLockSettings.isMaskEnabled,
-           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            BearyAppLockSettings.setMaskEnabled(false)
-        }
+        // 买完 Plus 返回即刷新（opt-B10）。存量保留口径（阶段3对表第3项，
+        // 与 BearyAppLock.installShield 注释一致）：免费/到期进本页不清
+        // 存储值——显示态为开关值 && Plus（见 render），实际停遮由
+        // installShield 的门控负责；开通 Plus 后按原开关值自动恢复。
         render()
     }
 
@@ -458,10 +456,11 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
     }
 
     @objc private func maskSwitchChanged(_ sender: UISwitch) {
-        // 免费开遮罩撞门直跳 Plus 页，开关拨回关；关遮罩人人可关。
+        // 免费开遮罩撞门直跳 Plus 页，开关显示拨回关；存储值不清
+        // （存量保留口径，见 viewWillAppear），开通后自动恢复。
+        // 关遮罩人人可关（Plus 态下显示为开时拨关才写存储值）。
         if sender.isOn, !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
             sender.setOn(false, animated: true)
-            BearyAppLockSettings.setMaskEnabled(false)
             BearyPlusGate.presentPlusPage(from: self)
             return
         }

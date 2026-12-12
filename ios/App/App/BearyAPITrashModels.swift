@@ -101,7 +101,8 @@ struct TrashItem: Codable {
     }
 
     /// 本地构造（删帖进回收站桶）：id 即 entryIdentifier；deletedAt 为删除时刻毫秒，
-    /// daysLeft 按服务端 30 天保留口径；下次静默刷新用服务端值纠正残差。
+    /// daysLeft 为删帖进桶时的门控保留天数快照（免费 30／Plus 90，
+    /// 见 BearyPlusGate.trashRetentionDays）；下次静默刷新用服务端值纠正残差。
     /// title / imageKeys / visibility 由调用方从原 Entry 透传（R16-3：此前
     /// memberwise init 不接收这三个字段，本地删帖进桶的条目从一开始就丢了
     /// 标题与图片数，离线重读后 trashSummary 只能回落到正文/“无文字”）。

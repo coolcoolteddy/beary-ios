@@ -1955,6 +1955,32 @@ enum BearyTrashSyncStore {
         return publishTrashFileAtomically(accountId: accountId, items: items)
     }
 
+    /// 本地过期清理（Plus 阶段3对表第7项）：回收站保留期免费 30 天、
+    /// Plus 90 天（天数由调用方按 BearyPlusGate 门控传入，本文件不依赖
+    /// SessionManager/门控以便编进单测 target）。只清本地桶里已超保留期
+    /// 的条目：deletedAt 缺失的条目无过期证据、保留不动；deviceOnlyOnly
+    /// 为 true 时只清只留本机条目（登录桶的服务端条目真删归服务端，
+    /// 本地清理不动，免得静默刷新把服务端仍保留的条目捞回造成闪烁）；
+    /// 游客桶传 false（本地即权威，整桶按保留期清）。到期界与倒计时
+    /// 显示同口径：nowMs >= deletedAt + 保留天数即过期（还剩 0 天）。
+    /// 返回清理后的整桶（无桶回 nil，与 loadAll 同口径）；无过期条目
+    /// 不写盘；写盘失败回原桶（不谎报已清，下次加载重试）。
+    /// 不走 saveAll——它会把只留本机条目从旧盘并回，过期条目清不掉。
+    static func purgeExpiredLocalItems(accountId: Int, retentionDays: Int, deviceOnlyOnly: Bool, nowMs: Int) -> [TrashItem]? {
+        trashFileLock.lock()
+        defer { trashFileLock.unlock() }
+        guard let items = loadAll(accountId: accountId) else { return nil }
+        let retentionMs = retentionDays * 24 * 3600 * 1000
+        let kept = items.filter { item in
+            if deviceOnlyOnly && !item.isDeviceOnly { return true }
+            guard let deletedAt = item.deletedAt else { return true }
+            return nowMs < deletedAt + retentionMs
+        }
+        guard kept.count != items.count else { return items }
+        noteTrashWrite()
+        return publishTrashFileAtomically(accountId: accountId, items: kept) ? kept : items
+    }
+
     /// 删帖进桶：新删的 deletedAt 最大，按服务端序插到头部。
     /// 桶不存在时不建半截桶（进回收站页走网络首拉，登录同步会建整桶）；下次静默刷新用服务端值纠正残差。
     /// 返回值：true = 桶状态已正确（无桶可写时同样 true，不是失败）；false = 应写未写成。
@@ -1967,8 +1993,10 @@ enum BearyTrashSyncStore {
     /// forceLocalSnapshot：游客篇服务端无此 id，完整 Entry 快照随条
     /// 进桶，恢复走本地还原（不标 deviceOnly，免得登录合并时被
     /// 当只留本机篇排除在外）。
+    /// retentionDays：门控保留天数（免费 30／Plus 90），由调用方按
+    /// BearyPlusGate.trashRetentionDays 传入作 daysLeft 快照，不再写死 30。
     @discardableResult
-    static func prependDeleted(accountId: Int, entry: Entry, createBucketIfMissing: Bool = false, forceLocalSnapshot: Bool = false) -> Bool {
+    static func prependDeleted(accountId: Int, entry: Entry, retentionDays: Int, createBucketIfMissing: Bool = false, forceLocalSnapshot: Bool = false) -> Bool {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         guard let entryId = entry.id else { return true }
@@ -1986,7 +2014,7 @@ enum BearyTrashSyncStore {
             ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: [entryId]))?
             .first(where: { $0.id == entryId })
         let deviceOnly = entry.isDeviceOnly || (stored?.isDeviceOnly ?? false)
-        let item = TrashItem(id: entryId, content: entry.content, createdAt: entry.createdAt, publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: 30, published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility, title: entry.title, imageKeys: entry.images, tzName: entry.tzName, isVaulted: entry.isArchived || (stored?.isArchived ?? false), isFaceLocked: entry.isFaceLocked || (stored?.isFaceLocked ?? false), isDeviceOnly: deviceOnly, entrySnapshot: (deviceOnly || forceLocalSnapshot) ? (stored ?? entry) : nil)
+        let item = TrashItem(id: entryId, content: entry.content, createdAt: entry.createdAt, publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: retentionDays, published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility, title: entry.title, imageKeys: entry.images, tzName: entry.tzName, isVaulted: entry.isArchived || (stored?.isArchived ?? false), isFaceLocked: entry.isFaceLocked || (stored?.isFaceLocked ?? false), isDeviceOnly: deviceOnly, entrySnapshot: (deviceOnly || forceLocalSnapshot) ? (stored ?? entry) : nil)
         items.insert(item, at: 0)
         noteTrashWrite()
         return publishTrashFileAtomically(accountId: accountId, items: items)

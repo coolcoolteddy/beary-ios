@@ -349,12 +349,28 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         }
         let key = tag.lowercased()
         // 标签免费最多 10 个（2026-12-11 Li 定）：只拦新建第 11 个，
-        // 已有标签照常选/取消，存量超额不删。
-        let isNewTag = !myTags.contains { $0.tag.lowercased() == key }
-        if isNewTag, myTags.count >= BearyPlusGate.freeTagLimit,
-           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            BearyPlusGate.presentPlusPage(from: self)
-            return
+        // 已有标签照常选/取消，存量超额不删。计数口径（阶段3对表第6项）：
+        // 本地全量日记标签并集 ∪ 服务端历史 ∪ 本次会话新建/已选——
+        // 游客无服务端历史、本地未同步/只留本机篇的标签、服务端回包前
+        // 新建的标签都计入，不给绕过；本地计数先行判定，不等回包、不转圈。
+        // 本地全量走 BearyDiaryBookStore.localEntries（现成数据源，含暗格/
+        // 上锁篇——只数个数、不露标签名）；不用 tagStats 的可见口径，
+        // 那会把暗格/上锁篇的标签漏出计数。
+        if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+            var knownKeys = Set<String>()
+            for entry in BearyDiaryBookStore.localEntries(accountId: accountId) {
+                for entryTag in entry.tags ?? [] {
+                    let entryKey = entryTag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if !entryKey.isEmpty { knownKeys.insert(entryKey) }
+                }
+            }
+            for known in myTags { knownKeys.insert(known.tag.lowercased()) }
+            knownKeys.formUnion(selectedKeys)
+            if !knownKeys.contains(key), knownKeys.count >= BearyPlusGate.freeTagLimit {
+                BearyPlusGate.presentPlusPage(from: self)
+                return
+            }
         }
         if !selectedKeys.contains(key) {
             selectedKeys.insert(key)

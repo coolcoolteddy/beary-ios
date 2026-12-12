@@ -975,7 +975,7 @@ final class BearyTrashRoundtripTests: XCTestCase {
         let oldItem = TrashItem(id: "b_old", content: "旧篇", createdAt: 1761000000000, publishAt: nil, deletedAt: 1761000001000, daysLeft: 29, published: nil, visibility: "private", title: "旧标题", imageKeys: ["k0"])
         XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: uid, items: [oldItem]), "seed bucket")
         let entry = try bearyTestEntry(id: "b_pre1", createdAt: 1761000000000, title: "待删标题", images: ["k1", "k2"], visibility: "friends")
-        BearyTrashSyncStore.prependDeleted(accountId: uid, entry: entry)
+        BearyTrashSyncStore.prependDeleted(accountId: uid, entry: entry, retentionDays: 30)
         let items = try XCTUnwrap(BearyTrashSyncStore.loadAll(accountId: uid))
         XCTAssertEqual(items.count, 2)
         XCTAssertEqual(items.first?.id, "b_pre1")
@@ -985,6 +985,34 @@ final class BearyTrashRoundtripTests: XCTestCase {
         XCTAssertEqual(items.first?.daysLeft, 30)
         XCTAssertNotNil(items.first?.deletedAt)
         XCTAssertEqual(items.last?.id, "b_old")
+    }
+
+    func testPurgeExpiredLocalItems() throws {
+        // 本地过期清理：超保留期清、未超留、deletedAt 缺失留；
+        // deviceOnlyOnly 时服务端条目不动（登录桶口径）。
+        let uid = 987013
+        let dir = try XCTUnwrap(BearyTrashSyncStore.accountDir(accountId: uid))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try? FileManager.default.removeItem(at: dir)
+        let nowMs = 1762000000000
+        let dayMs = 24 * 3600 * 1000
+        let expiredGuest = TrashItem(id: "b_exp", content: "expired", createdAt: nil, publishAt: nil, deletedAt: nowMs - 31 * dayMs, daysLeft: 0)
+        let fresh = TrashItem(id: "b_fresh", content: "fresh", createdAt: nil, publishAt: nil, deletedAt: nowMs - 29 * dayMs, daysLeft: 1)
+        let noDeletedAt = TrashItem(id: "b_nodate", content: "nodate", createdAt: nil, publishAt: nil, deletedAt: nil, daysLeft: nil)
+        let expiredServer = TrashItem(id: "b_srv", content: "server", createdAt: nil, publishAt: nil, deletedAt: nowMs - 31 * dayMs, daysLeft: 0)
+        let expiredDeviceOnly = TrashItem(id: "b_dev", content: "device", createdAt: nil, publishAt: nil, deletedAt: nowMs - 31 * dayMs, daysLeft: 0, isDeviceOnly: true)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: uid, items: [expiredGuest, fresh, noDeletedAt, expiredServer, expiredDeviceOnly]), "seed bucket")
+        // 登录桶口径：只清只留本机过期条目，服务端过期条目留待服务端真删。
+        let keptLogin = try XCTUnwrap(BearyTrashSyncStore.purgeExpiredLocalItems(accountId: uid, retentionDays: 30, deviceOnlyOnly: true, nowMs: nowMs))
+        XCTAssertEqual(Set(keptLogin.map { $0.id }), ["b_exp", "b_fresh", "b_nodate", "b_srv"])
+        // 游客桶口径：整桶按 30 天清；90 天保留期下 31 天前的条目不清。
+        let keptPlus = try XCTUnwrap(BearyTrashSyncStore.purgeExpiredLocalItems(accountId: uid, retentionDays: 90, deviceOnlyOnly: false, nowMs: nowMs))
+        XCTAssertEqual(Set(keptPlus.map { $0.id }), ["b_exp", "b_fresh", "b_nodate", "b_srv"])
+        let keptGuest = try XCTUnwrap(BearyTrashSyncStore.purgeExpiredLocalItems(accountId: uid, retentionDays: 30, deviceOnlyOnly: false, nowMs: nowMs))
+        XCTAssertEqual(Set(keptGuest.map { $0.id }), ["b_fresh", "b_nodate"])
+        // 落盘已清（重读一致），无桶回 nil。
+        XCTAssertEqual(Set((BearyTrashSyncStore.loadAll(accountId: uid) ?? []).map { $0.id }), ["b_fresh", "b_nodate"])
+        XCTAssertNil(BearyTrashSyncStore.purgeExpiredLocalItems(accountId: 987014, retentionDays: 30, deviceOnlyOnly: false, nowMs: nowMs))
     }
 }
 
