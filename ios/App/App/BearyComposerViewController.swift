@@ -913,15 +913,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let titleLabel = UILabel()
     /// 顶栏主标题垂直居中约束。
     var titleLabelCenterYConstraint: NSLayoutConstraint?
-    // 109：发布 pill 改 BearyHit44Button——视觉高仍钉死 36、圆角 18 与文案不动，
-    // 仅 point(inside:) 把热区扩到 44（同栏其余三钮均为 44；此前普通钮高 36，
-    // 上下各缺 4pt 可点区）。不要把视觉高改成 44。
-    // 2026-12-10 Li 定：发布钮改液态玻璃胶囊——改 BearyGlassButton（顶栏登录 pill
-    // 同配方，顶栏内按钮在玻璃口径内；视觉高 36、圆角 18、热区 44、图标与文案位置都不动）。
-    let publishButton = BearyGlassButton(type: .system)
-    /// 当前发布钮玻璃 tint 是否为墨色（亮起态）；中性（禁用态）为 false。
-    /// refreshPublishAppearance 只在启用态变化时重建玻璃（见该函数注释）。
-    var publishGlassInkApplied = false
+    // 2026-12-12 Li 定：保存钮改纯文字「保存」橙色加粗（去纸飞机图标、
+    // 去玻璃胶囊，预览批准）；BearyHit44Button 把热区扩到 44。
+    let publishButton = BearyHit44Button(type: .system)
     let publishRingView = UIImageView()
     let topSeparator = UIView()
     let scrollView = UIScrollView()
