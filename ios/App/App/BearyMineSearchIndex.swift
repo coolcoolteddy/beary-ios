@@ -47,7 +47,8 @@ final class BearyMineSearchIndex {
     }
 
     /// 搜本人日记（标题＋正文），按 created_at DESC、id DESC 返回（与服务端序一致）。
-    /// 同步调用，调用方须在后台队列调。未登录、FTS 不可用时返回空结果。
+    /// 同步调用，调用方须在后台队列调。未登录搜游客/本地桶（-1），
+    /// FTS 不可用时返回空结果。
     /// 三态：完整归档正常搜；部分归档（标记在且账号相符、但全量读盘失败
     /// 且至少一日可读）只搜可读日，partialArchive 置 true；无标记／账号
     /// 不符／无可读日时返回空结果（fail-closed，调用方用服务端兜底）。
@@ -60,7 +61,9 @@ final class BearyMineSearchIndex {
     }
 
     private func searchMineLocked(query: String, offset: Int) -> (entries: [Entry], partialArchive: Bool) {
-        guard let accountId = SessionManager.shared.currentUser?.id else { return ([], false) }
+        // 游客搜本地桶（与合集/记忆读 -1 桶同口径）；退出登录后
+        // currentUser 为 nil 同样落 -1，不会串到上一账号的索引文件。
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         guard let phrase = ftsPhraseQuery(query) else { return ([], false) }
         guard openIfNeeded(accountId: accountId) else { return ([], false) }
         // 修订号快查：无标记／账号不符时返回空结果（调用方用服务端兜底）；

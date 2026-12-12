@@ -104,6 +104,11 @@ enum BearySyncStateStore {
 enum BearyEntrySyncStore {
     static let directoryPrefix = "beary_entry_sync"
 
+    /// 游客/本地桶账号号，与 SessionManager.localAccountId 同值（本文件
+    /// 故意不依赖 SessionManager 以便编进单测 target，改一处须改另一处）。
+    /// 本地桶没有服务端同步轮次，完整性标记由 saveDay 自行维护（见下）。
+    static let localBucketAccountId = -1
+
     /// 复用 coder（B-P1-4）：plain（默认）共享实例——旧版落盘与单测 legacy JSON
     /// 均为驼峰键，不可经 snake coder 重写（snake 口径已走 BearyJSON）；
     /// 锁只包住编解码调用本身，不跨 IO。
@@ -359,8 +364,17 @@ enum BearyEntrySyncStore {
         guard let roundTripped = loadDay(accountId: accountId, dayKey: dayKey),
               roundTripped.map({ $0.id }) == resolved.map({ $0.id }) else { return false }
         // 完整性标记计数随该日新旧篇数差维护（无标记时不建标记）。
+        // 例外：游客/本地桶没有同步轮次来写标记，无标记时读侧
+        // （loadAllEntries/loadReadableEntries）恒 nil，本地日记在合集/
+        // 记忆/搜索里全看不到——本地桶每次写盘成功后全量重扫对齐标记
+        // （存量数据下一次任意 saveDay 即恢复可读；不走增量计数，免
+        // 跨日重复 id 等情形下计数漂移后无人重写），口径见 heal 函数。
         let delta = entries.count - oldCount
-        if delta != 0 { adjustCompletionCount(accountId: accountId, delta: delta) }
+        if accountId == localBucketAccountId {
+            healLocalBucketCompletion(accountId: accountId)
+        } else if delta != 0 {
+            adjustCompletionCount(accountId: accountId, delta: delta)
+        }
         // 活盘内容变了：记一次修订号（搜索侧按修订号快查，免全量读盘）。
         bumpRevision(accountId: accountId)
         return true
@@ -512,6 +526,28 @@ enum BearyEntrySyncStore {
         } catch {
             NSLog("[BearyEntrySync] adjustCompletionCount write failed: accountId=%d error=%@", accountId, String(describing: error))
         }
+    }
+
+    /// 游客/本地桶完整性标记自愈：本地桶的全部内容就是本机写进去的
+    /// 日文件，没有「同步没跑完的半截盘」一说——全部日文件可读时，
+    /// 按 loadAllEntries 同口径（按 id 去重、nil id 全计）算总数写标记；
+    /// 任一日不可读则不建标记（fail-closed，下次 saveDay 再试），
+    /// 不把坏盘误认完整。saveDay/finalizeDay 空日删/cleanup 写盘成功后调。
+    private static func healLocalBucketCompletion(accountId: Int) {
+        guard let dir = accountDir(accountId: accountId) else { return }
+        var seenIds = Set<String>()
+        var total = 0
+        for dayKey in dayKeys(in: dir) {
+            guard let entries = loadDay(accountId: accountId, dayKey: dayKey) else { return }
+            for entry in entries {
+                if let id = entry.id {
+                    if seenIds.contains(id) { continue }
+                    seenIds.insert(id)
+                }
+                total += 1
+            }
+        }
+        _ = writeCompletion(accountId: accountId, entryCount: total)
     }
 
     // MARK: - 归档修订号（搜索增量更新的快查门）
@@ -757,6 +793,11 @@ enum BearyEntrySyncStore {
                 do { try FileManager.default.removeItem(at: url) } catch { return false }
                 // 空日文件删了：活盘内容变了，记一次修订号。
                 bumpRevision(accountId: accountId)
+                // 本地桶标记靠全量重扫对齐（见 saveDay），删文件不走
+                // saveDay，这里补一次，免标记计数偏大。
+                if accountId == localBucketAccountId {
+                    healLocalBucketCompletion(accountId: accountId)
+                }
             }
             return true
         }
@@ -790,7 +831,12 @@ enum BearyEntrySyncStore {
             } catch { ok = false }
         }
         // 清掉旧日文件即活盘内容变了，记一次修订号（一次清理只记一次）。
-        if removedAny { bumpRevision(accountId: accountId) }
+        if removedAny {
+            bumpRevision(accountId: accountId)
+            if accountId == localBucketAccountId {
+                healLocalBucketCompletion(accountId: accountId)
+            }
+        }
         return ok
     }
 
