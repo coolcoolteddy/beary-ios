@@ -559,6 +559,13 @@ extension BearyDiaryBookEditViewController: UICollectionViewDataSource, UICollec
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         switch coverChoices[indexPath.item] {
         case .theme(let theme):
+            // 高级封面（景深主题）Plus 专属，免费默认 1 款（none）；
+            // 存量本已用的主题不回退、仍可重选，只拦新换高级封面。
+            if theme != .none, editingBook?.coverTheme != theme.rawValue,
+               !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+                BearyPlusGate.presentPlusPage(from: self)
+                return
+            }
             selectedTheme = theme
             selectedChoice = .theme(theme)
             pendingCoverImage = nil

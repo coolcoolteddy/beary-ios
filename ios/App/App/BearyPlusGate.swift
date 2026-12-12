@@ -27,7 +27,7 @@ enum BearyPlusGate {
     /// 开（true）时各展示面（皇冠、设置 Plus 入口、首页礼物钮、Plus 页入口、
     /// Plus 角标／文案、付费提示）在调用处读本开关隐藏。功能门是否放行另由
     /// `openAllFeaturesForLaunch` 定（见下）。
-    static let hidePlusForLaunch = true
+    static let hidePlusForLaunch = false
 
     /// 1.0 功能全开（2026-12-10 Li 定：先让大家用，不管 Plus；测试过的人
     /// 后续送会员）。开（true）时 `canUsePlusFeature` 一律回 true——原图
@@ -35,7 +35,7 @@ enum BearyPlusGate {
     /// 展示面（皇冠、设置 Plus 入口、Plus 页），不跟着打开。
     /// 恢复方法：收 Plus 时只改这一处为 false，门恢复真实 Plus 判断；
     /// 各调用点传入 `requirePlus` 的 fallback 自动生效，不用改调用点。
-    static let openAllFeaturesForLaunch = true
+    static let openAllFeaturesForLaunch = false
 
     /// 测试版判定：Info.plist 的 BearyDistributionChannel 为 "appstore" 即商店版，其余
     /// （beta／缺失）即测试版（TF）。商店版打包时把该值改成 "appstore"。
@@ -76,6 +76,33 @@ enum BearyPlusGate {
     static func canUsePlusFeature(user: MeUser?) -> Bool {
         if openAllFeaturesForLaunch { return true }
         return isRealPlus(user: user)
+    }
+
+    /// 免费档上限（2026-12-11 Li 定版 12 项）：标签 10 个、日记本默认本外
+    /// 1 本、单份附件 10MB、回收站 30 天（Plus 90 天）。超额只冻结新增，
+    /// 存量不删、不改（到期降级同口径）。
+    static let freeTagLimit = 10
+    static let freeDiaryBookLimit = 1
+    static let freeAttachmentMaxBytes: Int64 = 10 * 1024 * 1024
+    static let freeTrashRetentionDays = 30
+    static let plusTrashRetentionDays = 90
+
+    /// 撞门直跳 Plus 页（2026-12-11 Li 定）：各门 fallback 统一走这里。
+    static func presentPlusPage(from presenter: UIViewController) {
+        guard presenter.presentedViewController == nil else { return }
+        let page = BearyPlusPageViewController(isPlus: isRealPlus(user: SessionManager.shared.currentUser))
+        if presenter.traitCollection.horizontalSizeClass == .compact {
+            page.modalPresentationStyle = .fullScreen
+            let edgeDismiss = BearyEdgeDismissController()
+            edgeDismiss.attach(to: page)
+            page.transitioningDelegate = edgeDismiss
+            presenter.present(page, animated: BearyMotion.animated(true)) {
+                // 过渡代理弱引用：呈现完成后由页面自身强持有，避免中途释放。
+                page.plusGateEdgeDismiss = edgeDismiss
+            }
+            return
+        }
+        presenter.present(page, animated: BearyMotion.animated(true))
     }
 
     /// 被锁住的 Plus 功能点按反馈文案（2026-12-06 06:31 Li 定版）：

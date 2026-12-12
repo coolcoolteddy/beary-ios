@@ -222,6 +222,13 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         // 回滚留旧值：previousStarred 在内存里现成。按钮在途不再禁用（禁用会把
         // 刚翻过去的星标压暗），二次点按由 starRequestInFlight 挡住。
         let previousStarred = snapshot.isStarred
+        // 快照星标长期保留是 Plus 权益：免费不能新加星标；已有星标
+        // 可取消，存量星标不自动摘。
+        if !previousStarred,
+           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            BearyPlusGate.presentPlusPage(from: self)
+            return
+        }
         let targetStarred = !previousStarred
         starRequestInFlight = true
         snapshot.starred = targetStarred ? 1 : 0

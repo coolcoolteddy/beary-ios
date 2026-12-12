@@ -24,6 +24,8 @@ final class BearyPlusPageViewController: UIViewController {
     /// （transitioningDelegate 弱引用；全页视差过渡，2026-11-30 Li 定
     /// 所有页都这样改，此前两处是 fadeRise、无左边缘右滑）。
     private var subpageEdgeDismiss: BearyEdgeDismissController?
+    /// 撞门直跳时过渡代理的强持有（BearyPlusGate.presentPlusPage 注入）。
+    var plusGateEdgeDismiss: BearyEdgeDismissController?
     /// A2：设置页的 Plus 共享加载结果（同会话在途结果共用）。截图版
     /// 去掉了来源明细区，本页不再使用它；参数保留，只为调用方签名不变。
     private var sharedLoad: BearySharedLoad<BearyPlusDetailResponse>?

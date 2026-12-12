@@ -379,6 +379,15 @@ final class BearyYearReviewFancyViewController: UIViewController {
         contentStack.addArrangedSubview(spacer(height: 48))
         addedSection = false
 
+        // 年度回顾简版免费、完整版 Plus（2026-12-11 Li 定，覆盖
+        // 2026-12-10 拆门）：免费只看基础段，分界线下换 Plus 入口，
+        // 完整版十节不渲染。
+        if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            addSection(buildPlusFullReviewSection())
+            contentStack.addArrangedSubview(spacer(height: 56))
+            return
+        }
+
         addSection(buildHourSection(data: data))
         addSection(buildYearSection(data: data))
         addSection(buildRhythmSection(data: data))
@@ -427,6 +436,23 @@ final class BearyYearReviewFancyViewController: UIViewController {
         contentStack.addArrangedSubview(spacer(height: 12))
         contentStack.addArrangedSubview(ending)
         contentStack.addArrangedSubview(spacer(height: 56))
+    }
+
+    /// 免费档完整版入口：点按直跳 Plus 页。
+    private func buildPlusFullReviewSection() -> UIView {
+        let button = UIButton(type: .custom)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.setTitle(NSLocalizedString("plus.gate.full_review", comment: ""), for: .normal)
+        button.setTitleColor(BearyColors.ink, for: .normal)
+        button.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.addTarget(self, action: #selector(openPlusForFullReview), for: .touchUpInside)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        return button
+    }
+
+    @objc private func openPlusForFullReview() {
+        BearyPlusGate.presentPlusPage(from: self)
     }
 
     /// 词汇指纹到达后填三处词相关部件并展开；切年后代次已变，过期回调直接丢弃。

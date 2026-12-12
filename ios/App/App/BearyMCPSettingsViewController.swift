@@ -180,6 +180,12 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     /// 建好后当页展示只出现一次的完整 key。
     @objc private func createTapped() {
         guard !isCreatingKey else { return }
+        // MCP 建 key 是 Plus 权益：免费撞门直跳 Plus 页；存量 key
+        // 列表/作废照常（调用侧权益校验在服务端）。
+        guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
+            BearyPlusGate.presentPlusPage(from: self)
+            return
+        }
         let alert = UIAlertController(title: NSLocalizedString("settings.security.mcp_create", comment: ""), message: nil, preferredStyle: .alert)
         alert.addTextField { textField in
             textField.text = NSLocalizedString("settings.security.mcp_default_name", comment: "")

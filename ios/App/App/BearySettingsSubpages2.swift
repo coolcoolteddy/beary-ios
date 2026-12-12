@@ -557,12 +557,18 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        let (maskRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.mask_title", comment: ""), detail: nil, isOn: BearyAppLockSettings.isMaskEnabled, target: self, action: #selector(maskSwitchChanged(_:)))
+        let (maskRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.mask_title", comment: ""), detail: nil, isOn: BearyAppLockSettings.isMaskEnabled && BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser), target: self, action: #selector(maskSwitchChanged(_:)))
         let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: nil, isOn: BearyAutoFetch.isLocationEnabled, target: self, action: #selector(autoLocationSwitchChanged(_:)))
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow]))
     }
 
     @objc private func maskSwitchChanged(_ sender: UISwitch) {
+        // 免费开遮罩撞门直跳 Plus 页，开关拨回关；关遮罩人人可关。
+        if sender.isOn, !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            sender.setOn(false, animated: true)
+            BearyPlusGate.presentPlusPage(from: self)
+            return
+        }
         BearyAppLockSettings.setMaskEnabled(sender.isOn)
     }
 
