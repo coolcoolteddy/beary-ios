@@ -1613,6 +1613,12 @@ final class BearyGuestPublishPolicyTests: XCTestCase {
         XCTAssertTrue(BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: false, localBucket: true))
         XCTAssertTrue(BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: true, localBucket: true))
         XCTAssertFalse(BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: false, localBucket: false))
+        // 待同步（片3）：只有登录态非只留本机且无同步路才成立；
+        // 只留本机／游客桶／有路任一成立都不算待同步。
+        XCTAssertTrue(BearyGuestPublishPolicy.usesPendingSyncPublish(deviceOnly: false, localBucket: false, hasTransport: false))
+        XCTAssertFalse(BearyGuestPublishPolicy.usesPendingSyncPublish(deviceOnly: false, localBucket: false, hasTransport: true))
+        XCTAssertFalse(BearyGuestPublishPolicy.usesPendingSyncPublish(deviceOnly: true, localBucket: false, hasTransport: false))
+        XCTAssertFalse(BearyGuestPublishPolicy.usesPendingSyncPublish(deviceOnly: false, localBucket: true, hasTransport: false))
     }
 
     func testEntryFieldsGuestNotMarkedDeviceOnly() {
