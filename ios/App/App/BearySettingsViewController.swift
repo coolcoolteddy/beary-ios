@@ -129,7 +129,7 @@ final class BearySettingsViewController: UIViewController {
     // 点按不动仍走 touchUpInside。
     let scrollView = BearyCancellableScrollView()
     let contentStack = UIStackView()
-    let closeButton = BearyHit44Button(type: .system)
+    let closeButton = BearyGlassButton.navCircle(type: .system)
     let titleLabel = UILabel()
     let loadingView = BearyRefreshIconView()
     // C5：主失败态走统一 BearyStateView（旧 failureWrap/failureLabel/文字重试钮退役；

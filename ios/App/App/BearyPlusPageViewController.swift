@@ -219,9 +219,9 @@ final class BearyPlusPageViewController: UIViewController {
     private func buildTopRow() {
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
-        let close = UIButton(type: .custom)
+        // 关闭玻璃圆（2026-12-11 Li 定）：整页任务页叉在右上，恢复购买挪左上。
+        let close = BearyGlassButton.navCircle(type: .custom)
         close.translatesAutoresizingMaskIntoConstraints = false
-        close.backgroundColor = BearyColors.surface1
         close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
         close.tintColor = BearyColors.ink
         close.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
@@ -239,11 +239,11 @@ final class BearyPlusPageViewController: UIViewController {
         wrap.addSubview(restore)
         NSLayoutConstraint.activate([
             wrap.heightAnchor.constraint(equalToConstant: 44),
-            close.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
+            close.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             close.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             close.widthAnchor.constraint(equalToConstant: 44),
             close.heightAnchor.constraint(equalToConstant: 44),
-            restore.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
+            restore.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             restore.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             restore.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])

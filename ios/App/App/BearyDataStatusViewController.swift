@@ -14,7 +14,7 @@ import UIKit
 /// 页脚一句定范围：“已同步”指日记与回收站已在所列时间同步完成，
 /// 不包括草稿。
 final class BearyDataStatusViewController: UIViewController {
-    private let closeButton = BearyHit44Button(type: .system)
+    private let closeButton = BearyGlassButton.navCircle(type: .system)
     private let titleLabel = UILabel()
     private let scrollView = UIScrollView()
     private let retryButton = BearyHit44Button(type: .system)
@@ -140,8 +140,10 @@ final class BearyDataStatusViewController: UIViewController {
             closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
             titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
-            closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
+            closeButton.widthAnchor.constraint(equalToConstant: 44),
+            closeButton.heightAnchor.constraint(equalToConstant: 44),
+            closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 0),
+            closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: 0),
             titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
             titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
             scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),

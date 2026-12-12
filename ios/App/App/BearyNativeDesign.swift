@@ -432,6 +432,9 @@ enum BearySheetDrag {
 /// 底部弹窗要不带颜色的液态玻璃效果，覆盖本条对弹窗的限制；2026-11-27 修：
 /// 弹窗背板改走 .systemUltraThinMaterial（无色、无亮面），盖住系统液态玻璃
 /// 自带的颜色与上下亮边，见 BearySystemSheet.installGlassBackdrop）。
+/// 返回／关闭玻璃圆（Li 2026-12-11 定）：全屏／子页左上返回箭头、整页
+/// 任务页右上关闭叉统一 BearyGlassButton.navCircle——系统默认 regular
+/// 玻璃、无 tint、interactive 按压形变；底部弹窗无关闭钮、根页无钮。
 /// 其余窗口 / 弹窗 / Toast / 浮动按钮
 /// 一律不用系统材质，改走实色底（见各调用点注释）。
 /// 注意：本令推翻 Li 2026-10-26“所有窗口弹窗与全 App 按钮都用官方玻璃”
@@ -445,7 +448,7 @@ enum BearySheetDrag {
 /// 用本配方中性玻璃（顶栏同款）；2026-11-25 起该口径扩至全部底部弹窗。
 /// 不要把底部弹窗的玻璃“统一”回实色底，其余窗口/弹窗仍走实色底。
 enum BearyGlass {
-    static func effectView(tint: UIColor? = nil) -> UIVisualEffectView {
+    static func effectView(tint: UIColor? = nil, interactive: Bool = false) -> UIVisualEffectView {
         // M1+M8 减弱透明度：回退实色——有 tint 时取 tint 的不透明版
         //（栏＝实色 bg＝surface0；登录 pill＝实色 ink），无 tint 时取 surface1；
         // UIVisualEffectView(effect: nil) 只剩 contentView 实色底，不再模糊。
@@ -463,6 +466,7 @@ enum BearyGlass {
         if #available(iOS 26.0, *) {
             let effect = UIGlassEffect()
             effect.tintColor = tint
+            effect.isInteractive = interactive
             view = UIVisualEffectView(effect: effect)
         } else {
             view = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
@@ -574,9 +578,11 @@ final class BearyProgressiveBlurView: UIView {
 /// 点亮色、描边、边框等上层样式一律不动。圆角取半高（44×44 图标钮为圆、宽钮为 pill 形，与预览一致）。
 /// 玻璃视图插在 index 0，位于 imageView/titleLabel 之下；backgroundColor 必须保持 clear，
 /// 否则实色底会盖住玻璃——转换点须同步把原实色底改 clear（边框/描边不动）。
-/// 范围（视觉清单第 12 项）：本类只允许用在栏内按钮，调用点是顶栏登录 pill
-/// 与编辑器顶栏发布钮（2026-12-10 Li 定改玻璃胶囊）；页内按钮一律不用本类
-/// （不用系统材质），不要再把它推广到全 App 按钮。
+/// 范围（视觉清单第 12 项）：本类只允许用在栏内按钮（顶栏登录 pill、
+/// 编辑器顶栏发布钮，2026-12-10 Li 定改玻璃胶囊）与返回／关闭玻璃圆
+/// （2026-12-11 Li 定：全屏／子页左上箭头、整页任务页右上叉，走
+/// navCircle 工厂）；其余页内按钮一律不用本类（不用系统材质），
+/// 不要再把它推广到全 App 按钮。
 /// UIButton(type:) 在子类上调用仍走本类实例，现有 BearyHit44Button(type:) 调用点只改类名即可。
 final class BearyGlassButton: BearyHit44Button {
     private var glassView: UIVisualEffectView?
@@ -586,9 +592,24 @@ final class BearyGlassButton: BearyHit44Button {
         didSet { rebuildGlass() }
     }
 
+    /// interactive 按压形变（返回／关闭玻璃圆用；登录 pill／发布钮保持 false）。
+    var glassInteractive = false {
+        didSet { rebuildGlass() }
+    }
+
+    /// 返回／关闭玻璃圆工厂：系统默认 regular 玻璃、无 tint、interactive
+    /// 按压形变；减透明度时 effectView 回退实色 surface1。尺寸／图标／
+    /// 回调仍由调用方定（常规 44×44，工厂关闭钮 40×40）。
+    static func navCircle(type: UIButton.ButtonType) -> BearyGlassButton {
+        let button = BearyGlassButton(type: type)
+        button.glassInteractive = true
+        button.glassTint = nil
+        return button
+    }
+
     private func rebuildGlass() {
         glassView?.removeFromSuperview()
-        let gv = BearyGlass.effectView(tint: glassTint)
+        let gv = BearyGlass.effectView(tint: glassTint, interactive: glassInteractive)
         gv.translatesAutoresizingMaskIntoConstraints = false
         insertSubview(gv, at: 0)
         NSLayoutConstraint.activate([

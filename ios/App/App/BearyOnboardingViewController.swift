@@ -84,7 +84,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     // MARK: - 骨架视图
 
     private let topWrap = UIView()
-    private let backButton = BearyHit44Button(type: .system)
+    private let backButton = BearyGlassButton.navCircle(type: .system)
     private let dotsStack = UIStackView()
     private var dotViews: [UIView] = []
     private var dotWidthConstraints: [NSLayoutConstraint] = []

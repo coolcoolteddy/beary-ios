@@ -34,7 +34,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     private let noteKey: String?
     private var selections: [Role: String] = [:]
 
-    private let closeButton = UIButton(type: .custom)
+    private let closeButton = BearyGlassButton.navCircle(type: .custom)
     private let titleLabel = UILabel()
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
@@ -118,8 +118,10 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
             titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
-            closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
+            closeButton.widthAnchor.constraint(equalToConstant: 44),
+            closeButton.heightAnchor.constraint(equalToConstant: 44),
+            closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 0),
+            closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: 0),
             titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
             titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
         ])

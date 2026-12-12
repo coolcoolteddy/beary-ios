@@ -188,7 +188,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     // #srchBack .icon-btn 口径：.icon 24 + .icon-btn ink 色；.tl-acts 的
     // 17px 规则只管 .tl-acts 内按钮，不适用于搜索返回行）。
     let backRowView = UIView()
-    let backButton = BearyHit44Button(type: .custom)
+    let backButton = BearyGlassButton.navCircle(type: .custom)
     let backTitleLabel = UILabel()
 
     // 搜索框占位：框体本身是 view 级 sticky 视图，流内留 50 高占位，版式不跳动。

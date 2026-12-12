@@ -35,8 +35,8 @@ final class BearyPlusBenefitsViewController: UIViewController {
 
     private let topBarView = UIView()
 
-    private lazy var backButton: UIButton = {
-        let buttonValue = UIButton(type: .custom)
+    private lazy var backButton: BearyGlassButton = {
+        let buttonValue = BearyGlassButton.navCircle(type: .custom)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         buttonValue.tintColor = BearyColors.ink

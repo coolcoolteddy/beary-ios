@@ -387,11 +387,11 @@ final class BearyWordprintDetailViewController: UIViewController {
         // 非全屏弹窗右上角统一叉叉：本页是 pageSheet（与年报页同款，年报已是
         // 右上角叉叉），此前是左上角左箭头；现改右上角 icon_close，行为仍是
         // closeTapped 关页。
-        let backButton = UIButton(type: .system)
+        let backButton = BearyGlassButton.navCircle(type: .system)
         backButton.translatesAutoresizingMaskIntoConstraints = false
         backButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
         backButton.tintColor = BearyColors.ink
-        backButton.accessibilityLabel = "关闭"
+        backButton.accessibilityLabel = NSLocalizedString("common.close", comment: "")
         backButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         backButton.bearyAddPressFeedback()
         view.addSubview(backButton)

@@ -999,7 +999,7 @@ final class BearyYearReviewViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
         // 返回按钮统一（第 3 组）：全屏页左上角左箭头——此前是右上角叉叉，
         // 现改 icon_back 24pt 墨色、44×44、左＝安全区＋16、顶＝安全区顶。
-        let backButton = UIButton(type: .system)
+        let backButton = BearyGlassButton.navCircle(type: .system)
         backButton.translatesAutoresizingMaskIntoConstraints = false
         backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         backButton.tintColor = BearyColors.ink

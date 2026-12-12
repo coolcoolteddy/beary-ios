@@ -1,7 +1,7 @@
 import UIKit
 
 // ===== 全 App 共用顶栏（返回按钮统一第 1 支，2026-11-29 Li 定机械组＋离群组一起做）=====
-// 规格：icon_back 24pt、墨色、BearyHit44Button、44×44、左＝顶栏＋16、
+// 规格：icon_back 24pt、墨色、返回玻璃圆（BearyGlassButton.navCircle）、44×44、左＝顶栏＋16、
 // 顶栏高 44、标题 17 bold 居中（固定高度容器版，超大字号截断到 20pt 防撑破）。
 // 只做返回＋标题，不做右侧按钮——需要右侧钮的页（如个人页的更多／分享）
 // 把自己的钮加进本栏，再补一条标题尾缘约束即可。
@@ -19,8 +19,8 @@ final class BearyTopBar: UIView {
     /// 默认顶栏高 44pt。
     static let defaultHeight: CGFloat = 44
 
-    /// 返回钮：icon_back 24pt、墨色、44×44，点按走 onBack。
-    let backButton: BearyHit44Button
+    /// 返回钮：icon_back 24pt、墨色、44×44 玻璃圆，点按走 onBack。
+    let backButton: BearyGlassButton
 
     /// 标题：17 bold 居中，调用方事后改 text / isHidden 即可。
     let titleLabel: UILabel
@@ -42,7 +42,7 @@ final class BearyTopBar: UIView {
     init(title: String? = nil, height: CGFloat = defaultHeight, backgroundColor: UIColor = BearyColors.bg, onBack: (() -> Void)? = nil) {
         self.barHeight = height
         self.onBack = onBack
-        backButton = BearyHit44Button(type: .system)
+        backButton = BearyGlassButton.navCircle(type: .system)
         backButton.translatesAutoresizingMaskIntoConstraints = false
         backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         backButton.tintColor = BearyColors.ink

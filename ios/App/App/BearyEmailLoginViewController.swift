@@ -32,7 +32,7 @@ final class BearyEmailLoginViewController: UIViewController {
     /// C7（完整复查）：821 断点——仅 iPad 且宽 ≥821 时内容列 600 居中（反馈页同款）；600 上限只在宽屏激活。
     private var contentWidthCap: NSLayoutConstraint?
     private var emailColumnIsWide = false
-    private let closeButton = BearyHit44Button()
+    private let closeButton = BearyGlassButton.navCircle(type: .custom)
     private let mailCircleView = UIView()
     private let mailIconView = UIImageView()
     private let titleLabel = UILabel()
@@ -169,21 +169,14 @@ final class BearyEmailLoginViewController: UIViewController {
             contentWidthEquality,
         ])
 
-        // E1：右上 ×（预览 v3：38×38 圆、1px #EDEDED 边、白底、19px #555「✕」；
-        // 手绘包 icon_close＋token 色近似：底 BearyColors.bg、边 BearyColors.line、
-        // 字 BearyColors.gray；BearyHit44Button 补足 44pt 点按区）。
+        // E1：右上 × 关闭玻璃圆（2026-12-11 Li 定：38×38 玻璃圆，去白底去边框，
+        // icon_close 19；父类 BearyHit44Button 补足 44pt 点按区）。
         // × 直接关本页（旧返回钮的分步回退已被「更换邮箱」／密码切换覆盖）。
-        // 无障碍 label 复用 login.email.back（与旧返回钮同动作、同文案；
-        // catalog 里暂无「关闭」key，单文件范围不另加 key）。
         closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.backgroundColor = BearyColors.bg
-        closeButton.layer.cornerRadius = 999
-        closeButton.layer.borderWidth = 1
-        closeButton.layer.bearyDynamicBorderColor = BearyColors.line
         closeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 19), for: .normal)
         closeButton.tintColor = BearyColors.iconPrimary
         closeButton.bearyAddPressFeedback()
-        closeButton.accessibilityLabel = NSLocalizedString("login.email.back", comment: "")
+        closeButton.accessibilityLabel = NSLocalizedString("common.close", comment: "")
         closeButton.addTarget(self, action: #selector(closeButtonTapped), for: .touchUpInside)
         view.addSubview(closeButton)
         NSLayoutConstraint.activate([
