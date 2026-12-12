@@ -642,6 +642,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 只留在这台手机：编辑器开关状态（草稿持久化，见 BearyDraft.deviceOnly）。
     /// 开着时照片/视频/原图一律不预上传服务端，发布只存本地。
     var composerDeviceOnly: Bool = false
+    /// 游客本地篇编辑（authorId == -1 且未登录）：保存只落本地 -1 桶，
+    /// 与只留本机同走本地路，但不置 deviceOnly 标记——游客篇将来登录
+    /// 合并时不应被当成只留在这台手机。
+    var isGuestLocalEdit: Bool {
+        editingEntry?.authorId == SessionManager.localAccountId && !SessionManager.shared.isLoggedIn
+    }
     /// 用户是否亲手拨过本篇的只留本机开关——setupEditContent 二次调用时不
     /// 再用条目值覆盖用户选择（见 applyDeviceOnlySwitch）。
     var didUserToggleDeviceOnly: Bool = false

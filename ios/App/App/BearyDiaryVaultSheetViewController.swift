@@ -240,7 +240,8 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     }
 
     /// 放进／移出暗格：乐观先改本地态＋落盘，服务端回包为准，失败回滚＋toast。
-    /// 未登录（游客）时服务端调用会 401，走登录提示（与时间线归档同款口径）。
+    /// 游客本地篇（authorId == -1 且未登录）只改本地 -1 桶：服务端无此
+    /// id，调接口必 401 回滚，暗格永远放不进去；本地态即终态。
     private func setArchived(_ target: Bool) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         guard !archiveBusy else { return }
@@ -252,6 +253,11 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         entry.archivedAt = target ? Date.nowMs : nil
         persistLocally()
         onChanged?(entry)
+        if entry.authorId == SessionManager.localAccountId && !SessionManager.shared.isLoggedIn {
+            archiveBusy = false
+            archiveSwitch.isEnabled = true
+            return
+        }
         // ArchiveResponse 嵌在 BearyAPI 类内（BearyAPI.ArchiveResponse），顶层文件须全限定名。
         let completion: (Result<BearyAPI.ArchiveResponse, APIError>) -> Void = { [weak self] result in
             DispatchQueue.main.async {
@@ -316,7 +322,8 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
                 switch result {
                 case .success(let outcome):
                     self.finishDeviceOnlyOn(convertedEntry: outcome.entry)
-                    if !outcome.keysToDelete.isEmpty {
+                    // 游客未登录没有服务端副本可删，deleteImages 必 401，只弹误导 toast，跳过。
+                    if !outcome.keysToDelete.isEmpty && SessionManager.shared.isLoggedIn {
                         BearyAPI.shared.deleteImages(keys: outcome.keysToDelete, entryId: snapshot.id) { [weak self] deleteResult in
                             DispatchQueue.main.async {
                                 guard let self = self else { return }

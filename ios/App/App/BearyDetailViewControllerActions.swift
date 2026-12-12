@@ -44,8 +44,9 @@ extension BearyDetailViewController {
                     self.onEdit?(self.entry)
                 },
                 // 暗格篇照常用快照（2026-12-10 Li 定，main 已落地）：门在打开
-                // 日记那一步，菜单行不按 isArchived 藏。
-                showSnapshot: true,
+                // 日记那一步，菜单行不按 isArchived 藏。游客本地篇除外：
+                // 快照是服务端版本，本地篇服务端无此 id，行藏掉不给假入口。
+                showSnapshot: !isGuestLocalEntry,
                 onSnapshot: { [weak self] in
                     guard let self = self else { return }
                     self.presentSnapshotList()
@@ -64,7 +65,9 @@ extension BearyDetailViewController {
                     guard let self = self else { return }
                     self.presentShareImageOptions()
                 },
-                onDelete: { [weak self] in
+                // 游客本地篇不给删除行：删除走服务端回收站，游客回收站
+                // 打不开、恢复也走服务端，进去了找不回来；等回收站本地片。
+                onDelete: isGuestLocalEntry ? nil : { [weak self] in
                     guard let self = self else { return }
                     self.onDelete?(self.entry)
                 }
@@ -111,6 +114,26 @@ extension BearyDetailViewController {
         optimistic.pinnedAt = pinning ? Date.nowMs : nil
         entry = optimistic
         onPinChanged?(optimistic)
+        if isGuestLocalEntry {
+            // 游客本地篇置顶只落本地 -1 桶：不调服务端、不进离线 outbox
+            // （outbox 联网后会拿本地 id 去打服务端）。落盘失败回滚原态。
+            pinBusy = false
+            let accountId = SessionManager.localAccountId
+            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
+                let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: optimistic)
+                DispatchQueue.main.async {
+                    guard let self = self, self.entry.id == entryId else { return }
+                    if ok {
+                        BearyDiaryPin.notePinResult(entryId: entryId, pinned: pinning)
+                    } else {
+                        self.entry = originalTarget
+                        self.onPinChanged?(originalTarget)
+                        BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
+                    }
+                }
+            }
+            return
+        }
         if BearyConnectivity.isOffline {
             // 无网：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
             // pinBusy 复位，否则置顶钮永久卡住。

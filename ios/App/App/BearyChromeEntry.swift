@@ -555,7 +555,10 @@ extension BearyChromeViewController {
     /// presentComposerForEdit 本体（验锁后的落点；原函数体一字不动）。
     private func presentComposerForEditVerified(entry: Entry, restoredSnapshot: BearyEntrySnapshot? = nil) {
         if isComposerPresented() { return }
-        guard SessionManager.shared.isLoggedIn else {
+        // 游客本地篇（authorId == -1 且未登录）放行进编辑器：保存走
+        // 编辑器本地路落 -1 桶，不发服务端；其余未登录仍弹登录。
+        let isGuestLocalEdit = entry.authorId == SessionManager.localAccountId && !SessionManager.shared.isLoggedIn
+        guard SessionManager.shared.isLoggedIn || isGuestLocalEdit else {
             presentLoginGate()
             return
         }
@@ -573,7 +576,11 @@ extension BearyChromeViewController {
                 self.timelineVC?.applyEditedEntry(updated)
                 self.profileVC?.applyEditedEntry(updated)
                 // 编辑成功落盘：完整 Entry 直接 upsert 到该北京日文件。
-                if let uid = SessionManager.shared.currentUser?.id {
+                // 游客本地篇落 -1 桶（按篇的 authorId 认桶，不按当前登录态，
+                // 免得把登录篇写进 -1 桶或把游客篇写进账号桶）。
+                if updated.authorId == SessionManager.localAccountId {
+                    BearyEntrySync.shared.upsertEdited(entry: updated, accountId: SessionManager.localAccountId)
+                } else if let uid = SessionManager.shared.currentUser?.id {
                     BearyEntrySync.shared.upsertEdited(entry: updated, accountId: uid)
                 }
             }

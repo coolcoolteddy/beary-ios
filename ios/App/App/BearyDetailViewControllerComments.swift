@@ -191,9 +191,10 @@ extension BearyDetailViewController {
     }
 
     /// 评论区显隐与加载：仅作者本人可见；别人不拉数据、整区隐藏不占位。
-    /// 加载键含看者 id，账号切换后同一篇要重拉。
+    /// 加载键含看者 id，账号切换后同一篇要重拉。游客本地篇除外：评论是
+    /// 服务端笔记，本地篇在服务端无此 id，不拉、不显回复条（免假空态）。
     func updateCommentsSection() {
-        guard isAuthor, let entryId = entry.id else {
+        guard isAuthor, !isGuestLocalEntry, let entryId = entry.id else {
             commentsSectionStack.isHidden = true
             commentSectionDividerView.isHidden = true
             commentReplyBar.isHidden = true

@@ -644,7 +644,8 @@ extension BearyComposerViewController {
             return
         }
         // 只留本机篇跳过登录门——游客本来就只写本地，登录不是只存本地的前提。
-        if !SessionManager.shared.isLoggedIn && !composerDeviceOnly {
+        // 游客本地篇编辑同理跳过（保存只落 -1 桶）。
+        if !SessionManager.shared.isLoggedIn && !composerDeviceOnly && !isGuestLocalEdit {
             // G26：登录态未知（网络失败）时不弹登录页，改给网络不稳定提示。
             if SessionManager.shared.authUnknown {
                 showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
@@ -665,19 +666,19 @@ extension BearyComposerViewController {
         // 决议第 5 项 A：有上传失败的图片时拦截不发（网页 beary.html 编辑器发布口径，
         // 文案逐字取自网页拦截 toast），出 toast 并停留在编辑器，不发请求。
         // 只留本机篇不拦：本地字节在，失败的只是预上传，发布照走本地。
-        if !composerDeviceOnly, hasFailedImage() {
+        if !composerDeviceOnly, !isGuestLocalEdit, hasFailedImage() {
             showToast(message: "有图片上传失败，点失败的图重试或移除后再发布")
             return
         }
         // 视频日记发布门（仿失败图口径）：视频上传中／失败时拦截不发
         //（视频不走发布中心后台上传，须等传完再发；失败点视频行重试或移除后再发布）。
         // 只留本机篇不拦：视频本地文件在，上传中只是预上传未完成。
-        if !composerDeviceOnly, hasVideoUploading() {
+        if !composerDeviceOnly, !isGuestLocalEdit, hasVideoUploading() {
             showToast(message: NSLocalizedString("composer.video.uploading_block_publish", comment: ""))
             return
         }
         // 只留本机篇不拦：失败的只是预上传，本地视频文件仍在。
-        if !composerDeviceOnly, hasFailedVideo() {
+        if !composerDeviceOnly, !isGuestLocalEdit, hasFailedVideo() {
             showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
             return
         }
@@ -1029,7 +1030,7 @@ extension BearyComposerViewController {
         updatePublishState()
         // 只留本机不发服务端 PUT（2026-12-09 暗格）：这篇不上云，编辑直接
         // 走本地保存（与服务端成功同款收尾）；服务端仍留有旧副本时 v1 不删。
-        if editingEntry?.isDeviceOnly == true || composerDeviceOnly {
+        if editingEntry?.isDeviceOnly == true || composerDeviceOnly || isGuestLocalEdit {
             finishLocalUpdate(entryId: entryId, trimmed: trimmed, requestOriginAccountId: requestOriginAccountId)
             return
         }
@@ -1118,7 +1119,7 @@ extension BearyComposerViewController {
             // uploadedImageKeys 会把它们丢掉——本地文件进内容缓存、按
             // 内容哈希 key 引用（与本地-only 发布同款口径）；已有 key 的
             // 项（旧图/内联 GIF）原样保留。视频日记同款重指。
-            if composerDeviceOnly {
+            if composerDeviceOnly || isGuestLocalEdit {
                 let media = deviceOnlyEditMedia()
                 updated.images = media.images
                 updated.liveVideos = media.liveVideos.isEmpty ? nil : media.liveVideos
@@ -1137,7 +1138,12 @@ extension BearyComposerViewController {
             updated.locationLatitude = selectedLocation?.latitude
             updated.locationLongitude = selectedLocation?.longitude
             updated.quoteId = lockedQuote?.entryId
-            if let locked = lockedQuote, locked.isDeleted == false {
+            if isGuestLocalEdit, lockedQuote == nil, let originalQuoteId = editingEntry?.quoteId {
+                // 游客本地篇引用体没补拉（服务端无此 id），lockedQuote 为空
+                // 不等于用户清了引用：原 quoteId/quote 原样保留，不误清。
+                updated.quoteId = originalQuoteId
+                updated.quote = editingEntry?.quote
+            } else if let locked = lockedQuote, locked.isDeleted == false {
                 updated.quote = Quote(
                     id: locked.entryId,
                     content: locked.content,

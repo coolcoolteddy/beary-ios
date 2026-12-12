@@ -76,7 +76,9 @@ extension BearyComposerViewController {
         } else {
             quoteBodyMissing = entry.quoteId != nil
         }
-        if quoteBodyMissing && !editQuoteFetchAttempted, let entryId = entry.id, !entryId.isEmpty {
+        // 游客本地篇不补拉：服务端无此 id，补拉必失败并禁发；引用体缺失
+        // 就缺失，保存时保留原 quoteId（见 finishLocalUpdate）。
+        if quoteBodyMissing && !editQuoteFetchAttempted && !isGuestLocalEdit, let entryId = entry.id, !entryId.isEmpty {
             editQuoteFetchAttempted = true
             fetchEditEntryForMissingQuote(entryId: entryId)
             return
