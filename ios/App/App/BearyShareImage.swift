@@ -57,6 +57,12 @@ private enum BearyShareImageMetrics {
     static let rowMinHeight: CGFloat = 52
     /// 分享钮高（BearyButton primaryPill 同档）。
     static let shareButtonHeight: CGFloat = 44
+    /// polish-p2-18: fixed canvas font sizes, no Dynamic Type scaling.
+    static let titleFontSize: CGFloat = 18
+    static let bodyFontSize: CGFloat = 17
+    static let authorFontSize: CGFloat = 15
+    static let secondaryFontSize: CGFloat = 13
+    static let initialFontSize: CGFloat = 17
 }
 
 /// 分享成图开关（默认全开）。
@@ -80,7 +86,7 @@ enum BearyShareImageRenderer {
         let contentWidth = BearyShareImageMetrics.canvasWidth - BearyShareImageMetrics.horizontalMargin * 2
 
         // 标题富文本（18pt 粗体，行距同正文口径 lineHeight×0.36）。
-        let titleFont = BearyDynamicType.shareImageTitleFont()
+        let titleFont = UIFont.boldSystemFont(ofSize: BearyShareImageMetrics.titleFontSize) // polish-p2-18
         let titleParagraph = NSMutableParagraphStyle()
         titleParagraph.lineSpacing = titleFont.lineHeight * 0.36
         titleParagraph.lineBreakMode = .byWordWrapping
@@ -89,11 +95,11 @@ enum BearyShareImageRenderer {
             from: trimmedTitle, font: titleFont, color: ink, paragraphStyle: titleParagraph, dark: isDark, gifImageKeys: entry.images)
 
         // 正文富文本（详情页同款：17pt，行 pitch 约 26pt，段间距 18；内联 [mood:]/[gif:] 记号转附件）。
-        let bodyFont = BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: entry.content ?? "")
+        let bodyFont = BearyText.effectiveBodyFont(UIFont.systemFont(ofSize: BearyShareImageMetrics.bodyFontSize), for: entry.content ?? "") // polish-p2-18
         let bodyParagraph = NSMutableParagraphStyle()
         bodyParagraph.lineSpacing = bodyFont.lineHeight * 0.36
         bodyParagraph.paragraphSpacing = BearyShareImageMetrics.bodyParagraphSpacing
-        bodyParagraph.lineBreakMode = .byCharWrapping
+        bodyParagraph.lineBreakMode = .byWordWrapping // polish-p2-1
         let bodyContent = entry.content ?? ""
         let bodyText: NSAttributedString? = bodyContent.isEmpty ? nil : BearyText.inlineAttributedText(
             from: bodyContent, font: bodyFont, color: ink, paragraphStyle: bodyParagraph, dark: isDark, gifImageKeys: entry.images)
@@ -113,7 +119,7 @@ enum BearyShareImageRenderer {
         let showDateLine = options.showDate && dateString != nil
         let headerHeight: CGFloat = {
             if showAuthorRow { return BearyShareImageMetrics.avatarDiameter }
-            if showDateLine { return BearyDynamicType.secondaryFont().lineHeight }
+            if showDateLine { return UIFont.systemFont(ofSize: BearyShareImageMetrics.secondaryFontSize).lineHeight } // polish-p2-18
             return 0
         }()
         let titleHeight = titleText.map { ceil($0.boundingRect(with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height) } ?? 0
@@ -161,20 +167,20 @@ enum BearyShareImageRenderer {
                 ctx.setFillColor(ink.cgColor)
                 ctx.fillEllipse(in: avatarRect)
                 let initial = String(nickname.prefix(1))
-                let initialFont = BearyDynamicType.pageTitleFont()
+                let initialFont = UIFont.boldSystemFont(ofSize: BearyShareImageMetrics.initialFontSize) // polish-p2-18
                 let initialAttrs: [NSAttributedString.Key: Any] = [.font: initialFont, .foregroundColor: bg]
                 let initialSize = (initial as NSString).size(withAttributes: initialAttrs)
                 let initialOrigin = CGPoint(
                     x: avatarRect.midX - initialSize.width / 2,
                     y: avatarRect.midY - initialSize.height / 2)
                 (initial as NSString).draw(at: initialOrigin, withAttributes: initialAttrs)
-                let nameFont = BearyDynamicType.authorNameFont()
+                let nameFont = UIFont.systemFont(ofSize: BearyShareImageMetrics.authorFontSize, weight: .semibold) // polish-p2-18
                 let nameAttrs: [NSAttributedString.Key: Any] = [.font: nameFont, .foregroundColor: ink]
                 let nameSize = (nickname as NSString).size(withAttributes: nameAttrs)
                 let textX = x + BearyShareImageMetrics.avatarDiameter + BearyShareImageMetrics.avatarNameGap
                 let nameY: CGFloat
                 if showDateLine, let dateString = dateString {
-                    let dateFont = BearyDynamicType.secondaryFont()
+                    let dateFont = UIFont.systemFont(ofSize: BearyShareImageMetrics.secondaryFontSize) // polish-p2-18
                     let dateAttrs: [NSAttributedString.Key: Any] = [.font: dateFont, .foregroundColor: gray]
                     let dateSize = (dateString as NSString).size(withAttributes: dateAttrs)
                     let textHeight = nameSize.height + BearyShareImageMetrics.nameDateGap + dateSize.height
@@ -188,7 +194,7 @@ enum BearyShareImageRenderer {
                 y += headerHeight
                 if gapAfterHeader { y += BearyShareImageMetrics.headerTitleGap }
             } else if showDateLine, let dateString = dateString {
-                let dateFont = BearyDynamicType.secondaryFont()
+                let dateFont = UIFont.systemFont(ofSize: BearyShareImageMetrics.secondaryFontSize) // polish-p2-18
                 let dateAttrs: [NSAttributedString.Key: Any] = [.font: dateFont, .foregroundColor: gray]
                 (dateString as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: dateAttrs)
                 y += headerHeight

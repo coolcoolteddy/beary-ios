@@ -321,7 +321,8 @@ final class BearyPlusPageViewController: UIViewController {
             button.setTitle(NSLocalizedString(planNameKey(plan), comment: ""), for: .normal)
             button.titleLabel?.font = BearyDynamicType.smallSemiboldFont()
             button.titleLabel?.adjustsFontForContentSizeCategory = true
-            button.layer.cornerRadius = BearyCorners.single
+            // polish-p3-13: concentric r = R - inset (12 - 4).
+            button.layer.cornerRadius = BearyCorners.single - BearySpace.xs
             button.addTarget(self, action: #selector(segmentTapped(_:)), for: .touchUpInside)
             button.bearyAddPressFeedback()
             segmentButtons[plan] = button
@@ -400,8 +401,7 @@ final class BearyPlusPageViewController: UIViewController {
         let card = UIView()
         card.translatesAutoresizingMaskIntoConstraints = false
         card.backgroundColor = BearyColors.bg
-        card.layer.borderWidth = 1
-        card.layer.borderColor = BearyColors.line.cgColor
+        card.layer.applyLineBorder() // polish-p3-14
         card.layer.cornerRadius = 20
         // 气泡：白底描边、微倾、压卡片顶边，横向约在卡片 1/3 处。
         let bubble = UIButton(type: .custom)
@@ -412,8 +412,7 @@ final class BearyPlusPageViewController: UIViewController {
         bubble.titleLabel?.font = BearyDynamicType.secondarySemiboldFont()
         bubble.titleLabel?.adjustsFontForContentSizeCategory = true
         bubble.backgroundColor = BearyColors.bg
-        bubble.layer.borderWidth = 1
-        bubble.layer.borderColor = BearyColors.line.cgColor
+        bubble.layer.applyLineBorder() // polish-p3-14
         bubble.layer.cornerRadius = BearyCorners.badge
         bubble.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.sm, bottom: 0, right: BearySpace.sm)
         bubble.transform = CGAffineTransform(rotationAngle: -0.06)

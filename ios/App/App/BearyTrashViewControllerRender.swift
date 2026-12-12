@@ -206,7 +206,7 @@ extension BearyTrashViewController {
         summaryLabel.adjustsFontForContentSizeCategory = true
         summaryLabel.textColor = BearyColors.ink
         // P3-3：日记摘要长串按字符断行，不溢出；字号行高不动（富文本段落同步见下）。
-        summaryLabel.lineBreakMode = .byCharWrapping
+        summaryLabel.lineBreakMode = .byWordWrapping // polish-p2-1
         // 摘要是日记正文原文，含 [mood:]/[gif:] 记号：走卡片同款渲染，
         // 行高 1.36、字符断行口径与原来一致。
         // 暗格遮罩（2026-12-09 暗格）：暗格篇不传图 keys——摘要已是占位，
@@ -214,7 +214,7 @@ extension BearyTrashViewController {
         let displayImageKeys: [String]? = (trashValue.isVaulted || trashValue.isFaceLocked) ? [] : trashValue.imageKeys
         let summaryStyle = NSMutableParagraphStyle()
         summaryStyle.lineHeightMultiple = 1.36
-        summaryStyle.lineBreakMode = .byCharWrapping
+        summaryStyle.lineBreakMode = .byWordWrapping // polish-p2-1
         summaryLabel.attributedText = BearyText.inlineAttributedText(from: trashSummary(trashValue), font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: summaryStyle, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: displayImageKeys)
         // 摘要内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
         let gifOverlay = BearyInlineGIFOverlay()
