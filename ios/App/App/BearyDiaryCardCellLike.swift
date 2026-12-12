@@ -36,8 +36,7 @@ extension BearyDiaryCardCell {
             titleMoreSpacer.isHidden = true
             return
         }
-        // ⋯ 常驻条件：本人卡（编辑／删除）或他人公开卡（举报）；
-        // 他人私密卡无菜单项，钮与垫片同藏，标题行恢复满宽。
+        // ⋯ 常驻条件：本人卡或公开卡；私密非本人卡无菜单项，钮与垫片同藏，标题行恢复满宽。
         let show = entry.isMine == true || entry.isPublic == true
         moreButton.isHidden = !show
         titleMoreSpacer.isHidden = !show

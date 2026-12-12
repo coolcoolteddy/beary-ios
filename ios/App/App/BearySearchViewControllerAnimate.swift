@@ -4,13 +4,6 @@ import UIKit
 
 extension BearySearchViewController {
 
-    /// 审计三轮 09：入场终值按业务状态恢复——已举报行终值 0.6（置灰数值不动），
-    /// 其余行终值 1；否则新批入场动画会把置灰抹掉。
-    func entranceTargetAlpha(forEntryId entryId: String?) -> CGFloat {
-        guard let entryId = entryId, BearyReportedStore.isReported(entryId: entryId) else { return 1 }
-        return 0.6
-    }
-
     func animateResultRows(query: String, newEntryIds: [String]? = nil) {
         let isNewBatch = lastResultQuery != query
         // 快路只在同批且调用方给了本批新行 key 时走；新批一律全量。
@@ -36,9 +29,7 @@ extension BearySearchViewController {
             // 审计：新批错峰延迟封顶 0.24s（此前 48 行末行约 1.41s＋0.26s，与同批分支同口径）。
             let rowViews: [UIView] = entryButtons
             for (index, rowView) in rowViews.enumerated() {
-                // 审计三轮 09：终值按业务状态恢复，已举报行 0.6、其余行 1。
-                let targetAlpha: CGFloat = index < entryButtons.count && index < rowEntryIds.count
-                    ? entranceTargetAlpha(forEntryId: rowEntryIds[index]) : 1
+                let targetAlpha: CGFloat = 1
                 rowView.alpha = 0
                 rowView.transform = CGAffineTransform(translationX: 0, y: 8)
                 let delay = min(Double(index) * 0.03, 0.24)
@@ -68,14 +59,14 @@ extension BearySearchViewController {
                 for entryId in fastEntryIds {
                     let key = "entry:" + entryId
                     if lastResultRowKeys.contains(key) == false, let rowView = entryRowById[entryId] {
-                        staggerIn(rowView, self.entranceTargetAlpha(forEntryId: entryId))
+                        staggerIn(rowView, 1)
                     }
                 }
             } else {
                 for entryId in rowEntryIds {
                     let key = "entry:" + entryId
                     if !lastResultRowKeys.contains(key), let rowView = entryRowById[entryId] {
-                        staggerIn(rowView, self.entranceTargetAlpha(forEntryId: entryId))
+                        staggerIn(rowView, 1)
                     }
                 }
             }

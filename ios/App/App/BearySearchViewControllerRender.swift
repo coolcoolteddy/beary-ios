@@ -50,7 +50,7 @@ extension BearySearchViewController {
         resultsStack.isHidden = false
         stateRingView.isHidden = true
         BearyIconMotion.stopSpin(on: stateRingView, key: "bearyStateSpin")
-        // 同关键词重渲（拉黑／举报过滤后重渲）按 key 复用行节点，不整体重建；
+        // 同关键词重渲按 key 复用行节点，不整体重建；
         // 换关键词时行内高亮文案随 query 走，必须重建（见 syncResultRowsReuse）。
         // 第七轮 02：同关键词重渲才保位——FTS 晚到会把「我的」组行插到
         // 当前视口上方；换关键词是全新一批，不保旧锚点。
@@ -83,7 +83,7 @@ extension BearySearchViewController {
                 }
             }
         }
-        // B2：拉黑/举报过滤后按旧词重渲时，旧结果提示横幅须重新亮起
+        // B2：同关键词重渲时，旧结果提示横幅须重新亮起
         // （clearResultRows / syncResultRowsReuse 已摘旧横幅；新词成功渲染时
         // 本调用自行摘横幅）。放行入场动画之前，横幅先占位、行在其下入场。
         // 部分归档横幅同此刷新（只在断网本地兜底渲染时 partialArchiveNotice 为真）。
@@ -105,14 +105,13 @@ extension BearySearchViewController {
     /// 审计三轮 06：行内容签名——同关键词重渲复用旧行前先比对签名，内容
     /// 未变才原地保留（图片加载态与入场态不丢）；签名变了说明行上可见
     /// 内容变了，重建该行。签名覆盖行上全部可见字段（正文、日期、首图、
-    /// 作者/·我的、可见性 pill、已举报态）；query 不变故高亮
+    /// 作者/·我的、可见性 pill）；query 不变故高亮
     /// 不在签名内（换关键词走全量重建）。行内子视图是建行时局部变量、
     /// 无现成句柄可原地改字段，故内容变了走重建——重建只发生在内容真
     /// 变的行上，未变行仍原地保留、不重播入场。
     func entryRowContentSignature(entry: Entry) -> String {
         let content = collapsedWhitespace(entry.content ?? "")
         let firstImage = entry.images?.first ?? ""
-        let reported = entry.id.map { BearyReportedStore.isReported(entryId: $0) } ?? false
         let isSelf = entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id
         return [
             "mine",
@@ -123,14 +122,13 @@ extension BearySearchViewController {
             entry.authorName ?? "",
             isSelf ? "self" : "",
             entry.isPublic == true ? "public" : "",
-            reported ? "reported" : "",
             // 标签行：标签变化即判为变化，否则同内容签名的行复用会保留旧标签。
             (entry.tags ?? []).joined(separator: ","),
         ].joined(separator: "\u{1F}")
     }
 
 
-    /// 同关键词重渲（拉黑／举报过滤后重渲）：按 key 复用已有行节点，不整体重建——
+    /// 同关键词重渲：按 key 复用已有行节点，不整体重建——
     /// 仍在的行原地不动（图片加载态与入场态不丢），消失的行摘除，新增的行新建；
     /// 顺序变化时先摘后按新顺序重挂（视图对象不变）。换关键词不走这里
     /// （行内高亮文案随 query 走，必须重建），见 renderResults 分支。
@@ -239,7 +237,7 @@ extension BearySearchViewController {
     /// 行 id 挡一道重复行）；过滤口径与 renderResults 逐字一致
     /// （私密组只取 is_public == false；本地 FTS 命中的本人日记
     /// 含已公开篇同样收），避免追加行与全量渲染口径不一致。
-    /// 行数减少的场景（拉黑/举报过滤、新搜索）不走这里，仍走
+    /// 行数减少的场景（新搜索）不走这里，仍走
     /// renderResults（同关键词时按 key 复用已有行、只增删变化的行；
     /// 换关键词时全量重建）——增量追加无法表达“删行”。
     func appendResultRows(data: SearchResult, mine: [Entry], query: String) {

@@ -175,43 +175,4 @@ extension BearyTimelineViewController {
         }
     }
 
-    /// 审计 P2-20：拉黑/举报广播到后即时清行——内存三处（timelineEntries/dayEntries/
-    /// dayEntriesCache）与落盘同清（不进回收站：这只是隐藏，不是删除），引用缓存同清。
-    @objc func handleBlockedUserNotification(_ note: Notification) {
-        guard let userId = note.object as? Int else { return }
-        var removedIds: [String] = []
-        for list in dayEntriesCache.values {
-            for e in list where e.authorId == userId {
-                if let id = e.id { removedIds.append(id) }
-            }
-        }
-        for e in timelineEntries where e.authorId == userId {
-            if let id = e.id, !removedIds.contains(id) { removedIds.append(id) }
-        }
-        guard !removedIds.isEmpty else { return }
-        for id in removedIds { purgeTimelineEntry(entryId: id) }
-        tableView.reloadData()
-    }
-
-    @objc func handleReportedEntryNotification(_ note: Notification) {
-        guard let entryId = note.object as? String, !entryId.isEmpty else { return }
-        purgeTimelineEntry(entryId: entryId)
-        BearyDiaryCardCell.quoteCache.removeValue(forKey: entryId)
-        tableView.reloadData()
-    }
-
-    func purgeTimelineEntry(entryId: String) {
-        timelineEntries.removeAll { $0.id == entryId }
-        dayEntries.removeAll { $0.id == entryId }
-        for key in dayEntriesCache.keys {
-            dayEntriesCache[key]?.removeAll { $0.id == entryId }
-        }
-        if let uid = SessionManager.shared.currentUser?.id {
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: uid) {
-                // r17-C2：落盘写返回结果，失败记日志（内存态已更新，静默刷新会纠正）。
-                let ok = BearyEntrySyncStore.removeEntry(accountId: uid, entryId: entryId)
-                if !ok { BearyLog.debug(tag: "BearyEntrySync", "removeEntry failed account=%d entry=%@", uid, entryId) }
-            }
-        }
-    }
 }

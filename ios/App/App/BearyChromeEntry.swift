@@ -170,13 +170,6 @@ extension BearyChromeViewController {
             presentDetail(entry: fetched, source: source)
             return
         }
-        // 审计 P0-1：通知/深链/引用卡直达拉黑作者——只出占位，不出全文。
-        if BearyBlockedStore.isBlockedAuthor(fetched) {
-            var placeholderEntry = fetched
-            placeholderEntry.placeholder = true
-            presentDetail(entry: placeholderEntry, source: source)
-            return
-        }
         // 审计 2026-11-02 第十节：详情门判定——作者本人全见、有效公开全见、
         // 私密占位；服务端视角改写口径须抓包核对（见 PR 未做项）。
         if fetched.isPublic == true, fetched.authorId != nil {
@@ -222,11 +215,6 @@ extension BearyChromeViewController {
             pendingDetailReturn = DetailReturnContext(source: source, entryId: entryId, viewportOffset: offset, searchQuery: searchQuery)
         } else {
             pendingDetailReturn = nil
-        }
-        // 审计 P0-1：拉黑作者的卡片数据不得出全文——进详情前先转占位。
-        var entry = entry
-        if BearyBlockedStore.isBlockedAuthor(entry) {
-            entry.placeholder = true
         }
         let detail = BearyDetailViewController(entry: entry)
         detail.modalPresentationStyle = .fullScreen
