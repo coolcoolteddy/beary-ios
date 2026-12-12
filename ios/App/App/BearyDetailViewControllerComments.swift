@@ -34,6 +34,12 @@ private final class BearyCommentImageView: UIImageView {
     }
 }
 
+/// polish-p2-15: comment row carrying identity + content signature for reuse.
+private final class BearyCommentRowView: UIStackView {
+    var noteId: Int = 0
+    var signature: String = ""
+}
+
 extension BearyDetailViewController {
 
     // MARK: - 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑）
@@ -279,13 +285,47 @@ extension BearyDetailViewController {
         }
     }
 
+    /// polish-p2-15: signature of everything a row renders; equal means reuse.
+    private func commentRowSignature(note: BearyAPI.DiaryNote) -> String {
+        let local = commentLocalImages[note.id].map { String(describing: ObjectIdentifier($0)) } ?? ""
+        // Signed URLs rotate per fetch; with a key they do not change the image.
+        let urlPart = (note.imageKey?.isEmpty ?? true) ? (note.imageUrl ?? "") + (note.thumbUrl ?? "") : ""
+        return [note.content, String(note.createdAt), note.imageKey ?? "", urlPart, local,
+                entry.diaryTimeZone.identifier, traitCollection.preferredContentSizeCategory.rawValue,
+                String(traitCollection.userInterfaceStyle.rawValue)].joined(separator: "\u{1}")
+    }
+
     func renderComments() {
+        // polish-p2-15: reuse rows by id when signature unchanged; only
+        // added/changed rows are built, removed rows leave the stack.
+        var existing: [Int: BearyCommentRowView] = [:]
         for view in commentsListStack.arrangedSubviews {
+            if let row = view as? BearyCommentRowView, existing[row.noteId] == nil {
+                existing[row.noteId] = row
+            }
+        }
+        var desired: [UIView] = []
+        var used: Set<ObjectIdentifier> = []
+        for note in comments {
+            if let row = existing[note.id], row.signature == commentRowSignature(note: note),
+               !used.contains(ObjectIdentifier(row)) {
+                desired.append(row)
+                used.insert(ObjectIdentifier(row))
+            } else {
+                desired.append(makeCommentRow(note: note))
+            }
+        }
+        let desiredIds = Set(desired.map { ObjectIdentifier($0) })
+        for view in commentsListStack.arrangedSubviews where !desiredIds.contains(ObjectIdentifier(view)) {
             commentsListStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        for note in comments {
-            commentsListStack.addArrangedSubview(makeCommentRow(note: note))
+        for (index, row) in desired.enumerated() {
+            if index < commentsListStack.arrangedSubviews.count,
+               commentsListStack.arrangedSubviews[index] === row {
+                continue
+            }
+            commentsListStack.insertArrangedSubview(row, at: index)
         }
         commentsListStack.isHidden = comments.isEmpty
         commentsEmptyLabel.isHidden = !comments.isEmpty || commentsLoadFailed
@@ -316,7 +356,9 @@ extension BearyDetailViewController {
     }
 
     func makeCommentRow(note: BearyAPI.DiaryNote) -> UIView {
-        let row = UIStackView()
+        let row = BearyCommentRowView()
+        row.noteId = note.id
+        row.signature = commentRowSignature(note: note)
         row.axis = .horizontal
         row.spacing = BearySpace.sm
         row.alignment = .top

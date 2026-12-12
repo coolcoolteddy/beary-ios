@@ -55,6 +55,10 @@ final class BearyCollectionsViewController: UIViewController {
     private var assignments: [String: String] = [:]
     private var countsByBookId: [String: Int] = [:]
     private var totalCount = 0
+    // polish-p4-3: last rendered grid inputs; unchanged data skips rebuild.
+    private var lastGridBooks: [BearyDiaryBook]? = nil
+    private var lastGridCounts: [String: Int] = [:]
+    private var lastGridAccountId: Int? = nil
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -245,6 +249,14 @@ final class BearyCollectionsViewController: UIViewController {
 
     private func rebuildGrid() {
         guard let grid = gridStack else { return }
+        // polish-p4-3: data unchanged -> keep existing cells (focus/scroll).
+        if lastGridBooks == books, lastGridCounts == countsByBookId, lastGridAccountId == accountId {
+            createFirstBookLabel?.isHidden = !books.isEmpty
+            return
+        }
+        lastGridBooks = books
+        lastGridCounts = countsByBookId
+        lastGridAccountId = accountId
         for arranged in grid.arrangedSubviews {
             grid.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
@@ -280,10 +292,10 @@ final class BearyCollectionsViewController: UIViewController {
         coverView.configure(book: book, accountId: accountId)
         // 书脊：封面左缘一道暗条＋一道亮线，包在圆角容器内。
         let spine = UIView()
-        spine.backgroundColor = UIColor.black.withAlphaComponent(BearyCollectionsMetrics.spineAlpha)
+        spine.backgroundColor = BearyColors.alpha(BearyColors.ink, BearyCollectionsMetrics.spineAlpha) // polish-p4-3
         spine.translatesAutoresizingMaskIntoConstraints = false
         let spineLine = UIView()
-        spineLine.backgroundColor = UIColor.white.withAlphaComponent(BearyCollectionsMetrics.spineLineAlpha)
+        spineLine.backgroundColor = BearyColors.alpha(BearyColors.bg, BearyCollectionsMetrics.spineLineAlpha) // polish-p4-3
         spineLine.translatesAutoresizingMaskIntoConstraints = false
         coverView.addSubview(spine)
         coverView.addSubview(spineLine)

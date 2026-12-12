@@ -25,7 +25,7 @@ enum BearySettingsUI {
         label.textColor = color
         label.numberOfLines = lines
         label.textAlignment = alignment
-        label.lineBreakMode = .byCharWrapping
+        label.lineBreakMode = .byWordWrapping // polish-p2-1
         return label
     }
 

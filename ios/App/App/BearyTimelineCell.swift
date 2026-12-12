@@ -414,7 +414,7 @@ final class BearyTimelineCell: UITableViewCell {
         contentLabel.adjustsFontForContentSizeCategory = true
         contentLabel.textColor = BearyColors.ink
         contentLabel.numberOfLines = 0
-        contentLabel.lineBreakMode = .byCharWrapping
+        contentLabel.lineBreakMode = .byWordWrapping // polish-p2-1
         // 2026-12-05 三套审查 L-02：标点避头尾——“。”等标点不再单独占一行成孤字（卡片同款）。
         contentLabel.lineBreakStrategy = .pushOut
         contentLabel.attributedText = nil
@@ -964,7 +964,7 @@ final class BearyTimelineCell: UITableViewCell {
         // lineHeightMultiple 会在首行顶上垫约 17pt，是时间行→正文空白三段之一。
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = BearyDynamicType.diaryBodyFont().lineHeight * 0.36
-        paragraph.lineBreakMode = .byCharWrapping
+        paragraph.lineBreakMode = .byWordWrapping // polish-p2-1
         // 2026-12-05 三套审查 L-02：标点避头尾（卡片 attributedBody 同款）。
         paragraph.lineBreakStrategy = .pushOut
         let body = entry.content ?? ""
