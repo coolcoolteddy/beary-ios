@@ -1557,3 +1557,110 @@ final class BearyInlineComposerPublishGateTests: XCTestCase {
         XCTAssertFalse(gate.isPublishing)
     }
 }
+
+/// 片1 游客发布去登录门：策略层单测（快照归一／编辑器门／
+/// 本地分流／条目字段／server key 删除与取字节／预上传门／
+/// 写盘失败不假成功／写一笔 clientReq 复用）。发布中心与
+/// 编辑器不在测试 target 内，判定全收在纯策略类型里测。
+final class BearyGuestPublishPolicyTests: XCTestCase {
+
+    func testGuestSnapshotIdentityNormalizesToLocalBucket() {
+        let identity = BearyGuestPublishPolicy.snapshotIdentity(isLoggedIn: false, currentAccountId: -1)
+        XCTAssertTrue(identity.localBucket)
+        XCTAssertNil(identity.originAccountId)
+        XCTAssertEqual(identity.accountId, -1)
+        // 冷启动草稿分桶未定（currentAccountId 为 nil）也显式 -1。
+        let cold = BearyGuestPublishPolicy.snapshotIdentity(isLoggedIn: false, currentAccountId: nil)
+        XCTAssertEqual(cold.accountId, -1)
+        XCTAssertNil(cold.originAccountId)
+    }
+
+    func testLoggedInSnapshotIdentityKeepsAccount() {
+        let identity = BearyGuestPublishPolicy.snapshotIdentity(isLoggedIn: true, currentAccountId: 27)
+        XCTAssertFalse(identity.localBucket)
+        XCTAssertEqual(identity.originAccountId, 27)
+        XCTAssertEqual(identity.accountId, 27)
+    }
+
+    func testEditorGateGuestNewEntryProceedsLocally() {
+        XCTAssertEqual(
+            BearyGuestPublishPolicy.editorGate(isLoggedIn: false, authUnknown: false, isEditMode: false, deviceOnly: false, isGuestLocalEdit: false),
+            .proceed)
+    }
+
+    func testEditorGateAuthUnknownBlocksGuestPublish() {
+        XCTAssertEqual(
+            BearyGuestPublishPolicy.editorGate(isLoggedIn: false, authUnknown: true, isEditMode: false, deviceOnly: false, isGuestLocalEdit: false),
+            .blockAuthUnknown)
+    }
+
+    func testEditorGateGuestEditOfAccountEntryRequiresLogin() {
+        XCTAssertEqual(
+            BearyGuestPublishPolicy.editorGate(isLoggedIn: false, authUnknown: false, isEditMode: true, deviceOnly: false, isGuestLocalEdit: false),
+            .blockRequireLogin)
+        // 游客本地篇编辑与只留本机照旧放行。
+        XCTAssertEqual(
+            BearyGuestPublishPolicy.editorGate(isLoggedIn: false, authUnknown: false, isEditMode: true, deviceOnly: false, isGuestLocalEdit: true),
+            .proceed)
+        XCTAssertEqual(
+            BearyGuestPublishPolicy.editorGate(isLoggedIn: false, authUnknown: true, isEditMode: false, deviceOnly: true, isGuestLocalEdit: false),
+            .proceed)
+        XCTAssertEqual(
+            BearyGuestPublishPolicy.editorGate(isLoggedIn: true, authUnknown: false, isEditMode: false, deviceOnly: false, isGuestLocalEdit: false),
+            .proceed)
+    }
+
+    func testLocalPublishRoutingIsDeviceOnlyOrLocalBucket() {
+        XCTAssertTrue(BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: true, localBucket: false))
+        XCTAssertTrue(BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: false, localBucket: true))
+        XCTAssertTrue(BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: true, localBucket: true))
+        XCTAssertFalse(BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: false, localBucket: false))
+    }
+
+    func testEntryFieldsGuestNotMarkedDeviceOnly() {
+        XCTAssertNil(BearyGuestPublishPolicy.entryDeviceOnly(deviceOnly: false))
+        XCTAssertEqual(BearyGuestPublishPolicy.entryDeviceOnly(deviceOnly: true), true)
+        XCTAssertEqual(BearyGuestPublishPolicy.entryAuthorId(accountId: -1), -1)
+        XCTAssertEqual(BearyGuestPublishPolicy.entryAuthorId(accountId: nil), -1)
+        XCTAssertEqual(BearyGuestPublishPolicy.entryAuthorId(accountId: 27), 27)
+    }
+
+    func testGuestDoesNotDeleteOrFetchServerKeys() {
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldDeleteServerKeys(localBucket: true, hasSession: false))
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldDeleteServerKeys(localBucket: true, hasSession: true))
+        XCTAssertTrue(BearyGuestPublishPolicy.shouldDeleteServerKeys(localBucket: false, hasSession: true))
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldDeleteServerKeys(localBucket: false, hasSession: false))
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldFetchKeyOnlyMedia(localBucket: true))
+        XCTAssertTrue(BearyGuestPublishPolicy.shouldFetchKeyOnlyMedia(localBucket: false))
+    }
+
+    func testGuestDoesNotPreuploadMedia() {
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: false, deviceOnly: false))
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: true, deviceOnly: true))
+        XCTAssertTrue(BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: true, deviceOnly: false))
+    }
+
+    func testUpsertFailureDoesNotReportSuccess() {
+        XCTAssertFalse(BearyGuestPublishPolicy.shouldSucceedLocalPublish(upsertSucceeded: false))
+        XCTAssertTrue(BearyGuestPublishPolicy.shouldSucceedLocalPublish(upsertSucceeded: true))
+    }
+
+    func testInlineClientReqReusedAfterFailureForSameContent() {
+        var gate = BearyInlineComposerPublishGate()
+        var made = 0
+        let make: () -> String = { made += 1; return "req-\(made)" }
+        let fingerprint = BearyInlineComposerPublishGate.Fingerprint(
+            text: "写一笔", imageLocalFiles: [], tags: [], quoteId: nil, locationKey: nil)
+        let first = gate.clientReq(for: fingerprint, make: make)
+        // 失败后原样重发：复用同一键，不生成新键。
+        XCTAssertEqual(gate.clientReq(for: fingerprint, make: make), first)
+        XCTAssertEqual(made, 1)
+        // 改过内容是新篇：换新键。
+        let changed = BearyInlineComposerPublishGate.Fingerprint(
+            text: "改过的写一笔", imageLocalFiles: [], tags: [], quoteId: nil, locationKey: nil)
+        XCTAssertNotEqual(gate.clientReq(for: changed, make: make), first)
+        // 成功清框后同内容再发是新一篇：换新键。
+        gate.clearPendingClientReq()
+        XCTAssertNotEqual(gate.clientReq(for: changed, make: make), "req-2")
+    }
+}

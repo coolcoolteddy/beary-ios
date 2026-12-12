@@ -8,6 +8,10 @@ import UIKit
 /// 选中日期由 VC 在 publishInlineComposer 里按 selectedDayKey 填（nil = 今天）。
 struct BearyInlineComposerDraft {
     var text: String
+    /// 本次发布幂等键：失败后原样重发复用同一键（见
+    /// BearyInlineComposerPublishGate.clientReq），本地
+    /// upsert 同 id 替换、不重复两篇。
+    var clientReq: String
     var images: [BearyPublishImage]
     var imageLocalFiles: [String]
     var quoteId: String?
@@ -317,6 +321,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
         let text = textView.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let draft = BearyInlineComposerDraft(
             text: text,
+            clientReq: publishGate.clientReq(for: currentFingerprint) { BearyDraftStore.newClientReq() },
             images: imageItems.map { BearyPublishImage(localFile: $0.localFile, serverKey: nil, liveVideoKey: nil, liveVideoFile: nil, liveVideoData: nil) },
             imageLocalFiles: imageItems.map { $0.localFile },
             quoteId: selectedQuote?.id,
@@ -336,6 +341,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     /// publishInlineComposer 的指纹判定）：清空全部内容，恢复闲置态。
     /// 在途标记按门集合走：另有任务在途时不清其发布中状态。
     func reset() {
+        publishGate.clearPendingClientReq()
         textView.text = ""
         imageItems = []
         gifKeys = []
@@ -355,11 +361,8 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     // MARK: - UITextViewDelegate
 
     func textViewShouldBeginEditing(_ textView: UITextView) -> Bool {
-        // 游客点速写器走登录页（不进输入态）。
-        if SessionManager.shared.currentUser == nil {
-            onRequireLogin?()
-            return false
-        }
+        // 游客可直接输入（片1）：发布落本地 -1 桶，不弹登录。
+        // 未来日锁定走 updateDay 的 isEditable，不在此拦。
         return true
     }
 

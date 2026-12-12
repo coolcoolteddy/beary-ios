@@ -34,6 +34,31 @@ struct BearyInlineComposerPublishGate {
 
     private(set) var inFlightTokens: Set<UUID> = []
 
+    /// 写一笔失败保留的幂等键与当时内容指纹：失败后文字留在
+    /// 框里原样重发时复用同一 clientReq，本地 upsert 同 id
+    /// 替换、不重复两篇；改过内容即换新键（新篇）。成功清框
+    /// 时一并清掉（见 clearPendingClientReq）。
+    private var pendingClientReq: String?
+    private var pendingFingerprint: Fingerprint?
+
+    /// 取本次发布的 clientReq：内容指纹与上次失败一致时复用
+    /// 旧键，否则经 make 生成新键并记下。
+    mutating func clientReq(for fingerprint: Fingerprint, make: () -> String) -> String {
+        if let pendingClientReq, pendingFingerprint == fingerprint {
+            return pendingClientReq
+        }
+        let req = make()
+        pendingClientReq = req
+        pendingFingerprint = fingerprint
+        return req
+    }
+
+    /// 发布成功清框后清掉保留键，下次同内容是新一篇。
+    mutating func clearPendingClientReq() {
+        pendingClientReq = nil
+        pendingFingerprint = nil
+    }
+
     /// 有任一发布／重试在途即为发布中（发布钮灰、点按被拦）。
     var isPublishing: Bool { !inFlightTokens.isEmpty }
 
@@ -54,5 +79,108 @@ struct BearyInlineComposerPublishGate {
     /// 新内容保留。改回原样则指纹一致、照常清框。
     static func shouldClearComposer(current: Fingerprint, published: Fingerprint) -> Bool {
         current == published
+    }
+}
+
+/// 游客本地发布策略（纯值判定，无 UI／会话依赖，App 与
+/// BearyCoreTests 双 target 同编）：「只留在这台手机」
+/// （deviceOnly，用户亲手开的开关）与「游客本地桶」
+/// （localBucket，未登录新建发布落 -1 桶）是两个正交概念——
+/// 两者任一成立都走本地发布，但条目的 deviceOnly 标记只随
+/// 开关写，游客篇不误标、将来登录并入时仍可同步。
+enum BearyGuestPublishPolicy {
+
+    /// 本地桶账号 id（与 SessionManager.localAccountId 同值；
+    /// 本文件不引 SessionManager，测试 target 编译边界内自带）。
+    static let localBucketAccountId = -1
+
+    /// 快照账号归一结果：本地桶标记＋发起账号＋落盘账号。
+    struct SnapshotIdentity: Equatable {
+        let localBucket: Bool
+        let originAccountId: Int?
+        let accountId: Int?
+    }
+
+    /// 快照归一：游客 origin 为 nil（发布中心不拿它与鉴权账号
+    /// 比对）、accountId 显式 -1（不依赖草稿分桶是否已被容器
+    /// setAccount，冷启动首个 /me 未回时也不分家）；登录态原样
+    /// 带当前账号，失配校验照旧拦。
+    static func snapshotIdentity(isLoggedIn: Bool, currentAccountId: Int?) -> SnapshotIdentity {
+        if isLoggedIn {
+            return SnapshotIdentity(localBucket: false, originAccountId: currentAccountId, accountId: currentAccountId)
+        }
+        return SnapshotIdentity(localBucket: true, originAccountId: nil, accountId: localBucketAccountId)
+    }
+
+    /// 编辑器发布门判定。
+    enum EditorGate: Equatable {
+        /// 放行（登录态走服务端／只留本机／游客本地篇编辑／
+        /// 游客新建本地发布，分流由快照字段决定）。
+        case proceed
+        /// 身份未证实（authUnknown）：toast 网络不稳定，不按
+        /// 游客落 -1 桶，防登录用户被误落游客桶。
+        case blockAuthUnknown
+        /// 未登录编辑非游客本地篇：仍走登录入口，不放行
+        /// 服务端 PUT。
+        case blockRequireLogin
+    }
+
+    static func editorGate(isLoggedIn: Bool, authUnknown: Bool, isEditMode: Bool, deviceOnly: Bool, isGuestLocalEdit: Bool) -> EditorGate {
+        if isLoggedIn || deviceOnly || isGuestLocalEdit {
+            return .proceed
+        }
+        if authUnknown {
+            return .blockAuthUnknown
+        }
+        if isEditMode {
+            return .blockRequireLogin
+        }
+        return .proceed
+    }
+
+    /// 本次是否走本地发布（交接、一键重试、start() 防御分流
+    /// 同一口径）。
+    static func usesLocalPublish(deviceOnly: Bool, localBucket: Bool) -> Bool {
+        deviceOnly || localBucket
+    }
+
+    /// 本地条目的 deviceOnly 标记：只随用户开关写；游客篇回
+    /// nil（不写假值，saveDay「nil 沿用旧值」口径不洗已有
+    /// 标记）。
+    static func entryDeviceOnly(deviceOnly: Bool) -> Bool? {
+        deviceOnly ? true : nil
+    }
+
+    /// 本地条目作者 id：游客显式 -1（与示例篇／详情页
+    /// isAuthor 口径一致），不留空。
+    static func entryAuthorId(accountId: Int?) -> Int {
+        accountId ?? localBucketAccountId
+    }
+
+    /// 本地化后旧 server key 是否可删：游客无会话不调删除
+    /// 接口（必 401，key 归属留待登录并入时处理）；登录态
+    /// 只留本机篇维持现行删除。
+    static func shouldDeleteServerKeys(localBucket: Bool, hasSession: Bool) -> Bool {
+        !localBucket && hasSession
+    }
+
+    /// key-only 媒体（无本地文件、只有 server key）是否从
+    /// CDN 取字节本地化：游客不取（无会话且不发服务端请求），
+    /// server key 原样保留进条目，不静默丢图。
+    static func shouldFetchKeyOnlyMedia(localBucket: Bool) -> Bool {
+        !localBucket
+    }
+
+    /// 媒体预上传门：未登录不起传、不标失败态（本地字节在，
+    /// 发布走本地）；只留本机同拦。新建态图片现行本就不预
+    /// 上传，本门主要管视频与编辑态图片。
+    static func shouldPreuploadMedia(isLoggedIn: Bool, deviceOnly: Bool) -> Bool {
+        isLoggedIn && !deviceOnly
+    }
+
+    /// 本地落盘结果是否可报成功：写盘失败必须走失败（草稿
+    /// 保留、可重试），游客篇是唯一副本，不得假成功。
+    static func shouldSucceedLocalPublish(upsertSucceeded: Bool) -> Bool {
+        upsertSucceeded
     }
 }

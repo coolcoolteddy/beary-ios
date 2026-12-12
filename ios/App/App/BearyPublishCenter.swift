@@ -68,6 +68,11 @@ struct PublishSnapshot {
     /// 只留在这台手机：开着时发布只存本地，不走 iCloud/LAN/服务端任何一路。
     /// 须是 var，见上方 video 同款说明。
     var deviceOnly: Bool = false
+    /// 游客本地桶：未登录新建发布落 -1 桶、只写本地，与
+    /// deviceOnly 正交（游客篇不标只留本机，登录并入后仍可
+    /// 同步）。分流认 deviceOnly || localBucket。须是 var，
+    /// 见上方 video 同款说明；旧构造点不填即 false。
+    var localBucket: Bool = false
     /// 视频日记时长（秒）：本地-only 发布时 snapshot.video 为 nil（未预传），
     /// 凭本字段＋videoLocalFiles 重建视频引用。须是 var，同上。
     var videoDuration: Int? = nil
@@ -293,6 +298,12 @@ final class BearyPublishCenter {
             var result = false
             DispatchQueue.main.sync { result = start(job: job) }
             return result
+        }
+        // 防御分流：只留本机／游客本地桶快照误入 start()（如
+        // 一键重试旧路）时改走本地发布，绝不把本地篇发上
+        // 服务端、也不让游客撞 401。
+        if BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: job.snapshot.deviceOnly, localBucket: job.snapshot.localBucket) {
+            return publishLocalOnly(job: job)
         }
         let key = job.snapshot.draftId ?? job.snapshot.clientReq
         guard running[key] == nil else { return false }
@@ -1192,7 +1203,12 @@ final class BearyPublishCenter {
             onStarted: failed.job.onStarted)
         failedJobs.removeValue(forKey: draftId)
         clearPublishFailureMark(draftId: failed.job.snapshot.draftId, accountId: failed.job.snapshot.accountId)
-        guard start(job: retryJob) else { return .alreadyRunning }
+        // 一键重试与交接同分流：本地发布失败重试仍走本地
+        // （start() 内另有防御分流兜底）。
+        let started = BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: retryJob.snapshot.deviceOnly, localBucket: retryJob.snapshot.localBucket)
+            ? publishLocalOnly(job: retryJob)
+            : start(job: retryJob)
+        guard started else { return .alreadyRunning }
         return .started
     }
 
@@ -1602,10 +1618,22 @@ extension BearyPublishCenter {
             }
             let diskAccountId = snapshot.accountId ?? SessionManager.localAccountId
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: diskAccountId) {
-                _ = BearyEntrySyncStore.upsertEntry(accountId: diskAccountId, entry: built.entry)
+                let upserted = BearyEntrySyncStore.upsertEntry(accountId: diskAccountId, entry: built.entry)
+                // 写盘失败走 fail 不假成功：游客篇／只留本机篇是
+                // 唯一副本，草稿保留、可一键重试（同 clientReq
+                // upsert 幂等）。失败时不删旧 server key——条目
+                // 没落盘，服务端副本可能是唯一可读来源。
+                guard BearyGuestPublishPolicy.shouldSucceedLocalPublish(upsertSucceeded: upserted) else {
+                    DispatchQueue.main.async {
+                        self.fail(runningJob, message: NSLocalizedString("publish.failed_retry", comment: ""))
+                    }
+                    return
+                }
                 // 已进本地缓存的旧 server key 随后删除（fire-and-forget；
                 // 本篇从未发过服务端，entryId 传 nil，不碰服务端条目）。
-                if !built.keysToDelete.isEmpty {
+                // 游客无会话不调删除（必 401，key 留待登录并入）。
+                if !built.keysToDelete.isEmpty,
+                   BearyGuestPublishPolicy.shouldDeleteServerKeys(localBucket: snapshot.localBucket, hasSession: BearyAPI.shared.authAccountId != nil) {
                     BearyAPI.shared.deleteImages(keys: built.keysToDelete, entryId: nil) { _ in }
                 }
                 DispatchQueue.main.async {
@@ -1637,6 +1665,7 @@ extension BearyPublishCenter {
                     imgDims[hashKey] = [Int(uiImage.size.width), Int(uiImage.size.height)]
                 }
             } else if let serverKey = img.serverKey,
+                      BearyGuestPublishPolicy.shouldFetchKeyOnlyMedia(localBucket: snapshot.localBucket),
                       let url = BearyImageURLs.imageURL(key: serverKey, thumb: false),
                       let data = Self.loadImageBytes(url: url) {
                 keysToDelete.append(serverKey)
@@ -1645,7 +1674,11 @@ extension BearyPublishCenter {
                     imgDims[imageKey!] = [Int(uiImage.size.width), Int(uiImage.size.height)]
                 }
             }
-            guard let imageKey = imageKey, !imageKey.isEmpty else { continue }
+            // key-only 项取不到字节（游客不取／CDN 失败）时
+            // imageKey 仍是原 server key，原样进条目不丢图；
+            // 本地文件在却进不了缓存、又无 server key 兜底时
+            // 整单失败保留草稿，不静默丢图后假成功删本地文件。
+            guard let imageKey = imageKey, !imageKey.isEmpty else { return nil }
             imageKeys.append(imageKey)
             // 实况：本地 mov/内存 mov 优先进缓存；只有 server key 时从 CDN 取。
             if let liveData = img.liveVideoData, !liveData.isEmpty {
@@ -1657,10 +1690,16 @@ extension BearyPublishCenter {
                 liveVideos[imageKey] = liveHash
                 if let liveKey = img.liveVideoKey, !liveKey.isEmpty { keysToDelete.append(liveKey) }
             } else if let liveKey = img.liveVideoKey, !liveKey.isEmpty,
+                      BearyGuestPublishPolicy.shouldFetchKeyOnlyMedia(localBucket: snapshot.localBucket),
                       let liveURL = BearyImageURLs.liveVideoURL(liveKey: liveKey),
                       let liveData = Self.downloadData(from: liveURL) {
                 liveVideos[imageKey] = BearyCloudKitSync.cacheMediaData(liveData)
                 keysToDelete.append(liveKey)
+            } else if (img.liveVideoData?.isEmpty == false || img.liveVideoFile != nil),
+                      img.liveVideoKey?.isEmpty != false {
+                // 本地实况字节在却进不了缓存、又无 server key
+                // 兜底：整单失败保留草稿，不静默降级为静态图。
+                return nil
             } else if let liveKey = img.liveVideoKey, !liveKey.isEmpty {
                 // 实况视频取不到：静态图已本地化，实况 key 暂留（服务端副本
                 // 随后不删——删了实况就丢了；见 SUMMARY 缺口）。
@@ -1687,6 +1726,11 @@ extension BearyPublishCenter {
                 videoPosterKey = posterHash
             }
         }
+        // 本地视频在却进不了缓存、又无 server key 兜底：整单
+        // 失败保留草稿，不发一篇没视频的日记假成功。
+        if !videoFiles.isEmpty, videoKey == nil {
+            return nil
+        }
         let createdAt = Self.localOnlyCreatedAtMs(snapshot: snapshot)
         var dict: [String: Any] = [
             "id": snapshot.clientReq, "content": snapshot.content, "images": imageKeys,
@@ -1712,8 +1756,10 @@ extension BearyPublishCenter {
         if let videoDuration { dict["videoDuration"] = videoDuration }
         guard let data = try? JSONSerialization.data(withJSONObject: dict),
               var entry = try? JSONDecoder().decode(Entry.self, from: data) else { return nil }
-        entry.deviceOnly = true
-        entry.authorId = snapshot.accountId
+        // deviceOnly 只随用户开关写：游客篇回 nil 不误标只留
+        // 本机；authorId 游客显式 -1 不留空。
+        entry.deviceOnly = BearyGuestPublishPolicy.entryDeviceOnly(deviceOnly: snapshot.deviceOnly)
+        entry.authorId = BearyGuestPublishPolicy.entryAuthorId(accountId: snapshot.accountId)
         entry.isMine = true
         if let user = SessionManager.shared.currentUser {
             entry.authorName = user.displayName
