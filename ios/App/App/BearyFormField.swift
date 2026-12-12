@@ -31,6 +31,7 @@ enum BearyFormField {
         _ field: UITextField,
         placeholder: String?,
         pointSize: CGFloat = 16,
+        font overrideFont: UIFont? = nil,
         scaling: Scaling = .scaled,
         keyboardType: UIKeyboardType = .default,
         autocapitalizationType: UITextAutocapitalizationType = .sentences,
@@ -42,12 +43,18 @@ enum BearyFormField {
         changeTarget: Any? = nil,
         changeAction: Selector? = nil
     ) {
+        // 审查批3-32：本名字段原走 diaryBodyFont（.body 缩放曲线），
+        // 传 overrideFont 保原字体；其余调用方不传、行为不变。
         let font: UIFont
-        switch scaling {
-        case .capped:
-            font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: pointSize))
-        case .scaled:
-            font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: pointSize))
+        if let overrideFont {
+            font = overrideFont
+        } else {
+            switch scaling {
+            case .capped:
+                font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: pointSize))
+            case .scaled:
+                font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: pointSize))
+            }
         }
         field.translatesAutoresizingMaskIntoConstraints = false
         field.font = font

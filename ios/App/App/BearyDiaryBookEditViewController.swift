@@ -139,16 +139,18 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         titleLabel.textAlignment = .center
         titleLabel.text = editingBook == nil ? NSLocalizedString("books.create", comment: "") : NSLocalizedString("books.rename", comment: "")
 
-        nameField.translatesAutoresizingMaskIntoConstraints = false
-        nameField.font = BearyDynamicType.diaryBodyFont()
-        nameField.adjustsFontForContentSizeCategory = true
-        nameField.textColor = BearyColors.ink
+        // 审查批3-32：走字段工厂，字体传原 diaryBodyFont 保缩放曲线；
+        // 底色/圆角/左右垫片仍本页自有（工厂不碰容器外观）。
+        BearyFormField.configure(
+            nameField,
+            placeholder: NSLocalizedString("books.name_placeholder", comment: ""),
+            font: BearyDynamicType.diaryBodyFont(),
+            returnKeyType: .done,
+            delegate: self,
+            changeTarget: self,
+            changeAction: #selector(nameChanged))
         nameField.backgroundColor = BearyColors.surface2
         nameField.layer.cornerRadius = BearyCorners.single
-        nameField.placeholder = NSLocalizedString("books.name_placeholder", comment: "")
-        nameField.returnKeyType = .done
-        nameField.delegate = self
-        nameField.addTarget(self, action: #selector(nameChanged), for: .editingChanged)
         nameField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: BearySpace.lg, height: 0))
         nameField.leftViewMode = .always
         nameField.rightView = UIView(frame: CGRect(x: 0, y: 0, width: BearySpace.lg, height: 0))

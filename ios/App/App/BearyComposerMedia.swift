@@ -106,15 +106,11 @@ extension BearyComposerViewController {
             sizeLabel.font = BearyDynamicType.captionFont()
             sizeLabel.textColor = BearyColors.gray
             sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
-            let removeButton = UIButton(type: .system)
-            removeButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 15), for: .normal)
-            removeButton.tintColor = BearyColors.gray
-            removeButton.accessibilityLabel = NSLocalizedString("attachment.delete", comment: "")
+            let removeButton = BearyButton.smallIconButton(
+                iconName: "icon_close", pointSize: 15, tintColor: BearyColors.gray,
+                accessibilityLabel: NSLocalizedString("attachment.delete", comment: ""))
             removeButton.tag = index
             removeButton.addTarget(self, action: #selector(removeAttachment(_:)), for: .touchUpInside)
-            removeButton.translatesAutoresizingMaskIntoConstraints = false
-            removeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
-            removeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
             row.addArrangedSubview(icon)
             row.addArrangedSubview(nameLabel)
             row.addArrangedSubview(sizeLabel)
@@ -405,13 +401,7 @@ extension BearyComposerViewController {
         retryButton.addTarget(self, action: #selector(didTapVideoRetry), for: .touchUpInside)
         retryButton.bearyAddPressFeedback()
         retryButton.isHidden = true
-        let removeButton = BearyHit44Button(type: .system)
-        removeButton.translatesAutoresizingMaskIntoConstraints = false
-        removeButton.setTitle(NSLocalizedString("composer.video.remove", comment: ""), for: .normal)
-        removeButton.setTitleColor(BearyColors.ink, for: .normal)
-        removeButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        removeButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        removeButton.accessibilityLabel = NSLocalizedString("composer.video.remove", comment: "")
+        let removeButton = BearyButton.smallTextButton(title: NSLocalizedString("composer.video.remove", comment: ""))
         removeButton.addTarget(self, action: #selector(didTapVideoRemove), for: .touchUpInside)
         removeButton.bearyAddPressFeedback()
         let textStack = UIStackView(arrangedSubviews: [durationLabel, statusLabel])
@@ -1022,13 +1012,7 @@ extension BearyComposerViewController {
         guard let fileURL = BearyVoiceStore.fileURL(forVoiceId: voiceId, fileExtension: fileExtension, accountId: accountId) else { return nil }
         let playerView = BearyVoicePlayerView()
         guard playerView.configure(fileURL: fileURL, name: NSLocalizedString("composer.voice.default_name", comment: "")) else { return nil }
-        let removeButton = BearyHit44Button(type: .system)
-        removeButton.translatesAutoresizingMaskIntoConstraints = false
-        removeButton.setTitle(NSLocalizedString("composer.voice.remove", comment: ""), for: .normal)
-        removeButton.setTitleColor(BearyColors.ink, for: .normal)
-        removeButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        removeButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        removeButton.accessibilityLabel = NSLocalizedString("composer.voice.remove", comment: "")
+        let removeButton = BearyButton.smallTextButton(title: NSLocalizedString("composer.voice.remove", comment: ""))
         removeButton.addTarget(self, action: #selector(didTapVoiceRemove), for: .touchUpInside)
         removeButton.bearyAddPressFeedback()
         return ComposerVoiceItem(voiceId: voiceId, duration: duration, fileExtension: fileExtension, playerView: playerView, removeButton: removeButton)

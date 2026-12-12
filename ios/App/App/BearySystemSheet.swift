@@ -404,4 +404,79 @@ final class BearySheetCardView: UIView {
         NSLayoutConstraint.activate(constraints)
         return button
     }
+    /// 开关行构造器（审查批3-27）：分享成图开关行原手工拼法原样收口——
+    /// 标题左、开关右、行身可点拨开关（点开关本身不重复触发）、标题不单独
+    /// 读屏、开关带标题标签与禁用提示。标题/开关实例由调用方持有（状态
+    /// 回调仍走调用方 target/action），本工厂只拼行。卡底色不在此列。
+    static func makeSwitchRow(
+        titleLabel: UILabel,
+        toggle: UISwitch,
+        title: String,
+        isOn: Bool,
+        isEnabled: Bool,
+        disabledHint: String? = nil,
+        minHeight: CGFloat,
+        target: Any?,
+        action: Selector
+    ) -> UIView {
+        let rowView = BearySheetSwitchRowView(toggle: toggle)
+        titleLabel.text = title
+        titleLabel.font = BearyDynamicType.diaryBodyFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = BearyColors.ink
+        titleLabel.numberOfLines = 0
+        titleLabel.lineBreakMode = .byWordWrapping
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        toggle.isOn = isOn
+        toggle.isEnabled = isEnabled
+        titleLabel.isAccessibilityElement = false
+        toggle.accessibilityLabel = titleLabel.text
+        toggle.accessibilityHint = isEnabled ? nil : disabledHint
+        if isEnabled {
+            toggle.accessibilityTraits.remove(.notEnabled)
+        } else {
+            toggle.accessibilityTraits.insert(.notEnabled)
+        }
+        toggle.addTarget(target, action: action, for: .valueChanged)
+        toggle.translatesAutoresizingMaskIntoConstraints = false
+        toggle.setContentHuggingPriority(.required, for: .horizontal)
+        toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
+        rowView.addSubview(titleLabel)
+        rowView.addSubview(toggle)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: rowView.leadingAnchor),
+            titleLabel.topAnchor.constraint(equalTo: rowView.topAnchor),
+            titleLabel.bottomAnchor.constraint(equalTo: rowView.bottomAnchor),
+            toggle.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: BearySpace.md),
+            toggle.trailingAnchor.constraint(equalTo: rowView.trailingAnchor),
+            toggle.centerYAnchor.constraint(equalTo: rowView.centerYAnchor),
+            rowView.heightAnchor.constraint(greaterThanOrEqualToConstant: minHeight),
+        ])
+        return rowView
+    }
 }
+
+/// 开关行行身（审查批3-27）：点行身即拨开关，点开关本身由开关自己处理、
+/// 行手势不重复触发（分享成图原 switchRowTapped 逻辑原样搬入）。
+private final class BearySheetSwitchRowView: UIView {
+    private weak var toggle: UISwitch?
+
+    init(toggle: UISwitch) {
+        self.toggle = toggle
+        super.init(frame: .zero)
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:))))
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func rowTapped(_ gesture: UITapGestureRecognizer) {
+        let location = gesture.location(in: self)
+        guard let toggle = toggle, toggle.isEnabled, !toggle.frame.contains(location) else { return }
+        toggle.setOn(!toggle.isOn, animated: true)
+        toggle.sendActions(for: .valueChanged)
+    }
+}
+

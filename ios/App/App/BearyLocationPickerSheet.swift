@@ -146,15 +146,16 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         scrollContentView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(scrollContentView)
 
-        searchField.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16))
-        searchField.adjustsFontForContentSizeCategory = true
-        searchField.textColor = BearyColors.ink
-        searchField.autocorrectionType = .no
-        searchField.autocapitalizationType = .none
-        searchField.returnKeyType = .search
-        searchField.placeholder = "搜索地点"
-        searchField.clearButtonMode = .whileEditing
-        searchField.delegate = self
+        // 审查批3-32：走字段工厂（16 scaled 与原写法同值）；占位文案入 xcstrings。
+        BearyFormField.configure(
+            searchField,
+            placeholder: NSLocalizedString("location_picker.search_placeholder", comment: ""),
+            autocapitalizationType: .none,
+            returnKeyType: .search,
+            clearButtonMode: .whileEditing,
+            delegate: self,
+            changeTarget: self,
+            changeAction: #selector(searchTextChanged))
         if let icon = BearyIconImages.image(named: "icon_search", pointSize: 16) {
             let iconView = UIImageView(image: icon)
             iconView.tintColor = BearyColors.gray
@@ -162,7 +163,6 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
             searchField.leftView = iconView
             searchField.leftViewMode = .always
         }
-        searchField.addTarget(self, action: #selector(searchTextChanged), for: .editingChanged)
         let fieldContainer = BearyInputContainer(content: searchField, fixedHeight: 48)
 
         currentCard.translatesAutoresizingMaskIntoConstraints = false

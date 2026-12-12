@@ -408,28 +408,36 @@ final class BearyShareImageOptionsViewController: UIViewController {
         cardStack.spacing = BearySpace.md
         cardStack.translatesAutoresizingMaskIntoConstraints = false
 
-        cardStack.addArrangedSubview(makeSwitchRow(
+        // 审查批3-27：开关行走 BearySheetCardView.makeSwitchRow 构造器
+        // （原手工拼法原样收口）；卡底色改 sheetCard 待预览，不在此支。
+        cardStack.addArrangedSubview(BearySheetCardView.makeSwitchRow(
             titleLabel: authorTitleLabel,
             toggle: authorSwitch,
-            titleKey: "share_image.avatar_name",
+            title: NSLocalizedString("share_image.avatar_name", comment: ""),
             isOn: nickname != nil,
             isEnabled: nickname != nil,
-            disabledHintKey: "share_image.avatar_name_unavailable_hint",
+            disabledHint: NSLocalizedString("share_image.avatar_name_unavailable_hint", comment: ""),
+            minHeight: BearyShareImageMetrics.rowMinHeight,
+            target: self,
             action: #selector(authorSwitchChanged(_:))))
-        cardStack.addArrangedSubview(makeSwitchRow(
+        cardStack.addArrangedSubview(BearySheetCardView.makeSwitchRow(
             titleLabel: dateTitleLabel,
             toggle: dateSwitch,
-            titleKey: "share_image.date",
+            title: NSLocalizedString("share_image.date", comment: ""),
             isOn: dateString != nil,
             isEnabled: dateString != nil,
-            disabledHintKey: "share_image.date_unavailable_hint",
+            disabledHint: NSLocalizedString("share_image.date_unavailable_hint", comment: ""),
+            minHeight: BearyShareImageMetrics.rowMinHeight,
+            target: self,
             action: #selector(dateSwitchChanged(_:))))
-        cardStack.addArrangedSubview(makeSwitchRow(
+        cardStack.addArrangedSubview(BearySheetCardView.makeSwitchRow(
             titleLabel: logoTitleLabel,
             toggle: logoSwitch,
-            titleKey: "share_image.logo",
+            title: NSLocalizedString("share_image.logo", comment: ""),
             isOn: true,
             isEnabled: true,
+            minHeight: BearyShareImageMetrics.rowMinHeight,
+            target: self,
             action: #selector(logoSwitchChanged(_:))))
 
         shareButton.translatesAutoresizingMaskIntoConstraints = false
@@ -461,57 +469,6 @@ final class BearyShareImageOptionsViewController: UIViewController {
             shareButton.heightAnchor.constraint(equalToConstant: BearyShareImageMetrics.shareButtonHeight),
         ])
         contentStack.setCustomSpacing(BearySpace.xs, after: titleLabel)
-    }
-
-    /// 开关行：标题左对齐、开关右对齐；行本身可点（点行身即拨开关，
-    /// 点开关本身由开关自己处理，行手势不重复触发；暗格页同款）。
-    private func makeSwitchRow(titleLabel: UILabel, toggle: UISwitch, titleKey: String, isOn: Bool, isEnabled: Bool, disabledHintKey: String? = nil, action: Selector) -> UIView {
-        let rowView = UIView()
-        titleLabel.text = NSLocalizedString(titleKey, comment: "")
-        titleLabel.font = BearyDynamicType.diaryBodyFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.numberOfLines = 0
-        titleLabel.lineBreakMode = .byWordWrapping
-        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        toggle.isOn = isOn
-        toggle.isEnabled = isEnabled
-        titleLabel.isAccessibilityElement = false
-        toggle.accessibilityLabel = titleLabel.text
-        toggle.accessibilityHint = isEnabled ? nil : disabledHintKey.map { NSLocalizedString($0, comment: "") }
-        if isEnabled {
-            toggle.accessibilityTraits.remove(.notEnabled)
-        } else {
-            toggle.accessibilityTraits.insert(.notEnabled)
-        }
-        toggle.addTarget(self, action: action, for: .valueChanged)
-        toggle.translatesAutoresizingMaskIntoConstraints = false
-        toggle.setContentHuggingPriority(.required, for: .horizontal)
-        toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
-        rowView.addSubview(titleLabel)
-        rowView.addSubview(toggle)
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: rowView.leadingAnchor),
-            titleLabel.topAnchor.constraint(equalTo: rowView.topAnchor),
-            titleLabel.bottomAnchor.constraint(equalTo: rowView.bottomAnchor),
-            toggle.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: BearySpace.md),
-            toggle.trailingAnchor.constraint(equalTo: rowView.trailingAnchor),
-            toggle.centerYAnchor.constraint(equalTo: rowView.centerYAnchor),
-            rowView.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyShareImageMetrics.rowMinHeight),
-        ])
-        let tap = UITapGestureRecognizer(target: self, action: #selector(switchRowTapped(_:)))
-        rowView.addGestureRecognizer(tap)
-        return rowView
-    }
-
-    @objc private func switchRowTapped(_ gesture: UITapGestureRecognizer) {
-        guard let rowView = gesture.view else { return }
-        let location = gesture.location(in: rowView)
-        guard let toggle = rowView.subviews.compactMap({ $0 as? UISwitch }).first else { return }
-        guard toggle.isEnabled, !toggle.frame.contains(location) else { return }
-        toggle.setOn(!toggle.isOn, animated: true)
-        toggle.sendActions(for: .valueChanged)
     }
 
     // MARK: - 内容高（底 sheet detent 用，暗格页同款口径）

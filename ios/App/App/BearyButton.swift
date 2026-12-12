@@ -177,6 +177,34 @@ class BearyButton: BearyHit44Button {
         return BearyButton(style: retryPageStyle)
     }
 
+    /// 小图标钮（审查批3-31）：附件行删除钮同款规格收口——system 型、
+    /// 图标点数/色/读屏名由调用方给，44x44 命中框工厂内定；不加按压反馈
+    /// （附件行原无反馈，调用方需要时自行 bearyAddPressFeedback）。
+    static func smallIconButton(iconName: String, pointSize: CGFloat, tintColor: UIColor, accessibilityLabel: String) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setImage(BearyIconImages.image(named: iconName, pointSize: pointSize), for: .normal)
+        button.tintColor = tintColor
+        button.accessibilityLabel = accessibilityLabel
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        return button
+    }
+
+    /// 小文字钮（审查批3-31）：编辑器视频/语音移除钮逐字同款收口——
+    /// BearyHit44Button system 型、ink 字、secondaryFont、读屏名同标题；
+    /// target 与按压反馈由调用方挂（与原两处一致）。
+    static func smallTextButton(title: String) -> BearyHit44Button {
+        let button = BearyHit44Button(type: .system)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.setTitle(title, for: .normal)
+        button.setTitleColor(BearyColors.ink, for: .normal)
+        button.titleLabel?.font = BearyDynamicType.secondaryFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.accessibilityLabel = title
+        return button
+    }
+
     /// 投票选中态公共样式（许愿墙赞成/反对钮共用）：选中 = ink 底 + bg 字——bg 与 ink
     /// 恒成反色（深浅下 bg 自动跟随，不写死 .white）；未选中 = 透明底 + ink 字 + 25% ink 边框。
     /// 只管投票选中文字/底色；公开 pill 橙色、donePill 绿色不在此方法管辖内，一律不动。
