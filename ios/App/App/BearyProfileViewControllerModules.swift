@@ -46,7 +46,7 @@ extension BearyProfileViewController {
             return tile
         }
         let statsRowTop = UIStackView(arrangedSubviews: [
-            makeStatTile(valueLabel: statsTotalValueLabel, keyText: "总篇数"),
+            makeStatTile(valueLabel: statsTotalValueLabel, keyText: NSLocalizedString("profile.stats.total_entries", comment: "")),
             makeStatTile(valueLabel: statsCharsValueLabel, keyText: NSLocalizedString("profile.stats.total_characters", comment: "")),
         ])
         statsRowTop.axis = .horizontal
@@ -54,7 +54,7 @@ extension BearyProfileViewController {
         statsRowTop.spacing = 10 // beary-lint: allow
         statsGridRowTop = statsRowTop
         let statsRowBottom = UIStackView(arrangedSubviews: [
-            makeStatTile(valueLabel: statsSlotValueLabel, keyText: "最常写时段"),
+            makeStatTile(valueLabel: statsSlotValueLabel, keyText: NSLocalizedString("profile.stats.most_common_time", comment: "")),
             makeStatTile(valueLabel: statsStreakValueLabel, keyText: NSLocalizedString("profile.stats.longest_streak", comment: "")),
         ])
         statsRowBottom.axis = .horizontal

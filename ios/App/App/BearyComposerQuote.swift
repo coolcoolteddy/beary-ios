@@ -50,7 +50,7 @@ extension BearyComposerViewController {
         quoteDeletedLabel.font = BearyDynamicType.secondaryFont()
         quoteDeletedLabel.adjustsFontForContentSizeCategory = true
         quoteDeletedLabel.textColor = BearyColors.gray
-        quoteDeletedRemoveButton.setTitle("移除", for: .normal)
+        quoteDeletedRemoveButton.setTitle(NSLocalizedString("composer.quote.remove", comment: ""), for: .normal)
         quoteDeletedRemoveButton.setTitleColor(BearyColors.ink, for: .normal)
         // 按钮普查：裸 13pt 改 scaledFont，跟随系统字号。
         quoteDeletedRemoveButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13)) // beary-lint: allow
@@ -68,11 +68,11 @@ extension BearyComposerViewController {
         quoteUnavailableRow.alignment = .center
         quoteUnavailableRow.isLayoutMarginsRelativeArrangement = true
         quoteUnavailableRow.layoutMargins = UIEdgeInsets(top: 16, left: 2, bottom: 14, right: 2) // beary-lint: allow
-        quoteUnavailableLabel.text = "引用的日记暂时看不到"
+        quoteUnavailableLabel.text = NSLocalizedString("composer.quote.unavailable", comment: "")
         quoteUnavailableLabel.font = BearyDynamicType.secondaryFont()
         quoteUnavailableLabel.adjustsFontForContentSizeCategory = true
         quoteUnavailableLabel.textColor = BearyColors.gray
-        quoteUnavailableRemoveButton.setTitle("移除", for: .normal)
+        quoteUnavailableRemoveButton.setTitle(NSLocalizedString("composer.quote.remove", comment: ""), for: .normal)
         quoteUnavailableRemoveButton.setTitleColor(BearyColors.ink, for: .normal)
         quoteUnavailableRemoveButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13)) // beary-lint: allow
         quoteUnavailableRemoveButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -89,11 +89,11 @@ extension BearyComposerViewController {
         quoteFetchFailedRow.alignment = .center
         quoteFetchFailedRow.isLayoutMarginsRelativeArrangement = true
         quoteFetchFailedRow.layoutMargins = UIEdgeInsets(top: 16, left: 2, bottom: 14, right: 2) // beary-lint: allow
-        quoteFetchFailedLabel.text = "引用的日记加载失败"
+        quoteFetchFailedLabel.text = NSLocalizedString("composer.quote.load_failed", comment: "")
         quoteFetchFailedLabel.font = BearyDynamicType.secondaryFont()
         quoteFetchFailedLabel.adjustsFontForContentSizeCategory = true
         quoteFetchFailedLabel.textColor = BearyColors.gray
-        quoteFetchFailedRetryButton.setTitle("重试", for: .normal)
+        quoteFetchFailedRetryButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
         quoteFetchFailedRetryButton.setTitleColor(BearyColors.ink, for: .normal)
         quoteFetchFailedRetryButton.titleLabel?.font = UIFont.systemFont(ofSize: 13) // beary-lint: allow
         quoteFetchFailedRetryButton.addTarget(self, action: #selector(didTapRetryEditQuoteFetch), for: .touchUpInside)
@@ -227,7 +227,7 @@ extension BearyComposerViewController {
         quotePanelLoadingLabel.textColor = BearyColors.gray
         quotePanelLoadingLabel.textAlignment = .center
         quotePanelLoadingLabel.numberOfLines = 0
-        quotePanelLoadingLabel.text = "正在加载可引用的日记…"
+        quotePanelLoadingLabel.text = NSLocalizedString("composer.quote.loading_candidates", comment: "")
         quotePanelLoadingLabel.isHidden = true
         quotePanelEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
         // 第一轮 11：裸 15pt 改 scaledFont，跟随系统字号（重试钮同口径）。
@@ -236,7 +236,7 @@ extension BearyComposerViewController {
         quotePanelEmptyLabel.textColor = BearyColors.gray
         quotePanelEmptyLabel.textAlignment = .center
         quotePanelEmptyLabel.numberOfLines = 0
-        quotePanelEmptyLabel.text = "还没有可引用的日记"
+        quotePanelEmptyLabel.text = NSLocalizedString("composer.quote.no_candidates", comment: "")
         quotePanelEmptyLabel.isHidden = true
         quotePanelRetryButton.translatesAutoresizingMaskIntoConstraints = false
         quotePanelRetryButton.setTitle(NSLocalizedString("common.load_failed", comment: ""), for: .normal)
@@ -573,7 +573,7 @@ extension BearyComposerViewController {
                         loginExpired = false
                     }
                     if loginExpired {
-                        self.quotePanelEmptyLabel.text = "登录已失效，请重新登录后重试"
+                        self.quotePanelEmptyLabel.text = NSLocalizedString("composer.quote.session_expired", comment: "")
                         self.quotePanelEmptyLabel.isHidden = false
                         self.quotePanelRetryButton.isHidden = false
                         self.onRequireLogin?()
@@ -589,7 +589,7 @@ extension BearyComposerViewController {
     /// 面板行空态文案：面板只列本人日记，无 tab 之分。
     /// 2026-12-06 本地优先收窄：赞过／收藏 tab 已删，空态只剩这一句。
     func quotePanelEmptyText() -> String {
-        return "还没有可引用的日记"
+        return NSLocalizedString("composer.quote.no_candidates", comment: "")
     }
 
     /// 面板行：完整 lite 卡（网页 diaryCardLite 同款：头像 40 + 名 + 日期 + 全文 +
@@ -656,7 +656,7 @@ extension BearyComposerViewController {
                 lockedLabel.font = BearyDynamicType.smallBodyFont()
                 lockedLabel.adjustsFontForContentSizeCategory = true
                 lockedLabel.textColor = BearyColors.gray
-                lockedLabel.text = "该日记已设为私密"
+                lockedLabel.text = NSLocalizedString("composer.quote.private_entry", comment: "")
                 let lockedSeparator = UIView()
                 lockedSeparator.translatesAutoresizingMaskIntoConstraints = false
                 lockedSeparator.backgroundColor = BearyColors.line
@@ -687,7 +687,7 @@ extension BearyComposerViewController {
             // 搬进 sheet 后每行一块黑、与 sheet 顶区灰底拼色。选中行仍是 8% 墨色半透明，
             // 在玻璃上照常显选中态。作者、时间、正文、行内边距、分割线、点按行为均不动。
             rowButton.backgroundColor = isSelectedRow ? BearyColors.alpha(BearyColors.ink, 0.08) : .clear
-            let authorName = entry.authorName ?? "用户"
+            let authorName = entry.authorName ?? NSLocalizedString("composer.quote.author_fallback", comment: "")
             let avatarView = UIImageView()
             avatarView.translatesAutoresizingMaskIntoConstraints = false
             avatarView.contentMode = .scaleAspectFill
@@ -928,7 +928,7 @@ extension BearyComposerViewController {
                 rowButton.accessibilityTraits.remove(.selected)
             }
             rowButton.accessibilityLabel = quoteRowAccessibilityLabel(entry: entry, authorName: authorName, imageCount: entryImages.count)
-            rowButton.accessibilityHint = "选择这篇日记作为引用"
+            rowButton.accessibilityHint = NSLocalizedString("composer.quote.select_hint", comment: "")
             quotePanelRows.addArrangedSubview(rowButton)
             // 行与日记的并行映射：渲染时同步重建，点行时按按钮身份取对应日记。
             quotePanelRowEntries.append(entry)
@@ -1080,7 +1080,7 @@ extension BearyComposerViewController {
             parts.append(flattened.count > 60 ? String(flattened.prefix(60)) + "…" : flattened)
         }
         if imageCount > 0 {
-            parts.append("\(imageCount)张图片")
+            parts.append(String(format: NSLocalizedString("composer.quote.image_count", comment: ""), imageCount))
         }
         return parts.joined(separator: "，")
     }

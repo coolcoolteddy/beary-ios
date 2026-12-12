@@ -68,7 +68,7 @@ extension BearyDetailViewController {
         closeButton.setTitle(nil, for: .normal)
         closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = "返回"
+        closeButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
         closeButton.adjustsImageWhenHighlighted = false
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
@@ -220,7 +220,7 @@ extension BearyDetailViewController {
         moreButton.tintColor = BearyColors.gray
         moreButton.adjustsImageWhenHighlighted = false
         moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
-        moreButton.accessibilityLabel = "更多操作"
+        moreButton.accessibilityLabel = NSLocalizedString("detail.more_actions", comment: "")
         moreButton.bearyAddPressFeedback()
         view.addSubview(moreButton)
         NSLayoutConstraint.activate([

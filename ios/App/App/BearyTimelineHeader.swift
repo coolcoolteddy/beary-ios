@@ -573,11 +573,11 @@ extension BearyTimelineViewController {
         let anyVisibleCached = visibleKeys.contains { calendarCache[$0] != nil }
         let failedText: String
         if !failedUncached.isEmpty, anyVisibleCached {
-            failedText = "只加载了一部分"
+            failedText = NSLocalizedString("common.partially_loaded", comment: "")
         } else if !failedStale.isEmpty, failedUncached.isEmpty {
             failedText = NSLocalizedString("common.showing_previous_content", comment: "")
         } else {
-            failedText = "日历加载失败"
+            failedText = NSLocalizedString("timeline.calendar.load_failed", comment: "")
         }
         if calendarCard.setLoadFailed(!failedUncached.isEmpty || !failedStale.isEmpty, text: failedText) {
             refreshHeaderHeight()

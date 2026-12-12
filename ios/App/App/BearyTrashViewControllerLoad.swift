@@ -181,12 +181,12 @@ extension BearyTrashViewController {
                         if self.trashItems.isEmpty {
                             self.trashLoginEmpty = true
                         } else {
-                            self.showToast(message: "刷新失败，请重试")
+                            self.showToast(message: NSLocalizedString("trash.refresh_failed_retry", comment: ""))
                         }
                     } else if self.trashItems.isEmpty {
                         self.trashFirstLoadFailed = true
                     } else {
-                        self.showToast(message: "刷新失败，请重试")
+                        self.showToast(message: NSLocalizedString("trash.refresh_failed_retry", comment: ""))
                     }
                     self.renderStateViews()
                 }
@@ -418,7 +418,7 @@ extension BearyTrashViewController {
                     if case .unauthorized = error {
                         self.notifyTrashLoginOnce()
                     } else {
-                        self.showToast(message: "加载失败")
+                        self.showToast(message: NSLocalizedString("common.load_failed", comment: ""))
                         // 失败只立尾部重试节：不碰 trashItems、不重建行、
                         // 不动滚动位置；停在尾部无滚动余量时点此节即可重试，
                         // 不再只靠 scrollViewDidScroll 再次越过阈值。

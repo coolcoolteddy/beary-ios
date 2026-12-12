@@ -602,32 +602,30 @@ extension BearyTimelineViewController {
         let parts = key.split(separator: "-")
         guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]) else { return (key, "", false) }
         var weekdayText = ""
+        var head = key
         if let date = BearyBeijingDay.date(year: year, month: month, day: day) {
-            let weekday = BearyBeijingDay.calendar.component(.weekday, from: date)
-            let names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
-            if weekday >= 1 && weekday <= names.count {
-                weekdayText = names[weekday - 1]
-            }
+            let beijing = TimeZone(secondsFromGMT: 8 * 3600)
+            weekdayText = BearyLocalizedDate.formatter(template: "EEE", zhFormat: "EEE", timeZone: beijing).string(from: date)
+            head = isSelectedDayOutsideCalendarView(year: year, month: month, day: day)
+                ? BearyLocalizedDate.formatter(template: "yMMMMd", zhFormat: "yyyy 年 M 月 d 日", timeZone: beijing).string(from: date)
+                : BearyLocalizedDate.formatter(template: "MMMMd", zhFormat: "M 月 d 日", timeZone: beijing).string(from: date)
         }
-        let head = isSelectedDayOutsideCalendarView(year: year, month: month, day: day)
-            ? "\(year) 年 \(month) 月 \(day) 日"
-            : "\(month) 月 \(day) 日"
         if dayState == .failed {
-            return (head, " · 加载失败", true)
+            return (head, NSLocalizedString("timeline.day_panel.load_failed_suffix", comment: ""), true)
         }
         if dayState != .loaded {
             return (head, "", false)
         }
         var suffix = ""
         if weekdayText.isEmpty {
-            suffix = " · \(dayEntries.count) 篇"
+            suffix = String(format: NSLocalizedString("timeline.day_panel.count_suffix", comment: ""), dayEntries.count)
         } else {
-            suffix = " · \(weekdayText) · \(dayEntries.count) 篇"
+            suffix = String(format: NSLocalizedString("timeline.day_panel.weekday_count_suffix", comment: ""), weekdayText, dayEntries.count)
         }
         // 第三批体验检查第 1 项：该日有已发布但未落盘的待补拉篇——篇数是
         // 落盘前的旧数，不按“空日/已齐”显示，缀“同步中”表明还有篇在路上。
         if BearyEntrySync.shared.hasPendingRefetch(dayKey: key) {
-            suffix += " · 同步中"
+            suffix += NSLocalizedString("timeline.day_panel.syncing_suffix", comment: "")
         }
         return (head, suffix, false)
     }

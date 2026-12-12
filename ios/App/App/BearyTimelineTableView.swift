@@ -216,7 +216,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             retryButton.translatesAutoresizingMaskIntoConstraints = false
             retryButton.addTarget(self, action: #selector(retryDayPanel), for: .touchUpInside)
             retryButton.bearyAddPressFeedback()
-            retryButton.accessibilityLabel = "当日列表加载失败，重试"
+            retryButton.accessibilityLabel = NSLocalizedString("timeline.day_panel.retry_accessibility_label", comment: "")
             holder.addSubview(retryButton)
             NSLayoutConstraint.activate([
                 label.topAnchor.constraint(equalTo: holder.topAnchor, constant: BearySpace.sm),
@@ -285,7 +285,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
               let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
               entryRow < sections[indexPath.section].entries.count else { return nil }
         let entry = sections[indexPath.section].entries[entryRow]
-        let delete = UIContextualAction(style: .destructive, title: "删除") { [weak self] _, _, completion in
+        let delete = UIContextualAction(style: .destructive, title: NSLocalizedString("diary.delete", comment: "")) { [weak self] _, _, completion in
             self?.onDeleteEntry?(entry)
             completion(true)
         }

@@ -146,7 +146,7 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         super.viewDidLoad()
         // 视觉清单第 12 项：玻璃背板已撤（见 buildViews），页底改 BearyColors.bg。
         view.backgroundColor = BearyColors.bg
-        title = "回收站"
+        title = NSLocalizedString("timeline.drawer.trash", comment: "")
         buildViews()
         buildConstraints()
         // 第六轮 03：监听账号切换——切号时立即清空旧号回收站 UI，

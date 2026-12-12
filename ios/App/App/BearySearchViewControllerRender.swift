@@ -75,7 +75,7 @@ extension BearySearchViewController {
                 }
             }
             if !mineRows.isEmpty {
-                let header = makeSectionHeader(title: "我的日记")
+                let header = makeSectionHeader(title: NSLocalizedString("search.my_diaries", comment: ""))
                 mineSectionHeader = header
                 resultsStack.addArrangedSubview(header)
                 for row in mineRows {
@@ -168,7 +168,7 @@ extension BearySearchViewController {
         }
         if !mineRows.isEmpty {
             if mineSectionHeader == nil {
-                mineSectionHeader = makeSectionHeader(title: "我的日记")
+                mineSectionHeader = makeSectionHeader(title: NSLocalizedString("search.my_diaries", comment: ""))
             }
             if let header = mineSectionHeader {
                 resultsStack.addArrangedSubview(header)
@@ -278,7 +278,7 @@ extension BearySearchViewController {
                 newEntryIds.append(entryId)
             }
         }
-        insertSectionRows(mineRows, section: 0, title: "我的日记")
+        insertSectionRows(mineRows, section: 0, title: NSLocalizedString("search.my_diaries", comment: ""))
         // 第七轮 01：先按锚点修正偏移，再给新行动画——动画只动
         // alpha/位移 transform，不改布局帧，恢复不被动画带偏。
         restoreResultAnchor(pageAnchor)

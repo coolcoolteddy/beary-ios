@@ -382,10 +382,10 @@ extension BearyTrashViewController {
         // 叉叉/遮罩/下滑关闭与点“取消”同义（不发请求）。
         BearyConfirmSheet.show(
             from: self,
-            title: "彻底删除？",
-            message: "\(shortSummary)\n这篇日记和它的图片会被永久删除，无法恢复。",
+            title: NSLocalizedString("trash.delete_confirm_title", comment: ""),
+            message: String(format: NSLocalizedString("trash.delete_confirm_message", comment: ""), shortSummary),
             actions: [
-                BearyConfirmSheet.Action(title: "彻底删除", style: .destructive) { [weak self] in
+                BearyConfirmSheet.Action(title: NSLocalizedString("trash.delete_permanently", comment: ""), style: .destructive) { [weak self] in
             guard let self = self else { return }
             // 扫荡 B：确认时再验一次 busy。入口处守卫拦不住已弹出的确认框：
             // 框在屏时点恢复可正常在途，确认后若不复验，恢复与彻底删除
@@ -393,7 +393,7 @@ extension BearyTrashViewController {
             // 复验拦住时直接收框、不发请求、不弹 toast（行已由恢复带走）。
             guard !self.trashBusyIdentifiers.contains(identifier) else { return }
             self.trashBusyIdentifiers.insert(identifier)
-            self.setRowButtonBusy(sender, busy: true, busyTitle: "删除中…", idleTitle: "彻底删除")
+            self.setRowButtonBusy(sender, busy: true, busyTitle: NSLocalizedString("trash.deleting", comment: ""), idleTitle: NSLocalizedString("trash.delete_permanently", comment: ""))
             // 扫荡 B：同行恢复钮在途期间一并禁用（与 restoreTapped 对称），
             // 标题不动，只禁点按，结束时与删除钮一起恢复。
             let restoreSibling = self.restoreEntries.button(forID: identifier)
@@ -407,7 +407,7 @@ extension BearyTrashViewController {
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     self.trashBusyIdentifiers.remove(identifier)
-                    self.setRowButtonBusy(sender, busy: false, busyTitle: "删除中…", idleTitle: "彻底删除")
+                    self.setRowButtonBusy(sender, busy: false, busyTitle: NSLocalizedString("trash.deleting", comment: ""), idleTitle: NSLocalizedString("trash.delete_permanently", comment: ""))
                     restoreSibling?.isEnabled = true
                     restoreSibling?.alpha = 1
                     if self.isStaleTrashRequest(requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch) {
