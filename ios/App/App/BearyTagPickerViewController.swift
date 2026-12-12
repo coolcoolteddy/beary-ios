@@ -355,6 +355,14 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             return
         }
         let key = tag.lowercased()
+        // 标签免费最多 10 个（2026-12-11 Li 定）：只拦新建第 11 个，
+        // 已有标签照常选/取消，存量超额不删。
+        let isNewTag = !myTags.contains { $0.tag.lowercased() == key }
+        if isNewTag, myTags.count >= BearyPlusGate.freeTagLimit,
+           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            BearyPlusGate.presentPlusPage(from: self)
+            return
+        }
         if !selectedKeys.contains(key) {
             selectedKeys.insert(key)
             selectedTags.append(tag)

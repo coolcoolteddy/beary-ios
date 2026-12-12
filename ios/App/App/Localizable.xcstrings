@@ -443,4 +443,6 @@
 "settings.webdav_sync.testing":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Testing…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在测试…"}}}},
 "settings.webdav_sync.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"WebDAV Sync"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"WebDAV 同步"}}}},
 "local_notifications.permission_off_detail":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Tap to turn on"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"点按开启"}}}},
-"local_notifications.permission_off_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Notifications are off"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"通知权限未开启"}}}}},"version":"1.0"}
+"local_notifications.permission_off_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Notifications are off"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"通知权限未开启"}}}},
+"plus.entry.open":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Get Plus"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"开通"}}}},
+"plus.gate.full_review":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unlock the full annual review with Plus"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"开通 Plus 看完整年度回顾"}}}}},"version":"1.0"}

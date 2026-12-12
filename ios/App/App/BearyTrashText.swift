@@ -75,12 +75,16 @@ enum TrashText {
         let computedDaysLeft: Int? = {
             guard let deletedAt = trashValue.deletedAt else { return nil }
             let nowMs = Date().timeIntervalSince1970 * 1000.0
-            // 保留期单档 30 天（Plus 已下线）。
-            let remainingDays = ceil((Double(deletedAt) + 30 * 24 * 3600 * 1000 - nowMs) / (24 * 3600 * 1000))
+            // 保留期免费 30 天、Plus 90 天（2026-12-11 Li 定）。
+            let retentionDays = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+                ? BearyPlusGate.plusTrashRetentionDays : BearyPlusGate.freeTrashRetentionDays
+            let remainingDays = ceil((Double(deletedAt) + Double(retentionDays) * 24 * 3600 * 1000 - nowMs) / (24 * 3600 * 1000))
             return max(0, Int(remainingDays))
         }()
         let daysPart: String
-        if let stored = trashValue.daysLeft, let computed = computedDaysLeft {
+        if let storedSnapshot = trashValue.daysLeft, let computed = computedDaysLeft {
+            // Plus 的服务端快照可能仍按 30 天算，不拿它压 90 天现算值。
+            let stored = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) ? computed : storedSnapshot
             daysPart = "还剩 \(min(stored, computed)) 天"
         } else if let daysLeft = computedDaysLeft ?? trashValue.daysLeft {
             daysPart = "还剩 \(daysLeft) 天"

@@ -155,6 +155,13 @@ extension BearyComposerViewController {
             return
         }
         let size = sizeNumber.int64Value
+        // 附件免费单份 10MB、Plus 不限（2026-12-11 Li 定）；存量大附件
+        // 不删、照常可用，只拦新增。撞门直跳 Plus 页。
+        if size > BearyPlusGate.freeAttachmentMaxBytes,
+           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            BearyPlusGate.presentPlusPage(from: self)
+            return
+        }
         if size > BearyDiaryAttachmentStore.maxSingleFileBytes {
             showToast(message: NSLocalizedString("attachment.too_large", comment: ""))
             return

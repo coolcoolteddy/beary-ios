@@ -383,6 +383,13 @@ final class BearyDiaryBooksViewController: UIViewController {
     }
 
     private func presentEditSheet(book: BearyDiaryBook?) {
+        // 日记本免费默认本外 1 本、Plus 不限：超额只冻结新建，
+        // 存量本照常看/改/删。
+        if book == nil, books.count >= BearyPlusGate.freeDiaryBookLimit,
+           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            BearyPlusGate.presentPlusPage(from: self)
+            return
+        }
         guard presentedViewController == nil else { return }
         let sheet = BearyDiaryBookEditViewController(book: book)
         sheet.onSaved = { [weak self] _ in

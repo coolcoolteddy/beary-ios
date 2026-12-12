@@ -147,6 +147,8 @@ extension BearySettingsViewController {
                         // 自动获取定位是纯本机功能，游客也要能改
                         // （2026-12-11 死 UI 二档；账号相关行在安全页内藏）。
                         self.accountSecurityWrap.isHidden = false
+                        self.plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
+                        self.plusEntryLabel.text = NSLocalizedString("plus.entry.open", comment: "")
                         return
                     }
                     self.meUser = userValue
@@ -170,6 +172,7 @@ extension BearySettingsViewController {
                     }
                     // 拉不到账号也不藏隐私与安全组：组内本机行不依赖网络。
                     self.accountSecurityWrap.isHidden = false
+                    self.plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
                     self.failureStateView.isHidden = false
                 }
             }
@@ -239,7 +242,7 @@ extension BearySettingsViewController {
         } else if effective > now {
             plusEntryText = "至 " + BearyAccountText.dateString(ms: effective)
         } else {
-            plusEntryText = "未开通"
+            plusEntryText = NSLocalizedString("plus.entry.open", comment: "")
         }
         setLabelTextFaded(plusEntryLabel, plusEntryText)
     }

@@ -406,11 +406,12 @@ extension BearySettingsViewController {
 
         contentStack.addArrangedSubview(loadingView)
         contentStack.addArrangedSubview(failureStateView)
+        // Plus 入口在设置页最顶部（2026-12-11 Li 定）：一行「Plus」带皇冠。
+        contentStack.addArrangedSubview(plusWrap)
         contentStack.addArrangedSubview(loginWrap)
         contentStack.addArrangedSubview(generalNotifyWrap)
         contentStack.addArrangedSubview(personalizeWrap)
         contentStack.addArrangedSubview(storageDataWrap)
-        contentStack.addArrangedSubview(plusWrap)
         contentStack.addArrangedSubview(accountSecurityWrap)
         contentStack.addArrangedSubview(dataFeedbackWrap)
         contentStack.addArrangedSubview(accountActionWrap)
@@ -438,7 +439,15 @@ extension BearySettingsViewController {
         plusEntryTitle.text = "Plus"
         plusEntryTitle.numberOfLines = 0
         plusEntryTitle.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        let plusEntryContent = UIStackView(arrangedSubviews: [plusEntryTitle, makeRowSpacer(), plusEntryLabel, makeRowChevron()])
+        let plusCrown = UIImageView(image: UIImage(named: "crown"))
+        plusCrown.translatesAutoresizingMaskIntoConstraints = false
+        plusCrown.contentMode = .scaleAspectFit
+        plusCrown.isAccessibilityElement = false
+        NSLayoutConstraint.activate([
+            plusCrown.widthAnchor.constraint(equalToConstant: 20),
+            plusCrown.heightAnchor.constraint(equalToConstant: 20),
+        ])
+        let plusEntryContent = UIStackView(arrangedSubviews: [plusCrown, plusEntryTitle, makeRowSpacer(), plusEntryLabel, makeRowChevron()])
         plusEntryContent.translatesAutoresizingMaskIntoConstraints = false
         plusEntryContent.axis = .horizontal
         plusEntryContent.spacing = BearySpace.md
@@ -448,7 +457,7 @@ extension BearySettingsViewController {
         plusEntryButton.addTarget(self, action: #selector(openPlusPage), for: .touchUpInside)
         let plusEntryRow = makeSettingsTappableRow(content: plusEntryContent, button: plusEntryButton)
         // F4：标题入卡内（网页 Plus 会员 group-title 口径）；Plus 组网页行本身无图标，不补。
-        let plusGroup = BearySettingsUI.makeGroupCard(title: "Plus 会员", rows: [plusEntryRow])
+        let plusGroup = BearySettingsUI.makeGroupCard(title: nil, rows: [plusEntryRow])
         plusWrap.addArrangedSubview(plusGroup.card)
     }
 
