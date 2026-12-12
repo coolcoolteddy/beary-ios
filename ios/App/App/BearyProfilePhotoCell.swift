@@ -106,6 +106,7 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         accessibilityLabel = nil
         accessibilityHint = nil
         photoImageView.image = nil
+        photoImageView.bearyHideUnsyncedBlurPlaceholder()
         // r22-A10：按压残留态一并复位（见上方 isHighlighted）；淡入
         // 动画残留态（alpha/transform）也一并复位，防残留到下一格。
         photoImageView.transform = .identity
@@ -165,6 +166,7 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         photoTotal = total
         isFailed = false
         photoImageView.image = nil
+        photoImageView.bearyHideUnsyncedBlurPlaceholder()
         photoImageView.alpha = 1
         photoImageView.transform = .identity
         photoImageView.layer.removeAllAnimations()
@@ -177,6 +179,14 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
             isFailed = false
             failedLabel.isHidden = true
             photoImageView.image = localImage
+            updateAccessibility()
+            return
+        }
+        // 媒体迁移片6：未同步格显模糊占位，不亮失败、不给重试
+        // （重试也等不到图，同步到达后重配即读本地）。
+        if let probeURL = BearyImageURLs.imageURL(key: imageKey, thumb: false),
+           BearyImageLoader.shared.isUnsyncedLocalImage(url: probeURL) {
+            photoImageView.bearyShowUnsyncedBlurPlaceholder()
             updateAccessibility()
             return
         }

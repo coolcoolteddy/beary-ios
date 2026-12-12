@@ -211,6 +211,9 @@ final class BearyImagePrefetcher {
                 if key.isEmpty { continue }
                 // 卡片糊同款：预热与卡片同口径的全尺寸图，缩略图 URL 预热了卡片也用不上。
                 guard let url = BearyImageURLs.imageURL(key: key, thumb: false) else { continue }
+                // 媒体迁移片6：未同步的内容哈希图本机无字节，预热
+                // 只会空转一轮 notSynced，跳过等同步到达。
+                if BearyImageLoader.shared.isUnsyncedLocalImage(url: url) { continue }
                 let warmedKey = bucketKey + "|" + url.absoluteString
                 lock.lock()
                 let seen = isWarmed(warmedKey) || pending.contains(warmedKey)
@@ -296,6 +299,8 @@ private var bearyImageURLKey: UInt8 = 0
 
 private var bearyImageRingKey: UInt8 = 0
 
+private var bearyImageUnsyncedBlurKey: UInt8 = 0
+
 private var bearyImageFullLoadedKey: UInt8 = 0
 
 private var bearyImageRequestStartedAtKey: UInt8 = 0
@@ -358,6 +363,33 @@ extension UIImageView {
         ])
         ring.startSpinning()
         objc_setAssociatedObject(self, &bearyImageRingKey, ring, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    /// 媒体迁移片6：未同步模糊占位——内容哈希图还没同步到本机时
+    /// 盖一层毛玻璃（systemMaterial＋surface2 底），不转圈、不亮
+    /// 重试；image 保持 nil，同步到达后同 URL 重配能重新加载
+    /// （占位图若写进 image，同图守卫会把重配挡掉、永远等不到图）。
+    func bearyShowUnsyncedBlurPlaceholder() {
+        bearyHideUnsyncedBlurPlaceholder()
+        backgroundColor = BearyColors.surface2
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        blur.isUserInteractionEnabled = false
+        addSubview(blur)
+        NSLayoutConstraint.activate([
+            blur.topAnchor.constraint(equalTo: topAnchor),
+            blur.leadingAnchor.constraint(equalTo: leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: trailingAnchor),
+            blur.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        objc_setAssociatedObject(self, &bearyImageUnsyncedBlurKey, blur, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    func bearyHideUnsyncedBlurPlaceholder() {
+        if let blur = objc_getAssociatedObject(self, &bearyImageUnsyncedBlurKey) as? UIVisualEffectView {
+            blur.removeFromSuperview()
+        }
+        objc_setAssociatedObject(self, &bearyImageUnsyncedBlurKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
     private func bearyRemoveWebRingSpinner() {
@@ -436,6 +468,7 @@ extension UIImageView {
             old.cancel()
         }
         bearyRemoveWebRingSpinner()
+        bearyHideUnsyncedBlurPlaceholder()
         objc_setAssociatedObject(self, &bearyImageURLKey, url, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         // 缓存优先：同桶内存／磁盘里已有最新图时先同步画出来，不从空白＋
         // 转圈开始；仍走下面异步加载做后台刷新（命中内存即瞬时回包，不闪）。
@@ -453,6 +486,14 @@ extension UIImageView {
         guard let url = url else {
             objc_setAssociatedObject(self, &bearyImageTaskKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             bearyImageRequestFinished()
+            return
+        }
+        // 媒体迁移片6：未同步直接模糊占位，不起加载、不转圈、
+        // 不亮重试；同步到达后重配走正常本地读。
+        if cachedImage == nil, BearyImageLoader.shared.isUnsyncedLocalImage(url: url) {
+            objc_setAssociatedObject(self, &bearyImageTaskKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            bearyImageRequestFinished()
+            bearyShowUnsyncedBlurPlaceholder()
             return
         }
         if placeholder == nil && cachedImage == nil {
@@ -480,6 +521,7 @@ extension UIImageView {
             self.bearyImageRequestFinished()
             switch result {
             case .success(let img):
+                self.bearyHideUnsyncedBlurPlaceholder()
                 self.bearyImageFullLoaded = true
                 self.bearyShownImageKind = .full
                 onSuccess?(img)
@@ -492,7 +534,11 @@ extension UIImageView {
                     self.image = img
                 }
             case .failure(let err):
-                onFailure?(err)
+                if case .notSynced = err {
+                    self.bearyShowUnsyncedBlurPlaceholder()
+                } else {
+                    onFailure?(err)
+                }
             }
         }
         objc_setAssociatedObject(self, &bearyImageTaskKey, task, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -523,6 +569,7 @@ extension UIImageView {
             old.cancel()
         }
         bearyRemoveWebRingSpinner()
+        bearyHideUnsyncedBlurPlaceholder()
         objc_setAssociatedObject(self, &bearyImageURLKey, url, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         transform = .identity
         alpha = 1
@@ -532,6 +579,14 @@ extension UIImageView {
         guard let url = url else {
             objc_setAssociatedObject(self, &bearyImageTaskKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             bearyImageRequestFinished()
+            return
+        }
+        // 媒体迁移片6：未同步直接模糊占位，不走小图→原图两路
+        // 空转、不亮重试；同步到达后重配走正常本地读。
+        if BearyImageLoader.shared.isUnsyncedLocalImage(url: url) {
+            objc_setAssociatedObject(self, &bearyImageTaskKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            bearyImageRequestFinished()
+            bearyShowUnsyncedBlurPlaceholder()
             return
         }
         // 不挂转圈：小图未到之前只留固定尺寸空框，小图一到即为模糊占位
@@ -604,6 +659,7 @@ extension UIImageView {
             self.bearyImageRequestFinished()
             switch result {
             case .success(let img):
+                self.bearyHideUnsyncedBlurPlaceholder()
                 self.bearyImageFullLoaded = true
                 self.bearyShownImageKind = .full
                 onSuccess?(img)
@@ -621,7 +677,11 @@ extension UIImageView {
                     self.image = img
                 }
             case .failure(let err):
-                onFailure?(err)
+                if case .notSynced = err {
+                    self.bearyShowUnsyncedBlurPlaceholder()
+                } else {
+                    onFailure?(err)
+                }
             }
         }
         objc_setAssociatedObject(self, &bearyImageTaskKey, task, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)

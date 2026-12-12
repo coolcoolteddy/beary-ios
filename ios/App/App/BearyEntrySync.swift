@@ -71,8 +71,7 @@ import UIKit
 //     拿到空页即停；
 //   - 云端收尾后要保护本地 LAN-only 条目（finish 时 finalize 会删掉云端
 //     没给的 lan 条目）：收尾前先把本地 lan 条目捞出来，校验通过后再插回；
-//     插回后触发 BearyLANReconciler（原 client_req 重发云端，
-//     拿到云端 id 后把本地 id 从 lan- 改写成云端 id）；
+//     lan 条目留在本地（媒体迁移片6：重发服务器的调和路已删）；
 //   - 冲突仍走现有 newest wins + 败者进快照，LAN 从不在设备时钟上仲裁，
 //     云端时间戳是最终裁决。
 
@@ -128,6 +127,11 @@ extension Notification.Name {
 /// 登录后全量同步编排：后台翻页拉取 + 整批提交，不碰任何 UI。
 final class BearyEntrySync {
     static let shared = BearyEntrySync()
+
+    /// 媒体迁移片6：登录态 kick 时的旁路钩子（AppDelegate 接历史
+    /// 媒体迁移；本文件在测试 target 里，不能直引隐私页文件类型，
+    /// 故走闭包注入，与 BearyAPI.localLockOverlay 同款）。
+    static var onKickForLoggedInUser: ((Int) -> Void)?
 
     let queue = DispatchQueue(label: "com.beary.entry-sync", qos: .utility)
     var syncingAccountId: Int?

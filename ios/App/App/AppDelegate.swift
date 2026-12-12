@@ -15,10 +15,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         BearyAPI.localLockOverlay = { BearyDiaryLock.overlayLocalLockState($0) }
         BearyAPI.localLockOverlayEntries = { BearyDiaryLock.overlayLocalLockState($0) }
         // LAN piece 2：注册手动 LAN 同步的 BGContinuedProcessingTask
-        // （probe：须真机验证，见 BearyLANBackgroundSync 头注释）与
-        // 云端收尾后的 lan -> cloud 调和钩子。
+        // （probe：须真机验证，见 BearyLANBackgroundSync 头注释）。
         BearyLANBackgroundSync.register()
-        BearyLANReconciler.register()
+        // 媒体迁移片6：历史服务端图后台迁本地（登录态 kick 时扫，
+        // 每轮上限＋本进程不重试，见 BearyHistoricalMediaMigration）。
+        BearyEntrySync.onKickForLoggedInUser = { accountId in
+            BearyHistoricalMediaMigration.run(accountId: accountId)
+        }
         // 审计动效组：启动时后台预热全部 11 音，首次播放不走主线程文件 IO。
         // 第三轮审计 14：音效关闭时不预热（门控在 BearySoundPlayer.prewarmAll 内）。
         BearySoundPlayer.prewarmAll()

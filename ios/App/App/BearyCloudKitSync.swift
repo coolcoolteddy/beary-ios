@@ -161,15 +161,23 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return try? Data(contentsOf: url)
     }
 
-    /// 图片加载器的 iCloud 缓存命中：teddyhn.com/beary/api/images/<64-hex>
+    /// 图片 URL 里的内容哈希 key：teddyhn.com/beary/api/images/<64-hex>
     /// （缩略图 key 带 _t 后缀，先剥掉）；非本站 URL、非内容哈希一律 nil。
-    static func localMediaData(forImageURL url: URL) -> Data? {
+    /// 媒体迁移片6：内容哈希即本地引用，读图只认本机字节——加载器凭
+    /// 本判定区分「未同步」与历史服务端 key，后者才允许走网络取回。
+    static func contentHashKey(forImageURL url: URL) -> String? {
         guard let host = url.host?.lowercased(),
               host == "teddyhn.com" || host.hasSuffix(".teddyhn.com") else { return nil }
         let parts = url.pathComponents
         guard parts.count >= 5, parts[1] == "beary", parts[2] == "api", parts[3] == "images" else { return nil }
         var key = parts[4]
         if key.hasSuffix("_t") { key = String(key.dropLast(2)) }
+        return isContentHash(key) ? key : nil
+    }
+
+    /// 图片加载器的本地缓存命中：内容哈希 URL 只查本机媒体缓存。
+    static func localMediaData(forImageURL url: URL) -> Data? {
+        guard let key = contentHashKey(forImageURL: url) else { return nil }
         return localMediaData(forKey: key)
     }
 

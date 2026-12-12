@@ -216,8 +216,21 @@ extension BearyDiaryCardCell {
     /// 没有时用 poster key 走现有图片加载器；长宽比取封面图实际尺寸，
     /// 回落 16:9（见 BearyVideoPlayerView）。
     func renderVideo(entry: Entry) {
-        guard let videoKey = entry.videoKey, !videoKey.isEmpty,
-              let videoURLString = entry.videoUrl, let videoURL = URL(string: videoURLString) else {
+        guard let videoKey = entry.videoKey, !videoKey.isEmpty else {
+            videoPlayerView.clear()
+            return
+        }
+        // 媒体迁移片6：卡片与详情同口径——内容哈希 key 且本地有
+        // 字节时播本地文件（此前卡片只认服务端 video_url，本地
+        // 视频在卡片上整区隐藏）；未同步（无本地字节、无服务端
+        // 链接）整区隐藏，不转圈等服务器。
+        if let localFileURL = BearyCloudKitSync.localMediaFileURL(forKey: videoKey) {
+            let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
+            let duration = entry.videoDuration.map { TimeInterval($0) }
+            videoPlayerView.configure(posterURL: posterURL, videoURL: localFileURL, duration: duration)
+            return
+        }
+        guard let videoURLString = entry.videoUrl, let videoURL = URL(string: videoURLString) else {
             videoPlayerView.clear()
             return
         }
