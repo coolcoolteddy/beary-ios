@@ -79,6 +79,9 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             completion(.success(page))
             return
         }
+        // 只留本机条目不下发：整条过滤，连存在与日期都不露（正文更不
+        // 能经回收站同步出境）。
+        items = items.filter { !$0.isDeviceOnly }
         items.sort {
             if $0.deletedAt != $1.deletedAt { return ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
             return $0.id > $1.id
@@ -91,14 +94,16 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             }
         }
         let pageItems = Array(items.prefix(BearySyncTransportDefaults.pageLimit)).map { item -> TrashItem in
-            // 暗格遮罩（2026-12-09 暗格）：暗格条目下发前把标题／正文／图 keys 置空，
-            // 只留 id／日期／剩余天数供对方对账；isVaulted 随编解码往返，
-            // 对方行同样只显示占位。
+            // 暗格／上锁遮罩：条目下发前把标题／正文／图 keys 置空，
+            // 只留 id／日期／剩余天数供对方对账；标记随编解码往返，
+            // 对方行同样只显示占位。快照一并摘掉（只留本机条目已整条
+            // 过滤，这里是纵深防御）。
             guard item.isVaulted || item.isFaceLocked else { return item }
             var masked = item
             masked.title = nil
             masked.content = nil
             masked.imageKeys = []
+            masked.entrySnapshot = nil
             return masked
         }
         let hasMore = items.count > pageItems.count
@@ -187,6 +192,13 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             completion(.failure(.notFound))
             return
         }
+        // 只留本机篇不接受对端删除：对端本就不该知道它存在，按不存在回。
+        // （只留本机转换时删的是对端那份普通副本，走的是对方的 serve，
+        // 不受此守卫影响。）
+        guard !entry.isDeviceOnly else {
+            completion(.failure(.notFound))
+            return
+        }
         dayEntries.removeAll { $0.id == id }
         guard BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries) else {
             completion(.failure(.network(URLError(.cannotWriteToFile))))
@@ -213,7 +225,12 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
 
     func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
         guard var items = BearyTrashSyncStore.loadAll(accountId: accountId),
-              items.contains(where: { $0.id == id }) else {
+              let target = items.first(where: { $0.id == id }) else {
+            completion(.failure(.notFound))
+            return
+        }
+        // 只留本机条目不接受对端彻底删除（同 serveDeleteEntry 口径）。
+        guard !target.isDeviceOnly else {
             completion(.failure(.notFound))
             return
         }

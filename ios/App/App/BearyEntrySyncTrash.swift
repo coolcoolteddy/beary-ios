@@ -118,6 +118,10 @@ extension BearyEntrySync {
                 let preservedLanTrashItems = run.transportKind != .lan
                     ? (BearyTrashSyncStore.loadAll(accountId: run.accountId) ?? []).filter { BearyLANIdMap.isLanId($0.id) }
                     : []
+                // 只留本机回收站条目不进同步腿，拉回集合里永远没有它：
+                // 收尾前捞出、收尾后插回，免得 finalize 把它当已恢复清掉。
+                let preservedDeviceOnlyTrashItems = (BearyTrashSyncStore.loadAll(accountId: run.accountId) ?? [])
+                    .filter { $0.isDeviceOnly }
                 // 5-26 提交守卫（与日记腿同款）：拉取开始后发生过回收站写盘
                 // （删帖进桶 prependDeleted、恢复/彻底删除、静默刷新对齐均经
                 // saveAll 记代际），旧快照已过期——跳过本次提交保旧盘
@@ -160,6 +164,16 @@ extension BearyEntrySync {
                 // 副本不复活。
                 if run.transportKind != .lan, !preservedLanTrashItems.isEmpty {
                     self.reinsertPreservedLanTrashItems(preservedLanTrashItems, accountId: run.accountId, fetchedIds: run.seenIds)
+                }
+                if !preservedDeviceOnlyTrashItems.isEmpty {
+                    var items = BearyTrashSyncStore.loadAll(accountId: run.accountId) ?? []
+                    let existingIds = Set(items.map { $0.id })
+                    let missing = preservedDeviceOnlyTrashItems.filter { !existingIds.contains($0.id) }
+                    if !missing.isEmpty {
+                        items.append(contentsOf: missing)
+                        items.sort { ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
+                        _ = BearyTrashSyncStore.saveAll(accountId: run.accountId, items: items)
+                    }
                 }
                 self.publishCombinedSyncState(for: run.accountId)
             }

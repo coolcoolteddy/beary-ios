@@ -5,9 +5,11 @@ import UIKit
 // 放进暗格＝从时间线拿走＋Face ID 才能打开，默认照常上云；「只留在这台手机」
 // 是独立开关，打开后这篇不上云；两个开关可叠加，也可单独使用；不用进暗格
 // 也能只留本机。已归档日记留在云上，只改名叫暗格。
-// 开关即时生效：放进暗格走服务端 archive/unarchive（乐观先改本地＋落盘，
-// 失败回滚＋toast）；只留本机是纯本地标记，只写本机日文件；打开时先把
-// 服务端媒体副本搬到本地、再调删除接口删服务器副本（见 setDeviceOnly）。
+// 开关即时生效：放进暗格本地落盘＋bump updatedAt 随同步路传播，
+// 服务端 archive/unarchive 降为可选镜像、不决定成败回滚；只留本机
+// 打开时先把服务端媒体副本搬到本地，再对每条已生效同步路删已有
+// 副本（见 setDeviceOnly 与 BearyDeviceOnlyRemotePurge），删不掉的
+// 路在页内明说并给重试。
 // 容器（详情页）接 onChanged：更新本页 entry、刷新时间线；放进暗格后容器关详情。
 // 呈现走 BearySystemSheet（快照列表同款底 sheet）；部署目标 iOS 15.0、
 // Swift 5.0——只用闭包回调，不用 async/await。
@@ -41,9 +43,12 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     private let deviceOnlySwitch = UISwitch()
     private let noteLabel = UILabel()
     private let warningLabel = UILabel()
+    private let pendingLabel = UILabel()
+    private let retryButton = UIButton(type: .system)
     private var lastMeasuredWidth: CGFloat = -1
     private var lastMeasuredSafeAreaBottom: CGFloat = -1
     private var lastWarningHidden = true
+    private var lastPendingHidden = true
 
     init(entry: Entry) {
         self.entry = entry
@@ -58,6 +63,13 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         buildViews()
         buildConstraints()
         refreshWarningVisibility()
+        // 已是只留本机：打开页面即对各已生效路删一次远端副本——
+        // 覆盖 pending 重试，也覆盖存量只留本机篇（本修复前打开的，
+        // 从没删过远端副本、无 pending 记录）与落盘后崩溃的窗口。
+        if entry.isDeviceOnly, let entryId = entry.id {
+            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+            purgeRemoteCopies(entryId: entryId, accountId: accountId, toastOnFailure: false)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -127,6 +139,19 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         warningLabel.textColor = BearyColors.gray
         warningLabel.numberOfLines = 0
 
+        pendingLabel.font = BearyDynamicType.secondaryFont()
+        pendingLabel.adjustsFontForContentSizeCategory = true
+        pendingLabel.textColor = BearyColors.gray
+        pendingLabel.numberOfLines = 0
+
+        retryButton.setTitle(NSLocalizedString("vault.device_only.remote_purge_retry", comment: ""), for: .normal)
+        retryButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        retryButton.setTitleColor(BearyColors.ink, for: .normal)
+        retryButton.contentHorizontalAlignment = .leading
+        retryButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.md, left: 0, bottom: BearySpace.md, right: 0)
+        retryButton.addTarget(self, action: #selector(retryRemotePurgeTapped), for: .touchUpInside)
+
         view.addSubview(scrollView)
         scrollView.addSubview(contentStack)
         contentStack.addArrangedSubview(titleLabel)
@@ -134,6 +159,8 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         contentStack.addArrangedSubview(cardView)
         contentStack.addArrangedSubview(noteLabel)
         contentStack.addArrangedSubview(warningLabel)
+        contentStack.addArrangedSubview(pendingLabel)
+        contentStack.addArrangedSubview(retryButton)
         cardView.addSubview(cardStack)
     }
 
@@ -214,7 +241,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     private func updatePreferredContentSize() {
         let width = view.bounds.width > 0 ? view.bounds.width : 375
         let safeBottom = view.safeAreaInsets.bottom
-        guard width != lastMeasuredWidth || safeBottom != lastMeasuredSafeAreaBottom || warningLabel.isHidden != lastWarningHidden else { return }
+        guard width != lastMeasuredWidth || safeBottom != lastMeasuredSafeAreaBottom || warningLabel.isHidden != lastWarningHidden || pendingLabel.isHidden != lastPendingHidden else { return }
         let contentWidth = width - BearySpace.lg * 2
         let target = CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height)
         let stackSize = contentStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
@@ -222,6 +249,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         lastMeasuredWidth = width
         lastMeasuredSafeAreaBottom = safeBottom
         lastWarningHidden = warningLabel.isHidden
+        lastPendingHidden = pendingLabel.isHidden
         let preferred = CGSize(width: width, height: height)
         if preferredContentSize != preferred {
             preferredContentSize = preferred
@@ -239,45 +267,44 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         setDeviceOnly(sender.isOn)
     }
 
-    /// 放进／移出暗格：乐观先改本地态＋落盘，服务端回包为准，失败回滚＋toast。
-    /// 游客本地篇（authorId == -1 且未登录）只改本地 -1 桶：服务端无此
-    /// id，调接口必 401 回滚，暗格永远放不进去；本地态即终态。
+    /// 放进／移出暗格：本地落盘＋bump updatedAt 即终态，随同步路
+    /// （iCloud／WebDAV／局域网）传播——同步推阶段只认 updatedAt
+    /// 变大才推，不 bump 暗格标记可能永远推不出去（上锁同款口径，
+    /// 见 BearyDiaryLock.setLocked）。服务端 archive/unarchive 降为
+    /// 可选镜像：成功只对齐 archivedAt，失败不回滚、不 toast
+    ///（本地优先下篇可能根本不在服务端，接口失败不该把暗格弹回去）。
     private func setArchived(_ target: Bool) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
-        guard !archiveBusy else { return }
-        archiveBusy = true
-        archiveSwitch.isEnabled = false
-        let originalArchived = entry.archived
-        let originalArchivedAt = entry.archivedAt
-        entry.archived = target ? 1 : 0
-        entry.archivedAt = target ? Date.nowMs : nil
-        persistLocally()
-        onChanged?(entry)
-        if entry.authorId == SessionManager.localAccountId && !SessionManager.shared.isLoggedIn {
-            archiveBusy = false
-            archiveSwitch.isEnabled = true
+        guard !archiveBusy else {
+            archiveSwitch.setOn(entry.isArchived, animated: true)
             return
         }
-        // ArchiveResponse 嵌在 BearyAPI 类内（BearyAPI.ArchiveResponse），顶层文件须全限定名。
-        let completion: (Result<BearyAPI.ArchiveResponse, APIError>) -> Void = { [weak self] result in
+        archiveBusy = true
+        archiveSwitch.isEnabled = false
+        entry.archived = target ? 1 : 0
+        entry.archivedAt = target ? Date.nowMs : nil
+        entry.updatedAt = Date.nowMs
+        persistLocally { [weak self] in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.archiveBusy = false
                 self.archiveSwitch.isEnabled = true
-                switch result {
-                case .success(let resp):
-                    self.entry.archived = resp.archived == true ? 1 : 0
-                    self.entry.archivedAt = resp.archivedAt
-                    self.persistLocally()
-                    self.onChanged?(self.entry)
-                case .failure(let err):
-                    self.entry.archived = originalArchived
-                    self.entry.archivedAt = originalArchivedAt
-                    self.persistLocally()
-                    self.onChanged?(self.entry)
-                    self.archiveSwitch.setOn(originalArchived == 1, animated: true)
-                    self.showToast(message: Self.archiveErrorMessage(for: err, target: target))
-                }
+                BearyEntrySync.shared.kickForCurrentUser(force: true)
+            }
+        }
+        onChanged?(entry)
+        guard SessionManager.shared.isLoggedIn,
+              entry.authorId != SessionManager.localAccountId else { return }
+        let completion: (Result<BearyAPI.ArchiveResponse, APIError>) -> Void = { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                // 可选镜像：只在本地态仍与本次目标一致时对齐 archivedAt，
+                // 失败静默（本地已落盘、同步路会传播）。
+                guard case .success(let resp) = result,
+                      self.entry.isArchived == target else { return }
+                self.entry.archivedAt = resp.archivedAt
+                self.persistLocally()
+                self.onChanged?(self.entry)
             }
         }
         if target {
@@ -297,14 +324,28 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
             return
         }
         entry.deviceOnly = false
-        persistLocally()
+        entry.updatedAt = Date.nowMs
+        // 关闭即取消待删并重新同步：旧 pending 不能把重新上传的
+        // 副本删掉，bump updatedAt 让各路重新推这篇。
+        if let entryId = entry.id {
+            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+            BearyDeviceOnlyRemotePurge.cancel(entryId: entryId, accountId: accountId)
+        }
+        persistLocally {
+            DispatchQueue.main.async {
+                BearyEntrySync.shared.kickForCurrentUser(force: true)
+            }
+        }
         onChanged?(entry)
         refreshWarningVisibility()
     }
 
     /// 打开只留本机：转换中开关禁用；无服务端媒体时直接设标记。
     private func convertToDeviceOnly() {
-        guard !deviceOnlyBusy else { return }
+        guard !deviceOnlyBusy else {
+            deviceOnlySwitch.setOn(entry.isDeviceOnly, animated: true)
+            return
+        }
         deviceOnlyBusy = true
         deviceOnlySwitch.isEnabled = false
         let imageHasServerKey = (entry.images ?? []).contains { !BearyCloudKitSync.isContentHash($0) }
@@ -340,10 +381,16 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
                         }
                     }
                 case .failure:
-                    // 本地重指做不到：标记仍设（不再同步语义成立），服务端
-                    // 副本留着，toast 说明。
+                    // 本地重指做不到：标记仍设（不再同步语义成立），媒体
+                    // 服务端副本留着（删了看不了图），toast 说明；日记
+                    // 本体的远端副本照常删（各同步路＋服务端）。
                     self.entry.deviceOnly = true
-                    self.persistLocally()
+                    self.entry.updatedAt = Date.nowMs
+                    self.persistLocally { [weak self] in
+                        guard let self = self, let entryId = self.entry.id else { return }
+                        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+                        self.purgeRemoteCopies(entryId: entryId, accountId: accountId, toastOnFailure: true)
+                    }
                     self.onChanged?(self.entry)
                     self.refreshWarningVisibility()
                     self.deviceOnlyBusy = false
@@ -358,33 +405,75 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     private func finishDeviceOnlyOn(convertedEntry: Entry) {
         entry = convertedEntry
         entry.deviceOnly = true
-        persistLocally()
+        entry.updatedAt = Date.nowMs
+        persistLocally { [weak self] in
+            guard let self = self, let entryId = self.entry.id else { return }
+            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+            self.purgeRemoteCopies(entryId: entryId, accountId: accountId, toastOnFailure: true)
+        }
         onChanged?(entry)
         refreshWarningVisibility()
         deviceOnlyBusy = false
         deviceOnlySwitch.isEnabled = true
     }
 
+    /// 删各已生效同步路上的已有副本；删不掉的路记 pending、页内
+    /// 明说并给重试（见 refreshWarningVisibility）。
+    private func purgeRemoteCopies(entryId: String, accountId: Int, toastOnFailure: Bool) {
+        BearyDeviceOnlyRemotePurge.purge(
+            entryId: entryId, accountId: accountId,
+            includeServer: SessionManager.shared.isLoggedIn) { [weak self] remaining in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.refreshWarningVisibility()
+                if toastOnFailure, !remaining.isEmpty {
+                    self.showToast(message: NSLocalizedString("vault.device_only.remote_purge_failed", comment: ""))
+                }
+            }
+        }
+    }
+
+    @objc private func retryRemotePurgeTapped() {
+        guard let entryId = entry.id else { return }
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        purgeRemoteCopies(entryId: entryId, accountId: accountId, toastOnFailure: true)
+    }
+
     private func refreshWarningVisibility() {
         warningLabel.isHidden = !entry.isDeviceOnly
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        let pending = entry.id.map {
+            BearyDeviceOnlyRemotePurge.pendingRoads(entryId: $0, accountId: accountId)
+        } ?? []
+        let showPending = entry.isDeviceOnly && !pending.isEmpty
+        pendingLabel.isHidden = !showPending
+        retryButton.isHidden = !showPending
+        if showPending {
+            let names = pending.map { road -> String in
+                switch road {
+                case .iCloud: return NSLocalizedString("settings.sync_status.road_icloud", comment: "")
+                case .webdav: return NSLocalizedString("settings.sync_status.road_webdav", comment: "")
+                case .lan: return NSLocalizedString("settings.sync_status.road_lan", comment: "")
+                case .server: return NSLocalizedString("vault.device_only.road_server", comment: "")
+                }
+            }.joined(separator: ", ")
+            pendingLabel.text = String(
+                format: NSLocalizedString("vault.device_only.remote_copy_pending", comment: ""), names)
+        }
     }
 
     /// 本地落盘：按当前账号（未登录走本地 -1 桶）写日文件；与编辑保存
     /// 的 upsertEdited 不同——后者有登录态守卫，游客写盘会被丢掉。
-    private func persistLocally() {
+    private func persistLocally(completion: (() -> Void)? = nil) {
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let entryToSave = entry
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
             _ = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entryToSave)
+            // 开关变更即时重算小组件快照（落盘后重算，读到的已是新态）：
+            // 放进暗格的今天篇摘要不得残留在主屏／锁屏。
+            BearyWidgetSnapshotWriter.refresh()
+            completion?()
         }
-    }
-
-    /// 放进／移出暗格失败 toast 文案（时间线归档同款：未登录走登录提示，其余通用失败）。
-    private static func archiveErrorMessage(for error: APIError, target: Bool) -> String {
-        if case .unauthorized = error {
-            return BearyRepeatedCopy.loginRequired
-        }
-        return NSLocalizedString(target ? "diary.archive.failed" : "diary.unarchive.failed", comment: "")
     }
 
     private func showToast(message: String) {

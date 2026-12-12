@@ -228,6 +228,9 @@ enum BearySyncRouter {
                 // 对端连上即跑一轮 LAN（强制、优先 LAN）：两个 App 都开
                 // 时自动同步的口径；iCloud 可用时普通 kick 恒走 iCloud，
                 // 不强制 LAN 对端永远等不到（流程断点 10-2）。
+                // 对端刚连上：先把只留本机篇在对端留下的副本删掉
+                // （转换时对端离线没删成的），再跑同步轮次。
+                BearyDeviceOnlyRemotePurge.retryPending(accountId: accountId, includeServer: false)
                 BearyEntrySync.shared.kickForCurrentUser(preferLAN: true, force: true)
             }
         }
@@ -291,6 +294,7 @@ enum BearySyncRouter {
         transport.onAvailabilityChanged = { available in
             guard available else { return }
             DispatchQueue.main.async {
+                BearyDeviceOnlyRemotePurge.retryPending(accountId: accountId, includeServer: false)
                 BearyEntrySync.shared.kickForCurrentUser()
             }
         }
@@ -350,4 +354,232 @@ enum BearySyncRouter {
     /// Nil means no reconciliation runs (LAN entries stay lan-local and
     /// preserved, never silently dropped).
     static var onCloudDiaryRoundFinished: ((Int) -> Void)?
+}
+
+// MARK: - 只留本机远端副本删除
+
+/// 「只留在这台手机」打开时，把这篇在各条已生效同步路上的已有副本
+/// 删掉：iCloud 删 CKRecord、WebDAV 删 entries／trash 文件、局域网
+/// 对端删帖并彻底删、服务端删篇并彻底删。只设本地标记不删远端，
+/// 其他设备照常看得到、对端改了还会合并回来，开关承诺落空。
+///
+/// 每条路都是 deleteEntry（进回收站）＋ purgeTrash（彻底删）两步：
+/// 只删第一步，回收站副本里仍有完整正文。每步的 notFound 算成功
+/// （目标态已达成：那条路上本就没有这篇）。
+///
+/// 删不掉的路记进 pending 表（UserDefaults，按账号），隐私页明说
+/// 哪条路上还有副本并给重试；局域网对端连上／iCloud 变可用时自动
+/// 重试，iCloud／WebDAV 同步轮次另有兜底删除。关闭只留本机时
+/// cancel 掉 pending，免得重新同步上去的副本又被删。
+enum BearyDeviceOnlyRemotePurge {
+
+    enum Road: String {
+        case iCloud
+        case webdav
+        case lan
+        case server
+    }
+
+    private static let lock = NSLock()
+    private static var inFlight: Set<String> = []
+    /// 每篇的代次：cancel 时 +1，在途 attempt 发现代次变了即停手
+    /// 且不回写 pending（关闭只留本机后不能继续删重新同步的副本；
+    /// 关后立刻再开时 purge 重记的 pending 也不能被旧 attempt 覆盖）。
+    private static var generations: [String: Int] = [:]
+
+    private static func pendingKey(accountId: Int) -> String {
+        "beary.deviceOnly.pendingRemotePurge.\(accountId)"
+    }
+
+    private static func loadPending(accountId: Int) -> [String: [String]] {
+        UserDefaults.standard.dictionary(forKey: pendingKey(accountId: accountId)) as? [String: [String]] ?? [:]
+    }
+
+    private static func savePending(accountId: Int, _ pending: [String: [String]]) {
+        if pending.isEmpty {
+            UserDefaults.standard.removeObject(forKey: pendingKey(accountId: accountId))
+        } else {
+            UserDefaults.standard.set(pending, forKey: pendingKey(accountId: accountId))
+        }
+    }
+
+    /// 某篇还没删掉副本的路（隐私页明说＋重试用）。
+    static func pendingRoads(entryId: String, accountId: Int) -> [Road] {
+        lock.lock()
+        defer { lock.unlock() }
+        return (loadPending(accountId: accountId)[entryId] ?? []).compactMap { Road(rawValue: $0) }
+    }
+
+    /// 关闭只留本机时取消待删：这篇将重新同步，旧 pending 不能再删。
+    static func cancel(entryId: String, accountId: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        let flightKey = "\(accountId)|\(entryId)"
+        generations[flightKey, default: 0] += 1
+        var pending = loadPending(accountId: accountId)
+        pending.removeValue(forKey: entryId)
+        savePending(accountId: accountId, pending)
+    }
+
+    private static func generation(flightKey: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return generations[flightKey] ?? 0
+    }
+
+    /// 已生效（可能留有副本）的路：iCloud 看账号 token（开关关了也
+    /// 删——副本可能在关开关前同步上去的）；WebDAV 看是否配过；
+    /// 局域网看是否有配对对端；服务端由调用方按登录态决定。
+    private static func applicableRoads(accountId: Int, includeServer: Bool) -> [Road] {
+        var roads: [Road] = []
+        if FileManager.default.ubiquityIdentityToken != nil { roads.append(.iCloud) }
+        if BearyWebDAVSettings.load() != nil { roads.append(.webdav) }
+        if !BearyLANPairingManager.shared.pairedDevices(accountId: accountId).isEmpty { roads.append(.lan) }
+        if includeServer { roads.append(.server) }
+        return roads
+    }
+
+    /// 打开只留本机时调用：对每条已生效的路发删除，删不掉的记
+    /// pending 并经 completion 回报剩余的路。
+    static func purge(entryId: String, accountId: Int, includeServer: Bool,
+                      completion: (([Road]) -> Void)? = nil) {
+        let roads = applicableRoads(accountId: accountId, includeServer: includeServer)
+        lock.lock()
+        var pending = loadPending(accountId: accountId)
+        let merged = Array(Set((pending[entryId] ?? []) + roads.map { $0.rawValue }))
+        pending[entryId] = merged
+        savePending(accountId: accountId, pending)
+        lock.unlock()
+        attempt(entryId: entryId, accountId: accountId,
+                roads: merged.compactMap { Road(rawValue: $0) },
+                includeServer: includeServer, completion: completion)
+    }
+
+    /// 重试全部 pending（对端连上／iCloud 变可用／隐私页打开时）。
+    /// includeServer 为 false 时服务端路保留 pending、不尝试
+    /// （路由层回调不知道登录态，服务端路留给隐私页重试）。
+    static func retryPending(accountId: Int, includeServer: Bool) {
+        lock.lock()
+        let pending = loadPending(accountId: accountId)
+        lock.unlock()
+        for (entryId, roadNames) in pending {
+            attempt(entryId: entryId, accountId: accountId,
+                    roads: roadNames.compactMap { Road(rawValue: $0) },
+                    includeServer: includeServer, completion: nil)
+        }
+    }
+
+    private static func attempt(entryId: String, accountId: Int, roads: [Road],
+                                includeServer: Bool, completion: (([Road]) -> Void)?) {
+        // 本机这篇已明确不是只留本机（关了开关）：取消待删，别把
+        // 重新同步上去的副本删掉。篇已不在日记里（删进回收站／
+        // 彻底删除）时仍删远端——删除意图不变。
+        if let stored = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])?
+            .first(where: { $0.id == entryId }), !stored.isDeviceOnly {
+            cancel(entryId: entryId, accountId: accountId)
+            completion?([])
+            return
+        }
+        let flightKey = "\(accountId)|\(entryId)"
+        lock.lock()
+        if inFlight.contains(flightKey) {
+            lock.unlock()
+            completion?(pendingRoads(entryId: entryId, accountId: accountId))
+            return
+        }
+        inFlight.insert(flightKey)
+        let flightGeneration = generations[flightKey] ?? 0
+        lock.unlock()
+        let toTry = roads.filter { $0 != .server || includeServer }
+        let kept = roads.filter { $0 == .server && !includeServer }
+        attemptNext(entryId: entryId, accountId: accountId, roads: toTry, remaining: kept,
+                    flightKey: flightKey, flightGeneration: flightGeneration) { remaining in
+            lock.lock()
+            inFlight.remove(flightKey)
+            // 代次变了（中途 cancel）：不回写 pending——cancel 已清、
+            // 或关后重开的 purge 已重记，都不能被本次旧 attempt 覆盖。
+            if (generations[flightKey] ?? 0) == flightGeneration {
+                var pending = loadPending(accountId: accountId)
+                if remaining.isEmpty {
+                    pending.removeValue(forKey: entryId)
+                } else {
+                    pending[entryId] = remaining.map { $0.rawValue }
+                }
+                savePending(accountId: accountId, pending)
+            }
+            lock.unlock()
+            completion?(remaining)
+        }
+    }
+
+    private static func attemptNext(entryId: String, accountId: Int, roads: [Road],
+                                    remaining: [Road], flightKey: String, flightGeneration: Int,
+                                    completion: @escaping ([Road]) -> Void) {
+        guard let road = roads.first,
+              generation(flightKey: flightKey) == flightGeneration else {
+            completion(remaining + roads)
+            return
+        }
+        purgeOnRoad(road, entryId: entryId, accountId: accountId) { success in
+            attemptNext(entryId: entryId, accountId: accountId,
+                        roads: Array(roads.dropFirst()),
+                        remaining: success ? remaining : remaining + [road],
+                        flightKey: flightKey, flightGeneration: flightGeneration,
+                        completion: completion)
+        }
+    }
+
+    private static func purgeOnRoad(_ road: Road, entryId: String, accountId: Int,
+                                    completion: @escaping (Bool) -> Void) {
+        switch road {
+        case .iCloud:
+            let transport = BearySyncRouter.iCloudTransport(for: accountId)
+                ?? BearyCloudKitSync(accountId: accountId)
+            deleteThenPurge(transport: transport, entryId: entryId, completion: completion)
+        case .webdav:
+            let transport = BearySyncRouter.webdavTransport(for: accountId)
+                ?? BearyWebDAVSync(accountId: accountId)
+            deleteThenPurge(transport: transport, entryId: entryId, completion: completion)
+        case .lan:
+            // 对端没连上（或局域网开关关着）删不了：记 pending，
+            // 对端连上时路由层回调自动重试，隐私页也明说。
+            guard let transport = BearySyncRouter.lanTransport(for: accountId),
+                  transport.isAvailable else {
+                completion(false)
+                return
+            }
+            deleteThenPurge(transport: transport, entryId: entryId, completion: completion)
+        case .server:
+            BearyAPI.shared.deleteEntry(id: entryId) { result in
+                switch result {
+                case .success, .failure(.notFound):
+                    BearyAPI.shared.purgeTrash(id: entryId) { purgeResult in
+                        switch purgeResult {
+                        case .success, .failure(.notFound): completion(true)
+                        case .failure: completion(false)
+                        }
+                    }
+                case .failure:
+                    completion(false)
+                }
+            }
+        }
+    }
+
+    private static func deleteThenPurge(transport: BearySyncTransport, entryId: String,
+                                        completion: @escaping (Bool) -> Void) {
+        transport.deleteEntry(id: entryId) { result in
+            switch result {
+            case .success, .failure(.notFound):
+                transport.purgeTrash(id: entryId) { purgeResult in
+                    switch purgeResult {
+                    case .success, .failure(.notFound): completion(true)
+                    case .failure: completion(false)
+                    }
+                }
+            case .failure:
+                completion(false)
+            }
+        }
+    }
 }

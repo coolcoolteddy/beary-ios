@@ -516,6 +516,14 @@ extension BearyCloudKitSync {
         for item in trash where mirrorRecord(for: item.id) != nil {
             enqueueDelete(entryId: item.id)
         }
+        // 只留本机篇的 zone 副本待删：转换时没删掉的（离线等），同步
+        // 轮次在这里兜底删。recordForPublish 只拦不推，旧记录不删就
+        // 一直留在 iCloud、其他设备照常可见。
+        for entry in local where entry.isDeviceOnly {
+            if let entryId = entry.id, mirrorRecord(for: entryId) != nil {
+                enqueueDelete(entryId: entryId)
+            }
+        }
         try await sendPending()
         try await pullLatest()
     }

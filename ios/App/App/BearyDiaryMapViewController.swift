@@ -148,7 +148,8 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     init(initialEntries: [Entry], onOpenEntry: ((Entry) -> Void)?) {
         self.viewerIdAtOpen = SessionManager.shared.currentUser?.id
         // 暗格篇不进地图（2026-12-09 暗格）：调用方传进来的旧快照也滤一道。
-        self.allEntries = initialEntries.filter { !$0.isArchived }
+        // 暗格／上锁篇不进地图：地点与标题摘要不得绕过 Face ID 露出来。
+        self.allEntries = initialEntries.filter { !$0.isArchived && !$0.isFaceLocked }
         self.onOpenEntry = onOpenEntry
         super.init(nibName: nil, bundle: nil)
         title = "日记地图"
