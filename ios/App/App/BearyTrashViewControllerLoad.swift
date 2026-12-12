@@ -65,7 +65,14 @@ extension BearyTrashViewController {
         // 读桶期间不转菊花（旧口径：本地秒显本来就不转菊花），读完回主线程
         // 再渲染；静默刷新在途时不再重读旧桶——重读会把本轮已恢复/删除
         // 的行从旧桶里捞回内存，静默终态丢弃旧快照后它仍赖在内存里。
-        if let uid = SessionManager.shared.currentUser?.id {
+        // 游客回收站读 −1 桶（审计 B4）：从未登录过的游客与登录态同走
+        // 本地读桶路径，差异只在桶不存在不落网络、本地即权威不立快照
+        // 标注、不静默刷新（见下方分支）；会话过期（hasPriorSession）
+        // 不进本路径，仍走网络首拉保留登录空态。
+        let bucketUid = SessionManager.shared.currentUser?.id
+            ?? (SessionManager.shared.hasPriorSession ? nil : SessionManager.localAccountId)
+        if let uid = bucketUid {
+            let isGuestBucket = SessionManager.shared.currentUser == nil
             trashBucketLoading = true
             BearyEntrySync.shared.runDiskWrite(accountId: uid) { [weak self] in
                 let localItems = BearyTrashSyncStore.loadAll(accountId: uid)
@@ -81,9 +88,25 @@ extension BearyTrashViewController {
                     }
                     // 读桶期间切号：丢弃本桶结果，不渲染、不静默刷新，
                     // 防跨账号显错桶（静默刷新启动时捕获的 accountId 同理）。
-                    guard SessionManager.shared.currentUser?.id == uid else { return }
+                    // 游客桶同理复验仍是游客态（期间登录即丢弃 −1 桶结果）。
+                    let currentBucketUid = SessionManager.shared.currentUser?.id
+                        ?? (SessionManager.shared.hasPriorSession ? nil : SessionManager.localAccountId)
+                    guard currentBucketUid == uid else { return }
                     guard let localItems = localItems else {
-                        self.loadFirstPageFromNetwork()
+                        if isGuestBucket {
+                            // 游客桶不存在即回收站为空——不发网络首拉
+                            // （401 只会弹出登录空态），按正常空态渲染。
+                            self.trashLoading = false
+                            self.trashFirstLoadFailed = false
+                            self.trashLoginEmpty = false
+                            self.trashStaleEmpty = false
+                            self.trashHasMore = false
+                            self.trashItems = []
+                            self.updateListRowsIncrementally()
+                            self.renderStateViews()
+                        } else {
+                            self.loadFirstPageFromNetwork()
+                        }
                         return
                     }
                     self.trashFirstLoadFailed = false
@@ -92,28 +115,20 @@ extension BearyTrashViewController {
                     self.trashItems = localItems
                     // C-P1-6：本次列表来自本地桶，立快照标注；随后静默刷新
                     // 成功提交时再摘掉（失败则保留，飞行模式下常驻）。
-                    self.trashShowingLocalSnapshot = true
-                    self.trashSnapshotSavedAt = bucketSavedAt
+                    // 游客本地桶即权威、无静默刷新，不立快照标注。
+                    self.trashShowingLocalSnapshot = !isGuestBucket
+                    self.trashSnapshotSavedAt = isGuestBucket ? nil : bucketSavedAt
                     self.updateListRowsIncrementally()
                     self.renderStateViews()
-                    self.silentRefreshTrash()
+                    if !isGuestBucket {
+                        self.silentRefreshTrash()
+                    }
                 }
             }
             return
         }
-        // 本地免登：从未登录过时回收站没有服务端内容——不发网络首拉（401 只会
-        // 弹出登录空态），直接按本地空桶渲染正常空态；会话过期时仍走网络首拉，
-        // 401 保留登录空态。
-        if !SessionManager.shared.hasPriorSession {
-            trashLoading = false
-            trashFirstLoadFailed = false
-            trashLoginEmpty = false
-            trashStaleEmpty = false
-            trashHasMore = false
-            trashItems = []
-            renderStateViews()
-            return
-        }
+        // 会话过期未登录：走网络首拉，401 保留登录空态（游客已在上方
+        // 读 −1 桶路径处理，不到这里）。
         loadFirstPageFromNetwork()
     }
 

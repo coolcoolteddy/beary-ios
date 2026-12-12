@@ -73,6 +73,14 @@ extension BearyTimelineViewController {
         if !force && calendarCache[key] != nil { return }
         if calendarFetching.contains(key) { return }
         calendarFetching.insert(key)
+        // 游客日历读本地计数（审计 B3）：从未登录过的游客不发网络请求
+        // （401 只会进 calendarFailed 挂「日历加载失败」），改从本地 −1 桶
+        // 现算当月日计数（与 fetchDayEntries 游客分支同口径）；会话过期
+        // （hasPriorSession）仍走网络，保留失败/登录态语义。
+        if SessionManager.shared.currentUser == nil, !SessionManager.shared.hasPriorSession {
+            fetchGuestCalendarMonth(key: key)
+            return
+        }
         let requestUid = SessionManager.shared.currentUser?.id
         BearyAPI.shared.fetchCalendar(month: key) { [weak self] result in
             DispatchQueue.main.async {
@@ -97,26 +105,73 @@ extension BearyTimelineViewController {
                     // 同口径；App 选区在跟随落定前本就未动，故只清挂起、不动选区）。
                     strongSelf.pendingStepFollow = false
                 }
-                strongSelf.updateStatsLine()
-                // 审计-时间线：月份回包只重建该月网格——到达月不在当前视图内时不重渲日历、不重算表头高度（统计行自身有签名守卫，不受影响）。
-                if strongSelf.monthKeysForCurrentView().contains(key) {
-                    strongSelf.renderCalendar()
-                    strongSelf.refreshHeaderHeight()
-                }
-                // 第 3/4 项：月份到达后先解翻页跟随（若仍挂起则跳过守卫，
-                // 避免守卫动选区），跟随落定后再跑 calFixSel 守卫。
-                if strongSelf.pendingStepFollow {
-                    if strongSelf.tryStepFollowSelection() && strongSelf.pendingFixSelCheck {
-                        _ = strongSelf.checkFixSelForSelectedDay()
-                    }
-                } else if strongSelf.pendingFixSelCheck {
-                    _ = strongSelf.checkFixSelForSelectedDay()
-                } else if strongSelf.pendingEntryJumpCheck {
-                    // 第 2 项 A：初次进入 / 下拉刷新守卫在月份回包处消费。
-                    // 翻页跟随挂起时走上一分支，本分支不抢翻页选区。
-                    _ = strongSelf.checkEntryJumpForSelectedDay()
-                }
+                strongSelf.calendarMonthArrived(key: key)
             }
+        }
+    }
+
+    /// 游客本地月历（审计 B3）：后台读 −1 桶全量（完整性标记缺失时回落
+    /// 可读集，与暗格页同口径，不依赖标记自愈），滤暗格（时间线分区同
+    /// 口径，暗格篇不进圆点/本月篇数），按篇时区分组到日；公开计 pub、
+    /// 其余计 priv。回主线程前复验仍是游客态，期间登录/切号即丢弃。
+    /// 不落盘快照——游客每次现算，写新日记后 invalidateStatsLine 清缓存
+    /// 即重算。
+    func fetchGuestCalendarMonth(key: String) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let accountId = SessionManager.localAccountId
+            let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
+                ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
+                ?? []
+            var days: [String: BearyCalendarDayCount] = [:]
+            var monthTotal = 0
+            for entry in all where !entry.isArchived {
+                guard let created = entry.createdAt,
+                      let dayKey = BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName),
+                      dayKey.hasPrefix(key + "-"),
+                      let day = Int(dayKey.suffix(2)) else { continue }
+                var count = days["\(day)"] ?? BearyCalendarDayCount(pub: 0, priv: 0)
+                if entry.visibility == "public" || entry.isPublic == true {
+                    count.pub = (count.pub ?? 0) + 1
+                } else {
+                    count.priv = (count.priv ?? 0) + 1
+                }
+                days["\(day)"] = count
+                monthTotal += 1
+            }
+            let response = BearyCalendarMonthResponse(month: key, days: days, monthTotal: monthTotal, streak: nil)
+            DispatchQueue.main.async {
+                guard let strongSelf = self else { return }
+                strongSelf.calendarFetching.remove(key)
+                guard SessionManager.shared.currentUser == nil,
+                      !SessionManager.shared.hasPriorSession else { return }
+                strongSelf.calendarCache[key] = response
+                strongSelf.calendarFailed.remove(key)
+                strongSelf.calendarMonthArrived(key: key)
+            }
+        }
+    }
+
+    /// 月份到达收尾（网络回包与游客本地现算共用）：统计行、可见月重渲、
+    /// 翻页跟随与选区守卫消费，口径与原网络回包尾部一字不动。
+    func calendarMonthArrived(key: String) {
+        updateStatsLine()
+        // 审计-时间线：月份回包只重建该月网格——到达月不在当前视图内时不重渲日历、不重算表头高度（统计行自身有签名守卫，不受影响）。
+        if monthKeysForCurrentView().contains(key) {
+            renderCalendar()
+            refreshHeaderHeight()
+        }
+        // 第 3/4 项：月份到达后先解翻页跟随（若仍挂起则跳过守卫，
+        // 避免守卫动选区），跟随落定后再跑 calFixSel 守卫。
+        if pendingStepFollow {
+            if tryStepFollowSelection() && pendingFixSelCheck {
+                _ = checkFixSelForSelectedDay()
+            }
+        } else if pendingFixSelCheck {
+            _ = checkFixSelForSelectedDay()
+        } else if pendingEntryJumpCheck {
+            // 第 2 项 A：初次进入 / 下拉刷新守卫在月份回包处消费。
+            // 翻页跟随挂起时走上一分支，本分支不抢翻页选区。
+            _ = checkEntryJumpForSelectedDay()
         }
     }
 
