@@ -1336,7 +1336,19 @@ enum BearyTrashSyncStore {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         noteTrashWrite()
-        return publishTrashFileAtomically(accountId: accountId, items: items)
+        // 整桶覆盖多来自服务端回包（不带暗格／上锁遮罩标记）：覆盖前
+        // 把本地标记按 id 带回来，否则一次静默刷新就把遮罩洗掉。
+        let existing = loadAll(accountId: accountId) ?? []
+        var localById: [String: TrashItem] = [:]
+        for item in existing { localById[item.id] = item }
+        let merged = items.map { item -> TrashItem in
+            guard let local = localById[item.id], local.isVaulted || local.isFaceLocked else { return item }
+            var copy = item
+            if local.isVaulted { copy.isVaulted = true }
+            if local.isFaceLocked { copy.isFaceLocked = true }
+            return copy
+        }
+        return publishTrashFileAtomically(accountId: accountId, items: merged)
     }
 
     /// 第四轮增量 01：回收站分批持久化——把一页回收站条目按 id 并入 trash.json
@@ -1366,6 +1378,7 @@ enum BearyTrashSyncStore {
             // 把本地值带回来，否则一次回收站同步就把遮罩洗掉、暗格内容漏出来。
             var merged = item
             if let local = byId[item.id], local.isVaulted { merged.isVaulted = true }
+            if let local = byId[item.id], local.isFaceLocked { merged.isFaceLocked = true }
             byId[item.id] = merged
         }
         var merged = Array(byId.values)
@@ -1478,7 +1491,12 @@ enum BearyTrashSyncStore {
         // 不接收这三个字段，本地删帖进桶的条目从构造时就没有标题与图片数，
         // 即便编码补齐也无从恢复；质保三轮 T3-C1：published 取 isPublic
         //（nil 按私密 0，fail-closed），恢复文案走 visibility。
-        let item = TrashItem(id: entryId, content: entry.content, createdAt: entry.createdAt, publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: 30, published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility, title: entry.title, imageKeys: entry.images, tzName: entry.tzName, isVaulted: entry.isArchived)
+        // 上锁标记：传入副本可能是服务端回包（faceLocked 为 nil），
+        // 再查一次本机日文件，锁住的篇进桶即带遮罩标记。
+        let storedLocked = (BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])
+            ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: [entryId]))?
+            .first(where: { $0.id == entryId })?.isFaceLocked ?? false
+        let item = TrashItem(id: entryId, content: entry.content, createdAt: entry.createdAt, publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: 30, published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility, title: entry.title, imageKeys: entry.images, tzName: entry.tzName, isVaulted: entry.isArchived, isFaceLocked: entry.isFaceLocked || storedLocked)
         items.insert(item, at: 0)
         noteTrashWrite()
         return publishTrashFileAtomically(accountId: accountId, items: items)

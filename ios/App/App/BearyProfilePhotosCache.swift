@@ -63,6 +63,15 @@ enum BearyProfilePhotosCache {
             let valid = snap?.accountId == accountId
                 && snap?.sessionGeneration == sessionGeneration
                 && snap?.authorId == authorId
+            // 快照恢复直贴网格、绕过新鲜路的过滤：读盘时叠当前上锁／
+            // 暗格态并滤掉，存下之后才上锁／进暗格的照片首帧不露。
+            if valid, var loaded = snap {
+                loaded.entries = BearyDiaryLock.overlayLocalPrivacyState(loaded.entries, accountId: accountId)
+                    .filter { !$0.isArchived && !$0.isFaceLocked }
+                let keptIds = Set(loaded.entries.compactMap { $0.id })
+                loaded.items = loaded.items.filter { keptIds.contains($0.entryId) }
+                snap = loaded
+            }
             let result = (capturedGeneration == generation(for: bucket) && valid) ? snap : nil
             DispatchQueue.main.async { completion(result) }
         }

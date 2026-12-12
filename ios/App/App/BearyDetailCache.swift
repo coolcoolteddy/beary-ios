@@ -104,6 +104,15 @@ enum BearyDetailCache {
                 decoder.keyDecodingStrategy = .convertFromSnakeCase
                 snap = try? decoder.decode(Snapshot.self, from: data)
             }
+            // 快照旧副本叠当前上锁／暗格态：开页验锁本就查日文件，
+            // 叠回后详情页的暗格切后台关页与菜单锁态也不吃过期标记。
+            if var loaded = snap {
+                let accountId = Int(bucket) ?? SessionManager.localAccountId
+                if let overlaid = BearyDiaryLock.overlayLocalPrivacyState([loaded.entry], accountId: accountId).first {
+                    loaded.entry = overlaid
+                }
+                snap = loaded
+            }
             let result = capturedGeneration == generation(for: bucket) ? snap : nil
             DispatchQueue.main.async { completion(result) }
         }

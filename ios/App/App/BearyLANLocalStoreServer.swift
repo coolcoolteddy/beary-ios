@@ -94,7 +94,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             // 暗格遮罩（2026-12-09 暗格）：暗格条目下发前把标题／正文／图 keys 置空，
             // 只留 id／日期／剩余天数供对方对账；isVaulted 随编解码往返，
             // 对方行同样只显示占位。
-            guard item.isVaulted else { return item }
+            guard item.isVaulted || item.isFaceLocked else { return item }
             var masked = item
             masked.title = nil
             masked.content = nil
@@ -201,7 +201,8 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             daysLeft: Self.trashRetentionDays,
             published: entry.isPublic == true ? 1 : 0,
             visibility: entry.visibility, title: entry.title,
-            imageKeys: entry.images, tzName: entry.tzName
+            imageKeys: entry.images, tzName: entry.tzName,
+            isVaulted: entry.isArchived, isFaceLocked: entry.isFaceLocked
         ))
         guard BearyTrashSyncStore.saveAll(accountId: accountId, items: trash) else {
             completion(.failure(.network(URLError(.cannotWriteToFile))))
