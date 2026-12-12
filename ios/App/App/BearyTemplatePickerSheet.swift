@@ -315,7 +315,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
     }
 
     private func showRenameSheet(_ template: BearyDiaryTemplate) {
-        BearyInputSheet.show(from: self, title: NSLocalizedString("template.picker.rename_title", comment: ""), message: NSLocalizedString("template.picker.rename_message", comment: ""), placeholder: NSLocalizedString("template.picker.save_placeholder", comment: ""), initialText: template.name, onConfirm: { [weak self] raw in
+        BearyInputSheet.show(from: self, title: NSLocalizedString("template.picker.rename_title", comment: ""), message: NSLocalizedString("template.picker.rename_message", comment: ""), placeholder: NSLocalizedString("template.picker.save_placeholder", comment: ""), initialText: template.name, keyboardType: .default, emptyTextMessage: NSLocalizedString("template.picker.name_required", comment: ""), onConfirm: { [weak self] raw in
             guard let self = self else { return }
             let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { return }

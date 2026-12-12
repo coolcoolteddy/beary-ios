@@ -45,8 +45,11 @@ enum BearyDynamicType {
     /// L4：按文本样式缩放——基值字号不变，缩放曲线跟文本样式走
     /// （.body／.headline 在超大字号档的放大倍率与默认 metrics 不同）。
     static func scaledFont(for base: UIFont, textStyle: UIFont.TextStyle) -> UIFont {
+        // 审查批2-28：textStyle 重载与 scaledFont(for:) 同口径，先过 boldedFont
+        // 响应系统 Bold Text（正文 diaryBodyFont／标题 pageTitleFont 走本重载）。
+        let boldBase = boldedFont(for: base)
         let scale = BearyDevPreviewState.fontScale
-        let sized = scale == 1.0 ? base : base.withSize(base.pointSize * CGFloat(scale))
+        let sized = scale == 1.0 ? boldBase : boldBase.withSize(boldBase.pointSize * CGFloat(scale))
         return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: sized)
     }
 

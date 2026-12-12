@@ -673,9 +673,13 @@ final class BearyDeleteUndoBar: UIView {
         messageLabel.text = message
         messageLabel.font = BearyDynamicType.secondaryFont()
         messageLabel.textColor = BearyColors.ink
+        // 审查批2-35：文案多行＋跟字号，大字号下不单行截断。
+        messageLabel.numberOfLines = 0
+        messageLabel.adjustsFontForContentSizeCategory = true
         undoButton.setTitle(undoTitle, for: .normal)
         undoButton.setTitleColor(BearyColors.ink, for: .normal)
         undoButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
+        undoButton.titleLabel?.adjustsFontForContentSizeCategory = true
         undoButton.addTarget(self, action: #selector(undoTapped), for: .touchUpInside)
         undoButton.bearyAddPressFeedback()
         translatesAutoresizingMaskIntoConstraints = false
@@ -689,7 +693,7 @@ final class BearyDeleteUndoBar: UIView {
             messageLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
             undoButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             undoButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            undoButton.heightAnchor.constraint(equalToConstant: 44),
+            undoButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             undoButton.leadingAnchor.constraint(greaterThanOrEqualTo: messageLabel.trailingAnchor, constant: 12),
         ])
     }
@@ -698,7 +702,8 @@ final class BearyDeleteUndoBar: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        layer.cornerRadius = bounds.height / 2
+        // 多行时封顶圆角，避免整条变大胶囊；单行仍是半高药丸。
+        layer.cornerRadius = min(bounds.height / 2, BearyCorners.single * 2)
     }
 
     /// 在容器底部弹出；同容器内旧的撤销条先撤掉（单槽）。
@@ -716,6 +721,8 @@ final class BearyDeleteUndoBar: UIView {
             bar.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.bottomAnchor, constant: BearyToast.bottomConstant(for: container)),
         ])
         bar.scheduleAutoDismiss()
+        // 审查批2-35：读屏播报删除结果（撤销钮随后可达）。
+        UIAccessibility.post(notification: .announcement, argument: message)
         if UIAccessibility.isReduceMotionEnabled {
             bar.alpha = 1
         } else {
@@ -737,7 +744,9 @@ final class BearyDeleteUndoBar: UIView {
     private func scheduleAutoDismiss() {
         let workItem = DispatchWorkItem { [weak self] in self?.dismiss() }
         dismissWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.undoSeconds, execute: workItem)
+        // 审查批2-35：VoiceOver 开启时延长到 3 倍，给读屏用户留操作时间。
+        let seconds = UIAccessibility.isVoiceOverRunning ? Self.undoSeconds * 3 : Self.undoSeconds
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: workItem)
     }
 
     private func dismiss() {

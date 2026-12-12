@@ -31,8 +31,11 @@ enum BearyInputSheet {
     ///   - placeholder: 输入框占位；initialText: 预填值，nil 即空。
     ///   - onConfirm: 点确定时调一次，收到输入框原始文本（调用方自行 trim 与校验）。
     ///   - onClear: 点清除时调一次；不传则不显示清除钮。
-    static func show(from presenter: UIViewController, title: String, message: String, placeholder: String, initialText: String?, onConfirm: @escaping (String) -> Void, onClear: (() -> Void)? = nil) {
-        let sheet = BearyInputSheetViewController(title: title, message: message, placeholder: placeholder, initialText: initialText, onConfirm: onConfirm, onClear: onClear)
+    /// 审查批2-36：keyboardType 由调用方按用途传（模板起名走 .default，
+    /// 不再写死数字键盘）；emptyTextMessage 非 nil 时空名拦下不关页并报因；
+    /// 输入框读屏标签默认取 title。
+    static func show(from presenter: UIViewController, title: String, message: String, placeholder: String, initialText: String?, keyboardType: UIKeyboardType = .default, emptyTextMessage: String? = nil, onConfirm: @escaping (String) -> Void, onClear: (() -> Void)? = nil) {
+        let sheet = BearyInputSheetViewController(title: title, message: message, placeholder: placeholder, initialText: initialText, keyboardType: keyboardType, emptyTextMessage: emptyTextMessage, onConfirm: onConfirm, onClear: onClear)
         BearySystemSheet.present(sheet, from: presenter)
     }
 }
@@ -43,6 +46,8 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
     private let sheetMessage: String
     private let fieldPlaceholder: String
     private let fieldInitialText: String?
+    private let fieldKeyboardType: UIKeyboardType
+    private let emptyTextMessage: String?
     private let onConfirm: (String) -> Void
     private let onClear: (() -> Void)?
 
@@ -63,11 +68,13 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
     private var fieldContainer: BearyInputContainer?
     private let buttonStack = UIStackView()
 
-    init(title: String, message: String, placeholder: String, initialText: String?, onConfirm: @escaping (String) -> Void, onClear: (() -> Void)? = nil) {
+    init(title: String, message: String, placeholder: String, initialText: String?, keyboardType: UIKeyboardType = .default, emptyTextMessage: String? = nil, onConfirm: @escaping (String) -> Void, onClear: (() -> Void)? = nil) {
         self.sheetTitle = title
         self.sheetMessage = message
         self.fieldPlaceholder = placeholder
         self.fieldInitialText = initialText
+        self.fieldKeyboardType = keyboardType
+        self.emptyTextMessage = emptyTextMessage
         self.onConfirm = onConfirm
         self.onClear = onClear
         super.init(nibName: nil, bundle: nil)
@@ -108,7 +115,8 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         inputField.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16))
         inputField.adjustsFontForContentSizeCategory = true
         inputField.textColor = BearyColors.ink
-        inputField.keyboardType = .numbersAndPunctuation
+        inputField.keyboardType = fieldKeyboardType
+        inputField.accessibilityLabel = sheetTitle
         inputField.autocorrectionType = .no
         inputField.autocapitalizationType = .none
         inputField.returnKeyType = .done
@@ -238,8 +246,16 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
 
     @objc private func confirmTapped() {
         guard !resolved else { return }
-        resolved = true
         let text = inputField.text ?? ""
+        // 审查批2-36：空名拦下不关页，说明行改报因＋读屏播报。
+        if let emptyTextMessage = emptyTextMessage,
+           text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            messageLabel.text = emptyTextMessage
+            messageLabel.textColor = BearyColors.destructiveText
+            UIAccessibility.post(notification: .announcement, argument: emptyTextMessage)
+            return
+        }
+        resolved = true
         let handler = onConfirm
         // 先关 sheet、关完再跑回调（回调里再弹 sheet 或出 toast 时不叠层）。
         dismiss(animated: BearyMotion.animated(true)) {

@@ -8,7 +8,14 @@ import UIKit
 
 enum BearyColors {
     static var ink: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(white: 0.96, alpha: 1) : .black } }
-    static var gray: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(white: 0.66, alpha: 1) : UIColor(white: 0.40, alpha: 1) } }
+    // 审查批2-30：Increase Contrast 开启时才加深／提亮（默认微明度不动）：
+    // 次级文字与图标浅色 0.40→0.25、深色 0.66→0.82。
+    static var gray: UIColor { UIColor { t in
+        if t.accessibilityContrast == .high {
+            return t.userInterfaceStyle == .dark ? UIColor(white: 0.82, alpha: 1) : UIColor(white: 0.25, alpha: 1)
+        }
+        return t.userInterfaceStyle == .dark ? UIColor(white: 0.66, alpha: 1) : UIColor(white: 0.40, alpha: 1)
+    } }
     /// 图标三档（2026-12-08 图标明暗统一，Li 定）：导航／主操作走 iconPrimary，
     /// 次级操作／chevron 走 iconSecondary，正文元信息徽标走 iconSubtle。
     /// 只收 tint 口径，不改任何颜色值：iconPrimary＝ink、iconSecondary＝gray、
@@ -88,7 +95,13 @@ enum BearyColors {
     /// 深色下不用 systemGreen（其深色值更亮，会改现有外观）。
     static var switchGreen: UIColor { UIColor(red: 52.0/255.0, green: 199.0/255.0, blue: 89.0/255.0, alpha: 1) }
     /// 网页 --line：浅 #dbdbdb / 深 #3a3a40（深色带蓝偏，单 white 值复现不了）。
-    static var line: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 58.0/255.0, green: 58.0/255.0, blue: 64.0/255.0, alpha: 1) : UIColor(white: 0.86, alpha: 1) } }
+    static var line: UIColor { UIColor { t in
+        // 审查批2-30：高对比时分隔线加深（浅 0.86→0.55／深提亮），默认不动。
+        if t.accessibilityContrast == .high {
+            return t.userInterfaceStyle == .dark ? UIColor(red: 110.0/255.0, green: 110.0/255.0, blue: 118.0/255.0, alpha: 1) : UIColor(white: 0.55, alpha: 1)
+        }
+        return t.userInterfaceStyle == .dark ? UIColor(red: 58.0/255.0, green: 58.0/255.0, blue: 64.0/255.0, alpha: 1) : UIColor(white: 0.86, alpha: 1)
+    } }
     /// 网页 --bg：浅 #fff / 深 #0B0B0D（2026-11-07 微明度定版推翻 2026-10-27 纯黑决定：
     /// 深色底由纯黑抬为 #0B0B0D，页面分层改走 surface0~3 的明度阶）。
     /// 全 App 深色面（页面底、窗口底、容器底、玻璃 tint 基色）均走本变量，改一处即全跟走。
@@ -98,9 +111,26 @@ enum BearyColors {
     /// surface0 页面底（与 bg 同值）、surface1 页上卡片、surface2 输入框／chip、surface3 sheet／弹窗。
     /// 浅色 surface2 现为 #EAEAEA；旧 surface（深 #26262c）与 faint、timelineBorder 已废止。
     static var surface0: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 11.0/255.0, green: 11.0/255.0, blue: 13.0/255.0, alpha: 1) : .white } }
-    static var surface1: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 24.0/255.0, green: 24.0/255.0, blue: 28.0/255.0, alpha: 1) : UIColor(red: 245.0/255.0, green: 245.0/255.0, blue: 245.0/255.0, alpha: 1) } }
-    static var surface2: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 36.0/255.0, green: 36.0/255.0, blue: 42.0/255.0, alpha: 1) : UIColor(red: 234.0/255.0, green: 234.0/255.0, blue: 234.0/255.0, alpha: 1) } }
-    static var surface3: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 24.0/255.0, green: 24.0/255.0, blue: 28.0/255.0, alpha: 1) : UIColor(red: 245.0/255.0, green: 245.0/255.0, blue: 245.0/255.0, alpha: 1) } }
+    // 审查批2-30：高对比时 surface 阶差拉大（浅色逐档加深、深色逐档提亮），
+    // 仅 accessibilityContrast=.high 生效，默认微明度一字不动。
+    static var surface1: UIColor { UIColor { t in
+        if t.accessibilityContrast == .high {
+            return t.userInterfaceStyle == .dark ? UIColor(red: 40.0/255.0, green: 40.0/255.0, blue: 46.0/255.0, alpha: 1) : UIColor(red: 232.0/255.0, green: 232.0/255.0, blue: 232.0/255.0, alpha: 1)
+        }
+        return t.userInterfaceStyle == .dark ? UIColor(red: 24.0/255.0, green: 24.0/255.0, blue: 28.0/255.0, alpha: 1) : UIColor(red: 245.0/255.0, green: 245.0/255.0, blue: 245.0/255.0, alpha: 1)
+    } }
+    static var surface2: UIColor { UIColor { t in
+        if t.accessibilityContrast == .high {
+            return t.userInterfaceStyle == .dark ? UIColor(red: 62.0/255.0, green: 62.0/255.0, blue: 70.0/255.0, alpha: 1) : UIColor(red: 212.0/255.0, green: 212.0/255.0, blue: 212.0/255.0, alpha: 1)
+        }
+        return t.userInterfaceStyle == .dark ? UIColor(red: 36.0/255.0, green: 36.0/255.0, blue: 42.0/255.0, alpha: 1) : UIColor(red: 234.0/255.0, green: 234.0/255.0, blue: 234.0/255.0, alpha: 1)
+    } }
+    static var surface3: UIColor { UIColor { t in
+        if t.accessibilityContrast == .high {
+            return t.userInterfaceStyle == .dark ? UIColor(red: 40.0/255.0, green: 40.0/255.0, blue: 46.0/255.0, alpha: 1) : UIColor(red: 232.0/255.0, green: 232.0/255.0, blue: 232.0/255.0, alpha: 1)
+        }
+        return t.userInterfaceStyle == .dark ? UIColor(red: 24.0/255.0, green: 24.0/255.0, blue: 28.0/255.0, alpha: 1) : UIColor(red: 245.0/255.0, green: 245.0/255.0, blue: 245.0/255.0, alpha: 1)
+    } }
     /// 顶栏底（unslop 06：标签页顶栏灰底统一口径）：浅色纯白／深色 surface1。
     /// 浅色与页面底同值（白），深色比页面底高一档、与卡片同值。
     static var topBar: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? BearyColors.surface1.resolvedColor(with: t) : .white } }
@@ -114,7 +144,13 @@ enum BearyColors {
     /// 时间线可见性裸图标灰：浅色保持 v3 值 #8e8e93；深色纯黑底上该值
     /// 对比偏弱，改走 BearyColors.gray（深色约 0.66 白）。时间文字仍走
     /// BearyColors.gray，不跟这个值走（此处只是深色与它同值）。
-    static var timelineIconGray: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? BearyColors.gray.resolvedColor(with: t) : UIColor(red: 142.0/255.0, green: 142.0/255.0, blue: 147.0/255.0, alpha: 1) } }
+    static var timelineIconGray: UIColor { UIColor { t in
+        // 审查批2-30：次级图标浅色高对比时加深（#8E8E93→#5A5A5E），深色跟 gray 提亮。
+        if t.accessibilityContrast == .high, t.userInterfaceStyle != .dark {
+            return UIColor(red: 90.0/255.0, green: 90.0/255.0, blue: 94.0/255.0, alpha: 1)
+        }
+        return t.userInterfaceStyle == .dark ? BearyColors.gray.resolvedColor(with: t) : UIColor(red: 142.0/255.0, green: 142.0/255.0, blue: 147.0/255.0, alpha: 1)
+    } }
     /// 跨月日期文字（2026-12-05 三套审查 L-09）：浅 #666666（白底约 5.74:1）；
     /// 深色 #A1A1A6（浅色值在深底上不足 4.5:1，故深色另取亮灰）。
     static var timelineOffMonthText: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 161.0/255.0, green: 161.0/255.0, blue: 166.0/255.0, alpha: 1) : UIColor(red: 102.0/255.0, green: 102.0/255.0, blue: 102.0/255.0, alpha: 1) } }

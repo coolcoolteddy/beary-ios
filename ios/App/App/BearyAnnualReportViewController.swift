@@ -1355,6 +1355,11 @@ private final class LineChartView: UIView {
         layer.addSublayer(areaLayer)
         layer.addSublayer(lineLayer)
         isUserInteractionEnabled = false
+        // 审查批2-33：折线图读屏报结论句（最多月＋天数），不逐点读。
+        isAccessibilityElement = true
+        let peak = values.max() ?? 0
+        let peakMonth = (values.firstIndex(of: peak) ?? 0) + 1
+        accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_line_label", comment: ""), peakMonth, peak)
     }
 
     required init?(coder: NSCoder) { return nil }
@@ -1478,6 +1483,9 @@ private final class DotGridView: UIView {
         layer.shadowRadius = 9
         layer.shadowOffset = CGSize(width: 0, height: 6)
         isUserInteractionEnabled = false
+        // 审查批2-33：点阵图读屏报结论句（写了几天／全年几天），点子不逐个读。
+        isAccessibilityElement = true
+        accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_dot_label", comment: ""), dayCounts.values.filter { $0 > 0 }.count, daysInYear)
         for day in 1...daysInYear {
             let count = dayCounts[day] ?? 0
             let dot = UIView()
@@ -1574,10 +1582,19 @@ private final class CountUpAnimator {
         self.label = label
         self.target = target
         self.duration = duration
+        // 审查批2-32：读屏 label／value 恒为终值，滚动中间值不被读到。
+        label.accessibilityLabel = Self.grouped(target)
+        label.accessibilityValue = Self.grouped(target)
     }
 
     func start() {
         stop()
+        label.accessibilityValue = Self.grouped(target)
+        // 审查批2-32：减动效直设终值，不滚动。
+        guard BearyMotion.animated(true) else {
+            label.text = Self.grouped(target)
+            return
+        }
         label.text = Self.formatter.string(from: 0)
         startTime = CACurrentMediaTime()
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
@@ -1652,7 +1669,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     private let topBar = UIView()
     private let topBarTitle = UILabel()
     private let topBarCloseButton = BearyGlassButton.navCircle(type: .system)
-    private var segRow: UIStackView?
+    private var segRow: AnnualReportPageControlView?
     private var segFills: [UIView] = []
     private var currentIndex = 0
     private var lastLaidOutWidth: CGFloat = 0
@@ -1803,7 +1820,19 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         segRow?.removeFromSuperview()
         segRow = nil
         segFills = []
-        let row = UIStackView()
+        let row = AnnualReportPageControlView()
+        // 审查批2-33：进度段作 adjustable 页码元素（上下滑翻页，value 报第几页）。
+        row.isAccessibilityElement = true
+        row.accessibilityTraits = .adjustable
+        row.accessibilityLabel = NSLocalizedString("annual_report.page_label", comment: "")
+        row.onIncrement = { [weak self] in
+            guard let self = self else { return }
+            self.goToPage(min(self.currentIndex + 1, self.pages.count - 1))
+        }
+        row.onDecrement = { [weak self] in
+            guard let self = self else { return }
+            self.goToPage(max(self.currentIndex - 1, 1))
+        }
         row.translatesAutoresizingMaskIntoConstraints = false
         row.axis = .horizontal
         row.spacing = AnnualReportMetrics.segGap
@@ -1841,6 +1870,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     private func updateTopBar() {
         topBar.isHidden = currentIndex == 0
         topBarCloseButton.isHidden = currentIndex == 0
+        segRow?.accessibilityValue = String(format: NSLocalizedString("annual_report.page_value", comment: ""), currentIndex + 1, pages.count)
         let isNight = pages[currentIndex] == .night
         let foreground = isNight ? AnnualReportPalette.paper : AnnualReportPalette.ink
         topBarTitle.textColor = foreground
@@ -1873,7 +1903,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     private func goToPage(_ index: Int) {
         let clamped = min(max(index, 0), pages.count - 1)
         guard clamped != currentIndex else { return }
-        scrollView.setContentOffset(CGPoint(x: CGFloat(clamped) * scrollView.bounds.width, y: 0), animated: true)
+        scrollView.setContentOffset(CGPoint(x: CGFloat(clamped) * scrollView.bounds.width, y: 0), animated: BearyMotion.animated(true))
         pageChanged(to: clamped)
     }
 
@@ -3338,6 +3368,12 @@ private extension BearyAnnualReportViewController {
         return BuiltPage(view: page, emotes: [(wink, 0)], countUps: [], animateIn: {
             for (fill, fillWidth, ratio) in tagFills {
                 guard let track = fill.superview else { continue }
+                // 审查批2-32：减动效直设终值，不生长。
+                guard BearyMotion.animated(true) else {
+                    fillWidth.constant = track.bounds.width * ratio
+                    track.layoutIfNeeded()
+                    continue
+                }
                 fillWidth.constant = 0
                 track.layoutIfNeeded()
                 UIView.animate(withDuration: AnnualReportMetrics.barGrowDuration, delay: 0, options: [.curveEaseOut], animations: {
@@ -3567,6 +3603,9 @@ private extension BearyAnnualReportViewController {
             barsStack.addArrangedSubview(col)
             barTargets.append((bar, barHeight, height))
         }
+        // 审查批2-33：小时柱图读屏报结论句（峰值时段＋篇数）。
+        chart.isAccessibilityElement = true
+        chart.accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_hours_label", comment: ""), peakHour, peakCount)
         column.addArrangedSubview(chart)
         column.setCustomSpacing(34, after: column.arrangedSubviews[2])
         let axis = UIStackView()
@@ -3598,6 +3637,12 @@ private extension BearyAnnualReportViewController {
         return BuiltPage(view: page, emotes: [(goodnight, 0)], countUps: [countUp], animateIn: {
             countUp.start()
             for (index, (_, barHeight, target)) in barTargets.enumerated() {
+                // 审查批2-32：减动效直设终值，不生长。
+                guard BearyMotion.animated(true) else {
+                    barHeight.constant = target
+                    chart.layoutIfNeeded()
+                    continue
+                }
                 UIView.animate(withDuration: AnnualReportMetrics.barGrowDuration, delay: Double(index) * AnnualReportMetrics.hourBarStagger, options: [.curveEaseOut], animations: {
                     barHeight.constant = target
                     chart.layoutIfNeeded()
@@ -4440,6 +4485,11 @@ private extension BearyAnnualReportViewController {
         let second = distinctSorted.count > 1 ? distinctSorted[1] : nil
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
+        // 审查批2-33：柱图整体一个读屏元素报结论句（峰值项＋篇数），柱与月名不逐个读。
+        container.isAccessibilityElement = true
+        let peakIndex = values.firstIndex(of: peak) ?? 0
+        let peakLabel = labels?[peakIndex] ?? monthShortName(peakIndex + 1)
+        container.accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_bar_label", comment: ""), peakLabel, peak)
         NSLayoutConstraint.activate([container.heightAnchor.constraint(equalToConstant: areaHeight)])
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -4510,6 +4560,12 @@ private extension BearyAnnualReportViewController {
         }
         let animate = {
             for (index, (barHeight, target)) in barTargets.enumerated() {
+                // 审查批2-32：减动效直设终值，不生长。
+                guard BearyMotion.animated(true) else {
+                    barHeight.constant = target
+                    container.layoutIfNeeded()
+                    continue
+                }
                 UIView.animate(withDuration: AnnualReportMetrics.barGrowDuration, delay: Double(index) * AnnualReportMetrics.barStagger, options: [.curveEaseOut], animations: {
                     barHeight.constant = target
                     container.layoutIfNeeded()
@@ -4521,6 +4577,14 @@ private extension BearyAnnualReportViewController {
 }
 
 // MARK: - 报告小视图（柱形／刻度条／chips 流式布局／虚线边框／轨道／渐变填充／胶囊字）
+
+/// 审查批2-33：进度段 adjustable 页码元素（VO 上下滑翻页）。
+private final class AnnualReportPageControlView: UIStackView {
+    var onIncrement: (() -> Void)?
+    var onDecrement: (() -> Void)?
+    override func accessibilityIncrement() { onIncrement?() }
+    override func accessibilityDecrement() { onDecrement?() }
+}
 
 /// 柱形（上圆角 7、下圆角 3；小时条上 4 下 2）：CAShapeLayer 路径随 bounds 走。
 private final class BarView: UIView {
