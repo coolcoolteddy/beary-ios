@@ -441,11 +441,37 @@ extension BearyDiaryBookEditViewController: UITextFieldDelegate {
     }
 }
 
-/// 封面格：缩略图＋主题名；选中态描墨色边。
+/// 封面格：缩略图＋主题名；选中态橙描边＋右上角橙圆白勾，不只靠颜色深浅区分。
 private final class BearyDiaryBookCoverCell: UICollectionViewCell {
+
+    /// 选中勾徽标边长与勾图标边长。
+    private static let checkBadgeSize: CGFloat = 20
+    private static let checkIconSize: CGFloat = 12
+    private static let selectedBorderWidth: CGFloat = 2
 
     let coverView = BearyDiaryBookCoverView()
     private let titleLabel = UILabel()
+    private let checkBadge: UIView = {
+        let badge = UIView()
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        badge.backgroundColor = BearyColors.orange
+        badge.layer.cornerRadius = 999
+        badge.isUserInteractionEnabled = false
+        badge.isAccessibilityElement = false
+        badge.isHidden = true
+        let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: BearyDiaryBookCoverCell.checkIconSize))
+        check.tintColor = .white
+        check.contentMode = .scaleAspectFit
+        check.translatesAutoresizingMaskIntoConstraints = false
+        badge.addSubview(check)
+        NSLayoutConstraint.activate([
+            check.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
+            check.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
+            check.widthAnchor.constraint(equalToConstant: BearyDiaryBookCoverCell.checkIconSize),
+            check.heightAnchor.constraint(equalToConstant: BearyDiaryBookCoverCell.checkIconSize),
+        ])
+        return badge
+    }()
     private let plusImageView: UIImageView = {
         let viewValue = UIImageView()
         viewValue.translatesAutoresizingMaskIntoConstraints = false
@@ -468,12 +494,17 @@ private final class BearyDiaryBookCoverCell: UICollectionViewCell {
         titleLabel.lineBreakMode = .byTruncatingTail
         contentView.addSubview(coverView)
         contentView.addSubview(titleLabel)
+        contentView.addSubview(checkBadge)
         coverView.addSubview(plusImageView)
         NSLayoutConstraint.activate([
             coverView.topAnchor.constraint(equalTo: contentView.topAnchor),
             coverView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             coverView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             coverView.heightAnchor.constraint(equalTo: coverView.widthAnchor),
+            checkBadge.topAnchor.constraint(equalTo: coverView.topAnchor, constant: BearySpace.xs),
+            checkBadge.trailingAnchor.constraint(equalTo: coverView.trailingAnchor, constant: -BearySpace.xs),
+            checkBadge.widthAnchor.constraint(equalToConstant: Self.checkBadgeSize),
+            checkBadge.heightAnchor.constraint(equalToConstant: Self.checkBadgeSize),
             titleLabel.topAnchor.constraint(equalTo: coverView.bottomAnchor, constant: BearySpace.xs),
             titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -489,14 +520,30 @@ private final class BearyDiaryBookCoverCell: UICollectionViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// 选中态一处收口：橙描边（动态色入口，深浅切换自动重刷）＋右上角橙圆白勾
+    /// ＋标题墨色＋读屏 selected trait；未选中逐项清掉，复用格不残留。
+    private func applySelected(_ selected: Bool) {
+        titleLabel.textColor = selected ? BearyColors.ink : BearyColors.gray
+        coverView.layer.borderWidth = selected ? Self.selectedBorderWidth : 0
+        coverView.layer.bearyDynamicBorderColor = selected ? BearyColors.orange : nil
+        checkBadge.isHidden = !selected
+        if selected {
+            accessibilityTraits.insert(.selected)
+        } else {
+            accessibilityTraits.remove(.selected)
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        applySelected(false)
+    }
+
     func configure(theme: BearyProfileViewController.FestivalTheme, selected: Bool) {
         coverView.configure(theme: theme)
         plusImageView.isHidden = true
         titleLabel.text = theme.title
-        titleLabel.textColor = selected ? BearyColors.ink : BearyColors.gray
-        layer.borderWidth = selected ? 2 : 0
-        layer.borderColor = BearyColors.ink.cgColor
-        layer.cornerRadius = BearyCorners.single
+        applySelected(selected)
     }
 
     /// 自定义图片格：有图贴图，无图只留纯底色＋加号（点按打开选图）。
@@ -509,10 +556,7 @@ private final class BearyDiaryBookCoverCell: UICollectionViewCell {
             plusImageView.isHidden = false
         }
         titleLabel.text = NSLocalizedString("books.cover_custom_image", comment: "")
-        titleLabel.textColor = selected ? BearyColors.ink : BearyColors.gray
-        layer.borderWidth = selected ? 2 : 0
-        layer.borderColor = BearyColors.ink.cgColor
-        layer.cornerRadius = BearyCorners.single
+        applySelected(selected)
     }
 
     /// 自定义纯色格：整格纯色；未选时只留纯底色＋加号。
@@ -525,10 +569,7 @@ private final class BearyDiaryBookCoverCell: UICollectionViewCell {
             plusImageView.isHidden = false
         }
         titleLabel.text = NSLocalizedString("books.cover_custom_color", comment: "")
-        titleLabel.textColor = selected ? BearyColors.ink : BearyColors.gray
-        layer.borderWidth = selected ? 2 : 0
-        layer.borderColor = BearyColors.ink.cgColor
-        layer.cornerRadius = BearyCorners.single
+        applySelected(selected)
     }
 }
 

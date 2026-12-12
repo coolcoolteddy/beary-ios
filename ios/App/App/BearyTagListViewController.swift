@@ -166,11 +166,16 @@ private final class BearyTagListCell: UITableViewCell {
         nameLabel.numberOfLines = 1
         nameLabel.lineBreakMode = .byTruncatingTail
         countLabel.translatesAutoresizingMaskIntoConstraints = false
-        countLabel.font = BearyDynamicType.captionFont()
+        // 篇数等宽数字＋右对齐：128／42／7 篇的个位与十百位逐列对齐。
+        countLabel.font = BearyDynamicType.tabularDigitsFont(ofSize: 12)
         countLabel.adjustsFontForContentSizeCategory = true
+        countLabel.textAlignment = .right
         countLabel.textColor = BearyColors.gray
         countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         chevron.tintColor = BearyColors.gray
+        chevron.isAccessibilityElement = false
+        nameLabel.isAccessibilityElement = false
+        countLabel.isAccessibilityElement = false
         chevron.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(nameLabel)
         contentView.addSubview(countLabel)
@@ -195,5 +200,7 @@ private final class BearyTagListCell: UITableViewCell {
     func configure(tag: String, count: Int) {
         nameLabel.text = "#" + tag
         countLabel.text = String(format: NSLocalizedString("books.count", comment: ""), count)
+        // 读屏整行一停：标签名＋篇数组合朗读，箭头／两 label 不单独停靠。
+        accessibilityLabel = nameLabel.text.map { $0 + ", " + (countLabel.text ?? "") }
     }
 }

@@ -267,7 +267,7 @@ final class BearyArchivedViewController: UIViewController {
     /// 行卡片（回收站 makeRowView 同款结构：摘要＋写于日期＋操作钮行）。
     private func makeRowView(entry: Entry) -> UIView? {
         guard let entryId = entry.id, !entryId.isEmpty else { return nil }
-        let rowView = UIView()
+        let rowView = BearyArchivedRowView()
         rowView.backgroundColor = BearyColors.surface1
         rowView.layer.borderWidth = 0
         rowView.layer.bearyDynamicBorderColor = BearyColors.line
@@ -322,7 +322,7 @@ final class BearyArchivedViewController: UIViewController {
         unarchiveButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.xs, left: BearySpace.lg, bottom: BearySpace.xs, right: BearySpace.lg)
         unarchiveButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
         unarchiveButton.addTarget(self, action: #selector(unarchiveTapped(_:)), for: .touchUpInside)
-        unarchiveButton.accessibilityLabel = archivedRowTitle(entry: entry)
+        unarchiveButton.accessibilityLabel = NSLocalizedString("diary.unarchive", comment: "") + ", " + archivedRowTitle(entry: entry)
         unarchiveButton.bearyAddPressFeedback()
 
         let spacerView = UIView()
@@ -348,6 +348,21 @@ final class BearyArchivedViewController: UIViewController {
         // 点在「移出暗格」钮上时由按钮自己处理，行手势不重复开详情。
         let tap = UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:)))
         rowView.addGestureRecognizer(tap)
+        // 读屏整行一停：双击开详情（accessibilityActivate），移出暗格走自定义操作；
+        // 行内摘要／meta／按钮不再单独停靠，标签带篇名＋日期。
+        rowView.isAccessibilityElement = true
+        rowView.accessibilityTraits = .button
+        rowView.accessibilityLabel = archivedRowTitle(entry: entry) + ", " + archivedMetaLine(entry: entry)
+        rowView.onActivate = { [weak self] in
+            self?.onOpenEntry?(entry)
+        }
+        rowView.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: NSLocalizedString("diary.unarchive", comment: "")) { [weak self] _ in
+                guard let self = self else { return false }
+                self.unarchiveTapped(unarchiveButton)
+                return true
+            },
+        ]
         return rowView
     }
 
@@ -465,5 +480,17 @@ final class BearyArchivedViewController: UIViewController {
 
     private func showToast(message: String) {
         BearyToast.show(in: view, message: message)
+    }
+}
+
+/// 暗格行读屏激活：普通 UIView 双击不触发手势，子类把 accessibilityActivate
+/// 转成开详情回调（视觉与手势路径不变）。
+private final class BearyArchivedRowView: UIView {
+    var onActivate: (() -> Void)?
+
+    override func accessibilityActivate() -> Bool {
+        guard let onActivate = onActivate else { return false }
+        onActivate()
+        return true
     }
 }

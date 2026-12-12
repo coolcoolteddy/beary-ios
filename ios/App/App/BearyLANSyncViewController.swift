@@ -677,7 +677,8 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         codeField.adjustsFontForContentSizeCategory = true
         codeField.textColor = BearyColors.ink
         codeField.keyboardType = .numberPad
-        codeField.textContentType = .none
+        codeField.textContentType = .oneTimeCode
+        codeField.accessibilityLabel = NSLocalizedString("settings.lan_sync.enter_code_title", comment: "")
         codeField.autocorrectionType = .no
         codeField.autocapitalizationType = .none
         codeField.returnKeyType = .done
@@ -848,6 +849,12 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         case .showingCode(let code, let failures):
             codeLabel.isHidden = false
             codeLabel.text = code
+            // 读屏逐位分组朗读（3+3），防整串数字连读听错；视觉文本不变。
+            let digits = code.map { String($0) }
+            let half = digits.count / 2
+            let grouped = digits.prefix(half).joined(separator: " ")
+                + ", " + digits.suffix(digits.count - half).joined(separator: " ")
+            codeLabel.accessibilityLabel = NSLocalizedString("settings.lan_sync.code_title", comment: "") + ", " + grouped
             failuresLabel.isHidden = failures == 0
             if failures > 0 {
                 failuresLabel.text = String(

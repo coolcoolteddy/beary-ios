@@ -66,12 +66,14 @@ extension BearySearchViewController {
         searchIconView.image = BearyIconImages.image(named: "icon_search", pointSize: 21)
         searchIconView.tintColor = BearyColors.gray
         searchIconView.contentMode = .scaleAspectFit
+        searchIconView.isAccessibilityElement = false
         searchBoxView.addSubview(searchIconView)
 
         boxRingView.translatesAutoresizingMaskIntoConstraints = false
         boxRingView.image = BearyIconImages.image(named: "icon_refresh", pointSize: 21)
         boxRingView.tintColor = BearyColors.gray
         boxRingView.contentMode = .scaleAspectFit
+        boxRingView.isAccessibilityElement = false
         boxRingView.isHidden = true
         searchBoxView.addSubview(boxRingView)
 
@@ -98,6 +100,7 @@ extension BearySearchViewController {
         clearVisual.layer.cornerRadius = 13 // beary-lint: allow
         clearVisual.clipsToBounds = true
         clearVisual.isUserInteractionEnabled = false
+        clearVisual.isAccessibilityElement = false
         clearButton.addSubview(clearVisual)
         NSLayoutConstraint.activate([
             clearVisual.centerXAnchor.constraint(equalTo: clearButton.centerXAnchor),
@@ -107,6 +110,7 @@ extension BearySearchViewController {
         ])
         clearButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 13), for: .normal)
         clearButton.tintColor = BearyColors.gray
+        clearButton.accessibilityLabel = NSLocalizedString("common.clear", comment: "")
         clearButton.isHidden = true
         clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
         clearButton.bearyAddPressFeedback()
