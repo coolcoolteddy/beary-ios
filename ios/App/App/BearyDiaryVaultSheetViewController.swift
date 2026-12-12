@@ -230,6 +230,9 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
             return
         }
         guard let toggle = rowView.subviews.compactMap({ $0 as? UISwitch }).first else { return }
+        // 忙碌时开关被禁用：点行身不得绕过禁用拨动开关，否则开关态
+        // 与真实隐私态分叉（界面撒谎）。
+        guard toggle.isEnabled else { return }
         toggle.setOn(!toggle.isOn, animated: true)
         toggle.sendActions(for: .valueChanged)
     }
@@ -274,7 +277,10 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     /// 可选镜像：成功只对齐 archivedAt，失败不回滚、不 toast
     ///（本地优先下篇可能根本不在服务端，接口失败不该把暗格弹回去）。
     private func setArchived(_ target: Bool) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        guard let entryId = entry.id, !entryId.isEmpty else {
+            archiveSwitch.setOn(entry.isArchived, animated: true)
+            return
+        }
         guard !archiveBusy else {
             archiveSwitch.setOn(entry.isArchived, animated: true)
             return
@@ -319,6 +325,16 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     ///（删了就看不了图）。关闭时只改标记（服务端副本不恢复，见 SUMMARY 缺口）。
     /// 验收（2026-12-11 13:54）：转换后的篇看图读本地、不等服务器下载。
     private func setDeviceOnly(_ target: Bool) {
+        // 转换在途（busy）时不接受关闭确认：确认落盘会被转换收尾覆盖，
+        // 开关态与真实态分叉；先回弹到真实态。
+        guard !deviceOnlyBusy else {
+            deviceOnlySwitch.setOn(entry.isDeviceOnly, animated: true)
+            return
+        }
+        guard entry.id?.isEmpty == false else {
+            deviceOnlySwitch.setOn(entry.isDeviceOnly, animated: true)
+            return
+        }
         if target {
             convertToDeviceOnly()
             return
@@ -335,11 +351,22 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
                     self.entry.updatedAt = Date.nowMs
                     // 关闭即取消待删并重新同步：旧 pending 不能把重新上传的
                     // 副本删掉，bump updatedAt 让各路重新推这篇。
-                    if let entryId = self.entry.id {
-                        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+                    let entryId = self.entry.id
+                    let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+                    if let entryId = entryId {
                         BearyDeviceOnlyRemotePurge.cancel(entryId: entryId, accountId: accountId)
                     }
                     self.persistLocally {
+                        // 只留本机期间日记本指派被拦着没推、水位可能已越过
+                        // 它：落盘后（真实态已非只留本机）有关联记录就同值
+                        // 重记一笔新时间戳，恢复同步后指派能推上去；落盘前
+                        // 重记会被 BookSync 的只留本机过滤再次拦下。
+                        if let entryId = entryId {
+                            let bookState = BearyDiaryBookStore.loadState(accountId: accountId)
+                            if bookState.assignmentUpdatedAt[entryId] != nil {
+                                BearyDiaryBookStore.assign(accountId: accountId, entryId: entryId, bookId: bookState.assignments[entryId])
+                            }
+                        }
                         DispatchQueue.main.async {
                             BearyEntrySync.shared.kickForCurrentUser(force: true)
                         }
