@@ -209,12 +209,12 @@ extension BearyComposerViewController {
         pendingEditCheckpoint = nil
         let message = NSLocalizedString("composer.edit_checkpoint.restore_message", comment: "")
         // 底部弹窗口径（#932）：新弹窗一律走通用确认底 sheet，不再新写居中 Alert。
-        BearyConfirmSheet.show(from: self, title: "恢复未提交的修改？", message: message, actions: [
-            BearyConfirmSheet.Action(title: "恢复", style: .default, handler: { [weak self] in
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("composer.recover.title", comment: ""), message: message, actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.action", comment: ""), style: .default, handler: { [weak self] in
                 guard let self = self else { return }
                 self.applyEditCheckpoint(checkpoint)
             }),
-            BearyConfirmSheet.Action(title: "放弃", style: .destructive, handler: { [weak self] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard", comment: ""), style: .destructive, handler: { [weak self] in
                 guard let self = self else { return }
                 if let entryId = self.editingEntry?.id, !entryId.isEmpty {
                     BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: self.editCheckpointAccountId())
@@ -242,16 +242,16 @@ extension BearyComposerViewController {
         let message: String
         switch error {
         case .corrupt:
-            message = "修改已损坏，无法在这里恢复（原始副本仍在手机里，可在反馈时附上）。"
+            message = NSLocalizedString("composer.recover.damaged_message", comment: "")
         case .identityMismatch:
             message = NSLocalizedString("account.changed_checkpoint", comment: "")
         }
-        BearyConfirmSheet.show(from: self, title: "上次的修改无法恢复", message: message, actions: [
-            BearyConfirmSheet.Action(title: "放弃并清除", style: .destructive, handler: { [weak self] in
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("composer.recover.failed_title", comment: ""), message: message, actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard_and_clear", comment: ""), style: .destructive, handler: { [weak self] in
                 guard let self = self else { return }
                 BearyDraftStore.clearEditCheckpointAsync(entryId: entryId)
             }),
-            BearyConfirmSheet.Action(title: "暂不处理", style: .cancel, handler: nil),
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.not_now", comment: ""), style: .cancel, handler: nil),
         ])
     }
 
@@ -446,7 +446,7 @@ extension BearyComposerViewController {
         // 进行中提示（状态行已显“保存中…”＋转圈）。返回 true 表示退出已在
         // 进行，边缘手势不复位、等第一笔走完。
         if isDraftExitSaving {
-            showToast(message: "保存中…")
+            showToast(message: NSLocalizedString("repeated.saving", comment: ""))
             return true
         }
         // qp-mode 下取消键是“返回”，只退面板，不走整编取消流程（网页同款）。
@@ -478,8 +478,8 @@ extension BearyComposerViewController {
             }
             // 有未保存修改：弹确认才丢弃；继续编辑／叉叉／遮罩／下滑关闭都留在编辑器。
             // B2：isClosing 已在上文立下，留页路径必须复位＋解冻，否则取消钮再也点不动。
-            BearyConfirmSheet.show(from: self, title: "丢弃未保存的修改？", message: "现在退出，这次的修改就没了，原日记不受影响。", actions: [
-                BearyConfirmSheet.Action(title: "丢弃修改", style: .destructive, handler: { [weak self] in
+            BearyConfirmSheet.show(from: self, title: NSLocalizedString("composer.discard.title", comment: ""), message: NSLocalizedString("composer.discard.message", comment: ""), actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.discard.action", comment: ""), style: .destructive, handler: { [weak self] in
                     guard let self = self else { return }
                     self.commitPendingRemoval()
                     self.deleteEditLocalFiles()
@@ -489,7 +489,7 @@ extension BearyComposerViewController {
                     }
                     self.onCancelled?()
                 }),
-                BearyConfirmSheet.Action(title: "继续编辑", style: .cancel, handler: { [weak self] in
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.discard.keep_editing", comment: ""), style: .cancel, handler: { [weak self] in
                     guard let self = self else { return }
                     self.isClosing = false
                     self.updatePublishState()
@@ -570,8 +570,8 @@ extension BearyComposerViewController {
                     })
                 }
                 self.showToast(message: result.hadPreviousSavedVersion
-                    ? "草稿保存失败，本次修改没存上，旧版还在，再点一次关闭重试"
-                    : "草稿保存失败，这篇草稿还没存上，再点一次关闭重试")
+                    ? NSLocalizedString("composer.close.draft_save_failed_existing", comment: "")
+                    : NSLocalizedString("composer.close.draft_save_failed_new", comment: ""))
                 return
             }
             if self.editorEditVersion != closeVersion {
@@ -591,7 +591,7 @@ extension BearyComposerViewController {
                         self.view.transform = .identity
                     })
                 }
-                self.showToast(message: "关闭时内容还在变化，已留在编辑器，再点一次关闭重试")
+                self.showToast(message: NSLocalizedString("composer.close.content_changing", comment: ""))
                 return
             }
             // P1-8：按未上传完的图片数提示。编辑模式沿旧口径：key 为空的图
@@ -606,18 +606,18 @@ extension BearyComposerViewController {
                 let unsavedImageCount = self.unsavedImageCount()
                 if unsavedImageCount > 0 {
                     if self.hasFailedImage() {
-                        self.showToastAfterClose(message: "有 \(unsavedImageCount) 张图片上传失败，点图片可重试上传")
+                        self.showToastAfterClose(message: String(format: NSLocalizedString("composer.close.images_upload_failed", comment: ""), unsavedImageCount))
                     } else if self.imageItems.contains(where: { $0.uploading && $0.localFile == nil })
                         && !self.imageItems.contains(where: { $0.uploading && $0.localFile != nil }) {
                         // B1：只有连本地文件都没有的占位项（仍在读图/编码）才存不进
                         // 草稿，文案不说“已存进草稿”，仍走旧文案。
-                        self.showToastAfterClose(message: "图片还没上传完，不会存进草稿")
+                        self.showToastAfterClose(message: NSLocalizedString("composer.close.images_not_uploaded_not_in_draft", comment: ""))
                     } else {
-                        self.showToastAfterClose(message: "有 \(unsavedImageCount) 张图片还没上传完，已存进草稿")
+                        self.showToastAfterClose(message: String(format: NSLocalizedString("composer.close.images_not_uploaded_in_draft", comment: ""), unsavedImageCount))
                     }
                 }
             } else if self.imageItems.contains(where: { $0.key == nil && $0.localFile == nil }) {
-                self.showToastAfterClose(message: "图片还没加载好，不会存进草稿")
+                self.showToastAfterClose(message: NSLocalizedString("composer.close.images_not_loaded_not_in_draft", comment: ""))
             }
             // R14 P1-6：版本复核通过后、关页前清退出保存态（解冻＋状态行
             // 按保存级别刷新）；重存走递归 performCloseSave 提前
@@ -634,13 +634,13 @@ extension BearyComposerViewController {
         // R14 P1-6：退出保存进行中不发发布——发布钮已由 updatePublishState
         // 禁用，此处再拦一道（防启用态竞态），免得发布流与退出保存抢同一篇。
         if isDraftExitSaving {
-            showToast(message: "保存中…")
+            showToast(message: NSLocalizedString("repeated.saving", comment: ""))
             return
         }
         // 补拉在途/失败：保存钮已由 updatePublishState 禁用，此处再拦一道
         // （防按钮态竞态），不发 PUT——此时回填未完成，发 PUT 会误清原引用与原图。
         if isEditMode && (editQuoteFetchFailed || editQuoteFetchInFlight) {
-            showToast(message: editQuoteFetchFailed ? "引用的日记还没加载成功，点引用区“重试”后再保存" : "引用的日记正在加载，稍后再保存")
+            showToast(message: editQuoteFetchFailed ? NSLocalizedString("composer.quote.load_failed_save_retry", comment: "") : NSLocalizedString("composer.quote.loading_save_later", comment: ""))
             return
         }
         // 发布门（片1）：只留本机篇、游客本地篇编辑、游客新建
@@ -668,7 +668,7 @@ extension BearyComposerViewController {
             // 空正文安全网：按钮现为真禁用（见 updatePublishState），正常流程到不了
             // 这里；仅防启用态竞态下仍能点到，拦住不发请求。有图时放行（2026-12-11
             // Li 定去限制：只加图、不打字也能发布），无图无字才拦。
-            showToast(message: "先写点什么")
+            showToast(message: NSLocalizedString("composer.write_something_first", comment: ""))
             updatePublishState()
             return
         }
@@ -676,7 +676,7 @@ extension BearyComposerViewController {
         // 文案逐字取自网页拦截 toast），出 toast 并停留在编辑器，不发请求。
         // 只留本机篇不拦：本地字节在，失败的只是预上传，发布照走本地。
         if !isLocalPublishMediaExempt, hasFailedImage() {
-            showToast(message: "有图片上传失败，点失败的图重试或移除后再发布")
+            showToast(message: NSLocalizedString("composer.images_upload_failed_publish", comment: ""))
             return
         }
         // 视频日记发布门（仿失败图口径）：视频上传中／失败时拦截不发
@@ -875,7 +875,7 @@ extension BearyComposerViewController {
                 BearyHaptics.rejectionWarning()
                 self.isPublishing = false
                 self.updatePublishState()
-                self.showAlert(message: "草稿保存失败，本篇未发布，请重试")
+                self.showAlert(message: NSLocalizedString("composer.draft.save_failed_not_published", comment: ""))
                 return
             }
             if self.editorEditVersion != snapshotVersion, attempt < 3,
@@ -1024,7 +1024,7 @@ extension BearyComposerViewController {
 
     func performUpdate(trimmed: String, force: Bool = false) {
         guard let entryId = editingEntry?.id, !entryId.isEmpty else {
-            showAlert(message: "找不到要编辑的日记")
+            showAlert(message: NSLocalizedString("composer.entry_to_edit_not_found", comment: ""))
             return
         }
         // 第三轮审计第 5 项：编辑 PUT 发前校验原账号——打开后切到另一账号时
@@ -1080,7 +1080,7 @@ extension BearyComposerViewController {
                     if case .unauthorized = error {
                         self.onRequireLogin?()
                     } else if case .network = error {
-                        self.showAlert(message: "网络不可用，修改未保存，请联网后重试")
+                        self.showAlert(message: NSLocalizedString("composer.offline_changes_not_saved", comment: ""))
                     } else {
                         self.showAlert(message: self.message(forUpdateError: error))
                     }
@@ -1184,12 +1184,12 @@ extension BearyComposerViewController {
             }
             switch code {
             case "invalid image ownership":
-                return "图片归属异常，请重新添加"
+                return NSLocalizedString("composer.image_ownership_error", comment: "")
             default:
-                return "保存失败，请重试"
+                return NSLocalizedString("composer.save_failed_retry", comment: "")
             }
         }
-        return "保存失败，请重试"
+        return NSLocalizedString("composer.save_failed_retry", comment: "")
     }
 
     // MARK: - 编辑冲突（另一台设备先改过）

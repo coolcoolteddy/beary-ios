@@ -290,7 +290,7 @@ extension BearyComposerViewController {
     func showAlert(message: String) {
         // 原 alert 无标题，底 sheet 标题传空（只显说明＋按钮，不另起文案）。
         BearyConfirmSheet.show(from: self, title: "", message: message, actions: [
-            BearyConfirmSheet.Action(title: "确定", style: .default),
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.confirm", comment: ""), style: .default),
         ])
     }
 }

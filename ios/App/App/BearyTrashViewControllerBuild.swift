@@ -21,7 +21,7 @@ extension BearyTrashViewController {
         headerRow.axis = .horizontal
         headerRow.alignment = .center
         headerRow.spacing = BearySpace.sm
-        titleLabel.text = "回收站"
+        titleLabel.text = NSLocalizedString("timeline.drawer.trash", comment: "")
         // 扫查组：此前裸 16 粗体，标题不跟随大字号（栈行高自适应）。
         titleLabel.font = BearyDynamicType.pageTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
@@ -33,13 +33,13 @@ extension BearyTrashViewController {
             closeButton.setImage(backImage, for: .normal)
         } else {
             // I14：资产缺失时补文字回退，不留空白热区。
-            closeButton.setTitle("返回", for: .normal)
+            closeButton.setTitle(NSLocalizedString("topbar.back", comment: ""), for: .normal)
             closeButton.setTitleColor(BearyColors.ink, for: .normal)
             closeButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 15)) // beary-lint: allow
             closeButton.titleLabel?.adjustsFontForContentSizeCategory = true
         }
         closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = "返回"
+        closeButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
 
@@ -91,7 +91,7 @@ extension BearyTrashViewController {
         loadMoreRetryButton.setTitleColor(BearyColors.ink, for: .normal)
         loadMoreRetryButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
         loadMoreRetryButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        loadMoreRetryButton.accessibilityLabel = "加载失败，点按重试加载更多"
+        loadMoreRetryButton.accessibilityLabel = NSLocalizedString("trash.load_more_retry_accessibility_label", comment: "")
         loadMoreRetryButton.addTarget(self, action: #selector(retryLoadMoreTapped), for: .touchUpInside)
         loadMoreRetryButton.bearyAddPressFeedback()
         loadMoreRetryButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
@@ -109,7 +109,7 @@ extension BearyTrashViewController {
         loginTitleLabel.adjustsFontForContentSizeCategory = true
         loginTitleLabel.textColor = BearyColors.ink
         loginTitleLabel.textAlignment = .center
-        loginButton.setTitle("去登录", for: .normal)
+        loginButton.setTitle(NSLocalizedString("common.login_action", comment: ""), for: .normal)
         loginButton.setTitleColor(BearyColors.ink, for: .normal)
         // 扫查组：此前裸 14pt；本钮无固定高，走 scaledFont 全跟随。
         loginButton.titleLabel?.font = BearyDynamicType.buttonRegularFont()

@@ -51,26 +51,26 @@ enum BearyAccountText {
         if ua.contains("Android") { return "Android" }
         if ua.contains("Mac") { return "Mac" }
         if ua.contains("Windows") { return "Windows" }
-        return "浏览器"
+        return NSLocalizedString("settings.session.device_browser", comment: "")
     }
 
     /// 网页 pdGrants 同款来源文案；未知来源一律“系统赠送”，不编造新来源名。
     static func grantSourceName(_ source: String?) -> String {
         switch source {
         case "admin": return NSLocalizedString("plus.grant.admin", comment: "")
-        case "referral_inviter": return "邀请好友奖励"
-        case "referral_invitee": return "受邀注册奖励"
+        case "referral_inviter": return NSLocalizedString("plus.grant.referral_inviter", comment: "")
+        case "referral_invitee": return NSLocalizedString("plus.grant.referral_invitee", comment: "")
         case "iap_monthly": return NSLocalizedString("plus.grant.iap_monthly", comment: "")
         case "iap_yearly": return NSLocalizedString("plus.grant.iap_yearly", comment: "")
         case "iap_lifetime": return NSLocalizedString("plus.grant.iap_lifetime", comment: "")
-        default: return "系统赠送"
+        default: return NSLocalizedString("plus.grant.system", comment: "")
         }
     }
 
     static func grantValueText(days: Int?) -> String {
-        if days == -1 { return "永久" }
-        if days == 0 { return "已取消专属会员" }
-        if let value = days { return "+\(value) 天" }
+        if days == -1 { return NSLocalizedString("plus.grant.lifetime", comment: "") }
+        if days == 0 { return NSLocalizedString("plus.grant.cancelled", comment: "") }
+        if let value = days { return String(format: NSLocalizedString("plus.grant.days", comment: ""), value) }
         return "–"
     }
 }

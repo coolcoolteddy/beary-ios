@@ -22,7 +22,7 @@ extension BearyComposerViewController {
     func setupEditContent() {
         guard let entry = editingEntry else { return }
         // 面板现为通顶底 sheet（标题在 sheet 里），回填直接写编辑器标题。
-        titleLabel.text = "编辑日记"
+        titleLabel.text = NSLocalizedString("composer.edit_title", comment: "")
         // 正文/标题/心情/天气只首次回填：补拉二次调用 setupEditContent 时用户可能已在
         // 加载期间改过，补拉在途输入未冻结（见 refreshPublishingInputFreeze），无条件重填
         // 会把手改静默盖回服务端旧值；与气温/位置/@ 的 editQuoteFetchAttempted 守卫同款口径。
@@ -161,7 +161,7 @@ extension BearyComposerViewController {
     /// editQuoteFetchAttempted：已删引用补拉后仍无正文时走正常回填，不再自动重拉。
     func fetchEditEntryForMissingQuote(entryId: String) {
         editQuoteFetchInFlight = true
-        titleLabel.text = "加载日记…"
+        titleLabel.text = NSLocalizedString("composer.loading_entry", comment: "")
         refreshQuoteSection()
         refreshToolStrip()
         updatePublishState()
@@ -177,10 +177,10 @@ extension BearyComposerViewController {
                     self.setupEditContent()
                 case .failure:
                     self.editQuoteFetchFailed = true
-                    self.titleLabel.text = "编辑日记"
+                    self.titleLabel.text = NSLocalizedString("composer.edit_title", comment: "")
                     self.refreshQuoteSection()
                     self.updatePublishState()
-                    self.showToast(message: "引用的日记加载失败，点引用区“重试”再试一次")
+                    self.showToast(message: NSLocalizedString("composer.quote.load_failed_retry", comment: ""))
                 }
             }
         }
@@ -261,7 +261,7 @@ extension BearyComposerViewController {
         if draftStatusIcon.layer.animation(forKey: "bearyDraftSavingSpin") == nil {
             BearyIconMotion.startSpin(on: draftStatusIcon, duration: BearyIconMotion.spinDuration, key: "bearyDraftSavingSpin")
         }
-        draftStatusLabel.text = "保存中…"
+        draftStatusLabel.text = NSLocalizedString("repeated.saving", comment: "")
         draftStatusLabel.textColor = BearyColors.blue
         draftTimer?.invalidate()
         // 网页 queueSaveDraft 防抖 400ms（原先 500ms）。
@@ -368,7 +368,7 @@ extension BearyComposerViewController {
     @objc func presentBackgroundFlushFailureIfNeeded() {
         guard backgroundFlushFailed else { return }
         backgroundFlushFailed = false
-        showToast(message: "修改保存失败，请重试")
+        showToast(message: NSLocalizedString("composer.edit_save_failed", comment: ""))
     }
 
     /// saveDraftNow 完成结果（主线程回调）。
@@ -400,7 +400,7 @@ extension BearyComposerViewController {
             draftStatusIcon.tintColor = BearyColors.gray
             draftStatusIcon.isHidden = false
             BearyIconMotion.startSpin(on: draftStatusIcon, duration: BearyIconMotion.spinDuration, key: "bearyDraftSavingSpin")
-            draftStatusLabel.text = "保存中…"
+            draftStatusLabel.text = NSLocalizedString("repeated.saving", comment: "")
             draftStatusLabel.textColor = BearyColors.blue
         } else {
             BearyIconMotion.stopSpin(on: draftStatusIcon, key: "bearyDraftSavingSpin")
@@ -1047,7 +1047,7 @@ extension BearyComposerViewController {
                         BearyDraftImageStore.deleteDiaryVideo(videoFile: discardVideoFile, posterFile: discardVideoPosterFile, accountId: discardVideoAccountId)
                     }
                 } else if notifyOnDeleteFailure {
-                    self.showToast(message: "草稿删除失败，草稿仍在草稿箱，图片已保留")
+                    self.showToast(message: NSLocalizedString("composer.draft.delete_failed", comment: ""))
                 }
                 self.refreshDraftPillWidth()
             }
@@ -1067,7 +1067,7 @@ extension BearyComposerViewController {
     @objc func didTapDraftBox() {
         // P3-5：编辑态草稿 pill 仍不开箱（行为不变），给提示不再静默 return。
         if isEditMode {
-            showToast(message: "编辑日记时不能打开草稿箱")
+            showToast(message: NSLocalizedString("composer.draft_box_unavailable_while_editing", comment: ""))
             return
         }
         // P1-14：发布在途时不开箱（冻结已禁 pill，此为第二道守卫），
@@ -1181,9 +1181,9 @@ extension BearyComposerViewController {
         }
         if hasEditorContent() {
             // 原 actionSheet 无标题，底 sheet 标题传空（只显说明＋按钮，不另起文案）。
-            BearyConfirmSheet.show(from: self, title: "", message: "当前内容还没发布，换成空白新日记吗？", actions: [
-                BearyConfirmSheet.Action(title: "继续写", style: .cancel),
-                BearyConfirmSheet.Action(title: "保留并新建", style: .default) { [weak self] in
+            BearyConfirmSheet.show(from: self, title: "", message: NSLocalizedString("composer.new_blank.confirm_message", comment: ""), actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.new_blank.keep_writing", comment: ""), style: .cancel),
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.new_blank.keep_and_new", comment: ""), style: .default) { [weak self] in
                     guard let self = self else { return }
                     // 落盘走后台队列：存完回调里再重置（快照在 saveDraftNow 调用时已拍，
                     // 存完前切篇的状态守卫见 saveDraftNow 完成回调）。
@@ -1199,14 +1199,14 @@ extension BearyComposerViewController {
                         guard result.succeeded else {
                             BearyIconMotion.playDenyShake(on: self.cancelButton, key: "bearyDenyShake")
                             self.showToast(message: result.hadPreviousSavedVersion
-                                ? "草稿保存失败，当前内容仍保留在此页，上次保存的草稿未受影响，再点一次保留并新建重试"
-                                : "草稿保存失败，当前内容仍保留在此页，再点一次保留并新建重试")
+                                ? NSLocalizedString("composer.new_blank.draft_save_failed_with_previous", comment: "")
+                                : NSLocalizedString("composer.new_blank.draft_save_failed", comment: ""))
                             return
                         }
                         self.resetEditorToBlank()
                     }
                 },
-                BearyConfirmSheet.Action(title: "丢弃并新建", style: .destructive) { [weak self] in
+                BearyConfirmSheet.Action(title: NSLocalizedString("composer.new_blank.discard_and_new", comment: ""), style: .destructive) { [weak self] in
                     guard let self = self else { return }
                     self.clearDraftAndFiles()
                     self.resetEditorToBlank()

@@ -169,7 +169,7 @@ extension BearyProfileViewController {
     /// 词行不在内：词行须等新语料重算，快照不带词表）。
     func applyStatsLabels(_ stats: BearyProfilePersonalLogic.WritingStats) {
         statsCard.isHidden = false
-        statsTotalValueLabel.text = "\(stats.total) 篇"
+        statsTotalValueLabel.text = String(format: NSLocalizedString("profile.stats.total_value", comment: ""), stats.total)
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         let charsText = formatter.string(from: NSNumber(value: stats.totalChars)) ?? "\(stats.totalChars)"
@@ -189,10 +189,10 @@ extension BearyProfileViewController {
         statsRhythmValueLabel.text = String(format: NSLocalizedString("profile.stats.rhythm_value", comment: ""), rhythmNumber)
         var parts: [String] = []
         if let moodKey = stats.topMoodKey, let moodName = BearyText.moodNames[moodKey] {
-            parts.append("最常用心情：\(moodName)")
+            parts.append(String(format: NSLocalizedString("profile.stats.top_mood", comment: ""), moodName))
         }
         if let weatherKey = stats.topWeatherKey, let weatherName = BearyText.weatherNames[weatherKey] {
-            parts.append("最常用天气：\(weatherName)")
+            parts.append(String(format: NSLocalizedString("profile.stats.top_weather", comment: ""), weatherName))
         }
         if parts.isEmpty {
             statsMoodWeatherLabel.isHidden = true

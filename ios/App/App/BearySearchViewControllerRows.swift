@@ -97,8 +97,8 @@ extension BearySearchViewController {
             thumbRetryButton.setImage(BearyIconImages.image(named: "icon_refresh", pointSize: 24), for: .normal)
             thumbRetryButton.tintColor = BearyColors.ink
             thumbRetryButton.isHidden = true
-            thumbRetryButton.accessibilityLabel = "重试"
-            thumbRetryButton.accessibilityHint = "重新加载图片"
+            thumbRetryButton.accessibilityLabel = NSLocalizedString("common.retry", comment: "")
+            thumbRetryButton.accessibilityHint = NSLocalizedString("search.thumb_retry_hint", comment: "")
             thumbRetryButton.addTarget(self, action: #selector(thumbRetryTapped(_:)), for: .touchUpInside)
             thumbRetryButton.bearyAddPressFeedback()
             let thumbWrap = UIView()
@@ -231,30 +231,21 @@ extension BearySearchViewController {
         entryRowContentSignatures[entryId] = entryRowContentSignature(entry: entry)
         row.addTarget(self, action: #selector(entryRowTapped(_:)), for: .touchUpInside)
         row.bearyAddRowPressFeedback()
-        // r13-3：读屏串只拼实际存在的信息——日记，标题，作者，日期，可见范围，
-        // 正文摘要，图片数量；正文截断为摘要，不把全文塞进 label。
-        // 可见范围与行内 pill 同口径：私密（我的组）／公开。
-        var entryA11yParts: [String] = ["日记"]
+        // 读屏串只拼实际存在的信息——日记，标题，日期，正文摘要，图片数量；
+        // 正文截断为摘要，不把全文塞进 label。作者与可见范围是社交残留，不再朗读。
+        var entryA11yParts: [String] = [NSLocalizedString("search.result.diary", comment: "")]
         if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
-            entryA11yParts.append("标题：" + title)
-        }
-        if let author = entry.authorName, !author.isEmpty {
-            entryA11yParts.append("作者：" + author)
+            entryA11yParts.append(String(format: NSLocalizedString("search.result.title_format", comment: ""), title))
         }
         if let created = entry.createdAt {
             entryA11yParts.append(searchDateString(ms: created, timeZone: entry.diaryTimeZone))
         }
-        if entry.isPublic == true {
-            entryA11yParts.append("公开")
-        } else {
-            entryA11yParts.append("私密")
-        }
         if !contentText.isEmpty {
             let summary = String(contentText.prefix(100))
-            entryA11yParts.append("正文：" + summary + (contentText.count > 100 ? "…" : ""))
+            entryA11yParts.append(String(format: NSLocalizedString("search.result.body_format", comment: ""), summary + (contentText.count > 100 ? "…" : "")))
         }
         if let imageCount = entry.images?.count, imageCount > 0 {
-            entryA11yParts.append("\(imageCount) 张图片")
+            entryA11yParts.append(String(format: NSLocalizedString("search.result.image_count", comment: ""), imageCount))
         }
         if !tags.isEmpty {
             entryA11yParts.append(String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tags.joined(separator: "、")))

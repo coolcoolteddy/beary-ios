@@ -223,7 +223,7 @@ final class BearySettingsViewController: UIViewController {
 
     init() {
         super.init(nibName: nil, bundle: nil)
-        self.title = "账户设置"
+        self.title = NSLocalizedString("settings.account_settings", comment: "")
     }
 
     required init?(coder: NSCoder) {

@@ -33,7 +33,7 @@ extension BearyProfileViewController {
                 currentWalkEntry = nil
                 randomCard.isHidden = true
                 pastSelfRefreshLayout()
-                BearyToast.show(in: view, message: "这篇日记已不存在")
+                BearyToast.show(in: view, message: NSLocalizedString("profile.random.entry_gone", comment: ""))
             }
             return
         }
@@ -45,7 +45,7 @@ extension BearyProfileViewController {
         let pool = BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
         guard !pool.isEmpty else {
             // 池空：旧代码静默返回、无任何提示；明示并藏卡，不留旧篇空壳。
-            BearyToast.show(in: view, message: "这里还没有日记")
+            BearyToast.show(in: view, message: NSLocalizedString("profile.random.no_entries", comment: ""))
             renderRandom(visible: pool)
             // 藏卡改了脚部高度，一并重算脚部（同下换篇过渡）。
             pastSelfRefreshLayout()
@@ -53,7 +53,7 @@ extension BearyProfileViewController {
         }
         if pool.count <= 1 {
             // 单篇池换不出新篇：保留当前卡、明示原因，不跳空卡、不假装换了一篇。
-            BearyToast.show(in: view, message: "这里只有一篇")
+            BearyToast.show(in: view, message: NSLocalizedString("profile.random.only_one", comment: ""))
             return
         }
         guard let next = BearyProfilePersonalLogic.randomEntry(pool: pool, excludingId: currentWalkEntry?.id) else { return }
@@ -217,7 +217,7 @@ extension BearyProfileViewController {
         }
         yearCard.isHidden = false
         yearSummaryLabel.text = String(format: NSLocalizedString("profile.year_summary", comment: ""), yearEntries.count)
-        yearCard.accessibilityLabel = "\(year) 年度回顾"
+        yearCard.accessibilityLabel = String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), year)
     }
 
     // MARK: 批 D —— 年度报告入口
