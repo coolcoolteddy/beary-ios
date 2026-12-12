@@ -17,12 +17,13 @@ import AVFoundation
 // 每片单独 POST 带 job_id + chunk_index 幂等键，服务端按字节算秒预扣；
 // 失败只重试失败片且同 job_id 同 chunk_index（已成功片文本落盘保留）。
 // 服务端契约（暂定，服务端子任务回报不同时以其为准）：
-// POST /api/transcribe，multipart：audio 文件（16k 单声道 WAV）+
+// POST /api/transcribe，multipart：file 文件（16k 单声道 WAV）+
 // job_id + chunk_index + chunk_count + duration_seconds +
 // idempotency_key（job_id-chunk_index）；登录态走现有会话
 // cookie（共享 HTTPCookieStorage）+ Origin 头，与 BearyAPI 同口径；
 // 回包 JSON 认 text / transcript / transcript_text 任一字段，
-// remaining_minutes 可选；错误认 error/code 里的 quota / too_long 语义。
+// quota.remaining_sec（秒）可选，换算成分钟存预判；错误认 error/code
+// 里的 quota / too_long 语义。
 // 游客未登录：入口行直接说清需登录，不假装能用。
 
 /// 转录状态（落盘 rawValue；none 即未转）。
@@ -440,7 +441,10 @@ enum BearyTranscriptService {
         var text: String?
         var transcript: String?
         var transcriptText: String?
-        var remainingMinutes: Int?
+        var quota: Quota?
+        struct Quota: Decodable {
+            var remainingSec: Double?
+        }
         var error: String?
         var code: String?
     }
@@ -467,7 +471,7 @@ enum BearyTranscriptService {
         appendField("duration_seconds", String(Int(durationSeconds.rounded())))
         appendField("idempotency_key", idempotencyKey)
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"audio\"; filename=\"\(fileURL.lastPathComponent)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(fileURL.lastPathComponent)\"\r\n".data(using: .utf8)!)
         body.append("Content-Type: audio/wav\r\n\r\n".data(using: .utf8)!)
         body.append(data)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
@@ -487,8 +491,10 @@ enum BearyTranscriptService {
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             let decoded = try? decoder.decode(TranscribeResponse.self, from: responseData)
-            if let remaining = decoded?.remainingMinutes {
-                BearyTranscriptQuota.storeRemainingMinutes(remaining, accountId: accountId)
+            if let remainingSec = decoded?.quota?.remainingSec {
+                // 服务端按秒回剩余量；向下取整成分钟给预判，不假放行。
+                BearyTranscriptQuota.storeRemainingMinutes(Int(max(0, remainingSec) / 60),
+                                                           accountId: accountId)
             }
             if status == 401 || status == 403 {
                 return .failure(.unauthorized)
