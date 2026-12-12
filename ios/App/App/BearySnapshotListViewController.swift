@@ -335,6 +335,9 @@ private final class BearySnapshotRowCell: UITableViewCell {
         subtitleLabel.font = BearyDynamicType.captionFont()
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
+        // 审查批3-23：整行合并朗读并带星标状态；星标形/层级待预览。
+        timeLabel.isAccessibilityElement = false
+        subtitleLabel.isAccessibilityElement = false
         contentView.addSubview(timeLabel)
         contentView.addSubview(subtitleLabel)
         NSLayoutConstraint.activate([
@@ -372,6 +375,14 @@ private final class BearySnapshotRowCell: UITableViewCell {
             timeLabel.text = snapshot.displayDateString
         }
         subtitleLabel.text = snapshot.listSubtitle(previousSnapshot: previousSnapshot)
+        var accessibilityParts = [snapshot.displayDateString]
+        if snapshot.isStarred {
+            accessibilityParts.append(NSLocalizedString("snapshot_list.starred.accessibility", comment: ""))
+        }
+        if let subtitle = subtitleLabel.text, !subtitle.isEmpty {
+            accessibilityParts.append(subtitle)
+        }
+        accessibilityLabel = accessibilityParts.joined(separator: ", ")
     }
 }
 

@@ -211,6 +211,11 @@ private final class BearyDiaryBookCell: UITableViewCell {
         countLabel.adjustsFontForContentSizeCategory = true
         countLabel.textColor = BearyColors.gray
         countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // 审查批3-17：整行合并朗读（封面/名称/篇数不再分开停靠）；字号与图标待预览。
+        coverView.isAccessibilityElement = false
+        nameLabel.isAccessibilityElement = false
+        countLabel.isAccessibilityElement = false
+        plusImageView.isAccessibilityElement = false
         let textStack = UIStackView(arrangedSubviews: [nameLabel, countLabel])
         textStack.translatesAutoresizingMaskIntoConstraints = false
         textStack.axis = .vertical
@@ -245,6 +250,9 @@ private final class BearyDiaryBookCell: UITableViewCell {
     func configure(name: String, count: Int, book: BearyDiaryBook?, accountId: Int) {
         nameLabel.text = name
         countLabel.text = String(format: NSLocalizedString("books.count", comment: ""), count)
+        accessibilityLabel = String(
+            format: NSLocalizedString("collections.row_accessibility_format", comment: ""),
+            name, countLabel.text ?? "")
         countLabel.isHidden = false
         plusImageView.isHidden = true
         if let book = book {
@@ -257,6 +265,7 @@ private final class BearyDiaryBookCell: UITableViewCell {
     /// 新建行：只留加号＋名字，不挂篇数。
     func configureCreate(name: String) {
         nameLabel.text = name
+        accessibilityLabel = name
         countLabel.isHidden = true
         plusImageView.isHidden = false
         coverView.configure(theme: .none)

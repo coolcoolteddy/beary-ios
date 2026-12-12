@@ -115,17 +115,13 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         selectedCountLabel.isHidden = true
         scrollContentView.addSubview(selectedCountLabel)
 
-        newTagField.font = BearyDynamicType.fieldFont()
-        newTagField.adjustsFontForContentSizeCategory = true
-        newTagField.textColor = BearyColors.ink
-        newTagField.autocorrectionType = .no
-        newTagField.autocapitalizationType = .none
-        newTagField.returnKeyType = .done
-        newTagField.attributedPlaceholder = NSAttributedString(string: NSLocalizedString("tag.input_placeholder", comment: ""), attributes: [
-            .foregroundColor: BearyColors.gray,
-            .font: BearyDynamicType.fieldFont(),
-        ])
-        newTagField.delegate = self
+        // 审查批3-32：走字段工厂（16 scaled 与原 fieldFont 同值，占位灰同口径）。
+        BearyFormField.configure(
+            newTagField,
+            placeholder: NSLocalizedString("tag.input_placeholder", comment: ""),
+            autocapitalizationType: .none,
+            returnKeyType: .done,
+            delegate: self)
         let fieldContainer = BearyInputContainer(content: newTagField)
         fieldContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
         scrollContentView.addSubview(fieldContainer)
