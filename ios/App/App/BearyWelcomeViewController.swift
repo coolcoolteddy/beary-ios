@@ -257,14 +257,53 @@ final class BearyWelcomeViewController: UIViewController {
     // MARK: - 登录模块
 
     /// 固定登录模块（白卡，圆角 20＋阴影，贴在屏幕下方、叠信塔上面；不可拖拽、不可收起）。
+    // audit batch3 H: secondary login button single path (unchanged values)
+    private func configureSecondaryLogin(_ button: BearyHit44Button, iconName: String, tintIcon: Bool, labelKey: String, titleKey: String, action: Selector) {
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.backgroundColor = BearyColors.surface2
+        button.bearyAddPressFeedback()
+        button.accessibilityLabel = NSLocalizedString(labelKey, comment: "")
+        let content = UIStackView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        content.axis = .horizontal
+        content.alignment = .center
+        content.spacing = BearySpace.xs
+        content.isUserInteractionEnabled = false
+        let icon = UIImageView(image: UIImage(named: iconName))
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.contentMode = .scaleAspectFit
+        if tintIcon { icon.tintColor = BearyColors.ink }
+        icon.isUserInteractionEnabled = false
+        content.addArrangedSubview(icon)
+        let title = UILabel()
+        title.text = NSLocalizedString(titleKey, comment: "")
+        title.font = BearyDynamicType.buttonFont()
+        title.adjustsFontForContentSizeCategory = true
+        title.numberOfLines = 0
+        title.textAlignment = .center
+        title.textColor = BearyColors.ink
+        title.adjustsFontSizeToFitWidth = true
+        title.minimumScaleFactor = 0.8
+        content.addArrangedSubview(title)
+        button.addSubview(content)
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: 20),
+            icon.heightAnchor.constraint(equalToConstant: 20),
+            content.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            content.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            content.leadingAnchor.constraint(greaterThanOrEqualTo: button.leadingAnchor, constant: BearySpace.xs),
+            content.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: -BearySpace.xs),
+            content.topAnchor.constraint(greaterThanOrEqualTo: button.topAnchor, constant: BearySpace.sm),
+            content.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.sm),
+        ])
+        button.addTarget(self, action: action, for: .touchUpInside)
+    }
+
     private func buildLoginCard() {
         loginCard.translatesAutoresizingMaskIntoConstraints = false
         loginCard.backgroundColor = BearyColors.bg
         loginCard.layer.cornerRadius = 20
-        loginCard.layer.shadowColor = UIColor.black.cgColor
-        loginCard.layer.shadowOpacity = 0.12
-        loginCard.layer.shadowRadius = 40
-        loginCard.layer.shadowOffset = CGSize(width: 0, height: 12)
+        BearyShadow.applyCard(to: loginCard.layer)
         view.addSubview(loginCard)
 
         loginStack.translatesAutoresizingMaskIntoConstraints = false
@@ -317,83 +356,9 @@ final class BearyWelcomeViewController: UIViewController {
 
         // Google：官方品牌资产（Google「G」标志，官方 SVG 转 PNG，
         // 见 icon_google.imageset；不是手绘），小胶囊＋短名。
-        googleButton.translatesAutoresizingMaskIntoConstraints = false
-        googleButton.bearyAddPressFeedback()
-        googleButton.accessibilityLabel = NSLocalizedString("login.welcome.google_button", comment: "")
-        let googleContent = UIStackView()
-        googleContent.translatesAutoresizingMaskIntoConstraints = false
-        googleContent.axis = .horizontal
-        googleContent.alignment = .center
-        googleContent.spacing = BearySpace.xs
-        googleContent.isUserInteractionEnabled = false
-        let googleIcon = UIImageView(image: UIImage(named: "icon_google"))
-        googleIcon.translatesAutoresizingMaskIntoConstraints = false
-        googleIcon.contentMode = .scaleAspectFit
-        googleIcon.isUserInteractionEnabled = false
-        googleContent.addArrangedSubview(googleIcon)
-        let googleTitle = UILabel()
-        googleTitle.text = NSLocalizedString("login.welcome.google_short", comment: "")
-        googleTitle.font = BearyDynamicType.buttonFont()
-        googleTitle.adjustsFontForContentSizeCategory = true
-        googleTitle.numberOfLines = 0
-        googleTitle.textAlignment = .center
-        googleTitle.textColor = BearyColors.ink
-        googleTitle.adjustsFontSizeToFitWidth = true
-        googleTitle.minimumScaleFactor = 0.8
-        googleContent.addArrangedSubview(googleTitle)
-        googleButton.addSubview(googleContent)
-        NSLayoutConstraint.activate([
-            googleIcon.widthAnchor.constraint(equalToConstant: 20),
-            googleIcon.heightAnchor.constraint(equalToConstant: 20),
-            googleContent.centerXAnchor.constraint(equalTo: googleButton.centerXAnchor),
-            googleContent.centerYAnchor.constraint(equalTo: googleButton.centerYAnchor),
-            googleContent.leadingAnchor.constraint(greaterThanOrEqualTo: googleButton.leadingAnchor, constant: BearySpace.xs),
-            googleContent.trailingAnchor.constraint(lessThanOrEqualTo: googleButton.trailingAnchor, constant: -BearySpace.xs),
-            googleContent.topAnchor.constraint(greaterThanOrEqualTo: googleButton.topAnchor, constant: BearySpace.sm),
-            googleContent.bottomAnchor.constraint(lessThanOrEqualTo: googleButton.bottomAnchor, constant: -BearySpace.sm),
-        ])
-        googleButton.addTarget(self, action: #selector(googleButtonTapped), for: .touchUpInside)
+        configureSecondaryLogin(googleButton, iconName: "icon_google", tintIcon: false, labelKey: "login.welcome.google_button", titleKey: "login.welcome.google_short", action: #selector(googleButtonTapped))
         secondaryRow.addArrangedSubview(googleButton)
-
-        // Passkey：官方手绘包钥匙图标（icon_key），小胶囊＋短名，
-        // 接现有后端可发现凭证登录（见 passkeyButtonTapped）。
-        passkeyButton.translatesAutoresizingMaskIntoConstraints = false
-        passkeyButton.bearyAddPressFeedback()
-        passkeyButton.accessibilityLabel = NSLocalizedString("login.welcome.passkey", comment: "")
-        let passkeyContent = UIStackView()
-        passkeyContent.translatesAutoresizingMaskIntoConstraints = false
-        passkeyContent.axis = .horizontal
-        passkeyContent.alignment = .center
-        passkeyContent.spacing = BearySpace.xs
-        passkeyContent.isUserInteractionEnabled = false
-        let passkeyIcon = UIImageView(image: UIImage(named: "icon_key"))
-        passkeyIcon.translatesAutoresizingMaskIntoConstraints = false
-        passkeyIcon.contentMode = .scaleAspectFit
-        passkeyIcon.tintColor = BearyColors.ink
-        passkeyIcon.isUserInteractionEnabled = false
-        passkeyContent.addArrangedSubview(passkeyIcon)
-        let passkeyTitle = UILabel()
-        passkeyTitle.text = NSLocalizedString("login.welcome.passkey_short", comment: "")
-        passkeyTitle.font = BearyDynamicType.buttonFont()
-        passkeyTitle.adjustsFontForContentSizeCategory = true
-        passkeyTitle.numberOfLines = 0
-        passkeyTitle.textAlignment = .center
-        passkeyTitle.textColor = BearyColors.ink
-        passkeyTitle.adjustsFontSizeToFitWidth = true
-        passkeyTitle.minimumScaleFactor = 0.8
-        passkeyContent.addArrangedSubview(passkeyTitle)
-        passkeyButton.addSubview(passkeyContent)
-        NSLayoutConstraint.activate([
-            passkeyIcon.widthAnchor.constraint(equalToConstant: 20),
-            passkeyIcon.heightAnchor.constraint(equalToConstant: 20),
-            passkeyContent.centerXAnchor.constraint(equalTo: passkeyButton.centerXAnchor),
-            passkeyContent.centerYAnchor.constraint(equalTo: passkeyButton.centerYAnchor),
-            passkeyContent.leadingAnchor.constraint(greaterThanOrEqualTo: passkeyButton.leadingAnchor, constant: BearySpace.xs),
-            passkeyContent.trailingAnchor.constraint(lessThanOrEqualTo: passkeyButton.trailingAnchor, constant: -BearySpace.xs),
-            passkeyContent.topAnchor.constraint(greaterThanOrEqualTo: passkeyButton.topAnchor, constant: BearySpace.sm),
-            passkeyContent.bottomAnchor.constraint(lessThanOrEqualTo: passkeyButton.bottomAnchor, constant: -BearySpace.sm),
-        ])
-        passkeyButton.addTarget(self, action: #selector(passkeyButtonTapped), for: .touchUpInside)
+        configureSecondaryLogin(passkeyButton, iconName: "icon_key", tintIcon: true, labelKey: "login.welcome.passkey", titleKey: "login.welcome.passkey_short", action: #selector(passkeyButtonTapped))
         secondaryRow.addArrangedSubview(passkeyButton)
 
         // 不登录也能写（小字链接，走 onCancelled 回游客态）。

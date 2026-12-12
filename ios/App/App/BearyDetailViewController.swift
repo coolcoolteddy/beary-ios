@@ -136,7 +136,11 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     // MARK: - 视图
 
-    let scrollView = UIScrollView()
+    let scrollView: UIScrollView = {
+        let scroll = UIScrollView()
+        scroll.scrollsToTop = true
+        return scroll
+    }()
     let contentColumnView = UIView()
     /// 头行栈（2026-12-06 Li 定：详情页不要头像昵称）：只放 @ 行、时间行、
     /// 标题；正文一律在下方的 bodyStack 全宽排布。
@@ -283,6 +287,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         sv.translatesAutoresizingMaskIntoConstraints = false
         sv.showsHorizontalScrollIndicator = false
         sv.delaysContentTouches = false
+        sv.scrollsToTop = false
         sv.isHidden = true
         return sv
     }()
@@ -400,6 +405,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         let sv = UIScrollView()
         sv.translatesAutoresizingMaskIntoConstraints = false
         sv.showsHorizontalScrollIndicator = false
+        sv.scrollsToTop = false
         sv.isHidden = true
         sv.addSubview(detailTagsStack)
         NSLayoutConstraint.activate([

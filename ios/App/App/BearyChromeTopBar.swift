@@ -1,50 +1,24 @@
 import UIKit
 
+// audit batch3 H: chrome geometry single source (unchanged values)
+enum BearyChromeMetrics {
+    static let bottomBarWidth: CGFloat = 288
+    static let bottomBarHeight: CGFloat = 58
+    static let bottomBarCornerRadius: CGFloat = bottomBarHeight / 2
+    static let bottomSegmentWidth: CGFloat = bottomBarWidth / 3
+    static let capsuleHalfWidth: CGFloat = 46.5
+    static let capsuleInset: CGFloat = 1.5
+    static let fabSize: CGFloat = 56
+    static let bannerHeight: CGFloat = 36
+    static let topIconButtonSize: CGFloat = 40
+}
+
 // O-2 拆分：顶栏／横幅／登录态／点按（自 SceneDelegate.swift 纯搬移，零行为变化）
 
 extension BearyChromeViewController {
     // 栏内颜色一律走 BearyColors（§0 单一来源，顶栏不再自带旧的 blue/line 近似值）。
     var ink: UIColor { BearyColors.ink }
     var gray: UIColor { BearyColors.gray }
-
-    /// 玻璃本体：iOS 26+ 为 UIGlassEffect，低版本降级系统毛玻璃；调用点一律不新增玻璃视图。
-    /// 范围（视觉清单第 12 项）：本 helper 只允许用在栏（顶栏 / 底栏衬底），不再用于其他地方。
-    /// tint 只给顶栏传：网页 .nav 底色为 bg 52%（color-mix），tint 为 nil 时与旧调用完全一致
-    /// （底栏已改系统分段器，不再调用 makeGlassView）。低版本分支无 tint 参数，
-    /// 故同值以 contentView 底色叠加在毛玻璃上，复现网页 52% 底色口径。
-    /// 注意（2026-10-25 顶栏发灰复查）：灰色根因不是 tint 不足——顶栏玻璃帧内没有任何页面
-    /// 内容（各页顶距均为安全区+60，内容从玻璃下方才开始），玻璃只能透出容器/窗口底色；
-    /// 容器与窗口底色此前均未设（空底色透出即发灰的灰渐变），故上一轮只加 52% tint 无效：
-    /// iOS 26+ 分支的 tintColor 不是一层实色底，只给玻璃折射/高光着色，空底色上无白可透。
-    /// 修复在 viewDidLoad / scene willConnectTo 补 bg 底色，tint 保持网页口径 52% 不动，勿再靠加 tint 掩盖。
-    func makeGlassView(tint: UIColor? = nil) -> UIVisualEffectView {
-        // M1+M8 减弱透明度：回退实色——有 tint 时取 tint 的不透明版
-        //（顶栏／底栏＝实色 bg＝surface0），无 tint 时取 surface1；
-        // UIVisualEffectView(effect: nil) 只剩 contentView 实色底，不再模糊。
-        if UIAccessibility.isReduceTransparencyEnabled {
-            let view = UIVisualEffectView(effect: nil)
-            if let tint = tint {
-                view.contentView.backgroundColor = UIColor { t in tint.resolvedColor(with: t).withAlphaComponent(1) }
-            } else {
-                view.contentView.backgroundColor = BearyColors.surface1
-            }
-            view.isUserInteractionEnabled = false
-            return view
-        }
-        let view: UIVisualEffectView
-        if #available(iOS 26.0, *) {
-            let effect = UIGlassEffect()
-            effect.tintColor = tint
-            view = UIVisualEffectView(effect: effect)
-        } else {
-            view = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
-            view.contentView.backgroundColor = tint
-        }
-        // 撤回批（2026-10-27，76 包死钮根因）：经此 helper 出来的玻璃只做视觉（顶栏/
-        // 底栏衬底），永不拦截触摸；调用点原有的显式 false 保留，与此一致。
-        view.isUserInteractionEnabled = false
-        return view
-    }
 
     /// 顶栏图标 imageView 显式 24×24（资产 1x 图 25×25，无约束会显示 25pt；网页 .icon 为 24）。
     func constrainButtonIcon(_ button: UIButton) {
@@ -104,8 +78,8 @@ extension BearyChromeViewController {
         b.bearyAddPressFeedback()
         b.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            b.widthAnchor.constraint(equalToConstant: 40),
-            b.heightAnchor.constraint(equalToConstant: 40),
+            b.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.topIconButtonSize),
+            b.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.topIconButtonSize),
         ])
         constrainButtonIcon(b)
         return b
@@ -116,7 +90,7 @@ extension BearyChromeViewController {
         // 玻璃总高 = 安全区顶 + 60）。
         // 顶栏玻璃 tint：网页 .nav 底色 bg 52%，与下方白色内容同色系（浅色为白玻璃）；
         // 只改本调用的参数；底栏已改系统分段器，无玻璃调用；不加边框与阴影（网页 .nav 亦无，见 parity_values §7）。
-        let top = makeGlassView(tint: BearyColors.alpha(BearyColors.bg, 0.52))
+        let top = BearyGlass.effectView(tint: BearyGlass.neutralTint)
         top.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(top)
         topGlass = top
@@ -226,8 +200,8 @@ extension BearyChromeViewController {
         // 故衬底不再比控件大，只盖住分段器本身；
         // 永不拦截触摸，藏显与位移只跟 setBarsVisible；层级在分段器之下
         // （bringChromeToFront 里 blur 先于分段器提至最前，防后挂页盖住它）。
-        let blur = makeGlassView(tint: BearyColors.alpha(BearyColors.bg, 0.52))
-        blur.layer.cornerRadius = 29 // beary-lint: allow
+        let blur = BearyGlass.effectView(tint: BearyGlass.neutralTint)
+        blur.layer.cornerRadius = BearyChromeMetrics.bottomBarCornerRadius
         blur.clipsToBounds = true
         blur.isUserInteractionEnabled = false
         // Li 2026-10-26 定：底栏也加 52 tint，与顶栏统一颜色。
@@ -242,8 +216,8 @@ extension BearyChromeViewController {
         NSLayoutConstraint.activate([
             blur.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             blur.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
-            blur.widthAnchor.constraint(equalToConstant: 288),
-            blur.heightAnchor.constraint(equalToConstant: 58),
+            blur.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarWidth),
+            blur.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarHeight),
         ])
         // 渐进模糊（规范 §6，2026-11-05 Li 定：自屏幕底缘向上渐弱）：全宽毛玻璃带，
         // 底缘贴 view 底边（屏幕底缘，不走安全区）、顶缘在衬底顶沿上方 12pt；
@@ -315,7 +289,7 @@ extension BearyChromeViewController {
         let capsule = UIView()
         capsule.backgroundColor = Self.bottomSelectedTintColor
         capsule.isUserInteractionEnabled = false
-        capsule.frame = CGRect(x: (capsuleSliderX ?? 48) - capsuleHalfWidth, y: 1.5, width: capsuleHalfWidth * 2, height: 55)
+        capsule.frame = CGRect(x: (capsuleSliderX ?? BearyChromeMetrics.bottomSegmentWidth / 2) - capsuleHalfWidth, y: BearyChromeMetrics.capsuleInset, width: capsuleHalfWidth * 2, height: BearyChromeMetrics.bottomBarHeight - BearyChromeMetrics.capsuleInset * 2)
         capsule.layer.cornerRadius = capsule.bounds.height / 2
         seg.insertSubview(capsule, at: 0)
         bottomCapsuleView = capsule
@@ -325,8 +299,8 @@ extension BearyChromeViewController {
         NSLayoutConstraint.activate([
             seg.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             seg.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
-            seg.widthAnchor.constraint(equalToConstant: 288),
-            seg.heightAnchor.constraint(equalToConstant: 58),
+            seg.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarWidth),
+            seg.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bottomBarHeight),
         ])
         // 悬浮写日记钮（2026-12-09 Li 定：＋ 不占段，改回右下角圆形橙色悬浮钮，
         // 跟 X 的发帖钮一样）：56 圆、橙底、onBrand ＋（橙底前景走 onBrand，
@@ -339,6 +313,7 @@ extension BearyChromeViewController {
         fab.accessibilityLabel = NSLocalizedString("memory.compose", comment: "")
         fab.addTarget(self, action: #selector(didTapCompose), for: .touchUpInside)
         fab.bearyAddPressFeedback()
+        fab.layer.cornerRadius = BearyChromeMetrics.fabSize / 2
         fab.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(fab)
         composeFabButton = fab
@@ -347,8 +322,8 @@ extension BearyChromeViewController {
         NSLayoutConstraint.activate([
             fab.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             fab.bottomAnchor.constraint(equalTo: seg.topAnchor, constant: -BearySpace.lg),
-            fab.widthAnchor.constraint(equalToConstant: 56),
-            fab.heightAnchor.constraint(equalToConstant: 56),
+            fab.widthAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
+            fab.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.fabSize),
         ])
         // 开发者模式横幅（2026-11-08 新增）：36pt 橙条，平时隐藏；见 buildDevBanner。
         buildDevBanner()
@@ -388,7 +363,7 @@ extension BearyChromeViewController {
             top,
             banner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            banner.heightAnchor.constraint(equalToConstant: 36),
+            banner.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bannerHeight),
             label.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 16),
             label.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
         ])
@@ -466,7 +441,7 @@ extension BearyChromeViewController {
             top,
             banner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            banner.heightAnchor.constraint(equalToConstant: 36),
+            banner.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.bannerHeight),
             label.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 16),
             label.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
             enterButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),

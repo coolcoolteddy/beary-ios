@@ -212,6 +212,38 @@ class BearyButton: BearyHit44Button {
         return button
     }
 
+    // audit batch3 H: inline text button (wish-wall expand spec, unchanged values)
+    static func inlineText() -> BearyHit44Button {
+        let button = BearyHit44Button(type: .system)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.titleLabel?.font = BearyDynamicType.secondarySemiboldFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.setTitleColor(BearyColors.ink, for: .normal)
+        button.contentHorizontalAlignment = .left
+        return button
+    }
+
+    // audit batch3 H: hero primary (onboarding/welcome spec, unchanged values)
+    static func heroButton() -> BearyHit44Button {
+        let button = BearyHit44Button(type: .system)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.backgroundColor = BearyColors.ink
+        button.setTitleColor(BearyColors.bg, for: .normal)
+        button.setTitleColor(BearyColors.bg, for: .highlighted)
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.layer.cornerRadius = BearyCorners.single
+        return button
+    }
+
+    // audit batch3 H: compact plain clear (location card spec, unchanged values)
+    static func compactPlainClear() -> BearyHit44Button {
+        let button = BearyHit44Button(type: .system)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
+        button.tintColor = BearyColors.gray
+        return button
+    }
+
     /// 整页重试：与既有 retryPill() 同一规格；retryPill() 保留供时间线/个人主页等
     /// 既有调用方，新写与本次收敛的搜索页走本名，档名即语义。
     static func retryPage() -> BearyButton {
