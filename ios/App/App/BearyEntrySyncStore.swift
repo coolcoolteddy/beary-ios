@@ -1877,12 +1877,18 @@ enum BearyTrashSyncStore {
     /// 审计新一轮 #4：读-改-写进写锁——与同步队列的分批合并/收尾互斥，
     /// 合并侧再读不到进桶前的旧快照。26-25：调用方经 runTrashDiskWrite
     /// 投到同步队列，不再主线程同步调；代际仍由本入口在锁内记一次。
+    /// createBucketIfMissing：游客本地桶专用——本地即权威、桶不存在
+    /// 就是回收站为空，删第一篇时建桶；登录桶不建半截桶（服务端
+    /// 回收站全量未知，建了会让回收站页误以为本地已完整）。
+    /// forceLocalSnapshot：游客篇服务端无此 id，完整 Entry 快照随条
+    /// 进桶，恢复走本地还原（不标 deviceOnly，免得登录合并时被
+    /// 当只留本机篇排除在外）。
     @discardableResult
-    static func prependDeleted(accountId: Int, entry: Entry) -> Bool {
+    static func prependDeleted(accountId: Int, entry: Entry, createBucketIfMissing: Bool = false, forceLocalSnapshot: Bool = false) -> Bool {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         guard let entryId = entry.id else { return true }
-        guard var items = loadAll(accountId: accountId) else { return true }
+        guard var items = loadAll(accountId: accountId) ?? (createBucketIfMissing ? [] : nil) else { return true }
         items.removeAll { $0.id == entryId }
         let nowMs = Date.nowMs
         // R16-3：原 Entry 的标题/图片 keys/可见性一并进桶——此前 memberwise init
@@ -1896,7 +1902,7 @@ enum BearyTrashSyncStore {
             ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: [entryId]))?
             .first(where: { $0.id == entryId })
         let deviceOnly = entry.isDeviceOnly || (stored?.isDeviceOnly ?? false)
-        let item = TrashItem(id: entryId, content: entry.content, createdAt: entry.createdAt, publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: 30, published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility, title: entry.title, imageKeys: entry.images, tzName: entry.tzName, isVaulted: entry.isArchived || (stored?.isArchived ?? false), isFaceLocked: entry.isFaceLocked || (stored?.isFaceLocked ?? false), isDeviceOnly: deviceOnly, entrySnapshot: deviceOnly ? (stored ?? entry) : nil)
+        let item = TrashItem(id: entryId, content: entry.content, createdAt: entry.createdAt, publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: 30, published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility, title: entry.title, imageKeys: entry.images, tzName: entry.tzName, isVaulted: entry.isArchived || (stored?.isArchived ?? false), isFaceLocked: entry.isFaceLocked || (stored?.isFaceLocked ?? false), isDeviceOnly: deviceOnly, entrySnapshot: (deviceOnly || forceLocalSnapshot) ? (stored ?? entry) : nil)
         items.insert(item, at: 0)
         noteTrashWrite()
         return publishTrashFileAtomically(accountId: accountId, items: items)

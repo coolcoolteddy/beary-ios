@@ -65,9 +65,9 @@ extension BearyDetailViewController {
                     guard let self = self else { return }
                     self.presentShareImageOptions()
                 },
-                // 游客本地篇不给删除行：删除走服务端回收站，游客回收站
-                // 打不开、恢复也走服务端，进去了找不回来；等回收站本地片。
-                onDelete: isGuestLocalEntry ? nil : { [weak self] in
+                // 游客本地篇删除走本地回收站 -1 桶（容器 confirmAndDelete
+                // 游客分支），恢复／彻底删除同走本地，不发服务端。
+                onDelete: { [weak self] in
                     guard let self = self else { return }
                     self.onDelete?(self.entry)
                 }

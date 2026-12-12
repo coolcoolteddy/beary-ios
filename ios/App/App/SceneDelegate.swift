@@ -85,7 +85,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 冷启动生物识别锁（2026-10-31）：开关开着时在建窗后立即挂窗口级锁屏，
         // 同 runloop 内盖住首帧内容；解锁后补跑被推迟的 veil 起播（见容器）。
         if let chrome = window?.rootViewController as? BearyChromeViewController, let window = window {
-            BearyAppLockManager.shared.onUnlocked = { [weak chrome] in chrome?.startDeferredLaunchVeil() }
+            BearyAppLockManager.shared.onUnlocked = { [weak chrome] in
+                chrome?.startDeferredLaunchVeil()
+                chrome?.flushPendingDeepLink()
+            }
             BearyAppLockManager.shared.installColdLockIfNeeded(on: window)
         }
         // 语言切换（2026-11-19 七组版）：启动时装一次 Bundle 覆盖（上次切过
@@ -583,6 +586,9 @@ final class BearyChromeViewController: UIViewController {
     var startupMeWorkItem: DispatchWorkItem?
     /// P1-1：写入口已在等 /me 回包时不再重复排队等（等的过程中再点写入口直接返回）。
     var composerMeWaitPending = false
+    /// 深链／通知落点排队（冷启动锁未解或编辑器在栈时）：只留最新
+    /// 一条，解锁后或 modal 关闭后由 flushPendingDeepLink 执行。
+    var pendingDeepLinkRoute: BearyRoute?
     /// 发布代次：每次开编辑器（presentComposer）发一个新值，记为最新；
     /// onPublished 回调须凭它验明仍是最新一次发布，否则（用户等待期间
     /// 又开下一篇编辑器等）只刷新列表，不 dismiss、不切时间线——旧发布

@@ -374,10 +374,15 @@ extension BearyChromeViewController {
         // 仍为 nil 不能断定是未登录——等一次 refreshMe 回包再判，避免把已登录
         // 用户误当未登录；无 cookie 时按未登录直走编辑器，不多等。
         if !SessionManager.shared.isLoggedIn {
-            // 已在等回包时再点写入口：直接返回，不叠等。
-            if composerMeWaitPending { return }
+            // 已在等回包时再点写入口：不叠等，但给即时反馈，
+            // 不让点按石沉大海（冷启动等 /me 最长数秒）。
+            if composerMeWaitPending {
+                if !silentDisabled { showToast(message: NSLocalizedString("common.opening", comment: "")) }
+                return
+            }
             if !startupMeResolved && SessionManager.shared.hasCachedSession {
                 composerMeWaitPending = true
+                if !silentDisabled { showToast(message: NSLocalizedString("common.opening", comment: "")) }
                 SessionManager.shared.refreshMe { [weak self] _ in
                     DispatchQueue.main.async { [weak self] in self?.resumePendingComposerAfterMe() }
                 }
@@ -404,6 +409,7 @@ extension BearyChromeViewController {
             if let uid = SessionManager.shared.currentUser?.id {
                 BearyEntrySync.shared.upsertPublished(entryId: entryId, accountId: uid) {
                     BearyLocalNotifications.shared.refreshAll(force: true)
+                    BearyWidgetSnapshotWriter.refresh()
                 }
                 // 本地通知：服务端已确认落库，发布成功即撤当晚提醒，不等本地补拉；
                 // 补拉落盘成功时再撤一次、落盘完成即重算校正全量排程，闭合补拉竞态。
@@ -415,6 +421,9 @@ extension BearyChromeViewController {
             // 只有最新一次发布、且顶层无其他 modal 时，才退场并切时间线；
             // 否则用户已在用后来打开的页面（下一篇编辑器、详情页等），
             // 不 dismiss、不切页，也不在别人页上弹首篇通知权限提示。
+            // 小组件快照随发布刷新（游客本地篇已落盘、登录篇 upsert
+            // 完成回调里再刷一次，内容比对防无谓 reload）。
+            BearyWidgetSnapshotWriter.refresh()
             guard token == self.latestPublishToken, self.presentedViewController == nil else { return }
             self.dismiss(animated: BearyMotion.animated(true)) {
                 // 发帖落点是原生时间线。
@@ -582,6 +591,11 @@ extension BearyChromeViewController {
                     BearyEntrySync.shared.upsertEdited(entry: updated, accountId: SessionManager.localAccountId)
                 } else if let uid = SessionManager.shared.currentUser?.id {
                     BearyEntrySync.shared.upsertEdited(entry: updated, accountId: uid)
+                }
+                // 编辑保存后刷小组件摘要；upsertEdited 异步落盘，
+                // 延一拍再刷免得读到旧摘要（内容比对防无谓 reload）。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    BearyWidgetSnapshotWriter.refresh()
                 }
             }
         }

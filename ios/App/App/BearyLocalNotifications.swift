@@ -402,7 +402,7 @@ final class BearyLocalNotifications: NSObject {
     enum NotificationTarget {
         case dailyReminder
         case entry(String)
-        case pastDay
+        case pastDay(String?)
         case trash
     }
 
@@ -723,7 +723,7 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
             case .dailyReminder:
                 return .dailyReminder
             case .pastDay:
-                return .pastDay
+                return .pastDay(info["dayKey"] as? String)
             case .trashExpiry:
                 return .trash
             case .pastSelfDelivery:

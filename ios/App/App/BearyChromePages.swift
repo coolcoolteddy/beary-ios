@@ -431,7 +431,9 @@ extension BearyChromeViewController {
         _ = profileVC?.removeDeletedEntry(entryId: entryId)
         _ = searchVC?.removeDeletedEntry(entryId: entryId)
         BearyDetailCache.invalidate(bucket: BearyDetailCache.bucket(), entryId: entryId)
+        BearyDiaryPin.notePinResult(entryId: entryId, pinned: false)
         BearyLocalNotifications.shared.refreshAll(force: true)
+        BearyWidgetSnapshotWriter.refresh()
     }
 
     /// 删除撤销后的恢复（数据同步审阅 #9）：从回收站恢复该篇；成功重拉
@@ -471,14 +473,13 @@ extension BearyChromeViewController {
     private func confirmAndDeleteEntryVerified(_ entry: Entry, listPageRemoval: (() -> ListPageDeleteRemoval?)? = nil) {
         guard let entryId = entry.id else { return }
         // 审计 P2-23：删除是作者动作——非作者不弹确认（服务端同样校验作者，客户端先拦）。
+        // 游客本地篇同为本人（置顶 isOwn 同口径）：走本地回收站，不发服务端。
         let viewerId = SessionManager.shared.currentUser?.id
-        guard entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return }
-        // 非幂等不进队（审阅 #3）：无网直接 toast，不弹确认、不改界面；
-        // 联网后用户再点一次删除。
-        if BearyConnectivity.isOffline {
-            showToast(message: NSLocalizedString("offline.toast.no_network", comment: ""))
-            return
-        }
+        let isGuestLocal = entry.authorId == SessionManager.localAccountId && viewerId == nil
+        guard isGuestLocal || entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return }
+        // 离线删除与离线置顶同口径：乐观摘行＋PendingDelete 落盘排队，
+        // 联网／回前台续传补发，不再直接拒绝（本地行与回收站桶在
+        // removeDeletedEntry 时已同步落盘，界面与本地态一致）。
         // 审计 r16 第 16 项：删除确认改走共享确认底 sheet（原系统 UIAlertController
         // .alert，标题/正文/按钮文案一字不动；行顺序按底 sheet 口径：删除行在上、
         // 取消行单独在下）。叉叉/遮罩/下滑关闭与点“取消”同义（不发请求）。
@@ -510,10 +511,94 @@ extension BearyChromeViewController {
                 search: self.searchVC?.removeDeletedEntry(entryId: entryId),
                 listPage: listPageRemoval?()
             )
+            if isGuestLocal {
+                self.finishGuestLocalDelete(entry: entry, entryId: entryId, removal: removal, deleteBucket: deleteBucket)
+                return
+            }
+            if BearyConnectivity.isOffline {
+                // 离线排队：记录已落盘（上方 PendingDelete.record），
+                // 行已摘、本地日文件与回收站桶已同步；撤销窗内点撤销
+                // 先清排队记录再本地恢复，不发服务端恢复请求。
+                self.deletingEntryIds.remove(entryId)
+                BearyDiaryPin.notePinResult(entryId: entryId, pinned: false)
+                BearyLocalNotifications.shared.refreshAll(force: true)
+                BearyWidgetSnapshotWriter.refresh()
+                BearyDeleteUndoBar.show(in: self.view, message: NSLocalizedString("trash.toast.moved_to_trash", comment: ""), undoTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
+                    guard let self = self else { return }
+                    if let viewerId = viewerId {
+                        BearyPendingDelete.clear(entryId: entryId, accountId: viewerId)
+                        // 摘行时本地日文件与回收站桶已同步落盘，撤销须
+                        // 同步还原落盘，否则下次重载该篇又消失。
+                        BearyEntrySync.shared.runDiaryDiskWrite(accountId: viewerId) {
+                            if BearyEntrySyncStore.upsertEntry(accountId: viewerId, entry: entry) {
+                                _ = BearyTrashSyncStore.removeItem(accountId: viewerId, entryId: entryId)
+                            }
+                        }
+                    }
+                    self.restoreEntryAfterDeleteFailed(entry, removal: removal)
+                    if entry.isPinned {
+                        BearyDiaryPin.notePinResult(entryId: entryId, pinned: true)
+                    }
+                    BearyWidgetSnapshotWriter.refresh()
+                }
+                self.showToast(message: NSLocalizedString("offline.toast.queued", comment: ""))
+                return
+            }
             self.requestDeleteEntry(entry: entry, entryId: entryId, removal: removal, deleteBucket: deleteBucket, accountId: viewerId, retryUsed: false)
                 },
             ]
         )
+    }
+
+    /// 游客本地篇删除落点：本地日文件摘篇＋进本地回收站 -1 桶
+    /// （带完整快照，恢复走本地还原），不发服务端、不进 PendingDelete。
+    /// 落盘失败行插回＋toast；成功给撤销条（撤销即本地还原＋清桶）。
+    private func finishGuestLocalDelete(entry: Entry, entryId: String, removal: OptimisticDeleteRemoval, deleteBucket: String) {
+        let accountId = SessionManager.localAccountId
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
+            let removed = BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: entryId)
+            let trashed = BearyTrashSyncStore.prependDeleted(
+                accountId: accountId, entry: entry,
+                createBucketIfMissing: true, forceLocalSnapshot: true)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.deletingEntryIds.remove(entryId)
+                guard removed && trashed else {
+                    self.restoreEntryAfterDeleteFailed(entry, removal: removal)
+                    self.showToast(message: NSLocalizedString("trash.toast.delete_failed", comment: ""))
+                    return
+                }
+                BearyImageLoader.shared.evictEntryImages(keys: entry.images ?? [])
+                BearySoundPlayer.play(.deleteSwoosh)
+                BearyDiaryCardCell.invalidateQuote(id: entryId)
+                BearyDetailCache.invalidate(bucket: deleteBucket, entryId: entryId)
+                BearyDiaryPin.notePinResult(entryId: entryId, pinned: false)
+                BearyLocalNotifications.shared.refreshAll(force: true)
+                BearyWidgetSnapshotWriter.refresh()
+                BearyDeleteUndoBar.show(in: self.view, message: NSLocalizedString("trash.toast.moved_to_trash", comment: ""), undoTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
+                    guard let self = self else { return }
+                    BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+                        let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
+                        if ok {
+                            _ = BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId)
+                        }
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self = self else { return }
+                            if ok {
+                                self.restoreEntryAfterDeleteFailed(entry, removal: removal)
+                                if entry.isPinned {
+                                    BearyDiaryPin.notePinResult(entryId: entryId, pinned: true)
+                                }
+                                BearyLocalNotifications.shared.refreshAll(force: true)
+                                BearyWidgetSnapshotWriter.refresh()
+                            } else {
+                                self.showToast(message: NSLocalizedString("trash.toast.restore_failed", comment: ""))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// 乐观删除重试（本批 ① 补）：4xx 立刻回滚；5xx/超时后台重试一次
@@ -607,8 +692,11 @@ extension BearyChromeViewController {
         // 日记 ID），代次＋1 同时拦住删除前已排队的写盘；断网
         // 再点原链接不再读回旧正文，恢复后新回包重建快照。
         BearyDetailCache.invalidate(bucket: deleteBucket, entryId: entryId)
+        // 置顶记忆同步清：删掉的置顶篇不再占名额（本次启动内）。
+        BearyDiaryPin.notePinResult(entryId: entryId, pinned: false)
         // 本地通知：删篇可能影响今晚提醒（删了当天唯一一篇）。
         BearyLocalNotifications.shared.refreshAll(force: true)
+        BearyWidgetSnapshotWriter.refresh()
         // 删除撤销（数据同步审阅 #9）：删除成功后 5 秒内可撤销——
         // 点撤销即从回收站恢复；5 秒内再删一篇时旧条被新条顶掉（单槽）。
         BearyDeleteUndoBar.show(in: self.view, message: NSLocalizedString("trash.toast.moved_to_trash", comment: ""), undoTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
@@ -652,6 +740,10 @@ extension BearyChromeViewController {
     /// 搜索／日记本或标签列表页（各页 restore 内含“已在则不动”守卫，
     /// 重复回滚不插重）。
     func restoreEntryAfterDeleteFailed(_ entry: Entry, removal: OptimisticDeleteRemoval) {
+        // 撤销／失败恢复后小组件摘要同步回来（删除时已刷过）。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            BearyWidgetSnapshotWriter.refresh()
+        }
         if let timelineRemoval = removal.timeline {
             timelineVC?.restoreDeletedEntry(entry, removal: timelineRemoval)
         }
