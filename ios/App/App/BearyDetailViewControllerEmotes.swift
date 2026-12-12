@@ -290,7 +290,9 @@ extension BearyDetailViewController {
     /// 串行提交：写请求一次只发一个，每次点按都立即按本次点按后的态渲染，
     /// 在途点按只记最新意图，回包后按意图补发；过期回包丢弃。
     func chooseEmote(key: String) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        // opt-A15：只留本机篇回应不走服务端（回应入口已砍、此为防御守卫，
+        // 防入口恢复时静默上云违隐私承诺）。
+        guard !entry.isDeviceOnly, let entryId = entry.id, !entryId.isEmpty else { return }
         if !SessionManager.shared.isLoggedIn {
             onRequireLogin?()
             return

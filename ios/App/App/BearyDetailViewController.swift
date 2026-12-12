@@ -465,6 +465,18 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var commentsLoadedKey: String?
     var commentsLoadFailed = false
     var commentTempId = -1
+    /// 评论加载代次（opt-A16）：每次 loadComments 自增，回包只认最新代次，
+    /// 换号／重试时旧回包不覆盖新结果。
+    var commentsLoadSeq = 0
+    /// 评论加载在途（opt-A16）：重试行在途禁用，防连点叠发。
+    var commentsLoading = false
+    /// 带图评论上传在途（opt-A13）：上传期间发送／发图／移除全守卫，
+    /// 连点不重复上传、不重复发。
+    var commentSending = false
+    /// 评论删除在途的 note id（polish-p2-17 撤销）：删除回包前点撤销只记
+    /// 意图，成功后按原文重建，失败则行已插回、不重建防重复。
+    var commentDeletesInFlight: Set<Int> = []
+    var commentUndoRequested: Set<Int> = []
     /// 回应行末 + 钮：首页 feedAddButton 同款（34 虚线圆、16 + 号、灰色），
     /// 复用一个实例挂进 emoteFlowView，不随 renderEmotes 重建。
     var emoteAddButton: BearyDiaryCardDashedAddButton?
