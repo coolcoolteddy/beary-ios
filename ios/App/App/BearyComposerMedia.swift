@@ -499,11 +499,15 @@ extension BearyComposerViewController {
     /// 起传门控与回包认领仿 uploadPrepared（令牌代次＋发起账号双校验；
     /// 删视频／切号后过期回包一律丢弃，不回写 key）。
     func startVideoUpload(for item: ComposerVideoItem) {
-        // 只留本机开着／游客未登录不预上传视频到服务端（压缩
-        // 与原图分片同拦）：本地文件在，发布走本地；清上传中／
-        // 失败态，不留转圈、不标失败（markVideoUploaded 在此
-        // 只作闲置态用，serverKey 仍为 nil）。
-        if !BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: SessionManager.shared.isLoggedIn, deviceOnly: composerDeviceOnly) {
+        // 媒体迁移片2：新建态不预上传视频（压缩与原图分片同拦，
+        // 仿片1图片新建态门）——本地文件在即闲置待发布，发布时
+        // 由发布中心上传（transport／云端临时兜底，见
+        // BearyPublishCenter.runPost）；只留本机开着／游客未登录
+        // 同样不预上传、发布走本地。清上传中／失败态，不留转圈、
+        // 不标失败（markVideoUploaded 在此只作闲置态用，
+        // serverKey 仍为 nil）。编辑态保留预上传（保存 PUT 需
+        // server key，后续片再迁）。
+        if !isEditMode || !BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: SessionManager.shared.isLoggedIn, deviceOnly: composerDeviceOnly) {
             if item.localFile != nil {
                 markVideoUploaded(item)
             }
@@ -717,14 +721,17 @@ extension BearyComposerViewController {
         return videoItem?.failed == true
     }
 
-    /// 发布门：视频上传中时拦截不发（视频不走发布中心后台上传，
-    /// 须等传完再发；图片上传中仍可发、由发布中心后台续传）。
+    /// 发布门：视频上传中时拦截不发（只剩编辑态预上传会进此态；
+    /// 新建态视频闲置待发布、uploading=false 不误拦，发布时由
+    /// 发布中心上传；图片上传中仍可发、由发布中心后台续传）。
     func hasVideoUploading() -> Bool {
         return videoItem?.uploading == true
     }
 
-    /// 已上传完的视频载荷（供新建快照／编辑 PUT）；上传中／失败／无视频
-    /// 时为 nil（调用方按无视频处理，发布门已先拦住上传中／失败态）。
+    /// 已上传完的视频载荷（供新建快照／编辑 PUT）；新建态未预传
+    /// （无 serverKey）、上传中／失败／无视频时为 nil——新建发布
+    /// 不靠本值判有无视频，快照另带本地文件与时长，发布中心
+    /// 据此上传；编辑 PUT 仍靠本值（发布门已先拦上传中／失败）。
     func uploadedVideo() -> EntryVideo? {
         guard let item = videoItem, !item.failed, !item.uploading,
               let key = item.serverKey, let posterKey = item.posterKey else { return nil }
@@ -737,8 +744,13 @@ extension BearyComposerViewController {
         return [item.localFile, item.posterFile].compactMap { $0 }
     }
 
-    /// 草稿视频恢复：有 serverKey 即已传、有 localFile 即待传（恢复后
-    /// 自动续传）；本地文件不在时按失败态留行，点重试可重选，不静默丢视频。
+    /// 草稿视频恢复：有 serverKey 即已传；新建态有 localFile 无
+    /// serverKey 即闲置待发布（不续传、不标失败，旧预上传失败态
+    /// 不带回来，发布时由发布中心上传）；编辑态有 localFile 即
+    /// 待传（恢复后自动续传）；本地文件不在时按失败态留行，
+    /// 点重试可重选，不静默丢视频。isEditMode 由 editingEntry
+    /// 在 init 时定（见 BearyComposerViewController.init(entry:)），
+    /// 草稿恢复两处调用时已定。
     /// 封面不在时：已上传项凭服务端 poster_key 走远程封面；待传项无封面
     /// 即丢（本地文件已不在，无法续传）。
     func restoreVideoItem(from draftVideo: BearyDraftVideoItem, accountId: Int?) {
@@ -773,9 +785,10 @@ extension BearyComposerViewController {
         if draftVideo.serverKey != nil {
             markVideoUploaded(item)
         } else if draftVideo.localFile != nil,
-                  !BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: SessionManager.shared.isLoggedIn, deviceOnly: composerDeviceOnly) {
-            // 游客／只留本机恢复：本地文件在即闲置待本地发布，
-            // 旧预上传失败态不带回来。
+                  !isEditMode || !BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: SessionManager.shared.isLoggedIn, deviceOnly: composerDeviceOnly) {
+            // 新建态／游客／只留本机恢复：本地文件在即闲置待发布
+            // （新建走发布中心上传，游客／只留本机走本地发布），
+            // 旧预上传失败态不带回来、不起传。
             markVideoUploaded(item)
         } else if draftVideo.state == .failed || draftVideo.localFile == nil {
             markVideoFailed(item)

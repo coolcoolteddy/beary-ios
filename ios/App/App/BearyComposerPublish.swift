@@ -680,7 +680,9 @@ extension BearyComposerViewController {
             return
         }
         // 视频日记发布门（仿失败图口径）：视频上传中／失败时拦截不发
-        //（视频不走发布中心后台上传，须等传完再发；失败点视频行重试或移除后再发布）。
+        //（只剩编辑态预上传会进此态，须等传完再保存；新建态视频
+        // 闲置待发布、uploading/failed 均为 false 不误拦，发布时由
+        // 发布中心上传；失败点视频行重试或移除后再发）。
         // 只留本机篇不拦：视频本地文件在，上传中只是预上传未完成。
         if !isLocalPublishMediaExempt, hasVideoUploading() {
             showToast(message: NSLocalizedString("composer.video.uploading_block_publish", comment: ""))
