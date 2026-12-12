@@ -657,6 +657,16 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
                 lift = 0
             }
             self.buttonStackBottomConstraint?.constant = -BearySpace.sm - lift
+            // 同通用输入弹窗：顶升只抬按钮组会压矮滚动视口，输码框在内容
+            // 里可能被裁出视口；落位后把输码框整框滚入可见区（回调在键盘
+            // 动画块内，先 layoutIfNeeded，滚动随键盘动画一起走）。
+            guard keyboardTop != nil, self.mode == .join, let fieldContainer = self.fieldContainer,
+                  fieldContainer.isHidden == false else { return }
+            self.view.layoutIfNeeded()
+            var fieldRect = fieldContainer.convert(fieldContainer.bounds, to: self.scrollContentView)
+            fieldRect.origin.x += self.scrollContentView.frame.minX
+            fieldRect.origin.y += self.scrollContentView.frame.minY
+            self.scrollView.scrollRectToVisible(fieldRect.insetBy(dx: 0, dy: -BearySpace.md), animated: false)
         }
 
         let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor)
