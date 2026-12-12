@@ -87,7 +87,7 @@ extension BearyTrashViewController {
         loadMoreRetryWrap.axis = .vertical
         loadMoreRetryWrap.alignment = .center
         loadMoreRetryWrap.isHidden = true
-        loadMoreRetryButton.setTitle(NSLocalizedString("trash.load_failed.title", comment: ""), for: .normal)
+        loadMoreRetryButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
         loadMoreRetryButton.setTitleColor(BearyColors.ink, for: .normal)
         loadMoreRetryButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
         loadMoreRetryButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -116,6 +116,8 @@ extension BearyTrashViewController {
         loginButton.titleLabel?.adjustsFontForContentSizeCategory = true
         loginButton.addTarget(self, action: #selector(loginTapped), for: .touchUpInside)
         loginButton.bearyAddPressFeedback()
+        // Hit44 扩区受 loginWrap 栈界裁剪：给钮本身 44 高下限，文字居中视觉不变。
+        loginButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         loginWrap.addArrangedSubview(loginTitleLabel)
         loginWrap.addArrangedSubview(loginButton)
 
