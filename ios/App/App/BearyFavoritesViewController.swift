@@ -26,6 +26,8 @@ final class BearyFavoritesViewController: UIViewController {
 
     private var favoriteEntries: [Entry] = []
     private var favoritesLoading = false
+    /// 本地读盘失败（收藏 id 在、文件却读不出来）：显失败态＋重试，不冒充真空。
+    private var favoritesLoadFailed = false
     private var rowViewsByIdentifier: [String: UIView] = [:]
     /// 行摘要内联 GIF 覆盖层（卡片同款）：按行视图登记，行移除时一并清理。
     private var rowGIFOverlays: [ObjectIdentifier: BearyInlineGIFOverlay] = [:]
@@ -41,6 +43,7 @@ final class BearyFavoritesViewController: UIViewController {
     private let closeButton = BearyHit44Button(type: .custom)
     private let listStack = UIStackView()
     private let emptyStateView = BearyStateView()
+    private let failureStateView = BearyStateView()
     private let emptyTopSpacer = UIView()
 
     // MARK: - 生命周期
@@ -124,6 +127,10 @@ final class BearyFavoritesViewController: UIViewController {
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
         emptyStateView.configure(kind: .empty, title: BearyRepeatedCopy.emptyNoSavedEntries, subtitle: nil, iconName: "icon_bookmark", actionTitle: nil)
         emptyStateView.isHidden = true
+        // 失败态照回收站现行样式：.error＋icon_cloud_off＋带刷新图标的重试钮。
+        failureStateView.translatesAutoresizingMaskIntoConstraints = false
+        failureStateView.configure(kind: .error, title: NSLocalizedString("local.load_failed.title", comment: ""), subtitle: NSLocalizedString("local.load_failed.subtitle", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.loadFavorites() })
+        failureStateView.isHidden = true
 
         view.addSubview(scrollView)
         scrollView.addSubview(contentWrap)
@@ -141,6 +148,7 @@ final class BearyFavoritesViewController: UIViewController {
         emptyTopSpacer.isHidden = true
         contentStack.addArrangedSubview(emptyTopSpacer)
         contentStack.addArrangedSubview(emptyStateView)
+        contentStack.addArrangedSubview(failureStateView)
         contentStack.setCustomSpacing(BearySpace.xs, after: headerRow)
         contentStack.setCustomSpacing(BearySpace.sm, after: listStack)
     }
@@ -202,6 +210,7 @@ final class BearyFavoritesViewController: UIViewController {
         let orderedIds = BearyBookmarkStore.bookmarkedEntryIds(accountId: accountId)
         guard !orderedIds.isEmpty else {
             favoriteEntries = []
+            favoritesLoadFailed = false
             renderList()
             return
         }
@@ -217,10 +226,16 @@ final class BearyFavoritesViewController: UIViewController {
                 if let entryId = entry.id { byId[entryId] = entry }
             }
             let ordered = orderedIds.compactMap { byId[$0] }.filter { !$0.isArchived && !$0.isFaceLocked }
+            // 收藏 id 在却一篇都取不到、且盘上有文件读不出来：是读盘失败，
+            // 不是真空（删篇后 id 取不到且盘可读时仍走空态）。已有可读篇
+            // 时先列出，不拿失败态盖掉。
+            let loadFailed = byId.isEmpty
+                && BearyEntrySyncStore.hasUnreadableLocalArchive(accountId: accountId)
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.favoritesLoading = false
                 self.favoriteEntries = ordered
+                self.favoritesLoadFailed = loadFailed
                 self.renderList()
             }
         }
@@ -239,7 +254,8 @@ final class BearyFavoritesViewController: UIViewController {
         }
         let hasItems = !favoriteEntries.isEmpty
         listStack.isHidden = !hasItems
-        emptyStateView.isHidden = hasItems
+        emptyStateView.isHidden = hasItems || favoritesLoadFailed
+        failureStateView.isHidden = hasItems || favoritesLoadFailed == false
         emptyTopSpacer.isHidden = hasItems
     }
 

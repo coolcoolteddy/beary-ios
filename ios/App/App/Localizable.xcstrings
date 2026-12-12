@@ -445,4 +445,6 @@
 "local_notifications.permission_off_detail":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Tap to turn on"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"点按开启"}}}},
 "local_notifications.permission_off_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Notifications are off"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"通知权限未开启"}}}},
 "plus.entry.open":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Get Plus"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"开通"}}}},
-"plus.gate.full_review":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unlock the full annual review with Plus"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"开通 Plus 看完整年度回顾"}}}}},"version":"1.0"}
+"plus.gate.full_review":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unlock the full annual review with Plus"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"开通 Plus 看完整年度回顾"}}}},
+"local.load_failed.subtitle":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Your local diaries can't be read right now."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"本地日记暂时读不出来"}}}},
+"local.load_failed.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Failed to load. Please try again."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"加载失败，请重试"}}}}},"version":"1.0"}

@@ -312,6 +312,31 @@ enum BearyEntrySyncStore {
         return found
     }
 
+    /// 本地存档是否有「文件在、却读不出来」的证据（暗格/收藏失败态判定）：
+    /// 完整性标记文件或任一日文件存在，但标记解码失败/账号不符、标记篇数
+    /// 大于 0 却无日文件、或任一日活盘与 .bak 都解码失败，均为读盘失败；
+    /// 目录/标记/日文件全不存在是真空（从未同步），不算失败。
+    /// 同步读盘，调用方须在后台队列调。
+    static func hasUnreadableLocalArchive(accountId: Int, includeMissingMarker: Bool = false) -> Bool {
+        guard let dir = accountDir(accountId: accountId) else { return true }
+        let keys = dayKeys(in: dir)
+        let markerExists = completionMarkerURL(accountId: accountId)
+            .map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        if markerExists == false && keys.isEmpty { return false }
+        if markerExists {
+            guard let marker = loadCompletion(accountId: accountId),
+                  marker.accountId == accountId else { return true }
+            if marker.entryCount > 0 && keys.isEmpty { return true }
+        }
+        for dayKey in keys {
+            if loadDay(accountId: accountId, dayKey: dayKey) == nil { return true }
+        }
+        // 日文件都在且可读、唯独标记缺失：完整性无法确认、读侧不认这份
+        // 存档（loadAllEntries/loadReadableEntries 双 nil），同样是读不出来；
+        // 按 id 取篇不看标记（收藏页），该情形不算失败，由调用方决定。
+        return includeMissingMarker && markerExists == false
+    }
+
     /// 写某日落盘（单日写透：时间线日拉取/预取成功、发布/编辑 upsert 均走这里）。
     /// 返回写盘是否成功：任一步失败或回读校验不过均为 false。
     @discardableResult
