@@ -428,11 +428,10 @@ extension BearyComposerViewController {
         headlineField.backgroundColor = UIColor.clear
         headlineField.textContainerInset = UIEdgeInsets.zero
         headlineField.textContainer.lineFragmentPadding = 0
-        // 单行口径：容器宽钉死为超大值、不跟随视图宽，文字只沿一行横向走，
-        // 超长时框内横向滚动（原 UITextField 同款行为）；换行在 delegate 里拦。
-        headlineField.textContainer.widthTracksTextView = false
-        headlineField.textContainer.size = CGSize(width: 10000, height: 64)
-        headlineField.isScrollEnabled = true
+        // 多行口径（2026-12-12 Li 定）：容器宽跟随视图宽，长标题自然换行，
+        // 高度随行数长（updateHeadlineHeight）；回车仍在 delegate 里拦、跳正文。
+        headlineField.textContainer.widthTracksTextView = true
+        headlineField.isScrollEnabled = false
         headlineField.showsHorizontalScrollIndicator = false
         headlineField.showsVerticalScrollIndicator = false
         headlineField.returnKeyType = .next
@@ -465,7 +464,7 @@ extension BearyComposerViewController {
             headlinePlaceholderLabel.leadingAnchor.constraint(equalTo: headlineField.leadingAnchor),
             headlinePlaceholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: headlineWrap.trailingAnchor),
             headlineClearButton.trailingAnchor.constraint(equalTo: headlineWrap.trailingAnchor),
-            headlineClearButton.centerYAnchor.constraint(equalTo: headlineField.centerYAnchor),
+            headlineClearButton.topAnchor.constraint(equalTo: headlineField.topAnchor, constant: 2),
             headlineClearButton.widthAnchor.constraint(equalToConstant: 22),
             headlineClearButton.heightAnchor.constraint(equalToConstant: 22),
             headlineRule.topAnchor.constraint(equalTo: headlineField.bottomAnchor, constant: 6),
@@ -510,6 +509,25 @@ extension BearyComposerViewController {
         headlineClearButton.isHidden = !showClear
         headlineClearHitButton.isHidden = !showClear
         headlineField.textContainerInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: showClear ? 44 : 0) // beary-lint: allow
+        updateHeadlineHeight()
+    }
+
+    /// 标题多行高度：按当前宽量 fitting 高写入约束（宽未落位时保持单行高，
+    /// viewDidLayoutSubviews 宽变化时再纠正）；同值不赋值防布局循环。
+    func updateHeadlineHeight() {
+        let minHeight = max(28, ceil(headlineFont.lineHeight) + 2)
+        let width = headlineField.bounds.width
+        guard width > 0 else {
+            if headlineHeightConstraint?.constant != minHeight {
+                headlineHeightConstraint?.constant = minHeight
+            }
+            return
+        }
+        let fitted = headlineField.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        let target = max(minHeight, ceil(fitted) + 2)
+        if abs((headlineHeightConstraint?.constant ?? 0) - target) > 0.5 {
+            headlineHeightConstraint?.constant = target
+        }
     }
 
     /// 标题回填/清空统一入口：纯文本记号转回熊脸附件（换行压成空格保单行），
@@ -531,6 +549,7 @@ extension BearyComposerViewController {
         // 递增编辑版本，使在途的异步草稿恢复不再覆盖已填的标题。
         editorEditVersion += 1
         refreshHeadlineChrome()
+        updatePreferredContentSize()
         updatePublishState()
         scheduleDraftSave()
     }

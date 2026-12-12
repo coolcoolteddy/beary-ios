@@ -839,7 +839,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             dateLabel.font = BearyDynamicType.buttonRegularFont()
             dateLabel.adjustsFontForContentSizeCategory = true
             dateLabel.textColor = BearyColors.gray
-            titleLabel.font = BearyDynamicType.pageTitleFont()
+            titleLabel.font = BearyDynamicType.cardTitleFont()
             titleLabel.adjustsFontForContentSizeCategory = true
             titleLabel.numberOfLines = 1
             excerptLabel.font = BearyDynamicType.smallBodyFont()
@@ -875,7 +875,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
                 dateLabel.text = nil
             }
             let (title, excerpt) = Self.titleAndExcerpt(for: entry)
-            titleLabel.attributedText = BearyText.inlineAttributedText(from: title, font: BearyDynamicType.pageTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: dark)
+            titleLabel.attributedText = BearyText.inlineAttributedText(from: title, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: nil, dark: dark)
             let excerptParagraph = NSMutableParagraphStyle()
             excerptParagraph.lineHeightMultiple = 1.36
             if let excerpt = excerpt {
