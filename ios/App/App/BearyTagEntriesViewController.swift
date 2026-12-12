@@ -496,20 +496,14 @@ final class BearyTagEntriesViewController: UIViewController {
         }
         cell.onMoreRequested = { [weak self] _, _ in
             guard let self = self else { return }
-            var actions: [BearyConfirmSheet.Action] = []
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isPinned ? "diary.unpin" : "diary.pin", comment: ""), style: .default) { [weak self] in
-                self?.handlePinToggle(entry: entry)
-            })
-            actions.append(BearyBookmarkStore.menuAction(for: entry, in: self))
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.edit_content", comment: ""), style: .default) { [weak self] in
-                self?.onEditEntry?(entry)
-            })
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.archive", comment: ""), style: .default) { [weak self] in
-                self?.handleArchiveEntry(entry)
-            })
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""), style: .destructive) { [weak self] in
-                self?.onDeleteEntry?(entry)
-            })
+            let actions = BearyDiaryCardMenu.actions(
+                entry: entry,
+                presenter: self,
+                onPinToggle: { [weak self] in self?.handlePinToggle(entry: entry) },
+                onEdit: { [weak self] in self?.onEditEntry?(entry) },
+                onArchive: { [weak self] in self?.handleArchiveEntry(entry) },
+                onDelete: { [weak self] in self?.onDeleteEntry?(entry) }
+            )
             // 审计-时间线同款守卫：已有弹窗时不叠页。
             guard presentedViewController == nil else { return }
             BearyConfirmSheet.show(from: self, title: "", message: nil, actions: actions)

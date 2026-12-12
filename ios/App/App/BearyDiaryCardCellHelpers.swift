@@ -295,3 +295,28 @@ extension BearyDiaryCardCell {
         onAuthorTapped?()
     }
 }
+
+// MARK: - 日记卡片 ⋯ 菜单（批3 F组条90）
+
+/// 日记卡片 ⋯ 菜单五项构建（本内 / 标签内两页原逐字复制，现收口到此；
+/// 2026-12-10 Li 定所有日记卡片菜单统一：置顶／收藏／编辑内容／
+/// 放进暗格／删除，顺序一致）。各页只传自己的处理回调；呈现与
+/// 「已有弹窗不叠页」守卫仍在调用方。
+enum BearyDiaryCardMenu {
+    static func actions(
+        entry: Entry,
+        presenter: UIViewController,
+        onPinToggle: @escaping () -> Void,
+        onEdit: @escaping () -> Void,
+        onArchive: @escaping () -> Void,
+        onDelete: @escaping () -> Void
+    ) -> [BearyConfirmSheet.Action] {
+        [
+            BearyConfirmSheet.Action(title: NSLocalizedString(entry.isPinned ? "diary.unpin" : "diary.pin", comment: ""), style: .default, handler: onPinToggle),
+            BearyBookmarkStore.menuAction(for: entry, in: presenter),
+            BearyConfirmSheet.Action(title: NSLocalizedString("diary.edit_content", comment: ""), style: .default, handler: onEdit),
+            BearyConfirmSheet.Action(title: NSLocalizedString("diary.archive", comment: ""), style: .default, handler: onArchive),
+            BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""), style: .destructive, handler: onDelete),
+        ]
+    }
+}

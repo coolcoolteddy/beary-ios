@@ -96,9 +96,9 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     /// 审计-时间线：回收站 401 登录门本页去重（容器 presentLogin 另有顶层去重兜底）；显式“去登录”点按不走本守卫。
     var trashLoginNotified = false
     /// 松手出菜单的左滑距离（卡片左移满此值才弹菜单，不满则弹回原位）。
-    let trashDragMenuThreshold: CGFloat = 60
+    let trashDragMenuThreshold: CGFloat = BearySwipeDrag.threshold
     /// 手指跟手的最大左移量（再往左拖也不跟，防卡片被拖出屏）。
-    let trashDragMaxOffset: CGFloat = 140
+    let trashDragMaxOffset: CGFloat = BearySwipeDrag.maxOffset
     /// 列宽必需约束（宽 ≥821 取 600、宽 ≤820 取全宽减 32，值由 updateColumnWidth 在
     /// viewDidLayoutSubviews 里按 bounds 直接派生；设置页 #92 同款，不再走 @750 协商）。
     var trashColWidthConstraint: NSLayoutConstraint?

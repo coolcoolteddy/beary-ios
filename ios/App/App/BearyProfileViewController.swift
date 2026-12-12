@@ -704,7 +704,7 @@ class BearyProfileViewController: UIViewController {
         // 不再用实心墨底抢随机日记本身的视觉重心。
         buttonValue.backgroundColor = .clear
         buttonValue.layer.borderWidth = 1
-        buttonValue.layer.borderColor = BearyColors.line.cgColor
+        buttonValue.layer.bearyDynamicBorderColor = BearyColors.line
         buttonValue.layer.cornerRadius = BearyCorners.single
         buttonValue.clipsToBounds = true
         buttonValue.addTarget(self, action: #selector(randomShuffleTapped), for: .touchUpInside)
@@ -741,7 +741,7 @@ class BearyProfileViewController: UIViewController {
         let rowValue = UIView()
         rowValue.translatesAutoresizingMaskIntoConstraints = false
         rowValue.backgroundColor = BearyColors.surface2
-        rowValue.layer.cornerRadius = 12
+        rowValue.layer.cornerRadius = BearyCorners.single
         rowValue.clipsToBounds = true
         rowValue.isHidden = true
         let stackValue = UIStackView(arrangedSubviews: [modulesRetryLabel, modulesRetryButton])

@@ -47,9 +47,9 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     /// 新卡开始拖时，上一张若还停在偏移处先瞬间复位，避免两张同偏（复用回收站口径）。
     var draftDraggingCard: UIButton?
     /// 松手执行删除的左滑距离（回收站 trashDragMenuThreshold 同值：卡片左移满此值才删，不满弹回原位）。
-    let draftDragDeleteThreshold: CGFloat = 60
+    let draftDragDeleteThreshold: CGFloat = BearySwipeDrag.threshold
     /// 手指跟手的最大左移量（回收站 trashDragMaxOffset 同值：再往左拖也不跟，防卡片被拖出屏）。
-    let draftDragMaxOffset: CGFloat = 140
+    let draftDragMaxOffset: CGFloat = BearySwipeDrag.maxOffset
     /// 新规矩 (b)：草稿列表入场动效只播一次（首渲），后续重渲不重播已有卡片。
     /// 审计第 12 项起由 tryPlayEntrance 统一置位（原 renderDrafts 首轮置位已移走）。
     var draftCardsAnimatedOnce = false
