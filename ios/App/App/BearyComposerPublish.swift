@@ -954,6 +954,7 @@ extension BearyComposerViewController {
                 }
                 if let voiceId = publishVoiceId {
                     BearyVoiceStore.adopt(voiceId: voiceId, toEntryId: entryId, accountId: publishAccountId)
+                    BearyTranscriptStore.adopt(voiceId: voiceId, toEntryId: entryId, accountId: publishAccountId)
                 }
                 original(entryId, token)
             }

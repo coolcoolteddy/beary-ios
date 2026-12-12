@@ -33,7 +33,7 @@ final class BearyMineSearchIndex {
     /// 分词方案版本（mine_meta.schema_version）："1" = unicode61（旧版，未记
     /// 版本时按 nil 处理），"2" = trigram。指纹不覆盖分词器，方案变了旧索引
     /// 必须删表重建（见 openIfNeeded）。
-    private let currentSchemaVersion = "2"
+    private let currentSchemaVersion = "3"
 
     private var db: OpaquePointer?
     private var openAccountId: Int?
@@ -292,7 +292,9 @@ final class BearyMineSearchIndex {
         return true
     }
 
-    /// 指纹覆盖 id／created_at／标题／正文：任一改动都触发重建；指纹不变不重建。
+    /// 指纹覆盖 id／created_at／标题／正文／转录：任一改动都触发重建；指纹不变不重建。
+    /// 转录取 Entry.transcriptText，缺失时读语音库 sidecar 兜底
+    /// （发布 adopt 后 Entry 镜像可能还没写回，sidecar 先有）。
     private func fingerprint(entries: [Entry]) -> String {
         var hash: UInt64 = 0xcbf29ce484222325
         func mix(_ scalar: UInt64) {
@@ -301,7 +303,7 @@ final class BearyMineSearchIndex {
         }
         for entry in entries {
             guard let id = entry.id else { continue }
-            for scalar in (id + "\u{1F}" + String(entry.createdAt ?? 0) + "\u{1F}" + (entry.title ?? "") + "\u{1F}" + (entry.content ?? "")).unicodeScalars {
+            for scalar in (id + "\u{1F}" + String(entry.createdAt ?? 0) + "\u{1F}" + (entry.title ?? "") + "\u{1F}" + (entry.content ?? "") + "\u{1F}" + transcriptText(for: entry)).unicodeScalars {
                 mix(UInt64(scalar.value))
             }
             mix(0x1E)
@@ -420,7 +422,7 @@ final class BearyMineSearchIndex {
                     sqlite3_clear_bindings(stmt)
                     id.withCString { sqlite3_bind_text(stmt, 1, $0, -1, transient) }
                     (entry.title ?? "").withCString { sqlite3_bind_text(stmt, 2, $0, -1, transient) }
-                    (entry.content ?? "").withCString { sqlite3_bind_text(stmt, 3, $0, -1, transient) }
+                    searchableBody(for: entry).withCString { sqlite3_bind_text(stmt, 3, $0, -1, transient) }
                     sqlite3_bind_int64(stmt, 4, Int64(entry.createdAt ?? 0))
                     if sqlite3_step(stmt) != SQLITE_DONE {
                         ok = false
@@ -438,6 +440,21 @@ final class BearyMineSearchIndex {
             sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
             return false
         }
+    }
+
+    /// 转录文本（独立字段进搜索）：Entry 镜像优先，缺失读 sidecar。
+    private func transcriptText(for entry: Entry) -> String {
+        if let text = entry.transcriptText, !text.isEmpty { return text }
+        guard let id = entry.id, let accountId = openAccountId else { return "" }
+        return BearyTranscriptStore.text(forKey: id, accountId: accountId) ?? ""
+    }
+
+    /// 索引正文列 = 正文 + 转录（转录可搜；字数统计仍只算正文，
+    /// 统计口径不在本文件，不受影响）。
+    private func searchableBody(for entry: Entry) -> String {
+        let transcript = transcriptText(for: entry)
+        guard !transcript.isEmpty else { return entry.content ?? "" }
+        return (entry.content ?? "") + "\n" + transcript
     }
 
     /// LIKE 兜底转义：\、%、_ 按 ESCAPE '\' 转义，防通配符误匹配。
