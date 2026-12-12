@@ -194,6 +194,9 @@ enum BearyColors {
 /// BearyPastSelf.swift 在 BearyCoreTests target 内用它，#790 修红（test 找不到 BearyCorners）。
 enum BearyCorners {
     static let single: CGFloat = 12
+    /// 大卡圆角（Plus 价格卡现行值）：20。权益小卡仍走 single，
+    /// 两档是否并一档属可见改动，待预览定版后再动数值。
+    static let cardLarge: CGFloat = 20
     /// 小徽章圆角（Plus 页“最划算”胶囊）：6。
     static let badge: CGFloat = 6
 }

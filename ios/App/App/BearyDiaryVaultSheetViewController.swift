@@ -33,7 +33,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     private let contentStack = UIStackView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let cardView = UIView()
+    private let cardView = BearySettingsUI.makeCardView()
     private let cardStack = UIStackView()
     private let archiveTitleLabel = UILabel()
     private let archiveDescLabel = UILabel()
@@ -103,9 +103,6 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
 
-        cardView.backgroundColor = BearyColors.surface1
-        cardView.layer.cornerRadius = BearyCorners.single
-        cardView.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.spacing = BearySpace.md
         cardStack.translatesAutoresizingMaskIntoConstraints = false
@@ -247,7 +244,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（快照列表同款口径）；
     /// 宽／底安全区／警告显隐变了才重算，其余布局轮次直接复用上次量到的高。
     private func updatePreferredContentSize() {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
+        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         let safeBottom = view.safeAreaInsets.bottom
         guard width != lastMeasuredWidth || safeBottom != lastMeasuredSafeAreaBottom || warningLabel.isHidden != lastWarningHidden || pendingLabel.isHidden != lastPendingHidden else { return }
         let contentWidth = width - BearySpace.lg * 2
@@ -258,11 +255,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         lastMeasuredSafeAreaBottom = safeBottom
         lastWarningHidden = warningLabel.isHidden
         lastPendingHidden = pendingLabel.isHidden
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
     }
 
     // MARK: - 开关

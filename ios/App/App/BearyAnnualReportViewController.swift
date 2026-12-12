@@ -2485,6 +2485,35 @@ private extension BearyAnnualReportViewController {
         }
     }
 
+    /// 胶囊主钮（封面出发／尾页分享现行同款）：filled 胶囊＋17 bold＋
+    /// 彩色投影（半径 11、下移 10）；底色／字色／横内边距／投影色与
+    /// 不透明度／可选图标由调用方传，数值与两处原手写逐项一致。
+    private func makeCapsuleButton(title: String, backgroundColor: UIColor, foregroundColor: UIColor, horizontalInset: CGFloat, shadowColor: UIColor, shadowOpacity: Float, image: UIImage? = nil) -> UIButton {
+        var config = UIButton.Configuration.filled()
+        config.baseBackgroundColor = backgroundColor
+        config.baseForegroundColor = foregroundColor
+        config.title = title
+        if let image {
+            config.image = image
+            config.imagePadding = BearySpace.sm
+        }
+        config.contentInsets = NSDirectionalEdgeInsets(top: AnnualReportMetrics.buttonVerticalInset, leading: horizontalInset, bottom: AnnualReportMetrics.buttonVerticalInset, trailing: horizontalInset)
+        config.cornerStyle = .capsule
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = BearyDynamicType.annualReportButtonFont()
+            return outgoing
+        }
+        let button = UIButton(configuration: config)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.layer.cornerRadius = 999
+        button.layer.shadowColor = shadowColor.cgColor
+        button.layer.shadowOpacity = shadowOpacity
+        button.layer.shadowRadius = 11
+        button.layer.shadowOffset = CGSize(width: 0, height: 10)
+        return button
+    }
+
     /// 封面：明信片描边框＋4 颗装饰星＋小熊暖光＋创意年份＋波浪线＋标题＋副标题＋出发钮。
     private func buildCover() -> BuiltPage {
         let page = makePage()
@@ -2617,24 +2646,13 @@ private extension BearyAnnualReportViewController {
         inner.addArrangedSubview(sub)
         inner.setCustomSpacing(AnnualReportMetrics.coverSubTop, after: title)
         // 出发钮（底 72，墨底纸字，17 bold，内边距 15/62，胶囊，投影）。
-        var goConfig = UIButton.Configuration.filled()
-        goConfig.baseBackgroundColor = AnnualReportPalette.ink
-        goConfig.baseForegroundColor = AnnualReportPalette.paper
-        goConfig.title = NSLocalizedString("annual_report.cover_go", comment: "")
-        goConfig.contentInsets = NSDirectionalEdgeInsets(top: AnnualReportMetrics.buttonVerticalInset, leading: AnnualReportMetrics.goButtonHorizontalInset, bottom: AnnualReportMetrics.buttonVerticalInset, trailing: AnnualReportMetrics.goButtonHorizontalInset)
-        goConfig.cornerStyle = .capsule
-        goConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = BearyDynamicType.annualReportButtonFont()
-            return outgoing
-        }
-        let goButton = UIButton(configuration: goConfig)
-        goButton.translatesAutoresizingMaskIntoConstraints = false
-        goButton.layer.cornerRadius = 999
-        goButton.layer.shadowColor = UIColor(red: 43 / 255, green: 33 / 255, blue: 24 / 255, alpha: 1).cgColor
-        goButton.layer.shadowOpacity = 0.28
-        goButton.layer.shadowRadius = 11
-        goButton.layer.shadowOffset = CGSize(width: 0, height: 10)
+        let goButton = makeCapsuleButton(
+            title: NSLocalizedString("annual_report.cover_go", comment: ""),
+            backgroundColor: AnnualReportPalette.ink,
+            foregroundColor: AnnualReportPalette.paper,
+            horizontalInset: AnnualReportMetrics.goButtonHorizontalInset,
+            shadowColor: UIColor(red: 43 / 255, green: 33 / 255, blue: 24 / 255, alpha: 1),
+            shadowOpacity: 0.28)
         goButton.addTarget(self, action: #selector(startTapped), for: .touchUpInside)
         page.addSubview(goButton)
         NSLayoutConstraint.activate([
@@ -4414,27 +4432,15 @@ private extension BearyAnnualReportViewController {
         NSLayoutConstraint.activate([finalLine.widthAnchor.constraint(equalTo: column.widthAnchor)])
         column.addArrangedSubview(finalLine)
         column.setCustomSpacing(28, after: data.writtenFestivals.isEmpty ? bear : column.arrangedSubviews[column.arrangedSubviews.count - 2])
-        var shareConfig = UIButton.Configuration.filled()
-        shareConfig.baseBackgroundColor = AnnualReportPalette.orange
-        shareConfig.baseForegroundColor = .white
-        shareConfig.title = String(format: NSLocalizedString("annual_report.share_button", comment: ""), data.year)
-        shareConfig.image = BearyIconImages.image(named: "icon_share", pointSize: 20)
-        shareConfig.imagePadding = 8
-        shareConfig.contentInsets = NSDirectionalEdgeInsets(top: AnnualReportMetrics.buttonVerticalInset, leading: AnnualReportMetrics.shareButtonHorizontalInset, bottom: AnnualReportMetrics.buttonVerticalInset, trailing: AnnualReportMetrics.shareButtonHorizontalInset)
-        shareConfig.cornerStyle = .capsule
-        shareConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = BearyDynamicType.annualReportButtonFont()
-            return outgoing
-        }
-        let shareButton = UIButton(configuration: shareConfig)
-        shareButton.translatesAutoresizingMaskIntoConstraints = false
+        let shareButton = makeCapsuleButton(
+            title: String(format: NSLocalizedString("annual_report.share_button", comment: ""), data.year),
+            backgroundColor: AnnualReportPalette.orange,
+            foregroundColor: .white,
+            horizontalInset: AnnualReportMetrics.shareButtonHorizontalInset,
+            shadowColor: UIColor(red: 232 / 255, green: 106 / 255, blue: 44 / 255, alpha: 1),
+            shadowOpacity: 0.35,
+            image: BearyIconImages.image(named: "icon_share", pointSize: 20))
         shareButton.tintColor = .white
-        shareButton.layer.cornerRadius = 999
-        shareButton.layer.shadowColor = UIColor(red: 232 / 255, green: 106 / 255, blue: 44 / 255, alpha: 1).cgColor
-        shareButton.layer.shadowOpacity = 0.35
-        shareButton.layer.shadowRadius = 11
-        shareButton.layer.shadowOffset = CGSize(width: 0, height: 10)
         shareButton.addTarget(self, action: #selector(shareTapped(_:)), for: .touchUpInside)
         column.addArrangedSubview(shareButton)
         column.setCustomSpacing(44, after: finalLine)

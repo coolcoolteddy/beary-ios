@@ -326,11 +326,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         }
         height += fittingHeight(buttonStack, labelTarget) + 16
             + view.safeAreaInsets.bottom + extraBottomInset
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
     }
 
     @objc private func updateTapped() {
@@ -483,11 +479,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         height += fittingHeight(buttonStack, labelTarget)
             + BearySystemSheet.contentBottomPadding
             + view.safeAreaInsets.bottom + extraBottomInset
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
     }
 
     @objc private func updateTapped() {

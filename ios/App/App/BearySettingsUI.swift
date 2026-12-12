@@ -49,6 +49,44 @@ enum BearySettingsUI {
         return label
     }
 
+    // MARK: - 法律链接行小件
+
+    /// 法律链接小字钮（Plus 页底隐私／条款现行规格）：caption 灰字、
+    /// 系统钮按压态；欢迎页整行链接文本与设置页导航行形态不同，
+    /// 是否并成一组件属可见改动，待预览后再迁。
+    static func makeLegalLinkButton(title: String, target: Any?, action: Selector) -> UIButton {
+        let button = UIButton(type: .system)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.setTitle(title, for: .normal)
+        button.setTitleColor(BearyColors.gray, for: .normal)
+        button.titleLabel?.font = BearyDynamicType.captionFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.addTarget(target, action: action, for: .touchUpInside)
+        button.bearyAddPressFeedback()
+        return button
+    }
+
+    /// 法律链接行分隔点（caption 灰「·」）。
+    static func makeLegalSeparator() -> UILabel {
+        let separator = UILabel()
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        separator.font = BearyDynamicType.captionFont()
+        separator.adjustsFontForContentSizeCategory = true
+        separator.textColor = BearyColors.gray
+        separator.text = "·"
+        return separator
+    }
+
+    /// 导航行右箭头（合集行／标签行现行规格）：icon_chevron_right 16 灰、
+    /// 装饰性不单独停靠读屏。
+    static func makeChevron() -> UIImageView {
+        let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
+        chevron.tintColor = BearyColors.gray
+        chevron.isAccessibilityElement = false
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        return chevron
+    }
+
     // MARK: - 分组卡
 
     static func makeCardView(cornerRadius: CGFloat = BearyCorners.single) -> UIView {

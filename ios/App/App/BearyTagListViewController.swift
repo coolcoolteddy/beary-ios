@@ -61,7 +61,7 @@ final class BearyTagListViewController: UIViewController {
         view.addSubview(tableView)
         let colWidth = tableView.widthAnchor.constraint(equalTo: view.widthAnchor)
         colWidth.priority = .defaultHigh
-        let colCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
+        let colCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         colCapConstraint = colCap
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
@@ -153,7 +153,7 @@ extension BearyTagListViewController: UITableViewDataSource, UITableViewDelegate
 private final class BearyTagListCell: UITableViewCell {
     private let nameLabel = UILabel()
     private let countLabel = UILabel()
-    private let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
+    private let chevron = BearySettingsUI.makeChevron()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -172,11 +172,8 @@ private final class BearyTagListCell: UITableViewCell {
         countLabel.textAlignment = .right
         countLabel.textColor = BearyColors.gray
         countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        chevron.tintColor = BearyColors.gray
-        chevron.isAccessibilityElement = false
         nameLabel.isAccessibilityElement = false
         countLabel.isAccessibilityElement = false
-        chevron.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(nameLabel)
         contentView.addSubview(countLabel)
         contentView.addSubview(chevron)

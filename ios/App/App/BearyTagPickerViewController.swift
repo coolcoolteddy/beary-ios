@@ -248,16 +248,12 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（与 BearyInputSheet 同款公式：
     /// 滚动内容高＋按钮组高＋底边 10＋安全区底边；系统 sheet 封顶 88%）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
+        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
         let contentHeight = scrollContentView.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
         let buttonsHeight = buttonStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
         let height = ceil(contentHeight) + ceil(buttonsHeight) + BearySheetChrome.listBottomPadding + view.safeAreaInsets.bottom + extraBottomInset
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
     }
 
     private func loadMyTags() {

@@ -37,7 +37,7 @@ final class BearyPlusPageViewController: UIViewController {
     private var unlockGlowView: UIView?
 
     /// 价格卡皇冠图（解锁动效锚点）。
-    private weak var priceCrownImageView: UIImageView?
+    private weak var priceCrownImageView: UIView?
     /// 三档切换共用件（审查批3条62；选中态由 selectPlan 回写）。
     private weak var segmentControl: BearyPillSegmentedControl?
     /// 购买成功后藏起三档切换；价格卡留着，显示已购档位。
@@ -162,7 +162,7 @@ final class BearyPlusPageViewController: UIViewController {
     private lazy var contentNarrowLeading: NSLayoutConstraint = contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor)
     private lazy var contentNarrowTrailing: NSLayoutConstraint = contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor)
     private lazy var contentNarrowWidth: NSLayoutConstraint = contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor)
-    private lazy var contentWideWidth: NSLayoutConstraint = contentStack.widthAnchor.constraint(equalToConstant: 600)
+    private lazy var contentWideWidth: NSLayoutConstraint = contentStack.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
     private lazy var contentWideCenterX: NSLayoutConstraint = contentStack.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor)
     private var contentIsWide = false
 
@@ -202,14 +202,7 @@ final class BearyPlusPageViewController: UIViewController {
     private func attributedWithCrown(_ text: String, font: UIFont, color: UIColor, crownSize: CGFloat, crownTint: UIColor? = nil) -> NSAttributedString {
         let attributed = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
         guard let range = text.range(of: "{crown}") else { return attributed }
-        guard var crownImage = UIImage(named: "crown") else { return attributed }
-        if let crownTint {
-            crownImage = crownImage.withTintColor(crownTint)
-        }
-        let attachment = NSTextAttachment()
-        attachment.image = crownImage
-        // 附件比字高：下沉约 1/8 高，让皇冠中心贴着字高中心。
-        attachment.bounds = CGRect(x: 0, y: -crownSize / 8, width: crownSize, height: crownSize)
+        guard let attachment = BearyCrownView.makeTextAttachment(size: crownSize, tint: crownTint) else { return attributed }
         attributed.replaceCharacters(in: NSRange(range, in: text), with: NSAttributedString(attachment: attachment))
         return attributed
     }
@@ -364,7 +357,7 @@ final class BearyPlusPageViewController: UIViewController {
         card.translatesAutoresizingMaskIntoConstraints = false
         card.backgroundColor = BearyColors.bg
         card.layer.applyLineBorder() // polish-p3-14
-        card.layer.cornerRadius = 20
+        card.layer.cornerRadius = BearyCorners.cardLarge
         // 气泡：白底描边、微倾、压卡片顶边，横向约在卡片 1/3 处。
         let bubble = UIButton(type: .custom)
         bubble.translatesAutoresizingMaskIntoConstraints = false
@@ -420,10 +413,7 @@ final class BearyPlusPageViewController: UIViewController {
         titleRow.axis = .horizontal
         titleRow.spacing = BearySpace.sm
         titleRow.alignment = .center
-        let crownImageView = UIImageView(image: UIImage(named: "crown"))
-        crownImageView.translatesAutoresizingMaskIntoConstraints = false
-        crownImageView.contentMode = .scaleAspectFit
-        crownImageView.isAccessibilityElement = false
+        let crownImageView = BearyCrownView.makeStaticImageView()
         NSLayoutConstraint.activate([
             crownImageView.widthAnchor.constraint(equalToConstant: 24),
             crownImageView.heightAnchor.constraint(equalToConstant: 24),
@@ -853,53 +843,21 @@ final class BearyPlusPageViewController: UIViewController {
         return buttonValue
     }()
 
-    private let privacyTermsSeparator: UILabel = {
-        let separator = UILabel()
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        separator.font = BearyDynamicType.captionFont()
-        separator.adjustsFontForContentSizeCategory = true
-        separator.textColor = BearyColors.gray
-        separator.text = "·"
-        return separator
-    }()
+    private let privacyTermsSeparator = BearySettingsUI.makeLegalSeparator()
 
-    private let termsRestoreSeparator: UILabel = {
-        let separator = UILabel()
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        separator.font = BearyDynamicType.captionFont()
-        separator.adjustsFontForContentSizeCategory = true
-        separator.textColor = BearyColors.gray
-        separator.text = "·"
-        return separator
-    }()
+    private let termsRestoreSeparator = BearySettingsUI.makeLegalSeparator()
 
     /// 页底法律链接行（2026-11-27 1.0 审核合规）：小字灰链，三段各自可点；
     /// 使用条款→苹果标准 EULA（外跳 Safari），隐私政策→设置页同款原生法律页。
     /// 顺序按截图版：隐私政策 · 服务条款 · 恢复购买；已开通时恢复与
     /// 其前一个分隔符一并隐藏。
-    private lazy var legalTermsButton: UIButton = {
-        let buttonValue = UIButton(type: .system)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle(NSLocalizedString("plus.paywall.terms", comment: ""), for: .normal)
-        buttonValue.setTitleColor(BearyColors.gray, for: .normal)
-        buttonValue.titleLabel?.font = BearyDynamicType.captionFont()
-        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        buttonValue.addTarget(self, action: #selector(legalTermsTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
+    private lazy var legalTermsButton = BearySettingsUI.makeLegalLinkButton(
+        title: NSLocalizedString("plus.paywall.terms", comment: ""),
+        target: self, action: #selector(legalTermsTapped))
 
-    private lazy var legalPrivacyButton: UIButton = {
-        let buttonValue = UIButton(type: .system)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle(NSLocalizedString("plus.legal_privacy", comment: ""), for: .normal)
-        buttonValue.setTitleColor(BearyColors.gray, for: .normal)
-        buttonValue.titleLabel?.font = BearyDynamicType.captionFont()
-        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        buttonValue.addTarget(self, action: #selector(legalPrivacyTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
+    private lazy var legalPrivacyButton = BearySettingsUI.makeLegalLinkButton(
+        title: NSLocalizedString("plus.legal_privacy", comment: ""),
+        target: self, action: #selector(legalPrivacyTapped))
 
     private lazy var legalLinksRow: UIStackView = {
         let row = UIStackView(arrangedSubviews: [legalPrivacyButton, privacyTermsSeparator, legalTermsButton, termsRestoreSeparator, restoreButton])

@@ -163,7 +163,7 @@ final class BearyPlusBenefitsViewController: UIViewController {
     private lazy var contentNarrowLeading: NSLayoutConstraint = contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor)
     private lazy var contentNarrowTrailing: NSLayoutConstraint = contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor)
     private lazy var contentNarrowWidth: NSLayoutConstraint = contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor)
-    private lazy var contentWideWidth: NSLayoutConstraint = contentStack.widthAnchor.constraint(equalToConstant: 600)
+    private lazy var contentWideWidth: NSLayoutConstraint = contentStack.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
     private lazy var contentWideCenterX: NSLayoutConstraint = contentStack.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor)
     private var contentIsWide = false
 
@@ -255,11 +255,8 @@ final class BearyPlusBenefitsViewController: UIViewController {
     /// 单张卡：surface1 底、圆角 12、内边距 12；图标 22＋名 14 半粗在上行、
     /// 说明 11 灰在下行（说明可换行）。
     private func benefitCard(item: BenefitItem) -> UIView {
-        let card = UIView()
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.backgroundColor = BearyColors.surface1
-        card.layer.cornerRadius = BearyCorners.single
-        card.clipsToBounds = true
+        // surface1／single／clips 与 makeCardView 等值，走工厂。
+        let card = BearySettingsUI.makeCardView()
         let row = UIStackView()
         row.translatesAutoresizingMaskIntoConstraints = false
         row.axis = .horizontal
