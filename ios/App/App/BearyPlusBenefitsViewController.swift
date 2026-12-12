@@ -33,31 +33,10 @@ final class BearyPlusBenefitsViewController: UIViewController {
         }
     }
 
-    private let topBarView = UIView()
-
-    private lazy var backButton: BearyGlassButton = {
-        let buttonValue = BearyGlassButton.navCircle(type: .custom)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        buttonValue.tintColor = BearyColors.ink
-        buttonValue.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
-        buttonValue.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
-
-    private let titleLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.pageTitleFont()
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.ink
-        labelValue.textAlignment = .center
-        labelValue.numberOfLines = 0
-        labelValue.lineBreakMode = .byWordWrapping
-        labelValue.setContentCompressionResistancePriority(.required, for: .vertical)
-        labelValue.text = String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count)
-        return labelValue
+    private lazy var topBarView: BearyTopBar = {
+        let bar = BearyTopBar(title: String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count), titleTrailingInset: 52, adaptiveHeight: true) { [weak self] in self?.backButtonTapped() }
+        bar.titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        return bar
     }()
 
     private let scrollView: UIScrollView = {
@@ -79,11 +58,7 @@ final class BearyPlusBenefitsViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
-        topBarView.translatesAutoresizingMaskIntoConstraints = false
-        topBarView.backgroundColor = BearyColors.bg
         view.addSubview(topBarView)
-        topBarView.addSubview(backButton)
-        topBarView.addSubview(titleLabel)
         view.addSubview(scrollView)
         scrollView.addSubview(contentStack)
 
@@ -100,19 +75,6 @@ final class BearyPlusBenefitsViewController: UIViewController {
             topBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            // Bar height is a floor, not fixed: the title is pinned top and
-            // bottom with padding, so at large text sizes the bar grows and
-            // the wrapped title stays whole instead of truncating.
-            topBarView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            backButton.leadingAnchor.constraint(equalTo: topBarView.leadingAnchor, constant: 16),
-            backButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 44),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
-            titleLabel.centerXAnchor.constraint(equalTo: topBarView.centerXAnchor),
-            titleLabel.topAnchor.constraint(equalTo: topBarView.topAnchor, constant: BearySpace.sm),
-            titleLabel.bottomAnchor.constraint(equalTo: topBarView.bottomAnchor, constant: -BearySpace.sm),
-            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: topBarView.trailingAnchor, constant: -52),
             scrollView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -136,7 +98,7 @@ final class BearyPlusBenefitsViewController: UIViewController {
 
     /// 按当前配置重建标题计数与清单（polish-p3-18）；无可见权益显空态不留白。
     private func rebuildContent() {
-        titleLabel.text = String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count)
+        topBarView.titleLabel.text = String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count)
         // 末尾 spacer 在 viewDidLoad 后追加，重建时保留它、只换它之前的行。
         let spacer = contentStack.arrangedSubviews.last
         for arranged in contentStack.arrangedSubviews where arranged !== spacer {

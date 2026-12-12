@@ -354,7 +354,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         BearySheetChrome.applyTopCorners(to: view)
         titleLabel.text = mode == .composer ? NSLocalizedString("emote_picker.composer_title", comment: "") : NSLocalizedString("emote_picker.sticker_title", comment: "")
         // 审计 D-13：标题跟系统字号（原 15pt 固定）；标题长高时下方列表顶约束同步下移。
-        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
+        BearySheetChrome.configureTitle(titleLabel)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(titleLabel)
         let layout = UICollectionViewFlowLayout()

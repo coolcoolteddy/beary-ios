@@ -97,7 +97,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = sheetTitle
-        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
+        BearySheetChrome.configureTitle(titleLabel)
         titleLabel.numberOfLines = 0
         scrollContentView.addSubview(titleLabel)
 

@@ -139,49 +139,7 @@ extension BearySettingsViewController {
     }
 
     func buildLayout() {
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.setTitle(nil, for: .normal)
-        closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = "返回"
-        closeButton.addTarget(self, action: #selector(closeButtonTapped), for: .touchUpInside)
-        closeButton.bearyAddPressFeedback()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.pageTitleFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.textAlignment = .center
-        titleLabel.text = "设置"
-
-        let topBar = UIView()
-        topBar.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(closeButton)
-        topBar.addSubview(titleLabel)
-        // 顶栏高内容等式（标题高 + 上下各 6pt，750 优先级）：常规字号
-        // 标题约 20pt → 等式要 32pt，下界 44 接管，栏高 44；最大无障碍
-        // 字号标题约 51pt → 栏高约 63pt，标题不裁切。旧 [44, 88] 自由
-        // 区间无锚：竖向链里 scrollView 没有固有高度，solver 把区间解到
-        // 上界 88（r7 13-settings.png 实测标题中心 106pt、首卡 162pt）。
-        // 88 上界保留作兜底（115 守卫原意），常规与最大档都碰不到它。
-        let topBarContentHeight = topBar.heightAnchor.constraint(equalTo: titleLabel.heightAnchor, constant: 12)
-        topBarContentHeight.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            topBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            topBarContentHeight,
-            topBar.heightAnchor.constraint(lessThanOrEqualToConstant: 88),
-            closeButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 0),
-            closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            // 返回钮帧 44×44（图标保持 24 居中，与 BearyTopBar 同规格；
-            // 此前只靠 BearyHit44Button 扩触摸、帧只有 24，VoiceOver
-            // 焦点框也只有 24）。顶栏下界 44 恰好容下，不再给钮加上下
-            // 6pt 不等式，否则顶栏会被撑到 56。
-            closeButton.widthAnchor.constraint(equalToConstant: 44),
-            closeButton.heightAnchor.constraint(equalToConstant: 44),
-            titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
-            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
-        ])
+        let topBar = BearyTopBar(title: "设置", backLeadingInset: 0, adaptiveHeight: true) { [weak self] in self?.closeButtonTapped() }
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。

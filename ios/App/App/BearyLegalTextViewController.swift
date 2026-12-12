@@ -11,8 +11,6 @@ final class BearyLegalTextViewController: UIViewController {
     private let pageText: String
     /// 已存的服务器更新日期（BearyLegalServerText.cachedUpdatedAt）；无值时该行不占高度。
     private var currentVersionText: String?
-    private let closeButton = BearyGlassButton.navCircle(type: .system)
-    private let titleLabel = UILabel()
     private let textView = UITextView()
     /// 法律页版本行：顶栏与正文之间的小字灰行（“更新日期：…”），供用户比对版本。
     /// 无版本时高度约束生效（0 高）、有版本时放开由文字固有高度撑开；顶栏到该行的间距同理切换。
@@ -41,26 +39,7 @@ final class BearyLegalTextViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
-        // 全屏页左上角统一左箭头：此前是文字“关闭”，现改 icon_back 图标钮
-        // （左上角位置与 44pt 热区不动，行为仍是 closeTapped 关页；本页由
-        // 设置页路与登录页路共用，两路的 EdgeDismiss 各自在开页处接）。
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.setTitle(nil, for: .normal)
-        closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = "返回"
-        closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        closeButton.bearyAddPressFeedback()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.pageTitleFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.textAlignment = .center
-        titleLabel.text = pageTitle
-        let topBar = UIView()
-        topBar.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(closeButton)
-        topBar.addSubview(titleLabel)
+        let topBar = BearyTopBar(title: pageTitle, backLeadingInset: 0, adaptiveHeight: true) { [weak self] in self?.closeTapped() }
         textView.translatesAutoresizingMaskIntoConstraints = false
         textView.isEditable = false
         textView.isSelectable = true
@@ -92,24 +71,13 @@ final class BearyLegalTextViewController: UIViewController {
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            closeButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 0),
-            closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 44),
-            closeButton.heightAnchor.constraint(equalToConstant: 44),
-            closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 0),
-            closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: 0),
-            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
-            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
             versionTopConstraint!,
-            // 与正文列同宽同左：iPhone 全宽、iPad 600 居中时都与正文左缘对齐。
             versionLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 16),
             versionLabel.trailingAnchor.constraint(equalTo: textView.trailingAnchor, constant: -16),
             textView.topAnchor.constraint(equalTo: versionLabel.bottomAnchor),
             textView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             textView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-        ] + BearySubpageTopBarHeight.constraints(for: topBar, titleLabel: titleLabel))
+        ])
         topBarColumnWidth = topBar.widthAnchor.constraint(equalToConstant: 0)
         topBarColumnWidth?.isActive = true
         contentColumnWidth = textView.widthAnchor.constraint(equalToConstant: 0)

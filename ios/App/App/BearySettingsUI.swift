@@ -447,27 +447,9 @@ enum BearySettingsUI {
 
     // MARK: - 状态 pill／图例／尺寸行（审查批3条54，原样收口）
 
-    /// 状态 pill（设备行现行几何：statusPillFont、1pt 同色边、圆角 8、内边距 1／8）。
-    /// 圆角 8 不在 token 内，改 token 属可见改动、待预览，此处保现值。
+    /// 状态 pill：与 BearyStatusPill 同一长相（可见改动 B 组统一几何）。
     static func makeStatusPill(text: String, color: UIColor) -> UIView {
-        let pillLabel = makeLabel(font: BearyDynamicType.statusPillFont(), color: color)
-        pillLabel.text = text
-        let pill = UIView()
-        pill.translatesAutoresizingMaskIntoConstraints = false
-        pill.layer.borderWidth = 1
-        pill.layer.bearyDynamicBorderColor = color
-        pill.layer.cornerRadius = 8
-        pill.clipsToBounds = true
-        pill.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        pillLabel.translatesAutoresizingMaskIntoConstraints = false
-        pill.addSubview(pillLabel)
-        NSLayoutConstraint.activate([
-            pillLabel.topAnchor.constraint(equalTo: pill.topAnchor, constant: 1),
-            pillLabel.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: BearySpace.sm),
-            pillLabel.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -BearySpace.sm),
-            pillLabel.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -1),
-        ])
-        return pill
+        BearyStatusPill(text: text, style: .device, textColor: color, borderColor: color)
     }
 
     /// 图例行（色点＋名＋右对齐大小，存储页现行几何原样）。
@@ -614,11 +596,11 @@ final class BearySettingsRowPressTarget: NSObject {
 
 }
 
-/// 状态 pill（审查批3 G组 98）：小号描边状态标的唯一实现。
-/// 两档几何各保现行、不强行统一：`.done` 许愿墙已实现标记
-/// （captionSemibold、内边距 xs/sm、半高圆角）；`.device` 设置
-/// 设备状态（statusPillFont、内边距 1/sm、圆角 8）。字色与边色
-/// 分开传（许愿墙橙边深橙字、设备同色）。
+/// 状态 pill：小号描边状态标的唯一实现，只展示、不可点
+/// （isUserInteractionEnabled=false）；与可点的标签 chip 分清长相——
+/// pill 透明底＋描边，chip 实底无描边（2026-12-12 与 Muse 复核修订）。
+/// 两档同一几何（captionSemibold、内边距 xs/sm、半高圆角），只分语义名；
+/// 字色与边色分开传（许愿墙橙边深橙字、设备同色）。
 final class BearyStatusPill: UIView {
     enum Style {
         case done
@@ -635,19 +617,15 @@ final class BearyStatusPill: UIView {
         layer.borderWidth = 1
         layer.bearyDynamicBorderColor = borderColor
         clipsToBounds = true
+        isUserInteractionEnabled = false
         setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        if style == .device {
-            layer.cornerRadius = 8
-        }
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = style == .done
-            ? BearyDynamicType.captionSemiboldFont()
-            : BearyDynamicType.statusPillFont()
+        label.font = BearyDynamicType.captionSemiboldFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = textColor
         label.text = text
         addSubview(label)
-        let verticalInset: CGFloat = style == .done ? BearySpace.xs : 1
+        let verticalInset: CGFloat = BearySpace.xs
         NSLayoutConstraint.activate([
             label.topAnchor.constraint(equalTo: topAnchor, constant: verticalInset),
             label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.sm),
@@ -660,8 +638,6 @@ final class BearyStatusPill: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if style == .done {
-            layer.cornerRadius = bounds.height / 2
-        }
+        layer.cornerRadius = bounds.height / 2
     }
 }
