@@ -715,7 +715,11 @@ extension BearyComposerViewController {
         // ≤60 秒且 ≤100MB；超了也能选进编辑器，保存/发布时弹提示。
         // 放在视频上传中/失败门之后：上传中或失败时已有各自的拦截 toast，
         // 不重复弹。Plus 不限（门走 canUsePlusFeature，1.0 全开期恒开）。
+        // 存量豁免（2026-12-13 Plus 阶段3修支C）：编辑态且视频未更换
+        // （同一存量视频）时不拦——Plus 到期降级后改文字保存不被冻住；
+        // 新建／换视频仍拦并弹原提示。只冻结新增，存量不删。
         if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser),
+           !isUnchangedExistingVideo,
            let overage = videoFreeLimitOverage() {
             presentVideoFreeLimitPrompt(overage: overage)
             return
@@ -787,6 +791,20 @@ extension BearyComposerViewController {
         var overSize: Bool
         /// 本地原文件还在，可走 [压成 720p 传]。
         var canCompress: Bool
+    }
+
+    /// 当前视频是否为编辑原篇的存量视频且未更换：编辑态、视频项的
+    /// serverKey 与原篇 videoKey 同值（编辑回填 fillVideoItemFromEntry
+    /// 即按原篇 videoKey 建项；换视频须先移除原项、新项 serverKey 为
+    /// nil，检查点恢复的同一存量视频 serverKey 仍与原篇同值）。
+    /// 新建态 editingEntry 为 nil、新加视频 serverKey 为 nil 或与原篇
+    /// 不同，均不豁免。
+    var isUnchangedExistingVideo: Bool {
+        guard isEditMode,
+              let existingKey = editingEntry?.videoKey, !existingKey.isEmpty,
+              let currentKey = videoItem?.serverKey, !currentKey.isEmpty
+        else { return false }
+        return currentKey == existingKey
     }
 
     /// 视频免费档检查：有视频且免费用户时，判时长/大小是否超限。
