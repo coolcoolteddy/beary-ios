@@ -627,6 +627,35 @@ extension BearyTimelineViewController {
         return true
     }
 
+    /// 游客本地发布成功后本地重读：-1 桶全量落表＋选中日
+    /// 面板过滤，不发服务端请求。选中日不变（写过去某天时
+    /// 面板即那天）；日历圆点／计数不走服务端聚合，本地篇
+    /// 进时间线分组即可见，圆点口径另片处理。
+    func refreshGuestLocalAfterPublish() {
+        guard SessionManager.shared.currentUser == nil else { return }
+        let entries = BearySampleDiaries.localGuestEntries()
+        timelineEntries = entries
+        timelineHasMore = false
+        timelineState = .loaded
+        timelinePageFailed = false
+        timelineUnauthorized = false
+        if let dayKey = selectedDayKey {
+            dayEntries = entries.filter { entry in
+                guard let created = entry.createdAt, let key = BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName) else { return false }
+                return key == dayKey
+            }
+            dayEntriesKey = dayKey
+            dayState = .loaded
+            cacheDayEntries(key: dayKey, entries: dayEntries)
+            updateInlineComposerDay()
+        }
+        tableView.reloadData()
+        hasShownTimelineRows = true
+        updateCountsLabel()
+        refreshHeaderHeight()
+        updateChrome()
+    }
+
     /// 发布成功刷新入口（供容器 onPublished 调用，替代直接调 reloadTimeline）：
     /// 根因——reloadTimeline 先把 timelineEntries 清空再走网络首拉，updateChrome
     /// 在“loading＋空表”时必挂骨架屏；发布成功后本地必有缓存，骨架屏是硬重载
@@ -635,6 +664,14 @@ extension BearyTimelineViewController {
     /// 插到表顶并写回快照，新篇不靠首拉也进首屏；③ 静默首拉（since）随后对齐，
     /// 凭 knownIds／现模型去重，不会重复出现。
     func refreshAfterPublish(entryId: String) {
+        // 游客本地发布（片1）：篇只在 -1 桶，服务端单篇拉取
+        // 必 401、缓存桶也算不出——直接本地重读落表。曾登录
+        // 退出后再以游客发的篇同样靠这里可见（冷启动恢复的
+        // hasPriorSession 门不在此路）。
+        if SessionManager.shared.currentUser == nil {
+            refreshGuestLocalAfterPublish()
+            return
+        }
         loadTimelineCachedOrRefresh()
         guard !entryId.isEmpty else { return }
         BearyAPI.shared.fetchEntry(id: entryId) { [weak self] result in

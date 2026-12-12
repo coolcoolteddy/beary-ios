@@ -643,14 +643,23 @@ extension BearyComposerViewController {
             showToast(message: editQuoteFetchFailed ? "引用的日记还没加载成功，点引用区“重试”后再保存" : "引用的日记正在加载，稍后再保存")
             return
         }
-        // 只留本机篇跳过登录门——游客本来就只写本地，登录不是只存本地的前提。
-        // 游客本地篇编辑同理跳过（保存只落 -1 桶）。
-        if !SessionManager.shared.isLoggedIn && !composerDeviceOnly && !isGuestLocalEdit {
-            // G26：登录态未知（网络失败）时不弹登录页，改给网络不稳定提示。
-            if SessionManager.shared.authUnknown {
-                showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
-                return
-            }
+        // 发布门（片1）：只留本机篇、游客本地篇编辑、游客新建
+        // 本地发布都跳过登录门——游客发布落本地 -1 桶，登录
+        // 不是写日记的前提。authUnknown 仍 toast 拦截（身份未
+        // 证实不得按游客落桶）；未登录编辑非游客本地篇仍走
+        // 登录入口，不放行服务端 PUT。
+        switch BearyGuestPublishPolicy.editorGate(
+            isLoggedIn: SessionManager.shared.isLoggedIn,
+            authUnknown: SessionManager.shared.authUnknown,
+            isEditMode: isEditMode,
+            deviceOnly: composerDeviceOnly,
+            isGuestLocalEdit: isGuestLocalEdit) {
+        case .proceed:
+            break
+        case .blockAuthUnknown:
+            showToast(message: NSLocalizedString("common.network_unstable", comment: ""))
+            return
+        case .blockRequireLogin:
             onRequireLogin?()
             return
         }
@@ -666,19 +675,19 @@ extension BearyComposerViewController {
         // 决议第 5 项 A：有上传失败的图片时拦截不发（网页 beary.html 编辑器发布口径，
         // 文案逐字取自网页拦截 toast），出 toast 并停留在编辑器，不发请求。
         // 只留本机篇不拦：本地字节在，失败的只是预上传，发布照走本地。
-        if !composerDeviceOnly, !isGuestLocalEdit, hasFailedImage() {
+        if !isLocalPublishMediaExempt, hasFailedImage() {
             showToast(message: "有图片上传失败，点失败的图重试或移除后再发布")
             return
         }
         // 视频日记发布门（仿失败图口径）：视频上传中／失败时拦截不发
         //（视频不走发布中心后台上传，须等传完再发；失败点视频行重试或移除后再发布）。
         // 只留本机篇不拦：视频本地文件在，上传中只是预上传未完成。
-        if !composerDeviceOnly, !isGuestLocalEdit, hasVideoUploading() {
+        if !isLocalPublishMediaExempt, hasVideoUploading() {
             showToast(message: NSLocalizedString("composer.video.uploading_block_publish", comment: ""))
             return
         }
         // 只留本机篇不拦：失败的只是预上传，本地视频文件仍在。
-        if !composerDeviceOnly, !isGuestLocalEdit, hasFailedVideo() {
+        if !isLocalPublishMediaExempt, hasFailedVideo() {
             showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
             return
         }
@@ -957,9 +966,10 @@ extension BearyComposerViewController {
             onPublished: wrappedOnPublished,
             onRequireLogin: onRequireLogin,
             onOpenDraft: onOpenDraft)
-        // 只留本机篇不走三条路：本地-only 发布与 start() 同款返回值
-        //（false = 同一草稿已有在途任务），后续解冻/提示/dismiss 共用。
-        let started = snapshot.deviceOnly
+        // 只留本机篇／游客本地桶篇不走三条路：本地-only 发布
+        // 与 start() 同款返回值（false = 同一草稿已有在途
+        // 任务），后续解冻/提示/dismiss 共用。
+        let started = BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: snapshot.deviceOnly, localBucket: snapshot.localBucket)
             ? BearyPublishCenter.shared.publishLocalOnly(job: job)
             : BearyPublishCenter.shared.start(job: job)
         guard started else {

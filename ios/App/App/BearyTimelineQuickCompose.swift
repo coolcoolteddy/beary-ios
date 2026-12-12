@@ -108,8 +108,21 @@ extension BearyTimelineViewController {
     /// 处理）；发布中心 pill 负责失败重试；成功回包清空速写器并刷新当日
     /// 面板、日历圆点与统计行。
     func publishInlineComposer(_ draft: BearyInlineComposerDraft) {
-        let clientReq = BearyDraftStore.newClientReq()
-        let accountId = SessionManager.shared.currentUser?.id ?? BearyDraftStore.currentAccountId
+        // authUnknown 不按游客落 -1 桶（与编辑器同口径）：身份
+        // 未证实先 toast，文字与 clientReq 保留可重发。
+        if SessionManager.shared.currentUser == nil, SessionManager.shared.authUnknown {
+            inlineComposer.endPublishing(token: UUID())
+            showTimelineToast(message: NSLocalizedString("common.network_unstable", comment: ""))
+            return
+        }
+        // 幂等键认速写器保留的那枚：失败后原样重发复用同一
+        // clientReq，本地 upsert 同 id 替换、不重复两篇。
+        let clientReq = draft.clientReq
+        // 快照账号归一（片1）：游客 origin=nil、accountId=-1
+        // 显式、localBucket=true 走本地发布；登录态原样。
+        let identity = BearyGuestPublishPolicy.snapshotIdentity(
+            isLoggedIn: SessionManager.shared.isLoggedIn,
+            currentAccountId: SessionManager.shared.currentUser?.id ?? BearyDraftStore.currentAccountId)
         var publishDate: String?
         if let key = selectedDayKey,
            let today = BearyBeijingDay.todayComponents(),
@@ -136,11 +149,12 @@ extension BearyTimelineViewController {
             locationStreet: draft.location?.street,
             tzName: TimeZone.current.identifier,
             clientReq: clientReq,
-            originAccountId: accountId,
+            originAccountId: identity.originAccountId,
             draftId: nil,
-            accountId: accountId,
+            accountId: identity.accountId,
             imageLocalFiles: draft.imageLocalFiles,
-            images: draft.images
+            images: draft.images,
+            localBucket: identity.localBucket
         )
         // publishToken 与内容指纹在点按瞬间定格：旧任务重试复用同一
         // token 与回调，在途标记与清框判定都认这一对，不认现值。
@@ -165,11 +179,17 @@ extension BearyTimelineViewController {
                 }
                 self.showTimelineToast(message: NSLocalizedString("timeline.toast.published", comment: ""))
                 self.invalidateStatsLine()
-                self.fetchCalendarMonthsForCurrentView()
-                if let key = self.selectedDayKey {
-                    self.fetchDayEntries(key: key, clear: false)
+                if identity.localBucket {
+                    // 游客本地发布成功：从 -1 桶本地重读，不走
+                    // 服务端拉取（必 401 且看不到刚发的篇）。
+                    self.refreshGuestLocalAfterPublish()
+                } else {
+                    self.fetchCalendarMonthsForCurrentView()
+                    if let key = self.selectedDayKey {
+                        self.fetchDayEntries(key: key, clear: false)
+                    }
+                    self.reloadTimeline()
                 }
-                self.reloadTimeline()
             },
             onRequireLogin: { [weak self] in
                 self?.onRequireLogin?()
@@ -188,7 +208,13 @@ extension BearyTimelineViewController {
                 self?.inlineComposer.beginPublishing(token: publishToken)
             }
         )
-        if !BearyPublishCenter.shared.start(job: job) {
+        // 游客走本地发布、登录态走服务端三条路（start() 内另
+        // 有防御分流兜底）。本地路失败经 onFailed 摘在途标记，
+        // 文字保留、同一 clientReq 可重发，不灰死。
+        let started = BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: snapshot.deviceOnly, localBucket: snapshot.localBucket)
+            ? BearyPublishCenter.shared.publishLocalOnly(job: job)
+            : BearyPublishCenter.shared.start(job: job)
+        if !started {
             // 同 key 已有在途任务被拒收：摘本 token 复位（onStarted
             // 未调、门里无此 token 时无操作），别让速写器永久灰死，
             // 也不误清其他在途任务的发布中状态。

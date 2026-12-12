@@ -648,6 +648,18 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var isGuestLocalEdit: Bool {
         editingEntry?.authorId == SessionManager.localAccountId && !SessionManager.shared.isLoggedIn
     }
+    /// 游客新建本地发布（片1）：未登录、非编辑模式、身份已
+    /// 证实为游客（authUnknown 不算，防登录用户误落 -1 桶）。
+    /// 发布走本地桶，不弹登录；与只留本机开关正交。
+    var isGuestLocalPublish: Bool {
+        !isEditMode && !SessionManager.shared.isLoggedIn && !SessionManager.shared.authUnknown
+    }
+    /// 本地发布媒体门豁免：只留本机／游客本地篇编辑／游客
+    /// 新建本地发布时，失败的只是预上传、本地字节在，失败图
+    /// 与视频上传中／失败门不拦（实况丢失门不豁免，另行守）。
+    var isLocalPublishMediaExempt: Bool {
+        composerDeviceOnly || isGuestLocalEdit || isGuestLocalPublish
+    }
     /// 用户是否亲手拨过本篇的只留本机开关——setupEditContent 二次调用时不
     /// 再用条目值覆盖用户选择（见 applyDeviceOnlySwitch）。
     var didUserToggleDeviceOnly: Bool = false
@@ -756,6 +768,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             }
         }
         guard let req = draftClientReq else { return nil }
+        // 快照账号归一（片1）：游客 origin=nil、accountId=-1
+        // 显式、localBucket=true；登录态原样。发布中心 origin
+        // 校验与 succeed 的 onPublished 守卫因此不误拦游客。
+        let identity = BearyGuestPublishPolicy.snapshotIdentity(
+            isLoggedIn: SessionManager.shared.isLoggedIn,
+            currentAccountId: currentAccountIdForPublish())
         return PublishSnapshot(
             content: trimmed,
             weather: selectedWeather,
@@ -777,9 +795,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             //（草稿创建时取一次，之后编辑/发布都不改；无记录的旧草稿回落发布时设备时区）。
             tzName: draftTimeZoneName ?? TimeZone.current.identifier,
             clientReq: req,
-            originAccountId: currentAccountIdForPublish(),
+            originAccountId: identity.originAccountId,
             draftId: currentDraftId,
-            accountId: currentAccountIdForPublish(),
+            accountId: identity.accountId,
             imageLocalFiles: imageItems.compactMap { $0.localFile },
             images: imageItems.map { BearyPublishImage(localFile: $0.localFile, serverKey: $0.key, liveVideoKey: $0.liveVideoKey, liveVideoFile: $0.liveVideoFile, liveVideoData: $0.liveVideoData, uploadMode: $0.uploadMode, originalFile: $0.originalFile) },
             // 视频日记：点按时刻已上传完的视频才进快照（上传中／失败已被
@@ -788,6 +806,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             videoLocalFiles: videoLocalFiles(),
             attachments: attachmentItems,
             deviceOnly: composerDeviceOnly,
+            localBucket: identity.localBucket,
             videoDuration: videoItem?.duration)
     }
     var didAutoFocus = false
@@ -1651,6 +1670,9 @@ extension BearyComposerViewController {
     /// 开关再关回去：有本地文件、无 key、未失败的项恢复预上传（与
     /// resumePendingUploads 同款筛选＋读图方式；新草稿也恢复）。
     func resumeUploadsForDeviceOnlyOff() {
+        // 游客关只留本机开关不恢复预上传（无会话必失败标
+        // 失败态）；登录后打开草稿走续传路再传。
+        guard SessionManager.shared.isLoggedIn else { return }
         for item in imageItems where item.key == nil && !item.uploading && !item.failed && !item.liveVideoMissing {
             if item.uploadMode == nil { continue }
             guard let name = item.localFile else { continue }
