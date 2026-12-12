@@ -44,6 +44,12 @@ enum BearyButtonStyle: Equatable {
     case secondaryOutline(BearyButtonSize)
     case destructiveOutline(BearyButtonSize)
     case iconCircleClose
+    /// large 主钮档（审查批3条58/61）：欢迎邮箱钮／引导主钮现行 56 高
+    /// ink 底 bg 字（与 primaryPill(.ink) 的 surface2 底不同，单列一档保现值）。
+    case heroInk
+    /// large 次钮档（审查批3条58）：欢迎 Google／Passkey 小胶囊现行 52 高
+    /// surface2 底 ink 字。Apple 官方钮守品牌规范，不走本档。
+    case heroSurface
 
     /// 调用方下高约束时取本值；关闭钮取 40（视觉），热区由父类扩到 44。
     var height: CGFloat {
@@ -56,6 +62,10 @@ enum BearyButtonStyle: Equatable {
             return size == .regular ? 44 : 36
         case .iconCircleClose:
             return 40
+        case .heroInk:
+            return 56
+        case .heroSurface:
+            return 52
         }
     }
 
@@ -69,6 +79,8 @@ enum BearyButtonStyle: Equatable {
             return BearyCorners.single
         case .iconCircleClose:
             return 20
+        case .heroInk, .heroSurface:
+            return BearyCorners.single
         }
     }
 
@@ -92,6 +104,8 @@ enum BearyButtonStyle: Equatable {
             return BearyDynamicType.buttonFont()
         case .iconCircleClose:
             return BearyDynamicType.smallBodyFont()
+        case .heroInk, .heroSurface:
+            return BearyDynamicType.buttonFont()
         }
     }
 }
@@ -288,6 +302,17 @@ class BearyButton: BearyHit44Button {
             tintColor = BearyColors.destructiveText
             layer.borderWidth = 1
             layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.destructiveText, 0.45)
+        case .heroInk:
+            layer.borderWidth = 0
+            backgroundColor = BearyColors.ink
+            setTitleColor(BearyColors.bg, for: .normal)
+            setTitleColor(BearyColors.bg, for: .highlighted)
+            tintColor = BearyColors.bg
+        case .heroSurface:
+            layer.borderWidth = 0
+            backgroundColor = BearyColors.surface2
+            setTitleColor(BearyColors.ink, for: .normal)
+            tintColor = BearyColors.ink
         case .iconCircleClose:
             backgroundColor = BearyColors.surface2
             tintColor = BearyColors.ink
@@ -330,7 +355,7 @@ class BearyButton: BearyHit44Button {
             layer.bearyDynamicBorderColor = BearyColors.line
         case .destructiveOutline:
             layer.bearyDynamicBorderColor = BearyColors.alpha(BearyColors.destructiveText, 0.45)
-        case .primaryPill, .iconCircleClose:
+        case .primaryPill, .iconCircleClose, .heroInk, .heroSurface:
             break
         }
     }
@@ -460,5 +485,93 @@ enum BearyNavRow {
         }
         NSLayoutConstraint.activate(constraints)
         return button
+    }
+}
+
+
+// ===== pill 分段器（审查批3条62：Plus 三档手工分段抽共用件）=====
+// 现行 Plus 几何原样：容器 surface1／圆角 single／高 52，内栈四边 xs、
+// spacing xs、等宽；选中 bg pill＋阴影（黑 0.08／offset 1／radius 4）＋ink 字，
+// 未选中透明底＋gray 字；标题 smallSemibold。反馈页系统分段器与本件视觉
+// 不同（高 36、系统选中态），统一属可见改动、待预览，反馈页本批只换
+// BearyHit44SegmentedControl 扩热区。点按只回调 onSelect、不自改选中态：
+// 购买在途等守卫由调用方裁决后回写 selectedIndex，守卫语义不变。
+final class BearyPillSegmentedControl: UIView {
+
+    /// 当前选中下标；调用方回写时刷新选中态。
+    var selectedIndex: Int {
+        didSet { applySelection() }
+    }
+
+    /// 点按回调（下标）；本件不预先改选中态。
+    var onSelect: ((Int) -> Void)?
+
+    private var segmentButtons: [UIButton] = []
+
+    init(titles: [String], selectedIndex: Int) {
+        self.selectedIndex = selectedIndex
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = BearyColors.surface1
+        layer.cornerRadius = BearyCorners.single
+        let stack = UIStackView()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .horizontal
+        stack.spacing = BearySpace.xs
+        stack.alignment = .fill
+        stack.distribution = .fillEqually
+        for (index, title) in titles.enumerated() {
+            let button = UIButton(type: .custom)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.setTitle(title, for: .normal)
+            button.titleLabel?.font = BearyDynamicType.smallSemiboldFont()
+            button.titleLabel?.adjustsFontForContentSizeCategory = true
+            // polish-p3-13: concentric r = R - inset (12 - 4).
+            button.layer.cornerRadius = BearyCorners.single - BearySpace.xs
+            button.tag = index
+            button.addTarget(self, action: #selector(segmentTapped(_:)), for: .touchUpInside)
+            button.bearyAddPressFeedback()
+            segmentButtons.append(button)
+            stack.addArrangedSubview(button)
+        }
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 52),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.xs),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.xs),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.xs),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.xs),
+        ])
+        applySelection()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// 整组禁用／启用（购买在途切档守卫的视觉侧，调用方 applyBusyState 驱动）。
+    func setButtonsEnabled(_ enabled: Bool) {
+        for button in segmentButtons { button.isEnabled = enabled }
+    }
+
+    @objc private func segmentTapped(_ sender: UIButton) {
+        onSelect?(sender.tag)
+    }
+
+    private func applySelection() {
+        for (index, button) in segmentButtons.enumerated() {
+            let selected = index == selectedIndex
+            button.backgroundColor = selected ? BearyColors.bg : .clear
+            button.setTitleColor(selected ? BearyColors.ink : BearyColors.gray, for: .normal)
+            button.accessibilityTraits = selected ? [.button, .selected] : .button
+            if selected {
+                button.layer.shadowColor = UIColor.black.cgColor
+                button.layer.shadowOpacity = 0.08
+                button.layer.shadowOffset = CGSize(width: 0, height: 1)
+                button.layer.shadowRadius = 4
+            } else {
+                button.layer.shadowOpacity = 0
+            }
+        }
     }
 }

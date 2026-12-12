@@ -38,8 +38,8 @@ final class BearyPlusPageViewController: UIViewController {
 
     /// 价格卡皇冠图（解锁动效锚点）。
     private weak var priceCrownImageView: UIImageView?
-    /// 三档切换按钮（选中态刷新用）。
-    private var segmentButtons: [BearyPlusProduct: UIButton] = [:]
+    /// 三档切换共用件（审查批3条62；选中态由 selectPlan 回写）。
+    private weak var segmentControl: BearyPillSegmentedControl?
     /// 购买成功后藏起三档切换；价格卡留着，显示已购档位。
     private weak var segmentWrap: UIView?
     /// 价格卡各行（商品拉到后刷新用）。
@@ -305,43 +305,23 @@ final class BearyPlusPageViewController: UIViewController {
         guard !isPlusValue else { return }
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
-        let container = UIView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.backgroundColor = BearyColors.surface1
-        container.layer.cornerRadius = BearyCorners.single
-        let stack = UIStackView()
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .horizontal
-        stack.spacing = BearySpace.xs
-        stack.alignment = .fill
-        stack.distribution = .fillEqually
-        for plan in BearyPlusProduct.allCases {
-            let button = UIButton(type: .custom)
-            button.translatesAutoresizingMaskIntoConstraints = false
-            button.setTitle(NSLocalizedString(planNameKey(plan), comment: ""), for: .normal)
-            button.titleLabel?.font = BearyDynamicType.smallSemiboldFont()
-            button.titleLabel?.adjustsFontForContentSizeCategory = true
-            // polish-p3-13: concentric r = R - inset (12 - 4).
-            button.layer.cornerRadius = BearyCorners.single - BearySpace.xs
-            button.addTarget(self, action: #selector(segmentTapped(_:)), for: .touchUpInside)
-            button.bearyAddPressFeedback()
-            segmentButtons[plan] = button
-            stack.addArrangedSubview(button)
+        let plans = BearyPlusProduct.allCases
+        let control = BearyPillSegmentedControl(
+            titles: plans.map { NSLocalizedString(planNameKey($0), comment: "") },
+            selectedIndex: plans.firstIndex(of: selectedPlan) ?? 0
+        )
+        control.onSelect = { [weak self] index in
+            guard let self = self, plans.indices.contains(index) else { return }
+            self.segmentTapped(plan: plans[index])
         }
-        container.addSubview(stack)
-        wrap.addSubview(container)
+        segmentControl = control
+        wrap.addSubview(control)
         NSLayoutConstraint.activate([
-            container.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxxl),
-            container.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
-            container.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
-            container.heightAnchor.constraint(equalToConstant: 52),
-            container.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: BearySpace.xs),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: BearySpace.xs),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -BearySpace.xs),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -BearySpace.xs),
+            control.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxxl),
+            control.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
+            control.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
+            control.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
         ])
-        applySegmentSelection()
         segmentWrap = wrap
         contentStack.addArrangedSubview(wrap)
     }
@@ -354,9 +334,8 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
-    @objc private func segmentTapped(_ sender: UIButton) {
+    private func segmentTapped(plan: BearyPlusProduct) {
         guard !isPurchasing, !isRestoring else { return }
-        guard let plan = segmentButtons.first(where: { $0.value == sender })?.key else { return }
         selectPlan(plan)
     }
 
@@ -364,29 +343,12 @@ final class BearyPlusPageViewController: UIViewController {
         guard plan != selectedPlan else { return }
         selectedPlan = plan
         UISelectionFeedbackGenerator().selectionChanged()
-        applySegmentSelection()
+        if let index = BearyPlusProduct.allCases.firstIndex(of: plan) {
+            segmentControl?.selectedIndex = index
+        }
         updatePriceCard()
         updateCTA()
         updateRenewNote()
-    }
-
-    /// 选中档白 pill＋阴影＋墨字，其余档透明底＋灰字。
-    private func applySegmentSelection() {
-        for plan in BearyPlusProduct.allCases {
-            guard let button = segmentButtons[plan] else { continue }
-            let selected = plan == selectedPlan
-            button.backgroundColor = selected ? BearyColors.bg : .clear
-            button.setTitleColor(selected ? BearyColors.ink : BearyColors.gray, for: .normal)
-            button.accessibilityTraits = selected ? [.button, .selected] : .button
-            if selected {
-                button.layer.shadowColor = UIColor.black.cgColor
-                button.layer.shadowOpacity = 0.08
-                button.layer.shadowOffset = CGSize(width: 0, height: 1)
-                button.layer.shadowRadius = 4
-            } else {
-                button.layer.shadowOpacity = 0
-            }
-        }
     }
 
     // MARK: - 价格卡
@@ -836,27 +798,9 @@ final class BearyPlusPageViewController: UIViewController {
         return rowWrap
     }
 
-    /// 可点行（设置页 makeSettingsTappableRow 同款）：内容视图＋覆盖整行的
-    /// 透明按钮，行级按压反馈挂在外层。
+    /// 可点行（审查批3条47：走 BearySettingsUI 共享工厂，rowGesture 按压档保现行）。
     private func tappableRow(content: UIView, button: UIButton) -> UIView {
-        let wrap = UIView()
-        wrap.translatesAutoresizingMaskIntoConstraints = false
-        content.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(content)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addSubview(button)
-        wrap.bearyAddRowPressFeedback()
-        NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: wrap.topAnchor),
-            content.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
-            content.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-            button.topAnchor.constraint(equalTo: wrap.topAnchor),
-            button.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-            button.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
-            button.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-        ])
-        return wrap
+        BearySettingsUI.makeTappableRow(content: content, button: button, pressStyle: .rowGesture)
     }
 
     @objc private func benefitsEntryTapped() {
@@ -1009,7 +953,7 @@ final class BearyPlusPageViewController: UIViewController {
         topRestoreButton?.isEnabled = !busy
         closeButton?.alpha = busy ? 0.6 : 1
         closeButton?.isEnabled = !busy
-        for button in segmentButtons.values { button.isEnabled = !busy }
+        segmentControl?.setButtonsEnabled(!busy)
         isModalInPresentation = busy
     }
 

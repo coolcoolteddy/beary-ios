@@ -56,14 +56,9 @@ final class BearyFAQViewController: BearySettingsSubpageViewController {
         let itemStack = UIStackView(arrangedSubviews: [questionRow, answerLabel])
         itemStack.axis = .vertical
         itemStack.spacing = BearySpace.sm
-        let button = UIButton(type: .system)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.backgroundColor = .clear
+        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: questionLabel.text, accessibilityValue: NSLocalizedString("settings.faq.collapsed", comment: "FAQ: collapsed"), target: self, action: #selector(itemTapped(_:)))
         button.tag = index
-        button.addTarget(self, action: #selector(itemTapped(_:)), for: .touchUpInside)
         let row = bearySettingsTappableRow(content: itemStack, button: button)
-        button.accessibilityLabel = questionLabel.text
-        button.accessibilityValue = NSLocalizedString("settings.faq.collapsed", comment: "FAQ: collapsed")
         return row
     }
 

@@ -99,6 +99,15 @@ enum BearySettingsUI {
             ])
             stack.addArrangedSubview(titleWrap)
         }
+        let grouped = appendGroupRows(to: stack, rows: rows, repinCoverButtons: repinCoverButtons)
+        return (card, grouped.wrappers, grouped.separators)
+    }
+
+    /// 分组卡行列搭建（makeGroupCard 与披露卡体共用，审查批3条49）：
+    /// 行间 0.5 分隔、行 wrap 内边距 14／16、覆盖钮按需重钉 wrap 四边。
+    /// 逐行数值与原 makeGroupCard 内联实现一致，只抽共用、不改视觉。
+    @discardableResult
+    static func appendGroupRows(to stack: UIStackView, rows: [UIView], repinCoverButtons: Bool) -> (wrappers: [UIView], separators: [UIView]) {
         var wrappers: [UIView] = []
         var separators: [UIView] = []
         for (index, row) in rows.enumerated() {
@@ -152,38 +161,349 @@ enum BearySettingsUI {
             stack.addArrangedSubview(wrap)
             wrappers.append(wrap)
         }
-        return (card, wrappers, separators)
+        return (wrappers, separators)
     }
 
     // MARK: - 开关行
 
-    /// 开关行（标题 15 + 说明 12 灰 + UISwitch；纵向栈 spacing 2、
-    /// 横向栈 spacing 12、居中对齐）。音效行与诊断日志行同形共用。
-    /// 返回行与开关：开关只在需要后续读写时取 `.toggle`，两处现行调用只取 `.row`。
-    static func makeSwitchRow(title: String, detail: String, isOn: Bool, target: Any?, action: Selector) -> (row: UIStackView, toggle: UISwitch) {
+    /// 开关行（审查批3条48：主页 makeSwitchRow／子页 bearySettingsSwitchContent／
+    /// 音效行／生物锁行四处合一）。标题 15 + 说明 12 灰 + UISwitch；纵向栈
+    /// spacing 2、横向栈 spacing md、居中对齐，各现行数值不变。
+    /// - detail: nil 时不建说明标签（子页／生物锁可用态现行）；传字符串（含空串）
+    ///   建标签，与旧 makeSwitchRow 非可选口径一致。
+    /// - iconName: 非 nil 时走主页音效行形态（图标＋标题＋spacer＋开关，detail 应为 nil）。
+    /// - lineBreakMode: 主页／生物锁标签走 makeLabel 的 byCharWrapping（默认）；
+    ///   子页原手工标签为默认断行，传 .byTruncatingTail 保现行。
+    static func makeSwitchRow(title: String, detail: String?, isOn: Bool, isEnabled: Bool = true, iconName: String? = nil, titleLines: Int = 0, lineBreakMode: NSLineBreakMode = .byCharWrapping, target: Any?, action: Selector) -> (row: UIStackView, toggle: UISwitch) {
         let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         titleLabel.text = title
-        titleLabel.numberOfLines = 0 // P1-7：开关行正文标题多行
-        let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-        detailLabel.text = detail
-        let textStack = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
-        textStack.axis = .vertical
-        textStack.spacing = 2 // beary-lint: allow
-        textStack.alignment = .fill
+        titleLabel.numberOfLines = titleLines // P1-7：开关行正文标题多行（生物锁现行单行传 1）
+        titleLabel.lineBreakMode = lineBreakMode
+        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         let toggle = UISwitch()
         // polish-p3-1：开关工厂内绑标题，调用方丢弃 toggle 时读屏也报得出是哪个开关。
         toggle.accessibilityLabel = title
         toggle.isOn = isOn
+        toggle.isEnabled = isEnabled
         toggle.setContentHuggingPriority(.required, for: .horizontal)
         toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
         if let target = target {
             toggle.addTarget(target, action: action, for: .valueChanged)
         }
-        let row = UIStackView(arrangedSubviews: [textStack, toggle])
+        let parts: [UIView]
+        if let iconName = iconName {
+            parts = [makeRowIcon(iconName), titleLabel, makeRowSpacer(), toggle]
+        } else {
+            var textParts: [UIView] = [titleLabel]
+            if let detail = detail {
+                let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+                detailLabel.text = detail
+                detailLabel.lineBreakMode = lineBreakMode
+                textParts.append(detailLabel)
+            }
+            let textStack = UIStackView(arrangedSubviews: textParts)
+            textStack.axis = .vertical
+            textStack.spacing = 2 // beary-lint: allow
+            textStack.alignment = .fill
+            parts = [textStack, toggle]
+        }
+        let row = UIStackView(arrangedSubviews: parts)
         row.translatesAutoresizingMaskIntoConstraints = false
         row.axis = .horizontal
         row.spacing = BearySpace.md
         row.alignment = .center
         return (row, toggle)
+    }
+
+    // MARK: - 行小件（审查批3条47/50/51：主页／子页／Plus 三套收一份）
+
+    /// 行按压口径两档并存、数值各保现行（统一到一档属可见改动，待预览）：
+    /// rowGesture＝主页／Plus 的 bearyAddRowPressFeedback（alpha 0.9）；
+    /// buttonAlpha＝子页的 BearySettingsRowPressTarget（alpha 0.55）。
+    enum RowPressStyle {
+        case rowGesture
+        case buttonAlpha
+    }
+
+    static func makeRowChevron() -> UIImageView {
+        let chevron = UIImageView(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+        chevron.tintColor = BearyColors.gray
+        chevron.contentMode = .scaleAspectFit
+        NSLayoutConstraint.activate([
+            chevron.widthAnchor.constraint(equalToConstant: 16),
+            chevron.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        return chevron
+    }
+
+    static func makeRowSpacer() -> UIView {
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
+        return spacer
+    }
+
+    /// 行图标容器（主页 makeRowIcon 原样收口：36 圆角 single、bg 底、内 18 灰图标）。
+    static func makeRowIcon(_ iconName: String) -> UIView {
+        let container = UIView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.backgroundColor = BearyColors.bg
+        container.layer.cornerRadius = BearyCorners.single
+        container.clipsToBounds = true
+        let imageViewValue = UIImageView()
+        imageViewValue.translatesAutoresizingMaskIntoConstraints = false
+        imageViewValue.image = BearyIconImages.image(named: iconName, pointSize: 18)
+        imageViewValue.tintColor = BearyColors.gray
+        imageViewValue.contentMode = .scaleAspectFit
+        container.addSubview(imageViewValue)
+        NSLayoutConstraint.activate([
+            container.widthAnchor.constraint(equalToConstant: 36),
+            container.heightAnchor.constraint(equalToConstant: 36),
+            imageViewValue.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            imageViewValue.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            imageViewValue.widthAnchor.constraint(equalToConstant: 18),
+            imageViewValue.heightAnchor.constraint(equalToConstant: 18),
+        ])
+        return container
+    }
+
+    /// 整行覆盖钮（条51：建钮＋读屏名／值＋动作四行样板收口）。
+    static func makeCoverButton(accessibilityLabel: String?, accessibilityValue: String? = nil, target: Any?, action: Selector) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.accessibilityLabel = accessibilityLabel
+        button.accessibilityValue = accessibilityValue
+        button.addTarget(target, action: action, for: .touchUpInside)
+        return button
+    }
+
+    /// 可点行包容器：内容＋全幅透明覆盖钮，按压口径由 pressStyle 选现行档。
+    static func makeTappableRow(content: UIView, button: UIButton, pressStyle: RowPressStyle) -> UIView {
+        let wrap = UIView()
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(content)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(button)
+        switch pressStyle {
+        case .rowGesture:
+            wrap.bearyAddRowPressFeedback()
+        case .buttonAlpha:
+            button.addTarget(BearySettingsRowPressTarget.shared, action: #selector(BearySettingsRowPressTarget.pressDown(_:)), for: .touchDown)
+            button.addTarget(BearySettingsRowPressTarget.shared, action: #selector(BearySettingsRowPressTarget.pressUp(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        }
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: wrap.topAnchor),
+            content.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+            button.topAnchor.constraint(equalTo: wrap.topAnchor),
+            button.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+            button.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+        ])
+        return wrap
+    }
+
+    /// 可点行一行版（条51）：覆盖钮由工厂建，调用方只给内容与读屏名／动作。
+    /// 钮不外露——需持有钮刷读屏值／禁用态的调用方走 makeCoverButton 版。
+    static func makeTappableRow(content: UIView, accessibilityLabel: String?, accessibilityValue: String? = nil, target: Any?, action: Selector, pressStyle: RowPressStyle) -> UIView {
+        makeTappableRow(
+            content: content,
+            button: makeCoverButton(accessibilityLabel: accessibilityLabel, accessibilityValue: accessibilityValue, target: target, action: action),
+            pressStyle: pressStyle
+        )
+    }
+
+    /// 导航行内容（条50：主页带图标行与子页无图标行合一）。
+    /// 两套现行差异以参数保留、不改视觉：主页 detailLabel 由调用方持有刷新、
+    /// spacer 只在箭头前、标签走 makeLabel 的 byCharWrapping；子页 detail 为
+    /// 字符串、spacer 在 detail 前、标签默认断行（传 .byTruncatingTail）。
+    static func makeNavContent(title: String, detailLabel: UILabel? = nil, iconName: String? = nil, showChevron: Bool = true, spacerBeforeDetail: Bool = false, lineBreakMode: NSLineBreakMode = .byCharWrapping) -> UIStackView {
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        titleLabel.text = title
+        titleLabel.numberOfLines = 0
+        titleLabel.lineBreakMode = lineBreakMode
+        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        if let detailLabel = detailLabel {
+            detailLabel.numberOfLines = 0
+            detailLabel.textAlignment = .right
+        }
+        var parts: [UIView] = []
+        if let iconName = iconName {
+            parts.append(makeRowIcon(iconName))
+        }
+        parts.append(titleLabel)
+        if spacerBeforeDetail {
+            parts.append(makeRowSpacer())
+            if let detailLabel = detailLabel {
+                parts.append(detailLabel)
+            }
+        } else {
+            if let detailLabel = detailLabel {
+                parts.append(detailLabel)
+            }
+            if showChevron {
+                parts.append(makeRowSpacer())
+            }
+        }
+        if showChevron {
+            parts.append(makeRowChevron())
+        }
+        let row = UIStackView(arrangedSubviews: parts)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .center
+        return row
+    }
+
+    /// 导航行内容（子页字符串版）：detail 非 nil 才建行尾标签。
+    static func makeNavContent(title: String, detail: String?) -> UIStackView {
+        var detailLabel: UILabel?
+        if let detail = detail {
+            let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
+            label.lineBreakMode = .byTruncatingTail
+            label.text = detail
+            detailLabel = label
+        }
+        return makeNavContent(title: title, detailLabel: detailLabel, spacerBeforeDetail: true, lineBreakMode: .byTruncatingTail)
+    }
+
+    /// 导航行内容（标题区为自建视图版，如安全页登录设备行标题＋说明竖栈）。
+    static func makeNavContent(titleView: UIView) -> UIStackView {
+        let row = UIStackView(arrangedSubviews: [titleView, makeRowSpacer(), makeRowChevron()])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .center
+        return row
+    }
+
+    /// 选项行内容（标题＋选中打勾，子页原样收口）。
+    static func makeOptionContent(title: String, isSelected: Bool) -> UIStackView {
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.numberOfLines = 0
+        titleLabel.text = title
+        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        var parts: [UIView] = [titleLabel, makeRowSpacer()]
+        if isSelected {
+            let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 18))
+            check.translatesAutoresizingMaskIntoConstraints = false
+            check.tintColor = BearyColors.ink
+            check.contentMode = .scaleAspectFit
+            NSLayoutConstraint.activate([
+                check.widthAnchor.constraint(equalToConstant: 18),
+                check.heightAnchor.constraint(equalToConstant: 18),
+            ])
+            parts.append(check)
+        }
+        let stack = UIStackView(arrangedSubviews: parts)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .horizontal
+        stack.spacing = BearySpace.md
+        stack.alignment = .center
+        return stack
+    }
+
+    // MARK: - 状态 pill／图例／尺寸行（审查批3条54，原样收口）
+
+    /// 状态 pill（设备行现行几何：statusPillFont、1pt 同色边、圆角 8、内边距 1／8）。
+    /// 圆角 8 不在 token 内，改 token 属可见改动、待预览，此处保现值。
+    static func makeStatusPill(text: String, color: UIColor) -> UIView {
+        let pillLabel = makeLabel(font: BearyDynamicType.statusPillFont(), color: color)
+        pillLabel.text = text
+        let pill = UIView()
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        pill.layer.borderWidth = 1
+        pill.layer.bearyDynamicBorderColor = color
+        pill.layer.cornerRadius = 8
+        pill.clipsToBounds = true
+        pill.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        pillLabel.translatesAutoresizingMaskIntoConstraints = false
+        pill.addSubview(pillLabel)
+        NSLayoutConstraint.activate([
+            pillLabel.topAnchor.constraint(equalTo: pill.topAnchor, constant: 1),
+            pillLabel.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: BearySpace.sm),
+            pillLabel.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -BearySpace.sm),
+            pillLabel.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -1),
+        ])
+        return pill
+    }
+
+    /// 图例行（色点＋名＋右对齐大小，存储页现行几何原样）。
+    static func makeLegendRow(title: String, color: UIColor, sizeText: String) -> UIView {
+        let dot = UIView()
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        dot.backgroundColor = color
+        dot.layer.cornerRadius = 4 // beary-lint: allow（8pt 色点的半高圆，现行值）
+        NSLayoutConstraint.activate([
+            dot.widthAnchor.constraint(equalToConstant: 8),
+            dot.heightAnchor.constraint(equalToConstant: 8),
+        ])
+        let label = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+        label.text = title
+        label.lineBreakMode = .byWordWrapping
+        let sizeLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+        sizeLabel.text = sizeText
+        sizeLabel.textAlignment = .right
+        sizeLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        sizeLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [dot, label, sizeLabel])
+        row.axis = .horizontal
+        row.spacing = BearySpace.sm
+        row.alignment = .center
+        return row
+    }
+
+    /// 尺寸行（标题＋右对齐大小，存储页现行几何原样）。
+    static func makeValueRow(title: String, sizeText: String) -> UIView {
+        let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        titleLabel.text = title
+        titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        let sizeLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0)
+        sizeLabel.text = sizeText
+        sizeLabel.textAlignment = .right
+        let row = UIStackView(arrangedSubviews: [titleLabel, sizeLabel])
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .center
+        return row
+    }
+
+    // MARK: - 复制行（审查批3条56，MCP 两处逐字重复收口）
+
+    /// 文本＋复制钮行（MCP 接口地址／新 key 现行几何原样）。
+    static func makeCopyRow(text: String, target: Any?, action: Selector) -> UIStackView {
+        let label = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
+        label.text = text
+        let copyButton = BearyHit44Button(type: .system)
+        copyButton.setTitle(NSLocalizedString("common.copy", comment: ""), for: .normal)
+        copyButton.setTitleColor(BearyColors.ink, for: .normal)
+        copyButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        copyButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        copyButton.accessibilityLabel = NSLocalizedString("common.copy", comment: "")
+        copyButton.addTarget(target, action: action, for: .touchUpInside)
+        let row = UIStackView(arrangedSubviews: [label, makeRowSpacer(), copyButton])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .center
+        return row
+    }
+
+}
+
+/// 子页行按压视觉反馈（审查批3条47 自 BearySettingsSubpages2 迁入共享工厂旁）：
+/// 只降透明度到 0.55，与主页 rowGesture 的 0.9 是两档现行值，统一待预览。
+/// 两段时长与全站按压口径一致：按下 0.1s、抬手 0.18s（BearyMotion.micro）。
+final class BearySettingsRowPressTarget: NSObject {
+    static let shared = BearySettingsRowPressTarget()
+    @objc func pressDown(_ sender: UIButton) {
+        UIView.animate(withDuration: 0.1) { sender.superview?.alpha = 0.55 } // beary-lint: allow
+    }
+    @objc func pressUp(_ sender: UIButton) {
+        UIView.animate(withDuration: BearyMotion.micro) { sender.superview?.alpha = 1 }
     }
 }
