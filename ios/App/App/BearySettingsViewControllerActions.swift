@@ -33,7 +33,7 @@ extension BearySettingsViewController {
     /// 后台 POST 的成败不改本地结论、不弹提示。
     @objc func logoutButtonTapped() {
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.logout_confirm_title", comment: ""), message: NSLocalizedString("settings.logout_confirm_message", comment: ""), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.logout_confirm_title", comment: ""), style: .destructive) { [weak self] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.logout_confirm_title", comment: ""), style: .default) { [weak self] in
                 guard let self = self else { return }
                 // 第七轮审计 03：登出回包账号绑定——发起时捕获账号 ID＋authEpoch，
                 // 回包先校验；已切号时只定向清发起账号，不碰当前号、不清 cookie、

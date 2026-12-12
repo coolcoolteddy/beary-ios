@@ -123,7 +123,8 @@ extension BearySettingsViewController {
         loadingView.isHidden = false
         failureStateView.isHidden = true
         loginWrap.isHidden = true
-        accountSecurityWrap.isHidden = true
+        // Privacy/security rows are local-only; keep them usable while /me loads.
+        accountSecurityWrap.isHidden = false
         plusWrap.isHidden = true
         accountActionWrap.isHidden = true
         BearyAPI.shared.fetchMe { [weak self] result in
