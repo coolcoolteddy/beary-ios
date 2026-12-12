@@ -59,6 +59,8 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let inputField = UITextField()
+    /// 输入框容器：键盘顶升后把整框滚入滚动视口（只存引用，布局仍在 viewDidLoad）。
+    private var fieldContainer: BearyInputContainer?
     private let buttonStack = UIStackView()
 
     init(title: String, message: String, placeholder: String, initialText: String?, onConfirm: @escaping (String) -> Void, onClear: (() -> Void)? = nil) {
@@ -118,6 +120,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         inputField.delegate = self
         let fieldContainer = BearyInputContainer(content: inputField)
         fieldContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
+        self.fieldContainer = fieldContainer
         scrollContentView.addSubview(fieldContainer)
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
@@ -181,6 +184,15 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
                 lift = 0
             }
             self.buttonStackBottomConstraint?.constant = -16 - lift
+            // 顶升只抬按钮组会把滚动视口压矮，输入框在内容底部可能被裁出
+            // 视口：落位后把输入框整框滚入可见区（回调在键盘动画块内，
+            // 先 layoutIfNeeded 让新视口生效，滚动随键盘动画一起走）。
+            guard keyboardTop != nil, let fieldContainer = self.fieldContainer else { return }
+            self.view.layoutIfNeeded()
+            var fieldRect = fieldContainer.convert(fieldContainer.bounds, to: self.scrollContentView)
+            fieldRect.origin.x += self.scrollContentView.frame.minX
+            fieldRect.origin.y += self.scrollContentView.frame.minY
+            self.scrollView.scrollRectToVisible(fieldRect.insetBy(dx: 0, dy: -BearySpace.md), animated: false)
         }
     }
 

@@ -96,8 +96,18 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
         if tableView.backgroundView != nil {
             listHeight = max(listHeight, 220)
         }
+        // 状态行按实际可用宽（左右各 BearySpace.lg）拟合：compressedSize
+        // 不传宽，文案换行时量出的高与实际排版对不上。
+        let statusWidth = max(0, view.bounds.width - BearySpace.lg * 2)
+        let statusHeight = statusWidth > 0
+            ? statusStackView.systemLayoutSizeFitting(
+                CGSize(width: statusWidth, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+            : statusStackView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height
         let contentHeight = BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + 16
-            + statusStackView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height
+            + statusHeight
             + BearySpace.sm
             + listHeight
             + BearySheetChrome.listBottomPadding
@@ -108,6 +118,10 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
         // 尺寸不变时不碰，断掉布局↔detent 反馈环；0.5pt 容差防浮点噪声抖动。
         if abs(newSize.height - preferredContentSize.height) > 0.5 || newSize.width != preferredContentSize.width {
             preferredContentSize = newSize
+            // 布局驱动的尺寸变化（首帧 contentSize 落定、状态行换行）也要
+            // 刷新 detent，只赋值不刷新 sheet 高度不会跟；尺寸不变时不进
+            // 这里，布局与 detent 的反馈环仍断着。
+            BearySystemSheet.refreshDetentsIfNeeded(for: self)
         }
     }
 }

@@ -183,11 +183,11 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stackView.topAnchor.constraint(equalTo: scrollView.topAnchor, constant: BearySpace.lg),
-            stackView.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -BearySpace.xl),
-            stackView.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: BearySpace.xl),
-            stackView.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: -BearySpace.xl),
-            stackView.widthAnchor.constraint(equalTo: scrollView.widthAnchor, constant: -BearySpace.xl * 2),
+            stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySpace.lg),
+            stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -BearySpace.xl),
+            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: BearySpace.xl),
+            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -BearySpace.xl),
+            stackView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -BearySpace.xl * 2),
             nameField.heightAnchor.constraint(equalToConstant: 50),
             saveButton.heightAnchor.constraint(equalToConstant: BearyButtonStyle.primaryPill(.ink).height),
         ])
@@ -368,10 +368,10 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     @objc private func keyboardWillShow(_ note: Notification) {
         guard let value = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
         let frameInView = view.convert(value.cgRectValue, from: nil)
-        view.layoutIfNeeded()
-        let inputFrame = view.convert(nameField.bounds, from: nameField)
-        let overlapsInput = frameInView.isEmpty == false && frameInView.intersects(inputFrame)
-        let bottom = overlapsInput ? max(0, view.bounds.maxY - view.safeAreaInsets.bottom - frameInView.minY) : 0
+        // 键盘只要盖住 sheet 就垫满重叠高：内容钉 contentLayoutGuide 后
+        // contentSize 随内容长，垫了 inset 保存钮才能滚到键盘上方；
+        // 只在盖住输入框时垫、且少垫安全区那截，保存钮会被键盘压住够不到。
+        let bottom = frameInView.intersects(view.bounds) ? max(0, view.bounds.maxY - frameInView.minY) : 0
         let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? BearyMotion.normal
         let curveRaw = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
         UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, UIView.AnimationOptions(rawValue: curveRaw << 16)], animations: {
