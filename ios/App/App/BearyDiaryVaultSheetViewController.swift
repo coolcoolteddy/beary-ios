@@ -94,7 +94,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         contentStack.translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.text = NSLocalizedString("vault.sheet.title", comment: "")
-        titleLabel.font = BearyDynamicType.pageTitleFont()
+        BearySheetChrome.configureTitle(titleLabel)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
 

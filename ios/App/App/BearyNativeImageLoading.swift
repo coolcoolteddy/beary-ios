@@ -24,11 +24,18 @@ enum BearyTagChip {
         let chip = makeButton()
         chip.translatesAutoresizingMaskIntoConstraints = false
         chip.setTitle("#" + tag + titleSuffix, for: .normal)
+        // 可见改动 B 组：标签 chip 全站一副长相（surface2 底、灰字、
+        // 全圆、统一内边距），调用方传入的圆角/内边距不再各行其是。
+        _ = cornerRadius
+        _ = contentInsets
         chip.titleLabel?.font = BearyDynamicType.secondaryFont()
+        chip.titleLabel?.adjustsFontForContentSizeCategory = true
         chip.setTitleColor(BearyColors.gray, for: .normal)
-        chip.backgroundColor = .clear
-        chip.layer.cornerRadius = cornerRadius
-        chip.contentEdgeInsets = contentInsets
+        // 禁用态靠字色变淡区分，不整块降透明度（小字对比度保得住）。
+        chip.setTitleColor(BearyColors.alpha(BearyColors.gray, 0.5), for: .disabled)
+        chip.backgroundColor = BearyColors.surface2
+        chip.layer.cornerRadius = 999
+        chip.contentEdgeInsets = BearySpacing.chipInsets
         chip.addTarget(target, action: action, for: .touchUpInside)
         return chip
     }

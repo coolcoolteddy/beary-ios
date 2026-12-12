@@ -338,13 +338,11 @@ enum BearySheetChrome {
         view.layer.masksToBounds = true
     }
 
-    /// 审查批3-33：sheet 标题统一配置入口。字号档由调用方传入并保持现行
-    /// 两档（smallActionFont 15 bold／pageTitleFont 17 bold，定一档属可见
-    /// 改动、待预览后再收）；此处只统一墨色与跟随系统字号，行数／对齐／
-    /// 文案仍归各页。表情／心情页原手写 scaledFont(bold 15) 与
-    /// smallActionFont 等值，迁移后走语义入口。
-    static func configureTitle(_ label: UILabel, font: UIFont) {
-        label.font = font
+    /// sheet 标题定档（可见改动 B 组，2026-12-12 与 Muse 复核修订）：
+    /// 全站一档 17 semibold（headline 曲线缩放，不小于正文 17），墨色与
+    /// 跟随系统字号统一；行数／对齐／文案仍归各页。顶距统一 titleTopInset。
+    static func configureTitle(_ label: UILabel) {
+        label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .semibold), textStyle: .headline) // beary-lint: allow（sheet 标题定档 17 semibold，无现成语义入口）
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
     }

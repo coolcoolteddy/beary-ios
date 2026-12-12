@@ -39,7 +39,7 @@ final class BearyTopBar: UIView {
     ///   - height: 顶栏高，默认 44。
     ///   - backgroundColor: 栏底色，默认 bg；个人页传 .clear（吸顶条已接管背景）。
     ///   - onBack: 返回钮点按回调。
-    init(title: String? = nil, height: CGFloat = defaultHeight, backgroundColor: UIColor = BearyColors.bg, onBack: (() -> Void)? = nil) {
+    init(title: String? = nil, height: CGFloat = defaultHeight, backgroundColor: UIColor = BearyColors.bg, backLeadingInset: CGFloat = BearySpace.lg, titleTrailingInset: CGFloat = BearySpace.lg, adaptiveHeight: Bool = false, onBack: (() -> Void)? = nil) {
         self.barHeight = height
         self.onBack = onBack
         backButton = BearyGlassButton.navCircle(type: .system)
@@ -54,6 +54,8 @@ final class BearyTopBar: UIView {
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = adaptiveHeight ? 0 : 1
+        titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.text = title
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -61,16 +63,30 @@ final class BearyTopBar: UIView {
         addSubview(backButton)
         addSubview(titleLabel)
         backButton.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
+        if adaptiveHeight {
+            // 大字号长高：栏高下限 44、标题上下各留 6、封顶 88（五页手工
+            // 顶栏迁入前的同款口径）；常规字号仍是 44。
+            heightConstraint.isActive = false
+            let contentHeight = heightAnchor.constraint(equalTo: titleLabel.heightAnchor, constant: 12)
+            contentHeight.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                heightAnchor.constraint(greaterThanOrEqualToConstant: height),
+                contentHeight,
+                heightAnchor.constraint(lessThanOrEqualToConstant: 88),
+                titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 6),
+                titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -6),
+            ])
+        }
+        if !adaptiveHeight { heightConstraint.isActive = true }
         NSLayoutConstraint.activate([
-            heightConstraint,
-            backButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.lg),
+            backButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: backLeadingInset),
             backButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             backButton.widthAnchor.constraint(equalToConstant: 44),
             backButton.heightAnchor.constraint(equalToConstant: 44),
             titleLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: BearySpace.sm),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -BearySpace.lg),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -titleTrailingInset),
         ])
     }
 

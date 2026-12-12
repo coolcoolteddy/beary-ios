@@ -107,7 +107,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         ])
 
         let titleLabel = UILabel()
-        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.pageTitleFont())
+        BearySheetChrome.configureTitle(titleLabel)
         titleLabel.text = NSLocalizedString("template.picker.title", comment: "")
         let titleContainer = wrapLabel(titleLabel)
         contentStack.addArrangedSubview(titleContainer)

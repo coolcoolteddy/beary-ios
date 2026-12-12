@@ -127,7 +127,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         if hasTitle {
             titleLabel.translatesAutoresizingMaskIntoConstraints = false
             titleLabel.text = sheetTitle
-            BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
+            BearySheetChrome.configureTitle(titleLabel)
             titleLabel.numberOfLines = 0
             view.addSubview(titleLabel)
         }
@@ -256,7 +256,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
 
         // 顶距 30（抓手顶 10＋高 4＋间距 16）：标题在时标题贴此距，标题空时
         // 首行（说明／勾选行／按钮组）直接贴此距。
-        let topInset = BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 16
+        let topInset = BearySheetChrome.titleTopInset
         if hasTitle {
             NSLayoutConstraint.activate([
                 // 顶部留白与旧抓手区等高：系统抓手占顶区，标题位置不动；

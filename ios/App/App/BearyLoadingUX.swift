@@ -398,6 +398,95 @@ enum BearyLoadMorePrefetch {
 
 // MARK: - 加载更多脚部
 
+/// 三点加载（可见改动 B 组定版）：空态/加载/失败成套里的加载形，
+/// 状态视图、许愿墙、快照列表与信息流脚部共用一份；减动效时静止。
+final class BearyThreeDotsView: UIView {
+    private var dots: [UIView] = []
+    private var isAnimating = false
+    private var pendingShow: DispatchWorkItem?
+    init(color: UIColor = BearyColors.orange) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        isAccessibilityElement = false
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.spacing = 10 // beary-lint: allow（三点加载原规格，与脚部同值）
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        for _ in 0..<3 {
+            let dot = UIView()
+            dot.backgroundColor = color
+            dot.layer.cornerRadius = 4 // beary-lint: allow（8pt 圆点半高圆）
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                dot.widthAnchor.constraint(equalToConstant: 8),
+                dot.heightAnchor.constraint(equalToConstant: 8),
+            ])
+            dots.append(dot)
+            stack.addArrangedSubview(dot)
+        }
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            heightAnchor.constraint(equalToConstant: 8),
+        ])
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    deinit { NotificationCenter.default.removeObserver(self) }
+    func startAnimating() {
+        // 延迟约 300ms 才出现（2026-12-12 与 Muse 复核修订）：本地读盘
+        // 多在 300ms 内完成，立刻上三点只会闪一下。
+        pendingShow?.cancel()
+        isAnimating = true
+        isHidden = true
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isAnimating else { return }
+            self.isHidden = false
+            self.beginBounce()
+        }
+        pendingShow = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    }
+    private func beginBounce() {
+        guard BearyMotion.animated(true) else { return }
+        for (i, dot) in dots.enumerated() {
+            dot.layer.removeAnimation(forKey: "beary-dot-bounce")
+            let anim = CABasicAnimation(keyPath: "transform.translation.y")
+            anim.fromValue = 0
+            anim.toValue = -6
+            anim.duration = 0.45
+            anim.autoreverses = true
+            anim.repeatCount = .infinity
+            anim.beginTime = CACurrentMediaTime() + Double(i) * 0.15
+            dot.layer.add(anim, forKey: "beary-dot-bounce")
+        }
+    }
+    func stopAnimating() {
+        pendingShow?.cancel()
+        pendingShow = nil
+        isAnimating = false
+        isHidden = true
+        for dot in dots {
+            dot.layer.removeAnimation(forKey: "beary-dot-bounce")
+            dot.transform = .identity
+        }
+    }
+    @objc private func reduceMotionChanged() {
+        if UIAccessibility.isReduceMotionEnabled {
+            let wasAnimating = isAnimating
+            stopAnimating()
+            isAnimating = wasAnimating
+            isHidden = !wasAnimating
+        } else if isAnimating, window != nil {
+            startAnimating()
+        }
+    }
+}
+
 /// 信息流底部脚部：加载中 3 个跳动小圆点；到底显示“没有更多了”；
 /// 分页失败显示可点重试。调用方按状态显隐（hidden 时高 0）。
 final class BearyLoadMoreFooterView: UIView {

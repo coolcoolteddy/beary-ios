@@ -23,7 +23,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let retryButton = BearyButton.retryPage()
     private let emptyLabel = BearyEmptyLabel.make(font: BearyDynamicType.secondaryFont())
-    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
+    private let loadingIndicator = BearyThreeDotsView()
     private var isLoading = false
     /// 清空在途守卫：确认后到回包前不重复触发、不重复弹确认。
     private var isClearing = false
@@ -59,7 +59,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("snapshot_list.title", comment: "")
-        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
+        BearySheetChrome.configureTitle(titleLabel)
         view.addSubview(titleLabel)
 
         clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
@@ -87,6 +87,8 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         view.addSubview(emptyLabel)
         retryButton.translatesAutoresizingMaskIntoConstraints = false
         retryButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
+        retryButton.setImage(BearyIconImages.image(named: "icon_refresh", pointSize: 15), for: .normal)
+        retryButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xs, bottom: 0, right: 0)
         retryButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xl, bottom: 0, right: BearySpace.xl)
         retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButton.retryPageStyle.height).isActive = true
         retryButton.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
@@ -94,16 +96,15 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         retryButton.isHidden = true
         view.addSubview(retryButton)
 
-        // 加载态：sheet 内加载走小转圈（已定加载态分类，不用三点）。
-        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
-        loadingIndicator.hidesWhenStopped = true
+        // 加载态：三点（可见改动 B 组，空/加载/失败成套）。
+        loadingIndicator.isHidden = true
         view.addSubview(loadingIndicator)
 
         let tableHeight = tableView.heightAnchor.constraint(equalToConstant: Self.emptyTableHeight)
         tableHeightConstraint = tableHeight
         NSLayoutConstraint.activate([
-            // 顶部留白与旧抓手区等高（列表顶留白 6＋抓手高 4＋标题间距 16）：系统抓手占顶区，标题位置不动。
-            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + 16),
+            // 标题顶距全站统一 titleTopInset（可见改动 B 组）。
+            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
             titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
 
             clearButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),

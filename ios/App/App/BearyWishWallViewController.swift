@@ -29,7 +29,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     private let footerLabel = UILabel()
     private let emptyLabel = BearyEmptyLabel.make(font: BearyDynamicType.secondaryFont())
     private let retryButton = BearyButton.retryPage()
-    private let loadingIndicator = UIActivityIndicatorView(style: .medium)
+    private let loadingIndicator = BearyThreeDotsView()
     private var keyboardAvoidance: BearySheetKeyboardAvoidance?
     private var emptyCenterYConstraint: NSLayoutConstraint?
     private var loadingCenterYConstraint: NSLayoutConstraint?
@@ -114,7 +114,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
     private func buildHeader() {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.smallActionFont()
+        BearySheetChrome.configureTitle(titleLabel)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.numberOfLines = 0
@@ -150,7 +150,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         stack.setCustomSpacing(BearySpace.lg, after: startButton)
         headerView.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: headerView.topAnchor, constant: BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + BearySpace.lg),
+            stack.topAnchor.constraint(equalTo: headerView.topAnchor, constant: BearySheetChrome.titleTopInset),
             stack.leadingAnchor.constraint(equalTo: headerView.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
             stack.trailingAnchor.constraint(equalTo: headerView.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             stack.bottomAnchor.constraint(equalTo: headerView.bottomAnchor, constant: -BearySpace.sm),
@@ -179,6 +179,8 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         view.addSubview(emptyLabel)
         retryButton.translatesAutoresizingMaskIntoConstraints = false
         retryButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
+        retryButton.setImage(BearyIconImages.image(named: "icon_refresh", pointSize: 15), for: .normal)
+        retryButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xs, bottom: 0, right: 0)
         retryButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xl, bottom: 0, right: BearySpace.xl)
         retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButton.retryPageStyle.height).isActive = true
         retryButton.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
@@ -186,8 +188,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         retryButton.isHidden = true
         view.addSubview(retryButton)
 
-        loadingIndicator.translatesAutoresizingMaskIntoConstraints = false
-        loadingIndicator.hidesWhenStopped = true
+        loadingIndicator.isHidden = true
         view.addSubview(loadingIndicator)
 
         let emptyCenterY = emptyLabel.centerYAnchor.constraint(equalTo: view.topAnchor)

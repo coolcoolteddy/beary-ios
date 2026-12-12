@@ -8,8 +8,8 @@ import UIKit
 // 动作钮（BearyButton，默认 secondaryOutline 常规 44/12；调用方可传其他工厂样式）。
 // 失败态统一重试钮：图标 icon_refresh 15pt＋标题「重试」（configure 传 actionIconName，
 // 图标与间距见 applyActionIcon；不传则无图标，旧调用方不动）。
-// 加载态：图标圆内改转圈（官方 icon_refresh 20pt，2026-10-30 全 App 统一，
-// 不再用 UIActivityIndicatorView medium 圈）；加载时动作钮隐藏。
+// 加载态：三点跳动（可见改动 B 组，Li 2026-12-12 点头；与信息流脚部
+// 同一份 BearyThreeDotsView，橙色）；加载时动作钮隐藏。
 // 边框重刷：动作钮边框是 CGColor，赋值时固化——traitCollectionDidChange 内重赋
 // （钮自身也会重刷；本视图再兜底一层，空态按钮边框深浅切换不跟随的问题不再复发）。
 // 调用：configure(...) 一次配齐；无标题/副文案/动作时对应行自动隐藏；动作走闭包 onAction。
@@ -64,7 +64,7 @@ final class BearyStateView: UIView {
     private let stack = UIStackView()
     private let iconCircle = UIView()
     private let iconView = UIImageView()
-    private let spinner = BearyRefreshIconView(pointSize: 20)
+    private let loadingDots = BearyThreeDotsView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private var actionButton: BearyButton = BearyButton(style: .secondaryOutline(.regular))
@@ -164,9 +164,10 @@ final class BearyStateView: UIView {
         // polish-p3-31：图标与转圈是装饰，不单独停靠（状态由标题＋副文案合并播报）。
         iconCircle.isAccessibilityElement = false
         iconView.isAccessibilityElement = false
-        spinner.isAccessibilityElement = false
+        loadingDots.isAccessibilityElement = false
 
-        spinner.translatesAutoresizingMaskIntoConstraints = false
+        loadingDots.translatesAutoresizingMaskIntoConstraints = false
+        loadingDots.isHidden = true
 
         titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 15))
         titleLabel.adjustsFontForContentSizeCategory = true
@@ -191,7 +192,7 @@ final class BearyStateView: UIView {
 
         stack.addArrangedSubview(iconCircle)
         iconCircle.addSubview(iconView)
-        iconCircle.addSubview(spinner)
+        stack.addArrangedSubview(loadingDots)
         stack.addArrangedSubview(titleLabel)
         stack.addArrangedSubview(subtitleLabel)
         stack.addArrangedSubview(actionButton)
@@ -212,10 +213,7 @@ final class BearyStateView: UIView {
             iconView.centerYAnchor.constraint(equalTo: iconCircle.centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 25),
             iconView.heightAnchor.constraint(equalToConstant: 25),
-            spinner.centerXAnchor.constraint(equalTo: iconCircle.centerXAnchor),
-            spinner.centerYAnchor.constraint(equalTo: iconCircle.centerYAnchor),
-            spinner.widthAnchor.constraint(equalToConstant: 20),
-            spinner.heightAnchor.constraint(equalToConstant: 20),
+            loadingDots.centerXAnchor.constraint(equalTo: stack.centerXAnchor),
         ])
     }
 
@@ -229,19 +227,19 @@ final class BearyStateView: UIView {
         if let name = iconName, isLoading == false {
             iconCircle.isHidden = false
             iconView.isHidden = false
-            spinner.isHidden = true
-            spinner.stopSpinning()
+            loadingDots.isHidden = true
+            loadingDots.stopAnimating()
             iconView.image = BearyIconImages.image(named: name, pointSize: 25)
         } else if isLoading {
-            iconCircle.isHidden = false
+            iconCircle.isHidden = true
             iconView.isHidden = true
-            spinner.isHidden = false
-            spinner.startSpinning()
+            loadingDots.isHidden = false
+            loadingDots.startAnimating()
         } else {
             iconCircle.isHidden = true
             iconView.isHidden = true
-            spinner.isHidden = true
-            spinner.stopSpinning()
+            loadingDots.isHidden = true
+            loadingDots.stopAnimating()
         }
         titleLabel.text = bearyBreakableText(title)
         titleLabel.isHidden = (title == nil)
@@ -278,19 +276,11 @@ final class BearyStateView: UIView {
                 self.rebuildActionButton(style: actionStyle)
             }
             actionButton.setTitle(actionTitle, for: .normal)
-            // G7 失败态统一：错误态的描边重试钮带统一刷新图标（官方
-            // icon_refresh；标题 16，图标取 16pt，图文间距 4pt，与全部已读
-            // 钮同款口径）；其余态／其余样式的动作钮不带图。
-            if kind == .error && actionStyle == BearyButton.retryPageStyle {
-                actionButton.setImage(BearyIconImages.image(named: "icon_refresh", pointSize: 16), for: .normal)
-                actionButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xs, bottom: 0, right: 0)
-            } else {
-                actionButton.setImage(nil, for: .normal)
-                actionButton.titleEdgeInsets = .zero
-            }
             actionButton.isHidden = false
             self.actionHeightConstraint?.constant = actionStyle.height
-            self.applyActionIcon(name: actionIconName, title: actionTitle)
+            // 失败态统一重试钮带官方 icon_refresh（调用方显式传图优先）；
+            // 此前先设图再被 applyActionIcon(nil) 清掉，图标实际没显示。
+            self.applyActionIcon(name: actionIconName ?? (kind == .error ? "icon_refresh" : nil), title: actionTitle)
         } else {
             actionButton.isHidden = true
             self.actionHandler = nil

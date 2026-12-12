@@ -116,7 +116,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = "自定义"
-        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
+        BearySheetChrome.configureTitle(titleLabel)
         view.addSubview(titleLabel)
 
         // 展示审计 G5-08：标题行尾 info 图标（反馈页 helpButton 同款口径：
@@ -153,7 +153,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
         collectionHeightConstraint = collectionHeight
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 14）：系统抓手占顶区，标题位置不动。
-            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 14),
+            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
             titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 18),
             titleLabel.trailingAnchor.constraint(equalTo: moodTipButton.leadingAnchor, constant: -8),
 
@@ -209,7 +209,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
         let safeBottom = view.safeAreaInsets.bottom > 0 ? view.safeAreaInsets.bottom : extraBottomInset
         let bottomPad = safeBottom + BearySystemSheet.contentBottomPadding
         let titleHeight = titleLabel.intrinsicContentSize.height
-        let topHeight = BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 14 + titleHeight + 12
+        let topHeight = BearySheetChrome.titleTopInset + titleHeight + 12
         let gridHeight = gridContentHeight(forWidth: width)
         let collectionHeight = min(gridHeight, max(0, maxHeight - topHeight - bottomPad))
         collectionHeightConstraint?.constant = collectionHeight

@@ -55,7 +55,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("snapshot.preview_title", comment: "")
-        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
+        BearySheetChrome.configureTitle(titleLabel)
         view.addSubview(titleLabel)
 
         starButton.translatesAutoresizingMaskIntoConstraints = false
@@ -98,7 +98,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         textHeightConstraint = textHeight
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 16）：系统抓手占顶区，标题位置不动。
-            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 16),
+            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
             titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
 
             starButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),

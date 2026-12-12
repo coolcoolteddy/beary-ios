@@ -133,7 +133,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         scrollView.addSubview(stackView)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.pageTitleFont())
+        BearySheetChrome.configureTitle(titleLabel)
         titleLabel.textAlignment = .center
         titleLabel.text = editingBook == nil ? NSLocalizedString("books.create", comment: "") : NSLocalizedString("books.rename", comment: "")
 

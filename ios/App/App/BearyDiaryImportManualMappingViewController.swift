@@ -34,8 +34,6 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     private let noteKey: String?
     private var selections: [Role: String] = [:]
 
-    private let closeButton = BearyGlassButton.navCircle(type: .custom)
-    private let titleLabel = UILabel()
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
     private let hintLabel = UILabel()
@@ -90,41 +88,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     }
 
     private func buildLayout() {
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.setTitle(nil, for: .normal)
-        closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
-        closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
-        closeButton.addTarget(self, action: #selector(closeButtonTapped), for: .touchUpInside)
-        closeButton.bearyAddPressFeedback()
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.pageTitleFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        titleLabel.textAlignment = .center
-        titleLabel.text = NSLocalizedString("settings.import.manual_title", comment: "")
-
-        let topBar = UIView()
-        topBar.translatesAutoresizingMaskIntoConstraints = false
-        topBar.addSubview(closeButton)
-        topBar.addSubview(titleLabel)
-        let topBarContentHeight = topBar.heightAnchor.constraint(equalTo: titleLabel.heightAnchor, constant: 12)
-        topBarContentHeight.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            topBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            topBarContentHeight,
-            topBar.heightAnchor.constraint(lessThanOrEqualToConstant: 88),
-            closeButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 0),
-            closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 44),
-            closeButton.heightAnchor.constraint(equalToConstant: 44),
-            closeButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 0),
-            closeButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: 0),
-            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: 6),
-            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -6),
-        ])
+        let topBar = BearyTopBar(title: NSLocalizedString("settings.import.manual_title", comment: ""), backLeadingInset: 0, adaptiveHeight: true) { [weak self] in self?.closeButtonTapped() }
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.delaysContentTouches = false

@@ -445,7 +445,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         contentStack.translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.text = NSLocalizedString("diary.save_image", comment: "")
-        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.pageTitleFont())
+        BearySheetChrome.configureTitle(titleLabel)
 
         cardView.backgroundColor = BearyColors.surface1
         cardView.layer.cornerRadius = BearyCorners.single
