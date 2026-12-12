@@ -66,18 +66,18 @@ final class BearyDiaryAttachmentsTests: XCTestCase {
 
     func testQuotaConstants() {
         XCTAssertEqual(BearyDiaryAttachmentStore.maxSingleFileBytes, 100 * 1024 * 1024)
-        XCTAssertEqual(BearyDiaryAttachmentStore.maxTotalBytes, 100 * 1024 * 1024)
     }
 
     func testQuotaGate() {
         let mb: Int64 = 1024 * 1024
-        // 免费：单文件与合计双顶。
-        XCTAssertTrue(BearyDiaryAttachmentStore.isWithinQuota(size: 10 * mb, totalBytes: 0, isPlus: false))
-        XCTAssertFalse(BearyDiaryAttachmentStore.isWithinQuota(size: 101 * mb, totalBytes: 0, isPlus: false))
-        XCTAssertFalse(BearyDiaryAttachmentStore.isWithinQuota(size: 10 * mb, totalBytes: 95 * mb, isPlus: false))
-        XCTAssertFalse(BearyDiaryAttachmentStore.isWithinQuota(size: 0, totalBytes: 0, isPlus: false))
-        // Plus：单份与合计不限（片5）。
-        XCTAssertTrue(BearyDiaryAttachmentStore.isWithinQuota(size: 500 * mb, totalBytes: 500 * mb, isPlus: true))
-        XCTAssertFalse(BearyDiaryAttachmentStore.isWithinQuota(size: 0, totalBytes: 0, isPlus: true))
+        // 免费：只看单文件硬顶，无合计上限（定版只单份 10MB，
+        // 编辑器门另判；合计 100MB 上限已拆除）。
+        XCTAssertTrue(BearyDiaryAttachmentStore.isWithinQuota(size: 10 * mb, isPlus: false))
+        XCTAssertTrue(BearyDiaryAttachmentStore.isWithinQuota(size: 100 * mb, isPlus: false))
+        XCTAssertFalse(BearyDiaryAttachmentStore.isWithinQuota(size: 101 * mb, isPlus: false))
+        XCTAssertFalse(BearyDiaryAttachmentStore.isWithinQuota(size: 0, isPlus: false))
+        // Plus：单份不限（片5）。
+        XCTAssertTrue(BearyDiaryAttachmentStore.isWithinQuota(size: 500 * mb, isPlus: true))
+        XCTAssertFalse(BearyDiaryAttachmentStore.isWithinQuota(size: 0, isPlus: true))
     }
 }

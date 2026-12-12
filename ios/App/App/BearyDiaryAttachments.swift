@@ -9,9 +9,9 @@ import UniformTypeIdentifiers
 //   元数据写同目录 meta.json；详情页只读这里。
 // - 编辑保存后：按编辑器终态重写 meta.json（新增的从草稿目录搬过来，
 //   删掉的连文件一起删）；回收站彻底删除时整目录删掉。
-// 容量口径：免费单份 ≤10MB（编辑器门，见 BearyPlusGate.freeAttachmentMaxBytes）、
-// 本地合计 ≤100MB（草稿＋已发布两目录实测字节和）；Plus 单份与合计均不限
-// （片5 门控核：旧 store 100MB 硬顶会把 Plus 不限截断）。
+// 容量口径：免费单份 ≤10MB（编辑器门，见 BearyPlusGate.freeAttachmentMaxBytes），
+// 无合计上限（2026-12-13 Plus 阶段3修支C：定版只单份 10MB，旧合计 100MB
+// 上限拆除，存量不删）；Plus 单份不限。
 // 约束：部署目标 iOS 16、Swift 5——只用闭包回调，不用 async/await。
 
 /// 单个文件附件（Codable：草稿 JSON 与 entry meta.json 共用）。
@@ -30,15 +30,15 @@ struct BearyDiaryAttachment: Codable, Equatable {
 
 enum BearyDiaryAttachmentStore {
 
-    /// 免费本地单文件硬顶 100MB（编辑器另有免费单份 10MB 门）。
+    /// 免费本地单文件硬顶 100MB（编辑器另有免费单份 10MB 门；本顶只作
+    /// store 层兜底，无合计上限）。
     static let maxSingleFileBytes: Int64 = 100 * 1024 * 1024
-    /// 免费附件合计上限 100MB。
-    static let maxTotalBytes: Int64 = 100 * 1024 * 1024
 
-    /// 容量判定（纯逻辑）：Plus 不限；免费单文件与合计双顶。
-    static func isWithinQuota(size: Int64, totalBytes: Int64, isPlus: Bool) -> Bool {
+    /// 容量判定（纯逻辑）：Plus 不限；免费只看单文件硬顶，附件合计
+    /// 不设上限（定版只单份 10MB，编辑器门在 BearyComposerMedia）。
+    static func isWithinQuota(size: Int64, isPlus: Bool) -> Bool {
         if isPlus { return size > 0 }
-        return size > 0 && size <= maxSingleFileBytes && totalBytes + size <= maxTotalBytes
+        return size > 0 && size <= maxSingleFileBytes
     }
 
     /// 允许的文档扩展名（小写；图片走照片入口、音频走语音路，不进这里）。
@@ -114,39 +114,9 @@ enum BearyDiaryAttachmentStore {
         return true
     }
 
-    // MARK: - 容量
-
-    /// 附件合计字节（草稿＋已发布两目录实测和；读不到的目录按 0 计）。
-    static func totalBytes(accountId: Int?) -> Int64 {
-        var total: Int64 = 0
-        if let draftDir = draftDirectory(forAccount: accountId) {
-            total += directorySize(draftDir)
-        }
-        if let entryRoot = entryRootDirectory(forAccount: accountId) {
-            total += directorySize(entryRoot)
-        }
-        return total
-    }
-
-    /// 递归统计目录大小（符号链接不跟随，读不到的文件跳过不报错；与
-    /// BearyStorageMeter.directorySize 同款实现，本地复一份——本文件进
-    /// 测试 target，而 BearySettingsStorage.swift 不在测试 target 文件清单里，
-    /// 直接引用会在 test job 编译失败，见 #938 测试 target 编译边界教训）。
-    static func directorySize(_ url: URL) -> Int64 {
-        var total: Int64 = 0
-        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
-        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return 0 }
-        for case let fileURL as URL in enumerator {
-            guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
-                  values.isRegularFile == true else { continue }
-            total += Int64(values.fileSize ?? 0)
-        }
-        return total
-    }
-
     // MARK: - 草稿期
 
-    /// 添入草稿：校验类型／单文件上限／合计上限，拷进草稿目录；任一失败返回 nil。
+    /// 添入草稿：校验类型／单文件上限，拷进草稿目录；任一失败返回 nil。
     /// sourceURL 是 picker 以 asCopy 给的临时拷贝，直接搬运，不读安全域。
     static func saveDraftFile(sourceURL: URL, fileName: String, accountId: Int?, isPlus: Bool = false) -> BearyDiaryAttachment? {
         guard isAllowedExtension(fileName) else { return nil }
@@ -154,7 +124,7 @@ enum BearyDiaryAttachmentStore {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: sourceURL.path),
               let sizeNumber = attrs[.size] as? NSNumber else { return nil }
         let size = sizeNumber.int64Value
-        guard isWithinQuota(size: size, totalBytes: totalBytes(accountId: accountId), isPlus: isPlus) else { return nil }
+        guard isWithinQuota(size: size, isPlus: isPlus) else { return nil }
         let ext = (fileName as NSString).pathExtension.lowercased()
         let storedName = UUID().uuidString + "." + ext
         let dest = dir.appendingPathComponent(storedName)

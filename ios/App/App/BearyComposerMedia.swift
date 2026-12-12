@@ -135,7 +135,7 @@ extension BearyComposerViewController {
         present(picker, animated: BearyMotion.animated(true))
     }
 
-    /// 单份文件入库：先给分得清的 toast（类型／单文件上限／合计上限），
+    /// 单份文件入库：先给分得清的 toast（类型／单文件上限），
     /// 再由 store 做最终校验与拷贝（双重校验，防并发误判）。
     /// 成功即进附件列、刷新行、排一次草稿保存。
     func addAttachmentFile(url: URL) {
@@ -161,10 +161,6 @@ extension BearyComposerViewController {
         let isPlus = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
         if !isPlus, size > BearyDiaryAttachmentStore.maxSingleFileBytes {
             showToast(message: NSLocalizedString("attachment.too_large", comment: ""))
-            return
-        }
-        if !isPlus, BearyDiaryAttachmentStore.totalBytes(accountId: accountId) + size > BearyDiaryAttachmentStore.maxTotalBytes {
-            showToast(message: NSLocalizedString("attachment.storage_full", comment: ""))
             return
         }
         guard let item = BearyDiaryAttachmentStore.saveDraftFile(sourceURL: url, fileName: fileName, accountId: accountId, isPlus: isPlus) else {

@@ -85,6 +85,21 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
 
     private var isConfigured = false
     private var lastSyncedUserId: String?
+    /// 是否已真正发起过一次身份同步。冷启动游客 desired 为 nil、
+    /// 与 lastSyncedUserId 初值同为 nil，靠本标记保证首同步照常发起
+    /// （logOut 回匿名），不让 SDK 持久化的旧账号身份留着。
+    private var identitySyncStarted = false
+    /// 身份同步在途（logIn/logOut 未回包）：期间 refreshEntitlement／
+    /// delegate 送达的 CustomerInfo 可能还是旧身份的，一律不应用，
+    /// 防刚清掉的旧权益被写回；同步回包本身负责立新身份权益。
+    private var identitySyncInFlight = false
+    /// 身份同步代次：每次发起同步递增。回包／在途 refresh 只认发起时
+    /// 的代次，快速连切（A→B→A）时旧代次回包一律丢弃，不误清在途
+    /// 标记、不把旧身份权益写回。
+    private var identitySyncGeneration = 0
+    /// 上一次身份同步任务：新同步等它收尾再发 logIn/logOut，SDK 内部
+    /// 身份按发起序落地，不靠并发回包序（快速连切 A→B→C 终态为 C）。
+    private var identitySyncTask: Task<Void, Never>?
     private var cachedProducts: [String: StoreProduct] = [:]
     private var cachedSKProducts: [String: Product] = [:]
 
@@ -102,25 +117,64 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     }
 
     /// 登录态变化时调（SessionManager）：有账号则 logIn(String(id))，
-    /// 游客则 logOut（回匿名身份）。幂等：id 不变不重复调；同步失败时
-    /// 下次身份变化或 refreshEntitlement 再试。
+    /// 游客则 logOut（回匿名身份）。幂等：id 不变不重复调（首同步
+    /// 除外，见 identitySyncStarted）；同步失败时下次身份变化或
+    /// refreshEntitlement 再试。须在主线程调（状态读写口径同类注释；
+    /// SessionManager 与 configure 均在主线程）。
     func syncIdentity(userId: Int?) {
         let desired = userId.map { String($0) }
-        guard desired != lastSyncedUserId else { return }
+        guard desired != lastSyncedUserId || !identitySyncStarted else { return }
+        // 登出／切号先清缓存权益再异步同步（2026-12-13 Plus 阶段3
+        // 修支C）：logIn/logOut 回包前，游客／新账号不得短暂继承旧
+        // 账号 Plus 态。清后 hasSyncedEntitlement 为 false，门回落
+        // /me 三字段（游客为 nil 即非 Plus、新账号读自己的 /me），
+        // 回包后 applyCustomerInfo 再立新身份权益。
+        let wasPlusActive = isPlusActive
+        hasSyncedEntitlement = false
+        isPlusActive = false
+        if wasPlusActive {
+            NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": false])
+        }
         lastSyncedUserId = desired
+        // 未 configure 时不立 identitySyncStarted：configure() 会再调
+        // 一次 syncIdentity，届时才真正发起，不被幂等守卫吞掉。
         guard isConfigured else { return }
-        Task {
+        identitySyncStarted = true
+        identitySyncInFlight = true
+        identitySyncGeneration += 1
+        let generation = identitySyncGeneration
+        let previousTask = identitySyncTask
+        identitySyncTask = Task {
+            await previousTask?.value
             do {
                 let info: CustomerInfo
                 if let desired {
                     info = try await Purchases.shared.logIn(desired).customerInfo
+                } else if Purchases.shared.isAnonymous {
+                    // 已是匿名身份（冷启动游客）：logOut 对匿名身份会
+                    // 抛错，直接取匿名身份自己的 CustomerInfo 应用。
+                    info = try await Purchases.shared.customerInfo()
                 } else {
                     info = try await Purchases.shared.logOut()
                 }
-                await MainActor.run { self.applyCustomerInfo(info) }
+                await MainActor.run {
+                    // 快速连切时旧代次回包晚到：丢弃，不把旧账号权益
+                    // 写回新身份，在途标记留给当前代次收尾。
+                    guard self.identitySyncGeneration == generation else { return }
+                    self.identitySyncInFlight = false
+                    self.applyCustomerInfo(info)
+                }
             } catch {
-                // 身份同步失败不阻塞登录流程：权益读缓存，下次再试。
-                await MainActor.run { self.lastSyncedUserId = nil }
+                // 身份同步失败不阻塞登录流程：缓存已清、门走 /me
+                // 兜底。复位 identitySyncStarted 使下次 syncIdentity
+                // （同身份的 /me 回包或身份变化）能重试——只复位
+                // lastSyncedUserId 时游客 desired 为 nil 会与复位值
+                // 同值、被幂等守卫永久拦住。旧代次失败不碰标记。
+                await MainActor.run {
+                    guard self.identitySyncGeneration == generation else { return }
+                    self.identitySyncStarted = false
+                    self.identitySyncInFlight = false
+                }
             }
         }
     }
@@ -128,12 +182,21 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     // MARK: - 权益
 
     /// 刷新 Plus 权益（RevenueCat CustomerInfo）。失败时回缓存值，不抛错。
+    /// 身份同步在途时不应用拉到的 CustomerInfo（可能还是旧身份的，
+    /// 见 identitySyncInFlight），回当前缓存值；同步回包会立新权益。
     func refreshEntitlement(completion: ((Bool) -> Void)? = nil) {
         guard isConfigured else { completion?(isPlusActive); return }
+        // 拍下发起时代次：refresh 在途期间发生身份切换时，拉到的
+        // CustomerInfo 可能还是旧身份的，代次变了就不应用。
+        let generation = identitySyncGeneration
         Task {
             do {
                 let info = try await Purchases.shared.customerInfo()
-                let active = await MainActor.run { self.applyCustomerInfo(info) }
+                let active = await MainActor.run {
+                    (self.identitySyncInFlight || self.identitySyncGeneration != generation)
+                        ? self.isPlusActive
+                        : self.applyCustomerInfo(info)
+                }
                 completion?(active)
             } catch {
                 await MainActor.run { completion?(self.isPlusActive) }
@@ -160,11 +223,16 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     func purchases(_ purchases: Purchases, receivedUpdated customerInfo: CustomerInfo) {
         // 续订／退款／过期等服务端事件推到 SDK 后由 delegate 送达：缓存即更新，
         // 门下次读取即新值；翻转时广播（applyCustomerInfo 内）。
+        // 身份同步在途时不应用（可能还是旧身份的，见
+        // identitySyncInFlight）；同步回包本身负责立新身份权益。
         if Thread.isMainThread {
-            _ = applyCustomerInfo(customerInfo)
+            if !identitySyncInFlight {
+                _ = applyCustomerInfo(customerInfo)
+            }
         } else {
             DispatchQueue.main.async { [weak self] in
-                _ = self?.applyCustomerInfo(customerInfo)
+                guard let self, !self.identitySyncInFlight else { return }
+                _ = self.applyCustomerInfo(customerInfo)
             }
         }
     }
