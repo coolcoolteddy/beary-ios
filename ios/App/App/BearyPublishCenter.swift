@@ -53,9 +53,10 @@ struct PublishSnapshot {
     /// 不再从当前 imageItems 现场组装——写盘窗口内新增/删除的图片
     /// 不得混进本次发布；成功后删图仍只用上方的 imageLocalFiles。
     let images: [BearyPublishImage]
-    /// 视频日记（点按时刻已上传完的视频才有值；上传中/失败的视频由
-    /// 编辑器发布门拦截，不进快照——视频不走发布中心后台上传，
-    /// 见 didTapPublish 的视频门）。须是 var：let 带默认值不进成员逐项
+    /// 视频日记（旧预传已拿到的 key 才有值；新建态停预上传后
+    /// 一般为 nil，视频靠下方本地文件＋时长由发布中心在 POST 前
+    /// 上传，见 runPost；编辑态上传中/失败仍由编辑器发布门拦截）。
+    /// 须是 var：let 带默认值不进成员逐项
     /// 构造器（见 BearyPublishJob.sourceAlreadyPublished 同款注释），
     /// 写 let 会让编辑器快照构造点报 extra argument。
     var video: EntryVideo? = nil
@@ -74,8 +75,19 @@ struct PublishSnapshot {
     /// 见上方 video 同款说明；旧构造点不填即 false。
     var localBucket: Bool = false
     /// 视频日记时长（秒）：本地-only 发布时 snapshot.video 为 nil（未预传），
-    /// 凭本字段＋videoLocalFiles 重建视频引用。须是 var，同上。
+    /// 凭本字段＋videoLocalFiles 重建视频引用；发布中心上传本地
+    /// 视频时也凭本字段判有无视频并带 duration。须是 var，同上。
     var videoDuration: Int? = nil
+    /// 视频原图标记与上传参数（媒体迁移片2）：新建态视频发布时
+    /// 才上传，云端兜底路凭本组字段选分片（原图）／整传（压缩）
+    /// 并带 mime／大小／宽高；transport 路不读（自测文件大小、
+    /// 封面尺寸与扩展名）。须是 var 带默认值，同上；旧构造点
+    /// 不填即压缩口径。
+    var videoIsOriginal: Bool = false
+    var videoMimeType: String? = nil
+    var videoFileSize: Int = 0
+    var videoWidth: Int = 0
+    var videoHeight: Int = 0
 }
 
 /// 交接给发布中心的图片（按编辑器图片条顺序）：已有服务端 key 的
@@ -626,10 +638,33 @@ final class BearyPublishCenter {
                 self.reportProgress(runningJob, value: value)
             }
         }
-        // 视频日记先上 transport（见 uploadTransportVideoForPost）——
-        // 编辑器只在云端预传过视频，transport 路上 snapshot.video 的云端
-        // key 对端认不得，须把本地视频文件重传一遍再 POST。
+        // 视频日记 POST 前先上传（媒体迁移片2：新建态停预上传，
+        // snapshot.video 一般为 nil，不再以它为唯一门）——有本地
+        // 视频文件（videoLocalFiles 两件＋时长）就先传再 POST：
+        // transport 路走 uploadTransportVideoForPost（云端旧 key
+        // 对端认不得，本地文件重传一遍），无 transport（.cloud
+        // 临时兜底，下一片去掉）走 uploadCloudVideoForPost。
+        // 上传失败即停整单、草稿保留，绝不发无视频版。
+        let hasLocalVideo = snapshot.videoLocalFiles.count >= 2 && snapshot.videoDuration != nil
+        if hasLocalVideo {
+            if let transport = runningJob.transport {
+                uploadTransportVideoForPost(runningJob, transport: transport, progressHandler: progressHandler, step: step)
+            } else {
+                uploadCloudVideoForPost(runningJob, progressHandler: progressHandler, step: step)
+            }
+            return
+        }
+        if snapshot.videoLocalFiles.count >= 2, snapshot.video == nil {
+            // 有本地视频文件却无时长、无旧 key：传不了也发不了，
+            // 停单保留草稿，不静默丢视频（正常快照时长与文件同源，
+            // 本分支只防手工构造的坏快照）。
+            fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
+            return
+        }
         if let transport = runningJob.transport, snapshot.video != nil {
+            // 只有旧预传 key、无本地文件：transport 路旧口径不变
+            // （进 uploadTransportVideoForPost，本地文件缺失即停单；
+            // 云端 key 对端认不得，不直发）。云端路则直发旧 key。
             uploadTransportVideoForPost(runningJob, transport: transport, progressHandler: progressHandler, step: step)
             return
         }
@@ -650,7 +685,7 @@ final class BearyPublishCenter {
               let posterData = try? Data(contentsOf: posterURL), !posterData.isEmpty,
               let posterImage = UIImage(data: posterData),
               let fileSize = (try? FileManager.default.attributesOfItem(atPath: videoURL.path))?[.size] as? NSNumber,
-              let duration = snapshot.video?.duration else {
+              let duration = snapshot.video?.duration ?? snapshot.videoDuration else {
             fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
             return
         }
@@ -681,6 +716,109 @@ final class BearyPublishCenter {
                     self.publishEntryForPost(runningJob, progressHandler: progressHandler, step: step)
                 case .failure(let error):
                     self.fail(runningJob, error: error)
+                }
+            }
+        }
+    }
+
+    /// 云端兜底路视频日记上传（媒体迁移片2 临时口径，下一片随
+    /// .cloud 回落一起去掉）：无 transport 时新建视频在此上传再
+    /// POST——原图走 BearyVideoChunkedUpload 分片（resume 空态，
+    /// 不接编辑器旧续传态），压缩走 BearyAPI.uploadVideo 整传；
+    /// 成功把 key 写进 runningJob.transportVideo（与 transport 路
+    /// 共用槽位，publishEntryForPost 两路都读它）再进 POST；
+    /// 失败即停整单、草稿保留，绝不发无视频版。读盘＋base64 走
+    /// ioQueue（仿 uploadOne），不堵主线程。
+    private func uploadCloudVideoForPost(_ runningJob: RunningJob, progressHandler: @escaping (Int64, Int64) -> Void, step: Int) {
+        let snapshot = runningJob.job.snapshot
+        guard let accountId = snapshot.accountId,
+              snapshot.videoLocalFiles.count >= 2,
+              let duration = snapshot.video?.duration ?? snapshot.videoDuration else {
+            fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
+            return
+        }
+        let videoFile = snapshot.videoLocalFiles[0]
+        let posterFile = snapshot.videoLocalFiles[1]
+        ioQueue.async { [weak self, weak runningJob] in
+            guard let self = self, let runningJob = runningJob, !runningJob.finished else { return }
+            guard let videoURL = BearyDraftImageStore.diaryVideoFileURL(for: videoFile, accountId: accountId),
+                  let posterData = BearyDraftImageStore.diaryVideoData(for: posterFile, accountId: accountId),
+                  !posterData.isEmpty,
+                  let posterImage = UIImage(data: posterData) else {
+                DispatchQueue.main.async {
+                    self.fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
+                }
+                return
+            }
+            // 宽高优先快照值（视频本体尺寸），缺失时回落封面尺寸
+            // （与 uploadTransportVideoForPost 同口径）。
+            let width = snapshot.videoWidth > 0 ? snapshot.videoWidth : Int(posterImage.size.width)
+            let height = snapshot.videoHeight > 0 ? snapshot.videoHeight : Int(posterImage.size.height)
+            guard width > 0, height > 0 else {
+                DispatchQueue.main.async {
+                    self.fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
+                }
+                return
+            }
+            if snapshot.videoIsOriginal {
+                let mimeType = snapshot.videoMimeType ?? (videoFile.hasSuffix(".mov") ? "video/quicktime" : "video/mp4")
+                let fileSize = snapshot.videoFileSize > 0
+                    ? snapshot.videoFileSize
+                    : ((try? FileManager.default.attributesOfItem(atPath: videoURL.path))?[.size] as? NSNumber)?.intValue ?? 0
+                guard fileSize > 0 else {
+                    DispatchQueue.main.async {
+                        self.fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
+                    }
+                    return
+                }
+                BearyVideoChunkedUpload.upload(
+                    fileURL: videoURL, mimeType: mimeType, duration: duration,
+                    width: width, height: height, fileSize: fileSize,
+                    posterData: posterData, resume: BearyVideoChunkedUpload.ResumeState(),
+                    progress: { _, _ in },
+                    onResumeState: { _ in },
+                    onTask: { _ in },
+                    isCancelled: { [weak runningJob] in runningJob?.finished == true }
+                ) { [weak self, weak runningJob] result in
+                    // completion 已在主线程（见 BearyVideoChunkedUpload.upload）。
+                    guard let self = self, let runningJob = runningJob, !runningJob.finished else { return }
+                    switch result {
+                    case .success(let uploaded):
+                        runningJob.transportVideo = EntryVideo(key: uploaded.key, posterKey: uploaded.posterKey, duration: duration)
+                        self.publishEntryForPost(runningJob, progressHandler: progressHandler, step: step)
+                    case .failure(let error):
+                        if case .network(let apiError) = error {
+                            self.fail(runningJob, error: apiError)
+                        } else {
+                            self.fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
+                        }
+                    }
+                }
+                return
+            }
+            guard let mp4Data = BearyDraftImageStore.diaryVideoData(for: videoFile, accountId: accountId),
+                  !mp4Data.isEmpty else {
+                DispatchQueue.main.async {
+                    self.fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
+                }
+                return
+            }
+            let dataUrl = BearyImagePrep.dataURL(mp4Data, mimeType: "video/mp4")
+            let posterUrl = BearyImagePrep.dataURL(posterData)
+            _ = BearyAPI.shared.uploadVideo(dataUrl: dataUrl, poster: posterUrl, duration: duration, width: width, height: height) { [weak self, weak runningJob] result in
+                DispatchQueue.main.async {
+                    guard let self = self, let runningJob = runningJob, !runningJob.finished else { return }
+                    switch result {
+                    case .success(let resp):
+                        guard let key = resp.key, let posterKey = resp.posterKey else {
+                            self.fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
+                            return
+                        }
+                        runningJob.transportVideo = EntryVideo(key: key, posterKey: posterKey, duration: duration)
+                        self.publishEntryForPost(runningJob, progressHandler: progressHandler, step: step)
+                    case .failure(let error):
+                        self.fail(runningJob, error: error)
+                    }
                 }
             }
         }
@@ -749,7 +887,7 @@ final class BearyPublishCenter {
                 tags: snapshot.tags,
                 date: snapshot.date,
                 timeZoneName: snapshot.tzName,
-                video: snapshot.video,
+                video: runningJob.transportVideo ?? snapshot.video,
                 uploadProgress: progressHandler
             ) { result in
                 publishCompletion(result.map { resp in
@@ -1507,9 +1645,10 @@ final class BearyPublishCenter {
         /// 走原有 base64 路。
         let transportKind: BearySyncTransportKind
         let transport: BearySyncTransport?
-        /// transport 路视频日记上传后拿到的 key（runPost 的视频预传写入；
-        /// publish 时替代 snapshot.video——编辑器只在云端预传过视频，
-        /// transport 路上 snapshot.video 的云端 key 对端认不得）。
+        /// 发布中心上传视频日记后拿到的 key（runPost 的视频上传写入：
+        /// transport 路与云端兜底路共用本槽位；publish 时替代
+        /// snapshot.video——新建态停预上传后 snapshot.video 一般为
+        /// nil，旧云端 key 在 transport 路上对端也认不得）。
         var transportVideo: EntryVideo?
         var imageKeys: [String] = []
         var liveVideos: [String: String] = [:]

@@ -810,14 +810,21 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             accountId: identity.accountId,
             imageLocalFiles: imageItems.compactMap { $0.localFile },
             images: imageItems.map { BearyPublishImage(localFile: $0.localFile, serverKey: $0.key, liveVideoKey: $0.liveVideoKey, liveVideoFile: $0.liveVideoFile, liveVideoData: $0.liveVideoData, uploadMode: $0.uploadMode, originalFile: $0.originalFile) },
-            // 视频日记：点按时刻已上传完的视频才进快照（上传中／失败已被
-            // didTapPublish 的视频门拦住，到不了这里）；本地文件随成功清理。
+            // 视频日记：新建态停预上传，video 一般为 nil（旧预传
+            // key 在时带上）；本地文件＋时长＋原图参数进快照，
+            // 发布中心 POST 前据此上传（见 runPost），本地文件
+            // 随成功清理。
             video: uploadedVideo(),
             videoLocalFiles: videoLocalFiles(),
             attachments: attachmentItems,
             deviceOnly: composerDeviceOnly,
             localBucket: identity.localBucket,
-            videoDuration: videoItem?.duration)
+            videoDuration: videoItem?.duration,
+            videoIsOriginal: videoItem?.isOriginal ?? false,
+            videoMimeType: videoItem?.mimeType,
+            videoFileSize: videoItem?.fileSize ?? 0,
+            videoWidth: videoItem?.width ?? 0,
+            videoHeight: videoItem?.height ?? 0)
     }
     var didAutoFocus = false
     // 标题行已去掉：进页拉回旗标与 ensureTitleRowVisibleOnEntry 已整段删除
@@ -847,9 +854,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         didSet { editorEditVersion += 1 }
     }
     /// 视频日记（单段，最长 60 秒）：nil=无视频；非 nil 即视频行在位。
-    /// 上传走编辑器即时上传（仿图片 startUpload/uploadPrepared 的
-    /// 令牌代次门控，见 startVideoUpload）；发布时上传中/失败的视频
-    /// 拦截发布（见 didTapPublish），不进发布中心后台上传。
+    /// 新建态不预上传、闲置待发布，发布时由发布中心上传（媒体
+    /// 迁移片2）；编辑态仍走编辑器即时上传（令牌代次门控，见
+    /// startVideoUpload），上传中/失败拦截保存（见 didTapPublish）。
     var videoItem: ComposerVideoItem?
     /// 编辑态用户已移除原篇视频（setupEditContent 二次回填时不再把原视频加回来）。
     var editVideoRemoved = false
