@@ -36,7 +36,13 @@ extension BearySettingsViewController {
         let devRow = makeSettingsTappableRow(content: devContent, button: devButton)
         devRow.isHidden = !BearyDeveloperMode.shared.isEnabled
         developerModeRow = devRow
+        let faqContent = makeRow(title: NSLocalizedString("settings.faq.title", comment: "FAQ: row title"), iconName: "icon_help", showChevron: true)
+        let faqButton = UIButton(type: .custom)
+        faqButton.accessibilityLabel = NSLocalizedString("settings.faq.title", comment: "FAQ: row title")
+        faqButton.addTarget(self, action: #selector(openFAQPage), for: .touchUpInside)
+        let faqRow = makeSettingsTappableRow(content: faqContent, button: faqButton)
         var rows: [UIView] = [makeSettingsTappableRow(content: feedbackContent, button: feedbackButton)]
+        rows.append(faqRow)
         rows.append(devRow)
         let group = BearySettingsUI.makeGroupCard(title: "反馈与建议", rows: rows)
         dataFeedbackWrap.addArrangedSubview(group.card)
@@ -74,6 +80,11 @@ extension BearySettingsViewController {
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         presentSettingsPage(vc)
+    }
+
+    /// 常见问题子页（子页壳自带全屏 modal + fadeRise；经 presentSettingsPage 走 EdgeDismiss）。
+    @objc func openFAQPage() {
+        presentSettingsPage(BearyFAQViewController())
     }
 
     @objc func editProfileTapped() {
