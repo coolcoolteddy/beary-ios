@@ -222,14 +222,6 @@ extension BearyEntrySync {
                 } else {
                     self.diaryFailedAccountId = run.accountId
                 }
-                // LAN piece 2：云端轮次收尾成功——轮到 reconciler 把 lan 条目
-                // 用原 client_req 重发云端、拿云端 id（见 BearyLANReconciler）。
-                // iCloud 轮次不触发：reconciler 会把 lan 条目重发服务器，zone
-                // 里旧的 lan-id 记录随即成孤儿、下一轮拉回后与云端 id 的副本
-                // 重复（同一篇出现两次）。
-                if ok && run.transportKind == .cloud {
-                    BearySyncRouter.onCloudDiaryRoundFinished?(run.accountId)
-                }
                 self.publishCombinedSyncState(for: run.accountId)
             }
         }

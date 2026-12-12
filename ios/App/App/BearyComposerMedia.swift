@@ -484,104 +484,16 @@ extension BearyComposerViewController {
         startVideoUpload(for: item)
     }
 
-    /// 视频上传令牌（仿 issueUploadToken）：代次 +1 并绑定当前鉴权账号，
-    /// 读盘＋base64 期间删视频作废令牌后不起传。
-    func issueVideoUploadToken(for item: ComposerVideoItem) -> (generation: Int, accountId: Int?) {
-        let accountId = BearyAPI.shared.authAccountId
-        uploadStateLock.lock()
-        defer { uploadStateLock.unlock() }
-        item.uploadGeneration += 1
-        item.uploadAccountId = accountId
-        return (item.uploadGeneration, accountId)
-    }
-
-    /// 视频上传：读盘＋base64 走 imagePrepQueue（与图片上传同款后台队列），
-    /// 起传门控与回包认领仿 uploadPrepared（令牌代次＋发起账号双校验；
-    /// 删视频／切号后过期回包一律丢弃，不回写 key）。
+    /// 视频闲置待发（媒体迁移片4／片6 删死代码）：新建／编辑一律
+    /// 不预上传视频到服务器——本地文件在即闲置待保存／发布，
+    /// 保存时本地组装＋transport 上传。清上传中／失败态，不留
+    /// 转圈、不标失败（markVideoUploaded 在此只作闲置态用，
+    /// serverKey 仍为 nil）。
     func startVideoUpload(for item: ComposerVideoItem) {
-        // 媒体迁移片4：新建／编辑一律不预上传视频（压缩与
-        // 原图同拦）——本地文件在即闲置待保存／发布，
-        // 保存时本地组装＋transport 上传。清上传中／失败态，
-        // 不留转圈、不标失败（markVideoUploaded 在此只作闲置
-        // 态用，serverKey 仍为 nil）。
-        if !BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: SessionManager.shared.isLoggedIn, deviceOnly: composerDeviceOnly) {
-            if item.localFile != nil {
-                markVideoUploaded(item)
-            }
-            updatePublishState()
-            return
-        }
-        let token = issueVideoUploadToken(for: item)
-        let accountId = token.accountId
-        markVideoUploading(item)
-        updatePublishState()
-        if item.isOriginal {
-            // 服务器分片路已删（片5）：原图视频只存本地，保存／发布
-            // 时走 transport。shouldPreuploadMedia 恒 false，本分支
-            // 实际不可达，仅作防御闲置。
+        if item.localFile != nil {
             markVideoUploaded(item)
-            updatePublishState()
-            return
         }
-        imagePrepQueue.async { [weak self, weak item] in
-            guard let self = self, let item = item else { return }
-            guard let localFile = item.localFile, let posterFile = item.posterFile,
-                  let mp4Data = BearyDraftImageStore.diaryVideoData(for: localFile, accountId: accountId),
-                  let posterData = BearyDraftImageStore.diaryVideoData(for: posterFile, accountId: accountId),
-                  !mp4Data.isEmpty, !posterData.isEmpty else {
-                DispatchQueue.main.async {
-                    self.markVideoFailed(item)
-                    self.saveDraftNow()
-                    self.updatePublishState()
-                }
-                return
-            }
-            let dataUrl = BearyImagePrep.dataURL(mp4Data, mimeType: "video/mp4")
-            let posterUrl = BearyImagePrep.dataURL(posterData)
-            self.uploadStateLock.lock()
-            guard token.generation == item.uploadGeneration,
-                  token.accountId == nil || BearyAPI.shared.authAccountId == token.accountId else {
-                self.uploadStateLock.unlock()
-                if token.generation == item.uploadGeneration {
-                    DispatchQueue.main.async {
-                        self.markVideoFailed(item)
-                        self.saveDraftNow()
-                        self.updatePublishState()
-                    }
-                }
-                return
-            }
-            let uploadGeneration = token.generation
-            item.uploadTask = BearyAPI.shared.uploadVideo(dataUrl: dataUrl, poster: posterUrl, duration: item.duration, width: item.width, height: item.height) { [weak self, weak item] result in
-                DispatchQueue.main.async {
-                    guard let self = self, let item = item else { return }
-                    guard self.videoItem === item, uploadGeneration == item.uploadGeneration else { return }
-                    self.uploadStateLock.lock()
-                    item.uploadTask = nil
-                    self.uploadStateLock.unlock()
-                    switch result {
-                    case .success(let resp):
-                        if let key = resp.key, let posterKey = resp.posterKey {
-                            item.serverKey = key
-                            item.posterKey = posterKey
-                            self.markVideoUploaded(item)
-                            self.scheduleDraftSave()
-                            self.updatePublishState()
-                        } else {
-                            self.markVideoFailed(item)
-                            self.saveDraftNow()
-                            self.updatePublishState()
-                        }
-                    case .failure(let error):
-                        // 失败只留视频行失败态、不弹全局框（见 markVideoFailed）。
-                        self.markVideoFailed(item)
-                        self.saveDraftNow()
-                        self.updatePublishState()
-                    }
-                }
-            }
-            self.uploadStateLock.unlock()
-        }
+        updatePublishState()
     }
 
     /// 取消在途视频上传：cancel 任务＋代次 +1（迟到回包由代次守卫丢弃）

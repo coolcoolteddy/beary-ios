@@ -19,6 +19,9 @@ extension BearyEntrySync {
         // 游客也走局域网同步（Li 2026-12-08 定）：无账号用哨兵 -1；
         // 云路在 kickIfNeeded 里对游客直接拦掉，绝不发无会话的云请求。
         let uid = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
+        if SessionManager.shared.currentUser != nil {
+            BearyEntrySync.onKickForLoggedInUser?(uid)
+        }
         kickIfNeeded(userId: uid, force: force, preferLAN: preferLAN)
     }
 

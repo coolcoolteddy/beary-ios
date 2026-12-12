@@ -29,13 +29,11 @@ final class BearyLANRoutingTests: XCTestCase {
         super.setUp()
         BearySyncTestHelpers.purgeSyncStores(accountId: kickAccountId)
         BearyEntrySync.shared.testTransportOverride = nil
-        BearySyncRouter.onCloudDiaryRoundFinished = nil
         UserDefaults.standard.removeObject(forKey: "beary.lan.first-sync-confirmed")
     }
 
     override func tearDown() {
         BearyEntrySync.shared.testTransportOverride = nil
-        BearySyncRouter.onCloudDiaryRoundFinished = nil
         SessionManager.shared.currentUser = nil
         UserDefaults.standard.removeObject(forKey: "beary.lan.first-sync-confirmed")
         BearyEntrySync.shared.noteLoggedOut()
