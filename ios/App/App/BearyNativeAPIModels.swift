@@ -386,17 +386,6 @@ struct UploadResponse: Decodable {
 }
 
 
-/// 视频日记上传回包（POST /beary/api/videos/upload；key 解码走
-/// convertFromSnakeCase：poster_key/poster_url 直解）：url/poster_url
-/// 为约 24 小时有效的签名链接。
-struct VideoUploadResponse: Decodable {
-    var key: String?
-    var url: String?
-    var posterKey: String?
-    var posterUrl: String?
-}
-
-
 /// 单图一次上传尝试（编辑器 `uploadPrepared` 与发布中心 `uploadOne` 共用）：
 /// 备三件套 dataURL → 调 `uploadImage` → 校验回包。
 /// 校验口径（两处原先逐字一致）：key 缺失按失败；附带实况视频时 liveKey 缺失／
@@ -551,20 +540,6 @@ extension BearyAPI {
         var body: [String: Any] = ["keys": keys]
         if let entryId { body["entry_id"] = entryId }
         return request("/beary/api/images/delete", method: "POST", jsonBody: body, completion: completion)
-    }
-
-    /// 视频日记上传：POST /beary/api/videos/upload，body 与图片上传同款
-    /// JSON dataUrl 思路——dataUrl 为 data:video/mp4;base64,...（或
-    /// data:video/quicktime;base64,...），poster 为首帧 JPEG dataUrl
-    /// （≤2MB），duration 秒数（≤60），w/h 为视频宽高。
-    /// 成功返回 {key, url, poster_key, poster_url}（url/poster_url 为
-    /// 约 24 小时有效的签名链接）；失败：400 校验错、403 not_plus、
-    /// 409 不可用、503 服务端错。返回在途任务，供编辑器取消上传用
-    /// （调用方不用时可忽略返回值；上传本身仍不重试，见 request 注释）。
-    @discardableResult
-    func uploadVideo(dataUrl: String, poster: String, duration: Int, width: Int, height: Int, uploadProgress: ((Int64, Int64) -> Void)? = nil, completion: @escaping (Result<VideoUploadResponse, APIError>) -> Void) -> URLSessionDataTask? {
-        let body: [String: Any] = ["dataUrl": dataUrl, "poster": poster, "duration": duration, "w": width, "h": height]
-        return request("/beary/api/videos/upload", method: "POST", jsonBody: body, uploadProgress: uploadProgress, completion: completion)
     }
 
     /// 个人 GIF 库：GET /beary/api/gif-library，返回本人库 key 列表（最新在前，上限 100）。

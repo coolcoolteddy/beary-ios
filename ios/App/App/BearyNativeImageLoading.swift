@@ -151,6 +151,10 @@ enum BearyImageLoadError: Error {
     case network(Error)
     case invalidData
     case cancelled
+    /// 媒体迁移片6：内容哈希图本机无字节（还没同步到这台设备）。
+    /// 不是失败——调用方显模糊占位、不转圈、不亮重试、不走服务器；
+    /// 同步到达后重配即读本地。
+    case notSynced
 }
 
 
@@ -863,10 +867,28 @@ final class BearyImageLoader {
         if let entry = cachedMemoryEntry(forKey: key, bucket: accountSnapshot) {
             return entry.image
         }
+        // 媒体迁移片6：本地媒体缓存也是「缓存」——分享成图／卡片同步
+        // 首画此前只认图片磁盘缓存，本地图明明在机上却报缺图。
+        if let local = BearyCloudKitSync.localMediaData(forImageURL: url),
+           let img = Self.decodedImage(data: local, downsampleToWidth: downsampleToWidth) {
+            storeMemory(img, forKey: key, bucket: accountSnapshot, generation: generation(for: accountSnapshot), expiresAt: Date().addingTimeInterval(Self.diskCacheMaxAge))
+            return img
+        }
         guard let disk = diskData(for: url, bucket: accountSnapshot),
               let img = Self.decodedImage(data: disk.data, downsampleToWidth: downsampleToWidth) else { return nil }
         storeMemory(img, forKey: key, bucket: accountSnapshot, generation: generation(for: accountSnapshot), expiresAt: disk.expiresAt)
         return img
+    }
+
+    /// 媒体迁移片6：这张图是不是「内容哈希引用、但本机还没同步到」。
+    /// 本地媒体缓存与图片磁盘缓存任一有字节即不算未同步；历史
+    /// 服务端 key、头像封面等非内容哈希 URL 恒为 false。
+    func isUnsyncedLocalImage(url: URL) -> Bool {
+        guard let key = BearyCloudKitSync.contentHashKey(forImageURL: url) else { return false }
+        if BearyCloudKitSync.localMediaFileURL(forKey: key) != nil { return false }
+        if let file = diskFileURL(for: url, bucket: currentAccountId),
+           FileManager.default.fileExists(atPath: file.path) { return false }
+        return true
     }
 
     /// 审计三轮 23 项：在途合并表。键 = memoryKey（已含账号桶与下采样宽度，
@@ -978,6 +1000,13 @@ final class BearyImageLoader {
             Self.diskAndDecodeQueue.async { [weak self] in
                 guard let self = self else { return }
                 self.writeDisk(data: data, for: url, bucket: bucket, generation: writeGeneration)
+                // 媒体迁移片6：历史服务端图取回即进本地内容缓存，
+                // 条目迁移扫到时直接改哈希引用、不再二次下载；
+                // 内容哈希 URL 永不走网络（见下方未同步门），
+                // 能到这里的只有历史 key／头像封面，缓存无害去重。
+                if url.path.contains("/beary/api/images/") {
+                    _ = BearyCloudKitSync.cacheMediaData(data)
+                }
             }
             // A5：网络支是刚写盘的新文件，到期为现在 + 24 小时，随原始
             // 字节一起交给调用方，内存与交付共用同一到期时间。
@@ -1017,6 +1046,20 @@ final class BearyImageLoader {
                 self.inFlightRawLock.unlock()
                 // A5：磁盘支沿用磁盘剩余 TTL，随原始字节一起交给调用方。
                 self.finishRawDelivery(raw: raw, key: key, result: .success((disk.data, disk.expiresAt)))
+                return
+            }
+            // 媒体迁移片6：内容哈希图本机无字节即未同步——绝不拿
+            // 哈希 key 去服务器要图（服务器上没有、只会 404 亮失败），
+            // 直接以 notSynced 交付，调用方显模糊占位等同步。
+            if BearyCloudKitSync.contentHashKey(forImageURL: url) != nil {
+                self.inFlightRawLock.lock()
+                guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {
+                    self.inFlightRawLock.unlock()
+                    return
+                }
+                raw.finishing = true
+                self.inFlightRawLock.unlock()
+                self.finishRawDelivery(raw: raw, key: key, result: .failure(.notSynced))
                 return
             }
             self.inFlightRawLock.lock()
@@ -1269,7 +1312,8 @@ final class BearyImageLoader {
                 case .failure(let err):
                     if attempt == 0 {
                         switch err {
-                        case .cancelled:
+                        case .cancelled, .notSynced:
+                            // 未同步重试也不会有图，等同步到达后重配。
                             self.finishDelivery(entry: entry, key: key, bucket: bucket, capturedGeneration: capturedGeneration, expiresAt: nil, result: .failure(err))
                         default:
                             self.inFlightLock.lock()

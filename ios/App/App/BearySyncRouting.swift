@@ -346,14 +346,9 @@ enum BearySyncRouter {
         }
     }
 
-    // MARK: - Reconciliation hook
-
-    /// Fired (on the sync queue) after a CLOUD diary round finishes
-    /// successfully. The app wires it at launch to
-    /// BearyLANReconciler.reconcile; tests may set a recorder instead.
-    /// Nil means no reconciliation runs (LAN entries stay lan-local and
-    /// preserved, never silently dropped).
-    static var onCloudDiaryRoundFinished: ((Int) -> Void)?
+    // 媒体迁移片6：lan 条目重发服务器的调和路已删（.cloud 路永不
+    // 选、钩子永不触发，整路是死代码）；lan 条目留在本地、照常
+    // 随 iCloud／局域网／WebDAV 同步，不再回服务器。
 }
 
 // MARK: - 只留本机远端副本删除

@@ -531,9 +531,12 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     }
 }
 
-/// 只留本机转换（隐私页专用，文件内私有）：先保证本地有字节、把引用改成
-/// 本地哈希 key，再由调用方删服务端副本。顺序不可换——先删再下，断网就丢图。
-private struct BearyDeviceOnlyConverter {
+/// 服务端媒体引用转本地哈希（只留本机转换＋历史迁移共用）：先保证
+/// 本地有字节、把引用改成内容哈希 key，再由调用方删服务端副本。
+/// 顺序不可换——先删再下，断网就丢图。内联自定义表情 key 不转：
+/// 正文 [gif:rand] 记号靠 key 后缀找回，改哈希即断链，表情库
+/// 本就是服务端例外（与头像封面同类，待 Li 定）。
+struct BearyDeviceOnlyConverter {
     struct Outcome {
         var entry: Entry
         var keysToDelete: [String]
@@ -545,13 +548,18 @@ private struct BearyDeviceOnlyConverter {
 
     /// 转换：图片/实况/视频逐项取本地字节（缓存命中直接用，否则下载），
     /// 进内容缓存后改引用。任一项取不到字节即整体失败（不删任何东西）。
-    static func convert(entry: Entry, completion: @escaping (Result<Outcome, Failure>) -> Void) {
+    static func convert(entry: Entry, markDeviceOnly: Bool = true, completion: @escaping (Result<Outcome, Failure>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             var converted = entry
             var keysToDelete: [String] = []
             var oldToNewImageKey: [String: String] = [:]
             var newImages: [String] = []
             for key in entry.images ?? [] {
+                if BearyGIF.isInlineImageKey(key, content: entry.content ?? "", title: entry.title ?? "") {
+                    oldToNewImageKey[key] = key
+                    newImages.append(key)
+                    continue
+                }
                 guard let hash = Self.localImageHash(for: key) else {
                     completion(.failure(.localBytesUnavailable))
                     return
@@ -561,6 +569,11 @@ private struct BearyDeviceOnlyConverter {
                 if hash != key { keysToDelete.append(key) }
             }
             converted.images = newImages
+            if let dims = entry.imgDims {
+                var newDims: [String: [Int]] = [:]
+                for (key, value) in dims { newDims[oldToNewImageKey[key] ?? key] = value }
+                converted.imgDims = newDims
+            }
             var newLive: [String: String] = [:]
             for (imageKey, liveKey) in entry.liveVideos ?? [:] {
                 guard let newImageKey = oldToNewImageKey[imageKey] else { continue }
@@ -588,7 +601,7 @@ private struct BearyDeviceOnlyConverter {
                     if posterHash != posterKey { keysToDelete.append(posterKey) }
                 }
             }
-            converted.deviceOnly = true
+            converted.deviceOnly = markDeviceOnly ? true : entry.deviceOnly
             completion(.success(Outcome(entry: converted, keysToDelete: keysToDelete)))
         }
     }
@@ -601,7 +614,9 @@ private struct BearyDeviceOnlyConverter {
         }
         guard let url = BearyImageURLs.imageURL(key: key, thumb: false),
               let data = loadImageBytes(url: url) else { return nil }
-        return BearyCloudKitSync.cacheMediaData(data)
+        let hash = BearyCloudKitSync.cacheMediaData(data)
+        // 验落盘才接受哈希引用：写盘失败时整体失败、不删服务端副本。
+        return BearyCloudKitSync.localMediaFileURL(forKey: hash) != nil ? hash : nil
     }
 
     /// 实况视频 key → 本地内容哈希（≤10MB，全量进内存无妨）。
@@ -612,7 +627,8 @@ private struct BearyDeviceOnlyConverter {
         }
         guard let url = BearyImageURLs.liveVideoURL(liveKey: liveKey),
               let data = downloadData(from: url) else { return nil }
-        return BearyCloudKitSync.cacheMediaData(data)
+        let hash = BearyCloudKitSync.cacheMediaData(data)
+        return BearyCloudKitSync.localMediaFileURL(forKey: hash) != nil ? hash : nil
     }
 
     /// 视频日记 key → 本地内容哈希：签名链接下载到临时文件、流式进缓存。
@@ -676,5 +692,100 @@ private struct BearyDeviceOnlyConverter {
 
     private static func fileSize(of url: URL) -> Int64? {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+    }
+}
+
+
+/// 媒体迁移片6：历史服务端副本迁移清理。本地条目里仍引用服务端
+/// key 的图／实况／视频，后台逐篇取回字节进本地内容缓存、改哈希
+/// 引用落盘（bump updatedAt 随 iCloud／局域网／WebDAV 同步路带走），
+/// 落盘成功后才请服务端删旧副本（deleteImages 只删本人且不被其他
+/// 日记引用的 key，被服务端条目引用时 fail-closed 跳过，不丢图）。
+/// 每轮上限 30 篇，本进程试过的篇不重试（离线失败下次启动再扫）；
+/// 只留本机篇已转过、游客无服务端副本，均不扫。触发口在
+/// BearyEntrySync.onKickForLoggedInUser（AppDelegate 接线）。
+enum BearyHistoricalMediaMigration {
+    private static let queue = DispatchQueue(label: "com.beary.historical-media-migration", qos: .utility)
+    private static let lock = NSLock()
+    private static var running = false
+    private static var attempted: Set<String> = []
+    private static let maxEntriesPerRound = 30
+
+    static func run(accountId: Int) {
+        guard accountId > 0 else { return }
+        queue.async { sweep(accountId: accountId) }
+    }
+
+    private static func needsMigration(_ entry: Entry) -> Bool {
+        if entry.isDeviceOnly { return false }
+        let content = entry.content ?? ""
+        let title = entry.title ?? ""
+        if (entry.images ?? []).contains(where: {
+            !BearyCloudKitSync.isContentHash($0)
+                && !BearyGIF.isInlineImageKey($0, content: content, title: title)
+        }) { return true }
+        if (entry.liveVideos ?? [:]).values.contains(where: { !BearyCloudKitSync.isContentHash($0) }) { return true }
+        if let key = entry.videoKey, !key.isEmpty, !BearyCloudKitSync.isContentHash(key) { return true }
+        if let key = entry.videoPosterKey, !key.isEmpty, !BearyCloudKitSync.isContentHash(key) { return true }
+        return false
+    }
+
+    private static func sweep(accountId: Int) {
+        lock.lock()
+        guard !running else { lock.unlock(); return }
+        running = true
+        lock.unlock()
+        defer {
+            lock.lock()
+            running = false
+            lock.unlock()
+        }
+        // 用可读快照不用全量完整性口径：待同步篇使总数与标记对不上时
+        // loadAllEntries 恒 nil，迁移会永远扫不到历史篇。
+        guard let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) else { return }
+        var batch: [Entry] = []
+        for entry in entries where needsMigration(entry) {
+            guard let entryId = entry.id else { continue }
+            let attemptKey = "\(accountId)|\(entryId)"
+            lock.lock()
+            let seen = attempted.contains(attemptKey)
+            if !seen { attempted.insert(attemptKey) }
+            lock.unlock()
+            if seen { continue }
+            batch.append(entry)
+            if batch.count >= maxEntriesPerRound { break }
+        }
+        var convertedAny = false
+        for entry in batch {
+            guard let entryId = entry.id else { continue }
+            var outcome: BearyDeviceOnlyConverter.Outcome?
+            let sem = DispatchSemaphore(value: 0)
+            BearyDeviceOnlyConverter.convert(entry: entry, markDeviceOnly: false) { result in
+                if case .success(let value) = result { outcome = value }
+                sem.signal()
+            }
+            sem.wait()
+            guard let outcome else { continue }
+            var converted = outcome.entry
+            converted.updatedAt = Date.nowMs
+            var upserted = false
+            let writeSem = DispatchSemaphore(value: 0)
+            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+                upserted = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: converted)
+                writeSem.signal()
+            }
+            // runDiaryDiskWrite 代际不符时 work 不执行，带超时防扫一遍卡死。
+            _ = writeSem.wait(timeout: .now() + 60)
+            guard upserted else { continue }
+            convertedAny = true
+            if !outcome.keysToDelete.isEmpty {
+                BearyAPI.shared.deleteImages(keys: outcome.keysToDelete, entryId: entryId) { _ in }
+            }
+        }
+        if convertedAny {
+            DispatchQueue.main.async {
+                BearyEntrySync.shared.kickForCurrentUser()
+            }
+        }
     }
 }
