@@ -101,6 +101,15 @@ enum BearySystemSheet {
         focus.didMove(toParent: host)
     }
 
+    /// 审查批3-45：整页 pageSheet 呈现变体（年度回顾／词汇指纹详情原三处
+    /// 各自 .pageSheet 直 present）。与内容高底部 sheet 不同：不设 detent／
+    /// 抓手／底色，页面自带底色与关闭钮；呈现动画与原写法一致
+    /// （BearyMotion.animated(true)）。presented 守卫仍归调用方。
+    static func presentPageSheet(_ sheet: UIViewController, from presenter: UIViewController) {
+        sheet.modalPresentationStyle = .pageSheet
+        presenter.present(sheet, animated: BearyMotion.animated(true), completion: nil)
+    }
+
     /// 只配系统 sheet、不 present（登录 sheet 的 make() 用：调用方随后自行 present）。
     /// 调用方须先 loadViewIfNeeded＋layoutIfNeeded 算好 preferredContentSize，
     /// 再调本方法（登录页 make() 内即此顺序）。

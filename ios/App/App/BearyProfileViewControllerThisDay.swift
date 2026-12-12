@@ -16,8 +16,7 @@ extension BearyProfileViewController {
         guard presentedViewController == nil else { return false }
         let sheet = BearyYearReviewFancyViewController(year: resolvedYear, allEntries: visible, isOwn: isOwnProfile)
         sheet.onOpenEntry = { [weak self] entry in self?.onOpenEntry?(entry) }
-        sheet.modalPresentationStyle = .pageSheet
-        present(sheet, animated: BearyMotion.animated(true), completion: nil)
+        BearySystemSheet.presentPageSheet(sheet, from: self)
         return true
     }
 

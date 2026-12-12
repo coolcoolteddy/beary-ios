@@ -226,24 +226,11 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     /// 内容行：图标＋标题左对齐，整行可点；左 16 与标题对齐。
     private func makeRow(iconName: String, titleKey: String, action: Selector) -> UIButton {
-        let button = BearyHit44Button(type: .system)
-        button.setImage(BearyIconImages.image(named: iconName, pointSize: 24), for: .normal)
-        button.imageView?.contentMode = .scaleAspectFit
-        button.tintColor = BearyColors.ink
-        button.imageEdgeInsets = UIEdgeInsets.zero
-        button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: 0)
-        button.contentHorizontalAlignment = .left
-        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
-        button.setTitle(NSLocalizedString(titleKey, comment: ""), for: .normal)
-        button.setTitleColor(BearyColors.ink, for: .normal)
-        button.titleLabel?.font = BearyDynamicType.smallBodyFont()
-        button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.accessibilityLabel = NSLocalizedString(titleKey, comment: "")
+        let button = BearyNavRow.makeIconTitleRow(iconName: iconName,
+                                                  title: NSLocalizedString(titleKey, comment: ""),
+                                                  height: BearyTimelineDrawerMetrics.rowHeight)
         button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
         button.addTarget(self, action: action, for: .touchUpInside)
-        button.bearyAddPressFeedback()
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.rowHeight).isActive = true
         return button
     }
 

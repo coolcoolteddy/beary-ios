@@ -286,15 +286,10 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         super.viewDidLoad()
         // 无障碍模态范围显式声明：VoiceOver 在 Sheet 打开期间不扫读下层。
         view.accessibilityViewIsModal = true
-        view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
+        BearySheetChrome.applyTopCorners(to: view)
         titleLabel.text = mode == .composer ? NSLocalizedString("emote_picker.composer_title", comment: "") : NSLocalizedString("emote_picker.sticker_title", comment: "")
         // 审计 D-13：标题跟系统字号（原 15pt 固定）；标题长高时下方列表顶约束同步下移。
-        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 15))
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
+        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(titleLabel)
         let layout = UICollectionViewFlowLayout()

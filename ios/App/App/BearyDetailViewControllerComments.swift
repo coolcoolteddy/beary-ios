@@ -60,11 +60,11 @@ extension BearyDetailViewController {
         commentsEmptyLabel.font = BearyDynamicType.secondaryFont()
         commentsEmptyLabel.textColor = BearyColors.gray
         commentsEmptyLabel.text = NSLocalizedString("detail.comments.empty", comment: "")
-        commentsRetryButton.translatesAutoresizingMaskIntoConstraints = false
-        commentsRetryButton.setTitle(NSLocalizedString("profile.modules.load_failed_retry", comment: ""), for: .normal)
-        commentsRetryButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        commentsRetryButton.setTitleColor(BearyColors.gray, for: .normal)
-        commentsRetryButton.contentHorizontalAlignment = .leading
+        BearyButton.configureRetryInline(commentsRetryButton,
+                                         title: NSLocalizedString("profile.modules.load_failed_retry", comment: ""),
+                                         font: BearyDynamicType.secondaryFont(),
+                                         color: BearyColors.gray,
+                                         alignment: .leading)
         commentsRetryButton.isHidden = true
         commentsRetryButton.addTarget(self, action: #selector(commentsRetryTapped), for: .touchUpInside)
         commentsRetryButton.bearyAddPressFeedback()
@@ -110,28 +110,16 @@ extension BearyDetailViewController {
         // （SIGABRT，见 r7 xcresult 两份 ips，pid 9988）。
         // 传原始字体（同文件游客提示条同款），capped 16 口径不变。
         let commentFont = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16)) // beary-lint: allow（cappedFont 内再缩放，传已缩放字体会崩，须传原始字体）
-        commentInputTextView.translatesAutoresizingMaskIntoConstraints = false
-        commentInputTextView.font = commentFont
-        commentInputTextView.adjustsFontForContentSizeCategory = true
-        commentInputTextView.textColor = BearyColors.ink
-        commentInputTextView.backgroundColor = BearyColors.surface2
-        commentInputTextView.layer.borderWidth = 0
-        commentInputTextView.layer.cornerRadius = 25 // beary-lint: allow（搜索框 50 高胶囊半高圆角同款，Li 定）
-        commentInputTextView.layer.masksToBounds = false
+        BearyCapsuleTextInput.configure(textView: commentInputTextView,
+                                        placeholderLabel: commentPlaceholderLabel,
+                                        placeholder: NSLocalizedString("detail.comments.placeholder", comment: ""),
+                                        font: commentFont,
+                                        verticalPad: commentInputVerticalPad,
+                                        leftInset: commentInputTextLeftInset)
         commentInputTextView.delegate = self
         commentInputTextView.isScrollEnabled = true
         commentInputTextView.returnKeyType = .default
-        commentInputTextView.autocorrectionType = .default
-        commentInputTextView.textContainer.lineFragmentPadding = 0
-        commentInputTextView.textContainerInset = UIEdgeInsets(top: commentInputVerticalPad, left: commentInputTextLeftInset, bottom: commentInputVerticalPad, right: BearySpace.lg)
-        commentPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = false
-        commentPlaceholderLabel.font = commentFont
-        commentPlaceholderLabel.adjustsFontForContentSizeCategory = true
-        commentPlaceholderLabel.textColor = BearyColors.gray
-        commentPlaceholderLabel.text = NSLocalizedString("detail.comments.placeholder", comment: "")
-        commentPlaceholderLabel.isAccessibilityElement = false
         commentInputTextView.accessibilityLabel = NSLocalizedString("detail.comments.input_accessibility_label", comment: "")
-        commentInputTextView.addSubview(commentPlaceholderLabel)
         commentPlaceholderTopConstraint = commentPlaceholderLabel.topAnchor.constraint(equalTo: commentInputTextView.topAnchor, constant: commentInputVerticalPad)
         NSLayoutConstraint.activate([
             commentPlaceholderTopConstraint,

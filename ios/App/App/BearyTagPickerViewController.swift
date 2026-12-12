@@ -91,10 +91,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
+        BearySheetChrome.applyTopCorners(to: view)
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
@@ -103,8 +100,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = "标签"
-        titleLabel.font = BearyDynamicType.smallActionFont()
-        titleLabel.textColor = BearyColors.ink
+        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
         titleLabel.numberOfLines = 0
         scrollContentView.addSubview(titleLabel)
 
@@ -151,11 +147,11 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 
         tagsAreaView.addSubview(emptyLabel)
 
-        loadRetryButton.translatesAutoresizingMaskIntoConstraints = false
-        loadRetryButton.setTitle(NSLocalizedString("profile.modules.load_failed_retry", comment: ""), for: .normal)
-        loadRetryButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
-        loadRetryButton.setTitleColor(BearyColors.gray, for: .normal)
-        loadRetryButton.contentHorizontalAlignment = .leading
+        BearyButton.configureRetryInline(loadRetryButton,
+                                         title: NSLocalizedString("profile.modules.load_failed_retry", comment: ""),
+                                         font: BearyDynamicType.smallBodyFont(),
+                                         color: BearyColors.gray,
+                                         alignment: .leading)
         loadRetryButton.isHidden = true
         loadRetryButton.addTarget(self, action: #selector(loadRetryTapped), for: .touchUpInside)
         loadRetryButton.bearyAddPressFeedback()

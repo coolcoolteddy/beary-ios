@@ -399,16 +399,7 @@ extension BearyComposerViewController {
         // 天气 chip：与旧 chip 行同款 pill 样式（圆角 999、surface2 底、
         // 内边距 7/12/7/12、13 号字），移到底部元信息行后平时仅作展示；
         // 取数失败变重试态时才可点按（点按按已选地点坐标重取，见 didTapWeatherChip）。
-        weatherChipButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        weatherChipButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        weatherChipButton.titleLabel?.numberOfLines = 1
-        weatherChipButton.titleLabel?.lineBreakMode = .byTruncatingTail
-        weatherChipButton.titleLabel?.adjustsFontSizeToFitWidth = false
-        weatherChipButton.setTitleColor(BearyColors.ink, for: .normal)
-        weatherChipButton.backgroundColor = BearyColors.surface2
-        weatherChipButton.layer.cornerRadius = 999
-        weatherChipButton.layer.masksToBounds = true
-        weatherChipButton.contentEdgeInsets = BearySpacing.chipInsets
+        BearyPillButton.configureDisplay(weatherChipButton)
         weatherChipButton.isHidden = true
         weatherChipButton.isUserInteractionEnabled = false
         weatherChipButton.addTarget(self, action: #selector(didTapWeatherChip), for: .touchUpInside)

@@ -916,7 +916,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     // 2026-12-12 Li 定：保存钮改纯文字「保存」橙色加粗（去纸飞机图标、
     // 去玻璃胶囊，预览批准）；BearyHit44Button 把热区扩到 44。
     let publishButton = BearyHit44Button(type: .system)
-    let publishRingView = UIImageView()
+    let publishRingView = BearyRefreshIconView(pointSize: 18, spinDuration: BearyIconMotion.officialSpinDuration)
     let topSeparator = UIView()
     let scrollView = UIScrollView()
     let contentView = UIView()
@@ -1183,7 +1183,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     //（行上下 16/14pt 边距内，扩区不越出父行）。
     let quoteFetchFailedRetryButton = BearyHit44Button(type: .system)
     let quotePanel = UIView()
-    let quotePanelSpinner = BearyRefreshIconView()
+    let quotePanelSpinner = BearyRefreshIconView(pointSize: 20)
     /// 录屏批 (f)：加载态光转圈太空，加一句说明（与转圈同显同隐，见 loadQuotePanelTab）。
     let quotePanelLoadingLabel = UILabel()
     let quotePanelEmptyLabel = UILabel()

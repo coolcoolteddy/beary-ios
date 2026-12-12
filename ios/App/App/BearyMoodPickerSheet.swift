@@ -111,16 +111,11 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
+        BearySheetChrome.applyTopCorners(to: view)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = "自定义"
-        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 15))
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
+        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
         view.addSubview(titleLabel)
 
         // 展示审计 G5-08：标题行尾 info 图标（反馈页 helpButton 同款口径：

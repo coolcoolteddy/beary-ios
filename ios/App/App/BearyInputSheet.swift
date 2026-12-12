@@ -86,10 +86,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
+        BearySheetChrome.applyTopCorners(to: view)
 
         // 表单区滚动容器：标题→说明→输入框挂内容容器内纵向滚动，
         // 按钮组留在 view 上固定底部。
@@ -100,8 +97,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = sheetTitle
-        titleLabel.font = BearyDynamicType.smallActionFont()
-        titleLabel.textColor = BearyColors.ink
+        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
         titleLabel.numberOfLines = 0
         scrollContentView.addSubview(titleLabel)
 

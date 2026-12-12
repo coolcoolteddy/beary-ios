@@ -77,16 +77,6 @@ final class BearyFavoritesViewController: UIViewController {
         for overlay in rowGIFOverlays.values { overlay.update() }
     }
 
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        // CGColor 只在赋值时解析一次：深浅切换时重刷行框（暗格页同口径）。
-        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
-            for rowView in rowViewsByIdentifier.values {
-                rowView.layer.bearyDynamicBorderColor = BearyColors.line
-            }
-        }
-    }
-
     // MARK: - 视图搭建
 
     private func buildViews() {
@@ -265,8 +255,6 @@ final class BearyFavoritesViewController: UIViewController {
         guard let entryId = entry.id, !entryId.isEmpty else { return nil }
         let rowView = UIView()
         rowView.backgroundColor = BearyColors.surface1
-        rowView.layer.borderWidth = 0
-        rowView.layer.bearyDynamicBorderColor = BearyColors.line
         rowView.layer.cornerRadius = BearyCorners.single
         rowView.translatesAutoresizingMaskIntoConstraints = false
 
