@@ -1,0 +1,540 @@
+import CryptoKit
+import XCTest
+
+// ===== WebDAV 同步测试 =====
+//
+// 全走 URLProtocol stub（内存网盘），不碰真账号、不碰真网盘。
+// 密码走内存 store（假值 "testpass"）注入 sync——CI 测试宿主无签名、
+// 真钥匙串拒写（LAN 测试同款实证），传输测试依赖它会全报 unauthorized。UserDefaults 的三项配置键同样 setUp 写、tearDown 删。
+// 下载任务（downloadTask）stub 接不住——URLProtocol 区分不了 data／
+// download 任务，client.download 与返页前媒体预热不在本支 stub 覆盖
+// 内，等 Li 真机联调时验（见 SUMMARY.md）。
+
+// MARK: - 内存网盘 stub
+
+/// path -> 文件（只认 /dav 前缀下的路径，如 /beary/entries/x.json）。
+final class BearyWebDAVStubURLProtocol: URLProtocol {
+
+    struct StubFile {
+        var data: Data
+        var etag: String
+        var lastModified: Date
+    }
+
+    static var files: [String: StubFile] = [:]
+    /// "METHOD /beary/..." -> 调用次数。
+    static var counts: [String: Int] = [:]
+    /// 期望的 Authorization 头（nil 即不校验）。
+    static var expectedAuth: String?
+    /// MKCOL 固定回的状态（nil 即 201）。
+    static var mkcolStatus: Int?
+    /// 上次请求收到的 Authorization 头（断言 Basic 用）。
+    static var lastAuthHeader: String?
+
+    static func reset() {
+        files = [:]
+        counts = [:]
+        expectedAuth = "Basic " + Data("testuser:testpass".utf8).base64EncodedString()
+        mkcolStatus = nil
+        lastAuthHeader = nil
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host == "dav.test"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    /// 去掉 /dav 前缀，得网盘内路径（"" 即根）。
+    private static func stubPath(for url: URL) -> String {
+        let path = url.path
+        guard path.hasPrefix("/dav") else { return path }
+        return String(path.dropFirst("/dav".count))
+    }
+
+    private static func readBody(_ request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var out = Data()
+        let bufferSize = 64 * 1024
+        var buffer = [UInt8](repeating: 0, count: bufferSize)
+        while stream.hasBytesAvailable {
+            let read = stream.read(&buffer, maxLength: bufferSize)
+            guard read > 0 else { break }
+            out.append(buffer, count: read)
+        }
+        return out
+    }
+
+    private static func rfc1123(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter.string(from: date)
+    }
+
+    private func respond(status: Int, headers: [String: String] = [:], body: Data? = nil) {
+        guard let client, let url = request.url else { return }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if let body { client.urlProtocol(self, didLoad: body) }
+        client.urlProtocolDidFinishLoading(self)
+    }
+
+    private func multistatusXML(path: String, children: [(href: String, etag: String?, lastModified: Date?, isCollection: Bool)]) -> Data {
+        var xml = """
+            <?xml version="1.0" encoding="utf-8" ?>
+            <D:multistatus xmlns:D="DAV:">
+            """
+        for child in children {
+            xml += """
+                <D:response>
+                  <D:href>\(child.href)</D:href>
+                  <D:propstat>
+                    <D:prop>
+                      <D:getetag>\(child.etag.map { "\"\($0)\"" } ?? "")</D:getetag>
+                      <D:getlastmodified>\(child.lastModified.map { Self.rfc1123($0) } ?? "")</D:getlastmodified>
+                      <D:resourcetype>\(child.isCollection ? "<D:collection/>" : "")</D:resourcetype>
+                    </D:prop>
+                    <D:status>HTTP/1.1 200 OK</D:status>
+                  </D:propstat>
+                </D:response>
+                """
+        }
+        xml += "</D:multistatus>"
+        return Data(xml.utf8)
+    }
+
+    override func startLoading() {
+        guard let client, let url = request.url, let method = request.httpMethod else { return }
+        let path = Self.stubPath(for: url)
+        Self.counts["\(method) \(path)", default: 0] += 1
+        Self.lastAuthHeader = request.value(forHTTPHeaderField: "Authorization")
+        if let expected = Self.expectedAuth, Self.lastAuthHeader != expected {
+            respond(status: 401)
+            return
+        }
+        switch method {
+        case "PROPFIND":
+            handlePropfind(path: path)
+        case "GET":
+            if let file = Self.files[path] {
+                respond(status: 200, headers: ["ETag": "\"\(file.etag)\""], body: file.data)
+            } else {
+                respond(status: 404)
+            }
+        case "PUT":
+            let data = Self.readBody(request)
+            let count = Self.counts["PUT \(path)", default: 0]
+            let etag = "v\(count)"
+            Self.files[path] = StubFile(data: data, etag: etag, lastModified: Date())
+            respond(status: 201, headers: ["ETag": "\"\(etag)\""])
+        case "DELETE":
+            if Self.files.removeValue(forKey: path) != nil {
+                respond(status: 204)
+            } else {
+                respond(status: 404)
+            }
+        case "MKCOL":
+            respond(status: Self.mkcolStatus ?? 201)
+        default:
+            respond(status: 405)
+        }
+    }
+
+    private func handlePropfind(path: String) {
+        // 单文件：只回它自己。
+        if let file = Self.files[path] {
+            respond(status: 207, body: multistatusXML(path: path, children: [
+                (href: "/dav\(path)", etag: file.etag, lastModified: file.lastModified, isCollection: false),
+            ]))
+            return
+        }
+        // 不存在的非目录路径：真实 WebDAV 回 404（不能当空目录回 207，
+        // 否则媒体上传会误判文件已在云端、跳过 PUT）。
+        let dir = path.isEmpty ? "/" : (path.hasSuffix("/") ? path : path + "/")
+        let knownDirs: Set<String> = ["/", "/beary/", "/beary/entries/", "/beary/trash/", "/beary/media/"]
+        let hasChildren = Self.files.keys.contains { $0.hasPrefix(dir) }
+        if !knownDirs.contains(dir) && !hasChildren {
+            respond(status: 404)
+            return
+        }
+        // 目录：回自己＋直属子文件＋直属子目录。
+        var children: [(href: String, etag: String?, lastModified: Date?, isCollection: Bool)] = [
+            (href: "/dav\(path.isEmpty ? "/" : path)", etag: nil, lastModified: nil, isCollection: true),
+        ]
+        var subdirs = Set<String>()
+        for (filePath, file) in Self.files {
+            guard filePath.hasPrefix(dir) else { continue }
+            let rest = String(filePath.dropFirst(dir.count))
+            if let slash = rest.firstIndex(of: "/") {
+                subdirs.insert(String(rest[..<slash]))
+            } else if !rest.isEmpty {
+                children.append((href: "/dav\(filePath)", etag: file.etag, lastModified: file.lastModified, isCollection: false))
+            }
+        }
+        // /beary 下三个子目录是虚拟的（没文件也存在）。
+        if dir == "/beary/" {
+            subdirs.formUnion(["entries", "trash", "media"])
+        } else if dir == "/" {
+            subdirs.insert("beary")
+        }
+        for sub in subdirs.sorted() {
+            children.append((href: "/dav\(dir)\(sub)", etag: nil, lastModified: nil, isCollection: true))
+        }
+        respond(status: 207, body: multistatusXML(path: path, children: children))
+    }
+
+    override func stopLoading() {}
+}
+
+// MARK: - 测试
+
+final class BearyWebDAVTests: XCTestCase {
+
+    private let accountId = 999001
+    private var sync: BearyWebDAVSync!
+    private var client: BearyWebDAVClient!
+
+    override func setUp() {
+        super.setUp()
+        BearyWebDAVStubURLProtocol.reset()
+        let defaults = UserDefaults.standard
+        defaults.set("jianguoyun", forKey: "beary.webdav.provider")
+        defaults.set("https://dav.test/dav", forKey: "beary.webdav.address")
+        defaults.set("testuser", forKey: "beary.webdav.account")
+        let passwordStore = BearyWebDAVInMemoryPasswordStore()
+        XCTAssertTrue(passwordStore.save("testpass"))
+        BearyWebDAVEnabled.setEnabled(true)
+        BearySyncTestHelpers.purgeSyncStores(accountId: accountId)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [BearyWebDAVStubURLProtocol.self]
+        let stubSession = URLSession(configuration: config)
+        sync = BearyWebDAVSync(accountId: accountId)
+        sync.testSession = stubSession
+        sync.testPasswordStore = passwordStore
+        client = BearyWebDAVClient(
+            baseURL: URL(string: "https://dav.test/dav")!,
+            username: "testuser", password: "testpass", session: stubSession
+        )
+    }
+
+    override func tearDown() {
+        BearyWebDAVStubURLProtocol.reset()
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "beary.webdav.provider")
+        defaults.removeObject(forKey: "beary.webdav.address")
+        defaults.removeObject(forKey: "beary.webdav.account")
+        BearyWebDAVEnabled.setEnabled(false)
+        BearySyncTestHelpers.purgeSyncStores(accountId: accountId)
+        super.tearDown()
+    }
+
+    // MARK: - 小件
+
+    private func awaitResult<T>(
+        _ call: (@escaping (Result<T, APIError>) -> Void) -> Void
+    ) -> Result<T, APIError> {
+        let exp = expectation(description: "webdav")
+        var out: Result<T, APIError>!
+        call { result in
+            out = result
+            exp.fulfill()
+        }
+        waitForExpectations(timeout: 5)
+        return out
+    }
+
+    private func publishEntry(clientReq: String, content: String) -> Result<BearyPublishResult, APIError> {
+        awaitResult { completion in
+            sync.publishEntry(
+                content: content, images: [], weather: nil, quoteId: nil,
+                published: nil, mentionedUserId: nil, title: nil, clientReq: clientReq,
+                locationName: nil, locationDistrict: nil,
+                locationLatitude: nil, locationLongitude: nil,
+                locationCountry: nil, locationRegion: nil, locationCity: nil,
+                locationStreet: nil, temperature: nil,
+                liveVideos: nil, visibility: nil, tags: nil,
+                date: nil, timeZoneName: nil, video: nil, publishQuote: false,
+                uploadProgress: nil, completion: completion
+            )
+        }
+    }
+
+    private func fetchEntries() -> Result<EntryList, APIError> {
+        awaitResult { completion in
+            sync.fetchEntries(
+                scope: .timeline, limit: 50, before: nil, beforeId: nil,
+                since: nil, sinceId: nil, vis: nil, forceRefresh: false,
+                completion: completion
+            )
+        }
+    }
+
+    private func fetchTrash() -> Result<TrashPage, APIError> {
+        awaitResult { completion in
+            sync.fetchTrash(before: nil, beforeId: nil, completion: completion)
+        }
+    }
+
+    /// 把已拉到的篇播种进本机 store（day 文件＋完整性标记），
+    /// 让下一轮 pull 能走“本机副本”分支。
+    private func seedLocalStore(with entry: Entry) {
+        guard let createdAt = entry.createdAt,
+              let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else {
+            XCTFail("seedLocalStore: no dayKey")
+            return
+        }
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: [entry]))
+        XCTAssertTrue(BearyEntrySyncStore.writeCompletion(accountId: accountId, entryCount: 1))
+    }
+
+    // MARK: - 客户端
+
+    func testParseMultistatus() {
+        let xml = """
+            <?xml version="1.0" encoding="utf-8" ?>
+            <D:multistatus xmlns:D="DAV:">
+              <D:response>
+                <D:href>/dav/beary/entries/</D:href>
+                <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+              </D:response>
+              <D:response>
+                <D:href>/dav/beary/entries/dav-abc%201.json</D:href>
+                <D:propstat><D:prop>
+                  <D:getetag>W/"v3"</D:getetag>
+                  <D:getlastmodified>Wed, 09 Dec 2026 12:00:00 GMT</D:getlastmodified>
+                  <D:resourcetype/>
+                </D:prop></D:propstat>
+              </D:response>
+            </D:multistatus>
+            """
+        let resources = BearyWebDAVClient.parseMultistatus(Data(xml.utf8))
+        XCTAssertEqual(resources.count, 2)
+        XCTAssertTrue(resources[0].isCollection)
+        XCTAssertEqual(resources[0].href, "/dav/beary/entries/")
+        XCTAssertFalse(resources[1].isCollection)
+        XCTAssertEqual(resources[1].href, "/dav/beary/entries/dav-abc 1.json")
+        XCTAssertEqual(resources[1].etag, "v3")
+        XCTAssertNotNil(resources[1].lastModified)
+    }
+
+    func testBasicAuthHeaderSent() {
+        _ = awaitResult { completion in
+            client.propfind(path: "/beary", completion: completion)
+        }
+        XCTAssertEqual(
+            BearyWebDAVStubURLProtocol.lastAuthHeader,
+            "Basic " + Data("testuser:testpass".utf8).base64EncodedString()
+        )
+    }
+
+    func testUnauthorizedMapsToAuthFailed() {
+        BearyWebDAVStubURLProtocol.expectedAuth = "Basic " + Data("testuser:wrong".utf8).base64EncodedString()
+        let result = awaitResult { completion in
+            client.propfind(path: "/beary", completion: completion)
+        }
+        guard case .failure(let error) = result else {
+            return XCTFail("expected failure, got \(result)")
+        }
+        if case .unauthorized = error { return }
+        XCTFail("expected .unauthorized, got \(error)")
+    }
+
+    func testMkcol405IsSuccess() {
+        BearyWebDAVStubURLProtocol.mkcolStatus = 405
+        let result = awaitResult { completion in
+            client.mkcol(path: "/beary", completion: completion)
+        }
+        guard case .success = result else {
+            return XCTFail("MKCOL 405 should succeed, got \(result)")
+        }
+    }
+
+    func testDeleteMissingFileIsSuccess() {
+        let result = awaitResult { completion in
+            client.delete(path: "/beary/entries/no-such.json", completion: completion)
+        }
+        guard case .success = result else {
+            return XCTFail("DELETE 404 should succeed, got \(result)")
+        }
+    }
+
+    // MARK: - 传输往返
+
+    func testPublishThenFetch() {
+        let published = publishEntry(clientReq: "req-1", content: "hello webdav")
+        guard case .success(let result) = published, let id = result.id else {
+            return XCTFail("publish failed: \(published)")
+        }
+        XCTAssertEqual(id, BearyWebDAVIdMap.davId(forClientReq: "req-1"))
+        XCTAssertEqual(result.deduped, false)
+
+        let fetched = fetchEntries()
+        guard case .success(let list) = fetched else {
+            return XCTFail("fetch failed: \(fetched)")
+        }
+        XCTAssertEqual(list.entries?.count, 1)
+        XCTAssertEqual(list.entries?.first?.id, id)
+        XCTAssertEqual(list.entries?.first?.content, "hello webdav")
+
+        // 同一 clientReq 再发一次：去重，不上两份。
+        let republished = publishEntry(clientReq: "req-1", content: "hello webdav")
+        guard case .success(let second) = republished else {
+            return XCTFail("republish failed: \(republished)")
+        }
+        XCTAssertEqual(second.deduped, true)
+        XCTAssertEqual(second.id, id)
+    }
+
+    func testEtagSkipsRefetch() {
+        let published = publishEntry(clientReq: "req-1", content: "hello webdav")
+        guard case .success(let result) = published, result.id != nil else {
+            return XCTFail("publish failed: \(published)")
+        }
+        // GET 计数按基线相对断言：发布流程本身可能已 GET 过正文，
+        // 不假设首拉前计数为 0。
+        let entryPath = "/beary/entries/\(result.id!).json"
+        let getBaseline = BearyWebDAVStubURLProtocol.counts["GET \(entryPath)"] ?? 0
+        let first = fetchEntries()
+        guard case .success(let list) = first, let entry = list.entries?.first else {
+            return XCTFail("first fetch failed: \(first)")
+        }
+        XCTAssertEqual(BearyWebDAVStubURLProtocol.counts["GET \(entryPath)"] ?? 0, getBaseline + 1)
+
+        seedLocalStore(with: entry)
+
+        let second = fetchEntries()
+        guard case .success(let list2) = second else {
+            return XCTFail("second fetch failed: \(second)")
+        }
+        XCTAssertEqual(list2.entries?.count, 1)
+        XCTAssertEqual(list2.entries?.first?.id, entry.id)
+        // etag 没变：第二轮不再 GET 正文。
+        XCTAssertEqual(BearyWebDAVStubURLProtocol.counts["GET \(entryPath)"] ?? 0, getBaseline + 1)
+    }
+
+    func testDeleteMovesEntryToTrash() {
+        let published = publishEntry(clientReq: "req-1", content: "to delete")
+        guard case .success(let result) = published, let id = result.id else {
+            return XCTFail("publish failed: \(published)")
+        }
+        let deleted = awaitResult { completion in
+            sync.deleteEntry(id: id, completion: completion)
+        }
+        guard case .success = deleted else {
+            return XCTFail("delete failed: \(deleted)")
+        }
+        let entries = fetchEntries()
+        guard case .success(let list) = entries else {
+            return XCTFail("fetch failed: \(entries)")
+        }
+        XCTAssertEqual(list.entries?.count, 0)
+        let trash = fetchTrash()
+        guard case .success(let page) = trash else {
+            return XCTFail("fetchTrash failed: \(trash)")
+        }
+        XCTAssertEqual(page.items.count, 1)
+        XCTAssertEqual(page.items.first?.id, id)
+    }
+
+    func testRestoreDeletesRemoteTrash() {
+        let published = publishEntry(clientReq: "req-1", content: "to restore")
+        guard case .success(let result) = published, let id = result.id else {
+            return XCTFail("publish failed: \(published)")
+        }
+        _ = awaitResult { completion in sync.deleteEntry(id: id, completion: completion) }
+        let trashBefore = fetchTrash()
+        guard case .success(let page) = trashBefore, page.items.count == 1 else {
+            return XCTFail("trash should have 1 item: \(trashBefore)")
+        }
+        // 本机恢复：日记 store 里有这篇，回收站 store 里没有。
+        let entry = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: Int(Date().timeIntervalSince1970 * 1000))
+        seedLocalStore(with: entry)
+        BearyTrashSyncStore.purgeAccount(accountId: accountId)
+
+        let trashAfter = fetchTrash()
+        guard case .success(let pageAfter) = trashAfter else {
+            return XCTFail("fetchTrash failed: \(trashAfter)")
+        }
+        XCTAssertEqual(pageAfter.items.count, 0)
+        XCTAssertNil(BearyWebDAVStubURLProtocol.files["/beary/trash/\(id).json"])
+    }
+
+    // MARK: - 媒体
+
+    func testMediaUploadKeyIsBareSha() {
+        let data = Data("fake-image-bytes".utf8)
+        let expectedKey = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(expectedKey.count, 64)
+        let uploaded = awaitResult { completion in
+            sync.uploadMedia(
+                data: data, mimeType: "image/jpeg", width: 100, height: 100,
+                thumbData: nil, liveVideoData: nil, fingerprint: nil,
+                progress: nil, completion: completion
+            )
+        }
+        guard case .success(let result) = uploaded else {
+            return XCTFail("uploadMedia failed: \(uploaded)")
+        }
+        XCTAssertEqual(result.key, expectedKey)
+        XCTAssertNotNil(BearyWebDAVStubURLProtocol.files["/beary/media/\(expectedKey)"])
+        // 再传一次同一份：PROPFIND 见已在云端，不重传。
+        let putCountBefore = BearyWebDAVStubURLProtocol.counts["PUT /beary/media/\(expectedKey)"] ?? 0
+        _ = awaitResult { completion in
+            sync.uploadMedia(
+                data: data, mimeType: "image/jpeg", width: 100, height: 100,
+                thumbData: nil, liveVideoData: nil, fingerprint: nil,
+                progress: nil, completion: completion
+            )
+        }
+        XCTAssertEqual(BearyWebDAVStubURLProtocol.counts["PUT /beary/media/\(expectedKey)"] ?? 0, putCountBefore)
+    }
+
+    // MARK: - id 映射
+
+    func testDavIdDeterministicAndNotePublished() {
+        let first = BearyWebDAVIdMap.davId(forClientReq: "req-1")
+        let second = BearyWebDAVIdMap.davId(forClientReq: "req-1")
+        XCTAssertEqual(first, second)
+        XCTAssertTrue(first.hasPrefix("dav-"))
+        XCTAssertNotEqual(first, BearyWebDAVIdMap.davId(forClientReq: "req-2"))
+        XCTAssertNil(BearyWebDAVIdMap.clientReq(forDavId: first, accountId: accountId))
+        BearyWebDAVIdMap.notePublished(accountId: accountId, davId: first, clientReq: "req-1")
+        XCTAssertEqual(BearyWebDAVIdMap.clientReq(forDavId: first, accountId: accountId), "req-1")
+        BearyWebDAVIdMap.noteCloudId(accountId: accountId, davId: first, cloudId: "cloud-9")
+        let entry = BearySyncTestHelpers.makeEntry(id: first, createdAtMs: 1)
+        XCTAssertEqual(BearyWebDAVIdMap.resolvedEntry(entry, accountId: accountId).id, "cloud-9")
+    }
+
+    // MARK: - 选路
+
+    func testSelectTransportKindPrefersWebDAV() {
+        XCTAssertEqual(
+            BearySyncRouter.selectTransportKind(
+                iCloudAvailable: true, lanAvailable: true, firstSyncConfirmed: true,
+                webdavAvailable: true
+            ),
+            .webdav
+        )
+        XCTAssertEqual(
+            BearySyncRouter.selectTransportKind(
+                iCloudAvailable: true, lanAvailable: true, firstSyncConfirmed: true,
+                webdavAvailable: false
+            ),
+            .iCloud
+        )
+        XCTAssertEqual(
+            BearySyncRouter.selectTransportKind(
+                iCloudAvailable: false, lanAvailable: false, firstSyncConfirmed: false,
+                webdavAvailable: false
+            ),
+            .local
+        )
+    }
+}

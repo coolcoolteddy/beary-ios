@@ -48,9 +48,10 @@ public struct BearyUploadResult: Decodable {
     public var duplicate: Bool?
 }
 
-/// Which road a transport uses. Routing (BearySyncRouter) picks iCloud
-/// when the iCloud account is available, LAN when a paired peer is
-/// connected and its first sync is confirmed, otherwise local-only.
+/// Which road a transport uses. Routing (BearySyncRouter) picks WebDAV
+/// when it is configured and switched on, iCloud when the iCloud account
+/// is available, LAN when a paired peer is connected and its first sync
+/// is confirmed, otherwise local-only.
 /// The cloud road (BearyAPI.shared) is dormant: server sync is out
 /// (Li 2026-12-08) and `.cloud` is never selected — it stays in the enum
 /// so the dormant server code keeps compiling.
@@ -58,6 +59,7 @@ enum BearySyncTransportKind {
     case cloud
     case lan
     case iCloud
+    case webdav
     case local
 }
 

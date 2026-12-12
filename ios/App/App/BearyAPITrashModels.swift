@@ -151,4 +151,11 @@ struct TrashPage: Decodable {
         items = try container.decode([TrashItem].self, forKey: .items)
         hasMore = try container.decode(Bool.self, forKey: .hasMore)
     }
+
+    /// 本地构造（WebDAV 回收站内存分页）：自定义 init(from:) 压掉了
+    /// memberwise init，本地拼页须走这里，与 TrashItem 本地构造同款。
+    init(items: [TrashItem], hasMore: Bool) {
+        self.items = items
+        self.hasMore = hasMore
+    }
 }

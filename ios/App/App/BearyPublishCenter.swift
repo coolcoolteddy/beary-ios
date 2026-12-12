@@ -1507,9 +1507,15 @@ final class BearyPublishCenter {
             self.job = job
             self.key = job.snapshot.draftId ?? job.snapshot.clientReq
             // 路在 start 时定一次。发布是用户主动动作，不受首次同步确认
-            // 门控——iCloud 账号可用即走 iCloud；再看有已连接的 peer 即走
+            // 门控——WebDAV 配好且开着即走 WebDAV（顶替 iCloud）；再看
+            // iCloud 账号可用即走 iCloud；再看有已连接的 peer 即走
             // LAN（门只拦静默自动全量同步，不拦用户点的发布）；都没有走云端。
             if let accountId = job.snapshot.accountId,
+               let webdav = BearySyncRouter.webdavTransport(for: accountId),
+               webdav.isAvailable {
+                self.transportKind = .webdav
+                self.transport = webdav
+            } else if let accountId = job.snapshot.accountId,
                let iCloud = BearySyncRouter.iCloudTransport(for: accountId),
                iCloud.isAvailable {
                 self.transportKind = .iCloud
