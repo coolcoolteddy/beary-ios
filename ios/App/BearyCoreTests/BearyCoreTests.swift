@@ -17,7 +17,7 @@ final class BearyRouteTests: XCTestCase {
     func testParsePages() {
         XCTAssertEqual(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary")!), .home)
         XCTAssertEqual(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary/")!), .home)
-        XCTAssertEqual(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary/notifications")!), .notifications)
+        XCTAssertNil(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary/notifications")!))
         XCTAssertEqual(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary/timeline")!), .timeline)
         XCTAssertEqual(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary/profile")!), .profile)
         XCTAssertEqual(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary/search")!), .search)
@@ -25,8 +25,8 @@ final class BearyRouteTests: XCTestCase {
 
     func testParseDeepLinks() {
         XCTAssertEqual(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary/d/b_abc123")!), .entry("b_abc123"))
-        XCTAssertEqual(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary/@lele")!), .userByHandle("lele"))
-        XCTAssertEqual(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary/u/27")!), .userById(27))
+        XCTAssertNil(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary/@lele")!))
+        XCTAssertNil(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary/u/27")!))
     }
 
     func testParseRejects() {
@@ -39,8 +39,6 @@ final class BearyRouteTests: XCTestCase {
 
     func testWebURLs() {
         XCTAssertNil(BearyRoute.entry("b_x").webURL)
-        XCTAssertNil(BearyRoute.userByHandle("lele").webURL)
-        XCTAssertNil(BearyRoute.userById(27).webURL)
     }
 }
 
