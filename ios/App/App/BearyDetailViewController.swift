@@ -36,6 +36,16 @@ import QuickLook
 
 final class BearyDetailViewController: UIViewController, QLPreviewControllerDataSource {
 
+    /// 硬件键盘 ⌘↩ 发送评论（只在评论输入条聚焦时生效，不误发草稿）。
+    override var keyCommands: [UIKeyCommand]? {
+        [UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(sendCommentWithKeyboardShortcut))]
+    }
+
+    @objc private func sendCommentWithKeyboardShortcut() {
+        guard commentInputTextView.isFirstResponder else { return }
+        commentSendTapped()
+    }
+
     // MARK: - 回调（容器 SceneDelegate 接线）
 
     /// 详情关闭后：列表定位回该卡（各页 guarded scroll，只滚已在列表里的 id，绝不插入）。

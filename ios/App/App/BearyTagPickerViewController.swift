@@ -99,7 +99,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         scrollView.addSubview(scrollContentView)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = "标签"
+        titleLabel.text = NSLocalizedString("collections.tags", comment: "")
         BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
         titleLabel.numberOfLines = 0
         scrollContentView.addSubview(titleLabel)
@@ -123,7 +123,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         scrollContentView.addSubview(fieldContainer)
 
         addButton.translatesAutoresizingMaskIntoConstraints = false
-        addButton.setTitle("添加", for: .normal)
+        addButton.setTitle(NSLocalizedString("tag_picker.add", comment: ""), for: .normal)
         addButton.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
         addButton.setTitleColor(BearyColors.ink, for: .normal)
         addButton.addTarget(self, action: #selector(addTapped), for: .touchUpInside)
@@ -161,7 +161,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         buttonStack.axis = .vertical
         buttonStack.spacing = 8
         confirmButton.translatesAutoresizingMaskIntoConstraints = false
-        confirmButton.setTitle("确定", for: .normal)
+        confirmButton.setTitle(NSLocalizedString("tag_picker.confirm", comment: ""), for: .normal)
         confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
         buttonStack.addArrangedSubview(confirmButton)
@@ -341,7 +341,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 
     @objc private func addTapped() {
         guard let raw = newTagField.text, let tag = BearyTagPicker.normalizeTag(raw) else {
-            BearyToast.show(in: view, message: "标签最多 20 个字")
+            BearyToast.show(in: view, message: NSLocalizedString("tag_picker.max_length", comment: ""))
             return
         }
         let key = tag.lowercased()
@@ -365,7 +365,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         }
         rebuildMyTags()
         newTagField.text = nil
-        newTagField.resignFirstResponder()
+        // 连续加标签不收键盘（加完直接打下一个；点确定才收）。
         refreshSelectedCount()
         refreshTagList()
     }
@@ -395,7 +395,7 @@ extension BearyTagPickerViewController: UITableViewDataSource, UITableViewDelega
         cell.textLabel?.adjustsFontForContentSizeCategory = true
         cell.textLabel?.textColor = BearyColors.ink
         if let count = item.count {
-            cell.detailTextLabel?.text = "\(count) 篇"
+            cell.detailTextLabel?.text = String(format: NSLocalizedString("tag_picker.count", comment: ""), count)
             cell.detailTextLabel?.font = BearyDynamicType.secondaryFont()
             cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
             cell.detailTextLabel?.textColor = BearyColors.gray

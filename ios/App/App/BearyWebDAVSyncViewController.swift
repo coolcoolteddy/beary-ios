@@ -281,6 +281,12 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
 
     private func testErrorText(_ error: BearyWebDAVTestError) -> String {
         switch error {
+        case .invalidAddress:
+            return NSLocalizedString("settings.webdav_sync.test_invalid_address", comment: "")
+        case .emptyAccount:
+            return NSLocalizedString("settings.webdav_sync.test_empty_account", comment: "")
+        case .emptyPassword:
+            return NSLocalizedString("settings.webdav_sync.test_empty_password", comment: "")
         case .authFailed:
             return NSLocalizedString("settings.webdav_sync.test_auth_failed", comment: "")
         case .notFound:
@@ -438,12 +444,17 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         guard testState != .testing else { return }
         let config = currentConfig
         guard config.isAddressValid else {
-            testState = .failed(.notFound)
+            testState = .failed(.invalidAddress)
             render()
             return
         }
-        guard !config.account.isEmpty, !password.isEmpty else {
-            testState = .failed(.authFailed)
+        guard !config.account.isEmpty else {
+            testState = .failed(.emptyAccount)
+            render()
+            return
+        }
+        guard !password.isEmpty else {
+            testState = .failed(.emptyPassword)
             render()
             return
         }

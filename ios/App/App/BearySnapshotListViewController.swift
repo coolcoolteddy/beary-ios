@@ -18,7 +18,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private var loadFailed = false
 
     private let titleLabel = UILabel()
-    private let clearButton = BearyButton.destructiveInline(title: "清空快照", iconName: "icon_trash")
+    private let clearButton = BearyButton.destructiveInline(title: NSLocalizedString("snapshot.clear_all", comment: ""), iconName: "icon_trash")
     private let descriptionLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let retryButton = BearyButton.retryPage()
@@ -204,7 +204,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                 case .failure:
                     self.loadFailed = true
                     self.snapshots = []
-                    BearyToast.show(in: self.view, message: "快照加载失败，请重试")
+                    BearyToast.show(in: self.view, message: NSLocalizedString("snapshot.load_failed_retry", comment: ""))
                 }
                 self.refreshEmptyState()
                 self.updateTableHeight()
@@ -231,7 +231,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
             emptyLabel.isHidden = false
             retryButton.isHidden = false
         } else if snapshots.isEmpty {
-            emptyLabel.text = "暂无快照"
+            emptyLabel.text = NSLocalizedString("snapshot.empty", comment: "")
             emptyLabel.isHidden = false
             retryButton.isHidden = true
         } else {
@@ -259,8 +259,8 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
 
     @objc private func clearTapped() {
         guard !isClearing, !snapshots.isEmpty else { return }
-        BearyConfirmSheet.show(from: self, title: "清空快照？", message: "将删除这篇日记的全部快照，包括已加星标的版本，此操作不可撤销。", actions: [
-            BearyConfirmSheet.Action(title: "清空", style: .destructive, handler: { [weak self] in
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("snapshot.clear_title", comment: ""), message: NSLocalizedString("snapshot.clear_message", comment: ""), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("snapshot.clear", comment: ""), style: .destructive, handler: { [weak self] in
                 self?.clearSnapshots()
             }),
         ])

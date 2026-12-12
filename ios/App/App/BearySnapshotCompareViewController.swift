@@ -25,7 +25,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
     private let subtitleLabel = UILabel()
     private let contentTextView = UITextView()
     private let noteLabel = UILabel()
-    private let restoreButton = BearyButton.make(style: .primaryPill(.orange), title: "恢复到编辑器")
+    private let restoreButton = BearyButton.make(style: .primaryPill(.orange), title: NSLocalizedString("snapshot.restore", comment: ""))
     private var textHeightConstraint: NSLayoutConstraint?
 
     /// 量高缓存（快照弹窗卡顿根因，见 updateTextHeight / updatePreferredContentSize）：
@@ -54,7 +54,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         BearySheetChrome.applyTopCorners(to: view)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = "快照预览"
+        titleLabel.text = NSLocalizedString("snapshot.preview_title", comment: "")
         BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
         view.addSubview(titleLabel)
 
@@ -69,7 +69,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         subtitleLabel.font = BearyDynamicType.captionFont()
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
-        subtitleLabel.text = snapshot.displayDateString.isEmpty ? "保存成功" : "\(snapshot.displayDateString) · 保存成功"
+        subtitleLabel.text = snapshot.displayDateString.isEmpty ? NSLocalizedString("snapshot.saved", comment: "") : String(format: NSLocalizedString("snapshot.saved_at", comment: ""), snapshot.displayDateString)
         view.addSubview(subtitleLabel)
 
         contentTextView.translatesAutoresizingMaskIntoConstraints = false

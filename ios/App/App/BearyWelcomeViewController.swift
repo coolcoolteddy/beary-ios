@@ -55,7 +55,7 @@ final class BearyWelcomeViewController: UIViewController {
     private let googleButton = BearyButton(style: .heroSurface)
     /// 不登录也能写（小字链接，走 onCancelled 回游客态）。
     private let guestButton = BearyHit44Button()
-    private let legalLabel = UITextView()
+    private let legalLabel = BearyLegalTextView()
     /// 取消钮（仅已有登录会话时显示，见 buildCancelButton）。
     private let cancelButton = BearyButton.closeButton()
 
@@ -1291,5 +1291,13 @@ private final class BearyEnvelopeStackView: UIView {
             envelope.layer.removeAnimation(forKey: "swayRotate")
             envelope.layer.removeAnimation(forKey: "swayShift")
         }
+    }
+}
+
+
+/// 法律行文本：命中区上下各扩 12pt（视觉与排版不动，链接更好点中）。
+private final class BearyLegalTextView: UITextView {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: 0, dy: -BearySpace.md).contains(point)
     }
 }

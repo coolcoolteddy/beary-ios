@@ -359,18 +359,26 @@ final class BearyPlusPageViewController: UIViewController {
         card.layer.applyLineBorder() // polish-p3-14
         card.layer.cornerRadius = BearyCorners.cardLarge
         // 气泡：白底描边、微倾、压卡片顶边，横向约在卡片 1/3 处。
-        let bubble = UIButton(type: .custom)
+        let bubble = UIView()
         bubble.translatesAutoresizingMaskIntoConstraints = false
-        bubble.isUserInteractionEnabled = false
-        bubble.setTitle(NSLocalizedString("plus.paywall.bubble", comment: ""), for: .normal)
-        bubble.setTitleColor(BearyColors.ink, for: .normal)
-        bubble.titleLabel?.font = BearyDynamicType.secondarySemiboldFont()
-        bubble.titleLabel?.adjustsFontForContentSizeCategory = true
         bubble.backgroundColor = BearyColors.bg
         bubble.layer.applyLineBorder() // polish-p3-14
         bubble.layer.cornerRadius = BearyCorners.badge
-        bubble.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.sm, bottom: 0, right: BearySpace.sm)
+        bubble.layer.masksToBounds = true
+        let bubbleLabel = UILabel()
+        bubbleLabel.translatesAutoresizingMaskIntoConstraints = false
+        bubbleLabel.text = NSLocalizedString("plus.paywall.bubble", comment: "")
+        bubbleLabel.textColor = BearyColors.ink
+        bubbleLabel.font = BearyDynamicType.secondarySemiboldFont()
+        bubbleLabel.adjustsFontForContentSizeCategory = true
+        bubble.addSubview(bubbleLabel)
+        NSLayoutConstraint.activate([
+            bubbleLabel.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: BearySpace.sm),
+            bubbleLabel.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -BearySpace.sm),
+            bubbleLabel.centerYAnchor.constraint(equalTo: bubble.centerYAnchor),
+        ])
         bubble.transform = CGAffineTransform(rotationAngle: -0.06)
+        bubble.isUserInteractionEnabled = false
         bubble.isAccessibilityElement = false
         // 小熊涂鸦：右上，半个身子压在卡片顶边外。
         let bear = UIImageView(image: UIImage(named: "emote_happy"))
