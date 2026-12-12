@@ -60,6 +60,40 @@ final class BearyMineSearchIndex {
         queue.sync { searchMineLocked(query: query, offset: max(0, offset)) }
     }
 
+    /// 「修复数据」第二步：无条件重建本人日记索引（设置页存储与数据组）。
+    /// 与搜索路径的区别：不看修订号/指纹快查，清掉已存指纹后按当前
+    /// 本地归档快照全量重建（完整归档优先，部分归档只索引可读日，
+    /// 暗格/上锁篇同搜索口径不进索引）。归档读不出（无标记/无可读日）
+    /// 时不清空旧索引、不记修订号，返回 false——下次搜索仍会重试
+    /// 重建，不把「没建」误报成「已重建」。同步调用，调用方须在
+    /// 后台队列调；内部串行队列与搜索共用，不与搜索并发写库。
+    func rebuildIndexForRepair() -> Bool {
+        queue.sync {
+            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+            guard openIfNeeded(accountId: accountId) else { return false }
+            guard BearyEntrySyncStore.isArchiveComplete(accountId: accountId) else { return false }
+            let loaded: [Entry]?
+            let partial: Bool
+            if let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
+                loaded = entries
+                partial = false
+            } else if let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) {
+                loaded = entries
+                partial = true
+            } else {
+                loaded = nil
+                partial = false
+            }
+            guard let loaded = loaded else { return false }
+            let visible = loaded.filter { !$0.isArchived && !$0.isFaceLocked }
+            sqlite3_exec(db, "DELETE FROM mine_meta WHERE key = 'fingerprint'", nil, nil, nil)
+            guard rebuildIfNeeded(entries: visible) else { return false }
+            storeRevision(BearyEntrySyncStore.archiveRevision(accountId: accountId))
+            storePartialArchive(partial)
+            return true
+        }
+    }
+
     private func searchMineLocked(query: String, offset: Int) -> (entries: [Entry], partialArchive: Bool) {
         // 游客搜本地桶（与合集/记忆读 -1 桶同口径）；退出登录后
         // currentUser 为 nil 同样落 -1，不会串到上一账号的索引文件。

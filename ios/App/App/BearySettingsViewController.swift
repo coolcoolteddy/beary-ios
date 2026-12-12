@@ -206,6 +206,11 @@ final class BearySettingsViewController: UIViewController {
     var isDiaryImporting = false
     let diaryImportButton = UIButton(type: .custom)
     let diaryImportDetailLabel = UILabel()
+    /// 修复数据（存储与数据组最后一行）：点按直接开始、不弹确认；
+    /// 修复在途时行不可重复点（isRepairingData + 按钮禁用双守卫，
+    /// 修复页中途返回也不解锁，修完回调才复位）。
+    var isRepairingData = false
+    let repairDataButton = UIButton(type: .custom)
     /// 同步状态行已读到的上次整合同步时间（两腿都 complete 时较晚的
     /// updatedAt；离开已同步态即清掉，下次进已同步态重读）。
     var syncStatusLastSyncDate: Date?
