@@ -141,7 +141,8 @@ extension BearySearchViewController {
                     cornerRadius: 14, // beary-lint: allow
                     contentInsets: UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10), // beary-lint: allow
                     target: self,
-                    action: #selector(searchTagChipTapped(_:))
+                    action: #selector(searchTagChipTapped(_:)),
+                    makeButton: { BearyHit44Button(type: .system) }
                 )
                 chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
                 chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
@@ -156,8 +157,9 @@ extension BearySearchViewController {
                 tagsStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
                 tagsStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
                 tagsStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
-                tagsStack.heightAnchor.constraint(equalToConstant: chipHeight),
+                tagsStack.heightAnchor.constraint(equalToConstant: 44),
             ])
+            scrollView.heightAnchor.constraint(equalToConstant: 44).isActive = true
             tagsScrollView = scrollView
         }
 
@@ -182,8 +184,9 @@ extension BearySearchViewController {
             column.setCustomSpacing(12, after: titleLabel)
         }
         if tagsScrollView != nil {
-            // 正文→标签 12（卡片位置行→标签行同款）。
-            column.setCustomSpacing(12, after: bodyRow)
+            // 标签热区 44、chip 视觉 28 居中（上下各空 8）：栈间距 12→4，
+            // chip 视觉位置与正文→标签 12 间距不变。
+            column.setCustomSpacing(BearySpace.xs, after: bodyRow)
         }
         row.addSubview(column)
         row.addSubview(separator)
@@ -191,7 +194,7 @@ extension BearySearchViewController {
             column.topAnchor.constraint(equalTo: row.topAnchor, constant: 14),
             column.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
             column.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -16),
-            column.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -14),
+            column.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: tagsScrollView == nil ? -14 : -6),
             separator.leadingAnchor.constraint(equalTo: row.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: row.trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: row.bottomAnchor),
