@@ -96,8 +96,63 @@ extension BearySettingsViewController {
         guard !isMarkdownExporting else { return }
         isMarkdownExporting = true
         markdownExportButton.isEnabled = false
-        markdownExportDetailLabel.text = NSLocalizedString("settings.export.exporting", comment: "")
         let accountId = SessionManager.shared.currentUser?.id ?? -1
+        // 导出含上锁篇明文：先在后台数上锁篇数，有则明说篇数并过
+        // Face ID 才打包，取消／验证失败不导出（暗格篇本就排除）。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let locked = BearyMarkdownExport.lockedCount(accountId: accountId)
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                guard locked > 0 else {
+                    self.startMarkdownExport(accountId: accountId)
+                    return
+                }
+                // 已有弹窗在途时 ConfirmSheet 会静默跳过、回调永不触发，
+                // 先复位导出态，别把按钮卡死在禁用态。
+                guard self.presentedViewController == nil else {
+                    self.finishMarkdownExportGate()
+                    return
+                }
+                BearyConfirmSheet.show(
+                    from: self,
+                    title: NSLocalizedString("settings.markdown_export.locked_title", comment: ""),
+                    message: String(format: NSLocalizedString("settings.markdown_export.locked_message", comment: ""), locked),
+                    actions: [
+                        BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.locked_confirm", comment: ""), style: .default, handler: { [weak self] in
+                            guard let self = self else { return }
+                            BearyAppLockSettings.evaluate(
+                                reason: NSLocalizedString("settings.markdown_export.locked_reason", comment: "")) { [weak self] granted in
+                                DispatchQueue.main.async {
+                                    guard let self = self else { return }
+                                    if granted {
+                                        self.startMarkdownExport(accountId: accountId)
+                                    } else {
+                                        self.finishMarkdownExportGate()
+                                    }
+                                }
+                            }
+                        }),
+                        BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: { [weak self] in
+                            self?.finishMarkdownExportGate()
+                        })
+                    ],
+                    onDismissWithoutAction: { [weak self] in
+                        self?.finishMarkdownExportGate()
+                    }
+                )
+            }
+        }
+    }
+
+    /// 上锁门取消／验证失败：复位导出态，不打包。
+    private func finishMarkdownExportGate() {
+        isMarkdownExporting = false
+        markdownExportButton.isEnabled = true
+        markdownExportDetailLabel.text = ""
+    }
+
+    private func startMarkdownExport(accountId: Int) {
+        markdownExportDetailLabel.text = NSLocalizedString("settings.export.exporting", comment: "")
         BearyMarkdownExport.exportAll(accountId: accountId) { [weak self] result in
             guard let self = self else { return }
             self.isMarkdownExporting = false

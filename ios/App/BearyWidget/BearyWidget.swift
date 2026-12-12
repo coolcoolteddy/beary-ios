@@ -185,7 +185,19 @@ struct BearyWidgetEntryView: View {
         .widgetURL(URL(string: "beary://d/\(row.entryId)"))
     }
 
+    @ViewBuilder
     private func historyRow(history: BearyWidgetHistoryEntry) -> some View {
+        // 非交互组件只有一个 widgetURL（今天那篇），子视图再挂会被忽略，
+        // 那年今日行点按就进了今天篇。iOS 17 中号组件支持 Link，
+        // 那年今日行用 Link 进它自己那篇；iOS 16 回落整组件点按。
+        if #available(iOS 17.0, *), let url = URL(string: "beary://d/\(history.entryId)") {
+            Link(destination: url) { historyRowContent(history: history) }
+        } else {
+            historyRowContent(history: history)
+        }
+    }
+
+    private func historyRowContent(history: BearyWidgetHistoryEntry) -> some View {
         HStack(alignment: .top, spacing: 6) {
             Image("icon_past_present")
                 .resizable()
@@ -203,7 +215,6 @@ struct BearyWidgetEntryView: View {
                     .lineLimit(1)
             }
         }
-        .widgetURL(URL(string: "beary://d/\(history.entryId)"))
     }
 
     // MARK: - 小件

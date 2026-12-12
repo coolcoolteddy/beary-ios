@@ -482,8 +482,18 @@ final class BearyBookSync {
             guard let self = self else { return }
             let localState = BearyDiaryBookStore.loadState(accountId: accountId)
             let state = self.loadState(accountId: accountId)
-            let dirtyIds = localState.assignmentUpdatedAt.keys.filter { entryId in
+            var dirtyIds = localState.assignmentUpdatedAt.keys.filter { entryId in
                 (localState.assignmentUpdatedAt[entryId] ?? 0) > state.lastPushMs || forcePushIds.contains(entryId)
+            }
+            // 只留在这台手机的篇，指派记录（entryId＋bookId）也不出境：
+            // 篇本身不去服务端，归属痕迹同样不去。关掉只留本机时隐私页
+            // 同值重记指派时间戳（水位可能已越过旧时间戳），恢复后照常推。
+            if !dirtyIds.isEmpty {
+                let deviceOnlyIds = Set(BearyDiaryBookStore.localEntries(accountId: accountId)
+                    .filter { $0.isDeviceOnly }.compactMap { $0.id })
+                if !deviceOnlyIds.isEmpty {
+                    dirtyIds.removeAll { deviceOnlyIds.contains($0) }
+                }
             }
             self.pushAssignmentList(dirtyIds.sorted(), index: 0, accountId: accountId, pushedMaxMs: state.lastPushMs, completion: completion)
         }

@@ -784,8 +784,11 @@ enum BearyEntrySyncStore {
     /// 注意：本机未提交编辑没有其他可查标记（本地归档只存服务端回显，见
     /// BearySearchViewController.mergedMine），检查点是唯一标记。
     private static func preserveConflictSnapshotIfNeeded(accountId: Int, entryId: String, local: Entry, server: Entry) {
-        // 暗格篇不进快照（2026-12-09 白名单）：输掉的本地版是暗格内容，不存冲突快照。
+        // 暗格／上锁／只留本机篇不进快照（2026-12-09 白名单，上锁与
+        // 只留本机同口径）：输掉的本地版是隐私内容，不另存冲突快照副本。
         guard !local.isArchived && !server.isArchived else { return }
+        guard !local.isFaceLocked && !server.isFaceLocked else { return }
+        guard !local.isDeviceOnly && !server.isDeviceOnly else { return }
         guard (server.updatedAt ?? 0) > (local.updatedAt ?? 0) else { return }
         guard let checkpoint = BearyDraftStore.loadEditCheckpoint(entryId: entryId, forAccount: accountId) else { return }
         let serverContent = server.content ?? ""

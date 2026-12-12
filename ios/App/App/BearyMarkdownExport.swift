@@ -29,6 +29,14 @@ enum BearyMarkdownExport {
         }
     }
 
+    /// 本次导出会包含的上锁篇数（与 exportAll 同一过滤口径：暗格排除、
+    /// 上锁包含）。调用方据此在导出前走 Face ID 并明说篇数，导出不得
+    /// 绕过上锁。同步读盘，调用方须在后台队列调。
+    static func lockedCount(accountId: Int) -> Int {
+        BearyDiaryBookStore.localEntries(accountId: accountId)
+            .filter { !$0.isArchived && $0.isFaceLocked }.count
+    }
+
     /// 一次导出的构建状态机：图片下载（异步）→ 写 .md → 打包 → 清暂存。
     /// 图片先落暂存盘再读回打包，不常驻内存；.md 只在内存里拼。
     private final class Builder {

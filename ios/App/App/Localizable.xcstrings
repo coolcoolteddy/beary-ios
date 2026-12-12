@@ -456,4 +456,8 @@
 "vault.device_only.off.message":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This diary will sync to your other devices again."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"关闭后，这篇日记会重新同步到其他设备。"}}}},
 "vault.device_only.off.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Turn off Keep on this device only?"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"关闭只留在这台手机？"}}}},
 "detail.comments.deleted":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Comment deleted"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"评论已删除"}}}},
-"share_image.generating":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Generating image…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在生成图片…"}}}}},"version":"1.0"}
+"share_image.generating":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Generating image…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在生成图片…"}}}},
+"settings.markdown_export.locked_confirm":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Verify and export"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"验证并导出"}}}},
+"settings.markdown_export.locked_message":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This export includes %d locked diaries in plain text. Verify to continue."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"本次导出包含 %d 篇上锁日记的明文，验证后继续。"}}}},
+"settings.markdown_export.locked_reason":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Verify to export locked diaries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"验证后导出上锁日记"}}}},
+"settings.markdown_export.locked_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Export includes locked diaries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"导出包含上锁日记"}}}}},"version":"1.0"}
