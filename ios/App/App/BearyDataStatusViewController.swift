@@ -28,6 +28,10 @@ final class BearyDataStatusViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(syncStateChanged),
+            name: .bearySyncStateDidChange, object: nil
+        )
 
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.setTitle(nil, for: .normal)
@@ -203,9 +207,32 @@ final class BearyDataStatusViewController: UIViewController {
     /// 已同步/在途时 kick 内部去重不重复跑）。点按即关页回设置页，
     /// 行尾状态随广播自动更新。
     @objc private func retryTapped() {
+        // 同步中连点不重复报“正在重新同步”；留在本页看状态变迁，
+        // toast 不随关页消失。
+        guard BearyEntrySync.shared.currentSyncState != .syncing else { return }
         BearyEntrySync.shared.kickForCurrentUser()
+        retryButton.isEnabled = false
+        retryButton.alpha = 0.4
         BearyToast.show(in: view, message: "正在重新同步")
-        dismiss(animated: BearyMotion.animated(true))
+    }
+
+    @objc private func syncStateChanged() {
+        // 状态变迁即原地刷新日记行文案与重试钮可用态，不整页重建。
+        let state = BearyEntrySync.shared.currentSyncState
+        diaryDetailLabel?.text = state.displayText
+        retryButton.isEnabled = state != .syncing
+        retryButton.alpha = state != .syncing ? 1 : 0.4
+        if state != .syncing {
+            BearyEntrySync.shared.lastCombinedSyncDate { [weak self] lastSync in
+                guard let self = self, let lastSync = lastSync else { return }
+                guard BearyEntrySync.shared.currentSyncState == state else { return }
+                self.diaryDetailLabel?.text = String(format: NSLocalizedString("settings.data_status.diary_last_sync", comment: ""), state.displayText, BearyText.monthDayHourMinuteFormatter.string(from: lastSync))
+            }
+        }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     override func viewDidLayoutSubviews() {

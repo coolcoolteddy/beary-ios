@@ -22,6 +22,17 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     /// 广播到达时签名没变就不重刷，避免同态重复发布打断左滑设备行。
     private var lastSyncDisplayKey: String?
 
+    /// 整页可见签名：view-model 回调时签名没变就不全量重建，
+    /// 免得状态广播打断左滑设备行与读屏焦点。
+    private var lastRenderKey: String?
+
+    private func renderKey() -> String {
+        let devices = viewModel.pairedDevices.map {
+            "\($0.peerDeviceId):\($0.peerDeviceName ?? ""):\(viewModel.onlinePeerIDs.contains($0.peerDeviceId))"
+        }.joined(separator: ",")
+        return "\(BearyLANSyncEnabled.isEnabled)|\(viewModel.isPeerOnline)|\(devices)|\(syncDisplayKey(lastLANDate: viewModel.lastLANSyncDate()))"
+    }
+
     /// 状态行直读引擎按账号存的发布快照（游客 -1 单独成键）：守卫后的
     /// currentSyncState 游客永远更新不到、且无账号标记会串号，不再读它。
     /// 还没发布过即 usingLocal，与首启未同步的口径一致。
@@ -86,7 +97,9 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     private func wireViewModel() {
         viewModel.onStateChanged = { [weak self] in
             guard let self else { return }
-            self.render()
+            if self.renderKey() != self.lastRenderKey {
+                self.render()
+            }
             (self.presentedViewController as? BearyLANPairingSheetViewController)?.refresh()
         }
     }
@@ -118,6 +131,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
 
     private func render() {
         guard isViewLoaded else { return }
+        lastRenderKey = renderKey()
         for view in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -233,11 +247,27 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         )
         syncButton.addTarget(self, action: #selector(syncNowTapped), for: .touchUpInside)
         syncButton.bearyAddPressFeedback()
-        // 只有对端在线时可点：没连上时点它也不会走 LAN，置灰不撒谎。
-        syncButton.isEnabled = viewModel.isPeerOnline
-        syncButton.alpha = viewModel.isPeerOnline ? 1 : 0.4
+        // 只有对端在线且不在同步中时可点：没连上时点它也不会走 LAN，
+        // 同步中连点只会重复报“正在同步”，都置灰并在下方说明原因。
+        let isSyncing = displaySyncState == .syncing
+        let canSync = BearyLANSyncEnabled.isEnabled && viewModel.isPeerOnline && !isSyncing
+        syncButton.isEnabled = canSync
+        syncButton.alpha = canSync ? 1 : 0.4
         syncButton.heightAnchor.constraint(equalToConstant: syncButton.style.height).isActive = true
         contentStack.addArrangedSubview(syncButton)
+        if !canSync {
+            let reasonKey: String
+            if isSyncing {
+                reasonKey = "settings.lan_sync.syncing"
+            } else if !BearyLANSyncEnabled.isEnabled {
+                reasonKey = "settings.lan_sync.sync_now_switch_off_hint"
+            } else {
+                reasonKey = "settings.lan_sync.sync_now_offline_hint"
+            }
+            contentStack.addArrangedSubview(makeFullWidthRow(
+                text: NSLocalizedString(reasonKey, comment: "")
+            ))
+        }
     }
 
     // MARK: - 行小件（数据状态页同款字号口径）
@@ -274,6 +304,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     }
 
     @objc private func syncNowTapped() {
+        guard BearyLANSyncEnabled.isEnabled, displaySyncState != .syncing, viewModel.isPeerOnline else { return }
         viewModel.syncNow()
         BearyToast.show(
             in: view,
@@ -332,10 +363,15 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
                 let name = deviceName?.isEmpty == false
                     ? deviceName!
                     : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+                // 开关关着也能配对，但配完不会自动同步：明说，别让用户
+                // 以为配完就已经在同步。
+                let pairedKey = BearyLANSyncEnabled.isEnabled
+                    ? "settings.lan_sync.paired_with"
+                    : "settings.lan_sync.paired_switch_off"
                 BearyToast.show(
                     in: self.view,
                     message: String(
-                        format: NSLocalizedString("settings.lan_sync.paired_with", comment: ""),
+                        format: NSLocalizedString(pairedKey, comment: ""),
                         name
                     )
                 )
