@@ -34,11 +34,14 @@ struct BearyWidgetTimelineEntry: TimelineEntry {
 
 struct BearyWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> BearyWidgetTimelineEntry {
-        BearyWidgetTimelineEntry(date: Date(), snapshot: BearyWidgetShared.readSnapshot())
+        // 占位态会出现在小组件画廊与加载占位里，不放真实摘要（隐私）。
+        BearyWidgetTimelineEntry(date: Date(), snapshot: nil)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (BearyWidgetTimelineEntry) -> Void) {
-        completion(BearyWidgetTimelineEntry(date: Date(), snapshot: BearyWidgetShared.readSnapshot()))
+        // 画廊预览（isPreview）同样不露真实摘要；真机快照才读共享快照。
+        let snapshot = context.isPreview ? nil : BearyWidgetShared.readSnapshot()
+        completion(BearyWidgetTimelineEntry(date: Date(), snapshot: snapshot))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<BearyWidgetTimelineEntry>) -> Void) {

@@ -323,21 +323,38 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
             convertToDeviceOnly()
             return
         }
-        entry.deviceOnly = false
-        entry.updatedAt = Date.nowMs
-        // 关闭即取消待删并重新同步：旧 pending 不能把重新上传的
-        // 副本删掉，bump updatedAt 让各路重新推这篇。
-        if let entryId = entry.id {
-            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-            BearyDeviceOnlyRemotePurge.cancel(entryId: entryId, accountId: accountId)
-        }
-        persistLocally {
-            DispatchQueue.main.async {
-                BearyEntrySync.shared.kickForCurrentUser(force: true)
+        // 关闭即恢复同步，隐私后果与打开不对称：先确认，取消/划掉回弹开关。
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("vault.device_only.off.title", comment: ""),
+            message: NSLocalizedString("vault.device_only.off.message", comment: ""),
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("vault.device_only.off.confirm", comment: ""), style: .default, handler: { [weak self] in
+                    guard let self = self else { return }
+                    self.entry.deviceOnly = false
+                    self.entry.updatedAt = Date.nowMs
+                    // 关闭即取消待删并重新同步：旧 pending 不能把重新上传的
+                    // 副本删掉，bump updatedAt 让各路重新推这篇。
+                    if let entryId = self.entry.id {
+                        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+                        BearyDeviceOnlyRemotePurge.cancel(entryId: entryId, accountId: accountId)
+                    }
+                    self.persistLocally {
+                        DispatchQueue.main.async {
+                            BearyEntrySync.shared.kickForCurrentUser(force: true)
+                        }
+                    }
+                    self.onChanged?(self.entry)
+                    self.refreshWarningVisibility()
+                }),
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: { [weak self] in
+                    self?.deviceOnlySwitch.setOn(true, animated: true)
+                })
+            ],
+            onDismissWithoutAction: { [weak self] in
+                self?.deviceOnlySwitch.setOn(true, animated: true)
             }
-        }
-        onChanged?(entry)
-        refreshWarningVisibility()
+        )
     }
 
     /// 打开只留本机：转换中开关禁用；无服务端媒体时直接设标记。
