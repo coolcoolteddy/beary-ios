@@ -472,4 +472,6 @@
 "settings.sync.enabled_on":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"On"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已打开"}}}},
 "settings.webdav_sync.password_hide":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Hide password"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"隐藏密码"}}}},
 "settings.webdav_sync.password_show":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Show password"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"显示密码"}}}},
-"settings.webdav_sync.sync_now_disabled_hint":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Turn on WebDAV sync to sync now."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"打开 WebDAV 同步开关后才能立即同步"}}}}},"version":"1.0"}
+"settings.webdav_sync.sync_now_disabled_hint":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Turn on WebDAV sync to sync now."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"打开 WebDAV 同步开关后才能立即同步"}}}},
+"memory.collapse":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Collapse"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"收起"}}}},
+"memory.write":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Write an entry"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"写一篇"}}}}},"version":"1.0"}

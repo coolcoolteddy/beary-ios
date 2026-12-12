@@ -5,13 +5,18 @@ import UIKit
 //（不传经纬度、IP 回落、不弹定位权限），每天只取一次并缓存。
 // 大数字跟天气 pill 走；默认今天天气＋当季，列表显示两者交集；
 // 无统计图、无回信入口；海边不做（没有数据维度）。
-// 空态：本地一篇日记都没有时只写一句“写下第一篇，天气会自己记下来”。
+// 空态：本地一篇日记都没有时写一句“写下第一篇，天气会自己记下来”＋「写一篇」入口
+// （polish-p1-11，Li 2026-12-12 预览批准）；首帧聚合未落定出骨架屏，读盘失败出
+// 失败态＋重试，不冒充真空；“最近几场”展开后按钮原位变「收起」（polish-p1-12）。
 
 final class BearyMemoryViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
 
     // MARK: - 对外入口
 
     var onOpenEntry: ((Entry) -> Void)?
+
+    /// 空态「写一篇」入口：容器接 presentComposer（与时间线空态同去向）。
+    var onCompose: (() -> Void)?
 
     /// 容器重拍当前 tab 口径：已在顶部才刷新，否则只回顶（与时间线同口径）。
     var isAtTop: Bool {
@@ -50,8 +55,12 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         }
         lastAccountId = accountId
         workQueue.async { [weak self] in
-            let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
-            let aggregated = Self.aggregate(entries: entries)
+            let loaded = BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
+            // 读回 nil 且盘上有文件却读不出来是读盘失败，不与真空（从未同步）混同
+            // （暗格页同口径，含标记缺失）；部分可读时先列可读篇，不拿失败态盖掉。
+            let failed = loaded == nil
+                && BearyEntrySyncStore.hasUnreadableLocalArchive(accountId: accountId, includeMissingMarker: true)
+            let aggregated = Self.aggregate(entries: loaded ?? [])
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.isReloading = false
@@ -60,10 +69,19 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
                     self.reloadMemory()
                     return
                 }
-                self.data = aggregated
-                self.applyProvisionalDefault()
+                self.loadFailed = failed
+                self.showingSkeletonForRetry = false
+                // 同账号已有内容时读盘失败不盖掉旧列表；无内容（或已换号）才落失败态。
+                let keepOldEntries = failed && self.dataAccountId == accountId && self.data?.entries.isEmpty == false
+                if keepOldEntries == false {
+                    self.data = aggregated
+                    self.dataAccountId = accountId
+                    self.applyProvisionalDefault()
+                }
                 self.render()
-                self.todayWeatherIfNeeded()
+                if failed == false {
+                    self.todayWeatherIfNeeded()
+                }
             }
         }
     }
@@ -75,6 +93,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     func applyHeaderTopInset(visible: Bool) {
         let top = view.safeAreaInsets.top + (visible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
         let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
+        skeletonTopConstraint?.constant = top + BearySpace.md
         if tableView.contentInset.top != top || tableView.contentInset.bottom != bottom {
             let wasAtTop = tableView.contentOffset.y <= -tableView.contentInset.top + 1 // beary-lint: allow
             tableView.contentInset.top = top
@@ -128,12 +147,18 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     private let workQueue = DispatchQueue(label: "beary.memory", qos: .userInitiated)
 
     private var data: Aggregated?
+    /// data 所属账号：读盘失败保留旧列表只限同账号，换号后不留旧号内容。
+    private var dataAccountId: Int?
     private var selectedWeather: String?
     private var selectedSeason: Season?
     /// 用户点过 pill 后默认不再自动改选（重算只夹取仍有数的选中项）。
     private var hasManualSelection = false
     private var showingAll = false
     private var isReloading = false
+    /// 本地读盘失败（文件在却读不出来）：显失败态＋重试，不冒充真空。
+    private var loadFailed = false
+    /// 失败态点重试后、重读落定前出骨架（首帧骨架只看 data 是否未落定）。
+    private var showingSkeletonForRetry = false
     private var todayWeatherKey: String?
     /// 上次聚合的账号（opt-A9 复位判定）；首次为 nil，不触发复位。
     private var lastAccountId: Int?
@@ -304,6 +329,11 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
 
     private let emptyContainer = UIView()
     private let emptyStateView = BearyStateView()
+    private let failureStateView = BearyStateView()
+    private let skeletonView = UIView()
+    private let skeletonDateLabel = UILabel()
+    private var skeletonShimmer: BearySkeletonShimmerView?
+    private var skeletonTopConstraint: NSLayoutConstraint?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -311,7 +341,9 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         buildTableView()
         buildHeader()
         buildEmptyState()
+        buildSkeleton()
         applyHeaderTopInset(visible: false)
+        render()
         reloadMemory()
     }
 
@@ -455,14 +487,123 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             emptyContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-        emptyStateView.configure(kind: .empty, title: NSLocalizedString("memory.empty", comment: ""), subtitle: nil, iconName: nil, actionTitle: nil)
+        emptyStateView.configure(kind: .empty, title: NSLocalizedString("memory.empty", comment: ""), subtitle: nil, iconName: nil, actionTitle: NSLocalizedString("memory.write", comment: ""), onAction: { [weak self] in self?.onCompose?() })
+        emptyStateView.isHidden = true
         emptyContainer.addSubview(emptyStateView)
+        // 失败态复用 BearyStateView：图标走手绘包 icon_refresh（不用云加斜线），
+        // 文案与暗格／收藏同款 local.load_failed.*，重试重读本地盘。
+        failureStateView.translatesAutoresizingMaskIntoConstraints = false
+        failureStateView.configure(kind: .error, title: NSLocalizedString("local.load_failed.title", comment: ""), subtitle: NSLocalizedString("local.load_failed.subtitle", comment: ""), iconName: "icon_refresh", actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in
+            guard let self = self else { return }
+            self.loadFailed = false
+            self.showingSkeletonForRetry = true
+            self.render()
+            self.reloadMemory()
+        })
+        failureStateView.isHidden = true
+        emptyContainer.addSubview(failureStateView)
         NSLayoutConstraint.activate([
             emptyStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
             emptyStateView.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor),
             emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.xl),
             emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.xl),
+            failureStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
+            failureStateView.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor),
+            failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.xl),
+            failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.xl),
         ])
+    }
+
+    /// 首帧骨架（polish-p1-11 预览 B）：结构同真实页——日期行＋大数字卡＋
+    /// pill 行＋最近几场行条；扫光走共享 BearySkeletonShimmerView。无文字
+    /// 冒充内容（日期是真实今天），读屏跳过、不接点按。
+    private func buildSkeleton() {
+        skeletonView.backgroundColor = BearyColors.bg
+        skeletonView.isHidden = true
+        skeletonView.isUserInteractionEnabled = false
+        skeletonView.isAccessibilityElement = false
+        skeletonView.accessibilityElementsHidden = true
+        skeletonView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(skeletonView)
+        let topConstraint = skeletonView.topAnchor.constraint(equalTo: view.topAnchor)
+        skeletonTopConstraint = topConstraint
+        NSLayoutConstraint.activate([
+            topConstraint,
+            skeletonView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            skeletonView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            skeletonView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+
+        skeletonDateLabel.font = BearyDynamicType.smallBodyFont()
+        skeletonDateLabel.adjustsFontForContentSizeCategory = true
+        skeletonDateLabel.textColor = BearyColors.gray
+        skeletonDateLabel.numberOfLines = 1
+
+        var blocks: [UIView] = []
+        func bar(width: CGFloat? = nil, height: CGFloat) -> UIView {
+            let view = BearySkeletonShimmerView.bar(width: width, height: height)
+            blocks.append(view)
+            return view
+        }
+
+        let bigSkeletonCard = UIView()
+        bigSkeletonCard.backgroundColor = BearyColors.surface1
+        bigSkeletonCard.layer.cornerRadius = BearyCorners.single
+        let bigSkeletonStack = UIStackView(arrangedSubviews: [bar(width: 150, height: 30), bar(width: 200, height: 14)])
+        bigSkeletonStack.axis = .vertical
+        bigSkeletonStack.alignment = .leading
+        bigSkeletonStack.spacing = BearySpace.md
+        bigSkeletonStack.translatesAutoresizingMaskIntoConstraints = false
+        bigSkeletonCard.addSubview(bigSkeletonStack)
+        NSLayoutConstraint.activate([
+            bigSkeletonStack.topAnchor.constraint(equalTo: bigSkeletonCard.topAnchor, constant: BearySpace.xxl),
+            bigSkeletonStack.leadingAnchor.constraint(equalTo: bigSkeletonCard.leadingAnchor, constant: BearySpace.xl),
+            bigSkeletonStack.trailingAnchor.constraint(lessThanOrEqualTo: bigSkeletonCard.trailingAnchor, constant: -BearySpace.xl),
+            bigSkeletonStack.bottomAnchor.constraint(equalTo: bigSkeletonCard.bottomAnchor, constant: -BearySpace.xxl),
+        ])
+
+        let pillSpacer = UIView()
+        pillSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let pillRow = UIStackView(arrangedSubviews: [bar(width: 72, height: 32), bar(width: 72, height: 32), bar(width: 72, height: 32), pillSpacer])
+        pillRow.axis = .horizontal
+        pillRow.spacing = BearySpace.sm
+
+        let stack = UIStackView(arrangedSubviews: [skeletonDateLabel, bigSkeletonCard, pillRow])
+        stack.axis = .vertical
+        stack.spacing = BearySpace.lg
+        for _ in 0..<3 {
+            let row = UIStackView(arrangedSubviews: [bar(width: 90, height: 12), bar(width: 220, height: 16), bar(width: 260, height: 12)])
+            row.axis = .vertical
+            row.alignment = .leading
+            row.spacing = BearySpace.xs
+            stack.addArrangedSubview(row)
+        }
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        skeletonView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: skeletonView.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: skeletonView.leadingAnchor, constant: BearySpace.lg),
+            stack.trailingAnchor.constraint(equalTo: skeletonView.trailingAnchor, constant: -BearySpace.lg),
+        ])
+
+        let shimmer = BearySkeletonShimmerView(blocks: blocks)
+        shimmer.translatesAutoresizingMaskIntoConstraints = false
+        skeletonView.addSubview(shimmer)
+        NSLayoutConstraint.activate([
+            shimmer.topAnchor.constraint(equalTo: skeletonView.topAnchor),
+            shimmer.bottomAnchor.constraint(equalTo: skeletonView.bottomAnchor),
+            shimmer.leadingAnchor.constraint(equalTo: skeletonView.leadingAnchor),
+            shimmer.trailingAnchor.constraint(equalTo: skeletonView.trailingAnchor),
+        ])
+        skeletonShimmer = shimmer
+    }
+
+    /// 顶部日期文案（今天，按设备时区）：真实页与骨架共用一处。
+    private func todayDateText() -> String {
+        let today = Date()
+        let monthDay = BearyLocalizedDate.monthDayString(from: today, timeZone: .current)
+        let weekday = BearyLocalizedDate.formatter(template: "EEEE", zhFormat: "EEEE", timeZone: .current).string(from: today)
+        return [monthDay, weekday].joined(separator: " · ")
     }
 
     private func sizeHeaderToFit() {
@@ -482,17 +623,25 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     // MARK: - 渲染
 
     private func render() {
-        guard let data = data else { return }
-        let hasEntries = !data.entries.isEmpty
-        tableView.isHidden = !hasEntries
-        emptyContainer.isHidden = hasEntries
-        guard hasEntries else { return }
+        let hasEntries = data?.entries.isEmpty == false
+        // 首帧（聚合未落定）与失败重试中出骨架，不露空白；已有内容重算不出。
+        let showSkeleton = loadFailed == false && hasEntries == false && (data == nil || showingSkeletonForRetry)
+        skeletonView.isHidden = showSkeleton == false
+        if showSkeleton {
+            skeletonDateLabel.text = todayDateText()
+            skeletonShimmer?.startShimmer()
+        } else {
+            skeletonShimmer?.stopShimmer()
+        }
+        let showFailure = loadFailed && hasEntries == false
+        let showEmpty = data != nil && hasEntries == false && loadFailed == false && showSkeleton == false
+        tableView.isHidden = hasEntries == false
+        emptyContainer.isHidden = (showEmpty || showFailure) == false
+        emptyStateView.isHidden = showEmpty == false
+        failureStateView.isHidden = showFailure == false
+        guard let data = data, hasEntries else { return }
 
-        // 顶部日期（今天，按设备时区）。
-        let today = Date()
-        let monthDay = BearyLocalizedDate.monthDayString(from: today, timeZone: .current)
-        let weekday = BearyLocalizedDate.formatter(template: "EEEE", zhFormat: "EEEE", timeZone: .current).string(from: today)
-        dateLabel.text = [monthDay, weekday].joined(separator: " · ")
+        dateLabel.text = todayDateText()
 
         // 大数字卡：只跟天气 pill 走；没选天气时不出卡。
         if let key = selectedWeather, let count = data.weatherCounts[key], let earliest = data.weatherEarliest[key] {
@@ -527,8 +676,11 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             (title: "\(Self.seasonPillName(for: season)) \(data.seasonCounts[season] ?? 0)", selected: selectedSeason == season, action: #selector(seasonPillTapped(_:)), tag: season.rawValue)
         })
 
-        // “全部”只在未展开且超过默认篇数时出现。
-        showAllButton.isHidden = showingAll || filteredTotalCount <= Self.recentLimit
+        // “全部”展开后按钮原位变「收起」，点按收回默认篇数（polish-p1-12）；
+        // 总数不超过默认篇数时按钮不出。
+        showAllButton.isHidden = filteredTotalCount <= Self.recentLimit
+        showAllButton.setTitle(NSLocalizedString(showingAll ? "memory.collapse" : "memory.all", comment: ""), for: .normal)
+        showAllButton.accessibilityTraits = showingAll ? [.button, .selected] : .button
         sectionHeadStack.isHidden = false
 
         tableView.reloadData()
@@ -582,7 +734,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     }
 
     @objc private func showAllTapped() {
-        showingAll = true
+        showingAll.toggle()
         render()
     }
 
