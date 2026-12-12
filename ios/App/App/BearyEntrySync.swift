@@ -144,6 +144,10 @@ final class BearyEntrySync {
     /// 回收站腿，P2）。未 kick 过的账号按 .local 算。
     let roadKindLock = NSLock()
     var roadKindByAccount: [Int: BearySyncTransportKind] = [:]
+    /// 本轮 LAN 对端设备 id（kick 定路时捕获，只在同步串行队列上读写）：
+    /// 轮次收尾时据此把上次局域网同步时间记到该对端名下；收尾时对端
+    /// 可能已断开，届时现读 connectedPeerDeviceId 会读空、记不上。
+    var lanPeerIdByAccount: [Int: String] = [:]
 
     /// 当前账号最近一轮的路（设置页状态行读；未登录时 .local）。
     var currentRoadKind: BearySyncTransportKind {
