@@ -69,15 +69,9 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（与选地点同款公式：
     /// 滚动内容高＋安全区底边；系统 sheet 封顶 88%）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
-        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-        let contentHeight = scrollContentView.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
-        let height = ceil(contentHeight) + view.safeAreaInsets.bottom + extraBottomInset
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        BearySystemSheet.applyFittingContentSize(
+            for: self, contentViews: [scrollContentView], extraBottomInset: extraBottomInset
+        )
     }
 
     // MARK: - 布局

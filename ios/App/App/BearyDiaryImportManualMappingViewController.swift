@@ -83,7 +83,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     private func updateColumnWidth() {
         let w = view.bounds.width
         guard w > 0 else { return }
-        let target = BearyDesktop.isWide(w) ? 600 : max(w - 32, 0)
+        let target = BearySettingsUI.columnWidth(forViewWidth: w)
         if contentColumnWidth?.constant != target {
             contentColumnWidth?.constant = target
         }
@@ -150,11 +150,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             noteLabel.text = NSLocalizedString(noteKey, comment: "")
         }
 
-        let rolesCard = UIView()
-        rolesCard.translatesAutoresizingMaskIntoConstraints = false
-        rolesCard.backgroundColor = BearyColors.surface1
-        rolesCard.layer.cornerRadius = BearyCorners.single
-        rolesCard.clipsToBounds = true
+        let rolesCard = BearySettingsUI.makeCardView()
         let rolesStack = UIStackView()
         rolesStack.translatesAutoresizingMaskIntoConstraints = false
         rolesStack.axis = .vertical
@@ -212,51 +208,9 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     }
 
     private func makeRow(for role: Role) -> UIView {
-        let container = UIView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.isAccessibilityElement = true
-        container.accessibilityTraits = .button
-
-        let roleLabel = UILabel()
-        roleLabel.translatesAutoresizingMaskIntoConstraints = false
-        roleLabel.font = BearyDynamicType.buttonRegularFont()
-        roleLabel.adjustsFontForContentSizeCategory = true
-        roleLabel.textColor = BearyColors.ink
-        roleLabel.text = NSLocalizedString(role.localizationKey, comment: "")
-
-        let valueLabel = UILabel()
-        valueLabel.translatesAutoresizingMaskIntoConstraints = false
-        valueLabel.font = BearyDynamicType.buttonRegularFont()
-        valueLabel.adjustsFontForContentSizeCategory = true
-        valueLabel.textAlignment = .right
-        valueLabel.lineBreakMode = .byTruncatingTail
-
-        let sampleLabel = UILabel()
-        sampleLabel.translatesAutoresizingMaskIntoConstraints = false
-        sampleLabel.font = BearyDynamicType.smallBodyFont()
-        sampleLabel.adjustsFontForContentSizeCategory = true
-        sampleLabel.textColor = BearyColors.gray
-        sampleLabel.numberOfLines = 1
-        sampleLabel.lineBreakMode = .byTruncatingTail
-
-        container.addSubview(roleLabel)
-        container.addSubview(valueLabel)
-        container.addSubview(sampleLabel)
-        NSLayoutConstraint.activate([
-            roleLabel.topAnchor.constraint(equalTo: container.topAnchor),
-            roleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            valueLabel.centerYAnchor.constraint(equalTo: roleLabel.centerYAnchor),
-            valueLabel.leadingAnchor.constraint(greaterThanOrEqualTo: roleLabel.trailingAnchor, constant: 12),
-            valueLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            sampleLabel.topAnchor.constraint(equalTo: roleLabel.bottomAnchor, constant: 4),
-            sampleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            sampleLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            sampleLabel.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
-        // valueLabel 太长时先压它，不压左侧角色名。
-        roleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        valueLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
+        let (container, valueLabel, sampleLabel) = BearySettingsUI.makeTitleValueSubtitleRow(
+            title: NSLocalizedString(role.localizationKey, comment: "")
+        )
         let tap = UITapGestureRecognizer(target: self, action: #selector(rowTapped(_:)))
         container.addGestureRecognizer(tap)
         container.tag = Role.allCases.firstIndex(of: role) ?? 0

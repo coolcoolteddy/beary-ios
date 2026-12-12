@@ -89,7 +89,7 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 16）：系统抓手
             // 占顶区，标题位置不动；一律不要 ×，标题右缘放回内容边 -16。
-            titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 16),
+            titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.titleTopInset),
             titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
             titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
 
@@ -115,12 +115,13 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
     /// 16 留白）＋按钮组高＋底边 8＋安全区底边分别相加；与改前总高一致，
     /// 封顶 0.88 仍由容器做，超高时正文在滚动区内纵向滚动、按钮组贴底不动。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
-        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-        let contentHeight = scrollContentView.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
-        let buttonsHeight = buttonStack.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
-        let height = ceil(contentHeight) + ceil(buttonsHeight) + BearySystemSheet.contentBottomPadding + view.safeAreaInsets.bottom + extraBottomInset
-        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
+        BearySystemSheet.applyFittingContentSize(
+            for: self,
+            contentViews: [scrollContentView, buttonStack],
+            bottomPadding: BearySystemSheet.contentBottomPadding,
+            fallbackWidth: bearyFallbackWidth(for: view),
+            extraBottomInset: extraBottomInset
+        )
     }
 
     @objc private func closeTapped() {

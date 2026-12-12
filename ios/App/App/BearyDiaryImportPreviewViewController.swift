@@ -55,7 +55,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
     private func updateColumnWidth() {
         let w = view.bounds.width
         guard w > 0 else { return }
-        let target = BearyDesktop.isWide(w) ? 600 : max(w - 32, 0)
+        let target = BearySettingsUI.columnWidth(forViewWidth: w)
         if contentColumnWidth?.constant != target {
             contentColumnWidth?.constant = target
         }
@@ -141,11 +141,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
             forecastLabel.bottomAnchor.constraint(equalTo: forecastCard.bottomAnchor, constant: -16),
         ])
 
-        let sampleCard = UIView()
-        sampleCard.translatesAutoresizingMaskIntoConstraints = false
-        sampleCard.backgroundColor = BearyColors.surface1
-        sampleCard.layer.cornerRadius = BearyCorners.single
-        sampleCard.clipsToBounds = true
+        let sampleCard = BearySettingsUI.makeCardView()
         sampleTitleLabel.translatesAutoresizingMaskIntoConstraints = false
         sampleTitleLabel.font = BearyDynamicType.cardTitleFont()
         sampleTitleLabel.adjustsFontForContentSizeCategory = true

@@ -301,6 +301,9 @@ enum BearySheetChrome {
     static let grabberHeight: CGFloat = 4
     static let grabberTop: CGFloat = 10
     static let grabberCornerRadius: CGFloat = 2
+    /// sheet 标题顶距主流口径（审查批3 G组 94）：抓手顶＋抓手高＋lg，
+    /// 公告／输入／表情／定位／柔性更新／LAN 配对同值，统一取本常量。
+    static var titleTopInset: CGFloat { grabberTop + grabberHeight + BearySpace.lg }
     /// 列表式底部 sheet 统一间距（2026-11-18 定，时间线筛选 sheet 起，见规范 §1）：
     /// 行上下内边距 8、顶留白 6、底留白 10、行内元素间距 8、无分隔线。
     /// 只适用于纯选项列表型 sheet（时间线筛选、标签、快照、上传方式、@ 选人）；

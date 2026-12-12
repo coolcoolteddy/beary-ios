@@ -60,7 +60,7 @@ final class BearyDataStatusViewController: UIViewController {
         // 日记与回收站：状态文案先显，上次同步时间后台读到后再补进本行
         // （两腿状态文件不在主线程读盘；无确认过的整合同步时间时只显状态，
         // 与旧口径一致）。
-        let diaryRow = makeStatusRow(title: "日记与回收站", detail: stateText)
+        let diaryRow = BearySettingsUI.makeStatusRow(title: "日记与回收站", detail: stateText, lines: 0, lineBreakMode: .byTruncatingTail)
         diaryDetailLabel = diaryRow.detailLabel
         rows.append(diaryRow.row)
         // 留话：未同步条数（localOnly 行；含已撤回未同步行，撤回本身也未同步）。
@@ -74,18 +74,18 @@ final class BearyDataStatusViewController: UIViewController {
         let pastSelfDetail = pastSelfUnsynced == 0
             ? "全部已同步"
             : "\(pastSelfUnsynced) 条未同步，换设备前请先打开个人页同步"
-        rows.append(makeStatusRow(title: "留话", detail: pastSelfDetail).row)
+        rows.append(BearySettingsUI.makeStatusRow(title: "留话", detail: pastSelfDetail, lines: 0, lineBreakMode: .byTruncatingTail).row)
         // 草稿同步已在跑（BearyDraftSync 按账号同步）：登录显随账号
         // 同步，游客无账号才显仅保存在本设备，不再一律写死旧文案。
         let draftDetail = SessionManager.shared.currentUser != nil
             ? NSLocalizedString("settings.data_status.draft_account_sync", comment: "")
             : NSLocalizedString("settings.data_status.draft_local_only", comment: "")
-        rows.append(makeStatusRow(title: "草稿", detail: draftDetail).row)
+        rows.append(BearySettingsUI.makeStatusRow(title: "草稿", detail: draftDetail, lines: 0, lineBreakMode: .byTruncatingTail).row)
         // 失败行只在组合状态为失败时出现（失败腿标题与状态同批更新，
         // 状态非失败时不认残留标题，避免切号后的旧失败腿误显）。
         let isFailed = state == .failed && !failedLegs.isEmpty
         if isFailed {
-            rows.append(makeStatusRow(title: "同步失败", detail: "\(failedLegs.joined(separator: "、"))同步未完成").row)
+            rows.append(BearySettingsUI.makeStatusRow(title: "同步失败", detail: "\(failedLegs.joined(separator: "、"))同步未完成", lines: 0, lineBreakMode: .byTruncatingTail).row)
         }
 
         let cardStack = UIStackView(arrangedSubviews: rows)
@@ -94,11 +94,7 @@ final class BearyDataStatusViewController: UIViewController {
         cardStack.spacing = BearySpace.md
         cardStack.isLayoutMarginsRelativeArrangement = true
         cardStack.layoutMargins = UIEdgeInsets(top: BearySpace.lg, left: BearySpace.lg, bottom: BearySpace.lg, right: BearySpace.lg)
-        let card = UIView()
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.backgroundColor = BearyColors.surface1
-        card.layer.cornerRadius = BearyCorners.single
-        card.clipsToBounds = true
+        let card = BearySettingsUI.makeCardView()
         card.addSubview(cardStack)
         NSLayoutConstraint.activate([
             cardStack.topAnchor.constraint(equalTo: card.topAnchor),
@@ -172,32 +168,7 @@ final class BearyDataStatusViewController: UIViewController {
         }
     }
 
-    /// 分项行：标题 15 左、说明 14 灰右（与设置行同款字号口径），多行自撑高。
-    /// 连同说明 label 一起返回，供调用方在后台数据到后只换文案、不重建行。
-    private func makeStatusRow(title: String, detail: String) -> (row: UIView, detailLabel: UILabel) {
-        let titleLabelValue = UILabel()
-        titleLabelValue.translatesAutoresizingMaskIntoConstraints = false
-        titleLabelValue.font = BearyDynamicType.smallBodyFont()
-        titleLabelValue.adjustsFontForContentSizeCategory = true
-        titleLabelValue.textColor = BearyColors.ink
-        titleLabelValue.numberOfLines = 0
-        titleLabelValue.text = title
-        titleLabelValue.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        let detailLabel = UILabel()
-        detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.font = BearyDynamicType.buttonRegularFont()
-        detailLabel.adjustsFontForContentSizeCategory = true
-        detailLabel.textColor = BearyColors.gray
-        detailLabel.numberOfLines = 0
-        detailLabel.textAlignment = .right
-        detailLabel.text = detail
-        let row = UIStackView(arrangedSubviews: [titleLabelValue, detailLabel])
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.axis = .horizontal
-        row.spacing = BearySpace.md
-        row.alignment = .center
-        return (row, detailLabel)
-    }
+    // 分项行走 BearySettingsUI.makeStatusRow（审查批3 G组 96）。
 
     @objc private func closeTapped() {
         dismiss(animated: BearyMotion.animated(true))
@@ -212,7 +183,7 @@ final class BearyDataStatusViewController: UIViewController {
         guard BearyEntrySync.shared.currentSyncState != .syncing else { return }
         BearyEntrySync.shared.kickForCurrentUser()
         retryButton.isEnabled = false
-        retryButton.alpha = 0.4
+        retryButton.alpha = BearyButton.disabledAlpha
         BearyToast.show(in: view, message: "正在重新同步")
     }
 
@@ -221,7 +192,7 @@ final class BearyDataStatusViewController: UIViewController {
         let state = BearyEntrySync.shared.currentSyncState
         diaryDetailLabel?.text = state.displayText
         retryButton.isEnabled = state != .syncing
-        retryButton.alpha = state != .syncing ? 1 : 0.4
+        retryButton.alpha = state != .syncing ? 1 : BearyButton.disabledAlpha
         if state != .syncing {
             BearyEntrySync.shared.lastCombinedSyncDate { [weak self] lastSync in
                 guard let self = self, let lastSync = lastSync else { return }
@@ -241,14 +212,10 @@ final class BearyDataStatusViewController: UIViewController {
         subpageLayoutGuard.applyIfNeeded(page: "数据状态", view: view, topView: topBarView, contentViews: [scrollView], presentation: "fullScreen+fadeRise")
     }
 
-    private func columnWidth(forViewWidth w: CGFloat) -> CGFloat {
-        BearyDesktop.isWide(w) ? 600 : max(w - 32, 0)
-    }
-
     private func updateSubpageColumnWidths() {
         let w = view.bounds.width
         guard w > 0 else { return }
-        let target = columnWidth(forViewWidth: w)
+        let target = BearySettingsUI.columnWidth(forViewWidth: w)
         if topBarColumnWidth?.constant != target {
             topBarColumnWidth?.constant = target
         }

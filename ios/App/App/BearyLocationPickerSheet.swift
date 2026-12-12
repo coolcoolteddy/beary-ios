@@ -246,7 +246,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋内容间距 16）：系统抓手占顶区，内容位置不动。
-            contentStack.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 16),
+            contentStack.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: BearySheetChrome.titleTopInset),
             contentStack.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
             contentStack.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
             contentStack.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -16),
@@ -302,15 +302,9 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（与标签选择器同款公式：
     /// 滚动内容高＋安全区底边；系统 sheet 封顶 88%）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : 375
-        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-        let contentHeight = scrollContentView.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
-        let height = ceil(contentHeight) + view.safeAreaInsets.bottom + extraBottomInset
-        let preferred = CGSize(width: width, height: height)
-        if preferredContentSize != preferred {
-            preferredContentSize = preferred
-            BearySystemSheet.refreshDetentsIfNeeded(for: self)
-        }
+        BearySystemSheet.applyFittingContentSize(
+            for: self, contentViews: [scrollContentView], extraBottomInset: extraBottomInset
+        )
     }
 
     // MARK: - 定位与附近拉取

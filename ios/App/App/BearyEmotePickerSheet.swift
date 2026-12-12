@@ -314,7 +314,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         NSLayoutConstraint.activate([
             // 顶部留白与公告 sheet 同口径（抓手顶 10＋高 4＋标题间距 16）：
             // 系统抓手占顶区，标题位置不动。
-            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 16),
+            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
             titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             collection.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
             collection.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
@@ -384,7 +384,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         // 静态结构写一个下限高，数据回来后 viewDidLayoutSubviews 重算
         // 真实高度。内置节恒有内容，下限只是首帧占位。
         let contentHeight = max(collection.collectionViewLayout.collectionViewContentSize.height, minimumCollectionContentHeight)
-        let headerHeight: CGFloat = BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 16 + titleLabel.intrinsicContentSize.height + 12
+        let headerHeight: CGFloat = BearySheetChrome.titleTopInset + titleLabel.intrinsicContentSize.height + 12
         // 胶囊在时预留胶囊高＋底距（内容不足时胶囊落在内容之下、不盖末行）；
         // 内容超高封顶时由底 contentInset 兜底（末行可滚到胶囊上方）。
         let capsuleSpace: CGFloat = capsuleBar == nil ? 0 : BearyEmoteCapsuleBarView.reservedBottomInset

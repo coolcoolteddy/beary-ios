@@ -426,7 +426,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 16）：系统抓手
             // 占顶区，标题位置不动。
-            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 16),
+            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
             titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             titleLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
 
@@ -469,7 +469,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         func fittingHeight(_ view: UIView, _ size: CGSize) -> CGFloat {
             ceil(view.systemLayoutSizeFitting(size, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height)
         }
-        var height: CGFloat = BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 16
+        var height: CGFloat = BearySheetChrome.titleTopInset
             + fittingHeight(titleLabel, labelTarget)
         if notes != nil {
             height += 16 + fittingHeight(notesContentView, target) + 16
