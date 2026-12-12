@@ -20,6 +20,18 @@ extension Notification.Name {
 final class SessionManager {
     static let shared = SessionManager()
 
+    /// 注销待清理标记（opt-B21）：注销成功先落标记再清本地，窗口内杀
+    /// App 后下次冷启动（本单例首次访问）补清，清完删标记。
+    private static let pendingDeletionKey = "beary_pending_account_deletion_id"
+
+    func markPendingAccountDeletion(accountId: Int) {
+        UserDefaults.standard.set(accountId, forKey: Self.pendingDeletionKey)
+    }
+
+    func clearPendingAccountDeletion() {
+        UserDefaults.standard.removeObject(forKey: Self.pendingDeletionKey)
+    }
+
     /// 审计 C4：currentUser 跨线程读写锁——写仍收敛主线程（见下 runOnMain
     /// 注释），但 isCurrentAuthSession 等只读判断任意线程可调，后台读与
     /// 主线程写并发时会读到旧值（stale read；Swift ARC 下不野指针）。
@@ -133,6 +145,13 @@ final class SessionManager {
     }
 
     private init() {
+        // 注销待清理补清（opt-B21）：标记在、说明上次注销窗口内杀了
+        // App，冷启动先补清该账号本地数据，清完删标记。
+        let pendingId = UserDefaults.standard.integer(forKey: Self.pendingDeletionKey)
+        if pendingId > 0 {
+            clearLocalDataForDeletedAccount(accountId: pendingId)
+            UserDefaults.standard.removeObject(forKey: Self.pendingDeletionKey)
+        }
         api.onUnauthorized = { [weak self] in
             guard let self = self else { return }
             // 401 回调来自 BearyAPI 回包后台线程：先回主线程再清态，

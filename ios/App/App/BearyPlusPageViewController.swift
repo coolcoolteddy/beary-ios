@@ -354,6 +354,7 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     @objc private func segmentTapped(_ sender: UIButton) {
+        guard !isPurchasing, !isRestoring else { return }
         guard let plan = segmentButtons.first(where: { $0.value == sender })?.key else { return }
         selectPlan(plan)
     }
@@ -998,7 +999,23 @@ final class BearyPlusPageViewController: UIViewController {
         contentStack.addArrangedSubview(foot)
     }
 
+    /// 购买/恢复在途忙碌态（polish-p3-15/opt-B16）：CTA 与恢复钮降透明，
+    /// 切档、恢复、关闭一并禁用，档位与所付一致、回调不落空页。
+    private func applyBusyState() {
+        let busy = isPurchasing || isRestoring
+        mainButton.alpha = busy ? 0.6 : 1
+        restoreButton.alpha = busy ? 0.6 : 1
+        restoreButton.isEnabled = !busy
+        topRestoreButton?.alpha = busy ? 0.6 : 1
+        topRestoreButton?.isEnabled = !busy
+        closeButton?.alpha = busy ? 0.6 : 1
+        closeButton?.isEnabled = !busy
+        for button in segmentButtons.values { button.isEnabled = !busy }
+        isModalInPresentation = busy
+    }
+
     private func applyMainButtonState() {
+        applyBusyState()
         if isPlusValue {
             mainButton.setAttributedTitle(nil, for: .normal)
             mainButton.setTitle(NSLocalizedString("plus.cta.subscribed", comment: ""), for: .normal)
@@ -1008,7 +1025,7 @@ final class BearyPlusPageViewController: UIViewController {
         } else {
             mainButton.setTitleColor(.white, for: .normal)
             mainButton.backgroundColor = BearyColors.orange
-            mainButton.isEnabled = !isPurchasing
+            mainButton.isEnabled = !isPurchasing && !isRestoring
             updateCTA()
         }
         restoreButton.isHidden = isPlusValue
@@ -1083,8 +1100,25 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
+    /// 游客先登录再续购/恢复（opt-B16），不走完购买才报未登录。
+    private func requireLogin(then action: @escaping () -> Void) -> Bool {
+        if SessionManager.shared.isLoggedIn { return true }
+        guard presentedViewController == nil else { return false }
+        let welcome = BearyLoginSheet.make()
+        welcome.onLoggedIn = { [weak self, weak welcome] _ in
+            welcome?.dismiss(animated: BearyMotion.animated(true)) { action() }
+            _ = self
+        }
+        welcome.onCancelled = { [weak welcome] in
+            welcome?.dismiss(animated: BearyMotion.animated(true))
+        }
+        present(welcome, animated: BearyMotion.animated(true))
+        return false
+    }
+
     @objc private func purchaseButtonTapped() {
-        guard !isPurchasing, !isPlusValue else { return }
+        guard !isPurchasing, !isRestoring, !isPlusValue else { return }
+        guard requireLogin(then: { [weak self] in self?.purchaseButtonTapped() }) else { return }
         guard let product = BearyRevenueCat.shared.product(for: selectedPlan) else {
             // 商品还没拉到：先拉一次，拉到再买；拉不到给明确反馈，不静默。
             isPurchasing = true
@@ -1140,11 +1174,14 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     @objc private func restoreButtonTapped() {
-        guard !isRestoring, !isPlusValue else { return }
+        guard !isRestoring, !isPurchasing, !isPlusValue else { return }
+        guard requireLogin(then: { [weak self] in self?.restoreButtonTapped() }) else { return }
         isRestoring = true
+        applyMainButtonState()
         BearyRevenueCat.shared.restorePurchases { [weak self] result in
             guard let self = self else { return }
             self.isRestoring = false
+            self.applyMainButtonState()
             switch result {
             case .success(let count):
                 if count > 0 {
@@ -1295,6 +1332,7 @@ final class BearyPlusPageViewController: UIViewController {
     // MARK: - 动作
 
     @objc private func backButtonTapped() {
+        guard !isPurchasing, !isRestoring else { return }
         dismiss(animated: BearyMotion.animated(true), completion: nil)
     }
 

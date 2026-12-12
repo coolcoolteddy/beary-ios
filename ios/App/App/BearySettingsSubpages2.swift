@@ -549,6 +549,13 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // 买完 Plus 返回即刷新（opt-B10）；到期则清存储值（opt-B12），
+        // 开关所见即所得、续费不自动复活。
+        if SessionManager.shared.isLoggedIn, BearyAppLockSettings.isMaskEnabled,
+           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            BearyAppLockSettings.setMaskEnabled(false)
+        }
+        render()
     }
 
     private func render() {
@@ -565,6 +572,7 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         // 免费开遮罩撞门直跳 Plus 页，开关拨回关；关遮罩人人可关。
         if sender.isOn, !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
             sender.setOn(false, animated: true)
+            BearyAppLockSettings.setMaskEnabled(false)
             BearyPlusGate.presentPlusPage(from: self)
             return
         }

@@ -84,10 +84,8 @@ final class BearyPlusBenefitsViewController: UIViewController {
         view.addSubview(scrollView)
         scrollView.addSubview(contentStack)
 
-        for group in groups {
-            contentStack.addArrangedSubview(groupHeader(group: group))
-            contentStack.addArrangedSubview(groupGrid(group: group))
-        }
+        rebuildContent()
+        NotificationCenter.default.addObserver(self, selector: #selector(benefitsConfigDidUpdate), name: BearyPlusBenefitsStore.didUpdateNotification, object: nil)
         let bottomSpacer = UIView()
         bottomSpacer.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -118,6 +116,38 @@ final class BearyPlusBenefitsViewController: UIViewController {
             contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
             contentNarrowWidth,
         ])
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        rebuildContent()
+    }
+
+    @objc private func benefitsConfigDidUpdate() { rebuildContent() }
+
+    /// 按当前配置重建标题计数与清单（polish-p3-18）；无可见权益显空态不留白。
+    private func rebuildContent() {
+        titleLabel.text = String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count)
+        // 末尾 spacer 在 viewDidLoad 后追加，重建时保留它、只换它之前的行。
+        let spacer = contentStack.arrangedSubviews.last
+        for arranged in contentStack.arrangedSubviews where arranged !== spacer {
+            contentStack.removeArrangedSubview(arranged)
+            arranged.removeFromSuperview()
+        }
+        if groups.isEmpty {
+            let empty = BearyStateView()
+            empty.translatesAutoresizingMaskIntoConstraints = false
+            empty.configure(kind: .empty, title: NSLocalizedString("plus.benefits.empty", comment: ""), subtitle: nil, iconName: nil, actionTitle: nil)
+            contentStack.insertArrangedSubview(empty, at: 0)
+            return
+        }
+        var index = 0
+        for group in groups {
+            contentStack.insertArrangedSubview(groupHeader(group: group), at: index); index += 1
+            contentStack.insertArrangedSubview(groupGrid(group: group), at: index); index += 1
+        }
     }
 
     // MARK: - 内容列（Plus 页同款两分支互斥）
