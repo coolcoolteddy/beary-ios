@@ -660,4 +660,6 @@
 "transcript.text_accessibility":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Transcript text, editable"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"转录文字，可编辑"}}}},
 "transcript.too_long_free":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Too long — free plan allows up to %d min per recording"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这段太长了，免费版单条最多 %d 分钟"}}}},
 "transcript.too_long_plus":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Too long — Plus allows up to %d min per recording"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这段太长了，Plus 单条最多 %d 分钟"}}}},
-"transcript.transcribing":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Transcribing…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"转录中…"}}}}},"version":"1.0"}
+"transcript.transcribing":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Transcribing…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"转录中…"}}}},
+"plus.benefit.transcribe":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Voice to text"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"语音转文字"}}}},
+"plus.benefit.transcribe_desc":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"30 min/month free, 180 min/month with Plus"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"免费每月 30 分钟，Plus 每月 180 分钟"}}}}},"version":"1.0"}
