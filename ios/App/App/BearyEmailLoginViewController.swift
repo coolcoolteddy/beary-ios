@@ -31,6 +31,7 @@ final class BearyEmailLoginViewController: UIViewController {
     private let contentStack = UIStackView()
     /// C7（完整复查）：821 断点——仅 iPad 且宽 ≥821 时内容列 600 居中（反馈页同款）；600 上限只在宽屏激活。
     private var contentWidthCap: NSLayoutConstraint?
+    private var actionButtonWidthCap: NSLayoutConstraint?
     private var emailColumnIsWide = false
     private let closeButton = BearyGlassButton.navCircle(type: .custom)
     private let mailCircleView = UIView()
@@ -131,6 +132,7 @@ final class BearyEmailLoginViewController: UIViewController {
         if wide != emailColumnIsWide {
             emailColumnIsWide = wide
             contentWidthCap?.isActive = wide
+            actionButtonWidthCap?.isActive = wide
         }
         actionButton.layer.cornerRadius = actionButton.bounds.height / 2
     }
@@ -290,9 +292,16 @@ final class BearyEmailLoginViewController: UIViewController {
         view.addSubview(actionButton)
         let actionButtonBottom = actionButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -44)
         actionButtonBottomConstraint = actionButtonBottom
+        // iPad 宽屏主钮同走 600 居中列（与表单列对齐）；窄屏左右 26 全宽。
+        let actionWidthEquality = actionButton.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -52)
+        actionWidthEquality.priority = UILayoutPriority(750)
+        actionButtonWidthCap = actionButton.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
+        actionButtonWidthCap?.isActive = false
         NSLayoutConstraint.activate([
-            actionButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 26),
-            actionButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -26),
+            actionButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            actionButton.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 26),
+            actionButton.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -26),
+            actionWidthEquality,
             actionButton.heightAnchor.constraint(equalToConstant: 54),
             actionButtonBottom,
         ])

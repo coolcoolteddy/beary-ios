@@ -1292,7 +1292,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // 审计 15 项第 5 项：此前此处紧接着又调一次 refreshSelectedChips
             // （补丁叠加留下的重复调用），已删——一次刷新即含图标与换行重算。
             refreshInlineMoodImages()
-            headlineHeightConstraint?.constant = max(28, ceil(headlineFont.lineHeight) + 2)
+            updateHeadlineHeight()
             draftPillButton.layer.bearyDynamicBorderColor = BearyColors.line
             charTrackLayer?.strokeColor = BearyColors.line.cgColor
             updateCountLabel()
@@ -1310,7 +1310,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             headlineField.font = headlineFont
             headlinePlaceholderLabel.font = headlinePlaceholderFont
             setHeadlineText(headlineText)
-            headlineHeightConstraint?.constant = max(28, ceil(headlineFont.lineHeight) + 2)
+            updateHeadlineHeight()
         }
         // 正文动态字号跟随（UITextView 不自动跟档位，标题同款手动刷新）：
         // 字号变了才重设，不打断正在输入的正文；已有文本走回填同款重刷。
@@ -1355,6 +1355,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         lastLayoutWidth = w
         lastLayoutHeight = h
         updateColumnConstraints()
+        updateHeadlineHeight()
         // P1-18：宽变化时先同步正文区高度再算 sheet 高（updateTextViewHeight 自带
         // 0.5pt 防抖门限，高度不变不赋值，不会与布局轮次成环）。
         updateTextViewHeight()

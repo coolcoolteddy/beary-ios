@@ -110,6 +110,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private var selectedYear: Int
 
     /// 词汇指纹在途代次：每次 render / 切年即 +1；过期回调（旧年）到达时凭此丢弃。
+    private var contentWidthCap: NSLayoutConstraint?
+    private var contentColumnIsWide = false
     private var wordprintRequest = 0
     /// 词汇指纹加载／失败占位（审查 G16 L13）：两节加载中先显「正在统计…」，不再直接
     /// 隐藏；10 秒看门狗未到即判失败，显「未能统计」＋重试。wordprintAsync 是本地
@@ -253,6 +255,15 @@ final class BearyYearReviewFancyViewController: UIViewController {
         requestWordprint()
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let wide = BearyDesktop.isWide(view.bounds.width)
+        if wide != contentColumnIsWide {
+            contentColumnIsWide = wide
+            contentWidthCap?.isActive = wide
+        }
+    }
+
     // 审查 G16 L-06：顶栏不再自带返回钮——本页以 pageSheet 呈现，返回只剩
     // sheet 自身下滑关闭一个入口（此前页内返回钮与 sheet 返回重复）。
     private func setupTopBar() {
@@ -305,12 +316,18 @@ final class BearyYearReviewFancyViewController: UIViewController {
         ])
 
         contentScrollView.addSubview(contentStack)
+        // iPad 宽屏（≥821）内容列 600 居中；≤820 全宽减 64（与他页同口径）。
+        let widthEquality = contentStack.widthAnchor.constraint(equalTo: contentScrollView.frameLayoutGuide.widthAnchor, constant: -64)
+        widthEquality.priority = UILayoutPriority(750)
+        contentWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
+        contentWidthCap?.isActive = false
         NSLayoutConstraint.activate([
             contentStack.topAnchor.constraint(equalTo: contentScrollView.contentLayoutGuide.topAnchor),
-            contentStack.leadingAnchor.constraint(equalTo: contentScrollView.contentLayoutGuide.leadingAnchor, constant: 32),
-            contentStack.trailingAnchor.constraint(equalTo: contentScrollView.contentLayoutGuide.trailingAnchor, constant: -32),
+            contentStack.centerXAnchor.constraint(equalTo: contentScrollView.frameLayoutGuide.centerXAnchor),
+            contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: contentScrollView.contentLayoutGuide.leadingAnchor, constant: 32),
+            contentStack.trailingAnchor.constraint(lessThanOrEqualTo: contentScrollView.contentLayoutGuide.trailingAnchor, constant: -32),
             contentStack.bottomAnchor.constraint(equalTo: contentScrollView.contentLayoutGuide.bottomAnchor),
-            contentStack.widthAnchor.constraint(equalTo: contentScrollView.frameLayoutGuide.widthAnchor, constant: -64),
+            widthEquality,
         ])
     }
 

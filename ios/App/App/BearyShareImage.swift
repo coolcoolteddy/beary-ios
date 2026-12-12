@@ -57,6 +57,8 @@ private enum BearyShareImageMetrics {
     static let rowMinHeight: CGFloat = 52
     /// 分享钮高（BearyButton primaryPill 同档）。
     static let shareButtonHeight: CGFloat = 44
+    /// 开关页实时预览高（aspectFit，长图等比缩进此高，不裁剪）。
+    static let previewHeight: CGFloat = 300
     /// polish-p2-18: fixed canvas font sizes, no Dynamic Type scaling.
     static let titleFontSize: CGFloat = 18
     static let bodyFontSize: CGFloat = 17
@@ -98,7 +100,7 @@ struct BearyShareImageOptions {
 enum BearyShareImageRenderer {
 
     /// 渲染一张分享图；内容全空（无标题、无正文、无照片）时仍出头行＋logo，不回 nil。
-    static func render(entry: Entry, nickname: String?, dateString: String?, options: BearyShareImageOptions, isDark: Bool) -> UIImage? {
+    static func render(entry: Entry, nickname: String?, dateString: String?, options: BearyShareImageOptions, isDark: Bool, avatarImage: UIImage? = nil) -> UIImage? {
         let traits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
         let bg = BearyColors.bg.resolvedColor(with: traits)
         let ink = BearyColors.ink.resolvedColor(with: traits)
@@ -184,6 +186,16 @@ enum BearyShareImageRenderer {
             // 头行：头像＋昵称一行（日期在名字下面）；无昵称时只剩日期行。
             if showAuthorRow, let nickname = nickname {
                 let avatarRect = CGRect(x: x, y: y, width: BearyShareImageMetrics.avatarDiameter, height: BearyShareImageMetrics.avatarDiameter)
+                if let avatarImage = avatarImage, avatarImage.size.width > 0, avatarImage.size.height > 0 {
+                    // 真头像：圆形裁剪、等比填满（aspectFill），不拉伸。
+                    ctx.saveGState()
+                    ctx.addEllipse(in: avatarRect)
+                    ctx.clip()
+                    let scale = max(avatarRect.width / avatarImage.size.width, avatarRect.height / avatarImage.size.height)
+                    let drawSize = CGSize(width: avatarImage.size.width * scale, height: avatarImage.size.height * scale)
+                    avatarImage.draw(in: CGRect(x: avatarRect.midX - drawSize.width / 2, y: avatarRect.midY - drawSize.height / 2, width: drawSize.width, height: drawSize.height))
+                    ctx.restoreGState()
+                } else {
                 ctx.setFillColor(ink.cgColor)
                 ctx.fillEllipse(in: avatarRect)
                 let initial = String(nickname.prefix(1))
@@ -194,6 +206,7 @@ enum BearyShareImageRenderer {
                     x: avatarRect.midX - initialSize.width / 2,
                     y: avatarRect.midY - initialSize.height / 2)
                 (initial as NSString).draw(at: initialOrigin, withAttributes: initialAttrs)
+                }
                 let nameFont = UIFont.systemFont(ofSize: BearyShareImageMetrics.authorFontSize, weight: .semibold) // polish-p2-18
                 // polish-p2-21：昵称/日期按可用宽尾截，头行高不变、长名不裁出画布。
                 let truncating = NSMutableParagraphStyle()
@@ -350,6 +363,9 @@ final class BearyShareImageOptionsViewController: UIViewController {
     private var isRendering = false
     /// 缺图已提示过一次：再点分享即按缺图版继续，不把用户堵死在开关页。
     private var missingPhotosWarned = false
+    private var avatarImage: UIImage?
+    private var previewGeneration = 0
+    private let previewImageView = UIImageView()
 
     private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
@@ -381,6 +397,8 @@ final class BearyShareImageOptionsViewController: UIViewController {
         view.backgroundColor = BearyColors.surface3
         buildViews()
         buildConstraints()
+        loadAvatarImage()
+        refreshPreview()
     }
 
     override func viewDidLayoutSubviews() {
@@ -392,6 +410,9 @@ final class BearyShareImageOptionsViewController: UIViewController {
         super.traitCollectionDidChange(previousTraitCollection)
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
             lastMeasuredWidth = -1
+        }
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            refreshPreview()
         }
     }
 
@@ -465,12 +486,21 @@ final class BearyShareImageOptionsViewController: UIViewController {
             target: self,
             action: #selector(logoSwitchChanged(_:))))
 
+        previewImageView.contentMode = .scaleAspectFit
+        previewImageView.backgroundColor = BearyColors.surface1
+        previewImageView.layer.cornerRadius = BearyCorners.single
+        previewImageView.layer.masksToBounds = true
+        previewImageView.translatesAutoresizingMaskIntoConstraints = false
+        previewImageView.isAccessibilityElement = true
+        previewImageView.accessibilityLabel = NSLocalizedString("diary.save_image", comment: "")
+
         shareButton.translatesAutoresizingMaskIntoConstraints = false
         shareButton.addTarget(self, action: #selector(shareTapped), for: .touchUpInside)
 
         view.addSubview(scrollView)
         scrollView.addSubview(contentStack)
         contentStack.addArrangedSubview(titleLabel)
+        contentStack.addArrangedSubview(previewImageView)
         contentStack.addArrangedSubview(cardView)
         contentStack.addArrangedSubview(shareButton)
         cardView.addSubview(cardStack)
@@ -491,6 +521,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.lg),
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: BearySpace.lg),
             cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -BearySpace.lg),
+            previewImageView.heightAnchor.constraint(equalToConstant: BearyShareImageMetrics.previewHeight),
             shareButton.heightAnchor.constraint(equalToConstant: BearyShareImageMetrics.shareButtonHeight),
         ])
         contentStack.setCustomSpacing(BearySpace.xs, after: titleLabel)
@@ -520,16 +551,57 @@ final class BearyShareImageOptionsViewController: UIViewController {
     @objc private func authorSwitchChanged(_ sender: UISwitch) {
         options.showAuthor = sender.isOn
         options.save()
+        refreshPreview()
     }
 
     @objc private func dateSwitchChanged(_ sender: UISwitch) {
         options.showDate = sender.isOn
         options.save()
+        refreshPreview()
     }
 
     @objc private func logoSwitchChanged(_ sender: UISwitch) {
         options.showLogo = sender.isOn
         options.save()
+        refreshPreview()
+    }
+
+    /// 真头像：本篇 authorAvatar → 当前账号 avatar；先取缓存，未命中异步补下，
+    /// 到图后刷预览（开关页与成图共用同一张，不用首字母占位冒充）。
+    private func loadAvatarImage() {
+        let path = entry.authorAvatar ?? SessionManager.shared.currentUser?.avatar
+        guard let url = BearyImageURLs.avatarURL(path) else { return }
+        let width = BearyShareImageMetrics.avatarDiameter * BearyShareImageMetrics.renderScale
+        if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: width) {
+            avatarImage = cached
+            return
+        }
+        BearyImageLoader.shared.load(url: url) { [weak self] image in
+            DispatchQueue.main.async {
+                guard let self = self, let image = image else { return }
+                self.avatarImage = image
+                self.refreshPreview()
+            }
+        }
+    }
+
+    /// 实时预览：开关一动即按当前选项后台重渲染，代次守卫丢弃过期回包。
+    private func refreshPreview() {
+        previewGeneration += 1
+        let generation = previewGeneration
+        let entry = self.entry
+        let nickname = self.nickname
+        let dateString = self.dateString
+        let options = self.options
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let avatarImage = self.avatarImage
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let image = BearyShareImageRenderer.render(entry: entry, nickname: nickname, dateString: dateString, options: options, isDark: isDark, avatarImage: avatarImage)
+            DispatchQueue.main.async {
+                guard let self = self, generation == self.previewGeneration else { return }
+                self.previewImageView.image = image
+            }
+        }
     }
 
     /// 点「分享图片」：缺图先自动补下载（opt-A17），补不齐才提示再点
@@ -589,6 +661,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         let dateString = self.dateString
         let options = self.options
         let isDark = traitCollection.userInterfaceStyle == .dark
+        let avatarImage = self.avatarImage
         let presenter = self.presenter
         dismiss(animated: true) {
             // polish-p2-24：渲染期间在呈现页给进度 toast，完成弹系统分享
@@ -597,7 +670,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
                 BearyToast.show(in: presenter.view, message: NSLocalizedString("share_image.generating", comment: ""))
             }
             DispatchQueue.global(qos: .userInitiated).async { [weak presenter] in
-                let image = BearyShareImageRenderer.render(entry: entry, nickname: nickname, dateString: dateString, options: options, isDark: isDark)
+                let image = BearyShareImageRenderer.render(entry: entry, nickname: nickname, dateString: dateString, options: options, isDark: isDark, avatarImage: avatarImage)
                 DispatchQueue.main.async { [weak presenter] in
                     guard let presenter = presenter, presenter.view.window != nil else { return }
                     guard let image = image else {
