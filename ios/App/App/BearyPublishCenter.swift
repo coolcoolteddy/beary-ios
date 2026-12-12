@@ -462,7 +462,7 @@ final class BearyPublishCenter {
                let pixelSize = BearyImagePrep.pixelSize(of: rawData),
                pixelSize.width > 0, pixelSize.height > 0,
                let stagedURL = Self.stageOriginalFile(originalFile: originalFile) {
-                runningJob.pendingOriginals[index] = stagedURL
+                runningJob.pendingOriginals[index] = StagedOriginal(url: stagedURL, thumbData: prepared.thumb)
             }
             let fullData = prepared.full.data
             let fullWidth = prepared.full.w
@@ -685,7 +685,7 @@ final class BearyPublishCenter {
 
     /// transport 路视频日记预传：本地视频文件（videoLocalFiles[0]）与封面
     /// （videoLocalFiles[1]）经 uploadMediaFile 流式上传（与视频日记
-    /// 云端分片同口径：5MB 分片、断点续传）；成功后把 transportVideo 写进
+    /// transport 流式上传）；成功后把 transportVideo 写进
     /// RunningJob 再进 POST；失败即停整单（不静默发无视频版）；本地
     /// 文件缺失同样失败（视频是本篇的一部分，不是可丢的附件）。
     private func uploadTransportVideoForPost(_ runningJob: RunningJob, transport: BearySyncTransport, progressHandler: @escaping (Int64, Int64) -> Void, step: Int) {
@@ -885,9 +885,16 @@ final class BearyPublishCenter {
         }
     }
 
-    private static func deleteStagedOriginals(_ pending: [Int: URL]) {
-        for url in pending.values {
-            try? FileManager.default.removeItem(at: url)
+    /// 暂存原图＋压缩版缩略图（DNG 解不出 UIImage 缩略图，补传时
+    /// 复用发布时已备好的 480 thumb，见 uploadStagedOriginal）。
+    struct StagedOriginal {
+        let url: URL
+        let thumbData: Data
+    }
+
+    private static func deleteStagedOriginals(_ pending: [Int: StagedOriginal]) {
+        for staged in pending.values {
+            try? FileManager.default.removeItem(at: staged.url)
         }
     }
 
@@ -909,7 +916,7 @@ final class BearyPublishCenter {
     /// 全程静默：任一步失败都留压缩版，不 toast、不重试、不记失败。
     /// 只在原图档的图上有待补传时调用；调用方在 succeed 末尾（entryId 已定）。
     /// transport 非空时补传与换 key 都走 transport。
-    private func startOriginalSwap(snapshot: PublishSnapshot, entryId: String, pendingOriginals: [Int: URL], publishedKeys: [String], liveVideos: [String: String], transport: BearySyncTransport?) {
+    private func startOriginalSwap(snapshot: PublishSnapshot, entryId: String, pendingOriginals: [Int: StagedOriginal], publishedKeys: [String], liveVideos: [String: String], transport: BearySyncTransport?) {
         guard !pendingOriginals.isEmpty else { return }
         let indices = pendingOriginals.keys.sorted()
         var swapped: [Int: String] = [:]
@@ -925,11 +932,11 @@ final class BearyPublishCenter {
                 return
             }
             let index = indices[pos]
-            guard let stagedURL = pendingOriginals[index] else {
+            guard let staged = pendingOriginals[index] else {
                 step(pos + 1)
                 return
             }
-            self.uploadStagedOriginal(stagedURL: stagedURL, transport: transport) { key in
+            self.uploadStagedOriginal(staged: staged, transport: transport) { key in
                 if let key = key {
                     swapped[index] = key
                 }
@@ -939,27 +946,25 @@ final class BearyPublishCenter {
         step(0)
     }
 
-    /// 暂存原图走一次 transport 原图上传（剥 GPS、按实测格式发）；
-    /// 视频不重传（实况已随压缩版上过、live key 已定）。
-    /// 片3：transport 缺失（本地待同步／只留本机／游客）不补传、
-    /// 回 nil 留压缩版，绝不回落服务器分片／整传；原图本地引用
-    /// 模型归片5。DNG（ProRAW）transport 没有分片路，自然失败
-    /// 回 nil（同归片5）。
-    /// completion 在主线程回 key（失败回 nil）；调用方只认 key。
-    private func uploadStagedOriginal(stagedURL: URL, transport: BearySyncTransport?, completion: @escaping (String?) -> Void) {
+    /// 暂存原图走一次 transport 原图上传（剥 GPS、按实测格式发，
+    /// 含 DNG、不限大小，片5）；视频不重传（实况已随压缩版上过）。
+    /// transport 缺失（本地待同步／只留本机／游客）时原图已在本地
+    /// 组装时进条目（见 buildLocalOnlyEntry），此处不补传、回 nil，
+    /// 绝不回落服务器。completion 在主线程回 key（失败回 nil）。
+    private func uploadStagedOriginal(staged: StagedOriginal, transport: BearySyncTransport?, completion: @escaping (String?) -> Void) {
         ioQueue.async { [weak self] in
             guard let self = self else {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
-            guard let rawData = try? Data(contentsOf: stagedURL),
+            // 缩略图复用发布时备好的压缩版 thumb：DNG 原图 UIImage
+            // 解不出／解出也慢，不在此现编（片5 DNG transport 路）。
+            guard let rawData = try? Data(contentsOf: staged.url),
                   let stripped = BearyImagePrep.strippedGPSData(rawData),
                   let mime = BearyImagePrep.mimeType(of: stripped),
                   BearyImagePrep.originalUploadMimeTypes.contains(mime),
                   let size = BearyImagePrep.pixelSize(of: stripped),
-                  size.width > 0, size.height > 0,
-                  let image = UIImage(data: stripped),
-                  let thumb = BearyImagePrep.thumbData(image, maxSide: 480) else {
+                  size.width > 0, size.height > 0 else {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
@@ -967,7 +972,7 @@ final class BearyPublishCenter {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
-            transport.uploadMedia(data: stripped, mimeType: mime, width: size.width, height: size.height, thumbData: thumb, liveVideoData: nil, fingerprint: nil, progress: nil) { result in
+            transport.uploadMedia(data: stripped, mimeType: mime, width: size.width, height: size.height, thumbData: staged.thumbData, liveVideoData: nil, fingerprint: nil, progress: nil) { result in
                 DispatchQueue.main.async {
                     switch result {
                     case .success(let resp):
@@ -986,7 +991,7 @@ final class BearyPublishCenter {
     /// 更新前先经 transport 拉一次单篇：发布后用户若已编辑过
     /// （updated_at 已置、或图片清单已变），放弃换 key，不覆盖
     /// 用户的编辑。transport 缺失直接放弃（片3：不回落服务器）。
-    private func finishOriginalSwap(snapshot: PublishSnapshot, entryId: String, pendingOriginals: [Int: URL], publishedKeys: [String], liveVideos: [String: String], swapped: [Int: String], transport: BearySyncTransport?) {
+    private func finishOriginalSwap(snapshot: PublishSnapshot, entryId: String, pendingOriginals: [Int: StagedOriginal], publishedKeys: [String], liveVideos: [String: String], swapped: [Int: String], transport: BearySyncTransport?) {
         defer { Self.deleteStagedOriginals(pendingOriginals) }
         guard !swapped.isEmpty else { return }
         // 切号后不换别人账号的日记。
@@ -1492,7 +1497,7 @@ final class BearyPublishCenter {
         /// 两阶段上传：原图档的图在发布时先发了压缩版，暂存的原图文件按下标
         /// 记在这里；succeed 后后台补传、换 key（见 startOriginalSwap）。
         /// 失败终态时暂存由 fail() 清掉。
-        var pendingOriginals: [Int: URL] = [:]
+        var pendingOriginals: [Int: StagedOriginal] = [:]
         var progress = BearyPublishProgress()
         /// 最新上报进度（0...1，展示封顶前的值；pill 状态表读它）。
         var lastProgress: Double = 0
@@ -1645,7 +1650,27 @@ extension BearyPublishCenter {
         var keysToDelete: [String] = []
         for img in images {
             var imageKey: String?
-            if let localFile = img.localFile {
+            // 原图档（片5）：本地／待同步／只留本机／游客篇直接以
+            // 剥 GPS 的原图字节（含 DNG、不限大小）进内容缓存作
+            // 条目引用，不先发压缩版再补传；原图不可用（格式不在
+            // 集内／剥 GPS 失败／无尺寸）才回落下方压缩本地文件。
+            if img.uploadMode == .original, let originalFile = img.originalFile,
+               let rawData = BearyDraftImageStore.originalData(for: originalFile),
+               let stripped = BearyImagePrep.strippedGPSData(rawData),
+               let mime = BearyImagePrep.mimeType(of: stripped),
+               BearyImagePrep.originalUploadMimeTypes.contains(mime),
+               let pixelSize = BearyImagePrep.pixelSize(of: stripped),
+               pixelSize.width > 0, pixelSize.height > 0,
+               // 验落盘才接受哈希引用：cacheMediaData 无失败返回，
+               // 写盘失败时回落下方压缩本地文件，不排删旧 key。
+               BearyCloudKitSync.localMediaFileURL(forKey: BearyCloudKitSync.cacheMediaData(stripped)) != nil {
+                let hashKey = BearyCloudKitSync.cacheMediaData(stripped)
+                if let oldKey = img.serverKey, !BearyCloudKitSync.isContentHash(oldKey) {
+                    keysToDelete.append(oldKey)
+                }
+                imageKey = hashKey
+                imgDims[hashKey] = [pixelSize.width, pixelSize.height]
+            } else if let localFile = img.localFile {
                 // 本地文件在：必须进内容缓存才算全本地；进不了
                 // （文件已丢／读盘失败）整单失败保留草稿，不拿
                 // server key 兜底后删本地文件。

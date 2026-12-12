@@ -9,8 +9,9 @@ import UniformTypeIdentifiers
 //   元数据写同目录 meta.json；详情页只读这里。
 // - 编辑保存后：按编辑器终态重写 meta.json（新增的从草稿目录搬过来，
 //   删掉的连文件一起删）；回收站彻底删除时整目录删掉。
-// 容量口径（现行免费 100MB 总量）：单文件 ≤100MB，附件合计 ≤100MB
-// （草稿＋已发布两目录实测字节和）；超了拒绝添加并 toast，不发明新档位。
+// 容量口径：免费单份 ≤10MB（编辑器门，见 BearyPlusGate.freeAttachmentMaxBytes）、
+// 本地合计 ≤100MB（草稿＋已发布两目录实测字节和）；Plus 单份与合计均不限
+// （片5 门控核：旧 store 100MB 硬顶会把 Plus 不限截断）。
 // 约束：部署目标 iOS 16、Swift 5——只用闭包回调，不用 async/await。
 
 /// 单个文件附件（Codable：草稿 JSON 与 entry meta.json 共用）。
@@ -29,10 +30,16 @@ struct BearyDiaryAttachment: Codable, Equatable {
 
 enum BearyDiaryAttachmentStore {
 
-    /// 单文件上限 100MB（与视频原图上限同口径）。
+    /// 免费本地单文件硬顶 100MB（编辑器另有免费单份 10MB 门）。
     static let maxSingleFileBytes: Int64 = 100 * 1024 * 1024
-    /// 附件合计上限 100MB（现行免费总量口径）。
+    /// 免费附件合计上限 100MB。
     static let maxTotalBytes: Int64 = 100 * 1024 * 1024
+
+    /// 容量判定（纯逻辑）：Plus 不限；免费单文件与合计双顶。
+    static func isWithinQuota(size: Int64, totalBytes: Int64, isPlus: Bool) -> Bool {
+        if isPlus { return size > 0 }
+        return size > 0 && size <= maxSingleFileBytes && totalBytes + size <= maxTotalBytes
+    }
 
     /// 允许的文档扩展名（小写；图片走照片入口、音频走语音路，不进这里）。
     static let allowedExtensions: [String] = [
@@ -141,14 +148,13 @@ enum BearyDiaryAttachmentStore {
 
     /// 添入草稿：校验类型／单文件上限／合计上限，拷进草稿目录；任一失败返回 nil。
     /// sourceURL 是 picker 以 asCopy 给的临时拷贝，直接搬运，不读安全域。
-    static func saveDraftFile(sourceURL: URL, fileName: String, accountId: Int?) -> BearyDiaryAttachment? {
+    static func saveDraftFile(sourceURL: URL, fileName: String, accountId: Int?, isPlus: Bool = false) -> BearyDiaryAttachment? {
         guard isAllowedExtension(fileName) else { return nil }
         guard let dir = draftDirectory(forAccount: accountId) else { return nil }
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: sourceURL.path),
               let sizeNumber = attrs[.size] as? NSNumber else { return nil }
         let size = sizeNumber.int64Value
-        guard size > 0, size <= maxSingleFileBytes else { return nil }
-        guard totalBytes(accountId: accountId) + size <= maxTotalBytes else { return nil }
+        guard isWithinQuota(size: size, totalBytes: totalBytes(accountId: accountId), isPlus: isPlus) else { return nil }
         let ext = (fileName as NSString).pathExtension.lowercased()
         let storedName = UUID().uuidString + "." + ext
         let dest = dir.appendingPathComponent(storedName)

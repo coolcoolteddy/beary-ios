@@ -17,9 +17,8 @@ import UIKit
 // the cloud from those bytes (same uploadImage call the normal publish path
 // uses). A key that does NOT resolve in the LAN media store is already a
 // cloud key (e.g. a video the editor pre-uploaded to the cloud before a LAN
-// publish) and passes through untouched. Video diary bytes re-upload through
-// the existing chunked uploader (BearyVideoChunkedUpload); the poster comes
-// from the LAN media store too.
+// publish) and passes through untouched. Video keys are content hashes
+// and pass through as-is (media never goes through the server).
 //
 // Anything that fails — unresolvable media, a failed upload, a publish
 // without an id — is left lan-local and retried on the next cloud round.
@@ -170,63 +169,14 @@ enum BearyLANReconciler {
         return (cloudKey, resp.liveKey)
     }
 
-    /// One video-diary key -> cloud video. A LAN-store hit re-uploads the
-    /// file through the chunked uploader; a miss passes the keys through
-    /// (the editor already put this video on the cloud). Nil on failure.
+    /// One video-diary key -> video. Media no longer goes through the
+    /// server (slice5 deleted the chunked uploader): LAN keys are content
+    /// hashes and pass through as-is; sync transports carry the bytes.
     private static func resolveVideoKey(
         _ key: String, posterKey: String?, duration: Int, mediaStore: BearyLANMediaStore
     ) -> EntryVideo? {
-        guard let fileURL = mediaStore.fileURL(forKey: key),
-              let fileSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path))?[.size] as? NSNumber,
-              let posterKey, let posterURL = mediaStore.fileURL(forKey: posterKey),
-              let posterData = try? Data(contentsOf: posterURL), !posterData.isEmpty,
-              let posterImage = UIImage(data: posterData) else {
-            // No local bytes: the keys are already cloud keys.
-            guard let posterKey else { return nil }
-            return EntryVideo(key: key, posterKey: posterKey, duration: duration)
-        }
-        let width = Int(posterImage.size.width)
-        let height = Int(posterImage.size.height)
-        guard width > 0, height > 0 else { return nil }
-        let semaphore = DispatchSemaphore(value: 0)
-        var uploadResult: Result<BearyVideoChunkedUpload.Success, BearyVideoChunkedUpload.Failure>?
-        BearyVideoChunkedUpload.upload(
-            fileURL: fileURL, mimeType: mimeType(ofFileAt: fileURL), duration: duration,
-            width: width, height: height, fileSize: fileSize.intValue, posterData: posterData,
-            resume: BearyVideoChunkedUpload.ResumeState(),
-            progress: { _, _ in },
-            onResumeState: { _ in },
-            onTask: { _ in },
-            isCancelled: { false }
-        ) { result in
-            uploadResult = result
-            semaphore.signal()
-        }
-        guard semaphore.wait(timeout: .now() + stepTimeoutSeconds) == .success,
-              case .success(let uploaded) = uploadResult else {
-            return nil
-        }
-        return EntryVideo(key: uploaded.key, posterKey: uploaded.posterKey, duration: duration)
-    }
-
-    /// Video container from the first bytes: an ftyp box whose brand names
-    /// mp4/isom is an MP4, anything else QuickTime. MP4 is the default when
-    /// the header cannot be read.
-    private static func mimeType(ofFileAt url: URL) -> String {
-        guard let handle = try? FileHandle(forReadingFrom: url),
-              let head = try? handle.read(upToCount: 12), head.count >= 12 else {
-            return BearyLANMediaLimits.mp4MimeType
-        }
-        try? handle.close()
-        let ftyp = head[4..<8]
-        guard ftyp.elementsEqual(BearyLANMediaLimits.ftypMarker.utf8) else {
-            return BearyLANMediaLimits.mp4MimeType
-        }
-        let brand = String(bytes: head[8..<12], encoding: .ascii) ?? ""
-        if brand.contains("mp4") || brand.contains("isom") {
-            return BearyLANMediaLimits.mp4MimeType
-        }
-        return BearyLANMediaLimits.quickTimeMimeType
+        guard let posterKey else { return nil }
+        return EntryVideo(key: key, posterKey: posterKey, duration: duration)
     }
 
     private static func imageSize(of data: Data) -> (Int, Int)? {
