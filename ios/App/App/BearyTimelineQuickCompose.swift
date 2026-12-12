@@ -142,15 +142,27 @@ extension BearyTimelineViewController {
             imageLocalFiles: draft.imageLocalFiles,
             images: draft.images
         )
+        // publishToken 与内容指纹在点按瞬间定格：旧任务重试复用同一
+        // token 与回调，在途标记与清框判定都认这一对，不认现值。
+        let publishToken = UUID()
+        let publishedFingerprint = BearyInlineComposerView.fingerprint(for: draft)
         let job = BearyPublishJob(
             snapshot: snapshot,
             images: draft.images,
-            publishToken: UUID(),
+            publishToken: publishToken,
             sourceAlreadyPublished: false,
             hostView: view,
             onPublished: { [weak self] _, _ in
                 guard let self = self else { return }
-                self.inlineComposer.reset()
+                self.inlineComposer.endPublishing(token: publishToken)
+                // 只在当前内容仍与本次发布快照一致时清框：失败后改了
+                // 新文字、再点旧任务重试成功时，新文字保留不被清掉；
+                // 改回原样指纹一致，照常清框。
+                if BearyInlineComposerPublishGate.shouldClearComposer(
+                    current: self.inlineComposer.currentFingerprint,
+                    published: publishedFingerprint) {
+                    self.inlineComposer.reset()
+                }
                 self.showTimelineToast(message: NSLocalizedString("timeline.toast.published", comment: ""))
                 self.invalidateStatsLine()
                 self.fetchCalendarMonthsForCurrentView()
@@ -164,14 +176,23 @@ extension BearyTimelineViewController {
             },
             onOpenDraft: nil,
             onFailed: { [weak self] in
-                // 失败只复位发布中状态，文字与图片留在速写器里可改可重发；
-                // 不走 reset()（那是成功清框）。失败原因由发布中心 pill／toast 说。
-                self?.inlineComposer.isPublishing = false
+                // 失败只摘本任务的在途标记，文字与图片留在速写器里
+                // 可改可重发；不走 reset()（那是成功清框）。
+                // 失败原因由发布中心 pill／toast 说。
+                self?.inlineComposer.endPublishing(token: publishToken)
+            },
+            onStarted: { [weak self] in
+                // 首次发布与旧任务重试同路起跑：置发布中，发布钮被拦，
+                // 不再生成新 clientReq 重复发布；终态由
+                // onPublished／onFailed 摘标记。
+                self?.inlineComposer.beginPublishing(token: publishToken)
             }
         )
         if !BearyPublishCenter.shared.start(job: job) {
-            // 同 key 已有在途任务被拒收：同样复位，别让速写器永久灰死。
-            inlineComposer.isPublishing = false
+            // 同 key 已有在途任务被拒收：摘本 token 复位（onStarted
+            // 未调、门里无此 token 时无操作），别让速写器永久灰死，
+            // 也不误清其他在途任务的发布中状态。
+            inlineComposer.endPublishing(token: publishToken)
         }
     }
 
