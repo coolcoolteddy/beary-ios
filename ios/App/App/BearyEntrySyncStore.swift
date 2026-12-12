@@ -367,6 +367,14 @@ enum BearyEntrySyncStore {
                 if resolved[index].deviceOnly == nil {
                     resolved[index].deviceOnly = old.deviceOnly
                 }
+                // 本地独有标记同款：入盘版 localOrigin 为 nil 即
+                // “调用方没带这个标记”，沿用旧盘同篇的值；显式
+                // true／false 才覆盖（服务端拉回路径显式写 false
+                // 清除，见 mergeDayPage）。否则一次本地编辑回写
+                // 就会把标记洗掉、这篇下轮收尾被当已删清掉。
+                if resolved[index].localOrigin == nil {
+                    resolved[index].localOrigin = old.localOrigin
+                }
             }
             // 上锁是纯本地＋同步标记（服务端没有这列）：入盘版 faceLocked 为 nil
             // 即“调用方没带这个标记”，沿用旧盘同篇的值；显式 0/1 才覆盖。
@@ -762,7 +770,14 @@ enum BearyEntrySyncStore {
                 if let local = byId[id] {
                     preserveConflictSnapshotIfNeeded(accountId: accountId, entryId: id, local: local, server: entry)
                 }
-                byId[id] = entry
+                // 本页是远端（服务端／iCloud／LAN）拉回的集合：
+                // 同 id 篇已在远端存在，本地独有标记显式清除
+                // （saveDay 的 nil 沿用只给没带标记的本地回写）。
+                // deviceOnly 篇整篇以本地为准的保护在 saveDay 里，
+                // 不受此处影响。
+                var pulled = entry
+                pulled.localOrigin = false
+                byId[id] = pulled
             }
             var merged = Array(byId.values)
             // 无 id 的旧条目（历史写盘遗留）原样保留，不参与去重。
@@ -819,12 +834,14 @@ enum BearyEntrySyncStore {
     }
 
     /// 收尾：把某日文件重写为本次同步拉到的精确集合（清掉服务端已删的旧条目）。
-    /// 集合为空时删掉该日文件。写盘失败或文件里缺拉到的 id 时返回 false
-    /// （编排层据此不记已同步、下次重跑）。
+    /// preservedIds 是本地独有篇（deviceOnly／localOrigin／LAN 篇，见
+    /// finishDiaryRun 的捞出口径）：不在拉到集合里也保留，不当已删清掉；
+    /// 集合为空且无保留篇时删掉该日文件。写盘失败或文件里缺拉到的 id
+    /// 时返回 false（编排层据此不记已同步、下次重跑）。
     @discardableResult
-    static func finalizeDay(accountId: Int, dayKey: String, entryIds: Set<String>) -> Bool {
+    static func finalizeDay(accountId: Int, dayKey: String, entryIds: Set<String>, preservedIds: Set<String> = []) -> Bool {
         guard let url = dayFileURL(accountId: accountId, dayKey: dayKey) else { return false }
-        if entryIds.isEmpty {
+        if entryIds.isEmpty && preservedIds.isEmpty {
             if FileManager.default.fileExists(atPath: url.path) {
                 do { try FileManager.default.removeItem(at: url) } catch { return false }
                 // 空日文件删了：活盘内容变了，记一次修订号。
@@ -840,17 +857,25 @@ enum BearyEntrySyncStore {
         guard var entries = loadDay(accountId: accountId, dayKey: dayKey) else { return false }
         entries = entries.filter { entry in
             guard let id = entry.id else { return false }
+            return entryIds.contains(id) || preservedIds.contains(id)
+        }
+        // 拉到的 id 须全在；保留篇是额外项，不计入此核对。
+        let fetchedPresent = entries.filter { entry in
+            guard let id = entry.id else { return false }
             return entryIds.contains(id)
         }
-        guard entries.count == entryIds.count else { return false }
+        guard fetchedPresent.count == entryIds.count else { return false }
         return saveDay(accountId: accountId, dayKey: dayKey, entries: entries)
     }
 
     /// 收尾清理：删掉不在本次同步拉到集合里的旧日文件（只认 YYYY-MM-DD.json
-    /// 文件名，进度文件等其他文件不动）。任一删除失败即返回 false。
+    /// 文件名，进度文件等其他文件不动）。未见日里有保留篇
+    /// （preservedIds）时不删整日，只把该日重写为保留篇集合；未见日
+    /// 文件读不出来时不删（里面可能有保留篇，删了真丢数据），记失败
+    /// 下次重跑。任一删除／重写失败即返回 false。
     /// 账号桶不存在（本轮零日记）即无可清理，返回 true。
     @discardableResult
-    static func cleanupDaysNotIn(accountId: Int, seenDayKeys: Set<String>) -> Bool {
+    static func cleanupDaysNotIn(accountId: Int, seenDayKeys: Set<String>, preservedIds: Set<String> = []) -> Bool {
         guard let dir = accountDir(accountId: accountId) else { return false }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else { return true }
@@ -861,6 +886,23 @@ enum BearyEntrySyncStore {
             guard name.hasSuffix(".json") else { continue }
             let dayKey = String(name.dropLast(".json".count))
             guard isDayKey(dayKey), !seenDayKeys.contains(dayKey) else { continue }
+            if !preservedIds.isEmpty {
+                guard let entries = loadDay(accountId: accountId, dayKey: dayKey) else {
+                    // 读不出来：不删，保留篇可能在里面。
+                    ok = false
+                    continue
+                }
+                let kept = entries.filter { entry in
+                    guard let id = entry.id else { return false }
+                    return preservedIds.contains(id)
+                }
+                if !kept.isEmpty {
+                    if kept.count != entries.count {
+                        if !saveDay(accountId: accountId, dayKey: dayKey, entries: kept) { ok = false }
+                    }
+                    continue
+                }
+            }
             do {
                 try FileManager.default.removeItem(at: dir.appendingPathComponent(name))
                 removedAny = true
@@ -874,6 +916,21 @@ enum BearyEntrySyncStore {
             }
         }
         return ok
+    }
+
+    /// 桶内全部本地独有篇（deviceOnly／localOrigin）：直接逐日读日文件
+    /// （不要求完整性标记——没完成过同步的本机也有本地独有篇；
+    /// loadAllEntries 在无标记时回 nil，捞不到）。坏日跳过：收尾的
+    /// cleanup 对读不出的未见日不删、finalize 对读不出的见日判失败，
+    /// 坏日里的保留篇不会被本轮收尾删掉。
+    static func localOnlyEntries(accountId: Int) -> [Entry] {
+        guard let dir = accountDir(accountId: accountId) else { return [] }
+        var out: [Entry] = []
+        for dayKey in dayKeys(in: dir) {
+            guard let entries = loadDay(accountId: accountId, dayKey: dayKey) else { continue }
+            out.append(contentsOf: entries.filter { $0.isLocalOnlyEntry })
+        }
+        return out
     }
 
     /// 文件名是不是 YYYY-MM-DD 形的日文件。
@@ -1041,6 +1098,314 @@ enum BearyEntrySyncStore {
             return (a.id ?? "") > (b.id ?? "")
         }
         return saveDay(accountId: accountId, dayKey: dayKey, entries: entries)
+    }
+
+    // MARK: - 片5：登录后本地桶（-1）条目并入账号桶
+    //
+    // 草稿腿已由 BearyDraftStore.setAccount 并入，本处只补已发布条目
+    // 及其附属映射（日记本／语音／附件 sidecar）。语义（Li 定口径）：
+    // 本地并入账号桶、不自动上传服务端——并入篇打 localOrigin 标记，
+    // 随 iCloud／LAN 同步路走，同步收尾凭标记保留不删。
+    // 调用方须在同步串行队列上调（与 kick／收尾同队互斥，见
+    // BearyEntrySync.mergeLocalBucketThenKick）；本函数同步执行，
+    // 逐日直读源桶（不认完整性标记，坏日保留源、下次登录重试，
+    // 其余日照常并），按日批量 saveDay 写目标（千篇量级不逐篇重写）。
+
+    /// 示例日记 id（BearySampleDiaries 的 sample-1/2/3；该文件不在
+    /// 测试 target 里不能直接引用，改示例 id 时两处同步改）。
+    /// 示例篇不并入真实账号，随清源一并清掉。
+    static let sampleEntryIds: Set<String> = ["sample-1", "sample-2", "sample-3"]
+
+    /// 并入结果：mergedEntryCount = 本轮新写入／替换进目标桶的篇数
+    /// （去重与冲突落败不计）；failedDayKeys = 源坏日或写目标失败的
+    /// 源日（源保留重试）；sidecarsFailed = 附属映射有一项没并成
+    /// （源 sidecar 保留重试）；aborted = shouldContinue 中途变假
+    /// （切号／退出）或目标桶有读不出的日文件（fail-closed 不写）。
+    struct LocalBucketMergeOutcome {
+        var mergedEntryCount = 0
+        var failedDayKeys: [String] = []
+        var sidecarsFailed = false
+        var aborted = false
+        var fullySucceeded: Bool { !aborted && failedDayKeys.isEmpty && !sidecarsFailed }
+    }
+
+    /// 把本地桶（-1）条目并入目标账号桶。authorName／authorHandle
+    /// 为当前登录用户（并入篇作者改写为目标账号）；shouldContinue
+    /// 每处理一日／写一日之前复核（捕获 uid 防切号串桶：变假即中止，
+    /// 已写进捕获桶的日保留、源不清除，下次登录重试去重续并）。
+    /// 幂等：源清空后重复调用为空操作（附属映射同理）。
+    static func mergeLocalBucket(into targetAccountId: Int, authorName: String?, authorHandle: String?, shouldContinue: () -> Bool) -> LocalBucketMergeOutcome {
+        var outcome = LocalBucketMergeOutcome()
+        guard targetAccountId != localBucketAccountId,
+              let targetDir = accountDir(accountId: targetAccountId),
+              let sourceDir = accountDir(accountId: localBucketAccountId) else {
+            outcome.aborted = true
+            return outcome
+        }
+        // 源桶与 sidecar 全空时直接返回：冷启动已登录每次都触发
+        // 并入，源空还全量扫目标桶解码是白费电。
+        if !hasLocalBucketContent(sourceDir: sourceDir) {
+            return outcome
+        }
+        // 源日枚举：活盘与 .bak 并集（loadDay 本就回落 .bak，只枚举
+        // 活盘会漏掉只在 .bak 里的日）。
+        var sourceDayKeySet = Set(dayKeys(in: sourceDir))
+        if let backup = backupDir(accountId: localBucketAccountId) {
+            sourceDayKeySet.formUnion(dayKeys(in: backup))
+        }
+        let sourceDayKeys = sourceDayKeySet.sorted()
+        // 目标桶全量索引（同 id 冲突裁决与跨日去重都要）：任一目标日
+        // 读不出来即整体中止——往读不全的桶里写会重复或覆盖，源保留
+        // 下次登录重试（目标桶同步收尾自会修复或继续失败，不在此猜）。
+        // 无源条目日时不扫目标桶（只剩 sidecar 要并，草稿语音等源
+        // 文件不清、每次冷启动都会触发到这里，扫全桶是白费电）。
+        var targetDays: [String: [Entry]] = [:]
+        var targetIndex: [String: (dayKey: String, entry: Entry)] = [:]
+        if !sourceDayKeys.isEmpty {
+            for dayKey in dayKeys(in: targetDir) {
+                guard let entries = loadDay(accountId: targetAccountId, dayKey: dayKey) else {
+                    BearyLog.debug(tag: "BearyEntrySync", "local bucket merge aborted, target day unreadable account=%d day=%@", targetAccountId, dayKey)
+                    outcome.aborted = true
+                    return outcome
+                }
+                targetDays[dayKey] = entries
+                for entry in entries {
+                    if let id = entry.id { targetIndex[id] = (dayKey, entry) }
+                }
+            }
+        }
+        var dirtyTargetDays = Set<String>()
+        var failedSourceDays = Set<String>()
+        var sourceDayTargetDays: [String: Set<String>] = [:]
+        var mergedEntryIds = Set<String>()
+        for sourceDayKey in sourceDayKeys {
+            if !shouldContinue() {
+                outcome.aborted = true
+                break
+            }
+            guard let sourceEntries = loadDay(accountId: localBucketAccountId, dayKey: sourceDayKey) else {
+                // 坏日：不动、源保留、记诊断，其余日照常并。
+                BearyLog.debug(tag: "BearyEntrySync", "local bucket merge source day unreadable, retained day=%@", sourceDayKey)
+                failedSourceDays.insert(sourceDayKey)
+                continue
+            }
+            for sourceEntry in sourceEntries {
+                guard let id = sourceEntry.id, !id.isEmpty else {
+                    // 无 id 篇无法去重／归属，整日保留重试，不静默丢。
+                    failedSourceDays.insert(sourceDayKey)
+                    continue
+                }
+                if sampleEntryIds.contains(id) { continue }
+                var incoming = sourceEntry
+                incoming.authorId = targetAccountId
+                if let authorName = authorName { incoming.authorName = authorName }
+                if let authorHandle = authorHandle { incoming.authorHandle = authorHandle }
+                incoming.isMine = true
+                // 并入篇一律本地独有（含存量无标记游客篇）；deviceOnly／
+                // archived／faceLocked 原样带，不洗标记。
+                incoming.localOrigin = true
+                if let existing = targetIndex[id] {
+                    let incomingStamp = max(incoming.updatedAt ?? 0, incoming.createdAt ?? 0)
+                    let existingStamp = max(existing.entry.updatedAt ?? 0, existing.entry.createdAt ?? 0)
+                    let textDiffers = (incoming.content ?? "") != (existing.entry.content ?? "")
+                        || (incoming.title ?? "") != (existing.entry.title ?? "")
+                    if incomingStamp > existingStamp {
+                        // 源更新胜：输家若为本地版且非暗格，先存冲突快照。
+                        if existing.entry.isLocalOnlyEntry, !existing.entry.isArchived, textDiffers,
+                           !BearySyncConflictSnapshotStore.saveConflictSnapshot(
+                               accountId: targetAccountId, entryId: id,
+                               content: existing.entry.content ?? "", title: existing.entry.title) {
+                            failedSourceDays.insert(sourceDayKey)
+                            continue
+                        }
+                        if var dayEntries = targetDays[existing.dayKey],
+                           let index = dayEntries.firstIndex(where: { $0.id == id }) {
+                            dayEntries[index] = incoming
+                            targetDays[existing.dayKey] = dayEntries
+                        }
+                        targetIndex[id] = (existing.dayKey, incoming)
+                        dirtyTargetDays.insert(existing.dayKey)
+                        sourceDayTargetDays[sourceDayKey, default: []].insert(existing.dayKey)
+                        mergedEntryIds.insert(id)
+                        outcome.mergedEntryCount += 1
+                    } else {
+                        // 目标更新或同戳胜：源版落败，非暗格且文字不同存快照。
+                        if !incoming.isArchived, textDiffers,
+                           !BearySyncConflictSnapshotStore.saveConflictSnapshot(
+                               accountId: targetAccountId, entryId: id,
+                               content: incoming.content ?? "", title: incoming.title) {
+                            failedSourceDays.insert(sourceDayKey)
+                            continue
+                        }
+                        // 存量半截并入留下的目标篇（作者仍是 -1）：就地
+                        // 改归属并补本地独有标记，免收尾误删。
+                        if existing.entry.authorId == localBucketAccountId {
+                            var patched = existing.entry
+                            patched.authorId = targetAccountId
+                            if let authorName = authorName { patched.authorName = authorName }
+                            if let authorHandle = authorHandle { patched.authorHandle = authorHandle }
+                            patched.isMine = true
+                            patched.localOrigin = true
+                            if var dayEntries = targetDays[existing.dayKey],
+                               let index = dayEntries.firstIndex(where: { $0.id == id }) {
+                                dayEntries[index] = patched
+                                targetDays[existing.dayKey] = dayEntries
+                            }
+                            targetIndex[id] = (existing.dayKey, patched)
+                            dirtyTargetDays.insert(existing.dayKey)
+                            sourceDayTargetDays[sourceDayKey, default: []].insert(existing.dayKey)
+                        }
+                        mergedEntryIds.insert(id)
+                    }
+                } else {
+                    guard let createdAt = incoming.createdAt,
+                          let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: incoming.tzName) else {
+                        failedSourceDays.insert(sourceDayKey)
+                        continue
+                    }
+                    targetDays[dayKey, default: []].append(incoming)
+                    targetIndex[id] = (dayKey, incoming)
+                    dirtyTargetDays.insert(dayKey)
+                    sourceDayTargetDays[sourceDayKey, default: []].insert(dayKey)
+                    mergedEntryIds.insert(id)
+                    outcome.mergedEntryCount += 1
+                }
+            }
+        }
+        if outcome.aborted {
+            outcome.failedDayKeys = sourceDayKeys.filter { failedSourceDays.contains($0) }
+            return outcome
+        }
+        // 按日批量写目标：任一日写失败，碰过该日的源日全部保留重试
+        // （已写成的目标日不回滚，重试时同 id 去重）。
+        var failedTargetDays = Set<String>()
+        for dayKey in dirtyTargetDays.sorted() {
+            if !shouldContinue() {
+                outcome.aborted = true
+                break
+            }
+            var entries = targetDays[dayKey] ?? []
+            entries.sort { (a, b) in
+                if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+                return (a.id ?? "") > (b.id ?? "")
+            }
+            if !saveDay(accountId: targetAccountId, dayKey: dayKey, entries: entries) {
+                failedTargetDays.insert(dayKey)
+            }
+        }
+        if outcome.aborted {
+            outcome.failedDayKeys = sourceDayKeys.filter { failedSourceDays.contains($0) }
+            return outcome
+        }
+        for (sourceDayKey, touched) in sourceDayTargetDays where !touched.isDisjoint(with: failedTargetDays) {
+            failedSourceDays.insert(sourceDayKey)
+        }
+        outcome.failedDayKeys = sourceDayKeys.filter { failedSourceDays.contains($0) }
+        // 附属映射：日记本（books＋assignments＋封面）、语音、附件。
+        // 拷贝式并入（目标已有优先），源原件只在全部成功后清，失败
+        // 保留重试；重试时条目可能已清源，故三项都按源目录全量扫，
+        // 不依赖本轮 mergedEntryIds（语音清源除外，见下）。
+        let booksOk = BearyDiaryBookStore.mergeLocalBucket(into: targetAccountId, excludingEntryIds: sampleEntryIds)
+        let voiceOk = mergeLocalVoiceSidecars(into: targetAccountId)
+        let attachmentsOk = BearyDiaryAttachmentStore.mergeLocalBucket(into: targetAccountId, excludingEntryIds: sampleEntryIds)
+        outcome.sidecarsFailed = !(booksOk && voiceOk && attachmentsOk)
+        // 清源：成功的源日逐日删（活盘＋.bak 同日文件）；全部成功才
+        // 整桶清（标记／状态／staging／.bak）并清 sidecar 源原件。
+        // 部分失败只清成功日，失败日与 sidecar 源保留下次登录重试。
+        let successfulSourceDays = sourceDayKeys.filter { !failedSourceDays.contains($0) }
+        if outcome.fullySucceeded {
+            purgeAccount(accountId: localBucketAccountId)
+            BearyDiaryBookStore.clearLocalBucketSource()
+            clearLocalVoiceSidecars(entryIds: mergedEntryIds)
+            BearyDiaryAttachmentStore.clearLocalBucketSource()
+        } else {
+            for dayKey in successfulSourceDays {
+                if let url = dayFileURL(accountId: localBucketAccountId, dayKey: dayKey) {
+                    try? FileManager.default.removeItem(at: url)
+                }
+                if let backup = backupDir(accountId: localBucketAccountId) {
+                    try? FileManager.default.removeItem(at: backup.appendingPathComponent("\(dayKey).json"))
+                }
+            }
+            if !successfulSourceDays.isEmpty {
+                healLocalBucketCompletion(accountId: localBucketAccountId)
+            }
+        }
+        return outcome
+    }
+
+    /// 本地桶是否有待并内容：条目日文件（活盘／.bak）、日记本状态
+    /// 文件、语音目录、附件目录任一有文件即有。只看存在性不解码。
+    private static func hasLocalBucketContent(sourceDir: URL) -> Bool {
+        if !dayKeys(in: sourceDir).isEmpty { return true }
+        if let backup = backupDir(accountId: localBucketAccountId), !dayKeys(in: backup).isEmpty {
+            return true
+        }
+        if let booksURL = BearyDiaryBookStore.fileURL(accountId: localBucketAccountId),
+           FileManager.default.fileExists(atPath: booksURL.path) {
+            return true
+        }
+        guard let base = FileManager.appSupportDirectory else { return false }
+        for name in ["beary_voice_\(localBucketAccountId)",
+                     "beary_entry_attachments_\(localBucketAccountId)",
+                     "beary_draft_attachments_\(localBucketAccountId)"] {
+            let dir = base.appendingPathComponent(name, isDirectory: true)
+            if let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path), !names.isEmpty {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 语音 sidecar 并入：beary_voice_-1/ 全量拷贝到目标语音目录
+    /// （目标同名优先不覆盖；示例篇录音不并）。目录命名与文件形态
+    /// 见 BearyVoiceStore（该文件不在测试 target 里，故按约定在此
+    /// 复一份最小搬运；改语音目录名须两处同步改）。草稿期录音
+    /// （voiceId 命名）一并拷贝——草稿腿只搬草稿与图片，不搬语音，
+    /// 不拷则并入账号的草稿丢录音；源原件不清（草稿腿成败独立，
+    /// 源草稿若还在 -1 桶，录音须跟着留），已发布篇录音的清源见
+    /// clearLocalVoiceSidecars。任一文件拷贝失败返回 false。
+    private static func mergeLocalVoiceSidecars(into targetAccountId: Int) -> Bool {
+        guard let base = FileManager.appSupportDirectory else { return false }
+        let sourceDir = base.appendingPathComponent("beary_voice_\(localBucketAccountId)", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: sourceDir.path) else { return true }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path) else { return false }
+        let targetDir = base.appendingPathComponent("beary_voice_\(targetAccountId)", isDirectory: true)
+        var ok = true
+        for name in names {
+            let stem = (name as NSString).deletingPathExtension
+            if sampleEntryIds.contains(stem) { continue }
+            let destination = targetDir.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: destination.path) { continue }
+            do {
+                try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: sourceDir.appendingPathComponent(name), to: destination)
+            } catch {
+                ok = false
+            }
+        }
+        return ok
+    }
+
+    /// 并入全部成功后清源已发布篇录音（<sanitizedEntryId>.<ext>，
+    /// 消毒口径与 BearyVoiceStore.sanitizedId 同款）；草稿期录音
+    /// 不在此清（见 mergeLocalVoiceSidecars）。
+    private static func clearLocalVoiceSidecars(entryIds: Set<String>) {
+        guard let base = FileManager.appSupportDirectory else { return }
+        let sourceDir = base.appendingPathComponent("beary_voice_\(localBucketAccountId)", isDirectory: true)
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path) else { return }
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+        var stems = Set<String>()
+        for id in entryIds {
+            var safe = ""
+            for scalar in id.unicodeScalars {
+                safe.append(allowed.contains(scalar) ? Character(scalar) : "-")
+            }
+            stems.insert(safe)
+        }
+        for name in names where stems.contains((name as NSString).deletingPathExtension) {
+            try? FileManager.default.removeItem(at: sourceDir.appendingPathComponent(name))
+        }
     }
 }
 

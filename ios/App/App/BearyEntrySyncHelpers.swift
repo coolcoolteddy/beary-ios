@@ -235,7 +235,10 @@ extension BearyEntrySync {
                 case .failure:
                     BearyEntrySync.shared.enqueuePendingRefetch(entryId: entryId, accountId: accountId)
                     completion?()
-                case .success(let entry):
+                case .success(let fetched):
+                    // 远端拉回的单篇：本地独有标记显式清除（同 mergeDayPage）。
+                    var entry = fetched
+                    entry.localOrigin = false
                     BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
                         // r17-C2：落盘写返回结果，失败记日志并记待办（下次 kick 重拉）。
                         let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
@@ -268,8 +271,11 @@ extension BearyEntrySync {
     func upsertEdited(entry: Entry, accountId: Int) {
         DispatchQueue.main.async {
             guard SessionManager.shared.currentUser?.id == accountId else { return }
+            // 服务端编辑回包：本地独有标记显式清除（同 mergeDayPage）。
+            var pulled = entry
+            pulled.localOrigin = false
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
-                let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
+                let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: pulled)
                 if !ok { BearyLog.debug(tag: "BearyEntrySync", "upsertEntry failed account=%d entry=%@", accountId, entry.id ?? "-") }
             }
         }

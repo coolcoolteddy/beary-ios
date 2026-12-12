@@ -734,9 +734,28 @@ final class BearyChromeViewController: UIViewController {
             // user != nil 时 kick（同一启动同一账号只跑一次，在途不重复），
             // nil 时复位（下次登录重跑）；放 sessionFlipArmed 早退之前，冷启动也不跳过。
             if let uid = user?.id {
-                BearyEntrySync.shared.kickIfNeeded(userId: uid)
+                // 片5 登录并入：冷启动首个 /me 真号（sessionFlipArmed
+                // 尚未置位）或登录／切号 id 真变时，先把本地桶（-1）
+                // 条目并入账号桶再 kick EntrySync／BookSync（日记本
+                // 映射并入须在 BookSync 之前，防它先推拉覆盖）；
+                // 同号重复 refreshMe 不并入、直接 kick（源已清时并入
+                // 本是空操作，省一轮后台扫盘）。
+                if userChanged || !sessionFlipArmed {
+                    BearyEntrySync.shared.mergeLocalBucketThenKick(
+                        userId: uid, authorName: user?.displayName, authorHandle: user?.handle
+                    ) { [weak self] outcome in
+                        guard SessionManager.shared.currentUser?.id == uid else { return }
+                        BearyBookSync.shared.kickIfNeeded(userId: uid)
+                        if outcome.mergedEntryCount > 0, let self = self,
+                           let tl = self.timelineVC, tl.isViewLoaded {
+                            tl.loadTimelineCachedOrRefresh()
+                        }
+                    }
+                } else {
+                    BearyEntrySync.shared.kickIfNeeded(userId: uid)
+                    BearyBookSync.shared.kickIfNeeded(userId: uid)
+                }
                 BearyDraftSync.shared.kickIfNeeded(userId: uid)
-                BearyBookSync.shared.kickIfNeeded(userId: uid)
             } else {
                 BearyEntrySync.shared.noteLoggedOut()
                 BearyDraftSync.shared.noteLoggedOut()

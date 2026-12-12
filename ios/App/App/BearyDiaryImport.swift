@@ -1090,7 +1090,11 @@ enum BearyDiaryImport {
         guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return nil }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(Entry.self, from: data)
+        guard var entry = try? decoder.decode(Entry.self, from: data) else { return nil }
+        // 本地独有标记（片5）：导入篇只存在于本机，同步收尾凭它
+        // 保留不删；游客导入后登录并入同样靠它。
+        entry.localOrigin = true
+        return entry
     }
 
     /// 照片原图直存（原图永远原图定版）：只读文件头拿像素尺寸与类型校验
