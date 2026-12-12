@@ -57,8 +57,7 @@ extension BearyDiaryImport {
                 diarySkippedMedia[diaryId, default: 0] += 1
                 continue
             }
-            guard let data = imageFiles["image/" + name.lowercased()],
-                  data.count <= maxPhotoBytes else {
+            guard let data = imageFiles["image/" + name.lowercased()] else {
                 diarySkippedMedia[diaryId, default: 0] += 1
                 continue
             }

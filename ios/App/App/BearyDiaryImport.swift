@@ -1,6 +1,7 @@
 import Compression
 import CryptoKit
 import Foundation
+import ImageIO
 import UIKit
 
 /// 日记导入（PR-A）：自动识别层 1–3（Day One／Markdown ZIP／通用猜）＋
@@ -59,12 +60,17 @@ enum BearyDiaryImport {
         var failed: Int
         var photosSkipped: Int
         var dayKeys: Set<String>
+        /// 在途切号被取消：已导入的保留，未导入的不再写旧账号桶。
+        var cancelledAccountSwitched: Bool = false
     }
 
     static let maxPhotosPerEntry = 9
     static let maxTagLength = 20
-    static let maxPhotoBytes = 20 * 1024 * 1024
-    static let maxImageSide: CGFloat = 1600
+    /// ZIP 导入上限（防伪造 uncompressedSize 撑爆内存）：条目数、单文件、
+    /// 解压总量三道；超限整包不认（调用方 toast），单文件坏只跳该文件。
+    static let maxZipEntries = 50000
+    static let maxZipFileBytes = 256 * 1024 * 1024
+    static let maxZipTotalBytes = 1024 * 1024 * 1024
 
     /// 包内认作图片的扩展名（不限路径）：Day One 的 photos/<md5>.<type>、
     /// Markdown 的 images/... 都在里面；Apple 导出包的照片常在 Entries/ 或
@@ -114,8 +120,9 @@ enum BearyDiaryImport {
             guard !lower.hasPrefix("__macosx/") else { continue }
             if isImageFile(lower) {
                 imageFiles[lower] = file.data
+            } else {
+                textFiles.append((file.name, file.data))
             }
-            textFiles.append((file.name, file.data))
         }
         // 0. 榴莲日记：ZIP 根下含 app_database.db（SQLite）＋ image/ 文件夹。
         if textFiles.contains(where: { $0.name.lowercased() == "app_database.db" }) {
@@ -260,11 +267,7 @@ enum BearyDiaryImport {
                     }
                     let type = ((photo["type"] as? String) ?? "jpeg").lowercased()
                     if let data = lookupDayOnePhoto(md5: md5, type: type, imageFiles: imageFiles) {
-                        if data.count <= maxPhotoBytes {
-                            photos.append(data)
-                        } else {
-                            entrySkippedMedia += 1
-                        }
+                        photos.append(data)
                     } else {
                         entrySkippedMedia += 1
                     }
@@ -450,11 +453,7 @@ enum BearyDiaryImport {
                     if photos.count >= maxPhotosPerEntry {
                         skippedMedia += 1
                     } else if let data = imageFiles[lowerPath] {
-                        if data.count <= maxPhotoBytes {
-                            photos.append(data)
-                        } else {
-                            skippedMedia += 1
-                        }
+                        photos.append(data)
                     } else {
                         skippedMedia += 1
                     }
@@ -483,7 +482,7 @@ enum BearyDiaryImport {
     /// 标题优先 <title>，其次第一个 <h1>，都没有取正文第一行非空行；
     /// 实在没有留空，不编造。取到的标题行不留在正文里。
     /// 照片认 <img src> 相对引用，按 HTML 所在目录去包内找图文件附上
-    /// （每篇最多 9 张、单张 20MB，超了记 skippedMedia）。
+    /// （每篇最多 9 张，超了记 skippedMedia；原图不压缩、不限单张大小）。
     /// 文件名里的日期只认 YYYY-MM-DD 与 YYYYMMDD 两种写法。
     private static func parseHTML(text: String, fileName: String, imageFiles: [String: Data]) -> ImportEntry? {
         let tz = TimeZone.current
@@ -577,7 +576,7 @@ enum BearyDiaryImport {
 
     /// HTML 里的 <img src> 引用：按 HTML 所在目录去包内找图文件，附到 photos。
     /// 远端地址（http/https/data:）与空引用不导、计入 skippedMedia；包内找不到、
-    /// 超 9 张、超 20MB 同样计入。顺序按 <img> 在文档里出现的顺序。
+    /// 超 9 张同样计入。顺序按 <img> 在文档里出现的顺序。
     private static func extractHTMLImages(from html: String, htmlFileName: String, imageFiles: [String: Data]) -> (photos: [Data], skippedMedia: Int) {
         var photos: [Data] = []
         var skippedMedia = 0
@@ -610,10 +609,8 @@ enum BearyDiaryImport {
             }
             if photos.count >= maxPhotosPerEntry {
                 skippedMedia += 1
-            } else if data.count <= maxPhotoBytes {
-                photos.append(data)
             } else {
-                skippedMedia += 1
+                photos.append(data)
             }
         }
         return (photos, skippedMedia)
@@ -959,13 +956,14 @@ enum BearyDiaryImport {
 
     // MARK: - 导入执行
 
-    /// 串行导入：去重（本机全量＋本批内）→ 照片压图进媒体缓存 → upsertEntry
+    /// 串行导入：去重（本机全量＋本批内）→ 照片原图进媒体缓存 → upsertEntry
     /// 落盘 → 按日键广播 → kick 一轮同步。调用方在后台队列调本函数；
     /// progress／completion 回主线程。主线程误调时自动转后台，不卡界面。
-    static func runImport(entries: [ImportEntry], accountId: Int, progress: @escaping (Int, Int) -> Void, completion: @escaping (Outcome) -> Void) {
+    /// shouldContinue 每篇开导前查一次（在途切号取消，防写回已切走的桶）。
+    static func runImport(entries: [ImportEntry], accountId: Int, shouldContinue: @escaping () -> Bool = { true }, progress: @escaping (Int, Int) -> Void, completion: @escaping (Outcome) -> Void) {
         if Thread.isMainThread {
             DispatchQueue.global(qos: .userInitiated).async {
-                runImport(entries: entries, accountId: accountId, progress: progress, completion: completion)
+                runImport(entries: entries, accountId: accountId, shouldContinue: shouldContinue, progress: progress, completion: completion)
             }
             return
         }
@@ -973,19 +971,23 @@ enum BearyDiaryImport {
         var outcome = Outcome(imported: 0, skipped: 0, failed: 0, photosSkipped: 0, dayKeys: [])
         let existing = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
             ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
-        var seenTitled = Set<String>()
-        var seenUntitled = Set<String>()
+        // 去重键含正文哈希：同日同题不同文不误杀；id 集合防重导覆盖已编辑版
+        // （导入后改过标题/正文，去重键已变但 id 不变，命中即跳过）。
+        var seenKeys = Set<String>()
+        var existingIds = Set<String>()
         for entry in existing {
+            if let id = entry.id, !id.isEmpty { existingIds.insert(id) }
             guard let createdAt = entry.createdAt,
                   let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { continue }
             let title = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if title.isEmpty {
-                seenUntitled.insert(dayKey + "\n" + String((entry.content ?? "").prefix(100)))
-            } else {
-                seenTitled.insert(dayKey + "\n" + title)
-            }
+            let content = (entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            seenKeys.insert(dedupeKey(dayKey: dayKey, title: title, content: content))
         }
         for (index, parsed) in entries.enumerated() {
+            if !shouldContinue() {
+                outcome.cancelledAccountSwitched = true
+                break
+            }
             let done = index + 1
             let reportProgress = { DispatchQueue.main.async { progress(done, total) } }
             guard let dayKey = BearyBeijingDay.dayKey(ofMs: parsed.createdAtMs, tzName: parsed.tzName) else {
@@ -1000,9 +1002,8 @@ enum BearyDiaryImport {
                 continue
             }
             let title = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let isTitled = !title.isEmpty
-            let dedupeKey = dayKey + "\n" + (isTitled ? title : String(content.prefix(100)))
-            if isTitled ? seenTitled.contains(dedupeKey) : seenUntitled.contains(dedupeKey) {
+            let key = dedupeKey(dayKey: dayKey, title: title, content: content)
+            if seenKeys.contains(key) || existingIds.contains(entryId(dayKey: dayKey, title: title, content: content)) {
                 outcome.skipped += 1
                 reportProgress()
                 continue
@@ -1010,15 +1011,15 @@ enum BearyDiaryImport {
             outcome.photosSkipped += parsed.skippedMedia
             var imageKeys: [String] = []
             for photoData in parsed.photos {
-                guard let jpeg = compressPhoto(photoData) else {
+                guard let original = originalPhoto(photoData) else {
                     outcome.photosSkipped += 1
                     continue
                 }
-                guard let key = uploadPhoto(jpeg, accountId: accountId), !key.isEmpty else {
+                guard let imageKey = uploadPhoto(original, accountId: accountId), !imageKey.isEmpty else {
                     outcome.photosSkipped += 1
                     continue
                 }
-                imageKeys.append(key)
+                imageKeys.append(imageKey)
             }
             guard let entry = makeEntry(parsed: parsed, accountId: accountId, title: title, content: content, dayKey: dayKey, imageKeys: imageKeys) else {
                 outcome.failed += 1
@@ -1028,11 +1029,8 @@ enum BearyDiaryImport {
             if BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) {
                 outcome.imported += 1
                 outcome.dayKeys.insert(dayKey)
-                if isTitled {
-                    seenTitled.insert(dedupeKey)
-                } else {
-                    seenUntitled.insert(dedupeKey)
-                }
+                seenKeys.insert(key)
+                if let id = entry.id { existingIds.insert(id) }
             } else {
                 outcome.failed += 1
             }
@@ -1051,6 +1049,12 @@ enum BearyDiaryImport {
         }
     }
 
+    private static func dedupeKey(dayKey: String, title: String, content: String) -> String {
+        let digest = SHA256.hash(data: Data(content.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return dayKey + "\n" + title + "\n" + hex
+    }
+
     /// 导入 id：imp_ + SHA-256（日键｜标题｜正文）前 24 位 hex——
     /// 同一文件重导得同一 id，upsert 覆盖不重复。
     private static func entryId(dayKey: String, title: String, content: String) -> String {
@@ -1067,6 +1071,8 @@ enum BearyDiaryImport {
             "author_id": accountId,
             "content": content,
             "created_at": parsed.createdAtMs,
+            // updated_at 用原始时刻不用导入时刻：重导时同步 LWW 不覆盖
+            // 对端导入后编辑过的版本（本机侧另有 id 命中跳过守卫）。
             "updated_at": parsed.createdAtMs,
             "tz_name": parsed.tzName,
             "is_public": false,
@@ -1087,29 +1093,37 @@ enum BearyDiaryImport {
         return try? decoder.decode(Entry.self, from: data)
     }
 
-    /// 照片先压到最长边 1600px 的 JPEG（与编辑器压缩口径一致），再进媒体缓存。
-    private static func compressPhoto(_ data: Data) -> (data: Data, width: Int, height: Int)? {
-        guard let image = UIImage(data: data) else { return nil }
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return nil }
-        let scale = min(1, maxImageSide / max(size.width, size.height))
-        let target = CGSize(width: max(1, floor(size.width * scale)), height: max(1, floor(size.height * scale)))
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let renderer = UIGraphicsImageRenderer(size: target, format: format)
-        let resized = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
-        guard let jpeg = resized.jpegData(compressionQuality: 0.85) else { return nil }
-        return (jpeg, Int(target.width), Int(target.height))
+    /// 照片原图直存（原图永远原图定版）：只读文件头拿像素尺寸与类型校验
+    /// 是图片，不解码整图、不重压缩，字节原样进媒体缓存。
+    private static func originalPhoto(_ data: Data) -> (data: Data, mimeType: String, width: Int, height: Int)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) > 0,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              width > 0, height > 0 else { return nil }
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let swapped = (5...8).contains(orientation)
+        let mimeType: String
+        switch CGImageSourceGetType(source) as String? {
+        case "public.png": mimeType = "image/png"
+        case "com.compuserve.gif": mimeType = "image/gif"
+        case "public.heic": mimeType = "image/heic"
+        case "public.heif": mimeType = "image/heif"
+        case "org.webmproject.webp": mimeType = "image/webp"
+        default: mimeType = "image/jpeg"
+        }
+        return (data, mimeType, swapped ? height : width, swapped ? width : height)
     }
 
     /// 照片进本机媒体缓存取内容哈希 key：iCloud transport 在时走 uploadMedia；
-    /// 未开 iCloud 时直接写缓存（同款内容寻址，推阶段照常挂 CKAsset）。
-    private static func uploadPhoto(_ jpeg: (data: Data, width: Int, height: Int), accountId: Int) -> String? {
+    /// 未开 iCloud 时直接写缓存（同款内容寻址，推阶段照常进 CKAsset）。
+    private static func uploadPhoto(_ photo: (data: Data, mimeType: String, width: Int, height: Int), accountId: Int) -> String? {
         if let transport = BearySyncRouter.iCloudTransport(for: accountId) {
             var key: String?
             let semaphore = DispatchSemaphore(value: 0)
             transport.uploadMedia(
-                data: jpeg.data, mimeType: "image/jpeg", width: jpeg.width, height: jpeg.height,
+                data: photo.data, mimeType: photo.mimeType, width: photo.width, height: photo.height,
                 thumbData: nil, liveVideoData: nil, fingerprint: nil, progress: nil
             ) { result in
                 if case .success(let upload) = result {
@@ -1122,7 +1136,7 @@ enum BearyDiaryImport {
                 return key
             }
         }
-        return BearyCloudKitSync.cacheMediaData(jpeg.data)
+        return BearyCloudKitSync.cacheMediaData(photo.data)
     }
 
     // MARK: - 最小 zip 读出（STORED / DEFLATE）
@@ -1136,11 +1150,16 @@ enum BearyDiaryImport {
         static func read(data: Data) -> [FileEntry]? {
             guard data.count >= 22, let eocd = findEndOfCentralDirectory(in: data) else { return nil }
             let totalEntries = Int(readUInt16(data, at: eocd + 10))
+            guard totalEntries <= maxZipEntries else { return nil }
             let cdOffset = Int(readUInt32(data, at: eocd + 16))
             var offset = cdOffset
             var out: [FileEntry] = []
+            var totalBytes = 0
             for _ in 0..<totalEntries {
-                guard offset + 46 <= data.count, readUInt32(data, at: offset) == 0x02014B50 else { return nil }
+                // 中央目录本身坏了无法再同步：已读出的照常返回，一份没有才判死。
+                guard offset + 46 <= data.count, readUInt32(data, at: offset) == 0x02014B50 else {
+                    return out.isEmpty ? nil : out
+                }
                 let method = readUInt16(data, at: offset + 10)
                 let compressedSize = Int(readUInt32(data, at: offset + 20))
                 let uncompressedSize = Int(readUInt32(data, at: offset + 24))
@@ -1150,11 +1169,18 @@ enum BearyDiaryImport {
                 let localHeaderOffset = Int(readUInt32(data, at: offset + 42))
                 guard offset + 46 + nameLength + extraLength + commentLength <= data.count,
                       let nameData = subdata(data, range: (offset + 46)..<(offset + 46 + nameLength)),
-                      let name = String(data: nameData, encoding: .utf8) else { return nil }
+                      let name = String(data: nameData, encoding: .utf8) else {
+                    return out.isEmpty ? nil : out
+                }
                 offset += 46 + nameLength + extraLength + commentLength
-                guard let fileData = readLocalFile(
-                    data: data, localHeaderOffset: localHeaderOffset, method: method,
-                    compressedSize: compressedSize, uncompressedSize: uncompressedSize) else { return nil }
+                // 单文件/总量上限在分配内存前拦（uncompressedSize 可伪造）；
+                // 超限或解压失败只跳该文件，不整包判死。
+                guard uncompressedSize <= maxZipFileBytes,
+                      totalBytes + uncompressedSize <= maxZipTotalBytes,
+                      let fileData = readLocalFile(
+                        data: data, localHeaderOffset: localHeaderOffset, method: method,
+                        compressedSize: compressedSize, uncompressedSize: uncompressedSize) else { continue }
+                totalBytes += fileData.count
                 out.append(FileEntry(name: name, data: fileData))
             }
             return out
@@ -1303,19 +1329,24 @@ enum BearyDiaryImport {
             }
         }
 
-        /// 供 AI 的样本：≤3 条、各 ≤200 字；只含截断样本，不含全文。
-        /// 文本是脱敏样本（只含结构与占位）。
+        /// 供 AI 的样本：≤3 条、各 ≤200 字；三路同口径脱敏——只留结构特征
+        /// （字段名、日期/数字原样、文本换带字数的占位），正文标题人名地名不离机。
         var aiSamples: [String] {
             switch kind {
-            case .csv(_, let rows):
+            case .csv(let columns, let rows):
                 return rows.dropFirst().prefix(3).map { row in
-                    String(row.joined(separator: " | ").prefix(200))
+                    let cells = row.enumerated().map { index, value in
+                        let name = index < columns.count ? columns[index] : "col\(index)"
+                        return "\(name)=\(BearyDiaryImport.desensitizedSampleValue(value))"
+                    }
+                    return String(cells.joined(separator: " | ").prefix(200))
                 }
             case .json(_, let items):
-                return items.prefix(3).compactMap { item in
-                    guard let data = try? JSONSerialization.data(withJSONObject: item),
-                          let text = String(data: data, encoding: .utf8) else { return nil }
-                    return String(text.prefix(200))
+                return items.prefix(3).map { item in
+                    let cells = item.keys.sorted().map { key in
+                        "\(key)=\(BearyDiaryImport.desensitizedSampleValue(item[key]))"
+                    }
+                    return String(cells.joined(separator: " | ").prefix(200))
                 }
             case .text(let lines):
                 return BearyDiaryImportDesensitize.desensitize(lines: lines).samples
@@ -1344,6 +1375,30 @@ enum BearyDiaryImport {
                 guard !value.isEmpty else { return nil }
                 return String(value.prefix(60))
             }
+        }
+    }
+
+    /// AI 样本单值脱敏：日期/时间戳/数字/布尔是结构特征原样留（截断），
+    /// 其余文本只报字数占位（标题与正文靠字数区分），数组/对象只报规模。
+    static func desensitizedSampleValue(_ value: Any?) -> String {
+        switch value {
+        case let number as NSNumber:
+            // JSON 布尔也是 NSNumber（objCType c），与数字分开报。
+            if String(cString: number.objCType) == "c" { return number.boolValue ? "true" : "false" }
+            return String(number.stringValue.prefix(32))
+        case let text as String:
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { return "[empty]" }
+            if Double(trimmed) != nil || parseDate(trimmed, timeZone: .current) != nil {
+                return String(trimmed.prefix(32))
+            }
+            return "[text \(trimmed.count) chars]"
+        case let list as [Any]:
+            return "[list \(list.count)]"
+        case let dict as [String: Any]:
+            return "[object \(dict.keys.sorted().joined(separator: ","))]"
+        default:
+            return "[empty]"
         }
     }
 

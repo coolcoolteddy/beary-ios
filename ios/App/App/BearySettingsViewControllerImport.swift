@@ -30,6 +30,15 @@ extension BearySettingsViewController {
         }
     }
 
+    /// 在途切号守卫：选文件时钉住的账号与当前账号不一致即取消，
+    /// 不把整批写进已切走的旧桶（游客 -1 登录后同样取消、重新导入）。
+    private func diaryImportAccountStillCurrent(_ accountId: Int) -> Bool {
+        if (SessionManager.shared.currentUser?.id ?? -1) == accountId { return true }
+        resetDiaryImportState()
+        showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
+        return false
+    }
+
     private func resetDiaryImportState() {
         isDiaryImporting = false
         diaryImportButton.isEnabled = true
@@ -53,6 +62,7 @@ extension BearySettingsViewController {
                 : nil
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                guard self.diaryImportAccountStillCurrent(accountId) else { return }
                 if let result = result, !result.entries.isEmpty {
                     self.presentImportPreview(result: result, accountId: accountId)
                     return
@@ -97,6 +107,7 @@ extension BearySettingsViewController {
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                guard self.diaryImportAccountStillCurrent(accountId) else { return }
                 switch result {
                 case .success(let mapping)
                     where mapping.isUsable && mapping.confidence >= BearyDiaryImportAnalyze.lowConfidenceThreshold:
@@ -145,6 +156,7 @@ extension BearySettingsViewController {
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                guard self.diaryImportAccountStillCurrent(accountId) else { return }
                 switch result {
                 case .success(let segment)
                     where segment.isUsable && segment.mapping.confidence >= BearyDiaryImportAnalyze.lowConfidenceThreshold:
@@ -219,6 +231,7 @@ extension BearySettingsViewController {
         mapping: BearyDiaryImport.FieldMapping,
         accountId: Int
     ) {
+        guard diaryImportAccountStillCurrent(accountId) else { return }
         let built = BearyDiaryImport.buildEntries(from: structure, mapping: mapping)
         guard !built.entries.isEmpty else {
             resetDiaryImportState()
@@ -231,23 +244,35 @@ extension BearySettingsViewController {
         presentImportPreview(result: result, accountId: accountId)
     }
 
-    /// 预览页确认后：后台串行导，行副文案显示进度；完成按导入／跳过／
-    /// 未导照片三段 toast。整批失败（0 篇导入且无跳过）才报失败重试。
+    /// 预览页确认后：后台串行导，行副文案显示进度；完成 toast 说清完整度
+    /// （导入／跳过含解析跳过／失败／未导照片），部分失败不吞失败篇数。
+    /// 整批失败（0 篇导入且无跳过）才报失败重试。
     private func runDiaryImport(result: BearyDiaryImport.ParseResult, accountId: Int) {
-        BearyDiaryImport.runImport(entries: result.entries, accountId: accountId, progress: { [weak self] done, total in
+        guard diaryImportAccountStillCurrent(accountId) else { return }
+        BearyDiaryImport.runImport(entries: result.entries, accountId: accountId, shouldContinue: {
+            (SessionManager.shared.currentUser?.id ?? -1) == accountId
+        }, progress: { [weak self] done, total in
             self?.setDiaryImportProgress(String(format: NSLocalizedString("settings.import.importing", comment: ""), done, total))
         }, completion: { [weak self] outcome in
             guard let self = self else { return }
             self.resetDiaryImportState()
-            if outcome.failed > 0, outcome.imported == 0, outcome.skipped == 0 {
+            if outcome.cancelledAccountSwitched {
+                self.showToast(message: NSLocalizedString("settings.import.cancelled_account_switched", comment: ""))
+                return
+            }
+            let skipped = outcome.skipped + result.skippedEntries
+            if outcome.failed > 0, outcome.imported == 0, skipped == 0 {
                 self.showToast(message: NSLocalizedString("settings.import.failed_retry", comment: ""))
                 return
             }
             var parts: [String] = []
-            if outcome.imported > 0 || outcome.skipped == 0 {
-                parts.append(String(format: NSLocalizedString("settings.import.imported", comment: ""), outcome.imported, outcome.skipped))
+            if outcome.imported > 0 || skipped == 0 {
+                parts.append(String(format: NSLocalizedString("settings.import.imported", comment: ""), outcome.imported, skipped))
             } else {
-                parts.append(String(format: NSLocalizedString("settings.import.skipped", comment: ""), outcome.skipped))
+                parts.append(String(format: NSLocalizedString("settings.import.skipped", comment: ""), skipped))
+            }
+            if outcome.failed > 0 {
+                parts.append(String(format: NSLocalizedString("settings.import.failed_count", comment: ""), outcome.failed))
             }
             if outcome.photosSkipped > 0 {
                 parts.append(String(format: NSLocalizedString("settings.import.no_photos", comment: ""), outcome.photosSkipped))

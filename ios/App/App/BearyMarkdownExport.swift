@@ -12,10 +12,18 @@ enum BearyMarkdownExport {
         case buildFailed
     }
 
-    /// 导出全部本地日记，打成一个 zip；完成时在主线程回调 zip 文件 URL。
+    /// 导出结果：zip URL＋完整度（缺图数、未包含视频的篇数），
+    /// 调用方须把不完整说清，备份场景不静默缺失。
+    struct ExportReport {
+        var zipURL: URL
+        var missingImages: Int
+        var videosNotIncluded: Int
+    }
+
+    /// 导出全部本地日记，打成一个 zip；完成时在主线程回调结果报告。
     /// 图片逐张经 BearyImageLoader 取原图（内存→磁盘→网络），失败的图跳过、
-    /// 正文里不留它的引用；图片全失败也不影响正文导出。
-    static func exportAll(accountId: Int, completion: @escaping (Result<URL, Error>) -> Void) {
+    /// 正文里不留它的引用并计入 missingImages；图片全失败也不影响正文导出。
+    static func exportAll(accountId: Int, completion: @escaping (Result<ExportReport, Error>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             // 暗格篇不进导出（2026-12-09 暗格）：导出是整库打包，暗格内容不得混进去。
             let entries = BearyDiaryBookStore.localEntries(accountId: accountId).filter { !$0.isArchived }
@@ -47,6 +55,7 @@ enum BearyMarkdownExport {
         let ioQueue = DispatchQueue(label: "beary.markdown-export.io")
         var imageFileByKey: [String: String] = [:]
         var imageCounter = 0
+        var requestedImageKeys: Set<String> = []
 
         init(entries: [Entry]) {
             self.entries = entries
@@ -56,7 +65,7 @@ enum BearyMarkdownExport {
             imagesDir = dir.appendingPathComponent("images", isDirectory: true)
         }
 
-        func run(completion: @escaping (Result<URL, Error>) -> Void) {
+        func run(completion: @escaping (Result<ExportReport, Error>) -> Void) {
             do {
                 try FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
             } catch {
@@ -70,6 +79,7 @@ enum BearyMarkdownExport {
                     keys.append(key)
                 }
             }
+            requestedImageKeys = Set(keys)
             let group = DispatchGroup()
             for key in keys {
                 guard let url = BearyImageURLs.imageURL(key: key, thumb: false) else { continue }
@@ -96,7 +106,7 @@ enum BearyMarkdownExport {
 
         /// 收尾（ioQueue 上跑）：先读回图片验可读，再拼 .md、打包、清暂存。
         /// 读盘失败的图片从引用表里剔掉，.md 里不留断链。
-        private func finish() -> Result<URL, Error> {
+        private func finish() -> Result<ExportReport, Error> {
             var files: [(name: String, data: Data)] = []
             var availableImageFileByKey: [String: String] = [:]
             for (key, relativePath) in imageFileByKey {
@@ -153,7 +163,11 @@ enum BearyMarkdownExport {
                 return .failure(ExportError.buildFailed)
             }
             cleanup()
-            return .success(zipURL)
+            let missingImages = requestedImageKeys.subtracting(availableImageFileByKey.keys).count
+            let videosNotIncluded = entries.filter { !($0.videoKey ?? "").isEmpty }.count
+            return .success(ExportReport(
+                zipURL: zipURL, missingImages: missingImages,
+                videosNotIncluded: videosNotIncluded))
         }
 
         private func cleanup() {

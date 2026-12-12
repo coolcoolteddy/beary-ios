@@ -159,10 +159,21 @@ extension BearySettingsViewController {
             self.markdownExportButton.isEnabled = true
             self.markdownExportDetailLabel.text = ""
             switch result {
-            case .success(let zipURL):
-                let activity = UIActivityViewController(activityItems: [zipURL], applicationActivities: nil)
-                BearyShareSheet.present(activity, from: self, sourceView: self.markdownExportButton, sourceRect: self.markdownExportButton.bounds) { _, _, _, _ in
-                    try? FileManager.default.removeItem(at: zipURL)
+            case .success(let report):
+                let activity = UIActivityViewController(activityItems: [report.zipURL], applicationActivities: nil)
+                BearyShareSheet.present(activity, from: self, sourceView: self.markdownExportButton, sourceRect: self.markdownExportButton.bounds) { [weak self] _, _, _, _ in
+                    try? FileManager.default.removeItem(at: report.zipURL)
+                    // 分享面板收起后再报完整度，缺图/视频不静默。
+                    var parts: [String] = []
+                    if report.missingImages > 0 {
+                        parts.append(String(format: NSLocalizedString("settings.markdown_export.missing_images", comment: ""), report.missingImages))
+                    }
+                    if report.videosNotIncluded > 0 {
+                        parts.append(String(format: NSLocalizedString("settings.markdown_export.videos_not_included", comment: ""), report.videosNotIncluded))
+                    }
+                    if !parts.isEmpty {
+                        self?.showToast(message: parts.joined(separator: ", "))
+                    }
                 }
             case .failure(let error):
                 if let exportError = error as? BearyMarkdownExport.ExportError, exportError == .empty {
