@@ -776,7 +776,8 @@ final class BearyLivePhotoView: UIView {
         } else if liveView.livePhoto != nil {
             badgeLabel.text = NSLocalizedString("live_photo.badge", comment: "")
             badgeLabel.accessibilityLabel = "实况照片"
-            badgeLabel.accessibilityHint = nil
+            // 审查批2-31：就绪态补长按提示（自定义 action「播放实况」已有）。
+            badgeLabel.accessibilityHint = NSLocalizedString("live_photo.hint_play", comment: "")
             badgeLabel.accessibilityCustomActions = [
                 UIAccessibilityCustomAction(name: "播放实况") { [weak self] _ in
                     return self?.startPlayback() ?? false

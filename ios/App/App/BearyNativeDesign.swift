@@ -524,7 +524,9 @@ final class BearyProgressiveBlurView: UIView {
         // 无 tint 的 UIGlassEffect 在深色下自带亮面、整条垫片泛白（iOS 27 实机），
         // 故全版本统一用 .systemUltraThinMaterial（随深浅自适应、无 tint、无亮面），
         // 与低版本分支及 init(coder:) 同口径；渐变遮罩与强度口径不动。
-        let effectView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        // 审查批2-29：Reduce Transparency 开启时与 BearyGlass 同口径回退实色
+        // （effect=nil＋实色 bg，渐变遮罩保留，底栏后不再透出内容）。
+        let effectView = Self.makeEffectView()
         effectView.isUserInteractionEnabled = false
         self.effectView = effectView
         super.init(frame: .zero)
@@ -535,13 +537,22 @@ final class BearyProgressiveBlurView: UIView {
 
     required init?(coder: NSCoder) {
         self.fade = .up
-        let effectView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        let effectView = Self.makeEffectView()
         effectView.isUserInteractionEnabled = false
         self.effectView = effectView
         super.init(coder: coder)
         isUserInteractionEnabled = false
         pinEffectView()
         layer.mask = maskLayer
+    }
+
+    private static func makeEffectView() -> UIVisualEffectView {
+        if UIAccessibility.isReduceTransparencyEnabled {
+            let view = UIVisualEffectView(effect: nil)
+            view.contentView.backgroundColor = BearyColors.bg
+            return view
+        }
+        return UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
     }
 
     private func pinEffectView() {

@@ -71,6 +71,7 @@ enum BearySystemSheet {
             sheet.preferredContentSize.width = sheetWidth
         }
         configure(sheet, dismissable: dismissable)
+        installAccessibilityFocusHandoff(for: sheet, presenter: presenter)
         if !dismissable {
             sheet.isModalInPresentation = true
         }
@@ -83,6 +84,23 @@ enum BearySystemSheet {
         return true
     }
 
+    /// 审查批2-41：sheet 开合移交读屏焦点——挂一个零尺寸子 VC，
+    /// 出现时 post .screenChanged 到 sheet、消失时移回 presenter，
+    /// 焦点不再留在被遮页。重复安装只挂一次。
+    private static func installAccessibilityFocusHandoff(for sheet: UIViewController, presenter: UIViewController?) {
+        // 导航容器不直接挂子 VC（会混进栈），挂到栈顶页。
+        let host = (sheet as? UINavigationController)?.topViewController ?? sheet
+        guard !host.children.contains(where: { $0 is SheetAccessibilityFocusViewController }) else { return }
+        let focus = SheetAccessibilityFocusViewController()
+        focus.presenter = presenter
+        host.addChild(focus)
+        focus.view.frame = .zero
+        focus.view.isHidden = true
+        focus.view.isAccessibilityElement = false
+        host.view.addSubview(focus.view)
+        focus.didMove(toParent: host)
+    }
+
     /// 只配系统 sheet、不 present（登录 sheet 的 make() 用：调用方随后自行 present）。
     /// 调用方须先 loadViewIfNeeded＋layoutIfNeeded 算好 preferredContentSize，
     /// 再调本方法（登录页 make() 内即此顺序）。
@@ -92,6 +110,7 @@ enum BearySystemSheet {
         // 无色超薄材质背板已删（installGlassBackdrop 随之删除）；各 sheet VC
         // 自己的 view.backgroundColor = .clear 先跑、本方法后跑，以这里为准。
         sheet.view.backgroundColor = BearyColors.surface3
+        installAccessibilityFocusHandoff(for: sheet, presenter: sheet.presentingViewController)
         sheet.modalPresentationStyle = .pageSheet
         guard let spc = sheet.sheetPresentationController else { return }
         spc.prefersGrabberVisible = dismissable
@@ -163,6 +182,29 @@ enum BearySystemSheet {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
             true
+        }
+    }
+}
+
+/// 审查批2-41 的焦点移交子 VC（见 installAccessibilityFocusHandoff）。
+private final class SheetAccessibilityFocusViewController: UIViewController {
+    weak var presenter: UIViewController?
+    private var didAppearOnce = false
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        didAppearOnce = true
+        if presenter == nil { presenter = parent?.presentingViewController }
+        if let sheetView = parent?.view {
+            UIAccessibility.post(notification: .screenChanged, argument: sheetView)
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard didAppearOnce, parent?.isBeingDismissed == true || parent?.presentingViewController == nil else { return }
+        if let presenterView = (presenter ?? parent?.presentingViewController)?.view {
+            UIAccessibility.post(notification: .screenChanged, argument: presenterView)
         }
     }
 }

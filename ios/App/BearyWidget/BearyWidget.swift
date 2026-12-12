@@ -143,6 +143,7 @@ struct BearyWidgetEntryView: View {
                     .scaledToFit()
                     .frame(width: 14, height: 14)
                     .foregroundColor(Color(BearyColors.gray))
+                    .accessibilityHidden(true)
                 Text(dayLabel)
                     .font(.caption)
                     .fontWeight(.semibold)
@@ -170,6 +171,7 @@ struct BearyWidgetEntryView: View {
                     .scaledToFit()
                     .frame(width: 14, height: 14)
                     .foregroundColor(Color(BearyColors.gray))
+                    .accessibilityHidden(true)
                 Text("\(NSLocalizedString("widget.history.title", comment: "")) · \(year)")
                     .font(.caption)
                     .fontWeight(.semibold)
@@ -204,6 +206,7 @@ struct BearyWidgetEntryView: View {
                 .scaledToFit()
                 .frame(width: 14, height: 14)
                 .foregroundColor(Color(BearyColors.gray))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(NSLocalizedString("widget.history.title", comment: "")) · \(history.year)")
                     .font(.caption)
@@ -221,7 +224,8 @@ struct BearyWidgetEntryView: View {
 
     private func centeredStateView(icon: AnyView, title: String, titleColor: Color, subtitle: String?) -> some View {
         VStack(spacing: 8) {
-            icon.frame(width: 40, height: 40)
+            // 审查批2-38：装饰图标关读屏，只读标题／副题。
+            icon.frame(width: 40, height: 40).accessibilityHidden(true)
             Text(title)
                 .font(.subheadline)
                 .fontWeight(.semibold)
@@ -246,7 +250,8 @@ struct BearyWidgetEntryView: View {
     private func excerptText(entryId: String, excerpt: String, hasImages: Bool) -> String {
         if !excerpt.isEmpty { return excerpt }
         if hasImages { return NSLocalizedString("widget.entry.photos_only", comment: "") }
-        return ""
+        // 审查批2-38：空正文给有意空态文案，不留大片空白。
+        return NSLocalizedString("widget.entry.empty_text", comment: "")
     }
 
     /// 快照 dayKey（YYYY-MM-DD）→ 本地化日期行（如“11月29日 星期六”）。

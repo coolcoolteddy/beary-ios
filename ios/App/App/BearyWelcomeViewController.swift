@@ -283,13 +283,19 @@ final class BearyWelcomeViewController: UIViewController {
         let emailTitle = UILabel()
         emailTitle.text = NSLocalizedString("login.welcome.email_button", comment: "")
         emailTitle.font = BearyDynamicType.buttonFont()
+        // 审查批2-34：钮文字跟 Dynamic Type（钮高改最小高，大字号下自适应长高）。
+        emailTitle.adjustsFontForContentSizeCategory = true
+        emailTitle.numberOfLines = 0
+        emailTitle.textAlignment = .center
         emailTitle.textColor = BearyColors.bg
         emailContent.addArrangedSubview(emailTitle)
         emailButton.addSubview(emailContent)
         NSLayoutConstraint.activate([
             emailContent.centerXAnchor.constraint(equalTo: emailButton.centerXAnchor),
             emailContent.centerYAnchor.constraint(equalTo: emailButton.centerYAnchor),
-            emailButton.heightAnchor.constraint(equalToConstant: 56),
+            emailContent.topAnchor.constraint(greaterThanOrEqualTo: emailButton.topAnchor, constant: BearySpace.md),
+            emailContent.bottomAnchor.constraint(lessThanOrEqualTo: emailButton.bottomAnchor, constant: -BearySpace.md),
+            emailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
         ])
         emailButton.addTarget(self, action: #selector(emailButtonTapped), for: .touchUpInside)
         loginStack.addArrangedSubview(emailButton)
@@ -301,7 +307,7 @@ final class BearyWelcomeViewController: UIViewController {
         secondaryRow.distribution = .fillEqually
         secondaryRow.spacing = BearySpace.sm
         loginStack.addArrangedSubview(secondaryRow)
-        secondaryRow.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        secondaryRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).isActive = true
 
         // Apple 官方小尺寸钮（守品牌规范；浅色白框、深色白，见 installAppleButton）。
         installAppleButton()
@@ -326,6 +332,9 @@ final class BearyWelcomeViewController: UIViewController {
         let googleTitle = UILabel()
         googleTitle.text = NSLocalizedString("login.welcome.google_short", comment: "")
         googleTitle.font = BearyDynamicType.buttonFont()
+        googleTitle.adjustsFontForContentSizeCategory = true
+        googleTitle.numberOfLines = 0
+        googleTitle.textAlignment = .center
         googleTitle.textColor = BearyColors.ink
         googleTitle.adjustsFontSizeToFitWidth = true
         googleTitle.minimumScaleFactor = 0.8
@@ -338,6 +347,8 @@ final class BearyWelcomeViewController: UIViewController {
             googleContent.centerYAnchor.constraint(equalTo: googleButton.centerYAnchor),
             googleContent.leadingAnchor.constraint(greaterThanOrEqualTo: googleButton.leadingAnchor, constant: BearySpace.xs),
             googleContent.trailingAnchor.constraint(lessThanOrEqualTo: googleButton.trailingAnchor, constant: -BearySpace.xs),
+            googleContent.topAnchor.constraint(greaterThanOrEqualTo: googleButton.topAnchor, constant: BearySpace.sm),
+            googleContent.bottomAnchor.constraint(lessThanOrEqualTo: googleButton.bottomAnchor, constant: -BearySpace.sm),
         ])
         googleButton.addTarget(self, action: #selector(googleButtonTapped), for: .touchUpInside)
         secondaryRow.addArrangedSubview(googleButton)
@@ -363,6 +374,9 @@ final class BearyWelcomeViewController: UIViewController {
         let passkeyTitle = UILabel()
         passkeyTitle.text = NSLocalizedString("login.welcome.passkey_short", comment: "")
         passkeyTitle.font = BearyDynamicType.buttonFont()
+        passkeyTitle.adjustsFontForContentSizeCategory = true
+        passkeyTitle.numberOfLines = 0
+        passkeyTitle.textAlignment = .center
         passkeyTitle.textColor = BearyColors.ink
         passkeyTitle.adjustsFontSizeToFitWidth = true
         passkeyTitle.minimumScaleFactor = 0.8
@@ -375,6 +389,8 @@ final class BearyWelcomeViewController: UIViewController {
             passkeyContent.centerYAnchor.constraint(equalTo: passkeyButton.centerYAnchor),
             passkeyContent.leadingAnchor.constraint(greaterThanOrEqualTo: passkeyButton.leadingAnchor, constant: BearySpace.xs),
             passkeyContent.trailingAnchor.constraint(lessThanOrEqualTo: passkeyButton.trailingAnchor, constant: -BearySpace.xs),
+            passkeyContent.topAnchor.constraint(greaterThanOrEqualTo: passkeyButton.topAnchor, constant: BearySpace.sm),
+            passkeyContent.bottomAnchor.constraint(lessThanOrEqualTo: passkeyButton.bottomAnchor, constant: -BearySpace.sm),
         ])
         passkeyButton.addTarget(self, action: #selector(passkeyButtonTapped), for: .touchUpInside)
         secondaryRow.addArrangedSubview(passkeyButton)
@@ -386,6 +402,9 @@ final class BearyWelcomeViewController: UIViewController {
         guestButton.setTitle(NSLocalizedString("login.welcome.guest", comment: "") + " ›", for: .normal)
         guestButton.setTitleColor(BearyColors.gray, for: .normal)
         guestButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        guestButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        guestButton.titleLabel?.numberOfLines = 0
+        guestButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         guestButton.addTarget(self, action: #selector(guestButtonTapped), for: .touchUpInside)
         loginStack.addArrangedSubview(guestButton)
 
