@@ -310,7 +310,10 @@ final class BearyTagEntriesViewController: UIViewController {
                 case .success(let list):
                     // 整表更新前记下首个可见日记，reload 后按它恢复滚动位置。
                     let anchor = self.captureScrollAnchor()
-                    self.entries = list.entries ?? []
+                    // 暗格篇不进标签页（2026-12-09 暗格）：服务端标签
+                    // scope 不保证滤暗格，客户端再挡一道（上锁篇留行、
+                    // 卡片遮罩，口径同时间线）。
+                    self.entries = (list.entries ?? []).filter { !$0.isArchived }
                     self.hasMore = BearyPagination.hasMoreByPage(count: (list.entries ?? []).count, pageSize: Self.pageSize)
                     // 首拉成功即写盘：按标签分桶的快照只存首屏窗口
                     // （save 内截断为 12 条并修正 hasMore），下次进页先画。
@@ -324,7 +327,7 @@ final class BearyTagEntriesViewController: UIViewController {
                     // 失败本身不亮失败态（静默刷新失败留快照口径一致）。
                     if SessionManager.shared.currentUser == nil, !SessionManager.shared.hasPriorSession {
                         let local = BearyEntrySyncStore.loadReadableEntries(accountId: BearySampleDiaries.guestAccountId) ?? []
-                        self.entries = local.filter { ($0.tags ?? []).contains(self.tag) }
+                        self.entries = local.filter { !$0.isArchived && ($0.tags ?? []).contains(self.tag) }
                         self.hasMore = false
                         if wasShowingSkeleton {
                             self.tableView.reloadData()
@@ -363,12 +366,15 @@ final class BearyTagEntriesViewController: UIViewController {
                 self.loading = false
                 switch result {
                 case .success(let list):
-                    let page = list.entries ?? []
+                    // 暗格篇不进标签页（同首拉口径）；hasMore 仍按原始
+                    // 页宽算，滤掉暗格不误判到底。
+                    let rawPage = list.entries ?? []
+                    let page = rawPage.filter { !$0.isArchived }
                     // 页间可能重叠：按日记 ID 去重，只追加本页没出现过的新篇。
                     let anchor = self.captureScrollAnchor()
                     var seenIds = Set(self.entries.compactMap { $0.id })
                     let fresh = BearyCursorPageLoad.fresh(page, id: { $0.id }, seen: &seenIds)
-                    self.hasMore = BearyPagination.hasMoreByPage(count: page.count, pageSize: Self.pageSize)
+                    self.hasMore = BearyPagination.hasMoreByPage(count: rawPage.count, pageSize: Self.pageSize)
                     self.updateLoadMoreFooter()
                     guard !fresh.isEmpty else { return }
                     let startIndex = self.entries.count
@@ -827,7 +833,8 @@ enum BearyTagCache {
     }
 
     static func visibleHead(_ entries: [Entry]) -> [Entry] {
-        return entries.filter { $0.id != nil && !$0.id!.isEmpty && $0.isPublic == true }
+        // 暗格篇不进标签快照渲染（2026-12-09 暗格，旧快照同滤）。
+        return entries.filter { $0.id != nil && !$0.id!.isEmpty && $0.isPublic == true && !$0.isArchived }
     }
 
     private static let snapshotExpansionFlagKey = "beary.feed.snapshotExpansionEnabled"

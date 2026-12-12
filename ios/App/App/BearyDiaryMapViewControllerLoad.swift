@@ -169,7 +169,9 @@ extension BearyDiaryMapViewController {
             return
         }
         // 暗格篇不进地图（2026-12-09 暗格）：定位是暗格内容，地图不得露。
-        fetchCollected = load.entries.filter { !$0.isArchived }
+        // 上锁篇同样不进（2026-12-11 日记上锁）：地图列表行显标题／正文
+        // 摘录与地点，无遮罩，锁住的内容不得经地图露出来。
+        fetchCollected = load.entries.filter { !$0.isArchived && !$0.isFaceLocked }
         fetchResumeBefore = load.resumeBefore
         fetchResumeBeforeId = load.resumeBeforeId
         fetchResumePage = load.resumePage

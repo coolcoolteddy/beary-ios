@@ -5,6 +5,13 @@ import UIKit
 
 extension BearyAPI {
 
+    /// 本地锁态叠加钩子：BearyAPIDiary 在 BearyCoreTests target 里，
+    /// BearyDiaryLock 不在（它依赖 SessionManager，补注册会拖垮测试
+    /// target 边界），故此处不直引 BearyDiaryLock，改由 App 启动时
+    /// 注入（AppDelegate）；未注入（测试/扩展）时原样返回。
+    static var localLockOverlay: ((EntryList) -> EntryList)?
+    static var localLockOverlayEntries: (([Entry]) -> [Entry])?
+
     // MARK: - 日记
 
     func fetchEntries(
@@ -39,7 +46,11 @@ extension BearyAPI {
         // 翻页（before）、增量同步（since）、gap-fill 一律走网络，
         // 同步完整性不受缓存影响。
         let firstPageTTL: TimeInterval? = (before == nil && beforeId == nil && since == nil) ? Self.getCacheTTL : nil
-        request("/beary/api/entries", query: q, cacheTTL: firstPageTTL, forceRefresh: forceRefresh, completion: completion)
+        // 服务端无 face_locked 列：回包先叠本地锁态再交调用方，
+        // 否则各列表页刷新后上锁篇遮罩消失（见 BearyDiaryLock）。
+        request("/beary/api/entries", query: q, cacheTTL: firstPageTTL, forceRefresh: forceRefresh) { (result: Result<EntryList, APIError>) in
+            completion(result.map { Self.localLockOverlay?($0) ?? $0 })
+        }
     }
 
     /// 我的标签：GET /beary/api/tags → [BearyTag]（登录；失败原样回传，调用方按无旧标签处理）。
@@ -156,6 +167,9 @@ extension BearyAPI {
     func fetchEntry(id: String, completion: @escaping (Result<Entry, APIError>) -> Void) {
         let safe = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
         // A-P0-2：单篇详情 45s 缓存（编辑／删帖等写请求成功即清缓存）。
-        request("/beary/api/entries/\(safe)", cacheTTL: Self.getCacheTTL, completion: completion)
+        // 同列表口径：回包叠本地锁态，详情页据此遮罩／验锁不靠旧副本。
+        request("/beary/api/entries/\(safe)", cacheTTL: Self.getCacheTTL) { (result: Result<Entry, APIError>) in
+            completion(result.map { Self.localLockOverlayEntries?([$0]).first ?? $0 })
+        }
     }
 }

@@ -30,7 +30,10 @@ extension BearyAPI {
     func fetchTimelineDay(date: String, vis: String? = nil, completion: @escaping (Result<EntryList, APIError>) -> Void) {
         var query: [String: String] = ["scope": "timeline", "date": date, "limit": "200"]
         if let v = vis, !v.isEmpty { query["vis"] = v }
-        request("/beary/api/entries", query: query, completion: completion)
+        // 服务端无 face_locked 列：回包叠本地锁态（见 BearyDiaryLock）。
+        request("/beary/api/entries", query: query) { (result: Result<EntryList, APIError>) in
+            completion(result.map { BearyDiaryLock.overlayLocalLockState($0) })
+        }
     }
 
     /// 秒开·首屏再瘦：时间线首屏专用取数（scope=timeline + limit=12 + slim=1）。
@@ -42,7 +45,10 @@ extension BearyAPI {
     func fetchTimelineFirstPage(vis: String? = nil, completion: @escaping (Result<EntryList, APIError>) -> Void) {
         var query: [String: String] = ["scope": "timeline", "limit": "12", "slim": "1"]
         if let v = vis, !v.isEmpty { query["vis"] = v }
-        request("/beary/api/entries", query: query, completion: completion)
+        // 服务端无 face_locked 列：回包叠本地锁态（见 BearyDiaryLock）。
+        request("/beary/api/entries", query: query) { (result: Result<EntryList, APIError>) in
+            completion(result.map { BearyDiaryLock.overlayLocalLockState($0) })
+        }
     }
 }
 
