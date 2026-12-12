@@ -368,7 +368,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
 
 // MARK: - 数据用量页
 
-/// 数据用量：上传画质行（照片与视频共用一档；照片原图人人可用，原图视频仍仅 Plus），
+/// 数据用量：上传画质行（照片与视频共用一档；照片与视频原图人人可用，默认原图），
 /// 自动播放实况开关。流量节省程序／高画质图片两行 2026-12-11 Li 定删（媒体全本地，
 /// 服务器时代残留）；高画质视频／自动播放视频／1080p 视频上传／离线视频／网页存储一律不放。
 final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewController {

@@ -71,7 +71,7 @@ struct BearyMediaUploadSuccess {
 }
 
 /// Resume state for a chunked media upload. Mirrors
-/// BearyVideoChunkedUpload.ResumeState: uploadId empty means no session yet;
+/// 旧服务器分片续传态: uploadId empty means no session yet;
 /// nextPartIndex is the next part to send (confirmed parts are not resent);
 /// etags maps confirmed part numbers (from 1) to their sha256 hex, handed
 /// back verbatim at complete time.
@@ -399,7 +399,7 @@ protocol BearySyncTransport: AnyObject {
 
     /// Upload a video file as raw bytes, streamed part by part from disk (the
     /// whole file is never loaded into memory). Mirrors
-    /// BearyVideoChunkedUpload.upload: posterData is the first-frame JPEG
+    /// posterData is the first-frame JPEG
     /// (<= 2MB) sent with init; onResumeState fires after every confirmed part
     /// so the caller can persist the resume state (killing the app mid-upload
     /// resumes from nextPartIndex instead of restarting); isCancelled is
