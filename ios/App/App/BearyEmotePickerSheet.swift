@@ -47,13 +47,19 @@ private enum BearyEmoteRecentStore {
     static let defaultsKey = "beary.recentEmoteKeys"
     static let maxCount = 8
 
+    /// 有效集：小熊表情（回应 32 只＋编辑器内置 40 只）与节日表情
+    /// （opt-A20：节日表情也进最近使用；自定义图混排待预览，不在此列）。
+    static var validKeys: Set<String> {
+        Set(BearyEmoteKeys.all).union(bearyEmoteFestivalGroups.flatMap { $0.keys })
+    }
+
     static func load() -> [String] {
         let stored = UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []
-        return Array(stored.filter { BearyEmoteKeys.bearMoodKeysActive.contains($0) }.prefix(maxCount))
+        return Array(stored.filter { validKeys.contains($0) }.prefix(maxCount))
     }
 
     static func record(_ key: String) {
-        guard BearyEmoteKeys.bearMoodKeysActive.contains(key) else { return }
+        guard validKeys.contains(key) else { return }
         var list = load().filter { $0 != key }
         list.insert(key, at: 0)
         UserDefaults.standard.set(Array(list.prefix(maxCount)), forKey: defaultsKey)
@@ -284,6 +290,10 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // 回应模式只认熊脸：最近里混着的节日／非熊脸表情不进回应选择器。
+        if mode == .reply {
+            recentEmoteKeys = recentEmoteKeys.filter { BearyEmoteKeys.bearMoodKeysActive.contains($0) }
+        }
         // 无障碍模态范围显式声明：VoiceOver 在 Sheet 打开期间不扫读下层。
         view.accessibilityViewIsModal = true
         BearySheetChrome.applyTopCorners(to: view)

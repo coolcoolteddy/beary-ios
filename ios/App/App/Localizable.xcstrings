@@ -662,4 +662,16 @@
 "transcript.too_long_plus":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Too long — Plus allows up to %d min per recording"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这段太长了，Plus 单条最多 %d 分钟"}}}},
 "transcript.transcribing":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Transcribing…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"转录中…"}}}},
 "plus.benefit.transcribe":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Voice to text"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"语音转文字"}}}},
-"plus.benefit.transcribe_desc":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"30 min/month free, 180 min/month with Plus"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"免费每月 30 分钟，Plus 每月 180 分钟"}}}}},"version":"1.0"}
+"plus.benefit.transcribe_desc":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"30 min/month free, 180 min/month with Plus"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"免费每月 30 分钟，Plus 每月 180 分钟"}}}},
+"common.add":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Add"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"添加"}}}},
+"tag_picker.selected":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Selected"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"已选"}}}},
+"tag_picker.unselected":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Not selected"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"未选"}}}},
+"map.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Map"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"地图"}}}},
+"map.open_accessibility":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Open map"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"打开地图"}}}},
+"map.all_places":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"All places"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"所有地点"}}}},
+"map.group_header_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%@ · %d entries"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"%@ · %d 篇"}}}},
+"snapshot_list.clear":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Clear snapshots"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"清空快照"}}}},
+"snapshot_list.empty":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"No snapshots yet"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"暂无快照"}}}},
+"snapshot_list.clear_confirm_title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Clear snapshots?"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"清空快照？"}}}},
+"snapshot_list.clear_confirm_message":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This deletes all snapshots of this diary, including starred versions. This can't be undone."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"将删除这篇日记的全部快照，包括已加星标的版本，此操作不可撤销。"}}}},
+"snapshot_list.clear_action":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Clear"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"清空"}}}}},"version":"1.0"}

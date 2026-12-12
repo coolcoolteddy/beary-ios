@@ -340,7 +340,10 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     }
 
     @objc private func addTapped() {
-        guard let raw = newTagField.text, let tag = BearyTagPicker.normalizeTag(raw) else {
+        // 空输入点添加静默无事（polish-p4-22）：没写字不是超长，不误报。
+        let trimmed = (newTagField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard let tag = BearyTagPicker.normalizeTag(trimmed) else {
             BearyToast.show(in: view, message: NSLocalizedString("tag_picker.max_length", comment: ""))
             return
         }
@@ -412,7 +415,12 @@ extension BearyTagPickerViewController: UITableViewDataSource, UITableViewDelega
         } else {
             cell.accessoryView = nil
         }
-        cell.accessibilityLabel = "#" + item.tag + (item.count.map { "，" + String(format: NSLocalizedString("books.count", comment: ""), $0) } ?? "") + (isSelected ? "，已选" : "，未选")
+        // 选中态除对勾外补 .selected trait（polish-p4-22），读屏不只靠文案。
+        cell.accessibilityTraits = isSelected ? [.button, .selected] : .button
+        let baseLabel = item.count.map {
+            String(format: NSLocalizedString("state.combined.accessibility_label_format", comment: ""), "#" + item.tag, String(format: NSLocalizedString("books.count", comment: ""), $0))
+        } ?? "#" + item.tag
+        cell.accessibilityLabel = String(format: NSLocalizedString("state.combined.accessibility_label_format", comment: ""), baseLabel, NSLocalizedString(isSelected ? "tag_picker.selected" : "tag_picker.unselected", comment: ""))
         return cell
     }
 
