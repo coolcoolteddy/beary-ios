@@ -596,6 +596,18 @@ extension BearyComposerViewController {
     func startUpload(for item: ComposerImageItem, image: UIImage) {
         // 只留本机开着不预上传服务端（照片/原图/DNG 全拦；见编辑器开关）。
         if composerDeviceOnly { return }
+        // 全本地媒体第一片（2026-12-12）：新建态选图不起传——本地文件已落盘，
+        // 发布时由发布中心按同步路统一处理，选图不等上传直接能用。编辑态
+        // 保存仍走 PUT 需 server key，预上传暂留（后续片）。本地文件在时
+        // 旧失败态只是预上传失败，清掉不拦发布；字节真坏时发布中心读盘
+        // 失败会停单保留草稿，不静默发坏图。
+        if !isEditMode {
+            if item.localFile != nil { item.failed = false }
+            markUploadIdle(item)
+            saveDraftNow()
+            updatePublishState()
+            return
+        }
         // B1：实况视频已丢的项不起传——无视频重传会把实况静默降级为静态，
         // 须用户重新选择；续传入口已跳过本态，此处是点图重试的第二道守卫。
         if item.liveVideoMissing {
@@ -653,7 +665,7 @@ extension BearyComposerViewController {
     func uploadPrepared(for item: ComposerImageItem?, token: (generation: Int, accountId: Int?), full: (data: Data, w: Int, h: Int), thumbData: Data, image: UIImage, liveVideoData: Data? = nil, mimeType: String = "image/jpeg") {
         // 只留本机最后一道门：编辑态裁剪直接调本函数、开关中途打开时编码
         // 可能已在途，须在此拦下（代次不一定已失效，不能只靠代次守卫）。
-        if composerDeviceOnly {
+        if composerDeviceOnly || !isEditMode {
             if let item = item {
                 DispatchQueue.main.async {
                     self.markUploadIdle(item)
@@ -963,8 +975,8 @@ extension BearyComposerViewController {
     /// 同款）：准备期间删图／裁剪推高代次，后台完成后的 uploadPrepared 凭
     /// 令牌校验作废，不起传。
     func startOriginalUpload(for item: ComposerImageItem) {
-        // 只留本机开着不预上传原图到服务端。
-        if composerDeviceOnly { return }
+        // 只留本机开着不预上传原图到服务端；新建态同停（见 startUpload）。
+        if composerDeviceOnly || !isEditMode { return }
         if item.liveVideoMissing {
             showToast(message: NSLocalizedString("composer.livephoto.reselect", comment: ""))
             return
