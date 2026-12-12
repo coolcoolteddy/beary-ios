@@ -941,10 +941,9 @@ final class BearyPublishCenter {
 
     /// 暂存原图走一次 transport 原图上传（剥 GPS、按实测格式发）；
     /// 视频不重传（实况已随压缩版上过、live key 已定）。
-    /// 片3：transport 缺失（本地待同步／只留本机／游客）不补传、
-    /// 回 nil 留压缩版，绝不回落服务器分片／整传；原图本地引用
-    /// 模型归片5。DNG（ProRAW）transport 没有分片路，自然失败
-    /// 回 nil（同归片5）。
+    /// transport 缺失时本地发布已直接引用原图（见
+    /// buildLocalOnlyEntry），本处不补传、回 nil。DNG 同走
+    /// transport uploadMedia（缩略图走 RAW 解码，片5）。
     /// completion 在主线程回 key（失败回 nil）；调用方只认 key。
     private func uploadStagedOriginal(stagedURL: URL, transport: BearySyncTransport?, completion: @escaping (String?) -> Void) {
         ioQueue.async { [weak self] in
@@ -957,9 +956,21 @@ final class BearyPublishCenter {
                   let mime = BearyImagePrep.mimeType(of: stripped),
                   BearyImagePrep.originalUploadMimeTypes.contains(mime),
                   let size = BearyImagePrep.pixelSize(of: stripped),
-                  size.width > 0, size.height > 0,
-                  let image = UIImage(data: stripped),
-                  let thumb = BearyImagePrep.thumbData(image, maxSide: 480) else {
+                  size.width > 0, size.height > 0 else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            // 缩略图：DNG 的 UIImage(data:) 解不出，走 RAW 解码
+            // 缩略图（片5）；其余格式照旧。取不到缩略图不补传。
+            let thumb: Data?
+            if mime == "image/dng" {
+                thumb = BearyRAWImage.thumbJPEGData(fileURL: stagedURL, maxSide: 480)
+            } else if let image = UIImage(data: stripped) {
+                thumb = BearyImagePrep.thumbData(image, maxSide: 480)
+            } else {
+                thumb = nil
+            }
+            guard let thumb = thumb else {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
@@ -1645,7 +1656,29 @@ extension BearyPublishCenter {
         var keysToDelete: [String] = []
         for img in images {
             var imageKey: String?
-            if let localFile = img.localFile {
+            // 片5 原图本地引用：原图档且 .orig 可用（剥 GPS 成功、
+            // 格式在集内、尺寸可读，含 DNG）时原图字节进内容缓存
+            // 按哈希引用，待同步后随同步路带走；任一步失败回落
+            // 下方压缩本地文件，不丢图、不发带 GPS 原图。
+            if img.uploadMode == .original, let originalFile = img.originalFile,
+               let rawData = BearyDraftImageStore.originalData(for: originalFile),
+               let stripped = BearyImagePrep.strippedGPSData(rawData),
+               let mime = BearyImagePrep.mimeType(of: stripped),
+               BearyImagePrep.originalUploadMimeTypes.contains(mime),
+               let pixelSize = BearyImagePrep.pixelSize(of: stripped),
+               pixelSize.width > 0, pixelSize.height > 0 {
+                let hashKey = BearyCloudKitSync.cacheMediaData(stripped)
+                if BearyCloudKitSync.localMediaFileURL(forKey: hashKey) != nil {
+                    imageKey = hashKey
+                    imgDims[hashKey] = [pixelSize.width, pixelSize.height]
+                    if let oldKey = img.serverKey, !BearyCloudKitSync.isContentHash(oldKey) {
+                        keysToDelete.append(oldKey)
+                    }
+                }
+            }
+            if imageKey != nil {
+                // 原图已引用，跳过压缩分支（实况处理在下方共用）。
+            } else if let localFile = img.localFile {
                 // 本地文件在：必须进内容缓存才算全本地；进不了
                 // （文件已丢／读盘失败）整单失败保留草稿，不拿
                 // server key 兜底后删本地文件。

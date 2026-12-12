@@ -908,11 +908,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// pendingChoiceAwaiting：准备未完成（压缩落盘＋原图取文件未都 settled）
     /// 的项；pendingChoiceBatchItems：本批全部新选图（收尾时起传用）。
     /// 两批先后选图时合并为一批处理（后一批 settled 前不收尾）。
-    /// 单发原图上限（5MB）：只卡 HEIC/JPEG/PNG/WebP 的单发原图上传路；
-    /// DNG（ProRAW，2026-12-11 Li 定取消 5MB 上限）走分片上传，不受此限
-    /// （见 BearyComposerCrop.fetchOriginalFile/fetchOriginalResourceData
-    /// 与 BearyPublishCenter.uploadOne/uploadStagedOriginal 的 DNG 分支）。
-    static let maxOriginalBytes = 5 * 1024 * 1024
+    // 原图无大小上限（片5 拆 5MB 门，含 DNG；本地/transport 引用）。
     var pendingChoiceAwaiting: [ComposerImageItem] = []
     var pendingChoiceBatchItems: [ComposerImageItem] = []
     var plusPageEdgeDismiss: BearyEdgeDismissController?

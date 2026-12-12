@@ -110,7 +110,7 @@ enum BearyImagePrep {
 
     /// 原图上传可接受的格式集（与服务端 /beary/api/images/upload 允许集同口径：
     /// jpeg / png / webp / heic ＋ dng（ProRAW，2026-12-11 Li 定做）；
-    /// DNG 走分片上传（BearyImageChunkedUpload），服务端只放 DNG、
+    /// DNG 与其余原图同走本地/transport 引用（片5），只放 DNG、
     /// 不放其他 RAW（TIFF/CR2/NEF/ARW 都拦，见 BearyRAWImage.isDNG）。
     /// 编辑器与发布中心两处起传共用，改一处即同步）。
     static let originalUploadMimeTypes: Set<String> = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/dng"]

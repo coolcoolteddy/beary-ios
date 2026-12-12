@@ -1312,6 +1312,8 @@ extension BearyComposerViewController {
             var liveVideoData: Data?
             var width: Int
             var height: Int
+            var uploadMode: BearyUploadMode?
+            var originalFile: String?
         }
         struct Video {
             var serverKey: String?
@@ -1336,7 +1338,9 @@ extension BearyComposerViewController {
                 liveVideoFile: item.liveVideoFile,
                 liveVideoData: item.liveVideoData,
                 width: Int(item.imageView.image?.size.width ?? 0),
-                height: Int(item.imageView.image?.size.height ?? 0))
+                height: Int(item.imageView.image?.size.height ?? 0),
+                uploadMode: item.uploadMode,
+                originalFile: item.originalFile)
         }
         let video = videoItem.map { item in
             EditMediaSnapshot.Video(
@@ -1370,7 +1374,31 @@ extension BearyComposerViewController {
             var imageKey = item.key
             var uploadData: Data?
             var liveUploadData: Data?
-            if imageKey == nil {
+            var originalWidth = item.width
+            var originalHeight = item.height
+            // 片5 原图编辑引用：原图档且 .orig 可用（剥 GPS 成功、
+            // 格式在集内、尺寸可读，含 DNG）时原图进缓存按哈希
+            // 引用并收集 transport 上传字节；失败回落下方压缩/
+            // 已有 key，不丢图、不发带 GPS 原图。
+            if item.uploadMode == .original, let originalFile = item.originalFile,
+               let rawData = BearyDraftImageStore.originalData(for: originalFile),
+               let stripped = BearyImagePrep.strippedGPSData(rawData),
+               let mime = BearyImagePrep.mimeType(of: stripped),
+               BearyImagePrep.originalUploadMimeTypes.contains(mime),
+               let pixelSize = BearyImagePrep.pixelSize(of: stripped),
+               pixelSize.width > 0, pixelSize.height > 0 {
+                let hashKey = BearyCloudKitSync.cacheMediaData(stripped)
+                if BearyCloudKitSync.localMediaFileURL(forKey: hashKey) != nil {
+                    imageKey = hashKey
+                    uploadData = stripped
+                    originalWidth = pixelSize.width
+                    originalHeight = pixelSize.height
+                    imgDims[hashKey] = [pixelSize.width, pixelSize.height]
+                }
+            }
+            if uploadData != nil {
+                // 原图已引用，跳过压缩/pending 分支。
+            } else if imageKey == nil {
                 // 新图（新选／裁剪）：本地文件必须在且进得了
                 // 缓存，否则整单失败保留，不丢图假成功。
                 guard let name = item.localFile,
@@ -1425,7 +1453,7 @@ extension BearyComposerViewController {
                     liveVideos[imageKey] = liveKey
                 }
                 if let uploadData = uploadData {
-                    uploads.append(.image(data: uploadData, width: item.width, height: item.height, liveVideoData: liveUploadData))
+                    uploads.append(.image(data: uploadData, width: originalWidth, height: originalHeight, liveVideoData: liveUploadData))
                 } else if let liveUploadData = liveUploadData,
                           let data = BearyCloudKitSync.localMediaData(forKey: imageKey) {
                     // 图本身已在路上、只有新实况要传：图字节随

@@ -230,15 +230,15 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 本次选视频是否走原图路：设置选原图且 Plus 门开着（1.0 全开期门恒开，
-    /// 见 BearyPlusGate.openAllFeaturesForLaunch；收 Plus 后按真实 Plus，
-    /// 过期兜底静默按压缩走，不改设置值，与照片原图同款口径，见 startUpload）。
+    /// 本次选视频是否走原图路：设置选原图即走原图（2026-12-11 Li 定
+    /// 原图永久人人可用，吸收 #3231）。免费档 ≤60 秒且 ≤100MB、
+    /// Plus 不限，统一在保存/发布时检查弹提示（见
+    /// videoFreeLimitOverage），选视频时不拦、不静默降级。
     var wantsOriginalVideo: Bool {
         BearyUploadQuality.current == .original
-            && BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
     }
 
-    /// 接一段视频文件：原图路（Plus＋设置选原图）先直通、不重编码，
+    /// 接一段视频文件：原图路（设置选原图，人人可用）先直通、不重编码，
     /// 直通失败回落 720p 压缩路并 toast；超 100MB 不在这里拦（原图直接
     /// 进编辑器，免费档统一规则在保存/发布时检查、弹提示，2026-12-11
     /// Li 定）；其余一律压缩到 720p H.264 mp4＋首帧封面（后台做，主线程
@@ -515,10 +515,6 @@ extension BearyComposerViewController {
         let accountId = token.accountId
         markVideoUploading(item)
         updatePublishState()
-        if item.isOriginal {
-            startOriginalVideoUpload(for: item, token: token)
-            return
-        }
         imagePrepQueue.async { [weak self, weak item] in
             guard let self = self, let item = item else { return }
             guard let localFile = item.localFile, let posterFile = item.posterFile,
@@ -580,93 +576,6 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 原图分片上传：按片流式读盘、不整文件进内存；每确认一片即把续传态
-    /// 写回草稿（杀 App 后从下一片续传，etag 一起带回）；取消／切号由代次
-    /// 门控（见 startVideoUpload 的令牌口径）。分片会话不存在时报
-    /// unavailable，按失败态留行重试，不静默降级 720p。
-    func startOriginalVideoUpload(for item: ComposerVideoItem, token: (generation: Int, accountId: Int?)) {
-        guard let localFile = item.localFile, let posterFile = item.posterFile,
-              let mimeType = item.mimeType, item.fileSize > 0 else {
-            markVideoFailed(item)
-            saveDraftNow()
-            updatePublishState()
-            return
-        }
-        let accountId = token.accountId
-        guard let fileURL = BearyDraftImageStore.diaryVideoFileURL(for: localFile, accountId: accountId),
-              let posterData = BearyDraftImageStore.diaryVideoData(for: posterFile, accountId: accountId),
-              !posterData.isEmpty else {
-            markVideoFailed(item)
-            saveDraftNow()
-            updatePublishState()
-            return
-        }
-        let resume = BearyVideoChunkedUpload.ResumeState(
-            uploadId: item.uploadId, nextPartIndex: item.nextPartIndex,
-            partSize: item.partSize, totalParts: item.totalParts,
-            etags: item.partEtags)
-        BearyVideoChunkedUpload.upload(
-            fileURL: fileURL, mimeType: mimeType, duration: item.duration,
-            width: item.width, height: item.height, fileSize: item.fileSize,
-            posterData: posterData, resume: resume,
-            progress: { [weak self, weak item] sent, total in
-                guard let self = self, let item = item else { return }
-                DispatchQueue.main.async {
-                    guard self.videoItem === item else { return }
-                    let percent = total > 0 ? Int((Double(sent) / Double(total) * 100).rounded()) : 0
-                    item.statusLabel.text = String(format: NSLocalizedString("composer.video.uploading_percent", comment: ""), percent)
-                }
-            },
-            onResumeState: { [weak self, weak item] state in
-                guard let self = self, let item = item else { return }
-                // 续传态写回走主线程（scheduleDraftSave 用 Timer）；
-                // 防抖保存若没赶上杀 App，至多重发几片（片上传幂等）。
-                DispatchQueue.main.async {
-                    guard self.videoItem === item else { return }
-                    item.uploadId = state.uploadId
-                    item.nextPartIndex = state.nextPartIndex
-                    item.partSize = state.partSize
-                    item.totalParts = state.totalParts
-                    item.partEtags = state.etags
-                    self.scheduleDraftSave()
-                }
-            },
-            onTask: { [weak self, weak item] task in
-                guard let self = self, let item = item else { return }
-                self.uploadStateLock.lock()
-                item.uploadTask = task
-                self.uploadStateLock.unlock()
-            },
-            isCancelled: { [weak self, weak item] in
-                guard let self = self, let item = item else { return true }
-                self.uploadStateLock.lock()
-                defer { self.uploadStateLock.unlock() }
-                return token.generation != item.uploadGeneration
-            },
-            completion: { [weak self, weak item] result in
-                guard let self = self, let item = item else { return }
-                guard self.videoItem === item, token.generation == item.uploadGeneration else { return }
-                self.uploadStateLock.lock()
-                item.uploadTask = nil
-                self.uploadStateLock.unlock()
-                switch result {
-                case .success(let resp):
-                    item.serverKey = resp.key
-                    item.posterKey = resp.posterKey
-                    self.markVideoUploaded(item)
-                    self.scheduleDraftSave()
-                    self.updatePublishState()
-                case .failure(let error):
-                    if case .unavailable = error {
-                        self.showToast(message: NSLocalizedString("composer.video.original_unavailable", comment: ""))
-                    }
-                    self.markVideoFailed(item)
-                    self.saveDraftNow()
-                    self.updatePublishState()
-                }
-            })
-    }
-
     /// 取消在途视频上传：cancel 任务＋代次 +1（迟到回包由代次守卫丢弃）
     /// ＋清任务句柄与发起账号（与 cancelUpload 同款口径）。
     /// abortServerSession=true 时同时调服务端 abort 清掉分片会话
@@ -680,10 +589,7 @@ extension BearyComposerViewController {
         item.uploadTask = nil
         item.uploadGeneration += 1
         item.uploadAccountId = nil
-        if abortServerSession, item.isOriginal, let uploadId = item.uploadId,
-           !uploadId.isEmpty, item.serverKey == nil {
-            BearyVideoChunkedUpload.abort(uploadId: uploadId)
-        }
+        // abortServerSession：服务端分片会话已删（片5），无会话可 abort。
     }
 
     func markVideoUploading(_ item: ComposerVideoItem) {
