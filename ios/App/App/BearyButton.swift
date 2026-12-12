@@ -155,15 +155,46 @@ class BearyButton: BearyHit44Button {
     ///  两档只定视觉；target/回调/启用条件一律由调用方下，工厂不动行为语义。
     static let retryPageStyle: BearyButtonStyle = .secondaryOutline(.regular)
 
-    /// 行内重试：行内文字钮（设置子页失败行用）。标题固定“重试”，其余视觉见上方两档注释。
-    static func retryInline() -> BearyHit44Button {
+    /// 行内重试：行内文字钮（设置子页失败行用）。审查批3-34 参数化：
+    /// 标题／字号／字色／对齐可传，默认值即原固定规格（“重试”、墨、
+    /// sectionTitleFont 14 bold、左对齐），既有调用视觉不变；各页手写
+    /// 变体（13 灰／15 灰／13 墨等）传原值收编，不强行统一成一档。
+    static func retryInline(title: String = "重试",
+                            font: UIFont = BearyDynamicType.sectionTitleFont(),
+                            color: UIColor = BearyColors.ink,
+                            alignment: UIControl.ContentHorizontalAlignment = .left) -> BearyHit44Button {
+        let button = BearyHit44Button(type: .system)
+        configureRetryInline(button, title: title, font: font, color: color, alignment: alignment)
+        return button
+    }
+
+    /// 给既有存储属性钮套行内重试规格（评论／标签页的重试钮是存储属性，
+    /// 不能换构造时走本入口；与 retryInline 同一份配置，不另写一套）。
+    static func configureRetryInline(_ button: UIButton, title: String, font: UIFont, color: UIColor,
+                                     alignment: UIControl.ContentHorizontalAlignment = .left) {
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.setTitle(title, for: .normal)
+        button.setTitleColor(color, for: .normal)
+        button.titleLabel?.font = font
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.contentHorizontalAlignment = alignment
+    }
+
+    /// 审查批3-43：破坏性行内文字动作（快照列表头「清空快照」原手写：
+    /// 图标 16＋16 semibold＋破坏色＋image insets -4/+4）。与
+    /// destructiveOutline 的带边框 pill 形态不同，此为无边框文字档；
+    /// 高度约束与 target 仍归调用方。数值与原写法逐项一致。
+    static func destructiveInline(title: String, iconName: String) -> BearyHit44Button {
         let button = BearyHit44Button(type: .system)
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.setTitle("重试", for: .normal)
-        button.setTitleColor(BearyColors.ink, for: .normal)
-        button.titleLabel?.font = BearyDynamicType.sectionTitleFont()
+        button.setImage(BearyIconImages.image(named: iconName, pointSize: 16), for: .normal)
+        button.setTitle(title, for: .normal)
+        button.titleLabel?.font = BearyDynamicType.buttonFont()
         button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.contentHorizontalAlignment = .left
+        button.setTitleColor(BearyColors.destructiveText, for: .normal)
+        button.tintColor = BearyColors.destructiveText
+        button.imageEdgeInsets = UIEdgeInsets(top: 0, left: -4, bottom: 0, right: 4) // beary-lint: allow（快照清空钮原值）
+        button.bearyAddPressFeedback()
         return button
     }
 
@@ -309,5 +340,125 @@ class BearyButton: BearyHit44Button {
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             self.refreshChrome()
         }
+    }
+}
+
+
+/// 审查批3-36：通用 pill/chip 配置入口。三种变体数值各保原页原样
+/// （可选中筛选／展示重试／可移除文本 chip），只收敛构造写法；
+/// 圆角 999 全圆为 lint 放行档，chip 内边距走 BearySpacing.chipInsets。
+enum BearyPillButton {
+    /// 可选中筛选 pill（记忆页天气／季节原规格：smallBodyFont、chipInsets、
+    /// 全圆；选中态配色走 applySelected，复用钮原地更新不重建）。
+    static func configureSelectable(_ button: UIButton) {
+        button.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.contentEdgeInsets = BearySpacing.chipInsets
+        button.layer.cornerRadius = 999
+    }
+
+    static func applySelected(_ button: UIButton, selected: Bool) {
+        button.backgroundColor = selected ? BearyColors.ink : BearyColors.surface1
+        button.setTitleColor(selected ? BearyColors.bg : BearyColors.ink, for: .normal)
+        button.accessibilityTraits = selected ? [.button, .selected] : .button
+    }
+
+    /// 展示／重试 pill（编辑器天气 chip 原规格：secondaryFont、墨字、
+    /// surface2 底、全圆、chipInsets、单行截尾）。
+    static func configureDisplay(_ button: UIButton) {
+        button.titleLabel?.font = BearyDynamicType.secondaryFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.titleLabel?.numberOfLines = 1
+        button.titleLabel?.lineBreakMode = .byTruncatingTail
+        button.titleLabel?.adjustsFontSizeToFitWidth = false
+        button.setTitleColor(BearyColors.ink, for: .normal)
+        button.backgroundColor = BearyColors.surface2
+        button.layer.cornerRadius = 999
+        button.layer.masksToBounds = true
+        button.contentEdgeInsets = BearySpacing.chipInsets
+    }
+
+    /// 可移除文本 chip（时间线速写原规格：secondaryFont、墨字、surface2 底、
+    /// 圆角 single、横内边距 10、高 24）。
+    static func makeRemovable(title: String) -> UIButton {
+        let chip = UIButton(type: .system)
+        chip.translatesAutoresizingMaskIntoConstraints = false
+        chip.setTitle(title, for: .normal)
+        chip.titleLabel?.font = BearyDynamicType.secondaryFont()
+        chip.titleLabel?.adjustsFontForContentSizeCategory = true
+        chip.setTitleColor(BearyColors.ink, for: .normal)
+        chip.backgroundColor = BearyColors.surface2
+        chip.layer.cornerRadius = BearyCorners.single
+        chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow（速写 chip 原值）
+        chip.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        return chip
+    }
+}
+
+/// 审查批3-37：导航／列表行共享构造器（两种现行规格各保原样）：
+/// 图标＋标题行（时间线抽屉原规格）与图标＋标题＋副题行（模板选择
+/// 原规格）。合集／日记本的封面行形态不同，不在本入口管辖内。
+enum BearyNavRow {
+    static func makeIconTitleRow(iconName: String, title: String, height: CGFloat) -> BearyHit44Button {
+        let button = BearyHit44Button(type: .system)
+        button.setImage(BearyIconImages.image(named: iconName, pointSize: 24), for: .normal)
+        button.imageView?.contentMode = .scaleAspectFit
+        button.tintColor = BearyColors.ink
+        button.imageEdgeInsets = UIEdgeInsets.zero
+        button.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: 0)
+        button.contentHorizontalAlignment = .left
+        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
+        button.setTitle(title, for: .normal)
+        button.setTitleColor(BearyColors.ink, for: .normal)
+        button.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.accessibilityLabel = title
+        button.bearyAddPressFeedback()
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.heightAnchor.constraint(equalToConstant: height).isActive = true
+        return button
+    }
+
+    static func makeIconSubtitleRow(iconName: String, title: String, subtitle: String?, showsMore: Bool) -> UIButton {
+        let button = UIButton(type: .system)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        let iconView = UIImageView(image: BearyIconImages.image(named: iconName, pointSize: 24))
+        iconView.tintColor = BearyColors.ink
+        iconView.contentMode = .scaleAspectFit
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(iconView)
+        let nameLabel = UILabel()
+        nameLabel.font = BearyDynamicType.smallBodyFont()
+        nameLabel.textColor = BearyColors.ink
+        nameLabel.text = title
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(nameLabel)
+        let trailingInset: CGFloat = showsMore ? -56 : -BearySpace.lg
+        var constraints: [NSLayoutConstraint] = [
+            iconView.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: BearySpace.lg),
+            iconView.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 24),
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+            nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: BearySpace.md),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: trailingInset),
+        ]
+        if let subtitle = subtitle, !subtitle.isEmpty {
+            let subtitleLabel = UILabel()
+            subtitleLabel.font = BearyDynamicType.captionFont()
+            subtitleLabel.textColor = BearyColors.gray
+            subtitleLabel.text = subtitle
+            subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+            button.addSubview(subtitleLabel)
+            constraints.append(contentsOf: [
+                nameLabel.topAnchor.constraint(equalTo: button.topAnchor, constant: 10),
+                subtitleLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
+                subtitleLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+                subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: trailingInset),
+            ])
+        } else {
+            constraints.append(nameLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor))
+        }
+        NSLayoutConstraint.activate(constraints)
+        return button
     }
 }

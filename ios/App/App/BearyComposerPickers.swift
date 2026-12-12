@@ -21,10 +21,7 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
+        BearySheetChrome.applyTopCorners(to: view)
         buildViews()
     }
 

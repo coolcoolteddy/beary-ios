@@ -113,8 +113,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         ])
 
         let titleLabel = UILabel()
-        titleLabel.font = BearyDynamicType.pageTitleFont()
-        titleLabel.textColor = BearyColors.ink
+        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.pageTitleFont())
         titleLabel.text = NSLocalizedString("template.picker.title", comment: "")
         let titleContainer = wrapLabel(titleLabel)
         contentStack.addArrangedSubview(titleContainer)
@@ -221,46 +220,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
 
     /// 行按钮本体：图标＋两行文案；副行无内容时只显名字一行。
     private func makeRowButton(iconName: String, title: String, subtitle: String?, showsMore: Bool) -> UIButton {
-        let button = UIButton(type: .system)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        let iconView = UIImageView(image: BearyIconImages.image(named: iconName, pointSize: 24))
-        iconView.tintColor = BearyColors.ink
-        iconView.contentMode = .scaleAspectFit
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        button.addSubview(iconView)
-        let nameLabel = UILabel()
-        nameLabel.font = BearyDynamicType.smallBodyFont()
-        nameLabel.textColor = BearyColors.ink
-        nameLabel.text = title
-        nameLabel.translatesAutoresizingMaskIntoConstraints = false
-        button.addSubview(nameLabel)
-        let trailingInset: CGFloat = showsMore ? -56 : -BearySpace.lg
-        var constraints: [NSLayoutConstraint] = [
-            iconView.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: BearySpace.lg),
-            iconView.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 24),
-            iconView.heightAnchor.constraint(equalToConstant: 24),
-            nameLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: BearySpace.md),
-            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: trailingInset),
-        ]
-        if let subtitle = subtitle, !subtitle.isEmpty {
-            let subtitleLabel = UILabel()
-            subtitleLabel.font = BearyDynamicType.captionFont()
-            subtitleLabel.textColor = BearyColors.gray
-            subtitleLabel.text = subtitle
-            subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-            button.addSubview(subtitleLabel)
-            constraints.append(contentsOf: [
-                nameLabel.topAnchor.constraint(equalTo: button.topAnchor, constant: 10),
-                subtitleLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 2),
-                subtitleLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-                subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: button.trailingAnchor, constant: trailingInset),
-            ])
-        } else {
-            constraints.append(nameLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor))
-        }
-        NSLayoutConstraint.activate(constraints)
-        return button
+        BearyNavRow.makeIconSubtitleRow(iconName: iconName, title: title, subtitle: subtitle, showsMore: showsMore)
     }
 
     // MARK: - 自定义模板列表

@@ -579,12 +579,10 @@ final class BearyYearReviewFancyViewController: UIViewController {
         statusLabel.adjustsFontForContentSizeCategory = true
         statusLabel.textColor = BearyColors.gray
         statusLabel.text = NSLocalizedString("year_review.fancy.wordprint_loading", comment: "")
-        let retry = UIButton(type: .system)
-        retry.translatesAutoresizingMaskIntoConstraints = false
-        retry.titleLabel?.font = BearyDynamicType.buttonSmallFont()
-        retry.titleLabel?.adjustsFontForContentSizeCategory = true
-        retry.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
-        retry.setTitleColor(BearyColors.ink, for: .normal)
+        let retry = BearyButton.retryInline(title: NSLocalizedString("common.retry", comment: ""),
+                                            font: BearyDynamicType.buttonSmallFont(),
+                                            color: BearyColors.ink,
+                                            alignment: .center)
         retry.addTarget(self, action: #selector(retryWordprint), for: .touchUpInside)
         retry.bearyAddPressFeedback()
         // polish-p3-23：重试钮命中补 44。
@@ -936,8 +934,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private func presentWordDetail(item: BearyProfilePersonalLogic.WordprintItem) {
         guard presentedViewController == nil else { return }
         let detail = BearyWordprintDetailViewController(item: item, year: selectedYear)
-        detail.modalPresentationStyle = .pageSheet
-        present(detail, animated: BearyMotion.animated(true), completion: nil)
+        BearySystemSheet.presentPageSheet(detail, from: self)
     }
 
     private func buildHourSection(data: FancyYearData) -> UIView? {

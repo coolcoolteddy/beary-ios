@@ -643,19 +643,8 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     }
 
     private func makeTextChip(title: String, action: Selector) -> UIButton {
-        let chip = UIButton(type: .system)
-        chip.translatesAutoresizingMaskIntoConstraints = false
-        chip.setTitle(String(format: NSLocalizedString("timeline.chip.title_format", comment: ""), title), for: .normal)
-        chip.titleLabel?.font = BearyDynamicType.secondaryFont()
-        chip.titleLabel?.adjustsFontForContentSizeCategory = true
-        chip.setTitleColor(BearyColors.ink, for: .normal)
-        chip.backgroundColor = BearyColors.surface2
-        chip.layer.cornerRadius = BearyCorners.single
-        chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow
+        let chip = BearyPillButton.makeRemovable(title: String(format: NSLocalizedString("timeline.chip.title_format", comment: ""), title))
         chip.addTarget(self, action: action, for: .touchUpInside)
-        NSLayoutConstraint.activate([
-            chip.heightAnchor.constraint(equalToConstant: 24),
-        ])
         return chip
     }
 

@@ -391,12 +391,10 @@ extension BearyComposerViewController {
         let spinner = UIActivityIndicatorView(style: .medium)
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.hidesWhenStopped = true
-        let retryButton = BearyHit44Button(type: .system)
-        retryButton.translatesAutoresizingMaskIntoConstraints = false
-        retryButton.setTitle(NSLocalizedString("composer.video.retry", comment: ""), for: .normal)
-        retryButton.setTitleColor(BearyColors.ink, for: .normal)
-        retryButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        let retryButton = BearyButton.retryInline(title: NSLocalizedString("composer.video.retry", comment: ""),
+                                                  font: BearyDynamicType.secondaryFont(),
+                                                  color: BearyColors.ink,
+                                                  alignment: .center)
         retryButton.accessibilityLabel = NSLocalizedString("composer.video.retry", comment: "")
         retryButton.addTarget(self, action: #selector(didTapVideoRetry), for: .touchUpInside)
         retryButton.bearyAddPressFeedback()

@@ -133,9 +133,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         scrollView.addSubview(stackView)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.pageTitleFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
+        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.pageTitleFont())
         titleLabel.textAlignment = .center
         titleLabel.text = editingBook == nil ? NSLocalizedString("books.create", comment: "") : NSLocalizedString("books.rename", comment: "")
 

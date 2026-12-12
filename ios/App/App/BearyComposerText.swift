@@ -425,14 +425,13 @@ extension BearyComposerViewController {
             publishButton.setTitle(BearyRepeatedCopy.saving, for: .normal)
             publishButton.setImage(nil, for: .normal)
             publishButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: Self.publishSpinnerTitleInset, bottom: 0, right: 0)
-            publishRingView.isHidden = false
-            BearyIconMotion.startSpin(on: publishRingView, duration: BearyIconMotion.officialSpinDuration, key: "bearyPublishSpin")
+            publishRingView.startSpinning()
         } else {
             publishButton.setTitle("保存", for: .normal)
             publishButton.setImage(nil, for: .normal)
             publishButton.titleEdgeInsets = .zero
+            publishRingView.stopSpinning()
             publishRingView.isHidden = true
-            BearyIconMotion.stopSpin(on: publishRingView, key: "bearyPublishSpin")
         }
         // 标题/图标/边距三处每次变化都重算显式宽度（标题只在这里与 buildTopBar 改，
         // 故此处是唯一需要跟进的运行时更新点；updatePublishState 每次都走这里）。

@@ -1327,8 +1327,7 @@ final class BearyYearReviewViewController: UIViewController {
     private func presentWordDetail(item: BearyProfilePersonalLogic.WordprintItem) {
         guard presentedViewController == nil else { return }
         let detail = BearyWordprintDetailViewController(item: item, year: selectedYear)
-        detail.modalPresentationStyle = .pageSheet
-        present(detail, animated: BearyMotion.animated(true), completion: nil)
+        BearySystemSheet.presentPageSheet(detail, from: self)
     }
 
     @objc private func closeTapped() {

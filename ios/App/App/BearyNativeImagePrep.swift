@@ -200,7 +200,12 @@ final class BearyRefreshIconView: UIImageView {
 
     /// 渲染点尺寸，默认 32（下拉刷新与各页转圈同款）；BearyStateView 内 20×20
     /// 显示框传 20，避免 32pt 图塞进 20 框再缩（126 审计 C-8）。
-    init(pointSize: CGFloat = 32) {
+    /// spinDuration：审查批3-41 可传时长档（发布钮官方档 0.9s），
+    /// 默认通用档 1.0s 与原写死值一致，既有调用节奏不变。
+    private let spinDuration: TimeInterval
+
+    init(pointSize: CGFloat = 32, spinDuration: TimeInterval = BearyIconMotion.spinDuration) {
+        self.spinDuration = spinDuration
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         image = BearyIconImages.image(named: "icon_refresh", pointSize: pointSize)
@@ -282,10 +287,10 @@ final class BearyRefreshIconView: UIImageView {
         }
     }
 
-    /// 与 BearyIconMotion.startSpin 同款本体：复用同一份旋转动画（通用档 1.0s），
+    /// 与 BearyIconMotion.startSpin 同款本体：复用同一份旋转动画，
     /// 不再各写一份 CABasicAnimation。
     private func addSpinAnimation() {
-        BearyIconMotion.startSpin(on: self, duration: BearyIconMotion.spinDuration, key: "refresh-spin")
+        BearyIconMotion.startSpin(on: self, duration: spinDuration, key: "refresh-spin")
     }
 
     func stopSpinning() {

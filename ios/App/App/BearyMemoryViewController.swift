@@ -711,19 +711,14 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
                 }
             } else {
                 button = UIButton(type: .system)
-                button.titleLabel?.font = BearyDynamicType.smallBodyFont()
-                button.titleLabel?.adjustsFontForContentSizeCategory = true
-                button.contentEdgeInsets = BearySpacing.chipInsets
-                button.layer.cornerRadius = 999
+                BearyPillButton.configureSelectable(button)
                 button.accessibilityIdentifier = item.tag
                 button.addTarget(self, action: item.action, for: .touchUpInside)
                 button.bearyAddPressFeedback()
                 stack.insertArrangedSubview(button, at: index)
             }
             button.setTitle(String(format: NSLocalizedString("memory.pill.title_format", comment: ""), item.name, item.count), for: .normal)
-            button.backgroundColor = item.selected ? BearyColors.ink : BearyColors.surface1
-            button.setTitleColor(item.selected ? BearyColors.bg : BearyColors.ink, for: .normal)
-            button.accessibilityTraits = item.selected ? [.button, .selected] : .button
+            BearyPillButton.applySelected(button, selected: item.selected)
             button.accessibilityLabel = String(format: NSLocalizedString("memory.pill.accessibility_label", comment: ""), item.name, item.count)
             if firstButton == nil { firstButton = button }
             if item.selected { selectedButton = button }

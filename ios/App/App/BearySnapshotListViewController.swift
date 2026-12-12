@@ -18,7 +18,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private var loadFailed = false
 
     private let titleLabel = UILabel()
-    private let clearButton = UIButton(type: .system)
+    private let clearButton = BearyButton.destructiveInline(title: "清空快照", iconName: "icon_trash")
     private let descriptionLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let retryButton = BearyButton.retryPage()
@@ -55,28 +55,14 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
+        BearySheetChrome.applyTopCorners(to: view)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("snapshot_list.title", comment: "")
-        titleLabel.font = BearyDynamicType.smallActionFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
+        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
         view.addSubview(titleLabel)
 
-        clearButton.translatesAutoresizingMaskIntoConstraints = false
-        clearButton.setImage(BearyIconImages.image(named: "icon_trash", pointSize: 16), for: .normal)
-        clearButton.setTitle("清空快照", for: .normal)
-        clearButton.titleLabel?.font = BearyDynamicType.buttonFont()
-        // H-02：清空是破坏性操作，走 destructiveText（橙字白底仅 2.02:1；离线页同类操作已用红色）。
-        clearButton.setTitleColor(BearyColors.destructiveText, for: .normal)
-        clearButton.tintColor = BearyColors.destructiveText
-        clearButton.imageEdgeInsets = UIEdgeInsets(top: 0, left: -4, bottom: 0, right: 4)
         clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
-        clearButton.bearyAddPressFeedback()
         view.addSubview(clearButton)
 
         descriptionLabel.translatesAutoresizingMaskIntoConstraints = false

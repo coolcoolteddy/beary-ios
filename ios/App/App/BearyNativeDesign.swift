@@ -313,6 +313,27 @@ enum BearySheetChrome {
     static let scrimAlpha: CGFloat = 0.45
     static var scrimColor: UIColor { BearyColors.scrim.withAlphaComponent(scrimAlpha) }
     static var shadowColor: CGColor { UIColor.black.cgColor }
+
+    /// 审查批3-33：sheet 顶角四件套唯一入口（原九处逐字手写：clear 底＋
+    /// topCornerRadius＋只裁上两角＋masksToBounds）。数值与原写法逐项一致，
+    /// 只收敛写法；系统 sheet 的 preferredCornerRadius 仍由 BearySystemSheet 设。
+    static func applyTopCorners(to view: UIView) {
+        view.backgroundColor = .clear
+        view.layer.cornerRadius = topCornerRadius
+        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        view.layer.masksToBounds = true
+    }
+
+    /// 审查批3-33：sheet 标题统一配置入口。字号档由调用方传入并保持现行
+    /// 两档（smallActionFont 15 bold／pageTitleFont 17 bold，定一档属可见
+    /// 改动、待预览后再收）；此处只统一墨色与跟随系统字号，行数／对齐／
+    /// 文案仍归各页。表情／心情页原手写 scaledFont(bold 15) 与
+    /// smallActionFont 等值，迁移后走语义入口。
+    static func configureTitle(_ label: UILabel, font: UIFont) {
+        label.font = font
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.ink
+    }
 }
 
 
@@ -740,5 +761,32 @@ final class BearyHit44SegmentedControl: UISegmentedControl {
     override func cancelTracking(with event: UIEvent?) {
         super.cancelTracking(with: event)
         retapTouchDownIndex = -1
+    }
+}
+
+
+/// 审查批3-40：胶囊文本输入统一配置（评论栏原手写：50 高胶囊的半高圆角、
+/// surface2 底、墨字、框内灰占位 label）。只收视觉配置，高度／行数上限／
+/// 尾钮槽位与 delegate 仍归调用方；数值与评论栏原写法逐项一致。
+enum BearyCapsuleTextInput {
+    static func configure(textView: UITextView, placeholderLabel: UILabel, placeholder: String, font: UIFont, verticalPad: CGFloat, leftInset: CGFloat) {
+        textView.translatesAutoresizingMaskIntoConstraints = false
+        textView.font = font
+        textView.adjustsFontForContentSizeCategory = true
+        textView.textColor = BearyColors.ink
+        textView.backgroundColor = BearyColors.surface2
+        textView.layer.borderWidth = 0
+        textView.layer.cornerRadius = 25 // beary-lint: allow（50 高胶囊半高圆角，评论栏原值）
+        textView.layer.masksToBounds = false
+        textView.autocorrectionType = .default
+        textView.textContainer.lineFragmentPadding = 0
+        textView.textContainerInset = UIEdgeInsets(top: verticalPad, left: leftInset, bottom: verticalPad, right: BearySpace.lg)
+        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
+        placeholderLabel.font = font
+        placeholderLabel.adjustsFontForContentSizeCategory = true
+        placeholderLabel.textColor = BearyColors.gray
+        placeholderLabel.text = placeholder
+        placeholderLabel.isAccessibilityElement = false
+        textView.addSubview(placeholderLabel)
     }
 }

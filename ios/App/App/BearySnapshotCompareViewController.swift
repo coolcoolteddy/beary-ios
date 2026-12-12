@@ -51,16 +51,11 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
+        BearySheetChrome.applyTopCorners(to: view)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = "快照预览"
-        titleLabel.font = BearyDynamicType.smallActionFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
+        BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
         view.addSubview(titleLabel)
 
         starButton.translatesAutoresizingMaskIntoConstraints = false

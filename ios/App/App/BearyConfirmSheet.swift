@@ -119,10 +119,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
-        view.layer.cornerRadius = BearySheetChrome.topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
+        BearySheetChrome.applyTopCorners(to: view)
 
         // 空标题时标题行整个折叠：不建 label、不参与布局，首行直接贴顶距
         // （个人页 ••• 菜单等无标题调用方，上面不再空一大块）；有标题时原样。
@@ -130,8 +127,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         if hasTitle {
             titleLabel.translatesAutoresizingMaskIntoConstraints = false
             titleLabel.text = sheetTitle
-            titleLabel.font = BearyDynamicType.smallActionFont()
-            titleLabel.textColor = BearyColors.ink
+            BearySheetChrome.configureTitle(titleLabel, font: BearyDynamicType.smallActionFont())
             titleLabel.numberOfLines = 0
             view.addSubview(titleLabel)
         }

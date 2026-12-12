@@ -271,11 +271,7 @@ extension BearyComposerViewController {
         publishButton.addTarget(self, action: #selector(didTapPublish), for: .touchUpInside)
         // 保存中 spinner：保存中时在标题左侧转圈（E3-4）。
         publishRingView.translatesAutoresizingMaskIntoConstraints = false
-        publishRingView.image = BearyIconImages.image(named: "icon_refresh", pointSize: 18)
-        publishRingView.tintColor = BearyColors.gray
-        publishRingView.contentMode = .scaleAspectFit
         publishRingView.isHidden = true
-        publishRingView.isUserInteractionEnabled = false
         publishButton.addSubview(publishRingView)
         NSLayoutConstraint.activate([
             publishRingView.leadingAnchor.constraint(equalTo: publishButton.leadingAnchor, constant: 10),
