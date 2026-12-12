@@ -18,6 +18,26 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     private var viewModel: BearyLANSyncViewModel!
     private var accountId: Int? { SessionManager.shared.currentUser?.id }
 
+    /// 上次渲染时的状态行签名（账号＋状态＋失败腿＋上次同步时间）：
+    /// 广播到达时签名没变就不重刷，避免同态重复发布打断左滑设备行。
+    private var lastSyncDisplayKey: String?
+
+    /// 状态行直读引擎按账号存的发布快照（游客 -1 单独成键）：守卫后的
+    /// currentSyncState 游客永远更新不到、且无账号标记会串号，不再读它。
+    /// 还没发布过即 usingLocal，与首启未同步的口径一致。
+    private var displaySyncState: BearySyncState {
+        BearyEntrySync.shared.publishedSyncStates[viewModel.effectiveAccountId] ?? .usingLocal
+    }
+
+    private var displayFailedLegTitles: [String] {
+        BearyEntrySync.shared.publishedFailedLegTitles[viewModel.effectiveAccountId] ?? []
+    }
+
+    private func syncDisplayKey(lastLANDate: Date?) -> String {
+        let dateKey = lastLANDate.map { String($0.timeIntervalSince1970) } ?? "-"
+        return "\(viewModel.effectiveAccountId)|\(displaySyncState.rawValue)|\(displayFailedLegTitles.joined(separator: ","))|\(dateKey)"
+    }
+
     /// 当前左滑露出的设备行（同一时间只露一行；重刷即复位）。
     private weak var revealedDeviceRow: BearyLANDeviceRowView?
 
@@ -28,6 +48,12 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         NotificationCenter.default.addObserver(
             self, selector: #selector(syncStateChanged),
             name: .bearySyncStateDidChange, object: nil
+        )
+        // 组合态发布广播（带账号、守卫前发出）：游客态靠它刷新状态行与
+        // 上次同步时间，登录态与旧广播同到、靠签名去重只刷一次。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(syncStatePublished(_:)),
+            name: .bearySyncStateDidPublish, object: nil
         )
         NotificationCenter.default.addObserver(
             self, selector: #selector(lanSwitchChangedElsewhere),
@@ -46,6 +72,7 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
         if viewModel.accountId != accountId {
             viewModel = makeViewModel()
             wireViewModel()
+            lastSyncDisplayKey = nil
         }
         viewModel.refreshDevices()
         viewModel.ensureSessionStartedIfEnabled(isOn: BearyLANSyncEnabled.isEnabled)
@@ -65,6 +92,20 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     }
 
     @objc private func syncStateChanged() {
+        renderIfSyncDisplayChanged()
+    }
+
+    /// 引擎组合态发布：只认本页账号（游客为哨兵 -1）的广播，状态已由
+    /// 引擎按账号存好、渲染时直读；上次同步时间在广播前已落盘（引擎
+    /// 收尾记时间在主线程广播之前），重刷即读到新时间。
+    @objc private func syncStatePublished(_ note: Notification) {
+        guard let publishedAccountId = note.userInfo?["accountId"] as? Int,
+              publishedAccountId == viewModel.effectiveAccountId else { return }
+        renderIfSyncDisplayChanged()
+    }
+
+    private func renderIfSyncDisplayChanged() {
+        guard syncDisplayKey(lastLANDate: viewModel.lastLANSyncDate()) != lastSyncDisplayKey else { return }
         render()
     }
 
@@ -103,9 +144,10 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
     }
 
     private func renderStatusCard() {
-        let sync = BearyEntrySync.shared
         var rows: [UIView] = []
-        let lastLANText = viewModel.lastLANSyncDate().map {
+        let lastLANDate = viewModel.lastLANSyncDate()
+        lastSyncDisplayKey = syncDisplayKey(lastLANDate: lastLANDate)
+        let lastLANText = lastLANDate.map {
             BearyText.monthDayHourMinuteFormatter.string(from: $0)
         } ?? BearyLANSyncStatusText.neverSynced()
         rows.append(makeStatusRow(
@@ -113,15 +155,15 @@ final class BearyLANSyncViewController: BearySettingsSubpageViewController {
             detail: lastLANText
         ))
         // 同步中且对端在线：正在走局域网同步（进度未接路由片时不带百分比）。
-        if sync.currentSyncState == .syncing && viewModel.isPeerOnline {
+        if displaySyncState == .syncing && viewModel.isPeerOnline {
             rows.append(makeFullWidthRow(
                 text: BearyLANSyncStatusText.syncingDetail(progress: viewModel.lanSyncProgress)
             ))
         }
         // 失败：失败腿 + 重试提示（重试即下面的立即同步，不另起入口）。
-        if sync.currentSyncState == .failed {
+        if displaySyncState == .failed {
             rows.append(makeFullWidthRow(
-                text: BearyLANSyncStatusText.failureHint(failedLegs: sync.currentFailedLegTitles)
+                text: BearyLANSyncStatusText.failureHint(failedLegs: displayFailedLegTitles)
             ))
         }
         contentStack.addArrangedSubview(makeGroupCard(

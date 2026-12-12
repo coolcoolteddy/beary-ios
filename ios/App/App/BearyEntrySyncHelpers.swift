@@ -163,6 +163,20 @@ extension BearyEntrySync {
                 UIApplication.shared.endBackgroundTask(self.manualFallbackTaskId)
                 self.manualFallbackTaskId = .invalid
             }
+            // 组合态发布广播先于 currentUser 守卫发出（带账号，页面自行
+            // 过滤）：游客轮次 accountId 为 -1，守卫会把旧广播与快照更新
+            // 一并挡下，局域网页当时刷新不到上次同步时间。守卫后的副作用
+            // （currentFailedLegTitles / currentSyncState / 旧广播）口径不变，
+            // 仍只给当前登录账号。
+            self.publishedSyncStates[accountId] = state
+            self.publishedFailedLegTitles[accountId] = failedLegTitles
+            NotificationCenter.default.post(
+                name: .bearySyncStateDidPublish, object: nil,
+                userInfo: [
+                    "accountId": accountId,
+                    "state": state.rawValue,
+                    "failedLegTitles": failedLegTitles,
+                ])
             guard SessionManager.shared.currentUser?.id == accountId else { return }
             self.currentFailedLegTitles = failedLegTitles
             guard self.currentSyncState != state else { return }
