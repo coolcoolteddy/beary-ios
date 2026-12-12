@@ -531,7 +531,7 @@ final class BearyVoiceRecordingView: UIView {
             spinner.stopAnimating()
             spinner.isHidden = true
             statusIconView.isHidden = false
-            statusIconView.image = UIImage(systemName: "checkmark.circle.fill")
+            statusIconView.image = UIImage(named: "icon_check_circle")
             statusIconView.tintColor = BearyColors.ink
             retryButton.isHidden = true
             statusLabel.textColor = BearyColors.ink
@@ -543,7 +543,7 @@ final class BearyVoiceRecordingView: UIView {
             spinner.stopAnimating()
             spinner.isHidden = true
             statusIconView.isHidden = false
-            statusIconView.image = UIImage(systemName: "exclamationmark.circle.fill")
+            statusIconView.image = UIImage(named: "icon_alert_circle")
             statusIconView.tintColor = .systemRed
             retryButton.isHidden = false
             statusLabel.textColor = .systemRed
@@ -605,7 +605,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         playButton.layer.cornerRadius = 999
         playButton.clipsToBounds = true
         playButton.tintColor = BearyColors.bg
-        playButton.setImage(UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)), for: .normal)
+        playButton.setImage(UIImage(named: "icon_play"), for: .normal)
         playButton.accessibilityLabel = NSLocalizedString("composer.voice.play", comment: "")
         playButton.addTarget(self, action: #selector(didTapPlay), for: .touchUpInside)
         playButton.bearyAddPressFeedback()
@@ -741,8 +741,8 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
 
     private func setPlaying(_ playing: Bool) {
         isPlaying = playing
-        let name = playing ? "pause.fill" : "play.fill"
-        playButton.setImage(UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)), for: .normal)
+        let name = playing ? "icon_pause" : "icon_play"
+        playButton.setImage(UIImage(named: name), for: .normal)
         playButton.accessibilityLabel = NSLocalizedString(playing ? "composer.voice.pause" : "composer.voice.play", comment: "")
         accessibilityLabel = NSLocalizedString(playing ? "composer.voice.pause" : "composer.voice.play", comment: "")
         accessibilityValue = BearyVoiceStore.formattedRecordingTime(player?.currentTime ?? 0)
