@@ -91,7 +91,11 @@ enum BearyToast {
         toast.bindKeyboardAvoidance(bottomConstraint: bottomConstraint, container: container)
         // 8-8：VoiceOver 播报——toast 仅为普通 UIView + UILabel 时 VoiceOver
         // 用户可能错过反馈，显示时同步发 announcement（减动效与否同播）。
-        UIAccessibility.post(notification: .announcement, argument: message)
+        // polish-p3-29：带动作时播报拼上动作名，读屏用户知道有入口可点。
+        let announcement = (actionTitle != nil && action != nil)
+            ? String(format: NSLocalizedString("toast.announcement_with_action_format", comment: ""), message, actionTitle ?? "")
+            : message
+        UIAccessibility.post(notification: .announcement, argument: announcement)
         // 审计 2026-11-02 弹窗组：到点闭包改 [weak toast]——旧强持有会把已被
         // 新 toast 清掉的旧视图再留 2 秒（且到点闭包可能误触已复用的视图层级）；
         // 弱持有下旧视图提前移除后到点闭包为空操作。（阴影/描边不补，属样式 token。）
@@ -320,7 +324,7 @@ private final class BearyToastView: UIView {
         if let actionTitle = actionTitle, let action = action {
             isUserInteractionEnabled = true
             actionHandler = action
-            let button = UIButton(type: .system)
+            let button = BearyHit44Button(type: .system)
             button.translatesAutoresizingMaskIntoConstraints = false
             button.setTitle(actionTitle, for: .normal)
             button.titleLabel?.font = BearyDynamicType.buttonCompactFont()
@@ -373,7 +377,11 @@ private final class BearyToastView: UIView {
     /// 不到本视图，本分支不生效）。
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if let button = actionButton {
-            return button.frame.contains(point)
+            // polish-p3-29：动作钮热区扩到至少 44×44（视觉不变），
+            // 扩区仍只限钮周，不吞 pill 其余区域的点按。
+            let dx = max(0, (44 - button.frame.width) / 2)
+            let dy = max(0, (44 - button.frame.height) / 2)
+            return button.frame.insetBy(dx: -dx, dy: -dy).contains(point)
         }
         return false
     }

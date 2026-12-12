@@ -375,7 +375,8 @@ final class BearyEmptyStateView: UIView {
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let subtitleButton = UIButton(type: .system)
+    // polish-p3-30：副文案钮热区扩 44（BearyHit44Button）；可点样式区分待预览。
+    private let subtitleButton = BearyHit44Button(type: .system)
     private var actionButton: BearyButton = BearyButton(style: .secondaryOutline(.regular))
     private var subtitleHandler: (() -> Void)?
     private var actionHandler: (() -> Void)?

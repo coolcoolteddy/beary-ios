@@ -266,9 +266,14 @@ final class BearyYearReviewFancyViewController: UIViewController {
         ])
 
         topBar.addSubview(titleLabel)
+        // polish-p3-20：标题居中只作默认位，左右避让为 required（右避让
+        // 年份切换器在下方补），大字号不与切换器重叠；缩字只作最后兜底。
+        let titleCenterX = titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
+        titleCenterX.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            titleLabel.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+            titleCenterX,
             titleLabel.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: topBar.leadingAnchor, constant: BearySpace.lg),
         ])
 
         prevYearButton.addTarget(self, action: #selector(prevYearTapped), for: .touchUpInside)
@@ -286,6 +291,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             prevYearButton.heightAnchor.constraint(equalToConstant: 44),
             nextYearButton.widthAnchor.constraint(equalToConstant: 32),
             nextYearButton.heightAnchor.constraint(equalToConstant: 44),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: switcherStack.leadingAnchor, constant: -BearySpace.sm),
         ])
     }
 
@@ -339,6 +345,11 @@ final class BearyYearReviewFancyViewController: UIViewController {
         nextYearButton.isEnabled = availableYearValues.firstIndex(of: selectedYear).map { $0 > 0 } ?? false
         prevYearButton.tintColor = prevYearButton.isEnabled ? BearyColors.ink : BearyColors.gray
         nextYearButton.tintColor = nextYearButton.isEnabled ? BearyColors.ink : BearyColors.gray
+        // polish-p3-22：禁用箭头除换灰外再降透明，不像可点（禁用 trait
+        // 由 isEnabled=false 自动带；宽 32 的热区由 BearyHit44Button 扩到 44，
+        // 两箭头间隔着年份标签，扩区不互叠）。
+        prevYearButton.alpha = prevYearButton.isEnabled ? 1 : 0.35
+        nextYearButton.alpha = nextYearButton.isEnabled ? 1 : 0.35
 
         lastRenderedPlusGate = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
         let data = FancyYearData(entries: filteredEntries, year: selectedYear)

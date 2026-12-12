@@ -236,13 +236,19 @@ final class BearyWelcomeViewController: UIViewController {
         view.addSubview(sloganLabel)
         stackView.sloganLabel = sloganLabel
 
+        // polish-p3-8：品牌语居中只作默认位（defaultHigh），上下避让为
+        // required——小屏／大字号下在 logo 与登录卡之间让位，不重叠；
+        // 正常尺寸居中位不变。底避让在 buildLoginCard 里补（卡入树后）。
+        let sloganCenterY = sloganLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -BearySpace.xxxl)
+        sloganCenterY.priority = .defaultHigh
         NSLayoutConstraint.activate([
             logoImageView.widthAnchor.constraint(equalToConstant: 92),
             logoImageView.heightAnchor.constraint(equalToConstant: 33),
             logoImageView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.xxl),
             logoImageView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             sloganLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            sloganLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -BearySpace.xxxl),
+            sloganCenterY,
+            sloganLabel.topAnchor.constraint(greaterThanOrEqualTo: logoImageView.bottomAnchor, constant: BearySpace.md),
             sloganLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.xxl),
             sloganLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.xxl),
         ])
@@ -428,6 +434,8 @@ final class BearyWelcomeViewController: UIViewController {
             loginStack.leadingAnchor.constraint(equalTo: loginCard.leadingAnchor, constant: BearySpace.xl),
             loginStack.trailingAnchor.constraint(equalTo: loginCard.trailingAnchor, constant: -BearySpace.xl),
             loginStack.bottomAnchor.constraint(equalTo: loginCard.bottomAnchor, constant: -BearySpace.xl),
+            // polish-p3-8：品牌语底避让登录卡（见 buildHeader）。
+            sloganLabel.bottomAnchor.constraint(lessThanOrEqualTo: loginCard.topAnchor, constant: -BearySpace.md),
         ])
     }
 

@@ -137,6 +137,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             messageLabel.translatesAutoresizingMaskIntoConstraints = false
             messageLabel.text = sheetMessage
             messageLabel.font = BearyDynamicType.smallBodyFont()
+            messageLabel.adjustsFontForContentSizeCategory = true
             messageLabel.textColor = BearyColors.gray
             messageLabel.numberOfLines = 0
             view.addSubview(messageLabel)
@@ -149,6 +150,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             let toggleTitleLabel = UILabel()
             toggleTitleLabel.text = toggle.title
             toggleTitleLabel.font = BearyDynamicType.smallBodyFont()
+            toggleTitleLabel.adjustsFontForContentSizeCategory = true
             toggleTitleLabel.textColor = BearyColors.ink
             toggleTitleLabel.numberOfLines = 0
             let toggleTextStack = UIStackView(arrangedSubviews: [toggleTitleLabel])
@@ -158,6 +160,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
                 let toggleSubtitleLabel = UILabel()
                 toggleSubtitleLabel.text = subtitle
                 toggleSubtitleLabel.font = BearyDynamicType.smallBodyFont()
+                toggleSubtitleLabel.adjustsFontForContentSizeCategory = true
                 toggleSubtitleLabel.textColor = BearyColors.gray
                 toggleSubtitleLabel.numberOfLines = 0
                 toggleTextStack.addArrangedSubview(toggleSubtitleLabel)

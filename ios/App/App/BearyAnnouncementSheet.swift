@@ -56,6 +56,7 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = announcement.title
         titleLabel.font = BearyDynamicType.smallActionFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.numberOfLines = 0
         scrollContentView.addSubview(titleLabel)
@@ -63,6 +64,7 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
         bodyLabel.text = announcement.content
         bodyLabel.font = BearyDynamicType.smallBodyFont()
+        bodyLabel.adjustsFontForContentSizeCategory = true
         bodyLabel.textColor = BearyColors.gray
         bodyLabel.numberOfLines = 0
         scrollContentView.addSubview(bodyLabel)
