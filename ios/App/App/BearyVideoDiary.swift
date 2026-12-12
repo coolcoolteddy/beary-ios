@@ -650,10 +650,11 @@ final class BearyVideoPlayerView: UIView {
         posterImageView.isAccessibilityElement = false
         addSubview(posterImageView)
         playButton.translatesAutoresizingMaskIntoConstraints = false
-        playButton.setImage(UIImage(systemName: "play.circle.fill"), for: .normal)
+        playButton.setImage(UIImage(named: "icon_play"), for: .normal)
         playButton.tintColor = .white
-        playButton.contentVerticalAlignment = .fill
-        playButton.contentHorizontalAlignment = .fill
+        playButton.backgroundColor = UIColor(white: 0, alpha: 0.55)
+        playButton.layer.cornerRadius = (BearySpace.xxxl + BearySpace.md) / 2
+        playButton.clipsToBounds = true
         playButton.accessibilityLabel = NSLocalizedString("video_diary.play", comment: "")
         playButton.addTarget(self, action: #selector(didTapPlay), for: .touchUpInside)
         addSubview(playButton)
