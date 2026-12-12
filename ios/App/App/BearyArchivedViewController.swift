@@ -207,10 +207,13 @@ final class BearyArchivedViewController: UIViewController {
 
     // MARK: - 加载
 
-    /// 读本地全量归档（同步读盘，放后台队列；无账号时即空列表）。
+    /// 读本地全量归档（同步读盘，放后台队列；会话过期未登录时即空列表，
+    /// 从未登录过的游客读本地 −1 桶，审计 B4，与收藏/草稿同口径）。
     private func loadArchived() {
         guard !archivedLoading else { return }
-        guard let accountId = SessionManager.shared.currentUser?.id else {
+        let accountId = SessionManager.shared.currentUser?.id
+            ?? (SessionManager.shared.hasPriorSession ? nil : SessionManager.localAccountId)
+        guard let accountId = accountId else {
             archivedEntries = []
             renderList()
             return
