@@ -164,6 +164,12 @@ final class BearyTimelineDrawerViewController: UIViewController {
         titleLabel.text = drawerTitle
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        // 读屏：标题是抽屉的落点（打开时焦点移到这里，见 open）；
+        // 抽屉无可见关闭钮，关闭走自定义动作（标题与每行都有）与
+        // 系统 escape 手势（accessibilityPerformEscape）。
+        titleLabel.isAccessibilityElement = true
+        titleLabel.accessibilityTraits = .header
+        titleLabel.accessibilityCustomActions = [makeCloseAccessibilityAction()]
         headerView.addSubview(titleLabel)
         NSLayoutConstraint.activate([
             titleLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: BearySpace.lg),
@@ -233,11 +239,31 @@ final class BearyTimelineDrawerViewController: UIViewController {
         button.titleLabel?.font = BearyDynamicType.smallBodyFont()
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.accessibilityLabel = NSLocalizedString(titleKey, comment: "")
+        button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
         button.addTarget(self, action: action, for: .touchUpInside)
         button.bearyAddPressFeedback()
         button.translatesAutoresizingMaskIntoConstraints = false
         button.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.rowHeight).isActive = true
         return button
+    }
+
+    /// 读屏关闭动作（标题与内容行共用）：抽屉 modal 锁焦点、无可见
+    /// 关闭钮，读屏用户靠它（或 escape 手势）关抽屉。
+    private func makeCloseAccessibilityAction() -> UIAccessibilityCustomAction {
+        UIAccessibilityCustomAction(name: NSLocalizedString("timeline.drawer.close", comment: ""), target: self, selector: #selector(closeViaAccessibilityAction))
+    }
+
+    @objc private func closeViaAccessibilityAction() -> Bool {
+        guard isOpen else { return false }
+        close(animated: true)
+        return true
+    }
+
+    /// 系统 escape 手势（双指 Z）关抽屉。
+    override func accessibilityPerformEscape() -> Bool {
+        guard isOpen else { return false }
+        close(animated: true)
+        return true
     }
 
     @objc private func didTapTrashRow() {
@@ -269,12 +295,19 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 打开抽屉（已打开时 no-op；减动效时 duration 0 瞬时到位）。
     func open(animated: Bool) {
         if isOpen && progress >= BearyTimelineDrawerMetrics.progressOpen { return }
+        // 只有从关到开的真过渡才移读屏焦点；交互关闭不够弹回打开态
+        // 时焦点本就在抽屉内，不抢。
+        let wasOpen = isOpen
         isOpen = true
         view.isHidden = false
         view.setNeedsLayout()
         view.layoutIfNeeded()
         animateProgress(to: BearyTimelineDrawerMetrics.progressOpen, animated: animated) { [weak self] in
-            self?.onOpenStateChanged?(true)
+            guard let self = self else { return }
+            self.onOpenStateChanged?(true)
+            if wasOpen == false {
+                UIAccessibility.post(notification: .screenChanged, argument: self.titleLabel)
+            }
         }
     }
 

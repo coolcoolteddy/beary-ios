@@ -120,6 +120,15 @@ extension BearyProfileViewController {
         thisDayContentStack.addArrangedSubview(thisDayBodyLabel)
         let thisDayTap = UITapGestureRecognizer(target: self, action: #selector(thisDayContentTapped))
         thisDayContentStack.addGestureRecognizer(thisDayTap)
+        // 读屏：内容栈整组一个按钮元素，双击与点按同路；名称由
+        // renderThisDay 随主显篇赋值，空态切 staticText。
+        thisDayContentStack.isAccessibilityElement = true
+        thisDayContentStack.accessibilityTraits = .button
+        thisDayContentStack.accessibilityActivateHandler = { [weak self] in
+            guard let self = self, self.thisDayMainEntry != nil else { return false }
+            self.thisDayContentTapped()
+            return true
+        }
         thisDayContentStack.bearyAddRowPressFeedback()
         thisDayCard.contentStack.addArrangedSubview(thisDayContentStack)
         thisDayCard.contentStack.addArrangedSubview(thisDayTagsScrollView)
@@ -167,6 +176,15 @@ extension BearyProfileViewController {
         randomContentStack.addArrangedSubview(randomBodyLabel)
         let randomTap = UITapGestureRecognizer(target: self, action: #selector(randomContentTapped))
         randomContentStack.addGestureRecognizer(randomTap)
+        // 读屏：同那年今日，整组按钮元素；名称由 applyRandomEntryContent
+        // 随当前篇赋值，换一篇后名称同步更新。
+        randomContentStack.isAccessibilityElement = true
+        randomContentStack.accessibilityTraits = .button
+        randomContentStack.accessibilityActivateHandler = { [weak self] in
+            guard let self = self, self.currentWalkEntry != nil else { return false }
+            self.randomContentTapped()
+            return true
+        }
         randomContentStack.bearyAddRowPressFeedback()
         randomCard.contentStack.addArrangedSubview(randomContentStack)
         randomCard.contentStack.addArrangedSubview(randomTagsScrollView)

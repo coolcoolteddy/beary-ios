@@ -19,6 +19,10 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     /// r13-#5：读屏用的照片序号（1 起，由 cellForItemAt 传入）。
     private var photoIndex: Int = 0
 
+    /// 读屏用的照片总数（0 = 不报总数，照片墙口径不变；日记内联
+    /// 九宫格传入本篇图数，报第几张共几张）。
+    private var photoTotal: Int = 0
+
     /// r13-#9：缩略图逐次请求代次——每次 configure 递增；完成回调除
     /// key 比较外再核代次。prepareForReuse 不重置（单调递增，旧回包
     /// 永不与新请求同代）；复用／重新配置／点击重试都走 configure，
@@ -98,6 +102,7 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         loadingKey = nil
         isFailed = false
         photoIndex = 0
+        photoTotal = 0
         accessibilityLabel = nil
         accessibilityHint = nil
         photoImageView.image = nil
@@ -122,6 +127,20 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
             accessibilityHint = nil
             return
         }
+        if photoTotal > 0 {
+            let base = String(format: NSLocalizedString("diary.image.accessibility_label_total", comment: ""), photoIndex, photoTotal)
+            if isFailed {
+                accessibilityLabel = base + NSLocalizedString("diary.image.accessibility_failed_suffix", comment: "")
+                accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_retry", comment: "")
+            } else if photoImageView.image != nil {
+                accessibilityLabel = base
+                accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
+            } else {
+                accessibilityLabel = base + NSLocalizedString("diary.image.accessibility_loading_suffix", comment: "")
+                accessibilityHint = nil
+            }
+            return
+        }
         if isFailed {
             accessibilityLabel = "第\(photoIndex)张照片，加载失败"
             accessibilityHint = "双击重试"
@@ -140,9 +159,10 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     /// 同时 1.04→1 缩放＋ BearyMotion.normal 淡入；瞬时命中缓存时直设不闪。
     /// 小图失败不挡原图；小图只在完整图未到、未失败时才贴（防后到的小图
     /// 盖掉完整图、或盖在失败占位上）。代次守卫与原来一致。
-    func configure(imageKey: String, index: Int) {
+    func configure(imageKey: String, index: Int, total: Int = 0) {
         loadingKey = imageKey
         photoIndex = index
+        photoTotal = total
         isFailed = false
         photoImageView.image = nil
         photoImageView.alpha = 1
@@ -209,6 +229,6 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     /// 重新配置即递增请求代次（见 configure），序号沿用本格序号。
     func retryLoading() {
         guard isFailed, let key = loadingKey else { return }
-        configure(imageKey: key, index: photoIndex)
+        configure(imageKey: key, index: photoIndex, total: photoTotal)
     }
 }

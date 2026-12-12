@@ -57,7 +57,17 @@ extension BearyChromeViewController {
         let shadow = makeDrawerEdgeShadowView()
         view.insertSubview(shadow, aboveSubview: drawer.view)
         drawerEdgeShadowView = shadow
-        drawer.onOpenStateChanged = { [weak self] _ in self?.updateTabSelection() }
+        var drawerWasOpen = false
+        drawer.onOpenStateChanged = { [weak self] isOpen in
+            guard let self = self else { return }
+            self.updateTabSelection()
+            // 读屏：抽屉真关上后焦点回顶栏菜单钮（打开时焦点进抽屉
+            // 标题，见抽屉 open）；有 modal 正盖着时不抢 modal 的焦点。
+            if drawerWasOpen, isOpen == false, self.presentedViewController == nil {
+                UIAccessibility.post(notification: .screenChanged, argument: self.drawerMenuButton)
+            }
+            drawerWasOpen = isOpen
+        }
         drawer.onProgressChanged = { [weak self] progress in
             self?.drawerSlideProgress = progress
             self?.drawerCloseTap?.isEnabled = progress > 0
