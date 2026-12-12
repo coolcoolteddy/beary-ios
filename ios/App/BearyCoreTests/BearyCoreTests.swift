@@ -195,6 +195,20 @@ final class BearyTrashItemTests: XCTestCase {
         XCTAssertEqual(roundTripped.visibility, "public")
         XCTAssertEqual(roundTripped.published, 1)
     }
+
+    func testFaceLockedMaskRoundTripsAndOldCacheDefaultsFalse() throws {
+        // 上锁遮罩是纯本地标记：往返不丢；旧 trash.json 缺键按 false 读。
+        let item = TrashItem(id: "b_locked1", content: "正文", createdAt: 1761000000000,
+                             publishAt: nil, deletedAt: 1761700000000, daysLeft: 30,
+                             title: "标题", isFaceLocked: true)
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let roundTripped = try bearyDecoder().decode(TrashItem.self, from: encoder.encode(item))
+        XCTAssertTrue(roundTripped.isFaceLocked)
+        let old = try bearyDecoder().decode(TrashItem.self, from: Data("{\"id\":\"b_old2\"}".utf8))
+        XCTAssertFalse(old.isFaceLocked)
+        XCTAssertFalse(old.isVaulted)
+    }
 }
 
 final class BearyScopeTests: XCTestCase {

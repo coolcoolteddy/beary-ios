@@ -127,6 +127,39 @@ enum BearyDiaryLock {
         guard BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries) else { return nil }
         return dayEntries[index]
     }
+
+    /// 磁盘快照叠加当前隐私态：快照存的是旧副本，存下之后才上锁／进
+    /// 暗格的篇，旧副本的 faceLocked／archived 仍是 nil／0，首帧直接
+    /// 渲染就露内容。此处按 id 从本机日文件取当前标记叠回副本；只叠
+    /// 「已上锁／已进暗格」这一侧（fail-closed：快照已标的绝不摘，
+    /// 解锁／移出暗格等新鲜回包纠正）。同步读盘，调用方须在后台队列调。
+    static func overlayLocalPrivacyState(_ entries: [Entry], accountId: Int) -> [Entry] {
+        let ids = Set(entries.compactMap { entry -> String? in
+            guard let id = entry.id, !id.isEmpty else { return nil }
+            return id
+        })
+        guard !ids.isEmpty,
+              let local = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids)
+                ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: ids)
+        else { return entries }
+        var localById: [String: Entry] = [:]
+        for entry in local {
+            if let id = entry.id { localById[id] = entry }
+        }
+        return entries.map { entry in
+            guard let id = entry.id, let stored = localById[id] else { return entry }
+            var copy = entry
+            if stored.isFaceLocked {
+                copy.faceLocked = 1
+                copy.faceLockedAt = stored.faceLockedAt
+            }
+            if stored.isArchived {
+                copy.archived = 1
+                copy.archivedAt = stored.archivedAt
+            }
+            return copy
+        }
+    }
 }
 
 // MARK: - 重模糊遮罩

@@ -126,7 +126,25 @@ extension BearyAPI {
         var q: [String: String] = ["limit": "50"]
         if let before = before, !before.isEmpty { q["before"] = before }
         if let beforeId = beforeId, !beforeId.isEmpty { q["before_id"] = beforeId }
-        request("/beary/api/trash", query: q, completion: completion)
+        // 服务端 trash 行不带暗格／上锁遮罩标记：回包先叠本地桶标记
+        // 再交调用方，否则网络首拉／静默刷新把遮罩洗掉、内容裸奔。
+        request("/beary/api/trash", query: q) { (result: Result<TrashPage, APIError>) in
+            completion(result.map { page in
+                guard let accountId = self.authAccountId,
+                      let local = BearyTrashSyncStore.loadAll(accountId: accountId) else { return page }
+                var localById: [String: TrashItem] = [:]
+                for item in local { localById[item.id] = item }
+                var copy = page
+                copy.items = page.items.map { item in
+                    guard let stored = localById[item.id], stored.isVaulted || stored.isFaceLocked else { return item }
+                    var merged = item
+                    if stored.isVaulted { merged.isVaulted = true }
+                    if stored.isFaceLocked { merged.isFaceLocked = true }
+                    return merged
+                }
+                return copy
+            })
+        }
     }
 
     /// 彻底删除：DELETE /beary/api/trash/:id（不可恢复；过期或已变化返回 409）。

@@ -833,7 +833,7 @@ enum BearyTagCache {
     }
 
     static func visibleHead(_ entries: [Entry]) -> [Entry] {
-        // 暗格篇不进标签快照渲染（2026-12-09 暗格，旧快照同滤）。
+        // 暗格篇不进标签快照渲染（旧快照同滤；上锁篇留行走卡片遮罩）。
         return entries.filter { $0.id != nil && !$0.id!.isEmpty && $0.isPublic == true && !$0.isArchived }
     }
 
@@ -881,6 +881,13 @@ enum BearyTagCache {
                 let decoder = JSONDecoder()
                 decoder.keyDecodingStrategy = .convertFromSnakeCase
                 snap = try? decoder.decode(Snapshot.self, from: data)
+            }
+            // 旧快照是服务端副本：读盘时叠当前上锁／暗格态，首帧遮罩
+            // 就在、暗格篇被 visibleHead 滤掉（见 BearyDiaryLock）。
+            if var loaded = snap {
+                loaded.entries = BearyDiaryLock.overlayLocalPrivacyState(
+                    loaded.entries, accountId: BearyDiaryLock.currentAccountId)
+                snap = loaded
             }
             let result = capturedGeneration == generation(for: bucket) ? snap : nil
             DispatchQueue.main.async { completion(result) }

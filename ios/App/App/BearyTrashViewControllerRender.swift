@@ -211,7 +211,7 @@ extension BearyTrashViewController {
         // 行高 1.36、字符断行口径与原来一致。
         // 暗格遮罩（2026-12-09 暗格）：暗格篇不传图 keys——摘要已是占位，
         // 行内 GIF 覆盖层也不得把暗格图的首帧画出来。
-        let displayImageKeys: [String]? = trashValue.isVaulted ? [] : trashValue.imageKeys
+        let displayImageKeys: [String]? = (trashValue.isVaulted || trashValue.isFaceLocked) ? [] : trashValue.imageKeys
         let summaryStyle = NSMutableParagraphStyle()
         summaryStyle.lineHeightMultiple = 1.36
         summaryStyle.lineBreakMode = .byCharWrapping
@@ -464,6 +464,7 @@ extension BearyTrashViewController {
     /// 标题正文图都不显示；彻底删除确认框里的摘要同样走这里。
     func trashSummary(_ trashValue: TrashItem) -> String {
         if trashValue.isVaulted { return NSLocalizedString("vault.deleted_placeholder", comment: "") }
+        if trashValue.isFaceLocked { return NSLocalizedString("diary.locked.quote_placeholder", comment: "") }
         let title = (trashValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { return title }
         let body = (trashValue.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -490,6 +491,7 @@ extension BearyTrashViewController {
     /// 暗格篇的标题正文不得经读屏漏出去。
     func trashRowTitleBase(_ trashValue: TrashItem) -> String {
         if trashValue.isVaulted { return NSLocalizedString("vault.deleted_placeholder", comment: "") }
+        if trashValue.isFaceLocked { return NSLocalizedString("diary.locked.quote_placeholder", comment: "") }
         let title = sanitizedTrashLabelText(trashValue.title ?? "")
         if !title.isEmpty { return title }
         let body = sanitizedTrashLabelText(trashValue.content ?? "")

@@ -79,6 +79,13 @@ enum BearyProfileStatsCache {
                 snap = try? decoder.decode(Snapshot.self, from: data)
             }
             let valid = snap?.accountId == accountId && snap?.sessionGeneration == sessionGeneration
+            // 那年今日条目带正文直贴卡片：读盘时叠当前上锁／暗格态并
+            // 滤掉，存下之后才上锁／进暗格的篇首帧不露（统计数字不动）。
+            if valid, var loaded = snap {
+                loaded.thisDayEntries = BearyDiaryLock.overlayLocalPrivacyState(loaded.thisDayEntries, accountId: accountId)
+                    .filter { !$0.isArchived && !$0.isFaceLocked }
+                snap = loaded
+            }
             let result = (capturedGeneration == generation(for: bucket) && valid) ? snap : nil
             DispatchQueue.main.async { completion(result) }
         }

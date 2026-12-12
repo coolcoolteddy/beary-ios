@@ -106,7 +106,7 @@ extension BearyTrashViewController {
         // 恢复本身不设门（恢复回暗格，不露内容）。
         self.showToast(message: restoredMessage, actionTitle: NSLocalizedString("trash.restored.view_entry", comment: "")) { [weak self] in
             guard let self = self else { return }
-            if trashValue.isVaulted {
+            if trashValue.isVaulted || trashValue.isFaceLocked {
                 BearyDiaryVaultGate.requestAccess { [weak self] granted in
                     guard granted else { return }
                     self?.onOpenEntry?(identifier)
