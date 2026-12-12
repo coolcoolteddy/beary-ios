@@ -194,7 +194,9 @@ extension BearyDetailViewController {
     /// 加载键含看者 id，账号切换后同一篇要重拉。游客本地篇除外：评论是
     /// 服务端笔记，本地篇在服务端无此 id，不拉、不显回复条（免假空态）。
     func updateCommentsSection() {
-        guard isAuthor, !isGuestLocalEntry, let entryId = entry.id else {
+        // opt-A15：只留本机篇整区隐藏、不拉不发——评论是服务端笔记，
+        // 在只留本机篇下继续走服务端违该开关的隐私承诺（游客本地篇同理）。
+        guard isAuthor, !isGuestLocalEntry, !entry.isDeviceOnly, let entryId = entry.id else {
             commentsSectionStack.isHidden = true
             commentSectionDividerView.isHidden = true
             commentReplyBar.isHidden = true
@@ -217,8 +219,19 @@ extension BearyDetailViewController {
     }
 
     func loadComments(entryId: String) {
+        // opt-A16：带代次＋篇目＋看者复核回包（详情 retryFetchDetail 同口径），
+        // 换号或连点重试时旧回包后到不覆盖新结果。
+        commentsLoadSeq += 1
+        let seq = commentsLoadSeq
+        let viewerId = SessionManager.shared.currentUser?.id ?? -1
+        commentsLoading = true
+        renderComments()
         BearyAPI.shared.fetchDiaryNotes(entryId: entryId) { [weak self] result in
             guard let self = self else { return }
+            guard seq == self.commentsLoadSeq,
+                  self.entry.id == entryId,
+                  (SessionManager.shared.currentUser?.id ?? -1) == viewerId else { return }
+            self.commentsLoading = false
             switch result {
             case .success(let resp):
                 self.commentsLoadFailed = false
@@ -244,6 +257,7 @@ extension BearyDetailViewController {
         commentsListStack.isHidden = comments.isEmpty
         commentsEmptyLabel.isHidden = !comments.isEmpty || commentsLoadFailed
         commentsRetryButton.isHidden = !commentsLoadFailed
+        commentsRetryButton.isEnabled = !commentsLoading
     }
 
     @objc func commentsRetryTapped() {
@@ -327,6 +341,9 @@ extension BearyDetailViewController {
         deleteButton.tintColor = BearyColors.destructiveText
         deleteButton.accessibilityLabel = NSLocalizedString("detail.comments.delete", comment: "")
         deleteButton.tag = note.id
+        // opt-A14：乐观临时行（负 id）不给删除钮——服务端无此 id，删除必
+        // 失败插回、创建成功后评论复活；等真行替换后删除钮自然出现。
+        deleteButton.isHidden = note.id < 0
         deleteButton.addTarget(self, action: #selector(commentDeleteTapped(_:)), for: .touchUpInside)
         deleteButton.bearyAddPressFeedback()
         NSLayoutConstraint.activate([
@@ -346,6 +363,9 @@ extension BearyDetailViewController {
         let hasImage = commentPendingImage != nil
         let canSend = hasText || hasImage
         commentSendButton.isHidden = !canSend
+        // opt-A13：带图上传在途时发送钮禁用降透明，忙碌态可见、连点无效。
+        commentSendButton.isEnabled = !commentSending
+        commentSendButton.alpha = commentSending ? 0.4 : 1
         commentPlaceholderLabel.isHidden = hasText
         commentInputToBarTrailing?.isActive = !canSend
         commentInputToSendLeading?.isActive = canSend
@@ -404,7 +424,9 @@ extension BearyDetailViewController {
     /// 纯图评论（没写字只有图）也放行，content 发空串——须服务端放行
     /// content 为空＋image_key 有值的创建（见 createDiaryNote）。
     func sendComment() {
-        guard let entryId = entry.id else { return }
+        // opt-A13 在途守卫＋opt-A15 只留本机不发服务端（显隐已藏整区，
+        // 此处再守一道，防状态变化间隙漏发）。
+        guard !commentSending, !entry.isDeviceOnly, let entryId = entry.id else { return }
         let text = (commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let pendingImage = commentPendingImage
         guard !text.isEmpty || pendingImage != nil else { return }
@@ -416,13 +438,17 @@ extension BearyDetailViewController {
             BearyToast.show(in: view, message: NSLocalizedString("detail.comments.image_read_failed", comment: ""))
             return
         }
+        commentSending = true
+        updateCommentSendButton()
         BearyImageUploadAttempt.upload(full: full, thumbData: thumb) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                self.commentSending = false
                 switch result {
                 case .success(let ok):
                     self.postComment(entryId: entryId, text: text, imageKey: ok.key, localImage: image)
                 case .failure:
+                    self.updateCommentSendButton()
                     BearyToast.show(in: self.view, message: NSLocalizedString("detail.comments.image_upload_failed", comment: ""))
                 }
             }
@@ -437,13 +463,15 @@ extension BearyDetailViewController {
         updateCommentImagePreview()
         updateCommentSendButton()
         updateCommentInputHeight()
-        commentInputTextView.resignFirstResponder()
+        // polish-p2-16：发送不收键盘、保持焦点可连写（Threads 同款），
+        // 新行落下后滚到回复条上方可见（见下方 scrollCommentsToBottom）。
         // 乐观更新：先落行，失败回滚（与点赞同款口径）。
         commentTempId -= 1
         let temp = BearyAPI.DiaryNote(id: commentTempId, content: text, imageKey: imageKey, imageUrl: nil, thumbUrl: nil, createdAt: Int(Date().timeIntervalSince1970 * 1000))
         comments.append(temp)
         if let localImage { commentLocalImages[temp.id] = localImage }
         renderComments()
+        scrollCommentsToBottom()
         BearyAPI.shared.createDiaryNote(entryId: entryId, content: text, imageKey: imageKey) { [weak self] result in
             guard let self = self else { return }
             switch result {
@@ -474,6 +502,7 @@ extension BearyDetailViewController {
     }
 
     @objc func commentImageTapped() {
+        guard !commentSending else { return }
         var config = PHPickerConfiguration()
         config.selectionLimit = 1
         config.filter = .images
@@ -484,6 +513,7 @@ extension BearyDetailViewController {
     }
 
     @objc func commentImageRemoveTapped() {
+        guard !commentSending else { return }
         commentPendingImage = nil
         updateCommentImagePreview()
         updateCommentSendButton()
@@ -493,20 +523,76 @@ extension BearyDetailViewController {
         bearyFeedPerformRetry(sender)
     }
 
+    /// polish-p2-17：乐观删除保留（Li 定版），但给撤销 toast——误触红桶
+    /// 数秒内可恢复。删除立即发服务端；撤销时若删除已成功，按原文＋原图
+    /// key 重建（新 id、时间更新）；删除还在途只记意图、成功后重建；
+    /// 删除失败行已插回，撤销不重建防重复。
     @objc func commentDeleteTapped(_ sender: UIButton) {
         let noteId = sender.tag
-        guard let idx = comments.firstIndex(where: { $0.id == noteId }) else { return }
+        // opt-A14：乐观临时行不走删除（删除钮已藏，此处再守一道）。
+        guard noteId >= 0, let idx = comments.firstIndex(where: { $0.id == noteId }) else { return }
         let removed = comments[idx]
         comments.remove(at: idx)
         renderComments()
+        commentDeletesInFlight.insert(noteId)
+        BearyToast.show(in: view,
+                        message: NSLocalizedString("detail.comments.deleted", comment: ""),
+                        actionTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
+            guard let self = self else { return }
+            if self.commentDeletesInFlight.contains(noteId) {
+                self.commentUndoRequested.insert(noteId)
+            } else if !self.comments.contains(where: { $0.id == noteId }) {
+                self.restoreDeletedComment(removed, at: idx)
+            }
+        }
         BearyAPI.shared.deleteDiaryNote(noteId: noteId) { [weak self] result in
             guard let self = self else { return }
-            if case .failure = result {
-                self.comments.insert(removed, at: min(idx, self.comments.count))
-                self.renderComments()
+            self.commentDeletesInFlight.remove(noteId)
+            let undo = self.commentUndoRequested.remove(noteId) != nil
+            switch result {
+            case .success:
+                if undo { self.restoreDeletedComment(removed, at: idx) }
+            case .failure:
+                if !self.comments.contains(where: { $0.id == noteId }) {
+                    self.comments.insert(removed, at: min(idx, self.comments.count))
+                    self.renderComments()
+                }
+                if !undo {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+                }
+            }
+        }
+    }
+
+    /// 撤销删除：按原文＋原图 key 重建评论，成功后插回原位；失败 toast，
+    /// 原文还回输入条（与发送失败同口径，不覆盖正在写的新输入）。
+    private func restoreDeletedComment(_ removed: BearyAPI.DiaryNote, at idx: Int) {
+        guard let entryId = entry.id else { return }
+        BearyAPI.shared.createDiaryNote(entryId: entryId, content: removed.content, imageKey: removed.imageKey) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success(let resp):
+                if let note = resp.note {
+                    self.comments.insert(note, at: min(idx, self.comments.count))
+                    self.renderComments()
+                }
+            case .failure:
+                if (self.commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.commentInputTextView.text = removed.content
+                    self.updateCommentSendButton()
+                    self.updateCommentInputHeight()
+                }
                 BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
             }
         }
+    }
+
+    /// polish-p2-16：新评论落行后滚到底，最后一行露在回复条上方；
+    /// 减动效时直落终值不动画。
+    private func scrollCommentsToBottom() {
+        view.layoutIfNeeded()
+        let bottomOffset = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
+        scrollView.setContentOffset(CGPoint(x: 0, y: bottomOffset), animated: BearyMotion.animated(true))
     }
 
     // 回复条跟键盘走（编辑资料页同款口径：只算键盘与滚动区底边的实际遮挡）：

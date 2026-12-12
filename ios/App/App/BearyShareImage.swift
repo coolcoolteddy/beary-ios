@@ -46,6 +46,13 @@ private enum BearyShareImageMetrics {
     static let maxPhotos: Int = 9
     /// 离屏渲染倍率。
     static let renderScale: CGFloat = 3
+    /// 成图像素高上限（polish-p2-22）：长文＋9 图 3 倍渲染像素高可达数万、
+    /// 超系统单图纹理上限后渲染失败；超限时按比例降倍率保完整图，
+    /// 不截断、不只报保存失败。
+    static let maxPixelHeight: CGFloat = 16384
+    /// 缺图补下载等待上限（秒，opt-A17）：超时按现有缓存继续，
+    /// 不让一次卡死的下载堵死分享。
+    static let missingPhotoDownloadTimeout: TimeInterval = 15
     /// 开关行最小高（44pt 命中目标之上，留余量；暗格页同档）。
     static let rowMinHeight: CGFloat = 52
     /// 分享钮高（BearyButton primaryPill 同档）。
@@ -134,7 +141,11 @@ enum BearyShareImageRenderer {
         if gapBeforeLogo { totalHeight += BearyShareImageMetrics.bodyLogoGap }
 
         let format = UIGraphicsImageRendererFormat()
-        format.scale = BearyShareImageMetrics.renderScale
+        // polish-p2-22：像素高超上限时降倍率（宽高同比例，版式不变），
+        // 长图仍完整出图，只是倍率低于 3。
+        format.scale = totalHeight > 0
+            ? min(BearyShareImageMetrics.renderScale, BearyShareImageMetrics.maxPixelHeight / totalHeight)
+            : BearyShareImageMetrics.renderScale
         format.opaque = true
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: BearyShareImageMetrics.canvasWidth, height: totalHeight), format: format)
         return renderer.image { context in
@@ -249,6 +260,26 @@ enum BearyShareImageRenderer {
             }
         }
         return missing
+    }
+
+    /// 缺图的可下载 URL（与 missingPhotoCount 同口径过滤，opt-A17）：
+    /// 开关页点分享先按此清单自动补下载，补不齐才提示缺图分享；
+    /// 算不出 URL 的 key 不入清单（无从下载），仍计入缺图数警告。
+    static func missingPhotoURLs(for entry: Entry) -> [URL] {
+        let contentWidth = BearyShareImageMetrics.canvasWidth - BearyShareImageMetrics.horizontalMargin * 2
+        let keys = (entry.images ?? []).filter {
+            !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false
+        }
+        var urls: [URL] = []
+        for key in keys.prefix(BearyShareImageMetrics.maxPhotos) {
+            if BearySampleDiaries.bundledImage(forKey: key) != nil { continue }
+            guard let url = BearyImageURLs.imageURL(key: key, thumb: false) else { continue }
+            if BearyImageLoader.shared.cachedImageIncludingDisk(
+                url: url, downsampleToWidth: contentWidth * BearyShareImageMetrics.renderScale) == nil {
+                urls.append(url)
+            }
+        }
+        return urls
     }
 
     /// 照片取图：示例日记走 bundle 图，其余只取缓存里已有的（不走网络）；
@@ -496,18 +527,56 @@ final class BearyShareImageOptionsViewController: UIViewController {
         options.showLogo = sender.isOn
     }
 
-    /// 点「分享图片」：先关开关页，后台离屏渲染，好了走系统分享；
-    /// 渲染失败 toast（用现成图片保存失败文案，不新增 key）。
+    /// 点「分享图片」：缺图先自动补下载（opt-A17），补不齐才提示再点
+    /// 按缺图版分享；随后关开关页、后台离屏渲染，好了走系统分享。
+    /// 补下载与渲染期间给进度 toast（polish-p2-24），不让用户干等猜测；
+    /// 渲染失败 toast（用现成图片保存失败文案）。
     @objc private func shareTapped() {
         guard !isRendering else { return }
-        // 未缓存照片不进分享图：先提示缺几张，再点一次才按缺图版分享，
-        // 不许分享出去才发现少图。
-        let missing = BearyShareImageRenderer.missingPhotoCount(for: entry)
-        if missing > 0, !missingPhotosWarned {
-            missingPhotosWarned = true
-            BearyToast.show(in: view, message: String(format: NSLocalizedString("share_image.missing_photos_warning", comment: ""), missing))
+        let missingURLs = BearyShareImageRenderer.missingPhotoURLs(for: entry)
+        if !missingURLs.isEmpty, !missingPhotosWarned {
+            downloadMissingPhotos(missingURLs)
             return
         }
+        beginShareRender()
+    }
+
+    /// opt-A17：自动补下载缺图（带进度 toast＋分享钮禁用防重复点），
+    /// 全部回包或超时后复查：补齐直接分享，仍缺才警告、再点按缺图版分享。
+    private func downloadMissingPhotos(_ urls: [URL]) {
+        isRendering = true
+        shareButton.isEnabled = false
+        BearyToast.show(in: view, message: NSLocalizedString("share_image.generating", comment: ""))
+        var remaining = urls.count
+        var finished = false
+        let finish: () -> Void = { [weak self] in
+            guard let self = self, !finished else { return }
+            finished = true
+            self.isRendering = false
+            self.shareButton.isEnabled = true
+            let missing = BearyShareImageRenderer.missingPhotoCount(for: self.entry)
+            if missing > 0 {
+                self.missingPhotosWarned = true
+                BearyToast.show(in: self.view, message: String(format: NSLocalizedString("share_image.missing_photos_warning", comment: ""), missing))
+            } else {
+                self.beginShareRender()
+            }
+        }
+        // 单张下载被取消时加载器不回调（切号等），超时兜底防分享堵死。
+        DispatchQueue.main.asyncAfter(deadline: .now() + BearyShareImageMetrics.missingPhotoDownloadTimeout) {
+            finish()
+        }
+        for url in urls {
+            BearyImageLoader.shared.load(url: url) { _ in
+                DispatchQueue.main.async {
+                    remaining -= 1
+                    if remaining <= 0 { finish() }
+                }
+            }
+        }
+    }
+
+    private func beginShareRender() {
         isRendering = true
         shareButton.isEnabled = false
         let entry = self.entry
@@ -517,6 +586,11 @@ final class BearyShareImageOptionsViewController: UIViewController {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let detailVC = self.detailVC
         dismiss(animated: true) {
+            // polish-p2-24：渲染期间在详情页给进度 toast，完成弹系统分享
+            // 即撤（toast 自行到期，分享页盖在其上不冲突）。
+            if let detailVC = detailVC {
+                BearyToast.show(in: detailVC.view, message: NSLocalizedString("share_image.generating", comment: ""))
+            }
             DispatchQueue.global(qos: .userInitiated).async { [weak detailVC] in
                 let image = BearyShareImageRenderer.render(entry: entry, nickname: nickname, dateString: dateString, options: options, isDark: isDark)
                 DispatchQueue.main.async { [weak detailVC] in

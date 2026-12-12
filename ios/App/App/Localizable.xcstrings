@@ -454,4 +454,6 @@
 "vault.device_only.road_server":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Server"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"服务器"}}}},
 "vault.device_only.off.confirm":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Turn off and resume sync"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"关闭并恢复同步"}}}},
 "vault.device_only.off.message":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This diary will sync to your other devices again."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"关闭后，这篇日记会重新同步到其他设备。"}}}},
-"vault.device_only.off.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Turn off Keep on this device only?"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"关闭只留在这台手机？"}}}}},"version":"1.0"}
+"vault.device_only.off.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Turn off Keep on this device only?"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"关闭只留在这台手机？"}}}},
+"detail.comments.deleted":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Comment deleted"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"评论已删除"}}}},
+"share_image.generating":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Generating image…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在生成图片…"}}}}},"version":"1.0"}
