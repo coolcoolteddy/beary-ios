@@ -207,6 +207,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("force_update.required_title", comment: "")
         titleLabel.font = BearyDynamicType.smallActionFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 0
@@ -215,6 +216,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
         bodyLabel.text = message.isEmpty ? NSLocalizedString("force_update.too_old_body", comment: "") : message
         bodyLabel.font = BearyDynamicType.smallBodyFont()
+        bodyLabel.adjustsFontForContentSizeCategory = true
         bodyLabel.textColor = BearyColors.gray
         bodyLabel.textAlignment = .center
         bodyLabel.numberOfLines = 0
@@ -369,6 +371,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("force_update.new_version_title", comment: "")
         titleLabel.font = BearyDynamicType.smallActionFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.numberOfLines = 0
         view.addSubview(titleLabel)

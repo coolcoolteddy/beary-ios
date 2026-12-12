@@ -224,7 +224,8 @@ enum BearySystemSheet {
                 delegate.presentationControllerDidAttemptToDismiss?(pc)
                 return
             }
-            sheet.dismiss(animated: true)
+            // polish-p3-25：点外关闭走减动效门控（与 present 同口径）。
+            sheet.dismiss(animated: BearyMotion.animated(true))
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -381,7 +382,9 @@ final class BearySheetCardView: UIView {
         }
         stackView.addArrangedSubview(row)
         if let height {
-            row.heightAnchor.constraint(equalToConstant: height).isActive = true
+            // polish-p3-24：行高是最小高，长标题／大字号下行自适应长高
+            // （卡内 fillEqually 使各行同步等分）；正常标题行高不变。
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: height).isActive = true
         }
         rowCount += 1
     }
@@ -410,9 +413,14 @@ final class BearySheetCardView: UIView {
         label.font = BearyDynamicType.buttonFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = textColor
+        // polish-p3-24：长标题多行换行不尾截，上下留白撑行高。
+        label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
         button.addSubview(label)
         var constraints: [NSLayoutConstraint] = [
             label.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            label.topAnchor.constraint(greaterThanOrEqualTo: button.topAnchor, constant: BearySpace.sm),
+            label.bottomAnchor.constraint(lessThanOrEqualTo: button.bottomAnchor, constant: -BearySpace.sm),
         ]
         if let iconName = iconName, let iconImage = BearyIconImages.image(named: iconName, pointSize: 21) {
             let iconView = UIImageView(image: iconImage)

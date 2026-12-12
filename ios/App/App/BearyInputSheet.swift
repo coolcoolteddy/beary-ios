@@ -104,6 +104,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
         messageLabel.text = sheetMessage
         messageLabel.font = BearyDynamicType.smallBodyFont()
+        messageLabel.adjustsFontForContentSizeCategory = true
         messageLabel.textColor = BearyColors.gray
         messageLabel.numberOfLines = 0
         scrollContentView.addSubview(messageLabel)

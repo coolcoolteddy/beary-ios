@@ -149,6 +149,8 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             changeAction: #selector(nameChanged))
         nameField.backgroundColor = BearyColors.surface2
         nameField.layer.cornerRadius = BearyCorners.single
+        // polish-p4-6：输入框绑读屏标签（占位文案同款 key）。
+        nameField.accessibilityLabel = NSLocalizedString("books.name_placeholder", comment: "")
         nameField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: BearySpace.lg, height: 0))
         nameField.leftViewMode = .always
         nameField.rightView = UIView(frame: CGRect(x: 0, y: 0, width: BearySpace.lg, height: 0))
@@ -188,7 +190,8 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: BearySpace.xl),
             stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -BearySpace.xl),
             stackView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -BearySpace.xl * 2),
-            nameField.heightAnchor.constraint(equalToConstant: 50),
+            // polish-p4-6：格高是最小高，大字号下随字长高不裁字。
+            nameField.heightAnchor.constraint(greaterThanOrEqualToConstant: 50),
             saveButton.heightAnchor.constraint(equalToConstant: BearyButtonStyle.primaryPill(.ink).height),
         ])
         collectionViewHeightConstraint = collectionView.heightAnchor.constraint(equalToConstant: 0)
@@ -207,9 +210,12 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         let lineSpacing = layout.minimumLineSpacing
         let itemWidth = (width - interitemSpacing * (columns - 1)) / columns
         guard itemWidth > 0 else { return }
-        layout.itemSize = CGSize(width: itemWidth, height: itemWidth + BearySpace.xxl)
+        // polish-p4-6：标题行高随字号（正常档仍为 xxl，视觉不变；
+        // 大字号下按 caption 行高＋xs 撑开，主题名不裁）。
+        let titleRowHeight = max(BearySpace.xxl, ceil(BearyDynamicType.captionFont().lineHeight) + BearySpace.xs)
+        layout.itemSize = CGSize(width: itemWidth, height: itemWidth + titleRowHeight)
         let rows = ceil(CGFloat(coverChoices.count) / columns)
-        let height = rows * (itemWidth + BearySpace.xxl) + lineSpacing * (rows - 1)
+        let height = rows * (itemWidth + titleRowHeight) + lineSpacing * (rows - 1)
         if collectionViewHeightConstraint?.constant != height {
             collectionViewHeightConstraint?.constant = height
         }
@@ -222,6 +228,10 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     private func updateSaveEnabled() {
         let trimmed = (nameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         saveButton.isEnabled = !trimmed.isEmpty
+        // polish-p4-6：保存禁用时读屏说明原因（复用占位 key，不新增文案）。
+        saveButton.accessibilityHint = saveButton.isEnabled
+            ? nil
+            : NSLocalizedString("books.name_placeholder", comment: "")
     }
 
     @objc private func didTapSave() {

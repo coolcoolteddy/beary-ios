@@ -843,9 +843,19 @@ final class BearyPlusPageViewController: UIViewController {
         return buttonValue
     }()
 
-    private let privacyTermsSeparator = BearySettingsUI.makeLegalSeparator()
+    private let privacyTermsSeparator: UILabel = {
+        let separator = BearySettingsUI.makeLegalSeparator()
+        // polish-p3-16：分隔点是装饰，不单独读屏停靠。
+        separator.isAccessibilityElement = false
+        return separator
+    }()
 
-    private let termsRestoreSeparator = BearySettingsUI.makeLegalSeparator()
+    private let termsRestoreSeparator: UILabel = {
+        let separator = BearySettingsUI.makeLegalSeparator()
+        // polish-p3-16：分隔点是装饰，不单独读屏停靠。
+        separator.isAccessibilityElement = false
+        return separator
+    }()
 
     /// 页底法律链接行（2026-11-27 1.0 审核合规）：小字灰链，三段各自可点；
     /// 使用条款→苹果标准 EULA（外跳 Safari），隐私政策→设置页同款原生法律页。
@@ -892,11 +902,20 @@ final class BearyPlusPageViewController: UIViewController {
             renewNoteLabel.trailingAnchor.constraint(lessThanOrEqualTo: foot.trailingAnchor, constant: -pageMargin),
             legalLinksRow.topAnchor.constraint(equalTo: renewNoteLabel.bottomAnchor, constant: BearySpace.sm),
             legalLinksRow.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
+            // polish-p3-16：法律行加左右界，大字号／长语言不溢出页边；
+            // 三钮标题允许多行换行（见 buildFoot 末尾统一设置）。
+            legalLinksRow.leadingAnchor.constraint(greaterThanOrEqualTo: foot.leadingAnchor, constant: pageMargin),
+            legalLinksRow.trailingAnchor.constraint(lessThanOrEqualTo: foot.trailingAnchor, constant: -pageMargin),
             legalLinksRow.bottomAnchor.constraint(equalTo: foot.bottomAnchor, constant: -30),
             legalPrivacyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             legalTermsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             restoreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
+        for button in [legalPrivacyButton, legalTermsButton, restoreButton] {
+            button.titleLabel?.numberOfLines = 0
+            button.titleLabel?.lineBreakMode = .byWordWrapping
+            button.titleLabel?.textAlignment = .center
+        }
         contentStack.addArrangedSubview(foot)
     }
 

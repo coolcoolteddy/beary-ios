@@ -525,6 +525,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
                 onUploadCustomGIF?()
             } else {
                 onPickCustomGIF?(customGifKeys[indexPath.item - 1])
+                if mode == .composer { announceInserted(name: nil) }
             }
             return
         }
@@ -540,16 +541,30 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         BearyEmoteRecentStore.record(pickedKey)
         if mode == .reply && playsPickSound { BearySoundPlayer.play(.emoteChirp) }
         onPick?(pickedKey)
+        if mode == .composer { announceInserted(name: BearyText.moodNames[pickedKey] ?? pickedKey) }
     }
 
-    /// 自定义组 GIF 可见才播、不可见即停（与心情选择器同口径）；内置 cell
-    /// 自带播放逻辑，不经这里。
+    /// polish-p2-27：composer 连插不收起，插入后给触感＋读屏播报，
+    /// 不另加可见勾选／计数（可见样式待预览）。name 为 nil 时只报已插入。
+    private func announceInserted(name: String?) {
+        UISelectionFeedbackGenerator().selectionChanged()
+        let message = name.map {
+            String(format: NSLocalizedString("emote_picker.inserted_accessibility_announcement_format", comment: ""), $0)
+        } ?? NSLocalizedString("emote_picker.inserted_accessibility_announcement", comment: "")
+        UIAccessibility.post(notification: .announcement, argument: message)
+    }
+
+    /// polish-p2-28：网格只播可见格——自定义组 GIF 与内置表情同口径，
+    /// willDisplay 起播、didEndDisplaying 停播（此前内置格滚出仍在播，
+    /// 只靠 prepareForReuse／离窗停）。胶囊条静态化是可见动效变化，待预览。
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? BearyMoodPickerCell)?.setPlaying(true)
+        (cell as? BearyEmotePickerSheetCell)?.setPlaying(true)
     }
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? BearyMoodPickerCell)?.setPlaying(false)
+        (cell as? BearyEmotePickerSheetCell)?.setPlaying(false)
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -625,6 +640,11 @@ final class BearyEmotePickerSheetCell: UICollectionViewCell {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// polish-p2-28：可见才播（willDisplay／didEndDisplaying 调用）。
+    func setPlaying(_ playing: Bool) {
+        if playing { emoteView?.play() } else { emoteView?.stop() }
     }
 
     override func prepareForReuse() {

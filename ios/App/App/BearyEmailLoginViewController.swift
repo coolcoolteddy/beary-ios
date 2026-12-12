@@ -56,7 +56,7 @@ final class BearyEmailLoginViewController: UIViewController {
     /// E3：贴底主按钮的底部约束（预览 v3 底 44；键盘弹出时再上抬遮挡高度，收起时回 −44）。
     private var actionButtonBottomConstraint: NSLayoutConstraint?
     private let changeEmailButton = BearyHit44Button()
-    private let passwordToggleButton = UIButton()
+    private let passwordToggleButton = BearyHit44Button()
     /// E3：栈底空白块（54 按钮＋44 底隙＋16 呼吸＝114），防小字行滚到固定按钮底下被盖住。
     private let bottomSpacerView = UIView()
 
@@ -255,6 +255,8 @@ final class BearyEmailLoginViewController: UIViewController {
         resendButton.setTitleColor(BearyColors.blue, for: .normal)
         resendButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         resendButton.addTarget(self, action: #selector(resendButtonTapped), for: .touchUpInside)
+        // polish-p3-9：命中补 44（字号视觉不变，行高随之）。
+        resendButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         codeStatusRow.addArrangedSubview(resendButton)
         // 状态文字占满剩余宽，重发钮贴右。
         codeStatusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -301,12 +303,14 @@ final class BearyEmailLoginViewController: UIViewController {
         changeEmailButton.setTitleColor(BearyColors.gray, for: .normal)
         changeEmailButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         changeEmailButton.addTarget(self, action: #selector(changeEmailTapped), for: .touchUpInside)
+        changeEmailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         contentStack.addArrangedSubview(changeEmailButton)
 
         passwordToggleButton.translatesAutoresizingMaskIntoConstraints = false
         passwordToggleButton.setTitleColor(BearyColors.gray, for: .normal)
         passwordToggleButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         passwordToggleButton.addTarget(self, action: #selector(passwordToggleTapped), for: .touchUpInside)
+        passwordToggleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         contentStack.addArrangedSubview(passwordToggleButton)
 
         // E3：栈底留 114pt 空白，防小字行滚到固定按钮底下被盖住。
