@@ -167,6 +167,12 @@ final class BearyLANRoutingTests: XCTestCase {
         XCTAssertTrue(BearyEntrySyncStore.isArchiveComplete(accountId: kickAccountId))
         XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: kickAccountId)?.count, 0)
         XCTAssertNotNil(BearyEntrySync.shared.lastCombinedSyncDate())
+        // 上次局域网同步时间随轮次收尾落盘（流程断点 10-7：写函数
+        // 此前无生产调用，局域网页恒显「尚未同步」）。
+        let statusStore = BearyLANSyncStatusStore()
+        XCTAssertNotNil(statusStore.lastSyncDate(accountId: kickAccountId, peerDeviceId: "server-peer"))
+        XCTAssertNotNil(statusStore.lastLANSyncDate(accountId: kickAccountId))
+        statusStore.clear(accountId: kickAccountId, peerDeviceId: "server-peer")
     }
 
     // MARK: LAN epoch + first-sync persistence

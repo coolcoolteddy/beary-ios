@@ -122,6 +122,20 @@ extension BearyEntrySync {
         } else {
             state = .usingLocal
         }
+        // 上次局域网同步时间（流程断点 10-7）：状态存储的写函数此前无
+        // 生产调用，局域网页恒显「尚未同步」。只认 syncing→synced/failed
+        // 的跳变（一轮真跑完的收尾）；去重没跑的 kick 再 publish 出
+        // synced 不刷新时间，不把没跑的轮次记成刚同步过。
+        if lastCombinedSyncState == .syncing,
+           roadKind(for: accountId) == .lan,
+           let peerId = lanPeerIdByAccount[accountId] {
+            let store = BearyLANSyncStatusStore()
+            if state == .synced {
+                store.noteSyncCompleted(accountId: accountId, peerDeviceId: peerId)
+            } else if state == .failed {
+                store.noteSyncFailed(accountId: accountId, peerDeviceId: peerId)
+            }
+        }
         lastCombinedSyncState = state
         // LAN piece 2: a manual round finished — complete its background
         // task (success = synced). Only when the state leaves .syncing.

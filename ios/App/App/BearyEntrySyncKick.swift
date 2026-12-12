@@ -115,6 +115,12 @@ extension BearyEntrySync {
             self.roadKindLock.lock()
             self.roadKindByAccount[userId] = road.kind
             self.roadKindLock.unlock()
+            // 本轮走 LAN 时捕获对端 id：收尾记上次同步时间要用，
+            // 那时对端可能已断开（流程断点 10-7）。
+            if road.kind == .lan,
+               let peerId = (road.transport as? BearyLANSync)?.connectedPeerDeviceId {
+                self.lanPeerIdByAccount[userId] = peerId
+            }
             // 游客只有局域网一路：没连上配对对端就不跑，绝不 fallback 到云
             // （无会话的云请求只会 401）。路在每轮开头定死，之后对端断开
             // 也只会让 LAN 拉取失败，不会中途切到云。
