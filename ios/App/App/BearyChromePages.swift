@@ -208,7 +208,7 @@ extension BearyChromeViewController {
 
     func showPage(_ page: ContainerPage) {
         // 本地免登（2026-12-07 Li 定）：时间线／我页不对未登录设门，直接进页；
-        // 我页未登录时由页内登录脚（showLoginRequired）给出去登录的入口。
+        // 我页未登录不设墙：游客读本地 -1 桶语料（回顾模块照常）。
         if page == currentPage {
             // 再点当前 tab（Li 新口径，覆盖旧“回顶再刷新”无条件一起做）：
             // 不在顶部只回顶，已在顶部（offset 在顶部容差内）才触发该页已有刷新入口；
@@ -717,7 +717,10 @@ extension BearyChromeViewController {
             vc = BearyProfileViewController(ownProfileViewerUserIdValue: SessionManager.shared.currentUser?.id)
             profileGated = false
         } else {
-            vc = BearyProfileViewController(ownProfileViewerUserIdValue: nil)
+            // 回顾页去登录墙：游客按本地 -1 桶建页，语料只读本地（见
+            // scheduleModulesRefresh 游客分支，不发网络）。profileGated
+            // 保持 true：登录翻转重建口径不变。
+            vc = BearyProfileViewController(ownProfileViewerUserIdValue: BearySampleDiaries.guestAccountId)
             profileGated = true
         }
         profileBuiltForUserId = SessionManager.shared.currentUser?.id

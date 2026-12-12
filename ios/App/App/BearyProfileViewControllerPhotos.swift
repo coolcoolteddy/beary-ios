@@ -167,7 +167,7 @@ extension BearyProfileViewController {
     @objc func morePhotosButtonTapped() {
         guard presentedViewController == nil else { return }
         let photosVC = BearyProfilePhotosViewController(
-            authorIdValue: viewerUserIdValue,
+            authorIdValue: isGuestProfile ? nil : viewerUserIdValue,
             isOwnProfileValue: isOwnProfile,
             initialEntries: BearyProfileViewController.sortedDisplayableDiaryEntries(from: photoWallSourceEntries, isOwnProfile: isOwnProfile, isMutualFriend: isMutualFriend),
             diaryHasMoreValue: !modulesCorpusComplete,
@@ -307,37 +307,10 @@ extension BearyProfileViewController {
 
     /// 加载三件套·底部脚部：加载中 3 个跳动小圆点（0.45s 错峰 0.15s）。
 
-    /// 未登录引导态：走统一 BearyStateView（无图标行，标题 + 动作钮），装进
-    /// 模块层（原 tableFooterView 版改装进 moduleContentView，登录交给
-    /// “去登录”按钮 loginButtonTapped → onRequireLogin）。
-    func showLoginRequired() {
-        let container = UIView()
-        let stateView = BearyStateView()
-        stateView.translatesAutoresizingMaskIntoConstraints = false
-        stateView.configure(kind: .login, title: BearyRepeatedCopy.loginRequired, subtitle: nil, iconName: nil, actionTitle: NSLocalizedString("common.login_action", comment: ""), onAction: { [weak self] in
-            self?.loginButtonTapped()
-        })
-        container.addSubview(stateView)
-        NSLayoutConstraint.activate([
-            stateView.topAnchor.constraint(equalTo: container.topAnchor, constant: 40),
-            stateView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
-            stateView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
-        ])
-        let width = headerWidthValue > 0 ? headerWidthValue : view.bounds.width
-        container.frame = CGRect(x: 0, y: 0, width: width, height: 320)
-        moduleContentView.subviews.forEach { $0.removeFromSuperview() }
-        moduleContentView.addSubview(container)
-        moduleContentView.frame = CGRect(x: 0, y: 0, width: width, height: 320)
-        moduleScrollView.contentSize = CGSize(width: width, height: 320)
-    }
-
-
     /// 自定义下拉指示器跟随（消息页同款）：手指行程 ×0.48 阻尼、上限 116。
 
 
-    @objc func loginButtonTapped() {
-        onRequireLogin?()
-    }
+
 
 
 }

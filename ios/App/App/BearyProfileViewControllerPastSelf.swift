@@ -14,7 +14,7 @@ extension BearyProfileViewController {
     // 可见性每渲染重算（见 PastSelfVisibility），回收站恢复后串自动重现。
 
     func pastSelfStore() -> PastSelfStore? {
-        guard let userId = viewerUserIdValue ?? SessionManager.shared.currentUser?.id else { return nil }
+        guard let userId = viewerUserIdValue ?? SessionManager.shared.currentUser?.id, userId > 0 else { return nil }
         return PastSelfStore(userId: userId)
     }
 

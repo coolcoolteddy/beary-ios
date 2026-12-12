@@ -89,7 +89,7 @@ class BearyProfileViewController: UIViewController {
 
     let viewerUserIdValue: Int?
 
-    /// 打开「我的」页：viewer 为 nil（未登录）时不拉数据、直接走 onRequireLogin。
+    /// 打开「我的」页：viewer 为账号 id，或游客本地桶 -1（只读本地语料）。
     init(ownProfileViewerUserIdValue: Int?) {
         self.viewerUserIdValue = ownProfileViewerUserIdValue
         super.init(nibName: nil, bundle: nil)
@@ -111,6 +111,11 @@ class BearyProfileViewController: UIViewController {
     /// 不画卡——半截语料的空白是假空白，会撒谎；部分态（缓存快照 / 游标缺失）
     /// 时照常画已有语料，但重试行明示未完整，不冒充全量聚合。
     var modulesCorpus: [Entry] = []
+    /// 语料两源：服务端 author 分页与本地桶（登录账号桶／游客 -1 桶）。
+    /// modulesCorpus 恒为两源按 id 并集（mergeModulesCorpus），本地独有／
+    /// 只留本机篇由此进全部模块；任一源更新即重并集。
+    var modulesServerCorpus: [Entry] = []
+    var modulesLocalCorpus: [Entry] = []
     var modulesCorpusComplete = false
     /// 新一轮 06：当前展示的语料是“未完整”的——本地缓存快照（未被网络核对）
     /// 或游标缺失截断的已加载部分。renderModules 遇此旗时照常画已有语料
@@ -156,6 +161,9 @@ class BearyProfileViewController: UIViewController {
     var thisDayExpandCollapsedTitle = ""
     /// 本页只显本人模块：他人主页已删（审计 #4），恒为本人。
     var isOwnProfile: Bool { true }
+
+    /// 游客态：viewer 为本地 -1 桶。语料只读本地、不拉身份／服务端分页。
+    var isGuestProfile: Bool { viewerUserIdValue == BearySampleDiaries.guestAccountId }
 
     // MARK: - 身份顶栏（2026-12-10 Li 定加回，紧凑版）
 
@@ -890,16 +898,12 @@ class BearyProfileViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleImageLayoutChanged), name: BearyImageLayout.didChangeNotification, object: nil)
         // 开发者模式变化：日期 / 假日记 / 速切 / 预览 / 字号（见 handleDevModeChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
-        guard viewerUserIdValue != nil else {
-            // 未登录：不拉任何本人数据、不直接弹登录，登录交给引导态
-            // “去登录”按钮（loginButtonTapped → onRequireLogin）。
-            showLoginRequired()
-            return
-        }
+        // 回顾页去登录墙：游客（viewer=-1）照常建模块，语料只读本地桶；
+        // 统计快照桶与身份拉取各自对游客返回（bucket nil／viewer 非正）。
         // r17-C7：冷开先显上次的统计数字（语料未到齐前的快照首屏）。
         loadStatsSnapshot()
         scheduleModulesRefresh()
-        // 2026-12-10：身份顶栏加回——viewer 有值才拉本人资料。
+        // 2026-12-10：身份顶栏加回——viewer 为正才拉本人资料。
         loadIdentityProfile()
     }
 
