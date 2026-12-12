@@ -98,6 +98,19 @@ extension BearyEntryImageViewerViewController {
             imageView.image = cached
             displayedImageKey = key
         }
+        // 媒体迁移片6：未同步显模糊占位，不转圈、不亮重试
+        // （屏上已有缩略图时照常显缩略图，不盖占位）。
+        if imageView.image == nil, BearyImageLoader.shared.isUnsyncedLocalImage(url: url) {
+            loadingKey = nil
+            isFailed = false
+            retryButton.isHidden = true
+            imageView.bearyShowUnsyncedBlurPlaceholder()
+            updateLoadingSpinner()
+            placeholderView.isHidden = false
+            updateViewEntryAvailability()
+            return
+        }
+        imageView.bearyHideUnsyncedBlurPlaceholder()
         BearyImageLoader.shared.load(url: url, downsampleToWidth: pageWidth * UIScreen.main.scale) { [weak self] img in
             guard let self = self else { return }
             if self.loadingKey != key || generation != self.imageLoadGeneration {

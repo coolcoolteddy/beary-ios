@@ -414,7 +414,7 @@ extension BearyComposerViewController {
                                                         return
                                                     }
                                                     item.localFile = saved
-                                                    // 原图落点（见 applyOriginalData）：≤5MB 才存 .orig、保持方式未定；
+                                                    // 原图落点（见 applyOriginalData）：不限大小存 .orig、保持方式未定；
                                                     // 超限打标回落；格式不限（截图等任何格式都可原图）。
                                                     if let fetchedData = fetchedData {
                                                         self.applyOriginalData(fetchedData, for: item, stillName: saved, completion: finishPrep)
@@ -556,7 +556,7 @@ extension BearyComposerViewController {
                                         return
                                     }
                                     item.localFile = saved
-                                    // 原图落点（见 applyOriginalData）：≤5MB 才存 .orig、保持方式未定；
+                                    // 原图落点（见 applyOriginalData）：不限大小存 .orig、保持方式未定；
                                     // 超限打标回落；格式不限（截图等任何格式都可原图）。
                                     if let fetchedData = fetchedData {
                                         self.applyOriginalData(fetchedData, for: item, stillName: saved, completion: finishPrep)
@@ -926,8 +926,7 @@ extension BearyComposerViewController {
 
     /// 原图起传：读 .orig、剥 GPS、按实测格式发；任一步失败 → 回落压缩并提示，
     /// 绝不发带 GPS 或格式不明的原图。可发格式见
-    /// BearyImagePrep.originalUploadMimeTypes（与服务端 allowlist 同口径）；
-    /// DNG（ProRAW，2026-12-11 Li 定做）走分片上传（见本函数内 DNG 分支），
+    /// BearyImagePrep.originalUploadMimeTypes（含 DNG）；
     /// 其余 RAW（TIFF/CR2/NEF/ARW）mimeType 认不出，仍回落压缩并提示。
     /// 读盘／剥 GPS／缩略图／base64 全走 imagePrepQueue（见 uploadPrepared），
     /// 主线程只读预览图、置上传态、发令牌；令牌先发（与压缩路 startUpload
@@ -995,99 +994,17 @@ extension BearyComposerViewController {
                 fallBackToCompressed()
                 return
             }
-            // DNG 分片路（2026-12-11 ProRAW/DNG 支持）：剥完 GPS 的 DNG
-            // 写 tmp 文件 → BearyImageChunkedUpload.upload 分片上传
-            // （init→顺序传片→complete；init 带缩略图，complete 可选
-            // liveVideoData）。成功走与 uploadPrepared 同款收尾：
-            // markUploaded、记 liveVideoKey、删本地 .orig 与 mov、存草稿；
-            // 失败只亮重试态（点图重试再起传）。其余格式一字不动。
-            if mimeType == "image/dng" {
-                let uploadGeneration = token.generation
-                let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("beary-dng-\(UUID().uuidString)")
-                do {
-                    try strippedData.write(to: tempURL, options: .atomic)
-                } catch {
-                    fallBackToCompressed()
-                    return
-                }
-                BearyImageChunkedUpload.upload(
-                    fileURL: tempURL, width: pixelSize.width, height: pixelSize.height,
-                    fileSize: strippedData.count, thumbData: thumb, liveVideoData: liveVideoData,
-                    progress: { [weak self, weak item] sent, expected in
-                        guard let self = self, let item = item else { return }
-                        self.updateUploadProgress(for: item, generation: uploadGeneration, sent: sent, expected: expected)
-                    },
-                    onTask: { [weak self, weak item] task in
-                        guard let self = self, let item = item else { return }
-                        self.uploadStateLock.lock()
-                        item.uploadTask = task
-                        self.uploadStateLock.unlock()
-                    },
-                    isCancelled: { [weak self, weak item] in
-                        guard let self = self, let item = item else { return true }
-                        self.uploadStateLock.lock()
-                        defer { self.uploadStateLock.unlock() }
-                        return uploadGeneration != item.uploadGeneration
-                    },
-                    completion: { [weak self, weak item] result in
-                        try? FileManager.default.removeItem(at: tempURL)
-                        guard let self = self, let item = item else { return }
-                        var stillThere = false
-                        for existing in self.imageItems {
-                            if existing === item {
-                                stillThere = true
-                            }
-                        }
-                        if !stillThere || uploadGeneration != self.lockedUploadGeneration(of: item) {
-                            return
-                        }
-                        self.lockedClearUploadTask(of: item)
-                        switch result {
-                        case .success(let uploaded):
-                            // 回包校验已在 BearyImageChunkedUpload 内完成：
-                            // key 缺失走 .failure（见该文件），到这里 key 在。
-                            guard let key = uploaded.key, !key.isEmpty else {
-                                self.markFailed(item)
-                                self.saveDraftNow()
-                                self.updatePublishState()
-                                return
-                            }
-                            self.markUploaded(item, key: key)
-                            item.liveVideoKey = uploaded.liveKey
-                            item.liveVideoData = nil
-                            if let videoFile = item.liveVideoFile {
-                                item.liveVideoFile = nil
-                                BearyDraftImageStore.deleteVideo(videoFile)
-                            }
-                            if let originalFile = item.originalFile {
-                                item.originalFile = nil
-                                BearyDraftImageStore.deleteOriginal(originalFile)
-                            }
-                            item.imageView.image = previewImage
-                            self.scheduleDraftSave()
-                            self.updatePublishState()
-                        case .failure(let error):
-                            if case .cancelled = error { return }
-                            self.markFailed(item)
-                            self.saveDraftNow()
-                            self.updatePublishState()
-                        }
-                    })
-                return
-            }
-            // uploadPrepared 内做 base64（最大 5MB 原图 + 10MB 实况视频），
+            // DNG 与其余原图同路：本地／transport，不再走服务器分片（片5）。
+            // uploadPrepared 内做 base64（原图不限大小＋实况视频），
             // 与压缩路同款走 imagePrepQueue，不占主线程；令牌校验在内。
             self.uploadPrepared(for: item, token: token, full: (data: strippedData, w: pixelSize.width, h: pixelSize.height), thumbData: thumb, image: previewImage, liveVideoData: liveVideoData, mimeType: mimeType)
         }
     }
 
-    /// 流式读原图资源（实况视频同款提前截断）：边收边写临时文件、只记字节数，
-    /// 整段原图不常驻内存；累计超 maxOriginalBytes 立即取消请求。
-    /// DNG 不限大小（2026-12-11 Li 定取消 5MB 上限；ProRAW 走分片上传）：
-    /// 实况照片的 .photo 资源是 com.adobe.raw-image 时不截断；
-    /// 其余格式仍按旧口径超限截断。
-    /// completion 在后台线程回调 (data, oversize)：超限时 data 为 nil、
-    /// oversize 为 true；取不到/读失败时 data 为 nil、oversize 为 false。
+    /// 流式读原图资源：边收边写临时文件，整段原图不常驻内存。
+    /// 原图不限大小（媒体迁移片5：5MB 门拆除，含 DNG）——任何格式
+    /// 都不截断。completion 在后台线程回调 (data, oversize)：oversize
+    /// 恒为 false（保留签名兼容旧调用方）；取不到/读失败 data 为 nil。
     /// 临时文件只活到本次读取结束，各出口都删。
     func fetchOriginalResourceData(_ resource: PHAssetResource, completion: @escaping (Data?, Bool) -> Void) {
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("beary-original-\(UUID().uuidString)")
@@ -1096,27 +1013,15 @@ extension BearyComposerViewController {
             completion(nil, false)
             return
         }
-        var totalBytes = 0
-        var overLimit = false
-        var requestID: PHAssetResourceDataRequestID = 0
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        // DNG 不限大小：资源是 RAW 时不截断（见本函数头）。
-        let isRAW = UTType(resource.uniformTypeIdentifier)?.conforms(to: .rawImage) ?? false
-        requestID = PHAssetResourceManager.default().requestData(for: resource, options: options, dataReceivedHandler: { chunk in
-            guard !overLimit else { return }
+        PHAssetResourceManager.default().requestData(for: resource, options: options, dataReceivedHandler: { chunk in
             handle.write(chunk)
-            totalBytes += chunk.count
-            if !isRAW, totalBytes > Self.maxOriginalBytes {
-                overLimit = true
-                try? FileManager.default.removeItem(at: tempURL)
-                PHAssetResourceManager.default().cancelDataRequest(requestID)
-            }
         }, completionHandler: { _ in
             try? handle.close()
-            let data: Data? = overLimit ? nil : try? Data(contentsOf: tempURL)
+            let data = try? Data(contentsOf: tempURL)
             try? FileManager.default.removeItem(at: tempURL)
-            completion(data, overLimit)
+            completion(data, false)
         })
     }
 
@@ -1126,8 +1031,8 @@ extension BearyComposerViewController {
     /// 回空、每张静图都被静默定为压缩，确认弹窗永不出现（2026-11-14 132 真机；
     /// 实况不受影响，它的原图来自已加载的 PHLivePhoto 对象）。
     /// itemProvider 的 loadFileRepresentation 不需相册权限即可取回原图文件；
-    /// 取首个注册的图片类型标识（原格式在前），超 5MB 按超限回、其余取不到
-    /// 按取不到回，与旧接口同一 completion 语义（data, oversize）。
+    /// 取首个注册的图片类型标识（原格式在前）；原图不限大小（片5），
+    /// oversize 恒为 false，取不到按取不到回。
     func fetchOriginalFile(provider: NSItemProvider, completion: @escaping (Data?, Bool) -> Void) {
         // 注册类型里第一个图片类型即原格式（heic/jpeg/png…）；通用 public.image
         // 在后，只在没有更具体的标识时才用它（此时系统可能转码，mime 判定兜底）。
@@ -1143,20 +1048,12 @@ extension BearyComposerViewController {
             completion(nil, false)
             return
         }
-        // DNG 不限大小（2026-12-11 Li 定取消 5MB 上限；ProRAW 走分片上传）：
-        // 类型标识是 RAW 时不按超限回；其余格式仍按旧口径超 5MB 回超限。
-        let isRAW = UTType(typeIdentifier)?.conforms(to: .rawImage) ?? false
         provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, error in
             guard let url = url, error == nil else {
                 completion(nil, false)
                 return
             }
-            // 临时文件只在本次回调内有效：先判大小、再读字节。
-            if !isRAW, let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
-               size.intValue > Self.maxOriginalBytes {
-                completion(nil, true)
-                return
-            }
+            // 临时文件只在本次回调内有效：直接读字节（不限大小）。
             completion(try? Data(contentsOf: url), false)
         }
     }
@@ -1171,14 +1068,11 @@ extension BearyComposerViewController {
         fetchOriginalResourceData(resource, completion: completion)
     }
 
-    /// 原图落点判定（Li 2026-11-12 定：原图只放 5MB 以内；2026-12-11 Li 定
-    /// 取消 5MB 上限：DNG（ProRAW）不限大小、走分片上传，其余格式仍走
-    /// 5MB 单发上限；2026-11-18 Li 定：截图也要原图——格式门槛去掉，
-    /// 任何格式都可存 .orig、进待确认集；
-    /// 原图是否真能发由起传时按实测格式与服务端口径再判（见 startOriginalUpload），
-    /// 发不出时按现有路回落压缩并提示。超限（>5MB）在取原图时已提前截断，
-    /// 不进这里（见 fetchOriginalResourceData）。orig 落盘失败 → 按压缩计，不卡住。
-    /// .orig 写盘（最大 5MB）走 imagePrepQueue，落点回主线程
+    /// 原图落点判定（媒体迁移片5：原图不限大小，含 DNG；截图也要原图，
+    /// 任何格式都可存 .orig）。原图最终走本地／transport（见发布中心
+    /// 补传与本地组装），格式不在原图集内时回落压缩版。
+    /// orig 落盘失败 → 按压缩计，不卡住。
+    /// .orig 写盘走 imagePrepQueue，落点回主线程
     /// 写回 item；调用方在 completion（主线程）里继续收尾。
     func applyOriginalData(_ data: Data, for item: ComposerImageItem, stillName: String, completion: @escaping () -> Void) {
         imagePrepQueue.async {
