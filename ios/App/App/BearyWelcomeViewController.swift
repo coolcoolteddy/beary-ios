@@ -92,6 +92,49 @@ final class BearyWelcomeViewController: UIViewController {
     private var isGoogleSigningIn = false
     private var googleLoginTask: URLSessionDataTask?
 
+    // MARK: - B14 四路登录统一守卫
+
+    /// 任一路（邮箱页已打开／Apple／Google／Passkey）在途时，
+    /// 其余入口与游客／取消一律禁用，登录结论只认第一个到达者，
+    /// 防两路并行或取消后成功回调给出互相矛盾的结论。
+    private var isEmailLoginPresented = false
+    /// 邮箱页已成功、正在收页交结论：viewDidAppear 的复位不许抢跑。
+    private var isEmailLoginConcluding = false
+    private var didConclude = false
+    private var isAnyLoginInFlight: Bool {
+        isEmailLoginPresented || isAppleSigningIn || isGoogleSigningIn || isPasskeySigningIn
+    }
+
+    private func refreshLoginControls() {
+        let enabled = !isAnyLoginInFlight && !didConclude
+        emailButton.isEnabled = enabled
+        googleButton.isEnabled = enabled
+        passkeyButton.isEnabled = enabled
+        guestButton.isEnabled = enabled
+        cancelButton.isEnabled = enabled
+        appleButton?.isEnabled = enabled
+        legalLabel.isUserInteractionEnabled = enabled
+        // 左边缘右滑同属取消：在途／已结论时不许滑走。
+        edgeDismissController?.shouldAllowInteractiveDismiss = { [weak self] in
+            guard let self = self else { return true }
+            return !self.isAnyLoginInFlight && !self.didConclude
+        }
+    }
+
+    private func concludeLoggedIn(_ text: String?) {
+        guard !didConclude else { return }
+        didConclude = true
+        refreshLoginControls()
+        onLoggedIn?(text)
+    }
+
+    private func concludeCancelled() {
+        guard !didConclude, !isAnyLoginInFlight else { return }
+        didConclude = true
+        refreshLoginControls()
+        onCancelled?()
+    }
+
     // MARK: - 生命周期
 
     override func viewDidLoad() {
@@ -115,6 +158,12 @@ final class BearyWelcomeViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         stackView.startAnimationIfNeeded()
+        // 邮箱页左边缘右滑关闭不走 onCancelled 回调：回到本页时
+        // 复位在途标志，否则登录钮被永久禁用（成功收页除外）。
+        if isEmailLoginPresented, !isEmailLoginConcluding, presentedViewController == nil {
+            isEmailLoginPresented = false
+            refreshLoginControls()
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -369,7 +418,7 @@ final class BearyWelcomeViewController: UIViewController {
     }
 
     @objc private func guestButtonTapped() {
-        onCancelled?()
+        concludeCancelled()
     }
 
     /// Apple 登录钮（2026-12-11 Li 定小胶囊一排）：官方
@@ -395,6 +444,7 @@ final class BearyWelcomeViewController: UIViewController {
             constraint.isActive = false
         }
         button.addTarget(self, action: #selector(appleLoginTapped), for: .touchUpInside)
+        button.isEnabled = !isAnyLoginInFlight && !didConclude
         secondaryRow.insertArrangedSubview(button, at: 0)
         appleButton = button
     }
@@ -431,12 +481,16 @@ final class BearyWelcomeViewController: UIViewController {
     }
 
     @objc private func cancelButtonTapped() {
-        onCancelled?()
+        concludeCancelled()
     }
 
     // MARK: - 登录入口
 
     @objc private func emailButtonTapped() {
+        guard !isAnyLoginInFlight, !didConclude else { return }
+        isEmailLoginPresented = true
+        isEmailLoginConcluding = false
+        refreshLoginControls()
         let vc = BearyEmailLoginViewController()
         vc.modalPresentationStyle = .fullScreen
         // 全站返回手势补齐：邮箱登录页此前只有右上 × 关闭钮、没有左边缘右滑；
@@ -445,6 +499,8 @@ final class BearyWelcomeViewController: UIViewController {
         // 视图走，原生返回手势同款是键盘随页收起）。
         let emailLoginEdgeDismiss = BearyEdgeDismissController()
         emailLoginEdgeDismiss.shouldAllowInteractiveDismiss = { [weak vc] in
+            // 验码／密码登录在途时不许滑走，防取消后成功回调串结论。
+            guard !(vc?.isLoginInFlight ?? false) else { return false }
             vc?.view.endEditing(true)
             return true
         }
@@ -453,6 +509,7 @@ final class BearyWelcomeViewController: UIViewController {
         self.emailLoginEdgeDismiss = emailLoginEdgeDismiss
         vc.onLoggedIn = { [weak self] text in
             guard let strongSelf = self else { return }
+            strongSelf.isEmailLoginConcluding = true
             strongSelf.loggedInIsNew = vc.loggedInIsNew
             // 邮箱页是欢迎页 present 出来的：容器对欢迎页直接 dismiss 只会
             // 关掉邮箱页这一层——UIKit 的 dismiss 关的是被自己 present 的那
@@ -460,11 +517,15 @@ final class BearyWelcomeViewController: UIViewController {
             // 邮箱页自己收掉（无动画），收掉后再把 onLoggedIn 交给容器，
             // 容器关欢迎页时上面已无遮盖，整条链路一次收干净。
             vc.dismiss(animated: false) {
-                strongSelf.onLoggedIn?(text)
+                strongSelf.isEmailLoginPresented = false
+                strongSelf.concludeLoggedIn(text)
             }
         }
-        vc.onCancelled = { [weak vc] in
-            vc?.dismiss(animated: BearyMotion.animated(true))
+        vc.onCancelled = { [weak self, weak vc] in
+            vc?.dismiss(animated: BearyMotion.animated(true)) {
+                self?.isEmailLoginPresented = false
+                self?.refreshLoginControls()
+            }
         }
         present(vc, animated: BearyMotion.animated(true))
     }
@@ -473,9 +534,9 @@ final class BearyWelcomeViewController: UIViewController {
     /// 系统弹账号选择器），再弹系统验证框；成功与 Apple／Google
     /// 同一套会话处理。用户取消静默，其他失败走 toast。
     @objc private func passkeyButtonTapped() {
-        guard !isPasskeySigningIn else { return }
+        guard !isAnyLoginInFlight, !didConclude else { return }
         isPasskeySigningIn = true
-        passkeyButton.isEnabled = false
+        refreshLoginControls()
         passkeyLoginTask = BearyAPI.shared.passkeyLoginOptions(email: nil) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
@@ -518,7 +579,7 @@ final class BearyWelcomeViewController: UIViewController {
 
     private func finishPasskey(error: String?) {
         isPasskeySigningIn = false
-        passkeyButton.isEnabled = true
+        refreshLoginControls()
         if let error {
             BearyHaptics.rejectionWarning()
             BearyToast.show(in: view, message: error)
@@ -526,13 +587,13 @@ final class BearyWelcomeViewController: UIViewController {
     }
 
     @objc private func googleButtonTapped() {
-        guard !isGoogleSigningIn else { return }
+        guard !isAnyLoginInFlight, !didConclude else { return }
         guard BearyGoogleSignIn.isConfigured else {
             BearyToast.show(in: view, message: NSLocalizedString("login.welcome.google_coming_soon", comment: ""))
             return
         }
         isGoogleSigningIn = true
-        googleButton.isEnabled = false
+        refreshLoginControls()
         BearyGoogleSignIn.signIn(from: self) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
@@ -541,14 +602,14 @@ final class BearyWelcomeViewController: UIViewController {
                     strongSelf.googleLogin(idToken: token.idToken, fullName: token.fullName)
                 case .failure(.cancelled):
                     strongSelf.isGoogleSigningIn = false
-                    strongSelf.googleButton.isEnabled = true
+                    strongSelf.refreshLoginControls()
                 case .failure(.notConfigured):
                     strongSelf.isGoogleSigningIn = false
-                    strongSelf.googleButton.isEnabled = true
+                    strongSelf.refreshLoginControls()
                     BearyToast.show(in: strongSelf.view, message: NSLocalizedString("login.welcome.google_coming_soon", comment: ""))
                 case .failure(.failed):
                     strongSelf.isGoogleSigningIn = false
-                    strongSelf.googleButton.isEnabled = true
+                    strongSelf.refreshLoginControls()
                     strongSelf.showGoogleError(NSLocalizedString("login.welcome.google_failed", comment: ""))
                 }
             }
@@ -567,13 +628,13 @@ final class BearyWelcomeViewController: UIViewController {
                 guard let strongSelf = self else { return }
                 strongSelf.googleLoginTask = nil
                 strongSelf.isGoogleSigningIn = false
-                strongSelf.googleButton.isEnabled = true
+                strongSelf.refreshLoginControls()
                 switch result {
                 case .success(let resp):
                     if resp.ok == true {
                         strongSelf.loggedInIsNew = resp.isNew ?? false
                         BearySoundPlayer.play(.loginChime)
-                        strongSelf.onLoggedIn?(nil)
+                        strongSelf.concludeLoggedIn(nil)
                     } else {
                         strongSelf.showGoogleError(resp.message ?? resp.error ?? NSLocalizedString("login.welcome.google_failed", comment: ""))
                     }
@@ -699,7 +760,7 @@ final class BearyWelcomeViewController: UIViewController {
     /// Apple 登录入口：生成 raw nonce（SHA-256 后给 Apple，原值给服务端核对），
     /// 首次要 fullName＋email；系统授权框由 ASAuthorizationController 弹出。
     @objc private func appleLoginTapped() {
-        guard !isAppleSigningIn else { return }
+        guard !isAnyLoginInFlight, !didConclude else { return }
         let rawNonce = randomNonceString()
         appleNonce = rawNonce
         let provider = ASAuthorizationAppleIDProvider()
@@ -710,7 +771,7 @@ final class BearyWelcomeViewController: UIViewController {
         controller.delegate = self
         controller.presentationContextProvider = self
         isAppleSigningIn = true
-        appleButton.isEnabled = false
+        refreshLoginControls()
         controller.performRequests()
     }
 
@@ -748,13 +809,13 @@ final class BearyWelcomeViewController: UIViewController {
                 guard let strongSelf = self else { return }
                 strongSelf.appleLoginTask = nil
                 strongSelf.isAppleSigningIn = false
-                strongSelf.appleButton.isEnabled = true
+                strongSelf.refreshLoginControls()
                 switch result {
                 case .success(let resp):
                     if resp.ok == true {
                         strongSelf.loggedInIsNew = resp.isNew ?? false
                         BearySoundPlayer.play(.loginChime)
-                        strongSelf.onLoggedIn?(nil)
+                        strongSelf.concludeLoggedIn(nil)
                     } else {
                         strongSelf.showAppleError(resp.message ?? resp.error ?? NSLocalizedString("login.welcome.apple_failed", comment: ""))
                     }
@@ -806,10 +867,9 @@ extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
                     case .success(let resp):
                         if resp.ok == true {
                             strongSelf.isPasskeySigningIn = false
-                            strongSelf.passkeyButton.isEnabled = true
                             strongSelf.loggedInIsNew = resp.isNew ?? false
                             BearySoundPlayer.play(.loginChime)
-                            strongSelf.onLoggedIn?(nil)
+                            strongSelf.concludeLoggedIn(nil)
                         } else {
                             strongSelf.finishPasskey(error: resp.message ?? resp.error ?? NSLocalizedString("login.welcome.passkey_failed", comment: ""))
                         }
@@ -831,7 +891,7 @@ extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
               let identityToken = String(data: tokenData, encoding: .utf8),
               let nonce = appleNonce else {
             isAppleSigningIn = false
-            appleButton.isEnabled = true
+            refreshLoginControls()
             showAppleError(NSLocalizedString("login.welcome.apple_failed", comment: ""))
             return
         }
@@ -851,7 +911,7 @@ extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
             return
         }
         isAppleSigningIn = false
-        appleButton.isEnabled = true
+        refreshLoginControls()
         if cancelled { return }
         showAppleError(NSLocalizedString("login.welcome.apple_failed", comment: ""))
     }

@@ -40,11 +40,14 @@ enum BearySystemSheet {
     /// （草稿箱编辑器侧的 isDraftBoxPresenting 防重入旗靠它复位，见调用点）。
     /// dismissable=false 时：isModalInPresentation=true（禁下滑关闭）、不挂点外关闭手势、
     /// 抓手隐藏——供强制更新这类不可关闭的 sheet 用；其余 sheet 一律默认 true。
-    static func present(_ sheet: UIViewController, from presenter: UIViewController, dismissable: Bool = true, completion: (() -> Void)? = nil) {
+    /// 返回是否真的发起了 present：守卫吞掉时回 false，调用方据此
+    /// 决定要不要记「已展示」（B18：先记后弹失败会把公告烧掉）。
+    @discardableResult
+    static func present(_ sheet: UIViewController, from presenter: UIViewController, dismissable: Bool = true, completion: (() -> Void)? = nil) -> Bool {
         // N6：有在途弹窗时不叠弹：presenter 已 present 另一弹窗时再 present 会被
         // 系统静默丢弃、点按无反应（BearyConfirmSheet.show:62 同款守卫）；
         // 先到的弹窗为准，只跳过本次弹出，不动已有弹窗的关闭行为。
-        guard presenter.presentedViewController == nil else { return }
+        guard presenter.presentedViewController == nil else { return false }
         // 面板实色不透底（2026-11-30 Li 定，作废 11-25 无色液态玻璃口径）：
         // 玻璃半透、透出背后内容；改走实色 surface3（浅 #F5F5F5／深 #18181C）。
         sheet.view.backgroundColor = BearyColors.surface3
@@ -70,6 +73,7 @@ enum BearySystemSheet {
             }
             completion?()
         }
+        return true
     }
 
     /// 只配系统 sheet、不 present（登录 sheet 的 make() 用：调用方随后自行 present）。

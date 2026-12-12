@@ -13,9 +13,11 @@ import UIKit
 enum BearyAnnouncementSheet {
 
     /// 从 presenter 弹出公告底 sheet（presenter 即 chrome 容器）。
-    static func show(from presenter: UIViewController, announcement: BearyAnnouncement) {
+    /// 返回是否真的发起了 present，供中心决定要不要记已展示（B18）。
+    @discardableResult
+    static func show(from presenter: UIViewController, announcement: BearyAnnouncement) -> Bool {
         let sheet = BearyAnnouncementSheetViewController(announcement: announcement)
-        BearySystemSheet.present(sheet, from: presenter)
+        return BearySystemSheet.present(sheet, from: presenter)
     }
 }
 
