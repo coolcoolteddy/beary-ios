@@ -1049,9 +1049,9 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
         pauseSwitch = pauseToggle
         rows.insert(pauseRow, at: 1)
         let hintButton = UIButton(type: .custom)
-        hintButton.accessibilityLabel = "通知权限未开启，去系统设置里打开"
+        hintButton.accessibilityLabel = NSLocalizedString("local_notifications.permission_off_title", comment: "")
         hintButton.addTarget(self, action: #selector(hintTapped), for: .touchUpInside)
-        let hintRowView = bearySettingsTappableRow(content: bearySettingsNavContent(title: "通知权限未开启", detail: "去系统设置里打开"), button: hintButton)
+        let hintRowView = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("local_notifications.permission_off_title", comment: ""), detail: NSLocalizedString("local_notifications.permission_off_detail", comment: "")), button: hintButton)
         hintRowView.isHidden = true
         hintRow = hintRowView
         rows.append(hintRowView)
@@ -1067,6 +1067,8 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             pauseSwitch?.isEnabled = sender.isOn
         }
         // 权限被拒时开关照常记偏好，只提示一次：进系统打开后即生效。
+        // 提示行随即刷新（审计 C9-7）：被拒/未决定时当页就显出来，
+        // 不等退出重进才知道开关开着却不会响。
         if sender.isOn {
             BearyLocalNotifications.shared.fetchAuthorizationStatus { [weak self] status in
                 switch status {
@@ -1074,19 +1076,26 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
                     // 尚未询问授权时：用户主动开开关即发起授权（首次引导关掉后仍有入口）。
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self else { return }
-                        BearyLocalNotifications.shared.requestAuthorizationIfNeeded(force: true) {
+                        BearyLocalNotifications.shared.requestAuthorizationIfNeeded(force: true, completion: { [weak self] _ in
+                            self?.refreshHintRow()
+                        }, onDenied: { [weak self] in
+                            guard let self = self else { return }
                             BearyToast.show(in: self.view, message: NSLocalizedString("local_notifications.permission_denied_toast", comment: ""))
-                        }
+                        })
                     }
                 case .denied:
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self else { return }
                         BearyToast.show(in: self.view, message: NSLocalizedString("local_notifications.permission_denied_toast", comment: ""))
+                        self.refreshHintRow()
                     }
                 default:
                     break
                 }
             }
+        } else {
+            // 关掉最后一个开着的开关后，未决定态的提示行随之收起。
+            refreshHintRow()
         }
     }
 
@@ -1095,14 +1104,37 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
     }
 
     @objc private func hintTapped() {
-        BearyLocalNotifications.shared.openSystemSettings()
+        // 未决定时系统设置里还没有通知开关可开：直接发起授权；
+        // 已拒绝才去系统设置（审计 D12-3）。
+        BearyLocalNotifications.shared.fetchAuthorizationStatus { [weak self] status in
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                if status == .notDetermined {
+                    BearyLocalNotifications.shared.requestAuthorizationIfNeeded(force: true, completion: { [weak self] _ in
+                        self?.refreshHintRow()
+                    }, onDenied: { [weak self] in
+                        guard let self = self else { return }
+                        BearyToast.show(in: self.view, message: NSLocalizedString("local_notifications.permission_denied_toast", comment: ""))
+                    })
+                } else {
+                    BearyLocalNotifications.shared.openSystemSettings()
+                }
+            }
+        }
     }
 
     private func refreshHintRow() {
         BearyLocalNotifications.shared.fetchAuthorizationStatus { [weak self] status in
             DispatchQueue.main.async { [weak self] in
                 guard let self, let hintRow = self.hintRow else { return }
+                // 已拒绝恒显；未决定时只要有开关开着（每日提醒/回收站
+                // 到期默认开）也显——否则开关显开、提醒永不响且无提示
+                // （审计 D12-3）。全关时不显，不打扰。
+                let anyEnabled = BearyLocalNotifications.Kind.allCases.contains {
+                    BearyLocalNotifications.shared.isEnabled($0)
+                }
                 let showHint = (status == .denied)
+                    || (status == .notDetermined && anyEnabled)
                 hintRow.isHidden = !showHint
                 // makeGroupCard 把每行包在 wrap 里、分隔线是独立的 arrangedSubview，
                 // 只藏行本身不塌高度：行高＋上下 14 留白与两条分隔线全留着，就是

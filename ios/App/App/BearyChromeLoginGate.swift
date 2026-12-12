@@ -118,10 +118,12 @@ extension BearyChromeViewController {
         // 编辑资料入口已挪进设置页内（2026-12-07 头全撤）：行点按走容器 presentEditProfile。
         vc.onEditProfile = { [weak self] in self?.presentEditProfile() }
         vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
-        // 退出登录后回首启登录页（可再先逛逛）：设置页退出成功后先关本页再弹登录页。
+        // 退出登录后回游客时间线（本地免登，审计 C8-4）：退出不清
+        // 本机日记，落时间线可直接继续用；想登录走顶栏登录钮。
+        // 与注销后落点（下方 onAccountDeleted）同口径。
         vc.onLoggedOut = { [weak self, weak vc] in
             vc?.dismiss(animated: BearyMotion.animated(true)) {
-                self?.presentLogin()
+                self?.showPage(.timeline)
             }
         }
         // C2：设置页通用组内「使用指南」行 → 教程重播页（原齿轮菜单项迁移）。
