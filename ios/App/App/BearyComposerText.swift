@@ -407,8 +407,8 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 发布/保存中态（E3-4）：标题改“保存中…”+ 发送图标位转 spinner；
-    /// 非发布中时恢复标题与发送图标。按钮本身在发布中保持禁用（防重发）。
+    /// 保存中态（E3-4）：标题改“保存中…”+ 左侧 spinner；
+    /// 非保存中时恢复纯文字「保存」。按钮本身在保存中保持禁用（防重发）。
     func refreshPublishBusyState() {
         if isPublishing {
             publishButton.setTitle(BearyRepeatedCopy.saving, for: .normal)
@@ -418,8 +418,8 @@ extension BearyComposerViewController {
             BearyIconMotion.startSpin(on: publishRingView, duration: BearyIconMotion.officialSpinDuration, key: "bearyPublishSpin")
         } else {
             publishButton.setTitle("保存", for: .normal)
-            publishButton.setImage(BearyIconImages.image(named: "icon_send", pointSize: 24), for: .normal)
-            publishButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
+            publishButton.setImage(nil, for: .normal)
+            publishButton.titleEdgeInsets = .zero
             publishRingView.isHidden = true
             BearyIconMotion.stopSpin(on: publishRingView, key: "bearyPublishSpin")
         }

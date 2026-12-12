@@ -223,7 +223,7 @@ extension BearyComposerViewController {
         topBar.backgroundColor = UIColor.clear
         topSeparator.backgroundColor = BearyColors.line
         // 分隔线纯装饰、不吞点：保存钮视觉高 36 居中于 44 高顶栏，靠
-        // BearyGlassButton 父类 BearyHit44Button 上下各扩 4 把命中补到 44；
+        // BearyHit44Button 上下各扩 4 把命中补到 44；
         // 本线在保存钮之后加入、压在扩区底边 0.5pt 上，不关交互会截掉那条。
         topSeparator.isUserInteractionEnabled = false
         // 全屏页左上角统一左箭头：此前是 plain X 叉叉，现改 icon_back 24pt
@@ -258,24 +258,18 @@ extension BearyComposerViewController {
         // 看不见），草稿 pill（required）与发布显式宽全数保全；
         // 常态宽度够用时标题完整显示，布局语义不变。
         titleLabel.setContentCompressionResistancePriority(UILayoutPriority(749), for: .horizontal)
-        // 发布：液态玻璃胶囊 + 发送图标（BearyGlassButton，顶栏登录 pill 同配方）；
-        // 文案统一「保存」（Li 2026-12-10 定：本地版没东西可“发布”，新建与编辑一个词）。
+        // 保存：纯文字「保存」橙色加粗（Li 2026-12-12 定，预览批准；
+        // 去纸飞机图标与玻璃胶囊，本地版没东西可“发布”）。
         publishButton.setTitle("保存", for: .normal)
-        // 按钮普查：36 高固定容器，标题走 cappedFont（上限 20，工厂紧凑款同款口径），
-        // 默认字号下与原 14 一致，超大字号档不再被固定高度裁剪。
-        publishButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold)) // beary-lint: allow
+        publishButton.setImage(nil, for: .normal)
+        // 标题走 cappedFont（上限 20），超大字号档不被固定高度裁剪。
+        publishButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16, weight: .bold)) // beary-lint: allow
         publishButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        publishButton.setImage(BearyIconImages.image(named: "icon_send", pointSize: 24), for: .normal)
-        // 顶栏右上角三钮收紧（2026-10-31 真机报间距偏大）：发布 pill 左右内边距 12 → 10，
-        // 宽度重算读 live 边距（refreshPublishButtonWidth），spinner 前沿同步 12 → 10，见下。
         publishButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow
-        publishButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
-        // v6-4：发布钮高 44 → 36、pill 圆角随高取半 18；顶栏高 44 居中后底部到分界线净留白 4。其余样式与行为不动。
-        // 玻璃胶囊：圆角取半高 18（与 BearyGlassButton 内层玻璃同值，按钮层裁剪与玻璃同形）。
-        publishButton.layer.cornerRadius = 18 // beary-lint: allow
-        publishButton.layer.masksToBounds = true
+        publishButton.titleEdgeInsets = .zero
+        publishButton.bearyAddPressFeedback()
         publishButton.addTarget(self, action: #selector(didTapPublish), for: .touchUpInside)
-        // 发布中 spinner：平时停在发送图标位，发布/保存中时替下发送图标转圈（E3-4）。
+        // 保存中 spinner：保存中时在标题左侧转圈（E3-4）。
         publishRingView.translatesAutoresizingMaskIntoConstraints = false
         publishRingView.image = BearyIconImages.image(named: "icon_refresh", pointSize: 18)
         publishRingView.tintColor = BearyColors.gray
@@ -355,7 +349,7 @@ extension BearyComposerViewController {
             draftPillButton.heightAnchor.constraint(equalToConstant: 44),
             publishButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -16),
             publishButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            // 视觉高 36、玻璃不变；命中框 44 由 BearyHit44Button 扩区保证
+            // 视觉高 36；命中框 44 由 BearyHit44Button 扩区保证
             // （上下各 4，恰填满 44 高顶栏，见 topSeparator 不吞点注释）。
             publishButton.heightAnchor.constraint(equalToConstant: 36),
             topSeparator.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
@@ -396,7 +390,7 @@ extension BearyComposerViewController {
     func refreshPublishButtonWidth() {
         // 审计补漏：宽度按标题实际字体算（标题走 cappedFont 上限 20pt，
         // 原写死 14pt 量出的“发布中…”比大字号下实际窄约三分之一，pill 会裁标题）。
-        let font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 14, weight: .semibold)) // beary-lint: allow
+        let font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16, weight: .bold)) // beary-lint: allow
         func textWidth(_ text: String) -> CGFloat {
             return ceil((text as NSString).size(withAttributes: [NSAttributedString.Key.font: font]).width)
         }
@@ -405,45 +399,21 @@ extension BearyComposerViewController {
         let titleRight = publishButton.titleEdgeInsets.right
         let normalTitle = "保存"
         let busyTitle = BearyRepeatedCopy.saving
-        let sendImageWidth = BearyIconImages.image(named: "icon_send", pointSize: 24)?.size.width ?? 24
-        let normalWidth = contentLeft + sendImageWidth + 6 + textWidth(normalTitle) + titleRight + contentRight
+        let normalWidth = contentLeft + textWidth(normalTitle) + titleRight + contentRight
         let busyWidth = contentLeft + Self.publishSpinnerTitleInset + textWidth(busyTitle) + titleRight + contentRight
         publishWidthConstraint?.constant = max(normalWidth, busyWidth)
     }
 
-    /// 发布钮外观跟随启用态（updatePublishState 只改 isEnabled，这里同步字色与玻璃 tint）。
-    /// 玻璃钮底色必须保持 clear（BearyGlassButton 注释：实色底会盖住玻璃），
-    /// 故亮起/禁用只换玻璃 tint 与字色，不碰 backgroundColor；tint 只在启用态
-    /// 变化时重建——updatePublishState 每键都走这里，每次重建玻璃视图会闪，
-    /// 由 publishGlassInkApplied 记当前 tint。
+    /// 保存钮外观跟随启用态：启用橙色加粗、禁用灰色（纯文字无底）。
     func refreshPublishAppearance() {
-        // 审计-编辑器详情：视觉禁用态与 VoiceOver 同步——只按 isEnabled
-        // 挂/摘 .notEnabled，不按外观。空正文现为真禁用（见 updatePublishState），
-        // 禁用态带 .notEnabled 与事实一致（旧 U13 可点置灰分支已随真禁用删除）。
         if publishButton.isEnabled {
             publishButton.accessibilityTraits.remove(.notEnabled)
+            publishButton.setTitleColor(BearyColors.orange, for: .normal)
         } else {
             publishButton.accessibilityTraits.insert(.notEnabled)
-        }
-        if publishButton.isEnabled {
-            // 2026-11-18 Li 定：亮起态须一眼能点——墨色玻璃＋bg 字（顶栏登录 pill
-            // 同款墨色玻璃，旧墨底实色改玻璃；登录钮／换一篇／位置浮层确认钮同款主按钮口径）。
-            // 旧 surface2 柔和灰底＋墨字与页面白底几乎没差，看着就像置灰（2026-11-14 的旧口径作废）。
-            if !publishGlassInkApplied {
-                publishGlassInkApplied = true
-                publishButton.glassTint = BearyColors.ink
-            }
-            publishButton.setTitleColor(BearyColors.bg, for: .normal)
-            publishButton.tintColor = BearyColors.bg
-        } else {
-            // 禁用态：中性玻璃（顶栏/底栏同款 bg 52%）＋灰字，旧 surface2 实色底作废。
-            if publishGlassInkApplied {
-                publishGlassInkApplied = false
-                publishButton.glassTint = BearyGlass.neutralTint
-            }
             publishButton.setTitleColor(BearyColors.gray, for: .normal)
-            publishButton.tintColor = BearyColors.gray
         }
+        publishButton.tintColor = publishButton.titleColor(for: .normal)
     }
 
     // 109：标题输入区见 buildHeadlineField（内容栈首项）；进页聚焦默认
