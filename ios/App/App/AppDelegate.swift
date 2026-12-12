@@ -10,6 +10,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 系统从不会在后台唤醒 App）；标识须在 Info.plist 的
         // BGTaskSchedulerPermittedIdentifiers 里，否则注册返回 false。
         BearyBackgroundRefresh.registerAndSchedule()
+        // 服务端回包叠本地锁态：BearyAPIDiary 在测试 target 里不能直引
+        // BearyDiaryLock，启动时注入钩子（见 BearyAPIDiary.localLockOverlay）。
+        BearyAPI.localLockOverlay = { BearyDiaryLock.overlayLocalLockState($0) }
+        BearyAPI.localLockOverlayEntries = { BearyDiaryLock.overlayLocalLockState($0) }
         // LAN piece 2：注册手动 LAN 同步的 BGContinuedProcessingTask
         // （probe：须真机验证，见 BearyLANBackgroundSync 头注释）与
         // 云端收尾后的 lan -> cloud 调和钩子。

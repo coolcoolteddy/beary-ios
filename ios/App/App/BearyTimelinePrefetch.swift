@@ -71,7 +71,9 @@ enum BearyTimelineCache {
             var result: (entries: [Entry], hasMore: Bool, trashCount: Int, total: Int?, priv: Int?, pub: Int?, savedAt: TimeInterval)?
             if let url = fileURL(bucket: bucket), let data = try? Data(contentsOf: url),
                let snap = try? JSONDecoder().decode(Snapshot.self, from: data) {
-                result = (snap.entries, snap.hasMore, snap.trashCount, snap.total, snap.priv, snap.pub, snap.savedAt)
+                // 旧快照存的是服务端副本（faceLocked 为 nil）：读盘时
+                // 叠当前本地锁态，冷启动首帧遮罩就在（见 BearyDiaryLock）。
+                result = (BearyDiaryLock.overlayLocalLockState(snap.entries), snap.hasMore, snap.trashCount, snap.total, snap.priv, snap.pub, snap.savedAt)
             }
             // 代次已变（期间 purge 过）：旧快照不再递出，改发 nil。
             let captured = capturedGeneration == generation(for: bucket) ? result : nil

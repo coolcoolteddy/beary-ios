@@ -143,7 +143,11 @@ extension BearySearchViewController {
         guard BearySnapshotFlags.isDiskSnapshotEnabled else { return }
         guard (searchField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, showingResults == false else { return }
         let seq = searchSeq
-        let bucket = BearySearchCache.bucket(userId: SessionManager.shared.currentUser?.id ?? BearySearchCache.lastKnownUserId())
+        // 身份未确认（冷启 /me 未回、或 401 后 currentUser 已清而桶提示
+        // 还在）绝不用上次账号的桶渲染快照——时间线／标签页同口径
+        // （confirmedBucket）；此前直用 lastKnownUserId，401 后切号
+        // 清理反而把旧号搜索快照（含私密篇摘要）画给游客态。
+        guard let bucket = BearyLocalBucket.confirmedBucket() else { return }
         BearySearchCache.load(bucket: bucket) { [weak self] history in
             guard let strongSelf = self else { return }
             guard BearySnapshotFlags.isDiskSnapshotEnabled,
@@ -157,7 +161,10 @@ extension BearySearchViewController {
             strongSelf.lastQuery = snap.query
             strongSelf.showingSearchSnapshot = true
             strongSelf.searchSnapshotSavedAt = Date(timeIntervalSince1970: snap.savedAt)
-            let data = SearchResult(users: snap.users, entries: snap.entries, mine: snap.mine)
+            // 快照是旧副本：存下之后才上锁／进暗格的篇不得再露摘要，
+            // 渲染前按当前锁态（日文件为准）与暗格标记再滤一道。
+            let visibleMine = snap.mine.filter { !$0.isArchived && !BearyDiaryLock.isLocked(entry: $0) }
+            let data = SearchResult(users: snap.users, entries: snap.entries, mine: visibleMine)
             strongSelf.renderResults(data: data, query: snap.query)
             // 重放时拉黑/过期过滤可能滤空三组：renderResults 已走无结果态，
             // 快照标注随之失效，清掉标志（无结果态本身已是诚实显示）。

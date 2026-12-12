@@ -41,6 +41,54 @@ enum BearyDiaryLock {
         return entries.first(where: { $0.id == id })?.isFaceLocked == true
     }
 
+    /// 服务端回包叠加本地锁态：服务端没有 face_locked 列，列表回包的
+    /// faceLocked 恒为 nil——只信回包 flag 的卡片（时间线／标签／个人页
+    /// 照片墙与模块／地图）刷新后遮罩就消失、内容裸奔（点开仍有
+    /// requestAccessIfLocked 兜底验锁，但标题正文已露）。此处按 id 从
+    /// 本机日文件取回锁态叠到回包副本上；只叠本人篇（authorId 缺失或
+    /// 等于当前账号）、只补 nil（显式 0/1 以回包为准，与 saveDay 保值
+    /// 同口径）。同步读盘，调用方须在后台队列调（API 回包线程即可）。
+    static func overlayLocalLockState(_ entries: [Entry]) -> [Entry] {
+        guard let accountId = SessionManager.shared.currentUser?.id else { return entries }
+        let ids = Set(entries.compactMap { entry -> String? in
+            guard entry.faceLocked == nil,
+                  entry.authorId == nil || entry.authorId == accountId,
+                  let id = entry.id, !id.isEmpty else { return nil }
+            return id
+        })
+        guard !ids.isEmpty,
+              let local = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids)
+                ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: ids)
+        else { return entries }
+        var lockById: [String: (locked: Int?, lockedAt: Int?)] = [:]
+        for entry in local {
+            if let id = entry.id {
+                lockById[id] = (entry.faceLocked, entry.faceLockedAt)
+            }
+        }
+        guard lockById.values.contains(where: { $0.locked != nil }) else { return entries }
+        return entries.map { entry in
+            guard entry.faceLocked == nil, let id = entry.id,
+                  let local = lockById[id], local.locked != nil else { return entry }
+            var copy = entry
+            copy.faceLocked = local.locked
+            copy.faceLockedAt = local.lockedAt
+            return copy
+        }
+    }
+
+    /// EntryList 版叠加（entries 与 recentPublished 同叠）。
+    static func overlayLocalLockState(_ list: EntryList) -> EntryList {
+        var copy = list
+        if let entries = list.entries {
+            copy.entries = overlayLocalLockState(entries)
+        }
+        if let recent = list.recentPublished {
+            copy.recentPublished = overlayLocalLockState(recent)
+        }
+        return copy
+    }
+
     /// 看内容前验锁：未上锁直接放行；已上锁弹 Face ID，通过调 completion(true)，
     /// 取消／失败调 completion(false)、不跳页。
     static func requestAccessIfLocked(entry: Entry, completion: @escaping (Bool) -> Void) {
