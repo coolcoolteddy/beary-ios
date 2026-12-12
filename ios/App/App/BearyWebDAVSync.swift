@@ -1,0 +1,1462 @@
+import Foundation
+
+// ===== WebDAV 同步：第三条传输路 =====
+//
+// 实现 BearySyncTransport（与 LAN／iCloud 同一套协议）：日记、回收站、
+// 照片／视频。草稿、日记本、标签、收藏、快照、设置等 P2 腿定义落地后再跟
+// （标签不单独立腿，随日记 JSON 走）。
+//
+// 网盘布局（/beary/ 根目录下）：
+//   entries/<entryId>.json   日记，一篇一个文件（Entry JSON，与 API 同形）
+//   trash/<entryId>.json     回收站（TrashItem JSON）
+//   media/<sha256>           照片／视频／实况视频／视频封面，按 sha256 内容寻址
+//   （文件名不带扩展名：entry 里的 key 必须是裸 sha，图片加载器只认
+//   64 位十六进制内容哈希；带扩展名就得每次按 sha 查文件名，
+//   调研原文写的 <sha256>.<ext> 因此没采用，见 SUMMARY.md。）
+//
+// 核心不变量（照 iCloud 的 pushThenPull）：只拉不推会在 finish 把没推过
+// 的本机日记当已删处理，所以每轮先推后拉：
+//   1. PROPFIND entries/ 与 trash/ 各一次（每轮每文件夹一次；
+//      坚果云免费版每 30 分钟 600 次请求，日常增量远不到上限）；
+//   2. 拉：etag 变了的文件才 GET（本地比 etag，只传变了的文件）；
+//      没变的文件正文取本机 store 里的上轮副本（本地 store 就是
+//      上轮已拉内容的缓存；副本比索引旧时仍 GET——见 pullEntries）；
+//   3. 推：本机有、云上没有或本机更新的篇 PUT；本机删了的篇，
+//      远端文件删掉（删帖的传播——trash 文件先行，见下）；
+//   4. 再按 (createdAt DESC, id DESC) 在内存里分页返回。
+// 冲突规则不变：新的为准，旧的进快照（循环的合并逻辑负责，传输层只搬运）。
+// 排序权威是文件服务端的 Last-Modified（远程删帖判定用它），不是设备时钟。
+//
+// 删帖／恢复的跨路传播（墓碑靠 trash 文件本身，不另建标记）：
+//   - 日记推：本机有、远端 entries/ 里没有、但远端 trash/ 里有该 id，
+//     即对端已删——不重传（否则复活），等本轮拉取后 finalize 把本机这篇 drop 掉；
+//   - 日记删：远端 entries/ 文件在上一轮的索引里、本机日记里没有、
+//     本机回收站里有——删远端 entries/ 文件（本机删帖的传播；
+//     trash 文件由回收站腿先行上传，见 fetchTrash 的顺序）；
+//   - 回收站推：本机回收站有、远端 entries/ 里有该 id，即对端已恢复——
+//     不重传，等拉取后回收站 finish 把本机这条 drop 掉；
+//   - 回收站删：远端 trash/ 文件在上一轮的索引里、本机回收站里没有、
+//     本机日记里有——删远端 trash/ 文件（本机恢复的传播）。
+//   以上四条都以“上一轮索引里有”为前提：没见过的文件一律先拉，不删。
+//   删帖与编辑同时发生仍有竞态（对端先删、本机后改会复活一轮，下一轮
+//   收敛），与 LAN 同款，不在本支里另发明协议。
+//
+// deviceOnly（“只留在这台手机”）：传输层边界拦掉——推阶段跳过、
+// 拉取结果过滤，永不 PUT 上去。拦掉的后果是 finish 会把它当已删：
+// BearyEntrySync.finishDiaryRun 对 .webdav 轮次做同款保护
+// （reinsertPreservedDeviceOnlyEntries，照 LAN 的 lan 条目保护）。
+// 暗格（archived）照常同步，到对端再隐藏（2026-12-09 定）。
+//
+// 安全阀：单次 PROPFIND 最多 750 条（坚果云上限），任一目录的返回数
+// 达到 750 即整轮失败、不返回半截页——半截页会被 finish 当成“其余
+// 已删”写盘，丢数据。Li 的库远不到 750，正常走不到这支。
+//
+// 媒体：key 即内容 sha256（裸 64 位十六进制）；上传前先写一份进本机
+// 内容缓存（BearyCloudKitSync 的 mediaCacheDirectory，图片加载器
+// 直接读它——与 iCloud 同款，发布本机立即能看到图）；已在云端的文件
+// 跳过不重传（PROPFIND media/<sha> 验存在）。图片／实况／封面在返页
+// 前同步拉下来（best-effort，失败不拦整页；最多等 15 秒）；
+// 视频文件在返页后后台慢慢拉（首次播放前未必到，见 SUMMARY.md）。
+// 上传是单次 PUT（v1 不做 Content-Range 断点续传；resume state 只记
+// 一段，失败即从头重传——调用方按 resume 语义重试，不静默死循环）。
+// 401/403 明说原因、停下等用户处理（设置页按 .unauthorized 给文案）。
+
+final class BearyWebDAVSync: BearySyncTransport {
+
+    // MARK: - 常量
+
+    private static let rootPath = "/beary"
+    private static let entriesPath = "/beary/entries"
+    private static let trashPath = "/beary/trash"
+    private static let mediaPath = "/beary/media"
+    private static let fileSuffix = ".json"
+    /// 坚果云单次 PROPFIND 上限：达到即认为列表可能截断，整轮失败。
+    private static let propfindCap = 750
+    /// 单个媒体文件超过此值不走返页前的同步拉取（视频类），改后台拉。
+    private static let eagerMediaMaxBytes: Int64 = 20 * 1024 * 1024
+    /// 返页前媒体预热最多等这么久（超时即返页，剩下的下次再拉）。
+    private static let warmUpTimeoutSeconds: TimeInterval = 15
+
+    // MARK: - 同步态（每账号一个 JSON 文件，放日记同步桶旁）
+
+    /// 一文件在上一轮的落点：etag（上传后回填）、本地版本戳、服务端 mtime。
+    struct FileState: Codable {
+        var etag: String?
+        var versionMs: Int
+        var lastModifiedMs: Int?
+    }
+
+    /// 两腿的索引：entry id -> 文件态；trash id -> 文件态。
+    struct SyncState: Codable {
+        var entries: [String: FileState] = [:]
+        var trash: [String: FileState] = [:]
+    }
+
+    /// 一轮内的可变累积器（class：异步递归链共享，不用 inout 跨越
+    /// escaping 闭包——Swift 禁止 escaping 闭包捕获 inout 参数）。
+    private final class EntryRoundBox {
+        var state: SyncState
+        var remote: [String: Entry] = [:]
+        init(state: SyncState) { self.state = state }
+    }
+
+    private final class TrashRoundBox {
+        var state: SyncState
+        var remote: [String: TrashItem] = [:]
+        init(state: SyncState) { self.state = state }
+    }
+
+    private static let stateFileName = "webdav_state.json"
+    private let stateLock = NSLock()
+
+    private func stateFileURL() -> URL? {
+        guard let dir = BearyEntrySyncStore.accountDir(accountId: accountId) else { return nil }
+        return dir.appendingPathComponent(Self.stateFileName)
+    }
+
+    private func loadState() -> SyncState {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard let url = stateFileURL(),
+              let data = try? Data(contentsOf: url),
+              let state = try? JSONDecoder().decode(SyncState.self, from: data) else {
+            return SyncState()
+        }
+        return state
+    }
+
+    private func saveState(_ state: SyncState) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard let url = stateFileURL(),
+              let data = try? JSONEncoder().encode(state) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+
+    // MARK: - 传输
+
+    let accountId: Int
+
+    var transportKind: BearySyncTransportKind { .webdav }
+
+    /// 可用 = 开关开着且配好了（地址／账号／密码齐全）。不做网络探针：
+    /// 开着但服务器挂了时，轮次应 visibly 失败，而不是静默 fallback
+    /// 到 iCloud 把数据写到另一条路上去。
+    var isAvailable: Bool {
+        BearyWebDAVEnabled.isEnabled && BearyWebDAVSettings.load() != nil
+    }
+
+    /// 测试注入：非 nil 时建客户端用它（URLProtocol stub 用）；生产恒为 nil。
+    var testSession: URLSession?
+
+    /// 测试注入：非 nil 时密码从它读（内存实现）；生产恒为 nil，走钥匙串。
+    /// CI 测试宿主无签名、钥匙串拒写（LAN 测试同款实证），传输测试不能
+    /// 依赖真钥匙串，否则 makeClient 恒 nil、全部误报 unauthorized。
+    var testPasswordStore: BearyWebDAVPasswordStore?
+
+    /// 串行工作队列（与 LAN 的 serial queue 同款）：一轮内各步按序跑，
+    /// 完成回调也在本队列上，调用方自己跳线程。
+    private let workQueue = DispatchQueue(label: "beary.webdav-sync", qos: .utility)
+    private let backgroundQueue = DispatchQueue(label: "beary.webdav-media", qos: .utility)
+
+    /// /beary/ 三个子目录是否已建好（每实例一次；MKCOL 405 即已存在）。
+    private var foldersEnsured = false
+
+    private let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        return encoder
+    }()
+
+    private let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }()
+
+    init(accountId: Int) {
+        self.accountId = accountId
+    }
+
+    private func makeClient() -> BearyWebDAVClient? {
+        if let testPasswordStore {
+            return BearyWebDAVSettings.client(session: testSession, passwordStore: testPasswordStore)
+        }
+        return BearyWebDAVSettings.client(session: testSession)
+    }
+
+    // MARK: - 目录
+
+    /// 建 /beary/entries、trash、media（顺序建，父目录先行；405 即已存在）。
+    private func ensureFolders(client: BearyWebDAVClient, completion: @escaping (Result<Void, APIError>) -> Void) {
+        if foldersEnsured {
+            completion(.success(()))
+            return
+        }
+        let paths = [Self.rootPath, Self.entriesPath, Self.trashPath, Self.mediaPath]
+        ensureNext(client: client, paths: paths, index: 0, completion: completion)
+    }
+
+    private func ensureNext(client: BearyWebDAVClient, paths: [String], index: Int, completion: @escaping (Result<Void, APIError>) -> Void) {
+        guard index < paths.count else {
+            foldersEnsured = true
+            completion(.success(()))
+            return
+        }
+        client.mkcol(path: paths[index]) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                self.ensureNext(client: client, paths: paths, index: index + 1, completion: completion)
+            case .failure(let error):
+                completion(.failure(error))
+            }
+        }
+    }
+
+    // MARK: - 清单解析
+
+    /// PROPFIND 列表 -> [文件 id: 资源]（只取 .json 文件，跳过文件夹本身）。
+    private func fileMap(from resources: [BearyWebDAVResource]) -> [String: BearyWebDAVResource] {
+        var out: [String: BearyWebDAVResource] = [:]
+        for resource in resources where !resource.isCollection {
+            let name = resource.href.split(separator: "/").last.map(String.init) ?? ""
+            guard name.hasSuffix(Self.fileSuffix) else { continue }
+            let id = String(name.dropLast(Self.fileSuffix.count))
+            guard !id.isEmpty else { continue }
+            out[id] = resource
+        }
+        return out
+    }
+
+    /// 达到 PROPFIND 上限即可能截断：整轮失败，不返回半截页。
+    private func capped(_ files: [String: BearyWebDAVResource]) -> Bool {
+        return files.count >= Self.propfindCap
+    }
+
+    // MARK: - 日记腿
+
+    func fetchEntries(
+        scope: BearyAPI.Scope, limit: Int, before: Int?, beforeId: String?,
+        since: Int?, sinceId: String?, vis: String?, forceRefresh: Bool,
+        completion: @escaping (Result<EntryList, APIError>) -> Void
+    ) {
+        // scope / since / vis / forceRefresh 在 WebDAV 路无意义（网盘里
+        // 只有本人的日记；since 的增量由 etag 比对承担），与 LAN／iCloud
+        // 忽略 since/vis/forceRefresh 同口径。
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            self.ensureFolders(client: client) { result in
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success:
+                    self.refreshEntries(client: client, limit: limit, before: before, beforeId: beforeId, completion: completion)
+                }
+            }
+        }
+    }
+
+    /// 先推后拉（见文件头核心不变量）：拉清单 -> 拉变了的文件 ->
+    /// 推本机新／更新的篇 -> 删远端已删的篇 -> 内存分页返回。
+    private func refreshEntries(
+        client: BearyWebDAVClient, limit: Int, before: Int?, beforeId: String?,
+        completion: @escaping (Result<EntryList, APIError>) -> Void
+    ) {
+        client.propfind(path: Self.entriesPath) { [weak self] entriesResult in
+            guard let self else { return }
+            switch entriesResult {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let entryResources):
+                let entryFiles = self.fileMap(from: entryResources)
+                guard !self.capped(entryFiles) else {
+                    completion(.failure(.server("webdav folder too large", nil)))
+                    return
+                }
+                client.propfind(path: Self.trashPath) { trashResult in
+                    switch trashResult {
+                    case .failure(let error):
+                        completion(.failure(error))
+                    case .success(let trashResources):
+                        let trashFiles = self.fileMap(from: trashResources)
+                        guard !self.capped(trashFiles) else {
+                            completion(.failure(.server("webdav folder too large", nil)))
+                            return
+                        }
+                        let box = EntryRoundBox(state: self.loadState())
+                        self.pullEntries(client: client, entryFiles: entryFiles, box: box) { pullResult in
+                            switch pullResult {
+                            case .failure(let error):
+                                completion(.failure(error))
+                            case .success:
+                                self.pushEntries(client: client, box: box, entryFiles: entryFiles, trashFiles: trashFiles) { pushResult in
+                                    switch pushResult {
+                                    case .failure(let error):
+                                        completion(.failure(error))
+                                    case .success:
+                                        self.pageEntries(box.remote, limit: limit, before: before, beforeId: beforeId, completion: completion)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 拉：etag 变了的文件 GET；没变的文件取本机 store 里的上轮副本
+    /// （本机 store 就是上轮已拉内容的缓存）；副本比索引旧、或本机
+    /// 根本没有该篇时，仍 GET（fail-open 到远端，不丢篇）。
+    /// 索引里有、清单里没了的文件清掉索引。返回远端全集。
+    private func pullEntries(
+        client: BearyWebDAVClient, entryFiles: [String: BearyWebDAVResource],
+        box: EntryRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        for id in box.state.entries.keys where entryFiles[id] == nil {
+            box.state.entries.removeValue(forKey: id)
+        }
+        let localById: [String: Entry] = {
+            var out: [String: Entry] = [:]
+            for entry in BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? [] {
+                if let id = entry.id { out[id] = entry }
+            }
+            return out
+        }()
+        var toFetch: [String] = []
+        for (id, resource) in entryFiles {
+            guard let indexed = box.state.entries[id], indexed.etag == resource.etag else {
+                toFetch.append(id)
+                continue
+            }
+            // 没变：本机副本不比索引旧即可信；旧了仍 GET。
+            if let local = localById[id], !local.isDeviceOnly,
+               (local.updatedAt ?? local.createdAt ?? 0) >= indexed.versionMs {
+                box.remote[id] = local
+            } else {
+                toFetch.append(id)
+            }
+        }
+        saveState(box.state)
+        pullNextEntry(client: client, ids: toFetch, files: entryFiles, box: box, completion: completion)
+    }
+
+    private func pullNextEntry(
+        client: BearyWebDAVClient, ids: [String], files: [String: BearyWebDAVResource],
+        box: EntryRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard let id = ids.first else {
+            completion(.success(()))
+            return
+        }
+        var rest = ids
+        rest.removeFirst()
+        client.get(path: "\(Self.entriesPath)/\(id)\(Self.fileSuffix)") { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                // 文件在清单里却 GET 不到（对端刚删）：当它已删，跳过不报错。
+                if case .notFound = error {
+                    box.state.entries.removeValue(forKey: id)
+                    self.saveState(box.state)
+                    self.pullNextEntry(client: client, ids: rest, files: files, box: box, completion: completion)
+                } else {
+                    completion(.failure(error))
+                }
+            case .success(let data):
+                if let entry = try? self.decoder.decode(Entry.self, from: data), entry.id != nil {
+                    box.remote[id] = entry
+                    let resource = files[id]
+                    box.state.entries[id] = FileState(
+                        etag: resource?.etag,
+                        versionMs: entry.updatedAt ?? entry.createdAt ?? 0,
+                        lastModifiedMs: resource?.lastModified.map { Int($0.timeIntervalSince1970 * 1000) }
+                    )
+                }
+                self.saveState(box.state)
+                self.pullNextEntry(client: client, ids: rest, files: files, box: box, completion: completion)
+            }
+        }
+    }
+
+    /// 推：本机新／更新的篇 PUT；对端已删的不重传；本机删了的篇删远端文件。
+    private func pushEntries(
+        client: BearyWebDAVClient, box: EntryRoundBox,
+        entryFiles: [String: BearyWebDAVResource], trashFiles: [String: BearyWebDAVResource],
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        let local = (BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? []).filter { !$0.isDeviceOnly }
+        var localById: [String: Entry] = [:]
+        for entry in local { if let id = entry.id { localById[id] = entry } }
+        // 待推：本机有、远端没有；或远端 etag 与索引一致且本机更新。
+        var toUpload: [Entry] = []
+        for entry in local {
+            guard let id = entry.id, !id.isEmpty else { continue }
+            // 对端已删（trash 里有该 id）：不重传，等拉取后 finalize drop 本机这篇。
+            if trashFiles[id] != nil { continue }
+            if entryFiles[id] == nil {
+                toUpload.append(entry)
+            } else if let indexed = box.state.entries[id],
+                      indexed.etag == entryFiles[id]?.etag,
+                      (entry.updatedAt ?? entry.createdAt ?? 0) > indexed.versionMs {
+                toUpload.append(entry)
+            }
+        }
+        // 待删：远端文件在上一轮索引里、本机日记里没有、本机回收站里有。
+        let localTrash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
+        var trashById: [String: TrashItem] = [:]
+        for item in localTrash { trashById[item.id] = item }
+        var toDelete: [String] = []
+        for id in entryFiles.keys where box.state.entries[id] != nil {
+            if localById[id] == nil && trashById[id] != nil {
+                toDelete.append(id)
+            }
+        }
+        pushNextEntry(client: client, entries: toUpload, box: box) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success:
+                self.deleteNextEntry(client: client, ids: toDelete, trashById: trashById, box: box, completion: completion)
+            }
+        }
+    }
+
+    private func pushNextEntry(
+        client: BearyWebDAVClient, entries: [Entry],
+        box: EntryRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard let entry = entries.first, let id = entry.id, !id.isEmpty else {
+            completion(.success(()))
+            return
+        }
+        var rest = entries
+        rest.removeFirst()
+        guard let data = try? encoder.encode(entry) else {
+            pushNextEntry(client: client, entries: rest, box: box, completion: completion)
+            return
+        }
+        client.put(path: "\(Self.entriesPath)/\(id)\(Self.fileSuffix)", data: data, mimeType: "application/json") { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let etag):
+                box.remote[id] = entry
+                box.state.entries[id] = FileState(
+                    etag: etag,
+                    versionMs: entry.updatedAt ?? entry.createdAt ?? 0,
+                    lastModifiedMs: nil
+                )
+                self.saveState(box.state)
+                self.pushNextEntry(client: client, entries: rest, box: box, completion: completion)
+            }
+        }
+    }
+
+    private func deleteNextEntry(
+        client: BearyWebDAVClient, ids: [String], trashById: [String: TrashItem],
+        box: EntryRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard let id = ids.first else {
+            completion(.success(()))
+            return
+        }
+        var rest = ids
+        rest.removeFirst()
+        // 删帖传播：远端文件 mtime 须不晚于本机删帖时间（否则是对端
+        // 刚恢复／刚改过的篇，不删，等拉取后合并定胜负）。
+        let deletedAtMs = trashById[id]?.deletedAt ?? 0
+        client.propfind(path: "\(Self.entriesPath)/\(id)\(Self.fileSuffix)") { [weak self] result in
+            guard let self else { return }
+            let remoteLastModifiedMs: Int? = {
+                guard case .success(let resources) = result,
+                      let resource = resources.first(where: { !$0.isCollection }) else { return nil }
+                return resource.lastModified.map { Int($0.timeIntervalSince1970 * 1000) }
+            }()
+            let shouldDelete: Bool = {
+                // 拿不到 mtime 即不删（fail-closed：删错比漏删严重）。
+                guard let modified = remoteLastModifiedMs else { return false }
+                return modified <= deletedAtMs
+            }()
+            guard shouldDelete else {
+                self.deleteNextEntry(client: client, ids: rest, trashById: trashById, box: box, completion: completion)
+                return
+            }
+            client.delete(path: "\(Self.entriesPath)/\(id)\(Self.fileSuffix)") { deleteResult in
+                switch deleteResult {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success:
+                    box.remote.removeValue(forKey: id)
+                    box.state.entries.removeValue(forKey: id)
+                    self.saveState(box.state)
+                    self.deleteNextEntry(client: client, ids: rest, trashById: trashById, box: box, completion: completion)
+                }
+            }
+        }
+    }
+
+    /// 内存分页（createdAt DESC，id DESC；before/beforeId 游标与循环同款）。
+    private func pageEntries(
+        _ merged: [String: Entry], limit: Int, before: Int?, beforeId: String?,
+        completion: @escaping (Result<EntryList, APIError>) -> Void
+    ) {
+        let clamped = max(1, min(BearySyncTransportDefaults.pageLimit, limit))
+        var sorted = merged.values
+            .filter { !$0.isDeviceOnly }
+            .sorted {
+                if $0.createdAt != $1.createdAt { return ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+                return ($0.id ?? "") > ($1.id ?? "")
+            }
+        if let before, let beforeId {
+            sorted = sorted.filter { entry in
+                let created = entry.createdAt ?? 0
+                return created < before || (created == before && (entry.id ?? "") < beforeId)
+            }
+        }
+        let page = Array(sorted.prefix(clamped))
+        warmUpMedia(for: page)
+        completion(.success(EntryList(entries: page, mailboxCount: nil, trashCount: nil,
+                                     tlCounts: nil, deliveredTotal: nil, recentPublished: nil)))
+    }
+
+    // MARK: - 单篇
+
+    func fetchEntry(id: String, completion: @escaping (Result<Entry, APIError>) -> Void) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            self.ensureFolders(client: client) { result in
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success:
+                    client.get(path: "\(Self.entriesPath)/\(id)\(Self.fileSuffix)") { getResult in
+                        switch getResult {
+                        case .failure(.notFound):
+                            // 远端没有：回落本机（刚发布、还没推上去的篇也答得出）。
+                            if let entry = BearyEntrySyncStore.loadEntries(accountId: self.accountId, byIds: Set([id]))?.first,
+                               !entry.isDeviceOnly {
+                                completion(.success(entry))
+                            } else {
+                                completion(.failure(.notFound))
+                            }
+                        case .failure(let error):
+                            completion(.failure(error))
+                        case .success(let data):
+                            guard let entry = try? self.decoder.decode(Entry.self, from: data),
+                                  !entry.isDeviceOnly else {
+                                completion(.failure(.notFound))
+                                return
+                            }
+                            self.warmUpMedia(for: [entry])
+                            completion(.success(entry))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 回收站腿
+
+    func fetchTrash(before: String?, beforeId: String?, completion: @escaping (Result<TrashPage, APIError>) -> Void) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            self.ensureFolders(client: client) { result in
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success:
+                    self.refreshTrash(client: client, before: before, beforeId: beforeId, completion: completion)
+                }
+            }
+        }
+    }
+
+    /// 回收站先推后拉：与日记腿同形（拉变了的 -> 推本机新／更新的 ->
+    /// 删远端已恢复的 -> 内存分页）。日记腿与回收站腿在同一 kick 里
+    /// 先后跑，删帖的 entries/ 文件删除与 trash/ 文件上传之间隔一轮
+    /// 也能收敛（本机回收站是真相源，下一轮重推）。
+    private func refreshTrash(
+        client: BearyWebDAVClient, before: String?, beforeId: String?,
+        completion: @escaping (Result<TrashPage, APIError>) -> Void
+    ) {
+        client.propfind(path: Self.trashPath) { [weak self] trashResult in
+            guard let self else { return }
+            switch trashResult {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let trashResources):
+                let trashFiles = self.fileMap(from: trashResources)
+                guard !self.capped(trashFiles) else {
+                    completion(.failure(.server("webdav folder too large", nil)))
+                    return
+                }
+                client.propfind(path: Self.entriesPath) { entriesResult in
+                    switch entriesResult {
+                    case .failure(let error):
+                        completion(.failure(error))
+                    case .success(let entryResources):
+                        let entryFiles = self.fileMap(from: entryResources)
+                        guard !self.capped(entryFiles) else {
+                            completion(.failure(.server("webdav folder too large", nil)))
+                            return
+                        }
+                        let box = TrashRoundBox(state: self.loadState())
+                        self.pullTrash(client: client, trashFiles: trashFiles, box: box) { pullResult in
+                            switch pullResult {
+                            case .failure(let error):
+                                completion(.failure(error))
+                            case .success:
+                                self.pushTrash(client: client, box: box, trashFiles: trashFiles, entryFiles: entryFiles) { pushResult in
+                                    switch pushResult {
+                                    case .failure(let error):
+                                        completion(.failure(error))
+                                    case .success:
+                                        self.pageTrash(box.remote, before: before, beforeId: beforeId, completion: completion)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func pullTrash(
+        client: BearyWebDAVClient, trashFiles: [String: BearyWebDAVResource],
+        box: TrashRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        for id in box.state.trash.keys where trashFiles[id] == nil {
+            box.state.trash.removeValue(forKey: id)
+        }
+        let changed = trashFiles.filter { id, resource in
+            box.state.trash[id]?.etag != resource.etag
+        }
+        saveState(box.state)
+        pullNextTrash(client: client, ids: Array(changed.keys), files: trashFiles, box: box, completion: completion)
+    }
+
+    private func pullNextTrash(
+        client: BearyWebDAVClient, ids: [String], files: [String: BearyWebDAVResource],
+        box: TrashRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard let id = ids.first else {
+            completion(.success(()))
+            return
+        }
+        var rest = ids
+        rest.removeFirst()
+        client.get(path: "\(Self.trashPath)/\(id)\(Self.fileSuffix)") { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                if case .notFound = error {
+                    box.state.trash.removeValue(forKey: id)
+                    self.saveState(box.state)
+                    self.pullNextTrash(client: client, ids: rest, files: files, box: box, completion: completion)
+                } else {
+                    completion(.failure(error))
+                }
+            case .success(let data):
+                if let item = try? self.decoder.decode(TrashItem.self, from: data) {
+                    box.remote[id] = item
+                    let resource = files[id]
+                    box.state.trash[id] = FileState(
+                        etag: resource?.etag,
+                        versionMs: item.deletedAt ?? 0,
+                        lastModifiedMs: resource?.lastModified.map { Int($0.timeIntervalSince1970 * 1000) }
+                    )
+                }
+                self.saveState(box.state)
+                self.pullNextTrash(client: client, ids: rest, files: files, box: box, completion: completion)
+            }
+        }
+    }
+
+    private func pushTrash(
+        client: BearyWebDAVClient, box: TrashRoundBox,
+        trashFiles: [String: BearyWebDAVResource], entryFiles: [String: BearyWebDAVResource],
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        let local = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
+        var localById: [String: TrashItem] = [:]
+        for item in local { localById[item.id] = item }
+        // 没变的文件：上一轮已拉过正文，本轮 pull 没重拉——从远端全集补齐：
+        // 远端文件存在、索引里有、且本轮 pull 没覆盖的，GET 一次拿正文。
+        // （与日记腿不同：回收站文件少，直接全量 GET，省掉“上次正文”
+        // 的另一份缓存；量小，可接受。）
+        var toUpload: [TrashItem] = []
+        for item in local {
+            // 对端已恢复（entries/ 里有该 id）：不重传，等拉取后回收站
+            // finish 把本机这条 drop 掉。
+            if entryFiles[item.id] != nil { continue }
+            if trashFiles[item.id] == nil {
+                toUpload.append(item)
+            } else if let indexed = box.state.trash[item.id],
+                      indexed.etag == trashFiles[item.id]?.etag,
+                      (item.deletedAt ?? 0) > indexed.versionMs {
+                toUpload.append(item)
+            }
+        }
+        // 待删：远端 trash 文件在上一轮索引里、本机回收站里没有、
+        // 本机日记里有（本机恢复的传播）。
+        let localEntryIds = Set((BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? []).compactMap { $0.id })
+        var toDelete: [String] = []
+        for id in trashFiles.keys where box.state.trash[id] != nil {
+            if localById[id] == nil && localEntryIds.contains(id) {
+                toDelete.append(id)
+            }
+        }
+        // 先把没变的文件正文补齐，再推、再删。
+        let unchanged = trashFiles.keys.filter { box.remote[$0] == nil && box.state.trash[$0] != nil }
+        fetchUnchangedTrash(client: client, ids: Array(unchanged), box: box) { [weak self] fetchResult in
+            guard let self else { return }
+            switch fetchResult {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success:
+                self.pushNextTrash(client: client, items: toUpload, box: box) { pushResult in
+                    switch pushResult {
+                    case .failure(let error):
+                        completion(.failure(error))
+                    case .success:
+                        self.deleteNextTrash(client: client, ids: toDelete, box: box, completion: completion)
+                    }
+                }
+            }
+        }
+    }
+
+    private func fetchUnchangedTrash(
+        client: BearyWebDAVClient, ids: [String],
+        box: TrashRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard let id = ids.first else {
+            completion(.success(()))
+            return
+        }
+        var rest = ids
+        rest.removeFirst()
+        client.get(path: "\(Self.trashPath)/\(id)\(Self.fileSuffix)") { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                if case .notFound = error {
+                    self.fetchUnchangedTrash(client: client, ids: rest, box: box, completion: completion)
+                } else {
+                    completion(.failure(error))
+                }
+            case .success(let data):
+                if let item = try? self.decoder.decode(TrashItem.self, from: data) {
+                    box.remote[id] = item
+                }
+                self.fetchUnchangedTrash(client: client, ids: rest, box: box, completion: completion)
+            }
+        }
+    }
+
+    private func pushNextTrash(
+        client: BearyWebDAVClient, items: [TrashItem],
+        box: TrashRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard let item = items.first else {
+            completion(.success(()))
+            return
+        }
+        var rest = items
+        rest.removeFirst()
+        guard let data = try? encoder.encode(item) else {
+            pushNextTrash(client: client, items: rest, box: box, completion: completion)
+            return
+        }
+        client.put(path: "\(Self.trashPath)/\(item.id)\(Self.fileSuffix)", data: data, mimeType: "application/json") { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let etag):
+                box.remote[item.id] = item
+                box.state.trash[item.id] = FileState(
+                    etag: etag,
+                    versionMs: item.deletedAt ?? 0,
+                    lastModifiedMs: nil
+                )
+                self.saveState(box.state)
+                self.pushNextTrash(client: client, items: rest, box: box, completion: completion)
+            }
+        }
+    }
+
+    private func deleteNextTrash(
+        client: BearyWebDAVClient, ids: [String],
+        box: TrashRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard let id = ids.first else {
+            completion(.success(()))
+            return
+        }
+        var rest = ids
+        rest.removeFirst()
+        client.delete(path: "\(Self.trashPath)/\(id)\(Self.fileSuffix)") { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success:
+                box.remote.removeValue(forKey: id)
+                box.state.trash.removeValue(forKey: id)
+                self.saveState(box.state)
+                self.deleteNextTrash(client: client, ids: rest, box: box, completion: completion)
+            }
+        }
+    }
+
+    /// 回收站内存分页（deletedAt DESC，id DESC；before 是上一页末条的
+    /// deleted_at 毫秒字符串，与 BearyAPI.fetchTrash 同款）。
+    private func pageTrash(
+        _ merged: [String: TrashItem], before: String?, beforeId: String?,
+        completion: @escaping (Result<TrashPage, APIError>) -> Void
+    ) {
+        var sorted = merged.values.sorted {
+            if $0.deletedAt != $1.deletedAt { return ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
+            return $0.id > $1.id
+        }
+        if let before, let beforeMs = Int(before), let beforeId {
+            sorted = sorted.filter { item in
+                let deleted = item.deletedAt ?? 0
+                return deleted < beforeMs || (deleted == beforeMs && item.id < beforeId)
+            }
+        }
+        let page = Array(sorted.prefix(BearySyncTransportDefaults.pageLimit))
+        completion(.success(TrashPage(items: page, hasMore: sorted.count > page.count)))
+    }
+
+    // MARK: - 写：发布／编辑／删除
+
+    func publishEntry(
+        content: String, images: [String], weather: String?, quoteId: String?,
+        published: Int?, mentionedUserId: Int?, title: String?, clientReq: String,
+        locationName: String?, locationDistrict: String?,
+        locationLatitude: Double?, locationLongitude: Double?,
+        locationCountry: String?, locationRegion: String?, locationCity: String?,
+        locationStreet: String?, temperature: Int?,
+        liveVideos: [String: String]?, visibility: String?, tags: [String]?,
+        date: String?, timeZoneName: String?, video: EntryVideo?, publishQuote: Bool,
+        uploadProgress: ((Int64, Int64) -> Void)?,
+        completion: @escaping (Result<BearyPublishResult, APIError>) -> Void
+    ) {
+        // visibility：WebDAV 只存本人的私密日记，无公开档，忽略；
+        // publishQuote：被引篇是自己的、会作为独立文件同步，忽略本旗标；
+        // uploadProgress：图片在 publishEntry 之前已传完（uploadMedia），
+        // 写文件本身无进度可报，忽略。
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            guard !clientReq.isEmpty else {
+                completion(.failure(.decoding(DecodingError.dataCorrupted(
+                    DecodingError.Context(codingPath: [], debugDescription: "publishEntry clientReq is empty")))))
+                return
+            }
+            let entryId = BearyWebDAVIdMap.davId(forClientReq: clientReq)
+            let createdAt = Self.createdAtMs(date: date, timeZoneName: timeZoneName, published: published)
+            guard let entry = Self.entryFromPublishParams(
+                content: content, images: images, weather: weather, quoteId: quoteId,
+                mentionedUserId: mentionedUserId, title: title, clientReq: clientReq,
+                entryId: entryId,
+                locationName: locationName, locationDistrict: locationDistrict,
+                locationLatitude: locationLatitude, locationLongitude: locationLongitude,
+                locationCountry: locationCountry, locationRegion: locationRegion,
+                locationCity: locationCity, locationStreet: locationStreet,
+                temperature: temperature, liveVideos: liveVideos, tags: tags,
+                timeZoneName: timeZoneName, video: video, createdAt: createdAt
+            ), let data = try? self.encoder.encode(entry) else {
+                completion(.failure(.decoding(DecodingError.dataCorrupted(
+                    DecodingError.Context(codingPath: [], debugDescription: "publishEntry entry does not encode")))))
+                return
+            }
+            // 先 GET 验存在：已存在即去重回包（同一 client_req 重发不上两份）。
+            client.get(path: "\(Self.entriesPath)/\(entryId)\(Self.fileSuffix)") { [weak self] getResult in
+                guard let self else { return }
+                var existed = false
+                switch getResult {
+                case .success:
+                    existed = true
+                case .failure(let error):
+                    if case .notFound = error {
+                        existed = false
+                    } else {
+                        completion(.failure(error))
+                        return
+                    }
+                }
+                client.put(path: "\(Self.entriesPath)/\(entryId)\(Self.fileSuffix)", data: data, mimeType: "application/json") { putResult in
+                    switch putResult {
+                    case .failure(let error):
+                        completion(.failure(error))
+                    case .success(let etag):
+                        BearyWebDAVIdMap.notePublished(accountId: self.accountId, davId: entryId, clientReq: clientReq)
+                        var state = self.loadState()
+                        state.entries[entryId] = FileState(etag: etag, versionMs: createdAt, lastModifiedMs: nil)
+                        self.saveState(state)
+                        completion(.success(BearyPublishResult(id: entryId, publishAt: createdAt, editDeadline: nil, deduped: existed)))
+                    }
+                }
+            }
+        }
+    }
+
+    func updateEntry(
+        id: String, content: String, images: [String], weather: String?,
+        quoteId: String?, title: String?, mentionedUserId: Int?,
+        clearMentioned: Bool, locationName: String?, locationDistrict: String?,
+        clearLocationName: Bool, clearLocationDistrict: Bool,
+        locationLatitude: Double?, locationLongitude: Double?,
+        clearLocationCoords: Bool, locationCountry: String?, locationRegion: String?,
+        locationCity: String?, locationStreet: String?, clearLocationDetail: Bool,
+        temperature: Int?, liveVideos: [String: String]?, tags: [String]?,
+        baselineUpdatedAt: Int?, force: Bool, silentImageSwap: Bool,
+        video: EntryVideo?, clearVideo: Bool,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            // 先读本机，再读远端（与 iCloud 同款顺序）。
+            let localEntry = BearyEntrySyncStore.loadAllEntries(accountId: self.accountId)?
+                .first(where: { $0.id == id })
+            if let localEntry {
+                self.applyUpdate(client: client, entry: localEntry, id: id, content: content, images: images, weather: weather, quoteId: quoteId, title: title, mentionedUserId: mentionedUserId, clearMentioned: clearMentioned, locationName: locationName, locationDistrict: locationDistrict, clearLocationName: clearLocationName, clearLocationDistrict: clearLocationDistrict, locationLatitude: locationLatitude, locationLongitude: locationLongitude, clearLocationCoords: clearLocationCoords, locationCountry: locationCountry, locationRegion: locationRegion, locationCity: locationCity, locationStreet: locationStreet, clearLocationDetail: clearLocationDetail, temperature: temperature, liveVideos: liveVideos, tags: tags, baselineUpdatedAt: baselineUpdatedAt, force: force, silentImageSwap: silentImageSwap, video: video, clearVideo: clearVideo, completion: completion)
+                return
+            }
+            client.get(path: "\(Self.entriesPath)/\(id)\(Self.fileSuffix)") { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success(let data):
+                    guard let entry = try? self.decoder.decode(Entry.self, from: data) else {
+                        completion(.failure(.decoding(DecodingError.dataCorrupted(
+                            DecodingError.Context(codingPath: [], debugDescription: "updateEntry remote entry does not decode")))))
+                        return
+                    }
+                    self.applyUpdate(client: client, entry: entry, id: id, content: content, images: images, weather: weather, quoteId: quoteId, title: title, mentionedUserId: mentionedUserId, clearMentioned: clearMentioned, locationName: locationName, locationDistrict: locationDistrict, clearLocationName: clearLocationName, clearLocationDistrict: clearLocationDistrict, locationLatitude: locationLatitude, locationLongitude: locationLongitude, clearLocationCoords: clearLocationCoords, locationCountry: locationCountry, locationRegion: locationRegion, locationCity: locationCity, locationStreet: locationStreet, clearLocationDetail: clearLocationDetail, temperature: temperature, liveVideos: liveVideos, tags: tags, baselineUpdatedAt: baselineUpdatedAt, force: force, silentImageSwap: silentImageSwap, video: video, clearVideo: clearVideo, completion: completion)
+                }
+            }
+        }
+    }
+
+    private func applyUpdate(
+        client: BearyWebDAVClient, entry: Entry, id: String,
+        content: String, images: [String], weather: String?,
+        quoteId: String?, title: String?, mentionedUserId: Int?,
+        clearMentioned: Bool, locationName: String?, locationDistrict: String?,
+        clearLocationName: Bool, clearLocationDistrict: Bool,
+        locationLatitude: Double?, locationLongitude: Double?,
+        clearLocationCoords: Bool, locationCountry: String?, locationRegion: String?,
+        locationCity: String?, locationStreet: String?, clearLocationDetail: Bool,
+        temperature: Int?, liveVideos: [String: String]?, tags: [String]?,
+        baselineUpdatedAt: Int?, force: Bool, silentImageSwap: Bool,
+        video: EntryVideo?, clearVideo: Bool,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        // baseline 乐观锁（服务端同款；force 绕过）：本地 store 已被别的
+        // 编辑改过即认输，调用方下一轮重读再试。
+        if let baseline = baselineUpdatedAt, !force, entry.updatedAt != baseline {
+            completion(.failure(.server("entry changed since read", nil)))
+            return
+        }
+        var updated = entry
+        updated.content = content
+        updated.images = images
+        updated.weather = weather
+        updated.quoteId = quoteId
+        updated.title = title
+        if let mentioned = mentionedUserId {
+            updated.mentionedUserId = mentioned
+        } else if clearMentioned {
+            updated.mentionedUserId = nil
+        }
+        updated.locationName = clearLocationName ? nil : (locationName ?? updated.locationName)
+        updated.locationDistrict = clearLocationDistrict ? nil : (locationDistrict ?? updated.locationDistrict)
+        if let latitude = locationLatitude { updated.locationLatitude = latitude }
+        if let longitude = locationLongitude { updated.locationLongitude = longitude }
+        if clearLocationCoords {
+            updated.locationLatitude = nil
+            updated.locationLongitude = nil
+        }
+        updated.locationCountry = clearLocationDetail ? nil : (locationCountry ?? updated.locationCountry)
+        updated.locationRegion = clearLocationDetail ? nil : (locationRegion ?? updated.locationRegion)
+        updated.locationCity = clearLocationDetail ? nil : (locationCity ?? updated.locationCity)
+        updated.locationStreet = clearLocationDetail ? nil : (locationStreet ?? updated.locationStreet)
+        if let temperature { updated.temperatureC = temperature }
+        if let liveVideos { updated.liveVideos = liveVideos }
+        if let tags { updated.tags = tags }
+        if let video {
+            updated.videoKey = video.key
+            updated.videoPosterKey = video.posterKey
+            updated.videoDuration = video.duration
+        } else if clearVideo {
+            updated.videoKey = nil
+            updated.videoPosterKey = nil
+            updated.videoDuration = nil
+        }
+        // 真编辑盖更新时间（与服务端落库时盖 updated_at 同义）；
+        // 静默换图（silentImageSwap）不盖——换图不算一次编辑。
+        if !silentImageSwap {
+            updated.updatedAt = Int(Date().timeIntervalSince1970 * 1000)
+        }
+        guard let data = try? encoder.encode(updated) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: [], debugDescription: "updateEntry entry does not encode")))))
+            return
+        }
+        client.put(path: "\(Self.entriesPath)/\(id)\(Self.fileSuffix)", data: data, mimeType: "application/json") { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let etag):
+                var state = self.loadState()
+                state.entries[id] = FileState(
+                    etag: etag,
+                    versionMs: updated.updatedAt ?? updated.createdAt ?? 0,
+                    lastModifiedMs: nil
+                )
+                self.saveState(state)
+                completion(.success(()))
+            }
+        }
+    }
+
+    func deleteEntry(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            client.get(path: "\(Self.entriesPath)/\(id)\(Self.fileSuffix)") { getResult in
+                switch getResult {
+                case .failure(.notFound):
+                    // 删一个不存在的篇是幂等的：目标态已达成，算成功。
+                    completion(.success(()))
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success(let data):
+                    guard let entry = try? self.decoder.decode(Entry.self, from: data) else {
+                        completion(.failure(.decoding(DecodingError.dataCorrupted(
+                            DecodingError.Context(codingPath: [], debugDescription: "deleteEntry remote entry does not decode")))))
+                        return
+                    }
+                    let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+                    let item = TrashItem(
+                        id: id, content: entry.content, createdAt: entry.createdAt,
+                        publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: 30,
+                        published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility,
+                        title: entry.title, imageKeys: entry.images, tzName: entry.tzName,
+                        isVaulted: entry.isArchived
+                    )
+                    guard let trashData = try? self.encoder.encode(item) else {
+                        completion(.failure(.decoding(DecodingError.dataCorrupted(
+                            DecodingError.Context(codingPath: [], debugDescription: "deleteEntry trash item does not encode")))))
+                        return
+                    }
+                    // 先写 trash 文件，再删 entries 文件：中途失败仍保留原文，
+                    // 下一轮重推（本机回收站是真相源）。
+                    client.put(path: "\(Self.trashPath)/\(id)\(Self.fileSuffix)", data: trashData, mimeType: "application/json") { putResult in
+                        switch putResult {
+                        case .failure(let error):
+                            completion(.failure(error))
+                        case .success(let etag):
+                            var state = self.loadState()
+                            state.trash[id] = FileState(etag: etag, versionMs: nowMs, lastModifiedMs: nil)
+                            self.saveState(state)
+                            client.delete(path: "\(Self.entriesPath)/\(id)\(Self.fileSuffix)") { deleteResult in
+                                switch deleteResult {
+                                case .failure(let error):
+                                    completion(.failure(error))
+                                case .success:
+                                    var state = self.loadState()
+                                    state.entries.removeValue(forKey: id)
+                                    self.saveState(state)
+                                    completion(.success(()))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func purgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            client.delete(path: "\(Self.trashPath)/\(id)\(Self.fileSuffix)") { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success:
+                    var state = self.loadState()
+                    state.trash.removeValue(forKey: id)
+                    self.saveState(state)
+                    completion(.success(()))
+                }
+            }
+        }
+    }
+
+    // MARK: - 媒体
+
+    @discardableResult
+    func uploadImage(
+        dataUrl: String, width: Int, height: Int,
+        thumbDataUrl: String?, videoDataUrl: String?, fingerprint: String?,
+        uploadProgress: ((Int64, Int64) -> Void)?,
+        completion: @escaping (Result<BearyUploadResult, APIError>) -> Void
+    ) -> URLSessionDataTask? {
+        // 缩略图不单独存：图片加载器读缩略图 key（<sha>_t）时会剥掉 _t、
+        // 直接读原图缓存（与 iCloud 同款），不另占一份。
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let data = Self.dataFromDataURL(dataUrl) else {
+                completion(.failure(.decoding(DecodingError.dataCorrupted(
+                    DecodingError.Context(codingPath: [], debugDescription: "uploadImage dataUrl does not decode")))))
+                return
+            }
+            let mimeType = Self.mimeTypeFromDataURL(dataUrl) ?? "image/jpeg"
+            let liveVideoData = videoDataUrl.flatMap { Self.dataFromDataURL($0) }
+            self.uploadMedia(
+                data: data, mimeType: mimeType, width: width, height: height,
+                thumbData: nil, liveVideoData: liveVideoData, fingerprint: fingerprint,
+                progress: uploadProgress, completion: completion
+            )
+        }
+        return nil
+    }
+
+    func uploadMedia(
+        data: Data, mimeType: String, width: Int, height: Int,
+        thumbData: Data?, liveVideoData: Data?, fingerprint: String?,
+        progress: ((Int64, Int64) -> Void)?,
+        completion: @escaping (Result<BearyUploadResult, APIError>) -> Void
+    ) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            // 先写本机内容缓存（与 iCloud 同款）：key 即内容 sha，
+            // 发布本机立即能看到图；显示侧只认这个缓存。
+            let key = BearyCloudKitSync.cacheMediaData(data)
+            self.ensureFolders(client: client) { result in
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success:
+                    self.putMediaIfMissing(client: client, key: key, data: data, mimeType: mimeType, progress: progress) { putResult in
+                        switch putResult {
+                        case .failure(let error):
+                            completion(.failure(error))
+                        case .success:
+                            guard let liveVideoData else {
+                                completion(.success(BearyUploadResult(key: key, liveKey: nil, libraryFull: nil, duplicate: nil)))
+                                return
+                            }
+                            let liveKey = BearyCloudKitSync.cacheMediaData(liveVideoData)
+                            self.putMediaIfMissing(client: client, key: liveKey, data: liveVideoData, mimeType: "video/mp4", progress: nil) { liveResult in
+                                switch liveResult {
+                                case .failure(let error):
+                                    completion(.failure(error))
+                                case .success:
+                                    completion(.success(BearyUploadResult(key: key, liveKey: liveKey, libraryFull: nil, duplicate: nil)))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 已在云端的文件跳过不重传（PROPFIND media/<sha> 验存在）。
+    private func putMediaIfMissing(
+        client: BearyWebDAVClient, key: String, data: Data, mimeType: String,
+        progress: ((Int64, Int64) -> Void)?,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        client.propfind(path: "\(Self.mediaPath)/\(key)") { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                progress?(Int64(data.count), Int64(data.count))
+                completion(.success(()))
+            case .failure(.notFound):
+                client.put(path: "\(Self.mediaPath)/\(key)", data: data, mimeType: mimeType, progress: progress) { putResult in
+                    switch putResult {
+                    case .failure(let error):
+                        completion(.failure(error))
+                    case .success:
+                        completion(.success(()))
+                    }
+                }
+            case .failure(let error):
+                completion(.failure(error))
+            }
+        }
+    }
+
+    func uploadMediaFile(
+        fileURL: URL, mimeType: String, duration: Int, width: Int, height: Int,
+        fileSize: Int, posterData: Data, resume: BearyMediaResumeState,
+        progress: @escaping (_ sentBytes: Int64, _ totalBytes: Int64) -> Void,
+        onResumeState: @escaping (_ state: BearyMediaResumeState) -> Void,
+        isCancelled: @escaping () -> Bool,
+        completion: @escaping (Result<BearyMediaUploadSuccess, APIError>) -> Void
+    ) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            guard !isCancelled() else {
+                completion(.failure(.cancelled))
+                return
+            }
+            // v1 单段 PUT：resume state 只记一段；失败即从头重传。
+            // 先把文件流进本机内容缓存（边读边算 sha，整文件不进内存），
+            // 再从原文件流式 PUT 上去。
+            let key: String
+            do {
+                key = try BearyCloudKitSync.cacheMediaFile(
+                    at: fileURL, totalBytes: Int64(fileSize), progress: nil, isCancelled: isCancelled
+                )
+            } catch {
+                completion(.failure(Self.apiError(from: error)))
+                return
+            }
+            let posterKey = BearyCloudKitSync.cacheMediaData(posterData)
+            var state = BearyMediaResumeState(uploadId: key, partSize: fileSize, totalParts: 1, nextPartIndex: 0, etags: [:])
+            onResumeState(state)
+            self.ensureFolders(client: client) { result in
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success:
+                    self.putMediaFileIfMissing(client: client, key: key, fileURL: fileURL, mimeType: mimeType, progress: progress) { putResult in
+                        switch putResult {
+                        case .failure(let error):
+                            completion(.failure(error))
+                        case .success:
+                            state.nextPartIndex = 1
+                            onResumeState(state)
+                            // 封面是小图，走 Data PUT。
+                            self.putMediaIfMissing(client: client, key: posterKey, data: posterData, mimeType: "image/jpeg", progress: nil) { posterResult in
+                                switch posterResult {
+                                case .failure(let error):
+                                    completion(.failure(error))
+                                case .success:
+                                    completion(.success(BearyMediaUploadSuccess(key: key, posterKey: posterKey)))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 视频文件已在云端即跳过；否则从磁盘流式 PUT（整文件不进内存）。
+    private func putMediaFileIfMissing(
+        client: BearyWebDAVClient, key: String, fileURL: URL, mimeType: String,
+        progress: @escaping (_ sentBytes: Int64, _ totalBytes: Int64) -> Void,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        client.propfind(path: "\(Self.mediaPath)/\(key)") { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                completion(.success(()))
+            case .failure(.notFound):
+                client.putFile(path: "\(Self.mediaPath)/\(key)", fileURL: fileURL, mimeType: mimeType, progress: progress) { putResult in
+                    switch putResult {
+                    case .failure(let error):
+                        completion(.failure(error))
+                    case .success:
+                        completion(.success(()))
+                    }
+                }
+            case .failure(let error):
+                completion(.failure(error))
+            }
+        }
+    }
+
+    // MARK: - 媒体预热
+
+    /// 返页前同步拉图片／实况／封面（best-effort：失败不拦整页，
+    /// 最多等 15 秒）；视频文件扔后台慢慢拉。
+    private func warmUpMedia(for entries: [Entry]) {
+        guard let client = makeClient() else { return }
+        var eager: [String] = []
+        var videos: [String] = []
+        for entry in entries {
+            for key in entry.images ?? [] where BearyCloudKitSync.isContentHash(key) {
+                if BearyCloudKitSync.localMediaFileURL(forKey: key) == nil { eager.append(key) }
+            }
+            for key in (entry.liveVideos ?? [:]).values where BearyCloudKitSync.isContentHash(key) {
+                if BearyCloudKitSync.localMediaFileURL(forKey: key) == nil { eager.append(key) }
+            }
+            if let poster = entry.videoPosterKey, BearyCloudKitSync.isContentHash(poster),
+               BearyCloudKitSync.localMediaFileURL(forKey: poster) == nil {
+                eager.append(poster)
+            }
+            if let video = entry.videoKey, BearyCloudKitSync.isContentHash(video),
+               BearyCloudKitSync.localMediaFileURL(forKey: video) == nil {
+                videos.append(video)
+            }
+        }
+        // 并发拉，至多等 15 秒：超时即返页，剩下的下次再拉。
+        let group = DispatchGroup()
+        for key in Array(Set(eager)) {
+            group.enter()
+            downloadMedia(client: client, key: key, maxBytes: Self.eagerMediaMaxBytes) {
+                group.leave()
+            }
+        }
+        _ = group.wait(timeout: .now() + Self.warmUpTimeoutSeconds)
+        for key in Array(Set(videos)) {
+            let client = client
+            backgroundQueue.async { [weak self] in
+                self?.downloadMedia(client: client, key: key, maxBytes: nil) {}
+            }
+        }
+    }
+
+    /// GET media/<sha> 到临时文件，流式进本机内容缓存；哈希对不上
+    /// 即当失败（缓存里那份按真哈希存着，无害）。全程 best-effort。
+    private func downloadMedia(
+        client: BearyWebDAVClient, key: String, maxBytes: Int64?,
+        done: @escaping () -> Void
+    ) {
+        client.download(path: "\(Self.mediaPath)/\(key)") { result in
+            defer { done() }
+            guard case .success(let tempURL) = result else { return }
+            defer { try? FileManager.default.removeItem(at: tempURL) }
+            guard let size = (try? FileManager.default.attributesOfItem(atPath: tempURL.path)[.size] as? NSNumber)?.int64Value else { return }
+            if let maxBytes, size > maxBytes { return }
+            guard let hash = try? BearyCloudKitSync.cacheMediaFile(at: tempURL, totalBytes: size, progress: nil, isCancelled: { false }),
+                  hash == key else { return }
+        }
+    }
+
+    // MARK: - 小件
+
+    private static func apiError(from error: Error) -> APIError {
+        if let apiError = error as? APIError { return apiError }
+        return .network(error)
+    }
+
+    /// dataUrl 解码（与 BearyCloudKitSync.dataFromDataURL 同款）。
+    private static func dataFromDataURL(_ url: String) -> Data? {
+        guard let comma = url.firstIndex(of: ",") else { return nil }
+        return Data(base64Encoded: String(url[url.index(after: comma)...]), options: .ignoreUnknownCharacters)
+    }
+
+    private static func mimeTypeFromDataURL(_ url: String) -> String? {
+        guard url.hasPrefix("data:") else { return nil }
+        let header = url.dropFirst(5).prefix(while: { $0 != "," && $0 != ";" })
+        return header.isEmpty ? nil : String(header)
+    }
+
+    /// 发布参数 -> Entry（与 BearyCloudKitSync.entryFromPublishParams
+    /// 同款字段口径；id 用 davId，不用 clientReq 原值）。
+    private static func entryFromPublishParams(
+        content: String, images: [String], weather: String?, quoteId: String?,
+        mentionedUserId: Int?, title: String?, clientReq: String, entryId: String,
+        locationName: String?, locationDistrict: String?,
+        locationLatitude: Double?, locationLongitude: Double?,
+        locationCountry: String?, locationRegion: String?, locationCity: String?,
+        locationStreet: String?, temperature: Int?,
+        liveVideos: [String: String]?, tags: [String]?,
+        timeZoneName: String?, video: EntryVideo?, createdAt: Int
+    ) -> Entry? {
+        var dict: [String: Any] = [
+            "id": entryId, "content": content, "images": images,
+            "createdAt": createdAt, "updatedAt": createdAt,
+        ]
+        if let title { dict["title"] = title }
+        if let weather { dict["weather"] = weather }
+        // 气温只随天气走（与 LAN publish body 同口径：无天气不带气温）。
+        if weather != nil, let temperature { dict["temperatureC"] = temperature }
+        if let locationName { dict["locationName"] = locationName }
+        if let locationDistrict { dict["locationDistrict"] = locationDistrict }
+        if let locationLatitude { dict["locationLatitude"] = locationLatitude }
+        if let locationLongitude { dict["locationLongitude"] = locationLongitude }
+        if let locationCountry { dict["locationCountry"] = locationCountry }
+        if let locationRegion { dict["locationRegion"] = locationRegion }
+        if let locationCity { dict["locationCity"] = locationCity }
+        if let locationStreet { dict["locationStreet"] = locationStreet }
+        if let quoteId { dict["quoteId"] = quoteId }
+        if let mentionedUserId { dict["mentionedUserId"] = mentionedUserId }
+        if let tags, !tags.isEmpty { dict["tags"] = tags }
+        if let liveVideos, !liveVideos.isEmpty { dict["liveVideos"] = liveVideos }
+        if let timeZoneName { dict["tzName"] = timeZoneName }
+        if let video {
+            dict["videoKey"] = video.key
+            dict["videoPosterKey"] = video.posterKey
+            dict["videoDuration"] = video.duration
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let entry = try? JSONDecoder().decode(Entry.self, from: data) else { return nil }
+        return entry
+    }
+
+    /// 与 BearyCloudKitSync.createdAtMs 同款：published 优先，其次
+    /// date 当天中午，否则现在。
+    private static func createdAtMs(date: String?, timeZoneName: String?, published: Int?) -> Int {
+        if let published { return published }
+        if let date, let noon = noonMs(of: date, timeZoneName: timeZoneName) { return noon }
+        return Int(Date().timeIntervalSince1970 * 1000)
+    }
+
+    private static func noonMs(of date: String, timeZoneName: String?) -> Int? {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = BearyBeijingDay.timeZone(tzName: timeZoneName)
+        guard let day = formatter.date(from: date) else { return nil }
+        return Int(day.timeIntervalSince1970 * 1000) + 12 * 60 * 60 * 1000
+    }
+}

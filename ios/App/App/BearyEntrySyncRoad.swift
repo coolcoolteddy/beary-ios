@@ -22,6 +22,10 @@ extension BearyEntrySync {
         if let override = testTransportOverride {
             return (override.transportKind, override)
         }
+        // WebDAV 最优先：配好且开着即顶替 iCloud（iCloud 开关本身不动，
+        // 关掉 WebDAV 即恢复 iCloud）；一次只走一条云路。
+        let webdavTransport = BearySyncRouter.webdavTransport(for: accountId)
+        let webdavAvailable = webdavTransport?.isAvailable ?? false
         let iCloudTransport = BearySyncRouter.iCloudTransport(for: accountId)
         let iCloudAvailable = iCloudTransport?.isAvailable ?? false
         let lanTransport = BearySyncRouter.lanTransport(for: accountId)
@@ -37,8 +41,10 @@ extension BearyEntrySync {
             iCloudAvailable: iCloudAvailable,
             lanAvailable: lanReady,
             firstSyncConfirmed: lanReady,
-            preferLAN: preferLAN)
+            preferLAN: preferLAN,
+            webdavAvailable: webdavAvailable)
         switch kind {
+        case .webdav: return (.webdav, webdavTransport)
         case .iCloud: return (.iCloud, iCloudTransport)
         case .lan: return (.lan, lanTransport)
         default: return (.local, nil)
@@ -67,6 +73,7 @@ extension BearyEntrySync {
                 completion(result.map { list in
                     var resolved = list
                     resolved.entries = BearyLANIdMap.resolvedEntries(list.entries ?? [], accountId: run.accountId)
+                    resolved.entries = BearyWebDAVIdMap.resolvedEntries(resolved.entries ?? [], accountId: run.accountId)
                     return resolved
                 })
             }
@@ -83,6 +90,7 @@ extension BearyEntrySync {
                 completion(result.map { page in
                     var resolved = page
                     resolved.items = BearyLANIdMap.resolvedTrashItems(page.items, accountId: run.accountId)
+                    resolved.items = BearyWebDAVIdMap.resolvedTrashItems(resolved.items, accountId: run.accountId)
                     return resolved
                 })
             }
@@ -117,7 +125,9 @@ extension BearyEntrySync {
         let road = resolveRoad(accountId: accountId)
         if let transport = road.transport {
             transport.fetchEntry(id: id) { result in
-                completion(result.map { BearyLANIdMap.resolvedEntry($0, accountId: accountId) })
+                completion(result.map {
+                    BearyWebDAVIdMap.resolvedEntry(BearyLANIdMap.resolvedEntry($0, accountId: accountId), accountId: accountId)
+                })
             }
         } else {
             BearyAPI.shared.fetchEntry(id: id, completion: completion)
@@ -143,6 +153,54 @@ extension BearyEntrySync {
             // fetched is a stale copy: the cloud copy is the one to keep.
             if let cloudId = BearyLANIdMap.cloudId(forLanId: id, accountId: accountId),
                fetchedIds.contains(cloudId) {
+                continue
+            }
+            byDay[dayKey, default: []].append(entry)
+        }
+        for (dayKey, entries) in byDay {
+            guard var dayEntries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) else { continue }
+            let existingIds = Set(dayEntries.compactMap { $0.id })
+            for entry in entries where entry.id.map({ !existingIds.contains($0) }) == true {
+                dayEntries.append(entry)
+            }
+            dayEntries.sort { (a, b) in
+                if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+                return (a.id ?? "") > (b.id ?? "")
+            }
+            _ = BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries)
+        }
+    }
+
+    /// WebDAV 轮次收尾前捞出的本地 deviceOnly 条目：直接读日文件（不要求
+    /// 完整性标记——没完成过同步的本机也有 deviceOnly 篇；loadAllEntries
+    /// 在无标记时回 nil，捞不到）。
+    func localDeviceOnlyEntries(accountId: Int) -> [Entry] {
+        guard let dir = BearyEntrySyncStore.accountDir(accountId: accountId) else { return [] }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        var out: [Entry] = []
+        for name in names where name.hasSuffix(".json") {
+            let dayKey = String(name.dropLast(".json".count))
+            guard dayKey.count == 10 else { continue }
+            guard let entries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) else { continue }
+            out.append(contentsOf: entries.filter { $0.isDeviceOnly })
+        }
+        return out
+    }
+
+    /// Re-inserts deviceOnly entries a WebDAV finish dropped from the day
+    /// files (same shape as reinsertPreservedLanEntries: skips any entry
+    /// whose id the round fetched — the fetched copy wins — and skips any
+    /// id already on disk). Only called on the sync queue, after the
+    /// finish (success or fail). The insert goes through saveDay, so the
+    /// completion marker count moves with the day count and stays
+    /// consistent (no separate marker rewrite needed).
+    func reinsertPreservedDeviceOnlyEntries(_ preserved: [Entry], accountId: Int, fetchedIds: Set<String>) {
+        var byDay: [String: [Entry]] = [:]
+        for entry in preserved {
+            guard let id = entry.id, entry.isDeviceOnly,
+                  !fetchedIds.contains(id),
+                  let createdAt = entry.createdAt,
+                  let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else {
                 continue
             }
             byDay[dayKey, default: []].append(entry)

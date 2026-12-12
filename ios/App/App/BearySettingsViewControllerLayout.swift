@@ -476,6 +476,11 @@ extension BearySettingsViewController {
         let syncButton = UIButton(type: .custom)
         syncButton.accessibilityLabel = NSLocalizedString("settings.sync.title", comment: "")
         syncButton.addTarget(self, action: #selector(openSyncSettingsPage), for: .touchUpInside)
+        // WebDAV 同步：同步行之下（图标走官方包现成的 icon_cloud）。
+        let webdavContent = makeRow(title: NSLocalizedString("settings.webdav_sync.title", comment: ""), iconName: "icon_cloud", showChevron: true)
+        let webdavButton = UIButton(type: .custom)
+        webdavButton.accessibilityLabel = NSLocalizedString("settings.webdav_sync.title", comment: "")
+        webdavButton.addTarget(self, action: #selector(openWebDAVSettingsPage), for: .touchUpInside)
         // Markdown 导出：只读本地日记打包 zip 分享，不走登录、不走服务端；
         // 与 JSON 导出（账号更多里）不同，本行在恒可见的存储与数据组。
         markdownExportDetailLabel.font = BearyDynamicType.buttonRegularFont()
@@ -499,6 +504,7 @@ extension BearySettingsViewController {
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: dataUsageContent, button: dataUsageButton),
             makeSettingsTappableRow(content: syncContent, button: syncButton),
+            makeSettingsTappableRow(content: webdavContent, button: webdavButton),
             makeSettingsTappableRow(content: markdownExportContent, button: markdownExportButton),
             makeSettingsTappableRow(content: diaryImportContent, button: diaryImportButton),
         ])
@@ -525,6 +531,11 @@ extension BearySettingsViewController {
         let vc = BearySyncSettingsViewController()
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        presentSettingsPage(vc)
+    }
+
+    @objc func openWebDAVSettingsPage() {
+        let vc = BearyWebDAVSyncViewController()
         presentSettingsPage(vc)
     }
 
@@ -570,6 +581,7 @@ extension BearySettingsViewController {
         case .synced:
             let roadName: String? = {
                 switch road {
+                case .webdav: return NSLocalizedString("settings.sync_status.road_webdav", comment: "")
                 case .iCloud: return NSLocalizedString("settings.sync_status.road_icloud", comment: "")
                 case .lan: return NSLocalizedString("settings.sync_status.road_lan", comment: "")
                 default: return nil

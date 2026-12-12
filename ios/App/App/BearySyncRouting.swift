@@ -23,13 +23,15 @@ enum BearyLANSyncEnabled {
 //
 // One rule, decided once per sync round (never per page: switching roads
 // mid-round would scramble cursors and the generation guards):
-//   iCloud when the iCloud account is available; else LAN when a paired
-//   peer is connected AND the first full sync with that peer has been
-//   explicitly confirmed; otherwise local-only (nothing is fetched or
-//   pushed this round).
+//   WebDAV when it is configured and switched on; else iCloud when the
+//   iCloud account is available; else LAN when a paired peer is connected
+//   AND the first full sync with that peer has been explicitly confirmed;
+//   otherwise local-only (nothing is fetched or pushed this round).
+// WebDAV takes the iCloud slot: switching it on pauses iCloud, switching
+// it off restores iCloud (the iCloud switch itself is untouched).
 // The cloud road (BearyAPI.shared) is dormant — server sync is out
-// (Li 2026-12-08) — and is never selected; LAN and iCloud are the only
-// roads that go through a BearySyncTransport.
+// (Li 2026-12-08) — and is never selected; WebDAV, LAN and iCloud are
+// the only roads that go through a BearySyncTransport.
 //
 // First-sync gate: pairing alone never starts a full sync. The user
 // confirms once per peer (markFirstSyncConfirmed, asked by the settings
@@ -54,16 +56,18 @@ enum BearySyncRouter {
 
     // MARK: - Pure selection (unit-tested, no I/O)
 
-    /// The road for one round. iCloud first when the account is available,
-    /// then LAN (needs both a connected peer and an explicitly confirmed
-    /// first sync), otherwise local-only. The server road (.cloud) is
-    /// dormant and never returned.
-    static func selectTransportKind(iCloudAvailable: Bool, lanAvailable: Bool, firstSyncConfirmed: Bool, preferLAN: Bool = false) -> BearySyncTransportKind {
+    /// The road for one round. WebDAV first when it is configured and
+    /// switched on, then iCloud when the account is available, then LAN
+    /// (needs both a connected peer and an explicitly confirmed first
+    /// sync), otherwise local-only. The server road (.cloud) is dormant
+    /// and never returned.
+    static func selectTransportKind(iCloudAvailable: Bool, lanAvailable: Bool, firstSyncConfirmed: Bool, preferLAN: Bool = false, webdavAvailable: Bool = false) -> BearySyncTransportKind {
         // preferLAN：局域网页手动同步、配对对端刚连上时置真。iCloud
         // 可用就恒选 iCloud 会把 LAN 整路饿死——安卓对端只能走 LAN，
         // 配对了却永远收不到一轮（流程断点 10-2）。普通自动轮次仍
-        // iCloud 优先（1.0 默认路）。
+        // WebDAV／iCloud 优先（1.0 默认路）。
         if preferLAN && lanAvailable && firstSyncConfirmed { return .lan }
+        if webdavAvailable { return .webdav }
         if iCloudAvailable { return .iCloud }
         if lanAvailable && firstSyncConfirmed { return .lan }
         return .local
@@ -118,8 +122,72 @@ enum BearySyncRouter {
         switch kind {
         case .lan: return lanEpoch
         case .iCloud: return iCloudEpoch
+        case .webdav: return webdavEpoch
         default: return BearyAPI.shared.authEpoch
         }
+    }
+
+    // MARK: - WebDAV run identity
+
+    private static var _webdavEpoch = 0
+
+    /// Current WebDAV epoch. Same shape as the iCloud epoch, separate
+    /// counter: only a config change / disconnect moves it (see
+    /// invalidateWebDAVRuns). beary 登出不碰它——WebDAV 轮次不依赖
+    /// beary 登录（与 iCloud 同口径）。
+    static var webdavEpoch: Int {
+        epochLock.lock()
+        defer { epochLock.unlock() }
+        return _webdavEpoch
+    }
+
+    /// Drops every in-flight WebDAV round: call on config change,
+    /// switch-off and disconnect. The next kick captures the new epoch.
+    /// beary 登出不调——登出不杀 WebDAV 轮次。
+    static func invalidateWebDAVRuns() {
+        epochLock.lock()
+        _webdavEpoch += 1
+        epochLock.unlock()
+    }
+
+    // MARK: - WebDAV transport lifecycle (one per account)
+
+    private static var webdavTransports: [Int: BearyWebDAVSync] = [:]
+
+    /// The WebDAV transport for this account, creating it when WebDAV is
+    /// configured and switched on. Nil otherwise — no probe, no transport
+    /// to select. Unlike LAN there is no pairing and no first-sync gate:
+    /// the settings page only lets the switch on after a passed connection
+    /// test, so a created transport is usable from the first kick.
+    /// WebDAV has no listener to start and nothing to stop: dropping it
+    /// just forgets the instance.
+    static func webdavTransport(for accountId: Int) -> BearyWebDAVSync? {
+        transportLock.lock()
+        if let existing = webdavTransports[accountId] {
+            transportLock.unlock()
+            return existing
+        }
+        transportLock.unlock()
+        guard BearyWebDAVEnabled.isEnabled, BearyWebDAVSettings.load() != nil else {
+            return nil
+        }
+        let transport = BearyWebDAVSync(accountId: accountId)
+        transportLock.lock()
+        if let raced = webdavTransports[accountId] {
+            transportLock.unlock()
+            return raced
+        }
+        webdavTransports[accountId] = transport
+        transportLock.unlock()
+        return transport
+    }
+
+    /// Drops the cached WebDAV transport (config change / disconnect path).
+    /// The next kick recreates it. beary 登出不调——WebDAV 不依赖 beary 登录。
+    static func dropWebDAVTransport(for accountId: Int) {
+        transportLock.lock()
+        webdavTransports.removeValue(forKey: accountId)
+        transportLock.unlock()
     }
 
     // MARK: - LAN transport lifecycle (one per account)
