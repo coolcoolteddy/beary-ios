@@ -195,28 +195,35 @@ enum BearyShareImageRenderer {
                     y: avatarRect.midY - initialSize.height / 2)
                 (initial as NSString).draw(at: initialOrigin, withAttributes: initialAttrs)
                 let nameFont = UIFont.systemFont(ofSize: BearyShareImageMetrics.authorFontSize, weight: .semibold) // polish-p2-18
-                let nameAttrs: [NSAttributedString.Key: Any] = [.font: nameFont, .foregroundColor: ink]
+                // polish-p2-21：昵称/日期按可用宽尾截，头行高不变、长名不裁出画布。
+                let truncating = NSMutableParagraphStyle()
+                truncating.lineBreakMode = .byTruncatingTail
+                let nameAttrs: [NSAttributedString.Key: Any] = [.font: nameFont, .foregroundColor: ink, .paragraphStyle: truncating]
                 let nameSize = (nickname as NSString).size(withAttributes: nameAttrs)
                 let textX = x + BearyShareImageMetrics.avatarDiameter + BearyShareImageMetrics.avatarNameGap
+                let textMaxWidth = contentWidth - BearyShareImageMetrics.avatarDiameter - BearyShareImageMetrics.avatarNameGap
                 let nameY: CGFloat
                 if showDateLine, let dateString = dateString {
                     let dateFont = UIFont.systemFont(ofSize: BearyShareImageMetrics.secondaryFontSize) // polish-p2-18
-                    let dateAttrs: [NSAttributedString.Key: Any] = [.font: dateFont, .foregroundColor: gray]
+                    let dateAttrs: [NSAttributedString.Key: Any] = [.font: dateFont, .foregroundColor: gray, .paragraphStyle: truncating]
                     let dateSize = (dateString as NSString).size(withAttributes: dateAttrs)
                     let textHeight = nameSize.height + BearyShareImageMetrics.nameDateGap + dateSize.height
                     nameY = y + (BearyShareImageMetrics.avatarDiameter - textHeight) / 2
-                    (nickname as NSString).draw(at: CGPoint(x: textX, y: nameY), withAttributes: nameAttrs)
-                    (dateString as NSString).draw(at: CGPoint(x: textX, y: nameY + nameSize.height + BearyShareImageMetrics.nameDateGap), withAttributes: dateAttrs)
+                    (nickname as NSString).draw(with: CGRect(x: textX, y: nameY, width: textMaxWidth, height: nameSize.height), options: [.usesLineFragmentOrigin], attributes: nameAttrs, context: nil)
+                    (dateString as NSString).draw(with: CGRect(x: textX, y: nameY + nameSize.height + BearyShareImageMetrics.nameDateGap, width: textMaxWidth, height: dateSize.height), options: [.usesLineFragmentOrigin], attributes: dateAttrs, context: nil)
                 } else {
                     nameY = y + (BearyShareImageMetrics.avatarDiameter - nameSize.height) / 2
-                    (nickname as NSString).draw(at: CGPoint(x: textX, y: nameY), withAttributes: nameAttrs)
+                    (nickname as NSString).draw(with: CGRect(x: textX, y: nameY, width: textMaxWidth, height: nameSize.height), options: [.usesLineFragmentOrigin], attributes: nameAttrs, context: nil)
                 }
                 y += headerHeight
                 if gapAfterHeader { y += BearyShareImageMetrics.headerTitleGap }
             } else if showDateLine, let dateString = dateString {
                 let dateFont = UIFont.systemFont(ofSize: BearyShareImageMetrics.secondaryFontSize) // polish-p2-18
-                let dateAttrs: [NSAttributedString.Key: Any] = [.font: dateFont, .foregroundColor: gray]
-                (dateString as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: dateAttrs)
+                let truncating = NSMutableParagraphStyle()
+                truncating.lineBreakMode = .byTruncatingTail
+                let dateAttrs: [NSAttributedString.Key: Any] = [.font: dateFont, .foregroundColor: gray, .paragraphStyle: truncating]
+                let dateSize = (dateString as NSString).size(withAttributes: dateAttrs)
+                (dateString as NSString).draw(with: CGRect(x: x, y: y, width: contentWidth, height: dateSize.height), options: [.usesLineFragmentOrigin], attributes: dateAttrs, context: nil)
                 y += headerHeight
                 if gapAfterHeader { y += BearyShareImageMetrics.headerTitleGap }
             }

@@ -458,10 +458,25 @@ extension BearyDetailViewController {
     /// 发送钮显隐、占位显隐与输入框右缘约束同步切换（搜索框清空钮同款）：
     /// 没字且没图时发送钮藏、输入框钉条右缘满宽；有字或有图时发送钮出现、输入框
     /// 钉发送钮左缘收窄让位。占位只跟文字走：只选了图没写字时占位仍显示。
+    /// polish-p2-12：评论浮栏布局变化走微弹簧过渡（发送钮显隐挤压、
+    /// 预览行出入、输入长高同口径）；减动效/未进窗口直设终值。
+    func animateCommentBarLayout(_ changes: @escaping () -> Void) {
+        guard !UIAccessibility.isReduceMotionEnabled, view.window != nil else {
+            changes()
+            view.layoutIfNeeded()
+            return
+        }
+        BearyMotion.springAnimate(duration: BearyMotion.micro, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+            changes()
+            self.view.layoutIfNeeded()
+        })
+    }
+
     func updateCommentSendButton() {
         let hasText = !(commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasImage = commentPendingImage != nil
         let canSend = hasText || hasImage
+        let sendVisibilityChanged = commentSendButton.isHidden == canSend
         commentSendButton.isHidden = !canSend
         // opt-A13：带图上传在途时发送钮禁用降透明，忙碌态可见、连点无效。
         commentSendButton.isEnabled = !commentSending
@@ -469,16 +484,23 @@ extension BearyDetailViewController {
         commentPlaceholderLabel.isHidden = hasText
         commentInputToBarTrailing?.isActive = !canSend
         commentInputToSendLeading?.isActive = canSend
+        if sendVisibilityChanged {
+            animateCommentBarLayout {}
+        }
     }
 
     /// 待发配图预览行显隐：有图时 72 高缩略图＋与输入框 8 间距，无图时高 0、
     /// 间距 0，回复条回到无图时的高度（见 buildCommentReplyBar）。
     func updateCommentImagePreview() {
         let hasImage = commentPendingImage != nil
+        let previewVisibilityChanged = commentImagePreviewContainer.isHidden == hasImage
         commentImagePreviewImageView.image = commentPendingImage
         commentImagePreviewContainer.isHidden = !hasImage
         commentImagePreviewHeightConstraint?.constant = hasImage ? 72 : 0
         commentImagePreviewSpacingConstraint?.constant = hasImage ? -BearySpace.sm : 0
+        if previewVisibilityChanged {
+            animateCommentBarLayout {}
+        }
     }
 
     /// 输入框高度跟内容走（私信输入框 updateInputTextViewHeight 同款口径）：
@@ -506,11 +528,18 @@ extension BearyDetailViewController {
         let maxOffsetBefore = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
         let atBottom = scrollView.contentOffset.y >= maxOffsetBefore - 1
         constraint.constant = height
-        view.layoutIfNeeded()
-        applyCommentBottomInsets()
-        if atBottom {
-            let maxOffsetAfter = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
-            scrollView.contentOffset.y = min(max(0, scrollView.contentOffset.y + delta), maxOffsetAfter)
+        // polish-p2-12：长高走微弹簧；底内边距与贴底 offset 同动画块落位，
+        // 最后一行不跳。减动效直设终值（animateCommentBarLayout 内门控）。
+        animateCommentBarLayout {
+            // 底内边距按条高增量同步（动画中 bounds 仍是旧帧，
+            // applyCommentBottomInsets 读实测高会滞后一拍）。
+            if !self.commentReplyBar.isHidden {
+                self.scrollView.contentInset.bottom += delta
+                self.scrollView.verticalScrollIndicatorInsets.bottom += delta
+            }
+            if atBottom {
+                self.scrollView.contentOffset.y += delta
+            }
         }
     }
 

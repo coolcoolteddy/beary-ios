@@ -80,6 +80,8 @@ extension BearyProfileViewController {
             // 直换路径：内容已换，脚部高度须立即重算（无淡变遮挡）。
             pastSelfRefreshLayout()
             randomWalkSwapEntryId = nil
+            // polish-p1-6：换篇后播报新篇（复用整组读屏名，不抢焦点）。
+            UIAccessibility.post(notification: .announcement, argument: randomContentStack.accessibilityLabel)
             return
         }
         UIView.animate(withDuration: 0.09, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: { // beary-lint: allow
@@ -97,6 +99,8 @@ extension BearyProfileViewController {
             }, completion: { [weak self] _ in
                 guard let self = self, self.randomWalkSwapEntryId == entryId else { return }
                 self.randomWalkSwapEntryId = nil
+                // polish-p1-6：淡入落定后播报新篇（复用整组读屏名）。
+                UIAccessibility.post(notification: .announcement, argument: self.randomContentStack.accessibilityLabel)
             })
         })
     }
@@ -116,15 +120,18 @@ extension BearyProfileViewController {
             return
         }
         for tag in tags {
-            let chip = UIButton(type: .system)
+            // polish-p1-16：Hit44 扩命中（行高已扩 44，见标签行定义），
+            // 语义字号补 adjusts 跟随字号档。
+            let chip = BearyHit44Button(type: .system)
             chip.translatesAutoresizingMaskIntoConstraints = false
             chip.setTitle("#" + tag, for: .normal)
             chip.titleLabel?.font = BearyDynamicType.secondaryFont()
+            chip.titleLabel?.adjustsFontForContentSizeCategory = true
             chip.setTitleColor(BearyColors.ink, for: .normal)
             chip.backgroundColor = BearyColors.surface2
             chip.layer.cornerRadius = 14 // beary-lint: allow —— 药丸圆角＝高一半（28/2），BearyCorners 例外档
             chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow —— 与卡片标签 chip 同值（10pt 内边距），改 token 会与卡片不一致
-            chip.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
             chip.addTarget(self, action: #selector(moduleTagChipTapped(_:)), for: .touchUpInside)
             chip.accessibilityLabel = String(format: NSLocalizedString("diary_card.tag_chip_a11y", comment: ""), tag)
             stack.addArrangedSubview(chip)

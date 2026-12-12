@@ -527,7 +527,8 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
 
     func textViewDidBeginEditing(_ textView: UITextView) {
         composerFocused = true
-        UIView.animate(withDuration: BearyMotion.micro, animations: {
+        // polish-p1-6：减动效时聚焦底色直设终值（与发布钮显隐同口径）。
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.micro, animations: {
             self.focusedBackgroundView.alpha = 1
         })
         onFocusChanged?(true)
@@ -537,7 +538,7 @@ final class BearyInlineComposerView: UIView, UITextViewDelegate {
     func textViewDidEndEditing(_ textView: UITextView) {
         composerFocused = false
         // 发布钮显隐由内容驱动（updatePublishButton），失焦不另行收起。
-        UIView.animate(withDuration: BearyMotion.micro, animations: {
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.micro, animations: {
             self.focusedBackgroundView.alpha = 0
         })
         onFocusChanged?(false)

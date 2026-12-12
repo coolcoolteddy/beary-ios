@@ -188,29 +188,38 @@ extension BearyDetailViewController {
         headerStack.addArrangedSubview(titleLabel)
         titleZeroHeightConstraint = titleLabel.heightAnchor.constraint(equalToConstant: 0)
 
-        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // 天气图标在包内居中（15×15 盒固定，图标在盒内居中；盒不再与
-        // timeLabel 等高，天气行高由气温标签字号定）。
+        // polish-p2-2：时间大字号允许换两行、尾截兜底，抗压降级不再
+        // required 挤压同行（默认字号单行视觉不变）。
+        timeLabel.numberOfLines = 2
+        timeLabel.lineBreakMode = .byTruncatingTail
+        timeLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        // polish-p2-4：天气图标盒随次要字号缩放——盒高不小于天气名/气温
+        // 标签行高×(15/行高)，默认字号仍 15；图标填满盒。
         weatherWrapLabel.addSubview(weatherImageView)
         NSLayoutConstraint.activate([
             weatherImageView.centerXAnchor.constraint(equalTo: weatherWrapLabel.centerXAnchor),
             weatherImageView.centerYAnchor.constraint(equalTo: weatherWrapLabel.centerYAnchor),
-            weatherImageView.widthAnchor.constraint(equalToConstant: 15),
-            weatherImageView.heightAnchor.constraint(equalToConstant: 15),
+            weatherImageView.widthAnchor.constraint(equalTo: weatherWrapLabel.widthAnchor),
+            weatherImageView.heightAnchor.constraint(equalTo: weatherWrapLabel.heightAnchor),
         ])
         weatherWrapLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         // 隐藏子视图的固定尺寸用 999 优先级，避免与 stack 压零冲突（首页同款）。
         let recipientIconHeight = recipientIconView.heightAnchor.constraint(equalToConstant: 13)
         recipientIconHeight.priority = UILayoutPriority(999)
+        let weatherIconRatio = 15 / BearyDynamicType.secondaryFont().lineHeight
         let weatherWidth = weatherWrapLabel.widthAnchor.constraint(equalToConstant: 15)
-        weatherWidth.priority = UILayoutPriority(999)
+        weatherWidth.priority = UILayoutPriority(750)
         let weatherWrapHeight = weatherWrapLabel.heightAnchor.constraint(equalToConstant: 15)
-        weatherWrapHeight.priority = UILayoutPriority(999)
+        weatherWrapHeight.priority = UILayoutPriority(750)
         NSLayoutConstraint.activate([
             recipientIconView.widthAnchor.constraint(equalToConstant: 13),
             recipientIconHeight,
             weatherWidth,
             weatherWrapHeight,
+            weatherWrapLabel.widthAnchor.constraint(greaterThanOrEqualTo: weatherNameLabel.heightAnchor, multiplier: weatherIconRatio),
+            weatherWrapLabel.heightAnchor.constraint(greaterThanOrEqualTo: weatherNameLabel.heightAnchor, multiplier: weatherIconRatio),
+            weatherWrapLabel.widthAnchor.constraint(greaterThanOrEqualTo: weatherTempLabel.heightAnchor, multiplier: weatherIconRatio),
+            weatherWrapLabel.heightAnchor.constraint(greaterThanOrEqualTo: weatherTempLabel.heightAnchor, multiplier: weatherIconRatio),
         ])
         // 右上角 ⋯ 钮：时间线 moreButton 同款图标，帧 44×44（图标 24 居中），图标恒为三点。
         // 2026-11-12：从作者行挪到顶栏——挂 view（不跟内容滚动），右缘与返回钮
@@ -523,9 +532,12 @@ extension BearyDetailViewController {
     /// 无位置/他人视角无区级/公开篇无区级时整组隐藏，不留空行（与卡片同口径）。
     func buildLocation() {
         bodyStack.addArrangedSubview(detailLocationStack)
+        // polish-p2-4：定位图标随位置文字字号缩放（高＝标签行高×13/行高，
+        // 默认字号仍 13），宽高同值保方形。
+        let locationIconRatio = 13 / BearyDynamicType.secondaryFont().lineHeight
         NSLayoutConstraint.activate([
-            detailLocationIconView.widthAnchor.constraint(equalToConstant: 13),
-            detailLocationIconView.heightAnchor.constraint(equalToConstant: 13),
+            detailLocationIconView.heightAnchor.constraint(equalTo: detailLocationLabel.heightAnchor, multiplier: locationIconRatio),
+            detailLocationIconView.widthAnchor.constraint(equalTo: detailLocationIconView.heightAnchor),
         ])
         // 地址与天气的间隔固定 4 宽（与栈间距合计 12pt）；隐藏时栈自动压零。
         let spacerWidth = detailLocationWeatherSpacer.widthAnchor.constraint(equalToConstant: 4)

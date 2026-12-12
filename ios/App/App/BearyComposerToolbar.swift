@@ -788,9 +788,11 @@ extension BearyComposerViewController {
             tagsStackView.bottomAnchor.constraint(equalTo: tagsScrollView.bottomAnchor),
             tagsStackView.leadingAnchor.constraint(equalTo: tagsScrollView.leadingAnchor),
             tagsStackView.trailingAnchor.constraint(equalTo: tagsScrollView.trailingAnchor),
-            tagsStackView.heightAnchor.constraint(equalToConstant: 32),
+            // polish-p2-7：行高 32→44，chip Hit44 热区不再被容器裁掉；
+            // stack alignment center，chip 视觉居中不变。
+            tagsStackView.heightAnchor.constraint(equalToConstant: 44),
         ])
-        tagsScrollView.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        tagsScrollView.heightAnchor.constraint(equalToConstant: 44).isActive = true
         contentStack.addArrangedSubview(tagsScrollView)
         contentStack.setCustomSpacing(0, after: tagsScrollView)
     }

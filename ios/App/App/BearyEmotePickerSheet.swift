@@ -193,12 +193,12 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         for page in pages {
             switch page {
             case .custom:
-                items.append(BearyEmoteCapsuleBarView.Item(titleKey: "emote_picker.section.custom", iconImageName: "icon_plus"))
+                items.append(BearyEmoteCapsuleBarView.Item(titleKey: pageTitleKey(for: page), iconImageName: "icon_plus"))
             case .builtin:
-                items.append(BearyEmoteCapsuleBarView.Item(titleKey: "emote_picker.section.builtin", iconKey: "happy"))
+                items.append(BearyEmoteCapsuleBarView.Item(titleKey: pageTitleKey(for: page), iconKey: "happy"))
             case .festivalGroup(let index):
                 let group = bearyEmoteFestivalGroups[index]
-                items.append(BearyEmoteCapsuleBarView.Item(titleKey: group.titleKey, iconKey: group.representativeKey))
+                items.append(BearyEmoteCapsuleBarView.Item(titleKey: pageTitleKey(for: page), iconKey: group.representativeKey))
             }
         }
         guard items.count >= 2 else { return }
@@ -219,23 +219,44 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         capsuleBar = bar
     }
 
+    /// 页分类名 key（胶囊条与切页播报共用）。
+    private func pageTitleKey(for page: Page) -> String {
+        switch page {
+        case .custom: return "emote_picker.section.custom"
+        case .builtin: return "emote_picker.section.builtin"
+        case .festivalGroup(let index): return bearyEmoteFestivalGroups[index].titleKey
+        }
+    }
+
     /// 切页：点底栏或左右滑翻页（2026-11-27 Li 定：每组单独一页、横向翻页）。
-    /// 只重载当前页的网格，回顶；胶囊选中态立即跟上；切页走 0.18s 淡入淡出。
+    /// 只重载当前页的网格，回顶；胶囊选中态立即跟上。
+    /// polish-p2-26：按方向滑入（下一页自右、上一页自左），减动效直设；
+    /// 切页后播报分类名。
     private func showPage(_ index: Int, animated: Bool) {
         guard pages.indices.contains(index), index != currentPageIndex,
               let collection = emoteCollectionView else { return }
+        let direction = index > currentPageIndex ? 1 : -1
         currentPageIndex = index
         capsuleBar?.setSelectedItem(index, animated: animated)
+        collection.transform = .identity
         let apply: () -> Void = {
             collection.reloadData()
             collection.setContentOffset(.zero, animated: false)
         }
         if animated, BearyMotion.animated(true) {
-            UIView.transition(with: collection, duration: BearyMotion.micro, options: .transitionCrossDissolve, animations: apply)
+            let transition = CATransition()
+            transition.type = .push
+            transition.subtype = direction > 0 ? .fromRight : .fromLeft
+            transition.duration = BearyMotion.micro
+            transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            collection.layer.add(transition, forKey: "emotePageFlip")
+            apply()
         } else {
             apply()
         }
         updatePreferredContentSize()
+        UIAccessibility.post(notification: .announcement,
+                             argument: NSLocalizedString(pageTitleKey(for: pages[index]), comment: ""))
     }
 
     /// 胶囊点按：切到对应页（胶囊项与页一一对应，下标即页下标）。
@@ -247,6 +268,8 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     /// 纵向滚动不触发（见 handleCollectionPan）。
     private static let pageFlipMinTranslation: CGFloat = 60
     private static let pageFlipMinVelocity: CGFloat = 500
+    /// 到头跟手阻尼系数（polish-p2-26）。
+    private static let pageFollowEdgeResistance: CGFloat = 0.35
 
     /// 网格左右滑翻页：左滑下一页、右滑上一页；到头不翻。
     /// 根因（2026-12-08 Li 真机报）：UISwipeGestureRecognizer 挂在纵向滚动的
@@ -256,10 +279,42 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     /// #2733 上线后从未真机验过。改走 collection 自身 pan 的 .ended 判定，
     /// 不新挂手势、不抢纵向滚动。
     @objc private func handleCollectionPan(_ gesture: UIPanGestureRecognizer) {
-        guard gesture.state == .ended, let collection = emoteCollectionView else { return }
-        let delta = Self.pageFlipDelta(translation: gesture.translation(in: collection), velocity: gesture.velocity(in: collection))
-        guard delta != 0 else { return }
-        showPage(currentPageIndex + delta, animated: true)
+        guard let collection = emoteCollectionView else { return }
+        let translation = gesture.translation(in: collection)
+        switch gesture.state {
+        case .changed:
+            // polish-p2-26：横向占主导时网格跟手位移（到头阻尼），
+            // 纵向滚动不跟；减动效不做跟手位移。
+            guard !UIAccessibility.isReduceMotionEnabled,
+                  abs(translation.x) > abs(translation.y) else { return }
+            let atEdge = (currentPageIndex == 0 && translation.x > 0)
+                || (currentPageIndex == pages.count - 1 && translation.x < 0)
+            let followed = atEdge ? translation.x * Self.pageFollowEdgeResistance : translation.x
+            collection.transform = CGAffineTransform(translationX: followed, y: 0)
+        case .ended:
+            let delta = Self.pageFlipDelta(translation: translation, velocity: gesture.velocity(in: collection))
+            if delta != 0, pages.indices.contains(currentPageIndex + delta) {
+                showPage(currentPageIndex + delta, animated: true)
+            } else {
+                resetCollectionFollowTransform(collection)
+            }
+        case .cancelled, .failed:
+            resetCollectionFollowTransform(collection)
+        default:
+            break
+        }
+    }
+
+    /// 跟手位移回位：微弹簧归零，减动效直设。
+    private func resetCollectionFollowTransform(_ collection: UICollectionView) {
+        guard collection.transform != .identity else { return }
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            collection.transform = .identity
+            return
+        }
+        BearyMotion.springAnimate(duration: BearyMotion.micro, options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+            collection.transform = .identity
+        })
     }
 
     /// 横滑翻页判定（纯函数）：横向位移过阈值或横向速度过阈值、且横向占主导
