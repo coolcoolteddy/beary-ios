@@ -37,7 +37,88 @@ extension BearyTrashViewController {
         // 不清任何桶。
         let requestAccountId = SessionManager.shared.currentUser?.id
         let requestAuthEpoch = BearyAPI.shared.authEpoch
+        // 只留本机条目服务端没有这篇：本地恢复（快照还原＋清桶），
+        // 不发服务端请求。
+        if trashValue.isDeviceOnly {
+            restoreDeviceOnlyLocally(identifier: identifier, trashValue: trashValue,
+                                     restoreIndex: restoreIndex, requestAccountId: requestAccountId)
+            return
+        }
         requestRestoreTrash(identifier: identifier, trashValue: trashValue, restoreIndex: restoreIndex, requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch, retryUsed: false)
+    }
+
+    /// 只留本机条目本地恢复：快照（删帖进桶时存的完整 Entry）还原
+    /// 落盘后清桶；无快照的旧条目按 TrashItem 字段拼一篇（标签／
+    /// 地点等 TrashItem 没有的字段无从还原）。落盘失败行插回＋toast。
+    func restoreDeviceOnlyLocally(identifier: String, trashValue: TrashItem, restoreIndex: Int, requestAccountId: Int?) {
+        let accountId = requestAccountId ?? SessionManager.localAccountId
+        var entry = trashValue.entrySnapshot ?? Self.entryFromTrashItem(trashValue)
+        entry.deviceOnly = true
+        if trashValue.isVaulted { entry.archived = 1 }
+        if trashValue.isFaceLocked { entry.faceLocked = 1 }
+        entry.updatedAt = Date.nowMs
+        let entryToSave = entry
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
+            let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entryToSave)
+            if ok {
+                _ = BearyTrashSyncStore.removeItem(accountId: accountId, entryId: identifier)
+                BearyLocalNotifications.shared.refreshAll(force: true)
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.trashBusyIdentifiers.remove(identifier)
+                guard ok else {
+                    self.reinsertRestoredRow(trashValue: trashValue, at: restoreIndex)
+                    self.showToast(message: NSLocalizedString("trash.restore.failed", comment: ""))
+                    return
+                }
+                self.trashRemovedDuringSilentRefresh.insert(identifier)
+                self.showToast(
+                    message: NSLocalizedString("trash.restored.generic", comment: ""),
+                    actionTitle: NSLocalizedString("trash.restored.view_entry", comment: "")) { [weak self] in
+                    guard let self = self else { return }
+                    if trashValue.isVaulted {
+                        BearyDiaryVaultGate.requestAccess { [weak self] granted in
+                            guard granted else { return }
+                            self?.onOpenEntry?(identifier)
+                        }
+                    } else if trashValue.isFaceLocked {
+                        BearyDiaryLock.requestAccessIfLocked(entry: entryToSave) { [weak self] granted in
+                            guard granted else { return }
+                            self?.onOpenEntry?(identifier)
+                        }
+                    } else {
+                        self.onOpenEntry?(identifier)
+                    }
+                }
+                self.onRestored?(trashValue)
+            }
+        }
+    }
+
+    /// 无快照旧条目拼 Entry（字段以 TrashItem 为限）。
+    static func entryFromTrashItem(_ item: TrashItem) -> Entry {
+        var dict: [String: Any] = ["id": item.id, "device_only": true]
+        if let content = item.content { dict["content"] = content }
+        if let title = item.title { dict["title"] = title }
+        if let imageKeys = item.imageKeys { dict["images"] = imageKeys }
+        if let createdAt = item.createdAt { dict["created_at"] = createdAt }
+        if let publishAt = item.publishAt { dict["publish_at"] = publishAt }
+        if let tzName = item.tzName { dict["tz_name"] = tzName }
+        if let visibility = item.visibility { dict["visibility"] = visibility }
+        if let published = item.published { dict["is_public"] = published == 1 }
+        if item.isVaulted { dict["archived"] = 1 }
+        if item.isFaceLocked { dict["face_locked"] = 1 }
+        if let data = try? JSONSerialization.data(withJSONObject: dict),
+           let entry = try? BearyJSON.decoder.decode(Entry.self, from: data) {
+            return entry
+        }
+        // 解码兜底不应发生（字段均为模型内类型）；返回仅带 id 的篇，
+        // upsert 会因无 createdAt 落盘失败并走恢复失败回滚。
+        var fallback = Entry()
+        fallback.id = item.id
+        fallback.deviceOnly = true
+        return fallback
     }
 
     /// 乐观恢复请求（本批 ⑧）：4xx 立刻回滚；5xx／超时／连接丢失后台重试一次
@@ -296,7 +377,7 @@ extension BearyTrashViewController {
             // purgeTapped 入口）捕获账号 ID 与鉴权代际；失配口径与恢复处一致。
             let requestAccountId = SessionManager.shared.currentUser?.id
             let requestAuthEpoch = BearyAPI.shared.authEpoch
-            BearyAPI.shared.purgeTrash(id: identifier) { [weak self] result in
+            let finishPurge: (Result<Void, APIError>) -> Void = { [weak self] result in
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     self.trashBusyIdentifiers.remove(identifier)
@@ -321,16 +402,15 @@ extension BearyTrashViewController {
                         // 不限静默刷新在途：首屏请求在途时删除同样记入，迟到
                         // 首屏回包过滤后即消费（见 loadFirstPageFromNetwork）。
                         self.trashRemovedDuringSilentRefresh.insert(identifier)
-                        // 清桶用发起账号，口径与恢复成功处一致。
-                        if let uid = requestAccountId {
-                            BearyEntrySync.shared.runDiskWrite(accountId: uid) {
-                                // r17-C2：落盘写返回结果，失败记日志（内存态已更新，静默刷新会纠正）。
-                                let ok = BearyTrashSyncStore.removeItem(accountId: uid, entryId: identifier)
-                                if !ok { BearyLog.debug(tag: "BearyEntrySync", "trash removeItem failed account=%d entry=%@", uid, identifier) }
-                                // 彻底删除后重算提醒：在落盘闭包里调，保证读到已移除本篇的新桶，
-                                // 重算即撤掉该篇的到期提醒（同日到期的其余篇按新篇数重排）。
-                                BearyLocalNotifications.shared.refreshAll(force: true)
-                            }
+                        // 清桶用发起账号（游客只留本机条目走本地桶）。
+                        let uid = requestAccountId ?? SessionManager.localAccountId
+                        BearyEntrySync.shared.runDiskWrite(accountId: uid) {
+                            // r17-C2：落盘写返回结果，失败记日志（内存态已更新，静默刷新会纠正）。
+                            let ok = BearyTrashSyncStore.removeItem(accountId: uid, entryId: identifier)
+                            if !ok { BearyLog.debug(tag: "BearyEntrySync", "trash removeItem failed account=%d entry=%@", uid, identifier) }
+                            // 彻底删除后重算提醒：在落盘闭包里调，保证读到已移除本篇的新桶，
+                            // 重算即撤掉该篇的到期提醒（同日到期的其余篇按新篇数重排）。
+                            BearyLocalNotifications.shared.refreshAll(force: true)
                         }
                         self.onPurged?(trashValue)
                     case .failure(let error):
@@ -342,6 +422,13 @@ extension BearyTrashViewController {
                         }
                     }
                 }
+            }
+            // 只留本机条目服务端没有这篇：本地彻底删除，不发请求。
+            // 远端副本的待删 pending 不取消——彻底删除后更要删干净。
+            if trashValue.isDeviceOnly {
+                finishPurge(.success(()))
+            } else {
+                BearyAPI.shared.purgeTrash(id: identifier, completion: finishPurge)
             }
                 },
             ]

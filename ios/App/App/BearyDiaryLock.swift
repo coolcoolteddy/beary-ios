@@ -125,6 +125,12 @@ enum BearyDiaryLock {
         dayEntries[index].faceLockedAt = locked ? now : nil
         dayEntries[index].updatedAt = now
         guard BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries) else { return nil }
+        // 开关变更即时重算小组件快照：刚上锁的今天篇摘要不得残留在
+        // 主屏／锁屏等下次回前台才撤。同步踢一轮让锁态尽快传播。
+        BearyWidgetSnapshotWriter.refresh()
+        DispatchQueue.main.async {
+            BearyEntrySync.shared.kickForCurrentUser(force: true)
+        }
         return dayEntries[index]
     }
 

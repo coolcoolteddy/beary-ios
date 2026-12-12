@@ -66,14 +66,14 @@ enum BearyWidgetSnapshotWriter {
         let corpus = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
         let todayEntries: [Entry]
         if let corpus = corpus {
-            // 上锁／暗格篇不进小组件（2026-12-11 日记上锁、2026-12-09
-            // 暗格）：今天那篇锁了或进了暗格就不出摘要（主屏／锁屏可见）。
+            // 上锁／暗格篇不进小组件：今天那篇锁了或进了暗格就不出摘要
+            // （主屏／锁屏可见，暗格永不进外露面）。
             todayEntries = corpus
                 .filter { isEntryOnDay($0, year: year, month: month, day: day) && !$0.isFaceLocked && !$0.isArchived }
                 .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
         } else {
-            // 未全量同步的回落路同口径过滤——此前直读日文件不过滤，
-            // 上锁／暗格的今天篇摘要会直接上小组件。
+            // 未全量同步的回落路同口径过滤——直读日文件不过滤会把
+            // 上锁／暗格的今天篇摘要直接送上小组件。
             todayEntries = (BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) ?? [])
                 .filter { !$0.isFaceLocked && !$0.isArchived }
                 .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
@@ -81,11 +81,11 @@ enum BearyWidgetSnapshotWriter {
         let today = todayEntries.first.flatMap { entryRow(for: $0) }
 
         // 那年今日：同月同日往年最近一年首篇（profile 那年今日同款逻辑）。
-        // 上锁篇不进小组件（2026-12-11 日记上锁）：先滤再算那年今日。
-        // 暗格／上锁由 thisDayInHistory 内部 visibleEntries 同滤。
+        // 上锁／暗格篇不进小组件：先双过滤再算那年今日（内部
+        // visibleEntries 再滤一层是纵深防御）。
         var history: BearyWidgetHistoryEntry?
         if let corpus = corpus,
-           let recent = BearyProfilePersonalLogic.thisDayInHistory(entries: corpus.filter { !$0.isFaceLocked }, today: now, calendar: calendar),
+           let recent = BearyProfilePersonalLogic.thisDayInHistory(entries: corpus.filter { !$0.isFaceLocked && !$0.isArchived }, today: now, calendar: calendar),
            let first = recent.entries.first {
             let row = entryRow(for: first)
             history = BearyWidgetHistoryEntry(year: recent.year, entryId: first.id ?? "", excerpt: row?.excerpt ?? "", hasImages: row?.hasImages ?? false)

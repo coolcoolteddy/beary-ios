@@ -391,7 +391,11 @@ final class BearyWebDAVSync: BearySyncTransport {
         entryFiles: [String: BearyWebDAVResource], trashFiles: [String: BearyWebDAVResource],
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
-        let local = (BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? []).filter { !$0.isDeviceOnly }
+        let localAll = BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? []
+        let local = localAll.filter { !$0.isDeviceOnly }
+        // 只留本机篇的远端 entries 文件待删：转换时没删掉的（离线等），
+        // 同步轮次在这里兜底删，不等用户再开隐私页重试。
+        let deviceOnlyIds = Set(localAll.filter { $0.isDeviceOnly }.compactMap { $0.id })
         var localById: [String: Entry] = [:]
         for entry in local { if let id = entry.id { localById[id] = entry } }
         // 待推：本机有、远端没有；或远端 etag 与索引一致且本机更新。
@@ -414,7 +418,7 @@ final class BearyWebDAVSync: BearySyncTransport {
         for item in localTrash { trashById[item.id] = item }
         var toDelete: [String] = []
         for id in entryFiles.keys where box.state.entries[id] != nil {
-            if localById[id] == nil && trashById[id] != nil {
+            if deviceOnlyIds.contains(id) || (localById[id] == nil && trashById[id] != nil) {
                 toDelete.append(id)
             }
         }
@@ -424,7 +428,7 @@ final class BearyWebDAVSync: BearySyncTransport {
             case .failure(let error):
                 completion(.failure(error))
             case .success:
-                self.deleteNextEntry(client: client, ids: toDelete, trashById: trashById, box: box, completion: completion)
+                self.deleteNextEntry(client: client, ids: toDelete, trashById: trashById, deviceOnlyIds: deviceOnlyIds, box: box, completion: completion)
             }
         }
     }
@@ -463,6 +467,7 @@ final class BearyWebDAVSync: BearySyncTransport {
 
     private func deleteNextEntry(
         client: BearyWebDAVClient, ids: [String], trashById: [String: TrashItem],
+        deviceOnlyIds: Set<String> = [],
         box: EntryRoundBox, completion: @escaping (Result<Void, APIError>) -> Void
     ) {
         guard let id = ids.first else {
@@ -482,12 +487,15 @@ final class BearyWebDAVSync: BearySyncTransport {
                 return resource.lastModified.map { Int($0.timeIntervalSince1970 * 1000) }
             }()
             let shouldDelete: Bool = {
+                // 只留本机是用户明示的隐私决定：远端副本无论多新都删，
+                // 不走删帖传播的 mtime 对账（对端改过也不能把副本留住）。
+                if deviceOnlyIds.contains(id) { return true }
                 // 拿不到 mtime 即不删（fail-closed：删错比漏删严重）。
                 guard let modified = remoteLastModifiedMs else { return false }
                 return modified <= deletedAtMs
             }()
             guard shouldDelete else {
-                self.deleteNextEntry(client: client, ids: rest, trashById: trashById, box: box, completion: completion)
+                self.deleteNextEntry(client: client, ids: rest, trashById: trashById, deviceOnlyIds: deviceOnlyIds, box: box, completion: completion)
                 return
             }
             client.delete(path: "\(Self.entriesPath)/\(id)\(Self.fileSuffix)") { deleteResult in
@@ -498,7 +506,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                     box.remote.removeValue(forKey: id)
                     box.state.entries.removeValue(forKey: id)
                     self.saveState(box.state)
-                    self.deleteNextEntry(client: client, ids: rest, trashById: trashById, box: box, completion: completion)
+                    self.deleteNextEntry(client: client, ids: rest, trashById: trashById, deviceOnlyIds: deviceOnlyIds, box: box, completion: completion)
                 }
             }
         }
@@ -705,6 +713,8 @@ final class BearyWebDAVSync: BearySyncTransport {
         // 的另一份缓存；量小，可接受。）
         var toUpload: [TrashItem] = []
         for item in local {
+            // 只留本机条目不进回收站同步腿：正文不推 WebDAV。
+            if item.isDeviceOnly { continue }
             // 对端已恢复（entries/ 里有该 id）：不重传，等拉取后回收站
             // finish 把本机这条 drop 掉。
             if entryFiles[item.id] != nil { continue }
@@ -721,7 +731,11 @@ final class BearyWebDAVSync: BearySyncTransport {
         let localEntryIds = Set((BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? []).compactMap { $0.id })
         var toDelete: [String] = []
         for id in trashFiles.keys where box.state.trash[id] != nil {
-            if localById[id] == nil && localEntryIds.contains(id) {
+            // 只留本机条目的远端 trash 文件（转换前推上去的）删掉；
+            // 远端文件本身带只留本机标记的（对端旧版推的）同样删。
+            if localById[id]?.isDeviceOnly == true || box.remote[id]?.isDeviceOnly == true {
+                toDelete.append(id)
+            } else if localById[id] == nil && localEntryIds.contains(id) {
                 toDelete.append(id)
             }
         }
@@ -835,7 +849,7 @@ final class BearyWebDAVSync: BearySyncTransport {
         _ merged: [String: TrashItem], before: String?, beforeId: String?,
         completion: @escaping (Result<TrashPage, APIError>) -> Void
     ) {
-        var sorted = merged.values.sorted {
+        var sorted = merged.values.filter { !$0.isDeviceOnly }.sorted {
             if $0.deletedAt != $1.deletedAt { return ($0.deletedAt ?? 0) > ($1.deletedAt ?? 0) }
             return $0.id > $1.id
         }
@@ -1078,7 +1092,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                         publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: 30,
                         published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility,
                         title: entry.title, imageKeys: entry.images, tzName: entry.tzName,
-                        isVaulted: entry.isArchived
+                        isVaulted: entry.isArchived, isFaceLocked: entry.isFaceLocked
                     )
                     guard let trashData = try? self.encoder.encode(item) else {
                         completion(.failure(.decoding(DecodingError.dataCorrupted(

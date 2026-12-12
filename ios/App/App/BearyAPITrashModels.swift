@@ -37,6 +37,15 @@ struct TrashItem: Codable {
     /// trash 列表不带；删帖进桶时由原 Entry 的上锁态透传，回收站行据此
     /// 只显示占位、不露标题正文图；局域网同步下发时同样透传并置空内容。
     var isFaceLocked: Bool = false
+    /// 只留本机标记（2026-12-09 暗格）：纯本地标记。带此标记的回收站
+    /// 条目不进任何同步腿（WebDAV 不推、局域网不下发、服务端无此篇），
+    /// 只存本机桶；恢复／彻底删除都走本地。
+    var isDeviceOnly: Bool = false
+    /// 只留本机篇的完整 Entry 快照：删帖进桶时存下，本地恢复靠它还原
+    /// 标签／地点／天气／视频等 TrashItem 本身没有的字段。只随
+    /// isDeviceOnly 条目落本机 trash.json，永不进同步腿（下发侧整条
+    /// 过滤），不会把正文带出境。
+    var entrySnapshot: Entry? = nil
 
     // CodingKeys 取 camelCase 名：BearyAPI 的 decoder 用 convertFromSnakeCase，
     // 会把服务端 created_at/publish_at/deleted_at/days_left 转成这些名再匹配；
@@ -55,6 +64,8 @@ struct TrashItem: Codable {
         case imageKeys = "images"
         case isVaulted
         case isFaceLocked
+        case isDeviceOnly
+        case entrySnapshot
     }
 
     init(from decoder: Decoder) throws {
@@ -85,6 +96,8 @@ struct TrashItem: Codable {
         // 缺失即 false（旧行按非暗格处理，由下次删帖进桶／同步合并纠正）。
         isVaulted = try container.decodeIfPresent(Bool.self, forKey: .isVaulted) ?? false
         isFaceLocked = try container.decodeIfPresent(Bool.self, forKey: .isFaceLocked) ?? false
+        isDeviceOnly = try container.decodeIfPresent(Bool.self, forKey: .isDeviceOnly) ?? false
+        entrySnapshot = try container.decodeIfPresent(Entry.self, forKey: .entrySnapshot)
     }
 
     /// 本地构造（删帖进回收站桶）：id 即 entryIdentifier；deletedAt 为删除时刻毫秒，
@@ -94,7 +107,7 @@ struct TrashItem: Codable {
     /// 标题与图片数，离线重读后 trashSummary 只能回落到正文/“无文字”）。
     /// 质保三轮 T3-C1：published 也随 Entry 原值带上（共四字段），彻底删除后
     /// 图片缓存精确逐出才有效；缺失时按 nil 由服务端纠正。
-    init(id: String, content: String?, createdAt: Int?, publishAt: Int?, deletedAt: Int?, daysLeft: Int?, published: Int? = nil, visibility: String? = nil, title: String? = nil, imageKeys: [String]? = nil, tzName: String? = nil, isVaulted: Bool = false, isFaceLocked: Bool = false) {
+    init(id: String, content: String?, createdAt: Int?, publishAt: Int?, deletedAt: Int?, daysLeft: Int?, published: Int? = nil, visibility: String? = nil, title: String? = nil, imageKeys: [String]? = nil, tzName: String? = nil, isVaulted: Bool = false, isFaceLocked: Bool = false, isDeviceOnly: Bool = false, entrySnapshot: Entry? = nil) {
         self.id = id
         self.content = content
         self.createdAt = createdAt
@@ -108,6 +121,8 @@ struct TrashItem: Codable {
         self.tzName = tzName
         self.isVaulted = isVaulted
         self.isFaceLocked = isFaceLocked
+        self.isDeviceOnly = isDeviceOnly
+        self.entrySnapshot = entrySnapshot
     }
 
     /// 落盘编码：id 固定写 String（解码端 String 分支命中）；其余字段与解码同名，
@@ -132,6 +147,8 @@ struct TrashItem: Codable {
         // 不影响旧缓存读取；新版读旧缓存缺键时按 false 解码。
         try container.encode(isVaulted, forKey: .isVaulted)
         try container.encode(isFaceLocked, forKey: .isFaceLocked)
+        try container.encode(isDeviceOnly, forKey: .isDeviceOnly)
+        try container.encodeIfPresent(entrySnapshot, forKey: .entrySnapshot)
     }
 }
 

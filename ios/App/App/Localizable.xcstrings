@@ -447,4 +447,8 @@
 "plus.entry.open":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Get Plus"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"开通"}}}},
 "plus.gate.full_review":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Unlock the full annual review with Plus"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"开通 Plus 看完整年度回顾"}}}},
 "local.load_failed.subtitle":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Your local diaries can't be read right now."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"本地日记暂时读不出来"}}}},
-"local.load_failed.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Failed to load. Please try again."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"加载失败，请重试"}}}}},"version":"1.0"}
+"local.load_failed.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Failed to load. Please try again."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"加载失败，请重试"}}}},
+"vault.device_only.remote_copy_pending":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"A copy of this diary is still on %@. Other devices can still see it until it's deleted."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"%@ 上还有这篇的副本，删掉前其他设备仍能看到。"}}}},
+"vault.device_only.remote_purge_failed":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"The copy couldn't be deleted yet. It will retry later."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"副本还没删掉，稍后会重试。"}}}},
+"vault.device_only.remote_purge_retry":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Retry deleting the copy"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"重试删除副本"}}}},
+"vault.device_only.road_server":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Server"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"服务器"}}}}},"version":"1.0"}

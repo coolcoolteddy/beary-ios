@@ -139,13 +139,13 @@ extension BearyEntrySync {
                 // 这里只是兜底（推阶段跳过的篇不被收尾误删）。
                 let preservedLanEntries = run.transportKind != .lan
                     ? BearyLANIdMap.localLanEntries(accountId: run.accountId) : []
-                // WebDAV：收尾前捞出本地 deviceOnly 条目——WebDAV 传输层永不
-                // 推 deviceOnly 篇，finalize 只认本轮拉到的集合，没推的篇会被
-                // 删掉；校验通过后再插回（见本函数尾部的
-                // reinsertPreservedDeviceOnlyEntries）。只有 WebDAV 轮次要捞：
-                // LAN／iCloud 轮次的推阶段不拦 deviceOnly。
-                let preservedDeviceOnlyEntries = run.transportKind == .webdav
-                    ? self.localDeviceOnlyEntries(accountId: run.accountId) : []
+                // 收尾前捞出本地 deviceOnly 条目——三条同步路都不推
+                // deviceOnly 篇（WebDAV 推阶段过滤、iCloud recordForPublish
+                // 拦、LAN 下发过滤），finalize 只认本轮拉到的集合，没推的
+                // 篇会被删掉；校验通过后再插回（见本函数尾部的
+                // reinsertPreservedDeviceOnlyEntries）。远端副本删除传播
+                // 完成后拉回集合里更没有它，三条路都要捞。
+                let preservedDeviceOnlyEntries = self.localDeviceOnlyEntries(accountId: run.accountId)
                 // 提交守卫：拉取开始后发生过本地写盘（发布/编辑/删帖/日加载写透），
                 // 旧快照已过期——跳过本次提交保旧盘（不丢新发布、不复活已删帖），
                 // 不记已同步，下次 kick 重跑；无基线记录时不拦截（只走正常提交）。
@@ -216,11 +216,11 @@ extension BearyEntrySync {
                     let fetchedIds = Set(run.entryIdsByDay.values.flatMap { $0 })
                     self.reinsertPreservedLanEntries(preservedLanEntries, accountId: run.accountId, fetchedIds: fetchedIds)
                 }
-                // WebDAV：收尾（无论成败）后把捞出的 deviceOnly 条目插回——
+                // 收尾（无论成败）后把捞出的 deviceOnly 条目插回——
                 // 传输层没推它们，finalize/cleanup 会把它们当已删；插回时跳过
-                // 已在拉到集合里的 id（对端已有的副本优先，不复活旧本）。
+                // 已在拉到集合里的 id（那份落盘已由 saveDay 保住本地版）。
                 // 标记不用另写：插回走 saveDay，标记数随该日篇数差自动维护。
-                if run.transportKind == .webdav, !preservedDeviceOnlyEntries.isEmpty {
+                if !preservedDeviceOnlyEntries.isEmpty {
                     let fetchedIds = Set(run.entryIdsByDay.values.flatMap { $0 })
                     self.reinsertPreservedDeviceOnlyEntries(preservedDeviceOnlyEntries, accountId: run.accountId, fetchedIds: fetchedIds)
                 }
