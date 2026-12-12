@@ -451,4 +451,7 @@
 "vault.device_only.remote_copy_pending":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"A copy of this diary is still on %@. Other devices can still see it until it's deleted."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"%@ 上还有这篇的副本，删掉前其他设备仍能看到。"}}}},
 "vault.device_only.remote_purge_failed":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"The copy couldn't be deleted yet. It will retry later."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"副本还没删掉，稍后会重试。"}}}},
 "vault.device_only.remote_purge_retry":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Retry deleting the copy"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"重试删除副本"}}}},
-"vault.device_only.road_server":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Server"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"服务器"}}}}},"version":"1.0"}
+"vault.device_only.road_server":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Server"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"服务器"}}}},
+"vault.device_only.off.confirm":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Turn off and resume sync"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"关闭并恢复同步"}}}},
+"vault.device_only.off.message":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This diary will sync to your other devices again."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"关闭后，这篇日记会重新同步到其他设备。"}}}},
+"vault.device_only.off.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Turn off Keep on this device only?"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"关闭只留在这台手机？"}}}}},"version":"1.0"}

@@ -408,8 +408,22 @@ final class BearyArchivedViewController: UIViewController {
             unarchiveBusyIds.remove(entryId)
             return
         }
-        let removed = archivedEntries.remove(at: removedIndex)
+        var removed = archivedEntries.remove(at: removedIndex)
         removeRow(entryId: entryId)
+        // 游客本地篇（authorId == -1 且未登录）服务端无此 id，调接口必
+        // 失败、永远移不出；与隐私页 setArchived 同口径只改本地 -1 桶。
+        if removed.authorId == SessionManager.localAccountId && !SessionManager.shared.isLoggedIn {
+            removed.archived = 0
+            removed.archivedAt = nil
+            let accountId = SessionManager.localAccountId
+            let entryToSave = removed
+            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+                _ = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entryToSave)
+            }
+            unarchiveBusyIds.remove(entryId)
+            onUnarchived?(removed)
+            return
+        }
         BearyAPI.shared.unarchiveEntry(id: entryId) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
