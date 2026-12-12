@@ -535,6 +535,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     /// 看门狗超时：未到的节改显「未能统计」＋重试（已到的节不动）。
     private func showWordprintFailed() {
+        // polish-p3-23：统计失败状态播报，不只改文字。
+        UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("year_review.fancy.wordprint_failed", comment: ""))
         if mainWordprint == nil {
             heroWordprintStatusLabel?.text = NSLocalizedString("year_review.fancy.wordprint_failed", comment: "")
             heroWordprintRetryButton?.isHidden = false
@@ -547,6 +549,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     /// 失败重试：清空旧行与旧结果、占位回到「正在统计…」，重算当年词汇指纹。
     @objc private func retryWordprint() {
+        // polish-p3-23：重试回到统计中同样播报。
+        UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("year_review.fancy.wordprint_loading", comment: ""))
         mainWordprint = nil
         seasonWords = [:]
         seasonWordsArrived = 0
@@ -583,6 +587,11 @@ final class BearyYearReviewFancyViewController: UIViewController {
         retry.setTitleColor(BearyColors.ink, for: .normal)
         retry.addTarget(self, action: #selector(retryWordprint), for: .touchUpInside)
         retry.bearyAddPressFeedback()
+        // polish-p3-23：重试钮命中补 44。
+        NSLayoutConstraint.activate([
+            retry.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            retry.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
         retry.isHidden = true
         let row = UIStackView(arrangedSubviews: [statusLabel, retry])
         row.translatesAutoresizingMaskIntoConstraints = false

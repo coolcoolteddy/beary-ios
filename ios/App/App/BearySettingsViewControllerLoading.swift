@@ -149,6 +149,7 @@ extension BearySettingsViewController {
                         self.accountSecurityWrap.isHidden = false
                         self.plusWrap.isHidden = BearyPlusGate.hidePlusForLaunch
                         self.plusEntryLabel.text = NSLocalizedString("plus.entry.open", comment: "")
+                        self.plusEntryRowButton?.accessibilityValue = self.plusEntryLabel.text
                         return
                     }
                     self.meUser = userValue
@@ -193,6 +194,7 @@ extension BearySettingsViewController {
         // 首拉（plusDetail 为 nil）才走现行置“–”+ 空发放态。
         if plusDetail == nil {
             plusEntryLabel.text = "–"
+            plusEntryRowButton?.accessibilityValue = plusEntryLabel.text
         }
         // A2：force 时先丢弃本轮缓存再拉取（与 loadSessions 同款）；
         // 其余调用点（loadAll 两次调用）共用同一份在途结果，同轮次内
@@ -248,6 +250,7 @@ extension BearySettingsViewController {
             plusEntryText = NSLocalizedString("plus.entry.open", comment: "")
         }
         setLabelTextFaded(plusEntryLabel, plusEntryText)
+        plusEntryRowButton?.accessibilityValue = plusEntryText
     }
 
     /// A2：force 仅撤销其他设备成功后用（现行单独刷新口径不变）——

@@ -60,14 +60,17 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         }
         let syncStatusButton = UIButton(type: .custom)
         syncStatusButton.accessibilityLabel = NSLocalizedString("settings.sync_status.title", comment: "")
+        syncStatusButton.accessibilityValue = BearyEntrySync.shared.currentSyncState.displayText
         syncStatusButton.addTarget(self, action: #selector(syncStatusRowTapped), for: .touchUpInside)
         let syncStatusRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.sync_status.title", comment: ""), detail: BearyEntrySync.shared.currentSyncState.displayText), button: syncStatusButton)
         let lanButton = UIButton(type: .custom)
         lanButton.accessibilityLabel = NSLocalizedString("settings.lan_sync.title", comment: "")
+        lanButton.accessibilityValue = onOffDetail(isOn: BearyLANSyncEnabled.isEnabled)
         lanButton.addTarget(self, action: #selector(lanRowTapped), for: .touchUpInside)
         let lanRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.lan_sync.title", comment: ""), detail: onOffDetail(isOn: BearyLANSyncEnabled.isEnabled)), button: lanButton)
         let webdavButton = UIButton(type: .custom)
         webdavButton.accessibilityLabel = NSLocalizedString("settings.webdav_sync.title", comment: "")
+        webdavButton.accessibilityValue = onOffDetail(isOn: BearyWebDAVEnabled.isEnabled)
         webdavButton.addTarget(self, action: #selector(webdavRowTapped), for: .touchUpInside)
         let webdavRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.webdav_sync.title", comment: ""), detail: onOffDetail(isOn: BearyWebDAVEnabled.isEnabled)), button: webdavButton)
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [syncStatusRow, lanRow, webdavRow]))

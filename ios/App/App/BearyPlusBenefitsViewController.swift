@@ -53,6 +53,9 @@ final class BearyPlusBenefitsViewController: UIViewController {
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.ink
         labelValue.textAlignment = .center
+        labelValue.numberOfLines = 0
+        labelValue.lineBreakMode = .byWordWrapping
+        labelValue.setContentCompressionResistancePriority(.required, for: .vertical)
         labelValue.text = String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count)
         return labelValue
     }()
@@ -97,13 +100,17 @@ final class BearyPlusBenefitsViewController: UIViewController {
             topBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            topBarView.heightAnchor.constraint(equalToConstant: 44),
+            // Bar height is a floor, not fixed: the title is pinned top and
+            // bottom with padding, so at large text sizes the bar grows and
+            // the wrapped title stays whole instead of truncating.
+            topBarView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             backButton.leadingAnchor.constraint(equalTo: topBarView.leadingAnchor, constant: 16),
             backButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
             backButton.widthAnchor.constraint(equalToConstant: 44),
             backButton.heightAnchor.constraint(equalToConstant: 44),
             titleLabel.centerXAnchor.constraint(equalTo: topBarView.centerXAnchor),
-            titleLabel.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
+            titleLabel.topAnchor.constraint(equalTo: topBarView.topAnchor, constant: BearySpace.sm),
+            titleLabel.bottomAnchor.constraint(equalTo: topBarView.bottomAnchor, constant: -BearySpace.sm),
             titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: topBarView.trailingAnchor, constant: -52),
             scrollView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
@@ -290,6 +297,10 @@ final class BearyPlusBenefitsViewController: UIViewController {
         textColumn.addArrangedSubview(descLabel)
         row.addArrangedSubview(iconView)
         row.addArrangedSubview(textColumn)
+        // polish-p3-19：整卡合并为一个读屏停靠（名＋说明），图标不单独停靠。
+        card.isAccessibilityElement = true
+        card.accessibilityLabel = item.name
+        card.accessibilityValue = item.desc
         card.addSubview(row)
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.md),

@@ -174,6 +174,12 @@ final class BearySettingsViewController: UIViewController {
     let plusEntryLabel = UILabel()
     /// 通用卡行尾文案（语言子页返回后 viewWillAppear 刷新，见 refreshGeneralRowDetails）。
     var languageDetailLabel: UILabel?
+    /// polish-p3-3：行尾 detail 同步进覆盖钮 accessibilityValue，钮须留引用随刷新更新。
+    var languageRowButton: UIButton?
+    var themeRowButton: UIButton?
+    var imageLayoutRowButton: UIButton?
+    var syncRowButton: UIButton?
+    var plusEntryRowButton: UIButton?
     /// 个性化卡行尾文案（主题子页返回后 viewWillAppear 刷新，见 refreshPersonalizeRowDetails）。
     var themeDetailLabel: UILabel?
     /// 个性化卡行尾文案（图片排版，选完当场刷新，见 imageLayoutRowTapped）。
