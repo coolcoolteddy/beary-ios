@@ -95,6 +95,7 @@ extension BearyTimelineViewController {
     /// 账号变化（登录／退出／切号）时重算速写器显隐（见 updateInlineComposerVisibility）。
     @objc func handleUserChanged() {
         updateInlineComposerVisibility()
+        inlineComposer.handleAccountChanged()
     }
 
     /// 图片排版切档：重载各行，configure 按新档排版图片区（行高自动重算）。
@@ -124,7 +125,7 @@ extension BearyTimelineViewController {
             isLoggedIn: SessionManager.shared.isLoggedIn,
             currentAccountId: SessionManager.shared.currentUser?.id ?? BearyDraftStore.currentAccountId)
         var publishDate: String?
-        if let key = selectedDayKey,
+        if let key = draft.dayKey,
            let today = BearyBeijingDay.todayComponents(),
            key != BearyBeijingDay.dayKey(year: today.year, month: today.month, day: today.day) {
             publishDate = key
@@ -171,12 +172,11 @@ extension BearyTimelineViewController {
                 self.inlineComposer.endPublishing(token: publishToken)
                 // 只在当前内容仍与本次发布快照一致时清框：失败后改了
                 // 新文字、再点旧任务重试成功时，新文字保留不被清掉；
-                // 改回原样指纹一致，照常清框。
-                if BearyInlineComposerPublishGate.shouldClearComposer(
-                    current: self.inlineComposer.currentFingerprint,
-                    published: publishedFingerprint) {
-                    self.inlineComposer.reset()
-                }
+                // 改回原样指纹一致，照常清框。已换到别的日时只删
+                // 发布那天的草稿（opt-A11）。
+                self.inlineComposer.handlePublishSuccess(
+                    dayKey: draft.dayKey, accountId: draft.accountId,
+                    publishedFingerprint: publishedFingerprint)
                 self.showTimelineToast(message: NSLocalizedString("timeline.toast.published", comment: ""))
                 self.invalidateStatsLine()
                 if identity.localBucket {
