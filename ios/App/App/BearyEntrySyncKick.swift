@@ -97,6 +97,44 @@ extension BearyEntrySync {
         manualFallbackTaskId = taskId
     }
 
+    /// 片5 登录并入入口：先在同步串行队列上把本地桶（-1）条目并入
+    /// 账号桶，完成后再 kick EntrySync——与同步拉取／收尾同队互斥，
+    /// 并入写盘不与收尾交错。调用时机由 SceneDelegate 把关（冷启动
+    /// 首个 /me 真号、登录／切号 id 真变）；同号重复 refreshMe 不走
+    /// 这里、直接 kick。捕获 uid 与代次：切号／退出后旧并入中止且
+    /// 不再 kick 旧号（新号的并入由它自己的触发排队续跑，源未清的
+    /// 部分由新号并入去重接续）。completion 回主线程，aborted 时
+    /// 调用方须复核当前账号再刷新／kick BookSync。
+    /// 并入写盘不记 diaryWriteSequence：并入篇带 localOrigin 标记，
+    /// 在途轮次收尾凭保留集跳过不删，不必作废整轮快照重跑。
+    func mergeLocalBucketThenKick(userId: Int, authorName: String?, authorHandle: String?, completion: @escaping (BearyEntrySyncStore.LocalBucketMergeOutcome) -> Void) {
+        localBucketMergeGenerationLock.lock()
+        localBucketMergeGeneration += 1
+        let generation = localBucketMergeGeneration
+        localBucketMergeGenerationLock.unlock()
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            let outcome = BearyEntrySyncStore.mergeLocalBucket(
+                into: userId, authorName: authorName, authorHandle: authorHandle,
+                shouldContinue: { [weak self] in
+                    guard let self = self else { return false }
+                    self.localBucketMergeGenerationLock.lock()
+                    defer { self.localBucketMergeGenerationLock.unlock() }
+                    return self.localBucketMergeGeneration == generation
+                })
+            // 代次仍当前才 kick：切号／退出后的旧并入不 kick 旧号；
+            // 目标桶坏日等中止（aborted 但代次未变）照常 kick 同步，
+            // 并入下次登录重试，不因并入失败拖住整轮同步。
+            localBucketMergeGenerationLock.lock()
+            let stillCurrent = localBucketMergeGeneration == generation
+            localBucketMergeGenerationLock.unlock()
+            if stillCurrent {
+                self.kickIfNeeded(userId: userId)
+            }
+            DispatchQueue.main.async { completion(outcome) }
+        }
+    }
+
     func kickIfNeeded(userId: Int, force: Bool = false, preferLAN: Bool = false) {
         queue.async { [weak self] in
             guard let self = self else { return }
@@ -232,6 +270,10 @@ extension BearyEntrySync {
         // 回包可能在 bump 前到达并通过身份校验提交）。invalidateLANRuns
         // 自带锁，任意线程调用都安全；其余清态仍在队列上做。
         BearySyncRouter.invalidateLANRuns()
+        // 片5：退出立刻失效在途本地桶并入（同 LAN 失效口径，不排队等）。
+        localBucketMergeGenerationLock.lock()
+        localBucketMergeGeneration += 1
+        localBucketMergeGenerationLock.unlock()
         queue.async { [weak self] in
             guard let self = self else { return }
             self.syncingAccountId = nil

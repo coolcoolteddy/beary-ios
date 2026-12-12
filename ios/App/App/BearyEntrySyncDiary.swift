@@ -131,21 +131,31 @@ extension BearyEntrySync {
                     self.abandonDiaryRun(run, failed: false)
                     return
                 }
-                // LAN piece 2：云端／iCloud 收尾前捞出本地 lan 条目——finalize 与
-                // cleanup 只认本轮拉到的集合，云端／iCloud 没给的 lan 条目会被删掉；
-                // 校验通过后再插回（见本函数尾部的 reinsertPreservedLanEntries）。
-                // LAN 收尾不用捞：LAN 拉回的集合本身就含 lan 条目。
-                // iCloud 轮次的推阶段会把 lan 条目推上 zone，正常在拉回集合里，
-                // 这里只是兜底（推阶段跳过的篇不被收尾误删）。
-                let preservedLanEntries = run.transportKind != .lan
-                    ? BearyLANIdMap.localLanEntries(accountId: run.accountId) : []
-                // 收尾前捞出本地 deviceOnly 条目——三条同步路都不推
+                // 收尾前捞出全部本地独有篇，finalize／cleanup 跳过不删：
+                // ① deviceOnly／localOrigin 篇（片5）——三条同步路都不推
                 // deviceOnly 篇（WebDAV 推阶段过滤、iCloud recordForPublish
-                // 拦、LAN 下发过滤），finalize 只认本轮拉到的集合，没推的
-                // 篇会被删掉；校验通过后再插回（见本函数尾部的
-                // reinsertPreservedDeviceOnlyEntries）。远端副本删除传播
-                // 完成后拉回集合里更没有它，三条路都要捞。
-                let preservedDeviceOnlyEntries = self.localDeviceOnlyEntries(accountId: run.accountId)
+                // 拦、LAN 下发过滤），localOrigin 篇（游客并入／导入）也
+                // 可能还没推到对端，拉回集合里没有它们不等于已删；
+                // ② LAN 篇（LAN piece 2）——云端／iCloud 没给的 lan 条目
+                // 同理；LAN 收尾不用捞（拉回集合本身就含 lan 条目），
+                // iCloud 推阶段会把 lan 条目推上 zone、正常在拉回集合里，
+                // 这里只是兜底。已与云端 id 对账且云端版本轮已拉到的
+                // lan 副本是陈旧副本，不保留（云端版为准）。
+                let fetchedIds = Set(run.entryIdsByDay.values.flatMap { $0 })
+                var preservedIds = Set(
+                    BearyEntrySyncStore.localOnlyEntries(accountId: run.accountId)
+                        .compactMap { $0.id })
+                if run.transportKind != .lan {
+                    for entry in BearyLANIdMap.localLanEntries(accountId: run.accountId) {
+                        guard let id = entry.id else { continue }
+                        if let cloudId = BearyLANIdMap.cloudId(forLanId: id, accountId: run.accountId),
+                           fetchedIds.contains(cloudId) {
+                            continue
+                        }
+                        preservedIds.insert(id)
+                    }
+                }
+                preservedIds.subtract(fetchedIds)
                 // 提交守卫：拉取开始后发生过本地写盘（发布/编辑/删帖/日加载写透），
                 // 旧快照已过期——跳过本次提交保旧盘（不丢新发布、不复活已删帖），
                 // 不记已同步，下次 kick 重跑；无基线记录时不拦截（只走正常提交）。
@@ -159,17 +169,22 @@ extension BearyEntrySync {
                 var ok = true
                 for dayKey in run.seenDayKeys {
                     let ids = run.entryIdsByDay[dayKey] ?? Set<String>()
-                    if !BearyEntrySyncStore.finalizeDay(accountId: run.accountId, dayKey: dayKey, entryIds: ids) {
+                    if !BearyEntrySyncStore.finalizeDay(accountId: run.accountId, dayKey: dayKey, entryIds: ids, preservedIds: preservedIds) {
                         ok = false
                         break
                     }
                 }
                 if ok {
-                    ok = BearyEntrySyncStore.cleanupDaysNotIn(accountId: run.accountId, seenDayKeys: run.seenDayKeys)
+                    ok = BearyEntrySyncStore.cleanupDaysNotIn(accountId: run.accountId, seenDayKeys: run.seenDayKeys, preservedIds: preservedIds)
                 }
                 if ok {
-                    ok = self.verifyDiaryFinalState(run: run)
+                    ok = self.verifyDiaryFinalState(run: run, preservedIds: preservedIds)
                 }
+                // 完整性标记总数含保留篇：本轮拉到数＋保留篇数（保留集
+                // 已按 id 去重、且已剔除拉到集合，与 loadAllEntries 的
+                // 去重计数同口径），才是读侧核对的总数；只写拉到数会
+                // 让合集／搜索整体读不到账号桶。
+                let completionCount = run.totalFetched + preservedIds.count
                 // C3：收尾校验通过即存档完整，写完整性标记（总数 = 本轮拉到的
                 // 总篇数，verifyDiaryFinalState 已核对与落盘一致）；标记写入
                 // 失败同样算收尾失败（磁盘满时标记落不了盘却记 complete，会让
@@ -177,10 +192,10 @@ extension BearyEntrySync {
                 // 删标记，半截盘不认完整，下次读存档回落网络重拉。
                 // r17-C2：收尾成败同时记状态文件——成功记 complete，失败记 partial。
                 if ok {
-                    ok = BearyEntrySyncStore.writeCompletion(accountId: run.accountId, entryCount: run.totalFetched)
+                    ok = BearyEntrySyncStore.writeCompletion(accountId: run.accountId, entryCount: completionCount)
                 }
                 if ok {
-                    _ = BearySyncStateStore.save(stateURL: BearyEntrySyncStore.stateFileURL(accountId: run.accountId), status: "complete", itemCount: run.totalFetched)
+                    _ = BearySyncStateStore.save(stateURL: BearyEntrySyncStore.stateFileURL(accountId: run.accountId), status: "complete", itemCount: completionCount)
                 } else {
                     BearyEntrySyncStore.removeCompletion(accountId: run.accountId)
                     self.markDiaryPartial(accountId: run.accountId)
@@ -195,7 +210,6 @@ extension BearyEntrySync {
                     // 发布后补拉待办：本轮全量同步已拉回的篇不再待补拉——
                     // 把已在拉到集合里的待办摘掉（“同步中”后缀随之清掉，
                     // 不等下次 kick 的重拉）；本轮没拉到的待办留待重拉。
-                    let fetchedIds = Set(run.entryIdsByDay.values.flatMap { $0 })
                     if !fetchedIds.isEmpty {
                         var pending = BearyEntrySyncStore.loadPendingPublishRefetch(accountId: run.accountId)
                         let before = pending.count
@@ -207,22 +221,6 @@ extension BearyEntrySync {
                     }
                 } else {
                     self.diaryFailedAccountId = run.accountId
-                }
-                // LAN piece 2：收尾（无论成败）后把云端／iCloud 收尾前捞出的 lan 条目
-                // 插回——finalize/cleanup 只认本轮拉到的集合，没给的 lan 条目会被
-                // 删掉；插回时跳过已在拉到集合里的云端 id（陈旧 lan 副本不复活）。
-                // 失败轮次也插回：lan 条目在收尾失败时同样不能丢，下次 kick 仍会重拉。
-                if run.transportKind != .lan, !preservedLanEntries.isEmpty {
-                    let fetchedIds = Set(run.entryIdsByDay.values.flatMap { $0 })
-                    self.reinsertPreservedLanEntries(preservedLanEntries, accountId: run.accountId, fetchedIds: fetchedIds)
-                }
-                // 收尾（无论成败）后把捞出的 deviceOnly 条目插回——
-                // 传输层没推它们，finalize/cleanup 会把它们当已删；插回时跳过
-                // 已在拉到集合里的 id（那份落盘已由 saveDay 保住本地版）。
-                // 标记不用另写：插回走 saveDay，标记数随该日篇数差自动维护。
-                if !preservedDeviceOnlyEntries.isEmpty {
-                    let fetchedIds = Set(run.entryIdsByDay.values.flatMap { $0 })
-                    self.reinsertPreservedDeviceOnlyEntries(preservedDeviceOnlyEntries, accountId: run.accountId, fetchedIds: fetchedIds)
                 }
                 // LAN piece 2：云端轮次收尾成功——轮到 reconciler 把 lan 条目
                 // 用原 client_req 重发云端、拿云端 id（见 BearyLANReconciler）。
@@ -237,16 +235,22 @@ extension BearyEntrySync {
         }
     }
 
-    /// 最终完整性校验：收尾后重读见日文件，条数与 id 集合须与本次拉到的完全一致。
-    func verifyDiaryFinalState(run: DiarySyncRun) -> Bool {
+    /// 最终完整性校验：收尾后重读见日文件，拉到的 id 须全在，
+    /// 多出的只能是保留篇（本地独有／LAN，finalize 跳过不删）；
+    /// 总数 = 拉到数＋见日保留篇数。
+    func verifyDiaryFinalState(run: DiarySyncRun, preservedIds: Set<String> = []) -> Bool {
         var total = 0
+        var preservedInSeenDays = 0
         for dayKey in run.seenDayKeys {
             guard let entries = BearyEntrySyncStore.loadDay(accountId: run.accountId, dayKey: dayKey) else { return false }
             let ids = Set(entries.compactMap { $0.id })
-            guard ids == (run.entryIdsByDay[dayKey] ?? Set<String>()) else { return false }
+            let fetched = run.entryIdsByDay[dayKey] ?? Set<String>()
+            guard fetched.isSubset(of: ids) else { return false }
+            guard ids.subtracting(fetched).isSubset(of: preservedIds) else { return false }
+            preservedInSeenDays += ids.subtracting(fetched).count
             total += entries.count
         }
-        return total == run.totalFetched
+        return total == run.totalFetched + preservedInSeenDays
     }
 
     /// 中止一次日记同步：清在途标志与运行态。failed=true 记失败态（设置页可见，

@@ -141,6 +141,94 @@ enum BearyDiaryBookStore {
         return true
     }
 
+    /// 严格读状态：文件不存在回空状态，文件在却解不出来回 nil。
+    /// 并入用它区分“真没有”与“坏了”——loadState 两者都回空状态，
+    /// 照它并入会把坏文件当空、清源后真丢映射。
+    static func loadStateStrict(accountId: Int) -> State? {
+        guard let url = fileURL(accountId: accountId) else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else { return State() }
+        guard let data = try? Data(contentsOf: url),
+              let state = try? JSONDecoder().decode(State.self, from: data) else { return nil }
+        return state
+    }
+
+    // MARK: - 片5：本地桶（-1）日记本并入账号
+    //
+    // 游客建的本与指派随条目一起并入：books 同 id 去重、目标优先；
+    // assignments 目标已有优先，指向不存在的本或示例篇的指派不并；
+    // 自定义封面文件随本拷贝（目标同名优先）。拷贝式并入、源不清，
+    // 全部成功后由条目腿调 clearLocalBucketSource 清源；任一步失败
+    // 返回 false，源保留下次登录重试（幂等）。并入有变化时记一笔
+    // 本地改动，BookSync 随后 kick 把并入的本／指派推上账号同步。
+
+    @discardableResult
+    static func mergeLocalBucket(into targetAccountId: Int, excludingEntryIds: Set<String>) -> Bool {
+        let sourceAccountId = BearyEntrySyncStore.localBucketAccountId
+        guard targetAccountId != sourceAccountId,
+              let source = loadStateStrict(accountId: sourceAccountId),
+              var target = loadStateStrict(accountId: targetAccountId) else { return false }
+        if source.books.isEmpty && source.assignments.isEmpty { return true }
+        var changed = false
+        let targetBookIds = Set(target.books.map { $0.id })
+        var mergedBooks: [BearyDiaryBook] = []
+        for book in source.books where !targetBookIds.contains(book.id) {
+            var merged = book
+            merged.sortOrder = target.books.count + mergedBooks.count
+            mergedBooks.append(merged)
+        }
+        // 封面文件先拷后写状态：拷失败整项判负、源保留重试，
+        // 不写指向缺文件的状态。
+        for book in mergedBooks {
+            guard let fileName = book.customCoverImageFileName else { continue }
+            guard let sourceDir = coverImageDirectory(accountId: sourceAccountId),
+                  let targetDir = coverImageDirectory(accountId: targetAccountId) else { return false }
+            let sourceURL = sourceDir.appendingPathComponent(fileName)
+            let destination = targetDir.appendingPathComponent(fileName)
+            if FileManager.default.fileExists(atPath: destination.path) { continue }
+            guard FileManager.default.fileExists(atPath: sourceURL.path) else { continue }
+            do {
+                try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: sourceURL, to: destination)
+            } catch {
+                return false
+            }
+        }
+        if !mergedBooks.isEmpty {
+            target.books.append(contentsOf: mergedBooks)
+            changed = true
+        }
+        let knownBookIds = Set(target.books.map { $0.id })
+        for (entryId, bookId) in source.assignments {
+            if excludingEntryIds.contains(entryId) { continue }
+            if target.assignments[entryId] != nil { continue }
+            guard knownBookIds.contains(bookId) else { continue }
+            target.assignments[entryId] = bookId
+            if let stamp = source.assignmentUpdatedAt[entryId] {
+                target.assignmentUpdatedAt[entryId] = stamp
+            }
+            changed = true
+        }
+        if source.defaultsSeeded && !target.defaultsSeeded {
+            target.defaultsSeeded = true
+            changed = true
+        }
+        guard changed else { return true }
+        guard saveState(accountId: targetAccountId, state: target) else { return false }
+        BearyBookSync.shared.noteLocalChange(accountId: targetAccountId)
+        return true
+    }
+
+    /// 并入全部成功后清源：删 -1 桶日记本状态文件与封面目录。
+    static func clearLocalBucketSource() {
+        let sourceAccountId = BearyEntrySyncStore.localBucketAccountId
+        if let url = fileURL(accountId: sourceAccountId) {
+            try? FileManager.default.removeItem(at: url)
+        }
+        if let dir = coverImageDirectory(accountId: sourceAccountId) {
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+
     @discardableResult
     static func createBook(accountId: Int, name: String, coverTheme: String, customCoverImageFileName: String? = nil, customCoverImageKey: String? = nil, customCoverColorHex: String? = nil) -> BearyDiaryBook? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)

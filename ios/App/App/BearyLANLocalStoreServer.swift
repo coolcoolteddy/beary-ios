@@ -121,6 +121,9 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         // 给本机种上这个标记——对方的只留本机篇本就不该发过来，万一发了
         // 也在这里摘掉（落盘时 saveDay 的 nil 沿用旧值兜底）。
         dict.removeValue(forKey: "device_only")
+        // 本地独有标记同理（片5）：对端的 localOrigin 不种到本机，
+        // 本机旧值由 saveDay 的 nil 沿用兜底。
+        dict.removeValue(forKey: "local_origin")
         // Piece 2: the lan id is deterministic in the client_req (see the
         // BearyLANIdMap header for the full rule). A retried publish of the
         // same entry therefore gets the same lan id and upserts instead of
@@ -171,6 +174,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         // 只留本机是纯本地标记（2026-12-09 暗格）：远端 update 绝不能给本机
         // 种上这个标记（本机旧值由 saveDay 的 nil 沿用旧值兜底，不丢）。
         dict.removeValue(forKey: "device_only")
+        dict.removeValue(forKey: "local_origin")
         dict["updated_at"] = Int(Date().timeIntervalSince1970 * 1000)
         guard let entry = BearyLANJSON.decode(Entry.self, from: dict),
               BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else {

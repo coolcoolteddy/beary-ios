@@ -180,6 +180,18 @@ struct Entry: Codable {
     var deviceOnly: Bool?
     /// 只留本机判定：只认显式 true；缺失／false 一律不算（fail-closed）。
     var isDeviceOnly: Bool { deviceOnly == true }
+    /// 本地独有标记（片5 登录并入）：纯本地字段，服务端不下发
+    /// （convertFromSnakeCase 直解 local_origin，回包不带即 nil）。
+    /// 游客／导入等只存在于本机的篇落盘时置 true；同步收尾
+    /// （finalize／cleanup）凭它保留不删，服务端／iCloud／LAN
+    /// 拉回同 id 篇时显式清除（见 mergeDayPage）。与 deviceOnly
+    /// 正交：localOrigin 篇照常随 iCloud／LAN 同步，只是不自动
+    /// 上传服务端。
+    var localOrigin: Bool?
+    /// 本地独有判定：只认显式 true；缺失／false 一律不算（fail-closed）。
+    var isLocalOrigin: Bool { localOrigin == true }
+    /// 同步收尾须保留的本地独有篇：只留本机或本地独有任一成立。
+    var isLocalOnlyEntry: Bool { isDeviceOnly || isLocalOrigin }
     /// iCity 私密占位：服务端对非作者的私密单篇只下发 {placeholder: true, id, published: 0}，
     /// 详情页凭此只显一句“该日记已设为私密”，不带标题／封面／时间／作者名。
     var placeholder: Bool?

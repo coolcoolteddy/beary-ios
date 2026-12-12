@@ -1759,6 +1759,9 @@ extension BearyPublishCenter {
         // deviceOnly 只随用户开关写：游客篇回 nil 不误标只留
         // 本机；authorId 游客显式 -1 不留空。
         entry.deviceOnly = BearyGuestPublishPolicy.entryDeviceOnly(deviceOnly: snapshot.deviceOnly)
+        // 本地独有标记（片5）：游客篇登录并入后、只留本机篇在同步
+        // 收尾时都凭它保留不删；远端拉回同 id 时清除。
+        entry.localOrigin = true
         entry.authorId = BearyGuestPublishPolicy.entryAuthorId(accountId: snapshot.accountId)
         entry.isMine = true
         if let user = SessionManager.shared.currentUser {

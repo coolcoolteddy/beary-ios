@@ -294,6 +294,71 @@ enum BearyDiaryAttachmentStore {
         try? FileManager.default.removeItem(at: dir)
     }
 
+    // MARK: - 片5：本地桶（-1）附件并入账号
+    //
+    // 已发布篇附件目录（beary_entry_attachments_-1/<entryId>/，
+    // meta.json 随目录走）整目录拷贝，目标已有同篇目录优先不覆盖；
+    // 草稿附件文件一并拷贝——草稿腿只搬草稿与图片，不拷则并入账号
+    // 的草稿丢附件。拷贝式并入、源不清，全部成功后由条目腿调
+    // clearLocalBucketSource 清已发布篇源目录（草稿附件源不清：
+    // 草稿腿成败独立，源草稿若还在 -1 桶，附件须跟着留）。
+    // 任一拷贝失败返回 false，源保留下次登录重试（幂等）。
+
+    @discardableResult
+    static func mergeLocalBucket(into targetAccountId: Int, excludingEntryIds: Set<String>) -> Bool {
+        let sourceAccountId = BearyEntrySyncStore.localBucketAccountId
+        guard targetAccountId != sourceAccountId else { return false }
+        var ok = true
+        // 已发布篇附件：逐篇目录拷贝。
+        if let sourceRoot = entryRootDirectory(forAccount: sourceAccountId),
+           FileManager.default.fileExists(atPath: sourceRoot.path) {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceRoot.path),
+                  let targetRoot = entryRootDirectory(forAccount: targetAccountId) else { return false }
+            for name in names where !excludingEntryIds.contains(name) {
+                let sourceDir = sourceRoot.appendingPathComponent(name, isDirectory: true)
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: sourceDir.path, isDirectory: &isDir), isDir.boolValue else { continue }
+                let destination = targetRoot.appendingPathComponent(name, isDirectory: true)
+                if FileManager.default.fileExists(atPath: destination.path) { continue }
+                do {
+                    try FileManager.default.createDirectory(at: targetRoot, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: sourceDir, to: destination)
+                } catch {
+                    // 半截目录删掉，免重试时被“目标已有”跳过成残缺附件。
+                    try? FileManager.default.removeItem(at: destination)
+                    ok = false
+                }
+            }
+        }
+        // 草稿附件：逐文件拷贝，目标同名优先。
+        if let sourceDraftDir = draftDirectory(forAccount: sourceAccountId),
+           FileManager.default.fileExists(atPath: sourceDraftDir.path) {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDraftDir.path),
+                  let targetDraftDir = draftDirectory(forAccount: targetAccountId) else { return false }
+            for name in names {
+                let destination = targetDraftDir.appendingPathComponent(name)
+                if FileManager.default.fileExists(atPath: destination.path) { continue }
+                do {
+                    try FileManager.default.createDirectory(at: targetDraftDir, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(
+                        at: sourceDraftDir.appendingPathComponent(name), to: destination)
+                } catch {
+                    try? FileManager.default.removeItem(at: destination)
+                    ok = false
+                }
+            }
+        }
+        return ok
+    }
+
+    /// 并入全部成功后清源：删 -1 桶已发布篇附件根目录
+    /// （草稿附件目录不在此列，见上）。
+    static func clearLocalBucketSource() {
+        if let root = entryRootDirectory(forAccount: BearyEntrySyncStore.localBucketAccountId) {
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
     // MARK: - 无主文件回收
 
     /// 草稿附件目录的 60 秒保护期（图片 sweep 同款）：刚落盘的新附件可能
