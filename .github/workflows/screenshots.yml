@@ -17,7 +17,7 @@ jobs:
   # 合入后在主线看；PR 不跑、不卡合入。2026-12-11 拆独立 workflow，
   # 每天 22:30 定时跑最新 main + workflow_dispatch 按需。
   screenshot-tests:
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -37,7 +37,7 @@ jobs:
             DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
           fi
           echo "Using simulator device: $DEVICE"
-          xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" -derivedDataPath build-screenshots -resultBundlePath build-screenshots/BearyScreenshotTests.xcresult CODE_SIGNING_ALLOWED=NO test
+          xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" -derivedDataPath build -resultBundlePath build-screenshots/BearyScreenshotTests.xcresult CODE_SIGNING_ALLOWED=NO test
 
       # 导出步（r7 教训）：截图只以 XCTAttachment 附在 xcresult 里，
       # 测试写 SCREENSHOT_OUTPUT_DIR 基本写不出去（UI 测试跑在模拟器内

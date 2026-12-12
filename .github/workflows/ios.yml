@@ -21,7 +21,7 @@ jobs:
   # 但占槽减半。测试命令与原 test job 一字不动，只是不再另起一个 job。
   build-test:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
@@ -53,14 +53,14 @@ jobs:
         run: |
           DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
           echo "Using simulator device: $DEVICE"
-          xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test
+          xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test -derivedDataPath build
 
   # 打包解耦（2026-12-08 Li 定，按 dsh 三步走）：sideload 不再每个 main commit 都打，
   # 改每天 22:00 定时一次＋workflow_dispatch 按需打（发版时手动打）。main CI 只剩
   # build-test；Release 打包出问题最晚第二天定时跑才发现，发版前务必手动打一次确认。
   sideload:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
