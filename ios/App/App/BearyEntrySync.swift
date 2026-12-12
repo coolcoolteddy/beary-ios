@@ -109,6 +109,12 @@ extension Notification.Name {
     /// userInfo: ["accountId": Int, "state": String（BearySyncState rawValue）,
     /// "failedLegTitles": [String]]
     static let bearySyncStateDidPublish = Notification.Name("bearySyncStateDidPublish")
+    /// 同步完成广播（主线程发出，currentUser 守卫之前）：组合态离开
+    /// .syncing 时发一次，时间线/合集据此静默重拉本地数据——游客轮次
+    /// accountId 为哨兵 -1，守卫后的 bearySyncStateDidChange 发不出来。
+    /// userInfo: ["accountId": Int, "diaryFailed": Bool]——日记腿失败时
+    /// 盘上无新数据，接收方跳过刷新；回收站腿单独失败仍刷新。
+    static let bearySyncDidComplete = Notification.Name("bearySyncDidComplete")
     /// 发布后补拉待办变迁广播（主线程发出；时间线据此刷新当日面板）。
     /// userInfo: ["dayKey": String, "resolved": Bool]——resolved=true 指
     /// 该日待办已清干净（已落盘 / 已删 / 触顶摘除），时间线凭它决定是否

@@ -339,7 +339,10 @@ extension BearyTimelineViewController {
             beginCustomPullRefresh()
         }
         // 秒开批·图片预热：不减速即已停稳，直接预热下一屏。
-        if !decelerate { prefetchNextScreen() }
+        if !decelerate {
+            prefetchNextScreen()
+            consumePendingSyncRefreshIfNeeded()
+        }
     }
 
     /// 秒开批·图片预热：滚动停稳时预热下一屏；滚动开始时取消在途预热，
@@ -347,6 +350,7 @@ extension BearyTimelineViewController {
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
         prefetchNextScreen()
+        consumePendingSyncRefreshIfNeeded()
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -405,6 +409,7 @@ extension BearyTimelineViewController {
         }
         inlineComposer.onFocusChanged = { [weak self] focused in
             self?.inlineComposerFocused = focused
+            if !focused { self?.consumePendingSyncRefreshIfNeeded() }
         }
         inlineComposer.onRequireLogin = { [weak self] in
             self?.onRequireLogin?()
