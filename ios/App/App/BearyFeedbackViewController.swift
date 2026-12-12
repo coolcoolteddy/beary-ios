@@ -755,9 +755,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
 
 
     private func updateSubmitEnabled() {
-        let hasText = !textView.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        submitButton.isEnabled = hasText
-        submitButton.alpha = hasText ? 1.0 : 0.4
+        // 提交钮常开：空输入点按由 submitTapped 报「请先填写问题
+        // 描述」（此前预禁用把这句解释挡死，用户不知差什么）。
+        submitButton.isEnabled = true
+        submitButton.alpha = 1.0
     }
 
     /// 第十轮审计 dsh II-3：提交钮下的动态一行，只说「这次会发生什么」。

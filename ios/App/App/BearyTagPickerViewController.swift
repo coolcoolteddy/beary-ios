@@ -148,7 +148,9 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         tagsTableView.separatorStyle = .none
         tagsTableView.backgroundColor = .clear
         tagsTableView.isScrollEnabled = false
-        tagsTableView.register(UITableViewCell.self, forCellReuseIdentifier: "BearyTagPickerCell")
+        // 篇数写在 detailTextLabel：必须用 subtitle 样式 cell，
+        // default 样式 detailTextLabel 恒 nil、篇数永不显示。
+        tagsTableView.register(BearyTagPickerCell.self, forCellReuseIdentifier: "BearyTagPickerCell")
         tagsAreaView.addSubview(tagsTableView)
 
         tagsAreaView.addSubview(emptyLabel)
@@ -422,7 +424,7 @@ extension BearyTagPickerViewController: UITableViewDataSource, UITableViewDelega
         } else {
             cell.accessoryView = nil
         }
-        cell.accessibilityLabel = "#" + item.tag + (isSelected ? "，已选" : "，未选")
+        cell.accessibilityLabel = "#" + item.tag + (item.count.map { "，" + String(format: NSLocalizedString("books.count", comment: ""), $0) } ?? "") + (isSelected ? "，已选" : "，未选")
         return cell
     }
 
@@ -449,4 +451,13 @@ extension BearyTagPickerViewController: UITextFieldDelegate {
         addTapped()
         return false
     }
+}
+
+/// 标签选择器行：subtitle 样式才有 detailTextLabel 显篇数。
+private final class BearyTagPickerCell: UITableViewCell {
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .subtitle, reuseIdentifier: reuseIdentifier)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
