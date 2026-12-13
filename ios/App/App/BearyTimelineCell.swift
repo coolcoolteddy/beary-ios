@@ -1183,6 +1183,78 @@ final class BearyTimelineCell: UITableViewCell {
         return (frame: frame, element: thumb)
     }
 
+    /// 共享转场源元素（2026-12-13 Li 定全做）：卡片上有的元素逐个捕获
+    /// （时间／天气／⋯／标题／正文／图片／引用／位置／标签／圆点），
+    /// 未上锁、元素可见且与 window 相交才成立，逐元素降级、绝不飞错卡。
+    /// 置顶行详情无对应物不捕获（随底页微暗）；锁图标上锁整卡不飞。
+    func sharedElementSources(entryId: String) -> [BearySharedHeroSource] {
+        guard let entry = currentEntry, entry.id == entryId, !entry.isFaceLocked,
+              let window = contentView.window else { return [] }
+        var sources: [BearySharedHeroSource] = []
+        func add(key: String, view: UIView, makeFlyView: @escaping () -> UIView, image: UIImage? = nil) {
+            guard !view.isHidden, view.alpha > 0, view.window != nil else { return }
+            let frame = view.convert(view.bounds, to: nil)
+            guard frame.width > 0, frame.height > 0, frame.intersects(window.bounds) else { return }
+            sources.append(BearySharedHeroSource(
+                key: key,
+                entryId: entryId,
+                frameInWindow: frame,
+                hideViews: [BearyWeakViewBox(view)],
+                makeFlyView: makeFlyView,
+                isStillValid: { [weak self] in self?.currentEntry?.id == entryId },
+                image: image
+            ))
+        }
+        func addSnapshot(key: String, view: UIView) {
+            let snapshot = bearySharedSnapshot(of: view)
+            add(key: key, view: view, makeFlyView: { snapshot })
+        }
+        if !(timeLabel.text ?? "").isEmpty {
+            addSnapshot(key: "time", view: timeLabel)
+        }
+        if !metaWeatherStack.isHidden {
+            addSnapshot(key: "weather", view: metaWeatherStack)
+        }
+        addSnapshot(key: "more", view: moreButton)
+        if !titleLabel.isHidden, titleLabel.attributedText != nil {
+            let clone = bearySharedLabelClone(of: titleLabel)
+            add(key: "title", view: titleLabel, makeFlyView: { clone })
+        }
+        if contentLabel.attributedText != nil, !(entry.content ?? "").isEmpty {
+            let clone = bearySharedLabelClone(of: contentLabel)
+            add(key: "body", view: contentLabel, makeFlyView: { clone })
+        }
+        // 图片逐张飞（横列／轮播档；九宫格档格子在网格内不逐格捕获，
+        // 该元素降级随页）。图条可见区外的图不飞。
+        if inlineGridView.isHidden {
+            let stripVisible = thumbsScrollView.convert(thumbsScrollView.bounds, to: nil)
+            for (index, thumb) in thumbImageViews.enumerated() {
+                guard let image = thumb.image else { continue }
+                let frame = thumb.convert(thumb.bounds, to: nil)
+                guard stripVisible.insetBy(dx: -0.5, dy: -0.5).contains(frame) else { continue }
+                let fly = UIImageView(image: image)
+                fly.contentMode = .scaleAspectFill
+                fly.clipsToBounds = true
+                fly.layer.cornerRadius = thumb.layer.cornerRadius
+                fly.isUserInteractionEnabled = false
+                add(key: "image-\(index)", view: thumb, makeFlyView: { fly }, image: image)
+            }
+            if !carouselDotsView.isHidden {
+                addSnapshot(key: "dots", view: carouselDotsView)
+            }
+        }
+        if !quoteCard.isHidden {
+            addSnapshot(key: "quote", view: quoteCard)
+        }
+        if !timelineLocationStack.isHidden {
+            addSnapshot(key: "location", view: timelineLocationLineRow)
+        }
+        if !timelineTagsScrollView.isHidden {
+            addSnapshot(key: "tags", view: timelineTagsScrollView)
+        }
+        return sources
+    }
+
     /// N7 主图条点按：下标取自 imageView.tag，keys 从 currentEntry 按
     /// configure 同一过滤口径（去空）重算；复用后手势随旧 imageView 一并移除，
     /// configure 重建时重新挂接，不留跨条目残留回调。
