@@ -177,34 +177,30 @@ enum BearyDiaryLock {
 
 // MARK: - 重模糊遮罩
 
-/// 上锁卡片的日记区遮罩：系统材质模糊＋页面底色纱（alpha 0.6），两层都跟随
-/// 深浅色切换；标题 18pt 粗体在它下面完全读不出来（轻了等于没锁）。
+/// 上锁卡片的日记区遮罩：薄系统材质真模糊，内容轮廓隐约可见但读不出。
+/// 不再叠底色纱——旧版 systemMaterial 再盖 alpha 0.6 的底色，有效对比度
+/// 只剩一成量级，深色下糊成一整块实色方块（2026-12-13 真机）。
+/// 薄材质的背板模糊仍远大于 18pt 粗标题／17pt 正文的笔画宽，读不出字；
+/// 也不能再薄到 ultraThin，短标题与数字容易被猜出。
+/// 圆角裁切的四角必须落在字形外的空白区：调用方约束把遮罩四边外扩到
+/// 内容周围的留白里，圆角切掉的只是空白，不露未模糊的笔画尖。
 final class BearyDiaryLockBlurView: UIView {
 
-    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
-    private let veilView: UIView = {
-        let v = UIView()
-        v.backgroundColor = BearyColors.bg
-        v.alpha = 0.6
-        return v
-    }()
+    private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
+        layer.cornerRadius = 18 // beary-lint: allow 上锁遮罩专用半径，改 12/20 档属可见改动待预览定版
+        layer.cornerCurve = .continuous
+        clipsToBounds = true
         blurView.translatesAutoresizingMaskIntoConstraints = false
-        veilView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(blurView)
-        addSubview(veilView)
         NSLayoutConstraint.activate([
             blurView.topAnchor.constraint(equalTo: topAnchor),
             blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
             blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
             blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            veilView.topAnchor.constraint(equalTo: topAnchor),
-            veilView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            veilView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            veilView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 

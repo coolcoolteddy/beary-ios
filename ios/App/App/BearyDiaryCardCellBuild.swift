@@ -208,11 +208,12 @@ extension BearyDiaryCardCell {
             // 2026-12-10：feed 头行左缘即 16，正文栈随之取 16。
             bodyStack.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
             bodyStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            // 日记上锁遮罩：自标题顶盖到正文栈底、左贴正文栈左缘、右贴内容右缘。
-            lockBlurView.topAnchor.constraint(equalTo: entryTitleLabel.topAnchor),
-            lockBlurView.leadingAnchor.constraint(equalTo: bodyStack.leadingAnchor),
-            lockBlurView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            lockBlurView.bottomAnchor.constraint(equalTo: bodyStack.bottomAnchor),
+            // 日记上锁遮罩：盖标题至正文栈底；四边外扩到内容留白里，圆角只切
+            // 空白、不露笔画尖（下扩 8 在底线 17pt 间距内，不糊底线）。
+            lockBlurView.topAnchor.constraint(equalTo: entryTitleLabel.topAnchor, constant: -6),
+            lockBlurView.leadingAnchor.constraint(equalTo: bodyStack.leadingAnchor, constant: -10),
+            lockBlurView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
+            lockBlurView.bottomAnchor.constraint(equalTo: bodyStack.bottomAnchor, constant: 8),
             bodyTopFromAvatar,
             bodyTopFromHeader,
             bodyTopPin,

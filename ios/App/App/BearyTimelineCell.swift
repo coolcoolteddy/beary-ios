@@ -548,11 +548,13 @@ final class BearyTimelineCell: UITableViewCell {
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
             cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -6),
-            // 日记上锁遮罩：自标题顶盖到栈底、左右贴卡片边（meta 行与置顶行露在外面）。
-            lockBlurView.topAnchor.constraint(equalTo: titleLabel.topAnchor),
-            lockBlurView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
-            lockBlurView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
-            lockBlurView.bottomAnchor.constraint(equalTo: cardStack.bottomAnchor),
+            // 日记上锁遮罩：盖标题至栈底（meta 行与置顶行露在外面）；四边外扩
+            // 到内容留白里，圆角只切空白、不露笔画尖（上扩 8 只占 meta 行下方
+            // 的自带留白，不糊时间字；左扩不碰竖线轨道）。
+            lockBlurView.topAnchor.constraint(equalTo: titleLabel.topAnchor, constant: -8),
+            lockBlurView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: -8),
+            lockBlurView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: 8),
+            lockBlurView.bottomAnchor.constraint(equalTo: cardStack.bottomAnchor, constant: 6),
         ])
         // 批 E 补漏：位置图标固定 13（详情同款），不靠图片固有尺寸撑行高。
         NSLayoutConstraint.activate([
