@@ -242,6 +242,10 @@ class BearyTimelineViewController: UIViewController {
     /// 只展示带该标签的本机可见日记（暗格／上锁口径与抽屉篇数一致），
     /// 日历与写一笔收起，顶部出筛选条。只影响展示，不删数据。
     var selectedTagFilter: String? { didSet { cachedSections = nil } }
+    /// 当前日记本 id（标签附属当前本，2026-12-13 Li 定）：标签筛选只在
+    /// 本内取篇，同名标签在不同本互不影响；nil 为全部范围（含未归本）。
+    /// 切换时已选标签重置回「全部」（setBookScope）。
+    var selectedBookId: String? { didSet { cachedSections = nil } }
     /// 筛选变化通知容器（同步抽屉选中态）。
     var onTagFilterChanged: ((String?) -> Void)?
     /// 筛选条（表头内，日历卡上方；筛选态显示、日历隐藏）。
@@ -375,11 +379,25 @@ class BearyTimelineViewController: UIViewController {
         calendarCache.removeAll()
         calendarFailed.removeAll()
         calendarSnapshotRestoreTried.removeAll()
-        // 切号清标签筛选：旧号标签不得筛新号日记。
+        // 切号清当前本与标签筛选：旧号的本与标签不得筛新号日记。
+        selectedBookId = nil
         if selectedTagFilter != nil {
             selectedTagFilter = nil
             onTagFilterChanged?(nil)
             updateTagFilterBar()
+        }
+    }
+
+    /// 切换当前日记本（抽屉点本／点全部）：标签范围随之重算，
+    /// 已选标签重置回「全部」，筛选条收起、时间线回全量展示。
+    func setBookScope(_ bookId: String?) {
+        guard selectedBookId != bookId else { return }
+        selectedBookId = bookId
+        if selectedTagFilter != nil {
+            setTagFilter(nil)
+        } else {
+            updateTagFilterBar()
+            tableView.reloadData()
         }
     }
 
@@ -400,7 +418,15 @@ class BearyTimelineViewController: UIViewController {
     /// 筛选条显隐与文案（筛选态藏日历卡，表头高度随之重算）。
     func updateTagFilterBar() {
         if let tag = selectedTagFilter {
-            tagFilterLabel.text = "#" + tag + " · " + NSLocalizedString("drawer.tag_filtering", comment: "")
+            var text = "#" + tag
+            if let selectedBookId = selectedBookId {
+                let accountId = SessionManager.shared.currentUser?.id ?? -1
+                if let bookName = BearyDiaryBookStore.loadState(accountId: accountId).books
+                    .first(where: { $0.id == selectedBookId })?.name {
+                    text += " · " + bookName
+                }
+            }
+            tagFilterLabel.text = text + " · " + NSLocalizedString("drawer.tag_filtering", comment: "")
             tagFilterBar.isHidden = false
             calendarCard.isHidden = true
         } else {

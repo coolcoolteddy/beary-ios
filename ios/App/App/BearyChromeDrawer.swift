@@ -150,6 +150,11 @@ extension BearyChromeViewController {
         }
         drawer.onOpenTrash = { [weak self] in self?.presentTrash() }
         drawer.onOpenBook = { [weak self] filter in self?.presentDiaryBook(filter: filter) }
+        drawer.onSwitchBook = { [weak self, weak drawer] bookId in
+            guard let self = self else { return }
+            self.ensureTimelineVC().setBookScope(bookId)
+            drawer?.selectedTagFilter = nil
+        }
         drawer.onSelectTagFilter = { [weak self, weak drawer] tag in
             guard let self = self else { return }
             self.ensureTimelineVC().setTagFilter(tag)
@@ -215,6 +220,7 @@ extension BearyChromeViewController {
         } else {
             wireDrawerClosePanPriority()
             drawer.selectedTagFilter = timelineVC?.selectedTagFilter
+            drawer.currentBookId = timelineVC?.selectedBookId
             drawer.open(animated: true)
         }
     }
@@ -231,6 +237,7 @@ extension BearyChromeViewController {
         case .began:
             wireDrawerClosePanPriority()
             drawer.selectedTagFilter = timelineVC?.selectedTagFilter
+            drawer.currentBookId = timelineVC?.selectedBookId
             drawer.beginInteractiveOpen()
         case .changed:
             drawer.updateInteractiveOpen(translationX: pan.translation(in: view).x)

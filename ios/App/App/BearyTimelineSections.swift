@@ -47,8 +47,17 @@ extension BearyTimelineViewController {
         // 当日面板／写一笔在筛选态不出现，只留日期分区。
         if let tag = selectedTagFilter {
             let accountId = SessionManager.shared.currentUser?.id ?? -1
+            // 标签附属当前本：只在本内取篇，同名标签在不同本互不影响；
+            // 全部范围（selectedBookId 为 nil）含未归本日记。
+            let assignments = selectedBookId == nil
+                ? [:] : BearyDiaryBookStore.loadState(accountId: accountId).assignments
             let matched = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
-                .filter { ($0.tags ?? []).contains(tag) }
+                .filter { entry in
+                    guard (entry.tags ?? []).contains(tag) else { return false }
+                    guard let selectedBookId = selectedBookId else { return true }
+                    guard let entryId = entry.id else { return false }
+                    return assignments[entryId] == selectedBookId
+                }
                 .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             var filtered: [DaySection] = []
             var indexByKey: [String: Int] = [:]
