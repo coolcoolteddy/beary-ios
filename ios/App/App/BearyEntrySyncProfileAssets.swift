@@ -52,7 +52,7 @@ extension BearyEntrySync {
                         _ = BearyProfileAssetsStore.applyRemote(remote, accountId: accountId)
                         // 表情库可能刚同步到新条目／字节：通知选择器跟帧刷新。
                         NotificationCenter.default.post(
-                            name: BearyGIFLibrary.libraryDidChangeNotification, object: nil)
+                            name: Notification.Name("BearyGIFLibraryDidChange"), object: nil)
                         self.abandonProfileAssetsLeg(accountId: accountId)
                         self.profileAssetsSyncedAccountIdThisLaunch = accountId
                     }

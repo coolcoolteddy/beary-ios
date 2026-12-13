@@ -264,7 +264,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         _ = BearyProfileAssetsStore.applyRemote(set, accountId: accountId)
         DispatchQueue.main.async {
             NotificationCenter.default.post(
-                name: BearyGIFLibrary.libraryDidChangeNotification, object: nil)
+                name: Notification.Name("BearyGIFLibraryDidChange"), object: nil)
         }
         let merged = BearyProfileAssetsStore.set(accountId: accountId)
         // 回去的是合并后全集＋合并后头像的本机字节（有才带）：
