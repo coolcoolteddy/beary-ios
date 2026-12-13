@@ -74,7 +74,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     ///（统一空态：熊脸＋标题＋CTA）；容器居中承载（时间线 emptyView 同款）。
     lazy var mapEmptyBackgroundView: UIView = {
         let container = UIView()
-        container.backgroundColor = BearyColors.bg
+        container.backgroundColor = .clear
         let stateView = BearyEmptyStateView()
         stateView.translatesAutoresizingMaskIntoConstraints = false
         mapEmptyStateView = stateView
@@ -170,6 +170,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         mapView.translatesAutoresizingMaskIntoConstraints = false
         mapView.delegate = self
         mapView.showsUserLocation = false
+        applyMapConfiguration()
         view.addSubview(mapView)
 
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -202,6 +203,9 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         tableView.translatesAutoresizingMaskIntoConstraints = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         tableView.delaysContentTouches = false
+        // sheet 内列表透出面板 surface3，不用 insetGrouped 默认分组底
+        // （深色与面板、脚部三色分层，2026-12-13 Li 真机报）。
+        tableView.backgroundColor = .clear
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "DiaryMapCell")
@@ -283,6 +287,21 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         // 开发者模式变化：强制空态 / 报错态 / 加载态（见 handleDevModeChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
         fetchAllEntries()
+    }
+
+    /// 深色弱化强调：默认配置深色下底图大片墨绿、国家名红字过于抢眼，
+    /// muted 走系统弱化配色；浅色保持默认配置不动（2026-12-13 Li 真机报）。
+    func applyMapConfiguration() {
+        mapView.preferredConfiguration = traitCollection.userInterfaceStyle == .dark
+            ? MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+            : MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .default)
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.userInterfaceStyle != previousTraitCollection?.userInterfaceStyle {
+            applyMapConfiguration()
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {

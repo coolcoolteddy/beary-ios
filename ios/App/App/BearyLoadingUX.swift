@@ -511,7 +511,9 @@ final class BearyLoadMoreFooterView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = BearyColors.bg
+        // 透出承载面底色：页内是 bg、sheet 内是 surface3，
+        // 写死 bg 会在 sheet 里成一条异色带（2026-12-13 地图 sheet 实证）。
+        backgroundColor = .clear
         for _ in 0..<3 {
             let dot = UIView()
             dot.backgroundColor = BearyColors.gray
