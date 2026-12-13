@@ -69,8 +69,19 @@ extension BearyProfilePhotosViewController {
             viewer.dismissOriginKeyProvider = { [weak self] entryId, imageKey in
                 guard let self = self, let index = self.photoIndex(forEntryId: entryId, imageKey: imageKey),
                       let path = self.indexPath(forFlatIndex: index) else { return nil }
-                guard let cell = self.collectionView.cellForItem(at: path) else { return nil }
+                // 灯箱覆盖期间续拉回包可能已 reloadData（非纯追加／跨月增节）：
+                // 底层 view 不在窗口时布局未必跑过，先强制布局再取格，
+                // 否则 cellForItem 为 nil 或 frame 过期，本该飞回的格
+                // 降级淡出、甚至落点偏到旧位置。
+                self.collectionView.layoutIfNeeded()
+                guard let cell = self.collectionView.cellForItem(at: path) as? BearyProfilePhotoCell,
+                      cell.configuredImageKey == imageKey else { return nil }
                 let frame = cell.convert(cell.bounds, to: nil)
+                // 半露格（底行被屏切／顶行被跳转条切）不飞：临时图飞到
+                // 完整格矩形、移除那帧真实格却是被裁切的，落点跳一帧；
+                // 格未完整落在网格可见区内一律降级淡出，不飞错位。
+                let visible = self.collectionView.convert(self.collectionView.bounds, to: nil)
+                guard visible.insetBy(dx: -0.5, dy: -0.5).contains(frame) else { return nil }
                 return (frame: frame, element: cell)
             }
             viewer.onViewEntryAtKey = { [weak self, weak viewer] entryId, imageKey in

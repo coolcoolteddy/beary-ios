@@ -69,6 +69,11 @@ extension BearyEntryImageViewerViewController {
     /// 存在但给不出（格不在视口内）时不回落旧原处，走淡出兜底。
     /// 没有提供方时沿用旧口径——只在当前图就是打开时那张时回原处。
     func dismissOriginFrame() -> CGRect? {
+        // 翻页动画中途关闭：currentIndex 仍是旧图、屏上图已带滑出
+        // transform，临时图起点会跳位；屏上图与当前下标图不一致
+        // （旧图保留等新图／失败态）时飞回去等于旧图进新格。两种
+        // 情况都降级淡出，不飞错格。
+        guard !isNavigating, displayedImageKey == currentPhotoKey else { return nil }
         // 审计 8 第 1 项：标识版提供方优先，凭 (entryId, imageKey) 要当前
         // 照片的原处矩形；给不出时返回 nil、走淡出兜底，不回落旧原处。
         if let keyProvider = dismissOriginKeyProvider, let identity = currentPhotoIdentity {
