@@ -765,7 +765,7 @@ final class BearyTimelineCell: UITableViewCell {
             arranged.removeFromSuperview()
         }
         // 日记上锁复位：遮罩藏起、锁图标藏起、VoiceOver 隐藏全清（configure 按新篇重设）。
-        lockBlurView.isHidden = true
+        lockBlurView.resetForReuse()
         lockIconView.isHidden = true
         titleLabel.accessibilityElementsHidden = false
         contentLabel.accessibilityElementsHidden = false
@@ -1155,7 +1155,7 @@ final class BearyTimelineCell: UITableViewCell {
     /// 否则读屏仍能读出标题正文。
     private func applyLockAppearance(entry: Entry) {
         let locked = entry.isFaceLocked
-        lockBlurView.isHidden = !locked
+        lockBlurView.setLocked(locked, entryId: entry.id)
         if locked {
             cardView.bringSubviewToFront(lockBlurView)
         }

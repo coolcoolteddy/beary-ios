@@ -207,4 +207,74 @@ final class BearyDiaryLockBlurView: UIView {
     required init?(coder: NSCoder) {
         return nil
     }
+
+    // MARK: - 加／去模糊动效（2026-12-13 Li 定）
+
+    /// 上一帧锁态与篇 id：只有同一篇在屏上真切换锁态才动画；
+    /// 首配、复用换篇、滚动进屏都直接定终值，不逐格播动画。
+    private var lockedState: Bool?
+    private var lockedEntryId: String?
+    private var blurAnimator: UIViewPropertyAnimator?
+    /// 动画代次：复用／反向切换时递增，旧动画完成回调凭代次作废，
+    /// 防把新篇的遮罩误藏。
+    private var blurGeneration = 0
+
+    /// 同步锁态。加模糊与去模糊都只动画模糊强度（effect nil↔薄材质，
+    /// BearyMotion.normal 先快后慢）：不叠 alpha（双重淡入中间会发脏）、不缩放
+    /// （遮罩缩放无焦点感、边缘易出毛边）——与 Muse 讨论定版。
+    /// 上锁／解锁都刚验过 Face ID、内容本就可见，渐糊不泄漏新信息；
+    /// 减动效、未上屏、首配与换篇直接定终值。
+    func setLocked(_ locked: Bool, entryId: String?) {
+        let sameEntry = lockedEntryId != nil && lockedEntryId == entryId
+        let changed = lockedState != nil && lockedState != locked
+        lockedState = locked
+        lockedEntryId = entryId
+        blurGeneration += 1
+        let generation = blurGeneration
+        blurAnimator?.stopAnimation(true)
+        blurAnimator = nil
+        guard changed, sameEntry, window != nil,
+              !UIAccessibility.isReduceMotionEnabled else {
+            applyFinalLocked(locked)
+            return
+        }
+        isHidden = false
+        if locked {
+            // 加模糊从清晰起步渐糊；去模糊从当前满模糊渐清。
+            blurView.effect = nil
+        }
+        let animator = UIViewPropertyAnimator(duration: BearyMotion.normal, curve: .easeOut) { [weak self] in
+            self?.blurView.effect = locked ? UIBlurEffect(style: .systemThinMaterial) : nil
+        }
+        animator.addCompletion { [weak self] position in
+            guard let self, self.blurGeneration == generation, position == .end else { return }
+            self.blurAnimator = nil
+            if !locked {
+                self.isHidden = true
+            }
+        }
+        blurAnimator = animator
+        animator.startAnimation()
+    }
+
+    /// 复用复位：停动画、清锁态记忆、遮罩藏起回满模糊待命，
+    /// 下一篇首配直接定终值、不串动画。
+    func resetForReuse() {
+        blurGeneration += 1
+        blurAnimator?.stopAnimation(true)
+        blurAnimator = nil
+        lockedState = nil
+        lockedEntryId = nil
+        UIView.performWithoutAnimation {
+            blurView.effect = UIBlurEffect(style: .systemThinMaterial)
+            isHidden = true
+        }
+    }
+
+    private func applyFinalLocked(_ locked: Bool) {
+        UIView.performWithoutAnimation {
+            blurView.effect = locked ? UIBlurEffect(style: .systemThinMaterial) : nil
+            isHidden = !locked
+        }
+    }
 }

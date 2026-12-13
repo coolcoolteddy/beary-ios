@@ -250,7 +250,7 @@ extension BearyDiaryCardCell {
     func applyLockAppearance(entry: Entry) {
         let locked = entry.isFaceLocked
         lockIconView.isHidden = !locked
-        lockBlurView.isHidden = !locked
+        lockBlurView.setLocked(locked, entryId: entry.id)
         if locked {
             contentView.bringSubviewToFront(moreButton)
         }

@@ -919,7 +919,7 @@ class BearyDiaryCardCell: UITableViewCell {
         // 置顶标识行复位，防上一行置顶串位到下一行。
         pinRow.isHidden = true
         // 日记上锁复位：遮罩藏起、锁图标藏起、VoiceOver 隐藏全清（configure 按新篇重设）。
-        lockBlurView.isHidden = true
+        lockBlurView.resetForReuse()
         lockIconView.isHidden = true
         entryTitleLabel.accessibilityElementsHidden = false
         bodyStack.accessibilityElementsHidden = false
