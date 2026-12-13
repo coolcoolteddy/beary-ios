@@ -165,34 +165,21 @@ class BearyProfileViewController: UIViewController {
     /// 游客态：viewer 为本地 -1 桶。语料只读本地、不拉身份／服务端分页。
     var isGuestProfile: Bool { viewerUserIdValue == BearySampleDiaries.guestAccountId }
 
-    // MARK: - 身份顶栏（2026-12-10 Li 定加回，紧凑版）
-
-    /// 身份资料（GET /beary/api/users/:id/profile）；未加载／游客／失败／
-    /// 已注销时为 nil，身份块 0 高不占位、模块组仍顶格。
-    var identityProfile: BearyUserProfile?
-    /// 身份资料所属 viewer id；与当前 viewer 不一致即重拉。
-    var identityLoadedUserId: Int?
-    /// 身份拉取代次：在途旧回包凭此丢弃（切账号后旧页不覆盖新身份）。
-    var identityGeneration = 0
-    /// 身份拉取在途：同 id 重复触发不重复发请求。
-    var identityLoadInFlight = false
-    /// 身份顶栏容器（layoutModuleLayer 内按模块列宽落位）。
-    let identityHeaderView = UIView()
-    /// 身份头像（64pt，BearyAvatarView：首字母占位＋加载失败留占位）。
-    let identityAvatarView = BearyAvatarView(diameter: BearyProfileIdentityMetrics.avatarDiameter)
-    /// 身份名字（个人页姓名展示字，24 heavy 衬线）。
-    let identityNameLabel = UILabel()
-    /// 身份 @handle（user.handle_format，即 @%@）。
-    let identityHandleLabel = UILabel()
-    /// 身份签名（全文，13pt 次要灰；未设整行塌掉）。
-    let identitySignatureLabel = UILabel()
-    /// 身份加入日期（profile.joined_on，即“于 %@ 加入”；createdAt 为空时整行塌掉）。
-    let identityJoinedLabel = UILabel()
-    /// 身份顶栏布局约束（layoutModuleLayer 每轮先关再重建，与模块组同款）。
-    var identityTopConstraint: NSLayoutConstraint?
-    var identityLeadingConstraint: NSLayoutConstraint?
-    var identityWidthConstraint: NSLayoutConstraint?
-    var identityHeightConstraint: NSLayoutConstraint?
+    /// 回顾页标题（2026-12-13 Li 定：个人资料块去掉，顶部放标题）。
+    let reviewTitleLabel: UILabel = {
+        let labelValue = UILabel()
+        labelValue.translatesAutoresizingMaskIntoConstraints = false
+        labelValue.text = NSLocalizedString("memory.tab.review", comment: "")
+        labelValue.font = BearyDynamicType.pageTitleFont()
+        labelValue.adjustsFontForContentSizeCategory = true
+        labelValue.textColor = BearyColors.ink
+        labelValue.accessibilityTraits = .header
+        return labelValue
+    }()
+    var reviewTitleTopConstraint: NSLayoutConstraint?
+    var reviewTitleLeadingConstraint: NSLayoutConstraint?
+    var reviewTitleWidthConstraint: NSLayoutConstraint?
+    var reviewTitleHeightConstraint: NSLayoutConstraint?
 
     /// 审计-个人页设置：互关判定（主列表 / 照片区 / 脚部模块过滤共用）。
     /// 2026-12-06 本地优先收窄：关注／好友全删，互关不再存在，恒为 false；
@@ -307,15 +294,8 @@ class BearyProfileViewController: UIViewController {
         viewValue.translatesAutoresizingMaskIntoConstraints = false
         viewValue.backgroundColor = .clear
         viewValue.isHidden = true
-        // 模块区与日记区交界（2026-11-30 Li 定）：容器顶角跟屏幕角。
-        // 裁剪落容器层：容器本身透明，但 clipsToBounds 会裁首张卡顶角成
-        // 屏幕角弧，卡片自身保持 12pt 不动；底角不裁（maskedCorners 只留上两角），
-        // 末张卡底角仍是自己的 12pt。抽屉态与脚部态共用同一容器，一处生效。
-        // 2026-12-13 弹窗改 Threads 式悬浮（顶角 28）后此处不跟随，
-        // 直取屏幕角保持现行视觉，是否跟改待 Li 定。
-        viewValue.layer.cornerRadius = BearyScreenCornerRadius.current
-        viewValue.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        viewValue.clipsToBounds = true
+        // 2026-12-13 Li 定：容器不裁角——旧分隔圆角按屏幕角裁首卡顶角，
+        // 回顾页首卡（写作热力）上两角成巨大弧度；各卡自身 12pt 四角一致。
         return viewValue
     }()
 
@@ -880,12 +860,10 @@ class BearyProfileViewController: UIViewController {
         // 开发者模式变化：日期 / 假日记 / 速切 / 预览 / 字号（见 handleDevModeChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
         // 回顾页去登录墙：游客（viewer=-1）照常建模块，语料只读本地桶；
-        // 统计快照桶与身份拉取各自对游客返回（bucket nil／viewer 非正）。
+        // 统计快照桶对游客返回（bucket nil）。
         // r17-C7：冷开先显上次的统计数字（语料未到齐前的快照首屏）。
         loadStatsSnapshot()
         scheduleModulesRefresh()
-        // 2026-12-10：身份顶栏加回——viewer 为正才拉本人资料。
-        loadIdentityProfile()
     }
 
 
