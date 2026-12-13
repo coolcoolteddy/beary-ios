@@ -93,8 +93,11 @@ extension BearyComposerViewController {
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBarLeadingConstraint!,
             topBarTrailingConstraint!,
-            // v6：顶栏高 44，发布钮 36 居中后底部到分界线净留白 4（见 buildTopBar）。
-            topBar.heightAnchor.constraint(equalToConstant: 44),
+            // 顶栏高与全站共用顶栏同口径 60（BearyTopBar.defaultHeight，
+            // 2026-11-23 Li 定全站 60、2026-12-13 设置页落地；编辑器此前
+            // 自写 44，返回玻璃圆填满栏高贴分隔线，本次一并对齐）：
+            // 44 高的圆/胶囊居中，上下各留 8。
+            topBar.heightAnchor.constraint(equalToConstant: BearyTopBar.defaultHeight),
             scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
             toolbarBottomToKeyboardConstraint!,
             toolStripStack.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
@@ -160,7 +163,7 @@ extension BearyComposerViewController {
 
     /// 编辑器已改整页；iPad 列宽由本文件 updateColumnConstraints 定，
     /// preferredContentSize 不再决定外框尺寸，仅保留计算。
-    /// 再与 88%/80% 封顶取小，故只给栈高会少 44（顶栏高）、短内容仍需内滚 44；顶栏必须计入。
+    /// 再与 88%/80% 封顶取小，故只给栈高会少一个顶栏高、短内容仍需内滚；顶栏必须计入。
     /// 量取口径：contentStack.systemLayoutSizeFitting（给定当前宽、纵向压缩），
     /// 栈内隐藏的 arranged 子项自动塌掉，正文/已选 Chip 行/图片/状态行/
     /// 引用（lite 卡）/引用面板各区当前可见高度全计入；栈边距由 fitting 自带。
@@ -196,7 +199,7 @@ extension BearyComposerViewController {
         }
         let targetSize = CGSize(width: fittingWidth, height: UIView.layoutFittingCompressedSize.height)
         let fitted = contentStack.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        let total = fitted.height + 44 + toolbarHeight
+        let total = fitted.height + BearyTopBar.defaultHeight + toolbarHeight
         guard abs(preferredContentSize.height - total) > 0.5 else {
             return
         }
@@ -222,9 +225,8 @@ extension BearyComposerViewController {
         // 玻璃批：顶栏实色 surface 底会盖住 view 的玻璃背板，改 clear 让玻璃透出来；分隔线不动。
         topBar.backgroundColor = UIColor.clear
         topSeparator.backgroundColor = BearyColors.line
-        // 分隔线纯装饰、不吞点：保存钮视觉高 36 居中于 44 高顶栏，靠
-        // BearyHit44Button 上下各扩 4 把命中补到 44；
-        // 本线在保存钮之后加入、压在扩区底边 0.5pt 上，不关交互会截掉那条。
+        // 分隔线纯装饰、不吞点：顶栏钮均为 44 高居中于 60 高顶栏，
+        // 本线在钮之后加入，不关交互会截掉贴线那条命中带。
         topSeparator.isUserInteractionEnabled = false
         // 全屏页左上角统一左箭头：此前是 plain X 叉叉，现改 icon_back 24pt
         // 墨色（深色反白走 ink 动态色）、44pt 热区；VoiceOver 读“返回”。
@@ -258,23 +260,29 @@ extension BearyComposerViewController {
         // 看不见），草稿 pill（required）与发布显式宽全数保全；
         // 常态宽度够用时标题完整显示，布局语义不变。
         titleLabel.setContentCompressionResistancePriority(UILayoutPriority(749), for: .horizontal)
-        // 保存：纯文字「保存」橙色加粗（Li 2026-12-12 定，预览批准；
-        // 去纸飞机图标与玻璃胶囊，本地版没东西可“发布”）。
+        // 保存：「保存」文字套液态玻璃胶囊（Li 2026-12-13 定，覆盖
+        // 2026-12-12 裸文字版；本地版没东西可“发布”，文字仍是保存）。
+        // 44 高与左上返回圆、右上草稿/日记本玻璃圆同高同基线；
+        // 着色/置灰走 refreshPublishAppearance，形态两态不变。
         publishButton.setTitle("保存", for: .normal)
         publishButton.setImage(nil, for: .normal)
+        publishButton.accessibilityLabel = "保存"
+        publishButton.glassInteractive = true
         // 标题走 cappedFont（上限 20），超大字号档不被固定高度裁剪。
         publishButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16, weight: .bold)) // beary-lint: allow
         publishButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        publishButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow
+        publishButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
         publishButton.titleEdgeInsets = .zero
         publishButton.bearyAddPressFeedback()
         publishButton.addTarget(self, action: #selector(didTapPublish), for: .touchUpInside)
-        // 保存中 spinner：保存中时在标题左侧转圈（E3-4）。
+        // 保存中 spinner：胶囊正中转圈、文字隐去，胶囊宽高不变、
+        // 邻钮不跳位（见 refreshPublishBusyState）。
         publishRingView.translatesAutoresizingMaskIntoConstraints = false
         publishRingView.isHidden = true
+        publishRingView.isUserInteractionEnabled = false
         publishButton.addSubview(publishRingView)
         NSLayoutConstraint.activate([
-            publishRingView.leadingAnchor.constraint(equalTo: publishButton.leadingAnchor, constant: 10),
+            publishRingView.centerXAnchor.constraint(equalTo: publishButton.centerXAnchor),
             publishRingView.centerYAnchor.constraint(equalTo: publishButton.centerYAnchor),
             publishRingView.widthAnchor.constraint(equalToConstant: 18),
             publishRingView.heightAnchor.constraint(equalToConstant: 18),
@@ -284,6 +292,7 @@ extension BearyComposerViewController {
             topBar.addSubview(v)
         }
         // v6-3：草稿 pill 文字 → 纯图标：官方 icon_tray 托盘形 24pt 墨色（深色反白），
+        // 2026-12-13 起套玻璃圆与保存胶囊同组，
         // 无文字、无数量角标、44pt 热区，位置仍在发布钮左边；行为全保留（点开草稿箱、
         // 编辑态点它 toast 拦截、引用面板打开时随发布钮同藏、iPad 动作表单锚点仍为本钮，
         // 见 didTapDraftBox 与 setQuotePanelOpen）；数量只在草稿箱内可见，不再画在钮上。
@@ -294,9 +303,6 @@ extension BearyComposerViewController {
         draftPillButton.accessibilityLabel = "草稿"
         draftPillButton.titleEdgeInsets = .zero
         draftPillButton.contentEdgeInsets = .zero
-        draftPillButton.layer.cornerRadius = 0
-        draftPillButton.layer.masksToBounds = false
-        draftPillButton.layer.borderWidth = 0
         draftPillButton.addTarget(self, action: #selector(didTapDraftBox), for: .touchUpInside)
         draftPillButton.bearyAddPressFeedback()
         draftPillButton.translatesAutoresizingMaskIntoConstraints = false
@@ -334,8 +340,11 @@ extension BearyComposerViewController {
             titleCenterX,
             titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: cancelButton.trailingAnchor, constant: 8),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: draftPillButton.leadingAnchor, constant: -8),
-            // 顶栏右上角三钮间距（样式规格定版）：钮间 gap 统一 8（草稿—日记本、
-            // 日记本—发布、编辑态草稿—发布同口径）；右沿留白仍 16，与左沿关闭钮对称口径不变。
+            // 顶栏右上角三钮间距：钮框间 gap 统一 8（草稿—日记本、
+            // 日记本—保存、编辑态草稿—保存同口径）；三钮均为 44 高玻璃
+            // 形态（圆/圆/胶囊），框间等距即视觉等距——旧裸文字保存钮
+            // 预留忙态宽、文字居中，视觉间距被撑大（2026-12-13 Li 实测）。
+            // 右沿留白仍 16，与左沿返回钮对称口径不变。
             bookButton.trailingAnchor.constraint(equalTo: publishButton.leadingAnchor, constant: -8),
             bookButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             bookButton.widthAnchor.constraint(equalToConstant: 44),
@@ -345,9 +354,8 @@ extension BearyComposerViewController {
             draftPillButton.heightAnchor.constraint(equalToConstant: 44),
             publishButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -16),
             publishButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            // 视觉高 36；命中框 44 由 BearyHit44Button 扩区保证
-            // （上下各 4，恰填满 44 高顶栏，见 topSeparator 不吞点注释）。
-            publishButton.heightAnchor.constraint(equalToConstant: 36),
+            // 玻璃胶囊高 44，与返回圆/草稿圆/日记本圆同高同基线。
+            publishButton.heightAnchor.constraint(equalToConstant: 44),
             topSeparator.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             topSeparator.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             topSeparator.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
@@ -376,40 +384,35 @@ extension BearyComposerViewController {
         bookButton.setContentCompressionResistancePriority(.required, for: .horizontal)
     }
 
-    /// 发布钮显式宽度（点赞钮同款修法）：UIButton 固有宽不含 titleEdgeInsets，
-    /// 前沿自由的按钮按固有宽给帧时，标题会被左边距吃掉尾部（常态 6pt、发布中态 24pt，
-    /// 后者会把“发布中…”裁成残字）。宽度按实测字宽重算：左右 content 边距 +
-    /// 图宽 + 左右 title 边距 + 字宽；发布中态图为 nil、title 左边距取 publishSpinnerTitleInset 已含 spinner 位。
-    /// 窄屏 5 项之 2：预留稳定宽度＝常态宽与忙态宽取大（与当前态无关重算，
-    /// 不读 live 标题／图标，忙态切换时宽约束常量不再变、顶栏不再横向跳动；
-    /// 代价是常态 pill 比文字宽约一格忙态增量，内容居中、仍是同一 pill，不改常态语义）。
+    /// 保存胶囊显式宽度：只按常态「保存」文字＋左右内边距算，胶囊 hug
+    /// 内容——旧版预留「保存中…」忙态宽、文字居中，视觉上与左邻钮的
+    /// 间距被撑大一截（2026-12-13 Li 实测间距不一致根因）。忙态改
+    /// 胶囊内转圈＋文字隐去（refreshPublishBusyState），宽高不变、
+    /// 邻钮不跳位，故宽度只认常态一档；字号档变化时重算（trait 回调）。
     func refreshPublishButtonWidth() {
-        // 审计补漏：宽度按标题实际字体算（标题走 cappedFont 上限 20pt，
-        // 原写死 14pt 量出的“发布中…”比大字号下实际窄约三分之一，pill 会裁标题）。
         let font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16, weight: .bold)) // beary-lint: allow
-        func textWidth(_ text: String) -> CGFloat {
-            return ceil((text as NSString).size(withAttributes: [NSAttributedString.Key.font: font]).width)
-        }
-        let contentLeft = publishButton.contentEdgeInsets.left
-        let contentRight = publishButton.contentEdgeInsets.right
-        let titleRight = publishButton.titleEdgeInsets.right
-        let normalTitle = "保存"
-        let busyTitle = BearyRepeatedCopy.saving
-        let normalWidth = contentLeft + textWidth(normalTitle) + titleRight + contentRight
-        let busyWidth = contentLeft + Self.publishSpinnerTitleInset + textWidth(busyTitle) + titleRight + contentRight
-        publishWidthConstraint?.constant = max(normalWidth, busyWidth)
+        let textWidth = ceil(("保存" as NSString).size(withAttributes: [NSAttributedString.Key.font: font]).width)
+        publishWidthConstraint?.constant = publishButton.contentEdgeInsets.left + textWidth + publishButton.contentEdgeInsets.right
     }
 
-    /// 保存钮外观跟随启用态：启用橙色加粗、禁用灰色（纯文字无底）。
+    /// 保存胶囊外观跟随启用态：可保存＝橙玻璃着色＋onBrand 深墨字
+    /// （橙底前景口径与 primaryPill(.orange) 一致，深浅恒墨色保对比）；
+    /// 不可保存＝中性玻璃＋灰字，胶囊形态不变、不像裸灰字禁用态。
+    /// glassTint 同值赋值在 BearyGlassButton 内已短路，打字高频调用不重建玻璃。
     func refreshPublishAppearance() {
         if publishButton.isEnabled {
             publishButton.accessibilityTraits.remove(.notEnabled)
-            publishButton.setTitleColor(BearyColors.orange, for: .normal)
+            publishButton.glassTint = BearyColors.orange
+            publishButton.setTitleColor(BearyColors.onBrand, for: .normal)
+            publishButton.tintColor = BearyColors.onBrand
+            publishRingView.tintColor = BearyColors.onBrand
         } else {
             publishButton.accessibilityTraits.insert(.notEnabled)
+            publishButton.glassTint = BearyGlass.neutralTint
             publishButton.setTitleColor(BearyColors.gray, for: .normal)
+            publishButton.tintColor = BearyColors.gray
+            publishRingView.tintColor = BearyColors.gray
         }
-        publishButton.tintColor = publishButton.titleColor(for: .normal)
     }
 
     // 109：标题输入区见 buildHeadlineField（内容栈首项）；进页聚焦默认

@@ -419,24 +419,21 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 保存中态（E3-4）：标题改“保存中…”+ 左侧 spinner；
-    /// 非保存中时恢复纯文字「保存」。按钮本身在保存中保持禁用（防重发）。
+    /// 保存中态：玻璃胶囊内正中转圈、文字隐去，胶囊宽高与邻钮位置
+    /// 全不变（旧版标题改「保存中…」＋预留忙态宽，撑大视觉间距）；
+    /// 读屏标签切「保存中…」，按钮本身保持禁用防重发。
     func refreshPublishBusyState() {
         if isPublishing {
-            publishButton.setTitle(BearyRepeatedCopy.saving, for: .normal)
-            publishButton.setImage(nil, for: .normal)
-            publishButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: Self.publishSpinnerTitleInset, bottom: 0, right: 0)
+            publishButton.titleLabel?.alpha = 0
+            publishButton.accessibilityLabel = BearyRepeatedCopy.saving
+            publishRingView.isHidden = false
             publishRingView.startSpinning()
         } else {
-            publishButton.setTitle("保存", for: .normal)
-            publishButton.setImage(nil, for: .normal)
-            publishButton.titleEdgeInsets = .zero
+            publishButton.titleLabel?.alpha = 1
+            publishButton.accessibilityLabel = "保存"
             publishRingView.stopSpinning()
             publishRingView.isHidden = true
         }
-        // 标题/图标/边距三处每次变化都重算显式宽度（标题只在这里与 buildTopBar 改，
-        // 故此处是唯一需要跟进的运行时更新点；updatePublishState 每次都走这里）。
-        refreshPublishButtonWidth()
     }
 
     // MARK: - 内联图片（自定义心情图：自定义选择器里点选插进正文或标题、上传只进库；

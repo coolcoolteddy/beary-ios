@@ -894,11 +894,12 @@ extension BearyComposerViewController {
         draftStatusLabel.font = BearyDynamicType.captionFont()
         draftStatusLabel.adjustsFontForContentSizeCategory = true
         draftStatusLabel.textColor = BearyColors.blue
-        // 109：压缩阻力默认值仍 749（lvl1/失败长文案窄屏受压时先换行，见 P2-12）；
-        // lvl2 已保存态在 updateDraftStatusLabel 里拉到 required、走
-        // applyDraftStatusToolbarFit 的保全/只留对勾口径。
-        draftStatusLabel.numberOfLines = 0
-        draftStatusLabel.lineBreakMode = .byWordWrapping
+        // 单行不换行：旧版 numberOfLines=0 允许换行，工具行一挤就把
+        // 「已保存」挤成竖排三行（2026-12-13 Li 真机实测），且挤窄后
+        // intrinsicContentSize 跟着缩水、宽度适配误判装得下永不恢复。
+        // 放不下时走 applyDraftStatusToolbarFit 只留对勾/独立行，不竖排。
+        draftStatusLabel.numberOfLines = 1
+        draftStatusLabel.lineBreakMode = .byTruncatingTail
         draftStatusLabel.setContentCompressionResistancePriority(UILayoutPriority(749), for: .horizontal)
         // 草稿状态组：lvl2 时图标 + 文案 gap 5（网页 draft-status：15×15 对勾 + gap 5，蓝色继承）。
         draftStatusIcon.image = BearyIconImages.image(named: "icon_check", pointSize: 15)
@@ -1083,11 +1084,20 @@ extension BearyComposerViewController {
         return max(12, available / 7)
     }
 
+    /// 草稿状态文案实测宽：按当前字体量文字本身，不读
+    /// intrinsicContentSize——label 被挤窄过时 intrinsic 会缩水，
+    /// 宽度适配据此误判装得下、竖排/截断永不恢复（2026-12-13 实测）。
+    func draftStatusLabelTextWidth() -> CGFloat {
+        guard let text = draftStatusLabel.text, !text.isEmpty else { return 0 }
+        let font = draftStatusLabel.font ?? BearyDynamicType.captionFont()
+        return ceil((text as NSString).size(withAttributes: [NSAttributedString.Key.font: font]).width)
+    }
+
     /// D4：尾部草稿组当前实际占宽——隐藏时 0；只留对勾时 15；带文案时 15 + gap 5 + 文案宽。
     func draftStatusGroupWidth() -> CGFloat {
         guard !draftStatusGroup.isHidden else { return 0 }
         if draftStatusLabel.isHidden { return 15 }
-        return 15 + 5 + draftStatusLabel.intrinsicContentSize.width
+        return 15 + 5 + draftStatusLabelTextWidth()
     }
 
     /// U3：工具行间距与七钮横向热区联动。热区横向扩量 = 间距 / 2 时，
@@ -1161,7 +1171,7 @@ extension BearyComposerViewController {
             // 独立行只在文案放不下（窄屏）时补全文案，level 0 时另带重试钮。
             // 0/1 级图标隐藏（网页同款），尾部只剩文案宽；放不下时工具行只留空位。
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
-            let labelWidth = draftStatusLabel.intrinsicContentSize.width
+            let labelWidth = draftStatusLabelTextWidth()
             // 8 钮口径：8×24 图标＋7 段工具间距 20＋表情→圆环 8＋圆环组。
             let withoutLabel: CGFloat = 8 * 24 + 7 * 20 + 8 + charGroupWidth
             let labelFits = width >= withoutLabel + labelWidth
@@ -1177,7 +1187,7 @@ extension BearyComposerViewController {
         }
         // level 2：文案显隐与分流按最小间距 12 判定——12 下装得下文案就显文案、
         // 间距自适应收窄兜底；只留对勾在 12 下仍装不下时，草稿状态改走独立行。
-        let labelWidth = draftStatusLabel.intrinsicContentSize.width
+        let labelWidth = draftStatusLabelTextWidth()
         // 只留对勾态在最小间距下的定宽：8×24 图标 + 7 段工具间距 12 + 表情→圆环 8
         // + 圆环组 + 对勾 15；spacer 两侧自定义间距为 0、spacer 本身吸 slack，不进算式。
         let withoutLabel: CGFloat = 8 * 24 + 7 * 12 + 8 + charGroupWidth + 15

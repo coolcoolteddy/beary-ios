@@ -717,7 +717,7 @@ final class BearyProgressiveBlurView: UIView {
 /// 玻璃视图插在 index 0，位于 imageView/titleLabel 之下；backgroundColor 必须保持 clear，
 /// 否则实色底会盖住玻璃——转换点须同步把原实色底改 clear（边框/描边不动）。
 /// 范围（视觉清单第 12 项）：本类只允许用在栏内按钮（顶栏登录 pill、
-/// 编辑器顶栏发布钮，2026-12-10 Li 定改玻璃胶囊）与返回／关闭玻璃圆
+/// 编辑器顶栏保存玻璃胶囊＋草稿/日记本玻璃圆，2026-12-13 Li 定）与返回／关闭玻璃圆
 /// （2026-12-11 Li 定：全屏／子页左上箭头、整页任务页右上叉，走
 /// navCircle 工厂）；其余页内按钮一律不用本类（不用系统材质），
 /// 不要再把它推广到全 App 按钮。
@@ -727,12 +727,20 @@ final class BearyGlassButton: BearyHit44Button {
 
     /// 玻璃 tint：默认中性 bg 52%；顶栏登录 pill 置 BearyColors.ink（2026-11-04 黑白灰，橙玻璃已删）。
     var glassTint: UIColor? = BearyGlass.neutralTint {
-        didSet { rebuildGlass() }
+        didSet {
+            // 同值不重建：保存胶囊外观随打字高频刷新（启用态没变时
+            // 反复赋值），重建玻璃视图纯浪费且可能闪一帧。
+            guard oldValue != glassTint else { return }
+            rebuildGlass()
+        }
     }
 
-    /// interactive 按压形变（返回／关闭玻璃圆用；登录 pill／发布钮保持 false）。
+    /// interactive 按压形变（返回／关闭玻璃圆、编辑器保存胶囊用；登录 pill 保持 false）。
     var glassInteractive = false {
-        didSet { rebuildGlass() }
+        didSet {
+            guard oldValue != glassInteractive else { return }
+            rebuildGlass()
+        }
     }
 
     /// 返回／关闭玻璃圆工厂：系统默认 regular 玻璃、无 tint、interactive
