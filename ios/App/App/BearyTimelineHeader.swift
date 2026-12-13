@@ -382,7 +382,7 @@ extension BearyTimelineViewController {
         calendarCard.onToggleView = { [weak self] in
             self?.toggleCalendarView()
         }
-        // 横滑切周/切月、年月长按/方向键步进：步长由 VC 按模式换算。
+        // 横滑切周/切月：步长由 VC 按模式换算。
         calendarCard.onStepCalendar = { [weak self] delta in
             self?.stepCalendar(delta: delta)
         }
@@ -390,11 +390,9 @@ extension BearyTimelineViewController {
         calendarCard.onPreviewStepDays = { [weak self] delta in
             self?.calendarDaysPreviewingStep(delta: delta)
         }
-        calendarCard.onStepYear = { [weak self] delta in
-            self?.stepCalendarYear(delta: delta)
-        }
-        calendarCard.onStepMonth = { [weak self] delta in
-            self?.stepCalendarMonth(delta: delta)
+        // 点年月标题出选择日期弹窗（长按拖动改年月已去掉）。
+        calendarCard.onTapTitleDate = { [weak self] in
+            self?.presentCalendarDatePicker()
         }
         calendarCard.onGoToday = { [weak self] in
             self?.goToToday()

@@ -325,34 +325,15 @@ final class BearyCalendarDayButton: UIButton {
     }
 }
 
-/// 年月标题里的数字把手（时间线改版 v14）：年份数字与月份数字各一个，
-/// 点按聚焦（橙字）后按上下方向键调整（上 +1、下 -1）。长按拖动的
-/// 手势由卡片挂在 label 上，不在本类里。
-final class BearyCalendarTitleNumberLabel: UILabel {
-    var onStep: ((Int) -> Void)?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        // 读屏：年月把手是可调元素，上下滑动增减（与长按拖动同向：
-        // 下 +1、上 -1 的拖动口径在读屏侧对应 increment +1）。
-        isAccessibilityElement = true
-        accessibilityTraits = .adjustable
+/// 年月标题栈：视觉字高小于 44，热区与读屏框上下扩到 44（不动布局，
+/// 与旧数字把手 point(inside:) 同口径）；横向不扩，免得抢展开钮。
+private final class BearyCalendarTitleStackView: UIStackView {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let minHitHeight: CGFloat = 44
+        let verticalInset = min(0, (bounds.height - minHitHeight) / 2)
+        return bounds.insetBy(dx: 0, dy: verticalInset).contains(point)
     }
 
-    required init?(coder: NSCoder) {
-        return nil
-    }
-
-    override func accessibilityIncrement() {
-        onStep?(1)
-    }
-
-    override func accessibilityDecrement() {
-        onStep?(-1)
-    }
-
-    /// 读屏焦点框扩到 44pt 高（与下方 point(inside:) 热区同口径，
-    /// 只动无障碍框、不动视觉与布局）。
     override var accessibilityFrame: CGRect {
         get {
             let frame = super.accessibilityFrame
@@ -362,33 +343,6 @@ final class BearyCalendarTitleNumberLabel: UILabel {
         }
         set { super.accessibilityFrame = newValue }
     }
-
-    /// 热区扩到至少 44pt 高（视觉不动）：数字字高远小于 44，上下各补
-    /// 到 44；横向只各扩 BearySpace.xs，避免抢相邻后缀字与另一把手的
-    /// 点按（标题栈间距仅 2pt，横向扩多了两把手热区会重叠误触）。
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let minHitHeight: CGFloat = 44
-        let verticalInset = min(0, (bounds.height - minHitHeight) / 2)
-        return bounds.insetBy(dx: -BearySpace.xs, dy: verticalInset).contains(point)
-    }
-    /// 聚焦/亮起态：橙字；平时墨字。长按 0.4 秒亮起与点按聚焦共用本态。
-    var isTitleFocused: Bool = false {
-        didSet {
-            textColor = isTitleFocused ? BearyColors.deepOrangeText : BearyColors.ink
-        }
-    }
-
-    override var canBecomeFirstResponder: Bool { true }
-
-    override var keyCommands: [UIKeyCommand]? {
-        [
-            UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(stepUp)),
-            UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(stepDown)),
-        ]
-    }
-
-    @objc private func stepUp() { onStep?(1) }
-    @objc private func stepDown() { onStep?(-1) }
 }
 
 // MARK: - 日历卡（网页 .cal-card：边框 1 line、圆角 14、padding 16、底色 bg（与页面背景同色））
@@ -404,16 +358,16 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     /// 周/月内前后步进（左滑 +1、右滑 -1；周模式 ±7 天、月模式 ±1 月，VC 内换算）。
     var onStepCalendar: ((Int) -> Void)?
     var onGoToday: (() -> Void)?
-    /// 年月数字把手步进（VC 内换算：年 ±1 年、月 ±1 月跨年）。
-    var onStepYear: ((Int) -> Void)?
-    var onStepMonth: ((Int) -> Void)?
+    /// 点年月标题出选择日期弹窗（2026-12-13 Li 定：长按拖动改年月去掉，
+    /// 改点标题选日期；弹窗与落点由 VC 处理）。
+    var onTapTitleDate: (() -> Void)?
     /// R15-L1：日历失败重试入口（卡内行，见 setLoadFailed）。旧口径在统计行
     /// 与顶部悬浮条各放一处，本支收掉两处、只留卡内一处。
     var onRetry: (() -> Void)?
 
-    private let yearNumberLabel = BearyCalendarTitleNumberLabel()
-    private let monthNumberLabel = BearyCalendarTitleNumberLabel()
-    private let titleTextStack = UIStackView()
+    private let yearNumberLabel = UILabel()
+    private let monthNumberLabel = UILabel()
+    private let titleTextStack = BearyCalendarTitleStackView()
     private let titleRow = UIStackView()
     /// 本月篇数统计（2026-12-12 收紧：并入年月标题行右侧，不再单独占一行）。
     let statsLabel = UILabel()
@@ -436,9 +390,6 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private let calendarDragThreshold: CGFloat = 28
     /// 快速甩动的速度门（600pt/s）：横滑同向甩动即切页。
     private let calendarDragFlickVelocity: CGFloat = 600
-    /// 年月长按拖动的锚点 y（手势起始触点）与已消耗量（30pt 一步，步进后扣掉）。
-    private var titleDragAnchorY: CGFloat = 0
-    private var titleDragConsumedY: CGFloat = 0
     private let gridStack = UIStackView()
     /// 跟手横滑视口（clipsToBounds）：包 gridStack 与 incomingGridStack，
     /// 横滑时两栈只动 transform（新旧两月同时可见、像翻页）；视口替
@@ -493,14 +444,12 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         yearNumberLabel.font = BearyDynamicType.cardTitleFont()
         yearNumberLabel.adjustsFontForContentSizeCategory = true
         yearNumberLabel.textColor = BearyColors.ink
-        yearNumberLabel.isUserInteractionEnabled = true
-        yearNumberLabel.accessibilityHint = NSLocalizedString("timeline.handle.adjust_hint", comment: "")
+        yearNumberLabel.isAccessibilityElement = false
         monthNumberLabel.translatesAutoresizingMaskIntoConstraints = false
         monthNumberLabel.font = BearyDynamicType.cardTitleFont()
         monthNumberLabel.adjustsFontForContentSizeCategory = true
         monthNumberLabel.textColor = BearyColors.ink
-        monthNumberLabel.isUserInteractionEnabled = true
-        monthNumberLabel.accessibilityHint = NSLocalizedString("timeline.handle.adjust_hint", comment: "")
+        monthNumberLabel.isAccessibilityElement = false
         let yearSuffixLabel = UILabel()
         yearSuffixLabel.translatesAutoresizingMaskIntoConstraints = false
         yearSuffixLabel.font = BearyDynamicType.cardTitleFont()
@@ -524,24 +473,15 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         titleTextStack.addArrangedSubview(yearSuffixLabel)
         titleTextStack.addArrangedSubview(monthNumberLabel)
         titleTextStack.addArrangedSubview(monthSuffixLabel)
-        // 年月把手手势：点按聚焦（方向键调整）、长按 0.4 秒亮起后上下拖动
-        // （30pt 一步）；点按须等长按失败，免得一次长按拖动又聚焦。
-        let yearTap = UITapGestureRecognizer(target: self, action: #selector(didTapYearNumber))
-        let yearLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleYearLongPress(_:)))
-        yearLongPress.minimumPressDuration = 0.4
-        yearLongPress.allowableMovement = .greatestFiniteMagnitude
-        yearTap.require(toFail: yearLongPress)
-        yearNumberLabel.addGestureRecognizer(yearTap)
-        yearNumberLabel.addGestureRecognizer(yearLongPress)
-        yearNumberLabel.onStep = { [weak self] delta in self?.onStepYear?(delta) }
-        let monthTap = UITapGestureRecognizer(target: self, action: #selector(didTapMonthNumber))
-        let monthLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleMonthLongPress(_:)))
-        monthLongPress.minimumPressDuration = 0.4
-        monthLongPress.allowableMovement = .greatestFiniteMagnitude
-        monthTap.require(toFail: monthLongPress)
-        monthNumberLabel.addGestureRecognizer(monthTap)
-        monthNumberLabel.addGestureRecognizer(monthLongPress)
-        monthNumberLabel.onStep = { [weak self] delta in self?.onStepMonth?(delta) }
+        // 点年月标题出选择日期弹窗（2026-12-13 Li 定）：整块标题一个点按
+        // 入口（数字与后缀字都算），长按拖动改年月已去掉。读屏合并成一个
+        // 按钮元素（年月文案在 setYearMonth 写），子 label 不单独朗读。
+        // 热区由标题栈 point(inside:) 上下扩到 44，横向不扩免得抢展开钮。
+        titleTextStack.isUserInteractionEnabled = true
+        titleTextStack.isAccessibilityElement = true
+        titleTextStack.accessibilityTraits = .button
+        titleTextStack.accessibilityHint = NSLocalizedString("timeline.date_picker.hint", comment: "")
+        titleTextStack.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(didTapTitleDate)))
 
         // “回到今天”小药丸：surface2 底、圆角 14、高 28，默认隐藏；
         // 显隐只由 VC 的 setTodayButtonVisible 控制（选中日非今天时浮现）。
@@ -706,7 +646,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private var titleChangedSinceSet = false
 
     /// 年月标题常驻（周/月视图同一块日历，标题只写年月）：年份与月份
-    /// 数字分开设值（各是独立的长按把手），值不变时不重复赋值。
+    /// 数字分开设值，值不变时不重复赋值；读屏名随标题年月走。
     func setYearMonth(year: Int, month: Int) {
         let yearText = "\(year)"
         let monthText = "\(month)"
@@ -716,12 +656,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         }
         yearNumberLabel.text = yearText
         monthNumberLabel.text = monthText
-        yearNumberLabel.accessibilityLabel = String(format: NSLocalizedString("timeline.handle.year_accessibility", comment: ""), year)
-        monthNumberLabel.accessibilityLabel = String(format: NSLocalizedString("timeline.handle.month_accessibility", comment: ""), month)
-        // adjustable 元素靠 value 播报当前值：增减后标题重设值时同步，
-        // 读屏滑动调整后能听到新年月。
-        yearNumberLabel.accessibilityValue = yearText
-        monthNumberLabel.accessibilityValue = monthText
+        titleTextStack.accessibilityLabel = String(format: NSLocalizedString("timeline.date_picker.title_format", comment: ""), year, month)
         titleChangedSinceSet = true
     }
 
@@ -894,7 +829,6 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func didTapToggle() {
-        resignYearMonthFocus()
         onToggleView?()
     }
 
@@ -955,7 +889,6 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     /// 横向锁定时进入跟手：方向由首个横向位移定（左滑 +1 下一周/月、
     /// 右滑 -1 上一周/月）；减动效时不做跟手，松手按阈值离散提交。
     private func beginHorizontalDrag(translationX: CGFloat) {
-        resignYearMonthFocus()
         let direction = translationX < 0 ? 1 : -1
         horizontalDragDirection = direction
         if UIAccessibility.isReduceMotionEnabled {
@@ -1090,7 +1023,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: - UIGestureRecognizerDelegate（日历拖拽）
 
-    /// 拖拽开始守卫：标题行（年月把手）已有自己的长按拖动手势，不从这里开始。
+    /// 拖拽开始守卫：标题行有点按入口（选日期/展开），横滑不从这里开始。
     /// 只认横向为主的拖动（切周/切月不依赖表位置，横向拖动也不滚动列表）；
     /// 纵向为主的拖动属于列表滚动，不从这里开始（展开/收起已走按钮）。
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -1107,67 +1040,9 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         return gestureRecognizer === calendarPan
     }
 
-    /// 年月数字点按聚焦：成为第一响应者（方向键可用）并亮起；
-    /// 另一数字聚焦时先收回。切日/切视图/翻页时收回（见 didTapDay 与横滑提交）。
-    @objc private func didTapYearNumber() {
-        focusYearMonthLabel(yearNumberLabel)
-    }
-
-    @objc private func didTapMonthNumber() {
-        focusYearMonthLabel(monthNumberLabel)
-    }
-
-    private func focusYearMonthLabel(_ label: BearyCalendarTitleNumberLabel) {
-        for other in [yearNumberLabel, monthNumberLabel] where other !== label {
-            other.isTitleFocused = false
-            other.resignFirstResponder()
-        }
-        label.isTitleFocused = true
-        _ = label.becomeFirstResponder()
-    }
-
-    /// 收回年月聚焦（切日/切视图/翻页时调，不改标题值）。
-    func resignYearMonthFocus() {
-        for label in [yearNumberLabel, monthNumberLabel] {
-            label.isTitleFocused = false
-            label.resignFirstResponder()
-        }
-    }
-
-    /// 年月长按拖动（0.4 秒亮起后上下拖，30pt 一步）：下拖 +1、上拖 -1；
-    /// 年只换年、月只换月（拖过 12 月自动跨年由 VC 的 shiftedMonth 处理）。
-    @objc private func handleYearLongPress(_ gesture: UILongPressGestureRecognizer) {
-        handleTitleLongPress(gesture, isYear: true)
-    }
-
-    @objc private func handleMonthLongPress(_ gesture: UILongPressGestureRecognizer) {
-        handleTitleLongPress(gesture, isYear: false)
-    }
-
-    private func handleTitleLongPress(_ gesture: UILongPressGestureRecognizer, isYear: Bool) {
-        let label = isYear ? yearNumberLabel : monthNumberLabel
-        switch gesture.state {
-        case .began:
-            label.isTitleFocused = true
-            titleDragAnchorY = gesture.location(in: label).y
-            titleDragConsumedY = 0
-        case .changed:
-            let deltaY = gesture.location(in: label).y - titleDragAnchorY - titleDragConsumedY
-            let steps = Int(deltaY / 30)
-            guard steps != 0 else { return }
-            titleDragConsumedY += CGFloat(steps) * 30
-            if isYear {
-                onStepYear?(steps)
-            } else {
-                onStepMonth?(steps)
-            }
-        case .ended, .cancelled, .failed:
-            label.isTitleFocused = false
-            titleDragAnchorY = 0
-            titleDragConsumedY = 0
-        default:
-            break
-        }
+    /// 点年月标题：出选择日期弹窗（VC 呈现并处理落点）。
+    @objc private func didTapTitleDate() {
+        onTapTitleDate?()
     }
 
     @objc private func didTapDay(_ sender: BearyCalendarDayButton) {
@@ -1175,7 +1050,6 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         // 5-22 第二道守卫：跨月占位格即使上层 isEnabled 漏算仍不可点，
         // 此处直接返回，不进 selectDay。
         guard !day.isOffMonth else { return }
-        resignYearMonthFocus()
         onSelectDay?(day)
     }
 }
