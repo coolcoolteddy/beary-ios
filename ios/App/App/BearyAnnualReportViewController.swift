@@ -2172,6 +2172,9 @@ private extension BearyAnnualReportViewController {
         let page = UIView()
         page.backgroundColor = .clear
         page.clipsToBounds = true
+        // 页一造好就挂进 scrollView：建页期间页内多处锚 view.safeAreaLayoutGuide
+        // 激活约束，页游离时两端无共同祖先、打开年度报告即崩（140 实证）。
+        scrollView.addSubview(page)
         let grain = PaperGrainView()
         grain.translatesAutoresizingMaskIntoConstraints = false
         page.addSubview(grain)
@@ -3014,14 +3017,14 @@ private extension BearyAnnualReportViewController {
             note1 = noteLabel(String(format: NSLocalizedString("annual_report.streak_note1_avg_only", comment: ""), data.averageDaysPerEntry))
         }
         note1.textAlignment = .center
-        NSLayoutConstraint.activate([note1.widthAnchor.constraint(equalTo: column.widthAnchor)])
         column.addArrangedSubview(note1)
+        NSLayoutConstraint.activate([note1.widthAnchor.constraint(equalTo: column.widthAnchor)])
         column.setCustomSpacing(14, after: fireWrap)
         if let most = data.mostWrittenDay {
             let note2 = noteLabel(String(format: NSLocalizedString("annual_report.streak_note2", comment: ""), monthDayString(for: most.date, timeZone: BearyBeijingDay.calendar.timeZone), most.count))
             note2.textAlignment = .center
-            NSLayoutConstraint.activate([note2.widthAnchor.constraint(equalTo: column.widthAnchor)])
             column.addArrangedSubview(note2)
+            NSLayoutConstraint.activate([note2.widthAnchor.constraint(equalTo: column.widthAnchor)])
             column.setCustomSpacing(6, after: note1)
         }
         let cheer = cornerEmote(on: page, key: "cheer", right: 28, bottom: 84, size: AnnualReportMetrics.emoteLargeSize)
@@ -3129,8 +3132,8 @@ private extension BearyAnnualReportViewController {
         column.addArrangedSubview(nightNum)
         column.setCustomSpacing(14, after: column.arrangedSubviews[2])
         let note = noteLabel(String(format: NSLocalizedString("annual_report.night_note", comment: ""), monthDayString(for: lateNight.date, timeZone: lateNight.entry.diaryTimeZone), lateNight.lateDays), color: AnnualReportPalette.bandSub)
-        NSLayoutConstraint.activate([note.widthAnchor.constraint(equalTo: column.widthAnchor)])
         column.addArrangedSubview(note)
+        NSLayoutConstraint.activate([note.widthAnchor.constraint(equalTo: column.widthAnchor)])
         column.setCustomSpacing(14, after: nightNum)
         let sleepy = cornerEmote(on: page, key: "sleepy", right: 28, bottom: 52, dark: true, size: AnnualReportMetrics.emoteLargeSize)
         return BuiltPage(view: page, emotes: [(sleepy, 0)], countUps: [], animateIn: nil)
@@ -3733,11 +3736,11 @@ private extension BearyAnnualReportViewController {
             line.translatesAutoresizingMaskIntoConstraints = false
             line.backgroundColor = index % 2 == 0 ? AnnualReportPalette.divider : AnnualReportPalette.track
             line.layer.cornerRadius = AnnualReportMetrics.msLineRadius
+            cardStack.addArrangedSubview(line)
             NSLayoutConstraint.activate([
                 line.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.msLineHeight),
                 line.widthAnchor.constraint(equalTo: cardStack.widthAnchor, multiplier: fraction),
             ])
-            cardStack.addArrangedSubview(line)
             cardStack.setCustomSpacing(previousGap, after: previous)
             previous = line
             previousGap = AnnualReportMetrics.msLineGap
@@ -4429,8 +4432,8 @@ private extension BearyAnnualReportViewController {
             .foregroundColor: AnnualReportPalette.ink,
             .paragraphStyle: finalStyle,
         ])
-        NSLayoutConstraint.activate([finalLine.widthAnchor.constraint(equalTo: column.widthAnchor)])
         column.addArrangedSubview(finalLine)
+        NSLayoutConstraint.activate([finalLine.widthAnchor.constraint(equalTo: column.widthAnchor)])
         column.setCustomSpacing(28, after: data.writtenFestivals.isEmpty ? bear : column.arrangedSubviews[column.arrangedSubviews.count - 2])
         let shareButton = makeCapsuleButton(
             title: String(format: NSLocalizedString("annual_report.share_button", comment: ""), data.year),
