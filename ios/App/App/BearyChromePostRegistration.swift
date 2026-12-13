@@ -199,9 +199,18 @@ extension BearyChromeViewController {
     /// 合集／日常笺中间层 2026-12-13 已去掉）。卡片菜单接线与旧合集页
     /// push 时同款：编辑／删除走时间线同款容器流程，置顶／归档成功后
     /// 刷新时间线；本内卡片进详情不记返回锚点（source nil）。
-    func presentDiaryBook(filter: BearyDiaryBookFilter) {
+    func presentDiaryBook(filter: BearyDiaryBookFilter, flight: BearyBookCoverFlight? = nil) {
         let page = BearyDiaryBookEntriesViewController(filter: filter)
-        let (nav, collectionsEdgeDismiss) = presentFullscreenNav(root: page, from: topmostViewController()) { edgeDismiss, nav in
+        // 封面飞入：目标位填本内页封面；减动效时 present 不走动画器，
+        // 载荷在此收尾解冻抽屉，降级纯视差/淡入。
+        var coverFlight = flight
+        if UIAccessibility.isReduceMotionEnabled {
+            coverFlight?.onFinished?()
+            coverFlight = nil
+        } else if coverFlight != nil {
+            coverFlight?.targetView = page.coverFlightTargetView
+        }
+        let (nav, collectionsEdgeDismiss) = presentFullscreenNav(root: page, from: topmostViewController(), coverFlight: coverFlight) { edgeDismiss, nav in
             edgeDismiss.shouldAllowInteractiveDismiss = { [weak nav] in
                 nav?.viewControllers.count == 1
             }

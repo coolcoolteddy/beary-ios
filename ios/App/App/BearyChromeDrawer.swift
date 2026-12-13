@@ -150,7 +150,7 @@ extension BearyChromeViewController {
             self?.applyChromeContentTransforms()
         }
         drawer.onOpenTrash = { [weak self] in self?.presentTrash() }
-        drawer.onOpenBook = { [weak self] filter in self?.presentDiaryBook(filter: filter) }
+        drawer.onOpenBook = { [weak self] filter, flight in self?.presentDiaryBook(filter: filter, flight: flight) }
         drawer.onSwitchBook = { [weak self, weak drawer] bookId in
             guard let self = self else { return }
             self.ensureTimelineVC().setBookScope(bookId)

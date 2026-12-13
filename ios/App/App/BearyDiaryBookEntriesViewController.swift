@@ -7,7 +7,21 @@ import UIKit
 // （容器接线）；详情返回不做滚动锚点恢复——列表本身不重拉，原位不动。
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
+/// 本内页封面位度量（裸数值收这里；纵横比与抽屉封面格同口径 4:3 高）。
+private enum BearyDiaryBookEntriesMetrics {
+    static let coverWidth: CGFloat = 56
+    static let coverAspectRatio: CGFloat = 4.0 / 3.0
+    static let spineWidth: CGFloat = 6
+    static let spineAlpha: CGFloat = 0.14
+    static let spineLineWidth: CGFloat = 1
+    static let spineLineAlpha: CGFloat = 0.25
+    static let collapsedHeight: CGFloat = 0
+}
+
 final class BearyDiaryBookEntriesViewController: UIViewController {
+
+    /// 封面飞入落点（抽屉点本共享转场；仅 .book 时可见）。
+    var coverFlightTargetView: UIView { headerCoverView }
 
     /// 行点按／图片／九宫格／引用卡进详情（容器接线）。
     var onOpenEntry: ((Entry) -> Void)?
@@ -41,6 +55,11 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         })
     }()
 
+    private let headerView = UIView()
+    private let headerCoverView = BearyDiaryBookCoverView()
+    private let headerNameLabel = UILabel()
+    private let headerCountLabel = UILabel()
+    private var headerCollapsedConstraint: NSLayoutConstraint?
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let stateLabel = UILabel()
     private var batchSelect: BearyBatchSelectController?
@@ -73,6 +92,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         title = Self.title(for: filter)
         view.backgroundColor = BearyColors.bg
         buildTopBar()
+        buildHeader()
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.dataSource = self
         tableView.delegate = self
@@ -95,7 +115,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         let colCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
         colCapConstraint = colCap
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
+            tableView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -155,6 +175,75 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         }
     }
 
+    /// 封面位行（仅某一本时显示：封面＋本名＋篇数，抽屉封面飞入落点；
+    /// 全部/未分类无封面，整行收起高度 0，列表位置与原来一致）。
+    private func buildHeader() {
+        headerView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(headerView)
+        headerNameLabel.font = BearyDynamicType.smallBodyFont()
+        headerNameLabel.adjustsFontForContentSizeCategory = true
+        headerNameLabel.textColor = BearyColors.ink
+        headerNameLabel.numberOfLines = 1
+        headerNameLabel.lineBreakMode = .byTruncatingTail
+        headerNameLabel.translatesAutoresizingMaskIntoConstraints = false
+        headerCountLabel.font = BearyDynamicType.captionFont()
+        headerCountLabel.adjustsFontForContentSizeCategory = true
+        headerCountLabel.textColor = BearyColors.gray
+        headerCountLabel.translatesAutoresizingMaskIntoConstraints = false
+        // 顶栏标题已读本名，封面行不重复进读屏焦点。
+        headerCoverView.isAccessibilityElement = false
+        headerNameLabel.isAccessibilityElement = false
+        headerCountLabel.isAccessibilityElement = false
+        let spine = UIView()
+        spine.backgroundColor = BearyColors.alpha(BearyColors.ink, BearyDiaryBookEntriesMetrics.spineAlpha)
+        spine.translatesAutoresizingMaskIntoConstraints = false
+        let spineLine = UIView()
+        spineLine.backgroundColor = BearyColors.alpha(BearyColors.bg, BearyDiaryBookEntriesMetrics.spineLineAlpha)
+        spineLine.translatesAutoresizingMaskIntoConstraints = false
+        headerCoverView.addSubview(spine)
+        headerCoverView.addSubview(spineLine)
+        headerView.addSubview(headerCoverView)
+        headerView.addSubview(headerNameLabel)
+        headerView.addSubview(headerCountLabel)
+        let collapsed = headerView.heightAnchor.constraint(equalToConstant: BearyDiaryBookEntriesMetrics.collapsedHeight)
+        headerCollapsedConstraint = collapsed
+        let coverBottom = headerCoverView.bottomAnchor.constraint(equalTo: headerView.bottomAnchor, constant: -BearySpace.sm)
+        coverBottom.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            headerView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
+            headerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            headerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            headerCoverView.topAnchor.constraint(equalTo: headerView.topAnchor, constant: BearySpace.sm),
+            headerCoverView.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: BearySpace.lg),
+            headerCoverView.widthAnchor.constraint(equalToConstant: BearyDiaryBookEntriesMetrics.coverWidth),
+            headerCoverView.heightAnchor.constraint(equalTo: headerCoverView.widthAnchor, multiplier: BearyDiaryBookEntriesMetrics.coverAspectRatio),
+            coverBottom,
+            spine.topAnchor.constraint(equalTo: headerCoverView.topAnchor),
+            spine.bottomAnchor.constraint(equalTo: headerCoverView.bottomAnchor),
+            spine.leadingAnchor.constraint(equalTo: headerCoverView.leadingAnchor),
+            spine.widthAnchor.constraint(equalToConstant: BearyDiaryBookEntriesMetrics.spineWidth),
+            spineLine.topAnchor.constraint(equalTo: headerCoverView.topAnchor),
+            spineLine.bottomAnchor.constraint(equalTo: headerCoverView.bottomAnchor),
+            spineLine.leadingAnchor.constraint(equalTo: spine.trailingAnchor),
+            spineLine.widthAnchor.constraint(equalToConstant: BearyDiaryBookEntriesMetrics.spineLineWidth),
+            headerNameLabel.topAnchor.constraint(equalTo: headerCoverView.topAnchor),
+            headerNameLabel.leadingAnchor.constraint(equalTo: headerCoverView.trailingAnchor, constant: BearySpace.md),
+            headerNameLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerView.trailingAnchor, constant: -BearySpace.lg),
+            headerCountLabel.topAnchor.constraint(equalTo: headerNameLabel.bottomAnchor, constant: BearySpace.xs),
+            headerCountLabel.leadingAnchor.constraint(equalTo: headerNameLabel.leadingAnchor),
+            headerCountLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerView.trailingAnchor, constant: -BearySpace.lg),
+        ])
+        if case .book(let book) = filter {
+            headerNameLabel.text = book.name
+            headerCoverView.configure(book: book, accountId: SessionManager.shared.currentUser?.id ?? -1)
+            headerView.isHidden = false
+            collapsed.isActive = false
+        } else {
+            headerView.isHidden = true
+            collapsed.isActive = true
+        }
+    }
+
     private func buildTopBar() {
         view.addSubview(topBarView)
         NSLayoutConstraint.activate([
@@ -191,6 +280,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
                 return assignments[id] == book.id
             })
         }
+        headerCountLabel.text = String(format: NSLocalizedString("books.count", comment: ""), entries.count)
         refreshEmptyState()
         tableView.reloadData()
     }

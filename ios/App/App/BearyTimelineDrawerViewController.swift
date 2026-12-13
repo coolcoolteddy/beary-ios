@@ -90,7 +90,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 本文件只定义回调，不做页面跳转）。
     var onOpenTrash: (() -> Void)?
     /// 日记本点按（宿主接线：打开本内日记页；与 onOpenTrash 同口径）。
-    var onOpenBook: ((BearyDiaryBookFilter) -> Void)?
+    /// 第二参为封面飞入载荷（冻结横排后截的快照；全部格/截不到为 nil，
+    /// 宿主降级纯视差）。
+    var onOpenBook: ((BearyDiaryBookFilter, BearyBookCoverFlight?) -> Void)?
 
     /// 标签单选（宿主接线：关抽屉回时间线筛选；nil 为全部／取消筛选）。
     var onSelectTagFilter: ((String?) -> Void)?
@@ -151,6 +153,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
     private let titleLabel = UILabel()
     private let bodyView = UIView()
     private let scrollView = UIScrollView()
+    /// 日记本横排滚动（makeBooksSection 重建时更新；点本冻结防封面漂移）。
+    private weak var booksScrollView: UIScrollView?
     private let contentStack = UIStackView()
     private var accountId = -1
     private var books: [BearyDiaryBook] = []
@@ -349,6 +353,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         section.spacing = BearySpace.md
         section.addArrangedSubview(makeSectionHeader(NSLocalizedString("books.title", comment: "")))
         let booksScroll = UIScrollView()
+        booksScrollView = booksScroll
         booksScroll.showsHorizontalScrollIndicator = false
         booksScroll.translatesAutoresizingMaskIntoConstraints = false
         let row = UIStackView()
@@ -505,7 +510,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     @objc private func allBooksCellTapped() {
         switchCurrentBook(to: nil)
-        onOpenBook?(.all)
+        onOpenBook?(.all, nil)
     }
 
     /// 切换当前日记本：标签范围随之重算，已选标签重置回「全部」
@@ -561,8 +566,46 @@ final class BearyTimelineDrawerViewController: UIViewController {
     @objc private func bookCellTapped(_ sender: BearyHit44Button) {
         guard sender.tag < books.count else { return }
         let book = books[sender.tag]
+        let flight = captureCoverFlight(from: sender)
         switchCurrentBook(to: book.id)
-        onOpenBook?(.book(book))
+        onOpenBook?(.book(book), flight)
+    }
+
+    /// 封面飞入捕获：先冻结横排＋纵滚（停惯性、防漂移）与抽屉交互，
+    /// 再截封面快照（含书脊子视图）并记 window 源帧。面板静止无
+    /// transform，冻结后源帧不再变；景深层被快照定格，落地切回
+    /// 本内页 live 封面。截不到返回 nil 并立即解冻（降级纯视差）。
+    /// 解冻走载荷 onFinished（转场完成/减动效降级时宿主保证调用）。
+    private func captureCoverFlight(from button: BearyHit44Button) -> BearyBookCoverFlight? {
+        guard !UIAccessibility.isReduceMotionEnabled,
+              let coverView = button.subviews.first(where: { $0 is BearyDiaryBookCoverView }) else { return nil }
+        freezeScrolling(true)
+        view.isUserInteractionEnabled = false
+        view.layoutIfNeeded()
+        guard let snapshot = coverView.snapshotView(afterScreenUpdates: false) else {
+            freezeScrolling(false)
+            view.isUserInteractionEnabled = true
+            return nil
+        }
+        let sourceFrame = coverView.convert(coverView.bounds, to: nil)
+        return BearyBookCoverFlight(snapshot: snapshot, sourceFrameInWindow: sourceFrame, sourceView: coverView, targetView: nil) { [weak self, weak coverView] in
+            coverView?.alpha = 1
+            self?.freezeScrolling(false)
+            self?.view.isUserInteractionEnabled = true
+        }
+    }
+
+    /// 冻结/解冻抽屉两层滚动：关 pan 手势停减速惯性，isScrollEnabled
+    /// 锁 offset；解冻恢复。幂等。
+    private func freezeScrolling(_ frozen: Bool) {
+        for scroll in [scrollView, booksScrollView].compactMap({ $0 }) {
+            if frozen {
+                scroll.panGestureRecognizer.isEnabled = false
+                scroll.panGestureRecognizer.isEnabled = true
+                scroll.setContentOffset(scroll.contentOffset, animated: false)
+            }
+            scroll.isScrollEnabled = !frozen
+        }
     }
 
     @objc private func bookCellLongPressed(_ sender: UILongPressGestureRecognizer) {
