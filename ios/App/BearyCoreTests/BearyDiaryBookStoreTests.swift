@@ -12,6 +12,8 @@ import XCTest
 
 final class BearyDiaryBookStoreTests: XCTestCase {
     private let testAccountId = 987654321
+    private let lifeName = NSLocalizedString("books.default.life", comment: "")
+    private let workName = NSLocalizedString("books.default.work", comment: "")
 
     override func setUp() {
         super.setUp()
@@ -195,5 +197,61 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(loaded.customCoverColorHex, "#112233")
         XCTAssertEqual(loaded.customCoverImageFileName, fileName)
         XCTAssertEqual(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName), data)
+    }
+
+    // MARK: - 默认两本身份与存量重复清理（2026-12-13 八本事故）
+
+    /// 播种用固定 id 且幂等：重复调不添本；标记清掉重播也不添（固定 id 在位）。
+    func testEnsureDefaultBooksSeededUsesFixedIdsAndIsIdempotent() {
+        XCTAssertTrue(BearyDiaryBookStore.ensureDefaultBooksSeeded(accountId: testAccountId, lifeName: lifeName, workName: workName))
+        var books = BearyDiaryBookStore.loadBooks(accountId: testAccountId)
+        XCTAssertEqual(books.count, 2)
+        XCTAssertEqual(Set(books.map { $0.id }),
+                       [BearyDiaryBookStore.defaultLifeBookId, BearyDiaryBookStore.defaultWorkBookId])
+        XCTAssertTrue(BearyDiaryBookStore.ensureDefaultBooksSeeded(accountId: testAccountId, lifeName: lifeName, workName: workName))
+        XCTAssertEqual(BearyDiaryBookStore.loadBooks(accountId: testAccountId).count, 2)
+        // 模拟新桶标记丢失（重装／跨桶）：固定 id 已在位仍不重复播种。
+        var state = BearyDiaryBookStore.loadState(accountId: testAccountId)
+        state.defaultsSeeded = false
+        XCTAssertTrue(BearyDiaryBookStore.saveState(accountId: testAccountId, state: state))
+        XCTAssertTrue(BearyDiaryBookStore.ensureDefaultBooksSeeded(accountId: testAccountId, lifeName: lifeName, workName: workName))
+        books = BearyDiaryBookStore.loadBooks(accountId: testAccountId)
+        XCTAssertEqual(books.count, 2)
+    }
+
+    /// 存量随机 id 同名重复本合并：只留一本，指派改指保留本不丢；
+    /// 已播种桶（defaultsSeeded=true）同样清理。
+    func testDeduplicateDefaultBooksMergesAssignments() throws {
+        let first = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: lifeName, coverTheme: "china"))
+        let second = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: lifeName, coverTheme: "japan"))
+        let third = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: lifeName, coverTheme: "korea"))
+        _ = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: workName, coverTheme: "usa"))
+        XCTAssertTrue(BearyDiaryBookStore.assign(accountId: testAccountId, entryId: "e1", bookId: second.id))
+        XCTAssertTrue(BearyDiaryBookStore.assign(accountId: testAccountId, entryId: "e2", bookId: third.id))
+        XCTAssertTrue(BearyDiaryBookStore.assign(accountId: testAccountId, entryId: "e3", bookId: third.id))
+        var state = BearyDiaryBookStore.loadState(accountId: testAccountId)
+        state.defaultsSeeded = true
+        XCTAssertTrue(BearyDiaryBookStore.saveState(accountId: testAccountId, state: state))
+
+        XCTAssertTrue(BearyDiaryBookStore.ensureDefaultBooksSeeded(accountId: testAccountId, lifeName: lifeName, workName: workName))
+        let books = BearyDiaryBookStore.loadBooks(accountId: testAccountId)
+        XCTAssertEqual(books.filter { $0.name == lifeName }.count, 1)
+        XCTAssertEqual(books.filter { $0.name == workName }.count, 1)
+        // 指派篇数最多的 third 为保留本，三篇归属全在它名下。
+        XCTAssertEqual(books.first(where: { $0.name == lifeName })?.id, third.id)
+        XCTAssertEqual(BearyDiaryBookStore.bookId(forEntryId: "e1", accountId: testAccountId), third.id)
+        XCTAssertEqual(BearyDiaryBookStore.bookId(forEntryId: "e2", accountId: testAccountId), third.id)
+        XCTAssertEqual(BearyDiaryBookStore.bookId(forEntryId: "e3", accountId: testAccountId), third.id)
+        XCTAssertFalse(books.contains(where: { $0.id == first.id || $0.id == second.id }))
+        // 再跑一次幂等，不再删本。
+        XCTAssertTrue(BearyDiaryBookStore.ensureDefaultBooksSeeded(accountId: testAccountId, lifeName: lifeName, workName: workName))
+        XCTAssertEqual(BearyDiaryBookStore.loadBooks(accountId: testAccountId).count, 2)
+    }
+
+    /// 同步拉到固定 id 默认本即置播种标记，本机不再补播另一本同名。
+    func testApplySyncedDefaultBookMarksSeeded() {
+        let remote = BearyDiaryBook(id: BearyDiaryBookStore.defaultLifeBookId, name: lifeName, coverTheme: "china", createdAt: 1000)
+        XCTAssertTrue(BearyDiaryBookStore.applySyncedBooks(bookUpserts: [remote], deletedBookIds: [], assignmentChanges: [], forAccount: testAccountId))
+        XCTAssertTrue(BearyDiaryBookStore.loadState(accountId: testAccountId).defaultsSeeded)
     }
 }
