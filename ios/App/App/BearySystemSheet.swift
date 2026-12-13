@@ -269,11 +269,22 @@ enum BearySystemSheet {
 
     private final class FloatingShadowHandler {
         private weak var sheet: UIViewController?
+        private weak var containerView: UIView?
         private let shadowView = UIView()
+        /// 系统 sheet 自带底板（material 复合层）的同款悬浮 mask：
+        /// root view 的 mask 只裁内容层，底板填满整个 sheet frame，
+        /// 左右下留边 8pt 处露出底板系统色、与面板 surface3 不一致
+        /// （2026-12-13 Li 真机：深色两侧一圈浅灰带）。给底板加同一
+        /// 轮廓 mask，留边才真透明露出压暗背景；不用 clear（颜色在
+        /// 内层 material，外层清色无效）、不用 hidden（抓手可能在
+        /// 底板子树里）。抓手在顶部中央、落在裁切轮廓内，不受影响。
+        private let backgroundMask = CAShapeLayer()
+        private weak var maskedBackground: UIView?
         private var observations: [NSKeyValueObservation] = []
 
         init(sheet: UIViewController, containerView: UIView) {
             self.sheet = sheet
+            self.containerView = containerView
             // 背板本身透明、只出 shadowPath 的阴影：实色底会把卡片
             // 圆角外的方角填上 surface3，悬浮轮廓就没了。
             shadowView.backgroundColor = .clear
@@ -301,11 +312,57 @@ enum BearySystemSheet {
             shadowView.layer.shadowPath = BearySheetChrome.floatingCardPath(
                 cardRect: CGRect(origin: .zero, size: cardRect.size)
             ).cgPath
+            maskSystemBackground(sheetView: sheetView, cardRect: cardRect)
+        }
+
+        /// 找 container 里系统 sheet 的背景底板并裁到悬浮轮廓。
+        /// 识别：presented 宿主（sheet view 向上走到 container 直接
+        /// 子层）之前的同级视图里，尺寸与宿主近似（容差 2pt）、
+        /// 非自加 shadowView 的那个；类名含 Background 优先，类名
+        /// 只作辅助防系统改名。全屏 dimming 尺寸对不上自然排除。
+        /// 每次 update 重扫：detent 动画／系统重设圆角可能换底板
+        /// 或清 mask，KVO 跟随 frame 变化时一并重设。
+        private func maskSystemBackground(sheetView: UIView, cardRect: CGRect) {
+            guard let containerView = containerView else { return }
+            var host = sheetView
+            while let superview = host.superview, superview !== containerView {
+                host = superview
+            }
+            guard host.superview === containerView,
+                  let hostIndex = containerView.subviews.firstIndex(of: host) else { return }
+            let candidates = containerView.subviews[..<hostIndex].filter { candidate in
+                candidate !== shadowView
+                    && abs(candidate.frame.width - host.frame.width) <= 2 // beary-lint: allow（底板尺寸识别容差）
+                    && abs(candidate.frame.height - host.frame.height) <= 2 // beary-lint: allow（底板尺寸识别容差）
+            }
+            guard let background = candidates.first(where: {
+                String(describing: type(of: $0)).contains("Background")
+            }) ?? candidates.first else { return }
+            if maskedBackground !== background {
+                if let old = maskedBackground, old.layer.mask === backgroundMask {
+                    old.layer.mask = nil
+                }
+                maskedBackground = background
+            }
+            // 卡片框换算到 container 坐标，再落到底板自身坐标系。
+            let cardInContainer = sheetView.convert(cardRect, to: containerView)
+            let cardInBackground = cardInContainer.offsetBy(
+                dx: -background.frame.minX, dy: -background.frame.minY
+            )
+            backgroundMask.frame = background.bounds
+            backgroundMask.path = BearySheetChrome.floatingCardPath(cardRect: cardInBackground).cgPath
+            if background.layer.mask !== backgroundMask {
+                background.layer.mask = backgroundMask
+            }
         }
 
         func remove() {
             observations.forEach { $0.invalidate() }
             observations = []
+            if let maskedBackground = maskedBackground, maskedBackground.layer.mask === backgroundMask {
+                maskedBackground.layer.mask = nil
+            }
+            maskedBackground = nil
             shadowView.removeFromSuperview()
         }
     }
