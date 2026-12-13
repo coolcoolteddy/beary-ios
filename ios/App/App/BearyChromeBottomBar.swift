@@ -19,19 +19,28 @@ extension BearyChromeViewController {
     /// 调 setImage，内部重排不会再把段图标画到覆盖层之上。
 
     func setupBottomFillOverlays() {
-        guard let seg = bottomSegmented else { return }
+        guard let seg = bottomSegmented, let host = seg.superview else { return }
         for index in 0..<2 {
             let pair = tabOutlineIcons[index]
             seg.setImage(segmentIcon(named: pair.0, officialFallback: pair.1), forSegmentAt: index)
         }
         for index in 0..<2 {
             let overlay = UIImageView(image: segmentIcon(named: tabFilledIcons[index], officialFallback: tabFilledIcons[index]))
-            // 填色跟主题：浅色黑、深色白（BearyColors.ink 为动态色，换主题自动跟）。
-            overlay.tintColor = BearyColors.ink
+            // 填色与选中描边同色同浓度：浅色黑、深色纯白（系统选中描边深色为
+            // 255，ink 深色 0.96 会差一档）；不改全局 ink，只对齐底栏填色。
+            overlay.tintColor = UIColor { trait in
+                trait.userInterfaceStyle == .dark ? .white : .black
+            }
             overlay.isUserInteractionEnabled = false
             overlay.isAccessibilityElement = false
             overlay.translatesAutoresizingMaskIntoConstraints = false
-            seg.addSubview(overlay)
+            // 填色层挂分段器同级、排在它之后，不进分段器内部：系统选中 pill
+            // 是内部 backdrop 层，挂内部时 bringSubviewToFront 压不过它，深色
+            // bg 52% pill 盖在白填色上把填色压淡一半（Li 2026-12-13 真机：
+            // 深色两图标填色与外框不一样、较淡；浅色黑填色被黑 12% pill 盖
+            // 住仍是黑，故只深色显形）。同级后整层在 pill 之上合成；显隐／
+            // 位移由 syncBottomFillOverlaysWithSegmented 镜像分段器状态。
+            host.addSubview(overlay)
             NSLayoutConstraint.activate([
                 overlay.widthAnchor.constraint(equalToConstant: 24),
                 overlay.heightAnchor.constraint(equalToConstant: 24),
@@ -92,12 +101,17 @@ extension BearyChromeViewController {
             overlay.layer.mask?.frame = overlay.convert(visible, from: seg)
         }
         CATransaction.commit()
-        // 填色提回最上层：分段器内部视图（段图标＋系统玻璃 pill）会在布局／切段时
-        // 被系统重新排到自加子视图之上；
-        // 不提回，填色覆盖层会被选中格底色（深色 bg 52%）盖住、白 0.96 被压暗一半
-        // （Li 实测：深色房子填色内约 125 vs 描边 255）。
+    }
+
+    /// 填色层与分段器同级（见 setupBottomFillOverlays），分段器的 alpha／
+    /// transform 不再自动带上填色层：栏显隐、抽屉跟移改分段器后调这里镜像
+    /// （transform 恒为纯平移，镜像即同位移；动画块内调用则同拍动画）。
+    /// 层序由 bringChromeToFront 排（分段器之后、提亮层之前），这里不重排。
+    func syncBottomFillOverlaysWithSegmented() {
+        guard let seg = bottomSegmented else { return }
         for overlay in bottomFillOverlays {
-            seg.bringSubviewToFront(overlay)
+            overlay.alpha = seg.alpha
+            overlay.transform = seg.transform
         }
     }
 

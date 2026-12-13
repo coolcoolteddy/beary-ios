@@ -478,8 +478,10 @@ final class BearyChromeViewController: UIViewController {
     var capsuleAnimTo: Int = 0
     var capsuleAnimStart: CFTimeInterval = 0
     var capsuleDisplayLink: CADisplayLink?
-    /// 底栏两段填色覆盖层（index = 段号）：填色版图标，24×24，挂在分段器名下、
-    /// 盖在各段描边图标正上方（随栏同显隐、同位移，不拦截触摸）；
+    /// 底栏两段填色覆盖层（index = 段号）：填色版图标，24×24，与分段器同级
+    /// 挂在栏宿主、盖在各段描边图标正上方（随栏同显隐、同位移靠镜像同步，
+    /// 不拦截触摸；不进分段器内部，免被系统选中 pill 压淡，见
+    /// setupBottomFillOverlays）；
     /// 每层挂一个矩形遮罩，遮罩框 = 滑块矩形与该段图标框的交集，随滑块实时更新。
     /// 遮罩只裁横向：滑块高约 62pt、图标高 24pt，滑块纵向全盖图标，图标带内滑块
     /// 边缘近乎竖直（实测图标带内左缘 x 420→423、右缘 697→699，变化 <1pt）。

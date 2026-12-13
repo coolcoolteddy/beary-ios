@@ -293,6 +293,7 @@ extension BearyChromeViewController {
         bottomSegmented = seg
         setupBottomFillOverlays()
         seg.alpha = 0
+        syncBottomFillOverlaysWithSegmented()
         seg.isUserInteractionEnabled = false
         NSLayoutConstraint.activate([
             seg.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -504,6 +505,9 @@ extension BearyChromeViewController {
         if let bottomPad = bottomFadePad { view.bringSubviewToFront(bottomPad) }
         if let blur = bottomBlurView { view.bringSubviewToFront(blur) }
         if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
+        // 填色层与分段器同级、恒排在分段器之后（压系统选中 pill，见
+        // setupBottomFillOverlays），提亮层之前。
+        for overlay in bottomFillOverlays { view.bringSubviewToFront(overlay) }
         if let fab = composeFabButton { view.bringSubviewToFront(fab) }
         // 深色提亮层恒在内容最前（盖页＋栏＋FAB 统一提亮、无接缝；不挡触摸）。
         if let lighten = drawerHomeLightenView { view.bringSubviewToFront(lighten) }
@@ -683,6 +687,7 @@ extension BearyChromeViewController {
                 seg.alpha = visible ? 1 : 0
                 seg.accessibilityElementsHidden = !visible
                 seg.transform = self.chromeBottomBarTransform()
+                self.syncBottomFillOverlaysWithSegmented()
             }
             self.bottomBlurView?.alpha = visible ? 1 : 0
             self.bottomBlurView?.transform = self.chromeBottomBaseTransform()
