@@ -124,6 +124,11 @@ final class BearyHeatmapView: UIView {
         addSubview(gridScrollView)
         gridArea.translatesAutoresizingMaskIntoConstraints = false
         gridScrollView.addSubview(gridArea)
+        // 图例按内容宽靠右：不设优先级时标题 trailing 链会把图例 stack
+        // 拉宽、内部列被 fill 拉开（「少」与圆点散开、「多」被角裁掉）。
+        legendStack.setContentHuggingPriority(.required, for: .horizontal)
+        legendStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         addSubview(legendStack)
 
         // 月份名（每列首日换月时一个，最多 7 个，位置在 layoutSubviews 里按列算）。
@@ -203,7 +208,12 @@ final class BearyHeatmapView: UIView {
         moreLabel.text = "多"
         legendStack.addArrangedSubview(moreLabel)
 
-        let gridHeight = gridArea.heightAnchor.constraint(equalToConstant: 0)
+        // 点阵高是定值（月份行＋间距＋7 行圆点）：初始就给满，不等
+        // layoutSubviews 才撑开，首帧卡高即定。
+        let gridHeight = gridArea.heightAnchor.constraint(
+            equalToConstant: Self.monthRowHeight + Self.monthGridGap
+                + CGFloat(Self.daysPerWeek) * Self.cellSize
+                + CGFloat(Self.daysPerWeek - 1) * Self.gap)
         gridAreaHeightConstraint = gridHeight
         let gridWidth = gridArea.widthAnchor.constraint(equalToConstant: 0)
         gridAreaWidthConstraint = gridWidth
@@ -217,6 +227,10 @@ final class BearyHeatmapView: UIView {
             gridScrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
             gridArea.topAnchor.constraint(equalTo: gridScrollView.topAnchor),
             gridArea.leadingAnchor.constraint(equalTo: gridScrollView.leadingAnchor),
+            // 滚动区 frame 高＝点阵高：gridArea 在滚动内容里，它的高度
+            // 只决定内容高，不系到 scrollView 上卡高就塌到只剩标题行、
+            // 格子整块被裁（横滑改造时 gridArea.bottom 与卡脱钩所致）。
+            gridScrollView.heightAnchor.constraint(equalTo: gridArea.heightAnchor),
             gridHeight,
             gridWidth,
             legendStack.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
