@@ -341,8 +341,8 @@ extension BearyProfileAssetsSyncTests {
     }
 
     func testCommentUnionAndTombstoneAlwaysWinsBothOrders() {
-        let live = comment("c1", content: "body", imageHash: "img1")
-        let tombstone = comment("c1", content: "", deleted: true)
+        let live = comment("c1", "b_1", "body", imageHash: "img1")
+        let tombstone = comment("c1", "b_1", "", deleted: true)
         let other = comment("c2", "b_2", "yo", createdAt: 20)
         let local = BearyProfileAssetsSet(avatar: .empty, emojis: [], comments: [live])
         let remote = BearyProfileAssetsSet(avatar: .empty, emojis: [], comments: [tombstone, other])
@@ -358,7 +358,7 @@ extension BearyProfileAssetsSyncTests {
         // 带正文的单边墓碑（旧版本／对端）合并后也剥离。
         let dirty = BearyProfileAssetsSet(
             avatar: .empty, emojis: [],
-            comments: [comment("c9", content: "deleted-body", imageHash: "img9", deleted: true)])
+            comments: [comment("c9", "b_1", "deleted-body", imageHash: "img9", deleted: true)])
         let cleaned = BearyProfileAssetsSet.merge(local: .empty, remote: dirty)
         XCTAssertEqual(cleaned.comments.first?.content, "")
         XCTAssertNil(cleaned.comments.first?.imageHash)
@@ -371,7 +371,7 @@ extension BearyProfileAssetsSyncTests {
                        comment("c1", imageHash: "img1", createdAt: 10),
                        comment("c3", "b_2", createdAt: 5),
                        comment("c4", imageHash: "img1", createdAt: 30),
-                       comment("c5", content: "", imageHash: "img2", createdAt: 40, deleted: true)])
+                       comment("c5", "b_1", "", imageHash: "img2", createdAt: 40, deleted: true)])
         XCTAssertEqual(set.liveComments(entryId: "b_1").map { $0.uuid }, ["c1", "c2", "c4"])
         XCTAssertEqual(set.liveCommentImageHashes, ["img1"])
         XCTAssertEqual(Set(set.referencedHashes), Set(["img1"]))
@@ -473,7 +473,7 @@ extension BearyProfileAssetsSyncTests {
     func testFilteringCommentsExcludingDeviceOnlyEntries() {
         let set = BearyProfileAssetsSet(
             avatar: .empty, emojis: [],
-            comments: [comment("c1", "b_1"), comment("c2", "b_2"), comment("c3", "b_2", content: "", deleted: true)])
+            comments: [comment("c1", "b_1"), comment("c2", "b_2"), comment("c3", "b_2", "", deleted: true)])
         let filtered = BearyProfileAssetsStore.filteringComments(set, excludingEntryIds: ["b_2"])
         XCTAssertEqual(filtered.comments.map { $0.uuid }, ["c1"])
         // 本地仍保留全集（过滤只作用于外发集）。
