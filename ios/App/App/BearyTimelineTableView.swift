@@ -5,6 +5,11 @@ import UIKit
 // MARK: - UITableViewDataSource / UITableViewDelegate
 
 extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegate, UITableViewDataSourcePrefetching {
+    /// 图片排版切档：重载各行，configure 按新档排版图片区（行高自动重算）。
+    @objc func handleImageLayoutChanged() {
+        tableView.reloadData()
+    }
+
     func numberOfSections(in tableView: UITableView) -> Int {
         return currentSections().count
     }
@@ -12,9 +17,6 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         let sections = currentSections()
         guard section < sections.count else { return 0 }
-        // 2026-12-01 改版：当日面板首行是写一笔行（分组标题正下方），
-        // 选中日为空时它代替「这天没有日记」占位行；游客态隐藏时无此行。
-        if isDayPanelSection(section, in: sections) { return sections[section].entries.count + composerRowCount }
         return sections[section].entries.count
     }
 
@@ -65,9 +67,6 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     }
 
     func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
-        // 写一笔行：估算 84pt（输入框 48 + 上下各 12 + 间距），自动行高随后按实际纠正。
-        // 2026-12-06 起发布钮与输入框同行、不另占一行，估算不变。
-        if isComposerRow(indexPath) { return 84 }
         // 固定 estimatedRowHeight 180 与真实行高（纯文字约 170、有图 400+）差近
         // 200pt，滚动中 contentSize 不断修正会漂移；按模型逐行估算。
         let sections = currentSections()
@@ -106,12 +105,6 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        // 2026-12-01 改版：写一笔行——当日面板第 0 行（分组标题正下方）；
-        // 选中日为空时它代替「这天没有日记」占位行（占位行已删），
-        // 有日记时它在标题下方、日记条目上方。
-        if isComposerRow(indexPath) {
-            return composerHostCell
-        }
         let sections = currentSections()
         guard indexPath.section < sections.count,
               let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
@@ -261,8 +254,6 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     }
 
     func tableView(_ tableView: UITableView, didUnhighlightRowAt indexPath: IndexPath) {
-        // 写一笔行不参与按压动效。
-        guard !isComposerRow(indexPath) else { return }
         guard let cell = tableView.cellForRow(at: indexPath) else { return }
         BearyIconMotion.rowPressUp(on: cell.contentView)
     }

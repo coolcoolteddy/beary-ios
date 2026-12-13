@@ -648,7 +648,6 @@ extension BearyTimelineViewController {
             dayEntriesKey = dayKey
             dayState = .loaded
             cacheDayEntries(key: dayKey, entries: dayEntries)
-            updateInlineComposerDay()
         }
         tableView.reloadData()
         hasShownTimelineRows = true
@@ -1096,24 +1095,22 @@ extension BearyTimelineViewController {
     }
 
     /// 同步完成自动刷新：只认当前账号（游客为哨兵 -1）的广播，日记腿
-    /// 失败时盘上无新数据跳过。正在写一笔或滚动中先挂起，失焦/停稳
-    /// 后由 consumePendingSyncRefreshIfNeeded 消费，不打扰编辑与滚动。
+    /// 失败时盘上无新数据跳过。正在滚动中先挂起，停稳
+    /// 后由 consumePendingSyncRefreshIfNeeded 消费，不打扰滚动。
     @objc func handleSyncDidComplete(_ note: Notification) {
         let effectiveAccountId = SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
         guard note.userInfo?["accountId"] as? Int == effectiveAccountId,
               note.userInfo?["diaryFailed"] as? Bool != true else { return }
-        if inlineComposerFocused || tableView.isDragging || tableView.isDecelerating {
+        if tableView.isDragging || tableView.isDecelerating {
             pendingSyncRefresh = true
             return
         }
         refreshTimelineFromLocalAfterSync(accountId: effectiveAccountId)
     }
 
-    /// 消费挂起的同步刷新（写一笔失焦、滚动停稳时调）：仍在编辑或
-    /// 滚动中则继续挂起；账号已变则丢弃（切号自有重拉路）。
+    /// 消费挂起的同步刷新（滚动停稳时调）：仍在    /// 滚动中则继续挂起；账号已变则丢弃（切号自有重拉路）。
     func consumePendingSyncRefreshIfNeeded() {
         guard pendingSyncRefresh,
-              !inlineComposerFocused,
               !tableView.isDragging,
               !tableView.isDecelerating else { return }
         pendingSyncRefresh = false
@@ -1138,7 +1135,7 @@ extension BearyTimelineViewController {
                 guard let strongSelf = self else { return }
                 let effectiveAccountId = SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
                 guard effectiveAccountId == accountId else { return }
-                if strongSelf.inlineComposerFocused || strongSelf.tableView.isDragging || strongSelf.tableView.isDecelerating {
+                if strongSelf.tableView.isDragging || strongSelf.tableView.isDecelerating {
                     strongSelf.pendingSyncRefresh = true
                     return
                 }

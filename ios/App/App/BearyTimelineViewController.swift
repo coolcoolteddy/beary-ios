@@ -238,7 +238,7 @@ class BearyTimelineViewController: UIViewController {
     var selectedDayKey: String? { didSet { cachedSections = nil } }
     /// 标签筛选（2026-12-13 整理负一屏 v8）：nil 为全部；非 nil 时时间线
     /// 只展示带该标签的本机可见日记（暗格／上锁口径与抽屉篇数一致），
-    /// 日历与写一笔收起，顶部出筛选条。只影响展示，不删数据。
+    /// 日历收起，顶部出筛选条。只影响展示，不删数据。
     var selectedTagFilter: String? { didSet { cachedSections = nil } }
     /// 当前日记本 id（标签附属当前本，2026-12-13 Li 定）：标签筛选只在
     /// 本内取篇，同名标签在不同本互不影响；nil 为全部范围（含未归本）。
@@ -566,39 +566,13 @@ class BearyTimelineViewController: UIViewController {
     /// 评估见 refreshWelcomeBackCard）；点卡片进那篇，× 关掉。
     var welcomeBackCardView: BearyWelcomeBackCardView?
     var welcomeBackEntry: Entry?
-    /// 写一笔速写器（v14 改版）：写选中那天的日记；2026-12-01 改版后
-    /// 不再挂在表头，改为当日面板第 0 行（分组标题正下方）。
-    let inlineComposer = BearyInlineComposerView()
-    /// 写一笔速写器是否聚焦（键盘处理与写一笔行高度重算用）。
-    var inlineComposerFocused = false
-    /// 同步完成时正在编辑/滚动：挂起自动刷新，停稳/失焦后消费一次。
+    /// 同步完成时正在滚动：挂起自动刷新，停稳后消费一次。
     var pendingSyncRefresh = false
-    /// 写一笔行显隐（2026-12-01 Li 定：游客态隐藏写日记入口）：
-    /// 与 updateInlineComposerVisibility 同步；行号换算一律走本组 helper。
-    var composerRowVisible = true
     /// 置顶区分区标识：dayKey 哨兵（"__pinned__"），不与任何真实日期键
     /// "YYYY-MM-DD" 重叠。置顶区不另起 struct、不改 DaySection，沿现有分区
     /// 结构走；当日面板改按 dayKey 认（== selectedDayKey），不再按 section 0
     /// 认——置顶区在最前面时会把面板顶到第 1 组。
     static let pinnedSectionDayKey = "__pinned__"
-    /// 写一笔行宿主 cell：单例（不走 dequeue）——速写器是唯一实例，
-    /// 若随 cell 复用反复移出/挂回，聚焦时移出 superview 会丢第一响应；
-    /// 固定宿主后 reloadData 只复用同一 cell，输入态不受表重载影响。
-    lazy var composerHostCell: UITableViewCell = {
-        let cell = UITableViewCell(style: .default, reuseIdentifier: "BearyComposerCell")
-        cell.selectionStyle = .none
-        cell.backgroundColor = .clear
-        cell.contentView.backgroundColor = .clear
-        inlineComposer.translatesAutoresizingMaskIntoConstraints = false
-        cell.contentView.addSubview(inlineComposer)
-        NSLayoutConstraint.activate([
-            inlineComposer.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: BearySpace.sm),
-            inlineComposer.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 16),
-            inlineComposer.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -16),
-            inlineComposer.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -BearySpace.sm),
-        ])
-        return cell
-    }()
     var lastHeaderWidth: CGFloat = 0
 
     // MARK: - 生命周期
@@ -633,8 +607,6 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
         // 发布后补拉待办变迁（第三批体验检查第 1 项）：选中日有待办入队/落盘时刷新当日面板（表头“同步中”）。
         NotificationCenter.default.addObserver(self, selector: #selector(handlePendingRefetchChanged(_:)), name: .bearyPendingRefetchDidChange, object: nil)
-        // 账号变化时重算写一笔速写器显隐（2026-12-01 Li 定：游客态隐藏写日记入口）。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
         // 图片排版切档时重刷各行（设置里改完当场生效，含老日记）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleImageLayoutChanged), name: BearyImageLayout.didChangeNotification, object: nil)
         // 留灯·回来卡片：发布新日记落盘后重评估（写了新日记卡即消失）。
@@ -643,10 +615,6 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleSyncDidComplete(_:)), name: .bearySyncDidComplete, object: nil)
         // G15 toast 已委托 B 批统一 BearyToast（见 showTimelineToast），
         // 此处不再建常驻 toast 容器。
-        // v14 改版：写一笔键盘处理——聚焦时底部内边距顶起键盘高、把速写器
-        // 滚入可见区；收起时恢复（时间线此前无任何键盘监听）。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         // 第 2 项 A 调用点 1/2（初次进入）：置守卫挂起；2026-11-04 不跳日口径：
         // 选中日（今天）无日记时不再跳最近有篇日，只清挂起、走正常空态；
         // 标志不放在 reloadTimeline 内，以免空态重试等其他 reloadTimeline
@@ -678,7 +646,6 @@ class BearyTimelineViewController: UIViewController {
                 selectedDayKey = BearyBeijingDay.dayKey(year: today.year, month: today.month, day: today.day)
             }
             renderCalendar()
-            updateInlineComposerDay()
             fetchCalendarMonthsForCurrentView()
         }
         // 顶栏透度批：安全区变化时按已存栏态重算（容器 viewDidLayoutSubviews 也会重发，双重 no-op）。
@@ -713,8 +680,6 @@ class BearyTimelineViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // 游客态隐藏写一笔速写器（2026-12-01 Li 定）：回页时按当前登录态重算。
-        updateInlineComposerVisibility()
         // 留灯·回来卡片：回页时重评估（已展示过的同一篇留着不动，不闪藏）。
         refreshWelcomeBackCard()
         // 回到本页时栏恢复可见（不带动画，避免进页先闪一下栏）。

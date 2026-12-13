@@ -46,7 +46,7 @@ extension BearyTimelineViewController {
         // 标签筛选态（2026-12-13 v8）：从本机全量可见日记取带该标签的篇
         // 按日分组——不只过滤已加载分页（稀有标签会漏旧篇），篇数与抽屉
         // 标签行同口径（visibleLocalEntries：暗格／上锁不进）。置顶／
-        // 当日面板／写一笔在筛选态不出现，只留日期分区。
+        // 当日面板在筛选态不出现，只留日期分区。
         if let tag = selectedTagFilter {
             let accountId = SessionManager.shared.currentUser?.id ?? -1
             // 标签附属当前本：只在本内取篇，同名标签在不同本互不影响；
@@ -109,8 +109,7 @@ extension BearyTimelineViewController {
         // 去重、首现胜出——分区序即置顶区 → 当日面板 → 日期分区，置顶篇
         // 只在置顶区出现，原位副本摘掉；模型里同 id 双副本（首屏／当日
         // 面板／日缓存多源拼装）也只留第一份。无 id 的篇不参与去重
-        // （身份不明，宁可保留不误删）。摘空的日期组整个去掉（当日面板
-        // 恒留位，写一笔行住在里面）。
+        // （身份不明，宁可保留不误删）。摘空的日期组整个去掉（当日面板恒留位，空日只剩分组标题）。
         var seenEntryIds: Set<String> = []
         for index in sections.indices {
             sections[index].entries = sections[index].entries.filter { entry in

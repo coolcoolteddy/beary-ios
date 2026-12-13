@@ -1513,80 +1513,9 @@ final class BearyGetDedupCacheTests: XCTestCase {
     }
 }
 
-// ===== 写一笔旧任务重试：清新文字＋重复发布（在途门与清框判定）=====
-
-final class BearyInlineComposerPublishGateTests: XCTestCase {
-
-    private func fingerprint(text: String = "旧文字",
-                               images: [String] = [],
-                               tags: [String] = [],
-                               quoteId: String? = nil,
-                               locationKey: String? = nil) -> BearyInlineComposerPublishGate.Fingerprint {
-        BearyInlineComposerPublishGate.Fingerprint(
-            text: text, imageLocalFiles: images, tags: tags,
-            quoteId: quoteId, locationKey: locationKey)
-    }
-
-    /// 场景一：失败后改了新文字，旧任务重试成功——不清框，新字保留。
-    func testChangedTextAfterFailureKeepsComposerOnRetrySuccess() {
-        XCTAssertFalse(BearyInlineComposerPublishGate.shouldClearComposer(
-            current: fingerprint(text: "改过的新文字"),
-            published: fingerprint(text: "旧文字")))
-    }
-
-    /// 场景四：改回原样（首尾空白差异不算改）——指纹一致，照常清框。
-    func testEditedBackToOriginalClearsComposer() {
-        XCTAssertTrue(BearyInlineComposerPublishGate.shouldClearComposer(
-            current: fingerprint(text: "  旧文字\n"),
-            published: fingerprint(text: "旧文字")))
-    }
-
-    /// 图／标签／引用／位置任一改动同样不清框。
-    func testChangedAttachmentsKeepComposer() {
-        let published = fingerprint()
-        XCTAssertFalse(BearyInlineComposerPublishGate.shouldClearComposer(
-            current: fingerprint(images: ["a.jpg"]), published: published))
-        XCTAssertFalse(BearyInlineComposerPublishGate.shouldClearComposer(
-            current: fingerprint(tags: ["日常"]), published: published))
-        XCTAssertFalse(BearyInlineComposerPublishGate.shouldClearComposer(
-            current: fingerprint(quoteId: "b_1"), published: published))
-        XCTAssertFalse(BearyInlineComposerPublishGate.shouldClearComposer(
-            current: fingerprint(locationKey: "宁波"), published: published))
-    }
-
-    /// 场景二：重试起跑置在途（发布钮被拦）；场景三：重试再失败
-    /// 摘标记后可再操作；同一 token 重复 begin 不叠计数。
-    func testRetryInFlightBlocksAndFailureReleases() {
-        var gate = BearyInlineComposerPublishGate()
-        let token = UUID()
-        XCTAssertFalse(gate.isPublishing)
-        gate.begin(token)
-        gate.begin(token)
-        XCTAssertTrue(gate.isPublishing)
-        gate.end(token)
-        XCTAssertFalse(gate.isPublishing)
-    }
-
-    /// 终态只摘自己那枚：旧任务终态不误清另一在途任务的标记，
-    /// 未知 token 的 end 无操作。
-    func testEndOnlyReleasesOwnToken() {
-        var gate = BearyInlineComposerPublishGate()
-        let oldToken = UUID()
-        let newToken = UUID()
-        gate.begin(oldToken)
-        gate.begin(newToken)
-        gate.end(oldToken)
-        XCTAssertTrue(gate.isPublishing)
-        gate.end(UUID())
-        XCTAssertTrue(gate.isPublishing)
-        gate.end(newToken)
-        XCTAssertFalse(gate.isPublishing)
-    }
-}
-
 /// 片1 游客发布去登录门：策略层单测（快照归一／编辑器门／
 /// 本地分流／条目字段／server key 删除与取字节／预上传门／
-/// 写盘失败不假成功／写一笔 clientReq 复用）。发布中心与
+/// 写盘失败不假成功）。发布中心与
 /// 编辑器不在测试 target 内，判定全收在纯策略类型里测。
 final class BearyGuestPublishPolicyTests: XCTestCase {
 
@@ -1694,22 +1623,4 @@ final class BearyGuestPublishPolicyTests: XCTestCase {
         XCTAssertFalse(BearyGuestPublishPolicy.shouldMarkEditPendingSync(deviceOnly: false, guestLocalEdit: true))
     }
 
-    func testInlineClientReqReusedAfterFailureForSameContent() {
-        var gate = BearyInlineComposerPublishGate()
-        var made = 0
-        let make: () -> String = { made += 1; return "req-\(made)" }
-        let fingerprint = BearyInlineComposerPublishGate.Fingerprint(
-            text: "写一笔", imageLocalFiles: [], tags: [], quoteId: nil, locationKey: nil)
-        let first = gate.clientReq(for: fingerprint, make: make)
-        // 失败后原样重发：复用同一键，不生成新键。
-        XCTAssertEqual(gate.clientReq(for: fingerprint, make: make), first)
-        XCTAssertEqual(made, 1)
-        // 改过内容是新篇：换新键。
-        let changed = BearyInlineComposerPublishGate.Fingerprint(
-            text: "改过的写一笔", imageLocalFiles: [], tags: [], quoteId: nil, locationKey: nil)
-        XCTAssertNotEqual(gate.clientReq(for: changed, make: make), first)
-        // 成功清框后同内容再发是新一篇：换新键。
-        gate.clearPendingClientReq()
-        XCTAssertNotEqual(gate.clientReq(for: changed, make: make), "req-2")
-    }
 }
