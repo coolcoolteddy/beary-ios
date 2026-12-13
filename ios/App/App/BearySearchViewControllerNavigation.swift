@@ -37,14 +37,23 @@ extension BearySearchViewController {
             onEdgeSwipeUnderlyingVisibility?(true)
         case .changed:
             guard edgeSwipeActive else { return }
-            let tx = max(0, pan.translation(in: view).x)
+            // 位移量在不动的 superview 坐标系里：量在被拖动的 view 自身
+            // 坐标系只有手指位移一半（与 BearyEdgeDismiss 同款教训），
+            // 阈值实际要拖双倍宽度才够。
+            let tx = max(0, pan.translation(in: view.superview ?? view).x)
             view.transform = CGAffineTransform(translationX: tx, y: 0)
         case .ended:
             guard edgeSwipeActive else { return }
             edgeSwipeActive = false
-            let tx = max(0, pan.translation(in: view).x)
-            let velocityX = pan.velocity(in: view).x
-            if tx > width * 0.35 || velocityX > 800 {
+            let referenceView = view.superview ?? view
+            let tx = max(0, pan.translation(in: referenceView).x)
+            let velocityX = pan.velocity(in: referenceView).x
+            // 与全屏 modal 同口径（2026-12-13 Li 定根据甩速判断）：慢拖过
+            // 约三成、或轻甩够快且已拖出一小段即返回；向左甩回取消。
+            let committed = velocityX < -500
+                ? false
+                : (tx > width * 0.3 || (velocityX > 500 && tx > width * 0.05))
+            if committed {
                 // 完成：先把视图滑出屏外（与容器 0.26s 交叉淡入同速），同步
                 // 走 onBack 原路切首页；切页回调里视图会被隐藏，动画结束
                 // 后把 transform 复位，下次进搜索页仍在原位。

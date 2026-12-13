@@ -2,8 +2,8 @@ import UIKit
 
 // ===== 全屏 modal 的左边缘右滑返回（第三项：原生返回）=====
 // 全屏 modal、只能点按钮关闭的页，在这里加上 iOS 原生导航同款手势：
-// 从屏幕左边缘右滑 → 视图跟手右移；滑过约三成宽度 → 松手完成关闭，不看甩速；
-// 没滑够 → 松手回弹取消。关闭按钮保留。
+// 从屏幕左边缘右滑 → 视图跟手右移；慢拖滑过约三成宽度、或轻甩（速度够快
+// 且已拖出一小段）→ 松手完成关闭；向左甩回则取消，没滑够回弹。关闭按钮保留。
 // 实现：自定义 transitioningDelegate + 视差进出动画（进从右滑入、后页左移
 // 约 11% 屏宽并暗约 4.5%，出向右滑出、后页按同一进度归位；Threads 同款）。
 // 手势 1:1 直驱：.changed 直接按手指位移改视图 transform，不再走
@@ -67,13 +67,14 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
 
     /// 视差过渡（2026-11-30 Li 定，Threads 同款；2026-11-30 22:27 再定
     /// 所有页都这样改）：全部全屏 modal 进场／退场都走 BearyParallaxAnimator
-    /// （后页左移约 11% 屏宽＋暗约 4.5%），右滑返回的完成阈值一律约三成
-    /// （0.3）、不看甩速，不再按页区分（原先只开详情的开关已删）。
-    /// 2026-12-07 Li 再定：阈值 0.5→0.3，进／退场动画加快约三分之一
-    /// （进页 0.35s→0.23s、退场 0.26s→0.17s、弹簧阻尼 0.7→0.8）。
+    /// （后页左移约 11% 屏宽＋暗约 4.5%），右滑返回不再按页区分（原先只开
+    /// 详情的开关已删）。2026-12-07 Li 再定：慢拖阈值 0.5→0.3，进／退场
+    /// 动画加快约三分之一（进页 0.35s→0.23s、退场 0.26s→0.17s、弹簧阻尼
+    /// 0.7→0.8）。2026-12-13 Li 再定：根据甩的速度判断返回——轻甩可返回、
+    /// 向左甩回取消，慢拖仍过约三成返回（覆盖此前不看甩速口径）。
 
     /// 完成模式回调：设置后本控制器不再驱动交互式过渡，只在边缘滑过阈值
-    /// （约三成宽度，不看甩速）时调一次回调，关闭由回调方自己的流程完成。
+    /// （慢拖约三成宽度，或轻甩速度够快）时调一次回调，关闭由回调方自己的流程完成。
     /// 返回值：true 表示退出已在进行（即将关页，或草稿保存已提交、关页随后发生）；
     /// false 表示本次取消被拒（拖动中途状态变了），本控制器把跟手滑走的视图滑回原位。
     var onEdgeSwipeCompleted: (() -> Bool)?
@@ -286,9 +287,14 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 return
             }
             let velocity = pan.velocity(in: referenceView).x
-            // 视差：松手过约三成（0.3）完成返回、没过弹回去，不看甩速
-            // （2026-11-30 Li 定，所有页同一口径；2026-12-07 Li 再定 0.5→0.3）。
-            let committed = progress > BearyParallax.dismissThreshold
+            // 根据甩的速度判断返回（2026-12-13 Li 定，覆盖此前不看甩速）：
+            // 慢拖过约三成（0.3，2026-12-07 由 0.5 改）完成；轻甩速度够快
+            // 且已拖出一小段（防蹭边尖峰误触）也完成，不必拖到三成；向左
+            // 甩回速度够快则取消，即使已过三成。所有页同一口径。
+            let committed = velocity < -BearyParallax.flickVelocity
+                ? false
+                : (progress > BearyParallax.dismissThreshold
+                    || (velocity > BearyParallax.flickVelocity && progress > BearyParallax.flickMinProgress))
             if committed {
                 if completionMode {
                     completionMode = false
@@ -362,8 +368,12 @@ private enum BearyParallax {
     static let dismissDuration: TimeInterval = 0.17
     /// 退场与复位弹簧阻尼（2026-12-07 由 0.7 改 0.8，收得更干脆、少晃）。
     static let springDamping: CGFloat = 0.8
-    /// 右滑返回完成阈值（占屏宽比例；2026-12-07 由 0.5 改 0.3，滑约三成即返回）。
+    /// 右滑返回慢拖完成阈值（占屏宽比例；2026-12-07 由 0.5 改 0.3，滑约三成即返回）。
     static let dismissThreshold: CGFloat = 0.3
+    /// 轻甩完成／向左甩回取消的速度门槛（pt/s；2026-12-13 Li 定根据甩速判断）。
+    static let flickVelocity: CGFloat = 500
+    /// 轻甩完成还须已拖出的最小进度（占屏宽比例，约 20pt，防蹭边速度尖峰误触）。
+    static let flickMinProgress: CGFloat = 0.05
     /// 后页整程位移占屏宽比例（约 44pt @ 402pt 宽）。
     static let shiftRatio: CGFloat = 0.11
     /// 后页遮罩最深 alpha。
