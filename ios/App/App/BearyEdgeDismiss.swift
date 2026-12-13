@@ -21,7 +21,26 @@ import UIKit
 // 或保存失败），视图滑回原位，不假装已离开。
 // 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
+/// 日记本封面共享转场载荷（原型，2026-12-13 Li 定全做）：抽屉点本时
+/// 冻结横排/纵滚后截下的封面快照＋源帧（window 坐标），进场动画器在
+/// 同一 animate 块里把它飞到本内页封面位，与视差同 duration 同曲线
+/// 即同进度。一次性消费：edgeDismiss 交给动画器后立即清空，防复用误飞。
+struct BearyBookCoverFlight {
+    let snapshot: UIView
+    let sourceFrameInWindow: CGRect
+    /// 源封面（动画期间藏起防重影，完成由 onFinished 恢复）。
+    weak var sourceView: UIView?
+    /// 本内页封面位（动画期间藏起，落地恢复）。
+    weak var targetView: UIView?
+    /// 转场完成/降级时回调（抽屉解冻滚动与交互）；必须幂等。
+    var onFinished: (() -> Void)?
+}
+
 final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningDelegate {
+
+    /// 待消费的封面飞入载荷（present 前由 presentFullscreenNav 注入；
+    /// 无封面/全部格/减动效时为 nil，走纯视差）。
+    var pendingCoverFlight: BearyBookCoverFlight?
 
     private weak var presentedVC: UIViewController?
     private var interaction: UIPercentDrivenInteractiveTransition?
@@ -92,7 +111,9 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     // MARK: - UIViewControllerTransitioningDelegate
 
     func animationController(forPresented presented: UIViewController, presenting: UIViewController, source: UIViewController) -> UIViewControllerAnimatedTransitioning? {
-        return BearyParallaxAnimator(isPresenting: true)
+        let flight = pendingCoverFlight
+        pendingCoverFlight = nil
+        return BearyParallaxAnimator(isPresenting: true, coverFlight: flight)
     }
 
     func animationController(forDismissed dismissed: UIViewController) -> UIViewControllerAnimatedTransitioning? {
@@ -387,10 +408,13 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
     /// 正式退场起播前调一次（来源页刚被插进容器、尚未露出一帧时）；
     /// 其余页不设，行为不变。
     private let onDismissWillStart: (() -> Void)?
+    /// 封面飞入载荷（仅进场；nil 为纯视差，与现行一致）。
+    private var coverFlight: BearyBookCoverFlight?
 
-    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil) {
+    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, coverFlight: BearyBookCoverFlight? = nil) {
         self.isPresenting = isPresenting
         self.onDismissWillStart = onDismissWillStart
+        self.coverFlight = coverFlight
         super.init()
     }
 
@@ -423,8 +447,9 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         toView.frame = transitionContext.finalFrame(for: toVC)
         // 首帧提交：详情先按终态排好版再开动画，中间不闪。
         toView.layoutIfNeeded()
-        // 减动效：只淡入，不动位置、不加遮罩。
+        // 减动效：只淡入，不动位置、不加遮罩，封面不飞（载荷直接收尾解冻）。
         if UIAccessibility.isReduceMotionEnabled {
+            finishCoverFlight()
             toView.alpha = 0
             UIView.animate(withDuration: duration, animations: {
                 toView.alpha = 1
@@ -436,6 +461,24 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             })
             return
         }
+        // 封面飞入：终帧须在 toView 定帧 layout 后、设 translationX 前取
+        // （transform 非单位时 convert 会叠加偏移）；源帧 window 坐标转
+        // container 坐标，不直塞。源/目标封面动画期间藏起防重影。
+        var flightSnapshot: UIView?
+        var flightTargetFrame = CGRect.zero
+        if let flight = coverFlight, let target = flight.targetView, target.window != nil || target.superview != nil {
+            flightTargetFrame = target.convert(target.bounds, to: container)
+            let sourceFrame = container.convert(flight.sourceFrameInWindow, from: nil)
+            if flightTargetFrame.width > 0, sourceFrame.width > 0 {
+                target.alpha = 0
+                flight.sourceView?.alpha = 0
+                flight.snapshot.transform = .identity
+                flight.snapshot.frame = sourceFrame
+                container.addSubview(flight.snapshot)
+                flightSnapshot = flight.snapshot
+            }
+        }
+        if flightSnapshot == nil { finishCoverFlight() }
         let shift = parallaxShift(for: width)
         toView.transform = CGAffineTransform(translationX: width, y: 0)
         let (dim, _) = parallaxDimView(in: fromView)
@@ -444,13 +487,24 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             toView.transform = .identity
             fromView.transform = CGAffineTransform(translationX: -shift, y: 0)
             dim.alpha = BearyParallax.dimAlpha
+            flightSnapshot?.frame = flightTargetFrame
         }, completion: { _ in
+            self.finishCoverFlight()
             // 终态归位兜底：toView 强制归位防中断残留；fromView 的 -shift
             // transform 留着（退场时从它起播，遮罩也随它留在后页上）。
             toView.transform = .identity
             toView.frame = transitionContext.finalFrame(for: toVC)
             transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
         })
+    }
+
+    /// 封面载荷收尾（幂等）：摘快照、恢复目标封面、回调解冻源侧。
+    private func finishCoverFlight() {
+        guard let flight = coverFlight else { return }
+        coverFlight = nil
+        flight.snapshot.removeFromSuperview()
+        flight.targetView?.alpha = 1
+        flight.onFinished?()
     }
 
     // MARK: - 关场
@@ -526,6 +580,7 @@ func presentFullscreenNav(
     root: UIViewController,
     from presenter: UIViewController,
     hidesNavigationBar: Bool = true,
+    coverFlight: BearyBookCoverFlight? = nil,
     configureEdgeDismiss: ((BearyEdgeDismissController, UINavigationController) -> Void)? = nil
 ) -> (nav: UINavigationController, edgeDismiss: BearyEdgeDismissController) {
     let nav = UINavigationController(rootViewController: root)
@@ -534,6 +589,7 @@ func presentFullscreenNav(
     }
     nav.modalPresentationStyle = .fullScreen
     let edgeDismiss = BearyEdgeDismissController()
+    edgeDismiss.pendingCoverFlight = coverFlight
     configureEdgeDismiss?(edgeDismiss, nav)
     edgeDismiss.attach(to: nav)
     nav.transitioningDelegate = edgeDismiss
