@@ -478,6 +478,10 @@ final class BearyChromeViewController: UIViewController {
     var capsuleAnimTo: Int = 0
     var capsuleAnimStart: CFTimeInterval = 0
     var capsuleDisplayLink: CADisplayLink?
+    /// 长按拖动抓取偏移（Li 2026-12-13 真机：跟手进度与实际不一样）：按下时
+    /// 记 capsuleSliderX 与手指 x 之差，拖动中胶囊中心 = 手指 x + 偏移，
+    /// 1:1 跟位移走，不因按下点偏离段中心而瞬间跳前／跳后；抬手清掉。
+    var capsuleDragOffset: CGFloat?
     /// 底栏两段填色覆盖层（index = 段号）：填色版图标，24×24，与分段器同级
     /// 挂在栏宿主、盖在各段描边图标正上方（随栏同显隐、同位移靠镜像同步，
     /// 不拦截触摸；不进分段器内部，免被系统选中 pill 压淡，见
