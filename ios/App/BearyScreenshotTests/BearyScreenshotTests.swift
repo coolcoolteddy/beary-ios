@@ -306,12 +306,6 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "35-tagpicker")
     }
 
-    func test36DepthBg() {
-        let app = launch(page: "depthbg", seeded: true)
-        waitFor(app, textContaining(app, "景深背景"), name: "36-depthbg", timeout: 60)
-        capture(app, name: "36-depthbg")
-    }
-
     func test37DevMode() {
         let app = launch(page: "devmode", seeded: true)
         waitFor(app, textContaining(app, "开发者模式"), name: "37-devmode", timeout: 60)

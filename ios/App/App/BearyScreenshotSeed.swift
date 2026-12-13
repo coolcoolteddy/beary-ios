@@ -41,7 +41,6 @@ enum BearyScreenshotPage: String {
     case profilesetup
     case letter
     case tagpicker
-    case depthbg
     case devmode
     case settingsDevices
     case settingsLanguage
