@@ -550,7 +550,8 @@ private final class BearyDiaryBookCoverCell: UICollectionViewCell {
     }
 
     func configure(theme: BearyProfileViewController.FestivalTheme, selected: Bool) {
-        coverView.configure(theme: theme)
+        // 只有选中格开景深视差：选了哪款哪款动，其余格静态海报防图集爆内存。
+        coverView.configure(theme: theme, parallax: selected)
         plusImageView.isHidden = true
         titleLabel.text = theme.title
         applySelected(selected)

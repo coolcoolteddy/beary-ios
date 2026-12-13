@@ -13,9 +13,12 @@ enum BearyDiaryBookFilter {
     case book(BearyDiaryBook)
 }
 
-/// 封面缩略图：只裁不新画——有海报的 13 款取 <theme>-poster.png
-/// 按 aspectFill 裁进圆角框；万圣节／春节两款走真的节日墙纸静态缩略图；
-/// 默认档为纯底色占位。
+/// 封面缩略图：景深 13 款在书格／列表里嵌真 ProfileCoverView 走陀螺仪
+/// 视差（2026-12-13 Li 真机报选了景深封面没重力感应——此前只贴静态
+/// 海报）；选择网格里只有选中格开视差，其余格贴海报防图集全幅解码爆内存。
+/// 万圣节／春节两款走节日墙纸视图（视差开时动画同开）；默认档纯底色占位。
+/// 本视图永不吃点按：它常作按钮／行子视图，普通 UIView 子视图会吞掉
+/// 按钮 touchUpInside（新建日记本格点虚线框无反应同根因）。
 final class BearyDiaryBookCoverView: UIView {
 
     private let imageView: UIImageView = {
@@ -27,6 +30,8 @@ final class BearyDiaryBookCoverView: UIView {
     }()
 
     private var wallpaperPreview: UIView?
+    private var depthPreview: ProfileCoverView?
+    private var depthPreviewTheme: ProfileCoverTheme?
 
     /// 当前在显本的身份（本 id＋封面 key／文件名）：异步下载完成时核对，
     /// 复用错位（旧本的图贴到新本上）直接丢弃。
@@ -47,6 +52,7 @@ final class BearyDiaryBookCoverView: UIView {
         backgroundColor = BearyColors.surface2
         clipsToBounds = true
         layer.cornerRadius = BearyCorners.single
+        isUserInteractionEnabled = false
         addSubview(imageView)
         NSLayoutConstraint.activate([
             imageView.topAnchor.constraint(equalTo: topAnchor),
@@ -60,30 +66,52 @@ final class BearyDiaryBookCoverView: UIView {
         return nil
     }
 
-    func configure(theme: BearyProfileViewController.FestivalTheme) {
-        // 只清本视图自己挂的墙纸预览，不动调用方加进来的子视图（如新建行的加号图）。
+    /// 只清本视图自己挂的动态预览，不动调用方加进来的子视图（如新建行的加号图）。
+    private func clearDynamicPreview() {
         wallpaperPreview?.removeFromSuperview()
         wallpaperPreview = nil
+        depthPreview?.removeFromSuperview()
+        depthPreview = nil
+        depthPreviewTheme = nil
+    }
+
+    private func pinToEdges(_ preview: UIView) {
+        preview.translatesAutoresizingMaskIntoConstraints = false
+        preview.isUserInteractionEnabled = false
+        addSubview(preview)
+        NSLayoutConstraint.activate([
+            preview.topAnchor.constraint(equalTo: topAnchor),
+            preview.bottomAnchor.constraint(equalTo: bottomAnchor),
+            preview.leadingAnchor.constraint(equalTo: leadingAnchor),
+            preview.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
+
+    /// parallax 开时景深款嵌真 ProfileCoverView（共享陀螺仪驱动、减动效
+    /// 自动静止、无陀螺仪降级静止），墙纸款开动画；关时只贴静态海报。
+    func configure(theme: BearyProfileViewController.FestivalTheme, parallax: Bool = false) {
+        if parallax, let coverTheme = theme.coverTheme {
+            if depthPreviewTheme == coverTheme, depthPreview != nil { return }
+            clearDynamicPreview()
+            imageView.image = nil
+            let preview = ProfileCoverView(theme: coverTheme)
+            pinToEdges(preview)
+            depthPreview = preview
+            depthPreviewTheme = coverTheme
+            return
+        }
+        clearDynamicPreview()
         imageView.image = nil
         if let poster = Self.posterImage(for: theme) {
             imageView.image = poster
             return
         }
         if let wallpaperTheme = theme.wallpaperTheme {
-            // 节日墙纸款：与景深选择页缩略图同款，静态视图、不开动画；
-            // 起不来时留纯底色占位，不拦点按。
+            // 节日墙纸款：与景深选择页缩略图同款；起不来时留纯底色占位，不拦点按。
             if let preview = try? BearyFestivalWallpaperView(theme: wallpaperTheme) {
-                preview.translatesAutoresizingMaskIntoConstraints = false
-                preview.isUserInteractionEnabled = false
-                preview.isAnimationEnabled = false
-                addSubview(preview)
+                preview.isAnimationEnabled = parallax
+                pinToEdges(preview)
                 wallpaperPreview = preview
-                NSLayoutConstraint.activate([
-                    preview.topAnchor.constraint(equalTo: topAnchor),
-                    preview.bottomAnchor.constraint(equalTo: bottomAnchor),
-                    preview.leadingAnchor.constraint(equalTo: leadingAnchor),
-                    preview.trailingAnchor.constraint(equalTo: trailingAnchor),
-                ])
             }
         }
     }
@@ -93,8 +121,7 @@ final class BearyDiaryBookCoverView: UIView {
     /// 本地无图但有远端 key 时按 key 下载（走日记图现成加载器），成功落盘
     /// 成本地封面文件再显示；失败留纯色／主题占位，不亮失败态。
     func configure(book: BearyDiaryBook, accountId: Int) {
-        wallpaperPreview?.removeFromSuperview()
-        wallpaperPreview = nil
+        clearDynamicPreview()
         imageView.image = nil
         backgroundColor = BearyColors.surface2
         coverIdentity = book.id + "|" + (book.customCoverImageKey ?? book.customCoverImageFileName ?? "")
@@ -118,6 +145,7 @@ final class BearyDiaryBookCoverView: UIView {
                 _ = BearyDiaryBookStore.setCoverImageFileName(accountId: accountId, bookId: book.id, fileName: fileName)
                 DispatchQueue.main.async {
                     guard let self = self, self.coverIdentity == identity else { return }
+                    self.clearDynamicPreview()
                     self.imageView.image = image
                 }
             }
@@ -126,21 +154,19 @@ final class BearyDiaryBookCoverView: UIView {
             backgroundColor = color
             return
         }
-        configure(theme: BearyProfileViewController.FestivalTheme(rawValue: book.coverTheme) ?? .none)
+        configure(theme: BearyProfileViewController.FestivalTheme(rawValue: book.coverTheme) ?? .none, parallax: true)
     }
 
     /// 编辑页自定义图片格：直接贴待存图片（未落盘）。
     func configure(image: UIImage) {
-        wallpaperPreview?.removeFromSuperview()
-        wallpaperPreview = nil
+        clearDynamicPreview()
         backgroundColor = BearyColors.surface2
         imageView.image = image
     }
 
     /// 编辑页自定义纯色格：整格纯色。
     func configure(color: UIColor) {
-        wallpaperPreview?.removeFromSuperview()
-        wallpaperPreview = nil
+        clearDynamicPreview()
         imageView.image = nil
         backgroundColor = color
     }
@@ -399,7 +425,9 @@ final class BearyDiaryBooksViewController: UIViewController {
             BearyPlusGate.presentPlusPage(from: self)
             return
         }
-        guard presentedViewController == nil else { return }
+        // 不再 presented 非空就静默 return 吞点按：BearySystemSheet.present
+        // 自走呈现链顶、退场中补弹；链顶已是编辑 sheet 时才拦连点叠弹。
+        guard !(BearyPlusGate.topPresenter(from: self) is BearyDiaryBookEditViewController) else { return }
         let sheet = BearyDiaryBookEditViewController(book: book)
         sheet.onSaved = { [weak self] _ in
             self?.reload()

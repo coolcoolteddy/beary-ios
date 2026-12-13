@@ -468,7 +468,16 @@ extension BearyComposerViewController {
 
     /// 菜单里的新建日记本：弹新建 sheet，建好即选进这本、菜单打勾跟上。
     func presentCreateBookSheet() {
-        guard presentedViewController == nil else { return }
+        // 与合集／列表新建同口径：超额弹 Plus 页，presented 非空不静默吞
+        // 点按（BearySystemSheet.present 自走链顶、退场中补弹），链顶已是
+        // 编辑 sheet 时才拦连点叠弹。
+        let accountId = SessionManager.shared.currentUser?.id ?? -1
+        if BearyDiaryBookStore.loadBooks(accountId: accountId).count >= BearyPlusGate.freeDiaryBookLimit,
+           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            BearyPlusGate.presentPlusPage(from: self)
+            return
+        }
+        guard !(BearyPlusGate.topPresenter(from: self) is BearyDiaryBookEditViewController) else { return }
         let sheet = BearyDiaryBookEditViewController(book: nil)
         sheet.onSaved = { [weak self] book in
             self?.selectedBookId = book.id

@@ -415,6 +415,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
         button.accessibilityLabel = NSLocalizedString("books.create", comment: "")
         button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
         let dashed = BearyDrawerDashedCoverView()
+        // 普通 UIView 子视图会吞按钮 touchUpInside：点虚线框曾无任何反应。
+        dashed.isUserInteractionEnabled = false
         let plus = UIImageView(image: BearyIconImages.image(named: "icon_plus", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
         plus.tintColor = BearyColors.gray
         plus.translatesAutoresizingMaskIntoConstraints = false
@@ -471,7 +473,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
             BearyPlusGate.presentPlusPage(from: self)
             return
         }
-        guard presentedViewController == nil else { return }
+        // 不再 presented 非空就静默 return 吞点按：BearySystemSheet.present
+        // 自走呈现链顶、退场中补弹；链顶已是编辑 sheet 时才拦连点叠弹。
+        guard !(BearyPlusGate.topPresenter(from: self) is BearyDiaryBookEditViewController) else { return }
         let sheet = BearyDiaryBookEditViewController(book: book)
         sheet.onSaved = { [weak self] _ in
             self?.reloadContent()
