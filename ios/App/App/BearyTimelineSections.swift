@@ -30,6 +30,8 @@ extension BearyTimelineViewController {
         var pinned: [Entry] = []
         for entry in dayEntries + timelineEntries + dayEntriesCache.values.flatMap({ $0 }) {
             guard entry.isPinned, !entry.isArchived, let id = entry.id, !id.isEmpty, !seen.contains(id) else { continue }
+            // 跨 id 副本（clientReq 版与 lan-/dav- 版）只留一份。
+            guard !pinned.contains(where: { BearyDiaryPin.isSameEntryAcrossIds($0, entry) }) else { continue }
             seen.insert(id)
             pinned.append(entry)
         }
@@ -116,6 +118,15 @@ extension BearyTimelineViewController {
                 if seenEntryIds.contains(entryId) { return false }
                 seenEntryIds.insert(entryId)
                 return true
+            }
+        }
+        // 跨 id 副本原位摘除：置顶份在顶部，日期区／当日面板里同篇的
+        // 另一 id 副本（指纹判定见 BearyDiaryPin.isSameEntryAcrossIds）摘掉。
+        if !pinned.isEmpty {
+            for index in sections.indices where sections[index].dayKey != Self.pinnedSectionDayKey {
+                sections[index].entries.removeAll { candidate in
+                    pinned.contains { BearyDiaryPin.isSameEntryAcrossIds($0, candidate) }
+                }
             }
         }
         sections.removeAll { $0.entries.isEmpty && $0.dayKey != Self.pinnedSectionDayKey && $0.dayKey != selectedDayKey }

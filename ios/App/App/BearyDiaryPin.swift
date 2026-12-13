@@ -105,6 +105,45 @@ enum BearyDiaryPin {
         return pinnedCount(excluding: entryId, in: entries) >= maxPinnedCount
     }
 
+    /// 是否需要同步服务端置顶（与批量置顶同口径）：已登录且非
+    /// 本地独有／只留本机篇才调服务端——发布已不走服务端，本地新篇
+    /// 服务端无此篇，调 pin 必 404 回滚，置顶永远落不了地。
+    static func needsServer(_ entry: Entry) -> Bool {
+        SessionManager.shared.currentUser != nil && !entry.isDeviceOnly && !entry.isLocalOrigin
+    }
+
+    /// 置顶落盘的账号桶：游客本地篇 -1，其余当前账号（未登录回落 -1）。
+    static func pinAccountId(for entry: Entry) -> Int {
+        if entry.authorId == SessionManager.localAccountId && SessionManager.shared.currentUser == nil {
+            return SessionManager.localAccountId
+        }
+        return SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+    }
+
+    /// 跨 id 同一篇判定（clientReq 版与 lan-/dav- 版并存时 id 去重失效）：
+    /// 精确 createdAt＋标题＋正文全等，且至少一份带跨通道信号
+    /// （lan-/dav- 前缀或本地独有标记），图片 basename 集／标签集
+    /// 冲突即否决、一方缺失不否决；空正文无图不做模糊判定，防误杀
+    /// 两篇真同文同时的独立日记。
+    static func isSameEntryAcrossIds(_ a: Entry, _ b: Entry) -> Bool {
+        guard let aId = a.id, let bId = b.id, !aId.isEmpty, !bId.isEmpty, aId != bId else { return false }
+        guard let aCreated = a.createdAt, aCreated == b.createdAt else { return false }
+        let aContent = (a.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let bContent = (b.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard aContent == bContent else { return false }
+        guard (a.title ?? "") == (b.title ?? "") else { return false }
+        let aImages = Set((a.images ?? []).map { ($0 as NSString).lastPathComponent })
+        let bImages = Set((b.images ?? []).map { ($0 as NSString).lastPathComponent })
+        guard !aContent.isEmpty || !aImages.isEmpty else { return false }
+        if !aImages.isEmpty && !bImages.isEmpty && aImages != bImages { return false }
+        let aTags = Set(a.tags ?? []), bTags = Set(b.tags ?? [])
+        if !aTags.isEmpty && !bTags.isEmpty && aTags != bTags { return false }
+        let crossChannel = aId.hasPrefix("lan-") || aId.hasPrefix("dav-")
+            || bId.hasPrefix("lan-") || bId.hasPrefix("dav-")
+            || a.isLocalOnlyEntry || b.isLocalOnlyEntry
+        return crossChannel
+    }
+
     /// 置顶失败 toast 文案：401／404／403／503 按接口口径分流，其余走通用失败文案；
     /// 限流沿用项目现有 rate_limited／429 文案。带码的 403 经通用路 mapStatus
     /// （codeFirst）解成 .server(code, 403)，可按业务码分流（rate_limited／

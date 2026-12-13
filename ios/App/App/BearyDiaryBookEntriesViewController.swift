@@ -280,6 +280,12 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         optimistic.pinned = pinning ? 1 : 0
         optimistic.pinnedAt = pinning ? Date.nowMs : nil
         updatePinLocally(entry: optimistic)
+        if !BearyDiaryPin.needsServer(entry) {
+            pinBusyIds.remove(entryId)
+            BearyDiaryPin.notePinResult(entryId: entryId, pinned: pinning)
+            didChangeEntries = true
+            return
+        }
         if BearyConnectivity.isOffline {
             // 无网：不发请求，意图落盘排队；先行态保留，联网后补发最后一次。
             pinBusyIds.remove(entryId)
@@ -351,6 +357,15 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         for index in entries.indices where entries[index].id == entryId {
             entries[index].pinned = entry.pinned
             entries[index].pinnedAt = entry.pinnedAt
+        }
+        // 置顶本地先行落盘（2026-12-13）：只改 pinned 两字段补丁，
+        // 盘上无此篇回落整篇 upsert；乐观／成功／回滚三路都经本函数，
+        // 落盘态与内存态恒一致，重启不丢、本地读侧看得到。
+        let pinAccount = BearyDiaryPin.pinAccountId(for: entry)
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: pinAccount) {
+            if !BearyEntrySyncStore.patchPinned(accountId: pinAccount, entryId: entryId, pinned: entry.pinned, pinnedAt: entry.pinnedAt) {
+                _ = BearyEntrySyncStore.upsertEntry(accountId: pinAccount, entry: entry)
+            }
         }
         reloadVisibleRow(entryId: entryId)
     }
