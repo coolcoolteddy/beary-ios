@@ -3,7 +3,7 @@ import UIKit
 
 // ===== Plus 开通页（2026-12-11 截图版 paywall）=====
 // 设计稿：Li 2026-12-11 12:35 定的截图，1:1 还原。
-// 结构（自上而下）：顶行（左 X＋右恢复购买）→ 左对齐大标题＋副标题 →
+// 结构（自上而下）：顶行（左 X 灰圆＋右恢复购买，2026-12-13 Li 定一比一复刻截图）→ 左对齐大标题＋副标题 →
 // 三档切换（包月／包年／永久，默认包年）→ 价格卡（气泡＋皇冠＋Beary Plus＋
 // 大价＋日均行＋省钱行，右虚线分隔＋自动续费）→ 6 格权益 →
 // “全部 13 项权益 ›”（进展开页）→ “把这一年，好好留下来。” →
@@ -88,8 +88,12 @@ final class BearyPlusPageViewController: UIViewController {
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.titleLabel?.font = BearyDynamicType.pageTitleFont()
         buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        buttonValue.layer.cornerRadius = BearyCorners.single
-        buttonValue.clipsToBounds = true
+        buttonValue.layer.cornerRadius = 14 // beary-lint: allow 截图一比一 CTA 圆角
+        buttonValue.clipsToBounds = false
+        buttonValue.layer.shadowColor = UIColor(red: 0.85, green: 0.45, blue: 0, alpha: 1).cgColor
+        buttonValue.layer.shadowOpacity = 0.55
+        buttonValue.layer.shadowOffset = CGSize(width: 0, height: 3)
+        buttonValue.layer.shadowRadius = 0
         buttonValue.addTarget(self, action: #selector(purchaseButtonTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
         return buttonValue
@@ -99,7 +103,7 @@ final class BearyPlusPageViewController: UIViewController {
     private let renewNoteLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.captionFont()
+        labelValue.font = BearyDynamicType.secondaryFont()
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.gray
         labelValue.textAlignment = .center
@@ -181,6 +185,9 @@ final class BearyPlusPageViewController: UIViewController {
         if let closeButton {
             closeButton.layer.cornerRadius = closeButton.bounds.height / 2
         }
+        // CTA 底部唇边阴影按圆角矩形走，不露方角。
+        mainButton.layer.shadowPath = UIBezierPath(
+            roundedRect: mainButton.bounds, cornerRadius: mainButton.layer.cornerRadius).cgPath
     }
 
     /// 页边距（截图版：标题／卡片／CTA 左右各 20pt）。
@@ -211,19 +218,34 @@ final class BearyPlusPageViewController: UIViewController {
     private func buildTopRow() {
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
-        // 关闭玻璃圆（2026-12-11 Li 定）：整页任务页叉在右上，恢复购买挪左上。
-        let close = BearyGlassButton.navCircle(type: .custom)
+        // 顶行照截图一比一（2026-12-13 Li 定）：左 X 灰圆、右恢复购买，
+        // 覆盖 2026-12-11 叉右上口径。热区 44、视觉圆 36，圆左沿对齐页边距。
+        let close = UIButton(type: .custom)
+        close.backgroundColor = BearyColors.surface1
         close.translatesAutoresizingMaskIntoConstraints = false
         close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
         close.tintColor = BearyColors.ink
         close.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
         close.accessibilityLabel = NSLocalizedString("common.close", comment: "")
+        let closeCircle = UIView()
+        closeCircle.translatesAutoresizingMaskIntoConstraints = false
+        closeCircle.backgroundColor = BearyColors.surface1
+        closeCircle.layer.cornerRadius = 18 // beary-lint: allow 截图灰圆半径
+        closeCircle.isUserInteractionEnabled = false
+        close.insertSubview(closeCircle, at: 0)
+        NSLayoutConstraint.activate([
+            closeCircle.centerXAnchor.constraint(equalTo: close.centerXAnchor),
+            closeCircle.centerYAnchor.constraint(equalTo: close.centerYAnchor),
+            closeCircle.widthAnchor.constraint(equalToConstant: 36),
+            closeCircle.heightAnchor.constraint(equalToConstant: 36),
+        ])
+        close.backgroundColor = .clear
         close.bearyAddPressFeedback()
         let restore = UIButton(type: .custom)
         restore.translatesAutoresizingMaskIntoConstraints = false
         restore.setTitle(NSLocalizedString("plus.restore", comment: ""), for: .normal)
         restore.setTitleColor(BearyColors.gray, for: .normal)
-        restore.titleLabel?.font = BearyDynamicType.secondaryFont()
+        restore.titleLabel?.font = BearyDynamicType.smallBodyFont()
         restore.titleLabel?.adjustsFontForContentSizeCategory = true
         restore.addTarget(self, action: #selector(restoreButtonTapped), for: .touchUpInside)
         restore.bearyAddPressFeedback()
@@ -231,11 +253,11 @@ final class BearyPlusPageViewController: UIViewController {
         wrap.addSubview(restore)
         NSLayoutConstraint.activate([
             wrap.heightAnchor.constraint(equalToConstant: 44),
-            close.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
+            close.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin - 4),
             close.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             close.widthAnchor.constraint(equalToConstant: 44),
             close.heightAnchor.constraint(equalToConstant: 44),
-            restore.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
+            restore.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             restore.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
             restore.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
@@ -269,7 +291,7 @@ final class BearyPlusPageViewController: UIViewController {
             titleLabel.topAnchor.constraint(equalTo: wrap.topAnchor, constant: BearySpace.xxxl),
             titleLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             titleLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
-            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.xl),
+            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 17),
             subtitleLabel.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             subtitleLabel.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             subtitleLabel.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
@@ -300,7 +322,8 @@ final class BearyPlusPageViewController: UIViewController {
         let plans = BearyPlusProduct.allCases
         let control = BearyPillSegmentedControl(
             titles: plans.map { NSLocalizedString(planNameKey($0), comment: "") },
-            selectedIndex: plans.firstIndex(of: selectedPlan) ?? 0
+            selectedIndex: plans.firstIndex(of: selectedPlan) ?? 0,
+            height: 45, cornerRadius: 22, selectedCornerRadius: 18 // beary-lint: allow 截图一比一分段器圆角
         )
         control.onSelect = { [weak self] index in
             guard let self = self, plans.indices.contains(index) else { return }
@@ -356,14 +379,14 @@ final class BearyPlusPageViewController: UIViewController {
         card.translatesAutoresizingMaskIntoConstraints = false
         card.backgroundColor = BearyColors.bg
         card.layer.applyLineBorder() // polish-p3-14
-        card.layer.cornerRadius = BearyCorners.cardLarge
+        card.layer.cornerRadius = 25 // beary-lint: allow 截图一比一价格卡圆角
         // 气泡：白底描边、微倾、压卡片顶边，横向约在卡片 1/3 处。
         let bubble = UIView()
         bubble.translatesAutoresizingMaskIntoConstraints = false
         bubble.backgroundColor = BearyColors.bg
         bubble.layer.applyLineBorder() // polish-p3-14
-        bubble.layer.cornerRadius = BearyCorners.badge
-        bubble.layer.masksToBounds = true
+        bubble.layer.cornerRadius = 11 // beary-lint: allow 气泡半高圆角
+        bubble.layer.masksToBounds = false
         let bubbleLabel = UILabel()
         bubbleLabel.translatesAutoresizingMaskIntoConstraints = false
         bubbleLabel.text = NSLocalizedString("plus.paywall.bubble", comment: "")
@@ -375,6 +398,19 @@ final class BearyPlusPageViewController: UIViewController {
             bubbleLabel.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: BearySpace.sm),
             bubbleLabel.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -BearySpace.sm),
             bubbleLabel.centerYAnchor.constraint(equalTo: bubble.centerYAnchor),
+        ])
+        let bubbleTail = UIView()
+        bubbleTail.translatesAutoresizingMaskIntoConstraints = false
+        bubbleTail.backgroundColor = BearyColors.bg
+        bubbleTail.layer.applyLineBorder()
+        bubbleTail.transform = CGAffineTransform(rotationAngle: .pi / 4)
+        bubbleTail.isUserInteractionEnabled = false
+        bubble.addSubview(bubbleTail)
+        NSLayoutConstraint.activate([
+            bubbleTail.centerYAnchor.constraint(equalTo: bubble.centerYAnchor),
+            bubbleTail.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: 5),
+            bubbleTail.widthAnchor.constraint(equalToConstant: 10),
+            bubbleTail.heightAnchor.constraint(equalToConstant: 10),
         ])
         bubble.transform = CGAffineTransform(rotationAngle: -0.06)
         bubble.isUserInteractionEnabled = false
@@ -392,13 +428,13 @@ final class BearyPlusPageViewController: UIViewController {
             card.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: pageMargin),
             card.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -pageMargin),
             card.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
-            bubble.centerXAnchor.constraint(equalTo: card.centerXAnchor, constant: 16),
+            bubble.centerXAnchor.constraint(equalTo: card.centerXAnchor, constant: -8),
             bubble.centerYAnchor.constraint(equalTo: card.topAnchor),
             bubble.heightAnchor.constraint(equalToConstant: 22),
-            bear.centerXAnchor.constraint(equalTo: card.trailingAnchor, constant: -48),
-            bear.topAnchor.constraint(equalTo: card.topAnchor, constant: -28),
-            bear.widthAnchor.constraint(equalToConstant: 56),
-            bear.heightAnchor.constraint(equalToConstant: 56),
+            bear.centerXAnchor.constraint(equalTo: card.trailingAnchor, constant: -52),
+            bear.topAnchor.constraint(equalTo: card.topAnchor, constant: -35),
+            bear.widthAnchor.constraint(equalToConstant: 72),
+            bear.heightAnchor.constraint(equalToConstant: 72),
         ])
         buildPriceCardContent(in: card)
         contentStack.addArrangedSubview(wrap)
@@ -413,7 +449,7 @@ final class BearyPlusPageViewController: UIViewController {
         let leftStack = UIStackView()
         leftStack.translatesAutoresizingMaskIntoConstraints = false
         leftStack.axis = .vertical
-        leftStack.spacing = BearySpace.xs
+        leftStack.spacing = BearySpace.sm
         leftStack.alignment = .leading
         let titleRow = UIStackView()
         titleRow.translatesAutoresizingMaskIntoConstraints = false
@@ -422,12 +458,12 @@ final class BearyPlusPageViewController: UIViewController {
         titleRow.alignment = .center
         let crownImageView = BearyCrownView.makeStaticImageView()
         NSLayoutConstraint.activate([
-            crownImageView.widthAnchor.constraint(equalToConstant: 24),
-            crownImageView.heightAnchor.constraint(equalToConstant: 24),
+            crownImageView.widthAnchor.constraint(equalToConstant: 20),
+            crownImageView.heightAnchor.constraint(equalToConstant: 20),
         ])
         let titleLabel = UILabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.pageTitleFont()
+        titleLabel.font = BearyDynamicType.plusCardTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.text = NSLocalizedString("plus.paywall.card_title", comment: "")
@@ -445,7 +481,7 @@ final class BearyPlusPageViewController: UIViewController {
         priceRow.addArrangedSubview(mainPriceLabel)
         let perDayLabel = UILabel()
         perDayLabel.translatesAutoresizingMaskIntoConstraints = false
-        perDayLabel.font = BearyDynamicType.secondarySemiboldFont()
+        perDayLabel.font = BearyDynamicType.smallSemiboldFont()
         perDayLabel.adjustsFontForContentSizeCategory = true
         perDayLabel.textColor = BearyColors.deepOrangeText
         perDayLabel.numberOfLines = 1
@@ -468,14 +504,14 @@ final class BearyPlusPageViewController: UIViewController {
         renewColumn.alignment = .center
         let autoRenewLabel = UILabel()
         autoRenewLabel.translatesAutoresizingMaskIntoConstraints = false
-        autoRenewLabel.font = BearyDynamicType.captionSemiboldFont()
+        autoRenewLabel.font = BearyDynamicType.secondarySemiboldFont()
         autoRenewLabel.adjustsFontForContentSizeCategory = true
         autoRenewLabel.textColor = BearyColors.ink
         autoRenewLabel.textAlignment = .center
         autoRenewLabel.text = NSLocalizedString("plus.plan.auto_renew", comment: "")
         let cancelLabel = UILabel()
         cancelLabel.translatesAutoresizingMaskIntoConstraints = false
-        cancelLabel.font = BearyDynamicType.captionFont()
+        cancelLabel.font = BearyDynamicType.secondaryFont()
         cancelLabel.adjustsFontForContentSizeCategory = true
         cancelLabel.textColor = BearyColors.gray
         cancelLabel.textAlignment = .center
@@ -486,10 +522,10 @@ final class BearyPlusPageViewController: UIViewController {
         content.addSubview(divider)
         content.addSubview(renewColumn)
         NSLayoutConstraint.activate([
-            content.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.lg),
-            content.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.lg),
-            content.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.lg),
-            content.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.lg),
+            content.topAnchor.constraint(equalTo: card.topAnchor, constant: 22),
+            content.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
+            content.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
+            content.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -22),
             leftStack.topAnchor.constraint(equalTo: content.topAnchor),
             leftStack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             leftStack.trailingAnchor.constraint(equalTo: divider.leadingAnchor, constant: -BearySpace.md),
@@ -500,6 +536,7 @@ final class BearyPlusPageViewController: UIViewController {
             renewColumn.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: BearySpace.md),
             renewColumn.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             renewColumn.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            renewColumn.widthAnchor.constraint(equalToConstant: 80),
         ])
         priceCrownImageView = crownImageView
         self.priceMainLabel = mainPriceLabel
@@ -512,7 +549,14 @@ final class BearyPlusPageViewController: UIViewController {
     /// 套餐价行（主价＋小字后缀）：主价 22 加粗墨色，后缀 13 灰
     /// （“/月”“/年”）；主价不带颜色属性，走 label 的墨色。
     private func planPriceAttributed(main: String, suffix: String) -> NSAttributedString {
-        let attributed = NSMutableAttributedString(string: main, attributes: [.font: BearyDynamicType.plusPlanPriceFont()])
+        // 截图款：¥ 小一号、数字大价、后缀小灰字，基线对齐。
+        let attributed = NSMutableAttributedString()
+        if main.hasPrefix("¥") {
+            attributed.append(NSAttributedString(string: "¥", attributes: [.font: BearyDynamicType.plusCardTitleFont()]))
+            attributed.append(NSAttributedString(string: String(main.dropFirst()), attributes: [.font: BearyDynamicType.plusPlanPriceFont()]))
+        } else {
+            attributed.append(NSAttributedString(string: main, attributes: [.font: BearyDynamicType.plusPlanPriceFont()]))
+        }
         if !suffix.isEmpty {
             attributed.append(NSAttributedString(string: suffix, attributes: [.font: BearyDynamicType.secondaryFont(), .foregroundColor: BearyColors.gray]))
         }
@@ -704,17 +748,17 @@ final class BearyPlusPageViewController: UIViewController {
         let item = UIStackView()
         item.translatesAutoresizingMaskIntoConstraints = false
         item.axis = .vertical
-        item.spacing = BearySpace.xs
+        item.spacing = BearySpace.sm
         item.alignment = .center
         // 图标取不到（admin 填错名）时退到 icon_star，不留空位。
-        let iconView = UIImageView(image: BearyIconImages.image(named: icon, pointSize: 26) ?? BearyIconImages.image(named: "icon_star", pointSize: 26))
+        let iconView = UIImageView(image: BearyIconImages.image(named: icon, pointSize: 22) ?? BearyIconImages.image(named: "icon_star", pointSize: 22))
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.tintColor = BearyColors.ink
         iconView.contentMode = .scaleAspectFit
         iconView.isAccessibilityElement = false
         NSLayoutConstraint.activate([
-            iconView.widthAnchor.constraint(equalToConstant: 26),
-            iconView.heightAnchor.constraint(equalToConstant: 26),
+            iconView.widthAnchor.constraint(equalToConstant: 22),
+            iconView.heightAnchor.constraint(equalToConstant: 22),
         ])
         let nameLabel = UILabel()
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -743,7 +787,7 @@ final class BearyPlusPageViewController: UIViewController {
         row.alignment = .center
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.secondaryFont()
+        label.font = BearyDynamicType.smallBodyFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
         label.text = String(format: NSLocalizedString("plus.benefits.all_count", comment: ""), BearyPlusBenefitsStore.shared.visibleBenefits.count)
@@ -797,7 +841,7 @@ final class BearyPlusPageViewController: UIViewController {
         wrap.translatesAutoresizingMaskIntoConstraints = false
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.smallBodyFont()
+        label.font = BearyDynamicType.plusKeepLineFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
         label.textAlignment = .center
@@ -821,7 +865,7 @@ final class BearyPlusPageViewController: UIViewController {
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setTitle(NSLocalizedString("plus.restore", comment: ""), for: .normal)
         buttonValue.setTitleColor(BearyColors.gray, for: .normal)
-        buttonValue.titleLabel?.font = BearyDynamicType.captionFont()
+        buttonValue.titleLabel?.font = BearyDynamicType.secondaryFont()
         buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
         buttonValue.addTarget(self, action: #selector(restoreButtonTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
@@ -880,7 +924,7 @@ final class BearyPlusPageViewController: UIViewController {
             mainButton.topAnchor.constraint(equalTo: foot.topAnchor, constant: BearySpace.xxl),
             mainButton.leadingAnchor.constraint(equalTo: foot.leadingAnchor, constant: pageMargin),
             mainButton.trailingAnchor.constraint(equalTo: foot.trailingAnchor, constant: -pageMargin),
-            mainButton.heightAnchor.constraint(equalToConstant: 56),
+            mainButton.heightAnchor.constraint(equalToConstant: 55),
             renewNoteLabel.topAnchor.constraint(equalTo: mainButton.bottomAnchor, constant: BearySpace.md),
             renewNoteLabel.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
             renewNoteLabel.leadingAnchor.constraint(greaterThanOrEqualTo: foot.leadingAnchor, constant: pageMargin),
@@ -897,6 +941,7 @@ final class BearyPlusPageViewController: UIViewController {
             restoreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
         for button in [legalPrivacyButton, legalTermsButton, restoreButton] {
+            button.titleLabel?.font = BearyDynamicType.secondaryFont()
             button.titleLabel?.numberOfLines = 0
             button.titleLabel?.lineBreakMode = .byWordWrapping
             button.titleLabel?.textAlignment = .center
