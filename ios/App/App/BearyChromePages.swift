@@ -137,7 +137,7 @@ extension BearyChromeViewController {
             let feedbackVC = BearyFeedbackViewController()
             feedbackVC.modalPresentationStyle = .fullScreen
             feedbackVC.transitioningDelegate = fadeRiseTransitionDelegate
-            present(feedbackVC, animated: true)
+            present(feedbackVC, animated: BearyMotion.animated(true))
         case .plusbenefits:
             presentScreenshotSubpage(BearyPlusBenefitsViewController())
         case .snapshotlist:
@@ -173,7 +173,7 @@ extension BearyChromeViewController {
             devDismiss.attach(to: devVC)
             devVC.transitioningDelegate = devDismiss
             self.developerModeEdgeDismiss = devDismiss
-            present(devVC, animated: true)
+            present(devVC, animated: BearyMotion.animated(true))
         case .settingsDevices:
             presentScreenshotSubpage(BearyDevicesViewController(sessions: nil, failed: false, countText: nil))
         case .settingsLanguage:
@@ -200,7 +200,7 @@ extension BearyChromeViewController {
         edgeDismiss.attach(to: vc)
         vc.transitioningDelegate = edgeDismiss
         screenshotEdgeDismissHolders.append(edgeDismiss)
-        present(vc, animated: true)
+        present(vc, animated: BearyMotion.animated(true))
     }
 
     func showPage(_ page: ContainerPage) {

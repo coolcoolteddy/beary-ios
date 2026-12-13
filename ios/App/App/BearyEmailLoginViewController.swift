@@ -779,25 +779,30 @@ final class BearyEmailLoginViewController: UIViewController {
     @objc private func keyboardWillShow(_ notification: Notification) {
         guard let value = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
         let frameInView = view.convert(value.cgRectValue, from: nil)
-        let bottom = max(0, view.bounds.height - frameInView.minY - view.safeAreaInsets.bottom)
-        let duration = (notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? BearyMotion.normal
-        let curveRaw = (notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
-        UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: curveRaw << 16)) { [weak self] in
-            self?.scrollView.contentInset.bottom = bottom
-            self?.scrollView.scrollIndicatorInsets.bottom = bottom
-            // E3：贴底主按钮跟键盘上抬（键盘遮挡高度＋底隙 44）。
-            self?.actionButtonBottomConstraint?.constant = -(44 + bottom)
+        // 2026-12-14 键盘批统一口径：inset = 遮挡 + 12（KeyboardInset 内算），
+        // 贴底主钮距键盘顶 8（原悬空 44）；焦点框滚到距键盘顶 ≥24。
+        // 浮动键盘遮挡计 0，主钮回底隙 44 定版位，不被浮动键盘顶走。
+        let occlusion = KeyboardInset.occlusionAboveSafeArea(forKeyboardFrame: frameInView, in: view)
+        view.layoutIfNeeded()
+        let focusedField = [emailField, codeField, passwordField].first { $0.isFirstResponder }
+        // 焦点矩形向下扩 50：贴底主钮高 54、距键盘顶 8，钮顶在键盘顶上
+        // 62；扩后滚距 = 24 + 50，字段底落在钮顶上方 12，不被主钮盖住。
+        let focusedRect = focusedField.map { field -> CGRect in
+            var rect = view.convert(field.bounds, from: field)
+            rect.size.height += 50
+            return rect
+        }
+        KeyboardInset.apply(to: scrollView, keyboardFrame: frameInView, focusedRect: focusedRect, in: view, note: notification) { [weak self] in
+            self?.actionButtonBottomConstraint?.constant = occlusion > 0 ? -(occlusion + KeyboardInset.inputBarTopGap) : -44
+            self?.view.layoutIfNeeded()
         }
     }
 
     @objc private func keyboardWillHide(_ notification: Notification) {
-        let duration = (notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? BearyMotion.normal
-        let curveRaw = (notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
-        UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: curveRaw << 16)) { [weak self] in
-            self?.scrollView.contentInset.bottom = 0
-            self?.scrollView.scrollIndicatorInsets.bottom = 0
+        KeyboardInset.reset(scrollView, note: notification) { [weak self] in
             // E3：键盘收起，主按钮回到底隙 44。
             self?.actionButtonBottomConstraint?.constant = -44
+            self?.view.layoutIfNeeded()
         }
     }
 }

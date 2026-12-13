@@ -172,13 +172,15 @@ extension BearySettingsViewController {
             // 设置页底补画面（2026-11-29）：容器底接 superview 底（edge-to-edge），
             // 内容可以滑到小横条下面；任何滚动位置卡片都铺到屏底边。
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            contentStack.topAnchor.constraint(equalTo: scrollView.topAnchor, constant: 12),
+            // 2026-12-14 键盘批：内容钉 contentLayoutGuide（原钉 scrollView
+            // 本体锚点），等价收口、数值不变；左右兜底走 frameLayoutGuide。
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 12),
             contentStack.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor),
-            contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: scrollView.leadingAnchor, constant: 16),
-            contentStack.trailingAnchor.constraint(lessThanOrEqualTo: scrollView.trailingAnchor, constant: -16),
+            contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 16),
+            contentStack.trailingAnchor.constraint(lessThanOrEqualTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -16),
             // 底内边距 20→12：滚到底时脚注 wrap 底边落在 874−12＝862pt，链接行
             // 再减自身 8pt 底边距、底边在 854pt，小横条（861–866pt）上方 7pt。
-            contentStack.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -12),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -12),
         ])
         contentColumnWidth = contentStack.widthAnchor.constraint(equalToConstant: 0)
         contentColumnWidth?.isActive = true

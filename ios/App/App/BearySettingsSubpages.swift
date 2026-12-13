@@ -154,7 +154,13 @@ class BearySettingsSubpageViewController: UIViewController {
         contentScrollView.translatesAutoresizingMaskIntoConstraints = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         contentScrollView.delaysContentTouches = false
+        // 2026-12-14 键盘批：子页壳统一键盘避让（WebDAV 三输入框等含输入
+        // 子页此前无避让，键盘盖住密码框/测试钮）；交互下拉收键盘。
+        contentScrollView.keyboardDismissMode = .interactive
         view.addSubview(contentScrollView)
+        NotificationCenter.default.addObserver(self, selector: #selector(subpageKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(subpageKeyboardWillShow(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(subpageKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical
         contentStack.spacing = 20
@@ -185,6 +191,26 @@ class BearySettingsSubpageViewController: UIViewController {
 
     @objc private func closeTapped() {
         dismiss(animated: BearyMotion.animated(true), completion: nil)
+    }
+
+    // MARK: - 键盘避让（壳级统一口径，含输入子页共用）
+
+    /// inset = 遮挡 + 12，焦点框滚到距键盘顶 ≥24，系统时长/曲线；
+    /// 无焦点（纯展示子页）只垫 inset，键盘收起复位。
+    @objc private func subpageKeyboardWillShow(_ note: Notification) {
+        guard let value = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
+        let frameInView = view.convert(value.cgRectValue, from: nil)
+        view.layoutIfNeeded()
+        let focusedRect = KeyboardInset.firstResponder(in: contentStack).map { view.convert($0.bounds, from: $0) }
+        KeyboardInset.apply(to: contentScrollView, keyboardFrame: frameInView, focusedRect: focusedRect, in: view, note: note)
+    }
+
+    @objc private func subpageKeyboardWillHide(_ note: Notification) {
+        KeyboardInset.reset(contentScrollView, note: note)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     override func viewWillAppear(_ animated: Bool) {

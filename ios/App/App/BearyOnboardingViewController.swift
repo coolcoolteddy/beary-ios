@@ -1166,7 +1166,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         // seenKey 只在兜底路径由本页写：闭包已设置时，写 key 是容器的责任。
         UserDefaults.standard.set(true, forKey: Self.seenKey)
         stopCursorBlink()
-        dismiss(animated: true)
+        dismiss(animated: BearyMotion.animated(true))
     }
 
     // MARK: - 动态描边刷新（CGColor 快照须在深浅切换时手动重刷）

@@ -408,7 +408,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         scrollView.delaysContentTouches = false
-        scrollView.keyboardDismissMode = .onDrag
+        scrollView.keyboardDismissMode = .interactive
         view.addSubview(scrollView)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
@@ -428,11 +428,12 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         contentWidthCap = contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         contentWidthCap?.isActive = false
         NSLayoutConstraint.activate([
-            contentStack.topAnchor.constraint(equalTo: scrollView.topAnchor, constant: 12),
+            // 2026-12-14 键盘批：内容钉 contentLayoutGuide 等价收口，数值不变。
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 12),
             contentStack.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor),
             contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 16),
             contentStack.trailingAnchor.constraint(lessThanOrEqualTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -16),
-            contentStack.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -20),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -20),
             contentWidthEquality,
         ])
     }
@@ -1533,12 +1534,19 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     @objc private func keyboardWillShow(_ note: Notification) {
         guard let value = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
         let frameInView = view.convert(value.cgRectValue, from: nil)
-        // U2：照抄编辑器选人框 ComposerPickers:572-579 与私信页 #704 的口径——
-        // 先判键盘帧与输入框是否相交，再算重叠；浮动键盘停在中部未碰输入框时
-        // 不再大值垫 inset。贴底键盘的重叠量口径与旧代码一致。
+        // 浮动键盘停在中部未贴底时不垫 inset（helper 内判贴底），
+        // 只把光标滚到键盘上方；贴底键盘按遮挡 + 12 垫。
         view.layoutIfNeeded()
-        let inputFrame = view.convert(textView.bounds, from: textView)
-        KeyboardInset.apply(to: scrollView, keyboardFrame: frameInView, inputFrame: inputFrame, in: view, note: note)
+        // 2026-12-14 键盘批统一口径：inset = 遮挡 + 12（helper 内算，不再
+        // 只在键盘与输入框相交时垫）；光标滚到距键盘顶 ≥24——取光标矩形
+        // 而非整框，框高时不整框上顶。
+        let caretRect: CGRect
+        if let range = textView.selectedTextRange {
+            caretRect = view.convert(textView.caretRect(for: range.start), from: textView)
+        } else {
+            caretRect = view.convert(textView.bounds, from: textView)
+        }
+        KeyboardInset.apply(to: scrollView, keyboardFrame: frameInView, focusedRect: caretRect, in: view, note: note)
     }
 
     @objc private func keyboardWillHide(_ note: Notification) {

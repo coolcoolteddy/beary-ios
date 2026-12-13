@@ -453,7 +453,7 @@ final class BearyVideoPlayerView: UIView {
         let playerVC = AVPlayerViewController()
         playerVC.player = player
         presentedPlayerVC = playerVC
-        viewController.present(playerVC, animated: true) {
+        viewController.present(playerVC, animated: BearyMotion.animated(true)) {
             player.play()
         }
     }

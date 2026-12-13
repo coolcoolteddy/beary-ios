@@ -229,7 +229,8 @@ final class BearyWebDAVSyncViewController: BearySettingsSubpageViewController {
         field.translatesAutoresizingMaskIntoConstraints = false
         field.text = text
         field.isSecureTextEntry = isSecure
-        field.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        // 最小 44（命中目标），大字号下随字长高不裁字（原等式固定高）。
+        field.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         BearyFormField.configure(
             field,
             placeholder: NSLocalizedString(placeholderKey, comment: ""),

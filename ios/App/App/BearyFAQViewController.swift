@@ -67,10 +67,28 @@ final class BearyFAQViewController: BearySettingsSubpageViewController {
         guard answerLabels.indices.contains(index), chevrons.indices.contains(index) else { return }
         let answerLabel = answerLabels[index]
         let expanded = answerLabel.isHidden
-        answerLabel.isHidden = !expanded
-        UIView.animate(withDuration: BearyMotion.normal) {
-            self.chevrons[index].transform = expanded ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
+        // 2026-12-14 减动效批：减动效开时箭头不播旋转（朝向直达终值表
+        // 状态），答案只 ≤0.15 淡化；常态箭头旋转 + 答案淡化 + 高度同动画，
+        // 不再答案瞬时跳高。
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        if expanded {
+            answerLabel.alpha = 0
         }
+        if reduceMotion {
+            chevrons[index].transform = expanded ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
+        }
+        UIView.animate(withDuration: reduceMotion ? 0.15 : BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: { // beary-lint: allow（减动效淡化上限 0.15，统一口径）
+            if !reduceMotion {
+                self.chevrons[index].transform = expanded ? CGAffineTransform(rotationAngle: .pi / 2) : .identity
+            }
+            answerLabel.isHidden = !expanded
+            answerLabel.alpha = expanded ? 1 : 0
+            self.view.layoutIfNeeded()
+        }, completion: { _ in
+            if !expanded {
+                answerLabel.alpha = 1
+            }
+        })
         sender.accessibilityValue = NSLocalizedString(expanded ? "settings.faq.expanded" : "settings.faq.collapsed", comment: "FAQ: expanded state")
     }
 }

@@ -255,7 +255,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
 
     @objc private func backButtonTapped() {
         if let nav = navigationController, nav.viewControllers.count > 1 {
-            nav.popViewController(animated: true)
+            nav.popViewController(animated: BearyMotion.animated(true))
             return
         }
         onBack?()

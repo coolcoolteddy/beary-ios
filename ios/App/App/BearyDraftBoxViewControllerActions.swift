@@ -60,7 +60,7 @@ extension BearyDraftBoxViewController {
             dismiss(animated: false, completion: wrappedCompletion)
             return
         }
-        dismiss(animated: true, completion: wrappedCompletion)
+        dismiss(animated: BearyMotion.animated(true), completion: wrappedCompletion)
     }
 
     @objc func newDraftTapped() {

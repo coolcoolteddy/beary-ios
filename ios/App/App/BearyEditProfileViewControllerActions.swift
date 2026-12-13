@@ -61,9 +61,9 @@ extension BearyEditProfileViewController {
         // 实际遮挡只算键盘与滚动区底边的交叠：浮动键盘底边未到滚动区底边
         // 时底部仍可见，不垫（旧算法只看键盘顶边到屏底的距离，浮动键盘
         // 停在中部也会算出几百 pt 的 inset）。
-        let scrollBottom = scrollView.frame.maxY
-        let reachesBottom = frameInView.maxY >= scrollBottom && frameInView.minY < scrollBottom
-        let inset: CGFloat = reachesBottom ? max(0, scrollBottom - frameInView.minY) : 0
+        // 2026-12-14 键盘批统一口径：inset = 遮挡 + 12（KeyboardInset 内算，
+        // 滚动区底锚安全区即键盘高 − 安全区底 + 12）；浮动键盘不垫。
+        let inset = KeyboardInset.bottom(forKeyboardFrame: frameInView, scrollView: scrollView, in: view)
         setEditKeyboardInset(inset, notification: notification, keyboardFrameInView: frameInView)
     }
 
@@ -72,22 +72,19 @@ extension BearyEditProfileViewController {
         let duration = (notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0.25
         let curveValue = (notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.intValue ?? UIView.AnimationCurve.easeInOut.rawValue
         let options = UIView.AnimationOptions(rawValue: UInt(curveValue << 16))
-        // 当前输入框被键盘盖住时滚到可见，不靠垫底空间。
+        // 当前输入框滚到距键盘顶 ≥24（统一口径，原只留 8）。
         var fieldRect: CGRect?
-        if let keyboardFrame = keyboardFrameInView {
+        if keyboardFrameInView != nil {
             for field in [nameField, handleField, signatureField] where field.isFirstResponder {
-                let fieldFrameInView = field.convert(field.bounds, to: view)
-                if fieldFrameInView.intersects(keyboardFrame) {
-                    fieldRect = scrollView.convert(fieldFrameInView, from: view).insetBy(dx: 0, dy: -8)
-                }
+                fieldRect = field.convert(field.bounds, to: view)
                 break
             }
         }
         UIView.animate(withDuration: duration, delay: 0, options: [options, .beginFromCurrentState], animations: {
             self.scrollView.contentInset.bottom = inset
             self.scrollView.verticalScrollIndicatorInsets.bottom = inset
-            if let fieldRect = fieldRect {
-                self.scrollView.scrollRectToVisible(fieldRect, animated: false)
+            if let fieldRect = fieldRect, let keyboardFrame = keyboardFrameInView {
+                KeyboardInset.scrollRectAboveKeyboard(fieldRect, keyboardFrame: keyboardFrame, scrollView: self.scrollView)
             }
         })
     }
