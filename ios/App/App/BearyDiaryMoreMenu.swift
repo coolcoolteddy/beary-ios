@@ -17,6 +17,8 @@ import UIKit
 // 保存为图片 icon_image、删除 icon_trash。
 // 收藏图标按态着色：已收藏实心＋bookmarkGold（2026-11-21 Li 定收藏选中金），
 // 未收藏空心＋ink 不着色（见 BearyBookmarkStore.menuAction）。
+// 置顶图标按态着色：已置顶 deepOrangeText（同卡片置顶标识色），未置顶 ink
+// 不着色——图标表状态，不只靠行文案。
 // 上锁行（日记上锁支 fix/diary-lock-faceid 接线用）：onLockToggle 为 nil 时
 // 不显示；该支合入后把它的上锁／取消上锁回调与 isLocked 接进来，
 // 不要另拼一份菜单；行文案走 diary.lock／diary.unlock（本支新建 key，
@@ -54,7 +56,7 @@ enum BearyDiaryMoreMenu {
     static func actions(for entry: Entry, in viewController: UIViewController, config: Config) -> [BearyConfirmSheet.Action] {
         var actions: [BearyConfirmSheet.Action] = []
         if let onPinToggle = config.onPinToggle {
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isPinned ? "diary.unpin" : "diary.pin", comment: ""), style: .default, handler: onPinToggle, iconName: "icon_pin"))
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isPinned ? "diary.unpin" : "diary.pin", comment: ""), style: .default, handler: onPinToggle, iconName: "icon_pin", iconTintColor: entry.isPinned ? BearyColors.deepOrangeText : nil))
         }
         actions.append(BearyBookmarkStore.menuAction(for: entry, in: viewController))
         if let onEdit = config.onEdit {
