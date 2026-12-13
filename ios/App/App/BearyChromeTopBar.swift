@@ -743,6 +743,9 @@ extension BearyChromeViewController {
     ///（时间线／回顾，Li 2026-12-13 定去掉记忆页），沿用旧钮的导航调用。
     @objc func bottomSegmentChanged() {
         let selected = bottomSegmented.selectedSegmentIndex
+        // 切段 selection（Li 2026-12-13 22:26 振动再多来点）：只在真切换
+        // 时触发；重拍已选段走 retapBottomSegment 的 press，不叠震。
+        if selected == 0 || selected == 1 { BearyHaptics.selection() }
         animateCapsuleFill(to: selected == UISegmentedControl.noSegment ? nil : selected)
         switch selected {
         case 0: didTapTimeline()

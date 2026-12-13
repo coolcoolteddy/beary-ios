@@ -103,7 +103,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         guard !isActive, gesture.state == .began, let host = host else { return }
         let point = gesture.location(in: host.view)
         guard let entryId = rowId(at: point) else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        BearyHaptics.medium()
         activate(preselecting: entryId)
     }
 
