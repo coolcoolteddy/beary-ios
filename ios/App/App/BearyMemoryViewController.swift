@@ -32,6 +32,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
 
     /// 容器切入本页时调：重算聚合＋今天天气（缓存命中不发网络）。
     func pageDidEnter() {
+        chromeScrollTracker.reset()
         reloadMemory()
     }
 
@@ -302,6 +303,8 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     // MARK: - 视图
 
     private let tableView = UITableView(frame: .zero, style: .plain)
+    /// 滚动收栏方向跟踪（与时间线同口径，见 BearyChromeScrollTracker）。
+    private var chromeScrollTracker = BearyChromeScrollTracker()
 
     private let headerView = UIView()
     private let headerStack = UIStackView()
@@ -785,6 +788,18 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     }
 
     // MARK: - UITableViewDataSource / Delegate
+
+    /// 滚动收栏（Li 2026-12-13 定，与时间线同口径）：上滑藏底栏与
+    /// 悬浮 +（本页无顶栏），下滑/近顶恢复。只认主表，pill 横滚不算。
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === tableView else { return }
+        if let hidden = chromeScrollTracker.update(
+            offsetY: scrollView.contentOffset.y,
+            topInset: scrollView.adjustedContentInset.top,
+            userScrolling: scrollView.isDragging || scrollView.isDecelerating) {
+            SceneDelegate.chrome?.setChromeHidden(hidden, animated: true)
+        }
+    }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         guard let data = data, !data.entries.isEmpty else { return 0 }

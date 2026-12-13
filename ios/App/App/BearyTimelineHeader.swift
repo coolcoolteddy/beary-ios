@@ -316,6 +316,16 @@ extension BearyTimelineViewController {
         guard scrollView === tableView else { return }
         updateCustomPullIndicator()
         updateStickyHeader()
+        // 滚动收栏（Li 2026-12-13 定）：上滑藏顶栏、底栏与悬浮 +，
+        // 下滑/近顶恢复；多选激活时栏给操作条让位，滚动不恢复。
+        if batchSelect?.isActive == true {
+            chromeScrollTracker.reset()
+        } else if let hidden = chromeScrollTracker.update(
+            offsetY: scrollView.contentOffset.y,
+            topInset: scrollView.adjustedContentInset.top,
+            userScrolling: scrollView.isDragging || scrollView.isDecelerating) {
+            SceneDelegate.chrome?.setChromeHidden(hidden, animated: true)
+        }
         // 加载三件套·加载更多：滑到离底部一屏时预加载下一页（复用现有
         // loadTimelineNextPage；loading/失败/无更多时守卫拦住）。
         if !timelineLoadingMore, timelineHasMore, !timelinePageFailed, !timelineEntries.isEmpty {

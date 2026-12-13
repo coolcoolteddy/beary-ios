@@ -2,8 +2,8 @@ import UIKit
 
 // ===== 批量多选（2026-12-13 Li 定 A 拖选涂抹）=====
 // 统一选择模式：长按卡片进入（该卡选中），点选 + 左侧勾选轨拖选涂抹，
-// 顶部黑胶囊计数，底部悬浮胶囊操作条。界面保持轻：列表行 + 小勾选圈，
-// 无卡片底色（勾选圈为覆盖层，不改各页 cell 布局）。
+// 顶部黑胶囊计数 + 全选动态图标，底部悬浮胶囊操作条。选中卡右移露
+// 选中图标、未选卡不动（Li 2026-12-13 纠正），不改各页 cell 布局。
 // 接入方提供：条目列、可见行 frame、操作列与执行回调；离开页面清空选择。
 
 struct BearyBatchAction {
@@ -124,6 +124,12 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             self?.layoutChecks()
         }
         updateChrome()
+        // 多选操作条与容器底栏同占底部（Li 2026-12-13 真机：底栏挡住
+        // 底部选择区域）：容器直属页（时间线/搜索）进多选先藏顶栏、
+        // 底栏与悬浮 + 给操作条让位；弹窗页的栏在弹窗后，不碰。
+        if host.parent === SceneDelegate.chrome {
+            SceneDelegate.chrome?.setBarsVisible(false, animated: true)
+        }
         config.onActiveChanged?(true)
         UIAccessibility.post(notification: .announcement,
                              argument: NSLocalizedString("batch.mode_on", comment: ""))
@@ -145,6 +151,11 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         actionBar.removeFromSuperview()
         for view in checkViews.values { view.removeFromSuperview() }
         checkViews.removeAll()
+        // 退出多选恢复容器栏；搜索页本就藏栏（容器切页口径），不误恢复。
+        if host?.parent === SceneDelegate.chrome,
+           SceneDelegate.chrome?.currentPage != .search {
+            SceneDelegate.chrome?.setBarsVisible(true, animated: true)
+        }
         config.onActiveChanged?(false)
     }
 
@@ -272,7 +283,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             stack.leadingAnchor.constraint(equalTo: actionBar.leadingAnchor, constant: BearySpace.sm),
             stack.trailingAnchor.constraint(equalTo: actionBar.trailingAnchor, constant: -BearySpace.sm),
         ])
-        layoutChecks()
+        layoutChecks(animatedShift: true)
     }
 
     @objc private func cancelTapped() { deactivate() }
@@ -288,7 +299,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         }
         BearyHaptics.selection()
         updateChrome()
-        layoutChecks()
+        layoutChecks(animatedShift: true)
     }
 
     @objc private func actionTapped(_ sender: UIButton) {
@@ -377,13 +388,13 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             orderedSelection.append(entryId)
             BearyHaptics.selection()
             updateChrome()
-            layoutChecks()
+            layoutChecks(animatedShift: true)
         } else if !target, selected.contains(entryId) {
             selected.remove(entryId)
             orderedSelection.removeAll { $0 == entryId }
             BearyHaptics.selection()
             updateChrome()
-            layoutChecks()
+            layoutChecks(animatedShift: true)
         }
     }
 
@@ -397,13 +408,13 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         }
         BearyHaptics.selection()
         updateChrome()
-        layoutChecks()
+        layoutChecks(animatedShift: true)
     }
 
     private func rowId(at point: CGPoint) -> String? {
         for (entryId, frame, _) in config.visibleRows() {
-            // 多选态命中区含卡片外侧左侧的勾选圈留白。
-            let hit = isActive
+            // 选中卡右移后命中区含左侧露出的勾选区；未选卡不动、命中即卡身。
+            let hit = isActive && selected.contains(entryId)
                 ? CGRect(x: frame.minX - rowShift, y: frame.minY,
                          width: frame.width + rowShift, height: frame.height)
                 : frame
@@ -412,13 +423,19 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         return nil
     }
 
-    /// 卡片右移让位（弹性）；新滚入的行由 layoutChecks 定时补移（不动画）。
+    /// 选中卡右移露勾、未选卡不动（Li 2026-12-13 纠正：长按一卡
+    /// 其余没选也右移很混乱，要右滑编辑那种选中那块区域右移）。
+    /// 新滚入/复用的行由 layoutChecks 定时补位（不动画，动画中途不打断）。
     private func applyRowShift(animated: Bool) {
-        for (_, _, rowView) in config.visibleRows() {
-            guard let rowView = rowView, rowView.transform.tx != rowShift else { continue }
-            shiftedViews.add(rowView)
+        for (entryId, _, rowView) in config.visibleRows() {
+            guard let rowView = rowView else { continue }
+            let targetTx = selected.contains(entryId) ? rowShift : 0
+            guard rowView.transform.tx != targetTx else { continue }
+            if !animated, rowView.transform.tx != 0,
+               rowView.transform.tx != rowShift { continue }
+            if targetTx == rowShift { shiftedViews.add(rowView) }
             var target = rowView.transform
-            target.tx = rowShift
+            target.tx = targetTx
             if animated && !UIAccessibility.isReduceMotionEnabled {
                 // Li 2026-12-13：横向位移落位先快后慢、无过冲（对勾缩放不动）。
                 UIView.animate(withDuration: BearyMotion.normal, delay: 0,
@@ -450,48 +467,40 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
     // MARK: - 勾选圈与计数
 
-    private func layoutChecks() {
+    private func layoutChecks(animatedShift: Bool = false) {
         guard isActive, let host = host else { return }
-        applyRowShift(animated: false)
+        applyRowShift(animated: animatedShift)
         let rows = config.visibleRows()
         let visibleIds = Set(rows.map { $0.0 })
-        for (entryId, view) in checkViews where !visibleIds.contains(entryId) {
+        for (entryId, view) in checkViews
+        where !visibleIds.contains(entryId) || !selected.contains(entryId) {
             view.removeFromSuperview()
             checkViews.removeValue(forKey: entryId)
         }
-        for (entryId, frame, _) in rows {
+        for (entryId, frame, _) in rows where selected.contains(entryId) {
             let view = checkViews[entryId] ?? makeCheckView()
             if view.superview == nil {
                 host.view.addSubview(view)
                 checkViews[entryId] = view
             }
-            // 勾选圈在卡片外侧左侧留白区、垂直居中（预览 v3）。
+            // 选中图标露在右移卡左侧空出的区域、垂直居中。
             view.frame = CGRect(x: frame.minX - rowShift + BearySpace.sm,
-                                y: frame.midY - 11, width: 22, height: 22)
+                                y: frame.midY - 12, width: 24, height: 24)
             host.view.bringSubviewToFront(view)
-            configureCheck(view, isSelected: selected.contains(entryId))
         }
         host.view.bringSubviewToFront(topBar)
         host.view.bringSubviewToFront(actionBar)
     }
 
+    /// 选中图标用资产库 icon_check_circle（Li 2026-12-13：选中图标
+    /// 今天新做了），橙色手绘圈勾，不再自绘圆底+白勾。
     private func makeCheckView() -> UIView {
-        let view = UIView()
+        let view = UIImageView(
+            image: BearyIconImages.image(named: "icon_check_circle", pointSize: 24))
+        view.tintColor = BearyColors.orange
+        view.contentMode = .scaleAspectFit
         view.isUserInteractionEnabled = false
-        view.layer.cornerRadius = 999
-        view.layer.borderWidth = 1.5
-        let mark = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 14))
-        mark.tintColor = .white
-        mark.frame = CGRect(x: 4, y: 4, width: 14, height: 14)
-        mark.tag = 7
-        view.addSubview(mark)
         return view
-    }
-
-    private func configureCheck(_ view: UIView, isSelected: Bool) {
-        view.backgroundColor = isSelected ? BearyColors.orange : BearyColors.bg.withAlphaComponent(0.85)
-        view.layer.borderColor = (isSelected ? BearyColors.orange : BearyColors.gray).cgColor
-        view.viewWithTag(7)?.isHidden = !isSelected
     }
 
     /// 全选图标两态切换：橙勾错峰约 50ms、单勾约 0.28s 弹簧缩放淡入，

@@ -560,6 +560,8 @@ class BearyTimelineViewController: UIViewController {
     var stickyHeaderCurrentTitle: String?
     let headerContainer = UIView()
     var batchSelect: BearyBatchSelectController?
+    /// 滚动收栏方向跟踪（上滑藏顶栏/底栏/+、下滑恢复，见 BearyChromeScrollTracker）。
+    var chromeScrollTracker = BearyChromeScrollTracker()
     let calendarCard = BearyCalendarCardView()
     /// 留灯·回来卡片：离上一篇超过 7 天时在表头顶部轻轻放一张
     /// （视图见 BearyTimelineHeader.BearyWelcomeBackCardView，
@@ -682,10 +684,13 @@ class BearyTimelineViewController: UIViewController {
         super.viewWillAppear(animated)
         // 留灯·回来卡片：回页时重评估（已展示过的同一篇留着不动，不闪藏）。
         refreshWelcomeBackCard()
-        // 回到本页时栏恢复可见（不带动画，避免进页先闪一下栏）。
-        // setChromeHidden 由容器 lane 在 SceneDelegate.swift 提供，本文件只调用。
-        // 下滑藏栏已拆除（第 11 项）：底栏分段器与 FAB 常驻，不再按滚动方向藏栏。
-        SceneDelegate.chrome?.setChromeHidden(false, animated: false)
+        // 回到本页时栏恢复可见（不带动画，避免进页先闪一下栏）；
+        // 多选激活时栏须给操作条让位，不恢复。滚动收栏见
+        // BearyTimelineHeader.scrollViewDidScroll（Li 2026-12-13 定）。
+        if batchSelect?.isActive != true {
+            chromeScrollTracker.reset()
+            SceneDelegate.chrome?.setChromeHidden(false, animated: false)
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -715,7 +720,8 @@ class BearyTimelineViewController: UIViewController {
     /// 可见性守卫：本页被切走（isHidden）或不在窗内时不碰栏——否则后台
     /// 首拉回包会在首页下滚藏栏后又把栏亮出来，破坏首页滚动藏栏。
     func restoreChromeAfterTimelineAction() {
-        guard view.window != nil, !view.isHidden else { return }
+        guard view.window != nil, !view.isHidden, batchSelect?.isActive != true else { return }
+        chromeScrollTracker.reset()
         SceneDelegate.chrome?.setChromeHidden(false, animated: false)
     }
 
@@ -800,7 +806,7 @@ extension BearyTimelineViewController {
     func installBatchSelect() {
         let controller = BearyBatchOperations.makeController(
             host: self, actions: BearyBatchOperations.standardActions(),
-            allowsSelectAll: false,
+            allowsSelectAll: true, // 全选动态图标组（Li 2026-12-13：今天新做了要用）
             entries: { [weak self] in
                 self?.currentSections().flatMap { $0.entries } ?? []
             },
