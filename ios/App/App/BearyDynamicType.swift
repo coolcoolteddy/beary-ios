@@ -179,6 +179,13 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .bold))
     }
 
+    /// 语义：空态标题（BearyStateView／BearyEmptyStateView 共用）。定版值：
+    /// 18 semibold，scaled（2026-12-14 统一优化批1两套空态合一改档，
+    /// 旧 15 bold；副文走 smallBodyFont 15 regular，不另立入口）。
+    static func emptyStateTitleFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 18, weight: .semibold))
+    }
+
     /// 语义：小号常规（分段器、清除钮、按钮）。定版值：15 regular，scaled（规范第 11 节，2026-11-04 Li 定）。
     static func smallBodyFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 15))

@@ -3,9 +3,12 @@ import UIKit
 // ===== BearyStateView 统一状态视图（B 批）=====
 // 空态 / 加载态 / 错误重试态 / 未登录引导态共用一处组件，后续各页接入时只换本视图，
 // 不动各页自身的显隐逻辑（本批示范接入见 BearyTrashViewController 的失败态）。
-// 结构（竖向居中栈）：图标圆（54 圈：橙 18% 底 + 1pt 25% 橙圈，选人 sheet 空态圆同款；
-// 无图标时整行隐藏）＋标题（15 粗体 ink）＋副文案（12 gray，多行居中）＋
-// 动作钮（BearyButton，默认 secondaryOutline 常规 44/12；调用方可传其他工厂样式）。
+// 结构（竖向居中栈）：图标圆（56 圈 surface2 底＋28 图标；无图标时整行隐藏）
+// ＋标题（18 semibold ink）＋副文案（15 gray，宽 ≤280、最多 2 行居中）＋
+// 动作钮（BearyButton，高 ≥48 胶囊、左右内距 24；调用方可传其他工厂样式，
+// 高取 max(48, 样式高)）。间距图标→标题 16／标题→副文 8／副文→钮 20。
+// 2026-12-14 批1：与 BearyEmptyStateView 两套空态合一改档（旧标题 15／
+// 副文 12／钮 44 圆角 12／图标 54），数值只改组件、调用点不动。
 // 失败态统一重试钮：图标 icon_refresh 15pt＋标题「重试」（configure 传 actionIconName，
 // 图标与间距见 applyActionIcon；不传则无图标，旧调用方不动）。
 // 加载态：三点跳动（可见改动 B 组，Li 2026-12-12 点头；与信息流脚部
@@ -13,8 +16,8 @@ import UIKit
 // 边框重刷：动作钮边框是 CGColor，赋值时固化——traitCollectionDidChange 内重赋
 // （钮自身也会重刷；本视图再兜底一层，空态按钮边框深浅切换不跟随的问题不再复发）。
 // 调用：configure(...) 一次配齐；无标题/副文案/动作时对应行自动隐藏；动作走闭包 onAction。
-// 宽度说明：本视图自身无固定宽，放在 center 对齐的栈内时宽由内容决定；长副文案
-// 需调用方另给宽度约束，否则多行文案只按内容宽换行。
+// 宽度说明：本视图自身无固定宽，放在 center 对齐的栈内时宽由内容决定；
+// 副文案自带 ≤280 且 ≤栈宽的上限约束，长文案按 280 换行、超 2 行截断。
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
 /// Word-wrap fallback for spaceless runs (long English word, URL): UILabel
@@ -148,13 +151,14 @@ final class BearyStateView: UIView {
     private func build() {
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = 12
+        // 批1合一间距：图标→标题 16（栈默认），标题→副文 8、副文→钮 20 走 custom。
+        stack.spacing = BearySpace.lg
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
         iconCircle.backgroundColor = BearyColors.surface2
         iconCircle.layer.borderWidth = 0
-        iconCircle.layer.cornerRadius = 27
+        iconCircle.layer.cornerRadius = Self.iconCircleDiameter / 2
         iconCircle.layer.masksToBounds = true
         iconCircle.translatesAutoresizingMaskIntoConstraints = false
 
@@ -169,7 +173,7 @@ final class BearyStateView: UIView {
         loadingDots.translatesAutoresizingMaskIntoConstraints = false
         loadingDots.isHidden = true
 
-        titleLabel.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 15))
+        titleLabel.font = BearyDynamicType.emptyStateTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
@@ -177,16 +181,16 @@ final class BearyStateView: UIView {
         titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        subtitleLabel.font = BearyDynamicType.captionFont()
+        subtitleLabel.font = BearyDynamicType.smallBodyFont()
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.textAlignment = .center
-        subtitleLabel.numberOfLines = 0
-        subtitleLabel.lineBreakMode = .byWordWrapping
+        subtitleLabel.numberOfLines = 2
+        subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         actionButton.translatesAutoresizingMaskIntoConstraints = false
-        actionButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
+        actionButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xxl, bottom: 0, right: BearySpace.xxl)
         actionButton.addTarget(self, action: #selector(actionTapped), for: .touchUpInside)
         actionButton.bearyAddPressFeedback()
 
@@ -196,9 +200,10 @@ final class BearyStateView: UIView {
         stack.addArrangedSubview(titleLabel)
         stack.addArrangedSubview(subtitleLabel)
         stack.addArrangedSubview(actionButton)
-        stack.setCustomSpacing(4, after: titleLabel)
+        stack.setCustomSpacing(BearySpace.sm, after: titleLabel)
+        stack.setCustomSpacing(BearySpace.xl, after: subtitleLabel)
 
-        let heightConstraint = actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height)
+        let heightConstraint = actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.actionButtonMinHeight)
         heightConstraint.isActive = true
         self.actionHeightConstraint = heightConstraint
 
@@ -207,14 +212,30 @@ final class BearyStateView: UIView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            iconCircle.widthAnchor.constraint(equalToConstant: 54),
-            iconCircle.heightAnchor.constraint(equalToConstant: 54),
+            iconCircle.widthAnchor.constraint(equalToConstant: Self.iconCircleDiameter),
+            iconCircle.heightAnchor.constraint(equalToConstant: Self.iconCircleDiameter),
             iconView.centerXAnchor.constraint(equalTo: iconCircle.centerXAnchor),
             iconView.centerYAnchor.constraint(equalTo: iconCircle.centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 25),
-            iconView.heightAnchor.constraint(equalToConstant: 25),
+            iconView.widthAnchor.constraint(equalToConstant: Self.iconPointSize),
+            iconView.heightAnchor.constraint(equalToConstant: Self.iconPointSize),
             loadingDots.centerXAnchor.constraint(equalTo: stack.centerXAnchor),
+            subtitleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: Self.subtitleMaxWidth),
+            subtitleLabel.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
         ])
+    }
+
+    /// 批1合一数值：图标圆 56／圆内图标 28／副文宽上限 280／动作钮高下限 48。
+    private static let iconCircleDiameter: CGFloat = 56
+    private static let iconPointSize: CGFloat = 28
+    private static let subtitleMaxWidth: CGFloat = 280
+    private static let actionButtonMinHeight: CGFloat = 48
+
+    /// 动作钮胶囊圆角随实际高走半高（大字号高生长时仍是胶囊，
+    /// 不写死 24）；BearyButton 只在 init 设样式圆角，此处覆写不被刷回
+    /// （refreshChrome 只刷边框色）。
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        actionButton.layer.cornerRadius = actionButton.bounds.height / 2
     }
 
     /// 一次配齐。kind 只决定加载转圈与否（loading 时图标换转圈、动作钮隐藏）；
@@ -229,7 +250,7 @@ final class BearyStateView: UIView {
             iconView.isHidden = false
             loadingDots.isHidden = true
             loadingDots.stopAnimating()
-            iconView.image = BearyIconImages.image(named: name, pointSize: 25)
+            iconView.image = BearyIconImages.image(named: name, pointSize: Self.iconPointSize)
         } else if isLoading {
             iconCircle.isHidden = true
             iconView.isHidden = true
@@ -245,6 +266,8 @@ final class BearyStateView: UIView {
         titleLabel.isHidden = (title == nil)
         subtitleLabel.text = bearyBreakableText(subtitle)
         subtitleLabel.isHidden = (subtitle == nil)
+        // 无副文时标题直达动作钮：标题后距改 20（有副文时 8 接副文、副文后 20 接钮）。
+        stack.setCustomSpacing(subtitle == nil ? BearySpace.xl : BearySpace.sm, after: titleLabel)
         // polish-p3-31：标题＋副文案合并为一个读屏停靠；错误态变化时播报。
         // Word wrapping: English breaks at word boundaries and Chinese
         // wraps as before; spaceless long runs get break opportunities
@@ -277,7 +300,7 @@ final class BearyStateView: UIView {
             }
             actionButton.setTitle(actionTitle, for: .normal)
             actionButton.isHidden = false
-            self.actionHeightConstraint?.constant = actionStyle.height
+            self.actionHeightConstraint?.constant = max(Self.actionButtonMinHeight, actionStyle.height)
             // 失败态统一重试钮带官方 icon_refresh（调用方显式传图优先）；
             // 此前先设图再被 applyActionIcon(nil) 清掉，图标实际没显示。
             self.applyActionIcon(name: actionIconName ?? (kind == .error ? "icon_refresh" : nil), title: actionTitle)
@@ -290,7 +313,7 @@ final class BearyStateView: UIView {
 
     /// 动作钮图标（Feed 重试钮同款：icon_refresh 15pt、标题左留 6pt 间距）。
     /// UIButton 固有宽不含 titleEdgeInsets：图标在位时另给最小宽下限
-    ///（图宽 + 6 间距 + 实测标题宽 + 左右内边距各 20），免标题被裁 6pt；
+    ///（图宽 + 6 间距 + 实测标题宽 + 左右内边距各 24），免标题被裁 6pt；
     /// 下限约束只保底，大字号时标题仍可向外生长。
     private func applyActionIcon(name: String?, title: String) {
         self.clearActionIcon()
@@ -301,7 +324,7 @@ final class BearyStateView: UIView {
         actionButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 0)  // beary-lint: allow
         let titleFont = actionButton.titleLabel?.font ?? actionButtonStyle.titleFont
         let titleWidth = ceil((title as NSString).size(withAttributes: [.font: titleFont]).width)
-        let minWidth = icon.size.width + 6 + titleWidth + 40
+        let minWidth = icon.size.width + 6 + titleWidth + BearySpace.xxl * 2
         let constraint = actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: minWidth)
         constraint.isActive = true
         self.actionIconWidthConstraint = constraint
@@ -326,12 +349,12 @@ final class BearyStateView: UIView {
         self.actionHeightConstraint = nil
         let button = BearyButton(style: style)
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
+        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xxl, bottom: 0, right: BearySpace.xxl)
         button.addTarget(self, action: #selector(actionTapped), for: .touchUpInside)
         button.bearyAddPressFeedback()
         button.isHidden = wasHidden
         stack.addArrangedSubview(button)
-        let heightConstraint = button.heightAnchor.constraint(greaterThanOrEqualToConstant: style.height)
+        let heightConstraint = button.heightAnchor.constraint(greaterThanOrEqualToConstant: max(Self.actionButtonMinHeight, style.height))
         heightConstraint.isActive = true
         self.actionButton = button
         self.actionButtonStyle = style
@@ -353,10 +376,11 @@ final class BearyStateView: UIView {
 }
 
 // ===== BearyEmptyStateView 统一空态视图（审查 G16）=====
-// 全站空态同一款：手绘熊脸线图标 icon_mood（44pt，墨色 tint）＋一行标题
-// （15 粗体 ink）＋可选副文案（13 灰）＋可选 CTA（常规描边钮）。
-// 与 BearyStateView 的区别：空态不用 54 灰圆＋25 图标，熊脸本身就是视觉，
-// 直接 44pt 裸图标；失败／加载／登录态仍走 BearyStateView，不动。
+// 全站空态同一款：手绘熊脸线图标 icon_mood（56pt，墨色 tint）＋标题
+// （18 semibold ink）＋可选副文案（15 灰，宽 ≤280、最多 2 行）＋可选 CTA
+// （高 ≥48 胶囊、左右内距 24）。间距图标→标题 16／标题→副文 8／副文→钮 20。
+// 2026-12-14 批1与 BearyStateView 合一改档，两套数值一致；区别只剩图标形态：
+// 空态熊脸本身就是视觉、56pt 裸图标，失败／加载／登录态走 StateView 灰圆。
 // 副文案可点：subtitleAction 非空时副文案改走文字钮（广场「写一篇」同款），
 // 外观与副文案一致，只多一个按钮 trait。
 final class BearyEmptyStateView: UIView {
@@ -384,7 +408,7 @@ final class BearyEmptyStateView: UIView {
     private func build() {
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = BearySpace.md
+        stack.spacing = BearySpace.lg
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
 
@@ -393,11 +417,11 @@ final class BearyEmptyStateView: UIView {
         iconView.translatesAutoresizingMaskIntoConstraints = false
         // polish-p3-31：熊脸图标是装饰，不单独停靠。
         iconView.isAccessibilityElement = false
-        if let bear = BearyIconImages.image(named: "icon_mood", pointSize: 44) {
+        if let bear = BearyIconImages.image(named: "icon_mood", pointSize: Self.iconPointSize) {
             iconView.image = bear
         }
 
-        titleLabel.font = BearyDynamicType.smallActionFont()
+        titleLabel.font = BearyDynamicType.emptyStateTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
@@ -405,18 +429,18 @@ final class BearyEmptyStateView: UIView {
         titleLabel.lineBreakMode = .byWordWrapping
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        subtitleLabel.font = BearyDynamicType.secondaryFont()
+        subtitleLabel.font = BearyDynamicType.smallBodyFont()
         subtitleLabel.adjustsFontForContentSizeCategory = true
         subtitleLabel.textColor = BearyColors.gray
         subtitleLabel.textAlignment = .center
-        subtitleLabel.numberOfLines = 0
-        subtitleLabel.lineBreakMode = .byWordWrapping
+        subtitleLabel.numberOfLines = 2
+        subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        subtitleButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        subtitleButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
         subtitleButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        subtitleButton.titleLabel?.numberOfLines = 0
-        subtitleButton.titleLabel?.lineBreakMode = .byWordWrapping
+        subtitleButton.titleLabel?.numberOfLines = 2
+        subtitleButton.titleLabel?.lineBreakMode = .byTruncatingTail
         subtitleButton.titleLabel?.textAlignment = .center
         subtitleButton.setTitleColor(BearyColors.gray, for: .normal)
         subtitleButton.translatesAutoresizingMaskIntoConstraints = false
@@ -424,7 +448,7 @@ final class BearyEmptyStateView: UIView {
         subtitleButton.bearyAddPressFeedback()
 
         actionButton.translatesAutoresizingMaskIntoConstraints = false
-        actionButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20) // beary-lint: allow（BearyButton.retryPage 同款：左右内边距 20 由调用方下）
+        actionButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xxl, bottom: 0, right: BearySpace.xxl)
         actionButton.addTarget(self, action: #selector(actionTapped), for: .touchUpInside)
         actionButton.bearyAddPressFeedback()
 
@@ -434,16 +458,33 @@ final class BearyEmptyStateView: UIView {
         stack.addArrangedSubview(subtitleButton)
         stack.addArrangedSubview(actionButton)
         stack.setCustomSpacing(BearySpace.sm, after: titleLabel)
+        stack.setCustomSpacing(BearySpace.xl, after: subtitleLabel)
+        stack.setCustomSpacing(BearySpace.xl, after: subtitleButton)
 
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 44),
-            iconView.heightAnchor.constraint(equalToConstant: 44),
-            actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButtonStyle.secondaryOutline(.regular).height),
+            iconView.widthAnchor.constraint(equalToConstant: Self.iconPointSize),
+            iconView.heightAnchor.constraint(equalToConstant: Self.iconPointSize),
+            subtitleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: Self.subtitleMaxWidth),
+            subtitleLabel.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
+            subtitleButton.widthAnchor.constraint(lessThanOrEqualToConstant: Self.subtitleMaxWidth),
+            subtitleButton.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
+            actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.actionButtonMinHeight),
         ])
+    }
+
+    /// 批1合一数值（与 BearyStateView 同值）：熊脸 56／副文宽上限 280／钮高下限 48。
+    private static let iconPointSize: CGFloat = 56
+    private static let subtitleMaxWidth: CGFloat = 280
+    private static let actionButtonMinHeight: CGFloat = 48
+
+    /// 动作钮胶囊圆角随实际高走半高，同 BearyStateView。
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        actionButton.layer.cornerRadius = actionButton.bounds.height / 2
     }
 
     /// 一次配齐：标题必有；副文案与 CTA 按有无显隐；subtitleAction 非空时
@@ -452,6 +493,8 @@ final class BearyEmptyStateView: UIView {
         titleLabel.text = bearyBreakableText(title)
         subtitleLabel.text = bearyBreakableText(subtitle)
         subtitleLabel.isHidden = subtitle == nil || subtitleAction != nil
+        // 无副文（标签与可点钮都隐藏）时标题直达动作钮：标题后距改 20。
+        stack.setCustomSpacing(subtitle == nil ? BearySpace.xl : BearySpace.sm, after: titleLabel)
         // polish-p3-31：标题＋副文案合并为一个读屏停靠；副文案可点时它本身是按钮、单独停靠。
         if subtitleAction == nil, let subtitle = subtitle, !subtitle.isEmpty {
             titleLabel.isAccessibilityElement = true

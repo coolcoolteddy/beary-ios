@@ -19,18 +19,26 @@ enum BearyNavigation {
 }
 
 
-/// 阴影 token（视觉清单 Grok 项 2）：hairline 用于搜索框、callout；
-/// raised 用于 FAB、新内容条、居中弹层、底 sheet。只改数值一档，
-/// 不新增阴影层；弹层本身的两档数值（#519 视觉不变前提）本支不动。
+/// 阴影 token（视觉清单 Grok 项 2；2026-12-14 统一优化批1改暖灰＋三层档）：
+/// hairline 用于搜索框、callout；raised 用于 FAB、新内容条、居中弹层、底 sheet；
+/// focused 为聚焦态。旧三档签名与数值（opacity／radius／offset）不动，
+/// 只把影色由纯黑改暖灰 rgb(68,64,60)——纯黑影压在暖白底上发脏。
+/// 新增 L1（卡片／悬浮件）／L2（弹窗）三层档见 applyL1／applyL2。
+/// CALayer shadowRadius 取 CSS blur 一半（本仓既有口径，见 BearySheetChrome
+/// 注释）：统一口径三层写作 y/blur/spread/opacity，落到 radius 时除以 2。
 enum BearyShadow {
+    /// 暖灰影色 rgb(68,64,60)，浅色三层与旧三档共用。
+    static var warmGrayColor: CGColor {
+        UIColor(red: 68.0 / 255.0, green: 64.0 / 255.0, blue: 60.0 / 255.0, alpha: 1).cgColor
+    }
     static func applyHairline(to layer: CALayer) {
-        layer.shadowColor = BearySheetChrome.shadowColor
+        layer.shadowColor = warmGrayColor
         layer.shadowOpacity = 0.08
         layer.shadowRadius = 4
         layer.shadowOffset = CGSize(width: 0, height: 1)
     }
     static func applyRaised(to layer: CALayer) {
-        layer.shadowColor = BearySheetChrome.shadowColor
+        layer.shadowColor = warmGrayColor
         layer.shadowOpacity = 0.12
         layer.shadowRadius = 8
         layer.shadowOffset = CGSize(width: 0, height: 2)
@@ -49,10 +57,113 @@ enum BearyShadow {
         UIColor(red: 180 / 255, green: 120 / 255, blue: 60 / 255, alpha: 1).cgColor
     }
     static func applyFocused(to layer: CALayer) {
-        layer.shadowColor = BearySheetChrome.shadowColor
+        layer.shadowColor = warmGrayColor
         layer.shadowOpacity = 0.16
         layer.shadowRadius = 12
         layer.shadowOffset = CGSize(width: 0, height: 4)
+    }
+
+    // MARK: 三层档 L1／L2（2026-12-14 批1新增）
+
+    /// 一层影的参数：offsetY／blur（CSS 口径，radius 取半）／spread（负值内缩）／opacity。
+    private struct LayerSpec {
+        let offsetY: CGFloat
+        let blur: CGFloat
+        let spread: CGFloat
+        let opacity: Float
+    }
+
+    /// L1 三层（y/blur/spread/opacity）：1/2/0/.05、4/8/-2/.05、10/20/-6/.06。
+    private static let l1Specs: [LayerSpec] = [
+        LayerSpec(offsetY: 1, blur: 2, spread: 0, opacity: 0.05),
+        LayerSpec(offsetY: 4, blur: 8, spread: -2, opacity: 0.05),
+        LayerSpec(offsetY: 10, blur: 20, spread: -6, opacity: 0.06),
+    ]
+    /// L2 三层：2/4/0/.04、8/16/-4/.06、20/40/-10/.09。
+    private static let l2Specs: [LayerSpec] = [
+        LayerSpec(offsetY: 2, blur: 4, spread: 0, opacity: 0.04),
+        LayerSpec(offsetY: 8, blur: 16, spread: -4, opacity: 0.06),
+        LayerSpec(offsetY: 20, blur: 40, spread: -10, opacity: 0.09),
+    ]
+
+    /// 子层 name 前缀，兼存 spread 与 cornerRadius 供 updateLayeredShadow
+    /// 重算 shadowPath（格式 bearyLayeredShadow|<spread>|<cornerRadius>），
+    /// 不引入 associated object。
+    private static let layeredNamePrefix = "bearyLayeredShadow|"
+
+    /// L1 三层暖灰影（卡片／悬浮件）。CALayer 一层一影，三层靠 3 个子层
+    /// 叠在宿主 layer 最底下（insertSublayer at 0），宿主自身 shadow 清零防双影。
+    /// 调用方须知：
+    /// - 宿主 view 的 layer.masksToBounds 须为 false，否则子层影被裁掉；
+    ///   宿主内容要裁圆角时把裁剪放内层子 view，不要裁宿主本身。
+    /// - 子层 frame／shadowPath 按 apply 时的 bounds 算，bounds 变了不会自己跟：
+    ///   调用方在 layoutSubviews 里调 updateLayeredShadow(on:) 跟随
+    ///   （滚动列表 cell 禁用本档，三子层＋path 重算滚动时太贵，列表走旧单层档）。
+    /// - 深浅按 apply 时 traitCollection 判定：深色只建单层黑影 opacity .24
+    ///   （取中层几何）；深浅切换后须重新 apply（traitCollectionDidChange 里调），
+    ///   updateLayeredShadow 只跟 frame、不换档。
+    /// - 重复 apply 先清旧子层再建，不叠加；不用时 removeLayeredShadow(from:)。
+    static func applyL1(to view: UIView, cornerRadius: CGFloat) {
+        applyLayered(specs: l1Specs, to: view, cornerRadius: cornerRadius)
+    }
+
+    /// L2 三层暖灰影（弹窗／底 sheet 悬浮卡）。调用方须知同 applyL1。
+    static func applyL2(to view: UIView, cornerRadius: CGFloat) {
+        applyLayered(specs: l2Specs, to: view, cornerRadius: cornerRadius)
+    }
+
+    private static func applyLayered(specs: [LayerSpec], to view: UIView, cornerRadius: CGFloat) {
+        removeLayeredShadow(from: view)
+        // 宿主自身影清零：三层全走子层，免旧单层影叠加。
+        view.layer.shadowOpacity = 0
+        view.layer.shadowPath = nil
+        let isDark = view.traitCollection.userInterfaceStyle == .dark
+        // 深色单层黑 .24：取中层（specs[1]）的 offset／blur／spread 几何。
+        let effective: [(spec: LayerSpec, color: CGColor, opacity: Float)] = isDark
+            ? [(specs[1], UIColor.black.cgColor, Float(0.24))]
+            : specs.map { ($0, warmGrayColor, $0.opacity) }
+        for entry in effective {
+            let sub = CALayer()
+            sub.name = layeredNamePrefix + "\(entry.spec.spread)|\(cornerRadius)"
+            sub.shadowColor = entry.color
+            sub.shadowOpacity = entry.opacity
+            sub.shadowRadius = entry.spec.blur / 2
+            sub.shadowOffset = CGSize(width: 0, height: entry.spec.offsetY)
+            sub.masksToBounds = false
+            view.layer.insertSublayer(sub, at: 0)
+        }
+        updateLayeredShadow(on: view)
+    }
+
+    /// bounds 变化后跟随：重设每个影子层的 frame（= 宿主 bounds）与
+    /// shadowPath（bounds 按 spread 内缩的圆角矩形，圆角随 spread 同步收，
+    /// 不小于 0）。调用方在 layoutSubviews 里调；无影子层时空转。
+    /// 关隐式动画，免 layout 时影子层自己飘。
+    static func updateLayeredShadow(on view: UIView) {
+        guard let sublayers = view.layer.sublayers else { return }
+        let shadowLayers = sublayers.filter { ($0.name ?? "").hasPrefix(layeredNamePrefix) }
+        guard shadowLayers.isEmpty == false else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for sub in shadowLayers {
+            let parts = (sub.name ?? "").split(separator: "|")
+            guard parts.count == 3,
+                  let spread = Double(parts[1]),
+                  let cornerRadius = Double(parts[2]) else { continue }
+            sub.frame = view.bounds
+            // spread 为负即内缩：insetBy 正值向内收，故取 -spread。
+            let rect = view.bounds.insetBy(dx: CGFloat(-spread), dy: CGFloat(-spread))
+            let radius = max(0, CGFloat(cornerRadius + spread))
+            sub.shadowPath = UIBezierPath(roundedRect: rect, cornerRadius: radius).cgPath
+        }
+        CATransaction.commit()
+    }
+
+    /// 摘掉三层影子层（复用／换档／深浅重 apply 前调；apply 内部已先调）。
+    static func removeLayeredShadow(from view: UIView) {
+        view.layer.sublayers?
+            .filter { ($0.name ?? "").hasPrefix(layeredNamePrefix) }
+            .forEach { $0.removeFromSuperlayer() }
     }
 }
 
@@ -85,7 +196,15 @@ enum BearyMotion {
     /// 弹簧动画统一入口：与 `UIView.animate(withDuration: normal, delay: 0,
     /// usingSpringWithDamping: springDamping, initialSpringVelocity: 0,
     /// options: [], animations:)` 同形；duration／options 不同时作参数传。
+    /// 减动效内置降级（2026-12-14 批1，scan-D D-34）：开启系统减动效时
+    /// 不播弹簧，animations 直达终值、completion 同步回调 true，
+    /// 调用点不再各自门控（旧两调用点均未门控）。
     static func springAnimate(duration: TimeInterval = normal, options: UIView.AnimationOptions = [], animations: @escaping () -> Void, completion: ((Bool) -> Void)? = nil) {
+        guard animated(true) else {
+            animations()
+            completion?(true)
+            return
+        }
         UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: springDamping, initialSpringVelocity: 0, options: options, animations: animations, completion: completion)
     }
     /// 局部状态动效统一时长（规格附录第 3 项已定）：开关、选中等小反馈取 micro。
@@ -417,7 +536,9 @@ enum BearySheetChrome {
     static let listRowElementSpacing: CGFloat = 8
     static let scrimAlpha: CGFloat = 0.45
     static var scrimColor: UIColor { BearyColors.scrim.withAlphaComponent(scrimAlpha) }
-    static var shadowColor: CGColor { UIColor.black.cgColor }
+    /// 影色与 BearyShadow 同口径（2026-12-14 批1暖灰）：旧三档已直走
+    /// BearyShadow.warmGrayColor，本入口保留转发，免外部引用断裂。
+    static var shadowColor: CGColor { BearyShadow.warmGrayColor }
 
     /// 悬浮卡片裁剪唯一入口（2026-12-13 Threads 式圆角）：面板实色
     /// surface3（深浅色动态色跟随），CAShapeLayer mask 把 root view

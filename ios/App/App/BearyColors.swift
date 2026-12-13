@@ -94,53 +94,62 @@ enum BearyColors {
     /// ID 卡 Plus 预览开关共用）。固定 RGB，不随深浅变——两处原值皆然；
     /// 深色下不用 systemGreen（其深色值更亮，会改现有外观）。
     static var switchGreen: UIColor { UIColor(red: 52.0/255.0, green: 199.0/255.0, blue: 89.0/255.0, alpha: 1) }
-    /// 网页 --line：浅 #dbdbdb / 深 #3a3a40（深色带蓝偏，单 white 值复现不了）。
+    /// 分隔线（2026-12-14 统一优化批1）：改 alpha 叠色，叠在任意 surface 上
+    /// 深浅一致——浅 rgba(60,60,67,.12)／深白 8%（旧实色浅 0.86 白／深 #3A3A40
+    /// 叠在 surface1/2 上与白底上深浅不一）。高对比保留加深：alpha 三倍
+    /// （浅 .36／深白 24%），不回退旧实色值。
     static var line: UIColor { UIColor { t in
-        // 审查批2-30：高对比时分隔线加深（浅 0.86→0.55／深提亮），默认不动。
         if t.accessibilityContrast == .high {
-            return t.userInterfaceStyle == .dark ? UIColor(red: 110.0/255.0, green: 110.0/255.0, blue: 118.0/255.0, alpha: 1) : UIColor(white: 0.55, alpha: 1)
+            return t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.24) : UIColor(red: 60.0/255.0, green: 60.0/255.0, blue: 67.0/255.0, alpha: 0.36)
         }
-        return t.userInterfaceStyle == .dark ? UIColor(red: 58.0/255.0, green: 58.0/255.0, blue: 64.0/255.0, alpha: 1) : UIColor(white: 0.86, alpha: 1)
+        return t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(red: 60.0/255.0, green: 60.0/255.0, blue: 67.0/255.0, alpha: 0.12)
     } }
     /// 网页 --bg：浅 #fff / 深 #0B0B0D（2026-11-07 微明度定版推翻 2026-10-27 纯黑决定：
     /// 深色底由纯黑抬为 #0B0B0D，页面分层改走 surface0~3 的明度阶）。
     /// 全 App 深色面（页面底、窗口底、容器底、玻璃 tint 基色）均走本变量，改一处即全跟走。
     /// 注意：裁剪页/灯箱的纯黑底、遮罩 scrim、阴影色是故意的黑，不走本变量，一律不动。
     static var bg: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 11.0/255.0, green: 11.0/255.0, blue: 13.0/255.0, alpha: 1) : .white } }
-    /// 页面分层（2026-11-07 微明度定版：分层改走明度阶，取代旧 surface 单值＋1px 外框口径）：
-    /// surface0 页面底（与 bg 同值）、surface1 页上卡片、surface2 输入框／chip、surface3 sheet／弹窗。
-    /// 浅色 surface2 现为 #EAEAEA；旧 surface（深 #26262c）与 faint、timelineBorder 已废止。
+    /// 页面分层（2026-11-07 微明度定版，2026-12-14 统一优化批1改值）：
+    /// surface0 页面底（与 bg 同值）、surface1 页上卡片（深 #17171B／浅 #F2F2F7）、
+    /// surface2 输入框／chip／嵌块（深 #1F1F24／浅 #EAEAEA 不变）、
+    /// surface3 sheet／弹窗（深 #26262C／浅纯白，旧与 surface1 同值使「弹窗高一档」不存在）。
+    /// 高对比分支等比拉大阶差（深色按与 bg 的明度差 ×1.7、浅色逐档加深），
+    /// 且 surface3 高对比不再与 surface1 同值。
     static var surface0: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 11.0/255.0, green: 11.0/255.0, blue: 13.0/255.0, alpha: 1) : .white } }
     // 审查批2-30：高对比时 surface 阶差拉大（浅色逐档加深、深色逐档提亮），
     // 仅 accessibilityContrast=.high 生效，默认微明度一字不动。
     static var surface1: UIColor { UIColor { t in
         if t.accessibilityContrast == .high {
-            return t.userInterfaceStyle == .dark ? UIColor(red: 40.0/255.0, green: 40.0/255.0, blue: 46.0/255.0, alpha: 1) : UIColor(red: 232.0/255.0, green: 232.0/255.0, blue: 232.0/255.0, alpha: 1)
+            return t.userInterfaceStyle == .dark ? UIColor(red: 31.0/255.0, green: 31.0/255.0, blue: 37.0/255.0, alpha: 1) : UIColor(red: 229.0/255.0, green: 229.0/255.0, blue: 234.0/255.0, alpha: 1)
         }
-        return t.userInterfaceStyle == .dark ? UIColor(red: 24.0/255.0, green: 24.0/255.0, blue: 28.0/255.0, alpha: 1) : UIColor(red: 245.0/255.0, green: 245.0/255.0, blue: 245.0/255.0, alpha: 1)
+        return t.userInterfaceStyle == .dark ? UIColor(red: 23.0/255.0, green: 23.0/255.0, blue: 27.0/255.0, alpha: 1) : UIColor(red: 242.0/255.0, green: 242.0/255.0, blue: 247.0/255.0, alpha: 1)
     } }
     static var surface2: UIColor { UIColor { t in
         if t.accessibilityContrast == .high {
-            return t.userInterfaceStyle == .dark ? UIColor(red: 62.0/255.0, green: 62.0/255.0, blue: 70.0/255.0, alpha: 1) : UIColor(red: 212.0/255.0, green: 212.0/255.0, blue: 212.0/255.0, alpha: 1)
+            return t.userInterfaceStyle == .dark ? UIColor(red: 45.0/255.0, green: 45.0/255.0, blue: 52.0/255.0, alpha: 1) : UIColor(red: 212.0/255.0, green: 212.0/255.0, blue: 212.0/255.0, alpha: 1)
         }
-        return t.userInterfaceStyle == .dark ? UIColor(red: 36.0/255.0, green: 36.0/255.0, blue: 42.0/255.0, alpha: 1) : UIColor(red: 234.0/255.0, green: 234.0/255.0, blue: 234.0/255.0, alpha: 1)
+        return t.userInterfaceStyle == .dark ? UIColor(red: 31.0/255.0, green: 31.0/255.0, blue: 36.0/255.0, alpha: 1) : UIColor(red: 234.0/255.0, green: 234.0/255.0, blue: 234.0/255.0, alpha: 1)
     } }
     static var surface3: UIColor { UIColor { t in
         if t.accessibilityContrast == .high {
-            return t.userInterfaceStyle == .dark ? UIColor(red: 40.0/255.0, green: 40.0/255.0, blue: 46.0/255.0, alpha: 1) : UIColor(red: 232.0/255.0, green: 232.0/255.0, blue: 232.0/255.0, alpha: 1)
+            // 浅色高对比仍纯白：与加深后的 surface1 阶差反而拉大，不再压灰。
+            return t.userInterfaceStyle == .dark ? UIColor(red: 57.0/255.0, green: 57.0/255.0, blue: 66.0/255.0, alpha: 1) : .white
         }
-        return t.userInterfaceStyle == .dark ? UIColor(red: 24.0/255.0, green: 24.0/255.0, blue: 28.0/255.0, alpha: 1) : UIColor(red: 245.0/255.0, green: 245.0/255.0, blue: 245.0/255.0, alpha: 1)
+        return t.userInterfaceStyle == .dark ? UIColor(red: 38.0/255.0, green: 38.0/255.0, blue: 44.0/255.0, alpha: 1) : .white
     } }
     /// 顶栏底（unslop 06：标签页顶栏灰底统一口径）：浅色纯白／深色 surface1。
     /// 浅色与页面底同值（白），深色比页面底高一档、与卡片同值。
     static var topBar: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? BearyColors.surface1.resolvedColor(with: t) : .white } }
-    /// 底部弹窗内分组卡片底（Threads 式分组，2026-11-30 Li 定）：
-    /// 浅色纯白／深色 surface2。弹窗底是实色 surface3（浅 #F5F5F5／深
-    /// #18181C），浅色 surface2 #EAEAEA 与之仅约 1.10:1、看不出卡片边界，
-    /// 故本 token 浅色走纯白（对弹窗底约 1.09:1）、深色走 surface2（对
-    /// 弹窗底约 1.13:1）。卡片无描边（2026-12-06 Li 定：分层只用颜色
-    /// 微明度区分，不加描边框）；边界靠这点底色差＋圆角剪影＋16pt 边距认出。
-    static var sheetCard: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(red: 36.0/255.0, green: 36.0/255.0, blue: 42.0/255.0, alpha: 1) : .white } }
+    /// 底部弹窗内分组卡片底（Threads 式分组，2026-11-30 Li 定；
+    /// 2026-12-14 批1随 surface 改值跟随）：弹窗底 surface3 现为浅纯白／
+    /// 深 #26262C，卡片须与弹窗底错开一档——浅色走 surface1 #F2F2F7
+    /// （旧纯白卡压纯白弹窗底边界全失）、深色走 surface2 #1F1F24
+    /// （比弹窗底暗一档）。直接 resolved 跟随两档 token（含高对比分支），
+    /// 不再写死数值。卡片无描边（2026-12-06 Li 定：分层只用颜色
+    /// 微明度区分，不加描边框）；边界靠底色差＋圆角剪影＋16pt 边距认出。
+    static var sheetCard: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark ? BearyColors.surface2.resolvedColor(with: t) : BearyColors.surface1.resolvedColor(with: t)
+    } }
     /// 时间线可见性裸图标灰：浅色保持 v3 值 #8e8e93；深色纯黑底上该值
     /// 对比偏弱，改走 BearyColors.gray（深色约 0.66 白）。时间文字仍走
     /// BearyColors.gray，不跟这个值走（此处只是深色与它同值）。
@@ -193,6 +202,10 @@ enum BearyColors {
 /// 放本文件不放 BearyNativeCommon.swift：本文件双 target 共用（见文件头 #555 注释），
 /// BearyPastSelf.swift 在 BearyCoreTests target 内用它，#790 修红（test 找不到 BearyCorners）。
 enum BearyCorners {
+    /// 小圆角（2026-12-14 批1补档）：引用卡／小缩略图等 8 档，
+    /// 此前无 token 是裸 8/9.5/10/11 散写的主因；新代码走本值，
+    /// 存量散写随各页批次收口，本支不逐处迁。
+    static let small: CGFloat = 8
     static let single: CGFloat = 12
     /// 大卡圆角（Plus 价格卡现行值）：20。权益小卡仍走 single，
     /// 两档是否并一档属可见改动，待预览定版后再动数值。
