@@ -19,6 +19,10 @@ private enum BearyChromeDrawerMetrics {
     /// 同步抬到约 #2F2F33、仍比底亮一档，层级不塌；次要灰字同被抬亮，
     /// 对比不降。浅色提亮层为 clear，不生效。
     static let homeLightenAlpha: CGFloat = 0.11
+    /// 交界曲边描线宽（pt）：浅色抽屉与首页同为白底，圆角切口露出的
+    /// 仍是同色，只靠裁切看不见曲线（Li 2026-12-13 真机「圆角还是
+    /// 没有」）；沿首页左缘弯角描一根 line 色细线，深浅色都显形。
+    static let edgeStrokeWidth: CGFloat = 1
 }
 
 extension BearyChromeViewController {
@@ -52,6 +56,10 @@ extension BearyChromeViewController {
         if let blur = bottomBlurView {
             applyDrawerContentCorner(blur, corners: [.layerMinXMaxYCorner])
         }
+        // 底部渐进模糊垫全宽贴底，漏裁会填平首页左下弯角一截，同口径补裁。
+        if let pad = bottomFadePad {
+            applyDrawerContentCorner(pad, corners: [.layerMinXMaxYCorner])
+        }
         if let lighten = drawerHomeLightenView {
             applyDrawerContentCorner(lighten, corners: [.layerMinXMinYCorner, .layerMinXMaxYCorner])
         }
@@ -69,6 +77,13 @@ extension BearyChromeViewController {
         // 跟手与动画都走 onProgressChanged，与位移同拍；关闭回 0 即恢复。
         drawerHomeLightenView?.transform = CGAffineTransform(translationX: dx, y: 0)
         drawerHomeLightenView?.alpha = drawerSlideProgress * BearyChromeDrawerMetrics.homeLightenAlpha
+        // 曲边描线随内容同位移、alpha 绑进度；恒置最前（提亮层之上，
+        // 免得深色提亮把线洗淡），关着 alpha 0 不显形。
+        if let stroke = drawerEdgeStrokeView {
+            stroke.transform = CGAffineTransform(translationX: dx, y: 0)
+            stroke.alpha = drawerSlideProgress
+            view.bringSubviewToFront(stroke)
+        }
     }
 
     /// 抽屉打开时给右移内容左缘裁屏幕圆角；关着恢复方角不裁剪。
@@ -133,6 +148,21 @@ extension BearyChromeViewController {
             lighten.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         drawerHomeLightenView = lighten
+        // 交界曲边描线：全屏尺寸随内容右移，路径只描左缘两弯角＋竖边
+        // （见 BearyDrawerEdgeStrokeView）；不挡触摸，alpha 由
+        // applyChromeContentTransforms 按进度设，关着时 0。
+        let stroke = BearyDrawerEdgeStrokeView()
+        stroke.translatesAutoresizingMaskIntoConstraints = false
+        stroke.isUserInteractionEnabled = false
+        stroke.alpha = 0
+        view.addSubview(stroke)
+        NSLayoutConstraint.activate([
+            stroke.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stroke.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stroke.topAnchor.constraint(equalTo: view.topAnchor),
+            stroke.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        drawerEdgeStrokeView = stroke
         var drawerWasOpen = false
         drawer.onOpenStateChanged = { [weak self] isOpen in
             guard let self = self else { return }
@@ -269,5 +299,57 @@ extension BearyChromeViewController {
     /// 点时间线收抽屉（点按不落到底层控件，见 closeTap 的放行条件）。
     @objc func didTapDrawerContent() {
         timelineDrawerVC?.close(animated: true)
+    }
+}
+
+/// 抽屉交界曲边描线：沿右移后首页左缘描屏幕圆角弯角＋竖边。
+/// 浅色抽屉与首页同为白底，圆角切口同色不可见，靠这根 line 色细线
+/// 显形；深色已有提亮色差，描线只补轮廓。路径内缩半线宽，免得
+/// 竖边描线被自身 bounds 裁掉一半。
+private final class BearyDrawerEdgeStrokeView: UIView {
+    private let strokeLayer = CAShapeLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        strokeLayer.fillColor = UIColor.clear.cgColor
+        strokeLayer.lineWidth = BearyChromeDrawerMetrics.edgeStrokeWidth
+        layer.addSublayer(strokeLayer)
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        strokeLayer.frame = bounds
+        let inset = BearyChromeDrawerMetrics.edgeStrokeWidth / 2
+        let radius = min(BearyScreenCornerRadius.current, bounds.height / 2)
+        guard radius > inset, bounds.width > radius, bounds.height > radius * 2 else {
+            strokeLayer.path = nil
+            return
+        }
+        let path = UIBezierPath()
+        path.addArc(withCenter: CGPoint(x: radius, y: radius),
+                    radius: radius - inset,
+                    startAngle: -.pi / 2, endAngle: .pi, clockwise: false)
+        path.addLine(to: CGPoint(x: inset, y: bounds.height - radius))
+        path.addArc(withCenter: CGPoint(x: radius, y: bounds.height - radius),
+                    radius: radius - inset,
+                    startAngle: .pi, endAngle: .pi / 2, clockwise: false)
+        strokeLayer.path = path.cgPath
+        updateStrokeColor()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            updateStrokeColor()
+        }
+    }
+
+    private func updateStrokeColor() {
+        strokeLayer.strokeColor = BearyColors.line.resolvedColor(with: traitCollection).cgColor
     }
 }
