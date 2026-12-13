@@ -767,11 +767,6 @@ extension BearyTimelineViewController {
             },
             reload: { [weak self] in self?.reloadTimeline(keepSelectedDay: true) })
         batchSelect = controller
-        let entryButton = controller.makeEntryButton()
-        view.addSubview(entryButton)
-        NSLayoutConstraint.activate([
-            entryButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            entryButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 60),
-        ])
+        controller.installEntryGesture()
     }
 }

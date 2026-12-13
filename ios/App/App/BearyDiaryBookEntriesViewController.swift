@@ -125,12 +125,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
             },
             reload: { [weak self] in self?.reload() })
         batchSelect = controller
-        let entryButton = controller.makeEntryButton()
-        topBarView.addSubview(entryButton)
-        NSLayoutConstraint.activate([
-            entryButton.trailingAnchor.constraint(equalTo: topBarView.trailingAnchor, constant: -BearySpace.lg),
-            entryButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
-        ])
+        controller.installEntryGesture()
     }
 
     override func viewDidLayoutSubviews() {

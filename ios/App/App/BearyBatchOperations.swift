@@ -512,7 +512,7 @@ extension BearyBatchOperations {
                                actions: [BearyBatchAction],
                                allowsSelectAll: Bool,
                                entries: @escaping () -> [Entry],
-                               visibleRows: @escaping () -> [(String, CGRect)],
+                               visibleRows: @escaping () -> [(String, CGRect, UIView?)],
                                contextTag: String? = nil,
                                reload: @escaping () -> Void) -> BearyBatchSelectController {
         BearyBatchSelectController(host: host, config: .init(
@@ -534,19 +534,19 @@ extension BearyBatchOperations {
 
     /// table 页可见行 frame（宿主 view 坐标系）。
     static func tableVisibleRows(tableView: UITableView, hostView: UIView,
-                                 entryIdAt: (IndexPath) -> String?) -> [(String, CGRect)] {
+                                 entryIdAt: (IndexPath) -> String?) -> [(String, CGRect, UIView?)] {
         (tableView.indexPathsForVisibleRows ?? []).compactMap { indexPath in
             guard let entryId = entryIdAt(indexPath), !entryId.isEmpty,
                   let cell = tableView.cellForRow(at: indexPath) else { return nil }
-            return (entryId, cell.convert(cell.bounds, to: hostView))
+            return (entryId, cell.convert(cell.bounds, to: hostView), cell)
         }
     }
 
     /// stack 页可见行 frame（宿主 view 坐标系）。
-    static func stackVisibleRows(rowViews: [String: UIView], hostView: UIView) -> [(String, CGRect)] {
+    static func stackVisibleRows(rowViews: [String: UIView], hostView: UIView) -> [(String, CGRect, UIView?)] {
         rowViews.compactMap { entryId, rowView in
             guard rowView.window != nil else { return nil }
-            return (entryId, rowView.convert(rowView.bounds, to: hostView))
+            return (entryId, rowView.convert(rowView.bounds, to: hostView), rowView)
         }
     }
 }

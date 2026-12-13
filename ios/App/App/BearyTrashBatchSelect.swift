@@ -31,7 +31,7 @@ extension BearyTrashViewController {
                 }
             }))
         trashBatchSelect = controller
-        headerRow.addArrangedSubview(controller.makeEntryButton())
+        controller.installEntryGesture()
     }
 
     private func verifyVaultIfNeeded(items: [TrashItem], completion: @escaping (Bool) -> Void) {

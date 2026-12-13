@@ -383,7 +383,7 @@ final class BearyArchivedViewController: UIViewController {
             },
             reload: { [weak self] in self?.loadArchived() })
         batchSelect = controller
-        headerRow.addArrangedSubview(controller.makeEntryButton())
+        controller.installEntryGesture()
     }
 
     @objc private func rowTapped(_ gesture: UITapGestureRecognizer) {
