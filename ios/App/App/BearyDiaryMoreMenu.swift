@@ -12,8 +12,9 @@ import UIKit
 // 随本次收敛过来）；暗格行标题为「隐私」（vault.sheet.title）。
 // 图标：全部官方手绘包，行首 21pt（BearyConfirmSheet.Action.iconName
 // 现成路子）：置顶 icon_pin、收藏 icon_bookmark(_fill)、编辑内容
-// icon_edit、快照 icon_camera、暗格 icon_shield、上锁 icon_lock、
-// 取消上锁 icon_lock_open、保存为图片 icon_image、删除 icon_trash。
+// icon_edit、快照 icon_camera、暗格 icon_shield、上锁行图标表状态
+// （已上锁 icon_lock 关着、未上锁 icon_lock_open 开着，2026-12-13 Li 定）、
+// 保存为图片 icon_image、删除 icon_trash。
 // 收藏图标按态着色：已收藏实心＋bookmarkGold（2026-11-21 Li 定收藏选中金），
 // 未收藏空心＋ink 不着色（见 BearyBookmarkStore.menuAction）。
 // 上锁行（日记上锁支 fix/diary-lock-faceid 接线用）：onLockToggle 为 nil 时
@@ -38,8 +39,8 @@ enum BearyDiaryMoreMenu {
         /// 进隐私页（放进暗格／只留在这台手机两个开关）。
         var onVaultSheet: (() -> Void)?
         /// 上锁行（日记上锁支接线用）：onLockToggle 为 nil 时不显示；
-        /// isLocked 为 true 时显「取消上锁」＋ icon_lock_open，
-        /// 否则显「上锁」＋ icon_lock。
+        /// isLocked 为 true 时显「取消上锁」＋ icon_lock（关着的锁，表状态），
+        /// 否则显「上锁」＋ icon_lock_open（开着的锁）。
         var isLocked: Bool = false
         var onLockToggle: (() -> Void)?
         /// 保存为图片行（详情页已接，时间线未接）：onSaveAsImage 为 nil 时不显示。
@@ -66,7 +67,7 @@ enum BearyDiaryMoreMenu {
             actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("vault.sheet.title", comment: ""), style: .default, handler: onVaultSheet, iconName: "icon_shield"))
         }
         if let onLockToggle = config.onLockToggle {
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(config.isLocked ? "diary.unlock" : "diary.lock", comment: ""), style: .default, handler: onLockToggle, iconName: config.isLocked ? "icon_lock_open" : "icon_lock"))
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(config.isLocked ? "diary.unlock" : "diary.lock", comment: ""), style: .default, handler: onLockToggle, iconName: config.isLocked ? "icon_lock" : "icon_lock_open"))
         }
         if let onSaveAsImage = config.onSaveAsImage {
             actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.save_image", comment: ""), style: .default, handler: onSaveAsImage, iconName: "icon_image"))
