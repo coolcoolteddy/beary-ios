@@ -15,7 +15,7 @@ import UIKit
 // 隔一条线，图标走官方手绘包设置图标，点按走 presentSettings）。
 // 手势：打开由宿主（Chrome）的左边缘 pan 驱动（begin／update／finish 三段）；
 // 关闭由面板上的左滑 pan、宿主内容上的左滑 pan、点时间线触发；1:1 跟手，
-// 滑过抽屉宽 1/3 或一甩即完成，不够回弹；减动效时位移动画 duration 0 瞬时到位。
+// 滑过抽屉宽 1/3 或一甩即完成，不够线性滑回；减动效时位移动画 duration 0 瞬时到位。
 // 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await。
 
 /// 时间线抽屉度量（裸数值一律收这里，不散落各处）。
@@ -824,7 +824,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
     // MARK: - 开／关
 
     /// 打开抽屉（已打开时 no-op；减动效时 duration 0 瞬时到位）。
-    func open(animated: Bool) {
+    func open(animated: Bool, velocity: CGFloat = 0) {
         if isOpen && progress >= BearyTimelineDrawerMetrics.progressOpen { return }
         // 只有从关到开的真过渡才移读屏焦点；交互关闭不够弹回打开态
         // 时焦点本就在抽屉内，不抢。
@@ -834,7 +834,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         view.isHidden = false
         view.setNeedsLayout()
         view.layoutIfNeeded()
-        animateProgress(to: BearyTimelineDrawerMetrics.progressOpen, animated: animated) { [weak self] in
+        animateProgress(to: BearyTimelineDrawerMetrics.progressOpen, animated: animated, velocity: velocity) { [weak self] in
             guard let self = self else { return }
             self.onOpenStateChanged?(true)
             if wasOpen == false {
@@ -844,10 +844,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
     }
 
     /// 关闭抽屉（已关好时 no-op；交互打开中途取消也走这里滑回并隐藏）。
-    func close(animated: Bool) {
+    func close(animated: Bool, velocity: CGFloat = 0) {
         if !isOpen && progress <= BearyTimelineDrawerMetrics.progressClosed { return }
         isOpen = false
-        animateProgress(to: BearyTimelineDrawerMetrics.progressClosed, animated: animated) { [weak self] in
+        animateProgress(to: BearyTimelineDrawerMetrics.progressClosed, animated: animated, velocity: velocity) { [weak self] in
             guard let self = self else { return }
             self.view.isHidden = true
             self.onOpenStateChanged?(false)
@@ -876,9 +876,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 交互打开松手（宿主左边缘 pan .ended）：滑过 1/3 或一甩即开，不够滑回。
     func finishInteractiveOpen(velocity: CGFloat) {
         if progress > BearyTimelineDrawerMetrics.completionThreshold || velocity > BearyTimelineDrawerMetrics.flickVelocity {
-            open(animated: true)
+            open(animated: true, velocity: velocity)
         } else {
-            close(animated: true)
+            close(animated: true, velocity: velocity)
         }
     }
 
@@ -898,9 +898,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 交互关闭松手（.ended）：滑回超 1/3 或向左一甩即关，不够弹回打开态。
     func finishInteractiveClose(velocity: CGFloat) {
         if progress < BearyTimelineDrawerMetrics.progressOpen - BearyTimelineDrawerMetrics.completionThreshold || velocity < -BearyTimelineDrawerMetrics.flickVelocity {
-            close(animated: true)
+            close(animated: true, velocity: velocity)
         } else {
-            open(animated: true)
+            open(animated: true, velocity: velocity)
         }
     }
 
@@ -912,10 +912,22 @@ final class BearyTimelineDrawerViewController: UIViewController {
         onProgressChanged?(progress)
     }
 
-    /// 进度动画（弹簧与全页退场同档；减动效时 duration 0 即瞬时到位）。
-    private func animateProgress(to target: CGFloat, animated: Bool, completion: (() -> Void)? = nil) {
-        let duration: TimeInterval = (animated && !UIAccessibility.isReduceMotionEnabled) ? BearyMotion.normal : 0
-        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.beginFromCurrentState], animations: {
+    /// 进度动画（Li 2026-12-13 定：参照 Threads 线性——落位匀速、
+    /// 无过冲无回弹；拖动本就 1:1 跟手，落位接松手速度不断速。
+    /// 时长按剩余距离占全程比例取 normal 档，匀速与全程点按一致；
+    /// 朝目标甩动更快时按甩速缩短，下限 micro 半档防近落点瞬移。
+    /// 减动效时 duration 0 即瞬时到位）。
+    private func animateProgress(to target: CGFloat, animated: Bool, velocity: CGFloat = 0, completion: (() -> Void)? = nil) {
+        let distance = abs(target - progress)
+        var duration: TimeInterval = BearyMotion.normal * TimeInterval(distance)
+        let width = drawerWidth
+        if width > BearyTimelineDrawerMetrics.progressClosed, abs(velocity) > BearyTimelineDrawerMetrics.progressClosed,
+           (target > progress) == (velocity > BearyTimelineDrawerMetrics.progressClosed) {
+            let byVelocity = TimeInterval(distance * width / abs(velocity))
+            duration = min(duration, max(BearyMotion.micro / 2, byVelocity))
+        }
+        if !animated || UIAccessibility.isReduceMotionEnabled { duration = 0 }
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveLinear, .beginFromCurrentState], animations: {
             self.progress = target
             self.applyProgress()
         }, completion: { _ in completion?() })
