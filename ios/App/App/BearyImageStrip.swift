@@ -38,7 +38,7 @@ enum BearyImageStrip {
 /// 双指捏合把间距 8 → 0、圆角 12 → 0（图贴在一起且无圆角），张开恢复 8 / 12。
 /// 只动栈 spacing 与槽位圆角，不动槽宽/高，不缩放单张图；灯箱自带的单图捏合缩放不在此范围。
 /// 容器（槽位／栈／滚动视图）与落点时长作参数：三处都走 BearyMotion.normal。
-/// 单图（visibleCount < 2）不接管；落点 progress >= 0.5 拼合；落点线性匀速（Li 2026-12-13）；减动效直接落终值。滚动视图本身未开 zoom（min/max 均为 1），
+/// 单图（visibleCount < 2）不接管；落点 progress >= 0.5 拼合；落点先快后慢（Li 2026-12-13）；减动效直接落终值。滚动视图本身未开 zoom（min/max 均为 1），
 /// 其内置捏合手势不会抢占本手势。
 final class BearyImageStripPinch {
     private var startProgress: CGFloat = 0
@@ -86,13 +86,13 @@ final class BearyImageStripPinch {
             if gesture.state == .ended && wasJoined != joined {
                 BearyHaptics.press()
             }
-            // 落点线性匀速（Li 2026-12-13）；减动效直接落终值。
+            // 落点先快后慢（Li 2026-12-13）；减动效直接落终值。
             if UIAccessibility.isReduceMotionEnabled {
                 stack.spacing = joined ? 0 : BearySpace.sm
                 applyCornerRadius(slots, progress: joined ? 1 : 0)
                 scrollView.layoutIfNeeded()
             } else {
-                UIView.animate(withDuration: settleDuration, delay: 0, options: [.curveLinear], animations: {
+                UIView.animate(withDuration: settleDuration, delay: 0, options: [.curveEaseOut], animations: {
                     stack.spacing = self.joined ? 0 : BearySpace.sm
                     self.applyCornerRadius(slots, progress: self.joined ? 1 : 0)
                     scrollView.layoutIfNeeded()
