@@ -492,6 +492,8 @@ extension BearyChromeViewController {
         if let blur = bottomBlurView { view.bringSubviewToFront(blur) }
         if let seg = bottomSegmented { view.bringSubviewToFront(seg) }
         if let fab = composeFabButton { view.bringSubviewToFront(fab) }
+        // 深色提亮层恒在内容最前（盖页＋栏＋FAB 统一提亮、无接缝；不挡触摸）。
+        if let lighten = drawerHomeLightenView { view.bringSubviewToFront(lighten) }
         // 时间线抽屉在最下层（压在内容下面；关着时视图 hidden，不挡触摸）。
         if let drawerView = timelineDrawerVC?.view { view.sendSubviewToBack(drawerView) }
     }
@@ -587,6 +589,14 @@ extension BearyChromeViewController {
         return CGAffineTransform(translationX: drawerSlideOffsetX, y: headerVisible ? 0 : -hideOffset)
     }
 
+    /// 底栏组（分段器＋模糊衬底＋淡出垫＋悬浮 +）最终 transform：抽屉
+    /// 滑出的 X 位移（与首页同进度同位移，Li 2026-12-13 定：负一屏打开
+    /// 时底栏跟首页一起移动，不留在原地）＋收起的 Y 下移，两者叠加；
+    /// setBarsVisible 与抽屉进度都走这里拼，免得各自直写互相盖掉。
+    func chromeBottomBarTransform() -> CGAffineTransform {
+        CGAffineTransform(translationX: drawerSlideOffsetX, y: barsVisible ? 0 : 80)
+    }
+
     /// 22(b) Plan A：header 只在时间线出现（调用点不变：showPage 只在时间线传 true，
     /// setBarsVisible 的 headerTarget 同样只在首页为真），显隐只改顶栏自身的
     /// transform + alpha——显示 = 位移归零 + alpha 1，收起 = 整块上移自身高度 +
@@ -645,6 +655,7 @@ extension BearyChromeViewController {
 
     /// 栏显隐：动画可中断、可交互，reduced-motion 下直接设终值（与原栏动画同口径）。
     func setBarsVisible(_ visible: Bool, animated: Bool) {
+        barsVisible = visible
         // 52 批：header 高度走 setHeaderVisible——时间线才显示、他页恒收起（各页 setChromeHidden(false)
         // 强制显示调用至此即按新规则收敛：他页只恢复底栏分段器，不恢复 header；
         // A1-1（搜索回首页不打断顶栏动画）：若再以 animated:false 调 setHeaderVisible，
@@ -658,15 +669,15 @@ extension BearyChromeViewController {
             if let seg = self.bottomSegmented {
                 seg.alpha = visible ? 1 : 0
                 seg.accessibilityElementsHidden = !visible
-                seg.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
+                seg.transform = self.chromeBottomBarTransform()
             }
             self.bottomBlurView?.alpha = visible ? 1 : 0
-            self.bottomBlurView?.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
+            self.bottomBlurView?.transform = self.chromeBottomBarTransform()
             self.bottomFadePad?.alpha = visible ? 1 : 0
-            self.bottomFadePad?.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
+            self.bottomFadePad?.transform = self.chromeBottomBarTransform()
             // 悬浮写日记钮随栏同显隐、同位移（与分段器同口径）。
             self.composeFabButton?.alpha = visible ? 1 : 0
-            self.composeFabButton?.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 80)
+            self.composeFabButton?.transform = self.chromeBottomBarTransform()
         }
         if !animated || UIAccessibility.isReduceMotionEnabled {
             applyBars()

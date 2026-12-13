@@ -411,6 +411,9 @@ final class BearyChromeViewController: UIViewController {
     /// 调用点：viewDidLayoutSubviews 布局纠正与开发者横幅开关；切页时只准备入场页，
     /// 见 applyHeaderTopInsetForPage；各页懒建初值同样走各自恒定态。
     var headerVisible = true
+    /// 底栏显隐态（setBarsVisible 写）：底栏 transform 拼抽屉 X 位移＋
+    /// 收起 Y 下移时读它，与 headerVisible 同口径，免得两处直写互相盖掉。
+    var barsVisible = true
     var topHeightConstraint: NSLayoutConstraint?
     /// 开发者模式横幅（2026-11-08 新增）：开着时顶上挂一条 36pt 橙条防忘关；
     /// 顶栏显示时贴顶栏下方（安全区顶 + 60），收起时贴安全区顶；位置跟 headerVisible 走。
@@ -515,6 +518,9 @@ final class BearyChromeViewController: UIViewController {
     var drawerCloseTap: UITapGestureRecognizer?
     /// 抽屉与内容交界的柔影（贴内容左缘，随内容平移；关着时 alpha 0）。
     var drawerEdgeShadowView: UIView?
+    /// 深色下抽屉打开时盖首页的提亮层（随内容平移、alpha 绑进度；
+    /// 浅色 clear 不生效，见 BearyChromeDrawer）。
+    var drawerHomeLightenView: UIView?
     /// 文字启动图 veil（v3 接线，取代旧熊图 veil）：系统 LaunchScreen.storyboard
     /// 本身已是纯色空白（文件保留、无熊无字，见 Base.lproj/LaunchScreen.storyboard），
     /// 侧载覆盖安装时 iOS 常缓存旧启动图、且冷启动快时一闪而过，App 内 veil 作保底：

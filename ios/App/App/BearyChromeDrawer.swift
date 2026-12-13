@@ -13,6 +13,12 @@ private enum BearyChromeDrawerMetrics {
     static let edgeShadowAlpha: CGFloat = 0.12
     /// 柔影渐变层高（横向渐变与高度无关，取远大于任何屏幕的值，免得旋转重算）。
     static let edgeShadowGradientHeight: CGFloat = 3000
+    /// 深色下抽屉全开时首页提亮层 alpha（Li 2026-12-13 定：负一屏与首页
+    /// 同为 #0B0B0D 融在一起，打开时首页搞浅一点）。白层 0.11 盖在
+    /// #0B0B0D 上约得 #262628（预览定版 #24242A 同档）；卡片 surface1
+    /// 同步抬到约 #2F2F33、仍比底亮一档，层级不塌；次要灰字同被抬亮，
+    /// 对比不降。浅色提亮层为 clear，不生效。
+    static let homeLightenAlpha: CGFloat = 0.11
 }
 
 extension BearyChromeViewController {
@@ -32,8 +38,19 @@ extension BearyChromeViewController {
         for child in children where child !== timelineDrawerVC {
             child.view.transform = CGAffineTransform(translationX: dx, y: 0)
         }
+        // 底栏组跟首页同进度同位移（Li 2026-12-13 定），收起下移在
+        // chromeBottomBarTransform 里叠加。
+        let bottomTransform = chromeBottomBarTransform()
+        bottomSegmented?.transform = bottomTransform
+        bottomBlurView?.transform = bottomTransform
+        bottomFadePad?.transform = bottomTransform
+        composeFabButton?.transform = bottomTransform
         drawerEdgeShadowView?.transform = CGAffineTransform(translationX: dx, y: 0)
         drawerEdgeShadowView?.alpha = drawerSlideProgress
+        // 深色提亮层随内容右移（左缘贴内容左缘，不盖抽屉）、alpha 绑进度：
+        // 跟手与动画都走 onProgressChanged，与位移同拍；关闭回 0 即恢复。
+        drawerHomeLightenView?.transform = CGAffineTransform(translationX: dx, y: 0)
+        drawerHomeLightenView?.alpha = drawerSlideProgress * BearyChromeDrawerMetrics.homeLightenAlpha
     }
 
     /// 装抽屉 child VC 并挂左边缘手势（buildChrome 末尾调一次）。
@@ -65,6 +82,26 @@ extension BearyChromeViewController {
             shadow.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         drawerEdgeShadowView = shadow
+        // 深色首页提亮层：全屏盖在内容（页＋顶/底栏＋FAB）之上、不挡触摸，
+        // 随内容右移只盖首页不盖抽屉；动态色深色白、浅色 clear，深浅切换
+        // 自动跟随、无需 trait 回调。层序由 bringChromeToFront 恒置最前
+        // （veil 在其后添加、仍盖它）。alpha 由 applyChromeContentTransforms
+        // 按进度设，关着时 0。
+        let lighten = UIView()
+        lighten.translatesAutoresizingMaskIntoConstraints = false
+        lighten.isUserInteractionEnabled = false
+        lighten.alpha = 0
+        lighten.backgroundColor = UIColor { t in
+            t.userInterfaceStyle == .dark ? .white : .clear
+        }
+        view.addSubview(lighten)
+        NSLayoutConstraint.activate([
+            lighten.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            lighten.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            lighten.topAnchor.constraint(equalTo: view.topAnchor),
+            lighten.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        drawerHomeLightenView = lighten
         var drawerWasOpen = false
         drawer.onOpenStateChanged = { [weak self] isOpen in
             guard let self = self else { return }
