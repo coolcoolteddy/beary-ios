@@ -131,6 +131,7 @@ final class BearyLocalNotifications: NSObject {
     /// 其余两项不再默认开启，留给用户在设置里按需打开）。已存值一律不动，不重置、
     /// 不覆盖；老用户之前手动改过的开关保持原样。
     func isEnabled(_ kind: Kind) -> Bool {
+        if kind == .dailyReminder { migratePausedDailyReminderIfNeeded() }
         if UserDefaults.standard.object(forKey: kind.defaultsKey) == nil {
             return kind == .trashExpiry || kind == .dailyReminder
         }
@@ -143,18 +144,16 @@ final class BearyLocalNotifications: NSObject {
         refreshAll(force: true)
     }
 
-    /// 21:00 提醒暂停开关（留灯）：暂停＝取消已排提醒，恢复时重排。
-    /// 单独的 UserDefaults 键，不占 Kind 位；与开关同款同步（noteLocalChange）。
+    /// 旧「暂停提醒」与写日记提醒关闭同效（2026-12-13 Li 定整合为一个开关）：
+    /// 存量 paused=true 迁移为写日记提醒关并清标记，提醒保持不响；
+    /// 用户在通知页重新打开写日记提醒即恢复。只在读开关时惰性迁移一次。
     private static let dailyReminderPausedKey = "beary.localNotifications.dailyReminderPaused"
 
-    var isDailyReminderPaused: Bool {
-        UserDefaults.standard.bool(forKey: Self.dailyReminderPausedKey)
-    }
-
-    func setDailyReminderPaused(_ paused: Bool) {
-        UserDefaults.standard.set(paused, forKey: Self.dailyReminderPausedKey)
-        BearySettingsSync.shared.noteLocalChange(key: Self.dailyReminderPausedKey)
-        refreshAll(force: true)
+    private func migratePausedDailyReminderIfNeeded() {
+        guard UserDefaults.standard.bool(forKey: Self.dailyReminderPausedKey) else { return }
+        UserDefaults.standard.set(false, forKey: Self.dailyReminderPausedKey)
+        UserDefaults.standard.set(false, forKey: Kind.dailyReminder.defaultsKey)
+        BearySettingsSync.shared.noteLocalChange(key: Kind.dailyReminder.defaultsKey)
     }
 
     /// 一次性迁移（#2076 后补）：旧默认开时代收过提醒的老用户，无已存值时继续收。
@@ -460,9 +459,8 @@ final class BearyLocalNotifications: NSObject {
         // 回前台时窗口前移，补足后续日期。
         // “今天已写”与标识里的日 key 都按本地日历（那年今日同款取法），
         // 与提醒同一时钟，否则跨时区会错判。
-        // 留灯：暂停期间不排 21:00 提醒；期望集里没有当晚，差分提交自动清掉已排的。
         // 21:00 提醒正文：固定文案（Li 2026-12-09 定：原话引用只留 App 内回来卡片，不上锁屏）。
-        if enabled[.dailyReminder] == true && !isDailyReminderPaused {
+        if enabled[.dailyReminder] == true {
             // 已写本地日的集合：每晚提醒只排还没写的日子。
             let writtenDayKeys: Set<String> = Set(entries.compactMap { entry in
                 guard let createdAt = entry.createdAt else { return nil }

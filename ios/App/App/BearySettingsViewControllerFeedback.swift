@@ -60,9 +60,9 @@ extension BearySettingsViewController {
         // 放在诊断日志查看行正上方，开关关闭时 DiagFile 不再写入，默认开）。
         let diagSwitchRow = BearySettingsUI.makeSwitchRow(title: "记录诊断日志", detail: "关闭后不再写入日志文件", isOn: DiagFile.isEnabled, target: self, action: #selector(diagSwitchValueChanged(_:))).row
         // 94 包：诊断日志行（点进专门页面看全部日志，不再只给 20 行尾巴）。
-        let diagContent = makeRow(title: "诊断日志", iconName: "icon_list", showChevron: true)
+        let diagContent = makeRow(title: NSLocalizedString("settings.diagnostics.view_title", comment: ""), iconName: "icon_list", showChevron: true)
         let diagButton = UIButton(type: .custom)
-        diagButton.accessibilityLabel = "诊断日志"
+        diagButton.accessibilityLabel = NSLocalizedString("settings.diagnostics.view_title", comment: "")
         diagButton.addTarget(self, action: #selector(openDiagnosticsPage), for: .touchUpInside)
         let diagRow = makeSettingsTappableRow(content: diagContent, button: diagButton)
         // 2026-10-29 第 12 项（合并 A）：诊断日志两行（开关 + 查看）抽出并成

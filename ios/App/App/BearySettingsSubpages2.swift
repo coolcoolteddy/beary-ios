@@ -62,8 +62,8 @@ func bearySettingsOptionContent(title: String, isSelected: Bool) -> UIStackView 
 
 // MARK: - 主题子页
 
-/// 主题：跟随系统开关默认开，关掉后下方出现浅色模式、深色模式两个选项。
-/// 与旧三段滑块同款持久化与应用路径（beary_theme_mode + 窗口 override）。
+/// 主题：跟随系统／浅色模式／深色模式三选项（2026-12-13 与语言页同款整合，
+/// 不再用跟随开关＋两选项表达同一三态）。持久化与应用路径不变。
 final class BearyThemeSettingsViewController: BearySettingsSubpageViewController {
     init() { super.init(title: NSLocalizedString("settings.theme.title", comment: "")) }
 
@@ -79,14 +79,12 @@ final class BearyThemeSettingsViewController: BearySettingsSubpageViewController
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        let followOn = BearyTheme.mode == "system"
-        let (followRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.theme.follow_system", comment: ""), detail: nil, isOn: followOn, target: self, action: #selector(followSwitchChanged(_:)))
-        var rows: [UIView] = [followRow]
-        if !followOn {
-            let mode = BearyTheme.mode
-            rows.append(bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.theme.light_mode", comment: ""), isSelected: mode == "light"), button: optionButton(title: NSLocalizedString("settings.theme.light_mode", comment: ""), isSelected: mode == "light", action: #selector(lightTapped))))
-            rows.append(bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.theme.dark_mode", comment: ""), isSelected: mode == "dark"), button: optionButton(title: NSLocalizedString("settings.theme.dark_mode", comment: ""), isSelected: mode == "dark", action: #selector(darkTapped))))
-        }
+        let mode = BearyTheme.mode
+        let rows: [UIView] = [
+            bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.theme.follow_system", comment: ""), isSelected: mode == "system"), button: optionButton(title: NSLocalizedString("settings.theme.follow_system", comment: ""), isSelected: mode == "system", action: #selector(systemTapped))),
+            bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.theme.light_mode", comment: ""), isSelected: mode == "light"), button: optionButton(title: NSLocalizedString("settings.theme.light_mode", comment: ""), isSelected: mode == "light", action: #selector(lightTapped))),
+            bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.theme.dark_mode", comment: ""), isSelected: mode == "dark"), button: optionButton(title: NSLocalizedString("settings.theme.dark_mode", comment: ""), isSelected: mode == "dark", action: #selector(darkTapped))),
+        ]
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
     }
 
@@ -97,14 +95,8 @@ final class BearyThemeSettingsViewController: BearySettingsSubpageViewController
         return button
     }
 
-    @objc private func followSwitchChanged(_ sender: UISwitch) {
-        if sender.isOn {
-            BearyTheme.apply(mode: "system", window: view.window)
-        } else {
-            // 关掉跟随后默认落浅色（当前外观是深色时落深色，不闪变）。
-            let fallback = traitCollection.userInterfaceStyle == .dark ? "dark" : "light"
-            BearyTheme.apply(mode: fallback, window: view.window)
-        }
+    @objc private func systemTapped() {
+        BearyTheme.apply(mode: "system", window: view.window)
         render()
     }
 
@@ -898,7 +890,6 @@ extension BearySecuritySettingsViewController: ASAuthorizationControllerPresenta
 /// 通知权限未开启提示（设置主页同款逻辑整段搬过来）。
 final class BearyNotificationSettingsViewController: BearySettingsSubpageViewController {
     private var notificationSwitches: [BearyLocalNotifications.Kind: UISwitch] = [:]
-    private var pauseSwitch: UISwitch?
     private var hintRow: UIView?
 
     init() { super.init(title: "通知") }
@@ -922,7 +913,7 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             view.removeFromSuperview()
         }
         let items: [(kind: BearyLocalNotifications.Kind, title: String, detail: String?)] = [
-            (.dailyReminder, BearyLocalNotifications.Kind.dailyReminder.title, nil),
+            (.dailyReminder, BearyLocalNotifications.Kind.dailyReminder.title, NSLocalizedString("local_notifications.daily_reminder.detail", comment: "")),
             (.pastDay, BearyLocalNotifications.Kind.pastDay.title, NSLocalizedString("local_notifications.past_day.detail", comment: "")),
             (.pastSelfDelivery, "留给明年的自己", "留言送达当天早上 9:00（北京时间）提醒"),
             (.trashExpiry, BearyLocalNotifications.Kind.trashExpiry.title, NSLocalizedString("local_notifications.trash_expiry.detail", comment: "")),
@@ -935,12 +926,6 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             notificationSwitches[item.kind] = toggle
             rows.append(row)
         }
-        // 留灯·暂停开关：紧跟写日记提醒行之后；主开关关时置灰（不与 Kind 共用 tag 映射）。
-        let (pauseRow, pauseToggle) = bearySettingsSwitchContent(title: NSLocalizedString("local_notifications.daily_reminder.pause_title", comment: ""), detail: NSLocalizedString("local_notifications.daily_reminder.pause_detail", comment: ""), isOn: BearyLocalNotifications.shared.isDailyReminderPaused, target: self, action: #selector(pauseSwitchChanged(_:)))
-        pauseToggle.accessibilityLabel = NSLocalizedString("local_notifications.daily_reminder.pause_title", comment: "")
-        pauseToggle.isEnabled = BearyLocalNotifications.shared.isEnabled(.dailyReminder)
-        pauseSwitch = pauseToggle
-        rows.insert(pauseRow, at: 1)
         let hintButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("local_notifications.permission_off_title", comment: ""), accessibilityValue: NSLocalizedString("local_notifications.permission_off_detail", comment: ""), target: self, action: #selector(hintTapped))
         let hintRowView = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("local_notifications.permission_off_title", comment: ""), detail: NSLocalizedString("local_notifications.permission_off_detail", comment: "")), button: hintButton)
         hintRowView.isHidden = true
@@ -954,9 +939,6 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
         guard kinds.indices.contains(sender.tag) else { return }
         let kind = kinds[sender.tag]
         BearyLocalNotifications.shared.setEnabled(sender.isOn, for: kind)
-        if kind == .dailyReminder {
-            pauseSwitch?.isEnabled = sender.isOn
-        }
         // 权限被拒时开关照常记偏好，只提示一次：进系统打开后即生效。
         // 提示行随即刷新（审计 C9-7）：被拒/未决定时当页就显出来，
         // 不等退出重进才知道开关开着却不会响。
@@ -988,10 +970,6 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             // 关掉最后一个开着的开关后，未决定态的提示行随之收起。
             refreshHintRow()
         }
-    }
-
-    @objc private func pauseSwitchChanged(_ sender: UISwitch) {
-        BearyLocalNotifications.shared.setDailyReminderPaused(sender.isOn)
     }
 
     @objc private func hintTapped() {
