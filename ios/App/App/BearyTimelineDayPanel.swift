@@ -323,10 +323,15 @@ extension BearyTimelineViewController {
             fetchDayEntries(key: key, clear: false)
             return
         }
-        let derived = timelineEntries.filter { entry in
+        let derivedFromTimeline = timelineEntries.filter { entry in
             guard let created = entry.createdAt else { return false }
             return BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName) == key
         }
+        // 140 止血：首屏是服务端旧列表，本地新篇不在里面——派生面板
+        // 并入盘上同日本地独有篇再显示／判空／写缓存（假日记不并）。
+        let derived = BearyDevPreviewState.fakeEntriesEnabled
+            ? derivedFromTimeline
+            : mergingDiskLocalOnly(key: key, entries: derivedFromTimeline)
         if pendingEntryJumpCheck {
             pendingEntryJumpCheck = false
             if derived.isEmpty, checkEntryJumpForSelectedDay() {
@@ -414,10 +419,12 @@ extension BearyTimelineViewController {
                 let oldPanelRowCount = strongSelf.expectedRowCount(for: panelIndexBeforeUpdate, entriesCount: panelIndexBeforeUpdate < sectionsSnapshotBeforeUpdate.count ? sectionsSnapshotBeforeUpdate[panelIndexBeforeUpdate].entries.count : 0)
                 switch result {
                 case .success(let list):
-                    strongSelf.dayEntries = list.entries ?? []
+                    // 140 止血：服务端当日列表不含本地新篇，cacheDayEntries
+                    // 并入盘上同日本地独有篇后回给面板显示，写盘同款合并，
+                    // 新篇不被整日替换删掉（相邻日预取走同一入口）。
                     // N2：成功回包写入日缓存（失败不写）；静默刷新比对签名。
                     // 写透：内存与落盘同写（见 cacheDayEntries）。
-                    strongSelf.cacheDayEntries(key: key, entries: strongSelf.dayEntries)
+                    strongSelf.dayEntries = strongSelf.cacheDayEntries(key: key, entries: list.entries ?? [])
                     dayUnchanged = (clear == false && oldDaySignatures == strongSelf.dayEntries.map { strongSelf.entrySignature($0) })
                     // B-G7: patch the timeline copy from the fresh day-panel copy
                     // before reload, so both copies render the same state.

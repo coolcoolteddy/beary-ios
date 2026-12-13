@@ -1143,6 +1143,46 @@ enum BearyEntrySyncStore {
         return out
     }
 
+    /// 读侧合并（140 新发日记不见止血）：发布已不走服务端，新篇只在
+    /// 本机日文件里（localOrigin／deviceOnly），时间线当日面板与首屏
+    /// 却整表换成服务端旧列表——入盘缺席的本地独有篇被整日替换删掉、
+    /// 模型里也不显示。把 existing 里缺席于 incoming 的本地独有篇
+    /// 并回去（同 id 以 incoming 为准、非本地独有篇不并，服务端已删
+    /// 的旧篇照常消失），按 createdAt DESC、id DESC 重排。纯函数，
+    /// 显示合并与写盘合并共用；删帖／同步收尾的 intentional 删除
+    /// 不走本合并（saveDay 全局语义不变，finalizeDay 照常清）。
+    static func mergingLocalOnlyEntries(into incoming: [Entry], existing: [Entry]) -> [Entry] {
+        var seenIds = Set(incoming.compactMap { $0.id })
+        var merged = incoming
+        for entry in existing where entry.isLocalOnlyEntry {
+            guard let id = entry.id, !id.isEmpty, !seenIds.contains(id) else { continue }
+            seenIds.insert(id)
+            merged.append(entry)
+        }
+        guard merged.count != incoming.count else { return incoming }
+        merged.sort { (a, b) in
+            if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+            return (a.id ?? "") > (b.id ?? "")
+        }
+        return merged
+    }
+
+    /// 时间线日缓存写盘专用入口：写盘前把盘上缺席于入盘集合的
+    /// 本地独有篇并回再 saveDay，服务端旧列表整日替换不再删新篇。
+    /// 只给时间线缓存路径用——删帖（removeEntry）与同步收尾
+    /// （finalizeDay／cleanupDaysNotIn）仍走 saveDay 原语义，
+    /// intentional 删除不受影响。调用方须在日记落盘串行队列上调，
+    /// 读盘合并与写盘才与发布 upsert／删帖互斥。
+    @discardableResult
+    static func saveDayPreservingLocalOnly(accountId: Int, dayKey: String, entries: [Entry]) -> Bool {
+        let existing = loadDay(accountId: accountId, dayKey: dayKey) ?? []
+        return saveDay(
+            accountId: accountId,
+            dayKey: dayKey,
+            entries: mergingLocalOnlyEntries(into: entries, existing: existing)
+        )
+    }
+
     /// 文件名是不是 YYYY-MM-DD 形的日文件。
     private static func isDayKey(_ key: String) -> Bool {
         guard key.count == 10 else { return false }

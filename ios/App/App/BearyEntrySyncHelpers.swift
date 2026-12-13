@@ -236,10 +236,25 @@ extension BearyEntrySync {
                     BearyEntrySync.shared.enqueuePendingRefetch(entryId: entryId, accountId: accountId)
                     completion?()
                 case .success(let fetched):
-                    // 远端拉回的单篇：本地独有标记显式清除（同 mergeDayPage）。
+                    // 140 止血：单篇拉回不清本地独有标记。发布已不走
+                    // 服务端，transport 新篇在同步轮次正式拉回同 id
+                    // （mergeDayPage）前仍是待确认篇——此处清掉标记，
+                    // 同步收尾 finalizeDay 会把它当已删墓碑清掉。
+                    // 标记只由 mergeDayPage 在同步路拉回时清除。
+                    // 但也不无条件置真：盘上已有同 id 已同步篇时保持
+                    // 已同步态，免得日后服务端删了它、收尾凭标记
+                    // 豁免删不掉。盘上无此篇（新篇首落）或已有篇
+                    // 本就是本地独有，才标待确认。
                     var entry = fetched
-                    entry.localOrigin = false
                     BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+                        if let createdAt = entry.createdAt,
+                           let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName),
+                           let existing = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey)?
+                               .first(where: { $0.id == entry.id }) {
+                            entry.localOrigin = existing.isLocalOnlyEntry ? true : entry.localOrigin
+                        } else {
+                            entry.localOrigin = true
+                        }
                         // r17-C2：落盘写返回结果，失败记日志并记待办（下次 kick 重拉）。
                         let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
                         if ok {

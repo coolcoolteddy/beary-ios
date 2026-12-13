@@ -277,20 +277,38 @@ class BearyTimelineViewController: UIViewController {
     /// 该日缓存时版本已变，旧预取拒写，不覆盖新数据。预取写缓存本身也推进
     /// 版本，使更早的预取同样被拒；预取从不阻塞主动加载，只丢弃自己的写。
     var dayCacheVersions: [String: Int] = [:]
+    /// 140 新发日记不见止血：服务端当日列表不含本地新篇
+    /// （localOrigin／deviceOnly，只在本机日文件里），整表替换会把
+    /// 新篇从面板与落盘一起删掉。显示与缓存写盘前先把盘上同日
+    /// 缺席的本地独有篇并回（单日文件同步读，与游客当日面板同口径）。
+    func mergingDiskLocalOnly(key: String, entries: [Entry]) -> [Entry] {
+        guard let uid = SessionManager.shared.currentUser?.id else { return entries }
+        let disk = BearyEntrySyncStore.loadDay(accountId: uid, dayKey: key) ?? []
+        return BearyEntrySyncStore.mergingLocalOnlyEntries(into: entries, existing: disk)
+    }
+
     /// 全量同步落盘：落盘是 dayEntriesCache 的持久层，不是第二套真相——
     /// 读顺序永远是内存 → 落盘 → 网络；每次网络日成功都同时写内存与落盘。
-    func cacheDayEntries(key: String, entries: [Entry]) {
+    /// 返回合并本地独有篇后的集合，调用方拿它落模型（面板显示同款）。
+    @discardableResult
+    func cacheDayEntries(key: String, entries: [Entry]) -> [Entry] {
         dayCacheVersions[key, default: 0] += 1
-        dayEntriesCache[key] = entries
+        let merged = mergingDiskLocalOnly(key: key, entries: entries)
+        dayEntriesCache[key] = merged
         if let uid = SessionManager.shared.currentUser?.id {
             // 落盘写走同步队列（不卡主线程，同时记写盘代际供全量同步提交守卫判断）；
-            // 内存态已同步更新，UI 不等落盘。
+            // 内存态已同步更新，UI 不等落盘。写盘在队列内按执行时盘面
+            // 再合并一次（saveDayPreservingLocalOnly，入队的是未合并的
+            // entries）：删帖的 removeEntry 同队先行时，合并读到的是
+            // 删后盘面，已删篇不被写回；发布 upsert 同队先行时，
+            // 刚落盘的新篇也并得回来。
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: uid) {
                 // r17-C2：落盘写返回结果，失败记日志（内存态已更新，静默刷新会纠正）。
-                let ok = BearyEntrySyncStore.saveDay(accountId: uid, dayKey: key, entries: entries)
+                let ok = BearyEntrySyncStore.saveDayPreservingLocalOnly(accountId: uid, dayKey: key, entries: entries)
                 if !ok { BearyLog.debug(tag: "BearyEntrySync", "saveDay failed account=%d day=%@", uid, key) }
             }
         }
+        return merged
     }
     /// 审计四轮增量 06：切日落盘读专用串行队列——单日落盘文件通常不大，
     /// 但 Data(contentsOf:)＋JSON 解码仍在切日首帧上；内存未命中时读盘

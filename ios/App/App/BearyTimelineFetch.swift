@@ -168,6 +168,11 @@ extension BearyTimelineViewController {
                     strongSelf.updateCountsLabel()
                     // 同上：计数写入后重算表头高度，防统计行被压缩裁剪。
                     strongSelf.refreshHeaderHeight()
+                    // 140 止血：首屏整表替换成服务端旧列表后，把本地
+                    // 独有篇并回模型（后台读桶，seq 守卫防旧回包）。
+                    if !BearyDevPreviewState.fakeEntriesEnabled {
+                        strongSelf.mergeLocalOnlyIntoTimeline(seq: seq)
+                    }
                 case .failure(let error):
                     // 游客本地日记：从未登录过的游客首拉 401 不算失败——本地行
                     // 已在表里（见 applyGuestLocalTimeline），或 reloadTimeline 清表
@@ -370,6 +375,9 @@ extension BearyTimelineViewController {
                     strongSelf.timelinePageFailed = false
                     strongSelf.updateCountsLabel()
                     strongSelf.refreshHeaderHeight()
+                    // 140 止血：增量前插后同样并回本地独有篇（模型里
+                    // 已有则合并无变化、不动表）。
+                    strongSelf.mergeLocalOnlyIntoTimeline(seq: seq)
                     strongSelf.finishTimelineFirstPage(
                         diffEligible: true, oldSections: oldSections,
                         hadOldRows: hadOldRows, completion: completion
@@ -473,6 +481,48 @@ extension BearyTimelineViewController {
         return "\(entry.content ?? "")|\(entry.isPublic ?? false)|\(entry.visibility ?? "")|\(emoteParts.joined(separator: ","))|\(entry.locationName ?? "")|\(entry.locationDistrict ?? "")|\(images)|\(tagsPart)|\(dims)|\(live)|\(entry.weather ?? "")|\(entry.temperatureC.map(String.init) ?? "")|\(entry.title ?? "")|\(quotePart)|\(entry.authorName ?? "")|\(entry.authorAvatar ?? "")|\(entry.authorPlus ?? 0)|\(entry.mentionedName ?? "")|\(entry.createdAt ?? 0)|\(entry.publishedAt ?? 0)"
     }
 
+    /// 140 新发日记不见止血：服务端首屏／增量／分页列表不含本地
+    /// 新篇（localOrigin／deviceOnly），整表替换后把桶内本地独有篇
+    /// 并回 timelineEntries 显示。后台逐日读桶（不占主线程），回主
+    /// 线程凭首屏 seq＋账号守卫落模型——删帖会推进 seq，旧合并
+    /// 直接作废、不复活已删篇。只并入当前已加载覆盖范围
+    /// （hasMore 时不早于尾条）：更旧的本地篇等分页尾巴下移或
+    /// 当日面板显示，免得尾条变成旧本地篇、分页游标跳过中间
+    /// 服务端篇。无新增时不动模型与表。
+    func mergeLocalOnlyIntoTimeline(seq: Int) {
+        guard let uid = SessionManager.shared.currentUser?.id else { return }
+        dayDiskReadQueue.async { [weak self] in
+            let localOnly = BearyEntrySyncStore.localOnlyEntries(accountId: uid)
+            DispatchQueue.main.async {
+                guard let self = self,
+                      seq == self.timelineFirstPageSeq,
+                      SessionManager.shared.currentUser?.id == uid else { return }
+                let tailCreatedAt = self.timelineHasMore ? self.timelineEntries.last?.createdAt : nil
+                let candidates = localOnly.filter { entry in
+                    guard let tailCreatedAt = tailCreatedAt else { return true }
+                    return (entry.createdAt ?? 0) >= tailCreatedAt
+                }
+                let merged = BearyEntrySyncStore.mergingLocalOnlyEntries(
+                    into: self.timelineEntries, existing: candidates)
+                guard merged.count != self.timelineEntries.count else { return }
+                self.timelineEntries = merged
+                // 当日面板同款并入（选中日已加载时），面板与时间线
+                // 两副本一致；buildSections 对选中日只显面板一份。
+                if let key = self.selectedDayKey, self.dayEntriesKey == key {
+                    self.dayEntries = self.cacheDayEntries(key: key, entries: self.dayEntries)
+                }
+                BearyTimelineCache.save(
+                    bucket: BearyLocalBucket.bucket(userId: uid),
+                    entries: self.timelineEntries,
+                    hasMore: self.timelineHasMore,
+                    trashCount: self.trashCountValue,
+                    counts: self.countsValue)
+                self.tableView.reloadData()
+                self.updateChrome()
+            }
+        }
+    }
+
     func loadTimelineNextPage(manual: Bool = false) {
         if timelineLoadingMore || !timelineHasMore { return }
         // 审计 r16 第 17 项：失败退避窗口内不发新请求（自动触发与手动重试同拦，
@@ -532,6 +582,9 @@ extension BearyTimelineViewController {
                     } else {
                         strongSelf.tableView.reloadData()
                     }
+                    // 140 止血：分页尾巴下移后，新覆盖范围内的本地
+                    // 独有篇并回模型（seq 守卫同首屏）。
+                    strongSelf.mergeLocalOnlyIntoTimeline(seq: nextPageSeq)
                 case .failure:
                     // G15：分页失败 toast，并保持脚部可重试（hasMore 不动、
                     // updateFooter 出“加载失败，重试”）。
