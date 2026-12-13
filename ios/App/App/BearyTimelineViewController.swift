@@ -42,8 +42,6 @@ class BearyTimelineViewController: UIViewController {
     /// 编辑 → 打开编辑器；删除 → 先按网页 confirmDelete 文案弹确认再删；
     /// 引用卡 → 打开被引用的日记（gone/locked 卡不可点，不触发）。
     var onEditEntry: ((Entry) -> Void)?
-    /// 右滑「引用」（容器接线：开新编辑器并预挂该日记为引用卡）。
-    var onComposeQuoteEntry: ((Entry) -> Void)?
     var onDeleteEntry: ((Entry) -> Void)?
     /// 快照恢复（时间线卡片 ⋯ 菜单快照行，容器接线：开编辑器并预填快照文字）。
     var onRestoreSnapshotToEditor: ((Entry, BearyEntrySnapshot) -> Void)?

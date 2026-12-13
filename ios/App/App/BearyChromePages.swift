@@ -836,9 +836,6 @@ extension BearyChromeViewController {
             self?.timelineVC?.applyVaultChanged(updated)
             self?.profileVC?.reloadProfile()
         }
-        vc.onComposeQuoteEntry = { [weak self] entry in
-            self?.presentComposerForQuote(entry: entry)
-        }
         vc.onDeleteEntry = { [weak self] entry in
             self?.confirmAndDeleteEntry(entry)
         }
