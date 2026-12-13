@@ -773,6 +773,10 @@ final class BearyGlassButton: BearyHit44Button {
         glassView?.removeFromSuperview()
         let gv = BearyGlass.effectView(tint: glassTint, interactive: glassInteractive)
         gv.translatesAutoresizingMaskIntoConstraints = false
+        // 玻璃只做底：层序钉死在图标/文字之下（2026-12-13 真机实证：
+        // 只 insert at 0 不够，iOS 27 玻璃 backdrop 会压住同级 imageView，
+        // ink 图标被压到约四成亮度看不清；文字同理须在玻璃之上）。
+        gv.layer.zPosition = -1
         insertSubview(gv, at: 0)
         NSLayoutConstraint.activate([
             gv.topAnchor.constraint(equalTo: topAnchor),
@@ -786,20 +790,42 @@ final class BearyGlassButton: BearyHit44Button {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .clear
+        configureForeground()
         rebuildGlass()
     }
 
     required init?(coder: NSCoder) {
         super.init(coder: coder)
-        backgroundColor = .clear
+        configureForeground()
         rebuildGlass()
+    }
+
+    /// 前景不许被系统变暗：禁用/高亮时 UIButton 默认把图片压淡，
+    /// 玻璃底上再叠一层就看不清（2026-12-13 Li 真机报所有玻璃钮无色）；
+    /// 禁用态颜色由调用方显式给（如保存胶囊灰字），不靠系统自动压淡。
+    private func configureForeground() {
+        backgroundColor = .clear
+        adjustsImageWhenHighlighted = false
+        adjustsImageWhenDisabled = false
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         glassView?.layer.cornerRadius = bounds.height / 2
         glassView?.clipsToBounds = true
+        // 每轮布局后重申层序：UIButton 在状态/布局变化时会重排自带
+        // imageView/titleLabel，玻璃沉底、前景置顶不能只在建钮时定一次。
+        if let glassView = glassView {
+            sendSubviewToBack(glassView)
+        }
+        if let imageView = imageView {
+            imageView.layer.zPosition = 1
+            bringSubviewToFront(imageView)
+        }
+        if let titleLabel = titleLabel {
+            titleLabel.layer.zPosition = 1
+            bringSubviewToFront(titleLabel)
+        }
     }
 }
 
