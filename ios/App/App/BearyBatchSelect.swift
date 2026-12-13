@@ -421,9 +421,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             var target = rowView.transform
             target.tx = rowShift
             if animated && !UIAccessibility.isReduceMotionEnabled {
+                // Li 2026-12-13：横向位移落位线性匀速、无过冲（对勾缩放不动）。
                 UIView.animate(withDuration: BearyMotion.normal, delay: 0,
-                               usingSpringWithDamping: 0.7, initialSpringVelocity: 0,
-                               options: [.beginFromCurrentState, .allowUserInteraction]) {
+                               options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction]) {
                     rowView.transform = target
                 }
             } else {
@@ -437,9 +437,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             var target = rowView.transform
             target.tx = 0
             if animated && !UIAccessibility.isReduceMotionEnabled {
+                // Li 2026-12-13：横向位移落位线性匀速、无过冲（对勾缩放不动）。
                 UIView.animate(withDuration: BearyMotion.normal, delay: 0,
-                               usingSpringWithDamping: 0.7, initialSpringVelocity: 0,
-                               options: [.beginFromCurrentState, .allowUserInteraction]) {
+                               options: [.curveLinear, .beginFromCurrentState, .allowUserInteraction]) {
                     rowView.transform = target
                 }
             } else {

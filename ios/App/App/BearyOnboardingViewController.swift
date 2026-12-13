@@ -24,14 +24,14 @@ import UIKit
 //   不用 emoji；小熊用 hug／cheer 官方表情资产，不自绘。
 // - 衬线只用于页标题（26 bold，规范已定）与第 1 页卡内提示（20 semibold，预览同款）；
 //   其余一律系统字体。
-// - 动效口径走规范 §6：翻页落点弹簧 0.26s／damping 0.7，拖过页宽 1/3 或速度 ＞600pt/s
+// - 动效口径走规范 §6：翻页落点线性 0.26s（Li 2026-12-13），拖过页宽 1/3 或速度 ＞600pt/s
 //   翻页；标题换页上浮淡入 0.3s；第 3 页盖章弹簧 0.35s。
 // - 小熊与印章不裁切：演示区容器不设 clipsToBounds，印章允许落在卡片角上。
 
 // MARK: - 动效与布局常量（文件内私有）
 
 private enum OnboardingAnim {
-    /// 互动翻页落点弹簧（规范 §6 引导专属档）：0.26s／damping 0.7；快甩把松手速度
+    /// 互动翻页落点线性（Li 2026-12-13）：0.26s；快甩把松手速度
     /// 按页宽归一化后传 initialSpringVelocity，慢拖为 0。
     static let pageSpringDuration: TimeInterval = BearyMotion.normal
     static let pageSpringDamping: CGFloat = 0.7
@@ -840,7 +840,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
     }
 
     /// 滑出＋滑入＋顶栏标题换页在同一次动画里（顶栏只换圆点／页码／标题，不左右滑）；
-    /// 落点用弹簧（0.26s／damping 0.7），动效档三段在 BearyMotion 中。
+    /// 落点线性（0.26s），动效档三段在 BearyMotion 中。
     /// 动画期间的滑动与翻页互斥（isTransitioning 守门）；若在动画中途收到重复
     /// 翻页请求，goTo 直接丢弃，避免并行变换竞写。
     private func animateTransition(from fromView: UIView, to toView: UIView, targetTranslation: CGFloat, completion: @escaping () -> Void) {
@@ -852,8 +852,8 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
             completion()
             return
         }
-        // 滑出＋滑入在同一次动画里，用翻页落点弹簧（0.26s／damping 0.7）。
-        UIView.animate(withDuration: OnboardingAnim.pageSpringDuration, delay: 0, usingSpringWithDamping: OnboardingAnim.pageSpringDamping, initialSpringVelocity: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+        // 滑出＋滑入在同一次动画里，用翻页落点线性（0.26s）。
+        UIView.animate(withDuration: OnboardingAnim.pageSpringDuration, delay: 0, options: [.curveLinear, .beginFromCurrentState], animations: {
             fromView.transform = CGAffineTransform(translationX: -targetTranslation, y: 0)
             fromView.alpha = 0.9
             toView.transform = .identity
@@ -969,7 +969,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
             if dragTarget == currentPage {
                 // 首尾页外拖：松手回弹。
                 isTransitioning = true
-                UIView.animate(withDuration: OnboardingAnim.pageSpringDuration, delay: 0, usingSpringWithDamping: OnboardingAnim.pageSpringDamping, initialSpringVelocity: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+                UIView.animate(withDuration: OnboardingAnim.pageSpringDuration, delay: 0, options: [.curveLinear, .beginFromCurrentState], animations: {
                     self.pageViews[self.currentPage].transform = .identity
                 }, completion: { _ in
                     self.isTransitioning = false
@@ -996,7 +996,7 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
         let targetTranslation = CGFloat(finalPage > currentPage ? 1 : -1) * pageWidth()
         if finalPage == currentPage {
             // 未过阈值：目标页回到原侧隐藏，当前页回到原位（回弹）。
-            UIView.animate(withDuration: OnboardingAnim.pageSpringDuration, delay: 0, usingSpringWithDamping: OnboardingAnim.pageSpringDamping, initialSpringVelocity: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
+            UIView.animate(withDuration: OnboardingAnim.pageSpringDuration, delay: 0, options: [.curveLinear, .beginFromCurrentState], animations: {
                 fromView.transform = .identity
                 fromView.alpha = 1
                 toView.transform = CGAffineTransform(translationX: targetTranslation, y: 0)

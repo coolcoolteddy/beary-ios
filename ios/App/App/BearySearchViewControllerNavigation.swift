@@ -55,9 +55,9 @@ extension BearySearchViewController {
                 }
                 onBack?()
             } else {
-                // 没滑够：弹簧回位取消，底层首页藏回。
+                // 没滑够：线性滑回取消，底层首页藏回。
                 onEdgeSwipeUnderlyingVisibility?(false)
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveLinear, .allowUserInteraction], animations: {
                     self.view.transform = .identity
                 })
             }
@@ -65,7 +65,7 @@ extension BearySearchViewController {
             guard edgeSwipeActive else { return }
             edgeSwipeActive = false
             onEdgeSwipeUnderlyingVisibility?(false)
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveLinear, .allowUserInteraction], animations: {
                 self.view.transform = .identity
             })
         default:
