@@ -112,7 +112,9 @@ final class BearyMineSearchIndex {
         // 时存下的值（与索引内容一致——索引即按该快照所建）；重建失败时
         // 沿用存下的旧值（索引仍是旧快照），下次搜索重试读盘重建。
         var partialArchive = storedPartialArchive() ?? false
-        if storedRevision() != revision {
+        // 指纹缺失＝索引表已被删空重建（如分词方案升级）却还没回填：
+        // 修订号相等也不能跳过，否则查空表恒无结果（142 搜索罢工）。
+        if storedRevision() != revision || storedFingerprint() == nil {
             if let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
                 // 暗格篇不进索引（2026-12-09 暗格）：先滤再建索引，指纹随之变，
                 // 放进暗格即触发重建；结果循环里再滤一道，防陈旧索引漏暗格篇。
@@ -279,13 +281,15 @@ final class BearyMineSearchIndex {
         }
         // 分词方案升级（unicode61 → trigram）：FTS 表的分词器建表时定死，
         // CREATE IF NOT EXISTS 改不了旧表；版本对不上就删表重建，并清掉指纹
-        // 触发一次全量重建（数据来自本地归档，可恢复）。删建成功才记新版本，
-        // 失败留旧版本、下次打开重试；新库也会走一遍（空表删建，无害）。
+        // 与修订号触发一次全量重建（数据来自本地归档，可恢复）。只清指纹
+        // 不够：搜索先看修订号，相等就跳过重建、查空表恒无结果。删建成功
+        // 才记新版本，失败留旧版本、下次打开重试；新库也会走一遍（空表
+        // 删建，无害）。
         if storedSchemaVersion() != currentSchemaVersion {
             let dropped = sqlite3_exec(db, "DROP TABLE IF EXISTS mine_fts", nil, nil, nil) == SQLITE_OK
             let created = dropped && sqlite3_exec(db, "CREATE VIRTUAL TABLE mine_fts USING fts5(entry_id UNINDEXED, title, body, created_at UNINDEXED, tokenize='trigram')", nil, nil, nil) == SQLITE_OK
             if created {
-                sqlite3_exec(db, "DELETE FROM mine_meta WHERE key = 'fingerprint'", nil, nil, nil)
+                sqlite3_exec(db, "DELETE FROM mine_meta WHERE key IN ('fingerprint', 'revision', 'partial_archive')", nil, nil, nil)
                 storeSchemaVersion(currentSchemaVersion)
             }
         }
