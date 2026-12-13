@@ -154,6 +154,8 @@ extension BearyEditProfileViewController {
             savingSpinner.centerXAnchor.constraint(equalTo: saveButton.leadingAnchor, constant: -12),
         ])
         contentStack.addArrangedSubview(avatarWrap)
+        // 游客只开头像：昵称／用户名／签名表单整组不出现。
+        formStack.isHidden = isGuestProfile
         contentStack.addArrangedSubview(formStack)
         // 顶行后留 16 间距再放头像（2026-12-09 Li 定：封面带已拿掉，
         // 旧 168 间距是给 180 高封面留的半压位，不再需要）。

@@ -191,7 +191,8 @@ extension BearyProfileViewController {
         identityHeaderView.isHidden = false
         identityAvatarView.configure(
             displayName: profile.displayName ?? "",
-            avatarURL: profile.avatarUrl.flatMap(URL.init(string:)),
+            // 头像本地化：本人头像读本地哈希，未迁移才回落服务端路径。
+            avatarURL: BearyAvatarLocal.ownAvatarURL(serverPath: profile.avatarUrl, accountId: profile.profileIdValue),
             ownerID: profile.profileIdValue
         )
         let fallbackName = NSLocalizedString("emote.posters.fallback_display_name", comment: "")

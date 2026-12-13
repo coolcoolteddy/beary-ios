@@ -231,6 +231,16 @@ final class BearyAvatarView: UIView {
                 case .failure(let err):
                     // 取消不是失败（切号／复用取消）：保留现行态，已画出的缓存图不动。
                     if case .cancelled = err { return }
+                    // 未同步（本地哈希字节还没到这台设备）：首字母占位、
+                    // 无动画、不亮重试——重试也变不出字节，等同步到达
+                    // 后重配（头像本地化口径，与日记图模糊占位不同）。
+                    if case .notSynced = err {
+                        self.imageView.isHidden = true
+                        self.fallbackLabel.isHidden = false
+                        self.fallbackLabel.text = String(displayName.prefix(1)).uppercased()
+                        self.retryButton.isHidden = true
+                        return
+                    }
                     // 失败不再留空白圆圈：回首字母占位＋点按重试（好友/会话原口径）。
                     self.imageView.isHidden = true
                     self.fallbackLabel.isHidden = false

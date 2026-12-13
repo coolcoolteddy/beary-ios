@@ -208,12 +208,19 @@ extension BearySettingsViewController {
         loginButton.titleLabel?.adjustsFontForContentSizeCategory = true
         loginButton.addTarget(self, action: #selector(loginButtonTapped), for: .touchUpInside)
         loginButton.bearyAddPressFeedback()
+        guestAvatarButton.setTitle(NSLocalizedString("settings.guest.set_avatar", comment: ""), for: .normal)
+        guestAvatarButton.setTitleColor(BearyColors.ink, for: .normal)
+        guestAvatarButton.titleLabel?.font = BearyDynamicType.smallActionFont()
+        guestAvatarButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        guestAvatarButton.addTarget(self, action: #selector(editProfileTapped), for: .touchUpInside)
+        guestAvatarButton.bearyAddPressFeedback()
         loginWrap.translatesAutoresizingMaskIntoConstraints = false
         loginWrap.axis = .vertical
         loginWrap.spacing = BearySpace.md
         loginWrap.alignment = .center
         loginWrap.addArrangedSubview(loginHintLabel)
         loginWrap.addArrangedSubview(loginButton)
+        loginWrap.addArrangedSubview(guestAvatarButton)
         loginWrap.isHidden = true
 
 

@@ -75,7 +75,7 @@ extension BearySettingsViewController {
             avatarInitialLabel.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
             avatarInitialLabel.centerYAnchor.constraint(equalTo: avatarContainer.centerYAnchor),
         ])
-        if let avatar = user.avatar, let url = BearyImageURLs.avatarURL(avatar) {
+        if let url = BearyAvatarLocal.ownAvatarURL(serverPath: user.avatar, accountId: user.id) {
             // 有头像 URL 时先藏首字母（图到了只显图）；bearySetImage 无成功
             // 回调，加载失败时靠 onFailure 把字母放回来继续兜底。
             avatarInitialLabel.isHidden = true

@@ -33,9 +33,13 @@ extension BearyEditProfileViewController {
                 return
             }
         }
-        // 非幂等不进队（审阅 #3）：无网直接 toast，不改界面（不冻结表单、
-        // 不置 isSaving）；联网后用户再点保存。
-        if BearyConnectivity.isOffline {
+        // 非幂等不进队（审阅 #3）：文字／用户名改动要走服务端，无网
+        // 直接 toast，不改界面；只改头像是纯本地保存，无网照常存
+        // （头像本地化，同步等有路时由通用腿带走）。
+        let needsServer = handleValue != effectiveHandle
+            || nameValue != (committedDisplayName ?? "")
+            || signatureHasChange
+        if needsServer && BearyConnectivity.isOffline {
             BearyToast.show(in: view, message: NSLocalizedString("offline.toast.no_network", comment: ""))
             return
         }
@@ -46,10 +50,23 @@ extension BearyEditProfileViewController {
             handle: handleValue,
             handleChanged: handleValue != effectiveHandle,
             nameChanged: nameValue != (committedDisplayName ?? ""),
-            avatarDataURL: avatarChanged ? pendingAvatarDataURL : nil,
+            avatarData: avatarChanged ? pendingAvatarData : nil,
             avatarChanged: avatarChanged,
             signatureValue: signatureValue,
             signatureChanged: signatureHasChange)
+        // 头像先落本地（字节落持久目录校验后建哈希记录），再走文字
+        // 两步：乐观关页后个人页读本地记录即显新头像；文字步失败回滚
+        // 只回滚文字，头像已本地存好不跟着回滚。落盘失败即停在原地
+        // 提示，不关页、不丢待存图。
+        if snapshot.avatarChanged {
+            guard let avatarData = snapshot.avatarData,
+                  let hash = BearyProfileAssetsStore.storeAssetData(avatarData) else {
+                presentSimpleAlert(message: NSLocalizedString("editprofile.avatar_save_failed", comment: ""))
+                return
+            }
+            BearyProfileAssetsStore.setAvatar(hash: hash, accountId: BearyAvatarLocal.accountId)
+            BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
+        }
         savingSnapshot = snapshot
         // 在途改资料落盘（数据同步审阅 #7）：只记文字（不记图片 dataURL），
         // 仅文字有改动时记；保存成功才清——被杀或断网时下次进页恢复填回。
@@ -90,14 +107,15 @@ extension BearyEditProfileViewController {
         let user = SessionManager.shared.currentUser
         optimisticBackup = OptimisticProfileBackup(
             displayName: user?.displayName ?? initialDisplayName ?? "",
-            handle: effectiveHandle,
-            avatar: user?.avatar)
+            handle: effectiveHandle)
         optimisticToastContainer = presentingViewController?.view
         optimisticSaveRetainer = self
+        // 头像已落本地记录，currentUser.avatar 不再写 dataURL；
+        // 显示侧读本地哈希（BearyAvatarLocal）。
         SessionManager.shared.applyEditedProfile(
             displayName: snapshot.displayName,
             handle: snapshot.handle,
-            avatarDataURL: snapshot.avatarChanged ? snapshot.avatarDataURL : nil)
+            avatarDataURL: nil)
         optimisticDismissed = onSaved != nil
         onSaved?()
     }
@@ -112,7 +130,7 @@ extension BearyEditProfileViewController {
         SessionManager.shared.applyEditedProfile(
             displayName: backup.displayName,
             handle: backup.handle,
-            avatarDataURL: backup.avatar)
+            avatarDataURL: nil)
     }
 
     /// 5xx/超时才后台重试一次；4xx/401/解析失败立刻回滚，不重试。
@@ -177,11 +195,12 @@ extension BearyEditProfileViewController {
         }
     }
 
-    /// F9：保存 PUT 发起时，只亮本次改了的行（头像）；没改不亮条。
+    /// 头像已改本地保存，不再随 PUT 上传，行内进度条恒隐藏
+    /// （视图保留，布局不动）。
     func showUploadProgress(for snapshot: SaveSnapshot) {
         uploadProgressValue = 0
         avatarUploadProgressView.setProgress(0, animated: false)
-        avatarUploadProgressView.isHidden = !snapshot.avatarChanged
+        avatarUploadProgressView.isHidden = true
     }
 
     /// F9：上传字节进度回调（URLSession delegate 线程，非主线程）——
@@ -210,9 +229,8 @@ extension BearyEditProfileViewController {
         if snapshot.nameChanged {
             body["display_name"] = snapshot.displayName
         }
-        if snapshot.avatarChanged, let avatarDataURL = snapshot.avatarDataURL {
-            body["avatar"] = avatarDataURL
-        }
+        // 头像不再 PUT（本地哈希记录＋通用同步腿）；display_name／
+        // signature 保存路不变。
         // 批 D 签名：与名字/头像同走 PUT /api/account/profile，字段名
         // signature，清空发 null（与原个人页弹框口径一致）；只在有改动时发，
         // 未改动不发，避免无意义写。服务端已存 signature（2026-10-31 批）：
@@ -308,11 +326,7 @@ extension BearyEditProfileViewController {
             // 故此处取到的即旧头像；新头像是 dataURL 时 avatarURL 为 nil，
             // 与旧 URL 一定不同，不会误删新图；旧头像本身就是 dataURL 时
             // avatarURL 为 nil（dataURL 走直接解码、不走加载器缓存），无可逐出。
-            if snapshot.avatarChanged,
-               let oldAvatarURL = BearyImageURLs.avatarURL(initialAvatarUrl),
-               oldAvatarURL != BearyImageURLs.avatarURL(snapshot.avatarDataURL) {
-                BearyImageLoader.shared.evictURLs([oldAvatarURL])
-            }
+            // 头像本地记录已在点保存时落盘，这里只收文字步的尾。
             let signatureConfirmed: Bool
             if snapshot.signatureChanged, let response = profileResponse {
                 let expected: String? = snapshot.signatureValue.isEmpty ? nil : snapshot.signatureValue
@@ -327,11 +341,11 @@ extension BearyEditProfileViewController {
                 signatureEdited = false
             }
             avatarChanged = false
-            pendingAvatarDataURL = nil
+            pendingAvatarData = nil
             SessionManager.shared.applyEditedProfile(
                 displayName: snapshot.displayName,
                 handle: snapshot.handle,
-                avatarDataURL: snapshot.avatarChanged ? snapshot.avatarDataURL : nil)
+                avatarDataURL: nil)
             savingSnapshot = nil
             isSaving = false
             hideUploadProgress()

@@ -364,6 +364,18 @@ protocol BearySyncTransport: AnyObject {
     /// paging — bookmark sets are small.
     func syncBookmarks(_ local: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void)
 
+    // MARK: - Profile assets
+
+    /// One profile-assets exchange (avatar／emoji／comment sets, see
+    /// BearyProfileAssetsSync.swift): hand the transport this device's
+    /// full set and get back the other side's merged full set; the
+    /// caller merges it locally with BearyProfileAssetsStore.applyRemote.
+    /// Missing media bytes are filled in inside the exchange by each
+    /// road (iCloud CKAsset, LAN inline bytes for the avatar-sized
+    /// asset, WebDAV media/<hash>) and land in the persistent
+    /// small-asset directory before completion. One round trip.
+    func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void)
+
     // MARK: - Media
 
     /// Upload one image (plus optional thumbnail / live-video bytes) using the
@@ -429,6 +441,14 @@ extension BearySyncTransport {
     /// silently dropping the set, so the leg retries on a road that has it.
     func syncBookmarks(_ local: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "bookmark sync is not supported by this transport"]))))
+    }
+
+    /// Default no-op for roads that do not sync profile assets (server
+    /// road): fail loudly instead of silently dropping the set, so the
+    /// leg retries on a road that has it. iCloud／LAN／WebDAV all
+    /// implement it for real.
+    func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "profile-assets sync is not supported by this transport"]))))
     }
 
     /// fetchEntries with the same defaults as BearyAPI.fetchEntries, so call

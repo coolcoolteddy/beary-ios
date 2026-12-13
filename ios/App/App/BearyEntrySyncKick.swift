@@ -150,6 +150,7 @@ extension BearyEntrySync {
                 self.syncedAccountIdThisLaunch = nil
                 self.trashSyncedAccountIdThisLaunch = nil
                 self.bookmarkSyncedAccountIdThisLaunch = nil
+                self.profileAssetsSyncedAccountIdThisLaunch = nil
             }
             let road = self.resolveRoad(accountId: userId, preferLAN: preferLAN)
             // 记下本轮的路：组合态与上次同步时间据此判断回收站腿是否参与。
@@ -256,6 +257,16 @@ extension BearyEntrySync {
                 self.bookmarkSyncIdentity[userId] = bookmarkIdentity
                 self.runBookmarkLeg(accountId: userId, identity: bookmarkIdentity, transportKind: road.kind, transport: road.transport)
             }
+            // profile-assets 腿：与收藏腿同批触发，单次往返；三条路
+            // （iCloud／LAN／WebDAV）都有实现，本地路不跑。
+            if road.kind != .local && road.transport != nil && self.profileAssetsSyncingAccountId != userId && self.profileAssetsSyncedAccountIdThisLaunch != userId {
+                self.profileAssetsSyncingAccountId = userId
+                self.profileAssetsSyncGeneration += 1
+                let profileAssetsEpoch = BearySyncRouter.epoch(for: road.kind)
+                let profileAssetsIdentity = BearySyncTaskIdentity(epoch: profileAssetsEpoch, generation: self.profileAssetsSyncGeneration)
+                self.profileAssetsSyncIdentity[userId] = profileAssetsIdentity
+                self.runProfileAssetsLeg(accountId: userId, identity: profileAssetsIdentity, transportKind: road.kind, transport: road.transport)
+            }
             // 发布后补拉待办：与全量同步守卫无关——本启动已同步过也照样重拉
             // （回前台 / 下拉刷新都经 kickForCurrentUser 进这里）；先推主线
             // 程快照（跨启动残留的待办也要在当日面板标“同步中”），再重拉。
@@ -285,6 +296,8 @@ extension BearyEntrySync {
             self.trashSyncedAccountIdThisLaunch = nil
             self.bookmarkSyncingAccountId = nil
             self.bookmarkSyncedAccountIdThisLaunch = nil
+            self.profileAssetsSyncingAccountId = nil
+            self.profileAssetsSyncedAccountIdThisLaunch = nil
             self.diaryFailedAccountId = nil
             self.trashFailedAccountId = nil
             self.diarySyncStartSequence.removeAll()
@@ -296,6 +309,7 @@ extension BearyEntrySync {
             self.diarySyncIdentity.removeAll()
             self.trashSyncIdentity.removeAll()
             self.bookmarkSyncIdentity.removeAll()
+            self.profileAssetsSyncIdentity.removeAll()
             // LAN piece 2：登出即停全部 LAN 连接（轮次失效已在调用时做过）。
             BearySyncRouter.stopAllLANTransports()
             // 发布后补拉待办：退出即停整轮重拉（在途回包由主线程账号守卫拦下）；

@@ -144,6 +144,10 @@ final class BearyEntrySync {
     // 不动状态机；失败静默重试，见 DESIGN.md）。
     var bookmarkSyncingAccountId: Int?
     var bookmarkSyncedAccountIdThisLaunch: Int?
+    // profile-assets 腿（头像／表情／评论通用腿，与收藏腿同批触发、
+    // 各自独立成败；同样不接组合态与失败腿标题，失败静默重试）。
+    var profileAssetsSyncingAccountId: Int?
+    var profileAssetsSyncedAccountIdThisLaunch: Int?
     /// 第四轮审计 15：各腿失败账号（拉取失败、写盘失败、超限、游标缺失时记；
     /// 重跑 kick 与提交成功时清）。只读状态模型据此算失败态。
     var diaryFailedAccountId: Int?
@@ -309,9 +313,11 @@ final class BearyEntrySync {
     var diarySyncGeneration = 0
     var trashSyncGeneration = 0
     var bookmarkSyncGeneration = 0
+    var profileAssetsSyncGeneration = 0
     var diarySyncIdentity: [Int: BearySyncTaskIdentity] = [:]
     var trashSyncIdentity: [Int: BearySyncTaskIdentity] = [:]
     var bookmarkSyncIdentity: [Int: BearySyncTaskIdentity] = [:]
+    var profileAssetsSyncIdentity: [Int: BearySyncTaskIdentity] = [:]
     var diaryRuns: [Int: DiarySyncRun] = [:]
     var trashRuns: [Int: TrashSyncRun] = [:]
 

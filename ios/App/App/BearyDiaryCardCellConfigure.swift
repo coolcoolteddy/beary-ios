@@ -151,7 +151,7 @@ extension BearyDiaryCardCell {
         } else {
             timeLabel.text = nil
         }
-        if let avatarPath = entry.authorAvatar, let avatarURLValue = BearyImageURLs.avatarURL(avatarPath) {
+        if let avatarURLValue = BearyAvatarLocal.entryAvatarURL(entry: entry) {
             avatarInitialLabel.isHidden = true
             // 合并后补齐：头像失败也有 Feed 口径重试钮（原个人主页只走普通加载，无重试）。
             bearyFeedLoadImage(into: avatarImageView, url: avatarURLValue, retryButton: avatarRetryButton, downsampleToWidth: 40 * UIScreen.main.scale)
