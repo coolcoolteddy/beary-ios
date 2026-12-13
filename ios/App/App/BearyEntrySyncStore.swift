@@ -860,13 +860,16 @@ enum BearyEntrySyncStore {
     /// local 确为哈希版且不比 entry 旧（或带本地独有／只留本机标记）
     /// 时，把媒体字段整组换成本地版；其余情形原样返回 entry。
     /// 判定从严，防误伤真编辑：
-    ///   - 图片：两边张数相等、local 至少一张哈希、local 的非哈希 key
-    ///     （内联表情，转换时不改）都在 entry 里、entry 至少一张非哈希
-    ///     key 不在 local 里（即 entry 还停在服务端旧 key）；
+    ///   - 图片：local 至少一张哈希、entry 里的哈希 key 都是 local 的
+    ///     子集（entry 没带另一套哈希媒体）、两边图片组不相等。
+    ///     不要求张数相等（141 旧图仍全失败真因）：服务端删副本时
+    ///     把 key 从服务端行剥掉，回包／拉回版图片组是空或子集，
+    ///     张数相等条件把读侧叠加、saveDay 保值、.bak 恢复三道
+    ///     防线一起打穿，哈希版明明在本机却叠不回去；
     ///   - 视频／封面：local 是哈希、entry 是服务端 key 或为空；
     ///   - entry 严格更新（updatedAt 更大）即真新版，不叠（对端改图
-    ///     后由历史迁移再转一轮）；local 带 localOrigin／deviceOnly
-    ///     时本地版权威，不看 updatedAt。
+    ///     ／删图后 updatedAt 必更大，由历史迁移再转一轮）；local 带
+    ///     localOrigin／deviceOnly 时本地版权威，不看 updatedAt。
     /// saveDay 保值、读侧回包叠加（BearyDiaryLock）、.bak 恢复共用。
     static func overlayingLocalHashMedia(_ entry: Entry, local: Entry) -> Entry {
         let localAuthoritative = local.isLocalOrigin || local.isDeviceOnly
@@ -876,12 +879,20 @@ enum BearyEntrySyncStore {
         let localImages = local.images ?? []
         let entryImages = entry.images ?? []
         if !localImages.isEmpty,
-           localImages.count == entryImages.count,
            localImages.contains(where: { isContentHashMediaKey($0) }),
-           localImages.allSatisfy({ isContentHashMediaKey($0) || entryImages.contains($0) }),
-           entryImages.contains(where: { !isContentHashMediaKey($0) && !localImages.contains($0) }) {
+           localImages != entryImages,
+           Set(localImages) != Set(entryImages),
+           entryImages.count <= localImages.count,
+           entryImages.allSatisfy({ !isContentHashMediaKey($0) || localImages.contains($0) }) {
             result.images = local.images
             result.imgDims = local.imgDims
+            result.liveVideos = local.liveVideos
+        } else if let localLive = local.liveVideos, !localLive.isEmpty,
+                  localLive.values.contains(where: { isContentHashMediaKey($0) }),
+                  localLive != entry.liveVideos,
+                  (entry.liveVideos ?? [:]).values.allSatisfy({ !isContentHashMediaKey($0) }) {
+            // 图片组已是哈希版、实况组还停在旧 key（服务端剥 key 时
+            // live_videos 一并剥）：单独把实况组叠回去。
             result.liveVideos = local.liveVideos
         }
         if let localVideo = local.videoKey, isContentHashMediaKey(localVideo),

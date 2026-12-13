@@ -548,17 +548,31 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         // 回包严格更新：不叠。
         remote.updatedAt = 3000
         XCTAssertEqual(BearyEntrySyncStore.overlayingLocalHashMedia(remote, local: local).images, ["123/old.jpg"])
-        // 张数不等：不叠（防复活已删图／丢新图）。
+        // 张数不等也叠（141 真因）：服务端删副本时把 key 从服务端行
+        // 剥掉，回包图片组是空或子集，张数相等条件会把叠加打穿。
         remote.updatedAt = 1000
-        remote.images = ["123/old.jpg", "123/old2.jpg"]
+        local.images = [hashKey, String(repeating: "d", count: 64)]
+        remote.images = ["123/old.jpg"]
         XCTAssertEqual(BearyEntrySyncStore.overlayingLocalHashMedia(remote, local: local).images,
-                       ["123/old.jpg", "123/old2.jpg"])
+                       [hashKey, String(repeating: "d", count: 64)])
+        local.images = [hashKey]
+        remote.images = []
+        XCTAssertEqual(BearyEntrySyncStore.overlayingLocalHashMedia(remote, local: local).images,
+                       [hashKey])
+        remote.images = nil
+        XCTAssertEqual(BearyEntrySyncStore.overlayingLocalHashMedia(remote, local: local).images,
+                       [hashKey])
+        // 回包带另一套哈希（真新版媒体）：不叠。
+        remote.images = [String(repeating: "c", count: 64)]
+        XCTAssertEqual(BearyEntrySyncStore.overlayingLocalHashMedia(remote, local: local).images,
+                       [String(repeating: "c", count: 64)])
     }
 
     func testRecoverHashMediaFromBackup() throws {
-        // 活盘已被旧服务端版盖回；.bak 里留着哈希版。
+        // 活盘已被服务端剥 key 版盖回（图片组为空，141 真因）；
+        // .bak 里留着哈希版。
         var live = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 1000)
-        live.images = ["123/old.jpg"]
+        live.images = []
         XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [live]))
         var backup = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 2000)
         backup.images = [hashKey]
