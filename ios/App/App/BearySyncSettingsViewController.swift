@@ -2,9 +2,10 @@ import UIKit
 
 // MARK: - 同步页
 
-/// 同步：同步状态／局域网同步两个入口（2026-12-11 Li 定：存储与数据组下
-/// 同步状态、局域网同步两行合成一个「同步」行，点按进本页；WebDAV 入口
-/// 由 #3216 跟进支补）。
+/// 同步：同步状态／iCloud 开关／局域网／WebDAV（2026-12-11 Li 定：
+/// 存储与数据组下同步状态、局域网同步两行合成一个「同步」行，点按进
+/// 本页；WebDAV 入口由 #3216 跟进支补；iCloud 开关 2026-12-13 补——
+/// 引擎默认开、总开关一直在 BearyCloudKitSync.isEnabled，此前无 UI）。
 final class BearySyncSettingsViewController: BearySettingsSubpageViewController {
     /// 子页（数据状态／局域网同步页）的 EdgeDismiss 强持有（transitioningDelegate
     /// 弱引用；全页视差过渡，2026-11-30 Li 定所有页都这样改，此前是
@@ -59,9 +60,40 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             view.removeFromSuperview()
         }
         let syncStatusRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.sync_status.title", comment: ""), detail: BearyEntrySync.shared.currentSyncState.displayText), accessibilityLabel: NSLocalizedString("settings.sync_status.title", comment: ""), accessibilityValue: BearyEntrySync.shared.currentSyncState.displayText, target: self, action: #selector(syncStatusRowTapped), pressStyle: .buttonAlpha)
+        let (iCloudRow, _) = bearySettingsSwitchContent(
+            title: NSLocalizedString("settings.icloud_sync.title", comment: ""),
+            detail: iCloudDetail(),
+            isOn: BearyCloudKitSync.isEnabled,
+            target: self,
+            action: #selector(iCloudSwitchChanged(_:))
+        )
         let lanRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.lan_sync.title", comment: ""), detail: onOffDetail(isOn: BearyLANSyncEnabled.isEnabled)), accessibilityLabel: NSLocalizedString("settings.lan_sync.title", comment: ""), accessibilityValue: onOffDetail(isOn: BearyLANSyncEnabled.isEnabled), target: self, action: #selector(lanRowTapped), pressStyle: .buttonAlpha)
         let webdavRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.webdav_sync.title", comment: ""), detail: onOffDetail(isOn: BearyWebDAVEnabled.isEnabled)), accessibilityLabel: NSLocalizedString("settings.webdav_sync.title", comment: ""), accessibilityValue: onOffDetail(isOn: BearyWebDAVEnabled.isEnabled), target: self, action: #selector(webdavRowTapped), pressStyle: .buttonAlpha)
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [syncStatusRow, lanRow, webdavRow]))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [syncStatusRow, iCloudRow, lanRow, webdavRow]))
+    }
+
+    /// iCloud 行说明随实际生效状态走：开关是偏好，WebDAV 打开时
+    /// iCloud 暂停、没登录 iCloud 时同步不了，都明说，不假装在同步。
+    private func iCloudDetail() -> String {
+        if BearyCloudKitSync.isEnabled && BearyWebDAVEnabled.isEnabled {
+            return NSLocalizedString("settings.icloud_sync.paused_webdav", comment: "")
+        }
+        if BearyCloudKitSync.isEnabled && FileManager.default.ubiquityIdentityToken == nil {
+            return NSLocalizedString("settings.icloud_sync.account_unavailable", comment: "")
+        }
+        return NSLocalizedString("settings.icloud_sync.switch_detail", comment: "")
+    }
+
+    @objc private func iCloudSwitchChanged(_ sender: UISwitch) {
+        BearyCloudKitSync.isEnabled = sender.isOn
+        BearySyncRouter.invalidateICloudRuns()
+        if !sender.isOn {
+            // 关即停引擎：缓存 transport 全部丢弃（全局开关不分账号），
+            // 在途轮次已由 epoch 作废；再开时 kick 重建并重跑账号探针。
+            BearySyncRouter.dropAllICloudTransports()
+        }
+        BearyEntrySync.shared.kickForCurrentUser()
+        render()
     }
 
     @objc private func webdavRowTapped() {
