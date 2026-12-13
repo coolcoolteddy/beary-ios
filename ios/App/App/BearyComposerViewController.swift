@@ -936,9 +936,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let titleLabel = UILabel()
     /// 顶栏主标题垂直居中约束。
     var titleLabelCenterYConstraint: NSLayoutConstraint?
-    // 2026-12-12 Li 定：保存钮改纯文字「保存」橙色加粗（去纸飞机图标、
-    // 去玻璃胶囊，预览批准）；BearyHit44Button 把热区扩到 44。
-    let publishButton = BearyHit44Button(type: .system)
+    // 2026-12-13 Li 定：保存钮是「保存」文字套液态玻璃胶囊（iOS 26 玻璃
+    // 工具栏按钮那种），不是裸文字、也不是对勾圆钮；可保存态橙玻璃着色、
+    // 不可保存态中性玻璃置灰，形态不变。配置见 buildTopBar。
+    let publishButton = BearyGlassButton(type: .custom)
     let publishRingView = BearyRefreshIconView(pointSize: 18, spinDuration: BearyIconMotion.officialSpinDuration)
     let topSeparator = UIView()
     let scrollView = UIScrollView()
@@ -1077,10 +1078,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var isColumnCentered = false
     /// 清单第 15 项：发布钮 / 草稿 pill 的显式宽度约束（点赞钮同款修法，见各自刷新函数）。
     var publishWidthConstraint: NSLayoutConstraint?
-    /// 5-21：发布中 spinner 位宽（发布中态 title 左边距）：spinner 图 18 + 与标题间隙 6。
-    /// 赋值点（refreshPublishBusyState）与宽度重算注释（refreshPublishButtonWidth）两处同引本常量，
-    /// 不再各自写死 24；宽度重算本身仍读 live 的 titleEdgeInsets（常态 6 / 发布中态本常量）。
-    static let publishSpinnerTitleInset: CGFloat = 24
     var draftPillWidthConstraint: NSLayoutConstraint?
     let toolbarSeparator = UIView()
     /// 窄屏 5 项之 3：草稿状态独立行（工具栏上方、工具行之上），任务2 改为
@@ -1129,9 +1126,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 标签完整版（2026-11-18）：工具栏 # 钮（文字 #，无官方 hashtag 图标资产）；
     /// 点按弹标签选择器（见 didTapTagTool）。
     let tagToolButton = BearyComposerToolButton(type: .system)
-    let draftPillButton = UIButton(type: .system)
+    /// 草稿钮：与返回圆同款玻璃圆（顶栏右上三钮同高同形态、等距 8，
+    /// 2026-12-13 Li 定保存玻璃胶囊后一并统一，裸图标与胶囊混排间距读不齐）。
+    let draftPillButton = BearyGlassButton.navCircle(type: .custom)
     /// 日记本钮：写日记时选本（系统 UIMenu 直选）；编辑模式隐藏（编辑不改归属）。
-    let bookButton = UIButton(type: .system)
+    let bookButton = BearyGlassButton.navCircle(type: .custom)
     /// 本次写的日记归属的本 id；nil＝未分类，只活在本次编辑器会话里，退出即忘。
     var selectedBookId: String?
     /// 底部元信息行（2026-11-18 定位重做，预览 v2）：引用卡下方、@ chips 行与
