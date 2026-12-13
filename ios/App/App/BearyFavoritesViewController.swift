@@ -318,7 +318,7 @@ final class BearyFavoritesViewController: UIViewController {
             },
             reload: { [weak self] in self?.loadFavorites() })
         batchSelect = controller
-        headerRow.addArrangedSubview(controller.makeEntryButton())
+        controller.installEntryGesture()
     }
 
     override func viewWillDisappear(_ animated: Bool) {

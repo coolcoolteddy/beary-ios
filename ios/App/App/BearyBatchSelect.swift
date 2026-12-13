@@ -1,7 +1,7 @@
 import UIKit
 
 // ===== 批量多选（2026-12-13 Li 定 A 拖选涂抹）=====
-// 统一选择模式：右上角「选择」进入，点选 + 左侧勾选轨拖选涂抹，
+// 统一选择模式：长按卡片进入（该卡选中），点选 + 左侧勾选轨拖选涂抹，
 // 顶部黑胶囊计数，底部悬浮胶囊操作条。界面保持轻：列表行 + 小勾选圈，
 // 无卡片底色（勾选圈为覆盖层，不改各页 cell 布局）。
 // 接入方提供：条目列、可见行 frame、操作列与执行回调；离开页面清空选择。
@@ -21,7 +21,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         /// 当前可选条目 id 列（顺序即列表顺序）。
         var allIds: () -> [String]
         /// 可见行：id + 在宿主 view 坐标系的 frame。
-        var visibleRows: () -> [(String, CGRect)]
+        var visibleRows: () -> [(String, CGRect, UIView?)]
         /// 执行操作；completion(true) 后退出选择模式，false 保留选择。
         var onAction: (String, [String], @escaping (Bool) -> Void) -> Void
         var onActiveChanged: ((Bool) -> Void)?
@@ -47,10 +47,14 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private var actionButtons: [UIButton] = []
     private var checkViews: [String: UIView] = [:]
     private var refreshTimer: Timer?
+    private var entryGesture: UILongPressGestureRecognizer?
     private var panGesture: UIPanGestureRecognizer?
     private var tapGesture: UITapGestureRecognizer?
     private var paintTargetSelected: Bool?
     private let feedback = UISelectionFeedbackGenerator()
+    /// 多选态卡片右移让位量：勾选圈落在卡片外侧左侧留白区（预览 v3）。
+    private let rowShift: CGFloat = 42
+    private let shiftedViews = NSHashTable<UIView>.weakObjects()
 
     init(host: UIViewController, config: Config) {
         self.host = host
@@ -58,30 +62,65 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         super.init()
     }
 
-    /// 右上角「选择」入口钮（44pt 命中）。
-    func makeEntryButton() -> UIButton {
-        let button = UIButton(type: .system)
-        button.setTitle(NSLocalizedString("batch.select", comment: ""), for: .normal)
-        button.titleLabel?.font = BearyDynamicType.buttonCompactFont()
-        button.setTitleColor(BearyColors.orange, for: .normal)
-        button.accessibilityLabel = NSLocalizedString("batch.select", comment: "")
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        button.addTarget(self, action: #selector(entryTapped), for: .touchUpInside)
-        return button
+    /// 长按入口（2026-12-13 Li 定 v3）：默认无「选择」按钮，
+    /// 长按任意卡片进入多选且该卡选中。宿主 install 时调用一次。
+    func installEntryGesture() {
+        guard entryGesture == nil, let host = host else { return }
+        let gesture = UILongPressGestureRecognizer(target: self, action: #selector(handleEntryLongPress(_:)))
+        gesture.minimumPressDuration = 0.45
+        gesture.delegate = self
+        host.view.addGestureRecognizer(gesture)
+        entryGesture = gesture
+        // VoiceOver 无长按入口，补自定义操作进多选。挂 host.view 不可达
+        // （非 accessibility element），改挂到可见行上，VO 开启时定时补挂新行。
+        refreshAccessibilityEntry()
+        accessibilityTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard UIAccessibility.isVoiceOverRunning else { return }
+            self?.refreshAccessibilityEntry()
+        }
     }
 
-    @objc private func entryTapped() { activate() }
+    private var accessibilityTimer: Timer?
 
-    func activate() {
+    private func refreshAccessibilityEntry() {
+        for (_, _, rowView) in config.visibleRows() {
+            guard let rowView = rowView else { continue }
+            let actions = rowView.accessibilityCustomActions ?? []
+            guard !actions.contains(where: { $0.name == NSLocalizedString("batch.select", comment: "") })
+            else { continue }
+            rowView.accessibilityCustomActions = actions + [UIAccessibilityCustomAction(
+                name: NSLocalizedString("batch.select", comment: ""),
+                target: self, selector: #selector(entryAccessibilityAction))]
+        }
+    }
+
+    @objc private func entryAccessibilityAction() -> Bool {
+        guard !isActive else { return false }
+        activate()
+        return true
+    }
+
+    @objc private func handleEntryLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard !isActive, gesture.state == .began, let host = host else { return }
+        let point = gesture.location(in: host.view)
+        guard let entryId = rowId(at: point) else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        activate(preselecting: entryId)
+    }
+
+    func activate(preselecting entryId: String? = nil) {
         guard !isActive, let host = host else { return }
         isActive = true
         selected.removeAll()
         orderedSelection.removeAll()
+        if let entryId = entryId, !entryId.isEmpty {
+            selected.insert(entryId)
+            orderedSelection.append(entryId)
+        }
         lastAllSelected = nil
         buildOverlay(in: host.view)
         installGestures(in: host.view)
+        applyRowShift(animated: true)
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
             self?.layoutChecks()
         }
@@ -102,6 +141,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         if let tapGesture = tapGesture { host?.view.removeGestureRecognizer(tapGesture) }
         panGesture = nil
         tapGesture = nil
+        removeRowShift(animated: true)
         topBar.removeFromSuperview()
         actionBar.removeFromSuperview()
         for view in checkViews.values { view.removeFromSuperview() }
@@ -116,10 +156,10 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         topBar.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(topBar)
 
-        cancelButton.setTitle(NSLocalizedString("common.cancel", comment: ""), for: .normal)
+        cancelButton.setTitle(NSLocalizedString("common.done", comment: ""), for: .normal)
         cancelButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         cancelButton.setTitleColor(BearyColors.orange, for: .normal)
-        cancelButton.accessibilityLabel = NSLocalizedString("common.cancel", comment: "")
+        cancelButton.accessibilityLabel = NSLocalizedString("common.done", comment: "")
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
         cancelButton.removeTarget(nil, action: nil, for: .allEvents)
         cancelButton.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
@@ -177,15 +217,15 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             topBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             topBar.heightAnchor.constraint(equalToConstant: 52),
-            cancelButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: BearySpace.lg),
-            cancelButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            cancelButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            cancelButton.heightAnchor.constraint(equalToConstant: 44),
-            countPill.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+            countPill.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: BearySpace.lg),
             countPill.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             countPill.heightAnchor.constraint(equalToConstant: 28),
             countPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
-            selectAllButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -BearySpace.lg),
+            cancelButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -BearySpace.lg),
+            cancelButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            cancelButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            cancelButton.heightAnchor.constraint(equalToConstant: 44),
+            selectAllButton.trailingAnchor.constraint(equalTo: cancelButton.leadingAnchor, constant: -BearySpace.sm),
             selectAllButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             selectAllButton.widthAnchor.constraint(equalToConstant: 44),
             selectAllButton.heightAnchor.constraint(equalToConstant: 44),
@@ -285,13 +325,18 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        // 拖选只在左侧勾选轨起手时接管，其余与滚动共存。
+        // 长按入口不与滚动/实况长按共存；拖选只在左侧勾选轨起手时接管。
+        if gestureRecognizer === entryGesture || other === entryGesture { return false }
         return gestureRecognizer !== panGesture
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard isActive, let host = host else { return false }
+        guard let host = host else { return false }
         let point = gestureRecognizer.location(in: host.view)
+        if gestureRecognizer === entryGesture {
+            return !isActive && rowId(at: point) != nil
+        }
+        guard isActive else { return false }
         if gestureRecognizer === panGesture {
             // 勾选轨：左侧 64pt 内起手才涂抹，不抢列表滚动。
             return point.x < 64 && rowId(at: point) != nil
@@ -357,30 +402,73 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func rowId(at point: CGPoint) -> String? {
-        for (entryId, frame) in config.visibleRows() where frame.contains(point) {
-            return entryId
+        for (entryId, frame, _) in config.visibleRows() {
+            // 多选态命中区含卡片外侧左侧的勾选圈留白。
+            let hit = isActive
+                ? CGRect(x: frame.minX - rowShift, y: frame.minY,
+                         width: frame.width + rowShift, height: frame.height)
+                : frame
+            if hit.contains(point) { return entryId }
         }
         return nil
+    }
+
+    /// 卡片右移让位（弹性）；新滚入的行由 layoutChecks 定时补移（不动画）。
+    private func applyRowShift(animated: Bool) {
+        for (_, _, rowView) in config.visibleRows() {
+            guard let rowView = rowView, rowView.transform.tx != rowShift else { continue }
+            shiftedViews.add(rowView)
+            var target = rowView.transform
+            target.tx = rowShift
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                               usingSpringWithDamping: 0.7, initialSpringVelocity: 0,
+                               options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    rowView.transform = target
+                }
+            } else {
+                rowView.transform = target
+            }
+        }
+    }
+
+    private func removeRowShift(animated: Bool) {
+        for rowView in shiftedViews.allObjects {
+            var target = rowView.transform
+            target.tx = 0
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                               usingSpringWithDamping: 0.7, initialSpringVelocity: 0,
+                               options: [.beginFromCurrentState, .allowUserInteraction]) {
+                    rowView.transform = target
+                }
+            } else {
+                rowView.transform = target
+            }
+        }
+        shiftedViews.removeAllObjects()
     }
 
     // MARK: - 勾选圈与计数
 
     private func layoutChecks() {
         guard isActive, let host = host else { return }
+        applyRowShift(animated: false)
         let rows = config.visibleRows()
         let visibleIds = Set(rows.map { $0.0 })
         for (entryId, view) in checkViews where !visibleIds.contains(entryId) {
             view.removeFromSuperview()
             checkViews.removeValue(forKey: entryId)
         }
-        for (entryId, frame) in rows {
+        for (entryId, frame, _) in rows {
             let view = checkViews[entryId] ?? makeCheckView()
             if view.superview == nil {
                 host.view.addSubview(view)
                 checkViews[entryId] = view
             }
-            view.frame = CGRect(x: frame.minX + BearySpace.lg, y: frame.minY + BearySpace.md,
-                                width: 22, height: 22)
+            // 勾选圈在卡片外侧左侧留白区、垂直居中（预览 v3）。
+            view.frame = CGRect(x: frame.minX - rowShift + BearySpace.sm,
+                                y: frame.midY - 11, width: 22, height: 22)
             host.view.bringSubviewToFront(view)
             configureCheck(view, isSelected: selected.contains(entryId))
         }

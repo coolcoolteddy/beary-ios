@@ -424,11 +424,6 @@ extension BearySearchViewController {
             },
             reload: { [weak self] in self?.runSearch(query: self?.lastQuery ?? "") })
         batchSelect = controller
-        let entryButton = controller.makeEntryButton()
-        backRowView.addSubview(entryButton)
-        NSLayoutConstraint.activate([
-            entryButton.trailingAnchor.constraint(equalTo: backRowView.trailingAnchor),
-            entryButton.centerYAnchor.constraint(equalTo: backRowView.centerYAnchor),
-        ])
+        controller.installEntryGesture()
     }
 }

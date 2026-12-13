@@ -178,12 +178,7 @@ final class BearyTagEntriesViewController: UIViewController {
             contextTag: tag,
             reload: { [weak self] in self?.loadTagSnapshotOrRefresh() })
         batchSelect = controller
-        let entryButton = controller.makeEntryButton()
-        topBarView.addSubview(entryButton)
-        NSLayoutConstraint.activate([
-            entryButton.trailingAnchor.constraint(equalTo: topBarView.trailingAnchor, constant: -BearySpace.lg),
-            entryButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
-        ])
+        controller.installEntryGesture()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
