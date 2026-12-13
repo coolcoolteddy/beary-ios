@@ -143,13 +143,13 @@ final class BearyTagEntriesViewController: UIViewController {
 
             stateLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             stateLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            stateLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.xl),
-            stateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.xl),
+            stateLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            stateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
 
             tagStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             tagStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            tagStateView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.xl),
-            tagStateView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.xl),
+            tagStateView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            tagStateView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
         ])
 
         loadMoreFooterView.onRetry = { [weak self] in self?.retryLoadMore() }

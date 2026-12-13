@@ -168,7 +168,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
         cancelButton.setTitle(NSLocalizedString("common.done", comment: ""), for: .normal)
         cancelButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
-        cancelButton.setTitleColor(BearyColors.orange, for: .normal)
+        cancelButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
         cancelButton.accessibilityLabel = NSLocalizedString("common.done", comment: "")
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
         cancelButton.removeTarget(nil, action: nil, for: .allEvents)
@@ -176,7 +176,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         topBar.addSubview(cancelButton)
 
         countPill.font = BearyDynamicType.captionSemiboldFont()
-        countPill.textColor = .white
+        countPill.textColor = BearyColors.bg
         countPill.backgroundColor = BearyColors.ink
         countPill.textAlignment = .center
         countPill.layer.cornerRadius = 999
@@ -259,7 +259,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         for action in config.actions {
             let button = UIButton(type: .system)
             button.tag = actionButtons.count
-            let color = action.isDestructive ? BearyColors.red : BearyColors.ink
+            let color = action.isDestructive ? BearyColors.destructiveText : BearyColors.ink
             button.setImage(BearyIconImages.image(named: action.iconName, pointSize: 22), for: .normal)
             button.setTitle(action.title, for: .normal)
             button.titleLabel?.font = BearyDynamicType.captionFont()

@@ -432,7 +432,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let isCurrent = currentBookId == book.id
         if isCurrent { button.accessibilityTraits.insert(.selected) }
         let nameLabel = makeCellLabel(text: book.name, font: BearyDynamicType.secondaryFont(),
-                                      color: isCurrent ? BearyColors.orange : BearyColors.ink)
+                                      color: isCurrent ? BearyColors.deepOrangeText : BearyColors.ink)
         let countLabel = makeCellLabel(
             text: String(format: NSLocalizedString("books.count", comment: ""), count),
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
@@ -479,7 +479,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         icon.translatesAutoresizingMaskIntoConstraints = false
         cover.addSubview(icon)
         let nameLabel = makeCellLabel(text: title, font: BearyDynamicType.secondaryFont(),
-                                      color: isCurrent ? BearyColors.orange : BearyColors.ink)
+                                      color: isCurrent ? BearyColors.deepOrangeText : BearyColors.ink)
         let countLabel = makeCellLabel(
             text: String(format: NSLocalizedString("books.count", comment: ""), count),
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
@@ -770,7 +770,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
     private func makeGroupCard() -> UIView {
         let card = UIView()
         card.backgroundColor = BearyColors.surface1
-        card.layer.cornerRadius = BearyCorners.cardLarge
+        card.layer.cornerRadius = BearyCorners.single
         card.clipsToBounds = true
         card.translatesAutoresizingMaskIntoConstraints = false
         let stack = UIStackView(arrangedSubviews: [

@@ -376,8 +376,8 @@ class BearyDiaryCardCell: UITableViewCell {
         tagsScrollView.heightAnchor.constraint(equalToConstant: 28)
     }()
 
-    lazy var tagsScrollView: UIScrollView = {
-        let sv = UIScrollView()
+    lazy var tagsScrollView: BearyTimelineTagsScrollView = {
+        let sv = BearyTimelineTagsScrollView()
         sv.translatesAutoresizingMaskIntoConstraints = false
         sv.showsHorizontalScrollIndicator = false
         sv.isHidden = true

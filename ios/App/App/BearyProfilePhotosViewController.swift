@@ -269,8 +269,8 @@ final class BearyProfilePhotosViewController: UIViewController {
 
     /// 体验检查第 11 项：年月快速跳转条——横向月份 chip（多于 1 个月节
     /// 时才出现，单月／无照片时高度 0 不占位）；点按滚到对应月份节头。
-    let monthJumpScrollView: UIScrollView = {
-        let scrollValue = UIScrollView()
+    let monthJumpScrollView: BearyTimelineTagsScrollView = {
+        let scrollValue = BearyTimelineTagsScrollView()
         scrollValue.translatesAutoresizingMaskIntoConstraints = false
         scrollValue.showsHorizontalScrollIndicator = false
         scrollValue.isHidden = true

@@ -222,8 +222,10 @@ final class BearyCalendarDayButton: UIButton {
         numberLabel.isOpaque = false
         numberLabel.translatesAutoresizingMaskIntoConstraints = false
         numberLabel.textAlignment = .center
-        // 8-3 例外：日历格数字钉在 30pt 圆 / 44pt 格里，缩放会撑破格几何，不缩放。
-        numberLabel.font = UIFont.systemFont(ofSize: 15) // beary-lint: allow
+        // 日期数字绑 Dynamic Type（15 scaled）；30pt 圆 / 44pt 格几何不动，
+        // 大字号下数字在圆内放大，格高不变。
+        numberLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15)) // beary-lint: allow（日历日期 15 定档走 scaledFont 缩放）
+        numberLabel.adjustsFontForContentSizeCategory = true
         markView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(numberLabel)
         addSubview(markView)
@@ -298,12 +300,12 @@ final class BearyCalendarDayButton: UIButton {
         if day.isOffMonth {
             // L-09：跨月日期提至 #666666（旧 line #DBDBDB 白底仅 1.38:1）。
             numberLabel.textColor = BearyColors.timelineOffMonthText
-            numberLabel.font = UIFont.systemFont(ofSize: 15) // beary-lint: allow
+            numberLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15)) // beary-lint: allow（日历日期 15 定档走 scaledFont 缩放）
             numberLabel.backgroundColor = .clear
         } else if day.isSelected {
             // 时间线改版 v14：选中日改橙色描边圆圈（墨底白字废止）。
             numberLabel.textColor = BearyColors.deepOrangeText
-            numberLabel.font = UIFont.boldSystemFont(ofSize: 15) // beary-lint: allow
+            numberLabel.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 15)) // beary-lint: allow（日历选中日 15 bold 定档走 scaledFont 缩放）
             numberLabel.backgroundColor = .clear
             numberLabel.layer.borderWidth = 1.5
             // H-02：选中环描边走 deepOrangeText（橙描边白底仅 2.2:1）。
@@ -315,11 +317,11 @@ final class BearyCalendarDayButton: UIButton {
             numberLabel.backgroundColor = .clear
         } else if !day.isEnabled {
             numberLabel.textColor = BearyCalendarDayButton.disabledTextColor
-            numberLabel.font = UIFont.systemFont(ofSize: 15) // beary-lint: allow
+            numberLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15)) // beary-lint: allow（日历日期 15 定档走 scaledFont 缩放）
             numberLabel.backgroundColor = .clear
         } else {
             numberLabel.textColor = BearyColors.ink
-            numberLabel.font = UIFont.systemFont(ofSize: 15) // beary-lint: allow
+            numberLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15)) // beary-lint: allow（日历日期 15 定档走 scaledFont 缩放）
             numberLabel.backgroundColor = .clear
         }
     }

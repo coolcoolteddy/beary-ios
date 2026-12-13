@@ -237,9 +237,7 @@ final class BearyForceUpdateViewController: UIViewController, BearySystemSheetSi
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("force_update.required_title", comment: "")
-        titleLabel.font = BearyDynamicType.smallActionFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
+        BearySheetChrome.configureTitle(titleLabel)
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 0
         view.addSubview(titleLabel)
@@ -375,9 +373,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.text = NSLocalizedString("force_update.new_version_title", comment: "")
-        titleLabel.font = BearyDynamicType.smallActionFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
+        BearySheetChrome.configureTitle(titleLabel)
         titleLabel.numberOfLines = 0
         view.addSubview(titleLabel)
 
@@ -417,7 +413,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
             buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             // 按钮组贴底固定（==），理由同强制版滚动结构。
-            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
         ])
         if notes != nil {
             // 同强制版：标题固定在滚动区上方，手写 pin 不用 SheetScrollPin。
@@ -461,7 +457,7 @@ final class BearySoftUpdateSheetViewController: UIViewController, BearySystemShe
             height += 8
         }
         height += fittingHeight(buttonStack, labelTarget)
-            + BearySystemSheet.contentBottomPadding
+            + 16
             + view.safeAreaInsets.bottom + extraBottomInset
         BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
     }

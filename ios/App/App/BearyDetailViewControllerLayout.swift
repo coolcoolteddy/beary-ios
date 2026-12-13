@@ -566,27 +566,26 @@ extension BearyDetailViewController {
             bodyStack.setCustomSpacing(0, after: detailTagsScrollView)
             return
         }
-        // chip 底色透明、文字居中：帧高 28→44 只扩命中区，视觉不变；
-        // 行高同步 44（见 detailTagsScrollView），下方间距 14→6 抵掉
-        // 居中多出的 8，chip 下缘到下一行的视觉间距不变。
-        let chipHeight: CGFloat = 44
+        // chip 视觉高 28 与时间线／卡片一致；BearyHit44Button 把命中扩到
+        // 44（上下各 8 由 BearyTimelineTagsScrollView 透传），短标签横向
+        // 扩区同理。下方间距 14 与时间线／卡片同口径。
+        let chipHeight: CGFloat = 28
         for tag in tags {
             let chip = BearyTagChip.make(
                 tag: tag,
                 cornerRadius: 14, // beary-lint: allow
                 contentInsets: UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10), // beary-lint: allow
                 target: self,
-                action: #selector(detailTagChipTapped(_:))
+                action: #selector(detailTagChipTapped(_:)),
+                makeButton: { BearyHit44Button(type: .system) }
             )
             chip.heightAnchor.constraint(equalToConstant: chipHeight).isActive = true
-            // 短标签宽也不足 44：一并补最小宽，文字居中、底色透明，视觉不变。
-            chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             chip.accessibilityLabel = String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tag)
             detailTagsStack.addArrangedSubview(chip)
         }
         detailTagsScrollView.isHidden = false
         detailTagsScrollViewHeightConstraint.isActive = true
-        bodyStack.setCustomSpacing(6, after: detailTagsScrollView)
+        bodyStack.setCustomSpacing(14, after: detailTagsScrollView)
     }
 
     @objc func detailTagChipTapped(_ sender: UIButton) {

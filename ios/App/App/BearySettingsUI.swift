@@ -172,8 +172,8 @@ enum BearySettingsUI {
             if repinCoverButtons {
                 // 审计三轮第 4 项：可点行的覆盖按钮改钉外层 wrap 四边（含 14pt 留白），
                 // 视觉内边距仍由内容容器控制。判定标准：按钮已零边距钉满内层四边
-                // （即整行覆盖钮）；居中独立钮（退出/注销）、带 -52 避让的切号钮、
-                // 开关行（无 UIButton）一律不动——开关行仍只响应控件本身。
+                // （即整行覆盖钮）；居中独立钮（退出/注销）、带 -52 避让的切号钮
+                // 一律不动。开关行整行可点切换（含 wrap 留白），见下方安装。
                 // 外层 wrap 每行只包一行，按钮原已盖满整行，扩到外框只多出留白区，
                 // 不会盖住任何同行控件；按钮目标与按压反馈跟随按钮本身。
                 let coverButtons = row.subviews.compactMap { $0 as? UIButton }.filter { button in
@@ -195,6 +195,11 @@ enum BearySettingsUI {
                         button.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
                     ])
                 }
+            }
+            // 开关行整行可点：把切换手势装到 wrap 上，14pt 留白区也算行内；
+            // 点开关本体由开关自己处理，手势按位置排除不重复触发。
+            if let switchRow = row as? BearySettingsSwitchRowStackView {
+                switchRow.bearyInstallSwitchTap(on: wrap)
             }
             stack.addArrangedSubview(wrap)
             wrappers.append(wrap)
@@ -245,11 +250,14 @@ enum BearySettingsUI {
             textStack.alignment = .fill
             parts = [textStack, toggle]
         }
-        let row = UIStackView(arrangedSubviews: parts)
+        let row = BearySettingsSwitchRowStackView(arrangedSubviews: parts)
         row.translatesAutoresizingMaskIntoConstraints = false
         row.axis = .horizontal
         row.spacing = BearySpace.md
         row.alignment = .center
+        row.bearySwitchToggle = toggle
+        // 整行可点切换：手势由 appendGroupRows 装到 wrap（含上下留白）；
+        // 只装一处，行身与 wrap 双装会双触发。点开关本体不重复触发。
         return (row, toggle)
     }
 
@@ -640,5 +648,24 @@ final class BearyStatusPill: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         layer.cornerRadius = bounds.height / 2
+    }
+}
+
+/// 设置开关行行身：点行身即拨开关，点开关本身由开关自己处理、行手势
+/// 按位置排除不重复触发（分享成图 BearySheetSwitchRowView 同款口径）。
+final class BearySettingsSwitchRowStackView: UIStackView {
+    weak var bearySwitchToggle: UISwitch?
+
+    func bearyInstallSwitchTap(on view: UIView) {
+        view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(bearySwitchRowTapped(_:))))
+    }
+
+    @objc private func bearySwitchRowTapped(_ gesture: UITapGestureRecognizer) {
+        guard let toggle = bearySwitchToggle, toggle.isEnabled, let host = gesture.view else { return }
+        let location = gesture.location(in: host)
+        let toggleFrame = toggle.convert(toggle.bounds, to: host)
+        guard !toggleFrame.contains(location) else { return }
+        toggle.setOn(!toggle.isOn, animated: true)
+        toggle.sendActions(for: .valueChanged)
     }
 }

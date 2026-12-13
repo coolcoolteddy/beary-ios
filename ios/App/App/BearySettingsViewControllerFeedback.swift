@@ -23,7 +23,7 @@ extension BearySettingsViewController {
     /// 另加诊断日志折叠。各行跳转行为一字不动。
 
     func buildDataFeedbackSection() {
-        let tutorialContent = makeRow(title: "使用指南", iconName: "icon_help", showChevron: true)
+        let tutorialContent = makeRow(title: "使用指南", iconName: "icon_compass", showChevron: true)
         let tutorialButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "使用指南", target: self, action: #selector(tutorialButtonTapped))
         let feedbackContent = makeRow(title: "反馈与改进", iconName: "icon_comment", showChevron: true)
         let feedbackButton = UIButton(type: .custom)

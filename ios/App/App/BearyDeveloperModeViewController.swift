@@ -197,7 +197,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         button.setTitle(title, for: .normal)
         button.titleLabel?.font = BearyDynamicType.smallSemiboldFont()
         button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.setTitleColor(BearyColors.orange, for: .normal)
+        button.setTitleColor(BearyColors.deepOrangeText, for: .normal)
         button.contentHorizontalAlignment = .left
         button.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
         return button

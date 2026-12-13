@@ -124,7 +124,8 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 
         addButton.translatesAutoresizingMaskIntoConstraints = false
         addButton.setTitle(NSLocalizedString("tag_picker.add", comment: ""), for: .normal)
-        addButton.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
+        addButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .semibold)) // beary-lint: allow（标签添加钮 15 semibold 定档走 scaledFont 缩放）
+        addButton.titleLabel?.adjustsFontForContentSizeCategory = true
         addButton.setTitleColor(BearyColors.ink, for: .normal)
         addButton.addTarget(self, action: #selector(addTapped), for: .touchUpInside)
         addButton.bearyAddPressFeedback()

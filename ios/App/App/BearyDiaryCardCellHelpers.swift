@@ -223,8 +223,8 @@ extension BearyDiaryCardCell {
 
     /// 标签完整版（2026-11-18）：标签 chips 行刷新。无标签（nil 或空组）时
     /// 整行隐藏、不占位；有标签时每枚 chip 显示“#标签”，点按走 onTagTapped。
-    /// chip 是普通 UIButton（28 高、圆角 14、surface2 底），不是 Hit44 钮——
-    /// 行高 28 是卡片内联 chip 的尺寸，不是独立操作按钮。
+    /// chip 视觉 28 高、圆角 14、surface2 底；走 BearyHit44Button 把命中
+    /// 扩到 44（上下各 8 由 BearyTimelineTagsScrollView 透传），视觉不变。
     func refreshTagsRow(entry: Entry) {
         for view in tagsStack.arrangedSubviews {
             tagsStack.removeArrangedSubview(view)
@@ -241,7 +241,8 @@ extension BearyDiaryCardCell {
                 cornerRadius: 14, // beary-lint: allow
                 contentInsets: UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10), // beary-lint: allow
                 target: self,
-                action: #selector(tagChipTapped(_:))
+                action: #selector(tagChipTapped(_:)),
+                makeButton: { BearyHit44Button(type: .system) }
             )
             chip.heightAnchor.constraint(equalToConstant: 28).isActive = true
             chip.accessibilityLabel = "标签 \(tag)"

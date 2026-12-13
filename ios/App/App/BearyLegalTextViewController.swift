@@ -51,7 +51,7 @@ final class BearyLegalTextViewController: UIViewController {
         textView.textColor = BearyColors.ink
         textView.backgroundColor = BearyColors.bg
         textView.text = pageText
-        textView.textContainerInset = UIEdgeInsets(top: BearySpace.lg, left: BearySpace.lg, bottom: BearySpace.lg, right: BearySpace.lg)
+        textView.textContainerInset = UIEdgeInsets(top: BearySpace.lg, left: 0, bottom: BearySpace.lg, right: 0)
         versionLabel.translatesAutoresizingMaskIntoConstraints = false
         versionLabel.font = BearyDynamicType.secondaryFont()
         versionLabel.adjustsFontForContentSizeCategory = true
@@ -72,8 +72,8 @@ final class BearyLegalTextViewController: UIViewController {
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             versionTopConstraint!,
-            versionLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 16),
-            versionLabel.trailingAnchor.constraint(equalTo: textView.trailingAnchor, constant: -16),
+            versionLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
+            versionLabel.trailingAnchor.constraint(equalTo: textView.trailingAnchor),
             textView.topAnchor.constraint(equalTo: versionLabel.bottomAnchor),
             textView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             textView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
