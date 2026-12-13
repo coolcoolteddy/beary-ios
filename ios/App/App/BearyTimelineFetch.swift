@@ -134,7 +134,7 @@ extension BearyTimelineViewController {
                 }
                 switch result {
                 case .success(let list):
-                    strongSelf.timelineEntries = list.entries ?? []
+                    strongSelf.timelineEntries = BearyCursorPageLoad.dedupedById(list.entries ?? [], id: { $0.id })
                     // B-G7: patch the day-panel copy from the fresh timeline copy
                     // before diff/reload, so both copies render the same state.
                     strongSelf.dayEntries = strongSelf.patchedEntries(strongSelf.dayEntries, withFresh: strongSelf.timelineEntries)
@@ -321,7 +321,7 @@ extension BearyTimelineViewController {
                     // 服务端会把它再吐回来——此处凭当前模型二次去重，否则模型里出现重复行
                     //（diff 的 newIndexById 守卫会回落 reloadData，但重复行本身已进模型）。
                     let currentIds = Set(strongSelf.timelineEntries.compactMap { $0.id })
-                    let newItems = fresh.filter { entry in
+                    let newItems = BearyCursorPageLoad.dedupedById(fresh, id: { $0.id }).filter { entry in
                         guard let entryId = entry.id else { return false }
                         return !knownIds.contains(entryId) && !currentIds.contains(entryId)
                     }
@@ -478,7 +478,7 @@ extension BearyTimelineViewController {
         let quoteImages = (quote?.images ?? []).joined(separator: ",")
         let quoteDims = (quote?.imgDims ?? [:]).map { "\($0.key):\($0.value.map(String.init).joined(separator: "x"))" }.sorted().joined(separator: ",")
         let quotePart = "\(entry.quoteId ?? "")|\(quote?.id ?? "")|\(quote?.content ?? "")|\(quote?.gone ?? false)|\(quote?.locked ?? false)|\(quote?.isPublic ?? false)|\(quoteImages)|\(quoteDims)|\(quote?.authorName ?? "")|\(quote?.authorAvatar ?? "")|\(quote?.authorHandle ?? "")|\(quote?.visibility ?? "")|\(quote?.publishedAt ?? 0)"
-        return "\(entry.content ?? "")|\(entry.isPublic ?? false)|\(entry.visibility ?? "")|\(emoteParts.joined(separator: ","))|\(entry.locationName ?? "")|\(entry.locationDistrict ?? "")|\(images)|\(tagsPart)|\(dims)|\(live)|\(entry.weather ?? "")|\(entry.temperatureC.map(String.init) ?? "")|\(entry.title ?? "")|\(quotePart)|\(entry.authorName ?? "")|\(entry.authorAvatar ?? "")|\(entry.authorPlus ?? 0)|\(entry.mentionedName ?? "")|\(entry.createdAt ?? 0)|\(entry.publishedAt ?? 0)"
+        return "\(entry.pinned ?? 0)|\(entry.pinnedAt ?? 0)|\(entry.content ?? "")|\(entry.isPublic ?? false)|\(entry.visibility ?? "")|\(emoteParts.joined(separator: ","))|\(entry.locationName ?? "")|\(entry.locationDistrict ?? "")|\(images)|\(tagsPart)|\(dims)|\(live)|\(entry.weather ?? "")|\(entry.temperatureC.map(String.init) ?? "")|\(entry.title ?? "")|\(quotePart)|\(entry.authorName ?? "")|\(entry.authorAvatar ?? "")|\(entry.authorPlus ?? 0)|\(entry.mentionedName ?? "")|\(entry.createdAt ?? 0)|\(entry.publishedAt ?? 0)"
     }
 
     /// 140 新发日记不见止血：服务端首屏／增量／分页列表不含本地

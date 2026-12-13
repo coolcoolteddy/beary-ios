@@ -368,6 +368,17 @@ extension UITableView {
 /// 游标推导与满页递归各留自己的——三处守卫刻意不同（回收站账号／鉴权代际、盲盒页数上限＋
 /// 合格数目标、标签页去重过滤），不抽通用递归驱动。
 enum BearyCursorPageLoad {
+    /// 整表去重（2026-12-13 同类审计：首屏整表直赋不去重，服务端/缓存
+    /// 快照一旦带重复就原样显示）：按 id 首个为准；无 id/空 id 保留
+    /// （身份不明不误删，与 fresh 同口径）。
+    static func dedupedById<Item>(_ items: [Item], id: (Item) -> String?) -> [Item] {
+        var seen: Set<String> = []
+        return fresh(items, id: { item in
+            guard let itemId = id(item), !itemId.isEmpty else { return nil }
+            return itemId
+        }, seen: &seen)
+    }
+
     static func fresh<Item>(_ items: [Item], id: (Item) -> String?, seen: inout Set<String>) -> [Item] {
         var out: [Item] = []
         out.reserveCapacity(items.count)

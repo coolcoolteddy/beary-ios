@@ -120,7 +120,7 @@ extension BearyTrashViewController {
                     self.trashFirstLoadFailed = false
                     self.trashLoginEmpty = false
                     self.trashHasMore = false
-                    self.trashItems = localItems
+                    self.trashItems = BearyCursorPageLoad.dedupedById(localItems, id: { $0.id })
                     // C-P1-6：本次列表来自本地桶，立快照标注；随后静默刷新
                     // 成功提交时再摘掉（失败则保留，飞行模式下常驻）。
                     // 游客本地桶即权威、无静默刷新，不立快照标注。
@@ -169,7 +169,7 @@ extension BearyTrashViewController {
                     // 过滤后集合即消费——同 id 日后再次进桶时不再拦。
                     let filtered = list.items.filter { !self.trashRemovedDuringSilentRefresh.contains($0.id) }
                     self.trashRemovedDuringSilentRefresh.removeAll()
-                    self.trashItems = filtered
+                    self.trashItems = BearyCursorPageLoad.dedupedById(filtered, id: { $0.id })
                     // C-P1-6：网络首拉成功即新鲜内容，快照标注不亮。
                     self.trashShowingLocalSnapshot = false
                     self.trashSnapshotSavedAt = nil

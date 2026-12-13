@@ -143,10 +143,17 @@ extension BearyAPI {
                 }
                 var merged = collected
                 var hitKnown = false
+                // 页内/跨页去重（2026-12-13 同类审计）：游标边界重叠时
+                // batch 与 collected、batch 内部都可能同 id 重复。
+                var seenIds = Set(collected.compactMap { $0.id })
                 for entry in batch {
                     if let entryId = entry.id, knownIds.contains(entryId) {
                         hitKnown = true
                         break
+                    }
+                    if let entryId = entry.id, !entryId.isEmpty {
+                        if seenIds.contains(entryId) { continue }
+                        seenIds.insert(entryId)
                     }
                     merged.append(entry)
                 }

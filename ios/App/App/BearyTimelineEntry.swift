@@ -931,6 +931,12 @@ extension BearyTimelineViewController {
             merged.locationDistrict = freshEntry.locationDistrict
             // 审计第 8 轮补正（时间线同款）：双副本补丁同步标签——日面板回包拿到新标签后时间线副本也要跟上，否则 timelinePatchChanged 判不出变化、时间线行恒显旧标签；回包缺 tags 字段时保留旧值，不清空（与 emotes 同口径；服务端富化恒给字段）。
             if let freshTags = freshEntry.tags { merged.tags = freshTags }
+            // 双副本补丁同步置顶两字段：首屏新副本已置顶／已取消时，当日
+            // 面板旧副本不跟上会让置顶区与原位各显一份旧态（2026-12-13
+            // 置顶多出一篇同批修）。pinned 缺失按未置顶计（isPinned 口径），
+            // 无条件跟随新值。
+            merged.pinned = freshEntry.pinned
+            merged.pinnedAt = freshEntry.pinnedAt
             return merged
         }
     }
