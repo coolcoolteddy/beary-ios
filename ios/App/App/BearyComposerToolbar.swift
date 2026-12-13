@@ -127,8 +127,17 @@ extension BearyComposerViewController {
         charCountLabel.isHidden = true  // 数字与圆环均已隐藏（正文不限字，见 updateCountLabel）。
         charGroupStack.addArrangedSubview(charRingView)
         charGroupStack.addArrangedSubview(charCountLabel)
-        toolRow.addArrangedSubview(charGroupStack)
+        // 字数圆环与数字已恒隐藏（updateCountLabel 双藏），整组不再进
+        // 工具行——隐藏子项的组留在栈里仍占位/吃间距，fit 算式按 0
+        // 算、实际却挤掉「已保存」尾字（2026-12-13 真机截断）。
+        charGroupStack.isHidden = true
+        // spacer 唯一弹性项吸 slack；草稿组 required 抗拉/抗压，
+        // 「已保存」不被挤截（fit 算式之外再上一道优先级保险）。
         let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        draftStatusGroup.setContentHuggingPriority(.required, for: .horizontal)
+        draftStatusGroup.setContentCompressionResistancePriority(.required, for: .horizontal)
         toolRow.addArrangedSubview(spacer)
         toolRow.addArrangedSubview(draftStatusGroup)
         // 第 7 轮属实项 4：只有 7 段工具钮之间的间距参与热区重叠，正常为 20（toolRow.spacing）。
@@ -139,7 +148,6 @@ extension BearyComposerViewController {
         // 草稿状态改走独立行（见 applyDraftStatusToolbarFit）；320 宽无 iOS 16 设备，
         // 真机上到不了这档，不另做分支。
         toolRow.setCustomSpacing(8, after: emoteToolButton)
-        toolRow.setCustomSpacing(0, after: charGroupStack)
         toolRow.setCustomSpacing(0, after: spacer)
         toolbarToolRow = toolRow
         // U3：初始间距 20 同步七钮横向热区 cap（= 间距 / 2 = 10，相邻热区相接不叠）。
@@ -1174,17 +1182,9 @@ extension BearyComposerViewController {
         guard width > 0 else { return }
         // 109-fix：CGFloat(整数算式) + CGFloat 的混合表达式曾让 CI 编译器报
         // “unable to type-check in reasonable time”——改拆成显式 CGFloat 分步算式。
-        // 圆环组实测宽：空文案时圆环与数字双隐藏 → 0；未超限只留圆环 → 18；
-        // 超限红字显形 → 18 + 组内 6 + 数字宽。旧口径恒按 18 算，空文案时多估、文案藏得偏早。
-        // D4：圆环组宽三路共用——间距自适应按它算固定部分，字数环本身永不隐藏。
-        let charGroupWidth: CGFloat
-        if charRingView.isHidden && charCountLabel.isHidden {
-            charGroupWidth = 0
-        } else if charCountLabel.isHidden {
-            charGroupWidth = 18
-        } else {
-            charGroupWidth = 18 + 6 + charCountLabel.intrinsicContentSize.width
-        }
+        // 圆环组已恒隐藏且不再进工具行（见 buildToolbarRow），宽恒 0；
+        // 表情后 custom 间距 8 仍在（emote→spacer），算式保留 +8。
+        let charGroupWidth: CGFloat = 0
         guard let level = draftStatusLevel, !isEditMode else {
             setDraftStatusBannerVisible(false)
             setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + charGroupWidth + draftStatusGroupWidth(), containerWidth: width), in: toolRow)
