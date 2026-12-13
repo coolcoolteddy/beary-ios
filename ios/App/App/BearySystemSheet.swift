@@ -35,8 +35,16 @@ enum BearySystemSheet {
     private static let customDetentIdentifier = UISheetPresentationController.Detent.Identifier("bearySystemSheetContent")
     /// 底 sheet 高封顶（旧容器口径：min(内容高, 88% 容器高)）。
     private static let maxHeightRatio: CGFloat = 0.88
-    /// 系统 sheet 内容底边距（Li 2026-11-27 定：16→8；底留白 50pt＝16＋34 指示区 → 42pt，34pt 指示区不动）。
+    /// 系统 sheet 内容底边距（Li 2026-11-27 定：16→8）。
     static let contentBottomPadding: CGFloat = 8
+    /// 悬浮卡片内有效安全区底（2026-12-13 Li 真机：所有弹窗底部
+    /// 空隙过大）。悬浮留边 8 后，内容仍锚系统安全区底（34）再减
+    /// contentBottomPadding，指示区那份被关进卡内、卡外又多留边，
+    /// 按钮距卡片底边 34。把 sheet 有效安全区底统一压到 16：按钮
+    /// 距卡片底边 16、距屏幕底 24（留边 8＋卡内 16）；无指示区
+    /// 机型反向补足到同一口径。量高公式读 view.safeAreaInsets.bottom
+    /// 自动跟随，进场前 extraBottomInset 传本值与进窗口后一致。
+    static let floatingBottomSafeArea: CGFloat = 16
 
     /// 标准弹出：按 presenter 宽算 sheet 宽并预排一次内容高，再配系统 sheet 并 present。
     /// 调用方 show() 原有的 loadViewIfNeeded／frame／layout／updatePreferredContentSize
@@ -68,13 +76,22 @@ enum BearySystemSheet {
         sheet.view.frame = CGRect(x: 0, y: 0, width: max(sheetWidth, 1), height: 800)
         sheet.view.setNeedsLayout()
         sheet.view.layoutIfNeeded()
+        // 悬浮底空隙（见 floatingBottomSafeArea）：基准取 window 安全区，
+        // 不取 presenter 的——嵌套弹窗时 presenter 已被压到 16、带
+        // tab bar 时 presenter 安全区也含栏高，都会算错。iPad 宽屏
+        // sheet 不贴屏幕底，不压。量高 extra 传有效值，进场前后一致。
+        let windowSafeBottom = presenter.view.window?.safeAreaInsets.bottom
+            ?? presenter.view.safeAreaInsets.bottom
+        let isPhoneWidth = presenterWidth < 821
         if let sizing = sheet as? BearySystemSheetSizing {
-            sizing.updatePreferredContentSize(extraBottomInset: presenter.view.safeAreaInsets.bottom)
+            sizing.updatePreferredContentSize(
+                extraBottomInset: isPhoneWidth ? floatingBottomSafeArea : windowSafeBottom
+            )
         }
         if sheet.preferredContentSize.width <= 0 {
             sheet.preferredContentSize.width = sheetWidth
         }
-        configure(sheet, dismissable: dismissable)
+        configure(sheet, dismissable: dismissable, windowSafeBottom: isPhoneWidth ? windowSafeBottom : nil)
         installAccessibilityFocusHandoff(for: sheet, presenter: presenter)
         if !dismissable {
             sheet.isModalInPresentation = true
@@ -115,10 +132,15 @@ enum BearySystemSheet {
         presenter.present(sheet, animated: BearyMotion.animated(true), completion: nil)
     }
 
-    /// 只配系统 sheet、不 present（登录 sheet 的 make() 用：调用方随后自行 present）。
-    /// 调用方须先 loadViewIfNeeded＋layoutIfNeeded 算好 preferredContentSize，
-    /// 再调本方法（登录页 make() 内即此顺序）。
-    static func configure(_ sheet: UIViewController, dismissable: Bool = true) {
+    /// 只配系统 sheet、不 present（present() 内部用；外部调用方须先
+    /// loadViewIfNeeded＋layoutIfNeeded 算好 preferredContentSize 再调）。
+    /// windowSafeBottom 非空时把有效安全区底压到 floatingBottomSafeArea
+    /// （量高已按该值算好，见 present）；nil 不压（iPad 宽屏）。
+    /// 压安全区放在量高之后：离窗 fitting 不受 additional 影响。
+    static func configure(_ sheet: UIViewController, dismissable: Bool = true, windowSafeBottom: CGFloat? = nil) {
+        if let windowSafeBottom {
+            sheet.additionalSafeAreaInsets.bottom = floatingBottomSafeArea - windowSafeBottom
+        }
         // 面板实色不透底（2026-11-30 Li 定，作废 11-25 无色液态玻璃口径）：
         // 玻璃半透、透出背后内容；改走实色 surface3（浅 #F5F5F5／深 #18181C）。
         // 无色超薄材质背板已删（installGlassBackdrop 随之删除）；各 sheet VC
