@@ -390,7 +390,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         }
     }
 
-    /// 暗格隐私页（时间线 presentVaultSheet 同款入口）：两个开关上下排；
+    /// 暗格隐私页（时间线 presentVaultSheet 同款入口）：移入选同步范围／移出／改同步范围；
     /// 变化先就地对齐本页列表（放进暗格即从本页拿走），再经 onVaultChanged
     /// 交容器刷新时间线＋个人页。
     private func presentVaultSheet(entry: Entry) {

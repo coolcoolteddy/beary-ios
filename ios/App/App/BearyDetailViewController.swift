@@ -58,6 +58,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var onDelete: ((Entry) -> Void)?
     /// 隐私页变化 → 容器刷新时间线；放进暗格后容器关详情（本篇已离时间线）。
     var onVaultChanged: ((Entry) -> Void)?
+    /// 本次隐私 sheet 打开时本篇是否已在暗格（presentVaultSheet 记）：
+    /// 容器据此决定关不关详情——新移入才关，已在暗格只改同步范围不关
+    /// （关了会把隐私 sheet 一起收掉，pending 副本提示没处看）。
+    var vaultSheetOpenedArchived = false
     /// 菜单置顶变化 → 容器刷新时间线置顶模型（置顶区 ↔ 日期分区）。
     var onPinChanged: ((Entry) -> Void)?
     /// 上锁变化 → 容器刷新时间线（上锁不离时间线，只换模糊＋小锁；详情不关页）。

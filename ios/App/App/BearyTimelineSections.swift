@@ -411,9 +411,10 @@ extension BearyTimelineViewController {
         }
     }
 
-    /// 暗格隐私页（与详情页同款入口）：两个开关上下排；变化经
-    /// onVaultChanged 交容器刷新时间线＋个人页（放进暗格即从时间线拿走、
-    /// 移出即回来；只留本机开关只改标记不离时间线）。
+    /// 暗格隐私页（与详情页同款入口）：移入时选同步范围、已在暗格
+    /// 移出或改同步范围；变化经 onVaultChanged 交容器刷新时间线＋
+    /// 个人页（放进暗格即从时间线拿走、移出即回来；改同步范围只改
+    /// 标记不离时间线）。
     func presentVaultSheet(entry: Entry) {
         guard entry.id?.isEmpty == false else { return }
         BearyDiaryVaultSheetViewController.show(from: self, entry: entry) { [weak self] updated in

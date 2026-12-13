@@ -151,12 +151,10 @@ extension BearyComposerViewController {
         updatePublishState()
         // 审计四轮增量 09：回填完成后查一次编辑检查点（引用缺失补拉时提前
         // return，钩子只在完整回填后跑；每实例只弹一次见 maybeOfferEditCheckpointRestore）。
-        // 只留本机：编辑进入时按条目值初始化开关（用户已亲手拨过时不覆盖）；
-        // 已是只留本机篇时开关锁死在开态（关回去须走隐私页删除流程）。
-        if !didUserToggleDeviceOnly {
-            composerDeviceOnly = entry.isDeviceOnly
-        }
-        applyDeviceOnlySwitchSilently()
+        // 只留本机（数据层）：编辑进入时按条目值承接状态，编辑页无开关
+        // 可改（2026-12-13 入口挪到卡片 ••• 隐私流程）；已是只留本机
+        // 的篇保存仍只存本地，关回去走隐私流程。
+        composerDeviceOnly = entry.isDeviceOnly
         maybeOfferEditCheckpointRestore()
     }
 
@@ -828,9 +826,9 @@ extension BearyComposerViewController {
                 self.clearedCurrentDraftId = nil
                 self.draftClientReq = draft.clientReq
                 self.draftTimeZoneName = draft.tzName
-                // 只留本机：草稿恢复只同步开关 UI，不触碰在途上传、不调删除接口。
+                // 只留本机（数据层）：旧草稿的状态原样承接，发布仍只存
+                // 本地；编辑页无开关可改，发布后走卡片 ••• 隐私流程改。
                 self.composerDeviceOnly = draft.deviceOnly
-                self.applyDeviceOnlySwitchSilently()
                 // 内联图预填：先从 draft.images 里分出内联图片键（只进 inlineGifKeys，
                 // 不进图片条；[gif:] 记号引用的才是内联图，见 BearyGIF.isInlineImageKey），
                 // 再 setBody/setHeadline——否则首渲时 [gif:] 解析不到 key。
@@ -1344,9 +1342,8 @@ extension BearyComposerViewController {
         currentDraftId = draft.draftId
         draftClientReq = draft.clientReq
         draftTimeZoneName = draft.tzName
-        // 只留本机：箱内切篇只同步开关 UI（静默应用，无副作用）。
+        // 只留本机（数据层）：箱内切篇原样承接该草稿的状态。
         composerDeviceOnly = draft.deviceOnly
-        applyDeviceOnlySwitchSilently()
         // 内联图预填：先从 draft.images 里分出内联图片键（只进 inlineGifKeys，
         // 不进图片条；[gif:] 记号引用的才是内联图，见 BearyGIF.isInlineImageKey），
         // 再 setBody/setHeadline——否则首渲时 [gif:] 解析不到 key。

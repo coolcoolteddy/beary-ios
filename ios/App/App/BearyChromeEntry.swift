@@ -266,12 +266,13 @@ extension BearyChromeViewController {
         }
         detail.onVaultChanged = { [weak self, weak detail] updated in
             // 暗格隐私页变化（2026-12-09 暗格）：时间线按新态刷新（放进暗格即
-            // 从时间线拿走、移出即回来；只留本机开关只改标记不离时间线）、
-            // 个人页重刷（统计与照片墙不再含暗格篇）；放进暗格后关详情
-            // （本篇已离时间线；隐私 sheet 随详情一起收掉）。
+            // 从时间线拿走、移出即回来；改同步范围只改标记不离时间线）、
+            // 个人页重刷（统计与照片墙不再含暗格篇）；新移入暗格后关详情
+            // （本篇已离时间线；隐私 sheet 随详情一起收掉）。打开 sheet 时
+            // 已在暗格的只改同步范围／移出，不关详情与 sheet。
             self?.timelineVC?.applyVaultChanged(updated)
             self?.profileVC?.reloadProfile()
-            if updated.isArchived {
+            if updated.isArchived && detail?.vaultSheetOpenedArchived == false {
                 detail?.dismiss(animated: BearyMotion.animated(true))
             }
         }
