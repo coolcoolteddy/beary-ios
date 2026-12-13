@@ -1,25 +1,23 @@
 import UIKit
 
-/// 写作热力图模块：圆点阵（2026-12-04 Li 定：方格改圆点）。
+/// 写作热力模块：手绘铅笔／蜡笔感点阵（2026-12-13 Li 定版预览）。
 ///
-/// 布局：列 = 周（最左为窗口首周的周首日，最右为本周）、行 = 周首日起的 7 天
-///（地区首日：跟随系统地区，语言行「中国大陆」固定周一）；
-/// 今天在最右列，未来的点不画、不可点。颜色墨色五档（0 篇为空点，
-/// 1 / 2 / 3 / 4+ 篇逐档加深）；月份名在点阵上方、标题行右侧“少 → 多”
-/// 图例（圆点）；模块内不写篇数/天数/连续天。
-/// 圆点 16pt 固定：27 周总宽 536pt，超出卡宽时点阵区横向滚
-///（月份名跟随圆点一起滚，图例固定在标题行不动）；
-/// 首次露最近几周（含今天在最右列），往左滑看更早的周。
-/// 模块本身 surface1 底、无描边，与同页其他模块（写作统计等）统一。
-///
-/// HorizonCalendar 核实结论（2026-11-06，见 PR 描述）：该库按月分块布局，
-/// 行高 = 列宽 × 纵横比（下限 0.5，见其 FrameProvider.daySize），27 周会排成
-/// 约 30 行、700pt+ 高的纵向日历，做不成横向长条，故本格用
-/// UIKit 自画，不引入 HorizonCalendar 依赖。
-/// 点阵无障碍容器（展示审计 G12-M20）：整块点阵对外只暴露这一个无障碍元素；
-/// 双击打开当前周（转子所指周，未用转子时为本周）的第一天。
-private final class BearyHeatmapGridView: UIView {
+/// 布局：12 行月份 × 31 列日期（今年 1–12 月），左侧月份名，
+/// 底部标 1／10／20／31。点大小＝当天篇数（0 篇淡小点，1／2／3／4+ 篇
+/// 逐档变大），连写的日子同行以手绘细线相连（跨月不连线、统计连算），
+/// 今天橙色手绘圈。未来日与无效日（2 月 30 日等）不画。
+/// 笔触（与 Muse 讨论定参）：点为确定性微抖闭合路径，铅笔主层
+/// alpha 不满（铅笔灰感），蜡笔内层 clip 在主层内缩放错位叠加；
+/// 连线微抖折线圆头；橙圈主副双层微抖。不是墨迹质感。
+/// 标题行右侧今年篇数与最长连写；卡片 surface1 底、圆角与写作统计同款。
+/// 点按按行列归格打开时间线该日；读屏整块一个元素、按月转子。
+private final class BearyHeatmapCanvasView: UIView {
     var onActivate: (() -> Void)?
+    var onDraw: ((CGContext, CGRect) -> Void)?
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        onDraw?(context, rect)
+    }
     override func accessibilityActivate() -> Bool {
         onActivate?()
         return true
@@ -28,24 +26,19 @@ private final class BearyHeatmapGridView: UIView {
 
 final class BearyHeatmapView: UIView {
 
-    /// 周数上限（列数）与每周天数（行数），27 列 × 7 行。
-    /// 实际列数见 visibleWeeks：只显示有数据的范围，最少 12 周（不足向前补），
-    /// 最多 27 周（早于 27 周前的数据只看最近 27 周）。
+    /// 旧周窗口常量保留：年度回顾小热力等仍引用周口径。
     static let weeks = 27
-    /// 窗口最少周数。
     static let minWeeks = 12
     static let daysPerWeek = 7
-    /// 圆点边长（固定，不随屏宽变）与圆点间距（横向与纵向同值）。
-    /// 16pt 圆点＋4pt 间距：27 周总宽 536pt，393pt 屏上可见约 329pt，
-    /// 超出部分在点阵区内横向滑动看（月份名跟随圆点一起滚）。
-    private static let cellSize: CGFloat = 16
-    /// 圆点间距（横向与纵向同值）。
-    private static let gap: CGFloat = 4
-    /// 月份名行高与格区间距。
-    private static let monthRowHeight: CGFloat = 16
-    private static let monthGridGap: CGFloat = 4
-    /// 图例圆点边长。
-    private static let legendSwatch: CGFloat = 10
+    /// 月行数与每月列数（31 列固定，无效日不画）。
+    private static let months = 12
+    private static let dayColumns = 31
+    /// 行距与底部日期轴高。
+    private static let rowPitch: CGFloat = 17
+    private static let axisHeight: CGFloat = 16
+    /// 左侧月份名宽与点阵最大列距（宽屏不无限拉开）。
+    private static let monthLabelWidth: CGFloat = 32
+    private static let maxColumnPitch: CGFloat = 13
 
     /// 点某天：传北京日 key（yyyy-MM-dd），容器接线到时间线该日。
     var onSelectDay: ((String) -> Void)?
@@ -60,44 +53,24 @@ final class BearyHeatmapView: UIView {
         return label
     }()
 
-    /// 点阵区横向滚动：月份名＋189 个圆点都在滚动内容里；
-    /// 图例在点阵区外（标题行右侧），固定不动。卡片外宽不变，只点阵区内部滚。
-    private let gridScrollView = UIScrollView()
-    private let gridArea = BearyHeatmapGridView()
-    private var gridAreaHeightConstraint: NSLayoutConstraint?
-    /// 点阵区内容宽（随 visibleWeeks 变）：gridArea 在滚动视图里的定宽。
-    private var gridAreaWidthConstraint: NSLayoutConstraint?
-    /// 首次布局时把滚动位置放到最右端（最近几周，含今天）；
-    /// 只设一次，之后不干预用户滚过的位置（旋转／字号变化也不拉回）。
-    private var hasSetInitialContentOffset = false
-    private var monthLabels: [UILabel] = []
-    private var dayButtons: [UIButton] = []
-    /// 与 dayButtons 一一对应：该点的北京日 key；未来格为空串（按钮隐藏、不可点）。
-    private var buttonDayKeys: [String] = []
-    /// 当前窗口实际列数（configure 按有数据的范围算出，最少 12、最多 27；
-    /// layoutSubviews 与转子都按它排，setup 预建的 27 列是容量上限）。
-    private var visibleWeeks = BearyHeatmapView.weeks
-    /// layoutSubviews 算出的圆点直径（点按最近中心命中时算 pitch 用）。
-    private var gridCellSize: CGFloat = 0
-    /// configure 记下的窗口起点（周首日）与当日，供转子周摘要与月份名复用。
-    private var lastWindowStart: (year: Int, month: Int, day: Int)?
-    private var lastWindowStartNumber: Int = 0
-    private var lastDayCounts: [String: Int] = [:]
-    private var lastTodayNumber: Int = 0
-    /// 转子当前所指周（列号）；未用转子时为 nil，摘要默认取本周（末列）。
-    private var rotorWeek: Int?
-    /// 读屏日期格式器（跟 App 语言；语言切换后 configure 重建）。
-    private var shortDateFormatter = BearyHeatmapView.makeDateFormatter(template: "MMMd")
-    private var monthFormatter = BearyHeatmapView.makeDateFormatter(template: "MMM")
-
-    private let legendStack: UIStackView = {
-        let stack = UIStackView()
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .horizontal
-        stack.spacing = 3
-        stack.alignment = .center
-        return stack
+    private let summaryLabel: UILabel = {
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = BearyDynamicType.captionFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.gray
+        label.textAlignment = .right
+        return label
     }()
+
+    private let canvas = BearyHeatmapCanvasView()
+    private var dayCounts: [String: Int] = [:]
+    private var year = 0
+    private var todayMonth = 0
+    private var todayDay = 0
+    /// 转子当前所指月（0 起）；未用转子时为 nil，摘要默认取本月。
+    private var rotorMonth: Int?
+    private var monthFormatter = BearyHeatmapView.makeDateFormatter(template: "MMM")
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -113,144 +86,48 @@ final class BearyHeatmapView: UIView {
         clipsToBounds = true
 
         addSubview(titleLabel)
-        gridScrollView.translatesAutoresizingMaskIntoConstraints = false
-        // 横向滚动配置：不显示滚动条（右缘被截断的圆点本身就是可滑的信号），
-        // 方向锁定防斜滑；点按立即反馈，不等滚动判定就下发触摸，
-        // 拖动起手后滚动视图照常取消按钮触摸（圆点无 highlighted 样式，无闪烁）。
-        gridScrollView.showsHorizontalScrollIndicator = false
-        gridScrollView.showsVerticalScrollIndicator = false
-        gridScrollView.isDirectionalLockEnabled = true
-        gridScrollView.delaysContentTouches = false
-        addSubview(gridScrollView)
-        gridArea.translatesAutoresizingMaskIntoConstraints = false
-        gridScrollView.addSubview(gridArea)
-        // 图例按内容宽靠右：不设优先级时标题 trailing 链会把图例 stack
-        // 拉宽、内部列被 fill 拉开（「少」与圆点散开、「多」被角裁掉）。
-        legendStack.setContentHuggingPriority(.required, for: .horizontal)
-        legendStack.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(summaryLabel)
+        canvas.translatesAutoresizingMaskIntoConstraints = false
+        canvas.backgroundColor = .clear
+        canvas.isOpaque = false
+        canvas.contentMode = .redraw
+        canvas.onDraw = { [weak self] context, rect in self?.drawGrid(context: context, rect: rect) }
+        addSubview(canvas)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(canvasTapped(_:)))
+        canvas.addGestureRecognizer(tap)
+        canvas.isAccessibilityElement = true
+        canvas.accessibilityTraits = .button
+        canvas.accessibilityLabel = NSLocalizedString("profile.heatmap.title", comment: "")
+        canvas.accessibilityCustomRotors = [makeMonthRotor()]
+        canvas.onActivate = { [weak self] in self?.openRotorMonthFirstWritingDay() }
+
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        addSubview(legendStack)
-
-        // 月份名（每列首日换月时一个，最多 7 个，位置在 layoutSubviews 里按列算）。
-        for _ in 0..<8 {
-            let label = UILabel()
-            label.font = BearyDynamicType.captionFont()
-            label.adjustsFontForContentSizeCategory = true
-            // 大字号下月份名（30pt 宽框）可能溢出：允许缩到 0.8 倍兜底。
-            label.adjustsFontSizeToFitWidth = true
-            label.minimumScaleFactor = 0.8
-            label.textColor = BearyColors.gray
-            label.isHidden = true
-            gridArea.addSubview(label)
-            monthLabels.append(label)
-        }
-        // 189 个圆点按钮一次建好复用（27 列容量，窗口缩小时多余列藏起；圆形、无文字），逐次 configure 只改
-        // 颜色、显隐与无障碍文案，不重建视图。圆角在 layoutSubviews 里按直径一半算。
-        for _ in 0..<(Self.weeks * Self.daysPerWeek) {
-            let button = UIButton(type: .custom)
-            button.clipsToBounds = true
-            button.addTarget(self, action: #selector(dayButtonTapped(_:)), for: .touchUpInside)
-            // 展示审计 G12-M20：圆点按钮不进读屏——整块点阵只暴露 gridArea 一个
-            // 无障碍元素，读屏用户不用逐个滑过 189 个 10pt 格；按钮只接视觉点按。
-            button.isAccessibilityElement = false
-            dayButtons.append(button)
-            buttonDayKeys.append("")
-            gridArea.addSubview(button)
-        }
-        // 点按按最近圆点中心命中：圆点直径 16pt，手指点不准，落在点间
-        // 缝隙也算最近那点；手势只接点阵上的轻点。读屏激活走 gridArea 的
-        // accessibilityActivate（打开当前周的第一天），不经过按钮。
-        let gridTap = UITapGestureRecognizer(target: self, action: #selector(gridTapped(_:)))
-        gridArea.addGestureRecognizer(gridTap)
-        // 展示审计 G12-M20：整块点阵对外只暴露一个无障碍元素（gridArea 本身），
-        // 按周跳转走自定义转子（见 makeWeekRotor），双击打开当前周的第一天。
-        gridArea.isAccessibilityElement = true
-        gridArea.accessibilityTraits = .button
-        gridArea.accessibilityLabel = NSLocalizedString("profile.heatmap.title", comment: "")
-        gridArea.accessibilityCustomRotors = [makeWeekRotor()]
-        gridArea.onActivate = { [weak self] in self?.openRotorWeekFirstDay() }
-        // 图例：少 + 五档圆点（下标 0／1／2／3／4+ 篇）+ 多（标题行右侧）。
-        let lessLabel = UILabel()
-        lessLabel.font = BearyDynamicType.captionFont()
-        lessLabel.adjustsFontForContentSizeCategory = true
-        lessLabel.textColor = BearyColors.gray
-        lessLabel.text = "少"
-        legendStack.addArrangedSubview(lessLabel)
-        for level in 0...4 {
-            let column = UIStackView()
-            column.translatesAutoresizingMaskIntoConstraints = false
-            column.axis = .vertical
-            column.alignment = .center
-            column.spacing = BearySpace.xs
-            let swatch = UIView()
-            swatch.translatesAutoresizingMaskIntoConstraints = false
-            swatch.backgroundColor = Self.color(forLevel: level)
-            swatch.layer.cornerRadius = Self.legendSwatch / 2
-            swatch.clipsToBounds = true
-            NSLayoutConstraint.activate([
-                swatch.widthAnchor.constraint(equalToConstant: Self.legendSwatch),
-                swatch.heightAnchor.constraint(equalToConstant: Self.legendSwatch),
-            ])
-            column.addArrangedSubview(swatch)
-            // 展示审计 G12-M21：五档只靠墨色透明度区分，图例下标每档篇数（4+ 档标 4+）。
-            let countLabel = UILabel()
-            countLabel.font = BearyDynamicType.captionFont()
-            countLabel.adjustsFontForContentSizeCategory = true
-            countLabel.textColor = BearyColors.gray
-            countLabel.text = level == 4 ? "4+" : "\(level)"
-            column.addArrangedSubview(countLabel)
-            legendStack.addArrangedSubview(column)
-        }
-        let moreLabel = UILabel()
-        moreLabel.font = BearyDynamicType.captionFont()
-        moreLabel.adjustsFontForContentSizeCategory = true
-        moreLabel.textColor = BearyColors.gray
-        moreLabel.text = "多"
-        legendStack.addArrangedSubview(moreLabel)
-
-        // 点阵高是定值（月份行＋间距＋7 行圆点）：初始就给满，不等
-        // layoutSubviews 才撑开，首帧卡高即定。
-        let gridHeight = gridArea.heightAnchor.constraint(
-            equalToConstant: Self.monthRowHeight + Self.monthGridGap
-                + CGFloat(Self.daysPerWeek) * Self.cellSize
-                + CGFloat(Self.daysPerWeek - 1) * Self.gap)
-        gridAreaHeightConstraint = gridHeight
-        let gridWidth = gridArea.widthAnchor.constraint(equalToConstant: 0)
-        gridAreaWidthConstraint = gridWidth
+        summaryLabel.setContentHuggingPriority(.required, for: .horizontal)
+        summaryLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 12),
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            titleLabel.trailingAnchor.constraint(equalTo: legendStack.leadingAnchor, constant: -8),
-            gridScrollView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
-            gridScrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            gridScrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            gridScrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
-            gridArea.topAnchor.constraint(equalTo: gridScrollView.topAnchor),
-            gridArea.leadingAnchor.constraint(equalTo: gridScrollView.leadingAnchor),
-            // 滚动区 frame 高＝点阵高：gridArea 在滚动内容里，它的高度
-            // 只决定内容高，不系到 scrollView 上卡高就塌到只剩标题行、
-            // 格子整块被裁（横滑改造时 gridArea.bottom 与卡脱钩所致）。
-            gridScrollView.heightAnchor.constraint(equalTo: gridArea.heightAnchor),
-            gridHeight,
-            gridWidth,
-            legendStack.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            legendStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            titleLabel.trailingAnchor.constraint(equalTo: summaryLabel.leadingAnchor, constant: -8),
+            summaryLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            canvas.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
+            canvas.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            canvas.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            canvas.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            canvas.heightAnchor.constraint(
+                equalToConstant: CGFloat(Self.months) * Self.rowPitch + Self.axisHeight),
         ])
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            canvas.setNeedsDisplay()
+        }
     }
 
     // MARK: - 数据
 
-    /// 地区周首日（Calendar weekday 编号 1=周日…7=周六）：语言行「中国大陆」
-    /// 固定周一，否则跟随系统地区（Calendar.current.firstWeekday），与周条／
-    /// 月历同口径（v7 §五）。「今天」按哪篇时区算不归这里（时区总纲支范围）。
-    private static func regionFirstWeekday() -> Int {
-        if BearyAppLanguage.mode == .mainland { return 2 }
-        return Calendar.current.firstWeekday
-    }
-
-    // MARK: - 读屏日期（展示审计 G12-L14）
-
-    /// 跟 App 语言的 locale：跟随系统时走系统 locale，强制中文／英文时走对应 locale。
     private static func appLocale() -> Locale {
         switch BearyAppLanguage.mode {
         case .mainland: return Locale(identifier: "zh-Hans")
@@ -259,8 +136,6 @@ final class BearyHeatmapView: UIView {
         }
     }
 
-    /// 模板按 locale 展开的日期格式器（MMMd：中文「12月25日」／英文「Dec 25」；
-    /// MMM：中文「12月」／英文「Dec」）。
     private static func makeDateFormatter(template: String) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = appLocale()
@@ -273,7 +148,6 @@ final class BearyHeatmapView: UIView {
         return formatter
     }
 
-    /// 北京日（年／月／日）转 Date（正午，避开时区／夏令时边界），只供读屏日期格式化。
     private static func noonDate(year: Int, month: Int, day: Int) -> Date? {
         var components = DateComponents()
         components.year = year
@@ -283,27 +157,18 @@ final class BearyHeatmapView: UIView {
         return Calendar(identifier: .gregorian).date(from: components)
     }
 
-    /// 本地化短日期（中文「12月25日」／英文「Dec 25」）。
-    private func shortDateString(year: Int, month: Int, day: Int) -> String {
-        guard let date = Self.noonDate(year: year, month: month, day: day) else { return "\(month)/\(day)" }
-        return shortDateFormatter.string(from: date)
-    }
-
-    /// 本地化月份名（中文「12月」／英文「Dec」）。
-    private func monthString(year: Int, month: Int, day: Int) -> String {
-        guard let date = Self.noonDate(year: year, month: month, day: day) else { return "\(month)" }
+    private func monthString(month: Int) -> String {
+        guard year > 0, let date = Self.noonDate(year: year, month: month, day: 1) else { return "\(month)" }
         return monthFormatter.string(from: date)
     }
 
-    /// 某天篇数的读屏文案（中文「3篇日记」／「无日记」，英文同口径）。
     private func countText(forCount count: Int) -> String {
         count == 0
             ? NSLocalizedString("profile.heatmap.no_entries", comment: "")
             : String(format: NSLocalizedString("profile.heatmap.day_count_format", comment: ""), count)
     }
 
-    /// 全量按北京日计数（不设窗口）：供统计卡快照存按日计数，渲染时再按
-    /// 窗口过滤；键与 counts(from:) 同款 dayKey。
+    /// 全量按北京日计数：供统计卡快照与年度回顾小热力共用。
     static func allDayCounts(from entries: [Entry]) -> [String: Int] {
         var counts: [String: Int] = [:]
         for entry in entries {
@@ -314,8 +179,7 @@ final class BearyHeatmapView: UIView {
         return counts
     }
 
-    /// 窗口内可见日记按北京日计数（createdAt 缺失的篇跳过，与 BearyEntrySyncStore.groupByDay 同口径）。
-    /// 窗口外的篇先按北京日序号（纯算术，不建 Date/Calendar）滤掉，不换算日期、不入表。
+    /// 窗口内按北京日计数（旧周窗口口径保留，供存量调用）。
     static func counts(from entries: [Entry], windowStartNumber: Int, windowEndNumber: Int) -> [String: Int] {
         var counts: [String: Int] = [:]
         for entry in entries {
@@ -328,7 +192,7 @@ final class BearyHeatmapView: UIView {
         return counts
     }
 
-    /// 墨色五档：0 篇为空点（surface2，与 surface1 卡底以微明度区分），1 / 2 / 3 / 4+ 篇逐档加深（墨色）。
+    /// 墨色五档保留：年度回顾小热力按 level 取色、旧图例口径。
     static func color(forLevel level: Int) -> UIColor {
         switch level {
         case 0: return BearyColors.surface2
@@ -349,234 +213,277 @@ final class BearyHeatmapView: UIView {
         }
     }
 
-    /// 按可见日记重算每点颜色与文案；visible 为空时调用方直接藏卡，不调这里。
-    /// 窗口：终点仍为本周，起点取最早有数据的那一周；总周数不少于 12 周
-    ///（不足向前补到 12 周），最多 27 周。首列是完整一周（即使其中几天在
-    /// 账号首篇之前，也画 surface2 空点，不截掉）。
     func configure(entries: [Entry]) {
-        configure(dayCounts: Self.allDayCounts(from: entries), earliestMs: entries.compactMap({ $0.createdAt }).min())
+        configure(dayCounts: Self.allDayCounts(from: entries), earliestMs: nil)
     }
 
-    /// 快照渲染：按日计数与最早一篇时间戳直接画；窗口算法与 entries 路
-    /// 同款（只查窗口内点的 key，窗口外的计数不画）。
+    /// 按日计数直接画今年 12 个月；earliestMs 为旧窗口口径参数，保留签名。
     func configure(dayCounts: [String: Int], earliestMs: Int?) {
-        guard let today = BearyBeijingDay.todayComponents(),
-              let todayNumber = BearyBeijingDay.todayNumber(),
-              let weekStart = BearyBeijingDay.weekStartOf(year: today.year, month: today.month, day: today.day, firstWeekday: Self.regionFirstWeekday()),
-              let weekStartNumber = BearyBeijingDay.dayNumber(year: weekStart.0, month: weekStart.1, day: weekStart.2) else { return }
-        // 最早有数据的那一周：最早一篇的北京日所在周的周首日；无 dated 篇时
-        // 回落到 12 周窗口。
-        var visibleWeeks = Self.minWeeks
-        if let earliestMs = earliestMs,
-           let earliest = BearyBeijingDay.components(ofMs: earliestMs),
-           let earliestWeekStart = BearyBeijingDay.weekStartOf(year: earliest.year, month: earliest.month, day: earliest.day, firstWeekday: Self.regionFirstWeekday()),
-           let earliestWeekStartNumber = BearyBeijingDay.dayNumber(year: earliestWeekStart.0, month: earliestWeekStart.1, day: earliestWeekStart.2) {
-            let spanWeeks = (weekStartNumber - earliestWeekStartNumber) / Self.daysPerWeek + 1
-            visibleWeeks = min(Self.weeks, max(Self.minWeeks, spanWeeks))
-        }
-        self.visibleWeeks = visibleWeeks
-        guard let windowStart = BearyBeijingDay.shifted(year: weekStart.0, month: weekStart.1, day: weekStart.2, byDays: -(visibleWeeks - 1) * Self.daysPerWeek) else { return }
-        // 展示审计 G12-M20／L14：记下窗口起点与当日，供转子周摘要与月份名复用；
-        // 语言切换后格式器重建（跟 App 语言），转子回到本周。
-        lastWindowStart = (windowStart.0, windowStart.1, windowStart.2)
-        lastWindowStartNumber = weekStartNumber - (visibleWeeks - 1) * Self.daysPerWeek
-        lastDayCounts = dayCounts
-        lastTodayNumber = todayNumber
-        rotorWeek = nil
-        shortDateFormatter = Self.makeDateFormatter(template: "MMMd")
+        guard let today = BearyBeijingDay.todayComponents() else { return }
+        self.dayCounts = dayCounts
+        year = today.year
+        todayMonth = today.month
+        todayDay = today.day
+        rotorMonth = nil
         monthFormatter = Self.makeDateFormatter(template: "MMM")
-        for col in 0..<Self.weeks {
-            for row in 0..<Self.daysPerWeek {
-                let index = col * Self.daysPerWeek + row
-                let button = dayButtons[index]
-                guard col < visibleWeeks else {
-                    // 窗口外的列不画、不可点（列数缩小时多余的预建格藏起）。
-                    button.isHidden = true
-                    buttonDayKeys[index] = ""
+        summaryLabel.text = String(
+            format: NSLocalizedString("profile.heatmap.summary_format", comment: ""),
+            yearTotal(), longestStreak())
+        updateCanvasAccessibilityLabel()
+        canvas.setNeedsDisplay()
+    }
+
+    private func daysInMonth(_ month: Int) -> Int {
+        switch month {
+        case 1, 3, 5, 7, 8, 10, 12: return 31
+        case 4, 6, 9, 11: return 30
+        default:
+            let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+            return leap ? 29 : 28
+        }
+    }
+
+    private func count(month: Int, day: Int) -> Int {
+        dayCounts[BearyBeijingDay.dayKey(year: year, month: month, day: day)] ?? 0
+    }
+
+    private func isFuture(month: Int, day: Int) -> Bool {
+        month > todayMonth || (month == todayMonth && day > todayDay)
+    }
+
+    private func yearTotal() -> Int {
+        var total = 0
+        for month in 1...Self.months {
+            for day in 1...daysInMonth(month) where !isFuture(month: month, day: day) {
+                total += count(month: month, day: day)
+            }
+        }
+        return total
+    }
+
+    /// 最长连写（自然日连续，跨月不断；只算今年至今）。
+    private func longestStreak() -> Int {
+        var best = 0
+        var run = 0
+        for month in 1...Self.months {
+            for day in 1...daysInMonth(month) where !isFuture(month: month, day: day) {
+                if count(month: month, day: day) > 0 {
+                    run += 1
+                    best = max(best, run)
+                } else {
+                    run = 0
+                }
+            }
+        }
+        return best
+    }
+
+    // MARK: - 绘制（手绘铅笔／蜡笔笔触）
+
+    private func gridGeometry(width: CGFloat) -> (originX: CGFloat, pitch: CGFloat) {
+        let available = width - Self.monthLabelWidth - 8
+        let pitch = min(Self.maxColumnPitch, available / CGFloat(Self.dayColumns - 1))
+        return (Self.monthLabelWidth + 4, max(pitch, 1))
+    }
+
+    private func center(month: Int, day: Int, originX: CGFloat, pitch: CGFloat) -> CGPoint {
+        CGPoint(x: originX + CGFloat(day - 1) * pitch,
+                y: CGFloat(month - 1) * Self.rowPitch + Self.rowPitch / 2)
+    }
+
+    /// 确定性伪随机（splitmix64）：同日同层每次重绘抖动一致，不闪。
+    private static func jitter(seed: UInt64) -> CGFloat {
+        var z = seed &+ 0x9E3779B97F4A7C15
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        z = z ^ (z >> 31)
+        return CGFloat(z % 2001) / 1000 - 1
+    }
+
+    private func seed(month: Int, day: Int, layer: Int, vertex: Int) -> UInt64 {
+        UInt64(year) &* 1_000_003 &+ UInt64(month * 372 + day) &* 131
+            &+ UInt64(layer) &* 17 &+ UInt64(vertex)
+    }
+
+    /// 微抖闭合路径：10 顶点半径抖动，二次曲线平滑闭合（手绘点，不完美圆）。
+    private func handDotPath(center: CGPoint, radius: CGFloat, wobble: CGFloat,
+                             month: Int, day: Int, layer: Int) -> CGPath {
+        let vertices = 10
+        var points: [CGPoint] = []
+        for i in 0..<vertices {
+            let angle = CGFloat(i) / CGFloat(vertices) * 2 * .pi
+            let r = radius + Self.jitter(seed: seed(month: month, day: day, layer: layer, vertex: i)) * wobble
+            points.append(CGPoint(x: center.x + cos(angle) * r, y: center.y + sin(angle) * r))
+        }
+        let path = CGMutablePath()
+        let firstMid = CGPoint(x: (points[0].x + points[vertices - 1].x) / 2,
+                               y: (points[0].y + points[vertices - 1].y) / 2)
+        path.move(to: firstMid)
+        for i in 0..<vertices {
+            let next = points[(i + 1) % vertices]
+            let mid = CGPoint(x: (points[i].x + next.x) / 2, y: (points[i].y + next.y) / 2)
+            path.addQuadCurve(to: mid, control: points[i])
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    private func drawGrid(context: CGContext, rect: CGRect) {
+        guard year > 0 else { return }
+        let (originX, pitch) = gridGeometry(width: rect.width)
+        let ink = BearyColors.ink
+        // 月份名（左侧，灰色小字）。
+        let monthFont = BearyDynamicType.captionFont()
+        for month in 1...Self.months {
+            let text = monthString(month: month) as NSString
+            let size = text.size(withAttributes: [.font: monthFont])
+            let c = center(month: month, day: 1, originX: originX, pitch: pitch)
+            text.draw(at: CGPoint(x: 0, y: c.y - size.height / 2),
+                      withAttributes: [.font: monthFont, .foregroundColor: BearyColors.gray])
+        }
+        // 连写线先画、点后画（线不压点）：同行相邻两天都写了才连。
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        for month in 1...Self.months {
+            for day in 1..<daysInMonth(month) {
+                guard !isFuture(month: month, day: day + 1),
+                      count(month: month, day: day) > 0,
+                      count(month: month, day: day + 1) > 0 else { continue }
+                let a = center(month: month, day: day, originX: originX, pitch: pitch)
+                let b = center(month: month, day: day + 1, originX: originX, pitch: pitch)
+                let path = CGMutablePath()
+                path.move(to: a)
+                for step in 1...2 {
+                    let t = CGFloat(step) / 3
+                    let wobble = Self.jitter(seed: seed(month: month, day: day, layer: 7, vertex: step)) * 0.35
+                    path.addLine(to: CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + wobble))
+                }
+                path.addLine(to: b)
+                context.addPath(path)
+                context.setStrokeColor(BearyColors.alpha(ink, 0.38).cgColor)
+                context.setLineWidth(0.9)
+                context.strokePath()
+            }
+        }
+        // 点：半径随篇数，铅笔主层＋蜡笔内层（clip 内缩放错位）。
+        for month in 1...Self.months {
+            for day in 1...daysInMonth(month) where !isFuture(month: month, day: day) {
+                let c = center(month: month, day: day, originX: originX, pitch: pitch)
+                let n = count(month: month, day: day)
+                if n == 0 {
+                    let path = handDotPath(center: c, radius: 1.0, wobble: 0.15,
+                                           month: month, day: day, layer: 0)
+                    context.addPath(path)
+                    context.setFillColor(BearyColors.alpha(ink, 0.18).cgColor)
+                    context.fillPath()
                     continue
                 }
-                guard let cell = BearyBeijingDay.shifted(year: windowStart.0, month: windowStart.1, day: windowStart.2, byDays: col * 7 + row),
-                      let cellNumber = BearyBeijingDay.dayNumber(year: cell.0, month: cell.1, day: cell.2) else { continue }
-                if cellNumber > todayNumber {
-                    // 未来的点不画、不可点。
-                    button.isHidden = true
-                    buttonDayKeys[index] = ""
-                    continue
-                }
-                button.isHidden = false
-                let key = BearyBeijingDay.dayKey(year: cell.0, month: cell.1, day: cell.2)
-                let count = dayCounts[key] ?? 0
-                button.backgroundColor = Self.color(forLevel: Self.level(forCount: count))
-                // 展示审计 G12-L14：读屏文案跟 App 语言的 DateFormatter 生成，
-                // 英文语言下不再读中文月／日。
-                button.accessibilityLabel = String(
-                    format: NSLocalizedString("profile.heatmap.day_label_format", comment: ""),
-                    shortDateString(year: cell.0, month: cell.1, day: cell.2), countText(forCount: count))
-                buttonDayKeys[index] = key
+                let radius: CGFloat = [2.2, 2.8, 3.4, 4.0][min(n, 4) - 1]
+                let wobble: CGFloat = [0.35, 0.45, 0.5, 0.5][min(n, 4) - 1]
+                let alpha: CGFloat = [0.55, 0.62, 0.70, 0.78][min(n, 4) - 1]
+                let main = handDotPath(center: c, radius: radius, wobble: wobble,
+                                       month: month, day: day, layer: 1)
+                context.addPath(main)
+                context.setFillColor(BearyColors.alpha(ink, alpha).cgColor)
+                context.fillPath()
+                context.saveGState()
+                context.addPath(main)
+                context.clip()
+                let innerCenter = CGPoint(x: c.x + 0.25, y: c.y - 0.2)
+                let inner = handDotPath(center: innerCenter, radius: radius * 0.88,
+                                        wobble: wobble, month: month, day: day, layer: 2)
+                context.addPath(inner)
+                context.setFillColor(BearyColors.alpha(ink, alpha * 0.35).cgColor)
+                context.fillPath()
+                context.restoreGState()
             }
         }
-        updateGridAccessibilityLabel()
-        setNeedsLayout()
-    }
-
-    // MARK: - 布局与点按
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let areaWidth = bounds.width - 28
-        guard areaWidth > 0 else { return }
-        // 圆点固定 16pt，不随屏宽算；内容总宽 536pt（27 周），
-        // 393pt 屏上可见约 329pt，超出部分横向滚。
-        let cell = Self.cellSize
-        gridCellSize = cell
-        let contentWidth = CGFloat(visibleWeeks) * cell + CGFloat(visibleWeeks - 1) * Self.gap
-        let gridHeight = Self.monthRowHeight + Self.monthGridGap + CGFloat(Self.daysPerWeek) * cell + CGFloat(Self.daysPerWeek - 1) * Self.gap
-        if gridAreaHeightConstraint?.constant != gridHeight {
-            gridAreaHeightConstraint?.constant = gridHeight
+        // 今天：橙色手绘圈（主副双层微抖，不像印刷圆）。
+        if todayMonth >= 1 {
+            let c = center(month: todayMonth, day: todayDay, originX: originX, pitch: pitch)
+            let n = count(month: todayMonth, day: todayDay)
+            let dotRadius: CGFloat = n == 0 ? 1.0 : [2.2, 2.8, 3.4, 4.0][min(n, 4) - 1]
+            let ringRadius = min(max(dotRadius + 2.6, 5.4), 6.0)
+            let main = handDotPath(center: c, radius: ringRadius, wobble: 0.5,
+                                   month: todayMonth, day: todayDay, layer: 3)
+            context.addPath(main)
+            context.setStrokeColor(BearyColors.alpha(BearyColors.orange, 0.9).cgColor)
+            context.setLineWidth(1.1)
+            context.strokePath()
+            let sub = handDotPath(center: CGPoint(x: c.x + 0.3, y: c.y + 0.2),
+                                  radius: ringRadius, wobble: 0.5,
+                                  month: todayMonth, day: todayDay, layer: 4)
+            context.addPath(sub)
+            context.setStrokeColor(BearyColors.alpha(BearyColors.orange, 0.3).cgColor)
+            context.setLineWidth(0.6)
+            context.strokePath()
         }
-        if gridAreaWidthConstraint?.constant != contentWidth {
-            gridAreaWidthConstraint?.constant = contentWidth
-        }
-        let contentSize = CGSize(width: contentWidth, height: gridHeight)
-        if gridScrollView.contentSize != contentSize {
-            gridScrollView.contentSize = contentSize
-        }
-        if !hasSetInitialContentOffset {
-            hasSetInitialContentOffset = true
-            // 首次只露最近几周（含今天在最右列），往左滑看更早的周。
-            // 视口宽直接按自身 bounds 算（滚动视图左右各 16）：layoutSubviews
-            // 里自身 bounds 已定，子视图的 frame 此时还未必排好。
-            let viewportWidth = bounds.width - 32
-            gridScrollView.contentOffset = CGPoint(x: max(0, contentWidth - viewportWidth), y: 0)
-        }
-        let gridX: CGFloat = 0
-        let gridTop = Self.monthRowHeight + Self.monthGridGap
-        guard let today = BearyBeijingDay.todayComponents(),
-              let weekStart = BearyBeijingDay.weekStartOf(year: today.year, month: today.month, day: today.day, firstWeekday: Self.regionFirstWeekday()),
-              let windowStart = BearyBeijingDay.shifted(year: weekStart.0, month: weekStart.1, day: weekStart.2, byDays: -(visibleWeeks - 1) * Self.daysPerWeek) else { return }
-        // 月份名：每列首日换月时一个，标在该列 x 上；超出右缘的不标（不裁字）。
-        var monthLabelIndex = 0
-        var previousMonth: Int?
-        for col in 0..<visibleWeeks {
-            guard let cellDate = BearyBeijingDay.shifted(year: windowStart.0, month: windowStart.1, day: windowStart.2, byDays: col * 7) else { continue }
-            if previousMonth == cellDate.1 { continue }
-            previousMonth = cellDate.1
-            let x = gridX + CGFloat(col) * (cell + Self.gap)
-            if x + 30 > contentWidth { continue }
-            guard monthLabelIndex < monthLabels.count else { continue }
-            let label = monthLabels[monthLabelIndex]
-            monthLabelIndex += 1
-            label.isHidden = false
-            // 展示审计 G12-L14：月份名跟 App 语言的 DateFormatter 生成。
-            label.text = monthString(year: cellDate.0, month: cellDate.1, day: cellDate.2)
-            label.frame = CGRect(x: x, y: 0, width: 30, height: Self.monthRowHeight)
-        }
-        for i in monthLabelIndex..<monthLabels.count {
-            monthLabels[i].isHidden = true
-        }
-        // 圆点：行高 = 点直径，逐行对齐；圆角取直径一半。
-        for row in 0..<Self.daysPerWeek {
-            let y = gridTop + CGFloat(row) * (cell + Self.gap)
-            for col in 0..<visibleWeeks {
-                let button = dayButtons[col * Self.daysPerWeek + row]
-                button.frame = CGRect(x: gridX + CGFloat(col) * (cell + Self.gap), y: y, width: cell, height: cell)
-                button.layer.cornerRadius = cell / 2
-            }
+        // 底部日期轴：1／10／20／31。
+        let axisFont = BearyDynamicType.captionFont()
+        let axisY = CGFloat(Self.months) * Self.rowPitch + 2
+        for day in [1, 10, 20, 31] {
+            let text = "\(day)" as NSString
+            let size = text.size(withAttributes: [.font: axisFont])
+            let x = originX + CGFloat(day - 1) * pitch - size.width / 2
+            text.draw(at: CGPoint(x: x, y: axisY),
+                      withAttributes: [.font: axisFont, .foregroundColor: BearyColors.gray])
         }
     }
 
-    @objc private func dayButtonTapped(_ sender: UIButton) {
-        guard let index = dayButtons.firstIndex(of: sender) else { return }
-        selectDay(at: index)
+    // MARK: - 点按与读屏
+
+    @objc private func canvasTapped(_ gesture: UITapGestureRecognizer) {
+        guard year > 0 else { return }
+        let point = gesture.location(in: canvas)
+        let (originX, pitch) = gridGeometry(width: canvas.bounds.width)
+        let month = Int((point.y / Self.rowPitch).rounded(.down)) + 1
+        let day = Int(((point.x - originX) / pitch).rounded()) + 1
+        guard (1...Self.months).contains(month),
+              day >= 1, day <= daysInMonth(month),
+              !isFuture(month: month, day: day) else { return }
+        onSelectDay?(BearyBeijingDay.dayKey(year: year, month: month, day: day))
     }
 
-    /// 点阵轻点：取离触点最近的可见圆点中心。阈值 0.75 个 pitch：点阵内任意点
-    /// 到最近中心的距离上限是半条对角线（≈0.71 pitch），阈值刚好盖住整个
-    /// 点阵、再带一点点 fat-finger 余量；点到月份名区的按压离各点
-    /// 中心都超过阈值，不触发。触点按滚动内容坐标算（location(in:) 已含
-    /// contentOffset），与圆点 frame 同一坐标系。
-    @objc private func gridTapped(_ gesture: UITapGestureRecognizer) {
-        let point = gesture.location(in: gridArea)
-        let pitch = gridCellSize + Self.gap
-        guard pitch > 0 else { return }
-        var bestIndex: Int?
-        var bestDistance = CGFloat.greatestFiniteMagnitude
-        for (index, button) in dayButtons.enumerated() {
-            guard !button.isHidden, !buttonDayKeys[index].isEmpty else { continue }
-            let dx = point.x - button.frame.midX
-            let dy = point.y - button.frame.midY
-            let distance = dx * dx + dy * dy
-            if distance < bestDistance {
-                bestDistance = distance
-                bestIndex = index
-            }
-        }
-        guard let index = bestIndex,
-              bestDistance <= (0.75 * pitch) * (0.75 * pitch) else { return }
-        selectDay(at: index)
-    }
-
-    private func selectDay(at index: Int) {
-        guard index < buttonDayKeys.count else { return }
-        let key = buttonDayKeys[index]
-        guard !key.isEmpty else { return }
-        onSelectDay?(key)
-    }
-
-    /// VoiceOver 转子“周”：双指旋转切到“周”后上下滑，逐周跳到每周首日；
-    /// 焦点落在点阵容器（gridArea）上，读出该周的日期范围与篇数（见 weekSummary），
-    /// 不用逐个滑过 189 个格。
-    private func makeWeekRotor() -> UIAccessibilityCustomRotor {
-        UIAccessibilityCustomRotor(name: NSLocalizedString("profile.heatmap.week_rotor", comment: "")) { [weak self] predicate in
+    private func makeMonthRotor() -> UIAccessibilityCustomRotor {
+        UIAccessibilityCustomRotor(name: NSLocalizedString("profile.heatmap.month_rotor", comment: "")) { [weak self] predicate in
             guard let self else { return nil }
-            // 当前所指周；转子刚打开尚无当前项时，按方向从一端起跳。
-            let currentWeek = rotorWeek ?? (predicate.searchDirection == .next ? -1 : visibleWeeks)
-            let targetWeek: Int
+            let current = rotorMonth ?? (predicate.searchDirection == .next ? -1 : Self.months)
+            let target: Int
             switch predicate.searchDirection {
-            case .next: targetWeek = currentWeek + 1
-            case .previous: targetWeek = currentWeek - 1
+            case .next: target = current + 1
+            case .previous: target = current - 1
             @unknown default: return nil
             }
-            guard (0..<visibleWeeks).contains(targetWeek) else { return nil }
-            rotorWeek = targetWeek
-            updateGridAccessibilityLabel()
-            return UIAccessibilityCustomRotorItemResult(targetElement: gridArea, targetRange: nil)
+            guard (0..<Self.months).contains(target) else { return nil }
+            rotorMonth = target
+            updateCanvasAccessibilityLabel()
+            return UIAccessibilityCustomRotorItemResult(targetElement: canvas, targetRange: nil)
         }
     }
 
-    /// 点阵容器的读屏文案：当前周（转子所指周，未用转子时为本周）的日期范围与篇数。
-    private func updateGridAccessibilityLabel() {
-        gridArea.accessibilityLabel = weekSummary(week: rotorWeek ?? (visibleWeeks - 1))
+    private func updateCanvasAccessibilityLabel() {
+        canvas.accessibilityLabel = monthSummary(month: (rotorMonth ?? max(todayMonth - 1, 0)) + 1)
     }
 
-    /// 某一周的读屏摘要（中文「第 3 周，12月1日至12月7日，5篇日记」，英文同口径）；
-    /// 周末超过今天的按今天截断。
-    private func weekSummary(week: Int) -> String {
-        guard let windowStart = lastWindowStart,
-              let start = BearyBeijingDay.shifted(year: windowStart.0, month: windowStart.1, day: windowStart.2, byDays: week * Self.daysPerWeek) else {
-            return NSLocalizedString("profile.heatmap.title", comment: "")
-        }
-        let weekStartNumber = lastWindowStartNumber + week * Self.daysPerWeek
-        let endOffset = max(0, min(Self.daysPerWeek - 1, lastTodayNumber - weekStartNumber))
-        let end = BearyBeijingDay.shifted(year: start.0, month: start.1, day: start.2, byDays: endOffset) ?? start
+    private func monthSummary(month: Int) -> String {
         var total = 0
-        for offset in 0...endOffset {
-            guard let cell = BearyBeijingDay.shifted(year: start.0, month: start.1, day: start.2, byDays: offset) else { continue }
-            total += lastDayCounts[BearyBeijingDay.dayKey(year: cell.0, month: cell.1, day: cell.2)] ?? 0
+        for day in 1...daysInMonth(month) where !isFuture(month: month, day: day) {
+            total += count(month: month, day: day)
         }
         return String(
-            format: NSLocalizedString("profile.heatmap.week_summary_format", comment: ""),
-            week + 1,
-            shortDateString(year: start.0, month: start.1, day: start.2),
-            shortDateString(year: end.0, month: end.1, day: end.2),
-            countText(forCount: total))
+            format: NSLocalizedString("profile.heatmap.month_summary_format", comment: ""),
+            monthString(month: month), countText(forCount: total))
     }
 
-    /// 读屏激活点阵：打开当前周（转子所指周，未用转子时为本周）的第一天。
-    private func openRotorWeekFirstDay() {
-        guard let windowStart = lastWindowStart else { return }
-        let week = rotorWeek ?? (visibleWeeks - 1)
-        guard let firstDay = BearyBeijingDay.shifted(year: windowStart.0, month: windowStart.1, day: windowStart.2, byDays: week * Self.daysPerWeek) else { return }
-        onSelectDay?(BearyBeijingDay.dayKey(year: firstDay.0, month: firstDay.1, day: firstDay.2))
+    private func openRotorMonthFirstWritingDay() {
+        guard year > 0 else { return }
+        let month = (rotorMonth ?? max(todayMonth - 1, 0)) + 1
+        for day in 1...daysInMonth(month) where !isFuture(month: month, day: day) {
+            if count(month: month, day: day) > 0 {
+                onSelectDay?(BearyBeijingDay.dayKey(year: year, month: month, day: day))
+                return
+            }
+        }
+        onSelectDay?(BearyBeijingDay.dayKey(year: year, month: month, day: 1))
     }
 }
