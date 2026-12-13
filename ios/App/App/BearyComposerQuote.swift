@@ -695,51 +695,30 @@ extension BearyComposerViewController {
             // 行底色透明：面板已在系统底 sheet 里，整列表只露同一层无色玻璃；
             // 旧口径走页面底色 bg（深色 11,11,13 近纯黑）是面板还在页内时的写法，
             // 搬进 sheet 后每行一块黑、与 sheet 顶区灰底拼色。选中行仍是 8% 墨色半透明，
-            // 在玻璃上照常显选中态。作者、时间、正文、行内边距、分割线、点按行为均不动。
+            // 在玻璃上照常显选中态。日期、正文、分割线、点按行为均不动。
             rowButton.backgroundColor = isSelectedRow ? BearyColors.alpha(BearyColors.ink, 0.08) : .clear
-            let authorName = entry.authorName ?? NSLocalizedString("composer.quote.author_fallback", comment: "")
-            let avatarView = UIImageView()
-            avatarView.translatesAutoresizingMaskIntoConstraints = false
-            avatarView.contentMode = .scaleAspectFill
-            avatarView.clipsToBounds = true
-            avatarView.layer.cornerRadius = 20
-            avatarView.layer.masksToBounds = true
-            let avatarFallback = UILabel()
-            avatarFallback.translatesAutoresizingMaskIntoConstraints = false
-            avatarFallback.font = UIFont.boldSystemFont(ofSize: 16) // beary-lint: allow
-            avatarFallback.textColor = BearyColors.gray
-            avatarFallback.backgroundColor = BearyColors.surface2
-            avatarFallback.textAlignment = .center
-            avatarFallback.layer.cornerRadius = 20
-            avatarFallback.layer.masksToBounds = true
-            if let avatarPath = entry.authorAvatar, let url = BearyImageURLs.avatarURL(avatarPath) {
-                avatarView.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 40 * UIScreen.main.scale)
-                avatarView.isHidden = false
-                avatarFallback.isHidden = true
-            } else {
-                avatarView.isHidden = true
-                avatarFallback.isHidden = false
-                avatarFallback.text = String(authorName.prefix(1)).uppercased()
-            }
-            // 头行：名（截断优先）+ 皇冠 + 日期 + 天气，横向 stack（iCity：无 pill）。
+            // 头行：标题（有才显，截断优先）+ 日期 + 天气，横向 stack。
+            // 本地版引用只引自己，选篇行不显头像昵称，只留日记本身。
             let headerStack = UIStackView()
             headerStack.translatesAutoresizingMaskIntoConstraints = false
             headerStack.axis = .horizontal
             headerStack.spacing = 8 // beary-lint: allow
             headerStack.alignment = .center
-            // 112：UIStackView 默认可交互，挂在行钮里会截留名/日期区的点按
+            // 112：UIStackView 默认可交互，挂在行钮里会截留标题/日期区的点按
             // （点按落到 stack 本身、行钮收不到，行内出现点按无反应的半截区）；
             // 行内唯一点按目标是选引用，故头行 stack 本身不可交互，点按透传行钮。
             headerStack.isUserInteractionEnabled = false
-            let nameLabel = UILabel()
-            nameLabel.translatesAutoresizingMaskIntoConstraints = false
-            nameLabel.font = BearyDynamicType.cardTitleFont()
-            nameLabel.textColor = BearyColors.ink
-            nameLabel.numberOfLines = 1
-            nameLabel.lineBreakMode = .byTruncatingTail
-            nameLabel.text = authorName
-            nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            headerStack.addArrangedSubview(nameLabel)
+            if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                let titleLabel = UILabel()
+                titleLabel.translatesAutoresizingMaskIntoConstraints = false
+                titleLabel.font = BearyDynamicType.cardTitleFont()
+                titleLabel.textColor = BearyColors.ink
+                titleLabel.numberOfLines = 1
+                titleLabel.lineBreakMode = .byTruncatingTail
+                titleLabel.text = title
+                titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                headerStack.addArrangedSubview(titleLabel)
+            }
             // 崩溃 2（21:38 引用面板 mutuallyExclusiveConstraints）：此前这里建一个
             // isHidden=true 的皇冠图，加进横向 headerStack 后再激活 required 宽 19。
             // UIStackView 给隐藏 arranged 子项激活 required 的 'UISV-hiding' 宽 0 约束，
@@ -814,8 +793,6 @@ extension BearyComposerViewController {
             // 112：同头行 stack——普通 UIView 默认可交互，2pt 分隔线带会截留点按；
             // 行内唯一点按目标是选引用，分隔线不可交互，点按透传行钮。
             separator.isUserInteractionEnabled = false
-            rowButton.addSubview(avatarView)
-            rowButton.addSubview(avatarFallback)
             rowButton.addSubview(headerStack)
             rowButton.addSubview(contentLabel)
             // 22:44 引用闪退真因：separator 此前只创建未挂载，约束却锚向 rowButton 子树，
@@ -889,7 +866,7 @@ extension BearyComposerViewController {
                 }
                 NSLayoutConstraint.activate([
                     imagesScrollView.topAnchor.constraint(equalTo: contentLabel.bottomAnchor, constant: 10),
-                    imagesScrollView.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 54),
+                    imagesScrollView.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 16),
                     imagesScrollView.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -2),
                     imagesScrollView.heightAnchor.constraint(equalToConstant: 118),
                     imagesStack.topAnchor.constraint(equalTo: imagesScrollView.contentLayoutGuide.topAnchor),
@@ -902,42 +879,33 @@ extension BearyComposerViewController {
                 lastBottomConstant = 14
             }
             NSLayoutConstraint.activate([
-                avatarView.topAnchor.constraint(equalTo: rowButton.topAnchor, constant: 16),
-                avatarView.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 2),
-                avatarView.widthAnchor.constraint(equalToConstant: 40),
-                avatarView.heightAnchor.constraint(equalToConstant: 40),
-                avatarFallback.topAnchor.constraint(equalTo: rowButton.topAnchor, constant: 16),
-                avatarFallback.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 2),
-                avatarFallback.widthAnchor.constraint(equalToConstant: 40),
-                avatarFallback.heightAnchor.constraint(equalToConstant: 40),
                 headerStack.topAnchor.constraint(equalTo: rowButton.topAnchor, constant: 16),
-                headerStack.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 54),
+                headerStack.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 16),
                 headerStack.trailingAnchor.constraint(lessThanOrEqualTo: rowButton.trailingAnchor, constant: isSelectedRow ? -34 : -2),
                 contentLabel.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 4),
-                contentLabel.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 54),
+                contentLabel.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 16),
                 contentLabel.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: isSelectedRow ? -34 : -2),
                 separator.topAnchor.constraint(equalTo: lastBottomAnchor, constant: lastBottomConstant),
-                // R7(c)：分隔线 leading 与正文左边缘对齐：正文/头行 leading 均为 54
-                //（头像 40 + 左距 2 + 间距 12），此前分隔线从头像左边缘（2）起。
-                separator.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 54),
+                // 分隔线 leading 与正文左边缘对齐（均为 16）。
+                separator.leadingAnchor.constraint(equalTo: rowButton.leadingAnchor, constant: 16),
                 separator.trailingAnchor.constraint(equalTo: rowButton.trailingAnchor, constant: -2),
                 // 2026-10-29 第 26 项：行间分隔线按详情页口径用 2pt（原 1pt）；
-                // leading/trailing 不动（行内内容：头像、名字、时间、正文一字不动）。
+                // leading/trailing 不动。
                 // 第二轮增量审计第 10 项：统一为 1pt（Li 点选）；只改高度，其余不动。
                 // 2026-11-21 全站分隔线统一 0.5pt（Li 定），此行随之改 0.5。
                 separator.heightAnchor.constraint(equalToConstant: 0.5),
                 separator.bottomAnchor.constraint(equalTo: rowButton.bottomAnchor),
             ])
             rowButton.addTarget(self, action: #selector(didTapQuotePanelRow(_:)), for: .touchUpInside)
-            // 审计 R9 ⑤：候选行无障碍名按「作者、标题、正文摘要、图片数量」组成，
-            // 纯图片无正文的日记也不再是空名；选中态同步读屏（isSelected + .selected 特征）。
+            // 候选行无障碍名按「标题、正文摘要、图片数量」组成；
+            // 选中态同步读屏（isSelected + .selected 特征）。
             rowButton.isSelected = isSelectedRow
             if isSelectedRow {
                 rowButton.accessibilityTraits.insert(.selected)
             } else {
                 rowButton.accessibilityTraits.remove(.selected)
             }
-            rowButton.accessibilityLabel = quoteRowAccessibilityLabel(entry: entry, authorName: authorName, imageCount: entryImages.count)
+            rowButton.accessibilityLabel = quoteRowAccessibilityLabel(entry: entry, imageCount: entryImages.count)
             rowButton.accessibilityHint = NSLocalizedString("composer.quote.select_hint", comment: "")
             quotePanelRows.addArrangedSubview(rowButton)
             // 行与日记的并行映射：渲染时同步重建，点行时按按钮身份取对应日记。
@@ -979,9 +947,7 @@ extension BearyComposerViewController {
     /// 第一轮 19：引用行复用判定——行渲染读到的可见字段任一不同即重建该行。
     /// （选中态另由调用处比对：行钮 isSelected 翻了也重建。）
     func quotePanelRowNeedsRebuild(old: Entry, new: Entry) -> Bool {
-        old.authorId != new.authorId
-            || old.authorName != new.authorName
-            || old.authorAvatar != new.authorAvatar
+        old.title != new.title
             || old.content != new.content
             || old.images != new.images
             || old.imgDims != new.imgDims
@@ -1079,11 +1045,11 @@ extension BearyComposerViewController {
         updatePublishState()
     }
 
-    /// 审计 R9 ⑤：引用候选行无障碍名，按「作者、标题、正文摘要、图片数量」
-    /// 顺序组成；正文只读摘要（换行压平、前 60 字，超长截断加省略号），
-    /// 不全文读出；无标题／无正文的段直接跳过，纯图片行仍有作者＋图片数。
-    func quoteRowAccessibilityLabel(entry: Entry, authorName: String, imageCount: Int) -> String {
-        var parts: [String] = [authorName]
+    /// 引用候选行无障碍名，按「标题、正文摘要、图片数量」顺序组成；
+    /// 正文只读摘要（换行压平、前 60 字，超长截断加省略号），不全文读出；
+    /// 无标题／无正文的段直接跳过，纯图片行仍有图片数。
+    func quoteRowAccessibilityLabel(entry: Entry, imageCount: Int) -> String {
+        var parts: [String] = []
         if let title = entry.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             parts.append(title)
         }
