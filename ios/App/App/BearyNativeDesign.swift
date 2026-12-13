@@ -290,7 +290,7 @@ enum BearyScrollAnchor {
 
 // MARK: - Sheet/居中模态统一口径（B 批）
 
-/// 底 sheet 与居中模态的共享 chrome：顶部圆角固定 38pt（2026-11-30 Li 定，Threads 实测值）、抓手 40×4（顶距 10、圆角 2）、
+/// 底 sheet 与居中模态的共享 chrome：悬浮圆角上 28／下跟屏幕角同心（2026-12-13 Li 定，见下 token）、抓手 40×4（顶距 10、圆角 2）、
 /// 遮罩 scrim 0.45。B 批前四处各写各的数值（恰好同值），改一处即全跟走，防再分裂。
 /// 2026-10-28 Li 令：回应 Sheet 与草稿箱 Sheet 统一走本 chrome（此前草稿箱遮罩全透明、
 /// 回应 Sheet 圆角 22 / 抓手 38×4 的例外一律撤销）；遮罩出现时 0.26s 淡入。
@@ -303,10 +303,59 @@ enum BearyScrollAnchor {
 /// 已废弃并删除——@ 选人 iPad 卡片改走 raised（BearyShadow.applyRaised），
 /// 草稿箱 sheet 改走底 sheet 档；居中卡片此前已走 raised（见 BearyCenteredModal），不变。
 enum BearySheetChrome {
-    /// 底 sheet 顶圆角跟屏幕圆角一致（2026-12-08 Li 定，推翻 2026-11-30 Threads 38pt
-    /// 定版；2026-11-27“跟屏幕圆角一致”口径恢复）。值按机型查表，
-    /// 见 BearyScreenCornerRadius（iPhone 17 Pro 62pt，查不到的机型回落 38pt）。
-    static var topCornerRadius: CGFloat { BearyScreenCornerRadius.current }
+    /// 底 sheet Threads 式悬浮圆角（2026-12-13 Li 定右版预览，覆盖
+    /// 2026-12-08 跟屏幕角口径）：卡片左右下悬浮留边 floatingMargin，
+    /// 上两角固定 28pt，下两角跟屏幕角同心（屏幕角减留边，
+    /// iPhone 17 Pro 62－8＝54；查不到机型屏幕角回落 38 时下角 30；
+    /// 下角不小于上角，SE 方角／iPad 小角时下角取 28）。
+    static let topCornerRadius: CGFloat = 28 // beary-lint: allow（弹窗顶圆角 token 定义，2026-12-13 Li 定）
+    static let floatingMargin: CGFloat = 8
+    static var bottomCornerRadius: CGFloat {
+        max(BearyScreenCornerRadius.current - floatingMargin, topCornerRadius)
+    }
+
+    /// 悬浮卡片在 sheet view bounds 内的框：顶贴 sheet 顶，
+    /// 左右下各内缩 floatingMargin。内容布局不动，只裁剪到此框。
+    static func floatingCardRect(in bounds: CGRect) -> CGRect {
+        CGRect(
+            x: bounds.minX + floatingMargin,
+            y: bounds.minY,
+            width: max(bounds.width - floatingMargin * 2, 0),
+            height: max(bounds.height - floatingMargin, 0)
+        )
+    }
+
+    /// 悬浮卡片轮廓：上两角 topCornerRadius、下两角 bottomCornerRadius，
+    /// 上下不同半径 layer.cornerRadius 单值做不到，走 path 裁剪。
+    /// cardRect 为卡片自身坐标系下的框（原点可非零，mask 与阴影共用）。
+    static func floatingCardPath(cardRect: CGRect) -> UIBezierPath {
+        let top = min(topCornerRadius, cardRect.width / 2, cardRect.height / 2)
+        let bottom = min(bottomCornerRadius, cardRect.width / 2, cardRect.height / 2)
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: cardRect.minX + top, y: cardRect.minY))
+        path.addLine(to: CGPoint(x: cardRect.maxX - top, y: cardRect.minY))
+        path.addArc(
+            withCenter: CGPoint(x: cardRect.maxX - top, y: cardRect.minY + top),
+            radius: top, startAngle: -.pi / 2, endAngle: 0, clockwise: true
+        )
+        path.addLine(to: CGPoint(x: cardRect.maxX, y: cardRect.maxY - bottom))
+        path.addArc(
+            withCenter: CGPoint(x: cardRect.maxX - bottom, y: cardRect.maxY - bottom),
+            radius: bottom, startAngle: 0, endAngle: .pi / 2, clockwise: true
+        )
+        path.addLine(to: CGPoint(x: cardRect.minX + bottom, y: cardRect.maxY))
+        path.addArc(
+            withCenter: CGPoint(x: cardRect.minX + bottom, y: cardRect.maxY - bottom),
+            radius: bottom, startAngle: .pi / 2, endAngle: .pi, clockwise: true
+        )
+        path.addLine(to: CGPoint(x: cardRect.minX, y: cardRect.minY + top))
+        path.addArc(
+            withCenter: CGPoint(x: cardRect.minX + top, y: cardRect.minY + top),
+            radius: top, startAngle: .pi, endAngle: .pi * 3 / 2, clockwise: true
+        )
+        path.close()
+        return path
+    }
 
     static let grabberWidth: CGFloat = 40
     static let grabberHeight: CGFloat = 4
@@ -328,14 +377,32 @@ enum BearySheetChrome {
     static var scrimColor: UIColor { BearyColors.scrim.withAlphaComponent(scrimAlpha) }
     static var shadowColor: CGColor { UIColor.black.cgColor }
 
-    /// 审查批3-33：sheet 顶角四件套唯一入口（原九处逐字手写：clear 底＋
-    /// topCornerRadius＋只裁上两角＋masksToBounds）。数值与原写法逐项一致，
-    /// 只收敛写法；系统 sheet 的 preferredCornerRadius 仍由 BearySystemSheet 设。
+    /// 悬浮卡片裁剪唯一入口（2026-12-13 Threads 式圆角）：面板实色
+    /// surface3（深浅色动态色跟随），CAShapeLayer mask 把 root view
+    /// 裁到 floatingCardRect 的上下异半径轮廓，留边处透明露出压暗的
+    /// 背后页面。内容约束／量高／键盘避让一律不动（原地裁剪，不包
+    /// 容器 VC）；bounds 变化（旋转／detent 高度变化）由 handler 的
+    /// KVO 重算 mask。重复调用只更新、不叠加。系统 sheet 的
+    /// preferredCornerRadius 与卡片阴影由 BearySystemSheet 设。
+    static func applyFloatingCorners(to view: UIView) {
+        view.backgroundColor = BearyColors.surface3
+        // 旧顶角写法（cornerRadius＋maskedCorners）会与 mask 叠裁，先清掉。
+        view.layer.cornerRadius = 0
+        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        view.layer.masksToBounds = false
+        if let handler = objc_getAssociatedObject(view, &floatingMaskHandlerKey) as? BearyFloatingMaskHandler {
+            handler.update()
+        } else {
+            let handler = BearyFloatingMaskHandler(view: view)
+            objc_setAssociatedObject(view, &floatingMaskHandlerKey, handler, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+    }
+
+    /// 旧入口保留（九处内容 VC viewDidLoad 调用）：语义已改为悬浮裁剪，
+    /// 与 applyFloatingCorners 同路；呈现层 configure 会再调一次保底
+    /// （手写顶角的 sheet 也统一走悬浮）。
     static func applyTopCorners(to view: UIView) {
-        view.backgroundColor = .clear
-        view.layer.cornerRadius = topCornerRadius
-        view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        view.layer.masksToBounds = true
+        applyFloatingCorners(to: view)
     }
 
     /// sheet 标题定档（可见改动 B 组，2026-12-12 与 Muse 复核修订）：
@@ -345,6 +412,34 @@ enum BearySheetChrome {
         label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17, weight: .semibold), textStyle: .headline) // beary-lint: allow（sheet 标题定档 17 semibold，无现成语义入口）
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
+    }
+}
+
+/// 悬浮 mask 的持有者：关联对象挂在 sheet root view 上随 view 释放；
+/// KVO 盯 bounds，尺寸一变重算 mask path（拖动关闭只动 frame 原点、
+/// bounds 不变，mask 随 view 一起走，不用跟）。
+private var floatingMaskHandlerKey: UInt8 = 0
+
+private final class BearyFloatingMaskHandler {
+    private weak var view: UIView?
+    private let maskLayer = CAShapeLayer()
+    private var observation: NSKeyValueObservation?
+
+    init(view: UIView) {
+        self.view = view
+        view.layer.mask = maskLayer
+        observation = view.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+            self?.update()
+        }
+        update()
+    }
+
+    func update() {
+        guard let view = view else { return }
+        maskLayer.frame = view.bounds
+        maskLayer.path = BearySheetChrome.floatingCardPath(
+            cardRect: BearySheetChrome.floatingCardRect(in: view.bounds)
+        ).cgPath
     }
 }
 
