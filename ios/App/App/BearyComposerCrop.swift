@@ -857,7 +857,7 @@ extension BearyComposerViewController {
         item.uploadProgressValue = 0
         item.progressView.setProgress(0, animated: false)
         item.progressView.isHidden = true
-        item.removeButton.accessibilityLabel = "删除图片"
+        item.removeButton.accessibilityLabel = NSLocalizedString("composer.delete_image", comment: "")
         refreshAttachmentAccessibilityLabels()
     }
 
@@ -979,7 +979,7 @@ extension BearyComposerViewController {
                     guard let self = self, let item = item else { return }
                     item.uploadMode = .compressed
                     item.fellBackFromOriginal = true
-                    self.showToast(message: "原图处理失败，已按压缩上传")
+                    self.showToast(message: NSLocalizedString("composer.video.original_failed", comment: ""))
                     if let image = item.imageView.image {
                         self.startUpload(for: item, image: image)
                     } else {

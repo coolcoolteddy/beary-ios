@@ -104,7 +104,7 @@ extension BearyDraftBoxViewController {
             ? NSLocalizedString("draftbox.corrupt_subtitle_with_backup", comment: "")
             : NSLocalizedString("draftbox.corrupt_subtitle_no_backup", comment: "")
         BearyConfirmSheet.show(from: self, title: "清除无法读取的草稿？", message: message, actions: [
-            BearyConfirmSheet.Action(title: "清除", style: .destructive) { [weak self] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.clear", comment: ""), style: .destructive) { [weak self] in
                 BearyDraftStore.clearCorruptStoreAsync { [weak self] ok in
                     guard let self = self else { return }
                     if ok {
@@ -112,7 +112,7 @@ extension BearyDraftBoxViewController {
                             self?.renderDrafts()
                         }
                     } else {
-                        self.showDraftToast(message: "清除失败，请重试")
+                        self.showDraftToast(message: NSLocalizedString("offline_save.clear_all_failed", comment: ""))
                     }
                 }
             },
@@ -446,7 +446,7 @@ extension BearyDraftBoxViewController {
         sheetScrollView.panGestureRecognizer.require(toFail: drag)
         // 审计第三轮无障碍：整卡是唯一打开入口，卡名须区分各卡——含标题、
         // 摘要、时间、保存状态；摘要过长时截断，读屏名不念全文。
-        var nameParts = ["草稿"]
+        var nameParts = [NSLocalizedString("settings.data_status.drafts", comment: "")]
         let nameTitle = (draftValue.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !nameTitle.isEmpty { nameParts.append(nameTitle) }
         let nameSummary = summary.count > 80 ? String(summary.prefix(80)) + "…" : summary

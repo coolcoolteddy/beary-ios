@@ -34,8 +34,8 @@ extension BearySettingsViewController {
         let languageDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         languageDetail.text = languageRowDetailText()
         languageDetailLabel = languageDetail
-        let languageContent = makeRow(title: "语言", detailLabel: languageDetail, iconName: "icon_language", showChevron: true)
-        let languageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "语言", accessibilityValue: languageDetail.text, target: self, action: #selector(openLanguageSettingsPage))
+        let languageContent = makeRow(title: NSLocalizedString("settings.language.title", comment: ""), detailLabel: languageDetail, iconName: "icon_language", showChevron: true)
+        let languageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.language.title", comment: ""), accessibilityValue: languageDetail.text, target: self, action: #selector(openLanguageSettingsPage))
         languageRowButton = languageButton
         // 2026-10-29 音效包接入：音效开关行（默认开，关后全部音效静默；只门控音效，不动震动）。
         // 图标走其余行同款 makeRow(iconName:)（icon_volume，手绘包现有款）。
@@ -46,8 +46,8 @@ extension BearySettingsViewController {
         // 通知行：点进通知子页（写日记提醒、那年今日、
         // 留给明年的自己三个开关＋通知权限未开启提示）。
         // 图标用官方包的 bell（铃铛）。
-        let notificationContent = makeRow(title: "通知", iconName: "icon_bell", showChevron: true)
-        let notificationButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "通知", target: self, action: #selector(openNotificationSettingsPage))
+        let notificationContent = makeRow(title: NSLocalizedString("settings.notifications.title", comment: ""), iconName: "icon_bell", showChevron: true)
+        let notificationButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.notifications.title", comment: ""), target: self, action: #selector(openNotificationSettingsPage))
         // 2026-10-29 第 10 项：通用组版本行已删，版本只留页底脚注一处
         // （见 buildVersionFooter，Bundle 动态读，不写死）。
         let rows: [UIView] = [

@@ -755,7 +755,7 @@ final class BearyPublishCenter {
                         self.succeed(runningJob, entryId: entryId)
                     } else {
                         // 成功回包无 id：按旧口径发布失败，草稿保留。
-                        self.fail(runningJob, message: "发布失败，请重试")
+                        self.fail(runningJob, message: NSLocalizedString("publish.failed_retry", comment: ""))
                     }
                 case .failure(let error):
                     self.fail(runningJob, error: error)
@@ -842,7 +842,7 @@ final class BearyPublishCenter {
             refreshPillTitle()
             if let container = terminalToastContainer(for: runningJob) {
                 // 第 25 轮 16 项：pill 已被新任务接管时，成功结果同样以 toast 留档。
-                BearyToast.show(in: container, message: "已发布")
+                BearyToast.show(in: container, message: NSLocalizedString("timeline.toast.published", comment: ""))
             }
         }
         // 第 25 轮 15 项：最终成功回包再次核对发起账号——uploadNext 只在每步前
@@ -1257,7 +1257,7 @@ final class BearyPublishCenter {
     /// （如重启后）改提示从草稿箱打开再发布。
     private func showFailureToast(runningJob: RunningJob, message: String) {
         guard let container = runningJob.job.hostView ?? Self.keyWindowRootView() else { return }
-        let retryTitle = runningJob.sourcePublished ? "只重试新篇" : "重试"
+        let retryTitle = runningJob.sourcePublished ? NSLocalizedString("publish.retry_new_only", comment: "") : NSLocalizedString("common.retry", comment: "")
         let key = runningJob.key
         BearyToast.show(in: container, message: message, actionTitle: retryTitle) { [weak self] in
             guard let self = self else { return }
@@ -1342,7 +1342,7 @@ final class BearyPublishCenter {
         let title = (snapshot.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { return String(title.prefix(12)) }
         let body = snapshot.content.trimmingCharacters(in: .whitespacesAndNewlines)
-        if body.isEmpty { return "这篇日记" }
+        if body.isEmpty { return NSLocalizedString("trash.recheck.this_entry", comment: "") }
         let prefix = String(body.prefix(10))
         return body.count > 10 ? prefix + "…" : prefix
     }
@@ -1392,10 +1392,10 @@ final class BearyPublishCenter {
             case "recipient_invalid", "mentioned_user_invalid":
                 return "无法提到这位用户，请重新选择"
             default:
-                return "发布失败，请重试"
+                return NSLocalizedString("publish.failed_retry", comment: "")
             }
         }
-        return "发布失败，请重试"
+        return NSLocalizedString("publish.failed_retry", comment: "")
     }
 
     /// 账号失配文案（编辑器 showPublishAccountMismatchAlert 原句）。

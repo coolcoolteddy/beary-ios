@@ -87,7 +87,7 @@ extension BearyComposerViewController {
         draftStatusBannerLabel.numberOfLines = 0
         draftStatusBannerLabel.lineBreakMode = .byWordWrapping
         draftStatusBannerLabel.setContentCompressionResistancePriority(UILayoutPriority(749), for: .horizontal)
-        draftStatusRetryButton.setTitle("重试", for: .normal)
+        draftStatusRetryButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
         draftStatusRetryButton.setTitleColor(BearyColors.ink, for: .normal)
         // P2-12：重试钮 13 semibold 跟随系统字号（原字号为默认基准）。
         draftStatusRetryButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
@@ -839,7 +839,7 @@ extension BearyComposerViewController {
         imageUndoLabel.font = BearyDynamicType.secondaryFont()
         imageUndoLabel.adjustsFontForContentSizeCategory = true
         imageUndoLabel.textColor = BearyColors.ink
-        imageUndoButton.setTitle("撤销", for: .normal)
+        imageUndoButton.setTitle(NSLocalizedString("common.undo", comment: ""), for: .normal)
         imageUndoButton.setTitleColor(BearyColors.ink, for: .normal)
         imageUndoButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         imageUndoButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -1041,7 +1041,7 @@ extension BearyComposerViewController {
         if level == 2 {
             // 109：文案缩短为「已保存」（对勾图标已在左侧，合起来即「✓ 已保存」，意思不变），
             // 压缩阻力拉到 required，优先保全文案、不再被左侧图标组与字数圆环挤成「草…」。
-            draftStatusLabel.text = "已保存"
+            draftStatusLabel.text = NSLocalizedString("composer.voice.saved", comment: "")
             draftStatusLabel.textColor = BearyColors.blue
             draftStatusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         } else if level == 1 {

@@ -197,7 +197,7 @@ final class BearyProfilePhotosViewController: UIViewController {
     lazy var emptyRetryButton: BearyHit44Button = {
         let buttonValue = BearyHit44Button(type: .custom)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle("重试", for: .normal)
+        buttonValue.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
         buttonValue.setTitleColor(BearyColors.ink, for: .normal)
         buttonValue.titleLabel?.font = BearyDynamicType.smallBodyFont()
         buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true

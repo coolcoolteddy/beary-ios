@@ -122,7 +122,7 @@ final class BearyThemeSettingsViewController: BearySettingsSubpageViewController
 /// 只对走 Bundle 的第三方文案生效；English 档下已迁进 Catalog 的批显示英文，
 /// 未迁移的批仍显示中文原文；完整切换须先做全站文案抽取，见 PR 说明。
 final class BearyLanguageSettingsViewController: BearySettingsSubpageViewController {
-    init() { super.init(title: "语言") }
+    init() { super.init(title: NSLocalizedString("settings.language.title", comment: "")) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -137,8 +137,8 @@ final class BearyLanguageSettingsViewController: BearySettingsSubpageViewControl
             view.removeFromSuperview()
         }
         let mode = BearyAppLanguage.mode
-        let systemRow = bearySettingsTappableRow(content: bearySettingsOptionContent(title: "跟随系统", isSelected: mode == .system), button: optionButton(title: "跟随系统", isSelected: mode == .system, action: #selector(systemTapped)))
-        let mainlandRow = bearySettingsTappableRow(content: bearySettingsOptionContent(title: "中国大陆", isSelected: mode == .mainland), button: optionButton(title: "中国大陆", isSelected: mode == .mainland, action: #selector(mainlandTapped)))
+        let systemRow = bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.language.follow_system", comment: ""), isSelected: mode == .system), button: optionButton(title: NSLocalizedString("settings.language.follow_system", comment: ""), isSelected: mode == .system, action: #selector(systemTapped)))
+        let mainlandRow = bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.language.mainland_china", comment: ""), isSelected: mode == .mainland), button: optionButton(title: NSLocalizedString("settings.language.mainland_china", comment: ""), isSelected: mode == .mainland, action: #selector(mainlandTapped)))
         let englishRow = bearySettingsTappableRow(content: bearySettingsOptionContent(title: "English", isSelected: mode == .english), button: optionButton(title: "English", isSelected: mode == .english, action: #selector(englishTapped)))
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [systemRow, mainlandRow, englishRow]))
         // 收尾说明：三行之后不再留大段空白（C-40/41），安静一行字收尾。
@@ -371,7 +371,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
     @objc private func clearButtonTapped() {
         guard !isClearing else { return }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.storage.clear_all_title", comment: ""), message: NSLocalizedString("settings.storage.clear_all_message", comment: ""), actions: [
-            BearyConfirmSheet.Action(title: "清除", style: .destructive, handler: { [weak self] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.clear", comment: ""), style: .destructive, handler: { [weak self] in
                 self?.confirmClear()
             }),
         ])
@@ -425,7 +425,7 @@ final class BearyImportExportSettingsViewController: BearySettingsSubpageViewCon
 
 /// 隐私：隐私遮罩、自动获取定位、自动获取天气。
 final class BearyPrivacySettingsViewController: BearySettingsSubpageViewController {
-    init() { super.init(title: "隐私") }
+    init() { super.init(title: NSLocalizedString("settings.privacy.title", comment: "")) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -510,7 +510,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
     /// 是账号相关行，未登录时藏起来（2026-12-11 死 UI 二档）。
     private var isLoggedIn: Bool { SessionManager.shared.currentUser != nil }
 
-    init() { super.init(title: "安全") }
+    init() { super.init(title: NSLocalizedString("settings.security.title", comment: "")) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -593,13 +593,13 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         let deviceDetail = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         deviceDetail.text = sessionsCountText
         let deviceTitle = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
-        deviceTitle.text = "登录设备"
+        deviceTitle.text = NSLocalizedString("settings.devices.title", comment: "")
         let deviceTextStack = UIStackView(arrangedSubviews: [deviceTitle, deviceDetail])
         deviceTextStack.axis = .vertical
         deviceTextStack.spacing = 2
         deviceTextStack.alignment = .fill
         let deviceContent = BearySettingsUI.makeNavContent(titleView: deviceTextStack)
-        let deviceButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "登录设备", accessibilityValue: sessionsCountText, target: self, action: #selector(devicesRowTapped))
+        let deviceButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.devices.title", comment: ""), accessibilityValue: sessionsCountText, target: self, action: #selector(devicesRowTapped))
         let deviceRow = bearySettingsTappableRow(content: deviceContent, button: deviceButton)
         // 生物识别锁（设置主页同款：开关默认关，未录入置灰并给原因；
         // 开启/关闭都要先验一次生物识别，验证失败开关视觉回滚）。
@@ -742,7 +742,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
                 }
             } else {
                 sender.isOn = !desired
-                BearyToast.show(in: self.view, message: "验证未通过，设置未更改")
+                BearyToast.show(in: self.view, message: NSLocalizedString("settings.applock.verify_failed", comment: ""))
             }
         }
     }
@@ -901,7 +901,7 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
     private var notificationSwitches: [BearyLocalNotifications.Kind: UISwitch] = [:]
     private var hintRow: UIView?
 
-    init() { super.init(title: "通知") }
+    init() { super.init(title: NSLocalizedString("settings.notifications.title", comment: "")) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 

@@ -448,7 +448,7 @@ enum BearyPublishPill {
             pill.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -20),
             bottomConstraint,
         ])
-        UIAccessibility.post(notification: .announcement, argument: "正在发布…")
+        UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("publish.publishing", comment: ""))
         if UIAccessibility.isReduceMotionEnabled {
             pill.alpha = 1
         } else {
@@ -486,7 +486,7 @@ final class BearyPublishPillView: UIView {
         isUserInteractionEnabled = false
         translatesAutoresizingMaskIntoConstraints = false
 
-        label.text = "正在发布…"
+        label.text = NSLocalizedString("publish.publishing", comment: "")
         label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .medium))
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.ink
@@ -600,9 +600,9 @@ final class BearyPublishPillView: UIView {
     func finishSuccess() {
         guard superview != nil, !dismissed else { return }
         progress = 1
-        label.text = "已发布"
+        label.text = NSLocalizedString("timeline.toast.published", comment: "")
         checkView.isHidden = false
-        UIAccessibility.post(notification: .announcement, argument: "已发布")
+        UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("timeline.toast.published", comment: ""))
         if UIAccessibility.isReduceMotionEnabled {
             trackView.alpha = 0
             fillView.alpha = 0

@@ -147,10 +147,10 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         }
         if isFailed {
             accessibilityLabel = "第\(photoIndex)张照片，加载失败"
-            accessibilityHint = "双击重试"
+            accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_retry", comment: "")
         } else if photoImageView.image != nil {
             accessibilityLabel = "第\(photoIndex)张照片"
-            accessibilityHint = "双击查看大图"
+            accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
         } else {
             accessibilityLabel = "第\(photoIndex)张照片，正在加载"
             accessibilityHint = nil

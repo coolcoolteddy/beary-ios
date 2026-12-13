@@ -50,7 +50,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         }
         contentStack.addArrangedSubview(makeGroupCard(title: "通知测试", rows: notificationRows))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: "那年今日", rows: [
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("widget.history.title", comment: ""), rows: [
             switchRow(title: "假数据预览", detail: "模拟往年今日有日记", isOn: BearyDevPreviewState.pastDayPreview) { isOn in
                 BearyDevPreviewState.pastDayPreview = isOn
                 BearyDeveloperMode.shared.postChange(kind: "preview")
@@ -66,7 +66,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
 
         contentStack.addArrangedSubview(makeGroupCard(title: "改日期（时间旅行）", rows: [
             datePickerRow(),
-            actionRow(title: "回到今天") { [weak self] in
+            actionRow(title: NSLocalizedString("timeline.today_button", comment: "")) { [weak self] in
                 BearyDevPreviewState.fakeDay = nil
                 BearyDeveloperMode.shared.postChange(kind: "date")
                 self?.resetDatePicker()
@@ -228,7 +228,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         row.alignment = .center
         row.spacing = 12
         let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
-        titleLabel.text = "今天"
+        titleLabel.text = NSLocalizedString("date.relative.today", comment: "")
         row.addArrangedSubview(titleLabel)
         let spacer = UIView()
         row.addArrangedSubview(spacer)
@@ -301,7 +301,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 guard BearyLocalNotifications.isAuthorized(settings) else {
-                    BearyToast.show(in: self.view, message: "通知权限未开启，去系统设置里打开")
+                    BearyToast.show(in: self.view, message: NSLocalizedString("local_notifications.permission_denied_toast", comment: ""))
                     return
                 }
                 BearyLocalNotifications.shared.testFire(kind: kind)

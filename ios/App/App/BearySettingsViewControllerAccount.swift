@@ -138,7 +138,7 @@ extension BearySettingsViewController {
             accountRowsStack.bottomAnchor.constraint(equalTo: accountRowsContainer.bottomAnchor),
         ])
         logoutStandaloneButton.translatesAutoresizingMaskIntoConstraints = false
-        logoutStandaloneButton.setTitle("退出登录", for: .normal)
+        logoutStandaloneButton.setTitle(NSLocalizedString("settings.logout_confirm_title", comment: ""), for: .normal)
         logoutStandaloneButton.addTarget(self, action: #selector(logoutButtonTapped), for: .touchUpInside)
         deleteRowButton.translatesAutoresizingMaskIntoConstraints = false
         deleteRowButton.setTitle("注销账户", for: .normal)
@@ -176,8 +176,8 @@ extension BearySettingsViewController {
         ])
         // 2026-12-07 个人页重构：编辑资料入口随头部撤掉后挪进设置页账号组首行；
         // 点按走容器接线的 onEditProfile（SceneDelegate.presentSettings 已接线）。
-        let editProfileContent = makeRow(title: "编辑资料", iconName: "icon_edit", showChevron: true)
-        let editProfileButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "编辑资料", target: self, action: #selector(editProfileTapped))
+        let editProfileContent = makeRow(title: NSLocalizedString("editprofile.title", comment: ""), iconName: "icon_edit", showChevron: true)
+        let editProfileButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("editprofile.title", comment: ""), target: self, action: #selector(editProfileTapped))
         let editProfileRow = makeSettingsTappableRow(content: editProfileContent, button: editProfileButton)
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.account.title", comment: ""), rows: [editProfileRow, accountRowsContainer])
         group.card.translatesAutoresizingMaskIntoConstraints = false
@@ -267,14 +267,14 @@ extension BearySettingsViewController {
         #endif
         let privacyButton = UIButton(type: .system)
         privacyButton.translatesAutoresizingMaskIntoConstraints = false
-        privacyButton.setTitle("隐私政策", for: .normal)
+        privacyButton.setTitle(NSLocalizedString("login.welcome.legal_privacy_title", comment: ""), for: .normal)
         privacyButton.setTitleColor(BearyColors.gray, for: .normal)
         privacyButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         privacyButton.titleLabel?.adjustsFontForContentSizeCategory = true
         privacyButton.addTarget(self, action: #selector(openPrivacyText), for: .touchUpInside)
         let termsButton = UIButton(type: .system)
         termsButton.translatesAutoresizingMaskIntoConstraints = false
-        termsButton.setTitle("用户协议", for: .normal)
+        termsButton.setTitle(NSLocalizedString("login.welcome.legal_terms_title", comment: ""), for: .normal)
         termsButton.setTitleColor(BearyColors.gray, for: .normal)
         termsButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         termsButton.titleLabel?.adjustsFontForContentSizeCategory = true

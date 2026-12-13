@@ -300,7 +300,7 @@ extension BearySettingsViewController {
                             self.cancelExportForAccountChange()
                             return
                         }
-                        applyScopeResult(result, &mineEntries, "我的日记")
+                        applyScopeResult(result, &mineEntries, NSLocalizedString("search.my_diaries", comment: ""))
                         // 审计 18 轮㉒：本 scope 分页失败即停链；失败在
                         // finish() 结算出失败 toast。触顶（exportTruncated）
                         // 不是失败，finish() 仍可部分导出。

@@ -54,7 +54,7 @@ extension BearyProfilePhotosViewController {
         } else if photosEmptyLoadFailed {
             photosLoadingPlaceholderView.isHidden = true
             emptyLabel.isHidden = false
-            emptyLabel.text = "照片没加载出来"
+            emptyLabel.text = NSLocalizedString("photowall.load_failed", comment: "")
             emptyRetryButton.isHidden = false
         } else if photosHasMore {
             emptyLabel.isHidden = true

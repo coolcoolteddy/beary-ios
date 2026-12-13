@@ -533,7 +533,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         let mediaLabel = BearySettingsUI.makeSectionTitle("图片或视频（可选，最多 5 个）", font: BearyDynamicType.secondaryFont(), kern: nil, lines: 1)
         let attachCard = BearySettingsUI.makeCardView()
         attachLabelButton.translatesAutoresizingMaskIntoConstraints = false
-        attachLabelButton.setTitle("添加图片或视频", for: .normal)
+        attachLabelButton.setTitle(NSLocalizedString("feedback.add_media", comment: ""), for: .normal)
         attachLabelButton.setTitleColor(BearyColors.ink, for: .normal)
         // 按钮普查：裸 16pt medium 改 scaledFont，跟随系统字号（行高 44，最大档不裁剪）。
         attachLabelButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 16, weight: .medium))
@@ -543,11 +543,11 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         }
         attachLabelButton.tintColor = BearyColors.gray
         attachLabelButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 8, bottom: 0, right: 0)
-        attachLabelButton.accessibilityLabel = "添加图片或视频"
+        attachLabelButton.accessibilityLabel = NSLocalizedString("feedback.add_media", comment: "")
         attachLabelButton.addTarget(self, action: #selector(pickTapped), for: .touchUpInside)
         attachLabelButton.bearyAddPressFeedback()
         attachClearButton.translatesAutoresizingMaskIntoConstraints = false
-        attachClearButton.setTitle("清除", for: .normal)
+        attachClearButton.setTitle(NSLocalizedString("common.clear", comment: ""), for: .normal)
         attachClearButton.setTitleColor(BearyColors.gray, for: .normal)
         // 按钮普查：裸 15pt 改 scaledFont，跟随系统字号（与左钮同行高 44）。
         attachClearButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
@@ -708,7 +708,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         diagnosticsHeaderWrap.addSubview(diagnosticsHeaderContent)
         diagnosticsHeaderButton.translatesAutoresizingMaskIntoConstraints = false
         diagnosticsHeaderButton.accessibilityLabel = "诊断信息"
-        diagnosticsHeaderButton.accessibilityValue = "已收起"
+        diagnosticsHeaderButton.accessibilityValue = NSLocalizedString("settings.faq.collapsed", comment: "")
         diagnosticsHeaderButton.addTarget(self, action: #selector(diagnosticsToggleTapped), for: .touchUpInside)
         diagnosticsHeaderButton.bearyAddPressFeedback()
         diagnosticsHeaderWrap.addSubview(diagnosticsHeaderButton)
@@ -794,7 +794,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     /// 完成；减动效时直落终态（设置页 setDisclosureExpanded 同款）。
     @objc private func diagnosticsToggleTapped() {
         diagnosticsExpanded.toggle()
-        diagnosticsHeaderButton.accessibilityValue = diagnosticsExpanded ? "已展开" : "已收起"
+        diagnosticsHeaderButton.accessibilityValue = diagnosticsExpanded ? NSLocalizedString("settings.faq.expanded", comment: "") : NSLocalizedString("settings.faq.collapsed", comment: "")
         let apply = {
             self.diagnosticsBodyStack.isHidden = !self.diagnosticsExpanded
             self.diagnosticsChevron.transform = self.diagnosticsExpanded ? CGAffineTransform(rotationAngle: CGFloat.pi) : CGAffineTransform.identity
@@ -812,8 +812,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
 
     private func refreshAttachUI() {
         if attachments.isEmpty {
-            attachLabelButton.setTitle("添加图片或视频", for: .normal)
-            attachLabelButton.accessibilityLabel = "添加图片或视频"
+            attachLabelButton.setTitle(NSLocalizedString("feedback.add_media", comment: ""), for: .normal)
+            attachLabelButton.accessibilityLabel = NSLocalizedString("feedback.add_media", comment: "")
             attachClearButton.isHidden = true
         } else {
             // 审计 r2 D3：可见标题只留「已选 N 个」，点按重选的说明仍在无障碍名称里。
@@ -1051,7 +1051,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             BearyConfirmSheet.Action(title: "放弃反馈", style: .destructive, handler: { [weak self] in
                 self?.dismiss(animated: BearyMotion.animated(true))
             }),
-            BearyConfirmSheet.Action(title: "继续编辑", style: .cancel),
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.discard.keep_editing", comment: ""), style: .cancel),
         ])
     }
 
@@ -1059,7 +1059,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     @objc private func helpTapped() {
         guard presentedViewController == nil else { return }
         BearyConfirmSheet.show(from: self, title: "反馈发送说明", message: Self.sendHelpText, actions: [
-            BearyConfirmSheet.Action(title: "知道了", style: .cancel),
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.got_it", comment: ""), style: .cancel),
         ])
     }
 

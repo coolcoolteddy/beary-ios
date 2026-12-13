@@ -30,7 +30,7 @@ extension BearyProfileViewController {
     @objc func thisDayExpandTapped() {
         thisDayExpanded.toggle()
         thisDayExpandStack.isHidden = !thisDayExpanded
-        thisDayExpandButton.setTitle(thisDayExpanded ? "收起" : thisDayExpandCollapsedTitle, for: .normal)
+        thisDayExpandButton.setTitle(thisDayExpanded ? NSLocalizedString("memory.collapse", comment: "") : thisDayExpandCollapsedTitle, for: .normal)
         thisDayExpandButton.setImage(BearyIconImages.image(named: thisDayExpanded ? "icon_chevron_up" : "icon_chevron_down", pointSize: 14), for: .normal)
         // 01：展开 / 收起改的是脚部容器内的卡片高度，只调 layoutHeaderForced
         // （只重算表头）脚部高度钉住旧值——走 pastSelfRefreshLayout 一并
@@ -140,7 +140,7 @@ extension BearyProfileViewController {
             if !yearsToShow.isEmpty {
                 thisDayExpandCollapsedTitle = "查看各年"
                 thisDayExpandButton.isHidden = false
-                thisDayExpandButton.setTitle(thisDayExpanded ? "收起" : thisDayExpandCollapsedTitle, for: .normal)
+                thisDayExpandButton.setTitle(thisDayExpanded ? NSLocalizedString("memory.collapse", comment: "") : thisDayExpandCollapsedTitle, for: .normal)
                 thisDayExpandButton.setImage(BearyIconImages.image(named: thisDayExpanded ? "icon_chevron_up" : "icon_chevron_down", pointSize: 14), for: .normal)
                 for year in yearsToShow {
                     thisDayExpandStack.addArrangedSubview(thisDayYearRowLabel(year: year, hasEntries: false))
@@ -190,7 +190,7 @@ extension BearyProfileViewController {
         if totalCount > 1 || hasYearNotes {
             thisDayExpandCollapsedTitle = totalCount > 1 ? "展开各年 \(totalCount) 篇" : "查看各年"
             thisDayExpandButton.isHidden = false
-            thisDayExpandButton.setTitle(thisDayExpanded ? "收起" : thisDayExpandCollapsedTitle, for: .normal)
+            thisDayExpandButton.setTitle(thisDayExpanded ? NSLocalizedString("memory.collapse", comment: "") : thisDayExpandCollapsedTitle, for: .normal)
             thisDayExpandButton.setImage(BearyIconImages.image(named: thisDayExpanded ? "icon_chevron_up" : "icon_chevron_down", pointSize: 14), for: .normal)
             for year in yearsToShow {
                 guard let yearEntries = groupedByYear[year] else {

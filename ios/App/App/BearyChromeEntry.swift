@@ -154,7 +154,7 @@ extension BearyChromeViewController {
                     } else if BearyDetailViewController.isExplicitlyGone(apiError) {
                         // 服务端明确确认内容不存在（404／无权限）才报删除——与
                         // gotoEntryImmediately 补拉／retryFetchDetail 同一分流。
-                        self.showToast(message: "这篇日记不存在或已被删除")
+                        self.showToast(message: NSLocalizedString("diary.not_found_or_deleted", comment: ""))
                     } else {
                         // 临时故障（5xx 等）：服务端未确认内容不存在，不报"不存在"；
                         // 该入口无行可标重试，给中性提示、用户可再点一次。
@@ -183,7 +183,7 @@ extension BearyChromeViewController {
     /// routeFetchedEntry 本体（验锁后的落点；原函数体一字不动）。
     private func routeFetchedEntryVerified(_ fetched: Entry, request: DetailFetchRequest, source: DetailReturnSource? = nil) {
         guard let entryId = fetched.id, !entryId.isEmpty else {
-            showToast(message: "这篇日记不存在或已被删除")
+            showToast(message: NSLocalizedString("diary.not_found_or_deleted", comment: ""))
             return
         }
         guard fetched.id == request.entryId, isStillSameDetailSession(request) else { return }
@@ -206,7 +206,7 @@ extension BearyChromeViewController {
         if fetched.isPublic == true {
             // 公开但定不出作者：无法署名作者行，按不存在处理（不递归）。
             // （含 stored 公开但已过期且定不出作者的篇：有效态为私密，同样不存在处理。）
-            showToast(message: "这篇日记不存在或已被删除")
+            showToast(message: NSLocalizedString("diary.not_found_or_deleted", comment: ""))
             return
         }
         // 非占位 payload 的私密非作者篇：同样进详情占位（详情只认 placeholder 显占位；

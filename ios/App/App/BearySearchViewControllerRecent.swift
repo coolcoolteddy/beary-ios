@@ -106,8 +106,8 @@ extension BearySearchViewController {
                 recentExpandButton = makeRecentExpandButton()
             }
             if let expandButton = recentExpandButton {
-                expandButton.setTitle(isRecentSearchesExpanded ? "收起最近搜索" : "展开最近搜索", for: .normal)
-                expandButton.accessibilityLabel = isRecentSearchesExpanded ? "收起最近搜索" : "展开最近搜索"
+                expandButton.setTitle(isRecentSearchesExpanded ? NSLocalizedString("search.recent.collapse", comment: "") : NSLocalizedString("search.recent.expand", comment: ""), for: .normal)
+                expandButton.accessibilityLabel = isRecentSearchesExpanded ? NSLocalizedString("search.recent.collapse", comment: "") : NSLocalizedString("search.recent.expand", comment: "")
                 if recentStack.arrangedSubviews.contains(where: { $0 === expandButton }) == false {
                     recentStack.addArrangedSubview(expandButton)
                 }
@@ -148,7 +148,7 @@ extension BearySearchViewController {
         // BearySearchRecentHeaderRow 转发扩后热区，行高不撑高。
         let clearButton = BearyHit44Button(type: .system)
         clearButton.translatesAutoresizingMaskIntoConstraints = false
-        clearButton.setTitle("清除", for: .normal)
+        clearButton.setTitle(NSLocalizedString("common.clear", comment: ""), for: .normal)
         clearButton.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13)) // beary-lint: allow
         clearButton.titleLabel?.adjustsFontForContentSizeCategory = true
         clearButton.setTitleColor(BearyColors.gray, for: .normal)
@@ -169,12 +169,12 @@ extension BearySearchViewController {
 
     /// 最近搜索词条行（与展开/收起钮同款 44pt 行，批3 F组条79 合一工厂）。
     func makeRecentTermButton(term: String) -> UIButton {
-        makeRecentRowButton(title: term, accessibilityLabel: "搜索" + term, action: #selector(recentSearchTapped(_:)))
+        makeRecentRowButton(title: term, accessibilityLabel: NSLocalizedString("search.placeholder.diary_or_user", comment: "") + term, action: #selector(recentSearchTapped(_:)))
     }
 
     /// 最近搜索展开/收起钮（与词条同款 44pt 行）。
     func makeRecentExpandButton() -> UIButton {
-        let title = isRecentSearchesExpanded ? "收起最近搜索" : "展开最近搜索"
+        let title = isRecentSearchesExpanded ? NSLocalizedString("search.recent.collapse", comment: "") : NSLocalizedString("search.recent.expand", comment: "")
         return makeRecentRowButton(title: title, accessibilityLabel: title, action: #selector(toggleRecentSearchesExpanded))
     }
 
@@ -235,8 +235,8 @@ extension BearySearchViewController {
                 }
                 self.recentButtons = Array(self.recentButtons.prefix(3))
             }
-            expandButton.setTitle(self.isRecentSearchesExpanded ? "收起最近搜索" : "展开最近搜索", for: .normal)
-            expandButton.accessibilityLabel = self.isRecentSearchesExpanded ? "收起最近搜索" : "展开最近搜索"
+            expandButton.setTitle(self.isRecentSearchesExpanded ? NSLocalizedString("search.recent.collapse", comment: "") : NSLocalizedString("search.recent.expand", comment: ""), for: .normal)
+            expandButton.accessibilityLabel = self.isRecentSearchesExpanded ? NSLocalizedString("search.recent.collapse", comment: "") : NSLocalizedString("search.recent.expand", comment: "")
         }
         if UIAccessibility.isReduceMotionEnabled {
             applyChange()

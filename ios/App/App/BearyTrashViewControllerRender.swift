@@ -223,7 +223,7 @@ extension BearyTrashViewController {
         buttonsRow.spacing = BearySpace.sm
 
         let restoreButton = UIButton(type: .custom)
-        restoreButton.setTitle("恢复", for: .normal)
+        restoreButton.setTitle(NSLocalizedString("trash.recheck.restore", comment: ""), for: .normal)
         // C2：恢复钮文字与图标走 ink（此前错用蓝色）；彻底删除保持红。
         // 恢复钮图标用 icon_restore：放大看是垃圾桶 + 右侧回旋箭头，字面即“从回收站恢复”，
         // 是全仓唯一合法的 icon_restore 用处（重试/保存/加载/处理处一律不得用它，见 #224 回退）。
@@ -253,7 +253,7 @@ extension BearyTrashViewController {
         let restoreButtonFont = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 13)) // beary-lint: allow
         // 「重新检查」态文案更宽，一并计入下限，否则网络失败后切到该态标题被裁。
         let restoreTitleWidth = max(
-            ceil(("恢复" as NSString).size(withAttributes: [NSAttributedString.Key.font: restoreButtonFont]).width),
+            ceil((NSLocalizedString("trash.recheck.restore", comment: "") as NSString).size(withAttributes: [NSAttributedString.Key.font: restoreButtonFont]).width),
             ceil((NSLocalizedString("trash.recheck.restoring", comment: "") as NSString).size(withAttributes: [NSAttributedString.Key.font: restoreButtonFont]).width),
             ceil((NSLocalizedString("trash.recheck.recheck", comment: "") as NSString).size(withAttributes: [NSAttributedString.Key.font: restoreButtonFont]).width),
             ceil((NSLocalizedString("trash.recheck.checking", comment: "") as NSString).size(withAttributes: [NSAttributedString.Key.font: restoreButtonFont]).width)
@@ -264,7 +264,7 @@ extension BearyTrashViewController {
         spacerView.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let purgeButton = UIButton(type: .custom)
-        purgeButton.setTitle("彻底删除", for: .normal)
+        purgeButton.setTitle(NSLocalizedString("trash.delete_permanently", comment: ""), for: .normal)
         purgeButton.setTitleColor(BearyColors.destructiveText, for: .normal)
         // 扫查组：同恢复钮——钉高 44，走 cappedFont。
         purgeButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 13)) // beary-lint: allow
@@ -289,8 +289,8 @@ extension BearyTrashViewController {
         // 扫查组：同恢复钮——量宽字体改 cappedFont、等宽改下限，防档位变化时裁字。
         let purgeButtonFont = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 13)) // beary-lint: allow
         let purgeTitleWidth = max(
-            ceil(("彻底删除" as NSString).size(withAttributes: [NSAttributedString.Key.font: purgeButtonFont]).width),
-            ceil(("删除中…" as NSString).size(withAttributes: [NSAttributedString.Key.font: purgeButtonFont]).width)
+            ceil((NSLocalizedString("trash.delete_permanently", comment: "") as NSString).size(withAttributes: [NSAttributedString.Key.font: purgeButtonFont]).width),
+            ceil((NSLocalizedString("trash.deleting", comment: "") as NSString).size(withAttributes: [NSAttributedString.Key.font: purgeButtonFont]).width)
         )
         purgeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: (purgeButton.currentImage?.size.width ?? 14) + 5 + purgeTitleWidth + 28).isActive = true
 
@@ -400,12 +400,12 @@ extension BearyTrashViewController {
             title: "",
             message: nil,
             actions: [
-                BearyConfirmSheet.Action(title: "恢复", style: .default) { [weak self] in
+                BearyConfirmSheet.Action(title: NSLocalizedString("trash.recheck.restore", comment: ""), style: .default) { [weak self] in
                     guard let self = self,
                           let button = self.restoreEntries.button(forID: identifier) else { return }
                     self.restoreTapped(button)
                 },
-                BearyConfirmSheet.Action(title: "彻底删除", style: .destructive) { [weak self] in
+                BearyConfirmSheet.Action(title: NSLocalizedString("trash.delete_permanently", comment: ""), style: .destructive) { [weak self] in
                     guard let self = self,
                           let button = self.purgeEntries.button(forID: identifier) else { return }
                     self.purgeTapped(button)
@@ -445,7 +445,7 @@ extension BearyTrashViewController {
         let body = (trashValue.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !body.isEmpty { return body }
         if let count = trashValue.imageKeys?.count, count > 0 { return "（\(count) 张图片）" }
-        return "（无文字）"
+        return NSLocalizedString("diary.no_text", comment: "")
     }
 
     /// 回收站按钮无障碍 label 带条目标识——与卡片摘要同款命名顺序：

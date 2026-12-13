@@ -621,7 +621,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         calendarFailedLabel.font = BearyDynamicType.secondaryFont()
         calendarFailedLabel.adjustsFontForContentSizeCategory = true
         calendarFailedLabel.textColor = BearyColors.gray
-        calendarFailedLabel.text = "日历加载失败"
+        calendarFailedLabel.text = NSLocalizedString("timeline.calendar.load_failed", comment: "")
         calendarFailedLabel.setContentHuggingPriority(.required, for: .horizontal)
         calendarFailedRetryButton.translatesAutoresizingMaskIntoConstraints = false
         calendarFailedRetryButton.addTarget(self, action: #selector(didTapCalendarRetry), for: .touchUpInside)
@@ -716,7 +716,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     /// 有旧快照「显示的是上次的数据」、只到一部分「只加载了一部分」）；
     /// 文案只在显行时写，藏行时不动（下次显时再写）。
     @discardableResult
-    func setLoadFailed(_ failed: Bool, text: String = "日历加载失败") -> Bool {
+    func setLoadFailed(_ failed: Bool, text: String = NSLocalizedString("timeline.calendar.load_failed", comment: "")) -> Bool {
         let shouldHide = !failed
         if failed {
             calendarFailedLabel.text = text

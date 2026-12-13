@@ -153,8 +153,8 @@ extension BearyEntrySync {
         // 故标题赋值放在状态去重守卫之前。
         let diaryFailed = diaryFailedAccountId == accountId
         let failedLegTitles: [String] = [
-            diaryFailedAccountId == accountId ? "日记" : nil,
-            trashFailedAccountId == accountId ? "回收站" : nil,
+            diaryFailedAccountId == accountId ? NSLocalizedString("search.result.diary", comment: "") : nil,
+            trashFailedAccountId == accountId ? NSLocalizedString("timeline.drawer.trash", comment: "") : nil,
         ].compactMap { $0 }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }

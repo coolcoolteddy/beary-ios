@@ -49,7 +49,7 @@ final class BearyAvatarView: UIView {
         // 新交互面口径：关掉系统默认高亮压暗（FAB 同款），按压反馈只走
         // bearyAddPressFeedback 的 transform 缩放＋轻震，不叠加压暗。
         button.adjustsImageWhenHighlighted = false
-        button.accessibilityLabel = "重试"
+        button.accessibilityLabel = NSLocalizedString("common.retry", comment: "")
         button.accessibilityHint = "重新加载头像"
         button.isHidden = true
         button.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)

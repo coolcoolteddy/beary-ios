@@ -89,7 +89,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         // 按钮普查：视觉高 36，热区用 Hit44 扩到 44（上下邻居为圆点指示与安全区，无互叠按钮）。
         let buttonValue = BearyHit44Button(type: .custom)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle("查看日记", for: .normal)
+        buttonValue.setTitle(NSLocalizedString("trash.restored.view_entry", comment: ""), for: .normal)
         buttonValue.setTitleColor(.white, for: .normal)
         // B5：入口未就绪时只置灰文案（背景不动），与 isEnabled 门同口径。
         buttonValue.setTitleColor(UIColor(white: 1, alpha: 0.45), for: .disabled)

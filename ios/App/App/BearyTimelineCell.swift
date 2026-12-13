@@ -252,7 +252,7 @@ final class BearyTimelineCell: UITableViewCell {
         l.font = BearyDynamicType.captionSemiboldFont()
         l.adjustsFontForContentSizeCategory = true
         l.textColor = BearyColors.deepOrangeText
-        l.text = "置顶"
+        l.text = NSLocalizedString("diary.pin", comment: "")
         return l
     }()
 
@@ -465,7 +465,7 @@ final class BearyTimelineCell: UITableViewCell {
         }
         moreButton.tintColor = BearyColors.gray
         moreButton.imageView?.contentMode = .scaleAspectFit
-        moreButton.accessibilityLabel = "更多操作"
+        moreButton.accessibilityLabel = NSLocalizedString("detail.more_actions", comment: "")
         moreButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
         moreButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
         moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)

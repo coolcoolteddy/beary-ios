@@ -31,7 +31,7 @@ extension BearyDraftBoxViewController {
         // 审计第 10 项：把手行不进滚动栈，改由下方固定头部容器收纳。
 
         headerWrap.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = "草稿箱"
+        titleLabel.text = NSLocalizedString("timeline.drawer.drafts", comment: "")
         titleLabel.font = BearyDynamicType.pageTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
@@ -118,7 +118,7 @@ extension BearyDraftBoxViewController {
         undoLabel.adjustsFontForContentSizeCategory = true
         undoLabel.textColor = BearyColors.ink
         undoLabel.translatesAutoresizingMaskIntoConstraints = false
-        undoButton.setTitle("撤销", for: .normal)
+        undoButton.setTitle(NSLocalizedString("common.undo", comment: ""), for: .normal)
         undoButton.setTitleColor(BearyColors.ink, for: .normal)
         undoButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         undoButton.titleLabel?.adjustsFontForContentSizeCategory = true

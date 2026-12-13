@@ -36,7 +36,7 @@ extension BearySearchViewController {
         backButton.translatesAutoresizingMaskIntoConstraints = false
         backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         backButton.tintColor = BearyColors.ink
-        backButton.accessibilityLabel = "返回"
+        backButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
         backButton.addTarget(self, action: #selector(backTapped), for: .touchUpInside)
         backButton.bearyAddPressFeedback()
         backRowView.addSubview(backButton)
@@ -45,7 +45,7 @@ extension BearySearchViewController {
         backTitleLabel.font = BearyDynamicType.cappedFont(for: UIFont.boldSystemFont(ofSize: 16)) // beary-lint: allow
         backTitleLabel.adjustsFontForContentSizeCategory = true
         backTitleLabel.textColor = BearyColors.ink
-        backTitleLabel.text = "搜索"
+        backTitleLabel.text = NSLocalizedString("search.placeholder.diary_or_user", comment: "")
         backRowView.addSubview(backTitleLabel)
 
         // 搜索框占位（流内 50 高）。返回行与搜索框留 12 间距，
@@ -183,7 +183,7 @@ extension BearySearchViewController {
         // 失败重试：重试两档·整页档（BearyButton.retryPage，紧凑描边 pill 36 高），
         // 左右内边距 20 保留原网页 .addr-retry 口径。
         retryButton.translatesAutoresizingMaskIntoConstraints = false
-        retryButton.setTitle("重试", for: .normal)
+        retryButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
         retryButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xl, bottom: 0, right: BearySpace.xl)
         retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButton.retryPageStyle.height).isActive = true
         retryButton.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)

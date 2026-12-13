@@ -172,7 +172,7 @@ class BearyEditProfileViewController: UIViewController {
         buttonValue.setTitle(nil, for: .normal)
         buttonValue.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         buttonValue.tintColor = BearyColors.ink
-        buttonValue.accessibilityLabel = "返回"
+        buttonValue.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
         buttonValue.addTarget(self, action: #selector(closeButtonTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
         return buttonValue
@@ -181,7 +181,7 @@ class BearyEditProfileViewController: UIViewController {
     lazy var saveButton: UIButton = {
         let buttonValue = UIButton(type: .system)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle("保存", for: .normal)
+        buttonValue.setTitle(NSLocalizedString("books.save", comment: ""), for: .normal)
         buttonValue.setTitleColor(BearyColors.ink, for: .normal)
         // 按钮普查：裸 15pt 粗体改 scaledFont，跟随系统字号（顶行 44 高，最大档不裁剪）。
         buttonValue.titleLabel?.font = BearyDynamicType.smallActionFont()
@@ -220,7 +220,7 @@ class BearyEditProfileViewController: UIViewController {
         labelValue.font = BearyDynamicType.pageTitleFont()
         labelValue.textColor = BearyColors.ink
         labelValue.textAlignment = .center
-        labelValue.text = "编辑资料"
+        labelValue.text = NSLocalizedString("editprofile.title", comment: "")
         return labelValue
     }()
 

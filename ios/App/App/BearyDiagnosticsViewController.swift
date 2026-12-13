@@ -28,7 +28,7 @@ final class BearyDiagnosticsViewController: UIViewController {
         closeButton.setTitle(nil, for: .normal)
         closeButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         closeButton.tintColor = BearyColors.ink
-        closeButton.accessibilityLabel = "返回"
+        closeButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         closeButton.bearyAddPressFeedback()
 
@@ -38,7 +38,7 @@ final class BearyDiagnosticsViewController: UIViewController {
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.textAlignment = .center
-        titleLabel.text = "诊断日志"
+        titleLabel.text = NSLocalizedString("settings.diagnostics.title", comment: "")
 
         let topBar = UIView()
         topBar.translatesAutoresizingMaskIntoConstraints = false
@@ -58,7 +58,7 @@ final class BearyDiagnosticsViewController: UIViewController {
         ] + BearySubpageTopBarHeight.constraints(for: topBar, titleLabel: titleLabel))
 
         copyButton.translatesAutoresizingMaskIntoConstraints = false
-        copyButton.setTitle("复制全部", for: .normal)
+        copyButton.setTitle(NSLocalizedString("common.copy_all", comment: ""), for: .normal)
         copyButton.setTitleColor(BearyColors.ink, for: .normal)
         // 第十轮审计文案 g：未读到日志前先隐藏，reloadLog 按有无日志决定显隐；
         // 按钮标题恒为「复制全部」，不把说明文字塞进操作按钮。
@@ -68,7 +68,7 @@ final class BearyDiagnosticsViewController: UIViewController {
         copyButton.addTarget(self, action: #selector(copyTapped), for: .touchUpInside)
         copyButton.bearyAddPressFeedback()
         clearButton.translatesAutoresizingMaskIntoConstraints = false
-        clearButton.setTitle("清空", for: .normal)
+        clearButton.setTitle(NSLocalizedString("snapshot_list.clear_action", comment: ""), for: .normal)
         clearButton.setTitleColor(BearyColors.destructiveText, for: .normal)
         clearButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
         clearButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -190,7 +190,7 @@ final class BearyDiagnosticsViewController: UIViewController {
     @objc private func clearTapped() {
         // 第四轮审计 12：居中 Alert 改底部弹窗（文案与清空流程不变）。
         BearyConfirmSheet.show(from: self, title: "确定清空诊断日志？", message: "清空后无法恢复。", actions: [
-            BearyConfirmSheet.Action(title: "清空", style: .destructive, handler: { [weak self] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("snapshot.clear", comment: ""), style: .destructive, handler: { [weak self] in
                 DiagFile.clear()
                 self?.reloadLog()
             }),

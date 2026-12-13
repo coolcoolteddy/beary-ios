@@ -183,7 +183,7 @@ extension BearyEditProfileViewController {
     func updateSaveButtonState() {
         // 第八轮审计 06：压缩在途时保存钮也禁用（其余冻结项仍只看 isSaving）。
         saveButton.isEnabled = !isSaving && !isCompressingImage
-        saveButton.setTitle("保存", for: .normal)
+        saveButton.setTitle(NSLocalizedString("books.save", comment: ""), for: .normal)
         nameField.isEnabled = !isSaving
         signatureField.isEnabled = !isSaving
         handleField.isEnabled = !isSaving
@@ -453,7 +453,7 @@ extension BearyEditProfileViewController {
             return BearyRepeatedCopy.sessionExpiredRelogin
         case .server(let code, _):
             switch code {
-            case "name_taken": return "这个昵称已被使用"
+            case "name_taken": return NSLocalizedString("editprofile.name_taken_hint", comment: "")
             case "name_too_long": return "显示名称最多 30 个字"
             case "name_no_text": return "昵称需至少包含一个文字或数字"
             case "signature_too_long": return "签名最多 60 个字"
@@ -466,10 +466,10 @@ extension BearyEditProfileViewController {
             // 存储已满（服务端 413 storage_quota_exceeded）：头像
             // 上传被拦，文案与各上传入口共用同一 key（草稿，待 Li 定稿）。
             case "storage_quota_exceeded": return NSLocalizedString("server_error.storage_quota_exceeded", comment: "")
-            default: return "保存失败，请重试"
+            default: return NSLocalizedString("composer.save_failed_retry", comment: "")
             }
         default:
-            return "保存失败，请重试"
+            return NSLocalizedString("composer.save_failed_retry", comment: "")
         }
     }
 

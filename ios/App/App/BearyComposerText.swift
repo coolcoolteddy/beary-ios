@@ -430,7 +430,7 @@ extension BearyComposerViewController {
             publishRingView.startSpinning()
         } else {
             publishButton.titleLabel?.alpha = 1
-            publishButton.accessibilityLabel = "保存"
+            publishButton.accessibilityLabel = NSLocalizedString("books.save", comment: "")
             publishRingView.stopSpinning()
             publishRingView.isHidden = true
         }
@@ -871,7 +871,7 @@ extension BearyComposerViewController {
         }
         container.accessibilityElements = [imageElement, removeButton]
         // 审计-编辑器详情：新建即上传态的项，× 同为取消入口。
-        removeButton.accessibilityLabel = uploading ? "取消上传" : "删除图片"
+        removeButton.accessibilityLabel = uploading ? NSLocalizedString("composer.cancel_upload", comment: "") : NSLocalizedString("composer.delete_image", comment: "")
         return item
     }
 
@@ -929,7 +929,7 @@ extension BearyComposerViewController {
         item.uploadProgressValue = 0
         item.progressView.setProgress(0, animated: false)
         item.progressView.isHidden = true
-        item.removeButton.accessibilityLabel = "删除图片"
+        item.removeButton.accessibilityLabel = NSLocalizedString("composer.delete_image", comment: "")
         refreshAttachmentAccessibilityLabels()
     }
 
@@ -947,7 +947,7 @@ extension BearyComposerViewController {
         item.uploadProgressValue = 0
         item.progressView.setProgress(0, animated: false)
         item.progressView.isHidden = true
-        item.removeButton.accessibilityLabel = "删除图片"
+        item.removeButton.accessibilityLabel = NSLocalizedString("composer.delete_image", comment: "")
         refreshAttachmentAccessibilityLabels()
     }
 
@@ -1151,7 +1151,7 @@ extension BearyComposerViewController {
         // 满 9 张时不插回：撤销即确认删除，缓冲提交、toast 提示。
         if remainingImageSlots() <= 0 {
             commitPendingRemoval()
-            showToast(message: "最多 9 张图片")
+            showToast(message: NSLocalizedString("timeline.toast.max_images", comment: ""))
             return
         }
         pendingUndoTimer?.invalidate()

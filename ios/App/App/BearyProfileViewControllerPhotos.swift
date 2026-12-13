@@ -109,7 +109,7 @@ extension BearyProfileViewController {
                             } else if photoButton?.image(for: .normal) == nil {
                                 // 刷新失败只在无图时亮重试：已画出缓存图的不再
                                 // 被一次刷新失败打回重试态（取消不回调，见 load）。
-                                photoButton?.setTitle("重试", for: .normal)
+                                photoButton?.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
                                 self?.photosWallFailedKeys.insert(imageKey)
                             }
                         }
@@ -223,7 +223,7 @@ extension BearyProfileViewController {
                     } else if sender?.image(for: .normal) == nil {
                         // 刷新失败只在无图时亮重试：已画出缓存图的不再
                         // 被一次刷新失败打回重试态（取消不回调，见 load）。
-                        sender?.setTitle("重试", for: .normal)
+                        sender?.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
                     }
                 }
                 return

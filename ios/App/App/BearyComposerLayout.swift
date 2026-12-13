@@ -236,11 +236,11 @@ extension BearyComposerViewController {
         cancelButton.setTitle(nil, for: .normal)
         cancelButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 24), for: .normal)
         cancelButton.tintColor = BearyColors.ink
-        cancelButton.accessibilityLabel = "返回"
+        cancelButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
         cancelButton.contentEdgeInsets = .zero
         cancelButton.addTarget(self, action: #selector(didTapCancel), for: .touchUpInside)
         cancelButton.bearyAddPressFeedback()
-        titleLabel.text = isEditMode ? "编辑日记" : "新日记"
+        titleLabel.text = isEditMode ? NSLocalizedString("composer.edit_title", comment: "") : NSLocalizedString("composer.new_title", comment: "")
         // 审计-编辑器详情：顶栏标题走 Dynamic Type（正文标题输入框此前已
         // 走 scaledFont，此处补顶栏标题一处；窄屏压缩优先级 749 不动）。
         titleLabel.font = BearyDynamicType.pageTitleFont()
@@ -264,9 +264,9 @@ extension BearyComposerViewController {
         // 2026-12-12 裸文字版；本地版没东西可“发布”，文字仍是保存）。
         // 44 高与左上返回圆、右上草稿/日记本玻璃圆同高同基线；
         // 着色/置灰走 refreshPublishAppearance，形态两态不变。
-        publishButton.setTitle("保存", for: .normal)
+        publishButton.setTitle(NSLocalizedString("books.save", comment: ""), for: .normal)
         publishButton.setImage(nil, for: .normal)
-        publishButton.accessibilityLabel = "保存"
+        publishButton.accessibilityLabel = NSLocalizedString("books.save", comment: "")
         publishButton.glassInteractive = true
         // 标题走 cappedFont（上限 20），超大字号档不被固定高度裁剪。
         publishButton.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16, weight: .bold)) // beary-lint: allow
@@ -300,7 +300,7 @@ extension BearyComposerViewController {
         draftPillButton.setAttributedTitle(nil, for: .normal)
         draftPillButton.setImage(BearyIconImages.image(named: "icon_tray", pointSize: 24), for: .normal)
         draftPillButton.tintColor = BearyColors.ink
-        draftPillButton.accessibilityLabel = "草稿"
+        draftPillButton.accessibilityLabel = NSLocalizedString("settings.data_status.drafts", comment: "")
         draftPillButton.titleEdgeInsets = .zero
         draftPillButton.contentEdgeInsets = .zero
         draftPillButton.addTarget(self, action: #selector(didTapDraftBox), for: .touchUpInside)
@@ -391,7 +391,7 @@ extension BearyComposerViewController {
     /// 邻钮不跳位，故宽度只认常态一档；字号档变化时重算（trait 回调）。
     func refreshPublishButtonWidth() {
         let font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16, weight: .bold)) // beary-lint: allow
-        let textWidth = ceil(("保存" as NSString).size(withAttributes: [NSAttributedString.Key.font: font]).width)
+        let textWidth = ceil((NSLocalizedString("books.save", comment: "") as NSString).size(withAttributes: [NSAttributedString.Key.font: font]).width)
         publishWidthConstraint?.constant = publishButton.contentEdgeInsets.left + textWidth + publishButton.contentEdgeInsets.right
     }
 
@@ -597,7 +597,7 @@ extension BearyComposerViewController {
         textView.isScrollEnabled = true
         textView.textContainer.lineFragmentPadding = 0
         textView.textContainerInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
-        placeholderLabel.text = "写一点，留一点"
+        placeholderLabel.text = NSLocalizedString("widget.empty.hint", comment: "")
         placeholderLabel.font = bodyFont
         placeholderLabel.textColor = BearyColors.alpha(BearyColors.gray, 0.7)
         textView.translatesAutoresizingMaskIntoConstraints = false

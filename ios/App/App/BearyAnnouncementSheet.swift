@@ -76,7 +76,7 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
         // 不进卡（2026-11-30 Li 定分组口径）。
         let button = BearyButton.sheetPrimary()
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.setTitle("知道了", for: .normal)
+        button.setTitle(NSLocalizedString("common.got_it", comment: ""), for: .normal)
         button.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         button.bearyAddPressFeedback()
         buttonStack.addArrangedSubview(button)
