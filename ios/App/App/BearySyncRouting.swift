@@ -281,15 +281,18 @@ enum BearySyncRouter {
     /// The probe starts on first creation; when it flips to available, a
     /// fresh round is kicked (same shape as the LAN hook).
     static func iCloudTransport(for accountId: Int) -> BearyCloudKitSync? {
+        // 开关检查前置于缓存命中：关掉后直达调用也拿不到旧 transport，
+        // 顺手丢弃缓存停引擎（同步页关开关另有 dropAll 兜底）。
+        guard BearyCloudKitSync.isEnabled else {
+            dropICloudTransport(for: accountId)
+            return nil
+        }
         transportLock.lock()
         if let existing = iCloudTransports[accountId] {
             transportLock.unlock()
             return existing
         }
         transportLock.unlock()
-        guard BearyCloudKitSync.isEnabled else {
-            return nil
-        }
         let transport = BearyCloudKitSync(accountId: accountId)
         transport.onAvailabilityChanged = { available in
             guard available else { return }
@@ -325,6 +328,18 @@ enum BearySyncRouter {
         let transport = iCloudTransports.removeValue(forKey: accountId)
         transportLock.unlock()
         transport?.stop()
+    }
+
+    /// Stops every cached iCloud transport (同步页关 iCloud 开关时调：
+    /// 开关是全局偏好、不分账号，全部缓存一并停，不留后台引擎）。
+    static func dropAllICloudTransports() {
+        transportLock.lock()
+        let transports = Array(iCloudTransports.values)
+        iCloudTransports.removeAll()
+        transportLock.unlock()
+        for transport in transports {
+            transport.stop()
+        }
     }
 
     // MARK: - Pairing revocation
