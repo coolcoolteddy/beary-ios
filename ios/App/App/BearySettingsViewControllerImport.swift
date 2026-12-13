@@ -11,13 +11,25 @@ import UniformTypeIdentifiers
 
 extension BearySettingsViewController {
 
-    /// 导入行点按：系统文件选择器，只认 .zip／.md／.lld（榴莲日记导出包）。
+    /// 导入行点按：系统文件选择器。认自动识别的 .zip／.md／.lld（榴莲
+    /// 日记导出包）／.json／.csv／.db／.sqlite（榴莲库单文件），以及只能
+    /// 走脱敏 AI／手动对字段兜底的 .txt／.html／.xml／.enex／.jsonl。
+    /// 不放开 UTType.data：未知二进制选进来也认不出，还可能全量读入撑爆内存。
     /// 导入在途时不接新的点按。
     @objc func importDiaryButtonTapped() {
         guard !isDiaryImporting else { return }
         let markdownType = UTType(filenameExtension: "md") ?? UTType.plainText
-        let durianType = UTType(tag: "lld", tagClass: .filenameExtension, conformingTo: .zip) ?? UTType.zip
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [UTType.zip, markdownType, durianType], asCopy: true)
+        func dynamicType(_ ext: String, conformingTo parent: UTType) -> UTType {
+            UTType(tag: ext, tagClass: .filenameExtension, conformingTo: parent) ?? parent
+        }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [
+            UTType.zip, markdownType, dynamicType("lld", conformingTo: .zip),
+            UTType.json, UTType.commaSeparatedText, UTType.plainText, UTType.html,
+            UTType.xml, dynamicType("enex", conformingTo: .xml),
+            dynamicType("jsonl", conformingTo: .plainText),
+            dynamicType("db", conformingTo: .data),
+            dynamicType("sqlite", conformingTo: .data),
+        ], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = false
         present(picker, animated: true)

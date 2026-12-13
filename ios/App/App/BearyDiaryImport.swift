@@ -97,15 +97,32 @@ enum BearyDiaryImport {
 
     // MARK: - 入口
 
-    /// 按文件类型分流：zip 走包内识别；单个 .md／.csv／.json 走通用猜。
-    /// 返回 nil = 完全不认识（调用方只 toast，不进预览页）。
+    /// 文本解码：UTF-8 优先，UTF-16（带 BOM，中文专用导出常见）兜底。
+    /// 解不出返回 nil，不猜 GBK 等无 BOM 编码，避免乱码当正文导入。
+    static func decodeText(_ data: Data) -> String? {
+        if let text = String(data: data, encoding: .utf8) { return text }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            return String(data: data, encoding: .utf16)
+        }
+        return nil
+    }
+
+    /// 按文件类型分流：zip 走包内识别；单个 .md／.csv／.json 走通用猜；
+    /// .db／.sqlite 单文件按榴莲库试（无照片）。 .txt／.html／.xml／
+    /// .enex／.jsonl 不在此自动成篇，返回 nil 落 inspectUnrecognized 的
+    /// 脱敏 AI／手动兜底，避免把说明文件误认成一篇日记。
+    /// 返回 nil = 自动识别不认识（调用方再试 inspect，仍 nil 才 toast）。
     static func parse(data: Data, fileName: String) -> ParseResult? {
         let lower = fileName.lowercased()
         if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
             return parseZip(data: data)
         }
+        if lower.hasSuffix(".db") || lower.hasSuffix(".sqlite") {
+            guard data.starts(with: Array("SQLite format 3\0".utf8)) else { return nil }
+            return parseDurian(files: [ZipReader.FileEntry(name: "app_database.db", data: data)])
+        }
         if lower.hasSuffix(".md") {
-            guard let text = String(data: data, encoding: .utf8) else { return nil }
+            guard let text = decodeText(data) else { return nil }
             if let entry = parseMarkdown(text: text, fileName: fileName, imageFiles: [:]) {
                 return ParseResult(kind: .markdown, entries: [entry], skippedEntries: 0, skippedMedia: entry.skippedMedia)
             }
@@ -116,7 +133,7 @@ enum BearyDiaryImport {
             return parseGenericJSON(object)
         }
         if lower.hasSuffix(".csv") {
-            guard let text = String(data: data, encoding: .utf8) else { return nil }
+            guard let text = decodeText(data) else { return nil }
             return parseCSV(text: text)
         }
         return nil
@@ -137,8 +154,11 @@ enum BearyDiaryImport {
                 textFiles.append((file.name, file.data))
             }
         }
-        // 0. 榴莲日记：ZIP 根下含 app_database.db（SQLite）＋ image/ 文件夹。
-        if textFiles.contains(where: { $0.name.lowercased() == "app_database.db" }) {
+        // 0. 榴莲日记：含 app_database.db（SQLite，可嵌套一层文件夹，
+        // 如整包再套一层目录）＋同目录 image/ 文件夹。
+        if textFiles.contains(where: {
+            ($0.name.lowercased() as NSString).lastPathComponent == "app_database.db"
+        }) {
             if let result = parseDurian(files: files) {
                 return result
             }
@@ -1283,37 +1303,25 @@ enum BearyDiaryImport {
             }
         }
 
-        /// DEFLATE 原始流包一层 zlib 头（0x78 0x01）＋尾部 Adler-32，再用 COMPRESSION_ZLIB 解。
+        /// DEFLATE 原始流（ZIP method 8）直接交给 COMPRESSION_ZLIB：
+        /// libcompression 的 COMPRESSION_ZLIB 吃的是裸 DEFLATE（RFC 1951），
+        /// 不是带 zlib 头与 Adler-32 尾的 RFC 1950 流。旧写法自己包头、
+        /// 且 Adler 算的是压缩字节（应为解压后字节），每条 DEFLATE 条目
+        /// 都解压失败——榴莲 .lld 全包 method 8，于是整包认不出日记，
+        /// inspect 也拿不到结构、AI 识别根本没机会触发。
         private static func zlibDecode(raw: Data, expectedSize: Int) -> Data? {
             if expectedSize == 0 { return Data() }
-            var wrapped = Data([0x78, 0x01])
-            wrapped.append(raw)
-            let checksum = adler32(raw)
-            wrapped.append(UInt8((checksum >> 24) & 0xFF))
-            wrapped.append(UInt8((checksum >> 16) & 0xFF))
-            wrapped.append(UInt8((checksum >> 8) & 0xFF))
-            wrapped.append(UInt8(checksum & 0xFF))
             var output = Data(count: expectedSize)
             let decoded = output.withUnsafeMutableBytes { outPtr in
-                wrapped.withUnsafeBytes { inPtr in
+                raw.withUnsafeBytes { inPtr in
                     compression_decode_buffer(
                         outPtr.baseAddress!.assumingMemoryBound(to: UInt8.self), expectedSize,
-                        inPtr.baseAddress!.assumingMemoryBound(to: UInt8.self), wrapped.count,
+                        inPtr.baseAddress!.assumingMemoryBound(to: UInt8.self), raw.count,
                         nil, COMPRESSION_ZLIB)
                 }
             }
             guard decoded == expectedSize else { return nil }
             return output
-        }
-
-        private static func adler32(_ data: Data) -> UInt32 {
-            var a: UInt32 = 1
-            var b: UInt32 = 0
-            for byte in data {
-                a = (a + UInt32(byte)) % 65521
-                b = (b + a) % 65521
-            }
-            return (b << 16) | a
         }
 
         private static func readUInt16(_ data: Data, at offset: Int) -> UInt16 {
@@ -1496,7 +1504,7 @@ enum BearyDiaryImport {
             // 交脱敏切篇／手动对字段按标题·日期行分界（D11-4）。
             let mdFiles = sorted.filter { $0.name.lowercased().hasSuffix(".md") }
             if !mdFiles.isEmpty {
-                let texts = mdFiles.compactMap { String(data: $0.data, encoding: .utf8) }
+                let texts = mdFiles.compactMap { decodeText($0.data) }
                 if !texts.isEmpty, let structure = textStructure(text: texts.joined(separator: "\n\n")) {
                     return structure
                 }
@@ -1510,7 +1518,7 @@ enum BearyDiaryImport {
             }
             if !htmlFiles.isEmpty {
                 let texts = htmlFiles.compactMap { file -> String? in
-                    guard let raw = String(data: file.data, encoding: .utf8) else { return nil }
+                    guard let raw = decodeText(file.data) else { return nil }
                     let plain = htmlToPlainText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
                     return plain.isEmpty ? nil : plain
                 }
@@ -1519,19 +1527,44 @@ enum BearyDiaryImport {
                     return structure
                 }
             }
+            // 其他 app 专用文本格式（.txt／.xml／.enex／.jsonl）：去标签
+            // 后拼成文本结构，脱敏交 AI 切篇／手动对字段，不逐个写解析器。
+            let textishFiles = sorted.filter {
+                let name = $0.name.lowercased()
+                return name.hasSuffix(".txt") || name.hasSuffix(".xml")
+                    || name.hasSuffix(".enex") || name.hasSuffix(".jsonl")
+            }
+            if !textishFiles.isEmpty {
+                let texts = textishFiles.compactMap { file -> String? in
+                    guard let raw = decodeText(file.data) else { return nil }
+                    let plain = htmlToPlainText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+                    return plain.isEmpty ? nil : plain
+                }
+                if !texts.isEmpty,
+                   let structure = textStructure(text: texts.joined(separator: "\n\n"), fileKind: "txt") {
+                    return structure
+                }
+            }
             return nil
         }
         if lower.hasSuffix(".csv") {
-            guard let text = String(data: data, encoding: .utf8) else { return nil }
+            guard let text = decodeText(data) else { return nil }
             return csvStructure(text: text)
         }
         if lower.hasSuffix(".json") {
             guard let object = try? JSONSerialization.jsonObject(with: data) else { return nil }
             return jsonStructure(object)
         }
-        if lower.hasSuffix(".md") {
-            guard let text = String(data: data, encoding: .utf8) else { return nil }
-            return textStructure(text: text)
+        if lower.hasSuffix(".md") || lower.hasSuffix(".txt") || lower.hasSuffix(".jsonl") {
+            guard let text = decodeText(data) else { return nil }
+            return textStructure(text: text, fileKind: lower.hasSuffix(".md") ? "md" : "txt")
+        }
+        if lower.hasSuffix(".html") || lower.hasSuffix(".htm")
+            || lower.hasSuffix(".xml") || lower.hasSuffix(".enex") {
+            guard let raw = decodeText(data) else { return nil }
+            let plain = htmlToPlainText(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !plain.isEmpty else { return nil }
+            return textStructure(text: plain, fileKind: "html")
         }
         return nil
     }
