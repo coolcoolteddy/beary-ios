@@ -2,10 +2,10 @@ import UIKit
 
 // audit batch3 H: chrome geometry single source (unchanged values)
 enum BearyChromeMetrics {
-    static let bottomBarWidth: CGFloat = 288
+    static let bottomBarWidth: CGFloat = 192
     static let bottomBarHeight: CGFloat = 58
     static let bottomBarCornerRadius: CGFloat = bottomBarHeight / 2
-    static let bottomSegmentWidth: CGFloat = bottomBarWidth / 3
+    static let bottomSegmentWidth: CGFloat = bottomBarWidth / 2
     static let capsuleHalfWidth: CGFloat = 46.5
     static let capsuleInset: CGFloat = 1.5
     static let fabSize: CGFloat = 56
@@ -193,10 +193,10 @@ extension BearyChromeViewController {
         // Li 2026-10-26 定底栏也加 52 tint：分段器本身无整条玻璃 tint 槽，
         // tint 落在它后面的模糊衬底 contentView 上，与顶栏同值统一颜色）；
         // BearyHit44SegmentedControl 是筛选条用过的同款热区扩类（仅扩触摸帧）；
-        // 四段等宽（apportionsSegmentWidthsByContent=false），图标与旧钮同源、
-        // 统一缩到 24pt；布局常量与旧 pill 1:1：宽 288、高 58、底距安全区 12。
+        // 两段等宽（apportionsSegmentWidthsByContent=false），图标与旧钮同源、
+        // 统一缩到 24pt；布局常量：宽 192（两段×96）、高 58、底距安全区 12。
         // 模糊衬底（Li 2026-10-26：分段器太透）：systemMaterial 随深浅自适应；
-        // 与分段器同尺寸（288×58、圆角 29）：加 52 tint 后大一圈的光晕显形，
+        // 与分段器同尺寸（192×58、圆角 29）：加 52 tint 后大一圈的光晕显形，
         // 故衬底不再比控件大，只盖住分段器本身；
         // 永不拦截触摸，藏显与位移只跟 setBarsVisible；层级在分段器之下
         // （bringChromeToFront 里 blur 先于分段器提至最前，防后挂页盖住它）。
@@ -251,12 +251,11 @@ extension BearyChromeViewController {
         // 不再盖系统指示器，避免两层选中阴影叠在一起）。
         seg.selectedSegmentTintColor = Self.bottomSelectedTintColor
         seg.selectedSegmentIndex = 0
-        // 审计第三轮无障碍：整栏单名“底栏”改为每段各一名（时间线/记忆/回顾），
+        // 审计第三轮无障碍：整栏单名“底栏”改为每段各一名（时间线/回顾），
         // 当前段带 .selected；分段器本身不再作为读屏元素，避免与代理重复。
         seg.isAccessibilityElement = false
         let segmentNames = [
             NSLocalizedString("memory.tab.timeline", comment: ""),
-            NSLocalizedString("memory.tab.memory", comment: ""),
             NSLocalizedString("memory.tab.review", comment: ""),
         ]
         seg.accessibilityElements = segmentNames.enumerated().map { index, name in
@@ -703,7 +702,6 @@ extension BearyChromeViewController {
     @objc func didTapSearch() { showPage(.search) }
 
     @objc func didTapTimeline() { navigator.goTab("timeline") }
-    @objc func didTapMemory() { navigator.goTab("memory") }
     @objc func didTapMe() { navigator.goTab("me") }
     /// 悬浮写日记钮：点按直接开编辑器（音效＋presentComposer 内含登录门），
     /// 不改 currentPage、不留选中态。
@@ -712,15 +710,14 @@ extension BearyChromeViewController {
         presentComposer()
     }
 
-    /// 底栏分段切换：只在选段变化时触发（点已选段不触发）；三段都是页
-    ///（时间线／记忆／回顾），沿用旧钮的导航调用。
+    /// 底栏分段切换：只在选段变化时触发（点已选段不触发）；两段都是页
+    ///（时间线／回顾，Li 2026-12-13 定去掉记忆页），沿用旧钮的导航调用。
     @objc func bottomSegmentChanged() {
         let selected = bottomSegmented.selectedSegmentIndex
         animateCapsuleFill(to: selected == UISegmentedControl.noSegment ? nil : selected)
         switch selected {
         case 0: didTapTimeline()
-        case 1: didTapMemory()
-        case 2: didTapMe()
+        case 1: didTapMe()
         default: break
         }
     }
@@ -732,8 +729,7 @@ extension BearyChromeViewController {
         if seg.selectedSegmentIndex == index {
             switch index {
             case 0: didTapTimeline()
-            case 1: didTapMemory()
-            case 2: didTapMe()
+            case 1: didTapMe()
             default: break
             }
         } else {
@@ -751,8 +747,7 @@ extension BearyChromeViewController {
         BearyHaptics.press()
         switch index {
         case 0: didTapTimeline()
-        case 1: didTapMemory()
-        case 2: didTapMe()
+        case 1: didTapMe()
         default: break
         }
     }
