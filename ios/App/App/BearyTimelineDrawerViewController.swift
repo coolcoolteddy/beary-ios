@@ -7,10 +7,10 @@ import UIKit
 // 面板静止在抽屉位不动，进度只通知宿主把内容（顶栏＋各页）右移面板宽。
 // 头行：只有「整理」纯文字（左上，约 22pt），不再放关闭钮；关闭靠面板左滑、
 // 内容左滑、点时间线、顶栏菜单钮。
-// 内容行：合集／收藏／草稿箱／回收站／暗格五行（2026-12-09 Li 定顺序；
-// 合集在最上面，点按走 presentCollections；草稿箱点按走现成
-// presentDraftBoxFromChrome，暗格行不带篇数）；标签／写日记行已删
-// （2026-12-09 v2 定版），不落抽屉；年度回顾不放进抽屉（回顾页里本来就有）。
+// 内容（2026-12-13 Li 定 v8）：日记本最顶部横向排列（封面＋名称＋篇数，
+// 新建同排，点本进本内日记）；标签竖向全部列出单选（全部＋每标签一行，
+// 点选关抽屉回时间线筛选）；暗格／收藏／回收站竖向列表分组卡；设置沉底。
+// 合集／日常笺中间层与草稿箱入口已去掉（草稿功能与数据保留）。
 // 底部贴底一行「设置」（2026-12-10 Li 定：设置入口挪到抽屉；与上面五行
 // 隔一条线，图标走官方手绘包设置图标，点按走 presentSettings）。
 // 手势：打开由宿主（Chrome）的左边缘 pan 驱动（begin／update／finish 三段）；
@@ -34,6 +34,21 @@ private enum BearyTimelineDrawerMetrics {
     static let titleFontSize: CGFloat = 22
     /// 内容行高（44pt 命中目标之上，留 8pt 余量）。
     static let rowHeight: CGFloat = 52
+    /// 标签行高（同上口径，略收紧以容纳多标签）。
+    static let tagRowHeight: CGFloat = 48
+    /// 日记本横排格宽（封面同宽，纵横比与合集页旧口径一致 4:3 高）。
+    static let bookCellWidth: CGFloat = 64
+    static let bookCoverAspectRatio: CGFloat = 4.0 / 3.0
+    static let bookSpineWidth: CGFloat = 7
+    static let bookSpineAlpha: CGFloat = 0.14
+    static let bookSpineLineWidth: CGFloat = 1
+    static let bookSpineLineAlpha: CGFloat = 0.25
+    static let createPlusSize: CGFloat = 24
+    static let dashLineWidth: CGFloat = 1
+    static let dashLineAlpha: CGFloat = 0.5
+    static let dashPattern: [NSNumber] = [6, 4]
+    /// 分组卡与内容左右边距（与标题左 16 对齐）。
+    static let sideMargin: CGFloat = BearySpace.lg
     /// 抽屉底设置行分隔线高（1pt 细线，BearyColors.line）。
     static let settingsSeparatorHeight: CGFloat = 1
     /// 进度下限（关）／上限（开）。
@@ -65,12 +80,14 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 回收站行点按（宿主接线：打开回收站页；与时间线旧 pill 同口径，
     /// 本文件只定义回调，不做页面跳转）。
     var onOpenTrash: (() -> Void)?
-    /// 合集行点按（宿主接线：打开合集页；与 onOpenTrash 同口径）。
-    var onOpenCollections: (() -> Void)?
+    /// 日记本点按（宿主接线：打开本内日记页；与 onOpenTrash 同口径）。
+    var onOpenBook: ((BearyDiaryBookFilter) -> Void)?
 
-    /// 草稿箱行点按（宿主接线：打开草稿箱页；与 onOpenTrash 同口径，
-    /// 本文件只定义回调，不做页面跳转）。
-    var onOpenDrafts: (() -> Void)?
+    /// 标签单选（宿主接线：关抽屉回时间线筛选；nil 为全部／取消筛选）。
+    var onSelectTagFilter: ((String?) -> Void)?
+
+    /// 当前选中的筛选标签（宿主打开抽屉前同步进来，点选时本文件更新）。
+    var selectedTagFilter: String?
 
     /// 已归档行点按（宿主接线：打开已归档列表；与 onOpenTrash 同口径，
     /// 本文件只定义回调，不做页面跳转）。
@@ -107,6 +124,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
     private let headerView = UIView()
     private let titleLabel = UILabel()
     private let bodyView = UIView()
+    private let scrollView = UIScrollView()
+    private let contentStack = UIStackView()
+    private var accountId = -1
+    private var books: [BearyDiaryBook] = []
     private let settingsSeparatorView = UIView()
     private var panelWidthConstraint: NSLayoutConstraint!
 
@@ -121,6 +142,18 @@ final class BearyTimelineDrawerViewController: UIViewController {
         buildPanel()
         buildHeader()
         buildBody()
+        // 同步完成静默重算篇数（只认当前账号；抽屉关着不刷，打开时 reload）。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleSyncDidComplete(_:)),
+            name: .bearySyncDidComplete, object: nil)
+    }
+
+    @objc private func handleSyncDidComplete(_ note: Notification) {
+        let effectiveAccountId = SessionManager.shared.currentUser?.id ?? -1
+        guard note.userInfo?["accountId"] as? Int == effectiveAccountId,
+              note.userInfo?["diaryFailed"] as? Bool != true,
+              isOpen else { return }
+        reloadContent()
     }
 
     override func viewDidLayoutSubviews() {
@@ -132,8 +165,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
     // MARK: - 搭建
 
     private func buildPanel() {
-        // 面板：静止在抽屉位（左缘贴屏左、全高），自身不滑、不圆角——
-        // 内容右移后露出的就是它，右缘与内容左缘贴合为一条直线。
+        // 面板：静止在抽屉位（左缘贴屏左、全高），自身不滑——
+        // 内容右移后露出的就是它；交界圆角在内容左缘（宿主按屏幕角裁，
+        // 见 BearyChromeDrawer.applyChromeContentTransforms）。
         panelView.backgroundColor = BearyColors.bg
         panelView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(panelView)
@@ -179,10 +213,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
     }
 
     private func buildBody() {
-        // 内容区：合集／收藏／草稿箱／回收站／暗格五行（2026-12-09 Li 定；
-        // 合集在最上面，点按走 presentCollections；收藏在合集之后，点按走
-        // presentFavorites；草稿箱点按走现成 presentDraftBoxFromChrome，
-        // 暗格行不带篇数）；标签／写日记行已删，不落抽屉；年度回顾不放进抽屉（回顾页里本来就有）。
+        // 内容区可滚动（标签多时整区滚，设置行沉底不动）：日记本横排 →
+        // 标签竖列 → 暗格／收藏／回收站分组卡（2026-12-13 Li 定 v8）。
         bodyView.translatesAutoresizingMaskIntoConstraints = false
         panelView.addSubview(bodyView)
         NSLayoutConstraint.activate([
@@ -191,28 +223,19 @@ final class BearyTimelineDrawerViewController: UIViewController {
             bodyView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
             bodyView.bottomAnchor.constraint(equalTo: panelView.bottomAnchor),
         ])
-        let stack = UIStackView(arrangedSubviews: [
-            makeRow(iconName: "icon_layers", titleKey: "collections.title", action: #selector(didTapCollectionsRow)),
-            makeRow(iconName: "icon_bookmark", titleKey: "drawer.favorites", action: #selector(didTapFavoritesRow)),
-            makeRow(iconName: "icon_tray", titleKey: "timeline.drawer.drafts", action: #selector(didTapDraftsRow)),
-            makeRow(iconName: "icon_trash", titleKey: "timeline.drawer.trash", action: #selector(didTapTrashRow)),
-            makeRow(iconName: "icon_archive", titleKey: "drawer.archived", action: #selector(didTapArchivedRow)),
-        ])
-        stack.axis = .vertical
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        bodyView.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: bodyView.topAnchor, constant: BearySpace.sm),
-        ])
-        // 设置行（2026-12-10 Li 定：设置入口挪到抽屉）：贴底、与上面五行
-        // 隔一条线（BearyColors.line 1pt）；点按走 onOpenSettings。
+        // 设置行贴底、与滚动区隔一条线（BearyColors.line 1pt）。
         settingsSeparatorView.translatesAutoresizingMaskIntoConstraints = false
         settingsSeparatorView.backgroundColor = BearyColors.line
         bodyView.addSubview(settingsSeparatorView)
         let settingsRow = makeRow(iconName: "icon_settings", titleKey: "drawer.settings", action: #selector(didTapSettingsRow))
         bodyView.addSubview(settingsRow)
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.showsVerticalScrollIndicator = false
+        bodyView.addSubview(scrollView)
+        contentStack.axis = .vertical
+        contentStack.spacing = BearySpace.xxl
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(contentStack)
         NSLayoutConstraint.activate([
             settingsRow.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
             settingsRow.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
@@ -221,7 +244,434 @@ final class BearyTimelineDrawerViewController: UIViewController {
             settingsSeparatorView.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
             settingsSeparatorView.bottomAnchor.constraint(equalTo: settingsRow.topAnchor),
             settingsSeparatorView.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.settingsSeparatorHeight),
+            scrollView.leadingAnchor.constraint(equalTo: bodyView.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: bodyView.trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: bodyView.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: settingsSeparatorView.topAnchor),
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySpace.sm),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
+            contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor),
+            contentStack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor),
         ])
+        reloadContent()
+    }
+
+    /// 重算日记本／标签／篇数并重建内容区（打开抽屉时调用，数据恒新）。
+    /// 篇数口径与旧合集页一致：visibleLocalEntries（暗格／上锁篇不计）。
+    func reloadContent() {
+        accountId = SessionManager.shared.currentUser?.id ?? -1
+        BearyDiaryBookStore.ensureDefaultBooksSeeded(
+            accountId: accountId,
+            lifeName: NSLocalizedString("books.default.life", comment: ""),
+            workName: NSLocalizedString("books.default.work", comment: ""))
+        let state = BearyDiaryBookStore.loadState(accountId: accountId)
+        books = state.books
+        let entries = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
+        var countsByBookId: [String: Int] = [:]
+        for entry in entries {
+            guard let entryId = entry.id, let bookId = state.assignments[entryId] else { continue }
+            countsByBookId[bookId, default: 0] += 1
+        }
+        for arranged in contentStack.arrangedSubviews {
+            contentStack.removeArrangedSubview(arranged)
+            arranged.removeFromSuperview()
+        }
+        contentStack.addArrangedSubview(makeBooksSection(countsByBookId: countsByBookId))
+        contentStack.addArrangedSubview(makeTagsSection(totalCount: entries.count))
+        contentStack.addArrangedSubview(makeGroupCard())
+    }
+
+    private func makeSectionHeader(_ text: String) -> UIView {
+        let label = UILabel()
+        label.font = BearyDynamicType.captionFont()
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = BearyColors.gray
+        label.text = text
+        label.accessibilityTraits.insert(.header)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let wrapper = UIView()
+        wrapper.translatesAutoresizingMaskIntoConstraints = false
+        wrapper.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: wrapper.topAnchor),
+            label.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor),
+            label.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: BearyTimelineDrawerMetrics.sideMargin),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: wrapper.trailingAnchor, constant: -BearyTimelineDrawerMetrics.sideMargin),
+        ])
+        return wrapper
+    }
+
+    // MARK: - 日记本横排
+
+    private func makeBooksSection(countsByBookId: [String: Int]) -> UIView {
+        let section = UIStackView()
+        section.axis = .vertical
+        section.spacing = BearySpace.md
+        section.addArrangedSubview(makeSectionHeader(NSLocalizedString("books.title", comment: "")))
+        let booksScroll = UIScrollView()
+        booksScroll.showsHorizontalScrollIndicator = false
+        booksScroll.translatesAutoresizingMaskIntoConstraints = false
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.spacing = BearySpace.md
+        row.alignment = .top
+        row.translatesAutoresizingMaskIntoConstraints = false
+        booksScroll.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: booksScroll.contentLayoutGuide.topAnchor),
+            row.bottomAnchor.constraint(equalTo: booksScroll.contentLayoutGuide.bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: booksScroll.contentLayoutGuide.leadingAnchor, constant: BearyTimelineDrawerMetrics.sideMargin),
+            row.trailingAnchor.constraint(equalTo: booksScroll.contentLayoutGuide.trailingAnchor, constant: -BearyTimelineDrawerMetrics.sideMargin),
+            booksScroll.heightAnchor.constraint(equalTo: row.heightAnchor),
+        ])
+        for book in books {
+            row.addArrangedSubview(makeBookCell(book: book, count: countsByBookId[book.id] ?? 0))
+        }
+        row.addArrangedSubview(makeCreateBookCell())
+        section.addArrangedSubview(booksScroll)
+        return section
+    }
+
+    private func makeCellLabel(text: String, font: UIFont, color: UIColor) -> UILabel {
+        let label = UILabel()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = font
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = color
+        label.text = text
+        label.numberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
+        return label
+    }
+
+    private func makeBookCell(book: BearyDiaryBook, count: Int) -> BearyHit44Button {
+        let button = BearyHit44Button(type: .custom)
+        button.bearyAddPressFeedback()
+        button.tag = books.firstIndex(where: { $0.id == book.id }) ?? 0
+        button.accessibilityLabel = book.name + "，" + String(format: NSLocalizedString("books.count", comment: ""), count)
+        button.accessibilityHint = NSLocalizedString("collections.book_actions_hint", comment: "")
+        button.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: NSLocalizedString("books.rename", comment: "")) { [weak self] _ in
+                guard let self = self else { return false }
+                self.presentEditSheet(book: book)
+                return true
+            },
+            UIAccessibilityCustomAction(name: NSLocalizedString("books.delete", comment: "")) { [weak self] _ in
+                guard let self = self else { return false }
+                self.confirmDelete(book: book)
+                return true
+            },
+            makeCloseAccessibilityAction(),
+        ]
+        let coverView = BearyDiaryBookCoverView()
+        coverView.configure(book: book, accountId: accountId)
+        let spine = UIView()
+        spine.backgroundColor = BearyColors.alpha(BearyColors.ink, BearyTimelineDrawerMetrics.bookSpineAlpha)
+        spine.translatesAutoresizingMaskIntoConstraints = false
+        let spineLine = UIView()
+        spineLine.backgroundColor = BearyColors.alpha(BearyColors.bg, BearyTimelineDrawerMetrics.bookSpineLineAlpha)
+        spineLine.translatesAutoresizingMaskIntoConstraints = false
+        coverView.addSubview(spine)
+        coverView.addSubview(spineLine)
+        NSLayoutConstraint.activate([
+            spine.topAnchor.constraint(equalTo: coverView.topAnchor),
+            spine.bottomAnchor.constraint(equalTo: coverView.bottomAnchor),
+            spine.leadingAnchor.constraint(equalTo: coverView.leadingAnchor),
+            spine.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.bookSpineWidth),
+            spineLine.topAnchor.constraint(equalTo: coverView.topAnchor),
+            spineLine.bottomAnchor.constraint(equalTo: coverView.bottomAnchor),
+            spineLine.leadingAnchor.constraint(equalTo: spine.trailingAnchor),
+            spineLine.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.bookSpineLineWidth),
+        ])
+        let nameLabel = makeCellLabel(text: book.name, font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
+        let countLabel = makeCellLabel(
+            text: String(format: NSLocalizedString("books.count", comment: ""), count),
+            font: BearyDynamicType.captionFont(), color: BearyColors.gray)
+        button.addSubview(coverView)
+        button.addSubview(nameLabel)
+        button.addSubview(countLabel)
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.bookCellWidth),
+            coverView.topAnchor.constraint(equalTo: button.topAnchor),
+            coverView.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            coverView.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            coverView.heightAnchor.constraint(equalTo: coverView.widthAnchor, multiplier: BearyTimelineDrawerMetrics.bookCoverAspectRatio),
+            nameLabel.topAnchor.constraint(equalTo: coverView.bottomAnchor, constant: BearySpace.sm),
+            nameLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            nameLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            countLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: BearySpace.xs),
+            countLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            countLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            countLabel.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+        ])
+        button.addTarget(self, action: #selector(bookCellTapped(_:)), for: .touchUpInside)
+        button.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(bookCellLongPressed(_:))))
+        return button
+    }
+
+    private func makeCreateBookCell() -> BearyHit44Button {
+        let button = BearyHit44Button(type: .custom)
+        button.bearyAddPressFeedback()
+        button.accessibilityLabel = NSLocalizedString("books.create", comment: "")
+        button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
+        let dashed = BearyDrawerDashedCoverView()
+        let plus = UIImageView(image: BearyIconImages.image(named: "icon_plus", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
+        plus.tintColor = BearyColors.gray
+        plus.translatesAutoresizingMaskIntoConstraints = false
+        dashed.addSubview(plus)
+        NSLayoutConstraint.activate([
+            plus.centerXAnchor.constraint(equalTo: dashed.centerXAnchor),
+            plus.centerYAnchor.constraint(equalTo: dashed.centerYAnchor),
+            plus.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
+            plus.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
+        ])
+        let nameLabel = makeCellLabel(text: NSLocalizedString("books.create", comment: ""), font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
+        let countLabel = makeCellLabel(text: "", font: BearyDynamicType.captionFont(), color: BearyColors.gray)
+        button.addSubview(dashed)
+        button.addSubview(nameLabel)
+        button.addSubview(countLabel)
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.bookCellWidth),
+            dashed.topAnchor.constraint(equalTo: button.topAnchor),
+            dashed.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            dashed.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            dashed.heightAnchor.constraint(equalTo: dashed.widthAnchor, multiplier: BearyTimelineDrawerMetrics.bookCoverAspectRatio),
+            nameLabel.topAnchor.constraint(equalTo: dashed.bottomAnchor, constant: BearySpace.sm),
+            nameLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            nameLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            countLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: BearySpace.xs),
+            countLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            countLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            countLabel.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+        ])
+        button.addTarget(self, action: #selector(createBookCellTapped), for: .touchUpInside)
+        return button
+    }
+
+    @objc private func bookCellTapped(_ sender: BearyHit44Button) {
+        guard sender.tag < books.count else { return }
+        onOpenBook?(.book(books[sender.tag]))
+    }
+
+    @objc private func bookCellLongPressed(_ sender: UILongPressGestureRecognizer) {
+        guard sender.state == .began,
+              let button = sender.view as? BearyHit44Button,
+              button.tag < books.count else { return }
+        confirmBookMenu(book: books[button.tag])
+    }
+
+    @objc private func createBookCellTapped() {
+        presentEditSheet(book: nil)
+    }
+
+    private func presentEditSheet(book: BearyDiaryBook?) {
+        // 日记本免费默认本外 1 本、Plus 不限：超额只冻结新建，存量本照常。
+        if book == nil, books.count >= BearyPlusGate.freeDiaryBookLimit,
+           !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
+            BearyPlusGate.presentPlusPage(from: self)
+            return
+        }
+        guard presentedViewController == nil else { return }
+        let sheet = BearyDiaryBookEditViewController(book: book)
+        sheet.onSaved = { [weak self] _ in
+            self?.reloadContent()
+        }
+        BearySystemSheet.present(sheet, from: self)
+    }
+
+    /// 长按本书：重命名／删除／取消（删本只解除归类，不删日记）。
+    private func confirmBookMenu(book: BearyDiaryBook) {
+        BearyConfirmSheet.show(from: self,
+                               title: book.name,
+                               message: nil,
+                               actions: [
+                                BearyConfirmSheet.Action(title: NSLocalizedString("books.rename", comment: ""), style: .default) { [weak self] in
+                                    self?.presentEditSheet(book: book)
+                                },
+                                BearyConfirmSheet.Action(title: NSLocalizedString("books.delete", comment: ""), style: .destructive) { [weak self] in
+                                    self?.confirmDelete(book: book)
+                                },
+                                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+                               ])
+    }
+
+    private func confirmDelete(book: BearyDiaryBook) {
+        BearyConfirmSheet.show(from: self,
+                               title: NSLocalizedString("books.delete_title", comment: ""),
+                               message: NSLocalizedString("books.delete_message", comment: ""),
+                               actions: [
+                                BearyConfirmSheet.Action(title: NSLocalizedString("books.delete", comment: ""), style: .destructive) { [weak self] in
+                                    guard let self = self else { return }
+                                    let accountId = SessionManager.shared.currentUser?.id ?? -1
+                                    guard BearyDiaryBookStore.deleteBook(accountId: accountId, bookId: book.id) else {
+                                        BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+                                        return
+                                    }
+                                    self.reloadContent()
+                                },
+                                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+                               ])
+    }
+
+    // MARK: - 标签竖列单选
+
+    private func makeTagsSection(totalCount: Int) -> UIView {
+        let section = UIStackView()
+        section.axis = .vertical
+        section.spacing = BearySpace.sm
+        section.addArrangedSubview(makeSectionHeader(NSLocalizedString("collections.tags", comment: "")))
+        let stats = BearyTagListViewController.tagStats(accountId: accountId)
+        section.addArrangedSubview(makeTagRow(tag: nil, count: totalCount))
+        for stat in stats {
+            section.addArrangedSubview(makeTagRow(tag: stat.tag, count: stat.count))
+        }
+        if stats.isEmpty {
+            let hint = UILabel()
+            hint.font = BearyDynamicType.captionFont()
+            hint.adjustsFontForContentSizeCategory = true
+            hint.textColor = BearyColors.gray
+            hint.text = NSLocalizedString("collections.tags_empty", comment: "")
+            hint.translatesAutoresizingMaskIntoConstraints = false
+            let hintWrapper = UIView()
+            hintWrapper.translatesAutoresizingMaskIntoConstraints = false
+            hintWrapper.addSubview(hint)
+            NSLayoutConstraint.activate([
+                hint.topAnchor.constraint(equalTo: hintWrapper.topAnchor),
+                hint.bottomAnchor.constraint(equalTo: hintWrapper.bottomAnchor),
+                hint.leadingAnchor.constraint(equalTo: hintWrapper.leadingAnchor, constant: BearyTimelineDrawerMetrics.sideMargin),
+                hint.trailingAnchor.constraint(lessThanOrEqualTo: hintWrapper.trailingAnchor, constant: -BearyTimelineDrawerMetrics.sideMargin),
+            ])
+            section.addArrangedSubview(hintWrapper)
+        }
+        return section
+    }
+
+    /// 标签行：图标＋名＋篇数，选中橙勾（单选；全部行选中即无筛选）。
+    private func makeTagRow(tag: String?, count: Int) -> BearyHit44Button {
+        let button = BearyHit44Button(type: .custom)
+        button.bearyAddPressFeedback()
+        let title = tag ?? NSLocalizedString("books.all", comment: "")
+        let isSelected = selectedTagFilter == tag
+        button.accessibilityLabel = title + "，" + String(format: NSLocalizedString("books.count", comment: ""), count)
+        if isSelected { button.accessibilityTraits.insert(.selected) }
+        button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
+        let icon = UIImageView(image: BearyIconImages.image(named: "icon_tag", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
+        icon.tintColor = isSelected ? BearyColors.orange : BearyColors.iconPrimary
+        icon.isAccessibilityElement = false
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let titleLabel = makeCellLabel(text: title, font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let countLabel = makeCellLabel(
+            text: String(format: NSLocalizedString("books.count", comment: ""), count),
+            font: BearyDynamicType.captionFont(), color: BearyColors.gray)
+        countLabel.textAlignment = .right
+        let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
+        check.tintColor = BearyColors.orange
+        check.isHidden = !isSelected
+        check.isAccessibilityElement = false
+        check.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(icon)
+        button.addSubview(titleLabel)
+        button.addSubview(countLabel)
+        button.addSubview(check)
+        NSLayoutConstraint.activate([
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyTimelineDrawerMetrics.tagRowHeight),
+            icon.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: BearyTimelineDrawerMetrics.sideMargin),
+            icon.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
+            icon.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
+            titleLabel.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: BearySpace.md),
+            titleLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: countLabel.leadingAnchor, constant: -BearySpace.sm),
+            countLabel.trailingAnchor.constraint(equalTo: check.leadingAnchor, constant: -BearySpace.sm),
+            countLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            check.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -BearyTimelineDrawerMetrics.sideMargin),
+            check.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            check.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
+            check.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
+        ])
+        button.addAction(UIAction { [weak self] _ in
+            guard let self = self else { return }
+            // 再点已选标签／点全部即取消筛选。
+            let next: String? = (tag == nil || self.selectedTagFilter == tag) ? nil : tag
+            self.selectedTagFilter = next
+            self.onSelectTagFilter?(next)
+        }, for: .touchUpInside)
+        return button
+    }
+
+    // MARK: - 暗格／收藏／回收站分组卡
+
+    private func makeGroupCard() -> UIView {
+        let card = UIView()
+        card.backgroundColor = BearyColors.surface1
+        card.layer.cornerRadius = BearyCorners.cardLarge
+        card.clipsToBounds = true
+        card.translatesAutoresizingMaskIntoConstraints = false
+        let stack = UIStackView(arrangedSubviews: [
+            makeGroupRow(iconName: "icon_archive", titleKey: "drawer.archived", action: #selector(didTapArchivedRow)),
+            makeGroupSeparator(),
+            makeGroupRow(iconName: "icon_bookmark", titleKey: "drawer.favorites", action: #selector(didTapFavoritesRow)),
+            makeGroupSeparator(),
+            makeGroupRow(iconName: "icon_trash", titleKey: "timeline.drawer.trash", action: #selector(didTapTrashRow)),
+        ])
+        stack.axis = .vertical
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: card.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+        ])
+        let wrapper = UIView()
+        wrapper.translatesAutoresizingMaskIntoConstraints = false
+        wrapper.addSubview(card)
+        NSLayoutConstraint.activate([
+            card.topAnchor.constraint(equalTo: wrapper.topAnchor),
+            card.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor),
+            card.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: BearyTimelineDrawerMetrics.sideMargin),
+            card.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: -BearyTimelineDrawerMetrics.sideMargin),
+        ])
+        return wrapper
+    }
+
+    private func makeGroupSeparator() -> UIView {
+        let line = UIView()
+        line.backgroundColor = BearyColors.line
+        line.translatesAutoresizingMaskIntoConstraints = false
+        line.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.settingsSeparatorHeight).isActive = true
+        return line
+    }
+
+    /// 分组卡行：图标＋名称＋chevron（官方手绘包图标，逐个不撞形）。
+    private func makeGroupRow(iconName: String, titleKey: String, action: Selector) -> BearyHit44Button {
+        let button = BearyHit44Button(type: .custom)
+        button.bearyAddPressFeedback()
+        button.accessibilityLabel = NSLocalizedString(titleKey, comment: "")
+        button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
+        let icon = UIImageView(image: BearyIconImages.image(named: iconName, pointSize: BearyTimelineDrawerMetrics.createPlusSize))
+        icon.tintColor = BearyColors.iconPrimary
+        icon.isAccessibilityElement = false
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let titleLabel = makeCellLabel(text: NSLocalizedString(titleKey, comment: ""), font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
+        let chevron = BearySettingsUI.makeChevron()
+        button.addSubview(icon)
+        button.addSubview(titleLabel)
+        button.addSubview(chevron)
+        NSLayoutConstraint.activate([
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyTimelineDrawerMetrics.rowHeight),
+            icon.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: BearySpace.lg),
+            icon.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
+            icon.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
+            titleLabel.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: BearySpace.md),
+            titleLabel.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -BearySpace.sm),
+            chevron.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -BearySpace.lg),
+            chevron.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+        ])
+        button.addTarget(self, action: action, for: .touchUpInside)
+        return button
     }
 
     /// 内容行：图标＋标题左对齐，整行可点；左 16 与标题对齐。
@@ -257,14 +707,6 @@ final class BearyTimelineDrawerViewController: UIViewController {
         onOpenTrash?()
     }
 
-    @objc private func didTapCollectionsRow() {
-        onOpenCollections?()
-    }
-
-    @objc private func didTapDraftsRow() {
-        onOpenDrafts?()
-    }
-
     @objc private func didTapArchivedRow() {
         onOpenArchived?()
     }
@@ -285,6 +727,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         // 只有从关到开的真过渡才移读屏焦点；交互关闭不够弹回打开态
         // 时焦点本就在抽屉内，不抢。
         let wasOpen = isOpen
+        if wasOpen == false { reloadContent() }
         isOpen = true
         view.isHidden = false
         view.setNeedsLayout()
@@ -312,6 +755,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 交互打开开始（宿主左边缘 pan .began）：记下起播进度、亮出视图。
     func beginInteractiveOpen() {
         guard !isOpen else { return }
+        reloadContent()
         interactiveStartProgress = progress
         view.isHidden = false
         view.setNeedsLayout()
@@ -389,5 +833,31 @@ final class BearyTimelineDrawerViewController: UIViewController {
         default:
             break
         }
+    }
+}
+
+/// 新建日记本格：虚线圆角框（自旧合集页搬入，合集页已删）。
+private final class BearyDrawerDashedCoverView: UIView {
+    private let borderLayer = CAShapeLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = .clear
+        borderLayer.strokeColor = BearyColors.gray.withAlphaComponent(BearyTimelineDrawerMetrics.dashLineAlpha).cgColor
+        borderLayer.fillColor = UIColor.clear.cgColor
+        borderLayer.lineWidth = BearyTimelineDrawerMetrics.dashLineWidth
+        borderLayer.lineDashPattern = BearyTimelineDrawerMetrics.dashPattern
+        layer.addSublayer(borderLayer)
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        borderLayer.frame = bounds
+        borderLayer.path = UIBezierPath(roundedRect: bounds, cornerRadius: BearyCorners.single).cgPath
     }
 }

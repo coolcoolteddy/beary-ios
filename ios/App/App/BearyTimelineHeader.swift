@@ -432,11 +432,45 @@ extension BearyTimelineViewController {
         }
         welcomeBackCard.onDismiss = { [weak self] in self?.hideWelcomeBackCard() }
         welcomeBackCardView = welcomeBackCard
-        let stack = UIStackView(arrangedSubviews: [welcomeBackCard, calendarCard])
+        // 标签筛选条（2026-12-13 v8）：#标签 · 正在筛选＋清除钮，筛选态
+        // 显示并藏日历卡（见 updateTagFilterBar）；微明度底、圆角卡。
+        tagFilterBar.backgroundColor = BearyColors.surface1
+        tagFilterBar.layer.cornerRadius = BearyCorners.single
+        tagFilterBar.clipsToBounds = true
+        tagFilterBar.isHidden = true
+        tagFilterBar.translatesAutoresizingMaskIntoConstraints = false
+        tagFilterLabel.font = BearyDynamicType.smallBodyFont()
+        tagFilterLabel.adjustsFontForContentSizeCategory = true
+        tagFilterLabel.textColor = BearyColors.ink
+        tagFilterLabel.numberOfLines = 1
+        tagFilterLabel.lineBreakMode = .byTruncatingTail
+        tagFilterLabel.translatesAutoresizingMaskIntoConstraints = false
+        tagFilterClearButton.setTitle(NSLocalizedString("common.clear", comment: ""), for: .normal)
+        tagFilterClearButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
+        tagFilterClearButton.titleLabel?.font = BearyDynamicType.smallBodyFont()
+        tagFilterClearButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        tagFilterClearButton.accessibilityLabel = NSLocalizedString("common.clear", comment: "")
+        tagFilterClearButton.translatesAutoresizingMaskIntoConstraints = false
+        tagFilterClearButton.addAction(UIAction { [weak self] _ in
+            self?.setTagFilter(nil)
+        }, for: .touchUpInside)
+        tagFilterBar.addSubview(tagFilterLabel)
+        tagFilterBar.addSubview(tagFilterClearButton)
+        NSLayoutConstraint.activate([
+            tagFilterBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            tagFilterLabel.leadingAnchor.constraint(equalTo: tagFilterBar.leadingAnchor, constant: BearySpace.lg),
+            tagFilterLabel.centerYAnchor.constraint(equalTo: tagFilterBar.centerYAnchor),
+            tagFilterLabel.trailingAnchor.constraint(lessThanOrEqualTo: tagFilterClearButton.leadingAnchor, constant: -BearySpace.sm),
+            tagFilterClearButton.trailingAnchor.constraint(equalTo: tagFilterBar.trailingAnchor, constant: -BearySpace.sm),
+            tagFilterClearButton.centerYAnchor.constraint(equalTo: tagFilterBar.centerYAnchor),
+            tagFilterClearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+        let stack = UIStackView(arrangedSubviews: [welcomeBackCard, tagFilterBar, calendarCard])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = 0
         stack.setCustomSpacing(12, after: welcomeBackCard)
+        stack.setCustomSpacing(12, after: tagFilterBar)
         headerContainer.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: BearySpace.md),

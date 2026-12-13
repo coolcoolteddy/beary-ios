@@ -195,100 +195,41 @@ extension BearyChromeViewController {
         gotoEntryImmediately(entry: entry, source: .tag)
     }
 
-    /// 合集页（标签页同款全屏 nav modal）：根页是合集（日记本＋日常笺），
-    /// 点本在同 nav 内 push 本内日记列表，点标签行 push 标签聚合页、再 push
-    /// 单标签页；本内卡片进详情不记返回锚点（source nil）——列表本身不重拉，
-    /// 关详情后原位不动。
-    func presentCollections() {
-        let page = BearyCollectionsViewController()
+    /// 本内日记页（整理负一屏点日记本进，全屏 nav modal 根页即本内列表；
+    /// 合集／日常笺中间层 2026-12-13 已去掉）。卡片菜单接线与旧合集页
+    /// push 时同款：编辑／删除走时间线同款容器流程，置顶／归档成功后
+    /// 刷新时间线；本内卡片进详情不记返回锚点（source nil）。
+    func presentDiaryBook(filter: BearyDiaryBookFilter) {
+        let page = BearyDiaryBookEntriesViewController(filter: filter)
         let (nav, collectionsEdgeDismiss) = presentFullscreenNav(root: page, from: topmostViewController()) { edgeDismiss, nav in
             edgeDismiss.shouldAllowInteractiveDismiss = { [weak nav] in
                 nav?.viewControllers.count == 1
             }
         }
+        page.onOpenEntry = { [weak self] entry in
+            self?.gotoEntryImmediately(entry: entry)
+        }
+        page.onOpenEntryById = { [weak self] entryId in
+            self?.gotoEntry(entryId: entryId)
+        }
+        page.onEditEntry = { [weak self] entry in
+            self?.presentComposerForEdit(entry: entry)
+        }
+        page.onDeleteEntry = { [weak self, weak page] entry in
+            self?.confirmAndDeleteEntry(entry, listPageRemoval: { page?.removeDeletedEntry(entryId: entry.id ?? "") })
+        }
+        page.onEntriesChanged = { [weak self] in
+            self?.timelineVC?.refreshAfterDetailChange()
+        }
+        page.onRestoreSnapshotToEditor = { [weak self] entry, snapshot in
+            self?.presentComposerForEdit(entry: entry, restoredSnapshot: snapshot)
+        }
+        page.onVaultChanged = { [weak self] updated in
+            self?.timelineVC?.applyVaultChanged(updated)
+            self?.profileVC?.reloadProfile()
+        }
         page.onBack = { [weak nav] in
             nav?.dismiss(animated: BearyMotion.animated(true))
-        }
-        page.onOpenBook = { [weak self, weak nav] filter in
-            guard let self = self, let nav = nav else { return }
-            let entriesPage = BearyDiaryBookEntriesViewController(filter: filter)
-            entriesPage.onOpenEntry = { [weak self] entry in
-                self?.gotoEntryImmediately(entry: entry)
-            }
-            entriesPage.onOpenEntryById = { [weak self] entryId in
-                self?.gotoEntry(entryId: entryId)
-            }
-            // 卡片菜单接线（共用 BearyDiaryMoreMenu 8 行，与时间线／详情一致）：
-            // 编辑／删除走时间线同款容器流程；删除含本页摘行；置顶／归档
-            // 成功后页退出时刷新时间线。
-            entriesPage.onEditEntry = { [weak self] entry in
-                self?.presentComposerForEdit(entry: entry)
-            }
-            entriesPage.onDeleteEntry = { [weak self, weak entriesPage] entry in
-                self?.confirmAndDeleteEntry(entry, listPageRemoval: { entriesPage?.removeDeletedEntry(entryId: entry.id ?? "") })
-            }
-            entriesPage.onEntriesChanged = { [weak self] in
-                self?.timelineVC?.refreshAfterDetailChange()
-            }
-            entriesPage.onRestoreSnapshotToEditor = { [weak self] entry, snapshot in
-                self?.presentComposerForEdit(entry: entry, restoredSnapshot: snapshot)
-            }
-            entriesPage.onVaultChanged = { [weak self] updated in
-                self?.timelineVC?.applyVaultChanged(updated)
-                self?.profileVC?.reloadProfile()
-            }
-            entriesPage.onBack = { [weak nav] in
-                nav?.popViewController(animated: true)
-            }
-            nav.pushViewController(entriesPage, animated: BearyMotion.animated(true))
-        }
-        page.onOpenTagList = { [weak self, weak nav] in
-            guard let self = self, let nav = nav else { return }
-            let listPage = BearyTagListViewController()
-            listPage.onBack = { [weak nav] in
-                nav?.popViewController(animated: true)
-            }
-            listPage.onOpenTag = { [weak self, weak nav] tag in
-                guard let self = self, let nav = nav else { return }
-                let tagPage = BearyTagEntriesViewController(tag: tag)
-                tagPage.onOpenEntry = { [weak self, weak tagPage] entry in
-                    self?.openTagEntry(entry, from: tagPage)
-                }
-                // 卡片菜单接线（共用 BearyDiaryMoreMenu 8 行，与时间线／详情一致）：
-                // 编辑／删除走时间线同款容器流程；删除含本页摘行；置顶／归档
-                // 成功后页退出时刷新时间线。
-                tagPage.onEditEntry = { [weak self] entry in
-                    self?.presentComposerForEdit(entry: entry)
-                }
-                tagPage.onDeleteEntry = { [weak self, weak tagPage] entry in
-                    self?.confirmAndDeleteEntry(entry, listPageRemoval: { tagPage?.removeDeletedEntry(entryId: entry.id ?? "") })
-                }
-                tagPage.onEntriesChanged = { [weak self] in
-                    self?.timelineVC?.refreshAfterDetailChange()
-                }
-                tagPage.onRestoreSnapshotToEditor = { [weak self] entry, snapshot in
-                    self?.presentComposerForEdit(entry: entry, restoredSnapshot: snapshot)
-                }
-                tagPage.onVaultChanged = { [weak self] updated in
-                    self?.timelineVC?.applyVaultChanged(updated)
-                    self?.profileVC?.reloadProfile()
-                }
-                // 标签页内点作者头像：走 SceneDelegate presentUserProfile 漏斗
-                // （本人走 .me，他人走 .user 占位页；不留未接线的裸 push）。
-                tagPage.onOpenUser = { [weak self] userId in
-                    // 游客本地日记：作者 id 为游客桶 −1，无个人页可进，直接忽略。
-                    guard userId > 0 else { return }
-                    self?.presentUserProfile(userId: userId)
-                }
-                tagPage.onRequireLogin = { [weak self] in
-                    self?.presentLoginGate()
-                }
-                tagPage.onBack = { [weak nav] in
-                    nav?.popViewController(animated: true)
-                }
-                nav.pushViewController(tagPage, animated: BearyMotion.animated(true))
-            }
-            nav.pushViewController(listPage, animated: BearyMotion.animated(true))
         }
         self.collectionsEdgeDismiss = collectionsEdgeDismiss
     }

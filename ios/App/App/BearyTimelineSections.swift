@@ -41,6 +41,29 @@ extension BearyTimelineViewController {
     }
 
     func buildSections() -> [DaySection] {
+        // 标签筛选态（2026-12-13 v8）：从本机全量可见日记取带该标签的篇
+        // 按日分组——不只过滤已加载分页（稀有标签会漏旧篇），篇数与抽屉
+        // 标签行同口径（visibleLocalEntries：暗格／上锁不进）。置顶／
+        // 当日面板／写一笔在筛选态不出现，只留日期分区。
+        if let tag = selectedTagFilter {
+            let accountId = SessionManager.shared.currentUser?.id ?? -1
+            let matched = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
+                .filter { ($0.tags ?? []).contains(tag) }
+                .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            var filtered: [DaySection] = []
+            var indexByKey: [String: Int] = [:]
+            for entry in matched {
+                guard let createdMs = entry.createdAt,
+                      let key = cachedDayKey(for: entry, createdMs: createdMs) else { continue }
+                if let existing = indexByKey[key] {
+                    filtered[existing].entries.append(entry)
+                } else {
+                    indexByKey[key] = filtered.count
+                    filtered.append(DaySection(dayKey: key, title: cachedDayTitle(for: key, ms: createdMs, tzName: entry.tzName), entries: [entry]))
+                }
+            }
+            return filtered
+        }
         var sections: [DaySection] = []
         // 置顶区（2026-12-07 Li 定）：置顶篇排在时间线最前面，日历卡下方、
         // 日期分区上方；沿现有分区结构走，不另起布局。无置顶篇时不建分区、
@@ -181,6 +204,16 @@ extension BearyTimelineViewController {
                 }, iconName: "icon_wifi_off", kind: .error)
                 newBackgroundKind = "failed"
             }
+        } else if selectedTagFilter != nil && !hasRows {
+            // 筛选无命中（标签篇被删／改标签后）：明说并给清除入口，
+            // 不出「把日子留在这里」整表空态说谎。
+            tableView.backgroundView = emptyView(
+                title: String(format: NSLocalizedString("drawer.tag_filter_empty_format", comment: ""), selectedTagFilter ?? ""),
+                subtitle: nil,
+                actionTitle: NSLocalizedString("common.clear", comment: ""),
+                action: { [weak self] in self?.setTagFilter(nil) },
+                iconName: "icon_tag")
+            newBackgroundKind = "tag-filter-empty"
         } else if timelineState == .loaded && !hasRows {
             // B-G9: web renderTimeline empty state uses beary-diary, not tray.
             // Q5：时间线空态加“写一篇”按钮（走 onCompose 回调，容器接线打开编辑器；
@@ -264,6 +297,8 @@ extension BearyTimelineViewController {
         // 加载三件套·底部脚部：加载中 3 个跳动圆点、末页“没有更多了”、
         // 分页失败重试；手动“加载更多”按钮已由离底部一屏自动预加载取代。
         let state: BearyLoadMoreFooterView.State = {
+            // 筛选态全量本机篇已一次列完，无分页脚部。
+            if selectedTagFilter != nil { return .hidden }
             if timelineLoadingMore { return .loading }
             if timelinePageFailed && timelineHasMore { return .failed }
             if !timelineHasMore && !timelineEntries.isEmpty { return .end }
