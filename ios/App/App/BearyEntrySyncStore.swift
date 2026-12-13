@@ -450,6 +450,14 @@ enum BearyEntrySyncStore {
                 if resolved[index].localOrigin == nil {
                     resolved[index].localOrigin = old.localOrigin
                 }
+                // 媒体哈希引用保值（140 照片全加载失败止血）：旧盘已是
+                // 本地哈希版、入盘版还带着服务端旧 key（服务端副本可能
+                // 已被历史迁移删掉）时，媒体字段以旧盘为准，不被盖回
+                // 旧 key。入盘版严格更新（真编辑／对端新版）才放行，
+                // 口径见 overlayingLocalHashMedia。本方法是全部日文件
+                // 写盘的收口，一处守住即全覆盖（mergeDayPage 的 LWW
+                // 是第一道，这里是其余写盘路的第二道）。
+                resolved[index] = overlayingLocalHashMedia(resolved[index], local: old)
             }
             // 上锁是纯本地＋同步标记（服务端没有这列）：入盘版 faceLocked 为 nil
             // 即“调用方没带这个标记”，沿用旧盘同篇的值；显式 0/1 才覆盖。
@@ -838,8 +846,105 @@ enum BearyEntrySyncStore {
         return true
     }
 
+    /// 媒体 key 是不是本地内容哈希（sha256 十六进制 64 位，与
+    /// BearyCloudKitSync.isContentHash 同口径；本文件编进单测 target、
+    /// 不引 CloudKit 文件，故在此自带一份，改口径须两处同改）。
+    static func isContentHashMediaKey(_ key: String) -> Bool {
+        guard key.count == 64 else { return false }
+        return key.allSatisfy { $0.isHexDigit }
+    }
+
+    /// 本地哈希媒体叠加（140 照片全加载失败止血）：entry 是服务端回包
+    /// ／拉回版（媒体还引用服务端旧 key，副本可能已被历史迁移删掉），
+    /// local 是本机日文件版（媒体已转本地哈希引用、字节在内容缓存）。
+    /// local 确为哈希版且不比 entry 旧（或带本地独有／只留本机标记）
+    /// 时，把媒体字段整组换成本地版；其余情形原样返回 entry。
+    /// 判定从严，防误伤真编辑：
+    ///   - 图片：两边张数相等、local 至少一张哈希、local 的非哈希 key
+    ///     （内联表情，转换时不改）都在 entry 里、entry 至少一张非哈希
+    ///     key 不在 local 里（即 entry 还停在服务端旧 key）；
+    ///   - 视频／封面：local 是哈希、entry 是服务端 key 或为空；
+    ///   - entry 严格更新（updatedAt 更大）即真新版，不叠（对端改图
+    ///     后由历史迁移再转一轮）；local 带 localOrigin／deviceOnly
+    ///     时本地版权威，不看 updatedAt。
+    /// saveDay 保值、读侧回包叠加（BearyDiaryLock）、.bak 恢复共用。
+    static func overlayingLocalHashMedia(_ entry: Entry, local: Entry) -> Entry {
+        let localAuthoritative = local.isLocalOrigin || local.isDeviceOnly
+        guard localAuthoritative
+                || (local.updatedAt ?? 0) >= (entry.updatedAt ?? 0) else { return entry }
+        var result = entry
+        let localImages = local.images ?? []
+        let entryImages = entry.images ?? []
+        if !localImages.isEmpty,
+           localImages.count == entryImages.count,
+           localImages.contains(where: { isContentHashMediaKey($0) }),
+           localImages.allSatisfy({ isContentHashMediaKey($0) || entryImages.contains($0) }),
+           entryImages.contains(where: { !isContentHashMediaKey($0) && !localImages.contains($0) }) {
+            result.images = local.images
+            result.imgDims = local.imgDims
+            result.liveVideos = local.liveVideos
+        }
+        if let localVideo = local.videoKey, isContentHashMediaKey(localVideo),
+           entry.videoKey.map({ !isContentHashMediaKey($0) }) ?? true {
+            result.videoKey = local.videoKey
+            result.videoUrl = local.videoUrl
+        }
+        if let localPoster = local.videoPosterKey, isContentHashMediaKey(localPoster),
+           entry.videoPosterKey.map({ !isContentHashMediaKey($0) }) ?? true {
+            result.videoPosterKey = local.videoPosterKey
+            result.videoPosterUrl = local.videoPosterUrl
+        }
+        return result
+    }
+
+    /// 媒体恢复路（140 照片全加载失败止血）：历史迁移转好的哈希版
+    /// 条目被旧服务端版盖回后，活盘只剩服务端旧 key，但上一份完整
+    /// 版本（.bak 桶）里可能还留着哈希版——逐日扫 .bak，把哈希媒体
+    /// 恢复回活盘同 id 条目（字节在 Caches/icloud-media 内容缓存，
+    /// 靠哈希引用找回），恢复篇置 localOrigin 并 bump updatedAt，
+    /// 随 iCloud／局域网／WebDAV 同步路把哈希版带出去、不再被旧版
+    /// 盖回。只恢复媒体字段，不动正文等其余字段；活盘版严格更新
+    /// 的篇不恢复（真编辑优先，口径见 overlayingLocalHashMedia）。
+    /// 返回恢复篇数。同步读盘，调用方须在后台队列调，且写盘须与
+    /// 同步轮次串行（迁移扫经 runDiaryDiskWrite 调本函数）。
+    @discardableResult
+    static func recoverHashMediaFromBackup(accountId: Int) -> Int {
+        guard let backup = backupDir(accountId: accountId),
+              let live = accountDir(accountId: accountId) else { return 0 }
+        var restored = 0
+        for dayKey in dayKeys(in: backup) {
+            guard let backupEntries = loadDayFile(dayKey: dayKey, directory: backup),
+                  var liveEntries = loadDayFile(dayKey: dayKey, directory: live) else { continue }
+            var backupById: [String: Entry] = [:]
+            for entry in backupEntries {
+                if let id = entry.id { backupById[id] = entry }
+            }
+            var changed = false
+            for index in liveEntries.indices {
+                guard let id = liveEntries[index].id,
+                      let backupEntry = backupById[id] else { continue }
+                let recovered = overlayingLocalHashMedia(liveEntries[index], local: backupEntry)
+                guard recovered.images != liveEntries[index].images
+                        || recovered.liveVideos != liveEntries[index].liveVideos
+                        || recovered.videoKey != liveEntries[index].videoKey
+                        || recovered.videoPosterKey != liveEntries[index].videoPosterKey
+                else { continue }
+                var entry = recovered
+                entry.localOrigin = true
+                entry.updatedAt = max(Date.nowMs, (liveEntries[index].updatedAt ?? 0) + 1)
+                liveEntries[index] = entry
+                changed = true
+                restored += 1
+            }
+            if changed {
+                _ = saveDay(accountId: accountId, dayKey: dayKey, entries: liveEntries)
+            }
+        }
+        return restored
+    }
+
     /// 第四轮增量 01：分批持久化——把一页已分组的日记按 id 并入落盘日文件
-    /// （服务端为准、同 id 覆盖），只做 additive 合并，绝不删任何旧条目
+    /// （同 id 按 updatedAt 最新者胜，见下 LWW），只做 additive 合并，绝不删任何旧条目
     /// （删帖/失效条目由收尾的 finalizeDay 清理）。任一日写盘失败即返回
     /// false（已并入的日照常保留，下次重跑再对齐）；返回 true 不代表本轮
     /// 已同步（收尾与完整性校验在编排层另做）。
@@ -852,6 +957,16 @@ enum BearyEntrySyncStore {
             for entry in entries {
                 guard let id = entry.id else { continue }
                 if let local = byId[id] {
+                    // LWW（140 照片全加载失败止血）：本地版严格更新时
+                    // 整篇保留本地，不被拉回的旧版盖回——历史迁移转好
+                    // 的哈希版 bump 了 updatedAt，服务端／iCloud／LAN
+                    // 旧副本（服务端旧 key）拉回不得覆盖；本地独有标记
+                    // 也随之保留，等推阶段把新版带出去、拉回同版
+                    // （updatedAt 相等）时才清除。相等／拉回版更新时
+                    // 照旧以拉回版为准。
+                    if (local.updatedAt ?? 0) > (entry.updatedAt ?? 0) {
+                        continue
+                    }
                     preserveConflictSnapshotIfNeeded(accountId: accountId, entryId: id, local: local, server: entry)
                 }
                 // 本页是远端（服务端／iCloud／LAN）拉回的集合：

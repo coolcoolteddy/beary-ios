@@ -328,7 +328,7 @@ final class BearyWebDAVSync: BearySyncTransport {
         }
         let localById: [String: Entry] = {
             var out: [String: Entry] = [:]
-            for entry in BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? [] {
+            for entry in BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? [] {
                 if let id = entry.id { out[id] = entry }
             }
             return out
@@ -395,7 +395,11 @@ final class BearyWebDAVSync: BearySyncTransport {
         entryFiles: [String: BearyWebDAVResource], trashFiles: [String: BearyWebDAVResource],
         completion: @escaping (Result<Void, APIError>) -> Void
     ) {
-        let localAll = BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? []
+        // 推阶段读可读快照不用全量完整性口径（140 止血）：待同步篇
+        // 使总数与标记对不上时 loadAllEntries 恒 nil，推阶段失明、
+        // 本机新版（历史迁移哈希版）推不出去，随后拉回旧版盖回。
+        // 本文件其余读本地处同口径（子集只少推／少删，不误删）。
+        let localAll = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []
         let local = localAll.filter { !$0.isDeviceOnly }
         // 只留本机篇的远端 entries 文件待删：转换时没删掉的（离线等），
         // 同步轮次在这里兜底删，不等用户再开隐私页重试。
@@ -802,7 +806,7 @@ final class BearyWebDAVSync: BearySyncTransport {
         }
         // 待删：远端 trash 文件在上一轮索引里、本机回收站里没有、
         // 本机日记里有（本机恢复的传播）。
-        let localEntryIds = Set((BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? []).compactMap { $0.id })
+        let localEntryIds = Set((BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? []).compactMap { $0.id })
         var toDelete: [String] = []
         for id in trashFiles.keys where box.state.trash[id] != nil {
             // 只留本机条目的远端 trash 文件（转换前推上去的）删掉；
@@ -1034,7 +1038,7 @@ final class BearyWebDAVSync: BearySyncTransport {
                 return
             }
             // 先读本机，再读远端（与 iCloud 同款顺序）。
-            let localEntry = BearyEntrySyncStore.loadAllEntries(accountId: self.accountId)?
+            let localEntry = BearyEntrySyncStore.loadReadableEntries(accountId: self.accountId)?
                 .first(where: { $0.id == id })
             if let localEntry {
                 self.applyUpdate(client: client, entry: localEntry, id: id, content: content, images: images, weather: weather, quoteId: quoteId, title: title, mentionedUserId: mentionedUserId, clearMentioned: clearMentioned, locationName: locationName, locationDistrict: locationDistrict, clearLocationName: clearLocationName, clearLocationDistrict: clearLocationDistrict, locationLatitude: locationLatitude, locationLongitude: locationLongitude, clearLocationCoords: clearLocationCoords, locationCountry: locationCountry, locationRegion: locationRegion, locationCity: locationCity, locationStreet: locationStreet, clearLocationDetail: clearLocationDetail, temperature: temperature, liveVideos: liveVideos, tags: tags, baselineUpdatedAt: baselineUpdatedAt, force: force, silentImageSwap: silentImageSwap, video: video, clearVideo: clearVideo, completion: completion)
