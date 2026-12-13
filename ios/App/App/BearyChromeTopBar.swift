@@ -86,21 +86,30 @@ extension BearyChromeViewController {
     }
 
     func buildChrome() {
-        // ---- 顶栏：整宽玻璃，logo 行 60pt 贴安全区下方（首页切换行已随广场页删除，
-        // 玻璃总高 = 安全区顶 + 60）。
-        // 顶栏玻璃 tint：网页 .nav 底色 bg 52%，与下方白色内容同色系（浅色为白玻璃）；
-        // 只改本调用的参数；底栏已改系统分段器，无玻璃调用；不加边框与阴影（网页 .nav 亦无，见 parity_values §7）。
+        // ---- 顶栏：整宽实色，logo 行 60pt 贴安全区下方（首页切换行已随广场页删除，
+        // 顶栏总高 = 安全区顶 + 60）。
+        // 首页顶栏同色（Li 2026-12-13 定）：底色与时间线页面同一 bg 实色
+        // （浅色纯白／深色 #0B0B0D），不再走玻璃材质（bg 52% tint 的玻璃
+        // 显灰、与页面颜色不一样）；下方阴影保留（hairline 档，见下）。
+        // 容器仍用 effectView 只为不改 topGlass 类型与显隐／位移路径，
+        // effect 置 nil 后无 backdrop 合成，颜色只由 contentView 实色决定。
         let top = BearyGlass.effectView(tint: BearyGlass.neutralTint)
+        top.effect = nil
+        top.contentView.backgroundColor = BearyColors.bg
         top.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(top)
         topGlass = top
         top.alpha = 0
         top.isUserInteractionEnabled = false
         // 22(b) Plan A：顶栏高恒为安全区顶 + 60（viewDidLayoutSubviews 按真实安全区纠正），
-        // 显隐不再塌高（收起只上移 + 淡出，见 setHeaderVisible）；内容栈在玻璃内，裁剪防溢出。
-        // 顶边推出屏外 topGlassTopOvershoot：玻璃顶边自带高光落在屏幕顶边即白线，
-        // 推出的量由高度同步补回，底边仍为安全区顶 + 60、内容栈锚底边不动。
-        top.clipsToBounds = true
+        // 显隐不再塌高（收起只上移 + 淡出，见 setHeaderVisible）。
+        // 顶边推出屏外 topGlassTopOvershoot：推出的量由高度同步补回，
+        // 底边仍为安全区顶 + 60、内容栈锚底边不动。
+        // 阴影保留（Li 2026-12-13 定）：hairline 档投在顶栏下方，
+        // clipsToBounds 须关（开着会把 bounds 外的阴影裁掉）；内容栈锚在
+        // 安全区内 60 高、不溢出，按压反馈为缩小，无裁剪需求。
+        top.clipsToBounds = false
+        BearyShadow.applyHairline(to: top.layer)
         let topHeight = top.heightAnchor.constraint(equalToConstant: 60)
         topHeightConstraint = topHeight
         let topTop = top.topAnchor.constraint(equalTo: view.topAnchor, constant: -topGlassTopOvershoot)
