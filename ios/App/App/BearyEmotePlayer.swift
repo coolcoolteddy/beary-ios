@@ -625,6 +625,8 @@ public final class BearyEmoteView: UIView {
     private func attachCachedEmote(_ cached: CachedEmote) {
         fallbackImageView?.removeFromSuperview()
         fallbackImageView = nil
+        animationView?.removeFromSuperview()
+        animationView = nil
         currentEmote = cached
         attachedDark = self.isDark
         let view = LottieAnimationView(animation: cached.animation)
@@ -680,6 +682,11 @@ public final class BearyEmoteView: UIView {
 
     /// PNG 占位：未命中缓存时的即时静态内容，也是解析失败后的最终回退。
     private func showFallback(dark: Bool) {
+        // 互斥：挂静态回退前摘掉旧回退/动态层，防两层叠显。
+        fallbackImageView?.removeFromSuperview()
+        fallbackImageView = nil
+        animationView?.removeFromSuperview()
+        animationView = nil
         let imageView = UIImageView()
         imageView.contentMode = .scaleAspectFit
         imageView.backgroundColor = .clear
@@ -1160,6 +1167,9 @@ final class BearyInlineMoodOverlay {
             updateLabel()
             return
         }
+        if let textView = textView {
+            BearyInlineAttachmentHider.hideStaticImages(in: textView, attribute: BearyText.inlineMoodKeyAttribute)
+        }
         guard let textView = textView, let attributed = textView.attributedText,
               attributed.length > 0, textView.bounds.width > 0 else {
             clear()
@@ -1220,6 +1230,9 @@ final class BearyInlineMoodOverlay {
     /// 与 BearyInlineGIFOverlay 的 label 版同口径；折叠行外、截断掉
     /// 的表情不贴。签名（文本/宽/行数/深浅）未变直接返回。
     private func updateLabel() {
+        if let label = label {
+            BearyInlineAttachmentHider.hideStaticImages(in: label, attribute: BearyText.inlineMoodKeyAttribute)
+        }
         guard let label = label, let attributed = label.attributedText,
               attributed.length > 0, label.bounds.width > 0 else {
             clear()

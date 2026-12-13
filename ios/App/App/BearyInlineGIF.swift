@@ -522,6 +522,74 @@ final class BearySharedGIFDecodeCache: NSObject {
 /// 失败重试（第 25 轮 68）：加载失败的 key 记入 failedKeys；下次 update
 /// （即使布局签名不变）、回前台（网络常在此时恢复）与 retryFailedGIFs()
 /// 都会重载；失败时不写缓存，加载器下次仍会重新请求网络。
+
+/// 静态附件图隐藏（2026-12-13 Li 报表情静态动态叠显）：内联表情附件本身
+/// 画静态图（心情 PNG／GIF 首帧／占位），覆盖层再贴动态层；动态层透明
+/// 像素与非方形留边会透出底下静态图，看着两份叠在一起。覆盖层接管的
+/// 文本把附件 image 换透明图（bounds 不变、布局不动），只剩动态层一
+/// 份；无覆盖层的纯文本面不走这里，静态图照常显示。
+enum BearyInlineAttachmentHider {
+    private static var transparentCache: [Int: UIImage] = [:]
+
+    private static func transparentImage(side: CGFloat) -> UIImage? {
+        let key = Int((side * 100).rounded())
+        if let cached = transparentCache[key] { return cached }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: CGSize(width: max(1, side), height: max(1, side)), format: format).image { _ in }
+        transparentCache[key] = image
+        return image
+    }
+
+    /// 文本里带指定记号属性的附件 image 全换透明；无可换（已透明／无
+    /// 附件）返回 nil，调用方不重设文本。附件对象逐个复制，不改原文本
+    /// 共享的附件实例。
+    static func hidingStaticImages(in attributed: NSAttributedString, attribute: NSAttributedString.Key) -> NSAttributedString? {
+        var replacements: [(NSRange, NSTextAttachment)] = []
+        attributed.enumerateAttributes(in: NSRange(location: 0, length: attributed.length), options: []) { attrs, range, _ in
+            guard attrs[attribute] != nil,
+                  let attachment = attrs[.attachment] as? NSTextAttachment,
+                  let image = attachment.image else { return }
+            let side = max(attachment.bounds.width, attachment.bounds.height)
+            guard let transparent = transparentImage(side: side), image !== transparent else { return }
+            let copy = NSTextAttachment()
+            copy.image = transparent
+            copy.bounds = attachment.bounds
+            copy.accessibilityLabel = attachment.accessibilityLabel
+            replacements.append((range, copy))
+        }
+        guard !replacements.isEmpty else { return nil }
+        let result = NSMutableAttributedString(attributedString: attributed)
+        for (range, attachment) in replacements {
+            result.addAttribute(.attachment, value: attachment, range: range)
+        }
+        return result
+    }
+
+    /// UITextView 版：换附件图时保光标选区与 typingAttributes，只动
+    /// 附件 image、不动字符，落库记号（属性）原样保留。
+    static func hideStaticImages(in textView: UITextView, attribute: NSAttributedString.Key) {
+        // 输入法组字中不换文本，防 markedText 被清；组字结束后的
+        // 下一次 update 会补上。
+        guard textView.markedTextRange == nil,
+              let attributed = textView.attributedText,
+              let hidden = hidingStaticImages(in: attributed, attribute: attribute) else { return }
+        let selected = textView.selectedRange
+        let typing = textView.typingAttributes
+        textView.attributedText = hidden
+        textView.selectedRange = selected
+        textView.typingAttributes = typing
+    }
+
+    /// UILabel 版：显示副本换透明附件，原模型文本不受影响。
+    static func hideStaticImages(in label: UILabel, attribute: NSAttributedString.Key) {
+        guard let attributed = label.attributedText,
+              let hidden = hidingStaticImages(in: attributed, attribute: attribute) else { return }
+        label.attributedText = hidden
+    }
+}
+
 final class BearyInlineGIFOverlay: NSObject {
 
     private weak var label: UILabel?
@@ -574,7 +642,7 @@ final class BearyInlineGIFOverlay: NSObject {
     private func refreshViewImages() {
         for (id, view) in views {
             let rand = id.components(separatedBy: "#").first ?? ""
-            view.image = effectiveImage(for: rand)
+            applyOverlayImage(to: view, rand: rand)
         }
         rearmLoopStops()
         if textView != nil { updateVisibility() }
@@ -660,6 +728,19 @@ final class BearyInlineGIFOverlay: NSObject {
         return animatedImages[rand] ?? firstFrames[rand]
     }
 
+    /// 覆盖视图贴图：有图透底显示动态层；没图（未加载/失败）露
+    /// surface2 圆角占位，与旧附件占位同观感，不留空白格。
+    private func applyOverlayImage(to view: UIImageView, rand: String) {
+        view.image = effectiveImage(for: rand)
+        if view.image == nil {
+            view.backgroundColor = BearyColors.surface2
+            view.layer.cornerRadius = view.frame.width * 0.2
+        } else {
+            view.backgroundColor = .clear
+            view.layer.cornerRadius = 0
+        }
+    }
+
     func setVisible(_ visible: Bool) {
         guard self.visible != visible else { return }
         self.visible = visible
@@ -677,6 +758,9 @@ final class BearyInlineGIFOverlay: NSObject {
         if let textView = textView {
             updateTextView(textView)
             return
+        }
+        if let label = label {
+            BearyInlineAttachmentHider.hideStaticImages(in: label, attribute: BearyText.inlineGifKeyAttribute)
         }
         guard let label = label, let attributed = label.attributedText, attributed.length > 0,
               label.bounds.width > 0 else {
@@ -707,7 +791,7 @@ final class BearyInlineGIFOverlay: NSObject {
             view.clipsToBounds = true
             view.isUserInteractionEnabled = true
             view.frame = rect
-            view.image = effectiveImage(for: rand)
+            applyOverlayImage(to: view, rand: rand)
             let press = UILongPressGestureRecognizer(target: self, action: #selector(overlayLongPressed(_:)))
             press.minimumPressDuration = 0.5
             view.addGestureRecognizer(press)
@@ -727,6 +811,7 @@ final class BearyInlineGIFOverlay: NSObject {
     /// 不用重算位置）；打字只动附件位置时签名变化即重算；签名不变时
     /// 只重试失败的 GIF。末尾按可见区刷每张图的播／停。
     private func updateTextView(_ textView: UITextView) {
+        BearyInlineAttachmentHider.hideStaticImages(in: textView, attribute: BearyText.inlineGifKeyAttribute)
         guard let attributed = textView.attributedText, attributed.length > 0,
               textView.bounds.width > 0 else {
             clear()
@@ -758,7 +843,7 @@ final class BearyInlineGIFOverlay: NSObject {
             // 不挂长按／点按手势，不设读屏入口（读屏走 textView 自身）。
             view.isUserInteractionEnabled = false
             view.frame = rect
-            view.image = effectiveImage(for: rand)
+            applyOverlayImage(to: view, rand: rand)
             textView.addSubview(view)
             views[id] = view
             loadGIF(randKey: rand)
@@ -951,7 +1036,7 @@ final class BearyInlineGIFOverlay: NSObject {
                     for (id, view) in self.views {
                         let rand = id.components(separatedBy: "#").first ?? ""
                         guard rand == randKey else { continue }
-                        view.image = self.effectiveImage(for: rand)
+                        self.applyOverlayImage(to: view, rand: rand)
                     }
                     self.rearmLoopStops()
                     // textView 宿主：刚到站的图先按 effectiveImage 贴上，滚出屏
