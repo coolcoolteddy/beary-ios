@@ -283,7 +283,7 @@ enum BearySettingsUI {
     }
 
     /// 行图标容器（主页 makeRowIcon 原样收口：36 圆角 single、bg 底、内 18 灰图标）。
-    static func makeRowIcon(_ iconName: String) -> UIView {
+    static func makeRowIcon(_ iconName: String, onIconImageView: ((UIImageView) -> Void)? = nil) -> UIView {
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
         container.backgroundColor = BearyColors.bg
@@ -295,6 +295,7 @@ enum BearySettingsUI {
         imageViewValue.tintColor = BearyColors.gray
         imageViewValue.contentMode = .scaleAspectFit
         container.addSubview(imageViewValue)
+        onIconImageView?(imageViewValue)
         NSLayoutConstraint.activate([
             container.widthAnchor.constraint(equalToConstant: 36),
             container.heightAnchor.constraint(equalToConstant: 36),
@@ -357,7 +358,7 @@ enum BearySettingsUI {
     /// 两套现行差异以参数保留、不改视觉：主页 detailLabel 由调用方持有刷新、
     /// spacer 只在箭头前、标签走 makeLabel 的 byCharWrapping；子页 detail 为
     /// 字符串、spacer 在 detail 前、标签默认断行（传 .byTruncatingTail）。
-    static func makeNavContent(title: String, detailLabel: UILabel? = nil, iconName: String? = nil, showChevron: Bool = true, spacerBeforeDetail: Bool = false, lineBreakMode: NSLineBreakMode = .byCharWrapping) -> UIStackView {
+    static func makeNavContent(title: String, detailLabel: UILabel? = nil, iconName: String? = nil, showChevron: Bool = true, spacerBeforeDetail: Bool = false, lineBreakMode: NSLineBreakMode = .byCharWrapping, onIconImageView: ((UIImageView) -> Void)? = nil) -> UIStackView {
         let titleLabel = makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink)
         titleLabel.text = title
         titleLabel.numberOfLines = 0
@@ -369,7 +370,7 @@ enum BearySettingsUI {
         }
         var parts: [UIView] = []
         if let iconName = iconName {
-            parts.append(makeRowIcon(iconName))
+            parts.append(makeRowIcon(iconName, onIconImageView: onIconImageView))
         }
         parts.append(titleLabel)
         if spacerBeforeDetail {

@@ -63,11 +63,14 @@ extension BearySettingsViewController {
     /// 放在通用之后；主题子页恢复，图片排版行由通用组搬来）。
     func buildPersonalizeSection() {
         // 主题行：点进主题子页（跟随系统／浅色／深色三档）。
-        // 图标用官方包的 theme_auto（半明半暗圆＝跟随系统，删除前旧实现同款）。
+        // 图标随档位切（跟随系统 theme_auto 半明半暗圆／浅色 sun／深色 moon），
+        // 子页返回时与行尾文案一起刷新（refreshPersonalizeRowDetails）。
         let themeDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         themeDetail.text = themeRowDetailText()
         themeDetailLabel = themeDetail
-        let themeContent = makeRow(title: NSLocalizedString("settings.theme.title", comment: ""), detailLabel: themeDetail, iconName: "icon_theme_auto", showChevron: true)
+        let themeContent = makeRow(title: NSLocalizedString("settings.theme.title", comment: ""), detailLabel: themeDetail, iconName: themeRowIconName(), showChevron: true, onIconImageView: { [weak self] iconView in
+            self?.themeRowIconView = iconView
+        })
         let themeButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.theme.title", comment: ""), accessibilityValue: themeDetail.text, target: self, action: #selector(openThemeSettingsPage))
         themeRowButton = themeButton
         // 图片排版行：点开选横列／九宫格／轮播（2026-12-07 Li 定全局生效，多图日记
@@ -84,6 +87,15 @@ extension BearySettingsViewController {
         ]
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.personalize.title", comment: ""), rows: rows)
         personalizeWrap.addArrangedSubview(group.card)
+    }
+
+    /// 主题行图标名（随档位：跟随系统 theme_auto／浅色 sun／深色 moon）。
+    func themeRowIconName() -> String {
+        switch BearyTheme.mode {
+        case "light": return "icon_sun"
+        case "dark": return "icon_moon"
+        default: return "icon_theme_auto"
+        }
     }
 
     /// 主题行尾文案（与主题子页选项同词：跟随系统／浅色模式／深色模式）。
@@ -113,6 +125,7 @@ extension BearySettingsViewController {
     /// 子页返回后刷新个性化卡行尾文案（主题在子页里改，回来即跟上；图片排版同）。
     func refreshPersonalizeRowDetails() {
         themeDetailLabel?.text = themeRowDetailText()
+        themeRowIconView?.image = BearyIconImages.image(named: themeRowIconName(), pointSize: 18)
         imageLayoutDetailLabel?.text = imageLayoutRowDetailText()
         themeRowButton?.accessibilityValue = themeDetailLabel?.text
         imageLayoutRowButton?.accessibilityValue = imageLayoutDetailLabel?.text

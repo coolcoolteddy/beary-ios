@@ -9,7 +9,8 @@ import UIKit
 // 恢复语义（与截图注文一致）：点按钮不直接写库，只把快照文字载入编辑器、
 // 手动保存才落盘；保存时服务端 PUT 先把恢复前版本存为快照（既有口径），
 // 故恢复前备份有兜底、不调 POST restore（它会直接写库，等于自动保存）。
-// 星标能力保留：右上角星形钮，点亮橙色＝已加星标，沿用原 star 接口。
+// 星标能力保留：右上角星形钮，已星标实心金星、未星标空心灰星
+// （与收藏实心金／空心墨同口径，图标表状态），沿用原 star 接口。
 
 final class BearySnapshotPreviewViewController: UIViewController, BearySystemSheetSizing {
     var onStarChanged: ((Int, Bool) -> Void)?
@@ -59,7 +60,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         view.addSubview(titleLabel)
 
         starButton.translatesAutoresizingMaskIntoConstraints = false
-        starButton.setImage(BearyIconImages.image(named: "icon_star", pointSize: 20), for: .normal)
+        starButton.setImage(BearyIconImages.image(named: snapshot.isStarred ? "icon_star_fill" : "icon_star", pointSize: 20), for: .normal)
         starButton.addTarget(self, action: #selector(starTapped), for: .touchUpInside)
         starButton.bearyAddPressFeedback()
         refreshStarButton()
@@ -207,6 +208,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
     }
 
     private func refreshStarButton() {
+        starButton.setImage(BearyIconImages.image(named: snapshot.isStarred ? "icon_star_fill" : "icon_star", pointSize: 20), for: .normal)
         starButton.tintColor = snapshot.isStarred ? BearyColors.bookmarkGold : BearyColors.gray
         // 动词标签＋selected trait：听得出点按是加还是取消。
         starButton.accessibilityLabel = NSLocalizedString(

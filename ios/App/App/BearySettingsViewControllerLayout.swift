@@ -16,8 +16,8 @@ extension BearySettingsViewController {
     // 第十轮审计文案 a：可点行删「查看」二字——行标题＋行尾箭头已表达可进入。
     // detailLabel 传 nil 时不占位；showChevron 时行尾补官方右箭头（与 Plus
     // 入口行同款：spacer 吸剩余宽度、箭头顶到行尾）。
-    func makeRow(title: String, detailLabel: UILabel? = nil, iconName: String? = nil, showChevron: Bool = false) -> UIStackView {
-        BearySettingsUI.makeNavContent(title: title, detailLabel: detailLabel, iconName: iconName, showChevron: showChevron)
+    func makeRow(title: String, detailLabel: UILabel? = nil, iconName: String? = nil, showChevron: Bool = false, onIconImageView: ((UIImageView) -> Void)? = nil) -> UIStackView {
+        BearySettingsUI.makeNavContent(title: title, detailLabel: detailLabel, iconName: iconName, showChevron: showChevron, onIconImageView: onIconImageView)
     }
 
     func makeCardView() -> UIView {

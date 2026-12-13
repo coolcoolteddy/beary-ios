@@ -183,6 +183,9 @@ final class BearySettingsViewController: UIViewController {
     var plusEntryRowButton: UIButton?
     /// 个性化卡行尾文案（主题子页返回后 viewWillAppear 刷新，见 refreshPersonalizeRowDetails）。
     var themeDetailLabel: UILabel?
+    /// 主题行图标（随档位切：跟随系统 theme_auto／浅色 sun／深色 moon，
+    /// 子页返回时与行尾文案一起刷新，见 refreshPersonalizeRowDetails）。
+    var themeRowIconView: UIImageView?
     /// 个性化卡行尾文案（图片排版，选完当场刷新，见 imageLayoutRowTapped）。
     var imageLayoutDetailLabel: UILabel?
 
