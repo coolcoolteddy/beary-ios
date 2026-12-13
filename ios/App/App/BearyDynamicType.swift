@@ -500,15 +500,27 @@ extension BearyDynamicType {
     }
 
     /// 语义：Plus paywall 大标题（2026-12-11 截图版：“开通 👑Plus，
-    /// 日记写得更尽兴。”两行左对齐）。定版值：30 bold，scaled
+    /// 日记写得更尽兴。”两行左对齐）。定版值：34 bold，scaled（2026-12-13 按 Li 截图一比一量测）
     /// （.largeTitle 曲线；超大字号档下标题换行，不撑破）。
     static func plusPaywallTitleFont() -> UIFont {
-        scaledFont(for: UIFont.boldSystemFont(ofSize: 30), textStyle: .largeTitle)
+        scaledFont(for: UIFont.boldSystemFont(ofSize: 34), textStyle: .largeTitle)
     }
 
-    /// 语义：套餐卡主价（¥12 / ¥48 / ¥148）。定版值：22 bold，scaled。
+    /// 语义：套餐卡主价（¥6 / ¥25 / ¥68）。定版值：36 bold，scaled（2026-12-13 按 Li 截图一比一量测）。
     static func plusPlanPriceFont() -> UIFont {
-        scaledFont(for: UIFont.systemFont(ofSize: 22, weight: .bold))
+        scaledFont(for: UIFont.systemFont(ofSize: 36, weight: .bold))
+    }
+
+    /// 语义：Plus 价格卡题（皇冠＋Beary Plus）。定版值：20 bold，scaled
+    /// （2026-12-13 按 Li 截图一比一量测）。
+    static func plusCardTitleFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 20, weight: .bold))
+    }
+
+    /// 语义：Plus 页「把这一年，好好留下来。」衬线行。定版值：17 衬线，scaled
+    /// （2026-12-13 按 Li 截图一比一量测）。
+    static func plusKeepLineFont() -> UIFont {
+        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 17)))
     }
 
     /// 语义：Plus 页小字说明（套餐副行、卡下说明、展开卡说明）。定版值：11 regular，scaled。

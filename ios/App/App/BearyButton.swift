@@ -551,12 +551,12 @@ final class BearyPillSegmentedControl: UIView {
 
     private var segmentButtons: [UIButton] = []
 
-    init(titles: [String], selectedIndex: Int) {
+    init(titles: [String], selectedIndex: Int, height: CGFloat = 52, cornerRadius: CGFloat = BearyCorners.single, selectedCornerRadius: CGFloat? = nil) {
         self.selectedIndex = selectedIndex
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         backgroundColor = BearyColors.surface1
-        layer.cornerRadius = BearyCorners.single
+        layer.cornerRadius = cornerRadius
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .horizontal
@@ -569,8 +569,8 @@ final class BearyPillSegmentedControl: UIView {
             button.setTitle(title, for: .normal)
             button.titleLabel?.font = BearyDynamicType.smallSemiboldFont()
             button.titleLabel?.adjustsFontForContentSizeCategory = true
-            // polish-p3-13: concentric r = R - inset (12 - 4).
-            button.layer.cornerRadius = BearyCorners.single - BearySpace.xs
+            // polish-p3-13: concentric r = R - inset (12 - 4)；截图款由调用方传选中圆角。
+            button.layer.cornerRadius = selectedCornerRadius ?? (BearyCorners.single - BearySpace.xs)
             button.tag = index
             button.addTarget(self, action: #selector(segmentTapped(_:)), for: .touchUpInside)
             button.bearyAddPressFeedback()
@@ -579,7 +579,7 @@ final class BearyPillSegmentedControl: UIView {
         }
         addSubview(stack)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 52),
+            heightAnchor.constraint(equalToConstant: height),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.xs),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.xs),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.xs),
