@@ -764,7 +764,7 @@ final class BearyEmotePickerSheetCell: UICollectionViewCell {
 /// ＋下方小圆点；点按切到对应页；条常驻底部，网格在条下滚动，末行由底
 /// contentInset 顶到条上方。项少放得下时按可用宽均分，放不下时每项 60pt
 /// 横向可滑。
-final class BearyEmoteCapsuleBarView: UIView {
+final class BearyEmoteCapsuleBarView: UIView, UIGestureRecognizerDelegate {
 
     /// 胶囊高 64；圆角取高一半（height/2，不写字面量）；底距安全区 12。
     static let capsuleHeight: CGFloat = 64
@@ -808,6 +808,14 @@ final class BearyEmoteCapsuleBarView: UIView {
     /// 初始选中项待滚动：configure 在 viewDidLoad 里调，那时条还没布局、
     /// 滚不到位；首次布局完成后再把选中项滚进视野。
     private var pendingScrollToSelected = false
+    /// 自带横向 pan（2026-12-13 二次真机报仍不能滑）：scrollView 自身 pan
+    /// 在系统 sheet 里被 sheet 下滑 pan 抢占、起不来（#3383 只补 contentSize
+    /// 没治手势），改由本条自己的 pan 直接驱动 contentOffset，scrollView
+    /// 只作容器（isScrollEnabled=false，程序化偏移照常）。纵向拖不接
+    /// （shouldBegin 只认横向占主导），sheet 下滑关闭不受影响。
+    private let barPan = UIPanGestureRecognizer()
+    private var panStartOffsetX: CGFloat = 0
+    private var lastPanEndTime: TimeInterval = 0
     /// 放得下时均分、放不下时横滑的分界项宽（与旧 pill 项同宽）。
     private static let minItemWidth: CGFloat = 60
 
@@ -826,6 +834,9 @@ final class BearyEmoteCapsuleBarView: UIView {
         itemScrollView.delaysContentTouches = false
         itemScrollView.canCancelContentTouches = true
         itemScrollView.isDirectionalLockEnabled = true
+        // 横滑由 barPan 驱动（见 barPan 注释），scrollView 自身 pan 关掉，
+        // 防两套手势双重驱动偏移。
+        itemScrollView.isScrollEnabled = false
         itemScrollView.contentInsetAdjustmentBehavior = .never
         // 滚动区扩到胶囊全宽，左右视觉边距改走 contentInset：整条胶囊
         // 都能起手横滑，不再只有中间一段（边距区起手原先落到胶囊本体上）。
@@ -851,10 +862,68 @@ final class BearyEmoteCapsuleBarView: UIView {
         let stackWidth = stackView.widthAnchor.constraint(equalToConstant: 0)
         stackWidth.isActive = true
         stackWidthConstraint = stackWidth
+        barPan.addTarget(self, action: #selector(handleBarPan(_:)))
+        barPan.delegate = self
+        barPan.cancelsTouchesInView = true
+        addGestureRecognizer(barPan)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        // 祖先（sheet 容器）的 pan 等本条横向 pan 失败再识别：横拖归底栏，
+        // 纵向拖 barPan 在 shouldBegin 自行失败、sheet 下滑照常。
+        var ancestor = superview
+        while let view = ancestor {
+            for recognizer in view.gestureRecognizers ?? [] where recognizer is UIPanGestureRecognizer {
+                recognizer.require(toFail: barPan)
+            }
+            ancestor = view.superview
+        }
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === barPan else { return true }
+        let velocity = barPan.velocity(in: self)
+        let translation = barPan.translation(in: self)
+        return abs(velocity.x) > abs(velocity.y) || abs(translation.x) > abs(translation.y)
+    }
+
+    /// 横向 pan 直接驱动 contentOffset：1:1 跟手、两端钳住；松手按速度
+    /// 投影一小段惯性落位。拖过后短时间内抑制按钮点按，防松手误触切页。
+    @objc private func handleBarPan(_ gesture: UIPanGestureRecognizer) {
+        let minOffset = -itemScrollView.contentInset.left
+        let maxOffset = max(minOffset,
+                            itemScrollView.contentSize.width + itemScrollView.contentInset.right - itemScrollView.bounds.width)
+        switch gesture.state {
+        case .began:
+            panStartOffsetX = itemScrollView.contentOffset.x
+        case .changed:
+            let target = min(max(panStartOffsetX - gesture.translation(in: self).x, minOffset), maxOffset)
+            itemScrollView.contentOffset = CGPoint(x: target, y: 0)
+        case .ended, .cancelled:
+            lastPanEndTime = CACurrentMediaTime()
+            let projected = itemScrollView.contentOffset.x - gesture.velocity(in: self).x * 0.12
+            let target = min(max(projected, minOffset), maxOffset)
+            itemScrollView.setContentOffset(CGPoint(x: target, y: 0), animated: true)
+        default:
+            break
+        }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // sheet pan 可能晚于 didMoveToWindow 才挂上，布局时再补一次
+        // require（重复 require 无害），保证横拖不被 sheet 抢。
+        if window != nil {
+            var ancestor = superview
+            while let view = ancestor {
+                for recognizer in view.gestureRecognizers ?? [] where recognizer is UIPanGestureRecognizer {
+                    recognizer.require(toFail: barPan)
+                }
+                ancestor = view.superview
+            }
+        }
         // 放得下时均分（项少时与旧 fillEqually 同款外观），放不下时每项 60pt 横滑。
         // 可用宽扣掉左右 contentInset（视觉边距），与滚动区扩全宽前同口径。
         let available = itemScrollView.bounds.width - itemScrollView.contentInset.left - itemScrollView.contentInset.right
@@ -977,8 +1046,24 @@ final class BearyEmoteCapsuleBarView: UIView {
             return
         }
         itemScrollView.layoutIfNeeded()
-        let frame = itemButtons[selectedIndex].frame
-        itemScrollView.scrollRectToVisible(frame.insetBy(dx: -8, dy: 0), animated: animated)
+        // isScrollEnabled=false 时 scrollRectToVisible 不保证动，手动算偏移：
+        // 选中项已全可见不动，否则钳进可见区。
+        let frame = itemButtons[selectedIndex].frame.insetBy(dx: -8, dy: 0)
+        let visibleMin = itemScrollView.contentOffset.x + itemScrollView.contentInset.left
+        let visibleMax = itemScrollView.contentOffset.x + itemScrollView.bounds.width - itemScrollView.contentInset.right
+        var target = itemScrollView.contentOffset.x
+        if frame.minX < visibleMin {
+            target = frame.minX - itemScrollView.contentInset.left
+        } else if frame.maxX > visibleMax {
+            target = frame.maxX - itemScrollView.bounds.width + itemScrollView.contentInset.right
+        }
+        let minOffset = -itemScrollView.contentInset.left
+        let maxOffset = max(minOffset,
+                            itemScrollView.contentSize.width + itemScrollView.contentInset.right - itemScrollView.bounds.width)
+        target = min(max(target, minOffset), maxOffset)
+        if target != itemScrollView.contentOffset.x {
+            itemScrollView.setContentOffset(CGPoint(x: target, y: 0), animated: animated)
+        }
     }
 
     /// 选中态：选中图标上抬（只动 transform）＋下方小圆点显现（只动 opacity）；
@@ -1003,6 +1088,8 @@ final class BearyEmoteCapsuleBarView: UIView {
     }
 
     @objc private func itemTapped(_ sender: UIButton) {
+        // 横拖松手后紧跟的 touchUpInside 不算点选，防滑完误触切页。
+        if CACurrentMediaTime() - lastPanEndTime < 0.3 { return }
         onSelect?(sender.tag)
     }
 }
