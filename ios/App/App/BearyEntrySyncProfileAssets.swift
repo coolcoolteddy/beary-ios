@@ -18,11 +18,13 @@ extension BearyEntrySync {
             abandonProfileAssetsLeg(accountId: accountId)
             return
         }
-        // 游客头像／表情并入账号桶（账号无记录时）：在交换前做，
-        // 本轮即把并入的记录带给对端，不等下一轮。
+        // 游客头像／表情并入账号桶（账号无记录时）、游客评论按
+        // uuid 并集并入：在交换前做，本轮即把并入的记录带给
+        // 对端，不等下一轮。外发集滤掉只留本机篇评论（syncSet）。
         _ = BearyProfileAssetsStore.adoptGuestAvatarIfNeeded(accountId: accountId)
         _ = BearyProfileAssetsStore.adoptGuestEmojisIfNeeded(accountId: accountId)
-        let local = BearyProfileAssetsStore.set(accountId: accountId)
+        _ = BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(accountId: accountId)
+        let local = BearyProfileAssetsStore.syncSet(accountId: accountId)
         let purgeGenerationAtKick = self.purgeGeneration(forAccountId: accountId)
         transport.syncProfileAssets(local) { [weak self] result in
             guard let self = self else { return }
@@ -67,7 +69,7 @@ extension BearyEntrySync {
         profileAssetsSyncIdentity[accountId] = nil
     }
 
-    /// 头像／表情刚在本机改过（编辑资料保存／迁移落盘／表情增删）时单独踢一脚
+    /// 头像／表情／评论刚在本机改过（编辑资料保存／迁移落盘／表情增删／评论增删）时单独踢一脚
     /// 本腿：不等下一次整轮 kick、也不重跑日记／回收站腿。路仍按
     /// resolveRoad 当轮定死；本地路／无 transport 时静默放弃，
     /// 下次整轮 kick 的本腿会带上（记录已落盘，不丢）。

@@ -11,12 +11,15 @@ import Foundation
 // 图片加载器按哈希伪 URL 直读。
 //
 // 切片 1 载头像单条记录；切片 2 起表情集合正式启用（本地库／墓碑／
-// 100 上限截断，见 BearyGIFLibrary）；评论集合字段仍预留、合并只做
-// 并集保全，其业务留切片 3。
+// 100 上限截断，见 BearyGIFLibrary）；切片 3 起评论集合正式启用
+// （本地 notes store／墓碑／只留本机过滤，见本文件评论段与
+// BearyCommentLocal 的旧服务端评论迁移）。
 //
 // 本文件进 App 与 BearyCoreTests 双 target（与 BearySyncTransport 同款）：
 // 只碰 Foundation、UserDefaults、BearyCrypto、BearyCloudKitSync 的媒体
-// 缓存静态口，三者都在测试 target 清单内；不碰 SessionManager／UIKit。
+// 缓存静态口与 BearyEntrySyncStore.loadEntries（只留本机过滤读盘，
+// 与收藏 syncRecords 同款），均在测试 target 清单内；
+// 不碰 SessionManager／UIKit／BearyGIFLibrary（通知名走字面量）。
 
 // MARK: - 记录
 
@@ -54,8 +57,12 @@ struct BearyEmojiSyncRecord: Codable, Equatable {
     var deleted: Bool
 }
 
-/// 评论一条（切片 3 预留）：不可编辑，新增并集、删除墓碑恒胜
-/// （业务留切片 3，本片只保全并集）。
+/// 评论一条（切片 3）：不可编辑，新增按 uuid 并集、删除墓碑恒胜
+/// 且先到压制后到正文、墓碑长留（不回收，防旧设备带回正文复活）。
+/// 墓碑不带正文与图哈希（删除即剥离，同步载荷里不留已删内容；
+/// 撤销删除靠 UI 在窗口内持有原记录恢复，见详情页评论区）。
+/// imageHash 为评论图字节的 SHA-256（字节先落持久目录才建记录，
+/// 与头像／表情同口径）；删评论不删字节（引用保留延迟回收）。
 struct BearyCommentSyncRecord: Codable, Equatable {
     var uuid: String
     var entryId: String
@@ -63,6 +70,23 @@ struct BearyCommentSyncRecord: Codable, Equatable {
     var imageHash: String?
     var createdAt: Int64
     var deleted: Bool
+
+    /// 两条同 uuid 记录的合并裁决：墓碑恒胜（任一为墓碑即墓碑，
+    /// 且结果正文／图哈希剥离）；同为活记录时按
+    /// (createdAt, entryId, content, imageHash) 元组取大，保证
+    /// merge 交换律成立（同 uuid 内容本应一致，取大只为收敛）。
+    static func merge(_ a: BearyCommentSyncRecord, _ b: BearyCommentSyncRecord) -> BearyCommentSyncRecord {
+        if a.deleted || b.deleted {
+            let tombstone = a.deleted ? a : b
+            return BearyCommentSyncRecord(
+                uuid: tombstone.uuid, entryId: tombstone.entryId,
+                content: "", imageHash: nil,
+                createdAt: tombstone.createdAt, deleted: true)
+        }
+        let keyA = (a.createdAt, a.entryId, a.content, a.imageHash ?? "")
+        let keyB = (b.createdAt, b.entryId, b.content, b.imageHash ?? "")
+        return keyA >= keyB ? a : b
+    }
 }
 
 /// profile-assets 全集：一条腿交换的完整集合。解码容缺字段——旧版本
@@ -117,11 +141,13 @@ struct BearyProfileAssetsSet: Codable, Equatable {
         var commentByUUID: [String: BearyCommentSyncRecord] = [:]
         for record in local.comments + remote.comments {
             if let existing = commentByUUID[record.uuid] {
-                var winner = existing
-                if record.deleted && !existing.deleted { winner = record }
-                commentByUUID[record.uuid] = winner
+                commentByUUID[record.uuid] = BearyCommentSyncRecord.merge(existing, record)
             } else {
-                commentByUUID[record.uuid] = record
+                // 单边墓碑也剥离正文：旧版本／对端若带正文的墓碑
+                // 同步过来，本地不留已删内容。
+                commentByUUID[record.uuid] = record.deleted
+                    ? BearyCommentSyncRecord.merge(record, record)
+                    : record
             }
         }
         let live = emojiByHash.values.filter { !$0.deleted }
@@ -146,6 +172,21 @@ struct BearyProfileAssetsSet: Codable, Equatable {
             if a.addedAt != b.addedAt { return a.addedAt > b.addedAt }
             return a.hash < b.hash
         }
+    }
+
+    /// 某篇的活评论，旧到新（createdAt 升序、uuid 升序破平局，
+    /// 与旧服务端列表序一致，详情页直接读它）。
+    func liveComments(entryId: String) -> [BearyCommentSyncRecord] {
+        comments.filter { !$0.deleted && $0.entryId == entryId }
+            .sorted { a, b in
+                if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
+                return a.uuid < b.uuid
+            }
+    }
+
+    /// 活评论引用的图哈希（去重、排序，字节补齐清单用）。
+    var liveCommentImageHashes: [String] {
+        Array(Set(comments.filter { !$0.deleted }.compactMap { $0.imageHash })).sorted()
     }
 
     /// 本集引用的全部媒体哈希（缺失字节补齐的清单来源）。
@@ -386,6 +427,216 @@ enum BearyProfileAssetsStore {
         var seen = Set<String>()
         return serverKeys.filter { key in
             mapping[key] == nil && seen.insert(key).inserted
+        }
+    }
+
+    // MARK: 评论（切片 3）
+
+    /// 示例日记 id（与 BearyEntrySyncStore.sampleEntryIds 同值；
+    /// 本文件不引该符号以免耦合，改示例 id 时三处同步改）：
+    /// 示例篇评论不并入账号、不外发。
+    static let sampleEntryIds: Set<String> = ["sample-1", "sample-2", "sample-3"]
+
+    /// 评论正文上限（与输入框／旧服务端同值）。
+    static let commentMaxContentCount = 5000
+
+    /// 某篇活评论（旧到新），详情页评论区的本地来源。
+    static func liveComments(entryId: String, accountId: Int) -> [BearyCommentSyncRecord] {
+        set(accountId: accountId).liveComments(entryId: entryId)
+    }
+
+    /// 新增评论：带图时调用方须先经 storeAssetData 落盘校验字节
+    /// （先落盘、后建记录，记录指向的字节本机恒在）。正文与图
+    /// 至少其一、正文不超上限，否则回 nil 不建记录。uuid 缺省
+    /// 现生成；迁移旧评论时传确定性 uuid（见 legacyCommentUUID）。
+    /// 同 uuid 已有记录（活／墓碑）时不重复建、回已有记录——
+    /// 迁移重试与双设备同迁同一条旧评论靠它收敛不重复。
+    @discardableResult
+    static func addComment(
+        entryId: String, content: String, imageHash: String?,
+        accountId: Int, uuid: String? = nil, createdAtMs: Int64? = nil
+    ) -> BearyCommentSyncRecord? {
+        guard !entryId.isEmpty,
+              content.count <= commentMaxContentCount,
+              !content.isEmpty || imageHash != nil else { return nil }
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        var current = set(accountId: accountId)
+        let recordUUID = uuid ?? UUID().uuidString
+        if let existing = current.comments.first(where: { $0.uuid == recordUUID }) {
+            return existing
+        }
+        let record = BearyCommentSyncRecord(
+            uuid: recordUUID, entryId: entryId, content: content,
+            imageHash: imageHash,
+            createdAt: createdAtMs ?? Int64(Date().timeIntervalSince1970 * 1000),
+            deleted: false)
+        current.comments.append(record)
+        current.comments.sort { $0.uuid < $1.uuid }
+        save(current, accountId: accountId)
+        postChanged()
+        return record
+    }
+
+    /// 删除评论：写墓碑本地立即生效，正文与图哈希剥离、字节不删
+    /// （引用保留延迟回收）。本机无此记录时也写墓碑（entryId 由
+    /// 调用方给），防对端旧正文同步回来复活。
+    static func removeComment(uuid: String, entryId: String, accountId: Int, createdAtMs: Int64 = 0) {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        var current = set(accountId: accountId)
+        if let index = current.comments.firstIndex(where: { $0.uuid == uuid }) {
+            guard !current.comments[index].deleted else { return }
+            current.comments[index].deleted = true
+            current.comments[index].content = ""
+            current.comments[index].imageHash = nil
+        } else {
+            current.comments.append(BearyCommentSyncRecord(
+                uuid: uuid, entryId: entryId, content: "", imageHash: nil,
+                createdAt: createdAtMs, deleted: true))
+            current.comments.sort { $0.uuid < $1.uuid }
+        }
+        save(current, accountId: accountId)
+        postChanged()
+    }
+
+    /// 撤销删除（窗口内）：把 UI 持有的原记录写回活态。墓碑若已
+    /// 同步到对端，对端墓碑在下轮合并恒胜、评论仍会删掉——调用方
+    /// 因此延迟踢同步腿到撤销窗口之后（见详情页评论区），窗口内
+    /// 撤销在墓碑外发前完成即真正撤销。
+    static func restoreComment(_ record: BearyCommentSyncRecord, accountId: Int) {
+        guard !record.deleted else { return }
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        var current = set(accountId: accountId)
+        if let index = current.comments.firstIndex(where: { $0.uuid == record.uuid }) {
+            guard current.comments[index].deleted else { return }
+            current.comments[index] = record
+        } else {
+            current.comments.append(record)
+            current.comments.sort { $0.uuid < $1.uuid }
+        }
+        save(current, accountId: accountId)
+        postChanged()
+    }
+
+    /// 游客评论并入账号桶：与头像／表情「账号空才并」不同，评论
+    /// 按 uuid 并集恒并（游客篇登录并入后 id 不变，评论随篇走；
+    /// 账号已有评论不挡游客评论，墓碑在并集中恒胜不复活）。
+    /// 示例篇评论不并。游客桶原件保留（退出后游客态仍在，
+    /// 再登录并集去重）。
+    @discardableResult
+    static func adoptGuestCommentsIfNeeded(accountId: Int) -> Bool {
+        mutationLock.lock()
+        defer { mutationLock.unlock() }
+        guard accountId != -1 else { return false }
+        let guest = set(accountId: -1)
+        let guestComments = guest.comments.filter { !sampleEntryIds.contains($0.entryId) }
+        guard !guestComments.isEmpty else { return false }
+        let account = set(accountId: accountId)
+        var guestSet = BearyProfileAssetsSet.empty
+        guestSet.comments = guestComments
+        let merged = BearyProfileAssetsSet.merge(local: account, remote: guestSet)
+        guard merged != account else { return false }
+        save(merged, accountId: accountId)
+        postChanged()
+        return true
+    }
+
+    /// 外发同步集：本地全集滤掉只留本机篇的评论（仿收藏
+    /// syncRecords 的 deviceOnly 过滤——只留本机篇不产生同步
+    /// 内容，其评论不出本机，本地仍可写可读）。本地找不到的篇
+    /// （尚未同步到本机／已删）照发，对端存下、详情打开即显；
+    /// 读盘损坏（loadEntries 回 nil）fail-closed：本轮评论一条
+    /// 不发（头像／表情照走），不拿猜测的过滤结果外泄。示例篇
+    /// 评论恒不发。暗格篇评论照常同步（暗格日记本身默认随
+    /// iCloud／LAN／WebDAV 同步，收藏记录同口径；只留本机是
+    /// 独立开关，打开才滤）。调用方须在同步／后台队列
+    /// （loadEntries 同步读盘）。
+    static func syncSet(accountId: Int) -> BearyProfileAssetsSet {
+        var result = set(accountId: accountId)
+        result.comments.removeAll { sampleEntryIds.contains($0.entryId) }
+        guard !result.comments.isEmpty else { return result }
+        let ids = Set(result.comments.map { $0.entryId })
+        guard let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids) else {
+            result.comments = []
+            return result
+        }
+        let deviceOnlyIds = Set(entries.filter { $0.isDeviceOnly }.compactMap { $0.id })
+        guard !deviceOnlyIds.isEmpty else { return result }
+        result.comments.removeAll { deviceOnlyIds.contains($0.entryId) }
+        return result
+    }
+
+    /// 纯过滤口（测试与调用方共用）：从集合里滤掉给定篇的评论。
+    static func filteringComments(
+        _ set: BearyProfileAssetsSet, excludingEntryIds excluded: Set<String>
+    ) -> BearyProfileAssetsSet {
+        var result = set
+        result.comments.removeAll { excluded.contains($0.entryId) }
+        return result
+    }
+
+    // MARK: 旧服务端评论迁移映射
+
+    private static func commentMigrationMappingKey(accountId: Int) -> String {
+        "beary.v2.profileAssets.migratedComments.\(accountId)"
+    }
+
+    private static func commentMigratedEntriesKey(accountId: Int) -> String {
+        "beary.v2.profileAssets.commentMigratedEntries.\(accountId)"
+    }
+
+    /// 旧服务端评论的确定性本地 uuid：同一账号在多台设备迁同一条
+    /// 旧评论得到同一 uuid，并集去重不产生双份；一台已删（墓碑）
+    /// 另一台后迁，墓碑恒胜不复活。哈希化避免把账号 id 明文写进
+    /// 同步载荷。
+    static func legacyCommentUUID(accountId: Int, serverNoteId: Int) -> String {
+        let digest = BearyCrypto.sha256Hex(Data("beary-legacy-note:\(accountId):\(serverNoteId)".utf8))
+        return "legacy-" + String(digest.prefix(32))
+    }
+
+    /// 服务端 note id（字符串）-> 本地 uuid 映射。防重复迁移与
+    /// 详情页旧数据 fallback 去重都靠它（已映射的不再显示旧行）。
+    static func commentMigrationMapping(accountId: Int) -> [String: String] {
+        guard let data = UserDefaults.standard.data(forKey: commentMigrationMappingKey(accountId: accountId)),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    static func recordCommentMigration(serverNoteId: Int, uuid: String, accountId: Int) {
+        var mapping = commentMigrationMapping(accountId: accountId)
+        mapping[String(serverNoteId)] = uuid
+        if let data = try? JSONEncoder().encode(mapping) {
+            UserDefaults.standard.set(data, forKey: commentMigrationMappingKey(accountId: accountId))
+        }
+    }
+
+    /// 待迁移的服务端 note id：未映射的、去重保序。
+    static func commentMigrationPlan(serverNoteIds: [Int], mapping: [String: String]) -> [Int] {
+        var seen = Set<Int>()
+        return serverNoteIds.filter { id in
+            mapping[String(id)] == nil && seen.insert(id).inserted
+        }
+    }
+
+    /// 已整篇迁完的 entry id 集：整篇拉取成功且每条都落本地后
+    /// 才记，踢同步扫时跳过；单条失败不记、下轮重试（映射防重复）。
+    static func commentMigratedEntryIds(accountId: Int) -> Set<String> {
+        guard let data = UserDefaults.standard.data(forKey: commentMigratedEntriesKey(accountId: accountId)),
+              let decoded = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return Set(decoded)
+    }
+
+    static func markCommentEntryMigrated(entryId: String, accountId: Int) {
+        var ids = commentMigratedEntryIds(accountId: accountId)
+        guard ids.insert(entryId).inserted else { return }
+        if let data = try? JSONEncoder().encode(Array(ids).sorted()) {
+            UserDefaults.standard.set(data, forKey: commentMigratedEntriesKey(accountId: accountId))
         }
     }
 

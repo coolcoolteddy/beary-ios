@@ -35,14 +35,27 @@ private final class BearyCommentImageView: UIImageView {
 }
 
 /// polish-p2-15: comment row carrying identity + content signature for reuse.
+/// 切片 3：身份改字符串 key（本地 uuid／legacy-<服务端 id>），
+/// 删除钮与配图引用留行上，渲染时按序回填 tag 下标。
 private final class BearyCommentRowView: UIStackView {
-    var noteId: Int = 0
+    var commentKey: String = ""
     var signature: String = ""
+    var deleteButton: UIButton?
+    var commentImageView: UIImageView?
+}
+
+/// 评论行展示项：本地记录与未迁旧服务端行统一成一份排序渲染。
+private struct BearyCommentDisplayItem {
+    var key: String
+    var content: String
+    var createdAt: Int64
+    var imageHash: String?
+    var legacyNote: BearyAPI.DiaryNote?
 }
 
 extension BearyDetailViewController {
 
-    // MARK: - 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑）
+    // MARK: - 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论；v1 不做编辑；切片 3 本地化）
 
     func buildComments() {
         commentsSectionStack.translatesAutoresizingMaskIntoConstraints = false
@@ -89,7 +102,7 @@ extension BearyDetailViewController {
     /// 发图钮（2026-12-09 Li 定加上；2026-12-11 Li 定收进输入框里）：编辑器图片钮
     /// 同款 icon_image 24pt，收进输入胶囊左侧、与发送钮同款贴输入框底部对齐；
     /// 文字从图标后开始；单张，选完先在输入框上方出 72 高预览（可移除），点发送时
-    /// 先上传拿 key 再建评论；GIF 钮仍不加。
+    /// 压缩落盘拿哈希再建本地评论；GIF 钮仍不加。
     /// 输入框按搜索框口径（2026-12-06 Li 定）：50 高、surface2 底、圆角 25
     /// 胶囊、capped 16、灰占位；发送箭头放胶囊外面右边。条本身不另画底色＋
     /// 分隔线——胶囊就是条的主体。
@@ -244,12 +257,12 @@ extension BearyDetailViewController {
     }
 
     /// 评论区显隐与加载：仅作者本人可见；别人不拉数据、整区隐藏不占位。
-    /// 加载键含看者 id，账号切换后同一篇要重拉。游客本地篇除外：评论是
-    /// 服务端笔记，本地篇在服务端无此 id，不拉、不显回复条（免假空态）。
+    /// 切片 3 本地化：读本地 store 即时渲染，游客（-1 桶）与只留
+    /// 本机篇同样可用（本地存、外发过滤）；登录态且篇目曾在服务端
+    /// （非 localOrigin）且未整篇迁完时，单篇拉旧服务端评论
+    /// fallback 显示并迁移。加载键含看者 id，账号切换后同一篇重拉。
     func updateCommentsSection() {
-        // opt-A15：只留本机篇整区隐藏、不拉不发——评论是服务端笔记，
-        // 在只留本机篇下继续走服务端违该开关的隐私承诺（游客本地篇同理）。
-        guard isAuthor, !isGuestLocalEntry, !entry.isDeviceOnly, let entryId = entry.id else {
+        guard isAuthor, let entryId = entry.id, !entryId.isEmpty else {
             commentsSectionStack.isHidden = true
             commentSectionDividerView.isHidden = true
             commentReplyBar.isHidden = true
@@ -261,72 +274,144 @@ extension BearyDetailViewController {
         commentsSectionStack.isHidden = false
         commentSectionDividerView.isHidden = false
         commentReplyBar.isHidden = false
-        let viewerId = SessionManager.shared.currentUser?.id ?? -1
+        // 刚登录时游客评论先并入账号桶再读，不等同步腿跑到才显示。
+        if BearyCommentLocal.accountId > 0 {
+            _ = BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(
+                accountId: BearyCommentLocal.accountId)
+        }
+        reloadLocalComments(entryId: entryId)
+        let viewerId = BearyCommentLocal.accountId
         let loadKey = entryId + "|" + String(viewerId)
         if commentsLoadedKey != loadKey {
             commentsLoadedKey = loadKey
-            loadComments(entryId: entryId)
+            legacyComments = []
+            commentsLoadFailed = false
+            if viewerId > 0, !entry.isLocalOrigin,
+               !BearyProfileAssetsStore.commentMigratedEntryIds(accountId: viewerId).contains(entryId) {
+                loadLegacyComments(entryId: entryId, viewerId: viewerId)
+            }
         }
         renderComments()
         applyCommentBottomInsets()
     }
 
-    func loadComments(entryId: String) {
-        // opt-A16：带代次＋篇目＋看者复核回包（详情 retryFetchDetail 同口径），
-        // 换号或连点重试时旧回包后到不覆盖新结果。
+    /// 本地评论重读＋旧 fallback 去重（已映射的旧行不再显示，
+    /// 本地行已接替）。同步到达／迁移进度／本地增删后都走这里。
+    func reloadLocalComments(entryId: String) {
+        let accountId = BearyCommentLocal.accountId
+        comments = BearyProfileAssetsStore.liveComments(entryId: entryId, accountId: accountId)
+        if accountId > 0, !legacyComments.isEmpty {
+            let mapping = BearyProfileAssetsStore.commentMigrationMapping(accountId: accountId)
+            legacyComments.removeAll { mapping[String($0.id)] != nil }
+        }
+    }
+
+    /// profile-assets 记录／字节变化：评论可能刚同步到（或图字节
+    /// 刚到、占位可换真图），重读本地并渲染；渲染签名幂等，
+    /// 无变化不重建行。
+    @objc func handleProfileAssetsChanged() {
+        guard isAuthor, let entryId = entry.id, !entryId.isEmpty,
+              !commentsSectionStack.isHidden else { return }
+        reloadLocalComments(entryId: entryId)
+        renderComments()
+    }
+
+    /// 单篇旧评论拉取迁移：旧行先 fallback 显示，逐条迁入本地后
+    /// 逐条换本地行；失败亮常驻重试行（本地行照常显示），
+    /// 重试走重试行点按。带代次＋篇目＋看者复核回包（opt-A16）。
+    func loadLegacyComments(entryId: String, viewerId: Int) {
         commentsLoadSeq += 1
         let seq = commentsLoadSeq
-        let viewerId = SessionManager.shared.currentUser?.id ?? -1
         commentsLoading = true
+        var migratedAny = false
         renderComments()
-        BearyAPI.shared.fetchDiaryNotes(entryId: entryId) { [weak self] result in
-            guard let self = self else { return }
-            guard seq == self.commentsLoadSeq,
+        BearyCommentMigration.fetchAndMigrateEntry(
+            entryId: entryId, accountId: viewerId,
+            onLegacy: { [weak self] notes in
+                guard let self = self, seq == self.commentsLoadSeq,
+                      self.entry.id == entryId,
+                      BearyCommentLocal.accountId == viewerId else { return }
+                self.legacyComments = notes
+                self.reloadLocalComments(entryId: entryId)
+                self.renderComments()
+            },
+            onProgress: { [weak self] in
+                guard let self = self, seq == self.commentsLoadSeq,
+                      self.entry.id == entryId,
+                      BearyCommentLocal.accountId == viewerId else { return }
+                migratedAny = true
+                self.reloadLocalComments(entryId: entryId)
+                self.renderComments()
+            }
+        ) { [weak self] success in
+            guard let self = self, seq == self.commentsLoadSeq,
                   self.entry.id == entryId,
-                  (SessionManager.shared.currentUser?.id ?? -1) == viewerId else { return }
+                  BearyCommentLocal.accountId == viewerId else { return }
             self.commentsLoading = false
-            switch result {
-            case .success(let resp):
-                self.commentsLoadFailed = false
-                self.comments = resp.notes ?? []
-                self.renderComments()
-            case .failure:
-                // 失败亮常驻重试行替代空态，不再只 toast 一次就装作没评论；
-                // commentsLoadedKey 已写入防自动重拉，重试走重试行点按。
-                self.commentsLoadFailed = true
-                self.renderComments()
+            self.commentsLoadFailed = !success
+            self.reloadLocalComments(entryId: entryId)
+            self.renderComments()
+            if migratedAny {
+                BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
             }
         }
     }
 
+    /// 本地行＋旧 fallback 行统一排序（旧到新、key 破平局）。
+    private var commentDisplayItems: [BearyCommentDisplayItem] {
+        var items = comments.map {
+            BearyCommentDisplayItem(
+                key: $0.uuid, content: $0.content, createdAt: $0.createdAt,
+                imageHash: $0.imageHash, legacyNote: nil)
+        }
+        items += legacyComments.map {
+            BearyCommentDisplayItem(
+                key: "legacy-\($0.id)", content: $0.content,
+                createdAt: Int64($0.createdAt), imageHash: nil, legacyNote: $0)
+        }
+        return items.sorted { a, b in
+            if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
+            return a.key < b.key
+        }
+    }
+
     /// polish-p2-15: signature of everything a row renders; equal means reuse.
-    private func commentRowSignature(note: BearyAPI.DiaryNote) -> String {
-        let local = commentLocalImages[note.id].map { String(describing: ObjectIdentifier($0)) } ?? ""
+    private func commentRowSignature(item: BearyCommentDisplayItem) -> String {
+        let local = commentLocalImages[item.key].map { String(describing: ObjectIdentifier($0)) } ?? ""
+        // 本地图字节到没到进签名：同步到达后行重建、占位换真图。
+        let hashPart = item.imageHash.map {
+            $0 + (BearyProfileAssetsStore.hasAssetData(forHash: $0) ? "|1" : "|0")
+        } ?? ""
         // Signed URLs rotate per fetch; with a key they do not change the image.
-        let urlPart = (note.imageKey?.isEmpty ?? true) ? (note.imageUrl ?? "") + (note.thumbUrl ?? "") : ""
-        return [note.content, String(note.createdAt), note.imageKey ?? "", urlPart, local,
+        let legacy = item.legacyNote
+        let urlPart = legacy.map {
+            ($0.imageKey?.isEmpty ?? true) ? ($0.imageUrl ?? "") + ($0.thumbUrl ?? "") : ($0.imageKey ?? "")
+        } ?? ""
+        return [item.content, String(item.createdAt), hashPart, urlPart, local,
                 entry.diaryTimeZone.identifier, traitCollection.preferredContentSizeCategory.rawValue,
                 String(traitCollection.userInterfaceStyle.rawValue)].joined(separator: "\u{1}")
     }
 
     func renderComments() {
-        // polish-p2-15: reuse rows by id when signature unchanged; only
+        // polish-p2-15: reuse rows by key when signature unchanged; only
         // added/changed rows are built, removed rows leave the stack.
-        var existing: [Int: BearyCommentRowView] = [:]
+        let items = commentDisplayItems
+        commentRowKeys = items.map { $0.key }
+        var existing: [String: BearyCommentRowView] = [:]
         for view in commentsListStack.arrangedSubviews {
-            if let row = view as? BearyCommentRowView, existing[row.noteId] == nil {
-                existing[row.noteId] = row
+            if let row = view as? BearyCommentRowView, existing[row.commentKey] == nil {
+                existing[row.commentKey] = row
             }
         }
         var desired: [UIView] = []
         var used: Set<ObjectIdentifier> = []
-        for note in comments {
-            if let row = existing[note.id], row.signature == commentRowSignature(note: note),
+        for (index, item) in items.enumerated() {
+            if let row = existing[item.key], row.signature == commentRowSignature(item: item),
                !used.contains(ObjectIdentifier(row)) {
                 desired.append(row)
                 used.insert(ObjectIdentifier(row))
             } else {
-                desired.append(makeCommentRow(note: note))
+                desired.append(makeCommentRow(item: item, index: index))
             }
         }
         let desiredIds = Set(desired.map { ObjectIdentifier($0) })
@@ -341,23 +426,35 @@ extension BearyDetailViewController {
             }
             commentsListStack.insertArrangedSubview(row, at: index)
         }
-        commentsListStack.isHidden = comments.isEmpty
-        commentsEmptyLabel.isHidden = !comments.isEmpty || commentsLoadFailed
+        // 删除钮／配图 tag 回填当前下标（复用行位置可能已变）。
+        for (index, view) in desired.enumerated() {
+            guard let row = view as? BearyCommentRowView else { continue }
+            row.deleteButton?.tag = index
+            row.commentImageView?.tag = index
+        }
+        commentsListStack.isHidden = items.isEmpty
+        commentsEmptyLabel.isHidden = !items.isEmpty || commentsLoadFailed
         commentsRetryButton.isHidden = !commentsLoadFailed
         commentsRetryButton.isEnabled = !commentsLoading
     }
 
     @objc func commentsRetryTapped() {
         guard let entryId = entry.id else { return }
+        let viewerId = BearyCommentLocal.accountId
+        guard viewerId > 0 else { return }
         commentsLoadFailed = false
         renderComments()
-        loadComments(entryId: entryId)
+        loadLegacyComments(entryId: entryId, viewerId: viewerId)
     }
 
-    /// 评论配图 URL：优先服务端回包的签名链接（image_url／thumb_url，23–24 小时有效），
+    /// 旧评论配图 URL：优先服务端回包的签名链接（image_url／thumb_url，23–24 小时有效），
     /// 弱网只取缩略图时 thumb 优先，否则原图优先；无签名链接时退回 key 现算
-    ///（BearyImageURLs.imageURL，同日记图口径）。
-    private func commentImageURL(for note: BearyAPI.DiaryNote) -> URL? {
+    ///（BearyImageURLs.imageURL，同日记图口径）。本地评论图走哈希伪 URL。
+    private func commentImageURL(for item: BearyCommentDisplayItem) -> URL? {
+        if let hash = item.imageHash {
+            return BearyCommentLocal.imageURL(hash: hash)
+        }
+        guard let note = item.legacyNote else { return nil }
         if BearyConnectivity.shouldLoadThumbnailOnly {
             if let thumb = note.thumbUrl, let url = URL(string: thumb) { return url }
             if let full = note.imageUrl, let url = URL(string: full) { return url }
@@ -369,10 +466,10 @@ extension BearyDetailViewController {
         return BearyImageURLs.imageURL(key: key, thumb: BearyConnectivity.shouldLoadThumbnailOnly)
     }
 
-    func makeCommentRow(note: BearyAPI.DiaryNote) -> UIView {
+    fileprivate func makeCommentRow(item: BearyCommentDisplayItem, index: Int) -> UIView {
         let row = BearyCommentRowView()
-        row.noteId = note.id
-        row.signature = commentRowSignature(note: note)
+        row.commentKey = item.key
+        row.signature = commentRowSignature(item: item)
         row.axis = .horizontal
         row.spacing = BearySpace.sm
         row.alignment = .top
@@ -386,7 +483,7 @@ extension BearyDetailViewController {
         contentLabel.numberOfLines = 0
         let commentParagraph = NSMutableParagraphStyle()
         commentParagraph.lineHeightMultiple = 1.36
-        contentLabel.attributedText = NSAttributedString(string: note.content, attributes: [
+        contentLabel.attributedText = NSAttributedString(string: item.content, attributes: [
             .font: BearyDynamicType.diaryBodyFont(),
             .foregroundColor: BearyColors.ink,
             .paragraphStyle: commentParagraph,
@@ -394,33 +491,34 @@ extension BearyDetailViewController {
         let timeLabel = UILabel()
         timeLabel.font = BearyDynamicType.secondaryFont()
         timeLabel.textColor = BearyColors.gray
-        timeLabel.text = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(note.createdAt) / 1000.0), timeZone: entry.diaryTimeZone)
+        timeLabel.text = BearyLocalizedDate.slashDateTimeString(from: Date(timeIntervalSince1970: TimeInterval(item.createdAt) / 1000.0), timeZone: entry.diaryTimeZone)
         textStack.addArrangedSubview(contentLabel)
         // 配图（2026-12-09 Li 定）：单张，日记图片条同款——模糊占位＋淡入
-        // （bearyFeedLoadImage blurUp）、失败亮重试钮；乐观行先画本地原图，
-        // 服务端回包带签名链接（image_url／thumb_url）后改走 URL 加载，
-        // 无签名链接时退回 key 现算（BearyImageURLs.imageURL，同日记图口径）。
-        let hasImage = !(note.imageKey?.isEmpty ?? true) || !(note.imageUrl?.isEmpty ?? true) || !(note.thumbUrl?.isEmpty ?? true)
-        if hasImage || commentLocalImages[note.id] != nil {
+        // （bearyFeedLoadImage blurUp）、失败亮重试钮；本地评论图走
+        // 哈希伪 URL，加载器拦截只读本机，未同步模糊占位不亮重试、
+        // 文本照常显示；乐观行先画本地原图；旧 fallback 行走签名链接。
+        let hasImage = item.imageHash != nil || commentImageURL(for: item) != nil
+        if hasImage || commentLocalImages[item.key] != nil {
             let imageView = BearyCommentImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false
             imageView.contentMode = .scaleAspectFill
             imageView.clipsToBounds = true
             imageView.layer.cornerRadius = BearyCorners.single
             imageView.isUserInteractionEnabled = true
-            imageView.tag = note.id
+            imageView.tag = index
             imageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(commentAttachedImageTapped(_:))))
             imageView.onActivate = { [weak self, weak imageView] in
-                self?.openCommentImage(note: note, imageView: imageView)
+                self?.openCommentImage(item: item, imageView: imageView)
             }
             NSLayoutConstraint.activate([
                 imageView.heightAnchor.constraint(equalToConstant: BearyImageStrip.height),
             ])
             textStack.addArrangedSubview(imageView)
+            row.commentImageView = imageView
             var commentRetryButton: UIView?
-            if let localImage = commentLocalImages[note.id] {
+            if let localImage = commentLocalImages[item.key] {
                 imageView.image = localImage
-            } else if let url = commentImageURL(for: note) {
+            } else if let url = commentImageURL(for: item) {
                 let retryButton = bearyFeedRetryButton(target: self, action: #selector(commentImageRetryTapped(_:)))
                 commentRetryButton = retryButton
                 imageView.addSubview(retryButton)
@@ -436,20 +534,18 @@ extension BearyDetailViewController {
         let deleteButton = BearyHit44Button(type: .custom)
         deleteButton.setImage(BearyFeedIconCache.image(named: "icon_trash", pointSize: 20), for: .normal)
         deleteButton.tintColor = BearyColors.destructiveText
-        let commentSummary = note.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let commentSummary = item.content.trimmingCharacters(in: .whitespacesAndNewlines)
         deleteButton.accessibilityLabel = commentSummary.isEmpty
             ? NSLocalizedString("detail.comments.delete", comment: "")
             : String(format: NSLocalizedString("detail.comments.delete_accessibility_label", comment: ""), String(commentSummary.prefix(30)))
-        deleteButton.tag = note.id
-        // opt-A14：乐观临时行（负 id）不给删除钮——服务端无此 id，删除必
-        // 失败插回、创建成功后评论复活；等真行替换后删除钮自然出现。
-        deleteButton.isHidden = note.id < 0
+        deleteButton.tag = index
         deleteButton.addTarget(self, action: #selector(commentDeleteTapped(_:)), for: .touchUpInside)
         deleteButton.bearyAddPressFeedback()
         NSLayoutConstraint.activate([
             deleteButton.widthAnchor.constraint(equalToConstant: 24),
             deleteButton.heightAnchor.constraint(equalToConstant: 24),
         ])
+        row.deleteButton = deleteButton
         row.addArrangedSubview(textStack)
         row.addArrangedSubview(deleteButton)
         return row
@@ -547,36 +643,31 @@ extension BearyDetailViewController {
         sendComment()
     }
 
-    /// 发送：有图时先走现行日记图片上传口径（BearyImageUploadAttempt：压缩图
-    /// 长边 1600＋480 缩略图）拿 R2 key，成功后再建评论；上传失败只 toast、文字
-    /// 与待发图都留在条里（行还没落下，无可回滚），点发送可重试。无图时直发。
-    /// 纯图评论（没写字只有图）也放行，content 发空串——须服务端放行
-    /// content 为空＋image_key 有值的创建（见 createDiaryNote）。
+    /// 发送（切片 3 本地化）：有图时沿现行压缩口径（长边 1600
+    /// JPEG）压图、字节先落持久目录验哈希、后建本地记录；落盘
+    /// 失败只 toast、文字与待发图都留在条里可重试。无图直建。
+    /// 纯图评论（没写字只有图）也放行，content 为空串。游客与
+    /// 只留本机篇同样本地可发（只留本机外发时过滤，不出本机）。
     func sendComment() {
-        // opt-A13 在途守卫＋opt-A15 只留本机不发服务端（显隐已藏整区，
-        // 此处再守一道，防状态变化间隙漏发）。
-        guard !commentSending, !entry.isDeviceOnly, let entryId = entry.id else { return }
+        guard !commentSending, let entryId = entry.id, !entryId.isEmpty else { return }
         let text = (commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let pendingImage = commentPendingImage
         guard !text.isEmpty || pendingImage != nil else { return }
         guard let image = pendingImage else {
-            postComment(entryId: entryId, text: text, imageKey: nil, localImage: nil)
-            return
-        }
-        guard let full = BearyImagePrep.jpegData(image), let thumb = BearyImagePrep.thumbData(image) else {
-            BearyToast.show(in: view, message: NSLocalizedString("detail.comments.image_read_failed", comment: ""))
+            postComment(entryId: entryId, text: text, imageHash: nil, localImage: nil)
             return
         }
         commentSending = true
         updateCommentSendButton()
-        BearyImageUploadAttempt.upload(full: full, thumbData: thumb) { [weak self] result in
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let hash = BearyImagePrep.jpegData(image)
+                .flatMap { BearyProfileAssetsStore.storeAssetData($0.data) }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.commentSending = false
-                switch result {
-                case .success(let ok):
-                    self.postComment(entryId: entryId, text: text, imageKey: ok.key, localImage: image)
-                case .failure:
+                if let hash {
+                    self.postComment(entryId: entryId, text: text, imageHash: hash, localImage: image)
+                } else {
                     self.updateCommentSendButton()
                     BearyToast.show(in: self.view, message: NSLocalizedString("detail.comments.image_upload_failed", comment: ""))
                 }
@@ -584,9 +675,11 @@ extension BearyDetailViewController {
         }
     }
 
-    /// 建评论本体：先清条（文字＋待发图＋预览），再乐观落行，失败回滚＋toast
-    /// （与点赞同款口径）；成功时服务端回包替换临时行、本地图改走 URL 加载。
-    func postComment(entryId: String, text: String, imageKey: String?, localImage: UIImage?) {
+    /// 建本地评论：先清条（文字＋待发图＋预览），再乐观落行；
+    /// 本地建记录失败回滚输入条＋toast（与旧服务端失败同体验）。
+    /// 成功即踢 profile-assets 腿同步（只留本机篇不踢，记录本就
+    /// 不外发；游客走局域网腿口径）。
+    func postComment(entryId: String, text: String, imageHash: String?, localImage: UIImage?) {
         commentInputTextView.text = ""
         persistCommentDraft()
         commentPendingImage = nil
@@ -595,40 +688,35 @@ extension BearyDetailViewController {
         updateCommentInputHeight()
         // polish-p2-16：发送不收键盘、保持焦点可连写（Threads 同款），
         // 新行落下后滚到回复条上方可见（见下方 scrollCommentsToBottom）。
-        // 乐观更新：先落行，失败回滚（与点赞同款口径）。
-        commentTempId -= 1
-        let temp = BearyAPI.DiaryNote(id: commentTempId, content: text, imageKey: imageKey, imageUrl: nil, thumbUrl: nil, createdAt: Int(Date().timeIntervalSince1970 * 1000))
-        comments.append(temp)
-        if let localImage { commentLocalImages[temp.id] = localImage }
+        let accountId = BearyCommentLocal.accountId
+        guard let record = BearyProfileAssetsStore.addComment(
+            entryId: entryId, content: text, imageHash: imageHash, accountId: accountId) else {
+            if (commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                commentInputTextView.text = text
+                persistCommentDraft()
+            }
+            if commentPendingImage == nil, let localImage {
+                commentPendingImage = localImage
+                updateCommentImagePreview()
+            }
+            updateCommentSendButton()
+            updateCommentInputHeight()
+            BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            return
+        }
+        if let localImage {
+            commentLocalImages[record.uuid] = localImage
+            // 本地图只供乐观行首帧：下一轮渲染起改走哈希伪 URL
+            // 读本机字节，不长期占内存（签名变化触发行重建）。
+            DispatchQueue.main.async { [weak self] in
+                self?.commentLocalImages.removeValue(forKey: record.uuid)
+            }
+        }
+        reloadLocalComments(entryId: entryId)
         renderComments()
         scrollCommentsToBottom()
-        BearyAPI.shared.createDiaryNote(entryId: entryId, content: text, imageKey: imageKey) { [weak self] result in
-            guard let self = self else { return }
-            switch result {
-            case .success(let resp):
-                self.commentLocalImages.removeValue(forKey: temp.id)
-                if let note = resp.note, let idx = self.comments.firstIndex(where: { $0.id == temp.id }) {
-                    self.comments[idx] = note
-                    self.renderComments()
-                }
-            case .failure:
-                self.commentLocalImages.removeValue(forKey: temp.id)
-                self.comments.removeAll(where: { $0.id == temp.id })
-                self.renderComments()
-                // 原文与待发图还回输入条（与配图上传失败同口径），长评论不用重打；
-                // 用户已在写新一条时不覆盖新输入。
-                if (self.commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    self.commentInputTextView.text = text
-                    self.persistCommentDraft()
-                }
-                if self.commentPendingImage == nil, let localImage {
-                    self.commentPendingImage = localImage
-                    self.updateCommentImagePreview()
-                }
-                self.updateCommentSendButton()
-                self.updateCommentInputHeight()
-                BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-            }
+        if !entry.isDeviceOnly {
+            BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
         }
     }
 
@@ -659,87 +747,147 @@ extension BearyDetailViewController {
         // 图内重试钮可见时，点在钮上只重试、不开灯箱。
         let location = gesture.location(in: imageView)
         if imageView.subviews.contains(where: { $0 is UIControl && !$0.isHidden && $0.frame.contains(location) }) { return }
-        guard let note = comments.first(where: { $0.id == imageView.tag }) else { return }
-        openCommentImage(note: note, imageView: imageView)
+        let items = commentDisplayItems
+        guard items.indices.contains(imageView.tag) else { return }
+        openCommentImage(item: items[imageView.tag], imageView: imageView)
     }
 
-    /// 评论配图开灯箱（点按手势与 VoiceOver 双击共用）：有服务端 key 走
-    /// key 灯箱（原图），只有本地图／已加载图走本地图模式；关闭后焦点回配图。
-    func openCommentImage(note: BearyAPI.DiaryNote, imageView: UIImageView?) {
+    /// 评论配图开灯箱（点按手势与 VoiceOver 双击共用）：本地图走
+    /// 哈希 key 灯箱（加载器只读本机），旧 fallback 走服务端 key，
+    /// 都没有时用已加载图走本地图模式；关闭后焦点回配图。
+    fileprivate func openCommentImage(item: BearyCommentDisplayItem, imageView: UIImageView?) {
         let originFrame = imageView.map { $0.convert($0.bounds, to: nil) }
-        if let key = note.imageKey, !key.isEmpty {
+        if let hash = item.imageHash {
+            presentImageViewer(imageKeys: [hash], startIndex: 0, thumbnail: imageView?.image, originFrame: originFrame) { viewer in
+                viewer.focusReturnElement = imageView
+            }
+        } else if let key = item.legacyNote?.imageKey, !key.isEmpty {
             presentImageViewer(imageKeys: [key], startIndex: 0, thumbnail: imageView?.image, originFrame: originFrame) { viewer in
                 viewer.focusReturnElement = imageView
             }
-        } else if let image = commentLocalImages[note.id] ?? imageView?.image {
+        } else if let image = commentLocalImages[item.key] ?? imageView?.image {
             presentImageViewer(startIndex: 0, localImages: [image], thumbnail: image, originFrame: originFrame) { viewer in
                 viewer.focusReturnElement = imageView
             }
         }
     }
 
-    /// polish-p2-17：乐观删除保留（Li 定版），但给撤销 toast——误触红桶
-    /// 数秒内可恢复。删除立即发服务端；撤销时若删除已成功，按原文＋原图
-    /// key 重建（新 id、时间更新）；删除还在途只记意图、成功后重建；
-    /// 删除失败行已插回，撤销不重建防重复。
+    /// 删除（polish-p2-17 撤销保留）：本地行写墓碑立即生效，
+    /// 撤销窗口内恢复原记录；同步腿延迟到窗口后才踢，墓碑
+    /// 外发前撤销才是真撤销（已外发的墓碑合并恒胜、撤销失效，
+    /// 见 BearyProfileAssetsStore.restoreComment）。旧 fallback
+    /// 行先迁入本地再写墓碑（不调服务端删除口，服务端副本靠
+    /// 映射抑制＋墓碑同步收口，切片 4 统一清）；迁移失败行
+    /// 插回＋toast。删评论不删图字节。
     @objc func commentDeleteTapped(_ sender: UIButton) {
-        let noteId = sender.tag
-        // opt-A14：乐观临时行不走删除（删除钮已藏，此处再守一道）。
-        guard noteId >= 0, let idx = comments.firstIndex(where: { $0.id == noteId }) else { return }
-        let removed = comments[idx]
-        comments.remove(at: idx)
+        let items = commentDisplayItems
+        guard items.indices.contains(sender.tag), let entryId = entry.id else { return }
+        let item = items[sender.tag]
+        let accountId = BearyCommentLocal.accountId
+        if let legacy = item.legacyNote {
+            deleteLegacyComment(legacy, entryId: entryId, accountId: accountId)
+            return
+        }
+        guard let removed = comments.first(where: { $0.uuid == item.key }) else { return }
+        BearyProfileAssetsStore.removeComment(
+            uuid: removed.uuid, entryId: entryId, accountId: accountId)
+        reloadLocalComments(entryId: entryId)
         renderComments()
-        commentDeletesInFlight.insert(noteId)
+        scheduleCommentDeleteKick()
         BearyToast.show(in: view,
                         message: NSLocalizedString("detail.comments.deleted", comment: ""),
                         actionTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
             guard let self = self else { return }
-            if self.commentDeletesInFlight.contains(noteId) {
-                self.commentUndoRequested.insert(noteId)
-            } else if !self.comments.contains(where: { $0.id == noteId }) {
-                self.restoreDeletedComment(removed, at: idx)
-            }
-        }
-        BearyAPI.shared.deleteDiaryNote(noteId: noteId) { [weak self] result in
-            guard let self = self else { return }
-            self.commentDeletesInFlight.remove(noteId)
-            let undo = self.commentUndoRequested.remove(noteId) != nil
-            switch result {
-            case .success:
-                if undo { self.restoreDeletedComment(removed, at: idx) }
-            case .failure:
-                if !self.comments.contains(where: { $0.id == noteId }) {
-                    self.comments.insert(removed, at: min(idx, self.comments.count))
-                    self.renderComments()
-                }
-                if !undo {
-                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-                }
-            }
+            BearyProfileAssetsStore.restoreComment(removed, accountId: accountId)
+            self.reloadLocalComments(entryId: entryId)
+            self.renderComments()
+            self.scheduleCommentDeleteKick()
         }
     }
 
-    /// 撤销删除：按原文＋原图 key 重建评论，成功后插回原位；失败 toast，
-    /// 原文还回输入条（与发送失败同口径，不覆盖正在写的新输入）。
-    private func restoreDeletedComment(_ removed: BearyAPI.DiaryNote, at idx: Int) {
-        guard let entryId = entry.id else { return }
-        BearyAPI.shared.createDiaryNote(entryId: entryId, content: removed.content, imageKey: removed.imageKey) { [weak self] result in
+    /// 墓碑外发延迟：撤销 toast 动作档 4 秒、VoiceOver 8 秒，
+    /// 9 秒后踢腿足够覆盖窗口；连续删除只保留最后一次待办
+    /// （一轮腿带全部墓碑）。只留本机篇墓碑本就不外发，照踢无害
+    /// （外发集已过滤），不另设门。
+    private func scheduleCommentDeleteKick() {
+        commentDeleteKickWorkItem?.cancel()
+        let workItem = DispatchWorkItem {
+            BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
+        }
+        commentDeleteKickWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 9, execute: workItem)
+    }
+
+    /// 旧 fallback 行删除：乐观摘行，迁入本地成功后写墓碑；
+    /// 窗口内撤销则迁完即恢复；迁移失败行插回（撤销已点则
+    /// 只插回不 toast，用户意图已是保留）。
+    private func deleteLegacyComment(_ legacy: BearyAPI.DiaryNote, entryId: String, accountId: Int) {
+        legacyComments.removeAll { $0.id == legacy.id }
+        renderComments()
+        var undoRequested = false
+        var migratedRecord: BearyCommentSyncRecord?
+        BearyToast.show(in: view,
+                        message: NSLocalizedString("detail.comments.deleted", comment: ""),
+                        actionTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
             guard let self = self else { return }
-            switch result {
-            case .success(let resp):
-                if let note = resp.note {
-                    self.comments.insert(note, at: min(idx, self.comments.count))
+            undoRequested = true
+            if let migratedRecord {
+                // 墓碑已落：用迁移时留下的活记录恢复（正文／图哈希
+                // 齐全，墓碑本身已剥离不能作恢复源）；迁移前已是
+                // 墓碑（别处删过）时只有旧行原文可恢复、图不恢复。
+                let restored = migratedRecord.deleted
+                    ? BearyCommentSyncRecord(
+                        uuid: migratedRecord.uuid, entryId: entryId,
+                        content: legacy.content, imageHash: nil,
+                        createdAt: Int64(legacy.createdAt), deleted: false)
+                    : migratedRecord
+                BearyProfileAssetsStore.restoreComment(restored, accountId: accountId)
+                self.reloadLocalComments(entryId: entryId)
+                self.renderComments()
+                self.scheduleCommentDeleteKick()
+            }
+            // 迁移还在途：完成回调里凭 undoRequested 恢复。
+        }
+        BearyCommentMigration.migrateNote(legacy, entryId: entryId, accountId: accountId) { [weak self] success in
+            guard let self = self else { return }
+            let uuid = BearyProfileAssetsStore.legacyCommentUUID(
+                accountId: accountId, serverNoteId: legacy.id)
+            guard success,
+                  let migrated = BearyProfileAssetsStore.set(accountId: accountId)
+                    .comments.first(where: { $0.uuid == uuid }) else {
+                if !self.legacyComments.contains(where: { $0.id == legacy.id }) {
+                    self.legacyComments.append(legacy)
                     self.renderComments()
                 }
-            case .failure:
-                if (self.commentInputTextView.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    self.commentInputTextView.text = removed.content
-                    self.persistCommentDraft()
-                    self.updateCommentSendButton()
-                    self.updateCommentInputHeight()
+                if !undoRequested {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
                 }
-                BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+                return
             }
+            if undoRequested {
+                // 撤销已点：迁入的活记录直接保留显示，不写墓碑；
+                // 迁移前已是墓碑时按旧行原文恢复（图不恢复）。
+                if migrated.deleted {
+                    BearyProfileAssetsStore.restoreComment(
+                        BearyCommentSyncRecord(
+                            uuid: uuid, entryId: entryId, content: legacy.content,
+                            imageHash: nil, createdAt: Int64(legacy.createdAt),
+                            deleted: false),
+                        accountId: accountId)
+                }
+                self.reloadLocalComments(entryId: entryId)
+                self.renderComments()
+                self.scheduleCommentDeleteKick()
+                return
+            }
+            migratedRecord = migrated
+            if !migrated.deleted {
+                BearyProfileAssetsStore.removeComment(
+                    uuid: uuid, entryId: entryId, accountId: accountId)
+            }
+            self.reloadLocalComments(entryId: entryId)
+            self.renderComments()
+            self.scheduleCommentDeleteKick()
         }
     }
 

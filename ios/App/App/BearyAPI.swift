@@ -345,13 +345,13 @@ final class BearyAPI {
 
 
 
-    // MARK: - 详情页评论（2026-12-06 Li 定：只给自己写，不做社交评论）
+    // MARK: - 旧服务端评论（切片 3 迁移只读下回，评论本体已本地化）
 
     struct DiaryNote: Codable, Equatable {
         let id: Int
         let content: String
-        /// 评论配图：单张，R2 key（与日记 images 同款 key，走现行日记图片上传口径拿 key；
-        /// 服务端 notes 回包字段 `image_key`，建评论 body 同名字段，无图时字段缺省或为空）。
+        /// 评论配图：单张，旧服务端 R2 key（notes 回包字段 `image_key`，
+        /// 无图时字段缺省或为空；迁移时下字节转哈希）。
         /// 全局解码器 convertFromSnakeCase，故 image_key 直解为 imageKey。
         let imageKey: String?
         /// 列表回包的签名原图链接（`image_url`，23–24 小时有效），有图时服务端必给。
@@ -363,9 +363,5 @@ final class BearyAPI {
 
     struct DiaryNotesResponse: Codable {
         let notes: [DiaryNote]?
-    }
-
-    struct DiaryNoteCreateResponse: Codable {
-        let note: DiaryNote?
     }
 }

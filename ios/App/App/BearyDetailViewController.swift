@@ -444,12 +444,13 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let commentImagePreviewContainer = UIView()
     let commentImagePreviewImageView = UIImageView()
     let commentImageRemoveButton = BearyHit44Button(type: .custom)
-    /// 待发送的配图原图（选完先存本地，点发送时先上传拿 key 再建评论）。
+    /// 待发送的配图原图（选完先存本地，点发送时压缩落盘再建评论）。
     var commentPendingImage: UIImage?
     var commentImagePreviewHeightConstraint: NSLayoutConstraint?
     var commentImagePreviewSpacingConstraint: NSLayoutConstraint?
-    /// 乐观行的本地配图（key 为临时 id；服务端回包带 image key 后改走 URL 加载并清掉）。
-    var commentLocalImages: [Int: UIImage] = [:]
+    /// 乐观行的本地配图（key 为评论 uuid；字节落盘后改走哈希伪
+    /// URL 加载并清掉，未同步到本机的图走模糊占位）。
+    var commentLocalImages: [String: UIImage] = [:]
     /// 底部悬浮回复条（2026-12-06 Li 定 Threads 式：输入框＋发送箭头贴底，
     /// 不加头像；2026-12-09 Li 定加发图钮，GIF 钮仍不加；键盘顶起时底约束跟键盘顶边走）。
     let commentReplyBar = UIView()
@@ -479,22 +480,29 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 键盘与滚动区底边的实际遮挡高（编辑资料页同款口径）；底边总内边距 =
     /// 键盘遮挡 + 回复条高 + 16，滑到底最后一行评论不被条盖住。
     var commentKeyboardInset: CGFloat = 0
-    var comments: [BearyAPI.DiaryNote] = []
+    /// 本地评论（切片 3：读 BearyProfileAssetsStore 评论集合，
+    /// 旧到新；游客／只留本机篇同样本地可用）。
+    var comments: [BearyCommentSyncRecord] = []
+    /// 未迁完的旧服务端评论（fallback 显示，迁一条少一条；
+    /// 已映射的不进此列，防与本地行重复）。
+    var legacyComments: [BearyAPI.DiaryNote] = []
+    /// 当前渲染的评论行身份序（本地 uuid／legacy-<id>），
+    /// 删除钮与配图点按凭 tag 下标回查。
+    var commentRowKeys: [String] = []
     var commentsLoadedKey: String?
+    /// 旧评论拉取失败（本地行照常显示，重试行只重试旧拉取）。
     var commentsLoadFailed = false
-    var commentTempId = -1
-    /// 评论加载代次（opt-A16）：每次 loadComments 自增，回包只认最新代次，
+    /// 评论加载代次（opt-A16）：每次旧拉取自增，回包只认最新代次，
     /// 换号／重试时旧回包不覆盖新结果。
     var commentsLoadSeq = 0
-    /// 评论加载在途（opt-A16）：重试行在途禁用，防连点叠发。
+    /// 旧评论拉取在途（opt-A16）：重试行在途禁用，防连点叠发。
     var commentsLoading = false
-    /// 带图评论上传在途（opt-A13）：上传期间发送／发图／移除全守卫，
-    /// 连点不重复上传、不重复发。
+    /// 带图评论落盘在途（opt-A13）：期间发送／发图／移除全守卫，
+    /// 连点不重复落盘、不重复发。
     var commentSending = false
-    /// 评论删除在途的 note id（polish-p2-17 撤销）：删除回包前点撤销只记
-    /// 意图，成功后按原文重建，失败则行已插回、不重建防重复。
-    var commentDeletesInFlight: Set<Int> = []
-    var commentUndoRequested: Set<Int> = []
+    /// 删除后延迟踢同步腿的待办（撤销窗口内不外发墓碑，
+    /// 窗口内撤销才是真撤销；见评论区删除逻辑）。
+    var commentDeleteKickWorkItem: DispatchWorkItem?
     /// 回应行末 + 钮：首页 feedAddButton 同款（34 虚线圆、16 + 号、灰色），
     /// 复用一个实例挂进 emoteFlowView，不随 renderEmotes 重建。
     var emoteAddButton: BearyDiaryCardDashedAddButton?
@@ -550,6 +558,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        // 评论记录／字节同步到达时刷新评论区（新评论落行、未同步
+        // 图占位换真图）；本地增删也走同一广播，渲染幂等。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleProfileAssetsChanged), name: BearyProfileAssetsStore.changedName, object: nil)
         // 暗格重锁（2026-12-09 暗格）：暗格日记的详情页切后台即关，回来须重新
         // 走 Face ID 门（暗格列表页同款）；非暗格篇不处理。
         NotificationCenter.default.addObserver(self, selector: #selector(handleVaultWillResignActive), name: UIApplication.willResignActiveNotification, object: nil)
@@ -571,6 +582,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: BearyProfileAssetsStore.changedName, object: nil)
+        // commentDeleteKickWorkItem 不取消：离开详情页后墓碑仍须
+        // 在撤销窗口后外发（work item 不持有本页）。
     }
 
     override func viewDidAppear(_ animated: Bool) {

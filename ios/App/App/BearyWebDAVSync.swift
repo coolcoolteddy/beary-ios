@@ -1226,7 +1226,8 @@ final class BearyWebDAVSync: BearySyncTransport {
     // MARK: - profile-assets 腿
 
     /// profile-assets 交换：GET 全集文件（404 即空集）-> 与本地合并
-    /// -> 引用字节（头像＋表情）先逐个推 media/<hash>（已在云端
+    /// -> 引用字节（头像＋表情＋评论图，referencedHashes 全集）
+    /// 先逐个推 media/<hash>（已在云端
     /// 跳过）-> 合并集与远端不同才 PUT 全集 -> 本机缺的引用字节
     /// 逐个 GET media/<hash> 验哈希落持久目录。下载失败不拦整腿
     /// （记录照常合并、显示走占位，下轮再补）；GET 全集解不出即
@@ -1284,10 +1285,10 @@ final class BearyWebDAVSync: BearySyncTransport {
         }
     }
 
-    /// 合并后引用字节（头像＋活表情）本机有的逐个推 media/<hash>
-    /// （putMediaIfMissing 自带存在跳过）；本机没有字节的不推——
-    /// 记录照走，等有字节的设备补。串行推（上限 101 份、每份
-    /// ≤1MB 级，存在跳过只剩一次 PROPFIND）。
+    /// 合并后引用字节（头像＋活表情＋活评论图）本机有的逐个推
+    /// media/<hash>（putMediaIfMissing 自带存在跳过）；本机没有
+    /// 字节的不推——记录照走，等有字节的设备补。串行推（表情
+    /// 上限 100 份、评论图随评论数，存在跳过只剩一次 PROPFIND）。
     private func pushProfileAssetsMedia(
         client: BearyWebDAVClient, set: BearyProfileAssetsSet,
         completion: @escaping (Result<Void, APIError>) -> Void
