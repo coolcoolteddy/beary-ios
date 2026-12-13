@@ -846,6 +846,19 @@ class BearyHit44Button: UIButton {
     }
 }
 
+/// 自钉子视图的可点容器：无 intrinsicContentSize，宽高由子视图约束链推导。
+/// UIButton 的 intrinsic 只算自带 title/image，自钉标签时在 stack 里会被
+/// 分到近乎零宽、标签逐字竖排（2026-12-13 编辑器地点实证）；这类容器
+/// 改用本类，热区同样扩到 44。
+final class BearyHit44Control: UIControl {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let dx: CGFloat = bounds.width < 44 ? (44 - bounds.width) / 2 : 0
+        let dy: CGFloat = bounds.height < 44 ? (44 - bounds.height) / 2 : 0
+        if dx == 0 && dy == 0 { return super.point(inside: point, with: event) }
+        return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
+    }
+}
+
 
 final class BearyHit44SegmentedControl: UISegmentedControl {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
