@@ -660,15 +660,11 @@ extension BearyComposerViewController {
     /// 当前坐标逆地理编码后落定为已选位置（与选择器当前位置卡片同款派生）；
     /// 解不出地名时不留空位置，天气仍按坐标取。
     func reverseGeocodeAndSetCurrentLocation(latitude: Double, longitude: Double) {
-        CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: latitude, longitude: longitude)) { [weak self] placemarks, _ in
+        // 店名/POI → 小区＋栋号 → 街道门牌（BearyCurrentPlaceResolver）。
+        BearyCurrentPlaceResolver.resolve(latitude: latitude, longitude: longitude) { [weak self] place in
             DispatchQueue.main.async {
                 guard let self = self, self.selectedLocation == nil else { return }
-                guard let placemark = placemarks?.first else {
-                    self.refreshWeatherForLocation(latitude: latitude, longitude: longitude)
-                    return
-                }
-                let place = DiaryLocation(name: BearyLocationDisplay.nameForCurrentLocation(from: placemark), district: BearyLocationDisplay.district(from: placemark), latitude: latitude, longitude: longitude)
-                guard !place.isEmpty else {
+                guard let place else {
                     self.refreshWeatherForLocation(latitude: latitude, longitude: longitude)
                     return
                 }

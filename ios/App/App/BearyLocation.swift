@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import CoreLocation
+import MapKit
 
 // ===== 日记位置（批 E，2026-10-30）=====
 // 口径（预览 v2 + v3，方案 A；经纬度口径 2026-11-14 Li 改版，见下）：
@@ -130,18 +131,43 @@ enum BearyLocationDisplay {
         return dedupedAddressName(parts.joined(separator: " "))
     }
 
-    /// 当前位置地名（2026-12-11 定位不准修）：逆地理编码的 placemark.name
-    /// 可能是附近 POI 名（店名/小区名），拿它当「我在哪」会挂错地方。
-    /// 当前位置优先街道＋门牌；没有街道才退 placemark.name。POI 名只留
-    /// 附近列表候选（搜索/附近结果仍走 name(from:)）。
+    /// 当前位置地名（2026-12-13 Li 定优先级）：店名/POI、小区＋栋号、
+    /// 街道门牌，取最细可得。街道门牌是最近沿街地址的插值，人在小区/
+    /// 商场/店里时显示它就像「不是我所在的地方」，故 POI/小区名在前；
+    /// 但候选须过过滤（与街道/区市同名或互为包含、街道式结尾的丢弃，
+    /// 防 2026-12-11 附近 POI 挂错）。最近 POI 的距离印证在
+    /// BearyCurrentPlaceResolver 里做，本函数只管 placemark 自带候选。
     static func nameForCurrentLocation(from placemark: CLPlacemark) -> String? {
+        if let candidate = placeCandidate(from: placemark) {
+            return candidate
+        }
         let parts = [placemark.thoroughfare, placemark.subThoroughfare]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         if !parts.isEmpty {
             return dedupedAddressName(parts.joined(separator: " "))
         }
-        return name(from: placemark)
+        return nil
+    }
+
+    /// placemark 自带的 POI/小区候选：areasOfInterest 优先，其次
+    /// placemark.name（小区＋栋号常在此，如「某某小区3栋」原样保留）。
+    /// 与街道/门牌/区/市同名或互为包含的视为地址重复，丢弃。
+    static func placeCandidate(from placemark: CLPlacemark) -> String? {
+        let addressParts = [placemark.thoroughfare, placemark.subThoroughfare,
+                            placemark.subLocality, placemark.locality,
+                            placemark.subAdministrativeArea, placemark.administrativeArea]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        for raw in (placemark.areasOfInterest ?? []) + [placemark.name].compactMap({ $0 }) {
+            let candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !candidate.isEmpty else { continue }
+            if addressParts.contains(where: { candidate == $0 || candidate.contains($0) || $0.contains(candidate) }) {
+                continue
+            }
+            return dedupedAddressName(candidate)
+        }
+        return nil
     }
 
     /// 地址去重（2026-11-18 定位重做）：同一段地址不得重复出现（如
@@ -440,6 +466,76 @@ enum BearyLocationIcon {
     }
 }
 
+
+/// 当前位置解析（2026-12-13 定位不准修）：逆地理编码与最近 POI 并行，
+/// 显示优先级 店名/POI（距离印证过）→ 小区＋栋号（placemark 候选）→
+/// 街道门牌。最近 POI 采纳门槛：距坐标 ≤25 米且与第二近拉开 ≥15 米
+/// （密集商业区最近点易是隔壁店，无唯一性不采纳）；POI 请求 2.5 秒
+/// 未回先按 placemark 结算，不阻塞。粗定位权限下不采纳店名/门牌，
+/// 只给区级（坐标是公里级，细名必错）。
+enum BearyCurrentPlaceResolver {
+    static func resolve(latitude: Double, longitude: Double,
+                        completion: @escaping (DiaryLocation?) -> Void) {
+        let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        let reduced = CLLocationManager().accuracyAuthorization == .reducedAccuracy
+        var placemark: CLPlacemark?
+        var geocodeDone = false
+        var poiName: String?
+        var poiDone = reduced
+        var finished = false
+        func finishIfReady() {
+            guard !finished, geocodeDone, poiDone else { return }
+            finished = true
+            guard let placemark else { completion(nil); return }
+            let district = BearyLocationDisplay.district(from: placemark)
+            let name = reduced ? nil
+                : (poiName ?? BearyLocationDisplay.nameForCurrentLocation(from: placemark))
+            let place = DiaryLocation(
+                name: name, district: district, latitude: latitude, longitude: longitude,
+                country: placemark.country, region: placemark.administrativeArea,
+                city: placemark.locality, street: placemark.thoroughfare)
+            completion(place.isEmpty ? nil : place)
+        }
+        CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: latitude, longitude: longitude)) { placemarks, _ in
+            DispatchQueue.main.async {
+                placemark = placemarks?.first
+                geocodeDone = true
+                finishIfReady()
+            }
+        }
+        guard !reduced else { return }
+        let region = MKCoordinateRegion(center: coordinate, latitudinalMeters: 150, longitudinalMeters: 150)
+        let search = MKLocalSearch(request: MKLocalPointsOfInterestRequest(coordinateRegion: region))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            guard !poiDone else { return }
+            search.cancel()
+            poiDone = true
+            finishIfReady()
+        }
+        search.start { response, _ in
+            DispatchQueue.main.async {
+                guard !poiDone else { return }
+                poiDone = true
+                let origin = CLLocation(latitude: latitude, longitude: longitude)
+                let ranked = (response?.mapItems ?? [])
+                    .compactMap { item -> (name: String, distance: CLLocationDistance)? in
+                        guard let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !name.isEmpty else { return nil }
+                        let loc = CLLocation(latitude: item.placemark.coordinate.latitude,
+                                             longitude: item.placemark.coordinate.longitude)
+                        return (name, origin.distance(from: loc))
+                    }
+                    .sorted { $0.distance < $1.distance }
+                if let nearest = ranked.first, nearest.distance <= 25,
+                   ranked.count == 1 || ranked[1].distance >= nearest.distance + 15 {
+                    poiName = BearyLocationDisplay.dedupedAddressName(nearest.name)
+                }
+                finishIfReady()
+            }
+        }
+    }
+}
+
 // MARK: - 天气 GPS 一次定位（2026-11-04）
 
 /// 一次定位结果：只给调用方经纬度数值，不暴露 CLLocation 类型；
@@ -507,6 +603,8 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
     private var locationPhaseStarted = false
     /// 本次见过的最好位置（新鲜且误差最小）；超时兜底用。
     private var bestLocation: CLLocation?
+    /// 精确模式收敛窗口是否已启动（首个达标 fix 后只开一次）。
+    private var graceStarted = false
 
     static func request(mode: BearyOneShotLocationMode = .fast,
                         completion: @escaping (BearyOneShotLocationResult) -> Void) {
@@ -546,11 +644,15 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
         manager.desiredAccuracy = mode == .precise
             ? kCLLocationAccuracyBest
             : kCLLocationAccuracyHundredMeters
-        // 快路：系统已有新鲜且够准的位置时直接用，不等新 fix
-        // （精确模式门槛 30 米，缓存位置够准才走这条）。
+        // 系统已有缓存位置：快路新鲜够准直接用；精确模式只认 10 秒内
+        // 且误差 ≤15 米的缓存（30 秒前的缓存可能已不在原地、隔壁楼
+        // 也算「够准」），其余新鲜缓存只作初始最好 fix，等新 fix 收敛。
         if let cached = manager.location, Self.isUsable(cached, accuracyLimit: goodAccuracy) {
-            finish(with: .coordinate(latitude: cached.coordinate.latitude, longitude: cached.coordinate.longitude))
-            return
+            if mode == .fast || (-cached.timestamp.timeIntervalSinceNow <= 10 && cached.horizontalAccuracy <= 15) {
+                finish(with: .coordinate(latitude: cached.coordinate.latitude, longitude: cached.coordinate.longitude))
+                return
+            }
+            bestLocation = cached
         }
         manager.startUpdatingLocation()
         DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
@@ -618,6 +720,21 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
                 return
             }
             if location.horizontalAccuracy <= goodAccuracy {
+                // 精确模式首个达标 fix 不立即结算：误差估算不等于真实
+                // 误差，室内偏差可达几十米。再等 1.5 秒收敛窗口取更准
+                // fix（≤10 米立即结算），窗口到点按最好 fix 结算。
+                if mode == .precise, location.horizontalAccuracy > 10, !graceStarted {
+                    graceStarted = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                        guard let self = self, !self.finished, let best = self.bestLocation else { return }
+                        self.finish(with: .coordinate(latitude: best.coordinate.latitude,
+                                                      longitude: best.coordinate.longitude))
+                    }
+                    return
+                }
+                if mode == .precise, location.horizontalAccuracy > 10, graceStarted {
+                    return
+                }
                 finish(with: .coordinate(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
                 return
             }

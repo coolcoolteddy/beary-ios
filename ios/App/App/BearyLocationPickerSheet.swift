@@ -346,15 +346,15 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     /// 当前坐标逆地理编码出当前位置（卡片用）：只取地名与区级，不存坐标、不上传。
     private func reverseGeocodeCurrentPlace() {
         guard let coordinate = userCoordinate else { return }
-        let geocoder = CLGeocoder()
-        geocoder.reverseGeocodeLocation(CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)) { [weak self] placemarks, _ in
+        // 粗定位权限：常驻提示去设置开精确位置（此前只有编辑器 toast，
+        // 面板里用户不知道为何位置是大概的）。
+        if CLLocationManager().accuracyAuthorization == .reducedAccuracy {
+            showNotice(text: NSLocalizedString("location.approximate_notice", comment: ""), spinning: false)
+        }
+        // 店名/POI → 小区＋栋号 → 街道门牌（BearyCurrentPlaceResolver）。
+        BearyCurrentPlaceResolver.resolve(latitude: coordinate.latitude, longitude: coordinate.longitude) { [weak self] place in
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard let placemark = placemarks?.first else { return }
-                let name = BearyLocationDisplay.nameForCurrentLocation(from: placemark)
-                let district = BearyLocationDisplay.district(from: placemark)
-                let place = DiaryLocation(name: name, district: district, latitude: coordinate.latitude, longitude: coordinate.longitude)
-                guard !place.isEmpty else { return }
+                guard let self = self, let place else { return }
                 self.gpsPlace = place
                 self.refreshCurrentCard()
                 // POI 可能已先回空：区名到了就补试一次兜底（见 tryNearbyFallback）。
