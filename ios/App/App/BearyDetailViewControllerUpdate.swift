@@ -8,6 +8,9 @@ extension BearyDetailViewController {
         guard fetched.id == entry.id else { return }
         let old = entry
         if fetched.placeholder == true {
+            // 本地有权威时占位回包不撤全文：服务端没有／看不到这篇
+            // 不等于本地日记被删（本地独有／同步篇，2026-12-13）。
+            if restoreLocalContentIfAvailable() { return }
             // 占位优先：只立占位旗，不整体覆盖模型（在途先行态不受占位回包冲掉；
             // 内容栈已整藏，占位期间模型其余字段不可见；后续内容回包再按合并恢复）。
             // B1：曾有内容在屏时，回包明确不可见即撤下全文并显过渡占位
