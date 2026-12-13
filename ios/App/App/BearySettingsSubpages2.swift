@@ -196,14 +196,15 @@ private final class BearyStorageBarView: UIView {
     }
 }
 
-/// 管理存储：顶部“已使用 / 总容量”＋彩色存储条＋图例，下面带真实大小的行，
-/// 最下面红色“清除缓存”（点按有后果确认，清除真清对应缓存，
-/// 草稿与日记数据不受影响）。
+/// 存储空间（2026-12-13 Li 定设置整合：管理存储＋数据用量合并一页）：
+/// 顶部“已使用 / 总容量”＋彩色存储条＋图例，下面带真实大小的行，
+/// 红色“清除缓存”（点按有后果确认，清除真清对应缓存，草稿与日记
+/// 数据不受影响），其下数据用量两行（上传画质／自动播放实况）。
 final class BearyStorageSettingsViewController: BearySettingsSubpageViewController {
     private var measurement: BearyStorageMeter.Measurement?
     private var isClearing = false
 
-    init() { super.init(title: "管理存储") }
+    init() { super.init(title: NSLocalizedString("settings.storage_space.title", comment: "")) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -310,6 +311,36 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         clearButton.alpha = clearButton.isEnabled ? 1 : 0.5
         NSLayoutConstraint.activate([clearButton.heightAnchor.constraint(equalToConstant: 36)])
         contentStack.addArrangedSubview(clearButton)
+        // 数据用量（原独立子页两行并入，行为一字不动）。
+        let qualityDetail = BearyUploadQuality.current == .original
+            ? NSLocalizedString("settings.upload_quality.original", comment: "")
+            : NSLocalizedString("settings.upload_quality.compressed", comment: "")
+        let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail, target: self, action: #selector(uploadQualityRowTapped))
+        let qualityRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detail: qualityDetail), button: qualityButton)
+        let (autoplayRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, target: self, action: #selector(autoplaySwitchChanged(_:)))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [qualityRow, autoplayRow]))
+    }
+
+    @objc private func autoplaySwitchChanged(_ sender: UISwitch) {
+        BearyLivePhotoAutoplay.setEnabled(sender.isOn)
+    }
+
+    @objc private func uploadQualityRowTapped() {
+        let current = BearyUploadQuality.current
+        // 原图人人可选（2026-12-08 Li 定去掉 Plus 门），选项标题不带“（Plus）”。
+        let originalTitle = NSLocalizedString("settings.upload_quality.original", comment: "")
+        let actions: [BearyConfirmSheet.Action] = [
+            BearyConfirmSheet.Action(title: originalTitle, style: .default, handler: { [weak self] in
+                guard let self = self else { return }
+                BearyUploadQuality.setCurrent(.original)
+                self.render()
+            }, isSelected: current == .original),
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.upload_quality.compressed", comment: ""), style: .default, handler: { [weak self] in
+                BearyUploadQuality.setCurrent(.compressed)
+                self?.render()
+            }, isSelected: current == .compressed),
+        ]
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.upload_quality.title", comment: ""), message: NSLocalizedString("settings.upload_quality.choose_message", comment: ""), actions: actions)
     }
 
     /// Legend, one row per category: dot and name on the left, size
@@ -358,58 +389,36 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
     }
 }
 
-// MARK: - 数据用量页
+// MARK: - 导入与导出页
 
-/// 数据用量：上传画质行（照片与视频共用一档；照片与视频原图人人可用，默认原图），
-/// 自动播放实况开关。流量节省程序／高画质图片两行 2026-12-11 Li 定删（媒体全本地，
-/// 服务器时代残留）；高画质视频／自动播放视频／1080p 视频上传／离线视频／网页存储一律不放。
-final class BearyDataUsageSettingsViewController: BearySettingsSubpageViewController {
-    init() { super.init(title: "数据用量") }
+/// 导入与导出（2026-12-13 Li 定设置整合）：Markdown 导出／日记导入两行。
+/// 点选先关本页再回调设置页原流程（文件选择器／分享面板／确认弹窗
+/// 都从设置页弹出，避免子页在上层时 present 冲突）；进度副文案与
+/// 禁用态仍由设置页原行标签承载。
+final class BearyImportExportSettingsViewController: BearySettingsSubpageViewController {
+    var onExportMarkdown: (() -> Void)?
+    var onImportDiary: (() -> Void)?
+
+    init() { super.init(title: NSLocalizedString("settings.import_export.title", comment: "")) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        render()
+        let exportRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.markdown_export.title", comment: ""), detail: nil), accessibilityLabel: NSLocalizedString("settings.markdown_export.title", comment: ""), target: self, action: #selector(exportRowTapped), pressStyle: .buttonAlpha)
+        let importRow = BearySettingsUI.makeTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.import.title", comment: ""), detail: nil), accessibilityLabel: NSLocalizedString("settings.import.title", comment: ""), target: self, action: #selector(importRowTapped), pressStyle: .buttonAlpha)
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [exportRow, importRow]))
     }
 
-    private func render() {
-        for view in contentStack.arrangedSubviews {
-            contentStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        let qualityDetail = BearyUploadQuality.current == .original
-            ? NSLocalizedString("settings.upload_quality.original", comment: "")
-            : NSLocalizedString("settings.upload_quality.compressed", comment: "")
-        let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail, target: self, action: #selector(uploadQualityRowTapped))
-        let qualityRow = bearySettingsTappableRow(content: bearySettingsNavContent(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detail: qualityDetail), button: qualityButton)
-        let autoplayOn = BearyLivePhotoAutoplay.isEnabled
-        let (autoplayRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: autoplayOn, target: self, action: #selector(autoplaySwitchChanged(_:)))
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [qualityRow, autoplayRow]))
+    @objc private func exportRowTapped() {
+        let action = onExportMarkdown
+        dismiss(animated: BearyMotion.animated(true)) { action?() }
     }
 
-    @objc private func autoplaySwitchChanged(_ sender: UISwitch) {
-        BearyLivePhotoAutoplay.setEnabled(sender.isOn)
+    @objc private func importRowTapped() {
+        let action = onImportDiary
+        dismiss(animated: BearyMotion.animated(true)) { action?() }
     }
-
-    @objc private func uploadQualityRowTapped() {
-        let current = BearyUploadQuality.current
-        // 原图人人可选（2026-12-08 Li 定去掉 Plus 门），选项标题不带“（Plus）”。
-        let originalTitle = NSLocalizedString("settings.upload_quality.original", comment: "")
-        let actions: [BearyConfirmSheet.Action] = [
-            BearyConfirmSheet.Action(title: originalTitle, style: .default, handler: { [weak self] in
-                guard let self = self else { return }
-                BearyUploadQuality.setCurrent(.original)
-                self.render()
-            }, isSelected: current == .original),
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.upload_quality.compressed", comment: ""), style: .default, handler: { [weak self] in
-                BearyUploadQuality.setCurrent(.compressed)
-                self?.render()
-            }, isSelected: current == .compressed),
-        ]
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.upload_quality.title", comment: ""), message: NSLocalizedString("settings.upload_quality.choose_message", comment: ""), actions: actions)
-    }
-
 }
 
 // MARK: - 隐私页

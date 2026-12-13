@@ -18,11 +18,13 @@ extension BearySettingsViewController {
         developerModeSeparator?.isHidden = hidden
     }
 
-    /// 2026-11-19 七组版：反馈与建议卡——反馈与改进／开发者模式两行，
-    /// 另加诊断日志折叠（记录诊断日志开关、诊断日志查看；原在通用组，
-    /// 随本支搬到这里，开关与跳转行为一字不动）。
+    /// 帮助与反馈卡（2026-12-13 Li 定设置整合）：使用指南（自通用组挪来）／
+    /// 常见问题／反馈与改进／致谢（自关于组并入底部）／开发者模式（隐藏），
+    /// 另加诊断日志折叠。各行跳转行为一字不动。
 
     func buildDataFeedbackSection() {
+        let tutorialContent = makeRow(title: "使用指南", iconName: "icon_help", showChevron: true)
+        let tutorialButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "使用指南", target: self, action: #selector(tutorialButtonTapped))
         let feedbackContent = makeRow(title: "反馈与改进", iconName: "icon_comment", showChevron: true)
         let feedbackButton = UIButton(type: .custom)
         feedbackButton.accessibilityLabel = "反馈与改进"
@@ -41,10 +43,14 @@ extension BearySettingsViewController {
         faqButton.accessibilityLabel = NSLocalizedString("settings.faq.title", comment: "FAQ: row title")
         faqButton.addTarget(self, action: #selector(openFAQPage), for: .touchUpInside)
         let faqRow = makeSettingsTappableRow(content: faqContent, button: faqButton)
-        var rows: [UIView] = [makeSettingsTappableRow(content: feedbackContent, button: feedbackButton)]
+        let acknowledgementsContent = makeRow(title: NSLocalizedString("settings.acknowledgements.title", comment: ""), iconName: "icon_info", showChevron: true)
+        let acknowledgementsButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.acknowledgements.title", comment: ""), target: self, action: #selector(acknowledgementsRowTapped))
+        var rows: [UIView] = [makeSettingsTappableRow(content: tutorialContent, button: tutorialButton)]
         rows.append(faqRow)
+        rows.append(makeSettingsTappableRow(content: feedbackContent, button: feedbackButton))
+        rows.append(makeSettingsTappableRow(content: acknowledgementsContent, button: acknowledgementsButton))
         rows.append(devRow)
-        let group = BearySettingsUI.makeGroupCard(title: "反馈与建议", rows: rows)
+        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: rows)
         dataFeedbackWrap.addArrangedSubview(group.card)
         // 第十一轮审计 1：开发者模式行是组内末行——只藏 row 会留 wrap 的 28pt
         // 内边距与其前分隔线；改藏 wrapper＋separator＋row 三者（Plus 限免行同款口径）。

@@ -51,7 +51,6 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private var panGesture: UIPanGestureRecognizer?
     private var tapGesture: UITapGestureRecognizer?
     private var paintTargetSelected: Bool?
-    private let feedback = UISelectionFeedbackGenerator()
     /// 多选态卡片右移让位量：勾选圈落在卡片外侧左侧留白区（预览 v3）。
     private let rowShift: CGFloat = 42
     private let shiftedViews = NSHashTable<UIView>.weakObjects()
@@ -287,7 +286,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             selected = Set(ids)
             orderedSelection = ids
         }
-        feedback.selectionChanged()
+        BearyHaptics.selection()
         updateChrome()
         layoutChecks()
     }
@@ -376,13 +375,13 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         if target, !selected.contains(entryId) {
             selected.insert(entryId)
             orderedSelection.append(entryId)
-            feedback.selectionChanged()
+            BearyHaptics.selection()
             updateChrome()
             layoutChecks()
         } else if !target, selected.contains(entryId) {
             selected.remove(entryId)
             orderedSelection.removeAll { $0 == entryId }
-            feedback.selectionChanged()
+            BearyHaptics.selection()
             updateChrome()
             layoutChecks()
         }
@@ -396,7 +395,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             selected.insert(entryId)
             orderedSelection.append(entryId)
         }
-        feedback.selectionChanged()
+        BearyHaptics.selection()
         updateChrome()
         layoutChecks()
     }

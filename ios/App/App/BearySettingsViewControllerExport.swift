@@ -165,7 +165,7 @@ extension BearySettingsViewController {
             switch result {
             case .success(let report):
                 let activity = UIActivityViewController(activityItems: [report.zipURL], applicationActivities: nil)
-                BearyShareSheet.present(activity, from: self, sourceView: self.markdownExportButton, sourceRect: self.markdownExportButton.bounds) { [weak self] _, _, _, _ in
+                BearyShareSheet.present(activity, from: self, sourceView: self.view, sourceRect: CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1, height: 1)) { [weak self] _, _, _, _ in
                     try? FileManager.default.removeItem(at: report.zipURL)
                     // 分享面板收起后再报完整度，缺图/视频不静默。
                     var parts: [String] = []

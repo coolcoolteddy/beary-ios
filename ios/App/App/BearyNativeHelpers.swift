@@ -3,9 +3,32 @@ import UIKit
 // O-2 拆分：震动／左滑／可见性／引用／折叠行高／游标翻页（自 BearyNativeCommon.swift 纯搬移，零行为变化）
 
 
-// MARK: - 震动三件套（Li 2026-10-26 批准，只做点赞/发布成功/拒绝三处）
-// UIKit 原生即跟随系统触感设置，不另设 App 内开关；不拿减动效门控（两者不是一回事）。
+// MARK: - 振动（Li 2026-10-26 批准三件套；2026-12-13 定设置加振动开关）
+// 分档清单（2026-12-13 与 Muse 讨论定）：selection 只给多选勾选；
+// light 给按压确认/左滑删除；success 给保存发布等成功确认；warning 给
+// 拒绝/校验失败/删除确认（删除流程只震一次，不双震）；失败不另设
+// error 档。置顶/收藏/底栏切换/日历选日/普通点按导航滚动不震。
+// 开关默认开、关全关（prepare 一并门控）；系统触感关时系统自动不震；
+// 不拿减动效门控（两者不是一回事）。
 enum BearyHaptics {
+    /// 设置页“振动”开关的 UserDefaults 键；默认开（无档位时读 true）。
+    static let enabledDefaultsKey = "beary_haptics_enabled"
+    static var isEnabled: Bool {
+        UserDefaults.standard.object(forKey: enabledDefaultsKey) as? Bool ?? true
+    }
+    static func setEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: enabledDefaultsKey)
+    }
+    private static var selectionGenerator: UISelectionFeedbackGenerator?
+    private static func selectionGen() -> UISelectionFeedbackGenerator {
+        if selectionGenerator == nil { selectionGenerator = UISelectionFeedbackGenerator() }
+        return selectionGenerator!
+    }
+    /// 多选勾选/取消勾选（最轻一档）。
+    static func selection() {
+        guard isEnabled else { return }
+        selectionGen().selectionChanged()
+    }
     /// 审计动效组：生成器缓存复用——prepare() 只对同一实例有效，现建现扔
     /// 的旧写法使 prepare 永远落空（全仓 prepare() 为 0 处即源于此）。
     /// 全部调用方均为主线程 UI 调用，不另加锁。
@@ -20,26 +43,30 @@ enum BearyHaptics {
         return notificationGenerator!
     }
     /// 高频触发点按下时调用：点赞确认、投票确认的轻震低延迟。
-    static func prepareLike() { light().prepare() }
+    static func prepareLike() { guard isEnabled else { return }; light().prepare() }
     /// 投票按下时调用：轻震与失败 warning 均先 prepare。
-    static func prepareVote() { light().prepare(); notification().prepare() }
+    static func prepareVote() { guard isEnabled else { return }; light().prepare(); notification().prepare() }
     /// 点赞 tap 瞬间（配描边先行画出的那一刻）；失败回滚时不调用。
     static func likeTap() {
+        guard isEnabled else { return }
         light().impactOccurred()
     }
     /// 通用按压轻震（80 包 W6 全量推广）：与点赞 tap 同款 .light，不自创档位；
     /// 不拿减动效门控（见本 enum 头注释：震动与减动效不是一回事）。
     static func press() {
+        guard isEnabled else { return }
         light().impactOccurred()
     }
     /// 发布成功：服务端确认、成功反馈出现时。
     /// 通用成功确认，不只用于发布日记——详情可见性翻转、留话／回复成功、
     /// 反馈邮件成功都在用；调用点一字未动。
     static func publishSuccess() {
+        guard isEnabled else { return }
         notification().notificationOccurred(.success)
     }
     /// 拒绝：摇头 + toast 的主要拒绝路径上。
     static func rejectionWarning() {
+        guard isEnabled else { return }
         notification().notificationOccurred(.warning)
     }
 }

@@ -265,12 +265,6 @@ extension BearySettingsViewController {
         dataFeedbackWrap.alignment = .fill
         buildDataFeedbackSection()
 
-        aboutWrap.translatesAutoresizingMaskIntoConstraints = false
-        aboutWrap.axis = .vertical
-        aboutWrap.spacing = BearySpace.xl
-        aboutWrap.alignment = .fill
-        buildAboutSection()
-
         buildAccountActionSection()
         buildVersionFooter()
 
@@ -285,7 +279,6 @@ extension BearySettingsViewController {
         contentStack.addArrangedSubview(accountSecurityWrap)
         contentStack.addArrangedSubview(dataFeedbackWrap)
         contentStack.addArrangedSubview(accountActionWrap)
-        contentStack.addArrangedSubview(aboutWrap)
         contentStack.addArrangedSubview(versionFooterWrap)
         // 2026-10-29 第 10 项：版本只留页底脚注一处（通用组版本行已删，
         // 见 buildGeneralSection；同值同格式，避免同一页出现两个版本号）。
@@ -330,17 +323,14 @@ extension BearySettingsViewController {
         plusWrap.addArrangedSubview(plusGroup.card)
     }
 
-    /// 2026-11-19 七组版：存储与数据卡——管理存储／数据用量，各点进新页面。
-    /// 管理存储页顶部“已使用 / 总容量”＋彩色存储条＋图例，下面带真实大小的
-    /// 四行＋红色“清除缓存”；数据用量页是上传画质／自动播放实况。
+    /// 存储与数据卡（2026-12-13 Li 定设置整合 7→4 行）：存储空间
+    /// （用量＋管理＋数据用量合并子页）／同步（WebDAV 入口在同步子页内，
+    /// 主页不再单列）／导入与导出（Markdown 导出＋日记导入合并子页）／
+    /// 修复数据单独留。
     func buildStorageDataSection() {
-        let storageContent = makeRow(title: "管理存储", iconName: "icon_device", showChevron: true)
-        let storageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "管理存储", target: self, action: #selector(openStorageSettingsPage))
-        let dataUsageContent = makeRow(title: "数据用量", iconName: "icon_chart", showChevron: true)
-        let dataUsageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "数据用量", target: self, action: #selector(openDataUsageSettingsPage))
-        // 同步行：同步状态＋局域网同步合成一行（2026-12-11 Li 定），行尾实时
-        // 同步状态，点按进同步子页（同步状态／局域网同步两个入口；WebDAV 入口
-        // 由 #3216 跟进支补）；重试走数据状态详情页里的“重新同步”钮，本行不另做重试。
+        let storageContent = makeRow(title: NSLocalizedString("settings.storage_space.title", comment: ""), iconName: "icon_device", showChevron: true)
+        let storageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.storage_space.title", comment: ""), target: self, action: #selector(openStorageSettingsPage))
+        // 同步行：行尾实时同步状态，点按进同步子页（同步状态／局域网／WebDAV）。
         syncStatusDetailLabel.font = BearyDynamicType.buttonRegularFont()
         syncStatusDetailLabel.adjustsFontForContentSizeCategory = true
         syncStatusDetailLabel.textColor = BearyColors.gray
@@ -349,30 +339,22 @@ extension BearySettingsViewController {
         let syncContent = makeRow(title: NSLocalizedString("settings.sync.title", comment: ""), detailLabel: syncStatusDetailLabel, iconName: "icon_refresh", showChevron: true)
         let syncButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.sync.title", comment: ""), target: self, action: #selector(openSyncSettingsPage))
         syncRowButton = syncButton
-        // WebDAV 同步：同步行之下（图标走官方包现成的 icon_cloud）。
-        let webdavContent = makeRow(title: NSLocalizedString("settings.webdav_sync.title", comment: ""), iconName: "icon_cloud", showChevron: true)
-        let webdavButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.webdav_sync.title", comment: ""), target: self, action: #selector(openWebDAVSettingsPage))
-        // Markdown 导出：只读本地日记打包 zip 分享，不走登录、不走服务端；
-        // 与 JSON 导出（账号更多里）不同，本行在恒可见的存储与数据组。
+        // 导入与导出：合并子页两行（Markdown 导出／日记导入），点选后先关
+        // 子页再走原流程（文件选择器／分享面板从设置页弹出，层级不打架）；
+        // 进度副文案仍写原行标签（子页关后回设置页可见）。
         markdownExportDetailLabel.font = BearyDynamicType.buttonRegularFont()
         markdownExportDetailLabel.adjustsFontForContentSizeCategory = true
         markdownExportDetailLabel.textColor = BearyColors.gray
         markdownExportDetailLabel.numberOfLines = 0
         markdownExportDetailLabel.textAlignment = .right
-        let markdownExportContent = makeRow(title: NSLocalizedString("settings.markdown_export.title", comment: ""), detailLabel: markdownExportDetailLabel, iconName: "icon_download")
-        markdownExportButton.accessibilityLabel = NSLocalizedString("settings.markdown_export.title", comment: "")
-        markdownExportButton.addTarget(self, action: #selector(exportMarkdownButtonTapped), for: .touchUpInside)
-        // 日记导入：Markdown 导出行之下，图标走官方包现成的 icon_upload。
         diaryImportDetailLabel.font = BearyDynamicType.buttonRegularFont()
         diaryImportDetailLabel.adjustsFontForContentSizeCategory = true
         diaryImportDetailLabel.textColor = BearyColors.gray
         diaryImportDetailLabel.numberOfLines = 0
         diaryImportDetailLabel.textAlignment = .right
-        let diaryImportContent = makeRow(title: NSLocalizedString("settings.import.title", comment: ""), detailLabel: diaryImportDetailLabel, iconName: "icon_upload")
-        diaryImportButton.accessibilityLabel = NSLocalizedString("settings.import.title", comment: "")
-        diaryImportButton.addTarget(self, action: #selector(importDiaryButtonTapped), for: .touchUpInside)
-        // 修复数据：数据组最后一行（2026-12-12 Li 定，预览
-        // settings-repair-data-preview-1212.png）；标题下副文案说明用途，
+        let importExportContent = makeRow(title: NSLocalizedString("settings.import_export.title", comment: ""), iconName: "icon_exchange", showChevron: true)
+        let importExportButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.import_export.title", comment: ""), target: self, action: #selector(openImportExportPage))
+        // 修复数据：数据组最后一行（2026-12-12 Li 定）；标题下副文案说明用途，
         // 图标走官方包现成的 icon_file_check；点按直接进修复页开始，
         // 不弹确认，修复中不可重复点（见 openRepairDataPage）。
         let repairTitleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallBodyFont(), color: BearyColors.ink, lines: 0)
@@ -393,25 +375,24 @@ extension BearySettingsViewController {
         repairDataButton.addTarget(self, action: #selector(openRepairDataPage), for: .touchUpInside)
         let group = BearySettingsUI.makeGroupCard(title: "存储与数据", rows: [
             makeSettingsTappableRow(content: storageContent, button: storageButton),
-            makeSettingsTappableRow(content: dataUsageContent, button: dataUsageButton),
             makeSettingsTappableRow(content: syncContent, button: syncButton),
-            makeSettingsTappableRow(content: webdavContent, button: webdavButton),
-            makeSettingsTappableRow(content: markdownExportContent, button: markdownExportButton),
-            makeSettingsTappableRow(content: diaryImportContent, button: diaryImportButton),
+            makeSettingsTappableRow(content: importExportContent, button: importExportButton),
             makeSettingsTappableRow(content: repairContent, button: repairDataButton),
         ])
         storageDataWrap.addArrangedSubview(group.card)
     }
 
-    @objc func openStorageSettingsPage() {
-        let vc = BearyStorageSettingsViewController()
+    @objc func openImportExportPage() {
+        let vc = BearyImportExportSettingsViewController()
+        vc.onExportMarkdown = { [weak self] in self?.exportMarkdownButtonTapped() }
+        vc.onImportDiary = { [weak self] in self?.importDiaryButtonTapped() }
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         presentSettingsPage(vc)
     }
 
-    @objc func openDataUsageSettingsPage() {
-        let vc = BearyDataUsageSettingsViewController()
+    @objc func openStorageSettingsPage() {
+        let vc = BearyStorageSettingsViewController()
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         presentSettingsPage(vc)
@@ -423,11 +404,6 @@ extension BearySettingsViewController {
         let vc = BearySyncSettingsViewController()
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
-        presentSettingsPage(vc)
-    }
-
-    @objc func openWebDAVSettingsPage() {
-        let vc = BearyWebDAVSyncViewController()
         presentSettingsPage(vc)
     }
 
@@ -536,16 +512,6 @@ extension BearySettingsViewController {
             makeSettingsTappableRow(content: securityContent, button: securityButton),
         ])
         accountSecurityWrap.addArrangedSubview(group.card)
-    }
-
-    /// 关于：只留「致谢」一行，点进致谢页（见 BearyAcknowledgementsViewController）。
-    func buildAboutSection() {
-        let acknowledgementsContent = makeRow(title: NSLocalizedString("settings.acknowledgements.title", comment: ""), iconName: "icon_info", showChevron: true)
-        let acknowledgementsButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.acknowledgements.title", comment: ""), target: self, action: #selector(acknowledgementsRowTapped))
-        let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.about.title", comment: ""), rows: [
-            makeSettingsTappableRow(content: acknowledgementsContent, button: acknowledgementsButton),
-        ])
-        aboutWrap.addArrangedSubview(group.card)
     }
 
     @objc func acknowledgementsRowTapped() {
