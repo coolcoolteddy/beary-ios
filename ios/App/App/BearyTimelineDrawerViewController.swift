@@ -34,8 +34,8 @@ private enum BearyTimelineDrawerMetrics {
     static let titleFontSize: CGFloat = 22
     /// 内容行高（44pt 命中目标之上，留 8pt 余量）。
     static let rowHeight: CGFloat = 52
-    /// 标签行高（同上口径，略收紧以容纳多标签）。
-    static let tagRowHeight: CGFloat = 48
+    /// 标签行高（2026-12-13 Li 定收紧版：行距 46，命中不低于 44）。
+    static let tagRowHeight: CGFloat = 46
     /// 日记本横排格宽（封面同宽，纵横比与合集页旧口径一致 4:3 高）。
     static let bookCellWidth: CGFloat = 64
     static let bookCoverAspectRatio: CGFloat = 4.0 / 3.0
@@ -615,13 +615,17 @@ final class BearyTimelineDrawerViewController: UIViewController {
     private func makeTagsSection(totalCount: Int) -> UIView {
         let section = UIStackView()
         section.axis = .vertical
-        section.spacing = BearySpace.sm
+        // 标签行间不另加间距：基准行距即行高 46（Li 定收紧版）；
+        // 标题下保留 8pt 间隔，见下方 setCustomSpacing。
+        section.spacing = 0
         var headerText = NSLocalizedString("collections.tags", comment: "")
         if let currentBookId = currentBookId,
            let bookName = books.first(where: { $0.id == currentBookId })?.name {
             headerText += " · " + bookName
         }
-        section.addArrangedSubview(makeSectionHeader(headerText))
+        let header = makeSectionHeader(headerText)
+        section.addArrangedSubview(header)
+        section.setCustomSpacing(BearySpace.sm, after: header)
         let stats = BearyTagListViewController.tagStats(accountId: accountId, bookId: currentBookId)
         section.addArrangedSubview(makeTagRow(tag: nil, count: totalCount))
         for stat in stats {
