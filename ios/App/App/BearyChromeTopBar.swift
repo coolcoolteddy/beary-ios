@@ -212,7 +212,7 @@ extension BearyChromeViewController {
         // 底座官方交互玻璃（Li 2026-12-13 定）：interactive 开，触点附近
         // 高光／折射由系统玻璃响应；整条底座随手拉伸另由 tracking 驱动
         // 小幅形变补（见 bottomBaseTrackingChanged），选中胶囊不动。
-        let blur = BearyGlass.effectView(tint: BearyGlass.neutralTint, interactive: true)
+        let blur = BearyGlass.effectView(tint: BearyGlass.neutralTint, interactive: true, capsule: true)
         blur.layer.cornerRadius = BearyChromeMetrics.bottomBarCornerRadius
         blur.clipsToBounds = true
         blur.isUserInteractionEnabled = false

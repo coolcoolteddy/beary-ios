@@ -575,7 +575,12 @@ enum BearySheetDrag {
 /// 用本配方中性玻璃（顶栏同款）；2026-11-25 起该口径扩至全部底部弹窗。
 /// 不要把底部弹窗的玻璃“统一”回实色底，其余窗口/弹窗仍走实色底。
 enum BearyGlass {
-    static func effectView(tint: UIColor? = nil, interactive: Bool = false) -> UIVisualEffectView {
+    /// capsule 定形（2026-12-13 底栏外方框实证）：iOS 26+ 玻璃的形状不由
+    /// layer.cornerRadius／clipsToBounds 裁——backdrop 照外接矩形渲染，
+    /// 胶囊外露一圈直角方框（interactive 打开后边缘高光更明显）；
+    /// 须用 cornerConfiguration 定形。layer 圆角只作低版本／减透明度
+    /// 回退，调用点照旧设。胶囊形宿主（底栏底座、玻璃按钮）传 true。
+    static func effectView(tint: UIColor? = nil, interactive: Bool = false, capsule: Bool = false) -> UIVisualEffectView {
         // M1+M8 减弱透明度：回退实色——有 tint 时取 tint 的不透明版
         //（栏＝实色 bg＝surface0；登录 pill＝实色 ink），无 tint 时取 surface1；
         // UIVisualEffectView(effect: nil) 只剩 contentView 实色底，不再模糊。
@@ -585,6 +590,9 @@ enum BearyGlass {
                 view.contentView.backgroundColor = UIColor { t in tint.resolvedColor(with: t).withAlphaComponent(1) }
             } else {
                 view.contentView.backgroundColor = BearyColors.surface1
+            }
+            if capsule, #available(iOS 26.0, *) {
+                view.cornerConfiguration = .capsule()
             }
             view.isUserInteractionEnabled = false
             return view
@@ -598,6 +606,9 @@ enum BearyGlass {
         } else {
             view = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
             view.contentView.backgroundColor = tint
+        }
+        if capsule, #available(iOS 26.0, *) {
+            view.cornerConfiguration = .capsule()
         }
         // 撤回批（2026-10-27，76 包死钮根因）：UIVisualEffectView 默认可交互，命中测试
         // 落在玻璃层上即吞掉触摸；经此 helper 出来的玻璃一律只做视觉（栏衬底与栏内按钮玻璃），
@@ -771,7 +782,7 @@ final class BearyGlassButton: BearyHit44Button {
 
     private func rebuildGlass() {
         glassView?.removeFromSuperview()
-        let gv = BearyGlass.effectView(tint: glassTint, interactive: glassInteractive)
+        let gv = BearyGlass.effectView(tint: glassTint, interactive: glassInteractive, capsule: true)
         gv.translatesAutoresizingMaskIntoConstraints = false
         // 玻璃只做底：层序钉死在图标/文字之下（2026-12-13 真机实证：
         // 只 insert at 0 不够，iOS 27 玻璃 backdrop 会压住同级 imageView，
