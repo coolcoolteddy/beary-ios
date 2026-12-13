@@ -114,6 +114,7 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     /// C-P1-6：离线标注行（13pt 灰字，同搜索页横幅样式；隐藏即塌掉）。
     let trashStaleLabel = UILabel()
     let listStack = UIStackView()
+    var trashBatchSelect: BearyBatchSelectController?
     /// 首屏骨架（无缓存桶网络首拉时出；有缓存先读本地秒显、再静默重拉，不出骨架）。
     /// 回收站是 stack 列表、无 tableView，BearySkeletonCell（UITableViewCell）
     /// 没法直接复用；此处按真实回收站行结构拼骨架行，扫光走共享
@@ -149,6 +150,7 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
         title = NSLocalizedString("timeline.drawer.trash", comment: "")
         buildViews()
         buildConstraints()
+        installTrashBatchSelect()
         // 第六轮 03：监听账号切换——切号时立即清空旧号回收站 UI，
         // 在途旧号回包凭发起时捕获的账号 ID＋鉴权代次丢弃（见 isStaleTrashRequest）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)

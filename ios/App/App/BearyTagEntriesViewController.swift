@@ -55,6 +55,7 @@ final class BearyTagEntriesViewController: UIViewController {
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let stateLabel = UILabel()
+    private var batchSelect: BearyBatchSelectController?
 
     /// 失败态走统一 BearyStateView（图标＋标题＋副文案＋带图标重试钮）：
     /// 旧 stateLabel 只剩空态一句，失败不再挂手势纯文本。
@@ -152,10 +153,38 @@ final class BearyTagEntriesViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleTagUserChanged), name: .bearyUserDidChange, object: nil)
 
         loadTagSnapshotOrRefresh()
+        installBatchSelect()
+    }
+
+    private func installBatchSelect() {
+        var actions = BearyBatchOperations.standardActions()
+        actions[2] = BearyBatchAction(key: "untag",
+                                      title: NSLocalizedString("batch.untag", comment: ""),
+                                      iconName: "icon_tag")
+        let controller = BearyBatchOperations.makeController(
+            host: self, actions: actions, allowsSelectAll: true,
+            entries: { [weak self] in self?.entries ?? [] },
+            visibleRows: { [weak self] in
+                guard let self = self, !self.showingSkeleton else { return [] }
+                return BearyBatchOperations.tableVisibleRows(
+                    tableView: self.tableView, hostView: self.view) { indexPath in
+                    indexPath.row < self.entries.count ? self.entries[indexPath.row].id : nil
+                }
+            },
+            contextTag: tag,
+            reload: { [weak self] in self?.loadTagSnapshotOrRefresh() })
+        batchSelect = controller
+        let entryButton = controller.makeEntryButton()
+        topBarView.addSubview(entryButton)
+        NSLayoutConstraint.activate([
+            entryButton.trailingAnchor.constraint(equalTo: topBarView.trailingAnchor, constant: -BearySpace.lg),
+            entryButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
+        ])
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if isMovingFromParent || isBeingDismissed { batchSelect?.deactivate() }
         // 真正离开本页（pop／modal 关）且本页置顶／归档成功过时，通知容器
         // 刷新时间线（置顶徽标／归档行的时间线侧模型不在本页手里）；
         // 推详情或嵌套标签页盖住本页时不触发（仍在栈内，
@@ -777,6 +806,7 @@ extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDeleg
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        if batchSelect?.isActive == true { tableView.deselectRow(at: indexPath, animated: false); return }
         tableView.deselectRow(at: indexPath, animated: true)
         // 骨架行点按不进详情（此时 entries 为空，越界会崩）。
         guard !showingSkeleton, indexPath.row >= 0, indexPath.row < entries.count else { return }

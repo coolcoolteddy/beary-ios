@@ -25,6 +25,7 @@ final class BearyFavoritesViewController: UIViewController {
     // MARK: - 状态
 
     private var favoriteEntries: [Entry] = []
+    private var batchSelect: BearyBatchSelectController?
     private var favoritesLoading = false
     /// 本地读盘失败（收藏 id 在、文件却读不出来）：显失败态＋重试，不冒充真空。
     private var favoritesLoadFailed = false
@@ -53,6 +54,7 @@ final class BearyFavoritesViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
         buildViews()
         buildConstraints()
+        installBatchSelect()
         NotificationCenter.default.addObserver(self, selector: #selector(handleBookmarksChanged), name: .bearyBookmarksChanged, object: nil)
     }
 
@@ -301,7 +303,31 @@ final class BearyFavoritesViewController: UIViewController {
         return rowView
     }
 
+    private func installBatchSelect() {
+        var actions = BearyBatchOperations.standardActions()
+        actions[4] = BearyBatchAction(key: "unbookmark",
+                                      title: NSLocalizedString("timeline.foot.unbookmark", comment: ""),
+                                      iconName: "icon_bookmark_fill")
+        let controller = BearyBatchOperations.makeController(
+            host: self, actions: actions, allowsSelectAll: true,
+            entries: { [weak self] in self?.favoriteEntries ?? [] },
+            visibleRows: { [weak self] in
+                guard let self = self else { return [] }
+                return BearyBatchOperations.stackVisibleRows(
+                    rowViews: self.rowViewsByIdentifier, hostView: self.view)
+            },
+            reload: { [weak self] in self?.loadFavorites() })
+        batchSelect = controller
+        headerRow.addArrangedSubview(controller.makeEntryButton())
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isMovingFromParent || isBeingDismissed { batchSelect?.deactivate() }
+    }
+
     @objc private func rowTapped(_ gesture: UITapGestureRecognizer) {
+        if batchSelect?.isActive == true { return }
         guard let rowView = gesture.view,
               let entryId = rowViewsByIdentifier.first(where: { $0.value === rowView })?.key,
               let entry = favoriteEntries.first(where: { $0.id == entryId }) else { return }

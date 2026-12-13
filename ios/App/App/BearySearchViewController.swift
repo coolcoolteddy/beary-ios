@@ -188,6 +188,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     // #srchBack .icon-btn 口径：.icon 24 + .icon-btn ink 色；.tl-acts 的
     // 17px 规则只管 .tl-acts 内按钮，不适用于搜索返回行）。
     let backRowView = UIView()
+    var batchSelect: BearyBatchSelectController?
     let backButton = BearyGlassButton.navCircle(type: .custom)
     let backTitleLabel = UILabel()
 
@@ -247,6 +248,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         view.backgroundColor = BearyColors.bg
         buildViews()
         buildConstraints()
+        installBatchSelect()
         showInitialState()
         setupEdgeSwipeBack()
         // C-P1-6：冷启有快照先出上次结果（只读盘，不发网络）。
@@ -338,6 +340,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if isMovingFromParent || isBeingDismissed { batchSelect?.deactivate() }
         // T3：详情全屏盖住本页时本回调触发，先记下阅读位置再收键盘。
         if showingResults {
             savedResultsOffsetY = scrollView.contentOffset.y
@@ -405,4 +408,27 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 走旧路全量查表，行为一字不动。lastResultRowKeys 在快路上增量并入新 key。
     var lastResultQuery: String?
     var lastResultRowKeys: Set<String> = []
+}
+
+
+extension BearySearchViewController {
+    func installBatchSelect() {
+        let controller = BearyBatchOperations.makeController(
+            host: self, actions: BearyBatchOperations.standardActions(),
+            allowsSelectAll: false,
+            entries: { [weak self] in self?.lastRenderedData?.mine ?? [] },
+            visibleRows: { [weak self] in
+                guard let self = self else { return [] }
+                return BearyBatchOperations.stackVisibleRows(
+                    rowViews: self.entryRowById, hostView: self.view)
+            },
+            reload: { [weak self] in self?.runSearch(query: self?.lastQuery ?? "") })
+        batchSelect = controller
+        let entryButton = controller.makeEntryButton()
+        backRowView.addSubview(entryButton)
+        NSLayoutConstraint.activate([
+            entryButton.trailingAnchor.constraint(equalTo: backRowView.trailingAnchor),
+            entryButton.centerYAnchor.constraint(equalTo: backRowView.centerYAnchor),
+        ])
+    }
 }

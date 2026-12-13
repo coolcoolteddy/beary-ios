@@ -256,6 +256,9 @@
 		0DC956B6AC65237C3DCE1E16 /* BearyGoogleSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34CA849ED7E1B63373575C35 /* BearyGoogleSignIn.swift */; };
 		BFB44A087D425B5428173C4A /* BearyLoadingUX.swift in Sources */ = {isa = PBXBuildFile; fileRef = 422F818D96F64171D4D9A052 /* BearyLoadingUX.swift */; };
 		869B426E9AA42A1CE7EA84B1 /* BearyTrashViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8090F5EEA8A6BD0781318309 /* BearyTrashViewController.swift */; };
+		68F4E39775A1C77C2CEE3AA6 /* BearyTrashBatchSelect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 892E4AFB6284E623B7B54DB5 /* BearyTrashBatchSelect.swift */; };
+		4D9AD5A58C49C72C4D2A77B4 /* BearyBatchOperations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5BD658D0BE8478A8932E7FB /* BearyBatchOperations.swift */; };
+		DA7226520F852F27E2E14907 /* BearyBatchSelect.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8B0BE78B8AB4E4E7274B30F /* BearyBatchSelect.swift */; };
 		2B979CB5DF4101B7E47E3483 /* BearyTrashText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FEEC14A81BBD0897BBB6FF8 /* BearyTrashText.swift */; };
 		062F6CFE573DE78B9C1FD966 /* BearyTrashItemExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BD6644CD8E16198B8082282 /* BearyTrashItemExtension.swift */; };
 		F40B6D3A5AE6DEEBAD0C786D /* BearyTrashSkeletonRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4C6556B920C8AB0347DDC0C /* BearyTrashSkeletonRowView.swift */; };
@@ -1369,6 +1372,9 @@
 		34CA849ED7E1B63373575C35 /* BearyGoogleSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyGoogleSignIn.swift; sourceTree = "<group>"; };
 		422F818D96F64171D4D9A052 /* BearyLoadingUX.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLoadingUX.swift; sourceTree = "<group>"; };
 		8090F5EEA8A6BD0781318309 /* BearyTrashViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashViewController.swift; sourceTree = "<group>"; };
+		892E4AFB6284E623B7B54DB5 /* BearyTrashBatchSelect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashBatchSelect.swift; sourceTree = "<group>"; };
+		A5BD658D0BE8478A8932E7FB /* BearyBatchOperations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBatchOperations.swift; sourceTree = "<group>"; };
+		F8B0BE78B8AB4E4E7274B30F /* BearyBatchSelect.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBatchSelect.swift; sourceTree = "<group>"; };
 		9FEEC14A81BBD0897BBB6FF8 /* BearyTrashText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashText.swift; sourceTree = "<group>"; };
 		6BD6644CD8E16198B8082282 /* BearyTrashItemExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashItemExtension.swift; sourceTree = "<group>"; };
 		C4C6556B920C8AB0347DDC0C /* BearyTrashSkeletonRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashSkeletonRowView.swift; sourceTree = "<group>"; };
@@ -2444,6 +2450,9 @@
 				34CA849ED7E1B63373575C35 /* BearyGoogleSignIn.swift */,
 				422F818D96F64171D4D9A052 /* BearyLoadingUX.swift */,
 				8090F5EEA8A6BD0781318309 /* BearyTrashViewController.swift */,
+				892E4AFB6284E623B7B54DB5 /* BearyTrashBatchSelect.swift */,
+				A5BD658D0BE8478A8932E7FB /* BearyBatchOperations.swift */,
+				F8B0BE78B8AB4E4E7274B30F /* BearyBatchSelect.swift */,
 				9FEEC14A81BBD0897BBB6FF8 /* BearyTrashText.swift */,
 				6BD6644CD8E16198B8082282 /* BearyTrashItemExtension.swift */,
 				C4C6556B920C8AB0347DDC0C /* BearyTrashSkeletonRowView.swift */,
@@ -4236,6 +4245,9 @@
 				0DC956B6AC65237C3DCE1E16 /* BearyGoogleSignIn.swift in Sources */,
 				BFB44A087D425B5428173C4A /* BearyLoadingUX.swift in Sources */,
 				869B426E9AA42A1CE7EA84B1 /* BearyTrashViewController.swift in Sources */,
+				68F4E39775A1C77C2CEE3AA6 /* BearyTrashBatchSelect.swift in Sources */,
+				4D9AD5A58C49C72C4D2A77B4 /* BearyBatchOperations.swift in Sources */,
+				DA7226520F852F27E2E14907 /* BearyBatchSelect.swift in Sources */,
 				2B979CB5DF4101B7E47E3483 /* BearyTrashText.swift in Sources */,
 				062F6CFE573DE78B9C1FD966 /* BearyTrashItemExtension.swift in Sources */,
 				F40B6D3A5AE6DEEBAD0C786D /* BearyTrashSkeletonRowView.swift in Sources */,
