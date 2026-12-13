@@ -307,11 +307,13 @@ class BearyProfileViewController: UIViewController {
         viewValue.translatesAutoresizingMaskIntoConstraints = false
         viewValue.backgroundColor = .clear
         viewValue.isHidden = true
-        // 模块区与日记区交界（2026-11-30 Li 定）：容器顶角 38pt、同弹窗。
-        // 裁剪落容器层：容器本身透明，但 clipsToBounds 会裁首张卡顶角成 38pt
-        // 弧，卡片自身保持 12pt 不动；底角不裁（maskedCorners 只留上两角），
+        // 模块区与日记区交界（2026-11-30 Li 定）：容器顶角跟屏幕角。
+        // 裁剪落容器层：容器本身透明，但 clipsToBounds 会裁首张卡顶角成
+        // 屏幕角弧，卡片自身保持 12pt 不动；底角不裁（maskedCorners 只留上两角），
         // 末张卡底角仍是自己的 12pt。抽屉态与脚部态共用同一容器，一处生效。
-        viewValue.layer.cornerRadius = BearySheetChrome.topCornerRadius
+        // 2026-12-13 弹窗改 Threads 式悬浮（顶角 28）后此处不跟随，
+        // 直取屏幕角保持现行视觉，是否跟改待 Li 定。
+        viewValue.layer.cornerRadius = BearyScreenCornerRadius.current
         viewValue.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         viewValue.clipsToBounds = true
         return viewValue

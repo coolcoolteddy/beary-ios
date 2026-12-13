@@ -16,6 +16,10 @@ import UIKit
 // 缩 0.92（只压暗）；面板底色实色 surface3、不透底（2026-11-30 Li 定，
 // 作废 2026-11-25 无色液态玻璃口径——玻璃本身半透、透出背后内容；无色
 // 超薄材质背板已删。顶栏／底栏／登录弹窗的玻璃不动，只改底部弹窗）；
+// Threads 式悬浮圆角（2026-12-13 Li 定）：呈现层原地裁剪——root view
+// mask 裁到左右下留边 8 的卡片轮廓（上 28／下跟屏幕角同心），留边透明、
+// 阴影背板贴在 container 里跟随 sheet frame；不包容器 VC，内容约束／
+// 量高／抓手／点外／下滑／键盘／iPad 居中／不可关闭路径一律原样；
 // 出现/消失走系统弹簧，不再是 0.38s/damping 0.7 定制弹簧；iPad 宽屏 600
 // iPad 宽屏 600 居中靠 widthFollowsPreferredContentSizeWhenEdgeAttached 保证。
 // 部署目标 iOS 16.0。
@@ -105,6 +109,7 @@ enum BearySystemSheet {
     /// 各自 .pageSheet 直 present）。与内容高底部 sheet 不同：不设 detent／
     /// 抓手／底色，页面自带底色与关闭钮；呈现动画与原写法一致
     /// （BearyMotion.animated(true)）。presented 守卫仍归调用方。
+    /// 整页不做悬浮留边（2026-12-13 悬浮圆角只管底部弹窗），保持原样。
     static func presentPageSheet(_ sheet: UIViewController, from presenter: UIViewController) {
         sheet.modalPresentationStyle = .pageSheet
         presenter.present(sheet, animated: BearyMotion.animated(true), completion: nil)
@@ -118,7 +123,10 @@ enum BearySystemSheet {
         // 玻璃半透、透出背后内容；改走实色 surface3（浅 #F5F5F5／深 #18181C）。
         // 无色超薄材质背板已删（installGlassBackdrop 随之删除）；各 sheet VC
         // 自己的 view.backgroundColor = .clear 先跑、本方法后跑，以这里为准。
-        sheet.view.backgroundColor = BearyColors.surface3
+        // 悬浮裁剪同在此统一装（2026-12-13）：手写顶角／applyTopCorners
+        // 的 sheet 都被 mask 收成同一悬浮轮廓，留边处透明。
+        sheet.loadViewIfNeeded()
+        BearySheetChrome.applyFloatingCorners(to: sheet.view)
         installAccessibilityFocusHandoff(for: sheet, presenter: sheet.presentingViewController)
         sheet.modalPresentationStyle = .pageSheet
         guard let spc = sheet.sheetPresentationController else { return }
@@ -214,7 +222,11 @@ enum BearySystemSheet {
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard let sheet = sheet, let containerView = gesture.view, let presentedView = sheet.view else { return }
             let point = gesture.location(in: containerView)
-            guard !presentedView.frame.contains(point) else { return }
+            // 悬浮留边（左右下 8pt 透明带）算卡片外，点之关闭；
+            // 卡片框内点按仍忽略，按钮／滚动照常。
+            let cardRect = BearySheetChrome.floatingCardRect(in: presentedView.bounds)
+            let cardFrame = cardRect.offsetBy(dx: presentedView.frame.minX, dy: presentedView.frame.minY)
+            guard !cardFrame.contains(point) else { return }
             // 登录页等自定义关闭路径：先问 presentationController delegate；
             // delegate 拦下（shouldDismiss=false）时由它自己走取消路径并关闭。
             // shouldDismiss 是 optional 方法：未实现时可选链回 nil、不拦下，直接 dismiss。
@@ -232,15 +244,104 @@ enum BearySystemSheet {
             true
         }
     }
+
+    /// 悬浮卡片阴影背板（2026-12-13）：root view 的 mask 会把自身阴影
+    /// 一并裁掉，故在 container 里 sheet view 下方贴一张同轮廓的
+    /// surface3 背板只出阴影，KVO 跟随 sheet frame——出现／下滑拖动／
+    /// 退场全程贴合。由焦点移交子 VC 的 viewWillAppear 调（present 与
+    /// configure 两条路径都覆盖），viewDidDisappear 摘掉。
+    fileprivate static func installFloatingShadow(for sheet: UIViewController) {
+        guard let containerView = sheet.sheetPresentationController?.containerView else { return }
+        if let handler = objc_getAssociatedObject(sheet, &floatingShadowHandlerKey) as? FloatingShadowHandler,
+           handler.isInstalled(in: containerView) {
+            handler.update()
+            return
+        }
+        let handler = FloatingShadowHandler(sheet: sheet, containerView: containerView)
+        objc_setAssociatedObject(sheet, &floatingShadowHandlerKey, handler, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    fileprivate static func removeFloatingShadow(for sheet: UIViewController) {
+        guard let handler = objc_getAssociatedObject(sheet, &floatingShadowHandlerKey) as? FloatingShadowHandler else { return }
+        handler.remove()
+        objc_setAssociatedObject(sheet, &floatingShadowHandlerKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    private final class FloatingShadowHandler {
+        private weak var sheet: UIViewController?
+        private let shadowView = UIView()
+        private var observations: [NSKeyValueObservation] = []
+
+        init(sheet: UIViewController, containerView: UIView) {
+            self.sheet = sheet
+            // 背板本身透明、只出 shadowPath 的阴影：实色底会把卡片
+            // 圆角外的方角填上 surface3，悬浮轮廓就没了。
+            shadowView.backgroundColor = .clear
+            shadowView.isUserInteractionEnabled = false
+            shadowView.isAccessibilityElement = false
+            BearyShadow.applyRaised(to: shadowView.layer)
+            containerView.insertSubview(shadowView, belowSubview: sheet.view)
+            observations = [
+                sheet.view.observe(\.center, options: [.new]) { [weak self] _, _ in self?.update() },
+                sheet.view.observe(\.bounds, options: [.new]) { [weak self] _, _ in self?.update() },
+                sheet.view.observe(\.alpha, options: [.new]) { [weak self] _, _ in self?.update() },
+            ]
+            update()
+        }
+
+        func isInstalled(in containerView: UIView) -> Bool {
+            shadowView.superview === containerView
+        }
+
+        func update() {
+            guard let sheetView = sheet?.view else { return }
+            let cardRect = BearySheetChrome.floatingCardRect(in: sheetView.bounds)
+            shadowView.frame = cardRect.offsetBy(dx: sheetView.frame.minX, dy: sheetView.frame.minY)
+            shadowView.alpha = sheetView.alpha
+            shadowView.layer.shadowPath = BearySheetChrome.floatingCardPath(
+                cardRect: CGRect(origin: .zero, size: cardRect.size)
+            ).cgPath
+        }
+
+        func remove() {
+            observations.forEach { $0.invalidate() }
+            observations = []
+            shadowView.removeFromSuperview()
+        }
+    }
 }
+
+private var floatingShadowHandlerKey: UInt8 = 0
 
 /// 审查批2-41 的焦点移交子 VC（见 installAccessibilityFocusHandoff）。
 private final class SheetAccessibilityFocusViewController: UIViewController {
     weak var presenter: UIViewController?
     private var didAppearOnce = false
 
+    /// 被呈现的 sheet 本体：本子 VC 可能挂在导航容器的栈顶页下，
+    /// 向上找到 presentingViewController 非空的那一层。
+    private var sheetAncestor: UIViewController? {
+        var current = parent
+        while let vc = current, vc.presentingViewController == nil {
+            current = vc.parent
+        }
+        return current ?? parent
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 悬浮阴影背板随出现装上（退场动画期间 KVO 跟随，消失后摘）。
+        if let sheet = sheetAncestor {
+            BearySystemSheet.installFloatingShadow(for: sheet)
+        }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // viewWillAppear 时 containerView 若还没就绪，这里补装一次（幂等）。
+        if let sheet = sheetAncestor {
+            BearySystemSheet.installFloatingShadow(for: sheet)
+        }
         didAppearOnce = true
         if presenter == nil { presenter = parent?.presentingViewController }
         if let sheetView = parent?.view {
@@ -250,6 +351,9 @@ private final class SheetAccessibilityFocusViewController: UIViewController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        if let sheet = sheetAncestor {
+            BearySystemSheet.removeFloatingShadow(for: sheet)
+        }
         guard didAppearOnce, parent?.isBeingDismissed == true || parent?.presentingViewController == nil else { return }
         if let presenterView = (presenter ?? parent?.presentingViewController)?.view {
             UIAccessibility.post(notification: .screenChanged, argument: presenterView)
