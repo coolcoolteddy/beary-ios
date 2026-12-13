@@ -181,7 +181,8 @@ extension BearyChromeViewController {
         case .settingsStorage:
             presentScreenshotSubpage(BearyStorageSettingsViewController())
         case .settingsDataUsage:
-            presentScreenshotSubpage(BearyDataUsageSettingsViewController())
+            // 数据用量页已并入存储空间页（设置整合），截图路由指向合并后的页。
+            presentScreenshotSubpage(BearyStorageSettingsViewController())
         case .settingsPrivacy:
             presentScreenshotSubpage(BearyPrivacySettingsViewController())
         case .settingsSecurity:

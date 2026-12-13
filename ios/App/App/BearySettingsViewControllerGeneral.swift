@@ -23,7 +23,8 @@ extension BearySettingsViewController {
     }
 
 
-    /// 2026-11-19 七组版：通用卡——语言／使用指南／音效／通知。
+    /// 通用卡——语言／音效／振动／通知（2026-12-13 Li 定设置整合：
+    /// 使用指南挪「帮助与反馈」组；振动开关与音效同组）。
     /// 语言点进子页（行尾文案随子页返回在 viewWillAppear 刷新）；
     /// 通知点进通知子页（四项开关＋权限未开启提示）；诊断日志已移到
     /// 反馈与建议卡的折叠里。
@@ -36,12 +37,12 @@ extension BearySettingsViewController {
         let languageContent = makeRow(title: "语言", detailLabel: languageDetail, iconName: "icon_language", showChevron: true)
         let languageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "语言", accessibilityValue: languageDetail.text, target: self, action: #selector(openLanguageSettingsPage))
         languageRowButton = languageButton
-        // C2：使用指南行（原齿轮菜单项，改由设置页承载；容器接线到教程重播页）。
-        let tutorialContent = makeRow(title: "使用指南", iconName: "icon_help", showChevron: true)
-        let tutorialButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "使用指南", target: self, action: #selector(tutorialButtonTapped))
         // 2026-10-29 音效包接入：音效开关行（默认开，关后全部音效静默；只门控音效，不动震动）。
         // 图标走其余行同款 makeRow(iconName:)（icon_volume，手绘包现有款）。
         let soundSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.sound.title", comment: ""), detail: nil, isOn: BearySoundPlayer.isEnabled, iconName: "icon_volume", target: self, action: #selector(soundSwitchValueChanged(_:))).row
+        // 2026-12-13 Li 定：振动开关与音效同组（默认开，关后全部触感反馈停，
+        // 见 BearyHaptics 门控）。官方手绘包无振动图标，不硬凑近义图标，行无图标。
+        let hapticsSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.haptics.title", comment: ""), detail: nil, isOn: BearyHaptics.isEnabled, target: self, action: #selector(hapticsSwitchValueChanged(_:))).row
         // 通知行：点进通知子页（写日记提醒、那年今日、
         // 留给明年的自己三个开关＋通知权限未开启提示）。
         // 图标用官方包的 bell（铃铛）。
@@ -51,8 +52,8 @@ extension BearySettingsViewController {
         // （见 buildVersionFooter，Bundle 动态读，不写死）。
         let rows: [UIView] = [
             makeSettingsTappableRow(content: languageContent, button: languageButton),
-            makeSettingsTappableRow(content: tutorialContent, button: tutorialButton),
             soundSwitchRow,
+            hapticsSwitchRow,
             makeSettingsTappableRow(content: notificationContent, button: notificationButton),
         ]
         let group = BearySettingsUI.makeGroupCard(title: "通用", rows: rows)
@@ -245,6 +246,12 @@ extension BearySettingsViewController {
                 vc.view.layoutIfNeeded()
             }
         }
+    }
+
+    @objc func hapticsSwitchValueChanged(_ sender: UISwitch) {
+        BearyHaptics.setEnabled(sender.isOn)
+        // 开启瞬间给一次 selection 确认手感（关时门控已关、自然无震）。
+        if sender.isOn { BearyHaptics.selection() }
     }
 
     @objc func soundSwitchValueChanged(_ sender: UISwitch) {

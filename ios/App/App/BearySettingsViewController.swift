@@ -143,7 +143,7 @@ final class BearySettingsViewController: UIViewController {
     /// accountSecurityWrap = [隐私与安全]；accountActionWrap = [账号]；
     /// 三者未登录 / 加载失败时隐藏。generalNotifyWrap = [通用]、
     /// personalizeWrap = [个性化]、storageDataWrap = [存储与数据]、
-    /// dataFeedbackWrap = [反馈与建议] 登录态无关，恒可见。
+    /// dataFeedbackWrap = [帮助与反馈] 登录态无关，恒可见。
     let generalNotifyWrap = UIStackView()
     let personalizeWrap = UIStackView()
     let storageDataWrap = UIStackView()
@@ -152,8 +152,6 @@ final class BearySettingsViewController: UIViewController {
     /// 反馈与建议组（2026-10-28 反馈 v3）：只剩「反馈与改进」一行；与通用 /
     /// 存储与数据组同款恒可见，不随登录态切换（游客进不了设置页，见任务说明）。
     let dataFeedbackWrap = UIStackView()
-    /// 关于组：只剩「致谢」一行；与通用／存储与数据／反馈与建议组同款恒可见，不随登录态切换。
-    let aboutWrap = UIStackView()
     /// 2026-11-19 七组版：账号卡（单账号行并进账号操作卡，合成一张
     /// 「账号」卡；2026-12-07 多账号切换去掉）——上面是当前账号行
     /// （本栈），下面退出登录＋账号更多折叠；仍登录态相关，未登录 /
