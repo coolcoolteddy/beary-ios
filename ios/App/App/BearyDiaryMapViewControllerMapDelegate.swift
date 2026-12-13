@@ -43,15 +43,19 @@ extension BearyDiaryMapViewController {
         marker.annotation = annotation
         marker.clusteringIdentifier = "DiaryMapPin"
         marker.canShowCallout = true
+        // 预览口径：层级名常显在针下（浙江省／宁波市／鄞州区／具体地点）。
+        marker.titleVisibility = .visible
         marker.markerTintColor = BearyColors.orange
         // 22a：大头针字形（篇数）由 MapKit 绘制、默认白色，落在橙色针体上；
         // 字形色是 App 可控属性，随橙底前景口径改 onBrand 恒墨色。
         marker.glyphTintColor = BearyColors.onBrand
-        if let group = group(for: annotation) {
-            marker.glyphText = "\(group.count)"
+        // 逐级聚合：字形＝该区域实际总篇数（超 99 显 99+），标题＝
+        // 该层地名（浙江省／宁波市／鄞州区／具体地点）。
+        if let pin = annotation as? DiaryMapAnnotation, pin.totalCount > 0 {
+            marker.glyphText = pin.totalCount > 99 ? "99+" : "\(pin.totalCount)"
             // 展示审计 G12-L11：篇数只画在针体字形里，读屏只读地点名——label 拼入篇数。
-            let placeName = (annotation.title ?? nil) ?? group.key
-            marker.accessibilityLabel = String(format: NSLocalizedString("map.pin_a11y_format", comment: ""), placeName, group.count)
+            let placeName = (annotation.title ?? nil) ?? ""
+            marker.accessibilityLabel = String(format: NSLocalizedString("map.pin_a11y_format", comment: ""), placeName, pin.totalCount)
         } else {
             marker.glyphText = nil
             marker.accessibilityLabel = nil
@@ -64,6 +68,17 @@ extension BearyDiaryMapViewController {
         if let cluster = annotation as? MKClusterAnnotation {
             mapView.deselectAnnotation(annotation, animated: false)
             zoomIntoCluster(cluster)
+            return
+        }
+        // 逐级聚合：点区域聚合放大到下一档（以针为中心），
+        // 点具体地点进该组日记列表（现行 selectGroup）。
+        if let pin = annotation as? DiaryMapAnnotation, pin.level != .place {
+            mapView.deselectAnnotation(annotation, animated: false)
+            let delta = pin.level.zoomInLatitudeDelta
+            let region = MKCoordinateRegion(
+                center: pin.coordinate,
+                span: MKCoordinateSpan(latitudeDelta: delta, longitudeDelta: delta))
+            mapView.setRegion(region, animated: BearyMotion.animated(true))
             return
         }
         guard let group = group(for: annotation) else { return }
@@ -92,5 +107,13 @@ extension BearyDiaryMapViewController {
         let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLng + maxLng) / 2)
         let span = MKCoordinateSpan(latitudeDelta: max(latSpan * 1.6, 0.01), longitudeDelta: max(lngSpan * 1.6, 0.01))
         mapView.setRegion(MKCoordinateRegion(center: center, span: span), animated: BearyMotion.animated(true))
+    }
+
+    /// 缩放跨档才重建聚合（国家→省/州→城市→区→具体地点逐级细化）；
+    /// 同档拖动不碰标记，防闪烁、保选中气泡。
+    func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+        let rawLevel = DiaryMapClusterLevel.level(forLatitudeDelta: mapView.region.span.latitudeDelta)
+        guard rawLevel != lastClusterRawLevel else { return }
+        refreshClusterAnnotations()
     }
 }

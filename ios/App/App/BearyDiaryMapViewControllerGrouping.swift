@@ -47,11 +47,12 @@ extension BearyDiaryMapViewController {
             // 骨架态不写空态文案（取数中“还没有日记”是假空态），状态行留空；
             // 取数完成仍为空时亮统一空态，状态行文案由空态标题承接。
             updateMapEmptyState()
-            // 只撤地点组标记。
-            for annotation in locatedAnnotations.values {
+            // 只撤聚合标记与坐标（逐级聚合输入一并清）。
+            for annotation in clusterAnnotations.values {
                 mapView.removeAnnotation(annotation)
             }
-            locatedAnnotations.removeAll()
+            clusterAnnotations.removeAll()
+            locatedCoordinates.removeAll()
             unlocatedGroups = []
             transientFailedGroups = []
             pendingGeocodeGroupIds = []
@@ -74,19 +75,14 @@ extension BearyDiaryMapViewController {
             status += " · " + String(format: NSLocalizedString("entries.recent_capped_count", comment: ""), allEntries.count)
         }
         statusLabel.text = status
-        // 先展示已有列表与已命中的坐标缓存：按组 ID 增量 diff（只摘新分组
-        // 里已没有的组，留下的标记对象常驻、标题/篇数就地刷），列表即时刷新，
+        // 先展示已有列表与已命中的坐标缓存：坐标只留新分组里还有的组，
+        // 聚合按当前缩放档增量刷新（标题/篇数随聚合走），列表即时刷新，
         // 缓存组一次成图；未缓存的组随后串行编码、逐批补标记。
         unlocatedGroups = []
         transientFailedGroups = []
-        removeLocatedAnnotations(notIn: Set(groups.map { $0.id }))
-        for group in groups {
-            if let annotation = locatedAnnotations[group.id] {
-                annotation.title = group.key
-                annotation.subtitle = "\(group.count) 篇"
-                refreshGlyph(for: annotation, count: group.count)
-            }
-        }
+        let groupIds = Set(groups.map { $0.id })
+        locatedCoordinates = locatedCoordinates.filter { groupIds.contains($0.key) }
+        refreshClusterAnnotations()
         var cachedLocated: [(group: BearyLocationMapGroup, coordinate: CLLocationCoordinate2D)] = []
         var pendingGroups: [BearyLocationMapGroup] = []
         for group in groups {
@@ -105,6 +101,7 @@ extension BearyDiaryMapViewController {
         }
         pendingGeocodeGroupIds = Set(pendingGroups.map { $0.id })
         addLocatedAnnotations(cachedLocated)
+        refreshClusterAnnotations()
         tableView.reloadData()
         restoreMapReturnContextIfNeeded()
         refreshListSheetSizing()

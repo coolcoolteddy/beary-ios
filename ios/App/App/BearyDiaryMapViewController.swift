@@ -128,9 +128,21 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     /// 故每区先用当前语言编一次区级本身，取回包的当语言行政名作补充期望集；
     /// 校验仍是精确相等（不放宽成包含匹配），防同名异地误落钉。
     var districtLocaleNamesCache: [String: Set<String>] = [:]
-    /// 组 ID → 在图标记（P2-9）：标记对象常驻地图、按组 ID 增删改，
-    /// 不随整批解析拆建；随页销毁。切账号时随标记一并清掉。
-    var locatedAnnotations: [String: MKPointAnnotation] = [:]
+    /// 组 ID → 已定位坐标（逐级聚合的输入）：坐标增量到达即刷新
+    /// 当前层聚合；随页销毁。切账号时一并清掉。
+    var locatedCoordinates: [String: CLLocationCoordinate2D] = [:]
+    /// 聚合 ID → 在图标记：标记对象常驻地图、按聚合 ID 增量 diff，
+    /// 层级或成员变化才增删，不随整批解析拆建；随页销毁。
+    var clusterAnnotations: [String: DiaryMapAnnotation] = [:]
+    /// 组 ID → 行政层级（国家/省州/城市/区）：存量字段合并为底，
+    /// 有坐标时逆地理编码补齐旧篇缺的层级（见 resolveGroupHierarchy）；
+    /// 只活本页内存。
+    var groupHierarchies: [String: DiaryLocation] = [:]
+    /// 已发起层级逆编的组：失败不重试刷请求，留存量字段回退。
+    var hierarchyResolveAttempted: Set<String> = []
+    /// 上次聚合用的原始缩放档：regionDidChange 只在跨档时重建聚合，
+    /// 同档拖动不碰标记（防闪烁、保选中气泡）。
+    var lastClusterRawLevel: DiaryMapClusterLevel?
     var loadGeneration = 0
     /// 列表骨架态（无数据时的取数起步）：列表出 3 行骨架卡、状态行留空，
     /// 替代“加载中…”文字；有数据时的后台刷新不进骨架，旧列表即占位。
@@ -348,10 +360,14 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             viewerIdAtOpen = currentViewerId
             // 先立即撤下旧身份地图数据，再用新身份重拉（见 clearMapDataForIdentityChange）。
             clearMapDataForIdentityChange()
-            // 切账号：P2-9 的组 ID → 标记映射也一并忘掉（旧标记已随
+            // 切账号：坐标／聚合标记／层级映射也一并忘掉（旧标记已随
             // clearMapDataForIdentityChange 撤下；映射不忘，下次重算会把
             // 旧标记当“已在图”就地更新却不重新上图）。
-            locatedAnnotations.removeAll()
+            locatedCoordinates.removeAll()
+            clusterAnnotations.removeAll()
+            groupHierarchies.removeAll()
+            hierarchyResolveAttempted.removeAll()
+            lastClusterRawLevel = nil
             // r17-m3：旧身份的返回记忆一并作废，不带到新身份
             //（clearMapDataForIdentityChange 已含 cancelGeocoding／
             // selectedGroup = nil／geocodeCache 清空，分支侧同款调用不再重复）。
