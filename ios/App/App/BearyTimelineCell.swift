@@ -483,7 +483,7 @@ final class BearyTimelineCell: UITableViewCell {
         cardStack.setCustomSpacing(0, after: metaStack)
         // 标题→正文 12（2026-12-10 Li 定：标题与正文的空须大于正文行间空；
         // 偏离规范表 6pt 口径，规范同步另行处理；卡片/详情仍为 6，不动）。
-        cardStack.setCustomSpacing(12, after: titleLabel)
+        cardStack.setCustomSpacing(BearySpace.sm, after: titleLabel)
         cardStack.setCustomSpacing(14, after: contentLabel)
         cardStack.setCustomSpacing(12, after: thumbsScrollView)
         cardStack.setCustomSpacing(12, after: carouselDotsView)
@@ -963,7 +963,7 @@ final class BearyTimelineCell: UITableViewCell {
         // lineSpacing 代替 lineHeightMultiple：只加行间距离、不垫首行顶——
         // lineHeightMultiple 会在首行顶上垫约 17pt，是时间行→正文空白三段之一。
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = BearyDynamicType.diaryBodyFont().lineHeight * 0.36
+        paragraph.lineSpacing = BearyDynamicType.diaryBodyFont().lineHeight * 0.26
         paragraph.lineBreakMode = .byWordWrapping // polish-p2-1
         // 2026-12-05 三套审查 L-02：标点避头尾（卡片 attributedBody 同款）。
         paragraph.lineBreakStrategy = .pushOut
@@ -972,13 +972,13 @@ final class BearyTimelineCell: UITableViewCell {
         let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带截断模式，否则默认换行会盖掉 label 的截尾。
         let titleParagraph = NSMutableParagraphStyle()
-        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.36
+        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24
         titleParagraph.lineBreakMode = .byTruncatingTail
         titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         titleLabel.isHidden = trimmedTitle.isEmpty
         // 标题隐藏时其后间距置 0，正文直接贴头行间距（卡片／详情同款口径；
         // UIStackView 会把 setCustomSpacing 的值算在隐藏行之后，不归零会多 12pt）。
-        cardStackReference?.setCustomSpacing(trimmedTitle.isEmpty ? 0 : 12, after: titleLabel)
+        cardStackReference?.setCustomSpacing(trimmedTitle.isEmpty ? 0 : BearySpace.sm, after: titleLabel)
         // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2，与卡片/详情同口径。
         contentLabel.attributedText = BearyText.inlineAttributedText(from: body, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         // TL-3 引用卡（C4 起复用公共 BearyQuoteCardView，不再自绘）：

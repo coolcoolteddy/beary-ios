@@ -24,7 +24,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     func estimatedTimelineRowHeight(for entry: Entry, tableWidth: CGFloat) -> CGFloat {
         let contentWidth = max(0, tableWidth - 84)
         let text = entry.content ?? ""
-        let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.diaryBodyFont().lineHeight * 0.36, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text))
+        let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.diaryBodyFont().lineHeight * 0.26, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text))
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && !BearyGIF.isInlineImageKey($0, content: text, title: entry.title ?? "") }
         let hasImages = !imageKeys.isEmpty
         let hasTitle = !(entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -35,7 +35,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         var height: CGFloat = 6 + 14  // 列顶 + 栈顶
         height += 28   // meta 行（⋯钮 28）
         height += 12   // meta→正文
-        if hasTitle { height += BearyDynamicType.cardTitleFont().lineHeight * 1.36 * 2 + 12 }  // 标题行（最多 2 行，G1-10；行 pitch 1.36，2026-12-10 Li 定）+ 标题→正文 12
+        if hasTitle { height += BearyDynamicType.cardTitleFont().lineHeight * 1.24 * 2 + BearySpace.sm }  // 标题行（最多 2 行，G1-10；行 pitch 1.36，2026-12-10 Li 定）+ 标题→正文 12
         height += textHeight
         height += 14   // 正文→下行
         if hasImages {

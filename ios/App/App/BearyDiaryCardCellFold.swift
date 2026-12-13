@@ -31,7 +31,7 @@ extension BearyDiaryCardCell {
         // lineSpacing 口径：行间距离只加在行与行之间，单行高不含间距；
         // 直接 full/single 会把 (n−1) 份间距算进行数（6 行量成 9 行），
         // 须按 (full + spacing) / (single + spacing) 计（与 estimatedCardHeight 同口径）。
-        let spacing = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize)).lineHeight * 0.36
+        let spacing = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize)).lineHeight * 0.26
         let lines = Int(ceil((fullHeight + spacing) / (singleHeight + spacing) - 0.01))
         let overflow = lines > 6
         if foldOverflowCache.count > 200 { foldOverflowCache.removeAll() }

@@ -313,7 +313,7 @@ extension BearyDraftBoxViewController {
         // 摘要是草稿正文原文，含 [mood:]/[gif:] 记号：走卡片同款渲染，
         // 行高 1.36、尾部截断口径与原来一致。
         let summaryStyle = NSMutableParagraphStyle()
-        summaryStyle.lineHeightMultiple = 1.36
+        summaryStyle.lineHeightMultiple = 1.26
         summaryStyle.lineBreakMode = .byTruncatingTail
         summaryLabel.attributedText = BearyText.inlineAttributedText(from: summary, font: summaryLabel.font, color: BearyColors.ink, paragraphStyle: summaryStyle, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: draftValue.images.compactMap { $0.serverKey })
         inner.addArrangedSubview(summaryLabel)
