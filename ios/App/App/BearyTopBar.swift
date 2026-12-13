@@ -37,9 +37,9 @@ final class BearyTopBar: UIView {
     /// - Parameters:
     ///   - title: 标题文案（nil 即空标题，调用方事后给 titleLabel.text 赋值也行）。
     ///   - height: 顶栏高，默认 60。
-    ///   - backgroundColor: 栏底色，默认 bg；个人页传 .clear（吸顶条已接管背景）。
+    ///   栏底色固定 bg（与页面同色，静止态无横带；2026-12-13 合集页传 surface1 显浅灰带实证，不再开放传色）。
     ///   - onBack: 返回钮点按回调。
-    init(title: String? = nil, height: CGFloat = defaultHeight, backgroundColor: UIColor = BearyColors.bg, backLeadingInset: CGFloat = BearySpace.lg, titleTrailingInset: CGFloat = BearySpace.lg, adaptiveHeight: Bool = false, onBack: (() -> Void)? = nil) {
+    init(title: String? = nil, height: CGFloat = defaultHeight, backLeadingInset: CGFloat = BearySpace.lg, titleTrailingInset: CGFloat = BearySpace.lg, adaptiveHeight: Bool = false, onBack: (() -> Void)? = nil) {
         self.barHeight = height
         self.onBack = onBack
         backButton = BearyGlassButton.navCircle(type: .system)
@@ -59,7 +59,7 @@ final class BearyTopBar: UIView {
         titleLabel.text = title
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        self.backgroundColor = backgroundColor
+        self.backgroundColor = BearyColors.bg
         addSubview(backButton)
         addSubview(titleLabel)
         backButton.addTarget(self, action: #selector(backButtonTapped), for: .touchUpInside)
