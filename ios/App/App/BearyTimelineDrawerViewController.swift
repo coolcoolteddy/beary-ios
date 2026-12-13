@@ -888,7 +888,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
     // MARK: - 开／关
 
     /// 打开抽屉（已打开时 no-op；减动效时 duration 0 瞬时到位）。
-    func open(animated: Bool, velocity: CGFloat = 0) {
+    /// hapticOnSettle 只给交互松手落位（Li 2026-12-13 22:26）：动画落停
+    /// 且真到位才 selection；菜单钮点按与程序化开关不震。
+    func open(animated: Bool, velocity: CGFloat = 0, hapticOnSettle: Bool = false) {
         if isOpen && progress >= BearyTimelineDrawerMetrics.progressOpen { return }
         // 只有从关到开的真过渡才移读屏焦点；交互关闭不够弹回打开态
         // 时焦点本就在抽屉内，不抢。
@@ -900,6 +902,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
         view.layoutIfNeeded()
         animateProgress(to: BearyTimelineDrawerMetrics.progressOpen, animated: animated, velocity: velocity) { [weak self] in
             guard let self = self else { return }
+            if hapticOnSettle && self.progress >= BearyTimelineDrawerMetrics.progressOpen {
+                BearyHaptics.selection()
+            }
             self.onOpenStateChanged?(true)
             if wasOpen == false {
                 UIAccessibility.post(notification: .screenChanged, argument: self.titleLabel)
@@ -908,11 +913,15 @@ final class BearyTimelineDrawerViewController: UIViewController {
     }
 
     /// 关闭抽屉（已关好时 no-op；交互打开中途取消也走这里滑回并隐藏）。
-    func close(animated: Bool, velocity: CGFloat = 0) {
+    /// hapticOnSettle 口径同 open：只给交互松手落位，落停真到位才震。
+    func close(animated: Bool, velocity: CGFloat = 0, hapticOnSettle: Bool = false) {
         if !isOpen && progress <= BearyTimelineDrawerMetrics.progressClosed { return }
         isOpen = false
         animateProgress(to: BearyTimelineDrawerMetrics.progressClosed, animated: animated, velocity: velocity) { [weak self] in
             guard let self = self else { return }
+            if hapticOnSettle && self.progress <= BearyTimelineDrawerMetrics.progressClosed {
+                BearyHaptics.selection()
+            }
             self.view.isHidden = true
             self.onOpenStateChanged?(false)
         }
@@ -940,7 +949,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 交互打开松手（宿主左边缘 pan .ended）：滑过 1/3 或一甩即开，不够滑回。
     func finishInteractiveOpen(velocity: CGFloat) {
         if progress > BearyTimelineDrawerMetrics.completionThreshold || velocity > BearyTimelineDrawerMetrics.flickVelocity {
-            open(animated: true, velocity: velocity)
+            // 起始为关、落位为开，真改状态才带落位振动；不够滑回不震。
+            open(animated: true, velocity: velocity, hapticOnSettle: true)
         } else {
             close(animated: true, velocity: velocity)
         }
@@ -962,7 +972,8 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 交互关闭松手（.ended）：滑回超 1/3 或向左一甩即关，不够弹回打开态。
     func finishInteractiveClose(velocity: CGFloat) {
         if progress < BearyTimelineDrawerMetrics.progressOpen - BearyTimelineDrawerMetrics.completionThreshold || velocity < -BearyTimelineDrawerMetrics.flickVelocity {
-            close(animated: true, velocity: velocity)
+            // 起始为开、落位为关，真改状态才带落位振动；不够弹回不震。
+            close(animated: true, velocity: velocity, hapticOnSettle: true)
         } else {
             open(animated: true, velocity: velocity)
         }

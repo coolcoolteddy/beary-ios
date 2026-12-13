@@ -4,10 +4,13 @@ import UIKit
 
 
 // MARK: - 振动（Li 2026-10-26 批准三件套；2026-12-13 定设置加振动开关）
-// 分档清单（2026-12-13 与 Muse 讨论定）：selection 只给多选勾选；
+// 分档清单（2026-12-13 与 Muse 讨论定，22:26 Li 定再多来点不要太多）：
+// selection 给多选勾选/底栏切段/负一屏交互落位/收藏切换；medium 给
+// 长按进多选（原直调生成器绕过开关，本次收编门控，强度不变）；
 // light 给按压确认/左滑删除；success 给保存发布等成功确认；warning 给
 // 拒绝/校验失败/删除确认（删除流程只震一次，不双震）；失败不另设
-// error 档。置顶/收藏/底栏切换/日历选日/普通点按导航滚动不震。
+// error 档。置顶等 #3417 四处路径落地后再接成功分支；日历选日/标签与
+// 日记本切换/弹窗出现/普通点按导航滚动不震。
 // 开关默认开、关全关（prepare 一并门控）；系统触感关时系统自动不震；
 // 不拿减动效门控（两者不是一回事）。
 enum BearyHaptics {
@@ -24,10 +27,21 @@ enum BearyHaptics {
         if selectionGenerator == nil { selectionGenerator = UISelectionFeedbackGenerator() }
         return selectionGenerator!
     }
-    /// 多选勾选/取消勾选（最轻一档）。
+    /// 多选勾选/取消勾选、底栏切段、负一屏交互落位、收藏切换（最轻一档）。
     static func selection() {
         guard isEnabled else { return }
         selectionGen().selectionChanged()
+    }
+    private static var mediumGenerator: UIImpactFeedbackGenerator?
+    private static func mediumGen() -> UIImpactFeedbackGenerator {
+        if mediumGenerator == nil { mediumGenerator = UIImpactFeedbackGenerator(style: .medium) }
+        return mediumGenerator!
+    }
+    /// 长按识别确认（进多选）：比勾选重一档，作模式进入的强确认；
+    /// 后续勾选仍走 selection。读屏自定义操作进多选无长按，不震。
+    static func medium() {
+        guard isEnabled else { return }
+        mediumGen().impactOccurred()
     }
     /// 审计动效组：生成器缓存复用——prepare() 只对同一实例有效，现建现扔
     /// 的旧写法使 prepare 永远落空（全仓 prepare() 为 0 处即源于此）。

@@ -67,6 +67,8 @@ enum BearyBookmarkStore {
             handler: { [weak viewController] in
                 guard let viewController = viewController else { return }
                 let nowBookmarked = toggle(entryId: entryId)
+                // 收藏切换 selection（Li 2026-12-13 22:26）：toggle 落地后才震。
+                BearyHaptics.selection()
                 BearyToast.show(in: viewController.view, message: NSLocalizedString(nowBookmarked ? "timeline.foot.bookmarked" : "timeline.foot.unbookmarked", comment: ""))
             },
             iconName: bookmarked ? "icon_bookmark_fill" : "icon_bookmark",
