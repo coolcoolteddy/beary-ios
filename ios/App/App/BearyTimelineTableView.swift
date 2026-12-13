@@ -205,9 +205,10 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         let leading: CGFloat = isDayPanel ? 16 : 36
         var bottomView: UIView = label
         // B-G8: day header uses web .cal-day-t (top 16, bottom 4); timeline section
-        // headers keep .date-h (top 18, bottom 8). They previously shared 18/8,
+        // headers keep .date-h (top 18, bottom 2 since 2026-12-13 Li 定蓝点上方
+        // 空隙收小：组头下边距 8→2，与首篇卡顶收紧共收 25pt). They previously shared 18/8,
         // so the day header was 2/4pt too tall.
-        var bottomConstant: CGFloat = isDayPanel ? -4 : -8
+        var bottomConstant: CGFloat = isDayPanel ? -4 : -2
         // R15-L1：当日失败时日期保留、日期旁出文字重试钮（重拉当日，
         // 不清行）；第 15 项“失败文案本身即重试入口（再点日期）”已废止。
         if isDayPanel && dayPanelFailed {
