@@ -90,7 +90,8 @@ enum BearyIconMotion {
     /// 点赞/发布/拒绝三处专属反馈（成功/警告）另算。
     /// 缩放一律走按钮层（button.transform）：图标层 pop 与粒子 overlay 不受影响，
     /// 三层叠加不抢 transform；行级全宽钮与 imageView 自带旋转的钮不用它。
-    /// 减动效：缩放直达终值（普通按压）。
+    /// 减动效：只降透明度到 0.9、不缩放（2026-12-14 批1，scan-D D-35；
+    /// 旧为瞬间缩放 0.95，与统一口径不符；透明度值与行级按压同档）。
     /// 审计第 30 项的分流保留：touchDown 与重新滑入都只恢复视觉按压态；
     /// touchDragEnter 只在已开始的触摸序列内触发。
     /// 成功/警告反馈按实际结果触发（publishSuccess/rejectionWarning），不受此分流影响。
@@ -101,7 +102,8 @@ enum BearyIconMotion {
     static func pressDownVisual(on control: UIControl) {
         let pressed = CGAffineTransform(scaleX: 0.95, y: 0.95)
         guard BearyMotion.animated(true) else {
-            control.transform = pressed
+            control.transform = .identity
+            control.alpha = 0.9
             return
         }
         // Li 2026-11-21 点选：按下 0.1s，不走 BearyMotion.micro（全局 0.18s token）。
@@ -113,16 +115,20 @@ enum BearyIconMotion {
     /// 松手弹簧回 1：第十四轮审计二-2（Li 2026-11-12 定版）——原三段关键帧
     /// （1.03 → 0.99 → 1，0.32s）合成单段 0.18s 弹簧动画；阻尼 0.7 为规范
     /// 统一弹簧阻尼，弹簧自然超调后收敛，视觉仍是轻缩后回弹。
-    /// 减动效关时瞬时回 1（普通按压）。
+    /// 减动效时瞬时复位（transform 与 alpha 都回终值，批1只透明度口径）；
+    /// 正常路径动画里也带 alpha 回 1，防按压中途开关减动效留下半透明。
     /// 审计 M1：同 pressDownVisual，补 .allowUserInteraction 与
     /// .beginFromCurrentState——回弹中途再按不从模型值起跳、不吞下一按。
     static func pressUp(on control: UIControl) {
         guard BearyMotion.animated(true) else {
             control.transform = .identity
+            // 按压中途被禁用的钮 alpha 由禁用态管（0.4），不误恢复为 1。
+            if control.isEnabled { control.alpha = 1 }
             return
         }
         UIView.animate(withDuration: BearyMotion.micro, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: {
             control.transform = .identity
+            if control.isEnabled { control.alpha = 1 }
         })
     }
 

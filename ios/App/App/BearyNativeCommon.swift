@@ -50,6 +50,7 @@ enum BearyLocalBucket {
 
 /// 间距 token（视觉清单 Grok 项 1.1）：页面只引用 token，不再写散落数字。
 /// xs 组内间距 / sm 相关间距 / md 卡片内边距 / lg 页边距 / xl 基础档（规格附录第 1 项已定：20 入档，与 24／32 并列；现有页面不逐页重排）。
+/// xxxxl 48 为 2026-12-14 批1补档（大区块间距，此前无档导致裸写）。
 enum BearySpace {
     static let xs: CGFloat = 4
     static let sm: CGFloat = 8
@@ -58,6 +59,7 @@ enum BearySpace {
     static let xl: CGFloat = 20
     static let xxl: CGFloat = 24
     static let xxxl: CGFloat = 32
+    static let xxxxl: CGFloat = 48
 }
 
 /// 个人页封面高（第二十四批第 4 项）：个人页（ProfileVC）与编辑资料页
