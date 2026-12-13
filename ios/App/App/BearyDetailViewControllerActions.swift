@@ -114,24 +114,11 @@ extension BearyDetailViewController {
         optimistic.pinnedAt = pinning ? Date.nowMs : nil
         entry = optimistic
         onPinChanged?(optimistic)
-        if isGuestLocalEntry {
-            // 游客本地篇置顶只落本地 -1 桶：不调服务端、不进离线 outbox
-            // （outbox 联网后会拿本地 id 去打服务端）。落盘失败回滚原态。
+        persistPinLocally(optimistic)
+        if !BearyDiaryPin.needsServer(entry) {
+            // 本地独有／只留本机／游客篇只落本地，不调服务端、不进 outbox。
             pinBusy = false
-            let accountId = SessionManager.localAccountId
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
-                let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: optimistic)
-                DispatchQueue.main.async {
-                    guard let self = self, self.entry.id == entryId else { return }
-                    if ok {
-                        BearyDiaryPin.notePinResult(entryId: entryId, pinned: pinning)
-                    } else {
-                        self.entry = originalTarget
-                        self.onPinChanged?(originalTarget)
-                        BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
-                    }
-                }
-            }
+            BearyDiaryPin.notePinResult(entryId: entryId, pinned: pinning)
             return
         }
         if BearyConnectivity.isOffline {
@@ -153,6 +140,7 @@ extension BearyDetailViewController {
                     if let pinned = resp.pinned { updated.pinned = pinned ? 1 : 0 }
                     if let pinnedAt = resp.pinnedAt { updated.pinnedAt = pinnedAt } else if !pinning { updated.pinnedAt = nil }
                     strongSelf.entry = updated
+                    strongSelf.persistPinLocally(updated)
                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
                     strongSelf.onPinChanged?(updated)
                 case .failure(let err):
@@ -163,6 +151,7 @@ extension BearyDetailViewController {
                         BearyToast.show(in: strongSelf.view, message: NSLocalizedString("offline.toast.queued", comment: ""))
                     } else {
                         strongSelf.entry = originalTarget
+                        strongSelf.persistPinLocally(originalTarget)
                         strongSelf.onPinChanged?(originalTarget)
                         if case .unauthorized = err {
                             // 401 对齐通用规则（数据同步审阅 c）：只回滚，不弹 toast、
@@ -182,12 +171,14 @@ extension BearyDetailViewController {
                                     updated.pinned = server.isPinned ? 1 : 0
                                     updated.pinnedAt = server.pinnedAt
                                     strongSelf.entry = updated
+                                    strongSelf.persistPinLocally(updated)
                                     BearyDiaryPin.notePinResult(entryId: entryId, pinned: updated.isPinned)
                                     strongSelf.onPinChanged?(updated)
                                     // 复核成功即静默保留成功态（审阅 #6「不提示」）：
                                     // 成功 toast 是正常回包路径的反馈，复核路径不补。
                                 } else {
                                     strongSelf.entry = originalTarget
+                                    strongSelf.persistPinLocally(originalTarget)
                                     strongSelf.onPinChanged?(originalTarget)
                                     BearyToast.show(in: strongSelf.view, message: BearyDiaryPin.errorMessage(for: err, pinning: pinning))
                                 }
@@ -201,6 +192,17 @@ extension BearyDetailViewController {
             BearyAPI.shared.pinEntry(id: entryId, completion: completion)
         } else {
             BearyAPI.shared.unpinEntry(id: entryId, completion: completion)
+        }
+    }
+
+    /// 置顶本地先行落盘：只改 pinned 两字段补丁，盘上无此篇回落整篇 upsert。
+    func persistPinLocally(_ target: Entry) {
+        guard let targetId = target.id, !targetId.isEmpty else { return }
+        let pinAccount = BearyDiaryPin.pinAccountId(for: target)
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: pinAccount) {
+            if !BearyEntrySyncStore.patchPinned(accountId: pinAccount, entryId: targetId, pinned: target.pinned, pinnedAt: target.pinnedAt) {
+                _ = BearyEntrySyncStore.upsertEntry(accountId: pinAccount, entry: target)
+            }
         }
     }
 

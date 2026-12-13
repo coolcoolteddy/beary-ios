@@ -40,24 +40,12 @@ extension BearyTimelineViewController {
         optimistic.pinned = pinning ? 1 : 0
         optimistic.pinnedAt = pinning ? Date.nowMs : nil
         updatePinInModels(entry: optimistic)
-        if entry.authorId == SessionManager.localAccountId && SessionManager.shared.currentUser == nil {
-            // 游客本地篇置顶只落本地 -1 桶（详情页同款）：不调服务端、
-            // 不进离线 outbox（联网后会拿本地 id 去打服务端必 401）。
-            // 落盘失败回滚原态。
+        if !BearyDiaryPin.needsServer(entry) {
+            // 本地独有／只留本机／游客篇置顶只落本地（批量同口径）：
+            // 服务端无此篇，不调服务端、不进离线 outbox。落盘在
+            // updatePinInModels 内统一做。
             pinBusy = false
-            let accountId = SessionManager.localAccountId
-            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
-                let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: optimistic)
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    if ok {
-                        BearyDiaryPin.notePinResult(entryId: entryId, pinned: pinning)
-                    } else {
-                        self.updatePinInModels(entry: originalTarget)
-                        BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
-                    }
-                }
-            }
+            BearyDiaryPin.notePinResult(entryId: entryId, pinned: pinning)
             return
         }
         if BearyConnectivity.isOffline {
@@ -161,6 +149,15 @@ extension BearyTimelineViewController {
         // 无下标改写、didSet 不触发，快照不清会拿旧分区渲染（置顶区不出
         // 或原位不摘）。显式清掉，下一次读取按新模型重建。
         cachedSections = nil
+        // 置顶本地先行落盘（2026-12-13）：只改 pinned 两字段补丁，
+        // 盘上无此篇回落整篇 upsert；乐观／成功／回滚三路都经本函数，
+        // 落盘态与内存态恒一致，重启不丢、本地读侧看得到。
+        let pinAccount = BearyDiaryPin.pinAccountId(for: entry)
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: pinAccount) {
+            if !BearyEntrySyncStore.patchPinned(accountId: pinAccount, entryId: entryId, pinned: entry.pinned, pinnedAt: entry.pinnedAt) {
+                _ = BearyEntrySyncStore.upsertEntry(accountId: pinAccount, entry: entry)
+            }
+        }
         reloadVisibleTimelineRow(entryId: entryId)
     }
 

@@ -444,7 +444,12 @@ enum BearyBatchOperations {
         var targets = unpinned
         var limited = false
         if !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
-            let already = BearyDiaryPin.pinnedIds(excluding: "", in: entries).count
+            // 免费计数全量口径：选中集＋记忆＋本机全部可见篇的置顶并集，
+            // 只数选中集会漏算选中集外的已置顶、超名额放行。
+            var alreadyIds = BearyDiaryPin.pinnedIds(excluding: "", in: entries)
+            alreadyIds.formUnion(BearyDiaryBookStore.localEntries(accountId: accountId)
+                .filter { $0.isPinned }.compactMap { $0.id })
+            let already = alreadyIds.count
             let remaining = max(0, BearyDiaryPin.maxPinnedCount - already)
             if unpinned.count > remaining {
                 targets = Array(unpinned.prefix(remaining))

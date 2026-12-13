@@ -1495,6 +1495,26 @@ enum BearyEntrySyncStore {
         return ok
     }
 
+    /// 置顶字段补丁落盘：按 id 在日文件里只改 pinned/pinnedAt，
+    /// 不整篇 upsert（防覆盖操作期间的编辑、防复活已删篇）。
+    /// 盘上无此篇回 false，调用方回落 upsertEntry。
+    @discardableResult
+    static func patchPinned(accountId: Int, entryId: String, pinned: Int?, pinnedAt: Int?) -> Bool {
+        guard let dir = accountDir(accountId: accountId) else { return false }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        for name in names where name.hasSuffix(".json") {
+            let dayKey = String(name.dropLast(".json".count))
+            guard var entries = loadDay(accountId: accountId, dayKey: dayKey) else { continue }
+            guard entries.contains(where: { $0.id == entryId }) else { continue }
+            for index in entries.indices where entries[index].id == entryId {
+                entries[index].pinned = pinned
+                entries[index].pinnedAt = pinnedAt
+            }
+            return saveDay(accountId: accountId, dayKey: dayKey, entries: entries)
+        }
+        return false
+    }
+
     /// 发布/编辑 upsert：按篇时区定日，日文件内同 id 替换、否则追加并按服务端序重排。
     /// 编辑不改 createdAt，故日归属恒定；发布的新篇 createdAt 即当日。
     /// 返回 false 仅当无法归日或写盘失败。
