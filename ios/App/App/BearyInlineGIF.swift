@@ -314,16 +314,28 @@ enum BearyGIF {
     /// 见 ~/workspace/beary-gif-upload-server.diff）。
     static let imageExtensions = ["gif", "jpg", "jpeg", "png", "webp"]
 
-    /// key 是不是自定义心情图片 key（只看后缀；是不是“内联进正文”另见
-    /// isInlineImageKey——普通照片也是同款 key，只看后缀分不出来）。
+    /// 本地表情 key：字节的 SHA-256 哈希本身（64 位小写十六进制）。
+    /// rand 段即完整哈希——落在现行 [gif:[a-z0-9]+] 正则内，记号
+    /// 格式不变；日记 images 里放哈希，解析找回哈希后经哈希伪 URL
+    /// 由图片加载器拦截只读本机。旧服务端 key 仍按旧路解析。
+    static func isLocalEmojiKey(_ key: String) -> Bool {
+        key.count == 64 && key.allSatisfy { $0.isHexDigit && !$0.isUppercase }
+    }
+
+    /// key 是不是自定义心情图片 key（本地哈希，或旧服务端 key 的
+    /// 后缀；是不是“内联进正文”另见 isInlineImageKey——普通照片
+    /// 也是同款 key，只看后缀分不出来）。
     static func isImageKey(_ key: String) -> Bool {
+        if isLocalEmojiKey(key) { return true }
         let lower = key.lowercased()
         return imageExtensions.contains { lower.hasSuffix(".\($0)") }
     }
 
     /// 完整 key → rand 部分（`123/1794482000000_ab12cd34.gif` → `ab12cd34`；
-    /// 常规图同款，`..._ab12cd34.jpg` → `ab12cd34`）。
+    /// 常规图同款，`..._ab12cd34.jpg` → `ab12cd34`；本地哈希 key
+    /// 的 rand 就是哈希本身）。
     static func randKey(from fullKey: String) -> String? {
+        if isLocalEmojiKey(fullKey) { return fullKey }
         let last = fullKey.split(separator: "/").last.map(String.init) ?? fullKey
         guard let underscore = last.lastIndex(of: "_") else { return nil }
         let rand = String(last[last.index(after: underscore)...])
@@ -342,6 +354,10 @@ enum BearyGIF {
     /// 记号引用——普通照片也是同款 key，不看记号分不出来。
     static func isInlineImageKey(_ key: String, content: String, title: String = "") -> Bool {
         if key.lowercased().hasSuffix(".gif") { return true }
+        // 本地哈希：普通照片也是哈希 key，只认记号引用（与常规图同口径）。
+        if isLocalEmojiKey(key) {
+            return (title + "\n" + content).contains("[gif:\(key)]")
+        }
         guard let rand = randKey(from: key) else { return false }
         return (title + "\n" + content).contains("[gif:\(rand)]")
     }
@@ -951,27 +967,27 @@ final class BearyInlineGIFOverlay: NSObject {
 // MARK: - 长按 GIF 加进我的表情库（详情 / 卡片 / 时间线共用）
 
 /// 就近找 presenter 弹确认底 sheet（标题留空、与详情 ⋯ 菜单同款），
-/// 点“添加表情”即调库接口；结果 toast 复用现有失败文案口径。
+/// 点添加即入本地库（哈希图直接入库、旧 key 下回转哈希）；结果 toast 复用现有失败文案口径。
 enum BearyGIFAddPresenter {
 
     static func presentAddGIF(from view: UIView, fullKey: String) {
         guard let vc = nearestViewController(from: view) else { return }
         BearyConfirmSheet.show(from: vc, title: "", message: nil, actions: [
-            BearyConfirmSheet.Action(title: "添加表情", style: .default, handler: { [weak vc] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("emoji.add.action", comment: ""), style: .default, handler: { [weak vc] in
                 guard let vc = vc else { return }
                 BearyGIFLibrary.add(key: fullKey) { result in
                     DispatchQueue.main.async { [weak view] in
                         switch result {
-                        case .added: BearyToast.show(in: vc.view, message: "已添加到自定义")
-                        case .alreadyAdded: BearyToast.show(in: vc.view, message: "已添加过")
+                        case .added: BearyToast.show(in: vc.view, message: NSLocalizedString("emoji.add.added", comment: ""))
+                        case .alreadyAdded: BearyToast.show(in: vc.view, message: NSLocalizedString("emoji.add.already_added", comment: ""))
                         case .full:
-                            BearyToast.show(in: vc.view, message: "表情库满了，先删掉一些再添加")
+                            BearyToast.show(in: vc.view, message: NSLocalizedString("emoji.library.full", comment: ""))
                             BearyIconMotion.denyShake(on: view, key: "bearyGIFAddDenyShake")
                         case .notViewable:
-                            BearyToast.show(in: vc.view, message: "这个图片已经加不了了")
+                            BearyToast.show(in: vc.view, message: NSLocalizedString("emoji.add.not_viewable", comment: ""))
                             BearyIconMotion.denyShake(on: view, key: "bearyGIFAddDenyShake")
                         case .failed:
-                            BearyToast.show(in: vc.view, message: "添加失败，请重试")
+                            BearyToast.show(in: vc.view, message: NSLocalizedString("attachment.add_failed", comment: ""))
                             BearyIconMotion.denyShake(on: view, key: "bearyGIFAddDenyShake")
                         }
                     }

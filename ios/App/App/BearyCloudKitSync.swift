@@ -378,20 +378,31 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             cacheAssets(for: entry, record: record)
         }
         if let profileRecord = stateLock.withLock({ profileAssetsMirror }) {
-            cacheProfileAssetsAvatar(record: profileRecord)
+            cacheProfileAssetsAssets(record: profileRecord)
         }
     }
 
-    /// profile-assets 记录上的头像 asset 落盘：字节进小资产持久目录
-    /// （＋媒体缓存镜像），哈希与记录 avatarHash 对不上即丢弃。
-    /// 已有字节时跳过（内容寻址，同哈希同字节）。
-    private func cacheProfileAssetsAvatar(record: CKRecord) {
-        guard let hash = BearyCloudKitRecord.string(record, "avatarHash"),
-              BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil,
-              let asset = record["avatarAsset"] as? CKAsset,
-              let fileURL = asset.fileURL,
-              let data = try? Data(contentsOf: fileURL) else { return }
-        _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+    /// profile-assets 记录上的 asset 落盘：头像单份＋表情平行列表
+    /// （emojiHashes 与 emojiAssets 同序同长）逐份进小资产持久目录
+    /// （＋媒体缓存镜像），哈希对不上即丢弃该份。已有字节时跳过
+    /// （内容寻址，同哈希同字节）。
+    private func cacheProfileAssetsAssets(record: CKRecord) {
+        if let hash = BearyCloudKitRecord.string(record, "avatarHash"),
+           BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil,
+           let asset = record["avatarAsset"] as? CKAsset,
+           let fileURL = asset.fileURL,
+           let data = try? Data(contentsOf: fileURL) {
+            _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+        }
+        guard let hashes = BearyCloudKitRecord.stringArray(record, "emojiHashes"),
+              let assets = record["emojiAssets"] as? [CKAsset],
+              hashes.count == assets.count else { return }
+        for (hash, asset) in zip(hashes, assets) {
+            guard BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil,
+                  let fileURL = asset.fileURL,
+                  let data = try? Data(contentsOf: fileURL) else { continue }
+            _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+        }
     }
 
     /// 镜像里的 asset 文件拷进内容缓存：字段名与 key 的对应见 attachAssets
@@ -643,13 +654,20 @@ extension BearyCloudKitSync {
         let needsAvatarAsset = merged.avatar.hash != nil
             && mirrorAssetHash != merged.avatar.hash
             && BearyProfileAssetsStore.hasAssetData(forHash: merged.avatar.hash ?? "")
-        if merged != remote || needsAvatarAsset {
+        // 表情同理：镜像 emojiHashes 缺本机有字节的活表情时补推一轮。
+        let mirrorEmojiHashes = stateLock.withLock { profileAssetsMirror }
+            .flatMap { BearyCloudKitRecord.stringArray($0, "emojiHashes") } ?? []
+        let needsEmojiAssets = merged.liveEmojis.contains { record in
+            !mirrorEmojiHashes.contains(record.hash)
+                && BearyProfileAssetsStore.hasAssetData(forHash: record.hash)
+        }
+        if merged != remote || needsAvatarAsset || needsEmojiAssets {
             if let existing = stateLock.withLock({ profileAssetsMirror }) {
                 BearyCloudKitRecord.update(existing, withProfileAssets: merged)
-                attachProfileAssetsAvatar(to: existing, set: merged)
+                attachProfileAssetsAssets(to: existing, set: merged)
                 enqueueSave(existing)
             } else if let record = BearyCloudKitRecord.record(forProfileAssets: merged) {
-                attachProfileAssetsAvatar(to: record, set: merged)
+                attachProfileAssetsAssets(to: record, set: merged)
                 enqueueSave(record)
             }
             try await sendPending()
@@ -660,22 +678,46 @@ extension BearyCloudKitSync {
         return final ?? merged
     }
 
-    /// 挂头像 asset：合并集头像哈希的字节本机有才挂（持久目录或
-    /// 媒体缓存）；本机没有字节时不挂——记录照走，对端已有字节的
-    /// 设备不受影响，没有的等有字节的设备下一轮补挂。
-    private func attachProfileAssetsAvatar(to record: CKRecord, set: BearyProfileAssetsSet) {
-        guard let hash = set.avatar.hash else {
-            record["avatarAsset"] = nil
-            return
-        }
-        if let fileURL = BearyProfileAssetsStore.persistentFileURL(forHash: hash)
-            ?? Self.localMediaFileURL(forKey: hash) {
-            record["avatarAsset"] = CKAsset(fileURL: fileURL)
+    /// 挂 asset：头像单份＋表情平行列表。合并集引用的字节本机有
+    /// 才挂新份；本机没有字节的活表情保留镜像上已有的 asset 对
+    /// （不因本机未同步到就把云端字节冲掉）；已删／已截断的表情
+    /// 不再挂。头像本机无字节时清旧 asset（防哈希与字节错位），
+    /// 等有字节的设备下一轮补挂。
+    private func attachProfileAssetsAssets(to record: CKRecord, set: BearyProfileAssetsSet) {
+        if let hash = set.avatar.hash {
+            if let fileURL = BearyProfileAssetsStore.persistentFileURL(forHash: hash)
+                ?? Self.localMediaFileURL(forKey: hash) {
+                record["avatarAsset"] = CKAsset(fileURL: fileURL)
+            } else {
+                record["avatarAsset"] = nil
+            }
         } else {
-            // 本机无新头像字节时清掉镜像上旧头像的 asset：不让
-            // avatarHash 与 asset 字节错位残留（对端验哈希会丢弃，
-            // 且补挂判定会误以为字节已挂）。等有字节的设备补挂。
             record["avatarAsset"] = nil
+        }
+        var assetByHash: [String: CKAsset] = [:]
+        if let hashes = BearyCloudKitRecord.stringArray(record, "emojiHashes"),
+           let assets = record["emojiAssets"] as? [CKAsset],
+           hashes.count == assets.count {
+            for (hash, asset) in zip(hashes, assets) { assetByHash[hash] = asset }
+        }
+        var keptHashes: [String] = []
+        var keptAssets: [CKAsset] = []
+        for emoji in set.liveEmojis.sorted(by: { $0.hash < $1.hash }) {
+            if let fileURL = BearyProfileAssetsStore.persistentFileURL(forHash: emoji.hash)
+                ?? Self.localMediaFileURL(forKey: emoji.hash) {
+                keptHashes.append(emoji.hash)
+                keptAssets.append(CKAsset(fileURL: fileURL))
+            } else if let existing = assetByHash[emoji.hash] {
+                keptHashes.append(emoji.hash)
+                keptAssets.append(existing)
+            }
+        }
+        if keptHashes.isEmpty {
+            record["emojiHashes"] = nil
+            record["emojiAssets"] = nil
+        } else {
+            record["emojiHashes"] = keptHashes as CKRecordValue
+            record["emojiAssets"] = keptAssets as CKRecordValue
         }
     }
 }

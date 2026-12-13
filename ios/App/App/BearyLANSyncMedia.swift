@@ -18,6 +18,7 @@ extension BearyLANSync {
     func runMediaSession(
         totalSize: Int, mimeType: String, width: Int, height: Int,
         fingerprint: String?, previewData: Data?,
+        profileAssetHash: String? = nil,
         readChunk: @escaping (Int, Int) -> Data?,
         resume: BearyMediaResumeState,
         progress: ((Int64, Int64) -> Void)?,
@@ -45,6 +46,7 @@ extension BearyLANSync {
                 "height": height,
             ]
             if let fingerprint { initPayload["fingerprint"] = fingerprint }
+            if let profileAssetHash { initPayload["profileAssetHash"] = profileAssetHash }
             if !isResume, let previewData {
                 initPayload["previewBase64"] = previewData.base64EncodedString()
             }
@@ -59,7 +61,8 @@ extension BearyLANSync {
                     // Unknown session (peer restarted): start over fresh.
                     self.runMediaSession(
                         totalSize: totalSize, mimeType: mimeType, width: width, height: height,
-                        fingerprint: fingerprint, previewData: previewData, readChunk: readChunk,
+                        fingerprint: fingerprint, previewData: previewData,
+                        profileAssetHash: profileAssetHash, readChunk: readChunk,
                         resume: BearyMediaResumeState(), progress: progress,
                         onResumeState: onResumeState, isCancelled: isCancelled, completion: completion
                     )

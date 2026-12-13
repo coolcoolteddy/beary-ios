@@ -18,9 +18,10 @@ extension BearyEntrySync {
             abandonProfileAssetsLeg(accountId: accountId)
             return
         }
-        // 游客头像并入账号桶（账号无记录时）：在交换前做，本轮即把
-        // 并入的头像带给对端，不等下一轮。
+        // 游客头像／表情并入账号桶（账号无记录时）：在交换前做，
+        // 本轮即把并入的记录带给对端，不等下一轮。
         _ = BearyProfileAssetsStore.adoptGuestAvatarIfNeeded(accountId: accountId)
+        _ = BearyProfileAssetsStore.adoptGuestEmojisIfNeeded(accountId: accountId)
         let local = BearyProfileAssetsStore.set(accountId: accountId)
         let purgeGenerationAtKick = self.purgeGeneration(forAccountId: accountId)
         transport.syncProfileAssets(local) { [weak self] result in
@@ -49,6 +50,9 @@ extension BearyEntrySync {
                         self.abandonProfileAssetsLeg(accountId: accountId)
                     case .success(let remote):
                         _ = BearyProfileAssetsStore.applyRemote(remote, accountId: accountId)
+                        // 表情库可能刚同步到新条目／字节：通知选择器跟帧刷新。
+                        NotificationCenter.default.post(
+                            name: BearyGIFLibrary.libraryDidChangeNotification, object: nil)
                         self.abandonProfileAssetsLeg(accountId: accountId)
                         self.profileAssetsSyncedAccountIdThisLaunch = accountId
                     }
@@ -63,7 +67,7 @@ extension BearyEntrySync {
         profileAssetsSyncIdentity[accountId] = nil
     }
 
-    /// 头像刚在本机改过（编辑资料保存／旧头像迁移落盘）时单独踢一脚
+    /// 头像／表情刚在本机改过（编辑资料保存／迁移落盘／表情增删）时单独踢一脚
     /// 本腿：不等下一次整轮 kick、也不重跑日记／回收站腿。路仍按
     /// resolveRoad 当轮定死；本地路／无 transport 时静默放弃，
     /// 下次整轮 kick 的本腿会带上（记录已落盘，不丢）。
