@@ -726,8 +726,8 @@ final class BearyOnboardingViewController: UIViewController, UIGestureRecognizer
 
     private func pagePrimaryTitle(_ page: Int) -> String {
         switch page {
-        case 0: return "下一步"
-        case 1: return "继续"
+        case 0: return NSLocalizedString("settings.import.manual_next", comment: "")
+        case 1: return NSLocalizedString("plus.cta.continue", comment: "")
         default: return SessionManager.shared.isLoggedIn ? NSLocalizedString("onboarding.primary_button.write_first", comment: "") : NSLocalizedString("onboarding.primary_button.login_to_start", comment: "")
         }
     }

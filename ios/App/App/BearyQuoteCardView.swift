@@ -174,13 +174,13 @@ final class BearyQuoteCardView: UIView {
     private let expandButton: UIButton = {
         let btn = BearyHit44Button(type: .system)
         btn.translatesAutoresizingMaskIntoConstraints = false
-        btn.setTitle("展开", for: .normal)
+        btn.setTitle(NSLocalizedString("wishwall.expand", comment: ""), for: .normal)
         btn.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
         btn.titleLabel?.adjustsFontForContentSizeCategory = true
         btn.setTitleColor(BearyColors.ink, for: .normal)
         btn.contentHorizontalAlignment = .left
         btn.isHidden = true
-        btn.accessibilityLabel = "展开全文"
+        btn.accessibilityLabel = NSLocalizedString("common.expand_full", comment: "")
         return btn
     }()
 
@@ -533,7 +533,7 @@ final class BearyQuoteCardView: UIView {
             parts.append("\(quoteImageCount) 张图片")
         }
         if quoteExpanded {
-            parts.append("已展开")
+            parts.append(NSLocalizedString("settings.faq.expanded", comment: ""))
         } else if quoteOverflowsThreeLines {
             parts.append("可展开")
         }

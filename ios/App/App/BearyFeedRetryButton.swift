@@ -35,7 +35,7 @@ func bearyFeedRetryButton(target: Any?, action: Selector) -> BearyFeedRetryButto
     btn.layer.cornerRadius = BearyCorners.single
     btn.clipsToBounds = true
     btn.isHidden = true
-    btn.accessibilityLabel = "重新加载图片"
+    btn.accessibilityLabel = NSLocalizedString("search.thumb_retry_hint", comment: "")
     btn.addTarget(target, action: action, for: .touchUpInside)
     btn.bearyAddPressFeedback()
     return btn

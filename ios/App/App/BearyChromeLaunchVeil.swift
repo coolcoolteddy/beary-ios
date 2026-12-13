@@ -30,9 +30,9 @@ extension BearyChromeViewController {
             if let m = message, !m.isEmpty {
                 text = m
             } else if reason == "banned" {
-                text = "账号被封禁"
+                text = NSLocalizedString("account.switch.banned", comment: "")
             } else if reason == "kicked" {
-                text = "已在其他设备退出，请重新登录"
+                text = NSLocalizedString("account.switch.kicked", comment: "")
             } else {
                 text = BearyRepeatedCopy.sessionExpiredRelogin
             }

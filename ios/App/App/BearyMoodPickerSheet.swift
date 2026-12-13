@@ -76,7 +76,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
         self.onSelectGIF = onSelectGIF
         self.onUploadGIF = onUploadGIF
         self.groups = [
-            MoodGroup(id: "mygif", title: "自定义", keys: gifKeys),
+            MoodGroup(id: "mygif", title: NSLocalizedString("emote_picker.section.custom", comment: ""), keys: gifKeys),
         ]
         super.init(nibName: nil, bundle: nil)
     }
@@ -115,7 +115,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
         BearySheetChrome.applyTopCorners(to: view)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = "自定义"
+        titleLabel.text = NSLocalizedString("emote_picker.section.custom", comment: "")
         BearySheetChrome.configureTitle(titleLabel)
         view.addSubview(titleLabel)
 
@@ -282,7 +282,7 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
         BearyGIFLibrary.refresh { [weak self] result in
             guard let self = self else { return }
             if case .failed(let cached) = result, cached.isEmpty == false {
-                BearyToast.show(in: self.view, message: "刷新失败，请重试")
+                BearyToast.show(in: self.view, message: NSLocalizedString("trash.refresh_failed_retry", comment: ""))
             }
         }
     }
@@ -290,8 +290,8 @@ final class BearyMoodPickerSheetViewController: UIViewController, UICollectionVi
     /// “自定义”组内长按 cell：删库内图片（写墓碑本地生效，不删字节、
     /// 不影响已发日记）。本地删除恒成功，失败反馈只留旧路兜底。
     private func confirmDeleteGIF(key: String) {
-        BearyConfirmSheet.show(from: self, title: "从自定义里删除？", message: nil, actions: [
-            BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("emote_picker.custom.delete_confirm_title", comment: ""), message: nil, actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("attachment.delete", comment: ""), style: .destructive) { [weak self] in
                 BearyGIFLibrary.remove(key: key) { success in
                     guard success == false else { return }
                     self?.playDeleteGIFfailedFeedback(forKey: key)

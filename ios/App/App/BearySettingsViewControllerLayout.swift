@@ -73,7 +73,7 @@ extension BearySettingsViewController {
         let headerButton = UIButton(type: .custom)
         headerButton.translatesAutoresizingMaskIntoConstraints = false
         headerButton.accessibilityLabel = title
-        headerButton.accessibilityValue = "已收起"
+        headerButton.accessibilityValue = NSLocalizedString("settings.faq.collapsed", comment: "")
         headerWrap.addSubview(headerButton)
         headerWrap.bearyAddRowPressFeedback()
         NSLayoutConstraint.activate([
@@ -112,7 +112,7 @@ extension BearySettingsViewController {
     /// 同款）同在局部状态 0.18s 内完成；减动效时直落终态（BearyMotion 门控）。
     func setDisclosureExpanded(_ disclosure: SettingsDisclosure, _ expanded: Bool, animated: Bool) {
         disclosure.isExpanded = expanded
-        disclosure.headerButton.accessibilityValue = expanded ? "已展开" : "已收起"
+        disclosure.headerButton.accessibilityValue = expanded ? NSLocalizedString("settings.faq.expanded", comment: "") : NSLocalizedString("settings.faq.collapsed", comment: "")
         let apply = {
             disclosure.bodyStack.isHidden = !expanded
             disclosure.chevron.transform = expanded ? CGAffineTransform(rotationAngle: CGFloat.pi) : CGAffineTransform.identity
@@ -139,7 +139,7 @@ extension BearySettingsViewController {
     }
 
     func buildLayout() {
-        let topBar = BearyTopBar(title: "设置", backLeadingInset: 0, adaptiveHeight: true) { [weak self] in self?.closeButtonTapped() }
+        let topBar = BearyTopBar(title: NSLocalizedString("drawer.settings", comment: ""), backLeadingInset: 0, adaptiveHeight: true) { [weak self] in self?.closeButtonTapped() }
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
@@ -194,7 +194,7 @@ extension BearySettingsViewController {
         // P1-7：失败辅助文案走统一状态视图（回收站失败态同款组件；无图标行，
         // 标题＋紧凑描边重试钮，动作复用 retryButtonTapped = loadAll）。
         failureStateView.translatesAutoresizingMaskIntoConstraints = false
-        failureStateView.configure(kind: .error, title: "加载失败", subtitle: nil, iconName: nil, actionTitle: "重试", onAction: { [weak self] in self?.retryButtonTapped() })
+        failureStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: nil, iconName: nil, actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.retryButtonTapped() })
         failureStateView.isHidden = true
 
         // P1-7：登录提示辅助文案走动态字体。
@@ -204,7 +204,7 @@ extension BearySettingsViewController {
         loginHintLabel.numberOfLines = 0
         loginHintLabel.textAlignment = .center
         loginHintLabel.text = BearyRepeatedCopy.loginRequired
-        loginButton.setTitle("去登录", for: .normal)
+        loginButton.setTitle(NSLocalizedString("common.login_action", comment: ""), for: .normal)
         loginButton.setTitleColor(BearyColors.ink, for: .normal)
         loginButton.titleLabel?.font = BearyDynamicType.smallActionFont()
         loginButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -317,7 +317,7 @@ extension BearySettingsViewController {
         plusEntryContent.axis = .horizontal
         plusEntryContent.spacing = BearySpace.md
         plusEntryContent.alignment = .center
-        let plusEntryButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "Plus 会员", accessibilityValue: plusEntryLabel.text, target: self, action: #selector(openPlusPage))
+        let plusEntryButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("plus.title", comment: ""), accessibilityValue: plusEntryLabel.text, target: self, action: #selector(openPlusPage))
         plusEntryRowButton = plusEntryButton
         let plusEntryRow = makeSettingsTappableRow(content: plusEntryContent, button: plusEntryButton)
         // F4：标题入卡内（网页 Plus 会员 group-title 口径）；Plus 组网页行本身无图标，不补。
@@ -505,10 +505,10 @@ extension BearySettingsViewController {
     /// 登录设备、生物识别锁、隐私遮罩、退出其他设备）全移到子页；
     /// 导出行改在账号卡内建（见 buildAccountActionSection）。
     func buildPrivacySecuritySection() {
-        let privacyContent = makeRow(title: "隐私", iconName: "icon_shield", showChevron: true)
-        let privacyButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "隐私", target: self, action: #selector(openPrivacySettingsPage))
-        let securityContent = makeRow(title: "安全", iconName: "icon_key", showChevron: true)
-        let securityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "安全", target: self, action: #selector(openSecuritySettingsPage))
+        let privacyContent = makeRow(title: NSLocalizedString("settings.privacy.title", comment: ""), iconName: "icon_shield", showChevron: true)
+        let privacyButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.privacy.title", comment: ""), target: self, action: #selector(openPrivacySettingsPage))
+        let securityContent = makeRow(title: NSLocalizedString("settings.security.title", comment: ""), iconName: "icon_key", showChevron: true)
+        let securityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.title", comment: ""), target: self, action: #selector(openSecuritySettingsPage))
         let group = BearySettingsUI.makeGroupCard(title: "隐私与安全", rows: [
             makeSettingsTappableRow(content: privacyContent, button: privacyButton),
             makeSettingsTappableRow(content: securityContent, button: securityButton),

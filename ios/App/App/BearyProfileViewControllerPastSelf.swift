@@ -199,13 +199,13 @@ extension BearyProfileViewController {
             return
         }
         BearyConfirmSheet.show(from: self, title: "放弃这句话？", message: "已写的内容会清空。", actions: [
-            BearyConfirmSheet.Action(title: "放弃", style: .destructive) { [weak self] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard", comment: ""), style: .destructive) { [weak self] in
                 guard let strongSelf = self else { return }
                 strongSelf.pastSelfComposingThisDay = false
                 strongSelf.pastSelfThisDayDraft = ""
                 strongSelf.renderPastSelf(visible: strongSelf.pastSelfVisibleEntries())
             },
-            BearyConfirmSheet.Action(title: "继续写", style: .cancel),
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.new_blank.keep_writing", comment: ""), style: .cancel),
         ])
     }
 
@@ -685,7 +685,7 @@ extension BearyProfileViewController {
             submitButton.accessibilityIdentifier = chainId
             submitButton.addTarget(self, action: #selector(pastSelfReplySubmitTapped(_:)), for: .touchUpInside)
             submitButton.bearyAddPressFeedback()
-            let cancelButton = BearyButton.make(style: .secondaryOutline(.regular), title: "取消")
+            let cancelButton = BearyButton.make(style: .secondaryOutline(.regular), title: NSLocalizedString("common.cancel", comment: ""))
             cancelButton.translatesAutoresizingMaskIntoConstraints = false
             cancelButton.accessibilityIdentifier = chainId
             cancelButton.addTarget(self, action: #selector(pastSelfReplyCancelTapped(_:)), for: .touchUpInside)
@@ -732,13 +732,13 @@ extension BearyProfileViewController {
             return
         }
         BearyConfirmSheet.show(from: self, title: "放弃这句话？", message: "已写的内容会清空。", actions: [
-            BearyConfirmSheet.Action(title: "放弃", style: .destructive) { [weak self] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard", comment: ""), style: .destructive) { [weak self] in
                 guard let strongSelf = self else { return }
                 strongSelf.pastSelfReplyDrafts[chainId] = nil
                 strongSelf.pastSelfReplyingChainId = nil
                 strongSelf.renderPastSelf(visible: strongSelf.pastSelfVisibleEntries())
             },
-            BearyConfirmSheet.Action(title: "继续写", style: .cancel),
+            BearyConfirmSheet.Action(title: NSLocalizedString("composer.new_blank.keep_writing", comment: ""), style: .cancel),
         ])
     }
 

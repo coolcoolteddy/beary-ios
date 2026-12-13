@@ -27,8 +27,8 @@ final class BearyLocalNotifications: NSObject {
         var title: String {
             switch self {
             case .dailyReminder: return "写日记提醒"
-            case .pastDay: return "那年今日"
-            case .pastSelfDelivery: return "留给明年的自己"
+            case .pastDay: return NSLocalizedString("widget.history.title", comment: "")
+            case .pastSelfDelivery: return NSLocalizedString("local_notifications.past_self.title", comment: "")
             // 新增种类的标题走 catalog（i18n-guard 拦新增行裸中文）；
             // 旧三项的硬编码标题是 guard 之前留下的，不在本支里动。
             case .trashExpiry: return NSLocalizedString("local_notifications.trash_expiry.title", comment: "")

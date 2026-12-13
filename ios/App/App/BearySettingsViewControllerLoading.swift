@@ -226,7 +226,7 @@ extension BearySettingsViewController {
                 }
                 if case .cancelled = error { return }
                 if self.plusDetail != nil { return }
-                self.setLabelTextFaded(self.plusEntryLabel, "加载失败")
+                self.setLabelTextFaded(self.plusEntryLabel, NSLocalizedString("common.load_failed", comment: ""))
             }
         }
     }

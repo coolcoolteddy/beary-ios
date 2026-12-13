@@ -489,7 +489,7 @@ extension BearyChromeViewController {
             title: "确认删除？",
             message: "删除后会移入回收站，30 天内可在「回收站」里恢复。",
             actions: [
-                BearyConfirmSheet.Action(title: "删除", style: .destructive) { [weak self] in
+                BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""), style: .destructive) { [weak self] in
             guard let self = self else { return }
             // 在途即丢弃：不重发、不 toast（首请求回包自带成功／失败反馈）。
             guard self.deletingEntryIds.insert(entryId).inserted else { return }
@@ -976,10 +976,10 @@ extension BearyChromeViewController {
         let title: String
         let message: String
         switch page {
-        case .timeline: title = "时间线"; message = "这里还没有内容"
+        case .timeline: title = NSLocalizedString("memory.tab.timeline", comment: ""); message = NSLocalizedString("common.empty_message", comment: "")
         case .memory: title = NSLocalizedString("memory.tab.memory", comment: ""); message = NSLocalizedString("memory.empty", comment: "")
         case .me: title = "我"; message = "这里还没有内容"
-        case .search: title = "搜索"; message = "这里还没有内容"
+        case .search: title = NSLocalizedString("search.placeholder.diary_or_user", comment: ""); message = NSLocalizedString("common.empty_message", comment: "")
         case .user: title = "个人主页"; message = "用户不存在，请重试"
         }
         let vc = BearyPlaceholderViewController(title: title, message: message)

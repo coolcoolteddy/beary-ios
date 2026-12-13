@@ -66,7 +66,7 @@ extension BearyDraftBoxViewController {
     @objc func newDraftTapped() {
         // 与点开路共用 exitWithUndoGuard：6 秒窗内有可撤销笔时先弹确认，
         // 取消保留箱内撤销，确认才退场并调原 onNew 回调。
-        exitWithUndoGuard(confirmTitle: "仍要继续") { [weak self] in
+        exitWithUndoGuard(confirmTitle: NSLocalizedString("draftbox.exit_confirm_title", comment: "")) { [weak self] in
             self?.dismissWithExitAnimation { [weak self] in
                 self?.onNewHandler()
             }
@@ -161,7 +161,7 @@ extension BearyDraftBoxViewController {
                 // E1-18：整卡打开先走统一退场，dismiss 后再调原 onOpen 回调；
                 // 与关闭／新建路共用 exitWithUndoGuard：6 秒窗内有可撤销笔时
                 // 先弹确认，取消保留箱内撤销，确认才退场。
-                exitWithUndoGuard(confirmTitle: "仍要继续") { [weak self] in
+                exitWithUndoGuard(confirmTitle: NSLocalizedString("draftbox.exit_confirm_title", comment: "")) { [weak self] in
                     self?.dismissWithExitAnimation { [weak self] in
                         self?.onOpenHandler(entry.draftValue)
                     }
@@ -187,13 +187,13 @@ extension BearyDraftBoxViewController {
             switch result {
             case .started:
                 // 重试已接管，退箱看胶囊（toast 会随箱一起退场，不另弹）。
-                self.exitWithUndoGuard(confirmTitle: "仍要继续") { [weak self] in
+                self.exitWithUndoGuard(confirmTitle: NSLocalizedString("draftbox.exit_confirm_title", comment: "")) { [weak self] in
                     self?.dismissWithExitAnimation { }
                 }
             case .alreadyRunning:
                 self.showDraftToast(message: BearyRepeatedCopy.publishing)
             case .needsEditor:
-                self.exitWithUndoGuard(confirmTitle: "仍要继续") { [weak self] in
+                self.exitWithUndoGuard(confirmTitle: NSLocalizedString("draftbox.exit_confirm_title", comment: "")) { [weak self] in
                     self?.dismissWithExitAnimation { [weak self] in
                         self?.onOpenHandler(draftValue)
                     }
@@ -398,7 +398,7 @@ extension BearyDraftBoxViewController {
                         self?.expireUndo(draftId: draftValue.draftId)
                     }
                 }
-                strongSelf.showDraftToast(message: "恢复失败，请重试")
+                strongSelf.showDraftToast(message: NSLocalizedString("trash.toast.restore_failed", comment: ""))
             }
         }
     }

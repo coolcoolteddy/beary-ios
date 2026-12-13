@@ -304,7 +304,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         self.loadFailed = failed
         self.countText = countText
         self.sharedLoad = sharedLoad
-        super.init(title: "登录设备")
+        super.init(title: NSLocalizedString("settings.devices.title", comment: ""))
     }
 
     required init?(coder: NSCoder) {
@@ -392,7 +392,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
             rows.append(loadingRow)
         } else if loadFailed {
             let failedLabel = makeLabel(font: BearyDynamicType.buttonRegularFont(), color: BearyColors.gray, lines: 0)
-            failedLabel.text = "加载失败"
+            failedLabel.text = NSLocalizedString("common.load_failed", comment: "")
             rows.append(failedLabel)
             // 重试两档·行内档（BearyButton.retryInline）：文案/布局/target 不变，
             // 仅把手写规格收进工厂；109 热区仍由 BearyHit44Button 扩到 44pt。

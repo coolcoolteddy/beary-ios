@@ -188,7 +188,7 @@ extension BearyDetailViewController {
     func refreshVisibilityViews() {
         // 2026-10-31：⋯ 钮图标恒为三点，不再按公开态换文案；
         // 2026-12-06 本地优先收窄：可见性切换（菜单“修改权限”）已删。
-        moreButton.accessibilityLabel = "更多操作"
+        moreButton.accessibilityLabel = NSLocalizedString("detail.more_actions", comment: "")
     }
 
     func refreshAuthorActions() {

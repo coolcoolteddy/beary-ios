@@ -202,7 +202,7 @@ extension BearyChromeViewController {
         // 栏内按钮：顶栏登录 pill，玻璃范围 Token 允许（栏内），点亮橙色与功能不动。
         let login = BearyGlassButton(type: .custom)
         login.glassTint = BearyColors.ink
-        login.setTitle("登录", for: .normal)
+        login.setTitle(NSLocalizedString("login.email.login", comment: ""), for: .normal)
         // 网页登录 pill：14 semibold，走 buttonCompactFont，跟随系统字号缩放（L7/N4）。
         login.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         login.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -222,7 +222,7 @@ extension BearyChromeViewController {
         ])
         loginButton = login
         let search = makeTopIconButton(imageName: "IconSearch", officialFallback: "icon_search", tint: gray, action: #selector(didTapSearch))
-        search.accessibilityLabel = "搜索"
+        search.accessibilityLabel = NSLocalizedString("search.placeholder.diary_or_user", comment: "")
         searchButton = search
         // 2026-11-03（Li 定）：首页顶栏铃铛已去除，消息入口只剩底栏消息段；
         // 顶栏右钮剩登录／搜索两钮，trailing 锚不变、两钮自动右移贴右边缘。

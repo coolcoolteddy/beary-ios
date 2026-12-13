@@ -139,7 +139,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
         }
         let confirmButton = BearyButton.sheetPrimary()
         confirmButton.translatesAutoresizingMaskIntoConstraints = false
-        confirmButton.setTitle("确定", for: .normal)
+        confirmButton.setTitle(NSLocalizedString("common.confirm", comment: ""), for: .normal)
         confirmButton.addTarget(self, action: #selector(confirmTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
         buttonStack.addArrangedSubview(confirmButton)

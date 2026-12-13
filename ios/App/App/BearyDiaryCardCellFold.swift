@@ -55,7 +55,7 @@ extension BearyDiaryCardCell {
         contentLabel.numberOfLines = isExpanded ? 0 : (overflow ? 6 : 0)
         if overflow {
             foldButton.isHidden = false
-            foldButton.setTitle(isExpanded ? "收起" : "展开全文", for: .normal)
+            foldButton.setTitle(isExpanded ? NSLocalizedString("memory.collapse", comment: "") : NSLocalizedString("common.expand_full", comment: ""), for: .normal)
             animateFoldArrow(expanded: isExpanded)
         } else {
             foldButton.isHidden = true
@@ -85,7 +85,7 @@ extension BearyDiaryCardCell {
     func setFoldDisplay(expanded: Bool, animated: Bool) {
         guard foldApplies else { return }
         let apply = {
-            self.foldButton.setTitle(expanded ? "收起" : "展开全文", for: .normal)
+            self.foldButton.setTitle(expanded ? NSLocalizedString("memory.collapse", comment: "") : NSLocalizedString("common.expand_full", comment: ""), for: .normal)
             self.foldButton.imageView?.transform = expanded ? CGAffineTransform(rotationAngle: CGFloat.pi) : .identity
             self.contentLabel.numberOfLines = expanded ? 0 : 6
         }

@@ -173,7 +173,7 @@ class BearyButton: BearyHit44Button {
     /// 标题／字号／字色／对齐可传，默认值即原固定规格（“重试”、墨、
     /// sectionTitleFont 14 bold、左对齐），既有调用视觉不变；各页手写
     /// 变体（13 灰／15 灰／13 墨等）传原值收编，不强行统一成一档。
-    static func retryInline(title: String = "重试",
+    static func retryInline(title: String = NSLocalizedString("common.retry", comment: ""),
                             font: UIFont = BearyDynamicType.sectionTitleFont(),
                             color: UIColor = BearyColors.ink,
                             alignment: UIControl.ContentHorizontalAlignment = .left) -> BearyHit44Button {
@@ -348,7 +348,7 @@ class BearyButton: BearyHit44Button {
         case .iconCircleClose:
             backgroundColor = BearyColors.surface2
             tintColor = BearyColors.ink
-            accessibilityLabel = "关闭"
+            accessibilityLabel = NSLocalizedString("common.close", comment: "")
             if let closeImage = BearyIconImages.image(named: "icon_close", pointSize: 15) {
                 setImage(closeImage, for: .normal)
             } else {

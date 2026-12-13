@@ -653,7 +653,7 @@ class BearyDiaryCardCell: UITableViewCell {
         btn.heightAnchor.constraint(equalToConstant: 28).isActive = true
         btn.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
         btn.bearyAddPressFeedback()
-        btn.accessibilityLabel = "更多操作"
+        btn.accessibilityLabel = NSLocalizedString("detail.more_actions", comment: "")
         btn.isHidden = true
         return btn
     }()
@@ -734,7 +734,7 @@ class BearyDiaryCardCell: UITableViewCell {
         l.font = BearyDynamicType.captionSemiboldFont()
         l.adjustsFontForContentSizeCategory = true
         l.textColor = BearyColors.deepOrangeText
-        l.text = "置顶"
+        l.text = NSLocalizedString("diary.pin", comment: "")
         return l
     }()
 

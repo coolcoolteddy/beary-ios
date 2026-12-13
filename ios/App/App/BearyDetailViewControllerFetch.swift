@@ -100,7 +100,7 @@ extension BearyDetailViewController {
         let subtitle: String
         switch visibility {
         case nil: subtitle = "该日记不可见"
-        default: subtitle = "该日记已设为私密"
+        default: subtitle = NSLocalizedString("composer.quote.private_entry", comment: "")
         }
         placeholderStateView.configure(kind: .empty, title: nil, subtitle: subtitle, iconName: nil, actionTitle: nil)
         setContentVisible(false)

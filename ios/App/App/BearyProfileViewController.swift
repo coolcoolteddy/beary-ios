@@ -266,8 +266,8 @@ class BearyProfileViewController: UIViewController {
         var title: String {
             switch self {
             case .none: return "默认"
-            case .halloween: return "万圣节"
-            case .spring: return "春节"
+            case .halloween: return NSLocalizedString("emote_picker.festival.halloween", comment: "")
+            case .spring: return NSLocalizedString("emote_picker.festival.spring", comment: "")
             case .china: return "中国 · 归舟"
             case .usa: return "美国 · 夜班车"
             case .japan: return "日本 · 海风候车室"
@@ -353,7 +353,7 @@ class BearyProfileViewController: UIViewController {
     /// 那年今日卡：主显最近一年当天最晚一篇；同年多篇时展开列表；往年今天
     /// 没写时显示解释性空态（不编造、不拿别的日子顶替），不整卡消失——
     /// 前提是语料非空（全新 0 篇用户整卡隐藏，见 renderThisDay）。
-    let thisDayCard = BearyProfilePersonalModulesCard(title: "那年今日")
+    let thisDayCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("widget.history.title", comment: ""))
     let thisDayMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
     let thisDayTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
     let thisDayBodyLabel = BearyProfilePersonalModulesCard.bodyLabel()
@@ -480,14 +480,14 @@ class BearyProfileViewController: UIViewController {
         return labelValue
     }()
     lazy var pastSelfComposeSubmitButton: UIButton = {
-        let buttonValue = BearyButton.make(style: .primaryPill(.ink), title: "留给明年的自己")
+        let buttonValue = BearyButton.make(style: .primaryPill(.ink), title: NSLocalizedString("local_notifications.past_self.title", comment: ""))
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.addTarget(self, action: #selector(pastSelfComposeSubmitTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
         return buttonValue
     }()
     lazy var pastSelfComposeCancelButton: UIButton = {
-        let buttonValue = BearyButton.make(style: .secondaryOutline(.regular), title: "取消")
+        let buttonValue = BearyButton.make(style: .secondaryOutline(.regular), title: NSLocalizedString("common.cancel", comment: ""))
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.addTarget(self, action: #selector(pastSelfComposeCancelTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
@@ -718,7 +718,7 @@ class BearyProfileViewController: UIViewController {
     lazy var modulesRetryButton: BearyButton = {
         let buttonValue = BearyButton.retryPill()
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle("重试", for: .normal)
+        buttonValue.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
         buttonValue.addTarget(self, action: #selector(modulesRetryTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
         return buttonValue

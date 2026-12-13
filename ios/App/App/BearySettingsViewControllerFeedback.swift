@@ -25,9 +25,9 @@ extension BearySettingsViewController {
     func buildDataFeedbackSection() {
         let tutorialContent = makeRow(title: "使用指南", iconName: "icon_compass", showChevron: true)
         let tutorialButton = BearySettingsUI.makeCoverButton(accessibilityLabel: "使用指南", target: self, action: #selector(tutorialButtonTapped))
-        let feedbackContent = makeRow(title: "反馈与改进", iconName: "icon_comment", showChevron: true)
+        let feedbackContent = makeRow(title: NSLocalizedString("feedback.title", comment: ""), iconName: "icon_comment", showChevron: true)
         let feedbackButton = UIButton(type: .custom)
-        feedbackButton.accessibilityLabel = "反馈与改进"
+        feedbackButton.accessibilityLabel = NSLocalizedString("feedback.title", comment: "")
         feedbackButton.addTarget(self, action: #selector(openFeedbackPage), for: .touchUpInside)
         let devDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         devDetail.text = "已开启"
@@ -75,7 +75,7 @@ extension BearySettingsViewController {
         // 独立的「诊断日志」卡片，列在反馈与建议卡之后（顺序由 buildLayout 的
         // wrap 顺序定）。视觉批：渐进披露——该卡改点按展开的折叠（标题沿用
         // 原卡名，两行本身与跳转／开关行为一字不动）。
-        let diagDisclosureValue = makeDisclosureCard(title: "诊断日志", rows: [diagSwitchRow, diagRow])
+        let diagDisclosureValue = makeDisclosureCard(title: NSLocalizedString("settings.diagnostics.title", comment: ""), rows: [diagSwitchRow, diagRow])
         diagDisclosureValue.headerButton.addTarget(self, action: #selector(diagDisclosureTapped), for: .touchUpInside)
         diagDisclosure = diagDisclosureValue
         dataFeedbackWrap.addArrangedSubview(diagDisclosureValue.card)
@@ -107,11 +107,11 @@ extension BearySettingsViewController {
 
 
     @objc func openPrivacyText() {
-        presentLegalText(title: "隐私政策", doc: .privacy)
+        presentLegalText(title: NSLocalizedString("login.welcome.legal_privacy_title", comment: ""), doc: .privacy)
     }
 
     @objc func openTermsText() {
-        presentLegalText(title: "用户协议", doc: .terms)
+        presentLegalText(title: NSLocalizedString("login.welcome.legal_terms_title", comment: ""), doc: .terms)
     }
 
     func presentLegalText(title: String, doc: BearyLegalServerText.Doc) {

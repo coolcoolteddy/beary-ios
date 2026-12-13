@@ -593,7 +593,7 @@ extension BearyTimelineViewController {
                     strongSelf.timelinePageFailureCount += 1
                     let backoff = min(2.0 * pow(2.0, Double(strongSelf.timelinePageFailureCount - 1)), 30.0)
                     strongSelf.timelinePageRetryNotBefore = ProcessInfo.processInfo.systemUptime + backoff
-                    strongSelf.showTimelineToast(message: "加载失败")
+                    strongSelf.showTimelineToast(message: NSLocalizedString("common.load_failed", comment: ""))
                 }
                 strongSelf.updateChrome()
             }

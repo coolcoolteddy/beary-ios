@@ -339,7 +339,7 @@ extension BearyQuoteGate {
         if locked {
             return ("该日记未公开", nil)
         }
-        return ("该日记已设为私密", nil)
+        return (NSLocalizedString("composer.quote.private_entry", comment: ""), nil)
     }
 }
 
