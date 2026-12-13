@@ -1,0 +1,464 @@
+import UIKit
+
+// ===== 批量多选（2026-12-13 Li 定 A 拖选涂抹）=====
+// 统一选择模式：右上角「选择」进入，点选 + 左侧勾选轨拖选涂抹，
+// 顶部黑胶囊计数，底部悬浮胶囊操作条。界面保持轻：列表行 + 小勾选圈，
+// 无卡片底色（勾选圈为覆盖层，不改各页 cell 布局）。
+// 接入方提供：条目列、可见行 frame、操作列与执行回调；离开页面清空选择。
+
+struct BearyBatchAction {
+    let key: String
+    let title: String
+    let iconName: String
+    var isDestructive: Bool = false
+}
+
+final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
+
+    struct Config {
+        var actions: [BearyBatchAction]
+        var allowsSelectAll: Bool
+        /// 当前可选条目 id 列（顺序即列表顺序）。
+        var allIds: () -> [String]
+        /// 可见行：id + 在宿主 view 坐标系的 frame。
+        var visibleRows: () -> [(String, CGRect)]
+        /// 执行操作；completion(true) 后退出选择模式，false 保留选择。
+        var onAction: (String, [String], @escaping (Bool) -> Void) -> Void
+        var onActiveChanged: ((Bool) -> Void)?
+    }
+
+    private weak var host: UIViewController?
+    private let config: Config
+    private(set) var isActive = false
+    private var isExecuting = false
+    private var selected: Set<String> = []
+    private var orderedSelection: [String] = []
+
+    private let topBar = UIView()
+    private let cancelButton = UIButton(type: .system)
+    private let countPill = UILabel()
+    private let selectAllButton = UIButton(type: .system)
+    private let selectAllIcon = UIView()
+    private let selectAllLines = UIImageView()
+    private let selectAllBoxes = UIImageView()
+    private var selectAllChecks: [UIImageView] = []
+    private var lastAllSelected: Bool?
+    private let actionBar = UIView()
+    private var actionButtons: [UIButton] = []
+    private var checkViews: [String: UIView] = [:]
+    private var refreshTimer: Timer?
+    private var panGesture: UIPanGestureRecognizer?
+    private var tapGesture: UITapGestureRecognizer?
+    private var paintTargetSelected: Bool?
+    private let feedback = UISelectionFeedbackGenerator()
+
+    init(host: UIViewController, config: Config) {
+        self.host = host
+        self.config = config
+        super.init()
+    }
+
+    /// 右上角「选择」入口钮（44pt 命中）。
+    func makeEntryButton() -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(NSLocalizedString("batch.select", comment: ""), for: .normal)
+        button.titleLabel?.font = BearyDynamicType.buttonCompactFont()
+        button.setTitleColor(BearyColors.orange, for: .normal)
+        button.accessibilityLabel = NSLocalizedString("batch.select", comment: "")
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        button.addTarget(self, action: #selector(entryTapped), for: .touchUpInside)
+        return button
+    }
+
+    @objc private func entryTapped() { activate() }
+
+    func activate() {
+        guard !isActive, let host = host else { return }
+        isActive = true
+        selected.removeAll()
+        orderedSelection.removeAll()
+        lastAllSelected = nil
+        buildOverlay(in: host.view)
+        installGestures(in: host.view)
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+            self?.layoutChecks()
+        }
+        updateChrome()
+        config.onActiveChanged?(true)
+        UIAccessibility.post(notification: .announcement,
+                             argument: NSLocalizedString("batch.mode_on", comment: ""))
+    }
+
+    func deactivate() {
+        guard isActive else { return }
+        isActive = false
+        selected.removeAll()
+        orderedSelection.removeAll()
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        if let panGesture = panGesture { host?.view.removeGestureRecognizer(panGesture) }
+        if let tapGesture = tapGesture { host?.view.removeGestureRecognizer(tapGesture) }
+        panGesture = nil
+        tapGesture = nil
+        topBar.removeFromSuperview()
+        actionBar.removeFromSuperview()
+        for view in checkViews.values { view.removeFromSuperview() }
+        checkViews.removeAll()
+        config.onActiveChanged?(false)
+    }
+
+    // MARK: - 覆盖层
+
+    private func buildOverlay(in container: UIView) {
+        topBar.backgroundColor = BearyColors.bg.withAlphaComponent(0.92)
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(topBar)
+
+        cancelButton.setTitle(NSLocalizedString("common.cancel", comment: ""), for: .normal)
+        cancelButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
+        cancelButton.setTitleColor(BearyColors.orange, for: .normal)
+        cancelButton.accessibilityLabel = NSLocalizedString("common.cancel", comment: "")
+        cancelButton.translatesAutoresizingMaskIntoConstraints = false
+        cancelButton.removeTarget(nil, action: nil, for: .allEvents)
+        cancelButton.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
+        topBar.addSubview(cancelButton)
+
+        countPill.font = BearyDynamicType.captionSemiboldFont()
+        countPill.textColor = .white
+        countPill.backgroundColor = BearyColors.ink
+        countPill.textAlignment = .center
+        countPill.layer.cornerRadius = 999
+        countPill.layer.masksToBounds = true
+        countPill.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(countPill)
+
+        // 全选图标两态（2026-12-13 Li 定，显示当前状态）：未全选=三行线+淡灰空框，
+        // 已全选=三行线+每行橙勾。分层资产叠放，切换时橙勾依次缩放淡入/收起。
+        selectAllButton.translatesAutoresizingMaskIntoConstraints = false
+        selectAllButton.removeTarget(nil, action: nil, for: .allEvents)
+        selectAllButton.addTarget(self, action: #selector(selectAllTapped), for: .touchUpInside)
+        selectAllButton.isHidden = !config.allowsSelectAll
+        topBar.addSubview(selectAllButton)
+        selectAllIcon.isUserInteractionEnabled = false
+        selectAllIcon.translatesAutoresizingMaskIntoConstraints = false
+        selectAllButton.addSubview(selectAllIcon)
+        selectAllLines.image = BearyIconImages.image(named: "icon_list_lines", pointSize: 24)
+        selectAllLines.tintColor = BearyColors.ink
+        selectAllBoxes.image = BearyIconImages.image(named: "icon_list_boxes", pointSize: 24)
+        selectAllBoxes.tintColor = BearyColors.gray
+        selectAllChecks.forEach { $0.removeFromSuperview() }
+        selectAllChecks = ["icon_list_check_1", "icon_list_check_2", "icon_list_check_3"].map { name in
+            let view = UIImageView(image: BearyIconImages.image(named: name, pointSize: 24))
+            view.tintColor = BearyColors.orange
+            return view
+        }
+        for layer in [selectAllLines, selectAllBoxes] + selectAllChecks {
+            layer.contentMode = .scaleAspectFit
+            layer.translatesAutoresizingMaskIntoConstraints = false
+            selectAllIcon.addSubview(layer)
+            NSLayoutConstraint.activate([
+                layer.leadingAnchor.constraint(equalTo: selectAllIcon.leadingAnchor),
+                layer.trailingAnchor.constraint(equalTo: selectAllIcon.trailingAnchor),
+                layer.topAnchor.constraint(equalTo: selectAllIcon.topAnchor),
+                layer.bottomAnchor.constraint(equalTo: selectAllIcon.bottomAnchor),
+            ])
+        }
+        NSLayoutConstraint.activate([
+            selectAllIcon.centerXAnchor.constraint(equalTo: selectAllButton.centerXAnchor),
+            selectAllIcon.centerYAnchor.constraint(equalTo: selectAllButton.centerYAnchor),
+            selectAllIcon.widthAnchor.constraint(equalToConstant: 24),
+            selectAllIcon.heightAnchor.constraint(equalToConstant: 24),
+        ])
+
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
+            topBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            topBar.heightAnchor.constraint(equalToConstant: 52),
+            cancelButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: BearySpace.lg),
+            cancelButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            cancelButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            cancelButton.heightAnchor.constraint(equalToConstant: 44),
+            countPill.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+            countPill.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            countPill.heightAnchor.constraint(equalToConstant: 28),
+            countPill.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
+            selectAllButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -BearySpace.lg),
+            selectAllButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            selectAllButton.widthAnchor.constraint(equalToConstant: 44),
+            selectAllButton.heightAnchor.constraint(equalToConstant: 44),
+        ])
+
+        actionBar.backgroundColor = BearyColors.surface1
+        actionBar.layer.cornerRadius = 999
+        actionBar.layer.shadowColor = UIColor.black.cgColor
+        actionBar.layer.shadowOpacity = 0.12
+        actionBar.layer.shadowRadius = 12
+        actionBar.layer.shadowOffset = CGSize(width: 0, height: 4)
+        actionBar.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(actionBar)
+
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.distribution = .fillEqually
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        actionBar.addSubview(stack)
+        actionButtons.removeAll()
+        for action in config.actions {
+            let button = UIButton(type: .system)
+            button.tag = actionButtons.count
+            let color = action.isDestructive ? BearyColors.red : BearyColors.ink
+            button.setImage(BearyIconImages.image(named: action.iconName, pointSize: 22), for: .normal)
+            button.setTitle(action.title, for: .normal)
+            button.titleLabel?.font = BearyDynamicType.captionFont()
+            button.tintColor = color
+            button.setTitleColor(color, for: .normal)
+            button.accessibilityLabel = action.title
+            // 图标在上、文字在下。
+            button.titleEdgeInsets = UIEdgeInsets(top: 26, left: -22, bottom: 0, right: 0) // beary-lint: allow
+            button.imageEdgeInsets = UIEdgeInsets(top: -14, left: 0, bottom: 0, right: -22) // beary-lint: allow
+            button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
+            stack.addArrangedSubview(button)
+            actionButtons.append(button)
+        }
+        NSLayoutConstraint.activate([
+            actionBar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: BearySpace.lg),
+            actionBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -BearySpace.lg),
+            actionBar.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.md),
+            actionBar.heightAnchor.constraint(equalToConstant: 60),
+            stack.topAnchor.constraint(equalTo: actionBar.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: actionBar.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: actionBar.leadingAnchor, constant: BearySpace.sm),
+            stack.trailingAnchor.constraint(equalTo: actionBar.trailingAnchor, constant: -BearySpace.sm),
+        ])
+        layoutChecks()
+    }
+
+    @objc private func cancelTapped() { deactivate() }
+
+    @objc private func selectAllTapped() {
+        let ids = config.allIds().filter { !$0.isEmpty }
+        if selected.count == ids.count {
+            selected.removeAll()
+            orderedSelection.removeAll()
+        } else {
+            selected = Set(ids)
+            orderedSelection = ids
+        }
+        feedback.selectionChanged()
+        updateChrome()
+        layoutChecks()
+    }
+
+    @objc private func actionTapped(_ sender: UIButton) {
+        guard !isExecuting, sender.tag < config.actions.count, !orderedSelection.isEmpty else { return }
+        isExecuting = true
+        actionButtons.forEach { $0.isEnabled = false }
+        let action = config.actions[sender.tag]
+        let ids = orderedSelection
+        var completed = false
+        config.onAction(action.key, ids) { [weak self] success in
+            guard !completed else { return }
+            completed = true
+            self?.isExecuting = false
+            self?.actionButtons.forEach { $0.isEnabled = true }
+            if success { self?.deactivate() }
+        }
+    }
+
+    // MARK: - 手势（点选 + 拖选涂抹）
+
+    private func installGestures(in container: UIView) {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tap.delegate = self
+        tap.cancelsTouchesInView = false
+        container.addGestureRecognizer(tap)
+        tapGesture = tap
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.delegate = self
+        pan.maximumNumberOfTouches = 1
+        container.addGestureRecognizer(pan)
+        panGesture = pan
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // 拖选只在左侧勾选轨起手时接管，其余与滚动共存。
+        return gestureRecognizer !== panGesture
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard isActive, let host = host else { return false }
+        let point = gestureRecognizer.location(in: host.view)
+        if gestureRecognizer === panGesture {
+            // 勾选轨：左侧 64pt 内起手才涂抹，不抢列表滚动。
+            return point.x < 64 && rowId(at: point) != nil
+        }
+        if gestureRecognizer === tapGesture {
+            // 顶栏与操作条区域的点按交给按钮。
+            return !topBar.frame.contains(point) && !actionBar.frame.contains(point)
+        }
+        return true
+    }
+
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        guard isActive, let host = host, gesture.state == .ended else { return }
+        let point = gesture.location(in: host.view)
+        guard let entryId = rowId(at: point) else { return }
+        toggle(entryId)
+    }
+
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        guard isActive, let host = host else { return }
+        let point = gesture.location(in: host.view)
+        switch gesture.state {
+        case .began:
+            if let entryId = rowId(at: point) {
+                paintTargetSelected = !selected.contains(entryId)
+                applyPaint(entryId)
+            }
+        case .changed:
+            if let entryId = rowId(at: point) { applyPaint(entryId) }
+        default:
+            paintTargetSelected = nil
+        }
+    }
+
+    private func applyPaint(_ entryId: String) {
+        guard let target = paintTargetSelected else { return }
+        if target, !selected.contains(entryId) {
+            selected.insert(entryId)
+            orderedSelection.append(entryId)
+            feedback.selectionChanged()
+            updateChrome()
+            layoutChecks()
+        } else if !target, selected.contains(entryId) {
+            selected.remove(entryId)
+            orderedSelection.removeAll { $0 == entryId }
+            feedback.selectionChanged()
+            updateChrome()
+            layoutChecks()
+        }
+    }
+
+    private func toggle(_ entryId: String) {
+        if selected.contains(entryId) {
+            selected.remove(entryId)
+            orderedSelection.removeAll { $0 == entryId }
+        } else {
+            selected.insert(entryId)
+            orderedSelection.append(entryId)
+        }
+        feedback.selectionChanged()
+        updateChrome()
+        layoutChecks()
+    }
+
+    private func rowId(at point: CGPoint) -> String? {
+        for (entryId, frame) in config.visibleRows() where frame.contains(point) {
+            return entryId
+        }
+        return nil
+    }
+
+    // MARK: - 勾选圈与计数
+
+    private func layoutChecks() {
+        guard isActive, let host = host else { return }
+        let rows = config.visibleRows()
+        let visibleIds = Set(rows.map { $0.0 })
+        for (entryId, view) in checkViews where !visibleIds.contains(entryId) {
+            view.removeFromSuperview()
+            checkViews.removeValue(forKey: entryId)
+        }
+        for (entryId, frame) in rows {
+            let view = checkViews[entryId] ?? makeCheckView()
+            if view.superview == nil {
+                host.view.addSubview(view)
+                checkViews[entryId] = view
+            }
+            view.frame = CGRect(x: frame.minX + BearySpace.lg, y: frame.minY + BearySpace.md,
+                                width: 22, height: 22)
+            host.view.bringSubviewToFront(view)
+            configureCheck(view, isSelected: selected.contains(entryId))
+        }
+        host.view.bringSubviewToFront(topBar)
+        host.view.bringSubviewToFront(actionBar)
+    }
+
+    private func makeCheckView() -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.layer.cornerRadius = 999
+        view.layer.borderWidth = 1.5
+        let mark = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 14))
+        mark.tintColor = .white
+        mark.frame = CGRect(x: 4, y: 4, width: 14, height: 14)
+        mark.tag = 7
+        view.addSubview(mark)
+        return view
+    }
+
+    private func configureCheck(_ view: UIView, isSelected: Bool) {
+        view.backgroundColor = isSelected ? BearyColors.orange : BearyColors.bg.withAlphaComponent(0.85)
+        view.layer.borderColor = (isSelected ? BearyColors.orange : BearyColors.gray).cgColor
+        view.viewWithTag(7)?.isHidden = !isSelected
+    }
+
+    /// 全选图标两态切换：橙勾错峰约 50ms、单勾约 0.28s 弹簧缩放淡入，
+    /// 取消时依次收起变空框；Reduce Motion 或首次显示直接切换。
+    private func updateSelectAllIcon() {
+        let ids = config.allIds().filter { !$0.isEmpty }
+        let allSelected = config.allowsSelectAll && !ids.isEmpty
+            && Set(ids).isSubset(of: selected)
+        selectAllButton.accessibilityLabel = NSLocalizedString(
+            allSelected ? "batch.deselect_all" : "batch.select_all", comment: "")
+        guard lastAllSelected != allSelected else { return }
+        let animated = lastAllSelected != nil && !UIAccessibility.isReduceMotionEnabled
+        lastAllSelected = allSelected
+        if !animated {
+            selectAllBoxes.alpha = allSelected ? 0 : 1
+            for check in selectAllChecks {
+                check.alpha = allSelected ? 1 : 0
+                check.transform = .identity
+            }
+            return
+        }
+        // 快速来回切换先取消旧动画，防延迟动画晚到与状态不一致。
+        selectAllBoxes.layer.removeAllAnimations()
+        selectAllChecks.forEach { $0.layer.removeAllAnimations() }
+        UIView.animate(withDuration: BearyMotion.micro, delay: allSelected ? 0 : 0.08,
+                       options: [.beginFromCurrentState]) {
+            self.selectAllBoxes.alpha = allSelected ? 0 : 1
+        }
+        for (index, check) in selectAllChecks.enumerated() {
+            if allSelected, check.alpha == 0 {
+                check.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
+            }
+            UIView.animate(withDuration: BearyMotion.normal, delay: Double(index) * 0.05,
+                           usingSpringWithDamping: 0.7, initialSpringVelocity: 0,
+                           options: [.beginFromCurrentState]) {
+                check.alpha = allSelected ? 1 : 0
+                check.transform = allSelected ? .identity
+                    : CGAffineTransform(scaleX: 0.5, y: 0.5)
+            }
+        }
+    }
+
+    private func updateChrome() {
+        updateSelectAllIcon()
+        countPill.text = String(format: NSLocalizedString("batch.selected_count_format", comment: ""),
+                                selected.count)
+        countPill.accessibilityLabel = countPill.text
+        let enabled = !selected.isEmpty
+        for button in actionButtons {
+            button.isEnabled = enabled
+            button.alpha = enabled ? 1 : 0.35
+        }
+        if enabled {
+            UIAccessibility.post(notification: .announcement, argument: countPill.text ?? "")
+        }
+    }
+}

@@ -474,6 +474,7 @@ class BearyTimelineViewController: UIViewController {
     var stickyHeaderCurrentSection: Int?
     var stickyHeaderCurrentTitle: String?
     let headerContainer = UIView()
+    var batchSelect: BearyBatchSelectController?
     let calendarCard = BearyCalendarCardView()
     /// 留灯·回来卡片：离上一篇超过 7 天时在表头顶部轻轻放一张
     /// （视图见 BearyTimelineHeader.BearyWelcomeBackCardView，
@@ -569,6 +570,7 @@ class BearyTimelineViewController: UIViewController {
         initialLoadStarted = true
         loadTimelineCachedOrRefresh()
         refreshWelcomeBackCard()
+        installBatchSelect()
     }
 
     override func viewDidLayoutSubviews() {
@@ -741,4 +743,35 @@ class BearyTimelineViewController: UIViewController {
 
     /// 置顶在途锁：一次只发一个置顶请求，防连点。
     var pinBusy = false
+}
+
+
+extension BearyTimelineViewController {
+    func installBatchSelect() {
+        let controller = BearyBatchOperations.makeController(
+            host: self, actions: BearyBatchOperations.standardActions(),
+            allowsSelectAll: false,
+            entries: { [weak self] in
+                self?.currentSections().flatMap { $0.entries } ?? []
+            },
+            visibleRows: { [weak self] in
+                guard let self = self else { return [] }
+                let sections = self.currentSections()
+                return BearyBatchOperations.tableVisibleRows(
+                    tableView: self.tableView, hostView: self.view) { indexPath in
+                    guard indexPath.section < sections.count,
+                          let row = self.entryRow(forTableRow: indexPath.row, section: indexPath.section),
+                          row < sections[indexPath.section].entries.count else { return nil }
+                    return sections[indexPath.section].entries[row].id
+                }
+            },
+            reload: { [weak self] in self?.reloadTimeline(keepSelectedDay: true) })
+        batchSelect = controller
+        let entryButton = controller.makeEntryButton()
+        view.addSubview(entryButton)
+        NSLayoutConstraint.activate([
+            entryButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            entryButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 60),
+        ])
+    }
 }

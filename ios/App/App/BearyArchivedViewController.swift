@@ -29,6 +29,7 @@ final class BearyArchivedViewController: UIViewController {
     // MARK: - 状态
 
     private var archivedEntries: [Entry] = []
+    private var batchSelect: BearyBatchSelectController?
     private var archivedLoading = false
     /// 本地读盘失败（文件在却读不出来）：显失败态＋重试，不冒充真空。
     private var archivedLoadFailed = false
@@ -59,6 +60,7 @@ final class BearyArchivedViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
         buildViews()
         buildConstraints()
+        installBatchSelect()
         // 暗格重锁（2026-12-09 暗格）：暗格列表切后台即关，回来须重新
         // 走 Face ID 门；Face ID 提示出现在 present 之前，此时列表页尚未建，
         // 不会误触发。
@@ -366,7 +368,26 @@ final class BearyArchivedViewController: UIViewController {
         return rowView
     }
 
+    func installBatchSelect() {
+        var actions = BearyBatchOperations.standardActions()
+        actions[3] = BearyBatchAction(key: "unvault",
+                                      title: NSLocalizedString("batch.unvault", comment: ""),
+                                      iconName: "icon_shield")
+        let controller = BearyBatchOperations.makeController(
+            host: self, actions: actions, allowsSelectAll: true,
+            entries: { [weak self] in self?.archivedEntries ?? [] },
+            visibleRows: { [weak self] in
+                guard let self = self else { return [] }
+                return BearyBatchOperations.stackVisibleRows(
+                    rowViews: self.rowViewsByIdentifier, hostView: self.view)
+            },
+            reload: { [weak self] in self?.loadArchived() })
+        batchSelect = controller
+        headerRow.addArrangedSubview(controller.makeEntryButton())
+    }
+
     @objc private func rowTapped(_ gesture: UITapGestureRecognizer) {
+        if batchSelect?.isActive == true { return }
         guard let rowView = gesture.view,
               let entryId = rowViewsByIdentifier.first(where: { $0.value === rowView })?.key,
               let entry = archivedEntries.first(where: { $0.id == entryId }) else { return }

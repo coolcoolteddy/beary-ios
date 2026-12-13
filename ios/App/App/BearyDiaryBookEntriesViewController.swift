@@ -39,6 +39,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let stateLabel = UILabel()
+    private var batchSelect: BearyBatchSelectController?
 
     /// iPad 600 列上限约束（宽 ≥821 才激活，开关在 viewDidLayoutSubviews；标签页同款）。
     private var colCapConstraint: NSLayoutConstraint?
@@ -103,6 +104,29 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
             stateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.xl),
         ])
         reload()
+        installBatchSelect()
+    }
+
+    private func installBatchSelect() {
+        let controller = BearyBatchOperations.makeController(
+            host: self, actions: BearyBatchOperations.standardActions(),
+            allowsSelectAll: true,
+            entries: { [weak self] in self?.entries ?? [] },
+            visibleRows: { [weak self] in
+                guard let self = self else { return [] }
+                return BearyBatchOperations.tableVisibleRows(
+                    tableView: self.tableView, hostView: self.view) { indexPath in
+                    indexPath.row < self.entries.count ? self.entries[indexPath.row].id : nil
+                }
+            },
+            reload: { [weak self] in self?.reload() })
+        batchSelect = controller
+        let entryButton = controller.makeEntryButton()
+        topBarView.addSubview(entryButton)
+        NSLayoutConstraint.activate([
+            entryButton.trailingAnchor.constraint(equalTo: topBarView.trailingAnchor, constant: -BearySpace.lg),
+            entryButton.centerYAnchor.constraint(equalTo: topBarView.centerYAnchor),
+        ])
     }
 
     override func viewDidLayoutSubviews() {
@@ -121,6 +145,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if isMovingFromParent || isBeingDismissed { batchSelect?.deactivate() }
         // 真正离开本页（pop／modal 关）且本页置顶／归档成功过时，通知容器
         // 刷新时间线（置顶徽标／归档行的时间线侧模型不在本页手里）；
         // 推详情盖住本页时不触发（仍在栈内，isMovingFromParent 与
@@ -434,6 +459,7 @@ extension BearyDiaryBookEntriesViewController: UITableViewDataSource, UITableVie
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        if batchSelect?.isActive == true { tableView.deselectRow(at: indexPath, animated: false); return }
         tableView.deselectRow(at: indexPath, animated: true)
         guard indexPath.row >= 0, indexPath.row < entries.count else { return }
         onOpenEntry?(entries[indexPath.row])

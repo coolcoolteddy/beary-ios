@@ -292,6 +292,7 @@ extension BearySearchViewController {
     }
 
     @objc func entryRowTapped(_ sender: UIButton) {
+        if batchSelect?.isActive == true { return }
         for index in 0..<entryButtons.count {
             if index < rowEntryIds.count && entryButtons[index] == sender {
                 // 导航节流 0.8s（广场同款），防连点叠页。
