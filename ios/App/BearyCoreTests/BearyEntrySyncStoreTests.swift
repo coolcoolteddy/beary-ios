@@ -588,4 +588,53 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         // 再跑一遍无可恢复（已是哈希版）。
         XCTAssertEqual(BearyEntrySyncStore.recoverHashMediaFromBackup(accountId: testAccountId), 0)
     }
+
+    // MARK: - 140 新发日记不见：读侧合并本地独有篇
+
+    func testSaveDayPreservingLocalOnlyKeepsAbsentLocalEntries() {
+        // 盘上：服务端旧篇 + 本地新篇（localOrigin）+ 只留本机篇。
+        let serverOld = BearySyncTestHelpers.makeEntry(id: "s1", createdAtMs: 1735689600000)
+        var localNew = BearySyncTestHelpers.makeEntry(id: "local-new", createdAtMs: 1735693200000)
+        localNew.localOrigin = true
+        var deviceOnly = BearySyncTestHelpers.makeEntry(id: "device1", createdAtMs: 1735686000000)
+        deviceOnly.deviceOnly = true
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01",
+            entries: [localNew, serverOld, deviceOnly]))
+        // 时间线当日面板拉回服务端旧列表（不含本地新篇）写缓存：
+        // 本地独有篇不被整日替换删掉，顺序按 createdAt 倒序。
+        XCTAssertTrue(BearyEntrySyncStore.saveDayPreservingLocalOnly(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [serverOld]))
+        XCTAssertEqual(
+            (BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01") ?? []).map({ $0.id }),
+            ["local-new", "s1", "device1"])
+        // saveDay 全局语义不变：删帖／同步收尾的 intentional 删除
+        // 仍能整日替换清掉本地篇，不被本入口挡住。
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [serverOld]))
+        XCTAssertEqual(
+            (BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01") ?? []).map({ $0.id }),
+            ["s1"])
+    }
+
+    func testMergingLocalOnlyEntriesForDisplay() {
+        // 模型合并显示：服务端列表 + 盘上本地独有篇，同 id 以
+        // 服务端版为准，非本地独有的缺席篇不并（已删旧篇不复活）。
+        let serverNew = BearySyncTestHelpers.makeEntry(id: "s2", createdAtMs: 1735693200000)
+        let serverOld = BearySyncTestHelpers.makeEntry(id: "s1", createdAtMs: 1735689600000, content: "server")
+        var localNewest = BearySyncTestHelpers.makeEntry(id: "local-new", createdAtMs: 1735696800000)
+        localNewest.localOrigin = true
+        var localDuplicate = BearySyncTestHelpers.makeEntry(id: "s1", createdAtMs: 1735689600000, content: "local")
+        localDuplicate.localOrigin = true
+        let absentServer = BearySyncTestHelpers.makeEntry(id: "gone", createdAtMs: 1735696800000)
+        let merged = BearyEntrySyncStore.mergingLocalOnlyEntries(
+            into: [serverNew, serverOld],
+            existing: [localNewest, localDuplicate, absentServer])
+        XCTAssertEqual(merged.map({ $0.id }), ["local-new", "s2", "s1"])
+        XCTAssertEqual(merged.last?.content, "server")
+        // 无缺席本地篇时原样返回（顺序不动）。
+        let unchanged = BearyEntrySyncStore.mergingLocalOnlyEntries(
+            into: [serverNew, serverOld], existing: [localDuplicate])
+        XCTAssertEqual(unchanged.map({ $0.id }), ["s2", "s1"])
+    }
 }
