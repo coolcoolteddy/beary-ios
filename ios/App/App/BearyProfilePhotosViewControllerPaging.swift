@@ -145,7 +145,10 @@ extension BearyProfilePhotosViewController {
                                     newLiveVideos[photo.imageKey] = liveKey
                                 }
                             }
-                            viewer.appendImageKeys(newPhotos.map { $0.imageKey }, liveVideos: newLiveVideos.isEmpty ? nil : newLiveVideos, hasMorePages: strongSelf.photosHasMore)
+                            // entryIds 须随 key 同步追加（与下方批量插格路径同口径）：
+                            // 漏传时新照片 entryId 全 nil，关场回格退化为 imageKey
+                            // 单一定位，同一 key 多篇引用时会串到别篇的格。
+                            viewer.appendImageKeys(newPhotos.map { $0.imageKey }, liveVideos: newLiveVideos.isEmpty ? nil : newLiveVideos, hasMorePages: strongSelf.photosHasMore, entryIds: newPhotos.map { $0.entry.id })
                         }
                         strongSelf.staggerNewCells(from: oldPhotoCount)
                         if strongSelf.photosValue.isEmpty, !appended.isEmpty {
