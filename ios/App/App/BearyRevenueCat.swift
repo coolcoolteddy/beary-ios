@@ -132,7 +132,9 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         let wasPlusActive = isPlusActive
         hasSyncedEntitlement = false
         isPlusActive = false
-        if wasPlusActive {
+        // 广播值走统一门并集口径：服务端授予的 Plus 不因清 RevenueCat
+        // 缓存被广播成非 Plus（2026-12-13 年度回顾误判同源）。
+        if wasPlusActive && !SessionManager.shared.isPlus {
             NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": false])
         }
         lastSyncedUserId = desired
@@ -209,11 +211,14 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     @discardableResult
     private func applyCustomerInfo(_ info: CustomerInfo) -> Bool {
         let active = info.entitlements[Self.plusEntitlementID]?.isActive == true
-        let changed = active != isPlusActive
+        // 翻转与广播值都按统一门并集口径算：RevenueCat 无权益但服务端
+        // 已授予时，统一态仍是 Plus，不广播假的非 Plus。
+        let wasPlus = SessionManager.shared.isPlus
         hasSyncedEntitlement = true
         isPlusActive = active
-        if changed {
-            NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": active])
+        let isPlus = SessionManager.shared.isPlus
+        if isPlus != wasPlus {
+            NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": isPlus])
         }
         return active
     }
