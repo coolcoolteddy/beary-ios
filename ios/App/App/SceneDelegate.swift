@@ -486,10 +486,10 @@ final class BearyChromeViewController: UIViewController {
     /// 无封闭面可填，填色即加粗）。
     let tabOutlineIcons: [(String, String)] = [
         ("IconTimeline", "icon_calendar"),
-        ("icon_grid", "icon_grid"),
+        ("icon_grid_four", "icon_grid_four"),
     ]
     let tabFilledIcons: [String] = [
-        "IconTimelineFilled", "icon_grid",
+        "IconTimelineFilled", "icon_grid_four_filled",
     ]
     /// 同 tab 连点刷新：上一拍重拍的页、时间、上一拍是否只回了顶（未刷新）。
     /// 第二下在 0.35s 内点同 tab 时直接刷新，不等回顶动画走完（见 retapCurrentPage）。
