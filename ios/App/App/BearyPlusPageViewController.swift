@@ -5,12 +5,12 @@ import UIKit
 // 设计稿：Li 2026-12-11 12:35 定的截图，1:1 还原。
 // 结构（自上而下）：顶行（左 X＋右恢复购买）→ 左对齐大标题＋副标题 →
 // 三档切换（包月／包年／永久，默认包年）→ 价格卡（气泡＋皇冠＋Beary Plus＋
-// 大价＋划线＋日均行＋省钱行，右虚线分隔＋自动续费）→ 6 格权益 →
-// “全部 12 项权益 ›”（进展开页）→ “把这一年，好好留下来。” →
+// 大价＋日均行＋省钱行，右虚线分隔＋自动续费）→ 6 格权益 →
+// “全部 13 项权益 ›”（进展开页）→ “把这一年，好好留下来。” →
 // 橙色 CTA（价格跟档位）→ 续费行 → 隐私政策 · 服务条款 · 恢复购买。
 // 免费版那行按 Li 2026-12-11 决定去掉（截图里有，本页不要）。
 // 来源明细区与包月升级行随截图版去掉（前者 2026-11-22 曾定放 Plus 页，
-// 以最新截图为准；后者功能被 CTA 覆盖）。永久档无划线原价（#3228）。
+// 以最新截图为准；后者功能被 CTA 覆盖）。价格无划线原价（Li 2026-12-13 定）。
 // 购买与恢复走 RevenueCat 默认 Offering；拉不到时回落到按商品 ID 拉
 // （loadProducts）。价格取自 StoreKit 商品，未拉到时先显示 Li 定价
 // （月 ¥6／年 ¥25／永久 ¥68）作兜底，不留空。
@@ -44,7 +44,6 @@ final class BearyPlusPageViewController: UIViewController {
     private weak var segmentWrap: UIView?
     /// 价格卡各行（商品拉到后刷新用）。
     private weak var priceMainLabel: UILabel?
-    private weak var priceStruckLabel: UILabel?
     private weak var pricePerDayLabel: UILabel?
     private weak var priceSaveLabel: UILabel?
     private weak var priceRenewColumn: UIView?
@@ -405,7 +404,7 @@ final class BearyPlusPageViewController: UIViewController {
         contentStack.addArrangedSubview(wrap)
     }
 
-    /// 价格卡内：左列（皇冠＋Beary Plus／大价＋划线／日均行／省钱行）＋
+    /// 价格卡内：左列（皇冠＋Beary Plus／大价／日均行／省钱行）＋
     /// 中间虚线分隔＋右列（自动续费／可随时取消，订阅档才有）。
     private func buildPriceCardContent(in card: UIView) {
         let content = UIView()
@@ -443,12 +442,7 @@ final class BearyPlusPageViewController: UIViewController {
         mainPriceLabel.translatesAutoresizingMaskIntoConstraints = false
         mainPriceLabel.adjustsFontForContentSizeCategory = true
         mainPriceLabel.textColor = BearyColors.ink
-        let struckPriceLabel = UILabel()
-        struckPriceLabel.translatesAutoresizingMaskIntoConstraints = false
-        struckPriceLabel.adjustsFontForContentSizeCategory = true
-        struckPriceLabel.textColor = BearyColors.gray
         priceRow.addArrangedSubview(mainPriceLabel)
-        priceRow.addArrangedSubview(struckPriceLabel)
         let perDayLabel = UILabel()
         perDayLabel.translatesAutoresizingMaskIntoConstraints = false
         perDayLabel.font = BearyDynamicType.secondarySemiboldFont()
@@ -509,7 +503,6 @@ final class BearyPlusPageViewController: UIViewController {
         ])
         priceCrownImageView = crownImageView
         self.priceMainLabel = mainPriceLabel
-        self.priceStruckLabel = struckPriceLabel
         pricePerDayLabel = perDayLabel
         priceSaveLabel = saveLabel
         priceDivider = divider
@@ -524,14 +517,6 @@ final class BearyPlusPageViewController: UIViewController {
             attributed.append(NSAttributedString(string: suffix, attributes: [.font: BearyDynamicType.secondaryFont(), .foregroundColor: BearyColors.gray]))
         }
         return attributed
-    }
-
-    private func struckAttributed(_ text: String) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: [
-            .font: BearyDynamicType.secondaryFont(),
-            .foregroundColor: BearyColors.gray,
-            .strikethroughStyle: NSUnderlineStyle.single.rawValue,
-        ])
     }
 
     /// 档位当前售价（显示串＋数值）：有首年优惠时按首年价卖；
@@ -580,7 +565,7 @@ final class BearyPlusPageViewController: UIViewController {
 
     /// 价格卡整卡刷新（跟选中档位变；商品拉到后重刷一次）。
     private func updatePriceCard() {
-        guard let priceMainLabel, let priceStruckLabel else { return }
+        guard let priceMainLabel else { return }
         let (display, _) = effectivePrice(for: selectedPlan)
         let suffix: String
         switch selectedPlan {
@@ -589,14 +574,6 @@ final class BearyPlusPageViewController: UIViewController {
         case .lifetime: suffix = ""
         }
         priceMainLabel.attributedText = planPriceAttributed(main: display, suffix: suffix)
-        // 划线原价：只有包年有（包月价 ×12）；永久档不写划线原价（#3228）。
-        if selectedPlan == .yearly {
-            let struck = effectivePrice(for: .monthly).value * 12
-            priceStruckLabel.isHidden = false
-            priceStruckLabel.attributedText = struckAttributed(formatPrice(struck, for: .yearly))
-        } else {
-            priceStruckLabel.isHidden = true
-        }
         updatePerDayLine()
         updateSaveLine()
         // 右列（自动续费／可随时取消）只订阅档有；永久买断没有续费。
@@ -646,7 +623,7 @@ final class BearyPlusPageViewController: UIViewController {
         priceSaveLabel.text = String(format: NSLocalizedString("plus.paywall.save_yearly", comment: ""), formatPrice(savings, for: .yearly))
     }
 
-    // MARK: - 权益区（白底 6 格＋“全部 12 项权益 ›”居中入口）
+    // MARK: - 权益区（白底 6 格＋“全部 13 项权益 ›”居中入口）
 
     /// 权益区视图（服务端刷新时按原位重建用）。
     private var benefitSectionViews: [UIView] = []
