@@ -17,6 +17,12 @@ import UIKit
 // 按名字补齐缺的生活／工作（已有本的用户也补）；封面从 15 款有图主题里
 // 随机抽（排除 none），两本默认本封面不同；defaultsSeeded 持久标记，
 // 补完置位，删本后不重播。
+// 默认本身份（2026-12-13 八本事故修）：播种用固定 id，不再随机 UUID。
+// defaultsSeeded 只是本机桶标记，拦不住跨设备／游客桶与账号桶／重装各自
+// 播种；随机 id 的同名默认本经服务端／iCloud 同步与游客并入只按 id 去重，
+// 于是互相回灌累积。固定 id 后各源播出的是同一本，同步合并天然去重
+// （与示例日记固定 spec.id 同口径）。存量随机 id 重复本由播种入口顺手
+// 合并清理（见 deduplicateDefaultBooks）。
 // 测试 target 只编本文件＋少数存储文件：本文件只认 rawValue 字符串与
 // 调用方传入的 accountId，不碰 FestivalTheme／SessionManager（两者都不在
 // 测试 target 里）；封面取图与当前账号 id 的拼装都在 App 侧。
@@ -49,6 +55,11 @@ enum BearyDiaryBookStore {
     /// 景深背景选择页同款 16 档顺序（默认＋六地＋九节日），存 FestivalTheme rawValue；
     /// 本文件进测试 target，只认 rawValue 字符串——FestivalTheme 本体只在 App 侧用。
     static let allThemeRawValues: [String] = ["none", "halloween", "spring", "china", "usa", "japan", "germany", "canada", "korea", "qixi", "christmas", "newyear", "easter", "lantern", "midautumn", "muertos"]
+
+    /// 默认两本的固定 id（播种专用；用户手动建本仍走随机 UUID）。
+    /// 跨设备／跨桶播种同 id，同步与并入按 id 去重，不再累积同名本。
+    static let defaultLifeBookId = "default-book-life"
+    static let defaultWorkBookId = "default-book-work"
 
     struct State: Codable, Equatable {
         var books: [BearyDiaryBook] = []
@@ -230,12 +241,16 @@ enum BearyDiaryBookStore {
     }
 
     @discardableResult
-    static func createBook(accountId: Int, name: String, coverTheme: String, customCoverImageFileName: String? = nil, customCoverImageKey: String? = nil, customCoverColorHex: String? = nil) -> BearyDiaryBook? {
+    static func createBook(accountId: Int, name: String, coverTheme: String, customCoverImageFileName: String? = nil, customCoverImageKey: String? = nil, customCoverColorHex: String? = nil, fixedId: String? = nil) -> BearyDiaryBook? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         var state = loadState(accountId: accountId)
+        // 固定 id 已在位即视为已建（播种幂等）：回现有本，不再添一本。
+        if let fixedId = fixedId, let existing = state.books.first(where: { $0.id == fixedId }) {
+            return existing
+        }
         let now = Date().timeIntervalSince1970
-        var book = BearyDiaryBook(id: UUID().uuidString, name: trimmed, coverTheme: coverTheme, createdAt: now)
+        var book = BearyDiaryBook(id: fixedId ?? UUID().uuidString, name: trimmed, coverTheme: coverTheme, createdAt: now)
         book.customCoverImageFileName = customCoverImageFileName
         book.customCoverImageKey = customCoverImageKey
         book.customCoverColorHex = customCoverColorHex
@@ -248,6 +263,62 @@ enum BearyDiaryBookStore {
         return book
     }
 
+    /// 存量重复默认本合并清理（2026-12-13 八本事故）：同名（恰为默认名）
+    /// 多于一本时只留一本——优先固定 id，其次指派篇数多的，再次最早建的；
+    /// 其余本的指派改指保留本（日记归属不丢，本的唯一内容就是指派映射），
+    /// 本删除并记墓碑推同步，其他设备拉到后同样收敛。手动建的同名本与
+    /// 播种本同名同形、无法区分，一并合并（默认名下只留一本是产品口径）。
+    /// 每次播种入口顺手跑：无重复时零写盘；旧版设备再推回随机 id 重复本，
+    /// 下次打开抽屉仍会清掉。写盘失败返回 false，下次重试。
+    @discardableResult
+    static func deduplicateDefaultBooks(accountId: Int, lifeName: String, workName: String) -> Bool {
+        guard var state = loadStateStrict(accountId: accountId) else { return false }
+        let groups: [(name: String, fixedId: String)] = [(lifeName, defaultLifeBookId), (workName, defaultWorkBookId)]
+        var removed: [BearyDiaryBook] = []
+        var movedAssignments = false
+        let nowMs = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+        for group in groups {
+            let sameName = state.books.filter { $0.name == group.name }
+            guard sameName.count > 1 else { continue }
+            let assignmentCounts = Dictionary(grouping: state.assignments.values, by: { $0 }).mapValues { $0.count }
+            let keeper = sameName.sorted(by: {
+                let leftFixed = $0.id == group.fixedId
+                let rightFixed = $1.id == group.fixedId
+                if leftFixed != rightFixed { return leftFixed }
+                let leftCount = assignmentCounts[$0.id] ?? 0
+                let rightCount = assignmentCounts[$1.id] ?? 0
+                if leftCount != rightCount { return leftCount > rightCount }
+                if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+                return $0.id < $1.id
+            }).first
+            guard let keeper = keeper else { continue }
+            for duplicate in sameName where duplicate.id != keeper.id {
+                for (entryId, bookId) in state.assignments where bookId == duplicate.id {
+                    state.assignments[entryId] = keeper.id
+                    state.assignmentUpdatedAt[entryId] = nowMs
+                    movedAssignments = true
+                }
+                removed.append(duplicate)
+            }
+        }
+        guard !removed.isEmpty else { return true }
+        let removedIds = Set(removed.map { $0.id })
+        state.books.removeAll(where: { removedIds.contains($0.id) })
+        guard saveState(accountId: accountId, state: state) else { return false }
+        for book in removed {
+            if let fileName = book.customCoverImageFileName {
+                deleteCoverImage(accountId: accountId, fileName: fileName)
+            }
+            deleteCoverImage(accountId: accountId, fileName: book.id + ".jpg")
+            // 墓碑推同步：其他设备拉到后删掉同一本，不再回灌。
+            BearyBookSync.shared.noteLocalDelete(bookId: book.id, accountId: accountId)
+        }
+        if movedAssignments {
+            BearyBookSync.shared.noteLocalChange(accountId: accountId)
+        }
+        return true
+    }
+
     /// 默认两本播种（2026-12-09 Li 定，2026-12-10 Li 改补播口径）：
     /// 首次打开合集页时按名字查，缺生活／工作哪本补哪本（已有本的用户也补，
     /// 不再只限空列表）；补完置标记，只播种一次，删本也不重建。
@@ -256,14 +327,23 @@ enum BearyDiaryBookStore {
     /// 补播的那本随机抽时排除已被占用的封面（另一本默认本的封面一定在其中），
     /// 两本默认本永不重封面。名字由调用方按 catalog 传入，本文件不碰本地化。
     /// 封面渲染复用现有静态裁图路径（BearyDiaryBookCoverView），不加视差。
+    /// 身份（2026-12-13 修）：播种用固定 id，跨设备／跨桶同 id 去重；
+    /// 入口先合并清理存量同名重复本（已播种桶也清，八本存量靠它收敛）；
+    /// 状态文件坏了（严格读 nil）直接停手，不拿空状态播种覆盖真数据。
     @discardableResult
     static func ensureDefaultBooksSeeded(accountId: Int, lifeName: String, workName: String) -> Bool {
-        var state = loadState(accountId: accountId)
+        guard deduplicateDefaultBooks(accountId: accountId, lifeName: lifeName, workName: workName) else { return false }
+        guard var state = loadStateStrict(accountId: accountId) else { return false }
         guard state.defaultsSeeded == false else { return true }
-        let existingNames = Set(state.books.map { $0.name })
-        var missing: [String] = []
-        if !existingNames.contains(lifeName) { missing.append(lifeName) }
-        if !existingNames.contains(workName) { missing.append(workName) }
+        // 缺哪本按固定 id 与名字双查：同步已拉到默认本（固定 id 或存量随机
+        // id 同名）就不补；切语言后名字变了，固定 id 在位也不重复播种。
+        var missing: [(name: String, fixedId: String)] = []
+        if !state.books.contains(where: { $0.id == defaultLifeBookId || $0.name == lifeName }) {
+            missing.append((lifeName, defaultLifeBookId))
+        }
+        if !state.books.contains(where: { $0.id == defaultWorkBookId || $0.name == workName }) {
+            missing.append((workName, defaultWorkBookId))
+        }
         if !missing.isEmpty {
             // 抽池排除 "none"；已被占用的封面也排除（另一本默认本的封面一定在其中，
             // 两本默认本永不重封面）。15 款全被占满的极端情况回落到只排除另一本
@@ -271,20 +351,21 @@ enum BearyDiaryBookStore {
             let usedCovers = Set(state.books.map { $0.coverTheme })
             var pool = allThemeRawValues.filter { $0 != "none" && !usedCovers.contains($0) }
             if pool.isEmpty {
-                let otherName = missing[0] == lifeName ? workName : lifeName
+                let otherName = missing[0].name == lifeName ? workName : lifeName
                 if let otherCover = state.books.first(where: { $0.name == otherName })?.coverTheme {
                     pool = allThemeRawValues.filter { $0 != "none" && $0 != otherCover }
                 } else {
                     pool = allThemeRawValues.filter { $0 != "none" }
                 }
             }
-            for name in missing {
+            for item in missing {
                 guard let theme = pool.randomElement() else { return false }
                 pool.removeAll { $0 == theme }
-                guard createBook(accountId: accountId, name: name, coverTheme: theme) != nil else { return false }
+                guard createBook(accountId: accountId, name: item.name, coverTheme: theme, fixedId: item.fixedId) != nil else { return false }
             }
             // createBook 每次都重读重写；重读一次再置标记，别覆盖它刚写的状态。
-            state = loadState(accountId: accountId)
+            guard let reloaded = loadStateStrict(accountId: accountId) else { return false }
+            state = reloaded
         }
         state.defaultsSeeded = true
         return saveState(accountId: accountId, state: state)
@@ -416,6 +497,14 @@ enum BearyDiaryBookStore {
                 state.assignments.removeValue(forKey: change.entryId)
             }
             state.assignmentUpdatedAt[change.entryId] = change.updatedAt
+        }
+        // 同步拉到默认本（固定 id）或其墓碑，即视为已播种：本机不再补播，
+        // 删掉默认本的决定也不会被新设备播种复活（按 id 判，不按名字，
+        // 手动同名本不误置）。
+        let defaultIds: Set<String> = [defaultLifeBookId, defaultWorkBookId]
+        if bookUpserts.contains(where: { defaultIds.contains($0.id) })
+            || deletedBookIds.contains(where: { defaultIds.contains($0) }) {
+            state.defaultsSeeded = true
         }
         // 顺序以服务端 sort_order 为准（同顺序按创建时间、再按 id 决胜，
         // 两台同时建本撞顺序时不乱序）。
