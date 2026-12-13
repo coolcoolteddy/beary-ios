@@ -188,25 +188,7 @@ final class BearyProfilePhotosViewController: UIViewController {
         return collectionValue
     }()
 
-    let emptyLabel = BearyEmptyLabel.make(text: "还没有照片", font: BearyDynamicType.smallBodyFont())
-
-    /// 03：空相册失败时的重试按钮——重试节在网格里，照片为 0 时网格整个
-    /// 隐藏、节看不见，空态下只能由这个按钮承载重试入口。
-    /// 审计 r2 ①-8：改 BearyHit44Button（BearyNativeCommon.swift:383–390），
-    /// 热区外扩到 ≥44pt；15pt scaled 文字与按压反馈保留，视觉不动。
-    lazy var emptyRetryButton: BearyHit44Button = {
-        let buttonValue = BearyHit44Button(type: .custom)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
-        buttonValue.setTitleColor(BearyColors.ink, for: .normal)
-        buttonValue.titleLabel?.font = BearyDynamicType.smallBodyFont()
-        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        buttonValue.accessibilityLabel = "照片没加载出来，点按重试"
-        buttonValue.isHidden = true
-        buttonValue.addTarget(self, action: #selector(emptyRetryButtonTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
+    let emptyStateView = BearyStateView()
 
     /// D5（审计 r2）：加载期 3 列灰色缩略图占位——照片为 0 且仍在拉取时
     /// 显 2 行 × 3 列灰色方块（锚在 collectionView 上，与真实网格同列宽／
@@ -296,8 +278,9 @@ final class BearyProfilePhotosViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
         view.addSubview(topBarView)
         view.addSubview(collectionView)
-        view.addSubview(emptyLabel)
-        view.addSubview(emptyRetryButton)
+        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+        emptyStateView.isHidden = true
+        view.addSubview(emptyStateView)
         view.addSubview(photosLoadingPlaceholderView)
         view.addSubview(photosStatusLabel)
         view.addSubview(monthJumpScrollView)
@@ -349,15 +332,10 @@ final class BearyProfilePhotosViewController: UIViewController {
             collectionView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             collectionViewWidthConstraint!,
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            emptyLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            emptyRetryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            emptyRetryButton.topAnchor.constraint(equalTo: emptyLabel.bottomAnchor, constant: 12),
-            // 审计 r2 ①-8：空态重试钮视觉帧本身未达 44，补 ≥44 宽高约束
-            //（BearyComposerPickers stateRetryButton 同款口径）；热区由
-            // BearyHit44Button 的 point(inside:) 外扩兜底，视觉不动。
-            emptyRetryButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            emptyRetryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            emptyStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
             // D5：占位锚在 collectionView 上（隐藏视图仍参与布局），与真实
             // 网格同区：顶贴 sectionInset 16、左右各 inset 16。
             photosLoadingPlaceholderView.topAnchor.constraint(equalTo: collectionView.topAnchor, constant: 16),

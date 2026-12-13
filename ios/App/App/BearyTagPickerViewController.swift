@@ -66,7 +66,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     /// 空态 44），避免表与空态各绑内容底边互相顶死。
     private let tagsAreaView = UIView()
     private let tagsTableView = UITableView(frame: .zero, style: .plain)
-    private let emptyLabel = BearyEmptyLabel.make(text: NSLocalizedString("tag_picker.empty.no_used_tags", comment: ""), font: BearyDynamicType.smallBodyFont())
+    private let emptyStateView = BearyStateView()
     /// 历史标签拉取失败态：与「从没用过标签」空态分开，失败行可点重试，
     /// 不许静默装空。本地行还在时失败行排在列表下方（见 refreshTagList）。
     private var loadFailed = false
@@ -146,7 +146,15 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         tagsTableView.register(BearyTagPickerCell.self, forCellReuseIdentifier: "BearyTagPickerCell")
         tagsAreaView.addSubview(tagsTableView)
 
-        tagsAreaView.addSubview(emptyLabel)
+        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+        emptyStateView.configure(
+            kind: .empty,
+            title: NSLocalizedString("tag_picker.empty.no_used_tags", comment: ""),
+            subtitle: nil,
+            iconName: "icon_tag",
+            actionTitle: nil
+        )
+        tagsAreaView.addSubview(emptyStateView)
 
         BearyButton.configureRetryInline(loadRetryButton,
                                          title: NSLocalizedString("profile.modules.load_failed_retry", comment: ""),
@@ -210,10 +218,10 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             tagsTableView.leadingAnchor.constraint(equalTo: tagsAreaView.leadingAnchor),
             tagsTableView.trailingAnchor.constraint(equalTo: tagsAreaView.trailingAnchor),
 
-            emptyLabel.topAnchor.constraint(equalTo: tagsAreaView.topAnchor),
-            emptyLabel.bottomAnchor.constraint(equalTo: tagsAreaView.bottomAnchor),
-            emptyLabel.leadingAnchor.constraint(equalTo: tagsAreaView.leadingAnchor),
-            emptyLabel.trailingAnchor.constraint(equalTo: tagsAreaView.trailingAnchor),
+            emptyStateView.centerXAnchor.constraint(equalTo: tagsAreaView.centerXAnchor),
+            emptyStateView.centerYAnchor.constraint(equalTo: tagsAreaView.centerYAnchor),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: tagsAreaView.leadingAnchor),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: tagsAreaView.trailingAnchor),
 
             loadRetryButton.leadingAnchor.constraint(equalTo: tagsAreaView.leadingAnchor),
             loadRetryButton.trailingAnchor.constraint(equalTo: tagsAreaView.trailingAnchor),
@@ -303,12 +311,17 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         tagsTableView.reloadData()
         let count = myTags.count
         // 失败时空态文案让位给重试行；有本地行时重试行排在列表下方多占一行。
-        emptyLabel.isHidden = count != 0 || loadFailed
+        emptyStateView.isHidden = count != 0 || loadFailed
         loadRetryButton.isHidden = !loadFailed
         tagsTableView.isHidden = count == 0
         tagsTableView.isScrollEnabled = count > Self.maxVisibleRows
-        let listRows = count == 0 ? 1 : min(count, Self.maxVisibleRows)
-        tagsAreaHeightConstraint?.constant = CGFloat(listRows + (loadFailed && count != 0 ? 1 : 0)) * Self.rowHeight
+        if count == 0 && !loadFailed {
+            // 空态 StateView（图标＋标题）比一行高，区高单独放。
+            tagsAreaHeightConstraint?.constant = 116
+        } else {
+            let listRows = count == 0 ? 1 : min(count, Self.maxVisibleRows)
+            tagsAreaHeightConstraint?.constant = CGFloat(listRows + (loadFailed && count != 0 ? 1 : 0)) * Self.rowHeight
+        }
         updatePreferredContentSize()
     }
 

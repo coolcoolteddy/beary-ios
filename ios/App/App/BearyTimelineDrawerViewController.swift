@@ -686,7 +686,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let header = makeSectionHeader(headerText)
         section.addArrangedSubview(header)
         section.setCustomSpacing(BearySpace.sm, after: header)
-        let stats = BearyTagListViewController.tagStats(accountId: accountId, bookId: currentBookId)
+        let stats = BearyTagStats.tagStats(accountId: accountId, bookId: currentBookId)
         section.addArrangedSubview(makeTagRow(tag: nil, count: totalCount))
         for stat in stats {
             section.addArrangedSubview(makeTagRow(tag: stat.tag, count: stat.count))
@@ -1075,7 +1075,7 @@ private final class BearyDrawerDashedCoverView: UIView {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         backgroundColor = .clear
-        borderLayer.strokeColor = BearyColors.gray.withAlphaComponent(BearyTimelineDrawerMetrics.dashLineAlpha).cgColor
+        updateBorderColor()
         borderLayer.fillColor = UIColor.clear.cgColor
         borderLayer.lineWidth = BearyTimelineDrawerMetrics.dashLineWidth
         borderLayer.lineDashPattern = BearyTimelineDrawerMetrics.dashPattern
@@ -1090,5 +1090,18 @@ private final class BearyDrawerDashedCoverView: UIView {
         super.layoutSubviews()
         borderLayer.frame = bounds
         borderLayer.path = UIBezierPath(roundedRect: bounds, cornerRadius: BearyCorners.single).cgPath
+    }
+
+    /// CGColor 赋值即固化：深浅切换时按当前 trait 重刷虚线色。
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            updateBorderColor()
+        }
+    }
+
+    private func updateBorderColor() {
+        borderLayer.strokeColor = BearyColors.alpha(BearyColors.gray, BearyTimelineDrawerMetrics.dashLineAlpha)
+            .resolvedColor(with: traitCollection).cgColor
     }
 }

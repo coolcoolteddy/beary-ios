@@ -1311,12 +1311,14 @@ enum BearyDiaryImport {
         /// inspect 也拿不到结构、AI 识别根本没机会触发。
         private static func zlibDecode(raw: Data, expectedSize: Int) -> Data? {
             if expectedSize == 0 { return Data() }
+            guard !raw.isEmpty else { return nil }
             var output = Data(count: expectedSize)
-            let decoded = output.withUnsafeMutableBytes { outPtr in
+            let decoded: Int? = output.withUnsafeMutableBytes { outPtr in
                 raw.withUnsafeBytes { inPtr in
-                    compression_decode_buffer(
-                        outPtr.baseAddress!.assumingMemoryBound(to: UInt8.self), expectedSize,
-                        inPtr.baseAddress!.assumingMemoryBound(to: UInt8.self), raw.count,
+                    guard let outBase = outPtr.baseAddress, let inBase = inPtr.baseAddress else { return nil }
+                    return compression_decode_buffer(
+                        outBase.assumingMemoryBound(to: UInt8.self), expectedSize,
+                        inBase.assumingMemoryBound(to: UInt8.self), raw.count,
                         nil, COMPRESSION_ZLIB)
                 }
             }

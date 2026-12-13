@@ -1158,7 +1158,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let imageUndoBar = UIView()
     let imageUndoLabel = UILabel()
     let imageUndoButton = BearyHit44Button(type: .system)
-    // 状态行：草稿状态 + 字数圆环
+    // 状态行：草稿状态
     let statusRow = UIStackView()
     /// 窄屏 5 项之 4：状态行内的弹性 spacer（无内容、无高度，只占剩余宽）——
     /// refreshStatusRowVisibility 判“有无实际内容”时须排除它，否则 spacer 永真、
@@ -1173,12 +1173,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let draftStatusGroup = UIStackView()
     let draftStatusIcon = UIImageView()
     let draftStatusLabel = UILabel()
-    let charRingView = UIView()
-    let charCountLabel = UILabel()
-    /// C1：字数圆环组（数字已隐藏，只留圆环；见 buildToolbarRow）。
-    let charGroupStack = UIStackView()
-    var charTrackLayer: CAShapeLayer?
-    var charProgressLayer: CAShapeLayer?
     // 引用（lite 卡）+ 内嵌展开面板
     // C1：正文中部“引用一篇日记”全宽大按钮已删，引用入口改工具栏引用钮与时间线卡片右滑；
     // 无引用时 quoteSection 只剩隐藏的 lite 卡与已删行，栈自动塌掉不留空位。
@@ -1297,7 +1291,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         // 深浅切换时 CGColor 只在赋值时解析一次，必须重赋：
-        // 天气 chip 描边、草稿 pill 描边、字数圆环轨道色
+        // 天气 chip 描边、草稿 pill 描边
         // 全走已有刷新函数重算。
         if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
             refreshSelectedChips()
@@ -1307,7 +1301,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             refreshInlineMoodImages()
             updateHeadlineHeight()
             draftPillButton.layer.bearyDynamicBorderColor = BearyColors.line
-            charTrackLayer?.strokeColor = BearyColors.line.cgColor
             updateCountLabel()
         }
         // 审计补漏：字号档变化时发布钮宽度重算（此前只在搭建与忙态切换时算，

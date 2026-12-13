@@ -73,6 +73,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         // VoiceOver 无长按入口，补自定义操作进多选。挂 host.view 不可达
         // （非 accessibility element），改挂到可见行上，VO 开启时定时补挂新行。
         refreshAccessibilityEntry()
+        accessibilityTimer?.invalidate()
         accessibilityTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard UIAccessibility.isVoiceOverRunning else { return }
             self?.refreshAccessibilityEntry()
@@ -80,6 +81,11 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     }
 
     private var accessibilityTimer: Timer?
+
+    deinit {
+        accessibilityTimer?.invalidate()
+        refreshTimer?.invalidate()
+    }
 
     private func refreshAccessibilityEntry() {
         for (_, _, rowView) in config.visibleRows() {
@@ -162,7 +168,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     // MARK: - 覆盖层
 
     private func buildOverlay(in container: UIView) {
-        topBar.backgroundColor = BearyColors.bg.withAlphaComponent(0.92)
+        topBar.backgroundColor = BearyColors.alpha(BearyColors.bg, 0.92)
         topBar.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(topBar)
 

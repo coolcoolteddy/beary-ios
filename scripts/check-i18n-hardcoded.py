@@ -16,7 +16,7 @@
 - 挪位置豁免：新增行里的中文串若在同一 PR 的删除行里原样出现过
   （整段字面量逐字相同），只算挪了位置，不标红；只有删除行里没有的
   新文案才进 catalog。
-- 法律全文豁免：BearyAccountText.privacy／.terms 两处整篇法律字面量内的新增行不拦——
+- 法律全文豁免：BearyLegalTexts.privacy／.terms 两处整篇法律字面量内的新增行不拦——
   法律全文是文档不是界面文案；服务端下发、包内兜底；英文版待隐私政策 v2 审定后再做。
   只按这两个字面量的起止行豁免（legal_text_ranges），不放宽到整个文件或整类文件。
 
@@ -57,9 +57,9 @@ ALLOWLIST_FILES = {
     "ios/App/App/BearyScreenshotSeed.swift",
 }
 
-# 法律全文豁免：只豁免 BearyAccountText.privacy／.terms 两个整篇法律字面量内的
+# 法律全文豁免：只豁免 BearyLegalTexts.privacy／.terms 两个整篇法律字面量内的
 # 新增行（见 legal_text_ranges，按字面量起止行锚定）。不放宽到整个文件。
-LEGAL_TEXT_FILE = "ios/App/App/BearySettingsViewController.swift"
+LEGAL_TEXT_FILE = "ios/App/App/BearyLegalTexts.swift"
 LEGAL_TEXT_LITERALS = ("privacy", "terms")
 
 # 品牌词 allowlist：字面量本身（去空白、不分大小写）就是品牌词时放行。

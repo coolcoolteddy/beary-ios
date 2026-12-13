@@ -1100,7 +1100,8 @@ enum BearyEntrySyncStore {
                 hashes.append(contentsOf: pool.sorted())
             }
             guard unique, hashes.count == item.dims.count else { continue }
-            var entry = liveByDay[item.dayKey]![item.index]
+            guard let dayEntries = liveByDay[item.dayKey], dayEntries.indices.contains(item.index) else { continue }
+            var entry = dayEntries[item.index]
             entry.images = hashes
             // imgDims 改按新哈希键重建（尺寸多重集与挂回组同源）。
             var newDims: [String: [Int]] = [:]
@@ -1108,7 +1109,7 @@ enum BearyEntrySyncStore {
             entry.imgDims = newDims
             entry.localOrigin = true
             entry.updatedAt = max(Date.nowMs, (entry.updatedAt ?? 0) + 1)
-            liveByDay[item.dayKey]![item.index] = entry
+            liveByDay[item.dayKey]?[item.index] = entry
             changedDays.insert(item.dayKey)
             reattached += 1
         }

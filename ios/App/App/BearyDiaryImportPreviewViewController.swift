@@ -22,6 +22,9 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
     private let forecastLabel = UILabel()
     private let sampleTitleLabel = UILabel()
     private let sampleDateLabel = UILabel()
+    private let forecastCard = UIView()
+    private let sampleCard = BearySettingsUI.makeCardView()
+    private let emptyStateView = BearyStateView()
     private let confirmButton = BearyButton(style: .primaryPill(.orange))
     private var contentColumnWidth: NSLayoutConstraint?
     private var confirmColumnWidth: NSLayoutConstraint?
@@ -85,7 +88,6 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         rangeLabel.numberOfLines = 0
 
         // 预告卡：浅橙底＋橙描边，两行说清将导入／跳过重复／照片原图／未导入。
-        let forecastCard = UIView()
         forecastCard.translatesAutoresizingMaskIntoConstraints = false
         forecastCard.backgroundColor = BearyColors.alpha(BearyColors.orange, 0.08)
         forecastCard.layer.cornerRadius = BearyCorners.single
@@ -105,7 +107,6 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
             forecastLabel.bottomAnchor.constraint(equalTo: forecastCard.bottomAnchor, constant: -16),
         ])
 
-        let sampleCard = BearySettingsUI.makeCardView()
         sampleTitleLabel.translatesAutoresizingMaskIntoConstraints = false
         sampleTitleLabel.font = BearyDynamicType.cardTitleFont()
         sampleTitleLabel.adjustsFontForContentSizeCategory = true
@@ -146,10 +147,13 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         view.addSubview(scrollView)
         view.addSubview(confirmButton)
         scrollView.addSubview(contentStack)
+        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+        emptyStateView.isHidden = true
         contentStack.addArrangedSubview(countLabel)
         contentStack.addArrangedSubview(rangeLabel)
         contentStack.addArrangedSubview(forecastCard)
         contentStack.addArrangedSubview(sampleCard)
+        contentStack.addArrangedSubview(emptyStateView)
         contentStack.setCustomSpacing(BearySpace.md, after: countLabel)
         contentStack.setCustomSpacing(BearySpace.md, after: rangeLabel)
         NSLayoutConstraint.activate([
@@ -183,7 +187,23 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
 
     private func fillContent() {
         countLabel.text = String(format: NSLocalizedString("settings.import.preview_count", comment: ""), entries.count)
-        guard let first = entries.first, let last = entries.last else { return }
+        guard let first = entries.first, let last = entries.last else {
+            // 0 篇：显空态、藏预告/样例空卡，确认钮禁用（点了也导不了）。
+            rangeLabel.isHidden = true
+            forecastCard.isHidden = true
+            sampleCard.isHidden = true
+            emptyStateView.configure(
+                kind: .empty,
+                title: NSLocalizedString("settings.import.empty", comment: ""),
+                subtitle: nil,
+                iconName: "icon_diary",
+                actionTitle: nil
+            )
+            emptyStateView.isHidden = false
+            confirmButton.isEnabled = false
+            confirmButton.alpha = 0.4
+            return
+        }
         let startText = Self.dayString(ms: first.createdAtMs, tzName: first.tzName)
         let endText = Self.dayString(ms: last.createdAtMs, tzName: last.tzName)
         if first.createdAtMs == last.createdAtMs {
@@ -233,6 +253,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
     }
 
     @objc private func confirmButtonTapped() {
+        guard !entries.isEmpty else { return }
         didReportExit = true
         onConfirm?()
     }

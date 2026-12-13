@@ -299,12 +299,10 @@ extension BearyComposerViewController {
         return committedContent().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// 字数：正文不限字（2026-12-08 Li 定去掉 5000 上限），字数圆环与红字
-    /// 计数随上限一并去掉；本函数只剩占位显隐。
+    /// 正文不限字（2026-12-08 Li 定去掉 5000 上限），字数圆环/计数已删；
+    /// 本函数只剩占位显隐。
     func updateCountLabel() {
         placeholderLabel.isHidden = !textView.text.isEmpty
-        charRingView.isHidden = true
-        charCountLabel.isHidden = true
     }
 
     func hasUploadingImage() -> Bool {
