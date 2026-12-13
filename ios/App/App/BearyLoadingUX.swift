@@ -776,7 +776,7 @@ enum BearySwipeDrag {
         return distance > 0 ? velocityX / distance : 0
     }
 
-    /// 拖动结束/取消后卡片归位：减动效直设，其余线性匀速滑回（Li 2026-12-13）
+    /// 拖动结束/取消后卡片归位：减动效直设，其余先快后慢滑回（Li 2026-12-13）
     /// （只走 transform）。completion 在归位动画完成后调（减动效
     /// 直接调），供拒删摇头等接在归位后。
     static func reset(_ card: UIView, initialSpringVelocity: CGFloat = 0, completion: (() -> Void)? = nil) {
@@ -785,7 +785,7 @@ enum BearySwipeDrag {
             completion?()
             return
         }
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: .curveLinear, animations: {
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: .curveEaseOut, animations: {
             card.transform = .identity
         }, completion: { _ in completion?() })
     }

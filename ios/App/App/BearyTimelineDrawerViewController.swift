@@ -15,7 +15,7 @@ import UIKit
 // 隔一条线，图标走官方手绘包设置图标，点按走 presentSettings）。
 // 手势：打开由宿主（Chrome）的左边缘 pan 驱动（begin／update／finish 三段）；
 // 关闭由面板上的左滑 pan、宿主内容上的左滑 pan、点时间线触发；1:1 跟手，
-// 滑过抽屉宽 1/3 或一甩即完成，不够线性滑回；减动效时位移动画 duration 0 瞬时到位。
+// 滑过抽屉宽 1/3 或一甩即完成，不够先快后慢滑回；减动效时位移动画 duration 0 瞬时到位。
 // 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await。
 
 /// 时间线抽屉度量（裸数值一律收这里，不散落各处）。
@@ -54,6 +54,15 @@ private enum BearyTimelineDrawerMetrics {
     /// 进度下限（关）／上限（开）。
     static let progressClosed: CGFloat = 0
     static let progressOpen: CGFloat = 1
+    /// 落位先快后慢曲线（Li 2026-12-13 纠正线性口径，与 Muse 定参）：
+    /// 三次贝塞尔控制点 P1=(settleControl1X, settleControl1X×初速倍率)、
+    /// P2=(settleControl2X, 1)，末速 0、无过冲；初速倍率＝初速÷平均速，
+    /// 按松手速度匹配，下限 settleMinInitialRate（点按／停住松手也先快），
+    /// 上限 settleMaxInitialRate（快甩跟速不失控）。
+    static let settleControl1X: CGFloat = 0.25
+    static let settleControl2X: CGFloat = 0.45
+    static let settleMinInitialRate: CGFloat = 1.2
+    static let settleMaxInitialRate: CGFloat = 4
 }
 
 /// 时间线抽屉（压在时间线下面）：面板＋头行＋内容行，面板自身不动，
@@ -126,6 +135,14 @@ final class BearyTimelineDrawerViewController: UIViewController {
     }
 
     private var progress: CGFloat = BearyTimelineDrawerMetrics.progressClosed
+    /// 落位动画器与代次：新落位打断旧落位时停在当前呈现值，
+    /// 旧完成回调凭代次作废，不误藏视图／误移焦点。
+    private var settleAnimator: UIViewPropertyAnimator?
+    private var settleGeneration = 0
+    /// 在跑落位的起／终进度：打断时按 fractionComplete（暂停后为
+    /// 视觉进度）把 progress 同步到呈现值，剩余距离才算得准。
+    private var settleStartProgress: CGFloat = BearyTimelineDrawerMetrics.progressClosed
+    private var settleTargetProgress: CGFloat = BearyTimelineDrawerMetrics.progressClosed
     private var interactiveStartProgress: CGFloat = BearyTimelineDrawerMetrics.progressClosed
     private var closePanStartProgress: CGFloat = BearyTimelineDrawerMetrics.progressOpen
 
@@ -916,25 +933,67 @@ final class BearyTimelineDrawerViewController: UIViewController {
         onProgressChanged?(progress)
     }
 
-    /// 进度动画（Li 2026-12-13 定：参照 Threads 线性——落位匀速、
-    /// 无过冲无回弹；拖动本就 1:1 跟手，落位接松手速度不断速。
-    /// 时长按剩余距离占全程比例取 normal 档，匀速与全程点按一致；
-    /// 朝目标甩动更快时按甩速缩短，下限 micro 半档防近落点瞬移。
-    /// 减动效时 duration 0 即瞬时到位）。
+    /// 进度动画（Li 2026-12-13 纠正：参照 Threads 先快后慢——
+    /// 落位减速、无过冲无回弹；拖动本就 1:1 跟手，落位初速匹配
+    /// 松手速度不断速，快甩跟速，点按／停住松手有初速下限不冲。
+    /// 时长按剩余距离开方取 screen 档（全程点按 0.38s、半程约
+    /// 0.27s），朝目标甩动时按「初速匹配＋末速 0」缩短，下限
+    /// micro 半档防近落点瞬移。首页提亮与底栏跟移同走 progress，
+    /// 与位移同进度。减动效时瞬时到位）。
     private func animateProgress(to target: CGFloat, animated: Bool, velocity: CGFloat = 0, completion: (() -> Void)? = nil) {
+        settleGeneration += 1
+        let generation = settleGeneration
+        if let running = settleAnimator, running.isRunning {
+            running.pauseAnimation()
+            progress = settleStartProgress + (settleTargetProgress - settleStartProgress) * running.fractionComplete
+            running.stopAnimation(false)
+            running.finishAnimation(at: .current)
+        }
+        settleAnimator = nil
         let distance = abs(target - progress)
-        var duration: TimeInterval = BearyMotion.normal * TimeInterval(distance)
+        guard animated, !UIAccessibility.isReduceMotionEnabled, distance > BearyTimelineDrawerMetrics.progressClosed else {
+            progress = target
+            applyProgress()
+            completion?()
+            return
+        }
         let width = drawerWidth
-        if width > BearyTimelineDrawerMetrics.progressClosed, abs(velocity) > BearyTimelineDrawerMetrics.progressClosed,
-           (target > progress) == (velocity > BearyTimelineDrawerMetrics.progressClosed) {
-            let byVelocity = TimeInterval(distance * width / abs(velocity))
+        let distancePoints = distance * width
+        // 朝目标的松手速度（逆向或无速度为 0，初速走下限）。
+        let towardVelocity: CGFloat = (target > progress) == (velocity > BearyTimelineDrawerMetrics.progressClosed) ? abs(velocity) : BearyTimelineDrawerMetrics.progressClosed
+        var duration: TimeInterval = BearyMotion.screen * TimeInterval(sqrt(distance))
+        if towardVelocity > BearyTimelineDrawerMetrics.progressClosed, distancePoints > BearyTimelineDrawerMetrics.progressClosed {
+            let byVelocity = TimeInterval(2 * distancePoints / towardVelocity)
             duration = min(duration, max(BearyMotion.micro / 2, byVelocity))
         }
-        if !animated || UIAccessibility.isReduceMotionEnabled { duration = 0 }
-        UIView.animate(withDuration: duration, delay: 0, options: [.curveLinear, .beginFromCurrentState], animations: {
+        // 初速倍率：曲线起步斜率即初速÷平均速，匹配松手速度。
+        var initialRate = BearyTimelineDrawerMetrics.settleMinInitialRate
+        if towardVelocity > BearyTimelineDrawerMetrics.progressClosed, distancePoints > BearyTimelineDrawerMetrics.progressClosed {
+            initialRate = min(max(towardVelocity * CGFloat(duration) / distancePoints,
+                                  BearyTimelineDrawerMetrics.settleMinInitialRate),
+                              BearyTimelineDrawerMetrics.settleMaxInitialRate)
+        }
+        let timing = UICubicTimingParameters(
+            controlPoint1: CGPoint(x: BearyTimelineDrawerMetrics.settleControl1X,
+                                   y: min(BearyTimelineDrawerMetrics.settleControl1X * initialRate, BearyTimelineDrawerMetrics.progressOpen)),
+            controlPoint2: CGPoint(x: BearyTimelineDrawerMetrics.settleControl2X,
+                                   y: BearyTimelineDrawerMetrics.progressOpen))
+        // addAnimations 会立即执行记录终值，起进度须先记下。
+        let startProgress = progress
+        let animator = UIViewPropertyAnimator(duration: duration, timingParameters: timing)
+        animator.addAnimations {
             self.progress = target
             self.applyProgress()
-        }, completion: { _ in completion?() })
+        }
+        animator.addCompletion { [weak self] _ in
+            guard let self = self, self.settleGeneration == generation else { return }
+            self.settleAnimator = nil
+            completion?()
+        }
+        settleAnimator = animator
+        settleStartProgress = startProgress
+        settleTargetProgress = target
+        animator.startAnimation()
     }
 
     /// 面板左滑关闭（1:1 跟手；滑回超 1/3 或向左一甩即关，不够弹回打开态）。

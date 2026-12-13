@@ -1032,7 +1032,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    /// 横滑提交：线性滑到终点（当前网格滑出、incoming 落位），再调
+    /// 横滑提交：先快后慢滑到终点（当前网格滑出、incoming 落位），再调
     /// onStepCalendar 提交翻页；VC 同步重建网格后复位视口。
     /// 代次守卫：中途新拖拽开始即作废本次提交。
     private func commitHorizontalDrag() {
@@ -1041,7 +1041,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         guard width > 0 else { return }
         horizontalDragGeneration += 1
         let generation = horizontalDragGeneration
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveLinear, .beginFromCurrentState], animations: {
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
             self.gridStack.transform = CGAffineTransform(translationX: -CGFloat(direction) * width, y: 0)
             self.incomingGridStack.transform = .identity
         }, completion: { [weak self] _ in
@@ -1058,11 +1058,11 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         })
     }
 
-    /// 横滑取消：线性滑回后复位视口。代次守卫同提交。
+    /// 横滑取消：先快后慢滑回后复位视口。代次守卫同提交。
     private func cancelHorizontalDrag() {
         horizontalDragGeneration += 1
         let generation = horizontalDragGeneration
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveLinear, .beginFromCurrentState], animations: {
+        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
             self.gridStack.transform = .identity
             self.incomingGridStack.transform = CGAffineTransform(translationX: CGFloat(self.horizontalDragDirection) * self.gridViewport.bounds.width, y: 0)
         }, completion: { [weak self] _ in

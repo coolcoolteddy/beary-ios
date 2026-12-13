@@ -578,9 +578,9 @@ extension BearyComposerViewController {
                 self.updatePublishState()
                 BearyIconMotion.playDenyShake(on: self.cancelButton, key: "bearyDenyShake")
                 // 审计 M2：保存失败留页——边缘跟手若已把视图滑出，滑回原位
-                //（与 BearyEdgeDismiss 的复位同口径：拖拽收尾线性匀速 0.26s（Li 2026-12-13）；保存回调里无松手速度可传，初速度取 0；减动效瞬时归位）。
+                //（与 BearyEdgeDismiss 的复位同口径：拖拽收尾先快后慢 0.26s（Li 2026-12-13）；保存回调里无松手速度可传，初速度取 0；减动效瞬时归位）。
                 if self.view.transform != .identity {
-                    UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.normal, delay: 0, options: [.curveLinear], animations: {
+                    UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.normal, delay: 0, options: [.curveEaseOut], animations: {
                         self.view.transform = .identity
                     })
                 }
@@ -602,7 +602,7 @@ extension BearyComposerViewController {
                 self.isClosing = false
                 self.updatePublishState()
                 if self.view.transform != .identity {
-                    UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.normal, delay: 0, options: [.curveLinear], animations: {
+                    UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.normal, delay: 0, options: [.curveEaseOut], animations: {
                         self.view.transform = .identity
                     })
                 }
