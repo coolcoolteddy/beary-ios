@@ -115,6 +115,101 @@ extension BearyDetailViewController {
         return error.isPermissionDenied
     }
 
+    /// 本地优先（2026-12-13 紧急修复）：发布已不走服务端，本地独有／
+    /// iCloud／LAN／WebDAV 同步篇服务端可能根本没有此 id，详情补拉
+    /// fetchEntry 必 404——此前直接走 showBecameInvisible 把本地全文
+    /// 撤掉（「这篇日记现在看不到了」但日记没删）。本机日文件是
+    /// 权威：当前账号桶（游客走本地桶）按 id 查到该篇，即不发服务端
+    /// 补拉、服务端回包也不得撤全文。暗格篇仍在日文件、照常显示
+    /// （进暗格列表已过 Face ID 门，上锁篇进详情前另有验锁门）；
+    /// 回收站篇已移出日文件，查不到、原占位口径不变；非本人篇不在
+    /// 本人桶里，同样不变。同步读盘：优先按 createdAt 只读当
+    /// 日文件，查不到再全桶按 id 找（坏日跳过版兜底，坏日里的篇
+    /// 查不到不等于不存在，见 hasLocalAuthority 的本人全文兜底）。
+    static func localStoredEntry(id: String, createdAt: Int? = nil, tzName: String? = nil, authorId: Int? = nil) -> Entry? {
+        guard !id.isEmpty else { return nil }
+        var buckets = [SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId]
+        // 登录后游客篇尚未并入账号桶时仍在本地桶，作者为本地桶号才查它，
+        // 切号后前账号的篇不在当前桶、不误放行。
+        if authorId == SessionManager.localAccountId, !buckets.contains(SessionManager.localAccountId) {
+            buckets.append(SessionManager.localAccountId)
+        }
+        for bucket in buckets {
+            // 日文件按 createdAt＋篇时区定日（groupByDay 同口径）：当
+            // 日文件读得到却没这篇，即不在本桶，不再全桶扫描卡主线程；
+            // 当日文件缺失／损坏或无 createdAt（id-only 入口）才全桶找。
+            var dayFileLoaded = false
+            if let createdAt, let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: tzName),
+               let dayEntries = BearyEntrySyncStore.loadDay(accountId: bucket, dayKey: dayKey) {
+                dayFileLoaded = true
+                if let hit = dayEntries.first(where: { $0.id == id }) {
+                    return hit
+                }
+            }
+            if dayFileLoaded { continue }
+            if let hit = BearyEntrySyncStore.loadEntries(accountId: bucket, byIds: [id])?.first(where: { $0.id == id }) {
+                return hit
+            }
+            if let hit = BearyEntrySyncStore.loadReadableEntries(accountId: bucket, byIds: [id])?.first(where: { $0.id == id }) {
+                return hit
+            }
+        }
+        return nil
+    }
+
+    /// 本地权威判定：日文件命中即权威；日文件一时查不到（坏日／刚
+    /// 发布未落盘）时，本人非占位全文（本地独有标记或带正文／标题／
+    /// 媒体）同样不许服务端 404 撤下——作者须与当前账号对上（游客
+    /// 本地桶号亦可），isMine 只在缺作者 ID 时兜底，与
+    /// decideFetchedDetail 同口径，旧会话标记不给新账号放行。
+    static func hasLocalAuthority(_ entry: Entry) -> Bool {
+        guard let id = entry.id, !id.isEmpty else { return false }
+        // 作者明确是别人时不在本人桶里，直接判无权威、不扫盘。
+        if let authorId = entry.authorId,
+           authorId != SessionManager.localAccountId,
+           authorId != SessionManager.shared.currentUser?.id {
+            return false
+        }
+        if localStoredEntry(id: id, createdAt: entry.createdAt, tzName: entry.tzName, authorId: entry.authorId) != nil {
+            return true
+        }
+        guard entry.placeholder != true else { return false }
+        let viewerId = SessionManager.shared.currentUser?.id
+        let isOwn: Bool
+        if let authorId = entry.authorId {
+            isOwn = authorId == SessionManager.localAccountId || (viewerId != nil && authorId == viewerId)
+        } else {
+            isOwn = entry.isMine == true
+        }
+        guard isOwn else { return false }
+        if entry.isLocalOnlyEntry { return true }
+        let hasText = !(entry.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !(entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hasText || !(entry.images ?? []).isEmpty || entry.videoKey != nil
+    }
+
+    /// 本地有权威时恢复／保持全文显示：占位模型先换回日文件全文再
+    /// 全量渲染（占位摘要没有正文，只清旗会显空页）；已是全文时只
+    /// 摘占位层、恢复内容栈。返回 false 表示本地无权威，调用方走
+    /// 原占位口径。
+    @discardableResult
+    func restoreLocalContentIfAvailable() -> Bool {
+        guard Self.hasLocalAuthority(entry) else { return false }
+        if entry.placeholder == true, let id = entry.id,
+           let stored = Self.localStoredEntry(id: id, createdAt: entry.createdAt, tzName: entry.tzName, authorId: entry.authorId) {
+            entry = stored
+            entry.placeholder = false
+            placeholderStateView.isHidden = true
+            renderAll()
+        } else {
+            entry.placeholder = false
+            placeholderStateView.isHidden = true
+            setContentVisible(true)
+        }
+        clearStaleRetryState()
+        return true
+    }
+
     /// B1：详情取数成功回包的统一裁决（首开补拉 gotoEntryImmediately 与
     /// 手动重试 retryFetchDetail 共用；与 routeFetchedEntry 同口径）：
     /// 作者直更、占位直更；其余（非本人）一律转占位，不再区分公开／仅好友。
@@ -142,6 +237,8 @@ extension BearyDetailViewController {
     }
 
     func showFetchFailed() {
+        // 本地有权威时不进失败态：全文就在本机，补拉失败与显示无关。
+        if restoreLocalContentIfAvailable() { return }
         if entry.placeholder != true {
             showStaleBanner()
             return
@@ -158,6 +255,9 @@ extension BearyDetailViewController {
     /// 模型立占位旗、内容栈整藏、显过渡占位“这篇日记现在看不到了”。
     /// 弱网失败不走这里（见 showFetchFailed，保留旧内容）。
     func showBecameInvisible() {
+        // 本地有权威绝不撤全文：服务端 404／无权限只说明服务端没有
+        // 这篇（本地独有／同步篇），不说明日记被删（2026-12-13）。
+        if restoreLocalContentIfAvailable() { return }
         entry.placeholder = true
         placeholderStateView.configure(kind: .empty, title: nil, subtitle: "这篇日记现在看不到了", iconName: nil, actionTitle: nil)
         setContentVisible(false)
@@ -197,6 +297,9 @@ extension BearyDetailViewController {
                         // 轻提示，toast 重试钮仍在。
     /// 内容始终保留，不回全页失败态。
     func retryFetchDetail() {
+        // 本地有权威不补拉：全文以本机日文件为准，服务端可能没有
+        // 此 id（本地独有／同步篇），补拉只会 404 误撤（2026-12-13）。
+        if restoreLocalContentIfAvailable() { return }
         guard let entryId = entry.id, !entryId.isEmpty else {
             showFetchFailed()
             return

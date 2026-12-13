@@ -38,6 +38,21 @@ extension BearyChromeViewController {
             guard presentDetail(entry: entry, source: source) != nil else { return }
             return
         }
+        // 本地优先（2026-12-13 紧急修复）：本机日文件有这篇即以本地
+        // 为准，不发服务端补拉——本地独有／同步篇服务端可能没有此
+        // id，补拉 404 此前会把全文撤成「这篇日记现在看不到了」。
+        // 传入的是占位摘要时换日文件全文渲染；传入全文时原样渲染，
+        // 不丢在途乐观态（回应／置顶等内存新值）。
+        if BearyDetailViewController.hasLocalAuthority(entry) {
+            var localEntry = entry
+            if entry.placeholder == true,
+               let stored = BearyDetailViewController.localStoredEntry(id: entryId, createdAt: entry.createdAt, tzName: entry.tzName, authorId: entry.authorId) {
+                localEntry = stored
+                localEntry.placeholder = false
+            }
+            _ = presentDetail(entry: localEntry, source: source)
+            return
+        }
         guard let detail = presentDetail(entry: entry, source: source) else { return }
         // B3：发补拉时记下各互动字段当前值；回包合并时只合并期间没有变化的字段。
         let supplementBaseline = detail.captureSupplementBaseline()
@@ -88,6 +103,13 @@ extension BearyChromeViewController {
         guard !entryId.isEmpty else { return }
         // R22-A1：发起时固定账号、会话代次、日记 ID 与快照桶，回包逐一复核。
         let request = captureDetailFetchRequest(entryId: entryId)
+        // 本地优先（2026-12-13）：本机日文件有这篇直接开详情（仍走
+        // 上锁门），不问服务端——本地独有／同步篇服务端可能没有此
+        // id，fetch-first 只会 404 报不存在。查不到才走快照／服务端。
+        if let stored = BearyDetailViewController.localStoredEntry(id: entryId) {
+            gotoEntryImmediately(entry: stored, source: source)
+            return
+        }
         // 缓存优先：磁盘快照先开页、后台补齐；无快照才 fetch-first。
         BearyDetailCache.load(bucket: request.bucket, entryId: entryId) { [weak self] snap in
             guard let self = self else { return }
