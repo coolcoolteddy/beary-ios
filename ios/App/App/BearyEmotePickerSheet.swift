@@ -797,6 +797,10 @@ final class BearyEmoteCapsuleBarView: UIView {
     private let stackView = UIStackView()
     private var itemButtons: [UIButton] = []
     private var itemWidthConstraints: [NSLayoutConstraint] = []
+    /// 内容栈显式宽度约束（项宽×项数，layoutSubviews 同步）：只靠栈钉
+    /// contentLayoutGuide＋每项宽度约束，contentSize 没有可靠地超过视口宽
+    /// （2026-12-13 Li 真机报底栏不能左右滑动），后半分类裁在视口外又滚不过去。
+    private var stackWidthConstraint: NSLayoutConstraint?
     private var iconSlots: [UIView] = []
     private var dots: [UIView] = []
     private var selectedIndex = 0
@@ -816,8 +820,16 @@ final class BearyEmoteCapsuleBarView: UIView {
         itemScrollView.translatesAutoresizingMaskIntoConstraints = false
         itemScrollView.showsHorizontalScrollIndicator = false
         itemScrollView.showsVerticalScrollIndicator = false
+        // 点按立即反馈不等滚动判定；拖动起手后滚动视图取消按钮触摸，
+        // 横滑不误触切页（与热力图横滑同口径）。方向锁定防斜滑被
+        // sheet 下滑手势带走。
         itemScrollView.delaysContentTouches = false
+        itemScrollView.canCancelContentTouches = true
+        itemScrollView.isDirectionalLockEnabled = true
         itemScrollView.contentInsetAdjustmentBehavior = .never
+        // 滚动区扩到胶囊全宽，左右视觉边距改走 contentInset：整条胶囊
+        // 都能起手横滑，不再只有中间一段（边距区起手原先落到胶囊本体上）。
+        itemScrollView.contentInset = UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg)
         addSubview(itemScrollView)
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .horizontal
@@ -828,24 +840,34 @@ final class BearyEmoteCapsuleBarView: UIView {
         NSLayoutConstraint.activate([
             itemScrollView.topAnchor.constraint(equalTo: topAnchor),
             itemScrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            itemScrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.lg),
-            itemScrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.lg),
+            itemScrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            itemScrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             stackView.topAnchor.constraint(equalTo: itemScrollView.contentLayoutGuide.topAnchor),
             stackView.bottomAnchor.constraint(equalTo: itemScrollView.contentLayoutGuide.bottomAnchor),
             stackView.leadingAnchor.constraint(equalTo: itemScrollView.contentLayoutGuide.leadingAnchor),
             stackView.trailingAnchor.constraint(equalTo: itemScrollView.contentLayoutGuide.trailingAnchor),
             stackView.heightAnchor.constraint(equalTo: itemScrollView.frameLayoutGuide.heightAnchor),
         ])
+        let stackWidth = stackView.widthAnchor.constraint(equalToConstant: 0)
+        stackWidth.isActive = true
+        stackWidthConstraint = stackWidth
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         // 放得下时均分（项少时与旧 fillEqually 同款外观），放不下时每项 60pt 横滑。
-        let available = itemScrollView.bounds.width
+        // 可用宽扣掉左右 contentInset（视觉边距），与滚动区扩全宽前同口径。
+        let available = itemScrollView.bounds.width - itemScrollView.contentInset.left - itemScrollView.contentInset.right
         guard available > 0, !itemWidthConstraints.isEmpty else { return }
         let width = max(Self.minItemWidth, available / CGFloat(itemWidthConstraints.count))
         for constraint in itemWidthConstraints where constraint.constant != width {
             constraint.constant = width
+        }
+        // 内容栈显式宽＝项宽×项数，保证 contentSize 真正超过视口、可横滑；
+        // 均分模式下正好等于可用宽，不产生多余滚动。
+        let stackWidth = width * CGFloat(itemWidthConstraints.count)
+        if let stackWidthConstraint = stackWidthConstraint, stackWidthConstraint.constant != stackWidth {
+            stackWidthConstraint.constant = stackWidth
         }
         if pendingScrollToSelected {
             pendingScrollToSelected = false
@@ -869,6 +891,8 @@ final class BearyEmoteCapsuleBarView: UIView {
         itemWidthConstraints = []
         iconSlots = []
         dots = []
+        // 先按最小项宽给内容栈一个不冲突的宽，layoutSubviews 再按可用宽校准。
+        stackWidthConstraint?.constant = Self.minItemWidth * CGFloat(items.count)
         for (index, item) in items.enumerated() {
             let button = UIButton(type: .custom)
             button.translatesAutoresizingMaskIntoConstraints = false
