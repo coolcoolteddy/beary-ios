@@ -13,6 +13,63 @@ enum BearyChromeMetrics {
     static let topIconButtonSize: CGFloat = 40
 }
 
+/// 滚动收栏方向跟踪（Li 2026-12-13 定：上滑收起顶栏、底栏与悬浮 +，
+/// 下滑恢复；覆盖此前「下滑藏栏已拆除、栏常驻」口径）。
+/// 锚点累积防抖：上滑累积过阈值且已离开顶部一段才藏，下滑累积过
+/// 较小阈值即恢复（回程更跟手），近顶恒恢复；方向反转重置锚点，
+/// 小幅来回不反复翻转。返回 true=藏、false=显、nil=不变。
+struct BearyChromeScrollTracker {
+    private var anchor: CGFloat?
+    private var lastOffset: CGFloat?
+    /// 本跟踪器已发出的藏显态，只在翻转时返回，避免每帧重启动画。
+    private var isHidden = false
+
+    mutating func reset() {
+        anchor = nil
+        lastOffset = nil
+        isHidden = false
+    }
+
+    /// userScrolling=false（程序化跳位/布局纠正）只认近顶恢复，
+    /// 不按方向藏显，免得切日/回顶动画误藏。
+    mutating func update(offsetY: CGFloat, topInset: CGFloat,
+                         userScrolling: Bool) -> Bool? {
+        defer { lastOffset = offsetY }
+        if offsetY <= -topInset + 1 { // beary-lint: allow
+            anchor = offsetY
+            if isHidden {
+                isHidden = false
+                return false
+            }
+            return nil
+        }
+        guard userScrolling else {
+            anchor = offsetY
+            return nil
+        }
+        guard let last = lastOffset, let start = anchor else {
+            anchor = offsetY
+            return nil
+        }
+        // 方向反转：锚点移到反转点，累积重新起算。
+        if (offsetY - last) * (last - start) < 0 {
+            anchor = last
+        }
+        let travelled = offsetY - (anchor ?? offsetY)
+        if !isHidden, travelled > BearySpace.xxl, offsetY > -topInset + 80 {
+            anchor = offsetY
+            isHidden = true
+            return true
+        }
+        if isHidden, travelled < -BearySpace.md {
+            anchor = offsetY
+            isHidden = false
+            return false
+        }
+        return nil
+    }
+}
+
 // O-2 拆分：顶栏／横幅／登录态／点按（自 SceneDelegate.swift 纯搬移，零行为变化）
 
 extension BearyChromeViewController {

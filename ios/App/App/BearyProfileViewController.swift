@@ -44,6 +44,9 @@ import UIKit
 
 class BearyProfileViewController: UIViewController {
 
+    /// 滚动收栏方向跟踪（与时间线同口径，见 BearyChromeScrollTracker）。
+    var chromeScrollTracker = BearyChromeScrollTracker()
+
     /// 列表行点按：传整条 Entry，容器接线到详情页。
     var onOpenEntry: ((Entry) -> Void)?
     /// 地图空态 CTA 接线（审查 G16）：地图页「写一篇带定位的日记」经本页转发到容器
@@ -903,6 +906,7 @@ class BearyProfileViewController: UIViewController {
         super.viewWillAppear(animated)
         // r17-C7：回到本页时复核北京时间日期——跨 0 点后「那年今天」换日。
         checkBeijingDayRollover()
+        chromeScrollTracker.reset()
         SceneDelegate.chrome?.setChromeHidden(false, animated: false)
     }
 
@@ -1014,6 +1018,7 @@ class BearyProfileViewController: UIViewController {
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.delaysContentTouches = false
         scroll.scrollsToTop = false
+        scroll.delegate = self
         scroll.addSubview(moduleContentView)
         return scroll
     }()
@@ -1031,5 +1036,19 @@ class BearyProfileViewController: UIViewController {
         let modulesIndex: Int?
         let mapRemoval: BearyDiaryMapViewController.MapDeleteRemoval?
         let photosRemoval: BearyProfilePhotosViewController.PhotosDeleteRemoval?
+    }
+}
+
+extension BearyProfileViewController: UIScrollViewDelegate {
+    /// 滚动收栏（Li 2026-12-13 定，与时间线同口径）：上滑藏底栏与
+    /// 悬浮 +（本页无顶栏），下滑/近顶恢复。只认模块主滚动。
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === moduleScrollView else { return }
+        if let hidden = chromeScrollTracker.update(
+            offsetY: scrollView.contentOffset.y,
+            topInset: scrollView.adjustedContentInset.top,
+            userScrolling: scrollView.isDragging || scrollView.isDecelerating) {
+            SceneDelegate.chrome?.setChromeHidden(hidden, animated: true)
+        }
     }
 }

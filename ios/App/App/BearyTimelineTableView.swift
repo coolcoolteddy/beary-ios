@@ -379,8 +379,8 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         })
     }
 
-    // 下滑藏栏已拆除（第 11 项）：底栏分段器与 FAB 常驻，scrollViewDidScroll
-    // 只做追加项二的悬浮日期头跟随，不做藏栏。
+    // 滚动收栏在 BearyTimelineHeader.scrollViewDidScroll（Li 2026-12-13
+    // 定恢复：上滑藏顶栏/底栏/FAB，下滑恢复），本文件不做藏栏。
 }
 
 extension BearyTimelineViewController {
