@@ -542,42 +542,56 @@ extension BearyTimelineViewController {
         refreshHeaderHeight()
     }
 
-    /// 年月把手步进（v14 改版）：长按年份数字拖动／方向键只换年，
-    /// 月份和号数不动（选中日与锚点只改年份）。
-    func stepCalendarYear(delta: Int) {
-        guard delta != 0 else { return }
+    /// 点年月标题出选择日期弹窗（2026-12-13 Li 定，替长按拖动改年月）：
+    /// 滚轮选年月日，初始值对齐标题年月（选中日在标题月内用选中日，
+    /// 不在则用锚点号数截到月末），上限今天（未来日格子禁用同口径，
+    /// 不选未来空日）。完成即切到该日：先同步锚点与显示月再 selectDay
+    /// （同 goToToday 路径，月模式标题才跟得上），月份数据随切日补拉。
+    /// 取消/下滑/点外关闭不改任何状态。
+    func presentCalendarDatePicker() {
+        guard let today = BearyBeijingDay.todayComponents(),
+              let todayDate = BearyBeijingDay.date(year: today.year, month: today.month, day: today.day) else { return }
+        let titleYearMonth: (year: Int, month: Int)?
         switch calendarMode {
         case .week:
-            guard let anchor = calendarAnchor else { return }
-            let targetYear = anchor.year + delta
-            let dim = BearyBeijingDay.daysInMonth(year: targetYear, month: anchor.month) ?? 28
-            calendarAnchor = (year: targetYear, month: anchor.month, day: min(anchor.day, dim))
+            titleYearMonth = calendarAnchor.map { (year: $0.year, month: $0.month) }
         case .month:
-            guard let displayed = calendarDisplayedMonth else { return }
-            calendarDisplayedMonth = (year: displayed.year + delta, month: displayed.month)
+            titleYearMonth = calendarDisplayedMonth
         }
-        fetchCalendarMonthsForCurrentView()
-        refreshHeaderHeight()
-    }
-
-    /// 年月把手步进（v14 改版）：长按月份数字拖动／方向键只换月，
-    /// 拖过 12 月自动跨年（shiftedMonth 处理）；选中日保留号数，
-    /// 超月长时截断到月末（同月模式翻页口径）。
-    func stepCalendarMonth(delta: Int) {
-        guard delta != 0 else { return }
-        switch calendarMode {
-        case .week:
-            guard let anchor = calendarAnchor else { return }
-            guard let moved = BearyBeijingDay.shiftedMonth(year: anchor.year, month: anchor.month, byMonths: delta) else { return }
-            let dim = BearyBeijingDay.daysInMonth(year: moved.year, month: moved.month) ?? 28
-            calendarAnchor = (year: moved.year, month: moved.month, day: min(anchor.day, dim))
-        case .month:
-            guard let displayed = calendarDisplayedMonth else { return }
-            guard let moved = BearyBeijingDay.shiftedMonth(year: displayed.year, month: displayed.month, byMonths: delta) else { return }
-            calendarDisplayedMonth = moved
+        var initial = today
+        if let title = titleYearMonth {
+            var day = calendarAnchor?.day ?? today.day
+            if let selected = selectedDayKey {
+                let parts = selected.split(separator: "-")
+                if parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let selectedDay = Int(parts[2]),
+                   year == title.year, month == title.month {
+                    day = selectedDay
+                }
+            }
+            let dim = BearyBeijingDay.daysInMonth(year: title.year, month: title.month) ?? 28
+            initial = (year: title.year, month: title.month, day: min(day, dim))
+            // 标题在未来月（横滑翻过头）时初始值夹回今天，不超上限。
+            if let initialNumber = BearyBeijingDay.dayNumber(year: initial.year, month: initial.month, day: initial.day),
+               let todayNumber = BearyBeijingDay.dayNumber(year: today.year, month: today.month, day: today.day),
+               initialNumber > todayNumber {
+                initial = today
+            }
         }
-        fetchCalendarMonthsForCurrentView()
-        refreshHeaderHeight()
+        guard let initialDate = BearyBeijingDay.date(year: initial.year, month: initial.month, day: initial.day) else { return }
+        let picker = BearyCalendarDatePickerSheetViewController(initialDate: initialDate, maximumDate: todayDate)
+        picker.onPick = { [weak self] picked in
+            guard let self else { return }
+            // 滚轮日期按北京日界读年月日，与日历格子同一口径，不差一天。
+            let comps = BearyBeijingDay.calendar.dateComponents([.year, .month, .day], from: picked)
+            guard let year = comps.year, let month = comps.month, let day = comps.day else { return }
+            self.pendingStepFollow = false
+            self.calendarAnchor = (year: year, month: month, day: day)
+            self.calendarDisplayedMonth = (year: year, month: month)
+            self.selectDay(key: BearyBeijingDay.dayKey(year: year, month: month, day: day))
+            self.fetchCalendarMonthsForCurrentView()
+            self.restoreChromeAfterTimelineAction()
+        }
+        BearySystemSheet.present(picker, from: self)
     }
 
     /// C10 “今”钮显隐：显示月份/周不含今天，或选中日不是今天时浮现；
@@ -626,5 +640,107 @@ extension BearyTimelineViewController {
         selectDay(key: BearyBeijingDay.dayKey(year: today.year, month: today.month, day: today.day))
         fetchCalendarMonthsForCurrentView()
         restoreChromeAfterTimelineAction()
+    }
+}
+
+// MARK: - 选择日期弹窗（点年月标题出，滚轮选年月日）
+
+/// 选择日期底 sheet：标题＋滚轮日期＋取消/完成两钮，走 BearySystemSheet
+/// 悬浮弹窗（下滑/点外关闭同取消，不改状态）。滚轮固定北京日界
+/// （calendar/timeZone 与 BearyBeijingDay 同口径），选完回传 Date，
+/// 年月日换算归调用方。无 ×（弹窗定版），取消钮给读屏明确出口。
+final class BearyCalendarDatePickerSheetViewController: UIViewController, BearySystemSheetSizing {
+    var onPick: ((Date) -> Void)?
+
+    private let initialDate: Date
+    private let maximumDate: Date
+    private let titleLabel = UILabel()
+    private let datePicker = UIDatePicker()
+    private let cancelButton = BearyButton(style: .secondaryOutline(.regular))
+    private let doneButton = BearyButton.sheetPrimary()
+
+    init(initialDate: Date, maximumDate: Date) {
+        self.initialDate = initialDate
+        self.maximumDate = maximumDate
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        BearySheetChrome.applyTopCorners(to: view)
+
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        titleLabel.text = NSLocalizedString("timeline.date_picker.title", comment: "")
+        BearySheetChrome.configureTitle(titleLabel)
+        view.addSubview(titleLabel)
+
+        datePicker.translatesAutoresizingMaskIntoConstraints = false
+        datePicker.datePickerMode = .date
+        datePicker.preferredDatePickerStyle = .wheels
+        datePicker.calendar = BearyBeijingDay.calendar
+        datePicker.timeZone = BearyBeijingDay.calendar.timeZone
+        datePicker.maximumDate = maximumDate
+        datePicker.date = initialDate
+        datePicker.accessibilityLabel = NSLocalizedString("timeline.date_picker.title", comment: "")
+        view.addSubview(datePicker)
+
+        cancelButton.translatesAutoresizingMaskIntoConstraints = false
+        cancelButton.setTitle(NSLocalizedString("common.cancel", comment: ""), for: .normal)
+        cancelButton.addTarget(self, action: #selector(didTapCancel), for: .touchUpInside)
+        cancelButton.bearyAddPressFeedback()
+        doneButton.translatesAutoresizingMaskIntoConstraints = false
+        doneButton.setTitle(NSLocalizedString("common.done", comment: ""), for: .normal)
+        doneButton.addTarget(self, action: #selector(didTapDone), for: .touchUpInside)
+        doneButton.bearyAddPressFeedback()
+        let buttonRow = UIStackView(arrangedSubviews: [cancelButton, doneButton])
+        buttonRow.translatesAutoresizingMaskIntoConstraints = false
+        buttonRow.axis = .horizontal
+        buttonRow.spacing = BearySpace.md
+        buttonRow.distribution = .fillEqually
+        view.addSubview(buttonRow)
+
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
+            titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+            datePicker.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.sm),
+            datePicker.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            datePicker.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            datePicker.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+            buttonRow.topAnchor.constraint(equalTo: datePicker.bottomAnchor, constant: BearySpace.md),
+            buttonRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            buttonRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            buttonRow.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            cancelButton.heightAnchor.constraint(equalToConstant: cancelButton.style.height),
+            doneButton.heightAnchor.constraint(equalToConstant: doneButton.style.height),
+        ])
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updatePreferredContentSize()
+    }
+
+    func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
+        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
+        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
+        let size = view.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        let preferred = CGSize(width: width, height: ceil(size.height) + BearySystemSheet.contentBottomPadding + view.safeAreaInsets.bottom + extraBottomInset)
+        BearySystemSheet.applyPreferredContentSize(preferred, for: self)
+    }
+
+    @objc private func didTapCancel() {
+        dismiss(animated: BearyMotion.animated(true))
+    }
+
+    @objc private func didTapDone() {
+        let picked = datePicker.date
+        dismiss(animated: BearyMotion.animated(true)) { [weak self] in
+            self?.onPick?(picked)
+        }
     }
 }
