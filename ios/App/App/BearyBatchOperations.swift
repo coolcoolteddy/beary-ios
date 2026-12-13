@@ -24,7 +24,7 @@ enum BearyBatchOperations {
             BearyBatchAction(key: "tag", title: NSLocalizedString("batch.tag", comment: ""),
                              iconName: "icon_tag"),
             BearyBatchAction(key: "vault", title: NSLocalizedString("batch.vault", comment: ""),
-                             iconName: "icon_shield"),
+                             iconName: "icon_archive"),
             BearyBatchAction(key: "bookmark", title: NSLocalizedString("timeline.foot.bookmark", comment: ""),
                              iconName: "icon_bookmark"),
             BearyBatchAction(key: "pin", title: NSLocalizedString("diary.pin", comment: ""),
@@ -365,7 +365,7 @@ enum BearyBatchOperations {
                                              setArchived(entries: entries, archived: true, host: host, reload: reload, done: done)
                                          }
                                      },
-                                     iconName: "icon_shield"),
+                                     iconName: "icon_archive"),
         ], onDismissWithoutAction: { done(false) })
     }
 

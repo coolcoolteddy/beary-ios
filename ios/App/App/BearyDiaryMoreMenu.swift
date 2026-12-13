@@ -6,13 +6,13 @@ import UIKit
 // 8 行（固定顺序）：置顶／收藏／编辑内容／快照／暗格／上锁／保存为图片／删除。
 // 各行回调由调用方给；回调为 nil 的行不显示（上锁两边都没接线、行开关
 // 留着等上锁支；保存为图片详情页已接（#3213 已合入 main），时间线未接）。
-// 暗格行两边统一成进隐私页（移入暗格时选同步范围／已在暗格移出或改
-// 同步范围，2026-12-13 Li 定只留本机入口挪到这里；编辑页无此开关）。
+// 暗格行按状态写移入／移出暗格（2026-12-13 Li 定，不再叫隐私）：
+// 未进暗格点开即选同步范围，已在暗格移出或改同步范围；编辑页无开关。
 // 文案统一成「编辑内容」（2026-12-10 卡片菜单定版用语；详情页原「编辑」
-// 随本次收敛过来）；暗格行标题为「隐私」（vault.sheet.title）。
+// 随本次收敛过来）；暗格行标题按状态走 diary.archive／vault.move_out。
 // 图标：全部官方手绘包，行首 21pt（BearyConfirmSheet.Action.iconName
 // 现成路子）：置顶 icon_pin、收藏 icon_bookmark(_fill)、编辑内容
-// icon_edit、快照 icon_camera、暗格 icon_shield、上锁行图标表状态
+// icon_edit、快照 icon_camera、暗格 icon_archive（与抽屉盒子统一）、上锁行图标表状态
 // （已上锁 icon_lock 关着、未上锁 icon_lock_open 开着，2026-12-13 Li 定）、
 // 保存为图片 icon_image、删除 icon_trash。
 // 收藏图标按态着色：已收藏实心＋bookmarkGold（2026-11-21 Li 定收藏选中金），
@@ -38,7 +38,7 @@ enum BearyDiaryMoreMenu {
         /// （暗格篇照常用快照，2026-12-10 Li 定，调用方传 true）。
         var showSnapshot: Bool = false
         var onSnapshot: (() -> Void)?
-        /// 进隐私页（移入暗格选同步范围／移出／改同步范围）。
+        /// 进暗格页（移入选同步范围／移出／改同步范围）。
         var onVaultSheet: (() -> Void)?
         /// 上锁行（日记上锁支接线用）：onLockToggle 为 nil 时不显示；
         /// isLocked 为 true 时显「取消上锁」＋ icon_lock（关着的锁，表状态），
@@ -66,7 +66,7 @@ enum BearyDiaryMoreMenu {
             actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("snapshot_list.title", comment: ""), style: .default, handler: onSnapshot, iconName: "icon_camera"))
         }
         if let onVaultSheet = config.onVaultSheet {
-            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("vault.sheet.title", comment: ""), style: .default, handler: onVaultSheet, iconName: "icon_shield"))
+            actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isArchived ? "vault.move_out" : "diary.archive", comment: ""), style: .default, handler: onVaultSheet, iconName: "icon_archive"))
         }
         if let onLockToggle = config.onLockToggle {
             actions.append(BearyConfirmSheet.Action(title: NSLocalizedString(config.isLocked ? "diary.unlock" : "diary.lock", comment: ""), style: .default, handler: onLockToggle, iconName: config.isLocked ? "icon_lock" : "icon_lock_open"))
