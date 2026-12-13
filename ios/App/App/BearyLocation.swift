@@ -36,6 +36,10 @@ struct DiaryLocation: Equatable {
     var latitude: Double?
     var longitude: Double?
 
+    /// 是否有可上图的位置：文本任一字段非空，或坐标齐全可用。
+    /// 只有坐标、无文本的篇（旧数据/导入）也要上图，不能被 isEmpty 静默丢掉。
+    var hasLocation: Bool { !isEmpty || hasCoordinates }
+
     var isEmpty: Bool {
         // 2026-11-19 七组版：精度分级字段也是位置——只剩国家/地区时仍算有位置。
         let fields = [name, district, country, region, city, street]
@@ -414,7 +418,7 @@ enum BearyLocationMap {
         for entry in entries {
             if entry.placeholder == true { continue }
             let location = DiaryLocation(entry: entry)
-            if location.isEmpty { continue }
+            if !location.hasLocation { continue }
             if viewerIsAuthor {
                 // P1-6：同名不同区拆组——ID 含区级；只有地点名时
                 // ID 只有名，不猜它属于哪个区（与有名有区的组互不合并）；
@@ -428,12 +432,16 @@ enum BearyLocationMap {
                     } else {
                         id = "n:\(name)"
                     }
-                } else {
-                    // 走到这里 name 已为 nil；isEmpty 已排除，故 district 必非空。
-                    // 仍用 guard 收口：万一 district 为空则不进组。
-                    guard let district = location.district else { continue }
+                } else if let district = location.district ?? location.city ?? location.region ?? location.country {
                     displayKey = district
                     id = "d:\(district)"
+                } else if location.hasCoordinates, let lat = location.latitude, let lng = location.longitude {
+                    // 只有坐标、无任何文本：按约 100 米网格聚合（量化防同地裂成多个 1），
+                    // 标题先用未命名地点，落钉后逆地理编码会换成当语言地名。
+                    displayKey = NSLocalizedString("map.unnamed_place", comment: "")
+                    id = String(format: "c:%.3f,%.3f", lat, lng)
+                } else {
+                    continue
                 }
                 buckets[id, default: []].append(entry)
                 displayKeys[id] = displayKey

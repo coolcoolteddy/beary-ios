@@ -9,6 +9,29 @@ extension BearyDiaryMapViewController {
     // MARK: - MKMapViewDelegate
 
     func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+        // 聚合针（2026-12-13 数字恒为 1 修）：大范围下同城各组大头针互相遮盖，
+        // 只看见最上面一根的组内篇数（常为 1）。开系统 clustering，簇针数字
+        // = 簇内各组篇数之和（区域总篇数），不是簇内针数；放大逐级散开，
+        // 与省→市→区→具体点的逐级聚合口径衔接。
+        if let cluster = annotation as? MKClusterAnnotation {
+            let reuseId = "DiaryMapCluster"
+            let marker: MKMarkerAnnotationView
+            if let reused = mapView.dequeueReusableAnnotationView(withIdentifier: reuseId) as? MKMarkerAnnotationView {
+                marker = reused
+            } else {
+                marker = MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: reuseId)
+            }
+            marker.annotation = annotation
+            marker.canShowCallout = false
+            marker.markerTintColor = BearyColors.orange
+            marker.glyphTintColor = BearyColors.onBrand
+            let total = cluster.memberAnnotations.reduce(0) { sum, member in
+                sum + (group(for: member)?.count ?? 1)
+            }
+            marker.glyphText = "\(total)"
+            marker.accessibilityLabel = String(format: NSLocalizedString("books.count", comment: ""), total)
+            return marker
+        }
         guard annotation is MKPointAnnotation else { return nil }
         let reuseId = "DiaryMapPin"
         let marker: MKMarkerAnnotationView
@@ -18,6 +41,7 @@ extension BearyDiaryMapViewController {
             marker = MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: reuseId)
         }
         marker.annotation = annotation
+        marker.clusteringIdentifier = "DiaryMapPin"
         marker.canShowCallout = true
         marker.markerTintColor = BearyColors.orange
         // 22a：大头针字形（篇数）由 MapKit 绘制、默认白色，落在橙色针体上；
@@ -37,7 +61,36 @@ extension BearyDiaryMapViewController {
 
     func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
         guard let annotation = view.annotation else { return }
+        if let cluster = annotation as? MKClusterAnnotation {
+            mapView.deselectAnnotation(annotation, animated: false)
+            zoomIntoCluster(cluster)
+            return
+        }
         guard let group = group(for: annotation) else { return }
         selectGroup(group)
+    }
+
+    /// 点聚合针逐级放大：围住簇内成员再留边距，放大后系统自动拆簇。
+    /// 成员坐标完全重合（同区中心编码）时放大也散不开，改弹地点列表让用户选组，
+    /// 不让簇针点了没反应。
+    func zoomIntoCluster(_ cluster: MKClusterAnnotation) {
+        let coords = cluster.memberAnnotations.map { $0.coordinate }
+        guard let first = coords.first else { return }
+        var minLat = first.latitude, maxLat = first.latitude
+        var minLng = first.longitude, maxLng = first.longitude
+        for c in coords {
+            minLat = min(minLat, c.latitude); maxLat = max(maxLat, c.latitude)
+            minLng = min(minLng, c.longitude); maxLng = max(maxLng, c.longitude)
+        }
+        let latSpan = maxLat - minLat
+        let lngSpan = maxLng - minLng
+        if latSpan < 0.001 && lngSpan < 0.001 {
+            didTapShowAllLocations()
+            presentListSheet()
+            return
+        }
+        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLng + maxLng) / 2)
+        let span = MKCoordinateSpan(latitudeDelta: max(latSpan * 1.6, 0.01), longitudeDelta: max(lngSpan * 1.6, 0.01))
+        mapView.setRegion(MKCoordinateRegion(center: center, span: span), animated: BearyMotion.animated(true))
     }
 }
