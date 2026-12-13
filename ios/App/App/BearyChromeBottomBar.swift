@@ -4,7 +4,7 @@ import UIKit
 
 extension BearyChromeViewController {
 
-    /// 底栏选中格底色（原系统指示器值；自绘胶囊与 selectedSegmentTintColor 共用一处）。
+    /// 底栏选中格底色（系统指示器的 selectedSegmentTintColor）。
     static var bottomSelectedTintColor: UIColor {
         UIColor { trait in
             if trait.userInterfaceStyle == .dark {
@@ -12,12 +12,6 @@ extension BearyChromeViewController {
             }
             return UIColor.black.withAlphaComponent(0.12)
         }
-    }
-
-    /// 1×1 全透明图：盖掉系统选中指示器（公开 API，不碰私有视图）。
-    static func clearPixelImage() -> UIImage {
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1))
-        return renderer.image { _ in }
     }
 
     /// 底栏填色覆盖层搭建（只在 buildChrome 调一次）：三段常驻描边图，填色版另挂
@@ -52,12 +46,12 @@ extension BearyChromeViewController {
         updateBottomFillMasks()
     }
 
-    /// 底栏选中胶囊与填色（Li 2026-11-22 定，2026-11-28 改跟滑块实时位置，
+    /// 底栏选中填色（Li 2026-11-22 定，2026-11-28 改跟滑块实时位置，
     /// 2026-11-30 再改按滑块边缘实时裁剪，2026-12-09 改 Threads 式胶囊与
     /// 填色一起跟手指）：三段描边图常驻，填色靠覆盖层＋遮罩（见
     /// bottomFillOverlays）；每帧按 capsuleSliderX 重算各段遮罩框：滑块矩形与
-    /// 该段图标框的交集，同时把自绘胶囊（bottomCapsuleView）摆到同一位置——
-    /// 胶囊与填色同一驱动值，拖动时一起跟手指。点按切换（valueChanged）、手指拖动
+    /// 该段图标框的交集，拖动时填色跟手指走；选中指示器与阴影只用系统
+    /// 自带的那一层（Li 2026-12-13 定）。点按切换（valueChanged）、手指拖动
     /// （bottomSegmentTrackingChanged）、程序化同步（updateTabSelection）三路
     /// 都调这里；遮罩与胶囊改走 CATransaction 关隐式动画，否则 mask.frame 每帧
     /// 带 0.25s 默认动画、填色边缘会拖在滑块后面。选中底色、尺寸、位置与回顶／
@@ -96,19 +90,6 @@ extension BearyChromeViewController {
             }
             overlay.isHidden = false
             overlay.layer.mask?.frame = overlay.convert(visible, from: seg)
-        }
-        // 自绘胶囊与填色同一驱动值：胶囊中心 = capsuleSliderX，几何与遮罩的
-        // pillRect 一致（宽 93、纵向 inset 约 1.5、全圆角）；无滑块（noSegment）
-        // 时胶囊与填色一起藏。位置每帧重算，与遮罩同在关隐式动画的事务里。
-        if let capsule = bottomCapsuleView {
-            if let sliderX = capsuleSliderX {
-                capsule.isHidden = false
-                capsule.bounds = CGRect(x: 0, y: 0, width: capsuleHalfWidth * 2, height: max(0, seg.bounds.height - 3))
-                capsule.layer.cornerRadius = capsule.bounds.height / 2
-                capsule.center = CGPoint(x: sliderX, y: seg.bounds.midY)
-            } else {
-                capsule.isHidden = true
-            }
         }
         CATransaction.commit()
         // 填色提回最上层：分段器内部视图（段图标＋系统玻璃 pill）会在布局／切段时
@@ -187,8 +168,8 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 手指在底栏上拖动时胶囊与填色一起跟手指走（Threads 式，Li 2026-12-09 定）：
-    /// 滑块中心即手指 x，胶囊与遮罩每帧重算，填色边缘与胶囊边缘一起贴着手指
+    /// 手指在底栏上拖动时填色跟手指走（Threads 式，Li 2026-12-09 定）：
+    /// 滑块中心即手指 x，遮罩每帧重算，填色边缘贴着手指
     /// 扫过图标；手指离开后滑块滑向落点段——手指过段中点系统已提交新段
     /// （valueChanged 已发，跟新选段），没过则弹回旧段（取消时同样回旧段），
     /// 与右滑返回“过半完成”同口径。
