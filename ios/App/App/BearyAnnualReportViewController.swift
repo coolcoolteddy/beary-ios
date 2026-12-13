@@ -88,8 +88,15 @@ private enum AnnualReportPalette {
             alpha: fa + (ta - fa) * t
         )
     }
-    /// 主橙 #E86A2C，深浅同值。
+    /// 主橙 #E86A2C，深浅同值。填充／大字／描边走它。
     static let orange = UIColor(red: 232 / 255, green: 106 / 255, blue: 44 / 255, alpha: 1)
+    /// 小字橙：浅色加深到深陶土 #B4471F（纸面 #FBF5EA 上约 5.0:1，
+    /// 主橙小字仅约 2.96:1）；深色与主橙同值不动。
+    static var orangeText: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark
+            ? UIColor(red: 232 / 255, green: 106 / 255, blue: 44 / 255, alpha: 1)
+            : UIColor(red: 180 / 255, green: 71 / 255, blue: 31 / 255, alpha: 1)
+    } }
     /// 浅橙 #F2A65E，深浅同值。
     static let orangeLight = UIColor(red: 242 / 255, green: 166 / 255, blue: 94 / 255, alpha: 1)
     /// 蜜桃 #F6C89F（小太阳脸／热力 1 档），深浅同值。
@@ -2323,7 +2330,7 @@ private extension BearyAnnualReportViewController {
         for (string, bold) in parts {
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: bold ? BearyDynamicType.annualReportNoteBoldFont() : BearyDynamicType.secondaryFont(),
-                .foregroundColor: bold ? AnnualReportPalette.orange : AnnualReportPalette.gray,
+                .foregroundColor: bold ? AnnualReportPalette.orangeText : AnnualReportPalette.gray,
                 .paragraphStyle: style,
             ]
             text.append(NSAttributedString(string: string, attributes: attributes))
@@ -3453,7 +3460,7 @@ private extension BearyAnnualReportViewController {
         occ.translatesAutoresizingMaskIntoConstraints = false
         occ.font = BearyDynamicType.annualReportOccFont()
         occ.adjustsFontForContentSizeCategory = true
-        occ.textColor = AnnualReportPalette.orange
+        occ.textColor = AnnualReportPalette.orangeText
         occ.text = String(format: NSLocalizedString("annual_report.occ_format", comment: ""), totalCount)
         row.addArrangedSubview(occ)
         return row
@@ -3486,7 +3493,7 @@ private extension BearyAnnualReportViewController {
         occ.translatesAutoresizingMaskIntoConstraints = false
         occ.font = BearyDynamicType.annualReportOccFont()
         occ.adjustsFontForContentSizeCategory = true
-        occ.textColor = AnnualReportPalette.orange
+        occ.textColor = AnnualReportPalette.orangeText
         occ.text = String(format: NSLocalizedString("annual_report.occ_format", comment: ""), tag.count)
         row.addArrangedSubview(occ)
         let track = UIView()
@@ -3611,7 +3618,7 @@ private extension BearyAnnualReportViewController {
                 peakLabel.translatesAutoresizingMaskIntoConstraints = false
                 peakLabel.font = BearyDynamicType.annualReportPeakLabelFont()
                 peakLabel.adjustsFontForContentSizeCategory = true
-                peakLabel.textColor = AnnualReportPalette.orange
+                peakLabel.textColor = AnnualReportPalette.orangeText
                 peakLabel.text = String(format: NSLocalizedString("annual_report.hours_peak_label", comment: ""), peakHour)
                 col.addArrangedSubview(peakLabel)
             }
@@ -3722,7 +3729,7 @@ private extension BearyAnnualReportViewController {
         dateRow.translatesAutoresizingMaskIntoConstraints = false
         dateRow.font = BearyDynamicType.annualReportNoteBoldFont()
         dateRow.adjustsFontForContentSizeCategory = true
-        dateRow.textColor = AnnualReportPalette.orange
+        dateRow.textColor = AnnualReportPalette.orangeText
         dateRow.text = dayCount <= 1
             ? String(format: NSLocalizedString("annual_report.longest_day_single", comment: ""), monthDayString(for: longest.date, timeZone: longest.entry.diaryTimeZone))
             : String(format: NSLocalizedString("annual_report.longest_day_multi", comment: ""), monthDayString(for: longest.date, timeZone: longest.entry.diaryTimeZone), dayCount)
@@ -3780,6 +3787,13 @@ private extension BearyAnnualReportViewController {
         let seasonColors: [UIColor] = [
             AnnualReportPalette.springPink,
             AnnualReportPalette.orange,
+            AnnualReportPalette.autumnGold,
+            AnnualReportPalette.winterBlue,
+        ]
+        // 季词胶囊 13pt 小字：夏季橙走加深档，其余季色与填充同值。
+        let seasonTextColors: [UIColor] = [
+            AnnualReportPalette.springPink,
+            AnnualReportPalette.orangeText,
             AnnualReportPalette.autumnGold,
             AnnualReportPalette.winterBlue,
         ]
@@ -3865,7 +3879,7 @@ private extension BearyAnnualReportViewController {
                 pill.translatesAutoresizingMaskIntoConstraints = false
                 pill.font = BearyDynamicType.annualReportSeasonWordFont()
                 pill.adjustsFontForContentSizeCategory = true
-                pill.textColor = color
+                pill.textColor = seasonTextColors[index]
                 pill.textAlignment = .center
                 pill.layer.borderWidth = 1
                 pill.layer.borderColor = color.cgColor
@@ -4536,7 +4550,7 @@ private extension BearyAnnualReportViewController {
                 countLabel.translatesAutoresizingMaskIntoConstraints = false
                 countLabel.font = BearyDynamicType.annualReportMonthCountFont()
                 countLabel.adjustsFontForContentSizeCategory = true
-                countLabel.textColor = (count == peak && peak > 0) ? AnnualReportPalette.orange : AnnualReportPalette.gray
+                countLabel.textColor = (count == peak && peak > 0) ? AnnualReportPalette.orangeText : AnnualReportPalette.gray
                 countLabel.text = String(count)
                 col.addArrangedSubview(countLabel)
                 col.setCustomSpacing(6, after: countLabel)

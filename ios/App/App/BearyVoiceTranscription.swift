@@ -585,7 +585,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         textView.accessibilityLabel = NSLocalizedString("transcript.text_accessibility", comment: "")
 
         insertButton.translatesAutoresizingMaskIntoConstraints = false
-        insertButton.setTitleColor(BearyColors.orange, for: .normal)
+        insertButton.setTitleColor(BearyColors.deepOrangeText, for: .normal)
         insertButton.setTitleColor(BearyColors.gray, for: .disabled)
         insertButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         insertButton.titleLabel?.adjustsFontForContentSizeCategory = true

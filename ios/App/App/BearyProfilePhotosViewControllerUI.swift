@@ -87,7 +87,7 @@ extension BearyProfilePhotosViewController {
         lastMonthJumpKeys = keys
         monthJumpStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (index, section) in sections.enumerated() {
-            let chip = UIButton(type: .custom)
+            let chip = BearyHit44Button(type: .custom)
             chip.translatesAutoresizingMaskIntoConstraints = false
             chip.setTitle(section.title, for: .normal)
             chip.setTitleColor(BearyColors.ink, for: .normal)

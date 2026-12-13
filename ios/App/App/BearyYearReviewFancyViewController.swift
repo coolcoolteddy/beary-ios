@@ -56,8 +56,14 @@ private enum FancyV12 {
             ? UIColor(red: 74 / 255, green: 58 / 255, blue: 36 / 255, alpha: 1)
             : UIColor(red: 239 / 255, green: 217 / 255, blue: 184 / 255, alpha: 1)
     } }
-    /// 主橙：mockup #E86A2C，深浅同值。
+    /// 主橙：mockup #E86A2C，深浅同值。填充／大字／描边走它。
     static let orange = UIColor(red: 232 / 255, green: 106 / 255, blue: 44 / 255, alpha: 1)
+    /// 小字橙：浅色加深到深陶土 #B4471F（纸面约 5.0:1）；深色同主橙不动。
+    static var orangeText: UIColor { UIColor { t in
+        t.userInterfaceStyle == .dark
+            ? UIColor(red: 232 / 255, green: 106 / 255, blue: 44 / 255, alpha: 1)
+            : UIColor(red: 180 / 255, green: 71 / 255, blue: 31 / 255, alpha: 1)
+    } }
     /// 浅橙：mockup #F2A65E，深浅同值。
     static let orangeLight = UIColor(red: 242 / 255, green: 166 / 255, blue: 94 / 255, alpha: 1)
     /// 热力 1 档：mockup #F6C89F。
@@ -792,7 +798,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let format = NSLocalizedString(formatKey, comment: "")
         let parts = format.components(separatedBy: "%@")
         let base: [NSAttributedString.Key: Any] = [.font: BearyDynamicType.captionFont(), .foregroundColor: BearyColors.gray]
-        let highlight: [NSAttributedString.Key: Any] = [.font: boldCaptionFont(), .foregroundColor: FancyV12.orange]
+        let highlight: [NSAttributedString.Key: Any] = [.font: boldCaptionFont(), .foregroundColor: FancyV12.orangeText]
         guard parts.count == args.count + 1 else {
             return NSAttributedString(string: String(format: format, arguments: args), attributes: base)
         }

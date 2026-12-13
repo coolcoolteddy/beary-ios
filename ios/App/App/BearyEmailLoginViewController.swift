@@ -254,7 +254,7 @@ final class BearyEmailLoginViewController: UIViewController {
         codeStatusRow.addArrangedSubview(codeStatusLabel)
         resendButton.translatesAutoresizingMaskIntoConstraints = false
         resendButton.setTitle(NSLocalizedString("login.email.resend", comment: ""), for: .normal)
-        resendButton.setTitleColor(BearyColors.blue, for: .normal)
+        resendButton.setTitleColor(BearyColors.deepBlueText, for: .normal)
         resendButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         resendButton.addTarget(self, action: #selector(resendButtonTapped), for: .touchUpInside)
         // polish-p3-9：命中补 44（字号视觉不变，行高随之）。
@@ -584,7 +584,7 @@ final class BearyEmailLoginViewController: UIViewController {
         } else {
             resendButton.isEnabled = true
             resendButton.setTitle(NSLocalizedString("login.email.resend", comment: ""), for: .normal)
-            resendButton.setTitleColor(BearyColors.blue, for: .normal)
+            resendButton.setTitleColor(BearyColors.deepBlueText, for: .normal)
         }
     }
 

@@ -4,13 +4,13 @@ import UIKit
 
 // MARK: - 时间线行（网页 .tl-card：边框 1 line、圆角 14、padding 12/14；正文 16.5/1.75）
 
-/// 时间线标签行横滑容器：chip 视觉高 28、走 BearyHit44Button 把命中扩到 44
+/// 标签行横滑容器（时间线／卡片／详情／照片墙月份条共用）：chip 视觉高 28、走 BearyHit44Button 把命中扩到 44
 /// （上下各 8），但容器与栈同为 28 高，默认 hitTest 会在容器 bounds 外截掉
 /// 扩区（回应行 BearyEmoteFlowView 同款问题）。此处只放行命中某枚可见 chip
 /// 扩后热区的点并直返该钮；横向不越容器可见框，整枚滑出框外被裁掉的 chip
 /// 不认领；多枚同时命中（短 chip 横向扩区在 8pt 间距里重叠）按中心最近者胜。
 /// 视觉尺寸与布局一字不动。
-private final class BearyTimelineTagsScrollView: UIScrollView {
+final class BearyTimelineTagsScrollView: UIScrollView {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if super.point(inside: point, with: event) { return true }
         return claimingButton(at: point, with: event) != nil
@@ -542,7 +542,7 @@ final class BearyTimelineCell: UITableViewCell {
             cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
             dividerView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 36),
-            dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -36),
+            dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             dividerView.heightAnchor.constraint(equalToConstant: 0.5),
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),

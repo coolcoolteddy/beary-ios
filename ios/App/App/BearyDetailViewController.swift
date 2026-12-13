@@ -392,8 +392,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         st.isHidden = true
         return st
     }()
-    /// 标签行（chip 视觉同卡片：圆角 14、gray 字色、无底；帧高 44 扩命中区、
-    /// 文字居中视觉不变；无标签时整行隐藏、不占位）。落点 = 位置行之后、操作行之前。
+    /// 标签行（chip 视觉同时间线／卡片：高 28、surface2 底、gray 字色；
+    /// BearyHit44Button 扩命中到 44、容器透传扩区；无标签时整行隐藏、
+    /// 不占位）。落点 = 位置行之后、操作行之前。
     lazy var detailTagsStack: UIStackView = {
         let st = UIStackView()
         st.translatesAutoresizingMaskIntoConstraints = false
@@ -402,13 +403,13 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         st.alignment = .center
         return st
     }()
-    /// 标签行高度约束（44pt 命中区）：只在有标签时启用；无标签时停用，
+    /// 标签行高度约束（28pt 视觉高）：只在有标签时启用；无标签时停用，
     /// 让 bodyStack 把隐藏的整行压为 0（与卡片同款口径）。
     lazy var detailTagsScrollViewHeightConstraint: NSLayoutConstraint = {
-        detailTagsScrollView.heightAnchor.constraint(equalToConstant: 44)
+        detailTagsScrollView.heightAnchor.constraint(equalToConstant: 28)
     }()
-    lazy var detailTagsScrollView: UIScrollView = {
-        let sv = UIScrollView()
+    lazy var detailTagsScrollView: BearyTimelineTagsScrollView = {
+        let sv = BearyTimelineTagsScrollView()
         sv.translatesAutoresizingMaskIntoConstraints = false
         sv.showsHorizontalScrollIndicator = false
         sv.scrollsToTop = false
@@ -419,7 +420,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
             detailTagsStack.bottomAnchor.constraint(equalTo: sv.contentLayoutGuide.bottomAnchor),
             detailTagsStack.leadingAnchor.constraint(equalTo: sv.contentLayoutGuide.leadingAnchor),
             detailTagsStack.trailingAnchor.constraint(equalTo: sv.contentLayoutGuide.trailingAnchor),
-            detailTagsStack.heightAnchor.constraint(equalToConstant: 44),
+            detailTagsStack.heightAnchor.constraint(equalToConstant: 28),
         ])
         return sv
     }()

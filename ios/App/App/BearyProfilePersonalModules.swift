@@ -1025,17 +1025,17 @@ final class BearyYearReviewViewController: UIViewController {
             backButton.widthAnchor.constraint(equalToConstant: 44),
             backButton.heightAnchor.constraint(equalToConstant: 44),
             yearHeaderStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 56),
-            yearHeaderStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
-            yearHeaderStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
+            yearHeaderStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            yearHeaderStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             contentScrollView.topAnchor.constraint(equalTo: yearHeaderStack.bottomAnchor, constant: 20),
             contentScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             contentScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             contentScrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             stack.topAnchor.constraint(equalTo: contentScrollView.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: contentScrollView.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: contentScrollView.trailingAnchor, constant: -20),
+            stack.leadingAnchor.constraint(equalTo: contentScrollView.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: contentScrollView.trailingAnchor, constant: -16),
             stack.bottomAnchor.constraint(equalTo: contentScrollView.bottomAnchor, constant: -32),
-            stack.widthAnchor.constraint(equalTo: contentScrollView.widthAnchor, constant: -40),
+            stack.widthAnchor.constraint(equalTo: contentScrollView.widthAnchor, constant: -32),
         ])
 
         let calendarIconView = UIImageView(image: BearyIconImages.image(named: "icon_calendar", pointSize: 16))
