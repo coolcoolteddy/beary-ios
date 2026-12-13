@@ -21,8 +21,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private let clearButton = BearyButton.destructiveInline(title: NSLocalizedString("snapshot.clear_all", comment: ""), iconName: "icon_trash")
     private let descriptionLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .plain)
-    private let retryButton = BearyButton.retryPage()
-    private let emptyLabel = BearyEmptyLabel.make(font: BearyDynamicType.secondaryFont())
+    private let emptyStateView = BearyStateView()
     private let loadingIndicator = BearyThreeDotsView()
     private var isLoading = false
     /// 清空在途守卫：确认后到回包前不重复触发、不重复弹确认。
@@ -41,10 +40,11 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     /// 行高 64：时间 17＋副行 12＋行距＋上下留白；表最多露 6 行，超出滚动。
     private static let rowHeight: CGFloat = 64
     private static let maxTableHeight: CGFloat = 384
-    /// 空态表高 76：加载态即按此预留，面板打开就不以 0 高亮相；空态回包后
+    /// 空态表高：加载态即按此预留，面板打开就不以 0 高亮相；空态回包后
     /// 高度不变，有行时再按行数长（走底 sheet 同一次尺寸动画）。
-    /// 失败态另加重试钮高（空提示下方 16 间距＋钮高），见 updateTableHeight。
-    private static let emptyTableHeight: CGFloat = 76
+    private static let emptyTableHeight: CGFloat = 116
+    /// 失败态 StateView 多一行重试钮（间距 12＋钮高 44）。
+    private static let failedTableHeight: CGFloat = 172
 
     init(entry: Entry) {
         self.entry = entry
@@ -84,17 +84,9 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         tableView.register(BearySnapshotRowCell.self, forCellReuseIdentifier: "BearySnapshotRowCell")
         view.addSubview(tableView)
 
-        view.addSubview(emptyLabel)
-        retryButton.translatesAutoresizingMaskIntoConstraints = false
-        retryButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
-        retryButton.setImage(BearyIconImages.image(named: "icon_refresh", pointSize: 15), for: .normal)
-        retryButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xs, bottom: 0, right: 0)
-        retryButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xl, bottom: 0, right: BearySpace.xl)
-        retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButton.retryPageStyle.height).isActive = true
-        retryButton.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
-        retryButton.bearyAddPressFeedback()
-        retryButton.isHidden = true
-        view.addSubview(retryButton)
+        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+        emptyStateView.isHidden = true
+        view.addSubview(emptyStateView)
 
         // 加载态：三点（可见改动 B 组，空/加载/失败成套）。
         loadingIndicator.isHidden = true
@@ -122,22 +114,19 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
             tableHeight,
             tableView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySheetChrome.listBottomPadding),
 
-            emptyLabel.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
-            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 32),
-            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
+            emptyStateView.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
+            emptyStateView.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
 
             loadingIndicator.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
             loadingIndicator.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
 
-            retryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            retryButton.topAnchor.constraint(equalTo: emptyLabel.bottomAnchor, constant: 16),
         ])
         loadSnapshots()
     }
 
     @objc private func retryTapped() {
-        retryButton.isHidden = true
         loadSnapshots()
     }
 
@@ -225,29 +214,38 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private func refreshEmptyState() {
         refreshClearButton()
         if isLoading {
-            emptyLabel.isHidden = true
-            retryButton.isHidden = true
+            emptyStateView.isHidden = true
         } else if loadFailed {
-            emptyLabel.text = NSLocalizedString("snapshot.load_failed", comment: "")
-            emptyLabel.isHidden = false
-            retryButton.isHidden = false
+            emptyStateView.configure(
+                kind: .error,
+                title: NSLocalizedString("snapshot.load_failed", comment: ""),
+                subtitle: nil,
+                iconName: "icon_history",
+                actionTitle: NSLocalizedString("common.retry", comment: ""),
+                actionIconName: "icon_refresh",
+                onAction: { [weak self] in self?.retryTapped() }
+            )
+            emptyStateView.isHidden = false
         } else if snapshots.isEmpty {
-            emptyLabel.text = NSLocalizedString("snapshot.empty", comment: "")
-            emptyLabel.isHidden = false
-            retryButton.isHidden = true
+            emptyStateView.configure(
+                kind: .empty,
+                title: NSLocalizedString("snapshot.empty", comment: ""),
+                subtitle: nil,
+                iconName: "icon_history",
+                actionTitle: nil
+            )
+            emptyStateView.isHidden = false
         } else {
-            emptyLabel.isHidden = true
-            retryButton.isHidden = true
+            emptyStateView.isHidden = true
         }
     }
 
     private func updateTableHeight() {
-        // 空态留 76pt 给居中的空提示；有行时按行数算、最多露 6 行。
-        // 失败态另加重试钮的高度（空提示下方 16 间距＋钮高 44），
-        // 否则钮底会超出面板底边被裁掉（view 开了 masksToBounds）。
+        // 空态/失败态按 StateView 高预留（图标＋标题，失败再加重试钮）；
+        // 有行时按行数算、最多露 6 行。
         let height: CGFloat
         if loadFailed {
-            height = Self.emptyTableHeight + 16 + BearyButton.retryPageStyle.height
+            height = Self.failedTableHeight
         } else if snapshots.isEmpty {
             height = Self.emptyTableHeight
         } else {

@@ -8,7 +8,9 @@ import UIKit
 final class BearyWishWallViewController: UIViewController, BearySystemSheetSizing {
 
     /// 空态行区高（快照列表同款：加载态即按此预留，面板打开就不以 0 高亮相）。
-    private static let emptyRowHeight: CGFloat = 76
+    private static let emptyRowHeight: CGFloat = 116
+    /// 失败态 StateView 多一行重试钮（间距 12＋钮高 44）。
+    private static let failedRowHeight: CGFloat = 172
     /// 行区封顶高：最多露约 3 张卡，超出滚动；sheet 本身另有 88% 屏高封顶。
     /// 表头与页脚不算进行区（2026-12-12 预览定版：sheet 高按内容撑开）。
     private static let maxRowHeight: CGFloat = 420
@@ -27,8 +29,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     private let startButton = BearyButton(style: .primaryPill(.orange))
     private let formView = BearyWishWallFormView()
     private let footerLabel = UILabel()
-    private let emptyLabel = BearyEmptyLabel.make(font: BearyDynamicType.secondaryFont())
-    private let retryButton = BearyButton.retryPage()
+    private let emptyStateView = BearyStateView()
     private let loadingIndicator = BearyThreeDotsView()
     private var keyboardAvoidance: BearySheetKeyboardAvoidance?
     private var emptyCenterYConstraint: NSLayoutConstraint?
@@ -90,7 +91,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         let width = view.bounds.width > 0 ? view.bounds.width : 375
         let rowHeight = currentRowHeight()
         // 空态／加载锚到表头以下的行区，不再居中压在表头区。
-        emptyCenterYConstraint?.constant = headerHeight + Self.emptyRowHeight / 2
+        emptyCenterYConstraint?.constant = headerHeight + (loadFailed ? Self.failedRowHeight : Self.emptyRowHeight) / 2
         loadingCenterYConstraint?.constant = headerHeight + rowHeight / 2
         let height = ceil(headerHeight + rowHeight + footerHeight
             + BearySheetChrome.listBottomPadding + view.safeAreaInsets.bottom) + extraBottomInset
@@ -103,7 +104,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
     private func currentRowHeight() -> CGFloat {
         if loadFailed {
-            return Self.emptyRowHeight + BearySpace.lg + BearyButton.retryPageStyle.height
+            return Self.failedRowHeight
         }
         if wishes.isEmpty {
             return Self.emptyRowHeight
@@ -176,22 +177,14 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         tableView.register(BearyWishWallCell.self, forCellReuseIdentifier: "BearyWishWallCell")
         view.addSubview(tableView)
 
-        view.addSubview(emptyLabel)
-        retryButton.translatesAutoresizingMaskIntoConstraints = false
-        retryButton.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
-        retryButton.setImage(BearyIconImages.image(named: "icon_refresh", pointSize: 15), for: .normal)
-        retryButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xs, bottom: 0, right: 0)
-        retryButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xl, bottom: 0, right: BearySpace.xl)
-        retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyButton.retryPageStyle.height).isActive = true
-        retryButton.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
-        retryButton.bearyAddPressFeedback()
-        retryButton.isHidden = true
-        view.addSubview(retryButton)
+        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+        emptyStateView.isHidden = true
+        view.addSubview(emptyStateView)
 
         loadingIndicator.isHidden = true
         view.addSubview(loadingIndicator)
 
-        let emptyCenterY = emptyLabel.centerYAnchor.constraint(equalTo: view.topAnchor)
+        let emptyCenterY = emptyStateView.centerYAnchor.constraint(equalTo: view.topAnchor)
         emptyCenterYConstraint = emptyCenterY
         let loadingCenterY = loadingIndicator.centerYAnchor.constraint(equalTo: view.topAnchor)
         loadingCenterYConstraint = loadingCenterY
@@ -201,16 +194,14 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySheetChrome.listBottomPadding),
 
-            emptyLabel.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
+            emptyStateView.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
             emptyCenterY,
-            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.xxxl),
-            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.xxxl),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
 
             loadingIndicator.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
             loadingCenterY,
 
-            retryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            retryButton.topAnchor.constraint(equalTo: emptyLabel.bottomAnchor, constant: BearySpace.lg),
         ])
         updateHeaderView()
         updateFooterView()
@@ -322,19 +313,29 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
     private func refreshEmptyState() {
         if isLoading {
-            emptyLabel.isHidden = true
-            retryButton.isHidden = true
+            emptyStateView.isHidden = true
         } else if loadFailed {
-            emptyLabel.text = NSLocalizedString("wishwall.load_failed", comment: "")
-            emptyLabel.isHidden = false
-            retryButton.isHidden = false
+            emptyStateView.configure(
+                kind: .error,
+                title: NSLocalizedString("wishwall.load_failed", comment: ""),
+                subtitle: nil,
+                iconName: "icon_star",
+                actionTitle: NSLocalizedString("common.retry", comment: ""),
+                actionIconName: "icon_refresh",
+                onAction: { [weak self] in self?.retryTapped() }
+            )
+            emptyStateView.isHidden = false
         } else if wishes.isEmpty {
-            emptyLabel.text = NSLocalizedString("wishwall.empty", comment: "")
-            emptyLabel.isHidden = false
-            retryButton.isHidden = true
+            emptyStateView.configure(
+                kind: .empty,
+                title: NSLocalizedString("wishwall.empty", comment: ""),
+                subtitle: nil,
+                iconName: "icon_star",
+                actionTitle: nil
+            )
+            emptyStateView.isHidden = false
         } else {
-            emptyLabel.isHidden = true
-            retryButton.isHidden = true
+            emptyStateView.isHidden = true
         }
     }
 

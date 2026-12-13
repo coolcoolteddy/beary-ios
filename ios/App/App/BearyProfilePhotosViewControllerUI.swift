@@ -39,8 +39,7 @@ extension BearyProfilePhotosViewController {
         // 月份节一变即重算跳转条（本函数是各路数据写回后的公共出口）。
         updateMonthJumpStrip()
         guard photosValue.isEmpty else {
-            emptyLabel.isHidden = true
-            emptyRetryButton.isHidden = true
+            emptyStateView.isHidden = true
             photosLoadingPlaceholderView.isHidden = true
             collectionView.isHidden = false
             return
@@ -48,23 +47,33 @@ extension BearyProfilePhotosViewController {
         collectionView.isHidden = true
         // r24-#2：切号重拉进行中显加载占位，不把“正在拉新账号照片”画成“没有照片”。
         if isReloadingPhotos {
-            emptyLabel.isHidden = true
-            emptyRetryButton.isHidden = true
+            emptyStateView.isHidden = true
             photosLoadingPlaceholderView.isHidden = false
         } else if photosEmptyLoadFailed {
             photosLoadingPlaceholderView.isHidden = true
-            emptyLabel.isHidden = false
-            emptyLabel.text = NSLocalizedString("photowall.load_failed", comment: "")
-            emptyRetryButton.isHidden = false
+            emptyStateView.configure(
+                kind: .error,
+                title: NSLocalizedString("photowall.load_failed", comment: ""),
+                subtitle: nil,
+                iconName: "icon_image",
+                actionTitle: NSLocalizedString("common.retry", comment: ""),
+                actionIconName: "icon_refresh",
+                onAction: { [weak self] in self?.emptyRetryButtonTapped() }
+            )
+            emptyStateView.isHidden = false
         } else if photosHasMore {
-            emptyLabel.isHidden = true
-            emptyRetryButton.isHidden = true
+            emptyStateView.isHidden = true
             photosLoadingPlaceholderView.isHidden = false
         } else {
             photosLoadingPlaceholderView.isHidden = true
-            emptyLabel.isHidden = false
-            emptyLabel.text = "还没有照片"
-            emptyRetryButton.isHidden = true
+            emptyStateView.configure(
+                kind: .empty,
+                title: "还没有照片",
+                subtitle: nil,
+                iconName: "icon_image",
+                actionTitle: nil
+            )
+            emptyStateView.isHidden = false
         }
     }
 

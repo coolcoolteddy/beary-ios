@@ -227,10 +227,15 @@ final class BearyRepairDataViewController: BearySettingsSubpageViewController {
         if result.archiveIncomplete {
             lines.append(NSLocalizedString("settings.repair.done.incomplete", comment: ""))
         }
+        if !indexRebuilt {
+            // 索引重建失败必须明说，不只少一个成功后缀静默带过。
+            lines.append(NSLocalizedString("settings.repair.step.index", comment: "")
+                + " · " + NSLocalizedString("common.operation_failed_retry", comment: ""))
+        }
         if lines.isEmpty {
             lines.append(NSLocalizedString("settings.repair.done.ok", comment: ""))
         }
-        let fullyOK = result.unrecoverableDayCount == 0 && !result.archiveIncomplete
+        let fullyOK = result.unrecoverableDayCount == 0 && !result.archiveIncomplete && indexRebuilt
         stateView.configure(
             kind: .empty,
             title: NSLocalizedString("settings.repair.done.title", comment: ""),

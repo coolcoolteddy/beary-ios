@@ -4820,11 +4820,12 @@ private final class GradientFillView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        let layer = self.layer as! CAGradientLayer
-        layer.colors = [AnnualReportPalette.orangeLight.cgColor, AnnualReportPalette.orange.cgColor]
-        layer.startPoint = CGPoint(x: 0, y: 0.5)
-        layer.endPoint = CGPoint(x: 1, y: 0.5)
-        layer.masksToBounds = true
+        if let layer = self.layer as? CAGradientLayer {
+            layer.colors = [AnnualReportPalette.orangeLight.cgColor, AnnualReportPalette.orange.cgColor]
+            layer.startPoint = CGPoint(x: 0, y: 0.5)
+            layer.endPoint = CGPoint(x: 1, y: 0.5)
+            layer.masksToBounds = true
+        }
         isUserInteractionEnabled = false
     }
 

@@ -111,26 +111,10 @@ extension BearyComposerViewController {
         toolRow.addArrangedSubview(locationToolButton)
         toolRow.addArrangedSubview(tagToolButton)
         toolRow.addArrangedSubview(emoteToolButton)
-        // v6-5：字数圆环并进左侧图标组——不再被 spacer 顶到右端；圆环本身不是按钮，
-        // 与表情钮之间无热区重叠问题，故表情→圆环用自定义间距 8（见下方 setCustomSpacing），
-        // 不占 toolRow.spacing 的 20；数字已隐藏，只留圆环。
         // v6-6：正文区草稿保存文案组（draftStatusGroup，图标＋文案＋级别逻辑全在 buildStatusRow/
         // updateDraftStatusLabel）挪到工具栏右端（spacer 之后）；109：已保存态文案优先保全、
         // 320 宽兜底只留对勾（见 applyDraftStatusToolbarFit），不再先截断。组本身在 buildStatusRow
         // 里才配好轴向与子项，此处只定它在工具栏里的位置。
-        charGroupStack.axis = .horizontal
-        charGroupStack.spacing = 6 // beary-lint: allow
-        charGroupStack.alignment = .center
-        charGroupStack.translatesAutoresizingMaskIntoConstraints = false
-        charRingView.translatesAutoresizingMaskIntoConstraints = false
-        charCountLabel.translatesAutoresizingMaskIntoConstraints = false
-        charCountLabel.isHidden = true  // 数字与圆环均已隐藏（正文不限字，见 updateCountLabel）。
-        charGroupStack.addArrangedSubview(charRingView)
-        charGroupStack.addArrangedSubview(charCountLabel)
-        // 字数圆环与数字已恒隐藏（updateCountLabel 双藏），整组不再进
-        // 工具行——隐藏子项的组留在栈里仍占位/吃间距，fit 算式按 0
-        // 算、实际却挤掉「已保存」尾字（2026-12-13 真机截断）。
-        charGroupStack.isHidden = true
         // spacer 唯一弹性项吸 slack；草稿组 required 抗拉/抗压，
         // 「已保存」不被挤截（fit 算式之外再上一道优先级保险）。
         let spacer = UIView()
@@ -140,13 +124,7 @@ extension BearyComposerViewController {
         draftStatusGroup.setContentCompressionResistancePriority(.required, for: .horizontal)
         toolRow.addArrangedSubview(spacer)
         toolRow.addArrangedSubview(draftStatusGroup)
-        // 第 7 轮属实项 4：只有 7 段工具钮之间的间距参与热区重叠，正常为 20（toolRow.spacing）。
-        // 其余 3 段不夹两个热区，可收窄以保窄屏装得下，spacer 本身吸 slack：
-        // 表情→圆环 8（圆环不可点），圆环→spacer 0、spacer→草稿组 0。
-        // 按此算：320 宽容器 288 时只留对勾态、字数未超限总宽 = 8×24 + 7×12 + 8 + 18 + 15 = 317 > 288，
-        // 间距下限 12 也装不下（超约 14pt）；字数超限（圆环组约 59）时只留对勾也约 358 > 288，
-        // 草稿状态改走独立行（见 applyDraftStatusToolbarFit）；320 宽无 iOS 16 设备，
-        // 真机上到不了这档，不另做分支。
+        // 表情钮后自定义间距 8（emote→spacer），不占 toolRow.spacing 的 20。
         toolRow.setCustomSpacing(8, after: emoteToolButton)
         toolRow.setCustomSpacing(0, after: spacer)
         toolbarToolRow = toolRow
@@ -946,9 +924,6 @@ extension BearyComposerViewController {
         draftStatusGroup.addArrangedSubview(draftStatusIcon)
         draftStatusGroup.addArrangedSubview(draftStatusLabel)
         draftStatusGroup.isHidden = true
-        charCountLabel.font = BearyDynamicType.numberFont()
-        charCountLabel.textColor = BearyColors.gray
-        charRingView.translatesAutoresizingMaskIntoConstraints = false
         statusRow.axis = .horizontal
         statusRow.spacing = 10 // beary-lint: allow
         statusRow.alignment = .center
@@ -957,45 +932,22 @@ extension BearyComposerViewController {
         statusRow.addArrangedSubview(statusRowSpacer)
         // v6-6：草稿保存文案组已挪到工具栏右端（buildToolbarRow），不再进状态行；
         // 状态行不再有常驻内容。组内图标／文案／级别逻辑（updateDraftStatusLabel）一字不动。
-        // C1：字数圆环已移入工具栏左图标组 charGroupStack（数字已隐藏，只留圆环），
-        // 圆环尺寸与形层仍在此处创建（视图归属不影响形层）。
         NSLayoutConstraint.activate([
             draftStatusIcon.widthAnchor.constraint(equalToConstant: 15),
             draftStatusIcon.heightAnchor.constraint(equalToConstant: 15),
-            charRingView.widthAnchor.constraint(equalToConstant: 18),
-            charRingView.heightAnchor.constraint(equalToConstant: 18),
         ])
         // 窄屏 5 项之 4：最低高约束单独存引用——无内容隐藏整行时停用它，
         // 有内容时恢复；不存引用就无法在隐藏态停用，空行塌不掉。
         let statusRowMinHeight = statusRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 18)
         statusRowMinHeight.isActive = true
         statusRowMinHeightConstraint = statusRowMinHeight
-        // 圆环：18 框、r 7.5、线宽 2.5，从顶部顺时针画（网页 cc-ring 同款）。
-        let center = CGPoint(x: 9, y: 9)
-        let path = UIBezierPath(arcCenter: center, radius: 7.5, startAngle: -CGFloat.pi / 2, endAngle: CGFloat.pi * 3 / 2, clockwise: true)
-        let track = CAShapeLayer()
-        track.path = path.cgPath
-        track.fillColor = UIColor.clear.cgColor
-        track.strokeColor = BearyColors.line.cgColor
-        track.lineWidth = 2.5
-        let progress = CAShapeLayer()
-        progress.path = path.cgPath
-        progress.fillColor = UIColor.clear.cgColor
-        progress.strokeColor = BearyColors.blue.cgColor
-        progress.lineWidth = 2.5
-        progress.lineCap = .round
-        progress.strokeEnd = 0
-        charRingView.layer.addSublayer(track)
-        charRingView.layer.addSublayer(progress)
-        charTrackLayer = track
-        charProgressLayer = progress
         // 窄屏 5 项之 4：建完即按实际内容定显隐与间距——无实际内容时
         // 整行直接隐藏＋间距清零，不留 18＋8＝26pt 空白；编辑模式下调用本函数恢复显隐。
         refreshStatusRowVisibility()
     }
 
     /// 窄屏 5 项之 4：状态行显隐的唯一口径。状态行当前无常驻内容
-    /// （编辑倒计时已删，草稿组已移工具栏、字数圆环已移工具栏左组），故“有内容”
+    /// （编辑倒计时已删，草稿组已移工具栏），故“有内容”
     /// ＝除弹性 spacer 外有可见 arranged 子项；以后若有新内容进本行，
     /// 本判据自动覆盖，不必再为新项另写显隐。
     /// 无内容：整行隐藏＋最低高约束停用＋后间距清零，三处缺一都会残留空白。
@@ -1107,9 +1059,8 @@ extension BearyComposerViewController {
     }
 
     /// D4：工具行间距自适应。fixedWidth 是工具行里除 7 段工具间距外的固定总宽
-    /// （8×24 图标 + 表情→圆环 8 + 圆环组 + 尾部草稿组）；containerWidth 是容器宽。
-    /// 20 间距装得下就返回 20；装不下时收窄到刚好装下，下限 12——320 宽、字数超限
-    /// （圆环组约 59）只留对勾态时固定部分约 274，(288−274)/7 = 2 < 12，装不下，
+    /// （8×24 图标 + 表情后间距 8 + 尾部草稿组）；containerWidth 是容器宽。
+    /// 20 间距装得下就返回 20；装不下时收窄到刚好装下，下限 12。
     /// 走独立行兜底（见 applyDraftStatusToolbarFit）。
     func adaptiveToolbarToolRowSpacing(fixedWidth: CGFloat, containerWidth: CGFloat) -> CGFloat {
         let available = containerWidth - fixedWidth
@@ -1155,8 +1106,8 @@ extension BearyComposerViewController {
     /// + 状态组（对勾 15 + gap 5 + 文案约 39）= 约 417，20 间距下装不下；
     /// 自适应收到 12 仍约 361、超 3pt，文案兜底只留对勾（fixed 233，间距约 17.8，
     /// 完整排下「✓」）。
-    /// 320 宽：容器 288，只留对勾态、字数未超限 = 8×24 + 7×12 + 8 + 18 + 15 = 317 > 288，
-    /// 间距下限 12 也装不下（超约 14pt）；字数超限（圆环组约 59）时只留对勾也需约 358 > 288，
+    /// 320 宽：容器 288，只留对勾态 = 8×24 + 7×12 + 8 + 15 = 299 > 288，
+    /// 间距下限 12 也装不下，
     /// 草稿状态改走工具栏上方独立行（完整文案、不带重试钮），工具行组隐藏；
     /// 组隐藏后仍需 302 > 288——320 宽无 iOS 16 设备（SE 一代最高 iOS 15），
     /// 真机上到不了这档，不另做分支。
@@ -1182,12 +1133,10 @@ extension BearyComposerViewController {
         guard width > 0 else { return }
         // 109-fix：CGFloat(整数算式) + CGFloat 的混合表达式曾让 CI 编译器报
         // “unable to type-check in reasonable time”——改拆成显式 CGFloat 分步算式。
-        // 圆环组已恒隐藏且不再进工具行（见 buildToolbarRow），宽恒 0；
         // 表情后 custom 间距 8 仍在（emote→spacer），算式保留 +8。
-        let charGroupWidth: CGFloat = 0
         guard let level = draftStatusLevel, !isEditMode else {
             setDraftStatusBannerVisible(false)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + charGroupWidth + draftStatusGroupWidth(), containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + draftStatusGroupWidth(), containerWidth: width), in: toolRow)
             return
         }
         if level == 0 || level == 1 {
@@ -1197,8 +1146,8 @@ extension BearyComposerViewController {
             // 0/1 级图标隐藏（网页同款），尾部只剩文案宽；放不下时工具行只留空位。
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             let labelWidth = draftStatusLabelTextWidth()
-            // 8 钮口径：8×24 图标＋7 段工具间距 20＋表情→圆环 8＋圆环组。
-            let withoutLabel: CGFloat = 8 * 24 + 7 * 20 + 8 + charGroupWidth
+            // 8 钮口径：8×24 图标＋7 段工具间距 20＋表情后间距 8。
+            let withoutLabel: CGFloat = 8 * 24 + 7 * 20 + 8
             let labelFits = width >= withoutLabel + labelWidth
             draftStatusLabel.isHidden = !labelFits
             draftStatusBannerLabel.isHidden = labelFits
@@ -1207,37 +1156,37 @@ extension BearyComposerViewController {
             // 失败图点图片重试上传（见 didTapImageItem），上传中图等传完自动进下一次保存。
             draftStatusRetryButton.isHidden = (level != 0)
             setDraftStatusBannerVisible(level == 0 || !labelFits)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + charGroupWidth + (labelFits ? labelWidth : 0), containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + (labelFits ? labelWidth : 0), containerWidth: width), in: toolRow)
             return
         }
         // level 2：文案显隐与分流按最小间距 12 判定——12 下装得下文案就显文案、
         // 间距自适应收窄兜底；只留对勾在 12 下仍装不下时，草稿状态改走独立行。
         let labelWidth = draftStatusLabelTextWidth()
-        // 只留对勾态在最小间距下的定宽：8×24 图标 + 7 段工具间距 12 + 表情→圆环 8
-        // + 圆环组 + 对勾 15；spacer 两侧自定义间距为 0、spacer 本身吸 slack，不进算式。
-        let withoutLabel: CGFloat = 8 * 24 + 7 * 12 + 8 + charGroupWidth + 15
+        // 只留对勾态在最小间距下的定宽：8×24 图标 + 7 段工具间距 12 + 表情后间距 8
+        // + 对勾 15；spacer 两侧自定义间距为 0、spacer 本身吸 slack，不进算式。
+        let withoutLabel: CGFloat = 8 * 24 + 7 * 12 + 8 + 15
         if width >= withoutLabel + 5 + labelWidth {
             // 文案在最小间距下装得下：独立行收起，工具行组恢复显示、文案显示，
             // 间距按自适应口径（12…20）收窄兜底。
             setDraftStatusBannerVisible(false)
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             if draftStatusLabel.isHidden { draftStatusLabel.isHidden = false }
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + charGroupWidth + 15 + 5 + labelWidth, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + 15 + 5 + labelWidth, containerWidth: width), in: toolRow)
         } else if width >= withoutLabel {
             // 只留对勾在最小间距下装得下：独立行收起，工具行组恢复显示、文案隐藏，
             // 间距按自适应口径收窄兜底。
             setDraftStatusBannerVisible(false)
             if draftStatusGroup.isHidden { draftStatusGroup.isHidden = false }
             if !draftStatusLabel.isHidden { draftStatusLabel.isHidden = true }
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + charGroupWidth + 15, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + 15, containerWidth: width), in: toolRow)
         } else {
             // 只留对勾在最小间距下仍装不下：草稿状态改走工具栏上方独立行
             // （完整文案、不带重试钮——level 2 不是写盘失败），工具行组隐藏、
-            // 不再与图标抢宽；工具行间距仍按自适应口径（只剩图标＋圆环）。
+            // 不再与图标抢宽；工具行间距仍按自适应口径（只剩图标）。
             draftStatusRetryButton.isHidden = true
             if !draftStatusGroup.isHidden { draftStatusGroup.isHidden = true }
             setDraftStatusBannerVisible(true)
-            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8 + charGroupWidth, containerWidth: width), in: toolRow)
+            setToolbarToolRowSpacing(adaptiveToolbarToolRowSpacing(fixedWidth: 8 * 24 + 8, containerWidth: width), in: toolRow)
         }
     }
 }
