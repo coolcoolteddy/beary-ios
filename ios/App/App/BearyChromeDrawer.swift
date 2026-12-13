@@ -56,6 +56,14 @@ extension BearyChromeViewController {
         // 抽屉与内容交界的柔影：贴内容左缘，随内容平移；关着时 alpha 0。
         let shadow = makeDrawerEdgeShadowView()
         view.insertSubview(shadow, aboveSubview: drawer.view)
+        // 约束必须在入层级后激活：未入层级就激活与宿主 view 的锚点约束，
+        // Auto Layout 找不到共同祖先会抛异常（139 启动即崩，iOS 27.3 实证）。
+        NSLayoutConstraint.activate([
+            shadow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: -BearyChromeDrawerMetrics.edgeShadowWidth),
+            shadow.widthAnchor.constraint(equalToConstant: BearyChromeDrawerMetrics.edgeShadowWidth),
+            shadow.topAnchor.constraint(equalTo: view.topAnchor),
+            shadow.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
         drawerEdgeShadowView = shadow
         var drawerWasOpen = false
         drawer.onOpenStateChanged = { [weak self] isOpen in
@@ -115,12 +123,7 @@ extension BearyChromeViewController {
         gradient.endPoint = CGPoint(x: 1, y: 0.5)
         gradient.frame = CGRect(x: 0, y: 0, width: BearyChromeDrawerMetrics.edgeShadowWidth, height: BearyChromeDrawerMetrics.edgeShadowGradientHeight)
         shadow.layer.addSublayer(gradient)
-        NSLayoutConstraint.activate([
-            shadow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: -BearyChromeDrawerMetrics.edgeShadowWidth),
-            shadow.widthAnchor.constraint(equalToConstant: BearyChromeDrawerMetrics.edgeShadowWidth),
-            shadow.topAnchor.constraint(equalTo: view.topAnchor),
-            shadow.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
+        // 约束不在此处激活：shadow 尚未入层级，见 installTimelineDrawerIfNeeded。
         return shadow
     }
 
