@@ -56,7 +56,7 @@ extension BearyDiaryCardCell {
         // （19.1pt 行高＋6.9pt 行距＝26.0pt 行 pitch），但只加行间距离、
         // 不垫首行顶——倍数会把首行字形顶下去约 15pt，是作者行到正文
         // 空一截的根因；纯表情 ×2 时 bodyFont 已含放大，行距跟着走。
-        paragraph.lineSpacing = bodyFont.lineHeight * 0.36
+        paragraph.lineSpacing = bodyFont.lineHeight * 0.26
         // P3-3：富文本段落样式会覆盖 label 的 lineBreakMode，此处同步按字符断行（字号行高不动）。
         paragraph.lineBreakMode = .byCharWrapping
         // 2026-12-05 三套审查 L-02：标点避头尾——段落样式会覆盖 label 的
@@ -82,7 +82,7 @@ extension BearyDiaryCardCell {
             // entry.images 解析，动画走覆盖层播（见 refreshGIFOverlays）。
             // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带截断模式，否则默认换行会盖掉 label 的截尾。
             let titleParagraph = NSMutableParagraphStyle()
-            titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.36
+            titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24
             titleParagraph.lineBreakMode = .byTruncatingTail
             entryTitleLabel.attributedText = BearyText.inlineAttributedText(from: trimmed, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: currentEntry?.images)
             entryTitleLabel.isHidden = false
@@ -174,7 +174,7 @@ extension BearyDiaryCardCell {
         // 14 无标题，见规范 §3；该槽位改动须走规范同步）。
         // 头像底约束停用——#1184 后正文栈左缘在名字列（头像右 +12）、头像列下方
         // 无文字，头像底不再是正文顶的下限；正文顶即头行底 + 间距。
-        let headerBodyGap: CGFloat = 12
+        let headerBodyGap: CGFloat = BearySpace.sm
         bodyStackTopFromAvatarConstraint?.isActive = false
         bodyStackTopFromHeaderConstraint?.constant = headerBodyGap
         bodyStackTopPinConstraint?.constant = headerBodyGap

@@ -201,7 +201,7 @@ extension BearyTrashViewController {
         // 行内 GIF 覆盖层也不得把暗格图的首帧画出来。
         let displayImageKeys: [String]? = (trashValue.isVaulted || trashValue.isFaceLocked) ? [] : trashValue.imageKeys
         let summaryStyle = NSMutableParagraphStyle()
-        summaryStyle.lineHeightMultiple = 1.36
+        summaryStyle.lineHeightMultiple = 1.26
         summaryStyle.lineBreakMode = .byWordWrapping // polish-p2-1
         summaryLabel.attributedText = BearyText.inlineAttributedText(from: trashSummary(trashValue), font: BearyDynamicType.diaryBodyFont(), color: BearyColors.ink, paragraphStyle: summaryStyle, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: displayImageKeys)
         // 摘要内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。

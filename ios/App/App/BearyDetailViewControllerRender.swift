@@ -15,7 +15,7 @@ extension BearyDetailViewController {
         let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带换行模式，否则默认换行会盖掉 label 的按字换行。
         let titleParagraph = NSMutableParagraphStyle()
-        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.36
+        titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24
         titleParagraph.lineBreakMode = .byWordWrapping // polish-p2-1
         titleLabel.attributedText = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         titleLabel.isHidden = trimmedTitle.isEmpty
@@ -50,7 +50,7 @@ extension BearyDetailViewController {
         // 行间距 font.lineHeight × 0.36 跟字号走（行 pitch 与 1.36 倍同值，首行顶不垫空白）。
         let font = BearyText.effectiveBodyFont(BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: fontSize)), for: content)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = font.lineHeight * 0.36
+        paragraph.lineSpacing = font.lineHeight * 0.26
         paragraph.lineBreakMode = .byWordWrapping // polish-p2-1
         // 内联心情：正文里的记号先转回熊脸附件（与编辑器同一中间层）。
         // 内联 GIF 同款：记号按 entry.images 解析，动画走覆盖层播（见 refreshGIFOverlays）。

@@ -35,7 +35,7 @@ extension BearyDetailViewController {
         }
         // 正文紧贴头行下方：头行→正文栈间距取规范标题→正文档 12（原 16 有标题／
         // 14 无标题，见规范 §3；该槽位改动须走规范同步）。正文顶即头行底 + 12。
-        let headerBodyGap: CGFloat = 12
+        let headerBodyGap: CGFloat = BearySpace.sm
         bodyStackTopFromHeaderConstraint?.constant = headerBodyGap
         // 正文→图片 14（ChatGPT 间距跟进，#904 为 10）：正文与图片条直接相邻。
         bodyStack.setCustomSpacing(14, after: bodyLabel)

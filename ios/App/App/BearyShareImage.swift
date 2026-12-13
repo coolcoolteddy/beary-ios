@@ -23,7 +23,7 @@ private enum BearyShareImageMetrics {
     /// 头行到标题的间距。
     static let headerTitleGap: CGFloat = 16
     /// 标题到照片／正文的间距。
-    static let titleContentGap: CGFloat = 12
+    static let titleContentGap: CGFloat = BearySpace.sm
     /// 照片到正文的间距。
     static let photoBodyGap: CGFloat = 12
     /// 正文到 logo 的间距。
@@ -110,7 +110,7 @@ enum BearyShareImageRenderer {
         // 标题富文本（18pt 粗体，行距同正文口径 lineHeight×0.36）。
         let titleFont = UIFont.boldSystemFont(ofSize: BearyShareImageMetrics.titleFontSize) // polish-p2-18
         let titleParagraph = NSMutableParagraphStyle()
-        titleParagraph.lineSpacing = titleFont.lineHeight * 0.36
+        titleParagraph.lineSpacing = titleFont.lineHeight * 0.24
         titleParagraph.lineBreakMode = .byWordWrapping
         let trimmedTitle = (entry.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let titleText: NSAttributedString? = trimmedTitle.isEmpty ? nil : BearyText.inlineAttributedText(
@@ -119,7 +119,7 @@ enum BearyShareImageRenderer {
         // 正文富文本（详情页同款：17pt，行 pitch 约 26pt，段间距 18；内联 [mood:]/[gif:] 记号转附件）。
         let bodyFont = BearyText.effectiveBodyFont(UIFont.systemFont(ofSize: BearyShareImageMetrics.bodyFontSize), for: entry.content ?? "") // polish-p2-18
         let bodyParagraph = NSMutableParagraphStyle()
-        bodyParagraph.lineSpacing = bodyFont.lineHeight * 0.36
+        bodyParagraph.lineSpacing = bodyFont.lineHeight * 0.26
         bodyParagraph.paragraphSpacing = BearyShareImageMetrics.bodyParagraphSpacing
         bodyParagraph.lineBreakMode = .byWordWrapping // polish-p2-1
         let bodyContent = entry.content ?? ""

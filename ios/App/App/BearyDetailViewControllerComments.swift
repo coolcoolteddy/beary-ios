@@ -482,7 +482,7 @@ extension BearyDetailViewController {
         contentLabel.textColor = BearyColors.ink
         contentLabel.numberOfLines = 0
         let commentParagraph = NSMutableParagraphStyle()
-        commentParagraph.lineHeightMultiple = 1.36
+        commentParagraph.lineHeightMultiple = 1.26
         contentLabel.attributedText = NSAttributedString(string: item.content, attributes: [
             .font: BearyDynamicType.diaryBodyFont(),
             .foregroundColor: BearyColors.ink,

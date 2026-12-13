@@ -1217,7 +1217,7 @@ extension BearyDiaryCardCell {
         var bodyFont = BearyDynamicType.diaryBodyFont()
         if BearyText.isEmojiOnlyBodyText(text) { bodyFont = bodyFont.withSize(bodyFont.pointSize * BearyText.emojiOnlyFontScale) }
         // 行距与显示同口径：lineSpacing = bodyFont.lineHeight × 0.36，行 pitch 与 1.36 倍同值。
-        let lineSpacing = bodyFont.lineHeight * 0.36
+        let lineSpacing = bodyFont.lineHeight * 0.26
         let fullHeight = estimatedTextHeight(text, width: contentWidth, lineSpacing: lineSpacing, font: bodyFont)
         let singleHeight = estimatedSingleLineHeight(lineSpacing: lineSpacing, font: bodyFont)
         // lineSpacing 口径：单行高不含间距，行数须按 (full + spacing) / (single + spacing) 计；
