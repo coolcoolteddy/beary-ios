@@ -438,6 +438,19 @@ final class BearyChromeViewController: UIViewController {
     /// 保证盖住分段器全幅与边缘抗锯齿；永不拦截触摸（isUserInteractionEnabled 恒 false，
     /// 不会吞触摸），藏显与位移只跟 setBarsVisible 走。
     var bottomBlurView: UIVisualEffectView?
+    /// 底座交互形变（Li 2026-12-13 定：选中胶囊已是官方液态玻璃，他说的是
+    /// 整条底座交互时没反应）：pressProgress 0 静止…1 按住，pressX 为手指
+    /// 在栏内的 x（分段器坐标）；形变只叠在底座 blur 上，分段器与选中胶囊
+    /// 逻辑不动。动画走 displayLink 插值 progress，transform 统一由
+    /// chromeBottomBaseTransform 合成（抽屉跟移／收起下移不被形变覆盖）。
+    var bottomBasePressProgress: CGFloat = 0
+    var bottomBasePressX: CGFloat = BearyChromeMetrics.bottomSegmentWidth
+    var bottomBaseAnimFrom: CGFloat = 0
+    var bottomBaseAnimTo: CGFloat = 0
+    var bottomBaseAnimStart: CFTimeInterval = 0
+    var bottomBaseDisplayLink: CADisplayLink?
+    /// 底座高光层（挂 blur.contentView，随底座形变；不拦截触摸）。
+    var bottomBaseHighlightView: UIView?
     /// 渐进模糊垫（规范 §6，统一 12pt 带）：仅保留底栏上沿带；本体布局／尺寸一字不动。
     var bottomFadePad: BearyProgressiveBlurView?
     /// 底栏填色跟手指一起走（Threads 式，Li 2026-12-09 定，覆盖 2026-12-06

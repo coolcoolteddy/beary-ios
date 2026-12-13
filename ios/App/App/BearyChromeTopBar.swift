@@ -209,7 +209,10 @@ extension BearyChromeViewController {
         // 故衬底不再比控件大，只盖住分段器本身；
         // 永不拦截触摸，藏显与位移只跟 setBarsVisible；层级在分段器之下
         // （bringChromeToFront 里 blur 先于分段器提至最前，防后挂页盖住它）。
-        let blur = BearyGlass.effectView(tint: BearyGlass.neutralTint)
+        // 底座官方交互玻璃（Li 2026-12-13 定）：interactive 开，触点附近
+        // 高光／折射由系统玻璃响应；整条底座随手拉伸另由 tracking 驱动
+        // 小幅形变补（见 bottomBaseTrackingChanged），选中胶囊不动。
+        let blur = BearyGlass.effectView(tint: BearyGlass.neutralTint, interactive: true)
         blur.layer.cornerRadius = BearyChromeMetrics.bottomBarCornerRadius
         blur.clipsToBounds = true
         blur.isUserInteractionEnabled = false
@@ -221,6 +224,7 @@ extension BearyChromeViewController {
         blur.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(blur)
         bottomBlurView = blur
+        setupBottomBaseHighlight()
         blur.alpha = 0
         NSLayoutConstraint.activate([
             blur.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -681,7 +685,7 @@ extension BearyChromeViewController {
                 seg.transform = self.chromeBottomBarTransform()
             }
             self.bottomBlurView?.alpha = visible ? 1 : 0
-            self.bottomBlurView?.transform = self.chromeBottomBarTransform()
+            self.bottomBlurView?.transform = self.chromeBottomBaseTransform()
             self.bottomFadePad?.alpha = visible ? 1 : 0
             self.bottomFadePad?.transform = self.chromeBottomBarTransform()
             // 悬浮写日记钮随栏同显隐、同位移（与分段器同口径）。
