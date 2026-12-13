@@ -385,17 +385,38 @@ extension BearyComposerViewController {
         metaRowStack.alignment = .center
         metaRowStack.translatesAutoresizingMaskIntoConstraints = false
         locationMetaButton.translatesAutoresizingMaskIntoConstraints = false
-        locationMetaButton.setImage(BearyLocationIcon.image(pointSize: 16), for: .normal)
         locationMetaButton.tintColor = BearyColors.gray
-        locationMetaButton.titleLabel?.font = BearyDynamicType.secondaryFont()
-        locationMetaButton.setTitleColor(BearyColors.gray, for: .normal)
-        locationMetaButton.titleLabel?.numberOfLines = 1
-        locationMetaButton.titleLabel?.lineBreakMode = .byTruncatingTail
-        locationMetaButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpacing.iconTextGap, bottom: 0, right: 0)
+        // 地址完整显示（2026-12-13 Li 定）：不省略号截断，长地址换行，
+        // 天气 chip 排在地址右边同行。图钉＋标签自钉进按钮（UIButton
+        // 自带 titleLabel 多行高度不随换行长高，会纵向裁切）。
+        locationMetaIconView.image = BearyLocationIcon.image(pointSize: 16)
+        locationMetaIconView.tintColor = BearyColors.gray
+        locationMetaIconView.translatesAutoresizingMaskIntoConstraints = false
+        locationMetaIconView.setContentHuggingPriority(.required, for: .horizontal)
+        locationMetaIconView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        locationMetaLabel.font = BearyDynamicType.secondaryFont()
+        locationMetaLabel.adjustsFontForContentSizeCategory = true
+        locationMetaLabel.textColor = BearyColors.gray
+        locationMetaLabel.numberOfLines = 0
+        locationMetaLabel.lineBreakMode = .byWordWrapping
+        locationMetaLabel.translatesAutoresizingMaskIntoConstraints = false
+        locationMetaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        locationMetaButton.addSubview(locationMetaIconView)
+        locationMetaButton.addSubview(locationMetaLabel)
+        NSLayoutConstraint.activate([
+            locationMetaIconView.leadingAnchor.constraint(equalTo: locationMetaButton.leadingAnchor),
+            locationMetaIconView.topAnchor.constraint(equalTo: locationMetaLabel.topAnchor),
+            locationMetaLabel.leadingAnchor.constraint(equalTo: locationMetaIconView.trailingAnchor, constant: BearySpacing.iconTextGap),
+            locationMetaLabel.trailingAnchor.constraint(equalTo: locationMetaButton.trailingAnchor),
+            locationMetaLabel.topAnchor.constraint(equalTo: locationMetaButton.topAnchor),
+            locationMetaLabel.bottomAnchor.constraint(equalTo: locationMetaButton.bottomAnchor),
+        ])
         locationMetaButton.addTarget(self, action: #selector(didTapMetaLocationRow), for: .touchUpInside)
         locationMetaButton.bearyAddPressFeedback()
         locationMetaButton.setContentHuggingPriority(.required, for: .horizontal)
-        locationMetaButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        // 压缩抵抗高于尾部 spacer、低于天气 chip：行宽不够时先压 spacer、
+        // 再让地址换行，天气 chip 保持完整宽度排在地址右边。
+        locationMetaButton.setContentCompressionResistancePriority(UILayoutPriority(251), for: .horizontal)
         // 天气 chip：与旧 chip 行同款 pill 样式（圆角 999、surface2 底、
         // 内边距 7/12/7/12、13 号字），移到底部元信息行后平时仅作展示；
         // 取数失败变重试态时才可点按（点按按已选地点坐标重取，见 didTapWeatherChip）。
@@ -463,7 +484,7 @@ extension BearyComposerViewController {
         let locationName: String?
         if let location = selectedLocation, !location.isEmpty {
             hasLocation = true
-            locationName = BearyLocationDisplay.shortenedAddressName(location.name ?? location.district ?? "", district: location.district)
+            locationName = BearyLocationDisplay.dedupedAddressName(location.name ?? location.district ?? "")
         } else {
             hasLocation = false
             locationName = nil
@@ -474,11 +495,11 @@ extension BearyComposerViewController {
         let chipFrameBefore = weatherChipButton.frame
         if hasLocation, let name = locationName {
             locationMetaButton.isHidden = false
-            locationMetaButton.setTitle(name, for: .normal)
+            locationMetaLabel.text = name
             locationMetaButton.accessibilityLabel = "位置：\(name)，点按可重新选择"
         } else {
             locationMetaButton.isHidden = true
-            locationMetaButton.setTitle(nil, for: .normal)
+            locationMetaLabel.text = nil
         }
         metaRowStack.isHidden = locationMetaButton.isHidden && weatherChipButton.isHidden
         updatePreferredContentSize()
