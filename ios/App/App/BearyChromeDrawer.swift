@@ -82,6 +82,13 @@ extension BearyChromeViewController {
             stroke.alpha = drawerSlideProgress
             view.bringSubviewToFront(stroke)
         }
+        // 提亮层兼作右侧拦截层（Li 2026-12-13 真机：负一屏打开后右侧
+        // 时间线还能互动滑动）：它随内容右移、只盖 x>=dx 的右侧内容、
+        // 不盖抽屉面板，progress>0 时开触摸，hitTest 停在它上面，
+        // 竖滑／按钮／卡片手势都落不到内容；宿主 view 的点按／左滑
+        // 收抽屉手势仍能收到子视图上的触摸，点右侧关闭照常。
+        // progress 回 0 自动关拦截，内容恢复互动。
+        drawerHomeLightenView?.isUserInteractionEnabled = drawerSlideProgress > 0
     }
 
     /// 抽屉打开时给右移内容左缘裁屏幕圆角；关着恢复方角不裁剪。
@@ -126,7 +133,8 @@ extension BearyChromeViewController {
             shadow.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         drawerEdgeShadowView = shadow
-        // 深色首页提亮层：全屏盖在内容（页＋顶/底栏＋FAB）之上、不挡触摸，
+        // 深色首页提亮层：全屏盖在内容（页＋顶/底栏＋FAB）之上，
+        // 打开时兼作右侧拦截层挡内容触摸（见 applyChromeContentTransforms），
         // 随内容右移只盖首页不盖抽屉；动态色深色白、浅色 clear，深浅切换
         // 自动跟随、无需 trait 回调。层序由 bringChromeToFront 恒置最前
         // （veil 在其后添加、仍盖它）。alpha 由 applyChromeContentTransforms
