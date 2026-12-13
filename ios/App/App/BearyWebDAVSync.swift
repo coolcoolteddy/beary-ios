@@ -3,13 +3,15 @@ import Foundation
 // ===== WebDAV 同步：第三条传输路 =====
 //
 // 实现 BearySyncTransport（与 LAN／iCloud 同一套协议）：日记、回收站、
-// 照片／视频。草稿、日记本、标签、收藏、快照、设置等 P2 腿定义落地后再跟
+// 照片／视频、profile-assets（头像等小资产全集，收藏腿在本路仍缺失）。
+// 草稿、日记本、标签、收藏、快照、设置等 P2 腿定义落地后再跟
 // （标签不单独立腿，随日记 JSON 走）。
 //
 // 网盘布局（/beary/ 根目录下）：
 //   entries/<entryId>.json   日记，一篇一个文件（Entry JSON，与 API 同形）
 //   trash/<entryId>.json     回收站（TrashItem JSON）
 //   media/<sha256>           照片／视频／实况视频／视频封面，按 sha256 内容寻址
+//   profile-assets.json      头像／表情／评论记录全集（字节在 media/<sha>）
 //   （文件名不带扩展名：entry 里的 key 必须是裸 sha，图片加载器只认
 //   64 位十六进制内容哈希；带扩展名就得每次按 sha 查文件名，
 //   调研原文写的 <sha256>.<ext> 因此没采用，见 SUMMARY.md。）
@@ -69,6 +71,8 @@ final class BearyWebDAVSync: BearySyncTransport {
     private static let entriesPath = "/beary/entries"
     private static let trashPath = "/beary/trash"
     private static let mediaPath = "/beary/media"
+    /// profile-assets 全集单文件（头像／表情／评论记录，字节在 media/<sha>）。
+    private static let profileAssetsPath = "/beary/profile-assets.json"
     private static let fileSuffix = ".json"
     /// 坚果云单次 PROPFIND 上限：达到即认为列表可能截断，整轮失败。
     private static let propfindCap = 750
@@ -1216,6 +1220,123 @@ final class BearyWebDAVSync: BearySyncTransport {
                     completion(.success(()))
                 }
             }
+        }
+    }
+
+    // MARK: - profile-assets 腿
+
+    /// profile-assets 交换：GET 全集文件（404 即空集）-> 与本地合并
+    /// -> 头像字节先推 media/<hash>（已在云端跳过）-> 合并集与远端
+    /// 不同才 PUT 全集 -> 本机缺合并后头像字节时 GET media/<hash>
+    /// 验哈希落持久目录。下载失败不拦整腿（记录照常合并、显示走
+    /// 首字母占位，下轮再补）；GET 全集解不出即整腿失败，不拿本地集
+    /// 覆盖远端（防把对端预留集合冲掉）。
+    func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            guard let client = self.makeClient() else {
+                completion(.failure(.unauthorized))
+                return
+            }
+            self.ensureFolders(client: client) { result in
+                switch result {
+                case .failure(let error):
+                    completion(.failure(error))
+                case .success:
+                    client.get(path: Self.profileAssetsPath) { [weak self] getResult in
+                        guard let self else { return }
+                        let remote: BearyProfileAssetsSet
+                        switch getResult {
+                        case .success(let data):
+                            guard let decoded = try? self.decoder.decode(BearyProfileAssetsSet.self, from: data) else {
+                                completion(.failure(.decoding(DecodingError.dataCorrupted(
+                                    DecodingError.Context(codingPath: [], debugDescription: "webdav profile-assets file does not decode")))))
+                                return
+                            }
+                            remote = decoded
+                        case .failure(.notFound):
+                            remote = .empty
+                        case .failure(let error):
+                            completion(.failure(error))
+                            return
+                        }
+                        let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
+                        self.pushProfileAssetsAvatar(client: client, set: merged) { pushResult in
+                            switch pushResult {
+                            case .failure(let error):
+                                completion(.failure(error))
+                            case .success:
+                                self.putProfileAssetsIfChanged(client: client, merged: merged, remote: remote) { putResult in
+                                    switch putResult {
+                                    case .failure(let error):
+                                        completion(.failure(error))
+                                    case .success:
+                                        self.pullProfileAssetsAvatar(client: client, set: merged) {
+                                            completion(.success(merged))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 合并后头像字节本机有就推 media/<hash>（putMediaIfMissing 自带
+    /// 存在跳过）；本机没有字节时不推——记录照走，等有字节的设备补。
+    private func pushProfileAssetsAvatar(
+        client: BearyWebDAVClient, set: BearyProfileAssetsSet,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard let hash = set.avatar.hash,
+              let data = BearyProfileAssetsStore.assetData(forHash: hash) else {
+            completion(.success(()))
+            return
+        }
+        putMediaIfMissing(client: client, key: hash, data: data, mimeType: "image/jpeg", progress: nil, completion: completion)
+    }
+
+    private func putProfileAssetsIfChanged(
+        client: BearyWebDAVClient, merged: BearyProfileAssetsSet, remote: BearyProfileAssetsSet,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard merged != remote else {
+            completion(.success(()))
+            return
+        }
+        guard let data = try? encoder.encode(merged) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: [], debugDescription: "webdav profile-assets set does not encode")))))
+            return
+        }
+        client.put(path: Self.profileAssetsPath, data: data, mimeType: "application/json") { result in
+            switch result {
+            case .success:
+                completion(.success(()))
+            case .failure(let error):
+                completion(.failure(error))
+            }
+        }
+    }
+
+    /// 本机缺合并后头像字节时拉 media/<hash>：验哈希落持久目录；
+    /// 拉不到／对不上都静默收尾（best-effort，与媒体预热同口径）。
+    private func pullProfileAssetsAvatar(
+        client: BearyWebDAVClient, set: BearyProfileAssetsSet,
+        completion: @escaping () -> Void
+    ) {
+        guard let hash = set.avatar.hash,
+              !BearyProfileAssetsStore.hasAssetData(forHash: hash) else {
+            completion()
+            return
+        }
+        client.get(path: "\(Self.mediaPath)/\(hash)") { result in
+            if case .success(let data) = result {
+                _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+            }
+            completion()
         }
     }
 

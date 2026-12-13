@@ -30,6 +30,15 @@ protocol BearyLANPeerServing: AnyObject {
     /// store and return this peer's merged full set. Both sides converge
     /// in one round trip.
     func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void)
+
+    /// One profile-assets exchange: merge the caller's full set into
+    /// this peer's store and return this peer's merged full set.
+    /// avatarData carries the caller's avatar bytes when it has them
+    /// (avatar-sized asset, inline fill); the reply's avatarData
+    /// carries this peer's avatar bytes likewise. Both sides verify
+    /// bytes against the record hash and land them in the persistent
+    /// small-asset directory.
+    func serveSyncProfileAssets(_ set: BearyProfileAssetsSet, avatarData: Data?, completion: @escaping (Result<(set: BearyProfileAssetsSet, avatarData: Data?), APIError>) -> Void)
 }
 
 extension BearyLANPeerServing {
@@ -38,6 +47,12 @@ extension BearyLANPeerServing {
     /// serve entries): fail loudly instead of silently dropping the set.
     func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "bookmark sync is not supported by this peer"]))))
+    }
+
+    /// Default for peers that do not sync profile assets (test fakes):
+    /// fail loudly instead of silently dropping the set.
+    func serveSyncProfileAssets(_ set: BearyProfileAssetsSet, avatarData: Data?, completion: @escaping (Result<(set: BearyProfileAssetsSet, avatarData: Data?), APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "profile-assets sync is not supported by this peer"]))))
     }
 }
 

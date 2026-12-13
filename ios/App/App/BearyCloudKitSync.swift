@@ -122,6 +122,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.engineZoneReady = false
             self.mirror = [:]
             self.bookmarkMirror = [:]
+            self.profileAssetsMirror = nil
             self.pendingSaves = [:]
             self.pendingDeletes = []
             self.lastSendErrors = [:]
@@ -150,10 +151,13 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     }
 
     /// 内容 key 对应的本地缓存文件（不存在即 nil；只认内容哈希）。
+    /// 媒体缓存没有时回落小资产持久目录（头像等 profile-assets 字节
+    /// 的唯一副本在那里，Caches 被清后加载器仍能按哈希读到）。
     static func localMediaFileURL(forKey key: String) -> URL? {
         guard isContentHash(key) else { return nil }
         let url = mediaCacheDirectory().appendingPathComponent(key)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        return BearyProfileAssetsStore.persistentFileURL(forHash: key)
     }
 
     static func localMediaData(forKey key: String) -> Data? {
@@ -255,6 +259,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     /// 收藏镜像：entry id -> 最新 zone 收藏记录，与 mirror 同生命周期。
     private var bookmarkMirror: [String: CKRecord] = [:]
+    /// profile-assets 镜像：zone 里那条单例记录，与 mirror 同生命周期。
+    private var profileAssetsMirror: CKRecord?
     private var pendingSaves: [CKRecord.ID: CKRecord] = [:]
     private var pendingDeletes: Set<CKRecord.ID> = []
     private var lastSendErrors: [CKRecord.ID: Error] = [:]
@@ -283,6 +289,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let name = recordID.recordName
         guard name.hasPrefix("bookmark-") else { return nil }
         return String(name.dropFirst("bookmark-".count))
+    }
+
+    private func isProfileAssetsRecord(_ recordID: CKRecord.ID) -> Bool {
+        recordID.recordName == BearyCloudKitRecord.profileAssetsRecordName
     }
 
     /// 引擎就绪（懒建、token 门控）：无 iCloud 账号时抛 .network，调用方
@@ -367,6 +377,21 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             guard let entry = BearyCloudKitRecord.entry(from: record) else { continue }
             cacheAssets(for: entry, record: record)
         }
+        if let profileRecord = stateLock.withLock({ profileAssetsMirror }) {
+            cacheProfileAssetsAvatar(record: profileRecord)
+        }
+    }
+
+    /// profile-assets 记录上的头像 asset 落盘：字节进小资产持久目录
+    /// （＋媒体缓存镜像），哈希与记录 avatarHash 对不上即丢弃。
+    /// 已有字节时跳过（内容寻址，同哈希同字节）。
+    private func cacheProfileAssetsAvatar(record: CKRecord) {
+        guard let hash = BearyCloudKitRecord.string(record, "avatarHash"),
+              BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil,
+              let asset = record["avatarAsset"] as? CKAsset,
+              let fileURL = asset.fileURL,
+              let data = try? Data(contentsOf: fileURL) else { return }
+        _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
     }
 
     /// 镜像里的 asset 文件拷进内容缓存：字段名与 key 的对应见 attachAssets
@@ -579,6 +604,79 @@ extension BearyCloudKitSync {
             return existing
         }
         return BearyCloudKitRecord.record(forBookmark: bookmark)
+    }
+}
+
+// MARK: - BearySyncTransport: profile-assets
+
+extension BearyCloudKitSync {
+
+    func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void) {
+        Task {
+            do {
+                let merged = try await pushThenPullProfileAssets(local)
+                completion(.success(merged))
+            } catch {
+                completion(.failure(Self.apiError(from: error)))
+            }
+        }
+    }
+
+    /// profile-assets 版先推后拉：拉镜像 -> 本地与镜像合并 -> 合并集
+    /// 与镜像不同才入队发（头像字节本机有就挂 CKAsset）-> 再拉一次
+    /// 拿发完后的最新态（含对端期间的新改动与头像 asset 落盘）。
+    /// 回去的是最终镜像集；镜像始终没有记录时回本地集（本轮已推，
+    /// 下轮拉到即对齐），不回空集误导调用方清本地。
+    private func pushThenPullProfileAssets(_ local: BearyProfileAssetsSet) async throws -> BearyProfileAssetsSet {
+        try await ensureEngine()
+        try await pullLatest()
+        let remote = stateLock.withLock { profileAssetsMirror }
+            .flatMap { BearyCloudKitRecord.profileAssets(from: $0) } ?? .empty
+        let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
+        // 记录已对齐但镜像没挂头像字节、本机有字节时也要推一轮补挂
+        // （首推设备当时没字节的残局，靠有字节的设备收尾）。
+        let mirrorAssetHash = stateLock.withLock { profileAssetsMirror }
+            .flatMap { record -> String? in
+                guard record["avatarAsset"] as? CKAsset != nil else { return nil }
+                return BearyCloudKitRecord.string(record, "avatarHash")
+            }
+        let needsAvatarAsset = merged.avatar.hash != nil
+            && mirrorAssetHash != merged.avatar.hash
+            && BearyProfileAssetsStore.hasAssetData(forHash: merged.avatar.hash ?? "")
+        if merged != remote || needsAvatarAsset {
+            if let existing = stateLock.withLock({ profileAssetsMirror }) {
+                BearyCloudKitRecord.update(existing, withProfileAssets: merged)
+                attachProfileAssetsAvatar(to: existing, set: merged)
+                enqueueSave(existing)
+            } else if let record = BearyCloudKitRecord.record(forProfileAssets: merged) {
+                attachProfileAssetsAvatar(to: record, set: merged)
+                enqueueSave(record)
+            }
+            try await sendPending()
+            try await pullLatest()
+        }
+        let final = stateLock.withLock { profileAssetsMirror }
+            .flatMap { BearyCloudKitRecord.profileAssets(from: $0) }
+        return final ?? merged
+    }
+
+    /// 挂头像 asset：合并集头像哈希的字节本机有才挂（持久目录或
+    /// 媒体缓存）；本机没有字节时不挂——记录照走，对端已有字节的
+    /// 设备不受影响，没有的等有字节的设备下一轮补挂。
+    private func attachProfileAssetsAvatar(to record: CKRecord, set: BearyProfileAssetsSet) {
+        guard let hash = set.avatar.hash else {
+            record["avatarAsset"] = nil
+            return
+        }
+        if let fileURL = BearyProfileAssetsStore.persistentFileURL(forHash: hash)
+            ?? Self.localMediaFileURL(forKey: hash) {
+            record["avatarAsset"] = CKAsset(fileURL: fileURL)
+        } else {
+            // 本机无新头像字节时清掉镜像上旧头像的 asset：不让
+            // avatarHash 与 asset 字节错位残留（对端验哈希会丢弃，
+            // 且补挂判定会误以为字节已挂）。等有字节的设备补挂。
+            record["avatarAsset"] = nil
+        }
     }
 }
 
@@ -1008,6 +1106,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         mirror[entryId] = modification.record
                     } else if let bookmarkId = bookmarkId(from: modification.record.recordID) {
                         bookmarkMirror[bookmarkId] = modification.record
+                    } else if isProfileAssetsRecord(modification.record.recordID) {
+                        profileAssetsMirror = modification.record
                     }
                 }
                 for deletion in changes.deletions {
@@ -1015,6 +1115,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         mirror.removeValue(forKey: entryId)
                     } else if let bookmarkId = bookmarkId(from: deletion.recordID) {
                         bookmarkMirror.removeValue(forKey: bookmarkId)
+                    } else if isProfileAssetsRecord(deletion.recordID) {
+                        profileAssetsMirror = nil
                     }
                 }
             }
@@ -1025,6 +1127,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         mirror[entryId] = record
                     } else if let bookmarkId = bookmarkId(from: record.recordID) {
                         bookmarkMirror[bookmarkId] = record
+                    } else if isProfileAssetsRecord(record.recordID) {
+                        profileAssetsMirror = record
                     }
                     pendingSaves.removeValue(forKey: record.recordID)
                 }
@@ -1033,6 +1137,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         mirror.removeValue(forKey: entryId)
                     } else if let bookmarkId = bookmarkId(from: recordID) {
                         bookmarkMirror.removeValue(forKey: bookmarkId)
+                    } else if isProfileAssetsRecord(recordID) {
+                        profileAssetsMirror = nil
                     }
                     pendingDeletes.remove(recordID)
                 }

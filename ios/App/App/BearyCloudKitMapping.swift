@@ -46,6 +46,7 @@ enum BearyCloudKitRecord {
         static let assignment = "BookAssignment"
         static let setting = "Setting"
         static let bookmark = "Bookmark"
+        static let profileAssets = "ProfileAssets"
     }
 
     /// 同步 zone ID（当前 iCloud 账号的私有数据库）。
@@ -60,6 +61,9 @@ enum BearyCloudKitRecord {
     static func assignmentRecordName(entryId: String) -> String { "assign-\(entryId)" }
     static func settingRecordName(key: String) -> String { "setting-\(key)" }
     static func bookmarkRecordName(entryId: String) -> String { "bookmark-\(entryId)" }
+    /// profile-assets 全集一条记录（单例，确定性名）：payload 存整集
+    /// JSON，头像字节挂 CKAsset（字段 avatarAsset，引擎侧挂接）。
+    static let profileAssetsRecordName = "profile-assets"
 
     // MARK: - 日记 Entry
 
@@ -343,6 +347,46 @@ enum BearyCloudKitRecord {
               let bookmarkedAt = int64(record, "bookmarkedAt") else { return nil }
         let deleted = int64(record, "deleted").map(Int.init) ?? 0
         return BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: bookmarkedAt, deleted: deleted)
+    }
+
+    // MARK: - profile-assets
+
+    /// 全集 -> CKRecord：整集编 JSON 字符串进 payload（字段增减靠
+    /// BearyProfileAssetsSet 的容缺解码，不逐字段建列）；avatarHash
+    /// 单独存一份供引擎判定要不要挂 asset／拉回后落哪份字节。
+    /// 编不出来时返回 nil。
+    static func record(forProfileAssets set: BearyProfileAssetsSet, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
+        guard let payload = jsonString(for: set) else { return nil }
+        let record = CKRecord(
+            recordType: RecordType.profileAssets,
+            recordID: CKRecord.ID(recordName: profileAssetsRecordName, zoneID: zoneID))
+        record["payload"] = payload as CKRecordValue
+        if let hash = set.avatar.hash { record["avatarHash"] = hash as CKRecordValue }
+        record["avatarUpdatedAt"] = set.avatar.updatedAt as CKRecordValue
+        return record
+    }
+
+    /// 已有记录就地更新（带 server change token）：payload 全量重写；
+    /// 头像变墓碑／空时清 avatarHash 与旧 asset，防旧字节残留被
+    /// 另一台设备当现行头像落盘。asset 挂接由引擎在更新后做。
+    static func update(_ record: CKRecord, withProfileAssets set: BearyProfileAssetsSet) {
+        guard record.recordType == RecordType.profileAssets,
+              let payload = jsonString(for: set) else { return }
+        record["payload"] = payload as CKRecordValue
+        if let hash = set.avatar.hash {
+            record["avatarHash"] = hash as CKRecordValue
+        } else {
+            record["avatarHash"] = nil
+        }
+        record["avatarUpdatedAt"] = set.avatar.updatedAt as CKRecordValue
+        if set.avatar.hash == nil { record["avatarAsset"] = nil }
+    }
+
+    /// CKRecord -> 全集。类型不对、payload 缺失／解不出时返回 nil。
+    static func profileAssets(from record: CKRecord) -> BearyProfileAssetsSet? {
+        guard record.recordType == RecordType.profileAssets,
+              let payload = string(record, "payload") else { return nil }
+        return decodeJSONDictionary(payload, as: BearyProfileAssetsSet.self)
     }
 
     // MARK: - 取值小工具

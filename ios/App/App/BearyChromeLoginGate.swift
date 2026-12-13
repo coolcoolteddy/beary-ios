@@ -65,6 +65,8 @@ extension BearyChromeViewController {
     func presentEditProfile() {
         let user = SessionManager.shared.currentUser
         let vc = BearyEditProfileViewController(displayName: user?.displayName, handle: user?.handle, avatarUrl: user?.avatar, userId: user?.id, signature: nil)
+        // 游客只开头像入口（-1 本地桶）；昵称无游客本地逻辑，不开口。
+        vc.isGuestProfile = user == nil
         vc.modalPresentationStyle = .fullScreen
         vc.onSaved = { [weak self, weak vc] in
             vc?.dismiss(animated: BearyMotion.animated(true)) {

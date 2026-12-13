@@ -569,8 +569,10 @@ final class BearyShareImageOptionsViewController: UIViewController {
     /// 真头像：本篇 authorAvatar → 当前账号 avatar；先取缓存，未命中异步补下，
     /// 到图后刷预览（开关页与成图共用同一张，不用首字母占位冒充）。
     private func loadAvatarImage() {
-        let path = entry.authorAvatar ?? SessionManager.shared.currentUser?.avatar
-        guard let url = BearyImageURLs.avatarURL(path) else { return }
+        // 头像本地化：本人头像读本地哈希（游客亦然），未迁移才回落
+        // 篇上／账号的服务端路径。
+        guard let url = BearyAvatarLocal.ownAvatarURL(
+            serverPath: entry.authorAvatar ?? SessionManager.shared.currentUser?.avatar) else { return }
         let width = BearyShareImageMetrics.avatarDiameter * BearyShareImageMetrics.renderScale
         if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: width) {
             avatarImage = cached

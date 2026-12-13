@@ -136,6 +136,9 @@ final class BearySettingsViewController: UIViewController {
     let loginWrap = UIStackView()
     let loginHintLabel = UILabel()
     let loginButton = UIButton(type: .system)
+    /// 游客头像入口（头像本地化最小开口）：游客无昵称本地逻辑，
+    /// 只开头像，点按走同一 onEditProfile，容器按游客态呈现。
+    let guestAvatarButton = UIButton(type: .system)
     /// C2：登录态相关容器。plusWrap = [Plus 会员]；
     /// accountSecurityWrap = [隐私与安全]；accountActionWrap = [账号]；
     /// 三者未登录 / 加载失败时隐藏。generalNotifyWrap = [通用]、

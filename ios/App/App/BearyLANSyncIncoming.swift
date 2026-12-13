@@ -190,6 +190,31 @@ extension BearyLANSync {
                     self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
                 }
             }
+        case Self.opSyncProfileAssets:
+            guard let setDict = payload["profileAssets"] as? [String: Any],
+                  let set = BearyLANJSON.decode(BearyProfileAssetsSet.self, from: setDict) else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            let avatarData = (payload["avatarDataBase64"] as? String)
+                .flatMap { Data(base64Encoded: $0) }
+            peerServer.serveSyncProfileAssets(set, avatarData: avatarData) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let merged):
+                    guard let dict = BearyLANJSON.dictionary(from: merged.set) else {
+                        self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                        return
+                    }
+                    var replyPayload: [String: Any] = ["profileAssets": dict]
+                    if let data = merged.avatarData {
+                        replyPayload["avatarDataBase64"] = data.base64EncodedString()
+                    }
+                    self.reply(to: message, payload: replyPayload, errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
         case Self.opMediaInit:
             guard let mediaStore,
                   let replyPayload = mediaStore.handleInit(payload: payload) else {

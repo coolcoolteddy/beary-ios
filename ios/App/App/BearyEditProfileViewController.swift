@@ -57,8 +57,13 @@ class BearyEditProfileViewController: UIViewController {
         return nil
     }
 
-    var pendingAvatarDataURL: String?
+    /// 待存头像字节（方裁压缩后的 JPEG）：保存时落本地持久目录＋
+    /// 哈希记录，不再 PUT avatar dataURL（头像本地化切片 1）。
+    var pendingAvatarData: Data?
     var avatarChanged = false
+    /// 游客模式：只开头像入口（昵称／用户名／签名无游客本地逻辑，
+    /// 表单整组隐藏，保存只落本地头像）。容器按登录态置位。
+    var isGuestProfile = false
     var isSaving = false
     /// 第八轮审计 06：裁剪确认后的压缩在后台跑，期间的并发守门。
     /// 压缩是异步的，确认回调返回后、压缩完成前存在窗口：保存点按会读到
@@ -82,7 +87,7 @@ class BearyEditProfileViewController: UIViewController {
         let handle: String
         let handleChanged: Bool
         let nameChanged: Bool
-        let avatarDataURL: String?
+        let avatarData: Data?
         let avatarChanged: Bool
         let signatureValue: String
         let signatureChanged: Bool
@@ -96,7 +101,6 @@ class BearyEditProfileViewController: UIViewController {
     struct OptimisticProfileBackup {
         let displayName: String
         let handle: String
-        let avatar: String?
     }
     var optimisticBackup: OptimisticProfileBackup?
     /// 乐观保存已调 onSaved（页已关）：失败走 toast，不再弹 alert（无处贴）。
@@ -379,7 +383,12 @@ class BearyEditProfileViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(editKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         nameField.text = initialDisplayName
         handleField.text = initialHandle
-        if let avatarPath = initialAvatarUrl, !avatarPath.isEmpty {
+        // 头像初值读本地记录优先（游客 -1 桶亦然）；本地无字节时
+        // 回落服务端路径（未迁移的存量头像）。
+        if let localAvatarData = BearyProfileAssetsStore.avatarData(accountId: BearyAvatarLocal.accountId),
+           let localAvatarImage = UIImage(data: localAvatarData) {
+            avatarImageView.image = localAvatarImage
+        } else if let avatarPath = initialAvatarUrl, !avatarPath.isEmpty {
             if avatarPath.hasPrefix("data:"),
                let commaIndex = avatarPath.firstIndex(of: ","),
                let avatarData = Data(base64Encoded: String(avatarPath[avatarPath.index(after: commaIndex)...])),
@@ -400,7 +409,9 @@ class BearyEditProfileViewController: UIViewController {
             signatureField.text = signature
             signatureLoaded = true
         }
-        if fetchedUserId != nil {
+        if isGuestProfile {
+            // 游客只设头像：不拉签名／me，不恢复在途文字改动。
+        } else if fetchedUserId != nil {
             // 已确认的 ID：签名缺失时立即按已知 ID 补查。
             if initialSignature == nil {
                 fetchInitialSignature()
@@ -413,10 +424,12 @@ class BearyEditProfileViewController: UIViewController {
         }
         // 在途改资料恢复（数据同步审阅 #7）：上次保存未落定即被杀时，
         // 基线未变就把未同步的文字填回并提示；基线已变则丢弃记录。
-        restorePendingProfileEditIfNeeded()
-        // 上次保存失败复现（数据同步审阅 #10）：值仍对得上即在字段旁
-        // 内联复现原因；值已变则丢弃记录。
-        restoreLastSaveFailureHint()
+        if !isGuestProfile {
+            restorePendingProfileEditIfNeeded()
+            // 上次保存失败复现（数据同步审阅 #10）：值仍对得上即在字段旁
+            // 内联复现原因；值已变则丢弃记录。
+            restoreLastSaveFailureHint()
+        }
     }
 
     /// 本页的账号 id（入口已确认的优先，否则本地会话）。

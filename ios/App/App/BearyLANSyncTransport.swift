@@ -187,6 +187,41 @@ extension BearyLANSync {
         }
     }
 
+    func syncProfileAssets(_ local: BearyProfileAssetsSet, completion: @escaping (Result<BearyProfileAssetsSet, APIError>) -> Void) {
+        guard let dict = BearyLANJSON.dictionary(from: local) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncProfileAssets local set does not encode")))))
+            return
+        }
+        var payload: [String: Any] = ["profileAssets": dict]
+        // 头像字节内联补齐（256px JPEG，百 KB 级）：本机有字节就带上，
+        // 对端验哈希落持久目录；记录本身只存哈希，字节进 SHA-256
+        // 媒体库。表情／评论图的字节补齐留切片 2／3 的媒体会话路。
+        if let hash = local.avatar.hash,
+           let data = BearyProfileAssetsStore.assetData(forHash: hash) {
+            payload["avatarDataBase64"] = data.base64EncodedString()
+        }
+        sendRequest(op: Self.opSyncProfileAssets, payload: payload) { result in
+            switch result {
+            case .success(let reply):
+                guard let replyPayload = reply.payload,
+                      let setDict = replyPayload["profileAssets"] as? [String: Any],
+                      let remote = BearyLANJSON.decode(BearyProfileAssetsSet.self, from: setDict) else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncProfileAssets reply does not decode")))))
+                    return
+                }
+                // 对端回带的头像字节先验哈希落盘，再把记录集交腿合并。
+                if let base64 = replyPayload["avatarDataBase64"] as? String,
+                   let data = Data(base64Encoded: base64),
+                   let hash = remote.avatar.hash {
+                    _ = BearyProfileAssetsStore.storeAssetData(data, expectedHash: hash)
+                }
+                completion(.success(remote))
+            case .failure(let error):
+                completion(.failure(error))
+            }
+        }
+    }
+
     @discardableResult
     func uploadImage(
         dataUrl: String, width: Int, height: Int, thumbDataUrl: String?,

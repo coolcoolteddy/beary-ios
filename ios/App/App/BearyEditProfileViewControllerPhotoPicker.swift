@@ -72,8 +72,8 @@ extension BearyEditProfileViewController: PHPickerViewControllerDelegate {
             // 忽略回调，待存标记与预览都不动（与 presentCropEditor 的丢弃同口径）。
             guard !strongSelf.isSaving else { return }
             // 第八轮审计 06：压缩放后台，主线程只更新按钮与最终预览。
-            // dataURLForAvatar 在主线程连续做缩放、JPEG 编码、
-            // Base64，确认点按后界面会卡一下。
+            // jpegDataForAvatar 在主线程连续做缩放、JPEG 编码，
+            // 确认点按后界面会卡一下。
             // 压缩本身只碰像素数据（normalize/resize 各自新建
             // UIGraphicsImageRenderer，裁剪页的 cropWithGeometry 已是同款后台
             // 口径），可以离主线程；待存标记与预览仍在主线程落结果。
@@ -83,7 +83,7 @@ extension BearyEditProfileViewController: PHPickerViewControllerDelegate {
             strongSelf.updateSaveButtonState()
             strongSelf.imageCompressQueue.async { [weak strongSelf] in
                 guard let strongSelf = strongSelf else { return }
-                let dataURL = strongSelf.dataURLForAvatar(image: cropped)
+                let jpegData = strongSelf.jpegDataForAvatar(image: cropped)
                 DispatchQueue.main.async { [weak strongSelf] in
                     guard let strongSelf = strongSelf else { return }
                     // 只让最后一次确认的压缩结果落地；已过期的压缩直接丢弃，
@@ -94,11 +94,11 @@ extension BearyEditProfileViewController: PHPickerViewControllerDelegate {
                     // 保存冻结期：压缩完成时已在保存中，按冻结口径丢弃
                     // （与 presentCropEditor 的丢弃同口径），不改待存标记、不换预览。
                     guard !strongSelf.isSaving else { return }
-                    guard let dataURL = dataURL else {
+                    guard let jpegData = jpegData else {
                         strongSelf.presentSimpleAlert(message: "头像太大了，换一张小一点的吧")
                         return
                     }
-                    strongSelf.pendingAvatarDataURL = dataURL
+                    strongSelf.pendingAvatarData = jpegData
                     strongSelf.avatarChanged = true
                     strongSelf.avatarImageView.image = cropped
                 }
