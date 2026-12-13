@@ -54,6 +54,7 @@ extension BearyDiaryMapViewController {
             locatedAnnotations.removeAll()
             unlocatedGroups = []
             transientFailedGroups = []
+            pendingGeocodeGroupIds = []
             // 审计第三轮 #6：变空时重置初始定位状态——下次由空恢复到非空时
             // addLocatedAnnotations 再自动定位一次；非空刷新不碰它，视角不动。
             didInitialGeocode = false
@@ -102,6 +103,7 @@ extension BearyDiaryMapViewController {
                 pendingGroups.append(group)
             }
         }
+        pendingGeocodeGroupIds = Set(pendingGroups.map { $0.id })
         addLocatedAnnotations(cachedLocated)
         tableView.reloadData()
         restoreMapReturnContextIfNeeded()

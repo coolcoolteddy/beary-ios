@@ -135,6 +135,8 @@ extension BearyDiaryMapViewController {
         config.text = groupDisplayNames[group.id] ?? group.key
         if transientFailedGroups.contains(where: { $0.id == group.id }) {
             config.secondaryText = String(format: NSLocalizedString("map.group_row.locate_failed_format", comment: ""), group.count)
+        } else if pendingGeocodeGroupIds.contains(group.id) {
+            config.secondaryText = String(format: NSLocalizedString("map.group_row.locating_format", comment: ""), group.count)
         } else if unlocatedGroups.contains(where: { $0.id == group.id }) {
             config.secondaryText = String(format: NSLocalizedString("map.group_row.unlocated_format", comment: ""), group.count)
         } else {

@@ -95,6 +95,10 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     /// 地理编码暂时失败（网络问题）的组：与“全部候选无匹配”分开记，
     /// 不进“未能在地图上定位”，点按可重试；重算时随未定位列表一并清掉。
     var transientFailedGroups: [BearyLocationMapGroup] = []
+    /// 正在文本地理编码的组 ID（2026-12-13 地图只显一钉修）：编码链
+    /// 未走完时行内标「定位中」，不让无坐标的组静默消失；编出／编不出
+    /// 即摘除，改由标记或未定位注记承接。
+    var pendingGeocodeGroupIds: Set<String> = []
     var selectedGroup: BearyLocationMapGroup?
     /// r17-m3：从详情回到原处的专用记忆——进入详情的地点组 id、列表
     /// 偏移、该组篇 id 快照。只读返回时恢复选中组与列表位置；组内篇变了
@@ -237,13 +241,26 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         // 地图上重开列表的入口：sheet 收起后才显的胶囊钮（全圆角药丸、
         // surface2 底、墨字），点按弹出列表 sheet；sheet 在时隐藏。
         listEntryButton.translatesAutoresizingMaskIntoConstraints = false
-        listEntryButton.setTitle(NSLocalizedString("map.list", comment: ""), for: .normal)
-        listEntryButton.setTitleColor(BearyColors.ink, for: .normal)
-        listEntryButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
-        listEntryButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        listEntryButton.backgroundColor = BearyColors.surface2
-        listEntryButton.layer.cornerRadius = 999
-        listEntryButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.xl, bottom: 0, right: BearySpace.xl)
+        // 2026-12-13 Li 真机：.system 型按钮只设 backgroundColor 时
+        // 胶囊底不渲染、只剩白字浮在地图上。改走 UIButton.Configuration
+        // 明写实色底＋全圆角，底衬必出；阴影把胶囊从瓦片上托起来，
+        // 深浅色都认得出是按钮。命中高 44 不变（下方约束）。
+        var listEntryConfig = UIButton.Configuration.plain()
+        listEntryConfig.title = NSLocalizedString("map.list", comment: "")
+        listEntryConfig.baseForegroundColor = BearyColors.ink
+        listEntryConfig.background.backgroundColor = BearyColors.surface2
+        listEntryConfig.background.cornerRadius = 999
+        listEntryConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: BearySpace.xl, bottom: 0, trailing: BearySpace.xl)
+        listEntryConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = BearyDynamicType.buttonSmallFont()
+            return attributes
+        }
+        listEntryButton.configuration = listEntryConfig
+        listEntryButton.layer.shadowColor = UIColor.black.cgColor
+        listEntryButton.layer.shadowOpacity = 0.25
+        listEntryButton.layer.shadowRadius = BearySpace.sm
+        listEntryButton.layer.shadowOffset = CGSize(width: 0, height: 2)
         listEntryButton.accessibilityLabel = NSLocalizedString("map.list", comment: "")
         listEntryButton.addTarget(self, action: #selector(didTapListEntry), for: .touchUpInside)
         listEntryButton.bearyAddPressFeedback()

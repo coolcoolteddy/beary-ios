@@ -56,9 +56,21 @@ extension BearyDiaryMapViewController {
             return
         }
         let geocoder = CLGeocoder()
+        // 2026-12-13 地图只显一钉修：编码请求无超时时一条链可无限
+        // 挂起，后面整组都不上图、行内也无注记。8 秒未回即取消，
+        // 按编不到处理继续走链（校验退回存量文本，不丢组）。
+        var settled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self = self, !settled, generation == self.geocodeGeneration else { return }
+            settled = true
+            geocoder.cancelGeocode()
+            self.districtLocaleNamesCache[district] = []
+            completion([])
+        }
         geocoder.geocodeAddressString(district) { [weak self] placemarks, _ in
             DispatchQueue.main.async {
-                guard let self = self, generation == self.geocodeGeneration else { return }
+                guard let self = self, !settled, generation == self.geocodeGeneration else { return }
+                settled = true
                 var names = Set<String>()
                 if let placemark = placemarks?.first {
                     for field in [placemark.name, placemark.subLocality, placemark.subAdministrativeArea, placemark.locality] {
@@ -189,25 +201,42 @@ extension BearyDiaryMapViewController {
     ) {
         guard generation == geocodeGeneration else { return }
         guard candidateIndex < candidates.count else {
-            var nextUnlocated = unlocated
-            nextUnlocated.append(group)
-            // 编不出也即时进“未能在地图上定位”，不等整批编完。
-            unlocatedGroups = nextUnlocated
-            tableView.reloadData()
-            refreshListSheetSizing()
-            geocodePendingGroups(pending: pending, index: pendingIndex + 1, located: located, unlocated: nextUnlocated, generation: generation)
+            // 2026-12-13 地图只显一钉修：CLGeocoder 对店名／小区名
+            // 这类 POI 文本常编不出或区级校验全拒，组就静默不上图。
+            // 候选穷尽后改走 MKLocalSearch（POI 搜索）兜底一轮，
+            // 区级校验同口径；仍编不出才进未定位注记。
+            localSearchFallback(
+                group: group, pending: pending, pendingIndex: pendingIndex,
+                candidates: candidates, located: located, unlocated: unlocated,
+                districtLocaleNames: districtLocaleNames, generation: generation)
             return
         }
         let geocoder = CLGeocoder()
         activeGeocoder = geocoder
+        var settled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self = self, !settled, generation == self.geocodeGeneration else { return }
+            settled = true
+            geocoder.cancelGeocode()
+            if self.activeGeocoder === geocoder { self.activeGeocoder = nil }
+            // 超时按暂时失败记（可点按重试），链继续走下一组，
+            // 链尾照常整体调整视野，不再停在默认亚洲视野。
+            self.pendingGeocodeGroupIds.remove(group.id)
+            self.transientFailedGroups.append(group)
+            self.tableView.reloadData()
+            self.refreshListSheetSizing()
+            self.geocodePendingGroups(pending: pending, index: pendingIndex + 1, located: located, unlocated: unlocated, generation: generation)
+        }
         geocoder.geocodeAddressString(candidates[candidateIndex]) { [weak self] placemarks, error in
             DispatchQueue.main.async {
-                guard let self = self, generation == self.geocodeGeneration else { return }
+                guard let self = self, !settled, generation == self.geocodeGeneration else { return }
+                settled = true
                 if self.activeGeocoder === geocoder { self.activeGeocoder = nil }
                 if self.isTransientGeocodeError(error) {
                     // 暂时失败（网络问题）：不再试下一候选（同网络下同样失败），
                     // 也不进“未能在地图上定位”；单独成组、点按可重试。
                     // 只有全部候选都无匹配时，才在候选穷尽分支进未定位列表。
+                    self.pendingGeocodeGroupIds.remove(group.id)
                     self.transientFailedGroups.append(group)
                     self.tableView.reloadData()
                     self.refreshListSheetSizing()
@@ -215,6 +244,7 @@ extension BearyDiaryMapViewController {
                     return
                 }
                 if let coordinate = self.firstMatchingCoordinate(for: group, in: placemarks, districtLocaleNames: districtLocaleNames) {
+                    self.pendingGeocodeGroupIds.remove(group.id)
                     self.geocodeCache[self.geocodeCacheKey(for: group)] = coordinate
                     var nextLocated = located
                     nextLocated.append((group, coordinate))
@@ -230,6 +260,65 @@ extension BearyDiaryMapViewController {
                         candidates: candidates, candidateIndex: candidateIndex + 1,
                         located: located, unlocated: unlocated, districtLocaleNames: districtLocaleNames, generation: generation)
                 }
+            }
+        }
+    }
+
+    /// MKLocalSearch 兜底（2026-12-13 地图只显一钉修）：CLGeocoder
+    /// 候选穷尽后，用首选查询词（区级＋名）搜 POI／地址；回包仍过
+    /// 区级精确校验，不凭同名异地落钉。8 秒超时取消；编出即补标记
+    /// 续链，编不出进未定位注记续链——任何一头都不静默消失。
+    func localSearchFallback(
+        group: BearyLocationMapGroup, pending: [BearyLocationMapGroup], pendingIndex: Int,
+        candidates: [String],
+        located: [(group: BearyLocationMapGroup, coordinate: CLLocationCoordinate2D)],
+        unlocated: [BearyLocationMapGroup],
+        districtLocaleNames: Set<String>,
+        generation: Int
+    ) {
+        let finishUnlocated = { [weak self] in
+            guard let self = self, generation == self.geocodeGeneration else { return }
+            var nextUnlocated = unlocated
+            nextUnlocated.append(group)
+            self.pendingGeocodeGroupIds.remove(group.id)
+            self.unlocatedGroups = nextUnlocated
+            self.tableView.reloadData()
+            self.refreshListSheetSizing()
+            self.geocodePendingGroups(pending: pending, index: pendingIndex + 1, located: located, unlocated: nextUnlocated, generation: generation)
+        }
+        guard let query = candidates.first, !query.isEmpty else {
+            finishUnlocated()
+            return
+        }
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        request.resultTypes = [.address, .pointOfInterest]
+        let search = MKLocalSearch(request: request)
+        var settled = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            guard !settled else { return }
+            settled = true
+            search.cancel()
+            finishUnlocated()
+        }
+        search.start { [weak self] response, _ in
+            DispatchQueue.main.async {
+                guard let self = self, !settled, generation == self.geocodeGeneration else { return }
+                settled = true
+                let placemarks = response?.mapItems.map { $0.placemark }
+                guard let coordinate = self.firstMatchingCoordinate(for: group, in: placemarks, districtLocaleNames: districtLocaleNames) else {
+                    finishUnlocated()
+                    return
+                }
+                self.pendingGeocodeGroupIds.remove(group.id)
+                self.geocodeCache[self.geocodeCacheKey(for: group)] = coordinate
+                var nextLocated = located
+                nextLocated.append((group, coordinate))
+                self.addLocatedAnnotations([(group, coordinate)])
+                self.unlocatedGroups = unlocated
+                self.tableView.reloadData()
+                self.refreshListSheetSizing()
+                self.geocodePendingGroups(pending: pending, index: pendingIndex + 1, located: nextLocated, unlocated: unlocated, generation: generation)
             }
         }
     }
