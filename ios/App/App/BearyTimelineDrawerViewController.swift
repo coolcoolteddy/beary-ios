@@ -86,8 +86,17 @@ final class BearyTimelineDrawerViewController: UIViewController {
     /// 标签单选（宿主接线：关抽屉回时间线筛选；nil 为全部／取消筛选）。
     var onSelectTagFilter: ((String?) -> Void)?
 
+    /// 切换当前日记本（宿主接线：同步时间线标签范围并重置已选标签；
+    /// nil 为全部范围。标签附属当前本，2026-12-13 Li 定）。
+    var onSwitchBook: ((String?) -> Void)?
+
     /// 当前选中的筛选标签（宿主打开抽屉前同步进来，点选时本文件更新）。
     var selectedTagFilter: String?
+
+    /// 当前日记本 id（标签列表／篇数／筛选只算本内日记；nil 为全部范围，
+    /// 含未归本日记——未归本不自动进默认本，与现行未分类口径一致）。
+    /// 宿主打开抽屉前同步进来，点本时本文件更新。
+    var currentBookId: String?
 
     /// 已归档行点按（宿主接线：打开已归档列表；与 onOpenTrash 同口径，
     /// 本文件只定义回调，不做页面跳转）。
@@ -266,18 +275,32 @@ final class BearyTimelineDrawerViewController: UIViewController {
             workName: NSLocalizedString("books.default.work", comment: ""))
         let state = BearyDiaryBookStore.loadState(accountId: accountId)
         books = state.books
+        // 当前本已被删（本机删或同步删）：范围重置回全部、已选标签一并重置，
+        // 不留指向不存在本的标签范围。
+        if let currentBookId = currentBookId, !books.contains(where: { $0.id == currentBookId }) {
+            self.currentBookId = nil
+            selectedTagFilter = nil
+            onSwitchBook?(nil)
+        }
         let entries = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
         var countsByBookId: [String: Int] = [:]
         for entry in entries {
             guard let entryId = entry.id, let bookId = state.assignments[entryId] else { continue }
             countsByBookId[bookId, default: 0] += 1
         }
+        // 标签附属当前本：全部行篇数只算当前本内（全部范围为全量）。
+        let scopedCount: Int
+        if let currentBookId = currentBookId {
+            scopedCount = countsByBookId[currentBookId] ?? 0
+        } else {
+            scopedCount = entries.count
+        }
         for arranged in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
-        contentStack.addArrangedSubview(makeBooksSection(countsByBookId: countsByBookId))
-        contentStack.addArrangedSubview(makeTagsSection(totalCount: entries.count))
+        contentStack.addArrangedSubview(makeBooksSection(countsByBookId: countsByBookId, totalCount: entries.count))
+        contentStack.addArrangedSubview(makeTagsSection(totalCount: scopedCount))
         contentStack.addArrangedSubview(makeGroupCard())
     }
 
@@ -303,7 +326,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     // MARK: - 日记本横排
 
-    private func makeBooksSection(countsByBookId: [String: Int]) -> UIView {
+    private func makeBooksSection(countsByBookId: [String: Int], totalCount: Int) -> UIView {
         let section = UIStackView()
         section.axis = .vertical
         section.spacing = BearySpace.md
@@ -324,6 +347,7 @@ final class BearyTimelineDrawerViewController: UIViewController {
             row.trailingAnchor.constraint(equalTo: booksScroll.contentLayoutGuide.trailingAnchor, constant: -BearyTimelineDrawerMetrics.sideMargin),
             booksScroll.heightAnchor.constraint(equalTo: row.heightAnchor),
         ])
+        row.addArrangedSubview(makeAllBooksCell(count: totalCount))
         for book in books {
             row.addArrangedSubview(makeBookCell(book: book, count: countsByBookId[book.id] ?? 0))
         }
@@ -383,7 +407,10 @@ final class BearyTimelineDrawerViewController: UIViewController {
             spineLine.leadingAnchor.constraint(equalTo: spine.trailingAnchor),
             spineLine.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.bookSpineLineWidth),
         ])
-        let nameLabel = makeCellLabel(text: book.name, font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
+        let isCurrent = currentBookId == book.id
+        if isCurrent { button.accessibilityTraits.insert(.selected) }
+        let nameLabel = makeCellLabel(text: book.name, font: BearyDynamicType.secondaryFont(),
+                                      color: isCurrent ? BearyColors.orange : BearyColors.ink)
         let countLabel = makeCellLabel(
             text: String(format: NSLocalizedString("books.count", comment: ""), count),
             font: BearyDynamicType.captionFont(), color: BearyColors.gray)
@@ -407,6 +434,70 @@ final class BearyTimelineDrawerViewController: UIViewController {
         button.addTarget(self, action: #selector(bookCellTapped(_:)), for: .touchUpInside)
         button.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(bookCellLongPressed(_:))))
         return button
+    }
+
+    /// 「全部」格：标签范围回全部（全量含未归本）；点按同点本——切范围、
+    /// 重置已选标签，再进全部日记页。
+    private func makeAllBooksCell(count: Int) -> BearyHit44Button {
+        let button = BearyHit44Button(type: .custom)
+        button.bearyAddPressFeedback()
+        let title = NSLocalizedString("books.all", comment: "")
+        button.accessibilityLabel = title + "，" + String(format: NSLocalizedString("books.count", comment: ""), count)
+        button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
+        let isCurrent = currentBookId == nil
+        if isCurrent { button.accessibilityTraits.insert(.selected) }
+        let cover = UIView()
+        cover.backgroundColor = BearyColors.surface1
+        cover.layer.cornerRadius = BearyCorners.single
+        cover.clipsToBounds = true
+        cover.translatesAutoresizingMaskIntoConstraints = false
+        let icon = UIImageView(image: BearyIconImages.image(named: "icon_diary", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
+        icon.tintColor = isCurrent ? BearyColors.orange : BearyColors.iconPrimary
+        icon.isAccessibilityElement = false
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        cover.addSubview(icon)
+        let nameLabel = makeCellLabel(text: title, font: BearyDynamicType.secondaryFont(),
+                                      color: isCurrent ? BearyColors.orange : BearyColors.ink)
+        let countLabel = makeCellLabel(
+            text: String(format: NSLocalizedString("books.count", comment: ""), count),
+            font: BearyDynamicType.captionFont(), color: BearyColors.gray)
+        button.addSubview(cover)
+        button.addSubview(nameLabel)
+        button.addSubview(countLabel)
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.bookCellWidth),
+            cover.topAnchor.constraint(equalTo: button.topAnchor),
+            cover.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            cover.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            cover.heightAnchor.constraint(equalTo: cover.widthAnchor, multiplier: BearyTimelineDrawerMetrics.bookCoverAspectRatio),
+            icon.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
+            icon.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
+            nameLabel.topAnchor.constraint(equalTo: cover.bottomAnchor, constant: BearySpace.sm),
+            nameLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            nameLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            countLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: BearySpace.xs),
+            countLabel.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            countLabel.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            countLabel.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+        ])
+        button.addTarget(self, action: #selector(allBooksCellTapped), for: .touchUpInside)
+        return button
+    }
+
+    @objc private func allBooksCellTapped() {
+        switchCurrentBook(to: nil)
+        onOpenBook?(.all)
+    }
+
+    /// 切换当前日记本：标签范围随之重算，已选标签重置回「全部」
+    /// （同名标签在不同本互不影响，旧本的选中不得带进新本）。
+    private func switchCurrentBook(to bookId: String?) {
+        guard currentBookId != bookId else { return }
+        currentBookId = bookId
+        selectedTagFilter = nil
+        onSwitchBook?(bookId)
     }
 
     private func makeCreateBookCell() -> BearyHit44Button {
@@ -452,7 +543,9 @@ final class BearyTimelineDrawerViewController: UIViewController {
 
     @objc private func bookCellTapped(_ sender: BearyHit44Button) {
         guard sender.tag < books.count else { return }
-        onOpenBook?(.book(books[sender.tag]))
+        let book = books[sender.tag]
+        switchCurrentBook(to: book.id)
+        onOpenBook?(.book(book))
     }
 
     @objc private func bookCellLongPressed(_ sender: UILongPressGestureRecognizer) {
@@ -523,8 +616,13 @@ final class BearyTimelineDrawerViewController: UIViewController {
         let section = UIStackView()
         section.axis = .vertical
         section.spacing = BearySpace.sm
-        section.addArrangedSubview(makeSectionHeader(NSLocalizedString("collections.tags", comment: "")))
-        let stats = BearyTagListViewController.tagStats(accountId: accountId)
+        var headerText = NSLocalizedString("collections.tags", comment: "")
+        if let currentBookId = currentBookId,
+           let bookName = books.first(where: { $0.id == currentBookId })?.name {
+            headerText += " · " + bookName
+        }
+        section.addArrangedSubview(makeSectionHeader(headerText))
+        let stats = BearyTagListViewController.tagStats(accountId: accountId, bookId: currentBookId)
         section.addArrangedSubview(makeTagRow(tag: nil, count: totalCount))
         for stat in stats {
             section.addArrangedSubview(makeTagRow(tag: stat.tag, count: stat.count))

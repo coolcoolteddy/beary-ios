@@ -13,9 +13,15 @@ private enum BearyTagListMetrics {
 final class BearyTagListViewController: UIViewController {
 
     /// 标签统计：按篇数降序、同篇数按名字升序。合集页的标签行副标题共用。
-    static func tagStats(accountId: Int) -> [(tag: String, count: Int)] {
+    /// bookId 非 nil 时只算该本内日记（标签附属当前日记本，2026-12-13
+    /// Li 定；同名标签在不同本互不影响）；nil 为全量（含未归本）。
+    static func tagStats(accountId: Int, bookId: String? = nil) -> [(tag: String, count: Int)] {
         var counts: [String: Int] = [:]
+        let assignments = bookId == nil ? [:] : BearyDiaryBookStore.loadState(accountId: accountId).assignments
         for entry in BearyDiaryBookStore.visibleLocalEntries(accountId: accountId) {
+            if let bookId = bookId {
+                guard let entryId = entry.id, assignments[entryId] == bookId else { continue }
+            }
             guard let tags = entry.tags else { continue }
             for tag in Set(tags) {
                 counts[tag, default: 0] += 1
