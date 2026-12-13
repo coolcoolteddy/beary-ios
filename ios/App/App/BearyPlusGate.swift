@@ -59,14 +59,19 @@ enum BearyPlusGate {
 
     /// 展示用真实 Plus（皇冠等）：未确认按 false 计；开发者模式覆盖仍走
     /// BearyDeveloperMode.effectivePlus，与旧口径一致。
-    /// 真实 Plus（RevenueCat 全替，2026-12-11 Li 定）：CustomerInfo 已同步
-    /// 过 → 以 RevenueCat plus 权益为准（服务端 webhook 同步的 plus_until
-    /// 只作兜底）；未同步过（冷启动首帧）→ 仍读 /me 三字段。
+    /// 真实 Plus 是两个发放来源的并集，任一为真即 Plus：
+    /// ① RevenueCat plus 权益（App 内购买，webhook 未到时先认）；
+    /// ② 服务端 /me 三字段（后台授予、限免、TF 测试权益只存在服务端，
+    ///    RevenueCat 查不到——2026-12-13 实证：后台授予的 Plus 在
+    ///    CustomerInfo 同步后被旧口径「已同步只认 RevenueCat」盖成
+    ///    非 Plus，年度回顾仍弹开通引导）。
+    /// 两边都不是才非 Plus；到期由各自的到期时间收回（plusUntil 过期、
+    /// 权益 isActive 转 false），并集不延长任何一边的有效期。
     static func isRealPlus(user: MeUser?) -> Bool {
-        if BearyRevenueCat.shared.hasSyncedEntitlement {
-            return BearyDeveloperMode.effectivePlus(BearyRevenueCat.shared.isPlusActive)
-        }
-        return BearyDeveloperMode.effectivePlus(realPlusState(user: user) ?? false)
+        let revenueCatPlus = BearyRevenueCat.shared.hasSyncedEntitlement
+            && BearyRevenueCat.shared.isPlusActive
+        let serverPlus = realPlusState(user: user) ?? false
+        return BearyDeveloperMode.effectivePlus(revenueCatPlus || serverPlus)
     }
 
     /// 功能门唯一入口：1.0 全开期（2026-12-10 Li 定）`openAllFeaturesForLaunch`

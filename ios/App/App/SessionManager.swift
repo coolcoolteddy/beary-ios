@@ -282,10 +282,12 @@ final class SessionManager {
     }
 
     /// 两页取态收口（Plus 状态判定共享入口）：走已有 refreshMe
-    ///（在途合并，不另发 /me），回包按统一门 BearyPlusGate 真实 Plus 口径派生
-    /// isPlus（plus／plusFree／plusUntil 三字段，Li 2026-11-30 定版）；值翻转时
-    /// 广播 bearyPlusStatusChanged（userInfo["isPlus"] 为新值）。
-    /// - effectivePlus 为 nil = 本次未取到（失败／取消／已登录但三字段未确认），
+    ///（在途合并，不另发 /me），回包按统一门 BearyPlusGate 并集口径派生
+    /// isPlus（RevenueCat 权益或服务端 plus／plusFree／plusUntil 三字段，
+    /// 任一为真即 Plus）；值翻转时广播 bearyPlusStatusChanged
+    /// （userInfo["isPlus"] 为新值）。
+    /// - effectivePlus 为 nil = 本次未取到（失败／取消／已登录但三字段未确认
+    ///   且 RevenueCat 也无权益），
     ///   调用方按各自守卫处理：景深页保留旧值（fail-open），编辑资料页按旧口径
     ///   记 meFetchFailed。
     /// - user 原样透传：编辑资料页取 id；未登录（user 为 nil）时按非 Plus 计
@@ -304,10 +306,14 @@ final class SessionManager {
                     completion(false, nil)
                     return
                 }
-                guard let plus = BearyPlusGate.realPlusState(user: user) else {
+                // 三字段未确认且 RevenueCat 无权益才算未取到；任一来源
+                // 已确认 Plus 时直接回统一门并集结果，不等另一边。
+                if BearyPlusGate.realPlusState(user: user) == nil
+                    && !BearyPlusGate.isRealPlus(user: user) {
                     completion(nil, user)
                     return
                 }
+                let plus = BearyPlusGate.isRealPlus(user: user)
                 if plus != previous {
                     NotificationCenter.default.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": plus])
                 }
