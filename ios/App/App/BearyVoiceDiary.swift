@@ -584,7 +584,9 @@ final class BearyVoiceRecordingView: UIView {
 /// 视觉按 Beary 的干净版来：黑圆钮用墨色填（浅黑／深近白）、字形用底色
 /// （浅白／深近黑），两档都对比正确；行底 surface2、墨色字、系统字体。
 final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
-    private let playButton = UIButton(type: .system)
+    // .custom：.system 钮在 iOS 26 会走系统 configuration 自绘，
+    // backgroundColor/layer 圆角被盖掉，黑圆与图标一起消失（2026-12-13 真机）。
+    private let playButton = UIButton(type: .custom)
     private let nameLabel = UILabel()
     private let progressView = UIProgressView(progressViewStyle: .default)
     private let currentLabel = UILabel()
@@ -602,8 +604,10 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         backgroundColor = BearyColors.surface2
         playButton.translatesAutoresizingMaskIntoConstraints = false
         playButton.backgroundColor = BearyColors.ink
-        playButton.layer.cornerRadius = 999
+        playButton.layer.cornerRadius = 999 // 全圆放行值，44 钮上与半高 22 视觉全等
         playButton.clipsToBounds = true
+        playButton.adjustsImageWhenHighlighted = false
+        playButton.adjustsImageWhenDisabled = false
         playButton.tintColor = BearyColors.bg
         playButton.setImage(UIImage(named: "icon_play"), for: .normal)
         playButton.accessibilityLabel = NSLocalizedString("composer.voice.play", comment: "")
@@ -629,10 +633,20 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         durationLabel.adjustsFontForContentSizeCategory = true
         durationLabel.textColor = BearyColors.gray
         durationLabel.text = BearyVoiceStore.formattedRecordingTime(0)
-        let timeStack = UIStackView(arrangedSubviews: [currentLabel, UIView(), durationLabel])
+        // 两时间不贴：spacer 是唯一弹性项（低 hugging 吃余宽），
+        // 两 label required 抗压/抗拉，窄宽时先塌 spacer、再保间距。
+        let timeSpacer = UIView()
+        timeSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        timeSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for label in [currentLabel, durationLabel] {
+            label.setContentHuggingPriority(.required, for: .horizontal)
+            label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
+        let timeStack = UIStackView(arrangedSubviews: [currentLabel, timeSpacer, durationLabel])
         timeStack.translatesAutoresizingMaskIntoConstraints = false
         timeStack.axis = .horizontal
         timeStack.alignment = .center
+        timeStack.spacing = BearySpace.xs
         let middleStack = UIStackView(arrangedSubviews: [nameLabel, progressView, timeStack])
         middleStack.translatesAutoresizingMaskIntoConstraints = false
         middleStack.axis = .vertical

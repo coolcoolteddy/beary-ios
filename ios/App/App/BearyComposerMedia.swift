@@ -106,6 +106,7 @@ extension BearyComposerViewController {
             sizeLabel.font = BearyDynamicType.captionFont()
             sizeLabel.textColor = BearyColors.gray
             sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
+            sizeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
             let removeButton = BearyButton.smallIconButton(
                 iconName: "icon_close", pointSize: 15, tintColor: BearyColors.gray,
                 accessibilityLabel: NSLocalizedString("attachment.delete", comment: ""))
@@ -403,6 +404,14 @@ extension BearyComposerViewController {
         textStack.axis = .vertical
         textStack.spacing = BearySpace.xs
         textStack.alignment = .leading
+        // 同录音行口径：文案栈唯一弹性项，封面/转圈/重试/移除
+        // required 抗拉/抗压，不被 stack .fill 拉伸飘远。
+        textStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for view in [posterView, spinner, retryButton, removeButton] as [UIView] {
+            view.setContentHuggingPriority(.required, for: .horizontal)
+            view.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
         let item = ComposerVideoItem(
             duration: duration, width: width, height: height,
             localFile: localFile, posterFile: posterFile,
@@ -856,7 +865,14 @@ extension BearyComposerViewController {
         guard let fileURL = BearyVoiceStore.fileURL(forVoiceId: voiceId, fileExtension: fileExtension, accountId: accountId) else { return nil }
         let playerView = BearyVoicePlayerView()
         guard playerView.configure(fileURL: fileURL, name: NSLocalizedString("composer.voice.default_name", comment: "")) else { return nil }
+        // 行内宽分配：播放卡是唯一弹性项吃满余宽，移除钮 required
+        // 抗拉/抗压只占标题宽——否则 stack .fill 把余宽给移除钮、
+        // 卡被压到内部最小宽（2026-12-13 真机：卡窄、移除飘远）。
+        playerView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        playerView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let removeButton = BearyButton.smallTextButton(title: NSLocalizedString("composer.voice.remove", comment: ""))
+        removeButton.setContentHuggingPriority(.required, for: .horizontal)
+        removeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         removeButton.addTarget(self, action: #selector(didTapVoiceRemove), for: .touchUpInside)
         removeButton.bearyAddPressFeedback()
         return ComposerVoiceItem(voiceId: voiceId, duration: duration, fileExtension: fileExtension, playerView: playerView, removeButton: removeButton)
