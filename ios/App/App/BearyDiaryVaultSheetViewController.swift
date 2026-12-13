@@ -1,3 +1,4 @@
+import ImageIO
 import UIKit
 
 // ===== 暗格隐私页（2026-12-09 暗格；2026-12-13 Li 定入口挪位）=====
@@ -760,6 +761,28 @@ enum BearyHistoricalMediaMigration {
         queue.async { sweep(accountId: accountId) }
     }
 
+    /// 扫媒体缓存哈希文件：复制到保全区（已有跳过、不删原件），
+    /// 返回 hash -> [宽, 高]（读不出尺寸的跳过，如视频字节）。
+    private static func preserveAndScanMediaCache() -> [String: [Int]] {
+        let cacheDir = BearyCloudKitSync.mediaCacheDirectory()
+        let rescueDir = BearyCloudKitSync.mediaRescueDirectory()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: cacheDir.path)) ?? []
+        var dims: [String: [Int]] = [:]
+        for name in names where BearyCloudKitSync.isContentHash(name) {
+            let source = cacheDir.appendingPathComponent(name)
+            let preserved = rescueDir.appendingPathComponent(name)
+            if !FileManager.default.fileExists(atPath: preserved.path) {
+                try? FileManager.default.copyItem(at: source, to: preserved)
+            }
+            guard let imageSource = CGImageSourceCreateWithURL(source as CFURL, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int else { continue }
+            dims[name] = [width, height]
+        }
+        return dims
+    }
+
     private static func needsMigration(_ entry: Entry) -> Bool {
         if entry.isDeviceOnly { return false }
         let content = entry.content ?? ""
@@ -794,6 +817,28 @@ enum BearyHistoricalMediaMigration {
             recoverSem.signal()
         }
         _ = recoverSem.wait(timeout: .now() + 60)
+        // 孤儿字节保全＋找回（142 旧图仍全失败）：.bak 引用也已被
+        // 盖掉时只剩缓存孤儿字节与条目 imgDims。先把缓存哈希文件
+        // 复制到非 Caches 保全区（防系统回收真丢），再按尺寸全局
+        // 唯一解挂回（口径见 rescueOrphanHashMedia，撞尺寸不挂）。
+        let cacheHashDims = preserveAndScanMediaCache()
+        if !cacheHashDims.isEmpty {
+            var rescue: (reattached: Int, broken: Int, orphans: Int) = (0, 0, 0)
+            let rescueSem = DispatchSemaphore(value: 0)
+            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+                rescue = BearyEntrySyncStore.rescueOrphanHashMedia(
+                    accountId: accountId, cacheHashDims: cacheHashDims)
+                rescueSem.signal()
+            }
+            _ = rescueSem.wait(timeout: .now() + 60)
+            recoveredCount += rescue.reattached
+            // 诊断计数（仅数字）：下一包真机仍失败时凭此分流——
+            // 坏篇/孤儿/挂回各多少，决定人工认领还是字节已丢。
+            BearyLog.debug(
+                tag: "BearyHistoricalMediaMigration",
+                "orphan rescue broken=%d orphans=%d reattached=%d",
+                rescue.broken, rescue.orphans, rescue.reattached)
+        }
         // 用可读快照不用全量完整性口径：待同步篇使总数与标记对不上时
         // loadAllEntries 恒 nil，迁移会永远扫不到历史篇。
         guard let entries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId) else { return }

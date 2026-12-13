@@ -450,6 +450,13 @@ enum BearyEntrySyncStore {
         if let old = oldEntries {
             var oldById: [String: Entry] = [:]
             for entry in old { if let id = entry.id { oldById[id] = entry } }
+            // .bak 同日版（142 补漏，见下方叠加处）：只在有入盘篇
+            // 缺哈希图时才读，读不到按无 .bak 处理。
+            var backupEntryById: [String: Entry] = [:]
+            if resolved.contains(where: { !(($0.images ?? []).contains(where: { isContentHashMediaKey($0) })) }),
+               let backupEntries = loadDayFile(dayKey: dayKey, directory: backupDir(accountId: accountId)) {
+                for entry in backupEntries { if let id = entry.id { backupEntryById[id] = entry } }
+            }
             for index in resolved.indices {
                 guard let id = resolved[index].id, let old = oldById[id] else { continue }
                 // 只留本机篇整篇以本地为准：远端已有副本在删除传播完成前
@@ -480,6 +487,15 @@ enum BearyEntrySyncStore {
                 // 写盘的收口，一处守住即全覆盖（mergeDayPage 的 LWW
                 // 是第一道，这里是其余写盘路的第二道）。
                 resolved[index] = overlayingLocalHashMedia(resolved[index], local: old)
+                // 142 旧图仍全失败同类补漏：活盘旧版已被剥空/旧 key
+                // 盖回时，上面拿活盘比叠不出哈希版——.bak 里若还留着
+                // 同篇哈希版，再拿 .bak 叠一次（口径同 overlay 守卫，
+                // 真新版严格更新仍不叠）。只在入盘版仍无哈希图时读
+                // .bak 这一日，正常写盘不增读盘。
+                if !(resolved[index].images ?? []).contains(where: { isContentHashMediaKey($0) }),
+                   let backupEntry = backupEntryById[id] {
+                    resolved[index] = overlayingLocalHashMedia(resolved[index], local: backupEntry)
+                }
             }
             // 上锁是纯本地＋同步标记（服务端没有这列）：入盘版 faceLocked 为 nil
             // 即“调用方没带这个标记”，沿用旧盘同篇的值；显式 0/1 才覆盖。
@@ -804,6 +820,34 @@ enum BearyEntrySyncStore {
         }
         // 旧活盘里有、当次无的日 = 本次同步已确认为空，写空数组文件保留约定。
         let oldKeys = dayKeys(in: liveDir)
+        // 142 旧图仍全失败同类补漏：本方法直写 staging，不经 saveDay
+        // 的媒体保值（saveDay 注释称本方法走它，实则没有）——拉回的
+        // 剥空/旧 key 版整表换盘会把活盘哈希版盖掉、再轮换一次连
+        // .bak 里的哈希版一起灭失。写 staging 前逐篇拿旧活盘、再拿
+        // .bak 叠哈希媒体，口径同 overlayingLocalHashMedia。
+        var grouped = grouped
+        for dayKey in Array(grouped.keys) {
+            guard var entries = grouped[dayKey] else { continue }
+            var oldById: [String: Entry] = [:]
+            for entry in loadDayFile(dayKey: dayKey, directory: liveDir) ?? [] {
+                if let id = entry.id { oldById[id] = entry }
+            }
+            var backupById: [String: Entry] = [:]
+            for entry in loadDayFile(dayKey: dayKey, directory: backup) ?? [] {
+                if let id = entry.id { backupById[id] = entry }
+            }
+            for index in entries.indices {
+                guard let id = entries[index].id else { continue }
+                if let old = oldById[id] {
+                    entries[index] = overlayingLocalHashMedia(entries[index], local: old)
+                }
+                if !(entries[index].images ?? []).contains(where: { isContentHashMediaKey($0) }),
+                   let backupEntry = backupById[id] {
+                    entries[index] = overlayingLocalHashMedia(entries[index], local: backupEntry)
+                }
+            }
+            grouped[dayKey] = entries
+        }
         for (dayKey, entries) in grouped {
             guard saveDayToDirectory(dayKey: dayKey, entries: entries, directory: staging) else {
                 try? FileManager.default.removeItem(at: staging)
@@ -974,6 +1018,104 @@ enum BearyEntrySyncStore {
             }
         }
         return restored
+    }
+
+    /// 孤儿字节找回（142 旧图仍全失败）：活盘与 .bak 的哈希引用都
+    /// 已被剥空版盖掉时，字节还以孤儿形态躺在媒体缓存里，条目上只
+    /// 剩 imgDims（服务端剥 key 不剥 img_dims，张数与每张尺寸还在）。
+    /// 调用方扫缓存给出全部哈希文件尺寸（hash -> [宽, 高]），本方法
+    /// 扣掉活盘/.bak 仍引用的哈希，剩下的是孤儿；坏篇 = 图片组为空
+    /// 或全是旧 key、且 imgDims 非空。自动挂回只认全局唯一解：该篇
+    /// 尺寸多重集所需的每种尺寸，孤儿池里恰好只有所需张数、且没有
+    /// 其他坏篇也需要这种尺寸——同尺寸撞车一律不挂（挂错篇是隐私
+    /// 与内容错误，宁缺毋滥；对不上的留给人工认领，字节由调用方
+    /// 先保全到非 Caches 区）。挂回整组、置 localOrigin 并 bump
+    /// updatedAt，与 .bak 恢复同口径。返回 (挂回篇数, 坏篇数, 孤儿数)
+    /// 供调用方记诊断计数。同步读盘，调用方须在后台队列调，且写盘
+    /// 须与同步轮次串行（迁移扫经 runDiaryDiskWrite 调本函数）。
+    @discardableResult
+    static func rescueOrphanHashMedia(
+        accountId: Int, cacheHashDims: [String: [Int]]
+    ) -> (reattached: Int, broken: Int, orphans: Int) {
+        guard let live = accountDir(accountId: accountId) else { return (0, 0, 0) }
+        // 仍被引用的哈希（活盘 + .bak 全日）：不是孤儿。
+        var referenced: Set<String> = []
+        var liveByDay: [String: [Entry]] = [:]
+        for dayKey in dayKeys(in: live) {
+            let entries = loadDayFile(dayKey: dayKey, directory: live) ?? []
+            liveByDay[dayKey] = entries
+            for entry in entries {
+                for key in entry.images ?? [] where isContentHashMediaKey(key) { referenced.insert(key) }
+                for key in (entry.liveVideos ?? [:]).values where isContentHashMediaKey(key) { referenced.insert(key) }
+                if let key = entry.videoKey, isContentHashMediaKey(key) { referenced.insert(key) }
+                if let key = entry.videoPosterKey, isContentHashMediaKey(key) { referenced.insert(key) }
+            }
+        }
+        if let backup = backupDir(accountId: accountId) {
+            for dayKey in dayKeys(in: backup) {
+                for entry in loadDayFile(dayKey: dayKey, directory: backup) ?? [] {
+                    for key in entry.images ?? [] where isContentHashMediaKey(key) { referenced.insert(key) }
+                }
+            }
+        }
+        let orphanDims = cacheHashDims.filter { !referenced.contains($0.key) && $0.value.count == 2 }
+        // 坏篇清单：(dayKey, index, 尺寸多重集)。
+        struct Broken { let dayKey: String; let index: Int; let dims: [[Int]] }
+        var broken: [Broken] = []
+        for (dayKey, entries) in liveByDay {
+            for (index, entry) in entries.enumerated() {
+                let images = entry.images ?? []
+                guard !images.contains(where: { isContentHashMediaKey($0) }),
+                      let imgDims = entry.imgDims, !imgDims.isEmpty else { continue }
+                let dims = imgDims.values.filter { $0.count == 2 }
+                guard dims.count == imgDims.count else { continue }
+                broken.append(Broken(dayKey: dayKey, index: index, dims: dims))
+            }
+        }
+        guard !broken.isEmpty, !orphanDims.isEmpty else {
+            return (0, broken.count, orphanDims.count)
+        }
+        // 每种尺寸：孤儿张数、需要它的坏篇集合。
+        func dimKey(_ dims: [Int]) -> String { "\(dims[0])x\(dims[1])" }
+        var orphansByDim: [String: [String]] = [:]
+        for (hash, dims) in orphanDims { orphansByDim[dimKey(dims), default: []].append(hash) }
+        var needersByDim: [String: Set<Int>] = [:]
+        for (brokenIndex, item) in broken.enumerated() {
+            for dims in item.dims { needersByDim[dimKey(dims), default: []].insert(brokenIndex) }
+        }
+        var reattached = 0
+        var changedDays: Set<String> = []
+        for (brokenIndex, item) in broken.enumerated() {
+            // 全局唯一解：每种所需尺寸只有本篇需要、孤儿恰好够张数。
+            var neededByDim: [String: Int] = [:]
+            for dims in item.dims { neededByDim[dimKey(dims), default: 0] += 1 }
+            var hashes: [String] = []
+            var unique = true
+            for (key, needed) in neededByDim {
+                guard needersByDim[key] == [brokenIndex],
+                      let pool = orphansByDim[key], pool.count == needed else {
+                    unique = false
+                    break
+                }
+                hashes.append(contentsOf: pool.sorted())
+            }
+            guard unique, hashes.count == item.dims.count else { continue }
+            var entry = liveByDay[item.dayKey]![item.index]
+            entry.images = hashes
+            // imgDims 改按新哈希键重建（尺寸多重集与挂回组同源）。
+            var newDims: [String: [Int]] = [:]
+            for hash in hashes { newDims[hash] = orphanDims[hash] }
+            entry.imgDims = newDims
+            entry.localOrigin = true
+            entry.updatedAt = max(Date.nowMs, (entry.updatedAt ?? 0) + 1)
+            liveByDay[item.dayKey]![item.index] = entry
+            changedDays.insert(item.dayKey)
+            reattached += 1
+        }
+        for dayKey in changedDays {
+            _ = saveDay(accountId: accountId, dayKey: dayKey, entries: liveByDay[dayKey] ?? [])
+        }
+        return (reattached, broken.count, orphanDims.count)
     }
 
     /// 第四轮增量 01：分批持久化——把一页已分组的日记按 id 并入落盘日文件
