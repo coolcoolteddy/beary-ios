@@ -326,6 +326,8 @@ final class BearyTimelineCell: UITableViewCell {
     private let timelineLineView = UIView()
     private var timelineLineTopConstraint: NSLayoutConstraint?
     private var timelineLineBottomConstraint: NSLayoutConstraint?
+    private var cardTopConstraint: NSLayoutConstraint?
+    private var cardStackTopConstraint: NSLayoutConstraint?
     private let dotRingView = UIView()
     private let dotView = UIView()
     private var dotSizeConstraint: NSLayoutConstraint?
@@ -516,11 +518,15 @@ final class BearyTimelineCell: UITableViewCell {
             dotView.centerXAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 12),
         ])
         // 可选约束逐条激活（不可直接放进 activate 数组，类型不匹配）。
+        cardTopConstraint = cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6)
+        cardStackTopConstraint = cardStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 14)
         dotCenterYConstraint?.isActive = true
         timelineLineTopConstraint?.isActive = true
         timelineLineBottomConstraint?.isActive = true
         dotSizeConstraint?.isActive = true
         dotRingSizeConstraint?.isActive = true
+        cardTopConstraint?.isActive = true
+        cardStackTopConstraint?.isActive = true
         dotView.heightAnchor.constraint(equalTo: dotView.widthAnchor).isActive = true
         dotRingView.heightAnchor.constraint(equalTo: dotRingView.widthAnchor).isActive = true
         NSLayoutConstraint.activate([
@@ -532,7 +538,6 @@ final class BearyTimelineCell: UITableViewCell {
             // 分割线左右留白各 36pt 对称：左 36 = 内容列左缘（竖线轨道留出，
             // 绝不碰竖线与圆点），右 -36（#251 右到屏边那支不再保留）；
             // 每行底缘都留线（含同日末行——组间分隔同样靠它，见预览 §2）。
-            cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
             cardView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 36),
             cardView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             cardView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
@@ -540,7 +545,6 @@ final class BearyTimelineCell: UITableViewCell {
             dividerView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -36),
             dividerView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             dividerView.heightAnchor.constraint(equalToConstant: 0.5),
-            cardStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 14),
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
             cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -6),
@@ -693,6 +697,11 @@ final class BearyTimelineCell: UITableViewCell {
     func setTimelineLineEdges(isFirstInDay: Bool, isLastInDay: Bool) {
         timelineLineTopConstraint?.constant = 0
         timelineLineBottomConstraint?.constant = isLastInDay ? -8 : 0
+        // 2026-12-13 Li 定：蓝点上方纵向空隙收小——首篇卡顶 6→0、栈顶
+        // 14→1（连组头下边距 8→2 共收 25pt，日期到时间行 39→14）；
+        // 非首篇恢复 6/14，同日后续篇间距不动。每路径写绝对值防复用残留。
+        cardTopConstraint?.constant = isFirstInDay ? 0 : 6
+        cardStackTopConstraint?.constant = isFirstInDay ? 1 : 14
     }
 
     override func prepareForReuse() {
