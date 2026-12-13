@@ -328,6 +328,8 @@ enum BearyVideoDiary {
 
 final class BearyVideoPlayerView: UIView {
     private let posterImageView = UIImageView()
+    /// 共享转场只飞封面：对外只暴露封面图层（播放钮／角标不飞）。
+    var heroPosterImageView: UIImageView { posterImageView }
     private let playButton = UIButton(type: .system)
     private let durationBadge = UIView()
     private let durationLabel = UILabel()

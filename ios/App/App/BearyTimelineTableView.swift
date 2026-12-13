@@ -382,3 +382,17 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     // 下滑藏栏已拆除（第 11 项）：底栏分段器与 FAB 常驻，scrollViewDidScroll
     // 只做追加项二的悬浮日期头跟随，不做藏栏。
 }
+
+extension BearyTimelineViewController {
+    /// 共享转场源元素现查：只认当前可见行里同一篇的卡（滚出屏／已复用
+    /// 即空，调用方降级纯视差）。
+    func sharedElementSources(entryId: String) -> [BearySharedHeroSource] {
+        for cell in tableView.visibleCells {
+            if let timelineCell = cell as? BearyTimelineCell {
+                let sources = timelineCell.sharedElementSources(entryId: entryId)
+                if !sources.isEmpty { return sources }
+            }
+        }
+        return []
+    }
+}

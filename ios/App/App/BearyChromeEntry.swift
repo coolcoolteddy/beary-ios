@@ -251,6 +251,18 @@ extension BearyChromeViewController {
         // 过渡，不再按页开开关。
         detail.transitioningDelegate = detailEdgeDismiss
         self.detailEdgeDismiss = detailEdgeDismiss
+        // 共享转场（2026-12-13 Li 定全做）：仅时间线卡进详情才候选，
+        // 卡片元素逐个飞；其余来源纯视差。退场／拖动现查源卡元素，
+        // 滚出屏／复用逐元素自动降级。
+        if source == .timeline, let entryId = entry.id, !entryId.isEmpty {
+            detailEdgeDismiss.sharedHeroCandidates = timelineVC?.sharedElementSources(entryId: entryId) ?? []
+            detailEdgeDismiss.sharedHeroSourceProvider = { [weak self] in
+                self?.timelineVC?.sharedElementSources(entryId: entryId) ?? []
+            }
+            detailEdgeDismiss.sharedHeroTargetProvider = { [weak detail] in
+                detail?.sharedElementTargets() ?? []
+            }
+        }
         // 审计 7-6：来源列表在第一次被露出前预恢复锚点——边缘拖动开拖插底层
         // 画面时、正式退场动画起播前各恢复一次（不消费上下文）；正式的消费型
         // 恢复仍由 viewDidDisappear 的 onDismissed 走，上下文一次只消费一次。

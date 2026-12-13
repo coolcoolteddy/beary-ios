@@ -21,6 +21,222 @@ import UIKit
 // 或保存失败），视图滑回原位，不假装已离开。
 // 约束：部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
+// ===== 卡片元素→详情共享转场（2026-12-13 Li 定全做）=====
+// 卡片上有的元素（时间／天气／⋯／标题／正文／图片／引用／位置／标签／
+// 圆点）逐个飞到详情对应元素，与视差共用同一进度、同一动画块：飞层钉
+// 详情 view（本地 frame 在源位置换算坐标与目标 frame 间插值，详情 transform
+// 同步滑动，合成视觉轨迹即源→目标直线）。小元素用快照、标题正文用源／
+// 目标两份排版克隆，容器 frame 插值＋两份内容左上对齐交叉淡化，快照与
+// 文字都不横向拉伸；图片单份飞图裁剪插值。逐元素降级：任一元素源／目标
+// 不成立（滚出屏、复用、目标在折叠下方、比例不接近）只该元素随页滑入，
+// 不拖累其他元素；上锁／占位整卡不飞（源／目标提供方总闸）。置顶行详情
+// 无对应物，不硬造落点，随底页微暗。左滑返回同进度反向：拖动现算全部
+// 飞层，取消飞回，过阈值交接退场。时长 screen 档 0.38s，减动效不飞。
+
+final class BearyWeakViewBox {
+    weak var view: UIView?
+    init(_ view: UIView) { self.view = view }
+}
+
+/// 一个共享元素的源：key 配对、window 坐标 frame、要藏起的真元素、
+/// 飞层内容工厂（快照／文字克隆／图片，捕获时定格）。
+struct BearySharedHeroSource {
+    let key: String
+    let entryId: String
+    let frameInWindow: CGRect
+    let hideViews: [BearyWeakViewBox]
+    let makeFlyView: () -> UIView
+    let isStillValid: () -> Bool
+    /// 图片元素专用：详情真图未到时垫源图。
+    var image: UIImage? = nil
+}
+
+/// 一个共享元素的目标：详情坐标 frame、要藏起的真元素、目标排版飞层
+/// 工厂（与源内容交叉淡化；图片为 nil，单份飞图）。
+struct BearySharedHeroTarget {
+    let key: String
+    let frameInDetailView: CGRect
+    let hideViews: [BearyWeakViewBox]
+    var makeFlyView: (() -> UIView)? = nil
+    var primaryView: UIView? { hideViews.first?.view }
+}
+
+/// 快照飞层：按 window scale 渲染定格（Lottie／GIF 覆盖层随快照定格，
+/// 落地换回真元素续播）。
+func bearySharedSnapshot(of view: UIView) -> UIView {
+    if let snapshot = view.snapshotView(afterScreenUpdates: false) {
+        snapshot.isUserInteractionEnabled = false
+        return snapshot
+    }
+    let fallback = UIView()
+    fallback.backgroundColor = .clear
+    fallback.isUserInteractionEnabled = false
+    return fallback
+}
+
+/// 文字克隆飞层：同 attributedText／字体／颜色，0 行、左上对齐、裁剪；
+/// 段落截断模式改换行（标题源截断高由容器高度封顶表达，不复刻省略号）。
+func bearySharedLabelClone(of label: UILabel) -> UILabel {
+    let clone = UILabel()
+    clone.font = label.font
+    clone.textColor = label.textColor
+    clone.numberOfLines = 0
+    clone.lineBreakMode = .byWordWrapping
+    clone.clipsToBounds = true
+    clone.backgroundColor = .clear
+    clone.isUserInteractionEnabled = false
+    if let attributed = label.attributedText {
+        let mutable = NSMutableAttributedString(attributedString: attributed)
+        mutable.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: mutable.length)) { value, range, _ in
+            if let style = value as? NSParagraphStyle {
+                let copy = NSMutableParagraphStyle()
+                copy.setParagraphStyle(style)
+                copy.lineBreakMode = .byWordWrapping
+                mutable.addAttribute(.paragraphStyle, value: copy, range: range)
+            }
+        }
+        clone.attributedText = mutable
+    } else {
+        clone.text = label.text
+    }
+    return clone
+}
+
+/// 一组元素飞行：每元素一个容器（源内容＋目标内容交叉淡化，图片单份），
+/// progress 0＝落在详情目标、1＝回到源卡。cleanup 幂等恢复两端 alpha
+/// （源端先复核未复用）并摘飞层，任一完成／取消／降级路径都走它。
+final class BearySharedHeroFlight {
+    struct Element {
+        let source: BearySharedHeroSource
+        let target: BearySharedHeroTarget
+        let targetFrame: CGRect
+        let sourceLocalFrame: CGRect
+        let container: UIView
+        let sourceFly: UIView
+        let targetFly: UIView?
+        let sourceAlphas: [CGFloat]
+        let targetAlphas: [CGFloat]
+    }
+
+    let elements: [Element]
+    var progress: CGFloat = 0
+    /// 认领代次：取消飞回未跑完又开拖认领时 +1，旧 completion 不清理。
+    var generation = 0
+    private var cleanedUp = false
+
+    init(elements: [Element]) { self.elements = elements }
+
+    private func localFrame(_ element: Element, at progress: CGFloat) -> CGRect {
+        let t = min(max(progress, 0), 1)
+        let target = element.targetFrame
+        let source = element.sourceLocalFrame
+        return CGRect(
+            x: target.origin.x + (source.origin.x - target.origin.x) * t,
+            y: target.origin.y + (source.origin.y - target.origin.y) * t,
+            width: target.width + (source.width - target.width) * t,
+            height: target.height + (source.height - target.height) * t
+        )
+    }
+
+    /// 按同一 progress 现算全部飞层 frame 与交叉淡化（拖动 scrub 与
+    /// 动画块终态共用；动画块内调用即被 UIView 动画插值）。
+    func apply(progress: CGFloat) {
+        self.progress = progress
+        let t = min(max(progress, 0), 1)
+        // 交叉淡化只走中段：两端定格纯源／纯目标排版，落地不跳变。
+        let fade = min(max((t - 0.3) / 0.4, 0), 1)
+        for element in elements {
+            element.container.frame = localFrame(element, at: t)
+            if element.targetFly != nil {
+                element.sourceFly.alpha = fade
+                element.targetFly?.alpha = 1 - fade
+            }
+        }
+    }
+
+    /// 起飞：飞层挂详情 view 最上层、两端真元素同帧藏起（防双影）。
+    func begin(in detailView: UIView, at progress: CGFloat) {
+        for element in elements {
+            element.container.clipsToBounds = true
+            element.container.isUserInteractionEnabled = false
+            element.sourceFly.frame = CGRect(origin: .zero, size: element.sourceLocalFrame.size)
+            if let targetFly = element.targetFly {
+                targetFly.frame = CGRect(origin: .zero, size: element.targetFrame.size)
+                element.container.addSubview(targetFly)
+            }
+            element.container.addSubview(element.sourceFly)
+            detailView.addSubview(element.container)
+            for box in element.source.hideViews { box.view?.alpha = 0 }
+            for box in element.target.hideViews { box.view?.alpha = 0 }
+        }
+        apply(progress: progress)
+    }
+
+    /// 落地／取消收尾：先同帧显真元素再摘飞层（防闪），源元素仅在原卡
+    /// 仍是同一篇时恢复 alpha（已复用则不动新卡）。
+    func cleanup() {
+        guard !cleanedUp else { return }
+        cleanedUp = true
+        for element in elements {
+            for (index, box) in element.target.hideViews.enumerated() {
+                box.view?.alpha = index < element.targetAlphas.count ? element.targetAlphas[index] : 1
+            }
+            if element.source.isStillValid() {
+                for (index, box) in element.source.hideViews.enumerated() {
+                    box.view?.alpha = index < element.sourceAlphas.count ? element.sourceAlphas[index] : 1
+                }
+            }
+            element.container.removeFromSuperview()
+        }
+    }
+}
+
+/// 组装一组飞行：按 key 配对源／目标，图片查比例、其余查 frame 有效；
+/// sourceRestFrames 为源静止坐标（调用方按当下后页位移换算好）。
+func bearyMakeSharedFlight(sources: [BearySharedHeroSource], targets: [BearySharedHeroTarget], sourceRestFrames: [String: CGRect], detailOrigin: CGPoint, pageWidth: CGFloat) -> BearySharedHeroFlight? {
+    var targetByKey: [String: BearySharedHeroTarget] = [:]
+    for target in targets { targetByKey[target.key] = target }
+    var elements: [BearySharedHeroFlight.Element] = []
+    for source in sources {
+        guard source.isStillValid(), let target = targetByKey[source.key],
+              let rest = sourceRestFrames[source.key],
+              rest.width > 0, rest.height > 0,
+              target.frameInDetailView.width > 0, target.frameInDetailView.height > 0 else { continue }
+        if source.key.hasPrefix("image") {
+            guard bearySharedHeroAspectClose(source: rest, target: target.frameInDetailView) else { continue }
+            if let targetImageView = target.primaryView as? UIImageView, targetImageView.image == nil, let image = source.image {
+                targetImageView.image = image
+            }
+        }
+        let sourceLocal = CGRect(
+            x: rest.origin.x - detailOrigin.x - pageWidth,
+            y: rest.origin.y - detailOrigin.y,
+            width: rest.width,
+            height: rest.height
+        )
+        elements.append(BearySharedHeroFlight.Element(
+            source: source,
+            target: target,
+            targetFrame: target.frameInDetailView,
+            sourceLocalFrame: sourceLocal,
+            container: UIView(),
+            sourceFly: source.makeFlyView(),
+            targetFly: target.makeFlyView?(),
+            sourceAlphas: source.hideViews.map { $0.view?.alpha ?? 1 },
+            targetAlphas: target.hideViews.map { $0.view?.alpha ?? 1 }
+        ))
+    }
+    return elements.isEmpty ? nil : BearySharedHeroFlight(elements: elements)
+}
+
+/// 比例接近才飞图：源／目标宽高比相对差超一成半即该图降级。
+func bearySharedHeroAspectClose(source: CGRect, target: CGRect) -> Bool {
+    guard source.width > 0, source.height > 0, target.width > 0, target.height > 0 else { return false }
+    let sourceAspect = source.width / source.height
+    let targetAspect = target.width / target.height
+    return abs(sourceAspect - targetAspect) / targetAspect <= 0.15
+}
+
 /// 日记本封面共享转场载荷（原型，2026-12-13 Li 定全做）：抽屉点本时
 /// 冻结横排/纵滚后截下的封面快照＋源帧（window 坐标），进场动画器在
 /// 同一 animate 块里把它飞到本内页封面位，与视差同 duration 同曲线
@@ -37,10 +253,6 @@ struct BearyBookCoverFlight {
 }
 
 final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningDelegate {
-
-    /// 待消费的封面飞入载荷（present 前由 presentFullscreenNav 注入；
-    /// 无封面/全部格/减动效时为 nil，走纯视差）。
-    var pendingCoverFlight: BearyBookCoverFlight?
 
     private weak var presentedVC: UIViewController?
     private var interaction: UIPercentDrivenInteractiveTransition?
@@ -100,6 +312,18 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     /// 先拦截，视图才不会在确认前就滑走。
     var shouldAllowInteractiveDismiss: (() -> Bool)?
 
+    /// 共享转场候选源（仅时间线卡进详情时由容器填；空即纯视差）。
+    var sharedHeroCandidates: [BearySharedHeroSource] = []
+    /// 退场／拖动开始时现查源卡元素（原卡滚出屏／复用即空，降级纯视差）。
+    var sharedHeroSourceProvider: (() -> [BearySharedHeroSource])?
+    /// 现查详情目标元素（详情不在顶部／占位／上锁即空，降级纯视差）。
+    var sharedHeroTargetProvider: (() -> [BearySharedHeroTarget])?
+    /// 边缘拖动中已起飞的飞行（松手过阈值时交接给退场动画接管）。
+    private var activeFlight: BearySharedHeroFlight?
+    /// 待消费的封面飞入载荷（present 前由 presentFullscreenNav 注入；
+    /// 无封面/全部格/减动效时为 nil，走纯视差）。
+    var pendingCoverFlight: BearyBookCoverFlight?
+
     /// 把边缘手势挂到已呈现容器的 view 上（详情是 nav 容器的 view，编辑器是自身 view）。
     /// 必须在 present 之前调用，且调用方要一直强持有本对象。
     func attach(to presented: UIViewController) {
@@ -112,9 +336,9 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
     // MARK: - UIViewControllerTransitioningDelegate
 
     func animationController(forPresented presented: UIViewController, presenting: UIViewController, source: UIViewController) -> UIViewControllerAnimatedTransitioning? {
-        let flight = pendingCoverFlight
+        let coverFlight = pendingCoverFlight
         pendingCoverFlight = nil
-        return BearyParallaxAnimator(isPresenting: true, coverFlight: flight)
+        return BearyParallaxAnimator(isPresenting: true, heroCandidates: sharedHeroCandidates, heroTargetProvider: sharedHeroTargetProvider, coverFlight: coverFlight)
     }
 
     func animationController(forDismissed dismissed: UIViewController) -> UIViewControllerAnimatedTransitioning? {
@@ -125,7 +349,11 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
             underlyingViewPrepared = false
             preparedUnderlyingView = nil
         }
-        return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal)
+        // 拖动中已起飞：飞行交接给退场动画从当前 frame／progress 接管，
+        // 不重建飞图、不跳变；非手势退场由动画器现查源卡与目标再决定飞不飞。
+        let flight = activeFlight
+        activeFlight = nil
+        return BearyParallaxAnimator(isPresenting: false, onDismissWillStart: onSourceViewWillReveal, heroSourceProvider: sharedHeroSourceProvider, heroTargetProvider: sharedHeroTargetProvider, handedFlight: flight)
     }
 
     func interactionControllerForDismissal(using animator: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? {
@@ -247,6 +475,9 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
             // R14 P2-13：拖动开始即准备好返回目标的底层画面，不等正式退场。
             // .changed 直接按手指位移改视图 transform，松手过阈值再走正常 dismiss。
             prepareUnderlyingView(for: presented)
+            // 共享转场：底层画面与锚点恢复就绪后再现查源卡／详情首图，
+            // 条件全满足才起飞（完成模式／被拒不飞，降级纯视差）。
+            beginSharedFlightIfEligible(presented: presented, width: width)
         case .changed:
             // 被拒的手势不跟手：.began 里 return 并不会停掉 recognizer，手指
             // 继续滑仍会送 .changed；不拦这里，被拒的手势（引用面板开着）
@@ -264,10 +495,18 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 underlying.transform = CGAffineTransform(translationX: -shift * (1 - progress), y: 0)
                 parallaxDimView(in: underlying).view.alpha = BearyParallax.dimAlpha * (1 - progress)
             }
+            // 共享转场：飞图与页滑／压暗同一 progress 现算（钉在详情页上，
+            // 本地 frame 向源位置插值，视觉随页面 transform 一起右移）。
+            activeFlight?.apply(progress: progress)
         case .cancelled, .failed:
             // U24：.failed 与 .cancelled 同处理——视图滑回原位＋撤底层画面，不留悬空态。
-            resetCompletionFollow(view: view)
-            resetParallaxUnderlying(width: width)
+            // 共享飞行中取消：页／图／后页／压暗同一弹簧块原路飞回。
+            if activeFlight != nil {
+                resetSharedFlight(view: view, width: width, initialSpringVelocity: 0)
+            } else {
+                resetCompletionFollow(view: view)
+                resetParallaxUnderlying(width: width)
+            }
             // R14 P2-13：复位后撤提前插入的底层画面（复位曲线本身不动，
             // 本支不碰 resetCompletionFollow——那是 #1000 的范围）。
             removePreparedUnderlyingViewAfterReset()
@@ -280,7 +519,11 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
             // 残留位移（上一轮复位动画未跑完又开拖）；任何未真正 dismiss 的
             // 手势结束都必须把视图滑回原位，不能只靠某一条复位路径。
             if dismissRejected {
-                resetCompletionFollow(view: view)
+                if activeFlight != nil {
+                    resetSharedFlight(view: view, width: width, initialSpringVelocity: 0)
+                } else {
+                    resetCompletionFollow(view: view)
+                }
                 dismissRejected = false
                 interaction = nil
                 completionMode = false
@@ -312,6 +555,10 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                     // 停下的位置接管；提前插入的底层画面按 R14 交接口径由 animator 接管。
                     presented.dismiss(animated: true)
                 }
+            } else if activeFlight != nil {
+                // 未过阈值：共享飞行原路飞回，页／图／后页／压暗同一弹簧块。
+                resetSharedFlight(view: view, width: width, initialSpringVelocity: BearySheetDrag.restoreSpringVelocity(velocity: velocity, offset: view.transform.tx))
+                removePreparedUnderlyingViewAfterReset()
             } else {
                 // 未过阈值滑回：松手速度归一化后传弹簧初速度，快甩带 momentum、
                 // 慢拖近 0（与底 sheet／灯箱复位同口径）。
@@ -327,6 +574,62 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
         default:
             break
         }
+    }
+
+    /// 边缘拖动开拖起飞：现查源卡（底层画面已插入、锚点已恢复）与详情
+    /// 首图，任一不满足（原卡滚出屏／复用、详情不在顶部、多图、比例不
+    /// 接近、减动效）即不飞，本次拖动纯视差。上一轮取消飞回未跑完又开
+    /// 拖时认领同一飞行（两端真图仍藏着），不叠第二张飞图。
+    private func beginSharedFlightIfEligible(presented: UIViewController, width: CGFloat) {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        if let flight = activeFlight {
+            flight.generation += 1
+            // 认领当下飞层可能正飞回途中：先定格 presentation frame 再摘
+            // 动画，不跳回落点；.changed 随即按新 progress 现算。
+            for element in flight.elements {
+                if let presentation = element.container.layer.presentation() {
+                    element.container.frame = presentation.frame
+                }
+                element.container.layer.removeAllAnimations()
+            }
+            flight.progress = 0
+            return
+        }
+        guard let sources = sharedHeroSourceProvider?(), !sources.isEmpty,
+              let targets = sharedHeroTargetProvider?(), !targets.isEmpty else { return }
+        // 源 frame 量在后页带 -shift 的当下，静止坐标须把后页位移加回。
+        let underlyingTx = underlyingViewPrepared ? (preparedUnderlyingView?.transform.tx ?? 0) : 0
+        var restFrames: [String: CGRect] = [:]
+        for source in sources {
+            restFrames[source.key] = source.frameInWindow.offsetBy(dx: -underlyingTx, dy: 0)
+        }
+        let detailOrigin = CGPoint(x: presented.view.frame.origin.x - presented.view.transform.tx, y: presented.view.frame.origin.y)
+        guard let flight = bearyMakeSharedFlight(sources: sources, targets: targets, sourceRestFrames: restFrames, detailOrigin: detailOrigin, pageWidth: width) else { return }
+        activeFlight = flight
+        flight.begin(in: presented.view, at: 0)
+    }
+
+    /// 取消／未过阈值：页／飞图／后页／压暗同一弹簧块原路飞回，跑完同帧
+    /// 换回真图。时长按已拖进度折算、不短于视差退场档；新一拖认领了同一
+    /// 飞行时旧 completion 不清理（activeFlight 已不是它或已被认领续飞）。
+    private func resetSharedFlight(view: UIView, width: CGFloat, initialSpringVelocity: CGFloat) {
+        guard let flight = activeFlight else { return }
+        let generation = flight.generation
+        let duration = max(BearyParallax.dismissDuration, BearyMotion.screen * TimeInterval(flight.progress))
+        let shift = parallaxShift(for: width)
+        let underlying = underlyingViewPrepared ? preparedUnderlyingView : nil
+        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: initialSpringVelocity, options: [], animations: {
+            view.transform = .identity
+            flight.apply(progress: 0)
+            if let underlying = underlying {
+                underlying.transform = CGAffineTransform(translationX: -shift, y: 0)
+                parallaxDimView(in: underlying).view.alpha = BearyParallax.dimAlpha
+            }
+        }, completion: { [weak self] _ in
+            guard let self = self, self.activeFlight === flight, flight.generation == generation else { return }
+            self.activeFlight = nil
+            flight.cleanup()
+        })
     }
 
     /// 视差复位：手势取消／未过阈值时，后页跟前页同一弹簧归位
@@ -418,18 +721,37 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
     /// 正式退场起播前调一次（来源页刚被插进容器、尚未露出一帧时）；
     /// 其余页不设，行为不变。
     private let onDismissWillStart: (() -> Void)?
+    /// 共享转场：进场候选源／退场现查源与目标／拖动交接的飞行。
+    /// 任一缺失或复核不通过即降级纯视差，动画块与原口径逐字一致。
+    private let heroCandidates: [BearySharedHeroSource]
+    private let heroSourceProvider: (() -> [BearySharedHeroSource])?
+    private let heroTargetProvider: (() -> [BearySharedHeroTarget])?
+    private let handedFlight: BearySharedHeroFlight?
     /// 封面飞入载荷（仅进场；nil 为纯视差，与现行一致）。
     private var coverFlight: BearyBookCoverFlight?
 
-    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, coverFlight: BearyBookCoverFlight? = nil) {
+    init(isPresenting: Bool, onDismissWillStart: (() -> Void)? = nil, heroCandidates: [BearySharedHeroSource] = [], heroSourceProvider: (() -> [BearySharedHeroSource])? = nil, heroTargetProvider: (() -> [BearySharedHeroTarget])? = nil, handedFlight: BearySharedHeroFlight? = nil, coverFlight: BearyBookCoverFlight? = nil) {
         self.isPresenting = isPresenting
         self.onDismissWillStart = onDismissWillStart
+        // 封面飞入与全元素飞入同场互斥：封面载荷在场时 hero 候选作废，
+        // 防 container 快照盖住 toView 内 hero 元素双份收尾。
+        self.heroCandidates = coverFlight == nil ? heroCandidates : []
+        self.heroSourceProvider = heroSourceProvider
+        self.heroTargetProvider = heroTargetProvider
+        self.handedFlight = handedFlight
         self.coverFlight = coverFlight
         super.init()
     }
 
     func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
         if UIAccessibility.isReduceMotionEnabled { return 0 }
+        // 共享模式页面与图同走 screen 档（0.38s）；拖动交接按剩余进度折算。
+        if let flight = handedFlight {
+            return max(BearyParallax.dismissDuration, BearyMotion.screen * TimeInterval(1 - flight.progress))
+        }
+        if !heroCandidates.isEmpty || heroSourceProvider != nil {
+            return BearyMotion.screen
+        }
         return isPresenting ? BearyParallax.presentDuration : BearyParallax.dismissDuration
     }
 
@@ -447,6 +769,7 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         guard let toVC = transitionContext.viewController(forKey: .to),
               let fromView = transitionContext.view(forKey: .from),
               let toView = transitionContext.view(forKey: .to) else {
+            finishCoverFlight()
             transitionContext.completeTransition(false)
             return
         }
@@ -474,32 +797,57 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         // 封面飞入：终帧须在 toView 定帧 layout 后、设 translationX 前取
         // （transform 非单位时 convert 会叠加偏移）；源帧 window 坐标转
         // container 坐标，不直塞。源/目标封面动画期间藏起防重影。
-        var flightSnapshot: UIView?
-        var flightTargetFrame = CGRect.zero
+        var coverSnapshot: UIView?
+        var coverTargetFrame = CGRect.zero
         if let flight = coverFlight, let target = flight.targetView, target.window != nil || target.superview != nil {
-            flightTargetFrame = target.convert(target.bounds, to: container)
+            coverTargetFrame = target.convert(target.bounds, to: container)
             let sourceFrame = container.convert(flight.sourceFrameInWindow, from: nil)
-            if flightTargetFrame.width > 0, sourceFrame.width > 0 {
+            if coverTargetFrame.width > 0, sourceFrame.width > 0 {
                 target.alpha = 0
                 flight.sourceView?.alpha = 0
                 flight.snapshot.transform = .identity
                 flight.snapshot.frame = sourceFrame
                 container.addSubview(flight.snapshot)
-                flightSnapshot = flight.snapshot
+                coverSnapshot = flight.snapshot
             }
         }
-        if flightSnapshot == nil { finishCoverFlight() }
+        if coverSnapshot == nil { finishCoverFlight() }
         let shift = parallaxShift(for: width)
+        // 共享转场：详情已按终态排版，现查首图目标组装飞行；不成立即
+        // 降级纯视差（时长回 presentDuration）。源 frame 转容器坐标。
+        // 候选 frame 是点按当下量的：验锁等异步间隔里列表滚过、原卡移位
+        // 即降级，不从过期位置起飞。
+        let freshSources = heroCandidates.filter { candidate in
+            guard candidate.isStillValid(), let primary = candidate.hideViews.first?.view, primary.window != nil else { return false }
+            let current = primary.convert(primary.bounds, to: nil)
+            // 图片源 frame 即 thumb frame；其余元素 frame 与主视图一致，
+            // 位置漂移超 1pt 即该元素过期降级，不从过期位置起飞。
+            return abs(current.origin.x - candidate.frameInWindow.origin.x) <= 1
+                && abs(current.origin.y - candidate.frameInWindow.origin.y) <= 1
+        }
+        var restFrames: [String: CGRect] = [:]
+        for source in freshSources {
+            restFrames[source.key] = container.convert(source.frameInWindow, from: nil)
+        }
+        let flight = bearyMakeSharedFlight(sources: freshSources, targets: heroTargetProvider?() ?? [], sourceRestFrames: restFrames, detailOrigin: toView.frame.origin, pageWidth: width)
+        let animateDuration = flight != nil ? BearyMotion.screen : BearyParallax.presentDuration
         toView.transform = CGAffineTransform(translationX: width, y: 0)
         let (dim, _) = parallaxDimView(in: fromView)
         dim.alpha = 0
-        UIView.animate(withDuration: duration, delay: 0, options: .curveEaseOut, animations: {
+        flight?.begin(in: toView, at: 1)
+        // 图飞／页滑／底页微暗同一动画块同一进度，不单独弹簧。
+        UIView.animate(withDuration: animateDuration, delay: 0, options: .curveEaseOut, animations: {
             toView.transform = .identity
             fromView.transform = CGAffineTransform(translationX: -shift, y: 0)
             dim.alpha = BearyParallax.dimAlpha
-            flightSnapshot?.frame = flightTargetFrame
+            coverSnapshot?.frame = coverTargetFrame
+            if let flight = flight {
+                flight.apply(progress: 0)
+            }
         }, completion: { _ in
             self.finishCoverFlight()
+            // 落点同帧换真图（先显真图再摘飞图）；取消同样恢复两端。
+            flight?.cleanup()
             // 终态归位兜底：toView 强制归位防中断残留；fromView 的 -shift
             // transform 留着（退场时从它起播，遮罩也随它留在后页上）。
             toView.transform = .identity
@@ -539,8 +887,9 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         toView.frame = transitionContext.finalFrame(for: toVC)
         // 详情只读返回：退场动画起播前先把来源列表放回打开时的视口位置。
         onDismissWillStart?()
-        // 减动效：只淡出，不动位置、不加遮罩。
+        // 减动效：只淡出，不动位置、不加遮罩（交接飞行一并清理，不留藏图）。
         if UIAccessibility.isReduceMotionEnabled {
+            handedFlight?.cleanup()
             UIView.animate(withDuration: duration, animations: {
                 fromView.alpha = 0
             }, completion: { _ in
@@ -551,18 +900,43 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
             })
             return
         }
+        // 共享转场：拖动交接的飞行直接接管；非手势退场在锚点恢复后、
+        // 后页仍静止（transform 未恢复 startOffset）时现查源卡组装，
+        // 原卡滚出屏／复用、详情不在顶部即降级纯视差。
+        let flight: BearySharedHeroFlight?
+        if let handedFlight = handedFlight {
+            flight = handedFlight
+        } else if let sources = heroSourceProvider?(), !sources.isEmpty {
+            var restFrames: [String: CGRect] = [:]
+            for source in sources {
+                restFrames[source.key] = container.convert(source.frameInWindow, from: nil)
+            }
+            flight = bearyMakeSharedFlight(sources: sources, targets: heroTargetProvider?() ?? [], sourceRestFrames: restFrames, detailOrigin: CGPoint(x: fromView.frame.origin.x - fromView.transform.tx, y: fromView.frame.origin.y), pageWidth: width)
+            flight?.begin(in: fromView, at: 0)
+        } else {
+            flight = nil
+        }
+        let animateDuration: TimeInterval
+        if let flight = flight {
+            animateDuration = max(BearyParallax.dismissDuration, BearyMotion.screen * TimeInterval(1 - flight.progress))
+        } else {
+            animateDuration = BearyParallax.dismissDuration
+        }
         toView.transform = CGAffineTransform(translationX: startOffset, y: 0)
         let (dim, isNew) = parallaxDimView(in: toView)
         if isNew {
             dim.alpha = BearyParallax.dimAlpha
         }
-        // 退场弹簧（0.17s／damping 0.8）：手势松手后从手指
-        // 停下的位置接管，非手势退场同样走它，与进页的 easeOut 对称收尾。
-        UIView.animate(withDuration: duration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: 0, options: [], animations: {
+        // 退场弹簧（视差 0.17s／共享 screen 档剩余进度，damping 0.8）：
+        // 手势松手后从手指停下的位置接管，图飞／页滑／压暗退掉同一块。
+        UIView.animate(withDuration: animateDuration, delay: 0, usingSpringWithDamping: BearyParallax.springDamping, initialSpringVelocity: 0, options: [], animations: {
             fromView.transform = CGAffineTransform(translationX: width, y: 0)
             toView.transform = .identity
             dim.alpha = 0
+            flight?.apply(progress: 1)
         }, completion: { _ in
+            // 落回源卡同帧换真图；转场取消同样恢复两端、不留藏图。
+            flight?.cleanup()
             if transitionContext.transitionWasCancelled {
                 // 转场取消：详情仍在台上，后页回 -shift 待命、遮罩回 0.045。
                 fromView.transform = .identity

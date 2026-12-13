@@ -200,6 +200,89 @@ extension BearyDetailViewController {
         }
     }
 
+    /// 共享转场目标元素（2026-12-13 Li 定全做）：详情在顶部、未占位、
+    /// 未上锁才成立；逐元素查可见（目标在折叠下方即该元素降级随页），
+    /// 正文／标题高度封顶到可视区底（长篇只飞可见段，落地换真 label）。
+    func sharedElementTargets() -> [BearySharedHeroTarget] {
+        guard entry.placeholder != true, !entry.isFaceLocked else { return [] }
+        guard !scrollView.isDragging, !scrollView.isDecelerating,
+              scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 1 else { return [] }
+        let visibleRect = view.bounds.inset(by: view.safeAreaInsets)
+        var targets: [BearySharedHeroTarget] = []
+        func add(key: String, view elementView: UIView, hideViews: [UIView]? = nil, frame overrideFrame: CGRect? = nil, makeFlyView: (() -> UIView)? = nil) {
+            guard !elementView.isHidden, elementView.alpha > 0 else { return }
+            var frame = overrideFrame ?? elementView.convert(elementView.bounds, to: view)
+            guard frame.width > 0, frame.height > 0, frame.intersects(visibleRect) else { return }
+            // 高度封顶可视区底：长正文／多行标题只飞可见段。
+            if frame.maxY > visibleRect.maxY {
+                frame.size.height = max(visibleRect.maxY - frame.minY, 0)
+                guard frame.height > 0 else { return }
+            }
+            let snapshot = makeFlyView ?? { bearySharedSnapshot(of: elementView) }
+            targets.append(BearySharedHeroTarget(
+                key: key,
+                frameInDetailView: frame,
+                hideViews: (hideViews ?? [elementView]).map { BearyWeakViewBox($0) },
+                makeFlyView: snapshot
+            ))
+        }
+        if !(timeLabel.text ?? "").isEmpty {
+            add(key: "time", view: timeLabel)
+        }
+        add(key: "more", view: moreButton)
+        if !titleLabel.isHidden, titleLabel.attributedText != nil {
+            let clone = bearySharedLabelClone(of: titleLabel)
+            add(key: "title", view: titleLabel, makeFlyView: { clone })
+        }
+        if !bodyLabel.isHidden, bodyLabel.attributedText != nil {
+            let clone = bearySharedLabelClone(of: bodyLabel)
+            add(key: "body", view: bodyLabel, makeFlyView: { clone })
+        }
+        // 图片逐张对应（视频封面作 image-0，播放钮／时长角标随页滑）；
+        // Live 槽位飞静态图。目标飞层 nil：单份飞图裁剪插值。
+        if !videoPlayerView.isHidden {
+            let poster = videoPlayerView.heroPosterImageView
+            let frame = poster.convert(poster.bounds, to: view)
+            if frame.width > 0, frame.height > 0, visibleRect.insetBy(dx: -0.5, dy: -0.5).contains(frame) {
+                targets.append(BearySharedHeroTarget(key: "image-0", frameInDetailView: frame, hideViews: [BearyWeakViewBox(poster)]))
+            }
+        } else if !imagesScrollView.isHidden, inlineGridView.isHidden {
+            let stripVisible = imagesScrollView.convert(imagesScrollView.bounds, to: view)
+            for (index, slot) in imageSlots.enumerated() where index < imageKeys.count {
+                guard !slot.isHidden else { continue }
+                let frame = slot.convert(slot.bounds, to: view)
+                guard frame.width > 0, frame.height > 0,
+                      stripVisible.insetBy(dx: -0.5, dy: -0.5).contains(frame),
+                      visibleRect.insetBy(dx: -0.5, dy: -0.5).contains(frame) else { continue }
+                targets.append(BearySharedHeroTarget(key: "image-\(index)", frameInDetailView: frame, hideViews: [BearyWeakViewBox(slot)]))
+            }
+            if !carouselDotsView.isHidden {
+                add(key: "dots", view: carouselDotsView)
+            }
+        }
+        if !quoteView.isHidden {
+            add(key: "quote", view: quoteView)
+        }
+        // 底行：位置（图标＋文案）与天气组分开飞（卡片天气在 meta 行、
+        // 详情在底行，长距离照飞；目标在折叠下方时逐元素降级）。
+        if !detailLocationStack.isHidden, !detailLocationLabel.isHidden, !(detailLocationLabel.text ?? "").isEmpty {
+            let iconFrame = detailLocationIconView.convert(detailLocationIconView.bounds, to: view)
+            let labelFrame = detailLocationLabel.convert(detailLocationLabel.bounds, to: view)
+            let union = iconFrame.union(labelFrame)
+            // 飞层快照取整行再左上裁到 union 宽（天气组不在 union 内）。
+            let rowSnapshot = bearySharedSnapshot(of: detailLocationLineRow)
+            add(key: "location", view: detailLocationLabel, hideViews: [detailLocationIconView, detailLocationLabel], frame: union, makeFlyView: { rowSnapshot })
+        }
+        if !weatherGroup.isHidden, weatherGroup.bounds.width > 0,
+           (!weatherNameLabel.isHidden || !weatherTempLabel.isHidden || !weatherWrapLabel.isHidden) {
+            add(key: "weather", view: weatherGroup)
+        }
+        if !detailTagsScrollView.isHidden {
+            add(key: "tags", view: detailTagsScrollView)
+        }
+        return targets
+    }
+
     /// 实况覆盖层开关（卡片同款；静态槽不挂长按手势，点按无延迟）。
     func setLiveOverlay(index: Int, staticKey: String?, liveKey: String?) {
         BearyLiveLongPress.setLiveOverlay(index: index, staticKey: staticKey, liveKey: liveKey,
