@@ -589,6 +589,64 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(BearyEntrySyncStore.recoverHashMediaFromBackup(accountId: testAccountId), 0)
     }
 
+    func testSaveDayFallsBackToBackupHashMedia() throws {
+        // 142 同类：活盘已被剥空版盖回，.bak 还留哈希版——任意写盘
+        // 路入盘剥空版时拿 .bak 叠回，不等迁移扫的恢复路。
+        var live = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 1000)
+        live.images = []
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [live]))
+        var backup = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 2000)
+        backup.images = [hashKey]
+        backup.localOrigin = true
+        let backupDir = try XCTUnwrap(BearyEntrySyncStore.backupDir(accountId: testAccountId))
+        try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
+        try BearyJSON.encoder.encode([backup])
+            .write(to: backupDir.appendingPathComponent("2025-01-01.json"), options: .atomic)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [live]))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.images,
+                       [hashKey])
+    }
+
+    func testCommitFullSyncOverlaysHashMedia() {
+        // 142 同类：commitFullSync 直写 staging 不经 saveDay 保值，
+        // 拉回剥空版整表换盘不得盖掉活盘哈希版。
+        var local = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 2000)
+        local.images = [hashKey]
+        local.localOrigin = true
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [local]))
+        var pulled = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 1000)
+        pulled.images = []
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(
+            accountId: testAccountId, grouped: ["2025-01-01": [pulled]]))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.images,
+                       [hashKey])
+    }
+
+    func testRescueOrphanHashMediaUniqueDimsOnly() {
+        // 坏篇只剩 imgDims；孤儿尺寸全局唯一才挂回，撞尺寸不挂。
+        var broken = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 1000)
+        broken.images = []
+        broken.imgDims = ["123/old.jpg": [4032, 3024]]
+        var ambiguous = BearySyncTestHelpers.makeEntry(id: "e2", createdAtMs: 1735693200000, updatedAtMs: 1000)
+        ambiguous.images = []
+        ambiguous.imgDims = ["123/other.jpg": [100, 100]]
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [broken, ambiguous]))
+        let orphan = String(repeating: "e", count: 64)
+        let clashA = String(repeating: "f", count: 64)
+        let clashB = String(repeating: "0", count: 64)
+        let result = BearyEntrySyncStore.rescueOrphanHashMedia(
+            accountId: testAccountId,
+            cacheHashDims: [orphan: [4032, 3024], clashA: [100, 100], clashB: [100, 100]])
+        XCTAssertEqual(result.reattached, 1)
+        XCTAssertEqual(result.broken, 2)
+        XCTAssertEqual(result.orphans, 3)
+        let stored = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01") ?? []
+        XCTAssertEqual(stored.first(where: { $0.id == "e1" })?.images, [orphan])
+        XCTAssertEqual(stored.first(where: { $0.id == "e1" })?.localOrigin, true)
+        XCTAssertEqual(stored.first(where: { $0.id == "e2" })?.images, [])
+    }
+
     // MARK: - 140 新发日记不见：读侧合并本地独有篇
 
     func testSaveDayPreservingLocalOnlyKeepsAbsentLocalEntries() {

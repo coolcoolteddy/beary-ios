@@ -153,10 +153,24 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 内容 key 对应的本地缓存文件（不存在即 nil；只认内容哈希）。
     /// 媒体缓存没有时回落小资产持久目录（头像等 profile-assets 字节
     /// 的唯一副本在那里，Caches 被清后加载器仍能按哈希读到）。
+    /// 孤儿字节保全区（142 旧图找回）：媒体缓存是 Caches，系统可
+    /// 随时回收——历史迁移的字节若只剩孤儿形态躺在 Caches 里，被清
+    /// 即真丢。迁移扫把缓存哈希文件复制一份到 Application Support
+    /// 保全区（不删缓存原件），加载器按哈希读时保全区兜底。
+    static func mediaRescueDirectory() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("media-rescue", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
     static func localMediaFileURL(forKey key: String) -> URL? {
         guard isContentHash(key) else { return nil }
         let url = mediaCacheDirectory().appendingPathComponent(key)
         if FileManager.default.fileExists(atPath: url.path) { return url }
+        let rescued = mediaRescueDirectory().appendingPathComponent(key)
+        if FileManager.default.fileExists(atPath: rescued.path) { return rescued }
         return BearyProfileAssetsStore.persistentFileURL(forHash: key)
     }
 
