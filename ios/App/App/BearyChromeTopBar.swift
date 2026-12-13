@@ -247,11 +247,9 @@ extension BearyChromeViewController {
         // 图标明暗统一（2026-12-08）：未选段图标显式次级灰，不再继承 window tint。
         seg.tintColor = BearyColors.gray
         // 选中格：深色保持 bg 52% 不动；浅色改墨 12%——原 bg 52% 在浅色下近白、选中态看不清。
-        // 自绘胶囊与该色共用一处（见 bottomSelectedTintColor）。
+        // 选中指示器与阴影只用系统自带的那一层（Li 2026-12-13 定：去掉自绘胶囊，
+        // 不再盖系统指示器，避免两层选中阴影叠在一起）。
         seg.selectedSegmentTintColor = Self.bottomSelectedTintColor
-        // 系统指示器盖掉（1×1 透明图，公开 API）：胶囊自绘跟手指，系统指示器
-        // 只在提交时才动，留着会与自绘胶囊重影。
-        seg.setBackgroundImage(Self.clearPixelImage(), for: .selected, barMetrics: .default)
         seg.selectedSegmentIndex = 0
         // 审计第三轮无障碍：整栏单名“底栏”改为每段各一名（时间线/记忆/回顾），
         // 当前段带 .selected；分段器本身不再作为读屏元素，避免与代理重复。
@@ -272,7 +270,7 @@ extension BearyChromeViewController {
         // 初始 alpha 0（栏藏起），元素同步隐藏，随 setBarsVisible 翻转。
         seg.accessibilityElementsHidden = true
         seg.addTarget(self, action: #selector(bottomSegmentChanged), for: .valueChanged)
-        // 胶囊与填色跟手指：手指拖动时分段器实时上报 x，胶囊与填色一起跟着手指走（见 bottomSegmentTrackingChanged）。
+        // 填色跟手指：手指拖动时分段器实时上报 x，填色遮罩跟着手指走（见 bottomSegmentTrackingChanged）。
         seg.trackingXChanged = { [weak self] x in self?.bottomSegmentTrackingChanged(x) }
         // 重拍：点已选段不发 valueChanged，故走分段器自身的 begin/endTracking
         //（BearyHit44SegmentedControl.onRetapCurrentSegment）；此前挂在分段器上的
@@ -281,18 +279,6 @@ extension BearyChromeViewController {
         seg.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(seg)
         bottomSegmented = seg
-        // 自绘选中胶囊（Threads 式）：与系统指示器同色同几何（宽 93、纵向 inset
-        // 约 1.5、全圆角，实测见 updateBottomFillMasks），位置与填色遮罩共用
-        // capsuleSliderX 一个驱动值；挂在分段器最底层（图标与填色覆盖层都在其上），
-        // 不拦截触摸，随栏同显隐、同位移。初帧按标称栏尺寸（288×58）摆，首布局后
-        // 由 updateBottomFillMasks 按实际 bounds 重算。
-        let capsule = UIView()
-        capsule.backgroundColor = Self.bottomSelectedTintColor
-        capsule.isUserInteractionEnabled = false
-        capsule.frame = CGRect(x: (capsuleSliderX ?? BearyChromeMetrics.bottomSegmentWidth / 2) - capsuleHalfWidth, y: BearyChromeMetrics.capsuleInset, width: capsuleHalfWidth * 2, height: BearyChromeMetrics.bottomBarHeight - BearyChromeMetrics.capsuleInset * 2)
-        capsule.layer.cornerRadius = capsule.bounds.height / 2
-        seg.insertSubview(capsule, at: 0)
-        bottomCapsuleView = capsule
         setupBottomFillOverlays()
         seg.alpha = 0
         seg.isUserInteractionEnabled = false

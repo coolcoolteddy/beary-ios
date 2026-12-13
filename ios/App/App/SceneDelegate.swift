@@ -437,14 +437,14 @@ final class BearyChromeViewController: UIViewController {
     var bottomBlurView: UIVisualEffectView?
     /// 渐进模糊垫（规范 §6，统一 12pt 带）：仅保留底栏上沿带；本体布局／尺寸一字不动。
     var bottomFadePad: BearyProgressiveBlurView?
-    /// 底栏胶囊与填色跟手指一起走（Threads 式，Li 2026-12-09 定，覆盖 2026-12-06
-    /// 「只跟已提交选段」）：胶囊与填色共用一个驱动值 capsuleSliderX——拖动时
+    /// 底栏填色跟手指一起走（Threads 式，Li 2026-12-09 定，覆盖 2026-12-06
+    /// 「只跟已提交选段」）：填色遮罩用驱动值 capsuleSliderX——拖动时
     /// 直接取手指 x（见 bottomSegmentTrackingChanged），抬手后随
     /// animateCapsuleFill 落稳；抬手落点由系统选段决定（手指过段中点即提交新段，
     /// 否则弹回旧段，与右滑返回“过半完成”同口径）。系统指示器位置 UIKit 不
-    /// 暴露、且不碰私有视图，故胶囊自绘（bottomCapsuleView，见下方搭建）：
-    /// 与系统指示器同色同几何（宽 93、纵向 inset 约 1.5、全圆角），系统指示器
-    /// 用 1×1 透明图盖掉（公开 API）。每段图标画两层——下面描边版（分段器自身
+    /// 暴露、且不碰私有视图，故填色遮罩按系统指示器同几何估算（宽 93、纵向
+    /// inset 约 1.5、全圆角）；选中指示器与阴影只用系统自带的那一层
+    /// （Li 2026-12-13 定，去掉自绘胶囊，避免两层选中阴影）。每段图标画两层——下面描边版（分段器自身
     /// 常驻）、上面填色版（bottomFillOverlays 覆盖层），填色层挂遮罩，只露出
     /// 胶囊内的部分；图标一半在胶囊内一半在外时只有那一半填色。滑块位置不用
     /// 私有视图探测：分段器三段等宽（apportionsSegmentWidthsByContent=false，
@@ -458,10 +458,6 @@ final class BearyChromeViewController: UIViewController {
     /// selectedSegmentIndex 的段中心一致。读屏 .selected 仍以
     /// selectedSegmentIndex 为准，不跟滑块走（见 BottomSegmentAccessibilityElement）。
     var capsuleSliderX: CGFloat? = BearyChromeMetrics.bottomSegmentWidth / 2
-    /// 自绘选中胶囊（见上）：位置与几何只由 capsuleSliderX 驱动，与填色遮罩
-    /// 同一驱动值；nil = 尚未搭建。
-    var bottomCapsuleView: UIView?
-
     var capsuleAnimFromX: CGFloat = BearyChromeMetrics.bottomSegmentWidth / 2
     var capsuleAnimTo: Int = 0
     var capsuleAnimStart: CFTimeInterval = 0
