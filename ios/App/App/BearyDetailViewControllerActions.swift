@@ -249,10 +249,12 @@ extension BearyDetailViewController {
         }
     }
 
-    /// 暗格隐私页（2026-12-09 暗格）：两个开关上下排；编辑器不加东西。
-    /// 变化经 onVaultChanged 交容器（更新本页 entry、刷新时间线；放进暗格后关详情）。
+    /// 暗格隐私页（2026-12-09 暗格；2026-12-13 只留本机入口挪到这里）：
+    /// 移入时选同步范围、已在暗格移出或改同步范围；编辑页无开关。
+    /// 变化经 onVaultChanged 交容器（更新本页 entry、刷新时间线；新移入后关详情）。
     func presentVaultSheet() {
         guard entry.id?.isEmpty == false else { return }
+        vaultSheetOpenedArchived = entry.isArchived
         BearyDiaryVaultSheetViewController.show(from: self, entry: entry) { [weak self] updated in
             guard let self = self else { return }
             self.entry = updated

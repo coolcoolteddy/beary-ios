@@ -1,11 +1,15 @@
 import UIKit
 
-// ===== 暗格隐私页（2026-12-09 暗格）=====
-// 详情页 ⋯ 菜单「隐私」开的一页，两个开关上下排；编辑器不加东西。
-// 放进暗格＝从时间线拿走＋Face ID 才能打开，默认照常上云；「只留在这台手机」
-// 是独立开关，打开后这篇不上云；两个开关可叠加，也可单独使用；不用进暗格
-// 也能只留本机。已归档日记留在云上，只改名叫暗格。
-// 开关即时生效：放进暗格本地落盘＋bump updatedAt 随同步路传播，
+// ===== 暗格隐私页（2026-12-09 暗格；2026-12-13 Li 定入口挪位）=====
+// 卡片／详情页 ⋯ 菜单「隐私」开的一页，选项行按当前状态给：未进暗格
+// 给「放进暗格」，点后弹选项选同步范围（移入暗格并同步／移入暗格且
+// 只留在这台手机）；已在暗格给「移出暗格」与改同步范围（改为只留在
+// 这台手机／关闭只留在这台手机恢复同步）；存量未进暗格但已只留本机
+// 的篇（旧编辑页开关留下的）另给关闭只留本机的路，不困死。编辑页
+// 不再有只留本机开关。放进暗格＝从时间线拿走＋Face ID 才能打开；
+// 「只留在这台手机」打开后这篇不上云，与暗格可叠加，数据层口径不变。
+// 已归档日记留在云上，只改名叫暗格。
+// 选项即时生效：放进暗格本地落盘＋bump updatedAt 随同步路传播，
 // 服务端 archive/unarchive 降为可选镜像、不决定成败回滚；只留本机
 // 打开时先把服务端媒体副本搬到本地，再对每条已生效同步路删已有
 // 副本（见 setDeviceOnly 与 BearyDeviceOnlyRemotePurge），删不掉的
@@ -16,7 +20,7 @@ import UIKit
 
 /// 暗格隐私页度量（裸数值一律收这里，不散落各处）。
 private enum BearyDiaryVaultSheetMetrics {
-    /// 开关行最小高（44pt 命中目标之上，留余量；抽屉行 52 同档）。
+    /// 选项行最小高（44pt 命中目标之上，留余量；抽屉行 52 同档）。
     static let rowMinHeight: CGFloat = 52
 }
 
@@ -35,12 +39,15 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     private let subtitleLabel = UILabel()
     private let cardView = BearySettingsUI.makeCardView()
     private let cardStack = UIStackView()
-    private let archiveTitleLabel = UILabel()
-    private let archiveDescLabel = UILabel()
-    private let archiveSwitch = UISwitch()
-    private let deviceOnlyTitleLabel = UILabel()
-    private let deviceOnlyDescLabel = UILabel()
-    private let deviceOnlySwitch = UISwitch()
+    /// 当前选项行对应的动作（按钮 tag 即下标，refreshActionRows 重排）。
+    private var currentActions: [VaultAction] = []
+
+    private enum VaultAction {
+        case moveIn
+        case moveOut
+        case turnDeviceOnlyOn
+        case turnDeviceOnlyOff
+    }
     private let noteLabel = UILabel()
     private let warningLabel = UILabel()
     private let pendingLabel = UILabel()
@@ -107,22 +114,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         cardStack.spacing = BearySpace.md
         cardStack.translatesAutoresizingMaskIntoConstraints = false
 
-        cardStack.addArrangedSubview(makeSwitchRow(
-            titleLabel: archiveTitleLabel,
-            descLabel: archiveDescLabel,
-            toggle: archiveSwitch,
-            titleKey: "diary.archive",
-            desc: String(format: NSLocalizedString("vault.move_in.desc", comment: ""), BearyAppLockSettings.biometryName),
-            isOn: entry.isArchived,
-            action: #selector(archiveSwitchChanged(_:))))
-        cardStack.addArrangedSubview(makeSwitchRow(
-            titleLabel: deviceOnlyTitleLabel,
-            descLabel: deviceOnlyDescLabel,
-            toggle: deviceOnlySwitch,
-            titleKey: "vault.device_only",
-            desc: NSLocalizedString("vault.device_only.desc", comment: ""),
-            isOn: entry.isDeviceOnly,
-            action: #selector(deviceOnlySwitchChanged(_:))))
+        refreshActionRows()
 
         noteLabel.text = NSLocalizedString("vault.note", comment: "")
         noteLabel.font = BearyDynamicType.secondaryFont()
@@ -181,62 +173,130 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         contentStack.setCustomSpacing(BearySpace.md, after: subtitleLabel)
     }
 
-    /// 开关行：标题＋说明左对齐、开关右对齐；行本身可点（点行身即拨开关，
-    /// 点开关本身由开关自己处理，行手势不重复触发）。
-    private func makeSwitchRow(titleLabel: UILabel, descLabel: UILabel, toggle: UISwitch, titleKey: String, desc: String, isOn: Bool, action: Selector) -> UIView {
-        let rowView = UIView()
-        titleLabel.text = NSLocalizedString(titleKey, comment: "")
-        titleLabel.font = BearyDynamicType.diaryBodyFont()
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.textColor = BearyColors.ink
-        descLabel.text = desc
-        descLabel.font = BearyDynamicType.secondaryFont()
-        descLabel.adjustsFontForContentSizeCategory = true
-        descLabel.textColor = BearyColors.gray
-        descLabel.numberOfLines = 0
-        toggle.isOn = isOn
-        toggle.addTarget(self, action: action, for: .valueChanged)
-        // 读屏合并行：开关自带标题标签＋说明 hint，标题／说明不再单独停靠。
-        toggle.accessibilityLabel = titleLabel.text
-        toggle.accessibilityHint = desc
-        titleLabel.isAccessibilityElement = false
-        descLabel.isAccessibilityElement = false
-        let textStack = UIStackView(arrangedSubviews: [titleLabel, descLabel])
-        textStack.axis = .vertical
-        textStack.spacing = BearySpace.xs
-        textStack.translatesAutoresizingMaskIntoConstraints = false
-        toggle.translatesAutoresizingMaskIntoConstraints = false
-        toggle.setContentHuggingPriority(.required, for: .horizontal)
-        rowView.addSubview(textStack)
-        rowView.addSubview(toggle)
-        NSLayoutConstraint.activate([
-            textStack.leadingAnchor.constraint(equalTo: rowView.leadingAnchor),
-            textStack.topAnchor.constraint(equalTo: rowView.topAnchor),
-            textStack.bottomAnchor.constraint(equalTo: rowView.bottomAnchor),
-            toggle.leadingAnchor.constraint(equalTo: textStack.trailingAnchor, constant: BearySpace.md),
-            toggle.trailingAnchor.constraint(equalTo: rowView.trailingAnchor),
-            toggle.centerYAnchor.constraint(equalTo: rowView.centerYAnchor),
-            rowView.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyDiaryVaultSheetMetrics.rowMinHeight),
-        ])
-        let tap = UITapGestureRecognizer(target: self, action: #selector(switchRowTapped(_:)))
-        rowView.addGestureRecognizer(tap)
-        return rowView
+    /// 选项行按当前状态重排（2026-12-13 入口挪位）：未进暗格给移入
+    /// （点后弹同步范围选项）；已在暗格给改同步范围＋移出；存量未进
+    /// 暗格但已只留本机的篇另给关闭只留本机。忙碌（转换／落盘在途）
+    /// 时整组禁用，防重复点按把状态拨叉。
+    private func refreshActionRows() {
+        for view in cardStack.arrangedSubviews {
+            cardStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        var rows: [(title: String, desc: String?, action: VaultAction)] = []
+        if entry.isArchived {
+            if entry.isDeviceOnly {
+                rows.append((NSLocalizedString("vault.device_only.turn_off", comment: ""),
+                             NSLocalizedString("vault.device_only.off.message", comment: ""),
+                             .turnDeviceOnlyOff))
+            } else {
+                rows.append((NSLocalizedString("vault.device_only.turn_on", comment: ""),
+                             NSLocalizedString("vault.device_only.desc", comment: ""),
+                             .turnDeviceOnlyOn))
+            }
+            rows.append((NSLocalizedString("vault.move_out", comment: ""), nil, .moveOut))
+        } else {
+            rows.append((NSLocalizedString("diary.archive", comment: ""),
+                         String(format: NSLocalizedString("vault.move_in.desc", comment: ""), BearyAppLockSettings.biometryName),
+                         .moveIn))
+            if entry.isDeviceOnly {
+                rows.append((NSLocalizedString("vault.device_only.turn_off", comment: ""),
+                             NSLocalizedString("vault.device_only.off.message", comment: ""),
+                             .turnDeviceOnlyOff))
+            }
+        }
+        currentActions = rows.map { $0.action }
+        let busy = archiveBusy || deviceOnlyBusy
+        for (index, row) in rows.enumerated() {
+            cardStack.addArrangedSubview(makeActionRow(title: row.title, desc: row.desc, index: index, isEnabled: !busy))
+        }
+        lastMeasuredWidth = -1
     }
 
-    @objc private func switchRowTapped(_ gesture: UITapGestureRecognizer) {
-        guard let rowView = gesture.view else { return }
-        let location = gesture.location(in: rowView)
-        // 点在开关上时由开关自己处理，行手势不重复拨动。
-        if let toggle = rowView.subviews.compactMap({ $0 as? UISwitch }).first,
-           toggle.frame.contains(location) {
-            return
+    /// 选项行：标题＋说明左对齐，整行可点（44pt 命中目标之上）。
+    private func makeActionRow(title: String, desc: String?, index: Int, isEnabled: Bool) -> UIView {
+        let button = UIButton(type: .system)
+        button.tag = index
+        button.isEnabled = isEnabled
+        button.accessibilityLabel = title
+        button.accessibilityHint = desc
+        button.addTarget(self, action: #selector(actionRowTapped(_:)), for: .touchUpInside)
+        let titleLabel = UILabel()
+        titleLabel.text = title
+        titleLabel.font = BearyDynamicType.diaryBodyFont()
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = isEnabled ? BearyColors.ink : BearyColors.gray
+        titleLabel.numberOfLines = 0
+        titleLabel.isAccessibilityElement = false
+        let textStack = UIStackView(arrangedSubviews: [titleLabel])
+        textStack.axis = .vertical
+        textStack.spacing = BearySpace.xs
+        textStack.isUserInteractionEnabled = false
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        if let desc = desc {
+            let descLabel = UILabel()
+            descLabel.text = desc
+            descLabel.font = BearyDynamicType.secondaryFont()
+            descLabel.adjustsFontForContentSizeCategory = true
+            descLabel.textColor = BearyColors.gray
+            descLabel.numberOfLines = 0
+            descLabel.isAccessibilityElement = false
+            textStack.addArrangedSubview(descLabel)
         }
-        guard let toggle = rowView.subviews.compactMap({ $0 as? UISwitch }).first else { return }
-        // 忙碌时开关被禁用：点行身不得绕过禁用拨动开关，否则开关态
-        // 与真实隐私态分叉（界面撒谎）。
-        guard toggle.isEnabled else { return }
-        toggle.setOn(!toggle.isOn, animated: true)
-        toggle.sendActions(for: .valueChanged)
+        button.addSubview(textStack)
+        NSLayoutConstraint.activate([
+            textStack.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            textStack.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            textStack.topAnchor.constraint(equalTo: button.topAnchor),
+            textStack.bottomAnchor.constraint(equalTo: button.bottomAnchor),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyDiaryVaultSheetMetrics.rowMinHeight),
+        ])
+        return button
+    }
+
+    @objc private func actionRowTapped(_ sender: UIButton) {
+        guard currentActions.indices.contains(sender.tag) else { return }
+        switch currentActions[sender.tag] {
+        case .moveIn:
+            presentMoveInOptions()
+        case .moveOut:
+            setArchived(false)
+        case .turnDeviceOnlyOn:
+            setDeviceOnly(true)
+        case .turnDeviceOnlyOff:
+            setDeviceOnly(false)
+        }
+    }
+
+    /// 移入暗格时选同步范围（2026-12-13 Li 定）：并同步／且只留在这台
+    /// 手机。顺序先定同步范围、再移入——详情页容器在移入后关详情
+    /// （本 sheet 随之收掉），只留本机的媒体转换若排在移入之后会被
+    /// 关页截断；存量已只留本机却选并同步的，先走关闭确认再移入，
+    /// 取消确认则不移入（不静默恢复同步）。
+    private func presentMoveInOptions() {
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("diary.archive", comment: ""),
+            message: String(format: NSLocalizedString("vault.move_in.desc", comment: ""), BearyAppLockSettings.biometryName),
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("vault.move_in.sync", comment: ""), style: .default, handler: { [weak self] in
+                    guard let self = self else { return }
+                    if self.entry.isDeviceOnly {
+                        self.setDeviceOnly(false) { [weak self] in self?.setArchived(true) }
+                    } else {
+                        self.setArchived(true)
+                    }
+                }),
+                BearyConfirmSheet.Action(title: NSLocalizedString("vault.move_in.device_only", comment: ""), style: .default, handler: { [weak self] in
+                    guard let self = self else { return }
+                    if self.entry.isDeviceOnly {
+                        self.setArchived(true)
+                    } else {
+                        self.setDeviceOnly(true) { [weak self] in self?.setArchived(true) }
+                    }
+                }),
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: nil)
+            ]
+        )
     }
 
     // MARK: - 内容高（底 sheet detent 用）
@@ -258,15 +318,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
     }
 
-    // MARK: - 开关
-
-    @objc private func archiveSwitchChanged(_ sender: UISwitch) {
-        setArchived(sender.isOn)
-    }
-
-    @objc private func deviceOnlySwitchChanged(_ sender: UISwitch) {
-        setDeviceOnly(sender.isOn)
-    }
+    // MARK: - 暗格／只留本机
 
     /// 放进／移出暗格：本地落盘＋bump updatedAt 即终态，随同步路
     /// （iCloud／WebDAV／局域网）传播——同步推阶段只认 updatedAt
@@ -275,16 +327,10 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     /// 可选镜像：成功只对齐 archivedAt，失败不回滚、不 toast
     ///（本地优先下篇可能根本不在服务端，接口失败不该把暗格弹回去）。
     private func setArchived(_ target: Bool) {
-        guard let entryId = entry.id, !entryId.isEmpty else {
-            archiveSwitch.setOn(entry.isArchived, animated: true)
-            return
-        }
-        guard !archiveBusy else {
-            archiveSwitch.setOn(entry.isArchived, animated: true)
-            return
-        }
+        guard let entryId = entry.id, !entryId.isEmpty else { return }
+        guard !archiveBusy else { return }
         archiveBusy = true
-        archiveSwitch.isEnabled = false
+        refreshActionRows()
         entry.archived = target ? 1 : 0
         entry.archivedAt = target ? Date.nowMs : nil
         entry.updatedAt = Date.nowMs
@@ -292,11 +338,12 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.archiveBusy = false
-                self.archiveSwitch.isEnabled = true
+                self.refreshActionRows()
                 BearyEntrySync.shared.kickForCurrentUser(force: true)
             }
         }
         onChanged?(entry)
+        refreshActionRows()
         guard SessionManager.shared.isLoggedIn,
               entry.authorId != SessionManager.localAccountId else { return }
         let completion: (Result<BearyAPI.ArchiveResponse, APIError>) -> Void = { [weak self] result in
@@ -322,22 +369,18 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     /// 引用改成本地哈希 key）再调删除接口；本地重指做不到时只设标记、不删
     ///（删了就看不了图）。关闭时只改标记（服务端副本不恢复，见 SUMMARY 缺口）。
     /// 验收（2026-12-11 13:54）：转换后的篇看图读本地、不等服务器下载。
-    private func setDeviceOnly(_ target: Bool) {
+    /// completion 只在目标态真正落定后调（移入暗格选同步范围时排在
+    /// 移入之前用）；忙碌／取消确认不调，调用方不得据此继续移入。
+    private func setDeviceOnly(_ target: Bool, completion: (() -> Void)? = nil) {
         // 转换在途（busy）时不接受关闭确认：确认落盘会被转换收尾覆盖，
-        // 开关态与真实态分叉；先回弹到真实态。
-        guard !deviceOnlyBusy else {
-            deviceOnlySwitch.setOn(entry.isDeviceOnly, animated: true)
-            return
-        }
-        guard entry.id?.isEmpty == false else {
-            deviceOnlySwitch.setOn(entry.isDeviceOnly, animated: true)
-            return
-        }
+        // 界面态与真实态分叉。
+        guard !deviceOnlyBusy else { return }
+        guard entry.id?.isEmpty == false else { return }
         if target {
-            convertToDeviceOnly()
+            convertToDeviceOnly(completion: completion)
             return
         }
-        // 关闭即恢复同步，隐私后果与打开不对称：先确认，取消/划掉回弹开关。
+        // 关闭即恢复同步，隐私后果与打开不对称：先确认，取消/划掉不动。
         BearyConfirmSheet.show(
             from: self,
             title: NSLocalizedString("vault.device_only.off.title", comment: ""),
@@ -371,31 +414,25 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
                     }
                     self.onChanged?(self.entry)
                     self.refreshWarningVisibility()
+                    self.refreshActionRows()
+                    completion?()
                 }),
-                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: { [weak self] in
-                    self?.deviceOnlySwitch.setOn(true, animated: true)
-                })
-            ],
-            onDismissWithoutAction: { [weak self] in
-                self?.deviceOnlySwitch.setOn(true, animated: true)
-            }
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: nil)
+            ]
         )
     }
 
-    /// 打开只留本机：转换中开关禁用；无服务端媒体时直接设标记。
-    private func convertToDeviceOnly() {
-        guard !deviceOnlyBusy else {
-            deviceOnlySwitch.setOn(entry.isDeviceOnly, animated: true)
-            return
-        }
+    /// 打开只留本机：转换中选项行禁用；无服务端媒体时直接设标记。
+    private func convertToDeviceOnly(completion: (() -> Void)? = nil) {
+        guard !deviceOnlyBusy else { return }
         deviceOnlyBusy = true
-        deviceOnlySwitch.isEnabled = false
+        refreshActionRows()
         let imageHasServerKey = (entry.images ?? []).contains { !BearyCloudKitSync.isContentHash($0) }
         let liveHasServerKey = (entry.liveVideos ?? [:]).values.contains { !BearyCloudKitSync.isContentHash($0) }
         let videoHasServerKey = (entry.videoKey.map { !BearyCloudKitSync.isContentHash($0) } ?? false)
             || (entry.videoPosterKey.map { !BearyCloudKitSync.isContentHash($0) } ?? false)
         if !imageHasServerKey && !liveHasServerKey && !videoHasServerKey {
-            finishDeviceOnlyOn(convertedEntry: entry)
+            finishDeviceOnlyOn(convertedEntry: entry, completion: completion)
             return
         }
         let snapshot = entry
@@ -404,7 +441,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
                 guard let self = self else { return }
                 switch result {
                 case .success(let outcome):
-                    self.finishDeviceOnlyOn(convertedEntry: outcome.entry)
+                    self.finishDeviceOnlyOn(convertedEntry: outcome.entry, completion: completion)
                     // 游客未登录没有服务端副本可删，deleteImages 必 401，只弹误导 toast，跳过。
                     if !outcome.keysToDelete.isEmpty && SessionManager.shared.isLoggedIn {
                         BearyAPI.shared.deleteImages(keys: outcome.keysToDelete, entryId: snapshot.id) { [weak self] deleteResult in
@@ -436,15 +473,16 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
                     self.onChanged?(self.entry)
                     self.refreshWarningVisibility()
                     self.deviceOnlyBusy = false
-                    self.deviceOnlySwitch.isEnabled = true
+                    self.refreshActionRows()
                     self.showToast(message: NSLocalizedString("vault.device_only.local_bytes_missing", comment: ""))
+                    completion?()
                 }
             }
         }
     }
 
     /// 打开只留本机收尾（转换成功或无服务端媒体时）：设标记、落盘、通知容器。
-    private func finishDeviceOnlyOn(convertedEntry: Entry) {
+    private func finishDeviceOnlyOn(convertedEntry: Entry, completion: (() -> Void)? = nil) {
         entry = convertedEntry
         entry.deviceOnly = true
         entry.updatedAt = Date.nowMs
@@ -456,7 +494,8 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         onChanged?(entry)
         refreshWarningVisibility()
         deviceOnlyBusy = false
-        deviceOnlySwitch.isEnabled = true
+        refreshActionRows()
+        completion?()
     }
 
     /// 删各已生效同步路上的已有副本；删不掉的路记 pending、页内
@@ -511,7 +550,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         let entryToSave = entry
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
             _ = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entryToSave)
-            // 开关变更即时重算小组件快照（落盘后重算，读到的已是新态）：
+            // 隐私变更即时重算小组件快照（落盘后重算，读到的已是新态）：
             // 放进暗格的今天篇摘要不得残留在主屏／锁屏。
             BearyWidgetSnapshotWriter.refresh()
             completion?()
