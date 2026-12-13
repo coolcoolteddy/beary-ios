@@ -29,7 +29,7 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.bg
+        view.backgroundColor = BearyColors.surface3
         attachContentViews()
     }
 
