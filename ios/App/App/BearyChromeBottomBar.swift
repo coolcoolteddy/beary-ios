@@ -183,14 +183,20 @@ extension BearyChromeViewController {
     }
 
     /// 手指在底栏上拖动时填色跟手指走（Threads 式，Li 2026-12-09 定）：
-    /// 滑块中心即手指 x，遮罩每帧重算，填色边缘贴着手指
+    /// 滑块中心跟拖动位移 1:1 走，遮罩每帧重算，填色边缘贴着滑块
     /// 扫过图标；手指离开后滑块滑向落点段——手指过段中点系统已提交新段
     /// （valueChanged 已发，跟新选段），没过则弹回旧段（取消时同样回旧段），
     /// 与右滑返回“过半完成”同口径。
+    /// 跟手进度（Li 2026-12-13 真机纠正）：按下点通常不在段中心，旧写法把
+    /// 滑块中心直接设成手指 x，填色瞬间跳一个抓取偏移、之后全程与系统
+    /// pill 差这一截，手指拖到边缘时中心还能跑到 0／栏宽，而 pill 行程
+    /// 只在两段中心之间。改按下时记抓取偏移（capsuleDragOffset），拖动中
+    /// 中心 = 手指 x + 偏移并钳在两段中心之间，与 pill 同行程同进度。
     func bottomSegmentTrackingChanged(_ x: CGFloat?) {
         guard let seg = bottomSegmented, seg.bounds.width > 0 else { return }
         bottomBaseTrackingChanged(x)
         guard let x = x else {
+            capsuleDragOffset = nil
             let committed: Int? = seg.selectedSegmentIndex == UISegmentedControl.noSegment ? nil : seg.selectedSegmentIndex
             // 若已有向同一目标的滑动在跑，不重开（valueChanged 刚发的滑动即此情形）。
             if capsuleDisplayLink != nil && capsuleAnimTo == (committed ?? -1) { return }
@@ -199,7 +205,15 @@ extension BearyChromeViewController {
         }
         capsuleDisplayLink?.invalidate()
         capsuleDisplayLink = nil
-        capsuleSliderX = min(max(x, 0), seg.bounds.width)
+        let firstCenter = segmentCenterX(0, in: seg)
+        let lastCenter = segmentCenterX(1, in: seg)
+        if capsuleDragOffset == nil {
+            // 按下首帧只记偏移、不挪滑块；无滑块（noSegment）时以手指位置
+            // 钳进段中心行程作起点，之后同样跟位移走。
+            let startX = capsuleSliderX ?? min(max(x, firstCenter), lastCenter)
+            capsuleDragOffset = startX - x
+        }
+        capsuleSliderX = min(max(x + (capsuleDragOffset ?? 0), firstCenter), lastCenter)
         updateBottomFillMasks()
     }
 
@@ -233,16 +247,21 @@ extension BearyChromeViewController {
         layoutBottomBaseHighlight()
     }
 
-    /// 高光框跟手指 x（中心钳 55…栏宽-55，高光框不伸出底座）。
+    /// 高光中心跟手指 x（Li 2026-12-13 真机：跟手进度与实际不一样）：
+    /// 旧写法高光框宽 110、中心钳 55…栏宽-55，手指拖到两端时高光
+    /// 中心离手指最远差 55pt、进度明显滞后。改高光层铺满底座、只挪
+    /// 径向渐变中心到手指 x，半径仍横 55／纵半高，高光靠自身圆角
+    /// 裁剪不伸出底座，中心全程与手指同位。
     func layoutBottomBaseHighlight() {
         guard let highlight = bottomBaseHighlightView else { return }
         let width = BearyChromeMetrics.bottomBarWidth
-        let center = min(max(bottomBasePressX, 55), width - 55)
-        highlight.frame = CGRect(
-            x: center - 55, y: 0,
-            width: 110, height: BearyChromeMetrics.bottomBarHeight
-        )
-        highlight.layer.sublayers?.first?.frame = highlight.bounds
+        let height = BearyChromeMetrics.bottomBarHeight
+        highlight.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        guard let gradient = highlight.layer.sublayers?.first as? CAGradientLayer else { return }
+        gradient.frame = highlight.bounds
+        let centerX = min(max(bottomBasePressX, 0), width) / width
+        gradient.startPoint = CGPoint(x: centerX, y: 0.5)
+        gradient.endPoint = CGPoint(x: centerX + 55 / width, y: 1)
     }
 
     /// 底座最终 transform：chrome 位移（抽屉跟移＋收起下移）∘ 按压拉伸。
