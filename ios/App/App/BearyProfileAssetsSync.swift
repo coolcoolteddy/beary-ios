@@ -235,12 +235,12 @@ enum BearyProfileAssetsStore {
 
     // MARK: 字节（持久目录＋媒体缓存镜像）
 
-    /// 小资产持久目录：Application Support/beary-profile-assets。
+    /// 小资产持久目录：Application Support/profile-assets。
     /// Caches 里的媒体缓存可被系统清，这里是唯一副本的家。
     static func persistentDirectory() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let dir = base.appendingPathComponent("beary-profile-assets", isDirectory: true)
+        let dir = base.appendingPathComponent("profile-assets", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
