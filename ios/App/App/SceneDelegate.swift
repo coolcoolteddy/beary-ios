@@ -330,7 +330,7 @@ final class BottomSegmentAccessibilityElement: UIAccessibilityElement {
     override var accessibilityFrameInContainerSpace: CGRect {
         get {
             guard let seg = segmentControl, seg.bounds.width > 0 else { return .zero }
-            let width = seg.bounds.width / 3
+            let width = seg.bounds.width / 2
             return CGRect(x: CGFloat(segmentIndex) * width, y: 0, width: width, height: seg.bounds.height)
         }
         set {}
@@ -431,7 +431,7 @@ final class BearyChromeViewController: UIViewController {
     /// 与已拆除的时间线筛选条同款热区扩类；系统自绘玻璃与选中 pill，不再自绘 pill）。
     var bottomSegmented: BearyHit44SegmentedControl!
     /// 分段器后方的模糊衬底（Li 2026-10-26：分段器太透，加一层模糊）：
-    /// systemMaterial，随深浅自适应；与分段器同中心同尺寸（288×58，见下方约束），
+    /// systemMaterial，随深浅自适应；与分段器同中心同尺寸（192×58，见下方约束），
     /// 保证盖住分段器全幅与边缘抗锯齿；永不拦截触摸（isUserInteractionEnabled 恒 false，
     /// 不会吞触摸），藏显与位移只跟 setBarsVisible 走。
     var bottomBlurView: UIVisualEffectView?
@@ -447,14 +447,14 @@ final class BearyChromeViewController: UIViewController {
     /// （Li 2026-12-13 定，去掉自绘胶囊，避免两层选中阴影）。每段图标画两层——下面描边版（分段器自身
     /// 常驻）、上面填色版（bottomFillOverlays 覆盖层），填色层挂遮罩，只露出
     /// 胶囊内的部分；图标一半在胶囊内一半在外时只有那一半填色。滑块位置不用
-    /// 私有视图探测：分段器三段等宽（apportionsSegmentWidthsByContent=false，
-    /// 栏宽 288 恒定），段中心可直接由段号算出；滑块中心在段中心之间插值
+    /// 私有视图探测：分段器两段等宽（apportionsSegmentWidthsByContent=false，
+    /// 栏宽 192 恒定），段中心可直接由段号算出；滑块中心在段中心之间插值
     /// （点按／程序化切换约 0.26s、BearyMotion.normal，余弦缓动），手指拖动
     /// 时直接取手指 x；连续点按从当前位置重开插值，不跳回起点。滑块半宽
     /// capsuleHalfWidth 由 Li 22:20 截图实测：玻璃边缘宽约 93pt（iPhone 17 Pro
     /// 3x 截图，滑块停在首页与消息之间时左缘 x≈420px、右缘 x≈699px），段宽
     /// 96pt，滑块宽 93pt、每侧比段窄约 1.5pt。capsuleSliderX 为当前滑块中心 x
-    /// （分段器坐标，nil = 无滑块／三段全描边，对应 noSegment）；落稳后与
+    /// （分段器坐标，nil = 无滑块／两段全描边，对应 noSegment）；落稳后与
     /// selectedSegmentIndex 的段中心一致。读屏 .selected 仍以
     /// selectedSegmentIndex 为准，不跟滑块走（见 BottomSegmentAccessibilityElement）。
     var capsuleSliderX: CGFloat? = BearyChromeMetrics.bottomSegmentWidth / 2
@@ -462,7 +462,7 @@ final class BearyChromeViewController: UIViewController {
     var capsuleAnimTo: Int = 0
     var capsuleAnimStart: CFTimeInterval = 0
     var capsuleDisplayLink: CADisplayLink?
-    /// 底栏三段填色覆盖层（index = 段号）：填色版图标，24×24，挂在分段器名下、
+    /// 底栏两段填色覆盖层（index = 段号）：填色版图标，24×24，挂在分段器名下、
     /// 盖在各段描边图标正上方（随栏同显隐、同位移，不拦截触摸）；
     /// 每层挂一个矩形遮罩，遮罩框 = 滑块矩形与该段图标框的交集，随滑块实时更新。
     /// 遮罩只裁横向：滑块高约 62pt、图标高 24pt，滑块纵向全盖图标，图标带内滑块
@@ -475,18 +475,18 @@ final class BearyChromeViewController: UIViewController {
     var composeFabButton: UIButton?
     /// 系统玻璃滑块半宽（见上，实测 93pt / 2）。系统指示器几何若变，只改这一处。
     let capsuleHalfWidth: CGFloat = BearyChromeMetrics.capsuleHalfWidth
-    /// 底栏三段图标名（描边版／填色版一一对应，顺序：时间线、记忆、回顾）。
+    /// 底栏两段图标名（描边版／填色版一一对应，顺序：时间线、回顾；
+    /// Li 2026-12-13 定去掉记忆页，记忆页代码保留、入口移除）。
     /// 填色版是线条本身颜色的黑色剪影 template 图（tint 跟随主题：浅色黑、深色白），
     /// 外轮廓与描边版一致（回顾的四格图标无单独填色版，填色复用同一图；
     /// 时间线是折线加圆点、
     /// 无封闭面可填，填色即加粗）。
     let tabOutlineIcons: [(String, String)] = [
         ("IconTimeline", "icon_calendar"),
-        ("icon_memory", "icon_memory"),
         ("icon_grid", "icon_grid"),
     ]
     let tabFilledIcons: [String] = [
-        "IconTimelineFilled", "icon_memory", "icon_grid",
+        "IconTimelineFilled", "icon_grid",
     ]
     /// 同 tab 连点刷新：上一拍重拍的页、时间、上一拍是否只回了顶（未刷新）。
     /// 第二下在 0.35s 内点同 tab 时直接刷新，不等回顶动画走完（见 retapCurrentPage）。
@@ -606,7 +606,7 @@ final class BearyChromeViewController: UIViewController {
         switch route {
         case .home: self.showPage(.timeline)
         case .timeline: self.showPage(.timeline)
-        case .memory: self.showPage(.memory)
+        case .memory: self.showPage(.timeline) // 记忆页入口已移除（Li 2026-12-13 定），深链落时间线；页代码保留
         case .profile: self.showPage(.me)
         case .search: self.showPage(.search)
         case .editor: self.presentComposer()

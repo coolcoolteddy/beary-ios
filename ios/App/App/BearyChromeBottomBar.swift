@@ -14,17 +14,17 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 底栏填色覆盖层搭建（只在 buildChrome 调一次）：三段常驻描边图，填色版另挂
+    /// 底栏填色覆盖层搭建（只在 buildChrome 调一次）：两段常驻描边图，填色版另挂
     /// 三层覆盖（见 bottomFillOverlays），遮罩初始按当前滑块位置算。搭建后不再
     /// 调 setImage，内部重排不会再把段图标画到覆盖层之上。
 
     func setupBottomFillOverlays() {
         guard let seg = bottomSegmented else { return }
-        for index in 0..<3 {
+        for index in 0..<2 {
             let pair = tabOutlineIcons[index]
             seg.setImage(segmentIcon(named: pair.0, officialFallback: pair.1), forSegmentAt: index)
         }
-        for index in 0..<3 {
+        for index in 0..<2 {
             let overlay = UIImageView(image: segmentIcon(named: tabFilledIcons[index], officialFallback: tabFilledIcons[index]))
             // 填色跟主题：浅色黑、深色白（BearyColors.ink 为动态色，换主题自动跟）。
             overlay.tintColor = BearyColors.ink
@@ -48,7 +48,7 @@ extension BearyChromeViewController {
 
     /// 底栏选中填色（Li 2026-11-22 定，2026-11-28 改跟滑块实时位置，
     /// 2026-11-30 再改按滑块边缘实时裁剪，2026-12-09 改 Threads 式胶囊与
-    /// 填色一起跟手指）：三段描边图常驻，填色靠覆盖层＋遮罩（见
+    /// 填色一起跟手指）：两段描边图常驻，填色靠覆盖层＋遮罩（见
     /// bottomFillOverlays）；每帧按 capsuleSliderX 重算各段遮罩框：滑块矩形与
     /// 该段图标框的交集，拖动时填色跟手指走；选中指示器与阴影只用系统
     /// 自带的那一层（Li 2026-12-13 定）。点按切换（valueChanged）、手指拖动
@@ -58,8 +58,8 @@ extension BearyChromeViewController {
     /// 刷新手势一律不动。
     func updateBottomFillMasks() {
         guard let seg = bottomSegmented, seg.bounds.width > 0 else { return }
-        guard bottomFillOverlays.count == 3 else { return }
-        let segmentWidth = seg.bounds.width / 3
+        guard bottomFillOverlays.count == 2 else { return }
+        let segmentWidth = seg.bounds.width / 2
         let pillRect: CGRect?
         if let sliderX = capsuleSliderX {
             pillRect = CGRect(x: sliderX - capsuleHalfWidth, y: 0, width: capsuleHalfWidth * 2, height: seg.bounds.height)
@@ -105,7 +105,7 @@ extension BearyChromeViewController {
     /// 跟滑块中心重算（见 updateBottomFillMasks），填色边缘即滑块边缘。
     /// 点按／程序化切换都走这里；减动效或栏未布局时直接落到目标段（无滑动，填色也无延迟）。
     /// 连续点按会从滑块当前位置重开插值，不会跳回起点；to 为 nil 时滑块消失、
-    /// 三段全描边（noSegment）。
+    /// 两段全描边（noSegment）。
     func animateCapsuleFill(to: Int?) {
         capsuleDisplayLink?.invalidate()
         capsuleDisplayLink = nil
@@ -140,7 +140,7 @@ extension BearyChromeViewController {
 
     /// 第 index 段的段中心 x（分段器坐标；四段等宽，栏宽 288 恒定）。
     func segmentCenterX(_ index: Int, in seg: UISegmentedControl) -> CGFloat {
-        (CGFloat(index) + 0.5) * (seg.bounds.width / 3)
+        (CGFloat(index) + 0.5) * (seg.bounds.width / 2)
     }
 
     @objc func capsuleFillDisplayLinkTick(_ link: CADisplayLink) {
@@ -196,8 +196,7 @@ extension BearyChromeViewController {
         let index: Int
         switch currentPage {
         case .timeline: index = 0
-        case .memory: index = 1
-        case .me: index = 2
+        case .me: index = 1
         default: index = UISegmentedControl.noSegment
         }
         if seg.selectedSegmentIndex != index {
