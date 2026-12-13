@@ -614,26 +614,4 @@ extension BearyChromeViewController {
         topmostViewController().present(c, animated: BearyMotion.animated(true))
     }
 
-    /// 时间线卡片右滑「引用」（2026-12-07 Li 定）：开一篇新编辑器并预挂该日记
-    /// 为引用卡，用户写新正文后发布（发布时传 quote_id，见 Composer）。
-    /// 走 presentComposer 的新建流程与登录门，不走编辑路径——引用是写新篇，
-    /// 不受 1 小时编辑门限制；只认自己的日记（时间线右滑守卫已拦，本地版
-    /// 引用只引自己的，服务端也会再校验）。
-    /// 时间线卡片右滑「引用」——日记上锁门（2026-12-11）：已上锁的篇被引用会
-    /// 把内容嵌进新日记，须先过 Face ID；取消／失败不开编辑器。
-    func presentComposerForQuote(entry: Entry) {
-        BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
-            guard let self = self, granted else { return }
-            self.presentComposerForQuoteVerified(entry: entry)
-        }
-    }
-
-    /// presentComposerForQuote 本体（验锁后的落点；原函数体一字不动）。
-    private func presentComposerForQuoteVerified(entry: Entry) {
-        guard SessionManager.shared.isLoggedIn else {
-            presentLoginGate()
-            return
-        }
-        presentComposer(presetQuoteEntry: entry)
-    }
 }
