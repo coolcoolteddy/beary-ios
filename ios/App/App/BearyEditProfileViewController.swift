@@ -377,7 +377,7 @@ class BearyEditProfileViewController: UIViewController {
         // 改昵称防抖预检（数据同步审阅 #10）：与签名行的 editingChanged 同款接线。
         nameField.addTarget(self, action: #selector(nameFieldChanged), for: .editingChanged)
         signatureField.addTarget(self, action: #selector(signatureFieldChanged), for: .editingChanged)
-        scrollView.keyboardDismissMode = .onDrag
+        scrollView.keyboardDismissMode = .interactive
         NotificationCenter.default.addObserver(self, selector: #selector(editKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(editKeyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(editKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)

@@ -1,6 +1,8 @@
 import UIKit
 
 // O-2 拆分：键盘弹出／收起＋底部内边距（自 BearySearchViewController.swift 纯搬移，零行为变化）
+// 2026-12-14 键盘批：inset 改统一口径——键盘起时取 max(底栏占位, 遮挡+12)，
+// 不再底栏 80 与键盘遮挡叠加多垫；跟随系统时长/曲线动画（原无动画直改）。
 
 extension BearySearchViewController {
 
@@ -18,28 +20,26 @@ extension BearySearchViewController {
 
     @objc func keyboardWillHide(_ notification: Notification) {
         keyboardBottomInset = 0
-        applyKeyboardBottomInset()
+        applyKeyboardBottomInset(note: notification)
     }
 
-    /// 键盘帧统一换算（WillShow / WillChangeFrame 共用）：
-    /// 底栏占位与安全区由 chromeBottomInset 一次算清，键盘只补安全区之上的
-    /// 遮挡部分（帧底边贴视图底边才计，浮动键盘不贴底计 0），安全区不重复计。
+    /// 键盘帧统一换算（WillShow / WillChangeFrame 共用）：贴底键盘的 inset
+    /// 走 KeyboardInset 统一口径（滚动区底到键盘顶的遮挡 + 12），浮动键盘
+    /// 计 0（搜索框在顶部本就不会被盖住）。
     func updateKeyboardBottomInset(from notification: Notification) {
         guard let frameValue = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
-        // 聊天/登录同款：先转窗口坐标再算实际遮挡；贴底键盘按遮挡垫底，
-        // 浮动键盘（底边未贴视图底边）不垫空白——搜索框在顶部本就不会被盖住。
         let frameInView = view.convert(frameValue.cgRectValue, from: nil)
-        if frameInView.maxY >= view.bounds.height - 1 {
-            keyboardBottomInset = max(0, view.bounds.height - frameInView.minY - view.safeAreaInsets.bottom)
-        } else {
-            keyboardBottomInset = 0
-        }
-        applyKeyboardBottomInset()
+        keyboardBottomInset = KeyboardInset.bottom(forKeyboardFrame: frameInView, scrollView: scrollView, in: view)
+        applyKeyboardBottomInset(note: notification)
     }
 
-    func applyKeyboardBottomInset() {
+    func applyKeyboardBottomInset(note: Notification) {
         let chrome = BearyChrome.chromeBottomInset(includesFab: false, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
-        scrollView.contentInset.bottom = chrome + keyboardBottomInset
-        scrollView.scrollIndicatorInsets.bottom = chrome + keyboardBottomInset
+        // 键盘盖住底栏时底栏占位不再叠加：取两者较大者，末行距键盘顶 12。
+        let bottom = max(chrome, keyboardBottomInset)
+        KeyboardInset.animate(note: note) { [weak self] in
+            self?.scrollView.contentInset.bottom = bottom
+            self?.scrollView.scrollIndicatorInsets.bottom = bottom
+        }
     }
 }

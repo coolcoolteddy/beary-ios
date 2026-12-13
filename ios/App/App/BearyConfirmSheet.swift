@@ -96,6 +96,11 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let buttonStack = UIStackView()
+    /// 2026-12-14 键盘/减动效批（C-59）：标题/说明/勾选卡走滚动区，
+    /// 按钮组固定贴底——长说明/大字号下内容在滚动区内纵滚，操作钮
+    /// 不再被封顶高度挤出或裁掉（公告 sheet 同款结构）。
+    private let scrollView = UIScrollView()
+    private let scrollContentView = UIView()
 
     /// 非取消在上、取消垫底（iOS 动作表口径；原 alert 的按钮文案与顺序语义不变）。
     private var orderedActions: [BearyConfirmSheet.Action] {
@@ -121,6 +126,12 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         super.viewDidLoad()
         BearySheetChrome.applyTopCorners(to: view)
 
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.delaysContentTouches = false
+        view.addSubview(scrollView)
+        scrollContentView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(scrollContentView)
+
         // 空标题时标题行整个折叠：不建 label、不参与布局，首行直接贴顶距
         // （个人页 ••• 菜单等无标题调用方，上面不再空一大块）；有标题时原样。
         let hasTitle = !sheetTitle.isEmpty
@@ -129,7 +140,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             titleLabel.text = sheetTitle
             BearySheetChrome.configureTitle(titleLabel)
             titleLabel.numberOfLines = 0
-            view.addSubview(titleLabel)
+            scrollContentView.addSubview(titleLabel)
         }
 
         let hasMessage = (sheetMessage?.isEmpty == false)
@@ -140,7 +151,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             messageLabel.adjustsFontForContentSizeCategory = true
             messageLabel.textColor = BearyColors.gray
             messageLabel.numberOfLines = 0
-            view.addSubview(messageLabel)
+            scrollContentView.addSubview(messageLabel)
         }
 
         // 显式勾选项（调用方传 toggle 时才出现）：标题＋说明＋系统开关，默认不勾。
@@ -190,11 +201,12 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         // 常垫底，136 上实测被拉到约 74pt，应为 44pt）；改 .equalSpacing 自称修掉，
         // 但 138 截图实证：只有一个 arranged subview（分组卡）时 .equalSpacing
         // 照样拉伸卡片、卡内 .fill 再把多余全塞给末行，删除行仍约 74pt。
-        // 真正的修法在底锚（下）：改 lessThanOrEqualTo，栈贴内容高、不拉伸卡片；
-        // .equalSpacing 保留（toggle＋卡片两子视图时只拉大间距）。
+        // 2026-12-14 起勾选卡移入滚动区、按钮栈只剩操作组，多余高度进
+        // 滚动区（见下底锚），栈不再被拉伸；.equalSpacing 保留无害。
         buttonStack.distribution = .equalSpacing
         if let toggleCard {
-            buttonStack.addArrangedSubview(toggleCard)
+            toggleCard.translatesAutoresizingMaskIntoConstraints = false
+            scrollContentView.addSubview(toggleCard)
         }
         // 操作钮（2026-11-30 Li 定：底部弹窗分组卡片口径）：
         // 只有一个操作时保持单独主按钮（Threads 式「完成」口径，sheetPrimary
@@ -255,38 +267,54 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         view.addSubview(buttonStack)
 
         // 顶距 30（抓手顶 10＋高 4＋间距 16）：标题在时标题贴此距，标题空时
-        // 首行（说明／勾选行／按钮组）直接贴此距。
+        // 首行（说明／勾选行）直接贴此距。滚动内容底留 16 与按钮组隔开；
+        // 无标题无说明无勾选（纯菜单）时滚动区内容高只剩顶距+底留白，
+        // 与改前按钮组贴顶距的占位一致。
         let topInset = BearySheetChrome.titleTopInset
+        var aboveButtons: UIView?
         if hasTitle {
             NSLayoutConstraint.activate([
                 // 顶部留白与旧抓手区等高：系统抓手占顶区，标题位置不动；
                 // 一律不要 ×，标题右缘放回内容边 -16。
-                titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: topInset),
-                titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-                titleLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+                titleLabel.topAnchor.constraint(equalTo: scrollContentView.topAnchor, constant: topInset),
+                titleLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
+                titleLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
             ])
+            aboveButtons = titleLabel
         }
         if hasMessage {
             NSLayoutConstraint.activate([
-                messageLabel.topAnchor.constraint(equalTo: hasTitle ? titleLabel.bottomAnchor : view.topAnchor, constant: hasTitle ? 8 : topInset),
-                messageLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-                messageLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+                messageLabel.topAnchor.constraint(equalTo: aboveButtons?.bottomAnchor ?? scrollContentView.topAnchor, constant: aboveButtons == nil ? topInset : 8),
+                messageLabel.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
+                messageLabel.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
             ])
+            aboveButtons = messageLabel
         }
-        // 按钮组顶缘：贴说明（无说明贴标题；标题空时贴顶距）。勾选行已进卡、
-        // 随按钮组走，不再单独锚点。
-        let aboveButtons: UIView? = hasMessage ? messageLabel : (hasTitle ? titleLabel : nil)
-        NSLayoutConstraint.activate([
-            buttonStack.topAnchor.constraint(equalTo: aboveButtons?.bottomAnchor ?? view.topAnchor, constant: aboveButtons == nil ? topInset : 16),
-        ])
+        if let toggleCard {
+            NSLayoutConstraint.activate([
+                toggleCard.topAnchor.constraint(equalTo: aboveButtons?.bottomAnchor ?? scrollContentView.topAnchor, constant: aboveButtons == nil ? topInset : 16),
+                toggleCard.leadingAnchor.constraint(equalTo: scrollContentView.leadingAnchor, constant: 16),
+                toggleCard.trailingAnchor.constraint(equalTo: scrollContentView.trailingAnchor, constant: -16),
+            ])
+            aboveButtons = toggleCard
+        }
+        if let aboveButtons {
+            aboveButtons.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -16).isActive = true
+        } else {
+            // 纯菜单：滚动内容只占顶距，按钮组位置与改前一致。
+            scrollContentView.heightAnchor.constraint(equalToConstant: topInset).isActive = true
+        }
+        // 滚动区底边贴按钮组顶边（999：容器封顶压短 sheet 时先断这条，
+        // 按钮组仍贴底可见，滚动区塌短、内容纵滚，不动按钮高）。
+        let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: buttonStack.topAnchor)
+        scrollBottom.priority = UILayoutPriority(rawValue: 999)
+        SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         NSLayoutConstraint.activate([
             buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            // 底锚用 ≤ 不用 ==：sheet 高常被高估约 25–30pt（2026-12-06 138 截图
-            // 实测：内容 204pt、sheet 约 229pt），== 会把多余高度塞进按钮栈、
-            // 再塞进分组卡末行（删除行约 74pt）；≤ 让栈贴内容高，多余只留
-            // 底部空白，各行保持 44pt。
-            buttonStack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            // 按钮组贴底固定（滚动区在上）：底锚等式，栈高由内容定，
+            // 多余高度只进滚动区，不再塞进按钮栈/分组卡末行。
+            buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
     }
 
@@ -298,11 +326,17 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高；宽/字号档变化时跟帧补齐。
     /// extraBottomInset 只在进场前（未进窗口、安全区为 0）用调用方的安全区补齐。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        let width = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
-        let target = CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)
-        let size = view.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-        let height = ceil(size.height) + extraBottomInset
-        BearySystemSheet.applyPreferredContentSize(CGSize(width: width, height: height), for: self)
+        // 滚动区无固有高，整体系 fitting 算不出高：滚动内容高（已含底
+        // 16 留白）＋按钮组高＋底边距＋安全区分别相加（公告 sheet 同款）；
+        // 封顶 0.88 由容器做，超高时标题/说明/勾选在滚动区内纵滚、
+        // 按钮组贴底不动，大字号不裁。
+        BearySystemSheet.applyFittingContentSize(
+            for: self,
+            contentViews: [scrollContentView, buttonStack],
+            bottomPadding: BearySystemSheet.contentBottomPadding,
+            fallbackWidth: bearyFallbackWidth(for: view),
+            extraBottomInset: extraBottomInset
+        )
     }
 
     @objc private func toggleValueChanged(_ sender: UISwitch) {

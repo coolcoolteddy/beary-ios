@@ -104,6 +104,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         view.backgroundColor = .clear
         buildLayout()
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         updatePreferredSheetHeight()
         updateSaveEnabled()
@@ -125,6 +126,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.showsVerticalScrollIndicator = false
         scrollView.delaysContentTouches = false
+        scrollView.keyboardDismissMode = .interactive
         view.addSubview(scrollView)
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.axis = .vertical
@@ -378,25 +380,16 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     @objc private func keyboardWillShow(_ note: Notification) {
         guard let value = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
         let frameInView = view.convert(value.cgRectValue, from: nil)
-        // 键盘只要盖住 sheet 就垫满重叠高：内容钉 contentLayoutGuide 后
-        // contentSize 随内容长，垫了 inset 保存钮才能滚到键盘上方；
-        // 只在盖住输入框时垫、且少垫安全区那截，保存钮会被键盘压住够不到。
-        let bottom = frameInView.intersects(view.bounds) ? max(0, view.bounds.maxY - frameInView.minY) : 0
-        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? BearyMotion.normal
-        let curveRaw = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
-        UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, UIView.AnimationOptions(rawValue: curveRaw << 16)], animations: {
-            self.scrollView.contentInset.bottom = bottom
-            self.scrollView.verticalScrollIndicatorInsets.bottom = bottom
-        })
+        // 2026-12-14 键盘批统一口径：inset = 遮挡 + 12（helper 内算；sheet
+        // 滚动区底锚 view 底，遮挡含安全区那截，保存钮仍能滚到键盘上方）；
+        // 名称框滚到距键盘顶 ≥24。键盘高度变化走 WillChangeFrame 同路重算。
+        view.layoutIfNeeded()
+        let focusedRect = nameField.isFirstResponder ? view.convert(nameField.bounds, from: nameField) : nil
+        KeyboardInset.apply(to: scrollView, keyboardFrame: frameInView, focusedRect: focusedRect, in: view, note: note)
     }
 
     @objc private func keyboardWillHide(_ note: Notification) {
-        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? BearyMotion.normal
-        let curveRaw = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
-        UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, UIView.AnimationOptions(rawValue: curveRaw << 16)], animations: {
-            self.scrollView.contentInset.bottom = 0
-            self.scrollView.verticalScrollIndicatorInsets.bottom = 0
-        })
+        KeyboardInset.reset(scrollView, note: note)
     }
 
     // MARK: - 系统 sheet 尺寸（邀请页同款：内容高＋边距，超高封顶 88%）

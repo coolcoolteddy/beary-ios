@@ -234,7 +234,7 @@ final class BearyTagEntriesViewController: UIViewController {
         // 嵌套标签页（栈内第 2 层起）先 pop 回上一级标签页；
         // 根页走容器 onBack 关整个标签 modal。
         if let nav = navigationController, nav.viewControllers.count > 1 {
-            nav.popViewController(animated: true)
+            nav.popViewController(animated: BearyMotion.animated(true))
             return
         }
         onBack?()
@@ -573,7 +573,7 @@ final class BearyTagEntriesViewController: UIViewController {
             next.onEntriesChanged = self.onEntriesChanged
             next.onRestoreSnapshotToEditor = self.onRestoreSnapshotToEditor
             next.onVaultChanged = self.onVaultChanged
-            self.navigationController?.pushViewController(next, animated: true)
+            self.navigationController?.pushViewController(next, animated: BearyMotion.animated(true))
         }
     }
 

@@ -483,7 +483,7 @@ extension BearyComposerViewController {
             config.selectionLimit = 1
             let picker = PHPickerViewController(configuration: config)
             picker.delegate = self
-            self.present(picker, animated: true)
+            self.present(picker, animated: BearyMotion.animated(true))
         }
         if let sheet = emotePickerSheet {
             sheet.dismiss(animated: BearyMotion.animated(true), completion: presentPicker)

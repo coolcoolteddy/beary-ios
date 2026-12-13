@@ -229,7 +229,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
     @objc private func closeButtonTapped() {
         didReportExit = true
         onCancel?()
-        dismiss(animated: true)
+        dismiss(animated: BearyMotion.animated(true))
     }
 
     @objc private func confirmButtonTapped() {

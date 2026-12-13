@@ -234,13 +234,13 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             popover.sourceView = sourceView
             popover.sourceRect = sourceView.bounds
         }
-        present(sheet, animated: true)
+        present(sheet, animated: BearyMotion.animated(true))
     }
 
     @objc private func closeButtonTapped() {
         didReportExit = true
         onCancel?()
-        dismiss(animated: true)
+        dismiss(animated: BearyMotion.animated(true))
     }
 
     override func viewDidDisappear(_ animated: Bool) {

@@ -545,7 +545,7 @@ extension BearyChromeViewController {
         developerModeEdgeDismiss.attach(to: vc)
         vc.transitioningDelegate = developerModeEdgeDismiss
         self.developerModeEdgeDismiss = developerModeEdgeDismiss
-        present(vc, animated: true)
+        present(vc, animated: BearyMotion.animated(true))
     }
 
     @objc func devBannerCloseTapped() {

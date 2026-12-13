@@ -32,7 +32,7 @@ extension BearySettingsViewController {
         ], asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = false
-        present(picker, animated: true)
+        present(picker, animated: BearyMotion.animated(true))
     }
 
     /// 导入行副文案：识别中／导入进度；nil = 清空（无静态副文案）。
@@ -105,7 +105,7 @@ extension BearySettingsViewController {
                 preview.modalPresentationStyle = .fullScreen
                 preview.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
                 preview.onConfirm = { [weak self, weak preview] in
-                    preview?.dismiss(animated: true)
+                    preview?.dismiss(animated: BearyMotion.animated(true))
                     self?.runDiaryImport(result: result, accountId: accountId)
                 }
                 preview.onCancel = { [weak self] in
@@ -235,7 +235,7 @@ extension BearySettingsViewController {
             // 等 dismiss 动画完成再弹预览：动画期间 presentedViewController
             // 仍是手动页，presentSettingsPage 的 guard 会把预览吞掉且
             // 导入行锁死（D11-1）。
-            manual?.dismiss(animated: true) {
+            manual?.dismiss(animated: BearyMotion.animated(true)) {
                 self?.confirmManualMapping(structure: structure, mapping: mapping, accountId: accountId)
             }
         }

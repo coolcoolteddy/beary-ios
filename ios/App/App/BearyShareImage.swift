@@ -665,7 +665,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let avatarImage = self.avatarImage
         let presenter = self.presenter
-        dismiss(animated: true) {
+        dismiss(animated: BearyMotion.animated(true)) {
             // polish-p2-24：渲染期间在呈现页给进度 toast，完成弹系统分享
             // 即撤（toast 自行到期，分享页盖在其上不冲突）。
             if let presenter = presenter {

@@ -553,7 +553,7 @@ final class BearyEdgeDismissController: NSObject, UIViewControllerTransitioningD
                 } else {
                     // 1:1 跟手改版：松手过阈值走正常 dismiss，退场弹簧动画从手指
                     // 停下的位置接管；提前插入的底层画面按 R14 交接口径由 animator 接管。
-                    presented.dismiss(animated: true)
+                    presented.dismiss(animated: BearyMotion.animated(true))
                 }
             } else if activeFlight != nil {
                 // 未过阈值：共享飞行原路飞回，页／图／后页／压暗同一弹簧块。

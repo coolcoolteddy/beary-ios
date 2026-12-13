@@ -31,7 +31,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
                     BearyDeveloperMode.shared.setEnabled(true, window: self.view.window)
                 } else {
                     BearyDeveloperMode.shared.exit(window: self.view.window)
-                    self.dismiss(animated: true)
+                    self.dismiss(animated: BearyMotion.animated(true))
                 }
             },
         ]))

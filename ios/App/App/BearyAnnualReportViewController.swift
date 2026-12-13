@@ -1915,7 +1915,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     }
 
     @objc private func closeTapped() {
-        dismiss(animated: true)
+        dismiss(animated: BearyMotion.animated(true))
     }
 
     @objc private func startTapped() {

@@ -122,46 +122,88 @@ enum BearyLabelFade {
 }
 
 
-/// 键盘遮挡滚动区的共享口径（原 Feedback／Login 两份 keyboardWillShow 近乎逐字相同）：
-/// 先判键盘帧与输入框是否相交，再算重叠 bottom（键盘顶到视图底、扣安全区底），
-/// duration／curve 取通知 userInfo，动画块里同时改 contentInset.bottom 与
-/// verticalScrollIndicatorInsets.bottom。ComposerPickers 的 applyKeyboardFrame 与
-/// EditProfile 的 setEditKeyboardInset 是变体（各留自己的 iPad／滚动部分），不在此合。
-/// 私信页已改走 keyboardLayoutGuide，不动。
+/// 键盘遮挡滚动区的共享口径（2026-12-14 键盘批统一数值）：
+/// - 贴底键盘的 bottom inset = 滚动区底边到键盘顶的遮挡 + 12。滚动区底锚
+///   安全区底时即「键盘高 − 安全区底 + 12」；底锚 view 底时安全区那截自然
+///   含在遮挡里，不另扣、不重复计。浮动键盘不贴底不垫 inset（只在盖住
+///   焦点时把焦点滚到键盘上方，见 scrollRectAboveKeyboard）。
+/// - 焦点（光标/输入框）底边距键盘顶至少 24，滚不够时靠 inset 补的滚动量。
+/// - 输入条/贴底主钮距键盘顶 8，由各页在 additionalAnimations 里按同一
+///   遮挡量抬（邮箱页）；本 helper 只管滚动区 inset 与焦点滚动。
+/// - 时长/曲线一律取键盘通知的系统值，收键盘走 interactive 下拉（各页设
+///   keyboardDismissMode）。ComposerPickers 与私信页已有各自口径，不在此合。
 enum KeyboardInset {
-    /// 键盘帧与输入框是否相交（空帧不算相交；浮动键盘停在中部未碰输入框时不垫）。
-    static func overlaps(keyboardFrame: CGRect, inputFrame: CGRect) -> Bool {
-        keyboardFrame.isEmpty == false && keyboardFrame.intersects(inputFrame)
+    /// inset 在遮挡之外多垫的留白。
+    static let bottomPadding: CGFloat = 12
+    /// 焦点底边与键盘顶的最小间距。
+    static let cursorTopMargin: CGFloat = 24
+    /// 贴底输入条/主钮与键盘顶的间距（各页抬钮时用）。
+    static let inputBarTopGap: CGFloat = 8
+
+    /// 贴底键盘应垫的 bottom inset；浮动键盘（底边未贴视图底）为 0。
+    /// keyboardFrame 须已转到 view 坐标（调用方 view.convert）。
+    static func bottom(forKeyboardFrame keyboardFrame: CGRect, scrollView: UIScrollView, in view: UIView) -> CGFloat {
+        guard keyboardFrame.maxY >= view.bounds.maxY - 1, keyboardFrame.minY < view.bounds.maxY else { return 0 }
+        let scrollFrame = view.convert(scrollView.bounds, from: scrollView)
+        return max(0, scrollFrame.maxY - keyboardFrame.minY) + bottomPadding
     }
 
-    /// 键盘与输入框重叠时应垫的 bottom inset；不重叠为 0。
-    /// keyboardFrame／inputFrame 须已转到同一视图坐标（调用方 view.convert）。
-    static func bottom(forKeyboardFrame keyboardFrame: CGRect, inputFrame: CGRect, in view: UIView) -> CGFloat {
-        guard overlaps(keyboardFrame: keyboardFrame, inputFrame: inputFrame) else { return 0 }
+    /// 键盘对 view 底边的遮挡量（不含 +12 留白）：贴底主钮抬升用，
+    /// 钮底 = 安全区底 − 遮挡 − inputBarTopGap 即距键盘顶 8。浮动键盘为 0。
+    static func occlusionAboveSafeArea(forKeyboardFrame keyboardFrame: CGRect, in view: UIView) -> CGFloat {
+        guard keyboardFrame.maxY >= view.bounds.maxY - 1, keyboardFrame.minY < view.bounds.maxY else { return 0 }
         return max(0, view.bounds.maxY - view.safeAreaInsets.bottom - keyboardFrame.minY)
     }
 
-    /// 按通知的系统时长／曲线，把 scrollView 两处 bottom inset 改到重叠量；
-    /// inputFrame 为 nil（无当前输入框）时垫 0。additionalAnimations 在同一动画块内跑
-    ///（如登录页把输入框滚到键盘上方 12pt）。
-    static func apply(to scrollView: UIScrollView, keyboardFrame: CGRect, inputFrame: CGRect?, in view: UIView, note: Notification, additionalAnimations: (() -> Void)? = nil) {
-        let bottom = inputFrame.map { Self.bottom(forKeyboardFrame: keyboardFrame, inputFrame: $0, in: view) } ?? 0
+    /// 按通知的系统时长/曲线，把 scrollView 两处 bottom inset 改到统一口径；
+    /// focusedRect（view 坐标，焦点框或光标矩形）给出时同动画滚到距键盘顶
+    /// ≥24。additionalAnimations 在同一动画块内跑（如贴底主钮抬升）。
+    static func apply(to scrollView: UIScrollView, keyboardFrame: CGRect, focusedRect: CGRect?, in view: UIView, note: Notification, additionalAnimations: (() -> Void)? = nil) {
+        let bottom = Self.bottom(forKeyboardFrame: keyboardFrame, scrollView: scrollView, in: view)
         animate(note: note) {
             scrollView.contentInset.bottom = bottom
             scrollView.verticalScrollIndicatorInsets.bottom = bottom
             additionalAnimations?()
+            if let focusedRect {
+                scrollRectAboveKeyboard(focusedRect, keyboardFrame: keyboardFrame, scrollView: scrollView)
+            }
         }
     }
 
-    /// 带系统动画的复位（反馈页 keyboardWillHide 同款：时长／曲线取通知）。
-    static func reset(_ scrollView: UIScrollView, note: Notification) {
+    /// 带系统动画的复位（keyboardWillHide 同款：时长/曲线取通知）。
+    /// additionalAnimations 同块跑（如贴底主钮回落）。
+    static func reset(_ scrollView: UIScrollView, note: Notification, additionalAnimations: (() -> Void)? = nil) {
         animate(note: note) {
             scrollView.contentInset.bottom = 0
             scrollView.verticalScrollIndicatorInsets.bottom = 0
+            additionalAnimations?()
         }
     }
 
-    private static func animate(note: Notification, animations: @escaping () -> Void) {
+    /// 把 rect（view 坐标）滚到距键盘顶至少 cursorTopMargin；已够远不动，
+    /// 滚量封顶到可滚上限（inset 已垫 +12，正常够滚）。须在 inset 改完的
+    /// 同一动画块内调用，contentOffset 变化随键盘动画一起走。
+    static func scrollRectAboveKeyboard(_ rect: CGRect, keyboardFrame: CGRect, scrollView: UIScrollView) {
+        let excess = rect.maxY + cursorTopMargin - keyboardFrame.minY
+        guard excess > 0, rect.minY < keyboardFrame.maxY else { return }
+        let maxOffsetY = max(-scrollView.contentInset.top,
+                             scrollView.contentSize.height + scrollView.contentInset.bottom - scrollView.bounds.height)
+        let targetY = min(maxOffsetY, scrollView.contentOffset.y + excess)
+        guard targetY > scrollView.contentOffset.y else { return }
+        scrollView.contentOffset.y = targetY
+    }
+
+    /// 视图树里当前第一响应者（子页壳等不知道具体字段的页面用）。
+    static func firstResponder(in view: UIView) -> UIView? {
+        if view.isFirstResponder { return view }
+        for subview in view.subviews {
+            if let found = firstResponder(in: subview) { return found }
+        }
+        return nil
+    }
+
+    /// 键盘通知的系统时长/曲线动画（各页自有抬升/复位共用，不各写一份）。
+    static func animate(note: Notification, animations: @escaping () -> Void) {
         let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
         let curveRaw = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
         UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, UIView.AnimationOptions(rawValue: curveRaw << 16)], animations: animations)
