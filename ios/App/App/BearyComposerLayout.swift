@@ -310,7 +310,7 @@ extension BearyComposerViewController {
         // 顶栏日记本钮：纯图标 24pt 墨色、44pt 热区，紧贴发布钮左侧（间距 8，
         // 与现行顶栏钮间距一致）；编辑模式隐藏（编辑不改归属），菜单由
         // refreshBookMenu 按本列表重建，当前本打勾。
-        bookButton.setImage(BearyIconImages.image(named: "icon_list", pointSize: 24), for: .normal)
+        bookButton.setImage(BearyIconImages.image(named: "icon_diary", pointSize: 24), for: .normal)
         bookButton.tintColor = BearyColors.ink
         bookButton.accessibilityLabel = NSLocalizedString("books.composer_button", comment: "")
         bookButton.menu = makeBookMenu()
