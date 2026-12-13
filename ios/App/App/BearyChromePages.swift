@@ -165,10 +165,6 @@ extension BearyChromeViewController {
             break // 系统信整页已随本地版删除
         case .tagpicker:
             BearyTagPicker.show(from: self, selected: [], onConfirm: { _ in })
-        case .depthbg:
-            // 景深背景选择页：个人页封面带同款（sheet，默认主题、非 Plus）。
-            let depthPicker = BearyDepthBackgroundViewController(currentTheme: .none, isPlus: false, onPick: { _, _ in true })
-            BearySystemSheet.present(depthPicker, from: self)
         case .devmode:
             // 开发者模式页：dev banner 入口同款（全屏＋EdgeDismiss）。
             let devVC = BearyDeveloperModeViewController()
