@@ -49,6 +49,11 @@ extension BearyDiaryMapViewController {
         geocodeCache.removeAll()
         districtLocaleNamesCache.removeAll()
         groupDisplayNames.removeAll()
+        locatedCoordinates.removeAll()
+        clusterAnnotations.removeAll()
+        groupHierarchies.removeAll()
+        hierarchyResolveAttempted.removeAll()
+        lastClusterRawLevel = nil
         selectedEntryDisplayLines.removeAll()
         didInitialGeocode = false
         didCenterOnUserLocation = false

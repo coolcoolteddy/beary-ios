@@ -6,55 +6,176 @@ import CoreLocation
 
 extension BearyDiaryMapViewController {
 
-    /// 补一批标记（缓存批或单组编出）：按组 ID 增量更新（P2-9）——
-    /// 已在地图上的组只就地更新坐标/标题/篇数，标记对象不重建，
-    /// 选中态与气泡因此保持；新组才新建标记。
+    /// 补一批已定位组（缓存批或单组编出）：坐标记入聚合输入，
+    /// 刷新当前缩放档的逐级聚合（国家→省/州→城市→区→具体地点）。
     /// 只补标记、不调视角：首次视野由 applyGeocodedGroups 在整批初始
-    /// 解析完成时对全部已定位标记整体调整一次（审计四轮第 3 项），
+    /// 解析完成时按全部已定位坐标整体调整一次（审计四轮第 3 项），
     /// 此后不再抢用户正在看的区域。
-    /// 大头针带组 ID（P1-6）：title 是展示名，同名不同区的两组
-    /// title 相同，认组不靠 title（见 group(for:)）。
     func addLocatedAnnotations(_ items: [(group: BearyLocationMapGroup, coordinate: CLLocationCoordinate2D)]) {
         guard !items.isEmpty else { return }
-        var newAnnotations: [MKPointAnnotation] = []
         for item in items {
-            if let existing = locatedAnnotations[item.group.id] {
-                existing.coordinate = item.coordinate
-                existing.title = groupDisplayNames[item.group.id] ?? item.group.key
-                existing.subtitle = String(format: NSLocalizedString("books.count", comment: ""), item.group.count)
-                refreshGlyph(for: existing, count: item.group.count)
+            locatedCoordinates[item.group.id] = item.coordinate
+            resolveGroupHierarchy(for: item.group)
+        }
+        refreshClusterAnnotations()
+    }
+
+    /// 组行政层级：组内各篇存量字段逐项取首个非空合并（同组同区，
+    /// 国家/省/市通常一致）；逆地理补齐的结果优先（groupHierarchies）。
+    func hierarchy(for group: BearyLocationMapGroup) -> DiaryLocation {
+        if let resolved = groupHierarchies[group.id] { return resolved }
+        var merged = DiaryLocation(name: nil, district: nil)
+        for entry in group.entries {
+            let location = DiaryLocation(entry: entry)
+            if merged.name == nil { merged.name = location.name }
+            if merged.district == nil { merged.district = location.district }
+            if merged.country == nil { merged.country = location.country }
+            if merged.region == nil { merged.region = location.region }
+            if merged.city == nil { merged.city = location.city }
+            if merged.street == nil { merged.street = location.street }
+        }
+        return merged
+    }
+
+    /// 有坐标的组补齐层级＋当语言展示名：旧篇只有名+区时，靠坐标
+    /// 逆地理编码补国家/省/市，否则全国档会与新篇拆成两个针
+    /// （一个标浙江省、一个标鄞州区）。组内有存量坐标走
+    /// resolvedNames（自带缓存）；只有文本编码坐标的组直接逆编
+    /// 该坐标。成功记下并刷新聚合与列表；失败留存量字段回退。
+    /// 标题只翻译、不脱敏——本页仅本人入口，组标题沿用现行精确名
+    /// 口径（卡片／详情的位置行仍走显示口径脱敏）。
+    func resolveGroupHierarchy(for group: BearyLocationMapGroup) {
+        guard groupHierarchies[group.id] == nil,
+              !hierarchyResolveAttempted.contains(group.id),
+              let entry = group.entries.first(where: { DiaryLocation(entry: $0).hasCoordinates }) ?? group.entries.first else { return }
+        hierarchyResolveAttempted.insert(group.id)
+        let apply: ((name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)?) -> Void = { [weak self] names in
+            guard let self = self, let names = names,
+                  self.groups.contains(where: { $0.id == group.id }) else { return }
+            self.groupHierarchies[group.id] = DiaryLocation(
+                name: names.name, district: names.district,
+                country: names.country, region: names.region,
+                city: names.city, street: names.street)
+            let title = names.name ?? names.district ?? group.key
+            if self.groupDisplayNames[group.id] != title {
+                self.groupDisplayNames[group.id] = title
+            }
+            self.refreshClusterAnnotations()
+            self.tableView.reloadData()
+        }
+        if DiaryLocation(entry: entry).hasCoordinates {
+            BearyLocationDisplayNames.resolvedNames(for: entry, completion: apply)
+        } else if let coordinate = locatedCoordinates[group.id] {
+            let geocoder = CLGeocoder()
+            geocoder.reverseGeocodeLocation(CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)) { placemarks, _ in
+                DispatchQueue.main.async {
+                    guard let placemark = placemarks?.first else { apply(nil); return }
+                    apply((BearyLocationDisplay.nameForCurrentLocation(from: placemark),
+                           BearyLocationDisplay.district(from: placemark),
+                           placemark.country, placemark.administrativeArea,
+                           placemark.locality, placemark.thoroughfare))
+                }
+            }
+        }
+    }
+
+    /// 当前缩放档的逐级聚合：已定位组按层级路径前缀分桶，针上
+    /// 数字＝区域实际总篇数，标题＝该层地名（浙江省／宁波市／
+    /// 鄞州区／具体地点），针位取离加权质心最近的真实组坐标
+    /// （质心本身可能落海/落邻省）。全部同国时国家档折叠为省档。
+    /// 标记按聚合 ID 增量 diff：留下的就地更新、消失的摘掉、
+    /// 新出现的上图，同档拖动不调用本函数（见 regionDidChange）。
+    func refreshClusterAnnotations() {
+        let rawLevel = DiaryMapClusterLevel.level(forLatitudeDelta: mapView.region.span.latitudeDelta)
+        lastClusterRawLevel = rawLevel
+        let located = groups.compactMap { group -> (group: BearyLocationMapGroup, coordinate: CLLocationCoordinate2D)? in
+            guard let coordinate = locatedCoordinates[group.id] else { return nil }
+            return (group, coordinate)
+        }
+        // 层级字段（缺字段向细回退：旧篇补不齐时以已有最细地域名
+        // 承接该档，不丢针、不猜上级）。
+        func fields(for group: BearyLocationMapGroup) -> [String] {
+            let h = hierarchy(for: group)
+            let district = h.district ?? group.key
+            let city = h.city ?? district
+            let region = h.region ?? city
+            let country = h.country ?? region
+            return [country, region, city, district]
+        }
+        var level = rawLevel
+        if level == .country, Set(located.map { fields(for: $0.group)[0] }).count <= 1 {
+            level = .region
+        }
+        struct Bucket {
+            var title: String
+            var members: [(group: BearyLocationMapGroup, coordinate: CLLocationCoordinate2D)] = []
+        }
+        var buckets: [String: Bucket] = [:]
+        for item in located {
+            let path: [String]
+            let title: String
+            if level == .place {
+                path = [item.group.id]
+                title = groupDisplayNames[item.group.id] ?? item.group.key
             } else {
-                let annotation = DiaryMapAnnotation()
-                annotation.groupId = item.group.id
-                annotation.coordinate = item.coordinate
-                annotation.title = groupDisplayNames[item.group.id] ?? item.group.key
-                annotation.subtitle = String(format: NSLocalizedString("books.count", comment: ""), item.group.count)
-                locatedAnnotations[item.group.id] = annotation
+                let all = fields(for: item.group)
+                path = Array(all.prefix(level.rawValue + 1))
+                title = all[level.rawValue]
+            }
+            let clusterId = "\(level.rawValue)|" + path.joined(separator: "\u{1F}")
+            if buckets[clusterId] == nil { buckets[clusterId] = Bucket(title: title) }
+            buckets[clusterId]?.members.append(item)
+        }
+        removeClusterAnnotations(notIn: Set(buckets.keys))
+        var newAnnotations: [DiaryMapAnnotation] = []
+        for (clusterId, bucket) in buckets {
+            let totalCount = bucket.members.reduce(0) { $0 + $1.group.count }
+            let coordinate = clusterCoordinate(for: bucket.members)
+            let annotation: DiaryMapAnnotation
+            if let existing = clusterAnnotations[clusterId] {
+                annotation = existing
+            } else {
+                annotation = DiaryMapAnnotation()
+                annotation.clusterId = clusterId
+                clusterAnnotations[clusterId] = annotation
                 newAnnotations.append(annotation)
             }
-            resolveGroupDisplayName(for: item.group)
+            annotation.level = level
+            annotation.memberGroupIds = bucket.members.map { $0.group.id }
+            annotation.groupId = bucket.members.count == 1 ? bucket.members[0].group.id : ""
+            annotation.totalCount = totalCount
+            annotation.coordinate = coordinate
+            annotation.title = bucket.title
+            annotation.subtitle = String(format: NSLocalizedString("books.count", comment: ""), totalCount)
+            refreshGlyph(for: annotation, count: totalCount)
         }
         if !newAnnotations.isEmpty {
             mapView.addAnnotations(newAnnotations)
         }
     }
 
-    /// 有坐标的组按当前语言重取展示名（2026-11-14 存经纬度）：用组内首篇的坐标解析，
-    /// 取当语言精确名（无名退区级）；成功即记下、刷大头针标题与列表；失败／无坐标时
-    /// 留组键（存量文本）不动。标题只翻译、不脱敏——本页仅本人入口，组标题沿用
-    /// 现行精确名口径（卡片／详情的位置行仍走显示口径脱敏）。
-    func resolveGroupDisplayName(for group: BearyLocationMapGroup) {
-        guard groupDisplayNames[group.id] == nil, let entry = group.entries.first else { return }
-        BearyLocationDisplayNames.resolvedNames(for: entry) { [weak self] names in
-            guard let self = self, let names = names,
-                  self.groups.contains(where: { $0.id == group.id }) else { return }
-            let title = names.name ?? names.district ?? group.key
-            guard self.groupDisplayNames[group.id] != title else { return }
-            self.groupDisplayNames[group.id] = title
-            if let annotation = self.locatedAnnotations[group.id] {
-                annotation.title = title
+    /// 聚合针位：按篇数加权质心最近的真实组坐标（针落在真地点上，
+    /// 不落海、不落邻省）。
+    func clusterCoordinate(for members: [(group: BearyLocationMapGroup, coordinate: CLLocationCoordinate2D)]) -> CLLocationCoordinate2D {
+        guard members.count > 1 else { return members[0].coordinate }
+        let total = Double(members.reduce(0) { $0 + $1.group.count })
+        let centroid = CLLocationCoordinate2D(
+            latitude: members.reduce(0) { $0 + $1.coordinate.latitude * Double($1.group.count) } / total,
+            longitude: members.reduce(0) { $0 + $1.coordinate.longitude * Double($1.group.count) } / total)
+        return members.min { a, b in
+            let da = pow(a.coordinate.latitude - centroid.latitude, 2) + pow(a.coordinate.longitude - centroid.longitude, 2)
+            let db = pow(b.coordinate.latitude - centroid.latitude, 2) + pow(b.coordinate.longitude - centroid.longitude, 2)
+            return da < db
+        }?.coordinate ?? centroid
+    }
+
+    /// 摘掉不在 wantedIds 里的聚合标记（增量 diff 的删的一半）。
+    func removeClusterAnnotations(notIn wantedIds: Set<String>) {
+        let staleIds = clusterAnnotations.keys.filter { !wantedIds.contains($0) }
+        for id in staleIds {
+            if let annotation = clusterAnnotations.removeValue(forKey: id) {
+                mapView.removeAnnotation(annotation)
             }
-            self.tableView.reloadData()
         }
     }
 
@@ -80,39 +201,32 @@ extension BearyDiaryMapViewController {
         }
     }
 
-    /// 摘掉不在 wantedIds 里的标记（P2-9 增量 diff 的删的一半）：
-    /// 先收键再删，删字典时不遍历字典本身。
-    func removeLocatedAnnotations(notIn wantedIds: Set<String>) {
-        let staleIds = locatedAnnotations.keys.filter { !wantedIds.contains($0) }
-        for id in staleIds {
-            if let annotation = locatedAnnotations.removeValue(forKey: id) {
-                mapView.removeAnnotation(annotation)
-            }
-        }
-    }
-
     /// 就地更新后刷大头针字形（篇数）：视图已存在时 viewFor 不会
-    /// 重走，字形须手动跟上新篇数；视图尚未建好时 viewFor 会按新组取值。
+    /// 重走，字形须手动跟上新篇数；视图尚未建好时 viewFor 会按新值取。
+    /// 超 99 篇显 99+，针体字形不挤爆。
     func refreshGlyph(for annotation: MKPointAnnotation, count: Int) {
         if let marker = mapView.view(for: annotation) as? MKMarkerAnnotationView {
-            marker.glyphText = "\(count)"
+            marker.glyphText = count > 99 ? "99+" : "\(count)"
         }
     }
 
-    /// 终态对齐：按组 ID 增量更新（P2-9）——只摘掉最终 located 里
-    /// 已没有的组的标记，其余标记就地更新、不拆建；整批解析完成时
-    /// 用户正在看的选中点与气泡保持不动。
+    /// 终态对齐：坐标只留最终 located 里的组，聚合增量刷新；
+    /// 整批解析完成时用户正在看的选中点与气泡保持不动。
     /// 审计四轮第 3 项：首次视野等整批初始解析完成后再整体调整一次——
-    /// 对全部已定位标记调一次 showAnnotations，而不是只看第一批编出的
-    /// 地点（此前首批通常只有一个地点，视野只围着它）；首次整体调整
-    /// 后不再动视角，保留「之后批次不再抢用户正在看的区域」的原意。
+    /// 按全部已定位坐标围视野，而不是只看第一批编出的地点（此前首批
+    /// 通常只有一个地点，视野只围着它）；逐级聚合后不能对聚合针
+    /// showAnnotations（只剩一针时会直接 zoom 到街区档），改按成员
+    /// 坐标跨度定视野。首次整体调整后不再动视角，保留「之后批次
+    /// 不再抢用户正在看的区域」的原意。
     /// located 为空（整批都编不出）时不围图钉、改居中用户当前城市
     /// （见 centerOnUserLocationIfNeeded），不立旗标，下次有定位结果
     /// 的新一轮再调。
     func applyGeocodedGroups(located: [(group: BearyLocationMapGroup, coordinate: CLLocationCoordinate2D)], unlocated: [BearyLocationMapGroup]) {
         unlocatedGroups = unlocated
-        removeLocatedAnnotations(notIn: Set(located.map { $0.group.id }))
+        let locatedIds = Set(located.map { $0.group.id })
+        locatedCoordinates = locatedCoordinates.filter { locatedIds.contains($0.key) }
         addLocatedAnnotations(located)
+        refreshClusterAnnotations()
         // 首次视野：有图钉围住全部图钉，无图钉居中用户当前城市——两种
         // 都只在用户自本轮开始没动过地图时做一次。
         let userMovedMap = regionBeforeFirstGeocode.map { !regionsEqual($0, mapView.region) } ?? false
@@ -123,10 +237,8 @@ extension BearyDiaryMapViewController {
             // 期间用户拖动／缩放过，链尾再 showAnnotations 就是抢视角。
             // 旗标照样立（本次机会已过，之后批次不再抢区域）。
             if !userMovedMap {
-                let annotations = located.compactMap { locatedAnnotations[$0.group.id] }
-                if !annotations.isEmpty {
-                    mapView.showAnnotations(annotations, animated: false)
-                }
+                mapView.setRegion(fitRegion(for: located.map { $0.coordinate }), animated: false)
+                refreshClusterAnnotations()
             }
         } else if !didInitialGeocode, located.isEmpty, !userMovedMap {
             centerOnUserLocationIfNeeded(referenceRegion: regionBeforeFirstGeocode)
@@ -135,6 +247,25 @@ extension BearyDiaryMapViewController {
         regionBeforeFirstGeocode = nil
         tableView.reloadData()
         refreshListSheetSizing()
+    }
+
+    /// 首次视野：围住全部已定位坐标，跨度留边；单点给区档跨度
+    /// （标区名、放大一档看具体地点），不直接落街区档。
+    func fitRegion(for coordinates: [CLLocationCoordinate2D]) -> MKCoordinateRegion {
+        guard let first = coordinates.first else { return mapView.region }
+        var minLat = first.latitude, maxLat = first.latitude
+        var minLng = first.longitude, maxLng = first.longitude
+        for coordinate in coordinates {
+            minLat = min(minLat, coordinate.latitude)
+            maxLat = max(maxLat, coordinate.latitude)
+            minLng = min(minLng, coordinate.longitude)
+            maxLng = max(maxLng, coordinate.longitude)
+        }
+        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLng + maxLng) / 2)
+        let span = MKCoordinateSpan(
+            latitudeDelta: min(max((maxLat - minLat) * 1.6, 0.5), 60),
+            longitudeDelta: min(max((maxLng - minLng) * 1.6, 0.5), 90))
+        return MKCoordinateRegion(center: center, span: span)
     }
 
     /// 无图钉时默认视野（2026-12-01 地图改版）：不要停在 MKMapView
@@ -153,7 +284,7 @@ extension BearyDiaryMapViewController {
         BearyOneShotLocation.request { [weak self] result in
             guard let self = self, self.view.window != nil else { return }
             guard case let .coordinate(latitude, longitude) = result else { return }
-            guard self.locatedAnnotations.isEmpty, !self.didInitialGeocode else { return }
+            guard self.locatedCoordinates.isEmpty, !self.didInitialGeocode else { return }
             guard self.regionsEqual(regionAtRequest, self.mapView.region) else { return }
             let region = MKCoordinateRegion(
                 center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
